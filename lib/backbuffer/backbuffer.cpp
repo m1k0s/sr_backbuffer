@@ -204,10 +204,66 @@ void backbuffer_fill_rect(backbuffer_t* backbuffer, int16_t x, int16_t y, int16_
 
 void backbuffer_draw_circle(backbuffer_t* backbuffer, int16_t x, int16_t y, int16_t w, int16_t h, pixel_t color)
 {
+    int32_t a2 = (w * w) / 4;
+    int32_t b2 = (h * h) / 4;
+    int32_t fa2 = 4 * a2, fb2 = 4 * b2;
+
+    h = (h + 1) / 2;
+    w = (w + 1) / 2;
+    int16_t cx = x + w;
+    int16_t cy = y + h;
+
+    int32_t s = 2 * b2 + a2 * (1 - 2 * h);
+    for (int16_t x = 0, y = h; b2 * x <= a2 * y; ++x)
+    {
+        backbuffer_draw_pixel_internal(backbuffer, cx - x, cy - y, color);
+        backbuffer_draw_pixel_internal(backbuffer, cx + x, cy - y, color);
+        backbuffer_draw_pixel_internal(backbuffer, cx - x, cy + y, color);
+        backbuffer_draw_pixel_internal(backbuffer, cx + x, cy + y, color);
+        if (s >= 0) { s += fa2 * (1 - y); --y; }
+        s += b2 * ((4 * x) + 6);
+    }
+
+    s = 2 * a2 + b2 * (1 - 2 * w);
+    for (int16_t x = w, y = 0; a2 * y <= b2 * x; ++y)
+    {
+        backbuffer_draw_pixel_internal(backbuffer, cx - x, cy - y, color);
+        backbuffer_draw_pixel_internal(backbuffer, cx + x, cy - y, color);
+        backbuffer_draw_pixel_internal(backbuffer, cx - x, cy + y, color);
+        backbuffer_draw_pixel_internal(backbuffer, cx + x, cy + y, color);
+        if (s >= 0) { s += fb2 * (1 - x); --x; }
+        s += a2 * ((4 * y) + 6);
+    }
 }
 
 void backbuffer_fill_circle(backbuffer_t* backbuffer, int16_t x, int16_t y, int16_t w, int16_t h, pixel_t color)
 {
+    int32_t a2 = (w * w) / 4;
+    int32_t b2 = (h * h) / 4;
+    int32_t fa2 = 4 * a2, fb2 = 4 * b2;
+
+    h = (h + 1) / 2;
+    w = (w + 1) / 2;
+    int16_t cx = x + w;
+    int16_t cy = y + h;
+
+    int32_t s = 2 * b2 + a2 * (1 - 2 * h);
+    for (int16_t x = 0, y = h; b2 * x <= a2 * y; ++x)
+    {
+        backbuffer_draw_line_horizontal_internal(backbuffer, cx - x, cy - y, cx + x, color);
+        backbuffer_draw_line_horizontal_internal(backbuffer, cx - x, cy + y, cx + x, color);
+        if (s >= 0) { s += fa2 * (1 - y); --y; }
+        s += b2 * ((4 * x) + 6);
+    }
+
+    s = 2 * a2 + b2 * (1 - 2 * w);
+    for (int16_t x = w, y = 0; a2 * y <= b2 * x; ++y)
+    {
+        backbuffer_draw_line_horizontal_internal(backbuffer, cx - x, cy - y, cx + x, color);
+        backbuffer_draw_line_horizontal_internal(backbuffer, cx - x, cy + y, cx + x, color);
+        if (s >= 0) { s += fb2 * (1 - x); --x; }
+        s += a2 * ((4 * y) + 6);
+    }
 }
 
 void backbuffer_draw_arc(backbuffer_t* backbuffer, int16_t cx, int16_t cy, uint16_t radius, float a_min, float a_max, pixel_t color)
