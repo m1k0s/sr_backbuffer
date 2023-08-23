@@ -1,0 +1,227 @@
+#include <Arduino.h>
+#include <string.h>
+#include <assert.h>
+#include "backbuffer.h"
+#include "rm67162.h"
+
+backbuffer_t* backbuffer_create(backbuffer_rotation_t rotation)
+{
+    backbuffer_t* backbuffer = (backbuffer_t*)malloc(sizeof(backbuffer_t));
+    assert(backbuffer != nullptr);
+
+    rm67162_init();
+    lcd_set_rotation(rotation, &backbuffer->width, &backbuffer->height);
+
+    backbuffer->stride_bytes = sizeof(pixel_t) * backbuffer->width;
+    backbuffer->size_bytes = backbuffer->stride_bytes * backbuffer->height;
+
+    backbuffer->buffer = (uint8_t*)ps_malloc(backbuffer->size_bytes);
+    assert(backbuffer->buffer != nullptr);
+
+    return backbuffer;
+}
+
+void backbuffer_destroy(backbuffer_t* backbuffer)
+{
+    assert(backbuffer != nullptr);
+    assert(backbuffer->buffer != nullptr);
+    free(backbuffer->buffer);
+    free(backbuffer);
+    lcd_sleep();
+}
+
+void backbuffer_send(backbuffer_t* backbuffer)
+{
+    assert(backbuffer != nullptr);
+    lcd_address_set(0, 0, backbuffer->width - 1, backbuffer->height - 1);
+    lcd_push_colors((pixel_t*)backbuffer->buffer, backbuffer->size_bytes * 2);
+}
+
+static inline void backbuffer_draw_pixel_internal(backbuffer_t* backbuffer, int16_t x, int16_t y, pixel_t color)
+{
+    assert(backbuffer != nullptr);
+    assert(x >= 0 && x < backbuffer->width);
+    assert(y >= 0 && y < backbuffer->height);
+    uint8_t* buffer = backbuffer->buffer;
+    buffer += backbuffer->stride_bytes * y;
+    buffer += sizeof(pixel_t) * x;
+    *(pixel_t*)buffer = color;
+}
+
+static void backbuffer_draw_line_horizontal_internal(backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, pixel_t color)
+{
+    assert(backbuffer != nullptr);
+    assert(x0 <= x1);
+    assert(x0 >= 0 && x1 < backbuffer->width);
+    assert(y0 >= 0 && y0 < backbuffer->height);
+    uint8_t* buffer = backbuffer->buffer;
+    buffer += backbuffer->stride_bytes * y0;
+    buffer += sizeof(pixel_t) * x0;
+    pixel_t* b = (pixel_t*)buffer;
+    int16_t dx = x1 - x0 + 1;
+    switch(dx & 7)
+    {
+        case 0 : *b++ = color;
+        case 7 : *b++ = color;
+        case 6 : *b++ = color;
+        case 5 : *b++ = color;
+        case 4 : *b++ = color;
+        case 3 : *b++ = color;
+        case 2 : *b++ = color;
+        case 1 : *b++ = color;
+    }
+    int16_t n = (dx + 7) >> 3;
+    while (--n > 0)
+    {
+        *b++ = color;
+        *b++ = color;
+        *b++ = color;
+        *b++ = color;
+        *b++ = color;
+        *b++ = color;
+        *b++ = color;
+        *b++ = color;
+    }
+}
+
+static void backbuffer_draw_line_vertical_internal(backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t y1, pixel_t color)
+{
+    assert(backbuffer != nullptr);
+    assert(y0 <= y1);
+    assert(x0 >= 0 && x0 < backbuffer->width);
+    assert(y0 >= 0 && y1 < backbuffer->height);
+    size_t stride_bytes = backbuffer->stride_bytes;
+    uint8_t* buffer = backbuffer->buffer;
+    buffer += stride_bytes * y0;
+    buffer += sizeof(pixel_t) * x0;
+    for (int16_t y = y0; y <= y1; ++y, buffer += stride_bytes)
+    {
+        *(pixel_t*)buffer = color;
+    }
+}
+
+void backbuffer_draw_line(backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, pixel_t color)
+{
+    int16_t dy = y1 - y0;
+    int16_t dx = x1 - x0;
+
+    if (dy == 0)
+    {
+        if (dx == 0)
+        {
+            backbuffer_draw_pixel_internal(backbuffer, x0, y0, color);
+            return;
+        }
+
+        if (dx < 0) { int16_t tmp = x1; x1 = x0; x0 = tmp; }
+        backbuffer_draw_line_horizontal_internal(backbuffer, x0, y0, x1, color);
+        return;
+    }
+
+    int16_t sy; if (dy < 0) { dy = -dy; sy = -1; } else { sy = 1; }
+    int16_t sx; if (dx < 0) { dx = -dx; sx = -1; } else { sx = 1; }
+
+    dy <<= 1;
+    dx <<= 1;
+
+    backbuffer_draw_pixel_internal(backbuffer, x0, y0, color);
+
+    if (dx > dy)
+    {
+        int fraction = dy - (dx >> 1);
+
+        while (x0 != x1)
+        {
+            if (fraction >= 0) { y0 += sy; fraction -= dx; }
+            x0 += sx;
+            fraction += dy;
+
+            backbuffer_draw_pixel_internal(backbuffer, x0, y0, color);
+        }
+    }
+    else
+    {
+        int fraction = dx - (dy >> 1);
+
+        while (y0 != y1)
+        {
+            if (fraction >= 0) { x0 += sx; fraction -= dy; }
+            y0 += sy;
+            fraction += dx;
+
+            backbuffer_draw_pixel_internal(backbuffer, x0, y0, color);
+        }
+    }
+}
+
+void backbuffer_draw_rect(backbuffer_t* backbuffer, int16_t x, int16_t y, int16_t w, int16_t h, pixel_t color)
+{
+    int16_t x0 = x;
+    int16_t y0 = y;
+    int16_t x1 = x + w - 1;
+    int16_t y1 = y + h - 1;
+
+    if (x1 - x0 > 1)
+    {
+        backbuffer_draw_line_horizontal_internal(backbuffer, x0, y0, x1, color);
+        if (y1 > y0)
+        {
+            backbuffer_draw_line_horizontal_internal(backbuffer, x0, y1, x1, color);
+
+            ++y0;
+            --y1;
+
+            if (y1 >= y0)
+            {
+                backbuffer_draw_line_vertical_internal(backbuffer, x0, y0, y1, color);
+                if (x1 > x0)
+                {
+                    backbuffer_draw_line_vertical_internal(backbuffer, x1, y0, y1, color);
+                }
+            }
+        }
+    }
+    else if (y1 >= y0)
+    {
+        backbuffer_draw_line_vertical_internal(backbuffer, x0, y0, y1, color);
+        if (x1 > x0)
+        {
+            backbuffer_draw_line_vertical_internal(backbuffer, x1, y0, y1, color);
+        }
+    }
+}
+
+void backbuffer_fill_rect(backbuffer_t* backbuffer, int16_t x, int16_t y, int16_t w, int16_t h, pixel_t color)
+{
+    int16_t x0 = x;
+    int16_t x1 = x + w - 1;
+
+    for (int16_t y0 = y, y1 = y0 + h - 1; y0 <= y1; ++y0)
+    {
+        backbuffer_draw_line_horizontal_internal(backbuffer, x0, y0, x1, color);
+    }
+}
+
+void backbuffer_draw_circle(backbuffer_t* backbuffer, int16_t x, int16_t y, int16_t w, int16_t h, pixel_t color)
+{
+}
+
+void backbuffer_fill_circle(backbuffer_t* backbuffer, int16_t x, int16_t y, int16_t w, int16_t h, pixel_t color)
+{
+}
+
+void backbuffer_draw_arc(backbuffer_t* backbuffer, int16_t cx, int16_t cy, uint16_t radius, float a_min, float a_max, pixel_t color)
+{
+}
+
+void backbuffer_fill_arc(backbuffer_t* backbuffer, int16_t cx, int16_t cy, uint16_t radius, float a_min, float a_max, pixel_t color)
+{
+}
+
+void backbuffer_draw_triangle(backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, pixel_t color)
+{
+}
+
+void backbuffer_fill_triangle(backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, pixel_t color)
+{
+}
