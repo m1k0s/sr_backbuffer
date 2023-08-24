@@ -136,8 +136,98 @@ static void backbuffer_draw_line_vertical_internal(backbuffer_t* backbuffer, int
     }
 }
 
+static bool backbuffer_clip_line(backbuffer_t* backbuffer, int16_t& x0, int16_t& y0, int16_t& x1, int16_t& y1)
+{
+    assert(backbuffer != nullptr);
+    int16_t x_min = backbuffer->scissor_x0;
+    int16_t y_min = backbuffer->scissor_y0;
+    int16_t x_max = backbuffer->scissor_x1;
+    int16_t y_max = backbuffer->scissor_y1;
+
+    // Cohen-Sutherland line clipping
+    enum
+    {
+        backbuffer_clip_none = 0,
+        backbuffer_clip_left = 1,
+        backbuffer_clip_right = 2,
+        backbuffer_clip_bottom = 4,
+        backbuffer_clip_top = 8
+    };
+
+    int clipcode0 = backbuffer_clip_none;
+    if (x0 < x_min) clipcode0 |= backbuffer_clip_left; else if (x0 > x_max) clipcode0 |= backbuffer_clip_right;
+    if (y0 < y_min) clipcode0 |= backbuffer_clip_top; else if (y0 > y_max) clipcode0 |= backbuffer_clip_bottom;
+
+    int clipcode1 = backbuffer_clip_none;
+    if (x1 < x_min) clipcode1 |= backbuffer_clip_left; else if (x1 > x_max) clipcode1 |= backbuffer_clip_right;
+    if (y1 < y_min) clipcode1 |= backbuffer_clip_top; else if (y1 > y_max) clipcode1 |= backbuffer_clip_bottom;
+
+    for(;;)
+    {
+        if (clipcode0 == backbuffer_clip_none && clipcode1 == backbuffer_clip_none)
+        {
+            // Trivial accept
+            return false;
+        }
+
+        if ((clipcode0 & clipcode1) != backbuffer_clip_none)
+        {
+            // Trivial reject
+            return true;
+        }
+
+        int clipcode = clipcode0 != 0 ? clipcode0 : clipcode1;
+        int16_t x, y;
+
+        if (clipcode & backbuffer_clip_left)
+        {
+            y = y0 + (y1 - y0) * (x_min - x0) / (x1 - x0);
+            x = x_min;
+        }
+        else if (clipcode & backbuffer_clip_right)
+        {
+            y = y0 + (y1 - y0) * (x_max - x0) / (x1 - x0);
+            x = x_max;
+        }
+        else if (clipcode & backbuffer_clip_top)
+        {
+            x = x0 + (x1 - x0) * (y_min - y0) / (y1 - y0);
+            y = y_min;
+        }
+        else if (clipcode & backbuffer_clip_bottom)
+        {
+            x = x0 + (x1 - x0) * (y_max - y0) / (y1 - y0);
+            y = y_max;
+        }
+
+        int new_clipcode = backbuffer_clip_none;
+        if (x < x_min) new_clipcode |= backbuffer_clip_left; else if (x > x_max) new_clipcode |= backbuffer_clip_right;
+        if (y < y_min) new_clipcode |= backbuffer_clip_top; else if (y > y_max) new_clipcode |= backbuffer_clip_bottom;
+
+        if(clipcode == clipcode0)
+        {
+            x0 = x;
+            y0 = y;
+            clipcode0 = new_clipcode;
+        }
+        else
+        {
+            x1 = x;
+            y1 = y;
+            clipcode1 = new_clipcode;
+        }
+    }
+
+    return false;
+}
+
 void backbuffer_draw_line(backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, pixel_t color)
 {
+    if (backbuffer_clip_line(backbuffer, x0, y0, x1, y1))
+    {
+        return;
+    }
+
     int16_t dy = y1 - y0;
     int16_t dx = x1 - x0;
 
