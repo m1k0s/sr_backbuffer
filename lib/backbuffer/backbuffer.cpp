@@ -415,4 +415,32 @@ void backbuffer_draw_triangle(backbuffer_t* backbuffer, int16_t x0, int16_t y0, 
 
 void backbuffer_fill_triangle(backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, pixel_t color)
 {
+    int16_t coords[] = {
+        x0, y0,
+        x1, y1,
+        x2, y2
+    };
+    backbuffer_fill_polygon(backbuffer, coords, 6, color);
+}
+
+void backbuffer_draw_polygon(backbuffer_t* backbuffer, int16_t* coords, uint16_t count, pixel_t color)
+{
+    assert(coords != nullptr);
+    assert((count & 1) == 0);
+    assert(count >= 4);
+
+    int16_t x0 = *coords++;
+    int16_t y0 = *coords++;
+    for (uint16_t index = 2; index < count; index += 2)
+    {
+        int16_t x1 = *coords++;
+        int16_t y1 = *coords++;
+        backbuffer_draw_line(backbuffer, x0, y0, x1, y1, color);
+        x0 = x1;
+        y0 = y1;
+    }
+}
+
+void backbuffer_fill_polygon(backbuffer_t* backbuffer, int16_t* coords, uint16_t count, pixel_t color)
+{
 }
