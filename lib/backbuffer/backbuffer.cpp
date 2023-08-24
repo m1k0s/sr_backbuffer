@@ -243,6 +243,12 @@ void backbuffer_draw_line(backbuffer_t* backbuffer, int16_t x0, int16_t y0, int1
         backbuffer_draw_line_horizontal_internal(backbuffer, x0, y0, x1, color);
         return;
     }
+    else if (dx == 0)
+    {
+        if (dy < 0) { int16_t tmp = y1; y1 = y0; y0 = tmp; }
+        backbuffer_draw_line_vertical_internal(backbuffer, x0, y0, y1, color);
+        return;
+    }
 
     int16_t sy; if (dy < 0) { dy = -dy; sy = -1; } else { sy = 1; }
     int16_t sx; if (dx < 0) { dx = -dx; sx = -1; } else { sx = 1; }
