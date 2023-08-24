@@ -266,11 +266,11 @@ void backbuffer_fill_circle(backbuffer_t* backbuffer, int16_t x, int16_t y, int1
     }
 }
 
-void backbuffer_draw_arc(backbuffer_t* backbuffer, int16_t cx, int16_t cy, uint16_t radius, float a_min, float a_max, pixel_t color)
+void backbuffer_draw_arc(backbuffer_t* backbuffer, int16_t cx, int16_t cy, uint16_t radius, int16_t a_min, int16_t a_max, pixel_t color)
 {
 }
 
-void backbuffer_fill_arc(backbuffer_t* backbuffer, int16_t cx, int16_t cy, uint16_t radius, float a_min, float a_max, pixel_t color)
+void backbuffer_fill_arc(backbuffer_t* backbuffer, int16_t cx, int16_t cy, uint16_t radius, int16_t a_min, int16_t a_max, pixel_t color)
 {
 }
 
