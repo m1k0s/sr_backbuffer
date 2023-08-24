@@ -18,6 +18,8 @@ backbuffer_t* backbuffer_create(backbuffer_rotation_t rotation)
     backbuffer->buffer = (uint8_t*)ps_malloc(backbuffer->size_bytes);
     assert(backbuffer->buffer != nullptr);
 
+    backbuffer_scissor_reset(backbuffer);
+
     return backbuffer;
 }
 
@@ -37,11 +39,45 @@ void backbuffer_send(backbuffer_t* backbuffer)
     lcd_push_colors((pixel_t*)backbuffer->buffer, backbuffer->size_bytes * 2);
 }
 
+void backbuffer_scissor_reset(backbuffer_t* backbuffer)
+{
+    backbuffer->scissor_x0 = 0;
+    backbuffer->scissor_y0 = 0;
+    backbuffer->scissor_x1 = backbuffer->width - 1;
+    backbuffer->scissor_y1 = backbuffer->height - 1;
+}
+
+void backbuffer_scissor_set(backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1)
+{
+    if (x0 > x1) { int16_t tmp = x1; x1 = x0; x1 = tmp; }
+    if (y0 > y1) { int16_t tmp = y1; y1 = y0; y1 = tmp; }
+
+#define BACKBUFFER_CLAMP(val, low, high) ((val) < (low) ? (low) : ((val) > (high) ? (high) : (val)))
+    int16_t w1 = backbuffer->width - 1;
+    int16_t h1 = backbuffer->height - 1;
+    backbuffer->scissor_x0 = BACKBUFFER_CLAMP(x0, 0, w1);
+    backbuffer->scissor_y0 = BACKBUFFER_CLAMP(y0, 0, h1);
+    backbuffer->scissor_x1 = BACKBUFFER_CLAMP(x1, 0, w1);
+    backbuffer->scissor_y1 = BACKBUFFER_CLAMP(y1, 0, h1);
+#undef BACKBUFFER_CLAMP
+}
+
+void backbuffer_clear(backbuffer_t* backbuffer, pixel_t color)
+{
+    assert(backbuffer != nullptr);
+    int16_t x0 = backbuffer->scissor_x0;
+    int16_t y0 = backbuffer->scissor_y0;
+    int16_t x1 = backbuffer->scissor_x1;
+    int16_t y1 = backbuffer->scissor_y1;
+    backbuffer_fill_rect(backbuffer, x0, y0, x1 - x0 + 1, y1 - y0 + 1, color);
+}
+
+
 static inline void backbuffer_draw_pixel_internal(backbuffer_t* backbuffer, int16_t x, int16_t y, pixel_t color)
 {
     assert(backbuffer != nullptr);
-    assert(x >= 0 && x < backbuffer->width);
-    assert(y >= 0 && y < backbuffer->height);
+    assert(x >= backbuffer->scissor_x0 && x <= backbuffer->scissor_x1);
+    assert(y >= backbuffer->scissor_y0 && y <= backbuffer->scissor_y1);
     uint8_t* buffer = backbuffer->buffer;
     buffer += backbuffer->stride_bytes * y;
     buffer += sizeof(pixel_t) * x;
@@ -52,8 +88,8 @@ static void backbuffer_draw_line_horizontal_internal(backbuffer_t* backbuffer, i
 {
     assert(backbuffer != nullptr);
     assert(x0 <= x1);
-    assert(x0 >= 0 && x1 < backbuffer->width);
-    assert(y0 >= 0 && y0 < backbuffer->height);
+    assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1);
+    assert(y0 >= backbuffer->scissor_y0 && y0 <= backbuffer->scissor_y1);
     uint8_t* buffer = backbuffer->buffer;
     buffer += backbuffer->stride_bytes * y0;
     buffer += sizeof(pixel_t) * x0;
@@ -88,8 +124,8 @@ static void backbuffer_draw_line_vertical_internal(backbuffer_t* backbuffer, int
 {
     assert(backbuffer != nullptr);
     assert(y0 <= y1);
-    assert(x0 >= 0 && x0 < backbuffer->width);
-    assert(y0 >= 0 && y1 < backbuffer->height);
+    assert(x0 >= backbuffer->scissor_x0 && x0 <= backbuffer->scissor_x1);
+    assert(y0 >= backbuffer->scissor_y0 && y1 <= backbuffer->scissor_y1);
     size_t stride_bytes = backbuffer->stride_bytes;
     uint8_t* buffer = backbuffer->buffer;
     buffer += stride_bytes * y0;
