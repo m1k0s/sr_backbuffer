@@ -73,7 +73,7 @@ void backbuffer_clear(backbuffer_t* backbuffer, pixel_t color)
 }
 
 
-static inline void backbuffer_draw_pixel_internal(backbuffer_t* backbuffer, int16_t x, int16_t y, pixel_t color)
+static inline void backbuffer_draw_pixel_fast(backbuffer_t* backbuffer, int16_t x, int16_t y, pixel_t color)
 {
     assert(backbuffer != nullptr);
     assert(x >= backbuffer->scissor_x0 && x <= backbuffer->scissor_x1);
@@ -84,7 +84,16 @@ static inline void backbuffer_draw_pixel_internal(backbuffer_t* backbuffer, int1
     *(pixel_t*)buffer = color;
 }
 
-static void backbuffer_draw_line_horizontal_internal(backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, pixel_t color)
+static void backbuffer_draw_pixel(backbuffer_t* backbuffer, int16_t x, int16_t y, pixel_t color)
+{
+    assert(backbuffer != nullptr);
+    if (x >= backbuffer->scissor_x0 && x <= backbuffer->scissor_x1 && y >= backbuffer->scissor_y0 && y <= backbuffer->scissor_y1)
+    {
+        backbuffer_draw_pixel_fast(backbuffer, x, y, color);
+    }
+}
+
+static void backbuffer_draw_line_horizontal_fast(backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, pixel_t color)
 {
     assert(backbuffer != nullptr);
     assert(x0 <= x1);
@@ -120,7 +129,35 @@ static void backbuffer_draw_line_horizontal_internal(backbuffer_t* backbuffer, i
     }
 }
 
-static void backbuffer_draw_line_vertical_internal(backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t y1, pixel_t color)
+static void backbuffer_draw_line_horizontal(backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, pixel_t color)
+{
+    assert(backbuffer != nullptr);
+    assert(x0 <= x1);
+    int16_t x_min = backbuffer->scissor_x0;
+    int16_t y_min = backbuffer->scissor_y0;
+    int16_t x_max = backbuffer->scissor_x1;
+    int16_t y_max = backbuffer->scissor_y1;
+
+    if (x0 >= x_min && x1 <= x_max && y0 >= y_min && y0 <= y_max)
+    {
+        // Trivial accept
+    }
+    else
+    {
+        if (x0 > x_max || x1 < x_min || y0 > y_max || y0 < y_min)
+        {
+            // Trivial reject
+            return;
+        }
+
+        // Clip
+        if (x0 < x_min) x0 = x_min; else if (x1 > x_max) x1 = x_max;
+    }
+
+    backbuffer_draw_line_horizontal_fast(backbuffer, x0, y0, x1, color);
+}
+
+static void backbuffer_draw_line_vertical_fast(backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t y1, pixel_t color)
 {
     assert(backbuffer != nullptr);
     assert(y0 <= y1);
@@ -134,6 +171,34 @@ static void backbuffer_draw_line_vertical_internal(backbuffer_t* backbuffer, int
     {
         *(pixel_t*)buffer = color;
     }
+}
+
+static void backbuffer_draw_line_vertical(backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t y1, pixel_t color)
+{
+    assert(backbuffer != nullptr);
+    assert(y0 <= y1);
+    int16_t x_min = backbuffer->scissor_x0;
+    int16_t y_min = backbuffer->scissor_y0;
+    int16_t x_max = backbuffer->scissor_x1;
+    int16_t y_max = backbuffer->scissor_y1;
+
+    if (x0 >= x_min && x0 <= x_max && y0 >= y_min && y1 <= y_max)
+    {
+        // Trivial accept
+    }
+    else
+    {
+        if (x0 > x_max || x0 < x_min || y0 > y_max || y1 < y_min)
+        {
+            // Trivial reject
+            return;
+        }
+
+        // Clip
+        if (y0 < y_min) y0 = y_min; else if (y1 > y_max) y1 = y_max;
+    }
+
+    backbuffer_draw_line_vertical_fast(backbuffer, x0, y0, y1, color);
 }
 
 static bool backbuffer_clip_line(backbuffer_t* backbuffer, int16_t& x0, int16_t& y0, int16_t& x1, int16_t& y1)
@@ -235,18 +300,18 @@ void backbuffer_draw_line(backbuffer_t* backbuffer, int16_t x0, int16_t y0, int1
     {
         if (dx == 0)
         {
-            backbuffer_draw_pixel_internal(backbuffer, x0, y0, color);
+            backbuffer_draw_pixel_fast(backbuffer, x0, y0, color);
             return;
         }
 
         if (dx < 0) { int16_t tmp = x1; x1 = x0; x0 = tmp; }
-        backbuffer_draw_line_horizontal_internal(backbuffer, x0, y0, x1, color);
+        backbuffer_draw_line_horizontal_fast(backbuffer, x0, y0, x1, color);
         return;
     }
     else if (dx == 0)
     {
         if (dy < 0) { int16_t tmp = y1; y1 = y0; y0 = tmp; }
-        backbuffer_draw_line_vertical_internal(backbuffer, x0, y0, y1, color);
+        backbuffer_draw_line_vertical_fast(backbuffer, x0, y0, y1, color);
         return;
     }
 
@@ -256,7 +321,7 @@ void backbuffer_draw_line(backbuffer_t* backbuffer, int16_t x0, int16_t y0, int1
     dy <<= 1;
     dx <<= 1;
 
-    backbuffer_draw_pixel_internal(backbuffer, x0, y0, color);
+    backbuffer_draw_pixel_fast(backbuffer, x0, y0, color);
 
     if (dx > dy)
     {
@@ -268,7 +333,7 @@ void backbuffer_draw_line(backbuffer_t* backbuffer, int16_t x0, int16_t y0, int1
             x0 += sx;
             fraction += dy;
 
-            backbuffer_draw_pixel_internal(backbuffer, x0, y0, color);
+            backbuffer_draw_pixel_fast(backbuffer, x0, y0, color);
         }
     }
     else
@@ -281,88 +346,186 @@ void backbuffer_draw_line(backbuffer_t* backbuffer, int16_t x0, int16_t y0, int1
             y0 += sy;
             fraction += dx;
 
-            backbuffer_draw_pixel_internal(backbuffer, x0, y0, color);
+            backbuffer_draw_pixel_fast(backbuffer, x0, y0, color);
         }
     }
 }
 
 void backbuffer_draw_rect(backbuffer_t* backbuffer, int16_t x, int16_t y, int16_t w, int16_t h, pixel_t color)
 {
+    if (w <= 0 || h <= 0)
+    {
+        return;
+    }
+
     int16_t x0 = x;
     int16_t y0 = y;
     int16_t x1 = x + w - 1;
     int16_t y1 = y + h - 1;
 
+    assert(backbuffer != nullptr);
+    int16_t x_min = backbuffer->scissor_x0;
+    int16_t y_min = backbuffer->scissor_y0;
+    int16_t x_max = backbuffer->scissor_x1;
+    int16_t y_max = backbuffer->scissor_y1;
+
+    void (*draw_line_horizontal)(backbuffer_t*, int16_t, int16_t, int16_t, pixel_t);
+    void (*draw_line_vertical)(backbuffer_t*, int16_t, int16_t, int16_t, pixel_t);
+
+    if (x0 >= x_min && x1 <= x_max && y0 >= y_min && y1 <= y_max)
+    {
+        // Trivial accept
+        draw_line_horizontal = &backbuffer_draw_line_horizontal_fast;
+        draw_line_vertical = &backbuffer_draw_line_vertical_fast;
+    }
+    else
+    {
+        if (x0 > x_max || x1 < x_min || y0 > y_max || y1 < y_min)
+        {
+            // Trivial reject
+            return;
+        }
+
+        // Clip
+        draw_line_horizontal = &backbuffer_draw_line_horizontal;
+        draw_line_vertical = &backbuffer_draw_line_vertical;
+    }
+
     if (x1 - x0 > 1)
     {
-        backbuffer_draw_line_horizontal_internal(backbuffer, x0, y0, x1, color);
+        draw_line_horizontal(backbuffer, x0, y0, x1, color);
         if (y1 > y0)
         {
-            backbuffer_draw_line_horizontal_internal(backbuffer, x0, y1, x1, color);
+            draw_line_horizontal(backbuffer, x0, y1, x1, color);
 
             ++y0;
             --y1;
 
             if (y1 >= y0)
             {
-                backbuffer_draw_line_vertical_internal(backbuffer, x0, y0, y1, color);
+                draw_line_vertical(backbuffer, x0, y0, y1, color);
                 if (x1 > x0)
                 {
-                    backbuffer_draw_line_vertical_internal(backbuffer, x1, y0, y1, color);
+                    draw_line_vertical(backbuffer, x1, y0, y1, color);
                 }
             }
         }
     }
     else if (y1 >= y0)
     {
-        backbuffer_draw_line_vertical_internal(backbuffer, x0, y0, y1, color);
+        draw_line_vertical(backbuffer, x0, y0, y1, color);
         if (x1 > x0)
         {
-            backbuffer_draw_line_vertical_internal(backbuffer, x1, y0, y1, color);
+            draw_line_vertical(backbuffer, x1, y0, y1, color);
         }
     }
 }
 
 void backbuffer_fill_rect(backbuffer_t* backbuffer, int16_t x, int16_t y, int16_t w, int16_t h, pixel_t color)
 {
-    int16_t x0 = x;
-    int16_t x1 = x + w - 1;
-
-    for (int16_t y0 = y, y1 = y0 + h - 1; y0 <= y1; ++y0)
+    if (w <= 0 || h <= 0)
     {
-        backbuffer_draw_line_horizontal_internal(backbuffer, x0, y0, x1, color);
+        return;
+    }
+
+    int16_t x0 = x;
+    int16_t y0 = y;
+    int16_t x1 = x + w - 1;
+    int16_t y1 = y + h - 1;
+
+    assert(backbuffer != nullptr);
+    int16_t x_min = backbuffer->scissor_x0;
+    int16_t y_min = backbuffer->scissor_y0;
+    int16_t x_max = backbuffer->scissor_x1;
+    int16_t y_max = backbuffer->scissor_y1;
+
+    if (x0 >= x_min && x1 <= x_max && y0 >= y_min && y1 <= y_max)
+    {
+        // Trivial accept
+    }
+    else
+    {
+        if (x0 > x_max || x1 < x_min || y0 > y_max || y1 < y_min)
+        {
+            // Trivial reject
+            return;
+        }
+
+        // Clip
+        if (x0 < x_min) x0 = x_min; else if (x1 > x_max) x1 = x_max;
+        if (y0 < y_min) y0 = y_min; else if (y1 > y_max) y1 = y_max;
+    }
+
+    for (; y0 <= y1; ++y0)
+    {
+        backbuffer_draw_line_horizontal_fast(backbuffer, x0, y0, x1, color);
     }
 }
 
 void backbuffer_draw_circle(backbuffer_t* backbuffer, int16_t x, int16_t y, int16_t w, int16_t h, pixel_t color)
 {
+    if (w <= 0 || h <= 0)
+    {
+        return;
+    }
+
+    int16_t h2 = (h + 1) / 2;
+    int16_t w2 = (w + 1) / 2;
+    int16_t cx = x + w2;
+    int16_t cy = y + h2;
+
+    int16_t x0 = cx - w2;
+    int16_t y0 = cy - h2;
+    int16_t x1 = cx + w2;
+    int16_t y1 = cy + w2;
+
+    assert(backbuffer != nullptr);
+    int16_t x_min = backbuffer->scissor_x0;
+    int16_t y_min = backbuffer->scissor_y0;
+    int16_t x_max = backbuffer->scissor_x1;
+    int16_t y_max = backbuffer->scissor_y1;
+
+    void (*draw_pixel)(backbuffer_t*, int16_t, int16_t, pixel_t);
+
+    if (x0 >= x_min && x1 <= x_max && y0 >= y_min && y1 <= y_max)
+    {
+        // Trivial accept
+        draw_pixel = &backbuffer_draw_pixel_fast;
+    }
+    else
+    {
+        if (x0 > x_max || x1 < x_min || y0 > y_max || y1 < y_min)
+        {
+            // Trivial reject
+            return;
+        }
+
+        // Clip
+        draw_pixel = &backbuffer_draw_pixel;
+    }
+
     int32_t a2 = (w * w) / 4;
     int32_t b2 = (h * h) / 4;
     int32_t fa2 = 4 * a2, fb2 = 4 * b2;
 
-    h = (h + 1) / 2;
-    w = (w + 1) / 2;
-    int16_t cx = x + w;
-    int16_t cy = y + h;
-
-    int32_t s = 2 * b2 + a2 * (1 - 2 * h);
-    for (int16_t x = 0, y = h; b2 * x <= a2 * y; ++x)
+    int32_t s = 2 * b2 + a2 * (1 - 2 * h2);
+    for (int16_t x = 0, y = h2; b2 * x <= a2 * y; ++x)
     {
-        backbuffer_draw_pixel_internal(backbuffer, cx - x, cy - y, color);
-        backbuffer_draw_pixel_internal(backbuffer, cx + x, cy - y, color);
-        backbuffer_draw_pixel_internal(backbuffer, cx - x, cy + y, color);
-        backbuffer_draw_pixel_internal(backbuffer, cx + x, cy + y, color);
+        draw_pixel(backbuffer, cx - x, cy - y, color);
+        draw_pixel(backbuffer, cx + x, cy - y, color);
+        draw_pixel(backbuffer, cx - x, cy + y, color);
+        draw_pixel(backbuffer, cx + x, cy + y, color);
         if (s >= 0) { s += fa2 * (1 - y); --y; }
         s += b2 * ((4 * x) + 6);
     }
 
-    s = 2 * a2 + b2 * (1 - 2 * w);
-    for (int16_t x = w, y = 0; a2 * y <= b2 * x; ++y)
+    s = 2 * a2 + b2 * (1 - 2 * w2);
+    for (int16_t x = w2, y = 0; a2 * y <= b2 * x; ++y)
     {
-        backbuffer_draw_pixel_internal(backbuffer, cx - x, cy - y, color);
-        backbuffer_draw_pixel_internal(backbuffer, cx + x, cy - y, color);
-        backbuffer_draw_pixel_internal(backbuffer, cx - x, cy + y, color);
-        backbuffer_draw_pixel_internal(backbuffer, cx + x, cy + y, color);
+        draw_pixel(backbuffer, cx - x, cy - y, color);
+        draw_pixel(backbuffer, cx + x, cy - y, color);
+        draw_pixel(backbuffer, cx - x, cy + y, color);
+        draw_pixel(backbuffer, cx + x, cy + y, color);
         if (s >= 0) { s += fb2 * (1 - x); --x; }
         s += a2 * ((4 * y) + 6);
     }
@@ -370,29 +533,68 @@ void backbuffer_draw_circle(backbuffer_t* backbuffer, int16_t x, int16_t y, int1
 
 void backbuffer_fill_circle(backbuffer_t* backbuffer, int16_t x, int16_t y, int16_t w, int16_t h, pixel_t color)
 {
+    if (w <= 0 || h <= 0)
+    {
+        return;
+    }
+
+    int16_t h2 = (h + 1) / 2;
+    int16_t w2 = (w + 1) / 2;
+    int16_t cx = x + w2;
+    int16_t cy = y + h2;
+
+    int16_t x0 = cx - w2;
+    int16_t y0 = cy - h2;
+    int16_t x1 = cx + w2;
+    int16_t y1 = cy + w2;
+
+    assert(backbuffer != nullptr);
+    int16_t x_min = backbuffer->scissor_x0;
+    int16_t y_min = backbuffer->scissor_y0;
+    int16_t x_max = backbuffer->scissor_x1;
+    int16_t y_max = backbuffer->scissor_y1;
+
+    void (*draw_line_horizontal)(backbuffer_t*, int16_t, int16_t, int16_t, pixel_t);
+
+    if (x0 >= x_min && x1 <= x_max && y0 >= y_min && y1 <= y_max)
+    {
+        // Trivial accept
+        draw_line_horizontal = &backbuffer_draw_line_horizontal_fast;
+    }
+    else
+    {
+        if (x0 > x_max || x1 < x_min || y0 > y_max || y1 < y_min)
+        {
+            // Trivial reject
+            return;
+        }
+
+        // Clip
+        draw_line_horizontal = &backbuffer_draw_line_horizontal;
+    }
+
     int32_t a2 = (w * w) / 4;
     int32_t b2 = (h * h) / 4;
     int32_t fa2 = 4 * a2, fb2 = 4 * b2;
 
-    h = (h + 1) / 2;
-    w = (w + 1) / 2;
-    int16_t cx = x + w;
-    int16_t cy = y + h;
-
-    int32_t s = 2 * b2 + a2 * (1 - 2 * h);
-    for (int16_t x = 0, y = h; b2 * x <= a2 * y; ++x)
+    int32_t s = 2 * b2 + a2 * (1 - 2 * h2);
+    for (int16_t x = 0, y = h2; b2 * x <= a2 * y; ++x)
     {
-        backbuffer_draw_line_horizontal_internal(backbuffer, cx - x, cy - y, cx + x, color);
-        backbuffer_draw_line_horizontal_internal(backbuffer, cx - x, cy + y, cx + x, color);
+        int16_t _x0 = cx - x;
+        int16_t _x1 = cx + x;
+        draw_line_horizontal(backbuffer, _x0, cy - y, _x1, color);
+        draw_line_horizontal(backbuffer, _x0, cy + y, _x1, color);
         if (s >= 0) { s += fa2 * (1 - y); --y; }
         s += b2 * ((4 * x) + 6);
     }
 
-    s = 2 * a2 + b2 * (1 - 2 * w);
-    for (int16_t x = w, y = 0; a2 * y <= b2 * x; ++y)
+    s = 2 * a2 + b2 * (1 - 2 * w2);
+    for (int16_t x = w2, y = 0; a2 * y <= b2 * x; ++y)
     {
-        backbuffer_draw_line_horizontal_internal(backbuffer, cx - x, cy - y, cx + x, color);
-        backbuffer_draw_line_horizontal_internal(backbuffer, cx - x, cy + y, cx + x, color);
+        int16_t _x0 = cx - x;
+        int16_t _x1 = cx + x;
+        draw_line_horizontal(backbuffer, _x0, cy - y, _x1, color);
+        draw_line_horizontal(backbuffer, _x0, cy + y, _x1, color);
         if (s >= 0) { s += fb2 * (1 - x); --x; }
         s += a2 * ((4 * y) + 6);
     }
