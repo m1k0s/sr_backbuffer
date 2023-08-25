@@ -47,7 +47,7 @@ void backbuffer_scissor_reset(backbuffer_t* backbuffer)
     backbuffer->scissor_y1 = backbuffer->height - 1;
 }
 
-void backbuffer_scissor_set(backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1)
+void backbuffer_scissor(backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1)
 {
     if (x0 > x1) { int16_t tmp = x1; x1 = x0; x1 = tmp; }
     if (y0 > y1) { int16_t tmp = y1; y1 = y0; y1 = tmp; }
