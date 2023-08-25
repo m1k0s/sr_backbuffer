@@ -129,7 +129,7 @@ static void backbuffer_draw_line_horizontal_fast(backbuffer_t* backbuffer, int16
     }
 }
 
-static void backbuffer_draw_line_horizontal(backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, pixel_t color)
+void backbuffer_draw_line_horizontal(backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, pixel_t color)
 {
     assert(backbuffer != nullptr);
     assert(x0 <= x1);
@@ -173,7 +173,7 @@ static void backbuffer_draw_line_vertical_fast(backbuffer_t* backbuffer, int16_t
     }
 }
 
-static void backbuffer_draw_line_vertical(backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t y1, pixel_t color)
+void backbuffer_draw_line_vertical(backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t y1, pixel_t color)
 {
     assert(backbuffer != nullptr);
     assert(y0 <= y1);

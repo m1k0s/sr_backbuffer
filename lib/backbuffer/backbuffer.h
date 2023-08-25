@@ -35,6 +35,8 @@ void backbuffer_scissor(backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_
 void backbuffer_clear(backbuffer_t* backbuffer, pixel_t color);
 
 void backbuffer_draw_line(backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, pixel_t color);
+void backbuffer_draw_line_horizontal(backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, pixel_t color);
+void backbuffer_draw_line_vertical(backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t y1, pixel_t color);
 
 void backbuffer_draw_rect(backbuffer_t* backbuffer, int16_t x, int16_t y, int16_t w, int16_t h, pixel_t color);
 void backbuffer_fill_rect(backbuffer_t* backbuffer, int16_t x, int16_t y, int16_t w, int16_t h, pixel_t color);
