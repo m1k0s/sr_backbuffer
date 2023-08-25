@@ -475,15 +475,15 @@ void backbuffer_draw_circle(backbuffer_t* backbuffer, int16_t x, int16_t y, int1
         return;
     }
 
-    int16_t h2 = (h + 1) / 2;
-    int16_t w2 = (w + 1) / 2;
-    int16_t cx = x + w2;
-    int16_t cy = y + h2;
+    int16_t a = (w + 1) / 2;
+    int16_t b = (h + 1) / 2;
+    int16_t cx = x + a;
+    int16_t cy = y + b;
 
-    int16_t x0 = cx - w2;
-    int16_t y0 = cy - h2;
-    int16_t x1 = cx + w2;
-    int16_t y1 = cy + w2;
+    int16_t x0 = cx - a;
+    int16_t y0 = cy - b;
+    int16_t x1 = cx + a;
+    int16_t y1 = cy + b;
 
     assert(backbuffer != nullptr);
     int16_t x_min = backbuffer->scissor_x0;
@@ -510,30 +510,31 @@ void backbuffer_draw_circle(backbuffer_t* backbuffer, int16_t x, int16_t y, int1
         draw_pixel = &backbuffer_draw_pixel;
     }
 
-    int32_t a2 = (w * w) / 4;
-    int32_t b2 = (h * h) / 4;
-    int32_t fa2 = 4 * a2, fb2 = 4 * b2;
+    int32_t a2 = a * a;
+    int32_t b2 = b * b;
+    int32_t fa2 = 4 * a2;
+    int32_t fb2 = 4 * b2;
 
-    int32_t s = 2 * b2 + a2 * (1 - 2 * h2);
-    for (int16_t x = 0, y = h2; b2 * x <= a2 * y; ++x)
+    int32_t s = 2 * b2 + a2 * (1 - 2 * b);
+    for (int16_t x = 0, y = b; b2 * x <= a2 * y; ++x)
     {
         draw_pixel(backbuffer, cx - x, cy - y, color);
         draw_pixel(backbuffer, cx + x, cy - y, color);
         draw_pixel(backbuffer, cx - x, cy + y, color);
         draw_pixel(backbuffer, cx + x, cy + y, color);
-        if (s >= 0) { s += fa2 * (1 - y); --y; }
-        s += b2 * ((4 * x) + 6);
+        if (s >= 0) s += fa2 * (1 - y--);
+        s += b2 * (4 * x + 6);
     }
 
-    s = 2 * a2 + b2 * (1 - 2 * w2);
-    for (int16_t x = w2, y = 0; a2 * y <= b2 * x; ++y)
+    s = 2 * a2 + b2 * (1 - 2 * a);
+    for (int16_t x = a, y = 0; a2 * y <= b2 * x; ++y)
     {
         draw_pixel(backbuffer, cx - x, cy - y, color);
         draw_pixel(backbuffer, cx + x, cy - y, color);
         draw_pixel(backbuffer, cx - x, cy + y, color);
         draw_pixel(backbuffer, cx + x, cy + y, color);
-        if (s >= 0) { s += fb2 * (1 - x); --x; }
-        s += a2 * ((4 * y) + 6);
+        if (s >= 0) s += fb2 * (1 - x--);
+        s += a2 * (4 * y + 6);
     }
 }
 
@@ -544,15 +545,15 @@ void backbuffer_fill_circle(backbuffer_t* backbuffer, int16_t x, int16_t y, int1
         return;
     }
 
-    int16_t h2 = (h + 1) / 2;
-    int16_t w2 = (w + 1) / 2;
-    int16_t cx = x + w2;
-    int16_t cy = y + h2;
+    int16_t a = (w + 1) / 2;
+    int16_t b = (h + 1) / 2;
+    int16_t cx = x + a;
+    int16_t cy = y + b;
 
-    int16_t x0 = cx - w2;
-    int16_t y0 = cy - h2;
-    int16_t x1 = cx + w2;
-    int16_t y1 = cy + w2;
+    int16_t x0 = cx - a;
+    int16_t y0 = cy - b;
+    int16_t x1 = cx + a;
+    int16_t y1 = cy + b;
 
     assert(backbuffer != nullptr);
     int16_t x_min = backbuffer->scissor_x0;
@@ -579,30 +580,31 @@ void backbuffer_fill_circle(backbuffer_t* backbuffer, int16_t x, int16_t y, int1
         draw_line_horizontal = &backbuffer_draw_line_horizontal;
     }
 
-    int32_t a2 = (w * w) / 4;
-    int32_t b2 = (h * h) / 4;
-    int32_t fa2 = 4 * a2, fb2 = 4 * b2;
+    int32_t a2 = a * a;
+    int32_t b2 = b * b;
+    int32_t fa2 = 4 * a2;
+    int32_t fb2 = 4 * b2;
 
-    int32_t s = 2 * b2 + a2 * (1 - 2 * h2);
-    for (int16_t x = 0, y = h2; b2 * x <= a2 * y; ++x)
+    int32_t s = 2 * b2 + a2 * (1 - 2 * b);
+    for (int16_t x = 0, y = b; b2 * x <= a2 * y; ++x)
     {
         int16_t _x0 = cx - x;
         int16_t _x1 = cx + x;
         draw_line_horizontal(backbuffer, _x0, cy - y, _x1, color);
         draw_line_horizontal(backbuffer, _x0, cy + y, _x1, color);
-        if (s >= 0) { s += fa2 * (1 - y); --y; }
-        s += b2 * ((4 * x) + 6);
+        if (s >= 0) s += fa2 * (1 - y--);
+        s += b2 * (4 * x + 6);
     }
 
-    s = 2 * a2 + b2 * (1 - 2 * w2);
-    for (int16_t x = w2, y = 0; a2 * y <= b2 * x; ++y)
+    s = 2 * a2 + b2 * (1 - 2 * a);
+    for (int16_t x = a, y = 0; a2 * y <= b2 * x; ++y)
     {
         int16_t _x0 = cx - x;
         int16_t _x1 = cx + x;
         draw_line_horizontal(backbuffer, _x0, cy - y, _x1, color);
         draw_line_horizontal(backbuffer, _x0, cy + y, _x1, color);
-        if (s >= 0) { s += fb2 * (1 - x); --x; }
-        s += a2 * ((4 * y) + 6);
+        if (s >= 0) s += fb2 * (1 - x--);
+        s += a2 * (4 * y + 6);
     }
 }
 
