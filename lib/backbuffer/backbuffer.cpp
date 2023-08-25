@@ -632,7 +632,7 @@ void backbuffer_fill_triangle(backbuffer_t* backbuffer, int16_t x0, int16_t y0, 
         x1, y1,
         x2, y2
     };
-    backbuffer_fill_polygon(backbuffer, coords, 6, color);
+    backbuffer_fill_polygon(backbuffer, coords, sizeof(coords) / sizeof(coords[0]), color);
 }
 
 void backbuffer_draw_polygon(backbuffer_t* backbuffer, int16_t* coords, uint16_t count, pixel_t color)
@@ -697,4 +697,110 @@ void backbuffer_draw_polygon(backbuffer_t* backbuffer, int16_t* coords, uint16_t
 
 void backbuffer_fill_polygon(backbuffer_t* backbuffer, int16_t* coords, uint16_t count, pixel_t color)
 {
+    assert(coords != nullptr);
+    assert((count & 1) == 0);
+    if (count < 4)
+    {
+        return;
+    }
+
+    const size_t MAX_POLY_CORNERS = 64;
+    if (count > MAX_POLY_CORNERS)
+    {
+        count = MAX_POLY_CORNERS;
+    }
+    int polyCorners = count >> 1;
+
+    assert(backbuffer != nullptr);
+    int16_t x_min = backbuffer->scissor_x0;
+    int16_t y_min = backbuffer->scissor_y0;
+    int16_t x_max = backbuffer->scissor_x1;
+    int16_t y_max = backbuffer->scissor_y1;
+
+    // Calculate bounding rect
+    int16_t left = 0x7fff;
+    int16_t top = 0x7fff;
+    int16_t right = 0x8000;
+    int16_t bottom = 0x8000;
+    int16_t *c = coords;
+    for (uint16_t index = 0; index < count; index += 2)
+    {
+        int16_t x = *c++;
+        int16_t y = *c++;
+        if (x < left) left = x; else if (x > right) right = x;
+        if (y < top) top = y; else if (y > bottom) bottom = y;
+    }
+
+    if (left >= x_min && right <= x_max && top >= y_min && bottom <= y_max)
+    {
+        // Trivial accept
+    }
+    else
+    {
+        if (left > x_max || right < x_min || top > y_max || bottom < y_min)
+        {
+            // Trivial reject
+            return;
+        }
+
+        // Clip
+        if (top < y_min) top = y_min;
+        if (bottom > y_max) bottom = y_max;
+    }
+
+    ++right;
+    ++bottom;
+
+    // Public-domain code by Darel Rex Finley, 2007
+    int16_t nodeX[MAX_POLY_CORNERS];
+
+    //  Loop through the rows of the image.
+    for (int16_t pixelY = top; pixelY < bottom; pixelY++)
+    {
+        //  Build a list of nodes.
+        int nodes = 0;
+        for (int i = 0, j = polyCorners - 1; i < polyCorners; ++i)
+        {
+            int16_t polyY_i = coords[(i << 1) + 1];
+            int16_t polyY_j = coords[(j << 1) + 1];
+            if (polyY_i < pixelY && polyY_j >= pixelY || polyY_j < pixelY && polyY_i >= pixelY)
+            {
+                int16_t polyX_i = coords[i << 1];
+                int16_t polyX_j = coords[j << 1];
+                nodeX[nodes++] = polyX_i + (pixelY - polyY_i) * (polyX_j - polyX_i) / (polyY_j - polyY_i);
+            }
+            j = i;
+        }
+
+        //  Sort the nodes, via a simple “Bubble” sort.
+        for (int i = 0; i < nodes - 1;)
+        {
+            if (nodeX[i] > nodeX[i + 1])
+            {
+                int tmp = nodeX[i];
+                nodeX[i] = nodeX[i + 1];
+                nodeX[i + 1] = tmp;
+                if (i) --i;
+            }
+            else
+            {
+                ++i;
+            }
+        }
+
+        //  Fill the pixels between node pairs.
+        for (int i = 0; i < nodes; i += 2)
+        {
+            if (nodeX[i] > x_max)
+            {
+                break;
+            }
+            if (nodeX[i + 1] > x_min)
+            {
+                if (nodeX[i] < x_min) nodeX[i] = x_min;
+                if (nodeX[i + 1] > x_max) nodeX[i + 1] = x_max;
+                backbuffer_draw_line_horizontal_fast(backbuffer, nodeX[i], pixelY, nodeX[i + 1], color);
+            }
+        }
+    }
 }
