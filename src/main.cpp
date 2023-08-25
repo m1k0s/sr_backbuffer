@@ -17,6 +17,8 @@ void setup()
     pinMode(PIN_BAT_VOLT, ANALOG);
 
     backbuffer = backbuffer_create(backbuffer_rotation_270);
+    backbuffer_clear(backbuffer, pixel_black);
+    backbuffer_scissor(backbuffer, 16, 16, backbuffer->width - 1 - 16, backbuffer->height - 1 - 16);
 }
 
 void loop()
@@ -34,10 +36,17 @@ void loop()
 
     backbuffer_clear(backbuffer, pixel_black);
 
+    static int16_t a = 0;
+    float cosa = cosf(a * M_PI / 180.0f);
+    float sina = sinf(a * M_PI / 180.0f);
+    int16_t gx = 100 * cosa;
+    int16_t gy = 100 * sina;
+    if (++a == 360) a = 0;
+
     uint16_t w = backbuffer->width;
     uint16_t h = backbuffer->height;
-    uint16_t dw = (1 << pixel_size_g);
-    uint16_t dh = (1 << pixel_size_r);
+    uint16_t dw = (1 << pixel_size_g) / 4;
+    uint16_t dh = (1 << pixel_size_r) / 4;
     uint16_t bw = w / dw;
     uint16_t bh = h / dh;
 
@@ -48,25 +57,59 @@ void loop()
         for (int bx = 0; bx < dw; ++bx)
         {
             int g = 255 * bx / dw;
-            backbuffer_fill_rect(backbuffer, bx * bw, by * bh, bw - 1, bh - 1, make_pixel(r, g, 0));
+            int16_t x = bx * bw + gx;
+            int16_t y = by * bh + gy;
+            switch(((by + (bx & 7)) & 7))
+            {
+                case 0: {
+                    backbuffer_draw_rect(backbuffer, x, y, bw - 2, bh - 2, make_pixel(r, g, 0));
+                } break;
+                case 1: {
+                    backbuffer_fill_rect(backbuffer, x, y, bw - 2, bh - 2, make_pixel(r, g, 0));
+                } break;
+                case 2: {
+                    backbuffer_draw_circle(backbuffer, x, y, bw - 2, bh - 2, make_pixel(r, g, 0));
+                } break;
+                case 3: {
+                    backbuffer_fill_circle(backbuffer, x, y, bw - 2, bh - 2, make_pixel(r, g, 0));
+                } break;
+                case 4: {
+                    backbuffer_draw_triangle(backbuffer, x, y, x + bw - 2, y + bh - 2, x + bw - 2, y, make_pixel(r, g, 0));
+                } break;
+                case 5: {
+                    backbuffer_fill_triangle(backbuffer, x, y, x + bw - 2, y + bh - 2, x + bw - 2, y, make_pixel(r, g, 0));
+                } break;
+                case 6: {
+                    int16_t coords[] = {
+                        x + bw * 8 / 16, y + bh * 0 / 16,
+                        x + bw * 13 / 16, y + bh * 16 / 16,
+                        x + bw * 0 / 16, y + bh * 6 / 16,
+                        x + bw * 16 / 16, y + bh * 6 / 16,
+                        x + bw * 3 / 16, y + bh * 16 / 16,
+                        x + bw * 8 / 16, y + bh * 0 / 16,
+                    };
+                    backbuffer_draw_polygon(backbuffer, coords, 12, make_pixel(r, g, 0));
+                } break;
+                case 7: {
+                    int16_t coords[] = {
+                        x + bw * 8 / 16, y + bh * 0 / 16,
+                        x + bw * 13 / 16, y + bh * 16 / 16,
+                        x + bw * 0 / 16, y + bh * 6 / 16,
+                        x + bw * 16 / 16, y + bh * 6 / 16,
+                        x + bw * 3 / 16, y + bh * 16 / 16,
+                        x + bw * 8 / 16, y + bh * 0 / 16,
+                    };
+                    backbuffer_fill_polygon(backbuffer, coords, 12, make_pixel(r, g, 0));
+                } break;
+            }
         }
     }
 
-    static int x = 0;
-    static int y = 0;
-    static int horiz = 1;
-    if (horiz)
-    {
-        backbuffer_draw_line(backbuffer, x, 0, w - 1 - x, h - 1, pixel_yellow);
-        x += 10;
-        if (x >= w) { x = 0; horiz = 0; }
-    }
-    else
-    {
-        backbuffer_draw_line(backbuffer, 0, h - 1 - y, w - 1, y, pixel_yellow);
-        y += 10;
-        if (y >= h) { y = 0; horiz = 1; }
-    }
+    int16_t cx = w / 2;
+    int16_t cy = h / 2;
+    int16_t dx = 400 * sina;
+    int16_t dy = 400 * cosa;
+    backbuffer_draw_line(backbuffer, cx - dx, cy - dy, cx + dx, cy + dy, pixel_yellow);
 
     backbuffer_send(backbuffer);
 
