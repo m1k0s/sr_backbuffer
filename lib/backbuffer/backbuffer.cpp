@@ -639,15 +639,57 @@ void backbuffer_draw_polygon(backbuffer_t* backbuffer, int16_t* coords, uint16_t
 {
     assert(coords != nullptr);
     assert((count & 1) == 0);
-    assert(count >= 4);
+    if (count < 4)
+    {
+        return;
+    }
 
-    int16_t x0 = *coords++;
-    int16_t y0 = *coords++;
+    assert(backbuffer != nullptr);
+    int16_t x_min = backbuffer->scissor_x0;
+    int16_t y_min = backbuffer->scissor_y0;
+    int16_t x_max = backbuffer->scissor_x1;
+    int16_t y_max = backbuffer->scissor_y1;
+
+    // Calculate bounding rect
+    int16_t x0 = 0x7fff;
+    int16_t y0 = 0x7fff;
+    int16_t x1 = 0x8000;
+    int16_t y1 = 0x8000;
+    int16_t *c = coords;
+    for (uint16_t index = 0; index < count; index += 2)
+    {
+        int16_t x = *c++;
+        int16_t y = *c++;
+        if (x < x0) x0 = x; else if (x > x1) x1 = x;
+        if (y < y0) y0 = y; else if (y > y1) y1 = y;
+    }
+
+    void (*draw_line)(backbuffer_t*, int16_t, int16_t, int16_t, int16_t, pixel_t);
+
+    if (x0 >= x_min && x1 <= x_max && y0 >= y_min && y1 <= y_max)
+    {
+        // Trivial accept
+        draw_line = &backbuffer_draw_line_fast;
+    }
+    else
+    {
+        if (x0 > x_max || x1 < x_min || y0 > y_max || y1 < y_min)
+        {
+            // Trivial reject
+            return;
+        }
+
+        // Clip
+        draw_line = &backbuffer_draw_line;
+    }
+
+    x0 = *coords++;
+    y0 = *coords++;
     for (uint16_t index = 2; index < count; index += 2)
     {
-        int16_t x1 = *coords++;
-        int16_t y1 = *coords++;
-        backbuffer_draw_line(backbuffer, x0, y0, x1, y1, color);
+        x1 = *coords++;
+        y1 = *coords++;
+        draw_line(backbuffer, x0, y0, x1, y1, color);
         x0 = x1;
         y0 = y1;
     }
