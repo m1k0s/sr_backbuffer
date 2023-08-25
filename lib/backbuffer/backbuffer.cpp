@@ -610,9 +610,13 @@ void backbuffer_fill_arc(backbuffer_t* backbuffer, int16_t cx, int16_t cy, uint1
 
 void backbuffer_draw_triangle(backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, pixel_t color)
 {
-    backbuffer_draw_line(backbuffer, x0, y0, x1, y1, color);
-    backbuffer_draw_line(backbuffer, x1, y1, x2, y2, color);
-    backbuffer_draw_line(backbuffer, x2, y2, x0, y0, color);
+    int16_t coords[] = {
+        x0, y0,
+        x1, y1,
+        x2, y2,
+        x0, y0
+    };
+    backbuffer_draw_polygon(backbuffer, coords, sizeof(coords) / sizeof(coords[0]), color);
 }
 
 void backbuffer_fill_triangle(backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, pixel_t color)
