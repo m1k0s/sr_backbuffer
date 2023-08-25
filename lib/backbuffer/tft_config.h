@@ -6,9 +6,9 @@
 #define TFT_SPI_MODE          SPI_MODE0
 #define TFT_SPI_HOST          SPI2_HOST
 
-#define TFT_WIDTH             242
-#define TFT_HEIGHT            538
-#define SEND_BUF_SIZE         0x4000
+#define TFT_WIDTH             244
+#define TFT_HEIGHT            536
+#define SEND_BUF_SIZE         ((TFT_WIDTH / 2) * (TFT_HEIGHT / 4))
 
 #define TFT_TE                9
 #define TFT_SDO               8
