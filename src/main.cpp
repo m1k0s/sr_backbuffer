@@ -39,7 +39,7 @@ void loop()
     static int16_t a = 0;
     float cosa = cosf(a * M_PI / 180.0f);
     float sina = sinf(a * M_PI / 180.0f);
-    int16_t gx = 100 * cosa;
+    int16_t gx = 200 * cosa;
     int16_t gy = 100 * sina;
     if (++a == 360) a = 0;
 
