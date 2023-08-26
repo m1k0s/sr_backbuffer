@@ -1,7 +1,5 @@
 #pragma once
 
-#define LCD_USB_QSPI_DRIVER   1
-
 #define SPI_FREQUENCY         75000000
 #define TFT_SPI_MODE          SPI_MODE0
 #define TFT_SPI_HOST          SPI2_HOST
