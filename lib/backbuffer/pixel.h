@@ -1,6 +1,6 @@
 #pragma once
 
-#include "stdint.h"
+#include <stdint.h>
 
 typedef uint16_t pixel_t;
 const uint32_t pixel_shift_r = 11;
