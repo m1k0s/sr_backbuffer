@@ -57,52 +57,49 @@ void loop()
         for (int bx = 0; bx < dw; ++bx)
         {
             int g = 255 * bx / dw;
-            pixel_t color = pack_pixel(r, g, 0);
-            int16_t _x = bx * bw + gx;
-            int16_t _y = by * bh + gy;
-            int16_t _w = _x + bw - 2;
-            int16_t _h = _y * bh - 2;
+            int16_t x = bx * bw + gx;
+            int16_t y = by * bh + gy;
             switch(((by + (bx & 7)) & 7))
             {
                 case 0: {
-                    backbuffer_draw_rect(backbuffer, _x, _y, _w, _h, color);
+                    backbuffer_draw_rect(backbuffer, x, y, bw - 2, bh - 2, make_pixel(r, g, 0));
                 } break;
                 case 1: {
-                    backbuffer_fill_circle(backbuffer, _x, _y, _w, _h, color);
+                    backbuffer_fill_rect(backbuffer, x, y, bw - 2, bh - 2, make_pixel(r, g, 0));
                 } break;
                 case 2: {
-                    backbuffer_fill_triangle(backbuffer, _x, _y, _x + _w, _y + _h, _x + _w, _y, color);
+                    backbuffer_draw_circle(backbuffer, x, y, bw - 2, bh - 2, make_pixel(r, g, 0));
                 } break;
                 case 3: {
-                    backbuffer_fill_rect(backbuffer, _x, _y, _w, _h, color);
+                    backbuffer_fill_circle(backbuffer, x, y, bw - 2, bh - 2, make_pixel(r, g, 0));
                 } break;
                 case 4: {
-                    backbuffer_draw_triangle(backbuffer, _x, _y, _x + _w, _y + _h, _x + _w, _y, color);
+                    backbuffer_draw_triangle(backbuffer, x, y, x + bw - 2, y + bh - 2, x + bw - 2, y, make_pixel(r, g, 0));
                 } break;
                 case 5: {
-                    backbuffer_draw_circle(backbuffer, _x, _y, _w, _h, color);
+                    backbuffer_fill_triangle(backbuffer, x, y, x + bw - 2, y + bh - 2, x + bw - 2, y, make_pixel(r, g, 0));
                 } break;
                 case 6: {
                     int16_t coords[] = {
-                        (int16_t)(_x + _w *  8 / 16), (int16_t)(_y + _h *  0 / 16),
-                        (int16_t)(_x + _w * 13 / 16), (int16_t)(_y + _h * 16 / 16),
-                        (int16_t)(_x + _w *  0 / 16), (int16_t)(_y + _h *  6 / 16),
-                        (int16_t)(_x + _w * 16 / 16), (int16_t)(_y + _h *  6 / 16),
-                        (int16_t)(_x + _w *  3 / 16), (int16_t)(_y + _h * 16 / 16),
-                        (int16_t)(_x + _w *  8 / 16), (int16_t)(_y + _h *  0 / 16)
+                        x + bw * 8 / 16, y + bh * 0 / 16,
+                        x + bw * 13 / 16, y + bh * 16 / 16,
+                        x + bw * 0 / 16, y + bh * 6 / 16,
+                        x + bw * 16 / 16, y + bh * 6 / 16,
+                        x + bw * 3 / 16, y + bh * 16 / 16,
+                        x + bw * 8 / 16, y + bh * 0 / 16,
                     };
-                    backbuffer_draw_polygon(backbuffer, coords, 12, color);
+                    backbuffer_draw_polygon(backbuffer, coords, 12, make_pixel(r, g, 0));
                 } break;
                 case 7: {
                     int16_t coords[] = {
-                        (int16_t)(_x + _w *  8 / 16), (int16_t)(_y + _h *  0 / 16),
-                        (int16_t)(_x + _w * 13 / 16), (int16_t)(_y + _h * 16 / 16),
-                        (int16_t)(_x + _w *  0 / 16), (int16_t)(_y + _h *  6 / 16),
-                        (int16_t)(_x + _w * 16 / 16), (int16_t)(_y + _h *  6 / 16),
-                        (int16_t)(_x + _w *  3 / 16), (int16_t)(_y + _h * 16 / 16),
-                        (int16_t)(_x + _w *  8 / 16), (int16_t)(_y + _h *  0 / 16)
+                        x + bw * 8 / 16, y + bh * 0 / 16,
+                        x + bw * 13 / 16, y + bh * 16 / 16,
+                        x + bw * 0 / 16, y + bh * 6 / 16,
+                        x + bw * 16 / 16, y + bh * 6 / 16,
+                        x + bw * 3 / 16, y + bh * 16 / 16,
+                        x + bw * 8 / 16, y + bh * 0 / 16,
                     };
-                    backbuffer_fill_polygon(backbuffer, coords, 12, color);
+                    backbuffer_fill_polygon(backbuffer, coords, 12, make_pixel(r, g, 0));
                 } break;
             }
         }
