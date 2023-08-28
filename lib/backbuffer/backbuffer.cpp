@@ -12,10 +12,11 @@ backbuffer_t* backbuffer_create(backbuffer_rotation_t rotation)
     rm67162_init();
     lcd_set_rotation(rotation, &backbuffer->width, &backbuffer->height);
 
-    backbuffer->stride_bytes = sizeof(pixel_t) * backbuffer->width;
-    backbuffer->size_bytes = backbuffer->stride_bytes * backbuffer->height;
+    backbuffer->pitch = sizeof(pixel_t) * backbuffer->width;
+    backbuffer->size = backbuffer->pitch * backbuffer->height;
 
-    backbuffer->buffer = (uint8_t*)ps_malloc(backbuffer->size_bytes);
+    backbuffer->buffer = (uint8_t*)ps_malloc(backbuffer->size);
+    backbuffer->buffer_external = false;
     assert(backbuffer->buffer != nullptr);
 
     backbuffer_scissor_reset(backbuffer);
@@ -25,10 +26,7 @@ backbuffer_t* backbuffer_create(backbuffer_rotation_t rotation)
 
 void backbuffer_destroy(backbuffer_t* backbuffer)
 {
-    assert(backbuffer != nullptr);
-    assert(backbuffer->buffer != nullptr);
-    free(backbuffer->buffer);
-    free(backbuffer);
+    backbuffer_destroy((backbuffer_pixmap_t*)backbuffer);
     lcd_sleep();
 }
 
@@ -36,10 +34,81 @@ void backbuffer_send(backbuffer_t* backbuffer)
 {
     assert(backbuffer != nullptr);
     lcd_address_set(0, 0, backbuffer->width - 1, backbuffer->height - 1);
-    lcd_push_colors((pixel_t*)backbuffer->buffer, backbuffer->size_bytes * 2);
+    lcd_push_colors((pixel_t*)backbuffer->buffer, backbuffer->size * 2);
 }
 
-void backbuffer_scissor_reset(backbuffer_t* backbuffer)
+backbuffer_bitmap_t* backbuffer_create_bitmap(int16_t w, int16_t h, uint8_t* bitmap)
+{
+    assert(w > 0);
+    assert(h > 0);
+
+    backbuffer_bitmap_t* backbuffer = (backbuffer_bitmap_t*)malloc(sizeof(backbuffer_bitmap_t));
+    assert(backbuffer != nullptr);
+
+    backbuffer->width = w;
+    backbuffer->height = h;
+    backbuffer->pitch = (backbuffer->width + 7) / 8;
+    backbuffer->size = backbuffer->pitch * backbuffer->height;
+
+    if (bitmap != nullptr)
+    {
+        backbuffer->buffer = bitmap;
+        backbuffer->buffer_external = true;
+    }
+    else
+    {
+        backbuffer->buffer = (uint8_t*)malloc(backbuffer->size);
+        backbuffer->buffer_external = false;
+        assert(backbuffer->buffer != nullptr);
+    }
+
+    backbuffer_scissor_reset(backbuffer);
+
+    return backbuffer;
+}
+
+backbuffer_pixmap_t* backbuffer_create_pixmap(int16_t w, int16_t h, uint8_t* pixmap)
+{
+    assert(w > 0);
+    assert(h > 0);
+
+    backbuffer_pixmap_t* backbuffer = (backbuffer_pixmap_t*)malloc(sizeof(backbuffer_pixmap_t));
+    assert(backbuffer != nullptr);
+
+    backbuffer->width = w;
+    backbuffer->height = h;
+    backbuffer->pitch = sizeof(pixel_t) * backbuffer->width;
+    backbuffer->size = backbuffer->pitch * backbuffer->height;
+
+    if (pixmap != nullptr)
+    {
+        backbuffer->buffer = pixmap;
+        backbuffer->buffer_external = true;
+    }
+    else
+    {
+        backbuffer->buffer = (uint8_t*)malloc(backbuffer->size);
+        backbuffer->buffer_external = false;
+        assert(backbuffer->buffer != nullptr);
+    }
+
+    backbuffer_scissor_reset(backbuffer);
+
+    return backbuffer;
+}
+
+void backbuffer_destroy(backbuffer_base_t* backbuffer)
+{
+    assert(backbuffer != nullptr);
+    if (!backbuffer->buffer_external)
+    {
+        assert(backbuffer->buffer != nullptr);
+        free(backbuffer->buffer);
+    }
+    free(backbuffer);
+}
+
+void backbuffer_scissor_reset(backbuffer_base_t* backbuffer)
 {
     backbuffer->scissor_x0 = 0;
     backbuffer->scissor_y0 = 0;
@@ -47,7 +116,7 @@ void backbuffer_scissor_reset(backbuffer_t* backbuffer)
     backbuffer->scissor_y1 = backbuffer->height - 1;
 }
 
-void backbuffer_scissor(backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1)
+void backbuffer_scissor(backbuffer_base_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1)
 {
     if (x0 > x1) { int16_t tmp = x1; x1 = x0; x1 = tmp; }
     if (y0 > y1) { int16_t tmp = y1; y1 = y0; y1 = tmp; }
@@ -62,7 +131,7 @@ void backbuffer_scissor(backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_
 #undef BACKBUFFER_CLAMP
 }
 
-void backbuffer_clear(backbuffer_t* backbuffer, pixel_t color)
+void backbuffer_clear(backbuffer_pixmap_t* backbuffer, pixel_t color)
 {
     assert(backbuffer != nullptr);
     int16_t x0 = backbuffer->scissor_x0;
@@ -72,19 +141,18 @@ void backbuffer_clear(backbuffer_t* backbuffer, pixel_t color)
     backbuffer_fill_rect(backbuffer, x0, y0, x1 - x0 + 1, y1 - y0 + 1, color);
 }
 
-
-static inline void backbuffer_draw_pixel_fast(backbuffer_t* backbuffer, int16_t x, int16_t y, pixel_t color)
+static inline void backbuffer_draw_pixel_fast(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t y, pixel_t color)
 {
     assert(backbuffer != nullptr);
     assert(x >= backbuffer->scissor_x0 && x <= backbuffer->scissor_x1);
     assert(y >= backbuffer->scissor_y0 && y <= backbuffer->scissor_y1);
     uint8_t* buffer = backbuffer->buffer;
-    buffer += backbuffer->stride_bytes * y;
+    buffer += backbuffer->pitch * y;
     buffer += sizeof(pixel_t) * x;
     *(pixel_t*)buffer = color;
 }
 
-static void backbuffer_draw_pixel(backbuffer_t* backbuffer, int16_t x, int16_t y, pixel_t color)
+static void backbuffer_draw_pixel(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t y, pixel_t color)
 {
     assert(backbuffer != nullptr);
     if (x >= backbuffer->scissor_x0 && x <= backbuffer->scissor_x1 && y >= backbuffer->scissor_y0 && y <= backbuffer->scissor_y1)
@@ -93,14 +161,14 @@ static void backbuffer_draw_pixel(backbuffer_t* backbuffer, int16_t x, int16_t y
     }
 }
 
-static void backbuffer_draw_line_horizontal_fast(backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, pixel_t color)
+static void backbuffer_draw_line_horizontal_fast(backbuffer_pixmap_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, pixel_t color)
 {
     assert(backbuffer != nullptr);
     assert(x0 <= x1);
     assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1);
     assert(y0 >= backbuffer->scissor_y0 && y0 <= backbuffer->scissor_y1);
     uint8_t* buffer = backbuffer->buffer;
-    buffer += backbuffer->stride_bytes * y0;
+    buffer += backbuffer->pitch * y0;
     buffer += sizeof(pixel_t) * x0;
     pixel_t* b = (pixel_t*)buffer;
     int16_t dx = x1 - x0 + 1;
@@ -129,7 +197,7 @@ static void backbuffer_draw_line_horizontal_fast(backbuffer_t* backbuffer, int16
     }
 }
 
-void backbuffer_draw_line_horizontal(backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, pixel_t color)
+void backbuffer_draw_line_horizontal(backbuffer_pixmap_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, pixel_t color)
 {
     assert(backbuffer != nullptr);
     assert(x0 <= x1);
@@ -157,23 +225,23 @@ void backbuffer_draw_line_horizontal(backbuffer_t* backbuffer, int16_t x0, int16
     backbuffer_draw_line_horizontal_fast(backbuffer, x0, y0, x1, color);
 }
 
-static void backbuffer_draw_line_vertical_fast(backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t y1, pixel_t color)
+static void backbuffer_draw_line_vertical_fast(backbuffer_pixmap_t* backbuffer, int16_t x0, int16_t y0, int16_t y1, pixel_t color)
 {
     assert(backbuffer != nullptr);
     assert(y0 <= y1);
     assert(x0 >= backbuffer->scissor_x0 && x0 <= backbuffer->scissor_x1);
     assert(y0 >= backbuffer->scissor_y0 && y1 <= backbuffer->scissor_y1);
-    size_t stride_bytes = backbuffer->stride_bytes;
+    size_t pitch = backbuffer->pitch;
     uint8_t* buffer = backbuffer->buffer;
-    buffer += stride_bytes * y0;
+    buffer += pitch * y0;
     buffer += sizeof(pixel_t) * x0;
-    for (int16_t y = y0; y <= y1; ++y, buffer += stride_bytes)
+    for (int16_t y = y0; y <= y1; ++y, buffer += pitch)
     {
         *(pixel_t*)buffer = color;
     }
 }
 
-void backbuffer_draw_line_vertical(backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t y1, pixel_t color)
+void backbuffer_draw_line_vertical(backbuffer_pixmap_t* backbuffer, int16_t x0, int16_t y0, int16_t y1, pixel_t color)
 {
     assert(backbuffer != nullptr);
     assert(y0 <= y1);
@@ -201,7 +269,7 @@ void backbuffer_draw_line_vertical(backbuffer_t* backbuffer, int16_t x0, int16_t
     backbuffer_draw_line_vertical_fast(backbuffer, x0, y0, y1, color);
 }
 
-static bool backbuffer_clip_line(backbuffer_t* backbuffer, int16_t& x0, int16_t& y0, int16_t& x1, int16_t& y1)
+static bool backbuffer_clip_line(backbuffer_pixmap_t* backbuffer, int16_t& x0, int16_t& y0, int16_t& x1, int16_t& y1)
 {
     assert(backbuffer != nullptr);
     int16_t x_min = backbuffer->scissor_x0;
@@ -286,7 +354,7 @@ static bool backbuffer_clip_line(backbuffer_t* backbuffer, int16_t& x0, int16_t&
     return false;
 }
 
-static void backbuffer_draw_line_fast(backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, pixel_t color)
+static void backbuffer_draw_line_fast(backbuffer_pixmap_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, pixel_t color)
 {
     int16_t dy = y1 - y0;
     int16_t dx = x1 - x0;
@@ -346,7 +414,7 @@ static void backbuffer_draw_line_fast(backbuffer_t* backbuffer, int16_t x0, int1
     }
 }
 
-void backbuffer_draw_line(backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, pixel_t color)
+void backbuffer_draw_line(backbuffer_pixmap_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, pixel_t color)
 {
     if (backbuffer_clip_line(backbuffer, x0, y0, x1, y1))
     {
@@ -357,7 +425,7 @@ void backbuffer_draw_line(backbuffer_t* backbuffer, int16_t x0, int16_t y0, int1
     backbuffer_draw_line_fast(backbuffer, x0, y0, x1, y1, color);
 }
 
-void backbuffer_draw_rect(backbuffer_t* backbuffer, int16_t x, int16_t y, int16_t w, int16_t h, pixel_t color)
+void backbuffer_draw_rect(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t y, int16_t w, int16_t h, pixel_t color)
 {
     if (w <= 0 || h <= 0)
     {
@@ -375,8 +443,8 @@ void backbuffer_draw_rect(backbuffer_t* backbuffer, int16_t x, int16_t y, int16_
     int16_t x_max = backbuffer->scissor_x1;
     int16_t y_max = backbuffer->scissor_y1;
 
-    void (*draw_line_horizontal)(backbuffer_t*, int16_t, int16_t, int16_t, pixel_t);
-    void (*draw_line_vertical)(backbuffer_t*, int16_t, int16_t, int16_t, pixel_t);
+    void (*draw_line_horizontal)(backbuffer_pixmap_t*, int16_t, int16_t, int16_t, pixel_t);
+    void (*draw_line_vertical)(backbuffer_pixmap_t*, int16_t, int16_t, int16_t, pixel_t);
 
     if (x0 >= x_min && x1 <= x_max && y0 >= y_min && y1 <= y_max)
     {
@@ -427,7 +495,7 @@ void backbuffer_draw_rect(backbuffer_t* backbuffer, int16_t x, int16_t y, int16_
     }
 }
 
-void backbuffer_fill_rect(backbuffer_t* backbuffer, int16_t x, int16_t y, int16_t w, int16_t h, pixel_t color)
+void backbuffer_fill_rect(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t y, int16_t w, int16_t h, pixel_t color)
 {
     if (w <= 0 || h <= 0)
     {
@@ -468,7 +536,7 @@ void backbuffer_fill_rect(backbuffer_t* backbuffer, int16_t x, int16_t y, int16_
     }
 }
 
-void backbuffer_draw_circle(backbuffer_t* backbuffer, int16_t x, int16_t y, int16_t w, int16_t h, pixel_t color)
+void backbuffer_draw_circle(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t y, int16_t w, int16_t h, pixel_t color)
 {
     if (w <= 0 || h <= 0)
     {
@@ -491,7 +559,7 @@ void backbuffer_draw_circle(backbuffer_t* backbuffer, int16_t x, int16_t y, int1
     int16_t x_max = backbuffer->scissor_x1;
     int16_t y_max = backbuffer->scissor_y1;
 
-    void (*draw_pixel)(backbuffer_t*, int16_t, int16_t, pixel_t);
+    void (*draw_pixel)(backbuffer_pixmap_t*, int16_t, int16_t, pixel_t);
 
     if (x0 >= x_min && x1 <= x_max && y0 >= y_min && y1 <= y_max)
     {
@@ -538,7 +606,7 @@ void backbuffer_draw_circle(backbuffer_t* backbuffer, int16_t x, int16_t y, int1
     }
 }
 
-void backbuffer_fill_circle(backbuffer_t* backbuffer, int16_t x, int16_t y, int16_t w, int16_t h, pixel_t color)
+void backbuffer_fill_circle(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t y, int16_t w, int16_t h, pixel_t color)
 {
     if (w <= 0 || h <= 0)
     {
@@ -561,7 +629,7 @@ void backbuffer_fill_circle(backbuffer_t* backbuffer, int16_t x, int16_t y, int1
     int16_t x_max = backbuffer->scissor_x1;
     int16_t y_max = backbuffer->scissor_y1;
 
-    void (*draw_line_horizontal)(backbuffer_t*, int16_t, int16_t, int16_t, pixel_t);
+    void (*draw_line_horizontal)(backbuffer_pixmap_t*, int16_t, int16_t, int16_t, pixel_t);
 
     if (x0 >= x_min && x1 <= x_max && y0 >= y_min && y1 <= y_max)
     {
@@ -608,15 +676,15 @@ void backbuffer_fill_circle(backbuffer_t* backbuffer, int16_t x, int16_t y, int1
     }
 }
 
-void backbuffer_draw_arc(backbuffer_t* backbuffer, int16_t cx, int16_t cy, uint16_t radius, int16_t a_min, int16_t a_max, pixel_t color)
+void backbuffer_draw_arc(backbuffer_pixmap_t* backbuffer, int16_t cx, int16_t cy, uint16_t radius, int16_t a_min, int16_t a_max, pixel_t color)
 {
 }
 
-void backbuffer_fill_arc(backbuffer_t* backbuffer, int16_t cx, int16_t cy, uint16_t radius, int16_t a_min, int16_t a_max, pixel_t color)
+void backbuffer_fill_arc(backbuffer_pixmap_t* backbuffer, int16_t cx, int16_t cy, uint16_t radius, int16_t a_min, int16_t a_max, pixel_t color)
 {
 }
 
-void backbuffer_draw_triangle(backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, pixel_t color)
+void backbuffer_draw_triangle(backbuffer_pixmap_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, pixel_t color)
 {
     int16_t coords[] = {
         x0, y0,
@@ -627,7 +695,7 @@ void backbuffer_draw_triangle(backbuffer_t* backbuffer, int16_t x0, int16_t y0, 
     backbuffer_draw_polygon(backbuffer, coords, sizeof(coords) / sizeof(coords[0]), color);
 }
 
-void backbuffer_fill_triangle(backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, pixel_t color)
+void backbuffer_fill_triangle(backbuffer_pixmap_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, pixel_t color)
 {
     int16_t coords[] = {
         x0, y0,
@@ -637,7 +705,7 @@ void backbuffer_fill_triangle(backbuffer_t* backbuffer, int16_t x0, int16_t y0, 
     backbuffer_fill_polygon(backbuffer, coords, sizeof(coords) / sizeof(coords[0]), color);
 }
 
-void backbuffer_draw_polygon(backbuffer_t* backbuffer, int16_t* coords, uint16_t count, pixel_t color)
+void backbuffer_draw_polygon(backbuffer_pixmap_t* backbuffer, int16_t* coords, uint16_t count, pixel_t color)
 {
     assert(coords != nullptr);
     assert((count & 1) == 0);
@@ -666,7 +734,7 @@ void backbuffer_draw_polygon(backbuffer_t* backbuffer, int16_t* coords, uint16_t
         if (y < top) top = y; else if (y > bottom) bottom = y;
     }
 
-    void (*draw_line)(backbuffer_t*, int16_t, int16_t, int16_t, int16_t, pixel_t);
+    void (*draw_line)(backbuffer_pixmap_t*, int16_t, int16_t, int16_t, int16_t, pixel_t);
 
     if (left >= x_min && right <= x_max && top >= y_min && bottom <= y_max)
     {
@@ -697,7 +765,7 @@ void backbuffer_draw_polygon(backbuffer_t* backbuffer, int16_t* coords, uint16_t
     }
 }
 
-void backbuffer_fill_polygon(backbuffer_t* backbuffer, int16_t* coords, uint16_t count, pixel_t color)
+void backbuffer_fill_polygon(backbuffer_pixmap_t* backbuffer, int16_t* coords, uint16_t count, pixel_t color)
 {
     assert(coords != nullptr);
     assert((count & 1) == 0);
@@ -756,7 +824,7 @@ void backbuffer_fill_polygon(backbuffer_t* backbuffer, int16_t* coords, uint16_t
     // Public-domain code by Darel Rex Finley, 2007
     int16_t nodeX[MAX_POLY_CORNERS];
 
-    //  Loop through the rows of the image.
+    //  Loop through the rows of the pixmap.
     for (int16_t pixelY = top; pixelY < bottom; pixelY++)
     {
         //  Build a list of nodes.
@@ -804,5 +872,169 @@ void backbuffer_fill_polygon(backbuffer_t* backbuffer, int16_t* coords, uint16_t
                 backbuffer_draw_line_horizontal_fast(backbuffer, nodeX[i], pixelY, nodeX[i + 1], color);
             }
         }
+    }
+}
+
+void backbuffer_draw_bitmap(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t y, int16_t w, int16_t h, backbuffer_bitmap_t* bitmap, pixel_t color)
+{
+    if (w <= 0 || h <= 0)
+    {
+        return;
+    }
+
+    int16_t x0 = x;
+    int16_t y0 = y;
+    int16_t x1 = x + w - 1;
+    int16_t y1 = y + h - 1;
+
+    assert(backbuffer != nullptr);
+    int16_t x_min = backbuffer->scissor_x0;
+    int16_t y_min = backbuffer->scissor_y0;
+    int16_t x_max = backbuffer->scissor_x1;
+    int16_t y_max = backbuffer->scissor_y1;
+
+    assert(bitmap != nullptr);
+    int16_t scissor_x0 = bitmap->scissor_x0;
+    int16_t scissor_y0 = bitmap->scissor_y0;
+    int16_t scissor_x1 = bitmap->scissor_x1;
+    int16_t scissor_y1 = bitmap->scissor_y1;
+
+    if (x0 >= x_min && x1 <= x_max && y0 >= y_min && y1 <= y_max)
+    {
+        // Trivial accept
+    }
+    else
+    {
+        if (x0 > x_max || x1 < x_min || y0 > y_max || y1 < y_min)
+        {
+            // Trivial reject
+            return;
+        }
+
+        // Clip
+        if (x0 < x_min) { scissor_x0 += x_min - x0; x0 = x_min; } else if (x1 > x_max) { scissor_x1 -= x1 - x_max; x1 = x_max; }
+        if (y0 < y_min) { scissor_y0 += y_min - y0; y0 = y_min; } else if (y1 > y_max) { scissor_y1 -= y1 - y_max; y1 = y_max; }
+
+        if (scissor_x1 < scissor_x0 || scissor_y1 < scissor_y0)
+        {
+            // Trivial reject
+            return;
+        }
+    }
+}
+
+void backbuffer_draw_pixmap(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t y, int16_t w, int16_t h, backbuffer_pixmap_t* pixmap)
+{
+    assert(backbuffer != pixmap);
+
+    if (w <= 0 || h <= 0)
+    {
+        return;
+    }
+
+    int16_t x0 = x;
+    int16_t y0 = y;
+    int16_t x1 = x + w - 1;
+    int16_t y1 = y + h - 1;
+
+    assert(backbuffer != nullptr);
+    int16_t x_min = backbuffer->scissor_x0;
+    int16_t y_min = backbuffer->scissor_y0;
+    int16_t x_max = backbuffer->scissor_x1;
+    int16_t y_max = backbuffer->scissor_y1;
+
+    if (x0 >= x_min && x1 <= x_max && y0 >= y_min && y1 <= y_max)
+    {
+        // Trivial accept
+    }
+    else
+    {
+        if (x0 > x_max || x1 < x_min || y0 > y_max || y1 < y_min)
+        {
+            // Trivial reject
+            return;
+        }
+
+        // Clip
+        if (x0 < x_min) x0 = x_min; else if (x1 > x_max) x1 = x_max;
+        if (y0 < y_min) y0 = y_min; else if (y1 > y_max) y1 = y_max;
+    }
+}
+
+static void backbuffer_draw_glyph_concat_bitmaps(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t y, const glyph_t* const glyph, const uint8_t* const bitmap_data, pixel_t color)
+{
+    assert(glyph != nullptr);
+    int16_t glyph_x0 = 0;
+    int16_t glyph_y0 = 0;
+
+    int16_t x0 = x + glyph->x_offset;
+    int16_t y0 = y + glyph->y_offset;
+    int16_t x1 = x0 + glyph->width - 1;
+    int16_t y1 = y0 + glyph->height - 1;
+
+    assert(backbuffer != nullptr);
+    int16_t x_min = backbuffer->scissor_x0;
+    int16_t y_min = backbuffer->scissor_y0;
+    int16_t x_max = backbuffer->scissor_x1;
+    int16_t y_max = backbuffer->scissor_y1;
+
+    if (x0 >= x_min && x1 <= x_max && y0 >= y_min && y1 <= y_max)
+    {
+        // Trivial accept
+    }
+    else
+    {
+        if (x0 > x_max || x1 < x_min || y0 > y_max || y1 < y_min)
+        {
+            // Trivial reject
+            return;
+        }
+
+        // Clip
+        if (x0 < x_min) { glyph_x0 += x_min - x0; x0 = x_min; } else if (x1 > x_max) x1 = x_max;
+        if (y0 < y_min) { glyph_y0 += y_min - y0; y0 = y_min; } else if (y1 > y_max) y1 = y_max;
+    }
+
+    assert(bitmap_data != nullptr);
+    const uint8_t* src = bitmap_data + glyph->offset;
+    uint16_t src_pitch = glyph->width;
+    uint16_t src_y_offset = glyph_y0 * src_pitch;
+
+    for(int16_t dst_y = y0; dst_y <= y1; ++dst_y, src_y_offset += src_pitch)
+    {
+        uint16_t src_offset = src_y_offset + glyph_x0;
+        for(int16_t dst_x = x0; dst_x <= x1; ++dst_x, ++src_offset)
+        {
+            uint8_t src_block = src[src_offset >> 3];
+            uint8_t src_block_mask = 1 << (7 - (src_offset & 0x7));
+            if (src_block & src_block_mask)
+            {
+                backbuffer_draw_pixel_fast(backbuffer, dst_x, dst_y, color);
+            }
+        }
+    }
+}
+
+void backbuffer_draw_text(backbuffer_pixmap_t* backbuffer, uint16_t length, const char* text, int16_t x, int16_t y, int16_t w, int16_t h, const font_t* const font, pixel_t color)
+{
+    assert(font != nullptr);
+    assert(font->format == font_concact_bitmaps);
+
+    void (*draw_glyph)(backbuffer_pixmap_t*, int16_t, int16_t, const glyph_t* const, const uint8_t* const, pixel_t) = &backbuffer_draw_glyph_concat_bitmaps;
+
+    int16_t x_start = x;
+    for(uint16_t i = 0; i < length; ++i, ++text)
+    {
+        char c = *text;
+        if (c == '\n')
+        {
+            y += font->y_advance;
+            x = x_start;
+            continue;
+        }
+        assert(c >= font->first && c <= font->last);
+        const glyph_t& glyph = font->glyphs[c - font->first];
+        draw_glyph(backbuffer, x, y, &glyph, font->data, color);
+        x += glyph.x_advance;
     }
 }
