@@ -1,5 +1,6 @@
 #include <Arduino.h>
 #include "backbuffer.h"
+#include "free_mono_12pt_7b.h"
 #include "config.h"
 
 static backbuffer_t* backbuffer = nullptr;
@@ -106,11 +107,35 @@ void loop()
         }
     }
 
-    int16_t cx = w / 2;
-    int16_t cy = h / 2;
-    int16_t dx = 400 * sina;
-    int16_t dy = 400 * cosa;
-    backbuffer_draw_line(backbuffer, cx - dx, cy - dy, cx + dx, cy + dy, pixel_yellow);
+    int16_t cx = (w + 1) / 2;
+    int16_t cy = (h + 1) / 2;
+
+    {
+        int16_t dx = 400 * sina;
+        int16_t dy = 400 * cosa;
+        backbuffer_draw_line(backbuffer, cx - dx, cy - dy, cx + dx, cy + dy, pixel_yellow);
+    }
+
+    {
+        static String s("Hello World!\nThe quick brown\nfox jumps over\nthe lazy dog.");
+        static int16_t s_left = 0;
+        static int16_t s_top = 0;
+        static int16_t s_right = 0;
+        static int16_t s_bottom = 0;
+        static int16_t s_width = 0;
+        static int16_t s_height = 0;
+        if (s_width == 0)
+        {
+            font_text_bounds(s.length(), s.c_str(), &free_mono_12pt_7b, s_left, s_top, s_right, s_bottom);
+            s_width = s_right - s_left + 1;
+            s_height = s_bottom - s_top + 1;
+        }
+
+        int16_t dx = 200 * sina + (s_width + 1) / 2;
+        int16_t dy = 200 * cosa + (s_height + 1) / 2;
+        backbuffer_draw_text(backbuffer, s.length(), s.c_str(), cx - dx, cy - dy, s_width, s_height, &free_mono_12pt_7b, pixel_magenta);
+        backbuffer_draw_rect(backbuffer, cx - dx - 1 + s_left, cy - dy - 1 + s_top, s_width + 2, s_height + 2, pixel_cyan);
+    }
 
     backbuffer_send(backbuffer);
 
