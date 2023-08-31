@@ -125,7 +125,7 @@ void loop()
     }
 
     {
-        static String s("Hello World!\nThe quick brown\nfox jumps over\nthe lazy dog.");
+        static String s("Hello World!\nSphinx of\nblack quartz\njudge my vow");
         static int16_t s_width = 0;
         static int16_t s_height = 0;
         if (s_width == 0)
