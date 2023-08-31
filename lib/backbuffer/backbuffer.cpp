@@ -961,7 +961,7 @@ void backbuffer_draw_pixmap(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t 
     }
 }
 
-static void backbuffer_draw_glyph_concat_bitmaps(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t y, const glyph_t* const glyph, const uint8_t* const bitmap_data, pixel_t color)
+static void backbuffer_draw_glyph_concat_bitmaps_fast(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t y, const glyph_t* const glyph, const uint8_t* const bitmap_data, pixel_t color)
 {
     assert(glyph != nullptr);
     int16_t glyph_x0 = 0;
@@ -972,6 +972,50 @@ static void backbuffer_draw_glyph_concat_bitmaps(backbuffer_pixmap_t* backbuffer
     int16_t x1 = x0 + glyph->width - 1;
     int16_t y1 = y0 + glyph->height - 1;
 
+    assert(bitmap_data != nullptr);
+    const uint8_t* src = bitmap_data + glyph->offset;
+    uint16_t src_pitch = glyph->width;
+    uint16_t src_y_offset = glyph_y0 * src_pitch;
+
+    for(int16_t dst_y = y0; dst_y <= y1; ++dst_y, src_y_offset += src_pitch)
+    {
+        uint16_t src_offset = src_y_offset + glyph_x0;
+        for(int16_t dst_x = x0; dst_x <= x1; ++dst_x, ++src_offset)
+        {
+            uint8_t src_block = src[src_offset >> 3];
+            uint8_t src_block_mask = 1 << (7 - (src_offset & 0x7));
+            if (src_block & src_block_mask)
+            {
+                backbuffer_draw_pixel_fast(backbuffer, dst_x, dst_y, color);
+            }
+        }
+    }
+}
+
+static void backbuffer_draw_glyph_concat_bitmaps_fast(backbuffer_pixmap_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, const glyph_t* const glyph, int16_t glyph_x0, int16_t glyph_y0, const uint8_t* const bitmap_data, pixel_t color)
+{
+    assert(bitmap_data != nullptr);
+    const uint8_t* src = bitmap_data + glyph->offset;
+    uint16_t src_pitch = glyph->width;
+    uint16_t src_y_offset = glyph_y0 * src_pitch;
+
+    for(int16_t dst_y = y0; dst_y <= y1; ++dst_y, src_y_offset += src_pitch)
+    {
+        uint16_t src_offset = src_y_offset + glyph_x0;
+        for(int16_t dst_x = x0; dst_x <= x1; ++dst_x, ++src_offset)
+        {
+            uint8_t src_block = src[src_offset >> 3];
+            uint8_t src_block_mask = 1 << (7 - (src_offset & 0x7));
+            if (src_block & src_block_mask)
+            {
+                backbuffer_draw_pixel_fast(backbuffer, dst_x, dst_y, color);
+            }
+        }
+    }
+}
+
+static void backbuffer_draw_glyph_concat_bitmaps(backbuffer_pixmap_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, const glyph_t* const glyph, int16_t glyph_x0, int16_t glyph_y0, const uint8_t* const bitmap_data, pixel_t color)
+{
     assert(backbuffer != nullptr);
     int16_t x_min = backbuffer->scissor_x0;
     int16_t y_min = backbuffer->scissor_y0;
@@ -995,24 +1039,7 @@ static void backbuffer_draw_glyph_concat_bitmaps(backbuffer_pixmap_t* backbuffer
         if (y0 < y_min) { glyph_y0 += y_min - y0; y0 = y_min; } else if (y1 > y_max) y1 = y_max;
     }
 
-    assert(bitmap_data != nullptr);
-    const uint8_t* src = bitmap_data + glyph->offset;
-    uint16_t src_pitch = glyph->width;
-    uint16_t src_y_offset = glyph_y0 * src_pitch;
-
-    for(int16_t dst_y = y0; dst_y <= y1; ++dst_y, src_y_offset += src_pitch)
-    {
-        uint16_t src_offset = src_y_offset + glyph_x0;
-        for(int16_t dst_x = x0; dst_x <= x1; ++dst_x, ++src_offset)
-        {
-            uint8_t src_block = src[src_offset >> 3];
-            uint8_t src_block_mask = 1 << (7 - (src_offset & 0x7));
-            if (src_block & src_block_mask)
-            {
-                backbuffer_draw_pixel_fast(backbuffer, dst_x, dst_y, color);
-            }
-        }
-    }
+    backbuffer_draw_glyph_concat_bitmaps_fast(backbuffer, x0, y0, x1, y1, glyph, glyph_x0, glyph_y0, bitmap_data, color);
 }
 
 void backbuffer_draw_text(backbuffer_pixmap_t* backbuffer, uint16_t length, const char* text, int16_t x, int16_t y, int16_t w, int16_t h, const font_t* const font, pixel_t color)
@@ -1020,9 +1047,39 @@ void backbuffer_draw_text(backbuffer_pixmap_t* backbuffer, uint16_t length, cons
     assert(font != nullptr);
     assert(font->format == font_concact_bitmaps);
 
-    void (*draw_glyph)(backbuffer_pixmap_t*, int16_t, int16_t, const glyph_t* const, const uint8_t* const, pixel_t) = &backbuffer_draw_glyph_concat_bitmaps;
+    y -= font->baseline;
+    int16_t x0 = x;
+    int16_t y0 = y;
+    int16_t x1 = x0 + w - 1;
+    int16_t y1 = y0 + h - 1;
 
-    int16_t x_start = x;
+    assert(backbuffer != nullptr);
+    int16_t x_min = backbuffer->scissor_x0;
+    int16_t y_min = backbuffer->scissor_y0;
+    int16_t x_max = backbuffer->scissor_x1;
+    int16_t y_max = backbuffer->scissor_y1;
+
+    void (*draw_glyph)(backbuffer_pixmap_t*, int16_t, int16_t, int16_t, int16_t, const glyph_t* const, int16_t, int16_t, const uint8_t* const, pixel_t);
+
+    if (x0 >= x_min && x1 <= x_max && y0 >= y_min && y1 <= y_max)
+    {
+        // Trivial accept
+        draw_glyph = &backbuffer_draw_glyph_concat_bitmaps_fast;
+    }
+    else
+    {
+        if (x0 > x_max || x1 < x_min || y0 > y_max || y1 < y_min)
+        {
+            // Trivial reject
+            return;
+        }
+
+        // Clip
+        draw_glyph = &backbuffer_draw_glyph_concat_bitmaps;
+    }
+
+    y += font->baseline;
+    int16_t x_start = x0;
     for(uint16_t i = 0; i < length; ++i, ++text)
     {
         char c = *text;
@@ -1032,9 +1089,17 @@ void backbuffer_draw_text(backbuffer_pixmap_t* backbuffer, uint16_t length, cons
             x = x_start;
             continue;
         }
+        if (c == '\r')
+        {
+            continue;
+        }
         assert(c >= font->first && c <= font->last);
         const glyph_t& glyph = font->glyphs[c - font->first];
-        draw_glyph(backbuffer, x, y, &glyph, font->data, color);
+        x0 = x + glyph.x_offset;
+        y0 = y + glyph.y_offset;
+        x1 = x0 + glyph.width - 1;
+        y1 = y0 + glyph.height - 1;
+        draw_glyph(backbuffer, x0, y0, x1, y1, &glyph, 0, 0, font->data, color);
         x += glyph.x_advance;
     }
 }
