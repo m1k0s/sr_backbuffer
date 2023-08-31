@@ -894,10 +894,10 @@ void backbuffer_draw_bitmap(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t 
     int16_t y_max = backbuffer->scissor_y1;
 
     assert(bitmap != nullptr);
-    int16_t scissor_x0 = bitmap->scissor_x0;
-    int16_t scissor_y0 = bitmap->scissor_y0;
-    int16_t scissor_x1 = bitmap->scissor_x1;
-    int16_t scissor_y1 = bitmap->scissor_y1;
+    int16_t bitmap_x0 = bitmap->scissor_x0;
+    int16_t bitmap_y0 = bitmap->scissor_y0;
+    int16_t bitmap_x1 = bitmap->scissor_x1;
+    int16_t bitmap_y1 = bitmap->scissor_y1;
 
     if (x0 >= x_min && x1 <= x_max && y0 >= y_min && y1 <= y_max)
     {
@@ -912,13 +912,31 @@ void backbuffer_draw_bitmap(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t 
         }
 
         // Clip
-        if (x0 < x_min) { scissor_x0 += x_min - x0; x0 = x_min; } else if (x1 > x_max) { scissor_x1 -= x1 - x_max; x1 = x_max; }
-        if (y0 < y_min) { scissor_y0 += y_min - y0; y0 = y_min; } else if (y1 > y_max) { scissor_y1 -= y1 - y_max; y1 = y_max; }
+        if (x0 < x_min) { bitmap_x0 += x_min - x0; x0 = x_min; } else if (x1 > x_max) { bitmap_x1 -= x1 - x_max; x1 = x_max; }
+        if (y0 < y_min) { bitmap_y0 += y_min - y0; y0 = y_min; } else if (y1 > y_max) { bitmap_y1 -= y1 - y_max; y1 = y_max; }
 
-        if (scissor_x1 < scissor_x0 || scissor_y1 < scissor_y0)
+        if (bitmap_x1 < bitmap_x0 || bitmap_y1 < bitmap_y0)
         {
             // Trivial reject
             return;
+        }
+    }
+
+    const uint8_t* src = bitmap->buffer;
+    uint16_t src_pitch = bitmap->pitch;
+    src += bitmap_y0 * src_pitch;
+
+    for(int16_t dst_y = y0; dst_y <= y1; ++dst_y, src += src_pitch)
+    {
+        uint16_t src_offset = bitmap_x0;
+        for(int16_t dst_x = x0; dst_x <= x1; ++dst_x, ++src_offset)
+        {
+            uint8_t src_block = *(src + (src_offset >> 3));
+            uint8_t src_block_mask = 1 << (src_offset & 0x7);
+            if (src_block & src_block_mask)
+            {
+                backbuffer_draw_pixel_fast(backbuffer, dst_x, dst_y, color);
+            }
         }
     }
 }

@@ -1,9 +1,11 @@
 #include <Arduino.h>
 #include "backbuffer.h"
 #include "free_mono_12pt_7b.h"
+#include "gear.xbm"
 #include "config.h"
 
 static backbuffer_t* backbuffer = nullptr;
+static backbuffer_bitmap_t* bitmap = nullptr;
 
 void led_task(void *param);
 
@@ -20,6 +22,8 @@ void setup()
     backbuffer = backbuffer_create(backbuffer_rotation_270);
     backbuffer_clear(backbuffer, pixel_black);
     backbuffer_scissor(backbuffer, 16, 16, backbuffer->width - 1 - 16, backbuffer->height - 1 - 16);
+
+    bitmap = backbuffer_create_bitmap(gear_width, gear_height, (uint8_t*)gear_bits);
 }
 
 void loop()
@@ -133,6 +137,12 @@ void loop()
         int16_t dy = 150 * cosa + (s_height + 1) / 2;
         backbuffer_draw_text(backbuffer, s.length(), s.c_str(), cx - dx, cy - dy, s_width, s_height, &free_mono_12pt_7b, pixel_magenta);
         backbuffer_draw_rect(backbuffer, cx - dx - 1, cy - dy - free_mono_12pt_7b.baseline - 1, s_width + 2, s_height + 2, pixel_green);
+    }
+
+    {
+        int16_t dx = 150 * sina - (bitmap->width + 1) / 2;
+        int16_t dy = 150 * cosa - (bitmap->height + 1) / 2;
+        backbuffer_draw_bitmap(backbuffer, cx + dx, cy + dy, bitmap->width, bitmap->height, bitmap, pixel_white);
     }
 
     {
