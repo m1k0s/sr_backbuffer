@@ -26,7 +26,8 @@ struct font_t
     uint8_t first;              ///< ASCII extents (first char)
     uint8_t last;               ///< ASCII extents (last char)
     uint8_t y_advance;          ///< Newline distance (y axis)
+    uint8_t baseline;           ///< distance (y axis)
     font_data_format_t format;  ///< Glyph bitmap data format
 };
 
-void font_text_bounds(uint16_t length, const char* text, const font_t* const font, int16_t& left, int16_t& top, int16_t& right, int16_t& bottom);
+void font_text_bounds(uint16_t length, const char* text, const font_t* const font, int16_t& w, int16_t& h);
