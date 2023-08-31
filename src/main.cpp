@@ -134,6 +134,17 @@ void loop()
         backbuffer_draw_text(backbuffer, s.length(), s.c_str(), cx - dx, cy - dy, s_width, s_height, &free_mono_12pt_7b, pixel_magenta);
         backbuffer_draw_rect(backbuffer, cx - dx - 1, cy - dy - free_mono_12pt_7b.baseline - 1, s_width + 2, s_height + 2, pixel_green);
     }
+
+    {
+        char buffer[4];
+        snprintf(buffer, sizeof(buffer), "%2d", (int32_t)(fps + 0.5f));
+        static int16_t s_width = 0;
+        static int16_t s_height = 0;
+        if (s_width == 0)
+        {
+            font_text_bounds(2, "30", &free_mono_12pt_7b, s_width, s_height);
+        }
+        backbuffer_draw_text(backbuffer, 2, buffer, backbuffer->scissor_x1 - s_width, backbuffer->scissor_y0 + free_mono_12pt_7b.baseline, s_width, s_height, &free_mono_12pt_7b, pixel_white);
     }
 
     backbuffer_send(backbuffer);
