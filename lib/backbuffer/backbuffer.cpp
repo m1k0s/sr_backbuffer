@@ -200,11 +200,12 @@ static void backbuffer_draw_line_horizontal_fast(backbuffer_pixmap_t* backbuffer
 void backbuffer_draw_line_horizontal(backbuffer_pixmap_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, pixel_t color)
 {
     assert(backbuffer != nullptr);
-    assert(x0 <= x1);
     int16_t x_min = backbuffer->scissor_x0;
     int16_t y_min = backbuffer->scissor_y0;
     int16_t x_max = backbuffer->scissor_x1;
     int16_t y_max = backbuffer->scissor_y1;
+
+    if (x0 > x1) { int16_t tmp = x1; x1 = x0; x0 = tmp; }
 
     if (x0 >= x_min && x1 <= x_max && y0 >= y_min && y0 <= y_max)
     {
@@ -244,11 +245,12 @@ static void backbuffer_draw_line_vertical_fast(backbuffer_pixmap_t* backbuffer, 
 void backbuffer_draw_line_vertical(backbuffer_pixmap_t* backbuffer, int16_t x0, int16_t y0, int16_t y1, pixel_t color)
 {
     assert(backbuffer != nullptr);
-    assert(y0 <= y1);
     int16_t x_min = backbuffer->scissor_x0;
     int16_t y_min = backbuffer->scissor_y0;
     int16_t x_max = backbuffer->scissor_x1;
     int16_t y_max = backbuffer->scissor_y1;
+
+    if (y0 > y1) { int16_t tmp = y1; y1 = y0; y0 = tmp; }
 
     if (x0 >= x_min && x0 <= x_max && y0 >= y_min && y1 <= y_max)
     {
