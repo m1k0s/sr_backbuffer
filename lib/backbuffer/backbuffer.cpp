@@ -16,8 +16,8 @@ backbuffer_t* backbuffer_create(backbuffer_rotation_t rotation)
     backbuffer->size = backbuffer->pitch * backbuffer->height;
 
     backbuffer->buffer = (uint8_t*)ps_malloc(backbuffer->size);
-    backbuffer->buffer_external = false;
     assert(backbuffer->buffer != nullptr);
+    backbuffer->buffer_external = false;
 
     backbuffer_scissor_reset(backbuffer);
 
@@ -37,64 +37,64 @@ void backbuffer_send(backbuffer_t* backbuffer)
     lcd_push_colors((pixel_t*)backbuffer->buffer, backbuffer->size * 2);
 }
 
-backbuffer_bitmap_t* backbuffer_create_bitmap(int16_t w, int16_t h, uint8_t* bitmap)
+backbuffer_bitmap_t* backbuffer_create_bitmap(int16_t w, int16_t h, uint8_t* bitmap_data)
 {
     assert(w > 0);
     assert(h > 0);
 
-    backbuffer_bitmap_t* backbuffer = (backbuffer_bitmap_t*)malloc(sizeof(backbuffer_bitmap_t));
-    assert(backbuffer != nullptr);
+    backbuffer_bitmap_t* bitmap = (backbuffer_bitmap_t*)malloc(sizeof(backbuffer_bitmap_t));
+    assert(bitmap != nullptr);
 
-    backbuffer->width = w;
-    backbuffer->height = h;
-    backbuffer->pitch = (backbuffer->width + 7) / 8;
-    backbuffer->size = backbuffer->pitch * backbuffer->height;
+    bitmap->width = w;
+    bitmap->height = h;
+    bitmap->pitch = (bitmap->width + 7) / 8;
+    bitmap->size = bitmap->pitch * bitmap->height;
 
     if (bitmap != nullptr)
     {
-        backbuffer->buffer = bitmap;
-        backbuffer->buffer_external = true;
+        bitmap->buffer = bitmap_data;
+        bitmap->buffer_external = true;
     }
     else
     {
-        backbuffer->buffer = (uint8_t*)malloc(backbuffer->size);
-        backbuffer->buffer_external = false;
-        assert(backbuffer->buffer != nullptr);
+        bitmap->buffer = (uint8_t*)malloc(bitmap->size);
+        assert(bitmap->buffer != nullptr);
+        bitmap->buffer_external = false;
     }
 
-    backbuffer_scissor_reset(backbuffer);
+    backbuffer_scissor_reset(bitmap);
 
-    return backbuffer;
+    return bitmap;
 }
 
-backbuffer_pixmap_t* backbuffer_create_pixmap(int16_t w, int16_t h, uint8_t* pixmap)
+backbuffer_pixmap_t* backbuffer_create_pixmap(int16_t w, int16_t h, uint8_t* pixmap_data)
 {
     assert(w > 0);
     assert(h > 0);
 
-    backbuffer_pixmap_t* backbuffer = (backbuffer_pixmap_t*)malloc(sizeof(backbuffer_pixmap_t));
-    assert(backbuffer != nullptr);
+    backbuffer_pixmap_t* pixmap = (backbuffer_pixmap_t*)malloc(sizeof(backbuffer_pixmap_t));
+    assert(pixmap != nullptr);
 
-    backbuffer->width = w;
-    backbuffer->height = h;
-    backbuffer->pitch = sizeof(pixel_t) * backbuffer->width;
-    backbuffer->size = backbuffer->pitch * backbuffer->height;
+    pixmap->width = w;
+    pixmap->height = h;
+    pixmap->pitch = sizeof(pixel_t) * pixmap->width;
+    pixmap->size = pixmap->pitch * pixmap->height;
 
     if (pixmap != nullptr)
     {
-        backbuffer->buffer = pixmap;
-        backbuffer->buffer_external = true;
+        pixmap->buffer = pixmap_data;
+        pixmap->buffer_external = true;
     }
     else
     {
-        backbuffer->buffer = (uint8_t*)malloc(backbuffer->size);
-        backbuffer->buffer_external = false;
-        assert(backbuffer->buffer != nullptr);
+        pixmap->buffer = (uint8_t*)malloc(pixmap->size);
+        assert(pixmap->buffer != nullptr);
+        pixmap->buffer_external = false;
     }
 
-    backbuffer_scissor_reset(backbuffer);
+    backbuffer_scissor_reset(pixmap);
 
-    return backbuffer;
+    return pixmap;
 }
 
 void backbuffer_destroy(backbuffer_base_t* backbuffer)

@@ -44,8 +44,8 @@ backbuffer_t* backbuffer_create(backbuffer_rotation_t rotation);
 void backbuffer_destroy(backbuffer_t* backbuffer);
 void backbuffer_send(backbuffer_t* backbuffer);
 
-backbuffer_bitmap_t* backbuffer_create_bitmap(int16_t w, int16_t h, uint8_t* bitmap = nullptr);
-backbuffer_pixmap_t* backbuffer_create_pixmap(int16_t w, int16_t h, uint8_t* pixmap = nullptr);
+backbuffer_bitmap_t* backbuffer_create_bitmap(int16_t w, int16_t h, uint8_t* bitmap_data = nullptr);
+backbuffer_pixmap_t* backbuffer_create_pixmap(int16_t w, int16_t h, uint8_t* pixmap_data = nullptr);
 void backbuffer_destroy(backbuffer_base_t* backbuffer);
 
 void backbuffer_scissor_reset(backbuffer_base_t* backbuffer);
