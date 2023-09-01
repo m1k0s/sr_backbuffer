@@ -13,9 +13,7 @@ backbuffer_t* backbuffer_create(backbuffer_rotation_t rotation)
     lcd_set_rotation(rotation, &backbuffer->width, &backbuffer->height);
 
     backbuffer->pitch = sizeof(pixel_t) * backbuffer->width;
-    backbuffer->size = backbuffer->pitch * backbuffer->height;
-
-    backbuffer->buffer = (uint8_t*)ps_malloc(backbuffer->size);
+    backbuffer->buffer = (uint8_t*)ps_malloc(backbuffer->pitch * backbuffer->height);
     assert(backbuffer->buffer != nullptr);
     backbuffer->buffer_external = false;
 
@@ -34,7 +32,7 @@ void backbuffer_send(backbuffer_t* backbuffer)
 {
     assert(backbuffer != nullptr);
     lcd_address_set(0, 0, backbuffer->width - 1, backbuffer->height - 1);
-    lcd_push_colors((pixel_t*)backbuffer->buffer, backbuffer->size * 2);
+    lcd_push_colors((pixel_t*)backbuffer->buffer, backbuffer->width * backbuffer->height);
 }
 
 backbuffer_bitmap_t* backbuffer_create_bitmap(int16_t w, int16_t h, uint8_t* bitmap_data)
@@ -50,7 +48,6 @@ backbuffer_bitmap_t* backbuffer_create_bitmap(int16_t w, int16_t h, uint8_t* bit
     bitmap->width = w;
     bitmap->height = h;
     bitmap->pitch = (bitmap->width + 7) / 8;
-    bitmap->size = bitmap->pitch * bitmap->height;
 
     if (bitmap_data != nullptr)
     {
@@ -59,7 +56,7 @@ backbuffer_bitmap_t* backbuffer_create_bitmap(int16_t w, int16_t h, uint8_t* bit
     }
     else
     {
-        bitmap->buffer = (uint8_t*)malloc(bitmap->size);
+        bitmap->buffer = (uint8_t*)malloc(bitmap->pitch * bitmap->height);
         assert(bitmap->buffer != nullptr);
         bitmap->buffer_external = false;
     }
@@ -82,7 +79,6 @@ backbuffer_pixmap_t* backbuffer_create_pixmap(int16_t w, int16_t h, uint8_t* pix
     pixmap->width = w;
     pixmap->height = h;
     pixmap->pitch = sizeof(pixel_t) * pixmap->width;
-    pixmap->size = pixmap->pitch * pixmap->height;
 
     if (pixmap_data != nullptr)
     {
@@ -91,7 +87,7 @@ backbuffer_pixmap_t* backbuffer_create_pixmap(int16_t w, int16_t h, uint8_t* pix
     }
     else
     {
-        pixmap->buffer = (uint8_t*)malloc(pixmap->size);
+        pixmap->buffer = (uint8_t*)malloc(pixmap->pitch * pixmap->height);
         assert(pixmap->buffer != nullptr);
         pixmap->buffer_external = false;
     }
@@ -251,7 +247,7 @@ static void backbuffer_draw_line_vertical_fast(backbuffer_pixmap_t* backbuffer, 
     assert(y0 <= y1);
     assert(x0 >= backbuffer->scissor_x0 && x0 <= backbuffer->scissor_x1);
     assert(y0 >= backbuffer->scissor_y0 && y1 <= backbuffer->scissor_y1);
-    size_t pitch = backbuffer->pitch;
+    uint16_t pitch = backbuffer->pitch;
     uint8_t* buffer = backbuffer->buffer;
     buffer += pitch * y0;
     buffer += sizeof(pixel_t) * x0;
@@ -966,9 +962,9 @@ void backbuffer_draw_bitmap(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t 
         }
     }
 
-    const uint8_t* src = bitmap->buffer;
     uint16_t src_pitch = bitmap->pitch;
-    src += bitmap_y0 * src_pitch;
+    const uint8_t* src = bitmap->buffer;
+    src += src_pitch * bitmap_y0;
 
     for(int16_t dst_y = y0; dst_y <= y1; ++dst_y, src += src_pitch)
     {

@@ -18,7 +18,6 @@ struct backbuffer_base_t
     uint16_t width;
     uint16_t height;
     uint16_t pitch;
-    uint16_t size;
 
     uint16_t scissor_x0;
     uint16_t scissor_y0;
