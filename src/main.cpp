@@ -7,6 +7,7 @@
 
 static backbuffer_t* backbuffer = nullptr;
 static backbuffer_bitmap_t* bitmap = nullptr;
+static backbuffer_pixmap_t* pixmap = nullptr;
 
 void led_task(void *param);
 
@@ -25,6 +26,9 @@ void setup()
     backbuffer_scissor(backbuffer, 16, 16, backbuffer->width - 1 - 16, backbuffer->height - 1 - 16);
 
     bitmap = backbuffer_create_bitmap(gear_width, gear_height, (uint8_t*)gear_bits);
+
+    pixmap = backbuffer_create_pixmap(100, 100);
+    backbuffer_clear(pixmap, pixel_cyan);
 }
 
 void loop()
@@ -50,6 +54,7 @@ void loop()
     test_shapes(backbuffer, sina, cosa);
     test_text(backbuffer, sina, cosa, &free_mono_12pt_7b);
     test_bitmap(backbuffer, sina, cosa, bitmap);
+    test_pixmap(backbuffer, sina, cosa, pixmap);
 
     {
         char buffer[4];

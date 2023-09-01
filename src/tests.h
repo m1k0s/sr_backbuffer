@@ -103,3 +103,12 @@ void test_bitmap(backbuffer_pixmap_t* backbuffer, float sina, float cosa, backbu
     int16_t dy = 150 * cosa - (bitmap->height + 1) / 2;
     backbuffer_draw_bitmap(backbuffer, cx + dx, cy + dy, bitmap->width, bitmap->height, bitmap, pixel_white);
 }
+
+void test_pixmap(backbuffer_pixmap_t* backbuffer, float sina, float cosa, backbuffer_pixmap_t* pixmap)
+{
+    int16_t cx = (backbuffer->scissor_x0 + backbuffer->scissor_x1 + 1) / 2;
+    int16_t cy = (backbuffer->scissor_y0 + backbuffer->scissor_y1 + 1) / 2;
+    int16_t dx = 50 * sina - (pixmap->width + 1) / 2;
+    int16_t dy = 50 * cosa - (pixmap->height + 1) / 2;
+    backbuffer_draw_pixmap(backbuffer, cx + dx, cy + dy, pixmap->width, pixmap->height, pixmap);
+}
