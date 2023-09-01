@@ -48,7 +48,7 @@ void loop()
     backbuffer_clear(backbuffer, pixel_black);
 
     test_shapes(backbuffer, sina, cosa);
-    test_text(backbuffer, sina, cosa);
+    test_text(backbuffer, sina, cosa, &free_mono_12pt_7b);
     test_bitmap(backbuffer, sina, cosa, bitmap);
 
     {

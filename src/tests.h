@@ -1,3 +1,4 @@
+#include "WString.h"
 #include "backbuffer.h"
 
 void test_shapes(backbuffer_pixmap_t* backbuffer, float sina, float cosa)
@@ -76,22 +77,22 @@ void test_shapes(backbuffer_pixmap_t* backbuffer, float sina, float cosa)
     backbuffer_draw_line(backbuffer, cx - dx, cy - dy, cx + dx, cy + dy, pixel_yellow);
 }
 
-void test_text(backbuffer_pixmap_t* backbuffer, float sina, float cosa)
+void test_text(backbuffer_pixmap_t* backbuffer, float sina, float cosa, const font_t* const font)
 {
     static String s("Hello World!\nSphinx of\nblack quartz\njudge my vow");
     static int16_t s_width = 0;
     static int16_t s_height = 0;
     if (s_width == 0)
     {
-        font_text_bounds(s.length(), s.c_str(), &free_mono_12pt_7b, s_width, s_height);
+        font_text_bounds(s.length(), s.c_str(), font, s_width, s_height);
     }
 
     int16_t cx = (backbuffer->scissor_x0 + backbuffer->scissor_x1 + 1) / 2;
     int16_t cy = (backbuffer->scissor_y0 + backbuffer->scissor_y1 + 1) / 2;
     int16_t dx = 150 * sina + (s_width + 1) / 2;
     int16_t dy = 150 * cosa + (s_height + 1) / 2;
-    backbuffer_draw_text(backbuffer, s.length(), s.c_str(), cx - dx, cy - dy, s_width, s_height, &free_mono_12pt_7b, pixel_magenta);
-    backbuffer_draw_rect(backbuffer, cx - dx - 1, cy - dy - free_mono_12pt_7b.baseline - 1, s_width + 2, s_height + 2, pixel_green);
+    backbuffer_draw_text(backbuffer, s.length(), s.c_str(), cx - dx, cy - dy, s_width, s_height, font, pixel_magenta);
+    backbuffer_draw_rect(backbuffer, cx - dx - 1, cy - dy - font->baseline - 1, s_width + 2, s_height + 2, pixel_green);
 }
 
 void test_bitmap(backbuffer_pixmap_t* backbuffer, float sina, float cosa, backbuffer_bitmap_t* bitmap)
