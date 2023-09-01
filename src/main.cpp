@@ -27,8 +27,9 @@ void setup()
 
     bitmap = backbuffer_create_bitmap(gear_width, gear_height, (uint8_t*)gear_bits);
 
-    pixmap = backbuffer_create_pixmap(100, 100);
+    pixmap = backbuffer_create_pixmap(gear_width + 4, gear_height + 4);
     backbuffer_clear(pixmap, pixel_cyan);
+    backbuffer_draw_bitmap(pixmap, 2, 2, bitmap->width, bitmap->height, bitmap, pixel_magenta);
 }
 
 void loop()
