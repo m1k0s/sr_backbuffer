@@ -39,8 +39,10 @@ void backbuffer_send(backbuffer_t* backbuffer)
 
 backbuffer_bitmap_t* backbuffer_create_bitmap(int16_t w, int16_t h, uint8_t* bitmap_data)
 {
-    assert(w > 0);
-    assert(h > 0);
+    if (w <= 0 || h <= 0)
+    {
+        return nullptr;
+    }
 
     backbuffer_bitmap_t* bitmap = (backbuffer_bitmap_t*)malloc(sizeof(backbuffer_bitmap_t));
     assert(bitmap != nullptr);
@@ -69,8 +71,10 @@ backbuffer_bitmap_t* backbuffer_create_bitmap(int16_t w, int16_t h, uint8_t* bit
 
 backbuffer_pixmap_t* backbuffer_create_pixmap(int16_t w, int16_t h, uint8_t* pixmap_data)
 {
-    assert(w > 0);
-    assert(h > 0);
+    if (w <= 0 || h <= 0)
+    {
+        return nullptr;
+    }
 
     backbuffer_pixmap_t* pixmap = (backbuffer_pixmap_t*)malloc(sizeof(backbuffer_pixmap_t));
     assert(pixmap != nullptr);
