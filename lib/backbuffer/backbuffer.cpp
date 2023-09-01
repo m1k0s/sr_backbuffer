@@ -52,7 +52,7 @@ backbuffer_bitmap_t* backbuffer_create_bitmap(int16_t w, int16_t h, uint8_t* bit
     bitmap->pitch = (bitmap->width + 7) / 8;
     bitmap->size = bitmap->pitch * bitmap->height;
 
-    if (bitmap != nullptr)
+    if (bitmap_data != nullptr)
     {
         bitmap->buffer = bitmap_data;
         bitmap->buffer_external = true;
@@ -84,7 +84,7 @@ backbuffer_pixmap_t* backbuffer_create_pixmap(int16_t w, int16_t h, uint8_t* pix
     pixmap->pitch = sizeof(pixel_t) * pixmap->width;
     pixmap->size = pixmap->pitch * pixmap->height;
 
-    if (pixmap != nullptr)
+    if (pixmap_data != nullptr)
     {
         pixmap->buffer = pixmap_data;
         pixmap->buffer_external = true;
