@@ -1002,6 +1002,12 @@ void backbuffer_draw_pixmap(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t 
     int16_t x_max = backbuffer->scissor_x1;
     int16_t y_max = backbuffer->scissor_y1;
 
+    assert(pixmap != nullptr);
+    int16_t pixmap_x0 = pixmap->scissor_x0;
+    int16_t pixmap_y0 = pixmap->scissor_y0;
+    int16_t pixmap_x1 = pixmap->scissor_x1;
+    int16_t pixmap_y1 = pixmap->scissor_y1;
+
     if (x0 >= x_min && x1 <= x_max && y0 >= y_min && y1 <= y_max)
     {
         // Trivial accept
@@ -1015,8 +1021,61 @@ void backbuffer_draw_pixmap(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t 
         }
 
         // Clip
-        if (x0 < x_min) x0 = x_min; else if (x1 > x_max) x1 = x_max;
-        if (y0 < y_min) y0 = y_min; else if (y1 > y_max) y1 = y_max;
+        if (x0 < x_min) { pixmap_x0 += x_min - x0; x0 = x_min; } else if (x1 > x_max) { pixmap_x1 -= x1 - x_max; x1 = x_max; }
+        if (y0 < y_min) { pixmap_y0 += y_min - y0; y0 = y_min; } else if (y1 > y_max) { pixmap_y1 -= y1 - y_max; y1 = y_max; }
+
+        if (pixmap_x1 < pixmap_x0 || pixmap_y1 < pixmap_y0)
+        {
+            // Trivial reject
+            return;
+        }
+    }
+
+    uint16_t pitch = backbuffer->pitch;
+    uint8_t* buffer = backbuffer->buffer;
+    buffer += pitch * y0;
+    buffer += sizeof(pixel_t) * x0;
+
+    uint16_t src_pitch = pixmap->pitch;
+    uint8_t* src = pixmap->buffer;
+    src += src_pitch * pixmap_y0;
+    src += sizeof(pixel_t) * pixmap_x0;
+
+    uint16_t dx = x1 - x0 + 1;
+    // dx *= sizeof(pixel_t);
+
+    for (int16_t dst_y = y0; dst_y <= y1; ++dst_y, buffer += pitch, src += src_pitch)
+    {
+        // memcpy(buffer, src, dx);
+        pixel_t* d = (pixel_t*)buffer;
+        pixel_t* s = (pixel_t*)src;
+        assert(d >= (pixel_t*)(backbuffer->buffer));
+        assert(d + dx <= (pixel_t*)(backbuffer->buffer + backbuffer->pitch * backbuffer->height));
+        assert(s >= (pixel_t*)(pixmap->buffer));
+        assert(s + dx <= (pixel_t*)(pixmap->buffer + pixmap->pitch * pixmap->height));
+        switch (dx & 7)
+        {
+        case 0: *d++ = *s++;
+        case 7: *d++ = *s++;
+        case 6: *d++ = *s++;
+        case 5: *d++ = *s++;
+        case 4: *d++ = *s++;
+        case 3: *d++ = *s++;
+        case 2: *d++ = *s++;
+        case 1: *d++ = *s++;
+        }
+        int16_t n = (dx + 7) >> 3;
+        while (--n > 0)
+        {
+            *d++ = *s++;
+            *d++ = *s++;
+            *d++ = *s++;
+            *d++ = *s++;
+            *d++ = *s++;
+            *d++ = *s++;
+            *d++ = *s++;
+            *d++ = *s++;
+        }
     }
 }
 
