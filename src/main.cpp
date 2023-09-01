@@ -58,7 +58,7 @@ void loop()
         static int16_t s_height = 0;
         if (s_width == 0)
         {
-            font_text_bounds(2, "30", &free_mono_12pt_7b, s_width, s_height);
+            font_text_bounds(&free_mono_12pt_7b, 2, "30", s_width, s_height);
         }
         backbuffer_draw_text(backbuffer, 2, buffer, backbuffer->scissor_x1 - s_width, backbuffer->scissor_y0 + free_mono_12pt_7b.baseline, s_width, s_height, &free_mono_12pt_7b, pixel_white);
     }

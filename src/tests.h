@@ -84,7 +84,7 @@ void test_text(backbuffer_pixmap_t* backbuffer, float sina, float cosa, const fo
     static int16_t s_height = 0;
     if (s_width == 0)
     {
-        font_text_bounds(s.length(), s.c_str(), font, s_width, s_height);
+        font_text_bounds(font, s.length(), s.c_str(), s_width, s_height);
     }
 
     int16_t cx = (backbuffer->scissor_x0 + backbuffer->scissor_x1 + 1) / 2;

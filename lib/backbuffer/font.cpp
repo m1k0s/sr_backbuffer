@@ -1,7 +1,7 @@
 #include <assert.h>
 #include "font.h"
 
-void font_text_bounds(uint16_t length, const char* text, const font_t* const font, int16_t& w, int16_t& h)
+void font_text_bounds(const font_t* const font, uint16_t length, const char* text, int16_t& w, int16_t& h)
 {
     assert(font != nullptr);
 
