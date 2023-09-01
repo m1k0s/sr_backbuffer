@@ -1,8 +1,8 @@
 #include <Arduino.h>
 #include "backbuffer.h"
-#include "free_mono_12pt_7b.h"
-#include "gear.xbm"
 #include "config.h"
+#include "fonts/free_mono_12pt_7b.h"
+#include "bitmaps/gear.xbm"
 
 static backbuffer_t* backbuffer = nullptr;
 static backbuffer_bitmap_t* bitmap = nullptr;
