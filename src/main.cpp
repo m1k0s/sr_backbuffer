@@ -5,11 +5,15 @@
 #include "bitmaps/gear.xbm"
 #include "tests.h"
 
+const backbuffer_rotation_t backbuffer_rotation = backbuffer_rotation_90;
 static backbuffer_t* backbuffer = nullptr;
 static backbuffer_bitmap_t* bitmap = nullptr;
 static backbuffer_pixmap_t* pixmap = nullptr;
+static float cosa = 1.0f;
+static float sina = 0.0f;
 
 void led_task(void *param);
+void angle_task(void *param);
 
 void setup()
 {
@@ -17,10 +21,11 @@ void setup()
     delay(3000);
 
     xTaskCreatePinnedToCore(led_task, "led_task", 1024, NULL, 1, NULL, 0);
+    xTaskCreatePinnedToCore(angle_task, "angle_task", 1024, (void*)backbuffer_rotation, 1, NULL, 0);
 
     pinMode(PIN_BAT_VOLT, ANALOG);
 
-    backbuffer = backbuffer_create(backbuffer_rotation_270);
+    backbuffer = backbuffer_create(backbuffer_rotation);
     backbuffer_clear(backbuffer, pixel_black);
     backbuffer_scissor(backbuffer, 16, 16, backbuffer->width - 1 - 16, backbuffer->height - 1 - 16);
 
@@ -44,11 +49,6 @@ void loop()
         fps = fps * 0.9f + (1000.0f / deltaMillis) * 0.1f;
     }
 
-    static int16_t a = 270;
-    float cosa = cosf(a * M_PI / 180.0f);
-    float sina = sinf(a * M_PI / 180.0f);
-    if (++a == 360) a = 0;
-
     backbuffer_clear(backbuffer, pixel_black);
 
     test_shapes(backbuffer, sina, cosa);
@@ -70,23 +70,39 @@ void loop()
 
     backbuffer_send(backbuffer);
 
-    const uint32_t FRAME_TIME_CAP_MILLIS = 33;
     // Work out how long everything up till now took in this frame and delay appropriately
     uint32_t frameMillis = millis() - thisMillis;
-    if (frameMillis < FRAME_TIME_CAP_MILLIS)
-    {
-        delay(FRAME_TIME_CAP_MILLIS - frameMillis);
-    }
+    const uint32_t FRAME_TIME_CAP_MILLIS = 33;
+    delay(FRAME_TIME_CAP_MILLIS > frameMillis ? FRAME_TIME_CAP_MILLIS - frameMillis : 1);
 }
 
 void led_task(void *param)
 {
     pinMode(PIN_LED, OUTPUT);
-    while (1) {
+    for (;;)
+    {
         digitalWrite(PIN_LED, 1);
         delay(20);
 
         digitalWrite(PIN_LED, 0);
         delay(980);
+    }
+}
+
+void angle_task(void *param)
+{
+    int16_t a = (int16_t)((size_t)param);
+    for (;;)
+    {
+        uint32_t startMillis = millis();
+
+        cosa = cosf(a * M_PI / 180.0f);
+        sina = sinf(a * M_PI / 180.0f);
+        if (++a == 360) a = 0;
+
+        // Work out how long everything up till now took in this frame and delay appropriately
+        const uint32_t FRAME_TIME_CAP_MILLIS = 17;
+        uint32_t elapsedMillis = millis() - startMillis;
+        delay(FRAME_TIME_CAP_MILLIS > elapsedMillis ? FRAME_TIME_CAP_MILLIS - elapsedMillis : 1);
     }
 }
