@@ -35,34 +35,6 @@ typedef struct
     uint8_t len;
 } lcd_cmd_t;
 
-const static lcd_cmd_t rm67162_spi_init[] = {
-    {0xFE, {0x00}, 0x01}, // PAGE
-    // {0x35, {0x00},        0x00}, //TE ON
-    // {0x34, {0x00},        0x00}, //TE OFF
-    {0x36, {0x00}, 0x01}, // Scan Direction Control
-    {0x3A, {0x75}, 0x01}, // Interface Pixel Format 16bit/pixel
-    // {0x3A, {0x76},        0x01}, //Interface Pixel Format    18bit/pixel
-    // {0x3A, {0x77},        0x01}, //Interface Pixel Format    24bit/pixel
-    {0x51, {0x00}, 0x01},        // Write Display Brightness MAX_VAL=0XFF
-    {0x11, {0x00}, 0x01 | 0x80}, // Sleep Out
-    {0x29, {0x00}, 0x01 | 0x80}, // Display on
-    {0x51, {0xD0}, 0x01},        // Write Display Brightness    MAX_VAL=0XFF
-};
-
-const static lcd_cmd_t rm67162_qspi_init[] = {
-    {0x11, {0x00}, 0x80}, // Sleep Out
-    // {0x44, {0x01, 0x66},        0x02}, //Set_Tear_Scanline
-    // {0x35, {0x00},        0x00}, //TE ON
-    // {0x34, {0x00},        0x00}, //TE OFF
-    // {0x36, {0x00},        0x01}, //Scan Direction Control
-    {0x3A, {0x55}, 0x01}, // Interface Pixel Format 16bit/pixel
-    // {0x3A, {0x66},        0x01}, //Interface Pixel Format    18bit/pixel
-    // {0x3A, {0x77},        0x01}, //Interface Pixel Format    24bit/pixel
-    {0x51, {0x00}, 0x01}, // Write Display Brightness MAX_VAL=0XFF
-    {0x29, {0x00}, 0x80}, // Display on
-    {0x51, {0xD0}, 0x01}, // Write Display Brightness   MAX_VAL=0XFF
-};
-
 static spi_device_handle_t spi;
 
 static void lcd_send_cmd(uint32_t cmd, uint8_t *dat, uint32_t len)
@@ -125,6 +97,20 @@ void rm67162_init(void)
     ESP_ERROR_CHECK(ret);
     ret = spi_bus_add_device(TFT_SPI_HOST, &devcfg, &spi);
     ESP_ERROR_CHECK(ret);
+
+    const static lcd_cmd_t rm67162_qspi_init[] = {
+        {0x11, {0x00}, 0x80}, // Sleep Out
+        // {0x44, {0x01, 0x66},        0x02}, //Set_Tear_Scanline
+        // {0x35, {0x00},        0x00}, //TE ON
+        // {0x34, {0x00},        0x00}, //TE OFF
+        // {0x36, {0x00},        0x01}, //Scan Direction Control
+        {0x3A, {0x55}, 0x01}, // Interface Pixel Format 16bit/pixel
+        // {0x3A, {0x66},        0x01}, //Interface Pixel Format    18bit/pixel
+        // {0x3A, {0x77},        0x01}, //Interface Pixel Format    24bit/pixel
+        {0x51, {0x00}, 0x01}, // Write Display Brightness MAX_VAL=0XFF
+        {0x29, {0x00}, 0x80}, // Display on
+        {0x51, {0xD0}, 0x01}, // Write Display Brightness   MAX_VAL=0XFF
+    };
 
     // Initialize the screen multiple times to prevent initialization failure
     int i = 3;
