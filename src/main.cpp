@@ -13,8 +13,7 @@ void led_task(void *param);
 
 void setup()
 {
-    Serial.begin(9600);
-    // Serial.begin(115200);
+    Serial.begin(115200);
     delay(3000);
 
     xTaskCreatePinnedToCore(led_task, "led_task", 1024, NULL, 1, NULL, 0);
