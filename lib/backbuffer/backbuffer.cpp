@@ -10,7 +10,13 @@ backbuffer_t* backbuffer_create(backbuffer_rotation_t rotation)
     assert(backbuffer != nullptr);
 
     rm67162_init();
-    lcd_set_rotation(rotation, &backbuffer->width, &backbuffer->height);
+    switch (rotation)
+    {
+        case backbuffer_rotation_90: lcd_set_rotation(1, &backbuffer->width, &backbuffer->height); break;
+        case backbuffer_rotation_180: lcd_set_rotation(2, &backbuffer->width, &backbuffer->height); break;
+        case backbuffer_rotation_270: lcd_set_rotation(3, &backbuffer->width, &backbuffer->height); break;
+        default /* backbuffer_rotation_0 */: lcd_set_rotation(0, &backbuffer->width, &backbuffer->height); break;
+    }
 
     backbuffer->pitch = sizeof(pixel_t) * backbuffer->width;
     backbuffer->buffer = (uint8_t*)ps_malloc(backbuffer->pitch * backbuffer->height);

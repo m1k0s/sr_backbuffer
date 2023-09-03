@@ -6,9 +6,9 @@
 typedef enum
 {
     backbuffer_rotation_0 = 0,
-    backbuffer_rotation_90 = 1,
-    backbuffer_rotation_180 = 2,
-    backbuffer_rotation_270 = 3
+    backbuffer_rotation_90 = 90,
+    backbuffer_rotation_180 = 180,
+    backbuffer_rotation_270 = 270
 } backbuffer_rotation_t;
 
 struct backbuffer_base_t
