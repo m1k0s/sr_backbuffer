@@ -1042,17 +1042,11 @@ void backbuffer_draw_pixmap(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t 
     src += sizeof(pixel_t) * pixmap_x0;
 
     uint16_t dx = x1 - x0 + 1;
-    // dx *= sizeof(pixel_t);
 
     for (int16_t dst_y = y0; dst_y <= y1; ++dst_y, buffer += pitch, src += src_pitch)
     {
-        // memcpy(buffer, src, dx);
         pixel_t* d = (pixel_t*)buffer;
         pixel_t* s = (pixel_t*)src;
-        assert(d >= (pixel_t*)(backbuffer->buffer));
-        assert(d + dx <= (pixel_t*)(backbuffer->buffer + backbuffer->pitch * backbuffer->height));
-        assert(s >= (pixel_t*)(pixmap->buffer));
-        assert(s + dx <= (pixel_t*)(pixmap->buffer + pixmap->pitch * pixmap->height));
         switch (dx & 7)
         {
         case 0: *d++ = *s++;
