@@ -14,8 +14,8 @@ void test_shapes(backbuffer_pixmap_t* backbuffer, float sina, float cosa)
     uint16_t bw = w / dw;
     uint16_t bh = h / dh;
 
-    int16_t gx = 200 * cosa;
-    int16_t gy = 100 * sina;
+    int16_t gx = 0.4f * w * cosa;
+    int16_t gy = 0.4f * h * sina;
 
     for (int by = 0; by < dh; ++by)
     {
