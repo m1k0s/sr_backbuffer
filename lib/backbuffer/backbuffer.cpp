@@ -1078,21 +1078,27 @@ static void backbuffer_draw_glyph_concat_bitmaps_fast(backbuffer_pixmap_t* backb
     assert(backbuffer != nullptr);
     assert(!backbuffer->buffer_external);
 
+    uint16_t pitch = backbuffer->pitch;
+    uint8_t* buffer = backbuffer->buffer;
+    buffer += pitch * y0;
+    buffer += sizeof(pixel_t) * x0;
+
     assert(bitmap_data != nullptr);
     const uint8_t* src = bitmap_data + glyph->offset;
     uint16_t src_pitch = glyph->width;
     uint16_t src_y_offset = glyph_y0 * src_pitch;
 
-    for(int16_t dst_y = y0; dst_y <= y1; ++dst_y, src_y_offset += src_pitch)
+    for(int16_t dst_y = y0; dst_y <= y1; ++dst_y, buffer += pitch, src_y_offset += src_pitch)
     {
+        pixel_t* d = (pixel_t*)buffer;
         uint16_t src_offset = src_y_offset + glyph_x0;
-        for(int16_t dst_x = x0; dst_x <= x1; ++dst_x, ++src_offset)
+        for(int16_t dst_x = x0; dst_x <= x1; ++dst_x, ++d, ++src_offset)
         {
             uint8_t src_block = src[src_offset >> 3];
             uint8_t src_block_mask = 1 << (7 - (src_offset & 0x7));
             if (src_block & src_block_mask)
             {
-                backbuffer_draw_pixel_fast(backbuffer, dst_x, dst_y, color);
+                *d = color;
             }
         }
     }
