@@ -962,20 +962,26 @@ void backbuffer_draw_bitmap(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t 
         }
     }
 
+    uint16_t pitch = backbuffer->pitch;
+    uint8_t* buffer = backbuffer->buffer;
+    buffer += pitch * y0;
+    buffer += sizeof(pixel_t) * x0;
+
     uint16_t src_pitch = bitmap->pitch;
     const uint8_t* src = bitmap->buffer;
     src += src_pitch * bitmap_y0;
 
-    for(int16_t dst_y = y0; dst_y <= y1; ++dst_y, src += src_pitch)
+    for(int16_t dst_y = y0; dst_y <= y1; ++dst_y, buffer += pitch, src += src_pitch)
     {
+        pixel_t* d = (pixel_t*)buffer;
         uint16_t src_offset = bitmap_x0;
-        for(int16_t dst_x = x0; dst_x <= x1; ++dst_x, ++src_offset)
+        for(int16_t dst_x = x0; dst_x <= x1; ++dst_x, ++d, ++src_offset)
         {
             uint8_t src_block = *(src + (src_offset >> 3));
             uint8_t src_block_mask = 1 << (src_offset & 0x7);
             if (src_block & src_block_mask)
             {
-                backbuffer_draw_pixel_fast(backbuffer, dst_x, dst_y, color);
+                *d = color;
             }
         }
     }
