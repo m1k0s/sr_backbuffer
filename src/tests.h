@@ -45,12 +45,12 @@ void test_shapes(backbuffer_pixmap_t* backbuffer, float sina, float cosa)
                 case 6:
                 case 7: {
                     int16_t coords[] = {
-                        x + bw * 8 / 16, y + bh * 0 / 16,
-                        x + bw * 13 / 16, y + bh * 16 / 16,
-                        x + bw * 0 / 16, y + bh * 6 / 16,
-                        x + bw * 16 / 16, y + bh * 6 / 16,
-                        x + bw * 3 / 16, y + bh * 16 / 16,
-                        x + bw * 8 / 16, y + bh * 0 / 16,
+                        (int16_t)(x + bw *  8 / 16), (int16_t)(y + bh *  0 / 16),
+                        (int16_t)(x + bw * 13 / 16), (int16_t)(y + bh * 16 / 16),
+                        (int16_t)(x + bw *  0 / 16), (int16_t)(y + bh *  6 / 16),
+                        (int16_t)(x + bw * 16 / 16), (int16_t)(y + bh *  6 / 16),
+                        (int16_t)(x + bw *  3 / 16), (int16_t)(y + bh * 16 / 16),
+                        (int16_t)(x + bw *  8 / 16), (int16_t)(y + bh *  0 / 16),
                     };
                     ((index & 1) ? backbuffer_fill_polygon : backbuffer_draw_polygon)(backbuffer, coords, 12, color);
                 } break;
