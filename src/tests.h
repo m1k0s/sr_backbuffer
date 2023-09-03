@@ -8,6 +8,9 @@ void test_shapes(backbuffer_pixmap_t* backbuffer, float sina, float cosa)
 
     uint16_t dw = (1 << pixel_size_g) / 4;
     uint16_t dh = (1 << pixel_size_r) / 4;
+
+    if (w < h) { uint16_t tmp = dh; dh = dw; dw = tmp; }
+
     uint16_t bw = w / dw;
     uint16_t bh = h / dh;
 
@@ -23,7 +26,7 @@ void test_shapes(backbuffer_pixmap_t* backbuffer, float sina, float cosa)
             int g = 255 * bx / dw;
             int16_t x = bx * bw + gx;
             int16_t y = by * bh + gy;
-            pixel_t color = pack_pixel(r, g, 0);
+            pixel_t color = w < h ? pack_pixel(g, r, 0) : pack_pixel(r, g, 0);
             int16_t index = (by + (bx & 7)) & 7;
             switch(index)
             {
