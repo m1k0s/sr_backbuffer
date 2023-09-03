@@ -1105,10 +1105,15 @@ static void backbuffer_draw_glyph_concat_bitmaps_fast(backbuffer_pixmap_t* backb
     {
         pixel_t* d = (pixel_t*)buffer;
         uint16_t src_offset = src_y_offset + glyph_x0;
-        for(int16_t dst_x = x0; dst_x <= x1; ++dst_x, ++d, ++src_offset)
+        uint8_t src_block = src[src_offset >> 3];
+        uint8_t src_block_mask = 1 << (7 - (src_offset & 0x7));
+        for(int16_t dst_x = x0; dst_x <= x1; ++dst_x, ++d, ++src_offset, src_block_mask >>= 1)
         {
-            uint8_t src_block = src[src_offset >> 3];
-            uint8_t src_block_mask = 1 << (7 - (src_offset & 0x7));
+            if (src_block_mask == 0)
+            {
+                src_block = src[src_offset >> 3];
+                src_block_mask = 1 << 7;
+            }
             if (src_block & src_block_mask)
             {
                 *d = color;
