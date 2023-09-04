@@ -665,7 +665,6 @@ void backbuffer_fill_circle(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t 
     int16_t x1 = cx + a;
     int16_t y1 = cy + b;
 
-    assert(backbuffer != nullptr);
     int16_t x_min = backbuffer->scissor_x0;
     int16_t y_min = backbuffer->scissor_y0;
     int16_t x_max = backbuffer->scissor_x1;
@@ -1172,7 +1171,6 @@ void backbuffer_draw_text(backbuffer_pixmap_t* backbuffer, uint16_t length, cons
     int16_t x1 = x0 + w - 1;
     int16_t y1 = y0 + h - 1;
 
-    assert(backbuffer != nullptr);
     int16_t x_min = backbuffer->scissor_x0;
     int16_t y_min = backbuffer->scissor_y0;
     int16_t x_max = backbuffer->scissor_x1;
