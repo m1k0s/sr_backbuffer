@@ -4,6 +4,8 @@
 #include "backbuffer.h"
 #include "rm67162.h"
 
+typedef void (*draw_line_horizontal_t)(backbuffer_pixmap_t*, int16_t, int16_t, int16_t, pixel_t);
+
 backbuffer_t* backbuffer_create(backbuffer_rotation_t rotation)
 {
     backbuffer_t* backbuffer = (backbuffer_t*)malloc(sizeof(backbuffer_t));
@@ -736,14 +738,158 @@ void backbuffer_draw_triangle(backbuffer_pixmap_t* backbuffer, int16_t x0, int16
     backbuffer_draw_polygon(backbuffer, coords, sizeof(coords) / sizeof(coords[0]), color);
 }
 
+struct edge_t
+{
+    const uint16_t fixed_shift = 8;
+    typedef int32_t fixed_t;
+
+    fixed_t x_fixed;
+    fixed_t x_fixed_step;
+    int16_t y;
+    int16_t height;
+
+    edge_t(int16_t* coords, uint16_t top, uint16_t bottom)
+    {
+        y = coords[top + 1];
+        height = coords[bottom + 1] - y;
+        int16_t width = coords[bottom] - coords[top];
+        x_fixed = coords[top] << fixed_shift;
+        x_fixed_step = (height != 0) ? (width << fixed_shift) / height : 0;
+   }
+
+    inline void step()
+    {
+        x_fixed += x_fixed_step;
+        ++y;
+    }
+
+    inline int16_t x()
+    {
+        return (int16_t)(x_fixed >> fixed_shift);
+        // return (int16_t)((x_fixed + 0x00001000) >> fixed_shift);
+    }
+};
+
 void backbuffer_fill_triangle(backbuffer_pixmap_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, pixel_t color)
 {
+    assert(backbuffer != nullptr);
+    assert(!backbuffer->buffer_external);
+
     int16_t coords[] = {
         x0, y0,
         x1, y1,
         x2, y2
     };
-    backbuffer_fill_polygon(backbuffer, coords, sizeof(coords) / sizeof(coords[0]), color);
+    // backbuffer_fill_polygon(backbuffer, coords, sizeof(coords) / sizeof(coords[0]), color);
+
+    uint16_t top_index, middle_index, bottom_index;
+    bool middle_is_left;
+
+    if (y0 < y1)
+    {
+        if (y2 < y0)
+        {
+            top_index = 2 << 1; middle_index = 0 << 1; bottom_index = 1 << 1;
+            middle_is_left = true;
+        }
+        else
+        {
+            top_index = 0 << 1;
+            if (y1 < y2)
+            {
+                middle_index = 1 << 1; bottom_index = 2 << 1;
+                middle_is_left = true;
+            }
+            else
+            {
+                middle_index = 2 << 1; bottom_index = 1 << 1;
+                middle_is_left = false;
+            }
+        }
+    }
+    else
+    {
+        if (y2 < y1)
+        {
+            top_index = 2 << 1; middle_index = 1 << 1; bottom_index = 0 << 1;
+            middle_is_left = false;
+        }
+        else
+        {
+            top_index = 1 << 1;
+            if (y0 < y2)
+            {
+                middle_index = 0 << 1; bottom_index = 2 << 1;
+                middle_is_left = false;
+            }
+            else
+            {
+                middle_index = 2 << 1; bottom_index = 0 << 1;
+                middle_is_left = true;
+            }
+        }
+    }
+
+    int16_t x_min = backbuffer->scissor_x0;
+    int16_t y_min = backbuffer->scissor_y0;
+    int16_t x_max = backbuffer->scissor_x1;
+    int16_t y_max = backbuffer->scissor_y1;
+
+    // Calculate bounding rect
+    int16_t left = x0;
+    int16_t top = coords[top_index + 1];
+    int16_t right = x0;
+    int16_t bottom = coords[bottom_index + 1];
+    if (x1 < left) left = x1; else if (x1 > right) right = x1;
+    if (x2 < left) left = x2; else if (x2 > right) right = x2;
+
+    draw_line_horizontal_t draw_line_horizontal;
+
+    if (left >= x_min && right <= x_max && top >= y_min && bottom <= y_max)
+    {
+        // Trivial accept
+        draw_line_horizontal = &backbuffer_draw_line_horizontal_fast;
+    }
+    else
+    {
+        if (left > x_max || right < x_min || top > y_max || bottom < y_min)
+        {
+            // Trivial reject
+            return;
+        }
+
+        // Clip
+        draw_line_horizontal = &backbuffer_draw_line_horizontal;
+    }
+
+    edge_t top_bottom(coords, top_index, bottom_index);
+    edge_t top_middle(coords, top_index, middle_index);
+    edge_t middle_bottom(coords, middle_index, bottom_index);
+    edge_t* left_edge;
+    edge_t* right_edge;
+
+    if (middle_is_left) { left_edge = &top_bottom; right_edge = &top_middle; }
+    else { left_edge = &top_middle; right_edge = &top_bottom; }
+
+    
+    for (int16_t height = top_middle.height; height > 0; --height, top_middle.step(), top_bottom.step())
+    {
+        int16_t x0 = left_edge->x();
+        int16_t y0 = left_edge->y;
+        int16_t x1 = right_edge->x();
+        draw_line_horizontal(backbuffer, x0, y0, x1, color);
+    }
+
+    if (middle_is_left) { left_edge = &top_bottom; right_edge = &middle_bottom; }
+    else { left_edge = &middle_bottom; right_edge = &top_bottom; }
+
+    for (int16_t height = middle_bottom.height; height > 0; --height, middle_bottom.step(), top_bottom.step())
+    {
+        int16_t x0 = left_edge->x();
+        int16_t y0 = left_edge->y;
+        int16_t x1 = right_edge->x();
+        draw_line_horizontal(backbuffer, x0, y0, x1, color);
+    }
 }
 
 void backbuffer_draw_polygon(backbuffer_pixmap_t* backbuffer, int16_t* coords, uint16_t count, pixel_t color)
