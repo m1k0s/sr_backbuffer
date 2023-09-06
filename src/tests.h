@@ -1,6 +1,50 @@
 #include "WString.h"
 #include "backbuffer.h"
 
+void test_tris(backbuffer_pixmap_t* backbuffer, float sina, float cosa)
+{
+    int16_t x = backbuffer->scissor_x0;
+    int16_t y = backbuffer->scissor_y0;
+    uint16_t w = backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1;
+    uint16_t h = backbuffer->scissor_y1 - backbuffer->scissor_y0 + 1;
+
+    int16_t cx = w / 2;
+    int16_t cy = h / 2;
+    int16_t d = (w < h ? w : h) / 3;
+
+    int16_t x0 = 0;
+    int16_t y0 = -d * .866f;
+    int16_t x1 = d;
+    int16_t y1 = d * .866f;
+    int16_t x2 = -d;
+    int16_t y2 = d * .866f;
+
+    backbuffer_fill_triangle(backbuffer,
+        cx + x0 * cosa - y0 * sina, cy + x0 * sina + y0 * cosa,
+        cx + x1 * cosa - y1 * sina, cy + x1 * sina + y1 * cosa,
+        cx + x2 * cosa - y2 * sina, cy + x2 * sina + y2 * cosa,
+        pixel_blue);
+
+    const uint16_t NUM_TRIS = 100;
+    static pixel_t cols[NUM_TRIS];
+    static bool first_time = true;
+    if (first_time)
+    {
+        first_time = false;
+        for (int i = 0; i < NUM_TRIS; ++i)
+        {
+            cols[i] = pack_pixel(rand() % 256, rand() % 256, rand() % 256);
+        }
+    }
+
+    cx -= w / 2 - d;
+    for (int i = 0; i < NUM_TRIS; ++i)
+    {
+        cx += 4;
+        backbuffer_fill_triangle(backbuffer, cx + x0, cy + y0, cx + x1, cy + y1, cx + x2, cy + y2, cols[i]);
+    }
+}
+
 void test_shapes(backbuffer_pixmap_t* backbuffer, float sina, float cosa)
 {
     uint16_t w = backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1;
