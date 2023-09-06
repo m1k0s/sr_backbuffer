@@ -766,7 +766,6 @@ struct edge_t
     inline int16_t x()
     {
         return (int16_t)(x_fixed >> fixed_shift);
-        // return (int16_t)((x_fixed + 0x00001000) >> fixed_shift);
     }
 };
 
@@ -780,7 +779,6 @@ void backbuffer_fill_triangle(backbuffer_pixmap_t* backbuffer, int16_t x0, int16
         x1, y1,
         x2, y2
     };
-    // backbuffer_fill_polygon(backbuffer, coords, sizeof(coords) / sizeof(coords[0]), color);
 
     uint16_t top_index, middle_index, bottom_index;
     bool middle_is_left;
@@ -871,7 +869,6 @@ void backbuffer_fill_triangle(backbuffer_pixmap_t* backbuffer, int16_t x0, int16
     if (middle_is_left) { left_edge = &top_bottom; right_edge = &top_middle; }
     else { left_edge = &top_middle; right_edge = &top_bottom; }
 
-    
     for (int16_t height = top_middle.height; height > 0; --height, top_middle.step(), top_bottom.step())
     {
         int16_t x0 = left_edge->x();
