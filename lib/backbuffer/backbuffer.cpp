@@ -837,11 +837,11 @@ void backbuffer_fill_triangle(backbuffer_pixmap_t* backbuffer, int16_t x0, int16
 
     // Calculate bounding rect
     int16_t left = x0;
-    int16_t top = coords[top_index + 1];
     int16_t right = x0;
-    int16_t bottom = coords[bottom_index + 1];
     if (x1 < left) left = x1; else if (x1 > right) right = x1;
     if (x2 < left) left = x2; else if (x2 > right) right = x2;
+    int16_t top = coords[top_index + 1];
+    int16_t bottom = coords[bottom_index + 1];
 
     draw_line_horizontal_t draw_line_horizontal;
 
