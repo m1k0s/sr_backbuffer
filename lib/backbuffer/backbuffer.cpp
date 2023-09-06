@@ -789,20 +789,20 @@ void backbuffer_fill_triangle(backbuffer_pixmap_t* backbuffer, int16_t x0, int16
     {
         if (y2 < y0)
         {
-            top_index = 2 << 1; middle_index = 0 << 1; bottom_index = 1 << 1;
+            top_index = 2 * 2; middle_index = 0 * 2; bottom_index = 1 * 2;
             middle_is_left = true;
         }
         else
         {
-            top_index = 0 << 1;
+            top_index = 0 * 2;
             if (y1 < y2)
             {
-                middle_index = 1 << 1; bottom_index = 2 << 1;
+                middle_index = 1 * 2; bottom_index = 2 * 2;
                 middle_is_left = true;
             }
             else
             {
-                middle_index = 2 << 1; bottom_index = 1 << 1;
+                middle_index = 2 * 2; bottom_index = 1 * 2;
                 middle_is_left = false;
             }
         }
@@ -811,20 +811,20 @@ void backbuffer_fill_triangle(backbuffer_pixmap_t* backbuffer, int16_t x0, int16
     {
         if (y2 < y1)
         {
-            top_index = 2 << 1; middle_index = 1 << 1; bottom_index = 0 << 1;
+            top_index = 2 * 2; middle_index = 1 * 2; bottom_index = 0 * 2;
             middle_is_left = false;
         }
         else
         {
-            top_index = 1 << 1;
+            top_index = 1 * 2;
             if (y0 < y2)
             {
-                middle_index = 0 << 1; bottom_index = 2 << 1;
+                middle_index = 0 * 2; bottom_index = 2 * 2;
                 middle_is_left = false;
             }
             else
             {
-                middle_index = 2 << 1; bottom_index = 0 << 1;
+                middle_index = 2 * 2; bottom_index = 0 * 2;
                 middle_is_left = true;
             }
         }
