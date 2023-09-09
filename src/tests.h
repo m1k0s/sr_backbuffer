@@ -84,7 +84,7 @@ void test_shapes(backbuffer_pixmap_t* backbuffer, float sina, float cosa)
                 } break;
                 case 4:
                 case 5: {
-                    ((index & 1) ? backbuffer_fill_triangle : backbuffer_draw_triangle)(backbuffer, x, y, x + bw - 2, y + bh - 2, x + bw - 2, y, color);
+                    ((index & 1) ? backbuffer_fill_triangle : backbuffer_draw_triangle)(backbuffer, x, y, x + bw - 2, y, x + bw - 2, y + bh - 2, color);
                 } break;
                 case 6:
                 case 7: {
