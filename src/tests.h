@@ -50,8 +50,8 @@ void test_shapes(backbuffer_pixmap_t* backbuffer, float sina, float cosa)
     uint16_t w = backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1;
     uint16_t h = backbuffer->scissor_y1 - backbuffer->scissor_y0 + 1;
 
-    uint16_t dw = (1 << pixel_size_g) / 4;
-    uint16_t dh = (1 << pixel_size_r) / 4;
+    uint16_t dw = (1 << pixel_size_g) / 8;
+    uint16_t dh = (1 << pixel_size_r) / 8;
 
     if (w < h) { uint16_t tmp = dh; dh = dw; dw = tmp; }
 
