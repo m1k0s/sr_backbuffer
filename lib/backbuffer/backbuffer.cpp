@@ -811,29 +811,28 @@ void backbuffer_fill_triangle(backbuffer_pixmap_t* backbuffer, int16_t x0, int16
     edge_t top_bottom(coords, top_index, bottom_index);
     edge_t top_middle(coords, top_index, middle_index);
     edge_t middle_bottom(coords, middle_index, bottom_index);
-    edge_t* left_edge;
-    edge_t* right_edge;
 
-    if (middle_is_left) { left_edge = &top_bottom; right_edge = &top_middle; }
-    else { left_edge = &top_middle; right_edge = &top_bottom; }
-
-    for (int16_t height = top_middle.height; height > 0; --height, top_middle.step(), top_bottom.step())
+    if (middle_is_left)
     {
-        int16_t x0 = left_edge->x();
-        int16_t y0 = left_edge->y;
-        int16_t x1 = right_edge->x();
-        draw_line_horizontal(backbuffer, x0, y0, x1, color);
+        for (int16_t height = top_middle.height; height > 0; --height, top_middle.step(), top_bottom.step())
+        {
+            draw_line_horizontal(backbuffer, top_bottom.x(), top_bottom.y, top_middle.x(), color);
+        }
+        for (int16_t height = middle_bottom.height; height > 0; --height, middle_bottom.step(), top_bottom.step())
+        {
+            draw_line_horizontal(backbuffer, top_bottom.x(), top_bottom.y, middle_bottom.x(), color);
+        }
     }
-
-    if (middle_is_left) { left_edge = &top_bottom; right_edge = &middle_bottom; }
-    else { left_edge = &middle_bottom; right_edge = &top_bottom; }
-
-    for (int16_t height = middle_bottom.height; height > 0; --height, middle_bottom.step(), top_bottom.step())
+    else
     {
-        int16_t x0 = left_edge->x();
-        int16_t y0 = left_edge->y;
-        int16_t x1 = right_edge->x();
-        draw_line_horizontal(backbuffer, x0, y0, x1, color);
+        for (int16_t height = top_middle.height; height > 0; --height, top_middle.step(), top_bottom.step())
+        {
+            draw_line_horizontal(backbuffer, top_middle.x(), top_middle.y, top_bottom.x(), color);
+        }
+        for (int16_t height = middle_bottom.height; height > 0; --height, middle_bottom.step(), top_bottom.step())
+        {
+            draw_line_horizontal(backbuffer, middle_bottom.x(), middle_bottom.y, top_bottom.x(), color);
+        }
     }
 }
 
