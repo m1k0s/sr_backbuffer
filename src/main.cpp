@@ -55,7 +55,7 @@ void loop()
     test_text(backbuffer, sina, cosa, &free_mono_12pt_7b);
     test_bitmap(backbuffer, sina, cosa, bitmap);
     test_pixmap(backbuffer, sina, cosa, pixmap);
-    // test_tris(backbuffer, sina, cosa);
+    test_tris(backbuffer, sina, cosa);
 
     {
         char buffer[4];
