@@ -4,7 +4,42 @@
 #include "backbuffer.h"
 #include "rm67162.h"
 
-typedef void (*draw_line_horizontal_t)(backbuffer_pixmap_t*, int16_t, int16_t, int16_t, pixel_t);
+const uint16_t MAX_POLY_CORNERS = 64;
+
+enum clip_t
+{
+    clip_accept,
+    clip_clip,
+    clip_reject
+};
+
+struct edge_t
+{
+    fixed_t x_fixed;
+    fixed_t x_fixed_step;
+    int16_t y;
+    int16_t height;
+
+    edge_t(int16_t* coords, uint16_t top, uint16_t bottom)
+    {
+        y = coords[top + 1];
+        height = coords[bottom + 1] - y;
+        int16_t width = coords[bottom] - coords[top];
+        x_fixed = INT32_TO_FIXED(coords[top]);
+        x_fixed_step = (height != 0) ? INT32_TO_FIXED(width) / height : 0;
+   }
+
+    inline void step()
+    {
+        x_fixed += x_fixed_step;
+        ++y;
+    }
+
+    inline int16_t x()
+    {
+        return (int16_t)FIXED_TO_INT32(x_fixed);
+    }
+};
 
 backbuffer_t* backbuffer_create(backbuffer_rotation_t rotation)
 {
@@ -215,13 +250,6 @@ static void backbuffer_draw_line_horizontal_fast(backbuffer_pixmap_t* backbuffer
         *b++ = color;
     }
 }
-
-enum clip_t
-{
-    clip_accept,
-    clip_clip,
-    clip_reject
-};
 
 static inline clip_t backbuffer_clip_rect(backbuffer_pixmap_t* backbuffer, int16_t& x0, int16_t& y0, int16_t& x1, int16_t& y1, bool clip = true)
 {
@@ -677,12 +705,85 @@ void backbuffer_fill_circle(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t 
     }
 }
 
-void backbuffer_draw_arc(backbuffer_pixmap_t* backbuffer, int16_t cx, int16_t cy, uint16_t radius, int16_t a_min, int16_t a_max, pixel_t color)
+static uint16_t compute_arc_polygon(int16_t coords[MAX_POLY_CORNERS << 1], int16_t cx, int16_t cy, uint16_t radius, fixed_t a_min, fixed_t a_max, bool sector)
 {
+    a_min = a_min % FIXED_360;
+    a_max = a_max % FIXED_360;
+    if (a_max == a_min) a_max -= 1;
+    if (a_max < a_min) a_max += FIXED_360;
+
+    uint16_t count = 0;
+    int16_t* c = coords;
+
+    fixed_t arc = a_max - a_min;
+    fixed_t dr = radius * FIXED_MUL(arc, FIXED_TO_RAD);
+    fixed_t a = a_min;
+    fixed_t a_step =  2 * (dr < MAX_POLY_CORNERS ? arc / dr : arc / MAX_POLY_CORNERS);
+
+    fixed_t sina;
+    fixed_t cosa;
+
+    if (sector)
+    {
+        *c++ = cx;
+        *c++ = cy;
+        ++count;
+    }
+
+    maths_trig(a, sina, cosa);
+    *c++ = cx + (int16_t)FIXED_TO_INT32(radius * cosa);
+    *c++ = cy + (int16_t)FIXED_TO_INT32(radius * sina);
+    a += a_step;
+    ++count;
+
+    for (; a < a_max; a += a_step, ++count)
+    {
+        maths_trig((a >= FIXED_360) ? a - FIXED_360 : a, sina, cosa);
+        *c++ = cx + (int16_t)FIXED_TO_INT32(radius * cosa);
+        *c++ = cy + (int16_t)FIXED_TO_INT32(radius * sina);
+    }
+
+    if (a != a_max)
+    {
+        maths_trig((a_max >= FIXED_360) ? a_max - FIXED_360 : a_max, sina, cosa);
+        *c++ = cx + (int16_t)FIXED_TO_INT32(radius * cosa);
+        *c++ = cy + (int16_t)FIXED_TO_INT32(radius * sina);
+        ++count;
+    }
+
+    return count;
 }
 
-void backbuffer_fill_arc(backbuffer_pixmap_t* backbuffer, int16_t cx, int16_t cy, uint16_t radius, int16_t a_min, int16_t a_max, pixel_t color)
+void backbuffer_draw_arc(backbuffer_pixmap_t* backbuffer, int16_t cx, int16_t cy, uint16_t radius, fixed_t a_min, fixed_t a_max, pixel_t color)
 {
+    assert(backbuffer != nullptr);
+    assert(!backbuffer->buffer_external);
+
+    if (radius == 0)
+    {
+        return;
+    }
+
+    int16_t coords[MAX_POLY_CORNERS << 1];
+    uint16_t count = compute_arc_polygon(coords, cx, cy, radius, a_min, a_max, false);
+
+    backbuffer_draw_polygon(backbuffer, coords, count << 1, color);
+}
+
+void backbuffer_fill_arc(backbuffer_pixmap_t* backbuffer, int16_t cx, int16_t cy, uint16_t radius, fixed_t a_min, fixed_t a_max, pixel_t color)
+{
+    assert(backbuffer != nullptr);
+    assert(!backbuffer->buffer_external);
+
+    if (radius == 0)
+    {
+        return;
+    }
+
+    int16_t coords[MAX_POLY_CORNERS << 1];
+    uint16_t count = compute_arc_polygon(coords, cx, cy, radius, a_min, a_max, true);
+
+    backbuffer_fill_polygon(backbuffer, coords, count << 1, color);
 }
 
 void backbuffer_draw_triangle(backbuffer_pixmap_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, pixel_t color)
@@ -695,34 +796,6 @@ void backbuffer_draw_triangle(backbuffer_pixmap_t* backbuffer, int16_t x0, int16
     };
     backbuffer_draw_polygon(backbuffer, coords, sizeof(coords) / sizeof(coords[0]), color);
 }
-
-struct edge_t
-{
-    fixed_t x_fixed;
-    fixed_t x_fixed_step;
-    int16_t y;
-    int16_t height;
-
-    edge_t(int16_t* coords, uint16_t top, uint16_t bottom)
-    {
-        y = coords[top + 1];
-        height = coords[bottom + 1] - y;
-        int16_t width = coords[bottom] - coords[top];
-        x_fixed = INT32_TO_FIXED(coords[top]);
-        x_fixed_step = (height != 0) ? INT32_TO_FIXED(width) / height : 0;
-   }
-
-    inline void step()
-    {
-        x_fixed += x_fixed_step;
-        ++y;
-    }
-
-    inline int16_t x()
-    {
-        return (int16_t)FIXED_TO_INT32(x_fixed);
-    }
-};
 
 void backbuffer_fill_triangle(backbuffer_pixmap_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, pixel_t color)
 {
@@ -791,7 +864,7 @@ void backbuffer_fill_triangle(backbuffer_pixmap_t* backbuffer, int16_t x0, int16
     int16_t top = coords[top_index + 1];
     int16_t bottom = coords[bottom_index + 1];
 
-    draw_line_horizontal_t draw_line_horizontal;
+    void (*draw_line_horizontal)(backbuffer_pixmap_t*, int16_t, int16_t, int16_t, pixel_t);
 
     switch (backbuffer_clip_rect(backbuffer, left, top, right, bottom, false))
     {
@@ -895,7 +968,6 @@ void backbuffer_fill_polygon(backbuffer_pixmap_t* backbuffer, int16_t* coords, u
         return;
     }
 
-    const uint16_t MAX_POLY_CORNERS = 64;
     if (count > MAX_POLY_CORNERS)
     {
         count = MAX_POLY_CORNERS;
