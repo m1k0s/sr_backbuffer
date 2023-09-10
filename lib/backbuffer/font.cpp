@@ -5,10 +5,10 @@ void font_text_bounds(const font_t* const font, uint16_t length, const char* tex
 {
     assert(font != nullptr);
 
-    int16_t left = 32767;
-    int16_t top = 32767;
-    int16_t right = -32768;
-    int16_t bottom = -32768;
+    int16_t left = 0x7fff;
+    int16_t top = 0x7fff;
+    int16_t right = 0x8000;
+    int16_t bottom = 0x8000;
 
     int16_t x = 0;
     int16_t y = font->baseline;
