@@ -1,5 +1,5 @@
 #include <assert.h>
-#include "math.h"
+#include "maths.h"
 
 static const uint16_t sine[45 * 64 + 1] = {
     0, 17, 35, 53, 71, 89, 107, 125,
@@ -726,71 +726,74 @@ static const uint16_t cosine[45 * 64 + 1] = {
     46441, 46429, 46416, 46404, 46391, 46378, 46366, 46353, 46328
 };
 
-void maths_trig(int16_t a, fixed_t& sina, fixed_t& cosa)
+void maths_trig(fixed_t a, fixed_t& sina, fixed_t& cosa)
 {
-    assert(a >= 0 && a < 360 * 64);
+    assert(a >= 0 && a < INT32_TO_FIXED(360));
+
+    // Tables are indexed in 1/64ths of a degree.
+    int16_t _a = a >> (FIXED_SHIFT - 6);
 
     int16_t t;
 
-    if (a >= 315 * 64)
+    if (_a >= 315 * 64)
     { /* 2 PI - t */
-        t = 360 * 64 - a;
+        t = 360 * 64 - _a;
 
         sina = -sine[t];
         cosa = cosine[t];
     }
-    else if (a >= 270 * 64)
+    else if (_a >= 270 * 64)
     { /* 3 PI / 2 + t */
-        t = a - 270 * 64;
+        t = _a - 270 * 64;
 
         sina = -cosine[t];
         cosa = sine[t];
     }
-    else if (a >= 225 * 64)
+    else if (_a >= 225 * 64)
     { /* 3 PI / 2 - t */
-        t = 270 * 64 - a;
+        t = 270 * 64 - _a;
 
         sina = -cosine[t];
         cosa = -sine[t];
     }
-    else if (a >= 180 * 64)
+    else if (_a >= 180 * 64)
     { /* PI + t */
-        t = a - 180 * 64;
+        t = _a - 180 * 64;
 
         sina = -sine[t];
         cosa = -cosine[t];
     }
-    else if (a >= 135 * 64)
+    else if (_a >= 135 * 64)
     { /* PI - t */
-        t = 180 * 64 - a;
+        t = 180 * 64 - _a;
 
         sina = sine[t];
         cosa = -cosine[t];
     }
-    else if (a >= 90 * 64)
+    else if (_a >= 90 * 64)
     { /* PI / 2 + t */
-        t = a - 90 * 64;
+        t = _a - 90 * 64;
 
         sina = cosine[t];
         cosa = -sine[t];
     }
-    else if (a >= 45 * 64)
+    else if (_a >= 45 * 64)
     { /* PI / 2 - t */
-        t = 90 * 64 - a;
+        t = 90 * 64 - _a;
 
         sina = cosine[t];
         cosa = sine[t];
     }
-    else if (a >= 0 * 64)
+    else if (_a >= 0 * 64)
     { /* t */
-        t = a;
+        t = _a;
 
         sina = sine[t];
         cosa = cosine[t];
     }
 }
 
-void maths_trig(int16_t a, float& sina, float& cosa)
+void maths_trig(fixed_t a, float& sina, float& cosa)
 {
     fixed_t _sina;
     fixed_t _cosa;
