@@ -698,9 +698,6 @@ void backbuffer_draw_triangle(backbuffer_pixmap_t* backbuffer, int16_t x0, int16
 
 struct edge_t
 {
-    const uint16_t fixed_shift = 8;
-    typedef int32_t fixed_t;
-
     fixed_t x_fixed;
     fixed_t x_fixed_step;
     int16_t y;
@@ -711,8 +708,8 @@ struct edge_t
         y = coords[top + 1];
         height = coords[bottom + 1] - y;
         int16_t width = coords[bottom] - coords[top];
-        x_fixed = coords[top] << fixed_shift;
-        x_fixed_step = (height != 0) ? (width << fixed_shift) / height : 0;
+        x_fixed = INT32_TO_FIXED(coords[top]);
+        x_fixed_step = (height != 0) ? INT32_TO_FIXED(width) / height : 0;
    }
 
     inline void step()
@@ -723,7 +720,7 @@ struct edge_t
 
     inline int16_t x()
     {
-        return (int16_t)(x_fixed >> fixed_shift);
+        return (int16_t)FIXED_TO_INT32(x_fixed);
     }
 };
 
