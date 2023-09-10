@@ -1205,6 +1205,11 @@ void backbuffer_draw_text(backbuffer_pixmap_t* backbuffer, uint16_t length, cons
     assert(font != nullptr);
     assert(font->format == font_concact_bitmaps);
 
+    if (length == 0)
+    {
+        return;
+    }
+
     y -= font->baseline;
 
     int16_t x0 = x;
