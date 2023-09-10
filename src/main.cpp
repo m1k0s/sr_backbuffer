@@ -92,14 +92,14 @@ void led_task(void *param)
 
 void angle_task(void *param)
 {
-    int16_t a = (int16_t)((size_t)param);
+    int16_t a = (int16_t)((size_t)param) * 64;
     for (;;)
     {
         uint32_t startMillis = millis();
 
-        cosa = cosf(a * M_PI / 180.0f);
-        sina = sinf(a * M_PI / 180.0f);
-        if (++a == 360) a = 0;
+        maths_trig(a, sina, cosa);
+        a += 64;
+        if (a == 360 * 64) a = 0;
 
         // Work out how long everything up till now took in this frame and delay appropriately
         const uint32_t FRAME_TIME_CAP_MILLIS = 17;
