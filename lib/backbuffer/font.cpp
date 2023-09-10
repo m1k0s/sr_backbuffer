@@ -12,6 +12,8 @@ void font_text_bounds(const font_t* const font, uint16_t length, const char* tex
         return;
     }
 
+    assert(text != nullptr);
+
     int16_t left = 0x7fff;
     int16_t top = 0x7fff;
     int16_t right = 0x8000;

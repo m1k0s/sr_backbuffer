@@ -1210,6 +1210,8 @@ void backbuffer_draw_text(backbuffer_pixmap_t* backbuffer, uint16_t length, cons
         return;
     }
 
+    assert(text != nullptr);
+
     y -= font->baseline;
 
     int16_t x0 = x;
