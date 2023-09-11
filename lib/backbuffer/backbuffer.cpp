@@ -928,17 +928,19 @@ void backbuffer_draw_polygon(backbuffer_pixmap_t* backbuffer, int16_t* coords, u
     }
 
     // Calculate bounding rect
-    int16_t left = 0x7fff;
-    int16_t top = 0x7fff;
-    int16_t right = 0x8000;
-    int16_t bottom = 0x8000;
     int16_t *c = coords;
-    for (uint16_t index = 0; index < count; index += 2)
+    int16_t left = *c++;
+    int16_t top = *c++;
+    int16_t right = left;
+    int16_t bottom = bottom;
+    for (uint16_t index = 2; index < count; index += 2)
     {
         int16_t x = *c++;
         int16_t y = *c++;
-        if (x < left) left = x; else if (x > right) right = x;
-        if (y < top) top = y; else if (y > bottom) bottom = y;
+        if (x < left) left = x;
+        if (y < top) top = y;
+        if (x > right) right = x;
+        if (y > bottom) bottom = y;
     }
 
     void (*draw_line)(backbuffer_pixmap_t*, int16_t, int16_t, int16_t, int16_t, pixel_t);
@@ -985,17 +987,19 @@ void backbuffer_fill_polygon(backbuffer_pixmap_t* backbuffer, int16_t* coords, u
     uint16_t polyCorners = count >> 1;
 
     // Calculate bounding rect
-    int16_t left = 0x7fff;
-    int16_t top = 0x7fff;
-    int16_t right = 0x8000;
-    int16_t bottom = 0x8000;
     int16_t *c = coords;
-    for (uint16_t index = 0; index < count; index += 2)
+    int16_t left = *c++;
+    int16_t top = *c++;
+    int16_t right = left;
+    int16_t bottom = bottom;
+    for (uint16_t index = 2; index < count; index += 2)
     {
         int16_t x = *c++;
         int16_t y = *c++;
-        if (x < left) left = x; else if (x > right) right = x;
-        if (y < top) top = y; else if (y > bottom) bottom = y;
+        if (x < left) left = x;
+        if (y < top) top = y;
+        if (x > right) right = x;
+        if (y > bottom) bottom = y;
     }
 
     if (backbuffer_clip_rect(backbuffer, left, top, right, bottom) == clip_reject)
