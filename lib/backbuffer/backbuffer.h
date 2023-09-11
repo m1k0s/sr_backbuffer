@@ -2,7 +2,7 @@
 
 #include "pixel.h"
 #include "font.h"
-#include "maths.h"
+#include "fixed_point.h"
 
 typedef enum
 {

@@ -1,5 +1,5 @@
 #include <assert.h>
-#include "maths.h"
+#include "fixed_point.h"
 
 static const uint16_t sine[45 * 64 + 1] = {
     0, 17, 35, 53, 71, 89, 107, 125,
