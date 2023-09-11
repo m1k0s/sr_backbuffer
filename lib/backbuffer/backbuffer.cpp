@@ -707,8 +707,8 @@ void backbuffer_fill_circle(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t 
 
 static uint16_t compute_arc_polygon(int16_t coords[MAX_POLY_CORNERS << 1], int16_t cx, int16_t cy, uint16_t radius, fixed_t a_min, fixed_t a_max, bool sector)
 {
-    a_min = a_min % FIXED_360;
-    a_max = a_max % FIXED_360;
+    a_min = a_min % FIXED_360; if (a_min < 0) a_min += FIXED_360;
+    a_max = a_max % FIXED_360; if (a_max < 0) a_max += FIXED_360;
     if (a_max == a_min) a_max -= 1;
     if (a_max < a_min) a_max += FIXED_360;
 
