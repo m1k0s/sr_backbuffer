@@ -705,7 +705,7 @@ void backbuffer_fill_circle(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t 
     }
 }
 
-static uint16_t compute_arc_polygon(int16_t coords[MAX_POLY_CORNERS << 1], int16_t cx, int16_t cy, uint16_t radius, fixed_t a_min, fixed_t a_max, bool sector)
+static uint16_t compute_arc_polygon(int16_t coords[MAX_POLY_CORNERS << 1], int16_t cx, int16_t cy, uint16_t radius, fixed_t a_min, fixed_t a_max, bool close)
 {
     a_min = a_min % FIXED_360; if (a_min < 0) a_min += FIXED_360;
     a_max = a_max % FIXED_360; if (a_max < 0) a_max += FIXED_360;
@@ -720,23 +720,15 @@ static uint16_t compute_arc_polygon(int16_t coords[MAX_POLY_CORNERS << 1], int16
     fixed_t arc_length_pixels = arc_rad * radius;
 
     int16_t pixels_per_step = FIXED_TO_INT32(arc_length_pixels / (MAX_POLY_CORNERS - 2));
-    if (pixels_per_step < 3) { pixels_per_step = 3; }
-
+    if (pixels_per_step < 3) pixels_per_step = 3;
     int16_t steps = FIXED_TO_INT32(arc_length_pixels / pixels_per_step);
-    if (steps > MAX_POLY_CORNERS - 2) { steps = MAX_POLY_CORNERS - 2; }
+    if (steps > MAX_POLY_CORNERS - 2) steps = MAX_POLY_CORNERS - 2;
 
     fixed_t a = a_min;
     fixed_t a_step =  arc / steps;
 
     fixed_t sina;
     fixed_t cosa;
-
-    if (sector)
-    {
-        *c++ = cx;
-        *c++ = cy;
-        ++count;
-    }
 
     maths_trig(a, sina, cosa);
     *c++ = cx + (int16_t)FIXED_TO_INT32(radius * cosa);
@@ -756,6 +748,16 @@ static uint16_t compute_arc_polygon(int16_t coords[MAX_POLY_CORNERS << 1], int16
         maths_trig((a_max >= FIXED_360) ? a_max - FIXED_360 : a_max, sina, cosa);
         *c++ = cx + (int16_t)FIXED_TO_INT32(radius * cosa);
         *c++ = cy + (int16_t)FIXED_TO_INT32(radius * sina);
+        ++count;
+    }
+
+    if (close)
+    {
+        *c++ = cx;
+        *c++ = cy;
+        ++count;
+        *c++ = coords[0];
+        *c++ = coords[1];
         ++count;
     }
 
