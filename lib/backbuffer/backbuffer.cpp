@@ -716,9 +716,17 @@ static uint16_t compute_arc_polygon(int16_t coords[MAX_POLY_CORNERS << 1], int16
     int16_t* c = coords;
 
     fixed_t arc = a_max - a_min;
-    fixed_t dr = radius * FIXED_MUL(arc, FIXED_TO_RAD);
+    fixed_t arc_rad = FIXED_MUL(arc, FIXED_TO_RAD);
+    fixed_t arc_length_pixels = arc_rad * radius;
+
+    int16_t pixels_per_step = FIXED_TO_INT32(arc_length_pixels / (MAX_POLY_CORNERS - 2));
+    if (pixels_per_step < 3) { pixels_per_step = 3; }
+
+    int16_t steps = FIXED_TO_INT32(arc_length_pixels / pixels_per_step);
+    if (steps > MAX_POLY_CORNERS - 2) { steps = MAX_POLY_CORNERS - 2; }
+
     fixed_t a = a_min;
-    fixed_t a_step =  2 * (dr < MAX_POLY_CORNERS ? arc / dr : arc / MAX_POLY_CORNERS);
+    fixed_t a_step =  arc / steps;
 
     fixed_t sina;
     fixed_t cosa;
