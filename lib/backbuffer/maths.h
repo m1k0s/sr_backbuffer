@@ -6,7 +6,7 @@
 typedef int32_t fixed_t;
 
 #define FIXED_SHIFT 16
-#define FIXED_MUL(a, b) (((a) * (b)) >> FIXED_SHIFT)
+#define FIXED_MUL(a, b) ((fixed_t)(((int64_t)(a) * (int64_t)(b)) >> FIXED_SHIFT))
 
 #define INT32_TO_FIXED(n) ((fixed_t)((int32_t)(n) << FIXED_SHIFT))
 #define FIXED_TO_INT32(n) ((int32_t)((fixed_t)(n) >> FIXED_SHIFT))
