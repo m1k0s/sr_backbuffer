@@ -968,9 +968,9 @@ void backbuffer_fill_polygon(backbuffer_pixmap_t* backbuffer, int16_t* coords, u
         return;
     }
 
-    if (count > MAX_POLY_CORNERS)
+    if (count > MAX_POLY_CORNERS << 1)
     {
-        count = MAX_POLY_CORNERS;
+        count = MAX_POLY_CORNERS << 1;
     }
     uint16_t polyCorners = count >> 1;
 
