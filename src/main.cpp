@@ -56,6 +56,7 @@ void loop()
     test_bitmap(backbuffer, sina, cosa, bitmap);
     test_pixmap(backbuffer, sina, cosa, pixmap);
     test_tris(backbuffer, sina, cosa);
+    test_arcs(backbuffer, sina, cosa);
 
     {
         char buffer[4];

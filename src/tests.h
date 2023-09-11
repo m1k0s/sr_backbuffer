@@ -1,6 +1,18 @@
 #include "WString.h"
 #include "backbuffer.h"
 
+void test_arcs(backbuffer_pixmap_t* backbuffer, float sina, float cosa)
+{
+    static fixed_t a_start = 0;
+    
+    uint16_t cx = (backbuffer->scissor_x0 + backbuffer->scissor_x1) / 2;
+    uint16_t cy = (backbuffer->scissor_y0 + backbuffer->scissor_y1) / 2;
+    backbuffer_fill_arc(backbuffer, cx, cy, 90, a_start, a_start + INT32_TO_FIXED(30), pixel_cyan);
+    backbuffer_draw_arc(backbuffer, cx, cy, 90, a_start - INT32_TO_FIXED(15), a_start + INT32_TO_FIXED(30 + 15), pixel_magenta);
+    a_start += FIXED_1;
+    if (a_start == FIXED_360) a_start = 0;
+}
+
 void test_tris(backbuffer_pixmap_t* backbuffer, float sina, float cosa)
 {
     int16_t x = backbuffer->scissor_x0;
