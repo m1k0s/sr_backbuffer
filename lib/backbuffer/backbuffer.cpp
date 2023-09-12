@@ -78,9 +78,9 @@ void backbuffer_send(backbuffer_t* backbuffer)
     lcd_push_colors((pixel_t*)backbuffer->buffer, backbuffer->width * backbuffer->height);
 }
 
-backbuffer_bitmap_t* backbuffer_create_bitmap(int16_t w, int16_t h, uint8_t* bitmap_data)
+backbuffer_bitmap_t* backbuffer_create_bitmap(uint16_t w, uint16_t h, uint8_t* bitmap_data)
 {
-    if (w <= 0 || h <= 0)
+    if (w == 0 || h == 0)
     {
         return nullptr;
     }
@@ -109,9 +109,9 @@ backbuffer_bitmap_t* backbuffer_create_bitmap(int16_t w, int16_t h, uint8_t* bit
     return bitmap;
 }
 
-backbuffer_pixmap_t* backbuffer_create_pixmap(int16_t w, int16_t h, uint8_t* pixmap_data)
+backbuffer_pixmap_t* backbuffer_create_pixmap(uint16_t w, uint16_t h, uint8_t* pixmap_data)
 {
-    if (w <= 0 || h <= 0)
+    if (w == 0 || h == 0)
     {
         return nullptr;
     }
@@ -493,12 +493,12 @@ void backbuffer_draw_line(backbuffer_pixmap_t* backbuffer, int16_t x0, int16_t y
     backbuffer_draw_line_fast(backbuffer, x0, y0, x1, y1, color);
 }
 
-void backbuffer_draw_rect(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t y, int16_t w, int16_t h, pixel_t color)
+void backbuffer_draw_rect(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h, pixel_t color)
 {
     assert(backbuffer != nullptr);
     assert(!backbuffer->buffer_external);
 
-    if (w <= 0 || h <= 0)
+    if (w == 0 || h == 0)
     {
         return;
     }
@@ -555,12 +555,12 @@ void backbuffer_draw_rect(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t y,
     }
 }
 
-void backbuffer_fill_rect(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t y, int16_t w, int16_t h, pixel_t color)
+void backbuffer_fill_rect(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h, pixel_t color)
 {
     assert(backbuffer != nullptr);
     assert(!backbuffer->buffer_external);
 
-    if (w <= 0 || h <= 0)
+    if (w == 0 || h == 0)
     {
         return;
     }
@@ -581,12 +581,12 @@ void backbuffer_fill_rect(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t y,
     }
 }
 
-void backbuffer_draw_circle(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t y, int16_t w, int16_t h, pixel_t color)
+void backbuffer_draw_circle(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h, pixel_t color)
 {
     assert(backbuffer != nullptr);
     assert(!backbuffer->buffer_external);
 
-    if (w <= 0 || h <= 0)
+    if (w == 0 || h == 0)
     {
         return;
     }
@@ -643,12 +643,12 @@ void backbuffer_draw_circle(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t 
     }
 }
 
-void backbuffer_fill_circle(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t y, int16_t w, int16_t h, pixel_t color)
+void backbuffer_fill_circle(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h, pixel_t color)
 {
     assert(backbuffer != nullptr);
     assert(!backbuffer->buffer_external);
 
-    if (w <= 0 || h <= 0)
+    if (w == 0 || h == 0)
     {
         return;
     }
@@ -1097,12 +1097,12 @@ static inline clip_t backbuffer_clip_rect_rect(
     return clip_clip;
 }
 
-void backbuffer_draw_bitmap(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t y, int16_t w, int16_t h, backbuffer_bitmap_t* bitmap, pixel_t color)
+void backbuffer_draw_bitmap(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h, backbuffer_bitmap_t* bitmap, pixel_t color)
 {
     assert(backbuffer != nullptr);
     assert(!backbuffer->buffer_external);
 
-    if (w <= 0 || h <= 0)
+    if (w == 0 || h == 0)
     {
         return;
     }
@@ -1155,13 +1155,13 @@ void backbuffer_draw_bitmap(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t 
     }
 }
 
-void backbuffer_draw_pixmap(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t y, int16_t w, int16_t h, backbuffer_pixmap_t* pixmap)
+void backbuffer_draw_pixmap(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h, backbuffer_pixmap_t* pixmap)
 {
     assert(backbuffer != nullptr);
     assert(!backbuffer->buffer_external);
     assert(backbuffer != pixmap);
 
-    if (w <= 0 || h <= 0)
+    if (w == 0 || h == 0)
     {
         return;
     }
@@ -1280,7 +1280,7 @@ static void backbuffer_draw_glyph_concat_bitmaps(
     backbuffer_draw_glyph_concat_bitmaps_fast(backbuffer, x0, y0, x1, y1, glyph_x0, glyph_y0, glyph_x1, glyph_y1, src, src_pitch, color);
 }
 
-void backbuffer_draw_text(backbuffer_pixmap_t* backbuffer, uint16_t length, const char* text, int16_t x, int16_t y, int16_t w, int16_t h, const font_t* const font, pixel_t color)
+void backbuffer_draw_text(backbuffer_pixmap_t* backbuffer, uint16_t length, const char* text, int16_t x, int16_t y, uint16_t w, uint16_t h, const font_t* const font, pixel_t color)
 {
     assert(backbuffer != nullptr);
     assert(!backbuffer->buffer_external);
@@ -1289,6 +1289,11 @@ void backbuffer_draw_text(backbuffer_pixmap_t* backbuffer, uint16_t length, cons
     assert(font->format == font_concact_bitmaps);
 
     if (length == 0)
+    {
+        return;
+    }
+
+    if (w == 0 || h == 0)
     {
         return;
     }

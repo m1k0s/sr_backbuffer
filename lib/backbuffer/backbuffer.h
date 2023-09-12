@@ -44,8 +44,8 @@ backbuffer_t* backbuffer_create(backbuffer_rotation_t rotation);
 void backbuffer_destroy(backbuffer_t* backbuffer);
 void backbuffer_send(backbuffer_t* backbuffer);
 
-backbuffer_bitmap_t* backbuffer_create_bitmap(int16_t w, int16_t h, uint8_t* bitmap_data = nullptr);
-backbuffer_pixmap_t* backbuffer_create_pixmap(int16_t w, int16_t h, uint8_t* pixmap_data = nullptr);
+backbuffer_bitmap_t* backbuffer_create_bitmap(uint16_t w, uint16_t h, uint8_t* bitmap_data = nullptr);
+backbuffer_pixmap_t* backbuffer_create_pixmap(uint16_t w, uint16_t h, uint8_t* pixmap_data = nullptr);
 void backbuffer_destroy(backbuffer_base_t* backbuffer);
 
 void backbuffer_scissor_reset(backbuffer_base_t* backbuffer);
@@ -57,11 +57,11 @@ void backbuffer_draw_line(backbuffer_pixmap_t* backbuffer, int16_t x0, int16_t y
 void backbuffer_draw_line_horizontal(backbuffer_pixmap_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, pixel_t color);
 void backbuffer_draw_line_vertical(backbuffer_pixmap_t* backbuffer, int16_t x0, int16_t y0, int16_t y1, pixel_t color);
 
-void backbuffer_draw_rect(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t y, int16_t w, int16_t h, pixel_t color);
-void backbuffer_fill_rect(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t y, int16_t w, int16_t h, pixel_t color);
+void backbuffer_draw_rect(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h, pixel_t color);
+void backbuffer_fill_rect(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h, pixel_t color);
 
-void backbuffer_draw_circle(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t y, int16_t w, int16_t h, pixel_t color);
-void backbuffer_fill_circle(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t y, int16_t w, int16_t h, pixel_t color);
+void backbuffer_draw_circle(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h, pixel_t color);
+void backbuffer_fill_circle(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h, pixel_t color);
 
 void backbuffer_draw_arc(backbuffer_pixmap_t* backbuffer, int16_t cx, int16_t cy, uint16_t radius, fixed_t a_min, fixed_t a_max, pixel_t color);
 void backbuffer_fill_arc(backbuffer_pixmap_t* backbuffer, int16_t cx, int16_t cy, uint16_t radius, fixed_t a_min, fixed_t a_max, pixel_t color);
@@ -72,7 +72,7 @@ void backbuffer_fill_triangle(backbuffer_pixmap_t* backbuffer, int16_t x0, int16
 void backbuffer_draw_polygon(backbuffer_pixmap_t* backbuffer, int16_t* coords, uint16_t count, pixel_t color);
 void backbuffer_fill_polygon(backbuffer_pixmap_t* backbuffer, int16_t* coords, uint16_t count, pixel_t color);
 
-void backbuffer_draw_bitmap(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t y, int16_t w, int16_t h, backbuffer_bitmap_t* bitmap, pixel_t color);
-void backbuffer_draw_pixmap(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t y, int16_t w, int16_t h, backbuffer_pixmap_t* pixmap);
+void backbuffer_draw_bitmap(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h, backbuffer_bitmap_t* bitmap, pixel_t color);
+void backbuffer_draw_pixmap(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h, backbuffer_pixmap_t* pixmap);
 
-void backbuffer_draw_text(backbuffer_pixmap_t* backbuffer, uint16_t length, const char* text, int16_t x, int16_t y, int16_t w, int16_t h, const font_t* const font, pixel_t color);
+void backbuffer_draw_text(backbuffer_pixmap_t* backbuffer, uint16_t length, const char* text, int16_t x, int16_t y, uint16_t w, uint16_t h, const font_t* const font, pixel_t color);
