@@ -1,6 +1,57 @@
 #include "WString.h"
 #include "backbuffer.h"
 
+void interpolate_line_XYRGB(backbuffer_pixmap_t* backbuffer, fixed_t x0, fixed_t y0, fixed_t x1, interpolator_fixed_t& i, void* data)
+{
+    uint16_t pitch = backbuffer->pitch;
+    uint8_t* buffer = backbuffer->buffer;
+    buffer += pitch * FIXED_TO_INT32(y0);
+    buffer += sizeof(pixel_t) * FIXED_TO_INT32(x0);
+
+    for (; x0 <= x1; x0 += FIXED_1, buffer += sizeof(pixel_t), i.step())
+    {
+        *(pixel_t*)buffer = pack_pixel_fixed(i.v[0], i.v[1], i.v[2]);
+    }
+}
+
+static inline void TR(fixed_t* v, fixed_t tx, fixed_t ty, fixed_t sina, fixed_t cosa)
+{
+    fixed_t x = v[0];
+    fixed_t y = v[1];
+    v[0] = FIXED_MUL(x, cosa) - FIXED_MUL(y, sina) + tx;
+    v[1] = FIXED_MUL(x, sina) + FIXED_MUL(y, cosa) + ty;
+}
+
+void test_interpolation(backbuffer_pixmap_t* backbuffer, fixed_t sina, fixed_t cosa)
+{
+    int16_t x = backbuffer->scissor_x0;
+    int16_t y = backbuffer->scissor_y0;
+    fixed_t w = INT32_TO_FIXED(backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1);
+    fixed_t h = INT32_TO_FIXED(backbuffer->scissor_y1 - backbuffer->scissor_y0 + 1);
+
+    fixed_t cx = w / 2;
+    fixed_t cy = h / 2;
+    fixed_t d = w < h ? w : h;
+    fixed_t d2 = FIXED_MUL(d, FLOAT_TO_FIXED(0.866f));
+
+    fixed_t v0[] = {  0, -d2, FIXED_1, 0, 0 };
+    fixed_t v1[] = {  d,  d2, 0, FIXED_1, 0 };
+    fixed_t v2[] = { -d,  d2, 0, 0, FIXED_1 };
+
+    TR(v0, cx, cy, sina, cosa);
+    TR(v1, cx, cy, sina, cosa);
+    TR(v2, cx, cy, sina, cosa);
+
+    backbuffer_interpolate_triangle(backbuffer, sizeof(v0) / sizeof(v0[0]), v0, v1, v2, &interpolate_line_XYRGB, nullptr);
+
+    backbuffer_draw_triangle(backbuffer,
+        FIXED_TO_INT32(v0[0]), FIXED_TO_INT32(v0[1]),
+        FIXED_TO_INT32(v1[0]), FIXED_TO_INT32(v1[1]),
+        FIXED_TO_INT32(v2[0]), FIXED_TO_INT32(v2[1]),
+        pixel_white
+    );
+}
+
 void test_arcs(backbuffer_pixmap_t* backbuffer, float sina, float cosa)
 {
     static fixed_t a_start = 0;
