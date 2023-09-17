@@ -40,6 +40,48 @@ struct backbuffer_t : backbuffer_pixmap_t
 {
 };
 
+struct interpolator_fixed_t
+{
+    static const uint16_t MAX_ATTRIB = 12;
+
+    fixed_t v[MAX_ATTRIB];
+    fixed_t s[MAX_ATTRIB];
+    fixed_t d;
+    uint16_t n;
+
+    interpolator_fixed_t(uint16_t n, fixed_t d, fixed_t* v0, fixed_t* v1)
+    {
+        this->n = n;
+        this->d = d;
+
+        if (d == 0)
+        {
+            for (uint16_t i = 0; i < n; ++i) { v[i] = v0[i]; s[i] = d; }
+        }
+        else
+        {
+            for (uint16_t i = 0; i < n; ++i) { v[i] = v0[i]; s[i] = FIXED_DIV(v1[i] - v0[i], d); }
+        }
+    }
+
+    inline void step()
+    {
+        for (uint16_t i = 0; i < n; ++i) { v[i] += s[i]; }
+    }
+
+    // inline void step(int16_t l)
+    // {
+    //     for (uint16_t i = 0; i < n; ++i) { v[i] += s[i] * l; }
+    // }
+
+    inline void step(fixed_t l)
+    {
+        for (uint16_t i = 0; i < n; ++i) { v[i] += FIXED_MUL(s[i], l); }
+    }
+};
+
+typedef void (*interpolate_scanline_t)(backbuffer_pixmap_t* backbuffer, fixed_t x0, fixed_t y0, fixed_t x1, interpolator_fixed_t& i, void* data);
+
 backbuffer_t* backbuffer_create(backbuffer_rotation_t rotation);
 void backbuffer_destroy(backbuffer_t* backbuffer);
 void backbuffer_send(backbuffer_t* backbuffer);
@@ -68,6 +110,8 @@ void backbuffer_fill_arc(backbuffer_pixmap_t* backbuffer, int16_t cx, int16_t cy
 
 void backbuffer_draw_triangle(backbuffer_pixmap_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, pixel_t color);
 void backbuffer_fill_triangle(backbuffer_pixmap_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, pixel_t color);
+
+void backbuffer_interpolate_triangle(backbuffer_pixmap_t* backbuffer, uint16_t n, fixed_t* v0, fixed_t* v1, fixed_t* v2, interpolate_scanline_t interpolate_scanline, void* data);
 
 void backbuffer_draw_polygon(backbuffer_pixmap_t* backbuffer, int16_t* coords, uint16_t count, pixel_t color);
 void backbuffer_fill_polygon(backbuffer_pixmap_t* backbuffer, int16_t* coords, uint16_t count, pixel_t color);
