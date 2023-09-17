@@ -1155,6 +1155,37 @@ void backbuffer_draw_bitmap(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t 
     }
 }
 
+static void blit_line_fast(pixel_t* dst, uint16_t dst_w, pixel_t* src, uint16_t src_w)
+{
+    assert(dst != nullptr);
+    assert(src != nullptr);
+    assert(dst_w == src_w);
+
+    switch (dst_w & 7)
+    {
+    case 0: *dst++ = *src++;
+    case 7: *dst++ = *src++;
+    case 6: *dst++ = *src++;
+    case 5: *dst++ = *src++;
+    case 4: *dst++ = *src++;
+    case 3: *dst++ = *src++;
+    case 2: *dst++ = *src++;
+    case 1: *dst++ = *src++;
+    }
+    int16_t n = (dst_w + 7) >> 3;
+    while (--n > 0)
+    {
+        *dst++ = *src++;
+        *dst++ = *src++;
+        *dst++ = *src++;
+        *dst++ = *src++;
+        *dst++ = *src++;
+        *dst++ = *src++;
+        *dst++ = *src++;
+        *dst++ = *src++;
+    }
+}
+
 void backbuffer_draw_pixmap(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h, backbuffer_pixmap_t* pixmap)
 {
     assert(backbuffer != nullptr);
@@ -1172,55 +1203,50 @@ void backbuffer_draw_pixmap(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t 
     int16_t y1 = y + h - 1;
 
     assert(pixmap != nullptr);
-    int16_t pixmap_x0 = pixmap->scissor_x0;
-    int16_t pixmap_y0 = pixmap->scissor_y0;
-    int16_t pixmap_x1 = pixmap->scissor_x1;
-    int16_t pixmap_y1 = pixmap->scissor_y1;
+    int16_t src_x0 = pixmap->scissor_x0;
+    int16_t src_y0 = pixmap->scissor_y0;
+    int16_t src_x1 = pixmap->scissor_x1;
+    int16_t src_y1 = pixmap->scissor_y1;
 
-    if (backbuffer_clip_rect_rect(backbuffer, x0, y0, x1, y1, pixmap_x0, pixmap_y0, pixmap_x1, pixmap_y1) == clip_reject)
+    uint16_t src_w = src_x1 - src_x0 + 1;
+    uint16_t src_h = src_y1 - src_y0 + 1;
+
+    fixed_t scale_x = INT32_TO_FIXED(src_w) / w;
+    fixed_t scale_y = INT32_TO_FIXED(src_h) / h;
+
+    int16_t sx0 = 0;
+    int16_t sy0 = 0;
+    int16_t sx1 = x1 - x0;
+    int16_t sy1 = y1 - y0;
+
+    if (backbuffer_clip_rect_rect(backbuffer, x0, y0, x0, y1, sx0, sy0, sx1, sy1) == clip_reject)
     {
         return;
     }
 
-    uint16_t pitch = backbuffer->pitch;
-    uint8_t* buffer = backbuffer->buffer;
-    buffer += pitch * y0;
-    buffer += sizeof(pixel_t) * x0;
-
-    uint16_t src_pitch = pixmap->pitch;
-    uint8_t* src = pixmap->buffer;
-    src += src_pitch * pixmap_y0;
-    src += sizeof(pixel_t) * pixmap_x0;
-
-    uint16_t dx = x1 - x0 + 1;
-
-    for (int16_t dst_y = y0; dst_y <= y1; ++dst_y, buffer += pitch, src += src_pitch)
+    if (scale_x == FIXED_1 && scale_y == FIXED_1)
     {
-        pixel_t* d = (pixel_t*)buffer;
-        pixel_t* s = (pixel_t*)src;
-        switch (dx & 7)
+        src_x0 += sx0;
+        src_y0 += sy0;
+
+        uint16_t pitch = backbuffer->pitch;
+        uint8_t* buffer = backbuffer->buffer;
+        buffer += pitch * y0;
+        buffer += sizeof(pixel_t) * x0;
+
+        uint16_t src_pitch = pixmap->pitch;
+        uint8_t* src = pixmap->buffer;
+        src += src_pitch * src_y0;
+        src += sizeof(pixel_t) * src_x0;
+
+        uint16_t dx = x1 - x0 + 1;
+        for (int16_t dst_y = y0; dst_y <= y1; ++dst_y, buffer += pitch, src += src_pitch)
         {
-        case 0: *d++ = *s++;
-        case 7: *d++ = *s++;
-        case 6: *d++ = *s++;
-        case 5: *d++ = *s++;
-        case 4: *d++ = *s++;
-        case 3: *d++ = *s++;
-        case 2: *d++ = *s++;
-        case 1: *d++ = *s++;
+            blit_line_fast((pixel_t*)buffer, dx, (pixel_t*)src, dx);
         }
-        int16_t n = (dx + 7) >> 3;
-        while (--n > 0)
-        {
-            *d++ = *s++;
-            *d++ = *s++;
-            *d++ = *s++;
-            *d++ = *s++;
-            *d++ = *s++;
-            *d++ = *s++;
-            *d++ = *s++;
-            *d++ = *s++;
-        }
+    }
+    else
+    {
     }
 }
 
