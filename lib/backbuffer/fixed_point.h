@@ -16,6 +16,7 @@ typedef int32_t fixed_t;
 #define FIXED_TO_FLOAT(n) ((float)((fixed_t)(n)) * (1.0f / (float)(1 << FIXED_SHIFT)))
 
 const fixed_t FIXED_1 = INT32_TO_FIXED(1);
+const fixed_t FIXED_HALF = FLOAT_TO_FIXED(0.5f);
 const fixed_t FIXED_180 = INT32_TO_FIXED(180);
 const fixed_t FIXED_360 = INT32_TO_FIXED(360);
 const fixed_t FIXED_PI = FLOAT_TO_FIXED(M_PI);
