@@ -908,7 +908,7 @@ static fixed_t backbuffer_interpolate_pair(backbuffer_pixmap_t* backbuffer, fixe
     if ((dy = y_min - y0) > 0)
     {
         h -= dy;
-        if (h <= 0) { return dy + h; }
+        if (h <= 0) return dy + h;
         y0 = y_min;
         clip_step = dy;
     }
@@ -917,7 +917,7 @@ static fixed_t backbuffer_interpolate_pair(backbuffer_pixmap_t* backbuffer, fixe
     if ((dy = y1 - y_max) > 0)
     {
         h -= dy;
-        if (h <= 0) { return 0; }
+        if (h <= 0) return 0;
         y1 = y_max;
     }
 
@@ -936,38 +936,32 @@ static fixed_t backbuffer_interpolate_pair(backbuffer_pixmap_t* backbuffer, fixe
 
     for (fixed_t y = y0; y <= y1; y += FIXED_1, i0.step(), i1.step())
     {
-        fixed_t w_unclipped = i1.v[0] - i0.v[0];
-        if (w_unclipped < 0)
-        {
-            continue;
-        }
+        fixed_t x0 = i0.v[0];
+        fixed_t x1 = i1.v[0];
+        fixed_t w_unclipped = x1 - x0;
+        if (w_unclipped < 0) continue;
         fixed_t w = w_unclipped;
 
         fixed_t dx;
         clip_step = 0;
 
-        fixed_t x0 = i0.v[0];
         if ((dx = x_min - x0) > 0)
         {
             w -= dx;
-            if (w <= 0) { continue; }
+            if (w <= 0) continue;
             x0 = x_min;
             clip_step = dx;
         }
 
-        fixed_t x1 = i1.v[0];
         if ((dx = x1 - x_max) > 0)
         {
             w -= dx;
-            if (w <= 0) { continue; }
+            if (w <= 0) continue;
             x1 = x_max;
         }
 
         interpolator_fixed_t i(n, w_unclipped, v0, v1);
-        if (clip_step)
-        {
-            i.step(clip_step);
-        }
+        if (clip_step) i.step(clip_step);
 
         assert(x0 <= x1);
         assert(x0 >= x_min && x1 <= x_max);
