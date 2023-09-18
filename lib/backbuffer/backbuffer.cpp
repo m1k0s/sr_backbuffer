@@ -928,11 +928,7 @@ static fixed_t backbuffer_interpolate_pair(backbuffer_pixmap_t* backbuffer, fixe
     if ((dy = y_min - y0) > 0)
     {
         h -= dy;
-        if (h <= 0)
-        {
-            // Caller will need to step the "long" intepolator
-            return dy + h;
-        }
+        if (h <= 0) { return dy + h; }
         y0 = y_min;
         clip_step = dy;
     }
@@ -941,10 +937,7 @@ static fixed_t backbuffer_interpolate_pair(backbuffer_pixmap_t* backbuffer, fixe
     if ((dy = y1 - y_max) > 0)
     {
         h -= dy;
-        if (h <= 0)
-        {
-            return 0;
-        }
+        if (h <= 0) { return 0; }
         y1 = y_max;
     }
 
@@ -977,10 +970,7 @@ static fixed_t backbuffer_interpolate_pair(backbuffer_pixmap_t* backbuffer, fixe
         if ((dx = x_min - x0) > 0)
         {
             w -= dx;
-            if (w <= 0)
-            {
-                continue;
-            }
+            if (w <= 0) { continue; }
             x0 = x_min;
             clip_step = dx;
         }
@@ -989,10 +979,7 @@ static fixed_t backbuffer_interpolate_pair(backbuffer_pixmap_t* backbuffer, fixe
         if ((dx = x1 - x_max) > 0)
         {
             w -= dx;
-            if (w <= 0)
-            {
-                continue;
-            }
+            if (w <= 0) { continue; }
             x1 = x_max;
         }
 
@@ -1001,7 +988,6 @@ static fixed_t backbuffer_interpolate_pair(backbuffer_pixmap_t* backbuffer, fixe
         {
             i.step(clip_step);
         }
-
 
         assert(x0 <= x1);
         assert(x0 >= x_min && x1 <= x_max);
@@ -1063,19 +1049,13 @@ void backbuffer_interpolate_triangle(backbuffer_pixmap_t* backbuffer, uint16_t n
     if (flip)
     {
         fixed_t clip_step = backbuffer_interpolate_pair(backbuffer, h0, top_bottom, top_middle, interpolate_scanline, data);
-        if (clip_step)
-        {
-            top_bottom.step(clip_step);
-        }
+        if (clip_step) { top_bottom.step(clip_step); }
         backbuffer_interpolate_pair(backbuffer, h1, top_bottom, middle_bottom, interpolate_scanline, data);
     }
     else
     {
         fixed_t clip_step = backbuffer_interpolate_pair(backbuffer, h0, top_middle, top_bottom, interpolate_scanline, data);
-        if (clip_step)
-        {
-            top_bottom.step(clip_step);
-        }
+        if (clip_step) { top_bottom.step(clip_step); }
         backbuffer_interpolate_pair(backbuffer, h1, middle_bottom, top_bottom, interpolate_scanline, data);
     }
 }
