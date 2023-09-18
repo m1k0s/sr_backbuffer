@@ -29,10 +29,11 @@ void test_interpolation(backbuffer_pixmap_t* backbuffer, fixed_t sina, fixed_t c
     fixed_t w = INT32_TO_FIXED(backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1);
     fixed_t h = INT32_TO_FIXED(backbuffer->scissor_y1 - backbuffer->scissor_y0 + 1);
 
-    fixed_t cx = w / 2;
-    fixed_t cy = h / 2;
     fixed_t d = w < h ? w : h;
+    d /= 3;
     fixed_t d2 = FIXED_MUL(d, FLOAT_TO_FIXED(0.866f));
+    fixed_t cx = w - d;
+    fixed_t cy = h - d;
 
     fixed_t v0[] = {  0, -d2, FIXED_1, 0, 0 };
     fixed_t v1[] = {  d,  d2, 0, FIXED_1, 0 };
