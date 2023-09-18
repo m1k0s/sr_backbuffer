@@ -931,7 +931,7 @@ static int16_t backbuffer_interpolate_pair(backbuffer_pixmap_t* backbuffer, fixe
         if (h <= 0)
         {
             // Caller will need to step the "long" intepolator
-            return dy;
+            return dy + h;
         }
         y0 = y_min;
         clip_step = dy;
