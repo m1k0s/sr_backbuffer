@@ -43,13 +43,6 @@ void test_interpolation(backbuffer_pixmap_t* backbuffer, fixed_t sina, fixed_t c
     TR(v2, cx, cy, sina, cosa);
 
     backbuffer_interpolate_triangle(backbuffer, sizeof(v0) / sizeof(v0[0]), v0, v1, v2, &interpolate_line_XYRGB, nullptr);
-
-    backbuffer_draw_triangle(backbuffer,
-        FIXED_TO_INT32(v0[0]), FIXED_TO_INT32(v0[1]),
-        FIXED_TO_INT32(v1[0]), FIXED_TO_INT32(v1[1]),
-        FIXED_TO_INT32(v2[0]), FIXED_TO_INT32(v2[1]),
-        pixel_white
-    );
 }
 
 void test_arcs(backbuffer_pixmap_t* backbuffer, float sina, float cosa)
