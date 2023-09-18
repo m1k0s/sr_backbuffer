@@ -24,6 +24,8 @@ void setup()
     xTaskCreatePinnedToCore(angle_task, "angle_task", 1024, (void*)backbuffer_rotation, 1, NULL, 0);
 
     pinMode(PIN_BAT_VOLT, ANALOG);
+    pinMode(PIN_BUTTON_1, INPUT_PULLUP);
+    pinMode(PIN_BUTTON_2, INPUT_PULLUP);
 
     backbuffer = backbuffer_create(backbuffer_rotation);
     backbuffer_clear(backbuffer, pixel_black);
@@ -94,13 +96,60 @@ void led_task(void *param)
 void angle_task(void *param)
 {
     fixed_t a = INT32_TO_FIXED((int32_t)param);
+    bool auto_rotate = true;
+
+    enum toggle_state_t {
+        toggle_state_none,
+        toggle_state_pressed,
+        toggle_state_released
+    };
+    toggle_state_t toggle_state = toggle_state_none;
+
     for (;;)
     {
         uint32_t startMillis = millis();
 
+        bool button1 = digitalRead(PIN_BUTTON_1) == LOW;
+        bool button2 = digitalRead(PIN_BUTTON_2) == LOW;
+
+        switch (toggle_state)
+        {
+        case toggle_state_none:
+            if (button1 && button2)
+            {
+                toggle_state = toggle_state_pressed;
+            }
+            break;
+        case toggle_state_pressed:
+            if (button1 && button2)
+            {
+                // While both button are down do nothing
+            }
+            else
+            {
+                toggle_state = toggle_state_released;
+            }
+            break;
+        case toggle_state_released:
+            auto_rotate = !auto_rotate;
+            toggle_state = toggle_state_none;
+            break;
+        }
+
+        if (auto_rotate)
+        {
+            a += FIXED_1;
+        }
+        else
+        {
+            if (button1) a += FIXED_1;
+            if (button2) a -= FIXED_1;
+        }
+
+        a = a % FIXED_360;
+        if (a < 0) a += FIXED_360;
+
         maths_trig(a, sina, cosa);
-        a += FIXED_1;
-        if (a == FIXED_360) a = 0;
 
         // Work out how long everything up till now took in this frame and delay appropriately
         const uint32_t FRAME_TIME_CAP_MILLIS = 17;
