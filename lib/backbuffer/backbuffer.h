@@ -46,13 +46,11 @@ struct interpolator_fixed_t
 
     fixed_t v[MAX_ATTRIB];
     fixed_t s[MAX_ATTRIB];
-    fixed_t d;
     uint16_t n;
 
     interpolator_fixed_t(uint16_t n, fixed_t d, fixed_t* v0, fixed_t* v1)
     {
         this->n = n;
-        this->d = d;
 
         if (d == 0)
         {
@@ -68,11 +66,6 @@ struct interpolator_fixed_t
     {
         for (uint16_t i = 0; i < n; ++i) { v[i] += s[i]; }
     }
-
-    // inline void step(int16_t l)
-    // {
-    //     for (uint16_t i = 0; i < n; ++i) { v[i] += s[i] * l; }
-    // }
 
     inline void step(fixed_t l)
     {
