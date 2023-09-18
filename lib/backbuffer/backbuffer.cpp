@@ -896,6 +896,37 @@ void backbuffer_fill_triangle(backbuffer_pixmap_t* backbuffer, int16_t x0, int16
     }
 }
 
+static fixed_t backbuffer_interpolate_pair_fast(backbuffer_pixmap_t* backbuffer, fixed_t h, interpolator_fixed_t& i0, interpolator_fixed_t& i1, interpolate_scanline_t interpolate_scanline, void* data)
+{
+    int16_t x_min = backbuffer->scissor_x0;
+    int16_t y_min = backbuffer->scissor_y0;
+    int16_t x_max = backbuffer->scissor_x1;
+    int16_t y_max = backbuffer->scissor_y1;
+
+    fixed_t y0 = i0.v[1];
+    fixed_t y1 = i0.v[1] + h;
+    assert(FIXED_TO_INT32(y0) >= y_min && FIXED_TO_INT32(y1) <= y_max);
+
+    uint16_t n = i0.n - 2;
+    fixed_t* v0 = &i0.v[2];
+    fixed_t* v1 = &i1.v[2];
+
+    for (fixed_t y = y0; y <= y1; y += FIXED_1, i0.step(), i1.step())
+    {
+        fixed_t x0 = i0.v[0];
+        fixed_t x1 = i1.v[0];
+        assert(FIXED_TO_INT32(x0) >= x_min && FIXED_TO_INT32(x1) <= x_max);
+
+        fixed_t w = x1 - x0;
+        if (w < 0) continue;
+
+        interpolator_fixed_t i(n, w, v0, v1);
+        interpolate_scanline(backbuffer, x0, y, x1, i, data);
+    }
+
+    return 0;
+}
+
 static fixed_t backbuffer_interpolate_pair(backbuffer_pixmap_t* backbuffer, fixed_t h, interpolator_fixed_t& i0, interpolator_fixed_t& i1, interpolate_scanline_t interpolate_scanline, void* data)
 {
     fixed_t dy;
@@ -1012,6 +1043,34 @@ void backbuffer_interpolate_triangle(backbuffer_pixmap_t* backbuffer, uint16_t n
         }
     }
 
+    fixed_t x0 = v0[0];
+    fixed_t x1 = v1[0];
+    fixed_t x2 = v2[0];
+
+    // Calculate bounding rect
+    fixed_t left = x0;
+    fixed_t right = x0;
+    if (x1 < left) left = x1; else if (x1 > right) right = x1;
+    if (x2 < left) left = x2; else if (x2 > right) right = x2;
+    int16_t _left = FIXED_TO_INT32(left);
+    int16_t _right = FIXED_TO_INT32(right + 0xffff);
+    int16_t _top = FIXED_TO_INT32(top[1]);
+    int16_t _bottom = FIXED_TO_INT32(bottom[1] + 0xffff);
+
+    fixed_t (*interpolate_pair)(backbuffer_pixmap_t*, fixed_t, interpolator_fixed_t&, interpolator_fixed_t&, interpolate_scanline_t, void*);
+
+    switch (backbuffer_clip_rect(backbuffer, _left, _top, _right, _bottom, false))
+    {
+    case clip_accept:
+        interpolate_pair = &backbuffer_interpolate_pair_fast;
+        break;
+    case clip_clip:
+        interpolate_pair = &backbuffer_interpolate_pair;
+        break;
+    case clip_reject:
+        return;
+    }
+
     fixed_t h = bottom[1] - top[1];
     fixed_t h0 = middle[1] - top[1];
     fixed_t h1 = bottom[1] - middle[1];
@@ -1022,15 +1081,15 @@ void backbuffer_interpolate_triangle(backbuffer_pixmap_t* backbuffer, uint16_t n
 
     if (flip)
     {
-        fixed_t clip_step = backbuffer_interpolate_pair(backbuffer, h0, top_bottom, top_middle, interpolate_scanline, data);
+        fixed_t clip_step = interpolate_pair(backbuffer, h0, top_bottom, top_middle, interpolate_scanline, data);
         if (clip_step) { top_bottom.step(clip_step); }
-        backbuffer_interpolate_pair(backbuffer, h1, top_bottom, middle_bottom, interpolate_scanline, data);
+        interpolate_pair(backbuffer, h1, top_bottom, middle_bottom, interpolate_scanline, data);
     }
     else
     {
-        fixed_t clip_step = backbuffer_interpolate_pair(backbuffer, h0, top_middle, top_bottom, interpolate_scanline, data);
+        fixed_t clip_step = interpolate_pair(backbuffer, h0, top_middle, top_bottom, interpolate_scanline, data);
         if (clip_step) { top_bottom.step(clip_step); }
-        backbuffer_interpolate_pair(backbuffer, h1, middle_bottom, top_bottom, interpolate_scanline, data);
+        interpolate_pair(backbuffer, h1, middle_bottom, top_bottom, interpolate_scanline, data);
     }
 }
 
