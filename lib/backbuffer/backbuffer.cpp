@@ -1022,7 +1022,6 @@ void backbuffer_interpolate_triangle(backbuffer_pixmap_t* backbuffer, uint16_t n
     fixed_t* middle;
     fixed_t* bottom;
     bool flip;
-    int which;
 
     fixed_t y0 = v0[1];
     fixed_t y1 = v1[1];
@@ -1030,24 +1029,26 @@ void backbuffer_interpolate_triangle(backbuffer_pixmap_t* backbuffer, uint16_t n
 
     if (y0 < y1)
     {
-        if (y2 < y0)
+        if (y2 < y0) // y2 < y0 < y1
+        { top = v2; middle = v0; bottom = v1; flip = true; }
+        else // y0 < y2
         {
-            top = v2; middle = v0; bottom = v1; flip = true; which = 0;
-        }
-        else
-        {
-            top = v0; if (y1 < y2) { middle = v1; bottom = v2; flip = true; which = 1; } else { middle = v2; bottom = v1; flip = false; which = 2; }
+            if (y1 < y2) // y0 < y1 < y2
+            { top = v0; middle = v1; bottom = v2; flip = true; }
+            else // y0 < y2 < y1
+            { top = v0; middle = v2; bottom = v1; flip = false; }
         }
     }
-    else
+    else // y1 < y0
     {
-        if (y2 < y1)
+        if (y2 < y1) // y2 < y1 < y0
+        { top = v2; middle = v1; bottom = v0; flip = false; }
+        else // y1 < y2
         {
-            top = v2; middle = v1; bottom = v0; flip = false; which = 3;
-        }
-        else
-        {
-            top = v1; if (y0 < y2) { middle = v0; bottom = v2; flip = false; which = 4; } else { middle = v2; bottom = v0; flip = true; which = 5; }
+            if (y0 < y2) // y1 < y0 < y2
+            { top = v1; middle = v0; bottom = v2; flip = false; }
+            else // y1 < y2 < y0
+            { top = v1; middle = v2; bottom = v0; flip = true; }
         }
     }
 
