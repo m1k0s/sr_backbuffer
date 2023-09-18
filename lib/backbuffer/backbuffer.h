@@ -52,9 +52,13 @@ struct interpolator_fixed_t
     {
         this->n = n;
 
-        if (d == 0)
+        // d is typically screen space; a very "high" epsilon here
+        // means 1 / d will be relatively small (e.g. 1/0.125 = 8)
+        // leaving us more of the fixed point range to play with
+        const fixed_t EPSILON = FLOAT_TO_FIXED(0.125f);
+        if (-EPSILON < d && d < EPSILON)
         {
-            for (uint16_t i = 0; i < n; ++i) { v[i] = v0[i]; s[i] = d; }
+            for (uint16_t i = 0; i < n; ++i) { v[i] = v0[i]; s[i] = 0; }
         }
         else
         {
