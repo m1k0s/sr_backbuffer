@@ -59,6 +59,7 @@ void loop()
     test_pixmap(backbuffer, sina, cosa, pixmap);
     test_tris(backbuffer, sina, cosa);
     test_arcs(backbuffer, sina, cosa);
+    test_interpolation(backbuffer, FLOAT_TO_FIXED(sina), FLOAT_TO_FIXED(cosa));
 
     {
         char buffer[4];
