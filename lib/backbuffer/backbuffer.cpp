@@ -916,7 +916,7 @@ void backbuffer_fill_triangle(backbuffer_pixmap_t* backbuffer, int16_t x0, int16
     }
 }
 
-static int16_t backbuffer_interpolate_pair(backbuffer_pixmap_t* backbuffer, fixed_t h, interpolator_fixed_t& i0, interpolator_fixed_t& i1, interpolate_scanline_t interpolate_scanline, void* data)
+static fixed_t backbuffer_interpolate_pair(backbuffer_pixmap_t* backbuffer, fixed_t h, interpolator_fixed_t& i0, interpolator_fixed_t& i1, interpolate_scanline_t interpolate_scanline, void* data)
 {
     fixed_t dy;
     fixed_t clip_step = 0;
