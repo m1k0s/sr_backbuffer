@@ -829,6 +829,7 @@ void backbuffer_fill_triangle(backbuffer_pixmap_t* backbuffer, int16_t x0, int16
     uint16_t top_index, middle_index, bottom_index;
     bool flip;
 
+    // Sort verts vertically (CW winding)
     if (y0 < y1)
     {
         if (y2 < y0) // y2 < y0 < y1
@@ -941,7 +942,7 @@ static fixed_t backbuffer_interpolate_pair(backbuffer_pixmap_t* backbuffer, fixe
     fixed_t clip_step = 0;
 
     fixed_t y0 = i0.v[1];
-    fixed_t y1 = i0.v[1] + h;
+    fixed_t y1 = y0 + h;
 
     fixed_t y_min = INT32_TO_FIXED(backbuffer->scissor_y0);
     if ((dy = y_min - y0) > 0)
@@ -1026,6 +1027,7 @@ void backbuffer_interpolate_triangle(backbuffer_pixmap_t* backbuffer, uint16_t n
     fixed_t y1 = v1[1];
     fixed_t y2 = v2[1];
 
+    // Sort verts vertically (CW winding)
     if (y0 < y1)
     {
         if (y2 < y0) // y2 < y0 < y1
