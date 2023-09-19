@@ -1373,11 +1373,45 @@ static void blit_line_fast(pixel_t* dst, uint16_t dst_w, pixel_t* src, uint16_t 
     }
 }
 
+static void interpolate_line_XYUV_pixmap(backbuffer_pixmap_t* backbuffer, fixed_t x0, fixed_t y0, fixed_t x1, interpolator_fixed_t& i, void* data)
+{
+    uint16_t pitch = backbuffer->pitch;
+    uint8_t* buffer = backbuffer->buffer;
+    buffer += pitch * FIXED_TO_INT32(y0);
+    buffer += sizeof(pixel_t) * FIXED_TO_INT32(x0);
+
+    backbuffer_pixmap_t* pixmap = (backbuffer_pixmap_t*)data;
+    uint16_t src_width = pixmap->width;
+    uint16_t src_height = pixmap->height;
+    uint16_t src_pitch = pixmap->pitch;
+    uint8_t* src = pixmap->buffer;
+
+    // This is not general UV interpolation; V will not change along
+    // the line so safe to only do this once for the entire line
+    fixed_t V = i.v[1];
+    assert(V >= 0 && V <= FIXED_1);
+    int16_t src_y = FIXED_TO_INT32(src_height * V);
+    src += src_pitch * src_y;
+
+    for (; x0 <= x1; x0 += FIXED_1, buffer += sizeof(pixel_t), i.step())
+    {
+        fixed_t U = i.v[0];
+        assert(U >= 0 && U <= FIXED_1);
+        int16_t src_x = FIXED_TO_INT32(src_width * U);
+        *(pixel_t*)buffer = *(pixel_t*)(src + sizeof(pixel_t) * src_x);
+    }
+}
+
 void backbuffer_draw_pixmap(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h, backbuffer_pixmap_t* pixmap)
 {
     assert(backbuffer != nullptr);
     assert(!backbuffer->buffer_external);
-    assert(backbuffer != pixmap);
+
+    if (backbuffer == pixmap)
+    {
+        assert(backbuffer != pixmap);
+        return;
+    }
 
     if (w == 0 || h == 0)
     {
@@ -1398,23 +1432,12 @@ void backbuffer_draw_pixmap(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t 
     uint16_t src_w = src_x1 - src_x0 + 1;
     uint16_t src_h = src_y1 - src_y0 + 1;
 
-    fixed_t scale_x = INT32_TO_FIXED(src_w) / w;
-    fixed_t scale_y = INT32_TO_FIXED(src_h) / h;
-
-    int16_t sx0 = 0;
-    int16_t sy0 = 0;
-    int16_t sx1 = x1 - x0;
-    int16_t sy1 = y1 - y0;
-
-    if (backbuffer_clip_rect_rect(backbuffer, x0, y0, x0, y1, sx0, sy0, sx1, sy1) == clip_reject)
+    if (w == src_w && h == src_h)
     {
-        return;
-    }
-
-    if (scale_x == FIXED_1 && scale_y == FIXED_1)
-    {
-        src_x0 += sx0;
-        src_y0 += sy0;
+        if (backbuffer_clip_rect_rect(backbuffer, x0, y0, x0, y1, src_x0, src_y0, src_x1, src_y1) == clip_reject)
+        {
+            return;
+        }
 
         uint16_t pitch = backbuffer->pitch;
         uint8_t* buffer = backbuffer->buffer;
@@ -1434,6 +1457,63 @@ void backbuffer_draw_pixmap(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t 
     }
     else
     {
+        fixed_t (*interpolate_pair)(backbuffer_pixmap_t*, fixed_t, interpolator_fixed_t&, interpolator_fixed_t&, interpolate_scanline_t, void*);
+
+        switch (backbuffer_clip_rect(backbuffer, x0, y0, x1, y1, false))
+        {
+        case clip_accept:
+            interpolate_pair = &backbuffer_interpolate_pair_fast;
+            break;
+        case clip_clip:
+            interpolate_pair = &backbuffer_interpolate_pair;
+            break;
+        case clip_reject:
+            return;
+        }
+
+        fixed_t _src_x0;
+        fixed_t _src_x1;
+        uint16_t pw1 = pixmap->width - 1;
+        if (pw1 > 0)
+        {
+            _src_x0 = INT32_TO_FIXED(src_x0) / pw1;
+            _src_x1 = INT32_TO_FIXED(src_x1) / pw1;
+        }
+        else
+        {
+            _src_x0 = 0;
+            _src_x1 = 0;
+        }
+
+        fixed_t _src_y0;
+        fixed_t _src_y1;
+        uint16_t ph1 = pixmap->height - 1;
+        if (ph1 > 0)
+        {
+            _src_y0 = INT32_TO_FIXED(src_y0) / ph1;
+            _src_y1 = INT32_TO_FIXED(src_y1) / ph1;
+        }
+        else
+        {
+            _src_y0 = 0;
+            _src_y1 = 0;
+        }
+
+        fixed_t _x0 = INT32_TO_FIXED(x0);
+        fixed_t _y0 = INT32_TO_FIXED(y0);
+        fixed_t _x1 = INT32_TO_FIXED(x1);
+        fixed_t _y1 = INT32_TO_FIXED(y1);
+
+        fixed_t left0[] = { _x0, _y0, _src_x0, _src_y0 };
+        fixed_t left1[] = { _x0, _y1, _src_x0, _src_y1 };
+        fixed_t right0[] = { _x1, _y0, _src_x1, _src_y0 };
+        fixed_t right1[] = { _x1, _y1, _src_x1, _src_y1 };
+
+        fixed_t _h = _y1 - _y0;
+        interpolator_fixed_t left(sizeof(left0) / sizeof(left0[0]), _h, left0, left1);
+        interpolator_fixed_t right(sizeof(right0) / sizeof(right0[0]), _h, right0, right1);
+
+        interpolate_pair(backbuffer, _h, left, right, &interpolate_line_XYUV_pixmap, pixmap);
     }
 }
 
