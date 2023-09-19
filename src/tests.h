@@ -222,9 +222,28 @@ void test_pixmap(backbuffer_pixmap_t* backbuffer, float sina, float cosa, backbu
     // backbuffer_draw_pixmap(backbuffer, backbuffer->scissor_x0 + 210, backbuffer->scissor_y0 + 105, pixmap->width, pixmap->height, pixmap);
     // backbuffer_draw_pixmap(backbuffer, backbuffer->scissor_x0 + 315, backbuffer->scissor_y0 + 105, pixmap->width, pixmap->height, pixmap);
 
+    int16_t w2 = pixmap->width / 2;
+    int16_t x = w2 + w2 * cosa;
+    int16_t h2 = pixmap->width / 2;
+    int16_t y = h2 + h2 * sina;
+    backbuffer_scissor(pixmap, x, y, pixmap->width - x, pixmap->height - y);
+    // backbuffer_draw_pixmap(backbuffer, backbuffer->scissor_x0 + 0, backbuffer->scissor_y0 + 0, 150, 80, pixmap);
+    // backbuffer_draw_pixmap(backbuffer, backbuffer->scissor_x0 + 155, backbuffer->scissor_y0 + 0, 150, 80, pixmap);
+    // backbuffer_draw_pixmap(backbuffer, backbuffer->scissor_x0 + 310, backbuffer->scissor_y0 + 0, 150, 80, pixmap);
+    // backbuffer_draw_pixmap(backbuffer, backbuffer->scissor_x0 + 465, backbuffer->scissor_y0 + 0, 150, 80, pixmap);
+    // backbuffer_draw_pixmap(backbuffer, backbuffer->scissor_x0 + 0, backbuffer->scissor_y0 + 85, 70, 130, pixmap);
+    // backbuffer_draw_pixmap(backbuffer, backbuffer->scissor_x0 + 75, backbuffer->scissor_y0 + 85, 70, 130, pixmap);
+    // backbuffer_draw_pixmap(backbuffer, backbuffer->scissor_x0 + 150, backbuffer->scissor_y0 + 85, 70, 130, pixmap);
+    // backbuffer_draw_pixmap(backbuffer, backbuffer->scissor_x0 + 225, backbuffer->scissor_y0 + 85, 70, 130, pixmap);
+    // backbuffer_draw_pixmap(backbuffer, backbuffer->scissor_x0 + 300, backbuffer->scissor_y0 + 85, 70, 130, pixmap);
+    // backbuffer_draw_pixmap(backbuffer, backbuffer->scissor_x0 + 375, backbuffer->scissor_y0 + 85, 70, 130, pixmap);
+    // backbuffer_draw_pixmap(backbuffer, backbuffer->scissor_x0 + 450, backbuffer->scissor_y0 + 85, 70, 130, pixmap);
+
     int16_t cx = (backbuffer->scissor_x0 + backbuffer->scissor_x1 + 1) / 2;
     int16_t cy = (backbuffer->scissor_y0 + backbuffer->scissor_y1 + 1) / 2;
-    int16_t dx = 150 * sina - (pixmap->width + 1) / 2;
-    int16_t dy = 150 * cosa - (pixmap->height + 1) / 2;
-    backbuffer_draw_pixmap(backbuffer, cx + dx, cy + dy, pixmap->width, pixmap->height, pixmap);
+    uint16_t w = pixmap->width * 3 / 2;
+    uint16_t h = pixmap->height * 2 / 3;
+    int16_t dx = 130 * sina - w / 2;
+    int16_t dy = 130 * cosa - h / 2;
+    backbuffer_draw_pixmap(backbuffer, cx + dx, cy + dy, w, h, pixmap);
 }
