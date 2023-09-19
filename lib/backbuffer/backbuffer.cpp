@@ -623,10 +623,14 @@ void backbuffer_draw_circle(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t 
     int32_t s = 2 * b2 + a2 * (1 - 2 * b);
     for (int16_t x = 0, y = b; b2 * x <= a2 * y; ++x)
     {
-        draw_pixel(backbuffer, cx - x, cy - y, color);
-        draw_pixel(backbuffer, cx + x, cy - y, color);
-        draw_pixel(backbuffer, cx - x, cy + y, color);
-        draw_pixel(backbuffer, cx + x, cy + y, color);
+        int16_t _x0 = cx - x;
+        int16_t _x1 = cx + x;
+        int16_t _y0 = cy - y;
+        int16_t _y1 = cy + y;
+        draw_pixel(backbuffer, _x0, _y0, color);
+        draw_pixel(backbuffer, _x1, _y0, color);
+        draw_pixel(backbuffer, _x0, _y1, color);
+        draw_pixel(backbuffer, _x1, _y1, color);
         if (s >= 0) s += fa2 * (1 - y--);
         s += b2 * (4 * x + 6);
     }
@@ -634,10 +638,14 @@ void backbuffer_draw_circle(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t 
     s = 2 * a2 + b2 * (1 - 2 * a);
     for (int16_t x = a, y = 0; a2 * y <= b2 * x; ++y)
     {
-        draw_pixel(backbuffer, cx - x, cy - y, color);
-        draw_pixel(backbuffer, cx + x, cy - y, color);
-        draw_pixel(backbuffer, cx - x, cy + y, color);
-        draw_pixel(backbuffer, cx + x, cy + y, color);
+        int16_t _x0 = cx - x;
+        int16_t _x1 = cx + x;
+        int16_t _y0 = cy - y;
+        int16_t _y1 = cy + y;
+        draw_pixel(backbuffer, _x0, _y0, color);
+        draw_pixel(backbuffer, _x1, _y0, color);
+        draw_pixel(backbuffer, _x0, _y1, color);
+        draw_pixel(backbuffer, _x1, _y1, color);
         if (s >= 0) s += fb2 * (1 - x--);
         s += a2 * (4 * y + 6);
     }
