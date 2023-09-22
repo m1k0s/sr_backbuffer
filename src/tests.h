@@ -195,20 +195,28 @@ void test_text(backbuffer_pixmap_t* backbuffer, float sina, float cosa, const fo
 
 void test_bitmap(backbuffer_pixmap_t* backbuffer, float sina, float cosa, backbuffer_bitmap_t* bitmap)
 {
-    // backbuffer_draw_bitmap(backbuffer, backbuffer->scissor_x0 + 0, backbuffer->scissor_y0 + 0, bitmap->width, bitmap->height, bitmap, pixel_white);
-    // backbuffer_draw_bitmap(backbuffer, backbuffer->scissor_x0 + 105, backbuffer->scissor_y0 + 0, bitmap->width, bitmap->height, bitmap, pixel_white);
-    // backbuffer_draw_bitmap(backbuffer, backbuffer->scissor_x0 + 210, backbuffer->scissor_y0 + 0, bitmap->width, bitmap->height, bitmap, pixel_white);
-    // backbuffer_draw_bitmap(backbuffer, backbuffer->scissor_x0 + 315, backbuffer->scissor_y0 + 0, bitmap->width, bitmap->height, bitmap, pixel_white);
-    // backbuffer_draw_bitmap(backbuffer, backbuffer->scissor_x0 + 0, backbuffer->scissor_y0 + 105, bitmap->width, bitmap->height, bitmap, pixel_white);
-    // backbuffer_draw_bitmap(backbuffer, backbuffer->scissor_x0 + 105, backbuffer->scissor_y0 + 105, bitmap->width, bitmap->height, bitmap, pixel_white);
-    // backbuffer_draw_bitmap(backbuffer, backbuffer->scissor_x0 + 210, backbuffer->scissor_y0 + 105, bitmap->width, bitmap->height, bitmap, pixel_white);
-    // backbuffer_draw_bitmap(backbuffer, backbuffer->scissor_x0 + 315, backbuffer->scissor_y0 + 105, bitmap->width, bitmap->height, bitmap, pixel_white);
+    int16_t w = bitmap->width;
+    int16_t h = bitmap->height;
+    int16_t w2 = w / 2;
+    int16_t h2 = h / 2;
+    int16_t x = w2 + w2 * cosa;
+    int16_t y = h2 + h2 * sina;
+    backbuffer_scissor(bitmap, x, y, w - x, h - y);
+
+    // backbuffer_draw_bitmap(backbuffer, backbuffer->scissor_x0 + 0, backbuffer->scissor_y0 + 0, w, h, bitmap, pixel_white);
+    // backbuffer_draw_bitmap(backbuffer, backbuffer->scissor_x0 + 105, backbuffer->scissor_y0 + 0, w, h, bitmap, pixel_white);
+    // backbuffer_draw_bitmap(backbuffer, backbuffer->scissor_x0 + 210, backbuffer->scissor_y0 + 0, w, h, bitmap, pixel_white);
+    // backbuffer_draw_bitmap(backbuffer, backbuffer->scissor_x0 + 315, backbuffer->scissor_y0 + 0, w, h, bitmap, pixel_white);
+    // backbuffer_draw_bitmap(backbuffer, backbuffer->scissor_x0 + 0, backbuffer->scissor_y0 + 105, w, h, bitmap, pixel_white);
+    // backbuffer_draw_bitmap(backbuffer, backbuffer->scissor_x0 + 105, backbuffer->scissor_y0 + 105, w, h, bitmap, pixel_white);
+    // backbuffer_draw_bitmap(backbuffer, backbuffer->scissor_x0 + 210, backbuffer->scissor_y0 + 105, w, h, bitmap, pixel_white);
+    // backbuffer_draw_bitmap(backbuffer, backbuffer->scissor_x0 + 315, backbuffer->scissor_y0 + 105, w, h, bitmap, pixel_white);
 
     int16_t cx = (backbuffer->scissor_x0 + backbuffer->scissor_x1 + 1) / 2;
     int16_t cy = (backbuffer->scissor_y0 + backbuffer->scissor_y1 + 1) / 2;
-    int16_t dx = 50 * sina - (bitmap->width + 1) / 2;
-    int16_t dy = 50 * cosa - (bitmap->height + 1) / 2;
-    backbuffer_draw_bitmap(backbuffer, cx + dx, cy + dy, bitmap->width, bitmap->height, bitmap, pixel_white);
+    int16_t dx = 50 * sina - w / 2;
+    int16_t dy = 50 * cosa - h / 2;
+    backbuffer_draw_bitmap(backbuffer, cx + dx, cy + dy, w, h, bitmap, pixel_white);
 }
 
 void test_pixmap(backbuffer_pixmap_t* backbuffer, float sina, float cosa, backbuffer_pixmap_t* pixmap)
