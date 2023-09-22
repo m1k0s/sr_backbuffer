@@ -1284,6 +1284,111 @@ static inline clip_t backbuffer_clip_rect_rect(
     return clip_clip;
 }
 
+struct interpolation_info_t
+{
+    backbuffer_base_t* sprite;
+    pixel_t color;
+};
+
+static void interpolate_line_XYUV_bitmap(backbuffer_pixmap_t* backbuffer, fixed_t x0, fixed_t y0, fixed_t x1, interpolator_fixed_t& i, void* data)
+{
+    uint16_t pitch = backbuffer->pitch;
+    uint8_t* buffer = backbuffer->buffer;
+    buffer += pitch * FIXED_TO_INT32(y0);
+    buffer += sizeof(pixel_t) * FIXED_TO_INT32(x0);
+
+    interpolation_info_t* info = (interpolation_info_t*)data;
+    backbuffer_bitmap_t* bitmap = (backbuffer_bitmap_t*)info->sprite;
+    pixel_t color = info->color;
+    uint16_t src_pitch = bitmap->pitch;
+    uint8_t* src = bitmap->buffer;
+
+    // This is not general UV interpolation; V will not change along
+    // the line so safe to only do this once for the entire line
+    src += src_pitch * FIXED_TO_INT32(i.v[1]);
+
+    // Dont step the interpolator directly; we are just after U
+    // in pixmap coords so only step U; saves an add per pixel.
+    fixed_t sx = i.v[0];
+    fixed_t sx_step = i.s[0];
+
+    for (; x0 <= x1; x0 += FIXED_1, buffer += sizeof(pixel_t), sx += sx_step)
+    {
+        int16_t src_x = FIXED_TO_INT32(sx);
+        uint8_t src_block_mask = 1 << (src_x & 0x7);
+        if (*(src + (src_x >> 3)) & src_block_mask)
+        {
+            *(pixel_t*)buffer = color;
+        }
+    }
+}
+
+static void interpolate_line_XYUV_pixmap(backbuffer_pixmap_t* backbuffer, fixed_t x0, fixed_t y0, fixed_t x1, interpolator_fixed_t& i, void* data)
+{
+    uint16_t pitch = backbuffer->pitch;
+    uint8_t* buffer = backbuffer->buffer;
+    buffer += pitch * FIXED_TO_INT32(y0);
+    buffer += sizeof(pixel_t) * FIXED_TO_INT32(x0);
+
+    interpolation_info_t* info = (interpolation_info_t*)data;
+    backbuffer_pixmap_t* pixmap = (backbuffer_pixmap_t*)info->sprite;
+    uint16_t src_pitch = pixmap->pitch;
+    uint8_t* src = pixmap->buffer;
+
+    // This is not general UV interpolation; V will not change along
+    // the line so safe to only do this once for the entire line
+    src += src_pitch * FIXED_TO_INT32(i.v[1]);
+
+    // Dont step the interpolator directly; we are just after U
+    // in pixmap coords so only step U; saves an add per pixel.
+    fixed_t sx = i.v[0];
+    fixed_t sx_step = i.s[0];
+
+    for (; x0 <= x1; x0 += FIXED_1, buffer += sizeof(pixel_t), sx += sx_step)
+    {
+        *(pixel_t*)buffer = *(pixel_t*)(src + sizeof(pixel_t) * FIXED_TO_INT32(sx));
+    }
+}
+
+static void backbuffer_interpolate_sprite(backbuffer_pixmap_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, interpolate_scanline_t interpolate_scanline, interpolation_info_t* info)
+{
+    fixed_t (*interpolate_pair)(backbuffer_pixmap_t*, fixed_t, interpolator_fixed_t&, interpolator_fixed_t&, interpolate_scanline_t, void*);
+
+    switch (backbuffer_clip_rect(backbuffer, x0, y0, x1, y1, false))
+    {
+    case clip_accept:
+        interpolate_pair = &backbuffer_interpolate_pair_fast;
+        break;
+    case clip_clip:
+        interpolate_pair = &backbuffer_interpolate_pair;
+        break;
+    case clip_reject:
+        return;
+    }
+
+    backbuffer_base_t* sprite = info->sprite;
+    fixed_t _src_x0 = INT32_TO_FIXED(sprite->scissor_x0);
+    fixed_t _src_y0 = INT32_TO_FIXED(sprite->scissor_y0);
+    fixed_t _src_x1 = INT32_TO_FIXED(sprite->scissor_x1);
+    fixed_t _src_y1 = INT32_TO_FIXED(sprite->scissor_y1);
+
+    fixed_t _x0 = INT32_TO_FIXED(x0);
+    fixed_t _y0 = INT32_TO_FIXED(y0);
+    fixed_t _x1 = INT32_TO_FIXED(x1);
+    fixed_t _y1 = INT32_TO_FIXED(y1);
+
+    fixed_t left0[] = { _x0, _y0, _src_x0, _src_y0 };
+    fixed_t left1[] = { _x0, _y1, _src_x0, _src_y1 };
+    fixed_t right0[] = { _x1, _y0, _src_x1, _src_y0 };
+    fixed_t right1[] = { _x1, _y1, _src_x1, _src_y1 };
+
+    fixed_t _h = _y1 - _y0;
+    interpolator_fixed_t left(sizeof(left0) / sizeof(left0[0]), _h, left0, left1);
+    interpolator_fixed_t right(sizeof(right0) / sizeof(right0[0]), _h, right0, right1);
+
+    interpolate_pair(backbuffer, _h, left, right, interpolate_scanline, info);
+}
+
 void backbuffer_draw_bitmap(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h, backbuffer_bitmap_t* bitmap, pixel_t color)
 {
     assert(backbuffer != nullptr);
@@ -1300,46 +1405,57 @@ void backbuffer_draw_bitmap(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t 
     int16_t y1 = y + h - 1;
 
     assert(bitmap != nullptr);
-    int16_t bitmap_x0 = bitmap->scissor_x0;
-    int16_t bitmap_y0 = bitmap->scissor_y0;
-    int16_t bitmap_x1 = bitmap->scissor_x1;
-    int16_t bitmap_y1 = bitmap->scissor_y1;
+    int16_t src_x0 = bitmap->scissor_x0;
+    int16_t src_y0 = bitmap->scissor_y0;
+    int16_t src_x1 = bitmap->scissor_x1;
+    int16_t src_y1 = bitmap->scissor_y1;
 
-    if (backbuffer_clip_rect_rect(backbuffer, x0, y0, x1, y1, bitmap_x0, bitmap_y0, bitmap_x1, bitmap_y1) == clip_reject)
+    uint16_t src_w = src_x1 - src_x0 + 1;
+    uint16_t src_h = src_y1 - src_y0 + 1;
+
+    if (w == src_w && h == src_h)
     {
+        if (backbuffer_clip_rect_rect(backbuffer, x0, y0, x1, y1, src_x0, src_y0, src_x1, src_y1) == clip_reject)
+        {
+            return;
+        }
+
+        uint16_t pitch = backbuffer->pitch;
+        uint8_t* buffer = backbuffer->buffer;
+        buffer += pitch * y0;
+        buffer += sizeof(pixel_t) * x0;
+
+        uint16_t src_pitch = bitmap->pitch;
+        const uint8_t* src = bitmap->buffer;
+        src += src_pitch * src_y0;
+        src += src_x0 >> 3;
+        uint8_t src_start_block_mask = 1 << (src_x0 & 0x7);
+
+        for(int16_t dst_y = y0; dst_y <= y1; ++dst_y, buffer += pitch, src += src_pitch)
+        {
+            pixel_t* d = (pixel_t*)buffer;
+            const uint8_t* s = src;
+            uint8_t src_block = *s;
+            uint8_t src_block_mask = src_start_block_mask;
+            for(int16_t dst_x = x0; dst_x <= x1; ++dst_x, ++d, src_block_mask <<= 1)
+            {
+                if (src_block_mask == 0)
+                {
+                    src_block = *++s;
+                    src_block_mask = 1;
+                }
+                if (src_block & src_block_mask)
+                {
+                    *d = color;
+                }
+            }
+        }
+
         return;
     }
 
-    uint16_t pitch = backbuffer->pitch;
-    uint8_t* buffer = backbuffer->buffer;
-    buffer += pitch * y0;
-    buffer += sizeof(pixel_t) * x0;
-
-    uint16_t src_pitch = bitmap->pitch;
-    const uint8_t* src = bitmap->buffer;
-    src += src_pitch * bitmap_y0;
-    src += bitmap_x0 >> 3;
-    uint8_t src_start_block_mask = 1 << (bitmap_x0 & 0x7);
-
-    for(int16_t dst_y = y0; dst_y <= y1; ++dst_y, buffer += pitch, src += src_pitch)
-    {
-        pixel_t* d = (pixel_t*)buffer;
-        const uint8_t* s = src;
-        uint8_t src_block = *s;
-        uint8_t src_block_mask = src_start_block_mask;
-        for(int16_t dst_x = x0; dst_x <= x1; ++dst_x, ++d, src_block_mask <<= 1)
-        {
-            if (src_block_mask == 0)
-            {
-                src_block = *++s;
-                src_block_mask = 1;
-            }
-            if (src_block & src_block_mask)
-            {
-                *d = color;
-            }
-        }
-    }
+    interpolation_info_t info = { bitmap, color };
+    backbuffer_interpolate_sprite(backbuffer, x0, y0, x1, y1, &interpolate_line_XYUV_bitmap, &info);
 }
 
 static void blit_line_fast(pixel_t* dst, uint16_t dst_w, pixel_t* src, uint16_t src_w)
@@ -1370,32 +1486,6 @@ static void blit_line_fast(pixel_t* dst, uint16_t dst_w, pixel_t* src, uint16_t 
         *dst++ = *src++;
         *dst++ = *src++;
         *dst++ = *src++;
-    }
-}
-
-static void interpolate_line_XYUV_pixmap(backbuffer_pixmap_t* backbuffer, fixed_t x0, fixed_t y0, fixed_t x1, interpolator_fixed_t& i, void* data)
-{
-    uint16_t pitch = backbuffer->pitch;
-    uint8_t* buffer = backbuffer->buffer;
-    buffer += pitch * FIXED_TO_INT32(y0);
-    buffer += sizeof(pixel_t) * FIXED_TO_INT32(x0);
-
-    backbuffer_pixmap_t* pixmap = (backbuffer_pixmap_t*)data;
-    uint16_t src_pitch = pixmap->pitch;
-    uint8_t* src = pixmap->buffer;
-
-    // This is not general UV interpolation; V will not change along
-    // the line so safe to only do this once for the entire line
-    src += src_pitch * FIXED_TO_INT32(i.v[1]);
-
-    // Dont step the interpolator directly; we are just after U
-    // in pixmap coords so only step U; saves an add per pixel.
-    fixed_t sx = i.v[0];
-    fixed_t sx_step = i.s[0];
-
-    for (; x0 <= x1; x0 += FIXED_1, buffer += sizeof(pixel_t), sx += sx_step)
-    {
-        *(pixel_t*)buffer = *(pixel_t*)(src + sizeof(pixel_t) * FIXED_TO_INT32(sx));
     }
 }
 
@@ -1451,44 +1541,12 @@ void backbuffer_draw_pixmap(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t 
         {
             blit_line_fast((pixel_t*)buffer, dx, (pixel_t*)src, dx);
         }
+
+        return;
     }
-    else
-    {
-        fixed_t (*interpolate_pair)(backbuffer_pixmap_t*, fixed_t, interpolator_fixed_t&, interpolator_fixed_t&, interpolate_scanline_t, void*);
 
-        switch (backbuffer_clip_rect(backbuffer, x0, y0, x1, y1, false))
-        {
-        case clip_accept:
-            interpolate_pair = &backbuffer_interpolate_pair_fast;
-            break;
-        case clip_clip:
-            interpolate_pair = &backbuffer_interpolate_pair;
-            break;
-        case clip_reject:
-            return;
-        }
-
-        fixed_t _src_x0 = INT32_TO_FIXED(src_x0);
-        fixed_t _src_y0 = INT32_TO_FIXED(src_y0);
-        fixed_t _src_x1 = INT32_TO_FIXED(src_x1);
-        fixed_t _src_y1 = INT32_TO_FIXED(src_y1);
-
-        fixed_t _x0 = INT32_TO_FIXED(x0);
-        fixed_t _y0 = INT32_TO_FIXED(y0);
-        fixed_t _x1 = INT32_TO_FIXED(x1);
-        fixed_t _y1 = INT32_TO_FIXED(y1);
-
-        fixed_t left0[] = { _x0, _y0, _src_x0, _src_y0 };
-        fixed_t left1[] = { _x0, _y1, _src_x0, _src_y1 };
-        fixed_t right0[] = { _x1, _y0, _src_x1, _src_y0 };
-        fixed_t right1[] = { _x1, _y1, _src_x1, _src_y1 };
-
-        fixed_t _h = _y1 - _y0;
-        interpolator_fixed_t left(sizeof(left0) / sizeof(left0[0]), _h, left0, left1);
-        interpolator_fixed_t right(sizeof(right0) / sizeof(right0[0]), _h, right0, right1);
-
-        interpolate_pair(backbuffer, _h, left, right, &interpolate_line_XYUV_pixmap, pixmap);
-    }
+    interpolation_info_t info = { pixmap, pixel_black };
+    backbuffer_interpolate_sprite(backbuffer, x0, y0, x1, y1, &interpolate_line_XYUV_pixmap, &info);
 }
 
 static void backbuffer_draw_glyph_concat_bitmaps_fast(
