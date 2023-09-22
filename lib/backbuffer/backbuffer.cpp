@@ -1381,31 +1381,21 @@ static void interpolate_line_XYUV_pixmap(backbuffer_pixmap_t* backbuffer, fixed_
     buffer += sizeof(pixel_t) * FIXED_TO_INT32(x0);
 
     backbuffer_pixmap_t* pixmap = (backbuffer_pixmap_t*)data;
-    uint16_t src_width = pixmap->width;
-    uint16_t src_height = pixmap->height;
     uint16_t src_pitch = pixmap->pitch;
     uint8_t* src = pixmap->buffer;
 
     // This is not general UV interpolation; V will not change along
     // the line so safe to only do this once for the entire line
-    fixed_t V = i.v[1];
-    assert(V >= 0 && V <= FIXED_1);
-    int16_t src_y = FIXED_TO_INT32(src_height * V);
-    src += src_pitch * src_y;
+    src += src_pitch * FIXED_TO_INT32(i.v[1]);
 
     // Dont step the interpolator directly; we are just after U
-    // in pixmap coords so a) scale it outside the loop, and
-    // b) only step U. Saves a multiply & add per pixel
-    fixed_t U = i.v[0];
-    assert(U >= 0 && U <= FIXED_1);
-    fixed_t U_step = i.s[0];
-    U *= src_width;
-    U_step *= src_width;
+    // in pixmap coords so only step U; saves an add per pixel.
+    fixed_t sx = i.v[0];
+    fixed_t sx_step = i.s[0];
 
-    for (; x0 <= x1; x0 += FIXED_1, buffer += sizeof(pixel_t), U += U_step)
+    for (; x0 <= x1; x0 += FIXED_1, buffer += sizeof(pixel_t), sx += sx_step)
     {
-        int16_t src_x = FIXED_TO_INT32(U);
-        *(pixel_t*)buffer = *(pixel_t*)(src + sizeof(pixel_t) * src_x);
+        *(pixel_t*)buffer = *(pixel_t*)(src + sizeof(pixel_t) * FIXED_TO_INT32(sx));
     }
 }
 
@@ -1478,33 +1468,10 @@ void backbuffer_draw_pixmap(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t 
             return;
         }
 
-        fixed_t _src_x0;
-        fixed_t _src_x1;
-        uint16_t pw1 = pixmap->width - 1;
-        if (pw1 > 0)
-        {
-            _src_x0 = INT32_TO_FIXED(src_x0) / pw1;
-            _src_x1 = INT32_TO_FIXED(src_x1) / pw1;
-        }
-        else
-        {
-            _src_x0 = 0;
-            _src_x1 = 0;
-        }
-
-        fixed_t _src_y0;
-        fixed_t _src_y1;
-        uint16_t ph1 = pixmap->height - 1;
-        if (ph1 > 0)
-        {
-            _src_y0 = INT32_TO_FIXED(src_y0) / ph1;
-            _src_y1 = INT32_TO_FIXED(src_y1) / ph1;
-        }
-        else
-        {
-            _src_y0 = 0;
-            _src_y1 = 0;
-        }
+        fixed_t _src_x0 = INT32_TO_FIXED(src_x0);
+        fixed_t _src_y0 = INT32_TO_FIXED(src_y0);
+        fixed_t _src_x1 = INT32_TO_FIXED(src_x1);
+        fixed_t _src_y1 = INT32_TO_FIXED(src_y1);
 
         fixed_t _x0 = INT32_TO_FIXED(x0);
         fixed_t _y0 = INT32_TO_FIXED(y0);
