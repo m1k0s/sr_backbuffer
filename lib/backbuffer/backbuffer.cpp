@@ -1393,11 +1393,18 @@ static void interpolate_line_XYUV_pixmap(backbuffer_pixmap_t* backbuffer, fixed_
     int16_t src_y = FIXED_TO_INT32(src_height * V);
     src += src_pitch * src_y;
 
-    for (; x0 <= x1; x0 += FIXED_1, buffer += sizeof(pixel_t), i.step())
+    // Dont step the interpolator directly; we are just after U
+    // in pixmap coords so a) scale it outside the loop, and
+    // b) only step U. Saves a multiply & add per pixel
+    fixed_t U = i.v[0];
+    assert(U >= 0 && U <= FIXED_1);
+    fixed_t U_step = i.s[0];
+    U *= src_width;
+    U_step *= src_width;
+
+    for (; x0 <= x1; x0 += FIXED_1, buffer += sizeof(pixel_t), U += U_step)
     {
-        fixed_t U = i.v[0];
-        assert(U >= 0 && U <= FIXED_1);
-        int16_t src_x = FIXED_TO_INT32(src_width * U);
+        int16_t src_x = FIXED_TO_INT32(U);
         *(pixel_t*)buffer = *(pixel_t*)(src + sizeof(pixel_t) * src_x);
     }
 }
