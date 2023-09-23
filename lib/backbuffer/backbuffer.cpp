@@ -1389,25 +1389,35 @@ static void backbuffer_interpolate_sprite(backbuffer_pixmap_t* backbuffer, int16
     interpolate_pair(backbuffer, _h, left, right, interpolate_scanline, info);
 }
 
-static void bit_blit_line_fast(pixel_t* dst, uint16_t dst_w, uint8_t* src, uint8_t src_start_block_mask, pixel_t color)
+static void bit_blit_line_fast(pixel_t* dst, uint16_t dst_w, uint8_t* src, uint8_t src8_start_mask, pixel_t color)
 {
     assert(dst != nullptr);
     assert(src != nullptr);
 
-    uint8_t* s = src;
-    uint8_t src_block = *s;
-    uint8_t src_block_mask = src_start_block_mask;
-    for (; dst_w > 0; --dst_w, ++dst, src_block_mask <<= 1)
+    uint8_t src8 = *src;
+    uint8_t src8_mask = src8_start_mask;
+    switch (dst_w & 7)
     {
-        if (src_block_mask == 0)
-        {
-            src_block = *++s;
-            src_block_mask = 1;
-        }
-        if (src_block & src_block_mask)
-        {
-            *dst = color;
-        }
+    case 0: if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
+    case 7: if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
+    case 6: if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
+    case 5: if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
+    case 4: if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
+    case 3: if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
+    case 2: if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
+    case 1: if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
+    }
+    int16_t n = (dst_w + 7) >> 3;
+    while (--n > 0)
+    {
+        if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
+        if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
+        if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
+        if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
+        if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
+        if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
+        if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
+        if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
     }
 }
 
@@ -1451,12 +1461,12 @@ void backbuffer_draw_bitmap(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t 
         uint8_t* src = bitmap->buffer;
         src += src_pitch * src_y0;
         src += src_x0 >> 3;
-        uint8_t src_start_block_mask = 1 << (src_x0 & 0x7);
+        uint8_t src8_mask = 1 << (src_x0 & 0x7);
 
         uint16_t dx = x1 - x0 + 1;
         for (int16_t dst_y = y0; dst_y <= y1; ++dst_y, buffer += pitch, src += src_pitch)
         {
-            bit_blit_line_fast((pixel_t*)buffer, dx, src, src_start_block_mask, color);
+            bit_blit_line_fast((pixel_t*)buffer, dx, src, src8_mask, color);
         }
 
         return;
