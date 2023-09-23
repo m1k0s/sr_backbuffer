@@ -214,9 +214,6 @@ static void backbuffer_draw_pixel(backbuffer_pixmap_t* backbuffer, int16_t x, in
 
 static void backbuffer_draw_line_horizontal_fast(backbuffer_pixmap_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, pixel_t color)
 {
-    assert(backbuffer != nullptr);
-    assert(!backbuffer->buffer_external);
-
     assert(x0 <= x1);
     assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1);
     assert(y0 >= backbuffer->scissor_y0 && y0 <= backbuffer->scissor_y1);
@@ -224,30 +221,21 @@ static void backbuffer_draw_line_horizontal_fast(backbuffer_pixmap_t* backbuffer
     uint8_t* buffer = backbuffer->buffer;
     buffer += backbuffer->pitch * y0;
     buffer += sizeof(pixel_t) * x0;
+
     pixel_t* b = (pixel_t*)buffer;
     int16_t dx = x1 - x0 + 1;
+    int16_t n = (dx + 7) >> 3;
     switch (dx & 7)
     {
-    case 0: *b++ = color;
-    case 7: *b++ = color;
-    case 6: *b++ = color;
-    case 5: *b++ = color;
-    case 4: *b++ = color;
-    case 3: *b++ = color;
-    case 2: *b++ = color;
-    case 1: *b++ = color;
-    }
-    int16_t n = (dx + 7) >> 3;
-    while (--n > 0)
-    {
-        *b++ = color;
-        *b++ = color;
-        *b++ = color;
-        *b++ = color;
-        *b++ = color;
-        *b++ = color;
-        *b++ = color;
-        *b++ = color;
+    case 0: do{ *b++ = color;
+    case 7:     *b++ = color;
+    case 6:     *b++ = color;
+    case 5:     *b++ = color;
+    case 4:     *b++ = color;
+    case 3:     *b++ = color;
+    case 2:     *b++ = color;
+    case 1:     *b++ = color;
+            } while (--n > 0);
     }
 }
 
