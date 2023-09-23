@@ -1389,6 +1389,28 @@ static void backbuffer_interpolate_sprite(backbuffer_pixmap_t* backbuffer, int16
     interpolate_pair(backbuffer, _h, left, right, interpolate_scanline, info);
 }
 
+static void bit_blit_line_fast(pixel_t* dst, uint16_t dst_w, uint8_t* src, uint8_t src_start_block_mask, pixel_t color)
+{
+    assert(dst != nullptr);
+    assert(src != nullptr);
+
+    uint8_t* s = src;
+    uint8_t src_block = *s;
+    uint8_t src_block_mask = src_start_block_mask;
+    for (; dst_w > 0; --dst_w, ++dst, src_block_mask <<= 1)
+    {
+        if (src_block_mask == 0)
+        {
+            src_block = *++s;
+            src_block_mask = 1;
+        }
+        if (src_block & src_block_mask)
+        {
+            *dst = color;
+        }
+    }
+}
+
 void backbuffer_draw_bitmap(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h, backbuffer_bitmap_t* bitmap, pixel_t color)
 {
     assert(backbuffer != nullptr);
@@ -1426,29 +1448,15 @@ void backbuffer_draw_bitmap(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t 
         buffer += sizeof(pixel_t) * x0;
 
         uint16_t src_pitch = bitmap->pitch;
-        const uint8_t* src = bitmap->buffer;
+        uint8_t* src = bitmap->buffer;
         src += src_pitch * src_y0;
         src += src_x0 >> 3;
         uint8_t src_start_block_mask = 1 << (src_x0 & 0x7);
 
+        uint16_t dx = x1 - x0 + 1;
         for (int16_t dst_y = y0; dst_y <= y1; ++dst_y, buffer += pitch, src += src_pitch)
         {
-            pixel_t* d = (pixel_t*)buffer;
-            const uint8_t* s = src;
-            uint8_t src_block = *s;
-            uint8_t src_block_mask = src_start_block_mask;
-            for (int16_t dst_x = x0; dst_x <= x1; ++dst_x, ++d, src_block_mask <<= 1)
-            {
-                if (src_block_mask == 0)
-                {
-                    src_block = *++s;
-                    src_block_mask = 1;
-                }
-                if (src_block & src_block_mask)
-                {
-                    *d = color;
-                }
-            }
+            bit_blit_line_fast((pixel_t*)buffer, dx, src, src_start_block_mask, color);
         }
 
         return;
