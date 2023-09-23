@@ -1431,13 +1431,13 @@ void backbuffer_draw_bitmap(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t 
         src += src_x0 >> 3;
         uint8_t src_start_block_mask = 1 << (src_x0 & 0x7);
 
-        for(int16_t dst_y = y0; dst_y <= y1; ++dst_y, buffer += pitch, src += src_pitch)
+        for (int16_t dst_y = y0; dst_y <= y1; ++dst_y, buffer += pitch, src += src_pitch)
         {
             pixel_t* d = (pixel_t*)buffer;
             const uint8_t* s = src;
             uint8_t src_block = *s;
             uint8_t src_block_mask = src_start_block_mask;
-            for(int16_t dst_x = x0; dst_x <= x1; ++dst_x, ++d, src_block_mask <<= 1)
+            for (int16_t dst_x = x0; dst_x <= x1; ++dst_x, ++d, src_block_mask <<= 1)
             {
                 if (src_block_mask == 0)
                 {
@@ -1565,13 +1565,13 @@ static void backbuffer_draw_glyph_concat_bitmaps_fast(
 
     uint16_t src_y_offset = glyph_y0 * src_pitch;
 
-    for(int16_t dst_y = y0; dst_y <= y1; ++dst_y, buffer += pitch, src_y_offset += src_pitch)
+    for (int16_t dst_y = y0; dst_y <= y1; ++dst_y, buffer += pitch, src_y_offset += src_pitch)
     {
         pixel_t* d = (pixel_t*)buffer;
         uint16_t src_offset = src_y_offset + glyph_x0;
         uint8_t src_block = src[src_offset >> 3];
         uint8_t src_block_mask = 1 << (7 - (src_offset & 0x7));
-        for(int16_t dst_x = x0; dst_x <= x1; ++dst_x, ++d, ++src_offset, src_block_mask >>= 1)
+        for (int16_t dst_x = x0; dst_x <= x1; ++dst_x, ++d, ++src_offset, src_block_mask >>= 1)
         {
             if (src_block_mask == 0)
             {
@@ -1648,7 +1648,7 @@ void backbuffer_draw_text(backbuffer_pixmap_t* backbuffer, uint16_t length, cons
     y += font->baseline;
 
     int16_t x_start = x0;
-    for(uint16_t i = 0; i < length; ++i, ++text)
+    for (uint16_t i = 0; i < length; ++i, ++text)
     {
         char c = *text;
         if (c == '\n')
