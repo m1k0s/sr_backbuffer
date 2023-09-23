@@ -24,8 +24,6 @@ static inline void TR(fixed_t* v, fixed_t tx, fixed_t ty, fixed_t sina, fixed_t 
 
 void test_interpolation(backbuffer_pixmap_t* backbuffer, fixed_t sina, fixed_t cosa)
 {
-    int16_t x = backbuffer->scissor_x0;
-    int16_t y = backbuffer->scissor_y0;
     fixed_t w = INT32_TO_FIXED(backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1);
     fixed_t h = INT32_TO_FIXED(backbuffer->scissor_y1 - backbuffer->scissor_y0 + 1);
 
@@ -46,7 +44,7 @@ void test_interpolation(backbuffer_pixmap_t* backbuffer, fixed_t sina, fixed_t c
     backbuffer_interpolate_triangle(backbuffer, sizeof(v0) / sizeof(v0[0]), v0, v1, v2, &interpolate_line_XYRGB, nullptr);
 }
 
-void test_arcs(backbuffer_pixmap_t* backbuffer, float sina, float cosa)
+void test_arcs(backbuffer_pixmap_t* backbuffer, fixed_t sina, fixed_t cosa)
 {
     static fixed_t a_start = 0;
     
@@ -58,28 +56,29 @@ void test_arcs(backbuffer_pixmap_t* backbuffer, float sina, float cosa)
     if (a_start == FIXED_360) a_start = 0;
 }
 
-void test_tris(backbuffer_pixmap_t* backbuffer, float sina, float cosa)
+void test_tris(backbuffer_pixmap_t* backbuffer, fixed_t sina, fixed_t cosa)
 {
-    int16_t x = backbuffer->scissor_x0;
-    int16_t y = backbuffer->scissor_y0;
-    uint16_t w = backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1;
-    uint16_t h = backbuffer->scissor_y1 - backbuffer->scissor_y0 + 1;
+    fixed_t w = INT32_TO_FIXED(backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1);
+    fixed_t h = INT32_TO_FIXED(backbuffer->scissor_y1 - backbuffer->scissor_y0 + 1);
 
-    int16_t cx = w / 2;
-    int16_t cy = h / 2;
-    int16_t d = (w < h ? w : h) / 3;
+    fixed_t d = w < h ? w : h;
+    d /= 3;
+    fixed_t d2 = FIXED_MUL(d, FLOAT_TO_FIXED(0.866f));
+    fixed_t cx = w / 2;
+    fixed_t cy = h / 2;
 
-    int16_t x0 = 0;
-    int16_t y0 = -d * .866f;
-    int16_t x1 = d;
-    int16_t y1 = d * .866f;
-    int16_t x2 = -d;
-    int16_t y2 = d * .866f;
+    fixed_t v0[] = {  0, -d2 };
+    fixed_t v1[] = {  d,  d2 };
+    fixed_t v2[] = { -d,  d2 };
+
+    TR(v0, cx, cy, sina, cosa);
+    TR(v1, cx, cy, sina, cosa);
+    TR(v2, cx, cy, sina, cosa);
 
     backbuffer_fill_triangle(backbuffer,
-        cx + x0 * cosa - y0 * sina, cy + x0 * sina + y0 * cosa,
-        cx + x1 * cosa - y1 * sina, cy + x1 * sina + y1 * cosa,
-        cx + x2 * cosa - y2 * sina, cy + x2 * sina + y2 * cosa,
+        FIXED_TO_INT32(v0[0]), FIXED_TO_INT32(v0[1]),
+        FIXED_TO_INT32(v1[0]), FIXED_TO_INT32(v1[1]),
+        FIXED_TO_INT32(v2[0]), FIXED_TO_INT32(v2[1]),
         pixel_blue);
 
     // const uint16_t NUM_TRIS = 100;
@@ -94,15 +93,23 @@ void test_tris(backbuffer_pixmap_t* backbuffer, float sina, float cosa)
     //     }
     // }
 
-    // cx -= w / 2 - d;
+    // v0[0] -= w / 2 - d;
+    // v1[0] -= w / 2 - d;
+    // v2[0] -= w / 2 - d;
     // for (int i = 0; i < NUM_TRIS; ++i)
     // {
-    //     cx += 4;
-    //     backbuffer_fill_triangle(backbuffer, cx + x0, cy + y0, cx + x1, cy + y1, cx + x2, cy + y2, cols[i]);
+    //     v0[0] += INT32_TO_FIXED(4);
+    //     v1[0] += INT32_TO_FIXED(4);
+    //     v2[0] += INT32_TO_FIXED(4);
+    //     backbuffer_fill_triangle(backbuffer,
+    //         FIXED_TO_INT32(v0[0]), FIXED_TO_INT32(v0[1]),
+    //         FIXED_TO_INT32(v1[0]), FIXED_TO_INT32(v1[1]),
+    //         FIXED_TO_INT32(v2[0]), FIXED_TO_INT32(v2[1]),
+    //         cols[i]);
     // }
 }
 
-void test_shapes(backbuffer_pixmap_t* backbuffer, float sina, float cosa)
+void test_shapes(backbuffer_pixmap_t* backbuffer, fixed_t sina, fixed_t cosa)
 {
     uint16_t w = backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1;
     uint16_t h = backbuffer->scissor_y1 - backbuffer->scissor_y0 + 1;
@@ -115,8 +122,8 @@ void test_shapes(backbuffer_pixmap_t* backbuffer, float sina, float cosa)
     uint16_t bw = w / dw;
     uint16_t bh = h / dh;
 
-    int16_t gx = 0.4f * w * cosa;
-    int16_t gy = 0.4f * h * sina;
+    int16_t gx = FIXED_TO_INT32(w * cosa) * 2 / 5;
+    int16_t gy = FIXED_TO_INT32(h * sina) * 2 / 5;
 
     for (int by = 0; by < dh; ++by)
     {
@@ -161,12 +168,12 @@ void test_shapes(backbuffer_pixmap_t* backbuffer, float sina, float cosa)
 
     int16_t cx = (backbuffer->scissor_x0 + backbuffer->scissor_x1 + 1) / 2;
     int16_t cy = (backbuffer->scissor_y0 + backbuffer->scissor_y1 + 1) / 2;
-    int16_t dx = 400 * sina;
-    int16_t dy = 400 * cosa;
+    int16_t dx = FIXED_TO_INT32(FIXED_MUL(400, sina));
+    int16_t dy = FIXED_TO_INT32(FIXED_MUL(400, cosa));
     backbuffer_draw_line(backbuffer, cx - dx, cy - dy, cx + dx, cy + dy, pixel_yellow);
 }
 
-void test_text(backbuffer_pixmap_t* backbuffer, float sina, float cosa, const font_t* const font)
+void test_text(backbuffer_pixmap_t* backbuffer, fixed_t sina, fixed_t cosa, const font_t* const font)
 {
     static String s("Hello World!\nSphinx of\nblack quartz\njudge my vow");
     static int16_t s_width = 0;
@@ -187,20 +194,20 @@ void test_text(backbuffer_pixmap_t* backbuffer, float sina, float cosa, const fo
 
     int16_t cx = (backbuffer->scissor_x0 + backbuffer->scissor_x1 + 1) / 2;
     int16_t cy = (backbuffer->scissor_y0 + backbuffer->scissor_y1 + 1) / 2;
-    int16_t dx = 150 * sina + (s_width + 1) / 2;
-    int16_t dy = 150 * cosa + (s_height + 1) / 2;
+    int16_t dx = FIXED_TO_INT32(150 * sina) + (s_width + 1) / 2;
+    int16_t dy = FIXED_TO_INT32(150 * cosa) + (s_height + 1) / 2;
     backbuffer_draw_text(backbuffer, s.length(), s.c_str(), cx - dx, cy - dy, s_width, s_height, font, pixel_magenta);
     backbuffer_draw_rect(backbuffer, cx - dx - 1, cy - dy - font->baseline - 1, s_width + 2, s_height + 2, pixel_green);
 }
 
-void test_bitmap(backbuffer_pixmap_t* backbuffer, float sina, float cosa, backbuffer_bitmap_t* bitmap)
+void test_bitmap(backbuffer_pixmap_t* backbuffer, fixed_t sina, fixed_t cosa, backbuffer_bitmap_t* bitmap)
 {
     int16_t w = bitmap->width;
     int16_t h = bitmap->height;
     int16_t w2 = w / 2;
     int16_t h2 = h / 2;
-    int16_t x = w2 + w2 * cosa;
-    int16_t y = h2 + h2 * sina;
+    int16_t x = w2 + FIXED_TO_INT32(w2 * cosa);
+    int16_t y = h2 + FIXED_TO_INT32(h2 * sina);
     backbuffer_scissor(bitmap, x, y, w - x, h - y);
 
     // backbuffer_draw_bitmap(backbuffer, backbuffer->scissor_x0 + 0, backbuffer->scissor_y0 + 0, w, h, bitmap, pixel_white);
@@ -214,19 +221,19 @@ void test_bitmap(backbuffer_pixmap_t* backbuffer, float sina, float cosa, backbu
 
     int16_t cx = (backbuffer->scissor_x0 + backbuffer->scissor_x1 + 1) / 2;
     int16_t cy = (backbuffer->scissor_y0 + backbuffer->scissor_y1 + 1) / 2;
-    int16_t dx = 50 * sina - w / 2;
-    int16_t dy = 50 * cosa - h / 2;
+    int16_t dx = FIXED_TO_INT32(50 * sina) - w / 2;
+    int16_t dy = FIXED_TO_INT32(50 * cosa) - h / 2;
     backbuffer_draw_bitmap(backbuffer, cx + dx, cy + dy, w, h, bitmap, pixel_white);
 }
 
-void test_pixmap(backbuffer_pixmap_t* backbuffer, float sina, float cosa, backbuffer_pixmap_t* pixmap)
+void test_pixmap(backbuffer_pixmap_t* backbuffer, fixed_t sina, fixed_t cosa, backbuffer_pixmap_t* pixmap)
 {
     int16_t w = pixmap->width;
     int16_t h = pixmap->height;
     int16_t w2 = w / 2;
     int16_t h2 = h / 2;
-    int16_t x = w2 + w2 * cosa;
-    int16_t y = h2 + h2 * sina;
+    int16_t x = w2 + FIXED_TO_INT32(w2 * cosa);
+    int16_t y = h2 + FIXED_TO_INT32(h2 * sina);
     backbuffer_scissor(pixmap, x, y, w - x, h - y);
 
     // backbuffer_draw_pixmap(backbuffer, backbuffer->scissor_x0 + 0, backbuffer->scissor_y0 + 0, w, h, pixmap);
@@ -240,7 +247,7 @@ void test_pixmap(backbuffer_pixmap_t* backbuffer, float sina, float cosa, backbu
 
     int16_t cx = (backbuffer->scissor_x0 + backbuffer->scissor_x1 + 1) / 2;
     int16_t cy = (backbuffer->scissor_y0 + backbuffer->scissor_y1 + 1) / 2;
-    int16_t dx = 130 * sina - w / 2;
-    int16_t dy = 130 * cosa - h / 2;
+    int16_t dx = FIXED_TO_INT32(130 * sina) - w / 2;
+    int16_t dy = FIXED_TO_INT32(130 * cosa) - h / 2;
     backbuffer_draw_pixmap(backbuffer, cx + dx, cy + dy, w, h, pixmap);
 }

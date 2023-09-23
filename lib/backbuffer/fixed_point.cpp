@@ -792,12 +792,3 @@ void maths_trig(fixed_t a, fixed_t& sina, fixed_t& cosa)
         cosa = cosine[t];
     }
 }
-
-void maths_trig(fixed_t a, float& sina, float& cosa)
-{
-    fixed_t _sina;
-    fixed_t _cosa;
-    maths_trig(a, _sina, _cosa);
-    sina = FIXED_TO_FLOAT(_sina);
-    cosa = FIXED_TO_FLOAT(_cosa);
-}

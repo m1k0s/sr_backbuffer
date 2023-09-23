@@ -9,8 +9,8 @@ const backbuffer_rotation_t backbuffer_rotation = backbuffer_rotation_90;
 static backbuffer_t* backbuffer = nullptr;
 static backbuffer_bitmap_t* bitmap = nullptr;
 static backbuffer_pixmap_t* pixmap = nullptr;
-static float cosa = 1.0f;
-static float sina = 0.0f;
+static fixed_t cosa = 1.0f;
+static fixed_t sina = 0.0f;
 
 void led_task(void *param);
 void angle_task(void *param);
@@ -59,7 +59,7 @@ void loop()
     test_pixmap(backbuffer, sina, cosa, pixmap);
     test_tris(backbuffer, sina, cosa);
     test_arcs(backbuffer, sina, cosa);
-    test_interpolation(backbuffer, FLOAT_TO_FIXED(sina), FLOAT_TO_FIXED(cosa));
+    test_interpolation(backbuffer, sina, cosa);
 
     {
         char buffer[4];

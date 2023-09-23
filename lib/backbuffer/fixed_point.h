@@ -25,4 +25,3 @@ const fixed_t FIXED_TAU = FLOAT_TO_FIXED(M_TWOPI);
 const fixed_t FIXED_TO_RAD = FLOAT_TO_FIXED(M_PI / 180.0f);
 
 void maths_trig(fixed_t a, fixed_t& sina, fixed_t& cosa);
-void maths_trig(fixed_t a, float& sina, float& cosa);
