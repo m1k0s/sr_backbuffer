@@ -1458,11 +1458,10 @@ void backbuffer_draw_bitmap(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t 
     backbuffer_interpolate_sprite(backbuffer, x0, y0, x1, y1, &interpolate_line_XYUV_bitmap, &info);
 }
 
-static void blit_line_fast(pixel_t* dst, uint16_t dst_w, pixel_t* src, uint16_t src_w)
+static void blit_line_fast(pixel_t* dst, uint16_t dst_w, pixel_t* src)
 {
     assert(dst != nullptr);
     assert(src != nullptr);
-    assert(dst_w == src_w);
 
     switch (dst_w & 7)
     {
@@ -1539,7 +1538,7 @@ void backbuffer_draw_pixmap(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t 
         uint16_t dx = x1 - x0 + 1;
         for (int16_t dst_y = y0; dst_y <= y1; ++dst_y, buffer += pitch, src += src_pitch)
         {
-            blit_line_fast((pixel_t*)buffer, dx, (pixel_t*)src, dx);
+            blit_line_fast((pixel_t*)buffer, dx, (pixel_t*)src);
         }
 
         return;
