@@ -1396,28 +1396,18 @@ static void bit_blit_line_fast(pixel_t* dst, uint16_t dst_w, uint8_t* src, uint8
 
     uint8_t src8 = *src;
     uint8_t src8_mask = src8_start_mask;
+    int16_t n = (dst_w + 7) >> 3;
     switch (dst_w & 7)
     {
-    case 0: if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
-    case 7: if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
-    case 6: if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
-    case 5: if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
-    case 4: if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
-    case 3: if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
-    case 2: if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
-    case 1: if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
-    }
-    int16_t n = (dst_w + 7) >> 3;
-    while (--n > 0)
-    {
-        if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
-        if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
-        if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
-        if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
-        if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
-        if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
-        if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
-        if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
+    case 0: do { if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
+    case 7:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
+    case 6:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
+    case 5:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
+    case 4:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
+    case 3:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
+    case 2:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
+    case 1:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
+            } while (--n > 0);
     }
 }
 
@@ -1481,28 +1471,18 @@ static void blit_line_fast(pixel_t* dst, uint16_t dst_w, pixel_t* src)
     assert(dst != nullptr);
     assert(src != nullptr);
 
+    int16_t n = (dst_w + 7) >> 3;
     switch (dst_w & 7)
     {
-    case 0: *dst++ = *src++;
-    case 7: *dst++ = *src++;
-    case 6: *dst++ = *src++;
-    case 5: *dst++ = *src++;
-    case 4: *dst++ = *src++;
-    case 3: *dst++ = *src++;
-    case 2: *dst++ = *src++;
-    case 1: *dst++ = *src++;
-    }
-    int16_t n = (dst_w + 7) >> 3;
-    while (--n > 0)
-    {
-        *dst++ = *src++;
-        *dst++ = *src++;
-        *dst++ = *src++;
-        *dst++ = *src++;
-        *dst++ = *src++;
-        *dst++ = *src++;
-        *dst++ = *src++;
-        *dst++ = *src++;
+    case 0: do { *dst++ = *src++;
+    case 7:      *dst++ = *src++;
+    case 6:      *dst++ = *src++;
+    case 5:      *dst++ = *src++;
+    case 4:      *dst++ = *src++;
+    case 3:      *dst++ = *src++;
+    case 2:      *dst++ = *src++;
+    case 1:      *dst++ = *src++;
+            } while (--n > 0);
     }
 }
 
