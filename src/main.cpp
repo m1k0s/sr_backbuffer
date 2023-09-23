@@ -124,7 +124,7 @@ void angle_task(void *param)
         case toggle_state_pressed:
             if (button1 && button2)
             {
-                // While both button are down do nothing
+                // While both buttons are down do nothing
             }
             else
             {
