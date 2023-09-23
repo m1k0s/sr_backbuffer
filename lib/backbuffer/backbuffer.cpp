@@ -1284,7 +1284,7 @@ static inline clip_t backbuffer_clip_rect_rect(
     return clip_clip;
 }
 
-struct interpolation_info_t
+struct sprite_interpolation_info_t
 {
     backbuffer_base_t* sprite;
     pixel_t color;
@@ -1297,7 +1297,7 @@ static void interpolate_line_XYUV_bitmap(backbuffer_pixmap_t* backbuffer, fixed_
     buffer += pitch * FIXED_TO_INT32(y0);
     buffer += sizeof(pixel_t) * FIXED_TO_INT32(x0);
 
-    interpolation_info_t* info = (interpolation_info_t*)data;
+    sprite_interpolation_info_t* info = (sprite_interpolation_info_t*)data;
     backbuffer_bitmap_t* bitmap = (backbuffer_bitmap_t*)info->sprite;
     pixel_t color = info->color;
     uint16_t src_pitch = bitmap->pitch;
@@ -1330,7 +1330,7 @@ static void interpolate_line_XYUV_pixmap(backbuffer_pixmap_t* backbuffer, fixed_
     buffer += pitch * FIXED_TO_INT32(y0);
     buffer += sizeof(pixel_t) * FIXED_TO_INT32(x0);
 
-    interpolation_info_t* info = (interpolation_info_t*)data;
+    sprite_interpolation_info_t* info = (sprite_interpolation_info_t*)data;
     backbuffer_pixmap_t* pixmap = (backbuffer_pixmap_t*)info->sprite;
     uint16_t src_pitch = pixmap->pitch;
     uint8_t* src = pixmap->buffer;
@@ -1350,7 +1350,7 @@ static void interpolate_line_XYUV_pixmap(backbuffer_pixmap_t* backbuffer, fixed_
     }
 }
 
-static void backbuffer_interpolate_sprite(backbuffer_pixmap_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, interpolate_scanline_t interpolate_scanline, interpolation_info_t* info)
+static void backbuffer_interpolate_sprite(backbuffer_pixmap_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, interpolate_scanline_t interpolate_scanline, sprite_interpolation_info_t* info)
 {
     fixed_t (*interpolate_pair)(backbuffer_pixmap_t*, fixed_t, interpolator_fixed_t&, interpolator_fixed_t&, interpolate_scanline_t, void*);
 
@@ -1454,7 +1454,7 @@ void backbuffer_draw_bitmap(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t 
         return;
     }
 
-    interpolation_info_t info = { bitmap, color };
+    sprite_interpolation_info_t info = { bitmap, color };
     backbuffer_interpolate_sprite(backbuffer, x0, y0, x1, y1, &interpolate_line_XYUV_bitmap, &info);
 }
 
@@ -1545,7 +1545,7 @@ void backbuffer_draw_pixmap(backbuffer_pixmap_t* backbuffer, int16_t x, int16_t 
         return;
     }
 
-    interpolation_info_t info = { pixmap, pixel_black };
+    sprite_interpolation_info_t info = { pixmap, 0 };
     backbuffer_interpolate_sprite(backbuffer, x0, y0, x1, y1, &interpolate_line_XYUV_pixmap, &info);
 }
 
