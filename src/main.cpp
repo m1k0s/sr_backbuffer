@@ -70,7 +70,7 @@ void loop()
         {
             font_text_bounds(&free_mono_12pt_7b, 2, "30", s_width, s_height);
         }
-        backbuffer_draw_text(backbuffer, 2, buffer, backbuffer->scissor_x1 - s_width, backbuffer->scissor_y0 + free_mono_12pt_7b.baseline, s_width, s_height, &free_mono_12pt_7b, pixel_white);
+        backbuffer_draw_text(backbuffer, 2, buffer, backbuffer->scissor_x1 - s_width, backbuffer->scissor_y0 + free_mono_12pt_7b.baseline, s_width, s_height, &free_mono_12pt_7b, pixel_yellow);
     }
 
     backbuffer_send(backbuffer);
