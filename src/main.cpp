@@ -17,8 +17,8 @@ void angle_task(void *param);
 
 void setup()
 {
-    Serial.begin(115200);
-    delay(3000);
+    // Serial.begin(115200);
+    // delay(3000);
 
     xTaskCreatePinnedToCore(led_task, "led_task", 1024, NULL, 1, NULL, 0);
     xTaskCreatePinnedToCore(angle_task, "angle_task", 1024, (void*)backbuffer_rotation, 1, NULL, 0);
