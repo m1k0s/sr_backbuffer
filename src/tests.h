@@ -10,7 +10,7 @@ void interpolate_line_XYRGB(backbuffer_pixmap_t* backbuffer, fixed_t x0, fixed_t
 
     for (; x0 <= x1; x0 += FIXED_1, buffer += sizeof(pixel_t), i.step())
     {
-        *(pixel_t*)buffer = pack_pixel_fixed(i.v[0], i.v[1], i.v[2]);
+        *(pixel_t*)buffer = pack_pixel(FIXED_TO_INT32(i.v[0]), FIXED_TO_INT32(i.v[1]), FIXED_TO_INT32(i.v[2]));
     }
 }
 
@@ -35,9 +35,9 @@ void test_interpolation(backbuffer_pixmap_t* backbuffer, fixed_t sina, fixed_t c
     fixed_t cx = w - d;
     fixed_t cy = h - d;
 
-    fixed_t v0[] = {  0, -d2, FIXED_1, 0, 0 };
-    fixed_t v1[] = {  d,  d2, 0, FIXED_1, 0 };
-    fixed_t v2[] = { -d,  d2, 0, 0, FIXED_1 };
+    fixed_t v0[] = {  0, -d2, FIXED_255, 0, 0 };
+    fixed_t v1[] = {  d,  d2, 0, FIXED_255, 0 };
+    fixed_t v2[] = { -d,  d2, 0, 0, FIXED_255 };
 
     TR(v0, cx, cy, sina, cosa);
     TR(v1, cx, cy, sina, cosa);
