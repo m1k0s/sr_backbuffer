@@ -176,8 +176,8 @@ void test_shapes(backbuffer_pixmap_t* backbuffer, fixed_t sina, fixed_t cosa)
 void test_text(backbuffer_pixmap_t* backbuffer, fixed_t sina, fixed_t cosa, const font_t* const font)
 {
     static String s("Hello World!\nSphinx of\nblack quartz\njudge my vow");
-    static int16_t s_width = 0;
-    static int16_t s_height = 0;
+    static uint16_t s_width = 0;
+    static uint16_t s_height = 0;
     if (s_width == 0)
     {
         font_text_bounds(font, s.length(), s.c_str(), s_width, s_height);

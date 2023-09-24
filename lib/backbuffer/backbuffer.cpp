@@ -1603,10 +1603,10 @@ void backbuffer_draw_text(backbuffer_pixmap_t* backbuffer, uint16_t length, cons
         return;
     }
 
-    // if (w == 0 || h == 0)
-    // {
-    //     return;
-    // }
+    if (w == 0 || h == 0)
+    {
+        font_text_bounds(font, length, text, w, h);
+    }
 
     assert(text != nullptr);
 

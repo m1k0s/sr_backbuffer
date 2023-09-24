@@ -64,8 +64,8 @@ void loop()
     {
         char buffer[4];
         snprintf(buffer, sizeof(buffer), "%2d", (int32_t)(fps + 0.5f));
-        static int16_t s_width = 0;
-        static int16_t s_height = 0;
+        static uint16_t s_width = 0;
+        static uint16_t s_height = 0;
         if (s_width == 0)
         {
             font_text_bounds(&free_mono_12pt_7b, 2, "30", s_width, s_height);
