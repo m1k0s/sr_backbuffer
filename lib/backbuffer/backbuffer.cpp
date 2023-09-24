@@ -1603,10 +1603,10 @@ void backbuffer_draw_text(backbuffer_pixmap_t* backbuffer, uint16_t length, cons
         return;
     }
 
-    if (w == 0 || h == 0)
-    {
-        return;
-    }
+    // if (w == 0 || h == 0)
+    // {
+    //     return;
+    // }
 
     assert(text != nullptr);
 
@@ -1619,7 +1619,7 @@ void backbuffer_draw_text(backbuffer_pixmap_t* backbuffer, uint16_t length, cons
 
     void (*draw_glyph)(backbuffer_pixmap_t*, int16_t, int16_t, int16_t, int16_t, int16_t, int16_t, int16_t, int16_t, const uint8_t* const, uint16_t, pixel_t);
 
-    switch (backbuffer_clip_rect(backbuffer, x0, y0, x0, y1))
+    switch (backbuffer_clip_rect(backbuffer, x0, y0, x1, y1))
     {
     case clip_accept:
         draw_glyph = &backbuffer_draw_glyph_concat_bitmaps_fast;
