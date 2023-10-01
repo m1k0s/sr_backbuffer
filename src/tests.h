@@ -1,16 +1,17 @@
 #include "WString.h"
 #include "backbuffer.h"
 
-static void interpolate_line_XYRGB(backbuffer_pixmap_t* backbuffer, fixed_t x0, fixed_t y0, fixed_t x1, interpolator_fixed_t& i, void* data)
+static void interpolate_line_XYRGB(backbuffer_t* backbuffer, fixed_t x0, fixed_t y0, fixed_t x1, interpolator_fixed_t* i, void* data)
 {
     uint16_t pitch = backbuffer->pitch;
     uint8_t* buffer = backbuffer->buffer;
     buffer += pitch * FIXED_TO_INT32(y0);
     buffer += sizeof(pixel_t) * FIXED_TO_INT32(x0);
 
-    for (; x0 <= x1; x0 += FIXED_1, buffer += sizeof(pixel_t), i.step())
+    fixed_t* v = i->v;
+    for (; x0 <= x1; x0 += FIXED_1, buffer += sizeof(pixel_t), interpolator_step(i))
     {
-        *(pixel_t*)buffer = pack_pixel(FIXED_TO_INT32(i.v[0]), FIXED_TO_INT32(i.v[1]), FIXED_TO_INT32(i.v[2]));
+        *(pixel_t*)buffer = pack_pixel(FIXED_TO_INT32(v[0]), FIXED_TO_INT32(v[1]), FIXED_TO_INT32(v[2]));
     }
 }
 
@@ -22,7 +23,7 @@ static inline void TR(fixed_t* v, fixed_t tx, fixed_t ty, fixed_t sina, fixed_t 
     v[1] = FIXED_MUL(x, sina) + FIXED_MUL(y, cosa) + ty;
 }
 
-void test_interpolation(backbuffer_pixmap_t* backbuffer, fixed_t sina, fixed_t cosa)
+void test_interpolation(backbuffer_t* backbuffer, fixed_t sina, fixed_t cosa)
 {
     fixed_t w = INT32_TO_FIXED(backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1);
     fixed_t h = INT32_TO_FIXED(backbuffer->scissor_y1 - backbuffer->scissor_y0 + 1);
@@ -44,7 +45,7 @@ void test_interpolation(backbuffer_pixmap_t* backbuffer, fixed_t sina, fixed_t c
     backbuffer_interpolate_triangle(backbuffer, sizeof(v0) / sizeof(v0[0]), v0, v1, v2, &interpolate_line_XYRGB, nullptr);
 }
 
-void test_arcs(backbuffer_pixmap_t* backbuffer, fixed_t sina, fixed_t cosa)
+void test_arcs(backbuffer_t* backbuffer, fixed_t sina, fixed_t cosa)
 {
     static fixed_t a_start = 0;
     
@@ -56,7 +57,7 @@ void test_arcs(backbuffer_pixmap_t* backbuffer, fixed_t sina, fixed_t cosa)
     if (a_start == FIXED_360) a_start = 0;
 }
 
-void test_tris(backbuffer_pixmap_t* backbuffer, fixed_t sina, fixed_t cosa)
+void test_tris(backbuffer_t* backbuffer, fixed_t sina, fixed_t cosa)
 {
     fixed_t w = INT32_TO_FIXED(backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1);
     fixed_t h = INT32_TO_FIXED(backbuffer->scissor_y1 - backbuffer->scissor_y0 + 1);
@@ -109,7 +110,7 @@ void test_tris(backbuffer_pixmap_t* backbuffer, fixed_t sina, fixed_t cosa)
     // }
 }
 
-void test_shapes(backbuffer_pixmap_t* backbuffer, fixed_t sina, fixed_t cosa)
+void test_shapes(backbuffer_t* backbuffer, fixed_t sina, fixed_t cosa)
 {
     uint16_t w = backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1;
     uint16_t h = backbuffer->scissor_y1 - backbuffer->scissor_y0 + 1;
@@ -173,7 +174,7 @@ void test_shapes(backbuffer_pixmap_t* backbuffer, fixed_t sina, fixed_t cosa)
     backbuffer_draw_line(backbuffer, cx - dx, cy - dy, cx + dx, cy + dy, PIXEL_YELLOW);
 }
 
-void test_text(backbuffer_pixmap_t* backbuffer, fixed_t sina, fixed_t cosa, const font_t* const font)
+void test_text(backbuffer_t* backbuffer, fixed_t sina, fixed_t cosa, const font_t* const font)
 {
     static String s("Hello World!\nSphinx of\nblack quartz\njudge my vow");
     static uint16_t s_width = 0;
@@ -200,7 +201,7 @@ void test_text(backbuffer_pixmap_t* backbuffer, fixed_t sina, fixed_t cosa, cons
     backbuffer_draw_rect(backbuffer, cx - dx - 1, cy - dy - font->baseline - 1, s_width + 2, s_height + 2, PIXEL_GREEN);
 }
 
-void test_bitmap(backbuffer_pixmap_t* backbuffer, fixed_t sina, fixed_t cosa, backbuffer_bitmap_t* bitmap)
+void test_bitmap(backbuffer_t* backbuffer, fixed_t sina, fixed_t cosa, backbuffer_t* bitmap)
 {
     int16_t w = bitmap->width;
     int16_t h = bitmap->height;
@@ -226,7 +227,7 @@ void test_bitmap(backbuffer_pixmap_t* backbuffer, fixed_t sina, fixed_t cosa, ba
     backbuffer_draw_bitmap(backbuffer, cx + dx, cy + dy, w, h, bitmap, PIXEL_WHITE);
 }
 
-void test_pixmap(backbuffer_pixmap_t* backbuffer, fixed_t sina, fixed_t cosa, backbuffer_pixmap_t* pixmap)
+void test_pixmap(backbuffer_t* backbuffer, fixed_t sina, fixed_t cosa, backbuffer_t* pixmap)
 {
     int16_t w = pixmap->width;
     int16_t h = pixmap->height;

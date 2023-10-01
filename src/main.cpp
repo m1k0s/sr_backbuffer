@@ -7,8 +7,8 @@
 
 const backbuffer_rotation_t backbuffer_rotation = backbuffer_rotation_90;
 static backbuffer_t* backbuffer = nullptr;
-static backbuffer_bitmap_t* bitmap = nullptr;
-static backbuffer_pixmap_t* pixmap = nullptr;
+static backbuffer_t* bitmap = nullptr;
+static backbuffer_t* pixmap = nullptr;
 static fixed_t cosa = 1.0f;
 static fixed_t sina = 0.0f;
 
@@ -27,13 +27,13 @@ void setup()
     pinMode(PIN_BUTTON_1, INPUT_PULLUP);
     pinMode(PIN_BUTTON_2, INPUT_PULLUP);
 
-    backbuffer = backbuffer_create(backbuffer_rotation);
+    backbuffer = backbuffer_display_create(backbuffer_rotation);
     backbuffer_clear(backbuffer, PIXEL_BLACK);
     backbuffer_scissor(backbuffer, 16, 16, backbuffer->width - 1 - 16, backbuffer->height - 1 - 16);
 
-    bitmap = backbuffer_create_bitmap(gear_width, gear_height, (uint8_t*)gear_bits);
+    bitmap = backbuffer_bitmap_create(gear_width, gear_height, (uint8_t*)gear_bits);
 
-    pixmap = backbuffer_create_pixmap(gear_width + 4, gear_height + 4);
+    pixmap = backbuffer_pixmap_create(gear_width + 4, gear_height + 4, NULL);
     backbuffer_clear(pixmap, PIXEL_CYAN);
     backbuffer_draw_bitmap(pixmap, 2, 2, bitmap->width, bitmap->height, bitmap, PIXEL_MAGENTA);
 }
@@ -73,7 +73,7 @@ void loop()
         backbuffer_draw_text(backbuffer, 2, buffer, backbuffer->scissor_x1 - s_width, backbuffer->scissor_y0 + free_mono_12pt_7b.baseline, s_width, s_height, &free_mono_12pt_7b, PIXEL_YELLOW);
     }
 
-    backbuffer_send(backbuffer);
+    backbuffer_display_send(backbuffer);
 
     // Work out how long everything up till now took in this frame and delay appropriately
     uint32_t frameMillis = millis() - thisMillis;
