@@ -1,18 +1,18 @@
 #include <assert.h>
 #include "font.h"
 
-void font_text_bounds(const font_t* const font, uint16_t length, const char* text, uint16_t& w, uint16_t& h)
+void font_text_bounds(const font_t* const font, uint16_t length, const char* text, uint16_t* w, uint16_t* h)
 {
-    assert(font != nullptr);
+    assert(font != NULL);
 
     if (length == 0)
     {
-        w = 0;
-        h = 0;
+        *w = 0;
+        *h = 0;
         return;
     }
 
-    assert(text != nullptr);
+    assert(text != NULL);
 
     int16_t left = 0x7fff;
     int16_t top = 0x7fff;
@@ -35,18 +35,18 @@ void font_text_bounds(const font_t* const font, uint16_t length, const char* tex
             continue;
         }
         assert(c >= font->first && c <= font->last);
-        const glyph_t& glyph = font->glyphs[c - font->first];
-        int16_t x0 = x + glyph.x_offset;
-        int16_t y0 = y + glyph.y_offset;
-        int16_t x1 = x0 + glyph.width - 1;
-        int16_t y1 = y0 + glyph.height - 1;
+        const glyph_t* glyph = &font->glyphs[c - font->first];
+        int16_t x0 = x + glyph->x_offset;
+        int16_t y0 = y + glyph->y_offset;
+        int16_t x1 = x0 + glyph->width - 1;
+        int16_t y1 = y0 + glyph->height - 1;
         if (x0 < left) left = x0;
         if (y0 < top) top = y0;
         if (x1 > right) right = x1;
         if (y1 > bottom) bottom = y1;
-        x += glyph.x_advance;
+        x += glyph->x_advance;
     }
     assert(left >= 0 && top >= 0);
-    w = right + 1;
-    h = bottom + 1;
+    *w = right + 1;
+    *h = bottom + 1;
 }

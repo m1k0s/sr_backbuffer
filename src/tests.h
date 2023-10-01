@@ -50,8 +50,8 @@ void test_arcs(backbuffer_pixmap_t* backbuffer, fixed_t sina, fixed_t cosa)
     
     uint16_t cx = (backbuffer->scissor_x0 + backbuffer->scissor_x1) / 2;
     uint16_t cy = (backbuffer->scissor_y0 + backbuffer->scissor_y1) / 2;
-    backbuffer_fill_arc(backbuffer, cx, cy, 90, a_start, a_start + INT32_TO_FIXED(30), pixel_cyan);
-    backbuffer_draw_arc(backbuffer, cx, cy, 90, a_start - INT32_TO_FIXED(15), a_start + INT32_TO_FIXED(30 + 15), pixel_magenta);
+    backbuffer_fill_arc(backbuffer, cx, cy, 90, a_start, a_start + INT32_TO_FIXED(30), PIXEL_CYAN);
+    backbuffer_draw_arc(backbuffer, cx, cy, 90, a_start - INT32_TO_FIXED(15), a_start + INT32_TO_FIXED(30 + 15), PIXEL_MAGENTA);
     a_start += FIXED_1;
     if (a_start == FIXED_360) a_start = 0;
 }
@@ -79,7 +79,7 @@ void test_tris(backbuffer_pixmap_t* backbuffer, fixed_t sina, fixed_t cosa)
         FIXED_TO_INT32(v0[0]), FIXED_TO_INT32(v0[1]),
         FIXED_TO_INT32(v1[0]), FIXED_TO_INT32(v1[1]),
         FIXED_TO_INT32(v2[0]), FIXED_TO_INT32(v2[1]),
-        pixel_blue);
+        PIXEL_BLUE);
 
     // const uint16_t NUM_TRIS = 100;
     // static pixel_t cols[NUM_TRIS];
@@ -170,7 +170,7 @@ void test_shapes(backbuffer_pixmap_t* backbuffer, fixed_t sina, fixed_t cosa)
     int16_t cy = (backbuffer->scissor_y0 + backbuffer->scissor_y1 + 1) / 2;
     int16_t dx = FIXED_TO_INT32(FIXED_MUL(400, sina));
     int16_t dy = FIXED_TO_INT32(FIXED_MUL(400, cosa));
-    backbuffer_draw_line(backbuffer, cx - dx, cy - dy, cx + dx, cy + dy, pixel_yellow);
+    backbuffer_draw_line(backbuffer, cx - dx, cy - dy, cx + dx, cy + dy, PIXEL_YELLOW);
 }
 
 void test_text(backbuffer_pixmap_t* backbuffer, fixed_t sina, fixed_t cosa, const font_t* const font)
@@ -180,24 +180,24 @@ void test_text(backbuffer_pixmap_t* backbuffer, fixed_t sina, fixed_t cosa, cons
     static uint16_t s_height = 0;
     if (s_width == 0)
     {
-        font_text_bounds(font, s.length(), s.c_str(), s_width, s_height);
+        font_text_bounds(font, s.length(), s.c_str(), &s_width, &s_height);
     }
 
-    // backbuffer_draw_text(backbuffer, s.length(), s.c_str(), backbuffer->scissor_x0 + 0, backbuffer->scissor_y0 + 0, s_width, s_height, font, pixel_magenta);
-    // backbuffer_draw_text(backbuffer, s.length(), s.c_str(), backbuffer->scissor_x0 + 105, backbuffer->scissor_y0 + 0, s_width, s_height, font, pixel_magenta);
-    // backbuffer_draw_text(backbuffer, s.length(), s.c_str(), backbuffer->scissor_x0 + 210, backbuffer->scissor_y0 + 0, s_width, s_height, font, pixel_magenta);
-    // backbuffer_draw_text(backbuffer, s.length(), s.c_str(), backbuffer->scissor_x0 + 315, backbuffer->scissor_y0 + 0, s_width, s_height, font, pixel_magenta);
-    // backbuffer_draw_text(backbuffer, s.length(), s.c_str(), backbuffer->scissor_x0 + 0, backbuffer->scissor_y0 + 105, s_width, s_height, font, pixel_magenta);
-    // backbuffer_draw_text(backbuffer, s.length(), s.c_str(), backbuffer->scissor_x0 + 105, backbuffer->scissor_y0 + 105, s_width, s_height, font, pixel_magenta);
-    // backbuffer_draw_text(backbuffer, s.length(), s.c_str(), backbuffer->scissor_x0 + 210, backbuffer->scissor_y0 + 105, s_width, s_height, font, pixel_magenta);
-    // backbuffer_draw_text(backbuffer, s.length(), s.c_str(), backbuffer->scissor_x0 + 315, backbuffer->scissor_y0 + 105, s_width, s_height, font, pixel_magenta);
+    // backbuffer_draw_text(backbuffer, s.length(), s.c_str(), backbuffer->scissor_x0 + 0, backbuffer->scissor_y0 + 0, s_width, s_height, font, PIXEL_MAGENTA);
+    // backbuffer_draw_text(backbuffer, s.length(), s.c_str(), backbuffer->scissor_x0 + 105, backbuffer->scissor_y0 + 0, s_width, s_height, font, PIXEL_MAGENTA);
+    // backbuffer_draw_text(backbuffer, s.length(), s.c_str(), backbuffer->scissor_x0 + 210, backbuffer->scissor_y0 + 0, s_width, s_height, font, PIXEL_MAGENTA);
+    // backbuffer_draw_text(backbuffer, s.length(), s.c_str(), backbuffer->scissor_x0 + 315, backbuffer->scissor_y0 + 0, s_width, s_height, font, PIXEL_MAGENTA);
+    // backbuffer_draw_text(backbuffer, s.length(), s.c_str(), backbuffer->scissor_x0 + 0, backbuffer->scissor_y0 + 105, s_width, s_height, font, PIXEL_MAGENTA);
+    // backbuffer_draw_text(backbuffer, s.length(), s.c_str(), backbuffer->scissor_x0 + 105, backbuffer->scissor_y0 + 105, s_width, s_height, font, PIXEL_MAGENTA);
+    // backbuffer_draw_text(backbuffer, s.length(), s.c_str(), backbuffer->scissor_x0 + 210, backbuffer->scissor_y0 + 105, s_width, s_height, font, PIXEL_MAGENTA);
+    // backbuffer_draw_text(backbuffer, s.length(), s.c_str(), backbuffer->scissor_x0 + 315, backbuffer->scissor_y0 + 105, s_width, s_height, font, PIXEL_MAGENTA);
 
     int16_t cx = (backbuffer->scissor_x0 + backbuffer->scissor_x1 + 1) / 2;
     int16_t cy = (backbuffer->scissor_y0 + backbuffer->scissor_y1 + 1) / 2;
     int16_t dx = FIXED_TO_INT32(150 * sina) + (s_width + 1) / 2;
     int16_t dy = FIXED_TO_INT32(150 * cosa) + (s_height + 1) / 2;
-    backbuffer_draw_text(backbuffer, s.length(), s.c_str(), cx - dx, cy - dy, s_width, s_height, font, pixel_magenta);
-    backbuffer_draw_rect(backbuffer, cx - dx - 1, cy - dy - font->baseline - 1, s_width + 2, s_height + 2, pixel_green);
+    backbuffer_draw_text(backbuffer, s.length(), s.c_str(), cx - dx, cy - dy, s_width, s_height, font, PIXEL_MAGENTA);
+    backbuffer_draw_rect(backbuffer, cx - dx - 1, cy - dy - font->baseline - 1, s_width + 2, s_height + 2, PIXEL_GREEN);
 }
 
 void test_bitmap(backbuffer_pixmap_t* backbuffer, fixed_t sina, fixed_t cosa, backbuffer_bitmap_t* bitmap)
@@ -210,20 +210,20 @@ void test_bitmap(backbuffer_pixmap_t* backbuffer, fixed_t sina, fixed_t cosa, ba
     int16_t y = h2 + FIXED_TO_INT32(h2 * sina);
     backbuffer_scissor(bitmap, x, y, w - x, h - y);
 
-    // backbuffer_draw_bitmap(backbuffer, backbuffer->scissor_x0 + 0, backbuffer->scissor_y0 + 0, w, h, bitmap, pixel_white);
-    // backbuffer_draw_bitmap(backbuffer, backbuffer->scissor_x0 + 105, backbuffer->scissor_y0 + 0, w, h, bitmap, pixel_white);
-    // backbuffer_draw_bitmap(backbuffer, backbuffer->scissor_x0 + 210, backbuffer->scissor_y0 + 0, w, h, bitmap, pixel_white);
-    // backbuffer_draw_bitmap(backbuffer, backbuffer->scissor_x0 + 315, backbuffer->scissor_y0 + 0, w, h, bitmap, pixel_white);
-    // backbuffer_draw_bitmap(backbuffer, backbuffer->scissor_x0 + 0, backbuffer->scissor_y0 + 105, w, h, bitmap, pixel_white);
-    // backbuffer_draw_bitmap(backbuffer, backbuffer->scissor_x0 + 105, backbuffer->scissor_y0 + 105, w, h, bitmap, pixel_white);
-    // backbuffer_draw_bitmap(backbuffer, backbuffer->scissor_x0 + 210, backbuffer->scissor_y0 + 105, w, h, bitmap, pixel_white);
-    // backbuffer_draw_bitmap(backbuffer, backbuffer->scissor_x0 + 315, backbuffer->scissor_y0 + 105, w, h, bitmap, pixel_white);
+    // backbuffer_draw_bitmap(backbuffer, backbuffer->scissor_x0 + 0, backbuffer->scissor_y0 + 0, w, h, bitmap, PIXEL_WHITE);
+    // backbuffer_draw_bitmap(backbuffer, backbuffer->scissor_x0 + 105, backbuffer->scissor_y0 + 0, w, h, bitmap, PIXEL_WHITE);
+    // backbuffer_draw_bitmap(backbuffer, backbuffer->scissor_x0 + 210, backbuffer->scissor_y0 + 0, w, h, bitmap, PIXEL_WHITE);
+    // backbuffer_draw_bitmap(backbuffer, backbuffer->scissor_x0 + 315, backbuffer->scissor_y0 + 0, w, h, bitmap, PIXEL_WHITE);
+    // backbuffer_draw_bitmap(backbuffer, backbuffer->scissor_x0 + 0, backbuffer->scissor_y0 + 105, w, h, bitmap, PIXEL_WHITE);
+    // backbuffer_draw_bitmap(backbuffer, backbuffer->scissor_x0 + 105, backbuffer->scissor_y0 + 105, w, h, bitmap, PIXEL_WHITE);
+    // backbuffer_draw_bitmap(backbuffer, backbuffer->scissor_x0 + 210, backbuffer->scissor_y0 + 105, w, h, bitmap, PIXEL_WHITE);
+    // backbuffer_draw_bitmap(backbuffer, backbuffer->scissor_x0 + 315, backbuffer->scissor_y0 + 105, w, h, bitmap, PIXEL_WHITE);
 
     int16_t cx = (backbuffer->scissor_x0 + backbuffer->scissor_x1 + 1) / 2;
     int16_t cy = (backbuffer->scissor_y0 + backbuffer->scissor_y1 + 1) / 2;
     int16_t dx = FIXED_TO_INT32(50 * sina) - w / 2;
     int16_t dy = FIXED_TO_INT32(50 * cosa) - h / 2;
-    backbuffer_draw_bitmap(backbuffer, cx + dx, cy + dy, w, h, bitmap, pixel_white);
+    backbuffer_draw_bitmap(backbuffer, cx + dx, cy + dy, w, h, bitmap, PIXEL_WHITE);
 }
 
 void test_pixmap(backbuffer_pixmap_t* backbuffer, fixed_t sina, fixed_t cosa, backbuffer_pixmap_t* pixmap)

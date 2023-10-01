@@ -726,7 +726,7 @@ static const uint16_t cosine[45 * 64 + 1] = {
     46441, 46429, 46416, 46404, 46391, 46378, 46366, 46353, 46328
 };
 
-void maths_trig(fixed_t a, fixed_t& sina, fixed_t& cosa)
+void maths_trig(fixed_t a, fixed_t* sina, fixed_t* cosa)
 {
     assert(a >= 0 && a < INT32_TO_FIXED(360));
 
@@ -739,56 +739,117 @@ void maths_trig(fixed_t a, fixed_t& sina, fixed_t& cosa)
     { /* 2 PI - t */
         t = 360 * 64 - _a;
 
-        sina = -sine[t];
-        cosa = cosine[t];
+        *sina = -sine[t];
+        *cosa = cosine[t];
     }
     else if (_a >= 270 * 64)
     { /* 3 PI / 2 + t */
         t = _a - 270 * 64;
 
-        sina = -cosine[t];
-        cosa = sine[t];
+        *sina = -cosine[t];
+        *cosa = sine[t];
     }
     else if (_a >= 225 * 64)
     { /* 3 PI / 2 - t */
         t = 270 * 64 - _a;
 
-        sina = -cosine[t];
-        cosa = -sine[t];
+        *sina = -cosine[t];
+        *cosa = -sine[t];
     }
     else if (_a >= 180 * 64)
     { /* PI + t */
         t = _a - 180 * 64;
 
-        sina = -sine[t];
-        cosa = -cosine[t];
+        *sina = -sine[t];
+        *cosa = -cosine[t];
     }
     else if (_a >= 135 * 64)
     { /* PI - t */
         t = 180 * 64 - _a;
 
-        sina = sine[t];
-        cosa = -cosine[t];
+        *sina = sine[t];
+        *cosa = -cosine[t];
     }
     else if (_a >= 90 * 64)
     { /* PI / 2 + t */
         t = _a - 90 * 64;
 
-        sina = cosine[t];
-        cosa = -sine[t];
+        *sina = cosine[t];
+        *cosa = -sine[t];
     }
     else if (_a >= 45 * 64)
     { /* PI / 2 - t */
         t = 90 * 64 - _a;
 
-        sina = cosine[t];
-        cosa = sine[t];
+        *sina = cosine[t];
+        *cosa = sine[t];
     }
     else if (_a >= 0 * 64)
     { /* t */
         t = _a;
 
-        sina = sine[t];
-        cosa = cosine[t];
+        *sina = sine[t];
+        *cosa = cosine[t];
     }
+}
+
+fixed_t maths_reciprocal_sqrt(fixed_t n)
+{
+    assert(n >= 0);
+
+    uint32_t r = (uint32_t)n;
+
+    if (r == 0) return FIXED_MAX;
+    if (r == 1) return INT32_TO_FIXED(256);
+    if (r == 2) return (fixed_t)0xb504f3;
+
+    int32_t sh = 0;
+
+    // shift r until 2nd or 3rd bit from top is set, counting number of shifts used.
+    if (r < 0x00008000) { r <<= 16; sh += 16; }
+    if (r < 0x00800000) { r <<= 8; sh += 8; }
+    if (r < 0x08000000) { r <<= 4; sh += 4; }
+    if (r < 0x20000000) { r <<= 2; sh += 2; }
+
+    if (r < 0x40000000)
+    {
+        r = (0xa0000000 - r) >> (22 - (sh >> 1));
+        // multiply by approx sqrt(2)
+        r += r >> 1;
+    }
+    else
+    {
+        r >>= 1;
+        r = (0xa0000000 - r) >> (22 - (sh >> 1));
+    }
+
+    // r is very approximately the reciprocal of sqrt(a)
+    // do a couple of Newton Raphson iterations to get closer.
+    fixed_t u = (fixed_t)r;
+    if (u < FLOAT_TO_FIXED(0.1f))
+    {
+        fixed_t r2 = FIXED_MUL(n, u);
+        r2 = FIXED_MUL(r2, u);
+        r2 = (INT32_TO_FIXED(3) - r2) >> 1; // approximately 1.0
+        u = FIXED_MUL(u, r2);
+
+        r2 = FIXED_MUL(n, u);
+        r2 = FIXED_MUL(r2, u);
+        r2 = (INT32_TO_FIXED(3) - r2) >> 1; // approximately 1.0
+        u = FIXED_MUL(u, r2);
+    }
+    else
+    {
+        fixed_t r2 = FIXED_MUL(u, u);
+        r2 = FIXED_MUL(r2, n);
+        r2 = (INT32_TO_FIXED(3) - r2) >> 1; // approximately 1.0
+        u = FIXED_MUL(u, r2);
+
+        r2 = FIXED_MUL(u, u);
+        r2 = FIXED_MUL(r2, n);
+        r2 = (INT32_TO_FIXED(3) - r2) >> 1; // approximately 1.0
+        u = FIXED_MUL(u, r2);
+    }
+
+    return u;
 }

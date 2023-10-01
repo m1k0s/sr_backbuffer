@@ -726,7 +726,7 @@ static uint16_t compute_arc_polygon(int16_t coords[MAX_POLY_CORNERS << 1], int16
     fixed_t sina;
     fixed_t cosa;
 
-    maths_trig(a, sina, cosa);
+    maths_trig(a, &sina, &cosa);
     *c++ = cx + (int16_t)FIXED_TO_INT32(radius * cosa);
     *c++ = cy + (int16_t)FIXED_TO_INT32(radius * sina);
     a += a_step;
@@ -734,14 +734,14 @@ static uint16_t compute_arc_polygon(int16_t coords[MAX_POLY_CORNERS << 1], int16
 
     for (; a < a_max; a += a_step, ++count)
     {
-        maths_trig((a >= FIXED_360) ? a - FIXED_360 : a, sina, cosa);
+        maths_trig((a >= FIXED_360) ? a - FIXED_360 : a, &sina, &cosa);
         *c++ = cx + (int16_t)FIXED_TO_INT32(radius * cosa);
         *c++ = cy + (int16_t)FIXED_TO_INT32(radius * sina);
     }
 
     if (a != a_max)
     {
-        maths_trig((a_max >= FIXED_360) ? a_max - FIXED_360 : a_max, sina, cosa);
+        maths_trig((a_max >= FIXED_360) ? a_max - FIXED_360 : a_max, &sina, &cosa);
         *c++ = cx + (int16_t)FIXED_TO_INT32(radius * cosa);
         *c++ = cy + (int16_t)FIXED_TO_INT32(radius * sina);
         ++count;
@@ -1605,7 +1605,7 @@ void backbuffer_draw_text(backbuffer_pixmap_t* backbuffer, uint16_t length, cons
 
     if (w == 0 || h == 0)
     {
-        font_text_bounds(font, length, text, w, h);
+        font_text_bounds(font, length, text, &w, &h);
     }
 
     assert(text != nullptr);

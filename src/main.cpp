@@ -28,14 +28,14 @@ void setup()
     pinMode(PIN_BUTTON_2, INPUT_PULLUP);
 
     backbuffer = backbuffer_create(backbuffer_rotation);
-    backbuffer_clear(backbuffer, pixel_black);
+    backbuffer_clear(backbuffer, PIXEL_BLACK);
     backbuffer_scissor(backbuffer, 16, 16, backbuffer->width - 1 - 16, backbuffer->height - 1 - 16);
 
     bitmap = backbuffer_create_bitmap(gear_width, gear_height, (uint8_t*)gear_bits);
 
     pixmap = backbuffer_create_pixmap(gear_width + 4, gear_height + 4);
-    backbuffer_clear(pixmap, pixel_cyan);
-    backbuffer_draw_bitmap(pixmap, 2, 2, bitmap->width, bitmap->height, bitmap, pixel_magenta);
+    backbuffer_clear(pixmap, PIXEL_CYAN);
+    backbuffer_draw_bitmap(pixmap, 2, 2, bitmap->width, bitmap->height, bitmap, PIXEL_MAGENTA);
 }
 
 void loop()
@@ -51,7 +51,7 @@ void loop()
         fps = fps * 0.9f + (1000.0f / deltaMillis) * 0.1f;
     }
 
-    backbuffer_clear(backbuffer, pixel_black);
+    backbuffer_clear(backbuffer, PIXEL_BLACK);
 
     test_shapes(backbuffer, sina, cosa);
     test_text(backbuffer, sina, cosa, &free_mono_12pt_7b);
@@ -68,9 +68,9 @@ void loop()
         static uint16_t s_height = 0;
         if (s_width == 0)
         {
-            font_text_bounds(&free_mono_12pt_7b, 2, "30", s_width, s_height);
+            font_text_bounds(&free_mono_12pt_7b, 2, "30", &s_width, &s_height);
         }
-        backbuffer_draw_text(backbuffer, 2, buffer, backbuffer->scissor_x1 - s_width, backbuffer->scissor_y0 + free_mono_12pt_7b.baseline, s_width, s_height, &free_mono_12pt_7b, pixel_yellow);
+        backbuffer_draw_text(backbuffer, 2, buffer, backbuffer->scissor_x1 - s_width, backbuffer->scissor_y0 + free_mono_12pt_7b.baseline, s_width, s_height, &free_mono_12pt_7b, PIXEL_YELLOW);
     }
 
     backbuffer_send(backbuffer);
@@ -150,7 +150,7 @@ void angle_task(void *param)
         a = a % FIXED_360;
         if (a < 0) a += FIXED_360;
 
-        maths_trig(a, sina, cosa);
+        maths_trig(a, &sina, &cosa);
 
         // Work out how long everything up till now took in this frame and delay appropriately
         const uint32_t FRAME_TIME_CAP_MILLIS = 17;

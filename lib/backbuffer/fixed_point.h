@@ -4,6 +4,10 @@
 #include <math.h>
 #include "pixel.h"
 
+#ifdef  __cplusplus
+extern "C" {
+#endif
+
 typedef int32_t fixed_t;
 
 #define FIXED_SHIFT 16
@@ -15,6 +19,8 @@ typedef int32_t fixed_t;
 #define FLOAT_TO_FIXED(n) ((fixed_t)((int32_t)((n) * (float)(1 << FIXED_SHIFT))))
 #define FIXED_TO_FLOAT(n) ((float)((fixed_t)(n)) * (1.0f / (float)(1 << FIXED_SHIFT)))
 
+const fixed_t FIXED_MAX = (fixed_t)0x7fffffff;
+const fixed_t FIXED_MIN = (fixed_t)0x00000001;
 const fixed_t FIXED_1 = INT32_TO_FIXED(1);
 const fixed_t FIXED_HALF = FLOAT_TO_FIXED(0.5f);
 const fixed_t FIXED_180 = INT32_TO_FIXED(180);
@@ -23,5 +29,13 @@ const fixed_t FIXED_360 = INT32_TO_FIXED(360);
 const fixed_t FIXED_PI = FLOAT_TO_FIXED(M_PI);
 const fixed_t FIXED_TAU = FLOAT_TO_FIXED(M_TWOPI);
 const fixed_t FIXED_TO_RAD = FLOAT_TO_FIXED(M_PI / 180.0f);
+const fixed_t FIXED_RECIPROCAL_SQRT_2 = FLOAT_TO_FIXED(0.70711f);
+const fixed_t FIXED_RECIPROCAL_SQRT_3 = FLOAT_TO_FIXED(0.57735f);
 
-void maths_trig(fixed_t a, fixed_t& sina, fixed_t& cosa);
+void maths_trig(fixed_t a, fixed_t* sina, fixed_t* cosa);
+
+fixed_t maths_reciprocal_sqrt(fixed_t n);
+
+#ifdef  __cplusplus
+}
+#endif
