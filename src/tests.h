@@ -1,7 +1,7 @@
 #include "WString.h"
 #include "backbuffer.h"
 
-void interpolate_line_XYRGB(backbuffer_pixmap_t* backbuffer, fixed_t x0, fixed_t y0, fixed_t x1, interpolator_fixed_t& i, void* data)
+static void interpolate_line_XYRGB(backbuffer_pixmap_t* backbuffer, fixed_t x0, fixed_t y0, fixed_t x1, interpolator_fixed_t& i, void* data)
 {
     uint16_t pitch = backbuffer->pitch;
     uint8_t* buffer = backbuffer->buffer;
