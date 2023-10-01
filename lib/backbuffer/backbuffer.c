@@ -37,13 +37,13 @@ static void edge_step(edge_t* e)
     ++e->y;
 }
 
-void interpolator_initialize(interpolator_fixed_t* interpolator, uint16_t n, fixed_t d, fixed_t* v0, fixed_t* v1)
+void interpolator_initialize(interpolator_fixed_t* i, uint16_t n, fixed_t d, fixed_t* v0, fixed_t* v1)
 {
     assert(n <= INTERPOLATOR_MAX_SIZE);
-    interpolator->n = n;
+    i->n = n;
 
-    fixed_t* v = interpolator->v;
-    fixed_t* s = interpolator->s;
+    fixed_t* v = i->v;
+    fixed_t* s = i->s;
 
     // d is typically screen space; a very "high" epsilon here
     // means 1 / d will be relatively small (e.g. 1/0.125 = 8)
@@ -51,26 +51,66 @@ void interpolator_initialize(interpolator_fixed_t* interpolator, uint16_t n, fix
     const fixed_t EPSILON = FLOAT_TO_FIXED(0.125f);
     if (-EPSILON < d && d < EPSILON)
     {
-        for (uint16_t i = 0; i < n; ++i) { v[i] = v0[i]; s[i] = 0; }
+        switch (n & 7)
+        {
+        case 0: *v++ = *v0++; *s++ = 0;
+        case 7: *v++ = *v0++; *s++ = 0;
+        case 6: *v++ = *v0++; *s++ = 0;
+        case 5: *v++ = *v0++; *s++ = 0;
+        case 4: *v++ = *v0++; *s++ = 0;
+        case 3: *v++ = *v0++; *s++ = 0;
+        case 2: *v++ = *v0++; *s++ = 0;
+        case 1: *v   = *v0; *s = 0;
+        }
     }
     else
     {
-        for (uint16_t i = 0; i < n; ++i) { v[i] = v0[i]; s[i] = FIXED_DIV(v1[i] - v0[i], d); }
+        switch (n & 7)
+        {
+        case 0: *v++ = *v0; *s++ = FIXED_DIV(*v1++ - *v0++, d);
+        case 7: *v++ = *v0; *s++ = FIXED_DIV(*v1++ - *v0++, d);
+        case 6: *v++ = *v0; *s++ = FIXED_DIV(*v1++ - *v0++, d);
+        case 5: *v++ = *v0; *s++ = FIXED_DIV(*v1++ - *v0++, d);
+        case 4: *v++ = *v0; *s++ = FIXED_DIV(*v1++ - *v0++, d);
+        case 3: *v++ = *v0; *s++ = FIXED_DIV(*v1++ - *v0++, d);
+        case 2: *v++ = *v0; *s++ = FIXED_DIV(*v1++ - *v0++, d);
+        case 1: *v   = *v0; *s   = FIXED_DIV(*v1 - *v0, d);
+        }
     }
 }
 
-void interpolator_step(interpolator_fixed_t* interpolator)
+void interpolator_step(interpolator_fixed_t* i)
 {
-    fixed_t* v = interpolator->v;
-    fixed_t* s = interpolator->s;
-    for (uint16_t i = 0, n = interpolator->n; i < n; ++i) { v[i] += s[i]; }
+    fixed_t* v = i->v;
+    fixed_t* s = i->s;
+    switch (i->n & 7)
+    {
+    case 0: *v++ += *s++;
+    case 7: *v++ += *s++;
+    case 6: *v++ += *s++;
+    case 5: *v++ += *s++;
+    case 4: *v++ += *s++;
+    case 3: *v++ += *s++;
+    case 2: *v++ += *s++;
+    case 1: *v   += *s;
+    }
 }
 
-void interpolator_long_step(interpolator_fixed_t* interpolator, fixed_t l)
+void interpolator_long_step(interpolator_fixed_t* i, fixed_t l)
 {
-    fixed_t* v = interpolator->v;
-    fixed_t* s = interpolator->s;
-    for (uint16_t i = 0, n = interpolator->n; i < n; ++i) { v[i] += FIXED_MUL(s[i], l); }
+    fixed_t* v = i->v;
+    fixed_t* s = i->s;
+    switch (i->n & 7)
+    {
+    case 0: *v++ += FIXED_MUL(*s++, l);
+    case 7: *v++ += FIXED_MUL(*s++, l);
+    case 6: *v++ += FIXED_MUL(*s++, l);
+    case 5: *v++ += FIXED_MUL(*s++, l);
+    case 4: *v++ += FIXED_MUL(*s++, l);
+    case 3: *v++ += FIXED_MUL(*s++, l);
+    case 2: *v++ += FIXED_MUL(*s++, l);
+    case 1: *v   += FIXED_MUL(*s, l);
+    }
 }
 
 backbuffer_t* backbuffer_display_create(backbuffer_rotation_t rotation)

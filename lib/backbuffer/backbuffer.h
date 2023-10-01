@@ -8,7 +8,7 @@
 extern "C" {
 #endif
 
-#define INTERPOLATOR_MAX_SIZE 12
+#define INTERPOLATOR_MAX_SIZE 8
 
 typedef struct
 {
