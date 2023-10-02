@@ -8,16 +8,18 @@ extern "C" {
 
 typedef uint16_t pixel_t;
 
-static const uint32_t pixel_mask_r = 0b1111100000000000;
-static const uint32_t pixel_mask_g = 0b0000011111100000;
-static const uint32_t pixel_mask_b = 0b0000000000011111;
-static const uint32_t pixel_shift_r = 11;
-static const uint32_t pixel_shift_g = 5;
-static const uint32_t pixel_shift_b = 0;
-static const uint32_t pixel_size_r = 5;
-static const uint32_t pixel_size_g = 6;
-static const uint32_t pixel_size_b = 5;
-static const uint32_t pixel_bits = pixel_size_r + pixel_size_g + pixel_size_b;
+enum {
+    pixel_mask_r = 0b1111100000000000u,
+    pixel_mask_g = 0b0000011111100000u,
+    pixel_mask_b = 0b0000000000011111u,
+    pixel_shift_r = 11,
+    pixel_shift_g = 5,
+    pixel_shift_b = 0,
+    pixel_size_r = 5,
+    pixel_size_g = 6,
+    pixel_size_b = 5,
+    pixel_bits = pixel_size_r + pixel_size_g + pixel_size_b,
+};
 
 static inline pixel_t pack_pixel(uint8_t r, uint8_t g, uint8_t b)
 {
