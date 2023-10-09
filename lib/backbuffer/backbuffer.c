@@ -1,6 +1,7 @@
-#include <Arduino.h>
+#include <stdbool.h>
 #include <string.h>
 #include <assert.h>
+#include <esp_heap_caps.h>
 #include "backbuffer.h"
 #include "rm67162.h"
 
@@ -60,7 +61,7 @@ void interpolator_initialize(interpolator_fixed_t* i, uint16_t n, fixed_t d, fix
         case 4: *v++ = *v0++; *s++ = 0;
         case 3: *v++ = *v0++; *s++ = 0;
         case 2: *v++ = *v0++; *s++ = 0;
-        case 1: *v   = *v0; *s = 0;
+        case 1: *v   = *v0;   *s   = 0;
         }
     }
     else
@@ -128,7 +129,7 @@ backbuffer_t* backbuffer_display_create(backbuffer_rotation_t rotation)
     }
 
     backbuffer->pitch = sizeof(pixel_t) * backbuffer->width;
-    backbuffer->buffer = (uint8_t*)ps_malloc(backbuffer->pitch * backbuffer->height);
+    backbuffer->buffer = (uint8_t*)heap_caps_malloc(backbuffer->pitch * backbuffer->height, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     assert(backbuffer->buffer != NULL);
     backbuffer->buffer_external = false;
 
