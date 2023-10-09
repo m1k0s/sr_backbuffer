@@ -1,8 +1,6 @@
 #pragma once
 
 #include <stdint.h>
-#include <math.h>
-#include "pixel.h"
 
 #ifdef  __cplusplus
 extern "C" {
@@ -16,6 +14,7 @@ typedef int32_t fixed_t;
 
 #define INT32_TO_FIXED(n) ((fixed_t)((int32_t)(n) << FIXED_SHIFT))
 #define FIXED_TO_INT32(n) ((int32_t)((fixed_t)(n) >> FIXED_SHIFT))
+#define FIXED_TO_INT32_ROUND(n) FIXED_TO_INT32((n) + 0x8000)
 #define FLOAT_TO_FIXED(n) ((fixed_t)((int32_t)((n) * (float)(1 << FIXED_SHIFT))))
 #define FIXED_TO_FLOAT(n) ((float)((fixed_t)(n)) * (1.0f / (float)(1 << FIXED_SHIFT)))
 
@@ -26,9 +25,9 @@ typedef int32_t fixed_t;
 #define FIXED_180 INT32_TO_FIXED(180)
 #define FIXED_255 INT32_TO_FIXED(255)
 #define FIXED_360 INT32_TO_FIXED(360)
-#define FIXED_PI FLOAT_TO_FIXED(M_PI)
-#define FIXED_TAU FLOAT_TO_FIXED(M_TWOPI)
-#define FIXED_TO_RAD FLOAT_TO_FIXED(M_PI / 180.0f)
+#define FIXED_PI FLOAT_TO_FIXED(3.1415926535f)
+#define FIXED_TAU FLOAT_TO_FIXED(3.1415926535f * 2.0f)
+#define FIXED_TO_RAD FLOAT_TO_FIXED(3.1415926535f / 180.0f)
 #define FIXED_RECIPROCAL_SQRT_2 FLOAT_TO_FIXED(0.70711f)
 #define FIXED_RECIPROCAL_SQRT_3 FLOAT_TO_FIXED(0.57735f)
 

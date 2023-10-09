@@ -1,8 +1,8 @@
 #pragma once
 
+#include "fixed_point.h"
 #include "pixel.h"
 #include "font.h"
-#include "fixed_point.h"
 
 #ifdef  __cplusplus
 extern "C" {
