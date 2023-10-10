@@ -974,7 +974,7 @@ static fixed_t backbuffer_interpolate_pair_fast(backbuffer_t* backbuffer, fixed_
     int16_t y_max = backbuffer->scissor_y1;
 
     fixed_t y0 = i0->v[1];
-    fixed_t y1 = i0->v[1] + h;
+    fixed_t y1 = y0 + h;
     assert(FIXED_TO_INT32(y0) >= y_min && FIXED_TO_INT32(y1) <= y_max);
 
     uint16_t n = i0->n - 2;
@@ -985,12 +985,15 @@ static fixed_t backbuffer_interpolate_pair_fast(backbuffer_t* backbuffer, fixed_
     {
         fixed_t x0 = i0->v[0];
         fixed_t x1 = i1->v[0];
-        assert(FIXED_TO_INT32(x0) >= x_min && FIXED_TO_INT32(x1) <= x_max);
-
         fixed_t w = x1 - x0;
         if (w < 0) continue;
 
         interpolator_fixed_t i; interpolator_initialize(&i, n, w, v0, v1);
+
+        assert(x0 <= x1);
+        assert(FIXED_TO_INT32(x0) >= x_min && FIXED_TO_INT32(x1) <= x_max);
+        assert(FIXED_TO_INT32(y) >= y_min && FIXED_TO_INT32(y) <= y_max);
+
         interpolate_scanline(backbuffer, x0, y, x1, &i, data);
     }
 
