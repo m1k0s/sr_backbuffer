@@ -1165,8 +1165,7 @@ void backbuffer_interpolate_triangle(backbuffer_t* backbuffer, uint16_t n, fixed
         if (clip_step) { interpolator_long_step(&top_bottom, clip_step); }
         // Adjust left interpolator to align with the long edge
         fixed_t dh = top_bottom.v[1] - middle_bottom.v[1];
-        interpolator_long_step(&middle_bottom, dh);
-        h1 += dh;
+        if (dh != 0) { interpolator_long_step(&middle_bottom, dh); h1 += dh; }
         interpolate_pair(backbuffer, h1, &middle_bottom, &top_bottom, interpolate_scanline, data);
     }
 }
