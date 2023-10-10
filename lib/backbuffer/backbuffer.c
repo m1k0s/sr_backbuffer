@@ -888,31 +888,31 @@ void backbuffer_fill_triangle(backbuffer_t* backbuffer, int16_t x0, int16_t y0, 
     };
 
     uint16_t top_index, middle_index, bottom_index;
-    bool flip;
+    bool long_edge_left;
 
     // Sort verts vertically (CW winding)
     if (y0 < y1)
     {
         if (y2 < y0) // y2 < y0 < y1
-        { top_index = 2 * 2; middle_index = 0 * 2; bottom_index = 1 * 2; flip = true; }
+        { top_index = 2 * 2; middle_index = 0 * 2; bottom_index = 1 * 2; long_edge_left = true; }
         else // y0 < y2
         {
             if (y1 < y2) // y0 < y1 < y2
-            { top_index = 0 * 2; middle_index = 1 * 2; bottom_index = 2 * 2; flip = true; }
+            { top_index = 0 * 2; middle_index = 1 * 2; bottom_index = 2 * 2; long_edge_left = true; }
             else // y0 < y2 < y1
-            { top_index = 0 * 2; middle_index = 2 * 2; bottom_index = 1 * 2; flip = false; }
+            { top_index = 0 * 2; middle_index = 2 * 2; bottom_index = 1 * 2; long_edge_left = false; }
         }
     }
     else // y1 < y0
     {
         if (y2 < y1) // y2 < y1 < y0
-        { top_index = 2 * 2; middle_index = 1 * 2; bottom_index = 0 * 2; flip = false; }
+        { top_index = 2 * 2; middle_index = 1 * 2; bottom_index = 0 * 2; long_edge_left = false; }
         else // y1 < y2
         {
             if (y0 < y2) // y1 < y0 < y2
-            { top_index = 1 * 2; middle_index = 0 * 2; bottom_index = 2 * 2; flip = false; }
+            { top_index = 1 * 2; middle_index = 0 * 2; bottom_index = 2 * 2; long_edge_left = false; }
             else // y1 < y2 < y0
-            { top_index = 1 * 2; middle_index = 2 * 2; bottom_index = 0 * 2; flip = true; }
+            { top_index = 1 * 2; middle_index = 2 * 2; bottom_index = 0 * 2; long_edge_left = true; }
         }
     }
 
@@ -942,7 +942,7 @@ void backbuffer_fill_triangle(backbuffer_t* backbuffer, int16_t x0, int16_t y0, 
     edge_t top_middle; edge_initialize(&top_middle, coords, top_index, middle_index);
     edge_t middle_bottom; edge_initialize(&middle_bottom, coords, middle_index, bottom_index);
 
-    if (flip)
+    if (long_edge_left)
     {
         for (int16_t height = top_middle.height; height > 0; --height, edge_step(&top_middle), edge_step(&top_bottom))
         {
@@ -1085,7 +1085,7 @@ void backbuffer_interpolate_triangle(backbuffer_t* backbuffer, uint16_t n, fixed
     fixed_t* top;
     fixed_t* middle;
     fixed_t* bottom;
-    bool flip;
+    bool long_edge_left;
 
     fixed_t y0 = v0[1];
     fixed_t y1 = v1[1];
@@ -1095,25 +1095,25 @@ void backbuffer_interpolate_triangle(backbuffer_t* backbuffer, uint16_t n, fixed
     if (y0 < y1)
     {
         if (y2 < y0) // y2 < y0 < y1
-        { top = v2; middle = v0; bottom = v1; flip = true; }
+        { top = v2; middle = v0; bottom = v1; long_edge_left = true; }
         else // y0 < y2
         {
             if (y1 < y2) // y0 < y1 < y2
-            { top = v0; middle = v1; bottom = v2; flip = true; }
+            { top = v0; middle = v1; bottom = v2; long_edge_left = true; }
             else // y0 < y2 < y1
-            { top = v0; middle = v2; bottom = v1; flip = false; }
+            { top = v0; middle = v2; bottom = v1; long_edge_left = false; }
         }
     }
     else // y1 < y0
     {
         if (y2 < y1) // y2 < y1 < y0
-        { top = v2; middle = v1; bottom = v0; flip = false; }
+        { top = v2; middle = v1; bottom = v0; long_edge_left = false; }
         else // y1 < y2
         {
             if (y0 < y2) // y1 < y0 < y2
-            { top = v1; middle = v0; bottom = v2; flip = false; }
+            { top = v1; middle = v0; bottom = v2; long_edge_left = false; }
             else // y1 < y2 < y0
-            { top = v1; middle = v2; bottom = v0; flip = true; }
+            { top = v1; middle = v2; bottom = v0; long_edge_left = true; }
         }
     }
 
@@ -1153,7 +1153,7 @@ void backbuffer_interpolate_triangle(backbuffer_t* backbuffer, uint16_t n, fixed
     interpolator_fixed_t top_middle; interpolator_initialize(&top_middle, n, h0, top, middle);
     interpolator_fixed_t middle_bottom; interpolator_initialize(&middle_bottom, n, h1, middle, bottom);
 
-    if (flip)
+    if (long_edge_left)
     {
         fixed_t clip_step = interpolate_pair(backbuffer, h0, &top_bottom, &top_middle, interpolate_scanline, data);
         if (clip_step) { interpolator_long_step(&top_bottom, clip_step); }
