@@ -986,7 +986,7 @@ static fixed_t backbuffer_interpolate_pair_fast(backbuffer_t* backbuffer, fixed_
         fixed_t x0 = i0->v[0];
         fixed_t x1 = i1->v[0];
         fixed_t w = x1 - x0;
-        if (w < 0) continue;
+        if (w <= 0) continue;
 
         interpolator_fixed_t i; interpolator_initialize(&i, n, w, v0, v1);
 
@@ -1043,7 +1043,7 @@ static fixed_t backbuffer_interpolate_pair(backbuffer_t* backbuffer, fixed_t h, 
         fixed_t x0 = i0->v[0];
         fixed_t x1 = i1->v[0];
         fixed_t w_unclipped = x1 - x0;
-        if (w_unclipped < 0) continue;
+        if (w_unclipped <= 0) continue;
         fixed_t w = w_unclipped;
 
         fixed_t dx;
