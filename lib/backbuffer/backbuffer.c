@@ -1124,9 +1124,9 @@ void backbuffer_interpolate_triangle(backbuffer_t* backbuffer, uint16_t n, fixed
     if (x1 < left) left = x1; else if (x1 > right) right = x1;
     if (x2 < left) left = x2; else if (x2 > right) right = x2;
     int16_t _left = FIXED_TO_INT32(left);
-    int16_t _right = FIXED_TO_INT32(right + 0xffff);
+    int16_t _right = FIXED_TO_INT32_ROUND(right);
     int16_t _top = FIXED_TO_INT32(top[1]);
-    int16_t _bottom = FIXED_TO_INT32(bottom[1] + 0xffff);
+    int16_t _bottom = FIXED_TO_INT32_ROUND(bottom[1]);
 
     fixed_t (*interpolate_pair)(backbuffer_t*, fixed_t, interpolator_fixed_t*, interpolator_fixed_t*, interpolate_scanline_t, void*);
 
