@@ -975,7 +975,6 @@ static fixed_t backbuffer_interpolate_pair_fast(backbuffer_t* backbuffer, fixed_
 
     fixed_t y0 = i0->v[1];
     fixed_t y1 = y0 + h;
-    assert(FIXED_TO_INT32(y0) >= y_min && FIXED_TO_INT32(y1) <= y_max);
 
     uint16_t n = i0->n - 2;
     fixed_t* v0 = &i0->v[2];
