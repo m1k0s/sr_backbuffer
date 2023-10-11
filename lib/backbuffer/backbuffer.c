@@ -980,7 +980,7 @@ static fixed_t backbuffer_interpolate_pair_fast(backbuffer_t* backbuffer, fixed_
     fixed_t* v0 = &i0->v[2];
     fixed_t* v1 = &i1->v[2];
 
-    for (fixed_t y = y0; y <= y1; y += FIXED_1, interpolator_step(i0), interpolator_step(i1))
+    for (fixed_t y = y0; y < y1; y += FIXED_1, interpolator_step(i0), interpolator_step(i1))
     {
         fixed_t x0 = i0->v[0];
         fixed_t x1 = i1->v[0];
@@ -1037,7 +1037,7 @@ static fixed_t backbuffer_interpolate_pair(backbuffer_t* backbuffer, fixed_t h, 
     fixed_t x_min = INT32_TO_FIXED(backbuffer->scissor_x0);
     fixed_t x_max = INT32_TO_FIXED(backbuffer->scissor_x1);
 
-    for (fixed_t y = y0; y <= y1; y += FIXED_1, interpolator_step(i0), interpolator_step(i1))
+    for (fixed_t y = y0; y < y1; y += FIXED_1, interpolator_step(i0), interpolator_step(i1))
     {
         fixed_t x0 = i0->v[0];
         fixed_t x1 = i1->v[0];
