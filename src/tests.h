@@ -42,7 +42,7 @@ void test_interpolation(backbuffer_t* backbuffer, fixed_t sina, fixed_t cosa)
     TR(v1, cx, cy, sina, cosa);
     TR(v2, cx, cy, sina, cosa);
 
-    backbuffer_interpolate_triangle(backbuffer, sizeof(v0) / sizeof(v0[0]), v0, v1, v2, &interpolate_line_XYRGB, nullptr);
+    backbuffer_interpolate_triangle(backbuffer, sizeof(v0) / sizeof(v0[0]), v0, v1, v2, &interpolate_line_XYRGB, NULL);
 }
 
 void test_arcs(backbuffer_t* backbuffer, fixed_t sina, fixed_t cosa)
