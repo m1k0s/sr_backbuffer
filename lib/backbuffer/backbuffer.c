@@ -1146,26 +1146,32 @@ void backbuffer_interpolate_triangle(backbuffer_t* backbuffer, uint16_t n, fixed
 
     fixed_t h = bottom[1] - top[1];
     fixed_t h0 = middle[1] - top[1];
-    fixed_t h1 = bottom[1] - middle[1];
+    fixed_t h1;
 
     interpolator_fixed_t top_bottom; interpolator_initialize(&top_bottom, n, h, top, bottom);
     interpolator_fixed_t top_middle; interpolator_initialize(&top_middle, n, h0, top, middle);
-    interpolator_fixed_t middle_bottom; interpolator_initialize(&middle_bottom, n, h1, middle, bottom);
+    interpolator_fixed_t middle_bottom;
 
     if (long_edge_left)
     {
         fixed_t clip_step = interpolate_pair(backbuffer, h0, &top_bottom, &top_middle, interpolate_scanline, data);
         if (clip_step) { interpolator_long_step(&top_bottom, clip_step); }
-        interpolate_pair(backbuffer, h1, &top_bottom, &middle_bottom, interpolate_scanline, data);
+        h1 = bottom[1] - middle[1];
+        interpolator_initialize(&middle_bottom, n, h1, middle, bottom);
+        interpolate_pair(backbuffer, h1 - FIXED_1, &top_bottom, &middle_bottom, interpolate_scanline, data);
     }
     else
     {
         fixed_t clip_step = interpolate_pair(backbuffer, h0, &top_middle, &top_bottom, interpolate_scanline, data);
         if (clip_step) { interpolator_long_step(&top_bottom, clip_step); }
         // Adjust left interpolator to align with the long edge
-        fixed_t dh = top_bottom.v[1] - middle_bottom.v[1];
-        if (dh != 0) { interpolator_long_step(&middle_bottom, dh); h1 += dh; }
-        interpolate_pair(backbuffer, h1, &middle_bottom, &top_bottom, interpolate_scanline, data);
+        fixed_t middle_y = top_bottom.v[1];
+        fixed_t save_middle_y = middle[1];
+        middle[1] = middle_y;
+        h1 = bottom[1] - middle_y;
+        interpolator_initialize(&middle_bottom, n, h1, middle, bottom);
+        middle[1] = save_middle_y;
+        interpolate_pair(backbuffer, h1 - FIXED_1, &middle_bottom, &top_bottom, interpolate_scanline, data);
     }
 }
 
