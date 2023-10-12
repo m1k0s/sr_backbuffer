@@ -137,9 +137,9 @@ void test_cube(backbuffer_t* backbuffer, fixed_t sina, fixed_t cosa)
     memset(zbuffer, 0xff, backbuffer->width * backbuffer->height * sizeof(uint16_t));
 
     viewport_t viewport = {
-        w >> 1,
-        h >> 1,
-        w < h ? w : h,
+        INT32_TO_FIXED(60),
+        INT32_TO_FIXED(60),
+        INT32_TO_FIXED(100),
         INT32_TO_FIXED(4),
         -FIXED_1 * 2,
         FIXED_1 * 2,
