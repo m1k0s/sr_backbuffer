@@ -117,13 +117,13 @@ void test_cube(backbuffer_t* backbuffer, uint16_t* zbuffer, fixed_t sina, fixed_
         {  0,  0,  FIXED_1 },
         {  0,  0, -FIXED_1 },
     };
-    static const uint8_t FACES[12][4] = {
-        { 2, 3, 6 }, { 6, 3, 7 },
-        { 5, 4, 1 }, { 1, 4, 0 },
-        { 3, 0, 7 }, { 7, 0, 4 },
-        { 1, 2, 5 }, { 5, 2, 6 },
-        { 1, 0, 2 }, { 2, 0, 3 },
-        { 6, 7, 5 }, { 5, 7, 4 },
+    static const uint8_t FACES[6][4] = {
+        { 2, 6, 3, 7 },
+        { 5, 1, 4, 0 },
+        { 3, 7, 0, 4 },
+        { 1, 5, 2, 6 },
+        { 1, 2, 0, 3 },
+        { 6, 5, 7, 4 },
     };
     static const fixed_t L[3] = { 0, 0, FIXED_1 };
     static const uint32_t AMBIENT = 0x101010;
@@ -164,17 +164,20 @@ void test_cube(backbuffer_t* backbuffer, uint16_t* zbuffer, fixed_t sina, fixed_
         fixed_t* v0 = vertices[I[0]];
         fixed_t* v1 = vertices[I[1]];
         fixed_t* v2 = vertices[I[2]];
+        fixed_t* v3 = vertices[I[3]];
 
-        const fixed_t* N = normals[i / 2];
+        const fixed_t* N = normals[i];
 
         fixed_t NdotL = FIXED_DOT3(N, L);
         if (NdotL < 0) NdotL = 0;
 
         shade(&v0[3], NdotL, AMBIENT, DIFFUSE);
-        shade(&v1[3], NdotL, AMBIENT, DIFFUSE);
-        shade(&v2[3], NdotL, AMBIENT, DIFFUSE);
+        memcpy(&v1[3], &v0[3], sizeof(fixed_t) * 3);
+        memcpy(&v2[3], &v0[3], sizeof(fixed_t) * 3);
+        memcpy(&v3[3], &v0[3], sizeof(fixed_t) * 3);
 
-        backbuffer_interpolate_triangle(backbuffer, 6, v0, v2, v1, &interpolate_line_XYZRGB, zbuffer);
+        backbuffer_interpolate_triangle(backbuffer, 6, v0, v1, v2, &interpolate_line_XYZRGB, zbuffer);
+        backbuffer_interpolate_triangle(backbuffer, 6, v2, v1, v3, &interpolate_line_XYZRGB, zbuffer);
     }
 
     #if 0
