@@ -97,7 +97,7 @@ static inline void shade(fixed_t *d, fixed_t NdotL, uint32_t ambient, uint32_t d
     *d   = B > FIXED_255 ? FIXED_255 : B;
 }
 
-void test_cube(backbuffer_t* backbuffer, uint16_t* zbuffer, fixed_t sina, fixed_t cosa)
+void test_cube(backbuffer_t* backbuffer, fixed_t sina, fixed_t cosa)
 {
     static const fixed_t VERTICES[8][3] = {
         { -FIXED_1, -FIXED_1, -FIXED_1 },
@@ -129,8 +129,13 @@ void test_cube(backbuffer_t* backbuffer, uint16_t* zbuffer, fixed_t sina, fixed_
     static const uint32_t AMBIENT = 0x101010;
     static const uint32_t DIFFUSE = 0x7ed579;
 
-    fixed_t w = INT32_TO_FIXED(backbuffer->width);
-    fixed_t h = INT32_TO_FIXED(backbuffer->height);
+    static uint16_t* zbuffer = NULL;
+    if (zbuffer == NULL)
+    {
+        zbuffer = (uint16_t*)malloc(backbuffer->width * backbuffer->height * sizeof(uint16_t));
+    }
+    memset(zbuffer, 0xff, backbuffer->width * backbuffer->height * sizeof(uint16_t));
+
     viewport_t viewport = {
         w >> 1,
         h >> 1,
