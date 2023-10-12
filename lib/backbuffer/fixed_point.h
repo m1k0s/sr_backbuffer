@@ -18,6 +18,8 @@ typedef int32_t fixed_t;
 #define FLOAT_TO_FIXED(n) ((fixed_t)((int32_t)((n) * (float)(1 << FIXED_SHIFT))))
 #define FIXED_TO_FLOAT(n) ((float)((fixed_t)(n)) * (1.0f / (float)(1 << FIXED_SHIFT)))
 
+#define FIXED_DOT3(a, b) (FIXED_MUL((a)[0], (b)[0]) + FIXED_MUL((a)[1], (b)[1]) + FIXED_MUL((a)[2], (b)[2]))
+
 #define FIXED_MAX ((fixed_t)0x7fffffff)
 #define FIXED_MIN ((fixed_t)0x00000001)
 #define FIXED_1 INT32_TO_FIXED(1)
