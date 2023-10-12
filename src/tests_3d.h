@@ -191,25 +191,6 @@ void test_cube(backbuffer_t* backbuffer, fixed_t sina, fixed_t cosa)
     }
 
     #if 0
-    {
-        static char s[256];
-        int l = snprintf(s, sizeof(s),
-            "N0: %.2f %.2f %.2f\n"
-            "N1: %.2f %.2f %.2f\n"
-            "N2: %.2f %.2f %.2f\n"
-            "N3: %.2f %.2f %.2f\n"
-            "N4: %.2f %.2f %.2f\n"
-            "N5: %.2f %.2f %.2f\n",
-            FIXED_TO_FLOAT(normals[0][0]), FIXED_TO_FLOAT(normals[0][1]), FIXED_TO_FLOAT(normals[0][2]),
-            FIXED_TO_FLOAT(normals[1][0]), FIXED_TO_FLOAT(normals[1][1]), FIXED_TO_FLOAT(normals[1][2]),
-            FIXED_TO_FLOAT(normals[2][0]), FIXED_TO_FLOAT(normals[2][1]), FIXED_TO_FLOAT(normals[2][2]),
-            FIXED_TO_FLOAT(normals[3][0]), FIXED_TO_FLOAT(normals[3][1]), FIXED_TO_FLOAT(normals[3][2]),
-            FIXED_TO_FLOAT(normals[4][0]), FIXED_TO_FLOAT(normals[4][1]), FIXED_TO_FLOAT(normals[4][2]),
-            FIXED_TO_FLOAT(normals[5][0]), FIXED_TO_FLOAT(normals[5][1]), FIXED_TO_FLOAT(normals[5][2])
-        );
-        backbuffer_draw_text(backbuffer, l, s, 20, backbuffer->scissor_y1 - free_mono_12pt_7b.y_advance * 5, 0, 0, &free_mono_12pt_7b, PIXEL_RED);
-    }
-
     for (int i = 0; i < sizeof(FACES) / sizeof(FACES[0]); ++i)
     {
         const fixed_t* N = normals_transformed[i];
