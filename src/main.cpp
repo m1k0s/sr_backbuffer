@@ -4,6 +4,7 @@
 #include "fonts/free_mono_12pt_7b.h"
 #include "bitmaps/gear.xbm"
 #include "tests.h"
+#include "tests_3d.h"
 
 const backbuffer_rotation_t backbuffer_rotation = backbuffer_rotation_90;
 static backbuffer_t* backbuffer = nullptr;
@@ -60,6 +61,7 @@ void loop()
     test_tris(backbuffer, sina, cosa);
     test_arcs(backbuffer, sina, cosa);
     test_interpolation(backbuffer, sina, cosa);
+    test_cube(backbuffer, sina, cosa);
 
     {
         char buffer[4];
