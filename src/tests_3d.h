@@ -37,10 +37,10 @@ static void interpolate_line_XYZRGB(backbuffer_t* backbuffer, fixed_t x0, fixed_
 
 typedef struct
 {
-    fixed_t halfWidth;
-    fixed_t halfHeight;
+    fixed_t half_width;
+    fixed_t half_height;
     fixed_t fov;
-    fixed_t eyeDistance;
+    fixed_t eye_distance;
     fixed_t near;
     fixed_t far;
 } viewport_t;
@@ -50,9 +50,9 @@ static inline void viewport_project(viewport_t* viewport, fixed_t* p, const fixe
     fixed_t x = *v++;
     fixed_t y = *v++;
     fixed_t z = *v;
-    fixed_t factor = FIXED_DIV(viewport->fov, viewport->eyeDistance + z);
-    *p++ = FIXED_MUL(x, factor) + viewport->halfWidth;
-    *p++ = FIXED_MUL(-y, factor) + viewport->halfHeight;
+    fixed_t factor = FIXED_DIV(viewport->fov, viewport->eye_distance + z);
+    *p++ = FIXED_MUL(x, factor) + viewport->half_width;
+    *p++ = FIXED_MUL(-y, factor) + viewport->half_height;
     *p   = FIXED_DIV(viewport->far - viewport->near, z - viewport->near);
 }
 
@@ -125,7 +125,6 @@ void test_cube(backbuffer_t* backbuffer, uint16_t* zbuffer, fixed_t sina, fixed_
         { 1, 0, 2 }, { 2, 0, 3 },
         { 6, 7, 5 }, { 5, 7, 4 },
     };
-    // static const fixed_t L[3] = { FIXED_SQRT_3, FIXED_SQRT_3, -FIXED_SQRT_3 };
     static const fixed_t L[3] = { 0, 0, FIXED_1 };
     static const uint32_t AMBIENT = 0x101010;
     static const uint32_t DIFFUSE = 0x7ed579;
@@ -168,7 +167,7 @@ void test_cube(backbuffer_t* backbuffer, uint16_t* zbuffer, fixed_t sina, fixed_
 
         const fixed_t* N = normals[i / 2];
 
-        fixed_t NdotL = FIXED_MUL(N[0], L[0]) + FIXED_MUL(N[1], L[1]) + FIXED_MUL(N[2], L[2]);
+        fixed_t NdotL = FIXED_DOT3(N, L);
         if (NdotL < 0) NdotL = 0;
 
         shade(&v0[3], NdotL, AMBIENT, DIFFUSE);
