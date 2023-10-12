@@ -168,6 +168,11 @@ void test_cube(backbuffer_t* backbuffer, uint16_t* zbuffer, fixed_t sina, fixed_
 
         const fixed_t* N = normals[i];
 
+        fixed_t* V0 = verts[I[0]];
+        fixed_t V_P[3] = { V0[0] - 0, V0[1] - 0, V0[2] - viewport.eye_distance };
+        fixed_t NdotV = FIXED_DOT3(N, V_P);
+        if (NdotV >= 0) continue;
+
         fixed_t NdotL = FIXED_DOT3(N, L);
         if (NdotL < 0) NdotL = 0;
 
