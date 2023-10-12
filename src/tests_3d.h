@@ -205,22 +205,26 @@ void test_cube(backbuffer_t* backbuffer, uint16_t* zbuffer, fixed_t sina, fixed_
         backbuffer_draw_text(backbuffer, l, s, 20, backbuffer->scissor_y1 - free_mono_12pt_7b.y_advance * 5, 0, 0, &free_mono_12pt_7b, PIXEL_RED);
     }
 
-    for (int i = 0; i < sizeof(FACES) / sizeof(FACES[0]); i += 2)
+    for (int i = 0; i < sizeof(FACES) / sizeof(FACES[0]); ++i)
     {
-        const fixed_t* N = normals[i / 2];
+        const fixed_t* N = normals[i];
 
         const uint8_t* I = FACES[i];
-        fixed_t* v1 = verts[I[1]];
-        fixed_t* v2 = verts[I[2]];
-        fixed_t n0[3] = { (v1[0] + v2[0]) / 2, (v1[1] + v2[1]) / 2, (v1[2] + v2[2]) / 2 };
-        fixed_t n1[3] = { n0[0] + N[0], n0[1] + N[1], n0[2] + N[2] };
-        viewport_project(&viewport, n0, n0);
-        viewport_project(&viewport, n1, n1);
+        fixed_t* V1 = verts[I[1]];
+        fixed_t* V2 = verts[I[2]];
+        fixed_t N0[3] = { (V1[0] + V2[0]) / 2, (V1[1] + V2[1]) / 2, (V1[2] + V2[2]) / 2 };
+        fixed_t V_P[3] = { N0[0] - 0, N0[1] - 0, N0[2] - viewport.eye_distance };
+        fixed_t NdotV = FIXED_DOT3(N, V_P);
+        if (NdotV >= 0) continue;
+
+        fixed_t N1[3] = { N0[0] + N[0], N0[1] + N[1], N0[2] + N[2] };
+        viewport_project(&viewport, N0, N0);
+        viewport_project(&viewport, N1, N1);
 
         char s = '0';
-        s += i / 2;
-        backbuffer_draw_text(backbuffer, 1, &s, FIXED_TO_INT32(n0[0]), FIXED_TO_INT32(n0[1]), 0, 0, &free_mono_12pt_7b, PIXEL_RED);
-        backbuffer_draw_line(backbuffer, FIXED_TO_INT32(n0[0]), FIXED_TO_INT32(n0[1]), FIXED_TO_INT32(n1[0]), FIXED_TO_INT32(n1[1]), PIXEL_YELLOW);
+        s += i;
+        backbuffer_draw_text(backbuffer, 1, &s, FIXED_TO_INT32(N0[0]), FIXED_TO_INT32(N0[1]), 0, 0, &free_mono_12pt_7b, PIXEL_RED);
+        backbuffer_draw_line(backbuffer, FIXED_TO_INT32(N0[0]), FIXED_TO_INT32(N0[1]), FIXED_TO_INT32(N1[0]), FIXED_TO_INT32(N1[1]), PIXEL_YELLOW);
     }
 
     for (int i = 0; i < sizeof(VERTICES) / sizeof(VERTICES[0]); ++i)
@@ -229,7 +233,6 @@ void test_cube(backbuffer_t* backbuffer, uint16_t* zbuffer, fixed_t sina, fixed_
         int16_t x = FIXED_TO_INT32(v[0]);
         int16_t y = FIXED_TO_INT32(v[1]);
         char s = '0';
-        assert(i <= 9);
         s += i;
         backbuffer_draw_text(backbuffer, 1, &s, x, y, 0, 0, &free_mono_12pt_7b, PIXEL_WHITE);
     }
