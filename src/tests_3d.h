@@ -172,9 +172,9 @@ void test_cube(backbuffer_t* backbuffer, uint16_t* zbuffer, fixed_t sina, fixed_
         if (NdotL < 0) NdotL = 0;
 
         shade(&v0[3], NdotL, AMBIENT, DIFFUSE);
-        memcpy(&v1[3], &v0[3], sizeof(fixed_t) * 3);
-        memcpy(&v2[3], &v0[3], sizeof(fixed_t) * 3);
-        memcpy(&v3[3], &v0[3], sizeof(fixed_t) * 3);
+        v1[3] = v2[3] = v3[3] = v0[3];
+        v1[4] = v2[4] = v3[4] = v0[4];
+        v1[5] = v2[5] = v3[5] = v0[5];
 
         backbuffer_interpolate_triangle(backbuffer, 6, v0, v1, v2, &interpolate_line_XYZRGB, zbuffer);
         backbuffer_interpolate_triangle(backbuffer, 6, v2, v1, v3, &interpolate_line_XYZRGB, zbuffer);
