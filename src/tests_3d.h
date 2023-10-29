@@ -112,16 +112,16 @@ void test_cube(backbuffer_t* backbuffer, fixed_t sina, fixed_t cosa)
     static const fixed_t NORMALS[6][3] = {
         {  FIXED_1,  0,  0 },
         { -FIXED_1,  0,  0 },
-        {  0, -FIXED_1,  0 },
         {  0,  FIXED_1,  0 },
+        {  0, -FIXED_1,  0 },
         {  0,  0,  FIXED_1 },
         {  0,  0, -FIXED_1 },
     };
     static const uint8_t FACES[6][4] = {
         { 2, 6, 3, 7 },
         { 5, 1, 4, 0 },
-        { 3, 7, 0, 4 },
         { 1, 5, 2, 6 },
+        { 3, 7, 0, 4 },
         { 1, 2, 0, 3 },
         { 6, 5, 7, 4 },
     };
