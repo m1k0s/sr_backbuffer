@@ -8,19 +8,6 @@
 extern "C" {
 #endif
 
-#define INTERPOLATOR_MAX_SIZE 8
-
-typedef struct
-{
-    fixed_t v[INTERPOLATOR_MAX_SIZE];
-    fixed_t s[INTERPOLATOR_MAX_SIZE];
-    uint16_t n;
-} interpolator_fixed_t;
-
-void interpolator_initialize(interpolator_fixed_t* interpolator, uint16_t n, fixed_t d, fixed_t* v0, fixed_t* v1);
-void interpolator_step(interpolator_fixed_t* interpolator);
-void interpolator_long_step(interpolator_fixed_t* interpolator, fixed_t l);
-
 typedef enum
 {
     backbuffer_rotation_0 = 0,
@@ -44,8 +31,6 @@ typedef struct
 
     bool buffer_external;
 } backbuffer_t;
-
-typedef void (*interpolate_scanline_t)(backbuffer_t* backbuffer, fixed_t x0, fixed_t y0, fixed_t x1, interpolator_fixed_t* i, void* data);
 
 backbuffer_t* backbuffer_display_create(backbuffer_rotation_t rotation);
 void backbuffer_display_destroy(backbuffer_t* backbuffer);
@@ -76,8 +61,6 @@ void backbuffer_fill_arc(backbuffer_t* backbuffer, int16_t cx, int16_t cy, uint1
 void backbuffer_draw_triangle(backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, pixel_t color);
 void backbuffer_fill_triangle(backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, pixel_t color);
 
-void backbuffer_interpolate_triangle(backbuffer_t* backbuffer, uint16_t n, fixed_t* v0, fixed_t* v1, fixed_t* v2, interpolate_scanline_t interpolate_scanline, void* data);
-
 void backbuffer_draw_polygon(backbuffer_t* backbuffer, int16_t* coords, uint16_t count, pixel_t color);
 void backbuffer_fill_polygon(backbuffer_t* backbuffer, int16_t* coords, uint16_t count, pixel_t color);
 
@@ -85,6 +68,25 @@ void backbuffer_draw_bitmap(backbuffer_t* backbuffer, int16_t x, int16_t y, uint
 void backbuffer_draw_pixmap(backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h, backbuffer_t* pixmap);
 
 void backbuffer_draw_text(backbuffer_t* backbuffer, uint16_t length, const char* text, int16_t x, int16_t y, uint16_t w, uint16_t h, const font_t* const font, pixel_t color);
+
+#ifndef INTERPOLATOR_MAX_SIZE
+#define INTERPOLATOR_MAX_SIZE 8
+#endif
+
+typedef struct
+{
+    fixed_t v[INTERPOLATOR_MAX_SIZE];
+    fixed_t s[INTERPOLATOR_MAX_SIZE];
+    uint16_t n;
+} interpolator_fixed_t;
+
+void interpolator_initialize(interpolator_fixed_t* interpolator, uint16_t n, fixed_t d, fixed_t* v0, fixed_t* v1);
+void interpolator_step(interpolator_fixed_t* interpolator);
+void interpolator_long_step(interpolator_fixed_t* interpolator, fixed_t l);
+
+typedef void (*interpolate_scanline_t)(backbuffer_t* backbuffer, fixed_t x0, fixed_t y0, fixed_t x1, interpolator_fixed_t* i, void* data);
+
+void backbuffer_interpolate_triangle(backbuffer_t* backbuffer, uint16_t n, fixed_t* v0, fixed_t* v1, fixed_t* v2, interpolate_scanline_t interpolate_scanline, void* data);
 
 #ifdef  __cplusplus
 }
