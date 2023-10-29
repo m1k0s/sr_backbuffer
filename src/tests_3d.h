@@ -45,7 +45,7 @@ typedef struct
     fixed_t far;
 } viewport_t;
 
-static inline void viewport_project(viewport_t* viewport, fixed_t* p, const fixed_t* v)
+static inline void viewport_project(const viewport_t* viewport, fixed_t* p, const fixed_t* v)
 {
     fixed_t x = *v++;
     fixed_t y = *v++;
@@ -125,6 +125,17 @@ void test_cube(backbuffer_t* backbuffer, fixed_t sina, fixed_t cosa)
         { 1, 2, 0, 3 },
         { 6, 5, 7, 4 },
     };
+
+    static const viewport_t VIEWPORT = {
+        INT32_TO_FIXED(60),
+        INT32_TO_FIXED(60),
+        INT32_TO_FIXED(100),
+        INT32_TO_FIXED(4),
+        -FIXED_1 * 2,
+        FIXED_1 * 2,
+    };
+    static const fixed_t P[3] = { 0, 0, VIEWPORT.eye_distance };
+
     static const fixed_t L[3] = { 0, 0, FIXED_1 };
     static const uint32_t AMBIENT = 0x101010;
     static const uint32_t DIFFUSE = 0x7ed579;
@@ -136,15 +147,6 @@ void test_cube(backbuffer_t* backbuffer, fixed_t sina, fixed_t cosa)
     }
     memset(zbuffer, 0xff, backbuffer->width * backbuffer->height * sizeof(uint16_t));
 
-    viewport_t viewport = {
-        INT32_TO_FIXED(60),
-        INT32_TO_FIXED(60),
-        INT32_TO_FIXED(100),
-        INT32_TO_FIXED(4),
-        -FIXED_1 * 2,
-        FIXED_1 * 2,
-    };
-
     fixed_t vertices_transformed[8][6];
     fixed_t vertices_projected[8][6];
     for (int i = 0; i < sizeof(VERTICES) / sizeof(VERTICES[0]); ++i)
@@ -152,7 +154,7 @@ void test_cube(backbuffer_t* backbuffer, fixed_t sina, fixed_t cosa)
         const fixed_t* V = VERTICES[i];
         fixed_t* v = vertices_projected[i];
         rotate_y(vertices_transformed[i], V, sina, cosa);
-        viewport_project(&viewport, v, vertices_transformed[i]);
+        viewport_project(&VIEWPORT, v, vertices_transformed[i]);
     }
 
     fixed_t normals_transformed[6][3];
@@ -166,17 +168,17 @@ void test_cube(backbuffer_t* backbuffer, fixed_t sina, fixed_t cosa)
     for (int i = 0; i < sizeof(FACES) / sizeof(FACES[0]); ++i)
     {
         const uint8_t* I = FACES[i];
+        const fixed_t* N = normals_transformed[i];
+
+        fixed_t* V0 = vertices_transformed[I[0]];
+        fixed_t V[3] = { V0[0] - P[0], V0[1] - P[1], V0[2] - P[2] };
+        fixed_t NdotV = FIXED_DOT3(N, V);
+        if (NdotV >= 0) continue; // Backface culling
+
         fixed_t* v0 = vertices_projected[I[0]];
         fixed_t* v1 = vertices_projected[I[1]];
         fixed_t* v2 = vertices_projected[I[2]];
         fixed_t* v3 = vertices_projected[I[3]];
-
-        const fixed_t* N = normals_transformed[i];
-
-        fixed_t* V0 = vertices_transformed[I[0]];
-        fixed_t V_P[3] = { V0[0] - 0, V0[1] - 0, V0[2] - viewport.eye_distance };
-        fixed_t NdotV = FIXED_DOT3(N, V_P);
-        if (NdotV >= 0) continue;
 
         fixed_t NdotL = FIXED_DOT3(N, L);
         if (NdotL < 0) NdotL = 0;
@@ -194,18 +196,18 @@ void test_cube(backbuffer_t* backbuffer, fixed_t sina, fixed_t cosa)
     for (int i = 0; i < sizeof(FACES) / sizeof(FACES[0]); ++i)
     {
         const fixed_t* N = normals_transformed[i];
-
         const uint8_t* I = FACES[i];
+
         fixed_t* V1 = vertices_transformed[I[1]];
+        fixed_t V[3] = { V1[0] - P[0], V1[1] - P[1], V1[2] - P[2] };
+        fixed_t NdotV = FIXED_DOT3(N, V);
+        if (NdotV >= 0) continue; // Backface culling
+
         fixed_t* V2 = vertices_transformed[I[2]];
         fixed_t N0[3] = { (V1[0] + V2[0]) / 2, (V1[1] + V2[1]) / 2, (V1[2] + V2[2]) / 2 };
-        fixed_t V_P[3] = { N0[0] - 0, N0[1] - 0, N0[2] - viewport.eye_distance };
-        fixed_t NdotV = FIXED_DOT3(N, V_P);
-        if (NdotV >= 0) continue;
-
         fixed_t N1[3] = { N0[0] + N[0], N0[1] + N[1], N0[2] + N[2] };
-        viewport_project(&viewport, N0, N0);
-        viewport_project(&viewport, N1, N1);
+        viewport_project(&VIEWPORT, N0, N0);
+        viewport_project(&VIEWPORT, N1, N1);
 
         char s = '0';
         s += i;
