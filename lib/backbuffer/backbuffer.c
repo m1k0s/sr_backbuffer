@@ -968,11 +968,6 @@ void backbuffer_fill_triangle(backbuffer_t* backbuffer, int16_t x0, int16_t y0, 
 
 static fixed_t backbuffer_interpolate_pair_fast(backbuffer_t* backbuffer, fixed_t h, interpolator_fixed_t* i0, interpolator_fixed_t* i1, interpolate_scanline_t interpolate_scanline, void* data)
 {
-    int16_t x_min = backbuffer->scissor_x0;
-    int16_t y_min = backbuffer->scissor_y0;
-    int16_t x_max = backbuffer->scissor_x1;
-    int16_t y_max = backbuffer->scissor_y1;
-
     fixed_t y0 = i0->v[1];
     fixed_t y1 = y0 + h;
 
@@ -990,8 +985,8 @@ static fixed_t backbuffer_interpolate_pair_fast(backbuffer_t* backbuffer, fixed_
         interpolator_fixed_t i; interpolator_initialize(&i, n, w, v0, v1);
 
         assert(x0 <= x1);
-        assert(FIXED_TO_INT32(x0) >= x_min && FIXED_TO_INT32(x1) <= x_max);
-        assert(FIXED_TO_INT32(y) >= y_min && FIXED_TO_INT32(y) <= y_max);
+        assert(FIXED_TO_INT32(x0) >= backbuffer->scissor_x0&& FIXED_TO_INT32(x1) <= backbuffer->scissor_x1);
+        assert(FIXED_TO_INT32(y) >= backbuffer->scissor_y0 && FIXED_TO_INT32(y) <= backbuffer->scissor_y1);
 
         interpolate_scanline(backbuffer, x0, y, x1, &i, data);
     }
