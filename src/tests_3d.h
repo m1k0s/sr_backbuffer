@@ -1,8 +1,9 @@
-#include <stdio.h>
-#include <Arduino.h>
+#include <stdint.h>
+#include <assert.h>
+#include <string.h>
 
 #include "backbuffer.h"
-#include "fonts/free_mono_12pt_7b.h"
+// #include "fonts/free_mono_12pt_7b.h"
 
 static void interpolate_line_XYZRGB(backbuffer_t* backbuffer, fixed_t x0, fixed_t y0, fixed_t x1, interpolator_fixed_t* i, void* data)
 {
@@ -20,7 +21,6 @@ static void interpolate_line_XYZRGB(backbuffer_t* backbuffer, fixed_t x0, fixed_
 
     fixed_t* v = i->v;
 
-    // Serial.printf("%d: %d (%d)\n", y, x, FIXED_TO_INT32_ROUND(x1 - x0));
     for (uint16_t x_last = FIXED_TO_INT32(x1); x < x_last; ++x, buffer += sizeof(pixel_t), ++zbuffer, interpolator_step(i))
     {
         uint16_t z = v[0] >> 15;
