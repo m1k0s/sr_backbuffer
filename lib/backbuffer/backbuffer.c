@@ -451,7 +451,7 @@ static bool backbuffer_clip_line(backbuffer_t* backbuffer, int16_t* x0, int16_t*
             x = *x0 + (*x1 - *x0) * (y_min - *y0) / (*y1 - *y0);
             y = y_min;
         }
-        else if (clipcode & backbuffer_clip_bottom)
+        else //if (clipcode & backbuffer_clip_bottom)
         {
             x = *x0 + (*x1 - *x0) * (y_max - *y0) / (*y1 - *y0);
             y = y_max;
