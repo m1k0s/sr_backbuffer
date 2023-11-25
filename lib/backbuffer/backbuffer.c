@@ -1278,7 +1278,7 @@ void backbuffer_fill_polygon(backbuffer_t* backbuffer, int16_t* coords, uint16_t
         {
             int16_t polyY_i = coords[(i << 1) + 1];
             int16_t polyY_j = coords[(j << 1) + 1];
-            if (polyY_i < pixelY && polyY_j >= pixelY || polyY_j < pixelY && polyY_i >= pixelY)
+            if ((polyY_i < pixelY && polyY_j >= pixelY) || (polyY_j < pixelY && polyY_i >= pixelY))
             {
                 int16_t polyX_i = coords[i << 1];
                 int16_t polyX_j = coords[j << 1];
