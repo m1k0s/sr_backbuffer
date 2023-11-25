@@ -1186,7 +1186,7 @@ void backbuffer_draw_polygon(backbuffer_t* backbuffer, int16_t* coords, uint16_t
     int16_t left = *c++;
     int16_t top = *c++;
     int16_t right = left;
-    int16_t bottom = bottom;
+    int16_t bottom = top;
     for (uint16_t index = 2; index < count; index += 2)
     {
         int16_t x = *c++;
@@ -1245,7 +1245,7 @@ void backbuffer_fill_polygon(backbuffer_t* backbuffer, int16_t* coords, uint16_t
     int16_t left = *c++;
     int16_t top = *c++;
     int16_t right = left;
-    int16_t bottom = bottom;
+    int16_t bottom = top;
     for (uint16_t index = 2; index < count; index += 2)
     {
         int16_t x = *c++;
