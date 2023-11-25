@@ -1,4 +1,3 @@
-#include "WString.h"
 #include "backbuffer.h"
 
 static void interpolate_line_XYRGB(backbuffer_t* backbuffer, fixed_t x0, fixed_t y0, fixed_t x1, interpolator_fixed_t* i, void* data)
@@ -179,28 +178,29 @@ void test_shapes(backbuffer_t* backbuffer, fixed_t sina, fixed_t cosa)
 
 void test_text(backbuffer_t* backbuffer, fixed_t sina, fixed_t cosa, const font_t* const font)
 {
-    static String s("Hello World!\nSphinx of\nblack quartz\njudge my vow");
+    static const char* s = "Hello World!\nSphinx of\nblack quartz\njudge my vow";
+	static uint16_t s_length = strlen(s);
     static uint16_t s_width = 0;
     static uint16_t s_height = 0;
     if (s_width == 0)
     {
-        font_text_bounds(font, s.length(), s.c_str(), &s_width, &s_height);
+        font_text_bounds(font, s_length, s, &s_width, &s_height);
     }
 
-    // backbuffer_draw_text(backbuffer, s.length(), s.c_str(), backbuffer->scissor_x0 + 0, backbuffer->scissor_y0 + 0, s_width, s_height, font, PIXEL_MAGENTA);
-    // backbuffer_draw_text(backbuffer, s.length(), s.c_str(), backbuffer->scissor_x0 + 105, backbuffer->scissor_y0 + 0, s_width, s_height, font, PIXEL_MAGENTA);
-    // backbuffer_draw_text(backbuffer, s.length(), s.c_str(), backbuffer->scissor_x0 + 210, backbuffer->scissor_y0 + 0, s_width, s_height, font, PIXEL_MAGENTA);
-    // backbuffer_draw_text(backbuffer, s.length(), s.c_str(), backbuffer->scissor_x0 + 315, backbuffer->scissor_y0 + 0, s_width, s_height, font, PIXEL_MAGENTA);
-    // backbuffer_draw_text(backbuffer, s.length(), s.c_str(), backbuffer->scissor_x0 + 0, backbuffer->scissor_y0 + 105, s_width, s_height, font, PIXEL_MAGENTA);
-    // backbuffer_draw_text(backbuffer, s.length(), s.c_str(), backbuffer->scissor_x0 + 105, backbuffer->scissor_y0 + 105, s_width, s_height, font, PIXEL_MAGENTA);
-    // backbuffer_draw_text(backbuffer, s.length(), s.c_str(), backbuffer->scissor_x0 + 210, backbuffer->scissor_y0 + 105, s_width, s_height, font, PIXEL_MAGENTA);
-    // backbuffer_draw_text(backbuffer, s.length(), s.c_str(), backbuffer->scissor_x0 + 315, backbuffer->scissor_y0 + 105, s_width, s_height, font, PIXEL_MAGENTA);
+    // backbuffer_draw_text(backbuffer, s_length, s, backbuffer->scissor_x0 + 0, backbuffer->scissor_y0 + 0, s_width, s_height, font, PIXEL_MAGENTA);
+    // backbuffer_draw_text(backbuffer, s_length, s, backbuffer->scissor_x0 + 105, backbuffer->scissor_y0 + 0, s_width, s_height, font, PIXEL_MAGENTA);
+    // backbuffer_draw_text(backbuffer, s_length, s, backbuffer->scissor_x0 + 210, backbuffer->scissor_y0 + 0, s_width, s_height, font, PIXEL_MAGENTA);
+    // backbuffer_draw_text(backbuffer, s_length, s, backbuffer->scissor_x0 + 315, backbuffer->scissor_y0 + 0, s_width, s_height, font, PIXEL_MAGENTA);
+    // backbuffer_draw_text(backbuffer, s_length, s, backbuffer->scissor_x0 + 0, backbuffer->scissor_y0 + 105, s_width, s_height, font, PIXEL_MAGENTA);
+    // backbuffer_draw_text(backbuffer, s_length, s, backbuffer->scissor_x0 + 105, backbuffer->scissor_y0 + 105, s_width, s_height, font, PIXEL_MAGENTA);
+    // backbuffer_draw_text(backbuffer, s_length, s, backbuffer->scissor_x0 + 210, backbuffer->scissor_y0 + 105, s_width, s_height, font, PIXEL_MAGENTA);
+    // backbuffer_draw_text(backbuffer, s_length, s, backbuffer->scissor_x0 + 315, backbuffer->scissor_y0 + 105, s_width, s_height, font, PIXEL_MAGENTA);
 
     int16_t cx = (backbuffer->scissor_x0 + backbuffer->scissor_x1 + 1) / 2;
     int16_t cy = (backbuffer->scissor_y0 + backbuffer->scissor_y1 + 1) / 2;
     int16_t dx = FIXED_TO_INT32(150 * sina) + (s_width + 1) / 2;
     int16_t dy = FIXED_TO_INT32(150 * cosa) + (s_height + 1) / 2;
-    backbuffer_draw_text(backbuffer, s.length(), s.c_str(), cx - dx, cy - dy, s_width, s_height, font, PIXEL_MAGENTA);
+    backbuffer_draw_text(backbuffer, s_length, s, cx - dx, cy - dy, s_width, s_height, font, PIXEL_MAGENTA);
     backbuffer_draw_rect(backbuffer, cx - dx - 1, cy - dy - font->baseline - 1, s_width + 2, s_height + 2, PIXEL_GREEN);
 }
 
