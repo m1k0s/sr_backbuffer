@@ -18,6 +18,12 @@ static fixed_t sina = 0.0f;
 void led_task(void *param);
 void angle_task(void *param);
 
+static void button_init()
+{
+    pinMode(PIN_BUTTON_1, INPUT_PULLUP);
+    pinMode(PIN_BUTTON_2, INPUT_PULLUP);
+}
+
 void setup()
 {
     // Serial.begin(115200);
@@ -25,10 +31,7 @@ void setup()
 
     xTaskCreatePinnedToCore(led_task, "led_task", 1024, NULL, 1, NULL, 0);
     xTaskCreatePinnedToCore(angle_task, "angle_task", 1024, (void*)display_rotation, 1, NULL, 0);
-
-    pinMode(PIN_BAT_VOLT, ANALOG);
-    pinMode(PIN_BUTTON_1, INPUT_PULLUP);
-    pinMode(PIN_BUTTON_2, INPUT_PULLUP);
+    button_init();
 
     display = rm67162_display_create(display_rotation);
     assert(display != NULL);
