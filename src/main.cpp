@@ -27,16 +27,6 @@ void state_interpolate(state_t* interpolated, const state_t* previous, const sta
     interpolated->fps = current->fps;
 }
 
-inline uint32_t millis()
-{
-    return SDL_GetTicks();
-}
-
-inline void delay(uint32_t ms)
-{
-    SDL_Delay(ms);
-}
-
 static void button_init()
 {
 }
@@ -150,6 +140,11 @@ void render(const state_t* state, uint32_t delta_ms)
     }
 
     display_present(display);
+}
+
+inline uint32_t millis()
+{
+    return SDL_GetTicks();
 }
 
 int main(int argc, char* args[])
