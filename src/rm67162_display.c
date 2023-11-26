@@ -15,7 +15,7 @@ static void rm67162_display_destroy(display_t* display)
     lcd_sleep();
 }
 
-static void rm67162_display_send(display_t* display)
+static void rm67162_display_present(display_t* display)
 {
     assert(display != NULL);
     assert(display->backbuffer != NULL);
@@ -25,7 +25,7 @@ static void rm67162_display_send(display_t* display)
 
 display_t* rm67162_display_create(display_rotation_t rotation)
 {
-    display_t* display = display_alloc(&rm67162_display_destroy, &rm67162_display_send);
+    display_t* display = display_alloc(&rm67162_display_destroy, &rm67162_display_present);
     assert(display != NULL);
 
     rm67162_init();
