@@ -1,5 +1,6 @@
 #pragma once
 
+#include <stdbool.h>
 #include "fixed_point.h"
 #include "pixel.h"
 #include "font.h"
