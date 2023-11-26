@@ -13,12 +13,18 @@ static backbuffer_t* backbuffer = nullptr;
 static backbuffer_t* bitmap = nullptr;
 static backbuffer_t* pixmap = nullptr;
 
-static fixed_t a = INT32_TO_FIXED((int32_t)display_rotation);
-static fixed_t cosa = 1.0f;
-static fixed_t sina = 0.0f;
+typedef struct
+{
+    fixed_t a;
+    float fps;
+} state_t;
 
-void led_task(void *param);
-void angle_task(void *param);
+void state_interpolate(state_t* interpolated, const state_t* previous, const state_t* current, fixed_t f)
+{
+    fixed_t f1 = FIXED_1 - f;
+    interpolated->a = FIXED_MUL(current->a, f) + FIXED_MUL(previous->a, f1);
+    interpolated->fps = current->fps;
+}
 
 static void button_init()
 {
@@ -47,55 +53,6 @@ void setup()
     backbuffer_draw_bitmap(pixmap, 2, 2, bitmap->width, bitmap->height, bitmap, PIXEL_MAGENTA);
 }
 
-void loop()
-{
-    static uint32_t lastMillis = millis();
-    uint32_t thisMillis = millis();
-    uint32_t deltaMillis = thisMillis - lastMillis;
-    lastMillis = thisMillis;
-
-    static float fps = 0.0f;
-    if(deltaMillis > 0)
-    {
-        fps = fps * 0.9f + (1000.0f / deltaMillis) * 0.1f;
-    }
-
-    {
-        extern void update(uint32_t deltaMillis);
-        update(deltaMillis);
-    }
-    
-    backbuffer_clear(backbuffer, PIXEL_BLACK);
-
-    test_shapes(backbuffer, sina, cosa);
-    test_text(backbuffer, sina, cosa, &free_mono_12pt_7b);
-    test_bitmap(backbuffer, sina, cosa, bitmap);
-    test_pixmap(backbuffer, sina, cosa, pixmap);
-    test_tris(backbuffer, sina, cosa);
-    test_arcs(backbuffer, sina, cosa);
-    test_interpolation(backbuffer, sina, cosa);
-    test_cube(backbuffer, sina, cosa);
-
-    {
-        char buffer[5];
-        snprintf(buffer, sizeof(buffer), "%4d", (int32_t)(fps + 0.5f));
-        static uint16_t s_width = 0;
-        static uint16_t s_height = 0;
-        if (s_width == 0)
-        {
-            font_text_bounds(&free_mono_12pt_7b, 4, buffer, &s_width, &s_height);
-        }
-        backbuffer_draw_text(backbuffer, 4, buffer, backbuffer->scissor_x1 - s_width, backbuffer->scissor_y0 + free_mono_12pt_7b.baseline, s_width, s_height, &free_mono_12pt_7b, PIXEL_YELLOW);
-    }
-
-    display_present(display);
-
-    // Work out how long everything up till now took in this frame and delay appropriately
-    uint32_t frameMillis = millis() - thisMillis;
-    const uint32_t FRAME_TIME_CAP_MILLIS = 33;
-    delay(FRAME_TIME_CAP_MILLIS > frameMillis ? FRAME_TIME_CAP_MILLIS - frameMillis : 1);
-}
-
 static inline bool button1_pressed()
 {
     return digitalRead(PIN_BUTTON_1) == LOW;
@@ -106,18 +63,8 @@ static inline bool button2_pressed()
     return digitalRead(PIN_BUTTON_2) == LOW;
 }
 
-void update(uint32_t deltaMillis)
+void update(state_t* state, uint32_t delta_ms)
 {
-    static uint32_t updateMillis = 0;
-    const uint32_t UPDATE_TIME_CAP_MILLIS = 17;
-    
-    updateMillis += deltaMillis;
-    if(updateMillis < UPDATE_TIME_CAP_MILLIS)
-    {
-        return;
-    }
-    updateMillis -= UPDATE_TIME_CAP_MILLIS;
-
     enum toggle_state_t {
         toggle_state_none,
         toggle_state_pressed,
@@ -155,16 +102,82 @@ void update(uint32_t deltaMillis)
 
     if (auto_rotate)
     {
-        a += FIXED_1;
+        state->a += FIXED_1;
     }
     else
     {
-        if (button1) a += FIXED_1;
-        if (button2) a -= FIXED_1;
+        if (button1) state->a += FIXED_1;
+        if (button2) state->a -= FIXED_1;
     }
+}
 
-    a = a % FIXED_360;
+void render(const state_t* state, uint32_t delta_ms)
+{
+    fixed_t a = state->a % FIXED_360;
     if (a < 0) a += FIXED_360;
 
+    fixed_t cosa;
+    fixed_t sina;
     maths_trig(a, &sina, &cosa);
+
+    backbuffer_clear(backbuffer, PIXEL_BLACK);
+
+    test_shapes(backbuffer, sina, cosa);
+    test_text(backbuffer, sina, cosa, &free_mono_12pt_7b);
+    test_bitmap(backbuffer, sina, cosa, bitmap);
+    test_pixmap(backbuffer, sina, cosa, pixmap);
+    test_tris(backbuffer, sina, cosa);
+    test_arcs(backbuffer, sina, cosa);
+    test_interpolation(backbuffer, sina, cosa);
+    test_cube(backbuffer, sina, cosa);
+
+    {
+        char buffer[5];
+        snprintf(buffer, sizeof(buffer), "%4d", (int32_t)(state->fps + 0.5f));
+        static uint16_t s_width = 0;
+        static uint16_t s_height = 0;
+        if (s_width == 0)
+        {
+            font_text_bounds(&free_mono_12pt_7b, 4, buffer, &s_width, &s_height);
+        }
+        backbuffer_draw_text(backbuffer, 4, buffer, backbuffer->scissor_x1 - s_width, backbuffer->scissor_y0 + free_mono_12pt_7b.baseline, s_width, s_height, &free_mono_12pt_7b, PIXEL_YELLOW);
+    }
+
+    display_present(display);
+}
+
+void loop()
+{
+    const uint32_t UPDATE_TIME_MILLIS = 33;
+
+    static uint32_t previous_ms = millis();
+    static uint32_t accumulate_ms = 0;
+
+    static state_t current_state = { INT32_TO_FIXED((int32_t)display_rotation), 0 };
+    static state_t previous_state = current_state;
+
+    uint32_t current_ms = millis();
+    uint32_t frame_ms = current_ms - previous_ms;
+    previous_ms = current_ms;
+        
+    if(frame_ms > 0)
+    {
+        float fps = 1000.0f / frame_ms;
+        current_state.fps = current_state.fps * 0.9f + fps * 0.1f;
+    }
+
+    accumulate_ms += frame_ms;
+    while (accumulate_ms >= UPDATE_TIME_MILLIS)
+    {
+        previous_state = current_state;
+        // Serial.printf("update(%d): acc=%d dt=%d\n", millis(), accumulate_ms, UPDATE_TIME_MILLIS);
+        update(&current_state, UPDATE_TIME_MILLIS);
+        accumulate_ms -= UPDATE_TIME_MILLIS;
+    }
+        
+    fixed_t f = FIXED_DIV(accumulate_ms, UPDATE_TIME_MILLIS);
+    state_t state;
+    state_interpolate(&state, &previous_state, &current_state, f);
+    // Serial.printf("render(%d): ft=%d fps=%0.1f f=%.4f\n", millis(), frame_ms, state.fps, FIXED_TO_FLOAT(f));
+    render(&current_state, frame_ms);
 }
