@@ -117,10 +117,9 @@ void test_shapes(backbuffer_t* backbuffer, fixed_t sina, fixed_t cosa)
     uint16_t w = backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1;
     uint16_t h = backbuffer->scissor_y1 - backbuffer->scissor_y0 + 1;
 
-    uint16_t dw = (1 << pixel_size_g) / 8;
-    uint16_t dh = (1 << pixel_size_r) / 8;
-
-    if (w < h) { uint16_t tmp = dh; dh = dw; dw = tmp; }
+	uint16_t d = (w < h ? w : h) / 5;
+	uint16_t dw = w / d;
+	uint16_t dh = h / d;
 
     uint16_t bw = w / dw;
     uint16_t bh = h / dh;
