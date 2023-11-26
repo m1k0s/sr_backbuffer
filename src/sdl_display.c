@@ -42,6 +42,7 @@ static void sdl_display_present(display_t* display)
     assert(sdl_display != NULL);
 
     assert(sdl_display->renderer != NULL);
+    // SDL_RenderClear(sdl_display->renderer);
     SDL_UpdateTexture(sdl_display->texture, NULL, backbuffer->buffer, backbuffer->pitch);
     assert(sdl_display->renderer != NULL);
     SDL_RenderCopy(sdl_display->renderer, sdl_display->texture, NULL, NULL);
@@ -55,11 +56,16 @@ display_t* sdl_display_create(const char* name, uint16_t width, uint16_t height)
 
     SDL_Init(SDL_INIT_EVERYTHING);
 
-    sdl_display->window = SDL_CreateWindow(name, SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, width, height, SDL_WINDOW_SHOWN);
+    sdl_display->window = SDL_CreateWindow(name, SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, width, height, SDL_WINDOW_RESIZABLE);
     assert(sdl_display->window != NULL);
+    SDL_SetWindowMinimumSize(sdl_display->window, width, height);
+    
     sdl_display->renderer = SDL_CreateRenderer(sdl_display->window, -1, SDL_RENDERER_ACCELERATED);
     assert(sdl_display->renderer != NULL);
-    sdl_display->texture = SDL_CreateTexture( sdl_display->renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, width, height);
+    SDL_RenderSetLogicalSize(sdl_display->renderer, width, height);
+    SDL_RenderSetIntegerScale(sdl_display->renderer, 1);
+    
+    sdl_display->texture = SDL_CreateTexture( sdl_display->renderer, SDL_PIXELFORMAT_RGB565, SDL_TEXTUREACCESS_STREAMING, width, height);
     assert(sdl_display->texture != NULL);
 
     display_t* display = display_alloc(&sdl_display_destroy, &sdl_display_present);

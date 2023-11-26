@@ -6,8 +6,8 @@
 extern "C" {
 #endif
 
-#define PIXEL_888
-//#define PIXEL_565
+//#define PIXEL_888
+#define PIXEL_565
 //#define PIXEL_565_SWAP
 
 #if defined(PIXEL_888)
