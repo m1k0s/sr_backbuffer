@@ -29,7 +29,7 @@ typedef void (*display_destroy_t)(display_t*);
 typedef void (*display_present_t)(display_t*);
 
 display_t* display_alloc(display_destroy_t destroy, display_present_t present);
-void display_free(display_t* display);
+void display_destroy(display_t* display);
 void display_present(display_t* display);
 
 #ifdef  __cplusplus

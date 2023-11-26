@@ -10,7 +10,7 @@ display_t* display_alloc(display_destroy_t destroy, display_present_t present)
     return display;
 }
 
-void display_free(display_t* display)
+void display_destroy(display_t* display)
 {
     assert(display != NULL);
     assert(display->destroy != NULL);
