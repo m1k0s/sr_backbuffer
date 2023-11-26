@@ -69,15 +69,15 @@ void loop()
     test_cube(backbuffer, sina, cosa);
 
     {
-        char buffer[4];
-        snprintf(buffer, sizeof(buffer), "%2d", (int32_t)(fps + 0.5f));
+        char buffer[5];
+        snprintf(buffer, sizeof(buffer), "%4d", (int32_t)(fps + 0.5f));
         static uint16_t s_width = 0;
         static uint16_t s_height = 0;
         if (s_width == 0)
         {
-            font_text_bounds(&free_mono_12pt_7b, 2, "30", &s_width, &s_height);
+            font_text_bounds(&free_mono_12pt_7b, 4, buffer, &s_width, &s_height);
         }
-        backbuffer_draw_text(backbuffer, 2, buffer, backbuffer->scissor_x1 - s_width, backbuffer->scissor_y0 + free_mono_12pt_7b.baseline, s_width, s_height, &free_mono_12pt_7b, PIXEL_YELLOW);
+        backbuffer_draw_text(backbuffer, 4, buffer, backbuffer->scissor_x1 - s_width, backbuffer->scissor_y0 + free_mono_12pt_7b.baseline, s_width, s_height, &free_mono_12pt_7b, PIXEL_YELLOW);
     }
 
     display_present(display);
