@@ -9,14 +9,6 @@
 extern "C" {
 #endif
 
-typedef enum
-{
-    backbuffer_rotation_0 = 0,
-    backbuffer_rotation_90 = 90,
-    backbuffer_rotation_180 = 180,
-    backbuffer_rotation_270 = 270
-} backbuffer_rotation_t;
-
 typedef struct
 {
     uint8_t* buffer;
@@ -32,10 +24,6 @@ typedef struct
 
     bool buffer_external;
 } backbuffer_t;
-
-backbuffer_t* backbuffer_display_create(backbuffer_rotation_t rotation);
-void backbuffer_display_destroy(backbuffer_t* backbuffer);
-void backbuffer_display_send(backbuffer_t* backbuffer);
 
 backbuffer_t* backbuffer_bitmap_create(uint16_t w, uint16_t h, uint8_t* bitmap_data);
 backbuffer_t* backbuffer_pixmap_create(uint16_t w, uint16_t h, uint8_t* pixmap_data);

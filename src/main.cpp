@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include "rm67162_display.h"
 #include "backbuffer.h"
 #include "config.h"
 #include "fonts/free_mono_12pt_7b.h"
@@ -6,7 +7,8 @@
 #include "tests.h"
 #include "tests_3d.h"
 
-const backbuffer_rotation_t backbuffer_rotation = backbuffer_rotation_90;
+const display_rotation_t display_rotation = display_rotation_90;
+static display_t* display = nullptr;
 static backbuffer_t* backbuffer = nullptr;
 static backbuffer_t* bitmap = nullptr;
 static backbuffer_t* pixmap = nullptr;
@@ -22,13 +24,16 @@ void setup()
     // delay(3000);
 
     xTaskCreatePinnedToCore(led_task, "led_task", 1024, NULL, 1, NULL, 0);
-    xTaskCreatePinnedToCore(angle_task, "angle_task", 1024, (void*)backbuffer_rotation, 1, NULL, 0);
+    xTaskCreatePinnedToCore(angle_task, "angle_task", 1024, (void*)display_rotation, 1, NULL, 0);
 
     pinMode(PIN_BAT_VOLT, ANALOG);
     pinMode(PIN_BUTTON_1, INPUT_PULLUP);
     pinMode(PIN_BUTTON_2, INPUT_PULLUP);
 
-    backbuffer = backbuffer_display_create(backbuffer_rotation);
+    display = rm67162_display_create(display_rotation);
+    assert(display != NULL);
+    backbuffer = display->backbuffer;
+
     backbuffer_clear(backbuffer, PIXEL_BLACK);
     backbuffer_scissor(backbuffer, 16, 16, backbuffer->width - 1 - 16, backbuffer->height - 1 - 16);
 
@@ -75,7 +80,7 @@ void loop()
         backbuffer_draw_text(backbuffer, 2, buffer, backbuffer->scissor_x1 - s_width, backbuffer->scissor_y0 + free_mono_12pt_7b.baseline, s_width, s_height, &free_mono_12pt_7b, PIXEL_YELLOW);
     }
 
-    backbuffer_display_send(backbuffer);
+    display_present(display);
 
     // Work out how long everything up till now took in this frame and delay appropriately
     uint32_t frameMillis = millis() - thisMillis;
