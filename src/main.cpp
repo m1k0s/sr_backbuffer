@@ -2,8 +2,8 @@
 #include "rm67162_display.h"
 #include "backbuffer.h"
 #include "config.h"
-#include "fonts/free_mono_12pt_7b.h"
-#include "bitmaps/gear.xbm"
+#include "free_mono_12pt_7b.h"
+#include "gear.xbm"
 #include "tests.h"
 #include "tests_3d.h"
 
