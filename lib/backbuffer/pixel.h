@@ -6,9 +6,30 @@
 extern "C" {
 #endif
 
+// #define PIXEL_888
+// #define PIXEL_565
+#define PIXEL_565_SWAP16
+
+#if defined(PIXEL_888)
+typedef uint32_t pixel_t;
+#elif defined(PIXEL_565) || defined(PIXEL_565_SWAP16)
 typedef uint16_t pixel_t;
+#else
+#error Define a pixel format
+#endif
 
 enum {
+#if defined(PIXEL_888)
+	pixel_mask_r = 0b111111110000000000000000u,
+	pixel_mask_g = 0b000000001111111100000000u,
+	pixel_mask_b = 0b000000000000000011111111u,
+	pixel_shift_r = 16,
+	pixel_shift_g = 8,
+	pixel_shift_b = 0,
+	pixel_size_r = 8,
+	pixel_size_g = 8,
+	pixel_size_b = 8,
+#elif defined(PIXEL_565) || defined(PIXEL_565_SWAP16)
     pixel_mask_r = 0b1111100000000000u,
     pixel_mask_g = 0b0000011111100000u,
     pixel_mask_b = 0b0000000000011111u,
@@ -18,6 +39,7 @@ enum {
     pixel_size_r = 5,
     pixel_size_g = 6,
     pixel_size_b = 5,
+#endif
     pixel_bits = pixel_size_r + pixel_size_g + pixel_size_b,
 };
 
@@ -27,12 +49,20 @@ static inline pixel_t pack_pixel(uint8_t r, uint8_t g, uint8_t b)
     pixel_t G = g >> (8 - pixel_size_g);
     pixel_t B = b >> (8 - pixel_size_b);
     pixel_t color = (R << pixel_shift_r) | (G << pixel_shift_g) | (B << pixel_shift_b);
+#if defined(PIXEL_565_SWAP16)
     return __builtin_bswap16(color);
+#else
+    return color;
+#endif
 }
 
 static inline void unpack_pixel(pixel_t p, uint8_t* r, uint8_t* g, uint8_t* b)
 {
+#if defined(PIXEL_565_SWAP16)
     pixel_t color = __builtin_bswap16(p);
+#else
+    pixel_t color = p;
+#endif
     pixel_t R = (color & pixel_mask_r) >> pixel_shift_r;
     pixel_t G = (color & pixel_mask_g) >> pixel_shift_g;
     pixel_t B = (color & pixel_mask_b) >> pixel_shift_b;
