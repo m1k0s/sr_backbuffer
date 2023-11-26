@@ -47,33 +47,36 @@ void interpolator_initialize(interpolator_fixed_t* i, uint16_t n, fixed_t d, fix
     // d is typically screen space; a very "high" epsilon here
     // means 1 / d will be relatively small (e.g. 1/0.125 = 8)
     // leaving us more of the fixed point range to play with
+	int16_t c = (n + 7) >> 3;
     const fixed_t EPSILON = FLOAT_TO_FIXED(0.125f);
     if (-EPSILON < d && d < EPSILON)
     {
         switch (n & 7)
         {
-        case 0: *v++ = *v0++; *s++ = 0;
-        case 7: *v++ = *v0++; *s++ = 0;
-        case 6: *v++ = *v0++; *s++ = 0;
-        case 5: *v++ = *v0++; *s++ = 0;
-        case 4: *v++ = *v0++; *s++ = 0;
-        case 3: *v++ = *v0++; *s++ = 0;
-        case 2: *v++ = *v0++; *s++ = 0;
-        case 1: *v   = *v0;   *s   = 0;
+        case 0: do{ *v++ = *v0++; *s++ = 0;
+        case 7:     *v++ = *v0++; *s++ = 0;
+        case 6:     *v++ = *v0++; *s++ = 0;
+        case 5:     *v++ = *v0++; *s++ = 0;
+        case 4:     *v++ = *v0++; *s++ = 0;
+        case 3:     *v++ = *v0++; *s++ = 0;
+        case 2:     *v++ = *v0++; *s++ = 0;
+        case 1:     *v   = *v0;   *s   = 0;
+				} while (--c > 0);
         }
     }
     else
     {
         switch (n & 7)
         {
-        case 0: *v++ = *v0; *s++ = FIXED_DIV(*v1++ - *v0++, d);
-        case 7: *v++ = *v0; *s++ = FIXED_DIV(*v1++ - *v0++, d);
-        case 6: *v++ = *v0; *s++ = FIXED_DIV(*v1++ - *v0++, d);
-        case 5: *v++ = *v0; *s++ = FIXED_DIV(*v1++ - *v0++, d);
-        case 4: *v++ = *v0; *s++ = FIXED_DIV(*v1++ - *v0++, d);
-        case 3: *v++ = *v0; *s++ = FIXED_DIV(*v1++ - *v0++, d);
-        case 2: *v++ = *v0; *s++ = FIXED_DIV(*v1++ - *v0++, d);
-        case 1: *v   = *v0; *s   = FIXED_DIV(*v1 - *v0, d);
+		case 0: do{ *v++ = *v0; *s++ = FIXED_DIV(*v1++ - *v0++, d);
+        case 7:     *v++ = *v0; *s++ = FIXED_DIV(*v1++ - *v0++, d);
+        case 6:     *v++ = *v0; *s++ = FIXED_DIV(*v1++ - *v0++, d);
+        case 5:     *v++ = *v0; *s++ = FIXED_DIV(*v1++ - *v0++, d);
+        case 4:     *v++ = *v0; *s++ = FIXED_DIV(*v1++ - *v0++, d);
+        case 3:     *v++ = *v0; *s++ = FIXED_DIV(*v1++ - *v0++, d);
+        case 2:     *v++ = *v0; *s++ = FIXED_DIV(*v1++ - *v0++, d);
+        case 1:     *v   = *v0; *s   = FIXED_DIV(*v1 - *v0, d);
+				} while (--c > 0);
         }
     }
 }
@@ -82,16 +85,18 @@ void interpolator_step(interpolator_fixed_t* i)
 {
     fixed_t* v = i->v;
     fixed_t* s = i->s;
+	int16_t c = (i->n + 7) >> 3;
     switch (i->n & 7)
     {
-    case 0: *v++ += *s++;
-    case 7: *v++ += *s++;
-    case 6: *v++ += *s++;
-    case 5: *v++ += *s++;
-    case 4: *v++ += *s++;
-    case 3: *v++ += *s++;
-    case 2: *v++ += *s++;
-    case 1: *v   += *s;
+    case 0: do{ *v++ += *s++;
+    case 7:     *v++ += *s++;
+    case 6:     *v++ += *s++;
+    case 5:     *v++ += *s++;
+    case 4:     *v++ += *s++;
+    case 3:     *v++ += *s++;
+    case 2:     *v++ += *s++;
+    case 1:     *v   += *s;
+			} while (--c > 0);
     }
 }
 
@@ -99,16 +104,18 @@ void interpolator_long_step(interpolator_fixed_t* i, fixed_t l)
 {
     fixed_t* v = i->v;
     fixed_t* s = i->s;
+	int16_t c = (i->n + 7) >> 3;
     switch (i->n & 7)
     {
-    case 0: *v++ += FIXED_MUL(*s++, l);
-    case 7: *v++ += FIXED_MUL(*s++, l);
-    case 6: *v++ += FIXED_MUL(*s++, l);
-    case 5: *v++ += FIXED_MUL(*s++, l);
-    case 4: *v++ += FIXED_MUL(*s++, l);
-    case 3: *v++ += FIXED_MUL(*s++, l);
-    case 2: *v++ += FIXED_MUL(*s++, l);
-    case 1: *v   += FIXED_MUL(*s, l);
+    case 0: do{ *v++ += FIXED_MUL(*s++, l);
+    case 7:     *v++ += FIXED_MUL(*s++, l);
+    case 6:     *v++ += FIXED_MUL(*s++, l);
+    case 5:     *v++ += FIXED_MUL(*s++, l);
+    case 4:     *v++ += FIXED_MUL(*s++, l);
+    case 3:     *v++ += FIXED_MUL(*s++, l);
+    case 2:     *v++ += FIXED_MUL(*s++, l);
+    case 1:     *v   += FIXED_MUL(*s, l);
+			} while (--c > 0);
     }
 }
 
