@@ -12,6 +12,8 @@ static display_t* display = nullptr;
 static backbuffer_t* backbuffer = nullptr;
 static backbuffer_t* bitmap = nullptr;
 static backbuffer_t* pixmap = nullptr;
+
+static fixed_t a = INT32_TO_FIXED((int32_t)display_rotation);
 static fixed_t cosa = 1.0f;
 static fixed_t sina = 0.0f;
 
@@ -29,8 +31,6 @@ void setup()
     // Serial.begin(115200);
     // delay(3000);
 
-    xTaskCreatePinnedToCore(led_task, "led_task", 1024, NULL, 1, NULL, 0);
-    xTaskCreatePinnedToCore(angle_task, "angle_task", 1024, (void*)display_rotation, 1, NULL, 0);
     button_init();
 
     display = rm67162_display_create(display_rotation);
@@ -60,6 +60,11 @@ void loop()
         fps = fps * 0.9f + (1000.0f / deltaMillis) * 0.1f;
     }
 
+    {
+        extern void update(uint32_t deltaMillis);
+        update(deltaMillis);
+    }
+    
     backbuffer_clear(backbuffer, PIXEL_BLACK);
 
     test_shapes(backbuffer, sina, cosa);
@@ -91,80 +96,75 @@ void loop()
     delay(FRAME_TIME_CAP_MILLIS > frameMillis ? FRAME_TIME_CAP_MILLIS - frameMillis : 1);
 }
 
-void led_task(void *param)
+static inline bool button1_pressed()
 {
-    pinMode(PIN_LED, OUTPUT);
-    for (;;)
-    {
-        digitalWrite(PIN_LED, 1);
-        delay(20);
-
-        digitalWrite(PIN_LED, 0);
-        delay(980);
-    }
+    return digitalRead(PIN_BUTTON_1) == LOW;
 }
 
-void angle_task(void *param)
+static inline bool button2_pressed()
 {
-    fixed_t a = INT32_TO_FIXED((int32_t)param);
-    bool auto_rotate = true;
+    return digitalRead(PIN_BUTTON_2) == LOW;
+}
+
+void update(uint32_t deltaMillis)
+{
+    static uint32_t updateMillis = 0;
+    const uint32_t UPDATE_TIME_CAP_MILLIS = 17;
+    
+    updateMillis += deltaMillis;
+    if(updateMillis < UPDATE_TIME_CAP_MILLIS)
+    {
+        return;
+    }
+    updateMillis -= UPDATE_TIME_CAP_MILLIS;
 
     enum toggle_state_t {
         toggle_state_none,
         toggle_state_pressed,
         toggle_state_released
     };
-    toggle_state_t toggle_state = toggle_state_none;
+    static toggle_state_t toggle_state = toggle_state_none;
+    static bool auto_rotate = true;
 
-    for (;;)
+    bool button1 = button1_pressed();
+    bool button2 = button2_pressed();
+
+    switch (toggle_state)
     {
-        uint32_t startMillis = millis();
-
-        bool button1 = digitalRead(PIN_BUTTON_1) == LOW;
-        bool button2 = digitalRead(PIN_BUTTON_2) == LOW;
-
-        switch (toggle_state)
+    case toggle_state_none:
+        if (button1 && button2)
         {
-        case toggle_state_none:
-            if (button1 && button2)
-            {
-                toggle_state = toggle_state_pressed;
-            }
-            break;
-        case toggle_state_pressed:
-            if (button1 && button2)
-            {
-                // While both buttons are down do nothing
-            }
-            else
-            {
-                toggle_state = toggle_state_released;
-            }
-            break;
-        case toggle_state_released:
-            auto_rotate = !auto_rotate;
-            toggle_state = toggle_state_none;
-            break;
+            toggle_state = toggle_state_pressed;
         }
-
-        if (auto_rotate)
+        break;
+    case toggle_state_pressed:
+        if (button1 && button2)
         {
-            a += FIXED_1;
+            // While both buttons are down do nothing
         }
         else
         {
-            if (button1) a += FIXED_1;
-            if (button2) a -= FIXED_1;
+            toggle_state = toggle_state_released;
         }
-
-        a = a % FIXED_360;
-        if (a < 0) a += FIXED_360;
-
-        maths_trig(a, &sina, &cosa);
-
-        // Work out how long everything up till now took in this frame and delay appropriately
-        const uint32_t FRAME_TIME_CAP_MILLIS = 17;
-        uint32_t elapsedMillis = millis() - startMillis;
-        delay(FRAME_TIME_CAP_MILLIS > elapsedMillis ? FRAME_TIME_CAP_MILLIS - elapsedMillis : 1);
+        break;
+    case toggle_state_released:
+        auto_rotate = !auto_rotate;
+        toggle_state = toggle_state_none;
+        break;
     }
+
+    if (auto_rotate)
+    {
+        a += FIXED_1;
+    }
+    else
+    {
+        if (button1) a += FIXED_1;
+        if (button2) a -= FIXED_1;
+    }
+
+    a = a % FIXED_360;
+    if (a < 0) a += FIXED_360;
+
+    maths_trig(a, &sina, &cosa);
 }
