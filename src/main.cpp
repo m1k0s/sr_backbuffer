@@ -46,7 +46,7 @@ void setup()
 
 void loop()
 {
-    static uint32_t lastMillis = 0;
+    static uint32_t lastMillis = millis();
     uint32_t thisMillis = millis();
     uint32_t deltaMillis = thisMillis - lastMillis;
     lastMillis = thisMillis;
