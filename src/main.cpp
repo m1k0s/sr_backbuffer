@@ -147,17 +147,45 @@ inline uint32_t millis()
     return SDL_GetTicks();
 }
 
+void loop()
+{
+    const uint32_t UPDATE_TIME_MILLIS = 33;
+
+    static uint32_t previous_ms = millis();
+    static uint32_t accumulate_ms = 0;
+
+    static state_t current_state = { INT32_TO_FIXED((int32_t)display_rotation), 0 };
+    static state_t previous_state = current_state;
+
+    uint32_t current_ms = millis();
+    uint32_t frame_ms = current_ms - previous_ms;
+    previous_ms = current_ms;
+        
+    if(frame_ms > 0)
+    {
+        float fps = 1000.0f / frame_ms;
+        current_state.fps = current_state.fps * 0.9f + fps * 0.1f;
+    }
+
+    accumulate_ms += frame_ms;
+    while (accumulate_ms >= UPDATE_TIME_MILLIS)
+    {
+        previous_state = current_state;
+        // printf("update(%d): acc=%d dt=%d\n", millis(), accumulate_ms, UPDATE_TIME_MILLIS);
+        update(&current_state, UPDATE_TIME_MILLIS);
+        accumulate_ms -= UPDATE_TIME_MILLIS;
+    }
+        
+    fixed_t f = FIXED_DIV(accumulate_ms, UPDATE_TIME_MILLIS);
+    state_t state;
+    state_interpolate(&state, &previous_state, &current_state, f);
+    // printf("render(%d): ft=%d fps=%0.1f f=%.4f a=%.4f\n", millis(), frame_ms, state.fps, FIXED_TO_FLOAT(f), FIXED_TO_FLOAT(state.a));
+    render(&current_state, frame_ms);
+}
+
 int main(int argc, char* args[])
 {
     setup();
-
-    const uint32_t UPDATE_TIME_MILLIS = 33;
-
-    uint32_t previous_ms = millis();
-    uint32_t accumulate_ms = 0;
-
-    state_t current_state = { INT32_TO_FIXED((int32_t)display_rotation), 0 };
-    state_t previous_state = current_state;
 
     for (;;)
     {
@@ -167,30 +195,7 @@ int main(int argc, char* args[])
             break;
         }
         
-        uint32_t current_ms = millis();
-        uint32_t frame_ms = current_ms - previous_ms;
-        previous_ms = current_ms;
-        
-        if(frame_ms > 0)
-        {
-            float fps = 1000.0f / frame_ms;
-            current_state.fps = current_state.fps * 0.9f + fps * 0.1f;
-        }
-
-        accumulate_ms += frame_ms;
-        while (accumulate_ms >= UPDATE_TIME_MILLIS)
-        {
-            previous_state = current_state;
-            // printf("update(%d): acc=%d dt=%d\n", millis(), accumulate_ms, UPDATE_TIME_MILLIS);
-            update(&current_state, UPDATE_TIME_MILLIS);
-            accumulate_ms -= UPDATE_TIME_MILLIS;
-        }
-        
-        fixed_t f = FIXED_DIV(accumulate_ms, UPDATE_TIME_MILLIS);
-        state_t state;
-        state_interpolate(&state, &previous_state, &current_state, f);
-        // printf("render(%d): ft=%d fps=%0.1f f=%.4f a=%.4f\n", millis(), frame_ms, state.fps, FIXED_TO_FLOAT(f), FIXED_TO_FLOAT(state.a));
-        render(&current_state, frame_ms);
+        loop();
     }
 
     display_destroy(display);
