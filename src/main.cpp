@@ -1,14 +1,12 @@
 #include <SDL2/SDL.h>
 #include "sdl_display.h"
 #include "backbuffer.h"
-#include "config.h"
 #include "free_mono_12pt_7b.h"
 #include "gear.xbm"
 #include "tests.h"
 #include "tests_3d.h"
 
-const display_rotation_t display_rotation = display_rotation_0;
-
+const display_rotation_t display_rotation = display_rotation_90;
 static display_t* display = nullptr;
 static backbuffer_t* backbuffer = nullptr;
 static backbuffer_t* bitmap = nullptr;
@@ -35,7 +33,7 @@ void setup()
 {
     button_init();
 
-    display = sdl_display_create("backbuffer", SCREEN_WIDTH, SCREEN_HEIGHT);
+    display = sdl_display_create(display_rotation);
     assert(display != NULL);
     backbuffer = display->backbuffer;
 
@@ -47,6 +45,16 @@ void setup()
     pixmap = backbuffer_pixmap_create(gear_width + 4, gear_height + 4, NULL);
     backbuffer_clear(pixmap, PIXEL_CYAN);
     backbuffer_draw_bitmap(pixmap, 2, 2, bitmap->width, bitmap->height, bitmap, PIXEL_MAGENTA);
+}
+
+void teardown()
+{
+    display_destroy(display);
+}
+
+static inline uint32_t millis()
+{
+    return SDL_GetTicks();
 }
 
 static inline bool button1_pressed()
@@ -142,11 +150,6 @@ void render(const state_t* state, uint32_t delta_ms)
     display_present(display);
 }
 
-inline uint32_t millis()
-{
-    return SDL_GetTicks();
-}
-
 void loop()
 {
     const uint32_t UPDATE_TIME_MILLIS = 33;
@@ -198,7 +201,7 @@ int main(int argc, char* args[])
         loop();
     }
 
-    display_destroy(display);
+    teardown();
 
     return 0;
 }
