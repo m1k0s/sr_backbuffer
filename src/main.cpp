@@ -153,7 +153,7 @@ void loop()
     const uint32_t UPDATE_TIME_MILLIS = 33;
 
     static uint32_t previous_ms = millis();
-    static uint32_t accumulate_ms = 0;
+    static uint32_t accumulate_ms = UPDATE_TIME_MILLIS;
 
     static state_t current_state = { INT32_TO_FIXED((int32_t)display_rotation), 0 };
     static state_t previous_state = current_state;
