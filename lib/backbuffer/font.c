@@ -46,7 +46,6 @@ void font_text_bounds(const font_t* const font, uint16_t length, const char* tex
         if (y1 > bottom) bottom = y1;
         x += glyph->x_advance;
     }
-    assert(left >= 0 && top >= 0);
-    *w = right + 1;
-    *h = bottom + 1;
+    *w = right - left + 1;
+    *h = bottom - top + 1;
 }
