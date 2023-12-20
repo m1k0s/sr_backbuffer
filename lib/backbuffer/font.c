@@ -14,10 +14,10 @@ void font_text_bounds(const font_t* const font, uint16_t length, const char* tex
 
     assert(text != NULL);
 
-    int16_t left = 0x7fff;
-    int16_t top = 0x7fff;
-    int16_t right = 0x8000;
-    int16_t bottom = 0x8000;
+    int16_t left = 32767;
+    int16_t top = 32767;
+    int16_t right = -32768;
+    int16_t bottom = -32768;
 
     int16_t x = 0;
     int16_t y = font->baseline;
@@ -46,7 +46,6 @@ void font_text_bounds(const font_t* const font, uint16_t length, const char* tex
         if (y1 > bottom) bottom = y1;
         x += glyph->x_advance;
     }
-    assert(left >= 0 && top >= 0);
-    *w = right + 1;
-    *h = bottom + 1;
+    *w = right - left + 1;
+    *h = bottom - top + 1;
 }

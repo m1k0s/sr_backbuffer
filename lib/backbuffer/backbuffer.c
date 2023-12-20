@@ -20,7 +20,7 @@ typedef struct
     int16_t height;
 } edge_t;
 
-static void edge_initialize(edge_t* e, int16_t* coords, uint16_t top, uint16_t bottom)
+static void edge_initialize(edge_t* e, const int16_t* coords, uint16_t top, uint16_t bottom)
 {
     e->y = coords[top + 1];
     int16_t width = coords[bottom] - coords[top];
@@ -252,6 +252,8 @@ static void backbuffer_draw_pixel(backbuffer_t* backbuffer, int16_t x, int16_t y
 
 static void backbuffer_draw_line_horizontal_fast(backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, pixel_t color)
 {
+    assert(backbuffer != NULL);
+    
     assert(x0 <= x1);
     assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1);
     assert(y0 >= backbuffer->scissor_y0 && y0 <= backbuffer->scissor_y1);
@@ -301,8 +303,10 @@ static inline clip_t backbuffer_clip_rect(backbuffer_t* backbuffer, int16_t* x0,
     // Clip
     if (clip)
     {
-        if (*x0 < x_min) *x0 = x_min; else if (*x1 > x_max) *x1 = x_max;
-        if (*y0 < y_min) *y0 = y_min; else if (*y1 > y_max) *y1 = y_max;
+        if (*x0 < x_min) *x0 = x_min;
+        if (*x1 > x_max) *x1 = x_max;
+        if (*y0 < y_min) *y0 = y_min;
+        if (*y1 > y_max) *y1 = y_max;
     }
 
     return clip_clip;
@@ -329,6 +333,7 @@ static void backbuffer_draw_line_vertical_fast(backbuffer_t* backbuffer, int16_t
     assert(y0 <= y1);
     assert(x0 >= backbuffer->scissor_x0 && x0 <= backbuffer->scissor_x1);
     assert(y0 >= backbuffer->scissor_y0 && y1 <= backbuffer->scissor_y1);
+    
     uint16_t pitch = backbuffer->pitch;
     uint8_t* buffer = backbuffer->buffer;
     buffer += pitch * y0;
@@ -937,7 +942,7 @@ static fixed_t backbuffer_interpolate_pair_fast(backbuffer_t* backbuffer, fixed_
         interpolator_fixed_t i; interpolator_initialize(&i, n, w, v0, v1);
 
         assert(x0 <= x1);
-        assert(FIXED_TO_INT32(x0) >= backbuffer->scissor_x0&& FIXED_TO_INT32(x1) <= backbuffer->scissor_x1);
+        assert(FIXED_TO_INT32(x0) >= backbuffer->scissor_x0 && FIXED_TO_INT32(x1) <= backbuffer->scissor_x1);
         assert(FIXED_TO_INT32(y) >= backbuffer->scissor_y0 && FIXED_TO_INT32(y) <= backbuffer->scissor_y1);
 
         interpolate_scanline(backbuffer, x0, y, x1, &i, data);
@@ -1121,7 +1126,7 @@ void backbuffer_interpolate_triangle(backbuffer_t* backbuffer, uint16_t n, fixed
     }
 }
 
-void backbuffer_draw_polygon(backbuffer_t* backbuffer, int16_t* coords, uint16_t count, pixel_t color)
+void backbuffer_draw_polygon(backbuffer_t* backbuffer, const int16_t* coords, uint16_t count, pixel_t color)
 {
     assert(backbuffer != NULL);
 
@@ -1132,7 +1137,7 @@ void backbuffer_draw_polygon(backbuffer_t* backbuffer, int16_t* coords, uint16_t
     }
 
     // Calculate bounding rect
-    int16_t *c = coords;
+    const int16_t *c = coords;
     int16_t left = *c++;
     int16_t top = *c++;
     int16_t right = left;
@@ -1173,7 +1178,7 @@ void backbuffer_draw_polygon(backbuffer_t* backbuffer, int16_t* coords, uint16_t
     }
 }
 
-void backbuffer_fill_polygon(backbuffer_t* backbuffer, int16_t* coords, uint16_t count, pixel_t color)
+void backbuffer_fill_polygon(backbuffer_t* backbuffer, const int16_t* coords, uint16_t count, pixel_t color)
 {
     assert(backbuffer != NULL);
 
@@ -1190,7 +1195,7 @@ void backbuffer_fill_polygon(backbuffer_t* backbuffer, int16_t* coords, uint16_t
     uint16_t polyCorners = count >> 1;
 
     // Calculate bounding rect
-    int16_t *c = coords;
+    const int16_t *c = coords;
     int16_t left = *c++;
     int16_t top = *c++;
     int16_t right = left;
@@ -1294,8 +1299,10 @@ static inline clip_t backbuffer_clip_rect_rect(
     }
 
     // Clip
-    if (*x0 < x_min) { *src_x0 += x_min - *x0; *x0 = x_min; } else if (*x1 > x_max) { *src_x1 -= *x1 - x_max; *x1 = x_max; }
-    if (*y0 < y_min) { *src_y0 += y_min - *y0; *y0 = y_min; } else if (*y1 > y_max) { *src_y1 -= *y1 - y_max; *y1 = y_max; }
+    if (*x0 < x_min) { *src_x0 += x_min - *x0; *x0 = x_min; }
+    if (*x1 > x_max) { *src_x1 -= *x1 - x_max; *x1 = x_max; }
+    if (*y0 < y_min) { *src_y0 += y_min - *y0; *y0 = y_min; }
+    if (*y1 > y_max) { *src_y1 -= *y1 - y_max; *y1 = y_max; }
 
     return clip_clip;
 }
@@ -1457,11 +1464,17 @@ void backbuffer_draw_bitmap(backbuffer_t* backbuffer, int16_t x, int16_t y, uint
             return;
         }
 
+        assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1);
+        assert(y0 >= backbuffer->scissor_y0 && y1 <= backbuffer->scissor_y1);
+        
         uint16_t pitch = backbuffer->pitch;
         uint8_t* buffer = backbuffer->buffer;
         buffer += pitch * y0;
         buffer += sizeof(pixel_t) * x0;
 
+        assert(src_x0 >= bitmap->scissor_x0 && src_x1 <= bitmap->scissor_x1);
+        assert(src_y0 >= bitmap->scissor_y0 && src_y1 <= bitmap->scissor_y1);
+        
         uint16_t src_pitch = bitmap->pitch;
         uint8_t* src = bitmap->buffer;
         src += src_pitch * src_y0;
@@ -1537,11 +1550,17 @@ void backbuffer_draw_pixmap(backbuffer_t* backbuffer, int16_t x, int16_t y, uint
             return;
         }
 
+        assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1);
+        assert(y0 >= backbuffer->scissor_y0 && y1 <= backbuffer->scissor_y1);
+        
         uint16_t pitch = backbuffer->pitch;
         uint8_t* buffer = backbuffer->buffer;
         buffer += pitch * y0;
         buffer += sizeof(pixel_t) * x0;
 
+        assert(src_x0 >= pixmap->scissor_x0 && src_x1 <= pixmap->scissor_x1);
+        assert(src_y0 >= pixmap->scissor_y0 && src_y1 <= pixmap->scissor_y1);
+        
         uint16_t src_pitch = pixmap->pitch;
         uint8_t* src = pixmap->buffer;
         src += src_pitch * src_y0;
@@ -1569,6 +1588,9 @@ static void backbuffer_draw_glyph_concat_bitmaps_fast(
 {
     assert(backbuffer != NULL);
 
+    assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1);
+    assert(y0 >= backbuffer->scissor_y0 && y1 <= backbuffer->scissor_y1);
+    
     uint16_t pitch = backbuffer->pitch;
     uint8_t* buffer = backbuffer->buffer;
     buffer += pitch * y0;
