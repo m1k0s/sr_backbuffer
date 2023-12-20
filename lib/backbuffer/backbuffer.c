@@ -252,6 +252,8 @@ static void backbuffer_draw_pixel(backbuffer_t* backbuffer, int16_t x, int16_t y
 
 static void backbuffer_draw_line_horizontal_fast(backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, pixel_t color)
 {
+    assert(backbuffer != NULL);
+    
     assert(x0 <= x1);
     assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1);
     assert(y0 >= backbuffer->scissor_y0 && y0 <= backbuffer->scissor_y1);
@@ -331,6 +333,7 @@ static void backbuffer_draw_line_vertical_fast(backbuffer_t* backbuffer, int16_t
     assert(y0 <= y1);
     assert(x0 >= backbuffer->scissor_x0 && x0 <= backbuffer->scissor_x1);
     assert(y0 >= backbuffer->scissor_y0 && y1 <= backbuffer->scissor_y1);
+    
     uint16_t pitch = backbuffer->pitch;
     uint8_t* buffer = backbuffer->buffer;
     buffer += pitch * y0;
@@ -939,7 +942,7 @@ static fixed_t backbuffer_interpolate_pair_fast(backbuffer_t* backbuffer, fixed_
         interpolator_fixed_t i; interpolator_initialize(&i, n, w, v0, v1);
 
         assert(x0 <= x1);
-        assert(FIXED_TO_INT32(x0) >= backbuffer->scissor_x0&& FIXED_TO_INT32(x1) <= backbuffer->scissor_x1);
+        assert(FIXED_TO_INT32(x0) >= backbuffer->scissor_x0 && FIXED_TO_INT32(x1) <= backbuffer->scissor_x1);
         assert(FIXED_TO_INT32(y) >= backbuffer->scissor_y0 && FIXED_TO_INT32(y) <= backbuffer->scissor_y1);
 
         interpolate_scanline(backbuffer, x0, y, x1, &i, data);
@@ -1461,11 +1464,17 @@ void backbuffer_draw_bitmap(backbuffer_t* backbuffer, int16_t x, int16_t y, uint
             return;
         }
 
+        assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1);
+        assert(y0 >= backbuffer->scissor_y0 && y1 <= backbuffer->scissor_y1);
+        
         uint16_t pitch = backbuffer->pitch;
         uint8_t* buffer = backbuffer->buffer;
         buffer += pitch * y0;
         buffer += sizeof(pixel_t) * x0;
 
+        assert(src_x0 >= bitmap->scissor_x0 && src_x1 <= bitmap->scissor_x1);
+        assert(src_y0 >= bitmap->scissor_y0 && src_y1 <= bitmap->scissor_y1);
+        
         uint16_t src_pitch = bitmap->pitch;
         uint8_t* src = bitmap->buffer;
         src += src_pitch * src_y0;
@@ -1541,11 +1550,17 @@ void backbuffer_draw_pixmap(backbuffer_t* backbuffer, int16_t x, int16_t y, uint
             return;
         }
 
+        assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1);
+        assert(y0 >= backbuffer->scissor_y0 && y1 <= backbuffer->scissor_y1);
+        
         uint16_t pitch = backbuffer->pitch;
         uint8_t* buffer = backbuffer->buffer;
         buffer += pitch * y0;
         buffer += sizeof(pixel_t) * x0;
 
+        assert(src_x0 >= pixmap->scissor_x0 && src_x1 <= pixmap->scissor_x1);
+        assert(src_y0 >= pixmap->scissor_y0 && src_y1 <= pixmap->scissor_y1);
+        
         uint16_t src_pitch = pixmap->pitch;
         uint8_t* src = pixmap->buffer;
         src += src_pitch * src_y0;
@@ -1573,6 +1588,9 @@ static void backbuffer_draw_glyph_concat_bitmaps_fast(
 {
     assert(backbuffer != NULL);
 
+    assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1);
+    assert(y0 >= backbuffer->scissor_y0 && y1 <= backbuffer->scissor_y1);
+    
     uint16_t pitch = backbuffer->pitch;
     uint8_t* buffer = backbuffer->buffer;
     buffer += pitch * y0;
