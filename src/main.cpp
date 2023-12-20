@@ -9,7 +9,6 @@
 
 const display_rotation_t display_rotation = display_rotation_90;
 static display_t* display = nullptr;
-static backbuffer_t* backbuffer = nullptr;
 static backbuffer_t* bitmap = nullptr;
 static backbuffer_t* pixmap = nullptr;
 
@@ -41,7 +40,7 @@ void setup()
 
     display = rm67162_display_create(display_rotation);
     assert(display != NULL);
-    backbuffer = display->backbuffer;
+    backbuffer_t* backbuffer = display->backbuffer;
 
     backbuffer_clear(backbuffer, PIXEL_BLACK);
     backbuffer_scissor(backbuffer, 16, 16, backbuffer->width - 1 - 16, backbuffer->height - 1 - 16);
@@ -120,6 +119,9 @@ void render(const state_t* state, uint32_t delta_ms)
     fixed_t sina;
     maths_trig(a, &sina, &cosa);
 
+    assert(display != NULL);
+    backbuffer_t* backbuffer = display->backbuffer;
+    
     backbuffer_clear(backbuffer, PIXEL_BLACK);
 
     test_shapes(backbuffer, sina, cosa);
