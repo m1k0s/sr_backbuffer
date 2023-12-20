@@ -52,6 +52,13 @@ void setup()
     backbuffer_draw_bitmap(pixmap, 2, 2, bitmap->width, bitmap->height, bitmap, PIXEL_MAGENTA);
 }
 
+void teardown()
+{
+    backbuffer_destroy(pixmap);
+    backbuffer_destroy(bitmap);
+    display_destroy(display);
+}
+
 static inline bool button1_pressed()
 {
     return digitalRead(PIN_BUTTON_1) == LOW;
