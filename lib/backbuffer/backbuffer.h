@@ -17,10 +17,10 @@ typedef struct
     uint16_t height;
     uint16_t pitch;
 
-    uint16_t scissor_x0;
-    uint16_t scissor_y0;
-    uint16_t scissor_x1;
-    uint16_t scissor_y1;
+    int16_t scissor_x0;
+    int16_t scissor_y0;
+    int16_t scissor_x1;
+    int16_t scissor_y1;
 
     bool buffer_external;
 } backbuffer_t;
