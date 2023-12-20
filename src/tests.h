@@ -112,6 +112,33 @@ void test_tris(backbuffer_t* backbuffer, fixed_t sina, fixed_t cosa)
     // }
 }
 
+void test_rect_multi_color(backbuffer_t* backbuffer)
+{
+    uint16_t w = backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1;
+    uint16_t h = backbuffer->scissor_y1 - backbuffer->scissor_y0 + 1;
+    uint16_t d = (w < h ? w : h) / 8;
+    
+    for (int i = 0; i < 6; ++i)
+    {
+        static const uint32_t hues[] = {
+            0xff0000,
+            0xffff00,
+            0x00ff00,
+            0x00ffff,
+            0x0000ff,
+            0xff00ff,
+            0xff0000
+        };
+        int16_t x = backbuffer->scissor_x1 - d - 10;
+        int16_t y = backbuffer->scissor_x0 + d * (i + 1);
+        backbuffer_fill_rect_multi_color(backbuffer, x, y, d, d, hues[i], hues[i], hues[i + 1], hues[i + 1]);
+        backbuffer_draw_rect(backbuffer, x - 9, y - 9, 9, 9, PIXEL_WHITE);
+        backbuffer_draw_rect(backbuffer, x + d, y - 9, 9, 9, PIXEL_RED);
+        backbuffer_draw_rect(backbuffer, x + d, y + d, 9, 9, PIXEL_GREEN);
+        backbuffer_draw_rect(backbuffer, x - 9, y + d, 9, 9, PIXEL_YELLOW);
+    }
+}
+
 void test_shapes(backbuffer_t* backbuffer, fixed_t sina, fixed_t cosa)
 {
     uint16_t w = backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1;

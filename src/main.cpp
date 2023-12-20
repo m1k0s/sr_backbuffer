@@ -139,6 +139,7 @@ void render(const state_t* state, uint32_t delta_ms)
     test_arcs(backbuffer, sina, cosa);
     test_interpolation(backbuffer, sina, cosa);
     test_cube(backbuffer, sina, cosa);
+    test_rect_multi_color(backbuffer);
 
     {
         char buffer[5];
