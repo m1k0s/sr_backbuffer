@@ -20,7 +20,7 @@ typedef struct
     int16_t height;
 } edge_t;
 
-static void edge_initialize(edge_t* e, int16_t* coords, uint16_t top, uint16_t bottom)
+static void edge_initialize(edge_t* e, const int16_t* coords, uint16_t top, uint16_t bottom)
 {
     e->y = coords[top + 1];
     int16_t width = coords[bottom] - coords[top];
@@ -1121,7 +1121,7 @@ void backbuffer_interpolate_triangle(backbuffer_t* backbuffer, uint16_t n, fixed
     }
 }
 
-void backbuffer_draw_polygon(backbuffer_t* backbuffer, int16_t* coords, uint16_t count, pixel_t color)
+void backbuffer_draw_polygon(backbuffer_t* backbuffer, const int16_t* coords, uint16_t count, pixel_t color)
 {
     assert(backbuffer != NULL);
 
@@ -1132,7 +1132,7 @@ void backbuffer_draw_polygon(backbuffer_t* backbuffer, int16_t* coords, uint16_t
     }
 
     // Calculate bounding rect
-    int16_t *c = coords;
+    const int16_t *c = coords;
     int16_t left = *c++;
     int16_t top = *c++;
     int16_t right = left;
@@ -1173,7 +1173,7 @@ void backbuffer_draw_polygon(backbuffer_t* backbuffer, int16_t* coords, uint16_t
     }
 }
 
-void backbuffer_fill_polygon(backbuffer_t* backbuffer, int16_t* coords, uint16_t count, pixel_t color)
+void backbuffer_fill_polygon(backbuffer_t* backbuffer, const int16_t* coords, uint16_t count, pixel_t color)
 {
     assert(backbuffer != NULL);
 
@@ -1190,7 +1190,7 @@ void backbuffer_fill_polygon(backbuffer_t* backbuffer, int16_t* coords, uint16_t
     uint16_t polyCorners = count >> 1;
 
     // Calculate bounding rect
-    int16_t *c = coords;
+    const int16_t *c = coords;
     int16_t left = *c++;
     int16_t top = *c++;
     int16_t right = left;
