@@ -301,8 +301,10 @@ static inline clip_t backbuffer_clip_rect(backbuffer_t* backbuffer, int16_t* x0,
     // Clip
     if (clip)
     {
-        if (*x0 < x_min) *x0 = x_min; else if (*x1 > x_max) *x1 = x_max;
-        if (*y0 < y_min) *y0 = y_min; else if (*y1 > y_max) *y1 = y_max;
+        if (*x0 < x_min) *x0 = x_min;
+        if (*x1 > x_max) *x1 = x_max;
+        if (*y0 < y_min) *y0 = y_min;
+        if (*y1 > y_max) *y1 = y_max;
     }
 
     return clip_clip;
@@ -1294,8 +1296,10 @@ static inline clip_t backbuffer_clip_rect_rect(
     }
 
     // Clip
-    if (*x0 < x_min) { *src_x0 += x_min - *x0; *x0 = x_min; } else if (*x1 > x_max) { *src_x1 -= *x1 - x_max; *x1 = x_max; }
-    if (*y0 < y_min) { *src_y0 += y_min - *y0; *y0 = y_min; } else if (*y1 > y_max) { *src_y1 -= *y1 - y_max; *y1 = y_max; }
+    if (*x0 < x_min) { *src_x0 += x_min - *x0; *x0 = x_min; }
+    if (*x1 > x_max) { *src_x1 -= *x1 - x_max; *x1 = x_max; }
+    if (*y0 < y_min) { *src_y0 += y_min - *y0; *y0 = y_min; }
+    if (*y1 > y_max) { *src_y1 -= *y1 - y_max; *y1 = y_max; }
 
     return clip_clip;
 }
