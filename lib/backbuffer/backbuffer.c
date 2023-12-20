@@ -843,33 +843,34 @@ void backbuffer_fill_triangle(backbuffer_t* backbuffer, int16_t x0, int16_t y0, 
         x1, y1,
         x2, y2
     };
+    bool ccw = (x0 - x1) * (y2 - y1) - (y0 - y1) * (x2 - x1) <= 0;
 
     uint16_t top_index, middle_index, bottom_index;
-    bool long_edge_left;
+    bool middle_is_left;
 
-    // Sort verts vertically (CW winding)
+    // Sort verts vertically
     if (y0 < y1)
     {
         if (y2 < y0) // y2 < y0 < y1
-        { top_index = 2 * 2; middle_index = 0 * 2; bottom_index = 1 * 2; long_edge_left = true; }
+        { top_index = 2 * 2; middle_index = 0 * 2; bottom_index = 1 * 2; middle_is_left = !ccw; }
         else // y0 < y2
         {
             if (y1 < y2) // y0 < y1 < y2
-            { top_index = 0 * 2; middle_index = 1 * 2; bottom_index = 2 * 2; long_edge_left = true; }
+            { top_index = 0 * 2; middle_index = 1 * 2; bottom_index = 2 * 2; middle_is_left = !ccw; }
             else // y0 < y2 < y1
-            { top_index = 0 * 2; middle_index = 2 * 2; bottom_index = 1 * 2; long_edge_left = false; }
+            { top_index = 0 * 2; middle_index = 2 * 2; bottom_index = 1 * 2; middle_is_left = ccw; }
         }
     }
     else // y1 < y0
     {
         if (y2 < y1) // y2 < y1 < y0
-        { top_index = 2 * 2; middle_index = 1 * 2; bottom_index = 0 * 2; long_edge_left = false; }
+        { top_index = 2 * 2; middle_index = 1 * 2; bottom_index = 0 * 2; middle_is_left = ccw; }
         else // y1 < y2
         {
             if (y0 < y2) // y1 < y0 < y2
-            { top_index = 1 * 2; middle_index = 0 * 2; bottom_index = 2 * 2; long_edge_left = false; }
+            { top_index = 1 * 2; middle_index = 0 * 2; bottom_index = 2 * 2; middle_is_left = ccw; }
             else // y1 < y2 < y0
-            { top_index = 1 * 2; middle_index = 2 * 2; bottom_index = 0 * 2; long_edge_left = true; }
+            { top_index = 1 * 2; middle_index = 2 * 2; bottom_index = 0 * 2; middle_is_left = !ccw; }
         }
     }
 
@@ -898,28 +899,27 @@ void backbuffer_fill_triangle(backbuffer_t* backbuffer, int16_t x0, int16_t y0, 
     edge_t top_bottom; edge_initialize(&top_bottom, coords, top_index, bottom_index);
     edge_t top_middle; edge_initialize(&top_middle, coords, top_index, middle_index);
     edge_t middle_bottom; edge_initialize(&middle_bottom, coords, middle_index, bottom_index);
+    edge_t* left_edge;
+    edge_t* right_edge;
 
-    if (long_edge_left)
-    {
-        for (int16_t height = top_middle.height; height > 0; --height, edge_step(&top_middle), edge_step(&top_bottom))
-        {
-            draw_line_horizontal(backbuffer, FIXED_TO_INT32(top_bottom.x_fixed), top_bottom.y, FIXED_TO_INT32(top_middle.x_fixed), color);
-        }
-        for (int16_t height = middle_bottom.height; height > 0; --height, edge_step(&middle_bottom), edge_step(&top_bottom))
-        {
-            draw_line_horizontal(backbuffer, FIXED_TO_INT32(top_bottom.x_fixed), top_bottom.y, FIXED_TO_INT32(middle_bottom.x_fixed), color);
-        }
-    }
+    if(middle_is_left)
+    { left_edge = &top_middle; right_edge = &top_bottom; }
     else
+    { left_edge = &top_bottom; right_edge = &top_middle; }
+
+    for (int16_t height = top_middle.height; height > 0; --height, edge_step(left_edge), edge_step(right_edge))
     {
-        for (int16_t height = top_middle.height; height > 0; --height, edge_step(&top_middle), edge_step(&top_bottom))
-        {
-            draw_line_horizontal(backbuffer, FIXED_TO_INT32(top_middle.x_fixed), top_middle.y, FIXED_TO_INT32(top_bottom.x_fixed), color);
-        }
-        for (int16_t height = middle_bottom.height; height > 0; --height, edge_step(&middle_bottom), edge_step(&top_bottom))
-        {
-            draw_line_horizontal(backbuffer, FIXED_TO_INT32(middle_bottom.x_fixed), middle_bottom.y, FIXED_TO_INT32(top_bottom.x_fixed), color);
-        }
+        draw_line_horizontal(backbuffer, FIXED_TO_INT32(left_edge->x_fixed), left_edge->y, FIXED_TO_INT32(right_edge->x_fixed), color);
+    }
+
+    if(middle_is_left)
+    { left_edge = &middle_bottom; right_edge = &top_bottom; }
+    else
+    { left_edge = &top_bottom; right_edge = &middle_bottom; }
+
+    for (int16_t height = middle_bottom.height; height > 0; --height, edge_step(left_edge), edge_step(right_edge))
+    {
+        draw_line_horizontal(backbuffer, FIXED_TO_INT32(left_edge->x_fixed), left_edge->y, FIXED_TO_INT32(right_edge->x_fixed), color);
     }
 }
 
