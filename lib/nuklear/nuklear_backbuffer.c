@@ -86,15 +86,15 @@ NK_API void nk_backbuffer_render(backbuffer_t* backbuffer, struct nk_context* co
             break; }
         case NK_COMMAND_POLYGON: {
             const struct nk_command_polygon *p = (const struct nk_command_polygon*)cmd;
-            backbuffer_draw_polygon(backbuffer, &p->points[0].x, p->point_count, nk_color_to_pixel(&p->color));
+            backbuffer_draw_polygon(backbuffer, &p->points[0].x, p->point_count * 2, nk_color_to_pixel(&p->color));
             break; }
         case NK_COMMAND_POLYGON_FILLED: {
             const struct nk_command_polygon_filled *p = (const struct nk_command_polygon_filled *)cmd;
-            backbuffer_fill_polygon(backbuffer, &p->points[0].x, p->point_count, nk_color_to_pixel(&p->color));
+            backbuffer_fill_polygon(backbuffer, &p->points[0].x, p->point_count * 2, nk_color_to_pixel(&p->color));
             break; }
         case NK_COMMAND_POLYLINE: {
             const struct nk_command_polyline *p = (const struct nk_command_polyline *)cmd;
-            backbuffer_draw_polygon(backbuffer, &p->points[0].x, p->point_count, nk_color_to_pixel(&p->color));
+            backbuffer_draw_polyline(backbuffer, &p->points[0].x, p->point_count * 2, nk_color_to_pixel(&p->color));
             break; }
         case NK_COMMAND_TEXT: {
             const struct nk_command_text *t = (const struct nk_command_text*)cmd;
