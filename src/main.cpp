@@ -8,7 +8,6 @@
 
 const display_rotation_t display_rotation = display_rotation_90;
 static display_t* display = nullptr;
-static backbuffer_t* backbuffer = nullptr;
 static backbuffer_t* bitmap = nullptr;
 static backbuffer_t* pixmap = nullptr;
 
@@ -34,8 +33,9 @@ void setup()
     button_init();
 
     display = sdl_display_create(display_rotation);
+    
     assert(display != NULL);
-    backbuffer = display->backbuffer;
+    backbuffer_t* backbuffer = display->backbuffer;
 
     backbuffer_clear(backbuffer, PIXEL_BLACK);
     backbuffer_scissor(backbuffer, 16, 16, backbuffer->width - 1 - 16, backbuffer->height - 1 - 16);
@@ -49,6 +49,8 @@ void setup()
 
 void teardown()
 {
+    backbuffer_destroy(pixmap);
+    backbuffer_destroy(bitmap);
     display_destroy(display);
 }
 
@@ -124,6 +126,9 @@ void render(const state_t* state, uint32_t delta_ms)
     fixed_t sina;
     maths_trig(a, &sina, &cosa);
 
+    assert(display != NULL);
+    backbuffer_t* backbuffer = display->backbuffer;
+
     backbuffer_clear(backbuffer, PIXEL_BLACK);
 
     test_shapes(backbuffer, sina, cosa);
@@ -134,6 +139,7 @@ void render(const state_t* state, uint32_t delta_ms)
     test_arcs(backbuffer, sina, cosa);
     test_interpolation(backbuffer, sina, cosa);
     test_cube(backbuffer, sina, cosa);
+    test_rect_multi_color(backbuffer);
 
     {
         char buffer[5];
@@ -155,7 +161,7 @@ void loop()
     const uint32_t UPDATE_TIME_MILLIS = 33;
 
     static uint32_t previous_ms = millis();
-    static uint32_t accumulate_ms = 0;
+    static uint32_t accumulate_ms = UPDATE_TIME_MILLIS;
 
     static state_t current_state = { INT32_TO_FIXED((int32_t)display_rotation), 0 };
     static state_t previous_state = current_state;

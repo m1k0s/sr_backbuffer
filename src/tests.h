@@ -71,8 +71,11 @@ void test_tris(backbuffer_t* backbuffer, fixed_t sina, fixed_t cosa)
     fixed_t cy = h / 2;
 
     fixed_t v0[] = {  0, -d2 };
-    fixed_t v1[] = {  d,  d2 };
-    fixed_t v2[] = { -d,  d2 };
+    fixed_t v1[] = { -d,  d2 };
+    fixed_t v2[] = {  d,  d2 };
+//    fixed_t v0[] = { -d, -d };
+//    fixed_t v1[] = { -d,  d };
+//    fixed_t v2[] = {  d,  d };
 
     TR(v0, cx, cy, sina, cosa);
     TR(v1, cx, cy, sina, cosa);
