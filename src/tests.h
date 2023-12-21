@@ -189,10 +189,9 @@ void test_shapes(backbuffer_t* backbuffer, fixed_t sina, fixed_t cosa)
                         (int16_t)(x + bw * 13 / 16), (int16_t)(y + bh * 16 / 16),
                         (int16_t)(x + bw *  0 / 16), (int16_t)(y + bh *  6 / 16),
                         (int16_t)(x + bw * 16 / 16), (int16_t)(y + bh *  6 / 16),
-                        (int16_t)(x + bw *  3 / 16), (int16_t)(y + bh * 16 / 16),
-                        (int16_t)(x + bw *  8 / 16), (int16_t)(y + bh *  0 / 16),
+                        (int16_t)(x + bw *  3 / 16), (int16_t)(y + bh * 16 / 16)
                     };
-                    ((index & 1) ? backbuffer_fill_polygon : backbuffer_draw_polygon)(backbuffer, coords, 12, color);
+                    ((index & 1) ? backbuffer_fill_polygon : backbuffer_draw_polygon)(backbuffer, coords, 10, color);
                 } break;
             }
         }
