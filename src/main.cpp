@@ -2,12 +2,12 @@
 #include "rm67162_display.h"
 #include "backbuffer.h"
 #include "config.h"
-#include "free_sans_9pt_7b.h"
+#include "proggy_clean_8pt_7b.h"
 #include "gear.xbm"
 #include "tests.h"
 #include "tests_3d.h"
 
-const font_t* font = &free_sans_9pt_7b;
+const font_t* font = &proggy_clean_8pt_7b;
 const display_rotation_t display_rotation = display_rotation_90;
 static display_t* display = nullptr;
 static backbuffer_t* bitmap = nullptr;
