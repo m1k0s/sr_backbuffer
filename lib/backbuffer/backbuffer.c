@@ -793,6 +793,66 @@ static uint16_t compute_arc_polygon(int16_t coords[MAX_POLY_CORNERS << 1], int16
     return count;
 }
 
+static void backbuffer_draw_path(backbuffer_t* backbuffer, const int16_t* coords, uint16_t count, pixel_t color, bool close)
+{
+    assert(backbuffer != NULL);
+
+    assert(coords != NULL);
+    if (count < 4)
+    {
+        return;
+    }
+
+    // Calculate bounding rect
+    const int16_t *c = coords;
+    int16_t left = *c++;
+    int16_t top = *c++;
+    int16_t right = left;
+    int16_t bottom = top;
+    for (uint16_t index = 2; index < count; index += 2)
+    {
+        int16_t x = *c++;
+        int16_t y = *c++;
+        if (x < left) left = x;
+        if (y < top) top = y;
+        if (x > right) right = x;
+        if (y > bottom) bottom = y;
+    }
+
+    void (*draw_line)(backbuffer_t*, int16_t, int16_t, int16_t, int16_t, pixel_t);
+
+    switch (backbuffer_clip_rect(backbuffer, &left, &top, &right, &bottom, false))
+    {
+    case clip_accept:
+        draw_line = &backbuffer_draw_line_fast;
+        break;
+    case clip_clip:
+        draw_line = &backbuffer_draw_line;
+        break;
+    case clip_reject:
+        return;
+    }
+
+    int16_t first_x0 = *coords++;
+    int16_t first_y0 = *coords++;
+    
+    int16_t x0 = first_x0;
+    int16_t y0 = first_y0;
+    for (uint16_t index = 2; index < count; index += 2)
+    {
+        int16_t x1 = *coords++;
+        int16_t y1 = *coords++;
+        draw_line(backbuffer, x0, y0, x1, y1, color);
+        x0 = x1;
+        y0 = y1;
+    }
+    
+    if (close)
+    {
+        draw_line(backbuffer, x0, y0, first_x0, first_y0, color);
+    }
+}
+
 void backbuffer_draw_arc(backbuffer_t* backbuffer, int16_t cx, int16_t cy, uint16_t radius, fixed_t a_min, fixed_t a_max, pixel_t color)
 {
     assert(backbuffer != NULL);
@@ -805,7 +865,27 @@ void backbuffer_draw_arc(backbuffer_t* backbuffer, int16_t cx, int16_t cy, uint1
     int16_t coords[MAX_POLY_CORNERS << 1];
     uint16_t count = compute_arc_polygon(coords, cx, cy, radius, a_min, a_max, false);
 
-    backbuffer_draw_polygon(backbuffer, coords, count << 1, color);
+    backbuffer_draw_path(backbuffer, coords, count << 1, color, false);
+}
+
+void backbuffer_draw_triangle(backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, pixel_t color)
+{
+    int16_t coords[] = {
+        x0, y0,
+        x1, y1,
+        x2, y2
+    };
+    backbuffer_draw_path(backbuffer, coords, sizeof(coords) / sizeof(coords[0]), color, true);
+}
+
+void backbuffer_draw_polyline(backbuffer_t* backbuffer, const int16_t* coords, uint16_t count, pixel_t color)
+{
+    backbuffer_draw_path(backbuffer, coords, count, color, false);
+}
+
+void backbuffer_draw_polygon(backbuffer_t* backbuffer, const int16_t* coords, uint16_t count, pixel_t color)
+{
+    backbuffer_draw_path(backbuffer, coords, count, color, true);
 }
 
 void backbuffer_fill_arc(backbuffer_t* backbuffer, int16_t cx, int16_t cy, uint16_t radius, fixed_t a_min, fixed_t a_max, pixel_t color)
@@ -821,17 +901,6 @@ void backbuffer_fill_arc(backbuffer_t* backbuffer, int16_t cx, int16_t cy, uint1
     uint16_t count = compute_arc_polygon(coords, cx, cy, radius, a_min, a_max, true);
 
     backbuffer_fill_polygon(backbuffer, coords, count << 1, color);
-}
-
-void backbuffer_draw_triangle(backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, pixel_t color)
-{
-    int16_t coords[] = {
-        x0, y0,
-        x1, y1,
-        x2, y2,
-        x0, y0
-    };
-    backbuffer_draw_polygon(backbuffer, coords, sizeof(coords) / sizeof(coords[0]), color);
 }
 
 void backbuffer_fill_triangle(backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, pixel_t color)
@@ -1185,58 +1254,6 @@ void backbuffer_interpolate_triangle(backbuffer_t* backbuffer, uint16_t n, fixed
         interpolator_initialize(&middle_bottom, n, h1, middle, bottom);
         middle[1] = save_middle_y;
         interpolate_pair(backbuffer, h1 - FIXED_1, &middle_bottom, &top_bottom, interpolate_scanline, data);
-    }
-}
-
-void backbuffer_draw_polygon(backbuffer_t* backbuffer, const int16_t* coords, uint16_t count, pixel_t color)
-{
-    assert(backbuffer != NULL);
-
-    assert(coords != NULL);
-    if (count < 4)
-    {
-        return;
-    }
-
-    // Calculate bounding rect
-    const int16_t *c = coords;
-    int16_t left = *c++;
-    int16_t top = *c++;
-    int16_t right = left;
-    int16_t bottom = top;
-    for (uint16_t index = 2; index < count; index += 2)
-    {
-        int16_t x = *c++;
-        int16_t y = *c++;
-        if (x < left) left = x;
-        if (y < top) top = y;
-        if (x > right) right = x;
-        if (y > bottom) bottom = y;
-    }
-
-    void (*draw_line)(backbuffer_t*, int16_t, int16_t, int16_t, int16_t, pixel_t);
-
-    switch (backbuffer_clip_rect(backbuffer, &left, &top, &right, &bottom, false))
-    {
-    case clip_accept:
-        draw_line = &backbuffer_draw_line_fast;
-        break;
-    case clip_clip:
-        draw_line = &backbuffer_draw_line;
-        break;
-    case clip_reject:
-        return;
-    }
-
-    int16_t x0 = *coords++;
-    int16_t y0 = *coords++;
-    for (uint16_t index = 2; index < count; index += 2)
-    {
-        int16_t x1 = *coords++;
-        int16_t y1 = *coords++;
-        draw_line(backbuffer, x0, y0, x1, y1, color);
-        x0 = x1;
-        y0 = y1;
     }
 }
 
