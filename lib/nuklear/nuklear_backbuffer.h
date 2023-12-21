@@ -9,8 +9,8 @@
 extern "C" {
 #endif
 
-NK_API void nk_backbuffer_render(backbuffer_t* backbuffer, struct nk_context* context);
-NK_API void nk_wrap_font(const font_t* const font, struct nk_user_font* user_font);
+NK_API void nk_backbuffer_render(struct nk_context* context, backbuffer_t* backbuffer);
+NK_API void nk_backbuffer_font(struct nk_user_font* user_font, const font_t* const font);
 
 #ifdef  __cplusplus
 }

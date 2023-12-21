@@ -38,7 +38,7 @@ static inline uint32_t nk_color_to_uint32(const struct nk_color* c)
     return (r << 16) | (g << 8) | (b << 0);
 }
 
-NK_API void nk_backbuffer_render(backbuffer_t* backbuffer, struct nk_context* context)
+NK_API void nk_backbuffer_render(struct nk_context* context, backbuffer_t* backbuffer)
 {
     const struct nk_command *cmd;
 
@@ -134,7 +134,7 @@ static float nk_text_width(nk_handle font_handle, float height, const char* text
     return w;
 }
 
-NK_API void nk_wrap_font(const font_t* const font, struct nk_user_font* user_font)
+NK_API void nk_backbuffer_font(struct nk_user_font* user_font, const font_t* const font)
 {
     user_font->userdata.ptr = (void*)font;
     user_font->height = font->y_advance;
