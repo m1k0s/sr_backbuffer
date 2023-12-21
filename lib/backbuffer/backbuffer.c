@@ -878,6 +878,75 @@ void backbuffer_draw_triangle(backbuffer_t* backbuffer, int16_t x0, int16_t y0, 
     backbuffer_draw_path(backbuffer, coords, sizeof(coords) / sizeof(coords[0]), color, true);
 }
 
+static inline void midpoint(fixed_t ax, fixed_t ay, fixed_t bx, fixed_t by, fixed_t* mx, fixed_t* my)
+{
+    *mx = (ax + bx) >> 1;
+    *my = (ay + by) >> 1;
+}
+
+static inline void bezier_step(fixed_t* p, uint16_t i0, uint16_t i1, uint16_t i2, uint16_t i3)
+{
+    if (i0 + 2 == i1)
+    {
+        // Stop recursion when the indices are adjacent
+        return;
+    }
+    
+    uint16_t i01 = (i0 + i1) >> 1;
+    midpoint(p[i0 + 0], p[i0 + 1], p[i1 + 0], p[i1 + 1], &p[i01 + 0], &p[i01 + 1]);
+    uint16_t i23 = (i2 + i3) >> 1;
+    midpoint(p[i2 + 0], p[i2 + 1], p[i3 + 0], p[i3 + 1], &p[i23 + 0], &p[i23 + 1]);
+
+    fixed_t x12;
+    fixed_t y12;
+    midpoint(p[i1 + 0], p[i1 + 1], p[i2 + 0], p[i2 + 1], &x12, &y12);
+    
+    midpoint(p[i01 + 0], p[i01 + 1], x12, y12, &p[i1 + 0], &p[i1 + 1]);
+    midpoint(x12, y12, p[i23 + 0], p[i23 + 1], &p[i2 + 0], &p[i2 + 1]);
+
+    uint16_t i12 = (i1 + i2) >> 1;
+    midpoint(p[i1 + 0], p[i1 + 1], p[i2 + 0], p[i2 + 1], &p[i12 + 0], &p[i12 + 1]);
+    
+    bezier_step(p, i0, i01, i1, i12);
+    bezier_step(p, i12, i2, i23, i3);
+}
+
+void backbuffer_draw_curve(backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, int16_t x3, int16_t y3, pixel_t color)
+{
+    const uint16_t count = 25;
+    fixed_t points[count * 2];
+    fixed_t* p = points;
+
+    const uint16_t i0 = 0 * 2;
+    points[i0 + 0] = INT32_TO_FIXED(x0);
+    points[i0 + 1] = INT32_TO_FIXED(y0);
+    
+    const uint16_t i1 = 8 * 2;
+    points[i1 + 0] = INT32_TO_FIXED(x1);
+    points[i1 + 1] = INT32_TO_FIXED(y1);
+    
+    const uint16_t i2 = 16 * 2;
+    points[i2 + 0] = INT32_TO_FIXED(x2);
+    points[i2 + 1] = INT32_TO_FIXED(y2);
+    
+    const uint16_t i3 = 24 * 2;
+    points[i3 + 0] = INT32_TO_FIXED(x3);
+    points[i3 + 1] = INT32_TO_FIXED(y3);
+
+    bezier_step(points, i0, i1, i2, i3);
+    
+    int16_t coords[count * 2];
+    int16_t* c = coords;
+    
+    for (uint16_t i = 0; i < count; ++i)
+    {
+        *c++ = FIXED_TO_INT32(*p++);
+        *c++ = FIXED_TO_INT32(*p++);
+    }
+    
+    backbuffer_draw_polyline(backbuffer, coords, count << 1, color);
+}
+
 void backbuffer_draw_polyline(backbuffer_t* backbuffer, const int16_t* coords, uint16_t count, pixel_t color)
 {
     backbuffer_draw_path(backbuffer, coords, count, color, false);
