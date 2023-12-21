@@ -1525,7 +1525,7 @@ void backbuffer_draw_bitmap(backbuffer_t* backbuffer, int16_t x, int16_t y, uint
     int16_t x0 = x;
     int16_t y0 = y;
     int16_t x1 = x + w - 1;
-    int16_t y1 = y + h - 1;
+    int16_t y1 = y + h;
 
     assert(bitmap != NULL);
     int16_t src_x0 = bitmap->scissor_x0;
@@ -1611,7 +1611,7 @@ void backbuffer_draw_pixmap(backbuffer_t* backbuffer, int16_t x, int16_t y, uint
     int16_t x0 = x;
     int16_t y0 = y;
     int16_t x1 = x + w - 1;
-    int16_t y1 = y + h - 1;
+    int16_t y1 = y + h;
 
     assert(pixmap != NULL);
     int16_t src_x0 = pixmap->scissor_x0;
