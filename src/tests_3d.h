@@ -21,7 +21,7 @@ static void interpolate_line_XYZRGB(backbuffer_t* backbuffer, fixed_t x0, fixed_
 
     fixed_t* v = i->v;
 
-    for (uint16_t x_last = FIXED_TO_INT32(x1); x < x_last; ++x, buffer += sizeof(pixel_t), ++zbuffer, interpolator_step(i))
+    for (uint16_t x_last = FIXED_TO_INT32(x1); x < x_last; ++x, buffer += sizeof(pixel_t), ++zbuffer, interpolator_step4(i))
     {
         uint16_t z = v[0] >> 15;
         if (z <= *zbuffer)

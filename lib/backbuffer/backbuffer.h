@@ -76,6 +76,56 @@ void interpolator_initialize(interpolator_fixed_t* interpolator, uint16_t n, fix
 void interpolator_step(interpolator_fixed_t* interpolator);
 void interpolator_long_step(interpolator_fixed_t* interpolator, fixed_t l);
 
+static inline void interpolator_step2(interpolator_fixed_t* i)
+{
+    fixed_t* v = i->v;
+    fixed_t* s = i->s;
+    *v++ += *s++;
+    *v   += *s;
+}
+
+static inline void interpolator_step3(interpolator_fixed_t* i)
+{
+    fixed_t* v = i->v;
+    fixed_t* s = i->s;
+    *v++ += *s++;
+    *v++ += *s++;
+    *v   += *s;
+}
+
+static inline void interpolator_step4(interpolator_fixed_t* i)
+{
+    fixed_t* v = i->v;
+    fixed_t* s = i->s;
+    *v++ += *s++;
+    *v++ += *s++;
+    *v++ += *s++;
+    *v   += *s;
+}
+
+static inline void interpolator_step5(interpolator_fixed_t* i)
+{
+    fixed_t* v = i->v;
+    fixed_t* s = i->s;
+    *v++ += *s++;
+    *v++ += *s++;
+    *v++ += *s++;
+    *v++ += *s++;
+    *v   += *s;
+}
+
+static inline void interpolator_step6(interpolator_fixed_t* i)
+{
+    fixed_t* v = i->v;
+    fixed_t* s = i->s;
+    *v++ += *s++;
+    *v++ += *s++;
+    *v++ += *s++;
+    *v++ += *s++;
+    *v++ += *s++;
+    *v   += *s;
+}
+
 typedef void (*interpolate_scanline_t)(backbuffer_t* backbuffer, fixed_t x0, fixed_t y0, fixed_t x1, interpolator_fixed_t* i, void* data);
 
 void backbuffer_interpolate_triangle(backbuffer_t* backbuffer, uint16_t n, fixed_t* v0, fixed_t* v1, fixed_t* v2, interpolate_scanline_t interpolate_scanline, void* data);
