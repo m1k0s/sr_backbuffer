@@ -74,7 +74,6 @@ typedef struct
 
 void interpolator_initialize(interpolator_fixed_t* interpolator, uint16_t n, fixed_t d, fixed_t* v0, fixed_t* v1);
 void interpolator_step(interpolator_fixed_t* interpolator);
-void interpolator_long_step(interpolator_fixed_t* interpolator, fixed_t l);
 
 static inline void interpolator_step2(interpolator_fixed_t* i)
 {

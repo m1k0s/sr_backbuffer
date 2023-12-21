@@ -100,7 +100,7 @@ void interpolator_step(interpolator_fixed_t* i)
     }
 }
 
-void interpolator_long_step(interpolator_fixed_t* i, fixed_t l)
+static inline void interpolator_long_step(interpolator_fixed_t* i, fixed_t l)
 {
     fixed_t* v = i->v;
     fixed_t* s = i->s;
