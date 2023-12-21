@@ -48,6 +48,12 @@
 		F79849712B137E04009123FE /* free_mono_12pt_7b.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = free_mono_12pt_7b.h; path = src/free_mono_12pt_7b.h; sourceTree = "<group>"; };
 		F79849722B137E04009123FE /* config.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = config.h; path = src/config.h; sourceTree = "<group>"; };
 		F79849732B137E04009123FE /* gear.xbm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text; name = gear.xbm; path = src/gear.xbm; sourceTree = "<group>"; };
+		F7A4AB792B34850800B0C239 /* free_mono_9pt_7b.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = free_mono_9pt_7b.h; path = src/free_mono_9pt_7b.h; sourceTree = "<group>"; };
+		F7A4AB7A2B3486B400B0C239 /* org_01.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = org_01.h; path = src/org_01.h; sourceTree = "<group>"; };
+		F7A4AB7B2B34887E00B0C239 /* tom_thumb.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = tom_thumb.h; path = src/tom_thumb.h; sourceTree = "<group>"; };
+		F7A4AB7C2B3489EF00B0C239 /* pico_pixel.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = pico_pixel.h; path = src/pico_pixel.h; sourceTree = "<group>"; };
+		F7A4AB7D2B348B1E00B0C239 /* free_sans_9pt_7b.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = free_sans_9pt_7b.h; path = src/free_sans_9pt_7b.h; sourceTree = "<group>"; };
+		F7A4AB7E2B348ECA00B0C239 /* free_serif_9pt_7b.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = free_serif_9pt_7b.h; path = src/free_serif_9pt_7b.h; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -91,8 +97,14 @@
 		F79849532B12977F009123FE /* src */ = {
 			isa = PBXGroup;
 			children = (
+				F7A4AB7E2B348ECA00B0C239 /* free_serif_9pt_7b.h */,
+				F7A4AB7D2B348B1E00B0C239 /* free_sans_9pt_7b.h */,
+				F7A4AB7C2B3489EF00B0C239 /* pico_pixel.h */,
+				F7A4AB7B2B34887E00B0C239 /* tom_thumb.h */,
+				F7A4AB7A2B3486B400B0C239 /* org_01.h */,
 				F79849722B137E04009123FE /* config.h */,
 				F79849712B137E04009123FE /* free_mono_12pt_7b.h */,
+				F7A4AB792B34850800B0C239 /* free_mono_9pt_7b.h */,
 				F79849732B137E04009123FE /* gear.xbm */,
 				F79849552B129794009123FE /* main.cpp */,
 				F798496F2B137792009123FE /* sdl_display.c */,

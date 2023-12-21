@@ -30,11 +30,15 @@ typedef struct
     uint8_t first;              ///< ASCII extents (first char)
     uint8_t last;               ///< ASCII extents (last char)
     uint8_t y_advance;          ///< Newline distance (y axis)
-    uint8_t baseline;           ///< distance (y axis)
+    uint8_t baseline;           ///< Baseline distance (y axis)
     font_data_format_t format;  ///< Glyph bitmap data format
 } font_t;
 
 void font_text_bounds(const font_t* const font, uint16_t length, const char* text, uint16_t* w, uint16_t* h);
+
+#ifndef PROGMEM
+#define PROGMEM
+#endif
 
 #ifdef  __cplusplus
 }

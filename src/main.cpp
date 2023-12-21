@@ -1,11 +1,12 @@
 #include <SDL2/SDL.h>
 #include "sdl_display.h"
 #include "backbuffer.h"
-#include "free_mono_12pt_7b.h"
+#include "free_sans_9pt_7b.h"
 #include "gear.xbm"
 #include "tests.h"
 #include "tests_3d.h"
 
+const font_t* font = &free_sans_9pt_7b;
 const display_rotation_t display_rotation = display_rotation_90;
 static display_t* display = nullptr;
 static backbuffer_t* bitmap = nullptr;
@@ -132,7 +133,7 @@ void render(const state_t* state, uint32_t delta_ms)
     backbuffer_clear(backbuffer, PIXEL_BLACK);
 
     test_shapes(backbuffer, sina, cosa);
-    test_text(backbuffer, sina, cosa, &free_mono_12pt_7b);
+    test_text(backbuffer, sina, cosa, font);
     test_bitmap(backbuffer, sina, cosa, bitmap);
     test_pixmap(backbuffer, sina, cosa, pixmap);
     test_tris(backbuffer, sina, cosa);
@@ -144,13 +145,10 @@ void render(const state_t* state, uint32_t delta_ms)
     {
         char buffer[5];
         snprintf(buffer, sizeof(buffer), "%4d", (int32_t)(state->fps + 0.5f));
-        static uint16_t s_width = 0;
-        static uint16_t s_height = 0;
-        if (s_width == 0)
-        {
-            font_text_bounds(&free_mono_12pt_7b, 4, buffer, &s_width, &s_height);
-        }
-        backbuffer_draw_text(backbuffer, 4, buffer, backbuffer->scissor_x1 - s_width, backbuffer->scissor_y0 + free_mono_12pt_7b.baseline, s_width, s_height, &free_mono_12pt_7b, PIXEL_YELLOW);
+        uint16_t width;
+        uint16_t height;
+        font_text_bounds(font, 4, buffer, &width, &height);
+        backbuffer_draw_text(backbuffer, 4, buffer, backbuffer->scissor_x1 - width, backbuffer->scissor_y0 + font->baseline, width, height, font, PIXEL_YELLOW);
     }
 
     display_present(display);
