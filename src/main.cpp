@@ -5,6 +5,7 @@
 #include "gear.xbm"
 #include "tests.h"
 #include "tests_3d.h"
+#include "tests_nuklear.h"
 
 const font_t* font = &proggy_clean_8pt_7b;
 const display_rotation_t display_rotation = display_rotation_90;
@@ -46,10 +47,14 @@ void setup()
     pixmap = backbuffer_pixmap_create(gear_width + 4, gear_height + 4, NULL);
     backbuffer_clear(pixmap, PIXEL_CYAN);
     backbuffer_draw_bitmap(pixmap, 2, 2, bitmap->width, bitmap->height, bitmap, PIXEL_MAGENTA);
+    
+    test_nuklear_setup(font);
 }
 
 void teardown()
 {
+    test_nuklear_teardown();
+    
     backbuffer_destroy(pixmap);
     backbuffer_destroy(bitmap);
     display_destroy(display);
@@ -129,8 +134,11 @@ void render(const state_t* state, uint32_t delta_ms)
 
     assert(display != NULL);
     backbuffer_t* backbuffer = display->backbuffer;
-
-    backbuffer_clear(backbuffer, PIXEL_BLACK);
+    
+//    pixel_t bg = PIXEL_BLACK;
+    pixel_t bg = test_nuklear_update();
+    
+    backbuffer_clear(backbuffer, bg);
 
     test_shapes(backbuffer, sina, cosa);
     test_text(backbuffer, sina, cosa, font);
@@ -142,6 +150,8 @@ void render(const state_t* state, uint32_t delta_ms)
     test_cube(backbuffer, sina, cosa);
     test_rect_multi_color(backbuffer);
 
+    test_nuklear_render(backbuffer);
+    
     {
         char buffer[5];
         snprintf(buffer, sizeof(buffer), "%4d", (int32_t)(state->fps + 0.5f));
@@ -196,7 +206,8 @@ int main(int argc, char* args[])
 
     for (;;)
     {
-        if (sdl_event_pump())
+//        if (sdl_event_pump())
+        if (nk_sdl_event_pump((SDL_Window*)display->data))
         {
             break;
         }

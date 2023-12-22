@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		F777EC092B1CD2BA00CD1D70 /* nuklear_backbuffer.c in Sources */ = {isa = PBXBuildFile; fileRef = F777EC082B1CD2B900CD1D70 /* nuklear_backbuffer.c */; };
+		F777EC0B2B1CDBF900CD1D70 /* nuklear_backbuffer.h in Sources */ = {isa = PBXBuildFile; fileRef = F777EC0A2B1CDBF900CD1D70 /* nuklear_backbuffer.h */; };
 		F798494C2B1291EA009123FE /* SDL2.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F798494B2B1291EA009123FE /* SDL2.framework */; };
 		F79849572B129794009123FE /* main.cpp in Sources */ = {isa = PBXBuildFile; fileRef = F79849552B129794009123FE /* main.cpp */; };
 		F79849682B129850009123FE /* backbuffer.c in Sources */ = {isa = PBXBuildFile; fileRef = F79849622B129850009123FE /* backbuffer.c */; };
@@ -14,6 +16,11 @@
 		F798496A2B129850009123FE /* fixed_point.c in Sources */ = {isa = PBXBuildFile; fileRef = F79849652B129850009123FE /* fixed_point.c */; };
 		F798496D2B136B02009123FE /* display.c in Sources */ = {isa = PBXBuildFile; fileRef = F798496B2B136B02009123FE /* display.c */; };
 		F79849702B137792009123FE /* sdl_display.c in Sources */ = {isa = PBXBuildFile; fileRef = F798496F2B137792009123FE /* sdl_display.c */; };
+		F7A4AB712B339B2D00B0C239 /* node_editor.c in Sources */ = {isa = PBXBuildFile; fileRef = F7A4AB6D2B339B2D00B0C239 /* node_editor.c */; };
+		F7A4AB732B339B2D00B0C239 /* calculator.c in Sources */ = {isa = PBXBuildFile; fileRef = F7A4AB6F2B339B2D00B0C239 /* calculator.c */; };
+		F7A4AB742B339B2D00B0C239 /* overview.c in Sources */ = {isa = PBXBuildFile; fileRef = F7A4AB702B339B2D00B0C239 /* overview.c */; };
+		F7A4AB762B339D4300B0C239 /* demo.c in Sources */ = {isa = PBXBuildFile; fileRef = F7A4AB752B339D4300B0C239 /* demo.c */; };
+		F7A4AB782B339EEE00B0C239 /* canvas.c in Sources */ = {isa = PBXBuildFile; fileRef = F7A4AB772B339EEE00B0C239 /* canvas.c */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -29,6 +36,9 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		F777EC072B1BA54B00CD1D70 /* nuklear.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = nuklear.h; path = lib/nuklear/nuklear.h; sourceTree = "<group>"; };
+		F777EC082B1CD2B900CD1D70 /* nuklear_backbuffer.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = nuklear_backbuffer.c; path = lib/nuklear/nuklear_backbuffer.c; sourceTree = "<group>"; };
+		F777EC0A2B1CDBF900CD1D70 /* nuklear_backbuffer.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = nuklear_backbuffer.h; path = lib/nuklear/nuklear_backbuffer.h; sourceTree = "<group>"; };
 		F79849402B1290F0009123FE /* backbuffer */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = backbuffer; sourceTree = BUILT_PRODUCTS_DIR; };
 		F798494B2B1291EA009123FE /* SDL2.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SDL2.framework; path = ../../../../Library/Frameworks/SDL2.framework; sourceTree = "<group>"; };
 		F79849542B129794009123FE /* tests.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = tests.h; path = src/tests.h; sourceTree = "<group>"; };
@@ -48,6 +58,11 @@
 		F79849712B137E04009123FE /* free_mono_12pt_7b.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = free_mono_12pt_7b.h; path = src/free_mono_12pt_7b.h; sourceTree = "<group>"; };
 		F79849722B137E04009123FE /* config.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = config.h; path = src/config.h; sourceTree = "<group>"; };
 		F79849732B137E04009123FE /* gear.xbm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text; name = gear.xbm; path = src/gear.xbm; sourceTree = "<group>"; };
+		F7A4AB6D2B339B2D00B0C239 /* node_editor.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = node_editor.c; path = lib/nuklear/demo/node_editor.c; sourceTree = "<group>"; };
+		F7A4AB6F2B339B2D00B0C239 /* calculator.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = calculator.c; path = lib/nuklear/demo/calculator.c; sourceTree = "<group>"; };
+		F7A4AB702B339B2D00B0C239 /* overview.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = overview.c; path = lib/nuklear/demo/overview.c; sourceTree = "<group>"; };
+		F7A4AB752B339D4300B0C239 /* demo.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = demo.c; path = lib/nuklear/demo/demo.c; sourceTree = "<group>"; };
+		F7A4AB772B339EEE00B0C239 /* canvas.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = canvas.c; path = lib/nuklear/demo/canvas.c; sourceTree = "<group>"; };
 		F7A4AB792B34850800B0C239 /* free_mono_9pt_7b.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = free_mono_9pt_7b.h; path = src/free_mono_9pt_7b.h; sourceTree = "<group>"; };
 		F7A4AB7A2B3486B400B0C239 /* org_01.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = org_01.h; path = src/org_01.h; sourceTree = "<group>"; };
 		F7A4AB7B2B34887E00B0C239 /* tom_thumb.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = tom_thumb.h; path = src/tom_thumb.h; sourceTree = "<group>"; };
@@ -56,6 +71,7 @@
 		F7A4AB7E2B348ECA00B0C239 /* free_serif_9pt_7b.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = free_serif_9pt_7b.h; path = src/free_serif_9pt_7b.h; sourceTree = "<group>"; };
 		F7A4AB802B34A0C100B0C239 /* noto_sans_regular_9pt_7b.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = noto_sans_regular_9pt_7b.h; path = src/noto_sans_regular_9pt_7b.h; sourceTree = "<group>"; };
 		F7A4AB822B34AE9600B0C239 /* proggy_clean_8pt_7b.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = proggy_clean_8pt_7b.h; path = src/proggy_clean_8pt_7b.h; sourceTree = "<group>"; };
+		F7A4AB882B35A5B900B0C239 /* tests_nuklear.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = tests_nuklear.h; path = src/tests_nuklear.h; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -70,6 +86,17 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		F777EC062B1BA50A00CD1D70 /* nuklear */ = {
+			isa = PBXGroup;
+			children = (
+				F7A4AB6C2B339B1600B0C239 /* demo */,
+				F777EC0A2B1CDBF900CD1D70 /* nuklear_backbuffer.h */,
+				F777EC082B1CD2B900CD1D70 /* nuklear_backbuffer.c */,
+				F777EC072B1BA54B00CD1D70 /* nuklear.h */,
+			);
+			name = nuklear;
+			sourceTree = "<group>";
+		};
 		F79849372B1290F0009123FE = {
 			isa = PBXGroup;
 			children = (
@@ -113,8 +140,9 @@
 				F79849552B129794009123FE /* main.cpp */,
 				F798496F2B137792009123FE /* sdl_display.c */,
 				F798496E2B137792009123FE /* sdl_display.h */,
-				F79849562B129794009123FE /* tests_3d.h */,
 				F79849542B129794009123FE /* tests.h */,
+				F79849562B129794009123FE /* tests_3d.h */,
+				F7A4AB882B35A5B900B0C239 /* tests_nuklear.h */,
 			);
 			name = src;
 			sourceTree = "<group>";
@@ -123,6 +151,7 @@
 			isa = PBXGroup;
 			children = (
 				F79849602B129841009123FE /* backbuffer */,
+				F777EC062B1BA50A00CD1D70 /* nuklear */,
 			);
 			name = lib;
 			sourceTree = "<group>";
@@ -141,6 +170,18 @@
 				F79849662B129850009123FE /* pixel.h */,
 			);
 			name = backbuffer;
+			sourceTree = "<group>";
+		};
+		F7A4AB6C2B339B1600B0C239 /* demo */ = {
+			isa = PBXGroup;
+			children = (
+				F7A4AB6F2B339B2D00B0C239 /* calculator.c */,
+				F7A4AB772B339EEE00B0C239 /* canvas.c */,
+				F7A4AB752B339D4300B0C239 /* demo.c */,
+				F7A4AB6D2B339B2D00B0C239 /* node_editor.c */,
+				F7A4AB702B339B2D00B0C239 /* overview.c */,
+			);
+			name = demo;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -199,11 +240,18 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				F7A4AB762B339D4300B0C239 /* demo.c in Sources */,
+				F7A4AB732B339B2D00B0C239 /* calculator.c in Sources */,
 				F79849702B137792009123FE /* sdl_display.c in Sources */,
+				F777EC0B2B1CDBF900CD1D70 /* nuklear_backbuffer.h in Sources */,
 				F79849682B129850009123FE /* backbuffer.c in Sources */,
+				F7A4AB712B339B2D00B0C239 /* node_editor.c in Sources */,
 				F79849692B129850009123FE /* font.c in Sources */,
 				F798496D2B136B02009123FE /* display.c in Sources */,
 				F79849572B129794009123FE /* main.cpp in Sources */,
+				F777EC092B1CD2BA00CD1D70 /* nuklear_backbuffer.c in Sources */,
+				F7A4AB782B339EEE00B0C239 /* canvas.c in Sources */,
+				F7A4AB742B339B2D00B0C239 /* overview.c in Sources */,
 				F798496A2B129850009123FE /* fixed_point.c in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
