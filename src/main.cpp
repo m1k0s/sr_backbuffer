@@ -130,7 +130,9 @@ void render(const state_t* state, uint32_t delta_ms)
     assert(display != NULL);
     backbuffer_t* backbuffer = display->backbuffer;
     
-    backbuffer_clear(backbuffer, PIXEL_BLACK);
+    static pixel_t bg = PIXEL_BLACK;
+    
+    backbuffer_clear(backbuffer, bg);
 
     test_shapes(backbuffer, sina, cosa);
     test_text(backbuffer, sina, cosa, font);
