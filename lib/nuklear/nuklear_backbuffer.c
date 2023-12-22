@@ -119,6 +119,11 @@ NK_API void nk_backbuffer_render(struct nk_context* context, backbuffer_t* backb
             backbuffer_draw_curve(backbuffer, c->begin.x, c->begin.y, c->ctrl[0].x, c->ctrl[0].y, c->ctrl[1].x, c->ctrl[1].y, c->end.x, c->end.y, nk_color_to_pixel(&c->color));
             break; }
         case NK_COMMAND_IMAGE: {
+            const struct nk_command_image* i = (const struct nk_command_image *)cmd;
+            backbuffer_t* pixmap = (backbuffer_t*)i->img.handle.ptr;
+            backbuffer_scissor(pixmap, i->img.region[0], i->img.region[1], i->img.region[2], i->img.region[3]);
+            backbuffer_draw_pixmap(backbuffer, i->x, i->y, i->w, i->h, pixmap);
+//            backbuffer_draw_bitmap(backbuffer, i->x, i->y, i->w, i->h, pixmap, nk_color_to_pixel(&i->color));
             break; }
         default:
             break;
