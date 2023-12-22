@@ -15,8 +15,9 @@ static void interpolate_line_XYZRGB(backbuffer_t* backbuffer, fixed_t x0, fixed_
     buffer += pitch * y;
     buffer += sizeof(pixel_t) * x;
 
-    uint16_t* zbuffer = (uint16_t*)data;
-    zbuffer += backbuffer->width * y;
+    backbuffer_t* zbuffer_pixmap = (backbuffer_t*)data;
+    pixel_t* zbuffer = (pixel_t*)zbuffer_pixmap->buffer;
+    zbuffer += zbuffer_pixmap->width * y;
     zbuffer += x;
 
     fixed_t* v = i->v;
@@ -140,12 +141,12 @@ void test_cube(backbuffer_t* backbuffer, fixed_t sina, fixed_t cosa)
     static const uint32_t AMBIENT = 0x101010;
     static const uint32_t DIFFUSE = 0x7ed579;
 
-    static uint16_t* zbuffer = NULL;
+    static backbuffer_t* zbuffer = NULL;
     if (zbuffer == NULL)
     {
-        zbuffer = (uint16_t*)malloc(backbuffer->width * backbuffer->height * sizeof(uint16_t));
+        zbuffer = backbuffer_pixmap_create(FIXED_TO_INT32(VIEWPORT.half_width) * 2, FIXED_TO_INT32(VIEWPORT.half_height) * 2, NULL);
     }
-    memset(zbuffer, 0xff, backbuffer->width * backbuffer->height * sizeof(uint16_t));
+    backbuffer_clear(zbuffer, PIXEL_WHITE);
 
     fixed_t vertices_transformed[8][6];
     fixed_t vertices_projected[8][6];
