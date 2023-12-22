@@ -43,7 +43,7 @@ void setup(void)
     assert(display != NULL);
     backbuffer_t* backbuffer = display->backbuffer;
 
-    backbuffer_clear(backbuffer, PIXEL_BLACK);
+    backbuffer_clear(backbuffer, pack_pixel(20, 24, 24));
     backbuffer_scissor(backbuffer, 16, 16, backbuffer->width - 2 * 16, backbuffer->height - 2 * 16);
 
     bitmap = backbuffer_bitmap_create(gear_width, gear_height, (uint8_t*)gear_bits);
@@ -130,7 +130,7 @@ void render(const state_t* state, uint32_t delta_ms)
     assert(display != NULL);
     backbuffer_t* backbuffer = display->backbuffer;
     
-    static pixel_t bg = PIXEL_BLACK;
+    static pixel_t bg = pack_pixel(50, 60, 60);
     
     backbuffer_clear(backbuffer, bg);
 
