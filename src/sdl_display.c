@@ -1,7 +1,6 @@
 #include <SDL2/SDL.h>
 #include "display.h"
 #include "backbuffer.h"
-#include "config.h"
 
 typedef struct {
     SDL_Window* window;
@@ -50,21 +49,17 @@ static void sdl_display_present(display_t* display)
     SDL_RenderPresent(sdl_display->renderer);
 }
 
-display_t* sdl_display_create(display_rotation_t rotation)
+display_t* sdl_display_create(const char* name, uint16_t width, uint16_t height, display_rotation_t rotation)
 {
-    uint16_t width;
-    uint16_t height;
-    
     switch (rotation)
     {
     case display_rotation_90:
-    case display_rotation_270:
-        width = SCREEN_HEIGHT;
-        height = SCREEN_WIDTH;
-        break;
+    case display_rotation_270: {
+        uint16_t tmp = width;
+        width = height;
+        height = tmp;
+        break; }
     default:
-        width = SCREEN_WIDTH;
-        height = SCREEN_HEIGHT;
         break;
     }
     
@@ -73,7 +68,7 @@ display_t* sdl_display_create(display_rotation_t rotation)
 
     SDL_Init(SDL_INIT_EVERYTHING);
 
-    sdl_display->window = SDL_CreateWindow(SCREEN_NAME, SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, width, height, SDL_WINDOW_RESIZABLE);
+    sdl_display->window = SDL_CreateWindow(name, SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, width, height, SDL_WINDOW_RESIZABLE);
     assert(sdl_display->window != NULL);
     SDL_SetWindowMinimumSize(sdl_display->window, width, height);
     

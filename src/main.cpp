@@ -1,6 +1,7 @@
 #include <SDL2/SDL.h>
 #include "sdl_display.h"
 #include "backbuffer.h"
+#include "config.h"
 #include "proggy_clean_8pt_7b.h"
 #include "gear.xbm"
 #include "tests.h"
@@ -34,12 +35,12 @@ void setup(void)
 {
     button_init();
 
-    display = sdl_display_create(display_rotation);
+    display = sdl_display_create(SCREEN_NAME, SCREEN_WIDTH, SCREEN_HEIGHT, display_rotation);
     
     assert(display != NULL);
     backbuffer_t* backbuffer = display->backbuffer;
 
-    backbuffer_clear(backbuffer, PIXEL_BLACK);
+    backbuffer_clear(backbuffer, pack_pixel(20, 24, 24));
     backbuffer_scissor(backbuffer, 16, 16, backbuffer->width - 2 * 16, backbuffer->height - 2 * 16);
 
     bitmap = backbuffer_bitmap_create(gear_width, gear_height, (uint8_t*)gear_bits);

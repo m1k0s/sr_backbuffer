@@ -6,7 +6,7 @@
 extern "C" {
 #endif
 
-display_t* sdl_display_create(display_rotation_t rotation);
+display_t* sdl_display_create(const char* name, uint16_t width, uint16_t height, display_rotation_t rotation);
 bool sdl_event_pump(void);
 
 #ifdef  __cplusplus
