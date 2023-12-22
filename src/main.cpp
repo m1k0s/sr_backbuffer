@@ -196,8 +196,7 @@ int main(int argc, char* args[])
 
     for (;;)
     {
-        SDL_PumpEvents();
-        if (SDL_HasEvent(SDL_QUIT))
+        if (sdl_event_pump())
         {
             break;
         }
