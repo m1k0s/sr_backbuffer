@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdint.h>
+#include "fixed_point.h"
 
 #ifdef  __cplusplus
 extern "C" {
@@ -48,6 +49,19 @@ static inline pixel_t pack_pixel(uint8_t r, uint8_t g, uint8_t b)
     pixel_t R = r >> (8 - pixel_size_r);
     pixel_t G = g >> (8 - pixel_size_g);
     pixel_t B = b >> (8 - pixel_size_b);
+    pixel_t color = (R << pixel_shift_r) | (G << pixel_shift_g) | (B << pixel_shift_b);
+#if defined(PIXEL_565_SWAP16)
+    return __builtin_bswap16(color);
+#else
+    return color;
+#endif
+}
+
+static inline pixel_t pack_pixel_fixed(fixed_t r, fixed_t g, fixed_t b)
+{
+    pixel_t R = r >> (FIXED_SHIFT + 8 - pixel_size_r);
+    pixel_t G = g >> (FIXED_SHIFT + 8 - pixel_size_g);
+    pixel_t B = b >> (FIXED_SHIFT + 8 - pixel_size_b);
     pixel_t color = (R << pixel_shift_r) | (G << pixel_shift_g) | (B << pixel_shift_b);
 #if defined(PIXEL_565_SWAP16)
     return __builtin_bswap16(color);

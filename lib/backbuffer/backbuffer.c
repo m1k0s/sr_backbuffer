@@ -1179,10 +1179,7 @@ static void interpolate_line_XYRGB(backbuffer_t* backbuffer, fixed_t x0, fixed_t
     fixed_t* v = i->v;
     for (; x0 <= x1; x0 += FIXED_1, buffer += sizeof(pixel_t), interpolator_step3(i))
     {
-        fixed_t r = v[0]; //if (r < 0) r = 0; else if (r > FIXED_255) r = FIXED_255;
-        fixed_t g = v[1]; //if (g < 0) g = 0; else if (g > FIXED_255) g = FIXED_255;
-        fixed_t b = v[2]; //if (b < 0) b = 0; else if (b > FIXED_255) b = FIXED_255;
-        *(pixel_t*)buffer = pack_pixel(FIXED_TO_INT32(r), FIXED_TO_INT32(g), FIXED_TO_INT32(b));
+        *(pixel_t*)buffer = pack_pixel_fixed(v[0], v[1], v[2]);
     }
 }
 
