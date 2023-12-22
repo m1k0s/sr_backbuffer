@@ -40,7 +40,7 @@ void setup(void)
     backbuffer_t* backbuffer = display->backbuffer;
 
     backbuffer_clear(backbuffer, PIXEL_BLACK);
-    backbuffer_scissor(backbuffer, 16, 16, backbuffer->width - 1 - 16, backbuffer->height - 1 - 16);
+    backbuffer_scissor(backbuffer, 16, 16, backbuffer->width - 2 * 16, backbuffer->height - 2 * 16);
 
     bitmap = backbuffer_bitmap_create(gear_width, gear_height, (uint8_t*)gear_bits);
 

@@ -50,7 +50,7 @@ NK_API void nk_backbuffer_render(struct nk_context* context, backbuffer_t* backb
             break;
         case NK_COMMAND_SCISSOR: {
             const struct nk_command_scissor* s =(const struct nk_command_scissor*)cmd;
-            backbuffer_scissor(backbuffer, s->x, s->y, s->x + s->w - 1, s->y + s->h - 1);
+            backbuffer_scissor(backbuffer, s->x, s->y, s->w, s->h);
             break; }
         case NK_COMMAND_LINE: {
             const struct nk_command_line* l = (const struct nk_command_line *)cmd;

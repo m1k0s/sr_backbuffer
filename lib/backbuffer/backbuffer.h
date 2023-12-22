@@ -30,7 +30,7 @@ backbuffer_t* backbuffer_pixmap_create(uint16_t w, uint16_t h, uint8_t* pixmap_d
 void backbuffer_destroy(backbuffer_t* backbuffer);
 
 void backbuffer_scissor_reset(backbuffer_t* backbuffer);
-void backbuffer_scissor(backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1);
+void backbuffer_scissor(backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h);
 
 void backbuffer_clear(backbuffer_t* backbuffer, pixel_t color);
 

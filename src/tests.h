@@ -240,7 +240,7 @@ void test_bitmap(backbuffer_t* backbuffer, fixed_t sina, fixed_t cosa, backbuffe
     int16_t h2 = h / 2;
     int16_t x = w2 + FIXED_TO_INT32(w2 * cosa);
     int16_t y = h2 + FIXED_TO_INT32(h2 * sina);
-    backbuffer_scissor(bitmap, x, y, w - x, h - y);
+    backbuffer_scissor(bitmap, x, y, w - 2 * x, h - 2 * y);
 
 //    int16_t step_x = bitmap->width;
 //    int16_t step_y = bitmap->height;
@@ -268,7 +268,7 @@ void test_pixmap(backbuffer_t* backbuffer, fixed_t sina, fixed_t cosa, backbuffe
     int16_t h2 = h / 2;
     int16_t x = w2 + FIXED_TO_INT32(w2 * cosa);
     int16_t y = h2 + FIXED_TO_INT32(h2 * sina);
-    backbuffer_scissor(pixmap, x, y, w - x, h - y);
+    backbuffer_scissor(pixmap, x, y, w - 2 * x, h - 2 * y);
 
 //    int16_t step_x = pixmap->width;
 //    int16_t step_y = pixmap->height;

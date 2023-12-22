@@ -200,14 +200,16 @@ void backbuffer_scissor_reset(backbuffer_t* backbuffer)
     backbuffer->scissor_y1 = backbuffer->height - 1;
 }
 
-void backbuffer_scissor(backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1)
+void backbuffer_scissor(backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h)
 {
-    if (x0 > x1) { int16_t tmp = x1; x1 = x0; x0 = tmp; }
-    if (y0 > y1) { int16_t tmp = y1; y1 = y0; y0 = tmp; }
-
-#define BACKBUFFER_CLAMP(val, low, high) ((val) < (low) ? (low) : ((val) > (high) ? (high) : (val)))
+    int16_t x0 = x;
+    int16_t y0 = y;
+    int16_t x1 = x0 + w - 1;
+    int16_t y1 = y0 + h - 1;
     int16_t w1 = backbuffer->width - 1;
     int16_t h1 = backbuffer->height - 1;
+
+#define BACKBUFFER_CLAMP(val, low, high) ((val) < (low) ? (low) : ((val) > (high) ? (high) : (val)))
     backbuffer->scissor_x0 = BACKBUFFER_CLAMP(x0, 0, w1);
     backbuffer->scissor_y0 = BACKBUFFER_CLAMP(y0, 0, h1);
     backbuffer->scissor_x1 = BACKBUFFER_CLAMP(x1, 0, w1);
