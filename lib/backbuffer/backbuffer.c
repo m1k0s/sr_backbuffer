@@ -66,16 +66,17 @@ void interpolator_initialize(interpolator_fixed_t* i, uint16_t n, fixed_t d, fix
     }
     else
     {
+        fixed_t r = FIXED_DIV(FIXED_1, d);
         switch (n & 7)
         {
-		case 0: do{ *v++ = *v0; *s++ = FIXED_DIV(*v1++ - *v0++, d);
-        case 7:     *v++ = *v0; *s++ = FIXED_DIV(*v1++ - *v0++, d);
-        case 6:     *v++ = *v0; *s++ = FIXED_DIV(*v1++ - *v0++, d);
-        case 5:     *v++ = *v0; *s++ = FIXED_DIV(*v1++ - *v0++, d);
-        case 4:     *v++ = *v0; *s++ = FIXED_DIV(*v1++ - *v0++, d);
-        case 3:     *v++ = *v0; *s++ = FIXED_DIV(*v1++ - *v0++, d);
-        case 2:     *v++ = *v0; *s++ = FIXED_DIV(*v1++ - *v0++, d);
-        case 1:     *v   = *v0; *s   = FIXED_DIV(*v1 - *v0, d);
+		case 0: do{ *v++ = *v0; *s++ = FIXED_MUL(*v1++ - *v0++, r);
+        case 7:     *v++ = *v0; *s++ = FIXED_MUL(*v1++ - *v0++, r);
+        case 6:     *v++ = *v0; *s++ = FIXED_MUL(*v1++ - *v0++, r);
+        case 5:     *v++ = *v0; *s++ = FIXED_MUL(*v1++ - *v0++, r);
+        case 4:     *v++ = *v0; *s++ = FIXED_MUL(*v1++ - *v0++, r);
+        case 3:     *v++ = *v0; *s++ = FIXED_MUL(*v1++ - *v0++, r);
+        case 2:     *v++ = *v0; *s++ = FIXED_MUL(*v1++ - *v0++, r);
+        case 1:     *v   = *v0; *s   = FIXED_MUL(*v1 - *v0,     r);
 				} while (--c > 0);
         }
     }
