@@ -26,13 +26,13 @@ void state_interpolate(state_t* interpolated, const state_t* previous, const sta
     interpolated->fps = current->fps;
 }
 
-static void button_init()
+static void button_init(void)
 {
     pinMode(PIN_BUTTON_1, INPUT_PULLUP);
     pinMode(PIN_BUTTON_2, INPUT_PULLUP);
 }
 
-void setup()
+void setup(void)
 {
     // Serial.begin(115200);
     // delay(3000);
@@ -53,19 +53,19 @@ void setup()
     backbuffer_draw_bitmap(pixmap, 2, 2, bitmap->width, bitmap->height, bitmap, PIXEL_MAGENTA);
 }
 
-void teardown()
+void teardown(void)
 {
     backbuffer_destroy(pixmap);
     backbuffer_destroy(bitmap);
     display_destroy(display);
 }
 
-static inline bool button1_pressed()
+static inline bool button1_pressed(void)
 {
     return digitalRead(PIN_BUTTON_1) == LOW;
 }
 
-static inline bool button2_pressed()
+static inline bool button2_pressed(void)
 {
     return digitalRead(PIN_BUTTON_2) == LOW;
 }
@@ -154,7 +154,7 @@ void render(const state_t* state, uint32_t delta_ms)
     display_present(display);
 }
 
-void loop()
+void loop(void)
 {
     const uint32_t UPDATE_TIME_MILLIS = 33;
 
