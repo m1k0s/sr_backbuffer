@@ -7,7 +7,7 @@ extern "C" {
 #endif
 
 display_t* sdl_display_create(display_rotation_t rotation);
-bool sdl_event_pump();
+bool sdl_event_pump(void);
 
 #ifdef  __cplusplus
 }

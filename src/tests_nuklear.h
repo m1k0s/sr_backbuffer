@@ -15,12 +15,12 @@ void test_nuklear_setup(const font_t* const font)
     nk_init_default(&nk_ctx, &nk_font);
 }
 
-void test_nuklear_teardown()
+void test_nuklear_teardown(void)
 {
     nk_free(&nk_ctx);
 }
 
-pixel_t test_nuklear_update()
+pixel_t test_nuklear_update(void)
 {
     static nk_colorf bg = { 0.10f, 0.18f, 0.24f, 1.0f };
     

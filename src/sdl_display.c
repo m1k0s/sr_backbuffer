@@ -97,7 +97,7 @@ display_t* sdl_display_create(display_rotation_t rotation)
     return display;
 }
 
-bool sdl_event_pump()
+bool sdl_event_pump(void)
 {
     SDL_PumpEvents();
     if (SDL_HasEvent(SDL_QUIT))

@@ -26,11 +26,11 @@ void state_interpolate(state_t* interpolated, const state_t* previous, const sta
     interpolated->fps = current->fps;
 }
 
-static void button_init()
+static void button_init(void)
 {
 }
 
-void setup()
+void setup(void)
 {
     button_init();
 
@@ -51,7 +51,7 @@ void setup()
     test_nuklear_setup(font);
 }
 
-void teardown()
+void teardown(void)
 {
     test_nuklear_teardown();
     
@@ -60,17 +60,17 @@ void teardown()
     display_destroy(display);
 }
 
-static inline uint32_t millis()
+static inline uint32_t millis(void)
 {
     return SDL_GetTicks();
 }
 
-static inline bool button1_pressed()
+static inline bool button1_pressed(void)
 {
     return SDL_GetKeyboardState(NULL)[SDL_SCANCODE_LEFT] != 0;
 }
 
-static inline bool button2_pressed()
+static inline bool button2_pressed(void)
 {
     return SDL_GetKeyboardState(NULL)[SDL_SCANCODE_RIGHT] != 0;
 }
@@ -164,7 +164,7 @@ void render(const state_t* state, uint32_t delta_ms)
     display_present(display);
 }
 
-void loop()
+void loop(void)
 {
     const uint32_t UPDATE_TIME_MILLIS = 33;
 
