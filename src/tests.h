@@ -121,13 +121,13 @@ void test_rect_multi_color(backbuffer_t* backbuffer)
     for (int i = 0; i < 6; ++i)
     {
         static const uint32_t hues[] = {
-            0xff0000,
-            0xffff00,
-            0x00ff00,
-            0x00ffff,
-            0x0000ff,
-            0xff00ff,
-            0xff0000
+            0xffff0000,
+            0xffffff00,
+            0xff00ff00,
+            0xff00ffff,
+            0xff0000ff,
+            0xffff00ff,
+            0xffff0000
         };
         int16_t x = backbuffer->scissor_x1 - d - 10;
         int16_t y = backbuffer->scissor_x0 + d * (i + 1);
