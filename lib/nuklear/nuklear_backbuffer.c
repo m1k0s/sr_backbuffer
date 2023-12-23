@@ -30,12 +30,13 @@ static inline pixel_t nk_color_to_pixel(const struct nk_color* c)
     return pack_pixel(c->r, c->g, c->b);
 }
 
-static inline uint32_t nk_color_to_uint32(const struct nk_color* c)
+static inline pixel_argb_t nk_color_to_uint32(const struct nk_color* c)
 {
-    uint32_t r = c->r;
-    uint32_t g = c->g;
-    uint32_t b = c->b;
-    return (r << 16) | (g << 8) | (b << 0);
+    pixel_argb_t r = c->r;
+    pixel_argb_t g = c->g;
+    pixel_argb_t b = c->b;
+    pixel_argb_t a = c->a;
+    return (a << 24) | (r << 16) | (g << 8) | (b << 0);
 }
 
 NK_API void nk_backbuffer_render(struct nk_context* context, backbuffer_t* backbuffer)

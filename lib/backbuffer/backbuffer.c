@@ -1169,6 +1169,20 @@ static fixed_t backbuffer_interpolate_pair(backbuffer_t* backbuffer, fixed_t h, 
     return 0;
 }
 
+static void interpolate_line_XYRGBA(backbuffer_t* backbuffer, fixed_t x0, fixed_t y0, fixed_t x1, interpolator_fixed_t* i, void* data)
+{
+    uint16_t pitch = backbuffer->pitch;
+    uint8_t* buffer = backbuffer->buffer;
+    buffer += pitch * FIXED_TO_INT32(y0);
+    buffer += sizeof(pixel_t) * FIXED_TO_INT32(x0);
+
+    fixed_t* v = i->v;
+    for (; x0 <= x1; x0 += FIXED_1, buffer += sizeof(pixel_t), interpolator_step4(i))
+    {
+        *(pixel_t*)buffer = pack_pixel_fixed_blended(v[0], v[1], v[2], v[3], *(pixel_t*)buffer);
+    }
+}
+
 static void interpolate_line_XYRGB(backbuffer_t* backbuffer, fixed_t x0, fixed_t y0, fixed_t x1, interpolator_fixed_t* i, void* data)
 {
     uint16_t pitch = backbuffer->pitch;
@@ -1183,7 +1197,7 @@ static void interpolate_line_XYRGB(backbuffer_t* backbuffer, fixed_t x0, fixed_t
     }
 }
 
-void backbuffer_fill_rect_multi_color(backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h, uint32_t tl, uint32_t tr, uint32_t bl, uint32_t br)
+void backbuffer_fill_rect_multi_color(backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h, pixel_argb_t tl, pixel_argb_t tr, pixel_argb_t bl, pixel_argb_t br)
 {
     assert(backbuffer != NULL && (backbuffer->type & backbuffer_type_bitmap) == 0);
 
@@ -1216,16 +1230,25 @@ void backbuffer_fill_rect_multi_color(backbuffer_t* backbuffer, int16_t x, int16
     fixed_t _x1 = INT32_TO_FIXED(x1);
     fixed_t _y1 = INT32_TO_FIXED(y1);
 
-    fixed_t left0[] = { _x0, _y0, INT32_TO_FIXED((tl >> 16) & 0xff), INT32_TO_FIXED((tl >> 8) & 0xff), INT32_TO_FIXED((tl >> 0) & 0xff) };
-    fixed_t left1[] = { _x0, _y1, INT32_TO_FIXED((bl >> 16) & 0xff), INT32_TO_FIXED((bl >> 8) & 0xff), INT32_TO_FIXED((bl >> 0) & 0xff) };
-    fixed_t right0[] = { _x1, _y0, INT32_TO_FIXED((tr >> 16) & 0xff), INT32_TO_FIXED((tr >> 8) & 0xff), INT32_TO_FIXED((tr >> 0) & 0xff) };
-    fixed_t right1[] = { _x1, _y1, INT32_TO_FIXED((br >> 16) & 0xff), INT32_TO_FIXED((br >> 8) & 0xff), INT32_TO_FIXED((br >> 0) & 0xff) };
+    fixed_t left0[6] = { _x0, _y0, INT32_TO_FIXED((tl >> 16) & 0xff), INT32_TO_FIXED((tl >> 8) & 0xff), INT32_TO_FIXED((tl >> 0) & 0xff), INT32_TO_FIXED((tl >> 24) & 0xff) };
+    fixed_t left1[6] = { _x0, _y1, INT32_TO_FIXED((bl >> 16) & 0xff), INT32_TO_FIXED((bl >> 8) & 0xff), INT32_TO_FIXED((bl >> 0) & 0xff), INT32_TO_FIXED((bl >> 24) & 0xff) };
+    fixed_t right0[6] = { _x1, _y0, INT32_TO_FIXED((tr >> 16) & 0xff), INT32_TO_FIXED((tr >> 8) & 0xff), INT32_TO_FIXED((tr >> 0) & 0xff), INT32_TO_FIXED((tr >> 24) & 0xff) };
+    fixed_t right1[6] = { _x1, _y1, INT32_TO_FIXED((br >> 16) & 0xff), INT32_TO_FIXED((br >> 8) & 0xff), INT32_TO_FIXED((br >> 0) & 0xff), INT32_TO_FIXED((br >> 24) & 0xff) };
 
     fixed_t _h = _y1 - _y0;
-    interpolator_fixed_t left; interpolator_initialize(&left, sizeof(left0) / sizeof(left0[0]), _h, left0, left1);
-    interpolator_fixed_t right; interpolator_initialize(&right, sizeof(right0) / sizeof(right0[0]), _h, right0, right1);
-
-    interpolate_pair(backbuffer, _h, &left, &right, interpolate_line_XYRGB, NULL);
+    
+    if (left0[5] < FIXED_255 || left1[5] < FIXED_255 || right0[5] < FIXED_255 || right1[5] < FIXED_255)
+    {
+        interpolator_fixed_t left; interpolator_initialize(&left, 6, _h, left0, left1);
+        interpolator_fixed_t right; interpolator_initialize(&right, 6, _h, right0, right1);
+        interpolate_pair(backbuffer, _h, &left, &right, interpolate_line_XYRGBA, NULL);
+    }
+    else
+    {
+        interpolator_fixed_t left; interpolator_initialize(&left, 5, _h, left0, left1);
+        interpolator_fixed_t right; interpolator_initialize(&right, 5, _h, right0, right1);
+        interpolate_pair(backbuffer, _h, &left, &right, interpolate_line_XYRGB, NULL);
+    }
 }
 
 void backbuffer_interpolate_triangle(backbuffer_t* backbuffer, uint16_t n, fixed_t* v0, fixed_t* v1, fixed_t* v2, interpolate_scanline_t interpolate_scanline, void* data)

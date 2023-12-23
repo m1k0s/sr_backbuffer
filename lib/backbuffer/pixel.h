@@ -11,6 +11,8 @@ extern "C" {
 #define PIXEL_565
 //#define PIXEL_565_SWAP
 
+typedef uint32_t pixel_argb_t;
+
 #if defined(PIXEL_888)
 typedef uint32_t pixel_t;
 #elif defined(PIXEL_565) || defined(PIXEL_565_SWAP16)
@@ -57,19 +59,6 @@ static inline pixel_t pack_pixel(uint8_t r, uint8_t g, uint8_t b)
 #endif
 }
 
-static inline pixel_t pack_pixel_fixed(fixed_t r, fixed_t g, fixed_t b)
-{
-    pixel_t R = r >> (FIXED_SHIFT + 8 - pixel_size_r);
-    pixel_t G = g >> (FIXED_SHIFT + 8 - pixel_size_g);
-    pixel_t B = b >> (FIXED_SHIFT + 8 - pixel_size_b);
-    pixel_t color = (R << pixel_shift_r) | (G << pixel_shift_g) | (B << pixel_shift_b);
-#if defined(PIXEL_565_SWAP16)
-    return __builtin_bswap16(color);
-#else
-    return color;
-#endif
-}
-
 static inline void unpack_pixel(pixel_t p, uint8_t* r, uint8_t* g, uint8_t* b)
 {
 #if defined(PIXEL_565_SWAP16)
@@ -83,6 +72,41 @@ static inline void unpack_pixel(pixel_t p, uint8_t* r, uint8_t* g, uint8_t* b)
     *r = R << (8 - pixel_size_r);
     *g = G << (8 - pixel_size_g);
     *b = B << (8 - pixel_size_b);
+}
+
+static inline pixel_t pack_pixel_fixed(fixed_t r, fixed_t g, fixed_t b)
+{
+    pixel_t R = r >> (FIXED_SHIFT + 8 - pixel_size_r);
+    pixel_t G = g >> (FIXED_SHIFT + 8 - pixel_size_g);
+    pixel_t B = b >> (FIXED_SHIFT + 8 - pixel_size_b);
+    pixel_t color = (R << pixel_shift_r) | (G << pixel_shift_g) | (B << pixel_shift_b);
+#if defined(PIXEL_565_SWAP16)
+    return __builtin_bswap16(color);
+#else
+    return color;
+#endif
+}
+
+static inline pixel_t pack_pixel_fixed_blended(fixed_t r, fixed_t g, fixed_t b, fixed_t a, pixel_t src)
+{
+    uint8_t src_r;
+    uint8_t src_g;
+    uint8_t src_b;
+    unpack_pixel(src, &src_r, &src_g, &src_b);
+    pixel_t A = FIXED_TO_INT32(a);
+    pixel_t inv_A = 255 - A;
+    pixel_t R = FIXED_TO_INT32(r) * A + (pixel_t)src_r * inv_A;
+    pixel_t G = FIXED_TO_INT32(g) * A + (pixel_t)src_g * inv_A;
+    pixel_t B = FIXED_TO_INT32(b) * A + (pixel_t)src_b * inv_A;
+    R >>= 8 + 8 - pixel_size_r;
+    G >>= 8 + 8 - pixel_size_g;
+    B >>= 8 + 8 - pixel_size_b;
+    pixel_t color = (R << pixel_shift_r) | (G << pixel_shift_g) | (B << pixel_shift_b);
+#if defined(PIXEL_565_SWAP16)
+    return __builtin_bswap16(color);
+#else
+    return color;
+#endif
 }
 
 #define PIXEL_BLACK pack_pixel(0, 0, 0)
