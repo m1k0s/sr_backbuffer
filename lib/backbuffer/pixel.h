@@ -87,20 +87,16 @@ static inline pixel_t pack_pixel_fixed(fixed_t r, fixed_t g, fixed_t b)
 #endif
 }
 
-static inline pixel_t pack_pixel_fixed_blended(fixed_t r, fixed_t g, fixed_t b, fixed_t a, pixel_t src)
+static inline pixel_t pack_pixel_fixed_blend_premult_alpha(fixed_t r_a, fixed_t g_a, fixed_t b_a, fixed_t inv_a, pixel_t src)
 {
     uint8_t src_r;
     uint8_t src_g;
     uint8_t src_b;
     unpack_pixel(src, &src_r, &src_g, &src_b);
-    pixel_t A = FIXED_TO_INT32(a);
-    pixel_t inv_A = 255 - A;
-    pixel_t R = FIXED_TO_INT32(r) * A + (pixel_t)src_r * inv_A;
-    pixel_t G = FIXED_TO_INT32(g) * A + (pixel_t)src_g * inv_A;
-    pixel_t B = FIXED_TO_INT32(b) * A + (pixel_t)src_b * inv_A;
-    R >>= 8 + 8 - pixel_size_r;
-    G >>= 8 + 8 - pixel_size_g;
-    B >>= 8 + 8 - pixel_size_b;
+    pixel_t inv_A = FIXED_TO_INT32(inv_a);
+    pixel_t R = FIXED_TO_INT32(r_a); R += (((pixel_t)src_r * inv_A) >> 8); R >>= 8 - pixel_size_r;
+    pixel_t G = FIXED_TO_INT32(g_a); G += (((pixel_t)src_g * inv_A) >> 8); G >>= 8 - pixel_size_g;
+    pixel_t B = FIXED_TO_INT32(b_a); B += (((pixel_t)src_b * inv_A) >> 8); B >>= 8 - pixel_size_b;
     pixel_t color = (R << pixel_shift_r) | (G << pixel_shift_g) | (B << pixel_shift_b);
 #if defined(PIXEL_565_SWAP16)
     return __builtin_bswap16(color);
