@@ -1179,7 +1179,7 @@ static void interpolate_line_XYRGBA(backbuffer_t* backbuffer, fixed_t x0, fixed_
     fixed_t* v = i->v;
     for (; x0 <= x1; x0 += FIXED_1, buffer += sizeof(pixel_t), interpolator_step4(i))
     {
-        *(pixel_t*)buffer = pack_pixel_fixed_blended(v[0], v[1], v[2], v[3], *(pixel_t*)buffer);
+        *(pixel_t*)buffer = pack_pixel_fixed_blend_premult_alpha(v[0], v[1], v[2], v[3], *(pixel_t*)buffer);
     }
 }
 
@@ -1230,21 +1230,50 @@ void backbuffer_fill_rect_multi_color(backbuffer_t* backbuffer, int16_t x, int16
     fixed_t _x1 = INT32_TO_FIXED(x1);
     fixed_t _y1 = INT32_TO_FIXED(y1);
 
-    fixed_t left0[6] = { _x0, _y0, INT32_TO_FIXED((tl >> 16) & 0xff), INT32_TO_FIXED((tl >> 8) & 0xff), INT32_TO_FIXED((tl >> 0) & 0xff), INT32_TO_FIXED((tl >> 24) & 0xff) };
-    fixed_t left1[6] = { _x0, _y1, INT32_TO_FIXED((bl >> 16) & 0xff), INT32_TO_FIXED((bl >> 8) & 0xff), INT32_TO_FIXED((bl >> 0) & 0xff), INT32_TO_FIXED((bl >> 24) & 0xff) };
-    fixed_t right0[6] = { _x1, _y0, INT32_TO_FIXED((tr >> 16) & 0xff), INT32_TO_FIXED((tr >> 8) & 0xff), INT32_TO_FIXED((tr >> 0) & 0xff), INT32_TO_FIXED((tr >> 24) & 0xff) };
-    fixed_t right1[6] = { _x1, _y1, INT32_TO_FIXED((br >> 16) & 0xff), INT32_TO_FIXED((br >> 8) & 0xff), INT32_TO_FIXED((br >> 0) & 0xff), INT32_TO_FIXED((br >> 24) & 0xff) };
+    fixed_t left0[6] =  { _x0, _y0, (tl >> 16) & 0xff, (tl >> 8) & 0xff, (tl >> 0) & 0xff, (tl >> 24) & 0xff };
+    fixed_t left1[6] =  { _x0, _y1, (bl >> 16) & 0xff, (bl >> 8) & 0xff, (bl >> 0) & 0xff, (bl >> 24) & 0xff };
+    fixed_t right0[6] = { _x1, _y0, (tr >> 16) & 0xff, (tr >> 8) & 0xff, (tr >> 0) & 0xff, (tr >> 24) & 0xff };
+    fixed_t right1[6] = { _x1, _y1, (br >> 16) & 0xff, (br >> 8) & 0xff, (br >> 0) & 0xff, (br >> 24) & 0xff };
 
     fixed_t _h = _y1 - _y0;
     
-    if (left0[5] < FIXED_255 || left1[5] < FIXED_255 || right0[5] < FIXED_255 || right1[5] < FIXED_255)
+    if (left0[5] < 255 || left1[5] < 255 || right0[5] < 255 || right1[5] < 255)
     {
+        // Premultiplied alpha. Rather than interpolating R, G, B, A
+        // interpolate R * A, G * A, B * A, 255 - A
+        // Means when we come to blend we do 3 less multiplies and
+        // one less addition per pixel
+        left0[2] *=  left0[5];        left0[2] <<= FIXED_SHIFT - 8;
+        left0[3] *=  left0[5];        left0[3] <<= FIXED_SHIFT - 8;
+        left0[4] *=  left0[5];        left0[4] <<= FIXED_SHIFT - 8;
+        left0[5] =   255 - left0[5];  left0[5] =   INT32_TO_FIXED(left0[5]);
+        
+        left1[2] *=  left1[5];        left1[2] <<= FIXED_SHIFT - 8;
+        left1[3] *=  left1[5];        left1[3] <<= FIXED_SHIFT - 8;
+        left1[4] *=  left1[5];        left1[4] <<= FIXED_SHIFT - 8;
+        left1[5] =   255 - left1[5];  left1[5] =   INT32_TO_FIXED(left1[5]);
+        
+        right0[2] *= right0[5];       right0[2] <<= FIXED_SHIFT - 8;
+        right0[3] *= right0[5];       right0[3] <<= FIXED_SHIFT - 8;
+        right0[4] *= right0[5];       right0[4] <<= FIXED_SHIFT - 8;
+        right0[5] =  255 - right0[5]; right0[5] =   INT32_TO_FIXED(right0[5]);
+        
+        right1[2] *= right1[5];       right1[2] <<= FIXED_SHIFT - 8;
+        right1[3] *= right1[5];       right1[3] <<= FIXED_SHIFT - 8;
+        right1[4] *= right1[5];       right1[4] <<= FIXED_SHIFT - 8;
+        right1[5] =  255 - right1[5]; right1[5] =   INT32_TO_FIXED(right1[5]);
+
         interpolator_fixed_t left; interpolator_initialize(&left, 6, _h, left0, left1);
         interpolator_fixed_t right; interpolator_initialize(&right, 6, _h, right0, right1);
         interpolate_pair(backbuffer, _h, &left, &right, interpolate_line_XYRGBA, NULL);
     }
     else
     {
+        left0[2] =  INT32_TO_FIXED(left0[2]);  left0[3] =  INT32_TO_FIXED(left0[3]);  left0[4] =  INT32_TO_FIXED(left0[4]);  left0[5] =  INT32_TO_FIXED(left0[5]);
+        left1[2] =  INT32_TO_FIXED(left1[2]);  left1[3] =  INT32_TO_FIXED(left1[3]);  left1[4] =  INT32_TO_FIXED(left1[4]);  left1[5] =  INT32_TO_FIXED(left1[5]);
+        right0[2] = INT32_TO_FIXED(right0[2]); right0[3] = INT32_TO_FIXED(right0[3]); right0[4] = INT32_TO_FIXED(right0[4]); right0[5] = INT32_TO_FIXED(right0[5]);
+        right1[2] = INT32_TO_FIXED(right1[2]); right1[3] = INT32_TO_FIXED(right1[3]); right1[4] = INT32_TO_FIXED(right1[4]); right1[5] = INT32_TO_FIXED(right1[5]);
+        
         interpolator_fixed_t left; interpolator_initialize(&left, 5, _h, left0, left1);
         interpolator_fixed_t right; interpolator_initialize(&right, 5, _h, right0, right1);
         interpolate_pair(backbuffer, _h, &left, &right, interpolate_line_XYRGB, NULL);
