@@ -9,6 +9,14 @@
 extern "C" {
 #endif
 
+typedef enum
+{
+    backbuffer_type_pixmap = 1 << 0,
+    backbuffer_type_bitmap = 1 << 1,
+    backbuffer_type_external = 1 << 7
+} backbuffer_type_t;
+
+
 typedef struct
 {
     uint8_t* buffer;
@@ -22,7 +30,7 @@ typedef struct
     int16_t scissor_x1;
     int16_t scissor_y1;
 
-    bool buffer_external;
+    backbuffer_type_t type;
 } backbuffer_t;
 
 backbuffer_t* backbuffer_bitmap_create(uint16_t w, uint16_t h, uint8_t* bitmap_data);
@@ -56,8 +64,7 @@ void backbuffer_draw_polyline(backbuffer_t* backbuffer, const int16_t* coords, u
 void backbuffer_draw_polygon(backbuffer_t* backbuffer, const int16_t* coords, uint16_t count, pixel_t color);
 void backbuffer_fill_polygon(backbuffer_t* backbuffer, const int16_t* coords, uint16_t count, pixel_t color);
 
-void backbuffer_draw_bitmap(backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h, backbuffer_t* bitmap, pixel_t color);
-void backbuffer_draw_pixmap(backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h, backbuffer_t* pixmap);
+void backbuffer_draw_backbuffer(backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h, backbuffer_t* image, pixel_t color);
 
 void backbuffer_draw_text(backbuffer_t* backbuffer, uint16_t length, const char* text, int16_t x, int16_t y, uint16_t w, uint16_t h, const font_t* const font, pixel_t color);
 

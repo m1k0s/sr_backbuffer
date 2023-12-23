@@ -47,7 +47,7 @@ void setup(void)
 
     pixmap = backbuffer_pixmap_create(gear_width + 4, gear_height + 4, NULL);
     backbuffer_clear(pixmap, PIXEL_CYAN);
-    backbuffer_draw_bitmap(pixmap, 2, 2, bitmap->width, bitmap->height, bitmap, PIXEL_MAGENTA);
+    backbuffer_draw_backbuffer(pixmap, 2, 2, bitmap->width, bitmap->height, bitmap, PIXEL_MAGENTA);
     
     test_nuklear_setup(font);
 }
