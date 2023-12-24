@@ -726,6 +726,98 @@ void backbuffer_fill_circle(backbuffer_t* backbuffer, int16_t x, int16_t y, uint
     }
 }
 
+void backbuffer_draw_rect_rounded(backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t radius, pixel_t color)
+{
+    assert(backbuffer != NULL && (backbuffer->type & backbuffer_type_bitmap) == 0);
+
+    if (w == 0 || h == 0)
+    {
+        return;
+    }
+    
+    uint16_t size = w < h ? w : h;
+    
+    if (radius * 2 > size)
+    {
+        radius = size / 2;
+    }
+
+    if (radius == 0)
+    {
+        backbuffer_draw_rect(backbuffer, x, y, w, h, color);
+        return;
+    }
+    
+    int16_t x0 = x;
+    int16_t y0 = y;
+    int16_t x1 = x + w - 1;
+    int16_t y1 = y + h - 1;
+
+    void (*draw_line_horizontal)(backbuffer_t*, int16_t, int16_t, int16_t, pixel_t);
+    void (*draw_line_vertical)(backbuffer_t*, int16_t, int16_t, int16_t, pixel_t);
+    void (*draw_pixel)(backbuffer_t*, int16_t, int16_t, pixel_t);
+
+    switch (backbuffer_clip_rect(backbuffer, &x0, &y0, &x1, &y1, false))
+    {
+    case clip_accept:
+        draw_line_horizontal = &backbuffer_draw_line_horizontal_fast;
+        draw_line_vertical = &backbuffer_draw_line_vertical_fast;
+        draw_pixel = &backbuffer_draw_pixel_fast;
+        break;
+    case clip_clip:
+        draw_line_horizontal = &backbuffer_draw_line_horizontal;
+        draw_line_vertical = &backbuffer_draw_line_vertical;
+        draw_pixel = &backbuffer_draw_pixel;
+        break;
+    case clip_reject:
+        return;
+    }
+
+    int16_t _x0 = x0 + radius;
+    int16_t _y0 = y0 + radius;
+    int16_t _x1 = x1 - radius;
+    int16_t _y1 = y1 - radius;
+    
+    draw_line_horizontal(backbuffer, _x0, y0, _x1, color);
+    draw_line_horizontal(backbuffer, _x0, y1, _x1, color);
+    draw_line_vertical(backbuffer, x0, _y0, _y1, color);
+    draw_line_vertical(backbuffer, x1, _y0, _y1, color);
+    
+    if (radius == 1)
+    {
+        return;
+    }
+    
+    int16_t dec = 3 - 2 * radius;
+
+    for(uint16_t h = 0, v = radius; h <= v; ++h)
+    {
+        int16_t line = _y0 - v;
+
+        draw_pixel(backbuffer, _x0 - h, line, color);
+        draw_pixel(backbuffer, _x1 + h, line, color);
+
+        line = _y1 + v;
+
+        draw_pixel(backbuffer, _x0 - h, line, color);
+        draw_pixel(backbuffer, _x1 + h, line, color);
+
+        line = _y0 - h;
+
+        draw_pixel(backbuffer, _x0 - v, line, color);
+        draw_pixel(backbuffer, _x1 + v, line, color);
+
+        line = _y1 + h;
+
+        draw_pixel(backbuffer, _x0 - v, line, color);
+        draw_pixel(backbuffer, _x1 + v, line, color);
+
+        if(dec >= 0) dec += 4 - 4 * (v--);
+
+        dec += 4 * h + 6;
+    }
+}
+
 static uint16_t compute_arc_polygon(int16_t coords[MAX_POLY_CORNERS << 1], int16_t cx, int16_t cy, uint16_t radius, fixed_t a_min, fixed_t a_max, bool close)
 {
     a_min = a_min % FIXED_360; if (a_min < 0) a_min += FIXED_360;
