@@ -1,4 +1,5 @@
 #include <stdlib.h>
+#include <assert.h>
 #include "display.h"
 
 display_t* display_alloc(display_destroy_t destroy, display_present_t present)
