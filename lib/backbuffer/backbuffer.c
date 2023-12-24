@@ -36,6 +36,16 @@ static void edge_step(edge_t* e)
     ++e->y;
 }
 
+#if INTERPOLATOR_MAX_SIZE <= 8
+#define DUFFS_INIT
+#define DUFFS_PRE
+#define DUFFS_POST
+#else
+#define DUFFS_INIT int16_t c = (n + 7) >> 3;
+#define DUFFS_PRE do {
+#define DUFFS_POST } while (--c > 0);
+#endif
+
 void interpolator_initialize(interpolator_fixed_t* i, uint16_t n, fixed_t d, fixed_t* v0, fixed_t* v1)
 {
     assert(n <= INTERPOLATOR_MAX_SIZE);
@@ -47,37 +57,36 @@ void interpolator_initialize(interpolator_fixed_t* i, uint16_t n, fixed_t d, fix
     // d is typically screen space; a very "high" epsilon here
     // means 1 / d will be relatively small (e.g. 1/0.125 = 8)
     // leaving us more of the fixed point range to play with
-	int16_t c = (n + 7) >> 3;
     const fixed_t EPSILON = FLOAT_TO_FIXED(0.125f);
     if (-EPSILON < d && d < EPSILON)
     {
+        DUFFS_INIT
         switch (n & 7)
         {
-        case 0: do{ *v++ = *v0++; *s++ = 0;
-        case 7:     *v++ = *v0++; *s++ = 0;
-        case 6:     *v++ = *v0++; *s++ = 0;
-        case 5:     *v++ = *v0++; *s++ = 0;
-        case 4:     *v++ = *v0++; *s++ = 0;
-        case 3:     *v++ = *v0++; *s++ = 0;
-        case 2:     *v++ = *v0++; *s++ = 0;
-        case 1:     *v   = *v0;   *s   = 0;
-				} while (--c > 0);
+        case 0: DUFFS_PRE *v++ = *v0++; *s++ = 0;
+        case 7:           *v++ = *v0++; *s++ = 0;
+        case 6:           *v++ = *v0++; *s++ = 0;
+        case 5:           *v++ = *v0++; *s++ = 0;
+        case 4:           *v++ = *v0++; *s++ = 0;
+        case 3:           *v++ = *v0++; *s++ = 0;
+        case 2:           *v++ = *v0++; *s++ = 0;
+        case 1:           *v   = *v0;   *s   = 0; DUFFS_POST
         }
     }
     else
     {
         fixed_t r = FIXED_DIV(FIXED_1, d);
+        DUFFS_INIT
         switch (n & 7)
         {
-		case 0: do{ *v++ = *v0; *s++ = FIXED_MUL(*v1++ - *v0++, r);
-        case 7:     *v++ = *v0; *s++ = FIXED_MUL(*v1++ - *v0++, r);
-        case 6:     *v++ = *v0; *s++ = FIXED_MUL(*v1++ - *v0++, r);
-        case 5:     *v++ = *v0; *s++ = FIXED_MUL(*v1++ - *v0++, r);
-        case 4:     *v++ = *v0; *s++ = FIXED_MUL(*v1++ - *v0++, r);
-        case 3:     *v++ = *v0; *s++ = FIXED_MUL(*v1++ - *v0++, r);
-        case 2:     *v++ = *v0; *s++ = FIXED_MUL(*v1++ - *v0++, r);
-        case 1:     *v   = *v0; *s   = FIXED_MUL(*v1 - *v0,     r);
-				} while (--c > 0);
+		case 0: DUFFS_PRE *v++ = *v0; *s++ = FIXED_MUL(*v1++ - *v0++, r);
+        case 7:           *v++ = *v0; *s++ = FIXED_MUL(*v1++ - *v0++, r);
+        case 6:           *v++ = *v0; *s++ = FIXED_MUL(*v1++ - *v0++, r);
+        case 5:           *v++ = *v0; *s++ = FIXED_MUL(*v1++ - *v0++, r);
+        case 4:           *v++ = *v0; *s++ = FIXED_MUL(*v1++ - *v0++, r);
+        case 3:           *v++ = *v0; *s++ = FIXED_MUL(*v1++ - *v0++, r);
+        case 2:           *v++ = *v0; *s++ = FIXED_MUL(*v1++ - *v0++, r);
+        case 1:           *v   = *v0; *s   = FIXED_MUL(*v1 - *v0,     r); DUFFS_POST
         }
     }
 }
@@ -86,18 +95,18 @@ void interpolator_step(interpolator_fixed_t* i)
 {
     fixed_t* v = i->v;
     fixed_t* s = i->s;
-	int16_t c = (i->n + 7) >> 3;
+
+    DUFFS_INIT
     switch (i->n & 7)
     {
-    case 0: do{ *v++ += *s++;
-    case 7:     *v++ += *s++;
-    case 6:     *v++ += *s++;
-    case 5:     *v++ += *s++;
-    case 4:     *v++ += *s++;
-    case 3:     *v++ += *s++;
-    case 2:     *v++ += *s++;
-    case 1:     *v   += *s;
-			} while (--c > 0);
+    case 0: DUFFS_PRE *v++ += *s++;
+    case 7:           *v++ += *s++;
+    case 6:           *v++ += *s++;
+    case 5:           *v++ += *s++;
+    case 4:           *v++ += *s++;
+    case 3:           *v++ += *s++;
+    case 2:           *v++ += *s++;
+    case 1:           *v   += *s; DUFFS_POST
     }
 }
 
@@ -1169,33 +1178,6 @@ static fixed_t backbuffer_interpolate_pair(backbuffer_t* backbuffer, fixed_t h, 
     return 0;
 }
 
-static void interpolate_line_XYRGBA(backbuffer_t* backbuffer, fixed_t x0, fixed_t y0, fixed_t x1, interpolator_fixed_t* i, void* data)
-{
-    uint16_t pitch = backbuffer->pitch;
-    uint8_t* buffer = backbuffer->buffer;
-    buffer += pitch * FIXED_TO_INT32(y0);
-    buffer += sizeof(pixel_t) * FIXED_TO_INT32(x0);
-
-    fixed_t* v = i->v;
-    for (; x0 <= x1; x0 += FIXED_1, buffer += sizeof(pixel_t), interpolator_step4(i))
-    {
-        *(pixel_t*)buffer = pack_pixel_fixed_blend_premult_alpha(v[0], v[1], v[2], v[3], *(pixel_t*)buffer);
-    }
-}
-
-static void interpolate_line_XYRGB(backbuffer_t* backbuffer, fixed_t x0, fixed_t y0, fixed_t x1, interpolator_fixed_t* i, void* data)
-{
-    uint16_t pitch = backbuffer->pitch;
-    uint8_t* buffer = backbuffer->buffer;
-    buffer += pitch * FIXED_TO_INT32(y0);
-    buffer += sizeof(pixel_t) * FIXED_TO_INT32(x0);
-
-    fixed_t* v = i->v;
-    for (; x0 <= x1; x0 += FIXED_1, buffer += sizeof(pixel_t), interpolator_step3(i))
-    {
-        *(pixel_t*)buffer = pack_pixel_fixed(v[0], v[1], v[2]);
-    }
-}
 
 void backbuffer_fill_rect_multi_color(backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h, pixel_argb_t tl, pixel_argb_t tr, pixel_argb_t bl, pixel_argb_t br)
 {
@@ -1239,10 +1221,11 @@ void backbuffer_fill_rect_multi_color(backbuffer_t* backbuffer, int16_t x, int16
     
     if (left0[5] < 255 || left1[5] < 255 || right0[5] < 255 || right1[5] < 255)
     {
-        // Premultiplied alpha. Rather than interpolating R, G, B, A
+        // Premultiplied alpha.
+        // Rather than interpolating R, G, B, A
         // interpolate R * A, G * A, B * A, 255 - A
-        // Means when we come to blend we do 3 less multiplies and
-        // one less addition per pixel
+        // Means when we come to blend we do 3 less multiplies
+        // and one less addition per pixel.
         left0[2] *=  left0[5];        left0[2] <<= FIXED_SHIFT - 8;
         left0[3] *=  left0[5];        left0[3] <<= FIXED_SHIFT - 8;
         left0[4] *=  left0[5];        left0[4] <<= FIXED_SHIFT - 8;
@@ -1265,7 +1248,7 @@ void backbuffer_fill_rect_multi_color(backbuffer_t* backbuffer, int16_t x, int16
 
         interpolator_fixed_t left; interpolator_initialize(&left, 6, _h, left0, left1);
         interpolator_fixed_t right; interpolator_initialize(&right, 6, _h, right0, right1);
-        interpolate_pair(backbuffer, _h, &left, &right, interpolate_line_XYRGBA, NULL);
+        interpolate_pair(backbuffer, _h, &left, &right, interpolate_line_XYRGBA_premult, NULL);
     }
     else
     {
