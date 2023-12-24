@@ -1,5 +1,6 @@
 #pragma once
 
+#include <stdbool.h>
 #include "display.h"
 
 #ifdef  __cplusplus

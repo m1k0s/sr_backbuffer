@@ -1,6 +1,5 @@
 #pragma once
 
-#include <assert.h>
 #include "backbuffer.h"
 
 #ifdef  __cplusplus

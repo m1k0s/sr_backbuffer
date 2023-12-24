@@ -159,6 +159,7 @@
 		F79849602B129841009123FE /* backbuffer */ = {
 			isa = PBXGroup;
 			children = (
+				F79905ED2B38307200BAD48A /* backbuffer_interpolators.h */,
 				F79849622B129850009123FE /* backbuffer.c */,
 				F79849672B129850009123FE /* backbuffer.h */,
 				F798496B2B136B02009123FE /* display.c */,

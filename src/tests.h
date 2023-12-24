@@ -1,19 +1,5 @@
 #include "backbuffer.h"
 
-static void interpolate_line_XYRGB(backbuffer_t* backbuffer, fixed_t x0, fixed_t y0, fixed_t x1, interpolator_fixed_t* i, void* data)
-{
-    uint16_t pitch = backbuffer->pitch;
-    uint8_t* buffer = backbuffer->buffer;
-    buffer += pitch * FIXED_TO_INT32(y0);
-    buffer += sizeof(pixel_t) * FIXED_TO_INT32(x0);
-
-    fixed_t* v = i->v;
-    for (; x0 <= x1; x0 += FIXED_1, buffer += sizeof(pixel_t), interpolator_step3(i))
-    {
-        *(pixel_t*)buffer = pack_pixel_fixed(v[0], v[1], v[2]);
-    }
-}
-
 static inline void TR(fixed_t* v, fixed_t tx, fixed_t ty, fixed_t sina, fixed_t cosa)
 {
     fixed_t x = v[0];

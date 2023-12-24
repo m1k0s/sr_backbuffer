@@ -1,6 +1,6 @@
 #include <SDL2/SDL.h>
-#include "display.h"
-#include "backbuffer.h"
+#include <assert.h>
+#include "sdl_display.h"
 
 typedef struct {
     SDL_Window* window;
