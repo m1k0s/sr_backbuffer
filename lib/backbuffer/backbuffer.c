@@ -561,34 +561,14 @@ void backbuffer_draw_rect(backbuffer_t* backbuffer, int16_t x, int16_t y, uint16
         return;
     }
 
-    if (x1 - x0 > 1)
-    {
-        draw_line_horizontal(backbuffer, x0, y0, x1, color);
-        if (y1 > y0)
-        {
-            draw_line_horizontal(backbuffer, x0, y1, x1, color);
+    draw_line_horizontal(backbuffer, x0, y0, x1, color);
+    draw_line_horizontal(backbuffer, x0, y1, x1, color);
 
-            ++y0;
-            --y1;
+    ++y0;
+    --y1;
 
-            if (y1 >= y0)
-            {
-                draw_line_vertical(backbuffer, x0, y0, y1, color);
-                if (x1 > x0)
-                {
-                    draw_line_vertical(backbuffer, x1, y0, y1, color);
-                }
-            }
-        }
-    }
-    else if (y1 >= y0)
-    {
-        draw_line_vertical(backbuffer, x0, y0, y1, color);
-        if (x1 > x0)
-        {
-            draw_line_vertical(backbuffer, x1, y0, y1, color);
-        }
-    }
+    draw_line_vertical(backbuffer, x0, y0, y1, color);
+    draw_line_vertical(backbuffer, x1, y0, y1, color);
 }
 
 void backbuffer_fill_rect(backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h, pixel_t color)
