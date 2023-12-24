@@ -16,7 +16,6 @@ typedef enum
     backbuffer_type_external = 1 << 7
 } backbuffer_type_t;
 
-
 typedef struct
 {
     uint8_t* buffer;
