@@ -147,9 +147,11 @@ void render(const state_t* state, uint32_t delta_ms)
     {
         char buffer[5];
         snprintf(buffer, sizeof(buffer), "%4d", (int32_t)(state->fps + 0.5f));
+        int16_t x;
+        int16_t y;
         uint16_t width;
         uint16_t height;
-        font_text_bounds(font, 4, buffer, &width, &height);
+        font_text_bounds(font, 4, buffer, &x, &y, &width, &height);
         backbuffer_draw_text(backbuffer, 4, buffer, backbuffer->scissor_x1 - width, backbuffer->scissor_y0 + font->baseline, width, height, font, PIXEL_YELLOW);
     }
 
