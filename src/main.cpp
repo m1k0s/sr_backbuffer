@@ -135,7 +135,8 @@ void render(const state_t* state, uint32_t delta_ms)
 
     assert(display != NULL);
     backbuffer_t* backbuffer = display->backbuffer;
-//    static pixel_t bg = pack_pixel(26, 46, 255);
+    
+//    static pixel_t bg = pack_pixel(50, 60, 60);
     pixel_t bg = test_nuklear_update();
     
     backbuffer_clear(backbuffer, bg);
