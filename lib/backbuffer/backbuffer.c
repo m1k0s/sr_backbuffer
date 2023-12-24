@@ -1784,9 +1784,16 @@ void backbuffer_draw_text(backbuffer_t* backbuffer, uint16_t length, const char*
         return;
     }
 
+    int16_t tx;
+    int16_t ty;
     if (w == 0 || h == 0)
     {
-        font_text_bounds(font, length, text, &w, &h);
+        font_text_bounds(font, length, text, &tx, &ty, &w, &h);
+    }
+    else
+    {
+        tx = 0;
+        ty = 0;
     }
 
     assert(text != NULL);
@@ -1803,8 +1810,7 @@ void backbuffer_draw_text(backbuffer_t* backbuffer, uint16_t length, const char*
     switch (backbuffer_clip_rect(backbuffer, &x0, &y0, &x1, &y1, true))
     {
     case clip_accept:
-//        draw_glyph = &backbuffer_draw_glyph_concat_bitmaps_fast;
-            draw_glyph = &backbuffer_draw_glyph_concat_bitmaps;
+        draw_glyph = &backbuffer_draw_glyph_concat_bitmaps_fast;
         break;
     case clip_clip:
         draw_glyph = &backbuffer_draw_glyph_concat_bitmaps;
@@ -1814,6 +1820,8 @@ void backbuffer_draw_text(backbuffer_t* backbuffer, uint16_t length, const char*
     }
 
     y += font->baseline;
+    x -= tx;
+    y -= ty;
 
     int16_t x_start = x0;
     for (uint16_t i = 0; i < length; ++i, ++text)

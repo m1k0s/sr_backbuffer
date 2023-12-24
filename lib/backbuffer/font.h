@@ -34,7 +34,7 @@ typedef struct
     font_data_format_t format;  ///< Glyph bitmap data format
 } font_t;
 
-void font_text_bounds(const font_t* const font, uint16_t length, const char* text, uint16_t* w, uint16_t* h);
+void font_text_bounds(const font_t* const font, uint16_t length, const char* text, int16_t* x, int16_t* y, uint16_t* w, uint16_t* h);
 
 #ifndef PROGMEM
 #define PROGMEM

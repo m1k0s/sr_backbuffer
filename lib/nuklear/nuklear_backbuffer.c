@@ -100,8 +100,7 @@ NK_API void nk_backbuffer_render(struct nk_context* context, backbuffer_t* backb
         case NK_COMMAND_TEXT: {
             const struct nk_command_text* t = (const struct nk_command_text*)cmd;
             const font_t* const f = (const font_t* const)t->font->userdata.ptr;
-            backbuffer_draw_text(backbuffer, t->length, t->string, t->x, t->y + f->baseline, t->w, t->h, f, nk_color_to_pixel(&t->foreground));
-//            backbuffer_draw_text(backbuffer, t->length, t->string, t->x, t->y + f->baseline, 0, 0, f, nk_color_to_pixel(&t->foreground));
+            backbuffer_draw_text(backbuffer, t->length, t->string, t->x, t->y + f->baseline, 0, 0, f, nk_color_to_pixel(&t->foreground));
             break; }
         case NK_COMMAND_ARC: {
             const struct nk_command_arc* a = (const struct nk_command_arc *)cmd;
@@ -135,9 +134,11 @@ NK_API void nk_backbuffer_render(struct nk_context* context, backbuffer_t* backb
 
 static float nk_text_width(nk_handle font_handle, float height, const char* text, int len)
 {
+    int16_t x;
+    int16_t y;
     uint16_t w;
     uint16_t h;
-    font_text_bounds((const font_t* const)font_handle.ptr, len, text, &w, &h);
+    font_text_bounds((const font_t* const)font_handle.ptr, len, text, &x, &y, &w, &h);
     return w;
 }
 

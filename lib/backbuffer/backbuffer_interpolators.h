@@ -72,9 +72,9 @@ static inline void interpolator_step6(interpolator_fixed_t* i)
     *v   += *s;
 }
 
-typedef void (*interpolate_scanline_t)(struct backbuffer_t* backbuffer, fixed_t x0, fixed_t y0, fixed_t x1, interpolator_fixed_t* i, void* data);
+typedef void (*interpolate_scanline_t)(backbuffer_t* backbuffer, fixed_t x0, fixed_t y0, fixed_t x1, interpolator_fixed_t* i, void* data);
 
-static void interpolate_line_XYRGBA_premult(backbuffer_t* backbuffer, fixed_t x0, fixed_t y0, fixed_t x1, interpolator_fixed_t* i, void* data)
+static inline void interpolate_line_XYRGBA_premult(backbuffer_t* backbuffer, fixed_t x0, fixed_t y0, fixed_t x1, interpolator_fixed_t* i, void* data)
 {
     uint16_t pitch = backbuffer->pitch;
     uint8_t* buffer = backbuffer->buffer;
@@ -88,7 +88,7 @@ static void interpolate_line_XYRGBA_premult(backbuffer_t* backbuffer, fixed_t x0
     }
 }
 
-static void interpolate_line_XYRGB(backbuffer_t* backbuffer, fixed_t x0, fixed_t y0, fixed_t x1, interpolator_fixed_t* i, void* data)
+static inline void interpolate_line_XYRGB(backbuffer_t* backbuffer, fixed_t x0, fixed_t y0, fixed_t x1, interpolator_fixed_t* i, void* data)
 {
     uint16_t pitch = backbuffer->pitch;
     uint8_t* buffer = backbuffer->buffer;
