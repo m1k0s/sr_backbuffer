@@ -22,7 +22,7 @@ void test_nuklear_teardown(void)
 
 pixel_t test_nuklear_update(void)
 {
-    static nk_colorf bg = { 0.10f, 0.18f, 0.24f, 1.0f };
+    static nk_colorf bg = { 50 / 255.0f, 60 / 255.0f, 60 / 255.0f, 1.0f };
     
     demo(&nk_ctx, &bg);
     calculator(&nk_ctx);
