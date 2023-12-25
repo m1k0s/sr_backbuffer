@@ -812,10 +812,16 @@ void backbuffer_draw_rect_rounded(backbuffer_t* backbuffer, int16_t x, int16_t y
     int16_t _y1 = y1 - radius;
     --radius;
 
-    draw_line_horizontal(backbuffer, _x0, y0, _x1, color);
-    draw_line_horizontal(backbuffer, _x0, y1, _x1, color);
-    draw_line_vertical(backbuffer, x0, _y0, _y1, color);
-    draw_line_vertical(backbuffer, x1, _y0, _y1, color);
+    if (_x0 <= _x1)
+    {
+        draw_line_horizontal(backbuffer, _x0, y0, _x1, color);
+        draw_line_horizontal(backbuffer, _x0, y1, _x1, color);
+    }
+    if (_y0 <= _y1)
+    {
+        draw_line_vertical(backbuffer, x0, _y0, _y1, color);
+        draw_line_vertical(backbuffer, x1, _y0, _y1, color);
+    }
     
     if (radius == 1)
     {
