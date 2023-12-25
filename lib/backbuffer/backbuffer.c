@@ -823,37 +823,27 @@ void backbuffer_draw_rect_rounded(backbuffer_t* backbuffer, int16_t x, int16_t y
         draw_line_vertical(backbuffer, x1, _y0, _y1, color);
     }
     
-    if (radius == 1)
-    {
-        return;
-    }
-    
     --_x0;
     --_y0;
     ++_x1;
     ++_y1;
 
     int16_t dec = 3 - 2 * radius;
-
     for(uint16_t h = 0, v = radius; h <= v; ++h)
     {
         int16_t line = _y0 - v;
-
         draw_pixel(backbuffer, _x0 - h, line, color);
         draw_pixel(backbuffer, _x1 + h, line, color);
 
         line = _y1 + v;
-
         draw_pixel(backbuffer, _x0 - h, line, color);
         draw_pixel(backbuffer, _x1 + h, line, color);
 
         line = _y0 - h;
-
         draw_pixel(backbuffer, _x0 - v, line, color);
         draw_pixel(backbuffer, _x1 + v, line, color);
 
         line = _y1 + h;
-
         draw_pixel(backbuffer, _x0 - v, line, color);
         draw_pixel(backbuffer, _x1 + v, line, color);
 
