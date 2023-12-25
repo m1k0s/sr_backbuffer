@@ -717,6 +717,10 @@ void backbuffer_fill_circle(backbuffer_t* backbuffer, int16_t x, int16_t y, uint
             }
             if (y < y_last)
             {
+                // In this part of the circle (both upper & lower parts) it is
+                // very likely to have multiple steps in x before advancing y.
+                // Keep track of the largest x extent and only draw the segment
+                // when y advances.
                 int16_t _x0 = cx - x_last;
                 int16_t _x1 = cx + x_last;
                 draw_line_horizontal(backbuffer, _x0, cy - y_last, _x1, color);
@@ -733,6 +737,7 @@ void backbuffer_fill_circle(backbuffer_t* backbuffer, int16_t x, int16_t y, uint
         }
         if (y < y_last)
         {
+            // Draw the last segment if the loop exited and y advanced.
             int16_t _x0 = cx - x_last;
             int16_t _x1 = cx + x_last;
             draw_line_horizontal(backbuffer, _x0, cy - y_last, _x1, color);
@@ -800,11 +805,13 @@ void backbuffer_draw_rect_rounded(backbuffer_t* backbuffer, int16_t x, int16_t y
         return;
     }
 
+    ++radius;
     int16_t _x0 = x0 + radius;
     int16_t _y0 = y0 + radius;
     int16_t _x1 = x1 - radius;
     int16_t _y1 = y1 - radius;
-    
+    --radius;
+
     draw_line_horizontal(backbuffer, _x0, y0, _x1, color);
     draw_line_horizontal(backbuffer, _x0, y1, _x1, color);
     draw_line_vertical(backbuffer, x0, _y0, _y1, color);
@@ -815,6 +822,11 @@ void backbuffer_draw_rect_rounded(backbuffer_t* backbuffer, int16_t x, int16_t y
         return;
     }
     
+    --_x0;
+    --_y0;
+    ++_x1;
+    ++_y1;
+
     int16_t dec = 3 - 2 * radius;
 
     for(uint16_t h = 0, v = radius; h <= v; ++h)
