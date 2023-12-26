@@ -1995,16 +1995,9 @@ void backbuffer_draw_text(backbuffer_t* backbuffer, uint16_t length, const char*
         return;
     }
 
-    int16_t tx;
-    int16_t ty;
     if (w == 0 || h == 0)
     {
-        font_text_bounds(font, length, text, &tx, &ty, &w, &h);
-    }
-    else
-    {
-        tx = 0;
-        ty = 0;
+        font_text_size(font, length, text, &w, &h);
     }
 
     assert(text != NULL);
@@ -2031,8 +2024,6 @@ void backbuffer_draw_text(backbuffer_t* backbuffer, uint16_t length, const char*
     }
 
     y += font->baseline;
-    x -= tx;
-    y -= ty;
 
     int16_t x_start = x0;
     for (uint16_t i = 0; i < length; ++i, ++text)

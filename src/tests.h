@@ -199,9 +199,7 @@ void test_text(backbuffer_t* backbuffer, fixed_t sina, fixed_t cosa, const font_
     static uint16_t s_height = 0;
     if (s_width == 0)
     {
-        int16_t x;
-        int16_t y;
-        font_text_bounds(font, s_length, s, &x, &y, &s_width, &s_height);
+        font_text_size(font, s_length, s, &s_width, &s_height);
     }
 
     // backbuffer_draw_text(backbuffer, s_length, s, backbuffer->scissor_x0 + 0, backbuffer->scissor_y0 + 0, s_width, s_height, font, PIXEL_MAGENTA);
