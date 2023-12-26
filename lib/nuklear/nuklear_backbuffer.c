@@ -30,7 +30,7 @@ static inline pixel_t nk_color_to_pixel(const struct nk_color* c)
     return pack_pixel(c->r, c->g, c->b);
 }
 
-static inline pixel_argb_t nk_color_to_uint32(const struct nk_color* c)
+static inline pixel_argb_t nk_color_to_pixel_argb(const struct nk_color* c)
 {
     pixel_argb_t r = c->r;
     pixel_argb_t g = c->g;
@@ -81,7 +81,11 @@ NK_API void nk_backbuffer_render(struct nk_context* context, backbuffer_t* backb
             break; }
         case NK_COMMAND_RECT_MULTI_COLOR: {
             const struct nk_command_rect_multi_color* r = (const struct nk_command_rect_multi_color *)cmd;
-            backbuffer_fill_rect_multi_color(backbuffer, r->x, r->y, r->w, r->h, nk_color_to_uint32(&r->left), nk_color_to_uint32(&r->top), nk_color_to_uint32(&r->bottom), nk_color_to_uint32(&r->right));
+            pixel_argb_t tl = nk_color_to_pixel_argb(&r->left);
+            pixel_argb_t tr = nk_color_to_pixel_argb(&r->top);
+            pixel_argb_t bl = nk_color_to_pixel_argb(&r->bottom);
+            pixel_argb_t br = nk_color_to_pixel_argb(&r->right);
+            backbuffer_fill_rect_multi_color(backbuffer, r->x, r->y, r->w, r->h, tl, tr, bl, br);
             break; }
         case NK_COMMAND_CIRCLE: {
             const struct nk_command_circle* c = (const struct nk_command_circle *)cmd;
