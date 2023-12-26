@@ -822,27 +822,27 @@ void backbuffer_draw_rect_rounded(backbuffer_t* backbuffer, int16_t x, int16_t y
     ++_y1;
 
     int16_t dec = 3 - 2 * radius;
-    for(uint16_t h = 0, v = radius; h <= v; ++h)
+    for(x = 0, y = radius; x <= y; ++x)
     {
-        int16_t line = _y0 - v;
-        draw_pixel(backbuffer, _x0 - h, line, color);
-        draw_pixel(backbuffer, _x1 + h, line, color);
+        int16_t line = _y0 - y;
+        draw_pixel(backbuffer, _x0 - x, line, color);
+        draw_pixel(backbuffer, _x1 + x, line, color);
 
-        line = _y1 + v;
-        draw_pixel(backbuffer, _x0 - h, line, color);
-        draw_pixel(backbuffer, _x1 + h, line, color);
+        line = _y1 + y;
+        draw_pixel(backbuffer, _x0 - x, line, color);
+        draw_pixel(backbuffer, _x1 + x, line, color);
 
-        line = _y0 - h;
-        draw_pixel(backbuffer, _x0 - v, line, color);
-        draw_pixel(backbuffer, _x1 + v, line, color);
+        line = _y0 - x;
+        draw_pixel(backbuffer, _x0 - y, line, color);
+        draw_pixel(backbuffer, _x1 + y, line, color);
 
-        line = _y1 + h;
-        draw_pixel(backbuffer, _x0 - v, line, color);
-        draw_pixel(backbuffer, _x1 + v, line, color);
+        line = _y1 + x;
+        draw_pixel(backbuffer, _x0 - y, line, color);
+        draw_pixel(backbuffer, _x1 + y, line, color);
 
-        if(dec >= 0) dec += 4 - 4 * (v--);
+        if(dec >= 0) dec += 4 - 4 * (y--);
+        dec += 4 * x + 6;
 
-        dec += 4 * h + 6;
     }
 }
 
