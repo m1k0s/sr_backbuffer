@@ -605,8 +605,8 @@ void backbuffer_draw_circle(backbuffer_t* backbuffer, int16_t x, int16_t y, uint
         return;
     }
 
-    int16_t a = (w + 1) / 2;
-    int16_t b = (h + 1) / 2;
+    int16_t a = w / 2;
+    int16_t b = h / 2;
     int16_t cx = x + a;
     int16_t cy = y + b;
 
@@ -674,8 +674,8 @@ void backbuffer_fill_circle(backbuffer_t* backbuffer, int16_t x, int16_t y, uint
         return;
     }
 
-    int16_t a = (w + 1) / 2;
-    int16_t b = (h + 1) / 2;
+    int16_t a = w / 2;
+    int16_t b = h / 2;
     int16_t cx = x + a;
     int16_t cy = y + b;
 
