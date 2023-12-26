@@ -147,7 +147,7 @@ const font_t proggy_clean_8pt_7b PROGMEM = {
 	0x20,
 	0x7E,
 	13,
-    8,
+    9,
     font_concact_bitmaps
 };
 
