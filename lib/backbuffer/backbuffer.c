@@ -842,7 +842,118 @@ void backbuffer_draw_rect_rounded(backbuffer_t* backbuffer, int16_t x, int16_t y
 
         if(dec >= 0) dec += 4 - 4 * (y--);
         dec += 4 * x + 6;
+    }
+}
 
+void backbuffer_fill_rect_rounded(backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t radius, pixel_t color)
+{
+    assert(backbuffer != NULL && (backbuffer->type & backbuffer_type_bitmap) == 0);
+
+    if (w == 0 || h == 0)
+    {
+        return;
+    }
+    
+    uint16_t s = w < h ? w : h;
+    
+    if (radius * 2 > s)
+    {
+        radius = s / 2;
+    }
+
+    if (radius == 0)
+    {
+        backbuffer_fill_rect(backbuffer, x, y, w, h, color);
+        return;
+    }
+    
+    int16_t x0 = x;
+    int16_t y0 = y;
+    int16_t x1 = x + w - 1;
+    int16_t y1 = y + h - 1;
+
+    void (*draw_line_horizontal)(backbuffer_t*, int16_t, int16_t, int16_t, pixel_t);
+
+    switch (backbuffer_clip_rect(backbuffer, &x0, &y0, &x1, &y1, false))
+    {
+    case clip_accept:
+        draw_line_horizontal = &backbuffer_draw_line_horizontal_fast;
+        break;
+    case clip_clip:
+        draw_line_horizontal = &backbuffer_draw_line_horizontal;
+        break;
+    case clip_reject:
+        return;
+    }
+
+    ++radius;
+    int16_t _x0 = x0 + radius;
+    int16_t _y0 = y0 + radius;
+    int16_t _x1 = x1 - radius;
+    int16_t _y1 = y1 - radius;
+    --radius;
+
+    if (_x0 <= _x1)
+    {
+        for (; y < _y0; ++y) draw_line_horizontal(backbuffer, _x0, y, _x1, color);
+        for (; y <= _y1; ++y) draw_line_horizontal(backbuffer, x0, y, x1, color);
+        for (; y <= y1; ++y) draw_line_horizontal(backbuffer, _x0, y, _x1, color);
+    }
+    else
+    {
+        for (y = _y0; y <= _y1; ++y) draw_line_horizontal(backbuffer, x0, y, x1, color);
+    }
+    
+    --_x0;
+    --_y0;
+    ++_x1;
+    ++_y1;
+
+    int16_t y_last = radius;
+    int16_t line;
+
+    int16_t dec = 3 - 2 * radius;
+    for(x = 0, y = radius; x <= y; ++x)
+    {
+        if (y < y_last)
+        {
+            --x;
+            
+            line = _y0 - y_last;
+            draw_line_horizontal(backbuffer, _x0 - x, line, _x0, color);
+            draw_line_horizontal(backbuffer, _x1, line, _x1 + x, color);
+
+            line = _y1 + y_last;
+            draw_line_horizontal(backbuffer, _x0 - x, line, _x0, color);
+            draw_line_horizontal(backbuffer, _x1, line, _x1 + x, color);
+            
+            ++x;
+            y_last = y;
+        }
+
+        line = _y0 - x;
+        draw_line_horizontal(backbuffer, _x0 - y, line, _x0, color);
+        draw_line_horizontal(backbuffer, _x1, line, _x1 + y, color);
+
+        line = _y1 + x;
+        draw_line_horizontal(backbuffer, _x0 - y, line, _x0, color);
+        draw_line_horizontal(backbuffer, _x1, line, _x1 + y, color);
+
+        if(dec >= 0) dec += 4 - 4 * (y--);
+        dec += 4 * x + 6;
+    }
+    
+    if (y < y_last)
+    {
+        --x;
+
+        line = _y0 - y_last;
+        draw_line_horizontal(backbuffer, _x0 - x, line, _x0, color);
+        draw_line_horizontal(backbuffer, _x1, line, _x1 + x, color);
+
+        line = _y1 + y_last;
+        draw_line_horizontal(backbuffer, _x0 - x, line, _x0, color);
+        draw_line_horizontal(backbuffer, _x1, line, _x1 + x, color);
     }
 }
 

@@ -70,7 +70,14 @@ NK_API void nk_backbuffer_render(struct nk_context* context, backbuffer_t* backb
             break; }
         case NK_COMMAND_RECT_FILLED: {
             const struct nk_command_rect_filled* r = (const struct nk_command_rect_filled *)cmd;
-            backbuffer_fill_rect(backbuffer, r->x, r->y, r->w, r->h, nk_color_to_pixel(&r->color));
+            if (r->rounding == 0)
+            {
+                backbuffer_fill_rect(backbuffer, r->x, r->y, r->w, r->h, nk_color_to_pixel(&r->color));
+            }
+            else
+            {
+                backbuffer_fill_rect_rounded(backbuffer, r->x, r->y, r->w, r->h, r->rounding, nk_color_to_pixel(&r->color));
+            }
             break; }
         case NK_COMMAND_RECT_MULTI_COLOR: {
             const struct nk_command_rect_multi_color* r = (const struct nk_command_rect_multi_color *)cmd;

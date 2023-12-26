@@ -55,6 +55,7 @@ void backbuffer_draw_circle(backbuffer_t* backbuffer, int16_t x, int16_t y, uint
 void backbuffer_fill_circle(backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h, pixel_t color);
 
 void backbuffer_draw_rect_rounded(backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t radius, pixel_t color);
+void backbuffer_fill_rect_rounded(backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t radius, pixel_t color);
 
 void backbuffer_draw_arc(backbuffer_t* backbuffer, int16_t cx, int16_t cy, uint16_t radius, fixed_t a_min, fixed_t a_max, pixel_t color);
 void backbuffer_fill_arc(backbuffer_t* backbuffer, int16_t cx, int16_t cy, uint16_t radius, fixed_t a_min, fixed_t a_max, pixel_t color);
