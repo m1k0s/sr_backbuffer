@@ -703,15 +703,40 @@ void backbuffer_fill_circle(backbuffer_t* backbuffer, int16_t x, int16_t y, uint
     int32_t fa2 = 4 * a2;
     int32_t fb2 = 4 * b2;
 
+    int16_t y_last = b;
+    
     int32_t s = 2 * b2 + a2 * (1 - 2 * b);
-    for (int16_t x = 0, y = b; b2 * x <= a2 * y; ++x)
     {
-        int16_t _x0 = cx - x;
-        int16_t _x1 = cx + x;
-        draw_line_horizontal(backbuffer, _x0, cy - y, _x1, color);
-        draw_line_horizontal(backbuffer, _x0, cy + y, _x1, color);
-        if (s >= 0) s += fa2 * (1 - y--);
-        s += b2 * (4 * x + 6);
+        int16_t x, y;
+        for (x = 0, y = b; b2 * x <= a2 * y; ++x)
+        {
+            if (y < y_last)
+            {
+                // In this part of the circle (both upper & lower parts) it is
+                // very likely to have multiple steps in x before advancing y.
+                // Keep track of the largest x extent and only draw the segment
+                // when y advances.
+                --x;
+                int16_t _x0 = cx - x;
+                int16_t _x1 = cx + x;
+                ++x;
+                draw_line_horizontal(backbuffer, _x0, cy - y_last, _x1, color);
+                draw_line_horizontal(backbuffer, _x0, cy + y_last, _x1, color);
+                y_last = y;
+            }
+            if (s >= 0) s += fa2 * (1 - y--);
+            s += b2 * (4 * x + 6);
+        }
+        
+        if (y < y_last)
+        {
+            // Draw the last segment if the loop exited and y advanced.
+            --x;
+            int16_t _x0 = cx - x;
+            int16_t _x1 = cx + x;
+            draw_line_horizontal(backbuffer, _x0, cy - y_last, _x1, color);
+            draw_line_horizontal(backbuffer, _x0, cy + y_last, _x1, color);
+        }
     }
 
     s = 2 * a2 + b2 * (1 - 2 * a);
