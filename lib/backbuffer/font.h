@@ -9,8 +9,8 @@ extern "C" {
 typedef enum
 {
     font_concact_bitmaps = 0,   ///< Adafruit GFX compatible (concatenated bitmaps)
-    font_bitmap = 1,            ///< Texture atlas (backbuffer_bitmap_t)
-    font_pixmap = 2             ///< Texture atlas (backbuffer_pixmap_t)
+    font_bitmap = 1,            ///< !TODO! Texture atlas (backbuffer_type_bitmap)
+    font_pixmap = 2             ///< !TODO! Texture atlas (backbuffer_type_pixmap)
 } font_data_format_t;
 
 typedef struct
@@ -34,7 +34,7 @@ typedef struct
     font_data_format_t format;  ///< Glyph bitmap data format
 } font_t;
 
-void font_text_bounds(const font_t* const font, uint16_t length, const char* text, int16_t* x, int16_t* y, uint16_t* w, uint16_t* h);
+void font_text_size(const font_t* const font, uint16_t length, const char* text, uint16_t* w, uint16_t* h);
 
 #ifndef PROGMEM
 #define PROGMEM
