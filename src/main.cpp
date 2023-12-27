@@ -61,11 +61,6 @@ void teardown(void)
     display_destroy(display);
 }
 
-static inline uint32_t millis(void)
-{
-    return SDL_GetTicks();
-}
-
 static inline bool button1_pressed(void)
 {
     return SDL_GetKeyboardState(NULL)[SDL_SCANCODE_LEFT] != 0;
