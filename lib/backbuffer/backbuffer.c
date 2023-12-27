@@ -37,11 +37,11 @@ static void edge_step(edge_t* e)
 }
 
 #if INTERPOLATOR_MAX_SIZE <= 8
-#define DUFFS_INIT
+#define DUFFS_INIT(n)
 #define DUFFS_PRE
 #define DUFFS_POST
 #else
-#define DUFFS_INIT int16_t c = (n + 7) >> 3;
+#define DUFFS_INIT(n) int16_t c = ((n) + 7) >> 3
 #define DUFFS_PRE do {
 #define DUFFS_POST } while (--c > 0);
 #endif
@@ -60,7 +60,7 @@ void interpolator_initialize(interpolator_fixed_t* i, uint16_t n, fixed_t d, fix
     const fixed_t EPSILON = FLOAT_TO_FIXED(0.125f);
     if (-EPSILON < d && d < EPSILON)
     {
-        DUFFS_INIT
+        DUFFS_INIT(n);
         switch (n & 7)
         {
         case 0: DUFFS_PRE *v++ = *v0++; *s++ = 0;
@@ -76,7 +76,7 @@ void interpolator_initialize(interpolator_fixed_t* i, uint16_t n, fixed_t d, fix
     else
     {
         fixed_t r = FIXED_DIV(FIXED_1, d);
-        DUFFS_INIT
+        DUFFS_INIT(n);
         switch (n & 7)
         {
 		case 0: DUFFS_PRE *v++ = *v0; *s++ = FIXED_MUL(*v1++ - *v0++, r);
@@ -96,7 +96,7 @@ void interpolator_step(interpolator_fixed_t* i)
     fixed_t* v = i->v;
     fixed_t* s = i->s;
 
-    DUFFS_INIT
+    DUFFS_INIT(i->n);
     switch (i->n & 7)
     {
     case 0: DUFFS_PRE *v++ += *s++;
@@ -114,18 +114,17 @@ static inline void interpolator_long_step(interpolator_fixed_t* i, fixed_t l)
 {
     fixed_t* v = i->v;
     fixed_t* s = i->s;
-	int16_t c = (i->n + 7) >> 3;
+    DUFFS_INIT(i->n);
     switch (i->n & 7)
     {
-    case 0: do{ *v++ += FIXED_MUL(*s++, l);
-    case 7:     *v++ += FIXED_MUL(*s++, l);
-    case 6:     *v++ += FIXED_MUL(*s++, l);
-    case 5:     *v++ += FIXED_MUL(*s++, l);
-    case 4:     *v++ += FIXED_MUL(*s++, l);
-    case 3:     *v++ += FIXED_MUL(*s++, l);
-    case 2:     *v++ += FIXED_MUL(*s++, l);
-    case 1:     *v   += FIXED_MUL(*s, l);
-			} while (--c > 0);
+    case 0: DUFFS_PRE *v++ += FIXED_MUL(*s++, l);
+    case 7:           *v++ += FIXED_MUL(*s++, l);
+    case 6:           *v++ += FIXED_MUL(*s++, l);
+    case 5:           *v++ += FIXED_MUL(*s++, l);
+    case 4:           *v++ += FIXED_MUL(*s++, l);
+    case 3:           *v++ += FIXED_MUL(*s++, l);
+    case 2:           *v++ += FIXED_MUL(*s++, l);
+    case 1:           *v   += FIXED_MUL(*s, l); DUFFS_POST
     }
 }
 
