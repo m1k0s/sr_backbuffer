@@ -140,7 +140,7 @@ NK_API void nk_backbuffer_render(struct nk_context* context, backbuffer_t* backb
             const struct nk_command_image* i = (const struct nk_command_image *)cmd;
             backbuffer_t* image = (backbuffer_t*)i->img.handle.ptr;
             backbuffer_scissor(image, i->img.region[0], i->img.region[1], i->img.region[2], i->img.region[3]);
-            backbuffer_draw_backbuffer(backbuffer, i->x, i->y, i->w, i->h, image, nk_color_to_pixel(&i->col));
+            backbuffer_draw_image(backbuffer, i->x, i->y, i->w, i->h, image, nk_color_to_pixel(&i->col));
             break; }
         default:
             break;
