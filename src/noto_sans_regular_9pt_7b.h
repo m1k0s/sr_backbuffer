@@ -200,7 +200,7 @@ const font_t noto_sans_regular_9pt_7b PROGMEM = {
 	0x20,
 	0x7E,
 	24,
-    12,
+    18,
     font_concact_bitmaps
 };
 
