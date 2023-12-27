@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdint.h>
+#include <assert.h>
 #include "fixed_point.h"
 #include "pixel.h"
 
@@ -22,8 +23,17 @@ typedef struct
 void interpolator_initialize(interpolator_fixed_t* interpolator, uint16_t n, fixed_t d, fixed_t* v0, fixed_t* v1);
 void interpolator_step(interpolator_fixed_t* interpolator);
 
+static inline void interpolator_step1(interpolator_fixed_t* i)
+{
+    assert(i->n >= 1);
+    fixed_t* v = i->v;
+    fixed_t* s = i->s;
+    *v   += *s;
+}
+
 static inline void interpolator_step2(interpolator_fixed_t* i)
 {
+    assert(i->n >= 2);
     fixed_t* v = i->v;
     fixed_t* s = i->s;
     *v++ += *s++;
@@ -32,6 +42,7 @@ static inline void interpolator_step2(interpolator_fixed_t* i)
 
 static inline void interpolator_step3(interpolator_fixed_t* i)
 {
+    assert(i->n >= 3);
     fixed_t* v = i->v;
     fixed_t* s = i->s;
     *v++ += *s++;
@@ -41,6 +52,7 @@ static inline void interpolator_step3(interpolator_fixed_t* i)
 
 static inline void interpolator_step4(interpolator_fixed_t* i)
 {
+    assert(i->n >= 4);
     fixed_t* v = i->v;
     fixed_t* s = i->s;
     *v++ += *s++;
@@ -51,6 +63,7 @@ static inline void interpolator_step4(interpolator_fixed_t* i)
 
 static inline void interpolator_step5(interpolator_fixed_t* i)
 {
+    assert(i->n >= 5);
     fixed_t* v = i->v;
     fixed_t* s = i->s;
     *v++ += *s++;
@@ -62,8 +75,38 @@ static inline void interpolator_step5(interpolator_fixed_t* i)
 
 static inline void interpolator_step6(interpolator_fixed_t* i)
 {
+    assert(i->n >= 6);
     fixed_t* v = i->v;
     fixed_t* s = i->s;
+    *v++ += *s++;
+    *v++ += *s++;
+    *v++ += *s++;
+    *v++ += *s++;
+    *v++ += *s++;
+    *v   += *s;
+}
+
+static inline void interpolator_step7(interpolator_fixed_t* i)
+{
+    assert(i->n >= 7);
+    fixed_t* v = i->v;
+    fixed_t* s = i->s;
+    *v++ += *s++;
+    *v++ += *s++;
+    *v++ += *s++;
+    *v++ += *s++;
+    *v++ += *s++;
+    *v++ += *s++;
+    *v   += *s;
+}
+
+static inline void interpolator_step8(interpolator_fixed_t* i)
+{
+    assert(i->n >= 8);
+    fixed_t* v = i->v;
+    fixed_t* s = i->s;
+    *v++ += *s++;
+    *v++ += *s++;
     *v++ += *s++;
     *v++ += *s++;
     *v++ += *s++;
