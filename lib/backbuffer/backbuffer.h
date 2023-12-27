@@ -69,7 +69,7 @@ void backbuffer_draw_polyline(backbuffer_t* backbuffer, const int16_t* coords, u
 void backbuffer_draw_polygon(backbuffer_t* backbuffer, const int16_t* coords, uint16_t count, pixel_t color);
 void backbuffer_fill_polygon(backbuffer_t* backbuffer, const int16_t* coords, uint16_t count, pixel_t color);
 
-void backbuffer_draw_backbuffer(backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h, backbuffer_t* image, pixel_t color);
+void backbuffer_draw_image(backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h, backbuffer_t* image, pixel_t color);
 
 void backbuffer_draw_text(backbuffer_t* backbuffer, uint16_t length, const char* text, int16_t x, int16_t y, uint16_t w, uint16_t h, const font_t* const font, pixel_t color);
 
