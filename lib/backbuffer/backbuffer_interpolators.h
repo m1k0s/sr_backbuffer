@@ -4,6 +4,7 @@
 #include <assert.h>
 #include "fixed_point.h"
 #include "pixel.h"
+#include "backbuffer.h"
 
 #ifdef  __cplusplus
 extern "C" {

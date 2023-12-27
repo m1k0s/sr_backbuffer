@@ -600,13 +600,14 @@ void backbuffer_draw_circle(backbuffer_t* backbuffer, int16_t x, int16_t y, uint
 {
     assert(backbuffer != NULL && (backbuffer->type & backbuffer_type_bitmap) == 0);
 
-    if (w == 0 || h == 0)
+    int16_t a = w / 2;
+    int16_t b = h / 2;
+    
+    if (a == 0 || b == 0)
     {
         return;
     }
 
-    int16_t a = w / 2;
-    int16_t b = h / 2;
     int16_t cx = x + a;
     int16_t cy = y + b;
 
@@ -669,13 +670,14 @@ void backbuffer_fill_circle(backbuffer_t* backbuffer, int16_t x, int16_t y, uint
 {
     assert(backbuffer != NULL && (backbuffer->type & backbuffer_type_bitmap) == 0);
 
-    if (w == 0 || h == 0)
+    int16_t a = w / 2;
+    int16_t b = h / 2;
+
+    if (a == 0 || b == 0)
     {
         return;
     }
 
-    int16_t a = w / 2;
-    int16_t b = h / 2;
     int16_t cx = x + a;
     int16_t cy = y + b;
 
