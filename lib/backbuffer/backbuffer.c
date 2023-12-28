@@ -1006,13 +1006,10 @@ static uint16_t compute_arc_polygon(int16_t coords[MAX_POLY_CORNERS << 1], int16
         *c++ = cy + (int16_t)FIXED_TO_INT32(radius * sina);
     }
 
-    if (a != a_max)
-    {
-        maths_trig((a_max >= FIXED_360) ? a_max - FIXED_360 : a_max, &sina, &cosa);
-        *c++ = cx + (int16_t)FIXED_TO_INT32(radius * cosa);
-        *c++ = cy + (int16_t)FIXED_TO_INT32(radius * sina);
-        ++count;
-    }
+    maths_trig((a_max >= FIXED_360) ? a_max - FIXED_360 : a_max, &sina, &cosa);
+    *c++ = cx + (int16_t)FIXED_TO_INT32(radius * cosa);
+    *c++ = cy + (int16_t)FIXED_TO_INT32(radius * sina);
+    ++count;
 
     if (close)
     {
