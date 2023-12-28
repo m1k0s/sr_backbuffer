@@ -118,7 +118,7 @@ NK_API void nk_backbuffer_render(struct nk_context* context, backbuffer_t* backb
         case NK_COMMAND_TEXT: {
             const struct nk_command_text* t = (const struct nk_command_text*)cmd;
             const font_t* const f = (const font_t* const)t->font->userdata.ptr;
-            backbuffer_draw_text(backbuffer, t->length, t->string, t->x, t->y + f->baseline, 0, 0, f, nk_color_to_pixel(&t->foreground));
+            backbuffer_draw_text(backbuffer, t->length, t->string, t->x, t->y + f->baseline, t->w, 0, f, nk_color_to_pixel(&t->foreground));
             break; }
         case NK_COMMAND_ARC: {
             const struct nk_command_arc* a = (const struct nk_command_arc *)cmd;

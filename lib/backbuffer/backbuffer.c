@@ -2056,19 +2056,58 @@ void backbuffer_draw_text(backbuffer_t* backbuffer, uint16_t length, const char*
         return;
     }
 
-    if (w == 0 || h == 0)
+    uint16_t w_actual;
+    uint16_t h_actual;
+    font_text_size(font, length, text, &w_actual, &h_actual);
+    if (w == 0) w = w_actual;
+    if (h == 0) h = h_actual;
+
+    bool restore_scissor = false;
+    int16_t scissor_x0;
+    int16_t scissor_y0;
+    int16_t scissor_x1;
+    int16_t scissor_y1;
+
+    int16_t x0 = x;
+    int16_t y0 = y - font->baseline;
+    
+    if (w < w_actual || h < h_actual)
     {
-        font_text_size(font, length, text, &w, &h);
+        scissor_x0 = backbuffer->scissor_x0;
+        scissor_y0 = backbuffer->scissor_y0;
+        scissor_x1 = backbuffer->scissor_x1;
+        scissor_y1 = backbuffer->scissor_y1;
+
+        int16_t _x1 = x0 + w - 1;
+        int16_t _y1 = y0 + h - 1;
+        
+        // Shrink the scissor rect to respect the requested text rect.
+        if (x0 > scissor_x1 || _x1 < scissor_x0 || y0 > scissor_y1 || _y1 < scissor_y0)
+        {
+            // Trivial reject; just return
+            return;
+        }
+        
+        restore_scissor = true;
+        
+        backbuffer->scissor_x0 = x0 < scissor_x0 ? scissor_x0 : x0;
+        backbuffer->scissor_y0 = y0 < scissor_y0 ? scissor_y0 : y0;
+        backbuffer->scissor_x1 = _x1 > scissor_x1 ? scissor_x1 : _x1;
+        backbuffer->scissor_y1 = _y1 > scissor_y1 ? scissor_y1 : _y1;
+    }
+    else
+    {
+        // Silence warning...
+        scissor_x0 = 0;
+        scissor_y0 = 0;
+        scissor_x1 = 0;
+        scissor_y1 = 0;
     }
 
     assert(text != NULL);
 
-    y -= font->baseline;
-
-    int16_t x0 = x;
-    int16_t y0 = y;
-    int16_t x1 = x0 + w - 1;
-    int16_t y1 = y0 + h - 1;
+    int16_t x1 = x0 + w_actual - 1;
+    int16_t y1 = y0 + h_actual - 1;
 
     void (*draw_glyph)(backbuffer_t*, int16_t, int16_t, int16_t, int16_t, int16_t, int16_t, int16_t, int16_t, const uint8_t* const, uint16_t, pixel_t);
 
@@ -2081,10 +2120,8 @@ void backbuffer_draw_text(backbuffer_t* backbuffer, uint16_t length, const char*
         draw_glyph = &backbuffer_draw_glyph_concat_bitmaps;
         break;
     case clip_reject:
-        return;
+        goto done;
     }
-
-    y += font->baseline;
 
     int16_t x_start = x0;
     for (uint16_t i = 0; i < length; ++i, ++text)
@@ -2112,5 +2149,14 @@ void backbuffer_draw_text(backbuffer_t* backbuffer, uint16_t length, const char*
         y1 = y0 + glyph_y1;
         draw_glyph(backbuffer, x0, y0, x1, y1, glyph_x0, glyph_y0, glyph_x1, glyph_y1, font->data + glyph->offset, glyph->width, color);
         x += glyph->x_advance;
+    }
+    
+done:
+    if (restore_scissor)
+    {
+        backbuffer->scissor_x0 = scissor_x0;
+        backbuffer->scissor_y0 = scissor_y0;
+        backbuffer->scissor_x1 = scissor_x1;
+        backbuffer->scissor_y1 = scissor_y1;
     }
 }
