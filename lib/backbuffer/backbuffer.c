@@ -713,10 +713,10 @@ void backbuffer_fill_circle(backbuffer_t* backbuffer, int16_t x, int16_t y, uint
         {
             if (y < y_last)
             {
-                // In this part of the circle (both upper & lower parts) it is
+                // In this part of the circle (both upper & lower octants) it is
                 // very likely to have multiple steps in x before advancing y.
-                // Keep track of the largest x extent and only draw the segment
-                // when y advances.
+                // Only draw the segment when y changes. Note x increments in
+                // every iteration so it is sufficient to just use x-1.
                 --x;
                 int16_t _x0 = cx - x;
                 int16_t _x1 = cx + x;
@@ -918,6 +918,10 @@ void backbuffer_fill_rect_rounded(backbuffer_t* backbuffer, int16_t x, int16_t y
     {
         if (y < y_last)
         {
+            // In this part of the circle (both upper & lower octants) it is
+            // very likely to have multiple steps in x before advancing y.
+            // Only draw the segment when y changes. Note x increments in
+            // every iteration so it is sufficient to just use x-1.
             --x;
             
             line = _y0 - y_last;
@@ -946,6 +950,7 @@ void backbuffer_fill_rect_rounded(backbuffer_t* backbuffer, int16_t x, int16_t y
     
     if (y < y_last)
     {
+        // Draw the last segment if the loop exited and y advanced.
         --x;
 
         line = _y0 - y_last;
