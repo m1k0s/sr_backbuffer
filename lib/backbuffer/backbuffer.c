@@ -566,8 +566,11 @@ void backbuffer_draw_rect(backbuffer_t* backbuffer, int16_t x, int16_t y, uint16
     ++y0;
     --y1;
 
-    draw_line_vertical(backbuffer, x0, y0, y1, color);
-    draw_line_vertical(backbuffer, x1, y0, y1, color);
+    if (y0 <= y1)
+    {
+        draw_line_vertical(backbuffer, x0, y0, y1, color);
+        draw_line_vertical(backbuffer, x1, y0, y1, color);
+    }
 }
 
 void backbuffer_fill_rect(backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h, pixel_t color)
