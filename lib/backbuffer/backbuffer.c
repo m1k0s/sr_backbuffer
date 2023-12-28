@@ -566,8 +566,11 @@ void backbuffer_draw_rect(backbuffer_t* backbuffer, int16_t x, int16_t y, uint16
     ++y0;
     --y1;
 
-    draw_line_vertical(backbuffer, x0, y0, y1, color);
-    draw_line_vertical(backbuffer, x1, y0, y1, color);
+    if (y0 <= y1)
+    {
+        draw_line_vertical(backbuffer, x0, y0, y1, color);
+        draw_line_vertical(backbuffer, x1, y0, y1, color);
+    }
 }
 
 void backbuffer_fill_rect(backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h, pixel_t color)
@@ -713,10 +716,10 @@ void backbuffer_fill_circle(backbuffer_t* backbuffer, int16_t x, int16_t y, uint
         {
             if (y < y_last)
             {
-                // In this part of the circle (both upper & lower parts) it is
+                // In this part of the circle (both upper & lower octants) it is
                 // very likely to have multiple steps in x before advancing y.
-                // Keep track of the largest x extent and only draw the segment
-                // when y advances.
+                // Only draw the segment when y changes. Note x increments in
+                // every iteration so it is sufficient to just use x-1.
                 --x;
                 int16_t _x0 = cx - x;
                 int16_t _x1 = cx + x;
@@ -918,6 +921,10 @@ void backbuffer_fill_rect_rounded(backbuffer_t* backbuffer, int16_t x, int16_t y
     {
         if (y < y_last)
         {
+            // In this part of the circle (both upper & lower octants) it is
+            // very likely to have multiple steps in x before advancing y.
+            // Only draw the segment when y changes. Note x increments in
+            // every iteration so it is sufficient to just use x-1.
             --x;
             
             line = _y0 - y_last;
@@ -946,6 +953,7 @@ void backbuffer_fill_rect_rounded(backbuffer_t* backbuffer, int16_t x, int16_t y
     
     if (y < y_last)
     {
+        // Draw the last segment if the loop exited and y advanced.
         --x;
 
         line = _y0 - y_last;
@@ -965,17 +973,19 @@ static uint16_t compute_arc_polygon(int16_t coords[MAX_POLY_CORNERS << 1], int16
     if (a_max == a_min) a_max -= 1;
     if (a_max < a_min) a_max += FIXED_360;
 
-    uint16_t count = 0;
-    int16_t* c = coords;
-
     fixed_t arc = a_max - a_min;
     fixed_t arc_rad = FIXED_MUL(arc, FIXED_TO_RAD);
     fixed_t arc_length_pixels = arc_rad * radius;
-
+    
+    const uint16_t min_arc_length_pixels = 3;
     int16_t pixels_per_step = FIXED_TO_INT32(arc_length_pixels / (MAX_POLY_CORNERS - 2));
-    if (pixels_per_step < 3) pixels_per_step = 3;
+    if (pixels_per_step < min_arc_length_pixels) pixels_per_step = min_arc_length_pixels;
     int16_t steps = FIXED_TO_INT32(arc_length_pixels / pixels_per_step);
-    if (steps > MAX_POLY_CORNERS - 2) steps = MAX_POLY_CORNERS - 2;
+    if (steps == 0) return 0;
+    if (steps > MAX_POLY_CORNERS - 4) steps = MAX_POLY_CORNERS - 4;
+
+    uint16_t count = 0;
+    int16_t* c = coords;
 
     fixed_t a = a_min;
     fixed_t a_step =  arc / steps;
@@ -996,13 +1006,10 @@ static uint16_t compute_arc_polygon(int16_t coords[MAX_POLY_CORNERS << 1], int16
         *c++ = cy + (int16_t)FIXED_TO_INT32(radius * sina);
     }
 
-    if (a != a_max)
-    {
-        maths_trig((a_max >= FIXED_360) ? a_max - FIXED_360 : a_max, &sina, &cosa);
-        *c++ = cx + (int16_t)FIXED_TO_INT32(radius * cosa);
-        *c++ = cy + (int16_t)FIXED_TO_INT32(radius * sina);
-        ++count;
-    }
+    maths_trig((a_max >= FIXED_360) ? a_max - FIXED_360 : a_max, &sina, &cosa);
+    *c++ = cx + (int16_t)FIXED_TO_INT32(radius * cosa);
+    *c++ = cy + (int16_t)FIXED_TO_INT32(radius * sina);
+    ++count;
 
     if (close)
     {
@@ -1765,6 +1772,59 @@ static void interpolate_line_XYUV_pixmap(backbuffer_t* backbuffer, fixed_t x0, f
     for (; x0 <= x1; x0 += FIXED_1, buffer += sizeof(pixel_t), sx += sx_step)
     {
         *(pixel_t*)buffer = *(pixel_t*)(src + sizeof(pixel_t) * FIXED_TO_INT32(sx));
+    }
+}
+
+static void interpolate_line_XYUV_pixmap_bilinear(backbuffer_t* backbuffer, fixed_t x0, fixed_t y0, fixed_t x1, interpolator_fixed_t* i, void* data)
+{
+    uint16_t pitch = backbuffer->pitch;
+    uint8_t* buffer = backbuffer->buffer;
+    buffer += pitch * FIXED_TO_INT32(y0);
+    buffer += sizeof(pixel_t) * FIXED_TO_INT32(x0);
+
+    image_interpolation_info_t* info = (image_interpolation_info_t*)data;
+    backbuffer_t* pixmap = (backbuffer_t*)info->image;
+    uint16_t src_pitch = pixmap->pitch;
+    uint8_t* src0 = pixmap->buffer;
+
+    // This is not general UV interpolation; V will not change along
+    // the line so safe to only do this once for the entire line
+    fixed_t sy = i->v[1];
+    uint16_t sy0 = FIXED_TO_INT32(sy);
+    src0 += src_pitch * sy0;
+    uint16_t v0_fraction = (sy >> 8) & 0xff;
+    uint16_t v1_fraction = 0xff - v0_fraction;
+    uint8_t* src1 = src0; if (sy0 < pixmap->scissor_y1) src1 += src_pitch;
+
+    // Dont step the interpolator directly; we are just after U
+    // in pixmap coords so only step U; saves an add per pixel.
+    fixed_t sx = i->v[0];
+    fixed_t sx_step = i->s[0];
+
+    for (; x0 <= x1; x0 += FIXED_1, buffer += sizeof(pixel_t), sx += sx_step)
+    {
+        uint16_t h0_fraction = (sx >> 8) & 0xff;
+        uint16_t h1_fraction = 0xff - h0_fraction;
+        uint16_t sx0 = FIXED_TO_INT32(sx);
+        uint16_t sx1 = sx0; if (sx1 < pixmap->scissor_x1) ++sx1;
+        
+        uint8_t r[4], g[4], b[4];
+        unpack_pixel(*(pixel_t*)(src0 + sizeof(pixel_t) * sx0), &r[0], &g[0], &b[0]);
+        unpack_pixel(*(pixel_t*)(src0 + sizeof(pixel_t) * sx1), &r[1], &g[1], &b[1]);
+        unpack_pixel(*(pixel_t*)(src1 + sizeof(pixel_t) * sx0), &r[2], &g[2], &b[2]);
+        unpack_pixel(*(pixel_t*)(src1 + sizeof(pixel_t) * sx1), &r[3], &g[3], &b[3]);
+        
+        uint16_t r_top = ((uint16_t)r[0] * h1_fraction + (uint16_t)r[1] * h0_fraction) >> 8;
+        uint16_t g_top = ((uint16_t)g[0] * h1_fraction + (uint16_t)g[1] * h0_fraction) >> 8;
+        uint16_t b_top = ((uint16_t)b[0] * h1_fraction + (uint16_t)b[1] * h0_fraction) >> 8;
+        uint16_t r_bottom = ((uint16_t)r[2] * h1_fraction + (uint16_t)r[3] * h0_fraction) >> 8;
+        uint16_t g_bottom = ((uint16_t)g[2] * h1_fraction + (uint16_t)g[3] * h0_fraction) >> 8;
+        uint16_t b_bottom = ((uint16_t)b[2] * h1_fraction + (uint16_t)b[3] * h0_fraction) >> 8;
+        uint8_t _r = (r_top * v1_fraction + r_bottom * v0_fraction) >> 8;
+        uint8_t _g = (g_top * v1_fraction + g_bottom * v0_fraction) >> 8;
+        uint8_t _b = (b_top * v1_fraction + b_bottom * v0_fraction) >> 8;
+        
+        *(pixel_t*)buffer = pack_pixel(_r, _g, _b);
     }
 }
 
