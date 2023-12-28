@@ -7,11 +7,11 @@
 #include "tests.h"
 #include "tests_3d.h"
 
-const font_t* font = &proggy_clean_8pt_7b;
-const display_rotation_t display_rotation = display_rotation_90;
-static display_t* display = nullptr;
-static backbuffer_t* bitmap = nullptr;
-static backbuffer_t* pixmap = nullptr;
+const sr_font_t* font = &proggy_clean_8pt_7b;
+const sr_display_rotation_t display_rotation = sr_display_rotation_90;
+static sr_display_t* display = nullptr;
+static sr_backbuffer_t* bitmap = nullptr;
+static sr_backbuffer_t* pixmap = nullptr;
 
 typedef struct
 {
@@ -21,8 +21,8 @@ typedef struct
 
 void state_interpolate(state_t* interpolated, const state_t* previous, const state_t* current, fixed_t f)
 {
-    fixed_t f1 = FIXED_1 - f;
-    interpolated->a = FIXED_MUL(current->a, f) + FIXED_MUL(previous->a, f1);
+    fixed_t f1 = SR_FIXED_1 - f;
+    interpolated->a = SR_FIXED_MUL(current->a, f) + SR_FIXED_MUL(previous->a, f1);
     interpolated->fps = current->fps;
 }
 
@@ -41,23 +41,23 @@ void setup(void)
 
     display = rm67162_display_create(display_rotation);
     assert(display != NULL);
-    backbuffer_t* backbuffer = display->backbuffer;
+    sr_backbuffer_t* backbuffer = display->backbuffer;
 
-    backbuffer_clear(backbuffer, pack_pixel(20, 24, 24));
-    backbuffer_scissor(backbuffer, 16, 16, backbuffer->width - 2 * 16, backbuffer->height - 2 * 16);
+    sr_clear(backbuffer, sr_pack_pixel(20, 24, 24));
+    sr_scissor(backbuffer, 16, 16, backbuffer->width - 2 * 16, backbuffer->height - 2 * 16);
 
-    bitmap = backbuffer_bitmap_create(gear_width, gear_height, (uint8_t*)gear_bits);
+    bitmap = sr_bitmap_create(gear_width, gear_height, (uint8_t*)gear_bits);
 
-    pixmap = backbuffer_pixmap_create(gear_width + 4, gear_height + 4, NULL);
-    backbuffer_clear(pixmap, PIXEL_CYAN);
-    backbuffer_draw_image(pixmap, 2, 2, bitmap->width, bitmap->height, bitmap, PIXEL_MAGENTA);
+    pixmap = sr_pixmap_create(gear_width + 4, gear_height + 4, NULL);
+    sr_clear(pixmap, SR_PIXEL_CYAN);
+    sr_draw_image(pixmap, 2, 2, bitmap->width, bitmap->height, bitmap, SR_PIXEL_MAGENTA);
 }
 
 void teardown(void)
 {
-    backbuffer_destroy(pixmap);
-    backbuffer_destroy(bitmap);
-    display_destroy(display);
+    sr_backbuffer_destroy(pixmap);
+    sr_backbuffer_destroy(bitmap);
+    sr_display_destroy(display);
 }
 
 static inline bool button1_pressed(void)
@@ -109,30 +109,30 @@ void update(state_t* state, uint32_t delta_ms)
 
     if (auto_rotate)
     {
-        state->a += FIXED_1;
+        state->a += SR_FIXED_1;
     }
     else
     {
-        if (button1) state->a += FIXED_1;
-        if (button2) state->a -= FIXED_1;
+        if (button1) state->a += SR_FIXED_1;
+        if (button2) state->a -= SR_FIXED_1;
     }
 }
 
 void render(const state_t* state, uint32_t delta_ms)
 {
-    fixed_t a = state->a % FIXED_360;
-    if (a < 0) a += FIXED_360;
+    fixed_t a = state->a % SR_FIXED_360;
+    if (a < 0) a += SR_FIXED_360;
 
     fixed_t cosa;
     fixed_t sina;
-    maths_trig(a, &sina, &cosa);
+    sr_maths_trig(a, &sina, &cosa);
 
     assert(display != NULL);
-    backbuffer_t* backbuffer = display->backbuffer;
+    sr_backbuffer_t* backbuffer = display->backbuffer;
     
-    static pixel_t bg = pack_pixel(50, 60, 60);
+    static sr_pixel_t bg = sr_pack_pixel(50, 60, 60);
     
-    backbuffer_clear(backbuffer, bg);
+    sr_clear(backbuffer, bg);
 
     test_shapes(backbuffer, sina, cosa);
     test_text(backbuffer, sina, cosa, font);
@@ -148,11 +148,11 @@ void render(const state_t* state, uint32_t delta_ms)
         char buffer[5];
         snprintf(buffer, sizeof(buffer), "%4d", (int32_t)(state->fps + 0.5f));
         uint16_t w, h;
-        font_text_size(font, 4, buffer, &w, &h);
-        backbuffer_draw_text(backbuffer, 4, buffer, backbuffer->scissor_x1 - w, backbuffer->scissor_y0 + font->baseline, w, h, font, PIXEL_YELLOW);
+        sr_font_text_size(font, 4, buffer, &w, &h);
+        sr_draw_text(backbuffer, 4, buffer, backbuffer->scissor_x1 - w, backbuffer->scissor_y0 + font->baseline, w, h, font, SR_PIXEL_YELLOW);
     }
 
-    display_present(display);
+    sr_display_present(display);
 }
 
 void loop(void)
@@ -162,7 +162,7 @@ void loop(void)
     static uint32_t previous_ms = millis();
     static uint32_t accumulate_ms = UPDATE_TIME_MILLIS;
 
-    static state_t current_state = { INT32_TO_FIXED((int32_t)display_rotation), 0 };
+    static state_t current_state = { SR_INT32_TO_FIXED((int32_t)display_rotation), 0 };
     static state_t previous_state = current_state;
 
     uint32_t current_ms = millis();
@@ -184,9 +184,9 @@ void loop(void)
         accumulate_ms -= UPDATE_TIME_MILLIS;
     }
         
-    fixed_t f = FIXED_DIV(accumulate_ms, UPDATE_TIME_MILLIS);
+    fixed_t f = SR_FIXED_DIV(accumulate_ms, UPDATE_TIME_MILLIS);
     state_t state;
     state_interpolate(&state, &previous_state, &current_state, f);
-    // Serial.printf("render(%d): ft=%d fps=%0.1f f=%.4f\n", millis(), frame_ms, state.fps, FIXED_TO_FLOAT(f));
+    // Serial.printf("render(%d): ft=%d fps=%0.1f f=%.4f\n", millis(), frame_ms, state.fps, SR_FIXED_TO_FLOAT(f));
     render(&current_state, frame_ms);
 }

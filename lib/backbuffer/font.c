@@ -1,7 +1,7 @@
 #include <assert.h>
 #include "font.h"
 
-void font_text_size(const font_t* const font, uint16_t length, const char* text, uint16_t* w, uint16_t* h)
+void sr_font_text_size(const sr_font_t* const font, uint16_t length, const char* text, uint16_t* w, uint16_t* h)
 {
     assert(font != NULL);
 
@@ -37,7 +37,7 @@ void font_text_size(const font_t* const font, uint16_t length, const char* text,
             continue;
         }
         assert(c >= font->first && c <= font->last);
-        const glyph_t* glyph = &font->glyphs[c - font->first];
+        const sr_glyph_t* glyph = &font->glyphs[c - font->first];
         w_line += glyph->x_advance;
     }
     

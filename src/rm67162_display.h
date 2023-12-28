@@ -6,7 +6,7 @@
 extern "C" {
 #endif
 
-display_t* rm67162_display_create(display_rotation_t rotation);
+sr_display_t* rm67162_display_create(sr_display_rotation_t rotation);
 
 #ifdef  __cplusplus
 }

@@ -2,16 +2,16 @@
 #include <assert.h>
 #include "display.h"
 
-display_t* display_alloc(display_destroy_t destroy, display_present_t present)
+sr_display_t* sr_display_alloc(sr_display_destroy_t destroy, sr_display_present_t present)
 {
-    display_t* display = (display_t*)malloc(sizeof(display_t));
+    sr_display_t* display = (sr_display_t*)malloc(sizeof(sr_display_t));
     assert(display != NULL);
     display->destroy = destroy;
     display->present = present;
     return display;
 }
 
-void display_destroy(display_t* display)
+void sr_display_destroy(sr_display_t* display)
 {
     assert(display != NULL);
     assert(display->destroy != NULL);
@@ -19,7 +19,7 @@ void display_destroy(display_t* display)
     free(display);
 }
 
-void display_present(display_t* display)
+void sr_display_present(sr_display_t* display)
 {
     assert(display != NULL);
     assert(display->present != NULL);
