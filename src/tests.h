@@ -136,6 +136,7 @@ void test_shapes(backbuffer_t* backbuffer, fixed_t sina, fixed_t cosa)
 
     uint16_t bw = w / dw;
     uint16_t bh = h / dh;
+    uint16_t rad = (bw < bh ? bw : bh) / 2;
 
     int16_t gx = FIXED_TO_INT32(w * cosa) * 2 / 5;
     int16_t gy = FIXED_TO_INT32(h * sina) * 2 / 5;
@@ -154,23 +155,28 @@ void test_shapes(backbuffer_t* backbuffer, fixed_t sina, fixed_t cosa)
             switch(index)
             {
                 case 0:
-                case 1: {
+                case 1:
                     ((index & 1) ? backbuffer_fill_rect : backbuffer_draw_rect)(backbuffer, x, y, bw - 2, bh - 2, color);
-                } break;
+                    break;
                 case 2:
-                case 3: {
+                case 3:
                     ((index & 1) ? backbuffer_fill_circle : backbuffer_draw_circle)(backbuffer, x, y, bw - 2, bh - 2, color);
-                } break;
+                    break;
                 case 4:
-                case 5: {
-                    ((index & 1) ? backbuffer_fill_rect_rounded : backbuffer_draw_rect_rounded)(backbuffer, x, y, bw - 2, bh - 2, 10, color);
-                } break;
+                    backbuffer_draw_arc(backbuffer, x + rad, y + rad, rad - 2, INT32_TO_FIXED(45), INT32_TO_FIXED(45 + 110), color);
+                    backbuffer_draw_arc_closed(backbuffer, x + rad, y + rad, rad - 2, INT32_TO_FIXED(45 + 120), INT32_TO_FIXED(45 + 120 + 110), color);
+                    backbuffer_fill_arc(backbuffer, x + rad, y + rad, rad - 2, INT32_TO_FIXED(45 + 240), INT32_TO_FIXED(45 + 240 + 110), color);
+                    break;
+                case 5:
                 case 6:
-                case 7: {
-                    ((index & 1) ? backbuffer_fill_triangle : backbuffer_draw_triangle)(backbuffer, x, y, x + bw - 2, y, x + bw - 2, y + bh - 2, color);
-                } break;
+                    ((index & 1) ? backbuffer_fill_rect_rounded : backbuffer_draw_rect_rounded)(backbuffer, x, y, bw - 2, bh - 2, 10, color);
+                    break;
+                case 7:
                 case 8:
-                case 9: {
+                    ((index & 1) ? backbuffer_fill_triangle : backbuffer_draw_triangle)(backbuffer, x, y, x + bw - 2, y, x + bw - 2, y + bh - 2, color);
+                break;
+                case 9:
+                case 10: {
                     int16_t coords[] = {
                         (int16_t)(x + bw *  8 / 16), (int16_t)(y + bh *  0 / 16),
                         (int16_t)(x + bw * 13 / 16), (int16_t)(y + bh * 16 / 16),

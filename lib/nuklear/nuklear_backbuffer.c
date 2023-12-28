@@ -124,7 +124,7 @@ NK_API void nk_backbuffer_render(struct nk_context* context, backbuffer_t* backb
             const struct nk_command_arc* a = (const struct nk_command_arc *)cmd;
             fixed_t a_min = FIXED_MUL(FLOAT_TO_FIXED(a->a[0]), FIXED_TO_DEG);
             fixed_t a_max = FIXED_MUL(FLOAT_TO_FIXED(a->a[1]), FIXED_TO_DEG);
-            backbuffer_draw_arc(backbuffer, a->cx, a->cy, a->r, a_min, a_max, nk_color_to_pixel(&a->color));
+            backbuffer_draw_arc_closed(backbuffer, a->cx, a->cy, a->r, a_min, a_max, nk_color_to_pixel(&a->color));
             break; }
         case NK_COMMAND_ARC_FILLED: {
             const struct nk_command_arc* a = (const struct nk_command_arc *)cmd;

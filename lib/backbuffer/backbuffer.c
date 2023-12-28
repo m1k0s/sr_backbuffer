@@ -1099,6 +1099,25 @@ void backbuffer_draw_arc(backbuffer_t* backbuffer, int16_t cx, int16_t cy, uint1
     backbuffer_draw_path(backbuffer, coords, count << 1, color, false);
 }
 
+void backbuffer_draw_arc_closed(backbuffer_t* backbuffer, int16_t cx, int16_t cy, uint16_t radius, fixed_t a_min, fixed_t a_max, pixel_t color)
+{
+    assert(backbuffer != NULL && (backbuffer->type & backbuffer_type_bitmap) == 0);
+
+    if (radius == 0)
+    {
+        return;
+    }
+
+    int16_t coords[MAX_POLY_CORNERS << 1];
+    uint16_t count = compute_arc_polygon(coords, cx, cy, radius, a_min, a_max, false);
+    
+    count <<= 1;
+    coords[count++] = cx;
+    coords[count++] = cy;
+
+    backbuffer_draw_path(backbuffer, coords, count, color, true);
+}
+
 void backbuffer_draw_triangle(backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, pixel_t color)
 {
     int16_t coords[] = {
