@@ -1775,6 +1775,59 @@ static void interpolate_line_XYUV_pixmap(backbuffer_t* backbuffer, fixed_t x0, f
     }
 }
 
+static void interpolate_line_XYUV_pixmap_bilinear(backbuffer_t* backbuffer, fixed_t x0, fixed_t y0, fixed_t x1, interpolator_fixed_t* i, void* data)
+{
+    uint16_t pitch = backbuffer->pitch;
+    uint8_t* buffer = backbuffer->buffer;
+    buffer += pitch * FIXED_TO_INT32(y0);
+    buffer += sizeof(pixel_t) * FIXED_TO_INT32(x0);
+
+    image_interpolation_info_t* info = (image_interpolation_info_t*)data;
+    backbuffer_t* pixmap = (backbuffer_t*)info->image;
+    uint16_t src_pitch = pixmap->pitch;
+    uint8_t* src0 = pixmap->buffer;
+
+    // This is not general UV interpolation; V will not change along
+    // the line so safe to only do this once for the entire line
+    fixed_t sy = i->v[1];
+    uint16_t sy0 = FIXED_TO_INT32(sy);
+    src0 += src_pitch * sy0;
+    uint16_t v0_fraction = (sy >> 8) & 0xff;
+    uint16_t v1_fraction = 0xff - v0_fraction;
+    uint8_t* src1 = src0; if (sy0 < pixmap->scissor_y1) src1 += src_pitch;
+
+    // Dont step the interpolator directly; we are just after U
+    // in pixmap coords so only step U; saves an add per pixel.
+    fixed_t sx = i->v[0];
+    fixed_t sx_step = i->s[0];
+
+    for (; x0 <= x1; x0 += FIXED_1, buffer += sizeof(pixel_t), sx += sx_step)
+    {
+        uint16_t h0_fraction = (sx >> 8) & 0xff;
+        uint16_t h1_fraction = 0xff - h0_fraction;
+        uint16_t sx0 = FIXED_TO_INT32(sx);
+        uint16_t sx1 = sx0; if (sx1 < pixmap->scissor_x1) ++sx1;
+        
+        uint8_t r[4], g[4], b[4];
+        unpack_pixel(*(pixel_t*)(src0 + sizeof(pixel_t) * sx0), &r[0], &g[0], &b[0]);
+        unpack_pixel(*(pixel_t*)(src0 + sizeof(pixel_t) * sx1), &r[1], &g[1], &b[1]);
+        unpack_pixel(*(pixel_t*)(src1 + sizeof(pixel_t) * sx0), &r[2], &g[2], &b[2]);
+        unpack_pixel(*(pixel_t*)(src1 + sizeof(pixel_t) * sx1), &r[3], &g[3], &b[3]);
+        
+        uint16_t r_top = ((uint16_t)r[0] * h1_fraction + (uint16_t)r[1] * h0_fraction) >> 8;
+        uint16_t g_top = ((uint16_t)g[0] * h1_fraction + (uint16_t)g[1] * h0_fraction) >> 8;
+        uint16_t b_top = ((uint16_t)b[0] * h1_fraction + (uint16_t)b[1] * h0_fraction) >> 8;
+        uint16_t r_bottom = ((uint16_t)r[2] * h1_fraction + (uint16_t)r[3] * h0_fraction) >> 8;
+        uint16_t g_bottom = ((uint16_t)g[2] * h1_fraction + (uint16_t)g[3] * h0_fraction) >> 8;
+        uint16_t b_bottom = ((uint16_t)b[2] * h1_fraction + (uint16_t)b[3] * h0_fraction) >> 8;
+        uint8_t _r = (r_top * v1_fraction + r_bottom * v0_fraction) >> 8;
+        uint8_t _g = (g_top * v1_fraction + g_bottom * v0_fraction) >> 8;
+        uint8_t _b = (b_top * v1_fraction + b_bottom * v0_fraction) >> 8;
+        
+        *(pixel_t*)buffer = pack_pixel(_r, _g, _b);
+    }
+}
+
 static void backbuffer_interpolate_image(backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, interpolate_scanline_t interpolate_scanline, image_interpolation_info_t* info)
 {
     fixed_t (*interpolate_pair)(backbuffer_t*, fixed_t, interpolator_fixed_t*, interpolator_fixed_t*, interpolate_scanline_t, void*);
