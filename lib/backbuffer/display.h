@@ -8,28 +8,28 @@ extern "C" {
 
 typedef enum
 {
-    display_rotation_0 = 0,
-    display_rotation_90 = 90,
-    display_rotation_180 = 180,
-    display_rotation_270 = 270
-} display_rotation_t;
+    sr_display_rotation_0 = 0,
+    sr_display_rotation_90 = 90,
+    sr_display_rotation_180 = 180,
+    sr_display_rotation_270 = 270
+} sr_display_rotation_t;
 
-typedef struct display_t
+typedef struct sr_display_t
 {
     void* data;
-    backbuffer_t* backbuffer;
-    display_rotation_t rotation;
+    sr_backbuffer_t* backbuffer;
+    sr_display_rotation_t rotation;
 
-    void (*destroy)(struct display_t*);
-    void (*present)(struct display_t*);
-} display_t;
+    void (*destroy)(struct sr_display_t*);
+    void (*present)(struct sr_display_t*);
+} sr_display_t;
 
-typedef void (*display_destroy_t)(display_t*);
-typedef void (*display_present_t)(display_t*);
+typedef void (*sr_display_destroy_t)(sr_display_t*);
+typedef void (*sr_display_present_t)(sr_display_t*);
 
-display_t* display_alloc(display_destroy_t destroy, display_present_t present);
-void display_destroy(display_t* display);
-void display_present(display_t* display);
+sr_display_t* sr_display_alloc(sr_display_destroy_t destroy, sr_display_present_t present);
+void sr_display_destroy(sr_display_t* display);
+void sr_display_present(sr_display_t* display);
 
 #ifdef  __cplusplus
 }

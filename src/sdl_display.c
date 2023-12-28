@@ -8,11 +8,11 @@ typedef struct {
     SDL_Texture* texture;
 } sdl_display_t;
 
-static void sdl_display_destroy(display_t* display)
+static void sdl_display_destroy(sr_display_t* display)
 {
     assert(display != NULL);
 
-    backbuffer_destroy(display->backbuffer);
+    sr_backbuffer_destroy(display->backbuffer);
     display->backbuffer = NULL;
 
     sdl_display_t* sdl_display = (sdl_display_t*)display->data;
@@ -31,11 +31,11 @@ static void sdl_display_destroy(display_t* display)
     display->data = NULL;
 }
 
-static void sdl_display_present(display_t* display)
+static void sdl_display_present(sr_display_t* display)
 {
     assert(display != NULL);
 
-    backbuffer_t* backbuffer = display->backbuffer;
+    sr_backbuffer_t* backbuffer = display->backbuffer;
     assert(backbuffer != NULL);
 
     sdl_display_t* sdl_display = (sdl_display_t*)display->data;
@@ -49,12 +49,12 @@ static void sdl_display_present(display_t* display)
     SDL_RenderPresent(sdl_display->renderer);
 }
 
-display_t* sdl_display_create(const char* name, uint16_t width, uint16_t height, display_rotation_t rotation)
+sr_display_t* sdl_display_create(const char* name, uint16_t width, uint16_t height, sr_display_rotation_t rotation)
 {
     switch (rotation)
     {
-    case display_rotation_90:
-    case display_rotation_270: {
+    case sr_display_rotation_90:
+    case sr_display_rotation_270: {
         uint16_t tmp = width;
         width = height;
         height = tmp;
@@ -80,10 +80,10 @@ display_t* sdl_display_create(const char* name, uint16_t width, uint16_t height,
     sdl_display->texture = SDL_CreateTexture(sdl_display->renderer, SDL_PIXELFORMAT_RGB565, SDL_TEXTUREACCESS_STREAMING, width, height);
     assert(sdl_display->texture != NULL);
 
-    display_t* display = display_alloc(&sdl_display_destroy, &sdl_display_present);
+    sr_display_t* display = sr_display_alloc(&sdl_display_destroy, &sdl_display_present);
     assert(display != NULL);
 
-    display->backbuffer = backbuffer_pixmap_create(width, height, NULL);
+    display->backbuffer = sr_pixmap_create(width, height, NULL);
     assert(display->backbuffer != NULL);
     
     display->data = sdl_display;

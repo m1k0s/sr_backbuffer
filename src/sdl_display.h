@@ -8,7 +8,7 @@
 extern "C" {
 #endif
 
-display_t* sdl_display_create(const char* name, uint16_t width, uint16_t height, display_rotation_t rotation);
+sr_display_t* sdl_display_create(const char* name, uint16_t width, uint16_t height, sr_display_rotation_t rotation);
 bool sdl_event_pump(void);
 
 static inline uint32_t millis(void)
