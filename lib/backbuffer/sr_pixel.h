@@ -8,8 +8,8 @@ extern "C" {
 #endif
 
 // #define SR_PIXEL_888
-// #define SR_PIXEL_565
-#define SR_PIXEL_565_SWAP16
+#define SR_PIXEL_565
+// #define SR_PIXEL_565_SWAP16
 
 typedef uint32_t sr_pixel_argb_t;
 
