@@ -1,7 +1,7 @@
 #include <stdbool.h>
 #include <stdlib.h>
 #include <assert.h>
-#include "backbuffer.h"
+#include "sr_backbuffer.h"
 
 const uint16_t MAX_POLY_CORNERS = 64;
 

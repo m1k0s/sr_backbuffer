@@ -11,10 +11,10 @@
 		F777EC0B2B1CDBF900CD1D70 /* nuklear_backbuffer.h in Sources */ = {isa = PBXBuildFile; fileRef = F777EC0A2B1CDBF900CD1D70 /* nuklear_backbuffer.h */; };
 		F798494C2B1291EA009123FE /* SDL2.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F798494B2B1291EA009123FE /* SDL2.framework */; };
 		F79849572B129794009123FE /* main.cpp in Sources */ = {isa = PBXBuildFile; fileRef = F79849552B129794009123FE /* main.cpp */; };
-		F79849682B129850009123FE /* backbuffer.c in Sources */ = {isa = PBXBuildFile; fileRef = F79849622B129850009123FE /* backbuffer.c */; };
-		F79849692B129850009123FE /* font.c in Sources */ = {isa = PBXBuildFile; fileRef = F79849632B129850009123FE /* font.c */; };
-		F798496A2B129850009123FE /* fixed_point.c in Sources */ = {isa = PBXBuildFile; fileRef = F79849652B129850009123FE /* fixed_point.c */; };
-		F798496D2B136B02009123FE /* display.c in Sources */ = {isa = PBXBuildFile; fileRef = F798496B2B136B02009123FE /* display.c */; };
+		F79849682B129850009123FE /* sr_backbuffer.c in Sources */ = {isa = PBXBuildFile; fileRef = F79849622B129850009123FE /* backbuffer.c */; };
+		F79849692B129850009123FE /* sr_font.c in Sources */ = {isa = PBXBuildFile; fileRef = F79849632B129850009123FE /* font.c */; };
+		F798496A2B129850009123FE /* sr_fixed_point.c in Sources */ = {isa = PBXBuildFile; fileRef = F79849652B129850009123FE /* fixed_point.c */; };
+		F798496D2B136B02009123FE /* sr_display.c in Sources */ = {isa = PBXBuildFile; fileRef = F798496B2B136B02009123FE /* display.c */; };
 		F79849702B137792009123FE /* sdl_display.c in Sources */ = {isa = PBXBuildFile; fileRef = F798496F2B137792009123FE /* sdl_display.c */; };
 		F7A4AB712B339B2D00B0C239 /* node_editor.c in Sources */ = {isa = PBXBuildFile; fileRef = F7A4AB6D2B339B2D00B0C239 /* node_editor.c */; };
 		F7A4AB732B339B2D00B0C239 /* calculator.c in Sources */ = {isa = PBXBuildFile; fileRef = F7A4AB6F2B339B2D00B0C239 /* calculator.c */; };
@@ -44,20 +44,20 @@
 		F79849542B129794009123FE /* tests.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = tests.h; path = src/tests.h; sourceTree = "<group>"; };
 		F79849552B129794009123FE /* main.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = main.cpp; path = src/main.cpp; sourceTree = "<group>"; };
 		F79849562B129794009123FE /* tests_3d.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = tests_3d.h; path = src/tests_3d.h; sourceTree = "<group>"; };
-		F79849612B129850009123FE /* fixed_point.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = fixed_point.h; path = lib/backbuffer/fixed_point.h; sourceTree = "<group>"; };
-		F79849622B129850009123FE /* backbuffer.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = backbuffer.c; path = lib/backbuffer/backbuffer.c; sourceTree = "<group>"; };
-		F79849632B129850009123FE /* font.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = font.c; path = lib/backbuffer/font.c; sourceTree = "<group>"; };
-		F79849642B129850009123FE /* font.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = font.h; path = lib/backbuffer/font.h; sourceTree = "<group>"; };
-		F79849652B129850009123FE /* fixed_point.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = fixed_point.c; path = lib/backbuffer/fixed_point.c; sourceTree = "<group>"; };
-		F79849662B129850009123FE /* pixel.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = pixel.h; path = lib/backbuffer/pixel.h; sourceTree = "<group>"; };
-		F79849672B129850009123FE /* backbuffer.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = backbuffer.h; path = lib/backbuffer/backbuffer.h; sourceTree = "<group>"; };
-		F798496B2B136B02009123FE /* display.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = display.c; path = lib/backbuffer/display.c; sourceTree = "<group>"; };
-		F798496C2B136B02009123FE /* display.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = display.h; path = lib/backbuffer/display.h; sourceTree = "<group>"; };
+		F79849612B129850009123FE /* sr_fixed_point.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = sr_fixed_point.h; path = lib/backbuffer/sr_fixed_point.h; sourceTree = "<group>"; };
+		F79849622B129850009123FE /* sr_backbuffer.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = sr_backbuffer.c; path = lib/backbuffer/sr_backbuffer.c; sourceTree = "<group>"; };
+		F79849632B129850009123FE /* sr_font.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = sr_font.c; path = lib/backbuffer/sr_font.c; sourceTree = "<group>"; };
+		F79849642B129850009123FE /* sr_font.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = sr_font.h; path = lib/backbuffer/sr_font.h; sourceTree = "<group>"; };
+		F79849652B129850009123FE /* sr_fixed_point.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = sr_fixed_point.c; path = lib/backbuffer/sr_fixed_point.c; sourceTree = "<group>"; };
+		F79849662B129850009123FE /* sr_pixel.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = sr_pixel.h; path = lib/backbuffer/sr_pixel.h; sourceTree = "<group>"; };
+		F79849672B129850009123FE /* sr_backbuffer.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = sr_backbuffer.h; path = lib/backbuffer/sr_backbuffer.h; sourceTree = "<group>"; };
+		F798496B2B136B02009123FE /* sr_display.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = sr_display.c; path = lib/backbuffer/sr_display.c; sourceTree = "<group>"; };
+		F798496C2B136B02009123FE /* sr_display.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = sr_display.h; path = lib/backbuffer/sr_display.h; sourceTree = "<group>"; };
 		F798496E2B137792009123FE /* sdl_display.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = sdl_display.h; path = src/sdl_display.h; sourceTree = "<group>"; };
 		F798496F2B137792009123FE /* sdl_display.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = sdl_display.c; path = src/sdl_display.c; sourceTree = "<group>"; };
 		F79849722B137E04009123FE /* config.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = config.h; path = src/config.h; sourceTree = "<group>"; };
 		F79849732B137E04009123FE /* gear.xbm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text; name = gear.xbm; path = src/gear.xbm; sourceTree = "<group>"; };
-		F79905ED2B38307200BAD48A /* backbuffer_interpolators.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = backbuffer_interpolators.h; path = lib/backbuffer/backbuffer_interpolators.h; sourceTree = "<group>"; };
+		F79905ED2B38307200BAD48A /* sr_backbuffer_interpolators.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = sr_backbuffer_interpolators.h; path = lib/backbuffer/sr_backbuffer_interpolators.h; sourceTree = "<group>"; };
 		F7A4AB6D2B339B2D00B0C239 /* node_editor.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = node_editor.c; path = lib/nuklear/demo/node_editor.c; sourceTree = "<group>"; };
 		F7A4AB6F2B339B2D00B0C239 /* calculator.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = calculator.c; path = lib/nuklear/demo/calculator.c; sourceTree = "<group>"; };
 		F7A4AB702B339B2D00B0C239 /* overview.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = overview.c; path = lib/nuklear/demo/overview.c; sourceTree = "<group>"; };
@@ -152,16 +152,16 @@
 		F79849602B129841009123FE /* backbuffer */ = {
 			isa = PBXGroup;
 			children = (
-				F79905ED2B38307200BAD48A /* backbuffer_interpolators.h */,
-				F79849622B129850009123FE /* backbuffer.c */,
-				F79849672B129850009123FE /* backbuffer.h */,
-				F798496B2B136B02009123FE /* display.c */,
-				F798496C2B136B02009123FE /* display.h */,
-				F79849652B129850009123FE /* fixed_point.c */,
-				F79849612B129850009123FE /* fixed_point.h */,
-				F79849632B129850009123FE /* font.c */,
-				F79849642B129850009123FE /* font.h */,
-				F79849662B129850009123FE /* pixel.h */,
+				F79905ED2B38307200BAD48A /* sr_backbuffer_interpolators.h */,
+				F79849622B129850009123FE /* sr_backbuffer.c */,
+				F79849672B129850009123FE /* sr_backbuffer.h */,
+				F798496B2B136B02009123FE /* sr_display.c */,
+				F798496C2B136B02009123FE /* sr_display.h */,
+				F79849652B129850009123FE /* sr_fixed_point.c */,
+				F79849612B129850009123FE /* sr_fixed_point.h */,
+				F79849632B129850009123FE /* sr_font.c */,
+				F79849642B129850009123FE /* sr_font.h */,
+				F79849662B129850009123FE /* sr_pixel.h */,
 			);
 			name = backbuffer;
 			sourceTree = "<group>";
@@ -254,15 +254,15 @@
 				F7A4AB732B339B2D00B0C239 /* calculator.c in Sources */,
 				F79849702B137792009123FE /* sdl_display.c in Sources */,
 				F777EC0B2B1CDBF900CD1D70 /* nuklear_backbuffer.h in Sources */,
-				F79849682B129850009123FE /* backbuffer.c in Sources */,
+				F79849682B129850009123FE /* sr_backbuffer.c in Sources */,
 				F7A4AB712B339B2D00B0C239 /* node_editor.c in Sources */,
-				F79849692B129850009123FE /* font.c in Sources */,
-				F798496D2B136B02009123FE /* display.c in Sources */,
+				F79849692B129850009123FE /* sr_font.c in Sources */,
+				F798496D2B136B02009123FE /* sr_display.c in Sources */,
 				F79849572B129794009123FE /* main.cpp in Sources */,
 				F777EC092B1CD2BA00CD1D70 /* nuklear_backbuffer.c in Sources */,
 				F7A4AB782B339EEE00B0C239 /* canvas.c in Sources */,
 				F7A4AB742B339B2D00B0C239 /* overview.c in Sources */,
-				F798496A2B129850009123FE /* fixed_point.c in Sources */,
+				F798496A2B129850009123FE /* sr_fixed_point.c in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -1,4 +1,4 @@
-#include "backbuffer.h"
+#include "sr_backbuffer.h"
 
 static inline void TR(fixed_t* v, fixed_t tx, fixed_t ty, fixed_t sina, fixed_t cosa)
 {

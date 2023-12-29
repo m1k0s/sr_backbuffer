@@ -1,6 +1,6 @@
 #include <SDL2/SDL.h>
 #include "sdl_display.h"
-#include "backbuffer.h"
+#include "sr_backbuffer.h"
 #include "config.h"
 #include "fonts/proggy_clean_8pt_7b.h"
 #include "gear.xbm"

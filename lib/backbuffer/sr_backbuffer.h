@@ -1,9 +1,9 @@
 #pragma once
 
 #include <stdint.h>
-#include "fixed_point.h"
-#include "pixel.h"
-#include "font.h"
+#include "sr_fixed_point.h"
+#include "sr_pixel.h"
+#include "sr_font.h"
 
 #ifdef  __cplusplus
 extern "C" {
@@ -32,7 +32,7 @@ typedef struct
     sr_backbuffer_type_t type;
 } sr_backbuffer_t;
 
-#include "backbuffer_interpolators.h"
+#include "sr_backbuffer_interpolators.h"
 
 sr_backbuffer_t* sr_bitmap_create(uint16_t w, uint16_t h, uint8_t* bitmap_data);
 sr_backbuffer_t* sr_pixmap_create(uint16_t w, uint16_t h, uint8_t* pixmap_data);
