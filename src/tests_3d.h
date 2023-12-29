@@ -5,7 +5,7 @@
 #include "sr_backbuffer.h"
 // #include "fonts/proggy_clean_8pt_7b.h"
 
-static void interpolate_line_XYZRGB(sr_backbuffer_t* backbuffer, fixed_t x0, fixed_t y0, fixed_t x1, sr_interpolator_fixed_t* i, void* data)
+static void interpolate_line_XYZRGB(sr_backbuffer_t* backbuffer, sr_fixed_t x0, sr_fixed_t y0, sr_fixed_t x1, sr_interpolator_fixed_t* i, void* data)
 {
     uint16_t x = SR_FIXED_TO_INT32(x0);
     uint16_t y = SR_FIXED_TO_INT32(y0);
@@ -20,7 +20,7 @@ static void interpolate_line_XYZRGB(sr_backbuffer_t* backbuffer, fixed_t x0, fix
     zbuffer += zbuffer_pixmap->width * y;
     zbuffer += x;
 
-    fixed_t* v = i->v;
+    sr_fixed_t* v = i->v;
 
     for (uint16_t x_last = SR_FIXED_TO_INT32(x1); x < x_last; ++x, buffer += sizeof(sr_pixel_t), ++zbuffer, sr_interpolator_step4(i))
     {
@@ -35,69 +35,69 @@ static void interpolate_line_XYZRGB(sr_backbuffer_t* backbuffer, fixed_t x0, fix
 
 typedef struct
 {
-    fixed_t half_width;
-    fixed_t half_height;
-    fixed_t fov;
-    fixed_t eye_distance;
-    fixed_t near;
-    fixed_t far;
+    sr_fixed_t half_width;
+    sr_fixed_t half_height;
+    sr_fixed_t fov;
+    sr_fixed_t eye_distance;
+    sr_fixed_t near;
+    sr_fixed_t far;
 } viewport_t;
 
-static inline void viewport_project(const viewport_t* viewport, fixed_t* p, const fixed_t* v)
+static inline void viewport_project(const viewport_t* viewport, sr_fixed_t* p, const sr_fixed_t* v)
 {
-    fixed_t x = *v++;
-    fixed_t y = *v++;
-    fixed_t z = *v;
-    fixed_t factor = SR_FIXED_DIV(viewport->fov, viewport->eye_distance + z);
+    sr_fixed_t x = *v++;
+    sr_fixed_t y = *v++;
+    sr_fixed_t z = *v;
+    sr_fixed_t factor = SR_FIXED_DIV(viewport->fov, viewport->eye_distance + z);
     *p++ = SR_FIXED_MUL(x, factor) + viewport->half_width;
     *p++ = SR_FIXED_MUL(-y, factor) + viewport->half_height;
     *p   = SR_FIXED_DIV(viewport->far - viewport->near, z - viewport->near);
 }
 
-static inline void rotate_x(fixed_t *d, const fixed_t *s, fixed_t sina, fixed_t cosa)
+static inline void rotate_x(sr_fixed_t *d, const sr_fixed_t *s, sr_fixed_t sina, sr_fixed_t cosa)
 {
-    fixed_t x = *s++;
-    fixed_t y = *s++;
-    fixed_t z = *s;
+    sr_fixed_t x = *s++;
+    sr_fixed_t y = *s++;
+    sr_fixed_t z = *s;
     *d++ = x;
     *d++ = SR_FIXED_MUL(y, cosa) - SR_FIXED_MUL(z, sina);
     *d   = SR_FIXED_MUL(y, sina) + SR_FIXED_MUL(z, cosa);
 }
 
-static inline void rotate_y(fixed_t *d, const fixed_t *s, fixed_t sina, fixed_t cosa)
+static inline void rotate_y(sr_fixed_t *d, const sr_fixed_t *s, sr_fixed_t sina, sr_fixed_t cosa)
 {
-    fixed_t x = *s++;
-    fixed_t y = *s++;
-    fixed_t z = *s;
+    sr_fixed_t x = *s++;
+    sr_fixed_t y = *s++;
+    sr_fixed_t z = *s;
     *d++ = SR_FIXED_MUL(x, cosa) - SR_FIXED_MUL(z, sina);
     *d++ = y;
     *d   = SR_FIXED_MUL(x, sina) + SR_FIXED_MUL(z, cosa);
 }
 
-static inline void rotate_z(fixed_t *d, const fixed_t *s, fixed_t sina, fixed_t cosa)
+static inline void rotate_z(sr_fixed_t *d, const sr_fixed_t *s, sr_fixed_t sina, sr_fixed_t cosa)
 {
-    fixed_t x = *s++;
-    fixed_t y = *s++;
-    fixed_t z = *s;
+    sr_fixed_t x = *s++;
+    sr_fixed_t y = *s++;
+    sr_fixed_t z = *s;
     *d++ = SR_FIXED_MUL(x, cosa) + SR_FIXED_MUL(y, sina);
     *d++ = SR_FIXED_MUL(x, -sina) + SR_FIXED_MUL(y, cosa);
     *d   = z;
 }
 
-static inline void shade(fixed_t *d, fixed_t NdotL, uint32_t ambient, uint32_t diffuse)
+static inline void shade(sr_fixed_t *d, sr_fixed_t NdotL, uint32_t ambient, uint32_t diffuse)
 {
     assert(NdotL >= 0);
-    fixed_t R = SR_INT32_TO_FIXED((ambient >> 0) & 0xff) + NdotL * ((diffuse >> 0) & 0xff);
-    fixed_t G = SR_INT32_TO_FIXED((ambient >> 8) & 0xff) + NdotL * ((diffuse >> 8) & 0xff);
-    fixed_t B = SR_INT32_TO_FIXED((ambient >> 16) & 0xff) + NdotL * ((diffuse >> 16) & 0xff);
+    sr_fixed_t R = SR_INT32_TO_FIXED((ambient >> 0) & 0xff) + NdotL * ((diffuse >> 0) & 0xff);
+    sr_fixed_t G = SR_INT32_TO_FIXED((ambient >> 8) & 0xff) + NdotL * ((diffuse >> 8) & 0xff);
+    sr_fixed_t B = SR_INT32_TO_FIXED((ambient >> 16) & 0xff) + NdotL * ((diffuse >> 16) & 0xff);
     *d++ = R > SR_FIXED_255 ? SR_FIXED_255 : R;
     *d++ = G > SR_FIXED_255 ? SR_FIXED_255 : G;
     *d   = B > SR_FIXED_255 ? SR_FIXED_255 : B;
 }
 
-void test_cube(sr_backbuffer_t* backbuffer, fixed_t sina, fixed_t cosa)
+void test_cube(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa)
 {
-    static const fixed_t VERTICES[8][3] = {
+    static const sr_fixed_t VERTICES[8][3] = {
         { -SR_FIXED_1, -SR_FIXED_1, -SR_FIXED_1 },
         { -SR_FIXED_1,  SR_FIXED_1, -SR_FIXED_1 },
         {  SR_FIXED_1,  SR_FIXED_1, -SR_FIXED_1 },
@@ -107,7 +107,7 @@ void test_cube(sr_backbuffer_t* backbuffer, fixed_t sina, fixed_t cosa)
         {  SR_FIXED_1,  SR_FIXED_1,  SR_FIXED_1 },
         {  SR_FIXED_1, -SR_FIXED_1,  SR_FIXED_1 }
     };
-    static const fixed_t NORMALS[6][3] = {
+    static const sr_fixed_t NORMALS[6][3] = {
         {  SR_FIXED_1,  0,  0 },
         { -SR_FIXED_1,  0,  0 },
         {  0,  SR_FIXED_1,  0 },
@@ -132,9 +132,9 @@ void test_cube(sr_backbuffer_t* backbuffer, fixed_t sina, fixed_t cosa)
         -SR_FIXED_1 * 2,
         SR_FIXED_1 * 2,
     };
-    static const fixed_t P[3] = { 0, 0, VIEWPORT.eye_distance };
+    static const sr_fixed_t P[3] = { 0, 0, VIEWPORT.eye_distance };
 
-    static const fixed_t L[3] = { 0, 0, SR_FIXED_1 };
+    static const sr_fixed_t L[3] = { 0, 0, SR_FIXED_1 };
     static const uint32_t AMBIENT = 0x101010;
     static const uint32_t DIFFUSE = 0x7ed579;
 
@@ -145,40 +145,40 @@ void test_cube(sr_backbuffer_t* backbuffer, fixed_t sina, fixed_t cosa)
     }
     sr_clear(zbuffer, SR_PIXEL_WHITE);
 
-    fixed_t vertices_transformed[8][6];
-    fixed_t vertices_projected[8][6];
+    sr_fixed_t vertices_transformed[8][6];
+    sr_fixed_t vertices_projected[8][6];
     for (int i = 0; i < sizeof(VERTICES) / sizeof(VERTICES[0]); ++i)
     {
-        const fixed_t* V = VERTICES[i];
-        fixed_t* v = vertices_projected[i];
+        const sr_fixed_t* V = VERTICES[i];
+        sr_fixed_t* v = vertices_projected[i];
         rotate_y(vertices_transformed[i], V, sina, cosa);
         viewport_project(&VIEWPORT, v, vertices_transformed[i]);
     }
 
-    fixed_t normals_transformed[6][3];
+    sr_fixed_t normals_transformed[6][3];
     for (int i = 0; i < sizeof(NORMALS) / sizeof(NORMALS[0]); ++i)
     {
-        const fixed_t* N = NORMALS[i];
-        fixed_t* n = normals_transformed[i];
+        const sr_fixed_t* N = NORMALS[i];
+        sr_fixed_t* n = normals_transformed[i];
         rotate_y(n, N, -sina, cosa); // inverse transpose
     }
 
     for (int i = 0; i < sizeof(FACES) / sizeof(FACES[0]); ++i)
     {
         const uint8_t* I = FACES[i];
-        const fixed_t* N = normals_transformed[i];
+        const sr_fixed_t* N = normals_transformed[i];
 
-        fixed_t* V0 = vertices_transformed[I[0]];
-        fixed_t V[3] = { V0[0] - P[0], V0[1] - P[1], V0[2] - P[2] };
-        fixed_t NdotV = SR_FIXED_DOT3(N, V);
+        sr_fixed_t* V0 = vertices_transformed[I[0]];
+        sr_fixed_t V[3] = { V0[0] - P[0], V0[1] - P[1], V0[2] - P[2] };
+        sr_fixed_t NdotV = SR_FIXED_DOT3(N, V);
         if (NdotV >= 0) continue; // Backface culling
 
-        fixed_t* v0 = vertices_projected[I[0]];
-        fixed_t* v1 = vertices_projected[I[1]];
-        fixed_t* v2 = vertices_projected[I[2]];
-        fixed_t* v3 = vertices_projected[I[3]];
+        sr_fixed_t* v0 = vertices_projected[I[0]];
+        sr_fixed_t* v1 = vertices_projected[I[1]];
+        sr_fixed_t* v2 = vertices_projected[I[2]];
+        sr_fixed_t* v3 = vertices_projected[I[3]];
 
-        fixed_t NdotL = SR_FIXED_DOT3(N, L);
+        sr_fixed_t NdotL = SR_FIXED_DOT3(N, L);
         if (NdotL < 0) NdotL = 0;
 
         shade(&v0[3], NdotL, AMBIENT, DIFFUSE);
@@ -193,17 +193,17 @@ void test_cube(sr_backbuffer_t* backbuffer, fixed_t sina, fixed_t cosa)
     #if 0
     for (int i = 0; i < sizeof(FACES) / sizeof(FACES[0]); ++i)
     {
-        const fixed_t* N = normals_transformed[i];
+        const sr_fixed_t* N = normals_transformed[i];
         const uint8_t* I = FACES[i];
 
-        fixed_t* V1 = vertices_transformed[I[1]];
-        fixed_t V[3] = { V1[0] - P[0], V1[1] - P[1], V1[2] - P[2] };
-        fixed_t NdotV = SR_FIXED_DOT3(N, V);
+        sr_fixed_t* V1 = vertices_transformed[I[1]];
+        sr_fixed_t V[3] = { V1[0] - P[0], V1[1] - P[1], V1[2] - P[2] };
+        sr_fixed_t NdotV = SR_FIXED_DOT3(N, V);
         if (NdotV >= 0) continue; // Backface culling
 
-        fixed_t* V2 = vertices_transformed[I[2]];
-        fixed_t N0[3] = { (V1[0] + V2[0]) / 2, (V1[1] + V2[1]) / 2, (V1[2] + V2[2]) / 2 };
-        fixed_t N1[3] = { N0[0] + N[0], N0[1] + N[1], N0[2] + N[2] };
+        sr_fixed_t* V2 = vertices_transformed[I[2]];
+        sr_fixed_t N0[3] = { (V1[0] + V2[0]) / 2, (V1[1] + V2[1]) / 2, (V1[2] + V2[2]) / 2 };
+        sr_fixed_t N1[3] = { N0[0] + N[0], N0[1] + N[1], N0[2] + N[2] };
         viewport_project(&VIEWPORT, N0, N0);
         viewport_project(&VIEWPORT, N1, N1);
 
@@ -215,7 +215,7 @@ void test_cube(sr_backbuffer_t* backbuffer, fixed_t sina, fixed_t cosa)
 
     for (int i = 0; i < sizeof(VERTICES) / sizeof(VERTICES[0]); ++i)
     {
-        fixed_t* v = vertices_projected[i];
+        sr_fixed_t* v = vertices_projected[i];
         int16_t x = SR_FIXED_TO_INT32(v[0]);
         int16_t y = SR_FIXED_TO_INT32(v[1]);
         char s = '0';

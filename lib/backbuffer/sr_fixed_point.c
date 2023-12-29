@@ -726,7 +726,7 @@ static const uint16_t cosine[45 * 64 + 1] = {
     46441, 46429, 46416, 46404, 46391, 46378, 46366, 46353, 46328
 };
 
-void sr_maths_trig(fixed_t a, fixed_t* sina, fixed_t* cosa)
+void sr_maths_trig(sr_fixed_t a, sr_fixed_t* sina, sr_fixed_t* cosa)
 {
     assert(a >= 0 && a < SR_INT32_TO_FIXED(360));
 
@@ -793,7 +793,7 @@ void sr_maths_trig(fixed_t a, fixed_t* sina, fixed_t* cosa)
     }
 }
 
-fixed_t sr_maths_reciprocal_sqrt(fixed_t n)
+sr_fixed_t sr_maths_reciprocal_sqrt(sr_fixed_t n)
 {
     assert(n >= 0);
 
@@ -801,7 +801,7 @@ fixed_t sr_maths_reciprocal_sqrt(fixed_t n)
 
     if (r == 0) return SR_FIXED_MAX;
     if (r == 1) return SR_INT32_TO_FIXED(256);
-    if (r == 2) return (fixed_t)0xb504f3;
+    if (r == 2) return (sr_fixed_t)0xb504f3;
 
     int32_t sh = 0;
 
@@ -825,10 +825,10 @@ fixed_t sr_maths_reciprocal_sqrt(fixed_t n)
 
     // r is very approximately the reciprocal of sqrt(a)
     // do a couple of Newton Raphson iterations to get closer.
-    fixed_t u = (fixed_t)r;
+    sr_fixed_t u = (sr_fixed_t)r;
     if (u < SR_FLOAT_TO_FIXED(0.1f))
     {
-        fixed_t r2 = SR_FIXED_MUL(n, u);
+        sr_fixed_t r2 = SR_FIXED_MUL(n, u);
         r2 = SR_FIXED_MUL(r2, u);
         r2 = (SR_INT32_TO_FIXED(3) - r2) >> 1; // approximately 1.0
         u = SR_FIXED_MUL(u, r2);
@@ -840,7 +840,7 @@ fixed_t sr_maths_reciprocal_sqrt(fixed_t n)
     }
     else
     {
-        fixed_t r2 = SR_FIXED_MUL(u, u);
+        sr_fixed_t r2 = SR_FIXED_MUL(u, u);
         r2 = SR_FIXED_MUL(r2, n);
         r2 = (SR_INT32_TO_FIXED(3) - r2) >> 1; // approximately 1.0
         u = SR_FIXED_MUL(u, r2);

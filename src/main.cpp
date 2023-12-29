@@ -15,13 +15,13 @@ static sr_backbuffer_t* pixmap = nullptr;
 
 typedef struct
 {
-    fixed_t a;
+    sr_fixed_t a;
     float fps;
 } state_t;
 
-void state_interpolate(state_t* interpolated, const state_t* previous, const state_t* current, fixed_t f)
+void state_interpolate(state_t* interpolated, const state_t* previous, const state_t* current, sr_fixed_t f)
 {
-    fixed_t f1 = SR_FIXED_1 - f;
+    sr_fixed_t f1 = SR_FIXED_1 - f;
     interpolated->a = SR_FIXED_MUL(current->a, f) + SR_FIXED_MUL(previous->a, f1);
     interpolated->fps = current->fps;
 }
@@ -120,11 +120,11 @@ void update(state_t* state, uint32_t delta_ms)
 
 void render(const state_t* state, uint32_t delta_ms)
 {
-    fixed_t a = state->a % SR_FIXED_360;
+    sr_fixed_t a = state->a % SR_FIXED_360;
     if (a < 0) a += SR_FIXED_360;
 
-    fixed_t cosa;
-    fixed_t sina;
+    sr_fixed_t cosa;
+    sr_fixed_t sina;
     sr_maths_trig(a, &sina, &cosa);
 
     assert(display != NULL);
@@ -184,7 +184,7 @@ void loop(void)
         accumulate_ms -= UPDATE_TIME_MILLIS;
     }
         
-    fixed_t f = SR_FIXED_DIV(accumulate_ms, UPDATE_TIME_MILLIS);
+    sr_fixed_t f = SR_FIXED_DIV(accumulate_ms, UPDATE_TIME_MILLIS);
     state_t state;
     state_interpolate(&state, &previous_state, &current_state, f);
     // Serial.printf("render(%d): ft=%d fps=%0.1f f=%.4f\n", millis(), frame_ms, state.fps, SR_FIXED_TO_FLOAT(f));
