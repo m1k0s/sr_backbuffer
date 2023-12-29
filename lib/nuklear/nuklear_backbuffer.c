@@ -30,15 +30,6 @@ static inline sr_pixel_t nk_color_to_pixel(const struct nk_color* c)
     return sr_pack_pixel(c->r, c->g, c->b);
 }
 
-static inline sr_pixel_argb_t nk_color_to_pixel_argb(const struct nk_color* c)
-{
-    sr_pixel_argb_t r = c->r;
-    sr_pixel_argb_t g = c->g;
-    sr_pixel_argb_t b = c->b;
-    sr_pixel_argb_t a = c->a;
-    return (a << 24) | (r << 16) | (g << 8) | (b << 0);
-}
-
 NK_API void nk_backbuffer_render(struct nk_context* context, sr_backbuffer_t* backbuffer)
 {
     const struct nk_command* cmd;
@@ -81,10 +72,10 @@ NK_API void nk_backbuffer_render(struct nk_context* context, sr_backbuffer_t* ba
             break; }
         case NK_COMMAND_RECT_MULTI_COLOR: {
             const struct nk_command_rect_multi_color* r = (const struct nk_command_rect_multi_color *)cmd;
-            sr_pixel_argb_t tl = nk_color_to_pixel_argb(&r->left);
-            sr_pixel_argb_t tr = nk_color_to_pixel_argb(&r->top);
-            sr_pixel_argb_t bl = nk_color_to_pixel_argb(&r->bottom);
-            sr_pixel_argb_t br = nk_color_to_pixel_argb(&r->right);
+            sr_pixel_argb_t tl = sr_pack_pixel_argb(r->left.r, r->left.g, r->left.b, r->left.a);
+            sr_pixel_argb_t tr = sr_pack_pixel_argb(r->top.r, r->top.g, r->top.b, r->top.a);
+            sr_pixel_argb_t bl = sr_pack_pixel_argb(r->bottom.r, r->bottom.g, r->bottom.b, r->bottom.a);
+            sr_pixel_argb_t br = sr_pack_pixel_argb(r->right.r, r->right.g, r->right.b, r->right.a);
             sr_fill_rect_multi_color(backbuffer, r->x, r->y, r->w, r->h, tl, tr, bl, br);
             break; }
         case NK_COMMAND_CIRCLE: {

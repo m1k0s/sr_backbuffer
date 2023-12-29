@@ -13,6 +13,27 @@ extern "C" {
 
 typedef uint32_t sr_pixel_argb_t;
 
+static inline sr_pixel_argb_t sr_pack_pixel_argb(uint8_t r, uint8_t g, uint8_t b, uint8_t a)
+{
+    return ((sr_pixel_argb_t)a << 24) | ((sr_pixel_argb_t)r << 16) | ((sr_pixel_argb_t)g << 8) | ((sr_pixel_argb_t)b << 0);
+}
+
+static inline void sr_unpack_pixel_argb(sr_pixel_argb_t p, uint8_t* r, uint8_t* g, uint8_t* b, uint8_t* a)
+{
+    *a = (p & 0xff000000) >> 24;
+    *r = (p & 0x00ff0000) >> 16;
+    *g = (p & 0x0000ff00) >> 8;
+    *b = (p & 0x000000ff) >> 0;
+}
+
+static inline void sr_unpack_pixel_argb_fixed(sr_pixel_argb_t p, sr_fixed_t* r, sr_fixed_t* g, sr_fixed_t* b, sr_fixed_t* a)
+{
+    *a = (p & 0xff000000) >> (24 - SR_FIXED_SHIFT);
+    *r = (p & 0x00ff0000) << (SR_FIXED_SHIFT - 16);
+    *g = (p & 0x0000ff00) << (SR_FIXED_SHIFT - 8);
+    *b = (p & 0x000000ff) << (SR_FIXED_SHIFT - 0);
+}
+
 #if defined(SR_PIXEL_888)
 typedef uint32_t sr_pixel_t;
 #elif defined(SR_PIXEL_565) || defined(SR_PIXEL_565_SWAP16)
