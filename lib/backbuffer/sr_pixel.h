@@ -74,7 +74,7 @@ static inline void sr_unpack_pixel(sr_pixel_t p, uint8_t* r, uint8_t* g, uint8_t
     *b = B << (8 - sr_pixel_size_b);
 }
 
-static inline sr_pixel_t sr_pack_pixel_fixed(fixed_t r, fixed_t g, fixed_t b)
+static inline sr_pixel_t sr_pack_pixel_fixed(sr_fixed_t r, sr_fixed_t g, sr_fixed_t b)
 {
     sr_pixel_t R = r >> (SR_FIXED_SHIFT + 8 - sr_pixel_size_r);
     sr_pixel_t G = g >> (SR_FIXED_SHIFT + 8 - sr_pixel_size_g);
@@ -87,7 +87,7 @@ static inline sr_pixel_t sr_pack_pixel_fixed(fixed_t r, fixed_t g, fixed_t b)
 #endif
 }
 
-static inline sr_pixel_t sr_pack_pixel_fixed_blend_premult_alpha(fixed_t r_a, fixed_t g_a, fixed_t b_a, fixed_t inv_a, sr_pixel_t src)
+static inline sr_pixel_t sr_pack_pixel_fixed_blend_premult_alpha(sr_fixed_t r_a, sr_fixed_t g_a, sr_fixed_t b_a, sr_fixed_t inv_a, sr_pixel_t src)
 {
     uint8_t src_r;
     uint8_t src_g;

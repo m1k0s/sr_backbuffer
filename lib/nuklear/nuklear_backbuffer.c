@@ -10,8 +10,8 @@
 #define NK_SIN maths_trig_float_sin
 inline float maths_trig_float_sin(float a)
 {
-    fixed_t sina;
-    fixed_t cosa;
+    sr_fixed_t sina;
+    sr_fixed_t cosa;
     sr_maths_trig(SR_FLOAT_TO_FIXED(a), &sina, &cosa);
     return SR_FIXED_TO_FLOAT(sina);
 }
@@ -19,8 +19,8 @@ inline float maths_trig_float_sin(float a)
 #define NK_COS maths_trig_float_cos
 inline float maths_trig_float_cos(float a)
 {
-    fixed_t sina;
-    fixed_t cosa;
+    sr_fixed_t sina;
+    sr_fixed_t cosa;
     sr_maths_trig(SR_FLOAT_TO_FIXED(a), &sina, &cosa);
     return SR_FIXED_TO_FLOAT(cosa);
 }
@@ -122,14 +122,14 @@ NK_API void nk_backbuffer_render(struct nk_context* context, sr_backbuffer_t* ba
             break; }
         case NK_COMMAND_ARC: {
             const struct nk_command_arc* a = (const struct nk_command_arc *)cmd;
-            fixed_t a_min = SR_FIXED_MUL(SR_FLOAT_TO_FIXED(a->a[0]), SR_FIXED_TO_DEG);
-            fixed_t a_max = SR_FIXED_MUL(SR_FLOAT_TO_FIXED(a->a[1]), SR_FIXED_TO_DEG);
+            sr_fixed_t a_min = SR_FIXED_MUL(SR_FLOAT_TO_FIXED(a->a[0]), SR_FIXED_TO_DEG);
+            sr_fixed_t a_max = SR_FIXED_MUL(SR_FLOAT_TO_FIXED(a->a[1]), SR_FIXED_TO_DEG);
             sr_draw_arc_closed(backbuffer, a->cx, a->cy, a->r, a_min, a_max, nk_color_to_pixel(&a->color));
             break; }
         case NK_COMMAND_ARC_FILLED: {
             const struct nk_command_arc* a = (const struct nk_command_arc *)cmd;
-            fixed_t a_min = SR_FIXED_MUL(SR_FLOAT_TO_FIXED(a->a[0]), SR_FIXED_TO_DEG);
-            fixed_t a_max = SR_FIXED_MUL(SR_FLOAT_TO_FIXED(a->a[1]), SR_FIXED_TO_DEG);
+            sr_fixed_t a_min = SR_FIXED_MUL(SR_FLOAT_TO_FIXED(a->a[0]), SR_FIXED_TO_DEG);
+            sr_fixed_t a_max = SR_FIXED_MUL(SR_FLOAT_TO_FIXED(a->a[1]), SR_FIXED_TO_DEG);
             sr_fill_arc(backbuffer, a->cx, a->cy, a->r, a_min, a_max, nk_color_to_pixel(&a->color));
             break; }
         case NK_COMMAND_CURVE: {

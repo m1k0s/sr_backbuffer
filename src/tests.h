@@ -1,27 +1,27 @@
 #include "sr_backbuffer.h"
 
-static inline void TR(fixed_t* v, fixed_t tx, fixed_t ty, fixed_t sina, fixed_t cosa)
+static inline void TR(sr_fixed_t* v, sr_fixed_t tx, sr_fixed_t ty, sr_fixed_t sina, sr_fixed_t cosa)
 {
-    fixed_t x = v[0];
-    fixed_t y = v[1];
+    sr_fixed_t x = v[0];
+    sr_fixed_t y = v[1];
     v[0] = SR_FIXED_MUL(x, cosa) - SR_FIXED_MUL(y, sina) + tx;
     v[1] = SR_FIXED_MUL(x, sina) + SR_FIXED_MUL(y, cosa) + ty;
 }
 
-void test_interpolation(sr_backbuffer_t* backbuffer, fixed_t sina, fixed_t cosa)
+void test_interpolation(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa)
 {
-    fixed_t w = SR_INT32_TO_FIXED(backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1);
-    fixed_t h = SR_INT32_TO_FIXED(backbuffer->scissor_y1 - backbuffer->scissor_y0 + 1);
+    sr_fixed_t w = SR_INT32_TO_FIXED(backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1);
+    sr_fixed_t h = SR_INT32_TO_FIXED(backbuffer->scissor_y1 - backbuffer->scissor_y0 + 1);
 
-    fixed_t d = w < h ? w : h;
+    sr_fixed_t d = w < h ? w : h;
     d /= 4;
-    fixed_t d2 = SR_FIXED_MUL(d, SR_FLOAT_TO_FIXED(0.866f));
-    fixed_t cx = w - d;
-    fixed_t cy = h - d;
+    sr_fixed_t d2 = SR_FIXED_MUL(d, SR_FLOAT_TO_FIXED(0.866f));
+    sr_fixed_t cx = w - d;
+    sr_fixed_t cy = h - d;
 
-    fixed_t v0[] = {  0, -d2, SR_FIXED_255, 0, 0 };
-    fixed_t v1[] = {  d,  d2, 0, SR_FIXED_255, 0 };
-    fixed_t v2[] = { -d,  d2, 0, 0, SR_FIXED_255 };
+    sr_fixed_t v0[] = {  0, -d2, SR_FIXED_255, 0, 0 };
+    sr_fixed_t v1[] = {  d,  d2, 0, SR_FIXED_255, 0 };
+    sr_fixed_t v2[] = { -d,  d2, 0, 0, SR_FIXED_255 };
 
     TR(v0, cx, cy, sina, cosa);
     TR(v1, cx, cy, sina, cosa);
@@ -30,9 +30,9 @@ void test_interpolation(sr_backbuffer_t* backbuffer, fixed_t sina, fixed_t cosa)
     sr_interpolate_triangle(backbuffer, sizeof(v0) / sizeof(v0[0]), v0, v1, v2, &sr_interpolate_line_XYRGB, NULL);
 }
 
-void test_arcs(sr_backbuffer_t* backbuffer, fixed_t sina, fixed_t cosa)
+void test_arcs(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa)
 {
-    static fixed_t a_start = 0;
+    static sr_fixed_t a_start = 0;
     
     uint16_t cx = (backbuffer->scissor_x0 + backbuffer->scissor_x1) / 2;
     uint16_t cy = (backbuffer->scissor_y0 + backbuffer->scissor_y1) / 2;
@@ -42,23 +42,23 @@ void test_arcs(sr_backbuffer_t* backbuffer, fixed_t sina, fixed_t cosa)
     if (a_start == SR_FIXED_360) a_start = 0;
 }
 
-void test_tris(sr_backbuffer_t* backbuffer, fixed_t sina, fixed_t cosa)
+void test_tris(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa)
 {
-    fixed_t w = SR_INT32_TO_FIXED(backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1);
-    fixed_t h = SR_INT32_TO_FIXED(backbuffer->scissor_y1 - backbuffer->scissor_y0 + 1);
+    sr_fixed_t w = SR_INT32_TO_FIXED(backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1);
+    sr_fixed_t h = SR_INT32_TO_FIXED(backbuffer->scissor_y1 - backbuffer->scissor_y0 + 1);
 
-    fixed_t d = w < h ? w : h;
+    sr_fixed_t d = w < h ? w : h;
     d /= 4;
-    fixed_t d2 = SR_FIXED_MUL(d, SR_FLOAT_TO_FIXED(0.866f));
-    fixed_t cx = w / 3;
-    fixed_t cy = h / 2;
+    sr_fixed_t d2 = SR_FIXED_MUL(d, SR_FLOAT_TO_FIXED(0.866f));
+    sr_fixed_t cx = w / 3;
+    sr_fixed_t cy = h / 2;
 
-    fixed_t v0[] = {  0, -d2 };
-    fixed_t v1[] = { -d,  d2 };
-    fixed_t v2[] = {  d,  d2 };
-    // fixed_t v0[] = { -d, -d };
-    // fixed_t v1[] = { -d,  d };
-    // fixed_t v2[] = {  d,  d };
+    sr_fixed_t v0[] = {  0, -d2 };
+    sr_fixed_t v1[] = { -d,  d2 };
+    sr_fixed_t v2[] = {  d,  d2 };
+    // sr_fixed_t v0[] = { -d, -d };
+    // sr_fixed_t v1[] = { -d,  d };
+    // sr_fixed_t v2[] = {  d,  d };
 
     TR(v0, cx, cy, sina, cosa);
     TR(v1, cx, cy, sina, cosa);
@@ -125,7 +125,7 @@ void test_rect_multi_color(sr_backbuffer_t* backbuffer)
     }
 }
 
-void test_shapes(sr_backbuffer_t* backbuffer, fixed_t sina, fixed_t cosa)
+void test_shapes(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa)
 {
     uint16_t w = backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1;
     uint16_t h = backbuffer->scissor_y1 - backbuffer->scissor_y0 + 1;
@@ -197,7 +197,7 @@ void test_shapes(sr_backbuffer_t* backbuffer, fixed_t sina, fixed_t cosa)
     sr_draw_line(backbuffer, cx - dx, cy - dy, cx + dx, cy + dy, SR_PIXEL_YELLOW);
 }
 
-void test_text(sr_backbuffer_t* backbuffer, fixed_t sina, fixed_t cosa, const sr_font_t* const font)
+void test_text(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, const sr_font_t* const font)
 {
     static const char* s = "Hello World!\nSphinx of\nblack quartz\njudge my vow";
 	static uint16_t s_length = strlen(s);
@@ -225,7 +225,7 @@ void test_text(sr_backbuffer_t* backbuffer, fixed_t sina, fixed_t cosa, const sr
     sr_draw_rect(backbuffer, cx - dx - 1, cy - dy - font->baseline - 1, s_width + 2, s_height + 2, SR_PIXEL_GREEN);
 }
 
-void test_bitmap(sr_backbuffer_t* backbuffer, fixed_t sina, fixed_t cosa, sr_backbuffer_t* bitmap)
+void test_bitmap(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_backbuffer_t* bitmap)
 {
     int16_t w = bitmap->width;
     int16_t h = bitmap->height;
@@ -253,7 +253,7 @@ void test_bitmap(sr_backbuffer_t* backbuffer, fixed_t sina, fixed_t cosa, sr_bac
     sr_draw_image(backbuffer, cx + dx, cy + dy, w, h, bitmap, SR_PIXEL_WHITE);
 }
 
-void test_pixmap(sr_backbuffer_t* backbuffer, fixed_t sina, fixed_t cosa, sr_backbuffer_t* pixmap)
+void test_pixmap(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_backbuffer_t* pixmap)
 {
     int16_t w = pixmap->width;
     int16_t h = pixmap->height;
