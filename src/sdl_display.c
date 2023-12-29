@@ -1,5 +1,6 @@
 #include <SDL2/SDL.h>
 #include <assert.h>
+#include "sr_pixel.h"
 #include "sdl_display.h"
 
 typedef struct {
@@ -77,7 +78,21 @@ sr_display_t* sdl_display_create(const char* name, uint16_t width, uint16_t heig
     SDL_RenderSetLogicalSize(sdl_display->renderer, width, height);
     SDL_RenderSetIntegerScale(sdl_display->renderer, 1);
     
-    sdl_display->texture = SDL_CreateTexture(sdl_display->renderer, SDL_PIXELFORMAT_RGB565, SDL_TEXTUREACCESS_STREAMING, width, height);
+    sdl_display->texture = SDL_CreateTexture(
+        sdl_display->renderer,
+#if defined(SR_PIXEL_888)
+        SDL_PIXELFORMAT_RGB888,
+#elif defined(SR_PIXEL_565)
+        SDL_PIXELFORMAT_RGB565,
+#elif defined(SR_PIXEL_565_SWAP16)
+#error SR_PIXEL_565_SWAP16 not supported by SDL
+#else
+#error Define a pixel format
+#endif
+        SDL_TEXTUREACCESS_STREAMING,
+        width,
+        height
+    );
     assert(sdl_display->texture != NULL);
 
     sr_display_t* display = sr_display_alloc(&sdl_display_destroy, &sdl_display_present);
