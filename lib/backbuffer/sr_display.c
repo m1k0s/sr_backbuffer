@@ -1,6 +1,6 @@
 #include <stdlib.h>
 #include <assert.h>
-#include "display.h"
+#include "sr_display.h"
 
 sr_display_t* sr_display_alloc(sr_display_destroy_t destroy, sr_display_present_t present)
 {

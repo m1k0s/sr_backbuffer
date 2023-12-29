@@ -2,7 +2,7 @@
 #include <assert.h>
 #include <string.h>
 
-#include "backbuffer.h"
+#include "sr_backbuffer.h"
 // #include "fonts/proggy_clean_8pt_7b.h"
 
 static void interpolate_line_XYZRGB(sr_backbuffer_t* backbuffer, fixed_t x0, fixed_t y0, fixed_t x1, sr_interpolator_fixed_t* i, void* data)

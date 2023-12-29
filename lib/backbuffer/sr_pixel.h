@@ -1,7 +1,7 @@
 #pragma once
 
 #include <stdint.h>
-#include "fixed_point.h"
+#include "sr_fixed_point.h"
 
 #ifdef  __cplusplus
 extern "C" {
