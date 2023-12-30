@@ -1242,7 +1242,7 @@ void sr_fill_triangle(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16
     uint16_t top_index, middle_index, bottom_index;
     bool middle_is_left;
 
-    // Sort verts vertically
+    // Sort verts vertically (Chris Hecker style)
     if (y0 < y1)
     {
         if (y2 < y0) // y2 < y0 < y1
@@ -1422,7 +1422,6 @@ static sr_fixed_t sr_interpolate_pair(sr_backbuffer_t* backbuffer, sr_fixed_t h,
     return 0;
 }
 
-
 void sr_fill_rect_multi_color(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h, sr_pixel_argb_t tl, sr_pixel_argb_t tr, sr_pixel_argb_t bl, sr_pixel_argb_t br)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
@@ -1506,7 +1505,7 @@ void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t n, sr_fixed_t
     sr_fixed_t y1 = v1[1];
     sr_fixed_t y2 = v2[1];
 
-    // Sort verts vertically (CW winding)
+    // Sort verts vertically (Chris Hecker style)
     if (y0 < y1)
     {
         if (y2 < y0) // y2 < y0 < y1
