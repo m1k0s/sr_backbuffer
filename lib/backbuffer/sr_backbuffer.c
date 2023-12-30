@@ -1461,51 +1461,36 @@ void sr_fill_rect_multi_color(sr_backbuffer_t* backbuffer, int16_t x, int16_t y,
     sr_fixed_t right0[6] = { _x1, _y0 }; sr_unpack_pixel_argb_fixed(tr, &right0[2], &right0[3], &right0[4], &right0[5]);
     sr_fixed_t right1[6] = { _x1, _y1 }; sr_unpack_pixel_argb_fixed(br, &right1[2], &right1[3], &right1[4], &right1[5]);
 
-    sr_fixed_t _h = _y1 - _y0;
-    
-    sr_pixel_argb_t alpha_check = tl & tr & bl & br;
-    
-    if ((alpha_check & 0xff000000) != 0xff000000)
+    sr_interpolate_scanline_t interpolate;
+    uint16_t n;
+
+    if ((tl & tr & bl & br & 0xff000000) != 0xff000000)
     {
         // Premultiplied alpha.
         // Rather than interpolating R, G, B, A
         // interpolate R * A, G * A, B * A, 255 - A
         // Means when we come to blend we do 3 less multiplies
         // and one less addition per pixel.
-        uint32_t a = SR_FIXED_TO_INT32(left0[5]);
-        left0[2] *=  a; left0[2] >>= 8;
-        left0[3] *=  a; left0[3] >>= 8;
-        left0[4] *=  a; left0[4] >>= 8;
-        left0[5] =   SR_FIXED_255 - left0[5];
-        
-        a = SR_FIXED_TO_INT32(left1[5]);
-        left1[2] *=  a; left1[2] >>= 8;
-        left1[3] *=  a; left1[3] >>= 8;
-        left1[4] *=  a; left1[4] >>= 8;
-        left1[5] =   SR_FIXED_255 - left1[5];
-        
-        a = SR_FIXED_TO_INT32(right0[5]);
-        right0[2] *=  a; right0[2] >>= 8;
-        right0[3] *=  a; right0[3] >>= 8;
-        right0[4] *=  a; right0[4] >>= 8;
-        right0[5] =   SR_FIXED_255 - right0[5];
-        
-        a = SR_FIXED_TO_INT32(right1[5]);
-        right1[2] *=  a; right1[2] >>= 8;
-        right1[3] *=  a; right1[3] >>= 8;
-        right1[4] *=  a; right1[4] >>= 8;
-        right1[5] =   SR_FIXED_255 - right1[5];
+        #define PREPARE_FIXED_PREMULT_ALPHA(r, g, b, a) do { uint32_t _a = SR_FIXED_TO_INT32(a); r = ((r) * _a) >> 8; g = ((g) * _a) >> 8; b = ((b) * _a) >> 8; a = SR_FIXED_255 - a; } while(false)
+        PREPARE_FIXED_PREMULT_ALPHA(left0[2], left0[3], left0[4], left0[5]);
+        PREPARE_FIXED_PREMULT_ALPHA(left1[2], left1[3], left1[4], left1[5]);
+        PREPARE_FIXED_PREMULT_ALPHA(right0[2], right0[3], right0[4], right0[5]);
+        PREPARE_FIXED_PREMULT_ALPHA(right1[2], right1[3], right1[4], right1[5]);
+        #undef PREPARE_FIXED_PREMULT_ALPHA
 
-        sr_interpolator_fixed_t left; sr_interpolator_initialize(&left, 6, _h, left0, left1);
-        sr_interpolator_fixed_t right; sr_interpolator_initialize(&right, 6, _h, right0, right1);
-        interpolate_pair(backbuffer, _h, &left, &right, sr_interpolate_line_XYRGBA_premult, NULL);
+        interpolate = &sr_interpolate_line_XYRGBA_premult;
+        n = 6;
     }
     else
     {
-        sr_interpolator_fixed_t left; sr_interpolator_initialize(&left, 5, _h, left0, left1);
-        sr_interpolator_fixed_t right; sr_interpolator_initialize(&right, 5, _h, right0, right1);
-        interpolate_pair(backbuffer, _h, &left, &right, sr_interpolate_line_XYRGB, NULL);
+        interpolate = &sr_interpolate_line_XYRGB;
+        n = 5;
     }
+
+    sr_fixed_t _h = _y1 - _y0;
+    sr_interpolator_fixed_t left; sr_interpolator_initialize(&left, n, _h, left0, left1);
+    sr_interpolator_fixed_t right; sr_interpolator_initialize(&right, n, _h, right0, right1);
+    interpolate_pair(backbuffer, _h, &left, &right, interpolate, NULL);
 }
 
 void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t n, sr_fixed_t* v0, sr_fixed_t* v1, sr_fixed_t* v2, sr_interpolate_scanline_t interpolate_scanline, void* data)
