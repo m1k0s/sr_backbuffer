@@ -5,8 +5,8 @@
 /* nuklear - v1.00 - public domain */
 void calculator(struct nk_context *ctx)
 {
-    if (nk_begin(ctx, "Calculator", nk_rect(10, 10, 180, 232),
-        NK_WINDOW_BORDER|NK_WINDOW_NO_SCROLLBAR|NK_WINDOW_MOVABLE|NK_WINDOW_MINIMIZABLE|NK_WINDOW_TITLE))
+    if (nk_begin(ctx, "Calculator", nk_rect(100, 10, 130, 180),
+        NK_WINDOW_BORDER|NK_WINDOW_NO_SCROLLBAR/*|NK_WINDOW_MOVABLE|NK_WINDOW_MINIMIZABLE|NK_WINDOW_TITLE*/))
     {
         static int set = 0, prev = 0, op = 0;
         static const char numbers[] = "789456123";
@@ -17,13 +17,13 @@ void calculator(struct nk_context *ctx)
         size_t i = 0;
         int solve = 0;
         {int len; char buffer[256];
-        nk_layout_row_dynamic(ctx, 35, 1);
+        nk_layout_row_dynamic(ctx, 30, 1);
         len = snprintf(buffer, 256, "%.2f", *current);
         nk_edit_string(ctx, NK_EDIT_SIMPLE, buffer, &len, 255, nk_filter_float);
         buffer[len] = 0;
         *current = atof(buffer);}
 
-        nk_layout_row_dynamic(ctx, 35, 4);
+        nk_layout_row_dynamic(ctx, 30, 4);
         for (i = 0; i < 16; ++i) {
             if (i >= 12 && i < 15) {
                 if (i > 12) continue;
