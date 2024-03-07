@@ -7,14 +7,15 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		642D31312B9A720E00546E4E /* SDL2.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F798494B2B1291EA009123FE /* SDL2.framework */; };
+		642D31322B9A720E00546E4E /* SDL2.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = F798494B2B1291EA009123FE /* SDL2.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		F777EC092B1CD2BA00CD1D70 /* nuklear_backbuffer.c in Sources */ = {isa = PBXBuildFile; fileRef = F777EC082B1CD2B900CD1D70 /* nuklear_backbuffer.c */; };
 		F777EC0B2B1CDBF900CD1D70 /* nuklear_backbuffer.h in Sources */ = {isa = PBXBuildFile; fileRef = F777EC0A2B1CDBF900CD1D70 /* nuklear_backbuffer.h */; };
-		F798494C2B1291EA009123FE /* SDL2.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F798494B2B1291EA009123FE /* SDL2.framework */; };
 		F79849572B129794009123FE /* main.cpp in Sources */ = {isa = PBXBuildFile; fileRef = F79849552B129794009123FE /* main.cpp */; };
-		F79849682B129850009123FE /* sr_backbuffer.c in Sources */ = {isa = PBXBuildFile; fileRef = F79849622B129850009123FE /* backbuffer.c */; };
-		F79849692B129850009123FE /* sr_font.c in Sources */ = {isa = PBXBuildFile; fileRef = F79849632B129850009123FE /* font.c */; };
-		F798496A2B129850009123FE /* sr_fixed_point.c in Sources */ = {isa = PBXBuildFile; fileRef = F79849652B129850009123FE /* fixed_point.c */; };
-		F798496D2B136B02009123FE /* sr_display.c in Sources */ = {isa = PBXBuildFile; fileRef = F798496B2B136B02009123FE /* display.c */; };
+		F79849682B129850009123FE /* sr_backbuffer.c in Sources */ = {isa = PBXBuildFile; fileRef = F79849622B129850009123FE /* sr_backbuffer.c */; };
+		F79849692B129850009123FE /* sr_font.c in Sources */ = {isa = PBXBuildFile; fileRef = F79849632B129850009123FE /* sr_font.c */; };
+		F798496A2B129850009123FE /* sr_fixed_point.c in Sources */ = {isa = PBXBuildFile; fileRef = F79849652B129850009123FE /* sr_fixed_point.c */; };
+		F798496D2B136B02009123FE /* sr_display.c in Sources */ = {isa = PBXBuildFile; fileRef = F798496B2B136B02009123FE /* sr_display.c */; };
 		F79849702B137792009123FE /* sdl_display.c in Sources */ = {isa = PBXBuildFile; fileRef = F798496F2B137792009123FE /* sdl_display.c */; };
 		F7A4AB712B339B2D00B0C239 /* node_editor.c in Sources */ = {isa = PBXBuildFile; fileRef = F7A4AB6D2B339B2D00B0C239 /* node_editor.c */; };
 		F7A4AB732B339B2D00B0C239 /* calculator.c in Sources */ = {isa = PBXBuildFile; fileRef = F7A4AB6F2B339B2D00B0C239 /* calculator.c */; };
@@ -24,6 +25,17 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXCopyFilesBuildPhase section */
+		642D31332B9A720E00546E4E /* Embed Frameworks */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 10;
+			files = (
+				642D31322B9A720E00546E4E /* SDL2.framework in Embed Frameworks */,
+			);
+			name = "Embed Frameworks";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		F798493E2B1290F0009123FE /* CopyFiles */ = {
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 2147483647;
@@ -80,7 +92,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				F798494C2B1291EA009123FE /* SDL2.framework in Frameworks */,
+				642D31312B9A720E00546E4E /* SDL2.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -204,6 +216,7 @@
 				F798493C2B1290F0009123FE /* Sources */,
 				F798493D2B1290F0009123FE /* Frameworks */,
 				F798493E2B1290F0009123FE /* CopyFiles */,
+				642D31332B9A720E00546E4E /* Embed Frameworks */,
 			);
 			buildRules = (
 			);
