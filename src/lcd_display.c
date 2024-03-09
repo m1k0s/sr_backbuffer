@@ -1,9 +1,9 @@
 #include <assert.h>
 #include <esp_heap_caps.h>
-#include "rm67162_display.h"
-#include "rm67162.h"
+#include "lcd_display.h"
+#include "lcd.h"
 
-static void rm67162_display_destroy(sr_display_t* display)
+static void lcd_display_destroy(sr_display_t* display)
 {
     assert(display != NULL);
     assert(display->backbuffer != NULL);
@@ -15,7 +15,7 @@ static void rm67162_display_destroy(sr_display_t* display)
     lcd_sleep();
 }
 
-static void rm67162_display_present(sr_display_t* display)
+static void lcd_display_present(sr_display_t* display)
 {
     assert(display != NULL);
     assert(display->backbuffer != NULL);
@@ -23,12 +23,12 @@ static void rm67162_display_present(sr_display_t* display)
     lcd_push_colors((sr_pixel_t*)display->backbuffer->buffer, display->backbuffer->width * display->backbuffer->height);
 }
 
-sr_display_t* rm67162_display_create(sr_display_rotation_t rotation)
+sr_display_t* lcd_display_create(sr_display_rotation_t rotation)
 {
-    sr_display_t* display = sr_display_alloc(&rm67162_display_destroy, &rm67162_display_present);
+    sr_display_t* display = sr_display_alloc(&lcd_display_destroy, &lcd_display_present);
     assert(display != NULL);
 
-    rm67162_init();
+    lcd_init();
 
     uint16_t width;
     uint16_t height;
