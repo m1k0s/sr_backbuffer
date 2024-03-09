@@ -73,7 +73,7 @@ sr_display_t* sdl_display_create(const char* name, uint16_t width, uint16_t heig
     assert(sdl_display->window != NULL);
     SDL_SetWindowMinimumSize(sdl_display->window, width, height);
     
-    sdl_display->renderer = SDL_CreateRenderer(sdl_display->window, -1, SDL_RENDERER_ACCELERATED);
+    sdl_display->renderer = SDL_CreateRenderer(sdl_display->window, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
     assert(sdl_display->renderer != NULL);
     SDL_RenderSetLogicalSize(sdl_display->renderer, width, height);
     SDL_RenderSetIntegerScale(sdl_display->renderer, 1);
