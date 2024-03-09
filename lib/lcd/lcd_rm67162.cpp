@@ -1,8 +1,26 @@
+#if defined(LCD_RM67162)
+
 #include <Arduino.h>
-#include <SPI.h>
 #include <driver/spi_master.h>
-#include "rm67162.h"
-#include "pins_config.h"
+#include "lcd.h"
+
+#define SPI_FREQUENCY         75000000
+#define TFT_SPI_MODE          SPI_MODE0
+#define TFT_SPI_HOST          SPI2_HOST
+
+#define TFT_WIDTH             240
+#define TFT_HEIGHT            536
+#define SEND_BUF_SIZE         ((TFT_WIDTH / 2) * (TFT_HEIGHT / 4))
+
+#define TFT_RES               17
+#define TFT_CS                6
+#define TFT_MOSI              18
+#define TFT_SCK               47
+
+#define TFT_QSPI_D0           18
+#define TFT_QSPI_D1           7
+#define TFT_QSPI_D2           48
+#define TFT_QSPI_D3           5
 
 #define TFT_MADCTL 0x36
 #define TFT_MAD_MY 0x80
@@ -13,18 +31,8 @@
 #define TFT_MAD_MH 0x04
 #define TFT_MAD_RGB 0x00
 
-#define TFT_INVOFF 0x20
-#define TFT_INVON 0x21
-
-#define TFT_SCK_H digitalWrite(TFT_SCK, 1);
-#define TFT_SCK_L digitalWrite(TFT_SCK, 0);
-#define TFT_SDA_H digitalWrite(TFT_MOSI, 1);
-#define TFT_SDA_L digitalWrite(TFT_MOSI, 0);
-
 #define TFT_RES_H digitalWrite(TFT_RES, 1);
 #define TFT_RES_L digitalWrite(TFT_RES, 0);
-#define TFT_DC_H digitalWrite(TFT_DC, 1);
-#define TFT_DC_L digitalWrite(TFT_DC, 0);
 #define TFT_CS_H digitalWrite(TFT_CS, 1);
 #define TFT_CS_L digitalWrite(TFT_CS, 0);
 
@@ -60,7 +68,7 @@ static void lcd_send_cmd(uint32_t cmd, uint8_t *dat, uint32_t len)
     TFT_CS_H;
 }
 
-void rm67162_init(void)
+void lcd_init(void)
 {
     pinMode(TFT_CS, OUTPUT);
     pinMode(TFT_RES, OUTPUT);
@@ -75,7 +83,7 @@ void rm67162_init(void)
     spi_bus_config_t buscfg = {
         .data0_io_num = TFT_QSPI_D0,
         .data1_io_num = TFT_QSPI_D1,
-        .sclk_io_num = TFT_QSPI_SCK,
+        .sclk_io_num = TFT_SCK,
         .data2_io_num = TFT_QSPI_D2,
         .data3_io_num = TFT_QSPI_D3,
         .max_transfer_sz = (SEND_BUF_SIZE * 16) + 8,
@@ -89,7 +97,7 @@ void rm67162_init(void)
         .mode = TFT_SPI_MODE,
         .clock_speed_hz = SPI_FREQUENCY,
         .spics_io_num = -1,
-        // .spics_io_num = TFT_QSPI_CS,
+        // .spics_io_num = TFT_CS,
         .flags = SPI_DEVICE_HALFDUPLEX,
         .queue_size = 17,
     };
@@ -131,22 +139,22 @@ void rm67162_init(void)
 
 void lcd_set_rotation(uint8_t r, uint16_t *width, uint16_t *height)
 {
-    uint8_t gbr = TFT_MAD_RGB;
+    uint8_t dat = TFT_MAD_RGB;
 
     switch (r)
     {
     case 1: // Landscape (Portrait + 90)
-        gbr = TFT_MAD_MX | TFT_MAD_MV | gbr;
+        dat = TFT_MAD_MX | TFT_MAD_MV | dat;
         *width = TFT_HEIGHT;
         *height = TFT_WIDTH;
         break;
     case 2: // Inverted portrait
-        gbr = TFT_MAD_MX | TFT_MAD_MY | gbr;
+        dat = TFT_MAD_MX | TFT_MAD_MY | dat;
         *width = TFT_WIDTH;
         *height = TFT_HEIGHT;
         break;
     case 3: // Inverted landscape
-        gbr = TFT_MAD_MV | TFT_MAD_MY | gbr;
+        dat = TFT_MAD_MV | TFT_MAD_MY | dat;
         *width = TFT_HEIGHT;
         *height = TFT_WIDTH;
         break;
@@ -155,7 +163,7 @@ void lcd_set_rotation(uint8_t r, uint16_t *width, uint16_t *height)
         *height = TFT_HEIGHT;
         break;
     }
-    lcd_send_cmd(TFT_MADCTL, &gbr, 1);
+    lcd_send_cmd(TFT_MADCTL, &dat, 1);
 }
 
 void lcd_address_set(uint16_t x1, uint16_t y1, uint16_t x2, uint16_t y2)
@@ -215,3 +223,5 @@ void lcd_sleep()
 {
     lcd_send_cmd(0x10, NULL, 0);
 }
+
+#endif

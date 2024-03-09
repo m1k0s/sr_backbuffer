@@ -1,5 +1,5 @@
 #include <Arduino.h>
-#include "rm67162_display.h"
+#include "lcd_display.h"
 #include "sr_backbuffer.h"
 #include "config.h"
 #include "fonts/proggy_clean_8pt_7b.h"
@@ -40,7 +40,7 @@ void setup(void)
 
     button_init();
 
-    display = rm67162_display_create(display_rotation);
+    display = lcd_display_create(display_rotation);
     assert(display != NULL);
     sr_backbuffer_t* backbuffer = display->backbuffer;
 
