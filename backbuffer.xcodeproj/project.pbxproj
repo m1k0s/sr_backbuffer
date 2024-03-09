@@ -7,10 +7,10 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		642D31312B9A720E00546E4E /* SDL2.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F798494B2B1291EA009123FE /* SDL2.framework */; };
-		642D31322B9A720E00546E4E /* SDL2.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = F798494B2B1291EA009123FE /* SDL2.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		F777EC092B1CD2BA00CD1D70 /* nuklear_backbuffer.c in Sources */ = {isa = PBXBuildFile; fileRef = F777EC082B1CD2B900CD1D70 /* nuklear_backbuffer.c */; };
 		F777EC0B2B1CDBF900CD1D70 /* nuklear_backbuffer.h in Sources */ = {isa = PBXBuildFile; fileRef = F777EC0A2B1CDBF900CD1D70 /* nuklear_backbuffer.h */; };
+		F77BF4462B9D04EE00C24A71 /* SDL2.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F77BF4452B9D04EE00C24A71 /* SDL2.framework */; };
+		F77BF4472B9D04EE00C24A71 /* SDL2.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = F77BF4452B9D04EE00C24A71 /* SDL2.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		F79849572B129794009123FE /* main.cpp in Sources */ = {isa = PBXBuildFile; fileRef = F79849552B129794009123FE /* main.cpp */; };
 		F79849682B129850009123FE /* sr_backbuffer.c in Sources */ = {isa = PBXBuildFile; fileRef = F79849622B129850009123FE /* sr_backbuffer.c */; };
 		F79849692B129850009123FE /* sr_font.c in Sources */ = {isa = PBXBuildFile; fileRef = F79849632B129850009123FE /* sr_font.c */; };
@@ -25,13 +25,13 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXCopyFilesBuildPhase section */
-		642D31332B9A720E00546E4E /* Embed Frameworks */ = {
+		F77BF4482B9D04EE00C24A71 /* Embed Frameworks */ = {
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 2147483647;
 			dstPath = "";
 			dstSubfolderSpec = 10;
 			files = (
-				642D31322B9A720E00546E4E /* SDL2.framework in Embed Frameworks */,
+				F77BF4472B9D04EE00C24A71 /* SDL2.framework in Embed Frameworks */,
 			);
 			name = "Embed Frameworks";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -51,8 +51,8 @@
 		F777EC072B1BA54B00CD1D70 /* nuklear.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = nuklear.h; path = lib/nuklear/nuklear.h; sourceTree = "<group>"; };
 		F777EC082B1CD2B900CD1D70 /* nuklear_backbuffer.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = nuklear_backbuffer.c; path = lib/nuklear/nuklear_backbuffer.c; sourceTree = "<group>"; };
 		F777EC0A2B1CDBF900CD1D70 /* nuklear_backbuffer.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = nuklear_backbuffer.h; path = lib/nuklear/nuklear_backbuffer.h; sourceTree = "<group>"; };
+		F77BF4452B9D04EE00C24A71 /* SDL2.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; path = SDL2.framework; sourceTree = "<group>"; };
 		F79849402B1290F0009123FE /* backbuffer */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = backbuffer; sourceTree = BUILT_PRODUCTS_DIR; };
-		F798494B2B1291EA009123FE /* SDL2.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SDL2.framework; path = ../../../../Library/Frameworks/SDL2.framework; sourceTree = "<group>"; };
 		F79849542B129794009123FE /* tests.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = tests.h; path = src/tests.h; sourceTree = "<group>"; };
 		F79849552B129794009123FE /* main.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = main.cpp; path = src/main.cpp; sourceTree = "<group>"; };
 		F79849562B129794009123FE /* tests_3d.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = tests_3d.h; path = src/tests_3d.h; sourceTree = "<group>"; };
@@ -92,7 +92,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				642D31312B9A720E00546E4E /* SDL2.framework in Frameworks */,
+				F77BF4462B9D04EE00C24A71 /* SDL2.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -131,7 +131,7 @@
 		F798494A2B1291EA009123FE /* Frameworks */ = {
 			isa = PBXGroup;
 			children = (
-				F798494B2B1291EA009123FE /* SDL2.framework */,
+				F77BF4452B9D04EE00C24A71 /* SDL2.framework */,
 			);
 			name = Frameworks;
 			sourceTree = "<group>";
@@ -216,7 +216,7 @@
 				F798493C2B1290F0009123FE /* Sources */,
 				F798493D2B1290F0009123FE /* Frameworks */,
 				F798493E2B1290F0009123FE /* CopyFiles */,
-				642D31332B9A720E00546E4E /* Embed Frameworks */,
+				F77BF4482B9D04EE00C24A71 /* Embed Frameworks */,
 			);
 			buildRules = (
 			);
@@ -402,6 +402,7 @@
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(LOCAL_LIBRARY_DIR)/Frameworks",
+					"$(PROJECT_DIR)",
 				);
 				PRODUCT_NAME = "$(TARGET_NAME)";
 			};
@@ -416,6 +417,7 @@
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(LOCAL_LIBRARY_DIR)/Frameworks",
+					"$(PROJECT_DIR)",
 				);
 				PRODUCT_NAME = "$(TARGET_NAME)";
 			};
