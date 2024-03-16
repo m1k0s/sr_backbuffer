@@ -11,13 +11,32 @@ extern "C" {
 #define SR_PIXEL_565
 // #define SR_PIXEL_565_SWAP16
 
+/**
+ *	The packed ARGB pixel type.
+ */
 typedef uint32_t sr_pixel_argb_t;
 
+/**
+ *	Pack 8-bits per channel R, G, B, A values into a single sr_pixel_argb_t value.
+ *  @param r    the R component.
+ *  @param g    the G component.
+ *  @param b    the B component.
+ *  @param a    the A component.
+ *  @return the packed ARGB value.
+ */
 static inline sr_pixel_argb_t sr_pack_pixel_argb(uint8_t r, uint8_t g, uint8_t b, uint8_t a)
 {
     return ((sr_pixel_argb_t)a << 24) | ((sr_pixel_argb_t)r << 16) | ((sr_pixel_argb_t)g << 8) | ((sr_pixel_argb_t)b << 0);
 }
 
+/**
+ *	Unpack a single sr_pixel_argb_t value into individual 8-bits per channel R, G, B, A values.
+ *  @param p    the packed ARGB value.
+ *  @param[out] r   returns the unpacked R component.
+ *  @param[out] g   returns the unpacked G component.
+ *  @param[out] b   returns the unpacked B component.
+ *  @param[out] a   returns the unpacked A component.
+ */
 static inline void sr_unpack_pixel_argb(sr_pixel_argb_t p, uint8_t* r, uint8_t* g, uint8_t* b, uint8_t* a)
 {
     *a = (p & 0xff000000) >> 24;
@@ -26,6 +45,14 @@ static inline void sr_unpack_pixel_argb(sr_pixel_argb_t p, uint8_t* r, uint8_t* 
     *b = (p & 0x000000ff) >> 0;
 }
 
+/**
+ *	Unpack a single sr_pixel_argb_t value into individual fixed-point R, G, B, A values.
+ *  @param p    the packed ARGB value.
+ *  @param[out] r   returns the unpacked R component.
+ *  @param[out] g   returns the unpacked G component.
+ *  @param[out] b   returns the unpacked B component.
+ *  @param[out] a   returns the unpacked A component.
+ */
 static inline void sr_unpack_pixel_argb_fixed(sr_pixel_argb_t p, sr_fixed_t* r, sr_fixed_t* g, sr_fixed_t* b, sr_fixed_t* a)
 {
     *a = (p & 0xff000000) >> (24 - SR_FIXED_SHIFT);
@@ -34,6 +61,9 @@ static inline void sr_unpack_pixel_argb_fixed(sr_pixel_argb_t p, sr_fixed_t* r, 
     *b = (p & 0x000000ff) << (SR_FIXED_SHIFT - 0);
 }
 
+/**
+ *	The display backbuffer native pixel type.
+ */
 #if defined(SR_PIXEL_888)
 typedef uint32_t sr_pixel_t;
 #elif defined(SR_PIXEL_565) || defined(SR_PIXEL_565_SWAP16)
@@ -42,31 +72,41 @@ typedef uint16_t sr_pixel_t;
 #error Define a pixel format
 #endif
 
+/**
+ *	The display backbuffer native pixel type related constants.
+ */
 enum {
 #if defined(SR_PIXEL_888)
-	sr_pixel_mask_r = 0b111111110000000000000000u,
-	sr_pixel_mask_g = 0b000000001111111100000000u,
-	sr_pixel_mask_b = 0b000000000000000011111111u,
-	sr_pixel_shift_r = 16,
-	sr_pixel_shift_g = 8,
-	sr_pixel_shift_b = 0,
-	sr_pixel_size_r = 8,
-	sr_pixel_size_g = 8,
-	sr_pixel_size_b = 8,
+	sr_pixel_mask_r = 0b111111110000000000000000u,  ///< The native pixel red mask.
+	sr_pixel_mask_g = 0b000000001111111100000000u,  ///< The native pixel green mask.
+	sr_pixel_mask_b = 0b000000000000000011111111u,  ///< The native pixel blue mask.
+	sr_pixel_shift_r = 16,                          ///< The native pixel red channel shift constant.
+	sr_pixel_shift_g = 8,                           ///< The native pixel green channel shift constant.
+	sr_pixel_shift_b = 0,                           ///< The native pixel blue channel shift constant.
+	sr_pixel_size_r = 8,                            ///< The native pixel red channel size in bits.
+	sr_pixel_size_g = 8,                            ///< The native pixel green channel size in bits.
+	sr_pixel_size_b = 8,                            ///< The native pixel blue channel size in bits.
 #elif defined(SR_PIXEL_565) || defined(SR_PIXEL_565_SWAP16)
-    sr_pixel_mask_r = 0b1111100000000000u,
-    sr_pixel_mask_g = 0b0000011111100000u,
-    sr_pixel_mask_b = 0b0000000000011111u,
-    sr_pixel_shift_r = 11,
-    sr_pixel_shift_g = 5,
-    sr_pixel_shift_b = 0,
-    sr_pixel_size_r = 5,
-    sr_pixel_size_g = 6,
-    sr_pixel_size_b = 5,
+    sr_pixel_mask_r = 0b1111100000000000u,  ///< The native pixel red mask.
+    sr_pixel_mask_g = 0b0000011111100000u,  ///< The native pixel green mask.
+    sr_pixel_mask_b = 0b0000000000011111u,  ///< The native pixel blue mask.
+    sr_pixel_shift_r = 11,                  ///< The native pixel red channel shift constant.
+    sr_pixel_shift_g = 5,                   ///< The native pixel green channel shift constant.
+    sr_pixel_shift_b = 0,                   ///< The native pixel blue channel shift constant.
+    sr_pixel_size_r = 5,                    ///< The native pixel red channel size in bits.
+    sr_pixel_size_g = 6,                    ///< The native pixel green channel size in bits.
+    sr_pixel_size_b = 5,                    ///< The native pixel blue channel size in bits.
 #endif
-    sr_pixel_bits = sr_pixel_size_r + sr_pixel_size_g + sr_pixel_size_b,
+    sr_pixel_bits = sr_pixel_size_r + sr_pixel_size_g + sr_pixel_size_b ///< The native pixel size in bits.
 };
 
+/**
+ *	Pack 8-bits per channel R, G, B values into a single sr_pixel_t value.
+ *  @param r    the R component.
+ *  @param g    the G component.
+ *  @param b    the B component.
+ *  @return the packed pixel value.
+ */
 static inline sr_pixel_t sr_pack_pixel(uint8_t r, uint8_t g, uint8_t b)
 {
     sr_pixel_t R = r >> (8 - sr_pixel_size_r);
@@ -80,6 +120,13 @@ static inline sr_pixel_t sr_pack_pixel(uint8_t r, uint8_t g, uint8_t b)
 #endif
 }
 
+/**
+ *	Unpack a single sr_pixel_t value into individual 8-bits per channel R, G, B values.
+ *  @param p    the packed pixel value.
+ *  @param[out] r   returns the unpacked R component.
+ *  @param[out] g   returns the unpacked G component.
+ *  @param[out] b   returns the unpacked B component.
+ */
 static inline void sr_unpack_pixel(sr_pixel_t p, uint8_t* r, uint8_t* g, uint8_t* b)
 {
 #if defined(SR_PIXEL_565_SWAP16)
@@ -95,6 +142,13 @@ static inline void sr_unpack_pixel(sr_pixel_t p, uint8_t* r, uint8_t* g, uint8_t
     *b = B << (8 - sr_pixel_size_b);
 }
 
+/**
+ *	Pack fixed-point R, G, B values into a single sr_pixel_t value.
+ *  @param r    the R component.
+ *  @param g    the G component.
+ *  @param b    the B component.
+ *  @return the packed pixel value.
+ */
 static inline sr_pixel_t sr_pack_pixel_fixed(sr_fixed_t r, sr_fixed_t g, sr_fixed_t b)
 {
     sr_pixel_t R = r >> (SR_FIXED_SHIFT + 8 - sr_pixel_size_r);
@@ -108,6 +162,16 @@ static inline sr_pixel_t sr_pack_pixel_fixed(sr_fixed_t r, sr_fixed_t g, sr_fixe
 #endif
 }
 
+/**
+ *	Perform premultiplied-alpha blending between R*A, G*A, B*A and an existing pixel value
+ *  packing the result back into a pixel value.
+ *  @param r_a      the premultiplied-alpha R component.
+ *  @param g_a      the premultiplied-alpha G component.
+ *  @param b_a      the premultiplied-alpha B component.
+ *  @param inv_a    one minus alpha.
+ *  @param src      the "source" pixel.
+ *  @return the packed pixel value.
+ */
 static inline sr_pixel_t sr_pack_pixel_fixed_blend_premult_alpha(sr_fixed_t r_a, sr_fixed_t g_a, sr_fixed_t b_a, sr_fixed_t inv_a, sr_pixel_t src)
 {
     uint8_t src_r;
@@ -126,13 +190,44 @@ static inline sr_pixel_t sr_pack_pixel_fixed_blend_premult_alpha(sr_fixed_t r_a,
 #endif
 }
 
+/**
+ *	Black as a packed pixel.
+ */
 #define SR_PIXEL_BLACK sr_pack_pixel(0, 0, 0)
+
+/**
+ *	Red as a packed pixel.
+ */
 #define SR_PIXEL_RED sr_pack_pixel(255, 0, 0)
+
+/**
+ *	Green as a packed pixel.
+ */
 #define SR_PIXEL_GREEN sr_pack_pixel(0, 255, 0)
+
+/**
+ *	Blue as a packed pixel.
+ */
 #define SR_PIXEL_BLUE sr_pack_pixel(0, 0, 255)
+
+/**
+ *	Yellow as a packed pixel.
+ */
 #define SR_PIXEL_YELLOW sr_pack_pixel(255, 255, 0)
+
+/**
+ *	Magenta as a packed pixel.
+ */
 #define SR_PIXEL_MAGENTA sr_pack_pixel(255, 0, 255)
+
+/**
+ *	Cyan as a packed pixel.
+ */
 #define SR_PIXEL_CYAN sr_pack_pixel(0, 255, 255)
+
+/**
+ *	White as a packed pixel.
+ */
 #define SR_PIXEL_WHITE sr_pack_pixel(255, 255, 255)
 
 #ifdef  __cplusplus

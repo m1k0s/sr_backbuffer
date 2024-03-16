@@ -9,50 +9,167 @@
 extern "C" {
 #endif
 
+/**
+ *  Backbuffer type.
+ */
 typedef enum
 {
-    sr_backbuffer_type_pixmap = 1 << 0,
-    sr_backbuffer_type_bitmap = 1 << 1,
-    sr_backbuffer_type_external = 1 << 7
+    sr_backbuffer_type_pixmap = 1 << 0,     ///< Backbuffer is a pixmap (one \ref sr_pixel_t per pixel).
+    sr_backbuffer_type_bitmap = 1 << 1,     ///< Backbuffer is a bitmap (one bit per pixel).
+    sr_backbuffer_type_external = 1 << 7    ///< Flag indicating that the bitmap allocation policy is external.
 } sr_backbuffer_type_t;
 
 typedef struct
 {
-    uint8_t* buffer;
+    uint8_t* buffer;    ///< The backbuffer backing memory.
 
-    uint16_t width;
-    uint16_t height;
-    uint16_t pitch;
+    uint16_t width;     ///< The backbuffer width (pixels).
+    uint16_t height;    ///< The backbuffer height (pixels).
+    uint16_t pitch;     ///< The backbuffer pitch (bytes).
 
-    int16_t scissor_x0;
-    int16_t scissor_y0;
-    int16_t scissor_x1;
-    int16_t scissor_y1;
+    int16_t scissor_x0; ///< The backbuffer scissor top-left x coordinate.
+    int16_t scissor_y0; ///< The backbuffer scissor top-left y coordinate.
+    int16_t scissor_x1; ///< The backbuffer scissor bottom-right x coordinate.
+    int16_t scissor_y1; ///< The backbuffer scissor bottom-right y coordinate.
 
-    sr_backbuffer_type_t type;
+    sr_backbuffer_type_t type;  ///< The backbuffer type.
 } sr_backbuffer_t;
 
+/**
+ *  Create a backbuffer representing a bitmap of the specified size.
+ *  \note Bitmaps cannot be written to by any of the clear, draw, fill or interpolate functions.
+ *  @param w    width in pixels.
+ *  @param h    height in pixels.
+ *  @param bitmap_data    the bitmap data pointer if the source data is already known, or NULL.
+ *  @return the newly created bitmap.
+ */
 sr_backbuffer_t* sr_bitmap_create(uint16_t w, uint16_t h, uint8_t* bitmap_data);
+
+/**
+ *  Create a backbuffer representing a pixmap of the specified size.
+ *  @param w    width in pixels.
+ *  @param h    height in pixels.
+ *  @param pixmap_data    the pixmap data pointer if the source data is already known, or NULL.
+ *  @return the newly created pixmap.
+ */
 sr_backbuffer_t* sr_pixmap_create(uint16_t w, uint16_t h, uint8_t* pixmap_data);
+
+/**
+ *  Destroy the supplied backbuffer.
+ *  @param backbuffer   the backbuffer to destroy.
+ */
 void sr_backbuffer_destroy(sr_backbuffer_t* backbuffer);
 
+/**
+ *  Reset the backbuffer scissor rect to the full extents.
+ *  @param backbuffer   the backbuffer.
+ */
 void sr_scissor_reset(sr_backbuffer_t* backbuffer);
+
+/**
+ *  Set the backbuffer scissor rect.
+ *  \note The rect will be clamped to the backbuffer size.
+ *  @param backbuffer   the backbuffer.
+ *  @param x    the scissor rect top-left x coordinate.
+ *  @param y    the scissor rect top-left y coordinate.
+ *  @param w    the scissor rect width.
+ *  @param h    the scissor rect height.
+ */
 void sr_scissor(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h);
 
+/**
+ *  Clear the backbuffer scissor rect to the specified color.
+ *  @param backbuffer   the backbuffer.
+ *  @param color    the clear color.
+ */
 void sr_clear(sr_backbuffer_t* backbuffer, sr_pixel_t color);
 
 void sr_draw_line(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, sr_pixel_t color);
 void sr_draw_line_horizontal(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_pixel_t color);
 void sr_draw_line_vertical(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t y1, sr_pixel_t color);
 
+/**
+ *  Draw a rectangle outline.
+ *  @param backbuffer   the backbuffer.
+ *  @param x    the rect top-left x coordinate.
+ *  @param y    the rect top-left y coordinate.
+ *  @param w    the rect width.
+ *  @param h    the rect height.
+ *  @param color    the draw color.
+ */
 void sr_draw_rect(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h, sr_pixel_t color);
+
+/**
+ *  Draw a filled rectangle.
+ *  @param backbuffer   the backbuffer.
+ *  @param x    the rect top-left x coordinate.
+ *  @param y    the rect top-left y coordinate.
+ *  @param w    the rect width.
+ *  @param h    the rect height.
+ *  @param color    the fill color.
+ */
 void sr_fill_rect(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h, sr_pixel_t color);
+
+/**
+ *  Draw a gradient-filled rectangle.
+ *  The fill color is interpolated from the four corner colors.
+ *  If any of the alpha values are non-opaque, the fill operation is additionally alpha-blended with the contents of the backbuffer.
+ *  @param backbuffer   the backbuffer.
+ *  @param x    the rect top-left x coordinate.
+ *  @param y    the rect top-left y coordinate.
+ *  @param w    the rect width.
+ *  @param h    the rect height.
+ *  @param tl   the top-left ARGB fill color.
+ *  @param tr   the top-right ARGB fill color.
+ *  @param bl   the bottom-left ARGB fill color.
+ *  @param br   the bottom-right ARGB fill color.
+ */
 void sr_fill_rect_multi_color(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h, sr_pixel_argb_t tl, sr_pixel_argb_t tr, sr_pixel_argb_t bl, sr_pixel_argb_t br);
 
+/**
+ *  Draw an circular outline.
+ *  @param backbuffer   the backbuffer.
+ *  @param x    the circumscribed rect top-left x coordinate.
+ *  @param y    the circumscribed rect top-left y coordinate.
+ *  @param w    the circumscribed rect width.
+ *  @param h    the circumscribed rect height.
+ *  @param color    the draw color.
+ */
 void sr_draw_circle(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h, sr_pixel_t color);
+
+/**
+ *  Draw a filled circle.
+ *  @param backbuffer   the backbuffer.
+ *  @param x    the circumscribed rect top-left x coordinate.
+ *  @param y    the circumscribed rect top-left y coordinate.
+ *  @param w    the circumscribed rect width.
+ *  @param h    the circumscribed rect height.
+ *  @param color    the draw color.
+ */
 void sr_fill_circle(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h, sr_pixel_t color);
 
+/**
+ *  Draw a rectangle outline with rounded corners.
+ *  @param backbuffer   the backbuffer.
+ *  @param x    the rect top-left x coordinate.
+ *  @param y    the rect top-left y coordinate.
+ *  @param w    the rect width.
+ *  @param h    the rect height.
+ *  @param radius   the corner radius (>= 0).
+ *  @param color    the draw color.
+ */
 void sr_draw_rect_rounded(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t radius, sr_pixel_t color);
+
+/**
+ *  Draw a filled rectangle with rounded corners.
+ *  @param backbuffer   the backbuffer.
+ *  @param x    the rect top-left x coordinate.
+ *  @param y    the rect top-left y coordinate.
+ *  @param w    the rect width.
+ *  @param h    the rect height.
+ *  @param radius   the corner radius (>= 0).
+ *  @param color    the fill color.
+ */
 void sr_fill_rect_rounded(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t radius, sr_pixel_t color);
 
 void sr_draw_arc(sr_backbuffer_t* backbuffer, int16_t cx, int16_t cy, uint16_t radius, sr_fixed_t a_min, sr_fixed_t a_max, sr_pixel_t color);
