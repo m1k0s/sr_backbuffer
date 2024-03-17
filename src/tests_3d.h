@@ -5,6 +5,8 @@
 #include "sr_backbuffer.h"
 // #include "fonts/proggy_clean_8pt_7b.h"
 
+#define SR_FIXED_DOT3(a, b) (SR_FIXED_MUL((a)[0], (b)[0]) + SR_FIXED_MUL((a)[1], (b)[1]) + SR_FIXED_MUL((a)[2], (b)[2]))
+
 static void interpolate_line_XYZRGB(sr_backbuffer_t* backbuffer, sr_fixed_t x0, sr_fixed_t y0, sr_fixed_t x1, sr_interpolator_fixed_t* i, void* data)
 {
     uint16_t x = SR_FIXED_TO_INT32(x0);

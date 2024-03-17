@@ -18,7 +18,6 @@ typedef int32_t sr_fixed_t;
 #define SR_FLOAT_TO_FIXED(n) ((sr_fixed_t)((int32_t)((n) * (float)(1 << SR_FIXED_SHIFT))))
 #define SR_FIXED_TO_FLOAT(n) ((float)((sr_fixed_t)(n)) * (1.0f / (float)(1 << SR_FIXED_SHIFT)))
 
-#define SR_FIXED_DOT3(a, b) (SR_FIXED_MUL((a)[0], (b)[0]) + SR_FIXED_MUL((a)[1], (b)[1]) + SR_FIXED_MUL((a)[2], (b)[2]))
 
 #define SR_FIXED_MAX ((sr_fixed_t)0x7fffffff)
 #define SR_FIXED_MIN ((sr_fixed_t)0x00000001)
