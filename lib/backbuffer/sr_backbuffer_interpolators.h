@@ -1,5 +1,10 @@
 #pragma once
 
+/**
+ *  @file
+ *  Scanline interpolator initialization & stepping functionality.
+ */
+
 #include <stdint.h>
 #include <assert.h>
 #include "sr_fixed_point.h"
@@ -10,6 +15,9 @@
 extern "C" {
 #endif
 
+/**
+ *  Default interpolated vector size.
+ */
 #ifndef SR_INTERPOLATOR_MAX_SIZE
 #define SR_INTERPOLATOR_MAX_SIZE 8
 #endif

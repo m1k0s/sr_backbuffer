@@ -1,5 +1,10 @@
 #pragma once
 
+/**
+ *  @file
+ *  Pixel-font data structures & metrics.
+ */
+
 #include <stdint.h>
 
 #ifdef  __cplusplus

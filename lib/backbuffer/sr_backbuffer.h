@@ -1,5 +1,10 @@
 #pragma once
 
+/**
+ *  @file
+ *  Backbuffer creation & drawing functionality.
+ */
+
 #include <stdint.h>
 #include "sr_fixed_point.h"
 #include "sr_pixel.h"
