@@ -296,6 +296,7 @@ void sr_draw_image(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w
 /**
  *  Draw text at the specified rect using the supplied font.
  *  @note The supplied rect is used as a scissor rect in the backbuffer and not as a strech-blit target.
+ *  @param backbuffer   the backbuffer.
  *  @param length   the text length.
  *  @param text the text.
  *  @param x    the target scissor-rect top-left x coordinate.
@@ -312,6 +313,7 @@ void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t length, const char* text
 /**
  *  Draw a filled triangle.
  *  @param backbuffer   the backbuffer.
+ *  @param n    the vertex size.
  *  @param v0   the first vertex interpolation vector.
  *  @param v1   the second vertex interpolation vector.
  *  @param v2   the third vertex interpolation vector.

@@ -142,7 +142,7 @@ typedef int32_t sr_fixed_t;
 void sr_maths_trig(sr_fixed_t a, sr_fixed_t* sina, sr_fixed_t* cosa);
 
 /**
- *  Calculate the inverse square root of a fixed-point number..
+ *  Calculate the inverse square root of a fixed-point number.
  *  @param n    a fixed-point number.
  *  @return 1 / sqrt(n).
  */

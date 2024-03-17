@@ -28,6 +28,7 @@ typedef struct
  *  Initialize an interpolator from two endpoints.
  *  @param interpolator the interpolator.
  *  @param n    the interpolator vector size.
+ *  @param d    the distance measure to use for the step calculation.
  *  @param v0   the first interpolation vector.
  *  @param v1   the second interpolation vector.
  */
