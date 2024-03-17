@@ -45,9 +45,9 @@ typedef struct
 
 /**
  *	Calculate the width & height of (potentially multi-line) text for a particulare font.
- *  @param font     the font.
+ *  @param font the font.
  *  @param length   the text length.
- *  @param text     the text.
+ *  @param text the text.
  *  @param[out] w   returns the computed width.
  *  @param[out] h   returns the computed height.
  */
