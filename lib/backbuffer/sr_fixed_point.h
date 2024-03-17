@@ -1,5 +1,10 @@
 #pragma once
 
+/**
+ *  @file
+ *  Fixed-point definitions.
+ */
+
 #include <stdint.h>
 
 #ifdef  __cplusplus

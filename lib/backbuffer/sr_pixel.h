@@ -1,5 +1,10 @@
 #pragma once
 
+/**
+ *  @file
+ *  Native pixel definitions & conversion.
+ */
+
 #include <stdint.h>
 #include "sr_fixed_point.h"
 

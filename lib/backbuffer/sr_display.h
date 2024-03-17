@@ -1,5 +1,10 @@
 #pragma once
 
+/**
+ *  @file
+ *  Basic display life-cycle management.
+ */
+
 #include "sr_backbuffer.h"
 
 #ifdef  __cplusplus
