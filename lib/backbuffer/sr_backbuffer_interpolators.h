@@ -59,6 +59,7 @@ void sr_interpolator_step(sr_interpolator_fixed_t* interpolator);
  */
 static inline void sr_interpolator_step1(sr_interpolator_fixed_t* i)
 {
+    assert(i != NULL);
     assert(i->n >= 1);
     sr_fixed_t* v = i->v;
     sr_fixed_t* s = i->s;
@@ -73,6 +74,7 @@ static inline void sr_interpolator_step1(sr_interpolator_fixed_t* i)
  */
 static inline void sr_interpolator_step2(sr_interpolator_fixed_t* i)
 {
+    assert(i != NULL);
     assert(i->n >= 2);
     sr_fixed_t* v = i->v;
     sr_fixed_t* s = i->s;
@@ -88,6 +90,7 @@ static inline void sr_interpolator_step2(sr_interpolator_fixed_t* i)
  */
 static inline void sr_interpolator_step3(sr_interpolator_fixed_t* i)
 {
+    assert(i != NULL);
     assert(i->n >= 3);
     sr_fixed_t* v = i->v;
     sr_fixed_t* s = i->s;
@@ -104,6 +107,7 @@ static inline void sr_interpolator_step3(sr_interpolator_fixed_t* i)
  */
 static inline void sr_interpolator_step4(sr_interpolator_fixed_t* i)
 {
+    assert(i != NULL);
     assert(i->n >= 4);
     sr_fixed_t* v = i->v;
     sr_fixed_t* s = i->s;
@@ -121,6 +125,7 @@ static inline void sr_interpolator_step4(sr_interpolator_fixed_t* i)
  */
 static inline void sr_interpolator_step5(sr_interpolator_fixed_t* i)
 {
+    assert(i != NULL);
     assert(i->n >= 5);
     sr_fixed_t* v = i->v;
     sr_fixed_t* s = i->s;
@@ -139,6 +144,7 @@ static inline void sr_interpolator_step5(sr_interpolator_fixed_t* i)
  */
 static inline void sr_interpolator_step6(sr_interpolator_fixed_t* i)
 {
+    assert(i != NULL);
     assert(i->n >= 6);
     sr_fixed_t* v = i->v;
     sr_fixed_t* s = i->s;
@@ -158,6 +164,7 @@ static inline void sr_interpolator_step6(sr_interpolator_fixed_t* i)
  */
 static inline void sr_interpolator_step7(sr_interpolator_fixed_t* i)
 {
+    assert(i != NULL);
     assert(i->n >= 7);
     sr_fixed_t* v = i->v;
     sr_fixed_t* s = i->s;
@@ -178,6 +185,7 @@ static inline void sr_interpolator_step7(sr_interpolator_fixed_t* i)
  */
 static inline void sr_interpolator_step8(sr_interpolator_fixed_t* i)
 {
+    assert(i != NULL);
     assert(i->n >= 8);
     sr_fixed_t* v = i->v;
     sr_fixed_t* s = i->s;
@@ -213,11 +221,13 @@ typedef void (*sr_interpolate_scanline_t)(sr_backbuffer_t* backbuffer, sr_fixed_
  */
 static inline void sr_interpolate_line_XYRGBA_premult(sr_backbuffer_t* backbuffer, sr_fixed_t x0, sr_fixed_t y0, sr_fixed_t x1, sr_interpolator_fixed_t* i, void* data)
 {
+    assert(backbuffer != NULL);
     uint16_t pitch = backbuffer->pitch;
     uint8_t* buffer = backbuffer->buffer;
     buffer += pitch * SR_FIXED_TO_INT32(y0);
     buffer += sizeof(sr_pixel_t) * SR_FIXED_TO_INT32(x0);
 
+    assert(i != NULL);
     sr_fixed_t* v = i->v;
     for (; x0 <= x1; x0 += SR_FIXED_1, buffer += sizeof(sr_pixel_t), sr_interpolator_step4(i))
     {
@@ -236,11 +246,13 @@ static inline void sr_interpolate_line_XYRGBA_premult(sr_backbuffer_t* backbuffe
  */
 static inline void sr_interpolate_line_XYRGB(sr_backbuffer_t* backbuffer, sr_fixed_t x0, sr_fixed_t y0, sr_fixed_t x1, sr_interpolator_fixed_t* i, void* data)
 {
+    assert(backbuffer != NULL);
     uint16_t pitch = backbuffer->pitch;
     uint8_t* buffer = backbuffer->buffer;
     buffer += pitch * SR_FIXED_TO_INT32(y0);
     buffer += sizeof(sr_pixel_t) * SR_FIXED_TO_INT32(x0);
 
+    assert(i != NULL);
     sr_fixed_t* v = i->v;
     for (; x0 <= x1; x0 += SR_FIXED_1, buffer += sizeof(sr_pixel_t), sr_interpolator_step3(i))
     {

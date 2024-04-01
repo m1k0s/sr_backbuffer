@@ -42,7 +42,7 @@ typedef struct
 
 /**
  *  Create a backbuffer representing a bitmap of the specified size.
- *  \note Bitmaps cannot be written to by any of the clear, draw, fill or interpolate functions.
+ *  @note Bitmaps cannot be written to by any of the clear, draw, fill or interpolate functions.
  *  @param w    width in pixels.
  *  @param h    height in pixels.
  *  @param bitmap_data    the bitmap data pointer if the source data is already known, or NULL.
@@ -52,6 +52,8 @@ sr_backbuffer_t* sr_bitmap_create(uint16_t w, uint16_t h, uint8_t* bitmap_data);
 
 /**
  *  Create a backbuffer representing a pixmap of the specified size.
+ *  @note Subject to pixmap memory being read-write, pixmaps can themselves be targets of any
+ *  of the clear, draw, fill or interpolate functions.
  *  @param w    width in pixels.
  *  @param h    height in pixels.
  *  @param pixmap_data    the pixmap data pointer if the source data is already known, or NULL.
@@ -89,8 +91,35 @@ void sr_scissor(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w, u
  */
 void sr_clear(sr_backbuffer_t* backbuffer, sr_pixel_t color);
 
+/**
+ *  Draw a line.
+ *  @param backbuffer   the backbuffer.
+ *  @param x0   the line start x coordinate.
+ *  @param y0   the line start y coordinate.
+ *  @param x1   the line end x coordinate.
+ *  @param y1   the line end y coordinate.
+ *  @param color    the draw color.
+ */
 void sr_draw_line(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, sr_pixel_t color);
+
+/**
+ *  Draw a horizontal line.
+ *  @param backbuffer   the backbuffer.
+ *  @param x0   the line start x coordinate.
+ *  @param y0   the line y coordinate.
+ *  @param x1   the line end x coordinate.
+ *  @param color    the draw color.
+ */
 void sr_draw_line_horizontal(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_pixel_t color);
+
+/**
+ *  Draw a vertical line.
+ *  @param backbuffer   the backbuffer.
+ *  @param x0   the line x coordinate.
+ *  @param y0   the line start y coordinate.
+ *  @param y1   the line end y coordinate.
+ *  @param color    the draw color.
+ */
 void sr_draw_line_vertical(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t y1, sr_pixel_t color);
 
 /**
