@@ -2042,14 +2042,6 @@ void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t length, const char* text
         backbuffer->scissor_x1 = _x1 > scissor_x1 ? scissor_x1 : _x1;
         backbuffer->scissor_y1 = _y1 > scissor_y1 ? scissor_y1 : _y1;
     }
-    else
-    {
-        // Silence warning...
-        scissor_x0 = 0;
-        scissor_y0 = 0;
-        scissor_x1 = 0;
-        scissor_y1 = 0;
-    }
 
     assert(text != NULL);
 
@@ -2101,9 +2093,13 @@ void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t length, const char* text
 done:
     if (restore_scissor)
     {
+// If restore_scissor is true, scissor_* have definitely been initialized; silence warning
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wconditional-uninitialized"
         backbuffer->scissor_x0 = scissor_x0;
         backbuffer->scissor_y0 = scissor_y0;
         backbuffer->scissor_x1 = scissor_x1;
         backbuffer->scissor_y1 = scissor_y1;
+#pragma clang diagnostic pop
     }
 }
