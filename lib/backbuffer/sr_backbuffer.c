@@ -28,6 +28,8 @@ typedef struct
 
 static void sr_edge_initialize(sr_edge_t* e, const int16_t* coords, uint16_t top, uint16_t bottom)
 {
+    assert(e != NULL);
+    assert(coords != NULL);
     e->y = coords[top + 1];
     int16_t width = coords[bottom] - coords[top];
     int16_t height = coords[bottom + 1] - e->y;
@@ -38,6 +40,7 @@ static void sr_edge_initialize(sr_edge_t* e, const int16_t* coords, uint16_t top
 
 static void sr_edge_step(sr_edge_t* e)
 {
+    assert(e != NULL);
     e->x_fixed += e->x_fixed_step;
     ++e->y;
 }
@@ -54,11 +57,15 @@ static void sr_edge_step(sr_edge_t* e)
 
 void sr_interpolator_initialize(sr_interpolator_fixed_t* i, uint16_t n, sr_fixed_t d, sr_fixed_t* v0, sr_fixed_t* v1)
 {
+    assert(i != NULL);
     assert(n <= SR_INTERPOLATOR_MAX_SIZE);
     i->n = n;
 
     sr_fixed_t* v = i->v;
     sr_fixed_t* s = i->s;
+
+    assert(v0 != NULL);
+    assert(v1 != NULL);
 
     // d is typically screen space; a very "high" epsilon here
     // means 1 / d will be relatively small (e.g. 1/0.125 = 8)
@@ -99,6 +106,7 @@ void sr_interpolator_initialize(sr_interpolator_fixed_t* i, uint16_t n, sr_fixed
 
 void sr_interpolator_step(sr_interpolator_fixed_t* i)
 {
+    assert(i != NULL);
     sr_fixed_t* v = i->v;
     sr_fixed_t* s = i->s;
 
@@ -118,8 +126,10 @@ void sr_interpolator_step(sr_interpolator_fixed_t* i)
 
 static inline void sr_interpolator_long_step(sr_interpolator_fixed_t* i, sr_fixed_t l)
 {
+    assert(i != NULL);
     sr_fixed_t* v = i->v;
     sr_fixed_t* s = i->s;
+
     SR_DUFFS_INIT(i->n);
     switch (i->n & 7)
     {
@@ -199,16 +209,20 @@ sr_backbuffer_t* sr_pixmap_create(uint16_t w, uint16_t h, uint8_t* pixmap_data)
 void sr_backbuffer_destroy(sr_backbuffer_t* backbuffer)
 {
     assert(backbuffer != NULL);
+
     if ((backbuffer->type & sr_backbuffer_type_external) == 0)
     {
         assert(backbuffer->buffer != NULL);
         free(backbuffer->buffer);
     }
+
     free(backbuffer);
 }
 
 void sr_scissor_reset(sr_backbuffer_t* backbuffer)
 {
+    assert(backbuffer != NULL);
+
     backbuffer->scissor_x0 = 0;
     backbuffer->scissor_y0 = 0;
     backbuffer->scissor_x1 = backbuffer->width - 1;
@@ -217,6 +231,8 @@ void sr_scissor_reset(sr_backbuffer_t* backbuffer)
 
 void sr_scissor(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h)
 {
+    assert(backbuffer != NULL);
+
     int16_t x0 = x;
     int16_t y0 = y;
     int16_t x1 = x0 + w - 1;
