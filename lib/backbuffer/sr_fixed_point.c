@@ -799,9 +799,9 @@ sr_fixed_t sr_maths_reciprocal_sqrt(sr_fixed_t n)
 
     uint32_t r = (uint32_t)n;
 
-    if (r == 0) return SR_FIXED_MAX;
-    if (r == 1) return SR_INT32_TO_FIXED(256);
-    if (r == 2) return (sr_fixed_t)0xb504f3;
+    if (r == 0) { return SR_FIXED_MAX; }
+    if (r == 1) { return SR_INT32_TO_FIXED(256); }
+    if (r == 2) { return (sr_fixed_t)0xb504f3; }
 
     int32_t sh = 0;
 
