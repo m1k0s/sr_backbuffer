@@ -168,7 +168,7 @@ void loop(void)
     uint32_t current_ms = millis();
     uint32_t frame_ms = current_ms - previous_ms;
     previous_ms = current_ms;
-        
+
     if(frame_ms > 0)
     {
         float fps = 1000.0f / frame_ms;
@@ -183,7 +183,7 @@ void loop(void)
         update(&current_state, UPDATE_TIME_MILLIS);
         accumulate_ms -= UPDATE_TIME_MILLIS;
     }
-        
+
     sr_fixed_t f = SR_FIXED_DIV(accumulate_ms, UPDATE_TIME_MILLIS);
     state_t state;
     state_interpolate(&state, &previous_state, &current_state, f);
