@@ -728,7 +728,7 @@ static const uint16_t cosine[45 * 64 + 1] = {
 
 void sr_maths_trig(sr_fixed_t a, sr_fixed_t* sina, sr_fixed_t* cosa)
 {
-    assert(a >= 0 && a < SR_INT32_TO_FIXED(360));
+    assert(a >= 0 && a < SR_FIXED_360);
 
     // Tables are indexed in 1/64ths of a degree.
     int16_t _a = a >> (SR_FIXED_SHIFT - 6);
@@ -799,9 +799,9 @@ sr_fixed_t sr_maths_reciprocal_sqrt(sr_fixed_t n)
 
     uint32_t r = (uint32_t)n;
 
-    if (r == 0) return SR_FIXED_MAX;
-    if (r == 1) return SR_INT32_TO_FIXED(256);
-    if (r == 2) return (sr_fixed_t)0xb504f3;
+    if (r == 0) { return SR_FIXED_MAX; }
+    if (r == 1) { return SR_INT32_TO_FIXED(256); }
+    if (r == 2) { return (sr_fixed_t)0xb504f3; }
 
     int32_t sh = 0;
 

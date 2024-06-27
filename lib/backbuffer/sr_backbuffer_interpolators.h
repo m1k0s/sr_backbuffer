@@ -1,5 +1,10 @@
 #pragma once
 
+/**
+ *  @file
+ *  Scanline interpolator initialization & stepping functionality.
+ */
+
 #include <stdint.h>
 #include <assert.h>
 #include "sr_fixed_point.h"
@@ -10,30 +15,66 @@
 extern "C" {
 #endif
 
+/**
+ *  Default interpolated vector size.
+ */
 #ifndef SR_INTERPOLATOR_MAX_SIZE
 #define SR_INTERPOLATOR_MAX_SIZE 8
 #endif
 
+/**
+ *  Interpolator type.
+ */
 typedef struct
 {
-    sr_fixed_t v[SR_INTERPOLATOR_MAX_SIZE];
-    sr_fixed_t s[SR_INTERPOLATOR_MAX_SIZE];
-    uint16_t n;
+    sr_fixed_t v[SR_INTERPOLATOR_MAX_SIZE]; ///< The current vector data.
+    sr_fixed_t s[SR_INTERPOLATOR_MAX_SIZE]; ///< The interpolation step data.
+    uint16_t n;                             ///< The vector size.
 } sr_interpolator_fixed_t;
 
+/**
+ *  Initialize an interpolator from two endpoints.
+ *  @param interpolator the interpolator.
+ *  @param n    the interpolator vector size.
+ *  @param d    the distance measure to use for the step calculation.
+ *  @param v0   the first interpolation vector.
+ *  @param v1   the second interpolation vector.
+ */
 void sr_interpolator_initialize(sr_interpolator_fixed_t* interpolator, uint16_t n, sr_fixed_t d, sr_fixed_t* v0, sr_fixed_t* v1);
+
+/**
+ *  Step an interpolator (increment each vector element by the step size).
+ *  This is typically invoked per pixel during scanline rasterization.
+ *  @note This is the general form; if the interpolator exact size is known in advance
+ *  it is always faster to use one of the stepN specializations.
+ *  @param interpolator the interpolator.
+ */
 void sr_interpolator_step(sr_interpolator_fixed_t* interpolator);
 
+/**
+ *  Step an interpolator (increment each vector element by the step size).
+ *  This is typically invoked per pixel during scanline rasterization.
+ *  @note This is a specialization for interpolators known to be of size 1.
+ *  @param i    the interpolator.
+ */
 static inline void sr_interpolator_step1(sr_interpolator_fixed_t* i)
 {
+    assert(i != NULL);
     assert(i->n >= 1);
     sr_fixed_t* v = i->v;
     sr_fixed_t* s = i->s;
     *v   += *s;
 }
 
+/**
+ *  Step an interpolator (increment each vector element by the step size).
+ *  This is typically invoked per pixel during scanline rasterization.
+ *  @note This is a specialization for interpolators known to be of size 2.
+ *  @param i    the interpolator.
+ */
 static inline void sr_interpolator_step2(sr_interpolator_fixed_t* i)
 {
+    assert(i != NULL);
     assert(i->n >= 2);
     sr_fixed_t* v = i->v;
     sr_fixed_t* s = i->s;
@@ -41,8 +82,15 @@ static inline void sr_interpolator_step2(sr_interpolator_fixed_t* i)
     *v   += *s;
 }
 
+/**
+ *  Step an interpolator (increment each vector element by the step size).
+ *  This is typically invoked per pixel during scanline rasterization.
+ *  @note This is a specialization for interpolators known to be of size 3.
+ *  @param i    the interpolator.
+ */
 static inline void sr_interpolator_step3(sr_interpolator_fixed_t* i)
 {
+    assert(i != NULL);
     assert(i->n >= 3);
     sr_fixed_t* v = i->v;
     sr_fixed_t* s = i->s;
@@ -51,8 +99,15 @@ static inline void sr_interpolator_step3(sr_interpolator_fixed_t* i)
     *v   += *s;
 }
 
+/**
+ *  Step an interpolator (increment each vector element by the step size).
+ *  This is typically invoked per pixel during scanline rasterization.
+ *  @note This is a specialization for interpolators known to be of size 4.
+ *  @param i    the interpolator.
+ */
 static inline void sr_interpolator_step4(sr_interpolator_fixed_t* i)
 {
+    assert(i != NULL);
     assert(i->n >= 4);
     sr_fixed_t* v = i->v;
     sr_fixed_t* s = i->s;
@@ -62,8 +117,15 @@ static inline void sr_interpolator_step4(sr_interpolator_fixed_t* i)
     *v   += *s;
 }
 
+/**
+ *  Step an interpolator (increment each vector element by the step size).
+ *  This is typically invoked per pixel during scanline rasterization.
+ *  @note This is a specialization for interpolators known to be of size 5.
+ *  @param i    the interpolator.
+ */
 static inline void sr_interpolator_step5(sr_interpolator_fixed_t* i)
 {
+    assert(i != NULL);
     assert(i->n >= 5);
     sr_fixed_t* v = i->v;
     sr_fixed_t* s = i->s;
@@ -74,8 +136,15 @@ static inline void sr_interpolator_step5(sr_interpolator_fixed_t* i)
     *v   += *s;
 }
 
+/**
+ *  Step an interpolator (increment each vector element by the step size).
+ *  This is typically invoked per pixel during scanline rasterization.
+ *  @note This is a specialization for interpolators known to be of size 6.
+ *  @param i    the interpolator.
+ */
 static inline void sr_interpolator_step6(sr_interpolator_fixed_t* i)
 {
+    assert(i != NULL);
     assert(i->n >= 6);
     sr_fixed_t* v = i->v;
     sr_fixed_t* s = i->s;
@@ -87,8 +156,15 @@ static inline void sr_interpolator_step6(sr_interpolator_fixed_t* i)
     *v   += *s;
 }
 
+/**
+ *  Step an interpolator (increment each vector element by the step size).
+ *  This is typically invoked per pixel during scanline rasterization.
+ *  @note This is a specialization for interpolators known to be of size 7.
+ *  @param i    the interpolator.
+ */
 static inline void sr_interpolator_step7(sr_interpolator_fixed_t* i)
 {
+    assert(i != NULL);
     assert(i->n >= 7);
     sr_fixed_t* v = i->v;
     sr_fixed_t* s = i->s;
@@ -101,8 +177,15 @@ static inline void sr_interpolator_step7(sr_interpolator_fixed_t* i)
     *v   += *s;
 }
 
+/**
+ *  Step an interpolator (increment each vector element by the step size).
+ *  This is typically invoked per pixel during scanline rasterization.
+ *  @note This is a specialization for interpolators known to be of size 8.
+ *  @param i    the interpolator.
+ */
 static inline void sr_interpolator_step8(sr_interpolator_fixed_t* i)
 {
+    assert(i != NULL);
     assert(i->n >= 8);
     sr_fixed_t* v = i->v;
     sr_fixed_t* s = i->s;
@@ -116,15 +199,35 @@ static inline void sr_interpolator_step8(sr_interpolator_fixed_t* i)
     *v   += *s;
 }
 
+/**
+ *  Scanline function pointer definition.
+ *  @param backbuffer   the backbuffer.
+ *  @param x0   the scanline left x coordinate.
+ *  @param y0   the scanline y coordinate.
+ *  @param x1   the scanline right x coordinate.
+ *  @param i    the interpolator.
+ *  @param data the scanline function internal data pointer.
+ */
 typedef void (*sr_interpolate_scanline_t)(sr_backbuffer_t* backbuffer, sr_fixed_t x0, sr_fixed_t y0, sr_fixed_t x1, sr_interpolator_fixed_t* i, void* data);
 
+/**
+ *  Scanline function for interpolating RGBA (pre-multiplied alpha) fixed-point color data while alpha blending with the backbuffer.
+ *  @param backbuffer   the backbuffer.
+ *  @param x0   the scanline left x coordinate.
+ *  @param y0   the scanline y coordinate.
+ *  @param x1   the scanline right x coordinate.
+ *  @param i    the interpolator.
+ *  @param data the scanline function internal data pointer.
+ */
 static inline void sr_interpolate_line_XYRGBA_premult(sr_backbuffer_t* backbuffer, sr_fixed_t x0, sr_fixed_t y0, sr_fixed_t x1, sr_interpolator_fixed_t* i, void* data)
 {
+    assert(backbuffer != NULL);
     uint16_t pitch = backbuffer->pitch;
     uint8_t* buffer = backbuffer->buffer;
     buffer += pitch * SR_FIXED_TO_INT32(y0);
     buffer += sizeof(sr_pixel_t) * SR_FIXED_TO_INT32(x0);
 
+    assert(i != NULL);
     sr_fixed_t* v = i->v;
     for (; x0 <= x1; x0 += SR_FIXED_1, buffer += sizeof(sr_pixel_t), sr_interpolator_step4(i))
     {
@@ -132,13 +235,24 @@ static inline void sr_interpolate_line_XYRGBA_premult(sr_backbuffer_t* backbuffe
     }
 }
 
+/**
+ *  Scanline function for interpolating RGB fixed-point color data to the backbuffer.
+ *  @param backbuffer   the backbuffer.
+ *  @param x0   the scanline left x coordinate.
+ *  @param y0   the scanline y coordinate.
+ *  @param x1   the scanline right x coordinate.
+ *  @param i    the interpolator.
+ *  @param data the scanline function internal data pointer.
+ */
 static inline void sr_interpolate_line_XYRGB(sr_backbuffer_t* backbuffer, sr_fixed_t x0, sr_fixed_t y0, sr_fixed_t x1, sr_interpolator_fixed_t* i, void* data)
 {
+    assert(backbuffer != NULL);
     uint16_t pitch = backbuffer->pitch;
     uint8_t* buffer = backbuffer->buffer;
     buffer += pitch * SR_FIXED_TO_INT32(y0);
     buffer += sizeof(sr_pixel_t) * SR_FIXED_TO_INT32(x0);
 
+    assert(i != NULL);
     sr_fixed_t* v = i->v;
     for (; x0 <= x1; x0 += SR_FIXED_1, buffer += sizeof(sr_pixel_t), sr_interpolator_step3(i))
     {
