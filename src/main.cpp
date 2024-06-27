@@ -52,14 +52,14 @@ void setup(void)
     pixmap = sr_pixmap_create(gear_width + 4, gear_height + 4, NULL);
     sr_clear(pixmap, SR_PIXEL_CYAN);
     sr_draw_image(pixmap, 2, 2, bitmap->width, bitmap->height, bitmap, SR_PIXEL_MAGENTA);
-    
+
     test_nuklear_setup(font);
 }
 
 void teardown(void)
 {
     test_nuklear_teardown();
-    
+
     sr_backbuffer_destroy(pixmap);
     sr_backbuffer_destroy(bitmap);
     sr_display_destroy(display);
@@ -134,10 +134,10 @@ void render(const state_t* state, uint32_t delta_ms)
 
     assert(display != NULL);
     sr_backbuffer_t* backbuffer = display->backbuffer;
-    
+
     // static sr_pixel_t bg = sr_pack_pixel(50, 60, 60);
     sr_pixel_t bg = test_nuklear_update();
-    
+
     sr_clear(backbuffer, bg);
 
     test_shapes(backbuffer, sina, cosa);
@@ -151,7 +151,7 @@ void render(const state_t* state, uint32_t delta_ms)
     test_rect_multi_color(backbuffer);
 
     test_nuklear_render(backbuffer);
-    
+
     {
         char buffer[5];
         snprintf(buffer, sizeof(buffer), "%4d", (int32_t)(state->fps + 0.5f));
