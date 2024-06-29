@@ -277,7 +277,7 @@ static void sr_draw_pixel(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, sr_
     }
 }
 
-static void sr_draw_line_horizontal_fast(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_pixel_t color)
+static inline void sr_draw_line_horizontal_fast(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_pixel_t color)
 {
     assert(backbuffer != NULL);
     
@@ -350,7 +350,7 @@ void sr_draw_line_horizontal(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0
     sr_draw_line_horizontal_fast(backbuffer, x0, y0, x1, color);
 }
 
-static void sr_draw_line_vertical_fast(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t y1, sr_pixel_t color)
+static inline void sr_draw_line_vertical_fast(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t y1, sr_pixel_t color)
 {
     assert(backbuffer != NULL);
 
@@ -1820,7 +1820,7 @@ static void sr_interpolate_image(sr_backbuffer_t* backbuffer, int16_t x0, int16_
     interpolate_pair(backbuffer, _h, &left, &right, interpolate_scanline, info);
 }
 
-static void sr_bit_blit_line_fast(sr_pixel_t* dst, uint16_t dst_w, uint8_t* src, uint8_t src8_start_mask, sr_pixel_t color)
+static inline void sr_bit_blit_line_fast(sr_pixel_t* dst, uint16_t dst_w, uint8_t* src, uint8_t src8_start_mask, sr_pixel_t color)
 {
     assert(dst != NULL);
     assert(src != NULL);
@@ -1842,7 +1842,7 @@ static void sr_bit_blit_line_fast(sr_pixel_t* dst, uint16_t dst_w, uint8_t* src,
     }
 }
 
-static void sr_blit_line_fast(sr_pixel_t* dst, uint16_t dst_w, sr_pixel_t* src, sr_pixel_t color)
+static inline void sr_blit_line_fast(sr_pixel_t* dst, uint16_t dst_w, sr_pixel_t* src, sr_pixel_t color)
 {
     assert(dst != NULL);
     assert(src != NULL);
