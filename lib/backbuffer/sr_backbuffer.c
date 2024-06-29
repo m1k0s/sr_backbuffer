@@ -1941,7 +1941,7 @@ static void sr_draw_glyph_concat_bitmaps_fast(
     sr_backbuffer_t* backbuffer,
     int16_t x0, int16_t y0, int16_t x1, int16_t y1,
     int16_t glyph_x0, int16_t glyph_y0, int16_t glyph_x1, int16_t glyph_y1,
-    const uint8_t* const src, uint16_t src_pitch,
+    const uint8_t* const glyph_src, uint16_t glyph_src_pitch,
     sr_pixel_t color)
 {
     assert(backbuffer != NULL);
@@ -1954,25 +1954,28 @@ static void sr_draw_glyph_concat_bitmaps_fast(
     buffer += pitch * y0;
     buffer += sizeof(sr_pixel_t) * x0;
 
-    uint16_t src_y_offset = glyph_y0 * src_pitch;
+    uint16_t dst_w = x1 - x0 + 1;
+    uint16_t src_y_offset = glyph_y0 * glyph_src_pitch;
 
-    for (int16_t dst_y = y0; dst_y <= y1; ++dst_y, buffer += pitch, src_y_offset += src_pitch)
+    for (int16_t dst_y = y0; dst_y <= y1; ++dst_y, buffer += pitch, src_y_offset += glyph_src_pitch)
     {
-        sr_pixel_t* d = (sr_pixel_t*)buffer;
+        sr_pixel_t* dst = (sr_pixel_t*)buffer;
         uint16_t src_offset = src_y_offset + glyph_x0;
-        uint8_t src_block = src[src_offset >> 3];
-        uint8_t src_block_mask = 1 << (7 - (src_offset & 0x7));
-        for (int16_t dst_x = x0; dst_x <= x1; ++dst_x, ++d, ++src_offset, src_block_mask >>= 1)
+        const uint8_t* src = glyph_src + (src_offset >> 3);
+        uint8_t src8 = *src;
+        uint8_t src8_mask = 1 << (7 - (src_offset & 0x7));
+        int16_t n = (dst_w + 7) >> 3;
+        switch (dst_w & 7)
         {
-            if (src_block_mask == 0)
-            {
-                src_block = src[src_offset >> 3];
-                src_block_mask = 1 << 7;
-            }
-            if (src_block & src_block_mask)
-            {
-                *d = color;
-            }
+        case 0: do { if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1;
+        case 7:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1;
+        case 6:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1;
+        case 5:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1;
+        case 4:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1;
+        case 3:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1;
+        case 2:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1;
+        case 1:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1;
+                } while (--n > 0);
         }
     }
 }
