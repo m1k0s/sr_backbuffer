@@ -1937,6 +1937,28 @@ void sr_draw_image(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w
     sr_interpolate_image(backbuffer, x0, y0, x1, y1, interpolate_line, &info);
 }
 
+static inline void sr_bit_blit_glyph_line_fast(sr_pixel_t* dst, uint16_t dst_w, const uint8_t* src, uint8_t src8_start_mask, sr_pixel_t color)
+{
+    assert(dst != NULL);
+    assert(src != NULL);
+
+    uint8_t src8 = *src;
+    uint8_t src8_mask = src8_start_mask;
+    int16_t n = (dst_w + 7) >> 3;
+    switch (dst_w & 7)
+    {
+    case 0: do { if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1;
+    case 7:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1;
+    case 6:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1;
+    case 5:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1;
+    case 4:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1;
+    case 3:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1;
+    case 2:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1;
+    case 1:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1;
+            } while (--n > 0);
+    }
+}
+
 static void sr_draw_glyph_concat_bitmaps_fast(
     sr_backbuffer_t* backbuffer,
     int16_t x0, int16_t y0, int16_t x1, int16_t y1,
@@ -1959,24 +1981,10 @@ static void sr_draw_glyph_concat_bitmaps_fast(
 
     for (int16_t dst_y = y0; dst_y <= y1; ++dst_y, buffer += pitch, src_y_offset += glyph_src_pitch)
     {
-        sr_pixel_t* dst = (sr_pixel_t*)buffer;
         uint16_t src_offset = src_y_offset + glyph_x0;
         const uint8_t* src = glyph_src + (src_offset >> 3);
-        uint8_t src8 = *src;
-        uint8_t src8_mask = 1 << (7 - (src_offset & 0x7));
-        int16_t n = (dst_w + 7) >> 3;
-        switch (dst_w & 7)
-        {
-        case 0: do { if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1;
-        case 7:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1;
-        case 6:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1;
-        case 5:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1;
-        case 4:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1;
-        case 3:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1;
-        case 2:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1;
-        case 1:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1;
-                } while (--n > 0);
-        }
+        uint8_t src8_start_mask = 1 << (7 - (src_offset & 0x7));
+        sr_bit_blit_glyph_line_fast((sr_pixel_t*)buffer, dst_w, src, src8_start_mask, color);
     }
 }
 
