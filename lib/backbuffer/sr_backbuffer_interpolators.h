@@ -40,7 +40,7 @@ typedef struct
  *  @param v0   the first interpolation vector.
  *  @param v1   the second interpolation vector.
  */
-void sr_interpolator_initialize(sr_interpolator_fixed_t* interpolator, uint16_t n, sr_fixed_t d, sr_fixed_t* v0, sr_fixed_t* v1);
+void sr_interpolator_initialize(sr_interpolator_fixed_t* interpolator, uint16_t n, sr_fixed_t d, const sr_fixed_t* v0, const sr_fixed_t* v1);
 
 /**
  *  Step an interpolator (increment each vector element by the step size).

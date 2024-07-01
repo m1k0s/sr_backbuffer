@@ -55,7 +55,7 @@ static void sr_edge_step(sr_edge_t* e)
 #define SR_DUFFS_POST } while (--c > 0);
 #endif
 
-void sr_interpolator_initialize(sr_interpolator_fixed_t* i, uint16_t n, sr_fixed_t d, sr_fixed_t* v0, sr_fixed_t* v1)
+void sr_interpolator_initialize(sr_interpolator_fixed_t* i, uint16_t n, sr_fixed_t d, const sr_fixed_t* v0, const sr_fixed_t* v1)
 {
     assert(i != NULL);
     assert(n <= SR_INTERPOLATOR_MAX_SIZE);
@@ -1448,13 +1448,13 @@ void sr_fill_rect_multi_color(sr_backbuffer_t* backbuffer, int16_t x, int16_t y,
     interpolate_pair(backbuffer, _h, &left, &right, interpolate, NULL);
 }
 
-void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t n, sr_fixed_t* v0, sr_fixed_t* v1, sr_fixed_t* v2, sr_interpolate_scanline_t interpolate_scanline, void* data)
+void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t n, const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2, sr_interpolate_scanline_t interpolate_scanline, void* data)
 {
     assert(backbuffer != NULL);
 
-    sr_fixed_t* top;
-    sr_fixed_t* middle;
-    sr_fixed_t* bottom;
+    const sr_fixed_t* top;
+    const sr_fixed_t* middle;
+    const sr_fixed_t* bottom;
     bool long_edge_left;
 
     sr_fixed_t y0 = v0[1];
@@ -1538,10 +1538,10 @@ void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t n, sr_fixed_t
         // Adjust left interpolator to align with the long edge
         sr_fixed_t middle_y = top_bottom.v[1];
         sr_fixed_t save_middle_y = middle[1];
-        middle[1] = middle_y;
+        ((sr_fixed_t*)middle)[1] = middle_y;
         h1 = bottom[1] - middle_y;
         sr_interpolator_initialize(&middle_bottom, n, h1, middle, bottom);
-        middle[1] = save_middle_y;
+        ((sr_fixed_t*)middle)[1] = save_middle_y;
         interpolate_pair(backbuffer, h1 - SR_FIXED_1, &middle_bottom, &top_bottom, interpolate_scanline, data);
     }
 }
