@@ -71,8 +71,19 @@ static inline bool button2_pressed(void)
     return SDL_GetKeyboardState(NULL)[SDL_SCANCODE_RIGHT] != 0;
 }
 
+sr_fixed_t eye_y = 0;
+
 void update(state_t* state, uint32_t delta_ms)
 {
+    if (SDL_GetKeyboardState(NULL)[SDL_SCANCODE_UP] != 0)
+    {
+        eye_y += SR_FIXED_1 / 50;
+    }
+    else if (SDL_GetKeyboardState(NULL)[SDL_SCANCODE_DOWN] != 0)
+    {
+        eye_y -= SR_FIXED_1 / 50;
+    }
+    
     enum toggle_state_t {
         toggle_state_none,
         toggle_state_pressed,
@@ -131,22 +142,22 @@ void render(const state_t* state, uint32_t delta_ms)
     assert(display != NULL);
     sr_backbuffer_t* backbuffer = display->backbuffer;
     
-    // static sr_pixel_t bg = sr_pack_pixel(50, 60, 60);
-    sr_pixel_t bg = test_nuklear_update();
+     static sr_pixel_t bg = sr_pack_pixel(50, 60, 60);
+//    sr_pixel_t bg = test_nuklear_update();
     
     sr_clear(backbuffer, bg);
 
-    test_shapes(backbuffer, sina, cosa);
-    test_text(backbuffer, sina, cosa, font);
-    test_bitmap(backbuffer, sina, cosa, bitmap);
-    test_pixmap(backbuffer, sina, cosa, pixmap);
-    test_tris(backbuffer, sina, cosa);
-    test_arcs(backbuffer, sina, cosa);
-    test_interpolation(backbuffer, sina, cosa);
-    test_cube(backbuffer, sina, cosa);
-    test_rect_multi_color(backbuffer);
-
-    test_nuklear_render(backbuffer);
+//    test_shapes(backbuffer, sina, cosa);
+//    test_text(backbuffer, sina, cosa, font);
+//    test_bitmap(backbuffer, sina, cosa, bitmap);
+//    test_pixmap(backbuffer, sina, cosa, pixmap);
+//    test_tris(backbuffer, sina, cosa);
+//    test_arcs(backbuffer, sina, cosa);
+//    test_interpolation(backbuffer, sina, cosa);
+    test_3d(backbuffer, sina, cosa);
+//    test_rect_multi_color(backbuffer);
+//
+//    test_nuklear_render(backbuffer);
     
     {
         char buffer[5];
