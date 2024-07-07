@@ -62,24 +62,21 @@ typedef struct
     uint32_t diffuse;
 } light_t;
 
-static void interpolate_line_XYZRGB(sr_backbuffer_t* backbuffer, sr_fixed_t x0, sr_fixed_t y0, sr_fixed_t x1, sr_interpolator_fixed_t* i, void* data)
+static void interpolate_line_XYZRGB(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, void* data)
 {
-    uint16_t x = SR_FIXED_TO_INT32(x0);
-    uint16_t y = SR_FIXED_TO_INT32(y0);
-
     uint16_t pitch = backbuffer->pitch;
     uint8_t* buffer = backbuffer->buffer;
-    buffer += pitch * y;
-    buffer += sizeof(sr_pixel_t) * x;
+    buffer += pitch * y0;
+    buffer += sizeof(sr_pixel_t) * x0;
 
     sr_backbuffer_t* zbuffer_pixmap = (sr_backbuffer_t*)data;
     sr_pixel_t* zbuffer = (sr_pixel_t*)zbuffer_pixmap->buffer;
-    zbuffer += zbuffer_pixmap->width * y;
-    zbuffer += x;
+    zbuffer += zbuffer_pixmap->width * y0;
+    zbuffer += x0;
 
     sr_fixed_t* v = i->v;
 
-    for (uint16_t x_last = SR_FIXED_TO_INT32(x1); x < x_last; ++x, buffer += sizeof(sr_pixel_t), ++zbuffer, sr_interpolator_step4(i))
+    for (; x0 <= x1; ++x0, buffer += sizeof(sr_pixel_t), ++zbuffer, sr_interpolator_step4(i))
     {
         uint16_t z = v[0] >> 15;
         if (z <= *zbuffer)

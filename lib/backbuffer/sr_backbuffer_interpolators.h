@@ -208,7 +208,7 @@ static inline void sr_interpolator_step8(sr_interpolator_fixed_t* i)
  *  @param i    the interpolator.
  *  @param data the scanline function internal data pointer.
  */
-typedef void (*sr_interpolate_scanline_t)(sr_backbuffer_t* backbuffer, sr_fixed_t x0, sr_fixed_t y0, sr_fixed_t x1, sr_interpolator_fixed_t* i, void* data);
+typedef void (*sr_interpolate_scanline_t)(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, void* data);
 
 /**
  *  Scanline function for interpolating RGBA (pre-multiplied alpha) fixed-point color data while alpha blending with the backbuffer.
@@ -219,17 +219,17 @@ typedef void (*sr_interpolate_scanline_t)(sr_backbuffer_t* backbuffer, sr_fixed_
  *  @param i    the interpolator.
  *  @param data the scanline function internal data pointer.
  */
-static inline void sr_interpolate_line_XYRGBA_premult(sr_backbuffer_t* backbuffer, sr_fixed_t x0, sr_fixed_t y0, sr_fixed_t x1, sr_interpolator_fixed_t* i, void* data)
+static inline void sr_interpolate_line_XYRGBA_premult(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, void* data)
 {
     assert(backbuffer != NULL);
     uint16_t pitch = backbuffer->pitch;
     uint8_t* buffer = backbuffer->buffer;
-    buffer += pitch * SR_FIXED_TO_INT32(y0);
-    buffer += sizeof(sr_pixel_t) * SR_FIXED_TO_INT32(x0);
+    buffer += pitch * y0;
+    buffer += sizeof(sr_pixel_t) * x0;
 
     assert(i != NULL);
     sr_fixed_t* v = i->v;
-    for (; x0 <= x1; x0 += SR_FIXED_1, buffer += sizeof(sr_pixel_t), sr_interpolator_step4(i))
+    for (; x0 <= x1; ++x0, buffer += sizeof(sr_pixel_t), sr_interpolator_step4(i))
     {
         *(sr_pixel_t*)buffer = sr_pack_pixel_fixed_blend_premult_alpha(v[0], v[1], v[2], v[3], *(sr_pixel_t*)buffer);
     }
@@ -244,17 +244,17 @@ static inline void sr_interpolate_line_XYRGBA_premult(sr_backbuffer_t* backbuffe
  *  @param i    the interpolator.
  *  @param data the scanline function internal data pointer.
  */
-static inline void sr_interpolate_line_XYRGB(sr_backbuffer_t* backbuffer, sr_fixed_t x0, sr_fixed_t y0, sr_fixed_t x1, sr_interpolator_fixed_t* i, void* data)
+static inline void sr_interpolate_line_XYRGB(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, void* data)
 {
     assert(backbuffer != NULL);
     uint16_t pitch = backbuffer->pitch;
     uint8_t* buffer = backbuffer->buffer;
-    buffer += pitch * SR_FIXED_TO_INT32(y0);
-    buffer += sizeof(sr_pixel_t) * SR_FIXED_TO_INT32(x0);
+    buffer += pitch * y0;
+    buffer += sizeof(sr_pixel_t) * x0;
 
     assert(i != NULL);
     sr_fixed_t* v = i->v;
-    for (; x0 <= x1; x0 += SR_FIXED_1, buffer += sizeof(sr_pixel_t), sr_interpolator_step3(i))
+    for (; x0 <= x1; ++x0, buffer += sizeof(sr_pixel_t), sr_interpolator_step3(i))
     {
         *(sr_pixel_t*)buffer = sr_pack_pixel_fixed(v[0], v[1], v[2]);
     }
