@@ -12,17 +12,17 @@ extern "C" {
 #endif
 
 /**
- *	The fixed-point type.
+ *  The fixed-point type.
  */
 typedef int32_t sr_fixed_t;
 
 /**
- *	The fixed-point shift constant.
+ *  The fixed-point shift constant.
  */
 #define SR_FIXED_SHIFT 16
 
 /**
- *	Fixed-point multiplication.
+ *  Fixed-point multiplication.
  *  @param a    the LHS side of the multiplication.
  *  @param b    the RHS side of the multiplication.
  *  @return the multiplication result.
@@ -30,7 +30,7 @@ typedef int32_t sr_fixed_t;
 #define SR_FIXED_MUL(a, b) ((sr_fixed_t)(((int64_t)(a) * (int64_t)(b)) >> SR_FIXED_SHIFT))
 
 /**
- *	Fixed-point division.
+ *  Fixed-point division.
  *  @param a    the numerator.
  *  @param b    the denominator.
  *  @return the division result.
@@ -38,35 +38,56 @@ typedef int32_t sr_fixed_t;
 #define SR_FIXED_DIV(a, b) ((sr_fixed_t)(((int64_t)(a) << SR_FIXED_SHIFT) / (int64_t)(b)))
 
 /**
- *	Convert a 32-bit integer to fixed-point.
+ *  Fixed-point rounding down.
+ *  @param n    the fixed-point number.
+ *  @return the rounded fixed-point number.
+ */
+#define SR_FIXED_FLOOR(n) ((n) & ~((1 << SR_FIXED_SHIFT) - 1))
+
+/**
+ *  Fixed-point rounding up.
+ *  @param n    the fixed-point number.
+ *  @return the rounded fixed-point number.
+ */
+#define SR_FIXED_CEILING(n) ((n) < 0 ? -SR_FIXED_FLOOR(-(n)) : SR_FIXED_FLOOR((n) + ((1 << SR_FIXED_SHIFT) - 1)))
+
+/**
+ *  Fixed-point rounding to nearest integer (towards zero).
+ *  @param n    the fixed-point number.
+ *  @return the rounded fixed-point number.
+ */
+#define SR_FIXED_TRUNCATE(n) ((n) < 0 ? -SR_FIXED_FLOOR(-(n)) : SR_FIXED_FLOOR(n))
+
+/**
+ *  Fixed-point rounding to nearest integer (away from zero).
+ *  @param n    the fixed-point number.
+ *  @return the rounded fixed-point number.
+ */
+#define SR_FIXED_ROUND(n) ((n) < 0 ? -SR_FIXED_FLOOR(-(n) + ((1 << SR_FIXED_SHIFT) - 1)) : SR_FIXED_FLOOR((n) + ((1 << SR_FIXED_SHIFT) - 1)))
+  
+/**
+ *  Convert a 32-bit integer to fixed-point.
  *  @param n    the integer.
  *  @return the fixed-point result.
  */
 #define SR_INT32_TO_FIXED(n) ((sr_fixed_t)((int32_t)(n) << SR_FIXED_SHIFT))
 
 /**
- *	Convert a fixed-point number to a 32-bit integer (no rounding).
+ *  Convert a fixed-point number to a 32-bit integer (no rounding).
  *  @param n    the fixed-point number.
  *  @return the 32-bit integer result.
  */
 #define SR_FIXED_TO_INT32(n) ((int32_t)((sr_fixed_t)(n) >> SR_FIXED_SHIFT))
 
 /**
- *	Convert a fixed-point number to a 32-bit integer (with rounding).
- *  @param n    the fixed-point number.
- *  @return the 32-bit integer result.
- */
-#define SR_FIXED_TO_INT32_ROUND(n) ((n) < 0 ? -SR_FIXED_TO_INT32(-(n) + 0x8000) : SR_FIXED_TO_INT32((n) + 0x8000))
-
-/**
- *	Convert a single precision float to fixed-point.
+ *  Convert a single precision float to fixed-point.
  *  @param n    the float.
  *  @return the fixed-point result.
  */
 #define SR_FLOAT_TO_FIXED(n) ((sr_fixed_t)((int32_t)((n) * (float)(1 << SR_FIXED_SHIFT))))
 
 /**
- *	Convert a fixed-point number to a single precision float.
+ *  Convert a fixed-point number to a single precision float.
  *  @param n    the fixed-point number.
  *  @return the float result.
  */
