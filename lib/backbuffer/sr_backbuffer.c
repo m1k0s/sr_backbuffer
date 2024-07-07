@@ -812,7 +812,7 @@ void sr_draw_rect_rounded(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uin
     ++_y1;
 
     int16_t dec = 3 - 2 * radius;
-    for(x = 0, y = radius; x <= y; ++x)
+    for (x = 0, y = radius; x <= y; ++x)
     {
         int16_t line = _y0 - y;
         draw_pixel(backbuffer, _x0 - x, line, color);
@@ -830,7 +830,7 @@ void sr_draw_rect_rounded(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uin
         draw_pixel(backbuffer, _x0 - y, line, color);
         draw_pixel(backbuffer, _x1 + y, line, color);
 
-        if(dec >= 0) { dec += 4 - 4 * (y--); }
+        if (dec >= 0) { dec += 4 - 4 * (y--); }
         dec += 4 * x + 6;
     }
 }
@@ -897,7 +897,7 @@ void sr_fill_rect_rounded(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uin
     int16_t line;
 
     int16_t dec = 3 - 2 * radius;
-    for(x = 0, y = radius; x <= y; ++x)
+    for (x = 0, y = radius; x <= y; ++x)
     {
         if (y < y_last)
         {
@@ -927,7 +927,7 @@ void sr_fill_rect_rounded(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uin
         draw_line_horizontal(backbuffer, _x0 - y, line, _x0, color);
         draw_line_horizontal(backbuffer, _x1, line, _x1 + y, color);
 
-        if(dec >= 0) { dec += 4 - 4 * (y--); }
+        if (dec >= 0) { dec += 4 - 4 * (y--); }
         dec += 4 * x + 6;
     }
     
@@ -1255,7 +1255,7 @@ void sr_fill_triangle(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16
     sr_edge_t* left_edge;
     sr_edge_t* right_edge;
 
-    if(middle_is_left)
+    if (middle_is_left)
     { left_edge = &top_middle; right_edge = &top_bottom; }
     else
     { left_edge = &top_bottom; right_edge = &top_middle; }
@@ -1265,7 +1265,7 @@ void sr_fill_triangle(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16
         draw_line_horizontal(backbuffer, SR_FIXED_TO_INT32(left_edge->x_fixed), left_edge->y, SR_FIXED_TO_INT32(right_edge->x_fixed), color);
     }
 
-    if(middle_is_left)
+    if (middle_is_left)
     { left_edge = &middle_bottom; right_edge = &top_bottom; }
     else
     { left_edge = &top_bottom; right_edge = &middle_bottom; }
@@ -1426,7 +1426,7 @@ void sr_fill_rect_multi_color(sr_backbuffer_t* backbuffer, int16_t x, int16_t y,
         // interpolate R * A, G * A, B * A, 255 - A
         // Means when we come to blend we do 3 less multiplies
         // and one less addition per pixel.
-        #define PREPARE_FIXED_PREMULT_ALPHA(r, g, b, a) do { uint32_t _a = SR_FIXED_TO_INT32(a); r = ((r) * _a) >> 8; g = ((g) * _a) >> 8; b = ((b) * _a) >> 8; a = SR_FIXED_255 - a; } while(false)
+        #define PREPARE_FIXED_PREMULT_ALPHA(r, g, b, a) do { uint32_t _a = SR_FIXED_TO_INT32(a); r = ((r) * _a) >> 8; g = ((g) * _a) >> 8; b = ((b) * _a) >> 8; a = SR_FIXED_255 - a; } while (false)
         PREPARE_FIXED_PREMULT_ALPHA(left0[2], left0[3], left0[4], left0[5]);
         PREPARE_FIXED_PREMULT_ALPHA(left1[2], left1[3], left1[4], left1[5]);
         PREPARE_FIXED_PREMULT_ALPHA(right0[2], right0[3], right0[4], right0[5]);

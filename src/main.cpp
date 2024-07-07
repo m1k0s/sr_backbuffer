@@ -173,7 +173,7 @@ void loop(void)
     uint32_t frame_ms = current_ms - previous_ms;
     previous_ms = current_ms;
         
-    if(frame_ms > 0)
+    if (frame_ms > 0)
     {
         float fps = 1000.0f / frame_ms;
         current_state.fps = current_state.fps * 0.9f + fps * 0.1f;
