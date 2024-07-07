@@ -56,7 +56,7 @@ typedef int32_t sr_fixed_t;
  *  @param n    the fixed-point number.
  *  @return the 32-bit integer result.
  */
-#define SR_FIXED_TO_INT32_ROUND(n) SR_FIXED_TO_INT32((n) + 0x8000)
+#define SR_FIXED_TO_INT32_ROUND(n) ((n) < 0 ? -SR_FIXED_TO_INT32(-(n) + 0x8000) : SR_FIXED_TO_INT32((n) + 0x8000))
 
 /**
  *	Convert a single precision float to fixed-point.
