@@ -1298,35 +1298,53 @@ void sr_fill_triangle(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16
     int16_t h1 = (int16_t)bottom[1] - (int16_t)middle[1];
 
     sr_interpolator_fixed_t top_bottom; sr_interpolator_initialize(&top_bottom, 1, SR_INT32_TO_FIXED(h), top, bottom);
-    sr_interpolator_fixed_t top_middle; sr_interpolator_initialize(&top_middle, 1, SR_INT32_TO_FIXED(h0), top, middle);
-    sr_interpolator_fixed_t middle_bottom; sr_interpolator_initialize(&middle_bottom, 1, SR_INT32_TO_FIXED(h1), middle, bottom);
     sr_interpolator_fixed_t* left;
     sr_interpolator_fixed_t* right;
 
     int16_t y = (int16_t)top[1];
 
-    if (middle_is_left)
-    { left = &top_middle; right = &top_bottom; }
-    else
-    { left = &top_bottom; right = &top_middle; }
-
-    for (int16_t height = h0; height > 0; --height, sr_interpolator_step1(left), sr_interpolator_step1(right), ++y)
+    if (h0 > 0)
     {
-        int16_t x_left = SR_FIXED_TO_INT32(left->v[0]);
-        int16_t x_right = SR_FIXED_TO_INT32(right->v[0]);
-        draw_line_horizontal(backbuffer, x_left, y, x_right, color);
+        sr_interpolator_fixed_t top_middle; sr_interpolator_initialize(&top_middle, 1, SR_INT32_TO_FIXED(h0), top, middle);
+        
+        if (middle_is_left)
+        { left = &top_middle; right = &top_bottom; }
+        else
+        { left = &top_bottom; right = &top_middle; }
+
+        sr_fixed_t* x_left = &left->v[0];
+        sr_fixed_t* x_right = &right->v[0];
+        
+        for (int16_t y1 = y + h0; y < y1; ++y, sr_interpolator_step1(left), sr_interpolator_step1(right))
+        {
+            int16_t x0 = SR_FIXED_TO_INT32(*x_left);
+            int16_t x1 = SR_FIXED_TO_INT32(*x_right);
+            if (x0 > x1) { continue; }
+
+            draw_line_horizontal(backbuffer, x0, y, x1, color);
+        }
     }
 
-    if (middle_is_left)
-    { left = &middle_bottom; right = &top_bottom; }
-    else
-    { left = &top_bottom; right = &middle_bottom; }
-
-    for (int16_t height = h1; height > 0; --height, sr_interpolator_step1(left), sr_interpolator_step1(right), ++y)
+    if (h1 > 0)
     {
-        int16_t x_left = SR_FIXED_TO_INT32(left->v[0]);
-        int16_t x_right = SR_FIXED_TO_INT32(right->v[0]);
-        draw_line_horizontal(backbuffer, x_left, y, x_right, color);
+        sr_interpolator_fixed_t middle_bottom; sr_interpolator_initialize(&middle_bottom, 1, SR_INT32_TO_FIXED(h1), middle, bottom);
+        
+        if (middle_is_left)
+        { left = &middle_bottom; right = &top_bottom; }
+        else
+        { left = &top_bottom; right = &middle_bottom; }
+
+        sr_fixed_t* x_left = &left->v[0];
+        sr_fixed_t* x_right = &right->v[0];
+        
+        for (int16_t y1 = y + h1; y < y1; ++y, sr_interpolator_step1(left), sr_interpolator_step1(right))
+        {
+            int16_t x0 = SR_FIXED_TO_INT32(*x_left);
+            int16_t x1 = SR_FIXED_TO_INT32(*x_right);
+            if (x0 > x1) { continue; }
+
+            draw_line_horizontal(backbuffer, x0, y, x1, color);
+        }
     }
 }
 
