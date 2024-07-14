@@ -362,7 +362,9 @@ static void render_mesh(sr_backbuffer_t* backbuffer, sr_backbuffer_t* zbuffer, c
             v2 = &mesh->strips[j];
         }
     }
+    #endif
 
+    #if 0
     for (uint16_t i = 0, p = mesh->position_count / transformed_position_size, j = 0; i < p; ++i, j += mesh_vertex_size)
     {
         sr_fixed_t* v = &vertices[j + projected_position_offset];
