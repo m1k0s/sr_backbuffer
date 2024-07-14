@@ -33,7 +33,7 @@ void test_interpolation(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
 void test_arcs(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa)
 {
     static sr_fixed_t a_start = 0;
-    
+
     uint16_t cx = (backbuffer->scissor_x0 + backbuffer->scissor_x1) / 2;
     uint16_t cy = (backbuffer->scissor_y0 + backbuffer->scissor_y1) / 2;
     sr_fill_arc(backbuffer, cx, cy, 90, a_start, a_start + SR_INT32_TO_FIXED(30), SR_PIXEL_CYAN);
@@ -103,7 +103,7 @@ void test_rect_multi_color(sr_backbuffer_t* backbuffer)
     uint16_t w = backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1;
     uint16_t h = backbuffer->scissor_y1 - backbuffer->scissor_y0 + 1;
     uint16_t d = (w < h ? w : h) / 8;
-    
+
     for (int i = 0; i < 6; ++i)
     {
         static const uint32_t hues[] = {

@@ -19,7 +19,7 @@ void sr_font_text_size(const sr_font_t* const font, uint16_t length, const char*
     
     uint16_t w_line = 0;
     
-    for(uint16_t i = 0; i < length; ++i, ++text)
+    for (uint16_t i = 0; i < length; ++i, ++text)
     {
         char c = *text;
         if (c == '\n')

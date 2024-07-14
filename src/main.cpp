@@ -40,6 +40,7 @@ void setup(void)
     button_init();
 
     display = lcd_display_create(display_rotation);
+
     assert(display != NULL);
     sr_backbuffer_t* backbuffer = display->backbuffer;
 
@@ -129,7 +130,7 @@ void render(const state_t* state, uint32_t delta_ms)
 
     assert(display != NULL);
     sr_backbuffer_t* backbuffer = display->backbuffer;
-    
+
     static sr_pixel_t bg = sr_pack_pixel(50, 60, 60);
     
     sr_clear(backbuffer, bg);
@@ -141,7 +142,7 @@ void render(const state_t* state, uint32_t delta_ms)
     test_tris(backbuffer, sina, cosa);
     test_arcs(backbuffer, sina, cosa);
     test_interpolation(backbuffer, sina, cosa);
-    test_cube(backbuffer, sina, cosa);
+    test_3d(backbuffer, sina, cosa);
     test_rect_multi_color(backbuffer);
 
     {
@@ -169,7 +170,7 @@ void loop(void)
     uint32_t frame_ms = current_ms - previous_ms;
     previous_ms = current_ms;
 
-    if(frame_ms > 0)
+    if (frame_ms > 0)
     {
         float fps = 1000.0f / frame_ms;
         current_state.fps = current_state.fps * 0.9f + fps * 0.1f;

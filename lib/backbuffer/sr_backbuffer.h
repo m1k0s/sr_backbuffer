@@ -354,7 +354,7 @@ void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t length, const char* text
  *  @param interpolate_scanline the scanline function pointer.
  *  @param data the scanline function internal data pointer.
  */
-void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t n, sr_fixed_t* v0, sr_fixed_t* v1, sr_fixed_t* v2, sr_interpolate_scanline_t interpolate_scanline, void* data);
+void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t n, const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2, sr_interpolate_scanline_t interpolate_scanline, void* data);
 
 #ifdef  __cplusplus
 }
