@@ -161,6 +161,16 @@ static inline void rotate_z(sr_fixed_t *d, const sr_fixed_t *s, sr_fixed_t sina,
     *d   = z;
 }
 
+static inline void color(sr_fixed_t *d, sr_pixel_argb_t c)
+{
+    sr_fixed_t R = SR_INT32_TO_FIXED((c >> 0) & 0xff);
+    sr_fixed_t G = SR_INT32_TO_FIXED((c >> 8) & 0xff);
+    sr_fixed_t B = SR_INT32_TO_FIXED((c >> 16) & 0xff);
+    *d++ = R > SR_FIXED_255 ? SR_FIXED_255 : R;
+    *d++ = G > SR_FIXED_255 ? SR_FIXED_255 : G;
+    *d   = B > SR_FIXED_255 ? SR_FIXED_255 : B;
+}
+
 static inline void shade(sr_fixed_t *d, const light_t* light, const sr_fixed_t* N)
 {
     const uint32_t ambient = light->ambient;
@@ -279,6 +289,9 @@ static void render_mesh(sr_backbuffer_t* backbuffer, sr_backbuffer_t* zbuffer, c
                 assert(i0 + shaded_color_offset < vertex_count); shade(&vertices[i0 + shaded_color_offset], light, N0);
                 assert(i1 + shaded_color_offset < vertex_count); shade(&vertices[i1 + shaded_color_offset], light, N1);
                 assert(i2 + shaded_color_offset < vertex_count); shade(&vertices[i2 + shaded_color_offset], light, N2);
+//                assert(i0 + shaded_color_offset < vertex_count); color(&vertices[i0 + shaded_color_offset], 0x00ff0000);
+//                assert(i1 + shaded_color_offset < vertex_count); color(&vertices[i1 + shaded_color_offset], 0x0000ff00);
+//                assert(i2 + shaded_color_offset < vertex_count); color(&vertices[i2 + shaded_color_offset], 0x000000ff);
 
                 // Draw the tri.
                 assert(i0 + projected_position_offset < vertex_count);
