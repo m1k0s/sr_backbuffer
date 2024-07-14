@@ -77,6 +77,67 @@ void sr_interpolator_initialize(sr_interpolator_fixed_t* i, uint16_t n, sr_fixed
     }
 }
 
+void sr_interpolator_initialize_xy(sr_interpolator_fixed_t* i, uint16_t n, sr_fixed_t d, const sr_fixed_t* v0, const sr_fixed_t* v1)
+{
+    assert(i != NULL);
+    assert(n >= 2 && n <= SR_INTERPOLATOR_MAX_SIZE);
+    i->n = n;
+
+    sr_fixed_t* v = i->v;
+    sr_fixed_t* s = i->s;
+
+    assert(v0 != NULL);
+    assert(v1 != NULL);
+
+    sr_fixed_t x0 = SR_FIXED_FLOOR(*v0++);
+    int16_t y0 = SR_FIXED_TO_INT32(*v0++);
+    
+    // x & y are handled explicitly
+    n -= 2;
+
+    // d is typically screen space; a very "high" epsilon here
+    // means 1 / d will be relatively small (e.g. 1/0.125 = 8)
+    // leaving us more of the fixed point range to play with
+    const sr_fixed_t EPSILON = SR_FLOAT_TO_FIXED(0.125f);
+    if (-EPSILON < d && d < EPSILON)
+    {
+        *v++ = x0; *s++ = 0;
+        *v++ = y0; *s++ = 1;
+        SR_DUFFS_INIT(n);
+        switch (n & 7)
+        {
+        case 0: SR_DUFFS_PRE *v++ = *v0++; *s++ = 0;
+        case 7:              *v++ = *v0++; *s++ = 0;
+        case 6:              *v++ = *v0++; *s++ = 0;
+        case 5:              *v++ = *v0++; *s++ = 0;
+        case 4:              *v++ = *v0++; *s++ = 0;
+        case 3:              *v++ = *v0++; *s++ = 0;
+        case 2:              *v++ = *v0++; *s++ = 0;
+        case 1:              *v   = *v0;   *s   = 0; SR_DUFFS_POST
+        }
+    }
+    else
+    {
+        sr_fixed_t r = SR_FIXED_DIV(SR_FIXED_1, d);
+        sr_fixed_t x1 = SR_FIXED_FLOOR(*v1++);
+        v1++; // Skip y1
+        *v++ = x0; *s++ = SR_FIXED_MUL(x1 - x0, r);
+        *v++ = y0; *s++ = 1;
+        SR_DUFFS_INIT(n);
+        switch (n & 7)
+        {
+		case 0: SR_DUFFS_PRE *v++ = *v0; *s++ = SR_FIXED_MUL(*v1++ - *v0++, r);
+        case 7:              *v++ = *v0; *s++ = SR_FIXED_MUL(*v1++ - *v0++, r);
+        case 6:              *v++ = *v0; *s++ = SR_FIXED_MUL(*v1++ - *v0++, r);
+        case 5:              *v++ = *v0; *s++ = SR_FIXED_MUL(*v1++ - *v0++, r);
+        case 4:              *v++ = *v0; *s++ = SR_FIXED_MUL(*v1++ - *v0++, r);
+        case 3:              *v++ = *v0; *s++ = SR_FIXED_MUL(*v1++ - *v0++, r);
+        case 2:              *v++ = *v0; *s++ = SR_FIXED_MUL(*v1++ - *v0++, r);
+        case 1:              *v   = *v0; *s   = SR_FIXED_MUL(*v1 - *v0,     r); SR_DUFFS_POST
+        }
+    }
+}
+
 void sr_interpolator_step(sr_interpolator_fixed_t* i)
 {
     assert(i != NULL);

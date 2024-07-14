@@ -43,6 +43,22 @@ typedef struct
 void sr_interpolator_initialize(sr_interpolator_fixed_t* interpolator, uint16_t n, sr_fixed_t d, const sr_fixed_t* v0, const sr_fixed_t* v1);
 
 /**
+ *  Initialize an interpolator from two endpoints with specialized semantics.
+ *  v[0] - x coordinate -> value is stored as SR_FIXED_FLOOR(v0[0])
+ *  s[0] - x coordinate step -> calculated as SR_FIXED_DIV(SR_FIXED_FLOOR(v1[0]) - SR_FIXED_FLOOR(v1[0])), d)
+ *  v[1] - y coordinate -> value is stored as SR_FIXED_TO_INT32(v0[1])
+ *  s[1] - y coordinate step -> 0x00000001
+ *  v[?] - other interpolants values -> v0[?]
+ *  s[?] - other interpolants steps -> calculated as SR_FIXED_DIV(SR_FIXED_FLOOR(v1[?]) - SR_FIXED_FLOOR(v1[?])), d)
+ *  @param interpolator the interpolator.
+ *  @param n    the interpolator vector size (must be >= 2).
+ *  @param d    the distance measure to use for the step calculation.
+ *  @param v0   the first interpolation vector.
+ *  @param v1   the second interpolation vector.
+ */
+void sr_interpolator_initialize_xy(sr_interpolator_fixed_t* interpolator, uint16_t n, sr_fixed_t d, const sr_fixed_t* v0, const sr_fixed_t* v1);
+
+/**
  *  Step an interpolator (increment each vector element by the step size).
  *  This is typically invoked per pixel during scanline rasterization.
  *  @note This is the general form; if the interpolator exact size is known in advance
