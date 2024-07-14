@@ -1870,11 +1870,12 @@ static void sr_interpolate_image(sr_backbuffer_t* backbuffer, int16_t x0, int16_
     sr_fixed_t right0[] = { _x1, _y0, _src_x1, _src_y0 };
     sr_fixed_t right1[] = { _x1, _y1, _src_x1, _src_y1 };
 
-    sr_fixed_t _h = _y1 - _y0;
+    int16_t h = y1 - y0 + 1;
+    sr_fixed_t _h = SR_INT32_TO_FIXED(h);
     sr_interpolator_fixed_t left; sr_interpolator_initialize_xy(&left, sizeof(left0) / sizeof(left0[0]), _h, left0, left1);
     sr_interpolator_fixed_t right; sr_interpolator_initialize_xy(&right, sizeof(right0) / sizeof(right0[0]), _h, right0, right1);
 
-    interpolate_pair(backbuffer, _h, &left, &right, interpolate_scanline, info);
+    interpolate_pair(backbuffer, h, &left, &right, interpolate_scanline, info);
 }
 
 static inline void sr_bit_blit_line_fast(sr_pixel_t* dst, uint16_t dst_w, uint8_t* src, uint8_t src8_start_mask, sr_pixel_t color)
@@ -1929,12 +1930,10 @@ void sr_draw_image(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w
         return;
     }
 
-    if (w == 0 || h == 0) { return; }
-
     int16_t x0 = x;
     int16_t y0 = y;
     int16_t x1 = x + w - 1;
-    int16_t y1 = y + h;
+    int16_t y1 = y + h - 1;
 
     assert(image != NULL);
     int16_t src_x0 = image->scissor_x0;
