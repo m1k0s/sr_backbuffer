@@ -2026,6 +2026,7 @@ void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t length, const char* text
 
     assert(text != NULL);
 
+    int16_t x_start = x0;
     int16_t x1 = x0 + w_actual - 1;
     int16_t y1 = y0 + h_actual - 1;
 
@@ -2043,7 +2044,6 @@ void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t length, const char* text
         goto done;
     }
 
-    int16_t x_start = x0;
     for (uint16_t i = 0; i < length; ++i, ++text)
     {
         char c = *text;
