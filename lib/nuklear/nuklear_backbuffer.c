@@ -1,4 +1,3 @@
-#include "math.h"
 #include "nuklear_backbuffer.h"
 
 //#define NK_INV_SQRT maths_reciprocal_sqrt_float
