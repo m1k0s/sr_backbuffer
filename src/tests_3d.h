@@ -69,19 +69,19 @@ static void interpolate_line_XYZRGB(sr_backbuffer_t* backbuffer, int16_t x0, int
     buffer += pitch * y0;
     buffer += sizeof(sr_pixel_t) * x0;
 
-    sr_backbuffer_t* zbuffer_pixmap = (sr_backbuffer_t*)data;
-    sr_pixel_t* zbuffer = (sr_pixel_t*)zbuffer_pixmap->buffer;
-    zbuffer += zbuffer_pixmap->width * y0;
-    zbuffer += x0;
+//    sr_backbuffer_t* zbuffer_pixmap = (sr_backbuffer_t*)data;
+//    sr_pixel_t* zbuffer = (sr_pixel_t*)zbuffer_pixmap->buffer;
+//    zbuffer += zbuffer_pixmap->width * y0;
+//    zbuffer += x0;
 
     sr_fixed_t* v = i->v;
 
-    for (; x0 <= x1; ++x0, buffer += sizeof(sr_pixel_t), ++zbuffer, sr_interpolator_step4(i))
+    for (; x0 <= x1; ++x0, buffer += sizeof(sr_pixel_t), /*++zbuffer,*/ sr_interpolator_step4(i))
     {
-        uint16_t z = v[0] >> 15;
-        if (z <= *zbuffer)
+//        uint16_t z = v[0] >> 15;
+//        if (z <= *zbuffer)
         {
-            *zbuffer = z;
+//            *zbuffer = z;
             *(sr_pixel_t*)buffer = sr_pack_pixel_fixed(v[1], v[2], v[3]);
         }
     }
@@ -191,7 +191,7 @@ static inline void shade(sr_fixed_t *d, const light_t* light, const sr_fixed_t* 
 static void render_mesh(sr_backbuffer_t* backbuffer, sr_backbuffer_t* zbuffer, const viewport_t* viewport, const light_t* light, const mesh_t* mesh, sr_fixed_t sina, sr_fixed_t cosa)
 {
     assert(backbuffer != NULL);
-    assert(zbuffer != NULL);
+//    assert(zbuffer != NULL);
     assert(viewport != NULL);
     assert(mesh != NULL);
 
@@ -613,7 +613,7 @@ void test_3d(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa)
     if (zbuffer == NULL)
     {
         // Create zbuffer; we are leaking it but ¯\_(ツ)_/¯
-        zbuffer = sr_pixmap_create(backbuffer->width, backbuffer->height, NULL);
+//        zbuffer = sr_pixmap_create(backbuffer->width, backbuffer->height, NULL);
 
         // Prepare the viewport details
         viewport.half_width = SR_INT32_TO_FIXED(backbuffer->width) >> 1;
@@ -637,7 +637,7 @@ void test_3d(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa)
         L[2] = SR_FIXED_MUL(L[2], l);
     }
 
-    sr_clear(zbuffer, SR_PIXEL_WHITE);
+//    sr_clear(zbuffer, SR_PIXEL_WHITE);
 
     render_cube(backbuffer, zbuffer, &viewport, &light, sina, cosa);
 //    render_buckyball(backbuffer, zbuffer, &viewport, &light, sina, cosa);
