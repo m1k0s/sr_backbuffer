@@ -64,7 +64,7 @@ typedef int32_t sr_fixed_t;
  *  @return the rounded fixed-point number.
  */
 #define SR_FIXED_ROUND(n) ((n) < 0 ? -SR_FIXED_FLOOR(-(n) + ((1 << SR_FIXED_SHIFT) - 1)) : SR_FIXED_FLOOR((n) + ((1 << SR_FIXED_SHIFT) - 1)))
-  
+
 /**
  *  Convert a 32-bit integer to fixed-point.
  *  @param n    the integer.

@@ -136,7 +136,7 @@ NK_API void nk_backbuffer_render(struct nk_context* context, sr_backbuffer_t* ba
             break;
         }
     }
-    
+
     nk_clear(context);
 }
 
