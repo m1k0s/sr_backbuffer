@@ -1459,14 +1459,22 @@ void sr_fill_rect_multi_color(sr_backbuffer_t* backbuffer, int16_t x, int16_t y,
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
-    if (w == 0 || h == 0) { return; }
-
     int16_t x0 = x;
     int16_t y0 = y;
     int16_t x1 = x + w - 1;
-    int16_t y1 = y + h;
+    int16_t y1 = y + h - 1;
 
-    sr_fixed_t (*interpolate_pair)(sr_backbuffer_t*, sr_fixed_t, sr_interpolator_fixed_t*, sr_interpolator_fixed_t*, sr_interpolate_scanline_t, void*);
+    sr_fixed_t _x0 = SR_INT32_TO_FIXED(x0);
+    sr_fixed_t _y0 = SR_INT32_TO_FIXED(y0);
+    sr_fixed_t _x1 = SR_INT32_TO_FIXED(x1);
+    sr_fixed_t _y1 = SR_INT32_TO_FIXED(y1);
+
+    sr_fixed_t left0[6] =  { _x0, _y0 };
+    sr_fixed_t left1[6] =  { _x0, _y1 };
+    sr_fixed_t right0[6] = { _x1, _y0 };
+    sr_fixed_t right1[6] = { _x1, _y1 };
+
+    int16_t (*interpolate_pair)(sr_backbuffer_t*, int16_t, sr_interpolator_fixed_t*, sr_interpolator_fixed_t*, sr_interpolate_scanline_t, void*);
 
     switch (sr_clip_rect(backbuffer, &x0, &y0, &x1, &y1, false))
     {
@@ -1480,15 +1488,10 @@ void sr_fill_rect_multi_color(sr_backbuffer_t* backbuffer, int16_t x, int16_t y,
         return;
     }
 
-    sr_fixed_t _x0 = SR_INT32_TO_FIXED(x0);
-    sr_fixed_t _y0 = SR_INT32_TO_FIXED(y0);
-    sr_fixed_t _x1 = SR_INT32_TO_FIXED(x1);
-    sr_fixed_t _y1 = SR_INT32_TO_FIXED(y1);
-
-    sr_fixed_t left0[6] =  { _x0, _y0 }; sr_unpack_pixel_argb_fixed(tl, &left0[2], &left0[3], &left0[4], &left0[5]);
-    sr_fixed_t left1[6] =  { _x0, _y1 }; sr_unpack_pixel_argb_fixed(bl, &left1[2], &left1[3], &left1[4], &left1[5]);
-    sr_fixed_t right0[6] = { _x1, _y0 }; sr_unpack_pixel_argb_fixed(tr, &right0[2], &right0[3], &right0[4], &right0[5]);
-    sr_fixed_t right1[6] = { _x1, _y1 }; sr_unpack_pixel_argb_fixed(br, &right1[2], &right1[3], &right1[4], &right1[5]);
+    sr_unpack_pixel_argb_fixed(tl, &left0[2], &left0[3], &left0[4], &left0[5]);
+    sr_unpack_pixel_argb_fixed(bl, &left1[2], &left1[3], &left1[4], &left1[5]);
+    sr_unpack_pixel_argb_fixed(tr, &right0[2], &right0[3], &right0[4], &right0[5]);
+    sr_unpack_pixel_argb_fixed(br, &right1[2], &right1[3], &right1[4], &right1[5]);
 
     sr_interpolate_scanline_t interpolate;
     uint16_t n;
@@ -1517,9 +1520,9 @@ void sr_fill_rect_multi_color(sr_backbuffer_t* backbuffer, int16_t x, int16_t y,
     }
 
     sr_fixed_t _h = _y1 - _y0;
-    sr_interpolator_fixed_t left; sr_interpolator_initialize(&left, n, _h, left0, left1);
-    sr_interpolator_fixed_t right; sr_interpolator_initialize(&right, n, _h, right0, right1);
-    interpolate_pair(backbuffer, _h, &left, &right, interpolate, NULL);
+    sr_interpolator_fixed_t left; sr_interpolator_initialize_xy(&left, n, _h, left0, left1);
+    sr_interpolator_fixed_t right; sr_interpolator_initialize_xy(&right, n, _h, right0, right1);
+    interpolate_pair(backbuffer, y1 - y0 + 1, &left, &right, interpolate, NULL);
 }
 
 void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t n, const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2, sr_interpolate_scanline_t interpolate_scanline, void* data)
