@@ -1595,9 +1595,6 @@ void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t n, const sr_f
         else
         { left = &top_bottom; right = &middle_bottom; }
         
-        i0 = *left;
-        i1 = *right;
-        
         interpolate_pair(backbuffer, h1, left, right, interpolate_scanline, data);
     }
 }
