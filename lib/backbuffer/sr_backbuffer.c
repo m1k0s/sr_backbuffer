@@ -1535,7 +1535,6 @@ void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t n, const sr_f
     int16_t y1 = SR_FIXED_TO_INT32(v1[1]);
     int16_t x2 = SR_FIXED_TO_INT32(v2[0]);
     int16_t y2 = SR_FIXED_TO_INT32(v2[1]);
-    // sr_fill_triangle(backbuffer, x0, y0, x1, y1, x2, y2, SR_PIXEL_RED);
     bool ccw = (x0 - x1) * (y2 - y1) - (y0 - y1) * (x2 - x1) <= 0;
 
     const sr_fixed_t* top;
