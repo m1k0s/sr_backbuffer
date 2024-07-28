@@ -235,6 +235,7 @@ typedef void (*sr_interpolate_scanline_t)(sr_backbuffer_t* backbuffer, int16_t x
  *  @param i    the interpolator.
  *  @param data the scanline function internal data pointer.
  */
+#pragma clang diagnostic ignored "-Wunused-function"
 static void sr_interpolate_line_XYRGBA_premult(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, void* data)
 {
     assert(backbuffer != NULL);
@@ -250,6 +251,7 @@ static void sr_interpolate_line_XYRGBA_premult(sr_backbuffer_t* backbuffer, int1
         *(sr_pixel_t*)buffer = sr_pack_pixel_fixed_blend_premult_alpha(v[0], v[1], v[2], v[3], *(sr_pixel_t*)buffer);
     }
 }
+#pragma clang diagnostic pop
 
 /**
  *  Scanline function for interpolating RGB fixed-point color data to the backbuffer.
@@ -260,6 +262,7 @@ static void sr_interpolate_line_XYRGBA_premult(sr_backbuffer_t* backbuffer, int1
  *  @param i    the interpolator.
  *  @param data the scanline function internal data pointer.
  */
+#pragma clang diagnostic ignored "-Wunused-function"
 static void sr_interpolate_line_XYRGB(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, void* data)
 {
     assert(backbuffer != NULL);
@@ -275,6 +278,7 @@ static void sr_interpolate_line_XYRGB(sr_backbuffer_t* backbuffer, int16_t x0, i
         *(sr_pixel_t*)buffer = sr_pack_pixel_fixed(v[0], v[1], v[2]);
     }
 }
+#pragma clang diagnostic pop
 
 #ifdef  __cplusplus
 }
