@@ -1781,6 +1781,7 @@ static void sr_interpolate_line_XYUV_pixmap(sr_backbuffer_t* backbuffer, int16_t
     }
 }
 
+#pragma clang diagnostic ignored "-Wunused-function"
 static void sr_interpolate_line_XYUV_pixmap_bilinear(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, void* data)
 {
     uint16_t pitch = backbuffer->pitch;
@@ -1833,6 +1834,7 @@ static void sr_interpolate_line_XYUV_pixmap_bilinear(sr_backbuffer_t* backbuffer
         *(sr_pixel_t*)buffer = sr_pack_pixel(_r, _g, _b);
     }
 }
+#pragma clang diagnostic pop
 
 static void sr_interpolate_image(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, sr_interpolate_scanline_t interpolate_scanline, sr_image_interpolation_info_t* info)
 {
