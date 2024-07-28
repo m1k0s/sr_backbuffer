@@ -1139,7 +1139,7 @@ static inline void sr_fixed_midpoint(sr_fixed_t ax, sr_fixed_t ay, sr_fixed_t bx
     *my = (ay + by) >> 1;
 }
 
-static inline void sr_compute_bezier_step(sr_fixed_t* p, uint16_t i0, uint16_t i1, uint16_t i2, uint16_t i3)
+static void sr_compute_bezier_step(sr_fixed_t* p, uint16_t i0, uint16_t i1, uint16_t i2, uint16_t i3)
 {
     // Stop recursion when the indices are adjacent
     if (i0 + 2 == i1) { return; }

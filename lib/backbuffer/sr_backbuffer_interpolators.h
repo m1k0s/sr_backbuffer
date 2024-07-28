@@ -235,7 +235,7 @@ typedef void (*sr_interpolate_scanline_t)(sr_backbuffer_t* backbuffer, int16_t x
  *  @param i    the interpolator.
  *  @param data the scanline function internal data pointer.
  */
-static inline void sr_interpolate_line_XYRGBA_premult(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, void* data)
+static void sr_interpolate_line_XYRGBA_premult(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, void* data)
 {
     assert(backbuffer != NULL);
     uint16_t pitch = backbuffer->pitch;
@@ -260,7 +260,7 @@ static inline void sr_interpolate_line_XYRGBA_premult(sr_backbuffer_t* backbuffe
  *  @param i    the interpolator.
  *  @param data the scanline function internal data pointer.
  */
-static inline void sr_interpolate_line_XYRGB(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, void* data)
+static void sr_interpolate_line_XYRGB(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, void* data)
 {
     assert(backbuffer != NULL);
     uint16_t pitch = backbuffer->pitch;
