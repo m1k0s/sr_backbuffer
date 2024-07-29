@@ -1575,6 +1575,7 @@ void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t n, const sr_f
     sr_interpolator_fixed_t* left;
     sr_interpolator_fixed_t* right;
 
+    int16_t clip_step;
     if (h0 > 0)
     {
         if (middle_is_left)
@@ -1582,13 +1583,18 @@ void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t n, const sr_f
         else
         { left = &top_bottom; right = &top_middle; }
 
-        int16_t clip_step = interpolate_pair(backbuffer, h0, left, right, interpolate_scanline, data);
-        if (clip_step) { sr_interpolator_long_step(&top_bottom, SR_INT32_TO_FIXED(clip_step)); }
+        clip_step = interpolate_pair(backbuffer, h0, left, right, interpolate_scanline, data);
+    }
+    else
+    {
+        clip_step = 0;
     }
 
 
     if (h1 > 0)
     {
+        if (clip_step) { sr_interpolator_long_step(&top_bottom, SR_INT32_TO_FIXED(clip_step)); }
+
         if (middle_is_left)
         { left = &middle_bottom; right = &top_bottom; }
         else
