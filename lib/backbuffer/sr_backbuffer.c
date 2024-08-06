@@ -1516,6 +1516,8 @@ static int16_t sr_interpolate_fixed_xy_pair(sr_backbuffer_t* backbuffer, int16_t
         }
         
         assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1);
+        assert(i0->i.v[1] == i1->i.v[1]);
+        assert(y == (int16_t)i0->i.v[1]);
         assert(y >= backbuffer->scissor_y0 && y <= backbuffer->scissor_y1);
         interpolate_scanline(backbuffer, x0, y, x1, &i, data);
     }
@@ -1637,7 +1639,6 @@ void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t n, const sr_f
     sr_interpolator_fixed_xy_t* left;
     sr_interpolator_fixed_xy_t* right;
 
-
     if (middle_is_left)
     { left = &top_middle; right = &top_bottom; }
     else
@@ -1654,7 +1655,6 @@ void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t n, const sr_f
     { left = &top_bottom; right = &middle_bottom; }
     
     interpolate_pair(backbuffer, middle_bottom.i.s[1], left, right, interpolate_scanline, data);
-
 }
 
 void sr_fill_polygon(sr_backbuffer_t* backbuffer, const int16_t* coords, uint16_t count, sr_pixel_t color)
