@@ -18,6 +18,8 @@ typedef struct
     sr_pixel_t color;
 } sr_image_interpolation_info_t;
 
+typedef int32_t sr_fixed_28_4_t;
+
 #if SR_INTERPOLATOR_MAX_SIZE <= 8
 #define SR_DUFFS_INIT(n)
 #define SR_DUFFS_PRE
@@ -28,10 +30,10 @@ typedef struct
 #define SR_DUFFS_POST } while (--c > 0);
 #endif
 
-void sr_interpolator_initialize(sr_interpolator_fixed_t* i, uint16_t n, sr_fixed_t d, const sr_fixed_t* v0, const sr_fixed_t* v1)
+void sr_interpolator_fixed_initialize(sr_interpolator_fixed_t* i, uint16_t n, int16_t d, const sr_fixed_t* v0, const sr_fixed_t* v1)
 {
     assert(i != NULL);
-    assert(n <= SR_INTERPOLATOR_MAX_SIZE);
+    assert(n > 0 && n <= SR_INTERPOLATOR_MAX_SIZE);
     i->n = n;
 
     sr_fixed_t* v = i->v;
@@ -40,105 +42,22 @@ void sr_interpolator_initialize(sr_interpolator_fixed_t* i, uint16_t n, sr_fixed
     assert(v0 != NULL);
     assert(v1 != NULL);
 
-    // d is typically screen space; a very "high" epsilon here
-    // means 1 / d will be relatively small (e.g. 1/0.125 = 8)
-    // leaving us more of the fixed point range to play with
-    const sr_fixed_t EPSILON = SR_FLOAT_TO_FIXED(0.125f);
-    if (-EPSILON < d && d < EPSILON)
+    assert(d != 0);
+    SR_DUFFS_INIT(n);
+    switch (n & 7)
     {
-        SR_DUFFS_INIT(n);
-        switch (n & 7)
-        {
-        case 0: SR_DUFFS_PRE *v++ = *v0++; *s++ = 0;
-        case 7:              *v++ = *v0++; *s++ = 0;
-        case 6:              *v++ = *v0++; *s++ = 0;
-        case 5:              *v++ = *v0++; *s++ = 0;
-        case 4:              *v++ = *v0++; *s++ = 0;
-        case 3:              *v++ = *v0++; *s++ = 0;
-        case 2:              *v++ = *v0++; *s++ = 0;
-        case 1:              *v   = *v0;   *s   = 0; SR_DUFFS_POST
-        }
-    }
-    else
-    {
-        sr_fixed_t r = SR_FIXED_DIV(SR_FIXED_1, d);
-        SR_DUFFS_INIT(n);
-        switch (n & 7)
-        {
-		case 0: SR_DUFFS_PRE *v++ = *v0; *s++ = SR_FIXED_MUL(*v1++ - *v0++, r);
-        case 7:              *v++ = *v0; *s++ = SR_FIXED_MUL(*v1++ - *v0++, r);
-        case 6:              *v++ = *v0; *s++ = SR_FIXED_MUL(*v1++ - *v0++, r);
-        case 5:              *v++ = *v0; *s++ = SR_FIXED_MUL(*v1++ - *v0++, r);
-        case 4:              *v++ = *v0; *s++ = SR_FIXED_MUL(*v1++ - *v0++, r);
-        case 3:              *v++ = *v0; *s++ = SR_FIXED_MUL(*v1++ - *v0++, r);
-        case 2:              *v++ = *v0; *s++ = SR_FIXED_MUL(*v1++ - *v0++, r);
-        case 1:              *v   = *v0; *s   = SR_FIXED_MUL(*v1 - *v0,     r); SR_DUFFS_POST
-        }
+    case 0: SR_DUFFS_PRE *v++ = *v0; *s++ = (*v1++ - *v0++) / d;
+    case 7:              *v++ = *v0; *s++ = (*v1++ - *v0++) / d;
+    case 6:              *v++ = *v0; *s++ = (*v1++ - *v0++) / d;
+    case 5:              *v++ = *v0; *s++ = (*v1++ - *v0++) / d;
+    case 4:              *v++ = *v0; *s++ = (*v1++ - *v0++) / d;
+    case 3:              *v++ = *v0; *s++ = (*v1++ - *v0++) / d;
+    case 2:              *v++ = *v0; *s++ = (*v1++ - *v0++) / d;
+    case 1:              *v   = *v0; *s   = (*v1   - *v0  ) / d; SR_DUFFS_POST
     }
 }
 
-void sr_interpolator_initialize_xy(sr_interpolator_fixed_t* i, uint16_t n, sr_fixed_t d, const sr_fixed_t* v0, const sr_fixed_t* v1)
-{
-    assert(i != NULL);
-    assert(n >= 2 && n <= SR_INTERPOLATOR_MAX_SIZE);
-    i->n = n;
-
-    sr_fixed_t* v = i->v;
-    sr_fixed_t* s = i->s;
-
-    assert(v0 != NULL);
-    assert(v1 != NULL);
-
-    sr_fixed_t x0 = SR_FIXED_FLOOR(*v0++);
-    int16_t y0 = SR_FIXED_TO_INT32(*v0++);
-    
-    // x & y are handled explicitly
-    n -= 2;
-
-    // d is typically screen space; a very "high" epsilon here
-    // means 1 / d will be relatively small (e.g. 1/0.125 = 8)
-    // leaving us more of the fixed point range to play with
-    const sr_fixed_t EPSILON = SR_FLOAT_TO_FIXED(0.125f);
-    if (-EPSILON < d && d < EPSILON)
-    {
-        *v++ = x0; *s++ = 0;
-        *v++ = y0; *s++ = 1;
-        SR_DUFFS_INIT(n);
-        switch (n & 7)
-        {
-        case 0: SR_DUFFS_PRE *v++ = *v0++; *s++ = 0;
-        case 7:              *v++ = *v0++; *s++ = 0;
-        case 6:              *v++ = *v0++; *s++ = 0;
-        case 5:              *v++ = *v0++; *s++ = 0;
-        case 4:              *v++ = *v0++; *s++ = 0;
-        case 3:              *v++ = *v0++; *s++ = 0;
-        case 2:              *v++ = *v0++; *s++ = 0;
-        case 1:              *v   = *v0;   *s   = 0; SR_DUFFS_POST
-        }
-    }
-    else
-    {
-        sr_fixed_t r = SR_FIXED_DIV(SR_FIXED_1, d);
-        sr_fixed_t x1 = SR_FIXED_FLOOR(*v1++);
-        v1++; // Skip y1
-        *v++ = x0; *s++ = SR_FIXED_MUL(x1 - x0, r);
-        *v++ = y0; *s++ = 1;
-        SR_DUFFS_INIT(n);
-        switch (n & 7)
-        {
-		case 0: SR_DUFFS_PRE *v++ = *v0; *s++ = SR_FIXED_MUL(*v1++ - *v0++, r);
-        case 7:              *v++ = *v0; *s++ = SR_FIXED_MUL(*v1++ - *v0++, r);
-        case 6:              *v++ = *v0; *s++ = SR_FIXED_MUL(*v1++ - *v0++, r);
-        case 5:              *v++ = *v0; *s++ = SR_FIXED_MUL(*v1++ - *v0++, r);
-        case 4:              *v++ = *v0; *s++ = SR_FIXED_MUL(*v1++ - *v0++, r);
-        case 3:              *v++ = *v0; *s++ = SR_FIXED_MUL(*v1++ - *v0++, r);
-        case 2:              *v++ = *v0; *s++ = SR_FIXED_MUL(*v1++ - *v0++, r);
-        case 1:              *v   = *v0; *s   = SR_FIXED_MUL(*v1 - *v0,     r); SR_DUFFS_POST
-        }
-    }
-}
-
-void sr_interpolator_step(sr_interpolator_fixed_t* i)
+void sr_interpolator_fixed_step(sr_interpolator_fixed_t* i)
 {
     assert(i != NULL);
     sr_fixed_t* v = i->v;
@@ -158,7 +77,7 @@ void sr_interpolator_step(sr_interpolator_fixed_t* i)
     }
 }
 
-static inline void sr_interpolator_long_step(sr_interpolator_fixed_t* i, sr_fixed_t l)
+static inline void sr_interpolator_fixed_long_step(sr_interpolator_fixed_t* i, int16_t l)
 {
     assert(i != NULL);
     sr_fixed_t* v = i->v;
@@ -167,14 +86,183 @@ static inline void sr_interpolator_long_step(sr_interpolator_fixed_t* i, sr_fixe
     SR_DUFFS_INIT(i->n);
     switch (i->n & 7)
     {
-    case 0: SR_DUFFS_PRE *v++ += SR_FIXED_MUL(*s++, l);
-    case 7:              *v++ += SR_FIXED_MUL(*s++, l);
-    case 6:              *v++ += SR_FIXED_MUL(*s++, l);
-    case 5:              *v++ += SR_FIXED_MUL(*s++, l);
-    case 4:              *v++ += SR_FIXED_MUL(*s++, l);
-    case 3:              *v++ += SR_FIXED_MUL(*s++, l);
-    case 2:              *v++ += SR_FIXED_MUL(*s++, l);
-    case 1:              *v   += SR_FIXED_MUL(*s, l); SR_DUFFS_POST
+    case 0: SR_DUFFS_PRE *v++ += *s++ * l;
+    case 7:              *v++ += *s++ * l;
+    case 6:              *v++ += *s++ * l;
+    case 5:              *v++ += *s++ * l;
+    case 4:              *v++ += *s++ * l;
+    case 3:              *v++ += *s++ * l;
+    case 2:              *v++ += *s++ * l;
+    case 1:              *v   += *s   * l; SR_DUFFS_POST
+    }
+}
+
+static inline int32_t ceil_fixed28_4(sr_fixed_28_4_t n)
+{
+    int32_t numerator = n - 1 + (1 << 4);
+    if (numerator >= 0)
+    {
+        return numerator >> 4;
+    }
+    
+    numerator = -numerator;
+    
+    int32_t result = -(numerator >> 4);
+    
+    if (numerator & ((1 << 4) - 1))
+    {
+        --result;
+    }
+    
+    return result;
+}
+
+static inline void floor_div_mod(int32_t numerator, int32_t denominator, int32_t* div, int32_t* mod)
+{
+    assert(denominator > 0);
+    if (numerator >= 0)
+    {
+        *div = numerator / denominator;
+        *mod = numerator % denominator;
+    }
+    else
+    {
+        numerator = -numerator;
+        
+        *div = -(numerator / denominator);
+        *mod = numerator % denominator;
+        
+        if (*mod != 0)
+        {
+            --(*div);
+            *mod = denominator - *mod;
+        }
+    }
+}
+
+void sr_interpolator_fixed_xy_initialize(sr_interpolator_fixed_xy_t* i, uint16_t n, const sr_fixed_t* v0, const sr_fixed_t* v1)
+{
+    assert(i != NULL);
+    assert(n >= 2 && n <= SR_INTERPOLATOR_MAX_SIZE);
+    i->i.n = n - 2;
+
+    sr_fixed_28_4_t x0 = (sr_fixed_28_4_t)(*v0++ >> (SR_FIXED_SHIFT - 4));
+    sr_fixed_28_4_t y0 = (sr_fixed_28_4_t)(*v0++ >> (SR_FIXED_SHIFT - 4));
+    sr_fixed_28_4_t x1 = (sr_fixed_28_4_t)(*v1++ >> (SR_FIXED_SHIFT - 4));
+    sr_fixed_28_4_t y1 = (sr_fixed_28_4_t)(*v1++ >> (SR_FIXED_SHIFT - 4));
+    
+    int32_t y_start = ceil_fixed28_4(y0);
+    int32_t y_end = ceil_fixed28_4(y1);
+    int32_t h = y_end - y_start;
+    
+    sr_fixed_t* v = i->i.v;
+    sr_fixed_t* s = i->i.s;
+
+    v[1] = y_start; // y = y_start
+    s[1] = h;       // height = h
+    
+    if (h == 0) { return; }
+    
+    sr_fixed_28_4_t dy = y1 - y0;
+    sr_fixed_28_4_t dx = x1 - x0;
+    int32_t dy4 = dy << 4;
+    int32_t numerator = dx * (((sr_fixed_28_4_t)y_start << 4) - y0) + dy * x0 - 1 + dy4;
+    
+    floor_div_mod(numerator, dy4, &v[0], &i->error);    // x
+    floor_div_mod(dx << 4, dy4, &s[0], &i->numerator);  // x_step
+    i->denominator = dy4;
+    
+    if (n > 0)
+    {
+        v += 2;
+        s += 2;
+
+        SR_DUFFS_INIT(n);
+        switch (n & 7)
+        {
+        case 0: SR_DUFFS_PRE *v++ = *v0; *s++ = (*v1++ - *v0++) / h;
+        case 7:              *v++ = *v0; *s++ = (*v1++ - *v0++) / h;
+        case 6:              *v++ = *v0; *s++ = (*v1++ - *v0++) / h;
+        case 5:              *v++ = *v0; *s++ = (*v1++ - *v0++) / h;
+        case 4:              *v++ = *v0; *s++ = (*v1++ - *v0++) / h;
+        case 3:              *v++ = *v0; *s++ = (*v1++ - *v0++) / h;
+        case 2:              *v++ = *v0; *s++ = (*v1++ - *v0++) / h;
+        case 1:              *v   = *v0; *s   = (*v1   - *v0  ) / h; SR_DUFFS_POST
+        }
+    }
+}
+
+void sr_interpolator_fixed_xy_step(sr_interpolator_fixed_xy_t* i)
+{
+    assert(i != NULL);
+    sr_fixed_t* v = i->i.v;
+    sr_fixed_t* s = i->i.s;
+    
+    v[0] += s[0];   // x += x_step
+    ++v[1];         // ++y
+
+    i->error += i->numerator;
+    if(i->error >= i->denominator)
+    {
+        ++v[0];     // ++x
+        i->error -= i->denominator;
+    }
+    
+    uint16_t n = i->i.n;
+    if (n > 0)
+    {
+        v += 2;
+        s += 2;
+
+        SR_DUFFS_INIT(n);
+        switch (n & 7)
+        {
+        case 0: SR_DUFFS_PRE *v++ += *s++;
+        case 7:              *v++ += *s++;
+        case 6:              *v++ += *s++;
+        case 5:              *v++ += *s++;
+        case 4:              *v++ += *s++;
+        case 3:              *v++ += *s++;
+        case 2:              *v++ += *s++;
+        case 1:              *v   += *s; SR_DUFFS_POST
+        }
+    }
+}
+
+static inline void sr_interpolator_fixed_xy_long_step(sr_interpolator_fixed_xy_t* i, int16_t l)
+{
+    assert(i != NULL);
+    sr_fixed_t* v = i->i.v;
+    sr_fixed_t* s = i->i.s;
+
+    v[0] += s[0] * l;   // x += x_step * l
+    v[1] += l;          // y += l
+
+    i->error += i->numerator * l;
+    while (i->error >= i->denominator)
+    {
+        ++v[0];         // ++x
+        i->error -= i->denominator;
+    }
+    
+    uint16_t n = i->i.n;
+    if (n > 0)
+    {
+        v += 2;
+        s += 2;
+
+        SR_DUFFS_INIT(n);
+        switch (n & 7)
+        {
+        case 0: SR_DUFFS_PRE *v++ += *s++ * l;
+        case 7:              *v++ += *s++ * l;
+        case 6:              *v++ += *s++ * l;
+        case 5:              *v++ += *s++ * l;
+        case 4:              *v++ += *s++ * l;
+        case 3:              *v++ += *s++ * l;
+        case 2:              *v++ += *s++ * l;
+        case 1:              *v   += *s   * l; SR_DUFFS_POST
+        }
     }
 }
 
@@ -1261,9 +1349,9 @@ void sr_fill_triangle(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
-    sr_fixed_t v0[2] = { SR_INT32_TO_FIXED(x0), y0 };
-    sr_fixed_t v1[2] = { SR_INT32_TO_FIXED(x1), y1 };
-    sr_fixed_t v2[2] = { SR_INT32_TO_FIXED(x2), y2 };
+    sr_fixed_t v0[2] = { SR_INT32_TO_FIXED(x0), SR_INT32_TO_FIXED(y0) };
+    sr_fixed_t v1[2] = { SR_INT32_TO_FIXED(x1), SR_INT32_TO_FIXED(y1) };
+    sr_fixed_t v2[2] = { SR_INT32_TO_FIXED(x2), SR_INT32_TO_FIXED(y2) };
     bool ccw = (x0 - x1) * (y2 - y1) - (y0 - y1) * (x2 - x1) <= 0;
 
     const sr_fixed_t* top;
@@ -1276,8 +1364,8 @@ void sr_fill_triangle(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16
     int16_t _right = x0;
     if (x1 < _left) { _left = x1; } else if (x1 > _right) { _right = x1; }
     if (x2 < _left) { _left = x2; } else if (x2 > _right) { _right = x2; }
-    int16_t _top = (int16_t)top[1];
-    int16_t _bottom = (int16_t)bottom[1];
+    int16_t _top = (int16_t)SR_FIXED_TO_INT32(top[1]);
+    int16_t _bottom = (int16_t)SR_FIXED_TO_INT32(bottom[1]);
 
     void (*draw_line_horizontal)(sr_backbuffer_t*, int16_t, int16_t, int16_t, sr_pixel_t);
 
@@ -1293,96 +1381,78 @@ void sr_fill_triangle(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16
         return;
     }
 
-    int16_t h = (int16_t)bottom[1] - (int16_t)top[1];
-    int16_t h0 = (int16_t)middle[1] - (int16_t)top[1];
-    int16_t h1 = (int16_t)bottom[1] - (int16_t)middle[1];
+    sr_interpolator_fixed_xy_t top_bottom; sr_interpolator_fixed_xy_initialize(&top_bottom, 2, top, bottom);
+    sr_interpolator_fixed_xy_t top_middle; sr_interpolator_fixed_xy_initialize(&top_middle, 2, top, middle);
+    sr_interpolator_fixed_xy_t middle_bottom; sr_interpolator_fixed_xy_initialize(&middle_bottom, 2, middle, bottom);
+    sr_interpolator_fixed_xy_t* left;
+    sr_interpolator_fixed_xy_t* right;
 
-    sr_interpolator_fixed_t top_bottom; sr_interpolator_initialize(&top_bottom, 1, SR_INT32_TO_FIXED(h), top, bottom);
-    sr_interpolator_fixed_t* left;
-    sr_interpolator_fixed_t* right;
+    if (middle_is_left)
+    { left = &top_middle; right = &top_bottom; }
+    else
+    { left = &top_bottom; right = &top_middle; }
 
-    int16_t y = (int16_t)top[1];
-
-    if (h0 > 0)
+    for (int16_t height = top_middle.i.s[1]; height--; sr_interpolator_fixed_xy_step(left), sr_interpolator_fixed_xy_step(right))
     {
-        sr_interpolator_fixed_t top_middle; sr_interpolator_initialize(&top_middle, 1, SR_INT32_TO_FIXED(h0), top, middle);
-        
-        if (middle_is_left)
-        { left = &top_middle; right = &top_bottom; }
-        else
-        { left = &top_bottom; right = &top_middle; }
+        int16_t x0 = (int16_t)left->i.v[0];
+        int16_t x1 = (int16_t)right->i.v[0] - 1;
+        if (x0 > x1) { continue; }
 
-        sr_fixed_t* x_left = &left->v[0];
-        sr_fixed_t* x_right = &right->v[0];
-        
-        for (int16_t y1 = y + h0; y < y1; ++y, sr_interpolator_step1(left), sr_interpolator_step1(right))
-        {
-            int16_t x0 = SR_FIXED_TO_INT32(*x_left);
-            int16_t x1 = SR_FIXED_TO_INT32(*x_right);
-            if (x0 > x1) { continue; }
-
-            draw_line_horizontal(backbuffer, x0, y, x1, color);
-        }
+        assert(left->i.v[1] == right->i.v[1]);
+        int16_t y = (int16_t)left->i.v[1];
+        draw_line_horizontal(backbuffer, x0, y, x1, color);
     }
 
-    if (h1 > 0)
+    if (middle_is_left)
+    { left = &middle_bottom; right = &top_bottom; }
+    else
+    { left = &top_bottom; right = &middle_bottom; }
+
+    for (int16_t height = middle_bottom.i.s[1]; height--; sr_interpolator_fixed_xy_step(left), sr_interpolator_fixed_xy_step(right))
     {
-        sr_interpolator_fixed_t middle_bottom; sr_interpolator_initialize(&middle_bottom, 1, SR_INT32_TO_FIXED(h1), middle, bottom);
-        
-        if (middle_is_left)
-        { left = &middle_bottom; right = &top_bottom; }
-        else
-        { left = &top_bottom; right = &middle_bottom; }
+        int16_t x0 = (int16_t)left->i.v[0];
+        int16_t x1 = (int16_t)right->i.v[0] - 1;
+        if (x0 > x1) { continue; }
 
-        sr_fixed_t* x_left = &left->v[0];
-        sr_fixed_t* x_right = &right->v[0];
-        
-        for (int16_t y1 = y + h1; y < y1; ++y, sr_interpolator_step1(left), sr_interpolator_step1(right))
-        {
-            int16_t x0 = SR_FIXED_TO_INT32(*x_left);
-            int16_t x1 = SR_FIXED_TO_INT32(*x_right);
-            if (x0 > x1) { continue; }
-
-            draw_line_horizontal(backbuffer, x0, y, x1, color);
-        }
+        assert(left->i.v[1] == right->i.v[1]);
+        int16_t y = (int16_t)left->i.v[1];
+        draw_line_horizontal(backbuffer, x0, y, x1, color);
     }
 }
 
-static int16_t sr_interpolate_pair_fast(sr_backbuffer_t* backbuffer, int16_t h, sr_interpolator_fixed_t* i0, sr_interpolator_fixed_t* i1, sr_interpolate_scanline_t interpolate_scanline, void* data)
+static int16_t sr_interpolate_fixed_xy_pair_fast(sr_backbuffer_t* backbuffer, int16_t height, sr_interpolator_fixed_xy_t* i0, sr_interpolator_fixed_xy_t* i1, sr_interpolate_scanline_t interpolate_scanline, void* data)
 {
-    int16_t y0 = (int16_t)i0->v[1];
-    int16_t y1 = y0 + h - 1;
+    if (height <= 0) { return 0; }
 
-    assert(y0 <= y1);
+    assert(i0->i.n >= 2 && i1->i.n >= 2);
+    uint16_t n = i0->i.n;
+    sr_fixed_t* v0 = &i0->i.v[2];
+    sr_fixed_t* v1 = &i1->i.v[2];
 
-    assert(i0->n >= 2 && i1->n >= 2);
-    uint16_t n = i0->n - 2;
-    sr_fixed_t* x_left = &i0->v[0];
-    sr_fixed_t* x_right = &i1->v[0];
-    sr_fixed_t* v0 = &i0->v[2];
-    sr_fixed_t* v1 = &i1->v[2];
-    sr_interpolator_fixed_t i;
-
-    for (; y0 <= y1; ++y0, sr_interpolator_step(i0), sr_interpolator_step(i1))
+    for (; height--; sr_interpolator_fixed_xy_step(i0), sr_interpolator_fixed_xy_step(i1))
     {
-        int16_t x0 = SR_FIXED_TO_INT32(*x_left);
-        int16_t x1 = SR_FIXED_TO_INT32(*x_right);
+        int16_t x0 = (int16_t)i0->i.v[0];
+        int16_t x1 = (int16_t)i1->i.v[0] - 1;
         if (x0 > x1) { continue; }
-
-        sr_interpolator_initialize(&i, n, SR_INT32_TO_FIXED(x1 - x0 + 1), v0, v1);
+        
+        sr_interpolator_fixed_t i; sr_interpolator_fixed_initialize(&i, n, x1 - x0 + 1, v0, v1);
 
         assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1);
-        assert(y0 >= backbuffer->scissor_y0 && y0 <= backbuffer->scissor_y1);
-        interpolate_scanline(backbuffer, x0, y0, x1, &i, data);
+        assert(i0->i.v[1] == i1->i.v[1]);
+        int16_t y = (int16_t)i0->i.v[1];
+        assert(y >= backbuffer->scissor_y0 && y <= backbuffer->scissor_y1);
+        interpolate_scanline(backbuffer, x0, y, x1, &i, data);
     }
 
     return 0;
 }
 
-static int16_t sr_interpolate_pair(sr_backbuffer_t* backbuffer, int16_t h, sr_interpolator_fixed_t* i0, sr_interpolator_fixed_t* i1, sr_interpolate_scanline_t interpolate_scanline, void* data)
+static int16_t sr_interpolate_fixed_xy_pair(sr_backbuffer_t* backbuffer, int16_t height, sr_interpolator_fixed_xy_t* i0, sr_interpolator_fixed_xy_t* i1, sr_interpolate_scanline_t interpolate_scanline, void* data)
 {
-    int16_t y0 = (int16_t)i0->v[1];
-    int16_t y1 = y0 + h - 1;
+    if (height <= 0) { return 0; }
+
+    int16_t y0 = (int16_t)i0->i.v[1];
+    int16_t y1 = y0 + height - 1;
 
     int16_t dy;
     int16_t clip_step = 0;
@@ -1391,8 +1461,8 @@ static int16_t sr_interpolate_pair(sr_backbuffer_t* backbuffer, int16_t h, sr_in
     int16_t y_min = backbuffer->scissor_y0;
     if ((dy = y_min - y0) > 0)
     {
-        h -= dy;
-        if (h <= 0) { return dy + h; }
+        height -= dy;
+        if (height <= 0) { return dy + height; }
         y0 = y_min;
         clip_step = dy;
     }
@@ -1401,38 +1471,34 @@ static int16_t sr_interpolate_pair(sr_backbuffer_t* backbuffer, int16_t h, sr_in
     int16_t y_max = backbuffer->scissor_y1;
     if ((dy = y1 - y_max) > 0)
     {
-        h -= dy;
-        if (h <= 0) { return 0; }
+        height -= dy;
+        if (height <= 0) { return 0; }
         y1 = y_max;
     }
 
     if (clip_step)
     {
-        sr_fixed_t step = SR_INT32_TO_FIXED(clip_step);
-        sr_interpolator_long_step(i0, step);
-        sr_interpolator_long_step(i1, step);
+        sr_interpolator_fixed_xy_long_step(i0, clip_step);
+        sr_interpolator_fixed_xy_long_step(i1, clip_step);
     }
 
     assert(y0 <= y1);
 
-    assert(i0->n >= 2 && i1->n >= 2);
-    uint16_t n = i0->n - 2;
-    sr_fixed_t* x_left = &i0->v[0];
-    sr_fixed_t* x_right = &i1->v[0];
-    sr_fixed_t* v0 = &i0->v[2];
-    sr_fixed_t* v1 = &i1->v[2];
-    sr_interpolator_fixed_t i;
+    assert(i0->i.n >= 2 && i1->i.n >= 2);
+    uint16_t n = i0->i.n;
+    sr_fixed_t* v0 = &i0->i.v[2];
+    sr_fixed_t* v1 = &i1->i.v[2];
 
     int16_t x_min = backbuffer->scissor_x0;
     int16_t x_max = backbuffer->scissor_x1;
 
-    for (; y0 <= y1; ++y0, sr_interpolator_step(i0), sr_interpolator_step(i1))
+    for (int16_t y = y0; y <= y1; ++y, sr_interpolator_fixed_xy_step(i0), sr_interpolator_fixed_xy_step(i1))
     {
-        int16_t x0 = SR_FIXED_TO_INT32(*x_left);  if (x0 > x_max) { continue; }
-        int16_t x1 = SR_FIXED_TO_INT32(*x_right); if (x1 < x_min) { continue; }
+        int16_t x0 = (int16_t)i0->i.v[0];     if (x0 > x_max) { continue; }
+        int16_t x1 = (int16_t)i1->i.v[0] - 1; if (x1 < x_min) { continue; }
         if (x0 > x1) { continue; }
         
-        sr_interpolator_initialize(&i, n, SR_INT32_TO_FIXED(x1 - x0 + 1), v0, v1);
+        sr_interpolator_fixed_t i; sr_interpolator_fixed_initialize(&i, n, x1 - x0 + 1, v0, v1);
 
         int16_t dx;
 
@@ -1440,7 +1506,7 @@ static int16_t sr_interpolate_pair(sr_backbuffer_t* backbuffer, int16_t h, sr_in
         if ((dx = x_min - x0) > 0)
         {
             x0 = x_min;
-            sr_interpolator_long_step(&i, SR_INT32_TO_FIXED(dx));
+            sr_interpolator_fixed_long_step(&i, dx);
         }
 
         // Clip right
@@ -1449,7 +1515,9 @@ static int16_t sr_interpolate_pair(sr_backbuffer_t* backbuffer, int16_t h, sr_in
             x1 = x_max;
         }
         
-        interpolate_scanline(backbuffer, x0, y0, x1, &i, data);
+        assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1);
+        assert(y >= backbuffer->scissor_y0 && y <= backbuffer->scissor_y1);
+        interpolate_scanline(backbuffer, x0, y, x1, &i, data);
     }
 
     return 0;
@@ -1461,8 +1529,8 @@ void sr_fill_rect_multi_color(sr_backbuffer_t* backbuffer, int16_t x, int16_t y,
 
     int16_t x0 = x;
     int16_t y0 = y;
-    int16_t x1 = x + w - 1;
-    int16_t y1 = y + h - 1;
+    int16_t x1 = x + w;
+    int16_t y1 = y + h;
 
     sr_fixed_t _x0 = SR_INT32_TO_FIXED(x0);
     sr_fixed_t _y0 = SR_INT32_TO_FIXED(y0);
@@ -1474,15 +1542,15 @@ void sr_fill_rect_multi_color(sr_backbuffer_t* backbuffer, int16_t x, int16_t y,
     sr_fixed_t right0[6] = { _x1, _y0 };
     sr_fixed_t right1[6] = { _x1, _y1 };
 
-    int16_t (*interpolate_pair)(sr_backbuffer_t*, int16_t, sr_interpolator_fixed_t*, sr_interpolator_fixed_t*, sr_interpolate_scanline_t, void*);
+    int16_t (*interpolate_pair)(sr_backbuffer_t*, int16_t, sr_interpolator_fixed_xy_t*, sr_interpolator_fixed_xy_t*, sr_interpolate_scanline_t, void*);
 
     switch (sr_clip_rect(backbuffer, &x0, &y0, &x1, &y1, false))
     {
     case clip_accept:
-        interpolate_pair = &sr_interpolate_pair_fast;
+        interpolate_pair = &sr_interpolate_fixed_xy_pair_fast;
         break;
     case clip_clip:
-        interpolate_pair = &sr_interpolate_pair;
+        interpolate_pair = &sr_interpolate_fixed_xy_pair;
         break;
     case clip_reject:
         return;
@@ -1519,10 +1587,9 @@ void sr_fill_rect_multi_color(sr_backbuffer_t* backbuffer, int16_t x, int16_t y,
         n = 5;
     }
 
-    sr_fixed_t _h = _y1 - _y0;
-    sr_interpolator_fixed_t left; sr_interpolator_initialize_xy(&left, n, _h, left0, left1);
-    sr_interpolator_fixed_t right; sr_interpolator_initialize_xy(&right, n, _h, right0, right1);
-    interpolate_pair(backbuffer, y1 - y0 + 1, &left, &right, interpolate, NULL);
+    sr_interpolator_fixed_xy_t left; sr_interpolator_fixed_xy_initialize(&left, n, left0, left1);
+    sr_interpolator_fixed_xy_t right; sr_interpolator_fixed_xy_initialize(&right, n, right0, right1);
+    interpolate_pair(backbuffer, h, &left, &right, interpolate, NULL);
 }
 
 void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t n, const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2, sr_interpolate_scanline_t interpolate_scanline, void* data)
@@ -1550,58 +1617,44 @@ void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t n, const sr_f
     int16_t _top = SR_FIXED_TO_INT32(top[1]);
     int16_t _bottom = SR_FIXED_TO_INT32(bottom[1]);
 
-    int16_t (*interpolate_pair)(sr_backbuffer_t*, int16_t, sr_interpolator_fixed_t*, sr_interpolator_fixed_t*, sr_interpolate_scanline_t, void*);
+    int16_t (*interpolate_pair)(sr_backbuffer_t*, int16_t, sr_interpolator_fixed_xy_t*, sr_interpolator_fixed_xy_t*, sr_interpolate_scanline_t, void*);
 
     switch (sr_clip_rect(backbuffer, &_left, &_top, &_right, &_bottom, false))
     {
     case clip_accept:
-        interpolate_pair = &sr_interpolate_pair_fast;
+        interpolate_pair = &sr_interpolate_fixed_xy_pair_fast;
         break;
     case clip_clip:
-        interpolate_pair = &sr_interpolate_pair;
+        interpolate_pair = &sr_interpolate_fixed_xy_pair;
         break;
     case clip_reject:
         return;
     }
 
-    int16_t _middle = SR_FIXED_TO_INT32(middle[1]);
-    int16_t h = _bottom - _top;
-    int16_t h0 = _middle - _top;
-    int16_t h1 = _bottom - _middle;
+    sr_interpolator_fixed_xy_t top_bottom; sr_interpolator_fixed_xy_initialize(&top_bottom, n, top, bottom);
+    sr_interpolator_fixed_xy_t top_middle; sr_interpolator_fixed_xy_initialize(&top_middle, n, top, middle);
+    sr_interpolator_fixed_xy_t middle_bottom; sr_interpolator_fixed_xy_initialize(&middle_bottom, n, middle, bottom);
+    sr_interpolator_fixed_xy_t* left;
+    sr_interpolator_fixed_xy_t* right;
 
-    sr_interpolator_fixed_t top_bottom; sr_interpolator_initialize_xy(&top_bottom, n, SR_INT32_TO_FIXED(h), top, bottom);
-    sr_interpolator_fixed_t top_middle; sr_interpolator_initialize_xy(&top_middle, n, SR_INT32_TO_FIXED(h0), top, middle);
-    sr_interpolator_fixed_t middle_bottom; sr_interpolator_initialize_xy(&middle_bottom, n, SR_INT32_TO_FIXED(h1), middle, bottom);
-    sr_interpolator_fixed_t* left;
-    sr_interpolator_fixed_t* right;
 
-    int16_t clip_step;
-    if (h0 > 0)
-    {
-        if (middle_is_left)
-        { left = &top_middle; right = &top_bottom; }
-        else
-        { left = &top_bottom; right = &top_middle; }
-
-        clip_step = interpolate_pair(backbuffer, h0, left, right, interpolate_scanline, data);
-    }
+    if (middle_is_left)
+    { left = &top_middle; right = &top_bottom; }
     else
-    {
-        clip_step = 0;
-    }
+    { left = &top_bottom; right = &top_middle; }
 
+    int16_t clip_step = interpolate_pair(backbuffer, top_middle.i.s[1], left, right, interpolate_scanline, data);
 
-    if (h1 > 0)
-    {
-        if (clip_step) { sr_interpolator_long_step(&top_bottom, SR_INT32_TO_FIXED(clip_step)); }
+    if (clip_step) { sr_interpolator_fixed_xy_long_step(&top_bottom, clip_step); }
+    sr_interpolator_fixed_xy_t __top_bottom = top_bottom;
 
-        if (middle_is_left)
-        { left = &middle_bottom; right = &top_bottom; }
-        else
-        { left = &top_bottom; right = &middle_bottom; }
-        
-        interpolate_pair(backbuffer, h1, left, right, interpolate_scanline, data);
-    }
+    if (middle_is_left)
+    { left = &middle_bottom; right = &top_bottom; }
+    else
+    { left = &top_bottom; right = &middle_bottom; }
+    
+    interpolate_pair(backbuffer, middle_bottom.i.s[1], left, right, interpolate_scanline, data);
+
 }
 
 void sr_fill_polygon(sr_backbuffer_t* backbuffer, const int16_t* coords, uint16_t count, sr_pixel_t color)
@@ -1844,15 +1897,15 @@ static void sr_interpolate_line_XYUV_pixmap_bilinear(sr_backbuffer_t* backbuffer
 
 static void sr_interpolate_image(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, sr_interpolate_scanline_t interpolate_scanline, sr_image_interpolation_info_t* info)
 {
-    int16_t (*interpolate_pair)(sr_backbuffer_t*, int16_t, sr_interpolator_fixed_t*, sr_interpolator_fixed_t*, sr_interpolate_scanline_t, void*);
+    int16_t (*interpolate_pair)(sr_backbuffer_t*, int16_t, sr_interpolator_fixed_xy_t*, sr_interpolator_fixed_xy_t*, sr_interpolate_scanline_t, void*);
 
     switch (sr_clip_rect(backbuffer, &x0, &y0, &x1, &y1, false))
     {
     case clip_accept:
-        interpolate_pair = &sr_interpolate_pair_fast;
+        interpolate_pair = &sr_interpolate_fixed_xy_pair_fast;
         break;
     case clip_clip:
-        interpolate_pair = &sr_interpolate_pair;
+        interpolate_pair = &sr_interpolate_fixed_xy_pair;
         break;
     case clip_reject:
         return;
@@ -1874,12 +1927,10 @@ static void sr_interpolate_image(sr_backbuffer_t* backbuffer, int16_t x0, int16_
     sr_fixed_t right0[] = { _x1, _y0, _src_x1, _src_y0 };
     sr_fixed_t right1[] = { _x1, _y1, _src_x1, _src_y1 };
 
-    int16_t h = y1 - y0 + 1;
-    sr_fixed_t _h = SR_INT32_TO_FIXED(h);
-    sr_interpolator_fixed_t left; sr_interpolator_initialize_xy(&left, sizeof(left0) / sizeof(left0[0]), _h, left0, left1);
-    sr_interpolator_fixed_t right; sr_interpolator_initialize_xy(&right, sizeof(right0) / sizeof(right0[0]), _h, right0, right1);
+    sr_interpolator_fixed_xy_t left; sr_interpolator_fixed_xy_initialize(&left, sizeof(left0) / sizeof(left0[0]), left0, left1);
+    sr_interpolator_fixed_xy_t right; sr_interpolator_fixed_xy_initialize(&right, sizeof(right0) / sizeof(right0[0]), right0, right1);
 
-    interpolate_pair(backbuffer, h, &left, &right, interpolate_scanline, info);
+    interpolate_pair(backbuffer, left.i.s[1], &left, &right, interpolate_scanline, info);
 }
 
 static inline void sr_bit_blit_line_fast(sr_pixel_t* dst, uint16_t dst_w, uint8_t* src, uint8_t src8_start_mask, sr_pixel_t color)
@@ -1994,7 +2045,7 @@ void sr_draw_image(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w
 
     void (*interpolate_line)(sr_backbuffer_t*, int16_t, int16_t, int16_t, sr_interpolator_fixed_t*, void*) = (image->type & sr_backbuffer_type_pixmap) != 0 ? &sr_interpolate_line_XYUV_pixmap : &sr_interpolate_line_XYUV_bitmap;
     sr_image_interpolation_info_t info = { image, color };
-    sr_interpolate_image(backbuffer, x0, y0, x1, y1, interpolate_line, &info);
+    sr_interpolate_image(backbuffer, x0, y0, x1 + 1, y1 + 1, interpolate_line, &info);
 }
 
 static inline void sr_bit_blit_glyph_line_fast(sr_pixel_t* dst, uint16_t dst_w, const uint8_t* src, uint8_t src8_start_mask, sr_pixel_t color)

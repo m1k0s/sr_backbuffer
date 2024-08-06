@@ -40,23 +40,7 @@ typedef struct
  *  @param v0   the first interpolation vector.
  *  @param v1   the second interpolation vector.
  */
-void sr_interpolator_initialize(sr_interpolator_fixed_t* interpolator, uint16_t n, sr_fixed_t d, const sr_fixed_t* v0, const sr_fixed_t* v1);
-
-/**
- *  Initialize an interpolator from two endpoints with specialized semantics.
- *  v[0] - x coordinate -> value is stored as SR_FIXED_FLOOR(v0[0])
- *  s[0] - x coordinate step -> calculated as SR_FIXED_DIV(SR_FIXED_FLOOR(v1[0]) - SR_FIXED_FLOOR(v1[0])), d)
- *  v[1] - y coordinate -> value is stored as SR_FIXED_TO_INT32(v0[1])
- *  s[1] - y coordinate step -> 0x00000001
- *  v[?] - other interpolants values -> v0[?]
- *  s[?] - other interpolants steps -> calculated as SR_FIXED_DIV(SR_FIXED_FLOOR(v1[?]) - SR_FIXED_FLOOR(v1[?])), d)
- *  @param interpolator the interpolator.
- *  @param n    the interpolator vector size (must be >= 2).
- *  @param d    the distance measure to use for the step calculation.
- *  @param v0   the first interpolation vector.
- *  @param v1   the second interpolation vector.
- */
-void sr_interpolator_initialize_xy(sr_interpolator_fixed_t* interpolator, uint16_t n, sr_fixed_t d, const sr_fixed_t* v0, const sr_fixed_t* v1);
+void sr_interpolator_fixed_initialize(sr_interpolator_fixed_t* interpolator, uint16_t n, int16_t d, const sr_fixed_t* v0, const sr_fixed_t* v1);
 
 /**
  *  Step an interpolator (increment each vector element by the step size).
@@ -65,7 +49,7 @@ void sr_interpolator_initialize_xy(sr_interpolator_fixed_t* interpolator, uint16
  *  it is always faster to use one of the stepN specializations.
  *  @param interpolator the interpolator.
  */
-void sr_interpolator_step(sr_interpolator_fixed_t* interpolator);
+void sr_interpolator_fixed_step(sr_interpolator_fixed_t* interpolator);
 
 /**
  *  Step an interpolator (increment each vector element by the step size).
@@ -73,7 +57,7 @@ void sr_interpolator_step(sr_interpolator_fixed_t* interpolator);
  *  @note This is a specialization for interpolators known to be of size 1.
  *  @param i    the interpolator.
  */
-static inline void sr_interpolator_step1(sr_interpolator_fixed_t* i)
+static inline void sr_interpolator_fixed_step1(sr_interpolator_fixed_t* i)
 {
     assert(i != NULL);
     assert(i->n >= 1);
@@ -88,7 +72,7 @@ static inline void sr_interpolator_step1(sr_interpolator_fixed_t* i)
  *  @note This is a specialization for interpolators known to be of size 2.
  *  @param i    the interpolator.
  */
-static inline void sr_interpolator_step2(sr_interpolator_fixed_t* i)
+static inline void sr_interpolator_fixed_step2(sr_interpolator_fixed_t* i)
 {
     assert(i != NULL);
     assert(i->n >= 2);
@@ -104,7 +88,7 @@ static inline void sr_interpolator_step2(sr_interpolator_fixed_t* i)
  *  @note This is a specialization for interpolators known to be of size 3.
  *  @param i    the interpolator.
  */
-static inline void sr_interpolator_step3(sr_interpolator_fixed_t* i)
+static inline void sr_interpolator_fixed_step3(sr_interpolator_fixed_t* i)
 {
     assert(i != NULL);
     assert(i->n >= 3);
@@ -121,7 +105,7 @@ static inline void sr_interpolator_step3(sr_interpolator_fixed_t* i)
  *  @note This is a specialization for interpolators known to be of size 4.
  *  @param i    the interpolator.
  */
-static inline void sr_interpolator_step4(sr_interpolator_fixed_t* i)
+static inline void sr_interpolator_fixed_step4(sr_interpolator_fixed_t* i)
 {
     assert(i != NULL);
     assert(i->n >= 4);
@@ -139,7 +123,7 @@ static inline void sr_interpolator_step4(sr_interpolator_fixed_t* i)
  *  @note This is a specialization for interpolators known to be of size 5.
  *  @param i    the interpolator.
  */
-static inline void sr_interpolator_step5(sr_interpolator_fixed_t* i)
+static inline void sr_interpolator_fixed_step5(sr_interpolator_fixed_t* i)
 {
     assert(i != NULL);
     assert(i->n >= 5);
@@ -158,7 +142,7 @@ static inline void sr_interpolator_step5(sr_interpolator_fixed_t* i)
  *  @note This is a specialization for interpolators known to be of size 6.
  *  @param i    the interpolator.
  */
-static inline void sr_interpolator_step6(sr_interpolator_fixed_t* i)
+static inline void sr_interpolator_fixed_step6(sr_interpolator_fixed_t* i)
 {
     assert(i != NULL);
     assert(i->n >= 6);
@@ -178,7 +162,7 @@ static inline void sr_interpolator_step6(sr_interpolator_fixed_t* i)
  *  @note This is a specialization for interpolators known to be of size 7.
  *  @param i    the interpolator.
  */
-static inline void sr_interpolator_step7(sr_interpolator_fixed_t* i)
+static inline void sr_interpolator_fixed_step7(sr_interpolator_fixed_t* i)
 {
     assert(i != NULL);
     assert(i->n >= 7);
@@ -199,7 +183,7 @@ static inline void sr_interpolator_step7(sr_interpolator_fixed_t* i)
  *  @note This is a specialization for interpolators known to be of size 8.
  *  @param i    the interpolator.
  */
-static inline void sr_interpolator_step8(sr_interpolator_fixed_t* i)
+static inline void sr_interpolator_fixed_step8(sr_interpolator_fixed_t* i)
 {
     assert(i != NULL);
     assert(i->n >= 8);
@@ -214,6 +198,38 @@ static inline void sr_interpolator_step8(sr_interpolator_fixed_t* i)
     *v++ += *s++;
     *v   += *s;
 }
+
+/**
+ *  Specialized integer x, y Interpolator type.
+ */
+typedef struct
+{
+    sr_interpolator_fixed_t i;  ///< The base inteprolator data.
+    int32_t numerator;          ///< The DDA numerator.
+    int32_t denominator;        ///< The DDA denominator.
+    int32_t error;              ///< The DDA error term.
+} sr_interpolator_fixed_xy_t;
+
+/**
+ *  Initialize an interpolator from two endpoints with specialized semantics.
+ *  v[0] - x coordinate (stored as 28.4)
+ *  s[0] - x coordinate step (stored as 28.4)
+ *  v[1] - y coordinate (stored as int)
+ *  s[1] - height (stored as int)
+ *  v[?] - other interpolant values
+ *  s[?] - other interpolant steps
+ *  @param interpolator the interpolator.
+ *  @param n    the interpolator vector size (must be >= 2).
+ *  @param v0   the first interpolation vector.
+ *  @param v1   the second interpolation vector.
+ */
+void sr_interpolator_fixed_xy_initialize(sr_interpolator_fixed_xy_t* interpolator, uint16_t n, const sr_fixed_t* v0, const sr_fixed_t* v1);
+
+/**
+ *  Step an xy DDA interpolator.
+ *  @param interpolator the interpolator.
+ */
+void sr_interpolator_fixed_xy_step(sr_interpolator_fixed_xy_t* interpolator);
 
 /**
  *  Scanline function pointer definition.
@@ -246,7 +262,7 @@ static void sr_interpolate_line_XYRGBA_premult(sr_backbuffer_t* backbuffer, int1
 
     assert(i != NULL);
     sr_fixed_t* v = i->v;
-    for (; x0 <= x1; ++x0, buffer += sizeof(sr_pixel_t), sr_interpolator_step4(i))
+    for (; x0 <= x1; ++x0, buffer += sizeof(sr_pixel_t), sr_interpolator_fixed_step4(i))
     {
         *(sr_pixel_t*)buffer = sr_pack_pixel_fixed_blend_premult_alpha(v[0], v[1], v[2], v[3], *(sr_pixel_t*)buffer);
     }
@@ -273,7 +289,7 @@ static void sr_interpolate_line_XYRGB(sr_backbuffer_t* backbuffer, int16_t x0, i
 
     assert(i != NULL);
     sr_fixed_t* v = i->v;
-    for (; x0 <= x1; ++x0, buffer += sizeof(sr_pixel_t), sr_interpolator_step3(i))
+    for (; x0 <= x1; ++x0, buffer += sizeof(sr_pixel_t), sr_interpolator_fixed_step3(i))
     {
         *(sr_pixel_t*)buffer = sr_pack_pixel_fixed(v[0], v[1], v[2]);
     }
