@@ -239,11 +239,9 @@ static inline void sr_interpolator_fixed_xy_long_step(sr_interpolator_fixed_xy_t
     v[1] += l;          // y += l
 
     i->error += i->numerator * l;
-    while (i->error >= i->denominator)
-    {
-        ++v[0];         // ++x
-        i->error -= i->denominator;
-    }
+    int32_t d = i->error / i->denominator;
+    v[0] += d;          // x += d
+    i->error -= i->denominator * d;
     
     uint16_t n = i->i.n;
     if (n > 0)
