@@ -104,16 +104,16 @@ static inline int32_t ceil_fixed28_4(sr_fixed_28_4_t n)
     {
         return numerator >> 4;
     }
-    
+
     numerator = -numerator;
-    
+
     int32_t result = -(numerator >> 4);
-    
+
     if (numerator & ((1 << 4) - 1))
     {
         --result;
     }
-    
+
     return result;
 }
 
@@ -128,10 +128,10 @@ static inline void floor_div_mod(int32_t numerator, int32_t denominator, int32_t
     else
     {
         numerator = -numerator;
-        
+
         *div = -(numerator / denominator);
         *mod = numerator % denominator;
-        
+
         if (*mod != 0)
         {
             --(*div);
@@ -150,28 +150,28 @@ void sr_interpolator_fixed_xy_initialize(sr_interpolator_fixed_xy_t* i, uint16_t
     sr_fixed_28_4_t y0 = (sr_fixed_28_4_t)(*v0++ >> (SR_FIXED_SHIFT - 4));
     sr_fixed_28_4_t x1 = (sr_fixed_28_4_t)(*v1++ >> (SR_FIXED_SHIFT - 4));
     sr_fixed_28_4_t y1 = (sr_fixed_28_4_t)(*v1++ >> (SR_FIXED_SHIFT - 4));
-    
+
     int32_t y_start = ceil_fixed28_4(y0);
     int32_t y_end = ceil_fixed28_4(y1);
     int32_t h = y_end - y_start;
-    
+
     sr_fixed_t* v = i->i.v;
     sr_fixed_t* s = i->i.s;
 
     v[1] = y_start; // y = y_start
     s[1] = h;       // height = h
-    
+
     if (h == 0) { return; }
-    
+
     sr_fixed_28_4_t dy = y1 - y0;
     sr_fixed_28_4_t dx = x1 - x0;
     int32_t dy4 = dy << 4;
     int32_t numerator = dx * (((sr_fixed_28_4_t)y_start << 4) - y0) + dy * x0 - 1 + dy4;
-    
+
     floor_div_mod(numerator, dy4, &v[0], &i->error);    // x
     floor_div_mod(dx << 4, dy4, &s[0], &i->numerator);  // x_step
     i->denominator = dy4;
-    
+
     if (n > 0)
     {
         v += 2;
@@ -197,17 +197,17 @@ void sr_interpolator_fixed_xy_step(sr_interpolator_fixed_xy_t* i)
     assert(i != NULL);
     sr_fixed_t* v = i->i.v;
     sr_fixed_t* s = i->i.s;
-    
+
     v[0] += s[0];   // x += x_step
     ++v[1];         // ++y
 
     i->error += i->numerator;
-    if(i->error >= i->denominator)
+    if (i->error >= i->denominator)
     {
         ++v[0];     // ++x
         i->error -= i->denominator;
     }
-    
+
     uint16_t n = i->i.n;
     if (n > 0)
     {
@@ -239,10 +239,13 @@ static inline void sr_interpolator_fixed_xy_long_step(sr_interpolator_fixed_xy_t
     v[1] += l;          // y += l
 
     i->error += i->numerator * l;
-    int32_t d = i->error / i->denominator;
-    v[0] += d;          // x += d
-    i->error -= i->denominator * d;
-    
+    if (i->error >= i->denominator)
+    {
+        int32_t d = i->error / i->denominator;
+        v[0] += d;          // x += d
+        i->error -= i->denominator * d;
+    }
+
     uint16_t n = i->i.n;
     if (n > 0)
     {
@@ -1432,7 +1435,7 @@ static int16_t sr_interpolate_fixed_xy_pair_fast(sr_backbuffer_t* backbuffer, in
         int16_t x0 = (int16_t)i0->i.v[0];
         int16_t x1 = (int16_t)i1->i.v[0] - 1;
         if (x0 > x1) { continue; }
-        
+
         sr_interpolator_fixed_t i; sr_interpolator_fixed_initialize(&i, n, x1 - x0 + 1, v0, v1);
 
         assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1);
@@ -1495,7 +1498,7 @@ static int16_t sr_interpolate_fixed_xy_pair(sr_backbuffer_t* backbuffer, int16_t
         int16_t x0 = (int16_t)i0->i.v[0];     if (x0 > x_max) { continue; }
         int16_t x1 = (int16_t)i1->i.v[0] - 1; if (x1 < x_min) { continue; }
         if (x0 > x1) { continue; }
-        
+
         sr_interpolator_fixed_t i; sr_interpolator_fixed_initialize(&i, n, x1 - x0 + 1, v0, v1);
 
         int16_t dx;
@@ -1512,7 +1515,7 @@ static int16_t sr_interpolate_fixed_xy_pair(sr_backbuffer_t* backbuffer, int16_t
         {
             x1 = x_max;
         }
-        
+
         assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1);
         assert(i0->i.v[1] == i1->i.v[1]);
         assert(y == (int16_t)i0->i.v[1]);
@@ -1651,7 +1654,7 @@ void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t n, const sr_f
     { left = &middle_bottom; right = &top_bottom; }
     else
     { left = &top_bottom; right = &middle_bottom; }
-    
+
     interpolate_pair(backbuffer, middle_bottom.i.s[1], left, right, interpolate_scanline, data);
 }
 
@@ -1708,7 +1711,7 @@ void sr_fill_polygon(sr_backbuffer_t* backbuffer, const int16_t* coords, uint16_
                 int16_t polyX_j = coords[j << 1];
                 nodeX[nodes++] = polyX_i + (pixelY - polyY_i) * (polyX_j - polyX_i) / (polyY_j - polyY_i);
             }
-            
+
             j = i;
         }
 
