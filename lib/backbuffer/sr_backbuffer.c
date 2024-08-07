@@ -1653,7 +1653,6 @@ void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t n, const sr_f
     int16_t clip_step = interpolate_pair(backbuffer, top_middle.i.s[1], left, right, interpolate_scanline, data);
 
     if (clip_step) { sr_interpolator_fixed_xy_long_step(&top_bottom, clip_step); }
-    sr_interpolator_fixed_xy_t __top_bottom = top_bottom;
 
     if (middle_is_left)
     { left = &middle_bottom; right = &top_bottom; }
