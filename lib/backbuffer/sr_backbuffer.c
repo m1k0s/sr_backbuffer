@@ -1622,8 +1622,8 @@ void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t n, const sr_f
     int16_t _right = x0;
     if (x1 < _left) { _left = x1; } else if (x1 > _right) { _right = x1; }
     if (x2 < _left) { _left = x2; } else if (x2 > _right) { _right = x2; }
-    int16_t _top = SR_FIXED_TO_INT32(top[1]);
-    int16_t _bottom = SR_FIXED_TO_INT32(bottom[1]);
+    int16_t _top = SR_FIXED_TO_INT32(SR_FIXED_CEILING(top[1]));
+    int16_t _bottom = SR_FIXED_TO_INT32(SR_FIXED_CEILING(bottom[1]));
 
     int16_t (*interpolate_pair)(sr_backbuffer_t*, int16_t, sr_interpolator_fixed_xy_t*, sr_interpolator_fixed_xy_t*, sr_interpolate_scanline_t, void*);
 
