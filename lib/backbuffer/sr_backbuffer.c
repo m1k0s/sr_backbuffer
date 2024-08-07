@@ -63,8 +63,10 @@ void sr_interpolator_fixed_step(sr_interpolator_fixed_t* i)
     sr_fixed_t* v = i->v;
     sr_fixed_t* s = i->s;
 
-    SR_DUFFS_INIT(i->n);
-    switch (i->n & 7)
+    uint16_t n = i->n;
+    assert(n > 0);
+    SR_DUFFS_INIT(n);
+    switch (n & 7)
     {
     case 0: SR_DUFFS_PRE *v++ += *s++;
     case 7:              *v++ += *s++;
@@ -83,8 +85,10 @@ static inline void sr_interpolator_fixed_long_step(sr_interpolator_fixed_t* i, i
     sr_fixed_t* v = i->v;
     sr_fixed_t* s = i->s;
 
-    SR_DUFFS_INIT(i->n);
-    switch (i->n & 7)
+    uint16_t n = i->n;
+    assert(n > 0);
+    SR_DUFFS_INIT(n);
+    switch (n & 7)
     {
     case 0: SR_DUFFS_PRE *v++ += *s++ * l;
     case 7:              *v++ += *s++ * l;
@@ -144,7 +148,8 @@ void sr_interpolator_fixed_xy_initialize(sr_interpolator_fixed_xy_t* i, uint16_t
 {
     assert(i != NULL);
     assert(n >= 2 && n <= SR_INTERPOLATOR_MAX_SIZE);
-    i->i.n = n - 2;
+    n -= 2;
+    i->i.n = n;
 
     sr_fixed_28_4_t x0 = (sr_fixed_28_4_t)(*v0++ >> (SR_FIXED_SHIFT - 4));
     sr_fixed_28_4_t y0 = (sr_fixed_28_4_t)(*v0++ >> (SR_FIXED_SHIFT - 4));
