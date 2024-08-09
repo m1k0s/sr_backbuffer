@@ -1604,12 +1604,12 @@ void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t n, const sr_f
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
-    int16_t x0 = SR_FIXED_TO_INT32(SR_FIXED_CEILING(v0[0]));
-    int16_t y0 = SR_FIXED_TO_INT32(SR_FIXED_CEILING(v0[1]));
-    int16_t x1 = SR_FIXED_TO_INT32(SR_FIXED_CEILING(v1[0]));
-    int16_t y1 = SR_FIXED_TO_INT32(SR_FIXED_CEILING(v1[1]));
-    int16_t x2 = SR_FIXED_TO_INT32(SR_FIXED_CEILING(v2[0]));
-    int16_t y2 = SR_FIXED_TO_INT32(SR_FIXED_CEILING(v2[1]));
+    int16_t x0 = ceil_fixed28_4(v0[0] >> (SR_FIXED_SHIFT - 4));
+    int16_t y0 = ceil_fixed28_4(v0[1] >> (SR_FIXED_SHIFT - 4));
+    int16_t x1 = ceil_fixed28_4(v1[0] >> (SR_FIXED_SHIFT - 4));
+    int16_t y1 = ceil_fixed28_4(v1[1] >> (SR_FIXED_SHIFT - 4));
+    int16_t x2 = ceil_fixed28_4(v2[0] >> (SR_FIXED_SHIFT - 4));
+    int16_t y2 = ceil_fixed28_4(v2[1] >> (SR_FIXED_SHIFT - 4));
     bool ccw = (x0 - x1) * (y2 - y1) - (y0 - y1) * (x2 - x1) <= 0;
 
     const sr_fixed_t* top;
