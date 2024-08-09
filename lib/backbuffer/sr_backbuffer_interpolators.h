@@ -6,6 +6,7 @@
  */
 
 #include <stdint.h>
+#include <stdlib.h>
 #include <assert.h>
 #include "sr_fixed_point.h"
 #include "sr_pixel.h"
@@ -227,6 +228,7 @@ void sr_interpolator_fixed_xy_initialize(sr_interpolator_fixed_xy_t* interpolato
 
 /**
  *  Step an xy DDA interpolator.
+ *  @note Stepping no longer decrements s[1] (the height) as it is not used in inner loops.
  *  @param interpolator the interpolator.
  */
 void sr_interpolator_fixed_xy_step(sr_interpolator_fixed_xy_t* interpolator);
@@ -251,6 +253,7 @@ typedef void (*sr_interpolate_scanline_t)(sr_backbuffer_t* backbuffer, int16_t x
  *  @param i    the interpolator.
  *  @param data the scanline function internal data pointer.
  */
+#pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunused-function"
 static void sr_interpolate_line_XYRGBA_premult(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, void* data)
 {
@@ -278,6 +281,7 @@ static void sr_interpolate_line_XYRGBA_premult(sr_backbuffer_t* backbuffer, int1
  *  @param i    the interpolator.
  *  @param data the scanline function internal data pointer.
  */
+#pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunused-function"
 static void sr_interpolate_line_XYRGB(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, void* data)
 {

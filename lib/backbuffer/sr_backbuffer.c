@@ -1874,6 +1874,7 @@ static void sr_interpolate_line_XYUV_pixmap(sr_backbuffer_t* backbuffer, int16_t
     }
 }
 
+#pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunused-function"
 static void sr_interpolate_line_XYUV_pixmap_bilinear(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, void* data)
 {
