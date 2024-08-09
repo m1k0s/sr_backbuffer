@@ -201,11 +201,12 @@ void test_shapes(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa)
 void test_text(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, const sr_font_t* const font)
 {
     static const char* s = "Hello World!\nSphinx of\nblack quartz\njudge my vow";
-	static uint16_t s_length = strlen(s);
+	static uint16_t s_length = 0;
     static uint16_t s_width = 0;
     static uint16_t s_height = 0;
-    if (s_width == 0)
+    if (s_length == 0)
     {
+        s_length = (uint16_t)strlen(s);
         sr_font_text_size(font, s_length, s, &s_width, &s_height);
     }
 

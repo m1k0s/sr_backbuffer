@@ -378,6 +378,7 @@ static void render_mesh(sr_backbuffer_t* backbuffer, sr_backbuffer_t* zbuffer, c
     #endif
 }
 
+#pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunused-function"
 static void render_cube(sr_backbuffer_t* backbuffer, sr_backbuffer_t* zbuffer, const viewport_t* viewport, const light_t* light, sr_fixed_t sina, sr_fixed_t cosa)
 {
