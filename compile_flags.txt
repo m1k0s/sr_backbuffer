@@ -1,0 +1,8 @@
+-I
+src
+-I
+lib/backbuffer
+-I
+lib/nuklear
+-I
+SDL2.framework/Headers
