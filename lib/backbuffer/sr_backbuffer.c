@@ -179,20 +179,43 @@ void sr_interpolator_fixed_xy_initialize(sr_interpolator_fixed_xy_t* i, uint16_t
 
     if (n > 0)
     {
+        sr_fixed_28_4_t x_prestep = (v[0] << 4) - x0;
+        
         v += 2;
         s += 2;
-
+        
         SR_DUFFS_INIT(n);
-        switch (n & 7)
+        if (x_prestep >> 4)
         {
-        case 0: SR_DUFFS_PRE *v++ = *v0; *s++ = (*v1++ - *v0++) / h;
-        case 7:              *v++ = *v0; *s++ = (*v1++ - *v0++) / h;
-        case 6:              *v++ = *v0; *s++ = (*v1++ - *v0++) / h;
-        case 5:              *v++ = *v0; *s++ = (*v1++ - *v0++) / h;
-        case 4:              *v++ = *v0; *s++ = (*v1++ - *v0++) / h;
-        case 3:              *v++ = *v0; *s++ = (*v1++ - *v0++) / h;
-        case 2:              *v++ = *v0; *s++ = (*v1++ - *v0++) / h;
-        case 1:              *v   = *v0; *s   = (*v1   - *v0  ) / h; SR_DUFFS_POST
+            sr_fixed_t f = SR_FIXED_DIV(x_prestep << (SR_FIXED_SHIFT - 4), dx << (SR_FIXED_SHIFT - 4));
+            if (f < 0) { f = -f; }
+
+            sr_fixed_t a, b, d, fd;
+            switch (n & 7)
+            {
+            case 0: SR_DUFFS_PRE a = *v0++; b = *v1++; d = b - a; fd = SR_FIXED_MUL(f, d); *v++ = a + fd; *s++ = (d - fd) / h;
+            case 7:              a = *v0++; b = *v1++; d = b - a; fd = SR_FIXED_MUL(f, d); *v++ = a + fd; *s++ = (d - fd) / h;
+            case 6:              a = *v0++; b = *v1++; d = b - a; fd = SR_FIXED_MUL(f, d); *v++ = a + fd; *s++ = (d - fd) / h;
+            case 5:              a = *v0++; b = *v1++; d = b - a; fd = SR_FIXED_MUL(f, d); *v++ = a + fd; *s++ = (d - fd) / h;
+            case 4:              a = *v0++; b = *v1++; d = b - a; fd = SR_FIXED_MUL(f, d); *v++ = a + fd; *s++ = (d - fd) / h;
+            case 3:              a = *v0++; b = *v1++; d = b - a; fd = SR_FIXED_MUL(f, d); *v++ = a + fd; *s++ = (d - fd) / h;
+            case 2:              a = *v0++; b = *v1++; d = b - a; fd = SR_FIXED_MUL(f, d); *v++ = a + fd; *s++ = (d - fd) / h;
+            case 1:              a = *v0  ; b = *v1  ; d = b - a; fd = SR_FIXED_MUL(f, d); *v   = a + fd; *s   = (d - fd) / h; SR_DUFFS_POST
+            }
+        }
+        else
+        {
+            switch (n & 7)
+            {
+            case 0: SR_DUFFS_PRE *v++ = *v0; *s++ = (*v1++ - *v0++) / h;
+            case 7:              *v++ = *v0; *s++ = (*v1++ - *v0++) / h;
+            case 6:              *v++ = *v0; *s++ = (*v1++ - *v0++) / h;
+            case 5:              *v++ = *v0; *s++ = (*v1++ - *v0++) / h;
+            case 4:              *v++ = *v0; *s++ = (*v1++ - *v0++) / h;
+            case 3:              *v++ = *v0; *s++ = (*v1++ - *v0++) / h;
+            case 2:              *v++ = *v0; *s++ = (*v1++ - *v0++) / h;
+            case 1:              *v   = *v0; *s   = (*v1   - *v0  ) / h; SR_DUFFS_POST
+            }
         }
     }
 }
