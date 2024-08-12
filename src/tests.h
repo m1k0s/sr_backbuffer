@@ -19,6 +19,12 @@ void test_interpolation(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
     sr_fixed_t d2 = SR_FIXED_MUL(d, SR_FLOAT_TO_FIXED(0.866f));
     sr_fixed_t cx = w - d;
     sr_fixed_t cy = h - d;
+    {
+        extern sr_fixed_t eye_x;
+        extern sr_fixed_t eye_y;
+        cx = w - d - eye_x * 150;
+        cy = h - d - eye_y * 150;
+    }
 
     sr_fixed_t v0[] = {  0, -d2, SR_FIXED_255, 0, 0 };
     sr_fixed_t v1[] = {  d,  d2, 0, SR_FIXED_255, 0 };
@@ -124,6 +130,30 @@ void test_rect_multi_color(sr_backbuffer_t* backbuffer)
         sr_draw_rect(backbuffer, x + d, y + d, 9, 9, SR_PIXEL_GREEN);
         sr_draw_rect(backbuffer, x - 9, y + d, 9, 9, SR_PIXEL_YELLOW);
     }
+}
+
+void test_lines(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa)
+{
+    uint16_t w = (backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1) / 3;
+    uint16_t h = (backbuffer->scissor_y1 - backbuffer->scissor_y0 + 1) / 3;
+
+    sr_fixed_t d = SR_INT32_TO_FIXED(w < h ? w : h);
+    
+    sr_fixed_t cx = d + SR_INT32_TO_FIXED(backbuffer->scissor_x0 + 1);
+    sr_fixed_t cy = d + SR_INT32_TO_FIXED(backbuffer->scissor_y0 + 1);
+    
+    sr_fixed_t v0[] = { -d, 0 };
+    sr_fixed_t v1[] = { d,  0 };
+
+    TR(v0, cx, cy, sina, cosa);
+    TR(v1, cx, cy, sina, cosa);
+    
+    int16_t x0 = SR_FIXED_TO_INT32(v0[0]);
+    int16_t y0 = SR_FIXED_TO_INT32(v0[1]);
+    int16_t x1 = SR_FIXED_TO_INT32(v1[0]);
+    int16_t y1 = SR_FIXED_TO_INT32(v1[1]);
+
+    sr_draw_line(backbuffer, x0, y0, x1, y1, SR_PIXEL_WHITE);
 }
 
 void test_shapes(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa)

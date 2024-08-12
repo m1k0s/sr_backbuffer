@@ -145,6 +145,7 @@ void render(const state_t* state, uint32_t delta_ms)
     test_interpolation(backbuffer, sina, cosa);
     test_3d(backbuffer, sina, cosa);
     test_rect_multi_color(backbuffer);
+    test_lines(backbuffer, sina, cosa);
 
     test_nuklear_render(backbuffer);
 
