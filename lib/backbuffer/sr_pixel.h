@@ -168,6 +168,28 @@ static inline sr_pixel_t sr_pack_pixel_fixed(sr_fixed_t r, sr_fixed_t g, sr_fixe
 }
 
 /**
+ *    Unpack a single sr_pixel_t value into individual fixed-point R, G, B values.
+ *  @param p    the packed pixel value.
+ *  @param[out] r   returns the unpacked R component.
+ *  @param[out] g   returns the unpacked G component.
+ *  @param[out] b   returns the unpacked B component.
+ */
+static inline void sr_unpack_pixel_fixed(sr_pixel_t p, sr_fixed_t* r, sr_fixed_t* g, sr_fixed_t* b)
+{
+#if defined(SR_PIXEL_565_SWAP16)
+    sr_pixel_t color = __builtin_bswap16(p);
+#else
+    sr_pixel_t color = p;
+#endif
+    sr_pixel_t R = (color & sr_pixel_mask_r) >> sr_pixel_shift_r;
+    sr_pixel_t G = (color & sr_pixel_mask_g) >> sr_pixel_shift_g;
+    sr_pixel_t B = (color & sr_pixel_mask_b) >> sr_pixel_shift_b;
+    *r = (sr_fixed_t)R << (SR_FIXED_SHIFT + 8 - sr_pixel_size_r);
+    *g = (sr_fixed_t)G << (SR_FIXED_SHIFT + 8 - sr_pixel_size_g);
+    *b = (sr_fixed_t)B << (SR_FIXED_SHIFT + 8 - sr_pixel_size_b);
+}
+
+/**
  *	Perform premultiplied-alpha blending between R*A, G*A, B*A and an existing pixel value
  *  packing the result back into a pixel value.
  *  @param r_a      the premultiplied-alpha R component.
