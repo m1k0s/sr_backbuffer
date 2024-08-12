@@ -336,7 +336,10 @@ sr_backbuffer_t* sr_pixmap_create(uint16_t w, uint16_t h, uint8_t* pixmap_data)
 
     pixmap->width = w;
     pixmap->height = h;
-    pixmap->pitch = sizeof(sr_pixel_t) * pixmap->width;
+    uint64_t pitch = sizeof(sr_pixel_t) * pixmap->width;
+    // Allow for pitch values E [-32768, 32768] (enough for +-8K 32bit pixels)
+    assert(pitch < (1 << (sizeof(int16_t) * 8 - 1)));
+    pixmap->pitch = (uint16_t)pitch;
     pixmap->type = sr_backbuffer_type_pixmap;
 
     if (pixmap_data != NULL)
@@ -629,17 +632,12 @@ static void sr_draw_line_fast(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y
 
     if (dy == 0)
     {
-        if (dx == 0)
-        {
-            sr_draw_pixel_fast(backbuffer, x0, y0, color);
-            return;
-        }
-
         if (dx < 0) { int16_t tmp = x1; x1 = x0; x0 = tmp; }
         sr_draw_line_horizontal_fast(backbuffer, x0, y0, x1, color);
         return;
     }
-    else if (dx == 0)
+    
+    if (dx == 0)
     {
         if (dy < 0) { int16_t tmp = y1; y1 = y0; y0 = tmp; }
         sr_draw_line_vertical_fast(backbuffer, x0, y0, y1, color);
@@ -649,22 +647,48 @@ static void sr_draw_line_fast(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y
     int16_t sy; if (dy < 0) { dy = -dy; sy = -1; } else { sy = 1; }
     int16_t sx; if (dx < 0) { dx = -dx; sx = -1; } else { sx = 1; }
 
+    assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1);
+    assert(y0 >= backbuffer->scissor_y0 && y1 <= backbuffer->scissor_y1);
+
+    uint8_t* buffer = backbuffer->buffer;
+    buffer += backbuffer->pitch * y0;
+    buffer += sizeof(sr_pixel_t) * x0;
+    int16_t pitch = backbuffer->pitch * sy;
+    int16_t pixel = sizeof(sr_pixel_t) * sx;
+
+    *(sr_pixel_t*)buffer = color;
+
+    if (dx == dy)
+    {
+        pitch += pixel;
+        while (x0 != x1)
+        {
+            x0 += sx;
+            buffer += pitch;
+            *(sr_pixel_t*)buffer = color;
+        }
+        return;
+    }
+
     dy <<= 1;
     dx <<= 1;
-
-    sr_draw_pixel_fast(backbuffer, x0, y0, color);
-
+    
     if (dx > dy)
     {
         int fraction = dy - (dx >> 1);
 
         while (x0 != x1)
         {
-            if (fraction >= 0) { y0 += sy; fraction -= dx; }
+            if (fraction >= 0)
+            {
+                buffer += pitch;
+                fraction -= dx;
+            }
             x0 += sx;
+            buffer += pixel;
             fraction += dy;
 
-            sr_draw_pixel_fast(backbuffer, x0, y0, color);
+            *(sr_pixel_t*)buffer = color;
         }
     }
     else
@@ -673,11 +697,16 @@ static void sr_draw_line_fast(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y
 
         while (y0 != y1)
         {
-            if (fraction >= 0) { x0 += sx; fraction -= dy; }
+            if (fraction >= 0)
+            {
+                buffer += pixel;
+                fraction -= dy;
+            }
             y0 += sy;
+            buffer += pitch;
             fraction += dx;
 
-            sr_draw_pixel_fast(backbuffer, x0, y0, color);
+            *(sr_pixel_t*)buffer = color;
         }
     }
 }
