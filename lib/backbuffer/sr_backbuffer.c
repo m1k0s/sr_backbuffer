@@ -464,7 +464,7 @@ static inline void sr_draw_line_horizontal_fast(sr_backbuffer_t* backbuffer, int
     }
 }
 
-static inline sr_clip_t sr_clip_rect(sr_backbuffer_t* backbuffer, int16_t* x0, int16_t* y0, int16_t* x1, int16_t* y1, bool clip)
+static inline sr_clip_t sr_scissor_test_rect(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1)
 {
     assert(backbuffer != NULL);
 
@@ -473,28 +473,34 @@ static inline sr_clip_t sr_clip_rect(sr_backbuffer_t* backbuffer, int16_t* x0, i
     int16_t x_max = backbuffer->scissor_x1;
     int16_t y_max = backbuffer->scissor_y1;
 
-    if (*x0 >= x_min && *x1 <= x_max && *y0 >= y_min && *y1 <= y_max)
+    if (x0 >= x_min && x1 <= x_max && y0 >= y_min && y1 <= y_max)
     {
         // Trivial accept
         return clip_accept;
     }
 
-    if (*x0 > x_max || *x1 < x_min || *y0 > y_max || *y1 < y_min)
+    if (x0 > x_max || x1 < x_min || y0 > y_max || y1 < y_min)
     {
         // Trivial reject
         return clip_reject;
     }
 
-    // Clip
-    if (clip)
-    {
-        if (*x0 < x_min) { *x0 = x_min; }
-        if (*x1 > x_max) { *x1 = x_max; }
-        if (*y0 < y_min) { *y0 = y_min; }
-        if (*y1 > y_max) { *y1 = y_max; }
-    }
-
     return clip_clip;
+}
+
+static inline void sr_scissor_clip_rect(sr_backbuffer_t* backbuffer, int16_t* x0, int16_t* y0, int16_t* x1, int16_t* y1)
+{
+    assert(backbuffer != NULL);
+
+    int16_t x_min = backbuffer->scissor_x0;
+    int16_t y_min = backbuffer->scissor_y0;
+    int16_t x_max = backbuffer->scissor_x1;
+    int16_t y_max = backbuffer->scissor_y1;
+
+    if (*x0 < x_min) { *x0 = x_min; }
+    if (*x1 > x_max) { *x1 = x_max; }
+    if (*y0 < y_min) { *y0 = y_min; }
+    if (*y1 > y_max) { *y1 = y_max; }
 }
 
 void sr_draw_line_horizontal(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_pixel_t color)
@@ -503,7 +509,16 @@ void sr_draw_line_horizontal(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0
 
     if (x0 > x1) { int16_t tmp = x1; x1 = x0; x0 = tmp; }
 
-    if (sr_clip_rect(backbuffer, &x0, &y0, &x1, &y0, true) == clip_reject) { return; }
+    switch (sr_scissor_test_rect(backbuffer, x0, y0, x1, y0))
+    {
+    case clip_accept:
+        break;
+    case clip_clip:
+        sr_scissor_clip_rect(backbuffer, &x0, &y0, &x1, &y0);
+        break;
+    case clip_reject:
+        return;
+    }
 
     sr_draw_line_horizontal_fast(backbuffer, x0, y0, x1, color);
 }
@@ -532,12 +547,21 @@ void sr_draw_line_vertical(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, 
 
     if (y0 > y1) { int16_t tmp = y1; y1 = y0; y0 = tmp; }
 
-    if (sr_clip_rect(backbuffer, &x0, &y0, &x0, &y1, true) == clip_reject) { return; }
+    switch (sr_scissor_test_rect(backbuffer, x0, y0, x0, y1))
+    {
+    case clip_accept:
+        break;
+    case clip_clip:
+        sr_scissor_clip_rect(backbuffer, &x0, &y0, &x0, &y1);
+        break;
+    case clip_reject:
+        return;
+    }
 
     sr_draw_line_vertical_fast(backbuffer, x0, y0, y1, color);
 }
 
-static bool sr_clip_line(sr_backbuffer_t* backbuffer, int16_t* x0, int16_t* y0, int16_t* x1, int16_t* y1)
+static bool sr_scissor_clip_line(sr_backbuffer_t* backbuffer, int16_t* x0, int16_t* y0, int16_t* x1, int16_t* y1)
 {
     assert(backbuffer != NULL);
 
@@ -715,7 +739,7 @@ void sr_draw_line(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
-    if (sr_clip_line(backbuffer, &x0, &y0, &x1, &y1)) { return; }
+    if (sr_scissor_clip_line(backbuffer, &x0, &y0, &x1, &y1)) { return; }
 
     sr_draw_line_fast(backbuffer, x0, y0, x1, y1, color);
 }
@@ -734,7 +758,7 @@ void sr_draw_rect(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w,
     void (*draw_line_horizontal)(sr_backbuffer_t*, int16_t, int16_t, int16_t, sr_pixel_t);
     void (*draw_line_vertical)(sr_backbuffer_t*, int16_t, int16_t, int16_t, sr_pixel_t);
 
-    switch (sr_clip_rect(backbuffer, &x0, &y0, &x1, &y1, false))
+    switch (sr_scissor_test_rect(backbuffer, x0, y0, x1, y1))
     {
     case clip_accept:
         draw_line_horizontal = &sr_draw_line_horizontal_fast;
@@ -772,7 +796,16 @@ void sr_fill_rect(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w,
     int16_t x1 = x + w - 1;
     int16_t y1 = y + h - 1;
 
-    if (sr_clip_rect(backbuffer, &x0, &y0, &x1, &y1, true) == clip_reject) { return; }
+    switch (sr_scissor_test_rect(backbuffer, x0, y0, x1, y1))
+    {
+    case clip_accept:
+        break;
+    case clip_clip:
+        sr_scissor_clip_rect(backbuffer, &x0, &y0, &x1, &y1);
+        break;
+    case clip_reject:
+        return;
+    }
 
     for (; y0 <= y1; ++y0)
     {
@@ -799,7 +832,7 @@ void sr_draw_circle(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t 
 
     void (*draw_pixel)(sr_backbuffer_t*, int16_t, int16_t, sr_pixel_t);
 
-    switch (sr_clip_rect(backbuffer, &x0, &y0, &x1, &y1, false))
+    switch (sr_scissor_test_rect(backbuffer, x0, y0, x1, y1))
     {
     case clip_accept:
         draw_pixel = &sr_draw_pixel_fast;
@@ -866,7 +899,7 @@ void sr_fill_circle(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t 
 
     void (*draw_line_horizontal)(sr_backbuffer_t*, int16_t, int16_t, int16_t, sr_pixel_t);
 
-    switch (sr_clip_rect(backbuffer, &x0, &y0, &x1, &y1, false))
+    switch (sr_scissor_test_rect(backbuffer, x0, y0, x1, y1))
     {
     case clip_accept:
         draw_line_horizontal = &sr_draw_line_horizontal_fast;
@@ -956,7 +989,7 @@ void sr_draw_rect_rounded(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uin
     void (*draw_line_vertical)(sr_backbuffer_t*, int16_t, int16_t, int16_t, sr_pixel_t);
     void (*draw_pixel)(sr_backbuffer_t*, int16_t, int16_t, sr_pixel_t);
 
-    switch (sr_clip_rect(backbuffer, &x0, &y0, &x1, &y1, false))
+    switch (sr_scissor_test_rect(backbuffer, x0, y0, x1, y1))
     {
     case clip_accept:
         draw_line_horizontal = &sr_draw_line_horizontal_fast;
@@ -1042,7 +1075,7 @@ void sr_fill_rect_rounded(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uin
 
     void (*draw_line_horizontal)(sr_backbuffer_t*, int16_t, int16_t, int16_t, sr_pixel_t);
 
-    switch (sr_clip_rect(backbuffer, &x0, &y0, &x1, &y1, false))
+    switch (sr_scissor_test_rect(backbuffer, x0, y0, x1, y1))
     {
     case clip_accept:
         draw_line_horizontal = &sr_draw_line_horizontal_fast;
@@ -1213,7 +1246,7 @@ static void sr_draw_path(sr_backbuffer_t* backbuffer, const int16_t* coords, uin
 
     void (*draw_line)(sr_backbuffer_t*, int16_t, int16_t, int16_t, int16_t, sr_pixel_t);
 
-    switch (sr_clip_rect(backbuffer, &left, &top, &right, &bottom, false))
+    switch (sr_scissor_test_rect(backbuffer, left, top, right, bottom))
     {
     case clip_accept:
         draw_line = &sr_draw_line_fast;
@@ -1431,7 +1464,7 @@ void sr_fill_triangle(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16
 
     void (*draw_line_horizontal)(sr_backbuffer_t*, int16_t, int16_t, int16_t, sr_pixel_t);
 
-    switch (sr_clip_rect(backbuffer, &_left, &_top, &_right, &_bottom, false))
+    switch (sr_scissor_test_rect(backbuffer, _left, _top, _right, _bottom))
     {
     case clip_accept:
         draw_line_horizontal = &sr_draw_line_horizontal_fast;
@@ -1593,22 +1626,12 @@ void sr_fill_rect_multi_color(sr_backbuffer_t* backbuffer, int16_t x, int16_t y,
 
     int16_t x0 = x;
     int16_t y0 = y;
-    int16_t x1 = x + w;
-    int16_t y1 = y + h;
-
-    sr_fixed_t _x0 = SR_INT32_TO_FIXED(x0);
-    sr_fixed_t _y0 = SR_INT32_TO_FIXED(y0);
-    sr_fixed_t _x1 = SR_INT32_TO_FIXED(x1);
-    sr_fixed_t _y1 = SR_INT32_TO_FIXED(y1);
-
-    sr_fixed_t left0[6] =  { _x0, _y0 };
-    sr_fixed_t left1[6] =  { _x0, _y1 };
-    sr_fixed_t right0[6] = { _x1, _y0 };
-    sr_fixed_t right1[6] = { _x1, _y1 };
+    int16_t x1 = x + w - 1;
+    int16_t y1 = y + h - 1;
 
     int16_t (*interpolate_pair)(sr_backbuffer_t*, int16_t, sr_interpolator_fixed_xy_t*, sr_interpolator_fixed_xy_t*, sr_interpolate_scanline_t, void*);
 
-    switch (sr_clip_rect(backbuffer, &x0, &y0, &x1, &y1, false))
+    switch (sr_scissor_test_rect(backbuffer, x0, y0, x1, y1))
     {
     case clip_accept:
         interpolate_pair = &sr_interpolate_fixed_xy_pair_fast;
@@ -1619,6 +1642,16 @@ void sr_fill_rect_multi_color(sr_backbuffer_t* backbuffer, int16_t x, int16_t y,
     case clip_reject:
         return;
     }
+
+    sr_fixed_t _x0 = SR_INT32_TO_FIXED(x0);
+    sr_fixed_t _y0 = SR_INT32_TO_FIXED(y0);
+    sr_fixed_t _x1 = SR_INT32_TO_FIXED(x1 + 1);
+    sr_fixed_t _y1 = SR_INT32_TO_FIXED(y1 + 1);
+
+    sr_fixed_t left0[6] =  { _x0, _y0 };
+    sr_fixed_t left1[6] =  { _x0, _y1 };
+    sr_fixed_t right0[6] = { _x1, _y0 };
+    sr_fixed_t right1[6] = { _x1, _y1 };
 
     sr_unpack_pixel_argb_fixed(tl, &left0[2], &left0[3], &left0[4], &left0[5]);
     sr_unpack_pixel_argb_fixed(bl, &left1[2], &left1[3], &left1[4], &left1[5]);
@@ -1685,7 +1718,7 @@ void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t n, const sr_f
 
     int16_t (*interpolate_pair)(sr_backbuffer_t*, int16_t, sr_interpolator_fixed_xy_t*, sr_interpolator_fixed_xy_t*, sr_interpolate_scanline_t, void*);
 
-    switch (sr_clip_rect(backbuffer, &_left, &_top, &_right, &_bottom, false))
+    switch (sr_scissor_test_rect(backbuffer, _left, _top, _right, _bottom))
     {
     case clip_accept:
         interpolate_pair = &sr_interpolate_fixed_xy_pair_fast;
@@ -1745,10 +1778,17 @@ void sr_fill_polygon(sr_backbuffer_t* backbuffer, const int16_t* coords, uint16_
         if (y > bottom) { bottom = y; }
     }
 
-    if (sr_clip_rect(backbuffer, &left, &top, &right, &bottom, true) == clip_reject)
+    switch (sr_scissor_test_rect(backbuffer, left, top, right, bottom))
     {
+    case clip_accept:
+        break;
+    case clip_clip:
+        sr_scissor_clip_rect(backbuffer, &left, &top, &right, &bottom);
+        break;
+    case clip_reject:
         return;
     }
+    
     ++right;
     ++bottom;
 
@@ -1963,7 +2003,7 @@ static void sr_interpolate_image(sr_backbuffer_t* backbuffer, int16_t x0, int16_
 {
     int16_t (*interpolate_pair)(sr_backbuffer_t*, int16_t, sr_interpolator_fixed_xy_t*, sr_interpolator_fixed_xy_t*, sr_interpolate_scanline_t, void*);
 
-    switch (sr_clip_rect(backbuffer, &x0, &y0, &x1, &y1, false))
+    switch (sr_scissor_test_rect(backbuffer, x0, y0, x1, y1))
     {
     case clip_accept:
         interpolate_pair = &sr_interpolate_fixed_xy_pair_fast;
@@ -1974,7 +2014,7 @@ static void sr_interpolate_image(sr_backbuffer_t* backbuffer, int16_t x0, int16_
     case clip_reject:
         return;
     }
-
+    
     sr_backbuffer_t* image = info->image;
     sr_fixed_t _src_x0 = SR_INT32_TO_FIXED(image->scissor_x0);
     sr_fixed_t _src_y0 = SR_INT32_TO_FIXED(image->scissor_y0);
@@ -2237,7 +2277,7 @@ void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t length, const char* text
 
     void (*draw_glyph)(sr_backbuffer_t*, int16_t, int16_t, int16_t, int16_t, int16_t, int16_t, int16_t, int16_t, const uint8_t* const, uint16_t, sr_pixel_t);
 
-    switch (sr_clip_rect(backbuffer, &x0, &y0, &x1, &y1, true))
+    switch (sr_scissor_test_rect(backbuffer, x0, y0, x1, y1))
     {
     case clip_accept:
         draw_glyph = &sr_draw_glyph_concat_bitmaps_fast;
