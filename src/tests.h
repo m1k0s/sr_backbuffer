@@ -134,6 +134,12 @@ void test_rect_multi_color(sr_backbuffer_t* backbuffer)
 
 void test_lines(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa)
 {
+    static sr_aa_pixel_t aa_color = { 0 };
+    if (aa_color.color == 0)
+    {
+        sr_aa_pixel_initialize(&aa_color, SR_PIXEL_RED);
+    }
+    
     uint16_t w = (backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1) / 3;
     uint16_t h = (backbuffer->scissor_y1 - backbuffer->scissor_y0 + 1) / 3;
 
@@ -153,7 +159,7 @@ void test_lines(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa)
     int16_t x1 = SR_FIXED_TO_INT32(v1[0]);
     int16_t y1 = SR_FIXED_TO_INT32(v1[1]);
 
-    sr_draw_line(backbuffer, x0, y0, x1, y1, SR_PIXEL_WHITE);
+    sr_draw_aa_line(backbuffer, x0, y0, x1, y1, &aa_color);
 }
 
 void test_shapes(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa)
