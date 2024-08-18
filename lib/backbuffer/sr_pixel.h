@@ -220,10 +220,19 @@ static inline sr_pixel_t sr_pack_pixel_fixed_blend_premult_alpha(sr_fixed_t r_a,
     uint8_t src_g;
     uint8_t src_b;
     sr_unpack_pixel(src, &src_r, &src_g, &src_b);
-    sr_pixel_t inv_A = SR_FIXED_TO_INT32(inv_a);
-    sr_pixel_t R = SR_FIXED_TO_INT32(r_a); R += (((sr_pixel_t)src_r * inv_A) >> 8); R >>= 8 - sr_pixel_size_r;
-    sr_pixel_t G = SR_FIXED_TO_INT32(g_a); G += (((sr_pixel_t)src_g * inv_A) >> 8); G >>= 8 - sr_pixel_size_g;
-    sr_pixel_t B = SR_FIXED_TO_INT32(b_a); B += (((sr_pixel_t)src_b * inv_A) >> 8); B >>= 8 - sr_pixel_size_b;
+    uint32_t inv_A = SR_FIXED_TO_INT32(inv_a);
+    uint32_t src_R = ((uint32_t)src_r * inv_A) >> 8;
+    uint32_t src_G = ((uint32_t)src_g * inv_A) >> 8;
+    uint32_t src_B = ((uint32_t)src_b * inv_A) >> 8;
+    sr_pixel_t R = (sr_pixel_t)SR_FIXED_TO_INT32(r_a);
+    sr_pixel_t G = (sr_pixel_t)SR_FIXED_TO_INT32(g_a);
+    sr_pixel_t B = (sr_pixel_t)SR_FIXED_TO_INT32(b_a);
+    R += (sr_pixel_t)src_R;
+    G += (sr_pixel_t)src_G;
+    B += (sr_pixel_t)src_B;
+    R >>= 8 - sr_pixel_size_r;
+    G >>= 8 - sr_pixel_size_g;
+    B >>= 8 - sr_pixel_size_b;
     sr_pixel_t color = (R << sr_pixel_shift_r) | (G << sr_pixel_shift_g) | (B << sr_pixel_shift_b);
 #if defined(SR_PIXEL_565_SWAP16)
     return __builtin_bswap16(color);
