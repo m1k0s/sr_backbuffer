@@ -103,6 +103,17 @@ void sr_clear(sr_backbuffer_t* backbuffer, sr_pixel_t color);
 void sr_draw_line(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, sr_pixel_t color);
 
 /**
+ *  Draw an antialiased line.
+ *  @param backbuffer   the backbuffer.
+ *  @param x0   the line start x coordinate.
+ *  @param y0   the line start y coordinate.
+ *  @param x1   the line end x coordinate.
+ *  @param y1   the line end y coordinate.
+ *  @param aa_color    the precomputed antialiased color to use for drawing.
+ */
+void sr_draw_aa_line(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, const sr_aa_pixel_t* aa_color);
+
+/**
  *  Draw a horizontal line.
  *  @param backbuffer   the backbuffer.
  *  @param x0   the line start x coordinate.

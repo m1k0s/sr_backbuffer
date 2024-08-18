@@ -1,7 +1,9 @@
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <assert.h>
 #include "sr_backbuffer.h"
+#include "sr_pixel.h"
 
 const uint16_t SR_MAX_POLY_CORNERS = 64;
 
@@ -735,6 +737,104 @@ static void sr_draw_line_noclip(sr_backbuffer_t* backbuffer, int16_t x0, int16_t
     }
 }
 
+static void sr_draw_aa_line_noclip(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, const sr_aa_pixel_t* aa_color)
+{
+    assert(backbuffer != NULL);
+    assert(aa_color != NULL);
+
+    sr_pixel_t color = aa_color->color;
+
+    int16_t dy = y1 - y0;
+    int16_t dx = x1 - x0;
+
+    if (dy == 0)
+    {
+        if (dx < 0) { int16_t tmp = x1; x1 = x0; x0 = tmp; }
+        sr_draw_line_horizontal_noclip(backbuffer, x0, y0, x1, color);
+        return;
+    }
+
+    if (dx == 0)
+    {
+        if (dy < 0) { int16_t tmp = y1; y1 = y0; y0 = tmp; }
+        sr_draw_line_vertical_noclip(backbuffer, x0, y0, y1, color);
+        return;
+    }
+
+    int16_t sy; if (dy < 0) { dy = -dy; sy = -1; } else { sy = 1; }
+    int16_t sx; if (dx < 0) { dx = -dx; sx = -1; } else { sx = 1; }
+
+    assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1);
+    assert(y0 >= backbuffer->scissor_y0 && y1 <= backbuffer->scissor_y1);
+
+    uint8_t* buffer = backbuffer->buffer;
+    buffer += backbuffer->pitch * y0;
+    buffer += sizeof(sr_pixel_t) * x0;
+    int16_t pitch = backbuffer->pitch * sy;
+    int16_t pixel = sizeof(sr_pixel_t) * sx;
+
+    *(sr_pixel_t*)buffer = color;
+
+    if (dx == dy)
+    {
+        pitch += pixel;
+        while (x0 != x1)
+        {
+            x0 += sx;
+            buffer += pitch;
+            *(sr_pixel_t*)buffer = color;
+        }
+        return;
+    }
+
+    sr_fixed_t error = 0;
+
+    if (dx > dy)
+    {
+        sr_fixed_t adjust = SR_INT32_TO_FIXED(dy) / dx;
+
+        while (x0 != x1)
+        {
+            error += adjust;
+            if (error >= SR_FIXED_1)
+            {
+                buffer += pitch;
+                error -= SR_FIXED_1;
+            }
+            x0 += sx;
+            buffer += pixel;
+
+            assert(error > -SR_FIXED_1 && error < SR_FIXED_1);
+            uint32_t e1 = (error & (SR_FIXED_1 - 1)) >> (SR_FIXED_SHIFT - SR_ANTIALIASED_PIXEL_INTENSITY_BITS);
+            uint32_t e0 = SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS - 1 - e1;
+            *(sr_pixel_t*)buffer = sr_pack_aa_pixel_blend(aa_color, e0, *(sr_pixel_t*)buffer);
+            *(sr_pixel_t*)(buffer + pitch) = sr_pack_aa_pixel_blend(aa_color, e1, *(sr_pixel_t*)(buffer + pitch));
+        }
+    }
+    else
+    {
+        sr_fixed_t adjust = SR_INT32_TO_FIXED(dx) / dy;
+
+        while (y0 != y1)
+        {
+            error += adjust;
+            if (error >= SR_FIXED_1)
+            {
+                buffer += pixel;
+                error -= SR_FIXED_1;
+            }
+            y0 += sy;
+            buffer += pitch;
+
+            assert(error > -SR_FIXED_1 && error < SR_FIXED_1);
+            uint32_t e1 = (error & (SR_FIXED_1 - 1)) >> (SR_FIXED_SHIFT - SR_ANTIALIASED_PIXEL_INTENSITY_BITS);
+            uint32_t e0 = SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS - 1 - e1;
+            *(sr_pixel_t*)buffer = sr_pack_aa_pixel_blend(aa_color, e0, *(sr_pixel_t*)buffer);
+            *(sr_pixel_t*)(buffer + pixel) = sr_pack_aa_pixel_blend(aa_color, e1, *(sr_pixel_t*)(buffer + pixel));
+        }
+    }
+}
+
 void sr_draw_line(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, sr_pixel_t color)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
@@ -742,6 +842,15 @@ void sr_draw_line(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x
     if (sr_scissor_clip_line(backbuffer, &x0, &y0, &x1, &y1)) { return; }
 
     sr_draw_line_noclip(backbuffer, x0, y0, x1, y1, color);
+}
+
+void sr_draw_aa_line(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, const sr_aa_pixel_t* aa_color)
+{
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+
+    if (sr_scissor_clip_line(backbuffer, &x0, &y0, &x1, &y1)) { return; }
+
+    sr_draw_aa_line_noclip(backbuffer, x0, y0, x1, y1, aa_color);
 }
 
 void sr_draw_rect(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h, sr_pixel_t color)
