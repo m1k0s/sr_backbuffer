@@ -6,6 +6,7 @@
  */
 
 #include <stdint.h>
+#include <assert.h>
 #include "sr_fixed_point.h"
 
 #ifdef  __cplusplus
@@ -44,6 +45,10 @@ static inline sr_pixel_argb_t sr_pack_pixel_argb(uint8_t r, uint8_t g, uint8_t b
  */
 static inline void sr_unpack_pixel_argb(sr_pixel_argb_t p, uint8_t* r, uint8_t* g, uint8_t* b, uint8_t* a)
 {
+    assert(a != NULL);
+    assert(r != NULL);
+    assert(g != NULL);
+    assert(b != NULL);
     *a = (p & 0xff000000) >> 24;
     *r = (p & 0x00ff0000) >> 16;
     *g = (p & 0x0000ff00) >> 8;
@@ -60,6 +65,10 @@ static inline void sr_unpack_pixel_argb(sr_pixel_argb_t p, uint8_t* r, uint8_t* 
  */
 static inline void sr_unpack_pixel_argb_fixed(sr_pixel_argb_t p, sr_fixed_t* r, sr_fixed_t* g, sr_fixed_t* b, sr_fixed_t* a)
 {
+    assert(a != NULL);
+    assert(r != NULL);
+    assert(g != NULL);
+    assert(b != NULL);
     *a = SR_INT32_TO_FIXED((p & 0xff000000) >> 24);
     *r = SR_INT32_TO_FIXED((p & 0x00ff0000) >> 16);
     *g = SR_INT32_TO_FIXED((p & 0x0000ff00) >> 8);
@@ -134,6 +143,9 @@ static inline sr_pixel_t sr_pack_pixel(uint8_t r, uint8_t g, uint8_t b)
  */
 static inline void sr_unpack_pixel(sr_pixel_t p, uint8_t* r, uint8_t* g, uint8_t* b)
 {
+    assert(r != NULL);
+    assert(g != NULL);
+    assert(b != NULL);
 #if defined(SR_PIXEL_565_SWAP16)
     sr_pixel_t color = __builtin_bswap16(p);
 #else
@@ -176,6 +188,9 @@ static inline sr_pixel_t sr_pack_pixel_fixed(sr_fixed_t r, sr_fixed_t g, sr_fixe
  */
 static inline void sr_unpack_pixel_fixed(sr_pixel_t p, sr_fixed_t* r, sr_fixed_t* g, sr_fixed_t* b)
 {
+    assert(r != NULL);
+    assert(g != NULL);
+    assert(b != NULL);
 #if defined(SR_PIXEL_565_SWAP16)
     sr_pixel_t color = __builtin_bswap16(p);
 #else
