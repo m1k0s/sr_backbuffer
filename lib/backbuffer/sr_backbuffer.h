@@ -15,7 +15,7 @@ extern "C" {
 #endif
 
 /**
- *  Backbuffer type.
+ *  Backbuffer format type.
  */
 typedef enum
 {
@@ -24,6 +24,9 @@ typedef enum
     sr_backbuffer_type_external = 1 << 7    ///< Flag indicating that the bitmap allocation policy is external.
 } sr_backbuffer_type_t;
 
+/**
+ *  The backbuffer.
+ */
 typedef struct
 {
     uint8_t* buffer;    ///< The backbuffer backing memory.
