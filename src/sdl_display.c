@@ -49,7 +49,7 @@ static void sdl_display_present(sr_display_t* display)
     SDL_RenderPresent(sdl_display->renderer);
 }
 
-sr_display_t* sdl_display_create(const char* name, uint16_t width, uint16_t height, sr_display_rotation_t rotation, uint16_t scale)
+sr_display_t* sdl_display_create(const char* name, uint16_t width, uint16_t height, sr_display_rotation_t rotation)
 {
     switch (rotation)
     {
@@ -66,18 +66,20 @@ sr_display_t* sdl_display_create(const char* name, uint16_t width, uint16_t heig
     sdl_display_t* sdl_display = (sdl_display_t*)malloc(sizeof(sdl_display_t));
     assert(sdl_display != NULL);
 
-    SDL_Init(SDL_INIT_EVERYTHING);
+    SDL_SetHint(SDL_HINT_VIDEO_HIGHDPI_DISABLED, "0");
+    SDL_Init(SDL_INIT_VIDEO);
 
-    uint32_t scaled_width = width * scale;
-    uint32_t scaled_height = height * scale;
-    sdl_display->window = SDL_CreateWindow(name, SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, scaled_width, scaled_height, SDL_WINDOW_RESIZABLE);
+    sdl_display->window = SDL_CreateWindow(name, SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, width, height, SDL_WINDOW_RESIZABLE | SDL_WINDOW_SHOWN | SDL_WINDOW_ALLOW_HIGHDPI);
     assert(sdl_display->window != NULL);
-    SDL_SetWindowMinimumSize(sdl_display->window, scaled_width, scaled_height);
+    SDL_SetWindowMinimumSize(sdl_display->window, width, height);
 
     sdl_display->renderer = SDL_CreateRenderer(sdl_display->window, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
     assert(sdl_display->renderer != NULL);
-    SDL_RenderSetLogicalSize(sdl_display->renderer, width, height);
-    SDL_RenderSetIntegerScale(sdl_display->renderer, scale);
+    
+    int render_width;
+    int render_height;
+    SDL_GetRendererOutputSize(sdl_display->renderer, &render_width, &render_height);
+    SDL_RenderSetScale(sdl_display->renderer, (float)render_width / (float)width, (float)render_height / (float)height);
 
     sdl_display->texture = SDL_CreateTexture(
         sdl_display->renderer,
