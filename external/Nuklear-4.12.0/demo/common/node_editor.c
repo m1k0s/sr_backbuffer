@@ -1,9 +1,3 @@
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <math.h>
-#include "nuklear_backbuffer.h"
-
 /* nuklear - v1.00 - public domain */
 /* This is a simple node editor just to show a simple implementation and that
  * it is possible to achieve it with this library. While all nodes inside this
@@ -110,7 +104,7 @@ node_editor_add(struct node_editor *editor, const char *name, struct nk_rect bou
 {
     static int IDs = 0;
     struct node *node;
-//    NK_ASSERT((nk_size)editor->node_count < NK_LEN(editor->node_buf));
+    assert((nk_size)editor->node_count < NK_LEN(editor->node_buf));
     node = &editor->node_buf[editor->node_count++];
     node->ID = IDs++;
     node->value = 0;
@@ -128,7 +122,7 @@ node_editor_link(struct node_editor *editor, int in_id, int in_slot,
     int out_id, int out_slot)
 {
     struct node_link *link;
-//    NK_ASSERT((nk_size)editor->link_count < NK_LEN(editor->links));
+    assert((nk_size)editor->link_count < NK_LEN(editor->links));
     link = &editor->links[editor->link_count++];
     link->input_id = in_id;
     link->input_slot = in_slot;
@@ -150,7 +144,8 @@ node_editor_init(struct node_editor *editor)
     editor->show_grid = nk_true;
 }
 
-int node_editor(struct nk_context *ctx)
+static int
+node_editor(struct nk_context *ctx)
 {
     int n = 0;
     struct nk_rect total_space;
