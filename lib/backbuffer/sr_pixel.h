@@ -250,7 +250,7 @@ static inline sr_pixel_t sr_pack_pixel_fixed_blend_premult_alpha(sr_fixed_t r_a,
 /**
  *  Number of intensity levels for antialiased pixels.
  */
-#define SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS (1 << SR_ANTIALIASED_PIXEL_INTENSITY_BITS)
+#define SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS ((1 << SR_ANTIALIASED_PIXEL_INTENSITY_BITS) + 1)
 
 /**
  *  Antialiased pixel precomputed color information.
@@ -282,10 +282,10 @@ static inline void sr_aa_pixel_initialize(sr_aa_pixel_t* aa_color, sr_pixel_t co
     aa_color->inv_a[0] = SR_FIXED_255;
     for (uint16_t i = 1; i < SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS - 1; ++i)
     {
-        sr_fixed_t a = (i << 8) / (SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS - 1);
-        aa_color->r_a[i] = (r >> 8) * a;
-        aa_color->g_a[i] = (g >> 8) * a;
-        aa_color->b_a[i] = (b >> 8) * a;
+        sr_fixed_t a = (i * (1 << 8)) >> SR_ANTIALIASED_PIXEL_INTENSITY_BITS;
+        aa_color->r_a[i] = ((r + (1 << 8) - 1) >> 8) * a;
+        aa_color->g_a[i] = ((g + (1 << 8) - 1) >> 8) * a;
+        aa_color->b_a[i] = ((b + (1 << 8) - 1) >> 8) * a;
         aa_color->inv_a[i] = SR_INT32_TO_FIXED(256 - a);
     }
     aa_color->r_a[SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS - 1] = r;

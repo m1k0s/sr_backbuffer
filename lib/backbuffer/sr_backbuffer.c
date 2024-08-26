@@ -805,7 +805,7 @@ static void sr_draw_aa_line_noclip(sr_backbuffer_t* backbuffer, int16_t x0, int1
             buffer += pixel;
 
             assert(error > -SR_FIXED_1 && error < SR_FIXED_1);
-            uint32_t e1 = (error & (SR_FIXED_1 - 1)) >> (SR_FIXED_SHIFT - SR_ANTIALIASED_PIXEL_INTENSITY_BITS);
+            uint32_t e1 = ((error & (SR_FIXED_1 - 1)) * SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS) >> SR_FIXED_SHIFT;
             uint32_t e0 = SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS - 1 - e1;
             *(sr_pixel_t*)buffer = sr_pack_aa_pixel_blend(aa_color, e0, *(sr_pixel_t*)buffer);
             *(sr_pixel_t*)(buffer + pitch) = sr_pack_aa_pixel_blend(aa_color, e1, *(sr_pixel_t*)(buffer + pitch));
@@ -827,7 +827,7 @@ static void sr_draw_aa_line_noclip(sr_backbuffer_t* backbuffer, int16_t x0, int1
             buffer += pitch;
 
             assert(error > -SR_FIXED_1 && error < SR_FIXED_1);
-            uint32_t e1 = (error & (SR_FIXED_1 - 1)) >> (SR_FIXED_SHIFT - SR_ANTIALIASED_PIXEL_INTENSITY_BITS);
+            uint32_t e1 = ((error & (SR_FIXED_1 - 1)) * SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS) >> SR_FIXED_SHIFT;
             uint32_t e0 = SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS - 1 - e1;
             *(sr_pixel_t*)buffer = sr_pack_aa_pixel_blend(aa_color, e0, *(sr_pixel_t*)buffer);
             *(sr_pixel_t*)(buffer + pixel) = sr_pack_aa_pixel_blend(aa_color, e1, *(sr_pixel_t*)(buffer + pixel));
