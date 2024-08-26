@@ -343,7 +343,7 @@ void sr_draw_image(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w
 
 /**
  *  Draw text at the specified rect using the supplied font.
- *  @note The supplied rect is used as a scissor rect in the backbuffer and not as a strech-blit target.
+ *  @note The supplied rect is used as a scissor rect in the backbuffer and not as a stretch-blit target.
  *  @param backbuffer   the backbuffer.
  *  @param length   the text length.
  *  @param text the text.
