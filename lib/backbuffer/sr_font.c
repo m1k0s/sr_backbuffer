@@ -1,4 +1,5 @@
 #include <assert.h>
+#include <stdlib.h>
 #include "sr_font.h"
 
 void sr_font_text_size(const sr_font_t* const font, uint16_t length, const char* text, uint16_t* w, uint16_t* h)
@@ -13,12 +14,12 @@ void sr_font_text_size(const sr_font_t* const font, uint16_t length, const char*
     }
 
     assert(text != NULL);
-    
+
     *w = 0;
     *h = font->y_advance;
-    
+
     uint16_t w_line = 0;
-    
+
     for (uint16_t i = 0; i < length; ++i, ++text)
     {
         char c = *text;
@@ -40,7 +41,7 @@ void sr_font_text_size(const sr_font_t* const font, uint16_t length, const char*
         const sr_glyph_t* glyph = &font->glyphs[c - font->first];
         w_line += glyph->x_advance;
     }
-    
+
     if (w_line > *w)
     {
         *w = w_line;

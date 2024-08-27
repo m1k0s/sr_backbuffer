@@ -1,4 +1,5 @@
 #include <stdint.h>
+#include <stdlib.h>
 #include <assert.h>
 #include <string.h>
 
@@ -76,7 +77,7 @@ static void interpolate_line_XYZRGB(sr_backbuffer_t* backbuffer, int16_t x0, int
 
     sr_fixed_t* v = i->v;
 
-    for (; x0 <= x1; ++x0, buffer += sizeof(sr_pixel_t), /*++zbuffer,*/ sr_interpolator_step4(i))
+    for (; x0 <= x1; ++x0, buffer += sizeof(sr_pixel_t), /*++zbuffer,*/ sr_interpolator_fixed_step4(i))
     {
 //        uint16_t z = v[0] >> 15;
 //        if (z <= *zbuffer)
@@ -377,6 +378,8 @@ static void render_mesh(sr_backbuffer_t* backbuffer, sr_backbuffer_t* zbuffer, c
     #endif
 }
 
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunused-function"
 static void render_cube(sr_backbuffer_t* backbuffer, sr_backbuffer_t* zbuffer, const viewport_t* viewport, const light_t* light, sr_fixed_t sina, sr_fixed_t cosa)
 {
     static const sr_fixed_t positions[] = {
@@ -596,6 +599,7 @@ static void render_buckyball(sr_backbuffer_t* backbuffer, sr_backbuffer_t* zbuff
     };
     render_mesh(backbuffer, zbuffer, viewport, light, &buckyball, sina, cosa);
 }
+#pragma clang diagnostic pop
 
 void test_3d(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa)
 {
@@ -639,6 +643,10 @@ void test_3d(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa)
 
 //    sr_clear(zbuffer, SR_PIXEL_WHITE);
 
-    render_cube(backbuffer, zbuffer, &viewport, &light, sina, cosa);
-//    render_buckyball(backbuffer, zbuffer, &viewport, &light, sina, cosa);
+//    render_cube(backbuffer, zbuffer, &viewport, &light, sina, cosa);
+    render_buckyball(backbuffer, zbuffer, &viewport, &light, sina, cosa);
+    viewport.eye[0] -= SR_FIXED_1 * 3;
+    render_buckyball(backbuffer, zbuffer, &viewport, &light, sina, cosa);
+    viewport.eye[0] += SR_FIXED_1 * 6;
+    render_buckyball(backbuffer, zbuffer, &viewport, &light, sina, cosa);
 }

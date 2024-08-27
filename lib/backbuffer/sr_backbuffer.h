@@ -15,7 +15,7 @@ extern "C" {
 #endif
 
 /**
- *  Backbuffer type.
+ *  Backbuffer format type.
  */
 typedef enum
 {
@@ -24,6 +24,9 @@ typedef enum
     sr_backbuffer_type_external = 1 << 7    ///< Flag indicating that the bitmap allocation policy is external.
 } sr_backbuffer_type_t;
 
+/**
+ *  The backbuffer.
+ */
 typedef struct
 {
     uint8_t* buffer;    ///< The backbuffer backing memory.
@@ -101,6 +104,17 @@ void sr_clear(sr_backbuffer_t* backbuffer, sr_pixel_t color);
  *  @param color    the draw color.
  */
 void sr_draw_line(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, sr_pixel_t color);
+
+/**
+ *  Draw an antialiased line.
+ *  @param backbuffer   the backbuffer.
+ *  @param x0   the line start x coordinate.
+ *  @param y0   the line start y coordinate.
+ *  @param x1   the line end x coordinate.
+ *  @param y1   the line end y coordinate.
+ *  @param aa_color    the precomputed antialiased color to use for drawing.
+ */
+void sr_draw_aa_line(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, const sr_aa_pixel_t* aa_color);
 
 /**
  *  Draw a horizontal line.
@@ -329,7 +343,7 @@ void sr_draw_image(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w
 
 /**
  *  Draw text at the specified rect using the supplied font.
- *  @note The supplied rect is used as a scissor rect in the backbuffer and not as a strech-blit target.
+ *  @note The supplied rect is used as a scissor rect in the backbuffer and not as a stretch-blit target.
  *  @param backbuffer   the backbuffer.
  *  @param length   the text length.
  *  @param text the text.

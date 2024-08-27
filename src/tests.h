@@ -1,3 +1,4 @@
+#include <string.h>
 #include "sr_backbuffer.h"
 
 static inline void TR(sr_fixed_t* v, sr_fixed_t tx, sr_fixed_t ty, sr_fixed_t sina, sr_fixed_t cosa)
@@ -125,6 +126,36 @@ void test_rect_multi_color(sr_backbuffer_t* backbuffer)
     }
 }
 
+void test_lines(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa)
+{
+    static sr_aa_pixel_t aa_color = { 0 };
+    if (aa_color.color == 0)
+    {
+        sr_aa_pixel_initialize(&aa_color, SR_PIXEL_RED);
+    }
+    
+    uint16_t w = (backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1) / 3;
+    uint16_t h = (backbuffer->scissor_y1 - backbuffer->scissor_y0 + 1) / 3;
+
+    sr_fixed_t d = SR_INT32_TO_FIXED(w < h ? w : h);
+    
+    sr_fixed_t cx = d + SR_INT32_TO_FIXED(backbuffer->scissor_x0 + 1);
+    sr_fixed_t cy = d + SR_INT32_TO_FIXED(backbuffer->scissor_y0 + 1);
+    
+    sr_fixed_t v0[] = { -d, 0 };
+    sr_fixed_t v1[] = { d,  0 };
+
+    TR(v0, cx, cy, sina, cosa);
+    TR(v1, cx, cy, sina, cosa);
+    
+    int16_t x0 = SR_FIXED_TO_INT32(v0[0]);
+    int16_t y0 = SR_FIXED_TO_INT32(v0[1]);
+    int16_t x1 = SR_FIXED_TO_INT32(v1[0]);
+    int16_t y1 = SR_FIXED_TO_INT32(v1[1]);
+
+    sr_draw_aa_line(backbuffer, x0, y0, x1, y1, &aa_color);
+}
+
 void test_shapes(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa)
 {
     uint16_t w = backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1;
@@ -200,11 +231,12 @@ void test_shapes(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa)
 void test_text(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, const sr_font_t* const font)
 {
     static const char* s = "Hello World!\nSphinx of\nblack quartz\njudge my vow";
-	static uint16_t s_length = strlen(s);
+	static uint16_t s_length = 0;
     static uint16_t s_width = 0;
     static uint16_t s_height = 0;
-    if (s_width == 0)
+    if (s_length == 0)
     {
+        s_length = (uint16_t)strlen(s);
         sr_font_text_size(font, s_length, s, &s_width, &s_height);
     }
 
