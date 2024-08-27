@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <assert.h>
 #include "sr_backbuffer.h"
+#include "sr_fixed_point.h"
 #include "sr_pixel.h"
 
 const uint16_t SR_MAX_POLY_CORNERS = 64;
@@ -1513,139 +1514,84 @@ void sr_fill_arc(sr_backbuffer_t* backbuffer, int16_t cx, int16_t cy, uint16_t r
     sr_fill_polygon(backbuffer, coords, count << 1, color);
 }
 
-static bool sr_sort_vertices_vertically(const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2, bool ccw, const sr_fixed_t** top, const sr_fixed_t** middle, const sr_fixed_t** bottom)
+static void sr_interpolate_line_XY_color(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, void* data)
 {
-    sr_fixed_t y0 = v0[1];
-    sr_fixed_t y1 = v1[1];
-    sr_fixed_t y2 = v2[1];
-    bool middle_is_left;
+    assert(backbuffer != NULL);
 
-    // Sort verts vertically (Chris Hecker style)
-    if (y0 < y1)
-    {
-        if (y2 < y0) // y2 < y0 < y1
-        { *top = v2; *middle = v0; *bottom = v1; middle_is_left = !ccw; }
-        else // y0 < y2
-        {
-            if (y1 < y2) // y0 < y1 < y2
-            { *top = v0; *middle = v1; *bottom = v2; middle_is_left = !ccw; }
-            else // y0 < y2 < y1
-            { *top = v0; *middle = v2; *bottom = v1; middle_is_left = ccw; }
-        }
-    }
-    else // y1 < y0
-    {
-        if (y2 < y1) // y2 < y1 < y0
-        { *top = v2; *middle = v1; *bottom = v0; middle_is_left = ccw; }
-        else // y1 < y2
-        {
-            if (y0 < y2) // y1 < y0 < y2
-            { *top = v1; *middle = v0; *bottom = v2; middle_is_left = ccw; }
-            else // y1 < y2 < y0
-            { *top = v1; *middle = v2; *bottom = v0; middle_is_left = !ccw; }
-        }
-    }
+    int16_t dx = x1 - x0;
+    assert(dx >= 0);
+    
+    assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1 + 1);
+    assert(y0 >= backbuffer->scissor_y0 && y0 <= backbuffer->scissor_y1);
 
-    return middle_is_left;
+    sr_pixel_t color = (sr_pixel_t)(size_t)data;
+
+    uint8_t* buffer = backbuffer->buffer;
+    buffer += backbuffer->pitch * y0;
+    buffer += sizeof(sr_pixel_t) * x0;
+
+    sr_pixel_t* b = (sr_pixel_t*)buffer;
+    int16_t n = (dx + 7) >> 3;
+    switch (dx & 7)
+    {
+    case 0: do{ *b++ = color;
+    case 7:     *b++ = color;
+    case 6:     *b++ = color;
+    case 5:     *b++ = color;
+    case 4:     *b++ = color;
+    case 3:     *b++ = color;
+    case 2:     *b++ = color;
+    case 1:     *b++ = color;
+            } while (--n > 0);
+    }
 }
 
-void sr_fill_triangle(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, sr_pixel_t color)
+void sr_fill_triangle(sr_backbuffer_t* backbuffer, uint16_t check, int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, sr_pixel_t color)
 {
-    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
-
     sr_fixed_t v0[2] = { SR_INT32_TO_FIXED(x0), SR_INT32_TO_FIXED(y0) };
     sr_fixed_t v1[2] = { SR_INT32_TO_FIXED(x1), SR_INT32_TO_FIXED(y1) };
     sr_fixed_t v2[2] = { SR_INT32_TO_FIXED(x2), SR_INT32_TO_FIXED(y2) };
-    bool ccw = (x0 - x1) * (y2 - y1) - (y0 - y1) * (x2 - x1) <= 0;
-
-    const sr_fixed_t* top;
-    const sr_fixed_t* middle;
-    const sr_fixed_t* bottom;
-    bool middle_is_left = sr_sort_vertices_vertically(v0, v1, v2, ccw, &top, &middle, &bottom);
-
-    // Calculate bounding rect
-    int16_t _left = x0;
-    int16_t _right = x0;
-    if (x1 < _left) { _left = x1; } else if (x1 > _right) { _right = x1; }
-    if (x2 < _left) { _left = x2; } else if (x2 > _right) { _right = x2; }
-    int16_t _top = (int16_t)SR_FIXED_TO_INT32(top[1]);
-    int16_t _bottom = (int16_t)SR_FIXED_TO_INT32(bottom[1]);
-
-    void (*draw_line_horizontal)(sr_backbuffer_t*, int16_t, int16_t, int16_t, sr_pixel_t);
-
-    switch (sr_scissor_test_rect(backbuffer, _left, _top, _right, _bottom))
-    {
-    case clip_accept:
-        draw_line_horizontal = &sr_draw_line_horizontal_noclip;
-        break;
-    case clip_clip:
-        draw_line_horizontal = &sr_draw_line_horizontal;
-        break;
-    case clip_reject:
-        return;
-    }
-
-    sr_interpolator_fixed_xy_t top_bottom; sr_interpolator_fixed_xy_initialize(&top_bottom, 2, top, bottom);
-    sr_interpolator_fixed_xy_t top_middle; sr_interpolator_fixed_xy_initialize(&top_middle, 2, top, middle);
-    sr_interpolator_fixed_xy_t middle_bottom; sr_interpolator_fixed_xy_initialize(&middle_bottom, 2, middle, bottom);
-    sr_interpolator_fixed_xy_t* left;
-    sr_interpolator_fixed_xy_t* right;
-
-    if (middle_is_left)
-    { left = &top_middle; right = &top_bottom; }
-    else
-    { left = &top_bottom; right = &top_middle; }
-
-    for (int16_t height = top_middle.i.s[1]; height--; sr_interpolator_fixed_xy_step(left), sr_interpolator_fixed_xy_step(right))
-    {
-        int16_t x0 = (int16_t)left->i.v[0];
-        int16_t x1 = (int16_t)right->i.v[0] - 1;
-        if (x0 > x1) { continue; }
-
-        assert(left->i.v[1] == right->i.v[1]);
-        int16_t y = (int16_t)left->i.v[1];
-        draw_line_horizontal(backbuffer, x0, y, x1, color);
-    }
-
-    if (middle_is_left)
-    { left = &middle_bottom; right = &top_bottom; }
-    else
-    { left = &top_bottom; right = &middle_bottom; }
-
-    for (int16_t height = middle_bottom.i.s[1]; height--; sr_interpolator_fixed_xy_step(left), sr_interpolator_fixed_xy_step(right))
-    {
-        int16_t x0 = (int16_t)left->i.v[0];
-        int16_t x1 = (int16_t)right->i.v[0] - 1;
-        if (x0 > x1) { continue; }
-
-        assert(left->i.v[1] == right->i.v[1]);
-        int16_t y = (int16_t)left->i.v[1];
-        draw_line_horizontal(backbuffer, x0, y, x1, color);
-    }
+    sr_interpolate_triangle(backbuffer, check, 2, v0, v1, v2, &sr_interpolate_line_XY_color, (void*)(size_t)color);
 }
 
 static int16_t sr_interpolate_fixed_xy_pair_noclip(sr_backbuffer_t* backbuffer, int16_t height, sr_interpolator_fixed_xy_t* i0, sr_interpolator_fixed_xy_t* i1, sr_interpolate_scanline_t interpolate_scanline, void* data)
 {
     if (height <= 0) { return 0; }
 
-    assert(i0->i.n >= 2 && i1->i.n >= 2);
     uint16_t n = i0->i.n;
-    sr_fixed_t* v0 = &i0->i.v[2];
-    sr_fixed_t* v1 = &i1->i.v[2];
-
-    for (; height--; sr_interpolator_fixed_xy_step(i0), sr_interpolator_fixed_xy_step(i1))
+    if (n > 0)
     {
-        int16_t x0 = (int16_t)i0->i.v[0];
-        int16_t x1 = (int16_t)i1->i.v[0] - 1;
-        if (x0 > x1) { continue; }
+        sr_fixed_t* v0 = &i0->i.v[2];
+        sr_fixed_t* v1 = &i1->i.v[2];
+        for (; height--; sr_interpolator_fixed_xy_step(i0), sr_interpolator_fixed_xy_step(i1))
+        {
+            int16_t x0 = (int16_t)i0->i.v[0];
+            int16_t x1 = (int16_t)i1->i.v[0];
+            if (x0 == x1) { continue; }
 
-        sr_interpolator_fixed_t i; sr_interpolator_fixed_initialize(&i, n, x1 - x0 + 1, v0, v1);
+            sr_interpolator_fixed_t i; sr_interpolator_fixed_initialize(&i, n, x1 - x0, v0, v1);
 
-        assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1);
-        assert(i0->i.v[1] == i1->i.v[1]);
-        int16_t y = (int16_t)i0->i.v[1];
-        assert(y >= backbuffer->scissor_y0 && y <= backbuffer->scissor_y1);
-        interpolate_scanline(backbuffer, x0, y, x1, &i, data);
+            assert(x0 >= backbuffer->scissor_x0 && x1 - 1 <= backbuffer->scissor_x1);
+            assert(i0->i.v[1] == i1->i.v[1]);
+            int16_t y = (int16_t)i0->i.v[1];
+            assert(y >= backbuffer->scissor_y0 && y <= backbuffer->scissor_y1);
+            interpolate_scanline(backbuffer, x0, y, x1 - 1, &i, data);
+        }
+    }
+    else
+    {
+        for (; height--; sr_interpolator_fixed_xy_step(i0), sr_interpolator_fixed_xy_step(i1))
+        {
+            int16_t x0 = (int16_t)i0->i.v[0];
+            int16_t x1 = (int16_t)i1->i.v[0];
+            if (x0 == x1) { continue; }
+
+            assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1 + 1);
+            assert(i0->i.v[1] == i1->i.v[1]);
+            int16_t y = (int16_t)i0->i.v[1];
+            assert(y >= backbuffer->scissor_y0 && y <= backbuffer->scissor_y1);
+            interpolate_scanline(backbuffer, x0, y, x1, NULL, data);
+        }
     }
 
     return 0;
@@ -1798,9 +1744,100 @@ void sr_fill_rect_multi_color(sr_backbuffer_t* backbuffer, int16_t x, int16_t y,
     interpolate_pair(backbuffer, h, &left, &right, interpolate, NULL);
 }
 
-void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t n, const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2, sr_interpolate_scanline_t interpolate_scanline, void* data)
+static void sr_interpolate_edge_intersect(sr_fixed_t* v, const sr_fixed_t* v0, const sr_fixed_t* v1, sr_fixed_t b0, sr_fixed_t b1, uint16_t n)
+{
+    assert(v != NULL);
+    assert(v0 != NULL);
+    assert(v1 != NULL);
+
+    sr_fixed_t d = b1 - b0;
+    assert(d != 0);
+    
+    b0 = SR_FIXED_DIV(b0, d);
+    b1 = SR_FIXED_DIV(b1, d);
+    
+    SR_DUFFS_INIT(n);
+    switch (n & 7)
+    {
+    case 0: SR_DUFFS_PRE *v++ = SR_FIXED_MUL(*v0++, b1) - SR_FIXED_MUL(*v1++, b0);
+    case 7:              *v++ = SR_FIXED_MUL(*v0++, b1) - SR_FIXED_MUL(*v1++, b0);
+    case 6:              *v++ = SR_FIXED_MUL(*v0++, b1) - SR_FIXED_MUL(*v1++, b0);
+    case 5:              *v++ = SR_FIXED_MUL(*v0++, b1) - SR_FIXED_MUL(*v1++, b0);
+    case 4:              *v++ = SR_FIXED_MUL(*v0++, b1) - SR_FIXED_MUL(*v1++, b0);
+    case 3:              *v++ = SR_FIXED_MUL(*v0++, b1) - SR_FIXED_MUL(*v1++, b0);
+    case 2:              *v++ = SR_FIXED_MUL(*v0++, b1) - SR_FIXED_MUL(*v1++, b0);
+    case 1:              *v   = SR_FIXED_MUL(*v0  , b1) - SR_FIXED_MUL(*v1  , b0); SR_DUFFS_POST
+    }
+}
+
+static void sr_interpolate_triangle_clip_corner(sr_backbuffer_t* backbuffer, uint16_t check, uint16_t n, const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2, sr_fixed_t b0, sr_fixed_t b1, sr_fixed_t b2, sr_interpolate_scanline_t interpolate_scanline, void* data)
+{
+    sr_fixed_t v01[n];
+    sr_interpolate_edge_intersect(v01, v0, v1, b0, b1, n);
+
+    sr_fixed_t v02[n];
+    sr_interpolate_edge_intersect(v02, v0, v2, b0, b2, n);
+
+    if (b0 <= 0)
+    {
+        sr_interpolate_triangle(backbuffer, check, n, v0, v01, v02, interpolate_scanline, data);
+    }
+    else
+    {
+        sr_interpolate_triangle(backbuffer, check, n, v01, v1, v2, interpolate_scanline, data);
+        sr_interpolate_triangle(backbuffer, check, n, v01, v2, v02, interpolate_scanline, data);
+    }
+}
+
+void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t check, uint16_t n, const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2, sr_interpolate_scanline_t interpolate_scanline, void* data)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+
+    const uint16_t clip_bounds = 4;
+    const uint16_t clip_mask = (1 << clip_bounds) - 1;
+
+    for (uint16_t i = 0, bit = 1; ((check & clip_mask) != clip_mask) && (i < clip_bounds); ++i, bit <<= 1)
+    {
+        if ((check & bit) == 0)
+        {
+            sr_fixed_t b, b0, b1, b2;
+            switch (i)
+            {
+            case 0: b = SR_INT32_TO_FIXED(backbuffer->scissor_x0);     b0 = b - v0[0]; b1 = b - v1[0]; b2 = b - v2[0]; break;
+            case 1: b = SR_INT32_TO_FIXED(backbuffer->scissor_y0);     b0 = b - v0[1]; b1 = b - v1[1]; b2 = b - v2[1]; break;
+            case 2: b = SR_INT32_TO_FIXED(backbuffer->scissor_x1 + 1); b0 = v0[0] - b; b1 = v1[0] - b; b2 = v2[0] - b; break;
+            case 3: b = SR_INT32_TO_FIXED(backbuffer->scissor_y1 + 1); b0 = v0[1] - b; b1 = v1[1] - b; b2 = v2[1] - b; break;
+            default: assert(false); return;
+            }
+            check |= bit;
+            // At least one vert outside bound; clip.
+            int corner = 0;
+            if (b0 > 0) { corner += 1; }
+            if (b1 > 0) { corner += 2; }
+            if (b2 > 0) { corner += 4; }
+            switch (corner)
+            {
+            case 0:
+                // All verts inside bound; trivial accept.
+                break;
+            case 1:
+            case 6:
+                sr_interpolate_triangle_clip_corner(backbuffer, check, n, v0, v1, v2, b0, b1, b2, interpolate_scanline, data);
+                return;
+            case 2:
+            case 5:
+                sr_interpolate_triangle_clip_corner(backbuffer, check, n, v1, v2, v0, b1, b2, b0, interpolate_scanline, data);
+                return;
+            case 3:
+            case 4:
+                sr_interpolate_triangle_clip_corner(backbuffer, check, n, v2, v0, v1, b2, b0, b1, interpolate_scanline, data);
+                return;
+            default /* 7 */:
+                // All verts outside bound; trivial reject.
+                return;
+            }
+        }
+    }
 
     int16_t x0 = ceil_fixed28_4(v0[0] >> (SR_FIXED_SHIFT - 4));
     int16_t y0 = ceil_fixed28_4(v0[1] >> (SR_FIXED_SHIFT - 4));
@@ -1813,30 +1850,32 @@ void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t n, const sr_f
     const sr_fixed_t* top;
     const sr_fixed_t* middle;
     const sr_fixed_t* bottom;
-    bool middle_is_left = sr_sort_vertices_vertically(v0, v1, v2, ccw, &top, &middle, &bottom);
+    bool middle_is_left;
 
-    // Calculate bounding rect
-    int16_t _left = x0;
-    int16_t _right = x0;
-    if (x1 < _left) { _left = x1; } else if (x1 > _right) { _right = x1; }
-    if (x2 < _left) { _left = x2; } else if (x2 > _right) { _right = x2; }
-    int16_t _top = y0;
-    int16_t _bottom = y0;
-    if (y1 < _top) { _top = y1; } else if (y1 > _bottom) { _bottom = y1; }
-    if (y2 < _top) { _top = y2; } else if (y2 > _bottom) { _bottom = y2; }
-
-    int16_t (*interpolate_pair)(sr_backbuffer_t*, int16_t, sr_interpolator_fixed_xy_t*, sr_interpolator_fixed_xy_t*, sr_interpolate_scanline_t, void*);
-
-    switch (sr_scissor_test_rect(backbuffer, _left, _top, _right, _bottom))
+    // Sort verts vertically (Chris Hecker style)
+    if (y0 < y1)
     {
-    case clip_accept:
-        interpolate_pair = &sr_interpolate_fixed_xy_pair_noclip;
-        break;
-    case clip_clip:
-        interpolate_pair = &sr_interpolate_fixed_xy_pair;
-        break;
-    case clip_reject:
-        return;
+        if (y2 < y0) // y2 < y0 < y1
+        { top = v2; middle = v0; bottom = v1; middle_is_left = !ccw; }
+        else // y0 < y2
+        {
+            if (y1 < y2) // y0 < y1 < y2
+            { top = v0; middle = v1; bottom = v2; middle_is_left = !ccw; }
+            else // y0 < y2 < y1
+            { top = v0; middle = v2; bottom = v1; middle_is_left = ccw; }
+        }
+    }
+    else // y1 < y0
+    {
+        if (y2 < y1) // y2 < y1 < y0
+        { top = v2; middle = v1; bottom = v0; middle_is_left = ccw; }
+        else // y1 < y2
+        {
+            if (y0 < y2) // y1 < y0 < y2
+            { top = v1; middle = v0; bottom = v2; middle_is_left = ccw; }
+            else // y1 < y2 < y0
+            { top = v1; middle = v2; bottom = v0; middle_is_left = !ccw; }
+        }
     }
 
     sr_interpolator_fixed_xy_t top_bottom; sr_interpolator_fixed_xy_initialize(&top_bottom, n, top, bottom);
@@ -1850,16 +1889,15 @@ void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t n, const sr_f
     else
     { left = &top_bottom; right = &top_middle; }
 
-    int16_t clip_step = interpolate_pair(backbuffer, top_middle.i.s[1], left, right, interpolate_scanline, data);
+    sr_interpolate_fixed_xy_pair_noclip(backbuffer, top_middle.i.s[1], left, right, interpolate_scanline, data);
 
-    if (clip_step) { sr_interpolator_fixed_xy_long_step(&top_bottom, clip_step); }
 
     if (middle_is_left)
     { left = &middle_bottom; right = &top_bottom; }
     else
     { left = &top_bottom; right = &middle_bottom; }
 
-    interpolate_pair(backbuffer, middle_bottom.i.s[1], left, right, interpolate_scanline, data);
+    sr_interpolate_fixed_xy_pair_noclip(backbuffer, middle_bottom.i.s[1], left, right, interpolate_scanline, data);
 }
 
 void sr_fill_polygon(sr_backbuffer_t* backbuffer, const int16_t* coords, uint16_t count, sr_pixel_t color)

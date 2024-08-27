@@ -91,7 +91,7 @@ NK_API void nk_backbuffer_render(struct nk_context* context, sr_backbuffer_t* ba
             break; }
         case NK_COMMAND_TRIANGLE_FILLED: {
             const struct nk_command_triangle_filled* t = (const struct nk_command_triangle_filled *)cmd;
-            sr_fill_triangle(backbuffer, t->a.x, t->a.y, t->b.x, t->b.y, t->c.x, t->c.y, nk_color_to_pixel(&t->color));
+            sr_fill_triangle(backbuffer, 0, t->a.x, t->a.y, t->b.x, t->b.y, t->c.x, t->c.y, nk_color_to_pixel(&t->color));
             break; }
         case NK_COMMAND_POLYGON: {
             const struct nk_command_polygon* p = (const struct nk_command_polygon*)cmd;
