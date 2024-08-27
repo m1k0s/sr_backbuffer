@@ -19,12 +19,6 @@ void test_interpolation(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
     sr_fixed_t d2 = SR_FIXED_MUL(d, SR_FLOAT_TO_FIXED(0.866f));
     sr_fixed_t cx = w - d;
     sr_fixed_t cy = h - d;
-    {
-        extern sr_fixed_t eye_x;
-        extern sr_fixed_t eye_y;
-        cx = w - d - eye_x * 150;
-        cy = h - d - eye_y * 150;
-    }
 
     sr_fixed_t v0[] = {  0, -d2, SR_FIXED_255, 0, 0 };
     sr_fixed_t v1[] = {  d,  d2, 0, SR_FIXED_255, 0 };
