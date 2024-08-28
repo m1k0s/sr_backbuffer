@@ -60,6 +60,7 @@
 		F7988CA82C7FD9050009E0CA /* SDL2-backbuffer.entitlements */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.entitlements; path = "SDL2-backbuffer.entitlements"; sourceTree = "<group>"; };
 		F7988CAA2C7FDB880009E0CA /* ReadMe.txt */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text; name = ReadMe.txt; path = "external/SDL2-2.30.6/ReadMe.txt"; sourceTree = "<group>"; };
 		F7988CAB2C7FDB880009E0CA /* License.txt */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text; name = License.txt; path = "external/SDL2-2.30.6/License.txt"; sourceTree = "<group>"; };
+		F7988CAC2C7FDEF70009E0CA /* LICENSE */ = {isa = PBXFileReference; lastKnownFileType = text; name = LICENSE; path = "external/Nuklear-4.12.0/LICENSE"; sourceTree = "<group>"; };
 		F79905ED2B38307200BAD48A /* sr_backbuffer_interpolators.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = sr_backbuffer_interpolators.h; path = lib/backbuffer/sr_backbuffer_interpolators.h; sourceTree = "<group>"; };
 		F7A4AB882B35A5B900B0C239 /* tests_nuklear.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = tests_nuklear.h; path = src/tests_nuklear.h; sourceTree = "<group>"; };
 		F7E9657A2B3C3C6600D65DC5 /* org_01.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = org_01.h; path = src/fonts/org_01.h; sourceTree = "<group>"; };
@@ -176,6 +177,7 @@
 		F7988C8C2C7B27F30009E0CA /* Nuklear-4.12.0 */ = {
 			isa = PBXGroup;
 			children = (
+				F7988CAC2C7FDEF70009E0CA /* LICENSE */,
 				F7988C8E2C7B28200009E0CA /* demo */,
 				F7988C8D2C7B28090009E0CA /* nuklear.h */,
 			);
