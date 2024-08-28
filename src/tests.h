@@ -169,10 +169,6 @@ void test_lines(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa)
     int16_t x1 = SR_FIXED_TO_INT32(v1[0]);
     int16_t y1 = SR_FIXED_TO_INT32(v1[1]);
 
-    extern bool toggle;
-    if (toggle)
-    sr_draw_line(backbuffer, x0, y0, x1, y1, aa_color.color);
-    else
     sr_draw_aa_line(backbuffer, x0, y0, x1, y1, &aa_color);
 }
 
