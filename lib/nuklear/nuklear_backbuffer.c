@@ -45,28 +45,28 @@ NK_API void nk_backbuffer_render(struct nk_context* context, sr_backbuffer_t* ba
             break; }
         case NK_COMMAND_LINE: {
             const struct nk_command_line* l = (const struct nk_command_line *)cmd;
-            sr_draw_line(backbuffer, l->begin.x, l->begin.y, l->end.x, l->end.y, nk_color_to_pixel(&l->color));
+            sr_draw_line(backbuffer, SR_CLIP_CHECKED_NONE, l->begin.x, l->begin.y, l->end.x, l->end.y, nk_color_to_pixel(&l->color));
             break; }
         case NK_COMMAND_RECT: {
             const struct nk_command_rect* r = (const struct nk_command_rect *)cmd;
             if (r->rounding == 0)
             {
-                sr_draw_rect(backbuffer, r->x, r->y, r->w, r->h, nk_color_to_pixel(&r->color));
+                sr_draw_rect(backbuffer, SR_CLIP_CHECKED_NONE, r->x, r->y, r->w, r->h, nk_color_to_pixel(&r->color));
             }
             else
             {
-                sr_draw_rect_rounded(backbuffer, r->x, r->y, r->w, r->h, r->rounding, nk_color_to_pixel(&r->color));
+                sr_draw_rect_rounded(backbuffer, SR_CLIP_CHECKED_NONE, r->x, r->y, r->w, r->h, r->rounding, nk_color_to_pixel(&r->color));
             }
             break; }
         case NK_COMMAND_RECT_FILLED: {
             const struct nk_command_rect_filled* r = (const struct nk_command_rect_filled *)cmd;
             if (r->rounding == 0)
             {
-                sr_fill_rect(backbuffer, r->x, r->y, r->w, r->h, nk_color_to_pixel(&r->color));
+                sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, r->x, r->y, r->w, r->h, nk_color_to_pixel(&r->color));
             }
             else
             {
-                sr_fill_rect_rounded(backbuffer, r->x, r->y, r->w, r->h, r->rounding, nk_color_to_pixel(&r->color));
+                sr_fill_rect_rounded(backbuffer, SR_CLIP_CHECKED_NONE, r->x, r->y, r->w, r->h, r->rounding, nk_color_to_pixel(&r->color));
             }
             break; }
         case NK_COMMAND_RECT_MULTI_COLOR: {
@@ -75,62 +75,62 @@ NK_API void nk_backbuffer_render(struct nk_context* context, sr_backbuffer_t* ba
             sr_pixel_argb_t tr = sr_pack_pixel_argb(r->top.r, r->top.g, r->top.b, r->top.a);
             sr_pixel_argb_t bl = sr_pack_pixel_argb(r->bottom.r, r->bottom.g, r->bottom.b, r->bottom.a);
             sr_pixel_argb_t br = sr_pack_pixel_argb(r->right.r, r->right.g, r->right.b, r->right.a);
-            sr_fill_rect_multi_color(backbuffer, r->x, r->y, r->w, r->h, tl, tr, bl, br);
+            sr_fill_rect_multi_color(backbuffer, SR_CLIP_CHECKED_NONE, r->x, r->y, r->w, r->h, tl, tr, bl, br);
             break; }
         case NK_COMMAND_CIRCLE: {
             const struct nk_command_circle* c = (const struct nk_command_circle *)cmd;
-            sr_draw_circle(backbuffer, c->x, c->y, c->w, c->h, nk_color_to_pixel(&c->color));
+            sr_draw_circle(backbuffer, SR_CLIP_CHECKED_NONE, c->x, c->y, c->w, c->h, nk_color_to_pixel(&c->color));
             break; }
         case NK_COMMAND_CIRCLE_FILLED: {
             const struct nk_command_circle_filled* c = (const struct nk_command_circle_filled *)cmd;
-            sr_fill_circle(backbuffer, c->x, c->y, c->w, c->h, nk_color_to_pixel(&c->color));
+            sr_fill_circle(backbuffer, SR_CLIP_CHECKED_NONE, c->x, c->y, c->w, c->h, nk_color_to_pixel(&c->color));
             break; }
         case NK_COMMAND_TRIANGLE: {
             const struct nk_command_triangle* t = (const struct nk_command_triangle*)cmd;
-            sr_draw_triangle(backbuffer, t->a.x, t->a.y, t->b.x, t->b.y, t->c.x, t->c.y, nk_color_to_pixel(&t->color));
+            sr_draw_triangle(backbuffer, SR_CLIP_CHECKED_NONE, t->a.x, t->a.y, t->b.x, t->b.y, t->c.x, t->c.y, nk_color_to_pixel(&t->color));
             break; }
         case NK_COMMAND_TRIANGLE_FILLED: {
             const struct nk_command_triangle_filled* t = (const struct nk_command_triangle_filled *)cmd;
-            sr_fill_triangle(backbuffer, 0, t->a.x, t->a.y, t->b.x, t->b.y, t->c.x, t->c.y, nk_color_to_pixel(&t->color));
+            sr_fill_triangle(backbuffer, SR_CLIP_CHECKED_NONE, t->a.x, t->a.y, t->b.x, t->b.y, t->c.x, t->c.y, nk_color_to_pixel(&t->color));
             break; }
         case NK_COMMAND_POLYGON: {
             const struct nk_command_polygon* p = (const struct nk_command_polygon*)cmd;
-            sr_draw_polygon(backbuffer, &p->points[0].x, p->point_count * 2, nk_color_to_pixel(&p->color));
+            sr_draw_polygon(backbuffer, SR_CLIP_CHECKED_NONE, &p->points[0].x, p->point_count * 2, nk_color_to_pixel(&p->color));
             break; }
         case NK_COMMAND_POLYGON_FILLED: {
             const struct nk_command_polygon_filled* p = (const struct nk_command_polygon_filled *)cmd;
-            sr_fill_polygon(backbuffer, &p->points[0].x, p->point_count * 2, nk_color_to_pixel(&p->color));
+            sr_fill_polygon(backbuffer, SR_CLIP_CHECKED_NONE, &p->points[0].x, p->point_count * 2, nk_color_to_pixel(&p->color));
             break; }
         case NK_COMMAND_POLYLINE: {
             const struct nk_command_polyline* p = (const struct nk_command_polyline *)cmd;
-            sr_draw_polyline(backbuffer, &p->points[0].x, p->point_count * 2, nk_color_to_pixel(&p->color));
+            sr_draw_polyline(backbuffer, SR_CLIP_CHECKED_NONE, &p->points[0].x, p->point_count * 2, nk_color_to_pixel(&p->color));
             break; }
         case NK_COMMAND_TEXT: {
             const struct nk_command_text* t = (const struct nk_command_text*)cmd;
             const sr_font_t* const f = (const sr_font_t* const)t->font->userdata.ptr;
-            sr_draw_text(backbuffer, t->length, t->string, t->x, t->y + f->baseline, t->w, 0, f, nk_color_to_pixel(&t->foreground));
+            sr_draw_text(backbuffer, SR_CLIP_CHECKED_NONE, t->length, t->string, t->x, t->y + f->baseline, t->w, 0, f, nk_color_to_pixel(&t->foreground));
             break; }
         case NK_COMMAND_ARC: {
             const struct nk_command_arc* a = (const struct nk_command_arc *)cmd;
             sr_fixed_t a_min = SR_FIXED_MUL(SR_FLOAT_TO_FIXED(a->a[0]), SR_FIXED_TO_DEG);
             sr_fixed_t a_max = SR_FIXED_MUL(SR_FLOAT_TO_FIXED(a->a[1]), SR_FIXED_TO_DEG);
-            sr_draw_arc_closed(backbuffer, a->cx, a->cy, a->r, a_min, a_max, nk_color_to_pixel(&a->color));
+            sr_draw_arc_closed(backbuffer, SR_CLIP_CHECKED_NONE, a->cx, a->cy, a->r, a_min, a_max, nk_color_to_pixel(&a->color));
             break; }
         case NK_COMMAND_ARC_FILLED: {
             const struct nk_command_arc* a = (const struct nk_command_arc *)cmd;
             sr_fixed_t a_min = SR_FIXED_MUL(SR_FLOAT_TO_FIXED(a->a[0]), SR_FIXED_TO_DEG);
             sr_fixed_t a_max = SR_FIXED_MUL(SR_FLOAT_TO_FIXED(a->a[1]), SR_FIXED_TO_DEG);
-            sr_fill_arc(backbuffer, a->cx, a->cy, a->r, a_min, a_max, nk_color_to_pixel(&a->color));
+            sr_fill_arc(backbuffer, SR_CLIP_CHECKED_NONE, a->cx, a->cy, a->r, a_min, a_max, nk_color_to_pixel(&a->color));
             break; }
         case NK_COMMAND_CURVE: {
             const struct nk_command_curve* c = (const struct nk_command_curve *)cmd;
-            sr_draw_curve(backbuffer, c->begin.x, c->begin.y, c->ctrl[0].x, c->ctrl[0].y, c->ctrl[1].x, c->ctrl[1].y, c->end.x, c->end.y, nk_color_to_pixel(&c->color));
+            sr_draw_curve(backbuffer, SR_CLIP_CHECKED_NONE, c->begin.x, c->begin.y, c->ctrl[0].x, c->ctrl[0].y, c->ctrl[1].x, c->ctrl[1].y, c->end.x, c->end.y, nk_color_to_pixel(&c->color));
             break; }
         case NK_COMMAND_IMAGE: {
             const struct nk_command_image* i = (const struct nk_command_image *)cmd;
             sr_backbuffer_t* image = (sr_backbuffer_t*)i->img.handle.ptr;
             sr_scissor(image, i->img.region[0], i->img.region[1], i->img.region[2], i->img.region[3]);
-            sr_draw_image(backbuffer, i->x, i->y, i->w, i->h, image, nk_color_to_pixel(&i->col));
+            sr_draw_image(backbuffer, SR_CLIP_CHECKED_NONE, i->x, i->y, i->w, i->h, image, nk_color_to_pixel(&i->col));
             break; }
         default:
             break;

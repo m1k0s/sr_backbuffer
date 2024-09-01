@@ -47,7 +47,7 @@ void setup(void)
 
     pixmap = sr_pixmap_create(gear_width + 4, gear_height + 4, NULL);
     sr_clear(pixmap, SR_PIXEL_CYAN);
-    sr_draw_image(pixmap, 2, 2, bitmap->width, bitmap->height, bitmap, SR_PIXEL_MAGENTA);
+    sr_draw_image(pixmap, SR_CLIP_CHECKED_ALL, 2, 2, bitmap->width, bitmap->height, bitmap, SR_PIXEL_MAGENTA);
 
     test_nuklear_setup(font);
 }
@@ -154,7 +154,7 @@ void render(const state_t* state, uint32_t delta_ms)
         snprintf(buffer, sizeof(buffer), "%4d", (int32_t)(state->fps + 0.5f));
         uint16_t w, h;
         sr_font_text_size(font, 4, buffer, &w, &h);
-        sr_draw_text(backbuffer, 4, buffer, backbuffer->scissor_x1 - w, backbuffer->scissor_y0 + font->baseline, w, h, font, SR_PIXEL_YELLOW);
+        sr_draw_text(backbuffer, SR_CLIP_CHECKED_ALL, 4, buffer, backbuffer->scissor_x1 - w, backbuffer->scissor_y0 + font->baseline, w, h, font, SR_PIXEL_YELLOW);
     }
 
     sr_display_present(display);
