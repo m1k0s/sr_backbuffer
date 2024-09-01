@@ -576,7 +576,7 @@ void sr_draw_line_vertical(sr_backbuffer_t* backbuffer, uint16_t checked, int16_
     sr_draw_line_vertical_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x0, y0, y1, color);
 }
 
-static bool sr_scissor_clip_line(sr_backbuffer_t* backbuffer, int16_t* x0, int16_t* y0, int16_t* x1, int16_t* y1)
+static bool sr_scissor_clip_line(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t* x0, int16_t* y0, int16_t* x1, int16_t* y1)
 {
     assert(backbuffer != NULL);
 
@@ -586,32 +586,42 @@ static bool sr_scissor_clip_line(sr_backbuffer_t* backbuffer, int16_t* x0, int16
     int16_t y_max = backbuffer->scissor_y1;
 
     // Cohen-Sutherland line clipping
-    enum
+    int clipcode0 = SR_CLIP_CHECKED_NONE;
+    int clipcode1 = SR_CLIP_CHECKED_NONE;
+
+    if ((checked & SR_CLIP_CHECKED_LEFT) == 0)
     {
-        clip_none = 0,
-        clip_left = 1,
-        clip_right = 2,
-        clip_bottom = 4,
-        clip_top = 8
-    };
+        if (*x0 < x_min) { clipcode0 |= SR_CLIP_CHECKED_LEFT; }
+        if (*x1 < x_min) { clipcode1 |= SR_CLIP_CHECKED_LEFT; }
+    }
 
-    int clipcode0 = clip_none;
-    if (*x0 < x_min) { clipcode0 |= clip_left; } else if (*x0 > x_max) { clipcode0 |= clip_right; }
-    if (*y0 < y_min) { clipcode0 |= clip_top; } else if (*y0 > y_max) { clipcode0 |= clip_bottom; }
+    if ((checked & SR_CLIP_CHECKED_TOP) == 0)
+    {
+        if (*y0 < y_min) { clipcode0 |= SR_CLIP_CHECKED_TOP; }
+        if (*y1 < y_min) { clipcode1 |= SR_CLIP_CHECKED_TOP; }
+    }
 
-    int clipcode1 = clip_none;
-    if (*x1 < x_min) { clipcode1 |= clip_left; } else if (*x1 > x_max) { clipcode1 |= clip_right; }
-    if (*y1 < y_min) { clipcode1 |= clip_top; } else if (*y1 > y_max) { clipcode1 |= clip_bottom; }
+    if ((checked & SR_CLIP_CHECKED_RIGHT) == 0)
+    {
+        if (*x0 > x_max) { clipcode0 |= SR_CLIP_CHECKED_RIGHT; }
+        if (*x1 > x_max) { clipcode1 |= SR_CLIP_CHECKED_RIGHT; }
+    }
+
+    if ((checked & SR_CLIP_CHECKED_BOTTOM) == 0)
+    {
+        if (*y0 > y_max) { clipcode0 |= SR_CLIP_CHECKED_BOTTOM; }
+        if (*y1 > y_max) { clipcode1 |= SR_CLIP_CHECKED_BOTTOM; }
+    }
 
     for (;;)
     {
-        if (clipcode0 == clip_none && clipcode1 == clip_none)
+        if (clipcode0 == SR_CLIP_CHECKED_NONE && clipcode1 == SR_CLIP_CHECKED_NONE)
         {
             // Trivial accept
             return false;
         }
 
-        if ((clipcode0 & clipcode1) != clip_none)
+        if ((clipcode0 & clipcode1) != SR_CLIP_CHECKED_NONE)
         {
             // Trivial reject
             return true;
@@ -620,30 +630,30 @@ static bool sr_scissor_clip_line(sr_backbuffer_t* backbuffer, int16_t* x0, int16
         int clipcode = clipcode0 != 0 ? clipcode0 : clipcode1;
         int16_t x, y;
 
-        if (clipcode & clip_left)
+        if (clipcode & SR_CLIP_CHECKED_LEFT)
         {
             y = *y0 + (*y1 - *y0) * (x_min - *x0) / (*x1 - *x0);
             x = x_min;
         }
-        else if (clipcode & clip_right)
+        else if (clipcode & SR_CLIP_CHECKED_RIGHT)
         {
             y = *y0 + (*y1 - *y0) * (x_max - *x0) / (*x1 - *x0);
             x = x_max;
         }
-        else if (clipcode & clip_top)
+        else if (clipcode & SR_CLIP_CHECKED_TOP)
         {
             x = *x0 + (*x1 - *x0) * (y_min - *y0) / (*y1 - *y0);
             y = y_min;
         }
-        else //if (clipcode & clip_bottom)
+        else //if (clipcode & SR_CLIP_CHECKED_BOTTOM)
         {
             x = *x0 + (*x1 - *x0) * (y_max - *y0) / (*y1 - *y0);
             y = y_max;
         }
 
-        int new_clipcode = clip_none;
-        if (x < x_min) { new_clipcode |= clip_left; } else if (x > x_max) { new_clipcode |= clip_right; }
-        if (y < y_min) { new_clipcode |= clip_top; } else if (y > y_max) { new_clipcode |= clip_bottom; }
+        int new_clipcode = SR_CLIP_CHECKED_NONE;
+        if (x < x_min) { new_clipcode |= SR_CLIP_CHECKED_LEFT; } else if (x > x_max) { new_clipcode |= SR_CLIP_CHECKED_RIGHT; }
+        if (y < y_min) { new_clipcode |= SR_CLIP_CHECKED_TOP; } else if (y > y_max) { new_clipcode |= SR_CLIP_CHECKED_BOTTOM; }
 
         if (clipcode == clipcode0)
         {
@@ -854,7 +864,7 @@ void sr_draw_line(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
-    if (sr_scissor_clip_line(backbuffer, &x0, &y0, &x1, &y1)) { return; }
+    if (sr_scissor_clip_line(backbuffer, checked, &x0, &y0, &x1, &y1)) { return; }
 
     sr_draw_line_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x0, y0, x1, y1, color);
 }
@@ -863,7 +873,7 @@ void sr_draw_aa_line(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, 
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
-    if (sr_scissor_clip_line(backbuffer, &x0, &y0, &x1, &y1)) { return; }
+    if (sr_scissor_clip_line(backbuffer, checked, &x0, &y0, &x1, &y1)) { return; }
 
     sr_draw_aa_line_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x0, y0, x1, y1, aa_color);
 }
@@ -1809,7 +1819,7 @@ void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t checked, uint
             default: assert(false); return;
             }
             checked |= bit;
-            // At least one vert outside bound; clip.
+            // If at least one vert outside bound, clip.
             int corner = 0;
             if (b0 > 0) { corner += 1; }
             if (b1 > 0) { corner += 2; }
