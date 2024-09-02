@@ -1908,6 +1908,16 @@ void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t checked, uint
     { left = &top_bottom; right = &middle_bottom; }
 
     sr_interpolate_fixed_xy_pair_noclip(backbuffer, SR_CLIP_CHECKED_ALL, middle_bottom.i.s[1], left, right, interpolate_scanline, data);
+
+//    if (x0 > backbuffer->scissor_x1) x0 = backbuffer->scissor_x1;
+//    if (x1 > backbuffer->scissor_x1) x1 = backbuffer->scissor_x1;
+//    if (x2 > backbuffer->scissor_x1) x2 = backbuffer->scissor_x1;
+//    if (y0 > backbuffer->scissor_y1) y0 = backbuffer->scissor_y1;
+//    if (y1 > backbuffer->scissor_y1) y1 = backbuffer->scissor_y1;
+//    if (y2 > backbuffer->scissor_y1) y2 = backbuffer->scissor_y1;
+//    sr_draw_line_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x0, y0, x1, y1, SR_PIXEL_CYAN);
+//    sr_draw_line_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x1, y1, x2, y2, SR_PIXEL_CYAN);
+//    sr_draw_line_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x2, y2, x0, y0, SR_PIXEL_CYAN);
 }
 
 void sr_fill_polygon(sr_backbuffer_t* backbuffer, uint16_t checked, const int16_t* coords, uint16_t count, sr_pixel_t color)
