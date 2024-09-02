@@ -49,11 +49,6 @@ typedef struct
 #define SR_CLIP_CHECKED_NONE    0x0
 
 /**
- *  No clip bounds checked yet - full clipping.
- */
-#define SR_CLIP_CHECKED_NONE    0x0
-
-/**
  *  Left clip bound checked.
  */
 #define SR_CLIP_CHECKED_LEFT    0x1
