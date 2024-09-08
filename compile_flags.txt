@@ -7,4 +7,4 @@ lib/nuklear
 -I
 external/Nuklear-4.12.0
 -I
-SDL2.framework/Headers
+external/SDL2-2.30.6
