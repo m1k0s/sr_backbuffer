@@ -1,3 +1,4 @@
+#include <stdlib.h>
 #include <assert.h>
 #include "sr_pixel.h"
 #include "sdl_display.h"
@@ -98,10 +99,10 @@ sr_display_t* sdl_display_create(const char* name, uint16_t width, uint16_t heig
     );
     assert(sdl_display->texture != NULL);
 
-    sr_display_t* display = sr_display_alloc(&sdl_display_destroy, &sdl_display_present);
+    sr_display_t* display = sr_display_create(&sdl_display_destroy, &sdl_display_present, &malloc, &free);
     assert(display != NULL);
 
-    display->backbuffer = sr_pixmap_create(width, height, NULL);
+    display->backbuffer = sr_pixmap_create(width, height, NULL, &malloc, &free);
     assert(display->backbuffer != NULL);
 
     display->data = sdl_display;

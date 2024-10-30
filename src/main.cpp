@@ -43,9 +43,9 @@ void setup(void)
     sr_clear(backbuffer, sr_pack_pixel(20, 24, 24));
     sr_scissor(backbuffer, 16, 16, backbuffer->width - 2 * 16, backbuffer->height - 2 * 16);
 
-    bitmap = sr_bitmap_create(gear_width, gear_height, (uint8_t*)gear_bits);
+    bitmap = sr_bitmap_create(gear_width, gear_height, (uint8_t*)gear_bits, &malloc, &free);
 
-    pixmap = sr_pixmap_create(gear_width + 4, gear_height + 4, NULL);
+    pixmap = sr_pixmap_create(gear_width + 4, gear_height + 4, NULL, &malloc, &free);
     sr_clear(pixmap, SR_PIXEL_CYAN);
     sr_draw_image(pixmap, SR_CLIP_CHECKED_ALL, 2, 2, bitmap->width, bitmap->height, bitmap, SR_PIXEL_MAGENTA);
 

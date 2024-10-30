@@ -6,11 +6,9 @@
  */
 
 #include <stdint.h>
-#include <stdlib.h>
 #include <assert.h>
 #include "sr_fixed_point.h"
 #include "sr_pixel.h"
-#include "sr_backbuffer.h"
 
 #ifdef  __cplusplus
 extern "C" {

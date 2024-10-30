@@ -1,5 +1,4 @@
 #include <assert.h>
-#include <stdlib.h>
 #include "sr_font.h"
 
 void sr_font_text_size(const sr_font_t* const font, uint16_t length, const char* text, uint16_t* w, uint16_t* h)

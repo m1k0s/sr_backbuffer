@@ -33,6 +33,7 @@ typedef struct sr_display_t
 
     void (*destroy)(struct sr_display_t*);  ///< Internal function pointer used by sr_display_destroy.
     void (*present)(struct sr_display_t*);  ///< Internal function pointer used by sr_display_present.
+    void (*free)(void*);                    ///< Internal function pointer used to free any allocated memory
 } sr_display_t;
 
 typedef void (*sr_display_destroy_t)(sr_display_t*);
@@ -42,9 +43,11 @@ typedef void (*sr_display_present_t)(sr_display_t*);
  *	Allocate a display container and initialise the destroy & present function pointers.
  *  @param destroy  function pointer used by sr_display_destroy.
  *  @param present  function pointer used by sr_display_present.
+ *  @param alloc  function pointer used to allocate memory.
+ *  @param free  function pointer used to free memory.
  *  @return the newly allocated display container.
  */
-sr_display_t* sr_display_alloc(sr_display_destroy_t destroy, sr_display_present_t present);
+sr_display_t* sr_display_create(sr_display_destroy_t destroy, sr_display_present_t present, sr_backbuffer_allocate_t alloc, sr_backbuffer_free_t free);
 
 /**
  *	Destroy & de-allocate the supplied display.
