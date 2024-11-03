@@ -1069,10 +1069,9 @@ void sr_fill_circle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, in
     int32_t fa2 = 4 * a2;
     int32_t fb2 = 4 * b2;
 
-    int16_t y_last = b;
-
     int32_t s = 2 * b2 + a2 * (1 - 2 * b);
     {
+        int16_t y_last = b;
         int16_t x, x_1, y;
         for (x = 0, x_1 = x - 1, y = b; b2 * x <= a2 * y; ++x, ++x_1)
         {
@@ -1270,7 +1269,8 @@ void sr_fill_rect_rounded(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t
     int16_t line;
 
     int16_t dec = 3 - 2 * radius;
-    for (x = 0, y = radius; x <= y; ++x)
+    int16_t x_1;
+    for (x = 0, x_1 = x - 1, y = radius; x <= y; ++x, ++x_1)
     {
         if (y < y_last)
         {
@@ -1278,17 +1278,12 @@ void sr_fill_rect_rounded(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t
             // very likely to have multiple steps in x before advancing y.
             // Only draw the segment when y changes. Note x increments in
             // every iteration so it is sufficient to just use x-1.
-            --x;
-
             line = _y0 - y_last;
-            draw_line_horizontal(backbuffer, checked, _x0 - x, line, _x0, color);
-            draw_line_horizontal(backbuffer, checked, _x1, line, _x1 + x, color);
-
+            draw_line_horizontal(backbuffer, checked, _x0 - x_1, line, _x0, color);
+            draw_line_horizontal(backbuffer, checked, _x1, line, _x1 + x_1, color);
             line = _y1 + y_last;
-            draw_line_horizontal(backbuffer, checked, _x0 - x, line, _x0, color);
-            draw_line_horizontal(backbuffer, checked, _x1, line, _x1 + x, color);
-
-            ++x;
+            draw_line_horizontal(backbuffer, checked, _x0 - x_1, line, _x0, color);
+            draw_line_horizontal(backbuffer, checked, _x1, line, _x1 + x_1, color);
             y_last = y;
         }
 
@@ -1307,15 +1302,13 @@ void sr_fill_rect_rounded(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t
     if (y < y_last)
     {
         // Draw the last segment if the loop exited and y advanced.
-        --x;
-
         line = _y0 - y_last;
-        draw_line_horizontal(backbuffer, checked, _x0 - x, line, _x0, color);
-        draw_line_horizontal(backbuffer, checked, _x1, line, _x1 + x, color);
+        draw_line_horizontal(backbuffer, checked, _x0 - x_1, line, _x0, color);
+        draw_line_horizontal(backbuffer, checked, _x1, line, _x1 + x_1, color);
 
         line = _y1 + y_last;
-        draw_line_horizontal(backbuffer, checked, _x0 - x, line, _x0, color);
-        draw_line_horizontal(backbuffer, checked, _x1, line, _x1 + x, color);
+        draw_line_horizontal(backbuffer, checked, _x0 - x_1, line, _x0, color);
+        draw_line_horizontal(backbuffer, checked, _x1, line, _x1 + x_1, color);
     }
 }
 
