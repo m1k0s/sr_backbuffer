@@ -4,7 +4,8 @@
 
 void sr_font_text_size(const sr_font_t* const font, uint16_t length, const char* text, uint16_t* w, uint16_t* h)
 {
-    assert(font != NULL);
+    assert(w != NULL);
+    assert(h != NULL);
 
     if (length == 0)
     {
@@ -13,6 +14,7 @@ void sr_font_text_size(const sr_font_t* const font, uint16_t length, const char*
         return;
     }
 
+    assert(font != NULL);
     assert(text != NULL);
 
     *w = 0;

@@ -6,6 +6,7 @@
  */
 
 #include <stdint.h>
+#include <stddef.h>
 #include "sr_fixed_point.h"
 #include "sr_pixel.h"
 #include "sr_font.h"
