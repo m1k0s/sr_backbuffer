@@ -52,8 +52,8 @@
 		F79849672B129850009123FE /* sr_backbuffer.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = sr_backbuffer.h; path = lib/backbuffer/sr_backbuffer.h; sourceTree = "<group>"; };
 		F798496B2B136B02009123FE /* sr_display.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = sr_display.c; path = lib/backbuffer/sr_display.c; sourceTree = "<group>"; };
 		F798496C2B136B02009123FE /* sr_display.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = sr_display.h; path = lib/backbuffer/sr_display.h; sourceTree = "<group>"; };
-		F798496E2B137792009123FE /* sdl_display.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = sdl_display.h; path = src/sdl_display.h; sourceTree = "<group>"; };
-		F798496F2B137792009123FE /* sdl_display.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = sdl_display.c; path = src/sdl_display.c; sourceTree = "<group>"; };
+		F798496E2B137792009123FE /* sdl_display.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = sdl_display.h; sourceTree = "<group>"; };
+		F798496F2B137792009123FE /* sdl_display.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = sdl_display.c; sourceTree = "<group>"; };
 		F79849722B137E04009123FE /* config.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = config.h; path = src/config.h; sourceTree = "<group>"; };
 		F79849732B137E04009123FE /* gear.xbm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text; name = gear.xbm; path = src/gear.xbm; sourceTree = "<group>"; };
 		F7988C8D2C7B28090009E0CA /* nuklear.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = nuklear.h; path = "external/Nuklear-4.12.0/nuklear.h"; sourceTree = "<group>"; };
@@ -97,6 +97,15 @@
 			name = nuklear;
 			sourceTree = "<group>";
 		};
+		F778D6FB2CDE0F2600C258CA /* sdl_display */ = {
+			isa = PBXGroup;
+			children = (
+				F798496F2B137792009123FE /* sdl_display.c */,
+				F798496E2B137792009123FE /* sdl_display.h */,
+			);
+			path = sdl_display;
+			sourceTree = "<group>";
+		};
 		F79849372B1290F0009123FE = {
 			isa = PBXGroup;
 			children = (
@@ -133,8 +142,6 @@
 				F79849722B137E04009123FE /* config.h */,
 				F79849732B137E04009123FE /* gear.xbm */,
 				F79849552B129794009123FE /* main.cpp */,
-				F798496F2B137792009123FE /* sdl_display.c */,
-				F798496E2B137792009123FE /* sdl_display.h */,
 				F79849542B129794009123FE /* tests.h */,
 				F79849562B129794009123FE /* tests_3d.h */,
 				F7A4AB882B35A5B900B0C239 /* tests_nuklear.h */,
@@ -146,6 +153,7 @@
 			isa = PBXGroup;
 			children = (
 				F79849602B129841009123FE /* backbuffer */,
+				F778D6FB2CDE0F2600C258CA /* sdl_display */,
 				F777EC062B1BA50A00CD1D70 /* nuklear */,
 			);
 			name = lib;
