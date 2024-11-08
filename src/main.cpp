@@ -35,7 +35,7 @@ void setup(void)
 {
     button_init();
 
-    display = sdl_display_create(SCREEN_NAME, SCREEN_WIDTH, SCREEN_HEIGHT, display_rotation);
+    display = sdl_display_create(SCREEN_NAME, SCREEN_WIDTH, SCREEN_HEIGHT, display_rotation, &malloc, &free);
 
     assert(display != NULL);
     sr_backbuffer_t* backbuffer = display->backbuffer;
