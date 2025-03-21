@@ -294,20 +294,20 @@ static inline void sr_interpolator_fixed_xy_long_step(sr_interpolator_fixed_xy_t
     }
 }
 
-sr_backbuffer_t* sr_bitmap_create(uint16_t w, uint16_t h, uint8_t* bitmap_data, sr_backbuffer_allocate_t alloc, sr_backbuffer_free_t free)
+sr_backbuffer_t* sr_bitmap_create(uint16_t w, uint16_t h, uint8_t* bitmap_data, sr_allocator_t allocator, sr_allocator_t backbuffer_allocator)
 {
     if (w == 0 || h == 0) { return NULL; }
 
-    assert(alloc != NULL);
-    assert(free != NULL);
-    sr_backbuffer_t* bitmap = (sr_backbuffer_t*)alloc(sizeof(sr_backbuffer_t));
+    assert(allocator.allocate != NULL);
+    sr_backbuffer_t* bitmap = (sr_backbuffer_t*)allocator.allocate(sizeof(sr_backbuffer_t));
     assert(bitmap != NULL);
 
     bitmap->width = w;
     bitmap->height = h;
     bitmap->pitch = (bitmap->width + 7) / 8;
     bitmap->type = sr_backbuffer_type_bitmap;
-    bitmap->free = free;
+    bitmap->allocator = allocator;
+    bitmap->backbuffer_allocator = backbuffer_allocator;
 
     if (bitmap_data != NULL)
     {
@@ -316,7 +316,8 @@ sr_backbuffer_t* sr_bitmap_create(uint16_t w, uint16_t h, uint8_t* bitmap_data, 
     }
     else
     {
-        bitmap->buffer = (uint8_t*)alloc(bitmap->pitch * bitmap->height);
+        assert(backbuffer_allocator.allocate != NULL);
+        bitmap->buffer = (uint8_t*)backbuffer_allocator.allocate(bitmap->pitch * bitmap->height);
         assert(bitmap->buffer != NULL);
     }
 
@@ -325,13 +326,12 @@ sr_backbuffer_t* sr_bitmap_create(uint16_t w, uint16_t h, uint8_t* bitmap_data, 
     return bitmap;
 }
 
-sr_backbuffer_t* sr_pixmap_create(uint16_t w, uint16_t h, uint8_t* pixmap_data, sr_backbuffer_allocate_t alloc, sr_backbuffer_free_t free)
+sr_backbuffer_t* sr_pixmap_create(uint16_t w, uint16_t h, uint8_t* pixmap_data, sr_allocator_t allocator, sr_allocator_t backbuffer_allocator)
 {
     if (w == 0 || h == 0) { return NULL; }
 
-    assert(alloc != NULL);
-    assert(free != NULL);
-    sr_backbuffer_t* pixmap = (sr_backbuffer_t*)alloc(sizeof(sr_backbuffer_t));
+    assert(allocator.allocate != NULL);
+    sr_backbuffer_t* pixmap = (sr_backbuffer_t*)allocator.allocate(sizeof(sr_backbuffer_t));
     assert(pixmap != NULL);
 
     pixmap->width = w;
@@ -341,7 +341,8 @@ sr_backbuffer_t* sr_pixmap_create(uint16_t w, uint16_t h, uint8_t* pixmap_data, 
     assert(pitch < (1 << (sizeof(int16_t) * 8 - 1)));
     pixmap->pitch = (uint16_t)pitch;
     pixmap->type = sr_backbuffer_type_pixmap;
-    pixmap->free = free;
+    pixmap->allocator = allocator;
+    pixmap->backbuffer_allocator = backbuffer_allocator;
 
     if (pixmap_data != NULL)
     {
@@ -350,7 +351,8 @@ sr_backbuffer_t* sr_pixmap_create(uint16_t w, uint16_t h, uint8_t* pixmap_data, 
     }
     else
     {
-        pixmap->buffer = (uint8_t*)alloc(pixmap->pitch * pixmap->height);
+        assert(backbuffer_allocator.allocate != NULL);
+        pixmap->buffer = (uint8_t*)backbuffer_allocator.allocate(pixmap->pitch * pixmap->height);
         assert(pixmap->buffer != NULL);
     }
 
@@ -362,15 +364,16 @@ sr_backbuffer_t* sr_pixmap_create(uint16_t w, uint16_t h, uint8_t* pixmap_data, 
 void sr_backbuffer_destroy(sr_backbuffer_t* backbuffer)
 {
     assert(backbuffer != NULL);
-    assert(backbuffer->free != NULL);
 
     if ((backbuffer->type & sr_backbuffer_type_external) == 0)
     {
         assert(backbuffer->buffer != NULL);
-        (backbuffer->free)(backbuffer->buffer);
+        assert(backbuffer->backbuffer_allocator.free != NULL);
+        backbuffer->backbuffer_allocator.free(backbuffer->buffer);
     }
 
-    (backbuffer->free)(backbuffer);
+    assert(backbuffer->allocator.free != NULL);
+    backbuffer->allocator.free(backbuffer);
 }
 
 void sr_scissor_reset(sr_backbuffer_t* backbuffer)

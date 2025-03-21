@@ -39,6 +39,7 @@
 		F73DC0C52C8E011D0019A104 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		F777EC082B1CD2B900CD1D70 /* nuklear_backbuffer.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = nuklear_backbuffer.c; path = lib/nuklear/nuklear_backbuffer.c; sourceTree = "<group>"; };
 		F777EC0A2B1CDBF900CD1D70 /* nuklear_backbuffer.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = nuklear_backbuffer.h; path = lib/nuklear/nuklear_backbuffer.h; sourceTree = "<group>"; };
+		F78F892A2D8E1BB300828A19 /* sr_allocator.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = sr_allocator.h; path = lib/backbuffer/sr_allocator.h; sourceTree = "<group>"; };
 		F79849402B1290F0009123FE /* SDL2-backbuffer.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "SDL2-backbuffer.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		F79849542B129794009123FE /* tests.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = tests.h; path = src/tests.h; sourceTree = "<group>"; };
 		F79849552B129794009123FE /* main.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = main.cpp; path = src/main.cpp; sourceTree = "<group>"; };
@@ -162,6 +163,7 @@
 		F79849602B129841009123FE /* backbuffer */ = {
 			isa = PBXGroup;
 			children = (
+				F78F892A2D8E1BB300828A19 /* sr_allocator.h */,
 				F79905ED2B38307200BAD48A /* sr_backbuffer_interpolators.h */,
 				F79849622B129850009123FE /* sr_backbuffer.c */,
 				F79849672B129850009123FE /* sr_backbuffer.h */,

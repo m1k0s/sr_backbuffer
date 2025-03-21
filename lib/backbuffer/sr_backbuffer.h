@@ -7,6 +7,7 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include "sr_allocator.h"
 #include "sr_fixed_point.h"
 #include "sr_pixel.h"
 #include "sr_font.h"
@@ -43,11 +44,9 @@ typedef struct
 
     sr_backbuffer_type_t type;  ///< The backbuffer type.
 
-    void (*free)(void*);  ///< Internal function pointer used to free any allocated memory
+    sr_allocator_t allocator;              ///< Allocator details.
+    sr_allocator_t backbuffer_allocator;   ///< Backbuffer allocator details (or NULL).
 } sr_backbuffer_t;
-
-typedef void* (*sr_backbuffer_allocate_t)(size_t size);
-typedef void (*sr_backbuffer_free_t)(void* pointer);
 
 /**
  *  No clip bounds checked yet - full clipping.
@@ -85,11 +84,11 @@ typedef void (*sr_backbuffer_free_t)(void* pointer);
  *  @param w    width in pixels.
  *  @param h    height in pixels.
  *  @param bitmap_data    the bitmap data pointer if the source data is already known, or NULL .
- *  @param alloc  function pointer used to allocate memory.
- *  @param free  function pointer used to free memory.
+ *  @param allocator    the general allocator to use.
+ *  @param backbuffer_allocator    the backbuffer memory allocator to use (can be different to allocator).
  *  @return the newly created bitmap.
  */
-sr_backbuffer_t* sr_bitmap_create(uint16_t w, uint16_t h, uint8_t* bitmap_data, sr_backbuffer_allocate_t alloc, sr_backbuffer_free_t free);
+sr_backbuffer_t* sr_bitmap_create(uint16_t w, uint16_t h, uint8_t* bitmap_data, sr_allocator_t allocator, sr_allocator_t backbuffer_allocator);
 
 /**
  *  Create a backbuffer representing a pixmap of the specified size.
@@ -98,11 +97,11 @@ sr_backbuffer_t* sr_bitmap_create(uint16_t w, uint16_t h, uint8_t* bitmap_data, 
  *  @param w    width in pixels.
  *  @param h    height in pixels.
  *  @param pixmap_data    the pixmap data pointer if the source data is already known, or NULL.
- *  @param alloc  function pointer used to allocate memory.
- *  @param free  function pointer used to free memory.
+ *  @param allocator    the allocator to use.
+ *  @param backbuffer_allocator    the backbuffer memory allocator to use (can be different to allocator).
  *  @return the newly created pixmap.
  */
-sr_backbuffer_t* sr_pixmap_create(uint16_t w, uint16_t h, uint8_t* pixmap_data, sr_backbuffer_allocate_t alloc, sr_backbuffer_free_t free);
+sr_backbuffer_t* sr_pixmap_create(uint16_t w, uint16_t h, uint8_t* pixmap_data, sr_allocator_t allocator, sr_allocator_t backbuffer_allocator);
 
 /**
  *  Destroy the supplied backbuffer.
