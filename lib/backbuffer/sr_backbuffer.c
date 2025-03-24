@@ -899,6 +899,8 @@ void sr_draw_rect(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int1
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
     if (w == 0 || h == 0) { return; }
+    assert(w < 0x8000);
+    assert(h < 0x8000);
 
     int16_t x0 = x;
     int16_t y0 = y;
@@ -939,6 +941,8 @@ void sr_fill_rect(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int1
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
     if (w == 0 || h == 0) { return; }
+    assert(w < 0x8000);
+    assert(h < 0x8000);
 
     int16_t x0 = x;
     int16_t y0 = y;
@@ -1129,6 +1133,8 @@ void sr_draw_rect_rounded(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
     if (w == 0 || h == 0) { return; }
+    assert(w < 0x8000);
+    assert(h < 0x8000);
 
     uint16_t size = w < h ? w : h;
 
@@ -1216,6 +1222,8 @@ void sr_fill_rect_rounded(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
     if (w == 0 || h == 0) { return; }
+    assert(w < 0x8000);
+    assert(h < 0x8000);
 
     uint16_t s = w < h ? w : h;
 
@@ -1434,6 +1442,7 @@ void sr_draw_arc(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t cx, int1
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
     if (radius == 0) { return; }
+    assert(radius < 0x8000);
 
     int16_t coords[SR_MAX_POLY_CORNERS << 1];
     uint16_t count = sr_compute_arc_polygon(coords, cx, cy, radius, a_min, a_max, false);
@@ -1446,6 +1455,7 @@ void sr_draw_arc_closed(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t c
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
     if (radius == 0) { return; }
+    assert(radius < 0x8000);
 
     int16_t coords[SR_MAX_POLY_CORNERS << 1];
     uint16_t count = sr_compute_arc_polygon(coords, cx, cy, radius, a_min, a_max, false);
@@ -1548,6 +1558,7 @@ void sr_fill_arc(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t cx, int1
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
     if (radius == 0) { return; }
+    assert(radius < 0x8000);
 
     int16_t coords[SR_MAX_POLY_CORNERS << 1];
     uint16_t count = sr_compute_arc_polygon(coords, cx, cy, radius, a_min, a_max, true);
