@@ -23,7 +23,7 @@ static void lcd_display_present(sr_display_t* display)
     lcd_push_colors((sr_pixel_t*)display->backbuffer->buffer, display->backbuffer->width * display->backbuffer->height);
 }
 
-sr_display_t* lcd_display_create(sr_display_rotation_t rotation)
+sr_display_t* lcd_display_create(sr_display_rotation_t rotation, sr_backbuffer_allocate_t alloc, sr_backbuffer_free_t free)
 {
     lcd_init();
 
@@ -40,10 +40,10 @@ sr_display_t* lcd_display_create(sr_display_rotation_t rotation)
     uint16_t pitch = sizeof(sr_pixel_t) * width;
     uint8_t* buffer = (uint8_t*)heap_caps_malloc(pitch * height, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
 
-    sr_display_t* display = sr_display_create(&lcd_display_destroy, &lcd_display_present, &malloc, &free);
+    sr_display_t* display = sr_display_create(&lcd_display_destroy, &lcd_display_present, alloc, free);
     assert(display != NULL);
 
-    display->backbuffer = sr_pixmap_create(width, height, buffer, &malloc, &free);
+    display->backbuffer = sr_pixmap_create(width, height, buffer, alloc, free);
     assert(display->backbuffer != NULL);
 
     return display;

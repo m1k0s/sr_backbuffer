@@ -39,7 +39,7 @@ void setup(void)
 
     button_init();
 
-    display = lcd_display_create(display_rotation);
+    display = lcd_display_create(display_rotation, &malloc, &free);
 
     assert(display != NULL);
     sr_backbuffer_t* backbuffer = display->backbuffer;
