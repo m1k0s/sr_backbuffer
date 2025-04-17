@@ -2118,9 +2118,10 @@ static void sr_interpolate_line_XYUV_pixmap_bilinear(sr_backbuffer_t* backbuffer
     sr_fixed_t sy = i->v[1];
     uint16_t sy0 = SR_FIXED_TO_INT32(sy);
     src0 += src_pitch * sy0;
+    uint8_t* src1 = src0; if (sy0 < pixmap->scissor_y1) { src1 += src_pitch; }
+
     uint16_t v0 = (sy >> 8) & 0xff;
     uint16_t v1 = 0xff - v0;
-    uint8_t* src1 = src0; if (sy0 < pixmap->scissor_y1) { src1 += src_pitch; }
 
     // Dont step the interpolator directly; we are just after U
     // in pixmap coords so only step U; saves an add per pixel.
@@ -2129,14 +2130,6 @@ static void sr_interpolate_line_XYUV_pixmap_bilinear(sr_backbuffer_t* backbuffer
 
     for (; x0 <= x1; ++x0, buffer += sizeof(sr_pixel_t), sx += sx_step)
     {
-        uint16_t h0 = (sx >> 8) & 0xff;
-        uint16_t h1 = 0xff - h0;
-
-        uint32_t h0v1 = h0 * v1;
-        uint32_t h0v0 = h0 * v0;
-        uint32_t h1v1 = h1 * v1;
-        uint32_t h1v0 = h1 * v0;
-
         uint16_t sx0 = SR_FIXED_TO_INT32(sx);
         uint16_t sx1 = sx0; if (sx1 < pixmap->scissor_x1) { ++sx1; }
 
@@ -2145,6 +2138,14 @@ static void sr_interpolate_line_XYUV_pixmap_bilinear(sr_backbuffer_t* backbuffer
         sr_unpack_pixel(*(sr_pixel_t*)(src0 + sizeof(sr_pixel_t) * sx1), &r[1], &g[1], &b[1]);
         sr_unpack_pixel(*(sr_pixel_t*)(src1 + sizeof(sr_pixel_t) * sx0), &r[2], &g[2], &b[2]);
         sr_unpack_pixel(*(sr_pixel_t*)(src1 + sizeof(sr_pixel_t) * sx1), &r[3], &g[3], &b[3]);
+
+        uint16_t h0 = (sx >> 8) & 0xff;
+        uint16_t h1 = 0xff - h0;
+
+        uint32_t h0v1 = h0 * v1;
+        uint32_t h0v0 = h0 * v0;
+        uint32_t h1v1 = h1 * v1;
+        uint32_t h1v0 = h1 * v0;
 
         uint8_t _r = (uint8_t)(((uint32_t)r[0] * h1v1 + (uint32_t)r[1] * h0v1 + (uint32_t)r[2] * h1v0 + (uint32_t)r[3] * h0v0) >> 16);
         uint8_t _g = (uint8_t)(((uint32_t)g[0] * h1v1 + (uint32_t)g[1] * h0v1 + (uint32_t)g[2] * h1v0 + (uint32_t)g[3] * h0v0) >> 16);
