@@ -17,6 +17,8 @@ static sr_backbuffer_t* pixmap = nullptr;
 typedef struct
 {
     sr_fixed_t a;
+    sr_fixed_t b;
+    bool auto_rotate;
     float fps;
 } state_t;
 
@@ -24,6 +26,7 @@ void state_interpolate(state_t* interpolated, const state_t* previous, const sta
 {
     sr_fixed_t f1 = SR_FIXED_1 - f;
     interpolated->a = SR_FIXED_MUL(current->a, f) + SR_FIXED_MUL(previous->a, f1);
+    interpolated->b = SR_FIXED_MUL(current->b, f) + SR_FIXED_MUL(previous->b, f1);
     interpolated->fps = current->fps;
 }
 
@@ -35,23 +38,26 @@ static void button_init(void)
 
 void setup(void)
 {
+    sr_allocator_t allocator = { &malloc, &free };
+    
     // Serial.begin(115200);
     // delay(3000);
 
     button_init();
 
-    display = lcd_display_create(display_rotation);
+    display = lcd_display_create(display_rotation, allocator);
+
     assert(display != NULL);
     sr_backbuffer_t* backbuffer = display->backbuffer;
 
     sr_clear(backbuffer, sr_pack_pixel(20, 24, 24));
     sr_scissor(backbuffer, 16, 16, backbuffer->width - 2 * 16, backbuffer->height - 2 * 16);
 
-    bitmap = sr_bitmap_create(gear_width, gear_height, (uint8_t*)gear_bits);
+    bitmap = sr_bitmap_create(gear_width, gear_height, (uint8_t*)gear_bits, allocator, allocator);
 
-    pixmap = sr_pixmap_create(gear_width + 4, gear_height + 4, NULL);
+    pixmap = sr_pixmap_create(gear_width + 4, gear_height + 4, NULL, allocator, allocator);
     sr_clear(pixmap, SR_PIXEL_CYAN);
-    sr_draw_image(pixmap, 2, 2, bitmap->width, bitmap->height, bitmap, SR_PIXEL_MAGENTA);
+    sr_draw_image(pixmap, SR_CLIP_CHECKED_ALL, 2, 2, bitmap->width, bitmap->height, bitmap, SR_PIXEL_MAGENTA);
 
     test_nuklear_setup(font);
 }
@@ -75,6 +81,16 @@ static inline bool button2_pressed(void)
     return digitalRead(PIN_BUTTON_2) == LOW;
 }
 
+static inline bool button3_pressed(void)
+{
+    return false;
+}
+
+static inline bool button4_pressed(void)
+{
+    return false;
+}
+
 void update(state_t* state, uint32_t delta_ms)
 {
     enum toggle_state_t {
@@ -83,10 +99,11 @@ void update(state_t* state, uint32_t delta_ms)
         toggle_state_released
     };
     static toggle_state_t toggle_state = toggle_state_none;
-    static bool auto_rotate = true;
 
     bool button1 = button1_pressed();
     bool button2 = button2_pressed();
+    bool button3 = button3_pressed();
+    bool button4 = button4_pressed();
 
     switch (toggle_state)
     {
@@ -107,12 +124,12 @@ void update(state_t* state, uint32_t delta_ms)
         }
         break;
     case toggle_state_released:
-        auto_rotate = !auto_rotate;
+        state->auto_rotate = !state->auto_rotate;
         toggle_state = toggle_state_none;
         break;
     }
 
-    if (auto_rotate)
+    if (state->auto_rotate)
     {
         state->a += SR_FIXED_1;
     }
@@ -120,17 +137,19 @@ void update(state_t* state, uint32_t delta_ms)
     {
         if (button1) state->a += SR_FIXED_1;
         if (button2) state->a -= SR_FIXED_1;
+        if (button3) state->b += SR_FIXED_1;
+        if (button4) state->b -= SR_FIXED_1;
     }
 }
 
 void render(const state_t* state, uint32_t delta_ms)
 {
-    sr_fixed_t a = state->a % SR_FIXED_360;
-    if (a < 0) a += SR_FIXED_360;
+    sr_fixed_t angle = state->a % SR_FIXED_360;
+    if (angle < 0) angle += SR_FIXED_360;
 
     sr_fixed_t cosa;
     sr_fixed_t sina;
-    sr_maths_trig(a, &sina, &cosa);
+    sr_maths_trig(angle, &sina, &cosa);
 
     assert(display != NULL);
     sr_backbuffer_t* backbuffer = display->backbuffer;
@@ -147,8 +166,9 @@ void render(const state_t* state, uint32_t delta_ms)
     test_tris(backbuffer, sina, cosa);
     test_arcs(backbuffer, sina, cosa);
     test_interpolation(backbuffer, sina, cosa);
-    test_cube(backbuffer, sina, cosa);
+    test_3d(backbuffer, sina, cosa);
     test_rect_multi_color(backbuffer);
+    test_lines(backbuffer, sina, cosa);
 
     test_nuklear_render(backbuffer);
 
@@ -157,7 +177,7 @@ void render(const state_t* state, uint32_t delta_ms)
         snprintf(buffer, sizeof(buffer), "%4d", (int32_t)(state->fps + 0.5f));
         uint16_t w, h;
         sr_font_text_size(font, 4, buffer, &w, &h);
-        sr_draw_text(backbuffer, 4, buffer, backbuffer->scissor_x1 - w, backbuffer->scissor_y0 + font->baseline, w, h, font, SR_PIXEL_YELLOW);
+        sr_draw_text(backbuffer, SR_CLIP_CHECKED_ALL, 4, buffer, backbuffer->scissor_x1 - w, backbuffer->scissor_y0 + font->baseline, w, h, font, SR_PIXEL_YELLOW);
     }
 
     sr_display_present(display);
@@ -170,14 +190,14 @@ void loop(void)
     static uint32_t previous_ms = millis();
     static uint32_t accumulate_ms = UPDATE_TIME_MILLIS;
 
-    static state_t current_state = { SR_INT32_TO_FIXED((int32_t)display_rotation), 0 };
+    static state_t current_state = { 0, 0, false, 0 };
     static state_t previous_state = current_state;
 
     uint32_t current_ms = millis();
     uint32_t frame_ms = current_ms - previous_ms;
     previous_ms = current_ms;
 
-    if(frame_ms > 0)
+    if (frame_ms > 0)
     {
         float fps = 1000.0f / frame_ms;
         current_state.fps = current_state.fps * 0.9f + fps * 0.1f;

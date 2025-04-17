@@ -1,3 +1,4 @@
+#include <stddef.h>
 #include <assert.h>
 #include "sr_fixed_point.h"
 
@@ -729,6 +730,8 @@ static const uint16_t cosine[45 * 64 + 1] = {
 void sr_maths_trig(sr_fixed_t a, sr_fixed_t* sina, sr_fixed_t* cosa)
 {
     assert(a >= 0 && a < SR_FIXED_360);
+    assert(sina != NULL);
+    assert(cosa != NULL);
 
     // Tables are indexed in 1/64ths of a degree.
     int16_t _a = a >> (SR_FIXED_SHIFT - 6);

@@ -1,5 +1,3 @@
-#include "nuklear_backbuffer.h"
-
 /* nuklear - v1.05 - public domain */
 struct nk_canvas {
     struct nk_command_buffer *painter;
@@ -47,7 +45,8 @@ canvas_end(struct nk_context *ctx, struct nk_canvas *canvas)
     ctx->style.window.fixed_background = canvas->window_background;
 }
 
-void canvas(struct nk_context *ctx)
+static void
+canvas(struct nk_context *ctx)
 {
         struct nk_canvas canvas;
         if (canvas_begin(ctx, &canvas, NK_WINDOW_BORDER|NK_WINDOW_MOVABLE|NK_WINDOW_SCALABLE|

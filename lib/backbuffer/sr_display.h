@@ -31,6 +31,8 @@ typedef struct sr_display_t
     sr_backbuffer_t* backbuffer;            ///< Display backbuffer.
     sr_display_rotation_t rotation;         ///< Display rotation.
 
+    sr_allocator_t allocator;              ///< Allocator details.
+
     void (*destroy)(struct sr_display_t*);  ///< Internal function pointer used by sr_display_destroy.
     void (*present)(struct sr_display_t*);  ///< Internal function pointer used by sr_display_present.
 } sr_display_t;
@@ -42,9 +44,10 @@ typedef void (*sr_display_present_t)(sr_display_t*);
  *	Allocate a display container and initialise the destroy & present function pointers.
  *  @param destroy  function pointer used by sr_display_destroy.
  *  @param present  function pointer used by sr_display_present.
+ *  @param allocator    the allocator to use.
  *  @return the newly allocated display container.
  */
-sr_display_t* sr_display_alloc(sr_display_destroy_t destroy, sr_display_present_t present);
+sr_display_t* sr_display_create(sr_display_destroy_t destroy, sr_display_present_t present, sr_allocator_t allocator);
 
 /**
  *	Destroy & de-allocate the supplied display.
