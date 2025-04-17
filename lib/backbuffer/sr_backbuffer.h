@@ -41,7 +41,12 @@ typedef struct
     int16_t scissor_y1; ///< The backbuffer scissor bottom-right y coordinate.
 
     sr_backbuffer_type_t type;  ///< The backbuffer type.
+
+    void (*free)(void*);  ///< Internal function pointer used to free any allocated memory
 } sr_backbuffer_t;
+
+typedef void* (*sr_backbuffer_allocate_t)(size_t size);
+typedef void (*sr_backbuffer_free_t)(void* pointer);
 
 /**
  *  No clip bounds checked yet - full clipping.
@@ -78,10 +83,12 @@ typedef struct
  *  @note Bitmaps cannot be written to by any of the clear, draw, fill or interpolate functions.
  *  @param w    width in pixels.
  *  @param h    height in pixels.
- *  @param bitmap_data    the bitmap data pointer if the source data is already known, or NULL.
+ *  @param bitmap_data    the bitmap data pointer if the source data is already known, or NULL .
+ *  @param alloc  function pointer used to allocate memory.
+ *  @param free  function pointer used to free memory.
  *  @return the newly created bitmap.
  */
-sr_backbuffer_t* sr_bitmap_create(uint16_t w, uint16_t h, uint8_t* bitmap_data);
+sr_backbuffer_t* sr_bitmap_create(uint16_t w, uint16_t h, uint8_t* bitmap_data, sr_backbuffer_allocate_t alloc, sr_backbuffer_free_t free);
 
 /**
  *  Create a backbuffer representing a pixmap of the specified size.
@@ -90,9 +97,11 @@ sr_backbuffer_t* sr_bitmap_create(uint16_t w, uint16_t h, uint8_t* bitmap_data);
  *  @param w    width in pixels.
  *  @param h    height in pixels.
  *  @param pixmap_data    the pixmap data pointer if the source data is already known, or NULL.
+ *  @param alloc  function pointer used to allocate memory.
+ *  @param free  function pointer used to free memory.
  *  @return the newly created pixmap.
  */
-sr_backbuffer_t* sr_pixmap_create(uint16_t w, uint16_t h, uint8_t* pixmap_data);
+sr_backbuffer_t* sr_pixmap_create(uint16_t w, uint16_t h, uint8_t* pixmap_data, sr_backbuffer_allocate_t alloc, sr_backbuffer_free_t free);
 
 /**
  *  Destroy the supplied backbuffer.
