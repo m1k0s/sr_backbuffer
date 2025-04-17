@@ -241,8 +241,8 @@ void test_shapes(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa)
 
     int16_t cx = (backbuffer->scissor_x0 + backbuffer->scissor_x1 + 1) / 2;
     int16_t cy = (backbuffer->scissor_y0 + backbuffer->scissor_y1 + 1) / 2;
-    int16_t dx = SR_FIXED_TO_INT32(SR_FIXED_MUL(400, sina));
-    int16_t dy = SR_FIXED_TO_INT32(SR_FIXED_MUL(400, cosa));
+    int16_t dx = SR_FIXED_TO_INT32(400 * sina);
+    int16_t dy = SR_FIXED_TO_INT32(400 * cosa);
     sr_draw_line(backbuffer, SR_CLIP_CHECKED_NONE, cx - dx, cy - dy, cx + dx, cy + dy, SR_PIXEL_YELLOW);
 }
 
