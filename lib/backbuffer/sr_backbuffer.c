@@ -628,32 +628,39 @@ static bool sr_scissor_clip_line(sr_backbuffer_t* backbuffer, uint16_t checked, 
         }
 
         int clipcode = clipcode0 != 0 ? clipcode0 : clipcode1;
+        int new_clipcode = SR_CLIP_CHECKED_NONE;
         int16_t x, y;
 
         if (clipcode & SR_CLIP_CHECKED_LEFT)
         {
             y = *y0 + (*y1 - *y0) * (x_min - *x0) / (*x1 - *x0);
+            if (y < y_min) { new_clipcode |= SR_CLIP_CHECKED_TOP; } else if (y > y_max) { new_clipcode |= SR_CLIP_CHECKED_BOTTOM; }
             x = x_min;
-        }
-        else if (clipcode & SR_CLIP_CHECKED_RIGHT)
-        {
-            y = *y0 + (*y1 - *y0) * (x_max - *x0) / (*x1 - *x0);
-            x = x_max;
         }
         else if (clipcode & SR_CLIP_CHECKED_TOP)
         {
             x = *x0 + (*x1 - *x0) * (y_min - *y0) / (*y1 - *y0);
+            if (x < x_min) { new_clipcode |= SR_CLIP_CHECKED_LEFT; } else if (x > x_max) { new_clipcode |= SR_CLIP_CHECKED_RIGHT; }
             y = y_min;
         }
-        else //if (clipcode & SR_CLIP_CHECKED_BOTTOM)
+        else if (clipcode & SR_CLIP_CHECKED_RIGHT)
+        {
+            y = *y0 + (*y1 - *y0) * (x_max - *x0) / (*x1 - *x0);
+            if (y < y_min) { new_clipcode |= SR_CLIP_CHECKED_TOP; } else if (y > y_max) { new_clipcode |= SR_CLIP_CHECKED_BOTTOM; }
+            x = x_max;
+        }
+        else if (clipcode & SR_CLIP_CHECKED_BOTTOM)
         {
             x = *x0 + (*x1 - *x0) * (y_max - *y0) / (*y1 - *y0);
+            if (x < x_min) { new_clipcode |= SR_CLIP_CHECKED_LEFT; } else if (x > x_max) { new_clipcode |= SR_CLIP_CHECKED_RIGHT; }
             y = y_max;
         }
-
-        int new_clipcode = SR_CLIP_CHECKED_NONE;
-        if (x < x_min) { new_clipcode |= SR_CLIP_CHECKED_LEFT; } else if (x > x_max) { new_clipcode |= SR_CLIP_CHECKED_RIGHT; }
-        if (y < y_min) { new_clipcode |= SR_CLIP_CHECKED_TOP; } else if (y > y_max) { new_clipcode |= SR_CLIP_CHECKED_BOTTOM; }
+        else
+        {
+            // Unreachable; silence warning.
+            x = *x0;
+            y = *y0;
+        }
 
         if (clipcode == clipcode0)
         {
