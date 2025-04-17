@@ -999,8 +999,8 @@ void sr_draw_circle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, in
 
     int32_t a2 = a * a;
     int32_t b2 = b * b;
-    int32_t fa2 = 4 * a2;
-    int32_t fb2 = 4 * b2;
+    int32_t four_a2 = 4 * a2;
+    int32_t four_b2 = 4 * b2;
 
     int32_t s = 2 * b2 + a2 * (1 - 2 * b);
     for (int16_t x = 0, y = b; b2 * x <= a2 * y; ++x)
@@ -1013,7 +1013,7 @@ void sr_draw_circle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, in
         draw_pixel(backbuffer, checked, _x1, _y0, color);
         draw_pixel(backbuffer, checked, _x0, _y1, color);
         draw_pixel(backbuffer, checked, _x1, _y1, color);
-        if (s >= 0) { s += fa2 * (1 - y--); }
+        if (s >= 0) { s += four_a2 * (1 - y); --y; }
         s += b2 * (4 * x + 6);
     }
 
@@ -1028,7 +1028,7 @@ void sr_draw_circle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, in
         draw_pixel(backbuffer, checked, _x1, _y0, color);
         draw_pixel(backbuffer, checked, _x0, _y1, color);
         draw_pixel(backbuffer, checked, _x1, _y1, color);
-        if (s >= 0) { s += fb2 * (1 - x--); }
+        if (s >= 0) { s += four_b2 * (1 - x); --x; }
         s += a2 * (4 * y + 6);
     }
 }
