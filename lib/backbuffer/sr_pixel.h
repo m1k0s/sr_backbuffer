@@ -6,6 +6,7 @@
  */
 
 #include <stdint.h>
+#include <stddef.h>
 #include <assert.h>
 #include "sr_fixed_point.h"
 
