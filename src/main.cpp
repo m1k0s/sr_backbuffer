@@ -34,12 +34,14 @@ static void button_init(void)
 
 void setup(void)
 {
+    sr_allocator_t allocator = { &malloc, &free };
+    
     // Serial.begin(115200);
     // delay(3000);
 
     button_init();
 
-    display = lcd_display_create(display_rotation, &malloc, &free);
+    display = lcd_display_create(display_rotation, allocator);
 
     assert(display != NULL);
     sr_backbuffer_t* backbuffer = display->backbuffer;
@@ -47,9 +49,9 @@ void setup(void)
     sr_clear(backbuffer, sr_pack_pixel(20, 24, 24));
     sr_scissor(backbuffer, 16, 16, backbuffer->width - 2 * 16, backbuffer->height - 2 * 16);
 
-    bitmap = sr_bitmap_create(gear_width, gear_height, (uint8_t*)gear_bits, &malloc, &free);
+    bitmap = sr_bitmap_create(gear_width, gear_height, (uint8_t*)gear_bits, allocator, allocator);
 
-    pixmap = sr_pixmap_create(gear_width + 4, gear_height + 4, NULL, &malloc, &free);
+    pixmap = sr_pixmap_create(gear_width + 4, gear_height + 4, NULL, allocator, allocator);
     sr_clear(pixmap, SR_PIXEL_CYAN);
     sr_draw_image(pixmap, SR_CLIP_CHECKED_ALL, 2, 2, bitmap->width, bitmap->height, bitmap, SR_PIXEL_MAGENTA);
 }
