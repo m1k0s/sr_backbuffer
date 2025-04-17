@@ -348,14 +348,14 @@ static void render_mesh(sr_backbuffer_t* backbuffer, sr_backbuffer_t* zbuffer, c
 
                 int16_t x0 = SR_FIXED_TO_INT32(V[0]);
                 int16_t y0 = SR_FIXED_TO_INT32(V[1]);
-                sr_fill_rect(backbuffer, x0 - 1, y0 - 1, 3, 3, SR_PIXEL_RED);
+                sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, x0 - 1, y0 - 1, 3, 3, SR_PIXEL_RED);
                 char s[16]; snprintf(s, sizeof(s), "%d/%d", i, j);
-                sr_draw_text(backbuffer, strlen(s), s, x0 + 2, y0 + 2 + proggy_clean_8pt_7b.baseline, 0, 0, &proggy_clean_8pt_7b, SR_PIXEL_RED);
+                sr_draw_text(backbuffer, SR_CLIP_CHECKED_NONE, strlen(s), s, x0 + 2, y0 + 2 + proggy_clean_8pt_7b.baseline, 0, 0, &proggy_clean_8pt_7b, SR_PIXEL_RED);
 
                 int16_t x1 = SR_FIXED_TO_INT32(VN[0]);
                 int16_t y1 = SR_FIXED_TO_INT32(VN[1]);
-                sr_fill_rect(backbuffer, x1 - 1, y1 - 1, 3, 3, SR_PIXEL_YELLOW);
-                sr_draw_line(backbuffer, x0, y0, x1, y1, SR_PIXEL_YELLOW);
+                sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, x1 - 1, y1 - 1, 3, 3, SR_PIXEL_YELLOW);
+                sr_draw_line(backbuffer, SR_CLIP_CHECKED_NONE, x0, y0, x1, y1, SR_PIXEL_YELLOW);
             }
 
             if (++j == mesh->strips_count) { break; }
@@ -371,9 +371,9 @@ static void render_mesh(sr_backbuffer_t* backbuffer, sr_backbuffer_t* zbuffer, c
         sr_fixed_t* v = &vertices[j + projected_position_offset];
         int16_t x = SR_FIXED_TO_INT32(v[0]);
         int16_t y = SR_FIXED_TO_INT32(v[1]);
-        sr_fill_rect(backbuffer, x - 1, y - 1, 3, 3, SR_PIXEL_WHITE);
+        sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, x - 1, y - 1, 3, 3, SR_PIXEL_WHITE);
         char s[16]; snprintf(s, sizeof(s), "%d", i);
-        sr_draw_text(backbuffer, strlen(s), s, x + 2, y + 2 + proggy_clean_8pt_7b.baseline, 0, 0, &proggy_clean_8pt_7b, SR_PIXEL_WHITE);
+        sr_draw_text(backbuffer, SR_CLIP_CHECKED_NONE, strlen(s), s, x + 2, y + 2 + proggy_clean_8pt_7b.baseline, 0, 0, &proggy_clean_8pt_7b, SR_PIXEL_WHITE);
     }
     #endif
 }

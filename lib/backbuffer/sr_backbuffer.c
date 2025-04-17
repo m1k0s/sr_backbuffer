@@ -8,13 +8,6 @@
 
 const uint16_t SR_MAX_POLY_CORNERS = 64;
 
-typedef enum
-{
-    clip_accept,
-    clip_clip,
-    clip_reject
-} sr_clip_t;
-
 typedef struct
 {
     sr_backbuffer_t* image;
@@ -412,13 +405,14 @@ void sr_clear(sr_backbuffer_t* backbuffer, sr_pixel_t color)
     int16_t x1 = backbuffer->scissor_x1;
     int16_t y1 = backbuffer->scissor_y1;
 
-    sr_fill_rect(backbuffer, x0, y0, x1 - x0 + 1, y1 - y0 + 1, color);
+    sr_fill_rect(backbuffer, SR_CLIP_CHECKED_ALL, x0, y0, x1 - x0 + 1, y1 - y0 + 1, color);
 }
 
-static inline void sr_draw_pixel_noclip(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, sr_pixel_t color)
+static inline void sr_draw_pixel_noclip(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, sr_pixel_t color)
 {
     assert(backbuffer != NULL);
 
+    assert((checked & SR_CLIP_CHECKED_ALL) == SR_CLIP_CHECKED_ALL);
     assert(x >= backbuffer->scissor_x0 && x <= backbuffer->scissor_x1);
     assert(y >= backbuffer->scissor_y0 && y <= backbuffer->scissor_y1);
 
@@ -428,20 +422,21 @@ static inline void sr_draw_pixel_noclip(sr_backbuffer_t* backbuffer, int16_t x, 
     *(sr_pixel_t*)buffer = color;
 }
 
-static void sr_draw_pixel(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, sr_pixel_t color)
+static void sr_draw_pixel(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, sr_pixel_t color)
 {
     assert(backbuffer != NULL);
 
     if (x >= backbuffer->scissor_x0 && x <= backbuffer->scissor_x1 && y >= backbuffer->scissor_y0 && y <= backbuffer->scissor_y1)
     {
-        sr_draw_pixel_noclip(backbuffer, x, y, color);
+        sr_draw_pixel_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x, y, color);
     }
 }
 
-static inline void sr_draw_line_horizontal_noclip(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_pixel_t color)
+static inline void sr_draw_line_horizontal_noclip(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, sr_pixel_t color)
 {
     assert(backbuffer != NULL);
 
+    assert((checked & SR_CLIP_CHECKED_ALL) == SR_CLIP_CHECKED_ALL);
     assert(x0 <= x1);
     assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1);
     assert(y0 >= backbuffer->scissor_y0 && y0 <= backbuffer->scissor_y1);
@@ -467,69 +462,93 @@ static inline void sr_draw_line_horizontal_noclip(sr_backbuffer_t* backbuffer, i
     }
 }
 
-static inline sr_clip_t sr_scissor_test_rect(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1)
+static inline uint16_t sr_scissor_test_rect(sr_backbuffer_t* backbuffer, uint16_t* checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1)
 {
     assert(backbuffer != NULL);
 
-    int16_t x_min = backbuffer->scissor_x0;
-    int16_t y_min = backbuffer->scissor_y0;
-    int16_t x_max = backbuffer->scissor_x1;
-    int16_t y_max = backbuffer->scissor_y1;
+    assert(x0 <= x1);
+    assert(y0 <= y1);
 
-    if (x0 >= x_min && x1 <= x_max && y0 >= y_min && y1 <= y_max)
+    uint16_t clip = SR_CLIP_CHECKED_NONE;
+
+    if ((*checked & SR_CLIP_CHECKED_LEFT) == 0)
     {
-        // Trivial accept
-        return clip_accept;
+        if (x1 < backbuffer->scissor_x0) { return SR_CLIP_CHECKED_ALL; }
+        if (x0 >= backbuffer->scissor_x0) { *checked |= SR_CLIP_CHECKED_LEFT; } else { clip |= SR_CLIP_CHECKED_LEFT; }
     }
 
-    if (x0 > x_max || x1 < x_min || y0 > y_max || y1 < y_min)
+    if ((*checked & SR_CLIP_CHECKED_TOP) == 0)
     {
-        // Trivial reject
-        return clip_reject;
+        if (y1 < backbuffer->scissor_y0) { return SR_CLIP_CHECKED_ALL; }
+        if (y0 >= backbuffer->scissor_y0) { *checked |= SR_CLIP_CHECKED_TOP; } else { clip |= SR_CLIP_CHECKED_TOP; }
     }
 
-    return clip_clip;
+    if ((*checked & SR_CLIP_CHECKED_RIGHT) == 0)
+    {
+        if (x0 > backbuffer->scissor_x1) { return SR_CLIP_CHECKED_ALL; }
+        if (x1 <= backbuffer->scissor_x1) { *checked |= SR_CLIP_CHECKED_RIGHT; } else { clip |= SR_CLIP_CHECKED_RIGHT; }
+    }
+
+    if ((*checked & SR_CLIP_CHECKED_BOTTOM) == 0)
+    {
+        if (y0 > backbuffer->scissor_y1) { return SR_CLIP_CHECKED_ALL; }
+        if (y1 <= backbuffer->scissor_y1) { *checked |= SR_CLIP_CHECKED_BOTTOM; } else { clip |= SR_CLIP_CHECKED_BOTTOM; }
+    }
+
+    return clip;
 }
 
-static inline void sr_scissor_clip_rect(sr_backbuffer_t* backbuffer, int16_t* x0, int16_t* y0, int16_t* x1, int16_t* y1)
+uint16_t sr_scissor_check_rect(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h)
 {
     assert(backbuffer != NULL);
 
-    int16_t x_min = backbuffer->scissor_x0;
-    int16_t y_min = backbuffer->scissor_y0;
-    int16_t x_max = backbuffer->scissor_x1;
-    int16_t y_max = backbuffer->scissor_y1;
-
-    if (*x0 < x_min) { *x0 = x_min; }
-    if (*x1 > x_max) { *x1 = x_max; }
-    if (*y0 < y_min) { *y0 = y_min; }
-    if (*y1 > y_max) { *y1 = y_max; }
+    uint16_t checked = SR_CLIP_CHECKED_NONE;
+    sr_scissor_test_rect(backbuffer, &checked, x, y, x + w - 1, y + h - 1);
+    return checked;
 }
 
-void sr_draw_line_horizontal(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_pixel_t color)
+static inline void sr_scissor_clip_rect(sr_backbuffer_t* backbuffer, uint16_t clip, int16_t* x0, int16_t* y0, int16_t* x1, int16_t* y1)
+{
+    assert(backbuffer != NULL);
+
+    if ((clip & SR_CLIP_CHECKED_LEFT  ) != 0) { *x0 = backbuffer->scissor_x0; }
+    if ((clip & SR_CLIP_CHECKED_TOP   ) != 0) { *y0 = backbuffer->scissor_y0; }
+    if ((clip & SR_CLIP_CHECKED_RIGHT ) != 0) { *x1 = backbuffer->scissor_x1; }
+    if ((clip & SR_CLIP_CHECKED_BOTTOM) != 0) { *y1 = backbuffer->scissor_y1; }
+}
+
+static inline void sr_scissor_clip_rect_rect(
+    sr_backbuffer_t* backbuffer, uint16_t clip,
+    int16_t* x0, int16_t* y0, int16_t* x1, int16_t* y1,
+    int16_t* src_x0, int16_t* src_y0, int16_t* src_x1, int16_t* src_y1)
+{
+    assert(backbuffer != NULL);
+
+    int16_t b;
+    if ((clip & SR_CLIP_CHECKED_LEFT  ) != 0) { b = backbuffer->scissor_x0; *src_x0 += b - *x0; *x0 = b; }
+    if ((clip & SR_CLIP_CHECKED_TOP   ) != 0) { b = backbuffer->scissor_y0; *src_y0 += b - *y0; *y0 = b; }
+    if ((clip & SR_CLIP_CHECKED_RIGHT ) != 0) { b = backbuffer->scissor_x1; *src_x1 -= *x1 - b; *x1 = b; }
+    if ((clip & SR_CLIP_CHECKED_BOTTOM) != 0) { b = backbuffer->scissor_y1; *src_y1 -= *y1 - b; *y1 = b; }
+}
+
+void sr_draw_line_horizontal(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, sr_pixel_t color)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
     if (x0 > x1) { int16_t tmp = x1; x1 = x0; x0 = tmp; }
 
-    switch (sr_scissor_test_rect(backbuffer, x0, y0, x1, y0))
-    {
-    case clip_accept:
-        break;
-    case clip_clip:
-        sr_scissor_clip_rect(backbuffer, &x0, &y0, &x1, &y0);
-        break;
-    case clip_reject:
-        return;
-    }
+    uint16_t clip = sr_scissor_test_rect(backbuffer, &checked, x0, y0, x1, y0);
+    if (clip == SR_CLIP_CHECKED_ALL) { return; }
+    if (clip != SR_CLIP_CHECKED_NONE) { sr_scissor_clip_rect(backbuffer, clip, &x0, &y0, &x1, &y0); }
 
-    sr_draw_line_horizontal_noclip(backbuffer, x0, y0, x1, color);
+    sr_draw_line_horizontal_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x0, y0, x1, color);
 }
 
-static inline void sr_draw_line_vertical_noclip(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t y1, sr_pixel_t color)
+static inline void sr_draw_line_vertical_noclip(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t y1, sr_pixel_t color)
 {
     assert(backbuffer != NULL);
 
+    assert((checked & SR_CLIP_CHECKED_ALL) == SR_CLIP_CHECKED_ALL);
     assert(y0 <= y1);
     assert(x0 >= backbuffer->scissor_x0 && x0 <= backbuffer->scissor_x1);
     assert(y0 >= backbuffer->scissor_y0 && y1 <= backbuffer->scissor_y1);
@@ -544,24 +563,17 @@ static inline void sr_draw_line_vertical_noclip(sr_backbuffer_t* backbuffer, int
     }
 }
 
-void sr_draw_line_vertical(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t y1, sr_pixel_t color)
+void sr_draw_line_vertical(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t y1, sr_pixel_t color)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
     if (y0 > y1) { int16_t tmp = y1; y1 = y0; y0 = tmp; }
 
-    switch (sr_scissor_test_rect(backbuffer, x0, y0, x0, y1))
-    {
-    case clip_accept:
-        break;
-    case clip_clip:
-        sr_scissor_clip_rect(backbuffer, &x0, &y0, &x0, &y1);
-        break;
-    case clip_reject:
-        return;
-    }
+    uint16_t clip = sr_scissor_test_rect(backbuffer, &checked, x0, y0, x0, y1);
+    if (clip == SR_CLIP_CHECKED_ALL) { return; }
+    if (clip != SR_CLIP_CHECKED_NONE) { sr_scissor_clip_rect(backbuffer, clip, &x0, &y0, &x0, &y1); }
 
-    sr_draw_line_vertical_noclip(backbuffer, x0, y0, y1, color);
+    sr_draw_line_vertical_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x0, y0, y1, color);
 }
 
 static bool sr_scissor_clip_line(sr_backbuffer_t* backbuffer, int16_t* x0, int16_t* y0, int16_t* x1, int16_t* y1)
@@ -650,7 +662,7 @@ static bool sr_scissor_clip_line(sr_backbuffer_t* backbuffer, int16_t* x0, int16
     return false;
 }
 
-static void sr_draw_line_noclip(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, sr_pixel_t color)
+static void sr_draw_line_noclip(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, sr_pixel_t color)
 {
     assert(backbuffer != NULL);
 
@@ -660,20 +672,21 @@ static void sr_draw_line_noclip(sr_backbuffer_t* backbuffer, int16_t x0, int16_t
     if (dy == 0)
     {
         if (dx < 0) { int16_t tmp = x1; x1 = x0; x0 = tmp; }
-        sr_draw_line_horizontal_noclip(backbuffer, x0, y0, x1, color);
+        sr_draw_line_horizontal_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x0, y0, x1, color);
         return;
     }
 
     if (dx == 0)
     {
         if (dy < 0) { int16_t tmp = y1; y1 = y0; y0 = tmp; }
-        sr_draw_line_vertical_noclip(backbuffer, x0, y0, y1, color);
+        sr_draw_line_vertical_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x0, y0, y1, color);
         return;
     }
 
     int16_t sy; if (dy < 0) { dy = -dy; sy = -1; } else { sy = 1; }
     int16_t sx; if (dx < 0) { dx = -dx; sx = -1; } else { sx = 1; }
 
+    assert((checked & SR_CLIP_CHECKED_ALL) == SR_CLIP_CHECKED_ALL);
     assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1);
     assert(y0 >= backbuffer->scissor_y0 && y1 <= backbuffer->scissor_y1);
 
@@ -738,7 +751,7 @@ static void sr_draw_line_noclip(sr_backbuffer_t* backbuffer, int16_t x0, int16_t
     }
 }
 
-static void sr_draw_aa_line_noclip(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, const sr_aa_pixel_t* aa_color)
+static void sr_draw_aa_line_noclip(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, const sr_aa_pixel_t* aa_color)
 {
     assert(backbuffer != NULL);
     assert(aa_color != NULL);
@@ -751,20 +764,21 @@ static void sr_draw_aa_line_noclip(sr_backbuffer_t* backbuffer, int16_t x0, int1
     if (dy == 0)
     {
         if (dx < 0) { int16_t tmp = x1; x1 = x0; x0 = tmp; }
-        sr_draw_line_horizontal_noclip(backbuffer, x0, y0, x1, color);
+        sr_draw_line_horizontal_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x0, y0, x1, color);
         return;
     }
 
     if (dx == 0)
     {
         if (dy < 0) { int16_t tmp = y1; y1 = y0; y0 = tmp; }
-        sr_draw_line_vertical_noclip(backbuffer, x0, y0, y1, color);
+        sr_draw_line_vertical_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x0, y0, y1, color);
         return;
     }
 
     int16_t sy; if (dy < 0) { dy = -dy; sy = -1; } else { sy = 1; }
     int16_t sx; if (dx < 0) { dx = -dx; sx = -1; } else { sx = 1; }
 
+    assert((checked & SR_CLIP_CHECKED_ALL) == SR_CLIP_CHECKED_ALL);
     assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1);
     assert(y0 >= backbuffer->scissor_y0 && y1 <= backbuffer->scissor_y1);
 
@@ -836,25 +850,25 @@ static void sr_draw_aa_line_noclip(sr_backbuffer_t* backbuffer, int16_t x0, int1
     }
 }
 
-void sr_draw_line(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, sr_pixel_t color)
+void sr_draw_line(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, sr_pixel_t color)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
     if (sr_scissor_clip_line(backbuffer, &x0, &y0, &x1, &y1)) { return; }
 
-    sr_draw_line_noclip(backbuffer, x0, y0, x1, y1, color);
+    sr_draw_line_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x0, y0, x1, y1, color);
 }
 
-void sr_draw_aa_line(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, const sr_aa_pixel_t* aa_color)
+void sr_draw_aa_line(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, const sr_aa_pixel_t* aa_color)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
     if (sr_scissor_clip_line(backbuffer, &x0, &y0, &x1, &y1)) { return; }
 
-    sr_draw_aa_line_noclip(backbuffer, x0, y0, x1, y1, aa_color);
+    sr_draw_aa_line_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x0, y0, x1, y1, aa_color);
 }
 
-void sr_draw_rect(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h, sr_pixel_t color)
+void sr_draw_rect(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, uint16_t w, uint16_t h, sr_pixel_t color)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
@@ -865,37 +879,36 @@ void sr_draw_rect(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w,
     int16_t x1 = x + w - 1;
     int16_t y1 = y + h - 1;
 
-    void (*draw_line_horizontal)(sr_backbuffer_t*, int16_t, int16_t, int16_t, sr_pixel_t);
-    void (*draw_line_vertical)(sr_backbuffer_t*, int16_t, int16_t, int16_t, sr_pixel_t);
+    uint16_t clip = sr_scissor_test_rect(backbuffer, &checked, x0, y0, x1, y1);
+    if (clip == SR_CLIP_CHECKED_ALL) { return; }
 
-    switch (sr_scissor_test_rect(backbuffer, x0, y0, x1, y1))
+    void (*draw_line_horizontal)(sr_backbuffer_t*, uint16_t, int16_t, int16_t, int16_t, sr_pixel_t);
+    void (*draw_line_vertical)(sr_backbuffer_t*, uint16_t, int16_t, int16_t, int16_t, sr_pixel_t);
+    if (clip != SR_CLIP_CHECKED_NONE)
     {
-    case clip_accept:
-        draw_line_horizontal = &sr_draw_line_horizontal_noclip;
-        draw_line_vertical = &sr_draw_line_vertical_noclip;
-        break;
-    case clip_clip:
         draw_line_horizontal = &sr_draw_line_horizontal;
         draw_line_vertical = &sr_draw_line_vertical;
-        break;
-    case clip_reject:
-        return;
+    }
+    else
+    {
+        draw_line_horizontal = &sr_draw_line_horizontal_noclip;
+        draw_line_vertical = &sr_draw_line_vertical_noclip;
     }
 
-    draw_line_horizontal(backbuffer, x0, y0, x1, color);
-    draw_line_horizontal(backbuffer, x0, y1, x1, color);
+    draw_line_horizontal(backbuffer, checked, x0, y0, x1, color);
+    draw_line_horizontal(backbuffer, checked, x0, y1, x1, color);
 
     ++y0;
     --y1;
 
     if (y0 <= y1)
     {
-        draw_line_vertical(backbuffer, x0, y0, y1, color);
-        draw_line_vertical(backbuffer, x1, y0, y1, color);
+        draw_line_vertical(backbuffer, checked, x0, y0, y1, color);
+        draw_line_vertical(backbuffer, checked, x1, y0, y1, color);
     }
 }
 
-void sr_fill_rect(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h, sr_pixel_t color)
+void sr_fill_rect(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, uint16_t w, uint16_t h, sr_pixel_t color)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
@@ -906,24 +919,17 @@ void sr_fill_rect(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w,
     int16_t x1 = x + w - 1;
     int16_t y1 = y + h - 1;
 
-    switch (sr_scissor_test_rect(backbuffer, x0, y0, x1, y1))
-    {
-    case clip_accept:
-        break;
-    case clip_clip:
-        sr_scissor_clip_rect(backbuffer, &x0, &y0, &x1, &y1);
-        break;
-    case clip_reject:
-        return;
-    }
+    uint16_t clip = sr_scissor_test_rect(backbuffer, &checked, x0, y0, x1, y1);
+    if (clip == SR_CLIP_CHECKED_ALL) { return; }
+    if (clip != SR_CLIP_CHECKED_NONE) { sr_scissor_clip_rect(backbuffer, clip, &x0, &y0, &x1, &y1); }
 
     for (; y0 <= y1; ++y0)
     {
-        sr_draw_line_horizontal_noclip(backbuffer, x0, y0, x1, color);
+        sr_draw_line_horizontal_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x0, y0, x1, color);
     }
 }
 
-void sr_draw_circle(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h, sr_pixel_t color)
+void sr_draw_circle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, uint16_t w, uint16_t h, sr_pixel_t color)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
@@ -940,18 +946,17 @@ void sr_draw_circle(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t 
     int16_t x1 = cx + a;
     int16_t y1 = cy + b;
 
-    void (*draw_pixel)(sr_backbuffer_t*, int16_t, int16_t, sr_pixel_t);
+    uint16_t clip = sr_scissor_test_rect(backbuffer, &checked, x0, y0, x1, y1);
+    if (clip == SR_CLIP_CHECKED_ALL) { return; }
 
-    switch (sr_scissor_test_rect(backbuffer, x0, y0, x1, y1))
+    void (*draw_pixel)(sr_backbuffer_t*, uint16_t, int16_t, int16_t, sr_pixel_t);
+    if (clip != SR_CLIP_CHECKED_NONE)
     {
-    case clip_accept:
-        draw_pixel = &sr_draw_pixel_noclip;
-        break;
-    case clip_clip:
         draw_pixel = &sr_draw_pixel;
-        break;
-    case clip_reject:
-        return;
+    }
+    else
+    {
+        draw_pixel = &sr_draw_pixel_noclip;
     }
 
     int32_t a2 = a * a;
@@ -966,10 +971,10 @@ void sr_draw_circle(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t 
         int16_t _x1 = cx + x;
         int16_t _y0 = cy - y;
         int16_t _y1 = cy + y;
-        draw_pixel(backbuffer, _x0, _y0, color);
-        draw_pixel(backbuffer, _x1, _y0, color);
-        draw_pixel(backbuffer, _x0, _y1, color);
-        draw_pixel(backbuffer, _x1, _y1, color);
+        draw_pixel(backbuffer, checked, _x0, _y0, color);
+        draw_pixel(backbuffer, checked, _x1, _y0, color);
+        draw_pixel(backbuffer, checked, _x0, _y1, color);
+        draw_pixel(backbuffer, checked, _x1, _y1, color);
         if (s >= 0) { s += fa2 * (1 - y--); }
         s += b2 * (4 * x + 6);
     }
@@ -981,16 +986,16 @@ void sr_draw_circle(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t 
         int16_t _x1 = cx + x;
         int16_t _y0 = cy - y;
         int16_t _y1 = cy + y;
-        draw_pixel(backbuffer, _x0, _y0, color);
-        draw_pixel(backbuffer, _x1, _y0, color);
-        draw_pixel(backbuffer, _x0, _y1, color);
-        draw_pixel(backbuffer, _x1, _y1, color);
+        draw_pixel(backbuffer, checked, _x0, _y0, color);
+        draw_pixel(backbuffer, checked, _x1, _y0, color);
+        draw_pixel(backbuffer, checked, _x0, _y1, color);
+        draw_pixel(backbuffer, checked, _x1, _y1, color);
         if (s >= 0) { s += fb2 * (1 - x--); }
         s += a2 * (4 * y + 6);
     }
 }
 
-void sr_fill_circle(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h, sr_pixel_t color)
+void sr_fill_circle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, uint16_t w, uint16_t h, sr_pixel_t color)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
@@ -1007,18 +1012,17 @@ void sr_fill_circle(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t 
     int16_t x1 = cx + a;
     int16_t y1 = cy + b;
 
-    void (*draw_line_horizontal)(sr_backbuffer_t*, int16_t, int16_t, int16_t, sr_pixel_t);
+    uint16_t clip = sr_scissor_test_rect(backbuffer, &checked, x0, y0, x1, y1);
+    if (clip == SR_CLIP_CHECKED_ALL) { return; }
 
-    switch (sr_scissor_test_rect(backbuffer, x0, y0, x1, y1))
+    void (*draw_line_horizontal)(sr_backbuffer_t*, uint16_t, int16_t, int16_t, int16_t, sr_pixel_t);
+    if (clip != SR_CLIP_CHECKED_NONE)
     {
-    case clip_accept:
-        draw_line_horizontal = &sr_draw_line_horizontal_noclip;
-        break;
-    case clip_clip:
         draw_line_horizontal = &sr_draw_line_horizontal;
-        break;
-    case clip_reject:
-        return;
+    }
+    else
+    {
+        draw_line_horizontal = &sr_draw_line_horizontal_noclip;
     }
 
     int32_t a2 = a * a;
@@ -1043,8 +1047,8 @@ void sr_fill_circle(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t 
                 int16_t _x0 = cx - x;
                 int16_t _x1 = cx + x;
                 ++x;
-                draw_line_horizontal(backbuffer, _x0, cy - y_last, _x1, color);
-                draw_line_horizontal(backbuffer, _x0, cy + y_last, _x1, color);
+                draw_line_horizontal(backbuffer, checked, _x0, cy - y_last, _x1, color);
+                draw_line_horizontal(backbuffer, checked, _x0, cy + y_last, _x1, color);
                 y_last = y;
             }
             if (s >= 0) { s += fa2 * (1 - y--); }
@@ -1057,8 +1061,8 @@ void sr_fill_circle(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t 
             --x;
             int16_t _x0 = cx - x;
             int16_t _x1 = cx + x;
-            draw_line_horizontal(backbuffer, _x0, cy - y_last, _x1, color);
-            draw_line_horizontal(backbuffer, _x0, cy + y_last, _x1, color);
+            draw_line_horizontal(backbuffer, checked, _x0, cy - y_last, _x1, color);
+            draw_line_horizontal(backbuffer, checked, _x0, cy + y_last, _x1, color);
         }
     }
 
@@ -1067,14 +1071,14 @@ void sr_fill_circle(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t 
     {
         int16_t _x0 = cx - x;
         int16_t _x1 = cx + x;
-        draw_line_horizontal(backbuffer, _x0, cy - y, _x1, color);
-        draw_line_horizontal(backbuffer, _x0, cy + y, _x1, color);
+        draw_line_horizontal(backbuffer, checked, _x0, cy - y, _x1, color);
+        draw_line_horizontal(backbuffer, checked, _x0, cy + y, _x1, color);
         if (s >= 0) { s += fb2 * (1 - x--); }
         s += a2 * (4 * y + 6);
     }
 }
 
-void sr_draw_rect_rounded(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t radius, sr_pixel_t color)
+void sr_draw_rect_rounded(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t radius, sr_pixel_t color)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
@@ -1086,7 +1090,7 @@ void sr_draw_rect_rounded(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uin
 
     if (radius == 0)
     {
-        sr_draw_rect(backbuffer, x, y, w, h, color);
+        sr_draw_rect(backbuffer, checked, x, y, w, h, color);
         return;
     }
 
@@ -1095,24 +1099,23 @@ void sr_draw_rect_rounded(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uin
     int16_t x1 = x + w - 1;
     int16_t y1 = y + h - 1;
 
-    void (*draw_line_horizontal)(sr_backbuffer_t*, int16_t, int16_t, int16_t, sr_pixel_t);
-    void (*draw_line_vertical)(sr_backbuffer_t*, int16_t, int16_t, int16_t, sr_pixel_t);
-    void (*draw_pixel)(sr_backbuffer_t*, int16_t, int16_t, sr_pixel_t);
+    uint16_t clip = sr_scissor_test_rect(backbuffer, &checked, x0, y0, x1, y1);
+    if (clip == SR_CLIP_CHECKED_ALL) { return; }
 
-    switch (sr_scissor_test_rect(backbuffer, x0, y0, x1, y1))
+    void (*draw_line_horizontal)(sr_backbuffer_t*, uint16_t, int16_t, int16_t, int16_t, sr_pixel_t);
+    void (*draw_line_vertical)(sr_backbuffer_t*, uint16_t, int16_t, int16_t, int16_t, sr_pixel_t);
+    void (*draw_pixel)(sr_backbuffer_t*, uint16_t, int16_t, int16_t, sr_pixel_t);
+    if (clip != SR_CLIP_CHECKED_NONE)
     {
-    case clip_accept:
-        draw_line_horizontal = &sr_draw_line_horizontal_noclip;
-        draw_line_vertical = &sr_draw_line_vertical_noclip;
-        draw_pixel = &sr_draw_pixel_noclip;
-        break;
-    case clip_clip:
         draw_line_horizontal = &sr_draw_line_horizontal;
         draw_line_vertical = &sr_draw_line_vertical;
         draw_pixel = &sr_draw_pixel;
-        break;
-    case clip_reject:
-        return;
+    }
+    else
+    {
+        draw_line_horizontal = &sr_draw_line_horizontal_noclip;
+        draw_line_vertical = &sr_draw_line_vertical_noclip;
+        draw_pixel = &sr_draw_pixel_noclip;
     }
 
     ++radius;
@@ -1124,13 +1127,13 @@ void sr_draw_rect_rounded(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uin
 
     if (_x0 <= _x1)
     {
-        draw_line_horizontal(backbuffer, _x0, y0, _x1, color);
-        draw_line_horizontal(backbuffer, _x0, y1, _x1, color);
+        draw_line_horizontal(backbuffer, checked, _x0, y0, _x1, color);
+        draw_line_horizontal(backbuffer, checked, _x0, y1, _x1, color);
     }
     if (_y0 <= _y1)
     {
-        draw_line_vertical(backbuffer, x0, _y0, _y1, color);
-        draw_line_vertical(backbuffer, x1, _y0, _y1, color);
+        draw_line_vertical(backbuffer, checked, x0, _y0, _y1, color);
+        draw_line_vertical(backbuffer, checked, x1, _y0, _y1, color);
     }
 
     --_x0;
@@ -1142,27 +1145,27 @@ void sr_draw_rect_rounded(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uin
     for (x = 0, y = radius; x <= y; ++x)
     {
         int16_t line = _y0 - y;
-        draw_pixel(backbuffer, _x0 - x, line, color);
-        draw_pixel(backbuffer, _x1 + x, line, color);
+        draw_pixel(backbuffer, checked, _x0 - x, line, color);
+        draw_pixel(backbuffer, checked, _x1 + x, line, color);
 
         line = _y1 + y;
-        draw_pixel(backbuffer, _x0 - x, line, color);
-        draw_pixel(backbuffer, _x1 + x, line, color);
+        draw_pixel(backbuffer, checked, _x0 - x, line, color);
+        draw_pixel(backbuffer, checked, _x1 + x, line, color);
 
         line = _y0 - x;
-        draw_pixel(backbuffer, _x0 - y, line, color);
-        draw_pixel(backbuffer, _x1 + y, line, color);
+        draw_pixel(backbuffer, checked, _x0 - y, line, color);
+        draw_pixel(backbuffer, checked, _x1 + y, line, color);
 
         line = _y1 + x;
-        draw_pixel(backbuffer, _x0 - y, line, color);
-        draw_pixel(backbuffer, _x1 + y, line, color);
+        draw_pixel(backbuffer, checked, _x0 - y, line, color);
+        draw_pixel(backbuffer, checked, _x1 + y, line, color);
 
         if (dec >= 0) { dec += 4 - 4 * (y--); }
         dec += 4 * x + 6;
     }
 }
 
-void sr_fill_rect_rounded(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t radius, sr_pixel_t color)
+void sr_fill_rect_rounded(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t radius, sr_pixel_t color)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
@@ -1174,7 +1177,7 @@ void sr_fill_rect_rounded(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uin
 
     if (radius == 0)
     {
-        sr_fill_rect(backbuffer, x, y, w, h, color);
+        sr_fill_rect(backbuffer, checked, x, y, w, h, color);
         return;
     }
 
@@ -1183,18 +1186,17 @@ void sr_fill_rect_rounded(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uin
     int16_t x1 = x + w - 1;
     int16_t y1 = y + h - 1;
 
-    void (*draw_line_horizontal)(sr_backbuffer_t*, int16_t, int16_t, int16_t, sr_pixel_t);
+    uint16_t clip = sr_scissor_test_rect(backbuffer, &checked, x0, y0, x1, y1);
+    if (clip == SR_CLIP_CHECKED_ALL) { return; }
 
-    switch (sr_scissor_test_rect(backbuffer, x0, y0, x1, y1))
+    void (*draw_line_horizontal)(sr_backbuffer_t*, uint16_t, int16_t, int16_t, int16_t, sr_pixel_t);
+    if (clip != SR_CLIP_CHECKED_NONE)
     {
-    case clip_accept:
-        draw_line_horizontal = &sr_draw_line_horizontal_noclip;
-        break;
-    case clip_clip:
         draw_line_horizontal = &sr_draw_line_horizontal;
-        break;
-    case clip_reject:
-        return;
+    }
+    else
+    {
+        draw_line_horizontal = &sr_draw_line_horizontal_noclip;
     }
 
     ++radius;
@@ -1206,13 +1208,13 @@ void sr_fill_rect_rounded(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uin
 
     if (_x0 <= _x1)
     {
-        for (; y < _y0; ++y) { draw_line_horizontal(backbuffer, _x0, y, _x1, color); }
-        for (; y <= _y1; ++y) { draw_line_horizontal(backbuffer, x0, y, x1, color); }
-        for (; y <= y1; ++y) { draw_line_horizontal(backbuffer, _x0, y, _x1, color); }
+        for (; y < _y0; ++y) { draw_line_horizontal(backbuffer, checked, _x0, y, _x1, color); }
+        for (; y <= _y1; ++y) { draw_line_horizontal(backbuffer, checked, x0, y, x1, color); }
+        for (; y <= y1; ++y) { draw_line_horizontal(backbuffer, checked, _x0, y, _x1, color); }
     }
     else
     {
-        for (y = _y0; y <= _y1; ++y) { draw_line_horizontal(backbuffer, x0, y, x1, color); }
+        for (y = _y0; y <= _y1; ++y) { draw_line_horizontal(backbuffer, checked, x0, y, x1, color); }
     }
 
     --_x0;
@@ -1235,24 +1237,24 @@ void sr_fill_rect_rounded(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uin
             --x;
 
             line = _y0 - y_last;
-            draw_line_horizontal(backbuffer, _x0 - x, line, _x0, color);
-            draw_line_horizontal(backbuffer, _x1, line, _x1 + x, color);
+            draw_line_horizontal(backbuffer, checked, _x0 - x, line, _x0, color);
+            draw_line_horizontal(backbuffer, checked, _x1, line, _x1 + x, color);
 
             line = _y1 + y_last;
-            draw_line_horizontal(backbuffer, _x0 - x, line, _x0, color);
-            draw_line_horizontal(backbuffer, _x1, line, _x1 + x, color);
+            draw_line_horizontal(backbuffer, checked, _x0 - x, line, _x0, color);
+            draw_line_horizontal(backbuffer, checked, _x1, line, _x1 + x, color);
 
             ++x;
             y_last = y;
         }
 
         line = _y0 - x;
-        draw_line_horizontal(backbuffer, _x0 - y, line, _x0, color);
-        draw_line_horizontal(backbuffer, _x1, line, _x1 + y, color);
+        draw_line_horizontal(backbuffer, checked, _x0 - y, line, _x0, color);
+        draw_line_horizontal(backbuffer, checked, _x1, line, _x1 + y, color);
 
         line = _y1 + x;
-        draw_line_horizontal(backbuffer, _x0 - y, line, _x0, color);
-        draw_line_horizontal(backbuffer, _x1, line, _x1 + y, color);
+        draw_line_horizontal(backbuffer, checked, _x0 - y, line, _x0, color);
+        draw_line_horizontal(backbuffer, checked, _x1, line, _x1 + y, color);
 
         if (dec >= 0) { dec += 4 - 4 * (y--); }
         dec += 4 * x + 6;
@@ -1264,12 +1266,12 @@ void sr_fill_rect_rounded(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uin
         --x;
 
         line = _y0 - y_last;
-        draw_line_horizontal(backbuffer, _x0 - x, line, _x0, color);
-        draw_line_horizontal(backbuffer, _x1, line, _x1 + x, color);
+        draw_line_horizontal(backbuffer, checked, _x0 - x, line, _x0, color);
+        draw_line_horizontal(backbuffer, checked, _x1, line, _x1 + x, color);
 
         line = _y1 + y_last;
-        draw_line_horizontal(backbuffer, _x0 - x, line, _x0, color);
-        draw_line_horizontal(backbuffer, _x1, line, _x1 + x, color);
+        draw_line_horizontal(backbuffer, checked, _x0 - x, line, _x0, color);
+        draw_line_horizontal(backbuffer, checked, _x1, line, _x1 + x, color);
     }
 }
 
@@ -1331,7 +1333,7 @@ static uint16_t sr_compute_arc_polygon(int16_t coords[SR_MAX_POLY_CORNERS << 1],
     return count;
 }
 
-static void sr_draw_path(sr_backbuffer_t* backbuffer, const int16_t* coords, uint16_t count, sr_pixel_t color, bool close)
+static void sr_draw_path(sr_backbuffer_t* backbuffer, uint16_t checked, const int16_t* coords, uint16_t count, sr_pixel_t color, bool close)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
@@ -1354,18 +1356,17 @@ static void sr_draw_path(sr_backbuffer_t* backbuffer, const int16_t* coords, uin
         if (y > bottom) { bottom = y; }
     }
 
-    void (*draw_line)(sr_backbuffer_t*, int16_t, int16_t, int16_t, int16_t, sr_pixel_t);
+    uint16_t clip = sr_scissor_test_rect(backbuffer, &checked, left, top, right, bottom);
+    if (clip == SR_CLIP_CHECKED_ALL) { return; }
 
-    switch (sr_scissor_test_rect(backbuffer, left, top, right, bottom))
+    void (*draw_line)(sr_backbuffer_t*, uint16_t, int16_t, int16_t, int16_t, int16_t, sr_pixel_t);
+    if (clip != SR_CLIP_CHECKED_NONE)
     {
-    case clip_accept:
-        draw_line = &sr_draw_line_noclip;
-        break;
-    case clip_clip:
         draw_line = &sr_draw_line;
-        break;
-    case clip_reject:
-        return;
+    }
+    else
+    {
+        draw_line = &sr_draw_line_noclip;
     }
 
     int16_t first_x0 = *coords++;
@@ -1377,18 +1378,18 @@ static void sr_draw_path(sr_backbuffer_t* backbuffer, const int16_t* coords, uin
     {
         int16_t x1 = *coords++;
         int16_t y1 = *coords++;
-        draw_line(backbuffer, x0, y0, x1, y1, color);
+        draw_line(backbuffer, checked, x0, y0, x1, y1, color);
         x0 = x1;
         y0 = y1;
     }
 
     if (close)
     {
-        draw_line(backbuffer, x0, y0, first_x0, first_y0, color);
+        draw_line(backbuffer, checked, x0, y0, first_x0, first_y0, color);
     }
 }
 
-void sr_draw_arc(sr_backbuffer_t* backbuffer, int16_t cx, int16_t cy, uint16_t radius, sr_fixed_t a_min, sr_fixed_t a_max, sr_pixel_t color)
+void sr_draw_arc(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t cx, int16_t cy, uint16_t radius, sr_fixed_t a_min, sr_fixed_t a_max, sr_pixel_t color)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
@@ -1397,10 +1398,10 @@ void sr_draw_arc(sr_backbuffer_t* backbuffer, int16_t cx, int16_t cy, uint16_t r
     int16_t coords[SR_MAX_POLY_CORNERS << 1];
     uint16_t count = sr_compute_arc_polygon(coords, cx, cy, radius, a_min, a_max, false);
 
-    sr_draw_path(backbuffer, coords, count << 1, color, false);
+    sr_draw_path(backbuffer, checked, coords, count << 1, color, false);
 }
 
-void sr_draw_arc_closed(sr_backbuffer_t* backbuffer, int16_t cx, int16_t cy, uint16_t radius, sr_fixed_t a_min, sr_fixed_t a_max, sr_pixel_t color)
+void sr_draw_arc_closed(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t cx, int16_t cy, uint16_t radius, sr_fixed_t a_min, sr_fixed_t a_max, sr_pixel_t color)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
@@ -1413,17 +1414,17 @@ void sr_draw_arc_closed(sr_backbuffer_t* backbuffer, int16_t cx, int16_t cy, uin
     coords[count++] = cx;
     coords[count++] = cy;
 
-    sr_draw_path(backbuffer, coords, count, color, true);
+    sr_draw_path(backbuffer, checked, coords, count, color, true);
 }
 
-void sr_draw_triangle(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, sr_pixel_t color)
+void sr_draw_triangle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, sr_pixel_t color)
 {
     int16_t coords[] = {
         x0, y0,
         x1, y1,
         x2, y2
     };
-    sr_draw_path(backbuffer, coords, sizeof(coords) / sizeof(coords[0]), color, true);
+    sr_draw_path(backbuffer, checked, coords, sizeof(coords) / sizeof(coords[0]), color, true);
 }
 
 static inline void sr_fixed_midpoint(sr_fixed_t ax, sr_fixed_t ay, sr_fixed_t bx, sr_fixed_t by, sr_fixed_t* mx, sr_fixed_t* my)
@@ -1456,7 +1457,7 @@ static void sr_compute_bezier_step(sr_fixed_t* p, uint16_t i0, uint16_t i1, uint
     sr_compute_bezier_step(p, i12, i2, i23, i3);
 }
 
-void sr_draw_curve(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, int16_t x3, int16_t y3, sr_pixel_t color)
+void sr_draw_curve(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, int16_t x3, int16_t y3, sr_pixel_t color)
 {
     const uint16_t count = 25;
     sr_fixed_t points[count * 2];
@@ -1489,20 +1490,20 @@ void sr_draw_curve(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t 
         *c++ = SR_FIXED_TO_INT32(*p++);
     }
 
-    sr_draw_path(backbuffer, coords, count * 2, color, false);
+    sr_draw_path(backbuffer, checked, coords, count * 2, color, false);
 }
 
-void sr_draw_polyline(sr_backbuffer_t* backbuffer, const int16_t* coords, uint16_t count, sr_pixel_t color)
+void sr_draw_polyline(sr_backbuffer_t* backbuffer, uint16_t checked, const int16_t* coords, uint16_t count, sr_pixel_t color)
 {
-    sr_draw_path(backbuffer, coords, count, color, false);
+    sr_draw_path(backbuffer, checked, coords, count, color, false);
 }
 
-void sr_draw_polygon(sr_backbuffer_t* backbuffer, const int16_t* coords, uint16_t count, sr_pixel_t color)
+void sr_draw_polygon(sr_backbuffer_t* backbuffer, uint16_t checked, const int16_t* coords, uint16_t count, sr_pixel_t color)
 {
-    sr_draw_path(backbuffer, coords, count, color, true);
+    sr_draw_path(backbuffer, checked, coords, count, color, true);
 }
 
-void sr_fill_arc(sr_backbuffer_t* backbuffer, int16_t cx, int16_t cy, uint16_t radius, sr_fixed_t a_min, sr_fixed_t a_max, sr_pixel_t color)
+void sr_fill_arc(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t cx, int16_t cy, uint16_t radius, sr_fixed_t a_min, sr_fixed_t a_max, sr_pixel_t color)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
@@ -1511,7 +1512,7 @@ void sr_fill_arc(sr_backbuffer_t* backbuffer, int16_t cx, int16_t cy, uint16_t r
     int16_t coords[SR_MAX_POLY_CORNERS << 1];
     uint16_t count = sr_compute_arc_polygon(coords, cx, cy, radius, a_min, a_max, true);
 
-    sr_fill_polygon(backbuffer, coords, count << 1, color);
+    sr_fill_polygon(backbuffer, checked, coords, count << 1, color);
 }
 
 static void sr_interpolate_line_XY_color(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, void* data)
@@ -1520,7 +1521,7 @@ static void sr_interpolate_line_XY_color(sr_backbuffer_t* backbuffer, int16_t x0
 
     int16_t dx = x1 - x0;
     assert(dx >= 0);
-    
+
     assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1 + 1);
     assert(y0 >= backbuffer->scissor_y0 && y0 <= backbuffer->scissor_y1);
 
@@ -1546,15 +1547,15 @@ static void sr_interpolate_line_XY_color(sr_backbuffer_t* backbuffer, int16_t x0
     }
 }
 
-void sr_fill_triangle(sr_backbuffer_t* backbuffer, uint16_t check, int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, sr_pixel_t color)
+void sr_fill_triangle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, sr_pixel_t color)
 {
     sr_fixed_t v0[2] = { SR_INT32_TO_FIXED(x0), SR_INT32_TO_FIXED(y0) };
     sr_fixed_t v1[2] = { SR_INT32_TO_FIXED(x1), SR_INT32_TO_FIXED(y1) };
     sr_fixed_t v2[2] = { SR_INT32_TO_FIXED(x2), SR_INT32_TO_FIXED(y2) };
-    sr_interpolate_triangle(backbuffer, check, 2, v0, v1, v2, &sr_interpolate_line_XY_color, (void*)(size_t)color);
+    sr_interpolate_triangle(backbuffer, checked, 2, v0, v1, v2, &sr_interpolate_line_XY_color, (void*)(size_t)color);
 }
 
-static int16_t sr_interpolate_fixed_xy_pair_noclip(sr_backbuffer_t* backbuffer, int16_t height, sr_interpolator_fixed_xy_t* i0, sr_interpolator_fixed_xy_t* i1, sr_interpolate_scanline_t interpolate_scanline, void* data)
+static int16_t sr_interpolate_fixed_xy_pair_noclip(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t height, sr_interpolator_fixed_xy_t* i0, sr_interpolator_fixed_xy_t* i1, sr_interpolate_scanline_t interpolate_scanline, void* data)
 {
     if (height <= 0) { return 0; }
 
@@ -1586,7 +1587,7 @@ static int16_t sr_interpolate_fixed_xy_pair_noclip(sr_backbuffer_t* backbuffer, 
             int16_t x1 = (int16_t)i1->i.v[0];
             if (x0 == x1) { continue; }
 
-            assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1 + 1);
+            assert(x0 >= backbuffer->scissor_x0 && x1 - 1 <= backbuffer->scissor_x1);
             assert(i0->i.v[1] == i1->i.v[1]);
             int16_t y = (int16_t)i0->i.v[1];
             assert(y >= backbuffer->scissor_y0 && y <= backbuffer->scissor_y1);
@@ -1597,7 +1598,7 @@ static int16_t sr_interpolate_fixed_xy_pair_noclip(sr_backbuffer_t* backbuffer, 
     return 0;
 }
 
-static int16_t sr_interpolate_fixed_xy_pair(sr_backbuffer_t* backbuffer, int16_t height, sr_interpolator_fixed_xy_t* i0, sr_interpolator_fixed_xy_t* i1, sr_interpolate_scanline_t interpolate_scanline, void* data)
+static int16_t sr_interpolate_fixed_xy_pair(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t height, sr_interpolator_fixed_xy_t* i0, sr_interpolator_fixed_xy_t* i1, sr_interpolate_scanline_t interpolate_scanline, void* data)
 {
     if (height <= 0) { return 0; }
 
@@ -1675,7 +1676,7 @@ static int16_t sr_interpolate_fixed_xy_pair(sr_backbuffer_t* backbuffer, int16_t
     return 0;
 }
 
-void sr_fill_rect_multi_color(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h, sr_pixel_argb_t tl, sr_pixel_argb_t tr, sr_pixel_argb_t bl, sr_pixel_argb_t br)
+void sr_fill_rect_multi_color(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, uint16_t w, uint16_t h, sr_pixel_argb_t tl, sr_pixel_argb_t tr, sr_pixel_argb_t bl, sr_pixel_argb_t br)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
@@ -1684,18 +1685,17 @@ void sr_fill_rect_multi_color(sr_backbuffer_t* backbuffer, int16_t x, int16_t y,
     int16_t x1 = x + w - 1;
     int16_t y1 = y + h - 1;
 
-    int16_t (*interpolate_pair)(sr_backbuffer_t*, int16_t, sr_interpolator_fixed_xy_t*, sr_interpolator_fixed_xy_t*, sr_interpolate_scanline_t, void*);
+    uint16_t clip = sr_scissor_test_rect(backbuffer, &checked, x0, y0, x1, y1);
+    if (clip == SR_CLIP_CHECKED_ALL) { return; }
 
-    switch (sr_scissor_test_rect(backbuffer, x0, y0, x1, y1))
+    int16_t (*interpolate_pair)(sr_backbuffer_t*, uint16_t, int16_t, sr_interpolator_fixed_xy_t*, sr_interpolator_fixed_xy_t*, sr_interpolate_scanline_t, void*);
+    if (clip != SR_CLIP_CHECKED_NONE)
     {
-    case clip_accept:
-        interpolate_pair = &sr_interpolate_fixed_xy_pair_noclip;
-        break;
-    case clip_clip:
         interpolate_pair = &sr_interpolate_fixed_xy_pair;
-        break;
-    case clip_reject:
-        return;
+    }
+    else
+    {
+        interpolate_pair = &sr_interpolate_fixed_xy_pair_noclip;
     }
 
     sr_fixed_t _x0 = SR_INT32_TO_FIXED(x0);
@@ -1741,7 +1741,7 @@ void sr_fill_rect_multi_color(sr_backbuffer_t* backbuffer, int16_t x, int16_t y,
 
     sr_interpolator_fixed_xy_t left; sr_interpolator_fixed_xy_initialize(&left, n, left0, left1);
     sr_interpolator_fixed_xy_t right; sr_interpolator_fixed_xy_initialize(&right, n, right0, right1);
-    interpolate_pair(backbuffer, h, &left, &right, interpolate, NULL);
+    interpolate_pair(backbuffer, checked, h, &left, &right, interpolate, NULL);
 }
 
 static void sr_interpolate_edge_intersect(sr_fixed_t* v, const sr_fixed_t* v0, const sr_fixed_t* v1, sr_fixed_t b0, sr_fixed_t b1, uint16_t n)
@@ -1752,10 +1752,10 @@ static void sr_interpolate_edge_intersect(sr_fixed_t* v, const sr_fixed_t* v0, c
 
     sr_fixed_t d = b1 - b0;
     assert(d != 0);
-    
+
     b0 = SR_FIXED_DIV(b0, d);
     b1 = SR_FIXED_DIV(b1, d);
-    
+
     SR_DUFFS_INIT(n);
     switch (n & 7)
     {
@@ -1770,7 +1770,7 @@ static void sr_interpolate_edge_intersect(sr_fixed_t* v, const sr_fixed_t* v0, c
     }
 }
 
-static void sr_interpolate_triangle_clip_corner(sr_backbuffer_t* backbuffer, uint16_t check, uint16_t n, const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2, sr_fixed_t b0, sr_fixed_t b1, sr_fixed_t b2, sr_interpolate_scanline_t interpolate_scanline, void* data)
+static void sr_interpolate_triangle_clip_corner(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t n, const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2, sr_fixed_t b0, sr_fixed_t b1, sr_fixed_t b2, sr_interpolate_scanline_t interpolate_scanline, void* data)
 {
     sr_fixed_t v01[n];
     sr_interpolate_edge_intersect(v01, v0, v1, b0, b1, n);
@@ -1780,36 +1780,35 @@ static void sr_interpolate_triangle_clip_corner(sr_backbuffer_t* backbuffer, uin
 
     if (b0 <= 0)
     {
-        sr_interpolate_triangle(backbuffer, check, n, v0, v01, v02, interpolate_scanline, data);
+        sr_interpolate_triangle(backbuffer, checked, n, v0, v01, v02, interpolate_scanline, data);
     }
     else
     {
-        sr_interpolate_triangle(backbuffer, check, n, v01, v1, v2, interpolate_scanline, data);
-        sr_interpolate_triangle(backbuffer, check, n, v01, v2, v02, interpolate_scanline, data);
+        sr_interpolate_triangle(backbuffer, checked, n, v01, v1, v2, interpolate_scanline, data);
+        sr_interpolate_triangle(backbuffer, checked, n, v01, v2, v02, interpolate_scanline, data);
     }
 }
 
-void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t check, uint16_t n, const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2, sr_interpolate_scanline_t interpolate_scanline, void* data)
+void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t n, const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2, sr_interpolate_scanline_t interpolate_scanline, void* data)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
     const uint16_t clip_bounds = 4;
-    const uint16_t clip_mask = (1 << clip_bounds) - 1;
 
-    for (uint16_t i = 0, bit = 1; ((check & clip_mask) != clip_mask) && (i < clip_bounds); ++i, bit <<= 1)
+    for (uint16_t i = 0, bit = 1; ((checked & SR_CLIP_CHECKED_ALL) != SR_CLIP_CHECKED_ALL) && (i < clip_bounds); ++i, bit <<= 1)
     {
-        if ((check & bit) == 0)
+        if ((checked & bit) == 0)
         {
             sr_fixed_t b, b0, b1, b2;
             switch (i)
             {
             case 0: b = SR_INT32_TO_FIXED(backbuffer->scissor_x0);     b0 = b - v0[0]; b1 = b - v1[0]; b2 = b - v2[0]; break;
             case 1: b = SR_INT32_TO_FIXED(backbuffer->scissor_y0);     b0 = b - v0[1]; b1 = b - v1[1]; b2 = b - v2[1]; break;
-            case 2: b = SR_INT32_TO_FIXED(backbuffer->scissor_x1 + 1); b0 = v0[0] - b; b1 = v1[0] - b; b2 = v2[0] - b; break;
-            case 3: b = SR_INT32_TO_FIXED(backbuffer->scissor_y1 + 1); b0 = v0[1] - b; b1 = v1[1] - b; b2 = v2[1] - b; break;
+            case 2: b = SR_INT32_TO_FIXED(backbuffer->scissor_x1 + 1) - 1; b0 = v0[0] - b; b1 = v1[0] - b; b2 = v2[0] - b; break;
+            case 3: b = SR_INT32_TO_FIXED(backbuffer->scissor_y1 + 1) - 1; b0 = v0[1] - b; b1 = v1[1] - b; b2 = v2[1] - b; break;
             default: assert(false); return;
             }
-            check |= bit;
+            checked |= bit;
             // At least one vert outside bound; clip.
             int corner = 0;
             if (b0 > 0) { corner += 1; }
@@ -1822,15 +1821,15 @@ void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t check, uint16
                 break;
             case 1:
             case 6:
-                sr_interpolate_triangle_clip_corner(backbuffer, check, n, v0, v1, v2, b0, b1, b2, interpolate_scanline, data);
+                sr_interpolate_triangle_clip_corner(backbuffer, checked, n, v0, v1, v2, b0, b1, b2, interpolate_scanline, data);
                 return;
             case 2:
             case 5:
-                sr_interpolate_triangle_clip_corner(backbuffer, check, n, v1, v2, v0, b1, b2, b0, interpolate_scanline, data);
+                sr_interpolate_triangle_clip_corner(backbuffer, checked, n, v1, v2, v0, b1, b2, b0, interpolate_scanline, data);
                 return;
             case 3:
             case 4:
-                sr_interpolate_triangle_clip_corner(backbuffer, check, n, v2, v0, v1, b2, b0, b1, interpolate_scanline, data);
+                sr_interpolate_triangle_clip_corner(backbuffer, checked, n, v2, v0, v1, b2, b0, b1, interpolate_scanline, data);
                 return;
             default /* 7 */:
                 // All verts outside bound; trivial reject.
@@ -1889,7 +1888,7 @@ void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t check, uint16
     else
     { left = &top_bottom; right = &top_middle; }
 
-    sr_interpolate_fixed_xy_pair_noclip(backbuffer, top_middle.i.s[1], left, right, interpolate_scanline, data);
+    sr_interpolate_fixed_xy_pair_noclip(backbuffer, SR_CLIP_CHECKED_ALL, top_middle.i.s[1], left, right, interpolate_scanline, data);
 
 
     if (middle_is_left)
@@ -1897,10 +1896,10 @@ void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t check, uint16
     else
     { left = &top_bottom; right = &middle_bottom; }
 
-    sr_interpolate_fixed_xy_pair_noclip(backbuffer, middle_bottom.i.s[1], left, right, interpolate_scanline, data);
+    sr_interpolate_fixed_xy_pair_noclip(backbuffer, SR_CLIP_CHECKED_ALL, middle_bottom.i.s[1], left, right, interpolate_scanline, data);
 }
 
-void sr_fill_polygon(sr_backbuffer_t* backbuffer, const int16_t* coords, uint16_t count, sr_pixel_t color)
+void sr_fill_polygon(sr_backbuffer_t* backbuffer, uint16_t checked, const int16_t* coords, uint16_t count, sr_pixel_t color)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
@@ -1925,16 +1924,9 @@ void sr_fill_polygon(sr_backbuffer_t* backbuffer, const int16_t* coords, uint16_
         if (y > bottom) { bottom = y; }
     }
 
-    switch (sr_scissor_test_rect(backbuffer, left, top, right, bottom))
-    {
-    case clip_accept:
-        break;
-    case clip_clip:
-        sr_scissor_clip_rect(backbuffer, &left, &top, &right, &bottom);
-        break;
-    case clip_reject:
-        return;
-    }
+    uint16_t clip = sr_scissor_test_rect(backbuffer, &checked, left, top, right, bottom);
+    if (clip == SR_CLIP_CHECKED_ALL) { return; }
+    if (clip != SR_CLIP_CHECKED_NONE) { sr_scissor_clip_rect(backbuffer, clip, &left, &top, &right, &bottom); }
 
     ++right;
     ++bottom;
@@ -1991,43 +1983,10 @@ void sr_fill_polygon(sr_backbuffer_t* backbuffer, const int16_t* coords, uint16_
             {
                 if (nodeX[i] < x_min) { nodeX[i] = x_min; }
                 if (nodeX[i + 1] > x_max) { nodeX[i + 1] = x_max; }
-                sr_draw_line_horizontal_noclip(backbuffer, nodeX[i], pixelY, nodeX[i + 1], color);
+                sr_draw_line_horizontal_noclip(backbuffer, SR_CLIP_CHECKED_ALL, nodeX[i], pixelY, nodeX[i + 1], color);
             }
         }
     }
-}
-
-static inline sr_clip_t sr_clip_rect_rect(
-    sr_backbuffer_t* backbuffer,
-    int16_t* x0, int16_t* y0, int16_t* x1, int16_t* y1,
-    int16_t* src_x0, int16_t* src_y0, int16_t* src_x1, int16_t* src_y1)
-{
-    assert(backbuffer != NULL);
-
-    int16_t x_min = backbuffer->scissor_x0;
-    int16_t y_min = backbuffer->scissor_y0;
-    int16_t x_max = backbuffer->scissor_x1;
-    int16_t y_max = backbuffer->scissor_y1;
-
-    if (*x0 >= x_min && *x1 <= x_max && *y0 >= y_min && *y1 <= y_max)
-    {
-        // Trivial accept
-        return clip_accept;
-    }
-
-    if (*x0 > x_max || *x1 < x_min || *y0 > y_max || *y1 < y_min)
-    {
-        // Trivial reject
-        return clip_reject;
-    }
-
-    // Clip
-    if (*x0 < x_min) { *src_x0 += x_min - *x0; *x0 = x_min; }
-    if (*x1 > x_max) { *src_x1 -= *x1 - x_max; *x1 = x_max; }
-    if (*y0 < y_min) { *src_y0 += y_min - *y0; *y0 = y_min; }
-    if (*y1 > y_max) { *src_y1 -= *y1 - y_max; *y1 = y_max; }
-
-    return clip_clip;
 }
 
 static void sr_interpolate_line_XYUV_bitmap(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, void* data)
@@ -2146,20 +2105,19 @@ static void sr_interpolate_line_XYUV_pixmap_bilinear(sr_backbuffer_t* backbuffer
 }
 #pragma clang diagnostic pop
 
-static void sr_interpolate_image(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, sr_interpolate_scanline_t interpolate_scanline, sr_image_interpolation_info_t* info)
+static void sr_interpolate_image(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, sr_interpolate_scanline_t interpolate_scanline, sr_image_interpolation_info_t* info)
 {
-    int16_t (*interpolate_pair)(sr_backbuffer_t*, int16_t, sr_interpolator_fixed_xy_t*, sr_interpolator_fixed_xy_t*, sr_interpolate_scanline_t, void*);
+    uint16_t clip = sr_scissor_test_rect(backbuffer, &checked, x0, y0, x1, y1);
+    if (clip == SR_CLIP_CHECKED_ALL) { return; }
 
-    switch (sr_scissor_test_rect(backbuffer, x0, y0, x1, y1))
+    int16_t (*interpolate_pair)(sr_backbuffer_t*, uint16_t, int16_t, sr_interpolator_fixed_xy_t*, sr_interpolator_fixed_xy_t*, sr_interpolate_scanline_t, void*);
+    if (clip != SR_CLIP_CHECKED_NONE)
     {
-    case clip_accept:
-        interpolate_pair = &sr_interpolate_fixed_xy_pair_noclip;
-        break;
-    case clip_clip:
         interpolate_pair = &sr_interpolate_fixed_xy_pair;
-        break;
-    case clip_reject:
-        return;
+    }
+    else
+    {
+        interpolate_pair = &sr_interpolate_fixed_xy_pair_noclip;
     }
 
     sr_backbuffer_t* image = info->image;
@@ -2181,7 +2139,7 @@ static void sr_interpolate_image(sr_backbuffer_t* backbuffer, int16_t x0, int16_
     sr_interpolator_fixed_xy_t left; sr_interpolator_fixed_xy_initialize(&left, sizeof(left0) / sizeof(left0[0]), left0, left1);
     sr_interpolator_fixed_xy_t right; sr_interpolator_fixed_xy_initialize(&right, sizeof(right0) / sizeof(right0[0]), right0, right1);
 
-    interpolate_pair(backbuffer, left.i.s[1], &left, &right, interpolate_scanline, info);
+    interpolate_pair(backbuffer, checked, left.i.s[1], &left, &right, interpolate_scanline, info);
 }
 
 static inline void sr_bit_blit_line_noclip(sr_pixel_t* dst, uint16_t dst_w, uint8_t* src, uint8_t src8_start_mask, sr_pixel_t color)
@@ -2226,7 +2184,7 @@ static inline void sr_blit_line_noclip(sr_pixel_t* dst, uint16_t dst_w, sr_pixel
     }
 }
 
-void sr_draw_image(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h, sr_backbuffer_t* image, sr_pixel_t color)
+void sr_draw_image(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, uint16_t w, uint16_t h, sr_backbuffer_t* image, sr_pixel_t color)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
@@ -2252,9 +2210,11 @@ void sr_draw_image(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w
 
     if (w == src_w && h == src_h)
     {
-        if (sr_clip_rect_rect(backbuffer, &x0, &y0, &x0, &y1, &src_x0, &src_y0, &src_x1, &src_y1) == clip_reject)
+        uint16_t clip = sr_scissor_test_rect(backbuffer, &checked, x0, y0, x1, y1);
+        if (clip == SR_CLIP_CHECKED_ALL) { return; }
+        if (clip != SR_CLIP_CHECKED_NONE)
         {
-            return;
+            sr_scissor_clip_rect_rect(backbuffer, clip, &x0, &y0, &x1, &y1, &src_x0, &src_y0, &src_x1, &src_y1);
         }
 
         assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1);
@@ -2296,7 +2256,7 @@ void sr_draw_image(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w
 
     void (*interpolate_line)(sr_backbuffer_t*, int16_t, int16_t, int16_t, sr_interpolator_fixed_t*, void*) = (image->type & sr_backbuffer_type_pixmap) != 0 ? &sr_interpolate_line_XYUV_pixmap : &sr_interpolate_line_XYUV_bitmap;
     sr_image_interpolation_info_t info = { image, color };
-    sr_interpolate_image(backbuffer, x0, y0, x1 + 1, y1 + 1, interpolate_line, &info);
+    sr_interpolate_image(backbuffer, checked, x0, y0, x1 + 1, y1 + 1, interpolate_line, &info);
 }
 
 static inline void sr_bit_blit_glyph_line_noclip(sr_pixel_t* dst, uint16_t dst_w, const uint8_t* src, uint8_t src8_start_mask, sr_pixel_t color)
@@ -2322,7 +2282,7 @@ static inline void sr_bit_blit_glyph_line_noclip(sr_pixel_t* dst, uint16_t dst_w
 }
 
 static void sr_draw_glyph_concat_bitmaps_noclip(
-    sr_backbuffer_t* backbuffer,
+    sr_backbuffer_t* backbuffer, uint16_t checked,
     int16_t x0, int16_t y0, int16_t x1, int16_t y1,
     int16_t glyph_x0, int16_t glyph_y0, int16_t glyph_x1, int16_t glyph_y1,
     const uint8_t* const glyph_src, uint16_t glyph_src_pitch,
@@ -2351,23 +2311,24 @@ static void sr_draw_glyph_concat_bitmaps_noclip(
 }
 
 static void sr_draw_glyph_concat_bitmaps(
-    sr_backbuffer_t* backbuffer,
+    sr_backbuffer_t* backbuffer, uint16_t checked,
     int16_t x0, int16_t y0, int16_t x1, int16_t y1,
     int16_t glyph_x0, int16_t glyph_y0, int16_t glyph_x1, int16_t glyph_y1,
     const uint8_t* const src, uint16_t src_pitch,
     sr_pixel_t color)
 {
     assert(backbuffer != NULL);
-
-    if (sr_clip_rect_rect(backbuffer, &x0, &y0, &x1, &y1, &glyph_x0, &glyph_y0, &glyph_x1, &glyph_y1) == clip_reject)
+    uint16_t clip = sr_scissor_test_rect(backbuffer, &checked, x0, y0, x1, y1);
+    if (clip == SR_CLIP_CHECKED_ALL) { return; }
+    if (clip != SR_CLIP_CHECKED_NONE)
     {
-        return;
+        sr_scissor_clip_rect_rect(backbuffer, clip, &x0, &y0, &x1, &y1, &glyph_x0, &glyph_y0, &glyph_x1, &glyph_y1);
     }
 
-    sr_draw_glyph_concat_bitmaps_noclip(backbuffer, x0, y0, x1, y1, glyph_x0, glyph_y0, glyph_x1, glyph_y1, src, src_pitch, color);
+    sr_draw_glyph_concat_bitmaps_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x0, y0, x1, y1, glyph_x0, glyph_y0, glyph_x1, glyph_y1, src, src_pitch, color);
 }
 
-void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t length, const char* text, int16_t x, int16_t y, uint16_t w, uint16_t h, const sr_font_t* const font, sr_pixel_t color)
+void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t length, const char* text, int16_t x, int16_t y, uint16_t w, uint16_t h, const sr_font_t* const font, sr_pixel_t color)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
@@ -2422,18 +2383,17 @@ void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t length, const char* text
     int16_t x1 = x0 + w_actual - 1;
     int16_t y1 = y0 + h_actual - 1;
 
-    void (*draw_glyph)(sr_backbuffer_t*, int16_t, int16_t, int16_t, int16_t, int16_t, int16_t, int16_t, int16_t, const uint8_t* const, uint16_t, sr_pixel_t);
+    uint16_t clip = sr_scissor_test_rect(backbuffer, &checked, x0, y0, x1, y1);
+    if (clip == SR_CLIP_CHECKED_ALL) { return; }
 
-    switch (sr_scissor_test_rect(backbuffer, x0, y0, x1, y1))
+    void (*draw_glyph)(sr_backbuffer_t*, uint16_t, int16_t, int16_t, int16_t, int16_t, int16_t, int16_t, int16_t, int16_t, const uint8_t* const, uint16_t, sr_pixel_t);
+    if (clip != SR_CLIP_CHECKED_NONE)
     {
-    case clip_accept:
-        draw_glyph = &sr_draw_glyph_concat_bitmaps_noclip;
-        break;
-    case clip_clip:
         draw_glyph = &sr_draw_glyph_concat_bitmaps;
-        break;
-    case clip_reject:
-        goto done;
+    }
+    else
+    {
+        draw_glyph = &sr_draw_glyph_concat_bitmaps_noclip;
     }
 
     for (uint16_t i = 0; i < length; ++i, ++text)
@@ -2459,7 +2419,7 @@ void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t length, const char* text
         y0 = y + glyph->y_offset;
         x1 = x0 + glyph_x1;
         y1 = y0 + glyph_y1;
-        draw_glyph(backbuffer, x0, y0, x1, y1, glyph_x0, glyph_y0, glyph_x1, glyph_y1, font->data + glyph->offset, glyph->width, color);
+        draw_glyph(backbuffer, checked, x0, y0, x1, y1, glyph_x0, glyph_y0, glyph_x1, glyph_y1, font->data + glyph->offset, glyph->width, color);
         x += glyph->x_advance;
     }
 
