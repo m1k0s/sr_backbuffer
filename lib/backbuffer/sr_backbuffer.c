@@ -1,6 +1,5 @@
 #include <stdbool.h>
 #include <stdint.h>
-#include <stdlib.h>
 #include <assert.h>
 #include "sr_backbuffer.h"
 #include "sr_fixed_point.h"
