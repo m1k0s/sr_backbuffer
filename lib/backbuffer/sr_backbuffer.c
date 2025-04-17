@@ -956,18 +956,16 @@ void sr_draw_circle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, in
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
-    int16_t a = w / 2;
-    int16_t b = h / 2;
+    if (w <= 2 || h <= 2)
+    {
+        sr_fill_rect(backbuffer, checked, x, y, w, h, color);
+        return;
+    }
 
-    if (a == 0 || b == 0) { return; }
-
-    int16_t cx = x + a;
-    int16_t cy = y + b;
-
-    int16_t x0 = cx - a;
-    int16_t y0 = cy - b;
-    int16_t x1 = cx + a;
-    int16_t y1 = cy + b;
+    int16_t x0 = x;
+    int16_t y0 = y;
+    int16_t x1 = x + w - 1;
+    int16_t y1 = y + h - 1;
 
     uint16_t clip = sr_scissor_test_rect(backbuffer, &checked, x0, y0, x1, y1);
     if (clip == SR_CLIP_CHECKED_ALL) { return; }
@@ -982,6 +980,16 @@ void sr_draw_circle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, in
         draw_pixel = &sr_draw_pixel_noclip;
     }
 
+    int16_t a = w / 2;
+    assert(a >= 1);
+    int16_t b = h / 2;
+    assert(b >= 1);
+
+    int16_t cx0 = x0 + a;
+    int16_t cx1 = x1 - a;
+    int16_t cy0 = y0 + b;
+    int16_t cy1 = y1 - b;
+
     int32_t a2 = a * a;
     int32_t b2 = b * b;
     int32_t fa2 = 4 * a2;
@@ -990,10 +998,10 @@ void sr_draw_circle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, in
     int32_t s = 2 * b2 + a2 * (1 - 2 * b);
     for (int16_t x = 0, y = b; b2 * x <= a2 * y; ++x)
     {
-        int16_t _x0 = cx - x;
-        int16_t _x1 = cx + x;
-        int16_t _y0 = cy - y;
-        int16_t _y1 = cy + y;
+        int16_t _x0 = cx0 - x;
+        int16_t _x1 = cx1 + x;
+        int16_t _y0 = cy0 - y;
+        int16_t _y1 = cy1 + y;
         draw_pixel(backbuffer, checked, _x0, _y0, color);
         draw_pixel(backbuffer, checked, _x1, _y0, color);
         draw_pixel(backbuffer, checked, _x0, _y1, color);
@@ -1005,10 +1013,10 @@ void sr_draw_circle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, in
     s = 2 * a2 + b2 * (1 - 2 * a);
     for (int16_t x = a, y = 0; a2 * y <= b2 * x; ++y)
     {
-        int16_t _x0 = cx - x;
-        int16_t _x1 = cx + x;
-        int16_t _y0 = cy - y;
-        int16_t _y1 = cy + y;
+        int16_t _x0 = cx0 - x;
+        int16_t _x1 = cx1 + x;
+        int16_t _y0 = cy0 - y;
+        int16_t _y1 = cy1 + y;
         draw_pixel(backbuffer, checked, _x0, _y0, color);
         draw_pixel(backbuffer, checked, _x1, _y0, color);
         draw_pixel(backbuffer, checked, _x0, _y1, color);
@@ -1022,18 +1030,16 @@ void sr_fill_circle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, in
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
-    int16_t a = w / 2;
-    int16_t b = h / 2;
+    if (w <= 2 || h <= 2)
+    {
+        sr_fill_rect(backbuffer, checked, x, y, w, h, color);
+        return;
+    }
 
-    if (a == 0 || b == 0) { return; }
-
-    int16_t cx = x + a;
-    int16_t cy = y + b;
-
-    int16_t x0 = cx - a;
-    int16_t y0 = cy - b;
-    int16_t x1 = cx + a;
-    int16_t y1 = cy + b;
+    int16_t x0 = x;
+    int16_t y0 = y;
+    int16_t x1 = x + w - 1;
+    int16_t y1 = y + h - 1;
 
     uint16_t clip = sr_scissor_test_rect(backbuffer, &checked, x0, y0, x1, y1);
     if (clip == SR_CLIP_CHECKED_ALL) { return; }
@@ -1048,6 +1054,16 @@ void sr_fill_circle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, in
         draw_line_horizontal = &sr_draw_line_horizontal_noclip;
     }
 
+    int16_t a = w / 2;
+    assert(a >= 1);
+    int16_t b = h / 2;
+    assert(b >= 1);
+
+    int16_t cx0 = x0 + a;
+    int16_t cx1 = x1 - a;
+    int16_t cy0 = y0 + b;
+    int16_t cy1 = y1 - b;
+
     int32_t a2 = a * a;
     int32_t b2 = b * b;
     int32_t fa2 = 4 * a2;
@@ -1057,8 +1073,8 @@ void sr_fill_circle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, in
 
     int32_t s = 2 * b2 + a2 * (1 - 2 * b);
     {
-        int16_t x, y;
-        for (x = 0, y = b; b2 * x <= a2 * y; ++x)
+        int16_t x, x_1, y;
+        for (x = 0, x_1 = x - 1, y = b; b2 * x <= a2 * y; ++x, ++x_1)
         {
             if (y < y_last)
             {
@@ -1066,12 +1082,10 @@ void sr_fill_circle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, in
                 // very likely to have multiple steps in x before advancing y.
                 // Only draw the segment when y changes. Note x increments in
                 // every iteration so it is sufficient to just use x-1.
-                --x;
-                int16_t _x0 = cx - x;
-                int16_t _x1 = cx + x;
-                ++x;
-                draw_line_horizontal(backbuffer, checked, _x0, cy - y_last, _x1, color);
-                draw_line_horizontal(backbuffer, checked, _x0, cy + y_last, _x1, color);
+                int16_t _x0 = cx0 - x_1;
+                int16_t _x1 = cx1 + x_1;
+                draw_line_horizontal(backbuffer, checked, _x0, cy0 - y_last, _x1, color);
+                draw_line_horizontal(backbuffer, checked, _x0, cy1 + y_last, _x1, color);
                 y_last = y;
             }
             if (s >= 0) { s += fa2 * (1 - y--); }
@@ -1081,21 +1095,28 @@ void sr_fill_circle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, in
         if (y < y_last)
         {
             // Draw the last segment if the loop exited and y advanced.
-            --x;
-            int16_t _x0 = cx - x;
-            int16_t _x1 = cx + x;
-            draw_line_horizontal(backbuffer, checked, _x0, cy - y_last, _x1, color);
-            draw_line_horizontal(backbuffer, checked, _x0, cy + y_last, _x1, color);
+            int16_t _x0 = cx0 - x_1;
+            int16_t _x1 = cx1 + x_1;
+            if (_x0 <= _x1)
+            {
+                draw_line_horizontal(backbuffer, checked, _x0, cy0 - y_last, _x1, color);
+                draw_line_horizontal(backbuffer, checked, _x0, cy1 + y_last, _x1, color);
+            }
         }
     }
 
     s = 2 * a2 + b2 * (1 - 2 * a);
     for (int16_t x = a, y = 0; a2 * y <= b2 * x; ++y)
     {
-        int16_t _x0 = cx - x;
-        int16_t _x1 = cx + x;
-        draw_line_horizontal(backbuffer, checked, _x0, cy - y, _x1, color);
-        draw_line_horizontal(backbuffer, checked, _x0, cy + y, _x1, color);
+        int16_t _x0 = cx0 - x;
+        int16_t _x1 = cx1 + x;
+        int16_t _y0 = cy0 - y;
+        int16_t _y1 = cy1 + y;
+        draw_line_horizontal(backbuffer, checked, _x0, _y0, _x1, color);
+        if (_y1 > _y0)
+        {
+            draw_line_horizontal(backbuffer, checked, _x0, _y1, _x1, color);
+        }
         if (s >= 0) { s += fb2 * (1 - x--); }
         s += a2 * (4 * y + 6);
     }
