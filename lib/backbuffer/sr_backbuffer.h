@@ -272,6 +272,7 @@ void sr_draw_triangle(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16
 /**
  *  Draw a filled triangle.
  *  @param backbuffer   the backbuffer.
+ *  @param check    clipping check mask.
  *  @param x0   the first vertex x coordinate.
  *  @param y0   the first vertex y coordinate.
  *  @param x1   the second vertex x coordinate.
@@ -280,7 +281,7 @@ void sr_draw_triangle(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16
  *  @param y2   the third vertex y coordinate.
  *  @param color    the draw color.
  */
-void sr_fill_triangle(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, sr_pixel_t color);
+void sr_fill_triangle(sr_backbuffer_t* backbuffer, uint16_t check, int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, sr_pixel_t color);
 
 /**
  *  Draw a bezier curve between the four control points.
@@ -361,6 +362,7 @@ void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t length, const char* text
 /**
  *  Draw a filled triangle.
  *  @param backbuffer   the backbuffer.
+ *  @param check    clipping check mask.
  *  @param n    the vertex size.
  *  @param v0   the first vertex interpolation vector.
  *  @param v1   the second vertex interpolation vector.
@@ -368,7 +370,7 @@ void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t length, const char* text
  *  @param interpolate_scanline the scanline function pointer.
  *  @param data the scanline function internal data pointer.
  */
-void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t n, const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2, sr_interpolate_scanline_t interpolate_scanline, void* data);
+void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t check, uint16_t n, const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2, sr_interpolate_scanline_t interpolate_scanline, void* data);
 
 #ifdef  __cplusplus
 }

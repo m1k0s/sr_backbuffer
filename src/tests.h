@@ -1,5 +1,7 @@
+#include <stdbool.h>
 #include <string.h>
 #include "sr_backbuffer.h"
+#include "sr_fixed_point.h"
 
 static inline void TR(sr_fixed_t* v, sr_fixed_t tx, sr_fixed_t ty, sr_fixed_t sina, sr_fixed_t cosa)
 {
@@ -28,7 +30,21 @@ void test_interpolation(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
     TR(v1, cx, cy, sina, cosa);
     TR(v2, cx, cy, sina, cosa);
 
-    sr_interpolate_triangle(backbuffer, sizeof(v0) / sizeof(v0[0]), v0, v1, v2, &sr_interpolate_line_XYRGB, NULL);
+    // Round to integer coords
+    v0[0] = SR_FIXED_ROUND(v0[0]);
+    v0[1] = SR_FIXED_ROUND(v0[1]);
+    v1[0] = SR_FIXED_ROUND(v1[0]);
+    v1[1] = SR_FIXED_ROUND(v1[1]);
+    v2[0] = SR_FIXED_ROUND(v2[0]);
+    v2[1] = SR_FIXED_ROUND(v2[1]);
+    
+//    sr_fill_triangle(backbuffer, 0,
+//            SR_FIXED_TO_INT32(v0[0]), SR_FIXED_TO_INT32(v0[1]),
+//            SR_FIXED_TO_INT32(v1[0]), SR_FIXED_TO_INT32(v1[1]),
+//            SR_FIXED_TO_INT32(v2[0]), SR_FIXED_TO_INT32(v2[1]),
+//            SR_PIXEL_BLUE);
+    
+    sr_interpolate_triangle(backbuffer, 0, sizeof(v0) / sizeof(v0[0]), v0, v1, v2, &sr_interpolate_line_XYRGB, NULL);
 }
 
 void test_arcs(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa)
@@ -65,7 +81,7 @@ void test_tris(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa)
     TR(v1, cx, cy, sina, cosa);
     TR(v2, cx, cy, sina, cosa);
 
-    sr_fill_triangle(backbuffer,
+    sr_fill_triangle(backbuffer, 0,
         SR_FIXED_TO_INT32(v0[0]), SR_FIXED_TO_INT32(v0[1]),
         SR_FIXED_TO_INT32(v1[0]), SR_FIXED_TO_INT32(v1[1]),
         SR_FIXED_TO_INT32(v2[0]), SR_FIXED_TO_INT32(v2[1]),
@@ -133,21 +149,21 @@ void test_lines(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa)
     {
         sr_aa_pixel_initialize(&aa_color, SR_PIXEL_RED);
     }
-    
+
     uint16_t w = (backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1) / 3;
     uint16_t h = (backbuffer->scissor_y1 - backbuffer->scissor_y0 + 1) / 3;
 
     sr_fixed_t d = SR_INT32_TO_FIXED(w < h ? w : h);
-    
+
     sr_fixed_t cx = d + SR_INT32_TO_FIXED(backbuffer->scissor_x0 + 1);
     sr_fixed_t cy = d + SR_INT32_TO_FIXED(backbuffer->scissor_y0 + 1);
-    
+
     sr_fixed_t v0[] = { -d, 0 };
     sr_fixed_t v1[] = { d,  0 };
 
     TR(v0, cx, cy, sina, cosa);
     TR(v1, cx, cy, sina, cosa);
-    
+
     int16_t x0 = SR_FIXED_TO_INT32(v0[0]);
     int16_t y0 = SR_FIXED_TO_INT32(v0[1]);
     int16_t x1 = SR_FIXED_TO_INT32(v1[0]);
@@ -183,7 +199,7 @@ void test_shapes(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa)
             int16_t y = by * bh + gy;
             sr_pixel_t color = w < h ? sr_pack_pixel(g, r, 0) : sr_pack_pixel(r, g, 0);
             int16_t index = (by + (bx & 7)) & 7;
-            switch(index)
+            switch (index)
             {
                 case 0:
                 case 1:
@@ -204,7 +220,10 @@ void test_shapes(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa)
                     break;
                 case 7:
                 case 8:
-                    ((index & 1) ? sr_fill_triangle : sr_draw_triangle)(backbuffer, x, y, x + bw - 2, y, x + bw - 2, y + bh - 2, color);
+                    if (index & 1)
+                        sr_fill_triangle(backbuffer, 0, x, y, x + bw - 2, y, x + bw - 2, y + bh - 2, color);
+                    else
+                        sr_draw_triangle(backbuffer, x, y, x + bw - 2, y, x + bw - 2, y + bh - 2, color);
                 break;
                 case 9:
                 case 10: {

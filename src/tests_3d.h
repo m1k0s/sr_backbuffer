@@ -301,7 +301,7 @@ static void render_mesh(sr_backbuffer_t* backbuffer, sr_backbuffer_t* zbuffer, c
                 const sr_fixed_t* V1 = &vertices[i1 + projected_position_offset];
                 assert(i2 + projected_position_offset < vertex_count);
                 const sr_fixed_t* V2 = &vertices[i2 + projected_position_offset];
-                sr_interpolate_triangle(backbuffer, mesh_vertex_size, V0, V1, V2, &interpolate_line_XYZRGB, zbuffer);
+                sr_interpolate_triangle(backbuffer, 0, mesh_vertex_size, V0, V1, V2, &interpolate_line_XYZRGB, zbuffer);
             }
 
             if (++j == mesh->strips_count) { break; }
