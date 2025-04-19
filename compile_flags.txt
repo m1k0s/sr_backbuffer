@@ -3,6 +3,8 @@ src
 -I
 lib/backbuffer
 -I
+lib/sdl_display
+-I
 lib/nuklear
 -I
 external/Nuklear-4.12.0
