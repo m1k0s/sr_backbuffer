@@ -17,6 +17,8 @@ static sr_backbuffer_t* pixmap = nullptr;
 typedef struct
 {
     sr_fixed_t a;
+    sr_fixed_t b;
+    bool auto_rotate;
     float fps;
 } state_t;
 
@@ -24,6 +26,7 @@ void state_interpolate(state_t* interpolated, const state_t* previous, const sta
 {
     sr_fixed_t f1 = SR_FIXED_1 - f;
     interpolated->a = SR_FIXED_MUL(current->a, f) + SR_FIXED_MUL(previous->a, f1);
+    interpolated->b = SR_FIXED_MUL(current->b, f) + SR_FIXED_MUL(previous->b, f1);
     interpolated->fps = current->fps;
 }
 
@@ -73,6 +76,16 @@ static inline bool button2_pressed(void)
     return SDL_GetKeyboardState(NULL)[SDL_SCANCODE_RIGHT] != 0;
 }
 
+static inline bool button3_pressed(void)
+{
+    return SDL_GetKeyboardState(NULL)[SDL_SCANCODE_UP] != 0;
+}
+
+static inline bool button4_pressed(void)
+{
+    return SDL_GetKeyboardState(NULL)[SDL_SCANCODE_DOWN] != 0;
+}
+
 void update(state_t* state, uint32_t delta_ms)
 {
     enum toggle_state_t {
@@ -81,10 +94,11 @@ void update(state_t* state, uint32_t delta_ms)
         toggle_state_released
     };
     static toggle_state_t toggle_state = toggle_state_none;
-    static bool auto_rotate = true;
 
     bool button1 = button1_pressed();
     bool button2 = button2_pressed();
+    bool button3 = button3_pressed();
+    bool button4 = button4_pressed();
 
     switch (toggle_state)
     {
@@ -105,12 +119,12 @@ void update(state_t* state, uint32_t delta_ms)
         }
         break;
     case toggle_state_released:
-        auto_rotate = !auto_rotate;
+        state->auto_rotate = !state->auto_rotate;
         toggle_state = toggle_state_none;
         break;
     }
 
-    if (auto_rotate)
+    if (state->auto_rotate)
     {
         state->a += SR_FIXED_1;
     }
@@ -118,17 +132,19 @@ void update(state_t* state, uint32_t delta_ms)
     {
         if (button1) state->a += SR_FIXED_1;
         if (button2) state->a -= SR_FIXED_1;
+        if (button3) state->b += SR_FIXED_1;
+        if (button4) state->b -= SR_FIXED_1;
     }
 }
 
 void render(const state_t* state, uint32_t delta_ms)
 {
-    sr_fixed_t a = state->a % SR_FIXED_360;
-    if (a < 0) a += SR_FIXED_360;
+    sr_fixed_t angle = state->a % SR_FIXED_360;
+    if (angle < 0) angle += SR_FIXED_360;
 
     sr_fixed_t cosa;
     sr_fixed_t sina;
-    sr_maths_trig(a, &sina, &cosa);
+    sr_maths_trig(angle, &sina, &cosa);
 
     assert(display != NULL);
     sr_backbuffer_t* backbuffer = display->backbuffer;
@@ -169,7 +185,7 @@ void loop(void)
     static uint32_t previous_ms = millis();
     static uint32_t accumulate_ms = UPDATE_TIME_MILLIS;
 
-    static state_t current_state = { SR_INT32_TO_FIXED((int32_t)display_rotation), 0 };
+    static state_t current_state = { 0, 0, false, 0 };
     static state_t previous_state = current_state;
 
     uint32_t current_ms = millis();
