@@ -25,11 +25,11 @@ static void sdl_display_destroy(sr_display_t* display)
     assert(sdl_display->window != NULL);
     SDL_DestroyWindow(sdl_display->window);
 
-    SDL_Quit();
-
     assert(display->allocator.free != NULL);
     display->allocator.free(sdl_display);
     display->data = NULL;
+
+    SDL_Quit();
 }
 
 static void sdl_display_present(sr_display_t* display)

@@ -9,10 +9,11 @@ extern "C" {
 #endif
 
 /**
- *  Allocate an SDL window backed display container.
+ *  Create an SDL window backed display container.
  *  @param name  the SDL window name.
  *  @param width  the SDL window width.
  *  @param height  the SDL window height.
+ *  @param rotation  the display rotation.
  *  @param allocator    the allocator to use.
  *  @return the newly allocated display container.
  */
