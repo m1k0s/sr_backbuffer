@@ -3,4 +3,6 @@ src
 -I
 lib/backbuffer
 -I
+lib/lcd
+-I
 lib/lcd_display
