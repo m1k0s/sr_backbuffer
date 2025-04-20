@@ -44,8 +44,8 @@ typedef struct
 
     sr_backbuffer_type_t type;  ///< The backbuffer type.
 
-    sr_allocator_t allocator;              ///< Allocator details.
-    sr_allocator_t backbuffer_allocator;   ///< Backbuffer allocator details (or NULL).
+    sr_allocator_t allocator;              ///< General allocator details.
+    sr_allocator_t backbuffer_allocator;   ///< Backbuffer allocator details.
 } sr_backbuffer_t;
 
 /**
