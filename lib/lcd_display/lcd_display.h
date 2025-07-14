@@ -1,6 +1,6 @@
 #pragma once
 
-#include "sr_display.h"
+#include "sr_backbuffer.h"
 
 #ifdef  __cplusplus
 extern "C" {
