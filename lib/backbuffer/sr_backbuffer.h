@@ -3455,8 +3455,10 @@ static void sr_interpolate_line_XYUV_bitmap(sr_backbuffer_t* backbuffer, int16_t
     }
 }
 
+#ifdef __clang__
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunused-function"
+#endif
 static void sr_interpolate_line_XYUV_pixmap(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, void* data)
 {
     uint16_t pitch = backbuffer->pitch;
@@ -3537,7 +3539,9 @@ static void sr_interpolate_line_XYUV_pixmap_bilinear(sr_backbuffer_t* backbuffer
         *(sr_pixel_t*)buffer = sr_pack_pixel(_r, _g, _b);
     }
 }
+#ifdef __clang__
 #pragma clang diagnostic pop
+#endif
 
 static void sr_interpolate_image(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, sr_interpolate_scanline_t interpolate_scanline, sr_image_interpolation_info_t* info)
 {
@@ -3861,13 +3865,17 @@ done:
     if (restore_scissor)
     {
 // If restore_scissor is true, scissor_* have definitely been initialized; silence warning
+#ifdef __clang__
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wconditional-uninitialized"
+#endif
         backbuffer->scissor_x0 = scissor_x0;
         backbuffer->scissor_y0 = scissor_y0;
         backbuffer->scissor_x1 = scissor_x1;
         backbuffer->scissor_y1 = scissor_y1;
+#ifdef __clang__
 #pragma clang diagnostic pop
+#endif
     }
 }
 
