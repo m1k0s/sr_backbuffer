@@ -153,16 +153,16 @@ void render(const state_t* state, uint32_t delta_ms)
     
     sr_clear(backbuffer, bg);
 
-    // test_shapes(backbuffer, sina, cosa);
-    // test_text(backbuffer, sina, cosa, font);
-    // test_bitmap(backbuffer, sina, cosa, bitmap);
-    // test_pixmap(backbuffer, sina, cosa, pixmap);
-    // test_tris(backbuffer, sina, cosa);
-    // test_arcs(backbuffer, sina, cosa);
+    test_shapes(backbuffer, sina, cosa);
+    test_text(backbuffer, sina, cosa, font);
+    test_bitmap(backbuffer, sina, cosa, bitmap);
+    test_pixmap(backbuffer, sina, cosa, pixmap);
+    test_tris(backbuffer, sina, cosa);
+    test_arcs(backbuffer, sina, cosa);
     test_interpolation(backbuffer, sina, cosa);
     test_3d(backbuffer, sina, cosa);
-    // test_rect_multi_color(backbuffer);
-    // test_lines(backbuffer, sina, cosa);
+    test_rect_multi_color(backbuffer);
+    test_lines(backbuffer, sina, cosa);
 
     {
         char buffer[5];
