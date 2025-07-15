@@ -3861,7 +3861,6 @@ void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t length
         x += glyph->x_advance;
     }
 
-done:
     if (restore_scissor)
     {
 // If restore_scissor is true, scissor_* have definitely been initialized; silence warning
