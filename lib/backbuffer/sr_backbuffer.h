@@ -3234,7 +3234,7 @@ void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t checked, uint
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
-    if ((checked & SR_CLIP_CHECKED_LEFT) != SR_CLIP_CHECKED_ALL)
+    if ((checked & SR_CLIP_CHECKED_ALL) != SR_CLIP_CHECKED_ALL)
     {
         if ((checked & SR_CLIP_CHECKED_LEFT) == 0)
         {
