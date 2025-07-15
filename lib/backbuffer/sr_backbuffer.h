@@ -4,7 +4,7 @@
 /**
  *  @file
  *  Backbuffer creation & drawing functionality.
- *  
+ *
  *  Define one of the SR_PIXEL_888, SR_PIXEL_565 or SR_PIXEL_565_SWAP16 macros to select the pixel format other than the default.
  *  // e.g. it should look like this:
  *  #define SR_PIXEL_888
@@ -208,12 +208,12 @@ void sr_maths_trig(sr_fixed_t a, sr_fixed_t* sina, sr_fixed_t* cosa);
 sr_fixed_t sr_maths_reciprocal_sqrt(sr_fixed_t n);
 
 /**
- *	The packed ARGB pixel type.
+ *  The packed ARGB pixel type.
  */
 typedef uint32_t sr_pixel_argb_t;
 
 /**
- *	Pack 8-bits per channel R, G, B, A values into a single sr_pixel_argb_t value.
+ *  Pack 8-bits per channel R, G, B, A values into a single sr_pixel_argb_t value.
  *  @param r    the R component.
  *  @param g    the G component.
  *  @param b    the B component.
@@ -226,7 +226,7 @@ static inline sr_pixel_argb_t sr_pack_pixel_argb(uint8_t r, uint8_t g, uint8_t b
 }
 
 /**
- *	Unpack a single sr_pixel_argb_t value into individual 8-bits per channel R, G, B, A values.
+ *  Unpack a single sr_pixel_argb_t value into individual 8-bits per channel R, G, B, A values.
  *  @param p    the packed ARGB value.
  *  @param[out] r   returns the unpacked R component.
  *  @param[out] g   returns the unpacked G component.
@@ -246,7 +246,7 @@ static inline void sr_unpack_pixel_argb(sr_pixel_argb_t p, uint8_t* r, uint8_t* 
 }
 
 /**
- *	Unpack a single sr_pixel_argb_t value into individual fixed-point R, G, B, A values.
+ *  Unpack a single sr_pixel_argb_t value into individual fixed-point R, G, B, A values.
  *  @param p    the packed ARGB value.
  *  @param[out] r   returns the unpacked R component.
  *  @param[out] g   returns the unpacked G component.
@@ -266,7 +266,7 @@ static inline void sr_unpack_pixel_argb_fixed(sr_pixel_argb_t p, sr_fixed_t* r, 
 }
 
 /**
- *	The display backbuffer native pixel type.
+ *  The display backbuffer native pixel type.
  */
 #if defined(SR_PIXEL_888)
 typedef uint32_t sr_pixel_t;
@@ -277,19 +277,19 @@ typedef uint16_t sr_pixel_t;
 #endif
 
 /**
- *	The display backbuffer native pixel type related constants.
+ *  The display backbuffer native pixel type related constants.
  */
 enum {
 #if defined(SR_PIXEL_888)
-	sr_pixel_mask_r = 0b111111110000000000000000u,  ///< The native pixel red mask.
-	sr_pixel_mask_g = 0b000000001111111100000000u,  ///< The native pixel green mask.
-	sr_pixel_mask_b = 0b000000000000000011111111u,  ///< The native pixel blue mask.
-	sr_pixel_shift_r = 16,                          ///< The native pixel red channel shift constant.
-	sr_pixel_shift_g = 8,                           ///< The native pixel green channel shift constant.
-	sr_pixel_shift_b = 0,                           ///< The native pixel blue channel shift constant.
-	sr_pixel_size_r = 8,                            ///< The native pixel red channel size in bits.
-	sr_pixel_size_g = 8,                            ///< The native pixel green channel size in bits.
-	sr_pixel_size_b = 8,                            ///< The native pixel blue channel size in bits.
+    sr_pixel_mask_r = 0b111111110000000000000000u,  ///< The native pixel red mask.
+    sr_pixel_mask_g = 0b000000001111111100000000u,  ///< The native pixel green mask.
+    sr_pixel_mask_b = 0b000000000000000011111111u,  ///< The native pixel blue mask.
+    sr_pixel_shift_r = 16,                          ///< The native pixel red channel shift constant.
+    sr_pixel_shift_g = 8,                           ///< The native pixel green channel shift constant.
+    sr_pixel_shift_b = 0,                           ///< The native pixel blue channel shift constant.
+    sr_pixel_size_r = 8,                            ///< The native pixel red channel size in bits.
+    sr_pixel_size_g = 8,                            ///< The native pixel green channel size in bits.
+    sr_pixel_size_b = 8,                            ///< The native pixel blue channel size in bits.
 #elif defined(SR_PIXEL_565) || defined(SR_PIXEL_565_SWAP16)
     sr_pixel_mask_r = 0b1111100000000000u,  ///< The native pixel red mask.
     sr_pixel_mask_g = 0b0000011111100000u,  ///< The native pixel green mask.
@@ -305,7 +305,7 @@ enum {
 };
 
 /**
- *	Pack 8-bits per channel R, G, B values into a single sr_pixel_t value.
+ *  Pack 8-bits per channel R, G, B values into a single sr_pixel_t value.
  *  @param r    the R component.
  *  @param g    the G component.
  *  @param b    the B component.
@@ -325,7 +325,7 @@ static inline sr_pixel_t sr_pack_pixel(uint8_t r, uint8_t g, uint8_t b)
 }
 
 /**
- *	Unpack a single sr_pixel_t value into individual 8-bits per channel R, G, B values.
+ *  Unpack a single sr_pixel_t value into individual 8-bits per channel R, G, B values.
  *  @param p    the packed pixel value.
  *  @param[out] r   returns the unpacked R component.
  *  @param[out] g   returns the unpacked G component.
@@ -350,7 +350,7 @@ static inline void sr_unpack_pixel(sr_pixel_t p, uint8_t* r, uint8_t* g, uint8_t
 }
 
 /**
- *	Pack fixed-point R, G, B values into a single sr_pixel_t value.
+ *  Pack fixed-point R, G, B values into a single sr_pixel_t value.
  *  @param r    the R component.
  *  @param g    the G component.
  *  @param b    the B component.
@@ -370,7 +370,7 @@ static inline sr_pixel_t sr_pack_pixel_fixed(sr_fixed_t r, sr_fixed_t g, sr_fixe
 }
 
 /**
- *    Unpack a single sr_pixel_t value into individual fixed-point R, G, B values.
+ *  Unpack a single sr_pixel_t value into individual fixed-point R, G, B values.
  *  @param p    the packed pixel value.
  *  @param[out] r   returns the unpacked R component.
  *  @param[out] g   returns the unpacked G component.
@@ -395,7 +395,7 @@ static inline void sr_unpack_pixel_fixed(sr_pixel_t p, sr_fixed_t* r, sr_fixed_t
 }
 
 /**
- *	Perform premultiplied-alpha blending between R*A, G*A, B*A and an existing pixel value
+ *  Perform premultiplied-alpha blending between R*A, G*A, B*A and an existing pixel value
  *  packing the result back into a pixel value.
  *  @param r_a      the premultiplied-alpha R component.
  *  @param g_a      the premultiplied-alpha G component.
@@ -455,7 +455,7 @@ typedef struct
 } sr_aa_pixel_t;
 
 /**
- *	Initialize an antialiased pixel struct for a specific color.
+ *  Initialize an antialiased pixel struct for a specific color.
  *  Caches premultiplied alpha color data at various intensity levels.
  *  @param aa_color the antialiased pixel to initialize.
  *  @param color    the color value to cache antialiased pixel data for.
@@ -485,7 +485,7 @@ static inline void sr_aa_pixel_initialize(sr_aa_pixel_t* aa_color, sr_pixel_t co
 }
 
 /**
- *	Perform premultiplied-alpha blending between a precomputed antialiased pixel struct and an existing pixel value
+ *  Perform premultiplied-alpha blending between a precomputed antialiased pixel struct and an existing pixel value
  *  packing the result back into a pixel value.
  *  @param aa_color the precomputed antialiased pixel color.
  *  @param level    the intensity level (E [0, SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS)).
@@ -504,47 +504,47 @@ static inline sr_pixel_t sr_pack_aa_pixel_blend(const sr_aa_pixel_t* aa_color, u
 }
 
 /**
- *	Black as a packed pixel.
+ *  Black as a packed pixel.
  */
 #define SR_PIXEL_BLACK sr_pack_pixel(0, 0, 0)
 
 /**
- *	Red as a packed pixel.
+ *  Red as a packed pixel.
  */
 #define SR_PIXEL_RED sr_pack_pixel(255, 0, 0)
 
 /**
- *	Green as a packed pixel.
+ *  Green as a packed pixel.
  */
 #define SR_PIXEL_GREEN sr_pack_pixel(0, 255, 0)
 
 /**
- *	Blue as a packed pixel.
+ *  Blue as a packed pixel.
  */
 #define SR_PIXEL_BLUE sr_pack_pixel(0, 0, 255)
 
 /**
- *	Yellow as a packed pixel.
+ *  Yellow as a packed pixel.
  */
 #define SR_PIXEL_YELLOW sr_pack_pixel(255, 255, 0)
 
 /**
- *	Magenta as a packed pixel.
+ *  Magenta as a packed pixel.
  */
 #define SR_PIXEL_MAGENTA sr_pack_pixel(255, 0, 255)
 
 /**
- *	Cyan as a packed pixel.
+ *  Cyan as a packed pixel.
  */
 #define SR_PIXEL_CYAN sr_pack_pixel(0, 255, 255)
 
 /**
- *	White as a packed pixel.
+ *  White as a packed pixel.
  */
 #define SR_PIXEL_WHITE sr_pack_pixel(255, 255, 255)
 
 /**
- *	Font data format type.
+ *  Font data format type.
  */
 typedef enum
 {
@@ -554,7 +554,7 @@ typedef enum
 } sr_font_data_format_t;
 
 /**
- *	Glyph data type.
+ *  Glyph data type.
  */
 typedef struct
 {
@@ -567,7 +567,7 @@ typedef struct
 } sr_glyph_t;
 
 /**
- *	Font data type.
+ *  Font data type.
  */
 typedef struct
 {
@@ -582,14 +582,14 @@ typedef struct
 
 #ifndef PROGMEM
 /**
- *	Macro to indicate that the data should be stored in program memory.
+ *  Macro to indicate that the data should be stored in program memory.
  *  This is used to store font data in flash memory on embedded systems.
  */
 #define PROGMEM
 #endif
 
 /**
- *	Calculate the width & height of (potentially multi-line) text for a particulare font.
+ *  Calculate the width & height of (potentially multi-line) text for a particulare font.
  *  @param font the font.
  *  @param length   the text length.
  *  @param text the text.
@@ -1257,7 +1257,7 @@ void sr_interpolate_line_XY_color(sr_backbuffer_t* backbuffer, int16_t x0, int16
 void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t n, const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2, sr_interpolate_scanline_t interpolate_scanline, void* data);
 
 /**
- *	Display rotation.
+ *  Display rotation.
  */
 typedef enum
 {
@@ -1268,7 +1268,7 @@ typedef enum
 } sr_display_rotation_t;
 
 /**
- *	Generic display container.
+ *  Generic display container.
  */
 typedef struct sr_display_t
 {
@@ -1286,7 +1286,7 @@ typedef void (*sr_display_destroy_t)(sr_display_t*);
 typedef void (*sr_display_present_t)(sr_display_t*);
 
 /**
- *	Allocate a display container and initialise the destroy & present function pointers.
+ *  Allocate a display container and initialise the destroy & present function pointers.
  *  @param destroy  function pointer used by sr_display_destroy.
  *  @param present  function pointer used by sr_display_present.
  *  @param allocator    the allocator to use.
@@ -1295,13 +1295,13 @@ typedef void (*sr_display_present_t)(sr_display_t*);
 sr_display_t* sr_display_create(sr_display_destroy_t destroy, sr_display_present_t present, sr_allocator_t allocator);
 
 /**
- *	Destroy & de-allocate the supplied display.
+ *  Destroy & de-allocate the supplied display.
  *  @param display  the display.
  */
 void sr_display_destroy(sr_display_t* display);
 
 /**
- *	Present the supplied display.
+ *  Present the supplied display.
  *  @param display  the display.
  */
 void sr_display_present(sr_display_t* display);
