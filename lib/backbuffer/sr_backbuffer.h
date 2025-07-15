@@ -1878,34 +1878,35 @@ static inline void sr_draw_line_horizontal_noclip(sr_backbuffer_t* backbuffer, u
 static inline uint16_t sr_scissor_test_rect(sr_backbuffer_t* backbuffer, uint16_t* checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1)
 {
     assert(backbuffer != NULL);
+    assert(checked != NULL);
 
     assert(x0 <= x1);
     assert(y0 <= y1);
 
     uint16_t clip = SR_CLIP_CHECKED_NONE;
 
-    if ((*checked & SR_CLIP_CHECKED_LEFT) == 0)
+    if ((*checked & SR_CLIP_CHECKED_ALL) != SR_CLIP_CHECKED_ALL)
     {
-        if (x1 < backbuffer->scissor_x0) { return SR_CLIP_CHECKED_ALL; }
-        if (x0 >= backbuffer->scissor_x0) { *checked |= SR_CLIP_CHECKED_LEFT; } else { clip |= SR_CLIP_CHECKED_LEFT; }
-    }
-
-    if ((*checked & SR_CLIP_CHECKED_TOP) == 0)
-    {
-        if (y1 < backbuffer->scissor_y0) { return SR_CLIP_CHECKED_ALL; }
-        if (y0 >= backbuffer->scissor_y0) { *checked |= SR_CLIP_CHECKED_TOP; } else { clip |= SR_CLIP_CHECKED_TOP; }
-    }
-
-    if ((*checked & SR_CLIP_CHECKED_RIGHT) == 0)
-    {
-        if (x0 > backbuffer->scissor_x1) { return SR_CLIP_CHECKED_ALL; }
-        if (x1 <= backbuffer->scissor_x1) { *checked |= SR_CLIP_CHECKED_RIGHT; } else { clip |= SR_CLIP_CHECKED_RIGHT; }
-    }
-
-    if ((*checked & SR_CLIP_CHECKED_BOTTOM) == 0)
-    {
-        if (y0 > backbuffer->scissor_y1) { return SR_CLIP_CHECKED_ALL; }
-        if (y1 <= backbuffer->scissor_y1) { *checked |= SR_CLIP_CHECKED_BOTTOM; } else { clip |= SR_CLIP_CHECKED_BOTTOM; }
+        if ((*checked & SR_CLIP_CHECKED_LEFT) == 0)
+        {
+            if (x1 < backbuffer->scissor_x0) { return SR_CLIP_CHECKED_ALL; }
+            if (x0 >= backbuffer->scissor_x0) { *checked |= SR_CLIP_CHECKED_LEFT; } else { clip |= SR_CLIP_CHECKED_LEFT; }
+        }
+        if ((*checked & SR_CLIP_CHECKED_TOP) == 0)
+        {
+            if (y1 < backbuffer->scissor_y0) { return SR_CLIP_CHECKED_ALL; }
+            if (y0 >= backbuffer->scissor_y0) { *checked |= SR_CLIP_CHECKED_TOP; } else { clip |= SR_CLIP_CHECKED_TOP; }
+        }
+        if ((*checked & SR_CLIP_CHECKED_RIGHT) == 0)
+        {
+            if (x0 > backbuffer->scissor_x1) { return SR_CLIP_CHECKED_ALL; }
+            if (x1 <= backbuffer->scissor_x1) { *checked |= SR_CLIP_CHECKED_RIGHT; } else { clip |= SR_CLIP_CHECKED_RIGHT; }
+        }
+        if ((*checked & SR_CLIP_CHECKED_BOTTOM) == 0)
+        {
+            if (y0 > backbuffer->scissor_y1) { return SR_CLIP_CHECKED_ALL; }
+            if (y1 <= backbuffer->scissor_y1) { *checked |= SR_CLIP_CHECKED_BOTTOM; } else { clip |= SR_CLIP_CHECKED_BOTTOM; }
+        }
     }
 
     return clip;
