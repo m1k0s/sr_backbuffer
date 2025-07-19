@@ -183,12 +183,19 @@ void lcd_address_set(uint16_t x1, uint16_t y1, uint16_t x2, uint16_t y2)
 void lcd_push_colors(uint16_t *data, uint32_t len)
 {
     bool first_send = true;
-    uint16_t *p = (uint16_t *)data;
     TFT_CS_L;
+
     do
     {
         size_t chunk_size = len;
+        if (chunk_size > SEND_BUF_SIZE)
+        {
+            chunk_size = SEND_BUF_SIZE;
+        }
+
         spi_transaction_ext_t t = {0};
+        //memset(&t, 0, sizeof(t));
+
         if (first_send)
         {
             t.base.flags = SPI_TRANS_MODE_QIO /* | SPI_TRANS_MODE_DIOQIO_ADDR */;
@@ -198,24 +205,27 @@ void lcd_push_colors(uint16_t *data, uint32_t len)
         }
         else
         {
-            t.base.flags = SPI_TRANS_MODE_QIO | SPI_TRANS_VARIABLE_CMD |
-                           SPI_TRANS_VARIABLE_ADDR | SPI_TRANS_VARIABLE_DUMMY;
+            t.base.flags = SPI_TRANS_MODE_QIO | SPI_TRANS_VARIABLE_CMD | SPI_TRANS_VARIABLE_ADDR | SPI_TRANS_VARIABLE_DUMMY;
             t.command_bits = 0;
             t.address_bits = 0;
             t.dummy_bits = 0;
         }
-        if (chunk_size > SEND_BUF_SIZE)
-        {
-            chunk_size = SEND_BUF_SIZE;
-        }
-        t.base.tx_buffer = p;
+
+        t.base.tx_buffer = data;
         t.base.length = chunk_size * 16;
 
-        // spi_device_queue_trans(spi, (spi_transaction_t *)&t, portMAX_DELAY);
-        spi_device_polling_transmit(spi, (spi_transaction_t *)&t);
+        //spi_device_polling_transmit(spi, (spi_transaction_t *)&t);
+        esp_err_t ret = spi_device_queue_trans(spi, &t.base, portMAX_DELAY);
+        assert(ret == ESP_OK);
+
+        spi_transaction_t *trans_result;
+        ret = spi_device_get_trans_result(spi, &trans_result, portMAX_DELAY);
+        assert(ret == ESP_OK);
+
+        data += chunk_size;
         len -= chunk_size;
-        p += chunk_size;
     } while (len > 0);
+
     TFT_CS_H;
 }
 
