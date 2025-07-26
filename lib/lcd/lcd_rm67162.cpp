@@ -22,6 +22,8 @@
 #define TFT_QSPI_D2           48
 #define TFT_QSPI_D3           5
 
+#define PIN_LED               38
+
 #define TFT_MADCTL 0x36
 #define TFT_MAD_MY 0x80
 #define TFT_MAD_MX 0x40
@@ -70,6 +72,9 @@ static void lcd_send_cmd(uint32_t cmd, uint8_t *dat, uint32_t len)
 
 void lcd_init(void)
 {
+    pinMode(PIN_LED, OUTPUT);
+    digitalWrite(PIN_LED, HIGH);
+	
     pinMode(TFT_CS, OUTPUT);
     pinMode(TFT_RES, OUTPUT);
 
