@@ -190,7 +190,7 @@ void lcd_push_colors(uint16_t *data, uint32_t len)
     bool first_send = true;
     TFT_CS_L;
 
-    do
+    while (len > 0)
     {
         size_t chunk_size = len;
         if (chunk_size > SEND_BUF_SIZE)
@@ -203,8 +203,8 @@ void lcd_push_colors(uint16_t *data, uint32_t len)
 
         if (first_send)
         {
-            t.base.flags = SPI_TRANS_MODE_QIO /* | SPI_TRANS_MODE_DIOQIO_ADDR */;
-            t.base.cmd = 0x32 /* 0x12 */;
+            t.base.flags = SPI_TRANS_MODE_QIO;
+            t.base.cmd = 0x32;
             t.base.addr = 0x002C00;
             first_send = false;
         }
@@ -219,7 +219,6 @@ void lcd_push_colors(uint16_t *data, uint32_t len)
         t.base.tx_buffer = data;
         t.base.length = chunk_size * 16;
 
-        //spi_device_polling_transmit(spi, (spi_transaction_t *)&t);
         esp_err_t ret = spi_device_queue_trans(spi, &t.base, portMAX_DELAY);
         assert(ret == ESP_OK);
 
@@ -229,7 +228,7 @@ void lcd_push_colors(uint16_t *data, uint32_t len)
 
         data += chunk_size;
         len -= chunk_size;
-    } while (len > 0);
+    }
 
     TFT_CS_H;
 }
