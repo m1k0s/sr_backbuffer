@@ -403,7 +403,6 @@ void sr_scissor(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w, u
     backbuffer->scissor_x1 = CLAMP(x1, 0, w1);
     backbuffer->scissor_y1 = CLAMP(y1, 0, h1);
 #undef CLAMP
-
 }
 
 static inline void sr_draw_pixel_noclip(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, sr_pixel_t color)
@@ -1827,6 +1826,8 @@ static void sr_interpolate_edge_intersect(sr_fixed_t* v, const sr_fixed_t* v0, c
 
 static bool sr_interpolate_triangle_clip(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t n, const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2, sr_fixed_t b0, sr_fixed_t b1, sr_fixed_t b2, sr_interpolate_scanline_t interpolate_scanline, void* data)
 {
+    // From measurements this is faster than Sutherland-Hodgman despite the recursion.
+    // Most likely because we avoid a lot of copying of vertices.
     const sr_fixed_t* _v0;
     const sr_fixed_t* _v1;
     const sr_fixed_t* _v2;
@@ -1859,6 +1860,7 @@ static bool sr_interpolate_triangle_clip(sr_backbuffer_t* backbuffer, uint16_t c
         sr_interpolate_triangle(backbuffer, checked, n, v01, _v2, v02, interpolate_scanline, data);
     }
 
+    // Stop further processing.
     return true;
 }
 
