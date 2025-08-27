@@ -3234,37 +3234,17 @@ static bool sr_interpolate_triangle_clip(sr_backbuffer_t* backbuffer, uint16_t c
     return true;
 }
 
-void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t n, const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2, sr_interpolate_scanline_t interpolate_scanline, void* data)
+static void sr_interpolate_triangle_noclip(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t n, const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2, sr_interpolate_scanline_t interpolate_scanline, void* data)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
-    if ((checked & SR_CLIP_CHECKED_ALL) != SR_CLIP_CHECKED_ALL)
-    {
-        if ((checked & SR_CLIP_CHECKED_LEFT) == 0)
-        {
-            checked |= SR_CLIP_CHECKED_LEFT;
-            sr_fixed_t b = SR_INT32_TO_FIXED(backbuffer->scissor_x0), b0 = b - v0[0], b1 = b - v1[0], b2 = b - v2[0];
-            if (sr_interpolate_triangle_clip(backbuffer, checked, n, v0, v1, v2, b0, b1, b2, interpolate_scanline, data)) { return; }
-        }
-        if ((checked & SR_CLIP_CHECKED_TOP) == 0)
-        {
-            checked |= SR_CLIP_CHECKED_TOP;
-            sr_fixed_t b = SR_INT32_TO_FIXED(backbuffer->scissor_y0), b0 = b - v0[1], b1 = b - v1[1], b2 = b - v2[1];
-            if (sr_interpolate_triangle_clip(backbuffer, checked, n, v0, v1, v2, b0, b1, b2, interpolate_scanline, data)) { return; }
-        }
-        if ((checked & SR_CLIP_CHECKED_RIGHT) == 0)
-        {
-            checked |= SR_CLIP_CHECKED_RIGHT;
-            sr_fixed_t b = SR_INT32_TO_FIXED(backbuffer->scissor_x1 + 1) - 1, b0 = v0[0] - b, b1 = v1[0] - b, b2 = v2[0] - b;
-            if (sr_interpolate_triangle_clip(backbuffer, checked, n, v0, v1, v2, b0, b1, b2, interpolate_scanline, data)) { return; }
-        }
-        if ((checked & SR_CLIP_CHECKED_BOTTOM) == 0)
-        {
-            checked |= SR_CLIP_CHECKED_BOTTOM;
-            sr_fixed_t b = SR_INT32_TO_FIXED(backbuffer->scissor_y1 + 1) - 1, b0 = v0[1] - b, b1 = v1[1] - b, b2 = v2[1] - b;
-            if (sr_interpolate_triangle_clip(backbuffer, checked, n, v0, v1, v2, b0, b1, b2, interpolate_scanline, data)) { return; }
-        }
-    }
+    assert((checked & SR_CLIP_CHECKED_ALL) == SR_CLIP_CHECKED_ALL);
+    assert(v0[0] >= backbuffer->scissor_x0 && v0[0] <= backbuffer->scissor_x1);
+    assert(v0[1] >= backbuffer->scissor_y0 && v0[1] <= backbuffer->scissor_y1);
+    assert(v1[0] >= backbuffer->scissor_x0 && v1[0] <= backbuffer->scissor_x1);
+    assert(v1[1] >= backbuffer->scissor_y0 && v1[1] <= backbuffer->scissor_y1);
+    assert(v2[0] >= backbuffer->scissor_x0 && v2[0] <= backbuffer->scissor_x1);
+    assert(v2[1] >= backbuffer->scissor_y0 && v2[1] <= backbuffer->scissor_y1);
 
     int16_t x0 = sr_ceil_fixed28_4(v0[0] >> (SR_FIXED_SHIFT - 4));
     int16_t y0 = sr_ceil_fixed28_4(v0[1] >> (SR_FIXED_SHIFT - 4));
@@ -3337,6 +3317,41 @@ void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t checked, uint
     sr_draw_line_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x1, y1, x2, y2, SR_PIXEL_CYAN);
     sr_draw_line_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x2, y2, x0, y0, SR_PIXEL_CYAN);
 #endif
+}
+
+void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t n, const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2, sr_interpolate_scanline_t interpolate_scanline, void* data)
+{
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+
+    if ((checked & SR_CLIP_CHECKED_ALL) != SR_CLIP_CHECKED_ALL)
+    {
+        if ((checked & SR_CLIP_CHECKED_LEFT) == 0)
+        {
+            checked |= SR_CLIP_CHECKED_LEFT;
+            sr_fixed_t b = SR_INT32_TO_FIXED(backbuffer->scissor_x0), b0 = b - v0[0], b1 = b - v1[0], b2 = b - v2[0];
+            if (sr_interpolate_triangle_clip(backbuffer, checked, n, v0, v1, v2, b0, b1, b2, interpolate_scanline, data)) { return; }
+        }
+        if ((checked & SR_CLIP_CHECKED_TOP) == 0)
+        {
+            checked |= SR_CLIP_CHECKED_TOP;
+            sr_fixed_t b = SR_INT32_TO_FIXED(backbuffer->scissor_y0), b0 = b - v0[1], b1 = b - v1[1], b2 = b - v2[1];
+            if (sr_interpolate_triangle_clip(backbuffer, checked, n, v0, v1, v2, b0, b1, b2, interpolate_scanline, data)) { return; }
+        }
+        if ((checked & SR_CLIP_CHECKED_RIGHT) == 0)
+        {
+            checked |= SR_CLIP_CHECKED_RIGHT;
+            sr_fixed_t b = SR_INT32_TO_FIXED(backbuffer->scissor_x1 + 1) - 1, b0 = v0[0] - b, b1 = v1[0] - b, b2 = v2[0] - b;
+            if (sr_interpolate_triangle_clip(backbuffer, checked, n, v0, v1, v2, b0, b1, b2, interpolate_scanline, data)) { return; }
+        }
+        if ((checked & SR_CLIP_CHECKED_BOTTOM) == 0)
+        {
+            checked |= SR_CLIP_CHECKED_BOTTOM;
+            sr_fixed_t b = SR_INT32_TO_FIXED(backbuffer->scissor_y1 + 1) - 1, b0 = v0[1] - b, b1 = v1[1] - b, b2 = v2[1] - b;
+            if (sr_interpolate_triangle_clip(backbuffer, checked, n, v0, v1, v2, b0, b1, b2, interpolate_scanline, data)) { return; }
+        }
+    }
+
+    sr_interpolate_triangle_noclip(backbuffer, checked, n, v0, v1, v2, interpolate_scanline, data);
 }
 
 void sr_fill_polygon(sr_backbuffer_t* backbuffer, uint16_t checked, const int16_t* coords, uint16_t count, sr_pixel_t color)
