@@ -48,7 +48,7 @@ void sr_interpolator_fixed_initialize(sr_interpolator_fixed_t* i, uint16_t n, in
     case 4:              *v++ = *v0; *s++ = (*v1++ - *v0++) / d;
     case 3:              *v++ = *v0; *s++ = (*v1++ - *v0++) / d;
     case 2:              *v++ = *v0; *s++ = (*v1++ - *v0++) / d;
-    case 1:              *v   = *v0; *s   = (*v1   - *v0  ) / d; SR_DUFFS_POST
+    case 1:              *v++ = *v0; *s++ = (*v1++ - *v0++) / d; SR_DUFFS_POST
     }
 }
 
@@ -70,7 +70,7 @@ void sr_interpolator_fixed_step(sr_interpolator_fixed_t* i)
     case 4:              *v++ += *s++;
     case 3:              *v++ += *s++;
     case 2:              *v++ += *s++;
-    case 1:              *v   += *s; SR_DUFFS_POST
+    case 1:              *v++ += *s++; SR_DUFFS_POST
     }
 }
 
@@ -92,7 +92,7 @@ static inline void sr_interpolator_fixed_long_step(sr_interpolator_fixed_t* i, i
     case 4:              *v++ += *s++ * l;
     case 3:              *v++ += *s++ * l;
     case 2:              *v++ += *s++ * l;
-    case 1:              *v   += *s   * l; SR_DUFFS_POST
+    case 1:              *v++ += *s++ * l; SR_DUFFS_POST
     }
 }
 
@@ -195,7 +195,7 @@ void sr_interpolator_fixed_xy_initialize(sr_interpolator_fixed_xy_t* i, uint16_t
             case 4:              a = *v0++; b = *v1++; d = b - a; fd = SR_FIXED_MUL(f, d); *v++ = a + fd; *s++ = (d - fd) / h;
             case 3:              a = *v0++; b = *v1++; d = b - a; fd = SR_FIXED_MUL(f, d); *v++ = a + fd; *s++ = (d - fd) / h;
             case 2:              a = *v0++; b = *v1++; d = b - a; fd = SR_FIXED_MUL(f, d); *v++ = a + fd; *s++ = (d - fd) / h;
-            case 1:              a = *v0  ; b = *v1  ; d = b - a; fd = SR_FIXED_MUL(f, d); *v   = a + fd; *s   = (d - fd) / h; SR_DUFFS_POST
+            case 1:              a = *v0++; b = *v1++; d = b - a; fd = SR_FIXED_MUL(f, d); *v++ = a + fd; *s++ = (d - fd) / h; SR_DUFFS_POST
             }
         }
         else
@@ -209,7 +209,7 @@ void sr_interpolator_fixed_xy_initialize(sr_interpolator_fixed_xy_t* i, uint16_t
             case 4:              *v++ = *v0; *s++ = (*v1++ - *v0++) / h;
             case 3:              *v++ = *v0; *s++ = (*v1++ - *v0++) / h;
             case 2:              *v++ = *v0; *s++ = (*v1++ - *v0++) / h;
-            case 1:              *v   = *v0; *s   = (*v1   - *v0  ) / h; SR_DUFFS_POST
+            case 1:              *v++ = *v0; *s++ = (*v1++ - *v0++) / h; SR_DUFFS_POST
             }
         }
     }
@@ -249,7 +249,7 @@ void sr_interpolator_fixed_xy_step(sr_interpolator_fixed_xy_t* i)
         case 4:              *v++ += *s++;
         case 3:              *v++ += *s++;
         case 2:              *v++ += *s++;
-        case 1:              *v   += *s; SR_DUFFS_POST
+        case 1:              *v++ += *s++; SR_DUFFS_POST
         }
     }
 }
@@ -289,7 +289,7 @@ static inline void sr_interpolator_fixed_xy_long_step(sr_interpolator_fixed_xy_t
         case 4:              *v++ += *s++ * l;
         case 3:              *v++ += *s++ * l;
         case 2:              *v++ += *s++ * l;
-        case 1:              *v   += *s   * l; SR_DUFFS_POST
+        case 1:              *v++ += *s++ * l; SR_DUFFS_POST
         }
     }
 }
@@ -1817,7 +1817,7 @@ static void sr_interpolate_edge_intersect(sr_fixed_t* v, const sr_fixed_t* v0, c
     case 4:              *v++ = SR_FIXED_MUL(*v0++, b1) - SR_FIXED_MUL(*v1++, b0);
     case 3:              *v++ = SR_FIXED_MUL(*v0++, b1) - SR_FIXED_MUL(*v1++, b0);
     case 2:              *v++ = SR_FIXED_MUL(*v0++, b1) - SR_FIXED_MUL(*v1++, b0);
-    case 1:              *v   = SR_FIXED_MUL(*v0  , b1) - SR_FIXED_MUL(*v1  , b0); SR_DUFFS_POST
+    case 1:              *v++ = SR_FIXED_MUL(*v0++, b1) - SR_FIXED_MUL(*v1++, b0); SR_DUFFS_POST
     }
 }
 
