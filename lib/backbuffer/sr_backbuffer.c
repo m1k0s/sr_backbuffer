@@ -403,18 +403,7 @@ void sr_scissor(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w, u
     backbuffer->scissor_x1 = CLAMP(x1, 0, w1);
     backbuffer->scissor_y1 = CLAMP(y1, 0, h1);
 #undef CLAMP
-}
 
-void sr_clear(sr_backbuffer_t* backbuffer, sr_pixel_t color)
-{
-    assert(backbuffer != NULL);
-
-    int16_t x0 = backbuffer->scissor_x0;
-    int16_t y0 = backbuffer->scissor_y0;
-    int16_t x1 = backbuffer->scissor_x1;
-    int16_t y1 = backbuffer->scissor_y1;
-
-    sr_fill_rect(backbuffer, SR_CLIP_CHECKED_ALL, x0, y0, x1 - x0 + 1, y1 - y0 + 1, color);
 }
 
 static inline void sr_draw_pixel_noclip(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, sr_pixel_t color)
@@ -468,6 +457,21 @@ static inline void sr_draw_line_horizontal_noclip(sr_backbuffer_t* backbuffer, u
     case 2:     *b++ = color;
     case 1:     *b++ = color;
             } while (--n > 0);
+    }
+}
+
+void sr_clear(sr_backbuffer_t* backbuffer, sr_pixel_t color)
+{
+    assert(backbuffer != NULL);
+
+    int16_t x0 = backbuffer->scissor_x0;
+    int16_t y0 = backbuffer->scissor_y0;
+    int16_t x1 = backbuffer->scissor_x1;
+    int16_t y1 = backbuffer->scissor_y1;
+
+    for (; y0 <= y1; ++y0)
+    {
+        sr_draw_line_horizontal_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x0, y0, x1, color);
     }
 }
 
