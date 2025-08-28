@@ -378,10 +378,6 @@ static void render_mesh(sr_backbuffer_t* backbuffer, sr_backbuffer_t* zbuffer, c
     #endif
 }
 
-#ifdef __clang__
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wunused-function"
-#endif
 static void render_cube(sr_backbuffer_t* backbuffer, sr_backbuffer_t* zbuffer, const viewport_t* viewport, const light_t* light, sr_fixed_t sina, sr_fixed_t cosa)
 {
     static const sr_fixed_t positions[] = {
@@ -601,9 +597,6 @@ static void render_buckyball(sr_backbuffer_t* backbuffer, sr_backbuffer_t* zbuff
     };
     render_mesh(backbuffer, zbuffer, viewport, light, &buckyball, sina, cosa);
 }
-#ifdef __clang__
-#pragma clang diagnostic pop
-#endif
 
 void test_3d(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa)
 {
