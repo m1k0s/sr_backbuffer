@@ -234,6 +234,11 @@ static void render_mesh(sr_backbuffer_t* backbuffer, sr_backbuffer_t* zbuffer, c
         vertices = (sr_fixed_t*)backbuffer->allocator.allocate(sizeof(sr_fixed_t) * vertex_count);
     }
 
+    sr_fixed_t x0 = SR_INT32_TO_FIXED(backbuffer->scissor_x1) + 1;
+    sr_fixed_t y0 = SR_INT32_TO_FIXED(backbuffer->scissor_y1) + 1;
+    sr_fixed_t x1 = SR_INT32_TO_FIXED(backbuffer->scissor_x0) - 1;
+    sr_fixed_t y1 = SR_INT32_TO_FIXED(backbuffer->scissor_y0) - 1;
+
     for (uint16_t i = 0, j = 0; i < mesh->position_count; i += transformed_position_size, j += mesh_vertex_size)
     {
         // Trading off memory for speed; we need to reuse the transformed positions...
@@ -242,8 +247,17 @@ static void render_mesh(sr_backbuffer_t* backbuffer, sr_backbuffer_t* zbuffer, c
         transformed_positions[i + 0] -= viewport->eye[0];
         transformed_positions[i + 1] -= viewport->eye[1];
         transformed_positions[i + 2] -= viewport->eye[2];
-        viewport_project_point(&vertices[j + projected_position_offset], viewport, &transformed_positions[i]);
+        sr_fixed_t* V = &vertices[j + projected_position_offset];
+        viewport_project_point(V, viewport, &transformed_positions[i]);
+        if (V[0] < x0) { x0 = V[0]; } else if (V[0] > x1) { x1 = V[0]; }
+        if (V[1] < y0) { y0 = V[1]; } else if (V[1] > y1) { y1 = V[1]; }
     }
+
+    x0 = SR_FIXED_TRUNCATE(x0);
+    y0 = SR_FIXED_TRUNCATE(y0);
+    x1 = SR_FIXED_CEILING(x1);
+    y1 = SR_FIXED_CEILING(y1);
+    uint16_t checked = sr_scissor_check_rect(backbuffer, SR_FIXED_TO_INT32(x0), SR_FIXED_TO_INT32(y0), SR_FIXED_TO_INT32(x1 - x0), SR_FIXED_TO_INT32(y1 - y0));
 
     for (uint16_t i = 0; i < mesh->normal_count; i += transformed_normal_size)
     {
@@ -296,7 +310,7 @@ static void render_mesh(sr_backbuffer_t* backbuffer, sr_backbuffer_t* zbuffer, c
                 const sr_fixed_t* V1 = &vertices[i1 + projected_position_offset];
                 assert(i2 + projected_position_offset < vertex_count);
                 const sr_fixed_t* V2 = &vertices[i2 + projected_position_offset];
-                sr_interpolate_triangle(backbuffer, SR_CLIP_CHECKED_NONE, mesh_vertex_size, V0, V1, V2, &interpolate_line_XYZRGB, zbuffer);
+                sr_interpolate_triangle(backbuffer, checked, mesh_vertex_size, V0, V1, V2, &interpolate_line_XYZRGB, zbuffer);
             }
 
             if (++j == mesh->strips_count) { break; }
@@ -370,6 +384,10 @@ static void render_mesh(sr_backbuffer_t* backbuffer, sr_backbuffer_t* zbuffer, c
         char s[16]; snprintf(s, sizeof(s), "%d", i);
         sr_draw_text(backbuffer, SR_CLIP_CHECKED_NONE, strlen(s), s, x + 2, y + 2 + proggy_clean_8pt_7b.baseline, 0, 0, &proggy_clean_8pt_7b, SR_PIXEL_WHITE);
     }
+    #endif
+
+    #if 0
+    sr_draw_rect(backbuffer, SR_CLIP_CHECKED_NONE, SR_FIXED_TO_INT32(x0), SR_FIXED_TO_INT32(y0), SR_FIXED_TO_INT32(x1 - x0), SR_FIXED_TO_INT32(y1 - y0), SR_PIXEL_CYAN);
     #endif
 }
 
