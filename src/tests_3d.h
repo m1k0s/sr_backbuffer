@@ -1,8 +1,3 @@
-#include <stdint.h>
-#include <stdlib.h>
-#include <assert.h>
-#include <string.h>
-
 #include "sr_backbuffer.h"
 // #include "fonts/proggy_clean_8pt_7b.h"
 
@@ -202,9 +197,9 @@ static void render_mesh(sr_backbuffer_t* backbuffer, sr_backbuffer_t* zbuffer, c
     if (transformed_position_count < mesh->position_count)
     {
         transformed_position_count = mesh->position_count;
-        if (transformed_positions != NULL) { free(transformed_positions); }
+        if (transformed_positions != NULL) { backbuffer->allocator.free(transformed_positions); }
         // Create transformed positions buffer (grows to accommodate largest mesh); leaked...
-        transformed_positions = (sr_fixed_t*)malloc(sizeof(sr_fixed_t) * transformed_position_count);
+        transformed_positions = (sr_fixed_t*)backbuffer->allocator.allocate(sizeof(sr_fixed_t) * transformed_position_count);
     }
 
     const uint16_t transformed_normal_size = 3;
@@ -213,9 +208,9 @@ static void render_mesh(sr_backbuffer_t* backbuffer, sr_backbuffer_t* zbuffer, c
     if (transformed_normal_count < mesh->normal_count)
     {
         transformed_normal_count = mesh->normal_count;
-        if (transformed_normals != NULL) { free(transformed_normals); }
+        if (transformed_normals != NULL) { backbuffer->allocator.free(transformed_normals); }
         // Create transformed normals buffer (grows to accommodate largest mesh); leaked...
-        transformed_normals = (sr_fixed_t*)malloc(sizeof(sr_fixed_t) * transformed_normal_count);
+        transformed_normals = (sr_fixed_t*)backbuffer->allocator.allocate(sizeof(sr_fixed_t) * transformed_normal_count);
     }
 
     // The vertex size that we need to produce, ultimately needs to make sense for
@@ -234,9 +229,9 @@ static void render_mesh(sr_backbuffer_t* backbuffer, sr_backbuffer_t* zbuffer, c
     if (vertex_count < mesh_vertex_count)
     {
         vertex_count = mesh_vertex_count;
-        if (vertices != NULL) { free(vertices); }
+        if (vertices != NULL) { backbuffer->allocator.free(vertices); }
         // Create projected vertex buffer (grows to accommodate largest mesh); leaked...
-        vertices = (sr_fixed_t*)malloc(sizeof(sr_fixed_t) * vertex_count);
+        vertices = (sr_fixed_t*)backbuffer->allocator.allocate(sizeof(sr_fixed_t) * vertex_count);
     }
 
     for (uint16_t i = 0, j = 0; i < mesh->position_count; i += transformed_position_size, j += mesh_vertex_size)
