@@ -1485,7 +1485,7 @@ typedef struct
  *  s[1] - height (stored as int)
  *  v[?] - other interpolant values
  *  s[?] - other interpolant steps
- *  @param interpolator the interpolator.
+ *  @param i    the interpolator.
  *  @param n    the interpolator vector size (must be >= 2).
  *  @param v0   the first interpolation vector.
  *  @param v1   the second interpolation vector.
@@ -1569,7 +1569,7 @@ static void sr_interpolator_fixed_xy_initialize(sr_interpolator_fixed_xy_t* i, u
 /**
  *  Step an xy DDA interpolator.
  *  @note Stepping no longer decrements s[1] (the height) as it is not used in inner loops.
- *  @param interpolator the interpolator.
+ *  @param i    the interpolator.
  */
 static void sr_interpolator_fixed_xy_step(sr_interpolator_fixed_xy_t* i)
 {
