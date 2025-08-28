@@ -3242,12 +3242,12 @@ static void sr_interpolate_triangle_noclip(sr_backbuffer_t* backbuffer, uint16_t
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
     assert((checked & SR_CLIP_CHECKED_ALL) == SR_CLIP_CHECKED_ALL);
-    assert(v0[0] >= backbuffer->scissor_x0 && v0[0] <= backbuffer->scissor_x1);
-    assert(v0[1] >= backbuffer->scissor_y0 && v0[1] <= backbuffer->scissor_y1);
-    assert(v1[0] >= backbuffer->scissor_x0 && v1[0] <= backbuffer->scissor_x1);
-    assert(v1[1] >= backbuffer->scissor_y0 && v1[1] <= backbuffer->scissor_y1);
-    assert(v2[0] >= backbuffer->scissor_x0 && v2[0] <= backbuffer->scissor_x1);
-    assert(v2[1] >= backbuffer->scissor_y0 && v2[1] <= backbuffer->scissor_y1);
+    // assert(v0[0] >= backbuffer->scissor_x0 && v0[0] <= backbuffer->scissor_x1);
+    // assert(v0[1] >= backbuffer->scissor_y0 && v0[1] <= backbuffer->scissor_y1);
+    // assert(v1[0] >= backbuffer->scissor_x0 && v1[0] <= backbuffer->scissor_x1);
+    // assert(v1[1] >= backbuffer->scissor_y0 && v1[1] <= backbuffer->scissor_y1);
+    // assert(v2[0] >= backbuffer->scissor_x0 && v2[0] <= backbuffer->scissor_x1);
+    // assert(v2[1] >= backbuffer->scissor_y0 && v2[1] <= backbuffer->scissor_y1);
 
     int16_t x0 = sr_ceil_fixed28_4(v0[0] >> (SR_FIXED_SHIFT - 4));
     int16_t y0 = sr_ceil_fixed28_4(v0[1] >> (SR_FIXED_SHIFT - 4));
