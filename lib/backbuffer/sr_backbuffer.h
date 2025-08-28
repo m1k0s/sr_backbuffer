@@ -1346,18 +1346,34 @@ void sr_interpolator_fixed_initialize(sr_interpolator_fixed_t* i, uint16_t n, in
     assert(v0 != NULL);
     assert(v1 != NULL);
 
-    assert(d != 0);
     SR_DUFFS_INIT(n);
-    switch (n & 7)
+    if (d != 0)
     {
-    case 0: SR_DUFFS_PRE *v++ = *v0; *s++ = (*v1++ - *v0++) / d;
-    case 7:              *v++ = *v0; *s++ = (*v1++ - *v0++) / d;
-    case 6:              *v++ = *v0; *s++ = (*v1++ - *v0++) / d;
-    case 5:              *v++ = *v0; *s++ = (*v1++ - *v0++) / d;
-    case 4:              *v++ = *v0; *s++ = (*v1++ - *v0++) / d;
-    case 3:              *v++ = *v0; *s++ = (*v1++ - *v0++) / d;
-    case 2:              *v++ = *v0; *s++ = (*v1++ - *v0++) / d;
-    case 1:              *v++ = *v0; *s++ = (*v1++ - *v0++) / d; SR_DUFFS_POST
+        switch (n & 7)
+        {
+        case 0: SR_DUFFS_PRE *v++ = *v0; *s++ = (*v1++ - *v0++) / d;
+        case 7:              *v++ = *v0; *s++ = (*v1++ - *v0++) / d;
+        case 6:              *v++ = *v0; *s++ = (*v1++ - *v0++) / d;
+        case 5:              *v++ = *v0; *s++ = (*v1++ - *v0++) / d;
+        case 4:              *v++ = *v0; *s++ = (*v1++ - *v0++) / d;
+        case 3:              *v++ = *v0; *s++ = (*v1++ - *v0++) / d;
+        case 2:              *v++ = *v0; *s++ = (*v1++ - *v0++) / d;
+        case 1:              *v++ = *v0; *s++ = (*v1++ - *v0++) / d; SR_DUFFS_POST
+        }
+    }
+    else
+    {
+        switch (n & 7)
+        {
+        case 0: SR_DUFFS_PRE *v++ = *v0++; *s++ = 0;
+        case 7:              *v++ = *v0++; *s++ = 0;
+        case 6:              *v++ = *v0++; *s++ = 0;
+        case 5:              *v++ = *v0++; *s++ = 0;
+        case 4:              *v++ = *v0++; *s++ = 0;
+        case 3:              *v++ = *v0++; *s++ = 0;
+        case 2:              *v++ = *v0++; *s++ = 0;
+        case 1:              *v++ = *v0++; *s++ = 0; SR_DUFFS_POST
+        }
     }
 }
 
@@ -3171,17 +3187,18 @@ void sr_fill_rect_multi_color(sr_backbuffer_t* backbuffer, uint16_t checked, int
     interpolate_pair(backbuffer, checked, h, &left, &right, interpolate, NULL);
 }
 
-static void sr_interpolate_edge_intersect(sr_fixed_t* v, const sr_fixed_t* v0, const sr_fixed_t* v1, sr_fixed_t b0, sr_fixed_t b1, uint16_t n)
+static inline void sr_interpolate_edge_intersect(sr_fixed_t* v, const sr_fixed_t* v0, const sr_fixed_t* v1, sr_fixed_t b0, sr_fixed_t b1, uint16_t n)
 {
     assert(v != NULL);
     assert(v0 != NULL);
     assert(v1 != NULL);
 
     sr_fixed_t d = b1 - b0;
-    assert(d != 0);
-
-    b0 = SR_FIXED_DIV(b0, d);
-    b1 = SR_FIXED_DIV(b1, d);
+    if (d != 0)
+    {
+        b0 = SR_FIXED_DIV(b0, d);
+        b1 = SR_FIXED_DIV(b1, d);
+    }
 
     SR_DUFFS_INIT(n);
     switch (n & 7)
