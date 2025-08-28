@@ -1,20 +1,602 @@
-#pragma once
+#ifndef SR_BACKBUFFER_H_
+#define SR_BACKBUFFER_H_
 
 /**
  *  @file
  *  Backbuffer creation & drawing functionality.
+ *
+ *  Define one of the SR_PIXEL_888, SR_PIXEL_565 or SR_PIXEL_565_SWAP16 macros to select the pixel format other than the default.
+ *  // e.g. it should look like this:
+ *  #define SR_PIXEL_888
+ *  #include "sr_backbuffer.h"
+ *
+ *  Define SR_BACKBUFFER_IMPLEMENTATION before you include this file in *one* C or C++ file to create the implementation.
+ *  // i.e. it should look like this:
+ *  #include ...
+ *  #include ...
+ *  #define SR_BACKBUFFER_IMPLEMENTATION
+ *  #include "sr_backbuffer.h"
  */
 
+#include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
-#include "sr_allocator.h"
-#include "sr_fixed_point.h"
-#include "sr_pixel.h"
-#include "sr_font.h"
+#include <assert.h>
 
 #ifdef  __cplusplus
 extern "C" {
 #endif
+
+/**
+ *  Default pixel format is 565 (5-bits red, 6-bits green, 5-bits blue).
+ */
+#if !defined(SR_PIXEL_888) && !defined(SR_PIXEL_565) && !defined(SR_PIXEL_565_SWAP16)
+#define SR_PIXEL_565_SWAP16
+#endif
+
+/**
+ *  The allocator.
+ */
+typedef struct
+{
+    void* (*allocate)(size_t);  ///< Function pointer used to allocate memory
+    void (*free)(void*);        ///< Function pointer used to free any allocated memory
+    void* data;                 ///< Optional data pointer that can be used by the allocator
+} sr_allocator_t;
+
+/**
+ *  The fixed-point type.
+ */
+typedef int32_t sr_fixed_t;
+
+/**
+ *  The fixed-point shift constant.
+ */
+#define SR_FIXED_SHIFT 16
+
+/**
+ *  Fixed-point multiplication.
+ *  @param a    the LHS side of the multiplication.
+ *  @param b    the RHS side of the multiplication.
+ *  @return the multiplication result.
+ */
+#define SR_FIXED_MUL(a, b) ((sr_fixed_t)(((int64_t)(a) * (int64_t)(b)) >> SR_FIXED_SHIFT))
+
+/**
+ *  Fixed-point division.
+ *  @param a    the numerator.
+ *  @param b    the denominator.
+ *  @return the division result.
+ */
+#define SR_FIXED_DIV(a, b) ((sr_fixed_t)(((int64_t)(a) << SR_FIXED_SHIFT) / (int64_t)(b)))
+
+/**
+ *  Fixed-point rounding down.
+ *  @param n    the fixed-point number.
+ *  @return the rounded fixed-point number.
+ */
+#define SR_FIXED_FLOOR(n) ((n) & ~((1 << SR_FIXED_SHIFT) - 1))
+
+/**
+ *  Fixed-point rounding up.
+ *  @param n    the fixed-point number.
+ *  @return the rounded fixed-point number.
+ */
+#define SR_FIXED_CEILING(n) ((n) < 0 ? -SR_FIXED_FLOOR(-(n)) : SR_FIXED_FLOOR((n) + ((1 << SR_FIXED_SHIFT) - 1)))
+
+/**
+ *  Fixed-point rounding to nearest integer (towards zero).
+ *  @param n    the fixed-point number.
+ *  @return the rounded fixed-point number.
+ */
+#define SR_FIXED_TRUNCATE(n) ((n) < 0 ? -SR_FIXED_FLOOR(-(n)) : SR_FIXED_FLOOR(n))
+
+/**
+ *  Fixed-point rounding to nearest integer (away from zero).
+ *  @param n    the fixed-point number.
+ *  @return the rounded fixed-point number.
+ */
+#define SR_FIXED_ROUND(n) ((n) < 0 ? -SR_FIXED_FLOOR(-(n) + ((1 << SR_FIXED_SHIFT) - 1)) : SR_FIXED_FLOOR((n) + ((1 << SR_FIXED_SHIFT) - 1)))
+
+/**
+ *  Convert a 32-bit integer to fixed-point.
+ *  @param n    the integer.
+ *  @return the fixed-point result.
+ */
+#define SR_INT32_TO_FIXED(n) ((sr_fixed_t)((int32_t)(n) << SR_FIXED_SHIFT))
+
+/**
+ *  Convert a fixed-point number to a 32-bit integer (no rounding).
+ *  @param n    the fixed-point number.
+ *  @return the 32-bit integer result.
+ */
+#define SR_FIXED_TO_INT32(n) ((int32_t)((sr_fixed_t)(n) >> SR_FIXED_SHIFT))
+
+/**
+ *  Convert a single precision float to fixed-point.
+ *  @param n    the float.
+ *  @return the fixed-point result.
+ */
+#define SR_FLOAT_TO_FIXED(n) ((sr_fixed_t)((int32_t)((n) * (float)(1 << SR_FIXED_SHIFT))))
+
+/**
+ *  Convert a fixed-point number to a single precision float.
+ *  @param n    the fixed-point number.
+ *  @return the float result.
+ */
+#define SR_FIXED_TO_FLOAT(n) ((float)((sr_fixed_t)(n)) * (1.0f / (float)(1 << SR_FIXED_SHIFT)))
+
+/**
+ *  The largest fixed-point number.
+ */
+#define SR_FIXED_MAX ((sr_fixed_t)0x7fffffff)
+
+/**
+ *  The smallest fixed-point number.
+ */
+#define SR_FIXED_EPSILON ((sr_fixed_t)0x00000001)
+
+/**
+ *  The fixed-point value for 1.
+ */
+#define SR_FIXED_1 SR_INT32_TO_FIXED(1)
+
+/**
+ *  The fixed-point value for 0.5.
+ */
+#define SR_FIXED_HALF SR_FLOAT_TO_FIXED(0.5f)
+
+/**
+ *  The fixed-point value for 180.
+ */
+#define SR_FIXED_180 SR_INT32_TO_FIXED(180)
+
+/**
+ *  The fixed-point value for 255.
+ */
+#define SR_FIXED_255 SR_INT32_TO_FIXED(255)
+
+/**
+ *  The fixed-point value for 360.
+ */
+#define SR_FIXED_360 SR_INT32_TO_FIXED(360)
+
+/**
+ *  The fixed-point value for PI.
+ */
+#define SR_FIXED_PI SR_FLOAT_TO_FIXED(3.1415926535f)
+
+/**
+ *  The fixed-point value for TAU.
+ */
+#define SR_FIXED_TAU SR_FLOAT_TO_FIXED(3.1415926535f * 2.0f)
+
+/**
+ *  The fixed-point value for converting degrees to radians.
+ */
+#define SR_FIXED_TO_RAD SR_FLOAT_TO_FIXED(3.1415926535f / 180.0f)
+
+/**
+ *  The fixed-point value for converting radians to degrees.
+ */
+#define SR_FIXED_TO_DEG SR_FLOAT_TO_FIXED(180.0f / 3.1415926535f)
+
+/**
+ *  The fixed-point value for 1 / sqrt(2).
+ */
+#define SR_FIXED_RECIPROCAL_SQRT_2 SR_FLOAT_TO_FIXED(0.70711f)
+
+/**
+ *  The fixed-point value for 1 / sqrt(3).
+ */
+#define SR_FIXED_RECIPROCAL_SQRT_3 SR_FLOAT_TO_FIXED(0.57735f)
+
+/**
+ *  Calculate sin & cos for the supplied angle. This is calculated using tables and
+ *  has a resolution of 1/64 of a degree.
+ *  @param a    the angle (degrees); must E [0, 360).
+ *  @param[out] sina   returns sin(a).
+ *  @param[out] cosa   returns cos(a).
+ */
+void sr_maths_trig(sr_fixed_t a, sr_fixed_t* sina, sr_fixed_t* cosa);
+
+/**
+ *  Calculate the inverse square root of a fixed-point number.
+ *  @param n    a fixed-point number.
+ *  @return 1 / sqrt(n).
+ */
+sr_fixed_t sr_maths_reciprocal_sqrt(sr_fixed_t n);
+
+/**
+ *  The packed ARGB pixel type.
+ */
+typedef uint32_t sr_pixel_argb_t;
+
+/**
+ *  Pack 8-bits per channel R, G, B, A values into a single sr_pixel_argb_t value.
+ *  @param r    the R component.
+ *  @param g    the G component.
+ *  @param b    the B component.
+ *  @param a    the A component.
+ *  @return the packed ARGB value.
+ */
+static inline sr_pixel_argb_t sr_pack_pixel_argb(uint8_t r, uint8_t g, uint8_t b, uint8_t a)
+{
+    return ((sr_pixel_argb_t)a << 24) | ((sr_pixel_argb_t)r << 16) | ((sr_pixel_argb_t)g << 8) | ((sr_pixel_argb_t)b << 0);
+}
+
+/**
+ *  Unpack a single sr_pixel_argb_t value into individual 8-bits per channel R, G, B, A values.
+ *  @param p    the packed ARGB value.
+ *  @param[out] r   returns the unpacked R component.
+ *  @param[out] g   returns the unpacked G component.
+ *  @param[out] b   returns the unpacked B component.
+ *  @param[out] a   returns the unpacked A component.
+ */
+static inline void sr_unpack_pixel_argb(sr_pixel_argb_t p, uint8_t* r, uint8_t* g, uint8_t* b, uint8_t* a)
+{
+    assert(a != NULL);
+    assert(r != NULL);
+    assert(g != NULL);
+    assert(b != NULL);
+    *a = (p & 0xff000000) >> 24;
+    *r = (p & 0x00ff0000) >> 16;
+    *g = (p & 0x0000ff00) >> 8;
+    *b = (p & 0x000000ff) >> 0;
+}
+
+/**
+ *  Unpack a single sr_pixel_argb_t value into individual fixed-point R, G, B, A values.
+ *  @param p    the packed ARGB value.
+ *  @param[out] r   returns the unpacked R component.
+ *  @param[out] g   returns the unpacked G component.
+ *  @param[out] b   returns the unpacked B component.
+ *  @param[out] a   returns the unpacked A component.
+ */
+static inline void sr_unpack_pixel_argb_fixed(sr_pixel_argb_t p, sr_fixed_t* r, sr_fixed_t* g, sr_fixed_t* b, sr_fixed_t* a)
+{
+    assert(a != NULL);
+    assert(r != NULL);
+    assert(g != NULL);
+    assert(b != NULL);
+    *a = SR_INT32_TO_FIXED((p & 0xff000000) >> 24);
+    *r = SR_INT32_TO_FIXED((p & 0x00ff0000) >> 16);
+    *g = SR_INT32_TO_FIXED((p & 0x0000ff00) >> 8);
+    *b = SR_INT32_TO_FIXED((p & 0x000000ff) >> 0);
+}
+
+/**
+ *  The display backbuffer native pixel type.
+ */
+#if defined(SR_PIXEL_888)
+typedef uint32_t sr_pixel_t;
+#elif defined(SR_PIXEL_565) || defined(SR_PIXEL_565_SWAP16)
+typedef uint16_t sr_pixel_t;
+#else
+#error Define a pixel format
+#endif
+
+/**
+ *  The display backbuffer native pixel type related constants.
+ */
+enum {
+#if defined(SR_PIXEL_888)
+    sr_pixel_mask_r = 0b111111110000000000000000u,  ///< The native pixel red mask.
+    sr_pixel_mask_g = 0b000000001111111100000000u,  ///< The native pixel green mask.
+    sr_pixel_mask_b = 0b000000000000000011111111u,  ///< The native pixel blue mask.
+    sr_pixel_shift_r = 16,                          ///< The native pixel red channel shift constant.
+    sr_pixel_shift_g = 8,                           ///< The native pixel green channel shift constant.
+    sr_pixel_shift_b = 0,                           ///< The native pixel blue channel shift constant.
+    sr_pixel_size_r = 8,                            ///< The native pixel red channel size in bits.
+    sr_pixel_size_g = 8,                            ///< The native pixel green channel size in bits.
+    sr_pixel_size_b = 8,                            ///< The native pixel blue channel size in bits.
+#elif defined(SR_PIXEL_565) || defined(SR_PIXEL_565_SWAP16)
+    sr_pixel_mask_r = 0b1111100000000000u,  ///< The native pixel red mask.
+    sr_pixel_mask_g = 0b0000011111100000u,  ///< The native pixel green mask.
+    sr_pixel_mask_b = 0b0000000000011111u,  ///< The native pixel blue mask.
+    sr_pixel_shift_r = 11,                  ///< The native pixel red channel shift constant.
+    sr_pixel_shift_g = 5,                   ///< The native pixel green channel shift constant.
+    sr_pixel_shift_b = 0,                   ///< The native pixel blue channel shift constant.
+    sr_pixel_size_r = 5,                    ///< The native pixel red channel size in bits.
+    sr_pixel_size_g = 6,                    ///< The native pixel green channel size in bits.
+    sr_pixel_size_b = 5,                    ///< The native pixel blue channel size in bits.
+#endif
+    sr_pixel_bits = sr_pixel_size_r + sr_pixel_size_g + sr_pixel_size_b ///< The native pixel size in bits.
+};
+
+/**
+ *  Pack 8-bits per channel R, G, B values into a single sr_pixel_t value.
+ *  @param r    the R component.
+ *  @param g    the G component.
+ *  @param b    the B component.
+ *  @return the packed pixel value.
+ */
+static inline sr_pixel_t sr_pack_pixel(uint8_t r, uint8_t g, uint8_t b)
+{
+    sr_pixel_t R = r >> (8 - sr_pixel_size_r);
+    sr_pixel_t G = g >> (8 - sr_pixel_size_g);
+    sr_pixel_t B = b >> (8 - sr_pixel_size_b);
+    sr_pixel_t color = (R << sr_pixel_shift_r) | (G << sr_pixel_shift_g) | (B << sr_pixel_shift_b);
+#if defined(SR_PIXEL_565_SWAP16)
+    return __builtin_bswap16(color);
+#else
+    return color;
+#endif
+}
+
+/**
+ *  Unpack a single sr_pixel_t value into individual 8-bits per channel R, G, B values.
+ *  @param p    the packed pixel value.
+ *  @param[out] r   returns the unpacked R component.
+ *  @param[out] g   returns the unpacked G component.
+ *  @param[out] b   returns the unpacked B component.
+ */
+static inline void sr_unpack_pixel(sr_pixel_t p, uint8_t* r, uint8_t* g, uint8_t* b)
+{
+    assert(r != NULL);
+    assert(g != NULL);
+    assert(b != NULL);
+#if defined(SR_PIXEL_565_SWAP16)
+    sr_pixel_t color = __builtin_bswap16(p);
+#else
+    sr_pixel_t color = p;
+#endif
+    sr_pixel_t R = (color & sr_pixel_mask_r) >> sr_pixel_shift_r;
+    sr_pixel_t G = (color & sr_pixel_mask_g) >> sr_pixel_shift_g;
+    sr_pixel_t B = (color & sr_pixel_mask_b) >> sr_pixel_shift_b;
+    *r = R << (8 - sr_pixel_size_r);
+    *g = G << (8 - sr_pixel_size_g);
+    *b = B << (8 - sr_pixel_size_b);
+}
+
+/**
+ *  Pack fixed-point R, G, B values into a single sr_pixel_t value.
+ *  @param r    the R component.
+ *  @param g    the G component.
+ *  @param b    the B component.
+ *  @return the packed pixel value.
+ */
+static inline sr_pixel_t sr_pack_pixel_fixed(sr_fixed_t r, sr_fixed_t g, sr_fixed_t b)
+{
+    sr_pixel_t R = r >> (SR_FIXED_SHIFT + 8 - sr_pixel_size_r);
+    sr_pixel_t G = g >> (SR_FIXED_SHIFT + 8 - sr_pixel_size_g);
+    sr_pixel_t B = b >> (SR_FIXED_SHIFT + 8 - sr_pixel_size_b);
+    sr_pixel_t color = (R << sr_pixel_shift_r) | (G << sr_pixel_shift_g) | (B << sr_pixel_shift_b);
+#if defined(SR_PIXEL_565_SWAP16)
+    return __builtin_bswap16(color);
+#else
+    return color;
+#endif
+}
+
+/**
+ *  Unpack a single sr_pixel_t value into individual fixed-point R, G, B values.
+ *  @param p    the packed pixel value.
+ *  @param[out] r   returns the unpacked R component.
+ *  @param[out] g   returns the unpacked G component.
+ *  @param[out] b   returns the unpacked B component.
+ */
+static inline void sr_unpack_pixel_fixed(sr_pixel_t p, sr_fixed_t* r, sr_fixed_t* g, sr_fixed_t* b)
+{
+    assert(r != NULL);
+    assert(g != NULL);
+    assert(b != NULL);
+#if defined(SR_PIXEL_565_SWAP16)
+    sr_pixel_t color = __builtin_bswap16(p);
+#else
+    sr_pixel_t color = p;
+#endif
+    sr_pixel_t R = (color & sr_pixel_mask_r) >> sr_pixel_shift_r;
+    sr_pixel_t G = (color & sr_pixel_mask_g) >> sr_pixel_shift_g;
+    sr_pixel_t B = (color & sr_pixel_mask_b) >> sr_pixel_shift_b;
+    *r = (sr_fixed_t)R << (SR_FIXED_SHIFT + 8 - sr_pixel_size_r);
+    *g = (sr_fixed_t)G << (SR_FIXED_SHIFT + 8 - sr_pixel_size_g);
+    *b = (sr_fixed_t)B << (SR_FIXED_SHIFT + 8 - sr_pixel_size_b);
+}
+
+/**
+ *  Perform premultiplied-alpha blending between R*A, G*A, B*A and an existing pixel value
+ *  packing the result back into a pixel value.
+ *  @param r_a      the premultiplied-alpha R component.
+ *  @param g_a      the premultiplied-alpha G component.
+ *  @param b_a      the premultiplied-alpha B component.
+ *  @param inv_a    one minus alpha.
+ *  @param src      the "source" pixel.
+ *  @return the packed pixel value.
+ */
+static inline sr_pixel_t sr_pack_pixel_fixed_blend_premult_alpha(sr_fixed_t r_a, sr_fixed_t g_a, sr_fixed_t b_a, sr_fixed_t inv_a, sr_pixel_t src)
+{
+    uint8_t src_r;
+    uint8_t src_g;
+    uint8_t src_b;
+    sr_unpack_pixel(src, &src_r, &src_g, &src_b);
+    uint32_t inv_A = SR_FIXED_TO_INT32(inv_a);
+    uint32_t src_R = ((uint32_t)src_r * inv_A) >> 8;
+    uint32_t src_G = ((uint32_t)src_g * inv_A) >> 8;
+    uint32_t src_B = ((uint32_t)src_b * inv_A) >> 8;
+    sr_pixel_t R = (sr_pixel_t)SR_FIXED_TO_INT32(r_a);
+    sr_pixel_t G = (sr_pixel_t)SR_FIXED_TO_INT32(g_a);
+    sr_pixel_t B = (sr_pixel_t)SR_FIXED_TO_INT32(b_a);
+    R += (sr_pixel_t)src_R;
+    G += (sr_pixel_t)src_G;
+    B += (sr_pixel_t)src_B;
+    R >>= 8 - sr_pixel_size_r;
+    G >>= 8 - sr_pixel_size_g;
+    B >>= 8 - sr_pixel_size_b;
+    sr_pixel_t color = (R << sr_pixel_shift_r) | (G << sr_pixel_shift_g) | (B << sr_pixel_shift_b);
+#if defined(SR_PIXEL_565_SWAP16)
+    return __builtin_bswap16(color);
+#else
+    return color;
+#endif
+}
+
+ /**
+  *  Number of intensity level bits for antialiased pixels.
+  *  Results into 2^bits intensity levels.
+  */
+#define SR_ANTIALIASED_PIXEL_INTENSITY_BITS 3
+
+/**
+ *  Number of intensity levels for antialiased pixels.
+ */
+#define SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS ((1 << SR_ANTIALIASED_PIXEL_INTENSITY_BITS) + 1)
+
+/**
+ *  Antialiased pixel precomputed color information.
+ */
+typedef struct
+{
+    sr_pixel_t color;
+    sr_fixed_t r_a[SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS];
+    sr_fixed_t g_a[SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS];
+    sr_fixed_t b_a[SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS];
+    sr_fixed_t inv_a[SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS];
+} sr_aa_pixel_t;
+
+/**
+ *  Initialize an antialiased pixel struct for a specific color.
+ *  Caches premultiplied alpha color data at various intensity levels.
+ *  @param aa_color the antialiased pixel to initialize.
+ *  @param color    the color value to cache antialiased pixel data for.
+ */
+static inline void sr_aa_pixel_initialize(sr_aa_pixel_t* aa_color, sr_pixel_t color)
+{
+    assert(aa_color != NULL);
+    sr_fixed_t r, g, b;
+    sr_unpack_pixel_fixed(color, &r, &g, &b);
+    aa_color->color = color;
+    aa_color->r_a[0] = 0;
+    aa_color->g_a[0] = 0;
+    aa_color->b_a[0] = 0;
+    aa_color->inv_a[0] = SR_FIXED_255;
+    for (uint16_t i = 1; i < SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS - 1; ++i)
+    {
+        sr_fixed_t a = (i * (1 << 8)) >> SR_ANTIALIASED_PIXEL_INTENSITY_BITS;
+        aa_color->r_a[i] = ((r + (1 << 8) - 1) >> 8) * a;
+        aa_color->g_a[i] = ((g + (1 << 8) - 1) >> 8) * a;
+        aa_color->b_a[i] = ((b + (1 << 8) - 1) >> 8) * a;
+        aa_color->inv_a[i] = SR_INT32_TO_FIXED(256 - a);
+    }
+    aa_color->r_a[SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS - 1] = r;
+    aa_color->g_a[SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS - 1] = g;
+    aa_color->b_a[SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS - 1] = b;
+    aa_color->inv_a[SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS - 1] = 0;
+}
+
+/**
+ *  Perform premultiplied-alpha blending between a precomputed antialiased pixel struct and an existing pixel value
+ *  packing the result back into a pixel value.
+ *  @param aa_color the precomputed antialiased pixel color.
+ *  @param level    the intensity level (E [0, SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS)).
+ *  @param src      the "source" pixel.
+ *  @return the packed pixel value.
+ */
+static inline sr_pixel_t sr_pack_aa_pixel_blend(const sr_aa_pixel_t* aa_color, uint16_t level, sr_pixel_t src)
+{
+    assert(aa_color != NULL);
+    assert(level < SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS);
+    sr_fixed_t r_a = aa_color->r_a[level];
+    sr_fixed_t g_a = aa_color->g_a[level];
+    sr_fixed_t b_a = aa_color->b_a[level];
+    sr_fixed_t inv_a = aa_color->inv_a[level];
+    return sr_pack_pixel_fixed_blend_premult_alpha(r_a, g_a, b_a, inv_a, src);
+}
+
+/**
+ *  Black as a packed pixel.
+ */
+#define SR_PIXEL_BLACK sr_pack_pixel(0, 0, 0)
+
+/**
+ *  Red as a packed pixel.
+ */
+#define SR_PIXEL_RED sr_pack_pixel(255, 0, 0)
+
+/**
+ *  Green as a packed pixel.
+ */
+#define SR_PIXEL_GREEN sr_pack_pixel(0, 255, 0)
+
+/**
+ *  Blue as a packed pixel.
+ */
+#define SR_PIXEL_BLUE sr_pack_pixel(0, 0, 255)
+
+/**
+ *  Yellow as a packed pixel.
+ */
+#define SR_PIXEL_YELLOW sr_pack_pixel(255, 255, 0)
+
+/**
+ *  Magenta as a packed pixel.
+ */
+#define SR_PIXEL_MAGENTA sr_pack_pixel(255, 0, 255)
+
+/**
+ *  Cyan as a packed pixel.
+ */
+#define SR_PIXEL_CYAN sr_pack_pixel(0, 255, 255)
+
+/**
+ *  White as a packed pixel.
+ */
+#define SR_PIXEL_WHITE sr_pack_pixel(255, 255, 255)
+
+/**
+ *  Font data format type.
+ */
+typedef enum
+{
+    sr_font_concact_bitmaps = 0,    ///< Adafruit GFX compatible (concatenated bitmaps)
+    sr_font_bitmap = 1,             ///< @todo Texture atlas (backbuffer_type_bitmap)
+    sr_font_pixmap = 2              ///< @todo Texture atlas (backbuffer_type_pixmap)
+} sr_font_data_format_t;
+
+/**
+ *  Glyph data type.
+ */
+typedef struct
+{
+    uint16_t offset;                ///< Glyph byte offset into bitmap
+    uint8_t width;                  ///< Glyph dimensions in pixels
+    uint8_t height;                 ///< Glyph dimensions in pixels
+    uint8_t x_advance;              ///< Distance to advance cursor (x axis)
+    int8_t x_offset;                ///< X distance from cursor pos to upper-left corner
+    int8_t y_offset;                ///< Y distance from cursor pos to upper-left corner
+} sr_glyph_t;
+
+/**
+ *  Font data type.
+ */
+typedef struct
+{
+    uint8_t *data;                  ///< Glyph bitmap data
+    sr_glyph_t *glyphs;             ///< Glyph array
+    uint8_t first;                  ///< ASCII extents (first char)
+    uint8_t last;                   ///< ASCII extents (last char)
+    uint8_t y_advance;              ///< Newline distance (y axis)
+    uint8_t baseline;               ///< Baseline distance (y axis)
+    sr_font_data_format_t format;   ///< Glyph bitmap data format
+} sr_font_t;
+
+#ifndef PROGMEM
+/**
+ *  Macro to indicate that the data should be stored in program memory.
+ *  This is used to store font data in flash memory on embedded systems.
+ */
+#define PROGMEM
+#endif
+
+/**
+ *  Calculate the width & height of (potentially multi-line) text for a particulare font.
+ *  @param font the font.
+ *  @param length   the text length.
+ *  @param text the text.
+ *  @param[out] w   returns the computed width.
+ *  @param[out] h   returns the computed height.
+ */
+void sr_font_text_size(const sr_font_t* const font, uint16_t length, const char* text, uint16_t* w, uint16_t* h);
 
 /**
  *  Backbuffer format type.
@@ -433,7 +1015,233 @@ void sr_draw_image(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int
  */
 void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t length, const char* text, int16_t x, int16_t y, uint16_t w, uint16_t h, const sr_font_t* const font, sr_pixel_t color);
 
-#include "sr_backbuffer_interpolators.h"
+/**
+ *  Default interpolated vector size.
+ */
+#ifndef SR_INTERPOLATOR_MAX_SIZE
+#define SR_INTERPOLATOR_MAX_SIZE 8
+#endif
+
+/**
+ *  Interpolator type.
+ */
+typedef struct
+{
+    sr_fixed_t v[SR_INTERPOLATOR_MAX_SIZE]; ///< The current vector data.
+    sr_fixed_t s[SR_INTERPOLATOR_MAX_SIZE]; ///< The interpolation step data.
+    uint16_t n;                             ///< The vector size.
+} sr_interpolator_fixed_t;
+
+/**
+ *  Initialize an interpolator from two endpoints.
+ *  @param interpolator the interpolator.
+ *  @param n    the interpolator vector size.
+ *  @param d    the distance measure to use for the step calculation.
+ *  @param v0   the first interpolation vector.
+ *  @param v1   the second interpolation vector.
+ */
+void sr_interpolator_fixed_initialize(sr_interpolator_fixed_t* interpolator, uint16_t n, int16_t d, const sr_fixed_t* v0, const sr_fixed_t* v1);
+
+/**
+ *  Step an interpolator (increment each vector element by the step size).
+ *  This is typically invoked per pixel during scanline rasterization.
+ *  @note This is the general form; if the interpolator exact size is known in advance
+ *  it is always faster to use one of the stepN specializations.
+ *  @param interpolator the interpolator.
+ */
+void sr_interpolator_fixed_step(sr_interpolator_fixed_t* interpolator);
+
+/**
+ *  Step an interpolator (increment each vector element by the step size).
+ *  This is typically invoked per pixel during scanline rasterization.
+ *  @note This is a specialization for interpolators known to be of size 1.
+ *  @param i    the interpolator.
+ */
+static inline void sr_interpolator_fixed_step1(sr_interpolator_fixed_t* i)
+{
+    assert(i != NULL);
+    assert(i->n >= 1);
+    sr_fixed_t* v = i->v;
+    sr_fixed_t* s = i->s;
+    *v   += *s;
+}
+
+/**
+ *  Step an interpolator (increment each vector element by the step size).
+ *  This is typically invoked per pixel during scanline rasterization.
+ *  @note This is a specialization for interpolators known to be of size 2.
+ *  @param i    the interpolator.
+ */
+static inline void sr_interpolator_fixed_step2(sr_interpolator_fixed_t* i)
+{
+    assert(i != NULL);
+    assert(i->n >= 2);
+    sr_fixed_t* v = i->v;
+    sr_fixed_t* s = i->s;
+    *v++ += *s++;
+    *v   += *s;
+}
+
+/**
+ *  Step an interpolator (increment each vector element by the step size).
+ *  This is typically invoked per pixel during scanline rasterization.
+ *  @note This is a specialization for interpolators known to be of size 3.
+ *  @param i    the interpolator.
+ */
+static inline void sr_interpolator_fixed_step3(sr_interpolator_fixed_t* i)
+{
+    assert(i != NULL);
+    assert(i->n >= 3);
+    sr_fixed_t* v = i->v;
+    sr_fixed_t* s = i->s;
+    *v++ += *s++;
+    *v++ += *s++;
+    *v   += *s;
+}
+
+/**
+ *  Step an interpolator (increment each vector element by the step size).
+ *  This is typically invoked per pixel during scanline rasterization.
+ *  @note This is a specialization for interpolators known to be of size 4.
+ *  @param i    the interpolator.
+ */
+static inline void sr_interpolator_fixed_step4(sr_interpolator_fixed_t* i)
+{
+    assert(i != NULL);
+    assert(i->n >= 4);
+    sr_fixed_t* v = i->v;
+    sr_fixed_t* s = i->s;
+    *v++ += *s++;
+    *v++ += *s++;
+    *v++ += *s++;
+    *v   += *s;
+}
+
+/**
+ *  Step an interpolator (increment each vector element by the step size).
+ *  This is typically invoked per pixel during scanline rasterization.
+ *  @note This is a specialization for interpolators known to be of size 5.
+ *  @param i    the interpolator.
+ */
+static inline void sr_interpolator_fixed_step5(sr_interpolator_fixed_t* i)
+{
+    assert(i != NULL);
+    assert(i->n >= 5);
+    sr_fixed_t* v = i->v;
+    sr_fixed_t* s = i->s;
+    *v++ += *s++;
+    *v++ += *s++;
+    *v++ += *s++;
+    *v++ += *s++;
+    *v   += *s;
+}
+
+/**
+ *  Step an interpolator (increment each vector element by the step size).
+ *  This is typically invoked per pixel during scanline rasterization.
+ *  @note This is a specialization for interpolators known to be of size 6.
+ *  @param i    the interpolator.
+ */
+static inline void sr_interpolator_fixed_step6(sr_interpolator_fixed_t* i)
+{
+    assert(i != NULL);
+    assert(i->n >= 6);
+    sr_fixed_t* v = i->v;
+    sr_fixed_t* s = i->s;
+    *v++ += *s++;
+    *v++ += *s++;
+    *v++ += *s++;
+    *v++ += *s++;
+    *v++ += *s++;
+    *v   += *s;
+}
+
+/**
+ *  Step an interpolator (increment each vector element by the step size).
+ *  This is typically invoked per pixel during scanline rasterization.
+ *  @note This is a specialization for interpolators known to be of size 7.
+ *  @param i    the interpolator.
+ */
+static inline void sr_interpolator_fixed_step7(sr_interpolator_fixed_t* i)
+{
+    assert(i != NULL);
+    assert(i->n >= 7);
+    sr_fixed_t* v = i->v;
+    sr_fixed_t* s = i->s;
+    *v++ += *s++;
+    *v++ += *s++;
+    *v++ += *s++;
+    *v++ += *s++;
+    *v++ += *s++;
+    *v++ += *s++;
+    *v   += *s;
+}
+
+/**
+ *  Step an interpolator (increment each vector element by the step size).
+ *  This is typically invoked per pixel during scanline rasterization.
+ *  @note This is a specialization for interpolators known to be of size 8.
+ *  @param i    the interpolator.
+ */
+static inline void sr_interpolator_fixed_step8(sr_interpolator_fixed_t* i)
+{
+    assert(i != NULL);
+    assert(i->n >= 8);
+    sr_fixed_t* v = i->v;
+    sr_fixed_t* s = i->s;
+    *v++ += *s++;
+    *v++ += *s++;
+    *v++ += *s++;
+    *v++ += *s++;
+    *v++ += *s++;
+    *v++ += *s++;
+    *v++ += *s++;
+    *v   += *s;
+}
+
+/**
+ *  Scanline function pointer definition.
+ *  @param backbuffer   the backbuffer.
+ *  @param x0   the scanline left x coordinate.
+ *  @param y0   the scanline y coordinate.
+ *  @param x1   the scanline right x coordinate.
+ *  @param i    the interpolator.
+ *  @param data the scanline function internal data pointer.
+ */
+typedef void (*sr_interpolate_scanline_t)(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, void* data);
+
+/**
+ *  Scanline function for interpolating RGBA (pre-multiplied alpha) fixed-point color data while alpha blending with the backbuffer.
+ *  @param backbuffer   the backbuffer.
+ *  @param x0   the scanline left x coordinate.
+ *  @param y0   the scanline y coordinate.
+ *  @param x1   the scanline right x coordinate.
+ *  @param i    the interpolator.
+ *  @param data the scanline function internal data pointer.
+ */
+void sr_interpolate_line_XYRGBA_premult(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, void* data);
+
+/**
+ *  Scanline function for interpolating RGB fixed-point color data to the backbuffer.
+ *  @param backbuffer   the backbuffer.
+ *  @param x0   the scanline left x coordinate.
+ *  @param y0   the scanline y coordinate.
+ *  @param x1   the scanline right x coordinate.
+ *  @param i    the interpolator.
+ *  @param data the scanline function internal data pointer.
+ */
+void sr_interpolate_line_XYRGB(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, void* data);
+
+/**
+ *  Scanline function for splatting "solid" color data to the backbuffer.
+ *  @param backbuffer   the backbuffer.
+ *  @param x0   the scanline left x coordinate.
+ *  @param y0   the scanline y coordinate.
+ *  @param x1   the scanline right x coordinate.
+ *  @param i    the interpolator.
+ *  @param color the scanline function internal data pointer; this is the fill color (pixel_t).
+ */
+void sr_interpolate_line_XY_color(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, void* color);
 
 /**
  *  Draw a filled triangle.
@@ -448,6 +1256,3042 @@ void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t length
  */
 void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t n, const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2, sr_interpolate_scanline_t interpolate_scanline, void* data);
 
+/**
+ *  Display rotation.
+ */
+typedef enum
+{
+    sr_display_rotation_0 = 0,      ///< 0 degree rotation.
+    sr_display_rotation_90 = 90,    ///< 90 degree rotation.
+    sr_display_rotation_180 = 180,  ///< 180 degree rotation.
+    sr_display_rotation_270 = 270   ///< 270 degree rotation.
+} sr_display_rotation_t;
+
+/**
+ *  Generic display container.
+ */
+typedef struct sr_display_t
+{
+    void* data;                             ///< Display internal data.
+    sr_backbuffer_t* backbuffer;            ///< Display backbuffer.
+    sr_display_rotation_t rotation;         ///< Display rotation.
+
+    sr_allocator_t allocator;               ///< Allocator details.
+
+    void (*destroy)(struct sr_display_t*);  ///< Internal function pointer used by sr_display_destroy.
+    void (*present)(struct sr_display_t*);  ///< Internal function pointer used by sr_display_present.
+} sr_display_t;
+
+typedef void (*sr_display_destroy_t)(sr_display_t*);
+typedef void (*sr_display_present_t)(sr_display_t*);
+
+/**
+ *  Allocate a display container and initialise the destroy & present function pointers.
+ *  @param destroy  function pointer used by sr_display_destroy.
+ *  @param present  function pointer used by sr_display_present.
+ *  @param allocator    the allocator to use.
+ *  @return the newly allocated display container.
+ */
+sr_display_t* sr_display_create(sr_display_destroy_t destroy, sr_display_present_t present, sr_allocator_t allocator);
+
+/**
+ *  Destroy & de-allocate the supplied display.
+ *  @param display  the display.
+ */
+void sr_display_destroy(sr_display_t* display);
+
+/**
+ *  Present the supplied display.
+ *  @param display  the display.
+ */
+void sr_display_present(sr_display_t* display);
+
 #ifdef  __cplusplus
 }
+#endif
+
+#endif // SR_BACKBUFFER_H_
+
+#ifdef SR_BACKBUFFER_IMPLEMENTATION
+
+const uint16_t SR_MAX_POLY_CORNERS = 64;
+
+typedef struct
+{
+    sr_backbuffer_t* image;
+    sr_pixel_t color;
+} sr_image_interpolation_info_t;
+
+#if SR_INTERPOLATOR_MAX_SIZE == 8
+#define SR_DUFFS_INIT(n)
+#define SR_DUFFS_PRE
+#define SR_DUFFS_POST
+#elif SR_INTERPOLATOR_MAX_SIZE > 8
+#define SR_DUFFS_INIT(n) int16_t c = ((n) + 7) >> 3
+#define SR_DUFFS_PRE do {
+#define SR_DUFFS_POST } while (--c > 0);
+#else
+#error "SR_INTERPOLATOR_MAX_SIZE must be at least 8"
+#endif
+
+void sr_interpolator_fixed_initialize(sr_interpolator_fixed_t* i, uint16_t n, int16_t d, const sr_fixed_t* v0, const sr_fixed_t* v1)
+{
+    assert(i != NULL);
+    assert(n > 0 && n <= SR_INTERPOLATOR_MAX_SIZE);
+    i->n = n;
+
+    sr_fixed_t* v = i->v;
+    sr_fixed_t* s = i->s;
+
+    assert(v0 != NULL);
+    assert(v1 != NULL);
+
+    assert(d != 0);
+    SR_DUFFS_INIT(n);
+    switch (n & 7)
+    {
+    case 0: SR_DUFFS_PRE *v++ = *v0; *s++ = (*v1++ - *v0++) / d;
+    case 7:              *v++ = *v0; *s++ = (*v1++ - *v0++) / d;
+    case 6:              *v++ = *v0; *s++ = (*v1++ - *v0++) / d;
+    case 5:              *v++ = *v0; *s++ = (*v1++ - *v0++) / d;
+    case 4:              *v++ = *v0; *s++ = (*v1++ - *v0++) / d;
+    case 3:              *v++ = *v0; *s++ = (*v1++ - *v0++) / d;
+    case 2:              *v++ = *v0; *s++ = (*v1++ - *v0++) / d;
+    case 1:              *v++ = *v0; *s++ = (*v1++ - *v0++) / d; SR_DUFFS_POST
+    }
+}
+
+void sr_interpolator_fixed_step(sr_interpolator_fixed_t* i)
+{
+    assert(i != NULL);
+    sr_fixed_t* v = i->v;
+    sr_fixed_t* s = i->s;
+
+    uint16_t n = i->n;
+    assert(n > 0);
+    SR_DUFFS_INIT(n);
+    switch (n & 7)
+    {
+    case 0: SR_DUFFS_PRE *v++ += *s++;
+    case 7:              *v++ += *s++;
+    case 6:              *v++ += *s++;
+    case 5:              *v++ += *s++;
+    case 4:              *v++ += *s++;
+    case 3:              *v++ += *s++;
+    case 2:              *v++ += *s++;
+    case 1:              *v++ += *s++; SR_DUFFS_POST
+    }
+}
+
+static inline void sr_interpolator_fixed_long_step(sr_interpolator_fixed_t* i, int16_t l)
+{
+    assert(i != NULL);
+    sr_fixed_t* v = i->v;
+    sr_fixed_t* s = i->s;
+
+    uint16_t n = i->n;
+    assert(n > 0);
+    SR_DUFFS_INIT(n);
+    switch (n & 7)
+    {
+    case 0: SR_DUFFS_PRE *v++ += *s++ * l;
+    case 7:              *v++ += *s++ * l;
+    case 6:              *v++ += *s++ * l;
+    case 5:              *v++ += *s++ * l;
+    case 4:              *v++ += *s++ * l;
+    case 3:              *v++ += *s++ * l;
+    case 2:              *v++ += *s++ * l;
+    case 1:              *v++ += *s++ * l; SR_DUFFS_POST
+    }
+}
+
+typedef int32_t sr_fixed_28_4_t;
+
+static inline int32_t sr_ceil_fixed28_4(sr_fixed_28_4_t n)
+{
+    int32_t numerator = n - 1 + (1 << 4);
+    if (numerator >= 0)
+    {
+        return numerator >> 4;
+    }
+
+    numerator = -numerator;
+
+    int32_t result = -(numerator >> 4);
+
+    if (numerator & ((1 << 4) - 1))
+    {
+        --result;
+    }
+
+    return result;
+}
+
+static inline void sr_floor_div_mod(int32_t numerator, int32_t denominator, int32_t* div, int32_t* mod)
+{
+    assert(denominator > 0);
+    if (numerator >= 0)
+    {
+        *div = numerator / denominator;
+        *mod = numerator % denominator;
+    }
+    else
+    {
+        numerator = -numerator;
+
+        *div = -(numerator / denominator);
+        *mod = numerator % denominator;
+
+        if (*mod != 0)
+        {
+            --(*div);
+            *mod = denominator - *mod;
+        }
+    }
+}
+
+/**
+ *  Specialized integer x, y Interpolator type.
+ */
+typedef struct
+{
+    sr_interpolator_fixed_t i;  ///< The base inteprolator data.
+    int32_t numerator;          ///< The DDA numerator.
+    int32_t denominator;        ///< The DDA denominator.
+    int32_t error;              ///< The DDA error term.
+} sr_interpolator_fixed_xy_t;
+
+/**
+ *  Initialize an interpolator from two endpoints with specialized semantics.
+ *  v[0] - x coordinate (stored as 28.4)
+ *  s[0] - x coordinate step (stored as 28.4)
+ *  v[1] - y coordinate (stored as int)
+ *  s[1] - height (stored as int)
+ *  v[?] - other interpolant values
+ *  s[?] - other interpolant steps
+ *  @param interpolator the interpolator.
+ *  @param n    the interpolator vector size (must be >= 2).
+ *  @param v0   the first interpolation vector.
+ *  @param v1   the second interpolation vector.
+ */
+static void sr_interpolator_fixed_xy_initialize(sr_interpolator_fixed_xy_t* i, uint16_t n, const sr_fixed_t* v0, const sr_fixed_t* v1)
+{
+    assert(i != NULL);
+    assert(n >= 2 && n <= SR_INTERPOLATOR_MAX_SIZE);
+    n -= 2;
+    i->i.n = n;
+
+    sr_fixed_28_4_t x0 = (sr_fixed_28_4_t)(*v0++ >> (SR_FIXED_SHIFT - 4));
+    sr_fixed_28_4_t y0 = (sr_fixed_28_4_t)(*v0++ >> (SR_FIXED_SHIFT - 4));
+    sr_fixed_28_4_t x1 = (sr_fixed_28_4_t)(*v1++ >> (SR_FIXED_SHIFT - 4));
+    sr_fixed_28_4_t y1 = (sr_fixed_28_4_t)(*v1++ >> (SR_FIXED_SHIFT - 4));
+
+    int32_t y_start = sr_ceil_fixed28_4(y0);
+    int32_t y_end = sr_ceil_fixed28_4(y1);
+    int32_t h = y_end - y_start;
+
+    sr_fixed_t* v = i->i.v;
+    sr_fixed_t* s = i->i.s;
+
+    v[1] = y_start; // y = y_start
+    s[1] = h;       // height = h
+
+    if (h == 0) { return; }
+
+    sr_fixed_28_4_t dy = y1 - y0;
+    sr_fixed_28_4_t dx = x1 - x0;
+    int32_t dy4 = dy << 4;
+    int32_t numerator = dx * (((sr_fixed_28_4_t)y_start << 4) - y0) + dy * x0 - 1 + dy4;
+
+    sr_floor_div_mod(numerator, dy4, &v[0], &i->error);    // x
+    sr_floor_div_mod(dx << 4, dy4, &s[0], &i->numerator);  // x_step
+    i->denominator = dy4;
+
+    if (n > 0)
+    {
+        sr_fixed_28_4_t x_prestep = (v[0] << 4) - x0;
+
+        v += 2;
+        s += 2;
+
+        SR_DUFFS_INIT(n);
+        if (x_prestep >> 4)
+        {
+            sr_fixed_t f = SR_FIXED_DIV(x_prestep << (SR_FIXED_SHIFT - 4), dx << (SR_FIXED_SHIFT - 4));
+            if (f < 0) { f = -f; }
+
+            sr_fixed_t a, b, d, fd;
+            switch (n & 7)
+            {
+            case 0: SR_DUFFS_PRE a = *v0++; b = *v1++; d = b - a; fd = SR_FIXED_MUL(f, d); *v++ = a + fd; *s++ = (d - fd) / h;
+            case 7:              a = *v0++; b = *v1++; d = b - a; fd = SR_FIXED_MUL(f, d); *v++ = a + fd; *s++ = (d - fd) / h;
+            case 6:              a = *v0++; b = *v1++; d = b - a; fd = SR_FIXED_MUL(f, d); *v++ = a + fd; *s++ = (d - fd) / h;
+            case 5:              a = *v0++; b = *v1++; d = b - a; fd = SR_FIXED_MUL(f, d); *v++ = a + fd; *s++ = (d - fd) / h;
+            case 4:              a = *v0++; b = *v1++; d = b - a; fd = SR_FIXED_MUL(f, d); *v++ = a + fd; *s++ = (d - fd) / h;
+            case 3:              a = *v0++; b = *v1++; d = b - a; fd = SR_FIXED_MUL(f, d); *v++ = a + fd; *s++ = (d - fd) / h;
+            case 2:              a = *v0++; b = *v1++; d = b - a; fd = SR_FIXED_MUL(f, d); *v++ = a + fd; *s++ = (d - fd) / h;
+            case 1:              a = *v0++; b = *v1++; d = b - a; fd = SR_FIXED_MUL(f, d); *v++ = a + fd; *s++ = (d - fd) / h; SR_DUFFS_POST
+            }
+        }
+        else
+        {
+            switch (n & 7)
+            {
+            case 0: SR_DUFFS_PRE *v++ = *v0; *s++ = (*v1++ - *v0++) / h;
+            case 7:              *v++ = *v0; *s++ = (*v1++ - *v0++) / h;
+            case 6:              *v++ = *v0; *s++ = (*v1++ - *v0++) / h;
+            case 5:              *v++ = *v0; *s++ = (*v1++ - *v0++) / h;
+            case 4:              *v++ = *v0; *s++ = (*v1++ - *v0++) / h;
+            case 3:              *v++ = *v0; *s++ = (*v1++ - *v0++) / h;
+            case 2:              *v++ = *v0; *s++ = (*v1++ - *v0++) / h;
+            case 1:              *v++ = *v0; *s++ = (*v1++ - *v0++) / h; SR_DUFFS_POST
+            }
+        }
+    }
+}
+
+/**
+ *  Step an xy DDA interpolator.
+ *  @note Stepping no longer decrements s[1] (the height) as it is not used in inner loops.
+ *  @param interpolator the interpolator.
+ */
+static void sr_interpolator_fixed_xy_step(sr_interpolator_fixed_xy_t* i)
+{
+    assert(i != NULL);
+    sr_fixed_t* v = i->i.v;
+    sr_fixed_t* s = i->i.s;
+
+    v[0] += s[0];   // x += x_step
+    ++v[1];         // ++y
+    // No need to maintain the height as nobody is using it during stepping
+    // --s[1];         // --height
+
+    i->error += i->numerator;
+    if (i->error >= i->denominator)
+    {
+        ++v[0];     // ++x
+        i->error -= i->denominator;
+    }
+
+    uint16_t n = i->i.n;
+    if (n > 0)
+    {
+        v += 2;
+        s += 2;
+
+        SR_DUFFS_INIT(n);
+        switch (n & 7)
+        {
+        case 0: SR_DUFFS_PRE *v++ += *s++;
+        case 7:              *v++ += *s++;
+        case 6:              *v++ += *s++;
+        case 5:              *v++ += *s++;
+        case 4:              *v++ += *s++;
+        case 3:              *v++ += *s++;
+        case 2:              *v++ += *s++;
+        case 1:              *v++ += *s++; SR_DUFFS_POST
+        }
+    }
+}
+
+static inline void sr_interpolator_fixed_xy_long_step(sr_interpolator_fixed_xy_t* i, int16_t l)
+{
+    assert(i != NULL);
+    sr_fixed_t* v = i->i.v;
+    sr_fixed_t* s = i->i.s;
+
+    v[0] += s[0] * l;   // x += x_step * l
+    v[1] += l;          // y += l
+    // No need to maintain the height as nobody is using it during stepping
+    // s[1] -= l;          // height -= l
+
+    i->error += i->numerator * l;
+    if (i->error >= i->denominator)
+    {
+        int32_t d = i->error / i->denominator;
+        v[0] += d;          // x += d
+        i->error -= i->denominator * d;
+    }
+
+    uint16_t n = i->i.n;
+    if (n > 0)
+    {
+        v += 2;
+        s += 2;
+
+        SR_DUFFS_INIT(n);
+        switch (n & 7)
+        {
+        case 0: SR_DUFFS_PRE *v++ += *s++ * l;
+        case 7:              *v++ += *s++ * l;
+        case 6:              *v++ += *s++ * l;
+        case 5:              *v++ += *s++ * l;
+        case 4:              *v++ += *s++ * l;
+        case 3:              *v++ += *s++ * l;
+        case 2:              *v++ += *s++ * l;
+        case 1:              *v++ += *s++ * l; SR_DUFFS_POST
+        }
+    }
+}
+
+void sr_interpolate_line_XYRGBA_premult(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, void* data)
+{
+    assert(backbuffer != NULL);
+    uint16_t pitch = backbuffer->pitch;
+    uint8_t* buffer = backbuffer->buffer;
+    buffer += pitch * y0;
+    buffer += sizeof(sr_pixel_t) * x0;
+
+    assert(i != NULL);
+    sr_fixed_t* v = i->v;
+    for (; x0 <= x1; ++x0, buffer += sizeof(sr_pixel_t), sr_interpolator_fixed_step4(i))
+    {
+        *(sr_pixel_t*)buffer = sr_pack_pixel_fixed_blend_premult_alpha(v[0], v[1], v[2], v[3], *(sr_pixel_t*)buffer);
+    }
+}
+
+void sr_interpolate_line_XYRGB(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, void* data)
+{
+    assert(backbuffer != NULL);
+    uint16_t pitch = backbuffer->pitch;
+    uint8_t* buffer = backbuffer->buffer;
+    buffer += pitch * y0;
+    buffer += sizeof(sr_pixel_t) * x0;
+
+    assert(i != NULL);
+    sr_fixed_t* v = i->v;
+    for (; x0 <= x1; ++x0, buffer += sizeof(sr_pixel_t), sr_interpolator_fixed_step3(i))
+    {
+        *(sr_pixel_t*)buffer = sr_pack_pixel_fixed(v[0], v[1], v[2]);
+    }
+}
+
+void sr_interpolate_line_XY_color(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, void* data)
+{
+    assert(backbuffer != NULL);
+
+    int16_t dx = x1 - x0;
+    assert(dx >= 0);
+
+    assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1 + 1);
+    assert(y0 >= backbuffer->scissor_y0 && y0 <= backbuffer->scissor_y1);
+
+    sr_pixel_t color = (sr_pixel_t)(size_t)data;
+
+    uint8_t* buffer = backbuffer->buffer;
+    buffer += backbuffer->pitch * y0;
+    buffer += sizeof(sr_pixel_t) * x0;
+
+    sr_pixel_t* b = (sr_pixel_t*)buffer;
+    int16_t n = (dx + 7) >> 3;
+    switch (dx & 7)
+    {
+    case 0: do{ *b++ = color;
+    case 7:     *b++ = color;
+    case 6:     *b++ = color;
+    case 5:     *b++ = color;
+    case 4:     *b++ = color;
+    case 3:     *b++ = color;
+    case 2:     *b++ = color;
+    case 1:     *b++ = color;
+            } while (--n > 0);
+    }
+}
+
+sr_backbuffer_t* sr_bitmap_create(uint16_t w, uint16_t h, uint8_t* bitmap_data, sr_allocator_t allocator, sr_allocator_t backbuffer_allocator)
+{
+    if (w == 0 || h == 0) { return NULL; }
+
+    assert(allocator.allocate != NULL);
+    sr_backbuffer_t* bitmap = (sr_backbuffer_t*)allocator.allocate(sizeof(sr_backbuffer_t));
+    assert(bitmap != NULL);
+
+    bitmap->width = w;
+    bitmap->height = h;
+    bitmap->pitch = (bitmap->width + 7) / 8;
+    bitmap->type = sr_backbuffer_type_bitmap;
+    bitmap->allocator = allocator;
+    bitmap->backbuffer_allocator = backbuffer_allocator;
+
+    if (bitmap_data != NULL)
+    {
+        bitmap->buffer = bitmap_data;
+        bitmap->type = (sr_backbuffer_type_t)((uint32_t)bitmap->type | (uint32_t)sr_backbuffer_type_external);
+    }
+    else
+    {
+        assert(backbuffer_allocator.allocate != NULL);
+        bitmap->buffer = (uint8_t*)backbuffer_allocator.allocate(bitmap->pitch * bitmap->height);
+        assert(bitmap->buffer != NULL);
+    }
+
+    sr_scissor_reset(bitmap);
+
+    return bitmap;
+}
+
+sr_backbuffer_t* sr_pixmap_create(uint16_t w, uint16_t h, uint8_t* pixmap_data, sr_allocator_t allocator, sr_allocator_t backbuffer_allocator)
+{
+    if (w == 0 || h == 0) { return NULL; }
+
+    assert(allocator.allocate != NULL);
+    sr_backbuffer_t* pixmap = (sr_backbuffer_t*)allocator.allocate(sizeof(sr_backbuffer_t));
+    assert(pixmap != NULL);
+
+    pixmap->width = w;
+    pixmap->height = h;
+    uint64_t pitch = sizeof(sr_pixel_t) * pixmap->width;
+    // Allow for pitch values E [-32768, 32768] (enough for +-8K 32bit pixels)
+    assert(pitch < (1 << (sizeof(int16_t) * 8 - 1)));
+    pixmap->pitch = (uint16_t)pitch;
+    pixmap->type = sr_backbuffer_type_pixmap;
+    pixmap->allocator = allocator;
+    pixmap->backbuffer_allocator = backbuffer_allocator;
+
+    if (pixmap_data != NULL)
+    {
+        pixmap->buffer = pixmap_data;
+        pixmap->type = (sr_backbuffer_type_t)((uint32_t)pixmap->type | (uint32_t)sr_backbuffer_type_external);
+    }
+    else
+    {
+        assert(backbuffer_allocator.allocate != NULL);
+        pixmap->buffer = (uint8_t*)backbuffer_allocator.allocate(pixmap->pitch * pixmap->height);
+        assert(pixmap->buffer != NULL);
+    }
+
+    sr_scissor_reset(pixmap);
+
+    return pixmap;
+}
+
+void sr_backbuffer_destroy(sr_backbuffer_t* backbuffer)
+{
+    assert(backbuffer != NULL);
+
+    if ((backbuffer->type & sr_backbuffer_type_external) == 0)
+    {
+        assert(backbuffer->buffer != NULL);
+        assert(backbuffer->backbuffer_allocator.free != NULL);
+        backbuffer->backbuffer_allocator.free(backbuffer->buffer);
+    }
+
+    assert(backbuffer->allocator.free != NULL);
+    backbuffer->allocator.free(backbuffer);
+}
+
+void sr_scissor_reset(sr_backbuffer_t* backbuffer)
+{
+    assert(backbuffer != NULL);
+
+    backbuffer->scissor_x0 = 0;
+    backbuffer->scissor_y0 = 0;
+    backbuffer->scissor_x1 = backbuffer->width - 1;
+    backbuffer->scissor_y1 = backbuffer->height - 1;
+}
+
+void sr_scissor(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h)
+{
+    assert(backbuffer != NULL);
+
+    int16_t x0 = x;
+    int16_t y0 = y;
+    int16_t x1 = x0 + w - 1;
+    int16_t y1 = y0 + h - 1;
+    int16_t w1 = backbuffer->width - 1;
+    int16_t h1 = backbuffer->height - 1;
+
+#define CLAMP(val, low, high) ((val) < (low) ? (low) : ((val) > (high) ? (high) : (val)))
+    backbuffer->scissor_x0 = CLAMP(x0, 0, w1);
+    backbuffer->scissor_y0 = CLAMP(y0, 0, h1);
+    backbuffer->scissor_x1 = CLAMP(x1, 0, w1);
+    backbuffer->scissor_y1 = CLAMP(y1, 0, h1);
+#undef CLAMP
+}
+
+static inline void sr_draw_pixel_noclip(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, sr_pixel_t color)
+{
+    assert(backbuffer != NULL);
+
+    assert((checked & SR_CLIP_CHECKED_ALL) == SR_CLIP_CHECKED_ALL);
+    assert(x >= backbuffer->scissor_x0 && x <= backbuffer->scissor_x1);
+    assert(y >= backbuffer->scissor_y0 && y <= backbuffer->scissor_y1);
+
+    uint8_t* buffer = backbuffer->buffer;
+    buffer += backbuffer->pitch * y;
+    buffer += sizeof(sr_pixel_t) * x;
+    *(sr_pixel_t*)buffer = color;
+}
+
+static void sr_draw_pixel(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, sr_pixel_t color)
+{
+    assert(backbuffer != NULL);
+
+    if (x >= backbuffer->scissor_x0 && x <= backbuffer->scissor_x1 && y >= backbuffer->scissor_y0 && y <= backbuffer->scissor_y1)
+    {
+        sr_draw_pixel_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x, y, color);
+    }
+}
+
+static inline void sr_draw_line_horizontal_noclip(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, sr_pixel_t color)
+{
+    assert(backbuffer != NULL);
+
+    assert((checked & SR_CLIP_CHECKED_ALL) == SR_CLIP_CHECKED_ALL);
+    assert(x0 <= x1);
+    assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1);
+    assert(y0 >= backbuffer->scissor_y0 && y0 <= backbuffer->scissor_y1);
+
+    uint8_t* buffer = backbuffer->buffer;
+    buffer += backbuffer->pitch * y0;
+    buffer += sizeof(sr_pixel_t) * x0;
+
+    sr_pixel_t* b = (sr_pixel_t*)buffer;
+    int16_t dx = x1 - x0 + 1;
+    int16_t n = (dx + 7) >> 3;
+    switch (dx & 7)
+    {
+    case 0: do{ *b++ = color;
+    case 7:     *b++ = color;
+    case 6:     *b++ = color;
+    case 5:     *b++ = color;
+    case 4:     *b++ = color;
+    case 3:     *b++ = color;
+    case 2:     *b++ = color;
+    case 1:     *b++ = color;
+            } while (--n > 0);
+    }
+}
+
+void sr_clear(sr_backbuffer_t* backbuffer, sr_pixel_t color)
+{
+    assert(backbuffer != NULL);
+
+    int16_t x0 = backbuffer->scissor_x0;
+    int16_t y0 = backbuffer->scissor_y0;
+    int16_t x1 = backbuffer->scissor_x1;
+    int16_t y1 = backbuffer->scissor_y1;
+
+    for (; y0 <= y1; ++y0)
+    {
+        sr_draw_line_horizontal_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x0, y0, x1, color);
+    }
+}
+
+static inline uint16_t sr_scissor_test_rect(sr_backbuffer_t* backbuffer, uint16_t* checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1)
+{
+    assert(backbuffer != NULL);
+    assert(checked != NULL);
+
+    assert(x0 <= x1);
+    assert(y0 <= y1);
+
+    uint16_t clip = SR_CLIP_CHECKED_NONE;
+
+    if ((*checked & SR_CLIP_CHECKED_ALL) != SR_CLIP_CHECKED_ALL)
+    {
+        if ((*checked & SR_CLIP_CHECKED_LEFT) == 0)
+        {
+            if (x1 < backbuffer->scissor_x0) { return SR_CLIP_CHECKED_ALL; }
+            if (x0 >= backbuffer->scissor_x0) { *checked |= SR_CLIP_CHECKED_LEFT; } else { clip |= SR_CLIP_CHECKED_LEFT; }
+        }
+        if ((*checked & SR_CLIP_CHECKED_TOP) == 0)
+        {
+            if (y1 < backbuffer->scissor_y0) { return SR_CLIP_CHECKED_ALL; }
+            if (y0 >= backbuffer->scissor_y0) { *checked |= SR_CLIP_CHECKED_TOP; } else { clip |= SR_CLIP_CHECKED_TOP; }
+        }
+        if ((*checked & SR_CLIP_CHECKED_RIGHT) == 0)
+        {
+            if (x0 > backbuffer->scissor_x1) { return SR_CLIP_CHECKED_ALL; }
+            if (x1 <= backbuffer->scissor_x1) { *checked |= SR_CLIP_CHECKED_RIGHT; } else { clip |= SR_CLIP_CHECKED_RIGHT; }
+        }
+        if ((*checked & SR_CLIP_CHECKED_BOTTOM) == 0)
+        {
+            if (y0 > backbuffer->scissor_y1) { return SR_CLIP_CHECKED_ALL; }
+            if (y1 <= backbuffer->scissor_y1) { *checked |= SR_CLIP_CHECKED_BOTTOM; } else { clip |= SR_CLIP_CHECKED_BOTTOM; }
+        }
+    }
+
+    return clip;
+}
+
+uint16_t sr_scissor_check_rect(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w, uint16_t h)
+{
+    assert(backbuffer != NULL);
+
+    uint16_t checked = SR_CLIP_CHECKED_NONE;
+    sr_scissor_test_rect(backbuffer, &checked, x, y, x + w - 1, y + h - 1);
+    return checked;
+}
+
+static inline void sr_scissor_clip_rect(sr_backbuffer_t* backbuffer, uint16_t clip, int16_t* x0, int16_t* y0, int16_t* x1, int16_t* y1)
+{
+    assert(backbuffer != NULL);
+
+    if ((clip & SR_CLIP_CHECKED_LEFT  ) != 0) { *x0 = backbuffer->scissor_x0; }
+    if ((clip & SR_CLIP_CHECKED_TOP   ) != 0) { *y0 = backbuffer->scissor_y0; }
+    if ((clip & SR_CLIP_CHECKED_RIGHT ) != 0) { *x1 = backbuffer->scissor_x1; }
+    if ((clip & SR_CLIP_CHECKED_BOTTOM) != 0) { *y1 = backbuffer->scissor_y1; }
+}
+
+static inline void sr_scissor_clip_rect_rect(
+    sr_backbuffer_t* backbuffer, uint16_t clip,
+    int16_t* x0, int16_t* y0, int16_t* x1, int16_t* y1,
+    int16_t* src_x0, int16_t* src_y0, int16_t* src_x1, int16_t* src_y1)
+{
+    assert(backbuffer != NULL);
+
+    int16_t b;
+    if ((clip & SR_CLIP_CHECKED_LEFT  ) != 0) { b = backbuffer->scissor_x0; *src_x0 += b - *x0; *x0 = b; }
+    if ((clip & SR_CLIP_CHECKED_TOP   ) != 0) { b = backbuffer->scissor_y0; *src_y0 += b - *y0; *y0 = b; }
+    if ((clip & SR_CLIP_CHECKED_RIGHT ) != 0) { b = backbuffer->scissor_x1; *src_x1 -= *x1 - b; *x1 = b; }
+    if ((clip & SR_CLIP_CHECKED_BOTTOM) != 0) { b = backbuffer->scissor_y1; *src_y1 -= *y1 - b; *y1 = b; }
+}
+
+void sr_draw_line_horizontal(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, sr_pixel_t color)
+{
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+
+    if (x0 > x1) { int16_t tmp = x1; x1 = x0; x0 = tmp; }
+
+    uint16_t clip = sr_scissor_test_rect(backbuffer, &checked, x0, y0, x1, y0);
+    if (clip == SR_CLIP_CHECKED_ALL) { return; }
+    if (clip != SR_CLIP_CHECKED_NONE) { sr_scissor_clip_rect(backbuffer, clip, &x0, &y0, &x1, &y0); }
+
+    sr_draw_line_horizontal_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x0, y0, x1, color);
+}
+
+static inline void sr_draw_line_vertical_noclip(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t y1, sr_pixel_t color)
+{
+    assert(backbuffer != NULL);
+
+    assert((checked & SR_CLIP_CHECKED_ALL) == SR_CLIP_CHECKED_ALL);
+    assert(y0 <= y1);
+    assert(x0 >= backbuffer->scissor_x0 && x0 <= backbuffer->scissor_x1);
+    assert(y0 >= backbuffer->scissor_y0 && y1 <= backbuffer->scissor_y1);
+
+    uint16_t pitch = backbuffer->pitch;
+    uint8_t* buffer = backbuffer->buffer;
+    buffer += pitch * y0;
+    buffer += sizeof(sr_pixel_t) * x0;
+    for (int16_t y = y0; y <= y1; ++y, buffer += pitch)
+    {
+        *(sr_pixel_t*)buffer = color;
+    }
+}
+
+void sr_draw_line_vertical(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t y1, sr_pixel_t color)
+{
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+
+    if (y0 > y1) { int16_t tmp = y1; y1 = y0; y0 = tmp; }
+
+    uint16_t clip = sr_scissor_test_rect(backbuffer, &checked, x0, y0, x0, y1);
+    if (clip == SR_CLIP_CHECKED_ALL) { return; }
+    if (clip != SR_CLIP_CHECKED_NONE) { sr_scissor_clip_rect(backbuffer, clip, &x0, &y0, &x0, &y1); }
+
+    sr_draw_line_vertical_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x0, y0, y1, color);
+}
+
+static bool sr_scissor_clip_line(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t* x0, int16_t* y0, int16_t* x1, int16_t* y1)
+{
+    assert(backbuffer != NULL);
+
+    int16_t x_min = backbuffer->scissor_x0;
+    int16_t y_min = backbuffer->scissor_y0;
+    int16_t x_max = backbuffer->scissor_x1;
+    int16_t y_max = backbuffer->scissor_y1;
+
+    // Cohen-Sutherland line clipping
+    int clipcode0 = SR_CLIP_CHECKED_NONE;
+    int clipcode1 = SR_CLIP_CHECKED_NONE;
+
+    if ((checked & SR_CLIP_CHECKED_LEFT) == 0)
+    {
+        if (*x0 < x_min) { clipcode0 |= SR_CLIP_CHECKED_LEFT; }
+        if (*x1 < x_min) { clipcode1 |= SR_CLIP_CHECKED_LEFT; }
+    }
+
+    if ((checked & SR_CLIP_CHECKED_TOP) == 0)
+    {
+        if (*y0 < y_min) { clipcode0 |= SR_CLIP_CHECKED_TOP; }
+        if (*y1 < y_min) { clipcode1 |= SR_CLIP_CHECKED_TOP; }
+    }
+
+    if ((checked & SR_CLIP_CHECKED_RIGHT) == 0)
+    {
+        if (*x0 > x_max) { clipcode0 |= SR_CLIP_CHECKED_RIGHT; }
+        if (*x1 > x_max) { clipcode1 |= SR_CLIP_CHECKED_RIGHT; }
+    }
+
+    if ((checked & SR_CLIP_CHECKED_BOTTOM) == 0)
+    {
+        if (*y0 > y_max) { clipcode0 |= SR_CLIP_CHECKED_BOTTOM; }
+        if (*y1 > y_max) { clipcode1 |= SR_CLIP_CHECKED_BOTTOM; }
+    }
+
+    for (;;)
+    {
+        if (clipcode0 == SR_CLIP_CHECKED_NONE && clipcode1 == SR_CLIP_CHECKED_NONE)
+        {
+            // Trivial accept
+            return false;
+        }
+
+        if ((clipcode0 & clipcode1) != SR_CLIP_CHECKED_NONE)
+        {
+            // Trivial reject
+            return true;
+        }
+
+        int clipcode = clipcode0 != 0 ? clipcode0 : clipcode1;
+        int new_clipcode = SR_CLIP_CHECKED_NONE;
+        int16_t x, y;
+
+        if (clipcode & SR_CLIP_CHECKED_LEFT)
+        {
+            y = *y0 + (*y1 - *y0) * (x_min - *x0) / (*x1 - *x0);
+            if (y < y_min) { new_clipcode |= SR_CLIP_CHECKED_TOP; } else if (y > y_max) { new_clipcode |= SR_CLIP_CHECKED_BOTTOM; }
+            x = x_min;
+        }
+        else if (clipcode & SR_CLIP_CHECKED_TOP)
+        {
+            x = *x0 + (*x1 - *x0) * (y_min - *y0) / (*y1 - *y0);
+            if (x < x_min) { new_clipcode |= SR_CLIP_CHECKED_LEFT; } else if (x > x_max) { new_clipcode |= SR_CLIP_CHECKED_RIGHT; }
+            y = y_min;
+        }
+        else if (clipcode & SR_CLIP_CHECKED_RIGHT)
+        {
+            y = *y0 + (*y1 - *y0) * (x_max - *x0) / (*x1 - *x0);
+            if (y < y_min) { new_clipcode |= SR_CLIP_CHECKED_TOP; } else if (y > y_max) { new_clipcode |= SR_CLIP_CHECKED_BOTTOM; }
+            x = x_max;
+        }
+        else if (clipcode & SR_CLIP_CHECKED_BOTTOM)
+        {
+            x = *x0 + (*x1 - *x0) * (y_max - *y0) / (*y1 - *y0);
+            if (x < x_min) { new_clipcode |= SR_CLIP_CHECKED_LEFT; } else if (x > x_max) { new_clipcode |= SR_CLIP_CHECKED_RIGHT; }
+            y = y_max;
+        }
+        else
+        {
+            // Unreachable; silence warning.
+            x = *x0;
+            y = *y0;
+        }
+
+        if (clipcode == clipcode0)
+        {
+            *x0 = x;
+            *y0 = y;
+            clipcode0 = new_clipcode;
+        }
+        else
+        {
+            *x1 = x;
+            *y1 = y;
+            clipcode1 = new_clipcode;
+        }
+    }
+
+    return false;
+}
+
+static void sr_draw_line_noclip(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, sr_pixel_t color)
+{
+    assert(backbuffer != NULL);
+
+    int16_t dy = y1 - y0;
+    int16_t dx = x1 - x0;
+
+    if (dy == 0)
+    {
+        if (dx < 0) { int16_t tmp = x1; x1 = x0; x0 = tmp; }
+        sr_draw_line_horizontal_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x0, y0, x1, color);
+        return;
+    }
+
+    if (dx == 0)
+    {
+        if (dy < 0) { int16_t tmp = y1; y1 = y0; y0 = tmp; }
+        sr_draw_line_vertical_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x0, y0, y1, color);
+        return;
+    }
+
+    int16_t sy; if (dy < 0) { dy = -dy; sy = -1; } else { sy = 1; }
+    int16_t sx; if (dx < 0) { dx = -dx; sx = -1; } else { sx = 1; }
+
+    assert((checked & SR_CLIP_CHECKED_ALL) == SR_CLIP_CHECKED_ALL);
+    assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1);
+    assert(y0 >= backbuffer->scissor_y0 && y1 <= backbuffer->scissor_y1);
+
+    uint8_t* buffer = backbuffer->buffer;
+    buffer += backbuffer->pitch * y0;
+    buffer += sizeof(sr_pixel_t) * x0;
+    int16_t pitch = backbuffer->pitch * sy;
+    int16_t pixel = sizeof(sr_pixel_t) * sx;
+
+    *(sr_pixel_t*)buffer = color;
+
+    if (dx == dy)
+    {
+        pitch += pixel;
+        while (x0 != x1)
+        {
+            x0 += sx;
+            buffer += pitch;
+            *(sr_pixel_t*)buffer = color;
+        }
+        return;
+    }
+
+    dy <<= 1;
+    dx <<= 1;
+
+    if (dx > dy)
+    {
+        int fraction = dy - (dx >> 1);
+
+        while (x0 != x1)
+        {
+            if (fraction >= 0)
+            {
+                buffer += pitch;
+                fraction -= dx;
+            }
+            x0 += sx;
+            buffer += pixel;
+            fraction += dy;
+
+            *(sr_pixel_t*)buffer = color;
+        }
+    }
+    else
+    {
+        int fraction = dx - (dy >> 1);
+
+        while (y0 != y1)
+        {
+            if (fraction >= 0)
+            {
+                buffer += pixel;
+                fraction -= dy;
+            }
+            y0 += sy;
+            buffer += pitch;
+            fraction += dx;
+
+            *(sr_pixel_t*)buffer = color;
+        }
+    }
+}
+
+static void sr_draw_aa_line_noclip(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, const sr_aa_pixel_t* aa_color)
+{
+    assert(backbuffer != NULL);
+    assert(aa_color != NULL);
+
+    sr_pixel_t color = aa_color->color;
+
+    int16_t dy = y1 - y0;
+    int16_t dx = x1 - x0;
+
+    if (dy == 0)
+    {
+        if (dx < 0) { int16_t tmp = x1; x1 = x0; x0 = tmp; }
+        sr_draw_line_horizontal_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x0, y0, x1, color);
+        return;
+    }
+
+    if (dx == 0)
+    {
+        if (dy < 0) { int16_t tmp = y1; y1 = y0; y0 = tmp; }
+        sr_draw_line_vertical_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x0, y0, y1, color);
+        return;
+    }
+
+    int16_t sy; if (dy < 0) { dy = -dy; sy = -1; } else { sy = 1; }
+    int16_t sx; if (dx < 0) { dx = -dx; sx = -1; } else { sx = 1; }
+
+    assert((checked & SR_CLIP_CHECKED_ALL) == SR_CLIP_CHECKED_ALL);
+    assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1);
+    assert(y0 >= backbuffer->scissor_y0 && y1 <= backbuffer->scissor_y1);
+
+    uint8_t* buffer = backbuffer->buffer;
+    buffer += backbuffer->pitch * y0;
+    buffer += sizeof(sr_pixel_t) * x0;
+    int16_t pitch = backbuffer->pitch * sy;
+    int16_t pixel = sizeof(sr_pixel_t) * sx;
+
+    *(sr_pixel_t*)buffer = color;
+
+    if (dx == dy)
+    {
+        pitch += pixel;
+        while (x0 != x1)
+        {
+            x0 += sx;
+            buffer += pitch;
+            *(sr_pixel_t*)buffer = color;
+        }
+        return;
+    }
+
+    sr_fixed_t error = 0;
+
+    if (dx > dy)
+    {
+        sr_fixed_t adjust = SR_INT32_TO_FIXED(dy) / dx;
+
+        while (x0 != x1)
+        {
+            error += adjust;
+            if (error >= SR_FIXED_1)
+            {
+                buffer += pitch;
+                error -= SR_FIXED_1;
+            }
+            x0 += sx;
+            buffer += pixel;
+
+            assert(error > -SR_FIXED_1 && error < SR_FIXED_1);
+            uint32_t e1 = ((error & (SR_FIXED_1 - 1)) * SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS) >> SR_FIXED_SHIFT;
+            uint32_t e0 = SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS - 1 - e1;
+            *(sr_pixel_t*)buffer = sr_pack_aa_pixel_blend(aa_color, e0, *(sr_pixel_t*)buffer);
+            *(sr_pixel_t*)(buffer + pitch) = sr_pack_aa_pixel_blend(aa_color, e1, *(sr_pixel_t*)(buffer + pitch));
+        }
+    }
+    else
+    {
+        sr_fixed_t adjust = SR_INT32_TO_FIXED(dx) / dy;
+
+        while (y0 != y1)
+        {
+            error += adjust;
+            if (error >= SR_FIXED_1)
+            {
+                buffer += pixel;
+                error -= SR_FIXED_1;
+            }
+            y0 += sy;
+            buffer += pitch;
+
+            assert(error > -SR_FIXED_1 && error < SR_FIXED_1);
+            uint32_t e1 = ((error & (SR_FIXED_1 - 1)) * SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS) >> SR_FIXED_SHIFT;
+            uint32_t e0 = SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS - 1 - e1;
+            *(sr_pixel_t*)buffer = sr_pack_aa_pixel_blend(aa_color, e0, *(sr_pixel_t*)buffer);
+            *(sr_pixel_t*)(buffer + pixel) = sr_pack_aa_pixel_blend(aa_color, e1, *(sr_pixel_t*)(buffer + pixel));
+        }
+    }
+}
+
+void sr_draw_line(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, sr_pixel_t color)
+{
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+
+    if (sr_scissor_clip_line(backbuffer, checked, &x0, &y0, &x1, &y1)) { return; }
+
+    sr_draw_line_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x0, y0, x1, y1, color);
+}
+
+void sr_draw_aa_line(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, const sr_aa_pixel_t* aa_color)
+{
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+
+    if (sr_scissor_clip_line(backbuffer, checked, &x0, &y0, &x1, &y1)) { return; }
+
+    sr_draw_aa_line_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x0, y0, x1, y1, aa_color);
+}
+
+void sr_draw_rect(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, uint16_t w, uint16_t h, sr_pixel_t color)
+{
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+
+    if (w == 0 || h == 0) { return; }
+    assert(w < 0x8000);
+    assert(h < 0x8000);
+
+    int16_t x0 = x;
+    int16_t y0 = y;
+    int16_t x1 = x + w - 1;
+    int16_t y1 = y + h - 1;
+
+    uint16_t clip = sr_scissor_test_rect(backbuffer, &checked, x0, y0, x1, y1);
+    if (clip == SR_CLIP_CHECKED_ALL) { return; }
+
+    void (*draw_line_horizontal)(sr_backbuffer_t*, uint16_t, int16_t, int16_t, int16_t, sr_pixel_t);
+    void (*draw_line_vertical)(sr_backbuffer_t*, uint16_t, int16_t, int16_t, int16_t, sr_pixel_t);
+    if (clip != SR_CLIP_CHECKED_NONE)
+    {
+        draw_line_horizontal = &sr_draw_line_horizontal;
+        draw_line_vertical = &sr_draw_line_vertical;
+    }
+    else
+    {
+        draw_line_horizontal = &sr_draw_line_horizontal_noclip;
+        draw_line_vertical = &sr_draw_line_vertical_noclip;
+    }
+
+    draw_line_horizontal(backbuffer, checked, x0, y0, x1, color);
+    draw_line_horizontal(backbuffer, checked, x0, y1, x1, color);
+
+    ++y0;
+    --y1;
+
+    if (y0 <= y1)
+    {
+        draw_line_vertical(backbuffer, checked, x0, y0, y1, color);
+        draw_line_vertical(backbuffer, checked, x1, y0, y1, color);
+    }
+}
+
+void sr_fill_rect(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, uint16_t w, uint16_t h, sr_pixel_t color)
+{
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+
+    if (w == 0 || h == 0) { return; }
+    assert(w < 0x8000);
+    assert(h < 0x8000);
+
+    int16_t x0 = x;
+    int16_t y0 = y;
+    int16_t x1 = x + w - 1;
+    int16_t y1 = y + h - 1;
+
+    uint16_t clip = sr_scissor_test_rect(backbuffer, &checked, x0, y0, x1, y1);
+    if (clip == SR_CLIP_CHECKED_ALL) { return; }
+    if (clip != SR_CLIP_CHECKED_NONE) { sr_scissor_clip_rect(backbuffer, clip, &x0, &y0, &x1, &y1); }
+
+    for (; y0 <= y1; ++y0)
+    {
+        sr_draw_line_horizontal_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x0, y0, x1, color);
+    }
+}
+
+void sr_draw_circle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, uint16_t w, uint16_t h, sr_pixel_t color)
+{
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+
+    if (w <= 2 || h <= 2)
+    {
+        sr_fill_rect(backbuffer, checked, x, y, w, h, color);
+        return;
+    }
+
+    int16_t x0 = x;
+    int16_t y0 = y;
+    int16_t x1 = x + w - 1;
+    int16_t y1 = y + h - 1;
+
+    uint16_t clip = sr_scissor_test_rect(backbuffer, &checked, x0, y0, x1, y1);
+    if (clip == SR_CLIP_CHECKED_ALL) { return; }
+
+    void (*draw_pixel)(sr_backbuffer_t*, uint16_t, int16_t, int16_t, sr_pixel_t);
+    if (clip != SR_CLIP_CHECKED_NONE)
+    {
+        draw_pixel = &sr_draw_pixel;
+    }
+    else
+    {
+        draw_pixel = &sr_draw_pixel_noclip;
+    }
+
+    int16_t a = w / 2;
+    assert(a >= 1);
+    int16_t b = h / 2;
+    assert(b >= 1);
+
+    int16_t cx0 = x0 + a;
+    int16_t cx1 = x1 - a;
+    int16_t cy0 = y0 + b;
+    int16_t cy1 = y1 - b;
+
+    int32_t a2 = a * a;
+    int32_t b2 = b * b;
+    int32_t four_a2 = 4 * a2;
+    int32_t four_b2 = 4 * b2;
+
+    int32_t s = 2 * b2 + a2 * (1 - 2 * b);
+    for (int16_t x = 0, y = b; b2 * x <= a2 * y; ++x)
+    {
+        int16_t _x0 = cx0 - x;
+        int16_t _x1 = cx1 + x;
+        int16_t _y0 = cy0 - y;
+        int16_t _y1 = cy1 + y;
+        draw_pixel(backbuffer, checked, _x0, _y0, color);
+        draw_pixel(backbuffer, checked, _x1, _y0, color);
+        draw_pixel(backbuffer, checked, _x0, _y1, color);
+        draw_pixel(backbuffer, checked, _x1, _y1, color);
+        if (s >= 0) { s += four_a2 * (1 - y); --y; }
+        s += b2 * (4 * x + 6);
+    }
+
+    s = 2 * a2 + b2 * (1 - 2 * a);
+    for (int16_t x = a, y = 0; a2 * y <= b2 * x; ++y)
+    {
+        int16_t _x0 = cx0 - x;
+        int16_t _x1 = cx1 + x;
+        int16_t _y0 = cy0 - y;
+        int16_t _y1 = cy1 + y;
+        draw_pixel(backbuffer, checked, _x0, _y0, color);
+        draw_pixel(backbuffer, checked, _x1, _y0, color);
+        draw_pixel(backbuffer, checked, _x0, _y1, color);
+        draw_pixel(backbuffer, checked, _x1, _y1, color);
+        if (s >= 0) { s += four_b2 * (1 - x); --x; }
+        s += a2 * (4 * y + 6);
+    }
+}
+
+void sr_fill_circle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, uint16_t w, uint16_t h, sr_pixel_t color)
+{
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+
+    if (w <= 2 || h <= 2)
+    {
+        sr_fill_rect(backbuffer, checked, x, y, w, h, color);
+        return;
+    }
+
+    int16_t x0 = x;
+    int16_t y0 = y;
+    int16_t x1 = x + w - 1;
+    int16_t y1 = y + h - 1;
+
+    uint16_t clip = sr_scissor_test_rect(backbuffer, &checked, x0, y0, x1, y1);
+    if (clip == SR_CLIP_CHECKED_ALL) { return; }
+
+    void (*draw_line_horizontal)(sr_backbuffer_t*, uint16_t, int16_t, int16_t, int16_t, sr_pixel_t);
+    if (clip != SR_CLIP_CHECKED_NONE)
+    {
+        draw_line_horizontal = &sr_draw_line_horizontal;
+    }
+    else
+    {
+        draw_line_horizontal = &sr_draw_line_horizontal_noclip;
+    }
+
+    int16_t a = w / 2;
+    assert(a >= 1);
+    int16_t b = h / 2;
+    assert(b >= 1);
+
+    int16_t cx0 = x0 + a;
+    int16_t cx1 = x1 - a;
+    int16_t cy0 = y0 + b;
+    int16_t cy1 = y1 - b;
+
+    int32_t a2 = a * a;
+    int32_t b2 = b * b;
+    int32_t four_a2 = 4 * a2;
+    int32_t four_b2 = 4 * b2;
+
+    int32_t s = 2 * b2 + a2 * (1 - 2 * b);
+    {
+        int16_t y_last = b;
+        int16_t x, x_1, y;
+        for (x = 0, x_1 = x - 1, y = b; b2 * x <= a2 * y; ++x, ++x_1)
+        {
+            if (y < y_last)
+            {
+                // In this part of the circle (both upper & lower octants) it is
+                // very likely to have multiple steps in x before advancing y.
+                // Only draw the segment when y changes. Note x increments in
+                // every iteration so it is sufficient to just use x-1.
+                int16_t _x0 = cx0 - x_1;
+                int16_t _x1 = cx1 + x_1;
+                draw_line_horizontal(backbuffer, checked, _x0, cy0 - y_last, _x1, color);
+                draw_line_horizontal(backbuffer, checked, _x0, cy1 + y_last, _x1, color);
+                y_last = y;
+            }
+            if (s >= 0) { s += four_a2 * (1 - y); --y; }
+            s += b2 * (4 * x + 6);
+        }
+
+        if (y < y_last)
+        {
+            // Draw the last segment if the loop exited and y advanced.
+            int16_t _x0 = cx0 - x_1;
+            int16_t _x1 = cx1 + x_1;
+            if (_x0 <= _x1)
+            {
+                draw_line_horizontal(backbuffer, checked, _x0, cy0 - y_last, _x1, color);
+                draw_line_horizontal(backbuffer, checked, _x0, cy1 + y_last, _x1, color);
+            }
+        }
+    }
+
+    s = 2 * a2 + b2 * (1 - 2 * a);
+    for (int16_t x = a, y = 0; a2 * y <= b2 * x; ++y)
+    {
+        int16_t _x0 = cx0 - x;
+        int16_t _x1 = cx1 + x;
+        int16_t _y0 = cy0 - y;
+        int16_t _y1 = cy1 + y;
+        draw_line_horizontal(backbuffer, checked, _x0, _y0, _x1, color);
+        if (_y1 > _y0)
+        {
+            draw_line_horizontal(backbuffer, checked, _x0, _y1, _x1, color);
+        }
+        if (s >= 0) { s += four_b2 * (1 - x); --x; }
+        s += a2 * (4 * y + 6);
+    }
+}
+
+void sr_draw_rect_rounded(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t radius, sr_pixel_t color)
+{
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+
+    if (w == 0 || h == 0) { return; }
+    assert(w < 0x8000);
+    assert(h < 0x8000);
+
+    uint16_t size = w < h ? w : h;
+
+    if (radius * 2 > size) { radius = size / 2; }
+
+    if (radius == 0)
+    {
+        sr_draw_rect(backbuffer, checked, x, y, w, h, color);
+        return;
+    }
+
+    int16_t x0 = x;
+    int16_t y0 = y;
+    int16_t x1 = x + w - 1;
+    int16_t y1 = y + h - 1;
+
+    uint16_t clip = sr_scissor_test_rect(backbuffer, &checked, x0, y0, x1, y1);
+    if (clip == SR_CLIP_CHECKED_ALL) { return; }
+
+    void (*draw_line_horizontal)(sr_backbuffer_t*, uint16_t, int16_t, int16_t, int16_t, sr_pixel_t);
+    void (*draw_line_vertical)(sr_backbuffer_t*, uint16_t, int16_t, int16_t, int16_t, sr_pixel_t);
+    void (*draw_pixel)(sr_backbuffer_t*, uint16_t, int16_t, int16_t, sr_pixel_t);
+    if (clip != SR_CLIP_CHECKED_NONE)
+    {
+        draw_line_horizontal = &sr_draw_line_horizontal;
+        draw_line_vertical = &sr_draw_line_vertical;
+        draw_pixel = &sr_draw_pixel;
+    }
+    else
+    {
+        draw_line_horizontal = &sr_draw_line_horizontal_noclip;
+        draw_line_vertical = &sr_draw_line_vertical_noclip;
+        draw_pixel = &sr_draw_pixel_noclip;
+    }
+
+    ++radius;
+    int16_t _x0 = x0 + radius;
+    int16_t _y0 = y0 + radius;
+    int16_t _x1 = x1 - radius;
+    int16_t _y1 = y1 - radius;
+    --radius;
+
+    if (_x0 <= _x1)
+    {
+        draw_line_horizontal(backbuffer, checked, _x0, y0, _x1, color);
+        draw_line_horizontal(backbuffer, checked, _x0, y1, _x1, color);
+    }
+    if (_y0 <= _y1)
+    {
+        draw_line_vertical(backbuffer, checked, x0, _y0, _y1, color);
+        draw_line_vertical(backbuffer, checked, x1, _y0, _y1, color);
+    }
+
+    --_x0;
+    --_y0;
+    ++_x1;
+    ++_y1;
+
+    int16_t dec = 3 - 2 * radius;
+    for (x = 0, y = radius; x <= y; ++x)
+    {
+        int16_t line = _y0 - y;
+        draw_pixel(backbuffer, checked, _x0 - x, line, color);
+        draw_pixel(backbuffer, checked, _x1 + x, line, color);
+
+        line = _y1 + y;
+        draw_pixel(backbuffer, checked, _x0 - x, line, color);
+        draw_pixel(backbuffer, checked, _x1 + x, line, color);
+
+        line = _y0 - x;
+        draw_pixel(backbuffer, checked, _x0 - y, line, color);
+        draw_pixel(backbuffer, checked, _x1 + y, line, color);
+
+        line = _y1 + x;
+        draw_pixel(backbuffer, checked, _x0 - y, line, color);
+        draw_pixel(backbuffer, checked, _x1 + y, line, color);
+
+        if (dec >= 0) { dec += 4 - 4 * (y--); }
+        dec += 4 * x + 6;
+    }
+}
+
+void sr_fill_rect_rounded(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t radius, sr_pixel_t color)
+{
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+
+    if (w == 0 || h == 0) { return; }
+    assert(w < 0x8000);
+    assert(h < 0x8000);
+
+    uint16_t s = w < h ? w : h;
+
+    if (radius * 2 > s) { radius = s / 2; }
+
+    if (radius == 0)
+    {
+        sr_fill_rect(backbuffer, checked, x, y, w, h, color);
+        return;
+    }
+
+    int16_t x0 = x;
+    int16_t y0 = y;
+    int16_t x1 = x + w - 1;
+    int16_t y1 = y + h - 1;
+
+    uint16_t clip = sr_scissor_test_rect(backbuffer, &checked, x0, y0, x1, y1);
+    if (clip == SR_CLIP_CHECKED_ALL) { return; }
+
+    void (*draw_line_horizontal)(sr_backbuffer_t*, uint16_t, int16_t, int16_t, int16_t, sr_pixel_t);
+    if (clip != SR_CLIP_CHECKED_NONE)
+    {
+        draw_line_horizontal = &sr_draw_line_horizontal;
+    }
+    else
+    {
+        draw_line_horizontal = &sr_draw_line_horizontal_noclip;
+    }
+
+    ++radius;
+    int16_t _x0 = x0 + radius;
+    int16_t _y0 = y0 + radius;
+    int16_t _x1 = x1 - radius;
+    int16_t _y1 = y1 - radius;
+    --radius;
+
+    if (_x0 <= _x1)
+    {
+        for (; y < _y0; ++y) { draw_line_horizontal(backbuffer, checked, _x0, y, _x1, color); }
+        for (; y <= _y1; ++y) { draw_line_horizontal(backbuffer, checked, x0, y, x1, color); }
+        for (; y <= y1; ++y) { draw_line_horizontal(backbuffer, checked, _x0, y, _x1, color); }
+    }
+    else
+    {
+        for (y = _y0; y <= _y1; ++y) { draw_line_horizontal(backbuffer, checked, x0, y, x1, color); }
+    }
+
+    --_x0;
+    --_y0;
+    ++_x1;
+    ++_y1;
+
+    int16_t y_last = radius;
+    int16_t line;
+
+    int16_t dec = 3 - 2 * radius;
+    int16_t x_1;
+    for (x = 0, x_1 = x - 1, y = radius; x <= y; ++x, ++x_1)
+    {
+        if (y < y_last)
+        {
+            // In this part of the circle (both upper & lower octants) it is
+            // very likely to have multiple steps in x before advancing y.
+            // Only draw the segment when y changes. Note x increments in
+            // every iteration so it is sufficient to just use x-1.
+            line = _y0 - y_last;
+            draw_line_horizontal(backbuffer, checked, _x0 - x_1, line, _x0, color);
+            draw_line_horizontal(backbuffer, checked, _x1, line, _x1 + x_1, color);
+            line = _y1 + y_last;
+            draw_line_horizontal(backbuffer, checked, _x0 - x_1, line, _x0, color);
+            draw_line_horizontal(backbuffer, checked, _x1, line, _x1 + x_1, color);
+            y_last = y;
+        }
+
+        line = _y0 - x;
+        draw_line_horizontal(backbuffer, checked, _x0 - y, line, _x0, color);
+        draw_line_horizontal(backbuffer, checked, _x1, line, _x1 + y, color);
+
+        line = _y1 + x;
+        draw_line_horizontal(backbuffer, checked, _x0 - y, line, _x0, color);
+        draw_line_horizontal(backbuffer, checked, _x1, line, _x1 + y, color);
+
+        if (dec >= 0) { dec += 4 - 4 * (y--); }
+        dec += 4 * x + 6;
+    }
+
+    if (y < y_last)
+    {
+        // Draw the last segment if the loop exited and y advanced.
+        line = _y0 - y_last;
+        draw_line_horizontal(backbuffer, checked, _x0 - x_1, line, _x0, color);
+        draw_line_horizontal(backbuffer, checked, _x1, line, _x1 + x_1, color);
+
+        line = _y1 + y_last;
+        draw_line_horizontal(backbuffer, checked, _x0 - x_1, line, _x0, color);
+        draw_line_horizontal(backbuffer, checked, _x1, line, _x1 + x_1, color);
+    }
+}
+
+static uint16_t sr_compute_arc_polygon(int16_t coords[SR_MAX_POLY_CORNERS << 1], int16_t cx, int16_t cy, uint16_t radius, sr_fixed_t a_min, sr_fixed_t a_max, bool close)
+{
+    a_min = a_min % SR_FIXED_360; if (a_min < 0) { a_min += SR_FIXED_360; }
+    a_max = a_max % SR_FIXED_360; if (a_max < 0) { a_max += SR_FIXED_360; }
+    if (a_max == a_min) { a_max -= 1; }
+    if (a_max < a_min) { a_max += SR_FIXED_360; }
+
+    sr_fixed_t arc = a_max - a_min;
+    sr_fixed_t arc_rad = SR_FIXED_MUL(arc, SR_FIXED_TO_RAD);
+    sr_fixed_t arc_length_pixels = arc_rad * radius;
+
+    const uint16_t min_arc_length_pixels = 3;
+    int16_t pixels_per_step = SR_FIXED_TO_INT32(arc_length_pixels / (SR_MAX_POLY_CORNERS - 2));
+    if (pixels_per_step < min_arc_length_pixels) { pixels_per_step = min_arc_length_pixels; }
+    int16_t steps = SR_FIXED_TO_INT32(arc_length_pixels / pixels_per_step);
+    if (steps == 0) { return 0; }
+    if (steps > SR_MAX_POLY_CORNERS - 4) { steps = SR_MAX_POLY_CORNERS - 4; }
+
+    uint16_t count = 0;
+    int16_t* c = coords;
+
+    sr_fixed_t a = a_min;
+    sr_fixed_t a_step =  arc / steps;
+
+    sr_fixed_t sina;
+    sr_fixed_t cosa;
+
+    sr_maths_trig(a, &sina, &cosa);
+    *c++ = cx + (int16_t)SR_FIXED_TO_INT32(radius * cosa);
+    *c++ = cy + (int16_t)SR_FIXED_TO_INT32(radius * sina);
+    a += a_step;
+    ++count;
+
+    for (; a < a_max; a += a_step, ++count)
+    {
+        sr_maths_trig((a >= SR_FIXED_360) ? a - SR_FIXED_360 : a, &sina, &cosa);
+        *c++ = cx + (int16_t)SR_FIXED_TO_INT32(radius * cosa);
+        *c++ = cy + (int16_t)SR_FIXED_TO_INT32(radius * sina);
+    }
+
+    sr_maths_trig((a_max >= SR_FIXED_360) ? a_max - SR_FIXED_360 : a_max, &sina, &cosa);
+    *c++ = cx + (int16_t)SR_FIXED_TO_INT32(radius * cosa);
+    *c++ = cy + (int16_t)SR_FIXED_TO_INT32(radius * sina);
+    ++count;
+
+    if (close)
+    {
+        *c++ = cx;
+        *c++ = cy;
+        ++count;
+        *c++ = coords[0];
+        *c++ = coords[1];
+        ++count;
+    }
+
+    return count;
+}
+
+static void sr_draw_path(sr_backbuffer_t* backbuffer, uint16_t checked, const int16_t* coords, uint16_t count, sr_pixel_t color, bool close)
+{
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+
+    assert(coords != NULL);
+    if (count < 4) { return; }
+
+    // Calculate bounding rect
+    const int16_t *c = coords;
+    int16_t left = *c++;
+    int16_t top = *c++;
+    int16_t right = left;
+    int16_t bottom = top;
+    for (uint16_t index = 2; index < count; index += 2)
+    {
+        int16_t x = *c++;
+        int16_t y = *c++;
+        if (x < left) { left = x; }
+        if (y < top) { top = y; }
+        if (x > right) { right = x; }
+        if (y > bottom) { bottom = y; }
+    }
+
+    uint16_t clip = sr_scissor_test_rect(backbuffer, &checked, left, top, right, bottom);
+    if (clip == SR_CLIP_CHECKED_ALL) { return; }
+
+    void (*draw_line)(sr_backbuffer_t*, uint16_t, int16_t, int16_t, int16_t, int16_t, sr_pixel_t);
+    if (clip != SR_CLIP_CHECKED_NONE)
+    {
+        draw_line = &sr_draw_line;
+    }
+    else
+    {
+        draw_line = &sr_draw_line_noclip;
+    }
+
+    int16_t first_x0 = *coords++;
+    int16_t first_y0 = *coords++;
+
+    int16_t x0 = first_x0;
+    int16_t y0 = first_y0;
+    for (uint16_t index = 2; index < count; index += 2)
+    {
+        int16_t x1 = *coords++;
+        int16_t y1 = *coords++;
+        draw_line(backbuffer, checked, x0, y0, x1, y1, color);
+        x0 = x1;
+        y0 = y1;
+    }
+
+    if (close)
+    {
+        draw_line(backbuffer, checked, x0, y0, first_x0, first_y0, color);
+    }
+}
+
+void sr_draw_arc(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t cx, int16_t cy, uint16_t radius, sr_fixed_t a_min, sr_fixed_t a_max, sr_pixel_t color)
+{
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+
+    if (radius == 0) { return; }
+    assert(radius < 0x8000);
+
+    int16_t coords[SR_MAX_POLY_CORNERS << 1];
+    uint16_t count = sr_compute_arc_polygon(coords, cx, cy, radius, a_min, a_max, false);
+
+    sr_draw_path(backbuffer, checked, coords, count << 1, color, false);
+}
+
+void sr_draw_arc_closed(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t cx, int16_t cy, uint16_t radius, sr_fixed_t a_min, sr_fixed_t a_max, sr_pixel_t color)
+{
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+
+    if (radius == 0) { return; }
+    assert(radius < 0x8000);
+
+    int16_t coords[SR_MAX_POLY_CORNERS << 1];
+    uint16_t count = sr_compute_arc_polygon(coords, cx, cy, radius, a_min, a_max, false);
+
+    count <<= 1;
+    coords[count++] = cx;
+    coords[count++] = cy;
+
+    sr_draw_path(backbuffer, checked, coords, count, color, true);
+}
+
+void sr_draw_triangle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, sr_pixel_t color)
+{
+    int16_t coords[] = {
+        x0, y0,
+        x1, y1,
+        x2, y2
+    };
+    sr_draw_path(backbuffer, checked, coords, sizeof(coords) / sizeof(coords[0]), color, true);
+}
+
+static inline void sr_fixed_midpoint(sr_fixed_t ax, sr_fixed_t ay, sr_fixed_t bx, sr_fixed_t by, sr_fixed_t* mx, sr_fixed_t* my)
+{
+    *mx = (ax + bx) >> 1;
+    *my = (ay + by) >> 1;
+}
+
+static void sr_compute_bezier_step(sr_fixed_t* p, uint16_t i0, uint16_t i1, uint16_t i2, uint16_t i3)
+{
+    // Stop recursion when the indices are adjacent
+    if (i0 + 2 == i1) { return; }
+
+    uint16_t i01 = (i0 + i1) >> 1;
+    sr_fixed_midpoint(p[i0 + 0], p[i0 + 1], p[i1 + 0], p[i1 + 1], &p[i01 + 0], &p[i01 + 1]);
+    uint16_t i23 = (i2 + i3) >> 1;
+    sr_fixed_midpoint(p[i2 + 0], p[i2 + 1], p[i3 + 0], p[i3 + 1], &p[i23 + 0], &p[i23 + 1]);
+
+    sr_fixed_t x12;
+    sr_fixed_t y12;
+    sr_fixed_midpoint(p[i1 + 0], p[i1 + 1], p[i2 + 0], p[i2 + 1], &x12, &y12);
+
+    sr_fixed_midpoint(p[i01 + 0], p[i01 + 1], x12, y12, &p[i1 + 0], &p[i1 + 1]);
+    sr_fixed_midpoint(x12, y12, p[i23 + 0], p[i23 + 1], &p[i2 + 0], &p[i2 + 1]);
+
+    uint16_t i12 = (i1 + i2) >> 1;
+    sr_fixed_midpoint(p[i1 + 0], p[i1 + 1], p[i2 + 0], p[i2 + 1], &p[i12 + 0], &p[i12 + 1]);
+
+    sr_compute_bezier_step(p, i0, i01, i1, i12);
+    sr_compute_bezier_step(p, i12, i2, i23, i3);
+}
+
+void sr_draw_curve(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, int16_t x3, int16_t y3, sr_pixel_t color)
+{
+    const uint16_t count = 25;
+    sr_fixed_t points[count * 2];
+    sr_fixed_t* p = points;
+
+    const uint16_t i0 = 0 * 2;
+    points[i0 + 0] = SR_INT32_TO_FIXED(x0);
+    points[i0 + 1] = SR_INT32_TO_FIXED(y0);
+
+    const uint16_t i1 = 8 * 2;
+    points[i1 + 0] = SR_INT32_TO_FIXED(x1);
+    points[i1 + 1] = SR_INT32_TO_FIXED(y1);
+
+    const uint16_t i2 = 16 * 2;
+    points[i2 + 0] = SR_INT32_TO_FIXED(x2);
+    points[i2 + 1] = SR_INT32_TO_FIXED(y2);
+
+    const uint16_t i3 = 24 * 2;
+    points[i3 + 0] = SR_INT32_TO_FIXED(x3);
+    points[i3 + 1] = SR_INT32_TO_FIXED(y3);
+
+    sr_compute_bezier_step(points, i0, i1, i2, i3);
+
+    int16_t coords[count * 2];
+    int16_t* c = coords;
+
+    for (uint16_t i = 0; i < count; ++i)
+    {
+        *c++ = SR_FIXED_TO_INT32(*p++);
+        *c++ = SR_FIXED_TO_INT32(*p++);
+    }
+
+    sr_draw_path(backbuffer, checked, coords, count * 2, color, false);
+}
+
+void sr_draw_polyline(sr_backbuffer_t* backbuffer, uint16_t checked, const int16_t* coords, uint16_t count, sr_pixel_t color)
+{
+    sr_draw_path(backbuffer, checked, coords, count, color, false);
+}
+
+void sr_draw_polygon(sr_backbuffer_t* backbuffer, uint16_t checked, const int16_t* coords, uint16_t count, sr_pixel_t color)
+{
+    sr_draw_path(backbuffer, checked, coords, count, color, true);
+}
+
+void sr_fill_arc(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t cx, int16_t cy, uint16_t radius, sr_fixed_t a_min, sr_fixed_t a_max, sr_pixel_t color)
+{
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+
+    if (radius == 0) { return; }
+    assert(radius < 0x8000);
+
+    int16_t coords[SR_MAX_POLY_CORNERS << 1];
+    uint16_t count = sr_compute_arc_polygon(coords, cx, cy, radius, a_min, a_max, true);
+
+    sr_fill_polygon(backbuffer, checked, coords, count << 1, color);
+}
+
+void sr_fill_triangle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, sr_pixel_t color)
+{
+    sr_fixed_t v0[2] = { SR_INT32_TO_FIXED(x0), SR_INT32_TO_FIXED(y0) };
+    sr_fixed_t v1[2] = { SR_INT32_TO_FIXED(x1), SR_INT32_TO_FIXED(y1) };
+    sr_fixed_t v2[2] = { SR_INT32_TO_FIXED(x2), SR_INT32_TO_FIXED(y2) };
+    sr_interpolate_triangle(backbuffer, checked, 2, v0, v1, v2, &sr_interpolate_line_XY_color, (void*)(size_t)color);
+}
+
+static int16_t sr_interpolate_fixed_xy_pair_noclip(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t height, sr_interpolator_fixed_xy_t* i0, sr_interpolator_fixed_xy_t* i1, sr_interpolate_scanline_t interpolate_scanline, void* data)
+{
+    if (height <= 0) { return 0; }
+
+    uint16_t n = i0->i.n;
+    if (n > 0)
+    {
+        sr_fixed_t* v0 = &i0->i.v[2];
+        sr_fixed_t* v1 = &i1->i.v[2];
+        for (; height--; sr_interpolator_fixed_xy_step(i0), sr_interpolator_fixed_xy_step(i1))
+        {
+            int16_t x0 = (int16_t)i0->i.v[0];
+            int16_t x1 = (int16_t)i1->i.v[0];
+            if (x0 == x1) { continue; }
+
+            sr_interpolator_fixed_t i; sr_interpolator_fixed_initialize(&i, n, x1 - x0, v0, v1);
+
+            assert(x0 >= backbuffer->scissor_x0 && x1 - 1 <= backbuffer->scissor_x1);
+            assert(i0->i.v[1] == i1->i.v[1]);
+            int16_t y = (int16_t)i0->i.v[1];
+            assert(y >= backbuffer->scissor_y0 && y <= backbuffer->scissor_y1);
+            interpolate_scanline(backbuffer, x0, y, x1 - 1, &i, data);
+        }
+    }
+    else
+    {
+        for (; height--; sr_interpolator_fixed_xy_step(i0), sr_interpolator_fixed_xy_step(i1))
+        {
+            int16_t x0 = (int16_t)i0->i.v[0];
+            int16_t x1 = (int16_t)i1->i.v[0];
+            if (x0 == x1) { continue; }
+
+            assert(x0 >= backbuffer->scissor_x0 && x1 - 1 <= backbuffer->scissor_x1);
+            assert(i0->i.v[1] == i1->i.v[1]);
+            int16_t y = (int16_t)i0->i.v[1];
+            assert(y >= backbuffer->scissor_y0 && y <= backbuffer->scissor_y1);
+            interpolate_scanline(backbuffer, x0, y, x1, NULL, data);
+        }
+    }
+
+    return 0;
+}
+
+static int16_t sr_interpolate_fixed_xy_pair(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t height, sr_interpolator_fixed_xy_t* i0, sr_interpolator_fixed_xy_t* i1, sr_interpolate_scanline_t interpolate_scanline, void* data)
+{
+    if (height <= 0) { return 0; }
+
+    int16_t y0 = (int16_t)i0->i.v[1];
+    int16_t y1 = y0 + height - 1;
+
+    int16_t dy;
+    int16_t clip_step = 0;
+
+    // Clip top
+    int16_t y_min = backbuffer->scissor_y0;
+    if ((dy = y_min - y0) > 0)
+    {
+        height -= dy;
+        if (height <= 0) { return dy + height; }
+        y0 = y_min;
+        clip_step = dy;
+    }
+
+    // Clip bottom
+    int16_t y_max = backbuffer->scissor_y1;
+    if ((dy = y1 - y_max) > 0)
+    {
+        height -= dy;
+        if (height <= 0) { return 0; }
+        y1 = y_max;
+    }
+
+    if (clip_step)
+    {
+        sr_interpolator_fixed_xy_long_step(i0, clip_step);
+        sr_interpolator_fixed_xy_long_step(i1, clip_step);
+    }
+
+    assert(y0 <= y1);
+
+    assert(i0->i.n >= 2 && i1->i.n >= 2);
+    uint16_t n = i0->i.n;
+    sr_fixed_t* v0 = &i0->i.v[2];
+    sr_fixed_t* v1 = &i1->i.v[2];
+
+    int16_t x_min = backbuffer->scissor_x0;
+    int16_t x_max = backbuffer->scissor_x1;
+
+    for (int16_t y = y0; y <= y1; ++y, sr_interpolator_fixed_xy_step(i0), sr_interpolator_fixed_xy_step(i1))
+    {
+        int16_t x0 = (int16_t)i0->i.v[0];     if (x0 > x_max) { continue; }
+        int16_t x1 = (int16_t)i1->i.v[0] - 1; if (x1 < x_min) { continue; }
+        if (x0 > x1) { continue; }
+
+        sr_interpolator_fixed_t i; sr_interpolator_fixed_initialize(&i, n, x1 - x0 + 1, v0, v1);
+
+        int16_t dx;
+
+        // Clip left
+        if ((dx = x_min - x0) > 0)
+        {
+            x0 = x_min;
+            sr_interpolator_fixed_long_step(&i, dx);
+        }
+
+        // Clip right
+        if (x1 > x_max)
+        {
+            x1 = x_max;
+        }
+
+        assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1);
+        assert(i0->i.v[1] == i1->i.v[1]);
+        assert(y == (int16_t)i0->i.v[1]);
+        assert(y >= backbuffer->scissor_y0 && y <= backbuffer->scissor_y1);
+        interpolate_scanline(backbuffer, x0, y, x1, &i, data);
+    }
+
+    return 0;
+}
+
+void sr_fill_rect_multi_color(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, uint16_t w, uint16_t h, sr_pixel_argb_t tl, sr_pixel_argb_t tr, sr_pixel_argb_t bl, sr_pixel_argb_t br)
+{
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+
+    int16_t x0 = x;
+    int16_t y0 = y;
+    int16_t x1 = x + w - 1;
+    int16_t y1 = y + h - 1;
+
+    uint16_t clip = sr_scissor_test_rect(backbuffer, &checked, x0, y0, x1, y1);
+    if (clip == SR_CLIP_CHECKED_ALL) { return; }
+
+    int16_t (*interpolate_pair)(sr_backbuffer_t*, uint16_t, int16_t, sr_interpolator_fixed_xy_t*, sr_interpolator_fixed_xy_t*, sr_interpolate_scanline_t, void*);
+    if (clip != SR_CLIP_CHECKED_NONE)
+    {
+        interpolate_pair = &sr_interpolate_fixed_xy_pair;
+    }
+    else
+    {
+        interpolate_pair = &sr_interpolate_fixed_xy_pair_noclip;
+    }
+
+    sr_fixed_t _x0 = SR_INT32_TO_FIXED(x0);
+    sr_fixed_t _y0 = SR_INT32_TO_FIXED(y0);
+    sr_fixed_t _x1 = SR_INT32_TO_FIXED(x1 + 1);
+    sr_fixed_t _y1 = SR_INT32_TO_FIXED(y1 + 1);
+
+    sr_fixed_t left0[6] =  { _x0, _y0 };
+    sr_fixed_t left1[6] =  { _x0, _y1 };
+    sr_fixed_t right0[6] = { _x1, _y0 };
+    sr_fixed_t right1[6] = { _x1, _y1 };
+
+    sr_unpack_pixel_argb_fixed(tl, &left0[2], &left0[3], &left0[4], &left0[5]);
+    sr_unpack_pixel_argb_fixed(bl, &left1[2], &left1[3], &left1[4], &left1[5]);
+    sr_unpack_pixel_argb_fixed(tr, &right0[2], &right0[3], &right0[4], &right0[5]);
+    sr_unpack_pixel_argb_fixed(br, &right1[2], &right1[3], &right1[4], &right1[5]);
+
+    sr_interpolate_scanline_t interpolate;
+    uint16_t n;
+
+    if ((tl & tr & bl & br & 0xff000000) != 0xff000000)
+    {
+        // Premultiplied alpha.
+        // Rather than interpolating R, G, B, A
+        // interpolate R * A, G * A, B * A, 255 - A
+        // Means when we come to blend we do 3 less multiplies
+        // and one less addition per pixel.
+        #define PREPARE_FIXED_PREMULT_ALPHA(r, g, b, a) do { uint32_t _a = SR_FIXED_TO_INT32(a); r = ((r) * _a) >> 8; g = ((g) * _a) >> 8; b = ((b) * _a) >> 8; a = SR_FIXED_255 - a; } while (false)
+        PREPARE_FIXED_PREMULT_ALPHA(left0[2], left0[3], left0[4], left0[5]);
+        PREPARE_FIXED_PREMULT_ALPHA(left1[2], left1[3], left1[4], left1[5]);
+        PREPARE_FIXED_PREMULT_ALPHA(right0[2], right0[3], right0[4], right0[5]);
+        PREPARE_FIXED_PREMULT_ALPHA(right1[2], right1[3], right1[4], right1[5]);
+        #undef PREPARE_FIXED_PREMULT_ALPHA
+
+        interpolate = &sr_interpolate_line_XYRGBA_premult;
+        n = 6;
+    }
+    else
+    {
+        interpolate = &sr_interpolate_line_XYRGB;
+        n = 5;
+    }
+
+    sr_interpolator_fixed_xy_t left; sr_interpolator_fixed_xy_initialize(&left, n, left0, left1);
+    sr_interpolator_fixed_xy_t right; sr_interpolator_fixed_xy_initialize(&right, n, right0, right1);
+    interpolate_pair(backbuffer, checked, h, &left, &right, interpolate, NULL);
+}
+
+static void sr_interpolate_edge_intersect(sr_fixed_t* v, const sr_fixed_t* v0, const sr_fixed_t* v1, sr_fixed_t b0, sr_fixed_t b1, uint16_t n)
+{
+    assert(v != NULL);
+    assert(v0 != NULL);
+    assert(v1 != NULL);
+
+    sr_fixed_t d = b1 - b0;
+    assert(d != 0);
+
+    b0 = SR_FIXED_DIV(b0, d);
+    b1 = SR_FIXED_DIV(b1, d);
+
+    SR_DUFFS_INIT(n);
+    switch (n & 7)
+    {
+    case 0: SR_DUFFS_PRE *v++ = SR_FIXED_MUL(*v0++, b1) - SR_FIXED_MUL(*v1++, b0);
+    case 7:              *v++ = SR_FIXED_MUL(*v0++, b1) - SR_FIXED_MUL(*v1++, b0);
+    case 6:              *v++ = SR_FIXED_MUL(*v0++, b1) - SR_FIXED_MUL(*v1++, b0);
+    case 5:              *v++ = SR_FIXED_MUL(*v0++, b1) - SR_FIXED_MUL(*v1++, b0);
+    case 4:              *v++ = SR_FIXED_MUL(*v0++, b1) - SR_FIXED_MUL(*v1++, b0);
+    case 3:              *v++ = SR_FIXED_MUL(*v0++, b1) - SR_FIXED_MUL(*v1++, b0);
+    case 2:              *v++ = SR_FIXED_MUL(*v0++, b1) - SR_FIXED_MUL(*v1++, b0);
+    case 1:              *v++ = SR_FIXED_MUL(*v0++, b1) - SR_FIXED_MUL(*v1++, b0); SR_DUFFS_POST
+    }
+}
+
+static bool sr_interpolate_triangle_clip(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t n, const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2, sr_fixed_t b0, sr_fixed_t b1, sr_fixed_t b2, sr_interpolate_scanline_t interpolate_scanline, void* data)
+{
+    // From measurements this is faster than Sutherland-Hodgman despite the recursion.
+    // Most likely because we avoid a lot of copying of vertices.
+    const sr_fixed_t* _v0;
+    const sr_fixed_t* _v1;
+    const sr_fixed_t* _v2;
+    sr_fixed_t _b0;
+    sr_fixed_t _b1;
+    sr_fixed_t _b2;
+
+    switch (((b2 > 0) << 2) | ((b1 > 0) << 1) | ((b0 > 0) << 0))
+    {
+    case 0: return false; // Trivial accept.
+    case 1: case 6: _v0 = v0; _v1 = v1; _v2 = v2; _b0 = b0; _b1 = b1; _b2 = b2; break;
+    case 2: case 5: _v0 = v1; _v1 = v2; _v2 = v0; _b0 = b1; _b1 = b2; _b2 = b0; break;
+    case 3: case 4: _v0 = v2; _v1 = v0; _v2 = v1; _b0 = b2; _b1 = b0; _b2 = b1; break;
+    default: return true; // Trivial reject.
+    }
+
+    sr_fixed_t v01[n];
+    sr_interpolate_edge_intersect(v01, _v0, _v1, _b0, _b1, n);
+
+    sr_fixed_t v02[n];
+    sr_interpolate_edge_intersect(v02, _v0, _v2, _b0, _b2, n);
+
+    if (_b0 <= 0)
+    {
+        sr_interpolate_triangle(backbuffer, checked, n, _v0, v01, v02, interpolate_scanline, data);
+    }
+    else
+    {
+        sr_interpolate_triangle(backbuffer, checked, n, v01, _v1, _v2, interpolate_scanline, data);
+        sr_interpolate_triangle(backbuffer, checked, n, v01, _v2, v02, interpolate_scanline, data);
+    }
+
+    // Stop further processing.
+    return true;
+}
+
+static void sr_interpolate_triangle_noclip(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t n, const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2, sr_interpolate_scanline_t interpolate_scanline, void* data)
+{
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+
+    assert((checked & SR_CLIP_CHECKED_ALL) == SR_CLIP_CHECKED_ALL);
+    // assert(v0[0] >= backbuffer->scissor_x0 && v0[0] <= backbuffer->scissor_x1);
+    // assert(v0[1] >= backbuffer->scissor_y0 && v0[1] <= backbuffer->scissor_y1);
+    // assert(v1[0] >= backbuffer->scissor_x0 && v1[0] <= backbuffer->scissor_x1);
+    // assert(v1[1] >= backbuffer->scissor_y0 && v1[1] <= backbuffer->scissor_y1);
+    // assert(v2[0] >= backbuffer->scissor_x0 && v2[0] <= backbuffer->scissor_x1);
+    // assert(v2[1] >= backbuffer->scissor_y0 && v2[1] <= backbuffer->scissor_y1);
+
+    int16_t x0 = sr_ceil_fixed28_4(v0[0] >> (SR_FIXED_SHIFT - 4));
+    int16_t y0 = sr_ceil_fixed28_4(v0[1] >> (SR_FIXED_SHIFT - 4));
+    int16_t x1 = sr_ceil_fixed28_4(v1[0] >> (SR_FIXED_SHIFT - 4));
+    int16_t y1 = sr_ceil_fixed28_4(v1[1] >> (SR_FIXED_SHIFT - 4));
+    int16_t x2 = sr_ceil_fixed28_4(v2[0] >> (SR_FIXED_SHIFT - 4));
+    int16_t y2 = sr_ceil_fixed28_4(v2[1] >> (SR_FIXED_SHIFT - 4));
+    bool ccw = (x0 - x1) * (y2 - y1) - (y0 - y1) * (x2 - x1) <= 0;
+
+    const sr_fixed_t* top;
+    const sr_fixed_t* middle;
+    const sr_fixed_t* bottom;
+    bool middle_is_left;
+
+    // Sort verts vertically (Chris Hecker style)
+    if (y0 < y1)
+    {
+        if (y2 < y0) // y2 < y0 < y1
+        { top = v2; middle = v0; bottom = v1; middle_is_left = !ccw; }
+        else // y0 < y2
+        {
+            if (y1 < y2) // y0 < y1 < y2
+            { top = v0; middle = v1; bottom = v2; middle_is_left = !ccw; }
+            else // y0 < y2 < y1
+            { top = v0; middle = v2; bottom = v1; middle_is_left = ccw; }
+        }
+    }
+    else // y1 < y0
+    {
+        if (y2 < y1) // y2 < y1 < y0
+        { top = v2; middle = v1; bottom = v0; middle_is_left = ccw; }
+        else // y1 < y2
+        {
+            if (y0 < y2) // y1 < y0 < y2
+            { top = v1; middle = v0; bottom = v2; middle_is_left = ccw; }
+            else // y1 < y2 < y0
+            { top = v1; middle = v2; bottom = v0; middle_is_left = !ccw; }
+        }
+    }
+
+    sr_interpolator_fixed_xy_t top_bottom; sr_interpolator_fixed_xy_initialize(&top_bottom, n, top, bottom);
+    sr_interpolator_fixed_xy_t top_middle; sr_interpolator_fixed_xy_initialize(&top_middle, n, top, middle);
+    sr_interpolator_fixed_xy_t middle_bottom; sr_interpolator_fixed_xy_initialize(&middle_bottom, n, middle, bottom);
+    sr_interpolator_fixed_xy_t* left;
+    sr_interpolator_fixed_xy_t* right;
+
+    if (middle_is_left)
+    { left = &top_middle; right = &top_bottom; }
+    else
+    { left = &top_bottom; right = &top_middle; }
+
+    sr_interpolate_fixed_xy_pair_noclip(backbuffer, SR_CLIP_CHECKED_ALL, top_middle.i.s[1], left, right, interpolate_scanline, data);
+
+    if (middle_is_left)
+    { left = &middle_bottom; right = &top_bottom; }
+    else
+    { left = &top_bottom; right = &middle_bottom; }
+
+    sr_interpolate_fixed_xy_pair_noclip(backbuffer, SR_CLIP_CHECKED_ALL, middle_bottom.i.s[1], left, right, interpolate_scanline, data);
+
+#if 0
+    // For debugging - draw the triangle outline
+    if (x0 > backbuffer->scissor_x1) x0 = backbuffer->scissor_x1;
+    if (x1 > backbuffer->scissor_x1) x1 = backbuffer->scissor_x1;
+    if (x2 > backbuffer->scissor_x1) x2 = backbuffer->scissor_x1;
+    if (y0 > backbuffer->scissor_y1) y0 = backbuffer->scissor_y1;
+    if (y1 > backbuffer->scissor_y1) y1 = backbuffer->scissor_y1;
+    if (y2 > backbuffer->scissor_y1) y2 = backbuffer->scissor_y1;
+    sr_draw_line_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x0, y0, x1, y1, SR_PIXEL_CYAN);
+    sr_draw_line_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x1, y1, x2, y2, SR_PIXEL_CYAN);
+    sr_draw_line_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x2, y2, x0, y0, SR_PIXEL_CYAN);
+#endif
+}
+
+void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t n, const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2, sr_interpolate_scanline_t interpolate_scanline, void* data)
+{
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+
+    if ((checked & SR_CLIP_CHECKED_ALL) != SR_CLIP_CHECKED_ALL)
+    {
+        if ((checked & SR_CLIP_CHECKED_LEFT) == 0)
+        {
+            checked |= SR_CLIP_CHECKED_LEFT;
+            sr_fixed_t b = SR_INT32_TO_FIXED(backbuffer->scissor_x0), b0 = b - v0[0], b1 = b - v1[0], b2 = b - v2[0];
+            if (sr_interpolate_triangle_clip(backbuffer, checked, n, v0, v1, v2, b0, b1, b2, interpolate_scanline, data)) { return; }
+        }
+        if ((checked & SR_CLIP_CHECKED_TOP) == 0)
+        {
+            checked |= SR_CLIP_CHECKED_TOP;
+            sr_fixed_t b = SR_INT32_TO_FIXED(backbuffer->scissor_y0), b0 = b - v0[1], b1 = b - v1[1], b2 = b - v2[1];
+            if (sr_interpolate_triangle_clip(backbuffer, checked, n, v0, v1, v2, b0, b1, b2, interpolate_scanline, data)) { return; }
+        }
+        if ((checked & SR_CLIP_CHECKED_RIGHT) == 0)
+        {
+            checked |= SR_CLIP_CHECKED_RIGHT;
+            sr_fixed_t b = SR_INT32_TO_FIXED(backbuffer->scissor_x1 + 1) - 1, b0 = v0[0] - b, b1 = v1[0] - b, b2 = v2[0] - b;
+            if (sr_interpolate_triangle_clip(backbuffer, checked, n, v0, v1, v2, b0, b1, b2, interpolate_scanline, data)) { return; }
+        }
+        if ((checked & SR_CLIP_CHECKED_BOTTOM) == 0)
+        {
+            checked |= SR_CLIP_CHECKED_BOTTOM;
+            sr_fixed_t b = SR_INT32_TO_FIXED(backbuffer->scissor_y1 + 1) - 1, b0 = v0[1] - b, b1 = v1[1] - b, b2 = v2[1] - b;
+            if (sr_interpolate_triangle_clip(backbuffer, checked, n, v0, v1, v2, b0, b1, b2, interpolate_scanline, data)) { return; }
+        }
+    }
+
+    sr_interpolate_triangle_noclip(backbuffer, checked, n, v0, v1, v2, interpolate_scanline, data);
+}
+
+void sr_fill_polygon(sr_backbuffer_t* backbuffer, uint16_t checked, const int16_t* coords, uint16_t count, sr_pixel_t color)
+{
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+
+    assert(coords != NULL);
+    if (count < 4) { return; }
+    if (count > SR_MAX_POLY_CORNERS << 1) { count = SR_MAX_POLY_CORNERS << 1; }
+    uint16_t polyCorners = count >> 1;
+
+    // Calculate bounding rect
+    const int16_t *c = coords;
+    int16_t left = *c++;
+    int16_t top = *c++;
+    int16_t right = left;
+    int16_t bottom = top;
+    for (uint16_t index = 2; index < count; index += 2)
+    {
+        int16_t x = *c++;
+        int16_t y = *c++;
+        if (x < left) { left = x; }
+        if (y < top) { top = y; }
+        if (x > right) { right = x; }
+        if (y > bottom) { bottom = y; }
+    }
+
+    uint16_t clip = sr_scissor_test_rect(backbuffer, &checked, left, top, right, bottom);
+    if (clip == SR_CLIP_CHECKED_ALL) { return; }
+    if (clip != SR_CLIP_CHECKED_NONE) { sr_scissor_clip_rect(backbuffer, clip, &left, &top, &right, &bottom); }
+
+    ++right;
+    ++bottom;
+
+    int16_t x_min = backbuffer->scissor_x0;
+    int16_t x_max = backbuffer->scissor_x1;
+
+    // Public-domain code by Darel Rex Finley, 2007
+    int16_t nodeX[SR_MAX_POLY_CORNERS];
+
+    //  Loop through the rows of the pixmap.
+    for (int16_t pixelY = top; pixelY < bottom; pixelY++)
+    {
+        //  Build a list of nodes.
+        uint16_t nodes = 0;
+        for (uint16_t i = 0, j = polyCorners - 1; i < polyCorners; ++i)
+        {
+            int16_t polyY_i = coords[(i << 1) + 1];
+            int16_t polyY_j = coords[(j << 1) + 1];
+            if ((polyY_i < pixelY && polyY_j >= pixelY) || (polyY_j < pixelY && polyY_i >= pixelY))
+            {
+                int16_t polyX_i = coords[i << 1];
+                int16_t polyX_j = coords[j << 1];
+                nodeX[nodes++] = polyX_i + (pixelY - polyY_i) * (polyX_j - polyX_i) / (polyY_j - polyY_i);
+            }
+
+            j = i;
+        }
+
+        //  Sort the nodes, via a simple “Bubble” sort.
+        for (uint16_t i = 0; i < nodes - 1;)
+        {
+            if (nodeX[i] > nodeX[i + 1])
+            {
+                int16_t tmp = nodeX[i];
+                nodeX[i] = nodeX[i + 1];
+                nodeX[i + 1] = tmp;
+                if (i) { --i; }
+            }
+            else
+            {
+                ++i;
+            }
+        }
+
+        //  Fill the pixels between node pairs.
+        for (uint16_t i = 0; i < nodes; i += 2)
+        {
+            if (nodeX[i] > x_max)
+            {
+                break;
+            }
+            if (nodeX[i + 1] > x_min)
+            {
+                if (nodeX[i] < x_min) { nodeX[i] = x_min; }
+                if (nodeX[i + 1] > x_max) { nodeX[i + 1] = x_max; }
+                sr_draw_line_horizontal_noclip(backbuffer, SR_CLIP_CHECKED_ALL, nodeX[i], pixelY, nodeX[i + 1], color);
+            }
+        }
+    }
+}
+
+static void sr_interpolate_line_XYUV_bitmap(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, void* data)
+{
+    uint16_t pitch = backbuffer->pitch;
+    uint8_t* buffer = backbuffer->buffer;
+    buffer += pitch * y0;
+    buffer += sizeof(sr_pixel_t) * x0;
+
+    sr_image_interpolation_info_t* info = (sr_image_interpolation_info_t*)data;
+    sr_backbuffer_t* bitmap = (sr_backbuffer_t*)info->image;
+    sr_pixel_t color = info->color;
+    uint16_t src_pitch = bitmap->pitch;
+    uint8_t* src = bitmap->buffer;
+
+    // This is not general UV interpolation; V will not change along
+    // the line so safe to only do this once for the entire line
+    src += src_pitch * SR_FIXED_TO_INT32(i->v[1]);
+
+    // Dont step the interpolator directly; we are just after U
+    // in pixmap coords so only step U; saves an add per pixel.
+    sr_fixed_t sx = i->v[0];
+    sr_fixed_t sx_step = i->s[0];
+
+    for (; x0 <= x1; ++x0, buffer += sizeof(sr_pixel_t), sx += sx_step)
+    {
+        int16_t src_x = SR_FIXED_TO_INT32(sx);
+        uint8_t src_block_mask = 1 << (src_x & 0x7);
+        if (*(src + (src_x >> 3)) & src_block_mask)
+        {
+            *(sr_pixel_t*)buffer = color;
+        }
+    }
+}
+
+#ifdef __clang__
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunused-function"
+#endif
+static void sr_interpolate_line_XYUV_pixmap(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, void* data)
+{
+    uint16_t pitch = backbuffer->pitch;
+    uint8_t* buffer = backbuffer->buffer;
+    buffer += pitch * y0;
+    buffer += sizeof(sr_pixel_t) * x0;
+
+    sr_image_interpolation_info_t* info = (sr_image_interpolation_info_t*)data;
+    sr_backbuffer_t* pixmap = (sr_backbuffer_t*)info->image;
+    uint16_t src_pitch = pixmap->pitch;
+    uint8_t* src = pixmap->buffer;
+
+    // This is not general UV interpolation; V will not change along
+    // the line so safe to only do this once for the entire line
+    src += src_pitch * SR_FIXED_TO_INT32(i->v[1]);
+
+    // Dont step the interpolator directly; we are just after U
+    // in pixmap coords so only step U; saves an add per pixel.
+    sr_fixed_t sx = i->v[0];
+    sr_fixed_t sx_step = i->s[0];
+
+    for (; x0 <= x1; ++x0, buffer += sizeof(sr_pixel_t), sx += sx_step)
+    {
+        *(sr_pixel_t*)buffer = *(sr_pixel_t*)(src + sizeof(sr_pixel_t) * SR_FIXED_TO_INT32(sx));
+    }
+}
+
+static void sr_interpolate_line_XYUV_pixmap_bilinear(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, void* data)
+{
+    uint16_t pitch = backbuffer->pitch;
+    uint8_t* buffer = backbuffer->buffer;
+    buffer += pitch * y0;
+    buffer += sizeof(sr_pixel_t) * x0;
+
+    sr_image_interpolation_info_t* info = (sr_image_interpolation_info_t*)data;
+    sr_backbuffer_t* pixmap = (sr_backbuffer_t*)info->image;
+    uint16_t src_pitch = pixmap->pitch;
+    uint8_t* src0 = pixmap->buffer;
+
+    // This is not general UV interpolation; V will not change along
+    // the line so safe to only do this once for the entire line
+    sr_fixed_t sy = i->v[1];
+    uint16_t sy0 = SR_FIXED_TO_INT32(sy);
+    src0 += src_pitch * sy0;
+    uint8_t* src1 = src0; if (sy0 < pixmap->scissor_y1) { src1 += src_pitch; }
+
+    uint16_t v0 = (sy >> 8) & 0xff;
+    uint16_t v1 = 0xff - v0;
+
+    // Dont step the interpolator directly; we are just after U
+    // in pixmap coords so only step U; saves an add per pixel.
+    sr_fixed_t sx = i->v[0];
+    sr_fixed_t sx_step = i->s[0];
+
+    for (; x0 <= x1; ++x0, buffer += sizeof(sr_pixel_t), sx += sx_step)
+    {
+        uint16_t sx0 = SR_FIXED_TO_INT32(sx);
+        uint16_t sx1 = sx0; if (sx1 < pixmap->scissor_x1) { ++sx1; }
+
+        uint8_t r[4], g[4], b[4];
+        sr_unpack_pixel(*(sr_pixel_t*)(src0 + sizeof(sr_pixel_t) * sx0), &r[0], &g[0], &b[0]);
+        sr_unpack_pixel(*(sr_pixel_t*)(src0 + sizeof(sr_pixel_t) * sx1), &r[1], &g[1], &b[1]);
+        sr_unpack_pixel(*(sr_pixel_t*)(src1 + sizeof(sr_pixel_t) * sx0), &r[2], &g[2], &b[2]);
+        sr_unpack_pixel(*(sr_pixel_t*)(src1 + sizeof(sr_pixel_t) * sx1), &r[3], &g[3], &b[3]);
+
+        uint16_t h0 = (sx >> 8) & 0xff;
+        uint16_t h1 = 0xff - h0;
+
+        uint32_t h0v1 = h0 * v1;
+        uint32_t h0v0 = h0 * v0;
+        uint32_t h1v1 = h1 * v1;
+        uint32_t h1v0 = h1 * v0;
+
+        uint8_t _r = (uint8_t)(((uint32_t)r[0] * h1v1 + (uint32_t)r[1] * h0v1 + (uint32_t)r[2] * h1v0 + (uint32_t)r[3] * h0v0) >> 16);
+        uint8_t _g = (uint8_t)(((uint32_t)g[0] * h1v1 + (uint32_t)g[1] * h0v1 + (uint32_t)g[2] * h1v0 + (uint32_t)g[3] * h0v0) >> 16);
+        uint8_t _b = (uint8_t)(((uint32_t)b[0] * h1v1 + (uint32_t)b[1] * h0v1 + (uint32_t)b[2] * h1v0 + (uint32_t)b[3] * h0v0) >> 16);
+
+        *(sr_pixel_t*)buffer = sr_pack_pixel(_r, _g, _b);
+    }
+}
+#ifdef __clang__
+#pragma clang diagnostic pop
+#endif
+
+static void sr_interpolate_image(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, sr_interpolate_scanline_t interpolate_scanline, sr_image_interpolation_info_t* info)
+{
+    uint16_t clip = sr_scissor_test_rect(backbuffer, &checked, x0, y0, x1, y1);
+    if (clip == SR_CLIP_CHECKED_ALL) { return; }
+
+    int16_t (*interpolate_pair)(sr_backbuffer_t*, uint16_t, int16_t, sr_interpolator_fixed_xy_t*, sr_interpolator_fixed_xy_t*, sr_interpolate_scanline_t, void*);
+    if (clip != SR_CLIP_CHECKED_NONE)
+    {
+        interpolate_pair = &sr_interpolate_fixed_xy_pair;
+    }
+    else
+    {
+        interpolate_pair = &sr_interpolate_fixed_xy_pair_noclip;
+    }
+
+    sr_backbuffer_t* image = info->image;
+    sr_fixed_t _src_x0 = SR_INT32_TO_FIXED(image->scissor_x0);
+    sr_fixed_t _src_y0 = SR_INT32_TO_FIXED(image->scissor_y0);
+    sr_fixed_t _src_x1 = SR_INT32_TO_FIXED(image->scissor_x1);
+    sr_fixed_t _src_y1 = SR_INT32_TO_FIXED(image->scissor_y1);
+
+    sr_fixed_t _x0 = SR_INT32_TO_FIXED(x0);
+    sr_fixed_t _y0 = SR_INT32_TO_FIXED(y0);
+    sr_fixed_t _x1 = SR_INT32_TO_FIXED(x1);
+    sr_fixed_t _y1 = SR_INT32_TO_FIXED(y1);
+
+    sr_fixed_t left0[] = { _x0, _y0, _src_x0, _src_y0 };
+    sr_fixed_t left1[] = { _x0, _y1, _src_x0, _src_y1 };
+    sr_fixed_t right0[] = { _x1, _y0, _src_x1, _src_y0 };
+    sr_fixed_t right1[] = { _x1, _y1, _src_x1, _src_y1 };
+
+    sr_interpolator_fixed_xy_t left; sr_interpolator_fixed_xy_initialize(&left, sizeof(left0) / sizeof(left0[0]), left0, left1);
+    sr_interpolator_fixed_xy_t right; sr_interpolator_fixed_xy_initialize(&right, sizeof(right0) / sizeof(right0[0]), right0, right1);
+
+    interpolate_pair(backbuffer, checked, left.i.s[1], &left, &right, interpolate_scanline, info);
+}
+
+static inline void sr_bit_blit_line_noclip(sr_pixel_t* dst, uint16_t dst_w, uint8_t* src, uint8_t src8_start_mask, sr_pixel_t color)
+{
+    assert(dst != NULL);
+    assert(src != NULL);
+
+    uint8_t src8 = *src;
+    uint8_t src8_mask = src8_start_mask;
+    int16_t n = (dst_w + 7) >> 3;
+    switch (dst_w & 7)
+    {
+    case 0: do { if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
+    case 7:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
+    case 6:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
+    case 5:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
+    case 4:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
+    case 3:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
+    case 2:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
+    case 1:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
+            } while (--n > 0);
+    }
+}
+
+static inline void sr_blit_line_noclip(sr_pixel_t* dst, uint16_t dst_w, sr_pixel_t* src, sr_pixel_t color)
+{
+    assert(dst != NULL);
+    assert(src != NULL);
+
+    int16_t n = (dst_w + 7) >> 3;
+    switch (dst_w & 7)
+    {
+    case 0: do { *dst++ = *src++;
+    case 7:      *dst++ = *src++;
+    case 6:      *dst++ = *src++;
+    case 5:      *dst++ = *src++;
+    case 4:      *dst++ = *src++;
+    case 3:      *dst++ = *src++;
+    case 2:      *dst++ = *src++;
+    case 1:      *dst++ = *src++;
+            } while (--n > 0);
+    }
+}
+
+void sr_draw_image(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, uint16_t w, uint16_t h, sr_backbuffer_t* image, sr_pixel_t color)
+{
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+
+    if (backbuffer == image)
+    {
+        assert(backbuffer != image);
+        return;
+    }
+
+    int16_t x0 = x;
+    int16_t y0 = y;
+    int16_t x1 = x + w - 1;
+    int16_t y1 = y + h - 1;
+
+    assert(image != NULL);
+    int16_t src_x0 = image->scissor_x0;
+    int16_t src_y0 = image->scissor_y0;
+    int16_t src_x1 = image->scissor_x1;
+    int16_t src_y1 = image->scissor_y1;
+
+    uint16_t src_w = src_x1 - src_x0 + 1;
+    uint16_t src_h = src_y1 - src_y0 + 1;
+
+    if (w == src_w && h == src_h)
+    {
+        uint16_t clip = sr_scissor_test_rect(backbuffer, &checked, x0, y0, x1, y1);
+        if (clip == SR_CLIP_CHECKED_ALL) { return; }
+        if (clip != SR_CLIP_CHECKED_NONE)
+        {
+            sr_scissor_clip_rect_rect(backbuffer, clip, &x0, &y0, &x1, &y1, &src_x0, &src_y0, &src_x1, &src_y1);
+        }
+
+        assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1);
+        assert(y0 >= backbuffer->scissor_y0 && y1 <= backbuffer->scissor_y1);
+
+        uint16_t pitch = backbuffer->pitch;
+        uint8_t* buffer = backbuffer->buffer;
+        buffer += pitch * y0;
+        buffer += sizeof(sr_pixel_t) * x0;
+
+        uint16_t src_pitch = image->pitch;
+        uint8_t* src = image->buffer;
+
+        if ((image->type & sr_backbuffer_type_pixmap) != 0)
+        {
+            src += src_pitch * src_y0;
+            src += sizeof(sr_pixel_t) * src_x0;
+
+            uint16_t dx = x1 - x0 + 1;
+            for (int16_t dst_y = y0; dst_y <= y1; ++dst_y, buffer += pitch, src += src_pitch)
+            {
+                sr_blit_line_noclip((sr_pixel_t*)buffer, dx, (sr_pixel_t*)src, color);
+            }
+        }
+        else
+        {
+            src += src_x0 >> 3;
+            uint8_t src8_mask = 1 << (src_x0 & 0x7);
+
+            uint16_t dx = x1 - x0 + 1;
+            for (int16_t dst_y = y0; dst_y <= y1; ++dst_y, buffer += pitch, src += src_pitch)
+            {
+                sr_bit_blit_line_noclip((sr_pixel_t*)buffer, dx, src, src8_mask, color);
+            }
+        }
+
+        return;
+    }
+
+    void (*interpolate_line)(sr_backbuffer_t*, int16_t, int16_t, int16_t, sr_interpolator_fixed_t*, void*) = (image->type & sr_backbuffer_type_pixmap) != 0 ? &sr_interpolate_line_XYUV_pixmap : &sr_interpolate_line_XYUV_bitmap;
+    sr_image_interpolation_info_t info = { image, color };
+    sr_interpolate_image(backbuffer, checked, x0, y0, x1 + 1, y1 + 1, interpolate_line, &info);
+}
+
+static inline void sr_bit_blit_glyph_line_noclip(sr_pixel_t* dst, uint16_t dst_w, const uint8_t* src, uint8_t src8_start_mask, sr_pixel_t color)
+{
+    assert(dst != NULL);
+    assert(src != NULL);
+
+    uint8_t src8 = *src;
+    uint8_t src8_mask = src8_start_mask;
+    int16_t n = (dst_w + 7) >> 3;
+    switch (dst_w & 7)
+    {
+    case 0: do { if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1;
+    case 7:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1;
+    case 6:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1;
+    case 5:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1;
+    case 4:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1;
+    case 3:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1;
+    case 2:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1;
+    case 1:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1;
+            } while (--n > 0);
+    }
+}
+
+static void sr_draw_glyph_concat_bitmaps_noclip(
+    sr_backbuffer_t* backbuffer, uint16_t checked,
+    int16_t x0, int16_t y0, int16_t x1, int16_t y1,
+    int16_t glyph_x0, int16_t glyph_y0, int16_t glyph_x1, int16_t glyph_y1,
+    const uint8_t* const glyph_src, uint16_t glyph_src_pitch,
+    sr_pixel_t color)
+{
+    assert(backbuffer != NULL);
+
+    assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1);
+    assert(y0 >= backbuffer->scissor_y0 && y1 <= backbuffer->scissor_y1);
+
+    uint16_t pitch = backbuffer->pitch;
+    uint8_t* buffer = backbuffer->buffer;
+    buffer += pitch * y0;
+    buffer += sizeof(sr_pixel_t) * x0;
+
+    uint16_t dst_w = x1 - x0 + 1;
+    uint16_t src_y_offset = glyph_y0 * glyph_src_pitch;
+
+    for (int16_t dst_y = y0; dst_y <= y1; ++dst_y, buffer += pitch, src_y_offset += glyph_src_pitch)
+    {
+        uint16_t src_offset = src_y_offset + glyph_x0;
+        const uint8_t* src = glyph_src + (src_offset >> 3);
+        uint8_t src8_start_mask = 1 << (7 - (src_offset & 0x7));
+        sr_bit_blit_glyph_line_noclip((sr_pixel_t*)buffer, dst_w, src, src8_start_mask, color);
+    }
+}
+
+static void sr_draw_glyph_concat_bitmaps(
+    sr_backbuffer_t* backbuffer, uint16_t checked,
+    int16_t x0, int16_t y0, int16_t x1, int16_t y1,
+    int16_t glyph_x0, int16_t glyph_y0, int16_t glyph_x1, int16_t glyph_y1,
+    const uint8_t* const src, uint16_t src_pitch,
+    sr_pixel_t color)
+{
+    assert(backbuffer != NULL);
+    uint16_t clip = sr_scissor_test_rect(backbuffer, &checked, x0, y0, x1, y1);
+    if (clip == SR_CLIP_CHECKED_ALL) { return; }
+    if (clip != SR_CLIP_CHECKED_NONE)
+    {
+        sr_scissor_clip_rect_rect(backbuffer, clip, &x0, &y0, &x1, &y1, &glyph_x0, &glyph_y0, &glyph_x1, &glyph_y1);
+    }
+
+    sr_draw_glyph_concat_bitmaps_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x0, y0, x1, y1, glyph_x0, glyph_y0, glyph_x1, glyph_y1, src, src_pitch, color);
+}
+
+void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t length, const char* text, int16_t x, int16_t y, uint16_t w, uint16_t h, const sr_font_t* const font, sr_pixel_t color)
+{
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+
+    assert(font != NULL);
+    assert(font->format == sr_font_concact_bitmaps);
+
+    if (length == 0) { return; }
+
+    uint16_t w_actual;
+    uint16_t h_actual;
+    sr_font_text_size(font, length, text, &w_actual, &h_actual);
+    if (w == 0) { w = w_actual; }
+    if (h == 0) { h = h_actual; }
+
+    bool restore_scissor = false;
+    int16_t scissor_x0;
+    int16_t scissor_y0;
+    int16_t scissor_x1;
+    int16_t scissor_y1;
+
+    int16_t x0 = x;
+    int16_t y0 = y - font->baseline;
+
+    if (w < w_actual || h < h_actual)
+    {
+        scissor_x0 = backbuffer->scissor_x0;
+        scissor_y0 = backbuffer->scissor_y0;
+        scissor_x1 = backbuffer->scissor_x1;
+        scissor_y1 = backbuffer->scissor_y1;
+
+        int16_t _x1 = x0 + w - 1;
+        int16_t _y1 = y0 + h - 1;
+
+        // Shrink the scissor rect to respect the requested text rect.
+        if (x0 > scissor_x1 || _x1 < scissor_x0 || y0 > scissor_y1 || _y1 < scissor_y0)
+        {
+            // Trivial reject; just return
+            return;
+        }
+
+        restore_scissor = true;
+
+        backbuffer->scissor_x0 = x0 < scissor_x0 ? scissor_x0 : x0;
+        backbuffer->scissor_y0 = y0 < scissor_y0 ? scissor_y0 : y0;
+        backbuffer->scissor_x1 = _x1 > scissor_x1 ? scissor_x1 : _x1;
+        backbuffer->scissor_y1 = _y1 > scissor_y1 ? scissor_y1 : _y1;
+    }
+
+    assert(text != NULL);
+
+    int16_t x_start = x0;
+    int16_t x1 = x0 + w_actual - 1;
+    int16_t y1 = y0 + h_actual - 1;
+
+    uint16_t clip = sr_scissor_test_rect(backbuffer, &checked, x0, y0, x1, y1);
+    if (clip == SR_CLIP_CHECKED_ALL) { return; }
+
+    void (*draw_glyph)(sr_backbuffer_t*, uint16_t, int16_t, int16_t, int16_t, int16_t, int16_t, int16_t, int16_t, int16_t, const uint8_t* const, uint16_t, sr_pixel_t);
+    if (clip != SR_CLIP_CHECKED_NONE)
+    {
+        draw_glyph = &sr_draw_glyph_concat_bitmaps;
+    }
+    else
+    {
+        draw_glyph = &sr_draw_glyph_concat_bitmaps_noclip;
+    }
+
+    for (uint16_t i = 0; i < length; ++i, ++text)
+    {
+        char c = *text;
+        if (c == '\n')
+        {
+            y += font->y_advance;
+            x = x_start;
+            continue;
+        }
+        if (c == '\r')
+        {
+            continue;
+        }
+        assert(c >= font->first && c <= font->last);
+        const sr_glyph_t* glyph = &font->glyphs[c - font->first];
+        int16_t glyph_x0 = 0;
+        int16_t glyph_y0 = 0;
+        int16_t glyph_x1 = glyph->width - 1;
+        int16_t glyph_y1 = glyph->height - 1;
+        x0 = x + glyph->x_offset;
+        y0 = y + glyph->y_offset;
+        x1 = x0 + glyph_x1;
+        y1 = y0 + glyph_y1;
+        draw_glyph(backbuffer, checked, x0, y0, x1, y1, glyph_x0, glyph_y0, glyph_x1, glyph_y1, font->data + glyph->offset, glyph->width, color);
+        x += glyph->x_advance;
+    }
+
+    if (restore_scissor)
+    {
+// If restore_scissor is true, scissor_* have definitely been initialized; silence warning
+#ifdef __clang__
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wconditional-uninitialized"
+#endif
+        backbuffer->scissor_x0 = scissor_x0;
+        backbuffer->scissor_y0 = scissor_y0;
+        backbuffer->scissor_x1 = scissor_x1;
+        backbuffer->scissor_y1 = scissor_y1;
+#ifdef __clang__
+#pragma clang diagnostic pop
+#endif
+    }
+}
+
+void sr_font_text_size(const sr_font_t* const font, uint16_t length, const char* text, uint16_t* w, uint16_t* h)
+{
+    assert(w != NULL);
+    assert(h != NULL);
+
+    if (length == 0)
+    {
+        *w = 0;
+        *h = 0;
+        return;
+    }
+
+    assert(font != NULL);
+    assert(text != NULL);
+
+    *w = 0;
+    *h = font->y_advance;
+
+    uint16_t w_line = 0;
+
+    for (uint16_t i = 0; i < length; ++i, ++text)
+    {
+        char c = *text;
+        if (c == '\n')
+        {
+            if (w_line > *w)
+            {
+                *w = w_line;
+            }
+            w_line = 0;
+            *h += font->y_advance;
+            continue;
+        }
+        if (c == '\r')
+        {
+            continue;
+        }
+        assert(c >= font->first && c <= font->last);
+        const sr_glyph_t* glyph = &font->glyphs[c - font->first];
+        w_line += glyph->x_advance;
+    }
+
+    if (w_line > *w)
+    {
+        *w = w_line;
+    }
+}
+
+sr_display_t* sr_display_create(sr_display_destroy_t destroy, sr_display_present_t present, sr_allocator_t allocator)
+{
+    assert(allocator.allocate != NULL);
+    sr_display_t* display = (sr_display_t*)allocator.allocate(sizeof(sr_display_t));
+    assert(display != NULL);
+    display->destroy = destroy;
+    display->present = present;
+    display->allocator = allocator;
+    return display;
+}
+
+void sr_display_destroy(sr_display_t* display)
+{
+    assert(display != NULL);
+    assert(display->destroy != NULL);
+    display->destroy(display);
+    assert(display->allocator.free != NULL);
+    display->allocator.free(display);
+}
+
+void sr_display_present(sr_display_t* display)
+{
+    assert(display != NULL);
+    assert(display->present != NULL);
+    display->present(display);
+}
+
+static const uint16_t sr_sine_table[45 * 64 + 1] = {
+    0, 17, 35, 53, 71, 89, 107, 125, 142, 160, 178, 196, 214, 232, 250, 268, 285, 303, 321, 339, 357, 375, 393, 411, 428, 446, 464, 482, 500, 518, 536, 554,
+    571, 589, 607, 625, 643, 661, 679, 697, 714, 732, 750, 768, 786, 804, 822, 839, 857, 875, 893, 911, 929, 947, 965, 982, 1000, 1018, 1036, 1054, 1072, 1090, 1108, 1125,
+    1143, 1161, 1179, 1197, 1215, 1233, 1250, 1268, 1286, 1304, 1322, 1340, 1358, 1376, 1393, 1411, 1429, 1447, 1465, 1483, 1501, 1518, 1536, 1554, 1572, 1590, 1608, 1626, 1644, 1661, 1679, 1697,
+    1715, 1733, 1751, 1769, 1786, 1804, 1822, 1840, 1858, 1876, 1894, 1912, 1929, 1947, 1965, 1983, 2001, 2019, 2037, 2054, 2072, 2090, 2108, 2126, 2144, 2162, 2180, 2197, 2215, 2233, 2251, 2269,
+    2287, 2305, 2322, 2340, 2358, 2376, 2394, 2412, 2430, 2447, 2465, 2483, 2501, 2519, 2537, 2555, 2572, 2590, 2608, 2626, 2644, 2662, 2680, 2697, 2715, 2733, 2751, 2769, 2787, 2805, 2822, 2840,
+    2858, 2876, 2894, 2912, 2930, 2947, 2965, 2983, 3001, 3019, 3037, 3055, 3072, 3090, 3108, 3126, 3144, 3162, 3179, 3197, 3215, 3233, 3251, 3269, 3287, 3304, 3322, 3340, 3358, 3376, 3394, 3412,
+    3429, 3447, 3465, 3483, 3501, 3519, 3536, 3554, 3572, 3590, 3608, 3626, 3644, 3661, 3679, 3697, 3715, 3733, 3751, 3768, 3786, 3804, 3822, 3840, 3858, 3875, 3893, 3911, 3929, 3947, 3965, 3983,
+    4000, 4018, 4036, 4054, 4072, 4090, 4107, 4125, 4143, 4161, 4179, 4197, 4214, 4232, 4250, 4268, 4286, 4304, 4321, 4339, 4357, 4375, 4393, 4411, 4428, 4446, 4464, 4482, 4500, 4518, 4535, 4553,
+    4571, 4589, 4607, 4625, 4642, 4660, 4678, 4696, 4714, 4732, 4749, 4767, 4785, 4803, 4821, 4838, 4856, 4874, 4892, 4910, 4928, 4945, 4963, 4981, 4999, 5017, 5034, 5052, 5070, 5088, 5106, 5124,
+    5141, 5159, 5177, 5195, 5213, 5230, 5248, 5266, 5284, 5302, 5320, 5337, 5355, 5373, 5391, 5409, 5426, 5444, 5462, 5480, 5498, 5515, 5533, 5551, 5569, 5587, 5605, 5622, 5640, 5658, 5676, 5694,
+    5711, 5729, 5747, 5765, 5783, 5800, 5818, 5836, 5854, 5872, 5889, 5907, 5925, 5943, 5961, 5978, 5996, 6014, 6032, 6050, 6067, 6085, 6103, 6121, 6139, 6156, 6174, 6192, 6210, 6227, 6245, 6263,
+    6281, 6299, 6316, 6334, 6352, 6370, 6388, 6405, 6423, 6441, 6459, 6477, 6494, 6512, 6530, 6548, 6565, 6583, 6601, 6619, 6637, 6654, 6672, 6690, 6708, 6725, 6743, 6761, 6779, 6797, 6814, 6832,
+    6850, 6868, 6885, 6903, 6921, 6939, 6957, 6974, 6992, 7010, 7028, 7045, 7063, 7081, 7099, 7116, 7134, 7152, 7170, 7187, 7205, 7223, 7241, 7259, 7276, 7294, 7312, 7330, 7347, 7365, 7383, 7401,
+    7418, 7436, 7454, 7472, 7489, 7507, 7525, 7543, 7560, 7578, 7596, 7614, 7631, 7649, 7667, 7685, 7702, 7720, 7738, 7756, 7773, 7791, 7809, 7827, 7844, 7862, 7880, 7898, 7915, 7933, 7951, 7969,
+    7986, 8004, 8022, 8040, 8057, 8075, 8093, 8110, 8128, 8146, 8164, 8181, 8199, 8217, 8235, 8252, 8270, 8288, 8306, 8323, 8341, 8359, 8376, 8394, 8412, 8430, 8447, 8465, 8483, 8501, 8518, 8536,
+    8554, 8571, 8589, 8607, 8625, 8642, 8660, 8678, 8695, 8713, 8731, 8749, 8766, 8784, 8802, 8819, 8837, 8855, 8873, 8890, 8908, 8926, 8943, 8961, 8979, 8996, 9014, 9032, 9050, 9067, 9085, 9103,
+    9120, 9138, 9156, 9173, 9191, 9209, 9227, 9244, 9262, 9280, 9297, 9315, 9333, 9350, 9368, 9386, 9403, 9421, 9439, 9456, 9474, 9492, 9510, 9527, 9545, 9563, 9580, 9598, 9616, 9633, 9651, 9669,
+    9686, 9704, 9722, 9739, 9757, 9775, 9792, 9810, 9828, 9845, 9863, 9881, 9898, 9916, 9934, 9951, 9969, 9987, 10004, 10022, 10040, 10057, 10075, 10093, 10110, 10128, 10146, 10163, 10181, 10199, 10216, 10234,
+    10252, 10269, 10287, 10305, 10322, 10340, 10357, 10375, 10393, 10410, 10428, 10446, 10463, 10481, 10499, 10516, 10534, 10552, 10569, 10587, 10604, 10622, 10640, 10657, 10675, 10693, 10710, 10728, 10746, 10763, 10781, 10798,
+    10816, 10834, 10851, 10869, 10887, 10904, 10922, 10939, 10957, 10975, 10992, 11010, 11028, 11045, 11063, 11080, 11098, 11116, 11133, 11151, 11168, 11186, 11204, 11221, 11239, 11256, 11274, 11292, 11309, 11327, 11345, 11362,
+    11380, 11397, 11415, 11433, 11450, 11468, 11485, 11503, 11520, 11538, 11556, 11573, 11591, 11608, 11626, 11644, 11661, 11679, 11696, 11714, 11732, 11749, 11767, 11784, 11802, 11819, 11837, 11855, 11872, 11890, 11907, 11925,
+    11942, 11960, 11978, 11995, 12013, 12030, 12048, 12065, 12083, 12101, 12118, 12136, 12153, 12171, 12188, 12206, 12224, 12241, 12259, 12276, 12294, 12311, 12329, 12346, 12364, 12382, 12399, 12417, 12434, 12452, 12469, 12487,
+    12504, 12522, 12539, 12557, 12575, 12592, 12610, 12627, 12645, 12662, 12680, 12697, 12715, 12732, 12750, 12767, 12785, 12802, 12820, 12838, 12855, 12873, 12890, 12908, 12925, 12943, 12960, 12978, 12995, 13013, 13030, 13048,
+    13065, 13083, 13100, 13118, 13135, 13153, 13170, 13188, 13205, 13223, 13240, 13258, 13275, 13293, 13310, 13328, 13345, 13363, 13380, 13398, 13415, 13433, 13450, 13468, 13485, 13503, 13520, 13538, 13555, 13573, 13590, 13608,
+    13625, 13643, 13660, 13678, 13695, 13713, 13730, 13748, 13765, 13782, 13800, 13817, 13835, 13852, 13870, 13887, 13905, 13922, 13940, 13957, 13975, 13992, 14010, 14027, 14044, 14062, 14079, 14097, 14114, 14132, 14149, 14167,
+    14184, 14202, 14219, 14236, 14254, 14271, 14289, 14306, 14324, 14341, 14359, 14376, 14393, 14411, 14428, 14446, 14463, 14481, 14498, 14515, 14533, 14550, 14568, 14585, 14603, 14620, 14637, 14655, 14672, 14690, 14707, 14724,
+    14742, 14759, 14777, 14794, 14812, 14829, 14846, 14864, 14881, 14899, 14916, 14933, 14951, 14968, 14986, 15003, 15020, 15038, 15055, 15073, 15090, 15107, 15125, 15142, 15160, 15177, 15194, 15212, 15229, 15246, 15264, 15281,
+    15299, 15316, 15333, 15351, 15368, 15385, 15403, 15420, 15438, 15455, 15472, 15490, 15507, 15524, 15542, 15559, 15576, 15594, 15611, 15629, 15646, 15663, 15681, 15698, 15715, 15733, 15750, 15767, 15785, 15802, 15819, 15837,
+    15854, 15871, 15889, 15906, 15923, 15941, 15958, 15975, 15993, 16010, 16027, 16045, 16062, 16079, 16097, 16114, 16131, 16149, 16166, 16183, 16201, 16218, 16235, 16253, 16270, 16287, 16305, 16322, 16339, 16356, 16374, 16391,
+    16408, 16426, 16443, 16460, 16478, 16495, 16512, 16529, 16547, 16564, 16581, 16599, 16616, 16633, 16651, 16668, 16685, 16702, 16720, 16737, 16754, 16771, 16789, 16806, 16823, 16841, 16858, 16875, 16892, 16910, 16927, 16944,
+    16961, 16979, 16996, 17013, 17031, 17048, 17065, 17082, 17100, 17117, 17134, 17151, 17169, 17186, 17203, 17220, 17238, 17255, 17272, 17289, 17306, 17324, 17341, 17358, 17375, 17393, 17410, 17427, 17444, 17462, 17479, 17496,
+    17513, 17530, 17548, 17565, 17582, 17599, 17617, 17634, 17651, 17668, 17685, 17703, 17720, 17737, 17754, 17771, 17789, 17806, 17823, 17840, 17857, 17875, 17892, 17909, 17926, 17943, 17961, 17978, 17995, 18012, 18029, 18046,
+    18064, 18081, 18098, 18115, 18132, 18150, 18167, 18184, 18201, 18218, 18235, 18253, 18270, 18287, 18304, 18321, 18338, 18356, 18373, 18390, 18407, 18424, 18441, 18458, 18476, 18493, 18510, 18527, 18544, 18561, 18578, 18596,
+    18613, 18630, 18647, 18664, 18681, 18698, 18716, 18733, 18750, 18767, 18784, 18801, 18818, 18835, 18853, 18870, 18887, 18904, 18921, 18938, 18955, 18972, 18989, 19006, 19024, 19041, 19058, 19075, 19092, 19109, 19126, 19143,
+    19160, 19177, 19195, 19212, 19229, 19246, 19263, 19280, 19297, 19314, 19331, 19348, 19365, 19382, 19400, 19417, 19434, 19451, 19468, 19485, 19502, 19519, 19536, 19553, 19570, 19587, 19604, 19621, 19638, 19655, 19672, 19690,
+    19707, 19724, 19741, 19758, 19775, 19792, 19809, 19826, 19843, 19860, 19877, 19894, 19911, 19928, 19945, 19962, 19979, 19996, 20013, 20030, 20047, 20064, 20081, 20098, 20115, 20132, 20149, 20166, 20183, 20200, 20217, 20234,
+    20251, 20268, 20285, 20302, 20319, 20336, 20353, 20370, 20387, 20404, 20421, 20438, 20455, 20472, 20489, 20506, 20523, 20540, 20557, 20574, 20591, 20608, 20625, 20642, 20659, 20676, 20693, 20710, 20727, 20744, 20760, 20777,
+    20794, 20811, 20828, 20845, 20862, 20879, 20896, 20913, 20930, 20947, 20964, 20981, 20998, 21015, 21032, 21048, 21065, 21082, 21099, 21116, 21133, 21150, 21167, 21184, 21201, 21218, 21235, 21251, 21268, 21285, 21302, 21319,
+    21336, 21353, 21370, 21387, 21404, 21420, 21437, 21454, 21471, 21488, 21505, 21522, 21539, 21555, 21572, 21589, 21606, 21623, 21640, 21657, 21674, 21690, 21707, 21724, 21741, 21758, 21775, 21792, 21808, 21825, 21842, 21859,
+    21876, 21893, 21910, 21926, 21943, 21960, 21977, 21994, 22011, 22027, 22044, 22061, 22078, 22095, 22112, 22128, 22145, 22162, 22179, 22196, 22212, 22229, 22246, 22263, 22280, 22297, 22313, 22330, 22347, 22364, 22381, 22397,
+    22414, 22431, 22448, 22465, 22481, 22498, 22515, 22532, 22548, 22565, 22582, 22599, 22616, 22632, 22649, 22666, 22683, 22699, 22716, 22733, 22750, 22766, 22783, 22800, 22817, 22833, 22850, 22867, 22884, 22900, 22917, 22934,
+    22951, 22967, 22984, 23001, 23018, 23034, 23051, 23068, 23085, 23101, 23118, 23135, 23151, 23168, 23185, 23202, 23218, 23235, 23252, 23268, 23285, 23302, 23319, 23335, 23352, 23369, 23385, 23402, 23419, 23435, 23452, 23469,
+    23486, 23502, 23519, 23536, 23552, 23569, 23586, 23602, 23619, 23636, 23652, 23669, 23686, 23702, 23719, 23736, 23752, 23769, 23786, 23802, 23819, 23836, 23852, 23869, 23885, 23902, 23919, 23935, 23952, 23969, 23985, 24002,
+    24019, 24035, 24052, 24068, 24085, 24102, 24118, 24135, 24151, 24168, 24185, 24201, 24218, 24235, 24251, 24268, 24284, 24301, 24318, 24334, 24351, 24367, 24384, 24401, 24417, 24434, 24450, 24467, 24483, 24500, 24517, 24533,
+    24550, 24566, 24583, 24599, 24616, 24633, 24649, 24666, 24682, 24699, 24715, 24732, 24748, 24765, 24782, 24798, 24815, 24831, 24848, 24864, 24881, 24897, 24914, 24930, 24947, 24963, 24980, 24996, 25013, 25029, 25046, 25063,
+    25079, 25096, 25112, 25129, 25145, 25162, 25178, 25195, 25211, 25228, 25244, 25261, 25277, 25294, 25310, 25327, 25343, 25359, 25376, 25392, 25409, 25425, 25442, 25458, 25475, 25491, 25508, 25524, 25541, 25557, 25574, 25590,
+    25606, 25623, 25639, 25656, 25672, 25689, 25705, 25722, 25738, 25754, 25771, 25787, 25804, 25820, 25837, 25853, 25869, 25886, 25902, 25919, 25935, 25952, 25968, 25984, 26001, 26017, 26034, 26050, 26066, 26083, 26099, 26116,
+    26132, 26148, 26165, 26181, 26197, 26214, 26230, 26247, 26263, 26279, 26296, 26312, 26328, 26345, 26361, 26378, 26394, 26410, 26427, 26443, 26459, 26476, 26492, 26508, 26525, 26541, 26557, 26574, 26590, 26606, 26623, 26639,
+    26655, 26672, 26688, 26704, 26721, 26737, 26753, 26770, 26786, 26802, 26819, 26835, 26851, 26867, 26884, 26900, 26916, 26933, 26949, 26965, 26982, 26998, 27014, 27030, 27047, 27063, 27079, 27095, 27112, 27128, 27144, 27161,
+    27177, 27193, 27209, 27226, 27242, 27258, 27274, 27291, 27307, 27323, 27339, 27356, 27372, 27388, 27404, 27421, 27437, 27453, 27469, 27485, 27502, 27518, 27534, 27550, 27567, 27583, 27599, 27615, 27631, 27648, 27664, 27680,
+    27696, 27712, 27729, 27745, 27761, 27777, 27793, 27810, 27826, 27842, 27858, 27874, 27890, 27907, 27923, 27939, 27955, 27971, 27987, 28004, 28020, 28036, 28052, 28068, 28084, 28101, 28117, 28133, 28149, 28165, 28181, 28197,
+    28213, 28230, 28246, 28262, 28278, 28294, 28310, 28326, 28342, 28359, 28375, 28391, 28407, 28423, 28439, 28455, 28471, 28487, 28503, 28520, 28536, 28552, 28568, 28584, 28600, 28616, 28632, 28648, 28664, 28680, 28696, 28713,
+    28729, 28745, 28761, 28777, 28793, 28809, 28825, 28841, 28857, 28873, 28889, 28905, 28921, 28937, 28953, 28969, 28985, 29001, 29017, 29033, 29049, 29065, 29081, 29097, 29113, 29130, 29146, 29162, 29178, 29194, 29210, 29226,
+    29242, 29258, 29274, 29289, 29305, 29321, 29337, 29353, 29369, 29385, 29401, 29417, 29433, 29449, 29465, 29481, 29497, 29513, 29529, 29545, 29561, 29577, 29593, 29609, 29625, 29641, 29657, 29673, 29689, 29704, 29720, 29736,
+    29752, 29768, 29784, 29800, 29816, 29832, 29848, 29864, 29880, 29895, 29911, 29927, 29943, 29959, 29975, 29991, 30007, 30023, 30038, 30054, 30070, 30086, 30102, 30118, 30134, 30150, 30165, 30181, 30197, 30213, 30229, 30245,
+    30261, 30277, 30292, 30308, 30324, 30340, 30356, 30372, 30387, 30403, 30419, 30435, 30451, 30467, 30482, 30498, 30514, 30530, 30546, 30561, 30577, 30593, 30609, 30625, 30640, 30656, 30672, 30688, 30704, 30719, 30735, 30751,
+    30767, 30783, 30798, 30814, 30830, 30846, 30861, 30877, 30893, 30909, 30924, 30940, 30956, 30972, 30987, 31003, 31019, 31035, 31050, 31066, 31082, 31098, 31113, 31129, 31145, 31161, 31176, 31192, 31208, 31223, 31239, 31255,
+    31271, 31286, 31302, 31318, 31333, 31349, 31365, 31380, 31396, 31412, 31428, 31443, 31459, 31475, 31490, 31506, 31522, 31537, 31553, 31569, 31584, 31600, 31616, 31631, 31647, 31663, 31678, 31694, 31709, 31725, 31741, 31756,
+    31772, 31788, 31803, 31819, 31834, 31850, 31866, 31881, 31897, 31913, 31928, 31944, 31959, 31975, 31991, 32006, 32022, 32037, 32053, 32069, 32084, 32100, 32115, 32131, 32146, 32162, 32178, 32193, 32209, 32224, 32240, 32255,
+    32271, 32287, 32302, 32318, 32333, 32349, 32364, 32380, 32395, 32411, 32426, 32442, 32457, 32473, 32489, 32504, 32520, 32535, 32551, 32566, 32582, 32597, 32613, 32628, 32644, 32659, 32675, 32690, 32706, 32721, 32737, 32752,
+    32767, 32783, 32798, 32814, 32829, 32845, 32860, 32876, 32891, 32907, 32922, 32938, 32953, 32969, 32984, 32999, 33015, 33030, 33046, 33061, 33077, 33092, 33107, 33123, 33138, 33154, 33169, 33185, 33200, 33215, 33231, 33246,
+    33262, 33277, 33292, 33308, 33323, 33338, 33354, 33369, 33385, 33400, 33415, 33431, 33446, 33462, 33477, 33492, 33508, 33523, 33538, 33554, 33569, 33584, 33600, 33615, 33630, 33646, 33661, 33676, 33692, 33707, 33722, 33738,
+    33753, 33768, 33784, 33799, 33814, 33830, 33845, 33860, 33876, 33891, 33906, 33921, 33937, 33952, 33967, 33983, 33998, 34013, 34028, 34044, 34059, 34074, 34089, 34105, 34120, 34135, 34150, 34166, 34181, 34196, 34211, 34227,
+    34242, 34257, 34272, 34288, 34303, 34318, 34333, 34349, 34364, 34379, 34394, 34409, 34425, 34440, 34455, 34470, 34485, 34501, 34516, 34531, 34546, 34561, 34577, 34592, 34607, 34622, 34637, 34652, 34668, 34683, 34698, 34713,
+    34728, 34743, 34759, 34774, 34789, 34804, 34819, 34834, 34849, 34865, 34880, 34895, 34910, 34925, 34940, 34955, 34970, 34986, 35001, 35016, 35031, 35046, 35061, 35076, 35091, 35106, 35121, 35137, 35152, 35167, 35182, 35197,
+    35212, 35227, 35242, 35257, 35272, 35287, 35302, 35317, 35332, 35348, 35363, 35378, 35393, 35408, 35423, 35438, 35453, 35468, 35483, 35498, 35513, 35528, 35543, 35558, 35573, 35588, 35603, 35618, 35633, 35648, 35663, 35678,
+    35693, 35708, 35723, 35738, 35753, 35768, 35783, 35798, 35813, 35828, 35843, 35858, 35873, 35888, 35903, 35917, 35932, 35947, 35962, 35977, 35992, 36007, 36022, 36037, 36052, 36067, 36082, 36097, 36112, 36127, 36141, 36156,
+    36171, 36186, 36201, 36216, 36231, 36246, 36261, 36275, 36290, 36305, 36320, 36335, 36350, 36365, 36380, 36394, 36409, 36424, 36439, 36454, 36469, 36484, 36498, 36513, 36528, 36543, 36558, 36573, 36587, 36602, 36617, 36632,
+    36647, 36662, 36676, 36691, 36706, 36721, 36736, 36750, 36765, 36780, 36795, 36810, 36824, 36839, 36854, 36869, 36883, 36898, 36913, 36928, 36943, 36957, 36972, 36987, 37002, 37016, 37031, 37046, 37061, 37075, 37090, 37105,
+    37119, 37134, 37149, 37164, 37178, 37193, 37208, 37223, 37237, 37252, 37267, 37281, 37296, 37311, 37325, 37340, 37355, 37369, 37384, 37399, 37414, 37428, 37443, 37458, 37472, 37487, 37502, 37516, 37531, 37545, 37560, 37575,
+    37589, 37604, 37619, 37633, 37648, 37663, 37677, 37692, 37706, 37721, 37736, 37750, 37765, 37779, 37794, 37809, 37823, 37838, 37852, 37867, 37882, 37896, 37911, 37925, 37940, 37955, 37969, 37984, 37998, 38013, 38027, 38042,
+    38056, 38071, 38086, 38100, 38115, 38129, 38144, 38158, 38173, 38187, 38202, 38216, 38231, 38245, 38260, 38274, 38289, 38303, 38318, 38332, 38347, 38361, 38376, 38390, 38405, 38419, 38434, 38448, 38463, 38477, 38492, 38506,
+    38521, 38535, 38550, 38564, 38578, 38593, 38607, 38622, 38636, 38651, 38665, 38679, 38694, 38708, 38723, 38737, 38752, 38766, 38780, 38795, 38809, 38824, 38838, 38852, 38867, 38881, 38896, 38910, 38924, 38939, 38953, 38967,
+    38982, 38996, 39011, 39025, 39039, 39054, 39068, 39082, 39097, 39111, 39125, 39140, 39154, 39168, 39183, 39197, 39211, 39226, 39240, 39254, 39269, 39283, 39297, 39311, 39326, 39340, 39354, 39369, 39383, 39397, 39411, 39426,
+    39440, 39454, 39469, 39483, 39497, 39511, 39526, 39540, 39554, 39568, 39583, 39597, 39611, 39625, 39640, 39654, 39668, 39682, 39696, 39711, 39725, 39739, 39753, 39768, 39782, 39796, 39810, 39824, 39839, 39853, 39867, 39881,
+    39895, 39909, 39924, 39938, 39952, 39966, 39980, 39994, 40009, 40023, 40037, 40051, 40065, 40079, 40094, 40108, 40122, 40136, 40150, 40164, 40178, 40192, 40207, 40221, 40235, 40249, 40263, 40277, 40291, 40305, 40319, 40333,
+    40347, 40362, 40376, 40390, 40404, 40418, 40432, 40446, 40460, 40474, 40488, 40502, 40516, 40530, 40544, 40558, 40572, 40586, 40601, 40615, 40629, 40643, 40657, 40671, 40685, 40699, 40713, 40727, 40741, 40755, 40769, 40783,
+    40797, 40811, 40825, 40839, 40853, 40867, 40880, 40894, 40908, 40922, 40936, 40950, 40964, 40978, 40992, 41006, 41020, 41034, 41048, 41062, 41076, 41090, 41104, 41118, 41131, 41145, 41159, 41173, 41187, 41201, 41215, 41229,
+    41243, 41257, 41270, 41284, 41298, 41312, 41326, 41340, 41354, 41368, 41381, 41395, 41409, 41423, 41437, 41451, 41464, 41478, 41492, 41506, 41520, 41534, 41547, 41561, 41575, 41589, 41603, 41617, 41630, 41644, 41658, 41672,
+    41686, 41699, 41713, 41727, 41741, 41754, 41768, 41782, 41796, 41810, 41823, 41837, 41851, 41865, 41878, 41892, 41906, 41920, 41933, 41947, 41961, 41974, 41988, 42002, 42016, 42029, 42043, 42057, 42070, 42084, 42098, 42112,
+    42125, 42139, 42153, 42166, 42180, 42194, 42207, 42221, 42235, 42248, 42262, 42276, 42289, 42303, 42317, 42330, 42344, 42358, 42371, 42385, 42398, 42412, 42426, 42439, 42453, 42467, 42480, 42494, 42507, 42521, 42535, 42548,
+    42562, 42575, 42589, 42602, 42616, 42630, 42643, 42657, 42670, 42684, 42697, 42711, 42725, 42738, 42752, 42765, 42779, 42792, 42806, 42819, 42833, 42846, 42860, 42873, 42887, 42900, 42914, 42928, 42941, 42955, 42968, 42981,
+    42995, 43008, 43022, 43035, 43049, 43062, 43076, 43089, 43103, 43116, 43130, 43143, 43157, 43170, 43184, 43197, 43210, 43224, 43237, 43251, 43264, 43278, 43291, 43304, 43318, 43331, 43345, 43358, 43371, 43385, 43398, 43412,
+    43425, 43438, 43452, 43465, 43478, 43492, 43505, 43519, 43532, 43545, 43559, 43572, 43585, 43599, 43612, 43625, 43639, 43652, 43665, 43679, 43692, 43705, 43719, 43732, 43745, 43759, 43772, 43785, 43798, 43812, 43825, 43838,
+    43852, 43865, 43878, 43891, 43905, 43918, 43931, 43945, 43958, 43971, 43984, 43998, 44011, 44024, 44037, 44051, 44064, 44077, 44090, 44103, 44117, 44130, 44143, 44156, 44169, 44183, 44196, 44209, 44222, 44235, 44249, 44262,
+    44275, 44288, 44301, 44314, 44328, 44341, 44354, 44367, 44380, 44393, 44407, 44420, 44433, 44446, 44459, 44472, 44485, 44499, 44512, 44525, 44538, 44551, 44564, 44577, 44590, 44603, 44616, 44630, 44643, 44656, 44669, 44682,
+    44695, 44708, 44721, 44734, 44747, 44760, 44773, 44786, 44799, 44812, 44825, 44839, 44852, 44865, 44878, 44891, 44904, 44917, 44930, 44943, 44956, 44969, 44982, 44995, 45008, 45021, 45034, 45047, 45060, 45073, 45086, 45099,
+    45112, 45124, 45137, 45150, 45163, 45176, 45189, 45202, 45215, 45228, 45241, 45254, 45267, 45280, 45293, 45306, 45318, 45331, 45344, 45357, 45370, 45383, 45396, 45409, 45422, 45435, 45447, 45460, 45473, 45486, 45499, 45512,
+    45525, 45537, 45550, 45563, 45576, 45589, 45602, 45615, 45627, 45640, 45653, 45666, 45679, 45691, 45704, 45717, 45730, 45743, 45755, 45768, 45781, 45794, 45807, 45819, 45832, 45845, 45858, 45871, 45883, 45896, 45909, 45922,
+    45934, 45947, 45960, 45973, 45985, 45998, 46011, 46023, 46036, 46049, 46062, 46074, 46087, 46100, 46112, 46125, 46138, 46150, 46163, 46176, 46189, 46201, 46214, 46227, 46239, 46252, 46265, 46277, 46290, 46303, 46315, 46328, 46353
+};
+
+static const uint16_t sr_cosine_table[45 * 64 + 1] = {
+    65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65534, 65534, 65534, 65534, 65534, 65534, 65534, 65534, 65533, 65533, 65533,
+    65533, 65533, 65533, 65533, 65532, 65532, 65532, 65532, 65532, 65531, 65531, 65531, 65531, 65531, 65530, 65530, 65530, 65530, 65529, 65529, 65529, 65529, 65528, 65528, 65528, 65528, 65527, 65527, 65527, 65526, 65526, 65526,
+    65526, 65525, 65525, 65525, 65524, 65524, 65524, 65523, 65523, 65523, 65522, 65522, 65521, 65521, 65521, 65520, 65520, 65520, 65519, 65519, 65518, 65518, 65517, 65517, 65517, 65516, 65516, 65515, 65515, 65514, 65514, 65514,
+    65513, 65513, 65512, 65512, 65511, 65511, 65510, 65510, 65509, 65509, 65508, 65508, 65507, 65507, 65506, 65505, 65505, 65504, 65504, 65503, 65503, 65502, 65502, 65501, 65500, 65500, 65499, 65499, 65498, 65497, 65497, 65496,
+    65496, 65495, 65494, 65494, 65493, 65492, 65492, 65491, 65490, 65490, 65489, 65488, 65488, 65487, 65486, 65486, 65485, 65484, 65484, 65483, 65482, 65481, 65481, 65480, 65479, 65478, 65478, 65477, 65476, 65475, 65475, 65474,
+    65473, 65472, 65472, 65471, 65470, 65469, 65468, 65468, 65467, 65466, 65465, 65464, 65463, 65463, 65462, 65461, 65460, 65459, 65458, 65457, 65457, 65456, 65455, 65454, 65453, 65452, 65451, 65450, 65449, 65448, 65448, 65447,
+    65446, 65445, 65444, 65443, 65442, 65441, 65440, 65439, 65438, 65437, 65436, 65435, 65434, 65433, 65432, 65431, 65430, 65429, 65428, 65427, 65426, 65425, 65424, 65423, 65422, 65421, 65420, 65419, 65418, 65417, 65415, 65414,
+    65413, 65412, 65411, 65410, 65409, 65408, 65407, 65406, 65404, 65403, 65402, 65401, 65400, 65399, 65398, 65396, 65395, 65394, 65393, 65392, 65390, 65389, 65388, 65387, 65386, 65384, 65383, 65382, 65381, 65380, 65378, 65377,
+    65376, 65375, 65373, 65372, 65371, 65370, 65368, 65367, 65366, 65364, 65363, 65362, 65361, 65359, 65358, 65357, 65355, 65354, 65353, 65351, 65350, 65349, 65347, 65346, 65345, 65343, 65342, 65340, 65339, 65338, 65336, 65335,
+    65333, 65332, 65331, 65329, 65328, 65326, 65325, 65324, 65322, 65321, 65319, 65318, 65316, 65315, 65313, 65312, 65310, 65309, 65307, 65306, 65304, 65303, 65301, 65300, 65298, 65297, 65295, 65294, 65292, 65291, 65289, 65288,
+    65286, 65285, 65283, 65281, 65280, 65278, 65277, 65275, 65273, 65272, 65270, 65269, 65267, 65265, 65264, 65262, 65261, 65259, 65257, 65256, 65254, 65252, 65251, 65249, 65247, 65246, 65244, 65242, 65241, 65239, 65237, 65235,
+    65234, 65232, 65230, 65229, 65227, 65225, 65223, 65222, 65220, 65218, 65216, 65215, 65213, 65211, 65209, 65208, 65206, 65204, 65202, 65200, 65199, 65197, 65195, 65193, 65191, 65189, 65188, 65186, 65184, 65182, 65180, 65178,
+    65176, 65175, 65173, 65171, 65169, 65167, 65165, 65163, 65161, 65159, 65158, 65156, 65154, 65152, 65150, 65148, 65146, 65144, 65142, 65140, 65138, 65136, 65134, 65132, 65130, 65128, 65126, 65124, 65122, 65120, 65118, 65116,
+    65114, 65112, 65110, 65108, 65106, 65104, 65102, 65100, 65098, 65096, 65094, 65092, 65090, 65088, 65085, 65083, 65081, 65079, 65077, 65075, 65073, 65071, 65069, 65066, 65064, 65062, 65060, 65058, 65056, 65054, 65051, 65049,
+    65047, 65045, 65043, 65040, 65038, 65036, 65034, 65032, 65029, 65027, 65025, 65023, 65021, 65018, 65016, 65014, 65012, 65009, 65007, 65005, 65002, 65000, 64998, 64996, 64993, 64991, 64989, 64986, 64984, 64982, 64979, 64977,
+    64975, 64972, 64970, 64968, 64965, 64963, 64961, 64958, 64956, 64954, 64951, 64949, 64946, 64944, 64942, 64939, 64937, 64934, 64932, 64930, 64927, 64925, 64922, 64920, 64917, 64915, 64913, 64910, 64908, 64905, 64903, 64900,
+    64898, 64895, 64893, 64890, 64888, 64885, 64883, 64880, 64878, 64875, 64873, 64870, 64868, 64865, 64862, 64860, 64857, 64855, 64852, 64850, 64847, 64844, 64842, 64839, 64837, 64834, 64831, 64829, 64826, 64824, 64821, 64818,
+    64816, 64813, 64810, 64808, 64805, 64802, 64800, 64797, 64794, 64792, 64789, 64786, 64784, 64781, 64778, 64775, 64773, 64770, 64767, 64765, 64762, 64759, 64756, 64754, 64751, 64748, 64745, 64743, 64740, 64737, 64734, 64731,
+    64729, 64726, 64723, 64720, 64717, 64715, 64712, 64709, 64706, 64703, 64700, 64698, 64695, 64692, 64689, 64686, 64683, 64680, 64678, 64675, 64672, 64669, 64666, 64663, 64660, 64657, 64654, 64651, 64648, 64646, 64643, 64640,
+    64637, 64634, 64631, 64628, 64625, 64622, 64619, 64616, 64613, 64610, 64607, 64604, 64601, 64598, 64595, 64592, 64589, 64586, 64583, 64580, 64577, 64574, 64571, 64568, 64565, 64561, 64558, 64555, 64552, 64549, 64546, 64543,
+    64540, 64537, 64534, 64531, 64527, 64524, 64521, 64518, 64515, 64512, 64509, 64505, 64502, 64499, 64496, 64493, 64490, 64486, 64483, 64480, 64477, 64474, 64470, 64467, 64464, 64461, 64458, 64454, 64451, 64448, 64445, 64441,
+    64438, 64435, 64432, 64428, 64425, 64422, 64418, 64415, 64412, 64409, 64405, 64402, 64399, 64395, 64392, 64389, 64385, 64382, 64379, 64375, 64372, 64369, 64365, 64362, 64359, 64355, 64352, 64348, 64345, 64342, 64338, 64335,
+    64331, 64328, 64325, 64321, 64318, 64314, 64311, 64307, 64304, 64301, 64297, 64294, 64290, 64287, 64283, 64280, 64276, 64273, 64269, 64266, 64262, 64259, 64255, 64252, 64248, 64245, 64241, 64238, 64234, 64231, 64227, 64223,
+    64220, 64216, 64213, 64209, 64206, 64202, 64198, 64195, 64191, 64188, 64184, 64180, 64177, 64173, 64169, 64166, 64162, 64159, 64155, 64151, 64148, 64144, 64140, 64137, 64133, 64129, 64126, 64122, 64118, 64115, 64111, 64107,
+    64103, 64100, 64096, 64092, 64088, 64085, 64081, 64077, 64074, 64070, 64066, 64062, 64058, 64055, 64051, 64047, 64043, 64040, 64036, 64032, 64028, 64024, 64020, 64017, 64013, 64009, 64005, 64001, 63997, 63994, 63990, 63986,
+    63982, 63978, 63974, 63970, 63967, 63963, 63959, 63955, 63951, 63947, 63943, 63939, 63935, 63931, 63927, 63923, 63920, 63916, 63912, 63908, 63904, 63900, 63896, 63892, 63888, 63884, 63880, 63876, 63872, 63868, 63864, 63860,
+    63856, 63852, 63848, 63844, 63840, 63836, 63832, 63828, 63824, 63819, 63815, 63811, 63807, 63803, 63799, 63795, 63791, 63787, 63783, 63779, 63774, 63770, 63766, 63762, 63758, 63754, 63750, 63746, 63741, 63737, 63733, 63729,
+    63725, 63721, 63716, 63712, 63708, 63704, 63700, 63695, 63691, 63687, 63683, 63679, 63674, 63670, 63666, 63662, 63657, 63653, 63649, 63645, 63640, 63636, 63632, 63628, 63623, 63619, 63615, 63610, 63606, 63602, 63597, 63593,
+    63589, 63584, 63580, 63576, 63571, 63567, 63563, 63558, 63554, 63550, 63545, 63541, 63537, 63532, 63528, 63523, 63519, 63515, 63510, 63506, 63501, 63497, 63493, 63488, 63484, 63479, 63475, 63470, 63466, 63461, 63457, 63452,
+    63448, 63444, 63439, 63435, 63430, 63426, 63421, 63417, 63412, 63408, 63403, 63399, 63394, 63389, 63385, 63380, 63376, 63371, 63367, 63362, 63358, 63353, 63348, 63344, 63339, 63335, 63330, 63325, 63321, 63316, 63312, 63307,
+    63302, 63298, 63293, 63289, 63284, 63279, 63275, 63270, 63265, 63261, 63256, 63251, 63247, 63242, 63237, 63233, 63228, 63223, 63218, 63214, 63209, 63204, 63200, 63195, 63190, 63185, 63181, 63176, 63171, 63166, 63162, 63157,
+    63152, 63147, 63142, 63138, 63133, 63128, 63123, 63118, 63114, 63109, 63104, 63099, 63094, 63089, 63085, 63080, 63075, 63070, 63065, 63060, 63056, 63051, 63046, 63041, 63036, 63031, 63026, 63021, 63016, 63012, 63007, 63002,
+    62997, 62992, 62987, 62982, 62977, 62972, 62967, 62962, 62957, 62952, 62947, 62942, 62937, 62932, 62927, 62922, 62917, 62912, 62907, 62902, 62897, 62892, 62887, 62882, 62877, 62872, 62867, 62862, 62857, 62852, 62847, 62842,
+    62837, 62832, 62827, 62821, 62816, 62811, 62806, 62801, 62796, 62791, 62786, 62781, 62775, 62770, 62765, 62760, 62755, 62750, 62745, 62739, 62734, 62729, 62724, 62719, 62714, 62708, 62703, 62698, 62693, 62688, 62682, 62677,
+    62672, 62667, 62661, 62656, 62651, 62646, 62640, 62635, 62630, 62625, 62619, 62614, 62609, 62604, 62598, 62593, 62588, 62582, 62577, 62572, 62566, 62561, 62556, 62550, 62545, 62540, 62534, 62529, 62524, 62518, 62513, 62508,
+    62502, 62497, 62492, 62486, 62481, 62475, 62470, 62465, 62459, 62454, 62448, 62443, 62437, 62432, 62427, 62421, 62416, 62410, 62405, 62399, 62394, 62388, 62383, 62377, 62372, 62366, 62361, 62355, 62350, 62344, 62339, 62333,
+    62328, 62322, 62317, 62311, 62306, 62300, 62295, 62289, 62284, 62278, 62272, 62267, 62261, 62256, 62250, 62245, 62239, 62233, 62228, 62222, 62217, 62211, 62205, 62200, 62194, 62188, 62183, 62177, 62171, 62166, 62160, 62155,
+    62149, 62143, 62137, 62132, 62126, 62120, 62115, 62109, 62103, 62098, 62092, 62086, 62080, 62075, 62069, 62063, 62058, 62052, 62046, 62040, 62034, 62029, 62023, 62017, 62011, 62006, 62000, 61994, 61988, 61982, 61977, 61971,
+    61965, 61959, 61953, 61948, 61942, 61936, 61930, 61924, 61918, 61912, 61907, 61901, 61895, 61889, 61883, 61877, 61871, 61865, 61860, 61854, 61848, 61842, 61836, 61830, 61824, 61818, 61812, 61806, 61800, 61794, 61788, 61782,
+    61776, 61770, 61765, 61759, 61753, 61747, 61741, 61735, 61729, 61723, 61717, 61711, 61705, 61699, 61692, 61686, 61680, 61674, 61668, 61662, 61656, 61650, 61644, 61638, 61632, 61626, 61620, 61614, 61608, 61602, 61595, 61589,
+    61583, 61577, 61571, 61565, 61559, 61553, 61546, 61540, 61534, 61528, 61522, 61516, 61510, 61503, 61497, 61491, 61485, 61479, 61472, 61466, 61460, 61454, 61448, 61441, 61435, 61429, 61423, 61416, 61410, 61404, 61398, 61392,
+    61385, 61379, 61373, 61366, 61360, 61354, 61348, 61341, 61335, 61329, 61322, 61316, 61310, 61303, 61297, 61291, 61285, 61278, 61272, 61266, 61259, 61253, 61246, 61240, 61234, 61227, 61221, 61215, 61208, 61202, 61195, 61189,
+    61183, 61176, 61170, 61163, 61157, 61151, 61144, 61138, 61131, 61125, 61118, 61112, 61105, 61099, 61093, 61086, 61080, 61073, 61067, 61060, 61054, 61047, 61041, 61034, 61028, 61021, 61015, 61008, 61002, 60995, 60988, 60982,
+    60975, 60969, 60962, 60956, 60949, 60943, 60936, 60929, 60923, 60916, 60910, 60903, 60896, 60890, 60883, 60877, 60870, 60863, 60857, 60850, 60843, 60837, 60830, 60823, 60817, 60810, 60804, 60797, 60790, 60783, 60777, 60770,
+    60763, 60757, 60750, 60743, 60737, 60730, 60723, 60716, 60710, 60703, 60696, 60690, 60683, 60676, 60669, 60662, 60656, 60649, 60642, 60635, 60629, 60622, 60615, 60608, 60601, 60595, 60588, 60581, 60574, 60567, 60561, 60554,
+    60547, 60540, 60533, 60526, 60519, 60513, 60506, 60499, 60492, 60485, 60478, 60471, 60464, 60458, 60451, 60444, 60437, 60430, 60423, 60416, 60409, 60402, 60395, 60388, 60381, 60374, 60368, 60361, 60354, 60347, 60340, 60333,
+    60326, 60319, 60312, 60305, 60298, 60291, 60284, 60277, 60270, 60263, 60256, 60249, 60242, 60235, 60228, 60220, 60213, 60206, 60199, 60192, 60185, 60178, 60171, 60164, 60157, 60150, 60143, 60136, 60128, 60121, 60114, 60107,
+    60100, 60093, 60086, 60079, 60071, 60064, 60057, 60050, 60043, 60036, 60028, 60021, 60014, 60007, 60000, 59993, 59985, 59978, 59971, 59964, 59957, 59949, 59942, 59935, 59928, 59920, 59913, 59906, 59899, 59891, 59884, 59877,
+    59870, 59862, 59855, 59848, 59841, 59833, 59826, 59819, 59811, 59804, 59797, 59789, 59782, 59775, 59767, 59760, 59753, 59745, 59738, 59731, 59723, 59716, 59709, 59701, 59694, 59686, 59679, 59672, 59664, 59657, 59650, 59642,
+    59635, 59627, 59620, 59612, 59605, 59598, 59590, 59583, 59575, 59568, 59560, 59553, 59545, 59538, 59531, 59523, 59516, 59508, 59501, 59493, 59486, 59478, 59471, 59463, 59456, 59448, 59441, 59433, 59425, 59418, 59410, 59403,
+    59395, 59388, 59380, 59373, 59365, 59357, 59350, 59342, 59335, 59327, 59320, 59312, 59304, 59297, 59289, 59281, 59274, 59266, 59259, 59251, 59243, 59236, 59228, 59220, 59213, 59205, 59197, 59190, 59182, 59174, 59167, 59159,
+    59151, 59144, 59136, 59128, 59121, 59113, 59105, 59097, 59090, 59082, 59074, 59066, 59059, 59051, 59043, 59035, 59028, 59020, 59012, 59004, 58997, 58989, 58981, 58973, 58965, 58958, 58950, 58942, 58934, 58926, 58919, 58911,
+    58903, 58895, 58887, 58879, 58871, 58864, 58856, 58848, 58840, 58832, 58824, 58816, 58809, 58801, 58793, 58785, 58777, 58769, 58761, 58753, 58745, 58737, 58729, 58722, 58714, 58706, 58698, 58690, 58682, 58674, 58666, 58658,
+    58650, 58642, 58634, 58626, 58618, 58610, 58602, 58594, 58586, 58578, 58570, 58562, 58554, 58546, 58538, 58530, 58522, 58514, 58506, 58498, 58490, 58481, 58473, 58465, 58457, 58449, 58441, 58433, 58425, 58417, 58409, 58401,
+    58393, 58384, 58376, 58368, 58360, 58352, 58344, 58336, 58327, 58319, 58311, 58303, 58295, 58287, 58278, 58270, 58262, 58254, 58246, 58238, 58229, 58221, 58213, 58205, 58197, 58188, 58180, 58172, 58164, 58155, 58147, 58139,
+    58131, 58122, 58114, 58106, 58098, 58089, 58081, 58073, 58064, 58056, 58048, 58040, 58031, 58023, 58015, 58006, 57998, 57990, 57981, 57973, 57965, 57956, 57948, 57940, 57931, 57923, 57915, 57906, 57898, 57890, 57881, 57873,
+    57864, 57856, 57848, 57839, 57831, 57822, 57814, 57806, 57797, 57789, 57780, 57772, 57763, 57755, 57746, 57738, 57730, 57721, 57713, 57704, 57696, 57687, 57679, 57670, 57662, 57653, 57645, 57636, 57628, 57619, 57611, 57602,
+    57594, 57585, 57577, 57568, 57560, 57551, 57542, 57534, 57525, 57517, 57508, 57500, 57491, 57482, 57474, 57465, 57457, 57448, 57439, 57431, 57422, 57414, 57405, 57396, 57388, 57379, 57370, 57362, 57353, 57345, 57336, 57327,
+    57319, 57310, 57301, 57293, 57284, 57275, 57267, 57258, 57249, 57240, 57232, 57223, 57214, 57206, 57197, 57188, 57179, 57171, 57162, 57153, 57144, 57136, 57127, 57118, 57109, 57101, 57092, 57083, 57074, 57066, 57057, 57048,
+    57039, 57030, 57022, 57013, 57004, 56995, 56986, 56977, 56969, 56960, 56951, 56942, 56933, 56924, 56916, 56907, 56898, 56889, 56880, 56871, 56862, 56853, 56844, 56836, 56827, 56818, 56809, 56800, 56791, 56782, 56773, 56764,
+    56755, 56746, 56737, 56729, 56720, 56711, 56702, 56693, 56684, 56675, 56666, 56657, 56648, 56639, 56630, 56621, 56612, 56603, 56594, 56585, 56576, 56567, 56558, 56549, 56540, 56531, 56522, 56513, 56503, 56494, 56485, 56476,
+    56467, 56458, 56449, 56440, 56431, 56422, 56413, 56404, 56395, 56385, 56376, 56367, 56358, 56349, 56340, 56331, 56322, 56312, 56303, 56294, 56285, 56276, 56267, 56257, 56248, 56239, 56230, 56221, 56212, 56202, 56193, 56184,
+    56175, 56166, 56156, 56147, 56138, 56129, 56120, 56110, 56101, 56092, 56083, 56073, 56064, 56055, 56046, 56036, 56027, 56018, 56008, 55999, 55990, 55981, 55971, 55962, 55953, 55943, 55934, 55925, 55915, 55906, 55897, 55887,
+    55878, 55869, 55859, 55850, 55841, 55831, 55822, 55813, 55803, 55794, 55785, 55775, 55766, 55756, 55747, 55738, 55728, 55719, 55709, 55700, 55691, 55681, 55672, 55662, 55653, 55643, 55634, 55624, 55615, 55606, 55596, 55587,
+    55577, 55568, 55558, 55549, 55539, 55530, 55520, 55511, 55501, 55492, 55482, 55473, 55463, 55454, 55444, 55435, 55425, 55416, 55406, 55396, 55387, 55377, 55368, 55358, 55349, 55339, 55330, 55320, 55310, 55301, 55291, 55282,
+    55272, 55262, 55253, 55243, 55234, 55224, 55214, 55205, 55195, 55185, 55176, 55166, 55156, 55147, 55137, 55127, 55118, 55108, 55098, 55089, 55079, 55069, 55060, 55050, 55040, 55031, 55021, 55011, 55002, 54992, 54982, 54972,
+    54963, 54953, 54943, 54933, 54924, 54914, 54904, 54894, 54885, 54875, 54865, 54855, 54846, 54836, 54826, 54816, 54806, 54797, 54787, 54777, 54767, 54757, 54747, 54738, 54728, 54718, 54708, 54698, 54688, 54679, 54669, 54659,
+    54649, 54639, 54629, 54619, 54610, 54600, 54590, 54580, 54570, 54560, 54550, 54540, 54530, 54520, 54511, 54501, 54491, 54481, 54471, 54461, 54451, 54441, 54431, 54421, 54411, 54401, 54391, 54381, 54371, 54361, 54351, 54341,
+    54331, 54321, 54311, 54301, 54291, 54281, 54271, 54261, 54251, 54241, 54231, 54221, 54211, 54201, 54191, 54181, 54171, 54161, 54151, 54141, 54131, 54121, 54110, 54100, 54090, 54080, 54070, 54060, 54050, 54040, 54030, 54020,
+    54009, 53999, 53989, 53979, 53969, 53959, 53949, 53938, 53928, 53918, 53908, 53898, 53888, 53877, 53867, 53857, 53847, 53837, 53827, 53816, 53806, 53796, 53786, 53776, 53765, 53755, 53745, 53735, 53724, 53714, 53704, 53694,
+    53683, 53673, 53663, 53653, 53642, 53632, 53622, 53612, 53601, 53591, 53581, 53570, 53560, 53550, 53540, 53529, 53519, 53509, 53498, 53488, 53478, 53467, 53457, 53447, 53436, 53426, 53416, 53405, 53395, 53384, 53374, 53364,
+    53353, 53343, 53333, 53322, 53312, 53301, 53291, 53281, 53270, 53260, 53249, 53239, 53229, 53218, 53208, 53197, 53187, 53176, 53166, 53155, 53145, 53135, 53124, 53114, 53103, 53093, 53082, 53072, 53061, 53051, 53040, 53030,
+    53019, 53009, 52998, 52988, 52977, 52967, 52956, 52946, 52935, 52925, 52914, 52903, 52893, 52882, 52872, 52861, 52851, 52840, 52830, 52819, 52808, 52798, 52787, 52777, 52766, 52755, 52745, 52734, 52724, 52713, 52702, 52692,
+    52681, 52670, 52660, 52649, 52639, 52628, 52617, 52607, 52596, 52585, 52575, 52564, 52553, 52543, 52532, 52521, 52510, 52500, 52489, 52478, 52468, 52457, 52446, 52436, 52425, 52414, 52403, 52393, 52382, 52371, 52360, 52350,
+    52339, 52328, 52317, 52307, 52296, 52285, 52274, 52263, 52253, 52242, 52231, 52220, 52210, 52199, 52188, 52177, 52166, 52155, 52145, 52134, 52123, 52112, 52101, 52090, 52080, 52069, 52058, 52047, 52036, 52025, 52014, 52004,
+    51993, 51982, 51971, 51960, 51949, 51938, 51927, 51916, 51906, 51895, 51884, 51873, 51862, 51851, 51840, 51829, 51818, 51807, 51796, 51785, 51774, 51763, 51752, 51741, 51730, 51720, 51709, 51698, 51687, 51676, 51665, 51654,
+    51643, 51632, 51621, 51610, 51599, 51588, 51576, 51565, 51554, 51543, 51532, 51521, 51510, 51499, 51488, 51477, 51466, 51455, 51444, 51433, 51422, 51411, 51400, 51388, 51377, 51366, 51355, 51344, 51333, 51322, 51311, 51300,
+    51289, 51277, 51266, 51255, 51244, 51233, 51222, 51211, 51199, 51188, 51177, 51166, 51155, 51144, 51132, 51121, 51110, 51099, 51088, 51076, 51065, 51054, 51043, 51032, 51020, 51009, 50998, 50987, 50975, 50964, 50953, 50942,
+    50931, 50919, 50908, 50897, 50886, 50874, 50863, 50852, 50840, 50829, 50818, 50807, 50795, 50784, 50773, 50761, 50750, 50739, 50727, 50716, 50705, 50694, 50682, 50671, 50660, 50648, 50637, 50625, 50614, 50603, 50591, 50580,
+    50569, 50557, 50546, 50535, 50523, 50512, 50500, 50489, 50478, 50466, 50455, 50443, 50432, 50421, 50409, 50398, 50386, 50375, 50363, 50352, 50341, 50329, 50318, 50306, 50295, 50283, 50272, 50260, 50249, 50237, 50226, 50214,
+    50203, 50191, 50180, 50169, 50157, 50146, 50134, 50122, 50111, 50099, 50088, 50076, 50065, 50053, 50042, 50030, 50019, 50007, 49996, 49984, 49972, 49961, 49949, 49938, 49926, 49915, 49903, 49891, 49880, 49868, 49857, 49845,
+    49833, 49822, 49810, 49799, 49787, 49775, 49764, 49752, 49740, 49729, 49717, 49706, 49694, 49682, 49671, 49659, 49647, 49636, 49624, 49612, 49601, 49589, 49577, 49566, 49554, 49542, 49530, 49519, 49507, 49495, 49484, 49472,
+    49460, 49448, 49437, 49425, 49413, 49401, 49390, 49378, 49366, 49354, 49343, 49331, 49319, 49307, 49296, 49284, 49272, 49260, 49248, 49237, 49225, 49213, 49201, 49189, 49178, 49166, 49154, 49142, 49130, 49119, 49107, 49095,
+    49083, 49071, 49059, 49048, 49036, 49024, 49012, 49000, 48988, 48976, 48964, 48953, 48941, 48929, 48917, 48905, 48893, 48881, 48869, 48857, 48845, 48834, 48822, 48810, 48798, 48786, 48774, 48762, 48750, 48738, 48726, 48714,
+    48702, 48690, 48678, 48666, 48654, 48642, 48630, 48618, 48606, 48594, 48582, 48570, 48558, 48546, 48534, 48522, 48510, 48498, 48486, 48474, 48462, 48450, 48438, 48426, 48414, 48402, 48390, 48378, 48366, 48354, 48342, 48330,
+    48318, 48306, 48294, 48281, 48269, 48257, 48245, 48233, 48221, 48209, 48197, 48185, 48173, 48160, 48148, 48136, 48124, 48112, 48100, 48088, 48076, 48063, 48051, 48039, 48027, 48015, 48003, 47990, 47978, 47966, 47954, 47942,
+    47929, 47917, 47905, 47893, 47881, 47869, 47856, 47844, 47832, 47820, 47807, 47795, 47783, 47771, 47759, 47746, 47734, 47722, 47710, 47697, 47685, 47673, 47660, 47648, 47636, 47624, 47611, 47599, 47587, 47575, 47562, 47550,
+    47538, 47525, 47513, 47501, 47488, 47476, 47464, 47451, 47439, 47427, 47414, 47402, 47390, 47377, 47365, 47353, 47340, 47328, 47316, 47303, 47291, 47279, 47266, 47254, 47241, 47229, 47217, 47204, 47192, 47179, 47167, 47155,
+    47142, 47130, 47117, 47105, 47092, 47080, 47068, 47055, 47043, 47030, 47018, 47005, 46993, 46980, 46968, 46956, 46943, 46931, 46918, 46906, 46893, 46881, 46868, 46856, 46843, 46831, 46818, 46806, 46793, 46781, 46768, 46756,
+    46743, 46731, 46718, 46705, 46693, 46680, 46668, 46655, 46643, 46630, 46618, 46605, 46593, 46580, 46567, 46555, 46542, 46530, 46517, 46504, 46492, 46479, 46467, 46454, 46441, 46429, 46416, 46404, 46391, 46378, 46366, 46353, 46328
+};
+
+void sr_maths_trig(sr_fixed_t a, sr_fixed_t* sina, sr_fixed_t* cosa)
+{
+    assert(a >= 0 && a < SR_FIXED_360);
+    assert(sina != NULL);
+    assert(cosa != NULL);
+
+    // Tables are indexed in 1/64ths of a degree.
+    int16_t _a = a >> (SR_FIXED_SHIFT - 6);
+
+    int16_t t;
+
+    if (_a >= 315 * 64)
+    { /* 2 PI - t */
+        t = 360 * 64 - _a;
+
+        *sina = -sr_sine_table[t];
+        *cosa = sr_cosine_table[t];
+    }
+    else if (_a >= 270 * 64)
+    { /* 3 PI / 2 + t */
+        t = _a - 270 * 64;
+
+        *sina = -sr_cosine_table[t];
+        *cosa = sr_sine_table[t];
+    }
+    else if (_a >= 225 * 64)
+    { /* 3 PI / 2 - t */
+        t = 270 * 64 - _a;
+
+        *sina = -sr_cosine_table[t];
+        *cosa = -sr_sine_table[t];
+    }
+    else if (_a >= 180 * 64)
+    { /* PI + t */
+        t = _a - 180 * 64;
+
+        *sina = -sr_sine_table[t];
+        *cosa = -sr_cosine_table[t];
+    }
+    else if (_a >= 135 * 64)
+    { /* PI - t */
+        t = 180 * 64 - _a;
+
+        *sina = sr_sine_table[t];
+        *cosa = -sr_cosine_table[t];
+    }
+    else if (_a >= 90 * 64)
+    { /* PI / 2 + t */
+        t = _a - 90 * 64;
+
+        *sina = sr_cosine_table[t];
+        *cosa = -sr_sine_table[t];
+    }
+    else if (_a >= 45 * 64)
+    { /* PI / 2 - t */
+        t = 90 * 64 - _a;
+
+        *sina = sr_cosine_table[t];
+        *cosa = sr_sine_table[t];
+    }
+    else if (_a >= 0 * 64)
+    { /* t */
+        t = _a;
+
+        *sina = sr_sine_table[t];
+        *cosa = sr_cosine_table[t];
+    }
+}
+
+sr_fixed_t sr_maths_reciprocal_sqrt(sr_fixed_t n)
+{
+    assert(n >= 0);
+
+    uint32_t r = (uint32_t)n;
+
+    if (r == 0) { return SR_FIXED_MAX; }
+    if (r == 1) { return SR_INT32_TO_FIXED(256); }
+    if (r == 2) { return (sr_fixed_t)0xb504f3; }
+
+    int32_t sh = 0;
+
+    // shift r until 2nd or 3rd bit from top is set, counting number of shifts used.
+    if (r < 0x00008000) { r <<= 16; sh += 16; }
+    if (r < 0x00800000) { r <<= 8; sh += 8; }
+    if (r < 0x08000000) { r <<= 4; sh += 4; }
+    if (r < 0x20000000) { r <<= 2; sh += 2; }
+
+    if (r < 0x40000000)
+    {
+        r = (0xa0000000 - r) >> (22 - (sh >> 1));
+        // multiply by approx sqrt(2)
+        r += r >> 1;
+    }
+    else
+    {
+        r >>= 1;
+        r = (0xa0000000 - r) >> (22 - (sh >> 1));
+    }
+
+    // r is very approximately the reciprocal of sqrt(a)
+    // do a couple of Newton Raphson iterations to get closer.
+    sr_fixed_t u = (sr_fixed_t)r;
+    if (u < SR_FLOAT_TO_FIXED(0.1f))
+    {
+        sr_fixed_t r2 = SR_FIXED_MUL(n, u);
+        r2 = SR_FIXED_MUL(r2, u);
+        r2 = (SR_INT32_TO_FIXED(3) - r2) >> 1; // approximately 1.0
+        u = SR_FIXED_MUL(u, r2);
+
+        r2 = SR_FIXED_MUL(n, u);
+        r2 = SR_FIXED_MUL(r2, u);
+        r2 = (SR_INT32_TO_FIXED(3) - r2) >> 1; // approximately 1.0
+        u = SR_FIXED_MUL(u, r2);
+    }
+    else
+    {
+        sr_fixed_t r2 = SR_FIXED_MUL(u, u);
+        r2 = SR_FIXED_MUL(r2, n);
+        r2 = (SR_INT32_TO_FIXED(3) - r2) >> 1; // approximately 1.0
+        u = SR_FIXED_MUL(u, r2);
+
+        r2 = SR_FIXED_MUL(u, u);
+        r2 = SR_FIXED_MUL(r2, n);
+        r2 = (SR_INT32_TO_FIXED(3) - r2) >> 1; // approximately 1.0
+        u = SR_FIXED_MUL(u, r2);
+    }
+
+    return u;
+}
+
 #endif

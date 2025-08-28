@@ -1,7 +1,4 @@
-#include <stdbool.h>
-#include <string.h>
 #include "sr_backbuffer.h"
-#include "sr_fixed_point.h"
 
 static inline void TR(sr_fixed_t* v, sr_fixed_t tx, sr_fixed_t ty, sr_fixed_t sina, sr_fixed_t cosa)
 {
@@ -177,9 +174,9 @@ void test_shapes(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa)
     uint16_t w = backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1;
     uint16_t h = backbuffer->scissor_y1 - backbuffer->scissor_y0 + 1;
 
-	uint16_t d = (w < h ? w : h) / 5;
-	uint16_t dw = w / d;
-	uint16_t dh = h / d;
+    uint16_t d = (w < h ? w : h) / 5;
+    uint16_t dw = w / d;
+    uint16_t dh = h / d;
 
     uint16_t bw = w / dw;
     uint16_t bh = h / dh;
@@ -187,7 +184,7 @@ void test_shapes(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa)
 
     int16_t gx = SR_FIXED_TO_INT32(w * cosa) * 2 / 5;
     int16_t gy = SR_FIXED_TO_INT32(h * sina) * 2 / 5;
-    
+
     uint16_t checked = sr_scissor_check_rect(backbuffer, gx, gy, dw * bw, dh * bh);
 
     for (int by = 0; by < dh; ++by)
@@ -249,7 +246,7 @@ void test_shapes(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa)
 void test_text(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, const sr_font_t* const font)
 {
     static const char* s = "Hello World!\nSphinx of\nblack quartz\njudge my vow";
-	static uint16_t s_length = 0;
+    static uint16_t s_length = 0;
     static uint16_t s_width = 0;
     static uint16_t s_height = 0;
     if (s_length == 0)
