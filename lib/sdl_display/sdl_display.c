@@ -1,5 +1,4 @@
 #include <assert.h>
-#include "sr_pixel.h"
 #include "sdl_display.h"
 
 typedef struct {

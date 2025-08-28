@@ -1,8 +1,7 @@
 #pragma once
 
 #include <SDL2/SDL.h>
-#include <stdbool.h>
-#include "sr_display.h"
+#include "sr_backbuffer.h"
 
 #ifdef  __cplusplus
 extern "C" {
