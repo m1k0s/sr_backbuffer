@@ -3817,10 +3817,10 @@ void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t length
     if (h == 0) { h = h_actual; }
 
     bool restore_scissor = false;
-    int16_t scissor_x0;
-    int16_t scissor_y0;
-    int16_t scissor_x1;
-    int16_t scissor_y1;
+    int16_t scissor_x0 = 0;
+    int16_t scissor_y0 = 0;
+    int16_t scissor_x1 = 0;
+    int16_t scissor_y1 = 0;
 
     int16_t x0 = x;
     int16_t y0 = y - font->baseline;
