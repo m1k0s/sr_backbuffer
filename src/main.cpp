@@ -14,6 +14,19 @@ static sr_display_t* display = nullptr;
 static sr_backbuffer_t* bitmap = nullptr;
 static sr_backbuffer_t* pixmap = nullptr;
 
+
+static void* allocator_allocate(sr_handle_t data, size_t size)
+{
+    return malloc(size);
+}
+
+static void allocator_free(sr_handle_t data, void* ptr)
+{
+    return free(ptr);
+}
+
+static sr_allocator_t allocator = { .allocate = &allocator_allocate, .free = &allocator_free };
+
 typedef struct
 {
     sr_fixed_t a;
@@ -38,8 +51,6 @@ static void button_init(void)
 
 void setup(void)
 {
-    sr_allocator_t allocator = { &malloc, &free };
-    
     // Serial.begin(115200);
     // delay(3000);
 

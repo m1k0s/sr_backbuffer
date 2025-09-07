@@ -58,14 +58,14 @@ typedef struct
     uint32_t diffuse;
 } light_t;
 
-static void interpolate_line_XYZRGB(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, void* data)
+static void interpolate_line_XYZRGB(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, sr_handle_t data)
 {
     uint16_t pitch = backbuffer->pitch;
     uint8_t* buffer = backbuffer->buffer;
     buffer += pitch * y0;
     buffer += sizeof(sr_pixel_t) * x0;
 
-//    sr_backbuffer_t* zbuffer_pixmap = (sr_backbuffer_t*)data;
+//    sr_backbuffer_t* zbuffer_pixmap = (sr_backbuffer_t*)data.ptr;
 //    sr_pixel_t* zbuffer = (sr_pixel_t*)zbuffer_pixmap->buffer;
 //    zbuffer += zbuffer_pixmap->width * y0;
 //    zbuffer += x0;
@@ -197,9 +197,9 @@ static void render_mesh(sr_backbuffer_t* backbuffer, sr_backbuffer_t* zbuffer, c
     if (transformed_position_count < mesh->position_count)
     {
         transformed_position_count = mesh->position_count;
-        if (transformed_positions != NULL) { backbuffer->allocator.free(transformed_positions); }
+        if (transformed_positions != NULL) { backbuffer->allocator.free(backbuffer->allocator.data, transformed_positions); }
         // Create transformed positions buffer (grows to accommodate largest mesh); leaked...
-        transformed_positions = (sr_fixed_t*)backbuffer->allocator.allocate(sizeof(sr_fixed_t) * transformed_position_count);
+        transformed_positions = (sr_fixed_t*)backbuffer->allocator.allocate(backbuffer->allocator.data, sizeof(sr_fixed_t) * transformed_position_count);
     }
 
     const uint16_t transformed_normal_size = 3;
@@ -208,9 +208,9 @@ static void render_mesh(sr_backbuffer_t* backbuffer, sr_backbuffer_t* zbuffer, c
     if (transformed_normal_count < mesh->normal_count)
     {
         transformed_normal_count = mesh->normal_count;
-        if (transformed_normals != NULL) { backbuffer->allocator.free(transformed_normals); }
+        if (transformed_normals != NULL) { backbuffer->allocator.free(backbuffer->allocator.data, transformed_normals); }
         // Create transformed normals buffer (grows to accommodate largest mesh); leaked...
-        transformed_normals = (sr_fixed_t*)backbuffer->allocator.allocate(sizeof(sr_fixed_t) * transformed_normal_count);
+        transformed_normals = (sr_fixed_t*)backbuffer->allocator.allocate(backbuffer->allocator.data, sizeof(sr_fixed_t) * transformed_normal_count);
     }
 
     // The vertex size that we need to produce, ultimately needs to make sense for
@@ -229,9 +229,9 @@ static void render_mesh(sr_backbuffer_t* backbuffer, sr_backbuffer_t* zbuffer, c
     if (vertex_count < mesh_vertex_count)
     {
         vertex_count = mesh_vertex_count;
-        if (vertices != NULL) { backbuffer->allocator.free(vertices); }
+        if (vertices != NULL) { backbuffer->allocator.free(backbuffer->allocator.data, vertices); }
         // Create projected vertex buffer (grows to accommodate largest mesh); leaked...
-        vertices = (sr_fixed_t*)backbuffer->allocator.allocate(sizeof(sr_fixed_t) * vertex_count);
+        vertices = (sr_fixed_t*)backbuffer->allocator.allocate(backbuffer->allocator.data, sizeof(sr_fixed_t) * vertex_count);
     }
 
     sr_fixed_t x0 = SR_INT32_TO_FIXED(backbuffer->scissor_x1) + 1;
@@ -310,7 +310,7 @@ static void render_mesh(sr_backbuffer_t* backbuffer, sr_backbuffer_t* zbuffer, c
                 const sr_fixed_t* V1 = &vertices[i1 + projected_position_offset];
                 assert(i2 + projected_position_offset < vertex_count);
                 const sr_fixed_t* V2 = &vertices[i2 + projected_position_offset];
-                sr_interpolate_triangle(backbuffer, checked, mesh_vertex_size, V0, V1, V2, &interpolate_line_XYZRGB, zbuffer);
+                sr_interpolate_triangle(backbuffer, checked, mesh_vertex_size, V0, V1, V2, &interpolate_line_XYZRGB, (sr_handle_t){ .ptr = zbuffer });
             }
 
             if (++j == mesh->strips_count) { break; }
