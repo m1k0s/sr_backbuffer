@@ -14,7 +14,7 @@ static void sdl_display_destroy(sr_display_t* display)
     sr_backbuffer_destroy(display->backbuffer);
     display->backbuffer = NULL;
 
-    sdl_display_t* sdl_display = (sdl_display_t*)display->data;
+    sdl_display_t* sdl_display = (sdl_display_t*)display->data.ptr;
     assert(sdl_display != NULL);
 
     assert(sdl_display->texture != NULL);
@@ -25,8 +25,8 @@ static void sdl_display_destroy(sr_display_t* display)
     SDL_DestroyWindow(sdl_display->window);
 
     assert(display->allocator.free != NULL);
-    display->allocator.free(sdl_display);
-    display->data = NULL;
+    display->allocator.free(display->allocator.data, sdl_display);
+    display->data.ptr = NULL;
 
     SDL_Quit();
 }
@@ -38,7 +38,7 @@ static void sdl_display_present(sr_display_t* display)
     sr_backbuffer_t* backbuffer = display->backbuffer;
     assert(backbuffer != NULL);
 
-    sdl_display_t* sdl_display = (sdl_display_t*)display->data;
+    sdl_display_t* sdl_display = (sdl_display_t*)display->data.ptr;
     assert(sdl_display != NULL);
 
     assert(sdl_display->renderer != NULL);
@@ -64,7 +64,7 @@ sr_display_t* sdl_display_create(const char* name, uint16_t width, uint16_t heig
     }
 
     assert(allocator.allocate != NULL);
-    sdl_display_t* sdl_display = (sdl_display_t*)allocator.allocate(sizeof(sdl_display_t));
+    sdl_display_t* sdl_display = (sdl_display_t*)allocator.allocate(allocator.data, sizeof(sdl_display_t));
     assert(sdl_display != NULL);
 
     SDL_SetHint(SDL_HINT_VIDEO_HIGHDPI_DISABLED, "0");
@@ -105,7 +105,7 @@ sr_display_t* sdl_display_create(const char* name, uint16_t width, uint16_t heig
     display->backbuffer = sr_pixmap_create(width, height, NULL, allocator, allocator);
     assert(display->backbuffer != NULL);
 
-    display->data = sdl_display;
+    display->data.ptr = sdl_display;
     display->rotation = rotation;
 
     return display;

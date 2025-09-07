@@ -14,6 +14,19 @@ static sr_display_t* display = nullptr;
 static sr_backbuffer_t* bitmap = nullptr;
 static sr_backbuffer_t* pixmap = nullptr;
 
+
+static void* allocator_allocate(sr_handle_t data, size_t size)
+{
+    return malloc(size);
+}
+
+static void allocator_free(sr_handle_t data, void* ptr)
+{
+    return free(ptr);
+}
+
+static sr_allocator_t allocator = { .allocate = &allocator_allocate, .free = &allocator_free };
+
 typedef struct
 {
     sr_fixed_t a;
@@ -33,11 +46,8 @@ void state_interpolate(state_t* interpolated, const state_t* previous, const sta
 static void button_init(void)
 {
 }
-
 void setup(void)
 {
-    sr_allocator_t allocator = { &malloc, &free };
-    
     button_init();
 
     display = sdl_display_create(SCREEN_NAME, SCREEN_WIDTH, SCREEN_HEIGHT, display_rotation, allocator);
@@ -221,7 +231,7 @@ int main(int argc, char* args[])
     for (;;)
     {
 //        if (sdl_event_pump())
-        if (nk_sdl_event_pump((SDL_Window*)display->data))
+        if (nk_sdl_event_pump((SDL_Window*)display->data.ptr))
         {
             break;
         }

@@ -35,13 +35,22 @@ extern "C" {
 #endif
 
 /**
+ *  The handle type.
+ */
+typedef union
+{
+    void* ptr;
+    size_t id;
+} sr_handle_t;
+
+/**
  *  The allocator.
  */
 typedef struct
 {
-    void* (*allocate)(size_t);  ///< Function pointer used to allocate memory
-    void (*free)(void*);        ///< Function pointer used to free any allocated memory
-    void* data;                 ///< Optional data pointer that can be used by the allocator
+    sr_handle_t data;                        ///< Optional data pointer that can be used by the allocator
+    void* (*allocate)(sr_handle_t, size_t);  ///< Function pointer used to allocate memory
+    void (*free)(sr_handle_t, void*);        ///< Function pointer used to free any allocated memory
 } sr_allocator_t;
 
 /**
@@ -1208,7 +1217,7 @@ static inline void sr_interpolator_fixed_step8(sr_interpolator_fixed_t* i)
  *  @param i    the interpolator.
  *  @param data the scanline function internal data pointer.
  */
-typedef void (*sr_interpolate_scanline_t)(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, void* data);
+typedef void (*sr_interpolate_scanline_t)(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, sr_handle_t data);
 
 /**
  *  Scanline function for interpolating RGBA (pre-multiplied alpha) fixed-point color data while alpha blending with the backbuffer.
@@ -1219,7 +1228,7 @@ typedef void (*sr_interpolate_scanline_t)(sr_backbuffer_t* backbuffer, int16_t x
  *  @param i    the interpolator.
  *  @param data the scanline function internal data pointer.
  */
-void sr_interpolate_line_XYRGBA_premult(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, void* data);
+void sr_interpolate_line_XYRGBA_premult(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, sr_handle_t data);
 
 /**
  *  Scanline function for interpolating RGB fixed-point color data to the backbuffer.
@@ -1230,7 +1239,7 @@ void sr_interpolate_line_XYRGBA_premult(sr_backbuffer_t* backbuffer, int16_t x0,
  *  @param i    the interpolator.
  *  @param data the scanline function internal data pointer.
  */
-void sr_interpolate_line_XYRGB(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, void* data);
+void sr_interpolate_line_XYRGB(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, sr_handle_t data);
 
 /**
  *  Scanline function for splatting "solid" color data to the backbuffer.
@@ -1241,7 +1250,7 @@ void sr_interpolate_line_XYRGB(sr_backbuffer_t* backbuffer, int16_t x0, int16_t 
  *  @param i    the interpolator.
  *  @param color the scanline function internal data pointer; this is the fill color (pixel_t).
  */
-void sr_interpolate_line_XY_color(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, void* color);
+void sr_interpolate_line_XY_color(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, sr_handle_t color);
 
 /**
  *  Draw a filled triangle.
@@ -1254,7 +1263,7 @@ void sr_interpolate_line_XY_color(sr_backbuffer_t* backbuffer, int16_t x0, int16
  *  @param interpolate_scanline the scanline function pointer.
  *  @param data the scanline function internal data pointer.
  */
-void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t n, const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2, sr_interpolate_scanline_t interpolate_scanline, void* data);
+void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t n, const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2, sr_interpolate_scanline_t interpolate_scanline, sr_handle_t data);
 
 /**
  *  Display rotation.
@@ -1272,7 +1281,7 @@ typedef enum
  */
 typedef struct sr_display_t
 {
-    void* data;                             ///< Display internal data.
+    sr_handle_t data;                       ///< Display internal data.
     sr_backbuffer_t* backbuffer;            ///< Display backbuffer.
     sr_display_rotation_t rotation;         ///< Display rotation.
 
@@ -1650,7 +1659,7 @@ static inline void sr_interpolator_fixed_xy_long_step(sr_interpolator_fixed_xy_t
     }
 }
 
-void sr_interpolate_line_XYRGBA_premult(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, void* data)
+void sr_interpolate_line_XYRGBA_premult(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, sr_handle_t data)
 {
     assert(backbuffer != NULL);
     uint16_t pitch = backbuffer->pitch;
@@ -1666,7 +1675,7 @@ void sr_interpolate_line_XYRGBA_premult(sr_backbuffer_t* backbuffer, int16_t x0,
     }
 }
 
-void sr_interpolate_line_XYRGB(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, void* data)
+void sr_interpolate_line_XYRGB(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, sr_handle_t data)
 {
     assert(backbuffer != NULL);
     uint16_t pitch = backbuffer->pitch;
@@ -1682,7 +1691,7 @@ void sr_interpolate_line_XYRGB(sr_backbuffer_t* backbuffer, int16_t x0, int16_t 
     }
 }
 
-void sr_interpolate_line_XY_color(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, void* data)
+void sr_interpolate_line_XY_color(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, sr_handle_t data)
 {
     assert(backbuffer != NULL);
 
@@ -1692,7 +1701,7 @@ void sr_interpolate_line_XY_color(sr_backbuffer_t* backbuffer, int16_t x0, int16
     assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1 + 1);
     assert(y0 >= backbuffer->scissor_y0 && y0 <= backbuffer->scissor_y1);
 
-    sr_pixel_t color = (sr_pixel_t)(size_t)data;
+    sr_pixel_t color = (sr_pixel_t)data.id;
 
     uint8_t* buffer = backbuffer->buffer;
     buffer += backbuffer->pitch * y0;
@@ -1719,7 +1728,7 @@ sr_backbuffer_t* sr_bitmap_create(uint16_t w, uint16_t h, uint8_t* bitmap_data, 
     if (w == 0 || h == 0) { return NULL; }
 
     assert(allocator.allocate != NULL);
-    sr_backbuffer_t* bitmap = (sr_backbuffer_t*)allocator.allocate(sizeof(sr_backbuffer_t));
+    sr_backbuffer_t* bitmap = (sr_backbuffer_t*)allocator.allocate(allocator.data, sizeof(sr_backbuffer_t));
     assert(bitmap != NULL);
 
     bitmap->width = w;
@@ -1737,7 +1746,7 @@ sr_backbuffer_t* sr_bitmap_create(uint16_t w, uint16_t h, uint8_t* bitmap_data, 
     else
     {
         assert(backbuffer_allocator.allocate != NULL);
-        bitmap->buffer = (uint8_t*)backbuffer_allocator.allocate(bitmap->pitch * bitmap->height);
+        bitmap->buffer = (uint8_t*)backbuffer_allocator.allocate(backbuffer_allocator.data, bitmap->pitch * bitmap->height);
         assert(bitmap->buffer != NULL);
     }
 
@@ -1751,7 +1760,7 @@ sr_backbuffer_t* sr_pixmap_create(uint16_t w, uint16_t h, uint8_t* pixmap_data, 
     if (w == 0 || h == 0) { return NULL; }
 
     assert(allocator.allocate != NULL);
-    sr_backbuffer_t* pixmap = (sr_backbuffer_t*)allocator.allocate(sizeof(sr_backbuffer_t));
+    sr_backbuffer_t* pixmap = (sr_backbuffer_t*)allocator.allocate(allocator.data, sizeof(sr_backbuffer_t));
     assert(pixmap != NULL);
 
     pixmap->width = w;
@@ -1772,7 +1781,7 @@ sr_backbuffer_t* sr_pixmap_create(uint16_t w, uint16_t h, uint8_t* pixmap_data, 
     else
     {
         assert(backbuffer_allocator.allocate != NULL);
-        pixmap->buffer = (uint8_t*)backbuffer_allocator.allocate(pixmap->pitch * pixmap->height);
+        pixmap->buffer = (uint8_t*)backbuffer_allocator.allocate(backbuffer_allocator.data, pixmap->pitch * pixmap->height);
         assert(pixmap->buffer != NULL);
     }
 
@@ -1789,11 +1798,11 @@ void sr_backbuffer_destroy(sr_backbuffer_t* backbuffer)
     {
         assert(backbuffer->buffer != NULL);
         assert(backbuffer->backbuffer_allocator.free != NULL);
-        backbuffer->backbuffer_allocator.free(backbuffer->buffer);
+        backbuffer->backbuffer_allocator.free(backbuffer->backbuffer_allocator.data, backbuffer->buffer);
     }
 
     assert(backbuffer->allocator.free != NULL);
-    backbuffer->allocator.free(backbuffer);
+    backbuffer->allocator.free(backbuffer->allocator.data, backbuffer);
 }
 
 void sr_scissor_reset(sr_backbuffer_t* backbuffer)
@@ -2995,10 +3004,10 @@ void sr_fill_triangle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0,
     sr_fixed_t v0[2] = { SR_INT32_TO_FIXED(x0), SR_INT32_TO_FIXED(y0) };
     sr_fixed_t v1[2] = { SR_INT32_TO_FIXED(x1), SR_INT32_TO_FIXED(y1) };
     sr_fixed_t v2[2] = { SR_INT32_TO_FIXED(x2), SR_INT32_TO_FIXED(y2) };
-    sr_interpolate_triangle(backbuffer, checked, 2, v0, v1, v2, &sr_interpolate_line_XY_color, (void*)(size_t)color);
+    sr_interpolate_triangle(backbuffer, checked, 2, v0, v1, v2, &sr_interpolate_line_XY_color, (sr_handle_t){ .id = (size_t)color });
 }
 
-static int16_t sr_interpolate_fixed_xy_pair_noclip(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t height, sr_interpolator_fixed_xy_t* i0, sr_interpolator_fixed_xy_t* i1, sr_interpolate_scanline_t interpolate_scanline, void* data)
+static int16_t sr_interpolate_fixed_xy_pair_noclip(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t height, sr_interpolator_fixed_xy_t* i0, sr_interpolator_fixed_xy_t* i1, sr_interpolate_scanline_t interpolate_scanline, sr_handle_t data)
 {
     if (height <= 0) { return 0; }
 
@@ -3041,7 +3050,7 @@ static int16_t sr_interpolate_fixed_xy_pair_noclip(sr_backbuffer_t* backbuffer, 
     return 0;
 }
 
-static int16_t sr_interpolate_fixed_xy_pair(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t height, sr_interpolator_fixed_xy_t* i0, sr_interpolator_fixed_xy_t* i1, sr_interpolate_scanline_t interpolate_scanline, void* data)
+static int16_t sr_interpolate_fixed_xy_pair(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t height, sr_interpolator_fixed_xy_t* i0, sr_interpolator_fixed_xy_t* i1, sr_interpolate_scanline_t interpolate_scanline, sr_handle_t data)
 {
     if (height <= 0) { return 0; }
 
@@ -3131,7 +3140,7 @@ void sr_fill_rect_multi_color(sr_backbuffer_t* backbuffer, uint16_t checked, int
     uint16_t clip = sr_scissor_test_rect(backbuffer, &checked, x0, y0, x1, y1);
     if (clip == SR_CLIP_CHECKED_ALL) { return; }
 
-    int16_t (*interpolate_pair)(sr_backbuffer_t*, uint16_t, int16_t, sr_interpolator_fixed_xy_t*, sr_interpolator_fixed_xy_t*, sr_interpolate_scanline_t, void*);
+    int16_t (*interpolate_pair)(sr_backbuffer_t*, uint16_t, int16_t, sr_interpolator_fixed_xy_t*, sr_interpolator_fixed_xy_t*, sr_interpolate_scanline_t, sr_handle_t);
     if (clip != SR_CLIP_CHECKED_NONE)
     {
         interpolate_pair = &sr_interpolate_fixed_xy_pair;
@@ -3184,7 +3193,7 @@ void sr_fill_rect_multi_color(sr_backbuffer_t* backbuffer, uint16_t checked, int
 
     sr_interpolator_fixed_xy_t left; sr_interpolator_fixed_xy_initialize(&left, n, left0, left1);
     sr_interpolator_fixed_xy_t right; sr_interpolator_fixed_xy_initialize(&right, n, right0, right1);
-    interpolate_pair(backbuffer, checked, h, &left, &right, interpolate, NULL);
+    interpolate_pair(backbuffer, checked, h, &left, &right, interpolate, (sr_handle_t){ .ptr = NULL });
 }
 
 static inline void sr_interpolate_edge_intersect(sr_fixed_t* v, const sr_fixed_t* v0, const sr_fixed_t* v1, sr_fixed_t b0, sr_fixed_t b1, uint16_t n)
@@ -3214,7 +3223,7 @@ static inline void sr_interpolate_edge_intersect(sr_fixed_t* v, const sr_fixed_t
     }
 }
 
-static bool sr_interpolate_triangle_clip(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t n, const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2, sr_fixed_t b0, sr_fixed_t b1, sr_fixed_t b2, sr_interpolate_scanline_t interpolate_scanline, void* data)
+static bool sr_interpolate_triangle_clip(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t n, const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2, sr_fixed_t b0, sr_fixed_t b1, sr_fixed_t b2, sr_interpolate_scanline_t interpolate_scanline, sr_handle_t data)
 {
     // From measurements this is faster than Sutherland-Hodgman despite the recursion.
     // Most likely because we avoid a lot of copying of vertices.
@@ -3254,7 +3263,7 @@ static bool sr_interpolate_triangle_clip(sr_backbuffer_t* backbuffer, uint16_t c
     return true;
 }
 
-static void sr_interpolate_triangle_noclip(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t n, const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2, sr_interpolate_scanline_t interpolate_scanline, void* data)
+static void sr_interpolate_triangle_noclip(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t n, const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2, sr_interpolate_scanline_t interpolate_scanline, sr_handle_t data)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
@@ -3339,7 +3348,7 @@ static void sr_interpolate_triangle_noclip(sr_backbuffer_t* backbuffer, uint16_t
 #endif
 }
 
-void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t n, const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2, sr_interpolate_scanline_t interpolate_scanline, void* data)
+void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t n, const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2, sr_interpolate_scanline_t interpolate_scanline, sr_handle_t data)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
@@ -3464,14 +3473,14 @@ void sr_fill_polygon(sr_backbuffer_t* backbuffer, uint16_t checked, const int16_
     }
 }
 
-static void sr_interpolate_line_XYUV_bitmap(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, void* data)
+static void sr_interpolate_line_XYUV_bitmap(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, sr_handle_t data)
 {
     uint16_t pitch = backbuffer->pitch;
     uint8_t* buffer = backbuffer->buffer;
     buffer += pitch * y0;
     buffer += sizeof(sr_pixel_t) * x0;
 
-    sr_image_interpolation_info_t* info = (sr_image_interpolation_info_t*)data;
+    sr_image_interpolation_info_t* info = (sr_image_interpolation_info_t*)data.ptr;
     sr_backbuffer_t* bitmap = (sr_backbuffer_t*)info->image;
     sr_pixel_t color = info->color;
     uint16_t src_pitch = bitmap->pitch;
@@ -3497,14 +3506,14 @@ static void sr_interpolate_line_XYUV_bitmap(sr_backbuffer_t* backbuffer, int16_t
     }
 }
 
-static void sr_interpolate_line_XYUV_pixmap(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, void* data)
+static void sr_interpolate_line_XYUV_pixmap(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, sr_handle_t data)
 {
     uint16_t pitch = backbuffer->pitch;
     uint8_t* buffer = backbuffer->buffer;
     buffer += pitch * y0;
     buffer += sizeof(sr_pixel_t) * x0;
 
-    sr_image_interpolation_info_t* info = (sr_image_interpolation_info_t*)data;
+    sr_image_interpolation_info_t* info = (sr_image_interpolation_info_t*)data.ptr;
     sr_backbuffer_t* pixmap = (sr_backbuffer_t*)info->image;
     uint16_t src_pitch = pixmap->pitch;
     uint8_t* src = pixmap->buffer;
@@ -3524,14 +3533,14 @@ static void sr_interpolate_line_XYUV_pixmap(sr_backbuffer_t* backbuffer, int16_t
     }
 }
 
-static void sr_interpolate_line_XYUV_pixmap_bilinear(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, void* data)
+static void sr_interpolate_line_XYUV_pixmap_bilinear(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, sr_handle_t data)
 {
     uint16_t pitch = backbuffer->pitch;
     uint8_t* buffer = backbuffer->buffer;
     buffer += pitch * y0;
     buffer += sizeof(sr_pixel_t) * x0;
 
-    sr_image_interpolation_info_t* info = (sr_image_interpolation_info_t*)data;
+    sr_image_interpolation_info_t* info = (sr_image_interpolation_info_t*)data.ptr;
     sr_backbuffer_t* pixmap = (sr_backbuffer_t*)info->image;
     uint16_t src_pitch = pixmap->pitch;
     uint8_t* src0 = pixmap->buffer;
@@ -3583,7 +3592,7 @@ static void sr_interpolate_image(sr_backbuffer_t* backbuffer, uint16_t checked, 
     uint16_t clip = sr_scissor_test_rect(backbuffer, &checked, x0, y0, x1, y1);
     if (clip == SR_CLIP_CHECKED_ALL) { return; }
 
-    int16_t (*interpolate_pair)(sr_backbuffer_t*, uint16_t, int16_t, sr_interpolator_fixed_xy_t*, sr_interpolator_fixed_xy_t*, sr_interpolate_scanline_t, void*);
+    int16_t (*interpolate_pair)(sr_backbuffer_t*, uint16_t, int16_t, sr_interpolator_fixed_xy_t*, sr_interpolator_fixed_xy_t*, sr_interpolate_scanline_t, sr_handle_t);
     if (clip != SR_CLIP_CHECKED_NONE)
     {
         interpolate_pair = &sr_interpolate_fixed_xy_pair;
@@ -3612,7 +3621,7 @@ static void sr_interpolate_image(sr_backbuffer_t* backbuffer, uint16_t checked, 
     sr_interpolator_fixed_xy_t left; sr_interpolator_fixed_xy_initialize(&left, sizeof(left0) / sizeof(left0[0]), left0, left1);
     sr_interpolator_fixed_xy_t right; sr_interpolator_fixed_xy_initialize(&right, sizeof(right0) / sizeof(right0[0]), right0, right1);
 
-    interpolate_pair(backbuffer, checked, left.i.s[1], &left, &right, interpolate_scanline, info);
+    interpolate_pair(backbuffer, checked, left.i.s[1], &left, &right, interpolate_scanline, (sr_handle_t){ .ptr = info });
 }
 
 static inline void sr_bit_blit_line_noclip(sr_pixel_t* dst, uint16_t dst_w, uint8_t* src, uint8_t src8_start_mask, sr_pixel_t color)
@@ -3727,7 +3736,7 @@ void sr_draw_image(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int
         return;
     }
 
-    void (*interpolate_line)(sr_backbuffer_t*, int16_t, int16_t, int16_t, sr_interpolator_fixed_t*, void*) = (image->type & sr_backbuffer_type_pixmap) != 0 ? &sr_interpolate_line_XYUV_pixmap : &sr_interpolate_line_XYUV_bitmap;
+    void (*interpolate_line)(sr_backbuffer_t*, int16_t, int16_t, int16_t, sr_interpolator_fixed_t*, sr_handle_t) = (image->type & sr_backbuffer_type_pixmap) != 0 ? &sr_interpolate_line_XYUV_pixmap : &sr_interpolate_line_XYUV_bitmap;
     sr_image_interpolation_info_t info = { image, color };
     sr_interpolate_image(backbuffer, checked, x0, y0, x1 + 1, y1 + 1, interpolate_line, &info);
 }
@@ -3956,7 +3965,7 @@ void sr_font_text_size(const sr_font_t* const font, uint16_t length, const char*
 sr_display_t* sr_display_create(sr_display_destroy_t destroy, sr_display_present_t present, sr_allocator_t allocator)
 {
     assert(allocator.allocate != NULL);
-    sr_display_t* display = (sr_display_t*)allocator.allocate(sizeof(sr_display_t));
+    sr_display_t* display = (sr_display_t*)allocator.allocate(allocator.data, sizeof(sr_display_t));
     assert(display != NULL);
     display->destroy = destroy;
     display->present = present;
@@ -3970,7 +3979,7 @@ void sr_display_destroy(sr_display_t* display)
     assert(display->destroy != NULL);
     display->destroy(display);
     assert(display->allocator.free != NULL);
-    display->allocator.free(display);
+    display->allocator.free(display->allocator.data, display);
 }
 
 void sr_display_present(sr_display_t* display)
