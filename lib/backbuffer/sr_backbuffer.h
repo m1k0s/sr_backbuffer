@@ -48,7 +48,7 @@ typedef union
  */
 typedef struct
 {
-    sr_handle_t data;                        ///< Optional data pointer that can be used by the allocator
+    sr_handle_t data;                        ///< Optional data handle that can be used by the allocator
     void* (*allocate)(sr_handle_t, size_t);  ///< Function pointer used to allocate memory
     void (*free)(sr_handle_t, void*);        ///< Function pointer used to free any allocated memory
 } sr_allocator_t;
@@ -719,7 +719,7 @@ void sr_scissor(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w, u
 
 /**
  *  Check the supplied rect against the backbuffer scissor rect and compute a check mask
- *  that can be passed to subsequence draw calls that are known to be fully contained in
+ *  that can be passed to subsequent draw calls that are known to be fully contained in
  *  the supplied rect.
  *  The mask is used to optimise clipping checks against the sides of the scissor rect.
  *  \note If used incorrectly, subsequent draw calls will likely cause asserts in DEBUG
@@ -1215,7 +1215,7 @@ static inline void sr_interpolator_fixed_step8(sr_interpolator_fixed_t* i)
  *  @param y0   the scanline y coordinate.
  *  @param x1   the scanline right x coordinate.
  *  @param i    the interpolator.
- *  @param data the scanline function internal data pointer.
+ *  @param data the scanline function internal data handle.
  */
 typedef void (*sr_interpolate_scanline_t)(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, sr_handle_t data);
 
@@ -1226,7 +1226,7 @@ typedef void (*sr_interpolate_scanline_t)(sr_backbuffer_t* backbuffer, int16_t x
  *  @param y0   the scanline y coordinate.
  *  @param x1   the scanline right x coordinate.
  *  @param i    the interpolator.
- *  @param data the scanline function internal data pointer.
+ *  @param data the scanline function internal data handle.
  */
 void sr_interpolate_line_XYRGBA_premult(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, sr_handle_t data);
 
@@ -1237,7 +1237,7 @@ void sr_interpolate_line_XYRGBA_premult(sr_backbuffer_t* backbuffer, int16_t x0,
  *  @param y0   the scanline y coordinate.
  *  @param x1   the scanline right x coordinate.
  *  @param i    the interpolator.
- *  @param data the scanline function internal data pointer.
+ *  @param data the scanline function internal data handle.
  */
 void sr_interpolate_line_XYRGB(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, sr_handle_t data);
 
@@ -1248,9 +1248,9 @@ void sr_interpolate_line_XYRGB(sr_backbuffer_t* backbuffer, int16_t x0, int16_t 
  *  @param y0   the scanline y coordinate.
  *  @param x1   the scanline right x coordinate.
  *  @param i    the interpolator.
- *  @param color the scanline function internal data pointer; this is the fill color (pixel_t).
+ *  @param data the scanline function internal data handle; this is the fill color (pixel_t).
  */
-void sr_interpolate_line_XY_color(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, sr_handle_t color);
+void sr_interpolate_line_XY_color(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, sr_handle_t data);
 
 /**
  *  Draw a filled triangle.
@@ -1261,7 +1261,7 @@ void sr_interpolate_line_XY_color(sr_backbuffer_t* backbuffer, int16_t x0, int16
  *  @param v1   the second vertex interpolation vector.
  *  @param v2   the third vertex interpolation vector.
  *  @param interpolate_scanline the scanline function pointer.
- *  @param data the scanline function internal data pointer.
+ *  @param data the scanline function internal data handle.
  */
 void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t n, const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2, sr_interpolate_scanline_t interpolate_scanline, sr_handle_t data);
 
