@@ -24,7 +24,7 @@ static void allocator_free(sr_handle_t data, void* ptr)
     return free(ptr);
 }
 
-sr_allocator_t allocator = { .allocate = &allocator_allocate, .free = &allocator_free };
+static sr_allocator_t allocator = { .allocate = &allocator_allocate, .free = &allocator_free };
 
 typedef struct
 {
