@@ -2,7 +2,7 @@
 static void
 calculator(struct nk_context *ctx)
 {
-    if (nk_begin(ctx, "Calculator", nk_rect(100, 10, 130, 180),
+    if (nk_begin(ctx, "Calculator", nk_rect(10, 10, 130, 180),
         NK_WINDOW_BORDER|NK_WINDOW_NO_SCROLLBAR/*|NK_WINDOW_MOVABLE|NK_WINDOW_MINIMIZABLE|NK_WINDOW_TITLE*/))
     {
         static int set = 0, prev = 0, op = 0;
