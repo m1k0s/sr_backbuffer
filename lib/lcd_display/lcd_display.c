@@ -4,16 +4,18 @@
 #include "lcd_display.h"
 #include "lcd.h"
 
-static void* dma_allocate(size_t size)
+static void* dma_allocate(sr_handle_t data, size_t size)
 {
     return heap_caps_malloc(size, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
 }
 
-static void dma_free(void* ptr)
+static void dma_free(sr_handle_t data, void* ptr)
 {
     assert(ptr != NULL);
     heap_caps_free(ptr);
 }
+
+static sr_allocator_t dma_allocator = { .allocate = &dma_allocate, .free = &dma_free };
 
 static void lcd_display_destroy(sr_display_t* display)
 {
@@ -50,7 +52,6 @@ sr_display_t* lcd_display_create(sr_display_rotation_t rotation, sr_allocator_t 
     sr_display_t* display = sr_display_create(&lcd_display_destroy, &lcd_display_present, allocator);
     assert(display != NULL);
 
-    sr_allocator_t dma_allocator = { &dma_allocate, &dma_free };
     display->backbuffer = sr_pixmap_create(width, height, NULL, allocator, dma_allocator);
     assert(display->backbuffer != NULL);
 

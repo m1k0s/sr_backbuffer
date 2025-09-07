@@ -41,7 +41,7 @@ void test_interpolation(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
 //            SR_FIXED_TO_INT32(v2[0]), SR_FIXED_TO_INT32(v2[1]),
 //            SR_PIXEL_BLUE);
 
-    sr_interpolate_triangle(backbuffer, SR_CLIP_CHECKED_NONE, sizeof(v0) / sizeof(v0[0]), v0, v1, v2, &sr_interpolate_line_XYRGB, NULL);
+    sr_interpolate_triangle(backbuffer, SR_CLIP_CHECKED_NONE, sizeof(v0) / sizeof(v0[0]), v0, v1, v2, &sr_interpolate_line_XYRGB, (sr_handle_t){ .ptr = NULL });
 }
 
 void test_arcs(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa)
