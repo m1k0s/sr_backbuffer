@@ -434,7 +434,7 @@ overview(struct nk_context *ctx)
                 }
                 /* progressbar combobox */
                 sum = prog_a + prog_b + prog_c + prog_d;
-                snprintf(buffer, sizeof(buffer), "%lu", sum);
+                snprintf(buffer, sizeof(buffer), "%zu", sum);
                 if (nk_combo_begin_label(ctx, buffer, nk_vec2(200,200))) {
                     nk_layout_row_dynamic(ctx, 30, 1);
                     nk_progress(ctx, &prog_a, 100, NK_MODIFIABLE);
