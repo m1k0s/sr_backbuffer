@@ -6,3 +6,4 @@ lib/backbuffer
 lib/lcd
 -I
 lib/lcd_display
+-DSR_BACKBUFFER_IMPLEMENTATION
