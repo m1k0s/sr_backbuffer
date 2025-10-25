@@ -48,7 +48,7 @@ typedef union
  */
 typedef struct
 {
-    sr_handle_t data;                        ///< Optional data pointer that can be used by the allocator
+    sr_handle_t data;                        ///< Optional data handle that can be used by the allocator
     void* (*allocate)(sr_handle_t, size_t);  ///< Function pointer used to allocate memory
     void (*free)(sr_handle_t, void*);        ///< Function pointer used to free any allocated memory
 } sr_allocator_t;
@@ -719,7 +719,7 @@ void sr_scissor(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w, u
 
 /**
  *  Check the supplied rect against the backbuffer scissor rect and compute a check mask
- *  that can be passed to subsequence draw calls that are known to be fully contained in
+ *  that can be passed to subsequent draw calls that are known to be fully contained in
  *  the supplied rect.
  *  The mask is used to optimise clipping checks against the sides of the scissor rect.
  *  \note If used incorrectly, subsequent draw calls will likely cause asserts in DEBUG
@@ -1215,7 +1215,7 @@ static inline void sr_interpolator_fixed_step8(sr_interpolator_fixed_t* i)
  *  @param y0   the scanline y coordinate.
  *  @param x1   the scanline right x coordinate.
  *  @param i    the interpolator.
- *  @param data the scanline function internal data pointer.
+ *  @param data the scanline function internal data handle.
  */
 typedef void (*sr_interpolate_scanline_t)(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, sr_handle_t data);
 
@@ -1226,7 +1226,7 @@ typedef void (*sr_interpolate_scanline_t)(sr_backbuffer_t* backbuffer, int16_t x
  *  @param y0   the scanline y coordinate.
  *  @param x1   the scanline right x coordinate.
  *  @param i    the interpolator.
- *  @param data the scanline function internal data pointer.
+ *  @param data the scanline function internal data handle.
  */
 void sr_interpolate_line_XYRGBA_premult(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, sr_handle_t data);
 
@@ -1237,7 +1237,7 @@ void sr_interpolate_line_XYRGBA_premult(sr_backbuffer_t* backbuffer, int16_t x0,
  *  @param y0   the scanline y coordinate.
  *  @param x1   the scanline right x coordinate.
  *  @param i    the interpolator.
- *  @param data the scanline function internal data pointer.
+ *  @param data the scanline function internal data handle.
  */
 void sr_interpolate_line_XYRGB(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, sr_handle_t data);
 
@@ -1248,9 +1248,9 @@ void sr_interpolate_line_XYRGB(sr_backbuffer_t* backbuffer, int16_t x0, int16_t 
  *  @param y0   the scanline y coordinate.
  *  @param x1   the scanline right x coordinate.
  *  @param i    the interpolator.
- *  @param color the scanline function internal data pointer; this is the fill color (pixel_t).
+ *  @param data the scanline function internal data handle; this is the fill color (pixel_t).
  */
-void sr_interpolate_line_XY_color(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, sr_handle_t color);
+void sr_interpolate_line_XY_color(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, sr_handle_t data);
 
 /**
  *  Draw a filled triangle.
@@ -1261,7 +1261,7 @@ void sr_interpolate_line_XY_color(sr_backbuffer_t* backbuffer, int16_t x0, int16
  *  @param v1   the second vertex interpolation vector.
  *  @param v2   the third vertex interpolation vector.
  *  @param interpolate_scanline the scanline function pointer.
- *  @param data the scanline function internal data pointer.
+ *  @param data the scanline function internal data handle.
  */
 void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t n, const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2, sr_interpolate_scanline_t interpolate_scanline, sr_handle_t data);
 
@@ -3495,14 +3495,26 @@ static void sr_interpolate_line_XYUV_bitmap(sr_backbuffer_t* backbuffer, int16_t
     sr_fixed_t sx = i->v[0];
     sr_fixed_t sx_step = i->s[0];
 
-    for (; x0 <= x1; ++x0, buffer += sizeof(sr_pixel_t), sx += sx_step)
+    int16_t src_x;
+    uint8_t src_block_mask;
+
+    int16_t dx = x1 - x0 + 1;
+    assert(dx > 0);
+
+    sr_pixel_t* dst = (sr_pixel_t*)buffer;
+    int n = (dx + 7) >> 3;
+
+    switch (dx & 7)
     {
-        int16_t src_x = SR_FIXED_TO_INT32(sx);
-        uint8_t src_block_mask = 1 << (src_x & 0x7);
-        if (*(src + (src_x >> 3)) & src_block_mask)
-        {
-            *(sr_pixel_t*)buffer = color;
-        }
+    case 0: do { src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (src_x & 0x7); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
+    case 7:      src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (src_x & 0x7); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
+    case 6:      src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (src_x & 0x7); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
+    case 5:      src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (src_x & 0x7); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
+    case 4:      src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (src_x & 0x7); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
+    case 3:      src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (src_x & 0x7); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
+    case 2:      src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (src_x & 0x7); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
+    case 1:      src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (src_x & 0x7); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
+            } while (--n > 0);
     }
 }
 
@@ -3522,14 +3534,30 @@ static void sr_interpolate_line_XYUV_pixmap(sr_backbuffer_t* backbuffer, int16_t
     // the line so safe to only do this once for the entire line
     src += src_pitch * SR_FIXED_TO_INT32(i->v[1]);
 
+    sr_pixel_t* p = (sr_pixel_t*)src;
+
     // Dont step the interpolator directly; we are just after U
     // in pixmap coords so only step U; saves an add per pixel.
     sr_fixed_t sx = i->v[0];
     sr_fixed_t sx_step = i->s[0];
 
-    for (; x0 <= x1; ++x0, buffer += sizeof(sr_pixel_t), sx += sx_step)
+    int16_t dx = x1 - x0 + 1;
+    assert(dx > 0);
+
+    sr_pixel_t* dst = (sr_pixel_t*)buffer;
+    int n = (dx + 7) >> 3;
+
+    switch (dx & 7)
     {
-        *(sr_pixel_t*)buffer = *(sr_pixel_t*)(src + sizeof(sr_pixel_t) * SR_FIXED_TO_INT32(sx));
+    case 0: do { *dst++ = p[SR_FIXED_TO_INT32(sx)]; sx += sx_step;
+    case 7:      *dst++ = p[SR_FIXED_TO_INT32(sx)]; sx += sx_step;
+    case 6:      *dst++ = p[SR_FIXED_TO_INT32(sx)]; sx += sx_step;
+    case 5:      *dst++ = p[SR_FIXED_TO_INT32(sx)]; sx += sx_step;
+    case 4:      *dst++ = p[SR_FIXED_TO_INT32(sx)]; sx += sx_step;
+    case 3:      *dst++ = p[SR_FIXED_TO_INT32(sx)]; sx += sx_step;
+    case 2:      *dst++ = p[SR_FIXED_TO_INT32(sx)]; sx += sx_step;
+    case 1:      *dst++ = p[SR_FIXED_TO_INT32(sx)]; sx += sx_step;
+            } while (--n > 0);
     }
 }
 
@@ -3555,6 +3583,11 @@ static void sr_interpolate_line_XYUV_pixmap_bilinear(sr_backbuffer_t* backbuffer
     uint16_t v0 = (sy >> 8) & 0xff;
     uint16_t v1 = 0xff - v0;
 
+    sr_pixel_t* p0 = (sr_pixel_t*)src0;
+    sr_pixel_t* p1 = (sr_pixel_t*)src1;
+
+    int16_t scissor_x1 = pixmap->scissor_x1;
+
     // Dont step the interpolator directly; we are just after U
     // in pixmap coords so only step U; saves an add per pixel.
     sr_fixed_t sx = i->v[0];
@@ -3563,25 +3596,34 @@ static void sr_interpolate_line_XYUV_pixmap_bilinear(sr_backbuffer_t* backbuffer
     for (; x0 <= x1; ++x0, buffer += sizeof(sr_pixel_t), sx += sx_step)
     {
         uint16_t sx0 = SR_FIXED_TO_INT32(sx);
-        uint16_t sx1 = sx0; if (sx1 < pixmap->scissor_x1) { ++sx1; }
+        uint16_t sx1 = (sx0 < scissor_x1) ? sx0 + 1 : sx0;
 
-        uint8_t r[4], g[4], b[4];
-        sr_unpack_pixel(*(sr_pixel_t*)(src0 + sizeof(sr_pixel_t) * sx0), &r[0], &g[0], &b[0]);
-        sr_unpack_pixel(*(sr_pixel_t*)(src0 + sizeof(sr_pixel_t) * sx1), &r[1], &g[1], &b[1]);
-        sr_unpack_pixel(*(sr_pixel_t*)(src1 + sizeof(sr_pixel_t) * sx0), &r[2], &g[2], &b[2]);
-        sr_unpack_pixel(*(sr_pixel_t*)(src1 + sizeof(sr_pixel_t) * sx1), &r[3], &g[3], &b[3]);
+        sr_pixel_t p00 = p0[sx0];
+        sr_pixel_t p01 = p0[sx1];
+        sr_pixel_t p10 = p1[sx0];
+        sr_pixel_t p11 = p1[sx1];
+
+        uint8_t r00, g00, b00;
+        uint8_t r01, g01, b01;
+        uint8_t r10, g10, b10;
+        uint8_t r11, g11, b11;
+
+        sr_unpack_pixel(p00, &r00, &g00, &b00);
+        sr_unpack_pixel(p01, &r01, &g01, &b01);
+        sr_unpack_pixel(p10, &r10, &g10, &b10);
+        sr_unpack_pixel(p11, &r11, &g11, &b11);
 
         uint16_t h0 = (sx >> 8) & 0xff;
         uint16_t h1 = 0xff - h0;
 
-        uint32_t h0v1 = h0 * v1;
-        uint32_t h0v0 = h0 * v0;
-        uint32_t h1v1 = h1 * v1;
-        uint32_t h1v0 = h1 * v0;
+        uint32_t w00 = (uint32_t)h1 * v1;
+        uint32_t w01 = (uint32_t)h0 * v1;
+        uint32_t w10 = (uint32_t)h1 * v0;
+        uint32_t w11 = (uint32_t)h0 * v0;
 
-        uint8_t _r = (uint8_t)(((uint32_t)r[0] * h1v1 + (uint32_t)r[1] * h0v1 + (uint32_t)r[2] * h1v0 + (uint32_t)r[3] * h0v0) >> 16);
-        uint8_t _g = (uint8_t)(((uint32_t)g[0] * h1v1 + (uint32_t)g[1] * h0v1 + (uint32_t)g[2] * h1v0 + (uint32_t)g[3] * h0v0) >> 16);
-        uint8_t _b = (uint8_t)(((uint32_t)b[0] * h1v1 + (uint32_t)b[1] * h0v1 + (uint32_t)b[2] * h1v0 + (uint32_t)b[3] * h0v0) >> 16);
+        uint8_t _r = (uint8_t)(((uint32_t)r00 * w00 + (uint32_t)r01 * w01 + (uint32_t)r10 * w10 + (uint32_t)r11 * w11) >> 16);
+        uint8_t _g = (uint8_t)(((uint32_t)g00 * w00 + (uint32_t)g01 * w01 + (uint32_t)g10 * w10 + (uint32_t)g11 * w11) >> 16);
+        uint8_t _b = (uint8_t)(((uint32_t)b00 * w00 + (uint32_t)b01 * w01 + (uint32_t)b10 * w10 + (uint32_t)b11 * w11) >> 16);
 
         *(sr_pixel_t*)buffer = sr_pack_pixel(_r, _g, _b);
     }
