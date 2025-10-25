@@ -3583,6 +3583,11 @@ static void sr_interpolate_line_XYUV_pixmap_bilinear(sr_backbuffer_t* backbuffer
     uint16_t v0 = (sy >> 8) & 0xff;
     uint16_t v1 = 0xff - v0;
 
+    sr_pixel_t* p0 = (sr_pixel_t*)src0;
+    sr_pixel_t* p1 = (sr_pixel_t*)src1;
+
+    int16_t scissor_x1 = pixmap->scissor_x1;
+
     // Dont step the interpolator directly; we are just after U
     // in pixmap coords so only step U; saves an add per pixel.
     sr_fixed_t sx = i->v[0];
@@ -3591,25 +3596,34 @@ static void sr_interpolate_line_XYUV_pixmap_bilinear(sr_backbuffer_t* backbuffer
     for (; x0 <= x1; ++x0, buffer += sizeof(sr_pixel_t), sx += sx_step)
     {
         uint16_t sx0 = SR_FIXED_TO_INT32(sx);
-        uint16_t sx1 = sx0; if (sx1 < pixmap->scissor_x1) { ++sx1; }
+        uint16_t sx1 = (sx0 < scissor_x1) ? sx0 + 1 : sx0;
 
-        uint8_t r[4], g[4], b[4];
-        sr_unpack_pixel(*(sr_pixel_t*)(src0 + sizeof(sr_pixel_t) * sx0), &r[0], &g[0], &b[0]);
-        sr_unpack_pixel(*(sr_pixel_t*)(src0 + sizeof(sr_pixel_t) * sx1), &r[1], &g[1], &b[1]);
-        sr_unpack_pixel(*(sr_pixel_t*)(src1 + sizeof(sr_pixel_t) * sx0), &r[2], &g[2], &b[2]);
-        sr_unpack_pixel(*(sr_pixel_t*)(src1 + sizeof(sr_pixel_t) * sx1), &r[3], &g[3], &b[3]);
+        sr_pixel_t p00 = p0[sx0];
+        sr_pixel_t p01 = p0[sx1];
+        sr_pixel_t p10 = p1[sx0];
+        sr_pixel_t p11 = p1[sx1];
+
+        uint8_t r00, g00, b00;
+        uint8_t r01, g01, b01;
+        uint8_t r10, g10, b10;
+        uint8_t r11, g11, b11;
+
+        sr_unpack_pixel(p00, &r00, &g00, &b00);
+        sr_unpack_pixel(p01, &r01, &g01, &b01);
+        sr_unpack_pixel(p10, &r10, &g10, &b10);
+        sr_unpack_pixel(p11, &r11, &g11, &b11);
 
         uint16_t h0 = (sx >> 8) & 0xff;
         uint16_t h1 = 0xff - h0;
 
-        uint32_t h0v1 = h0 * v1;
-        uint32_t h0v0 = h0 * v0;
-        uint32_t h1v1 = h1 * v1;
-        uint32_t h1v0 = h1 * v0;
+        uint32_t w00 = (uint32_t)h1 * v1;
+        uint32_t w01 = (uint32_t)h0 * v1;
+        uint32_t w10 = (uint32_t)h1 * v0;
+        uint32_t w11 = (uint32_t)h0 * v0;
 
-        uint8_t _r = (uint8_t)(((uint32_t)r[0] * h1v1 + (uint32_t)r[1] * h0v1 + (uint32_t)r[2] * h1v0 + (uint32_t)r[3] * h0v0) >> 16);
-        uint8_t _g = (uint8_t)(((uint32_t)g[0] * h1v1 + (uint32_t)g[1] * h0v1 + (uint32_t)g[2] * h1v0 + (uint32_t)g[3] * h0v0) >> 16);
-        uint8_t _b = (uint8_t)(((uint32_t)b[0] * h1v1 + (uint32_t)b[1] * h0v1 + (uint32_t)b[2] * h1v0 + (uint32_t)b[3] * h0v0) >> 16);
+        uint8_t _r = (uint8_t)(((uint32_t)r00 * w00 + (uint32_t)r01 * w01 + (uint32_t)r10 * w10 + (uint32_t)r11 * w11) >> 16);
+        uint8_t _g = (uint8_t)(((uint32_t)g00 * w00 + (uint32_t)g01 * w01 + (uint32_t)g10 * w10 + (uint32_t)g11 * w11) >> 16);
+        uint8_t _b = (uint8_t)(((uint32_t)b00 * w00 + (uint32_t)b01 * w01 + (uint32_t)b10 * w10 + (uint32_t)b11 * w11) >> 16);
 
         *(sr_pixel_t*)buffer = sr_pack_pixel(_r, _g, _b);
     }
