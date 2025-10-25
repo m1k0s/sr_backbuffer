@@ -3495,14 +3495,26 @@ static void sr_interpolate_line_XYUV_bitmap(sr_backbuffer_t* backbuffer, int16_t
     sr_fixed_t sx = i->v[0];
     sr_fixed_t sx_step = i->s[0];
 
-    for (; x0 <= x1; ++x0, buffer += sizeof(sr_pixel_t), sx += sx_step)
+    int16_t src_x;
+    uint8_t src_block_mask;
+
+    int16_t dx = x1 - x0 + 1;
+    assert(dx > 0);
+
+    sr_pixel_t* dst = (sr_pixel_t*)buffer;
+    int n = (dx + 7) >> 3;
+
+    switch (dx & 7)
     {
-        int16_t src_x = SR_FIXED_TO_INT32(sx);
-        uint8_t src_block_mask = 1 << (src_x & 0x7);
-        if (*(src + (src_x >> 3)) & src_block_mask)
-        {
-            *(sr_pixel_t*)buffer = color;
-        }
+    case 0: do { src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (src_x & 0x7); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
+    case 7:      src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (src_x & 0x7); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
+    case 6:      src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (src_x & 0x7); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
+    case 5:      src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (src_x & 0x7); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
+    case 4:      src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (src_x & 0x7); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
+    case 3:      src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (src_x & 0x7); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
+    case 2:      src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (src_x & 0x7); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
+    case 1:      src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (src_x & 0x7); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
+            } while (--n > 0);
     }
 }
 
