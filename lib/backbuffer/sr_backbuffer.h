@@ -3534,14 +3534,30 @@ static void sr_interpolate_line_XYUV_pixmap(sr_backbuffer_t* backbuffer, int16_t
     // the line so safe to only do this once for the entire line
     src += src_pitch * SR_FIXED_TO_INT32(i->v[1]);
 
+    sr_pixel_t* p = (sr_pixel_t*)src;
+
     // Dont step the interpolator directly; we are just after U
     // in pixmap coords so only step U; saves an add per pixel.
     sr_fixed_t sx = i->v[0];
     sr_fixed_t sx_step = i->s[0];
 
-    for (; x0 <= x1; ++x0, buffer += sizeof(sr_pixel_t), sx += sx_step)
+    int16_t dx = x1 - x0 + 1;
+    assert(dx > 0);
+
+    sr_pixel_t* dst = (sr_pixel_t*)buffer;
+    int n = (dx + 7) >> 3;
+
+    switch (dx & 7)
     {
-        *(sr_pixel_t*)buffer = *(sr_pixel_t*)(src + sizeof(sr_pixel_t) * SR_FIXED_TO_INT32(sx));
+    case 0: do { *dst++ = p[SR_FIXED_TO_INT32(sx)]; sx += sx_step;
+    case 7:      *dst++ = p[SR_FIXED_TO_INT32(sx)]; sx += sx_step;
+    case 6:      *dst++ = p[SR_FIXED_TO_INT32(sx)]; sx += sx_step;
+    case 5:      *dst++ = p[SR_FIXED_TO_INT32(sx)]; sx += sx_step;
+    case 4:      *dst++ = p[SR_FIXED_TO_INT32(sx)]; sx += sx_step;
+    case 3:      *dst++ = p[SR_FIXED_TO_INT32(sx)]; sx += sx_step;
+    case 2:      *dst++ = p[SR_FIXED_TO_INT32(sx)]; sx += sx_step;
+    case 1:      *dst++ = p[SR_FIXED_TO_INT32(sx)]; sx += sx_step;
+            } while (--n > 0);
     }
 }
 
