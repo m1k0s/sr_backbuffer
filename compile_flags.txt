@@ -10,3 +10,5 @@ lib/nuklear
 external/Nuklear-4.12.0
 -I
 external/SDL2-2.30.6
+-DSR_BACKBUFFER_IMPLEMENTATION
+-DSR_PIXEL_565
