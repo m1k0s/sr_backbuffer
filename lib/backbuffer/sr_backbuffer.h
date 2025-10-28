@@ -4347,4 +4347,4 @@ sr_fixed_t sr_maths_reciprocal_sqrt(sr_fixed_t n)
     return u;
 }
 
-#endif
+#endif // SR_BACKBUFFER_IMPLEMENTATION
