@@ -1,4 +1,5 @@
 #include "sr_backbuffer.h"
+#include <string.h>
 
 static inline void TR(sr_fixed_t* v, sr_fixed_t tx, sr_fixed_t ty, sr_fixed_t sina, sr_fixed_t cosa)
 {
