@@ -1001,6 +1001,7 @@ void sr_fill_polygon(sr_backbuffer_t* backbuffer, uint16_t checked, const int16_
  *  Draw an image/sprite/backbuffer at the specified rect in a stretch-blit fashion.
  *  The source image scissor rect is used to constrain the source rect.
  *  @note No bilinear interpolation due to performance implications for now.
+ *  @note The source image must be different to the target backbuffer.
  *  @param backbuffer   the backbuffer.
  *  @param checked    clipping checked mask.
  *  @param x    the target rect top-left x coordinate.
