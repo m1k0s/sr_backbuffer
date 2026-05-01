@@ -559,7 +559,7 @@ typedef enum
 {
     sr_font_pixmap = 0,             ///< Texture atlas (backbuffer_type_pixmap)
     sr_font_bitmap = 1,             ///< Texture atlas (backbuffer_type_bitmap)
-    sr_font_concact_bitmaps = 2,    ///< Adafruit GFX compatible (concatenated bitmaps)
+    sr_font_concat_bitmaps = 2,    ///< Adafruit GFX compatible (concatenated bitmaps)
 } sr_font_data_format_t;
 
 /**
@@ -3964,7 +3964,7 @@ void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t length
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
     assert(font != NULL);
-    assert(font->format == sr_font_concact_bitmaps);
+    assert(font->format == sr_font_concat_bitmaps);
 
     if (length == 0) { return; }
 

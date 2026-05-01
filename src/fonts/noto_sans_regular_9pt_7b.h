@@ -202,7 +202,7 @@ const sr_font_t noto_sans_regular_9pt_7b PROGMEM = {
     0x7E,
     24,
     18,
-    sr_font_concact_bitmaps
+    sr_font_concat_bitmaps
 };
 
 // Approx. 1766 bytes

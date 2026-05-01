@@ -148,7 +148,7 @@ const sr_font_t proggy_clean_8pt_7b PROGMEM = {
     0x7E,
     13,
     9,
-    sr_font_concact_bitmaps
+    sr_font_concat_bitmaps
 };
 
 // Approx. 1128 bytes
