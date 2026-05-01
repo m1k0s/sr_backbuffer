@@ -635,8 +635,8 @@ typedef struct
 
     sr_backbuffer_type_t type;  ///< The backbuffer type.
 
-    sr_allocator_t allocator;              ///< General allocator details.
-    sr_allocator_t backbuffer_allocator;   ///< Backbuffer allocator details.
+    sr_allocator_t allocator;               ///< General allocator details.
+    sr_allocator_t backbuffer_allocator;    ///< Backbuffer allocator details.
 } sr_backbuffer_t;
 
 /**
@@ -670,26 +670,30 @@ typedef struct
 #define SR_CLIP_CHECKED_ALL     (SR_CLIP_CHECKED_LEFT | SR_CLIP_CHECKED_TOP | SR_CLIP_CHECKED_RIGHT | SR_CLIP_CHECKED_BOTTOM)
 
 /**
- *  Create a backbuffer representing a bitmap of the specified size.
+ *  Create a backbuffer representing a bitmap (i.e. 1-bit per pixel) of the specified size.
  *  @note Bitmaps cannot be written to by any of the clear, draw, fill or interpolate functions.
  *  @param w    width in pixels.
  *  @param h    height in pixels.
- *  @param bitmap_data    the bitmap data pointer if the source data is already known, or NULL .
- *  @param allocator    the general allocator to use.
- *  @param backbuffer_allocator    the backbuffer memory allocator to use (can be different to allocator).
+ *  @param bitmap_data  the bitmap data pointer if the source data is already known, or NULL
+ *                      (in which case backbuffer_allocator will be used to allocate an appropriately sized buffer).
+ *  @param allocator    the general allocator to use to create the sr_backbuffer_t container.
+ *  @param backbuffer_allocator the backbuffer memory allocator to use (can be different to allocator;
+ *                              this could be specialist memory pages, e.g. DMA capable).
  *  @return the newly created bitmap.
  */
 sr_backbuffer_t* sr_bitmap_create(uint16_t w, uint16_t h, uint8_t* bitmap_data, sr_allocator_t allocator, sr_allocator_t backbuffer_allocator);
 
 /**
- *  Create a backbuffer representing a pixmap of the specified size.
+ *  Create a backbuffer representing a pixmap (i.e. one sr_pixel_t per pixel) of the specified size.
  *  @note Subject to pixmap memory being read-write, pixmaps can themselves be targets of any
  *  of the clear, draw, fill or interpolate functions.
  *  @param w    width in pixels.
  *  @param h    height in pixels.
- *  @param pixmap_data    the pixmap data pointer if the source data is already known, or NULL.
- *  @param allocator    the allocator to use.
- *  @param backbuffer_allocator    the backbuffer memory allocator to use (can be different to allocator).
+ *  @param pixmap_data  the pixmap data pointer if the source data is already known, or NULL
+ *                      (in which case backbuffer_allocator will be used to allocate an appropriately sized buffer).
+ *  @param allocator    the general allocator to use to create the sr_backbuffer_t container.
+ *  @param backbuffer_allocator the backbuffer memory allocator to use (can be different to allocator;
+ *                              this could be specialist memory pages, e.g. DMA capable).
  *  @return the newly created pixmap.
  */
 sr_backbuffer_t* sr_pixmap_create(uint16_t w, uint16_t h, uint8_t* pixmap_data, sr_allocator_t allocator, sr_allocator_t backbuffer_allocator);
@@ -708,7 +712,7 @@ void sr_scissor_reset(sr_backbuffer_t* backbuffer);
 
 /**
  *  Set the backbuffer scissor rect.
- *  \note The rect will be clamped to the backbuffer size.
+ *  @note The rect will be clamped to the backbuffer size.
  *  @param backbuffer   the backbuffer.
  *  @param x    the scissor rect top-left x coordinate.
  *  @param y    the scissor rect top-left y coordinate.
@@ -722,7 +726,7 @@ void sr_scissor(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, uint16_t w, u
  *  that can be passed to subsequent draw calls that are known to be fully contained in
  *  the supplied rect.
  *  The mask is used to optimise clipping checks against the sides of the scissor rect.
- *  \note If used incorrectly, subsequent draw calls will likely cause asserts in DEBUG
+ *  @note If used incorrectly, subsequent draw calls will likely cause asserts in DEBUG
  *  (and most likely a crash in NDEBUG).
  *  @param backbuffer   the backbuffer.
  *  @param x    the rect top-left x coordinate.
@@ -997,6 +1001,7 @@ void sr_fill_polygon(sr_backbuffer_t* backbuffer, uint16_t checked, const int16_
  *  Draw an image/sprite/backbuffer at the specified rect in a stretch-blit fashion.
  *  The source image scissor rect is used to constrain the source rect.
  *  @note No bilinear interpolation due to performance implications for now.
+ *  @note The source image must be different to the target backbuffer.
  *  @param backbuffer   the backbuffer.
  *  @param checked    clipping checked mask.
  *  @param x    the target rect top-left x coordinate.
@@ -1210,6 +1215,7 @@ static inline void sr_interpolator_fixed_step8(sr_interpolator_fixed_t* i)
 
 /**
  *  Scanline function pointer definition.
+ *  @note Scanline functions do not perform any clipping; this is handled by the triangle rasterizer.
  *  @param backbuffer   the backbuffer.
  *  @param x0   the scanline left x coordinate.
  *  @param y0   the scanline y coordinate.
@@ -1248,7 +1254,7 @@ void sr_interpolate_line_XYRGB(sr_backbuffer_t* backbuffer, int16_t x0, int16_t 
  *  @param y0   the scanline y coordinate.
  *  @param x1   the scanline right x coordinate.
  *  @param i    the interpolator.
- *  @param data the scanline function internal data handle; this is the fill color (pixel_t).
+ *  @param data the scanline function internal data handle; this is the fill color (sr_pixel_t).
  */
 void sr_interpolate_line_XY_color(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, sr_handle_t data);
 
@@ -1285,7 +1291,7 @@ typedef struct sr_display_t
     sr_backbuffer_t* backbuffer;            ///< Display backbuffer.
     sr_display_rotation_t rotation;         ///< Display rotation.
 
-    sr_allocator_t allocator;               ///< Allocator details.
+    sr_allocator_t allocator;               ///< General allocator details.
 
     void (*destroy)(struct sr_display_t*);  ///< Internal function pointer used by sr_display_destroy.
     void (*present)(struct sr_display_t*);  ///< Internal function pointer used by sr_display_present.
@@ -1298,7 +1304,7 @@ typedef void (*sr_display_present_t)(sr_display_t*);
  *  Allocate a display container and initialise the destroy & present function pointers.
  *  @param destroy  function pointer used by sr_display_destroy.
  *  @param present  function pointer used by sr_display_present.
- *  @param allocator    the allocator to use.
+ *  @param allocator    the general allocator to use to create the sr_display_t container.
  *  @return the newly allocated display container.
  */
 sr_display_t* sr_display_create(sr_display_destroy_t destroy, sr_display_present_t present, sr_allocator_t allocator);
