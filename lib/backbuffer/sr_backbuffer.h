@@ -3965,6 +3965,8 @@ void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t length
 
     assert(font != NULL);
     assert(font->format == sr_font_concat_bitmaps);
+    // All fonts must define the space character
+    assert(' ' >= font->first && ' ' <= font->last);
 
     if (length == 0) { return; }
 
@@ -4056,7 +4058,7 @@ void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t length
 
     for (uint16_t i = 0; i < length; ++i, ++text)
     {
-        char c = *text;
+        uint8_t c = *text;
         if (c == '\n')
         {
             y += font->y_advance;
@@ -4067,8 +4069,16 @@ void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t length
         {
             continue;
         }
-        assert(c >= font->first && c <= font->last);
+        if(c < font->first || c > font->last)
+        {
+            c = ' ';
+        }
         const sr_glyph_t* glyph = &font->glyphs[c - font->first];
+        if (c == ' ')
+        {
+            x += glyph->x_advance;
+            continue;
+        }
 
         image.buffer = font->data + glyph->offset;
         image.width = glyph->width;
