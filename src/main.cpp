@@ -224,8 +224,8 @@ void loop(void)
     sr_fixed_t f = SR_FIXED_DIV(accumulate_ms, UPDATE_TIME_MILLIS);
     state_t state;
     state_interpolate(&state, &previous_state, &current_state, f);
-    // printf("render(%d): ft=%d fps=%0.1f f=%.4f a=%.4f\n", millis(), frame_ms, state.fps, FIXED_TO_FLOAT(f), FIXED_TO_FLOAT(state.a));
-    render(&current_state, frame_ms);
+    // printf("render(%d): ft=%d fps=%0.1f f=%.4f a=%.4f\n", millis(), frame_ms, state.fps, SR_FIXED_TO_FLOAT(f), SR_FIXED_TO_FLOAT(state.a));
+    render(&state, frame_ms);
 }
 
 int main(int argc, char* args[])
