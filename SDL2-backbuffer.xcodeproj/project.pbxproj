@@ -53,6 +53,7 @@
 		F7988CAB2C7FDB880009E0CA /* License.txt */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text; name = License.txt; path = "external/SDL2-2.30.6/License.txt"; sourceTree = "<group>"; };
 		F7988CAC2C7FDEF70009E0CA /* LICENSE */ = {isa = PBXFileReference; lastKnownFileType = text; name = LICENSE; path = "external/Nuklear-4.12.0/LICENSE"; sourceTree = "<group>"; };
 		F7A4AB882B35A5B900B0C239 /* tests_nuklear.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = tests_nuklear.h; path = src/tests_nuklear.h; sourceTree = "<group>"; };
+		F7BC6C782EB0E91500E79B20 /* mesh_3d.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = mesh_3d.h; path = src/mesh_3d.h; sourceTree = "<group>"; };
 		F7E9657A2B3C3C6600D65DC5 /* org_01.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = org_01.h; path = src/fonts/org_01.h; sourceTree = "<group>"; };
 		F7E9657B2B3C3C6600D65DC5 /* free_sans_9pt_7b.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = free_sans_9pt_7b.h; path = src/fonts/free_sans_9pt_7b.h; sourceTree = "<group>"; };
 		F7E9657C2B3C3C6600D65DC5 /* free_mono_12pt_7b.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = free_mono_12pt_7b.h; path = src/fonts/free_mono_12pt_7b.h; sourceTree = "<group>"; };
@@ -80,8 +81,8 @@
 		F777EC062B1BA50A00CD1D70 /* nuklear */ = {
 			isa = PBXGroup;
 			children = (
-				F777EC0A2B1CDBF900CD1D70 /* nuklear_backbuffer.h */,
 				F777EC082B1CD2B900CD1D70 /* nuklear_backbuffer.c */,
+				F777EC0A2B1CDBF900CD1D70 /* nuklear_backbuffer.h */,
 			);
 			name = nuklear;
 			sourceTree = "<group>";
@@ -132,6 +133,7 @@
 				F79849722B137E04009123FE /* config.h */,
 				F79849732B137E04009123FE /* gear.xbm */,
 				F79849552B129794009123FE /* main.cpp */,
+				F7BC6C782EB0E91500E79B20 /* mesh_3d.h */,
 				F79849542B129794009123FE /* tests.h */,
 				F79849562B129794009123FE /* tests_3d.h */,
 				F7A4AB882B35A5B900B0C239 /* tests_nuklear.h */,
@@ -237,7 +239,7 @@
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = 1;
-				LastUpgradeCheck = 1530;
+				LastUpgradeCheck = 1640;
 				TargetAttributes = {
 					F798493F2B1290F0009123FE = {
 						CreatedOnToolsVersion = 15.3;
@@ -326,6 +328,7 @@
 				COPY_PHASE_STRIP = NO;
 				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = 7WP4V692U3;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
@@ -347,7 +350,7 @@
 				MACOSX_DEPLOYMENT_TARGET = 14.4;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
-				ONLY_ACTIVE_ARCH = YES;
+				ONLY_ACTIVE_ARCH = NO;
 				SDKROOT = macosx;
 			};
 			name = Debug;
@@ -388,6 +391,7 @@
 				COPY_PHASE_STRIP = NO;
 				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = 7WP4V692U3;
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
@@ -417,7 +421,6 @@
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				DEAD_CODE_STRIPPING = YES;
-				DEVELOPMENT_TEAM = 7WP4V692U3;
 				ENABLE_HARDENED_RUNTIME = YES;
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
@@ -450,7 +453,6 @@
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				DEAD_CODE_STRIPPING = YES;
-				DEVELOPMENT_TEAM = 7WP4V692U3;
 				ENABLE_HARDENED_RUNTIME = YES;
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
