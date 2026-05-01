@@ -4017,6 +4017,7 @@ void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t length
     uint16_t clip = sr_scissor_test_rect(backbuffer, &checked, x0, y0, x1, y1);
     if (clip == SR_CLIP_CHECKED_ALL) { return; }
 
+    assert(font->format >= 0 && font->format < 3);
     sr_blit_image_t blit_glyph;
     if (clip != SR_CLIP_CHECKED_NONE)
     {
@@ -4025,7 +4026,6 @@ void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t length
             &sr_blit_bitmap_lsb,
             &sr_blit_bitmap_msb,
         };
-        assert(font->format >= 0 && font->format <= 3);
         blit_glyph = blit_image[font->format];
     }
     else
@@ -4035,7 +4035,6 @@ void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t length
             &sr_blit_bitmap_lsb_noclip,
             &sr_blit_bitmap_msb_noclip,
         };
-        assert(font->format >= 0 && font->format <= 3);
         blit_glyph = blit_image_noclip[font->format];
     }
 
@@ -4044,7 +4043,6 @@ void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t length
         sr_backbuffer_type_bitmap | sr_backbuffer_type_external,
         sr_backbuffer_type_bitmap | sr_backbuffer_type_bitmap_msb | sr_backbuffer_type_external,
     };
-    assert(font->format >= 0 && font->format <= 3);
     sr_backbuffer_t image = {
         .scissor_x0 = 0,
         .scissor_y0 = 0,
