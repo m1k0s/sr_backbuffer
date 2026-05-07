@@ -27,6 +27,40 @@ static void allocator_free(sr_handle_t data, void* ptr)
 
 static sr_allocator_t allocator = { .allocate = &allocator_allocate, .free = &allocator_free };
 
+enum button_state_t {
+    button_state_none,
+    button_state_pressed,
+    button_state_released
+};
+
+void update_button_state(button_state_t* state, bool pressed)
+{
+    assert(state);
+
+    switch (*state)
+    {
+    case button_state_none:
+        if (pressed)
+        {
+            *state = button_state_pressed;
+        }
+        break;
+    case button_state_pressed:
+        if (pressed)
+        {
+            // While button is pressed do nothing
+        }
+        else
+        {
+            *state = button_state_released;
+        }
+        break;
+    case button_state_released:
+        *state = button_state_none;
+        break;
+    }
+}
+
 typedef struct
 {
     sr_fixed_t a;
@@ -101,40 +135,19 @@ static inline bool button4_pressed(void)
 
 void update(state_t* state, uint32_t delta_ms)
 {
-    enum toggle_state_t {
-        toggle_state_none,
-        toggle_state_pressed,
-        toggle_state_released
-    };
-    static toggle_state_t toggle_state = toggle_state_none;
+    static button_state_t button1 = button_state_none;
+    static button_state_t button2 = button_state_none;
+    static button_state_t button3 = button_state_none;
+    static button_state_t button4 = button_state_none;
 
-    bool button1 = button1_pressed();
-    bool button2 = button2_pressed();
-    bool button3 = button3_pressed();
-    bool button4 = button4_pressed();
+    update_button_state(&button1, button1_pressed());
+    update_button_state(&button2, button2_pressed());
+    update_button_state(&button3, button3_pressed());
+    update_button_state(&button4, button4_pressed());
 
-    switch (toggle_state)
+    if (button1 == button_state_pressed && button2 == button_state_pressed)
     {
-    case toggle_state_none:
-        if (button1 && button2)
-        {
-            toggle_state = toggle_state_pressed;
-        }
-        break;
-    case toggle_state_pressed:
-        if (button1 && button2)
-        {
-            // While both buttons are down do nothing
-        }
-        else
-        {
-            toggle_state = toggle_state_released;
-        }
-        break;
-    case toggle_state_released:
         state->auto_rotate = !state->auto_rotate;
-        toggle_state = toggle_state_none;
-        break;
     }
 
     if (state->auto_rotate)
@@ -142,10 +155,10 @@ void update(state_t* state, uint32_t delta_ms)
         state->a += SR_FIXED_1;
     }
 
-    if (button1) state->ox -= SR_FIXED_1;
-    if (button2) state->ox += SR_FIXED_1;
-    if (button3) state->oy -= SR_FIXED_1;
-    if (button4) state->oy += SR_FIXED_1;
+    if (button1 == button_state_released) state->ox -= SR_FIXED_1;
+    if (button2 == button_state_released) state->ox += SR_FIXED_1;
+    if (button3 == button_state_released) state->oy -= SR_FIXED_1;
+    if (button4 == button_state_released) state->oy += SR_FIXED_1;
 }
 
 void render(const state_t* state, uint32_t delta_ms)
