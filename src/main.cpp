@@ -29,7 +29,8 @@ static sr_allocator_t allocator = { .allocate = &allocator_allocate, .free = &al
 typedef struct
 {
     sr_fixed_t a;
-    sr_fixed_t b;
+    sr_fixed_t ox;
+    sr_fixed_t oy;
     bool auto_rotate;
     float fps;
 } state_t;
@@ -38,7 +39,8 @@ void state_interpolate(state_t* interpolated, const state_t* previous, const sta
 {
     sr_fixed_t f1 = SR_FIXED_1 - f;
     interpolated->a = SR_FIXED_MUL(current->a, f) + SR_FIXED_MUL(previous->a, f1);
-    interpolated->b = SR_FIXED_MUL(current->b, f) + SR_FIXED_MUL(previous->b, f1);
+    interpolated->ox = SR_FIXED_MUL(current->ox, f) + SR_FIXED_MUL(previous->ox, f1);
+    interpolated->oy = SR_FIXED_MUL(current->oy, f) + SR_FIXED_MUL(previous->oy, f1);
     interpolated->fps = current->fps;
 }
 
@@ -139,13 +141,11 @@ void update(state_t* state, uint32_t delta_ms)
     {
         state->a += SR_FIXED_1;
     }
-    else
-    {
-        if (button1) state->a += SR_FIXED_1;
-        if (button2) state->a -= SR_FIXED_1;
-        if (button3) state->b += SR_FIXED_1;
-        if (button4) state->b -= SR_FIXED_1;
-    }
+
+    if (button1) state->ox -= SR_FIXED_1;
+    if (button2) state->ox += SR_FIXED_1;
+    if (button3) state->oy -= SR_FIXED_1;
+    if (button4) state->oy += SR_FIXED_1;
 }
 
 void render(const state_t* state, uint32_t delta_ms)
@@ -157,23 +157,26 @@ void render(const state_t* state, uint32_t delta_ms)
     sr_fixed_t sina;
     sr_maths_trig(angle, &sina, &cosa);
 
+    sr_fixed_t ox = state->ox;
+    sr_fixed_t oy = state->oy;
+
     assert(display != NULL);
     sr_backbuffer_t* backbuffer = display->backbuffer;
 
     static sr_pixel_t bg = sr_pack_pixel(50, 60, 60);
-    
+
     sr_clear(backbuffer, bg);
 
-    test_shapes(backbuffer, sina, cosa);
-    test_text(backbuffer, sina, cosa, font);
-    test_bitmap(backbuffer, sina, cosa, bitmap);
-    test_pixmap(backbuffer, sina, cosa, pixmap);
-    test_tris(backbuffer, sina, cosa);
-    test_arcs(backbuffer, sina, cosa);
-    test_interpolation(backbuffer, sina, cosa);
+    test_shapes(backbuffer, sina, cosa, ox, oy);
+    test_bitmap(backbuffer, sina, cosa, ox, oy, bitmap);
+    test_pixmap(backbuffer, sina, cosa, ox, oy, pixmap);
+    test_text(backbuffer, sina, cosa, ox, oy, font);
+    test_tris(backbuffer, sina, cosa, ox, oy);
+    test_arcs(backbuffer, angle, ox, oy);
+    test_interpolation(backbuffer, sina, cosa, ox, oy);
+    test_rect_multi_color(backbuffer, ox, oy);
+    test_lines(backbuffer, sina, cosa, ox, oy);
     test_3d(backbuffer, sina, cosa);
-    test_rect_multi_color(backbuffer);
-    test_lines(backbuffer, sina, cosa);
 
     {
         char buffer[5];
