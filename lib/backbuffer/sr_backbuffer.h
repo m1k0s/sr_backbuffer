@@ -4124,7 +4124,7 @@ void sr_font_text_size(const sr_font_t* const font, uint16_t length, const char*
 
     for (uint16_t i = 0; i < length; ++i, ++text)
     {
-        char c = *text;
+        uint8_t c = *text;
         if (c == '\n')
         {
             if (w_line > *w)
@@ -4139,7 +4139,10 @@ void sr_font_text_size(const sr_font_t* const font, uint16_t length, const char*
         {
             continue;
         }
-        assert(c >= font->first && c <= font->last);
+        if (c < font->first || c > font->last)
+        {
+            c = ' ';
+        }
         const sr_glyph_t* glyph = &font->glyphs[c - font->first];
         w_line += glyph->x_advance;
     }
