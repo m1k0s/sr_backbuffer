@@ -133,7 +133,7 @@ void test_rect_multi_color(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_
     x += SR_FIXED_TO_INT32(ox);
     y += SR_FIXED_TO_INT32(oy);
     uint16_t checked = sr_scissor_check_rect(backbuffer, x - 9, y - 9, d + 9 * 2, d * 6 + 9 * 2);
-    
+
     for (int i = 0; i < 6; ++i, y += d)
     {
         sr_fill_rect_multi_color(backbuffer, checked, x, y, d, d, hues[i], hues[i], hues[i + 1], hues[i + 1]);

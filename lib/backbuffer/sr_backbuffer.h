@@ -567,12 +567,13 @@ typedef enum
  */
 typedef struct
 {
-    uint16_t offset;                ///< Glyph byte offset into bitmap
-    uint8_t width;                  ///< Glyph dimensions in pixels
-    uint8_t height;                 ///< Glyph dimensions in pixels
-    uint8_t x_advance;              ///< Distance to advance cursor (x axis)
-    int8_t x_offset;                ///< X distance from cursor pos to upper-left corner
-    int8_t y_offset;                ///< Y distance from cursor pos to upper-left corner
+    uint16_t x;                     ///< Glyph x offset into bitmap/pixmap (or byte offset into concatenated bitmaps byte array)
+    uint16_t y;                     ///< Glyph y offset into bitmap/pixmap (or 0 if concatenated bitmaps byte array)
+    uint16_t width;                 ///< Glyph width in pixels
+    uint16_t height;                ///< Glyph height in pixels
+    uint16_t x_advance;             ///< Distance to advance cursor (x axis)
+    int16_t x_offset;               ///< X distance from cursor pos to upper-left corner
+    int16_t y_offset;               ///< Y distance from cursor pos to upper-left corner
 } sr_glyph_t;
 
 /**
@@ -580,12 +581,12 @@ typedef struct
  */
 typedef struct
 {
-    uint8_t *data;                  ///< Glyph bitmap data
+    void* data;                     ///< Glyph data; sr_backbuffer_t* (if pixmap/bitmap) or uint8_t* (if concatenated bitmaps)
     sr_glyph_t *glyphs;             ///< Glyph array
-    uint8_t first;                  ///< ASCII extents (first char)
-    uint8_t last;                   ///< ASCII extents (last char)
-    uint8_t y_advance;              ///< Newline distance (y axis)
-    uint8_t baseline;               ///< Baseline distance (y axis)
+    uint16_t first;                 ///< ASCII extents (first char)
+    uint16_t last;                  ///< ASCII extents (last char)
+    uint16_t y_advance;             ///< Newline distance (y axis)
+    uint16_t baseline;              ///< Baseline distance (y axis)
     sr_font_data_format_t format;   ///< Glyph bitmap data format
 } sr_font_t;
 
@@ -3962,7 +3963,6 @@ void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t length
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
     assert(font != NULL);
-    assert(font->format == sr_font_concat_bitmaps);
     // All fonts must define the space character
     assert(font->first <= ' ' && ' ' <= font->last);
 
@@ -4046,13 +4046,15 @@ void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t length
     sr_backbuffer_t image = {
         .scissor_x0 = 0,
         .scissor_y0 = 0,
-        .type = image_type[font->format]
+        .type = image_type[font->format],
     };
 
-    int16_t src_x0 = image.scissor_x0;
-    int16_t src_y0 = image.scissor_y0;
-    int16_t src_x1;
-    int16_t src_y1;
+    if (font->format == sr_font_pixmap)
+    {
+        sr_backbuffer_t* font_image = (sr_backbuffer_t*)font->data;
+        assert(font_image != NULL);
+        color = font_image->transparent;
+    }
 
     for (uint16_t i = 0; i < length; ++i, ++text)
     {
@@ -4078,23 +4080,55 @@ void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t length
             continue;
         }
 
-        image.buffer = font->data + glyph->offset;
+        uint8_t* font_data;
+        uint16_t pitch;
+        switch (font->format)
+        {
+            case sr_font_pixmap:
+            {
+                sr_backbuffer_t* font_image = (sr_backbuffer_t*)font->data;
+                assert(font_image != NULL);
+                assert((font_image->type & sr_backbuffer_type_pixmap) != 0);
+                font_data = (uint8_t*)font_image->buffer;
+                font_data += font_image->pitch * glyph->y;
+                font_data += sizeof(sr_pixel_t) * glyph->x;
+                pitch = font_image->pitch;
+                break;
+            }
+            case sr_font_bitmap:
+            {
+                sr_backbuffer_t* font_image = (sr_backbuffer_t*)font->data;
+                assert(font_image != NULL);
+                assert((font_image->type & sr_backbuffer_type_bitmap) != 0);
+                font_data = (uint8_t*)font_image->buffer;
+                font_data += font_image->pitch * glyph->y;
+                font_data += sizeof(sr_pixel_t) * glyph->x;
+                pitch = font_image->pitch;
+                break;
+            }
+            case sr_font_concat_bitmaps:
+            {
+                font_data = (uint8_t*)font->data;
+                assert(glyph->y == 0);
+                font_data += glyph->x;
+                pitch = glyph->width;
+                break;
+            }
+        }
+
+        image.buffer = font_data;
+        image.pitch = pitch;
         image.width = glyph->width;
         image.height = glyph->height;
-//        image.pitch = (image.width + 7) >> 3;
-        image.pitch = image.width;
-
-        image.scissor_x1 = image.width - 1;
-        image.scissor_y1 = image.height - 1;
-        src_x1 = image.scissor_x1;
-        src_y1 = image.scissor_y1;
+        image.scissor_x1 = glyph->width - 1;
+        image.scissor_y1 = glyph->height - 1;
 
         x0 = x + glyph->x_offset;
         y0 = y + glyph->y_offset;
         x1 = x0 + image.scissor_x1;
         y1 = y0 + image.scissor_y1;
 
-        blit_glyph(backbuffer, checked, x0, y0, x1, y1, &image, src_x0, src_y0, src_x1, src_y1, color);
+        blit_glyph(backbuffer, checked, x0, y0, x1, y1, &image, image.scissor_x0, image.scissor_y0, image.scissor_x1, image.scissor_y1, color);
 
         x += glyph->x_advance;
     }
