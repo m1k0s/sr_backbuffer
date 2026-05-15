@@ -98,6 +98,7 @@ void setup(void)
     bitmap = sr_bitmap_create(gear_width, gear_height, (uint8_t*)gear_bits, allocator, allocator);
 
     pixmap = sr_pixmap_create(gear_width + 4, gear_height + 4, NULL, allocator, allocator);
+    pixmap->transparent = SR_PIXEL_CYAN;
     sr_clear(pixmap, SR_PIXEL_CYAN);
     sr_draw_image(pixmap, SR_CLIP_CHECKED_ALL, 2, 2, bitmap->width, bitmap->height, bitmap, SR_PIXEL_MAGENTA);
 
