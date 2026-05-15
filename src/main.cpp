@@ -3,6 +3,7 @@
 #include "sr_backbuffer.h"
 #include "config.h"
 #include "fonts/proggy_clean_8pt_7b.h"
+#include "fonts/geebeeyay_8x8.h"
 #include "gear.xbm"
 #include "tests.h"
 #include "tests_3d.h"
@@ -195,6 +196,7 @@ void render(const state_t* state, uint32_t delta_ms)
     test_bitmap(backbuffer, sina, cosa, ox, oy, bitmap);
     test_pixmap(backbuffer, sina, cosa, ox, oy, pixmap);
     test_text(backbuffer, sina, cosa, ox, oy, font);
+    test_text(backbuffer, -sina, cosa, ox, oy, &geebeeyay_8x8);
     test_tris(backbuffer, sina, cosa, ox, oy);
     test_arcs(backbuffer, angle, ox, oy);
     test_interpolation(backbuffer, sina, cosa, ox, oy);

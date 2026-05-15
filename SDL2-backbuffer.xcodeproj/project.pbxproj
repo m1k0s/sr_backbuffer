@@ -54,6 +54,7 @@
 		F7988CAC2C7FDEF70009E0CA /* LICENSE */ = {isa = PBXFileReference; lastKnownFileType = text; name = LICENSE; path = "external/Nuklear-4.12.0/LICENSE"; sourceTree = "<group>"; };
 		F7A4AB882B35A5B900B0C239 /* tests_nuklear.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = tests_nuklear.h; path = src/tests_nuklear.h; sourceTree = "<group>"; };
 		F7BC6C782EB0E91500E79B20 /* mesh_3d.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = mesh_3d.h; path = src/mesh_3d.h; sourceTree = "<group>"; };
+		F7DCDE9E2EF19D4900BF8AFD /* geebeeyay_8x8.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = geebeeyay_8x8.h; path = src/fonts/geebeeyay_8x8.h; sourceTree = "<group>"; };
 		F7E9657A2B3C3C6600D65DC5 /* org_01.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = org_01.h; path = src/fonts/org_01.h; sourceTree = "<group>"; };
 		F7E9657B2B3C3C6600D65DC5 /* free_sans_9pt_7b.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = free_sans_9pt_7b.h; path = src/fonts/free_sans_9pt_7b.h; sourceTree = "<group>"; };
 		F7E9657C2B3C3C6600D65DC5 /* free_mono_12pt_7b.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = free_mono_12pt_7b.h; path = src/fonts/free_mono_12pt_7b.h; sourceTree = "<group>"; };
@@ -202,6 +203,7 @@
 				F7E9657C2B3C3C6600D65DC5 /* free_mono_12pt_7b.h */,
 				F7E9657B2B3C3C6600D65DC5 /* free_sans_9pt_7b.h */,
 				F7E9657D2B3C3C6600D65DC5 /* free_serif_9pt_7b.h */,
+				F7DCDE9E2EF19D4900BF8AFD /* geebeeyay_8x8.h */,
 				F7E9657E2B3C3C6600D65DC5 /* noto_sans_regular_9pt_7b.h */,
 				F7E9657A2B3C3C6600D65DC5 /* org_01.h */,
 				F7E965812B3C3C6600D65DC5 /* pico_pixel.h */,
