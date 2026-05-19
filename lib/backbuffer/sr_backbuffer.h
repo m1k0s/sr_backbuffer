@@ -4016,7 +4016,7 @@ void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint32_t length
     int16_t y1 = y0 + h_actual - 1;
 
     uint16_t clip = sr_scissor_test_rect(backbuffer, &checked, x0, y0, x1, y1);
-    if (clip == SR_CLIP_CHECKED_ALL) { return; }
+    if (clip == SR_CLIP_CHECKED_ALL) { goto done; }
 
     assert(font->format >= 0 && font->format < 3);
     sr_blit_image_t blit_glyph;
@@ -4038,8 +4038,6 @@ void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint32_t length
         };
         blit_glyph = blit_image_noclip[font->format];
     }
-
-    // y -= font->baseline;
 
     sr_backbuffer_t image = { 0 };
     switch (font->format)
@@ -4134,6 +4132,7 @@ void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint32_t length
         x += glyph->x_advance;
     }
 
+done:
     if (restore_scissor)
     {
         backbuffer->scissor_x0 = scissor_x0;
