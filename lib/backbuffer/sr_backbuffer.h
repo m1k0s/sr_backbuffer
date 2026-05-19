@@ -80,32 +80,89 @@ typedef int32_t sr_fixed_t;
 #define SR_FIXED_DIV(a, b) ((sr_fixed_t)(((int64_t)(a) << SR_FIXED_SHIFT) / (int64_t)(b)))
 
 /**
+ *  Fixed-point rounding down (floor).
+ *  @note Uses single-evaluation semantics to avoid side-effects.
+ *  @param n    the fixed-point number to round down.
+ *  @return the rounded fixed-point number (fractional bits cleared).
+ */
+static inline sr_fixed_t sr_fixed_floor(sr_fixed_t n)
+{
+    return (sr_fixed_t)(n & ~(((sr_fixed_t)((int32_t)1 << SR_FIXED_SHIFT)) - 1));
+}
+
+/**
  *  Fixed-point rounding down.
  *  @param n    the fixed-point number.
  *  @return the rounded fixed-point number.
  */
-#define SR_FIXED_FLOOR(n) ((n) & ~((((sr_fixed_t)1 << SR_FIXED_SHIFT) - 1)))
+#define SR_FIXED_FLOOR(n) sr_fixed_floor((sr_fixed_t)(n))
+
+/**
+ *  Fixed-point rounding up.
+ *  @note Uses single-evaluation semantics to avoid side-effects.
+ *  @param n    the fixed-point number.
+ *  @return the rounded fixed-point number.
+ */
+static inline sr_fixed_t sr_fixed_ceiling(sr_fixed_t n)
+{
+    if (n < 0)
+    {
+        return -sr_fixed_floor(-n);
+    }
+    return sr_fixed_floor(n + ((sr_fixed_t)((int32_t)1 << SR_FIXED_SHIFT)) - 1);
+}
 
 /**
  *  Fixed-point rounding up.
  *  @param n    the fixed-point number.
  *  @return the rounded fixed-point number.
  */
-#define SR_FIXED_CEILING(n) ((n) < 0 ? -SR_FIXED_FLOOR(-(n)) : SR_FIXED_FLOOR((n) + ((((sr_fixed_t)1 << SR_FIXED_SHIFT) - 1))))
+#define SR_FIXED_CEILING(n) sr_fixed_ceiling((sr_fixed_t)(n))
 
 /**
  *  Fixed-point rounding to nearest integer (towards zero).
- *  @param n    the fixed-point number.
- *  @return the rounded fixed-point number.
+ *  @note Uses single-evaluation semantics to avoid side-effects.
+ *  @param n    the fixed-point number to truncate.
+ *  @return the truncated fixed-point number.
  */
-#define SR_FIXED_TRUNCATE(n) ((n) < 0 ? -SR_FIXED_FLOOR(-(n)) : SR_FIXED_FLOOR(n))
+static inline sr_fixed_t sr_fixed_truncate(sr_fixed_t n)
+{
+    if (n < 0)
+    {
+        return -sr_fixed_floor(-n);
+    }
+    return sr_fixed_floor(n);
+}
+
+/**
+ *  Fixed-point rounding to nearest integer (towards zero).
+ *  @param n    the fixed-point number to truncate.
+ *  @return the truncated fixed-point number.
+ */
+#define SR_FIXED_TRUNCATE(n) sr_fixed_truncate((sr_fixed_t)(n))
 
 /**
  *  Fixed-point rounding to nearest integer (away from zero).
- *  @param n    the fixed-point number.
+ *  @note Uses single-evaluation semantics to avoid side-effects.
+ *  @param n    the fixed-point number to round.
  *  @return the rounded fixed-point number.
  */
-#define SR_FIXED_ROUND(n) ((n) < 0 ? -SR_FIXED_FLOOR((-(n)) + (((sr_fixed_t)1 << (SR_FIXED_SHIFT - 1)))) : SR_FIXED_FLOOR((n) + (((sr_fixed_t)1 << (SR_FIXED_SHIFT - 1)))))
+static inline sr_fixed_t sr_fixed_round(sr_fixed_t n)
+{
+    sr_fixed_t half = (sr_fixed_t)((int32_t)1 << (SR_FIXED_SHIFT - 1));
+    if (n < 0)
+    {
+        return -sr_fixed_floor(-n + half);
+    }
+    return sr_fixed_floor(n + half);
+}
+
+/**
+ *  Fixed-point rounding to nearest integer (away from zero).
+ *  @param n    the fixed-point number to round.
+ *  @return the rounded fixed-point number.
+ */
+#define SR_FIXED_ROUND(n) sr_fixed_round((sr_fixed_t)(n))
 
 /**
  *  Convert a 32-bit integer to fixed-point.

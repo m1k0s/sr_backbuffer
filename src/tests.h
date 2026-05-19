@@ -1,6 +1,4 @@
 #include "sr_backbuffer.h"
-#include <assert.h>
-#include <stdbool.h>
 #include <string.h>
 
 static inline void TR(sr_fixed_t* v, sr_fixed_t tx, sr_fixed_t ty, sr_fixed_t sina, sr_fixed_t cosa)
@@ -380,37 +378,4 @@ void test_pixmap(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, 
     x += SR_FIXED_TO_INT32(130 * sina) - w / 2;
     y += SR_FIXED_TO_INT32(130 * cosa) - h / 2;
     sr_draw_image(backbuffer, SR_CLIP_CHECKED_NONE, x, y, w, h, pixmap, SR_PIXEL_WHITE);
-}
-
-static int run_rounding_case(float v, int expected)
-{
-    sr_fixed_t f = SR_FLOAT_TO_FIXED(v);
-    sr_fixed_t r = SR_FIXED_ROUND(f);
-    int ri = SR_FIXED_TO_INT32(r);
-    if (ri != expected)
-    {
-        assert(false);
-        return 1;
-    }
-    return 0;
-}
-
-void test_fixed(void)
-{
-    int failures = 0;
-
-    failures += run_rounding_case(0.25f, 0);
-    failures += run_rounding_case(0.4999f, 0);
-    failures += run_rounding_case(0.5f, 1);
-    failures += run_rounding_case(0.75f, 1);
-    failures += run_rounding_case(1.2f, 1);
-    failures += run_rounding_case(1.5f, 2);
-
-    failures += run_rounding_case(-0.25f, 0);
-    failures += run_rounding_case(-0.4999f, 0);
-    failures += run_rounding_case(-0.5f, -1);
-    failures += run_rounding_case(-0.75f, -1);
-    failures += run_rounding_case(-1.5f, -2);
-
-    assert(failures == 0);
 }

@@ -7,6 +7,7 @@
 #include "fonts/minogram_6x10.h"
 #include "gear.xbm"
 #include "tests.h"
+#include "tests_fixed.h"
 #include "tests_3d.h"
 #include "tests_nuklear.h"
 
