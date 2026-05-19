@@ -4111,6 +4111,7 @@ void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint32_t length
             image.pitch = glyph->width;
             image.width = glyph->width;
             image.height = glyph->height;
+            // Keep x0/y0 as zero
             image.scissor_x1 = x1;
             image.scissor_y1 = y1;
         }
