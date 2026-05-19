@@ -114,6 +114,8 @@ void setup(void)
     sr_draw_image(pixmap, SR_CLIP_CHECKED_ALL, 2, 2, bitmap->width, bitmap->height, bitmap, SR_PIXEL_CYAN);
 
     test_nuklear_setup(font);
+
+    test_fixed();
 }
 
 void teardown(void)
