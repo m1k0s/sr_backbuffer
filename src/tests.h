@@ -260,7 +260,7 @@ void test_shapes(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, 
 void test_text(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy, const sr_font_t* const font)
 {
     static const char* s = "Hello World!\nSphinx of\nblack quartz\njudge my vow";
-    // static const char* s = "Aa Gg Mm Ss Yy\nBb Hh Nn Tt Zz\nCc Ii Oo Uu 01\nDd Jj Pp Vv 23\nEe Kk Qq Ww 45\nFf Ll Rr Xx 67\n89";
+    // static const char* s = "Aa Gg Mm Ss Yy\nBb Hh Nn Tt Zz\nCc Ii Oo Uu 01\nDd Jj Pp Vv 23\nEe Kk Qq Ww 45\nFf Ll Rr Xx 67\n89 () [] {} <>\n!\" #$ %& '* +,\n-. /: ;= ?@ \\_ `|";
     static uint16_t s_length = 0;
     if (s_length == 0)
     {
