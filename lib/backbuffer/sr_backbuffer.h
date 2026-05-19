@@ -600,6 +600,7 @@ typedef struct
 
 /**
  *  Calculate the width & height of (potentially multi-line) text for a particulare font.
+ *  @todo Add UTF-8 support; currently only supports latin1.
  *  @param font the font.
  *  @param length   the text length.
  *  @param text the text.
