@@ -1019,6 +1019,7 @@ void sr_draw_image(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int
 
 /**
  *  Draw text at the specified rect using the supplied font.
+ *  @todo Add UTF-8 support; currently only supports latin1.
  *  @note The supplied rect is used as a scissor rect in the backbuffer and not as a stretch-blit target.
  *  @param backbuffer   the backbuffer.
  *  @param checked    clipping checked mask.
