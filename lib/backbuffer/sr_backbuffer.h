@@ -4038,22 +4038,41 @@ void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t length
         blit_glyph = blit_image_noclip[font->format];
     }
 
-    static sr_backbuffer_type_t image_type[3] = {
-        sr_backbuffer_type_pixmap | sr_backbuffer_type_external,
-        sr_backbuffer_type_bitmap | sr_backbuffer_type_external,
-        sr_backbuffer_type_bitmap | sr_backbuffer_type_bitmap_msb | sr_backbuffer_type_external,
-    };
-    sr_backbuffer_t image = {
-        .scissor_x0 = 0,
-        .scissor_y0 = 0,
-        .type = image_type[font->format],
-    };
+    // y -= font->baseline;
 
-    if (font->format == sr_font_pixmap)
+    sr_backbuffer_t image = { 0 };
+    switch (font->format)
     {
-        sr_backbuffer_t* font_image = (sr_backbuffer_t*)font->data;
-        assert(font_image != NULL);
-        color = font_image->transparent;
+        case sr_font_pixmap:
+        {
+            sr_backbuffer_t* font_image = (sr_backbuffer_t*)font->data;
+            assert(font_image != NULL);
+            assert((font_image->type & sr_backbuffer_type_pixmap) != 0);
+            image.buffer = font_image->buffer;
+            image.width = font_image->width;
+            image.height = font_image->height;
+            image.pitch = font_image->pitch;
+            image.type = font_image->type;
+            color = font_image->transparent;
+            break;
+        }
+        case sr_font_bitmap:
+        {
+            sr_backbuffer_t* font_image = (sr_backbuffer_t*)font->data;
+            assert(font_image != NULL);
+            assert((font_image->type & sr_backbuffer_type_bitmap) != 0);
+            image.buffer = font_image->buffer;
+            image.width = font_image->width;
+            image.height = font_image->height;
+            image.pitch = font_image->pitch;
+            image.type = font_image->type;
+            break;
+        }
+        case sr_font_concat_bitmaps:
+        {
+            image.type = sr_backbuffer_type_bitmap | sr_backbuffer_type_bitmap_msb | sr_backbuffer_type_external;
+            break;
+        }
     }
 
     for (uint16_t i = 0; i < length; ++i, ++text)
@@ -4080,53 +4099,33 @@ void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t length
             continue;
         }
 
-        uint8_t* font_data;
-        uint16_t pitch;
-        switch (font->format)
-        {
-            case sr_font_pixmap:
-            {
-                sr_backbuffer_t* font_image = (sr_backbuffer_t*)font->data;
-                assert(font_image != NULL);
-                assert((font_image->type & sr_backbuffer_type_pixmap) != 0);
-                font_data = (uint8_t*)font_image->buffer;
-                font_data += font_image->pitch * glyph->y;
-                font_data += sizeof(sr_pixel_t) * glyph->x;
-                pitch = font_image->pitch;
-                break;
-            }
-            case sr_font_bitmap:
-            {
-                sr_backbuffer_t* font_image = (sr_backbuffer_t*)font->data;
-                assert(font_image != NULL);
-                assert((font_image->type & sr_backbuffer_type_bitmap) != 0);
-                font_data = (uint8_t*)font_image->buffer;
-                font_data += font_image->pitch * glyph->y;
-                font_data += sizeof(sr_pixel_t) * glyph->x;
-                pitch = font_image->pitch;
-                break;
-            }
-            case sr_font_concat_bitmaps:
-            {
-                font_data = (uint8_t*)font->data;
-                assert(glyph->y == 0);
-                font_data += glyph->x;
-                pitch = glyph->width;
-                break;
-            }
-        }
+        x1 = glyph->width - 1;
+        y1 = glyph->height - 1;
 
-        image.buffer = font_data;
-        image.pitch = pitch;
-        image.width = glyph->width;
-        image.height = glyph->height;
-        image.scissor_x1 = glyph->width - 1;
-        image.scissor_y1 = glyph->height - 1;
+        if (font->format == sr_font_concat_bitmaps)
+        {
+            uint8_t* font_data = (uint8_t*)font->data;
+            assert(glyph->y == 0);
+            font_data += glyph->x;
+            image.buffer = font_data;
+            image.pitch = glyph->width;
+            image.width = glyph->width;
+            image.height = glyph->height;
+            image.scissor_x1 = x1;
+            image.scissor_y1 = y1;
+        }
+        else
+        {
+            image.scissor_x0 = glyph->x;
+            image.scissor_y0 = glyph->y;
+            image.scissor_x1 = image.scissor_x0 + x1;
+            image.scissor_y1 = image.scissor_y0 + y1;
+        }
 
         x0 = x + glyph->x_offset;
         y0 = y + glyph->y_offset;
-        x1 = x0 + image.scissor_x1;
-        y1 = y0 + image.scissor_y1;
+        x1 += x0;
+        y1 += y0;
 
         blit_glyph(backbuffer, checked, x0, y0, x1, y1, &image, image.scissor_x0, image.scissor_y0, image.scissor_x1, image.scissor_y1, color);
 
