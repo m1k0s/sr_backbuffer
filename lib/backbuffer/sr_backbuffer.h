@@ -606,7 +606,7 @@ typedef struct
  *  @param[out] w   returns the computed width.
  *  @param[out] h   returns the computed height.
  */
-void sr_font_text_size(const sr_font_t* const font, uint16_t length, const char* text, uint16_t* w, uint16_t* h);
+void sr_font_text_size(const sr_font_t* const font, uint32_t length, const char* text, uint16_t* w, uint16_t* h);
 
 /**
  *  Backbuffer format type.
@@ -1031,7 +1031,7 @@ void sr_draw_image(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int
  *  @param font the font.
  *  @param color    the fill color (only used if the font is a bitmap font).
  */
-void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t length, const char* text, int16_t x, int16_t y, uint16_t w, uint16_t h, const sr_font_t* const font, sr_pixel_t color);
+void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint32_t length, const char* text, int16_t x, int16_t y, uint16_t w, uint16_t h, const sr_font_t* const font, sr_pixel_t color);
 
 /**
  *  Default interpolated vector size.
@@ -3958,7 +3958,7 @@ void sr_draw_image(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int
 
 typedef void (*sr_blit_image_t)(sr_backbuffer_t*, uint16_t, int16_t, int16_t, int16_t, int16_t, sr_backbuffer_t*, int16_t, int16_t, int16_t, int16_t, sr_pixel_t);
 
-void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t length, const char* text, int16_t x, int16_t y, uint16_t w, uint16_t h, const sr_font_t* const font, sr_pixel_t color)
+void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint32_t length, const char* text, int16_t x, int16_t y, uint16_t w, uint16_t h, const sr_font_t* const font, sr_pixel_t color)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
@@ -4075,7 +4075,7 @@ void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t length
         }
     }
 
-    for (uint16_t i = 0; i < length; ++i, ++text)
+    for (uint32_t i = 0; i < length; ++i, ++text)
     {
         uint8_t c = *text;
         if (c == '\n')
@@ -4141,7 +4141,7 @@ void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t length
     }
 }
 
-void sr_font_text_size(const sr_font_t* const font, uint16_t length, const char* text, uint16_t* w, uint16_t* h)
+void sr_font_text_size(const sr_font_t* const font, uint32_t length, const char* text, uint16_t* w, uint16_t* h)
 {
     assert(w != NULL);
     assert(h != NULL);
@@ -4161,7 +4161,7 @@ void sr_font_text_size(const sr_font_t* const font, uint16_t length, const char*
 
     uint16_t w_line = 0;
 
-    for (uint16_t i = 0; i < length; ++i, ++text)
+    for (uint32_t i = 0; i < length; ++i, ++text)
     {
         uint8_t c = *text;
         if (c == '\n')
