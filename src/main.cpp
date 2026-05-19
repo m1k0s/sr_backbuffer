@@ -4,6 +4,7 @@
 #include "config.h"
 #include "fonts/proggy_clean_8pt_7b.h"
 #include "fonts/geebeeyay_8x8.h"
+#include "fonts/minogram_6x10.h"
 #include "gear.xbm"
 #include "tests.h"
 #include "tests_3d.h"
@@ -197,6 +198,7 @@ void render(const state_t* state, uint32_t delta_ms)
     test_pixmap(backbuffer, sina, cosa, ox, oy, pixmap);
     test_text(backbuffer, sina, cosa, ox, oy, font);
     test_text(backbuffer, -sina, cosa, ox, oy, &geebeeyay_8x8);
+    test_text(backbuffer, sina, -cosa, ox, oy, &minogram_6x10);
     test_tris(backbuffer, sina, cosa, ox, oy);
     test_arcs(backbuffer, angle, ox, oy);
     test_interpolation(backbuffer, sina, cosa, ox, oy);
