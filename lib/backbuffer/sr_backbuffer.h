@@ -1405,9 +1405,9 @@ typedef struct
 #define SR_DUFFS_PRE
 #define SR_DUFFS_POST
 #elif SR_INTERPOLATOR_MAX_SIZE > 8
-#define SR_DUFFS_INIT(n) int16_t c = ((n) + 7) >> 3
+#define SR_DUFFS_INIT(n) int16_t c__ = ((n) + 7) >> 3
 #define SR_DUFFS_PRE do {
-#define SR_DUFFS_POST } while (--c > 0);
+#define SR_DUFFS_POST } while (--c__ > 0);
 #else
 #error "SR_INTERPOLATOR_MAX_SIZE must be at least 8"
 #endif
