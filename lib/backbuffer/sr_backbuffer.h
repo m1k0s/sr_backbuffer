@@ -4240,12 +4240,22 @@ void sr_font_text_size(const sr_font_t* const font, uint32_t length, const char*
             c = ' ';
         }
         const sr_glyph_t* glyph = &font->glyphs[c - font->first];
-        w_line += glyph->x_advance;
+        line_width += glyph->x_advance;
     }
 
-    if (w_line > *w)
+    if (line_width > width)
     {
-        *w = w_line;
+        width = line_width;
+    }
+
+done:
+    if (w != NULL)
+    {
+        *w = width;
+    }
+    if (h != NULL)
+    {
+        *h = height;
     }
 }
 
