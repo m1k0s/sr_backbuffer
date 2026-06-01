@@ -4202,35 +4202,33 @@ done:
 
 void sr_font_text_size(const sr_font_t* const font, uint32_t length, const char* text, uint16_t* w, uint16_t* h)
 {
-    assert(w != NULL);
-    assert(h != NULL);
+    uint16_t width = 0;
+    uint16_t height = 0;
 
     if (length == 0)
     {
-        *w = 0;
-        *h = 0;
-        return;
+        goto done;
     }
 
     assert(font != NULL);
     assert(text != NULL);
 
-    *w = 0;
-    *h = font->y_advance;
+    width = 0;
+    height = font->y_advance;
 
-    uint16_t w_line = 0;
+    uint16_t line_width = 0;
 
     for (uint32_t i = 0; i < length; ++i, ++text)
     {
         uint8_t c = *text;
         if (c == '\n')
         {
-            if (w_line > *w)
+            if (line_width > width)
             {
-                *w = w_line;
+                width = line_width;
             }
-            w_line = 0;
-            *h += font->y_advance;
+            line_width = 0;
+            height += font->y_advance;
             continue;
         }
         if (c == '\r')
