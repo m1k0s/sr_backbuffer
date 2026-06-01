@@ -1,4 +1,6 @@
-#!/bin/bash -x
+#!/bin/bash
 pushd $(dirname "$0") >/dev/null
 xcodebuild -target SDL2-backbuffer -configuration Debug
+RESULT=$?
 popd >/dev/null
+exit $RESULT
