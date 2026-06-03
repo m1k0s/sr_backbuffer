@@ -3407,19 +3407,6 @@ static void sr_interpolate_triangle_noclip(sr_backbuffer_t* backbuffer, uint16_t
     { left = &top_bottom; right = &middle_bottom; }
 
     sr_interpolate_fixed_xy_pair_noclip(backbuffer, SR_CLIP_CHECKED_ALL, middle_bottom.i.s[1], left, right, interpolate_scanline, data);
-
-#if 0
-    // For debugging - draw the triangle outline
-    if (x0 > backbuffer->scissor_x1) x0 = backbuffer->scissor_x1;
-    if (x1 > backbuffer->scissor_x1) x1 = backbuffer->scissor_x1;
-    if (x2 > backbuffer->scissor_x1) x2 = backbuffer->scissor_x1;
-    if (y0 > backbuffer->scissor_y1) y0 = backbuffer->scissor_y1;
-    if (y1 > backbuffer->scissor_y1) y1 = backbuffer->scissor_y1;
-    if (y2 > backbuffer->scissor_y1) y2 = backbuffer->scissor_y1;
-    sr_draw_line_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x0, y0, x1, y1, SR_PIXEL_CYAN);
-    sr_draw_line_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x1, y1, x2, y2, SR_PIXEL_CYAN);
-    sr_draw_line_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x2, y2, x0, y0, SR_PIXEL_CYAN);
-#endif
 }
 
 void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t n, const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2, sr_interpolate_scanline_t interpolate_scanline, sr_handle_t data)
