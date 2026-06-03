@@ -3121,7 +3121,7 @@ static int16_t sr_interpolate_fixed_xy_pair_noclip(sr_backbuffer_t* backbuffer, 
         }
     }
 
-    return 0;
+    return height;
 }
 
 static int16_t sr_interpolate_fixed_xy_pair(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t height, sr_interpolator_fixed_xy_t* i0, sr_interpolator_fixed_xy_t* i1, sr_interpolate_scanline_t interpolate_scanline, sr_handle_t data)
