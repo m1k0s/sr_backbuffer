@@ -1629,16 +1629,18 @@ static void sr_interpolator_fixed_xy_initialize(sr_interpolator_fixed_xy_t* i, u
         }
         else
         {
+            sr_fixed_t a, b;
+            SR_DUFFS_INIT(n);
             switch (n & 7)
             {
-                case 0: SR_DUFFS_PRE *v++ = *v0; *s++ = (*v1++ - *v0++) / h;
-                case 7:              *v++ = *v0; *s++ = (*v1++ - *v0++) / h;
-                case 6:              *v++ = *v0; *s++ = (*v1++ - *v0++) / h;
-                case 5:              *v++ = *v0; *s++ = (*v1++ - *v0++) / h;
-                case 4:              *v++ = *v0; *s++ = (*v1++ - *v0++) / h;
-                case 3:              *v++ = *v0; *s++ = (*v1++ - *v0++) / h;
-                case 2:              *v++ = *v0; *s++ = (*v1++ - *v0++) / h;
-                case 1:              *v++ = *v0; *s++ = (*v1++ - *v0++) / h; SR_DUFFS_POST
+                case 0: SR_DUFFS_PRE a = *v0++; b = *v1++; *v++ = a; *s++ = (b - a) / h;
+                case 7:              a = *v0++; b = *v1++; *v++ = a; *s++ = (b - a) / h;
+                case 6:              a = *v0++; b = *v1++; *v++ = a; *s++ = (b - a) / h;
+                case 5:              a = *v0++; b = *v1++; *v++ = a; *s++ = (b - a) / h;
+                case 4:              a = *v0++; b = *v1++; *v++ = a; *s++ = (b - a) / h;
+                case 3:              a = *v0++; b = *v1++; *v++ = a; *s++ = (b - a) / h;
+                case 2:              a = *v0++; b = *v1++; *v++ = a; *s++ = (b - a) / h;
+                case 1:              a = *v0++; b = *v1++; *v++ = a; *s++ = (b - a) / h; SR_DUFFS_POST
             }
         }
     }
