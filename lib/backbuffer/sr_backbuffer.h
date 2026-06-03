@@ -1665,8 +1665,7 @@ static void sr_interpolator_fixed_xy_step(sr_interpolator_fixed_xy_t* i)
 
     v[0] += s[0];   // x += x_step
     ++v[1];         // ++y
-    // No need to maintain the height as nobody is using it during stepping
-    // --s[1];         // --height
+    --s[1];         // --height
 
     i->error += i->numerator;
     if (i->error >= i->denominator)
