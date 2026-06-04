@@ -1709,8 +1709,7 @@ static inline void sr_interpolator_fixed_xy_long_step(sr_interpolator_fixed_xy_t
 
     v[0] += s[0] * l;   // x += x_step * l
     v[1] += l;          // y += l
-    // No need to maintain the height as nobody is using it during stepping
-    // s[1] -= l;          // height -= l
+    s[1] -= l;          // height -= l
 
     i->error_term += i->numerator * l;
     if (i->error_term >= i->denominator)
