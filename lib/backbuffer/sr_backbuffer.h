@@ -559,7 +559,7 @@ typedef enum
 {
     sr_font_pixmap = 0,             ///< Texture atlas (backbuffer_type_pixmap)
     sr_font_bitmap = 1,             ///< Texture atlas (backbuffer_type_bitmap)
-    sr_font_concat_bitmaps = 2,    ///< Adafruit GFX compatible (concatenated bitmaps)
+    sr_font_concat_bitmaps = 2,     ///< Adafruit GFX compatible (concatenated bitmaps)
 } sr_font_data_format_t;
 
 /**
@@ -1367,28 +1367,28 @@ void sr_interpolator_fixed_initialize(sr_interpolator_fixed_t* i, uint16_t n, in
     {
         switch (n & 7)
         {
-        case 0: SR_DUFFS_PRE *v++ = *v0; *s++ = (*v1++ - *v0++) / d;
-        case 7:              *v++ = *v0; *s++ = (*v1++ - *v0++) / d;
-        case 6:              *v++ = *v0; *s++ = (*v1++ - *v0++) / d;
-        case 5:              *v++ = *v0; *s++ = (*v1++ - *v0++) / d;
-        case 4:              *v++ = *v0; *s++ = (*v1++ - *v0++) / d;
-        case 3:              *v++ = *v0; *s++ = (*v1++ - *v0++) / d;
-        case 2:              *v++ = *v0; *s++ = (*v1++ - *v0++) / d;
-        case 1:              *v++ = *v0; *s++ = (*v1++ - *v0++) / d; SR_DUFFS_POST
+            case 0: SR_DUFFS_PRE a = *v0++; b = *v1++; *v++ = a; *s++ = (b - a) / d;
+            case 7:              a = *v0++; b = *v1++; *v++ = a; *s++ = (b - a) / d;
+            case 6:              a = *v0++; b = *v1++; *v++ = a; *s++ = (b - a) / d;
+            case 5:              a = *v0++; b = *v1++; *v++ = a; *s++ = (b - a) / d;
+            case 4:              a = *v0++; b = *v1++; *v++ = a; *s++ = (b - a) / d;
+            case 3:              a = *v0++; b = *v1++; *v++ = a; *s++ = (b - a) / d;
+            case 2:              a = *v0++; b = *v1++; *v++ = a; *s++ = (b - a) / d;
+            case 1:              a = *v0++; b = *v1++; *v++ = a; *s++ = (b - a) / d; SR_DUFFS_POST
         }
     }
     else
     {
         switch (n & 7)
         {
-        case 0: SR_DUFFS_PRE *v++ = *v0++; *s++ = 0;
-        case 7:              *v++ = *v0++; *s++ = 0;
-        case 6:              *v++ = *v0++; *s++ = 0;
-        case 5:              *v++ = *v0++; *s++ = 0;
-        case 4:              *v++ = *v0++; *s++ = 0;
-        case 3:              *v++ = *v0++; *s++ = 0;
-        case 2:              *v++ = *v0++; *s++ = 0;
-        case 1:              *v++ = *v0++; *s++ = 0; SR_DUFFS_POST
+            case 0: SR_DUFFS_PRE *v++ = *v0++; *s++ = 0;
+            case 7:              *v++ = *v0++; *s++ = 0;
+            case 6:              *v++ = *v0++; *s++ = 0;
+            case 5:              *v++ = *v0++; *s++ = 0;
+            case 4:              *v++ = *v0++; *s++ = 0;
+            case 3:              *v++ = *v0++; *s++ = 0;
+            case 2:              *v++ = *v0++; *s++ = 0;
+            case 1:              *v++ = *v0++; *s++ = 0; SR_DUFFS_POST
         }
     }
 }
@@ -1404,14 +1404,14 @@ void sr_interpolator_fixed_step(sr_interpolator_fixed_t* i)
     SR_DUFFS_INIT(n);
     switch (n & 7)
     {
-    case 0: SR_DUFFS_PRE *v++ += *s++;
-    case 7:              *v++ += *s++;
-    case 6:              *v++ += *s++;
-    case 5:              *v++ += *s++;
-    case 4:              *v++ += *s++;
-    case 3:              *v++ += *s++;
-    case 2:              *v++ += *s++;
-    case 1:              *v++ += *s++; SR_DUFFS_POST
+        case 0: SR_DUFFS_PRE *v++ += *s++;
+        case 7:              *v++ += *s++;
+        case 6:              *v++ += *s++;
+        case 5:              *v++ += *s++;
+        case 4:              *v++ += *s++;
+        case 3:              *v++ += *s++;
+        case 2:              *v++ += *s++;
+        case 1:              *v++ += *s++; SR_DUFFS_POST
     }
 }
 
@@ -1426,14 +1426,14 @@ static inline void sr_interpolator_fixed_long_step(sr_interpolator_fixed_t* i, i
     SR_DUFFS_INIT(n);
     switch (n & 7)
     {
-    case 0: SR_DUFFS_PRE *v++ += *s++ * l;
-    case 7:              *v++ += *s++ * l;
-    case 6:              *v++ += *s++ * l;
-    case 5:              *v++ += *s++ * l;
-    case 4:              *v++ += *s++ * l;
-    case 3:              *v++ += *s++ * l;
-    case 2:              *v++ += *s++ * l;
-    case 1:              *v++ += *s++ * l; SR_DUFFS_POST
+        case 0: SR_DUFFS_PRE *v++ += *s++ * l;
+        case 7:              *v++ += *s++ * l;
+        case 6:              *v++ += *s++ * l;
+        case 5:              *v++ += *s++ * l;
+        case 4:              *v++ += *s++ * l;
+        case 3:              *v++ += *s++ * l;
+        case 2:              *v++ += *s++ * l;
+        case 1:              *v++ += *s++ * l; SR_DUFFS_POST
     }
 }
 
@@ -1555,28 +1555,28 @@ static void sr_interpolator_fixed_xy_initialize(sr_interpolator_fixed_xy_t* i, u
             sr_fixed_t a, b, d, fd;
             switch (n & 7)
             {
-            case 0: SR_DUFFS_PRE a = *v0++; b = *v1++; d = b - a; fd = SR_FIXED_MUL(f, d); *v++ = a + fd; *s++ = (d - fd) / h;
-            case 7:              a = *v0++; b = *v1++; d = b - a; fd = SR_FIXED_MUL(f, d); *v++ = a + fd; *s++ = (d - fd) / h;
-            case 6:              a = *v0++; b = *v1++; d = b - a; fd = SR_FIXED_MUL(f, d); *v++ = a + fd; *s++ = (d - fd) / h;
-            case 5:              a = *v0++; b = *v1++; d = b - a; fd = SR_FIXED_MUL(f, d); *v++ = a + fd; *s++ = (d - fd) / h;
-            case 4:              a = *v0++; b = *v1++; d = b - a; fd = SR_FIXED_MUL(f, d); *v++ = a + fd; *s++ = (d - fd) / h;
-            case 3:              a = *v0++; b = *v1++; d = b - a; fd = SR_FIXED_MUL(f, d); *v++ = a + fd; *s++ = (d - fd) / h;
-            case 2:              a = *v0++; b = *v1++; d = b - a; fd = SR_FIXED_MUL(f, d); *v++ = a + fd; *s++ = (d - fd) / h;
-            case 1:              a = *v0++; b = *v1++; d = b - a; fd = SR_FIXED_MUL(f, d); *v++ = a + fd; *s++ = (d - fd) / h; SR_DUFFS_POST
+                case 0: SR_DUFFS_PRE a = *v0++; b = *v1++; d = b - a; fd = SR_FIXED_MUL(f, d); *v++ = a + fd; *s++ = (d - fd) / h;
+                case 7:              a = *v0++; b = *v1++; d = b - a; fd = SR_FIXED_MUL(f, d); *v++ = a + fd; *s++ = (d - fd) / h;
+                case 6:              a = *v0++; b = *v1++; d = b - a; fd = SR_FIXED_MUL(f, d); *v++ = a + fd; *s++ = (d - fd) / h;
+                case 5:              a = *v0++; b = *v1++; d = b - a; fd = SR_FIXED_MUL(f, d); *v++ = a + fd; *s++ = (d - fd) / h;
+                case 4:              a = *v0++; b = *v1++; d = b - a; fd = SR_FIXED_MUL(f, d); *v++ = a + fd; *s++ = (d - fd) / h;
+                case 3:              a = *v0++; b = *v1++; d = b - a; fd = SR_FIXED_MUL(f, d); *v++ = a + fd; *s++ = (d - fd) / h;
+                case 2:              a = *v0++; b = *v1++; d = b - a; fd = SR_FIXED_MUL(f, d); *v++ = a + fd; *s++ = (d - fd) / h;
+                case 1:              a = *v0++; b = *v1++; d = b - a; fd = SR_FIXED_MUL(f, d); *v++ = a + fd; *s++ = (d - fd) / h; SR_DUFFS_POST
             }
         }
         else
         {
             switch (n & 7)
             {
-            case 0: SR_DUFFS_PRE *v++ = *v0; *s++ = (*v1++ - *v0++) / h;
-            case 7:              *v++ = *v0; *s++ = (*v1++ - *v0++) / h;
-            case 6:              *v++ = *v0; *s++ = (*v1++ - *v0++) / h;
-            case 5:              *v++ = *v0; *s++ = (*v1++ - *v0++) / h;
-            case 4:              *v++ = *v0; *s++ = (*v1++ - *v0++) / h;
-            case 3:              *v++ = *v0; *s++ = (*v1++ - *v0++) / h;
-            case 2:              *v++ = *v0; *s++ = (*v1++ - *v0++) / h;
-            case 1:              *v++ = *v0; *s++ = (*v1++ - *v0++) / h; SR_DUFFS_POST
+                case 0: SR_DUFFS_PRE a = *v0++; b = *v1++; *v++ = a; *s++ = (b - a) / h;
+                case 7:              a = *v0++; b = *v1++; *v++ = a; *s++ = (b - a) / h;
+                case 6:              a = *v0++; b = *v1++; *v++ = a; *s++ = (b - a) / h;
+                case 5:              a = *v0++; b = *v1++; *v++ = a; *s++ = (b - a) / h;
+                case 4:              a = *v0++; b = *v1++; *v++ = a; *s++ = (b - a) / h;
+                case 3:              a = *v0++; b = *v1++; *v++ = a; *s++ = (b - a) / h;
+                case 2:              a = *v0++; b = *v1++; *v++ = a; *s++ = (b - a) / h;
+                case 1:              a = *v0++; b = *v1++; *v++ = a; *s++ = (b - a) / h; SR_DUFFS_POST
             }
         }
     }
@@ -1614,14 +1614,14 @@ static void sr_interpolator_fixed_xy_step(sr_interpolator_fixed_xy_t* i)
         SR_DUFFS_INIT(n);
         switch (n & 7)
         {
-        case 0: SR_DUFFS_PRE *v++ += *s++;
-        case 7:              *v++ += *s++;
-        case 6:              *v++ += *s++;
-        case 5:              *v++ += *s++;
-        case 4:              *v++ += *s++;
-        case 3:              *v++ += *s++;
-        case 2:              *v++ += *s++;
-        case 1:              *v++ += *s++; SR_DUFFS_POST
+            case 0: SR_DUFFS_PRE *v++ += *s++;
+            case 7:              *v++ += *s++;
+            case 6:              *v++ += *s++;
+            case 5:              *v++ += *s++;
+            case 4:              *v++ += *s++;
+            case 3:              *v++ += *s++;
+            case 2:              *v++ += *s++;
+            case 1:              *v++ += *s++; SR_DUFFS_POST
         }
     }
 }
@@ -1654,14 +1654,14 @@ static inline void sr_interpolator_fixed_xy_long_step(sr_interpolator_fixed_xy_t
         SR_DUFFS_INIT(n);
         switch (n & 7)
         {
-        case 0: SR_DUFFS_PRE *v++ += *s++ * l;
-        case 7:              *v++ += *s++ * l;
-        case 6:              *v++ += *s++ * l;
-        case 5:              *v++ += *s++ * l;
-        case 4:              *v++ += *s++ * l;
-        case 3:              *v++ += *s++ * l;
-        case 2:              *v++ += *s++ * l;
-        case 1:              *v++ += *s++ * l; SR_DUFFS_POST
+            case 0: SR_DUFFS_PRE *v++ += *s++ * l;
+            case 7:              *v++ += *s++ * l;
+            case 6:              *v++ += *s++ * l;
+            case 5:              *v++ += *s++ * l;
+            case 4:              *v++ += *s++ * l;
+            case 3:              *v++ += *s++ * l;
+            case 2:              *v++ += *s++ * l;
+            case 1:              *v++ += *s++ * l; SR_DUFFS_POST
         }
     }
 }
@@ -1718,15 +1718,14 @@ void sr_interpolate_line_XY_color(sr_backbuffer_t* backbuffer, int16_t x0, int16
     int16_t n = (dx + 7) >> 3;
     switch (dx & 7)
     {
-    case 0: do{ *b++ = color;
-    case 7:     *b++ = color;
-    case 6:     *b++ = color;
-    case 5:     *b++ = color;
-    case 4:     *b++ = color;
-    case 3:     *b++ = color;
-    case 2:     *b++ = color;
-    case 1:     *b++ = color;
-            } while (--n > 0);
+        case 0: do{ *b++ = color;
+        case 7:     *b++ = color;
+        case 6:     *b++ = color;
+        case 5:     *b++ = color;
+        case 4:     *b++ = color;
+        case 3:     *b++ = color;
+        case 2:     *b++ = color;
+        case 1:     *b++ = color; } while (--n > 0);
     }
 }
 
@@ -1883,15 +1882,14 @@ static inline void sr_draw_line_horizontal_noclip(sr_backbuffer_t* backbuffer, u
     int16_t n = (dx + 7) >> 3;
     switch (dx & 7)
     {
-    case 0: do{ *b++ = color;
-    case 7:     *b++ = color;
-    case 6:     *b++ = color;
-    case 5:     *b++ = color;
-    case 4:     *b++ = color;
-    case 3:     *b++ = color;
-    case 2:     *b++ = color;
-    case 1:     *b++ = color;
-            } while (--n > 0);
+        case 0: do{ *b++ = color;
+        case 7:     *b++ = color;
+        case 6:     *b++ = color;
+        case 5:     *b++ = color;
+        case 4:     *b++ = color;
+        case 3:     *b++ = color;
+        case 2:     *b++ = color;
+        case 1:     *b++ = color; } while (--n > 0);
     }
 }
 
@@ -3243,11 +3241,11 @@ static bool sr_interpolate_triangle_clip(sr_backbuffer_t* backbuffer, uint16_t c
 
     switch (((b2 > 0) << 2) | ((b1 > 0) << 1) | ((b0 > 0) << 0))
     {
-    case 0: return false; // Trivial accept.
-    case 1: case 6: _v0 = v0; _v1 = v1; _v2 = v2; _b0 = b0; _b1 = b1; _b2 = b2; break;
-    case 2: case 5: _v0 = v1; _v1 = v2; _v2 = v0; _b0 = b1; _b1 = b2; _b2 = b0; break;
-    case 3: case 4: _v0 = v2; _v1 = v0; _v2 = v1; _b0 = b2; _b1 = b0; _b2 = b1; break;
-    default: return true; // Trivial reject.
+        case 0: return false; // Trivial accept.
+        case 1: case 6: _v0 = v0; _v1 = v1; _v2 = v2; _b0 = b0; _b1 = b1; _b2 = b2; break;
+        case 2: case 5: _v0 = v1; _v1 = v2; _v2 = v0; _b0 = b1; _b1 = b2; _b2 = b0; break;
+        case 3: case 4: _v0 = v2; _v1 = v0; _v2 = v1; _b0 = b2; _b1 = b0; _b2 = b1; break;
+        default: return true; // Trivial reject.
     }
 
     sr_fixed_t v01[n];
@@ -3513,15 +3511,14 @@ static void sr_interpolate_line_XYUV_bitmap_lsb(sr_backbuffer_t* backbuffer, int
 
     switch (dx & 7)
     {
-    case 0: do { src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (src_x & 0x7); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
-    case 7:      src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (src_x & 0x7); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
-    case 6:      src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (src_x & 0x7); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
-    case 5:      src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (src_x & 0x7); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
-    case 4:      src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (src_x & 0x7); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
-    case 3:      src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (src_x & 0x7); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
-    case 2:      src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (src_x & 0x7); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
-    case 1:      src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (src_x & 0x7); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
-            } while (--n > 0);
+        case 0: do { src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (src_x & 0x7); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
+        case 7:      src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (src_x & 0x7); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
+        case 6:      src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (src_x & 0x7); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
+        case 5:      src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (src_x & 0x7); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
+        case 4:      src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (src_x & 0x7); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
+        case 3:      src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (src_x & 0x7); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
+        case 2:      src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (src_x & 0x7); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
+        case 1:      src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (src_x & 0x7); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step; } while (--n > 0);
     }
 }
 
@@ -3558,15 +3555,14 @@ static void sr_interpolate_line_XYUV_bitmap_msb(sr_backbuffer_t* backbuffer, int
 
     switch (dx & 7)
     {
-    case 0: do { src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (7 - (src_x & 0x7)); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
-    case 7:      src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (7 - (src_x & 0x7)); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
-    case 6:      src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (7 - (src_x & 0x7)); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
-    case 5:      src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (7 - (src_x & 0x7)); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
-    case 4:      src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (7 - (src_x & 0x7)); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
-    case 3:      src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (7 - (src_x & 0x7)); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
-    case 2:      src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (7 - (src_x & 0x7)); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
-    case 1:      src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (7 - (src_x & 0x7)); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
-            } while (--n > 0);
+        case 0: do { src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (7 - (src_x & 0x7)); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
+        case 7:      src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (7 - (src_x & 0x7)); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
+        case 6:      src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (7 - (src_x & 0x7)); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
+        case 5:      src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (7 - (src_x & 0x7)); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
+        case 4:      src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (7 - (src_x & 0x7)); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
+        case 3:      src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (7 - (src_x & 0x7)); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
+        case 2:      src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (7 - (src_x & 0x7)); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
+        case 1:      src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (7 - (src_x & 0x7)); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step; } while (--n > 0);
     }
 }
 
@@ -3783,15 +3779,14 @@ static inline void sr_bit_blit_line_lsb_noclip(sr_pixel_t* dst, uint16_t dst_w, 
     int16_t n = (dst_w + 7) >> 3;
     switch (dst_w & 7)
     {
-    case 0: do { if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
-    case 7:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
-    case 6:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
-    case 5:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
-    case 4:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
-    case 3:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
-    case 2:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
-    case 1:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
-            } while (--n > 0);
+        case 0: do { if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
+        case 7:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
+        case 6:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
+        case 5:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
+        case 4:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
+        case 3:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
+        case 2:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
+        case 1:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1; } while (--n > 0);
     }
 }
 
@@ -3844,15 +3839,14 @@ static inline void sr_bit_blit_line_msb_noclip(sr_pixel_t* dst, uint16_t dst_w, 
     int16_t n = (dst_w + 7) >> 3;
     switch (dst_w & 7)
     {
-    case 0: do { if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1;
-    case 7:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1;
-    case 6:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1;
-    case 5:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1;
-    case 4:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1;
-    case 3:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1;
-    case 2:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1;
-    case 1:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1;
-            } while (--n > 0);
+        case 0: do { if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1;
+        case 7:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1;
+        case 6:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1;
+        case 5:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1;
+        case 4:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1;
+        case 3:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1;
+        case 2:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1;
+        case 1:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1; } while (--n > 0);
     }
 }
 
