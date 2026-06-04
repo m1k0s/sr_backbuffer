@@ -1555,33 +1555,31 @@ typedef struct
     sr_interpolator_fixed_t i;  ///< The base inteprolator data.
     int32_t numerator;          ///< The DDA numerator.
     int32_t denominator;        ///< The DDA denominator.
-    int32_t error;              ///< The DDA error term.
+    int32_t error_term;         ///< The DDA error term.
 } sr_interpolator_fixed_xy_t;
 
 /**
  *  Initialize an interpolator from two endpoints with specialized semantics.
- *  v[0] - x coordinate (stored as 28.4)
- *  s[0] - x coordinate step (stored as 28.4)
+ *  v[0] - x coordinate (stored as int)
+ *  s[0] - x coordinate step (stored as int)
  *  v[1] - y coordinate (stored as int)
  *  s[1] - height (stored as int)
  *  v[?] - other interpolant values
  *  s[?] - other interpolant steps
  *  @param i    the interpolator.
  *  @param n    the interpolator vector size (must be >= 2).
+ *  @param x0   the x coordinate of the first endpoint.
+ *  @param y0   the y coordinate of the first endpoint.
  *  @param v0   the first interpolation vector.
+ *  @param x1   the x coordinate of the second endpoint.
+ *  @param y1   the y coordinate of the second endpoint.
  *  @param v1   the second interpolation vector.
  */
-static void sr_interpolator_fixed_xy_initialize(sr_interpolator_fixed_xy_t* i, uint16_t n, const sr_fixed_t* v0, const sr_fixed_t* v1)
+static void sr_interpolator_fixed_xy_initialize(sr_interpolator_fixed_xy_t* i, uint16_t n, sr_fixed_28_4_t x0, sr_fixed_28_4_t y0, const sr_fixed_t* v0, sr_fixed_28_4_t x1, sr_fixed_28_4_t y1, const sr_fixed_t* v1)
 {
     assert(i != NULL);
-    assert(n >= 2 && n <= SR_INTERPOLATOR_MAX_SIZE);
-    n -= 2;
+    assert(n <= SR_INTERPOLATOR_MAX_SIZE);
     i->i.n = n;
-
-    sr_fixed_28_4_t x0 = (sr_fixed_28_4_t)(*v0++ >> (SR_FIXED_SHIFT - 4));
-    sr_fixed_28_4_t y0 = (sr_fixed_28_4_t)(*v0++ >> (SR_FIXED_SHIFT - 4));
-    sr_fixed_28_4_t x1 = (sr_fixed_28_4_t)(*v1++ >> (SR_FIXED_SHIFT - 4));
-    sr_fixed_28_4_t y1 = (sr_fixed_28_4_t)(*v1++ >> (SR_FIXED_SHIFT - 4));
 
     int32_t y_start = sr_ceil_fixed28_4(y0);
     int32_t y_end = sr_ceil_fixed28_4(y1);
@@ -1599,30 +1597,35 @@ static void sr_interpolator_fixed_xy_initialize(sr_interpolator_fixed_xy_t* i, u
         return;
     }
 
+    int32_t dN = y1 - y0;
+    int32_t dM = x1 - x0;
+    int32_t _dN = dN << 4;
+    int32_t _dM = dM << 4;
+    int32_t initial_numerator = _dM * y_start - dM * y0 + dN * x0 - 1 + _dN;
 
-    sr_fixed_28_4_t dy = y1 - y0;
-    sr_fixed_28_4_t dx = x1 - x0;
-    int32_t dy4 = dy << 4;
-    int32_t numerator = dx * (((sr_fixed_28_4_t)y_start << 4) - y0) + dy * x0 - 1 + dy4;
+    int32_t x_start;
+    int32_t x_step;
 
-    sr_floor_div_mod(numerator, dy4, &v[0], &i->error);    // x
-    sr_floor_div_mod(dx << 4, dy4, &s[0], &i->numerator);  // x_step
-    i->denominator = dy4;
+	sr_floor_div_mod(initial_numerator, _dN, &x_start, &i->error_term);
+	sr_floor_div_mod(_dM, _dN, &x_step, &i->numerator);
+	i->denominator = _dN;
+
+    v[0] = x_start; // x
+    s[0] = x_step;  // x_step
 
     if (n > 0)
     {
-        sr_fixed_28_4_t x_prestep = (v[0] << 4) - x0;
-
         v += 2;
         s += 2;
 
-        SR_DUFFS_INIT(n);
-        if (x_prestep >> 4)
+  		sr_fixed_28_4_t x_prestep = (x_start << 4) - x0;
+        if (x_prestep)
         {
-            sr_fixed_t f = SR_FIXED_DIV(x_prestep << (SR_FIXED_SHIFT - 4), dx << (SR_FIXED_SHIFT - 4));
+            sr_fixed_t f = ((x_prestep << 4) / dM) << (SR_FIXED_SHIFT - 4);
             if (f < 0) { f = -f; }
 
             sr_fixed_t a, b, d, fd;
+            SR_DUFFS_INIT(n);
             switch (n & 7)
             {
                 case 0: SR_DUFFS_PRE a = *v0++; b = *v1++; d = b - a; fd = SR_FIXED_MUL(f, d); *v++ = a + fd; *s++ = (d - fd) / h;
@@ -1667,11 +1670,11 @@ static void sr_interpolator_fixed_xy_step(sr_interpolator_fixed_xy_t* i)
     ++v[1];         // ++y
     --s[1];         // --height
 
-    i->error += i->numerator;
-    if (i->error >= i->denominator)
+    i->error_term += i->numerator;
+    if (i->error_term >= i->denominator)
     {
         ++v[0];     // ++x
-        i->error -= i->denominator;
+        i->error_term -= i->denominator;
     }
 
     uint16_t n = i->i.n;
@@ -1705,12 +1708,12 @@ static inline void sr_interpolator_fixed_xy_long_step(sr_interpolator_fixed_xy_t
     v[1] += l;          // y += l
     s[1] -= l;          // height -= l
 
-    i->error += i->numerator * l;
-    if (i->error >= i->denominator)
+    i->error_term += i->numerator * l;
+    if (i->error_term >= i->denominator)
     {
-        int32_t d = i->error / i->denominator;
+        int32_t d = i->error_term / i->denominator;
         v[0] += d;          // x += d
-        i->error -= i->denominator * d;
+        i->error_term -= i->denominator * d;
     }
 
     uint16_t n = i->i.n;
@@ -3223,20 +3226,21 @@ void sr_fill_rect_multi_color(sr_backbuffer_t* backbuffer, uint16_t checked, int
         interpolate_pair = &sr_interpolate_fixed_xy_pair_noclip;
     }
 
-    sr_fixed_t _x0 = SR_INT32_TO_FIXED(x0);
-    sr_fixed_t _y0 = SR_INT32_TO_FIXED(y0);
-    sr_fixed_t _x1 = SR_INT32_TO_FIXED(x1 + 1);
-    sr_fixed_t _y1 = SR_INT32_TO_FIXED(y1 + 1);
+    // Convert to 28.4 fixed point
+    sr_fixed_28_4_t _x0 = (sr_fixed_28_4_t)(x0) << 4;
+    sr_fixed_28_4_t _y0 = (sr_fixed_28_4_t)(y0) << 4;
+    sr_fixed_28_4_t _x1 = (sr_fixed_28_4_t)(x1 + 1) << 4;
+    sr_fixed_28_4_t _y1 = (sr_fixed_28_4_t)(y1 + 1) << 4;
 
-    sr_fixed_t left0[6] =  { _x0, _y0 };
-    sr_fixed_t left1[6] =  { _x0, _y1 };
-    sr_fixed_t right0[6] = { _x1, _y0 };
-    sr_fixed_t right1[6] = { _x1, _y1 };
+    sr_fixed_t l0[4];
+    sr_fixed_t l1[4];
+    sr_fixed_t r0[4];
+    sr_fixed_t r1[4];
 
-    sr_unpack_pixel_argb_fixed(tl, &left0[2], &left0[3], &left0[4], &left0[5]);
-    sr_unpack_pixel_argb_fixed(bl, &left1[2], &left1[3], &left1[4], &left1[5]);
-    sr_unpack_pixel_argb_fixed(tr, &right0[2], &right0[3], &right0[4], &right0[5]);
-    sr_unpack_pixel_argb_fixed(br, &right1[2], &right1[3], &right1[4], &right1[5]);
+    sr_unpack_pixel_argb_fixed(tl, &l0[0], &l0[1], &l0[2], &l0[3]);
+    sr_unpack_pixel_argb_fixed(bl, &l1[0], &l1[1], &l1[2], &l1[3]);
+    sr_unpack_pixel_argb_fixed(tr, &r0[0], &r0[1], &r0[2], &r0[3]);
+    sr_unpack_pixel_argb_fixed(br, &r1[0], &r1[1], &r1[2], &r1[3]);
 
     sr_interpolate_scanline_t interpolate;
     uint16_t n;
@@ -3249,23 +3253,23 @@ void sr_fill_rect_multi_color(sr_backbuffer_t* backbuffer, uint16_t checked, int
         // Means when we come to blend we do 3 less multiplies
         // and one less addition per pixel.
         #define PREPARE_FIXED_PREMULT_ALPHA(r, g, b, a) do { uint32_t _a = SR_FIXED_TO_INT32(a); r = ((r) * _a) >> 8; g = ((g) * _a) >> 8; b = ((b) * _a) >> 8; a = SR_FIXED_255 - a; } while (false)
-        PREPARE_FIXED_PREMULT_ALPHA(left0[2], left0[3], left0[4], left0[5]);
-        PREPARE_FIXED_PREMULT_ALPHA(left1[2], left1[3], left1[4], left1[5]);
-        PREPARE_FIXED_PREMULT_ALPHA(right0[2], right0[3], right0[4], right0[5]);
-        PREPARE_FIXED_PREMULT_ALPHA(right1[2], right1[3], right1[4], right1[5]);
+        PREPARE_FIXED_PREMULT_ALPHA(l0[0], l0[1], l0[2], l0[3]);
+        PREPARE_FIXED_PREMULT_ALPHA(l1[0], l1[1], l1[2], l1[3]);
+        PREPARE_FIXED_PREMULT_ALPHA(r0[0], r0[1], r0[2], r0[3]);
+        PREPARE_FIXED_PREMULT_ALPHA(r1[0], r1[1], r1[2], r1[3]);
         #undef PREPARE_FIXED_PREMULT_ALPHA
 
         interpolate = &sr_interpolate_line_XYRGBA_premult;
-        n = 6;
+        n = 4;
     }
     else
     {
         interpolate = &sr_interpolate_line_XYRGB;
-        n = 5;
+        n = 3;
     }
 
-    sr_interpolator_fixed_xy_t left; sr_interpolator_fixed_xy_initialize(&left, n, left0, left1);
-    sr_interpolator_fixed_xy_t right; sr_interpolator_fixed_xy_initialize(&right, n, right0, right1);
+    sr_interpolator_fixed_xy_t left; sr_interpolator_fixed_xy_initialize(&left, n, _x0, _y0, l0, _x0, _y1, l1);
+    sr_interpolator_fixed_xy_t right; sr_interpolator_fixed_xy_initialize(&right, n, _x1, _y0, r0, _x1, _y1, r1);
     interpolate_pair(backbuffer, checked, h, &left, &right, interpolate, (sr_handle_t){ .ptr = NULL });
 }
 
@@ -3341,55 +3345,77 @@ static void sr_interpolate_triangle_noclip(sr_backbuffer_t* backbuffer, uint16_t
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
     assert((checked & SR_CLIP_CHECKED_ALL) == SR_CLIP_CHECKED_ALL);
-    // assert(v0[0] >= backbuffer->scissor_x0 && v0[0] <= backbuffer->scissor_x1);
-    // assert(v0[1] >= backbuffer->scissor_y0 && v0[1] <= backbuffer->scissor_y1);
-    // assert(v1[0] >= backbuffer->scissor_x0 && v1[0] <= backbuffer->scissor_x1);
-    // assert(v1[1] >= backbuffer->scissor_y0 && v1[1] <= backbuffer->scissor_y1);
-    // assert(v2[0] >= backbuffer->scissor_x0 && v2[0] <= backbuffer->scissor_x1);
-    // assert(v2[1] >= backbuffer->scissor_y0 && v2[1] <= backbuffer->scissor_y1);
 
-    int16_t x0 = sr_ceil_fixed28_4(v0[0] >> (SR_FIXED_SHIFT - 4));
-    int16_t y0 = sr_ceil_fixed28_4(v0[1] >> (SR_FIXED_SHIFT - 4));
-    int16_t x1 = sr_ceil_fixed28_4(v1[0] >> (SR_FIXED_SHIFT - 4));
-    int16_t y1 = sr_ceil_fixed28_4(v1[1] >> (SR_FIXED_SHIFT - 4));
-    int16_t x2 = sr_ceil_fixed28_4(v2[0] >> (SR_FIXED_SHIFT - 4));
-    int16_t y2 = sr_ceil_fixed28_4(v2[1] >> (SR_FIXED_SHIFT - 4));
-    bool ccw = (x0 - x1) * (y2 - y1) - (y0 - y1) * (x2 - x1) <= 0;
+    sr_fixed_28_4_t _v0[2];
+    sr_fixed_28_4_t _v1[2];
+    sr_fixed_28_4_t _v2[2];
+    _v0[0] = sr_ceil_fixed28_4(v0[0] >> (SR_FIXED_SHIFT - 4));
+    _v0[1] = sr_ceil_fixed28_4(v0[1] >> (SR_FIXED_SHIFT - 4));
+    _v1[0] = sr_ceil_fixed28_4(v1[0] >> (SR_FIXED_SHIFT - 4));
+    _v1[1] = sr_ceil_fixed28_4(v1[1] >> (SR_FIXED_SHIFT - 4));
+    _v2[0] = sr_ceil_fixed28_4(v2[0] >> (SR_FIXED_SHIFT - 4));
+    _v2[1] = sr_ceil_fixed28_4(v2[1] >> (SR_FIXED_SHIFT - 4));
+    bool ccw = (_v0[0] - _v1[0]) * (_v2[1] - _v1[1]) - (_v0[1] - _v1[1]) * (_v2[0] - _v1[0]) <= 0;
 
+    // The ceil function rounds up to the nearest integer, so we add 1 to the scissor bounds to account for this.
+    assert(_v0[0] >= backbuffer->scissor_x0 && _v0[0] <= backbuffer->scissor_x1 + 1);
+    assert(_v0[1] >= backbuffer->scissor_y0 && _v0[1] <= backbuffer->scissor_y1 + 1);
+    assert(_v1[0] >= backbuffer->scissor_x0 && _v1[0] <= backbuffer->scissor_x1 + 1);
+    assert(_v1[1] >= backbuffer->scissor_y0 && _v1[1] <= backbuffer->scissor_y1 + 1);
+    assert(_v2[0] >= backbuffer->scissor_x0 && _v2[0] <= backbuffer->scissor_x1 + 1);
+    assert(_v2[1] >= backbuffer->scissor_y0 && _v2[1] <= backbuffer->scissor_y1 + 1);
+
+    const sr_fixed_28_4_t* _top;
+    const sr_fixed_28_4_t* _middle;
+    const sr_fixed_28_4_t* _bottom;
     const sr_fixed_t* top;
     const sr_fixed_t* middle;
     const sr_fixed_t* bottom;
     bool middle_is_left;
 
+    // Drop x & y components
+    v0 += 2;
+    v1 += 2;
+    v2 += 2;
+    n -= 2;
+
     // Sort verts vertically (Chris Hecker style)
-    if (y0 < y1)
+    if (_v0[1] < _v1[1])
     {
-        if (y2 < y0) // y2 < y0 < y1
-        { top = v2; middle = v0; bottom = v1; middle_is_left = !ccw; }
-        else // y0 < y2
+        if (_v2[1] < _v0[1]) // _v2[1] < _v0[1] < _v1[1]
+        { _top = _v2; top = v2; _middle = _v0; middle = v0; _bottom = _v1; bottom = v1; middle_is_left = !ccw; }
+        else // _v0[1] < _v2[1]
         {
-            if (y1 < y2) // y0 < y1 < y2
-            { top = v0; middle = v1; bottom = v2; middle_is_left = !ccw; }
-            else // y0 < y2 < y1
-            { top = v0; middle = v2; bottom = v1; middle_is_left = ccw; }
+            if (_v1[1] < _v2[1]) // _v0[1] < _v1[1] < _v2[1]
+            { _top = _v0; top = v0; _middle = _v1; middle = v1; _bottom = _v2; bottom = v2; middle_is_left = !ccw; }
+            else // _v0[1] < _v1[1] > _v2[1]
+            { _top = _v0; top = v0; _middle = _v2; middle = v2; _bottom = _v1; bottom = v1; middle_is_left = ccw; }
         }
     }
-    else // y1 < y0
+    else // _v1[1] < _v0[1]
     {
-        if (y2 < y1) // y2 < y1 < y0
-        { top = v2; middle = v1; bottom = v0; middle_is_left = ccw; }
-        else // y1 < y2
+        if (_v2[1] < _v1[1]) // _v2[1] < _v1[1] < _v0[1]
+        { _top = _v2; top = v2; _middle = _v1; middle = v1; _bottom = _v0; bottom = v0; middle_is_left = ccw; }
+        else // _v1[1] < _v2[1]
         {
-            if (y0 < y2) // y1 < y0 < y2
-            { top = v1; middle = v0; bottom = v2; middle_is_left = ccw; }
-            else // y1 < y2 < y0
-            { top = v1; middle = v2; bottom = v0; middle_is_left = !ccw; }
+            if (_v0[1] < _v2[1]) // _v1[1] < _v0[1] < _v2[1]
+            { _top = _v1; top = v1; _middle = _v0; middle = v0; _bottom = _v2; bottom = v2; middle_is_left = ccw; }
+            else // _v1[1] < _v0[1] > _v2[1]
+            { _top = _v1; top = v1; _middle = _v2; middle = v2; _bottom = _v0; bottom = v0; middle_is_left = !ccw; }
         }
     }
 
-    sr_interpolator_fixed_xy_t top_bottom; sr_interpolator_fixed_xy_initialize(&top_bottom, n, top, bottom);
-    sr_interpolator_fixed_xy_t top_middle; sr_interpolator_fixed_xy_initialize(&top_middle, n, top, middle);
-    sr_interpolator_fixed_xy_t middle_bottom; sr_interpolator_fixed_xy_initialize(&middle_bottom, n, middle, bottom);
+    // Convert to 28.4 fixed point
+    _v0[0] <<= 4;
+    _v0[1] <<= 4;
+    _v1[0] <<= 4;
+    _v1[1] <<= 4;
+    _v2[0] <<= 4;
+    _v2[1] <<= 4;
+
+    sr_interpolator_fixed_xy_t top_bottom; sr_interpolator_fixed_xy_initialize(&top_bottom, n, _top[0], _top[1], top, _bottom[0], _bottom[1], bottom);
+    sr_interpolator_fixed_xy_t top_middle; sr_interpolator_fixed_xy_initialize(&top_middle, n, _top[0], _top[1], top, _middle[0], _middle[1], middle);
+    sr_interpolator_fixed_xy_t middle_bottom; sr_interpolator_fixed_xy_initialize(&middle_bottom, n, _middle[0], _middle[1], middle, _bottom[0], _bottom[1], bottom);
     sr_interpolator_fixed_xy_t* left;
     sr_interpolator_fixed_xy_t* right;
 
@@ -3764,19 +3790,19 @@ static void sr_interpolate_image(sr_backbuffer_t* backbuffer, uint16_t checked, 
     sr_fixed_t _src_y0 = SR_INT32_TO_FIXED(image->scissor_y0);
     sr_fixed_t _src_x1 = SR_INT32_TO_FIXED(image->scissor_x1);
     sr_fixed_t _src_y1 = SR_INT32_TO_FIXED(image->scissor_y1);
+    sr_fixed_t l0[] = { _src_x0, _src_y0 };
+    sr_fixed_t l1[] = { _src_x0, _src_y1 };
+    sr_fixed_t r0[] = { _src_x1, _src_y0 };
+    sr_fixed_t r1[] = { _src_x1, _src_y1 };
 
-    sr_fixed_t _x0 = SR_INT32_TO_FIXED(x0);
-    sr_fixed_t _y0 = SR_INT32_TO_FIXED(y0);
-    sr_fixed_t _x1 = SR_INT32_TO_FIXED(x1);
-    sr_fixed_t _y1 = SR_INT32_TO_FIXED(y1);
+    // Convert to 28.4 fixed point
+    sr_fixed_28_4_t _x0 = (sr_fixed_28_4_t)(x0) << 4;
+    sr_fixed_28_4_t _y0 = (sr_fixed_28_4_t)(y0) << 4;
+    sr_fixed_28_4_t _x1 = (sr_fixed_28_4_t)(x1) << 4;
+    sr_fixed_28_4_t _y1 = (sr_fixed_28_4_t)(y1) << 4;
 
-    sr_fixed_t left0[] = { _x0, _y0, _src_x0, _src_y0 };
-    sr_fixed_t left1[] = { _x0, _y1, _src_x0, _src_y1 };
-    sr_fixed_t right0[] = { _x1, _y0, _src_x1, _src_y0 };
-    sr_fixed_t right1[] = { _x1, _y1, _src_x1, _src_y1 };
-
-    sr_interpolator_fixed_xy_t left; sr_interpolator_fixed_xy_initialize(&left, sizeof(left0) / sizeof(left0[0]), left0, left1);
-    sr_interpolator_fixed_xy_t right; sr_interpolator_fixed_xy_initialize(&right, sizeof(right0) / sizeof(right0[0]), right0, right1);
+    sr_interpolator_fixed_xy_t left; sr_interpolator_fixed_xy_initialize(&left, 2, _x0, _y0, l0, _x0, _y1, l1);
+    sr_interpolator_fixed_xy_t right; sr_interpolator_fixed_xy_initialize(&right, 2, _x1, _y0, r0, _x1, _y1, r1);
 
     interpolate_pair(backbuffer, checked, left.i.s[1], &left, &right, interpolate_scanline, (sr_handle_t){ .ptr = info });
 }
