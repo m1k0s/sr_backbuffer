@@ -26,13 +26,57 @@ static void allocator_free(sr_handle_t data, void* ptr)
 
 static sr_allocator_t allocator = { .allocate = &allocator_allocate, .free = &allocator_free };
 
+enum button_state_t {
+    button_state_none,
+    button_state_pressed,
+    button_state_released
+};
+
+void update_button_state(button_state_t* state, bool pressed)
+{
+    assert(state);
+
+    switch (*state)
+    {
+    case button_state_none:
+        if (pressed)
+        {
+            *state = button_state_pressed;
+        }
+        break;
+    case button_state_pressed:
+        if (pressed)
+        {
+            // While button is pressed do nothing
+        }
+        else
+        {
+            *state = button_state_released;
+        }
+        break;
+    case button_state_released:
+        *state = button_state_none;
+        break;
+    }
+}
+
+enum rotation_state_t {
+    rotation_state_none,
+    rotation_state_auto_transition,
+    rotation_state_auto,
+    rotation_state_manual_transition,
+    rotation_state_manual,
+    rotation_state_none_transition,
+};
+
 typedef struct
 {
     sr_fixed_t a;
     sr_fixed_t ox;
     sr_fixed_t oy;
-    bool auto_rotate;
+    rotation_state_t rotation;
     float fps;
+    bool toggle;
 } state_t;
 
 void state_interpolate(state_t* interpolated, const state_t* previous, const state_t* current, sr_fixed_t f)
@@ -41,7 +85,9 @@ void state_interpolate(state_t* interpolated, const state_t* previous, const sta
     interpolated->a = SR_FIXED_MUL(current->a, f) + SR_FIXED_MUL(previous->a, f1);
     interpolated->ox = SR_FIXED_MUL(current->ox, f) + SR_FIXED_MUL(previous->ox, f1);
     interpolated->oy = SR_FIXED_MUL(current->oy, f) + SR_FIXED_MUL(previous->oy, f1);
+    interpolated->rotation = current->rotation;
     interpolated->fps = current->fps;
+    interpolated->toggle = current->toggle;
 }
 
 static void button_init(void)
@@ -99,53 +145,89 @@ static inline bool button4_pressed(void)
     return false;
 }
 
+static inline bool button5_pressed(void)
+{
+    return false;
+}
+
 void update(state_t* state, uint32_t delta_ms)
 {
-    enum toggle_state_t {
-        toggle_state_none,
-        toggle_state_pressed,
-        toggle_state_released
-    };
-    static toggle_state_t toggle_state = toggle_state_none;
+    static button_state_t button1 = button_state_none;
+    static button_state_t button2 = button_state_none;
+    static button_state_t button3 = button_state_none;
+    static button_state_t button4 = button_state_none;
+    static button_state_t button5 = button_state_none;
 
-    bool button1 = button1_pressed();
-    bool button2 = button2_pressed();
-    bool button3 = button3_pressed();
-    bool button4 = button4_pressed();
+    update_button_state(&button1, button1_pressed());
+    update_button_state(&button2, button2_pressed());
+    update_button_state(&button3, button3_pressed());
+    update_button_state(&button4, button4_pressed());
+    update_button_state(&button5, button5_pressed());
 
-    switch (toggle_state)
+    switch (state->rotation)
     {
-    case toggle_state_none:
-        if (button1 && button2)
-        {
-            toggle_state = toggle_state_pressed;
-        }
-        break;
-    case toggle_state_pressed:
-        if (button1 && button2)
-        {
-            // While both buttons are down do nothing
-        }
-        else
-        {
-            toggle_state = toggle_state_released;
-        }
-        break;
-    case toggle_state_released:
-        state->auto_rotate = !state->auto_rotate;
-        toggle_state = toggle_state_none;
-        break;
+        case rotation_state_none:
+            if (button1 == button_state_pressed && button2 == button_state_pressed)
+            {
+                state->rotation = rotation_state_auto_transition;
+            }
+            else
+            {
+                if (button1 == button_state_pressed) state->ox -= SR_FIXED_1;
+                if (button2 == button_state_pressed) state->ox += SR_FIXED_1;
+                if (button3 == button_state_pressed) state->oy -= SR_FIXED_1;
+                if (button4 == button_state_pressed) state->oy += SR_FIXED_1;
+            }
+            break;
+        case rotation_state_auto_transition:
+            if (button1 == button_state_none && button2 == button_state_none)
+            {
+                state->rotation = rotation_state_auto;
+            }
+            break;
+        case rotation_state_auto:
+            if (button1 == button_state_pressed && button2 == button_state_pressed)
+            {
+                state->rotation = rotation_state_manual_transition;
+            }
+            else
+            {
+                state->a -= SR_FIXED_1;
+                if (button1 == button_state_pressed) state->ox -= SR_FIXED_1;
+                if (button2 == button_state_pressed) state->ox += SR_FIXED_1;
+                if (button3 == button_state_pressed) state->oy -= SR_FIXED_1;
+                if (button4 == button_state_pressed) state->oy += SR_FIXED_1;
+            }
+            break;
+        case rotation_state_manual_transition:
+            if (button1 == button_state_none && button2 == button_state_none)
+            {
+                state->rotation = rotation_state_manual;
+            }
+            break;
+        case rotation_state_manual:
+            if (button1 == button_state_pressed && button2 == button_state_pressed)
+            {
+                state->rotation = rotation_state_none_transition;
+            }
+            else
+            {
+                if (button1 == button_state_released) state->a -= SR_FIXED_1;
+                if (button2 == button_state_released) state->a += SR_FIXED_1;
+            }
+            break;
+        case rotation_state_none_transition:
+            if (button1 == button_state_none && button2 == button_state_none)
+            {
+                state->rotation = rotation_state_none;
+            }
+            break;
     }
 
-    if (state->auto_rotate)
+    if (button5 == button_state_released)
     {
-        state->a += SR_FIXED_1;
+        state->toggle = !state->toggle;
     }
-
-    if (button1) state->ox -= SR_FIXED_1;
-    if (button2) state->ox += SR_FIXED_1;
-    if (button3) state->oy -= SR_FIXED_1;
-    if (button4) state->oy += SR_FIXED_1;
 }
 
 void render(const state_t* state, uint32_t delta_ms)
@@ -179,11 +261,11 @@ void render(const state_t* state, uint32_t delta_ms)
     test_3d(backbuffer, sina, cosa);
 
     {
-        char buffer[5];
-        snprintf(buffer, sizeof(buffer), "%4d", (int32_t)(state->fps + 0.5f));
+        char buffer[7];
+        snprintf(buffer, sizeof(buffer), "%c %4d", state->rotation == rotation_state_auto ? 'A' : state->rotation == rotation_state_manual ? 'M' : ' ', (int32_t)(state->fps + 0.5f));
         uint16_t w, h;
-        sr_font_text_size(font, 4, buffer, &w, &h);
-        sr_draw_text(backbuffer, SR_CLIP_CHECKED_ALL, 4, buffer, backbuffer->scissor_x1 - w, backbuffer->scissor_y0 + font->baseline, w, h, font, SR_PIXEL_YELLOW);
+        sr_font_text_size(font, 6, buffer, &w, &h);
+        sr_draw_text(backbuffer, SR_CLIP_CHECKED_ALL, 6, buffer, backbuffer->scissor_x1 - w, backbuffer->scissor_y0 + font->baseline, w, h, font, SR_PIXEL_YELLOW);
     }
 
     sr_display_present(display);
@@ -196,7 +278,7 @@ void loop(void)
     static uint32_t previous_ms = millis();
     static uint32_t accumulate_ms = UPDATE_TIME_MILLIS;
 
-    static state_t current_state = { 0, 0, false, 0 };
+    static state_t current_state = { 0 };
     static state_t previous_state = current_state;
 
     uint32_t current_ms = millis();
