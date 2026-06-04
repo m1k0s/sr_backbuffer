@@ -1664,8 +1664,7 @@ static void sr_interpolator_fixed_xy_step(sr_interpolator_fixed_xy_t* i)
 
     v[0] += s[0];   // x += x_step
     ++v[1];         // ++y
-    // No need to maintain the height as nobody is using it during stepping
-    // --s[1];         // --height
+    --s[1];         // --height
 
     i->error += i->numerator;
     if (i->error >= i->denominator)
@@ -1703,8 +1702,7 @@ static inline void sr_interpolator_fixed_xy_long_step(sr_interpolator_fixed_xy_t
 
     v[0] += s[0] * l;   // x += x_step * l
     v[1] += l;          // y += l
-    // No need to maintain the height as nobody is using it during stepping
-    // s[1] -= l;          // height -= l
+    s[1] -= l;          // height -= l
 
     i->error += i->numerator * l;
     if (i->error >= i->denominator)
@@ -3121,7 +3119,7 @@ static int16_t sr_interpolate_fixed_xy_pair_noclip(sr_backbuffer_t* backbuffer, 
         }
     }
 
-    return 0;
+    return height;
 }
 
 static int16_t sr_interpolate_fixed_xy_pair(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t height, sr_interpolator_fixed_xy_t* i0, sr_interpolator_fixed_xy_t* i1, sr_interpolate_scanline_t interpolate_scanline, sr_handle_t data)
