@@ -1424,9 +1424,10 @@ void sr_interpolator_fixed_initialize(sr_interpolator_fixed_t* i, uint16_t n, in
     assert(v0 != NULL);
     assert(v1 != NULL);
 
-    SR_DUFFS_INIT(n);
     if (d != 0)
     {
+        sr_fixed_t a, b;
+        SR_DUFFS_INIT(n);
         switch (n & 7)
         {
             case 0: SR_DUFFS_PRE a = *v0++; b = *v1++; *v++ = a; *s++ = (b - a) / d;
@@ -1441,6 +1442,7 @@ void sr_interpolator_fixed_initialize(sr_interpolator_fixed_t* i, uint16_t n, in
     }
     else
     {
+        SR_DUFFS_INIT(n);
         switch (n & 7)
         {
             case 0: SR_DUFFS_PRE *v++ = *v0++; *s++ = 0;
