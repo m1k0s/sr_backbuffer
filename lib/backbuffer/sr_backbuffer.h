@@ -623,21 +623,23 @@ typedef enum
  */
 typedef struct
 {
-    uint8_t* buffer;    ///< The backbuffer backing memory.
+    uint8_t* buffer;                        ///< The backbuffer backing memory.
 
-    uint16_t width;     ///< The backbuffer width (pixels).
-    uint16_t height;    ///< The backbuffer height (pixels).
-    uint16_t pitch;     ///< The backbuffer pitch (bytes).
+    uint16_t width;                         ///< The backbuffer width (pixels).
+    uint16_t height;                        ///< The backbuffer height (pixels).
+    uint16_t pitch;                         ///< The backbuffer pitch (bytes).
 
-    int16_t scissor_x0; ///< The backbuffer scissor top-left x coordinate.
-    int16_t scissor_y0; ///< The backbuffer scissor top-left y coordinate.
-    int16_t scissor_x1; ///< The backbuffer scissor bottom-right x coordinate.
-    int16_t scissor_y1; ///< The backbuffer scissor bottom-right y coordinate.
+    int16_t scissor_x0;                     ///< The backbuffer scissor top-left x coordinate.
+    int16_t scissor_y0;                     ///< The backbuffer scissor top-left y coordinate.
+    int16_t scissor_x1;                     ///< The backbuffer scissor bottom-right x coordinate.
+    int16_t scissor_y1;                     ///< The backbuffer scissor bottom-right y coordinate.
 
-    sr_backbuffer_type_t type;  ///< The backbuffer type.
+    sr_backbuffer_type_t type;              ///< The backbuffer type.
 
     sr_allocator_t allocator;               ///< General allocator details.
     sr_allocator_t backbuffer_allocator;    ///< Backbuffer allocator details.
+
+    sr_pixel_t transparent;                 ///< The backbuffer transparent color (if supported by the backbuffer type).
 } sr_backbuffer_t;
 
 /**
@@ -3593,19 +3595,19 @@ static void sr_interpolate_line_XYUV_pixmap(sr_backbuffer_t* backbuffer, int16_t
     assert(dx > 0);
 
     sr_pixel_t* dst = (sr_pixel_t*)buffer;
+    sr_pixel_t src_pixel;
     int n = (dx + 7) >> 3;
 
     switch (dx & 7)
     {
-    case 0: do { *dst++ = p[SR_FIXED_TO_INT32(sx)]; sx += sx_step;
-    case 7:      *dst++ = p[SR_FIXED_TO_INT32(sx)]; sx += sx_step;
-    case 6:      *dst++ = p[SR_FIXED_TO_INT32(sx)]; sx += sx_step;
-    case 5:      *dst++ = p[SR_FIXED_TO_INT32(sx)]; sx += sx_step;
-    case 4:      *dst++ = p[SR_FIXED_TO_INT32(sx)]; sx += sx_step;
-    case 3:      *dst++ = p[SR_FIXED_TO_INT32(sx)]; sx += sx_step;
-    case 2:      *dst++ = p[SR_FIXED_TO_INT32(sx)]; sx += sx_step;
-    case 1:      *dst++ = p[SR_FIXED_TO_INT32(sx)]; sx += sx_step;
-            } while (--n > 0);
+        case 0: do { src_pixel = p[SR_FIXED_TO_INT32(sx)]; if (info->color != src_pixel) { *dst = src_pixel; } ++dst; sx += sx_step;
+        case 7:      src_pixel = p[SR_FIXED_TO_INT32(sx)]; if (info->color != src_pixel) { *dst = src_pixel; } ++dst; sx += sx_step;
+        case 6:      src_pixel = p[SR_FIXED_TO_INT32(sx)]; if (info->color != src_pixel) { *dst = src_pixel; } ++dst; sx += sx_step;
+        case 5:      src_pixel = p[SR_FIXED_TO_INT32(sx)]; if (info->color != src_pixel) { *dst = src_pixel; } ++dst; sx += sx_step;
+        case 4:      src_pixel = p[SR_FIXED_TO_INT32(sx)]; if (info->color != src_pixel) { *dst = src_pixel; } ++dst; sx += sx_step;
+        case 3:      src_pixel = p[SR_FIXED_TO_INT32(sx)]; if (info->color != src_pixel) { *dst = src_pixel; } ++dst; sx += sx_step;
+        case 2:      src_pixel = p[SR_FIXED_TO_INT32(sx)]; if (info->color != src_pixel) { *dst = src_pixel; } ++dst; sx += sx_step;
+        case 1:      src_pixel = p[SR_FIXED_TO_INT32(sx)]; if (info->color != src_pixel) { *dst = src_pixel; } ++dst; sx += sx_step; } while (--n > 0);
     }
 }
 
@@ -3626,7 +3628,7 @@ static void sr_interpolate_line_XYUV_pixmap_bilinear(sr_backbuffer_t* backbuffer
     sr_fixed_t sy = i->v[1];
     uint16_t sy0 = SR_FIXED_TO_INT32(sy);
     src0 += src_pitch * sy0;
-    uint8_t* src1 = src0; if (sy0 < pixmap->scissor_y1) { src1 += src_pitch; }
+    uint8_t* src1 = (sy0 < pixmap->scissor_y1) ? src0 + src_pitch : src0;
 
     uint16_t v0 = (sy >> 8) & 0xff;
     uint16_t v1 = 0xff - v0;
@@ -3644,12 +3646,11 @@ static void sr_interpolate_line_XYUV_pixmap_bilinear(sr_backbuffer_t* backbuffer
     for (; x0 <= x1; ++x0, buffer += sizeof(sr_pixel_t), sx += sx_step)
     {
         uint16_t sx0 = SR_FIXED_TO_INT32(sx);
+        sr_pixel_t p00 = p0[sx0]; if (info->color == p00) { continue; }
+        sr_pixel_t p10 = p1[sx0]; if (info->color == p10) { continue; }
         uint16_t sx1 = (sx0 < scissor_x1) ? sx0 + 1 : sx0;
-
-        sr_pixel_t p00 = p0[sx0];
-        sr_pixel_t p01 = p0[sx1];
-        sr_pixel_t p10 = p1[sx0];
-        sr_pixel_t p11 = p1[sx1];
+        sr_pixel_t p01 = p0[sx1]; if (info->color == p01) { continue; }
+        sr_pixel_t p11 = p1[sx1]; if (info->color == p11) { continue; }
 
         uint8_t r00, g00, b00;
         uint8_t r01, g01, b01;
@@ -3719,18 +3720,18 @@ static inline void sr_blit_line_noclip(sr_pixel_t* dst, uint16_t dst_w, sr_pixel
     assert(dst != NULL);
     assert(src != NULL);
 
+    sr_pixel_t src_pixel;
     int16_t n = (dst_w + 7) >> 3;
     switch (dst_w & 7)
     {
-    case 0: do { *dst++ = *src++;
-    case 7:      *dst++ = *src++;
-    case 6:      *dst++ = *src++;
-    case 5:      *dst++ = *src++;
-    case 4:      *dst++ = *src++;
-    case 3:      *dst++ = *src++;
-    case 2:      *dst++ = *src++;
-    case 1:      *dst++ = *src++;
-            } while (--n > 0);
+        case 0: do { src_pixel = *src++; if (color != src_pixel) { *dst = src_pixel; } ++dst;
+        case 7:      src_pixel = *src++; if (color != src_pixel) { *dst = src_pixel; } ++dst;
+        case 6:      src_pixel = *src++; if (color != src_pixel) { *dst = src_pixel; } ++dst;
+        case 5:      src_pixel = *src++; if (color != src_pixel) { *dst = src_pixel; } ++dst;
+        case 4:      src_pixel = *src++; if (color != src_pixel) { *dst = src_pixel; } ++dst;
+        case 3:      src_pixel = *src++; if (color != src_pixel) { *dst = src_pixel; } ++dst;
+        case 2:      src_pixel = *src++; if (color != src_pixel) { *dst = src_pixel; } ++dst;
+        case 1:      src_pixel = *src++; if (color != src_pixel) { *dst = src_pixel; } ++dst; } while (--n > 0);
     }
 }
 
@@ -3916,7 +3917,7 @@ void sr_draw_image(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int
     {
         if ((image->type & sr_backbuffer_type_pixmap) != 0)
         {
-            sr_blit_pixmap(backbuffer, checked, x0, y0, x1, y1, image, src_x0, src_y0, src_x1, src_y1, color);
+            sr_blit_pixmap(backbuffer, checked, x0, y0, x1, y1, image, src_x0, src_y0, src_x1, src_y1, image->transparent);
         }
         else if ((image->type & sr_backbuffer_type_bitmap_msb) != 0)
         {
@@ -3931,20 +3932,23 @@ void sr_draw_image(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int
     }
     else
     {
-        sr_image_interpolation_info_t info = { image, color };
         ++x1;
         ++y1;
         if ((image->type & sr_backbuffer_type_pixmap) != 0)
         {
+            sr_image_interpolation_info_t info = { image, image->transparent };
             sr_interpolate_image(backbuffer, checked, x0, y0, x1, y1, sr_interpolate_line_XYUV_pixmap, &info);
+            // sr_interpolate_image(backbuffer, checked, x0, y0, x1, y1, sr_interpolate_line_XYUV_pixmap_bilinear, &info);
         }
         else if ((image->type & sr_backbuffer_type_bitmap_msb) != 0)
         {
+            sr_image_interpolation_info_t info = { image, color };
             assert((image->type & sr_backbuffer_type_bitmap) != 0);
             sr_interpolate_image(backbuffer, checked, x0, y0, x1, y1, sr_interpolate_line_XYUV_bitmap_msb, &info);
         }
         else
         {
+            sr_image_interpolation_info_t info = { image, color };
             assert((image->type & sr_backbuffer_type_bitmap) != 0);
             sr_interpolate_image(backbuffer, checked, x0, y0, x1, y1, sr_interpolate_line_XYUV_bitmap_lsb, &info);
         }
