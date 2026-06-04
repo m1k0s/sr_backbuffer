@@ -1578,8 +1578,7 @@ typedef struct
 static void sr_interpolator_fixed_xy_initialize(sr_interpolator_fixed_xy_t* i, uint16_t n, sr_fixed_28_4_t x0, sr_fixed_28_4_t y0, const sr_fixed_t* v0, sr_fixed_28_4_t x1, sr_fixed_28_4_t y1, const sr_fixed_t* v1)
 {
     assert(i != NULL);
-    assert(n >= 2 && n <= SR_INTERPOLATOR_MAX_SIZE);
-    n -= 2;
+    assert(n <= SR_INTERPOLATOR_MAX_SIZE);
     i->i.n = n;
 
     int32_t y_start = sr_ceil_fixed28_4(y0);
@@ -3263,12 +3262,12 @@ void sr_fill_rect_multi_color(sr_backbuffer_t* backbuffer, uint16_t checked, int
         #undef PREPARE_FIXED_PREMULT_ALPHA
 
         interpolate = &sr_interpolate_line_XYRGBA_premult;
-        n = 6;
+        n = 4;
     }
     else
     {
         interpolate = &sr_interpolate_line_XYRGB;
-        n = 5;
+        n = 3;
     }
 
     sr_interpolator_fixed_xy_t left; sr_interpolator_fixed_xy_initialize(&left, n, _x0, _y0, l0, _x0, _y1, l1);
@@ -3364,15 +3363,23 @@ static void sr_interpolate_triangle_noclip(sr_backbuffer_t* backbuffer, uint16_t
     assert((checked & SR_CLIP_CHECKED_ALL) == SR_CLIP_CHECKED_ALL);
 
     sr_fixed_28_4_t _v0[2];
-    _v0[0] = sr_ceil_fixed28_4(v0[0] >> (SR_FIXED_SHIFT - 4)); assert(_v0[0] >= backbuffer->scissor_x0 && _v0[0] <= backbuffer->scissor_x1);
-    _v0[1] = sr_ceil_fixed28_4(v0[1] >> (SR_FIXED_SHIFT - 4)); assert(_v0[1] >= backbuffer->scissor_y0 && _v0[1] <= backbuffer->scissor_y1);
     sr_fixed_28_4_t _v1[2];
-    _v1[0] = sr_ceil_fixed28_4(v1[0] >> (SR_FIXED_SHIFT - 4)); assert(_v1[0] >= backbuffer->scissor_x0 && _v1[0] <= backbuffer->scissor_x1);
-    _v1[1] = sr_ceil_fixed28_4(v1[1] >> (SR_FIXED_SHIFT - 4)); assert(_v1[1] >= backbuffer->scissor_y0 && _v1[1] <= backbuffer->scissor_y1);
     sr_fixed_28_4_t _v2[2];
-    _v2[0] = sr_ceil_fixed28_4(v2[0] >> (SR_FIXED_SHIFT - 4)); assert(_v2[0] >= backbuffer->scissor_x0 && _v2[0] <= backbuffer->scissor_x1);
-    _v2[1] = sr_ceil_fixed28_4(v2[1] >> (SR_FIXED_SHIFT - 4)); assert(_v2[1] >= backbuffer->scissor_y0 && _v2[1] <= backbuffer->scissor_y1);
+    _v0[0] = sr_ceil_fixed28_4(v0[0] >> (SR_FIXED_SHIFT - 4));
+    _v0[1] = sr_ceil_fixed28_4(v0[1] >> (SR_FIXED_SHIFT - 4));
+    _v1[0] = sr_ceil_fixed28_4(v1[0] >> (SR_FIXED_SHIFT - 4));
+    _v1[1] = sr_ceil_fixed28_4(v1[1] >> (SR_FIXED_SHIFT - 4));
+    _v2[0] = sr_ceil_fixed28_4(v2[0] >> (SR_FIXED_SHIFT - 4));
+    _v2[1] = sr_ceil_fixed28_4(v2[1] >> (SR_FIXED_SHIFT - 4));
     bool ccw = (_v0[0] - _v1[0]) * (_v2[1] - _v1[1]) - (_v0[1] - _v1[1]) * (_v2[0] - _v1[0]) <= 0;
+
+    // The ceil function rounds up to the nearest integer, so we add 1 to the scissor bounds to account for this.
+    assert(_v0[0] >= backbuffer->scissor_x0 && _v0[0] <= backbuffer->scissor_x1 + 1);
+    assert(_v0[1] >= backbuffer->scissor_y0 && _v0[1] <= backbuffer->scissor_y1 + 1);
+    assert(_v1[0] >= backbuffer->scissor_x0 && _v1[0] <= backbuffer->scissor_x1 + 1);
+    assert(_v1[1] >= backbuffer->scissor_y0 && _v1[1] <= backbuffer->scissor_y1 + 1);
+    assert(_v2[0] >= backbuffer->scissor_x0 && _v2[0] <= backbuffer->scissor_x1 + 1);
+    assert(_v2[1] >= backbuffer->scissor_y0 && _v2[1] <= backbuffer->scissor_y1 + 1);
 
     const sr_fixed_28_4_t* _top;
     const sr_fixed_28_4_t* _middle;
@@ -3386,6 +3393,7 @@ static void sr_interpolate_triangle_noclip(sr_backbuffer_t* backbuffer, uint16_t
     v0 += 2;
     v1 += 2;
     v2 += 2;
+    n -= 2;
 
     // Sort verts vertically (Chris Hecker style)
     if (_v0[1] < _v1[1])
