@@ -114,8 +114,18 @@ void setup(void)
     bitmap = sr_bitmap_create(gear_width, gear_height, (uint8_t*)gear_bits, allocator, allocator);
 
     pixmap = sr_pixmap_create(gear_width + 4, gear_height + 4, NULL, allocator, allocator);
-    sr_clear(pixmap, SR_PIXEL_CYAN);
-    sr_draw_image(pixmap, SR_CLIP_CHECKED_ALL, 2, 2, bitmap->width, bitmap->height, bitmap, SR_PIXEL_MAGENTA);
+    sr_pixel_t transparent = SR_PIXEL_MAGENTA;
+    pixmap->transparent = transparent;
+    sr_clear(pixmap, transparent);
+    sr_draw_image(pixmap, SR_CLIP_CHECKED_ALL, 1, 1, bitmap->width, bitmap->height, bitmap, SR_PIXEL_BLACK);
+    sr_draw_image(pixmap, SR_CLIP_CHECKED_ALL, 2, 1, bitmap->width, bitmap->height, bitmap, SR_PIXEL_BLACK);
+    sr_draw_image(pixmap, SR_CLIP_CHECKED_ALL, 3, 1, bitmap->width, bitmap->height, bitmap, SR_PIXEL_BLACK);
+    sr_draw_image(pixmap, SR_CLIP_CHECKED_ALL, 1, 2, bitmap->width, bitmap->height, bitmap, SR_PIXEL_BLACK);
+    sr_draw_image(pixmap, SR_CLIP_CHECKED_ALL, 3, 2, bitmap->width, bitmap->height, bitmap, SR_PIXEL_BLACK);
+    sr_draw_image(pixmap, SR_CLIP_CHECKED_ALL, 1, 3, bitmap->width, bitmap->height, bitmap, SR_PIXEL_BLACK);
+    sr_draw_image(pixmap, SR_CLIP_CHECKED_ALL, 2, 3, bitmap->width, bitmap->height, bitmap, SR_PIXEL_BLACK);
+    sr_draw_image(pixmap, SR_CLIP_CHECKED_ALL, 3, 3, bitmap->width, bitmap->height, bitmap, SR_PIXEL_BLACK);
+    sr_draw_image(pixmap, SR_CLIP_CHECKED_ALL, 2, 2, bitmap->width, bitmap->height, bitmap, SR_PIXEL_CYAN);
 }
 
 void teardown(void)
