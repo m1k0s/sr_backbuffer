@@ -5,6 +5,7 @@
 #include "fonts/proggy_clean_8pt_7b.h"
 #include "gear.xbm"
 #include "tests.h"
+#include "tests_fixed.h"
 #include "tests_3d.h"
 
 const sr_font_t* font = &proggy_clean_8pt_7b;
@@ -126,6 +127,8 @@ void setup(void)
     sr_draw_image(pixmap, SR_CLIP_CHECKED_ALL, 2, 3, bitmap->width, bitmap->height, bitmap, SR_PIXEL_BLACK);
     sr_draw_image(pixmap, SR_CLIP_CHECKED_ALL, 3, 3, bitmap->width, bitmap->height, bitmap, SR_PIXEL_BLACK);
     sr_draw_image(pixmap, SR_CLIP_CHECKED_ALL, 2, 2, bitmap->width, bitmap->height, bitmap, SR_PIXEL_CYAN);
+
+    test_fixed();
 }
 
 void teardown(void)
