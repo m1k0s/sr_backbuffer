@@ -1592,7 +1592,12 @@ static void sr_interpolator_fixed_xy_initialize(sr_interpolator_fixed_xy_t* i, u
     v[1] = y_start; // y = y_start
     s[1] = h;       // height = h
 
-    if (h == 0) { return; }
+    if (h == 0)
+    {
+        // It is OK to not assign v[0], s[0]; a zero height means no interpolation is needed.
+        return;
+    }
+
 
     sr_fixed_28_4_t dy = y1 - y0;
     sr_fixed_28_4_t dx = x1 - x0;
