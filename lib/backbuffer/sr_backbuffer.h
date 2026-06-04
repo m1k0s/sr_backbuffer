@@ -2703,7 +2703,7 @@ void sr_draw_rect_rounded(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t
     ++x1_;
     ++y1_;
 
-    int16_t dec = 3 - 2 * radius;
+    int16_t error_term = 3 - 2 * radius;
     for (x = 0, y = radius; x <= y; ++x)
     {
         int16_t line = y0_ - y;
@@ -2722,8 +2722,8 @@ void sr_draw_rect_rounded(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t
         draw_pixel(backbuffer, checked, x0_ - y, line, color);
         draw_pixel(backbuffer, checked, x1_ + y, line, color);
 
-        if (dec >= 0) { dec += 4 - 4 * (y--); }
-        dec += 4 * x + 6;
+        if (error_term >= 0) { error_term += 4 - 4 * (y--); }
+        error_term += 4 * x + 6;
     }
 }
 
