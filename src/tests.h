@@ -1,5 +1,19 @@
 #include "sr_backbuffer.h"
+#include "fonts/proggy_clean_8pt_7b.h"
+#include <stdarg.h>
+#include <stdint.h>
 #include <string.h>
+#include <stdio.h>
+
+static void printf_text(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, const sr_font_t* const font, sr_pixel_t color, const char* format, ...)
+{
+    va_list args;
+    va_start(args, format);
+    char buffer[256];
+    uint32_t len = vsnprintf(buffer, sizeof(buffer), format, args);
+    va_end(args);
+    sr_draw_text(backbuffer, checked, len, buffer, x, y, 0, 0, font, color);
+}
 
 static inline void TR(sr_fixed_t* v, sr_fixed_t tx, sr_fixed_t ty, sr_fixed_t sina, sr_fixed_t cosa)
 {
@@ -9,7 +23,28 @@ static inline void TR(sr_fixed_t* v, sr_fixed_t tx, sr_fixed_t ty, sr_fixed_t si
     v[1] = SR_FIXED_MUL(x, sina) + SR_FIXED_MUL(y, cosa) + ty;
 }
 
-void test_interpolation(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy)
+void test_interpolate_line(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, sr_handle_t data)
+{
+    assert(backbuffer != NULL);
+    uint16_t pitch = backbuffer->pitch;
+    uint8_t* buffer = backbuffer->buffer;
+    buffer += pitch * y0;
+    buffer += sizeof(sr_pixel_t) * x0;
+
+    assert(i != NULL);
+    sr_fixed_t* v = i->v;
+    *(sr_pixel_t*)buffer = data.id ? SR_PIXEL_WHITE : sr_pack_pixel_fixed(v[0], v[1], v[2]);
+    for (++x0, buffer += sizeof(sr_pixel_t), sr_interpolator_fixed_step3(i); x0 < x1; ++x0, buffer += sizeof(sr_pixel_t), sr_interpolator_fixed_step3(i))
+    {
+        *(sr_pixel_t*)buffer = sr_pack_pixel_fixed(v[0], v[1], v[2]);
+    }
+    if (x0 <= x1)
+    {
+        *(sr_pixel_t*)buffer = data.id ? SR_PIXEL_BLACK : sr_pack_pixel_fixed(v[0], v[1], v[2]);
+    }
+}
+
+void test_interpolation(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy, bool toggle)
 {
     sr_fixed_t w = SR_INT32_TO_FIXED(backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1);
     sr_fixed_t h = SR_INT32_TO_FIXED(backbuffer->scissor_y1 - backbuffer->scissor_y0 + 1);
@@ -45,7 +80,27 @@ void test_interpolation(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
             SR_PIXEL_BLUE);
     }
 
-    sr_interpolate_triangle(backbuffer, SR_CLIP_CHECKED_NONE, sizeof(v0) / sizeof(v0[0]), v0, v1, v2, &sr_interpolate_line_XYRGB, (sr_handle_t){ .ptr = NULL });
+    sr_interpolate_triangle(backbuffer, SR_CLIP_CHECKED_NONE, sizeof(v0) / sizeof(v0[0]), v0, v1, v2, &test_interpolate_line, (sr_handle_t){ .id = toggle });
+
+    if (toggle)
+    {
+        const sr_font_t* f = &proggy_clean_8pt_7b;
+
+        static uint16_t w = 0;
+        if (w == 0)
+        {
+            const char format[] = "v0: 000 000";
+            sr_font_text_size(f, sizeof(format) - 1, format, &w, NULL);
+        }
+
+        int16_t x = backbuffer->scissor_x1 - w;
+        int16_t y = backbuffer->scissor_y1 + f->baseline - f->y_advance * 3;
+        printf_text(backbuffer, SR_CLIP_CHECKED_ALL, x, y, f, SR_PIXEL_CYAN, "v0: %3d %3d", SR_FIXED_TO_INT32(v0[0]), SR_FIXED_TO_INT32(v0[1]));
+        y += f->y_advance;
+        printf_text(backbuffer, SR_CLIP_CHECKED_ALL, x, y, f, SR_PIXEL_CYAN, "v1: %3d %3d", SR_FIXED_TO_INT32(v1[0]), SR_FIXED_TO_INT32(v1[1]));
+        y += f->y_advance;
+        printf_text(backbuffer, SR_CLIP_CHECKED_ALL, x, y, f, SR_PIXEL_CYAN, "v2: %3d %3d", SR_FIXED_TO_INT32(v2[0]), SR_FIXED_TO_INT32(v2[1]));
+    }
 }
 
 void test_arcs(sr_backbuffer_t* backbuffer, sr_fixed_t angle, sr_fixed_t ox, sr_fixed_t oy)
