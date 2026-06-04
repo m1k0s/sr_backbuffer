@@ -95,11 +95,11 @@ void test_interpolation(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
 
         int16_t x = backbuffer->scissor_x1 - w;
         int16_t y = backbuffer->scissor_y1 + f->baseline - f->y_advance * 3;
-        printf_text(backbuffer, SR_CLIP_CHECKED_ALL, x, y, f, SR_PIXEL_CYAN, "v0: %3d %3d", SR_FIXED_TO_INT32(v0[0]), SR_FIXED_TO_INT32(v0[1]));
+        printf_text(backbuffer, SR_CLIP_CHECKED_NONE, x, y, f, SR_PIXEL_CYAN, "v0: %3d %3d", SR_FIXED_TO_INT32(v0[0]), SR_FIXED_TO_INT32(v0[1]));
         y += f->y_advance;
-        printf_text(backbuffer, SR_CLIP_CHECKED_ALL, x, y, f, SR_PIXEL_CYAN, "v1: %3d %3d", SR_FIXED_TO_INT32(v1[0]), SR_FIXED_TO_INT32(v1[1]));
+        printf_text(backbuffer, SR_CLIP_CHECKED_NONE, x, y, f, SR_PIXEL_CYAN, "v1: %3d %3d", SR_FIXED_TO_INT32(v1[0]), SR_FIXED_TO_INT32(v1[1]));
         y += f->y_advance;
-        printf_text(backbuffer, SR_CLIP_CHECKED_ALL, x, y, f, SR_PIXEL_CYAN, "v2: %3d %3d", SR_FIXED_TO_INT32(v2[0]), SR_FIXED_TO_INT32(v2[1]));
+        printf_text(backbuffer, SR_CLIP_CHECKED_NONE, x, y, f, SR_PIXEL_CYAN, "v2: %3d %3d", SR_FIXED_TO_INT32(v2[0]), SR_FIXED_TO_INT32(v2[1]));
     }
 }
 
