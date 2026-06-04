@@ -1523,24 +1523,25 @@ static inline int32_t sr_ceil_fixed28_4(sr_fixed_28_4_t n)
     return result;
 }
 
-static inline void sr_floor_div_mod(int32_t numerator, int32_t denominator, int32_t* div, int32_t* mod)
+static inline void sr_floor_div_mod(int32_t numerator, int32_t denominator, int32_t* floor, int32_t* mod)
 {
     assert(denominator > 0);
     if (numerator >= 0)
     {
-        *div = numerator / denominator;
+        *floor = numerator / denominator;
         *mod = numerator % denominator;
     }
     else
     {
+        // Numerator is negative, adjust for floor division
         numerator = -numerator;
 
-        *div = -(numerator / denominator);
+        *floor = -(numerator / denominator);
         *mod = numerator % denominator;
 
         if (*mod != 0)
         {
-            --(*div);
+            --(*floor);
             *mod = denominator - *mod;
         }
     }
