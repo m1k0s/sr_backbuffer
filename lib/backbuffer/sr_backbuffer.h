@@ -1599,16 +1599,16 @@ static void sr_interpolator_fixed_xy_initialize(sr_interpolator_fixed_xy_t* i, u
 
     int32_t dN = y1 - y0;
     int32_t dM = x1 - x0;
-    int32_t _dN = dN << 4;
-    int32_t _dM = dM << 4;
-    int32_t initial_numerator = _dM * y_start - dM * y0 + dN * x0 - 1 + _dN;
+    int32_t dN_ = dN << 4;
+    int32_t dM_ = dM << 4;
+    int32_t initial_numerator = dM_ * y_start - dM * y0 + dN * x0 - 1 + dN_;
 
     int32_t x_start;
     int32_t x_step;
 
-	sr_floor_div_mod(initial_numerator, _dN, &x_start, &i->error_term);
-	sr_floor_div_mod(_dM, _dN, &x_step, &i->numerator);
-	i->denominator = _dN;
+	sr_floor_div_mod(initial_numerator, dN_, &x_start, &i->error_term);
+	sr_floor_div_mod(dM_, dN_, &x_step, &i->numerator);
+	i->denominator = dN_;
 
     v[0] = x_start; // x
     s[0] = x_step;  // x_step
@@ -2516,14 +2516,14 @@ void sr_draw_circle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, in
     int32_t s = 2 * b2 + a2 * (1 - 2 * b);
     for (int16_t x = 0, y = b; b2 * x <= a2 * y; ++x)
     {
-        int16_t _x0 = cx0 - x;
-        int16_t _x1 = cx1 + x;
-        int16_t _y0 = cy0 - y;
-        int16_t _y1 = cy1 + y;
-        draw_pixel(backbuffer, checked, _x0, _y0, color);
-        draw_pixel(backbuffer, checked, _x1, _y0, color);
-        draw_pixel(backbuffer, checked, _x0, _y1, color);
-        draw_pixel(backbuffer, checked, _x1, _y1, color);
+        int16_t x0_ = cx0 - x;
+        int16_t x1_ = cx1 + x;
+        int16_t y0_ = cy0 - y;
+        int16_t y1_ = cy1 + y;
+        draw_pixel(backbuffer, checked, x0_, y0_, color);
+        draw_pixel(backbuffer, checked, x1_, y0_, color);
+        draw_pixel(backbuffer, checked, x0_, y1_, color);
+        draw_pixel(backbuffer, checked, x1_, y1_, color);
         if (s >= 0) { s += four_a2 * (1 - y); --y; }
         s += b2 * (4 * x + 6);
     }
@@ -2531,14 +2531,14 @@ void sr_draw_circle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, in
     s = 2 * a2 + b2 * (1 - 2 * a);
     for (int16_t x = a, y = 0; a2 * y <= b2 * x; ++y)
     {
-        int16_t _x0 = cx0 - x;
-        int16_t _x1 = cx1 + x;
-        int16_t _y0 = cy0 - y;
-        int16_t _y1 = cy1 + y;
-        draw_pixel(backbuffer, checked, _x0, _y0, color);
-        draw_pixel(backbuffer, checked, _x1, _y0, color);
-        draw_pixel(backbuffer, checked, _x0, _y1, color);
-        draw_pixel(backbuffer, checked, _x1, _y1, color);
+        int16_t x0_ = cx0 - x;
+        int16_t x1_ = cx1 + x;
+        int16_t y0_ = cy0 - y;
+        int16_t y1_ = cy1 + y;
+        draw_pixel(backbuffer, checked, x0_, y0_, color);
+        draw_pixel(backbuffer, checked, x1_, y0_, color);
+        draw_pixel(backbuffer, checked, x0_, y1_, color);
+        draw_pixel(backbuffer, checked, x1_, y1_, color);
         if (s >= 0) { s += four_b2 * (1 - x); --x; }
         s += a2 * (4 * y + 6);
     }
@@ -2599,10 +2599,10 @@ void sr_fill_circle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, in
                 // very likely to have multiple steps in x before advancing y.
                 // Only draw the segment when y changes. Note x increments in
                 // every iteration so it is sufficient to just use x-1.
-                int16_t _x0 = cx0 - x_1;
-                int16_t _x1 = cx1 + x_1;
-                draw_line_horizontal(backbuffer, checked, _x0, cy0 - y_last, _x1, color);
-                draw_line_horizontal(backbuffer, checked, _x0, cy1 + y_last, _x1, color);
+                int16_t x0_ = cx0 - x_1;
+                int16_t x1_ = cx1 + x_1;
+                draw_line_horizontal(backbuffer, checked, x0_, cy0 - y_last, x1_, color);
+                draw_line_horizontal(backbuffer, checked, x0_, cy1 + y_last, x1_, color);
                 y_last = y;
             }
             if (s >= 0) { s += four_a2 * (1 - y); --y; }
@@ -2612,12 +2612,12 @@ void sr_fill_circle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, in
         if (y < y_last)
         {
             // Draw the last segment if the loop exited and y advanced.
-            int16_t _x0 = cx0 - x_1;
-            int16_t _x1 = cx1 + x_1;
-            if (_x0 <= _x1)
+            int16_t x0_ = cx0 - x_1;
+            int16_t x1_ = cx1 + x_1;
+            if (x0_ <= x1_)
             {
-                draw_line_horizontal(backbuffer, checked, _x0, cy0 - y_last, _x1, color);
-                draw_line_horizontal(backbuffer, checked, _x0, cy1 + y_last, _x1, color);
+                draw_line_horizontal(backbuffer, checked, x0_, cy0 - y_last, x1_, color);
+                draw_line_horizontal(backbuffer, checked, x0_, cy1 + y_last, x1_, color);
             }
         }
     }
@@ -2625,14 +2625,14 @@ void sr_fill_circle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, in
     s = 2 * a2 + b2 * (1 - 2 * a);
     for (int16_t x = a, y = 0; a2 * y <= b2 * x; ++y)
     {
-        int16_t _x0 = cx0 - x;
-        int16_t _x1 = cx1 + x;
-        int16_t _y0 = cy0 - y;
-        int16_t _y1 = cy1 + y;
-        draw_line_horizontal(backbuffer, checked, _x0, _y0, _x1, color);
-        if (_y1 > _y0)
+        int16_t x0_ = cx0 - x;
+        int16_t x1_ = cx1 + x;
+        int16_t y0_ = cy0 - y;
+        int16_t y1_ = cy1 + y;
+        draw_line_horizontal(backbuffer, checked, x0_, y0_, x1_, color);
+        if (y1_ > y0_)
         {
-            draw_line_horizontal(backbuffer, checked, _x0, _y1, _x1, color);
+            draw_line_horizontal(backbuffer, checked, x0_, y1_, x1_, color);
         }
         if (s >= 0) { s += four_b2 * (1 - x); --x; }
         s += a2 * (4 * y + 6);
@@ -2681,50 +2681,49 @@ void sr_draw_rect_rounded(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t
         draw_pixel = &sr_draw_pixel_noclip;
     }
 
-    ++radius;
-    int16_t _x0 = x0 + radius;
-    int16_t _y0 = y0 + radius;
-    int16_t _x1 = x1 - radius;
-    int16_t _y1 = y1 - radius;
-    --radius;
+    int16_t radius1 = radius + 1;
+    int16_t x0_ = x0 + radius1;
+    int16_t y0_ = y0 + radius1;
+    int16_t x1_ = x1 - radius1;
+    int16_t y1_ = y1 - radius1;
 
-    if (_x0 <= _x1)
+    if (x0_ <= x1_)
     {
-        draw_line_horizontal(backbuffer, checked, _x0, y0, _x1, color);
-        draw_line_horizontal(backbuffer, checked, _x0, y1, _x1, color);
+        draw_line_horizontal(backbuffer, checked, x0_, y0, x1_, color);
+        draw_line_horizontal(backbuffer, checked, x0_, y1, x1_, color);
     }
-    if (_y0 <= _y1)
+    if (y0_ <= y1_)
     {
-        draw_line_vertical(backbuffer, checked, x0, _y0, _y1, color);
-        draw_line_vertical(backbuffer, checked, x1, _y0, _y1, color);
+        draw_line_vertical(backbuffer, checked, x0, y0_, y1_, color);
+        draw_line_vertical(backbuffer, checked, x1, y0_, y1_, color);
     }
 
-    --_x0;
-    --_y0;
-    ++_x1;
-    ++_y1;
+    --x0_;
+    --y0_;
+    ++x1_;
+    ++y1_;
 
-    int16_t dec = 3 - 2 * radius;
+    int16_t error_term = 3 - 2 * radius;
     for (x = 0, y = radius; x <= y; ++x)
     {
-        int16_t line = _y0 - y;
-        draw_pixel(backbuffer, checked, _x0 - x, line, color);
-        draw_pixel(backbuffer, checked, _x1 + x, line, color);
+        int16_t line = y0_ - y;
+        draw_pixel(backbuffer, checked, x0_ - x, line, color);
+        draw_pixel(backbuffer, checked, x1_ + x, line, color);
 
-        line = _y1 + y;
-        draw_pixel(backbuffer, checked, _x0 - x, line, color);
-        draw_pixel(backbuffer, checked, _x1 + x, line, color);
+        line = y1_ + y;
+        draw_pixel(backbuffer, checked, x0_ - x, line, color);
+        draw_pixel(backbuffer, checked, x1_ + x, line, color);
 
-        line = _y0 - x;
-        draw_pixel(backbuffer, checked, _x0 - y, line, color);
-        draw_pixel(backbuffer, checked, _x1 + y, line, color);
+        line = y0_ - x;
+        draw_pixel(backbuffer, checked, x0_ - y, line, color);
+        draw_pixel(backbuffer, checked, x1_ + y, line, color);
 
-        line = _y1 + x;
-        draw_pixel(backbuffer, checked, _x0 - y, line, color);
-        draw_pixel(backbuffer, checked, _x1 + y, line, color);
+        line = y1_ + x;
+        draw_pixel(backbuffer, checked, x0_ - y, line, color);
+        draw_pixel(backbuffer, checked, x1_ + y, line, color);
 
-        if (dec >= 0) { dec += 4 - 4 * (y--); }
-        dec += 4 * x + 6;
+        if (error_term >= 0) { error_term += 4 - 4 * (y--); }
+        error_term += 4 * x + 6;
     }
 }
 
@@ -2764,35 +2763,34 @@ void sr_fill_rect_rounded(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t
         draw_line_horizontal = &sr_draw_line_horizontal_noclip;
     }
 
-    ++radius;
-    int16_t _x0 = x0 + radius;
-    int16_t _y0 = y0 + radius;
-    int16_t _x1 = x1 - radius;
-    int16_t _y1 = y1 - radius;
-    --radius;
+    int16_t radius1 = radius + 1;
+    int16_t x0_ = x0 + radius1;
+    int16_t y0_ = y0 + radius1;
+    int16_t x1_ = x1 - radius1;
+    int16_t y1_ = y1 - radius1;
 
-    if (_x0 <= _x1)
+    if (x0_ <= x1_)
     {
-        for (; y < _y0; ++y) { draw_line_horizontal(backbuffer, checked, _x0, y, _x1, color); }
-        for (; y <= _y1; ++y) { draw_line_horizontal(backbuffer, checked, x0, y, x1, color); }
-        for (; y <= y1; ++y) { draw_line_horizontal(backbuffer, checked, _x0, y, _x1, color); }
+        for (; y < y0_; ++y) { draw_line_horizontal(backbuffer, checked, x0_, y, x1_, color); }
+        for (; y <= y1_; ++y) { draw_line_horizontal(backbuffer, checked, x0, y, x1, color); }
+        for (; y <= y1; ++y) { draw_line_horizontal(backbuffer, checked, x0_, y, x1_, color); }
     }
     else
     {
-        for (y = _y0; y <= _y1; ++y) { draw_line_horizontal(backbuffer, checked, x0, y, x1, color); }
+        for (y = y0_; y <= y1_; ++y) { draw_line_horizontal(backbuffer, checked, x0, y, x1, color); }
     }
 
-    --_x0;
-    --_y0;
-    ++_x1;
-    ++_y1;
+    --x0_;
+    --y0_;
+    ++x1_;
+    ++y1_;
 
     int16_t y_last = radius;
     int16_t line;
 
-    int16_t dec = 3 - 2 * radius;
-    int16_t x_1;
-    for (x = 0, x_1 = x - 1, y = radius; x <= y; ++x, ++x_1)
+    int16_t error_term = 3 - 2 * radius;
+    int16_t x_minus_1;
+    for (x = 0, x_minus_1 = x - 1, y = radius; x <= y; ++x, ++x_minus_1)
     {
         if (y < y_last)
         {
@@ -2800,37 +2798,37 @@ void sr_fill_rect_rounded(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t
             // very likely to have multiple steps in x before advancing y.
             // Only draw the segment when y changes. Note x increments in
             // every iteration so it is sufficient to just use x-1.
-            line = _y0 - y_last;
-            draw_line_horizontal(backbuffer, checked, _x0 - x_1, line, _x0, color);
-            draw_line_horizontal(backbuffer, checked, _x1, line, _x1 + x_1, color);
-            line = _y1 + y_last;
-            draw_line_horizontal(backbuffer, checked, _x0 - x_1, line, _x0, color);
-            draw_line_horizontal(backbuffer, checked, _x1, line, _x1 + x_1, color);
+            line = y0_ - y_last;
+            draw_line_horizontal(backbuffer, checked, x0_ - x_minus_1, line, x0_, color);
+            draw_line_horizontal(backbuffer, checked, x1_, line, x1_ + x_minus_1, color);
+            line = y1_ + y_last;
+            draw_line_horizontal(backbuffer, checked, x0_ - x_minus_1, line, x0_, color);
+            draw_line_horizontal(backbuffer, checked, x1_, line, x1_ + x_minus_1, color);
             y_last = y;
         }
 
-        line = _y0 - x;
-        draw_line_horizontal(backbuffer, checked, _x0 - y, line, _x0, color);
-        draw_line_horizontal(backbuffer, checked, _x1, line, _x1 + y, color);
+        line = y0_ - x;
+        draw_line_horizontal(backbuffer, checked, x0_ - y, line, x0_, color);
+        draw_line_horizontal(backbuffer, checked, x1_, line, x1_ + y, color);
 
-        line = _y1 + x;
-        draw_line_horizontal(backbuffer, checked, _x0 - y, line, _x0, color);
-        draw_line_horizontal(backbuffer, checked, _x1, line, _x1 + y, color);
+        line = y1_ + x;
+        draw_line_horizontal(backbuffer, checked, x0_ - y, line, x0_, color);
+        draw_line_horizontal(backbuffer, checked, x1_, line, x1_ + y, color);
 
-        if (dec >= 0) { dec += 4 - 4 * (y--); }
-        dec += 4 * x + 6;
+        if (error_term >= 0) { error_term += 4 - 4 * (y--); }
+        error_term += 4 * x + 6;
     }
 
     if (y < y_last)
     {
         // Draw the last segment if the loop exited and y advanced.
-        line = _y0 - y_last;
-        draw_line_horizontal(backbuffer, checked, _x0 - x_1, line, _x0, color);
-        draw_line_horizontal(backbuffer, checked, _x1, line, _x1 + x_1, color);
+        line = y0_ - y_last;
+        draw_line_horizontal(backbuffer, checked, x0_ - x_minus_1, line, x0_, color);
+        draw_line_horizontal(backbuffer, checked, x1_, line, x1_ + x_minus_1, color);
 
-        line = _y1 + y_last;
-        draw_line_horizontal(backbuffer, checked, _x0 - x_1, line, _x0, color);
-        draw_line_horizontal(backbuffer, checked, _x1, line, _x1 + x_1, color);
+        line = y1_ + y_last;
+        draw_line_horizontal(backbuffer, checked, x0_ - x_minus_1, line, x0_, color);
+        draw_line_horizontal(backbuffer, checked, x1_, line, x1_ + x_minus_1, color);
     }
 }
 
@@ -3229,10 +3227,10 @@ void sr_fill_rect_multi_color(sr_backbuffer_t* backbuffer, uint16_t checked, int
     }
 
     // Convert to 28.4 fixed point
-    sr_fixed_28_4_t _x0 = (sr_fixed_28_4_t)(x0) << 4;
-    sr_fixed_28_4_t _y0 = (sr_fixed_28_4_t)(y0) << 4;
-    sr_fixed_28_4_t _x1 = (sr_fixed_28_4_t)(x1 + 1) << 4;
-    sr_fixed_28_4_t _y1 = (sr_fixed_28_4_t)(y1 + 1) << 4;
+    sr_fixed_28_4_t x0_ = (sr_fixed_28_4_t)(x0) << 4;
+    sr_fixed_28_4_t y0_ = (sr_fixed_28_4_t)(y0) << 4;
+    sr_fixed_28_4_t x1_ = (sr_fixed_28_4_t)(x1 + 1) << 4;
+    sr_fixed_28_4_t y1_ = (sr_fixed_28_4_t)(y1 + 1) << 4;
 
     sr_fixed_t l0[4];
     sr_fixed_t l1[4];
@@ -3254,7 +3252,7 @@ void sr_fill_rect_multi_color(sr_backbuffer_t* backbuffer, uint16_t checked, int
         // interpolate R * A, G * A, B * A, 255 - A
         // Means when we come to blend we do 3 less multiplies
         // and one less addition per pixel.
-        #define PREPARE_FIXED_PREMULT_ALPHA(r, g, b, a) do { uint32_t _a = SR_FIXED_TO_INT32(a); r = ((r) * _a) >> 8; g = ((g) * _a) >> 8; b = ((b) * _a) >> 8; a = SR_FIXED_255 - a; } while (false)
+        #define PREPARE_FIXED_PREMULT_ALPHA(r, g, b, a) do { uint32_t a_ = SR_FIXED_TO_INT32(a); r = ((r) * a_) >> 8; g = ((g) * a_) >> 8; b = ((b) * a_) >> 8; a = SR_FIXED_255 - a; } while (false)
         PREPARE_FIXED_PREMULT_ALPHA(l0[0], l0[1], l0[2], l0[3]);
         PREPARE_FIXED_PREMULT_ALPHA(l1[0], l1[1], l1[2], l1[3]);
         PREPARE_FIXED_PREMULT_ALPHA(r0[0], r0[1], r0[2], r0[3]);
@@ -3270,8 +3268,8 @@ void sr_fill_rect_multi_color(sr_backbuffer_t* backbuffer, uint16_t checked, int
         n = 3;
     }
 
-    sr_interpolator_fixed_xy_t left; sr_interpolator_fixed_xy_initialize(&left, n, _x0, _y0, l0, _x0, _y1, l1);
-    sr_interpolator_fixed_xy_t right; sr_interpolator_fixed_xy_initialize(&right, n, _x1, _y0, r0, _x1, _y1, r1);
+    sr_interpolator_fixed_xy_t left; sr_interpolator_fixed_xy_initialize(&left, n, x0_, y0_, l0, x0_, y1_, l1);
+    sr_interpolator_fixed_xy_t right; sr_interpolator_fixed_xy_initialize(&right, n, x1_, y0_, r0, x1_, y1_, r1);
     interpolate_pair(backbuffer, checked, h, &left, &right, interpolate, (sr_handle_t){ .ptr = NULL });
 }
 
@@ -3320,36 +3318,36 @@ static bool sr_interpolate_triangle_clip(sr_backbuffer_t* backbuffer, uint16_t c
 {
     // From measurements this is faster than Sutherland-Hodgman despite the recursion.
     // Most likely because we avoid a lot of copying of vertices.
-    const sr_fixed_t* _v0;
-    const sr_fixed_t* _v1;
-    const sr_fixed_t* _v2;
-    sr_fixed_t _b0;
-    sr_fixed_t _b1;
-    sr_fixed_t _b2;
+    const sr_fixed_t* v0_;
+    const sr_fixed_t* v1_;
+    const sr_fixed_t* v2_;
+    sr_fixed_t b0_;
+    sr_fixed_t b1_;
+    sr_fixed_t b2_;
 
     switch (((b2 > 0) << 2) | ((b1 > 0) << 1) | ((b0 > 0) << 0))
     {
         case 0: return false; // Trivial accept.
-        case 1: case 6: _v0 = v0; _v1 = v1; _v2 = v2; _b0 = b0; _b1 = b1; _b2 = b2; break;
-        case 2: case 5: _v0 = v1; _v1 = v2; _v2 = v0; _b0 = b1; _b1 = b2; _b2 = b0; break;
-        case 3: case 4: _v0 = v2; _v1 = v0; _v2 = v1; _b0 = b2; _b1 = b0; _b2 = b1; break;
+        case 1: case 6: v0_ = v0; v1_ = v1; v2_ = v2; b0_ = b0; b1_ = b1; b2_ = b2; break;
+        case 2: case 5: v0_ = v1; v1_ = v2; v2_ = v0; b0_ = b1; b1_ = b2; b2_ = b0; break;
+        case 3: case 4: v0_ = v2; v1_ = v0; v2_ = v1; b0_ = b2; b1_ = b0; b2_ = b1; break;
         default: return true; // Trivial reject.
     }
 
     sr_fixed_t v01[n];
-    sr_interpolate_edge_intersect(v01, _v0, _v1, _b0, _b1, n);
+    sr_interpolate_edge_intersect(v01, v0_, v1_, b0_, b1_, n);
 
     sr_fixed_t v02[n];
-    sr_interpolate_edge_intersect(v02, _v0, _v2, _b0, _b2, n);
+    sr_interpolate_edge_intersect(v02, v0_, v2_, b0_, b2_, n);
 
-    if (_b0 <= 0)
+    if (b0_ <= 0)
     {
-        sr_interpolate_triangle(backbuffer, checked, n, _v0, v01, v02, interpolate_scanline, data);
+        sr_interpolate_triangle(backbuffer, checked, n, v0_, v01, v02, interpolate_scanline, data);
     }
     else
     {
-        sr_interpolate_triangle(backbuffer, checked, n, v01, _v1, _v2, interpolate_scanline, data);
-        sr_interpolate_triangle(backbuffer, checked, n, v01, _v2, v02, interpolate_scanline, data);
+        sr_interpolate_triangle(backbuffer, checked, n, v01, v1_, v2_, interpolate_scanline, data);
+        sr_interpolate_triangle(backbuffer, checked, n, v01, v2_, v02, interpolate_scanline, data);
     }
 
     // Stop further processing.
@@ -3362,28 +3360,28 @@ static void sr_interpolate_triangle_noclip(sr_backbuffer_t* backbuffer, uint16_t
 
     assert((checked & SR_CLIP_CHECKED_ALL) == SR_CLIP_CHECKED_ALL);
 
-    sr_fixed_28_4_t _v0[2];
-    sr_fixed_28_4_t _v1[2];
-    sr_fixed_28_4_t _v2[2];
-    _v0[0] = sr_ceil_fixed28_4(v0[0] >> (SR_FIXED_SHIFT - 4));
-    _v0[1] = sr_ceil_fixed28_4(v0[1] >> (SR_FIXED_SHIFT - 4));
-    _v1[0] = sr_ceil_fixed28_4(v1[0] >> (SR_FIXED_SHIFT - 4));
-    _v1[1] = sr_ceil_fixed28_4(v1[1] >> (SR_FIXED_SHIFT - 4));
-    _v2[0] = sr_ceil_fixed28_4(v2[0] >> (SR_FIXED_SHIFT - 4));
-    _v2[1] = sr_ceil_fixed28_4(v2[1] >> (SR_FIXED_SHIFT - 4));
-    bool ccw = (_v0[0] - _v1[0]) * (_v2[1] - _v1[1]) - (_v0[1] - _v1[1]) * (_v2[0] - _v1[0]) <= 0;
+    sr_fixed_28_4_t v0_[2];
+    sr_fixed_28_4_t v1_[2];
+    sr_fixed_28_4_t v2_[2];
+    v0_[0] = sr_ceil_fixed28_4(v0[0] >> (SR_FIXED_SHIFT - 4));
+    v0_[1] = sr_ceil_fixed28_4(v0[1] >> (SR_FIXED_SHIFT - 4));
+    v1_[0] = sr_ceil_fixed28_4(v1[0] >> (SR_FIXED_SHIFT - 4));
+    v1_[1] = sr_ceil_fixed28_4(v1[1] >> (SR_FIXED_SHIFT - 4));
+    v2_[0] = sr_ceil_fixed28_4(v2[0] >> (SR_FIXED_SHIFT - 4));
+    v2_[1] = sr_ceil_fixed28_4(v2[1] >> (SR_FIXED_SHIFT - 4));
+    bool ccw = (v0_[0] - v1_[0]) * (v2_[1] - v1_[1]) - (v0_[1] - v1_[1]) * (v2_[0] - v1_[0]) <= 0;
 
     // The ceil function rounds up to the nearest integer, so we add 1 to the scissor bounds to account for this.
-    assert(_v0[0] >= backbuffer->scissor_x0 && _v0[0] <= backbuffer->scissor_x1 + 1);
-    assert(_v0[1] >= backbuffer->scissor_y0 && _v0[1] <= backbuffer->scissor_y1 + 1);
-    assert(_v1[0] >= backbuffer->scissor_x0 && _v1[0] <= backbuffer->scissor_x1 + 1);
-    assert(_v1[1] >= backbuffer->scissor_y0 && _v1[1] <= backbuffer->scissor_y1 + 1);
-    assert(_v2[0] >= backbuffer->scissor_x0 && _v2[0] <= backbuffer->scissor_x1 + 1);
-    assert(_v2[1] >= backbuffer->scissor_y0 && _v2[1] <= backbuffer->scissor_y1 + 1);
+    assert(v0_[0] >= backbuffer->scissor_x0 && v0_[0] <= backbuffer->scissor_x1 + 1);
+    assert(v0_[1] >= backbuffer->scissor_y0 && v0_[1] <= backbuffer->scissor_y1 + 1);
+    assert(v1_[0] >= backbuffer->scissor_x0 && v1_[0] <= backbuffer->scissor_x1 + 1);
+    assert(v1_[1] >= backbuffer->scissor_y0 && v1_[1] <= backbuffer->scissor_y1 + 1);
+    assert(v2_[0] >= backbuffer->scissor_x0 && v2_[0] <= backbuffer->scissor_x1 + 1);
+    assert(v2_[1] >= backbuffer->scissor_y0 && v2_[1] <= backbuffer->scissor_y1 + 1);
 
-    const sr_fixed_28_4_t* _top;
-    const sr_fixed_28_4_t* _middle;
-    const sr_fixed_28_4_t* _bottom;
+    const sr_fixed_28_4_t* top_;
+    const sr_fixed_28_4_t* middle_;
+    const sr_fixed_28_4_t* bottom_;
     const sr_fixed_t* top;
     const sr_fixed_t* middle;
     const sr_fixed_t* bottom;
@@ -3396,42 +3394,42 @@ static void sr_interpolate_triangle_noclip(sr_backbuffer_t* backbuffer, uint16_t
     n -= 2;
 
     // Sort verts vertically (Chris Hecker style)
-    if (_v0[1] < _v1[1])
+    if (v0_[1] < v1_[1])
     {
-        if (_v2[1] < _v0[1]) // _v2[1] < _v0[1] < _v1[1]
-        { _top = _v2; top = v2; _middle = _v0; middle = v0; _bottom = _v1; bottom = v1; middle_is_left = !ccw; }
-        else // _v0[1] < _v2[1]
+        if (v2_[1] < v0_[1]) // v2_[1] < v0_[1] < v1_[1]
+        { top_ = v2_; top = v2; middle_ = v0_; middle = v0; bottom_ = v1_; bottom = v1; middle_is_left = !ccw; }
+        else // v0_[1] < v2_[1]
         {
-            if (_v1[1] < _v2[1]) // _v0[1] < _v1[1] < _v2[1]
-            { _top = _v0; top = v0; _middle = _v1; middle = v1; _bottom = _v2; bottom = v2; middle_is_left = !ccw; }
-            else // _v0[1] < _v1[1] > _v2[1]
-            { _top = _v0; top = v0; _middle = _v2; middle = v2; _bottom = _v1; bottom = v1; middle_is_left = ccw; }
+            if (v1_[1] < v2_[1]) // v0_[1] < v1_[1] < v2_[1]
+            { top_ = v0_; top = v0; middle_ = v1_; middle = v1; bottom_ = v2_; bottom = v2; middle_is_left = !ccw; }
+            else // v0_[1] < v1_[1] > v2_[1]
+            { top_ = v0_; top = v0; middle_ = v2_; middle = v2; bottom_ = v1_; bottom = v1; middle_is_left = ccw; }
         }
     }
-    else // _v1[1] < _v0[1]
+    else // v1_[1] < v0_[1]
     {
-        if (_v2[1] < _v1[1]) // _v2[1] < _v1[1] < _v0[1]
-        { _top = _v2; top = v2; _middle = _v1; middle = v1; _bottom = _v0; bottom = v0; middle_is_left = ccw; }
-        else // _v1[1] < _v2[1]
+        if (v2_[1] < v1_[1]) // v2_[1] < v1_[1] < v0_[1]
+        { top_ = v2_; top = v2; middle_ = v1_; middle = v1; bottom_ = v0_; bottom = v0; middle_is_left = ccw; }
+        else // v1_[1] < v2_[1]
         {
-            if (_v0[1] < _v2[1]) // _v1[1] < _v0[1] < _v2[1]
-            { _top = _v1; top = v1; _middle = _v0; middle = v0; _bottom = _v2; bottom = v2; middle_is_left = ccw; }
-            else // _v1[1] < _v0[1] > _v2[1]
-            { _top = _v1; top = v1; _middle = _v2; middle = v2; _bottom = _v0; bottom = v0; middle_is_left = !ccw; }
+            if (v0_[1] < v2_[1]) // v1_[1] < v0_[1] < v2_[1]
+            { top_ = v1_; top = v1; middle_ = v0_; middle = v0; bottom_ = v2_; bottom = v2; middle_is_left = ccw; }
+            else // v1_[1] < v0_[1] > v2_[1]
+            { top_ = v1_; top = v1; middle_ = v2_; middle = v2; bottom_ = v0_; bottom = v0; middle_is_left = !ccw; }
         }
     }
 
     // Convert to 28.4 fixed point
-    _v0[0] <<= 4;
-    _v0[1] <<= 4;
-    _v1[0] <<= 4;
-    _v1[1] <<= 4;
-    _v2[0] <<= 4;
-    _v2[1] <<= 4;
+    v0_[0] <<= 4;
+    v0_[1] <<= 4;
+    v1_[0] <<= 4;
+    v1_[1] <<= 4;
+    v2_[0] <<= 4;
+    v2_[1] <<= 4;
 
-    sr_interpolator_fixed_xy_t top_bottom; sr_interpolator_fixed_xy_initialize(&top_bottom, n, _top[0], _top[1], top, _bottom[0], _bottom[1], bottom);
-    sr_interpolator_fixed_xy_t top_middle; sr_interpolator_fixed_xy_initialize(&top_middle, n, _top[0], _top[1], top, _middle[0], _middle[1], middle);
-    sr_interpolator_fixed_xy_t middle_bottom; sr_interpolator_fixed_xy_initialize(&middle_bottom, n, _middle[0], _middle[1], middle, _bottom[0], _bottom[1], bottom);
+    sr_interpolator_fixed_xy_t top_bottom; sr_interpolator_fixed_xy_initialize(&top_bottom, n, top_[0], top_[1], top, bottom_[0], bottom_[1], bottom);
+    sr_interpolator_fixed_xy_t top_middle; sr_interpolator_fixed_xy_initialize(&top_middle, n, top_[0], top_[1], top, middle_[0], middle_[1], middle);
+    sr_interpolator_fixed_xy_t middle_bottom; sr_interpolator_fixed_xy_initialize(&middle_bottom, n, middle_[0], middle_[1], middle, bottom_[0], bottom_[1], bottom);
     sr_interpolator_fixed_xy_t* left;
     sr_interpolator_fixed_xy_t* right;
 
@@ -3765,11 +3763,11 @@ static void sr_interpolate_line_XYUV_pixmap_bilinear(sr_backbuffer_t* backbuffer
         uint32_t w10 = (uint32_t)h1 * v0;
         uint32_t w11 = (uint32_t)h0 * v0;
 
-        uint8_t _r = (uint8_t)(((uint32_t)r00 * w00 + (uint32_t)r01 * w01 + (uint32_t)r10 * w10 + (uint32_t)r11 * w11) >> 16);
-        uint8_t _g = (uint8_t)(((uint32_t)g00 * w00 + (uint32_t)g01 * w01 + (uint32_t)g10 * w10 + (uint32_t)g11 * w11) >> 16);
-        uint8_t _b = (uint8_t)(((uint32_t)b00 * w00 + (uint32_t)b01 * w01 + (uint32_t)b10 * w10 + (uint32_t)b11 * w11) >> 16);
+        uint8_t r_ = (uint8_t)(((uint32_t)r00 * w00 + (uint32_t)r01 * w01 + (uint32_t)r10 * w10 + (uint32_t)r11 * w11) >> 16);
+        uint8_t g_ = (uint8_t)(((uint32_t)g00 * w00 + (uint32_t)g01 * w01 + (uint32_t)g10 * w10 + (uint32_t)g11 * w11) >> 16);
+        uint8_t b_ = (uint8_t)(((uint32_t)b00 * w00 + (uint32_t)b01 * w01 + (uint32_t)b10 * w10 + (uint32_t)b11 * w11) >> 16);
 
-        *(sr_pixel_t*)buffer = sr_pack_pixel(_r, _g, _b);
+        *(sr_pixel_t*)buffer = sr_pack_pixel(r_, g_, b_);
     }
 }
 
@@ -3789,23 +3787,23 @@ static void sr_interpolate_image(sr_backbuffer_t* backbuffer, uint16_t checked, 
     }
 
     sr_backbuffer_t* image = info->image;
-    sr_fixed_t _src_x0 = SR_INT32_TO_FIXED(image->scissor_x0);
-    sr_fixed_t _src_y0 = SR_INT32_TO_FIXED(image->scissor_y0);
-    sr_fixed_t _src_x1 = SR_INT32_TO_FIXED(image->scissor_x1);
-    sr_fixed_t _src_y1 = SR_INT32_TO_FIXED(image->scissor_y1);
-    sr_fixed_t l0[] = { _src_x0, _src_y0 };
-    sr_fixed_t l1[] = { _src_x0, _src_y1 };
-    sr_fixed_t r0[] = { _src_x1, _src_y0 };
-    sr_fixed_t r1[] = { _src_x1, _src_y1 };
+    sr_fixed_t src_x0_ = SR_INT32_TO_FIXED(image->scissor_x0);
+    sr_fixed_t src_y0_ = SR_INT32_TO_FIXED(image->scissor_y0);
+    sr_fixed_t src_x1_ = SR_INT32_TO_FIXED(image->scissor_x1);
+    sr_fixed_t src_y1_ = SR_INT32_TO_FIXED(image->scissor_y1);
+    sr_fixed_t l0[] = { src_x0_, src_y0_ };
+    sr_fixed_t l1[] = { src_x0_, src_y1_ };
+    sr_fixed_t r0[] = { src_x1_, src_y0_ };
+    sr_fixed_t r1[] = { src_x1_, src_y1_ };
 
     // Convert to 28.4 fixed point
-    sr_fixed_28_4_t _x0 = (sr_fixed_28_4_t)(x0) << 4;
-    sr_fixed_28_4_t _y0 = (sr_fixed_28_4_t)(y0) << 4;
-    sr_fixed_28_4_t _x1 = (sr_fixed_28_4_t)(x1) << 4;
-    sr_fixed_28_4_t _y1 = (sr_fixed_28_4_t)(y1) << 4;
+    sr_fixed_28_4_t x0_ = (sr_fixed_28_4_t)(x0) << 4;
+    sr_fixed_28_4_t y0_ = (sr_fixed_28_4_t)(y0) << 4;
+    sr_fixed_28_4_t x1_ = (sr_fixed_28_4_t)(x1) << 4;
+    sr_fixed_28_4_t y1_ = (sr_fixed_28_4_t)(y1) << 4;
 
-    sr_interpolator_fixed_xy_t left; sr_interpolator_fixed_xy_initialize(&left, 2, _x0, _y0, l0, _x0, _y1, l1);
-    sr_interpolator_fixed_xy_t right; sr_interpolator_fixed_xy_initialize(&right, 2, _x1, _y0, r0, _x1, _y1, r1);
+    sr_interpolator_fixed_xy_t left; sr_interpolator_fixed_xy_initialize(&left, 2, x0_, y0_, l0, x0_, y1_, l1);
+    sr_interpolator_fixed_xy_t right; sr_interpolator_fixed_xy_initialize(&right, 2, x1_, y0_, r0, x1_, y1_, r1);
 
     interpolate_pair(backbuffer, checked, left.i.s[1], &left, &right, interpolate_scanline, (sr_handle_t){ .ptr = info });
 }
@@ -4084,11 +4082,11 @@ void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint32_t length
         scissor_x1 = backbuffer->scissor_x1;
         scissor_y1 = backbuffer->scissor_y1;
 
-        int16_t _x1 = x0 + w - 1;
-        int16_t _y1 = y0 + h - 1;
+        int16_t x1_ = x0 + w - 1;
+        int16_t y1_ = y0 + h - 1;
 
         // Shrink the scissor rect to respect the requested text rect.
-        if (x0 > scissor_x1 || _x1 < scissor_x0 || y0 > scissor_y1 || _y1 < scissor_y0)
+        if (x0 > scissor_x1 || x1_ < scissor_x0 || y0 > scissor_y1 || y1_ < scissor_y0)
         {
             // Trivial reject; just return
             return;
@@ -4098,8 +4096,8 @@ void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint32_t length
 
         backbuffer->scissor_x0 = x0 < scissor_x0 ? scissor_x0 : x0;
         backbuffer->scissor_y0 = y0 < scissor_y0 ? scissor_y0 : y0;
-        backbuffer->scissor_x1 = _x1 > scissor_x1 ? scissor_x1 : _x1;
-        backbuffer->scissor_y1 = _y1 > scissor_y1 ? scissor_y1 : _y1;
+        backbuffer->scissor_x1 = x1_ > scissor_x1 ? scissor_x1 : x1_;
+        backbuffer->scissor_y1 = y1_ > scissor_y1 ? scissor_y1 : y1_;
     }
 
     assert(text != NULL);
@@ -4514,62 +4512,62 @@ void sr_maths_trig(sr_fixed_t a, sr_fixed_t* sina, sr_fixed_t* cosa)
     assert(cosa != NULL);
 
     // Tables are indexed in 1/64ths of a degree.
-    int16_t _a = a >> (SR_FIXED_SHIFT - 6);
+    int16_t a_ = a >> (SR_FIXED_SHIFT - 6);
 
     int16_t t;
 
-    if (_a >= 315 * 64)
+    if (a_ >= 315 * 64)
     { /* 2 PI - t */
-        t = 360 * 64 - _a;
+        t = 360 * 64 - a_;
 
         *sina = -sr_sine_table[t];
         *cosa = sr_cosine_table[t];
     }
-    else if (_a >= 270 * 64)
+    else if (a_ >= 270 * 64)
     { /* 3 PI / 2 + t */
-        t = _a - 270 * 64;
+        t = a_ - 270 * 64;
 
         *sina = -sr_cosine_table[t];
         *cosa = sr_sine_table[t];
     }
-    else if (_a >= 225 * 64)
+    else if (a_ >= 225 * 64)
     { /* 3 PI / 2 - t */
-        t = 270 * 64 - _a;
+        t = 270 * 64 - a_;
 
         *sina = -sr_cosine_table[t];
         *cosa = -sr_sine_table[t];
     }
-    else if (_a >= 180 * 64)
+    else if (a_ >= 180 * 64)
     { /* PI + t */
-        t = _a - 180 * 64;
+        t = a_ - 180 * 64;
 
         *sina = -sr_sine_table[t];
         *cosa = -sr_cosine_table[t];
     }
-    else if (_a >= 135 * 64)
+    else if (a_ >= 135 * 64)
     { /* PI - t */
-        t = 180 * 64 - _a;
+        t = 180 * 64 - a_;
 
         *sina = sr_sine_table[t];
         *cosa = -sr_cosine_table[t];
     }
-    else if (_a >= 90 * 64)
+    else if (a_ >= 90 * 64)
     { /* PI / 2 + t */
-        t = _a - 90 * 64;
+        t = a_ - 90 * 64;
 
         *sina = sr_cosine_table[t];
         *cosa = -sr_sine_table[t];
     }
-    else if (_a >= 45 * 64)
+    else if (a_ >= 45 * 64)
     { /* PI / 2 - t */
-        t = 90 * 64 - _a;
+        t = 90 * 64 - a_;
 
         *sina = sr_cosine_table[t];
         *cosa = sr_sine_table[t];
     }
-    else if (_a >= 0 * 64)
+    else if (a_ >= 0 * 64)
     { /* t */
-        t = _a;
+        t = a_;
 
         *sina = sr_sine_table[t];
         *cosa = sr_cosine_table[t];
