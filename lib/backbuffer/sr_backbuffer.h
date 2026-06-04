@@ -3284,19 +3284,33 @@ static inline void sr_interpolate_edge_intersect(sr_fixed_t* v, const sr_fixed_t
     {
         b0 = SR_FIXED_DIV(b0, d);
         b1 = SR_FIXED_DIV(b1, d);
+        SR_DUFFS_INIT(n);
+        switch (n & 7)
+        {
+            case 0: SR_DUFFS_PRE *v++ = SR_FIXED_MUL(*v0++, b1) - SR_FIXED_MUL(*v1++, b0);
+            case 7:              *v++ = SR_FIXED_MUL(*v0++, b1) - SR_FIXED_MUL(*v1++, b0);
+            case 6:              *v++ = SR_FIXED_MUL(*v0++, b1) - SR_FIXED_MUL(*v1++, b0);
+            case 5:              *v++ = SR_FIXED_MUL(*v0++, b1) - SR_FIXED_MUL(*v1++, b0);
+            case 4:              *v++ = SR_FIXED_MUL(*v0++, b1) - SR_FIXED_MUL(*v1++, b0);
+            case 3:              *v++ = SR_FIXED_MUL(*v0++, b1) - SR_FIXED_MUL(*v1++, b0);
+            case 2:              *v++ = SR_FIXED_MUL(*v0++, b1) - SR_FIXED_MUL(*v1++, b0);
+            case 1:              *v++ = SR_FIXED_MUL(*v0++, b1) - SR_FIXED_MUL(*v1++, b0); SR_DUFFS_POST
+        }
     }
-
-    SR_DUFFS_INIT(n);
-    switch (n & 7)
+    else
     {
-    case 0: SR_DUFFS_PRE *v++ = SR_FIXED_MUL(*v0++, b1) - SR_FIXED_MUL(*v1++, b0);
-    case 7:              *v++ = SR_FIXED_MUL(*v0++, b1) - SR_FIXED_MUL(*v1++, b0);
-    case 6:              *v++ = SR_FIXED_MUL(*v0++, b1) - SR_FIXED_MUL(*v1++, b0);
-    case 5:              *v++ = SR_FIXED_MUL(*v0++, b1) - SR_FIXED_MUL(*v1++, b0);
-    case 4:              *v++ = SR_FIXED_MUL(*v0++, b1) - SR_FIXED_MUL(*v1++, b0);
-    case 3:              *v++ = SR_FIXED_MUL(*v0++, b1) - SR_FIXED_MUL(*v1++, b0);
-    case 2:              *v++ = SR_FIXED_MUL(*v0++, b1) - SR_FIXED_MUL(*v1++, b0);
-    case 1:              *v++ = SR_FIXED_MUL(*v0++, b1) - SR_FIXED_MUL(*v1++, b0); SR_DUFFS_POST
+        SR_DUFFS_INIT(n);
+        switch (n & 7)
+        {
+            case 0: SR_DUFFS_PRE *v++ = *v0++;
+            case 7:              *v++ = *v0++;
+            case 6:              *v++ = *v0++;
+            case 5:              *v++ = *v0++;
+            case 4:              *v++ = *v0++;
+            case 3:              *v++ = *v0++;
+            case 2:              *v++ = *v0++;
+            case 1:              *v++ = *v0++; SR_DUFFS_POST
+        }
     }
 }
 
