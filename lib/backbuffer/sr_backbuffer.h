@@ -1640,6 +1640,8 @@ static void sr_interpolator_fixed_xy_initialize(sr_interpolator_fixed_xy_t* i, u
         }
         else
         {
+            sr_fixed_t a, b;
+            SR_DUFFS_INIT(n);
             switch (n & 7)
             {
                 case 0: SR_DUFFS_PRE a = *v0++; b = *v1++; *v++ = a; *s++ = (b - a) / h;
