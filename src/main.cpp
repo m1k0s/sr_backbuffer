@@ -273,7 +273,7 @@ void render(const state_t* state, uint32_t delta_ms)
     test_text(backbuffer, sina, -cosa, ox, oy, &minogram_6x10);
     test_tris(backbuffer, sina, cosa, ox, oy);
     test_arcs(backbuffer, angle, ox, oy);
-    test_interpolation(backbuffer, sina, cosa, ox, oy);
+    test_interpolation(backbuffer, sina, cosa, ox, oy, state->toggle);
     test_rect_multi_color(backbuffer, ox, oy);
     test_lines(backbuffer, sina, cosa, ox, oy);
     test_3d(backbuffer, sina, cosa);
