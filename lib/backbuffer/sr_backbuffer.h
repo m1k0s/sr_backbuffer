@@ -2041,9 +2041,19 @@ static inline void sr_draw_line_vertical_noclip(sr_backbuffer_t* backbuffer, uin
     uint8_t* buffer = backbuffer->buffer;
     buffer += pitch * y0;
     buffer += sizeof(sr_pixel_t) * x0;
-    for (int16_t y = y0; y <= y1; ++y, buffer += pitch)
+
+    int16_t dy = y1 - y0 + 1;
+    int16_t n = (dy + 7) >> 3;
+    switch (dy & 7)
     {
-        *(sr_pixel_t*)buffer = color;
+        case 0: do{ *(sr_pixel_t*)buffer = color; buffer += pitch;
+        case 7:     *(sr_pixel_t*)buffer = color; buffer += pitch;
+        case 6:     *(sr_pixel_t*)buffer = color; buffer += pitch;
+        case 5:     *(sr_pixel_t*)buffer = color; buffer += pitch;
+        case 4:     *(sr_pixel_t*)buffer = color; buffer += pitch;
+        case 3:     *(sr_pixel_t*)buffer = color; buffer += pitch;
+        case 2:     *(sr_pixel_t*)buffer = color; buffer += pitch;
+        case 1:     *(sr_pixel_t*)buffer = color; buffer += pitch; } while (--n > 0);
     }
 }
 
