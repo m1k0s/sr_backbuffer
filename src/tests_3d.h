@@ -220,7 +220,7 @@ static void render_buckyball(sr_backbuffer_t* backbuffer, const camera_t* camera
     render_mesh(backbuffer, camera, light, material, &buckyball, sina, cosa);
 }
 
-void test_3d(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa)
+void test_3d(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy)
 {
     assert(backbuffer != NULL);
 
@@ -261,6 +261,9 @@ void test_3d(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa)
         L[1] = SR_FIXED_MUL(L[1], l);
         L[2] = SR_FIXED_MUL(L[2], l);
     }
+
+    camera.viewport.eye[0] = SR_FIXED_DIV(-ox, SR_FIXED_DIV(camera.viewport.half_width, camera.viewport.eye[2]));
+    camera.viewport.eye[1] = SR_FIXED_DIV(-oy, SR_FIXED_DIV(camera.viewport.half_height, camera.viewport.eye[2]));
 
 //    render_cube(backbuffer, &camera, &light, &gold, sina, cosa);
     render_buckyball(backbuffer, &camera, &light, &gold, sina, cosa);
