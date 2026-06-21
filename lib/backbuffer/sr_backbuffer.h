@@ -3849,7 +3849,7 @@ void sr_draw_image(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int
         if ((image->type & sr_backbuffer_type_pixmap) != 0)
         {
             info.color = image->transparent;
-            if (true)
+            if (false)
             {
                 interpolate_scanline = &sr_interpolate_scanline_UV_pixmap_bilinear;
             }
