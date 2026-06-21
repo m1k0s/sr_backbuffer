@@ -3229,6 +3229,7 @@ static void sr_interpolate_triangle_noclip(sr_backbuffer_t* backbuffer, uint16_t
     uint16_t upper_height = sr_edge_initialize(&top_to_middle, n, &gradients, v0, v1);
     uint16_t lower_height = sr_edge_initialize(&middle_to_bottom, n, &gradients, v1, v2);
     assert(full_height == upper_height + lower_height);
+    (void)&full_height;
 
     // Determine handedness (is the mid-vertex on the left or right of the major edge?)
     bool middle_is_left = area > 0;
