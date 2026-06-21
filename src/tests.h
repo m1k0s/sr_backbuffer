@@ -23,24 +23,33 @@ static inline void TR(sr_fixed_t* v, sr_fixed_t tx, sr_fixed_t ty, sr_fixed_t si
     v[1] = SR_FIXED_MUL(x, sina) + SR_FIXED_MUL(y, cosa) + ty;
 }
 
-void test_interpolate_line(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, sr_handle_t data)
+void test_interpolate_scanline_RGB_toggle(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, uint16_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
 {
     assert(backbuffer != NULL);
+
+    assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1 + 1);
+    assert(y0 >= backbuffer->scissor_y0 && y0 <= backbuffer->scissor_y1);
+
     uint16_t pitch = backbuffer->pitch;
     uint8_t* buffer = backbuffer->buffer;
     buffer += pitch * y0;
     buffer += sizeof(sr_pixel_t) * x0;
 
-    assert(i != NULL);
-    sr_fixed_t* v = i->v;
-    *(sr_pixel_t*)buffer = data.id ? SR_PIXEL_WHITE : sr_pack_pixel_fixed(v[0], v[1], v[2]);
-    for (++x0, buffer += sizeof(sr_pixel_t), sr_interpolator_fixed_step3(i); x0 < x1; ++x0, buffer += sizeof(sr_pixel_t), sr_interpolator_fixed_step3(i))
+    assert(n >= 3);
+    assert(a != NULL);
+    assert(a_step != NULL);
+    sr_fixed_t a_[] = { a[0], a[1], a[2] };
+
+    sr_pixel_t* dst = (sr_pixel_t*)buffer;
+
+    *dst++ = data.id ? SR_PIXEL_WHITE : sr_pack_pixel_fixed(a_[0], a_[1], a_[2]);
+    for (++x0, sr_attributes_step3(n, a_, a_step); x0 < x1 - 1; ++x0, sr_attributes_step3(n, a_, a_step))
     {
-        *(sr_pixel_t*)buffer = sr_pack_pixel_fixed(v[0], v[1], v[2]);
+        *dst++ = sr_pack_pixel_fixed(a_[0], a_[1], a_[2]);
     }
-    if (x0 <= x1)
+    if (x0 < x1)
     {
-        *(sr_pixel_t*)buffer = data.id ? SR_PIXEL_BLACK : sr_pack_pixel_fixed(v[0], v[1], v[2]);
+        *dst++ = data.id ? SR_PIXEL_BLACK : sr_pack_pixel_fixed(a_[0], a_[1], a_[2]);
     }
 }
 
@@ -80,7 +89,7 @@ void test_interpolation(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
             SR_PIXEL_BLUE);
     }
 
-    sr_interpolate_triangle(backbuffer, SR_CLIP_CHECKED_NONE, sizeof(v0) / sizeof(v0[0]), v0, v1, v2, &test_interpolate_line, (sr_handle_t){ .id = toggle });
+    sr_interpolate_triangle(backbuffer, SR_CLIP_CHECKED_NONE, 5, v0, v1, v2, &test_interpolate_scanline_RGB_toggle, (sr_handle_t){ .id = toggle });
 
     if (toggle)
     {
