@@ -62,7 +62,7 @@ void test_interpolation(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
     sr_fixed_t cx = w - d + ox;
     sr_fixed_t cy = h - d + oy;
 
-    sr_fixed_t s = d / 50;
+    sr_fixed_t s = d / 25;
     sr_fixed_t a = SR_FIXED_MUL(SR_INT32_TO_FIXED(25), s);
     sr_fixed_t b = SR_FIXED_MUL(SR_INT32_TO_FIXED(15), s);
     sr_fixed_t v0[5] = { -b, -a, 0, 0, 0 };
@@ -99,13 +99,25 @@ void test_interpolation(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
     v0[2] = SR_FIXED_255; v0[3] = 0;            v0[4] = 0;
     v1[2] = 0;            v1[3] = SR_FIXED_255; v1[4] = 0;
     v2[2] = 0;            v2[3] = 0;            v2[4] = SR_FIXED_255;
-    // sr_interpolate_triangle(backbuffer, SR_CLIP_CHECKED_NONE, 5, v0, v1, v2, &sr_interpolate_scanline_RGB, (sr_handle_t){ .ptr = NULL });
-    sr_interpolate_triangle(backbuffer, SR_CLIP_CHECKED_NONE, 5, v0, v1, v2, &test_interpolate_scanline_RGB_toggle, (sr_handle_t){ .id = toggle });
+    if (toggle)
+    {
+        sr_interpolate_triangle(backbuffer, SR_CLIP_CHECKED_NONE, 5, v0, v1, v2, &test_interpolate_scanline_RGB_toggle, (sr_handle_t){ .id = toggle });
+    }
+    else
+    {
+        sr_interpolate_triangle(backbuffer, SR_CLIP_CHECKED_NONE, 5, v0, v1, v2, &sr_interpolate_scanline_RGB, (sr_handle_t){ .ptr = NULL });
+    }
     v3[2] = SR_FIXED_255; v3[3] = 0;            v3[4] = 0;
     v2[2] = 0;            v2[3] = SR_FIXED_255; v2[4] = 0;
     v1[2] = 0;            v1[3] = 0;            v1[4] = SR_FIXED_255;
-    // sr_interpolate_triangle(backbuffer, SR_CLIP_CHECKED_NONE, 5, v3, v2, v1, &sr_interpolate_scanline_RGB, (sr_handle_t){ .ptr = NULL });
-    sr_interpolate_triangle(backbuffer, SR_CLIP_CHECKED_NONE, 5, v3, v2, v1, &test_interpolate_scanline_RGB_toggle, (sr_handle_t){ .id = toggle });
+    if (toggle)
+    {
+        sr_interpolate_triangle(backbuffer, SR_CLIP_CHECKED_NONE, 5, v3, v2, v1, &test_interpolate_scanline_RGB_toggle, (sr_handle_t){ .id = toggle });
+    }
+    else
+    {
+        sr_interpolate_triangle(backbuffer, SR_CLIP_CHECKED_NONE, 5, v3, v2, v1, &sr_interpolate_scanline_RGB, (sr_handle_t){ .ptr = NULL });
+    }
 
     if (toggle)
     {
