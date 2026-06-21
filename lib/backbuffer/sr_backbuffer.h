@@ -771,6 +771,16 @@ uint16_t sr_scissor_check_rect(sr_backbuffer_t* backbuffer, int16_t x, int16_t y
 void sr_clear(sr_backbuffer_t* backbuffer, sr_pixel_t color);
 
 /**
+ *  Draw a pixel.
+ *  @param backbuffer   the backbuffer.
+ *  @param checked    clipping checked mask.
+ *  @param x   the pixel x coordinate.
+ *  @param y   the pixel y coordinate.
+ *  @param color    the draw color.
+ */
+void sr_draw_pixel(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, sr_pixel_t color);
+
+/**
  *  Draw a line.
  *  @param backbuffer   the backbuffer.
  *  @param checked    clipping checked mask.
@@ -1891,7 +1901,7 @@ static inline void sr_draw_pixel_noclip(sr_backbuffer_t* backbuffer, uint16_t ch
     *(sr_pixel_t*)buffer = color;
 }
 
-static void sr_draw_pixel(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, sr_pixel_t color)
+void sr_draw_pixel(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, sr_pixel_t color)
 {
     assert(backbuffer != NULL);
 
