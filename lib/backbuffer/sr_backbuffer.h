@@ -3408,8 +3408,7 @@ static void sr_interpolate_scanline_UV_bitmap_lsb(sr_backbuffer_t* backbuffer, i
     // the line so safe to only do this once for the entire line
     src += src_pitch * SR_FIXED_TO_INT32(a[1]);
 
-    // Dont step the interpolator directly; we are just after U
-    // in pixmap coords so only step U; saves an add per pixel.
+    // Dont step all attributes; we are just after U in pixmap coords so only step U.
     sr_fixed_t sx = a[0];
     sr_fixed_t sx_step = a_step[0];
 
@@ -3461,8 +3460,7 @@ static void sr_interpolate_scanline_UV_bitmap_msb(sr_backbuffer_t* backbuffer, i
     // the line so safe to only do this once for the entire line
     src += src_pitch * SR_FIXED_TO_INT32(a[1]);
 
-    // Dont step the interpolator directly; we are just after U
-    // in pixmap coords so only step U; saves an add per pixel.
+    // Dont step all attributes; we are just after U in pixmap coords so only step U.
     sr_fixed_t sx = a[0];
     sr_fixed_t sx_step = a_step[0];
 
@@ -3515,8 +3513,7 @@ static void sr_interpolate_scanline_UV_pixmap(sr_backbuffer_t* backbuffer, int16
 
     sr_pixel_t* p = (sr_pixel_t*)src;
 
-    // Dont step the interpolator directly; we are just after U
-    // in pixmap coords so only step U; saves an add per pixel.
+    // Dont step all attributes; we are just after U in pixmap coords so only step U.
     sr_fixed_t sx = a[0];
     sr_fixed_t sx_step = a_step[0];
 
@@ -3576,8 +3573,7 @@ static void sr_interpolate_scanline_UV_pixmap_bilinear(sr_backbuffer_t* backbuff
 
     int16_t scissor_x1 = pixmap->scissor_x1;
 
-    // Dont step the interpolator directly; we are just after U
-    // in pixmap coords so only step U; saves an add per pixel.
+    // Dont step all attributes; we are just after U in pixmap coords so only step U.
     sr_fixed_t sx = a[0];
     sr_fixed_t sx_step = a_step[0];
 
