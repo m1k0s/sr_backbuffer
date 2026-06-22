@@ -388,6 +388,9 @@ static inline void sr_unpack_pixel(sr_pixel_t p, uint8_t* r, uint8_t* g, uint8_t
  */
 static inline sr_pixel_t sr_pack_pixel_fixed(sr_fixed_t r, sr_fixed_t g, sr_fixed_t b)
 {
+    if (r < 0) { r = 0; } else if (r > SR_FIXED_255) { r = SR_FIXED_255; }
+    if (g < 0) { g = 0; } else if (g > SR_FIXED_255) { g = SR_FIXED_255; }
+    if (b < 0) { b = 0; } else if (b > SR_FIXED_255) { b = SR_FIXED_255; }
     sr_pixel_t R = r >> (SR_FIXED_SHIFT + 8 - sr_pixel_size_r);
     sr_pixel_t G = g >> (SR_FIXED_SHIFT + 8 - sr_pixel_size_g);
     sr_pixel_t B = b >> (SR_FIXED_SHIFT + 8 - sr_pixel_size_b);
