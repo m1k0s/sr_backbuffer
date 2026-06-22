@@ -1491,7 +1491,7 @@ typedef struct
     int32_t error_term;                                 ///< The DDA error term.
     sr_fixed_t a[SR_ATTRIBUTES_MAX_SIZE];               ///< The interpolant values.
     sr_fixed_t a_step[SR_ATTRIBUTES_MAX_SIZE];          ///< The interpolant step values.
-    sr_fixed_t a_step_extra[SR_ATTRIBUTES_MAX_SIZE];    ///< The interpolant step extra values.
+    const sr_fixed_t* a_step_extra;    ///< The interpolant step extra values.
     uint16_t n;                                         ///< The number of interpolants.
     int16_t x;                                          ///< The x coordinate.
     int16_t x_step;                                     ///< The x coordinate step.
@@ -1556,19 +1556,19 @@ static uint16_t sr_edge_initialize(sr_edge_t* e, uint16_t n, const sr_gradients_
 
   		sr_fixed_t* a = e->a;
   		sr_fixed_t* a_step = e->a_step;
-  		sr_fixed_t* a_step_extra = e->a_step_extra;
+  		e->a_step_extra = da_dx;
 
         SR_DUFFS_INIT(n);
         switch (n & 7)
         {
-            case 0: SR_DUFFS_PRE *a++ = *top++ + SR_FIXED_MUL(y_prestep, *da_dy) + SR_FIXED_MUL(x_prestep, *da_dx); *a_step++ = x_step * *da_dx + *da_dy++; *a_step_extra++ = *da_dx++;
-            case 7:              *a++ = *top++ + SR_FIXED_MUL(y_prestep, *da_dy) + SR_FIXED_MUL(x_prestep, *da_dx); *a_step++ = x_step * *da_dx + *da_dy++; *a_step_extra++ = *da_dx++;
-            case 6:              *a++ = *top++ + SR_FIXED_MUL(y_prestep, *da_dy) + SR_FIXED_MUL(x_prestep, *da_dx); *a_step++ = x_step * *da_dx + *da_dy++; *a_step_extra++ = *da_dx++;
-            case 5:              *a++ = *top++ + SR_FIXED_MUL(y_prestep, *da_dy) + SR_FIXED_MUL(x_prestep, *da_dx); *a_step++ = x_step * *da_dx + *da_dy++; *a_step_extra++ = *da_dx++;
-            case 4:              *a++ = *top++ + SR_FIXED_MUL(y_prestep, *da_dy) + SR_FIXED_MUL(x_prestep, *da_dx); *a_step++ = x_step * *da_dx + *da_dy++; *a_step_extra++ = *da_dx++;
-            case 3:              *a++ = *top++ + SR_FIXED_MUL(y_prestep, *da_dy) + SR_FIXED_MUL(x_prestep, *da_dx); *a_step++ = x_step * *da_dx + *da_dy++; *a_step_extra++ = *da_dx++;
-            case 2:              *a++ = *top++ + SR_FIXED_MUL(y_prestep, *da_dy) + SR_FIXED_MUL(x_prestep, *da_dx); *a_step++ = x_step * *da_dx + *da_dy++; *a_step_extra++ = *da_dx++;
-            case 1:              *a++ = *top++ + SR_FIXED_MUL(y_prestep, *da_dy) + SR_FIXED_MUL(x_prestep, *da_dx); *a_step++ = x_step * *da_dx + *da_dy++; *a_step_extra++ = *da_dx++; SR_DUFFS_POST
+            case 0: SR_DUFFS_PRE *a++ = *top++ + SR_FIXED_MUL(y_prestep, *da_dy) + SR_FIXED_MUL(x_prestep, *da_dx); *a_step++ = x_step * *da_dx + *da_dy; ++da_dx; ++da_dy;
+            case 7:              *a++ = *top++ + SR_FIXED_MUL(y_prestep, *da_dy) + SR_FIXED_MUL(x_prestep, *da_dx); *a_step++ = x_step * *da_dx + *da_dy; ++da_dx; ++da_dy;
+            case 6:              *a++ = *top++ + SR_FIXED_MUL(y_prestep, *da_dy) + SR_FIXED_MUL(x_prestep, *da_dx); *a_step++ = x_step * *da_dx + *da_dy; ++da_dx; ++da_dy;
+            case 5:              *a++ = *top++ + SR_FIXED_MUL(y_prestep, *da_dy) + SR_FIXED_MUL(x_prestep, *da_dx); *a_step++ = x_step * *da_dx + *da_dy; ++da_dx; ++da_dy;
+            case 4:              *a++ = *top++ + SR_FIXED_MUL(y_prestep, *da_dy) + SR_FIXED_MUL(x_prestep, *da_dx); *a_step++ = x_step * *da_dx + *da_dy; ++da_dx; ++da_dy;
+            case 3:              *a++ = *top++ + SR_FIXED_MUL(y_prestep, *da_dy) + SR_FIXED_MUL(x_prestep, *da_dx); *a_step++ = x_step * *da_dx + *da_dy; ++da_dx; ++da_dy;
+            case 2:              *a++ = *top++ + SR_FIXED_MUL(y_prestep, *da_dy) + SR_FIXED_MUL(x_prestep, *da_dx); *a_step++ = x_step * *da_dx + *da_dy; ++da_dx; ++da_dy;
+            case 1:              *a++ = *top++ + SR_FIXED_MUL(y_prestep, *da_dy) + SR_FIXED_MUL(x_prestep, *da_dx); *a_step++ = x_step * *da_dx + *da_dy; ++da_dx; ++da_dy; SR_DUFFS_POST
         }
     }
 
@@ -1611,7 +1611,7 @@ static inline void sr_edge_step(sr_edge_t* e)
         if (n > 0)
         {
       		sr_fixed_t* a = e->a;
-      		sr_fixed_t* a_step_extra = e->a_step_extra;
+      		const sr_fixed_t* a_step_extra = e->a_step_extra;
             SR_DUFFS_INIT(n);
             switch (n & 7)
             {
