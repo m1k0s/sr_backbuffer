@@ -110,18 +110,18 @@ static void interpolate_scanline_ZRGB(sr_backbuffer_t* backbuffer, int16_t x0, i
     sr_fixed_t a_[] = { a[0], a[1], a[2], a[3] };
 
     sr_pixel_t* dst = (sr_pixel_t*)buffer;
-    int count = (dx + 7) >> 3;
+    int16_t count = (dx + 7) >> 3;
 
     switch (dx & 7)
     {
-        case 0: do { *dst++ = sr_pack_pixel_fixed(a[1], a[2], a[3]); sr_attributes_step4(n, a_, a_step);
-        case 7:      *dst++ = sr_pack_pixel_fixed(a[1], a[2], a[3]); sr_attributes_step4(n, a_, a_step);
-        case 6:      *dst++ = sr_pack_pixel_fixed(a[1], a[2], a[3]); sr_attributes_step4(n, a_, a_step);
-        case 5:      *dst++ = sr_pack_pixel_fixed(a[1], a[2], a[3]); sr_attributes_step4(n, a_, a_step);
-        case 4:      *dst++ = sr_pack_pixel_fixed(a[1], a[2], a[3]); sr_attributes_step4(n, a_, a_step);
-        case 3:      *dst++ = sr_pack_pixel_fixed(a[1], a[2], a[3]); sr_attributes_step4(n, a_, a_step);
-        case 2:      *dst++ = sr_pack_pixel_fixed(a[1], a[2], a[3]); sr_attributes_step4(n, a_, a_step);
-        case 1:      *dst++ = sr_pack_pixel_fixed(a[1], a[2], a[3]); sr_attributes_step4(n, a_, a_step); } while (--count > 0);
+        case 0: do { *dst++ = sr_pack_pixel_fixed(a_[1], a_[2], a_[3]); sr_attributes_step4(n, a_, a_step);
+        case 7:      *dst++ = sr_pack_pixel_fixed(a_[1], a_[2], a_[3]); sr_attributes_step4(n, a_, a_step);
+        case 6:      *dst++ = sr_pack_pixel_fixed(a_[1], a_[2], a_[3]); sr_attributes_step4(n, a_, a_step);
+        case 5:      *dst++ = sr_pack_pixel_fixed(a_[1], a_[2], a_[3]); sr_attributes_step4(n, a_, a_step);
+        case 4:      *dst++ = sr_pack_pixel_fixed(a_[1], a_[2], a_[3]); sr_attributes_step4(n, a_, a_step);
+        case 3:      *dst++ = sr_pack_pixel_fixed(a_[1], a_[2], a_[3]); sr_attributes_step4(n, a_, a_step);
+        case 2:      *dst++ = sr_pack_pixel_fixed(a_[1], a_[2], a_[3]); sr_attributes_step4(n, a_, a_step);
+        case 1:      *dst++ = sr_pack_pixel_fixed(a_[1], a_[2], a_[3]); sr_attributes_step4(n, a_, a_step); } while (--count > 0);
     }
 }
 
