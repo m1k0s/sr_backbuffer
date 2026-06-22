@@ -4536,17 +4536,30 @@ void sr_maths_trig(sr_fixed_t a, sr_fixed_t* sina, sr_fixed_t* cosa)
         *sina = sr_sine_table[t];
         *cosa = sr_cosine_table[t];
     }
+
+    #if  SR_FIXED_SHIFT < 16
+    *sina >>= 16 - SR_FIXED_SHIFT;
+    *cosa >>= 16 - SR_FIXED_SHIFT;
+    #elif SR_FIXED_SHIFT > 16
+    *sina <<= SR_FIXED_SHIFT - 16;
+    *cosa <<= SR_FIXED_SHIFT - 16;
+    #endif
 }
 
 sr_fixed_t sr_maths_reciprocal_sqrt(sr_fixed_t n)
 {
     assert(n >= 0);
 
+    // Temporarily shift n to 16.16
+    #if SR_FIXED_SHIFT < 16
+    n <<= (16 - SR_FIXED_SHIFT);
+    #elif SR_FIXED_SHIFT > 16
+    n >>= (SR_FIXED_SHIFT - 16);
+    #endif
+
     uint32_t r = (uint32_t)n;
 
     if (r == 0) { return SR_FIXED_MAX; }
-    if (r == 1) { return SR_INT32_TO_FIXED(256); }
-    if (r == 2) { return (sr_fixed_t)0xb504f3; }
 
     int32_t sh = 0;
 
@@ -4555,7 +4568,6 @@ sr_fixed_t sr_maths_reciprocal_sqrt(sr_fixed_t n)
     if (r < 0x00800000) { r <<= 8; sh += 8; }
     if (r < 0x08000000) { r <<= 4; sh += 4; }
     if (r < 0x20000000) { r <<= 2; sh += 2; }
-
     if (r < 0x40000000)
     {
         r = (0xa0000000 - r) >> (22 - (sh >> 1));
@@ -4570,31 +4582,24 @@ sr_fixed_t sr_maths_reciprocal_sqrt(sr_fixed_t n)
 
     // r is very approximately the reciprocal of sqrt(a)
     // do a couple of Newton Raphson iterations to get closer.
-    sr_fixed_t u = (sr_fixed_t)r;
-    if (u < SR_FLOAT_TO_FIXED(0.1f))
-    {
-        sr_fixed_t r2 = SR_FIXED_MUL(n, u);
-        r2 = SR_FIXED_MUL(r2, u);
-        r2 = (SR_INT32_TO_FIXED(3) - r2) >> 1; // approximately 1.0
-        u = SR_FIXED_MUL(u, r2);
+    int32_t u = (int32_t)r;
+    #define SR_FIXED1616_MUL(a, b) ((int32_t)(((int64_t)(a) * (int64_t)(b)) >> 16))
+    int32_t r2 = SR_FIXED1616_MUL(u, u);
+    r2 = SR_FIXED1616_MUL(r2, n);
+    r2 = ((3 << 16) - r2) >> 1; // approximately 1.0
+    u = SR_FIXED1616_MUL(u, r2);
 
-        r2 = SR_FIXED_MUL(n, u);
-        r2 = SR_FIXED_MUL(r2, u);
-        r2 = (SR_INT32_TO_FIXED(3) - r2) >> 1; // approximately 1.0
-        u = SR_FIXED_MUL(u, r2);
-    }
-    else
-    {
-        sr_fixed_t r2 = SR_FIXED_MUL(u, u);
-        r2 = SR_FIXED_MUL(r2, n);
-        r2 = (SR_INT32_TO_FIXED(3) - r2) >> 1; // approximately 1.0
-        u = SR_FIXED_MUL(u, r2);
+    r2 = SR_FIXED1616_MUL(u, u);
+    r2 = SR_FIXED1616_MUL(r2, n);
+    r2 = ((3 << 16) - r2) >> 1; // approximately 1.0
+    u = SR_FIXED1616_MUL(u, r2);
+    #undef SR_FIXED1616_MUL
 
-        r2 = SR_FIXED_MUL(u, u);
-        r2 = SR_FIXED_MUL(r2, n);
-        r2 = (SR_INT32_TO_FIXED(3) - r2) >> 1; // approximately 1.0
-        u = SR_FIXED_MUL(u, r2);
-    }
+    #if SR_FIXED_SHIFT < 16
+    u >>= 16 - SR_FIXED_SHIFT;
+    #elif SR_FIXED_SHIFT > 16
+    u <<= SR_FIXED_SHIFT - 16;
+    #endif
 
     return u;
 }
