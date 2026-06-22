@@ -70,10 +70,10 @@ void test_interpolation(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
     sr_fixed_t v2[5] = { -b,  b, 0, 0, 0 };
     sr_fixed_t v3[5] = {  b,  a, 0, 0, 0 };
 
-    TR(v0, cx, cy, sina, cosa); // v0[0] += ox; v0[1] += oy;
-    TR(v1, cx, cy, sina, cosa); // v1[0] += ox; v1[1] += oy;
-    TR(v2, cx, cy, sina, cosa); // v2[0] += ox; v2[1] += oy;
-    TR(v3, cx, cy, sina, cosa); // v3[0] += ox; v3[1] += oy;
+    TR(v0, cx, cy, sina, cosa);
+    TR(v1, cx, cy, sina, cosa);
+    TR(v2, cx, cy, sina, cosa);
+    TR(v3, cx, cy, sina, cosa);
 
     if (false)
     {
