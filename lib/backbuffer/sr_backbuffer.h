@@ -1607,7 +1607,6 @@ static inline void sr_edge_step(sr_edge_t* e)
         ++e->x;
         e->error_term -= e->denominator;
 
-        uint16_t n = e->n;
         if (n > 0)
         {
       		sr_fixed_t* a = e->a;
