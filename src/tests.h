@@ -175,12 +175,18 @@ void test_tris(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr
     TR(v1, cx, cy, sina, cosa);
     TR(v2, cx, cy, sina, cosa);
 
-    // sr_fill_triangle(backbuffer, SR_CLIP_CHECKED_NONE,
-    //     SR_FIXED_TO_INT32(v0[0]), SR_FIXED_TO_INT32(v0[1]),
-    //     SR_FIXED_TO_INT32(v1[0]), SR_FIXED_TO_INT32(v1[1]),
-    //     SR_FIXED_TO_INT32(v2[0]), SR_FIXED_TO_INT32(v2[1]),
-    //     SR_PIXEL_BLUE);
-    sr_interpolate_triangle(backbuffer, SR_CLIP_CHECKED_NONE, 2, v0, v1, v2, &sr_interpolate_scanline_color, (sr_handle_t){ .id = (size_t)SR_PIXEL_BLUE });
+    if (false)
+    {
+        sr_fill_triangle(backbuffer, SR_CLIP_CHECKED_NONE,
+            SR_FIXED_TO_INT32(v0[0]), SR_FIXED_TO_INT32(v0[1]),
+            SR_FIXED_TO_INT32(v1[0]), SR_FIXED_TO_INT32(v1[1]),
+            SR_FIXED_TO_INT32(v2[0]), SR_FIXED_TO_INT32(v2[1]),
+            SR_PIXEL_BLUE);
+    }
+    else
+    {
+        sr_interpolate_triangle(backbuffer, SR_CLIP_CHECKED_NONE, 2, v0, v1, v2, &sr_interpolate_scanline_color, (sr_handle_t){ .id = (size_t)SR_PIXEL_BLUE });
+    }
 
     if (false)
     {
@@ -204,12 +210,18 @@ void test_tris(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr
             v0[0] += SR_INT32_TO_FIXED(4);
             v1[0] += SR_INT32_TO_FIXED(4);
             v2[0] += SR_INT32_TO_FIXED(4);
-            // sr_fill_triangle(backbuffer, SR_CLIP_CHECKED_NONE,
-            //     SR_FIXED_TO_INT32(v0[0]), SR_FIXED_TO_INT32(v0[1]),
-            //     SR_FIXED_TO_INT32(v1[0]), SR_FIXED_TO_INT32(v1[1]),
-            //     SR_FIXED_TO_INT32(v2[0]), SR_FIXED_TO_INT32(v2[1]),
-            //     cols[i]);
-            sr_interpolate_triangle(backbuffer, SR_CLIP_CHECKED_NONE, 2, v0, v1, v2, &sr_interpolate_scanline_color, (sr_handle_t){ .id = (size_t)cols[i] });
+            if (false)
+            {
+                sr_fill_triangle(backbuffer, SR_CLIP_CHECKED_NONE,
+                    SR_FIXED_TO_INT32(v0[0]), SR_FIXED_TO_INT32(v0[1]),
+                    SR_FIXED_TO_INT32(v1[0]), SR_FIXED_TO_INT32(v1[1]),
+                    SR_FIXED_TO_INT32(v2[0]), SR_FIXED_TO_INT32(v2[1]),
+                    cols[i]);
+            }
+            else
+            {
+                sr_interpolate_triangle(backbuffer, SR_CLIP_CHECKED_NONE, 2, v0, v1, v2, &sr_interpolate_scanline_color, (sr_handle_t){ .id = (size_t)cols[i] });
+            }
         }
     }
 }
