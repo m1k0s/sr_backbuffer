@@ -10,8 +10,8 @@ typedef struct
 {
     uint16_t position;
     uint16_t normal;
-//    uint16_t texcoord0;
-//    uint16_t color;
+    uint16_t texcoord0;
+    uint16_t color;
 } vertex_t;
 
 typedef struct
@@ -20,6 +20,10 @@ typedef struct
     uint16_t position_count;
     const sr_fixed_t* normals;
     uint16_t normal_count;
+    const int16_t* texcoords0;
+    uint16_t texcoords0_count;
+    const uint8_t* colors;
+    uint16_t colors_count;
     const vertex_t* strips;
     uint16_t strips_count;
     const uint16_t* strip_lengths;
@@ -199,18 +203,23 @@ static inline void rotate_z(sr_fixed_t *d, const sr_fixed_t *s, sr_fixed_t sina,
     *d   = z;
 }
 
-static inline void shade(sr_fixed_t *color, const light_t* light, const material_t* material, const sr_fixed_t* N)
+static inline void shade(sr_fixed_t *color, const light_t* light, const material_t* material, const sr_fixed_t* N, const uint8_t* rgba)
 {
     const sr_fixed_t* L = light->direction;
     sr_fixed_t NdotL = SR_FIXED_DOT3(N, L);
     if (NdotL < 0) NdotL = 0;
 
-    sr_fixed_t R = (material->ambient.r << 8) + (((uint32_t)NdotL * (uint32_t)material->diffuse.r) >> (SR_FIXED_SHIFT - 8));
-    sr_fixed_t G = (material->ambient.g << 8) + (((uint32_t)NdotL * (uint32_t)material->diffuse.g) >> (SR_FIXED_SHIFT - 8));
-    sr_fixed_t B = (material->ambient.b << 8) + (((uint32_t)NdotL * (uint32_t)material->diffuse.b) >> (SR_FIXED_SHIFT - 8));
-    *color++ = R > SR_FIXED_255 ? SR_FIXED_255 : R;
-    *color++ = G > SR_FIXED_255 ? SR_FIXED_255 : G;
-    *color   = B > SR_FIXED_255 ? SR_FIXED_255 : B;
+    color_t ambient = material->ambient;
+    ambient.r *= 255;
+    ambient.g *= 255;
+    ambient.b *= 255;
+    color_t diffuse = material->diffuse;
+    diffuse.r *= rgba[0];
+    diffuse.g *= rgba[1];
+    diffuse.b *= rgba[2];
+    *color++ = ambient.r + SR_FIXED_MUL(NdotL, diffuse.r);
+    *color++ = ambient.g + SR_FIXED_MUL(NdotL, diffuse.g);
+    *color   = ambient.b + SR_FIXED_MUL(NdotL, diffuse.b);
 }
 
 void render_mesh(sr_backbuffer_t* backbuffer, const camera_t* camera, const light_t* light, const material_t* material, const mesh_t* mesh, sr_fixed_t sina, sr_fixed_t cosa)
@@ -241,6 +250,8 @@ void render_mesh(sr_backbuffer_t* backbuffer, const camera_t* camera, const ligh
         // Create transformed normals buffer (grows to accommodate largest mesh); leaked...
         transformed_normals = (sr_fixed_t*)backbuffer->allocator.allocate(backbuffer->allocator.data, sizeof(sr_fixed_t) * transformed_normal_count);
     }
+
+    const uint16_t color_size = 4;
 
     // The vertex size that we need to produce, ultimately needs to make sense for
     // the scanline interpolator that will be used;
@@ -323,14 +334,21 @@ void render_mesh(sr_backbuffer_t* backbuffer, const camera_t* camera, const ligh
                 assert(v2->normal * transformed_normal_size < transformed_normal_count);
                 const sr_fixed_t* N2 = &transformed_normals[v2->normal * transformed_normal_size];
 
+                assert(v0->color * color_size < mesh->colors_count);
+                const uint8_t* C0 = &mesh->colors[v0->color * color_size];
+                assert(v1->color * color_size < mesh->colors_count);
+                const uint8_t* C1 = &mesh->colors[v1->color * color_size];
+                assert(v2->color * color_size < mesh->colors_count);
+                const uint8_t* C2 = &mesh->colors[v2->color * color_size];
+
                 uint16_t i0 = v0->position * mesh_vertex_size;
                 uint16_t i1 = v1->position * mesh_vertex_size;
                 uint16_t i2 = v2->position * mesh_vertex_size;
 
                 // Shading
-                assert(i0 + shaded_color_offset < vertex_count); shade(&vertices[i0 + shaded_color_offset], light, material, N0);
-                assert(i1 + shaded_color_offset < vertex_count); shade(&vertices[i1 + shaded_color_offset], light, material, N1);
-                assert(i2 + shaded_color_offset < vertex_count); shade(&vertices[i2 + shaded_color_offset], light, material, N2);
+                assert(i0 + shaded_color_offset < vertex_count); shade(&vertices[i0 + shaded_color_offset], light, material, N0, C0);
+                assert(i1 + shaded_color_offset < vertex_count); shade(&vertices[i1 + shaded_color_offset], light, material, N1, C1);
+                assert(i2 + shaded_color_offset < vertex_count); shade(&vertices[i2 + shaded_color_offset], light, material, N2, C2);
 
                 // Draw the tri.
                 assert(i0 + projected_position_offset < vertex_count);
@@ -339,7 +357,7 @@ void render_mesh(sr_backbuffer_t* backbuffer, const camera_t* camera, const ligh
                 const sr_fixed_t* V1 = &vertices[i1 + projected_position_offset];
                 assert(i2 + projected_position_offset < vertex_count);
                 const sr_fixed_t* V2 = &vertices[i2 + projected_position_offset];
-                sr_interpolate_triangle(backbuffer, checked, mesh_vertex_size, V0, V1, V2, &interpolate_scanline_ZRGB, (sr_handle_t){ .ptr = NULL });
+                sr_interpolate_triangle(backbuffer, checked, 6, V0, V1, V2, &interpolate_scanline_ZRGB, (sr_handle_t){ .ptr = NULL });
             }
 
             if (++j == mesh->strips_count) { break; }

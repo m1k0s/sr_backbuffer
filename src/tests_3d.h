@@ -13,20 +13,32 @@ static void render_cube(sr_backbuffer_t* backbuffer, const camera_t* camera, con
          SR_FIXED_1, -SR_FIXED_1,  SR_FIXED_1,
     };
     static const sr_fixed_t normals[] PROGMEM = {
-         0,  0, -SR_FIXED_1,
-         0,  0,  SR_FIXED_1,
-         0, -SR_FIXED_1,  0,
-         0,  SR_FIXED_1,  0,
-        -SR_FIXED_1,  0,  0,
-         SR_FIXED_1,  0,  0,
+                  0,           0, -SR_FIXED_1,
+                  0,           0,  SR_FIXED_1,
+                  0, -SR_FIXED_1,           0,
+                  0,  SR_FIXED_1,           0,
+        -SR_FIXED_1,           0,           0,
+         SR_FIXED_1,           0,           0,
+    };
+    static const int16_t texcoords0[] PROGMEM = {
+              0,      0,
+         0x7fff,      0,
+              0, 0x7fff,
+         0x7fff, 0x7fff,
+    };
+    static const uint8_t colors[] PROGMEM = {
+         255, 255, 255, 255,
+         255, 255, 255, 255,
+           0,   0,   0, 255,
+           0,   0,   0, 255,
     };
     static const vertex_t strips[] PROGMEM = {
-        { 1, 0 }, { 2, 0 }, { 0, 0 }, { 3, 0 },
-        { 6, 1 }, { 5, 1 }, { 7, 1 }, { 4, 1 },
-        { 3, 2 }, { 7, 2 }, { 0, 2 }, { 4, 2 },
-        { 1, 3 }, { 5, 3 }, { 2, 3 }, { 6, 3 },
-        { 5, 4 }, { 1, 4 }, { 4, 4 }, { 0, 4 },
-        { 2, 5 }, { 6, 5 }, { 3, 5 }, { 7, 5 },
+        { 1, 0, 3, 3 }, { 2, 0, 2, 2 }, { 0, 0, 1, 1 }, { 3, 0, 0, 0 },
+        { 6, 1, 3, 3 }, { 5, 1, 2, 2 }, { 7, 1, 1, 1 }, { 4, 1, 0, 0 },
+        { 3, 2, 3, 3 }, { 7, 2, 2, 2 }, { 0, 2, 1, 1 }, { 4, 2, 0, 0 },
+        { 1, 3, 3, 3 }, { 5, 3, 2, 2 }, { 2, 3, 1, 1 }, { 6, 3, 0, 0 },
+        { 5, 4, 3, 3 }, { 1, 4, 2, 2 }, { 4, 4, 1, 1 }, { 0, 4, 0, 0 },
+        { 2, 5, 3, 3 }, { 6, 5, 2, 2 }, { 3, 5, 1, 1 }, { 7, 5, 0, 0 },
     };
     static const uint16_t strip_lengths[] PROGMEM = {
         4,
@@ -37,10 +49,12 @@ static void render_cube(sr_backbuffer_t* backbuffer, const camera_t* camera, con
         4,
     };
     static const mesh_t cube PROGMEM = {
-        positions, sizeof(positions) / sizeof(sr_fixed_t),
-        normals, sizeof(normals) / sizeof(sr_fixed_t),
-        strips, sizeof(strips) / sizeof(vertex_t),
-        strip_lengths, sizeof(strip_lengths) / sizeof(uint16_t),
+        positions, sizeof(positions) / sizeof(positions[0]),
+        normals, sizeof(normals) / sizeof(normals[0]),
+        texcoords0, sizeof(texcoords0) / sizeof(texcoords0[0]),
+        colors, sizeof(colors) / sizeof(colors[0]),
+        strips, sizeof(strips) / sizeof(strips[0]),
+        strip_lengths, sizeof(strip_lengths) / sizeof(strip_lengths[0]),
     };
     render_mesh(backbuffer, camera, light, material, &cube, sina, cosa);
 }
@@ -143,6 +157,12 @@ static void render_buckyball(sr_backbuffer_t* backbuffer, const camera_t* camera
         SR_FLOAT_TO_FIXED( 0.18756883328377), SR_FLOAT_TO_FIXED(-0.57731623838094), SR_FLOAT_TO_FIXED(-0.79468477629954),
         SR_FLOAT_TO_FIXED(-0.49107642820318), SR_FLOAT_TO_FIXED(-0.35681350557458), SR_FLOAT_TO_FIXED(-0.79468740011579),
     };
+    static const int16_t texcoords0[] PROGMEM = {
+        0, 0,
+    };
+    static const uint8_t colors[] PROGMEM = {
+        0, 0, 0, 0,
+    };
     static const vertex_t strips[] PROGMEM = {
         {  0,  0 }, {  1,  0 }, {  4,  0 }, {  3,  0 }, {  2,  0 },
         {  5,  1 }, {  6,  1 }, {  9,  1 }, {  8,  1 }, {  7,  1 },
@@ -212,10 +232,12 @@ static void render_buckyball(sr_backbuffer_t* backbuffer, const camera_t* camera
         6,
     };
     static const mesh_t buckyball PROGMEM = {
-        positions, sizeof(positions) / sizeof(sr_fixed_t),
-        normals, sizeof(normals) / sizeof(sr_fixed_t),
-        strips, sizeof(strips) / sizeof(vertex_t),
-        strip_lengths, sizeof(strip_lengths) / sizeof(uint16_t),
+        positions, sizeof(positions) / sizeof(positions[0]),
+        normals, sizeof(normals) / sizeof(normals[0]),
+        texcoords0, sizeof(texcoords0) / sizeof(texcoords0[0]),
+        colors, sizeof(colors) / sizeof(colors[0]),
+        strips, sizeof(strips) / sizeof(strips[0]),
+        strip_lengths, sizeof(strip_lengths) / sizeof(strip_lengths[0]),
     };
     render_mesh(backbuffer, camera, light, material, &buckyball, sina, cosa);
 }
