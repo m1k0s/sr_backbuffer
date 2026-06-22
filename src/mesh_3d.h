@@ -89,18 +89,39 @@ void render_mesh(sr_backbuffer_t* backbuffer, const camera_t* camera, const ligh
 
 #ifdef MESH_3D_IMPLEMENTATION
 
-static void interpolate_line_XYZRGB(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, sr_interpolator_fixed_t* i, sr_handle_t data)
+static void interpolate_scanline_ZRGB(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, uint16_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
 {
+    assert(backbuffer != NULL);
+
+    assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1 + 1);
+    assert(y0 >= backbuffer->scissor_y0 && y0 <= backbuffer->scissor_y1);
+
+    int16_t dx = x1 - x0;
+    assert(dx > 0);
+
     uint16_t pitch = backbuffer->pitch;
     uint8_t* buffer = backbuffer->buffer;
     buffer += pitch * y0;
     buffer += sizeof(sr_pixel_t) * x0;
 
-    sr_fixed_t* v = i->v;
+    assert(n >= 3);
+    assert(a != NULL);
+    assert(a_step != NULL);
+    sr_fixed_t a_[] = { a[0], a[1], a[2], a[3] };
 
-    for (; x0 <= x1; ++x0, buffer += sizeof(sr_pixel_t), sr_interpolator_fixed_step4(i))
+    sr_pixel_t* dst = (sr_pixel_t*)buffer;
+    int count = (dx + 7) >> 3;
+
+    switch (dx & 7)
     {
-        *(sr_pixel_t*)buffer = sr_pack_pixel_fixed(v[1], v[2], v[3]);
+        case 0: do { *dst++ = sr_pack_pixel_fixed(a[1], a[2], a[3]); sr_attributes_step4(n, a_, a_step);
+        case 7:      *dst++ = sr_pack_pixel_fixed(a[1], a[2], a[3]); sr_attributes_step4(n, a_, a_step);
+        case 6:      *dst++ = sr_pack_pixel_fixed(a[1], a[2], a[3]); sr_attributes_step4(n, a_, a_step);
+        case 5:      *dst++ = sr_pack_pixel_fixed(a[1], a[2], a[3]); sr_attributes_step4(n, a_, a_step);
+        case 4:      *dst++ = sr_pack_pixel_fixed(a[1], a[2], a[3]); sr_attributes_step4(n, a_, a_step);
+        case 3:      *dst++ = sr_pack_pixel_fixed(a[1], a[2], a[3]); sr_attributes_step4(n, a_, a_step);
+        case 2:      *dst++ = sr_pack_pixel_fixed(a[1], a[2], a[3]); sr_attributes_step4(n, a_, a_step);
+        case 1:      *dst++ = sr_pack_pixel_fixed(a[1], a[2], a[3]); sr_attributes_step4(n, a_, a_step); } while (--count > 0);
     }
 }
 
@@ -318,7 +339,7 @@ void render_mesh(sr_backbuffer_t* backbuffer, const camera_t* camera, const ligh
                 const sr_fixed_t* V1 = &vertices[i1 + projected_position_offset];
                 assert(i2 + projected_position_offset < vertex_count);
                 const sr_fixed_t* V2 = &vertices[i2 + projected_position_offset];
-                sr_interpolate_triangle(backbuffer, checked, mesh_vertex_size, V0, V1, V2, &interpolate_line_XYZRGB, (sr_handle_t){ .ptr = NULL });
+                sr_interpolate_triangle(backbuffer, checked, mesh_vertex_size, V0, V1, V2, &interpolate_scanline_ZRGB, (sr_handle_t){ .ptr = NULL });
             }
 
             if (++j == mesh->strips_count) { break; }
@@ -400,4 +421,3 @@ void render_mesh(sr_backbuffer_t* backbuffer, const camera_t* camera, const ligh
 }
 
 #endif // MESH_3D_IMPLEMENTATION
- 
