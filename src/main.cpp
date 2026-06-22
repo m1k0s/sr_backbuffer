@@ -112,7 +112,8 @@ void setup(void)
     sr_backbuffer_t* backbuffer = display->backbuffer;
 
     sr_clear(backbuffer, sr_pack_pixel(20, 24, 24));
-    sr_scissor(backbuffer, 16, 16, backbuffer->width - 2 * 16, backbuffer->height - 2 * 16);
+    const int16_t border = 16;
+    sr_scissor(backbuffer, border, border, backbuffer->width - 2 * border, backbuffer->height - 2 * border);
 
     bitmap = sr_bitmap_create(gear_width, gear_height, (uint8_t*)gear_bits, allocator, allocator);
 
