@@ -406,7 +406,7 @@ void render_mesh(sr_backbuffer_t* backbuffer, const camera_t* camera, const ligh
                 int16_t y0 = SR_FIXED_TO_INT32(V[1]);
                 sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, x0 - 1, y0 - 1, 3, 3, SR_PIXEL_RED);
                 char s[16]; snprintf(s, sizeof(s), "%d/%d", i, j);
-                sr_draw_text(backbuffer, SR_CLIP_CHECKED_NONE, strlen(s), s, x0 + 2, y0 + 2 + proggy_clean_8pt_7b.baseline, 0, 0, &proggy_clean_8pt_7b, SR_PIXEL_RED);
+                sr_draw_text(backbuffer, SR_CLIP_CHECKED_NONE, (uint32_t)strlen(s), s, x0 + 2, y0 + 2 + proggy_clean_8pt_7b.baseline, 0, 0, &proggy_clean_8pt_7b, SR_PIXEL_RED);
 
                 int16_t x1 = SR_FIXED_TO_INT32(VN[0]);
                 int16_t y1 = SR_FIXED_TO_INT32(VN[1]);
@@ -429,7 +429,7 @@ void render_mesh(sr_backbuffer_t* backbuffer, const camera_t* camera, const ligh
         int16_t y = SR_FIXED_TO_INT32(v[1]);
         sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, x - 1, y - 1, 3, 3, SR_PIXEL_WHITE);
         char s[16]; snprintf(s, sizeof(s), "%d", i);
-        sr_draw_text(backbuffer, SR_CLIP_CHECKED_NONE, strlen(s), s, x + 2, y + 2 + proggy_clean_8pt_7b.baseline, 0, 0, &proggy_clean_8pt_7b, SR_PIXEL_WHITE);
+        sr_draw_text(backbuffer, SR_CLIP_CHECKED_NONE, (uint32_t)strlen(s), s, x + 2, y + 2 + proggy_clean_8pt_7b.baseline, 0, 0, &proggy_clean_8pt_7b, SR_PIXEL_WHITE);
     }
     #endif
 
