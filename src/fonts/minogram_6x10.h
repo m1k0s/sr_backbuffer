@@ -1,9 +1,25 @@
-#pragma once
+#ifndef MINOGRAM_6X10_H_
+#define MINOGRAM_6X10_H_
 
 #include "sr_backbuffer.h"
+
+#ifdef  __cplusplus
+extern "C" {
+#endif
+
+const sr_font_t* minogram_6x10(void);
+
+#ifdef  __cplusplus
+}
+#endif
+
+#endif // MINOGRAM_6X10_H_
+
+#ifdef MINOGRAM_6X10_IMPLEMENTATION
+
 #include "minogram_6x10.xbm"
 
-const sr_backbuffer_t minogram_6x10_backbuffer PROGMEM = {
+static const sr_backbuffer_t minogram_6x10_backbuffer PROGMEM = {
     (uint8_t *)minogram_6x10_bits,
     minogram_6x10_width,
     minogram_6x10_height,
@@ -18,7 +34,7 @@ const sr_backbuffer_t minogram_6x10_backbuffer PROGMEM = {
     0,
 };
 
-const sr_glyph_t minogram_6x10_glyphs[] PROGMEM = {
+static const sr_glyph_t minogram_6x10_glyphs[] PROGMEM = {
     {  0,  0, 0,  0, 4, 0,  0 }, // ' '
     {  0, 60, 3, 10, 3, 0, -7 }, // !
     { 30, 60, 5, 10, 6, 0, -7 }, // "
@@ -116,7 +132,7 @@ const sr_glyph_t minogram_6x10_glyphs[] PROGMEM = {
     {  0,  0, 0,  0, 4, 0,  0 }, // ~ -> ' '
 };
 
-const sr_font_t minogram_6x10 PROGMEM = {
+static sr_font_t minogram_6x10_ PROGMEM = {
     (sr_backbuffer_t *)&minogram_6x10_backbuffer,
     (sr_glyph_t *)minogram_6x10_glyphs,
     0x20,
@@ -125,3 +141,10 @@ const sr_font_t minogram_6x10 PROGMEM = {
     7,
     sr_font_bitmap
 };
+
+const sr_font_t* minogram_6x10(void)
+{
+    return &minogram_6x10_;
+}
+
+#endif // MINOGRAM_6X10_IMPLEMENTATION

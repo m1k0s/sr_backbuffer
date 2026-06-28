@@ -2,21 +2,27 @@
 #include "sdl_display.h"
 #include "sr_backbuffer.h"
 #include "config.h"
-#include "fonts/proggy_clean_8pt_7b.h"
+#include "fonts/free_mono_9pt_7b.h"
+#include "fonts/free_mono_12pt_7b.h"
+#include "fonts/free_sans_9pt_7b.h"
+#include "fonts/free_serif_9pt_7b.h"
 #include "fonts/geebeeyay_8x8.h"
 #include "fonts/minogram_6x10.h"
+#include "fonts/noto_sans_regular_9pt_7b.h"
+#include "fonts/org_01.h"
+#include "fonts/pico_pixel.h"
+#include "fonts/proggy_clean_8pt_7b.h"
 #include "gear.xbm"
 #include "tests.h"
 #include "tests_fixed.h"
 #include "tests_3d.h"
 #include "tests_nuklear.h"
 
-const sr_font_t* font = &proggy_clean_8pt_7b;
+const sr_font_t* font = proggy_clean_8pt_7b();
 const sr_display_rotation_t display_rotation = sr_display_rotation_90;
 static sr_display_t* display = nullptr;
 static sr_backbuffer_t* bitmap = nullptr;
 static sr_backbuffer_t* pixmap = nullptr;
-
 
 static void* allocator_allocate(sr_handle_t data, size_t size)
 {
@@ -270,8 +276,8 @@ void render(const state_t* state, uint32_t delta_ms)
     test_bitmap(backbuffer, sina, cosa, ox, oy, bitmap);
     test_pixmap(backbuffer, sina, cosa, ox, oy, pixmap);
     test_text(backbuffer, sina, cosa, ox, oy, font);
-    test_text(backbuffer, -sina, cosa, ox, oy, &geebeeyay_8x8);
-    test_text(backbuffer, sina, -cosa, ox, oy, &minogram_6x10);
+    test_text(backbuffer, -sina, cosa, ox, oy, free_mono_9pt_7b());
+    test_text(backbuffer, sina, -cosa, ox, oy, minogram_6x10());
     test_tris(backbuffer, sina, cosa, ox, oy);
     test_arcs(backbuffer, angle, ox, oy);
     test_interpolation(backbuffer, sina, cosa, ox, oy, state->toggle);

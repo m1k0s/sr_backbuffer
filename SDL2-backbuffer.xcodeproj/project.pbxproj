@@ -15,6 +15,7 @@
 		F7988CA62C7FD4C30009E0CA /* SDL2.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F7988CA42C7FD4710009E0CA /* SDL2.framework */; };
 		F7988CA72C7FD4C30009E0CA /* SDL2.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = F7988CA42C7FD4710009E0CA /* SDL2.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		F7AEF5C12C8E097400500B41 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F73DC0C52C8E011D0019A104 /* Assets.xcassets */; };
+		F7DFE40A2FF184D300260E21 /* fonts.c in Sources */ = {isa = PBXBuildFile; fileRef = F7DFE4092FF184D300260E21 /* fonts.c */; };
 		F7F549DC2E6094B600162BB8 /* sr_backbuffer_implementation.c in Sources */ = {isa = PBXBuildFile; fileRef = F7F549DB2E6094B600162BB8 /* sr_backbuffer_implementation.c */; };
 /* End PBXBuildFile section */
 
@@ -55,12 +56,12 @@
 		F7A4AB882B35A5B900B0C239 /* tests_nuklear.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = tests_nuklear.h; path = src/tests_nuklear.h; sourceTree = "<group>"; };
 		F7BC6C782EB0E91500E79B20 /* mesh_3d.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = mesh_3d.h; path = src/mesh_3d.h; sourceTree = "<group>"; };
 		F7DCDE9E2EF19D4900BF8AFD /* geebeeyay_8x8.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = geebeeyay_8x8.h; path = src/fonts/geebeeyay_8x8.h; sourceTree = "<group>"; };
+		F7DFE4092FF184D300260E21 /* fonts.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = fonts.c; path = src/fonts.c; sourceTree = "<group>"; };
 		F7E9657A2B3C3C6600D65DC5 /* org_01.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = org_01.h; path = src/fonts/org_01.h; sourceTree = "<group>"; };
 		F7E9657B2B3C3C6600D65DC5 /* free_sans_9pt_7b.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = free_sans_9pt_7b.h; path = src/fonts/free_sans_9pt_7b.h; sourceTree = "<group>"; };
 		F7E9657C2B3C3C6600D65DC5 /* free_mono_12pt_7b.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = free_mono_12pt_7b.h; path = src/fonts/free_mono_12pt_7b.h; sourceTree = "<group>"; };
 		F7E9657D2B3C3C6600D65DC5 /* free_serif_9pt_7b.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = free_serif_9pt_7b.h; path = src/fonts/free_serif_9pt_7b.h; sourceTree = "<group>"; };
 		F7E9657E2B3C3C6600D65DC5 /* noto_sans_regular_9pt_7b.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = noto_sans_regular_9pt_7b.h; path = src/fonts/noto_sans_regular_9pt_7b.h; sourceTree = "<group>"; };
-		F7E9657F2B3C3C6600D65DC5 /* tom_thumb.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = tom_thumb.h; path = src/fonts/tom_thumb.h; sourceTree = "<group>"; };
 		F7E965802B3C3C6600D65DC5 /* free_mono_9pt_7b.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = free_mono_9pt_7b.h; path = src/fonts/free_mono_9pt_7b.h; sourceTree = "<group>"; };
 		F7E965812B3C3C6600D65DC5 /* pico_pixel.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = pico_pixel.h; path = src/fonts/pico_pixel.h; sourceTree = "<group>"; };
 		F7E965822B3C3C6600D65DC5 /* proggy_clean_8pt_7b.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = proggy_clean_8pt_7b.h; path = src/fonts/proggy_clean_8pt_7b.h; sourceTree = "<group>"; };
@@ -129,8 +130,9 @@
 		F79849532B12977F009123FE /* src */ = {
 			isa = PBXGroup;
 			children = (
-				F7F549DB2E6094B600162BB8 /* sr_backbuffer_implementation.c */,
+				F7DFE4092FF184D300260E21 /* fonts.c */,
 				F7E965792B3C3C5500D65DC5 /* fonts */,
+				F7F549DB2E6094B600162BB8 /* sr_backbuffer_implementation.c */,
 				F79849722B137E04009123FE /* config.h */,
 				F79849732B137E04009123FE /* gear.xbm */,
 				F79849552B129794009123FE /* main.cpp */,
@@ -208,7 +210,6 @@
 				F7E9657A2B3C3C6600D65DC5 /* org_01.h */,
 				F7E965812B3C3C6600D65DC5 /* pico_pixel.h */,
 				F7E965822B3C3C6600D65DC5 /* proggy_clean_8pt_7b.h */,
-				F7E9657F2B3C3C6600D65DC5 /* tom_thumb.h */,
 			);
 			name = fonts;
 			sourceTree = "<group>";
