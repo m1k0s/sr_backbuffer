@@ -7,6 +7,11 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		F73BC0DA2FF12E57006D5BBF /* tests.c in Sources */ = {isa = PBXBuildFile; fileRef = F73BC0D92FF12E57006D5BBF /* tests.c */; };
+		F73BC0DD2FF12E68006D5BBF /* tests_3d.c in Sources */ = {isa = PBXBuildFile; fileRef = F73BC0DB2FF12E68006D5BBF /* tests_3d.c */; };
+		F73BC0DE2FF12E68006D5BBF /* tests_fixed.c in Sources */ = {isa = PBXBuildFile; fileRef = F73BC0DC2FF12E68006D5BBF /* tests_fixed.c */; };
+		F73BC0E32FF13119006D5BBF /* cube.c in Sources */ = {isa = PBXBuildFile; fileRef = F73BC0E12FF13119006D5BBF /* cube.c */; };
+		F73BC0E42FF13119006D5BBF /* buckyball.c in Sources */ = {isa = PBXBuildFile; fileRef = F73BC0DF2FF13119006D5BBF /* buckyball.c */; };
 		F777EC092B1CD2BA00CD1D70 /* nuklear_backbuffer.c in Sources */ = {isa = PBXBuildFile; fileRef = F777EC082B1CD2B900CD1D70 /* nuklear_backbuffer.c */; };
 		F777EC0B2B1CDBF900CD1D70 /* nuklear_backbuffer.h in Sources */ = {isa = PBXBuildFile; fileRef = F777EC0A2B1CDBF900CD1D70 /* nuklear_backbuffer.h */; };
 		F79849572B129794009123FE /* main.cpp in Sources */ = {isa = PBXBuildFile; fileRef = F79849552B129794009123FE /* main.cpp */; };
@@ -34,13 +39,17 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		F73BC0D92FF12E57006D5BBF /* tests.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = tests.c; path = src/tests.c; sourceTree = "<group>"; };
+		F73BC0DB2FF12E68006D5BBF /* tests_3d.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = tests_3d.c; path = src/tests_3d.c; sourceTree = "<group>"; };
+		F73BC0DC2FF12E68006D5BBF /* tests_fixed.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = tests_fixed.c; path = src/tests_fixed.c; sourceTree = "<group>"; };
+		F73BC0DF2FF13119006D5BBF /* buckyball.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = buckyball.c; path = src/buckyball.c; sourceTree = "<group>"; };
+		F73BC0E12FF13119006D5BBF /* cube.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = cube.c; path = src/cube.c; sourceTree = "<group>"; };
 		F73DC0C52C8E011D0019A104 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		F777EC082B1CD2B900CD1D70 /* nuklear_backbuffer.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = nuklear_backbuffer.c; path = lib/nuklear/nuklear_backbuffer.c; sourceTree = "<group>"; };
 		F777EC0A2B1CDBF900CD1D70 /* nuklear_backbuffer.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = nuklear_backbuffer.h; path = lib/nuklear/nuklear_backbuffer.h; sourceTree = "<group>"; };
 		F79849402B1290F0009123FE /* SDL2-backbuffer.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "SDL2-backbuffer.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		F79849542B129794009123FE /* tests.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = tests.h; path = src/tests.h; sourceTree = "<group>"; };
 		F79849552B129794009123FE /* main.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = main.cpp; path = src/main.cpp; sourceTree = "<group>"; };
-		F79849562B129794009123FE /* tests_3d.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = tests_3d.h; path = src/tests_3d.h; sourceTree = "<group>"; };
 		F79849672B129850009123FE /* sr_backbuffer.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = sr_backbuffer.h; path = lib/backbuffer/sr_backbuffer.h; sourceTree = "<group>"; };
 		F798496E2B137792009123FE /* sdl_display.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = sdl_display.h; path = lib/sdl_display/sdl_display.h; sourceTree = "<group>"; };
 		F798496F2B137792009123FE /* sdl_display.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = sdl_display.c; path = lib/sdl_display/sdl_display.c; sourceTree = "<group>"; };
@@ -131,14 +140,18 @@
 			isa = PBXGroup;
 			children = (
 				F7DFE4092FF184D300260E21 /* fonts.c */,
+				F73BC0DF2FF13119006D5BBF /* buckyball.c */,
+				F73BC0E12FF13119006D5BBF /* cube.c */,
 				F7E965792B3C3C5500D65DC5 /* fonts */,
+				F73BC0D92FF12E57006D5BBF /* tests.c */,
 				F7F549DB2E6094B600162BB8 /* sr_backbuffer_implementation.c */,
 				F79849722B137E04009123FE /* config.h */,
 				F79849732B137E04009123FE /* gear.xbm */,
 				F79849552B129794009123FE /* main.cpp */,
 				F7BC6C782EB0E91500E79B20 /* mesh_3d.h */,
 				F79849542B129794009123FE /* tests.h */,
-				F79849562B129794009123FE /* tests_3d.h */,
+				F73BC0DB2FF12E68006D5BBF /* tests_3d.c */,
+				F73BC0DC2FF12E68006D5BBF /* tests_fixed.c */,
 				F7A4AB882B35A5B900B0C239 /* tests_nuklear.h */,
 			);
 			name = src;
@@ -287,6 +300,12 @@
 				F777EC0B2B1CDBF900CD1D70 /* nuklear_backbuffer.h in Sources */,
 				F79849572B129794009123FE /* main.cpp in Sources */,
 				F7988C9B2C7B28940009E0CA /* demo.c in Sources */,
+				F73BC0DD2FF12E68006D5BBF /* tests_3d.c in Sources */,
+				F73BC0DE2FF12E68006D5BBF /* tests_fixed.c in Sources */,
+				F73BC0E32FF13119006D5BBF /* cube.c in Sources */,
+				F73BC0E42FF13119006D5BBF /* buckyball.c in Sources */,
+				F7DFE40A2FF184D300260E21 /* fonts.c in Sources */,
+				F73BC0DA2FF12E57006D5BBF /* tests.c in Sources */,
 				F777EC092B1CD2BA00CD1D70 /* nuklear_backbuffer.c in Sources */,
 				F7F549DC2E6094B600162BB8 /* sr_backbuffer_implementation.c in Sources */,
 			);

@@ -14,8 +14,6 @@
 #include "fonts/proggy_clean_8pt_7b.h"
 #include "gear.xbm"
 #include "tests.h"
-#include "tests_fixed.h"
-#include "tests_3d.h"
 #include "tests_nuklear.h"
 
 const sr_font_t* font = proggy_clean_8pt_7b();

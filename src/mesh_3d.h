@@ -2,9 +2,13 @@
 #define MESH_3D_H_
 
 #include "sr_backbuffer.h"
-// #include "fonts/proggy_clean_8pt_7b.h"
+
+#ifdef  __cplusplus
+extern "C" {
+#endif
 
 #define SR_FIXED_DOT3(a, b) (SR_FIXED_MUL((a)[0], (b)[0]) + SR_FIXED_MUL((a)[1], (b)[1]) + SR_FIXED_MUL((a)[2], (b)[2]))
+#define SR_NORMALIZED_FLOAT_TO_UINT16(n) ((uint16_t)(((float)(n) * 65535.0f)))
 
 typedef struct
 {
@@ -16,18 +20,24 @@ typedef struct
 
 typedef struct
 {
-    const sr_fixed_t* positions;
-    uint16_t position_count;
-    const sr_fixed_t* normals;
-    uint16_t normal_count;
-    const int16_t* texcoords0;
-    uint16_t texcoords0_count;
-    const uint8_t* colors;
-    uint16_t colors_count;
     const vertex_t* strips;
     uint16_t strips_count;
     const uint16_t* strip_lengths;
     uint16_t strip_lengths_count;
+} submesh_t;
+
+typedef struct
+{
+    const sr_fixed_t* positions;
+    uint16_t position_count;
+    const sr_fixed_t* normals;
+    uint16_t normal_count;
+    const uint16_t* texcoords0;
+    uint16_t texcoords0_count;
+    const uint8_t* colors;
+    uint16_t colors_count;
+    const submesh_t* submeshes;
+    uint16_t submeshes_count;
 } mesh_t;
 
 typedef struct
@@ -89,10 +99,23 @@ void perspective_projection_matrix_init(perspective_projection_matrix_t* m, sr_f
 
 void render_mesh(sr_backbuffer_t* backbuffer, const camera_t* camera, const light_t* light, const material_t* material, const mesh_t* mesh, sr_fixed_t sina, sr_fixed_t cosa);
 
+#ifdef  __cplusplus
+}
+#endif
+
 #endif // MESH_3D_H_
 
 #ifdef MESH_3D_IMPLEMENTATION
 
+#define MESH_3D_DEBUG_STRIPS 0
+#define MESH_3D_DEBUG_VERTICES 0
+#define MESH_3D_DEBUG_CLIP 0
+
+#if MESH_3D_DEBUG_STRIPS || MESH_3D_DEBUG_VERTICES || MESH_3D_DEBUG_CLIP
+#include <stdio.h>
+#include <string.h>
+#include "fonts/proggy_clean_8pt_7b.h"
+#endif
 static void interpolate_scanline_ZRGB(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, uint16_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
 {
     assert(backbuffer != NULL);
@@ -308,120 +331,133 @@ void render_mesh(sr_backbuffer_t* backbuffer, const camera_t* camera, const ligh
         rotate_y(&transformed_normals[i], &mesh->normals[i], sina, cosa);
     }
 
-    for (uint16_t i = 0, j = 0; i < mesh->strip_lengths_count; ++i)
+    for (uint16_t submesh_index = 0; submesh_index < mesh->submeshes_count; ++submesh_index)
     {
-        int strip_length = mesh->strip_lengths[i];
-        assert(strip_length >= 3);
-
-        assert(j < mesh->strips_count); const vertex_t* v0 = &mesh->strips[j++];
-        assert(j < mesh->strips_count); const vertex_t* v1 = &mesh->strips[j++];
-        assert(j < mesh->strips_count); const vertex_t* v2 = &mesh->strips[j];
-
-        for (strip_length -= 3; strip_length >= 0; --strip_length)
+        const submesh_t* submesh = &mesh->submeshes[submesh_index];
+        for (uint16_t i = 0, j = 0; i < submesh->strip_lengths_count; ++i)
         {
-            assert(v0->normal * transformed_normal_size < transformed_normal_count);
-            const sr_fixed_t* N0 = &transformed_normals[v0->normal * transformed_normal_size];
+            int strip_length = submesh->strip_lengths[i];
+            assert(strip_length >= 3);
 
-            assert(v0->position * transformed_position_size < transformed_position_count);
-            const sr_fixed_t* V = &transformed_positions[v0->position * transformed_position_size];
+            assert(j < submesh->strips_count); const vertex_t* v0 = &submesh->strips[j++];
+            assert(j < submesh->strips_count); const vertex_t* v1 = &submesh->strips[j++];
+            assert(j < submesh->strips_count); const vertex_t* v2 = &submesh->strips[j];
 
-            // Backface culling
-            sr_fixed_t NdotV = SR_FIXED_DOT3(N0, V);
-            if (NdotV < 0)
+            for (strip_length -= 3; strip_length >= 0; --strip_length)
             {
-                assert(v1->normal * transformed_normal_size < transformed_normal_count);
-                const sr_fixed_t* N1 = &transformed_normals[v1->normal * transformed_normal_size];
-                assert(v2->normal * transformed_normal_size < transformed_normal_count);
-                const sr_fixed_t* N2 = &transformed_normals[v2->normal * transformed_normal_size];
+                assert(v0->normal * transformed_normal_size < transformed_normal_count);
+                const sr_fixed_t* N0 = &transformed_normals[v0->normal * transformed_normal_size];
 
-                assert(v0->color * color_size < mesh->colors_count);
-                const uint8_t* C0 = &mesh->colors[v0->color * color_size];
-                assert(v1->color * color_size < mesh->colors_count);
-                const uint8_t* C1 = &mesh->colors[v1->color * color_size];
-                assert(v2->color * color_size < mesh->colors_count);
-                const uint8_t* C2 = &mesh->colors[v2->color * color_size];
+                assert(v0->position * transformed_position_size < transformed_position_count);
+                const sr_fixed_t* V = &transformed_positions[v0->position * transformed_position_size];
 
-                uint16_t i0 = v0->position * mesh_vertex_size;
-                uint16_t i1 = v1->position * mesh_vertex_size;
-                uint16_t i2 = v2->position * mesh_vertex_size;
+                // Backface culling
+                sr_fixed_t NdotV = SR_FIXED_DOT3(N0, V);
+                if (NdotV < 0)
+                {
+                    assert(v1->normal * transformed_normal_size < transformed_normal_count);
+                    const sr_fixed_t* N1 = &transformed_normals[v1->normal * transformed_normal_size];
+                    assert(v2->normal * transformed_normal_size < transformed_normal_count);
+                    const sr_fixed_t* N2 = &transformed_normals[v2->normal * transformed_normal_size];
 
-                // Shading
-                assert(i0 + shaded_color_offset < vertex_count); shade(&vertices[i0 + shaded_color_offset], light, material, N0, C0);
-                assert(i1 + shaded_color_offset < vertex_count); shade(&vertices[i1 + shaded_color_offset], light, material, N1, C1);
-                assert(i2 + shaded_color_offset < vertex_count); shade(&vertices[i2 + shaded_color_offset], light, material, N2, C2);
+                    assert(v0->color * color_size < mesh->colors_count);
+                    const uint8_t* C0 = &mesh->colors[v0->color * color_size];
+                    assert(v1->color * color_size < mesh->colors_count);
+                    const uint8_t* C1 = &mesh->colors[v1->color * color_size];
+                    assert(v2->color * color_size < mesh->colors_count);
+                    const uint8_t* C2 = &mesh->colors[v2->color * color_size];
 
-                // Draw the tri.
-                assert(i0 + projected_position_offset < vertex_count);
-                const sr_fixed_t* V0 = &vertices[i0 + projected_position_offset];
-                assert(i1 + projected_position_offset < vertex_count);
-                const sr_fixed_t* V1 = &vertices[i1 + projected_position_offset];
-                assert(i2 + projected_position_offset < vertex_count);
-                const sr_fixed_t* V2 = &vertices[i2 + projected_position_offset];
-                sr_interpolate_triangle(backbuffer, checked, 6, V0, V1, V2, &interpolate_scanline_ZRGB, (sr_handle_t){ .ptr = NULL });
+                    uint16_t i0 = v0->position * mesh_vertex_size;
+                    uint16_t i1 = v1->position * mesh_vertex_size;
+                    uint16_t i2 = v2->position * mesh_vertex_size;
+
+                    // Shading
+                    assert(i0 + shaded_color_offset < vertex_count); shade(&vertices[i0 + shaded_color_offset], light, material, N0, C0);
+                    assert(i1 + shaded_color_offset < vertex_count); shade(&vertices[i1 + shaded_color_offset], light, material, N1, C1);
+                    assert(i2 + shaded_color_offset < vertex_count); shade(&vertices[i2 + shaded_color_offset], light, material, N2, C2);
+
+                    // Draw the tri.
+                    assert(i0 + projected_position_offset < vertex_count);
+                    const sr_fixed_t* V0 = &vertices[i0 + projected_position_offset];
+                    assert(i1 + projected_position_offset < vertex_count);
+                    const sr_fixed_t* V1 = &vertices[i1 + projected_position_offset];
+                    assert(i2 + projected_position_offset < vertex_count);
+                    const sr_fixed_t* V2 = &vertices[i2 + projected_position_offset];
+
+                    sr_interpolate_triangle(backbuffer, checked, 6, V0, V1, V2, &interpolate_scanline_ZRGB, (sr_handle_t){ .ptr = NULL });
+                }
+
+                if (++j == submesh->strips_count) { break; }
+                v0 = v2;
+                v2 = &submesh->strips[j];
             }
-
-            if (++j == mesh->strips_count) { break; }
-            v0 = v2;
-            v2 = &mesh->strips[j];
         }
     }
 
-    #if 0
-    for (uint16_t i = 0, j = 0; i < mesh->strip_lengths_count; ++i)
+    #if MESH_3D_DEBUG_STRIPS || MESH_3D_DEBUG_VERTICES || MESH_3D_DEBUG_CLIP
+    const sr_font_t* debug_font = proggy_clean_8pt_7b();
+    #endif
+
+    #if MESH_3D_DEBUG_STRIPS
+    for (uint16_t submesh_index = 0; submesh_index < mesh->submeshes_count; ++submesh_index)
     {
-        int strip_length = mesh->strip_lengths[i];
-        assert(strip_length >= 3);
-
-        assert(j < mesh->strips_count); const vertex_t* v0 = &mesh->strips[j++];
-        assert(j < mesh->strips_count); const vertex_t* v1 = &mesh->strips[j++];
-        assert(j < mesh->strips_count); const vertex_t* v2 = &mesh->strips[j];
-
-        for (strip_length -= 3; strip_length >= 0; --strip_length)
+        const submesh_t* submesh = &mesh->submeshes[submesh_index];
+        for (uint16_t i = 0, j = 0; i < submesh->strip_lengths_count; ++i)
         {
-            assert(v0->normal * transformed_normal_size < transformed_normal_count);
-            const sr_fixed_t* N0 = &transformed_normals[v0->normal * transformed_normal_size];
+            int strip_length = submesh->strip_lengths[i];
+            assert(strip_length >= 3);
 
-            assert(v0->position * transformed_position_size < transformed_position_count);
-            const sr_fixed_t* V0 = &transformed_positions[v0->position * transformed_position_size];
+            assert(j < submesh->strips_count); const vertex_t* v0 = &submesh->strips[j++];
+            assert(j < submesh->strips_count); const vertex_t* v1 = &submesh->strips[j++];
+            assert(j < submesh->strips_count); const vertex_t* v2 = &submesh->strips[j];
 
-            // Backface culling
-            sr_fixed_t NdotV = SR_FIXED_DOT3(N0, V0);
-            if (NdotV < 0)
+            for (strip_length -= 3; strip_length >= 0; --strip_length)
             {
-                assert(v1->position * transformed_position_size < transformed_position_count);
-                const sr_fixed_t* V1 = &transformed_positions[v1->position * transformed_position_size];
-                assert(v2->position * transformed_position_size < transformed_position_count);
-                const sr_fixed_t* V2 = &transformed_positions[v2->position * transformed_position_size];
+                assert(v0->normal * transformed_normal_size < transformed_normal_count);
+                const sr_fixed_t* N0 = &transformed_normals[v0->normal * transformed_normal_size];
 
-                sr_fixed_t V[3] = {
-                    (V0[0] + V1[0] + V2[0]) / 3,
-                    (V0[1] + V1[1] + V2[1]) / 3,
-                    (V0[2] + V1[2] + V2[2]) / 3
-                };
-                sr_fixed_t VN[3] = { V[0] + N0[0], V[1] + N0[1], V[2] + N0[2] };
-                camera_project_point(V, camera, V);
-                camera_project_point(VN, camera, VN);
+                assert(v0->position * transformed_position_size < transformed_position_count);
+                const sr_fixed_t* V0 = &transformed_positions[v0->position * transformed_position_size];
 
-                int16_t x0 = SR_FIXED_TO_INT32(V[0]);
-                int16_t y0 = SR_FIXED_TO_INT32(V[1]);
-                sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, x0 - 1, y0 - 1, 3, 3, SR_PIXEL_RED);
-                char s[16]; snprintf(s, sizeof(s), "%d/%d", i, j);
-                sr_draw_text(backbuffer, SR_CLIP_CHECKED_NONE, (uint32_t)strlen(s), s, x0 + 2, y0 + 2 + proggy_clean_8pt_7b.baseline, 0, 0, &proggy_clean_8pt_7b, SR_PIXEL_RED);
+                // Backface culling
+                sr_fixed_t NdotV = SR_FIXED_DOT3(N0, V0);
+                if (NdotV < 0)
+                {
+                    assert(v1->position * transformed_position_size < transformed_position_count);
+                    const sr_fixed_t* V1 = &transformed_positions[v1->position * transformed_position_size];
+                    assert(v2->position * transformed_position_size < transformed_position_count);
+                    const sr_fixed_t* V2 = &transformed_positions[v2->position * transformed_position_size];
 
-                int16_t x1 = SR_FIXED_TO_INT32(VN[0]);
-                int16_t y1 = SR_FIXED_TO_INT32(VN[1]);
-                sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, x1 - 1, y1 - 1, 3, 3, SR_PIXEL_YELLOW);
-                sr_draw_line(backbuffer, SR_CLIP_CHECKED_NONE, x0, y0, x1, y1, SR_PIXEL_YELLOW);
+                    sr_fixed_t V[3] = {
+                        (V0[0] + V1[0] + V2[0]) / 3,
+                        (V0[1] + V1[1] + V2[1]) / 3,
+                        (V0[2] + V1[2] + V2[2]) / 3
+                    };
+                    sr_fixed_t VN[3] = { V[0] + N0[0], V[1] + N0[1], V[2] + N0[2] };
+                    camera_project_point(V, camera, V);
+                    camera_project_point(VN, camera, VN);
+
+                    int16_t x0 = SR_FIXED_TO_INT32(V[0]);
+                    int16_t y0 = SR_FIXED_TO_INT32(V[1]);
+                    sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, x0 - 1, y0 - 1, 3, 3, SR_PIXEL_RED);
+                    char s[16]; snprintf(s, sizeof(s), "%d/%d", i, j);
+                    sr_draw_text(backbuffer, SR_CLIP_CHECKED_NONE, (uint32_t)strlen(s), s, x0 + 2, y0 + 2 + debug_font->baseline, 0, 0, debug_font, SR_PIXEL_RED);
+
+                    int16_t x1 = SR_FIXED_TO_INT32(VN[0]);
+                    int16_t y1 = SR_FIXED_TO_INT32(VN[1]);
+                    sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, x1 - 1, y1 - 1, 3, 3, SR_PIXEL_YELLOW);
+                    sr_draw_line(backbuffer, SR_CLIP_CHECKED_NONE, x0, y0, x1, y1, SR_PIXEL_YELLOW);
+                }
+
+                if (++j == submesh->strips_count) { break; }
+                v0 = v2;
+                v2 = &submesh->strips[j];
             }
-
-            if (++j == mesh->strips_count) { break; }
-            v0 = v2;
-            v2 = &mesh->strips[j];
         }
     }
     #endif
 
-    #if 0
+    #if MESH_3D_DEBUG_VERTICES
     for (uint16_t i = 0, p = mesh->position_count / transformed_position_size, j = 0; i < p; ++i, j += mesh_vertex_size)
     {
         sr_fixed_t* v = &vertices[j + projected_position_offset];
@@ -429,11 +465,11 @@ void render_mesh(sr_backbuffer_t* backbuffer, const camera_t* camera, const ligh
         int16_t y = SR_FIXED_TO_INT32(v[1]);
         sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, x - 1, y - 1, 3, 3, SR_PIXEL_WHITE);
         char s[16]; snprintf(s, sizeof(s), "%d", i);
-        sr_draw_text(backbuffer, SR_CLIP_CHECKED_NONE, (uint32_t)strlen(s), s, x + 2, y + 2 + proggy_clean_8pt_7b.baseline, 0, 0, &proggy_clean_8pt_7b, SR_PIXEL_WHITE);
+        sr_draw_text(backbuffer, SR_CLIP_CHECKED_NONE, (uint32_t)strlen(s), s, x + 2, y + 2 + debug_font->baseline, 0, 0, debug_font, SR_PIXEL_WHITE);
     }
     #endif
 
-    #if 0
+    #if MESH_3D_DEBUG_CLIP
     sr_draw_rect(backbuffer, SR_CLIP_CHECKED_NONE, SR_FIXED_TO_INT32(x0), SR_FIXED_TO_INT32(y0), SR_FIXED_TO_INT32(x1 - x0), SR_FIXED_TO_INT32(y1 - y0), SR_PIXEL_CYAN);
     #endif
 }
