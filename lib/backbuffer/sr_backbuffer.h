@@ -3466,7 +3466,7 @@ static void sr_interpolate_scanline_UV_bitmap_msb(sr_backbuffer_t* backbuffer, i
     int16_t src_x;
     uint8_t src_block_mask;
 
-    int16_t dx = x1 - x0 + 1;
+    int16_t dx = x1 - x0;
     assert(dx > 0);
 
     sr_pixel_t* dst = (sr_pixel_t*)buffer;
@@ -3516,7 +3516,7 @@ static void sr_interpolate_scanline_UV_pixmap(sr_backbuffer_t* backbuffer, int16
     sr_fixed_t sx = a[0];
     sr_fixed_t sx_step = a_step[0];
 
-    int16_t dx = x1 - x0 + 1;
+    int16_t dx = x1 - x0;
     assert(dx > 0);
 
     sr_pixel_t* dst = (sr_pixel_t*)buffer;
@@ -3576,7 +3576,7 @@ static void sr_interpolate_scanline_UV_pixmap_bilinear(sr_backbuffer_t* backbuff
     sr_fixed_t sx = a[0];
     sr_fixed_t sx_step = a_step[0];
 
-    for (; x0 <= x1; ++x0, buffer += sizeof(sr_pixel_t), sx += sx_step)
+    for (; x0 < x1; ++x0, buffer += sizeof(sr_pixel_t), sx += sx_step)
     {
         uint16_t sx0 = SR_FIXED_TO_INT32(sx);
         sr_pixel_t p00 = p0[sx0]; if (info->color == p00) { continue; }
