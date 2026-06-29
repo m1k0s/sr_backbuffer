@@ -334,6 +334,12 @@ enum {
     sr_pixel_bits = sr_pixel_size_r + sr_pixel_size_g + sr_pixel_size_b ///< The native pixel size in bits.
 };
 
+#if defined(SR_PIXEL_565_SWAP16)
+#define SR_PIXEL_FIX_BYTE_ORDER(p) __builtin_bswap16(p)
+#else
+#define SR_PIXEL_FIX_BYTE_ORDER(p) (p)
+#endif
+
 /**
  *  Pack 8-bits per channel R, G, B values into a single sr_pixel_t value.
  *  @param r    the R component.
@@ -341,18 +347,10 @@ enum {
  *  @param b    the B component.
  *  @return the packed pixel value.
  */
-static inline sr_pixel_t sr_pack_pixel(uint8_t r, uint8_t g, uint8_t b)
-{
-    sr_pixel_t R = r >> (8 - sr_pixel_size_r);
-    sr_pixel_t G = g >> (8 - sr_pixel_size_g);
-    sr_pixel_t B = b >> (8 - sr_pixel_size_b);
-    sr_pixel_t color = (R << sr_pixel_shift_r) | (G << sr_pixel_shift_g) | (B << sr_pixel_shift_b);
-#if defined(SR_PIXEL_565_SWAP16)
-    return __builtin_bswap16(color);
-#else
-    return color;
-#endif
-}
+#define sr_pack_pixel(r, g, b) SR_PIXEL_FIX_BYTE_ORDER( \
+    ((sr_pixel_t)((uint8_t)(r) >> (8 - sr_pixel_size_r)) << sr_pixel_shift_r) | \
+    ((sr_pixel_t)((uint8_t)(g) >> (8 - sr_pixel_size_g)) << sr_pixel_shift_g) | \
+    ((sr_pixel_t)((uint8_t)(b) >> (8 - sr_pixel_size_b)) << sr_pixel_shift_b))
 
 /**
  *  Unpack a single sr_pixel_t value into individual 8-bits per channel R, G, B values.
@@ -366,11 +364,7 @@ static inline void sr_unpack_pixel(sr_pixel_t p, uint8_t* r, uint8_t* g, uint8_t
     assert(r != NULL);
     assert(g != NULL);
     assert(b != NULL);
-#if defined(SR_PIXEL_565_SWAP16)
-    sr_pixel_t color = __builtin_bswap16(p);
-#else
-    sr_pixel_t color = p;
-#endif
+    sr_pixel_t color =  SR_PIXEL_FIX_BYTE_ORDER(p);
     sr_pixel_t R = (color & sr_pixel_mask_r) >> sr_pixel_shift_r;
     sr_pixel_t G = (color & sr_pixel_mask_g) >> sr_pixel_shift_g;
     sr_pixel_t B = (color & sr_pixel_mask_b) >> sr_pixel_shift_b;
@@ -395,11 +389,7 @@ static inline sr_pixel_t sr_pack_pixel_fixed(sr_fixed_t r, sr_fixed_t g, sr_fixe
     sr_pixel_t G = g >> (SR_FIXED_SHIFT + 8 - sr_pixel_size_g);
     sr_pixel_t B = b >> (SR_FIXED_SHIFT + 8 - sr_pixel_size_b);
     sr_pixel_t color = (R << sr_pixel_shift_r) | (G << sr_pixel_shift_g) | (B << sr_pixel_shift_b);
-#if defined(SR_PIXEL_565_SWAP16)
-    return __builtin_bswap16(color);
-#else
-    return color;
-#endif
+    return SR_PIXEL_FIX_BYTE_ORDER(color);
 }
 
 /**
@@ -414,11 +404,7 @@ static inline void sr_unpack_pixel_fixed(sr_pixel_t p, sr_fixed_t* r, sr_fixed_t
     assert(r != NULL);
     assert(g != NULL);
     assert(b != NULL);
-#if defined(SR_PIXEL_565_SWAP16)
-    sr_pixel_t color = __builtin_bswap16(p);
-#else
-    sr_pixel_t color = p;
-#endif
+    sr_pixel_t color =  SR_PIXEL_FIX_BYTE_ORDER(p);
     sr_pixel_t R = (color & sr_pixel_mask_r) >> sr_pixel_shift_r;
     sr_pixel_t G = (color & sr_pixel_mask_g) >> sr_pixel_shift_g;
     sr_pixel_t B = (color & sr_pixel_mask_b) >> sr_pixel_shift_b;
@@ -457,11 +443,7 @@ static inline sr_pixel_t sr_pack_pixel_fixed_blend_premult_alpha(sr_fixed_t r_a,
     G >>= 8 - sr_pixel_size_g;
     B >>= 8 - sr_pixel_size_b;
     sr_pixel_t color = (R << sr_pixel_shift_r) | (G << sr_pixel_shift_g) | (B << sr_pixel_shift_b);
-#if defined(SR_PIXEL_565_SWAP16)
-    return __builtin_bswap16(color);
-#else
-    return color;
-#endif
+    return SR_PIXEL_FIX_BYTE_ORDER(color);
 }
 
  /**
