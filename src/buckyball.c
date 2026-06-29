@@ -1,6 +1,6 @@
 #include "mesh_3d.h"
 
-void render_buckyball(sr_backbuffer_t* backbuffer, const camera_t* camera, const light_t* light, const material_t* material, sr_fixed_t sina, sr_fixed_t cosa)
+void render_buckyball(sr_backbuffer_t* backbuffer, const camera_t* camera, const light_t* light, uint16_t submesh_material_count, const material_t** submesh_materials, sr_fixed_t sina, sr_fixed_t cosa)
 {
     static const sr_fixed_t positions[] PROGMEM = {
         SR_FLOAT_TO_FIXED( 0.3540400), SR_FLOAT_TO_FIXED( 0.000000), SR_FLOAT_TO_FIXED( 0.956759),
@@ -182,5 +182,5 @@ void render_buckyball(sr_backbuffer_t* backbuffer, const camera_t* camera, const
         colors, sizeof(colors) / sizeof(colors[0]),
         submeshes, sizeof(submeshes) / sizeof(submeshes[0]),
     };
-    render_mesh(backbuffer, camera, light, material, &buckyball, sina, cosa);
+    render_mesh(backbuffer, camera, light, &buckyball, submesh_material_count, submesh_materials, sina, cosa);
 }
