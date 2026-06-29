@@ -3414,7 +3414,7 @@ static void sr_interpolate_scanline_UV_bitmap_lsb(sr_backbuffer_t* backbuffer, i
     int16_t src_x;
     uint8_t src_block_mask;
 
-    int16_t dx = x1 - x0 + 1;
+    int16_t dx = x1 - x0;
     assert(dx > 0);
 
     sr_pixel_t* dst = (sr_pixel_t*)buffer;
