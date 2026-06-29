@@ -142,7 +142,7 @@ NK_API void nk_backbuffer_render(struct nk_context* context, sr_backbuffer_t* ba
 
 static float nk_text_width(nk_handle font_handle, float height, const char* text, int len)
 {
-    uint16_t w, h;
+    int16_t w, h;
     sr_font_text_size((const sr_font_t* const)font_handle.ptr, len, text, &w, &h);
     return w;
 }
