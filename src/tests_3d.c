@@ -59,18 +59,18 @@ void test_3d(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_f
     static const uint16_t submesh_material_count = sizeof(submesh_materials) / sizeof(submesh_materials[0]);
 
     // One-off prep
-    if (camera.viewport.half_width == 0)
+    if (camera.half_width == 0)
     {
         // Prepare the camera details
-        camera.viewport.eye[0] = 0;
-        camera.viewport.eye[1] = 0;
-        camera.viewport.eye[2] = SR_FIXED_1 * 3;
-        camera.viewport.half_width = SR_INT32_TO_FIXED(backbuffer->width) >> 1;
-        camera.viewport.half_height = SR_INT32_TO_FIXED(backbuffer->height) >> 1;
+        camera.eye[0] = 0;
+        camera.eye[1] = 0;
+        camera.eye[2] = SR_FIXED_1 * 3;
+        camera.half_width = SR_INT32_TO_FIXED(backbuffer->width) >> 1;
+        camera.half_height = SR_INT32_TO_FIXED(backbuffer->height) >> 1;
         perspective_projection_matrix_init(
             &camera.projection,
             SR_INT32_TO_FIXED(60),
-            SR_FIXED_DIV(camera.viewport.half_width, camera.viewport.half_height),
+            SR_FIXED_DIV(camera.half_width, camera.half_height),
             SR_FLOAT_TO_FIXED(0.3f),
             SR_FLOAT_TO_FIXED(3.0f)
         );
@@ -83,16 +83,17 @@ void test_3d(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_f
         L[2] = SR_FIXED_MUL(L[2], l);
     }
 
-    camera.viewport.eye[0] = SR_FIXED_DIV(-ox, SR_FIXED_DIV(camera.viewport.half_width, camera.viewport.eye[2]));
-    camera.viewport.eye[1] = SR_FIXED_DIV(-oy, SR_FIXED_DIV(camera.viewport.half_height, camera.viewport.eye[2]));
+    camera.eye[0] = SR_FIXED_DIV(-ox, SR_FIXED_DIV(camera.half_width, camera.eye[2]));
+    camera.eye[1] = SR_FIXED_DIV(-oy, SR_FIXED_DIV(camera.half_height, camera.eye[2]));
 
     render_cube(backbuffer, &camera, &light, submesh_material_count, submesh_materials, sina, cosa);
     // render_buckyball(backbuffer, &camera, &light, submesh_material_count, submesh_materials, sina, cosa);
-    // camera.viewport.eye[0] -= SR_FIXED_1 * 3;
+    // camera.eye[0] -= SR_FIXED_1 * 3;
     // render_buckyball(backbuffer, &camera, &light, submesh_material_count, submesh_materials, sina, cosa);
-    // camera.viewport.eye[0] += SR_FIXED_1 * 6;
+    // camera.eye[0] += SR_FIXED_1 * 6;
     // render_buckyball(backbuffer, &camera, &light, submesh_material_count, submesh_materials, sina, cosa);
-    // camera.viewport.eye[0] = 0;
+    // camera.eye[0] = 0;
+    // render_crash(backbuffer, &camera, &light, submesh_material_count, submesh_materials, sina, cosa);
 }
 
 #define MESH_3D_IMPLEMENTATION

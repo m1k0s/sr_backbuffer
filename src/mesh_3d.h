@@ -64,15 +64,10 @@ typedef struct
 
 typedef struct
 {
+    perspective_projection_matrix_t projection;
     sr_fixed_t eye[3];
     sr_fixed_t half_width;
     sr_fixed_t half_height;
-} viewport_t;
-
-typedef struct
-{
-    perspective_projection_matrix_t projection;
-    viewport_t viewport;
 } camera_t;
 
 typedef struct
@@ -114,6 +109,8 @@ void render_mesh(sr_backbuffer_t* backbuffer, const camera_t* camera, const ligh
 #define MESH_3D_DEBUG_VERTICES 0
 #define MESH_3D_DEBUG_CLIP 0
 
+#define MESH_3D_PERSPECTIVE_CORRECTION 1
+
 #if MESH_3D_DEBUG_STRIPS || MESH_3D_DEBUG_VERTICES || MESH_3D_DEBUG_CLIP
 #include <stdio.h>
 #include <string.h>
@@ -127,18 +124,36 @@ static inline sr_pixel_t sample(const sr_backbuffer_t* map, sr_fixed_t u, sr_fix
     return *(sr_pixel_t*)(map->buffer + map->pitch * y + sizeof(sr_pixel_t) * x);
 }
 
-static inline sr_pixel_t colorRGBUV(const material_t* material, const sr_fixed_t* a)
+static inline sr_pixel_t colorZRGBUV(const material_t* material, const sr_fixed_t* a)
 {
-    sr_pixel_t diffuse = sample(material->diffuse_map, a[3], a[4]);
+#if MESH_3D_PERSPECTIVE_CORRECTION
+    // a[0] contains interpolated 1/z (stored in vertex z-coordinate)
+    // a[1..5] contain interpolated (attribute/z) values
+    // Perspective-correct attribute = (attribute/z) * z
+    sr_fixed_t one_over_z = SR_FIXED_DIV(SR_FIXED_1, *a++);
+    sr_fixed_t r = SR_FIXED_MUL(*a++, one_over_z);
+    sr_fixed_t g = SR_FIXED_MUL(*a++, one_over_z);
+    sr_fixed_t b = SR_FIXED_MUL(*a++, one_over_z);
+    sr_fixed_t u = SR_FIXED_MUL(*a++, one_over_z);
+    sr_fixed_t v = SR_FIXED_MUL(*a, one_over_z);
+#else
+    sr_fixed_t r = *++a;
+    sr_fixed_t g = *++a;
+    sr_fixed_t b = *++a;
+    sr_fixed_t u = *++a;
+    sr_fixed_t v = *++a;
+#endif
+
+    sr_pixel_t diffuse = sample(material->diffuse_map, u, v);
 
     uint8_t diffuse_r;
     uint8_t diffuse_g;
     uint8_t diffuse_b;
     sr_unpack_pixel(diffuse, &diffuse_r, &diffuse_g, &diffuse_b);
 
-    sr_fixed_t r = (a[0] * diffuse_r) / 255;
-    sr_fixed_t g = (a[1] * diffuse_g) / 255;
-    sr_fixed_t b = (a[2] * diffuse_b) / 255;
+    r = (r * diffuse_r) / 255;
+    g = (g * diffuse_g) / 255;
+    b = (b * diffuse_b) / 255;
     return sr_pack_pixel_fixed(r, g, b);
 }
 
@@ -170,22 +185,32 @@ static void interpolate_scanline_ZRGBUV(sr_backbuffer_t* backbuffer, int16_t x0,
 
     switch (dx & 7)
     {
-        case 0: do { *dst++ = colorRGBUV(material, &a_[1]); sr_attributes_step6(n, a_, a_step);
-        case 7:      *dst++ = colorRGBUV(material, &a_[1]); sr_attributes_step6(n, a_, a_step);
-        case 6:      *dst++ = colorRGBUV(material, &a_[1]); sr_attributes_step6(n, a_, a_step);
-        case 5:      *dst++ = colorRGBUV(material, &a_[1]); sr_attributes_step6(n, a_, a_step);
-        case 4:      *dst++ = colorRGBUV(material, &a_[1]); sr_attributes_step6(n, a_, a_step);
-        case 3:      *dst++ = colorRGBUV(material, &a_[1]); sr_attributes_step6(n, a_, a_step);
-        case 2:      *dst++ = colorRGBUV(material, &a_[1]); sr_attributes_step6(n, a_, a_step);
-        case 1:      *dst++ = colorRGBUV(material, &a_[1]); sr_attributes_step6(n, a_, a_step); } while (--count > 0);
+        case 0: do { *dst++ = colorZRGBUV(material, a_); sr_attributes_step6(n, a_, a_step);
+        case 7:      *dst++ = colorZRGBUV(material, a_); sr_attributes_step6(n, a_, a_step);
+        case 6:      *dst++ = colorZRGBUV(material, a_); sr_attributes_step6(n, a_, a_step);
+        case 5:      *dst++ = colorZRGBUV(material, a_); sr_attributes_step6(n, a_, a_step);
+        case 4:      *dst++ = colorZRGBUV(material, a_); sr_attributes_step6(n, a_, a_step);
+        case 3:      *dst++ = colorZRGBUV(material, a_); sr_attributes_step6(n, a_, a_step);
+        case 2:      *dst++ = colorZRGBUV(material, a_); sr_attributes_step6(n, a_, a_step);
+        case 1:      *dst++ = colorZRGBUV(material, a_); sr_attributes_step6(n, a_, a_step); } while (--count > 0);
     }
 }
 
-static inline sr_pixel_t colorRGB(const sr_fixed_t* a)
+static inline sr_pixel_t colorZRGB(const sr_fixed_t* a)
 {
-    sr_fixed_t r = a[0];
-    sr_fixed_t g = a[1];
-    sr_fixed_t b = a[2];
+#if MESH_3D_PERSPECTIVE_CORRECTION
+    // a[0] contains interpolated 1/z (stored in vertex z-coordinate)
+    // a[1..3] contain interpolated (attribute/z) values
+    // Perspective-correct attribute = (attribute/z) * z
+    sr_fixed_t one_over_z = SR_FIXED_DIV(SR_FIXED_1, *a++);
+    sr_fixed_t r = SR_FIXED_MUL(*a++, one_over_z);
+    sr_fixed_t g = SR_FIXED_MUL(*a++, one_over_z);
+    sr_fixed_t b = SR_FIXED_MUL(*a, one_over_z);
+#else
+    sr_fixed_t r = *++a;
+    sr_fixed_t g = *++a;
+    sr_fixed_t b = *++a;
+#endif
     return sr_pack_pixel_fixed(r, g, b);
 }
 
@@ -214,14 +239,14 @@ static void interpolate_scanline_ZRGB(sr_backbuffer_t* backbuffer, int16_t x0, i
 
     switch (dx & 7)
     {
-        case 0: do { *dst++ = colorRGB(&a_[1]); sr_attributes_step4(n, a_, a_step);
-        case 7:      *dst++ = colorRGB(&a_[1]); sr_attributes_step4(n, a_, a_step);
-        case 6:      *dst++ = colorRGB(&a_[1]); sr_attributes_step4(n, a_, a_step);
-        case 5:      *dst++ = colorRGB(&a_[1]); sr_attributes_step4(n, a_, a_step);
-        case 4:      *dst++ = colorRGB(&a_[1]); sr_attributes_step4(n, a_, a_step);
-        case 3:      *dst++ = colorRGB(&a_[1]); sr_attributes_step4(n, a_, a_step);
-        case 2:      *dst++ = colorRGB(&a_[1]); sr_attributes_step4(n, a_, a_step);
-        case 1:      *dst++ = colorRGB(&a_[1]); sr_attributes_step4(n, a_, a_step); } while (--count > 0);
+        case 0: do { *dst++ = colorZRGB(a_); sr_attributes_step4(n, a_, a_step);
+        case 7:      *dst++ = colorZRGB(a_); sr_attributes_step4(n, a_, a_step);
+        case 6:      *dst++ = colorZRGB(a_); sr_attributes_step4(n, a_, a_step);
+        case 5:      *dst++ = colorZRGB(a_); sr_attributes_step4(n, a_, a_step);
+        case 4:      *dst++ = colorZRGB(a_); sr_attributes_step4(n, a_, a_step);
+        case 3:      *dst++ = colorZRGB(a_); sr_attributes_step4(n, a_, a_step);
+        case 2:      *dst++ = colorZRGB(a_); sr_attributes_step4(n, a_, a_step);
+        case 1:      *dst++ = colorZRGB(a_); sr_attributes_step4(n, a_, a_step); } while (--count > 0);
     }
 }
 
@@ -247,26 +272,27 @@ void perspective_projection_matrix_init(perspective_projection_matrix_t* m, sr_f
     m->m32 = SR_FIXED_DIV(-SR_FIXED_MUL(near, far) << 1, d);
 }
 
-static inline void camera_project_point(sr_fixed_t* r, const camera_t* camera, const sr_fixed_t* p)
+static inline void camera_project_point(sr_fixed_t* result, const camera_t* camera, const sr_fixed_t* point)
 {
-    sr_fixed_t px = *p++;
-    sr_fixed_t py = *p++;
-    sr_fixed_t pz = *p;
-    sr_fixed_t rx = SR_FIXED_MUL(camera->projection.m00, px);
-    sr_fixed_t ry = SR_FIXED_MUL(camera->projection.m11, py);
-    sr_fixed_t rz = SR_FIXED_MUL(camera->projection.m22, pz) + camera->projection.m32;
-//    sr_fixed_t rw = SR_FIXED_MUL(camera->projection.m23, pz); //< m23 is -1
-    sr_fixed_t rw = -pz;
-    // Divide by w
-    assert(rw != 0);
-    rw = SR_FIXED_DIV(SR_FIXED_1, rw);
-    rx = SR_FIXED_MUL(rx, rw);
-    ry = SR_FIXED_MUL(ry, rw);
-    rz = SR_FIXED_MUL(rz, rw);
-    // NDC->viewport
-    *r++ = SR_FIXED_MUL(rx, camera->viewport.half_width) + camera->viewport.half_width;
-    *r++ = SR_FIXED_MUL(ry, camera->viewport.half_height) + camera->viewport.half_height;
-    *r   = rz;
+    sr_fixed_t point_x = *point++;
+    sr_fixed_t point_y = *point++;
+    sr_fixed_t point_z = *point;
+
+    sr_fixed_t result_x = SR_FIXED_MUL(camera->projection.m00, point_x);
+    sr_fixed_t result_y = SR_FIXED_MUL(camera->projection.m11, point_y);
+    // sr_fixed_t result_z = SR_FIXED_MUL(camera->projection.m22, point_z) + camera->projection.m32;
+    sr_fixed_t result_w = -point_z; // m23 is -1
+
+    // Division by w (perspective divide)
+    assert(result_w != 0);
+    result_w = SR_FIXED_DIV(SR_FIXED_1, result_w);
+    result_x = SR_FIXED_MUL(result_x, result_w);
+    result_y = SR_FIXED_MUL(result_y, result_w);
+
+    // Convert to viewport coordinates
+    *result++ = SR_FIXED_MUL(result_x, camera->half_width) + camera->half_width;
+    *result++ = SR_FIXED_MUL(result_y, camera->half_height) + camera->half_height;
+    *result   = result_w;
 }
 
 static inline void rotate_x(sr_fixed_t *d, const sr_fixed_t *s, sr_fixed_t sina, sr_fixed_t cosa)
@@ -299,7 +325,7 @@ static inline void rotate_z(sr_fixed_t *d, const sr_fixed_t *s, sr_fixed_t sina,
     *d   = z;
 }
 
-static inline void shade(sr_fixed_t *color, const light_t* light, const material_t* material, const sr_fixed_t* N, const uint8_t* rgba)
+static inline void shade(sr_fixed_t *color, const light_t* light, const material_t* material, const sr_fixed_t* N, const uint8_t* rgba, sr_fixed_t one_over_z)
 {
     const sr_fixed_t* L = light->direction;
     sr_fixed_t NdotL = SR_FIXED_DOT3(N, L);
@@ -313,19 +339,29 @@ static inline void shade(sr_fixed_t *color, const light_t* light, const material
     diffuse.r *= rgba[0];
     diffuse.g *= rgba[1];
     diffuse.b *= rgba[2];
-    *color++ = ambient.r + SR_FIXED_MUL(NdotL, diffuse.r);
-    *color++ = ambient.g + SR_FIXED_MUL(NdotL, diffuse.g);
-    *color   = ambient.b + SR_FIXED_MUL(NdotL, diffuse.b);
+    sr_fixed_t r = ambient.r + SR_FIXED_MUL(NdotL, diffuse.r);
+    sr_fixed_t g = ambient.g + SR_FIXED_MUL(NdotL, diffuse.g);
+    sr_fixed_t b = ambient.b + SR_FIXED_MUL(NdotL, diffuse.b);
+#if MESH_3D_PERSPECTIVE_CORRECTION
+    r = SR_FIXED_MUL(r, one_over_z);
+    g = SR_FIXED_MUL(g, one_over_z);
+    b = SR_FIXED_MUL(b, one_over_z);
+#endif
+    *color++ = r;
+    *color++ = g;
+    *color   = b;
 }
 
-static inline void uv(sr_fixed_t *uv, const uint16_t* texcoord)
+static inline void uv(sr_fixed_t *uv, const uint16_t* texcoord, sr_fixed_t one_over_z)
 {
-    sr_fixed_t u = SR_INT32_TO_FIXED(*texcoord++);
-    sr_fixed_t v = SR_INT32_TO_FIXED(*texcoord);
-    sr_fixed_t u_ = SR_FIXED_DIV(u, SR_FLOAT_TO_FIXED(65535.0f));
-    sr_fixed_t v_ = SR_FIXED_DIV(v, SR_FLOAT_TO_FIXED(65535.0f));
-    *uv++ = u_;
-    *uv   = v_;
+    sr_fixed_t u = (sr_fixed_t)(*texcoord++) >> (16 - SR_FIXED_SHIFT);
+    sr_fixed_t v = (sr_fixed_t)(*texcoord) >> (16 - SR_FIXED_SHIFT);
+#if MESH_3D_PERSPECTIVE_CORRECTION
+    u = SR_FIXED_MUL(u, one_over_z);
+    v = SR_FIXED_MUL(v, one_over_z);
+#endif
+    *uv++ = u;
+    *uv   = v;
 }
 
 void render_mesh(sr_backbuffer_t* backbuffer, const camera_t* camera, const light_t* light, const mesh_t* mesh, uint16_t submesh_material_count, const material_t** submesh_materials, sr_fixed_t sina, sr_fixed_t cosa)
@@ -394,9 +430,9 @@ void render_mesh(sr_backbuffer_t* backbuffer, const camera_t* camera, const ligh
         // Trading off memory for speed; we need to reuse the transformed positions...
         rotate_y(&transformed_positions[i], &mesh->positions[i], sina, cosa);
         // Poor man's view matrix
-        transformed_positions[i + 0] -= camera->viewport.eye[0];
-        transformed_positions[i + 1] -= camera->viewport.eye[1];
-        transformed_positions[i + 2] -= camera->viewport.eye[2];
+        transformed_positions[i + 0] -= camera->eye[0];
+        transformed_positions[i + 1] -= camera->eye[1];
+        transformed_positions[i + 2] -= camera->eye[2];
         sr_fixed_t* V = &vertices[j + projected_position_offset];
         camera_project_point(V, camera, &transformed_positions[i]);
         // Update bounds
@@ -470,23 +506,26 @@ void render_mesh(sr_backbuffer_t* backbuffer, const camera_t* camera, const ligh
                     uint16_t i1 = v1->position * mesh_vertex_size;
                     uint16_t i2 = v2->position * mesh_vertex_size;
 
-                    // Shading
-                    assert(i0 + shaded_color_offset < vertex_count); shade(&vertices[i0 + shaded_color_offset], light, material, N0, C0);
-                    assert(i1 + shaded_color_offset < vertex_count); shade(&vertices[i1 + shaded_color_offset], light, material, N1, C1);
-                    assert(i2 + shaded_color_offset < vertex_count); shade(&vertices[i2 + shaded_color_offset], light, material, N2, C2);
-
-                    // UVs
-                    assert(i0 + texcoord0_offset < vertex_count); uv(&vertices[i0 + texcoord0_offset], UV0);
-                    assert(i1 + texcoord0_offset < vertex_count); uv(&vertices[i1 + texcoord0_offset], UV1);
-                    assert(i2 + texcoord0_offset < vertex_count); uv(&vertices[i2 + texcoord0_offset], UV2);
-
-                    // Draw the tri.
+                    // Projected position
                     assert(i0 + projected_position_offset < vertex_count);
                     const sr_fixed_t* V0 = &vertices[i0 + projected_position_offset];
+                    sr_fixed_t one_over_z0 = V0[2];
                     assert(i1 + projected_position_offset < vertex_count);
                     const sr_fixed_t* V1 = &vertices[i1 + projected_position_offset];
+                    sr_fixed_t one_over_z1 = V1[2];
                     assert(i2 + projected_position_offset < vertex_count);
                     const sr_fixed_t* V2 = &vertices[i2 + projected_position_offset];
+                    sr_fixed_t one_over_z2 = V2[2];
+
+                    // Color
+                    assert(i0 + shaded_color_offset < vertex_count); shade(&vertices[i0 + shaded_color_offset], light, material, N0, C0, one_over_z0);
+                    assert(i1 + shaded_color_offset < vertex_count); shade(&vertices[i1 + shaded_color_offset], light, material, N1, C1, one_over_z1);
+                    assert(i2 + shaded_color_offset < vertex_count); shade(&vertices[i2 + shaded_color_offset], light, material, N2, C2, one_over_z2);
+
+                    // UV
+                    assert(i0 + texcoord0_offset < vertex_count); uv(&vertices[i0 + texcoord0_offset], UV0, one_over_z0);
+                    assert(i1 + texcoord0_offset < vertex_count); uv(&vertices[i1 + texcoord0_offset], UV1, one_over_z1);
+                    assert(i2 + texcoord0_offset < vertex_count); uv(&vertices[i2 + texcoord0_offset], UV2, one_over_z2);
 
                     sr_interpolate_triangle(backbuffer, checked, mesh_vertex_size, V0, V1, V2, interpolate_scanline, (sr_handle_t){ .ptr = (void*)material });
                 }
