@@ -541,6 +541,7 @@ void render_mesh(sr_backbuffer_t* backbuffer, const camera_t* camera, const ligh
 
     #if MESH_3D_DEBUG_STRIPS || MESH_3D_DEBUG_VERTICES || MESH_3D_DEBUG_CLIP
     const sr_font_t* debug_font = proggy_clean_8pt_7b();
+    (void)&debug_font;
     #endif
 
     #if MESH_3D_DEBUG_STRIPS
