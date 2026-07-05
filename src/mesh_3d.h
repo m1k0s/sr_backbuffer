@@ -119,8 +119,10 @@ void render_mesh(sr_backbuffer_t* backbuffer, const camera_t* camera, const ligh
 
 static inline sr_pixel_t sample(const sr_backbuffer_t* map, sr_fixed_t u, sr_fixed_t v)
 {
-    int16_t x = SR_FIXED_TO_INT32(u * map->width);
-    int16_t y = SR_FIXED_TO_INT32(v * map->height);
+    int32_t x = SR_FIXED_TO_INT32(u * map->width);
+    int32_t y = SR_FIXED_TO_INT32(v * map->height);
+    if (x < 0) { x = 0; } else if (x > map->width - 1) { x = map->width - 1; }
+    if (y < 0) { y = 0; } else if (y > map->height - 1) { y = map->height - 1; }
     return *(sr_pixel_t*)(map->buffer + map->pitch * y + sizeof(sr_pixel_t) * x);
 }
 
