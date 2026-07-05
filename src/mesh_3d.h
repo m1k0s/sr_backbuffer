@@ -257,21 +257,20 @@ void perspective_projection_matrix_init(perspective_projection_matrix_t* m, sr_f
     sr_fixed_t sina;
     sr_fixed_t cosa;
     sr_maths_trig(fovy >> 1, &sina, &cosa);
-    sr_fixed_t tana = SR_FIXED_DIV(sina, cosa);
+    assert(sina != 0);
+    assert(cosa != 0);
 
-    sr_fixed_t h = tana;
-    sr_fixed_t w = SR_FIXED_MUL(aspect, h);
-    sr_fixed_t d  = far - near;
-
-    assert(h != 0);
-    assert(w != 0);
-    assert(d != 0);
+    sr_fixed_t near2 = near << 1;
+    sr_fixed_t d = far - near;
 
     // Perspective projection 4x4 matrices are special; we only need 4 elements
-    m->m00 = SR_FIXED_DIV(near << 1, w);
-    m->m11 = SR_FIXED_DIV(near << 1, h);
+    m->m11 = SR_FIXED_DIV(SR_FIXED_MUL(near2, cosa), sina);
+    assert(aspect != 0);
+    m->m00 = SR_FIXED_DIV(m->m11, aspect);
+    assert(d != 0);
     m->m22 = SR_FIXED_DIV(-(far + near), d);
-    m->m32 = SR_FIXED_DIV(-SR_FIXED_MUL(near, far) << 1, d);
+    sr_fixed_t far_near = SR_FIXED_MUL(far, near);
+    m->m32 = SR_FIXED_DIV(-(far_near << 1), d);
 }
 
 static inline void camera_project_point(sr_fixed_t* result, const camera_t* camera, const sr_fixed_t* point)
