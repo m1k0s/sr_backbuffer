@@ -1,8 +1,23 @@
-#pragma once
+#ifndef NOTO_SANS_REGULAR_9PT_7B_H_
+#define NOTO_SANS_REGULAR_9PT_7B_H_
 
 #include "sr_backbuffer.h"
 
-const uint8_t noto_sans_regular_9pt_7b_bitmaps[] PROGMEM = {
+#ifdef  __cplusplus
+extern "C" {
+#endif
+
+const sr_font_t* noto_sans_regular_9pt_7b(void);
+
+#ifdef  __cplusplus
+}
+#endif
+
+#endif // NOTO_SANS_REGULAR_9PT_7B_H_
+
+#ifdef NOTO_SANS_REGULAR_9PT_7B_IMPLEMENTATION
+
+static const uint8_t noto_sans_regular_9pt_7b_bitmaps[] PROGMEM = {
     0x00, 0xF5, 0x55, 0x43, 0xC0, 0xDE, 0xF3, 0x9C, 0x80, 0x0C, 0x81, 0x10,
     0x22, 0x04, 0x47, 0xFE, 0x32, 0x04, 0x40, 0x88, 0xFF, 0xC2, 0x60, 0xC8,
     0x11, 0x02, 0x20, 0x18, 0x3E, 0x7F, 0xD8, 0xD8, 0xF8, 0x3C, 0x1F, 0x1B,
@@ -97,7 +112,7 @@ const uint8_t noto_sans_regular_9pt_7b_bitmaps[] PROGMEM = {
     0xF9, 0x8F
 };
 
-const sr_glyph_t noto_sans_regular_9pt_7b_glyphs[] PROGMEM = {
+static const sr_glyph_t noto_sans_regular_9pt_7b_glyphs[] PROGMEM = {
     {     0,    0,   1,   1,   5,    0,    0 },   // 0x20 ' '
     {     1,    0,   2,  13,   5,    1,  -12 },   // 0x21 '!'
     {     5,    0,   5,   5,   7,    1,  -12 },   // 0x22 '"'
@@ -195,7 +210,7 @@ const sr_glyph_t noto_sans_regular_9pt_7b_glyphs[] PROGMEM = {
     {  1092,    0,   8,   2,  10,    1,   -6 }    // 0x7E '~'
 };
 
-const sr_font_t noto_sans_regular_9pt_7b PROGMEM = {
+static sr_font_t noto_sans_regular_9pt_7b_ PROGMEM = {
     (uint8_t *)noto_sans_regular_9pt_7b_bitmaps,
     (sr_glyph_t *)noto_sans_regular_9pt_7b_glyphs,
     0x20,
@@ -205,4 +220,9 @@ const sr_font_t noto_sans_regular_9pt_7b PROGMEM = {
     sr_font_concat_bitmaps
 };
 
-// Approx. 1766 bytes
+const sr_font_t* noto_sans_regular_9pt_7b(void)
+{
+    return &noto_sans_regular_9pt_7b_;
+}
+
+#endif // NOTO_SANS_REGULAR_9PT_7B_IMPLEMENTATION
