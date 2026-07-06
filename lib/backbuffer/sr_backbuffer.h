@@ -758,7 +758,7 @@ void sr_clear(sr_backbuffer_t* backbuffer, sr_pixel_t color);
 /**
  *  Draw a pixel.
  *  @param backbuffer   the backbuffer.
- *  @param checked    clipping checked mask.
+ *  @param checked  clipping checked mask.
  *  @param x   the pixel x coordinate.
  *  @param y   the pixel y coordinate.
  *  @param color    the draw color.
@@ -768,7 +768,7 @@ void sr_draw_pixel(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int
 /**
  *  Draw a line.
  *  @param backbuffer   the backbuffer.
- *  @param checked    clipping checked mask.
+ *  @param checked  clipping checked mask.
  *  @param x0   the line start x coordinate.
  *  @param y0   the line start y coordinate.
  *  @param x1   the line end x coordinate.
@@ -780,7 +780,7 @@ void sr_draw_line(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int
 /**
  *  Draw an antialiased line.
  *  @param backbuffer   the backbuffer.
- *  @param checked    clipping checked mask.
+ *  @param checked  clipping checked mask.
  *  @param x0   the line start x coordinate.
  *  @param y0   the line start y coordinate.
  *  @param x1   the line end x coordinate.
@@ -792,7 +792,7 @@ void sr_draw_aa_line(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, 
 /**
  *  Draw a horizontal line.
  *  @param backbuffer   the backbuffer.
- *  @param checked    clipping checked mask.
+ *  @param checked  clipping checked mask.
  *  @param x0   the line start x coordinate.
  *  @param y0   the line y coordinate.
  *  @param x1   the line end x coordinate.
@@ -803,7 +803,7 @@ void sr_draw_line_horizontal(sr_backbuffer_t* backbuffer, uint16_t checked, int1
 /**
  *  Draw a vertical line.
  *  @param backbuffer   the backbuffer.
- *  @param checked    clipping checked mask.
+ *  @param checked  clipping checked mask.
  *  @param x0   the line x coordinate.
  *  @param y0   the line start y coordinate.
  *  @param y1   the line end y coordinate.
@@ -814,7 +814,7 @@ void sr_draw_line_vertical(sr_backbuffer_t* backbuffer, uint16_t checked, int16_
 /**
  *  Draw a rectangle outline.
  *  @param backbuffer   the backbuffer.
- *  @param checked    clipping checked mask.
+ *  @param checked  clipping checked mask.
  *  @param x    the rect top-left x coordinate.
  *  @param y    the rect top-left y coordinate.
  *  @param w    the rect width.
@@ -826,7 +826,7 @@ void sr_draw_rect(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int1
 /**
  *  Draw a filled rectangle.
  *  @param backbuffer   the backbuffer.
- *  @param checked    clipping checked mask.
+ *  @param checked  clipping checked mask.
  *  @param x    the rect top-left x coordinate.
  *  @param y    the rect top-left y coordinate.
  *  @param w    the rect width.
@@ -840,7 +840,7 @@ void sr_fill_rect(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int1
  *  The fill color is interpolated from the four corner colors.
  *  If any of the alpha values are non-opaque, the fill operation is additionally alpha-blended with the contents of the backbuffer.
  *  @param backbuffer   the backbuffer.
- *  @param checked    clipping checked mask.
+ *  @param checked  clipping checked mask.
  *  @param x    the rect top-left x coordinate.
  *  @param y    the rect top-left y coordinate.
  *  @param w    the rect width.
@@ -855,7 +855,7 @@ void sr_fill_rect_multi_color(sr_backbuffer_t* backbuffer, uint16_t checked, int
 /**
  *  Draw an circular outline.
  *  @param backbuffer   the backbuffer.
- *  @param checked    clipping checked mask.
+ *  @param checked  clipping checked mask.
  *  @param x    the circumscribed rect top-left x coordinate.
  *  @param y    the circumscribed rect top-left y coordinate.
  *  @param w    the circumscribed rect width.
@@ -867,7 +867,7 @@ void sr_draw_circle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, in
 /**
  *  Draw a filled circle.
  *  @param backbuffer   the backbuffer.
- *  @param checked    clipping checked mask.
+ *  @param checked  clipping checked mask.
  *  @param x    the circumscribed rect top-left x coordinate.
  *  @param y    the circumscribed rect top-left y coordinate.
  *  @param w    the circumscribed rect width.
@@ -879,7 +879,7 @@ void sr_fill_circle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, in
 /**
  *  Draw a rectangle outline with rounded corners.
  *  @param backbuffer   the backbuffer.
- *  @param checked    clipping checked mask.
+ *  @param checked  clipping checked mask.
  *  @param x    the rect top-left x coordinate.
  *  @param y    the rect top-left y coordinate.
  *  @param w    the rect width.
@@ -892,7 +892,7 @@ void sr_draw_rect_rounded(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t
 /**
  *  Draw a filled rectangle with rounded corners.
  *  @param backbuffer   the backbuffer.
- *  @param checked    clipping checked mask.
+ *  @param checked  clipping checked mask.
  *  @param x    the rect top-left x coordinate.
  *  @param y    the rect top-left y coordinate.
  *  @param w    the rect width.
@@ -905,7 +905,7 @@ void sr_fill_rect_rounded(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t
 /**
  *  Draw an arc at the specified center & radius.
  *  @param backbuffer   the backbuffer.
- *  @param checked    clipping checked mask.
+ *  @param checked  clipping checked mask.
  *  @param cx   the circle center x coordinate.
  *  @param cy   the circle center y coordinate.
  *  @param radius   the circle radius.
@@ -918,7 +918,7 @@ void sr_draw_arc(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t cx, int1
 /**
  *  Draw a circle sector outline at the specified center & radius.
  *  @param backbuffer   the backbuffer.
- *  @param checked    clipping checked mask.
+ *  @param checked  clipping checked mask.
  *  @param cx   the circle center x coordinate.
  *  @param cy   the circle center y coordinate.
  *  @param radius   the circle radius.
@@ -931,7 +931,7 @@ void sr_draw_arc_closed(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t c
 /**
  *  Draw a filled circle sector at the specified center & radius.
  *  @param backbuffer   the backbuffer.
- *  @param checked    clipping checked mask.
+ *  @param checked  clipping checked mask.
  *  @param cx   the circle center x coordinate.
  *  @param cy   the circle center y coordinate.
  *  @param radius   the circle radius.
@@ -944,7 +944,7 @@ void sr_fill_arc(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t cx, int1
 /**
  *  Draw a triangle outline.
  *  @param backbuffer   the backbuffer.
- *  @param checked    clipping checked mask.
+ *  @param checked  clipping checked mask.
  *  @param x0   the first vertex x coordinate.
  *  @param y0   the first vertex y coordinate.
  *  @param x1   the second vertex x coordinate.
@@ -958,7 +958,7 @@ void sr_draw_triangle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0,
 /**
  *  Draw a filled triangle.
  *  @param backbuffer   the backbuffer.
- *  @param checked    clipping checked mask.
+ *  @param checked  clipping checked mask.
  *  @param x0   the first vertex x coordinate.
  *  @param y0   the first vertex y coordinate.
  *  @param x1   the second vertex x coordinate.
@@ -973,7 +973,7 @@ void sr_fill_triangle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0,
  *  Draw a bezier curve between the four control points.
  *  @note This is using a 2-recursion-step implementation always producing exactly 25 vertices.
  *  @param backbuffer   the backbuffer.
- *  @param checked    clipping checked mask.
+ *  @param checked  clipping checked mask.
  *  @param x0   the first control point x coordinate.
  *  @param y0   the first control point y coordinate.
  *  @param x1   the second control point x coordinate.
@@ -989,7 +989,7 @@ void sr_draw_curve(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, in
 /**
  *  Draw a arbitrary polyline between the specified vertices.
  *  @param backbuffer   the backbuffer.
- *  @param checked    clipping checked mask.
+ *  @param checked  clipping checked mask.
  *  @param coords   the coordinate array (x0, y0, x1, y1, ...).
  *  @param count    the number of points in the coordinate array.
  *  @param color    the draw color.
@@ -999,7 +999,7 @@ void sr_draw_polyline(sr_backbuffer_t* backbuffer, uint16_t checked, const int16
 /**
  *  Draw a (closed) arbitrary polygon between the specified vertices.
  *  @param backbuffer   the backbuffer.
- *  @param checked    clipping checked mask.
+ *  @param checked  clipping checked mask.
  *  @param coords   the coordinate array (x0, y0, x1, y1, ...).
  *  @param count    the number of points in the coordinate array.
  *  @param color    the draw color.
@@ -1011,7 +1011,7 @@ void sr_draw_polygon(sr_backbuffer_t* backbuffer, uint16_t checked, const int16_
  *  @note Uses the polygon fill algorithm by Darel Rex Finley, 2007 and is here for completeness.
  *  @todo Revisit for performance.
  *  @param backbuffer   the backbuffer.
- *  @param checked    clipping checked mask.
+ *  @param checked  clipping checked mask.
  *  @param coords   the coordinate array (x0, y0, x1, y1, ...).
  *  @param count    the number of points in the coordinate array.
  *  @param color    the draw color.
@@ -1024,7 +1024,7 @@ void sr_fill_polygon(sr_backbuffer_t* backbuffer, uint16_t checked, const int16_
  *  @note No bilinear interpolation due to performance implications for now.
  *  @note The source image must be different to the target backbuffer.
  *  @param backbuffer   the backbuffer.
- *  @param checked    clipping checked mask.
+ *  @param checked  clipping checked mask.
  *  @param x    the target rect top-left x coordinate.
  *  @param y    the target rect top-left y coordinate.
  *  @param w    the target rect width.
@@ -1039,7 +1039,7 @@ void sr_draw_image(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int
  *  @todo Add UTF-8 support; currently only supports latin1.
  *  @note The supplied rect is used as a scissor rect in the backbuffer and not as a stretch-blit target.
  *  @param backbuffer   the backbuffer.
- *  @param checked    clipping checked mask.
+ *  @param checked  clipping checked mask.
  *  @param length   the text length.
  *  @param text the text.
  *  @param x    the target scissor-rect top-left x coordinate.
@@ -1279,9 +1279,14 @@ void sr_interpolate_scanline_RGB(sr_backbuffer_t* backbuffer, int16_t x0, int16_
 void sr_interpolate_scanline_color(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, uint16_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data);
 
 /**
- *  Draw a filled triangle.
+ *  Rasterize a triangle, interpolating arbitrary attributes over the triangle's scanlines.
+ *  Vertex data is { x, y, a[0], a[1], ... }, where { x, y } are the (subpixel) screen-space
+ *  vertex coordinates and { a[0], a[1], ... } are the attribute values. It is up to the
+ *  scanline function to interpolate and use the attribute values along the scanline.
+ *  The triangle (vertex position & attributes) is clipped against the backbuffer's clipping
+ *  rectangle, respecting the clipping mask.
  *  @param backbuffer   the backbuffer.
- *  @param checked    clipping checked mask.
+ *  @param checked  clipping checked mask.
  *  @param n    the vertex size.
  *  @param v0   the first vertex interpolation vector.
  *  @param v1   the second vertex interpolation vector.
@@ -1414,8 +1419,8 @@ static inline void sr_floor_div_mod(int32_t numerator, int32_t denominator, int3
 
 typedef struct
 {
-    sr_fixed_t da_dx[SR_ATTRIBUTES_MAX_SIZE]; ///< da / dx;
-    sr_fixed_t da_dy[SR_ATTRIBUTES_MAX_SIZE]; ///< da / dy;
+    sr_fixed_t da_dx[SR_ATTRIBUTES_MAX_SIZE];   ///< da / dx;
+    sr_fixed_t da_dy[SR_ATTRIBUTES_MAX_SIZE];   ///< da / dy;
 } sr_gradients_t;
 
 static sr_fixed_t sr_gradients_initialize(sr_gradients_t* gradients, uint16_t n, const sr_fixed_t *top, const sr_fixed_t *middle, const sr_fixed_t *bottom)
