@@ -1451,6 +1451,9 @@ static sr_fixed_t sr_gradients_initialize(sr_gradients_t* gradients, uint16_t n,
         middle += 2;
         bottom += 2;
 
+        sr_fixed_t dx = area;
+        sr_fixed_t dy = -area;
+
         assert(n < SR_ATTRIBUTES_MAX_SIZE);
         sr_fixed_t* da_dx = gradients->da_dx;
         sr_fixed_t* da_dy = gradients->da_dy;
@@ -1461,8 +1464,8 @@ static sr_fixed_t sr_gradients_initialize(sr_gradients_t* gradients, uint16_t n,
             sr_fixed_t a2 = *bottom++;
             sr_fixed_t a0_a2 = a0 - a2;
             sr_fixed_t a1_a2 = a1 - a2;
-            *da_dx++ = SR_FIXED_DIV(SR_FIXED_MUL(a1_a2, y0_y2) - SR_FIXED_MUL(a0_a2, y1_y2), area);
-            *da_dy++ = SR_FIXED_DIV(SR_FIXED_MUL(a1_a2, x0_x2) - SR_FIXED_MUL(a0_a2, x1_x2), -area);
+            *da_dx++ = SR_FIXED_DIV(SR_FIXED_MUL(a1_a2, y0_y2) - SR_FIXED_MUL(a0_a2, y1_y2), dx);
+            *da_dy++ = SR_FIXED_DIV(SR_FIXED_MUL(a1_a2, x0_x2) - SR_FIXED_MUL(a0_a2, x1_x2), dy);
         }
     }
 
