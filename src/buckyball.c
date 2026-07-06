@@ -1,7 +1,15 @@
 #include "mesh_3d.h"
 
-void render_buckyball(sr_backbuffer_t* backbuffer, const camera_t* camera, const light_t* light, uint16_t submesh_material_count, const material_t** submesh_materials, sr_fixed_t sina, sr_fixed_t cosa)
+void render_buckyball(sr_backbuffer_t* backbuffer, const camera_t* camera, const light_t* light, sr_fixed_t sina, sr_fixed_t cosa)
 {
+    static material_t gold = {
+        { SR_FLOAT_TO_FIXED(0.329412), SR_FLOAT_TO_FIXED(0.223529), SR_FLOAT_TO_FIXED(0.027451) },
+        { SR_FLOAT_TO_FIXED(0.780392), SR_FLOAT_TO_FIXED(0.568627), SR_FLOAT_TO_FIXED(0.113725) },
+        { SR_FLOAT_TO_FIXED(0.992157), SR_FLOAT_TO_FIXED(0.941176), SR_FLOAT_TO_FIXED(0.807843) },
+        SR_FLOAT_TO_FIXED(80),
+        SR_FIXED_1,
+        NULL
+    };
     static const sr_fixed_t positions[] PROGMEM = {
         SR_FLOAT_TO_FIXED( 0.3540400), SR_FLOAT_TO_FIXED( 0.000000), SR_FLOAT_TO_FIXED( 0.956759),
         SR_FLOAT_TO_FIXED( 0.1094020), SR_FLOAT_TO_FIXED( 0.336691), SR_FLOAT_TO_FIXED( 0.956759),
@@ -173,7 +181,7 @@ void render_buckyball(sr_backbuffer_t* backbuffer, const camera_t* camera, const
         6,
     };
     static const submesh_t submeshes[] PROGMEM = {
-        { strips, sizeof(strips) / sizeof(strips[0]), strip_lengths, sizeof(strip_lengths) / sizeof(strip_lengths[0]) },
+        { strips, sizeof(strips) / sizeof(strips[0]), strip_lengths, sizeof(strip_lengths) / sizeof(strip_lengths[0]), &gold },
     };
     static const mesh_t buckyball PROGMEM = {
         positions, sizeof(positions) / sizeof(positions[0]),
@@ -182,5 +190,5 @@ void render_buckyball(sr_backbuffer_t* backbuffer, const camera_t* camera, const
         colors, sizeof(colors) / sizeof(colors[0]),
         submeshes, sizeof(submeshes) / sizeof(submeshes[0]),
     };
-    render_mesh(backbuffer, camera, light, &buckyball, submesh_material_count, submesh_materials, sina, cosa);
+    render_mesh(backbuffer, camera, light, &buckyball, sina, cosa);
 }

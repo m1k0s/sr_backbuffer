@@ -14,6 +14,23 @@ extern "C" {
 
 typedef struct
 {
+	sr_fixed_t r;
+	sr_fixed_t g;
+	sr_fixed_t b;
+} color_t;
+
+typedef struct
+{
+    color_t ambient;
+	color_t diffuse;
+	color_t specular;
+	sr_fixed_t shininess;
+	sr_fixed_t alpha;
+	const sr_backbuffer_t* diffuse_map;
+} material_t;
+
+typedef struct
+{
     uint16_t position;
     uint16_t normal;
     uint16_t texcoord0;
@@ -26,6 +43,7 @@ typedef struct
     uint16_t strips_count;
     const uint16_t* strip_lengths;
     uint16_t strip_lengths_count;
+    const material_t* material;
 } submesh_t;
 
 typedef struct
@@ -72,30 +90,13 @@ typedef struct
 
 typedef struct
 {
-	sr_fixed_t r;
-	sr_fixed_t g;
-	sr_fixed_t b;
-} color_t;
-
-typedef struct
-{
     sr_fixed_t direction[3];
 	color_t color;
 } light_t;
 
-typedef struct
-{
-    color_t ambient;
-	color_t diffuse;
-	color_t specular;
-	sr_fixed_t shininess;
-	sr_fixed_t alpha;
-	const sr_backbuffer_t* diffuse_map;
-} material_t;
-
 void perspective_projection_matrix_init(perspective_projection_matrix_t* m, sr_fixed_t fovy, sr_fixed_t aspect, sr_fixed_t near, sr_fixed_t far);
 
-void render_mesh(sr_backbuffer_t* backbuffer, const camera_t* camera, const light_t* light, const mesh_t* mesh, uint16_t submesh_material_count, const material_t** submesh_materials, sr_fixed_t sina, sr_fixed_t cosa);
+void render_mesh(sr_backbuffer_t* backbuffer, const camera_t* camera, const light_t* light, const mesh_t* mesh, sr_fixed_t sina, sr_fixed_t cosa);
 
 #ifdef  __cplusplus
 }
@@ -365,13 +366,11 @@ static inline void uv(sr_fixed_t *uv, const uint16_t* texcoord, sr_fixed_t one_o
     *uv   = v;
 }
 
-void render_mesh(sr_backbuffer_t* backbuffer, const camera_t* camera, const light_t* light, const mesh_t* mesh, uint16_t submesh_material_count, const material_t** submesh_materials, sr_fixed_t sina, sr_fixed_t cosa)
+void render_mesh(sr_backbuffer_t* backbuffer, const camera_t* camera, const light_t* light, const mesh_t* mesh, sr_fixed_t sina, sr_fixed_t cosa)
 {
     assert(backbuffer != NULL);
     assert(camera != NULL);
     assert(mesh != NULL);
-    assert(submesh_material_count >= mesh->submeshes_count);
-    assert(submesh_material_count == 0 || submesh_materials != NULL);
 
     const uint16_t transformed_position_size = 3;
     static sr_fixed_t* transformed_positions = NULL;
@@ -456,12 +455,11 @@ void render_mesh(sr_backbuffer_t* backbuffer, const camera_t* camera, const ligh
 
     for (uint16_t submesh_index = 0; submesh_index < mesh->submeshes_count; ++submesh_index)
     {
-        const material_t* material = submesh_materials[submesh_index];
+        const submesh_t* submesh = &mesh->submeshes[submesh_index];
+        const material_t* material = submesh->material;
         if (material == NULL) { continue; }
 
         sr_interpolate_scanline_t interpolate_scanline = material->diffuse_map != NULL ? &interpolate_scanline_ZRGBUV : &interpolate_scanline_ZRGB;
-
-        const submesh_t* submesh = &mesh->submeshes[submesh_index];
 
         for (uint16_t i = 0, j = 0; i < submesh->strip_lengths_count; ++i)
         {

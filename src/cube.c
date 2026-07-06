@@ -1,7 +1,37 @@
 #include "mesh_3d.h"
 
-void render_cube(sr_backbuffer_t* backbuffer, const camera_t* camera, const light_t* light, uint16_t submesh_material_count, const material_t** submesh_materials, sr_fixed_t sina, sr_fixed_t cosa)
+void render_cube(sr_backbuffer_t* backbuffer, const camera_t* camera, const light_t* light, sr_fixed_t sina, sr_fixed_t cosa)
 {
+    #define checkerboard_pixmap_width 4
+    #define checkerboard_pixmap_height 4
+    static const sr_pixel_t checkerboard_pixmap[] PROGMEM = {
+        SR_PIXEL_WHITE, SR_PIXEL_BLACK, SR_PIXEL_WHITE, SR_PIXEL_BLACK,
+        SR_PIXEL_BLACK, SR_PIXEL_WHITE, SR_PIXEL_BLACK, SR_PIXEL_WHITE,
+        SR_PIXEL_WHITE, SR_PIXEL_BLACK, SR_PIXEL_WHITE, SR_PIXEL_BLACK,
+        SR_PIXEL_BLACK, SR_PIXEL_WHITE, SR_PIXEL_BLACK, SR_PIXEL_WHITE,
+    };
+    static const sr_backbuffer_t checkerboard_backbuffer PROGMEM = {
+        (uint8_t *)checkerboard_pixmap,
+        checkerboard_pixmap_width,
+        checkerboard_pixmap_height,
+        checkerboard_pixmap_width * sizeof(checkerboard_pixmap[0]),
+        0,
+        0,
+        checkerboard_pixmap_width - 1,
+        checkerboard_pixmap_height - 1,
+        (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_external),
+        { 0, NULL, NULL },
+        { 0, NULL, NULL },
+        SR_PIXEL_MAGENTA
+    };
+    static material_t checkerboard_texture = {
+        { SR_FLOAT_TO_FIXED(0.2), SR_FLOAT_TO_FIXED(0.2), SR_FLOAT_TO_FIXED(0.2) },
+        { SR_FLOAT_TO_FIXED(0.8), SR_FLOAT_TO_FIXED(0.8), SR_FLOAT_TO_FIXED(0.8) },
+        { SR_FLOAT_TO_FIXED(0.0), SR_FLOAT_TO_FIXED(0.0), SR_FLOAT_TO_FIXED(0.0) },
+        SR_FLOAT_TO_FIXED(80),
+        SR_FIXED_1,
+        &checkerboard_backbuffer
+    };
     static const sr_fixed_t positions[] PROGMEM = {
         -SR_FIXED_1, -SR_FIXED_1, -SR_FIXED_1,
         -SR_FIXED_1,  SR_FIXED_1, -SR_FIXED_1,
@@ -49,7 +79,7 @@ void render_cube(sr_backbuffer_t* backbuffer, const camera_t* camera, const ligh
         4,
     };
     static const submesh_t submeshes[] PROGMEM = {
-        { strips, sizeof(strips) / sizeof(strips[0]), strip_lengths, sizeof(strip_lengths) / sizeof(strip_lengths[0]) },
+        { strips, sizeof(strips) / sizeof(strips[0]), strip_lengths, sizeof(strip_lengths) / sizeof(strip_lengths[0]), &checkerboard_texture },
     };
     static const mesh_t cube PROGMEM = {
         positions, sizeof(positions) / sizeof(positions[0]),
@@ -58,5 +88,5 @@ void render_cube(sr_backbuffer_t* backbuffer, const camera_t* camera, const ligh
         colors, sizeof(colors) / sizeof(colors[0]),
         submeshes, sizeof(submeshes) / sizeof(submeshes[0]),
     };
-    render_mesh(backbuffer, camera, light, &cube, submesh_material_count, submesh_materials, sina, cosa);
+    render_mesh(backbuffer, camera, light, &cube, sina, cosa);
 }
