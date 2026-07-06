@@ -20,8 +20,8 @@ void render_cube(sr_backbuffer_t* backbuffer, const camera_t* camera, const ligh
         checkerboard_pixmap_width - 1,
         checkerboard_pixmap_height - 1,
         (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_external),
-        { 0, NULL, NULL },
-        { 0, NULL, NULL },
+        { { 0 }, NULL, NULL },
+        { { 0 }, NULL, NULL },
         SR_PIXEL_MAGENTA
     };
     static material_t checkerboard_texture = {
