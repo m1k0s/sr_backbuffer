@@ -75,7 +75,7 @@ void test_interpolation(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
     TR(v2, cx, cy, sina, cosa); // v2[0] += ox; v2[1] += oy;
     TR(v3, cx, cy, sina, cosa); // v3[0] += ox; v3[1] += oy;
 
-    if (false)
+    if (/* DISABLES CODE */ (false))
     {
         sr_fill_triangle(backbuffer, SR_CLIP_CHECKED_NONE,
             SR_FIXED_TO_INT32(v0[0]), SR_FIXED_TO_INT32(v0[1]),
@@ -89,7 +89,7 @@ void test_interpolation(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
             SR_PIXEL_RED);
     }
 
-    if (false)
+    if (/* DISABLES CODE */ (false))
     {
         // This is essentially sr_fill_triangle but allowing sub-pixel accuracy for coords
         sr_interpolate_triangle(backbuffer, SR_CLIP_CHECKED_NONE, 2, v0, v1, v2, &sr_interpolate_scanline_color, (sr_handle_t){ .id = (size_t)SR_PIXEL_BLUE });
@@ -123,7 +123,7 @@ void test_interpolation(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
     {
         const sr_font_t* f = &proggy_clean_8pt_7b;
 
-        static uint16_t w = 0;
+        static int16_t w = 0;
         if (w == 0)
         {
             const char format[] = "v0:012345012345";
@@ -144,8 +144,8 @@ void test_interpolation(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
 
 void test_arcs(sr_backbuffer_t* backbuffer, sr_fixed_t angle, sr_fixed_t ox, sr_fixed_t oy)
 {
-    uint16_t cx = (backbuffer->scissor_x0 + backbuffer->scissor_x1) / 2;
-    uint16_t cy = (backbuffer->scissor_y0 + backbuffer->scissor_y1) / 2;
+    int16_t cx = (backbuffer->scissor_x0 + backbuffer->scissor_x1) / 2;
+    int16_t cy = (backbuffer->scissor_y0 + backbuffer->scissor_y1) / 2;
     cx += SR_FIXED_TO_INT32(ox);
     cy += SR_FIXED_TO_INT32(oy);
     uint16_t checked = sr_scissor_check_rect(backbuffer, cx - 90, cy - 90, 90 * 2, 90 * 2);
@@ -175,7 +175,7 @@ void test_tris(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr
     TR(v1, cx, cy, sina, cosa);
     TR(v2, cx, cy, sina, cosa);
 
-    if (false)
+    if (/* DISABLES CODE */ (false))
     {
         sr_fill_triangle(backbuffer, SR_CLIP_CHECKED_NONE,
             SR_FIXED_TO_INT32(v0[0]), SR_FIXED_TO_INT32(v0[1]),
@@ -188,9 +188,9 @@ void test_tris(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr
         sr_interpolate_triangle(backbuffer, SR_CLIP_CHECKED_NONE, 2, v0, v1, v2, &sr_interpolate_scanline_color, (sr_handle_t){ .id = (size_t)SR_PIXEL_BLUE });
     }
 
-    if (false)
+    if (/* DISABLES CODE */ (false))
     {
-        const uint16_t NUM_TRIS = 100;
+        #define NUM_TRIS 100
         static sr_pixel_t cols[NUM_TRIS];
         static bool first_time = true;
         if (first_time)
@@ -210,7 +210,7 @@ void test_tris(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr
             v0[0] += SR_INT32_TO_FIXED(4);
             v1[0] += SR_INT32_TO_FIXED(4);
             v2[0] += SR_INT32_TO_FIXED(4);
-            if (false)
+            if (/* DISABLES CODE */ (false))
             {
                 sr_fill_triangle(backbuffer, SR_CLIP_CHECKED_NONE,
                     SR_FIXED_TO_INT32(v0[0]), SR_FIXED_TO_INT32(v0[1]),
@@ -238,9 +238,9 @@ void test_rect_multi_color(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_
         0xffff0000
     };
 
-    uint16_t w = backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1;
-    uint16_t h = backbuffer->scissor_y1 - backbuffer->scissor_y0 + 1;
-    uint16_t d = (w < h ? w : h) / 8;
+    int16_t w = backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1;
+    int16_t h = backbuffer->scissor_y1 - backbuffer->scissor_y0 + 1;
+    int16_t d = (w < h ? w : h) / 8;
 
     int16_t x = backbuffer->scissor_x1 - d - 10;
     int16_t y = backbuffer->scissor_x0 + d;
@@ -266,8 +266,8 @@ void test_lines(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, s
         sr_aa_pixel_initialize(&aa_color, SR_PIXEL_RED);
     }
 
-    uint16_t w = (backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1) / 3;
-    uint16_t h = (backbuffer->scissor_y1 - backbuffer->scissor_y0 + 1) / 3;
+    int16_t w = (backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1) / 3;
+    int16_t h = (backbuffer->scissor_y1 - backbuffer->scissor_y0 + 1) / 3;
 
     sr_fixed_t d = SR_INT32_TO_FIXED(w < h ? w : h);
 
@@ -290,16 +290,16 @@ void test_lines(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, s
 
 void test_shapes(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy)
 {
-    uint16_t w = backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1;
-    uint16_t h = backbuffer->scissor_y1 - backbuffer->scissor_y0 + 1;
+    int16_t w = backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1;
+    int16_t h = backbuffer->scissor_y1 - backbuffer->scissor_y0 + 1;
 
-    uint16_t d = (w < h ? w : h) / 5;
-    uint16_t dw = w / d;
-    uint16_t dh = h / d;
+    int16_t d = (w < h ? w : h) / 5;
+    int16_t dw = w / d;
+    int16_t dh = h / d;
 
-    uint16_t bw = w / dw;
-    uint16_t bh = h / dh;
-    uint16_t rad = (bw < bh ? bw : bh) / 2;
+    int16_t bw = w / dw;
+    int16_t bh = h / dh;
+    int16_t rad = (bw < bh ? bw : bh) / 2;
 
     int16_t gx = SR_FIXED_TO_INT32(w * cosa) * 2 / 5;
     int16_t gy = SR_FIXED_TO_INT32(h * sina) * 2 / 5;
@@ -375,14 +375,14 @@ void test_text(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr
         s_length = (uint16_t)strlen(s);
     }
 
-    uint16_t width = 0;
-    uint16_t height = 0;
+    int16_t width = 0;
+    int16_t height = 0;
     sr_font_text_size(font, s_length, s, &width, &height);
 
     int16_t x;
     int16_t y;
 
-    if (false)
+    if (/* DISABLES CODE */ (false))
     {
         x = backbuffer->scissor_x0;
         y = backbuffer->scissor_y0;
@@ -426,7 +426,7 @@ void test_bitmap(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, 
     int16_t y = h2 + SR_FIXED_TO_INT32(h2 * sina);
     sr_scissor(bitmap, x, y, w - 2 * x, h - 2 * y);
 
-    if (false)
+    if (/* DISABLES CODE */ (false))
     {
         x = backbuffer->scissor_x0;
         y = backbuffer->scissor_y0;
@@ -463,7 +463,7 @@ void test_pixmap(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, 
     int16_t y = h2 + SR_FIXED_TO_INT32(h2 * sina);
     sr_scissor(pixmap, x, y, w - 2 * x, h - 2 * y);
 
-    if (false)
+    if (/* DISABLES CODE */ (false))
     {
         x = backbuffer->scissor_x0;
         y = backbuffer->scissor_y0;
