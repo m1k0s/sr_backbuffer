@@ -1485,7 +1485,7 @@ typedef struct
     int16_t y;                                          ///< The y coordinate.
 } sr_edge_t;
 
-static uint16_t sr_edge_initialize(sr_edge_t* e, uint16_t n, const sr_gradients_t* gradients, const sr_fixed_t *top, const sr_fixed_t *bottom)
+static int16_t sr_edge_initialize(sr_edge_t* e, uint16_t n, const sr_gradients_t* gradients, const sr_fixed_t *top, const sr_fixed_t *bottom)
 {
     assert(e != NULL);
     assert(top != NULL);
@@ -3796,8 +3796,8 @@ void sr_draw_image(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int
     int16_t src_x1 = image->scissor_x1;
     int16_t src_y1 = image->scissor_y1;
 
-    uint16_t src_w = src_x1 - src_x0 + 1;
-    uint16_t src_h = src_y1 - src_y0 + 1;
+    int16_t src_w = src_x1 - src_x0 + 1;
+    int16_t src_h = src_y1 - src_y0 + 1;
 
     if (w == src_w && h == src_h)
     {
