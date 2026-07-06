@@ -3824,10 +3824,10 @@ void sr_draw_image(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int
         ++x1;
         ++y1;
 
-        sr_fixed_t src_x0_ = SR_INT32_TO_FIXED(image->scissor_x0);
-        sr_fixed_t src_y0_ = SR_INT32_TO_FIXED(image->scissor_y0);
-        sr_fixed_t src_x1_ = SR_INT32_TO_FIXED(image->scissor_x1);
-        sr_fixed_t src_y1_ = SR_INT32_TO_FIXED(image->scissor_y1);
+        sr_fixed_t src_x0_ = SR_INT32_TO_FIXED(src_x0);
+        sr_fixed_t src_y0_ = SR_INT32_TO_FIXED(src_y0);
+        sr_fixed_t src_x1_ = SR_INT32_TO_FIXED(src_x1);
+        sr_fixed_t src_y1_ = SR_INT32_TO_FIXED(src_y1);
         sr_fixed_t l0[] = { SR_INT32_TO_FIXED(x0), SR_INT32_TO_FIXED(y0), src_x0_, src_y0_ };
         sr_fixed_t l1[] = { SR_INT32_TO_FIXED(x0), SR_INT32_TO_FIXED(y1), src_x0_, src_y1_ };
         sr_fixed_t r0[] = { SR_INT32_TO_FIXED(x1), SR_INT32_TO_FIXED(y0), src_x1_, src_y0_ };
