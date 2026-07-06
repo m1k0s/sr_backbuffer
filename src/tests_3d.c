@@ -9,7 +9,7 @@ void test_3d(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_f
 
     static camera_t camera = { 0 };
     static light_t light = {
-        { SR_FIXED_1 / 2, -SR_FIXED_1, SR_FIXED_1 },
+        { SR_FLOAT_TO_FIXED(0.333251953125f), SR_FLOAT_TO_FIXED(-0.66650390625f), SR_FLOAT_TO_FIXED(0.66650390625f) },
         { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 },
     };
 
@@ -29,25 +29,18 @@ void test_3d(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_f
             SR_FLOAT_TO_FIXED(0.3f),
             SR_FLOAT_TO_FIXED(3.0f)
         );
-
-        // Prepare the light
-        sr_fixed_t* L = light.direction;
-        sr_fixed_t l = sr_maths_reciprocal_sqrt(SR_FIXED_DOT3(L, L));
-        L[0] = SR_FIXED_MUL(L[0], l);
-        L[1] = SR_FIXED_MUL(L[1], l);
-        L[2] = SR_FIXED_MUL(L[2], l);
     }
 
     camera.eye[0] = SR_FIXED_DIV(-ox, SR_FIXED_DIV(camera.half_width, camera.eye[2]));
     camera.eye[1] = SR_FIXED_DIV(-oy, SR_FIXED_DIV(camera.half_height, camera.eye[2]));
 
     render_cube(backbuffer, &camera, &light, sina, cosa);
-    // render_buckyball(backbuffer, &camera, &light, sina, cosa);
-    // camera.eye[0] -= SR_FIXED_1 * 3;
-    // render_buckyball(backbuffer, &camera, &light, sina, cosa);
-    // camera.eye[0] += SR_FIXED_1 * 6;
-    // render_buckyball(backbuffer, &camera, &light, sina, cosa);
-    // camera.eye[0] = 0;
+    camera.eye[0] -= SR_FIXED_1 * 3;
+    render_buckyball(backbuffer, &camera, &light, sina, cosa);
+    camera.eye[0] += SR_FIXED_1 * 6;
+    render_buckyball(backbuffer, &camera, &light, sina, cosa);
+    camera.eye[0] = 0;
+    // render_crash(backbuffer, &camera, &light, sina, cosa);
 }
 
 #define MESH_3D_IMPLEMENTATION
