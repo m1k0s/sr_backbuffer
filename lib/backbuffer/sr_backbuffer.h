@@ -133,7 +133,7 @@ static inline sr_fixed_t sr_fixed_round(sr_fixed_t n)
  *  @param n    the integer.
  *  @return the fixed-point result.
  */
-#define SR_INT32_TO_FIXED(n) (((sr_fixed_t)(n) << SR_FIXED_SHIFT))
+#define SR_INT32_TO_FIXED(n) ((sr_fixed_t)((uint32_t)(n) << SR_FIXED_SHIFT))
 
 /**
  *  Convert a fixed-point number to a 32-bit integer (no rounding).
