@@ -1,8 +1,23 @@
-#pragma once
+#ifndef PROGGY_CLEAN_8PT_7B_H_
+#define PROGGY_CLEAN_8PT_7B_H_
 
 #include "sr_backbuffer.h"
 
-const uint8_t proggy_clean_8pt_7b_bitmaps[] PROGMEM = {
+#ifdef  __cplusplus
+extern "C" {
+#endif
+
+const sr_font_t* proggy_clean_8pt_7b(void);
+
+#ifdef  __cplusplus
+}
+#endif
+
+#endif // PROGGY_CLEAN_8PT_7B_H_
+
+#ifdef PROGGY_CLEAN_8PT_7B_IMPLEMENTATION
+
+static const uint8_t proggy_clean_8pt_7b_bitmaps[] PROGMEM = {
     0x00, 0xFD, 0xB6, 0x80, 0x14, 0x29, 0xF9, 0x42, 0x9F, 0x94, 0x28, 0x23,
     0xE9, 0x47, 0x14, 0xBE, 0x20, 0x45, 0x52, 0xA2, 0x81, 0x45, 0x4A, 0xA2,
     0x62, 0x49, 0x19, 0x96, 0x28, 0x9D, 0xE0, 0x29, 0x49, 0x24, 0x48, 0x80,
@@ -43,7 +58,7 @@ const uint8_t proggy_clean_8pt_7b_bitmaps[] PROGMEM = {
     0x06, 0xFF, 0xE0, 0xC1, 0x08, 0x42, 0x0C, 0x84, 0x21, 0x30, 0x73, 0x38
 };
 
-const sr_glyph_t proggy_clean_8pt_7b_glyphs[] PROGMEM = {
+static const sr_glyph_t proggy_clean_8pt_7b_glyphs[] PROGMEM = {
     {     0,    0,   1,   1,   7,    0,    0 },   // 0x20 ' '
     {     1,    0,   1,   8,   7,    3,   -7 },   // 0x21 '!'
     {     2,    0,   3,   3,   7,    2,   -8 },   // 0x22 '"'
@@ -141,7 +156,7 @@ const sr_glyph_t proggy_clean_8pt_7b_glyphs[] PROGMEM = {
     {   454,    0,   7,   2,   7,    0,   -4 }    // 0x7E '~'
 };
 
-const sr_font_t proggy_clean_8pt_7b PROGMEM = {
+static sr_font_t proggy_clean_8pt_7b_ PROGMEM = {
     (uint8_t *)proggy_clean_8pt_7b_bitmaps,
     (sr_glyph_t *)proggy_clean_8pt_7b_glyphs,
     0x20,
@@ -151,4 +166,9 @@ const sr_font_t proggy_clean_8pt_7b PROGMEM = {
     sr_font_concat_bitmaps
 };
 
-// Approx. 1128 bytes
+const sr_font_t* proggy_clean_8pt_7b(void)
+{
+    return &proggy_clean_8pt_7b_;
+}
+
+#endif // PROGGY_CLEAN_8PT_7B_IMPLEMENTATION
