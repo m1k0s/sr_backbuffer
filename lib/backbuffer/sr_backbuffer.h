@@ -341,6 +341,16 @@ enum {
 #endif
 
 /**
+ *  Convert a single sr_pixel_argb_t value into a packed sr_pixel_t value.
+ *  @param p    the packed sr_pixel_argb_t value.
+ *  @return the packed pixel value.
+ */
+#define sr_pixel(p) SR_PIXEL_FIX_BYTE_ORDER( \
+    ((sr_pixel_t)((sr_pixel_argb_t)(p) >> (16 + 8 - sr_pixel_size_r)) << sr_pixel_shift_r) | \
+    ((sr_pixel_t)((sr_pixel_argb_t)(p) >> ( 8 + 8 - sr_pixel_size_g)) << sr_pixel_shift_g) | \
+    ((sr_pixel_t)((sr_pixel_argb_t)(p) >> ( 0 + 8 - sr_pixel_size_b)) << sr_pixel_shift_b))
+
+/**
  *  Pack 8-bits per channel R, G, B values into a single sr_pixel_t value.
  *  @param r    the R component.
  *  @param g    the G component.
@@ -521,42 +531,42 @@ static inline sr_pixel_t sr_pack_aa_pixel_blend(const sr_aa_pixel_t* aa_color, u
 /**
  *  Black as a packed pixel.
  */
-#define SR_PIXEL_BLACK sr_pack_pixel(0, 0, 0)
+#define SR_PIXEL_BLACK sr_pixel(0xff000000)
 
 /**
  *  Red as a packed pixel.
  */
-#define SR_PIXEL_RED sr_pack_pixel(255, 0, 0)
+#define SR_PIXEL_RED sr_pixel(0xffff0000)
 
 /**
  *  Green as a packed pixel.
  */
-#define SR_PIXEL_GREEN sr_pack_pixel(0, 255, 0)
+#define SR_PIXEL_GREEN sr_pixel(0xff00ff00)
 
 /**
  *  Blue as a packed pixel.
  */
-#define SR_PIXEL_BLUE sr_pack_pixel(0, 0, 255)
+#define SR_PIXEL_BLUE sr_pixel(0xff0000ff)
 
 /**
  *  Yellow as a packed pixel.
  */
-#define SR_PIXEL_YELLOW sr_pack_pixel(255, 255, 0)
+#define SR_PIXEL_YELLOW sr_pixel(0xffffff00)
 
 /**
  *  Magenta as a packed pixel.
  */
-#define SR_PIXEL_MAGENTA sr_pack_pixel(255, 0, 255)
+#define SR_PIXEL_MAGENTA sr_pixel(0xffff00ff)
 
 /**
  *  Cyan as a packed pixel.
  */
-#define SR_PIXEL_CYAN sr_pack_pixel(0, 255, 255)
+#define SR_PIXEL_CYAN sr_pixel(0xff00ffff)
 
 /**
  *  White as a packed pixel.
  */
-#define SR_PIXEL_WHITE sr_pack_pixel(255, 255, 255)
+#define SR_PIXEL_WHITE sr_pixel(0xffffffff)
 
 /**
  *  Font data format type.
