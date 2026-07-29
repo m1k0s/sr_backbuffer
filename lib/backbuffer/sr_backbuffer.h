@@ -346,9 +346,9 @@ enum {
  *  @return the packed pixel value.
  */
 #define sr_pixel(p) SR_PIXEL_FIX_BYTE_ORDER( \
-    ((sr_pixel_t)((sr_pixel_argb_t)(p) >> (16 + 8 - sr_pixel_size_r)) << sr_pixel_shift_r) | \
-    ((sr_pixel_t)((sr_pixel_argb_t)(p) >> ( 8 + 8 - sr_pixel_size_g)) << sr_pixel_shift_g) | \
-    ((sr_pixel_t)((sr_pixel_argb_t)(p) >> ( 0 + 8 - sr_pixel_size_b)) << sr_pixel_shift_b))
+    ((sr_pixel_t)(((sr_pixel_argb_t)(p) >> (16 + 8 - sr_pixel_size_r)) << sr_pixel_shift_r) & sr_pixel_mask_r) | \
+    ((sr_pixel_t)(((sr_pixel_argb_t)(p) >> ( 8 + 8 - sr_pixel_size_g)) << sr_pixel_shift_g) & sr_pixel_mask_g) | \
+    ((sr_pixel_t)(((sr_pixel_argb_t)(p) >> ( 0 + 8 - sr_pixel_size_b)) << sr_pixel_shift_b) & sr_pixel_mask_b))
 
 /**
  *  Pack 8-bits per channel R, G, B values into a single sr_pixel_t value.
