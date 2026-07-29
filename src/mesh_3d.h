@@ -481,7 +481,12 @@ void render_mesh(sr_backbuffer_t* backbuffer, const camera_t* camera, const ligh
 
                 sr_fixed_t V10[3] = { V1_[0] - V0_[0], V1_[1] - V0_[1], V1_[2] - V0_[2] };
                 sr_fixed_t V20[3] = { V2_[0] - V0_[0], V2_[1] - V0_[1], V2_[2] - V0_[2] };
-                sr_fixed_t N[3] = { V10[1] * V20[2] - V10[2] * V20[1], V10[2] * V20[0] - V10[0] * V20[2], V10[0] * V20[1] - V10[1] * V20[0] };
+                // Compute facet normal using cross product of V10 and V20
+                sr_fixed_t N[3] = {
+                    SR_FIXED_MUL(V10[1], V20[2]) - SR_FIXED_MUL(V10[2], V20[1]),
+                    SR_FIXED_MUL(V10[2], V20[0]) - SR_FIXED_MUL(V10[0], V20[2]),
+                    SR_FIXED_MUL(V10[0], V20[1]) - SR_FIXED_MUL(V10[1], V20[0])
+                };
 
                 // Backface culling
                 sr_fixed_t NdotV = SR_FIXED_DOT3(N, V0_);
