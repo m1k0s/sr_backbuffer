@@ -335,9 +335,9 @@ enum {
 };
 
 #if defined(SR_PIXEL_565_SWAP16)
-#define SR_PIXEL_FIX_BYTE_ORDER(p) __builtin_bswap16(p)
+#define SR_PIXEL_FIX_BYTE_ORDER(p) ((sr_pixel_t)__builtin_bswap16((uint16_t)(p)))
 #else
-#define SR_PIXEL_FIX_BYTE_ORDER(p) (p)
+#define SR_PIXEL_FIX_BYTE_ORDER(p) ((sr_pixel_t)(p))
 #endif
 
 /**
