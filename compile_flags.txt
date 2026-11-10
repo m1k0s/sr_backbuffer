@@ -9,7 +9,7 @@ lib/lcd_display
 -I
 lib/nuklear
 -I
-external/Nuklear-4.12.0
+external/Nuklear-4.13.4
 -DSR_BACKBUFFER_IMPLEMENTATION
 -DMESH_3D_IMPLEMENTATION
 -DSR_PIXEL_565
