@@ -7,7 +7,7 @@ lib/sdl_display
 -I
 lib/nuklear
 -I
-external/Nuklear-4.12.0
+external/Nuklear-4.13.4
 -I
 external/SDL2-2.30.6
 -DSR_BACKBUFFER_IMPLEMENTATION

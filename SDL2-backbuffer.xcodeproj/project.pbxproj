@@ -55,13 +55,13 @@
 		F798496F2B137792009123FE /* sdl_display.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = sdl_display.c; path = lib/sdl_display/sdl_display.c; sourceTree = "<group>"; };
 		F79849722B137E04009123FE /* config.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = config.h; path = src/config.h; sourceTree = "<group>"; };
 		F79849732B137E04009123FE /* gear.xbm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text; name = gear.xbm; path = src/gear.xbm; sourceTree = "<group>"; };
-		F7988C8D2C7B28090009E0CA /* nuklear.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = nuklear.h; path = "external/Nuklear-4.12.0/nuklear.h"; sourceTree = "<group>"; };
-		F7988C9A2C7B28940009E0CA /* demo.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = demo.c; path = "external/Nuklear-4.12.0/demo/demo.c"; sourceTree = "<group>"; };
+		F7988C8D2C7B28090009E0CA /* nuklear.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = nuklear.h; path = "external/Nuklear-4.13.4/nuklear.h"; sourceTree = "<group>"; };
+		F7988C9A2C7B28940009E0CA /* demo.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = demo.c; path = "external/Nuklear-4.13.4/demo/demo.c"; sourceTree = "<group>"; };
 		F7988CA42C7FD4710009E0CA /* SDL2.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SDL2.framework; path = "external/SDL2-2.30.6/SDL2.framework"; sourceTree = "<group>"; };
 		F7988CA82C7FD9050009E0CA /* SDL2-backbuffer.entitlements */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.entitlements; path = "SDL2-backbuffer.entitlements"; sourceTree = "<group>"; };
 		F7988CAA2C7FDB880009E0CA /* ReadMe.txt */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text; name = ReadMe.txt; path = "external/SDL2-2.30.6/ReadMe.txt"; sourceTree = "<group>"; };
 		F7988CAB2C7FDB880009E0CA /* License.txt */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text; name = License.txt; path = "external/SDL2-2.30.6/License.txt"; sourceTree = "<group>"; };
-		F7988CAC2C7FDEF70009E0CA /* LICENSE */ = {isa = PBXFileReference; lastKnownFileType = text; name = LICENSE; path = "external/Nuklear-4.12.0/LICENSE"; sourceTree = "<group>"; };
+		F7988CAC2C7FDEF70009E0CA /* LICENSE */ = {isa = PBXFileReference; lastKnownFileType = text; name = LICENSE; path = "external/Nuklear-4.13.4/LICENSE"; sourceTree = "<group>"; };
 		F7A4AB882B35A5B900B0C239 /* tests_nuklear.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = tests_nuklear.h; path = src/tests_nuklear.h; sourceTree = "<group>"; };
 		F7BC6C782EB0E91500E79B20 /* mesh_3d.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = mesh_3d.h; path = src/mesh_3d.h; sourceTree = "<group>"; };
 		F7DCDE9E2EF19D4900BF8AFD /* geebeeyay_8x8.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = geebeeyay_8x8.h; path = src/fonts/geebeeyay_8x8.h; sourceTree = "<group>"; };
@@ -179,19 +179,19 @@
 			isa = PBXGroup;
 			children = (
 				F7988CA92C7FDB650009E0CA /* SDL2-2.30.6 */,
-				F7988C8C2C7B27F30009E0CA /* Nuklear-4.12.0 */,
+				F7988C8C2C7B27F30009E0CA /* Nuklear-4.13.4 */,
 			);
 			name = external;
 			sourceTree = "<group>";
 		};
-		F7988C8C2C7B27F30009E0CA /* Nuklear-4.12.0 */ = {
+		F7988C8C2C7B27F30009E0CA /* Nuklear-4.13.4 */ = {
 			isa = PBXGroup;
 			children = (
 				F7988CAC2C7FDEF70009E0CA /* LICENSE */,
 				F7988C8E2C7B28200009E0CA /* demo */,
 				F7988C8D2C7B28090009E0CA /* nuklear.h */,
 			);
-			name = "Nuklear-4.12.0";
+			name = "Nuklear-4.13.4";
 			sourceTree = "<group>";
 		};
 		F7988C8E2C7B28200009E0CA /* demo */ = {
