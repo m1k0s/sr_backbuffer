@@ -953,7 +953,7 @@ style_configurator(struct nk_context *ctx, struct nk_color color_table[NK_COLOR_
 
 		nk_layout_row_dynamic(ctx, 30, 1);
 		if (nk_button_label(ctx, "Reset all styles to defaults")) {
-			memcpy(color_table, nk_default_color_style, sizeof(nk_default_color_style));
+			memcpy(color_table, nk_backbuffer_default_color_style(), sizeof(struct nk_color) * NK_COLOR_COUNT);
 			nk_style_default(ctx);
 		}
 
