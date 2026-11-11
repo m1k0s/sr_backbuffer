@@ -657,7 +657,7 @@ typedef struct
     sr_allocator_t allocator;               ///< General allocator details.
     sr_allocator_t backbuffer_allocator;    ///< Backbuffer allocator details.
 
-    sr_pixel_t transparent;                 ///< The backbuffer transparent color (if supported by the backbuffer type).
+    sr_pixel_t transparent;                 ///< Chroma key for pixmaps: source pixels exactly equal to this value are skipped when the pixmap is drawn (no alpha blending). Defaults to SR_PIXEL_MAGENTA; ignored for bitmaps.
 } sr_backbuffer_t;
 
 /**
@@ -708,6 +708,9 @@ sr_backbuffer_t* sr_bitmap_create(uint16_t w, uint16_t h, uint8_t* bitmap_data, 
  *  Create a backbuffer representing a pixmap (i.e. one sr_pixel_t per pixel) of the specified size.
  *  @note Subject to pixmap memory being read-write, pixmaps can themselves be targets of any
  *  of the clear, draw, fill or interpolate functions.
+ *  @note The pixmap's transparent (chroma key) color defaults to SR_PIXEL_MAGENTA;
+ *  any pixel of exactly that value is skipped when the pixmap is drawn. Set
+ *  pixmap->transparent to change the key.
  *  @param w    width in pixels.
  *  @param h    height in pixels.
  *  @param pixmap_data  the pixmap data pointer if the source data is already known, or NULL
@@ -1031,6 +1034,8 @@ void sr_fill_polygon(sr_backbuffer_t* backbuffer, uint16_t checked, const int16_
 /**
  *  Draw an image/sprite/backbuffer at the specified rect in a stretch-blit fashion.
  *  The source image scissor rect is used to constrain the source rect.
+ *  Pixmap sources are chroma keyed: pixels equal to image->transparent are not drawn.
+ *  Bitmap sources draw set bits in `color` and leave clear bits untouched.
  *  @note No bilinear interpolation due to performance implications for now.
  *  @note The source image must be different to the target backbuffer.
  *  @param backbuffer   the backbuffer.
@@ -1779,6 +1784,7 @@ sr_backbuffer_t* sr_pixmap_create(uint16_t w, uint16_t h, uint8_t* pixmap_data, 
     assert(pitch < (1 << (sizeof(int16_t) * 8 - 1)));
     pixmap->pitch = (uint16_t)pitch;
     pixmap->type = sr_backbuffer_type_pixmap;
+    pixmap->transparent = SR_PIXEL_MAGENTA; // default chroma key
     pixmap->allocator = allocator;
     pixmap->backbuffer_allocator = backbuffer_allocator;
 
