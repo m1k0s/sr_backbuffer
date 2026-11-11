@@ -741,3 +741,65 @@ void test_aa_lines(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t oy)
     backbuffer->scissor_x1 = scissor_x1;
     backbuffer->scissor_y1 = scissor_y1;
 }
+
+void test_scissor_overhang(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t oy)
+{
+    // Each box sets its own scissor; restore the caller's afterwards.
+    const int16_t scissor_x0 = backbuffer->scissor_x0;
+    const int16_t scissor_y0 = backbuffer->scissor_y0;
+    const int16_t scissor_x1 = backbuffer->scissor_x1;
+    const int16_t scissor_y1 = backbuffer->scissor_y1;
+
+    const int16_t size = 34;
+    const int16_t gap = 5;
+    const int16_t overhang = 6;
+
+    int16_t x = scissor_x1 - 6 - 3 * size - 2 * gap + 1 + SR_FIXED_TO_INT32(ox);
+    int16_t y = scissor_y1 - 6 - size + 1 + SR_FIXED_TO_INT32(oy);
+
+    for (int16_t box = 0; box < 3; ++box)
+    {
+        int16_t bx0 = x + box * (size + gap);
+        int16_t by0 = y;
+        int16_t bx1 = bx0 + size - 1;
+        int16_t by1 = by0 + size - 1;
+
+        // Guard frame and background are drawn with the caller's scissor.
+        backbuffer->scissor_x0 = scissor_x0;
+        backbuffer->scissor_y0 = scissor_y0;
+        backbuffer->scissor_x1 = scissor_x1;
+        backbuffer->scissor_y1 = scissor_y1;
+        sr_draw_rect(backbuffer, SR_CLIP_CHECKED_NONE, bx0 - 1, by0 - 1, size + 2, size + 2, SR_PIXEL_GREEN);
+        sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, bx0, by0, size, size, SR_PIXEL_BLACK);
+
+        // Box scissor, intersected with the caller's so we never draw outside it.
+        int16_t ix0 = bx0 > scissor_x0 ? bx0 : scissor_x0;
+        int16_t iy0 = by0 > scissor_y0 ? by0 : scissor_y0;
+        int16_t ix1 = bx1 < scissor_x1 ? bx1 : scissor_x1;
+        int16_t iy1 = by1 < scissor_y1 ? by1 : scissor_y1;
+        if (ix0 > ix1 || iy0 > iy1) { continue; }
+        backbuffer->scissor_x0 = ix0;
+        backbuffer->scissor_y0 = iy0;
+        backbuffer->scissor_x1 = ix1;
+        backbuffer->scissor_y1 = iy1;
+
+        int16_t l = bx0 - overhang;
+        int16_t t = by0 - overhang;
+        int16_t w = size + 2 * overhang;
+
+        switch (box)
+        {
+            // Overhangs left, top and right only: should fill all but a bottom strip.
+            case 0: sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, l, t, w, w - 2 * overhang - 4, SR_PIXEL_RED); break;
+            // Overhangs all four sides: should fill the whole box.
+            case 1: sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, l, t, w, w, SR_PIXEL_RED); break;
+            // Circle overhanging all four sides: should fill the box minus its corners.
+            default: sr_fill_circle(backbuffer, SR_CLIP_CHECKED_NONE, l, t, w, w, SR_PIXEL_RED); break;
+        }
+    }
+
+    backbuffer->scissor_x0 = scissor_x0;
+    backbuffer->scissor_y0 = scissor_y0;
+    backbuffer->scissor_x1 = scissor_x1;
+    backbuffer->scissor_y1 = scissor_y1;
+}
