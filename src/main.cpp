@@ -302,6 +302,7 @@ void render(const state_t* state, uint32_t delta_ms)
     test_image_scaling(backbuffer, ox, oy);
     test_aa_lines(backbuffer, ox, oy);
     test_scissor_overhang(backbuffer, ox, oy);
+    test_text_overhang(backbuffer, ox, oy);
 
 #if TEST_NUKLEAR
     test_nuklear_render(backbuffer);
