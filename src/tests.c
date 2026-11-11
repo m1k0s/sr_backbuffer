@@ -490,9 +490,9 @@ void test_pixmap(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, 
 }
 
 /**
- *  Draw a 4x4 pixmap, LSB bitmap and MSB (packed) bitmap at 1:1 and scaled 8x.
- *  Each source texel should become an exact 8x8 square; uneven column/row widths
- *  (especially a thin last column or row) mean the scaled UV mapping is off.
+ *  Draw a 4x4 pixmap, LSB bitmap and MSB (packed) bitmap at 1:1 and scaled 3x, 5x and 8x.
+ *  Each source texel should become an exact scale x scale square, lined up with the
+ *  red/yellow rulers; uneven or missing columns/rows mean the scaled UV mapping is off.
  */
 void test_image_scaling(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t oy)
 {
@@ -560,9 +560,13 @@ void test_image_scaling(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t o
         SR_PIXEL_MAGENTA
     };
 
-    const int16_t scale = 8;
-    const int16_t size = scaling_image_width * scale;
-    const int16_t gap = 4;
+    // 1:1 plus scaled copies. 3x and 5x are whole-number scales whose UV step
+    // isn't exact in fixed point, so they catch uneven texel widths; 8x is exact.
+    static const int16_t scales[] = { 1, 3, 5, 8 };
+    const int16_t scale_count = sizeof(scales) / sizeof(scales[0]);
+    const int16_t max_size = scaling_image_height * scales[scale_count - 1];
+    // Room for the rulers (2px + 1px spacing) on the top and left of each copy.
+    const int16_t gap = 6;
 
     int16_t x = backbuffer->scissor_x0 + gap + SR_FIXED_TO_INT32(ox);
     int16_t y = backbuffer->scissor_y0 + gap + SR_FIXED_TO_INT32(oy);
@@ -575,12 +579,32 @@ void test_image_scaling(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t o
     };
     for (uint16_t i = 0; i < 3; ++i)
     {
-        int16_t row_y = y + i * (size + gap);
-        // Bitmaps only draw set bits, so give them a contrasting backing.
-        sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, x, row_y, scaling_image_width, scaling_image_height, SR_PIXEL_BLACK);
-        sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, x + scaling_image_width + gap, row_y, size, size, SR_PIXEL_BLACK);
-        sr_draw_image(backbuffer, SR_CLIP_CHECKED_NONE, x, row_y, scaling_image_width, scaling_image_height, images[i], SR_PIXEL_WHITE);
-        sr_draw_image(backbuffer, SR_CLIP_CHECKED_NONE, x + scaling_image_width + gap, row_y, size, size, images[i], SR_PIXEL_WHITE);
+        int16_t image_x = x;
+        int16_t image_y = y + i * (max_size + gap);
+        for (int16_t s = 0; s < scale_count; ++s)
+        {
+            int16_t scale = scales[s];
+            int16_t w = scaling_image_width * scale;
+            int16_t h = scaling_image_height * scale;
+
+            // Rulers: bands one texel long, alternating colour; every texel
+            // boundary in the scaled copy should line up with a band change.
+            if (scale > 1)
+            {
+                for (int16_t t = 0; t < scaling_image_width; ++t)
+                {
+                    sr_pixel_t band = (t & 1) ? SR_PIXEL_YELLOW : SR_PIXEL_RED;
+                    sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, image_x + t * scale, image_y - 3, scale, 2, band);
+                    sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, image_x - 3, image_y + t * scale, 2, scale, band);
+                }
+            }
+
+            // Bitmaps only draw set bits, so give them a contrasting backing.
+            sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, image_x, image_y, w, h, SR_PIXEL_BLACK);
+            sr_draw_image(backbuffer, SR_CLIP_CHECKED_NONE, image_x, image_y, w, h, images[i], SR_PIXEL_WHITE);
+
+            image_x += w + gap;
+        }
     }
     #undef scaling_image_width
     #undef scaling_image_height
