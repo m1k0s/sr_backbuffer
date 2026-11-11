@@ -2291,9 +2291,19 @@ static void sr_draw_aa_line_noclip(sr_backbuffer_t* backbuffer, uint16_t checked
 
     sr_fixed_t error = 0;
 
+    // The step is rounded up so the minor axis advances exactly dy (or dx) times
+    // by the end of the line; truncating left it one step short of the endpoint
+    // whenever the ratio wasn't exact. The total overshoot stays below one step
+    // because the major axis length is far less than 1 << SR_FIXED_SHIFT.
+    //
+    // Each step also blends a neighbour pixel one minor-axis step further on.
+    // It is skipped at intensity level 0 and when it falls outside the scissor
+    // (the main pixel is always inside, as the clipped endpoints are).
+
     if (dx > dy)
     {
-        sr_fixed_t adjust = SR_INT32_TO_FIXED(dy) / dx;
+        sr_fixed_t adjust = (SR_INT32_TO_FIXED(dy) + dx - 1) / dx;
+        int16_t y = y0;
 
         while (x0 != x1)
         {
@@ -2301,21 +2311,28 @@ static void sr_draw_aa_line_noclip(sr_backbuffer_t* backbuffer, uint16_t checked
             if (error >= SR_FIXED_1)
             {
                 buffer += pitch;
+                y += sy;
                 error -= SR_FIXED_1;
             }
             x0 += sx;
             buffer += pixel;
 
-            assert(error > -SR_FIXED_1 && error < SR_FIXED_1);
+            assert(error >= 0 && error < SR_FIXED_1);
+            assert(y >= backbuffer->scissor_y0 && y <= backbuffer->scissor_y1);
             uint32_t e1 = ((error & (SR_FIXED_1 - 1)) * SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS) >> SR_FIXED_SHIFT;
             uint32_t e0 = SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS - 1 - e1;
             *(sr_pixel_t*)buffer = sr_pack_aa_pixel_blend(aa_color, e0, *(sr_pixel_t*)buffer);
-            *(sr_pixel_t*)(buffer + pitch) = sr_pack_aa_pixel_blend(aa_color, e1, *(sr_pixel_t*)(buffer + pitch));
+            int16_t y_neighbour = y + sy;
+            if (e1 != 0 && y_neighbour >= backbuffer->scissor_y0 && y_neighbour <= backbuffer->scissor_y1)
+            {
+                *(sr_pixel_t*)(buffer + pitch) = sr_pack_aa_pixel_blend(aa_color, e1, *(sr_pixel_t*)(buffer + pitch));
+            }
         }
     }
     else
     {
-        sr_fixed_t adjust = SR_INT32_TO_FIXED(dx) / dy;
+        sr_fixed_t adjust = (SR_INT32_TO_FIXED(dx) + dy - 1) / dy;
+        int16_t x = x0;
 
         while (y0 != y1)
         {
@@ -2323,16 +2340,22 @@ static void sr_draw_aa_line_noclip(sr_backbuffer_t* backbuffer, uint16_t checked
             if (error >= SR_FIXED_1)
             {
                 buffer += pixel;
+                x += sx;
                 error -= SR_FIXED_1;
             }
             y0 += sy;
             buffer += pitch;
 
-            assert(error > -SR_FIXED_1 && error < SR_FIXED_1);
+            assert(error >= 0 && error < SR_FIXED_1);
+            assert(x >= backbuffer->scissor_x0 && x <= backbuffer->scissor_x1);
             uint32_t e1 = ((error & (SR_FIXED_1 - 1)) * SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS) >> SR_FIXED_SHIFT;
             uint32_t e0 = SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS - 1 - e1;
             *(sr_pixel_t*)buffer = sr_pack_aa_pixel_blend(aa_color, e0, *(sr_pixel_t*)buffer);
-            *(sr_pixel_t*)(buffer + pixel) = sr_pack_aa_pixel_blend(aa_color, e1, *(sr_pixel_t*)(buffer + pixel));
+            int16_t x_neighbour = x + sx;
+            if (e1 != 0 && x_neighbour >= backbuffer->scissor_x0 && x_neighbour <= backbuffer->scissor_x1)
+            {
+                *(sr_pixel_t*)(buffer + pixel) = sr_pack_aa_pixel_blend(aa_color, e1, *(sr_pixel_t*)(buffer + pixel));
+            }
         }
     }
 }
