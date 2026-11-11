@@ -1,13 +1,13 @@
 #include "nuklear_backbuffer.h"
 
 #define NK_INV_SQRT maths_reciprocal_sqrt_float
-inline float maths_reciprocal_sqrt_float(float n)
+static inline float maths_reciprocal_sqrt_float(float n)
 {
     return SR_FIXED_TO_FLOAT(sr_maths_reciprocal_sqrt(SR_FLOAT_TO_FIXED(n)));
 }
 
 #define NK_SIN maths_trig_float_sin
-inline float maths_trig_float_sin(float a)
+static inline float maths_trig_float_sin(float a)
 {
     sr_fixed_t sina;
     sr_fixed_t cosa;
@@ -16,7 +16,7 @@ inline float maths_trig_float_sin(float a)
 }
 
 #define NK_COS maths_trig_float_cos
-inline float maths_trig_float_cos(float a)
+static inline float maths_trig_float_cos(float a)
 {
     sr_fixed_t sina;
     sr_fixed_t cosa;
