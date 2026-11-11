@@ -17,6 +17,7 @@ void test_pixmap(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, 
 void test_image_scaling(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t oy);
 void test_aa_lines(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t oy);
 void test_scissor_overhang(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t oy);
+void test_text_overhang(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t oy);
 void test_3d(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy);
 
 #ifdef  __cplusplus

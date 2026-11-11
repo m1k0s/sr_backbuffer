@@ -1,5 +1,7 @@
 #include "sr_backbuffer.h"
 #include "fonts/proggy_clean_8pt_7b.h"
+#include "fonts/free_serif_9pt_7b.h"
+#include "fonts/noto_sans_regular_9pt_7b.h"
 #include <stdarg.h>
 #include <stdint.h>
 #include <string.h>
@@ -795,6 +797,105 @@ void test_scissor_overhang(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_
             case 1: sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, l, t, w, w, SR_PIXEL_RED); break;
             // Circle overhanging all four sides: should fill the box minus its corners.
             default: sr_fill_circle(backbuffer, SR_CLIP_CHECKED_NONE, l, t, w, w, SR_PIXEL_RED); break;
+        }
+    }
+
+    backbuffer->scissor_x0 = scissor_x0;
+    backbuffer->scissor_y0 = scissor_y0;
+    backbuffer->scissor_x1 = scissor_x1;
+    backbuffer->scissor_y1 = scissor_y1;
+}
+
+void test_text_overhang(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t oy)
+{
+    // Each box sets its own scissor; restore the caller's afterwards.
+    const int16_t scissor_x0 = backbuffer->scissor_x0;
+    const int16_t scissor_y0 = backbuffer->scissor_y0;
+    const int16_t scissor_x1 = backbuffer->scissor_x1;
+    const int16_t scissor_y1 = backbuffer->scissor_y1;
+
+    // Glyphs whose pixels reach outside their layout box:
+    // noto 'j' starts 1 pixel left of the cursor and 'f' ends 1 pixel past its
+    // advance; serif 'g' ends 2 pixels past its advance.
+    const struct
+    {
+        const sr_font_t* font;
+        const char* text;
+    } cases[2] = {
+        { noto_sans_regular_9pt_7b(), "jaf" },
+        { free_serif_9pt_7b(), "fig" },
+    };
+
+    const int16_t gap = 6;
+
+    int16_t x = scissor_x1 - 6 - 100 + 1 + SR_FIXED_TO_INT32(ox);
+    int16_t y = scissor_y1 - 6 - 34 - gap - 24 + 1 + SR_FIXED_TO_INT32(oy);
+
+    for (int16_t box = 0; box < 2; ++box)
+    {
+        const sr_font_t* font = cases[box].font;
+        const char* text = cases[box].text;
+        uint32_t length = (uint32_t)strlen(text);
+
+        int16_t w;
+        int16_t h;
+        sr_font_text_size(font, length, text, &w, &h);
+
+        int16_t bx0 = x;
+        int16_t by0 = y;
+        int16_t bx1 = bx0 + w - 1;
+        int16_t by1 = by0 + h - 1;
+        x += w + 2 + gap;
+
+        // Guard frame and background are drawn with the caller's scissor.
+        backbuffer->scissor_x0 = scissor_x0;
+        backbuffer->scissor_y0 = scissor_y0;
+        backbuffer->scissor_x1 = scissor_x1;
+        backbuffer->scissor_y1 = scissor_y1;
+        sr_draw_rect(backbuffer, SR_CLIP_CHECKED_NONE, bx0 - 1, by0 - 1, w + 2, h + 2, SR_PIXEL_GREEN);
+        sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, bx0, by0, w, h, SR_PIXEL_BLACK);
+
+        // Box scissor, intersected with the caller's so we never draw outside it.
+        int16_t ix0 = bx0 > scissor_x0 ? bx0 : scissor_x0;
+        int16_t iy0 = by0 > scissor_y0 ? by0 : scissor_y0;
+        int16_t ix1 = bx1 < scissor_x1 ? bx1 : scissor_x1;
+        int16_t iy1 = by1 < scissor_y1 ? by1 : scissor_y1;
+        if (ix0 > ix1 || iy0 > iy1) { continue; }
+        backbuffer->scissor_x0 = ix0;
+        backbuffer->scissor_y0 = iy0;
+        backbuffer->scissor_x1 = ix1;
+        backbuffer->scissor_y1 = iy1;
+
+        // The scissor matches the text's layout box exactly, so sr_draw_text
+        // takes its unclipped path; overhanging glyph pixels must still stay
+        // inside the box and never touch the guard frame.
+        sr_draw_text(backbuffer, SR_CLIP_CHECKED_NONE, length, text, bx0, by0 + font->baseline, 0, 0, font, SR_PIXEL_WHITE);
+
+        // Read the guard frame back (where it lies inside the caller's scissor).
+        // Disabled by default as it costs a full perimeter read every frame.
+        if (/* DISABLES CODE */ (false))
+        {
+            bool frame_ok = true;
+            for (int16_t fy = by0 - 1; fy <= by1 + 1; ++fy)
+            {
+                for (int16_t fx = bx0 - 1; fx <= bx1 + 1; ++fx)
+                {
+                    bool on_frame = fx == bx0 - 1 || fx == bx1 + 1 || fy == by0 - 1 || fy == by1 + 1;
+                    if (!on_frame) { continue; }
+                    if (fx < scissor_x0 || fx > scissor_x1 || fy < scissor_y0 || fy > scissor_y1) { continue; }
+                    sr_pixel_t p = *(sr_pixel_t*)(backbuffer->buffer + backbuffer->pitch * fy + sizeof(sr_pixel_t) * fx);
+                    if (p != SR_PIXEL_GREEN) { frame_ok = false; }
+                }
+            }
+            if (!frame_ok)
+            {
+                backbuffer->scissor_x0 = scissor_x0;
+                backbuffer->scissor_y0 = scissor_y0;
+                backbuffer->scissor_x1 = scissor_x1;
+                backbuffer->scissor_y1 = scissor_y1;
+                sr_draw_rect(backbuffer, SR_CLIP_CHECKED_NONE, bx0 - 1, by0 - 1, w + 2, h + 2, SR_PIXEL_RED);
+                sr_draw_rect(backbuffer, SR_CLIP_CHECKED_NONE, bx0 - 2, by0 - 2, w + 4, h + 4, SR_PIXEL_RED);
+            }
         }
     }
 

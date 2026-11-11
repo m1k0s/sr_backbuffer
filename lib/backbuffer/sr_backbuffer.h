@@ -615,7 +615,18 @@ typedef struct
 #endif
 
 /**
- *  Calculate the width & height of (potentially multi-line) text for a particulare font.
+ *  Calculate the width & height of (potentially multi-line) text for a particular font.
+ *
+ *  The result is the text's typographic (layout) box, not its ink (glyph pixel) bounds:
+ *  - the width is the widest line's sum of glyph x_advance values;
+ *  - the height is the number of lines times the font's y_advance.
+ *
+ *  This is the box to use for positioning, alignment and cursor placement. Glyph
+ *  pixels are not guaranteed to lie inside it: a glyph may start left of the cursor
+ *  (negative x_offset), extend past its advance (x_offset + width > x_advance), or
+ *  reach above the baseline offset or below the line. Don't use this box as a bound
+ *  for what will be drawn (e.g. to skip clipping); sr_draw_text clips each glyph on
+ *  its own rect for this reason.
  *  @todo Add UTF-8 support; currently only supports latin1.
  *  @param font the font.
  *  @param length   the text length.
@@ -3978,37 +3989,28 @@ void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint32_t length
         backbuffer->scissor_y0 = y0 < scissor_y0 ? scissor_y0 : y0;
         backbuffer->scissor_x1 = x1_ > scissor_x1 ? scissor_x1 : x1_;
         backbuffer->scissor_y1 = y1_ > scissor_y1 ? scissor_y1 : y1_;
+
+        // The caller's checked mask refers to the original scissor, not the shrunk one.
+        checked = SR_CLIP_CHECKED_NONE;
     }
 
     assert(text != NULL);
 
     int16_t x_start = x0;
-    int16_t x1 = x0 + w_actual - 1;
-    int16_t y1 = y0 + h_actual - 1;
+    int16_t x1;
+    int16_t y1;
 
-    uint16_t clip = sr_scissor_test_rect(backbuffer, &checked, x0, y0, x1, y1);
-    if (clip == SR_CLIP_REJECTED) { goto done; }
-
+    // Clipping is decided per glyph by the clipped blits (which fall through to
+    // their noclip versions when a glyph is fully inside): glyphs may draw outside
+    // the layout box from sr_font_text_size (negative x_offset, or wider than
+    // x_advance), so the layout box can't be used to skip clipping.
     assert(font->format >= 0 && font->format < 3);
-    sr_blit_image_t blit_glyph;
-    if (clip != SR_CLIP_CHECKED_NONE)
-    {
-        static sr_blit_image_t blit_image[3] = {
-            &sr_blit_pixmap,
-            &sr_blit_bitmap_lsb,
-            &sr_blit_bitmap_msb,
-        };
-        blit_glyph = blit_image[font->format];
-    }
-    else
-    {
-        static sr_blit_image_t blit_image_noclip[3] = {
-            &sr_blit_pixmap_noclip,
-            &sr_blit_bitmap_lsb_noclip,
-            &sr_blit_bitmap_msb_noclip,
-        };
-        blit_glyph = blit_image_noclip[font->format];
-    }
+    static sr_blit_image_t blit_image[3] = {
+        &sr_blit_pixmap,
+        &sr_blit_bitmap_lsb,
+        &sr_blit_bitmap_msb,
+    };
+    sr_blit_image_t blit_glyph = blit_image[font->format];
 
     sr_backbuffer_t image = { 0 };
     switch (font->format)
@@ -4069,6 +4071,12 @@ void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint32_t length
             continue;
         }
 
+        if (glyph->width == 0 || glyph->height == 0)
+        {
+            x += glyph->x_advance;
+            continue;
+        }
+
         x1 = glyph->width - 1;
         y1 = glyph->height - 1;
 
@@ -4103,7 +4111,6 @@ void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint32_t length
         x += glyph->x_advance;
     }
 
-done:
     if (restore_scissor)
     {
         backbuffer->scissor_x0 = scissor_x0;
