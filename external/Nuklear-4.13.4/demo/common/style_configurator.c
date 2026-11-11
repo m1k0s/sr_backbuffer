@@ -61,7 +61,7 @@ style_vec2(struct nk_context* ctx, const char* name, struct nk_vec2* vec)
 {
 	char buffer[64];
 	nk_label(ctx, name, NK_TEXT_LEFT);
-	sprintf(buffer, "%.2f, %.2f", vec->x, vec->y);
+	snprintf(buffer, sizeof(buffer), "%.2f, %.2f", vec->x, vec->y);
 	if (nk_combo_begin_label(ctx, buffer, nk_vec2(200,200))) {
 		nk_layout_row_dynamic(ctx, 25, 1);
 		nk_property_float(ctx, "#X:", -100.0f, &vec->x, 100.0f, 1,0.5f);
