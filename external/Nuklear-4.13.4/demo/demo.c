@@ -6,6 +6,14 @@
 #include <time.h>
 #include "nuklear_backbuffer.h"
 
+/* nuklear.h only defines NK_ASSERT inside its NK_IMPLEMENTATION section, but the
+ * demo sources use it too. Defining it here (after the declarations, so
+ * nuklear_backbuffer.c's implementation include sees the same definition)
+ * keeps the demo sources unmodified. */
+#ifndef NK_ASSERT
+  #include <assert.h>
+  #define NK_ASSERT(expr) assert(expr)
+#endif
 
 /* ===============================================================
  *
