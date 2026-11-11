@@ -3561,8 +3561,9 @@ static void sr_interpolate_scanline_UV_pixmap_bilinear(sr_backbuffer_t* backbuff
     src0 += src_pitch * sy0;
     uint8_t* src1 = (sy0 < pixmap->scissor_y1) ? src0 + src_pitch : src0;
 
-    uint16_t v0 = (sy >> 8) & 0xff;
-    uint16_t v1 = 0xff - v0;
+    // 8-bit fractional parts (0..255); weights are out of 256 so each pair sums to 256
+    uint16_t v0 = (uint16_t)((sy >> (SR_FIXED_SHIFT - 8)) & 0xff);
+    uint16_t v1 = 256 - v0;
 
     sr_pixel_t* p0 = (sr_pixel_t*)src0;
     sr_pixel_t* p1 = (sr_pixel_t*)src1;
@@ -3592,17 +3593,18 @@ static void sr_interpolate_scanline_UV_pixmap_bilinear(sr_backbuffer_t* backbuff
         sr_unpack_pixel(p10, &r10, &g10, &b10);
         sr_unpack_pixel(p11, &r11, &g11, &b11);
 
-        uint16_t h0 = (sx >> 8) & 0xff;
-        uint16_t h1 = 0xff - h0;
+        uint16_t h0 = (uint16_t)((sx >> (SR_FIXED_SHIFT - 8)) & 0xff);
+        uint16_t h1 = 256 - h0;
 
+        // w00 + w01 + w10 + w11 == 65536; +0x8000 rounds to nearest
         uint32_t w00 = (uint32_t)h1 * v1;
         uint32_t w01 = (uint32_t)h0 * v1;
         uint32_t w10 = (uint32_t)h1 * v0;
         uint32_t w11 = (uint32_t)h0 * v0;
 
-        uint8_t r_ = (uint8_t)(((uint32_t)r00 * w00 + (uint32_t)r01 * w01 + (uint32_t)r10 * w10 + (uint32_t)r11 * w11) >> 16);
-        uint8_t g_ = (uint8_t)(((uint32_t)g00 * w00 + (uint32_t)g01 * w01 + (uint32_t)g10 * w10 + (uint32_t)g11 * w11) >> 16);
-        uint8_t b_ = (uint8_t)(((uint32_t)b00 * w00 + (uint32_t)b01 * w01 + (uint32_t)b10 * w10 + (uint32_t)b11 * w11) >> 16);
+        uint8_t r_ = (uint8_t)(((uint32_t)r00 * w00 + (uint32_t)r01 * w01 + (uint32_t)r10 * w10 + (uint32_t)r11 * w11 + 0x8000) >> 16);
+        uint8_t g_ = (uint8_t)(((uint32_t)g00 * w00 + (uint32_t)g01 * w01 + (uint32_t)g10 * w10 + (uint32_t)g11 * w11 + 0x8000) >> 16);
+        uint8_t b_ = (uint8_t)(((uint32_t)b00 * w00 + (uint32_t)b01 * w01 + (uint32_t)b10 * w10 + (uint32_t)b11 * w11 + 0x8000) >> 16);
 
         *(sr_pixel_t*)buffer = sr_pack_pixel(r_, g_, b_);
     }
