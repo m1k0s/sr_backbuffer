@@ -1,6 +1,8 @@
 #include <assert.h>
 #include "sdl_display.h"
 
+#define TEST_BIG_PIXELS 0
+
 typedef struct {
     SDL_Window* window;
     SDL_Renderer* renderer;
@@ -70,13 +72,23 @@ sr_display_t* sdl_display_create(const char* name, uint16_t width, uint16_t heig
     SDL_SetHint(SDL_HINT_VIDEO_HIGHDPI_DISABLED, "0");
     SDL_Init(SDL_INIT_VIDEO);
 
+#if TEST_BIG_PIXELS
+    width *= 2;
+    height *= 2;
+#endif
+
     sdl_display->window = SDL_CreateWindow(name, SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, width, height, SDL_WINDOW_RESIZABLE | SDL_WINDOW_SHOWN | SDL_WINDOW_ALLOW_HIGHDPI);
     assert(sdl_display->window != NULL);
     SDL_SetWindowMinimumSize(sdl_display->window, width, height);
 
+#if TEST_BIG_PIXELS
+    width /= 2;
+    height /= 2;
+#endif
+
     sdl_display->renderer = SDL_CreateRenderer(sdl_display->window, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
     assert(sdl_display->renderer != NULL);
-    
+
     int render_width;
     int render_height;
     SDL_GetRendererOutputSize(sdl_display->renderer, &render_width, &render_height);
