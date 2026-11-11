@@ -1455,7 +1455,8 @@ typedef struct
     sr_fixed_t da_dy[SR_ATTRIBUTES_MAX_SIZE];   ///< da / dy;
 } sr_gradients_t;
 
-static sr_fixed_t sr_gradients_initialize(sr_gradients_t* gradients, uint16_t n, const sr_fixed_t *top, const sr_fixed_t *middle, const sr_fixed_t *bottom)
+// Returns the triangle's handedness: 1 or -1, or 0 if it is degenerate.
+static int16_t sr_gradients_initialize(sr_gradients_t* gradients, uint16_t n, const sr_fixed_t *top, const sr_fixed_t *middle, const sr_fixed_t *bottom)
 {
     assert(gradients != NULL);
     assert(n >= 2);
@@ -1468,7 +1469,11 @@ static sr_fixed_t sr_gradients_initialize(sr_gradients_t* gradients, uint16_t n,
     sr_fixed_t x1_x2 = middle[0] - bottom[0];
     sr_fixed_t y1_y2 = middle[1] - bottom[1];
 
-    sr_fixed_t area = SR_FIXED_MUL(x1_x2, y0_y2) - SR_FIXED_MUL(x0_x2, y1_y2);
+    // Cross products are kept in 64 bits at full (28 fraction bit) precision: in
+    // 18.14 they overflow once a product passes ~131k (e.g. a 320x480 triangle's
+    // area, or an attribute delta of 1024 over 128 pixels). Dividing a 28 fraction
+    // bit numerator by the 14 fraction bit area yields the 18.14 gradient directly.
+    int64_t area = ((int64_t)x1_x2 * y0_y2 - (int64_t)x0_x2 * y1_y2) >> SR_FIXED_SHIFT;
 
     const sr_fixed_t epsilon = SR_FLOAT_TO_FIXED(1.0f / 256.0f);
     if (-epsilon < area && area < epsilon)
@@ -1483,8 +1488,8 @@ static sr_fixed_t sr_gradients_initialize(sr_gradients_t* gradients, uint16_t n,
         middle += 2;
         bottom += 2;
 
-        sr_fixed_t dx = area;
-        sr_fixed_t dy = -area;
+        int64_t dx = area;
+        int64_t dy = -area;
 
         assert(n < SR_ATTRIBUTES_MAX_SIZE);
         sr_fixed_t* da_dx = gradients->da_dx;
@@ -1496,12 +1501,13 @@ static sr_fixed_t sr_gradients_initialize(sr_gradients_t* gradients, uint16_t n,
             sr_fixed_t a2 = *bottom++;
             sr_fixed_t a0_a2 = a0 - a2;
             sr_fixed_t a1_a2 = a1 - a2;
-            *da_dx++ = SR_FIXED_DIV(SR_FIXED_MUL(a1_a2, y0_y2) - SR_FIXED_MUL(a0_a2, y1_y2), dx);
-            *da_dy++ = SR_FIXED_DIV(SR_FIXED_MUL(a1_a2, x0_x2) - SR_FIXED_MUL(a0_a2, x1_x2), dy);
+            *da_dx++ = (sr_fixed_t)(((int64_t)a1_a2 * y0_y2 - (int64_t)a0_a2 * y1_y2) / dx);
+            *da_dy++ = (sr_fixed_t)(((int64_t)a1_a2 * x0_x2 - (int64_t)a0_a2 * x1_x2) / dy);
         }
     }
 
-    return area;
+    // Only the sign (triangle handedness) and zero (degenerate) are needed.
+    return area > 0 ? 1 : -1;
 }
 
 typedef int32_t sr_fixed_28_4_t;
@@ -3260,7 +3266,7 @@ static void sr_interpolate_triangle_noclip(sr_backbuffer_t* backbuffer, uint16_t
     if (v2[1] < v1[1]) { const sr_fixed_t* t = v1; v1 = v2; v2 = t; }
 
     sr_gradients_t gradients;
-    sr_fixed_t area = sr_gradients_initialize(&gradients, n, v0, v1, v2);
+    int16_t area = sr_gradients_initialize(&gradients, n, v0, v1, v2);
     if (area == 0)
     {
         return;
