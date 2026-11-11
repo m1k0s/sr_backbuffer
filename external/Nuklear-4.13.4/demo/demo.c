@@ -66,6 +66,16 @@
 void demo(struct nk_context *ctx, struct nk_colorf *bg)
 {
     /* GUI */
+    #ifdef INCLUDE_CONFIGURATOR
+    static struct nk_color color_table[NK_COLOR_COUNT];
+    static nk_bool configurator_init = nk_false;
+    if (configurator_init == nk_false)
+    {
+        configurator_init = nk_true;
+        memcpy(color_table, nk_backbuffer_default_color_style(), sizeof(color_table));
+    }
+    #endif
+
     if (nk_begin(ctx, "Demo", nk_rect(50, 50, 230, 250),
         NK_WINDOW_BORDER|NK_WINDOW_MOVABLE|NK_WINDOW_SCALABLE|
         NK_WINDOW_MINIMIZABLE|NK_WINDOW_TITLE))

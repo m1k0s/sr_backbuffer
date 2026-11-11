@@ -156,3 +156,8 @@ NK_API void nk_backbuffer_font(struct nk_user_font* user_font, const sr_font_t* 
 
 #define NK_IMPLEMENTATION
 #include "nuklear.h"
+
+NK_API const struct nk_color* nk_backbuffer_default_color_style(void)
+{
+    return nk_default_color_style;
+}
