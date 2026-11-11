@@ -488,3 +488,100 @@ void test_pixmap(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, 
     y += SR_FIXED_TO_INT32(130 * cosa) - h / 2;
     sr_draw_image(backbuffer, SR_CLIP_CHECKED_NONE, x, y, w, h, pixmap, SR_PIXEL_WHITE);
 }
+
+/**
+ *  Draw a 4x4 pixmap, LSB bitmap and MSB (packed) bitmap at 1:1 and scaled 8x.
+ *  Each source texel should become an exact 8x8 square; uneven column/row widths
+ *  (especially a thin last column or row) mean the scaled UV mapping is off.
+ */
+void test_image_scaling(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t oy)
+{
+    #define scaling_image_width 4
+    #define scaling_image_height 4
+    // A distinct colour per texel so every edge is visible.
+    static const sr_pixel_t gradient_pixmap[] PROGMEM = {
+        sr_pack_pixel(  0,   0, 255), sr_pack_pixel( 85,   0, 215), sr_pack_pixel(170,   0, 175), sr_pack_pixel(255,   0, 135),
+        sr_pack_pixel(  0,  85, 215), sr_pack_pixel( 85,  85, 175), sr_pack_pixel(170,  85, 135), sr_pack_pixel(255,  85,  95),
+        sr_pack_pixel(  0, 170, 175), sr_pack_pixel( 85, 170, 135), sr_pack_pixel(170, 170,  95), sr_pack_pixel(255, 170,  55),
+        sr_pack_pixel(  0, 255, 135), sr_pack_pixel( 85, 255,  95), sr_pack_pixel(170, 255,  55), sr_pack_pixel(255, 255,  15),
+    };
+    static const sr_backbuffer_t gradient_backbuffer PROGMEM = {
+        (uint8_t *)gradient_pixmap,
+        scaling_image_width,
+        scaling_image_height,
+        scaling_image_width * sizeof(gradient_pixmap[0]),
+        0,
+        0,
+        scaling_image_width - 1,
+        scaling_image_height - 1,
+        (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_external),
+        { { 0 }, NULL, NULL },
+        { { 0 }, NULL, NULL },
+        SR_PIXEL_MAGENTA
+    };
+    // Checkerboard; LSB rows are byte padded (bit 0 is x = 0).
+    static const uint8_t checkerboard_lsb_bitmap[] PROGMEM = {
+        0x05,
+        0x0a,
+        0x05,
+        0x0a,
+    };
+    static const sr_backbuffer_t checkerboard_lsb_backbuffer PROGMEM = {
+        (uint8_t *)checkerboard_lsb_bitmap,
+        scaling_image_width,
+        scaling_image_height,
+        (scaling_image_width + 7) / 8,
+        0,
+        0,
+        scaling_image_width - 1,
+        scaling_image_height - 1,
+        (sr_backbuffer_type_t)(sr_backbuffer_type_bitmap | sr_backbuffer_type_external),
+        { { 0 }, NULL, NULL },
+        { { 0 }, NULL, NULL },
+        SR_PIXEL_MAGENTA
+    };
+    // Same checkerboard; MSB rows are packed back to back (pitch in bits).
+    static const uint8_t checkerboard_msb_bitmap[] PROGMEM = {
+        0xa5,
+        0xa5,
+    };
+    static const sr_backbuffer_t checkerboard_msb_backbuffer PROGMEM = {
+        (uint8_t *)checkerboard_msb_bitmap,
+        scaling_image_width,
+        scaling_image_height,
+        scaling_image_width,
+        0,
+        0,
+        scaling_image_width - 1,
+        scaling_image_height - 1,
+        (sr_backbuffer_type_t)(sr_backbuffer_type_bitmap | sr_backbuffer_type_bitmap_msb | sr_backbuffer_type_external),
+        { { 0 }, NULL, NULL },
+        { { 0 }, NULL, NULL },
+        SR_PIXEL_MAGENTA
+    };
+
+    const int16_t scale = 8;
+    const int16_t size = scaling_image_width * scale;
+    const int16_t gap = 4;
+
+    int16_t x = backbuffer->scissor_x0 + gap + SR_FIXED_TO_INT32(ox);
+    int16_t y = backbuffer->scissor_y0 + gap + SR_FIXED_TO_INT32(oy);
+
+    // sr_draw_image does not write to the source image.
+    sr_backbuffer_t* images[3] = {
+        (sr_backbuffer_t*)&gradient_backbuffer,
+        (sr_backbuffer_t*)&checkerboard_lsb_backbuffer,
+        (sr_backbuffer_t*)&checkerboard_msb_backbuffer,
+    };
+    for (uint16_t i = 0; i < 3; ++i)
+    {
+        int16_t row_y = y + i * (size + gap);
+        // Bitmaps only draw set bits, so give them a contrasting backing.
+        sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, x, row_y, scaling_image_width, scaling_image_height, SR_PIXEL_BLACK);
+        sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, x + scaling_image_width + gap, row_y, size, size, SR_PIXEL_BLACK);
+        sr_draw_image(backbuffer, SR_CLIP_CHECKED_NONE, x, row_y, scaling_image_width, scaling_image_height, images[i], SR_PIXEL_WHITE);
+        sr_draw_image(backbuffer, SR_CLIP_CHECKED_NONE, x + scaling_image_width + gap, row_y, size, size, images[i], SR_PIXEL_WHITE);
+    }
+    #undef scaling_image_width
+    #undef scaling_image_height
+}
