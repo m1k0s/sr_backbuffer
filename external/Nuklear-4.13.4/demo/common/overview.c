@@ -687,7 +687,7 @@ overview(struct nk_context *ctx)
                 nk_layout_row_dynamic(ctx, 12, 1);
                 nk_label(ctx, "Use this to subdivide spaces visually", NK_TEXT_LEFT);
                 nk_layout_row_dynamic(ctx, 4, 1);
-                nk_rule_horizontal(ctx, nk_white, nk_true);
+                nk_rule_horizontal(ctx, nk_rgb(255, 255, 255), nk_true);
                 nk_layout_row_dynamic(ctx, 75, 1);
                 nk_label_wrap(ctx, "Best used in 'Card'-like layouts, with a bigger title font on top. Takes on the size of the previous layout definition. Rounding optional.");
                 nk_tree_pop(ctx);
@@ -956,7 +956,7 @@ overview(struct nk_context *ctx)
                     nk_tooltip_offset(ctx, text_buf, (enum nk_tooltip_pos)cur_pos, offset);
                 }
                 nk_layout_row_dynamic(ctx, 1, 1);
-                nk_rule_horizontal(ctx, nk_white, nk_true);
+                nk_rule_horizontal(ctx, nk_rgb(255, 255, 255), nk_true);
                 nk_layout_row_dynamic(ctx, 30, 2);
                 nk_label(ctx, "custom tooltip text:", NK_TEXT_LEFT);
                 nk_edit_string_zero_terminated(ctx, NK_EDIT_SIMPLE, text_buf, sizeof(text_buf), nk_filter_default);
