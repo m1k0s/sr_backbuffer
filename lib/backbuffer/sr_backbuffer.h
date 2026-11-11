@@ -82,7 +82,7 @@ typedef int32_t sr_fixed_t;
  *  @param b    the denominator.
  *  @return the division result.
  */
-#define SR_FIXED_DIV(a, b) ((sr_fixed_t)(((int64_t)(a) << SR_FIXED_SHIFT) / (int64_t)(b)))
+#define SR_FIXED_DIV(a, b) ((sr_fixed_t)(((int64_t)(a) * ((int64_t)1 << SR_FIXED_SHIFT)) / (int64_t)(b)))
 
 /**
  *  Fixed-point rounding down.
@@ -1556,8 +1556,10 @@ static int16_t sr_edge_initialize(sr_edge_t* e, uint16_t n, const sr_gradients_t
 
     sr_fixed_28_4_t dN = y1 - y0;
     sr_fixed_28_4_t dM = x1 - x0;
-    int32_t dN_ = (int32_t)dN << 4;
-    int32_t dM_ = (int32_t)dM << 4;
+    // Multiply rather than shift: dM is negative for left-leaning edges, and left
+    // shifting a negative value is undefined (the compiler emits a shift either way).
+    int32_t dN_ = (int32_t)dN * 16;
+    int32_t dM_ = (int32_t)dM * 16;
     int32_t initial_numerator = dM_ * y - (int32_t)dM * y0 + (int32_t)dN * x0 - 1 + dN_;
 
     int32_t x;
@@ -1571,8 +1573,8 @@ static int16_t sr_edge_initialize(sr_edge_t* e, uint16_t n, const sr_gradients_t
 
     if (n > 0)
     {
-  		sr_fixed_t y_prestep = SR_INT32_TO_FIXED(y) - (y0 << (SR_FIXED_SHIFT - 4));
-  		sr_fixed_t x_prestep = SR_INT32_TO_FIXED(x) - (x0 << (SR_FIXED_SHIFT - 4));
+  		sr_fixed_t y_prestep = SR_INT32_TO_FIXED(y) - y0 * (1 << (SR_FIXED_SHIFT - 4));
+  		sr_fixed_t x_prestep = SR_INT32_TO_FIXED(x) - x0 * (1 << (SR_FIXED_SHIFT - 4));
 
         assert(n < SR_ATTRIBUTES_MAX_SIZE);
 
