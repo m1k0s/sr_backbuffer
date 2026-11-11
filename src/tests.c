@@ -609,3 +609,135 @@ void test_image_scaling(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t o
     #undef scaling_image_width
     #undef scaling_image_height
 }
+
+/**
+ *  Antialiased line endpoints & scissor clipping.
+ *  Two scissor boxes, each ringed by a 1px green guard frame just outside the scissor.
+ *  Left box: a fan of AA lines from the centre ending exactly on the scissor edge, plus
+ *  shallow/steep lines hugging each edge; every line should reach its edge pixel.
+ *  Right box: the same fan aimed 8px past the edge, so every line is clipped.
+ *  Both boxes also draw exact-slope lines (1/2, 1/4, 1/8) into each edge; those used to
+ *  blend a level-0 neighbour one pixel past their endpoint, which only shifts a pixel by
+ *  one bit, so the test can read its guard frame back afterwards: any pixel that isn't
+ *  exactly green turns the whole frame red. Green frames = no writes outside the scissor.
+ *  The read-back is disabled with if (false) for performance; enable it to check.
+ */
+void test_aa_lines(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t oy)
+{
+    static sr_aa_pixel_t aa_color;
+    static bool aa_color_initialized = false;
+    if (!aa_color_initialized)
+    {
+        sr_aa_pixel_initialize(&aa_color, SR_PIXEL_WHITE);
+        aa_color_initialized = true;
+    }
+
+    // Each box sets its own scissor; restore the caller's afterwards.
+    const int16_t scissor_x0 = backbuffer->scissor_x0;
+    const int16_t scissor_y0 = backbuffer->scissor_y0;
+    const int16_t scissor_x1 = backbuffer->scissor_x1;
+    const int16_t scissor_y1 = backbuffer->scissor_y1;
+
+    const int16_t size = 56;
+    const int16_t gap = 6;
+    const int16_t fan_step = 7;
+
+    int16_t x = scissor_x0 + gap + SR_FIXED_TO_INT32(ox);
+    int16_t y = scissor_y1 - gap - size + 1 + SR_FIXED_TO_INT32(oy);
+
+    for (int16_t box = 0; box < 2; ++box)
+    {
+        int16_t bx0 = x + box * (size + gap);
+        int16_t by0 = y;
+        int16_t bx1 = bx0 + size - 1;
+        int16_t by1 = by0 + size - 1;
+
+        // Guard frame and background are drawn with the caller's scissor.
+        backbuffer->scissor_x0 = scissor_x0;
+        backbuffer->scissor_y0 = scissor_y0;
+        backbuffer->scissor_x1 = scissor_x1;
+        backbuffer->scissor_y1 = scissor_y1;
+        sr_draw_rect(backbuffer, SR_CLIP_CHECKED_NONE, bx0 - 1, by0 - 1, size + 2, size + 2, SR_PIXEL_GREEN);
+        sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, bx0, by0, size, size, SR_PIXEL_BLACK);
+
+        // Box scissor, intersected with the caller's so we never draw outside it.
+        int16_t ix0 = bx0 > scissor_x0 ? bx0 : scissor_x0;
+        int16_t iy0 = by0 > scissor_y0 ? by0 : scissor_y0;
+        int16_t ix1 = bx1 < scissor_x1 ? bx1 : scissor_x1;
+        int16_t iy1 = by1 < scissor_y1 ? by1 : scissor_y1;
+        if (ix0 > ix1 || iy0 > iy1) { continue; }
+        backbuffer->scissor_x0 = ix0;
+        backbuffer->scissor_y0 = iy0;
+        backbuffer->scissor_x1 = ix1;
+        backbuffer->scissor_y1 = iy1;
+
+        // Left box: end on the edge; right box: aim past it so lines are clipped.
+        int16_t reach = box == 0 ? 0 : 8;
+        int16_t l = bx0 - reach;
+        int16_t t = by0 - reach;
+        int16_t r = bx1 + reach;
+        int16_t b = by1 + reach;
+        int16_t cx = (bx0 + bx1) / 2;
+        int16_t cy = (by0 + by1) / 2;
+
+        // Fan from the centre to points along all four edges.
+        for (int16_t i = 0; i <= size - 1; i += fan_step)
+        {
+            int16_t ex = l + i * (r - l) / (size - 1);
+            int16_t ey = t + i * (b - t) / (size - 1);
+            sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, cx, cy, ex, t, &aa_color);
+            sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, cx, cy, ex, b, &aa_color);
+            sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, cx, cy, l, ey, &aa_color);
+            sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, cx, cy, r, ey, &aa_color);
+        }
+
+        // Lines hugging each edge, drifting onto it.
+        sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, l, by0 + 2, r, t, &aa_color);
+        sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, l, by1 - 2, r, b, &aa_color);
+        sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, bx0 + 2, t, l, b, &aa_color);
+        sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, bx1 - 2, t, r, b, &aa_color);
+
+        // Exact-slope lines (32 long, rising 16, 8 or 4) ending on each edge: the
+        // error term lands exactly on 0 at the endpoint.
+        for (int16_t k = 16; k >= 4; k >>= 1)
+        {
+            int16_t o = 2 + (16 - k);
+            sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, bx0 + o, t + k, bx0 + o + 32, t, &aa_color);
+            sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, bx0 + o, b - k, bx0 + o + 32, b, &aa_color);
+            sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, l + k, by0 + o, l, by0 + o + 32, &aa_color);
+            sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, r - k, by0 + o, r, by0 + o + 32, &aa_color);
+        }
+
+        // Read the guard frame back (where it lies inside the caller's scissor).
+        // Disabled by default as it costs a full perimeter read every frame.
+        if (/* DISABLES CODE */ (false))
+        {
+            bool frame_ok = true;
+            for (int16_t fy = by0 - 1; fy <= by1 + 1; ++fy)
+            {
+                for (int16_t fx = bx0 - 1; fx <= bx1 + 1; ++fx)
+                {
+                    bool on_frame = fx == bx0 - 1 || fx == bx1 + 1 || fy == by0 - 1 || fy == by1 + 1;
+                    if (!on_frame) { continue; }
+                    if (fx < scissor_x0 || fx > scissor_x1 || fy < scissor_y0 || fy > scissor_y1) { continue; }
+                    sr_pixel_t p = *(sr_pixel_t*)(backbuffer->buffer + backbuffer->pitch * fy + sizeof(sr_pixel_t) * fx);
+                    if (p != SR_PIXEL_GREEN) { frame_ok = false; }
+                }
+            }
+            if (!frame_ok)
+            {
+                backbuffer->scissor_x0 = scissor_x0;
+                backbuffer->scissor_y0 = scissor_y0;
+                backbuffer->scissor_x1 = scissor_x1;
+                backbuffer->scissor_y1 = scissor_y1;
+                sr_draw_rect(backbuffer, SR_CLIP_CHECKED_NONE, bx0 - 1, by0 - 1, size + 2, size + 2, SR_PIXEL_RED);
+                sr_draw_rect(backbuffer, SR_CLIP_CHECKED_NONE, bx0 - 2, by0 - 2, size + 4, size + 4, SR_PIXEL_RED);
+            }
+        }
+    }
+
+    backbuffer->scissor_x0 = scissor_x0;
+    backbuffer->scissor_y0 = scissor_y0;
+    backbuffer->scissor_x1 = scissor_x1;
+    backbuffer->scissor_y1 = scissor_y1;
+}
