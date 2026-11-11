@@ -904,3 +904,53 @@ void test_text_overhang(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t o
     backbuffer->scissor_x1 = scissor_x1;
     backbuffer->scissor_y1 = scissor_y1;
 }
+
+// Checkerboard from interpolated U/V texel coordinates: 256-texel cells.
+static void test_interpolate_scanline_UV_checker(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, uint16_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
+{
+    (void)data;
+    assert(backbuffer != NULL);
+    assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1 + 1);
+    assert(y0 >= backbuffer->scissor_y0 && y0 <= backbuffer->scissor_y1);
+    assert(n >= 2);
+    assert(a != NULL);
+    assert(a_step != NULL);
+
+    sr_pixel_t* dst = (sr_pixel_t*)(backbuffer->buffer + backbuffer->pitch * y0 + sizeof(sr_pixel_t) * x0);
+    sr_fixed_t u = a[0];
+    sr_fixed_t v = a[1];
+    for (; x0 < x1; ++x0, u += a_step[0], v += a_step[1])
+    {
+        int32_t cell = (SR_FIXED_TO_INT32(u) >> 8) ^ (SR_FIXED_TO_INT32(v) >> 8);
+        *dst++ = (cell & 1) != 0 ? SR_PIXEL_WHITE : SR_PIXEL_BLUE;
+    }
+}
+
+void test_large_gradients(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t oy)
+{
+    // A 96x96 box drawn as two interpolated triangles whose U/V attributes run at
+    // 32 texels per pixel (0..3072). Attribute delta times span is ~295k, well past
+    // the ~131k an 18.14 product can hold, so the gradient setup must not truncate
+    // its intermediate products: the result should be a regular 8 pixel checker.
+    const int16_t size = 96;
+    const int32_t texels_per_pixel = 32;
+
+    int16_t bx0 = backbuffer->scissor_x1 - 6 - size + 1 + SR_FIXED_TO_INT32(ox);
+    int16_t by0 = backbuffer->scissor_y0 + 6 + SR_FIXED_TO_INT32(oy);
+
+    sr_draw_rect(backbuffer, SR_CLIP_CHECKED_NONE, bx0 - 1, by0 - 1, size + 2, size + 2, SR_PIXEL_GREEN);
+
+    sr_fixed_t l = SR_INT32_TO_FIXED(bx0);
+    sr_fixed_t t = SR_INT32_TO_FIXED(by0);
+    sr_fixed_t r = SR_INT32_TO_FIXED(bx0 + size);
+    sr_fixed_t b = SR_INT32_TO_FIXED(by0 + size);
+    sr_fixed_t uv = SR_INT32_TO_FIXED(size * texels_per_pixel);
+
+    sr_fixed_t tl[4] = { l, t, 0, 0 };
+    sr_fixed_t tr[4] = { r, t, uv, 0 };
+    sr_fixed_t bl[4] = { l, b, 0, uv };
+    sr_fixed_t br[4] = { r, b, uv, uv };
+
+    sr_interpolate_triangle(backbuffer, SR_CLIP_CHECKED_NONE, 4, tl, tr, bl, &test_interpolate_scanline_UV_checker, (sr_handle_t){ .ptr = NULL });
+    sr_interpolate_triangle(backbuffer, SR_CLIP_CHECKED_NONE, 4, tr, br, bl, &test_interpolate_scanline_UV_checker, (sr_handle_t){ .ptr = NULL });
+}
