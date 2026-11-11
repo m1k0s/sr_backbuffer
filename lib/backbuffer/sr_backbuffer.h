@@ -632,7 +632,7 @@ typedef enum
 {
     sr_backbuffer_type_pixmap = 1 << 0,     ///< Backbuffer is a pixmap (one \ref sr_pixel_t per pixel).
     sr_backbuffer_type_bitmap = 1 << 1,     ///< Backbuffer is a bitmap (one bit per pixel).
-    sr_backbuffer_type_bitmap_msb = 1 << 6, ///< Flag indicating that the bitmap bit ordering is most to least significant.
+    sr_backbuffer_type_bitmap_msb = 1 << 6, ///< Flag indicating an Adafruit-GFX style packed bitmap: bits are ordered most to least significant, rows are packed back to back with no byte padding, and pitch is in bits (not bytes).
     sr_backbuffer_type_external = 1 << 7    ///< Flag indicating that the pixmap/bitmap allocation policy is external.
 } sr_backbuffer_type_t;
 
@@ -645,7 +645,7 @@ typedef struct
 
     uint16_t width;                         ///< The backbuffer width (pixels).
     uint16_t height;                        ///< The backbuffer height (pixels).
-    uint16_t pitch;                         ///< The backbuffer pitch (bytes).
+    uint16_t pitch;                         ///< The backbuffer pitch (bytes; bits for sr_backbuffer_type_bitmap_msb bitmaps).
 
     int16_t scissor_x0;                     ///< The backbuffer scissor top-left x coordinate.
     int16_t scissor_y0;                     ///< The backbuffer scissor top-left y coordinate.
@@ -3459,14 +3459,16 @@ static void sr_interpolate_scanline_UV_bitmap_msb(sr_backbuffer_t* backbuffer, i
     uint8_t* src = bitmap->buffer;
 
     // This is not general UV interpolation; V will not change along
-    // the line so safe to only do this once for the entire line
-    src += src_pitch * SR_FIXED_TO_INT32(a[1]);
+    // the line so safe to only do this once for the entire line.
+    // MSB bitmaps are packed (no row padding), so pitch is in bits and
+    // pixels are addressed by bit offset from the start of the buffer.
+    uint32_t src_row = (uint32_t)src_pitch * (uint32_t)SR_FIXED_TO_INT32(a[1]);
 
     // Dont step all attributes; we are just after U in pixmap coords so only step U.
     sr_fixed_t sx = a[0];
     sr_fixed_t sx_step = a_step[0];
 
-    int16_t src_x;
+    uint32_t src_x;
     uint8_t src_block_mask;
 
     int16_t dx = x1 - x0;
@@ -3477,14 +3479,14 @@ static void sr_interpolate_scanline_UV_bitmap_msb(sr_backbuffer_t* backbuffer, i
 
     switch (dx & 7)
     {
-        case 0: do { src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (7 - (src_x & 0x7)); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
-        case 7:      src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (7 - (src_x & 0x7)); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
-        case 6:      src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (7 - (src_x & 0x7)); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
-        case 5:      src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (7 - (src_x & 0x7)); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
-        case 4:      src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (7 - (src_x & 0x7)); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
-        case 3:      src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (7 - (src_x & 0x7)); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
-        case 2:      src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (7 - (src_x & 0x7)); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
-        case 1:      src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (7 - (src_x & 0x7)); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step; } while (--count > 0);
+        case 0: do { src_x = src_row + (uint32_t)SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (7 - (src_x & 0x7)); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
+        case 7:      src_x = src_row + (uint32_t)SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (7 - (src_x & 0x7)); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
+        case 6:      src_x = src_row + (uint32_t)SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (7 - (src_x & 0x7)); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
+        case 5:      src_x = src_row + (uint32_t)SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (7 - (src_x & 0x7)); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
+        case 4:      src_x = src_row + (uint32_t)SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (7 - (src_x & 0x7)); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
+        case 3:      src_x = src_row + (uint32_t)SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (7 - (src_x & 0x7)); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
+        case 2:      src_x = src_row + (uint32_t)SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (7 - (src_x & 0x7)); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
+        case 1:      src_x = src_row + (uint32_t)SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (7 - (src_x & 0x7)); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step; } while (--count > 0);
     }
 }
 
@@ -3770,8 +3772,9 @@ static void sr_blit_bitmap_msb_noclip(sr_backbuffer_t* backbuffer, uint16_t chec
 
     uint16_t src_pitch = image->pitch;
     uint8_t* src = image->buffer;
-    uint16_t src_offset = src_pitch * src_y0;
-    src_offset += src_x0;
+    // MSB bitmaps are packed (no row padding), so pitch and offsets are in bits.
+    uint32_t src_offset = (uint32_t)src_pitch * (uint32_t)src_y0;
+    src_offset += (uint32_t)src_x0;
 
     int16_t dx = x1 - x0 + 1;
     for (int16_t dst_y = y0; dst_y <= y1; ++dst_y, buffer += pitch, src_offset += src_pitch)
