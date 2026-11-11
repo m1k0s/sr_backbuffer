@@ -24067,7 +24067,7 @@ nk_widget_text(struct nk_command_buffer *o, struct nk_rect b,
     const char *string, int len, const struct nk_text *t,
     nk_flags a, const struct nk_user_font *f)
 {
-    struct nk_rect label;
+    struct nk_rect label = {0};
     float text_width;
 
     NK_ASSERT(o);
