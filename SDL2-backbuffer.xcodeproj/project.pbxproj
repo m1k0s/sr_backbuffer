@@ -10,6 +10,7 @@
 		F73BC0DA2FF12E57006D5BBF /* tests.c in Sources */ = {isa = PBXBuildFile; fileRef = F73BC0D92FF12E57006D5BBF /* tests.c */; };
 		F73BC0DD2FF12E68006D5BBF /* tests_3d.c in Sources */ = {isa = PBXBuildFile; fileRef = F73BC0DB2FF12E68006D5BBF /* tests_3d.c */; };
 		F73BC0DE2FF12E68006D5BBF /* tests_fixed.c in Sources */ = {isa = PBXBuildFile; fileRef = F73BC0DC2FF12E68006D5BBF /* tests_fixed.c */; };
+		F73BC0E22FF13119006D5BBF /* crash.c in Sources */ = {isa = PBXBuildFile; fileRef = F73BC0E02FF13119006D5BBF /* crash.c */; };
 		F73BC0E32FF13119006D5BBF /* cube.c in Sources */ = {isa = PBXBuildFile; fileRef = F73BC0E12FF13119006D5BBF /* cube.c */; };
 		F73BC0E42FF13119006D5BBF /* buckyball.c in Sources */ = {isa = PBXBuildFile; fileRef = F73BC0DF2FF13119006D5BBF /* buckyball.c */; };
 		F777EC092B1CD2BA00CD1D70 /* nuklear_backbuffer.c in Sources */ = {isa = PBXBuildFile; fileRef = F777EC082B1CD2B900CD1D70 /* nuklear_backbuffer.c */; };
@@ -43,6 +44,7 @@
 		F73BC0DB2FF12E68006D5BBF /* tests_3d.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = tests_3d.c; path = src/tests_3d.c; sourceTree = "<group>"; };
 		F73BC0DC2FF12E68006D5BBF /* tests_fixed.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = tests_fixed.c; path = src/tests_fixed.c; sourceTree = "<group>"; };
 		F73BC0DF2FF13119006D5BBF /* buckyball.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = buckyball.c; path = src/buckyball.c; sourceTree = "<group>"; };
+		F73BC0E02FF13119006D5BBF /* crash.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = crash.c; path = src/crash.c; sourceTree = "<group>"; };
 		F73BC0E12FF13119006D5BBF /* cube.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = cube.c; path = src/cube.c; sourceTree = "<group>"; };
 		F73DC0C52C8E011D0019A104 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		F777EC082B1CD2B900CD1D70 /* nuklear_backbuffer.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = nuklear_backbuffer.c; path = lib/nuklear/nuklear_backbuffer.c; sourceTree = "<group>"; };
@@ -141,6 +143,7 @@
 			children = (
 				F7DFE4092FF184D300260E21 /* fonts.c */,
 				F73BC0DF2FF13119006D5BBF /* buckyball.c */,
+				F73BC0E02FF13119006D5BBF /* crash.c */,
 				F73BC0E12FF13119006D5BBF /* cube.c */,
 				F7E965792B3C3C5500D65DC5 /* fonts */,
 				F73BC0D92FF12E57006D5BBF /* tests.c */,
@@ -302,6 +305,7 @@
 				F7988C9B2C7B28940009E0CA /* demo.c in Sources */,
 				F73BC0DD2FF12E68006D5BBF /* tests_3d.c in Sources */,
 				F73BC0DE2FF12E68006D5BBF /* tests_fixed.c in Sources */,
+				F73BC0E22FF13119006D5BBF /* crash.c in Sources */,
 				F73BC0E32FF13119006D5BBF /* cube.c in Sources */,
 				F73BC0E42FF13119006D5BBF /* buckyball.c in Sources */,
 				F7DFE40A2FF184D300260E21 /* fonts.c in Sources */,

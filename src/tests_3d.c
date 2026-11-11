@@ -2,6 +2,7 @@
 
 extern void render_cube(sr_backbuffer_t* backbuffer, const camera_t* camera, const light_t* light, sr_fixed_t sina, sr_fixed_t cosa);
 extern void render_buckyball(sr_backbuffer_t* backbuffer, const camera_t* camera, const light_t* light, sr_fixed_t sina, sr_fixed_t cosa);
+extern void render_crash(sr_backbuffer_t* backbuffer, const camera_t* camera, const light_t* light, sr_fixed_t sina, sr_fixed_t cosa);
 
 void test_3d(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy)
 {
