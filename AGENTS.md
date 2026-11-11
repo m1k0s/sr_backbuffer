@@ -46,6 +46,7 @@ The Xcode project is the source of truth for sources, flags and defines.
 - Memory goes through the caller-supplied `sr_allocator_t`; don't call `malloc`/`free` directly in the library.
 - Use `assert` for preconditions, as the existing code does. Prefer `snprintf` over `sprintf`.
 - Public API in `sr_backbuffer.h` is documented with Doxygen `/** ... */` comments, and `@param` names must match the actual parameters (clang checks this).
+- `if (false) { ... }` branches are deliberately disabled test/alternate code paths (e.g. the bilinear sampler in `sr_draw_image`), kept as live code rather than `#if 0` so they stay type-checked and API changes break the build. Don't treat them as dead code or remove them.
 - Mesh/font data files are generated: regenerate rather than hand-edit where possible, and don't reformat them.
 
 ## Commits
