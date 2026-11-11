@@ -284,7 +284,7 @@ void render(const state_t* state, uint32_t delta_ms)
 
     {
         char buffer[7];
-        snprintf(buffer, sizeof(buffer), "%c %4d", state->rotation == rotation_state_auto ? 'A' : state->rotation == rotation_state_manual ? 'M' : ' ', (int32_t)(state->fps + 0.5f));
+        snprintf(buffer, sizeof(buffer), "%c %4ld", state->rotation == rotation_state_auto ? 'A' : state->rotation == rotation_state_manual ? 'M' : ' ', (int32_t)(state->fps + 0.5f));
         int16_t w, h;
         sr_font_text_size(font, 6, buffer, &w, &h);
         sr_draw_text(backbuffer, SR_CLIP_CHECKED_ALL, 6, buffer, backbuffer->scissor_x1 - w, backbuffer->scissor_y0 + font->baseline, w, h, font, SR_PIXEL_YELLOW);
