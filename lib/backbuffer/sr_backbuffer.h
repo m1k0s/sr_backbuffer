@@ -3072,6 +3072,10 @@ static void sr_interpolate_edge_pair_noclip(sr_backbuffer_t* backbuffer, uint16_
 
 void sr_fill_rect_multi_color(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, int16_t w, int16_t h, sr_pixel_argb_t tl, sr_pixel_argb_t tr, sr_pixel_argb_t bl, sr_pixel_argb_t br)
 {
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+
+    if (w <= 0 || h <= 0) { return; }
+
     int16_t x0 = x;
     int16_t y0 = y;
     int16_t x1 = x + w - 1;
