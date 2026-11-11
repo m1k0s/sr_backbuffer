@@ -3,6 +3,7 @@
 
 #include "sr_backbuffer.h"
 #include <assert.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef  __cplusplus
@@ -96,7 +97,12 @@ typedef struct
 
 void perspective_projection_matrix_init(perspective_projection_matrix_t* m, sr_fixed_t fovy, sr_fixed_t aspect, sr_fixed_t near, sr_fixed_t far);
 
-void render_mesh(sr_backbuffer_t* backbuffer, const camera_t* camera, const light_t* light, const mesh_t* mesh, sr_fixed_t sina, sr_fixed_t cosa);
+// Resets a z-buffer of count entries to the far value; call once per frame before rendering.
+void z_buffer_clear(sr_fixed_t* z_buffer, size_t count);
+
+// z_buffer must hold backbuffer->width * backbuffer->height entries, with rows backbuffer->width apart.
+// Meshes rendered with the same z-buffer between clears depth-test against each other.
+void render_mesh(sr_backbuffer_t* backbuffer, sr_fixed_t* z_buffer, const camera_t* camera, const light_t* light, const mesh_t* mesh, sr_fixed_t sina, sr_fixed_t cosa);
 
 #ifdef  __cplusplus
 }
@@ -112,11 +118,35 @@ void render_mesh(sr_backbuffer_t* backbuffer, const camera_t* camera, const ligh
 
 #define MESH_3D_PERSPECTIVE_CORRECTION 0
 
+// 1/z, u/z and v/z are small (1/z <= 1/near, u, v <= 1), so in 18.14 their per-pixel
+// gradients are only tens of units. Each triangle rounds its gradients differently, and
+// the error builds up across a span until the two triangles of a quad disagree along
+// their shared edge: a visible texture seam on the diagonal. They are interpolated
+// scaled up by this many bits instead and the scale is removed per pixel.
+// The screen-space error falls with the total precision SR_FIXED_SHIFT + shift, so keep
+// that at 22 bits whatever SR_FIXED_SHIFT is (8 at 18.14, 10 at 20.12): under half a
+// pixel worst case for faces a few hundred pixels across. The scaled values then peak
+// at 2^22 / near (~2^23.7 for a 0.3 near plane), about where colour/z already peaks,
+// so slivers have the same headroom as before. Must stay below 2^31: F + shift <= ~29.
+// Colour/z is already large (0..255) and is not scaled.
+#define MESH_3D_ONE_OVER_Z_SHIFT (22 - SR_FIXED_SHIFT)
+
 #if MESH_3D_DEBUG_STRIPS || MESH_3D_DEBUG_VERTICES || MESH_3D_DEBUG_CLIP
 #include <stdio.h>
 #include <string.h>
 #include "fonts/proggy_clean_8pt_7b.h"
 #endif
+
+typedef struct
+{
+    sr_fixed_t* z_buffer;
+    const material_t* material;
+} interpolation_context_t;
+
+static inline bool depth_test(sr_fixed_t z_buffer, sr_fixed_t z)
+{
+    return z_buffer < z;
+}
 
 static inline sr_pixel_t sample(const sr_backbuffer_t* map, sr_fixed_t u, sr_fixed_t v)
 {
@@ -127,24 +157,61 @@ static inline sr_pixel_t sample(const sr_backbuffer_t* map, sr_fixed_t u, sr_fix
     return *(sr_pixel_t*)(map->buffer + map->pitch * y + sizeof(sr_pixel_t) * x);
 }
 
-static inline sr_pixel_t colorZRGBUV(const material_t* material, const sr_fixed_t* a)
+static inline void color_zrgb(sr_pixel_t* color_buffer, sr_fixed_t* z_buffer, const sr_fixed_t* a)
 {
+    sr_fixed_t z = *a++;
+    // a[0] is 1/z scaled by MESH_3D_ONE_OVER_Z_SHIFT; this recovers unscaled z.
+    sr_fixed_t one_over_z = SR_FIXED_DIV(SR_INT32_TO_FIXED(1 << MESH_3D_ONE_OVER_Z_SHIFT), z);
+    if (depth_test(*z_buffer, one_over_z))
+    {
+        return;
+    }
+    *z_buffer = one_over_z;
+
+    sr_fixed_t r = *a++;
+    sr_fixed_t g = *a++;
+    sr_fixed_t b = *a;
+
+#if MESH_3D_PERSPECTIVE_CORRECTION
+    // a[0] contains interpolated 1/z (stored in vertex z-coordinate)
+    // a[1..3] contain interpolated (attribute/z) values
+    // Perspective-correct attribute = (attribute/z) * z
+    // sr_fixed_t one_over_z = SR_FIXED_DIV(SR_FIXED_1, z);
+    r = SR_FIXED_MUL(r, one_over_z);
+    g = SR_FIXED_MUL(g, one_over_z);
+    b = SR_FIXED_MUL(b, one_over_z);
+#endif
+
+    *color_buffer = sr_pack_pixel_fixed(r, g, b);
+}
+
+static inline void color_zrgbuv(sr_pixel_t* color_buffer, sr_fixed_t* z_buffer, const material_t* material, const sr_fixed_t* a)
+{
+    sr_fixed_t z = *a++;
+    // a[0] is 1/z scaled by MESH_3D_ONE_OVER_Z_SHIFT; this recovers unscaled z.
+    sr_fixed_t one_over_z = SR_FIXED_DIV(SR_INT32_TO_FIXED(1 << MESH_3D_ONE_OVER_Z_SHIFT), z);
+    if (depth_test(*z_buffer, one_over_z))
+    {
+        return;
+    }
+    *z_buffer = one_over_z;
+
+    sr_fixed_t r = *a++;
+    sr_fixed_t g = *a++;
+    sr_fixed_t b = *a++;
+    sr_fixed_t u = *a++;
+    sr_fixed_t v = *a;
+
 #if MESH_3D_PERSPECTIVE_CORRECTION
     // a[0] contains interpolated 1/z (stored in vertex z-coordinate)
     // a[1..5] contain interpolated (attribute/z) values
     // Perspective-correct attribute = (attribute/z) * z
-    sr_fixed_t one_over_z = SR_FIXED_DIV(SR_FIXED_1, *a++);
-    sr_fixed_t r = SR_FIXED_MUL(*a++, one_over_z);
-    sr_fixed_t g = SR_FIXED_MUL(*a++, one_over_z);
-    sr_fixed_t b = SR_FIXED_MUL(*a++, one_over_z);
-    sr_fixed_t u = SR_FIXED_MUL(*a++, one_over_z);
-    sr_fixed_t v = SR_FIXED_MUL(*a, one_over_z);
-#else
-    sr_fixed_t r = *++a;
-    sr_fixed_t g = *++a;
-    sr_fixed_t b = *++a;
-    sr_fixed_t u = *++a;
-    sr_fixed_t v = *++a;
+    // u/z and v/z are scaled like 1/z, so remove the scale after the multiply.
+    r = SR_FIXED_MUL(r, one_over_z);
+    g = SR_FIXED_MUL(g, one_over_z);
+    b = SR_FIXED_MUL(b, one_over_z);
+    u = SR_FIXED_MUL(u, one_over_z) >> MESH_3D_ONE_OVER_Z_SHIFT;
+    v = SR_FIXED_MUL(v, one_over_z) >> MESH_3D_ONE_OVER_Z_SHIFT;
 #endif
 
     sr_pixel_t diffuse = sample(material->diffuse_map, u, v);
@@ -154,102 +221,92 @@ static inline sr_pixel_t colorZRGBUV(const material_t* material, const sr_fixed_
     uint8_t diffuse_b;
     sr_unpack_pixel(diffuse, &diffuse_r, &diffuse_g, &diffuse_b);
 
-    r = (r * diffuse_r) / 255;
-    g = (g * diffuse_g) / 255;
-    b = (b * diffuse_b) / 255;
-    return sr_pack_pixel_fixed(r, g, b);
+    r *= diffuse_r;
+    g *= diffuse_g;
+    b *= diffuse_b;
+    r /= 255;
+    g /= 255;
+    b /= 255;
+
+    color_t ambient = material->ambient;
+    r += ambient.r * 255;
+    g += ambient.g * 255;
+    b += ambient.b * 255;
+
+    *color_buffer = sr_pack_pixel_fixed(r, g, b);
 }
 
-static void interpolate_scanline_ZRGBUV(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, uint16_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
+static void interpolate_scanline_zrgb(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, uint16_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
 {
     assert(backbuffer != NULL);
 
     assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1 + 1);
     assert(y0 >= backbuffer->scissor_y0 && y0 <= backbuffer->scissor_y1);
 
-    const material_t* material = (const material_t*)data.ptr;
-    assert(material != NULL);
+    const interpolation_context_t* context = (const interpolation_context_t*)data.ptr;
+    assert(context != NULL);
 
     int16_t dx = x1 - x0;
     assert(dx > 0);
 
-    uint16_t pitch = backbuffer->pitch;
-    uint8_t* buffer = backbuffer->buffer;
-    buffer += pitch * y0;
-    buffer += sizeof(sr_pixel_t) * x0;
-
-    assert(n >= 6);
-    assert(a != NULL);
-    assert(a_step != NULL);
-    sr_fixed_t a_[] = { a[0], a[1], a[2], a[3], a[4], a[5] };
-
-    sr_pixel_t* dst = (sr_pixel_t*)buffer;
-    int16_t count = (dx + 7) >> 3;
-
-    switch (dx & 7)
-    {
-        case 0: do { *dst++ = colorZRGBUV(material, a_); sr_attributes_step6(n, a_, a_step);
-        case 7:      *dst++ = colorZRGBUV(material, a_); sr_attributes_step6(n, a_, a_step);
-        case 6:      *dst++ = colorZRGBUV(material, a_); sr_attributes_step6(n, a_, a_step);
-        case 5:      *dst++ = colorZRGBUV(material, a_); sr_attributes_step6(n, a_, a_step);
-        case 4:      *dst++ = colorZRGBUV(material, a_); sr_attributes_step6(n, a_, a_step);
-        case 3:      *dst++ = colorZRGBUV(material, a_); sr_attributes_step6(n, a_, a_step);
-        case 2:      *dst++ = colorZRGBUV(material, a_); sr_attributes_step6(n, a_, a_step);
-        case 1:      *dst++ = colorZRGBUV(material, a_); sr_attributes_step6(n, a_, a_step); } while (--count > 0);
-    }
-}
-
-static inline sr_pixel_t colorZRGB(const sr_fixed_t* a)
-{
-#if MESH_3D_PERSPECTIVE_CORRECTION
-    // a[0] contains interpolated 1/z (stored in vertex z-coordinate)
-    // a[1..3] contain interpolated (attribute/z) values
-    // Perspective-correct attribute = (attribute/z) * z
-    sr_fixed_t one_over_z = SR_FIXED_DIV(SR_FIXED_1, *a++);
-    sr_fixed_t r = SR_FIXED_MUL(*a++, one_over_z);
-    sr_fixed_t g = SR_FIXED_MUL(*a++, one_over_z);
-    sr_fixed_t b = SR_FIXED_MUL(*a, one_over_z);
-#else
-    sr_fixed_t r = *++a;
-    sr_fixed_t g = *++a;
-    sr_fixed_t b = *++a;
-#endif
-    return sr_pack_pixel_fixed(r, g, b);
-}
-
-static void interpolate_scanline_ZRGB(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, uint16_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
-{
-    assert(backbuffer != NULL);
-
-    assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1 + 1);
-    assert(y0 >= backbuffer->scissor_y0 && y0 <= backbuffer->scissor_y1);
-
-    int16_t dx = x1 - x0;
-    assert(dx > 0);
-
-    uint16_t pitch = backbuffer->pitch;
-    uint8_t* buffer = backbuffer->buffer;
-    buffer += pitch * y0;
-    buffer += sizeof(sr_pixel_t) * x0;
+    sr_pixel_t* color_buffer = (sr_pixel_t*)(backbuffer->buffer + backbuffer->pitch * y0 + sizeof(sr_pixel_t) * x0);
+    sr_fixed_t* z_buffer = context->z_buffer + backbuffer->width * y0 + x0;
 
     assert(n >= 4);
     assert(a != NULL);
     assert(a_step != NULL);
     sr_fixed_t a_[] = { a[0], a[1], a[2], a[3] };
 
-    sr_pixel_t* dst = (sr_pixel_t*)buffer;
     int16_t count = (dx + 7) >> 3;
 
     switch (dx & 7)
     {
-        case 0: do { *dst++ = colorZRGB(a_); sr_attributes_step4(n, a_, a_step);
-        case 7:      *dst++ = colorZRGB(a_); sr_attributes_step4(n, a_, a_step);
-        case 6:      *dst++ = colorZRGB(a_); sr_attributes_step4(n, a_, a_step);
-        case 5:      *dst++ = colorZRGB(a_); sr_attributes_step4(n, a_, a_step);
-        case 4:      *dst++ = colorZRGB(a_); sr_attributes_step4(n, a_, a_step);
-        case 3:      *dst++ = colorZRGB(a_); sr_attributes_step4(n, a_, a_step);
-        case 2:      *dst++ = colorZRGB(a_); sr_attributes_step4(n, a_, a_step);
-        case 1:      *dst++ = colorZRGB(a_); sr_attributes_step4(n, a_, a_step); } while (--count > 0);
+        case 0: do { color_zrgb(color_buffer, z_buffer, a_); ++color_buffer; ++z_buffer; sr_attributes_step4(n, a_, a_step);
+        case 7:      color_zrgb(color_buffer, z_buffer, a_); ++color_buffer; ++z_buffer; sr_attributes_step4(n, a_, a_step);
+        case 6:      color_zrgb(color_buffer, z_buffer, a_); ++color_buffer; ++z_buffer; sr_attributes_step4(n, a_, a_step);
+        case 5:      color_zrgb(color_buffer, z_buffer, a_); ++color_buffer; ++z_buffer; sr_attributes_step4(n, a_, a_step);
+        case 4:      color_zrgb(color_buffer, z_buffer, a_); ++color_buffer; ++z_buffer; sr_attributes_step4(n, a_, a_step);
+        case 3:      color_zrgb(color_buffer, z_buffer, a_); ++color_buffer; ++z_buffer; sr_attributes_step4(n, a_, a_step);
+        case 2:      color_zrgb(color_buffer, z_buffer, a_); ++color_buffer; ++z_buffer; sr_attributes_step4(n, a_, a_step);
+        case 1:      color_zrgb(color_buffer, z_buffer, a_); ++color_buffer; ++z_buffer; sr_attributes_step4(n, a_, a_step); } while (--count > 0);
+    }
+}
+
+static void interpolate_scanline_zrgbuv(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, uint16_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
+{
+    assert(backbuffer != NULL);
+
+    assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1 + 1);
+    assert(y0 >= backbuffer->scissor_y0 && y0 <= backbuffer->scissor_y1);
+
+    const interpolation_context_t* context = (const interpolation_context_t*)data.ptr;
+    assert(context != NULL);
+    const material_t* material = context->material;
+    assert(material != NULL);
+
+    int16_t dx = x1 - x0;
+    assert(dx > 0);
+
+    sr_pixel_t* color_buffer = (sr_pixel_t*)(backbuffer->buffer + backbuffer->pitch * y0 + sizeof(sr_pixel_t) * x0);
+    sr_fixed_t* z_buffer = context->z_buffer + backbuffer->width * y0 + x0;
+
+    assert(n >= 6);
+    assert(a != NULL);
+    assert(a_step != NULL);
+    sr_fixed_t a_[] = { a[0], a[1], a[2], a[3], a[4], a[5] };
+
+    int16_t count = (dx + 7) >> 3;
+
+    switch (dx & 7)
+    {
+        case 0: do { color_zrgbuv(color_buffer, z_buffer, material, a_); ++color_buffer; ++z_buffer; sr_attributes_step6(n, a_, a_step);
+        case 7:      color_zrgbuv(color_buffer, z_buffer, material, a_); ++color_buffer; ++z_buffer; sr_attributes_step6(n, a_, a_step);
+        case 6:      color_zrgbuv(color_buffer, z_buffer, material, a_); ++color_buffer; ++z_buffer; sr_attributes_step6(n, a_, a_step);
+        case 5:      color_zrgbuv(color_buffer, z_buffer, material, a_); ++color_buffer; ++z_buffer; sr_attributes_step6(n, a_, a_step);
+        case 4:      color_zrgbuv(color_buffer, z_buffer, material, a_); ++color_buffer; ++z_buffer; sr_attributes_step6(n, a_, a_step);
+        case 3:      color_zrgbuv(color_buffer, z_buffer, material, a_); ++color_buffer; ++z_buffer; sr_attributes_step6(n, a_, a_step);
+        case 2:      color_zrgbuv(color_buffer, z_buffer, material, a_); ++color_buffer; ++z_buffer; sr_attributes_step6(n, a_, a_step);
+        case 1:      color_zrgbuv(color_buffer, z_buffer, material, a_); ++color_buffer; ++z_buffer; sr_attributes_step6(n, a_, a_step); } while (--count > 0);
     }
 }
 
@@ -333,17 +390,34 @@ static inline void shade(sr_fixed_t *color, const light_t* light, const material
     sr_fixed_t NdotL = SR_FIXED_DOT3(N, L);
     if (NdotL < 0) NdotL = 0;
 
-    color_t ambient = material->ambient;
-    ambient.r *= 255;
-    ambient.g *= 255;
-    ambient.b *= 255;
-    color_t diffuse = material->diffuse;
-    diffuse.r *= rgba[0];
-    diffuse.g *= rgba[1];
-    diffuse.b *= rgba[2];
-    sr_fixed_t r = ambient.r + SR_FIXED_MUL(NdotL, diffuse.r);
-    sr_fixed_t g = ambient.g + SR_FIXED_MUL(NdotL, diffuse.g);
-    sr_fixed_t b = ambient.b + SR_FIXED_MUL(NdotL, diffuse.b);
+    sr_fixed_t r;
+    sr_fixed_t g;
+    sr_fixed_t b;
+    if (material->diffuse_map != NULL)
+    {
+        // Diffuse is coming from a texture; just shade vertex colors and defer full lighting to the per-pixel calculations
+        r = NdotL * (sr_fixed_t)rgba[0];
+        g = NdotL * (sr_fixed_t)rgba[1];
+        b = NdotL * (sr_fixed_t)rgba[2];
+    }
+    else
+    {
+        // Diffuse is constant; do the full lighting per vertex
+        color_t ambient = material->ambient;
+        ambient.r *= 255;
+        ambient.g *= 255;
+        ambient.b *= 255;
+
+        color_t diffuse = material->diffuse;
+        diffuse.r *= rgba[0];
+        diffuse.g *= rgba[1];
+        diffuse.b *= rgba[2];
+
+        r = ambient.r + SR_FIXED_MUL(NdotL, diffuse.r);
+        g = ambient.g + SR_FIXED_MUL(NdotL, diffuse.g);
+        b = ambient.b + SR_FIXED_MUL(NdotL, diffuse.b);
+    }
+
 #if MESH_3D_PERSPECTIVE_CORRECTION
     r = SR_FIXED_MUL(r, one_over_z);
     g = SR_FIXED_MUL(g, one_over_z);
@@ -354,6 +428,7 @@ static inline void shade(sr_fixed_t *color, const light_t* light, const material
     *color   = b;
 }
 
+// one_over_z is scaled by MESH_3D_ONE_OVER_Z_SHIFT, so u/z and v/z come out scaled too.
 static inline void uv(sr_fixed_t *uv, const uint16_t* texcoord, sr_fixed_t one_over_z)
 {
     sr_fixed_t u = (sr_fixed_t)(*texcoord++) >> (16 - SR_FIXED_SHIFT);
@@ -366,11 +441,24 @@ static inline void uv(sr_fixed_t *uv, const uint16_t* texcoord, sr_fixed_t one_o
     *uv   = v;
 }
 
-void render_mesh(sr_backbuffer_t* backbuffer, const camera_t* camera, const light_t* light, const mesh_t* mesh, sr_fixed_t sina, sr_fixed_t cosa)
+void z_buffer_clear(sr_fixed_t* z_buffer, size_t count)
+{
+    assert(z_buffer != NULL);
+
+    while (count--)
+    {
+        *z_buffer++ = 0x7FFFFFFF;
+    }
+}
+
+void render_mesh(sr_backbuffer_t* backbuffer, sr_fixed_t* z_buffer, const camera_t* camera, const light_t* light, const mesh_t* mesh, sr_fixed_t sina, sr_fixed_t cosa)
 {
     assert(backbuffer != NULL);
+    assert(z_buffer != NULL);
     assert(camera != NULL);
     assert(mesh != NULL);
+
+    interpolation_context_t context = { z_buffer, NULL };
 
     const uint16_t transformed_position_size = 3;
     static sr_fixed_t* transformed_positions = NULL;
@@ -398,7 +486,7 @@ void render_mesh(sr_backbuffer_t* backbuffer, const camera_t* camera, const ligh
 
     // The vertex size that we need to produce, ultimately needs to make sense for
     // the scanline interpolator that will be used;
-    // interpolate_line_XYZRGB expects 3 sr_fixed_t for position & 3 for color.
+    // interpolate_scanline_zrgbuv expects 1 sr_fixed_t for z, 3 for color & 2 for texcoord.
     const uint16_t projected_position_size = 3;
     const uint16_t projected_position_offset = 0;
     const uint16_t shaded_color_size = 3;
@@ -435,6 +523,8 @@ void render_mesh(sr_backbuffer_t* backbuffer, const camera_t* camera, const ligh
         transformed_positions[i + 2] -= camera->eye[2];
         sr_fixed_t* V = &vertices[j + projected_position_offset];
         camera_project_point(V, camera, &transformed_positions[i]);
+        // Interpolate 1/z scaled up for precision (see MESH_3D_ONE_OVER_Z_SHIFT).
+        V[2] *= 1 << MESH_3D_ONE_OVER_Z_SHIFT;
         // Update bounds
         if (V[0] < x0) { x0 = V[0]; } else if (V[0] > x1) { x1 = V[0]; }
         if (V[1] < y0) { y0 = V[1]; } else if (V[1] > y1) { y1 = V[1]; }
@@ -458,8 +548,9 @@ void render_mesh(sr_backbuffer_t* backbuffer, const camera_t* camera, const ligh
         const submesh_t* submesh = &mesh->submeshes[submesh_index];
         const material_t* material = submesh->material;
         if (material == NULL) { continue; }
+        context.material = material;
 
-        sr_interpolate_scanline_t interpolate_scanline = material->diffuse_map != NULL ? &interpolate_scanline_ZRGBUV : &interpolate_scanline_ZRGB;
+        sr_interpolate_scanline_t interpolate_scanline = material->diffuse_map != NULL ? &interpolate_scanline_zrgbuv : &interpolate_scanline_zrgb;
 
         for (uint16_t i = 0, j = 0; i < submesh->strip_lengths_count; ++i)
         {
@@ -528,17 +619,17 @@ void render_mesh(sr_backbuffer_t* backbuffer, const camera_t* camera, const ligh
                     const sr_fixed_t* V2 = &vertices[i2 + projected_position_offset];
                     sr_fixed_t one_over_z2 = V2[2];
 
-                    // Color
-                    assert(i0 + shaded_color_offset < vertex_count); shade(&vertices[i0 + shaded_color_offset], light, material, N0, C0, one_over_z0);
-                    assert(i1 + shaded_color_offset < vertex_count); shade(&vertices[i1 + shaded_color_offset], light, material, N1, C1, one_over_z1);
-                    assert(i2 + shaded_color_offset < vertex_count); shade(&vertices[i2 + shaded_color_offset], light, material, N2, C2, one_over_z2);
+                    // Color (colour/z is not scaled, so it uses the unscaled 1/z)
+                    assert(i0 + shaded_color_offset < vertex_count); shade(&vertices[i0 + shaded_color_offset], light, material, N0, C0, one_over_z0 >> MESH_3D_ONE_OVER_Z_SHIFT);
+                    assert(i1 + shaded_color_offset < vertex_count); shade(&vertices[i1 + shaded_color_offset], light, material, N1, C1, one_over_z1 >> MESH_3D_ONE_OVER_Z_SHIFT);
+                    assert(i2 + shaded_color_offset < vertex_count); shade(&vertices[i2 + shaded_color_offset], light, material, N2, C2, one_over_z2 >> MESH_3D_ONE_OVER_Z_SHIFT);
 
                     // UV
                     assert(i0 + texcoord0_offset < vertex_count); uv(&vertices[i0 + texcoord0_offset], UV0, one_over_z0);
                     assert(i1 + texcoord0_offset < vertex_count); uv(&vertices[i1 + texcoord0_offset], UV1, one_over_z1);
                     assert(i2 + texcoord0_offset < vertex_count); uv(&vertices[i2 + texcoord0_offset], UV2, one_over_z2);
 
-                    sr_interpolate_triangle(backbuffer, checked, mesh_vertex_size, V0, V1, V2, interpolate_scanline, (sr_handle_t){ .ptr = (void*)material });
+                    sr_interpolate_triangle(backbuffer, checked, mesh_vertex_size, V0, V1, V2, interpolate_scanline, (sr_handle_t){ .ptr = (void*)&context });
                 }
 
                 if (++j == submesh->strips_count) { break; }
