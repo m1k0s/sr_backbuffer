@@ -1,6 +1,12 @@
 #include "nuklear_backbuffer.h"
 
-#include "../external/Nuklear-4.13.4/demo/demo.c"
+/* demo.c is compiled as C in its own translation unit (it's a target source);
+ * declare its entry point rather than #including it, so the demo sources
+ * aren't also compiled as C++ here. */
+#ifdef __cplusplus
+extern "C"
+#endif
+void demo(struct nk_context *ctx, struct nk_colorf *bg);
 
 static nk_context nk_ctx;
 static nk_user_font nk_font;
