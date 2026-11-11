@@ -560,6 +560,7 @@ void render_mesh(sr_backbuffer_t* backbuffer, sr_fixed_t* z_buffer, const camera
             assert(j < submesh->strips_count); const vertex_t* v0 = &submesh->strips[j++];
             assert(j < submesh->strips_count); const vertex_t* v1 = &submesh->strips[j++];
             assert(j < submesh->strips_count); const vertex_t* v2 = &submesh->strips[j];
+            bool odd = false;
 
             for (strip_length -= 3; strip_length >= 0; --strip_length)
             {
@@ -633,7 +634,11 @@ void render_mesh(sr_backbuffer_t* backbuffer, sr_fixed_t* z_buffer, const camera
                 }
 
                 if (++j == submesh->strips_count) { break; }
-                v0 = v2;
+                // Tri-strip: each triangle is the previous two vertices plus the next one, with
+                // every other triangle's first two swapped to keep the winding consistent:
+                // s0 s1 s2, s2 s1 s3, s2 s3 s4, s4 s3 s5, ...
+                if (odd) { v1 = v2; } else { v0 = v2; }
+                odd = !odd;
                 v2 = &submesh->strips[j];
             }
         }
@@ -656,6 +661,7 @@ void render_mesh(sr_backbuffer_t* backbuffer, sr_fixed_t* z_buffer, const camera
             assert(j < submesh->strips_count); const vertex_t* v0 = &submesh->strips[j++];
             assert(j < submesh->strips_count); const vertex_t* v1 = &submesh->strips[j++];
             assert(j < submesh->strips_count); const vertex_t* v2 = &submesh->strips[j];
+            bool odd = false;
 
             for (strip_length -= 3; strip_length >= 0; --strip_length)
             {
@@ -696,7 +702,11 @@ void render_mesh(sr_backbuffer_t* backbuffer, sr_fixed_t* z_buffer, const camera
                 }
 
                 if (++j == submesh->strips_count) { break; }
-                v0 = v2;
+                // Tri-strip: each triangle is the previous two vertices plus the next one, with
+                // every other triangle's first two swapped to keep the winding consistent:
+                // s0 s1 s2, s2 s1 s3, s2 s3 s4, s4 s3 s5, ...
+                if (odd) { v1 = v2; } else { v0 = v2; }
+                odd = !odd;
                 v2 = &submesh->strips[j];
             }
         }
