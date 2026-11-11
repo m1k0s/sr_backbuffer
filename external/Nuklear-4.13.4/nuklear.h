@@ -597,7 +597,7 @@ enum nk_symbol_type {
  *
  * \returns either `false(0)` on failure or `true(1)` on success.
  */
-NK_API nk_bool nk_init_default(struct nk_context*, const struct nk_user_font*);
+NK_API nk_bool nk_init_default(struct nk_context* ctx, const struct nk_user_font* font);
 #endif
 /**
  * # nk_init_fixed
@@ -622,7 +622,7 @@ NK_API nk_bool nk_init_default(struct nk_context*, const struct nk_user_font*);
  *
  * \returns either `false(0)` on failure or `true(1)` on success.
  */
-NK_API nk_bool nk_init_fixed(struct nk_context*, void *memory, nk_size size, const struct nk_user_font*);
+NK_API nk_bool nk_init_fixed(struct nk_context* ctx, void *memory, nk_size size, const struct nk_user_font* font);
 
 /**
  * # nk_init
@@ -642,7 +642,7 @@ NK_API nk_bool nk_init_fixed(struct nk_context*, void *memory, nk_size size, con
  *
  * \returns either `false(0)` on failure or `true(1)` on success.
  */
-NK_API nk_bool nk_init(struct nk_context*, const struct nk_allocator*, const struct nk_user_font*);
+NK_API nk_bool nk_init(struct nk_context* ctx, const struct nk_allocator* alloc, const struct nk_user_font* font);
 
 /**
  * \brief Initializes a `nk_context` struct from two different either fixed or growing buffers.
@@ -662,7 +662,7 @@ NK_API nk_bool nk_init(struct nk_context*, const struct nk_allocator*, const str
  *
  * \returns either `false(0)` on failure or `true(1)` on success.
  */
-NK_API nk_bool nk_init_custom(struct nk_context*, struct nk_buffer *cmds, struct nk_buffer *pool, const struct nk_user_font*);
+NK_API nk_bool nk_init_custom(struct nk_context* ctx, struct nk_buffer *cmds, struct nk_buffer *pool, const struct nk_user_font* font);
 
 /**
  * \brief Resets the context state at the end of the frame.
@@ -677,7 +677,7 @@ NK_API nk_bool nk_init_custom(struct nk_context*, struct nk_buffer *cmds, struct
  *
  * \param[in] ctx  Must point to a previously initialized `nk_context` struct
  */
-NK_API void nk_clear(struct nk_context*);
+NK_API void nk_clear(struct nk_context* ctx);
 
 /**
  * \brief Frees all memory allocated by nuklear; Not needed if context was initialized with `nk_init_fixed`.
@@ -689,7 +689,7 @@ NK_API void nk_clear(struct nk_context*);
  *
  * \param[in] ctx  Must point to a previously initialized `nk_context` struct
  */
-NK_API void nk_free(struct nk_context*);
+NK_API void nk_free(struct nk_context* ctx);
 
 #ifdef NK_INCLUDE_COMMAND_USERDATA
 /**
@@ -703,7 +703,7 @@ NK_API void nk_free(struct nk_context*);
  * \param[in] ctx Must point to a previously initialized `nk_context` struct
  * \param[in] data  Handle with either pointer or index to be passed into every draw commands
  */
-NK_API void nk_set_user_data(struct nk_context*, nk_handle handle);
+NK_API void nk_set_user_data(struct nk_context* ctx, nk_handle handle);
 #endif
 /* =============================================================================
  *
@@ -838,12 +838,12 @@ enum nk_buttons {
  *
  * \details
  * ```c
- * void nk_input_begin(struct nk_context*);
+ * void nk_input_begin(struct nk_context* ctx);
  * ```
  *
  * \param[in] ctx Must point to a previously initialized `nk_context` struct
  */
-NK_API void nk_input_begin(struct nk_context*);
+NK_API void nk_input_begin(struct nk_context* ctx);
 
 /**
  * \brief Mirrors current mouse position to nuklear
@@ -857,21 +857,21 @@ NK_API void nk_input_begin(struct nk_context*);
  * \param[in] x     Must hold an integer describing the current mouse cursor x-position
  * \param[in] y     Must hold an integer describing the current mouse cursor y-position
  */
-NK_API void nk_input_motion(struct nk_context*, int x, int y);
+NK_API void nk_input_motion(struct nk_context* ctx, int x, int y);
 
 /**
  * \brief Mirrors the state of a specific key to nuklear
  *
  * \details
  * ```c
- * void nk_input_key(struct nk_context*, enum nk_keys key, nk_bool down);
+ * void nk_input_key(struct nk_context* ctx, enum nk_keys key, nk_bool down);
  * ```
  *
  * \param[in] ctx      Must point to a previously initialized `nk_context` struct
  * \param[in] key      Must be any value specified in enum `nk_keys` that needs to be mirrored
  * \param[in] down     Must be 0 for key is up and 1 for key is down
  */
-NK_API void nk_input_key(struct nk_context*, enum nk_keys, nk_bool down);
+NK_API void nk_input_key(struct nk_context* ctx, enum nk_keys key, nk_bool down);
 
 /**
  * \brief Mirrors the state of a specific mouse button to nuklear
@@ -887,7 +887,7 @@ NK_API void nk_input_key(struct nk_context*, enum nk_keys, nk_bool down);
  * \param[in] y       Must contain an integer describing mouse cursor y-position on click up/down
  * \param[in] down    Must be 0 for key is up and 1 for key is down
  */
-NK_API void nk_input_button(struct nk_context*, enum nk_buttons, int x, int y, nk_bool down);
+NK_API void nk_input_button(struct nk_context* ctx, enum nk_buttons btn, int x, int y, nk_bool down);
 
 /**
  * \brief Copies the last mouse scroll value to nuklear.
@@ -903,7 +903,7 @@ NK_API void nk_input_button(struct nk_context*, enum nk_buttons, int x, int y, n
  * \param[in] ctx     | Must point to a previously initialized `nk_context` struct
  * \param[in] val     | vector with both X- as well as Y-scroll value
  */
-NK_API void nk_input_scroll(struct nk_context*, struct nk_vec2 val);
+NK_API void nk_input_scroll(struct nk_context* ctx, struct nk_vec2 val);
 
 /**
  * \brief Copies a single ASCII character into an internal text buffer
@@ -921,7 +921,7 @@ NK_API void nk_input_scroll(struct nk_context*, struct nk_vec2 val);
  * \param[in] ctx     | Must point to a previously initialized `nk_context` struct
  * \param[in] c       | Must be a single ASCII character preferable one that can be printed
  */
-NK_API void nk_input_char(struct nk_context*, char);
+NK_API void nk_input_char(struct nk_context* ctx, char c);
 
 /**
  * \brief Converts an encoded unicode rune into UTF-8 and copies the result into an
@@ -936,23 +936,22 @@ NK_API void nk_input_char(struct nk_context*, char);
  * \param[in] ctx     | Must point to a previously initialized `nk_context` struct
  * \param[in] g       | UTF-32 unicode codepoint
  */
-NK_API void nk_input_glyph(struct nk_context*, const nk_glyph);
+NK_API void nk_input_glyph(struct nk_context* ctx, const nk_glyph g);
 
 /**
  * \brief Converts a unicode rune into UTF-8 and copies the result
  * into an internal text buffer.
  *
- * \details
- * \note Stores up to NK_INPUT_MAX bytes between `nk_input_begin` and `nk_input_end`.
+  * \note Stores up to NK_INPUT_MAX bytes between `nk_input_begin` and `nk_input_end`.
  *
  * ```c
- * void nk_input_unicode(struct nk_context*, nk_rune rune);
+ * void nk_input_unicode(struct nk_context* ctx, nk_rune rune);
  * ```
  *
  * \param[in] ctx     | Must point to a previously initialized `nk_context` struct
  * \param[in] rune    | UTF-32 unicode codepoint
  */
-NK_API void nk_input_unicode(struct nk_context*, nk_rune);
+NK_API void nk_input_unicode(struct nk_context* ctx, nk_rune rune);
 
 /**
  * \brief End the input mirroring process by resetting mouse grabbing
@@ -965,7 +964,7 @@ NK_API void nk_input_unicode(struct nk_context*, nk_rune);
  *
  * \param[in] ctx     | Must point to a previously initialized `nk_context` struct
  */
-NK_API void nk_input_end(struct nk_context*);
+NK_API void nk_input_end(struct nk_context* ctx);
 
 /* =============================================================================
  *
@@ -1229,21 +1228,21 @@ struct nk_convert_config {
  *
  * \details
  * ```c
- * const struct nk_command* nk__begin(struct nk_context*);
+ * const struct nk_command* nk__begin(struct nk_context* ctx);
  * ```
  *
  * \param[in] ctx     | must point to an previously initialized `nk_context` struct at the end of a frame
  *
  * \returns draw command pointer pointing to the first command inside the draw command list
  */
-NK_API const struct nk_command* nk__begin(struct nk_context*);
+NK_API const struct nk_command* nk__begin(struct nk_context* ctx);
 
 /**
  * \brief Returns draw command pointer pointing to the next command inside the draw command list
  *
  * \details
  * ```c
- * const struct nk_command* nk__next(struct nk_context*, const struct nk_command*);
+ * const struct nk_command* nk__next(struct nk_context* ctx, const struct nk_command*);
  * ```
  *
  * \param[in] ctx     | Must point to an previously initialized `nk_context` struct at the end of a frame
@@ -1251,7 +1250,7 @@ NK_API const struct nk_command* nk__begin(struct nk_context*);
  *
  * \returns draw command pointer pointing to the next command inside the draw command list
  */
-NK_API const struct nk_command* nk__next(struct nk_context*, const struct nk_command*);
+NK_API const struct nk_command* nk__next(struct nk_context* ctx, const struct nk_command* cmd);
 
 /**
  * \brief Iterates over each draw command inside the context draw command list
@@ -1296,14 +1295,14 @@ NK_API const struct nk_command* nk__next(struct nk_context*, const struct nk_com
  * NK_CONVERT_VERTEX_BUFFER_FULL   | The provided buffer for storing vertices is full or failed to allocate more memory
  * NK_CONVERT_ELEMENT_BUFFER_FULL  | The provided buffer for storing indices is full or failed to allocate more memory
  */
-NK_API nk_flags nk_convert(struct nk_context*, struct nk_buffer *cmds, struct nk_buffer *vertices, struct nk_buffer *elements, const struct nk_convert_config*);
+NK_API nk_flags nk_convert(struct nk_context* ctx, struct nk_buffer *cmds, struct nk_buffer *vertices, struct nk_buffer *elements, const struct nk_convert_config*);
 
 /**
  * \brief Returns a draw vertex command buffer iterator to iterate over the vertex draw command buffer
  *
  * \details
  * ```c
- * const struct nk_draw_command* nk__draw_begin(const struct nk_context*, const struct nk_buffer*);
+ * const struct nk_draw_command* nk__draw_begin(const struct nk_context* ctx, const struct nk_buffer*);
  * ```
  *
  * \param[in] ctx     | Must point to an previously initialized `nk_context` struct at the end of a frame
@@ -1311,7 +1310,7 @@ NK_API nk_flags nk_convert(struct nk_context*, struct nk_buffer *cmds, struct nk
  *
  * \returns vertex draw command pointer pointing to the first command inside the vertex draw command buffer
  */
-NK_API const struct nk_draw_command* nk__draw_begin(const struct nk_context*, const struct nk_buffer*);
+NK_API const struct nk_draw_command* nk__draw_begin(const struct nk_context* ctx, const struct nk_buffer*);
 
 /**
 
@@ -1330,14 +1329,14 @@ NK_API const struct nk_draw_command* nk__draw_begin(const struct nk_context*, co
  * \returns vertex draw command pointer pointing to the end of the last vertex draw command inside the vertex draw command buffer
 
  */
-NK_API const struct nk_draw_command* nk__draw_end(const struct nk_context*, const struct nk_buffer*);
+NK_API const struct nk_draw_command* nk__draw_end(const struct nk_context* ctx, const struct nk_buffer*);
 
 /**
  * # # nk__draw_next
  * Increments the vertex draw command buffer iterator
  *
  * ```c
- * const struct nk_draw_command* nk__draw_next(const struct nk_draw_command*, const struct nk_buffer*, const struct nk_context*);
+ * const struct nk_draw_command* nk__draw_next(const struct nk_draw_command*, const struct nk_buffer*, const struct nk_context* ctx);
  * ```
  *
  * Parameter   | Description
@@ -1349,7 +1348,7 @@ NK_API const struct nk_draw_command* nk__draw_end(const struct nk_context*, cons
  * \returns vertex draw command pointer pointing to the end of the last vertex draw command inside the vertex draw command buffer
 
  */
-NK_API const struct nk_draw_command* nk__draw_next(const struct nk_draw_command*, const struct nk_buffer*, const struct nk_context*);
+NK_API const struct nk_draw_command* nk__draw_next(const struct nk_draw_command*, const struct nk_buffer*, const struct nk_context* ctx);
 
 /**
  * # # nk_draw_foreach
@@ -1958,7 +1957,7 @@ NK_API nk_bool nk_window_is_active(const struct nk_context *ctx, const char* nam
  * # # nk_window_is_any_hovered
  * \returns if the any window is being hovered
  * ```c
- * nk_bool nk_window_is_any_hovered(struct nk_context*);
+ * nk_bool nk_window_is_any_hovered(struct nk_context* ctx);
  * ```
  *
  * Parameter   | Description
@@ -1975,7 +1974,7 @@ NK_API nk_bool nk_window_is_any_hovered(const struct nk_context *ctx);
  * Can be used to decide if input should be processed by UI or your specific input handling.
  * Example could be UI and 3D camera to move inside a 3D space.
  * ```c
- * nk_bool nk_item_is_any_active(struct nk_context*);
+ * nk_bool nk_item_is_any_active(struct nk_context* ctx);
  * ```
  *
  * Parameter   | Description
@@ -1991,7 +1990,7 @@ NK_API nk_bool nk_item_is_any_active(const struct nk_context *ctx);
  * # # nk_window_set_bounds
  * Updates position and size of window with passed in name
  * ```c
- * void nk_window_set_bounds(struct nk_context*, const char *name, struct nk_rect bounds);
+ * void nk_window_set_bounds(struct nk_context* ctx, const char *name, struct nk_rect bounds);
  * ```
  *
  * Parameter   | Description
@@ -2007,7 +2006,7 @@ NK_API void nk_window_set_bounds(struct nk_context *ctx, const char *name, struc
  * # # nk_window_set_position
  * Updates position of window with passed name
  * ```c
- * void nk_window_set_position(struct nk_context*, const char *name, struct nk_vec2 pos);
+ * void nk_window_set_position(struct nk_context* ctx, const char *name, struct nk_vec2 pos);
  * ```
  *
  * Parameter   | Description
@@ -2023,7 +2022,7 @@ NK_API void nk_window_set_position(struct nk_context *ctx, const char *name, str
  * # # nk_window_set_size
  * Updates size of window with passed in name
  * ```c
- * void nk_window_set_size(struct nk_context*, const char *name, struct nk_vec2);
+ * void nk_window_set_size(struct nk_context* ctx, const char *name, struct nk_vec2);
  * ```
  *
  * Parameter   | Description
@@ -2039,7 +2038,7 @@ NK_API void nk_window_set_size(struct nk_context *ctx, const char *name, struct 
  * # # nk_window_set_focus
  * Sets the window with given name as active
  * ```c
- * void nk_window_set_focus(struct nk_context*, const char *name);
+ * void nk_window_set_focus(struct nk_context* ctx, const char *name);
  * ```
  *
  * Parameter   | Description
@@ -2087,7 +2086,7 @@ NK_API void nk_window_close(struct nk_context *ctx, const char *name);
  * # # nk_window_collapse
  * Updates collapse state of a window with given name
  * ```c
- * void nk_window_collapse(struct nk_context*, const char *name, enum nk_collapse_states state);
+ * void nk_window_collapse(struct nk_context* ctx, const char *name, enum nk_collapse_states state);
  * ```
  *
  * Parameter   | Description
@@ -2103,7 +2102,7 @@ NK_API void nk_window_collapse(struct nk_context *ctx, const char *name, enum nk
  * # # nk_window_collapse_if
  * Updates collapse state of a window with given name if given condition is met
  * ```c
- * void nk_window_collapse_if(struct nk_context*, const char *name, enum nk_collapse_states, int cond);
+ * void nk_window_collapse_if(struct nk_context* ctx, const char *name, enum nk_collapse_states, int cond);
  * ```
  *
  * Parameter   | Description
@@ -2120,7 +2119,7 @@ NK_API void nk_window_collapse_if(struct nk_context *ctx, const char *name, enum
  * # # nk_window_show
  * updates visibility state of a window with given name
  * ```c
- * void nk_window_show(struct nk_context*, const char *name, enum nk_show_states);
+ * void nk_window_show(struct nk_context* ctx, const char *name, enum nk_show_states);
  * ```
  *
  * Parameter   | Description
@@ -2135,7 +2134,7 @@ NK_API void nk_window_show(struct nk_context *ctx, const char *name, enum nk_sho
  * # # nk_window_show_if
  * Updates visibility state of a window with given name if a given condition is met
  * ```c
- * void nk_window_show_if(struct nk_context*, const char *name, enum nk_show_states, int cond);
+ * void nk_window_show_if(struct nk_context* ctx, const char *name, enum nk_show_states, int cond);
  * ```
  *
  * Parameter   | Description
@@ -2455,30 +2454,30 @@ enum nk_widget_alignment {
  *     as well as padding. No internal padding is added.
  *
  * ```c
- * void nk_layout_set_min_row_height(struct nk_context*, float height);
+ * void nk_layout_set_min_row_height(struct nk_context* ctx, float height);
  * ```
  *
  * \param[in] ctx     | Must point to an previously initialized `nk_context` struct after call `nk_begin_xxx`
  * \param[in] height  | New minimum row height to be used for auto generating the row height
  */
-NK_API void nk_layout_set_min_row_height(struct nk_context*, float height);
+NK_API void nk_layout_set_min_row_height(struct nk_context* ctx, float height);
 
 /**
  * Reset the currently used minimum row height back to `font_height + text_padding + padding`
  * ```c
- * void nk_layout_reset_min_row_height(struct nk_context*);
+ * void nk_layout_reset_min_row_height(struct nk_context* ctx);
  * ```
  *
  * \param[in] ctx     | Must point to an previously initialized `nk_context` struct after call `nk_begin_xxx`
  */
-NK_API void nk_layout_reset_min_row_height(struct nk_context*);
+NK_API void nk_layout_reset_min_row_height(struct nk_context* ctx);
 
 /**
  * \brief Returns the width of the next row allocate by one of the layouting functions
  *
  * \details
  * ```c
- * struct nk_rect nk_layout_widget_bounds(struct nk_context*);
+ * struct nk_rect nk_layout_widget_bounds(struct nk_context* ctx);
  * ```
  *
  * \param[in] ctx     | Must point to an previously initialized `nk_context` struct after call `nk_begin_xxx`
@@ -2492,11 +2491,11 @@ NK_API struct nk_rect nk_layout_widget_bounds(const struct nk_context *ctx);
  *
  * \details
  * ```c
- * float nk_layout_ratio_from_pixel(struct nk_context*, float pixel_width);
+ * float nk_layout_ratio_from_pixel(struct nk_context* ctx, float pixel_width);
  * ```
  *
- * \param[in] ctx     | Must point to an previously initialized `nk_context` struct after call `nk_begin_xxx`
- * \param[in] pixel   | Pixel_width to convert to window ratio
+ * \param[in] ctx         | Must point to an previously initialized `nk_context` struct after call `nk_begin_xxx`
+ * \param[in] pixel_width | Pixel width to convert to window ratio
  *
  * \returns `nk_rect` with both position and size of the next row
  */
@@ -2516,7 +2515,7 @@ NK_API float nk_layout_ratio_from_pixel(const struct nk_context *ctx, float pixe
  * \param[in] height  | Holds height of each widget in row or zero for auto layouting
  * \param[in] columns | Number of widget inside row
  */
-NK_API void nk_layout_row_dynamic(struct nk_context *ctx, float height, int cols);
+NK_API void nk_layout_row_dynamic(struct nk_context *ctx, float height, int columns);
 
 /**
  * \brief Sets current row layout to fill @cols number of widgets
@@ -2528,12 +2527,12 @@ NK_API void nk_layout_row_dynamic(struct nk_context *ctx, float height, int cols
  * void nk_layout_row_static(struct nk_context *ctx, float height, int item_width, int cols);
  * ```
  *
- * \param[in] ctx     | Must point to an previously initialized `nk_context` struct after call `nk_begin_xxx`
- * \param[in] height  | Holds height of each widget in row or zero for auto layouting
- * \param[in] width   | Holds pixel width of each widget in the row
- * \param[in] columns | Number of widget inside row
+ * \param[in] ctx        | Must point to an previously initialized `nk_context` struct after call `nk_begin_xxx`
+ * \param[in] height     | Holds height of each widget in row or zero for auto layouting
+ * \param[in] item_width | Holds pixel width of each widget in the row
+ * \param[in] columns    | Number of widget inside row
  */
-NK_API void nk_layout_row_static(struct nk_context *ctx, float height, int item_width, int cols);
+NK_API void nk_layout_row_static(struct nk_context *ctx, float height, int item_width, int columns);
 
 /**
  * \brief Starts a new dynamic or fixed row with given height and columns.
@@ -2543,44 +2542,44 @@ NK_API void nk_layout_row_static(struct nk_context *ctx, float height, int item_
  * void nk_layout_row_begin(struct nk_context *ctx, enum nk_layout_format fmt, float row_height, int cols);
  * ```
  *
- * \param[in] ctx     | Must point to an previously initialized `nk_context` struct after call `nk_begin_xxx`
- * \param[in] fmt     | either `NK_DYNAMIC` for window ratio or `NK_STATIC` for fixed size columns
- * \param[in] height  | holds height of each widget in row or zero for auto layouting
- * \param[in] columns | Number of widget inside row
+ * \param[in] ctx        | Must point to an previously initialized `nk_context` struct after call `nk_begin_xxx`
+ * \param[in] fmt        | either `NK_DYNAMIC` for window ratio or `NK_STATIC` for fixed size columns
+ * \param[in] row_height | holds height of each widget in row or zero for auto layouting
+ * \param[in] columns    | Number of widget inside row
  */
-NK_API void nk_layout_row_begin(struct nk_context *ctx, enum nk_layout_format fmt, float row_height, int cols);
+NK_API void nk_layout_row_begin(struct nk_context *ctx, enum nk_layout_format fmt, float row_height, int columns);
 
 /**
  * \breif Specifies either window ratio or width of a single column
  *
  * \details
  * ```c
- * void nk_layout_row_push(struct nk_context*, float value);
+ * void nk_layout_row_push(struct nk_context* ctx, float value);
  * ```
  *
  * \param[in] ctx     | Must point to an previously initialized `nk_context` struct after call `nk_begin_xxx`
  * \param[in] value   | either a window ratio or fixed width depending on @fmt in previous `nk_layout_row_begin` call
  */
-NK_API void nk_layout_row_push(struct nk_context*, float value);
+NK_API void nk_layout_row_push(struct nk_context* ctx, float value);
 
 /**
  * \brief Finished previously started row
  *
  * \details
  * ```c
- * void nk_layout_row_end(struct nk_context*);
+ * void nk_layout_row_end(struct nk_context* ctx);
  * ```
  *
  * \param[in] ctx     | Must point to an previously initialized `nk_context` struct after call `nk_begin_xxx`
  */
-NK_API void nk_layout_row_end(struct nk_context*);
+NK_API void nk_layout_row_end(struct nk_context* ctx);
 
 /**
  * \brief Specifies row columns in array as either window ratio or size
  *
  * \details
  * ```c
- * void nk_layout_row(struct nk_context*, enum nk_layout_format, float height, int cols, const float *ratio);
+ * void nk_layout_row(struct nk_context* ctx, enum nk_layout_format, float height, int cols, const float *ratio);
  * ```
  *
  * \param[in] ctx     | Must point to an previously initialized `nk_context` struct after call `nk_begin_xxx`
@@ -2588,55 +2587,54 @@ NK_API void nk_layout_row_end(struct nk_context*);
  * \param[in] height  | Holds height of each widget in row or zero for auto layouting
  * \param[in] columns | Number of widget inside row
  */
-NK_API void nk_layout_row(struct nk_context*, enum nk_layout_format, float height, int cols, const float *ratio);
+NK_API void nk_layout_row(struct nk_context* ctx, enum nk_layout_format fmt, float height, int columns, const float *ratio);
 
 /**
  * # # nk_layout_row_template_begin
  * Begins the row template declaration
  * ```c
- * void nk_layout_row_template_begin(struct nk_context*, float row_height);
+ * void nk_layout_row_template_begin(struct nk_context* ctx, float row_height);
  * ```
  *
  * Parameter   | Description
  * ------------|-----------------------------------------------------------
- * \param[in] ctx     | Must point to an previously initialized `nk_context` struct after call `nk_begin_xxx`
- * \param[in] height  | Holds height of each widget in row or zero for auto layouting
+ * \param[in] ctx        | Must point to an previously initialized `nk_context` struct after call `nk_begin_xxx`
+ * \param[in] row_height | Holds height of each widget in row or zero for auto layouting
  */
-NK_API void nk_layout_row_template_begin(struct nk_context*, float row_height);
+NK_API void nk_layout_row_template_begin(struct nk_context* ctx, float row_height);
 
 /**
  * # # nk_layout_row_template_push_dynamic
  * Adds a dynamic column that dynamically grows and can go to zero if not enough space
  * ```c
- * void nk_layout_row_template_push_dynamic(struct nk_context*);
+ * void nk_layout_row_template_push_dynamic(struct nk_context* ctx);
  * ```
  *
  * Parameter   | Description
  * ------------|-----------------------------------------------------------
  * \param[in] ctx     | Must point to an previously initialized `nk_context` struct after call `nk_begin_xxx`
- * \param[in] height  | Holds height of each widget in row or zero for auto layouting
  */
-NK_API void nk_layout_row_template_push_dynamic(struct nk_context*);
+NK_API void nk_layout_row_template_push_dynamic(struct nk_context* ctx);
 
 /**
  * # # nk_layout_row_template_push_variable
  * Adds a variable column that dynamically grows but does not shrink below specified pixel width
  * ```c
- * void nk_layout_row_template_push_variable(struct nk_context*, float min_width);
+ * void nk_layout_row_template_push_variable(struct nk_context* ctx, float min_width);
  * ```
  *
  * Parameter   | Description
  * ------------|-----------------------------------------------------------
- * \param[in] ctx     | Must point to an previously initialized `nk_context` struct after call `nk_begin_xxx`
- * \param[in] width   | Holds the minimum pixel width the next column must always be
+ * \param[in] ctx       | Must point to an previously initialized `nk_context` struct after call `nk_begin_xxx`
+ * \param[in] min_width | Holds the minimum pixel width the next column must always be
  */
-NK_API void nk_layout_row_template_push_variable(struct nk_context*, float min_width);
+NK_API void nk_layout_row_template_push_variable(struct nk_context* ctx, float min_width);
 
 /**
  * # # nk_layout_row_template_push_static
  * Adds a static column that does not grow and will always have the same size
  * ```c
- * void nk_layout_row_template_push_static(struct nk_context*, float width);
+ * void nk_layout_row_template_push_static(struct nk_context* ctx, float width);
  * ```
  *
  * Parameter   | Description
@@ -2644,36 +2642,36 @@ NK_API void nk_layout_row_template_push_variable(struct nk_context*, float min_w
  * \param[in] ctx     | Must point to an previously initialized `nk_context` struct after call `nk_begin_xxx`
  * \param[in] width   | Holds the absolute pixel width value the next column must be
  */
-NK_API void nk_layout_row_template_push_static(struct nk_context*, float width);
+NK_API void nk_layout_row_template_push_static(struct nk_context* ctx, float width);
 
 /**
  * # # nk_layout_row_template_end
  * Marks the end of the row template
  * ```c
- * void nk_layout_row_template_end(struct nk_context*);
+ * void nk_layout_row_template_end(struct nk_context* ctx);
  * ```
  *
  * Parameter   | Description
  * ------------|-----------------------------------------------------------
  * \param[in] ctx     | Must point to an previously initialized `nk_context` struct after call `nk_begin_xxx`
  */
-NK_API void nk_layout_row_template_end(struct nk_context*);
+NK_API void nk_layout_row_template_end(struct nk_context* ctx);
 
 /**
  * # # nk_layout_space_begin
  * Begins a new layouting space that allows to specify each widgets position and size.
  * ```c
- * void nk_layout_space_begin(struct nk_context*, enum nk_layout_format, float height, int widget_count);
+ * void nk_layout_space_begin(struct nk_context* ctx, enum nk_layout_format, float height, int widget_count);
  * ```
  *
  * Parameter   | Description
  * ------------|-----------------------------------------------------------
- * \param[in] ctx     | Must point to an previously initialized `nk_context` struct after call `nk_begin_xxx`
- * \param[in] fmt     | Either `NK_DYNAMIC` for window ratio or `NK_STATIC` for fixed size columns
- * \param[in] height  | Holds height of each widget in row or zero for auto layouting
- * \param[in] columns | Number of widgets inside row
+ * \param[in] ctx          | Must point to an previously initialized `nk_context` struct after call `nk_begin_xxx`
+ * \param[in] fmt          | Either `NK_DYNAMIC` for window ratio or `NK_STATIC` for fixed size columns
+ * \param[in] height       | Holds height of each widget in row or zero for auto layouting
+ * \param[in] widget_count | Number of widgets inside row
  */
-NK_API void nk_layout_space_begin(struct nk_context*, enum nk_layout_format, float height, int widget_count);
+NK_API void nk_layout_space_begin(struct nk_context* ctx, enum nk_layout_format fmt, float height, int widget_count);
 
 /**
  * # # nk_layout_space_push
@@ -2687,26 +2685,26 @@ NK_API void nk_layout_space_begin(struct nk_context*, enum nk_layout_format, flo
  * \param[in] ctx     | Must point to an previously initialized `nk_context` struct after call `nk_layout_space_begin`
  * \param[in] bounds  | Position and size in layout space local coordinates
  */
-NK_API void nk_layout_space_push(struct nk_context*, struct nk_rect bounds);
+NK_API void nk_layout_space_push(struct nk_context* ctx, struct nk_rect bounds);
 
 /**
  * # # nk_layout_space_end
  * Marks the end of the layout space
  * ```c
- * void nk_layout_space_end(struct nk_context*);
+ * void nk_layout_space_end(struct nk_context* ctx);
  * ```
  *
  * Parameter   | Description
  * ------------|-----------------------------------------------------------
  * \param[in] ctx     | Must point to an previously initialized `nk_context` struct after call `nk_layout_space_begin`
  */
-NK_API void nk_layout_space_end(struct nk_context*);
+NK_API void nk_layout_space_end(struct nk_context* ctx);
 
 /**
  * # # nk_layout_space_bounds
  * Utility function to calculate total space allocated for `nk_layout_space`
  * ```c
- * struct nk_rect nk_layout_space_bounds(struct nk_context*);
+ * struct nk_rect nk_layout_space_bounds(struct nk_context* ctx);
  * ```
  *
  * Parameter   | Description
@@ -2721,7 +2719,7 @@ NK_API struct nk_rect nk_layout_space_bounds(const struct nk_context *ctx);
  * # # nk_layout_space_to_screen
  * Converts vector from nk_layout_space coordinate space into screen space
  * ```c
- * struct nk_vec2 nk_layout_space_to_screen(struct nk_context*, struct nk_vec2);
+ * struct nk_vec2 nk_layout_space_to_screen(struct nk_context* ctx, struct nk_vec2);
  * ```
  *
  * Parameter   | Description
@@ -2737,7 +2735,7 @@ NK_API struct nk_vec2 nk_layout_space_to_screen(const struct nk_context* ctx, st
  * # # nk_layout_space_to_local
  * Converts vector from layout space into screen space
  * ```c
- * struct nk_vec2 nk_layout_space_to_local(struct nk_context*, struct nk_vec2);
+ * struct nk_vec2 nk_layout_space_to_local(struct nk_context* ctx, struct nk_vec2);
  * ```
  *
  * Parameter   | Description
@@ -2753,7 +2751,7 @@ NK_API struct nk_vec2 nk_layout_space_to_local(const struct nk_context *ctx, str
  * # # nk_layout_space_rect_to_screen
  * Converts rectangle from screen space into layout space
  * ```c
- * struct nk_rect nk_layout_space_rect_to_screen(struct nk_context*, struct nk_rect);
+ * struct nk_rect nk_layout_space_rect_to_screen(struct nk_context* ctx, struct nk_rect);
  * ```
  *
  * Parameter   | Description
@@ -2769,7 +2767,7 @@ NK_API struct nk_rect nk_layout_space_rect_to_screen(const struct nk_context *ct
  * # # nk_layout_space_rect_to_local
  * Converts rectangle from layout space into screen space
  * ```c
- * struct nk_rect nk_layout_space_rect_to_local(struct nk_context*, struct nk_rect);
+ * struct nk_rect nk_layout_space_rect_to_local(struct nk_context* ctx, struct nk_rect);
  * ```
  *
  * Parameter   | Description
@@ -2889,7 +2887,7 @@ NK_API void nk_spacer(struct nk_context *ctx);
  /**
  * \brief Starts a new widget group. Requires a previous layouting function to specify a pos/size.
  * ```c
- * nk_bool nk_group_begin(struct nk_context*, const char *title, nk_flags);
+ * nk_bool nk_group_begin(struct nk_context* ctx, const char *title, nk_flags);
  * ```
  *
  * Parameter   | Description
@@ -2900,62 +2898,62 @@ NK_API void nk_spacer(struct nk_context *ctx);
  *
  * \returns `true(1)` if visible and fillable with widgets or `false(0)` otherwise
  */
-NK_API nk_bool nk_group_begin(struct nk_context*, const char *title, nk_flags);
+NK_API nk_bool nk_group_begin(struct nk_context* ctx, const char *title, nk_flags flags);
 
  /**
  * \brief Starts a new widget group. Requires a previous layouting function to specify a pos/size.
  * ```c
- * nk_bool nk_group_begin_titled(struct nk_context*, const char *name, const char *title, nk_flags);
+ * nk_bool nk_group_begin_titled(struct nk_context* ctx, const char *name, const char *title, nk_flags);
  * ```
  *
  * \param[in] ctx     | Must point to an previously initialized `nk_context` struct
- * \param[in] id      | Must be an unique identifier for this group
+ * \param[in] name    | Must be an unique identifier for this group
  * \param[in] title   | Group header title
  * \param[in] flags   | Window flags defined in the nk_panel_flags section with a number of different group behaviors
  *
  * \returns `true(1)` if visible and fillable with widgets or `false(0)` otherwise
  */
-NK_API nk_bool nk_group_begin_titled(struct nk_context*, const char *name, const char *title, nk_flags);
+NK_API nk_bool nk_group_begin_titled(struct nk_context* ctx, const char *name, const char *title, nk_flags flags);
 
 /**
  * # # nk_group_end
  * Ends a widget group
  * ```c
- * void nk_group_end(struct nk_context*);
+ * void nk_group_end(struct nk_context* ctx);
  * ```
  *
  * Parameter   | Description
  * ------------|-----------------------------------------------------------
  * \param[in] ctx     | Must point to an previously initialized `nk_context` struct
  */
-NK_API void nk_group_end(struct nk_context*);
+NK_API void nk_group_end(struct nk_context* ctx);
 
 /**
  * # # nk_group_scrolled_offset_begin
  * starts a new widget group. Requires a previous layouting function to specify
  * a size. Does not keep track of scrollbar.
  * ```c
- * nk_bool nk_group_scrolled_offset_begin(struct nk_context*, nk_uint *x_offset, nk_uint *y_offset, const char *title, nk_flags flags);
+ * nk_bool nk_group_scrolled_offset_begin(struct nk_context* ctx, nk_uint *x_offset, nk_uint *y_offset, const char *title, nk_flags flags);
  * ```
  *
  * Parameter   | Description
  * ------------|-----------------------------------------------------------
- * \param[in] ctx     | Must point to an previously initialized `nk_context` struct
- * \param[in] x_offset| Scrollbar x-offset to offset all widgets inside the group horizontally.
- * \param[in] y_offset| Scrollbar y-offset to offset all widgets inside the group vertically
- * \param[in] title   | Window unique group title used to both identify and display in the group header
- * \param[in] flags   | Window flags from the nk_panel_flags section
+ * \param[in] ctx      | Must point to an previously initialized `nk_context` struct
+ * \param[in] x_offset | Scrollbar x-offset to offset all widgets inside the group horizontally.
+ * \param[in] y_offset | Scrollbar y-offset to offset all widgets inside the group vertically
+ * \param[in] title    | Window unique group title used to both identify and display in the group header
+ * \param[in] flags    | Window flags from the nk_panel_flags section
  *
  * \returns `true(1)` if visible and fillable with widgets or `false(0)` otherwise
  */
-NK_API nk_bool nk_group_scrolled_offset_begin(struct nk_context*, nk_uint *x_offset, nk_uint *y_offset, const char *title, nk_flags flags);
+NK_API nk_bool nk_group_scrolled_offset_begin(struct nk_context* ctx, nk_uint *x_offset, nk_uint *y_offset, const char *title, nk_flags flags);
 
 /**
  * # # nk_group_scrolled_begin
  * Starts a new widget group. requires a previous
  * layouting function to specify a size. Does not keep track of scrollbar.
  * ```c
- * nk_bool nk_group_scrolled_begin(struct nk_context*, struct nk_scroll *off, const char *title, nk_flags);
+ * nk_bool nk_group_scrolled_begin(struct nk_context* ctx, struct nk_scroll *off, const char *title, nk_flags);
  * ```
  *
  * Parameter   | Description
@@ -2967,26 +2965,26 @@ NK_API nk_bool nk_group_scrolled_offset_begin(struct nk_context*, nk_uint *x_off
  *
  * \returns `true(1)` if visible and fillable with widgets or `false(0)` otherwise
  */
-NK_API nk_bool nk_group_scrolled_begin(struct nk_context*, struct nk_scroll *off, const char *title, nk_flags);
+NK_API nk_bool nk_group_scrolled_begin(struct nk_context* ctx, struct nk_scroll *off, const char *title, nk_flags flags);
 
 /**
  * # # nk_group_scrolled_end
  * Ends a widget group after calling nk_group_scrolled_offset_begin or nk_group_scrolled_begin.
  * ```c
- * void nk_group_scrolled_end(struct nk_context*);
+ * void nk_group_scrolled_end(struct nk_context* ctx);
  * ```
  *
  * Parameter   | Description
  * ------------|-----------------------------------------------------------
  * \param[in] ctx     | Must point to an previously initialized `nk_context` struct
  */
-NK_API void nk_group_scrolled_end(struct nk_context*);
+NK_API void nk_group_scrolled_end(struct nk_context* ctx);
 
 /**
  * # # nk_group_get_scroll
  * Gets the scroll position of the given group.
  * ```c
- * void nk_group_get_scroll(struct nk_context*, const char *id, nk_uint *x_offset, nk_uint *y_offset);
+ * void nk_group_get_scroll(struct nk_context* ctx, const char *id, nk_uint *x_offset, nk_uint *y_offset);
  * ```
  *
  * Parameter    | Description
@@ -2996,13 +2994,13 @@ NK_API void nk_group_scrolled_end(struct nk_context*);
  * \param[in] x_offset | A pointer to the x offset output (or NULL to ignore)
  * \param[in] y_offset | A pointer to the y offset output (or NULL to ignore)
  */
-NK_API void nk_group_get_scroll(struct nk_context*, const char *id, nk_uint *x_offset, nk_uint *y_offset);
+NK_API void nk_group_get_scroll(struct nk_context* ctx, const char *id, nk_uint *x_offset, nk_uint *y_offset);
 
 /**
  * # # nk_group_set_scroll
  * Sets the scroll position of the given group.
  * ```c
- * void nk_group_set_scroll(struct nk_context*, const char *id, nk_uint x_offset, nk_uint y_offset);
+ * void nk_group_set_scroll(struct nk_context* ctx, const char *id, nk_uint x_offset, nk_uint y_offset);
  * ```
  *
  * Parameter    | Description
@@ -3012,7 +3010,7 @@ NK_API void nk_group_get_scroll(struct nk_context*, const char *id, nk_uint *x_o
  * \param[in] x_offset | The x offset to scroll to
  * \param[in] y_offset | The y offset to scroll to
  */
-NK_API void nk_group_set_scroll(struct nk_context*, const char *id, nk_uint x_offset, nk_uint y_offset);
+NK_API void nk_group_set_scroll(struct nk_context* ctx, const char *id, nk_uint x_offset, nk_uint y_offset);
 
 /* =============================================================================
  *
@@ -3131,22 +3129,22 @@ NK_API void nk_group_set_scroll(struct nk_context*, const char *id, nk_uint x_of
  * Start a collapsible UI section with internal state management with full
  * control over internal unique ID used to store state
  * ```c
- * nk_bool nk_tree_push_hashed(struct nk_context*, enum nk_tree_type, const char *title, enum nk_collapse_states initial_state, const char *hash, int len,int seed);
+ * nk_bool nk_tree_push_hashed(struct nk_context* ctx, enum nk_tree_type, const char *title, enum nk_collapse_states initial_state, const char *hash, int len,int seed);
  * ```
  *
  * Parameter   | Description
  * ------------|-----------------------------------------------------------
- * \param[in] ctx     | Must point to an previously initialized `nk_context` struct
- * \param[in] type    | Value from the nk_tree_type section to visually mark a tree node header as either a collapsible UI section or tree node
- * \param[in] title   | Label printed in the tree header
- * \param[in] state   | Initial tree state value out of nk_collapse_states
- * \param[in] hash    | Memory block or string to generate the ID from
- * \param[in] len     | Size of passed memory block or string in __hash__
- * \param[in] seed    | Seeding value if this function is called in a loop or default to `0`
+ * \param[in] ctx           | Must point to an previously initialized `nk_context` struct
+ * \param[in] type          | Value from the nk_tree_type section to visually mark a tree node header as either a collapsible UI section or tree node
+ * \param[in] title         | Label printed in the tree header
+ * \param[in] initial_state | Initial tree state value out of nk_collapse_states
+ * \param[in] hash          | Memory block or string to generate the ID from
+ * \param[in] len           | Size of passed memory block or string in __hash__
+ * \param[in] seed          | Seeding value if this function is called in a loop or default to `0`
  *
  * \returns `true(1)` if visible and fillable with widgets or `false(0)` otherwise
  */
-NK_API nk_bool nk_tree_push_hashed(struct nk_context*, enum nk_tree_type, const char *title, enum nk_collapse_states initial_state, const char *hash, int len,int seed);
+NK_API nk_bool nk_tree_push_hashed(struct nk_context* ctx, enum nk_tree_type type, const char *title, enum nk_collapse_states initial_state, const char *hash, int len,int seed);
 
 /**
  * # # nk_tree_image_push
@@ -3198,42 +3196,42 @@ NK_API nk_bool nk_tree_push_hashed(struct nk_context*, enum nk_tree_type, const 
  * Start a collapsible UI section with internal state management with full
  * control over internal unique ID used to store state
  * ```c
- * nk_bool nk_tree_image_push_hashed(struct nk_context*, enum nk_tree_type, struct nk_image, const char *title, enum nk_collapse_states initial_state, const char *hash, int len,int seed);
+ * nk_bool nk_tree_image_push_hashed(struct nk_context* ctx, enum nk_tree_type, struct nk_image, const char *title, enum nk_collapse_states initial_state, const char *hash, int len,int seed);
  * ```
  *
  * Parameter   | Description
  * ------------|-----------------------------------------------------------
- * \param[in] ctx     | Must point to an previously initialized `nk_context` struct
- * \param[in] type    | Value from the nk_tree_type section to visually mark a tree node header as either a collapsible UI section or tree node
- * \param[in] img     | Image to display inside the header on the left of the label
- * \param[in] title   | Label printed in the tree header
- * \param[in] state   | Initial tree state value out of nk_collapse_states
- * \param[in] hash    | Memory block or string to generate the ID from
- * \param[in] len     | Size of passed memory block or string in __hash__
- * \param[in] seed    | Seeding value if this function is called in a loop or default to `0`
+ * \param[in] ctx           | Must point to an previously initialized `nk_context` struct
+ * \param[in] type          | Value from the nk_tree_type section to visually mark a tree node header as either a collapsible UI section or tree node
+ * \param[in] img           | Image to display inside the header on the left of the label
+ * \param[in] title         | Label printed in the tree header
+ * \param[in] initial_state | Initial tree state value out of nk_collapse_states
+ * \param[in] hash          | Memory block or string to generate the ID from
+ * \param[in] len           | Size of passed memory block or string in __hash__
+ * \param[in] seed          | Seeding value if this function is called in a loop or default to `0`
  *
  * \returns `true(1)` if visible and fillable with widgets or `false(0)` otherwise
  */
-NK_API nk_bool nk_tree_image_push_hashed(struct nk_context*, enum nk_tree_type, struct nk_image, const char *title, enum nk_collapse_states initial_state, const char *hash, int len,int seed);
+NK_API nk_bool nk_tree_image_push_hashed(struct nk_context* ctx, enum nk_tree_type type, struct nk_image img, const char *title, enum nk_collapse_states initial_state, const char *hash, int len,int seed);
 
 /**
  * # # nk_tree_pop
  * Ends a collapsible UI section
  * ```c
- * void nk_tree_pop(struct nk_context*);
+ * void nk_tree_pop(struct nk_context* ctx);
  * ```
  *
  * Parameter   | Description
  * ------------|-----------------------------------------------------------
  * \param[in] ctx     | Must point to an previously initialized `nk_context` struct after calling `nk_tree_xxx_push_xxx`
  */
-NK_API void nk_tree_pop(struct nk_context*);
+NK_API void nk_tree_pop(struct nk_context* ctx);
 
 /**
  * # # nk_tree_state_push
  * Start a collapsible UI section with external state management
  * ```c
- * nk_bool nk_tree_state_push(struct nk_context*, enum nk_tree_type, const char *title, enum nk_collapse_states *state);
+ * nk_bool nk_tree_state_push(struct nk_context* ctx, enum nk_tree_type, const char *title, enum nk_collapse_states *state);
  * ```
  *
  * Parameter   | Description
@@ -3245,13 +3243,13 @@ NK_API void nk_tree_pop(struct nk_context*);
  *
  * \returns `true(1)` if visible and fillable with widgets or `false(0)` otherwise
  */
-NK_API nk_bool nk_tree_state_push(struct nk_context*, enum nk_tree_type, const char *title, enum nk_collapse_states *state);
+NK_API nk_bool nk_tree_state_push(struct nk_context* ctx, enum nk_tree_type type, const char *title, enum nk_collapse_states *state);
 
 /**
  * # # nk_tree_state_image_push
  * Start a collapsible UI section with image and label header and external state management
  * ```c
- * nk_bool nk_tree_state_image_push(struct nk_context*, enum nk_tree_type, struct nk_image, const char *title, enum nk_collapse_states *state);
+ * nk_bool nk_tree_state_image_push(struct nk_context* ctx, enum nk_tree_type, struct nk_image, const char *title, enum nk_collapse_states *state);
  * ```
  *
  * Parameter   | Description
@@ -3264,20 +3262,20 @@ NK_API nk_bool nk_tree_state_push(struct nk_context*, enum nk_tree_type, const c
  *
  * \returns `true(1)` if visible and fillable with widgets or `false(0)` otherwise
  */
-NK_API nk_bool nk_tree_state_image_push(struct nk_context*, enum nk_tree_type, struct nk_image, const char *title, enum nk_collapse_states *state);
+NK_API nk_bool nk_tree_state_image_push(struct nk_context* ctx, enum nk_tree_type type, struct nk_image img, const char *title, enum nk_collapse_states *state);
 
 /**
  * # # nk_tree_state_pop
  * Ends a collapsabale UI section
  * ```c
- * void nk_tree_state_pop(struct nk_context*);
+ * void nk_tree_state_pop(struct nk_context* ctx);
  * ```
  *
  * Parameter   | Description
  * ------------|-----------------------------------------------------------
  * \param[in] ctx     | Must point to an previously initialized `nk_context` struct after calling `nk_tree_xxx_push_xxx`
  */
-NK_API void nk_tree_state_pop(struct nk_context*);
+NK_API void nk_tree_state_pop(struct nk_context* ctx);
 
 #define nk_tree_element_push(ctx, type, title, state, sel) nk_tree_element_push_hashed(ctx, type, title, state, sel, NK_FILE_LINE,nk_strlen(NK_FILE_LINE),__LINE__)
 #define nk_tree_element_push_id(ctx, type, title, state, sel, id) nk_tree_element_push_hashed(ctx, type, title, state, sel, NK_FILE_LINE,nk_strlen(NK_FILE_LINE),id)
@@ -3601,7 +3599,7 @@ NK_API nk_bool nk_color_pick(struct nk_context*, struct nk_colorf*, enum nk_colo
  *
  * \returns `true(1)` if the value changed
  */
-NK_API nk_bool nk_property_int(struct nk_context*, const char *name, int min, int *val, int max, int step, float inc_per_pixel);
+NK_API nk_bool nk_property_int(struct nk_context* ctx, const char *name, int min, int *val, int max, int step, float inc_per_pixel);
 
 /**
  * # # nk_property_float
@@ -3625,7 +3623,7 @@ NK_API nk_bool nk_property_int(struct nk_context*, const char *name, int min, in
  *
  * \returns `true(1)` if the value changed
  */
-NK_API nk_bool nk_property_float(struct nk_context*, const char *name, float min, float *val, float max, float step, float inc_per_pixel);
+NK_API nk_bool nk_property_float(struct nk_context* ctx, const char *name, float min, float *val, float max, float step, float inc_per_pixel);
 
 /**
  * # # nk_property_double
@@ -3649,7 +3647,7 @@ NK_API nk_bool nk_property_float(struct nk_context*, const char *name, float min
  *
  * \returns `true(1)` if the value changed
  */
-NK_API nk_bool nk_property_double(struct nk_context*, const char *name, double min, double *val, double max, double step, float inc_per_pixel);
+NK_API nk_bool nk_property_double(struct nk_context* ctx, const char *name, double min, double *val, double max, double step, float inc_per_pixel);
 
 /**
  * # # nk_propertyi
@@ -3671,7 +3669,7 @@ NK_API nk_bool nk_property_double(struct nk_context*, const char *name, double m
  *
  * \returns the new modified integer value
  */
-NK_API int nk_propertyi(struct nk_context*, const char *name, int min, int val, int max, int step, float inc_per_pixel);
+NK_API int nk_propertyi(struct nk_context* ctx, const char *name, int min, int val, int max, int step, float inc_per_pixel);
 
 /**
  * # # nk_propertyf
@@ -3693,7 +3691,7 @@ NK_API int nk_propertyi(struct nk_context*, const char *name, int min, int val, 
  *
  * \returns the new modified float value
  */
-NK_API float nk_propertyf(struct nk_context*, const char *name, float min, float val, float max, float step, float inc_per_pixel);
+NK_API float nk_propertyf(struct nk_context* ctx, const char *name, float min, float val, float max, float step, float inc_per_pixel);
 
 /**
  * # # nk_propertyd
@@ -3715,7 +3713,7 @@ NK_API float nk_propertyf(struct nk_context*, const char *name, float min, float
  *
  * \returns the new modified double value
  */
-NK_API double nk_propertyd(struct nk_context*, const char *name, double min, double val, double max, double step, float inc_per_pixel);
+NK_API double nk_propertyd(struct nk_context* ctx, const char *name, double min, double val, double max, double step, float inc_per_pixel);
 
 /* =============================================================================
  *
@@ -6339,7 +6337,7 @@ NK_LIB nk_uint *nk_find_value(const struct nk_window *win, nk_hash name);
 
 /* panel */
 NK_LIB void *nk_create_panel(struct nk_context *ctx);
-NK_LIB void nk_free_panel(struct nk_context*, struct nk_panel *pan);
+NK_LIB void nk_free_panel(struct nk_context* ctx, struct nk_panel *pan);
 NK_LIB nk_bool nk_panel_has_header(nk_flags flags, const char *title);
 NK_LIB struct nk_vec2 nk_panel_get_padding(const struct nk_style *style, enum nk_panel_type type);
 NK_LIB float nk_panel_get_border(const struct nk_style *style, nk_flags flags, enum nk_panel_type type);
@@ -18519,7 +18517,7 @@ nk_input_is_mouse_hovering_still_rect(const struct nk_input *i, struct nk_rect r
  * ------------|---------------------------------------------------------------
  * \param[in] ctx     | Must point to an either stack or heap allocated `nk_context` struct
  * \param[in] rect    | The rect area you're checking against
- * \param[in|out] timer | Must point to a float used to track the total seconds hovered across frames
+ * \param[in,out] timer | Must point to a float used to track the total seconds hovered across frames
  * \param[in] delay     | The wait time in seconds
  *
  * \returns `true` if the mouse has hovered long enough, `false otherwise`
@@ -18552,7 +18550,7 @@ nk_input_is_mouse_hovering_delay_rect(const struct nk_context *ctx, struct nk_re
  * ------------|---------------------------------------------------------------
  * \param[in] ctx     | Must point to an either stack or heap allocated `nk_context` struct
  * \param[in] rect    | The rect area you're checking against
- * \param[in|out] timer | Must point to a float used to track the total seconds hovered across frames
+ * \param[in,out] timer | Must point to a float used to track the total seconds hovered across frames
  * \param[in] delay     | The wait time in seconds
  *
  * \returns `true` if the mouse has hovered without moving long enough, `false otherwise`
@@ -18592,9 +18590,9 @@ nk_input_is_mouse_hovering_still_delay_rect(const struct nk_context *ctx, struct
  * ------------|---------------------------------------------------------------
  * \param[in] ctx     | Must point to an either stack or heap allocated `nk_context` struct
  * \param[in] rect    | The rect area you're checking against
- * \param[in|out] timer | Must point to a float used to track the total seconds hovered across frames
+ * \param[in,out] timer | Must point to a float used to track the total seconds hovered across frames
  * \param[in] delay     | The wait time in seconds
- * \param[in|out] clicked | Must point to an nk_bool used to indicate whether the item in question has been clicked (reset to false internally on mouse motion)
+ * \param[in,out] clicked | Must point to an nk_bool used to indicate whether the item in question has been clicked (reset to false internally on mouse motion)
  *
  * \returns `true` if the mouse has hovered without moving long enough, `false otherwise`
  */
