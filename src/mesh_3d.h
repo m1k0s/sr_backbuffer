@@ -10,98 +10,204 @@
 extern "C" {
 #endif
 
+/**
+ *  @file mesh_3d.h
+ *  A small fixed-point 3D mesh renderer built on sr_backbuffer.
+ *
+ *  Meshes are rotated about their Y axis, translated into view space by the camera's eye
+ *  position, perspective projected, back-face culled and rasterised with
+ *  sr_interpolate_triangle(). Shading is Lambertian (ambient + diffuse) from a single
+ *  directional light, with optional per-pixel modulation by a diffuse texture, perspective-
+ *  correct colour and texture interpolation, and a caller-supplied z-buffer.
+ *
+ *  View space is right-handed: +x right, +y down the screen, and the camera looks down -z,
+ *  so everything drawn must lie in front of the eye (z below the eye's z). There is no near
+ *  plane clipping.
+ *
+ *  Single-header: define MESH_3D_IMPLEMENTATION before including this file in exactly one
+ *  translation unit.
+ */
+
+/**
+ *  Dot product of two fixed-point 3-vectors.
+ *  @param a    the first vector (array of 3 sr_fixed_t).
+ *  @param b    the second vector (array of 3 sr_fixed_t).
+ *  @return the dot product.
+ */
 #define SR_FIXED_DOT3(a, b) (SR_FIXED_MUL((a)[0], (b)[0]) + SR_FIXED_MUL((a)[1], (b)[1]) + SR_FIXED_MUL((a)[2], (b)[2]))
+
+/**
+ *  Converts a normalised [0, 1] float to the uint16_t texture coordinate format used by
+ *  mesh_t::texcoords0 (0 = 0.0, 65535 = 1.0).
+ *  @param n    the normalised value.
+ *  @return the texture coordinate.
+ */
 #define SR_NORMALIZED_FLOAT_TO_UINT16(n) ((uint16_t)(((float)(n) * 65535.0f)))
 
+/**
+ *  An RGB colour with fixed-point components, nominally in [0, 1].
+ */
 typedef struct
 {
-	sr_fixed_t r;
-	sr_fixed_t g;
-	sr_fixed_t b;
+    sr_fixed_t r;                   ///< Red.
+    sr_fixed_t g;                   ///< Green.
+    sr_fixed_t b;                   ///< Blue.
 } color_t;
 
+/**
+ *  Surface material.
+ *
+ *  Untextured: colour = ambient + N.L * diffuse * vertex colour, lit per vertex.
+ *  Textured (diffuse_map set): colour = ambient + N.L * vertex colour * texel, with N.L
+ *  computed per vertex and the texel applied per pixel; diffuse is not used.
+ */
 typedef struct
 {
-    color_t ambient;
-	color_t diffuse;
-	color_t specular;
-	sr_fixed_t shininess;
-	sr_fixed_t alpha;
-	const sr_backbuffer_t* diffuse_map;
+    color_t ambient;                ///< Ambient colour, added regardless of the light.
+    color_t diffuse;                ///< Diffuse colour (untextured materials only).
+    color_t specular;               ///< Specular colour; reserved, not used yet.
+    sr_fixed_t shininess;           ///< Specular exponent; reserved, not used yet.
+    sr_fixed_t alpha;               ///< Opacity; reserved, not used yet.
+    const sr_backbuffer_t* diffuse_map; ///< Diffuse texture (a pixmap), or NULL for an untextured material. Sampled with nearest filtering, coordinates clamped to the edges.
 } material_t;
 
+/**
+ *  A mesh vertex: indices into the mesh's attribute arrays. Each index counts whole
+ *  elements (a position, normal, texture coordinate or colour), not array entries.
+ */
 typedef struct
 {
-    uint16_t position;
-    uint16_t normal;
-    uint16_t texcoord0;
-    uint16_t color;
+    uint16_t position;              ///< Index into mesh_t::positions (3 entries each).
+    uint16_t normal;                ///< Index into mesh_t::normals (3 entries each).
+    uint16_t texcoord0;             ///< Index into mesh_t::texcoords0 (2 entries each).
+    uint16_t color;                 ///< Index into mesh_t::colors (4 entries each).
 } vertex_t;
 
+/**
+ *  A run of triangle strips sharing one material.
+ *
+ *  strips holds the vertices of every strip back to back, and strip_lengths the number of
+ *  vertices in each (at least 3). Each strip is an ordinary triangle strip: every vertex after
+ *  the second forms a triangle with the two before it, and every other triangle has its first
+ *  two vertices swapped so the whole strip keeps the winding of the first one
+ *  (s0 s1 s2, s2 s1 s3, s2 s3 s4, s4 s3 s5, ...). A strip of 3 is a single triangle.
+ *
+ *  Triangles whose (v1 - v0) x (v2 - v0), taken in that order, faces away from the camera are culled.
+ */
 typedef struct
 {
-    const vertex_t* strips;
-    uint16_t strips_count;
-    const uint16_t* strip_lengths;
-    uint16_t strip_lengths_count;
-    const material_t* material;
+    const vertex_t* strips;         ///< Vertices of all strips, back to back.
+    uint16_t strips_count;          ///< Total number of vertices in strips.
+    const uint16_t* strip_lengths;  ///< Number of vertices in each strip.
+    uint16_t strip_lengths_count;   ///< Number of strips.
+    const material_t* material;     ///< Material for every triangle in the submesh; a submesh with NULL is skipped.
 } submesh_t;
 
+/**
+ *  A mesh: shared attribute arrays plus one or more submeshes that index them.
+ *  All arrays may live in PROGMEM. The counts are numbers of array entries (scalars), not
+ *  numbers of elements.
+ */
 typedef struct
 {
-    const sr_fixed_t* positions;
-    uint16_t position_count;
-    const sr_fixed_t* normals;
-    uint16_t normal_count;
-    const uint16_t* texcoords0;
-    uint16_t texcoords0_count;
-    const uint8_t* colors;
-    uint16_t colors_count;
-    const submesh_t* submeshes;
-    uint16_t submeshes_count;
+    const sr_fixed_t* positions;    ///< Model-space positions, x y z per vertex.
+    uint16_t position_count;        ///< Number of entries in positions (3 per position).
+    const sr_fixed_t* normals;      ///< Unit-length normals, x y z per vertex.
+    uint16_t normal_count;          ///< Number of entries in normals (3 per normal).
+    const uint16_t* texcoords0;     ///< Texture coordinates, u v per vertex, 0..65535 for 0..1 (see SR_NORMALIZED_FLOAT_TO_UINT16).
+    uint16_t texcoords0_count;      ///< Number of entries in texcoords0 (2 per coordinate).
+    const uint8_t* colors;          ///< Vertex colours, r g b a per vertex, 0..255; alpha is not used.
+    uint16_t colors_count;          ///< Number of entries in colors (4 per colour).
+    const submesh_t* submeshes;     ///< The submeshes.
+    uint16_t submeshes_count;       ///< Number of submeshes.
 } mesh_t;
 
+/**
+ *  A perspective projection matrix, storing only the elements that are not constant.
+ *  The commented-out elements are implicitly 0, except m23 which is -1.
+ *  Only m00 and m11 are used by render_mesh(); depth comes from the interpolated 1/z.
+ */
 typedef struct
 {
-    sr_fixed_t m00;
+    sr_fixed_t m00;                 ///< X scale.
 //    sr_fixed_t m01; //< 0
 //    sr_fixed_t m02; //< 0
 //    sr_fixed_t m03; //< 0
 //    sr_fixed_t m10; //< 0
-    sr_fixed_t m11;
+    sr_fixed_t m11;                 ///< Y scale.
 //    sr_fixed_t m12; //< 0
 //    sr_fixed_t m13; //< 0
 //    sr_fixed_t m20; //< 0
 //    sr_fixed_t m21; //< 0
-    sr_fixed_t m22;
+    sr_fixed_t m22;                 ///< Depth scale (not used).
 //    sr_fixed_t m23; //< -1
 //    sr_fixed_t m30; //< 0
 //    sr_fixed_t m31; //< 0
-    sr_fixed_t m32;
+    sr_fixed_t m32;                 ///< Depth offset (not used).
 //    sr_fixed_t m33; //< 0
 } perspective_projection_matrix_t;
 
+/**
+ *  A camera: a projection, a position, and the viewport it maps onto.
+ *  The view is a translation only (no rotation): the camera looks down -z.
+ */
 typedef struct
 {
-    perspective_projection_matrix_t projection;
-    sr_fixed_t eye[3];
-    sr_fixed_t half_width;
-    sr_fixed_t half_height;
+    perspective_projection_matrix_t projection; ///< The projection; see perspective_projection_matrix_init().
+    sr_fixed_t eye[3];              ///< Camera position in world space.
+    sr_fixed_t half_width;          ///< Half the viewport width in pixels, as sr_fixed_t.
+    sr_fixed_t half_height;         ///< Half the viewport height in pixels, as sr_fixed_t.
 } camera_t;
 
+/**
+ *  A directional light.
+ */
 typedef struct
 {
-    sr_fixed_t direction[3];
-	color_t color;
+    sr_fixed_t direction[3];        ///< Unit vector pointing towards the light, in view space.
+    color_t color;                  ///< Light colour; reserved, not used yet (the light is white).
 } light_t;
 
+/**
+ *  Initialises a perspective projection matrix.
+ *  @param m        the matrix to initialise.
+ *  @param fovy     the vertical field of view, in degrees.
+ *  @param aspect   the viewport aspect ratio (width / height).
+ *  @param near     the distance to the near plane (positive).
+ *  @param far      the distance to the far plane (positive, greater than near).
+ *  @note The X/Y scale is 2 * near * cot(fovy / 2), so the visible extent depends on near as
+ *  well as on fovy.
+ */
 void perspective_projection_matrix_init(perspective_projection_matrix_t* m, sr_fixed_t fovy, sr_fixed_t aspect, sr_fixed_t near, sr_fixed_t far);
 
-// Resets a z-buffer of count entries to the far value; call once per frame before rendering.
+/**
+ *  Resets a z-buffer to the far value. Call once per frame, before the frame's render_mesh() calls.
+ *  @param z_buffer the z-buffer.
+ *  @param count    the number of entries (normally backbuffer width * height).
+ */
 void z_buffer_clear(sr_fixed_t* z_buffer, size_t count);
 
-// z_buffer must hold backbuffer->width * backbuffer->height entries, with rows backbuffer->width apart.
-// Meshes rendered with the same z-buffer between clears depth-test against each other.
+/**
+ *  Renders a mesh, rotated about its Y axis, with perspective, back-face culling, lighting
+ *  and depth testing.
+ *
+ *  Every vertex must be in front of the camera (no near plane clipping); triangles are
+ *  clipped to the backbuffer's scissor. Meshes rendered into the same z-buffer between
+ *  clears depth-test against each other.
+ *
+ *  Scratch buffers for transformed positions and normals are static, allocated through the
+ *  backbuffer's allocator and grown to the largest mesh seen; they are never freed, and the
+ *  function is not re-entrant.
+ *
+ *  @param backbuffer   the target pixmap.
+ *  @param z_buffer     the z-buffer: backbuffer->width * backbuffer->height entries, rows
+ *                      backbuffer->width apart; see z_buffer_clear().
+ *  @param camera       the camera.
+ *  @param light        the light.
+ *  @param mesh         the mesh.
+ *  @param sina         sine of the mesh's rotation about its Y axis.
+ *  @param cosa         cosine of the mesh's rotation about its Y axis.
+ */
 void render_mesh(sr_backbuffer_t* backbuffer, sr_fixed_t* z_buffer, const camera_t* camera, const light_t* light, const mesh_t* mesh, sr_fixed_t sina, sr_fixed_t cosa);
 
 #ifdef  __cplusplus
