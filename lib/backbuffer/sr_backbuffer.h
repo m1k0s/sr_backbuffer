@@ -61,7 +61,7 @@ typedef int32_t sr_fixed_t;
 /**
  *  The fixed-point shift constant.
  */
-#define SR_FIXED_SHIFT 12
+#define SR_FIXED_SHIFT 14
 
 /**
  *  The fixed-point fractional part mask.
