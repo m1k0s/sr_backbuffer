@@ -1,5 +1,6 @@
-#include <Arduino.h>
-#include "lcd_display.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include "platform.h"
 #include "sr_backbuffer.h"
 #include "config.h"
 #include "fonts/free_mono_9pt_7b.h"
@@ -103,26 +104,17 @@ void state_interpolate(state_t* interpolated, const state_t* previous, const sta
     interpolated->toggle = current->toggle;
 }
 
-static void button_init(void)
+void app_setup(void)
 {
-    pinMode(PIN_BUTTON_1, INPUT_PULLUP);
-    pinMode(PIN_BUTTON_2, INPUT_PULLUP);
-}
+    platform_init();
 
-void setup(void)
-{
-    // Serial.begin(115200);
-    // delay(3000);
-
-    button_init();
-
-    display = lcd_display_create(display_rotation, allocator);
+    display = platform_display_create(display_rotation, allocator);
 
     assert(display != NULL);
     sr_backbuffer_t* backbuffer = display->backbuffer;
 
     sr_clear(backbuffer, sr_pack_pixel(20, 24, 24));
-    const int16_t border = 16;
+    const int16_t border = SCREEN_BORDER;
     sr_scissor(backbuffer, border, border, backbuffer->width - 2 * border, backbuffer->height - 2 * border);
 
     bitmap = sr_bitmap_create(gear_width, gear_height, (uint8_t*)gear_bits, allocator, allocator);
@@ -148,7 +140,7 @@ void setup(void)
     test_fixed();
 }
 
-void teardown(void)
+void app_teardown(void)
 {
 #if TEST_NUKLEAR
     test_nuklear_teardown();
@@ -159,32 +151,7 @@ void teardown(void)
     sr_display_destroy(display);
 }
 
-static inline bool button1_pressed(void)
-{
-    return digitalRead(PIN_BUTTON_1) == LOW;
-}
-
-static inline bool button2_pressed(void)
-{
-    return digitalRead(PIN_BUTTON_2) == LOW;
-}
-
-static inline bool button3_pressed(void)
-{
-    return false;
-}
-
-static inline bool button4_pressed(void)
-{
-    return false;
-}
-
-static inline bool button5_pressed(void)
-{
-    return false;
-}
-
-void update(state_t* state, uint32_t delta_ms)
+static void update(state_t* state, uint32_t delta_ms)
 {
     static button_state_t button1 = button_state_none;
     static button_state_t button2 = button_state_none;
@@ -192,11 +159,11 @@ void update(state_t* state, uint32_t delta_ms)
     static button_state_t button4 = button_state_none;
     static button_state_t button5 = button_state_none;
 
-    update_button_state(&button1, button1_pressed());
-    update_button_state(&button2, button2_pressed());
-    update_button_state(&button3, button3_pressed());
-    update_button_state(&button4, button4_pressed());
-    update_button_state(&button5, button5_pressed());
+    update_button_state(&button1, platform_button_pressed(0));
+    update_button_state(&button2, platform_button_pressed(1));
+    update_button_state(&button3, platform_button_pressed(2));
+    update_button_state(&button4, platform_button_pressed(3));
+    update_button_state(&button5, platform_button_pressed(4));
 
     switch (state->rotation)
     {
@@ -264,7 +231,7 @@ void update(state_t* state, uint32_t delta_ms)
     }
 }
 
-void render(const state_t* state, uint32_t delta_ms)
+static void render(const state_t* state, uint32_t delta_ms)
 {
     sr_fixed_t angle = state->a % SR_FIXED_360;
     if (angle < 0) angle += SR_FIXED_360;
@@ -311,7 +278,7 @@ void render(const state_t* state, uint32_t delta_ms)
 
     {
         char buffer[7];
-        snprintf(buffer, sizeof(buffer), "%c %4ld", state->rotation == rotation_state_auto ? 'A' : state->rotation == rotation_state_manual ? 'M' : ' ', (int32_t)(state->fps + 0.5f));
+        snprintf(buffer, sizeof(buffer), "%c %4d", state->rotation == rotation_state_auto ? 'A' : state->rotation == rotation_state_manual ? 'M' : ' ', (int)(state->fps + 0.5f));
         int16_t w, h;
         sr_font_text_size(font, 6, buffer, &w, &h);
         sr_draw_text(backbuffer, SR_CLIP_CHECKED_ALL, 6, buffer, backbuffer->scissor_x1 - w, backbuffer->scissor_y0 + font->baseline, w, h, font, SR_PIXEL_YELLOW);
@@ -320,17 +287,17 @@ void render(const state_t* state, uint32_t delta_ms)
     sr_display_present(display);
 }
 
-void loop(void)
+void app_loop(void)
 {
     const uint32_t UPDATE_TIME_MILLIS = 33;
 
-    static uint32_t previous_ms = millis();
+    static uint32_t previous_ms = platform_millis();
     static uint32_t accumulate_ms = UPDATE_TIME_MILLIS;
 
     static state_t current_state = { 0 };
     static state_t previous_state = current_state;
 
-    uint32_t current_ms = millis();
+    uint32_t current_ms = platform_millis();
     uint32_t frame_ms = current_ms - previous_ms;
     previous_ms = current_ms;
 
@@ -344,7 +311,7 @@ void loop(void)
     while (accumulate_ms >= UPDATE_TIME_MILLIS)
     {
         previous_state = current_state;
-        // Serial.printf("update(%d): acc=%d dt=%d\n", millis(), accumulate_ms, UPDATE_TIME_MILLIS);
+        // printf("update(%d): acc=%d dt=%d\n", platform_millis(), accumulate_ms, UPDATE_TIME_MILLIS);
         update(&current_state, UPDATE_TIME_MILLIS);
         accumulate_ms -= UPDATE_TIME_MILLIS;
     }
@@ -352,6 +319,15 @@ void loop(void)
     sr_fixed_t f = SR_FIXED_DIV(accumulate_ms, UPDATE_TIME_MILLIS);
     state_t state;
     state_interpolate(&state, &previous_state, &current_state, f);
-    // Serial.printf("render(%d): ft=%d fps=%0.1f f=%.4f a=%.4f\n", millis(), frame_ms, state.fps, SR_FIXED_TO_FLOAT(f), SR_FIXED_TO_FLOAT(state.a));
+    // printf("render(%d): ft=%d fps=%0.1f f=%.4f a=%.4f\n", platform_millis(), frame_ms, state.fps, SR_FIXED_TO_FLOAT(f), SR_FIXED_TO_FLOAT(state.a));
     render(&state, frame_ms);
+}
+
+struct nk_context* app_nuklear_context(void)
+{
+#if TEST_NUKLEAR
+    return &nk_ctx;
+#else
+    return NULL;
+#endif
 }
