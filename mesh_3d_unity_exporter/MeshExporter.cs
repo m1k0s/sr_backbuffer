@@ -528,9 +528,10 @@ namespace Editor
 				var s = material.Specular;
 				var textureName = material.DiffuseMap != null ?  $"&{material.DiffuseMap.Name}_backbuffer" : "NULL";
 				sb.Append($"    static const material_t {material.Name} PROGMEM = {{\n");
-				sb.Append($"        SR_FLOAT_TO_FIXED({a.x}), SR_FLOAT_TO_FIXED({a.y}), SR_FLOAT_TO_FIXED({a.z}),\n");
-				sb.Append($"        SR_FLOAT_TO_FIXED({d.x}), SR_FLOAT_TO_FIXED({d.y}), SR_FLOAT_TO_FIXED({d.z}),\n");
-				sb.Append($"        SR_FLOAT_TO_FIXED({s.x}), SR_FLOAT_TO_FIXED({s.y}), SR_FLOAT_TO_FIXED({s.z}),\n");
+				// color_t members get their own braces: GCC (-Werror=missing-braces) rejects them flattened
+				sb.Append($"        {{ SR_FLOAT_TO_FIXED({a.x}), SR_FLOAT_TO_FIXED({a.y}), SR_FLOAT_TO_FIXED({a.z}) }},\n");
+				sb.Append($"        {{ SR_FLOAT_TO_FIXED({d.x}), SR_FLOAT_TO_FIXED({d.y}), SR_FLOAT_TO_FIXED({d.z}) }},\n");
+				sb.Append($"        {{ SR_FLOAT_TO_FIXED({s.x}), SR_FLOAT_TO_FIXED({s.y}), SR_FLOAT_TO_FIXED({s.z}) }},\n");
 				sb.Append($"        SR_FLOAT_TO_FIXED({material.Shininess}),\n");
 				sb.Append($"        SR_FLOAT_TO_FIXED({material.Alpha}),\n");
 				sb.Append($"        {textureName},\n");
