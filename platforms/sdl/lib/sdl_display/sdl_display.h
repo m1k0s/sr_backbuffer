@@ -1,0 +1,36 @@
+#pragma once
+
+#include <SDL2/SDL.h>
+#include "sr_backbuffer.h"
+
+#ifdef  __cplusplus
+extern "C" {
+#endif
+
+/**
+ *  Create an SDL window backed display container.
+ *  @param name  the SDL window name.
+ *  @param width  the SDL window width.
+ *  @param height  the SDL window height.
+ *  @param rotation  the display rotation.
+ *  @param allocator    the allocator to use.
+ *  @return the newly allocated display container.
+ */
+sr_display_t* sdl_display_create(const char* name, uint16_t width, uint16_t height, sr_display_rotation_t rotation, sr_allocator_t allocator);
+
+/**
+ *  Get the SDL window of a display created by sdl_display_create().
+ *  @param display  the display.
+ *  @return the SDL window.
+ */
+SDL_Window* sdl_display_window(const sr_display_t* display);
+
+/**
+ *  Pump SDL events without handling them.
+ *  @return true if the app should quit.
+ */
+bool sdl_event_pump(void);
+
+#ifdef  __cplusplus
+}
+#endif
