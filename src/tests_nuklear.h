@@ -1,8 +1,9 @@
 #include "nuklear_backbuffer.h"
 
-/* demo.c is compiled as C in its own translation unit (it's a target source);
- * declare its entry point rather than #including it, so the demo sources
- * aren't also compiled as C++ here. */
+/* demo.c is compiled as C in its own translation unit; declare its entry point
+ * rather than #including it, so the demo sources aren't also compiled as C++
+ * here (they don't build as C++). Which examples demo() shows is chosen by
+ * demo.c's INCLUDE_XXX defines in the platform's build flags. */
 #ifdef __cplusplus
 extern "C"
 #endif

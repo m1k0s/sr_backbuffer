@@ -2,8 +2,15 @@
 static void
 calculator(struct nk_context *ctx)
 {
+#ifdef INCLUDE_CALCULATOR_COMPACT
+    /* Small display with no touch: no title bar or move/minimise, so the whole
+     * calculator fits without clipping. */
+    if (nk_begin(ctx, "Calculator", nk_rect(10, 10, 130, 180),
+        NK_WINDOW_BORDER|NK_WINDOW_NO_SCROLLBAR))
+#else
     if (nk_begin(ctx, "Calculator", nk_rect(10, 10, 130, 207),
         NK_WINDOW_BORDER|NK_WINDOW_NO_SCROLLBAR|NK_WINDOW_MOVABLE|NK_WINDOW_MINIMIZABLE|NK_WINDOW_TITLE))
+#endif
     {
         static int set = 0, prev = 0, op = 0;
         static const char numbers[] = "789456123";
