@@ -4,39 +4,31 @@
 #include <driver/spi_master.h>
 #include "lcd.h"
 
-#define SPI_FREQUENCY         75000000
-#define TFT_SPI_MODE          SPI_MODE0
-#define TFT_SPI_HOST          SPI2_HOST
+#define LCD_SPI_CLOCK_HZ       75000000
+#define LCD_SPI_MODE	    SPI_MODE0
+#define LCD_SPI_HOST        SPI2_HOST
 
-#define TFT_WIDTH             240
-#define TFT_HEIGHT            536
-#define SEND_BUF_SIZE         ((TFT_WIDTH / 2) * (TFT_HEIGHT / 4))
+#define LCD_WIDTH           240
+#define LCD_HEIGHT          536
+#define LCD_MAX_PIXELS_PER_TRANSFER       ((LCD_WIDTH / 2) * (LCD_HEIGHT / 4))
 
-#define TFT_RES               17
-#define TFT_CS                6
-#define TFT_MOSI              18
-#define TFT_SCK               47
+#define LCD_RES				17
+#define LCD_CS              6
+#define LCD_MOSI            18
+#define LCD_SCK             47
 
-#define TFT_QSPI_D0           18
-#define TFT_QSPI_D1           7
-#define TFT_QSPI_D2           48
-#define TFT_QSPI_D3           5
+#define LCD_QSPI_D0			18
+#define LCD_QSPI_D1			7
+#define LCD_QSPI_D2			48
+#define LCD_QSPI_D3         5
 
-#define PIN_LED               38
+#define PIN_LED             38
 
-#define TFT_MADCTL 0x36
-#define TFT_MAD_MY 0x80
-#define TFT_MAD_MX 0x40
-#define TFT_MAD_MV 0x20
-#define TFT_MAD_ML 0x10
-#define TFT_MAD_BGR 0x08
-#define TFT_MAD_MH 0x04
-#define TFT_MAD_RGB 0x00
-
-#define TFT_RES_H digitalWrite(TFT_RES, 1);
-#define TFT_RES_L digitalWrite(TFT_RES, 0);
-#define TFT_CS_H digitalWrite(TFT_CS, 1);
-#define TFT_CS_L digitalWrite(TFT_CS, 0);
+#define LCD_MADCTL          0x36
+#define LCD_MAD_RGB         0x00
+#define LCD_MAD_MX          0x40
+#define LCD_MAD_MY          0x80
+#define LCD_MAD_MV          0x20
 
 typedef struct
 {
@@ -47,18 +39,17 @@ typedef struct
 
 static spi_device_handle_t spi;
 
-static void lcd_send_cmd(uint32_t cmd, uint8_t *dat, uint32_t len)
+static void lcd_send_cmd(uint8_t cmd, const uint8_t *data, uint8_t len)
 {
-    TFT_CS_L;
-    spi_transaction_t t;
-    memset(&t, 0, sizeof(t));
-    t.flags = (SPI_TRANS_MULTILINE_CMD | SPI_TRANS_MULTILINE_ADDR);
-    t.cmd = 0x02;
-    t.addr = cmd << 8;
-    // Serial.printf("t.addr:0x%X\r\n", t.addr);
+    digitalWrite(LCD_CS, LOW);
+    spi_transaction_t t = {
+        .flags = SPI_TRANS_MULTILINE_CMD | SPI_TRANS_MULTILINE_ADDR,
+        .cmd = 0x02,
+        .addr = (uint64_t)cmd << 8,
+    };
     if (len != 0)
     {
-        t.tx_buffer = dat;
+        t.tx_buffer = data;
         t.length = 8 * len;
     }
     else
@@ -67,140 +58,132 @@ static void lcd_send_cmd(uint32_t cmd, uint8_t *dat, uint32_t len)
         t.length = 0;
     }
     spi_device_polling_transmit(spi, &t);
-    TFT_CS_H;
+    digitalWrite(LCD_CS, HIGH);
 }
 
 void lcd_init(void)
 {
     pinMode(PIN_LED, OUTPUT);
     digitalWrite(PIN_LED, HIGH);
-	
-    pinMode(TFT_CS, OUTPUT);
-    pinMode(TFT_RES, OUTPUT);
 
-    TFT_RES_L;
+    pinMode(LCD_CS, OUTPUT);
+    pinMode(LCD_RES, OUTPUT);
+
+    digitalWrite(LCD_RES, LOW);
     delay(300);
-    TFT_RES_H;
+    digitalWrite(LCD_RES, HIGH);
     delay(200);
 
-    esp_err_t ret;
-
     spi_bus_config_t buscfg = {
-        .data0_io_num = TFT_QSPI_D0,
-        .data1_io_num = TFT_QSPI_D1,
-        .sclk_io_num = TFT_SCK,
-        .data2_io_num = TFT_QSPI_D2,
-        .data3_io_num = TFT_QSPI_D3,
-        .max_transfer_sz = (SEND_BUF_SIZE * 16) + 8,
-        .flags = SPICOMMON_BUSFLAG_MASTER | SPICOMMON_BUSFLAG_GPIO_PINS /* |
-                 SPICOMMON_BUSFLAG_QUAD */
-        ,
+        .data0_io_num = LCD_QSPI_D0,
+        .data1_io_num = LCD_QSPI_D1,
+        .sclk_io_num = LCD_SCK,
+        .data2_io_num = LCD_QSPI_D2,
+        .data3_io_num = LCD_QSPI_D3,
+        .max_transfer_sz = LCD_MAX_PIXELS_PER_TRANSFER * 2 + 8,
+        .flags = SPICOMMON_BUSFLAG_MASTER | SPICOMMON_BUSFLAG_GPIO_PINS,
     };
+    ESP_ERROR_CHECK(spi_bus_initialize(LCD_SPI_HOST, &buscfg, SPI_DMA_CH_AUTO));
+
     spi_device_interface_config_t devcfg = {
         .command_bits = 8,
         .address_bits = 24,
-        .mode = TFT_SPI_MODE,
-        .clock_speed_hz = SPI_FREQUENCY,
+        .mode = LCD_SPI_MODE,
+        .clock_speed_hz = LCD_SPI_CLOCK_HZ,
         .spics_io_num = -1,
-        // .spics_io_num = TFT_CS,
         .flags = SPI_DEVICE_HALFDUPLEX,
         .queue_size = 17,
     };
-    ret = spi_bus_initialize(TFT_SPI_HOST, &buscfg, SPI_DMA_CH_AUTO);
-    ESP_ERROR_CHECK(ret);
-    ret = spi_bus_add_device(TFT_SPI_HOST, &devcfg, &spi);
-    ESP_ERROR_CHECK(ret);
+    ESP_ERROR_CHECK(spi_bus_add_device(LCD_SPI_HOST, &devcfg, &spi));
 
-    const static lcd_cmd_t rm67162_qspi_init[] = {
-        {0x11, {0x00}, 0x80}, // Sleep Out
-        // {0x44, {0x01, 0x66},        0x02}, //Set_Tear_Scanline
-        // {0x35, {0x00},        0x00}, //TE ON
-        // {0x34, {0x00},        0x00}, //TE OFF
-        // {0x36, {0x00},        0x01}, //Scan Direction Control
-        {0x3A, {0x55}, 0x01}, // Interface Pixel Format 16bit/pixel
-        // {0x3A, {0x66},        0x01}, //Interface Pixel Format    18bit/pixel
-        // {0x3A, {0x77},        0x01}, //Interface Pixel Format    24bit/pixel
-        {0x51, {0x00}, 0x01}, // Write Display Brightness MAX_VAL=0XFF
-        {0x29, {0x00}, 0x80}, // Display on
-        {0x51, {0xD0}, 0x01}, // Write Display Brightness   MAX_VAL=0XFF
+    const static lcd_cmd_t rm67162_init[] = {
+        { 0x11, { 0 }, 0 }, // Sleep Out
+        // { 0x44, { 0x01, 0x66 }, 2 }, // Set_Tear_Scanline
+        // { 0x35, { 0x00 }, 1 }, // TE ON
+        // { 0x34, { 0x00 }, 1 }, // TE OFF
+        // { 0x36, { 0x00 }, 1 }, // Scan Direction Control
+        { 0x3a, { 0x55 }, 1 }, // Interface Pixel Format 16bit/pixel
+        // { 0x3a, { 0x66 }, 1 }, // Interface Pixel Format 18bit/pixel
+        // { 0x3a, { 0x77 }, 1 }, // Interface Pixel Format 24bit/pixel
+        { 0x51, { 0x00 }, 1 }, // Write Display Brightness MAX_VAL=0xff
+        { 0x29, { 0x00 }, 1 }, // Display on
+        { 0x51, { 0xd0 }, 1 }, // Write Display Brightness MAX_VAL=0xff
     };
 
     // Initialize the screen multiple times to prevent initialization failure
-    int i = 3;
-    while (i--)
+    int n = 3;
+    while (n--)
     {
-        const lcd_cmd_t *lcd_init = rm67162_qspi_init;
-        for (int i = 0; i < sizeof(rm67162_qspi_init) / sizeof(lcd_cmd_t); i++)
+        for (uint32_t i = 0; i < sizeof(rm67162_init) / sizeof(lcd_cmd_t); i++)
         {
-            lcd_send_cmd(lcd_init[i].cmd,
-                         (uint8_t *)lcd_init[i].data,
-                         lcd_init[i].len & 0x7f);
+            lcd_send_cmd(rm67162_init[i].cmd, rm67162_init[i].data, rm67162_init[i].len);
 
-            if (lcd_init[i].len & 0x80)
+            if (rm67162_init[i].cmd == 0x11)
+            {
                 delay(120);
+            }
         }
     }
 }
 
-void lcd_set_rotation(uint8_t r, uint16_t *width, uint16_t *height)
+void lcd_set_rotation(lcd_rotation_t r, uint16_t *width, uint16_t *height)
 {
-    uint8_t dat = TFT_MAD_RGB;
+    uint8_t data = LCD_MAD_RGB;
 
-    switch (r)
+    switch (r & 3)
     {
-    case 1: // Landscape (Portrait + 90)
-        dat = TFT_MAD_MX | TFT_MAD_MV | dat;
-        *width = TFT_HEIGHT;
-        *height = TFT_WIDTH;
+    case LCD_ROTATION_90: // Landscape (Portrait + 90)
+        data |= LCD_MAD_MX | LCD_MAD_MV;
+        *width = LCD_HEIGHT;
+        *height = LCD_WIDTH;
         break;
-    case 2: // Inverted portrait
-        dat = TFT_MAD_MX | TFT_MAD_MY | dat;
-        *width = TFT_WIDTH;
-        *height = TFT_HEIGHT;
+    case LCD_ROTATION_180: // Inverted portrait
+        data |= LCD_MAD_MX | LCD_MAD_MY;
+        *width = LCD_WIDTH;
+        *height = LCD_HEIGHT;
         break;
-    case 3: // Inverted landscape
-        dat = TFT_MAD_MV | TFT_MAD_MY | dat;
-        *width = TFT_HEIGHT;
-        *height = TFT_WIDTH;
+    case LCD_ROTATION_270: // Inverted landscape
+        data |= LCD_MAD_MY | LCD_MAD_MV;
+        *width = LCD_HEIGHT;
+        *height = LCD_WIDTH;
         break;
     default: // Portrait
-        *width = TFT_WIDTH;
-        *height = TFT_HEIGHT;
+        *width = LCD_WIDTH;
+        *height = LCD_HEIGHT;
         break;
     }
-    lcd_send_cmd(TFT_MADCTL, &dat, 1);
+
+    lcd_send_cmd(LCD_MADCTL, &data, 1);
 }
 
 void lcd_address_set(uint16_t x1, uint16_t y1, uint16_t x2, uint16_t y2)
 {
-    lcd_cmd_t t[3] = {
-        {0x2a, {uint8_t(x1 >> 8), (uint8_t)x1, (uint8_t)(x2 >> 8), (uint8_t)x2}, 0x04},
-        {0x2b, {uint8_t(y1 >> 8), (uint8_t)y1, (uint8_t)(y2 >> 8), (uint8_t)y2}, 0x04},
-        {0x2c, {0x00}, 0x00},
+    lcd_cmd_t commands[3] = {
+        { 0x2a, { (uint8_t)(x1 >> 8), (uint8_t)(x1), (uint8_t)(x2 >> 8), (uint8_t)(x2) }, 4 },
+        { 0x2b, { (uint8_t)(y1 >> 8), (uint8_t)(y1), (uint8_t)(y2 >> 8), (uint8_t)(y2) }, 4 },
+        { 0x2c, { 0 }, 0 },
     };
 
-    for (uint32_t i = 0; i < 3; i++)
+    for (uint32_t i = 0; i < sizeof(commands) / sizeof(lcd_cmd_t); i++)
     {
-        lcd_send_cmd(t[i].cmd, t[i].data, t[i].len);
+        lcd_send_cmd(commands[i].cmd, commands[i].data, commands[i].len);
     }
 }
 
 void lcd_push_colors(uint16_t *data, uint32_t len)
 {
-    bool first_send = true;
-    TFT_CS_L;
+    digitalWrite(LCD_CS, LOW);
 
+    bool first_send = true;
     while (len > 0)
     {
         size_t chunk_size = len;
-        if (chunk_size > SEND_BUF_SIZE)
+        if (chunk_size > LCD_MAX_PIXELS_PER_TRANSFER)
         {
-            chunk_size = SEND_BUF_SIZE;
+            chunk_size = LCD_MAX_PIXELS_PER_TRANSFER;
         }
 
         spi_transaction_ext_t t = {0};
-        //memset(&t, 0, sizeof(t));
-
         if (first_send)
         {
             t.base.flags = SPI_TRANS_MODE_QIO;
@@ -210,30 +193,27 @@ void lcd_push_colors(uint16_t *data, uint32_t len)
         }
         else
         {
-            t.base.flags = SPI_TRANS_MODE_QIO | SPI_TRANS_VARIABLE_CMD | SPI_TRANS_VARIABLE_ADDR | SPI_TRANS_VARIABLE_DUMMY;
-            t.command_bits = 0;
-            t.address_bits = 0;
-            t.dummy_bits = 0;
+            t.base.flags = SPI_TRANS_MODE_QIO |
+                           SPI_TRANS_VARIABLE_CMD |
+                           SPI_TRANS_VARIABLE_ADDR |
+                           SPI_TRANS_VARIABLE_DUMMY;
         }
 
         t.base.tx_buffer = data;
         t.base.length = chunk_size * 16;
 
-        esp_err_t ret = spi_device_queue_trans(spi, &t.base, portMAX_DELAY);
-        assert(ret == ESP_OK);
-
-        spi_transaction_t *trans_result;
-        ret = spi_device_get_trans_result(spi, &trans_result, portMAX_DELAY);
-        assert(ret == ESP_OK);
+        ESP_ERROR_CHECK(spi_device_queue_trans(spi, &t.base, portMAX_DELAY));
+        spi_transaction_t *result;
+        ESP_ERROR_CHECK(spi_device_get_trans_result(spi, &result, portMAX_DELAY));
 
         data += chunk_size;
         len -= chunk_size;
     }
 
-    TFT_CS_H;
+    digitalWrite(LCD_CS, HIGH);
 }
 
-void lcd_sleep()
+void lcd_sleep(void)
 {
     lcd_send_cmd(0x10, NULL, 0);
 }
