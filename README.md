@@ -1,3 +1,5 @@
+# sr_backbuffer
+
 An optimised software rasteriser that renders to an offscreen backbuffer.
 
 Initialy put together to explore ESP32 devices coupled with fast DMA-capable displays
@@ -9,4 +11,24 @@ although arbitrary interpolator triangle rasterisation is also supported.
 
 ![ESP32-backbuffer running on the T-Display-S3-AMOLED board](docs/backbuffer.webp)
 
-Assumes https://platformio.org/platformio-ide & VSCode
+## Platforms
+
+The same library and test app run on two platforms:
+
+- **ESP32-S3** (`platforms/esp32`): the primary target. PlatformIO + Arduino, with board
+  environments `T-Display-S3`, `T-Display-S3-AMOLED` and `Waveshare-S3-Touch-AMOLED`.
+  `platformio.ini` is at the repo root, so open the root folder with
+  [PlatformIO IDE](https://platformio.org/platformio-ide) & VSCode, or run
+  `pio run -e T-Display-S3-AMOLED` (add `-t upload` to flash).
+- **macOS SDL2** (`platforms/sdl`): a desktop harness for developing and checking the
+  library. Xcode project plus `platforms/sdl/build_debug.sh`, `build_release.sh`,
+  `run_debug.sh` and `run_release.sh`.
+
+## Layout
+
+- `lib/backbuffer`: `sr_backbuffer.h`, the single-header rasteriser.
+- `lib/nuklear`: Nuklear renderer on top of it.
+- `src`: the shared test app (`app.cpp`, `platform.h`), test scenes, meshes and fonts.
+- `platforms/<platform>`: each platform's entry point (`main_<platform>.*`), `config.h`,
+  display driver and build files.
+- `external`: vendored Nuklear 4.13.4 and the SDL2 2.30.6 framework.

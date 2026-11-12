@@ -4,45 +4,68 @@ Guidance for AI coding agents working in this repository.
 
 ## What this is
 
-A macOS SDL2 test harness for **`sr_backbuffer`**, a single-header, fixed-point software rasteriser (2D primitives, text, bitmaps/pixmaps, triangle interpolation, a small 3D mesh pipeline) plus a **Nuklear** UI backend that renders through it. The library targets embedded displays (ESP32 / PlatformIO builds use the same header, hence `PROGMEM`, 565 pixel formats and fixed-point everywhere); this project is the desktop harness used to develop and check it.
+**`sr_backbuffer`**: a single-header, fixed-point software rasteriser (2D primitives, text, bitmaps/pixmaps, triangle interpolation, a small 3D mesh pipeline) plus a **Nuklear** UI backend that renders through it, and a test app that runs on two platforms:
+
+- **ESP32-S3** (primary target): PlatformIO + Arduino firmware for small SPI/QSPI displays. Hence `PROGMEM`, 565 pixel formats and fixed-point everywhere.
+- **macOS SDL2**: a desktop harness (Xcode project) used to develop and check the library.
+
+Both platforms build the same shared code; only a thin platform layer differs.
 
 ## Layout
 
-- `lib/backbuffer/sr_backbuffer.h`: the library, a stb-style single header (~4.5k lines). `backbuffer.dox` is its Doxygen config; `docs/` is generated output (gitignored).
-- `lib/sdl_display/`: creates an SDL window/texture that presents an `sr_display_t` backbuffer.
+- `lib/backbuffer/sr_backbuffer.h`: the library, a stb-style single header (~4.5k lines). `backbuffer.dox` is its Doxygen config; `docs/` is generated output (gitignored, apart from the README screenshot `docs/backbuffer.webp`).
 - `lib/nuklear/`: Nuklear → `sr_backbuffer` renderer (`nk_backbuffer_render`, font bridge).
-- `src/main.cpp`: app entry: setup, fixed-timestep update with interpolation, render loop, keyboard input.
-- `src/tests*.c`, `src/tests_nuklear.h`: visual test scenes (lines, shapes, text, tris, bitmaps, fixed-point checks, 3D, Nuklear demo).
-- `src/mesh_3d.h`: single-header 3D mesh/camera/lighting code with a Doxygen-documented public API; `cube.c`, `buckyball.c`, `crash.c` hold generated mesh data. Submeshes are true triangle strips (alternate triangles swap their first two vertices to keep the winding). `render_mesh` takes a caller-owned z-buffer (backbuffer width × height), which the caller clears once per frame with `z_buffer_clear`, so meshes in a scene depth-test against each other.
-- `src/fonts/`: Adafruit-GFX-style font headers, each instantiated once in `src/fonts.c`.
-- `src/config.h`: screen size and window name.
-- `external/`: vendored `Nuklear-4.13.4` and `SDL2-2.30.6` (framework). Don't modify these.
-
-A copy of `sr_backbuffer.h` also lives in the sibling `../ESP32Backbuffer/lib/backbuffer/`. It is a separate copy, not a link: changes here don't propagate automatically.
+- `src/`: shared by both platforms.
+  - `app.cpp`: the test app: setup, fixed-timestep update with interpolation, render loop, button handling. `TEST_NUKLEAR` switches the Nuklear test on.
+  - `platform.h`: the interface between the app and a platform. Each platform provides `platform_init`, `platform_display_create`, `platform_millis` and `platform_button_pressed`, and calls `app_setup`/`app_loop`/`app_teardown` from its entry point.
+  - `tests*.c`, `tests.h`, `tests_nuklear.h`: visual test scenes (lines, shapes, text, tris, bitmaps, fixed-point checks, 3D, Nuklear demo).
+  - `mesh_3d.h`: single-header 3D mesh/camera/lighting code with a Doxygen-documented public API; `cube.c`, `buckyball.c`, `crash.c` hold generated mesh data. Submeshes are true triangle strips (alternate triangles swap their first two vertices to keep the winding). `render_mesh` takes a caller-owned z-buffer (backbuffer width × height), which the caller clears once per frame with `z_buffer_clear`, so meshes in a scene depth-test against each other.
+  - `fonts/`: Adafruit-GFX-style font headers, each instantiated once in `fonts.c`.
+- `platforms/esp32/`: `src/main_esp32.cpp` (Arduino `setup()`/`loop()`, button pins), `src/config.h` (pins, `SCREEN_BORDER`), `lib/lcd` (CO5300 and RM67162 panel drivers), `lib/lcd_display` (`sr_display_t` on top of them), `boards/` (PlatformIO board definitions), `compile_flags.txt` (clangd for this subtree).
+- `platforms/sdl/`: `src/main_sdl.c` (`main()`, keyboard mapping, SDL → Nuklear event pump), `src/config.h` (window size/name, `SCREEN_BORDER`), `lib/sdl_display` (SDL window/texture presenting an `sr_display_t`), the Xcode project, assets and build scripts.
+- `platformio.ini` (root): `src_dir = .` with a `build_src_filter` that compiles `src/`, `platforms/esp32/src/` and Nuklear's `demo/demo.c`; `lib_dir = lib` for the shared libraries and `lib_extra_dirs = platforms/esp32/lib`.
+- `external/`: vendored `Nuklear-4.13.4` and `SDL2-2.30.6` (framework). Leave SDL2 alone. Nuklear carries deliberate local edits (`nuklear.h`, `demo/common/canvas.c`, `overview.c`, `style_configurator.c`, `calculator.c`), and `demo/demo.c` is our own file built from Nuklear's demo `main.c` files. Keep further edits small, and when upgrading Nuklear, carry them over (diff against the upstream tag).
 
 ## Build and run
 
-The Xcode project is the source of truth for sources, flags and defines.
+The Xcode project and `platformio.ini` are the source of truth for sources, flags and defines.
 
 ```bash
-./build_debug.sh      # xcodebuild Debug  -> build/Debug/SDL2-backbuffer.app
-./build_release.sh    # xcodebuild Release
-./run_debug.sh        # build + open the app
+platforms/sdl/build_debug.sh      # xcodebuild Debug  -> platforms/sdl/build/Debug/SDL2-backbuffer.app
+platforms/sdl/build_release.sh    # xcodebuild Release
+platforms/sdl/run_debug.sh        # build + open the app
+~/.platformio/penv/bin/pio run                          # all ESP32 board envs
+~/.platformio/penv/bin/pio run -e T-Display-S3-AMOLED   # one env (-t upload to flash)
 ```
 
 - There are no automated tests. "Tests" are visual scenes in the running app, so verify by building, and run the app when the change affects rendering.
+- **Verify on both platforms.** Shared code must build with Xcode **Debug (-O0) and Release (-O3)** and with `pio run` for every board env. `T-Display-S3` currently fails to link because `lib/lcd` has no ST7789 driver; it should still get through compilation.
 - For rendering changes, an offscreen check is usually faster and more reliable than eyeballing the app. Write a small harness (in a temp dir, not the repo) that creates an `sr_pixmap_create` backbuffer with a `malloc`/`free` allocator, calls the scene functions from `src/tests*.c` (e.g. `test_3d`) at fixed angles/offsets, and dumps each frame as a PPM or hashes it. Compile it with clang against `src/sr_backbuffer_implementation.c`, the needed `src/*.c`, `-DSR_PIXEL_565 -Isrc -Ilib/backbuffer`, then compare frames before and after a change, across header versions (`git show <rev>:lib/backbuffer/sr_backbuffer.h` into an include dir placed first), or across constant values. Identical frames prove a refactor changes nothing; differing pixel counts measure a precision change. Convert PPMs with `sips -s format png` to look at them.
-- **Warnings are errors** (`GCC_TREAT_WARNINGS_AS_ERRORS`), including `-Wdocumentation`, strict prototypes, 64→32 conversion, enum conversion and uninitialised variables. Build **both Debug (-O0) and Release (-O3)**: some issues only show up in one (e.g. plain `inline` in C gives no linkable symbol at -O0, so use `static inline`).
-- Code must also compile cleanly under GCC/PlatformIO for the embedded targets, which is stricter in places (e.g. "missing braces around initializer"). Initialise nested structs/arrays with full braces.
-- New source files must be added to the Xcode target in `project.pbxproj`, or they won't build.
-- `compile_flags.txt` is for clangd only. Keep its include paths/defines in step with the Xcode settings.
+- **Warnings are errors** on both platforms. Xcode (`GCC_TREAT_WARNINGS_AS_ERRORS`) adds `-Wdocumentation`, strict prototypes, 64→32 conversion, enum conversion and uninitialised variables; some issues only show up in one configuration (e.g. plain `inline` in C gives no linkable symbol at -O0, so use `static inline`).
+- PlatformIO uses GCC with `-Werror -Wall -Wextra`, which is stricter in places (e.g. "missing braces around initializer", unused parameters). Initialise nested structs/arrays with full braces. Format specifiers differ too: `int32_t` is `long` on Xtensa and `int` on macOS, so cast to `int` for `%d` rather than using `%ld`.
+- New source files: shared ones go in `src/` (PlatformIO picks them up automatically) **and** must be added to the Xcode target in `platforms/sdl/SDL2-backbuffer.xcodeproj/project.pbxproj`, or the SDL build won't see them. The Xcode project's main group is the repo root, so file paths in it are repo-relative.
+- `compile_flags.txt` is for clangd only: the root one covers shared and SDL code, `platforms/esp32/compile_flags.txt` the ESP32 subtree. Keep their include paths/defines in step with the Xcode and PlatformIO settings.
+
+## Platform differences
+
+These are deliberate and set per platform, not in shared code:
+
+| Setting | SDL | ESP32 |
+|---|---|---|
+| Pixel format | `SR_PIXEL_565` (Xcode) | per board env in `platformio.ini` |
+| `MESH_3D_PERSPECTIVE_CORRECTION` | 1 (the default in `mesh_3d.h`) | `-DMESH_3D_PERSPECTIVE_CORRECTION=0` |
+| Nuklear examples in `demo()` | all (`INCLUDE_ALL`, the default) | `-DINCLUDE_CALCULATOR -DINCLUDE_CALCULATOR_COMPACT` |
+| Screen size, border, pins | `platforms/sdl/src/config.h` | `platforms/esp32/src/config.h` |
+| Buttons 0–4 | Left, Right, Up, Down, Space | `PIN_BUTTON_1`, `PIN_BUTTON_2`; 2–4 absent |
+
+Shared code must not include platform headers (`<SDL2/SDL.h>`, `<Arduino.h>`); put platform code behind `platform.h`.
 
 ## Conventions
 
-- C99 for library and test code; `main.cpp` is C++14. Public headers wrap declarations in `extern "C"`.
+- C99 for library and test code; `app.cpp` and `main_esp32.cpp` are C++ (C++14 in Xcode), `main_sdl.c` is C. Public headers wrap declarations in `extern "C"`. Nuklear's demo sources don't build as C++, so `demo.c` is its own C translation unit and `tests_nuklear.h` only declares `demo()`.
 - 4-space indent, LF, UTF-8, trailing newline (`.editorconfig`). Allman braces. `snake_case` names; library symbols are `sr_`/`SR_`-prefixed, types end in `_t`.
 - Single-header pattern: `#define X_IMPLEMENTATION` before the include in **exactly one** translation unit (`sr_backbuffer_implementation.c`, `tests_3d.c` for mesh_3d, `fonts.c` for fonts). Double definition is a recurring bug, so don't add a second one.
-- Pixel format is chosen by `SR_PIXEL_888` / `SR_PIXEL_565` / `SR_PIXEL_565_SWAP16`. This project builds with `SR_PIXEL_565`, the header defaults to `SR_PIXEL_565_SWAP16`. Code must work under all three.
+- Pixel format is chosen by `SR_PIXEL_888` / `SR_PIXEL_565` / `SR_PIXEL_565_SWAP16`. The header defaults to `SR_PIXEL_565_SWAP16`. Code must work under all three.
 - Math is fixed-point (`sr_fixed_t`, `SR_FIXED_SHIFT` = 12, i.e. 20.12: range ±524288, steps of 1/4096). Use `SR_FIXED_MUL`/`SR_FIXED_DIV` rather than raw `*`/`/`, and convert with the `SR_*_TO_FIXED` / `SR_FIXED_TO_*` macros. Avoid floats in library hot paths. Don't hard-code the shift: derive dependent constants from `SR_FIXED_SHIFT` (as `MESH_3D_ONE_OVER_Z_SHIFT` does), since it has been changed before.
 - Fixed-point pitfalls that have caused real bugs:
   - Overflow: keep intermediate products (cross products, attribute × delta) in `int64_t` and divide or shift down at the end. Truncating them to `sr_fixed_t` first broke large-triangle gradients.
@@ -50,9 +73,13 @@ The Xcode project is the source of truth for sources, flags and defines.
   - Precision: small values that get interpolated across a span (1/z, u/z) have per-pixel steps of only a few units, and rounding error builds up until adjacent triangles disagree, visible as a seam along the shared edge. Scale such values up before interpolating and remove the scale per pixel.
 - Memory goes through the caller-supplied `sr_allocator_t`; don't call `malloc`/`free` directly in the library.
 - Use `assert` for preconditions, as the existing code does. Prefer `snprintf` over `sprintf`.
-- Public API in `sr_backbuffer.h` and `mesh_3d.h` is documented with Doxygen `/** ... */` comments (`///<` for struct members), and `@param` names must match the actual parameters (clang checks this). Keep the docs in step when changing behaviour.
+- Public API in `sr_backbuffer.h`, `mesh_3d.h` and `platform.h` is documented with Doxygen `/** ... */` comments (`///<` for struct members), and `@param` names must match the actual parameters (clang checks this). Keep the docs in step when changing behaviour.
 - `if (false) { ... }` branches are deliberately disabled test/alternate code paths (e.g. the bilinear sampler in `sr_draw_image`), kept as live code rather than `#if 0` so they stay type-checked and API changes break the build. Don't treat them as dead code or remove them.
 - Mesh/font data files are generated: regenerate rather than hand-edit where possible, and don't reformat them. The mesh generator is not in this repo, so a change to the mesh data layout or vertex ordering (e.g. the switch to true triangle strips) has to be applied to the generated files by script, consistently across all of them, and reported to the user so the generator can be changed to match. Otherwise the next regeneration undoes it.
+
+## History
+
+This repo was ESP32Backbuffer; the SDLBackbuffer history was merged into it (`git log` shows both lines, and commits that were cherry-picked between them appear twice). `git log --follow` works across the moves into `platforms/`. For a shared file, plain `git log -- <path>` only walks the ESP32 side, because the file was identical on both sides at the merge; add `--full-history` to see the SDL-side commits too.
 
 ## Commits
 
