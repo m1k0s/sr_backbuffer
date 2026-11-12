@@ -14,7 +14,12 @@
 #include "fonts/proggy_clean_8pt_7b.h"
 #include "gear.xbm"
 #include "tests.h"
+
+#define TEST_NUKLEAR 0
+
+#if TEST_NUKLEAR
 #include "tests_nuklear.h"
+#endif
 
 const sr_font_t* font = proggy_clean_8pt_7b();
 const sr_display_rotation_t display_rotation = sr_display_rotation_90;
@@ -136,14 +141,18 @@ void setup(void)
     sr_draw_image(pixmap, SR_CLIP_CHECKED_ALL, 3, 3, bitmap->width, bitmap->height, bitmap, SR_PIXEL_BLACK);
     sr_draw_image(pixmap, SR_CLIP_CHECKED_ALL, 2, 2, bitmap->width, bitmap->height, bitmap, SR_PIXEL_CYAN);
 
+#if TEST_NUKLEAR
     test_nuklear_setup(font);
+#endif
 
     test_fixed();
 }
 
 void teardown(void)
 {
+#if TEST_NUKLEAR
     test_nuklear_teardown();
+#endif
 
     sr_backbuffer_destroy(pixmap);
     sr_backbuffer_destroy(bitmap);
@@ -270,8 +279,11 @@ void render(const state_t* state, uint32_t delta_ms)
     assert(display != NULL);
     sr_backbuffer_t* backbuffer = display->backbuffer;
 
-    // static sr_pixel_t bg = sr_pack_pixel(50, 60, 60);
+#if TEST_NUKLEAR
     sr_pixel_t bg = test_nuklear_update();
+#else
+    static sr_pixel_t bg = sr_pack_pixel(50, 60, 60);
+#endif
 
     sr_clear(backbuffer, bg);
 
@@ -288,7 +300,9 @@ void render(const state_t* state, uint32_t delta_ms)
     test_lines(backbuffer, sina, cosa, ox, oy);
     test_3d(backbuffer, sina, cosa, ox, oy);
 
+#if TEST_NUKLEAR
     test_nuklear_render(backbuffer);
+#endif
 
     {
         char buffer[7];
