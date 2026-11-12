@@ -1,0 +1,571 @@
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+using UnityEditor;
+using UnityEngine;
+
+namespace Editor
+{
+	public static class MeshExporter
+	{
+		private static readonly Dictionary<int, int> VertexLookup = new ();
+		private static readonly Dictionary<int, int> NormalLookup = new ();
+		private static readonly Dictionary<int, int> TexCoordLookup = new ();
+		private static readonly Dictionary<int, int> ColorLookup = new ();
+		private static readonly Dictionary<Material, SimpleMaterial> MaterialPool = new ();
+		private static readonly Dictionary<Texture2D, SimpleTexture> TexturePool = new ();
+
+		public class SimpleTexture
+		{
+			public string Name;
+			public int Width;
+			public int Height;
+			public Color32[] Pixels;
+		}
+
+		public class SimpleMaterial
+		{
+			public string Name;
+			public Vector3 Ambient = new (0.0f, 0.0f, 0.0f);
+			public Vector3 Diffuse = new (1.0f, 1.0f, 1.0f);
+			public Vector3 Emissive = new (0.0f, 0.0f, 0.0f);
+			public Vector3 Specular = new (0.0f, 0.0f, 0.0f);
+			public float Shininess;
+			public float Alpha = 1.0f;
+			public SimpleTexture DiffuseMap;
+		}
+
+		public class SimpleMesh
+		{
+			public string Name;
+		
+			internal readonly Dictionary<Vector3, int> VertexPool = new ();
+			internal readonly Dictionary<Vector3, int> NormalPool = new ();
+			internal readonly Dictionary<Vector2, int> TexCoordPool = new ();
+			internal readonly Dictionary<Color, int> ColorPool = new ();
+		
+			public IReadOnlyCollection<Vector3> Vertices => VertexPool.Keys;
+			public IReadOnlyCollection<Vector3> Normals => NormalPool.Keys;
+			public IReadOnlyCollection<Vector2> TexCoords => TexCoordPool.Keys;
+			public IReadOnlyCollection<Color> Colors => ColorPool.Keys;
+		
+			public class Submesh
+			{
+				public struct Vertex
+				{
+					public int vertex;
+					public int normal;
+					public int texCoord;
+					public int color;
+				}
+
+				public readonly List<Vertex> Strips = new ();
+				public readonly List<int> StripLengths = new ();
+				public SimpleMaterial Material;
+			}
+	
+			public readonly List<Submesh> Submeshes = new ();
+		}
+ 
+		private static void Reset()
+		{
+			VertexLookup.Clear();
+			NormalLookup.Clear();
+			TexCoordLookup.Clear();
+			ColorLookup.Clear();
+		
+			MaterialPool.Clear();
+			TexturePool.Clear();
+		}
+
+		public static SimpleTexture CreateSimpleTexture(Texture texture)
+		{
+			if (texture)
+			{
+				if (texture.isReadable)
+				{
+					var map = texture as Texture2D;
+
+					if (map != null)
+					{
+						if (!TexturePool.TryGetValue(map, out var simpleTexture))
+						{
+							simpleTexture = new SimpleTexture
+							{
+								Name = map.name.ToLower().Replace(" ", "_").Replace("-", "_"),
+								Width = map.width,
+								Height = map.height,
+								Pixels = map.GetPixels32()
+							};
+							TexturePool.Add(map, simpleTexture);
+						}
+					
+						return simpleTexture;
+					}
+			
+					Debug.LogWarning($"Texture '{texture.name}' is not Texture2D.");
+				}
+			
+				Debug.LogWarning($"Texture '{texture.name}' is not readable.");
+			}
+
+			return null;
+		}
+	
+		public static SimpleMaterial CreateSimpleMaterial(Material material)
+		{
+			if (material != null)
+			{
+				if (!MaterialPool.TryGetValue(material, out var simpleMaterial))
+				{
+					var ambientSkyColor = RenderSettings.ambientSkyColor;
+				
+					simpleMaterial = new SimpleMaterial()
+					{
+						Name = material.name.ToLower().Replace(" ", "_").Replace("-", "_"),
+						Ambient = new Vector3(ambientSkyColor.r, ambientSkyColor.g, ambientSkyColor.b)
+					};
+					MaterialPool.Add(material, simpleMaterial);
+				
+					foreach (var prop in material.GetPropertyNames(MaterialPropertyType.Vector))
+					{
+						if (prop == "_Color" || prop == "_TintColor")
+						{
+							var c =  material.GetColor(prop);
+							simpleMaterial.Diffuse = new Vector3(c.r, c.g, c.b);
+							simpleMaterial.Alpha = c.a;
+						}
+						else if (prop == "_SpecColor")
+						{
+							var c =  material.GetColor(prop);
+							simpleMaterial.Specular = new Vector3(c.r, c.g, c.b);
+						}
+						else if (prop == "_EmissionColor")
+						{
+							var c =  material.GetColor(prop);
+							simpleMaterial.Emissive = new Vector3(c.r, c.g, c.b);
+						}
+					}
+		
+					foreach (var prop in material.GetPropertyNames(MaterialPropertyType.Float))
+					{
+						if (prop == "_Shininess")
+						{
+							simpleMaterial.Shininess = material.GetFloat(prop);
+						}
+					}
+				
+					foreach (var prop in material.GetPropertyNames(MaterialPropertyType.Texture))
+					{
+						if (prop == "_MainTex")
+						{
+							simpleMaterial.DiffuseMap = CreateSimpleTexture(material.GetTexture(prop));
+						}
+					}
+				}
+					
+				return simpleMaterial;
+			}
+
+			return null;
+		}
+	
+		private static void AddSimpleMesh(MeshFilter mf, Transform t, SimpleMesh mesh) 
+		{	
+			Mesh m = mf.sharedMesh;
+			if (m == null) return;
+
+			int vertexLookupStartIndex = VertexLookup.Count;
+			var vertices = m.vertices;
+			{
+				for (int index = 0; index < vertices.Length; ++index)
+				{
+					var v = t.TransformPoint(vertices[index]);
+					if (mesh.VertexPool.TryGetValue(v, out var lookup))
+					{
+						VertexLookup.Add(index + vertexLookupStartIndex, lookup);
+					}
+					else
+					{
+						int next = mesh.VertexPool.Count;
+						VertexLookup.Add(index + vertexLookupStartIndex, next);
+						mesh.VertexPool.Add(v, next);
+					}
+				}
+			}
+		
+			int normalLookupStartIndex = NormalLookup.Count;
+			var normals = m.normals;
+			if (normals != null && normals.Length > 0)
+			{
+				Debug.Assert(normals.Length == vertices.Length);
+				for (int index = 0; index < vertices.Length; ++index)
+				{
+					var v = t.TransformDirection(normals[index]);
+					if (mesh.NormalPool.TryGetValue(v, out var lookup))
+					{
+						NormalLookup.Add(index + normalLookupStartIndex, lookup);
+					}
+					else
+					{
+						int next = mesh.NormalPool.Count;
+						NormalLookup.Add(index + normalLookupStartIndex, next);
+						mesh.NormalPool.Add(v, next);
+					}
+				}
+			}
+			else
+			{
+				var v = t.TransformDirection(Vector3.forward);
+				if (mesh.NormalPool.TryGetValue(v, out var lookup))
+				{
+					for (int index = 0; index < vertices.Length; ++index)
+					{
+						NormalLookup.Add(index + normalLookupStartIndex, lookup);
+					}
+				}
+				else
+				{
+					int next = mesh.NormalPool.Count;
+					mesh.NormalPool.Add(v, next);
+					for (int index = 0; index < vertices.Length; ++index)
+					{
+						NormalLookup.Add(index + normalLookupStartIndex, next);
+					}
+				}
+			}
+		
+			int texCoordLookupStartIndex = TexCoordLookup.Count;
+			var texCoords = m.uv;
+			if (texCoords != null && texCoords.Length > 0)
+			{
+				Debug.Assert(texCoords.Length == vertices.Length);
+				for (int index = 0; index < vertices.Length; ++index)
+				{
+					var v = texCoords[index];
+					if (mesh.TexCoordPool.TryGetValue(v, out var lookup))
+					{
+						TexCoordLookup.Add(index + texCoordLookupStartIndex, lookup);
+					}
+					else
+					{
+						int next = mesh.TexCoordPool.Count;
+						TexCoordLookup.Add(index + texCoordLookupStartIndex, next);
+						mesh.TexCoordPool.Add(v, next);
+					}
+				}
+			}
+			else
+			{
+				var v = Vector2.zero;
+				if (mesh.TexCoordPool.TryGetValue(v, out var lookup))
+				{
+					for (int index = 0; index < vertices.Length; ++index)
+					{
+						TexCoordLookup.Add(index + texCoordLookupStartIndex, lookup);
+					}
+				}
+				else
+				{
+					int next = mesh.TexCoordPool.Count;
+					mesh.TexCoordPool.Add(v, next);
+					for (int index = 0; index < vertices.Length; ++index)
+					{
+						TexCoordLookup.Add(index + texCoordLookupStartIndex, next);
+					}
+				}
+			}
+		
+			int colorLookupStartIndex = ColorLookup.Count;
+			var colors = m.colors;
+			if (colors != null && colors.Length > 0)
+			{
+				Debug.Assert(colors.Length == vertices.Length);
+				for (int index = 0; index < vertices.Length; ++index)
+				{
+					var c = colors[index];
+					if (mesh.ColorPool.TryGetValue(c, out var lookup))
+					{
+						ColorLookup.Add(index + colorLookupStartIndex, lookup);
+					}
+					else
+					{
+						int next = mesh.ColorPool.Count;
+						ColorLookup.Add(index + colorLookupStartIndex, next);
+						mesh.ColorPool.Add(c, next);
+					}
+				}
+			}
+			else
+			{
+				var c = Color.white;
+				if (mesh.ColorPool.TryGetValue(c, out var lookup))
+				{
+					for (int index = 0; index < vertices.Length; ++index)
+					{
+						ColorLookup.Add(index + colorLookupStartIndex, lookup);
+					}
+				}
+				else
+				{
+					int next = mesh.ColorPool.Count;
+					mesh.ColorPool.Add(c, next);
+					for (int index = 0; index < vertices.Length; ++index)
+					{
+						ColorLookup.Add(index + colorLookupStartIndex, next);
+					}
+				}
+			}
+		
+			Material[] materials = mf.GetComponent<Renderer>().sharedMaterials;
+			Debug.Assert(materials.Length ==  m.subMeshCount);
+			for (int index = 0; index < materials.Length; ++index)
+			{
+				var simpleMaterial = CreateSimpleMaterial(materials[index]);
+				if (simpleMaterial == null) continue;
+			
+				SimpleMesh.Submesh s = null;
+				foreach (var submesh in mesh.Submeshes)
+				{
+					if (submesh.Material == simpleMaterial)
+					{
+						s = submesh;
+						break;
+					}
+				}
+
+				if (s == null)
+				{
+					s = new ()
+					{
+						Material = simpleMaterial
+					};
+
+					mesh.Submeshes.Add(s);
+				}
+
+				int[] triangles = m.GetTriangles(index);
+				s.Strips.Capacity = s.Strips.Count + triangles.Length;
+				s.StripLengths.Capacity = s.StripLengths.Count + triangles.Length / 3;
+				for (int i = 0; i < triangles.Length; i += 3)
+				{
+					for (int j = 0; j < 3; ++j)
+					{
+						int tri = triangles[i + j] + vertexLookupStartIndex;
+						var v = new SimpleMesh.Submesh.Vertex
+						{
+							vertex = VertexLookup[tri],
+							normal = NormalLookup[tri],
+							texCoord = TexCoordLookup[tri],
+							color = ColorLookup[tri]
+						};
+						s.Strips.Add(v);
+					}
+					s.StripLengths.Add(3);
+				}
+			}
+		}
+
+		private static void ProcessTransform(Transform t, SimpleMesh mesh)
+		{
+			var mf = t.GetComponent<MeshFilter>();
+			if (mf != null)
+			{
+				AddSimpleMesh(mf, t, mesh);
+			}
+ 
+			for(int i = 0; i < t.childCount; i++)
+			{
+				ProcessTransform(t.GetChild(i), mesh);
+			}
+		}
+	
+		public static SimpleMesh CreateSimpleMesh(Transform t)
+		{
+			SimpleMesh mesh = new SimpleMesh
+			{
+				Name = t.name.ToLower().Replace(" ", "_").Replace("-", "_")
+			};
+
+			Reset();
+			ProcessTransform(t, mesh);
+			Reset();
+		
+			return mesh;
+		}
+	}
+ 
+	public class ExportMesh : ScriptableObject
+	{
+		[MenuItem ("File/Export/Export Mesh")]
+		static void Export()
+		{
+			if (Selection.gameObjects.Length == 0)
+			{
+				Debug.LogWarning("Nothing selected.");
+				return;
+			}
+ 
+			var meshName = Selection.gameObjects[0].name.ToLower().Replace(" ", "_").Replace("-", "_");
+			var fileName = EditorUtility.SaveFilePanel("Export .c file", "", meshName, "c");
+			if (string.IsNullOrEmpty(fileName)) return;
+ 
+			var mesh = MeshExporter.CreateSimpleMesh(Selection.gameObjects[0].transform);
+
+			var sb = new StringBuilder();
+		
+			sb.Append("    static const sr_fixed_t positions[] PROGMEM = {\n");
+			foreach (var v in mesh.Vertices)
+			{
+				sb.Append($"        SR_FLOAT_TO_FIXED({v.x}), SR_FLOAT_TO_FIXED({v.y}), SR_FLOAT_TO_FIXED({v.z}),\n");
+			}
+			sb.Append("    };\n");
+		
+			sb.Append("    static const sr_fixed_t normals[] PROGMEM = {\n");
+			foreach (var v in mesh.Normals)
+			{
+				sb.Append($"        SR_FLOAT_TO_FIXED({v.x}), SR_FLOAT_TO_FIXED({v.y}), SR_FLOAT_TO_FIXED({v.z}),\n");
+			}
+			sb.Append("    };\n");
+		
+			sb.Append("    static const uint16_t texcoords[] PROGMEM = {\n");
+			foreach (var v in mesh.TexCoords)
+			{
+				sb.Append($"        SR_NORMALIZED_FLOAT_TO_UINT16({v.x}), SR_NORMALIZED_FLOAT_TO_UINT16({v.y}),\n");
+			}
+			sb.Append("    };\n");
+		
+			sb.Append("    static const uint8_t colors[] PROGMEM = {\n");
+			foreach (var c in mesh.Colors)
+			{
+				sb.Append($"        {(int)(c.r * 255.0f)}, {(int)(c.g * 255.0f)}, {(int)(c.b * 255.0f)}, {(int)(c.a * 255.0f)},\n");
+			}
+			sb.Append("    };\n");
+		
+			var seenTextures = new HashSet<MeshExporter.SimpleTexture>();
+			var seenMaterials = new HashSet<MeshExporter.SimpleMaterial>();
+		
+			foreach (var submesh in mesh.Submeshes)
+			{
+				var material = submesh.Material;
+				if (material == null) continue;
+			
+				seenMaterials.Add(material);
+				if (material.DiffuseMap != null)
+				{
+					seenTextures.Add(material.DiffuseMap);
+				}
+			
+				var name = submesh.Material.Name;
+			
+				sb.Append($"    static const vertex_t {name}_strips[] PROGMEM = {{\n");
+				for (int i = 0, j = 0; i < submesh.Strips.Count;)
+				{
+					var length = submesh.StripLengths[j];
+					sb.Append("       ");
+					for (int k = 0; k < length; ++k)
+					{
+						var v = submesh.Strips[i + k];
+						sb.Append($" {{ {v.vertex}, {v.normal}, {v.texCoord}, {v.color} }},");
+					}
+					sb.Append("\n");
+					i += length;
+					++j;
+				}
+				sb.Append("    };\n");
+			
+				sb.Append($"    static const uint16_t {name}_strip_lengths[] PROGMEM = {{\n");
+				foreach (var length in submesh.StripLengths)
+				{
+					sb.Append($"        {length},\n");
+				}
+				sb.Append("    };\n");
+			}
+		
+			foreach (var texture in seenTextures)
+			{
+				var name = texture.Name;
+				var w = texture.Width;
+				var h =texture .Height;
+				var p =texture .Pixels;
+				sb.Append($"    #define {name}_pixmap_width {w}\n");
+				sb.Append($"    #define {name}_pixmap_height {h}\n");
+				sb.Append($"    static const sr_pixel_t {name}_pixmap[] PROGMEM = {{\n");
+				for (int y = 0; y < h; ++y)
+				{
+					sb.Append("       ");
+					for (int x = 0; x < w; ++x)
+					{
+						Color32 c = p[y * w + x];
+						sb.Append(c.a == 255
+							? $" sr_pixel(0x{c.a:x2}{c.r:x2}{c.g:x2}{c.b:x2}),"
+							: " SR_PIXEL_MAGENTA,");
+					}
+					sb.Append("\n");
+				}
+				sb.Append("    };\n");
+					
+				sb.Append($"    static const sr_backbuffer_t {name}_backbuffer PROGMEM = {{\n");
+				sb.Append($"        (uint8_t *){name}_pixmap,\n");
+				sb.Append($"        {name}_pixmap_width,\n");
+				sb.Append($"        {name}_pixmap_height,\n");
+				sb.Append($"        {name}_pixmap_width * sizeof(*{name}_pixmap),\n");
+				sb.Append("        0,\n");
+				sb.Append("        0,\n");
+				sb.Append($"        {name}_pixmap_width - 1,\n");
+				sb.Append($"        {name}_pixmap_height - 1,\n");
+				sb.Append("        (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_external),\n");
+				sb.Append("        { { 0 }, NULL, NULL },\n");
+				sb.Append("        { { 0 }, NULL, NULL },\n");
+				sb.Append("        SR_PIXEL_MAGENTA,\n");
+				sb.Append("    };\n");
+			}
+
+			foreach (var material in seenMaterials)
+			{
+				var a = material.Ambient;
+				var d = material.Diffuse;
+				var s = material.Specular;
+				var textureName = material.DiffuseMap != null ?  $"&{material.DiffuseMap.Name}_backbuffer" : "NULL";
+				sb.Append($"    static const material_t {material.Name} PROGMEM = {{\n");
+				sb.Append($"        SR_FLOAT_TO_FIXED({a.x}), SR_FLOAT_TO_FIXED({a.y}), SR_FLOAT_TO_FIXED({a.z}),\n");
+				sb.Append($"        SR_FLOAT_TO_FIXED({d.x}), SR_FLOAT_TO_FIXED({d.y}), SR_FLOAT_TO_FIXED({d.z}),\n");
+				sb.Append($"        SR_FLOAT_TO_FIXED({s.x}), SR_FLOAT_TO_FIXED({s.y}), SR_FLOAT_TO_FIXED({s.z}),\n");
+				sb.Append($"        SR_FLOAT_TO_FIXED({material.Shininess}),\n");
+				sb.Append($"        SR_FLOAT_TO_FIXED({material.Alpha}),\n");
+				sb.Append($"        {textureName},\n");
+				sb.Append("    };\n");
+			}
+
+			sb.Append("    static const submesh_t submeshes[] PROGMEM = {\n");
+			foreach (var submesh in mesh.Submeshes)
+			{
+				var material = submesh.Material;
+				if (material == null) continue;
+			
+				var name = submesh.Material.Name;
+				sb.Append("        {\n");
+				sb.Append($"            {name}_strips, sizeof({name}_strips) / sizeof(*{name}_strips),\n");
+				sb.Append($"            {name}_strip_lengths, sizeof({name}_strip_lengths) / sizeof(*{name}_strip_lengths),\n");
+				sb.Append($"            &{name},\n");
+				sb.Append("        },\n");
+			}
+			sb.Append("    };\n");
+		
+			sb.Append($"    static const mesh_t {mesh.Name} PROGMEM = {{\n");
+			sb.Append("        positions, sizeof(positions) / sizeof(*positions),\n");
+			sb.Append("        normals, sizeof(normals) / sizeof(*normals),\n");
+			sb.Append("        texcoords, sizeof(texcoords) / sizeof(*texcoords),\n");
+			sb.Append("        colors, sizeof(colors) / sizeof(*colors),\n");
+			sb.Append("        submeshes, sizeof(submeshes) / sizeof(*submeshes),\n");
+			sb.Append("    };\n");
+ 
+			using (StreamWriter sw = new StreamWriter(fileName)) 
+			{
+				sw.Write(sb);
+			}
+		
+			Debug.Log($"Exported Mesh: {mesh.Name}");
+		}
+	}
+}
