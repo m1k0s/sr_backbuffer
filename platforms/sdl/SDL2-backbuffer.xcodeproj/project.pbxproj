@@ -47,23 +47,23 @@
 		F73BC0DF2FF13119006D5BBF /* buckyball.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = buckyball.c; path = src/buckyball.c; sourceTree = "<group>"; };
 		F73BC0E02FF13119006D5BBF /* crash.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = crash.c; path = src/crash.c; sourceTree = "<group>"; };
 		F73BC0E12FF13119006D5BBF /* cube.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = cube.c; path = src/cube.c; sourceTree = "<group>"; };
-		F73DC0C52C8E011D0019A104 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		F73DC0C52C8E011D0019A104 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = platforms/sdl/Assets.xcassets; sourceTree = "<group>"; };
 		F777EC082B1CD2B900CD1D70 /* nuklear_backbuffer.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = nuklear_backbuffer.c; path = lib/nuklear/nuklear_backbuffer.c; sourceTree = "<group>"; };
 		F777EC0A2B1CDBF900CD1D70 /* nuklear_backbuffer.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = nuklear_backbuffer.h; path = lib/nuklear/nuklear_backbuffer.h; sourceTree = "<group>"; };
 		F79849402B1290F0009123FE /* SDL2-backbuffer.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "SDL2-backbuffer.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		F79849542B129794009123FE /* tests.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = tests.h; path = src/tests.h; sourceTree = "<group>"; };
-		F7C0A5010000000000000001 /* main_sdl.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = main_sdl.c; path = src/main_sdl.c; sourceTree = "<group>"; };
+		F7C0A5010000000000000001 /* main_sdl.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = main_sdl.c; path = platforms/sdl/src/main_sdl.c; sourceTree = "<group>"; };
 		F7C0A5010000000000000003 /* platform.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = platform.h; path = src/platform.h; sourceTree = "<group>"; };
 		F79849552B129794009123FE /* app.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = app.cpp; path = src/app.cpp; sourceTree = "<group>"; };
 		F79849672B129850009123FE /* sr_backbuffer.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = sr_backbuffer.h; path = lib/backbuffer/sr_backbuffer.h; sourceTree = "<group>"; };
-		F798496E2B137792009123FE /* sdl_display.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = sdl_display.h; path = lib/sdl_display/sdl_display.h; sourceTree = "<group>"; };
-		F798496F2B137792009123FE /* sdl_display.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = sdl_display.c; path = lib/sdl_display/sdl_display.c; sourceTree = "<group>"; };
-		F79849722B137E04009123FE /* config.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = config.h; path = src/config.h; sourceTree = "<group>"; };
+		F798496E2B137792009123FE /* sdl_display.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = sdl_display.h; path = platforms/sdl/lib/sdl_display/sdl_display.h; sourceTree = "<group>"; };
+		F798496F2B137792009123FE /* sdl_display.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = sdl_display.c; path = platforms/sdl/lib/sdl_display/sdl_display.c; sourceTree = "<group>"; };
+		F79849722B137E04009123FE /* config.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = config.h; path = platforms/sdl/src/config.h; sourceTree = "<group>"; };
 		F79849732B137E04009123FE /* gear.xbm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text; name = gear.xbm; path = src/gear.xbm; sourceTree = "<group>"; };
 		F7988C8D2C7B28090009E0CA /* nuklear.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = nuklear.h; path = "external/Nuklear-4.13.4/nuklear.h"; sourceTree = "<group>"; };
 		F7988C9A2C7B28940009E0CA /* demo.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = demo.c; path = "external/Nuklear-4.13.4/demo/demo.c"; sourceTree = "<group>"; };
 		F7988CA42C7FD4710009E0CA /* SDL2.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SDL2.framework; path = "external/SDL2-2.30.6/SDL2.framework"; sourceTree = "<group>"; };
-		F7988CA82C7FD9050009E0CA /* SDL2-backbuffer.entitlements */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.entitlements; path = "SDL2-backbuffer.entitlements"; sourceTree = "<group>"; };
+		F7988CA82C7FD9050009E0CA /* SDL2-backbuffer.entitlements */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.entitlements; path = "platforms/sdl/SDL2-backbuffer.entitlements"; sourceTree = "<group>"; };
 		F7988CAA2C7FDB880009E0CA /* ReadMe.txt */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text; name = ReadMe.txt; path = "external/SDL2-2.30.6/ReadMe.txt"; sourceTree = "<group>"; };
 		F7988CAB2C7FDB880009E0CA /* License.txt */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text; name = License.txt; path = "external/SDL2-2.30.6/License.txt"; sourceTree = "<group>"; };
 		F7988CAC2C7FDEF70009E0CA /* LICENSE */ = {isa = PBXFileReference; lastKnownFileType = text; name = LICENSE; path = "external/Nuklear-4.13.4/LICENSE"; sourceTree = "<group>"; };
@@ -114,6 +114,7 @@
 		};
 		F79849372B1290F0009123FE = {
 			isa = PBXGroup;
+			path = ../..;
 			children = (
 				F73DC0C52C8E011D0019A104 /* Assets.xcassets */,
 				F7988CA82C7FD9050009E0CA /* SDL2-backbuffer.entitlements */,
@@ -456,7 +457,7 @@
 				ENABLE_HARDENED_RUNTIME = YES;
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
-					"$(PROJECT_DIR)/external/SDL2-2.30.6",
+					"$(PROJECT_DIR)/../../external/SDL2-2.30.6",
 				);
 				GCC_OPTIMIZATION_LEVEL = 0;
 				GCC_PREPROCESSOR_DEFINITIONS = (
@@ -465,6 +466,10 @@
 				);
 				GCC_WARN_UNUSED_FUNCTION = NO;
 				GENERATE_INFOPLIST_FILE = YES;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/../../src",
+				);
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				INFOPLIST_KEY_NSMainNibFile = MainMenu;
 				INFOPLIST_KEY_NSPrincipalClass = NSApplication;
@@ -488,7 +493,7 @@
 				ENABLE_HARDENED_RUNTIME = YES;
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
-					"$(PROJECT_DIR)/external/SDL2-2.30.6",
+					"$(PROJECT_DIR)/../../external/SDL2-2.30.6",
 				);
 				GCC_OPTIMIZATION_LEVEL = 3;
 				GCC_PREPROCESSOR_DEFINITIONS = (
@@ -497,6 +502,10 @@
 				);
 				GCC_WARN_UNUSED_FUNCTION = NO;
 				GENERATE_INFOPLIST_FILE = YES;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/../../src",
+				);
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				INFOPLIST_KEY_NSMainNibFile = MainMenu;
 				INFOPLIST_KEY_NSPrincipalClass = NSApplication;
