@@ -222,7 +222,11 @@ void render_mesh(sr_backbuffer_t* backbuffer, sr_fixed_t* z_buffer, const camera
 #define MESH_3D_DEBUG_VERTICES 0
 #define MESH_3D_DEBUG_CLIP 0
 
+// Perspective-correct texture interpolation. It adds per-pixel work, so a platform can
+// turn it off by defining it as 0 in its build flags (the ESP32 build does).
+#ifndef MESH_3D_PERSPECTIVE_CORRECTION
 #define MESH_3D_PERSPECTIVE_CORRECTION 1
+#endif
 
 // 1/z, u/z and v/z are small (1/z <= 1/near, u, v <= 1), so in 18.14 their per-pixel
 // gradients are only tens of units. Each triangle rounds its gradients differently, and
