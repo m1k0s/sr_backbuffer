@@ -21,16 +21,26 @@
  *
  * ===============================================================*/
 /* This are some code examples to provide a small overview of what can be
- * done with this library. To try out an example uncomment the defines */
-#define INCLUDE_ALL
-/*#define INCLUDE_STYLE */
-/*#define INCLUDE_CALCULATOR */
-/*#define INCLUDE_CANVAS */
-/*#define INCLUDE_OVERVIEW */
-/*#define INCLUDE_CONFIGURATOR */
-/*#define INCLUDE_NODE_EDITOR */
+ * done with this library. To try out an example define one or more of these
+ * in the build flags (e.g. -DINCLUDE_CALCULATOR); with none, INCLUDE_ALL:
+ *   INCLUDE_ALL
+ *   INCLUDE_MAIN           the "Demo" window from Nuklear's demo main.c files
+ *   INCLUDE_STYLE
+ *   INCLUDE_CALCULATOR     (INCLUDE_CALCULATOR_COMPACT for small, non-touch
+ *                           displays: see common/calculator.c)
+ *   INCLUDE_CANVAS
+ *   INCLUDE_OVERVIEW
+ *   INCLUDE_CONFIGURATOR
+ *   INCLUDE_NODE_EDITOR
+ */
+#if !defined(INCLUDE_ALL) && !defined(INCLUDE_MAIN) && !defined(INCLUDE_STYLE) && \
+    !defined(INCLUDE_CALCULATOR) && !defined(INCLUDE_CANVAS) && !defined(INCLUDE_OVERVIEW) && \
+    !defined(INCLUDE_CONFIGURATOR) && !defined(INCLUDE_NODE_EDITOR)
+  #define INCLUDE_ALL
+#endif
 
 #ifdef INCLUDE_ALL
+  #define INCLUDE_MAIN
   #define INCLUDE_STYLE
   #define INCLUDE_CALCULATOR
   #define INCLUDE_CANVAS
@@ -76,6 +86,7 @@ void demo(struct nk_context *ctx, struct nk_colorf *bg)
     }
     #endif
 
+    #ifdef INCLUDE_MAIN
     if (nk_begin(ctx, "Demo", nk_rect(50, 50, 230, 250),
         NK_WINDOW_BORDER|NK_WINDOW_MOVABLE|NK_WINDOW_SCALABLE|
         NK_WINDOW_MINIMIZABLE|NK_WINDOW_TITLE))
@@ -108,6 +119,9 @@ void demo(struct nk_context *ctx, struct nk_colorf *bg)
         }
     }
     nk_end(ctx);
+    #else
+    (void)bg;
+    #endif
 
     /* -------------- EXAMPLES ---------------- */
     #ifdef INCLUDE_CALCULATOR
