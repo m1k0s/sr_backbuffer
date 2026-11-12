@@ -15,7 +15,8 @@
 		F73BC0E42FF13119006D5BBF /* buckyball.c in Sources */ = {isa = PBXBuildFile; fileRef = F73BC0DF2FF13119006D5BBF /* buckyball.c */; };
 		F777EC092B1CD2BA00CD1D70 /* nuklear_backbuffer.c in Sources */ = {isa = PBXBuildFile; fileRef = F777EC082B1CD2B900CD1D70 /* nuklear_backbuffer.c */; };
 		F777EC0B2B1CDBF900CD1D70 /* nuklear_backbuffer.h in Sources */ = {isa = PBXBuildFile; fileRef = F777EC0A2B1CDBF900CD1D70 /* nuklear_backbuffer.h */; };
-		F79849572B129794009123FE /* main.cpp in Sources */ = {isa = PBXBuildFile; fileRef = F79849552B129794009123FE /* main.cpp */; };
+		F79849572B129794009123FE /* app.cpp in Sources */ = {isa = PBXBuildFile; fileRef = F79849552B129794009123FE /* app.cpp */; };
+		F7C0A5010000000000000002 /* main_sdl.c in Sources */ = {isa = PBXBuildFile; fileRef = F7C0A5010000000000000001 /* main_sdl.c */; };
 		F79849702B137792009123FE /* sdl_display.c in Sources */ = {isa = PBXBuildFile; fileRef = F798496F2B137792009123FE /* sdl_display.c */; };
 		F7988C9B2C7B28940009E0CA /* demo.c in Sources */ = {isa = PBXBuildFile; fileRef = F7988C9A2C7B28940009E0CA /* demo.c */; };
 		F7988CA62C7FD4C30009E0CA /* SDL2.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F7988CA42C7FD4710009E0CA /* SDL2.framework */; };
@@ -51,7 +52,9 @@
 		F777EC0A2B1CDBF900CD1D70 /* nuklear_backbuffer.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = nuklear_backbuffer.h; path = lib/nuklear/nuklear_backbuffer.h; sourceTree = "<group>"; };
 		F79849402B1290F0009123FE /* SDL2-backbuffer.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "SDL2-backbuffer.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		F79849542B129794009123FE /* tests.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = tests.h; path = src/tests.h; sourceTree = "<group>"; };
-		F79849552B129794009123FE /* main.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = main.cpp; path = src/main.cpp; sourceTree = "<group>"; };
+		F7C0A5010000000000000001 /* main_sdl.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = main_sdl.c; path = src/main_sdl.c; sourceTree = "<group>"; };
+		F7C0A5010000000000000003 /* platform.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = platform.h; path = src/platform.h; sourceTree = "<group>"; };
+		F79849552B129794009123FE /* app.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = app.cpp; path = src/app.cpp; sourceTree = "<group>"; };
 		F79849672B129850009123FE /* sr_backbuffer.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = sr_backbuffer.h; path = lib/backbuffer/sr_backbuffer.h; sourceTree = "<group>"; };
 		F798496E2B137792009123FE /* sdl_display.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = sdl_display.h; path = lib/sdl_display/sdl_display.h; sourceTree = "<group>"; };
 		F798496F2B137792009123FE /* sdl_display.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = sdl_display.c; path = lib/sdl_display/sdl_display.c; sourceTree = "<group>"; };
@@ -150,7 +153,9 @@
 				F7F549DB2E6094B600162BB8 /* sr_backbuffer_implementation.c */,
 				F79849722B137E04009123FE /* config.h */,
 				F79849732B137E04009123FE /* gear.xbm */,
-				F79849552B129794009123FE /* main.cpp */,
+				F79849552B129794009123FE /* app.cpp */,
+				F7C0A5010000000000000001 /* main_sdl.c */,
+				F7C0A5010000000000000003 /* platform.h */,
 				F7BC6C782EB0E91500E79B20 /* mesh_3d.h */,
 				F79849542B129794009123FE /* tests.h */,
 				F73BC0DB2FF12E68006D5BBF /* tests_3d.c */,
@@ -301,7 +306,8 @@
 			files = (
 				F79849702B137792009123FE /* sdl_display.c in Sources */,
 				F777EC0B2B1CDBF900CD1D70 /* nuklear_backbuffer.h in Sources */,
-				F79849572B129794009123FE /* main.cpp in Sources */,
+				F79849572B129794009123FE /* app.cpp in Sources */,
+				F7C0A5010000000000000002 /* main_sdl.c in Sources */,
 				F7988C9B2C7B28940009E0CA /* demo.c in Sources */,
 				F73BC0DD2FF12E68006D5BBF /* tests_3d.c in Sources */,
 				F73BC0DE2FF12E68006D5BBF /* tests_fixed.c in Sources */,

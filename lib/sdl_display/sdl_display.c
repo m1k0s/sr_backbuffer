@@ -123,6 +123,16 @@ sr_display_t* sdl_display_create(const char* name, uint16_t width, uint16_t heig
     return display;
 }
 
+SDL_Window* sdl_display_window(const sr_display_t* display)
+{
+    assert(display != NULL);
+
+    const sdl_display_t* sdl_display = (const sdl_display_t*)display->data.ptr;
+    assert(sdl_display != NULL);
+
+    return sdl_display->window;
+}
+
 bool sdl_event_pump(void)
 {
     SDL_PumpEvents();

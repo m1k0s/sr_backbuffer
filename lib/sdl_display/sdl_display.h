@@ -18,12 +18,18 @@ extern "C" {
  */
 sr_display_t* sdl_display_create(const char* name, uint16_t width, uint16_t height, sr_display_rotation_t rotation, sr_allocator_t allocator);
 
-bool sdl_event_pump(void);
+/**
+ *  Get the SDL window of a display created by sdl_display_create().
+ *  @param display  the display.
+ *  @return the SDL window.
+ */
+SDL_Window* sdl_display_window(const sr_display_t* display);
 
-static inline uint32_t millis(void)
-{
-    return SDL_GetTicks();
-}
+/**
+ *  Pump SDL events without handling them.
+ *  @return true if the app should quit.
+ */
+bool sdl_event_pump(void);
 
 #ifdef  __cplusplus
 }
