@@ -4400,6 +4400,23 @@ static const uint16_t sr_cosine_table[45 * 64 + 1] PROGMEM = {
     46743, 46731, 46718, 46705, 46693, 46680, 46668, 46655, 46643, 46630, 46618, 46605, 46593, 46580, 46567, 46555, 46542, 46530, 46517, 46504, 46492, 46479, 46467, 46454, 46441, 46429, 46416, 46404, 46391, 46378, 46366, 46353, 46328
 };
 
+// Convert a signed sine/cosine table value (16 fraction bits) to fixed-point.
+// The magnitude is converted, rounding to nearest and the sign put back afterwards, so
+// that sin(-a) == -sin(a): shifting a negative value right rounds the other way. The
+// tables store 1.0 as 65535, which is turned back into exactly SR_FIXED_1.
+static inline sr_fixed_t sr_maths_trig_convert(sr_fixed_t v)
+{
+    bool negative = v < 0;
+    uint32_t m = (uint32_t)(negative ? -v : v);
+    if (m == 65535) { m = 65536; }
+    #if SR_FIXED_SHIFT < 16
+    m = (m + ((uint32_t)1 << (16 - SR_FIXED_SHIFT - 1))) >> (16 - SR_FIXED_SHIFT);
+    #elif SR_FIXED_SHIFT > 16
+    m *= (uint32_t)1 << (SR_FIXED_SHIFT - 16);
+    #endif
+    return negative ? -(sr_fixed_t)m : (sr_fixed_t)m;
+}
+
 void sr_maths_trig(sr_fixed_t a, sr_fixed_t* sina, sr_fixed_t* cosa)
 {
     assert(a >= 0 && a < SR_FIXED_360);
@@ -4468,13 +4485,8 @@ void sr_maths_trig(sr_fixed_t a, sr_fixed_t* sina, sr_fixed_t* cosa)
         *cosa = sr_cosine_table[t];
     }
 
-    #if  SR_FIXED_SHIFT < 16
-    *sina >>= 16 - SR_FIXED_SHIFT;
-    *cosa >>= 16 - SR_FIXED_SHIFT;
-    #elif SR_FIXED_SHIFT > 16
-    *sina <<= SR_FIXED_SHIFT - 16;
-    *cosa <<= SR_FIXED_SHIFT - 16;
-    #endif
+    *sina = sr_maths_trig_convert(*sina);
+    *cosa = sr_maths_trig_convert(*cosa);
 }
 
 sr_fixed_t sr_maths_reciprocal_sqrt(sr_fixed_t n)
