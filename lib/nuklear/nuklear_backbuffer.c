@@ -137,8 +137,25 @@ NK_API void nk_backbuffer_render(struct nk_context* context, sr_backbuffer_t* ba
         case NK_COMMAND_IMAGE: {
             const struct nk_command_image* i = (const struct nk_command_image *)cmd;
             sr_backbuffer_t* image = (sr_backbuffer_t*)i->img.handle.ptr;
-            sr_scissor(image, i->img.region[0], i->img.region[1], i->img.region[2], i->img.region[3]);
-            sr_draw_image(backbuffer, SR_CLIP_CHECKED_NONE, i->x, i->y, i->w, i->h, image, nk_color_to_pixel(&i->col));
+            if (nk_image_is_subimage(&i->img))
+            {
+                /* Draw just the region, leaving the image's own scissor as it was. */
+                const int16_t image_x0 = image->scissor_x0;
+                const int16_t image_y0 = image->scissor_y0;
+                const int16_t image_x1 = image->scissor_x1;
+                const int16_t image_y1 = image->scissor_y1;
+                sr_scissor(image, i->img.region[0], i->img.region[1], i->img.region[2], i->img.region[3]);
+                sr_draw_image(backbuffer, SR_CLIP_CHECKED_NONE, i->x, i->y, i->w, i->h, image, nk_color_to_pixel(&i->col));
+                image->scissor_x0 = image_x0;
+                image->scissor_y0 = image_y0;
+                image->scissor_x1 = image_x1;
+                image->scissor_y1 = image_y1;
+            }
+            else
+            {
+                /* No region (it is all zero): the image as it is, i.e. its current scissor. */
+                sr_draw_image(backbuffer, SR_CLIP_CHECKED_NONE, i->x, i->y, i->w, i->h, image, nk_color_to_pixel(&i->col));
+            }
             break; }
         default:
             break;
