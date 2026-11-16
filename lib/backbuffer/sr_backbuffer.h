@@ -2839,7 +2839,8 @@ static uint16_t sr_compute_arc_polygon(int16_t coords[SR_MAX_POLY_CORNERS << 1],
     int16_t pixels_per_step = SR_FIXED_TO_INT32(arc_length_pixels / (SR_MAX_POLY_CORNERS - 2));
     if (pixels_per_step < min_arc_length_pixels) { pixels_per_step = min_arc_length_pixels; }
     int16_t steps = SR_FIXED_TO_INT32(arc_length_pixels / pixels_per_step);
-    if (steps == 0) { return 0; }
+    // An arc shorter than one step is still drawn, as the line between its end points.
+    if (steps < 1) { steps = 1; }
     if (steps > SR_MAX_POLY_CORNERS - 4) { steps = SR_MAX_POLY_CORNERS - 4; }
 
     uint16_t count = 0;
