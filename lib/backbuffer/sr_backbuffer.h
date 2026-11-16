@@ -103,7 +103,7 @@ typedef int32_t sr_fixed_t;
  *  @param n    the fixed-point number to truncate.
  *  @return the truncated fixed-point number.
  */
-#define SR_FIXED_TRUNCATE(n) (((sr_fixed_t)(n) / ((sr_fixed_t)1 << SR_FIXED_SHIFT)) << SR_FIXED_SHIFT)
+#define SR_FIXED_TRUNCATE(n) (((sr_fixed_t)(n) / ((sr_fixed_t)1 << SR_FIXED_SHIFT)) * ((sr_fixed_t)1 << SR_FIXED_SHIFT))
 
 /**
  *  Fixed-point rounding to nearest integer (away from zero).
