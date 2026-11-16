@@ -6,12 +6,20 @@ static inline float maths_reciprocal_sqrt_float(float n)
     return SR_FIXED_TO_FLOAT(sr_maths_reciprocal_sqrt(SR_FLOAT_TO_FIXED(n)));
 }
 
+/* Nuklear works in radians, of any sign and size; sr_maths_trig takes degrees in [0, 360). */
+static inline sr_fixed_t maths_radians_to_degrees(float a)
+{
+    sr_fixed_t degrees = SR_FLOAT_TO_FIXED(a * (180.0f / 3.1415926535f)) % SR_FIXED_360;
+    if (degrees < 0) { degrees += SR_FIXED_360; }
+    return degrees;
+}
+
 #define NK_SIN maths_trig_float_sin
 static inline float maths_trig_float_sin(float a)
 {
     sr_fixed_t sina;
     sr_fixed_t cosa;
-    sr_maths_trig(SR_FLOAT_TO_FIXED(a), &sina, &cosa);
+    sr_maths_trig(maths_radians_to_degrees(a), &sina, &cosa);
     return SR_FIXED_TO_FLOAT(sina);
 }
 
@@ -20,7 +28,7 @@ static inline float maths_trig_float_cos(float a)
 {
     sr_fixed_t sina;
     sr_fixed_t cosa;
-    sr_maths_trig(SR_FLOAT_TO_FIXED(a), &sina, &cosa);
+    sr_maths_trig(maths_radians_to_degrees(a), &sina, &cosa);
     return SR_FIXED_TO_FLOAT(cosa);
 }
 
