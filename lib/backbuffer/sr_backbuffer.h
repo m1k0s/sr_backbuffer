@@ -1324,6 +1324,8 @@ void sr_interpolate_scanline_color(sr_backbuffer_t* backbuffer, int16_t x0, int1
  *  scanline function to interpolate and use the attribute values along the scanline.
  *  The triangle (vertex position & attributes) is clipped against the backbuffer's clipping
  *  rectangle, respecting the clipping mask.
+ *  @note A triangle so thin that an attribute's gradient doesn't fit in sr_fixed_t is not
+ *  drawn (when it has attributes); such a triangle covers next to no pixel centres.
  *  @param backbuffer   the backbuffer.
  *  @param checked  clipping checked mask.
  *  @param n    the vertex size.
@@ -1456,6 +1458,9 @@ static inline void sr_floor_div_mod(int32_t numerator, int32_t denominator, int3
     }
 }
 
+// Edges are walked on a grid of 1 / (1 << SR_SUBPIXEL_BITS) pixels.
+#define SR_SUBPIXEL_BITS 4
+
 typedef struct
 {
     sr_fixed_t da_dx[SR_ATTRIBUTES_MAX_SIZE];   ///< da / dx;
@@ -1471,15 +1476,22 @@ static int16_t sr_gradients_initialize(sr_gradients_t* gradients, uint16_t n, co
     assert(middle != NULL);
     assert(bottom != NULL);
 
-    sr_fixed_t x0_x2 = top[0] - bottom[0];
-    sr_fixed_t y0_y2 = top[1] - bottom[1];
-    sr_fixed_t x1_x2 = middle[0] - bottom[0];
-    sr_fixed_t y1_y2 = middle[1] - bottom[1];
+    // Use the vertex positions snapped (down) to the subpixel grid the edges are walked
+    // on (see sr_edge_initialize). Otherwise the plane the attributes are interpolated
+    // on isn't the plane of the triangle that gets drawn, and on a thin triangle, where
+    // the gradients are steep, the difference puts the drawn pixels far outside the
+    // range of the vertex attributes.
+    const sr_fixed_t snap = ~((((sr_fixed_t)1) << (SR_FIXED_SHIFT - SR_SUBPIXEL_BITS)) - 1);
+    sr_fixed_t x0_x2 = (top[0] & snap) - (bottom[0] & snap);
+    sr_fixed_t y0_y2 = (top[1] & snap) - (bottom[1] & snap);
+    sr_fixed_t x1_x2 = (middle[0] & snap) - (bottom[0] & snap);
+    sr_fixed_t y1_y2 = (middle[1] & snap) - (bottom[1] & snap);
 
-    // Cross products are kept in 64 bits at full (28 fraction bit) precision: in
-    // 18.14 they overflow once a product passes ~131k (e.g. a 320x480 triangle's
-    // area, or an attribute delta of 1024 over 128 pixels). Dividing a 28 fraction
-    // bit numerator by the 14 fraction bit area yields the 18.14 gradient directly.
+    // Cross products are kept in 64 bits at full precision (twice SR_FIXED_SHIFT
+    // fraction bits): cut down to sr_fixed_t they overflow for large triangles (e.g. a
+    // 320x480 triangle's area, or an attribute delta of 1024 over 128 pixels). Dividing
+    // such a numerator by the area, which has SR_FIXED_SHIFT fraction bits, yields the
+    // gradient directly.
     int64_t area = ((int64_t)x1_x2 * y0_y2 - (int64_t)x0_x2 * y1_y2) >> SR_FIXED_SHIFT;
 
     const sr_fixed_t epsilon = SR_FLOAT_TO_FIXED(1.0f / 256.0f);
@@ -1508,8 +1520,17 @@ static int16_t sr_gradients_initialize(sr_gradients_t* gradients, uint16_t n, co
             sr_fixed_t a2 = *bottom++;
             sr_fixed_t a0_a2 = a0 - a2;
             sr_fixed_t a1_a2 = a1 - a2;
-            *da_dx++ = (sr_fixed_t)(((int64_t)a1_a2 * y0_y2 - (int64_t)a0_a2 * y1_y2) / dx);
-            *da_dy++ = (sr_fixed_t)(((int64_t)a1_a2 * x0_x2 - (int64_t)a0_a2 * x1_x2) / dy);
+            int64_t a_dx = ((int64_t)a1_a2 * y0_y2 - (int64_t)a0_a2 * y1_y2) / dx;
+            int64_t a_dy = ((int64_t)a1_a2 * x0_x2 - (int64_t)a0_a2 * x1_x2) / dy;
+            // A triangle so thin that a gradient doesn't fit can't be interpolated. It
+            // covers next to no pixel centres, so drop it as degenerate rather than
+            // draw those few pixels with meaningless attributes.
+            if (a_dx != (sr_fixed_t)a_dx || a_dy != (sr_fixed_t)a_dy)
+            {
+                return 0;
+            }
+            *da_dx++ = (sr_fixed_t)a_dx;
+            *da_dy++ = (sr_fixed_t)a_dy;
         }
     }
 
@@ -1539,8 +1560,8 @@ static int16_t sr_edge_initialize(sr_edge_t* e, uint16_t n, const sr_gradients_t
     assert(top != NULL);
     assert(bottom != NULL);
 
-    sr_fixed_28_4_t y0 = top[1] >> (SR_FIXED_SHIFT - 4);
-    sr_fixed_28_4_t y1 = bottom[1] >> (SR_FIXED_SHIFT - 4);
+    sr_fixed_28_4_t y0 = top[1] >> (SR_FIXED_SHIFT - SR_SUBPIXEL_BITS);
+    sr_fixed_28_4_t y1 = bottom[1] >> (SR_FIXED_SHIFT - SR_SUBPIXEL_BITS);
 
     int32_t y = (y0 + 15) >> 4;
     int32_t y_end = (y1 + 15) >> 4;
@@ -1558,8 +1579,8 @@ static int16_t sr_edge_initialize(sr_edge_t* e, uint16_t n, const sr_gradients_t
     e->n = n;
     e->y = (int16_t)y;
 
-    sr_fixed_28_4_t x0 = top[0] >> (SR_FIXED_SHIFT - 4);
-    sr_fixed_28_4_t x1 = bottom[0] >> (SR_FIXED_SHIFT - 4);
+    sr_fixed_28_4_t x0 = top[0] >> (SR_FIXED_SHIFT - SR_SUBPIXEL_BITS);
+    sr_fixed_28_4_t x1 = bottom[0] >> (SR_FIXED_SHIFT - SR_SUBPIXEL_BITS);
 
     sr_fixed_28_4_t dN = y1 - y0;
     sr_fixed_28_4_t dM = x1 - x0;
@@ -1580,8 +1601,8 @@ static int16_t sr_edge_initialize(sr_edge_t* e, uint16_t n, const sr_gradients_t
 
     if (n > 0)
     {
-  		sr_fixed_t y_prestep = SR_INT32_TO_FIXED(y) - y0 * (1 << (SR_FIXED_SHIFT - 4));
-  		sr_fixed_t x_prestep = SR_INT32_TO_FIXED(x) - x0 * (1 << (SR_FIXED_SHIFT - 4));
+        sr_fixed_t y_prestep = SR_INT32_TO_FIXED(y) - y0 * (1 << (SR_FIXED_SHIFT - SR_SUBPIXEL_BITS));
+        sr_fixed_t x_prestep = SR_INT32_TO_FIXED(x) - x0 * (1 << (SR_FIXED_SHIFT - SR_SUBPIXEL_BITS));
 
         assert(n < SR_ATTRIBUTES_MAX_SIZE);
 
