@@ -432,7 +432,8 @@ static inline void sr_unpack_pixel_fixed(sr_pixel_t p, sr_fixed_t* r, sr_fixed_t
  *  @param r_a      the premultiplied-alpha R component.
  *  @param g_a      the premultiplied-alpha G component.
  *  @param b_a      the premultiplied-alpha B component.
- *  @param inv_a    one minus alpha.
+ *  @param inv_a    one minus alpha, as a fixed-point value in [0, 256]: 256 leaves the
+ *                  existing pixel unchanged and 0 replaces it.
  *  @param src      the "source" pixel.
  *  @return the packed pixel value.
  */
@@ -497,7 +498,8 @@ static inline void sr_aa_pixel_initialize(sr_aa_pixel_t* aa_color, sr_pixel_t co
     aa_color->r_a[0] = 0;
     aa_color->g_a[0] = 0;
     aa_color->b_a[0] = 0;
-    aa_color->inv_a[0] = SR_FIXED_255;
+    // Level 0 is no coverage: 256 (not 255) so the blend leaves the pixel untouched.
+    aa_color->inv_a[0] = SR_INT32_TO_FIXED(256);
     for (uint16_t i = 1; i < SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS - 1; ++i)
     {
         sr_fixed_t a = (i * (1 << 8)) >> SR_ANTIALIASED_PIXEL_INTENSITY_BITS;
@@ -1276,6 +1278,8 @@ typedef void (*sr_interpolate_scanline_t)(sr_backbuffer_t* backbuffer, int16_t x
 
 /**
  *  Scanline function for interpolating RGBA (pre-multiplied alpha) fixed-point color data while alpha blending with the backbuffer.
+ *  The attributes are R * A, G * A, B * A in [0, 255] and 1 - A in [0, 256]
+ *  (see sr_pack_pixel_fixed_blend_premult_alpha).
  *  @param backbuffer   the backbuffer.
  *  @param x0   the scanline left x coordinate.
  *  @param y0   the scanline y coordinate.
@@ -3155,10 +3159,12 @@ void sr_fill_rect_multi_color(sr_backbuffer_t* backbuffer, uint16_t checked, int
     {
         // Premultiplied alpha.
         // Rather than interpolating R, G, B, A
-        // interpolate R * A, G * A, B * A, 255 - A
+        // interpolate R * A, G * A, B * A, 1 - A
         // Means when we come to blend we do 3 less multiplies
         // and one less addition per pixel.
-        #define PREPARE_FIXED_PREMULT_ALPHA(r, g, b, a) do { uint32_t a_ = SR_FIXED_TO_INT32(a); r = ((r) * a_) >> 8; g = ((g) * a_) >> 8; b = ((b) * a_) >> 8; a = SR_FIXED_255 - a; } while (false)
+        // Alpha is rescaled from [0, 255] to [0, 256] first, as the blend divides by
+        // 256: this way alpha 0 leaves the backbuffer untouched and alpha 255 is opaque.
+        #define PREPARE_FIXED_PREMULT_ALPHA(r, g, b, a) do { uint32_t a_ = SR_FIXED_TO_INT32(a); a_ += a_ >> 7; r = ((r) * a_) >> 8; g = ((g) * a_) >> 8; b = ((b) * a_) >> 8; a = SR_INT32_TO_FIXED(256 - a_); } while (false)
         PREPARE_FIXED_PREMULT_ALPHA(l0[2], l0[3], l0[4], l0[5]);
         PREPARE_FIXED_PREMULT_ALPHA(l1[2], l1[3], l1[4], l1[5]);
         PREPARE_FIXED_PREMULT_ALPHA(r0[2], r0[3], r0[4], r0[5]);
