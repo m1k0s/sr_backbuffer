@@ -26,8 +26,9 @@ sr_display_t* sdl_display_create(const char* name, uint16_t width, uint16_t heig
 SDL_Window* sdl_display_window(const sr_display_t* display);
 
 /**
- *  Pump SDL events without handling them.
- *  @return true if the app should quit.
+ *  Take every pending SDL event off the queue and discard it; the keyboard state is
+ *  updated on the way. Call once per frame when nothing else polls SDL events.
+ *  @return true if the app should quit (one of the events was SDL_QUIT).
  */
 bool sdl_event_pump(void);
 

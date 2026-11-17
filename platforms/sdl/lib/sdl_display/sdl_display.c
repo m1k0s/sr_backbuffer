@@ -135,10 +135,17 @@ SDL_Window* sdl_display_window(const sr_display_t* display)
 
 bool sdl_event_pump(void)
 {
-    SDL_PumpEvents();
-    if (SDL_HasEvent(SDL_QUIT))
+    // Take every event off the queue. Nothing else reads them (keys are read from the
+    // keyboard state, which polling keeps up to date), and events that are left there pile
+    // up until SDL's queue is full and it starts dropping new ones, SDL_QUIT included.
+    bool quit = false;
+    SDL_Event event;
+    while (SDL_PollEvent(&event))
     {
-        return true;
+        if (event.type == SDL_QUIT)
+        {
+            quit = true;
+        }
     }
-    return false;
+    return quit;
 }
