@@ -130,7 +130,15 @@ NK_API void nk_backbuffer_render(struct nk_context* context, sr_backbuffer_t* ba
             break; }
         case NK_COMMAND_POLYGON_FILLED: {
             const struct nk_command_polygon_filled* p = (const struct nk_command_polygon_filled *)cmd;
-            sr_fill_polygon(backbuffer, SR_CLIP_CHECKED_NONE, &p->points[0].x, p->point_count * 2, nk_color_to_pixel(&p->color));
+            if (p->point_count <= SR_MAX_POLY_CORNERS)
+            {
+                sr_fill_polygon(backbuffer, SR_CLIP_CHECKED_NONE, &p->points[0].x, p->point_count * 2, nk_color_to_pixel(&p->color));
+            }
+            else
+            {
+                /* More points than sr_fill_polygon takes: the outline is the best that can be done. */
+                sr_draw_polygon(backbuffer, SR_CLIP_CHECKED_NONE, &p->points[0].x, p->point_count * 2, nk_color_to_pixel(&p->color));
+            }
             break; }
         case NK_COMMAND_POLYLINE: {
             const struct nk_command_polyline* p = (const struct nk_command_polyline *)cmd;

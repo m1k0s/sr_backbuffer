@@ -1052,6 +1052,8 @@ void sr_draw_polygon(sr_backbuffer_t* backbuffer, uint16_t checked, const int16_
 /**
  *  Draw a filled arbitrary polygon between the specified vertices.
  *  @note Uses the polygon fill algorithm by Darel Rex Finley, 2007 and is here for completeness.
+ *  @note The polygon can have at most SR_MAX_POLY_CORNERS points. It is a precondition
+ *  (asserted); without asserts only the first SR_MAX_POLY_CORNERS points are used.
  *  @todo Revisit for performance.
  *  @param backbuffer   the backbuffer.
  *  @param checked  clipping checked mask.
@@ -1101,6 +1103,15 @@ void sr_draw_image(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int
  *  @param color    the fill color (only used if the font is a bitmap font).
  */
 void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint32_t length, const char* text, int16_t x, int16_t y, int16_t w, int16_t h, const sr_font_t* const font, sr_pixel_t color);
+
+/**
+ *  The largest number of points sr_fill_polygon can fill, which is also the most points
+ *  an arc is approximated with. Define it before including this file to change it; each
+ *  polygon fill and arc keeps a few arrays of this size on the stack.
+ */
+#ifndef SR_MAX_POLY_CORNERS
+#define SR_MAX_POLY_CORNERS 64
+#endif
 
 /**
  *  Default attribute array size.
@@ -1408,8 +1419,6 @@ void sr_display_present(sr_display_t* display);
 #endif // SR_BACKBUFFER_H_
 
 #ifdef SR_BACKBUFFER_IMPLEMENTATION
-
-const uint16_t SR_MAX_POLY_CORNERS = 64;
 
 typedef struct
 {
@@ -3278,7 +3287,8 @@ static void sr_compute_bezier_step(sr_fixed_t* p, uint16_t i0, uint16_t i1, uint
 
 void sr_draw_curve(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, int16_t x3, int16_t y3, sr_pixel_t color)
 {
-    const uint16_t count = 25;
+    // The curve is drawn as 24 line segments.
+    enum { count = 25 };
     sr_fixed_t points[count * 2];
     sr_fixed_t* p = points;
 
@@ -3626,6 +3636,7 @@ void sr_fill_polygon(sr_backbuffer_t* backbuffer, uint16_t checked, const int16_
 
     assert(coords != NULL);
     if (count < 4) { return; }
+    assert(count <= SR_MAX_POLY_CORNERS << 1);
     if (count > SR_MAX_POLY_CORNERS << 1) { count = SR_MAX_POLY_CORNERS << 1; }
     uint16_t polyCorners = count >> 1;
 
