@@ -635,9 +635,11 @@ void render_mesh(sr_backbuffer_t* backbuffer, sr_fixed_t* z_buffer, const camera
         camera_project_point(V, camera, &transformed_positions[i]);
         // Interpolate 1/z scaled up for precision (see MESH_3D_ONE_OVER_Z_SHIFT).
         V[2] *= 1 << MESH_3D_ONE_OVER_Z_SHIFT;
-        // Update bounds
-        if (V[0] < x0) { x0 = V[0]; } else if (V[0] > x1) { x1 = V[0]; }
-        if (V[1] < y0) { y0 = V[1]; } else if (V[1] > y1) { y1 = V[1]; }
+        // Update bounds (each test on its own: a vertex can lower the minimum and still be the maximum)
+        if (V[0] < x0) { x0 = V[0]; }
+        if (V[0] > x1) { x1 = V[0]; }
+        if (V[1] < y0) { y0 = V[1]; }
+        if (V[1] > y1) { y1 = V[1]; }
     }
 
     x0 = SR_FIXED_TRUNCATE(x0);
