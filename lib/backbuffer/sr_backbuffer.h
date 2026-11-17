@@ -1395,6 +1395,8 @@ typedef void (*sr_display_present_t)(sr_display_t*);
 
 /**
  *  Allocate a display container and initialise the destroy & present function pointers.
+ *  The other members start out cleared (no data, no backbuffer, sr_display_rotation_0) and
+ *  are for the caller to set.
  *  @param destroy  function pointer used by sr_display_destroy.
  *  @param present  function pointer used by sr_display_present.
  *  @param allocator    the general allocator to use to create the sr_display_t container.
@@ -4520,6 +4522,9 @@ sr_display_t* sr_display_create(sr_display_destroy_t destroy, sr_display_present
     assert(allocator.allocate != NULL);
     sr_display_t* display = (sr_display_t*)allocator.allocate(allocator.data, sizeof(sr_display_t));
     if (display == NULL) { return NULL; }
+    display->data.ptr = NULL;
+    display->backbuffer = NULL;
+    display->rotation = sr_display_rotation_0;
     display->destroy = destroy;
     display->present = present;
     display->allocator = allocator;

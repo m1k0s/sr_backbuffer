@@ -55,6 +55,8 @@ sr_display_t* lcd_display_create(sr_display_rotation_t rotation, sr_allocator_t 
         return NULL;
     }
 
+    display->rotation = rotation;
+
     display->backbuffer = sr_pixmap_create(width, height, NULL, allocator, dma_allocator);
     if (display->backbuffer == NULL)
     {
