@@ -1032,7 +1032,8 @@ void sr_draw_curve(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, in
  *  @param backbuffer   the backbuffer.
  *  @param checked  clipping checked mask.
  *  @param coords   the coordinate array (x0, y0, x1, y1, ...).
- *  @param count    the number of points in the coordinate array.
+ *  @param count    the number of values in the coordinate array: two per point, so twice
+ *                  the number of points.
  *  @param color    the draw color.
  */
 void sr_draw_polyline(sr_backbuffer_t* backbuffer, uint16_t checked, const int16_t* coords, uint16_t count, sr_pixel_t color);
@@ -1042,7 +1043,8 @@ void sr_draw_polyline(sr_backbuffer_t* backbuffer, uint16_t checked, const int16
  *  @param backbuffer   the backbuffer.
  *  @param checked  clipping checked mask.
  *  @param coords   the coordinate array (x0, y0, x1, y1, ...).
- *  @param count    the number of points in the coordinate array.
+ *  @param count    the number of values in the coordinate array: two per point, so twice
+ *                  the number of points.
  *  @param color    the draw color.
  */
 void sr_draw_polygon(sr_backbuffer_t* backbuffer, uint16_t checked, const int16_t* coords, uint16_t count, sr_pixel_t color);
@@ -1054,7 +1056,8 @@ void sr_draw_polygon(sr_backbuffer_t* backbuffer, uint16_t checked, const int16_
  *  @param backbuffer   the backbuffer.
  *  @param checked  clipping checked mask.
  *  @param coords   the coordinate array (x0, y0, x1, y1, ...).
- *  @param count    the number of points in the coordinate array.
+ *  @param count    the number of values in the coordinate array: two per point, so twice
+ *                  the number of points.
  *  @param color    the draw color.
  */
 void sr_fill_polygon(sr_backbuffer_t* backbuffer, uint16_t checked, const int16_t* coords, uint16_t count, sr_pixel_t color);
@@ -1078,17 +1081,22 @@ void sr_fill_polygon(sr_backbuffer_t* backbuffer, uint16_t checked, const int16_
 void sr_draw_image(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, int16_t w, int16_t h, sr_backbuffer_t* image, sr_pixel_t color);
 
 /**
- *  Draw text at the specified rect using the supplied font.
+ *  Draw text at the specified position using the supplied font.
+ *  The text starts at x, with the baseline of its first line at y. Its layout box (see
+ *  sr_font_text_size) therefore has its top-left corner at (x, y - font->baseline).
  *  @todo Add UTF-8 support; currently only supports latin1.
- *  @note The supplied rect is used as a scissor rect in the backbuffer and not as a stretch-blit target.
+ *  @note w and h give a rect, with the same top-left corner as the layout box, that is used
+ *  as a scissor rect in the backbuffer and not as a stretch-blit target: text outside it is
+ *  not drawn. It only takes effect where it is smaller than the layout box.
  *  @param backbuffer   the backbuffer.
  *  @param checked  clipping checked mask.
  *  @param length   the text length.
  *  @param text the text.
- *  @param x    the target scissor-rect top-left x coordinate.
- *  @param y    the target scissor-rect top-left y coordinate.
- *  @param w    the target scissor-rect width.
- *  @param h    the target scissor-rect height.
+ *  @param x    the x coordinate of the start of the text (the left edge of the layout box).
+ *  @param y    the y coordinate of the baseline of the first line (not the top of the
+ *              text: that is font->baseline pixels above).
+ *  @param w    the scissor-rect width, or 0 for the width of the text.
+ *  @param h    the scissor-rect height, or 0 for the height of the text.
  *  @param font the font.
  *  @param color    the fill color (only used if the font is a bitmap font).
  */
