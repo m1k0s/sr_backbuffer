@@ -316,6 +316,20 @@ void app_loop(void)
         // printf("update(%d): acc=%d dt=%d\n", platform_millis(), accumulate_ms, UPDATE_TIME_MILLIS);
         update(&current_state, UPDATE_TIME_MILLIS);
         accumulate_ms -= UPDATE_TIME_MILLIS;
+
+        // Keep the angle within a turn of zero, or it runs out of fixed-point range after a
+        // few hours of auto-rotation. Both states move by the same whole turn, so the
+        // interpolation between them (and the angle drawn) carries on unchanged.
+        if (current_state.a <= -SR_FIXED_360)
+        {
+            current_state.a += SR_FIXED_360;
+            previous_state.a += SR_FIXED_360;
+        }
+        else if (current_state.a >= SR_FIXED_360)
+        {
+            current_state.a -= SR_FIXED_360;
+            previous_state.a -= SR_FIXED_360;
+        }
     }
 
     sr_fixed_t f = SR_FIXED_DIV(accumulate_ms, UPDATE_TIME_MILLIS);
