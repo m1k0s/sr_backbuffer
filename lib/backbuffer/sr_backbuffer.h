@@ -4494,58 +4494,56 @@ sr_fixed_t sr_maths_reciprocal_sqrt(sr_fixed_t n)
 {
     assert(n >= 0);
 
-    // Temporarily shift n to 16.16
-    #if SR_FIXED_SHIFT < 16
-    n <<= (16 - SR_FIXED_SHIFT);
-    #elif SR_FIXED_SHIFT > 16
-    n >>= (SR_FIXED_SHIFT - 16);
+    if (n <= 0) { return SR_FIXED_MAX; }
+
+    // Quake's fast inverse square root, in fixed point: split n like a float into a power of two
+    // and a normalised value, guess 1/sqrt of the normalised value from a straight line (what
+    // Quake's magic constant amounts to), refine it with Newton-Raphson steps, and only then
+    // scale it back by the power of two. The Newton steps run on the normalised values, so they
+    // keep full precision whatever the size of n.
+    #if SR_FIXED_SHIFT > 20
+    #error "sr_maths_reciprocal_sqrt needs SR_FIXED_SHIFT <= 20"
     #endif
 
-    uint32_t r = (uint32_t)n;
+    // m = n << e is M = m / 2^32 in [0.25, 1). e has the same parity as SR_FIXED_SHIFT, so the
+    // power of two left over, n / 2^SR_FIXED_SHIFT = M * 2^(32 - e - SR_FIXED_SHIFT), is even
+    // and its square root is exact.
+    const int z = __builtin_clz((uint32_t)n);
+    const int e = z - ((z ^ SR_FIXED_SHIFT) & 1);
+    const uint32_t m = (uint32_t)n << e;
 
-    if (r == 0) { return SR_FIXED_MAX; }
-
-    int32_t sh = 0;
-
-    // shift r until 2nd or 3rd bit from top is set, counting number of shifts used.
-    if (r < 0x00008000) { r <<= 16; sh += 16; }
-    if (r < 0x00800000) { r <<= 8; sh += 8; }
-    if (r < 0x08000000) { r <<= 4; sh += 4; }
-    if (r < 0x20000000) { r <<= 2; sh += 2; }
-    if (r < 0x40000000)
+    // Initial guess y = 1/sqrt(M) in Q2.30: about 1.8017 - 0.8284 M for M in [0.5, 1), which is
+    // within 2.3%; for M in [0.25, 0.5), the same line at 2M, times sqrt(2).
+    const bool high = (m & 0x80000000u) != 0;
+    uint32_t y = 1934530000u - (uint32_t)(((uint64_t)3557920000u * (high ? m : m << 1)) >> 34);
+    if (!high)
     {
-        r = (0xa0000000 - r) >> (22 - (sh >> 1));
-        // multiply by approx sqrt(2)
-        r += r >> 1;
-    }
-    else
-    {
-        r >>= 1;
-        r = (0xa0000000 - r) >> (22 - (sh >> 1));
+        y = (uint32_t)(((uint64_t)y * 3037000500u) >> 31);
     }
 
-    // r is very approximately the reciprocal of sqrt(a)
-    // do a couple of Newton Raphson iterations to get closer.
-    int32_t u = (int32_t)r;
-    #define SR_FIXED1616_MUL(a, b) ((int32_t)(((int64_t)(a) * (int64_t)(b)) >> 16))
-    int32_t r2 = SR_FIXED1616_MUL(u, u);
-    r2 = SR_FIXED1616_MUL(r2, n);
-    r2 = ((3 << 16) - r2) >> 1; // approximately 1.0
-    u = SR_FIXED1616_MUL(u, r2);
+    // Each Newton step y = y (3 - M y^2) / 2 roughly doubles the correct bits. Two are enough
+    // for results within one unit with shifts up to 12 (20.12 results go up to 64.0, 19 bits);
+    // larger shifts, e.g. 16.16 with results up to 256.0, need a third.
+    const int steps = SR_FIXED_SHIFT <= 12 ? 2 : 3;
+    for (int i = 0; i < steps; ++i)
+    {
+        const uint32_t my = (uint32_t)(((uint64_t)m * y) >> 32);        // M y, Q2.30
+        const uint32_t myy = (uint32_t)(((uint64_t)my * y) >> 30);      // M y^2, Q2.30, about 1
+        y = (uint32_t)(((uint64_t)y * ((3u << 30) - myy)) >> 31);
+    }
 
-    r2 = SR_FIXED1616_MUL(u, u);
-    r2 = SR_FIXED1616_MUL(r2, n);
-    r2 = ((3 << 16) - r2) >> 1; // approximately 1.0
-    u = SR_FIXED1616_MUL(u, r2);
-    #undef SR_FIXED1616_MUL
-
-    #if SR_FIXED_SHIFT < 16
-    u >>= 16 - SR_FIXED_SHIFT;
-    #elif SR_FIXED_SHIFT > 16
-    u <<= SR_FIXED_SHIFT - 16;
+    // Scale back: the result is y * 2^SR_FIXED_SHIFT / 2^((32 - e - SR_FIXED_SHIFT) / 2), and
+    // y has 30 fraction bits, so shift right by k with rounding. k is at least 1, and at most 31
+    // for shifts of 10 or more. Smaller shifts can need more for large n, so they shift in
+    // 64 bits, which a 32-bit core does with a much longer sequence.
+    const int k = 30 - SR_FIXED_SHIFT + (32 - e - SR_FIXED_SHIFT) / 2;
+    #if SR_FIXED_SHIFT >= 10
+    const uint32_t r = (y + ((uint32_t)1 << (k - 1))) >> k;
+    #else
+    const uint64_t r = ((uint64_t)y + ((uint64_t)1 << (k - 1))) >> k;
     #endif
 
-    return u;
+    return r > (uint32_t)SR_FIXED_MAX ? SR_FIXED_MAX : (sr_fixed_t)r;
 }
 
 #endif // SR_BACKBUFFER_IMPLEMENTATION

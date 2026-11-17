@@ -83,6 +83,12 @@ static int run_trig_and_reciprocal_tests(void)
         if (sina_opposite != -sina || cosa_opposite != -cosa) { assert(false); return 1; }
     }
 
+    // The reciprocal square root must hold up across the whole range, not just near 1.
+    if (sr_maths_reciprocal_sqrt(SR_INT32_TO_FIXED(4)) != SR_FIXED_HALF) { assert(false); return 1; }
+    const float one_unit = SR_FIXED_TO_FLOAT(SR_FIXED_EPSILON);
+    if (sfabsf(SR_FIXED_TO_FLOAT(sr_maths_reciprocal_sqrt(SR_INT32_TO_FIXED(40000))) - 0.005f) > one_unit) { assert(false); return 1; }
+    if (sfabsf(SR_FIXED_TO_FLOAT(sr_maths_reciprocal_sqrt(SR_INT32_TO_FIXED(400000))) - 0.0015811f) > one_unit) { assert(false); return 1; }
+	
     return 0;
 }
 
