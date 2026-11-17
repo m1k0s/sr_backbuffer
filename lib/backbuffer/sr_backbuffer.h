@@ -776,6 +776,30 @@ void sr_scissor_reset(sr_backbuffer_t* backbuffer);
 void sr_scissor(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, int16_t w, int16_t h);
 
 /**
+ *  Whether the backbuffer scissor rect is empty (see sr_scissor), in which case nothing
+ *  is drawn. An empty scissor has its right/bottom edge before its left/top one, so code
+ *  that clamps to the scissor must check for it first, or it will produce inverted spans.
+ *  @param backbuffer   the backbuffer.
+ *  @return true if the scissor rect is empty.
+ */
+static inline bool sr_scissor_is_empty(const sr_backbuffer_t* backbuffer)
+{
+    return backbuffer->scissor_x0 > backbuffer->scissor_x1 || backbuffer->scissor_y0 > backbuffer->scissor_y1;
+}
+
+/**
+ *  Whether a pixel is inside the backbuffer scissor rect (never, for an empty one).
+ *  @param backbuffer   the backbuffer.
+ *  @param x    the pixel x coordinate.
+ *  @param y    the pixel y coordinate.
+ *  @return true if the pixel is inside the scissor rect.
+ */
+static inline bool sr_scissor_contains(const sr_backbuffer_t* backbuffer, int16_t x, int16_t y)
+{
+    return x >= backbuffer->scissor_x0 && x <= backbuffer->scissor_x1 && y >= backbuffer->scissor_y0 && y <= backbuffer->scissor_y1;
+}
+
+/**
  *  Check the supplied rect against the backbuffer scissor rect and compute a check mask
  *  that can be passed to subsequent draw calls that are known to be fully contained in
  *  the supplied rect.
@@ -1953,19 +1977,6 @@ void sr_scissor(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, int16_t w, in
     backbuffer->scissor_y0 = (int16_t)y0;
     backbuffer->scissor_x1 = (int16_t)(x1 - 1);
     backbuffer->scissor_y1 = (int16_t)(y1 - 1);
-}
-
-// An empty scissor has its right/bottom edge before its left/top one. Clipping against
-// it must reject everything; clamping to it instead would produce inverted spans.
-static inline bool sr_scissor_is_empty(const sr_backbuffer_t* backbuffer)
-{
-    return backbuffer->scissor_x0 > backbuffer->scissor_x1 || backbuffer->scissor_y0 > backbuffer->scissor_y1;
-}
-
-// Whether a point is inside the scissor (never, for an empty one).
-static inline bool sr_scissor_contains(const sr_backbuffer_t* backbuffer, int16_t x, int16_t y)
-{
-    return x >= backbuffer->scissor_x0 && x <= backbuffer->scissor_x1 && y >= backbuffer->scissor_y0 && y <= backbuffer->scissor_y1;
 }
 
 static inline void sr_draw_pixel_noclip(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, sr_pixel_t color)

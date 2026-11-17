@@ -568,6 +568,8 @@ void render_mesh(sr_backbuffer_t* backbuffer, sr_fixed_t* z_buffer, const camera
     assert(camera != NULL);
     assert(mesh != NULL);
 
+    if (sr_scissor_is_empty(backbuffer)) { return; }
+
     interpolation_context_t context = { z_buffer, NULL };
 
     const uint16_t transformed_position_size = 3;
