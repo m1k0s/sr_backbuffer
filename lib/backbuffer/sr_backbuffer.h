@@ -3446,6 +3446,37 @@ void sr_fill_polygon(sr_backbuffer_t* backbuffer, uint16_t checked, const int16_
     }
 }
 
+// Keep the samples of a stretch-blit scanline inside the image's scissor rect, whatever
+// rounding has done to U and V on the way here: the scanline functions below index the
+// image with them unchecked. Samples that are in range already (the normal case) are
+// left exactly as they are; otherwise U is re-interpolated between its clamped ends.
+// Returns the image row to sample, and the U to start from and step by.
+static inline int32_t sr_image_scanline_clamp(const sr_backbuffer_t* image, int16_t dx, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_fixed_t* u, sr_fixed_t* u_step)
+{
+    assert(image != NULL);
+    assert(dx > 0);
+
+    int32_t v = SR_FIXED_TO_INT32(a[1]);
+    if (v < image->scissor_y0) { v = image->scissor_y0; } else if (v > image->scissor_y1) { v = image->scissor_y1; }
+
+    int64_t u_min = SR_INT32_TO_FIXED(image->scissor_x0);
+    int64_t u_max = SR_INT32_TO_FIXED(image->scissor_x1 + 1) - 1;
+    int64_t first = a[0];
+    int64_t last = first + (int64_t)(dx - 1) * a_step[0];
+
+    *u = a[0];
+    *u_step = a_step[0];
+    if (first < u_min || first > u_max || last < u_min || last > u_max)
+    {
+        if (first < u_min) { first = u_min; } else if (first > u_max) { first = u_max; }
+        if (last < u_min) { last = u_min; } else if (last > u_max) { last = u_max; }
+        *u = (sr_fixed_t)first;
+        *u_step = dx > 1 ? (sr_fixed_t)((last - first) / (dx - 1)) : 0;
+    }
+
+    return v;
+}
+
 static void sr_interpolate_scanline_UV_bitmap_lsb(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, uint16_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
 {
     assert(backbuffer != NULL);
@@ -3468,19 +3499,18 @@ static void sr_interpolate_scanline_UV_bitmap_lsb(sr_backbuffer_t* backbuffer, i
     uint16_t src_pitch = bitmap->pitch;
     uint8_t* src = bitmap->buffer;
 
-    // This is not general UV interpolation; V will not change along
-    // the line so safe to only do this once for the entire line
-    src += src_pitch * SR_FIXED_TO_INT32(a[1]);
+    int16_t dx = x1 - x0;
+    assert(dx > 0);
 
+    // This is not general UV interpolation; V will not change along
+    // the line so safe to only do this once for the entire line.
     // Dont step all attributes; we are just after U in pixmap coords so only step U.
-    sr_fixed_t sx = a[0];
-    sr_fixed_t sx_step = a_step[0];
+    sr_fixed_t sx;
+    sr_fixed_t sx_step;
+    src += src_pitch * sr_image_scanline_clamp(bitmap, dx, a, a_step, &sx, &sx_step);
 
     int16_t src_x;
     uint8_t src_block_mask;
-
-    int16_t dx = x1 - x0;
-    assert(dx > 0);
 
     sr_pixel_t* dst = (sr_pixel_t*)buffer;
     int count = (dx + 7) >> 3;
@@ -3524,17 +3554,16 @@ static void sr_interpolate_scanline_UV_bitmap_msb(sr_backbuffer_t* backbuffer, i
     // the line so safe to only do this once for the entire line.
     // MSB bitmaps are packed (no row padding), so pitch is in bits and
     // pixels are addressed by bit offset from the start of the buffer.
-    uint32_t src_row = (uint32_t)src_pitch * (uint32_t)SR_FIXED_TO_INT32(a[1]);
-
     // Dont step all attributes; we are just after U in pixmap coords so only step U.
-    sr_fixed_t sx = a[0];
-    sr_fixed_t sx_step = a_step[0];
+    int16_t dx = x1 - x0;
+    assert(dx > 0);
+
+    sr_fixed_t sx;
+    sr_fixed_t sx_step;
+    uint32_t src_row = (uint32_t)src_pitch * (uint32_t)sr_image_scanline_clamp(bitmap, dx, a, a_step, &sx, &sx_step);
 
     uint32_t src_x;
     uint8_t src_block_mask;
-
-    int16_t dx = x1 - x0;
-    assert(dx > 0);
 
     sr_pixel_t* dst = (sr_pixel_t*)buffer;
     int count = (dx + 7) >> 3;
@@ -3573,18 +3602,17 @@ static void sr_interpolate_scanline_UV_pixmap(sr_backbuffer_t* backbuffer, int16
     uint16_t src_pitch = pixmap->pitch;
     uint8_t* src = pixmap->buffer;
 
-    // This is not general UV interpolation; V will not change along
-    // the line so safe to only do this once for the entire line
-    src += src_pitch * SR_FIXED_TO_INT32(a[1]);
-
-    sr_pixel_t* p = (sr_pixel_t*)src;
-
-    // Dont step all attributes; we are just after U in pixmap coords so only step U.
-    sr_fixed_t sx = a[0];
-    sr_fixed_t sx_step = a_step[0];
-
     int16_t dx = x1 - x0;
     assert(dx > 0);
+
+    // This is not general UV interpolation; V will not change along
+    // the line so safe to only do this once for the entire line.
+    // Dont step all attributes; we are just after U in pixmap coords so only step U.
+    sr_fixed_t sx;
+    sr_fixed_t sx_step;
+    src += src_pitch * sr_image_scanline_clamp(pixmap, dx, a, a_step, &sx, &sx_step);
+
+    sr_pixel_t* p = (sr_pixel_t*)src;
 
     sr_pixel_t* dst = (sr_pixel_t*)buffer;
     sr_pixel_t src_pixel;
