@@ -2712,34 +2712,73 @@ void sr_draw_circle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, in
     int32_t four_a2 = 4 * a2;
     int32_t four_b2 = 4 * b2;
 
+    // First region: step x from the top/bottom of the ellipse, round to where its slope is -1.
     int32_t s = 2 * b2 + a2 * (1 - 2 * b);
-    for (int16_t x = 0, y = b; b2 * x <= a2 * y; ++x)
+    int16_t x_r1 = 0;
+    int16_t y_r1 = b;
+    int16_t y_tip = b; // the row closest to the centre that this region reached
+    for (; b2 * x_r1 <= a2 * y_r1; ++x_r1)
     {
-        int16_t x0_ = cx0 - x;
-        int16_t x1_ = cx1 + x;
-        int16_t y0_ = cy0 - y;
-        int16_t y1_ = cy1 + y;
+        y_tip = y_r1;
+        int16_t x0_ = cx0 - x_r1;
+        int16_t x1_ = cx1 + x_r1;
+        int16_t y0_ = cy0 - y_r1;
+        int16_t y1_ = cy1 + y_r1;
         draw_pixel(backbuffer, checked, x0_, y0_, color);
         draw_pixel(backbuffer, checked, x1_, y0_, color);
         draw_pixel(backbuffer, checked, x0_, y1_, color);
         draw_pixel(backbuffer, checked, x1_, y1_, color);
-        if (s >= 0) { s += four_a2 * (1 - y); --y; }
-        s += b2 * (4 * x + 6);
+        if (s >= 0) { s += four_a2 * (1 - y_r1); --y_r1; }
+        s += b2 * (4 * x_r1 + 6);
     }
 
+    // Second region: step y from the left/right of the ellipse, round to the same point.
     s = 2 * a2 + b2 * (1 - 2 * a);
-    for (int16_t x = a, y = 0; a2 * y <= b2 * x; ++y)
+    int16_t x_r2 = a;
+    int16_t y_r2 = 0;
+    int16_t x_tip = a; // the column closest to the centre that this region reached
+    for (; a2 * y_r2 <= b2 * x_r2; ++y_r2)
     {
-        int16_t x0_ = cx0 - x;
-        int16_t x1_ = cx1 + x;
-        int16_t y0_ = cy0 - y;
-        int16_t y1_ = cy1 + y;
+        x_tip = x_r2;
+        int16_t x0_ = cx0 - x_r2;
+        int16_t x1_ = cx1 + x_r2;
+        int16_t y0_ = cy0 - y_r2;
+        int16_t y1_ = cy1 + y_r2;
         draw_pixel(backbuffer, checked, x0_, y0_, color);
         draw_pixel(backbuffer, checked, x1_, y0_, color);
         draw_pixel(backbuffer, checked, x0_, y1_, color);
         draw_pixel(backbuffer, checked, x1_, y1_, color);
-        if (s >= 0) { s += four_b2 * (1 - x); --x; }
-        s += a2 * (4 * y + 6);
+        if (s >= 0) { s += four_b2 * (1 - x_r2); --x_r2; }
+        s += a2 * (4 * y_r2 + 6);
+    }
+
+    // On a very narrow or very flat ellipse a region runs out (it reaches the centre
+    // column or row) before it gets to where the other one stopped, which would leave
+    // rows or columns of the outline missing. Carry each on in a straight line until
+    // they meet. Keep this in step with sr_fill_circle.
+    if (x_r2 < 0) { x_r2 = 0; }
+    for (; y_r2 < y_tip; ++y_r2)
+    {
+        int16_t x0_ = cx0 - x_r2;
+        int16_t x1_ = cx1 + x_r2;
+        int16_t y0_ = cy0 - y_r2;
+        int16_t y1_ = cy1 + y_r2;
+        draw_pixel(backbuffer, checked, x0_, y0_, color);
+        draw_pixel(backbuffer, checked, x1_, y0_, color);
+        draw_pixel(backbuffer, checked, x0_, y1_, color);
+        draw_pixel(backbuffer, checked, x1_, y1_, color);
+    }
+    if (y_r1 < 0) { y_r1 = 0; }
+    for (; x_r1 < x_tip; ++x_r1)
+    {
+        int16_t x0_ = cx0 - x_r1;
+        int16_t x1_ = cx1 + x_r1;
+        int16_t y0_ = cy0 - y_r1;
+        int16_t y1_ = cy1 + y_r1;
+        draw_pixel(backbuffer, checked, x0_, y0_, color);
+        draw_pixel(backbuffer, checked, x1_, y0_, color);
+        draw_pixel(backbuffer, checked, x0_, y1_, color);
+        draw_pixel(backbuffer, checked, x1_, y1_, color);
     }
 }
 
@@ -2786,9 +2825,10 @@ void sr_fill_circle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, in
     int32_t four_a2 = 4 * a2;
     int32_t four_b2 = 4 * b2;
 
+    // First region: step x from the top/bottom of the ellipse, round to where its slope is -1.
     int32_t s = 2 * b2 + a2 * (1 - 2 * b);
+    int16_t y_last = b;
     {
-        int16_t y_last = b;
         int16_t x, x_1, y;
         for (x = 0, x_1 = x - 1, y = b; b2 * x <= a2 * y; ++x, ++x_1)
         {
@@ -2808,33 +2848,49 @@ void sr_fill_circle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, in
             s += b2 * (4 * x + 6);
         }
 
-        if (y < y_last)
-        {
-            // Draw the last segment if the loop exited and y advanced.
-            int16_t x0_ = cx0 - x_1;
-            int16_t x1_ = cx1 + x_1;
-            if (x0_ <= x1_)
-            {
-                draw_line_horizontal(backbuffer, checked, x0_, cy0 - y_last, x1_, color);
-                draw_line_horizontal(backbuffer, checked, x0_, cy1 + y_last, x1_, color);
-            }
-        }
+        // Draw the segment the loop finished on. It is drawn whether or not y advanced
+        // on the way out: the second region doesn't always reach this row, or reaches it
+        // with a shorter span.
+        int16_t x0_ = cx0 - x_1;
+        int16_t x1_ = cx1 + x_1;
+        // With an even width the centre is two columns, cx1 then cx0.
+        if (x0_ > x1_) { int16_t tmp = x1_; x1_ = x0_; x0_ = tmp; }
+        draw_line_horizontal(backbuffer, checked, x0_, cy0 - y_last, x1_, color);
+        draw_line_horizontal(backbuffer, checked, x0_, cy1 + y_last, x1_, color);
     }
 
+    // Second region: step y from the left/right of the ellipse, round to the same point.
     s = 2 * a2 + b2 * (1 - 2 * a);
-    for (int16_t x = a, y = 0; a2 * y <= b2 * x; ++y)
+    int16_t x_r2 = a;
+    int16_t y_r2 = 0;
+    for (; a2 * y_r2 <= b2 * x_r2; ++y_r2)
     {
-        int16_t x0_ = cx0 - x;
-        int16_t x1_ = cx1 + x;
-        int16_t y0_ = cy0 - y;
-        int16_t y1_ = cy1 + y;
+        int16_t x0_ = cx0 - x_r2;
+        int16_t x1_ = cx1 + x_r2;
+        int16_t y0_ = cy0 - y_r2;
+        int16_t y1_ = cy1 + y_r2;
         draw_line_horizontal(backbuffer, checked, x0_, y0_, x1_, color);
-        if (y1_ > y0_)
+        // With an odd height both halves start on the same row; with an even height
+        // they start on the two centre rows, cy1 then cy0.
+        if (y1_ != y0_)
         {
             draw_line_horizontal(backbuffer, checked, x0_, y1_, x1_, color);
         }
-        if (s >= 0) { s += four_b2 * (1 - x); --x; }
-        s += a2 * (4 * y + 6);
+        if (s >= 0) { s += four_b2 * (1 - x_r2); --x_r2; }
+        s += a2 * (4 * y_r2 + 6);
+    }
+
+    // On a very narrow ellipse the second region runs out (it reaches the centre column)
+    // before it gets to the rows the first one drew, which would leave rows unfilled.
+    // Carry it on straight up/down until they meet. Keep this in step with sr_draw_circle.
+    if (x_r2 < 0) { x_r2 = 0; }
+    for (; y_r2 < y_last; ++y_r2)
+    {
+        int16_t x0_ = cx0 - x_r2;
+        int16_t x1_ = cx1 + x_r2;
+        if (x0_ > x1_) { int16_t tmp = x1_; x1_ = x0_; x0_ = tmp; }
+        draw_line_horizontal(backbuffer, checked, x0_, cy0 - y_r2, x1_, color);
+        draw_line_horizontal(backbuffer, checked, x0_, cy1 + y_r2, x1_, color);
     }
 }
 
