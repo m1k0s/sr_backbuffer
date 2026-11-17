@@ -551,6 +551,42 @@ static inline void uv(sr_fixed_t *uv, const uint16_t* texcoord, sr_fixed_t one_o
     *uv   = v;
 }
 
+// True if the triangle's (V1 - V0) x (V2 - V0) faces the camera (the eye is at the origin
+// of view space). The products are kept whole: rounding each one to sr_fixed_t first
+// leaves nothing but noise of the normal of a small triangle, which then gets culled or
+// kept at random. Edge vectors are assumed to fit in sr_fixed_t, so every product is a
+// 32x32 -> 64-bit multiply, which is much cheaper than a 64x64 one on the ESP32-S3.
+static inline bool front_facing(const sr_fixed_t* V0, const sr_fixed_t* V1, const sr_fixed_t* V2)
+{
+    const sr_fixed_t V10[3] = { V1[0] - V0[0], V1[1] - V0[1], V1[2] - V0[2] };
+    const sr_fixed_t V20[3] = { V2[0] - V0[0], V2[1] - V0[1], V2[2] - V0[2] };
+    // Each product is under 2^62 in magnitude, so each difference fits in int64_t
+    int64_t N[3] = {
+        (int64_t)V10[1] * V20[2] - (int64_t)V10[2] * V20[1],
+        (int64_t)V10[2] * V20[0] - (int64_t)V10[0] * V20[2],
+        (int64_t)V10[0] * V20[1] - (int64_t)V10[1] * V20[0]
+    };
+
+    // Only the sign of N.V0 matters, so N can be scaled down until each term is at most
+    // 2^30: the dot product (three such terms times a 32-bit coordinate) then fits in
+    // int64_t. OR-ing the magnitudes gives the same highest bit as the largest of them.
+    uint64_t bits = 0;
+    bits |= (uint64_t)(N[0] < 0 ? -N[0] : N[0]);
+    bits |= (uint64_t)(N[1] < 0 ? -N[1] : N[1]);
+    bits |= (uint64_t)(N[2] < 0 ? -N[2] : N[2]);
+    if (bits >= ((uint64_t)1 << 30))
+    {
+        // Round to nearest (shifting by one less first, so nothing can overflow): it
+        // gets the sign of a nearly edge-on triangle right more often than truncating.
+        const int shift = 34 - __builtin_clzll(bits);
+        N[0] = ((N[0] >> (shift - 1)) + 1) >> 1;
+        N[1] = ((N[1] >> (shift - 1)) + 1) >> 1;
+        N[2] = ((N[2] >> (shift - 1)) + 1) >> 1;
+    }
+
+    return (int64_t)(int32_t)N[0] * V0[0] + (int64_t)(int32_t)N[1] * V0[1] + (int64_t)(int32_t)N[2] * V0[2] < 0;
+}
+
 void z_buffer_clear(sr_fixed_t* z_buffer, size_t count)
 {
     assert(z_buffer != NULL);
@@ -696,18 +732,8 @@ void render_mesh(sr_backbuffer_t* backbuffer, sr_fixed_t* z_buffer, const camera
                 assert(v2->position * transformed_position_size < transformed_position_count);
                 const sr_fixed_t* V2_ = &transformed_positions[v2->position * transformed_position_size];
 
-                sr_fixed_t V10[3] = { V1_[0] - V0_[0], V1_[1] - V0_[1], V1_[2] - V0_[2] };
-                sr_fixed_t V20[3] = { V2_[0] - V0_[0], V2_[1] - V0_[1], V2_[2] - V0_[2] };
-                // Compute facet normal using cross product of V10 and V20
-                sr_fixed_t N[3] = {
-                    SR_FIXED_MUL(V10[1], V20[2]) - SR_FIXED_MUL(V10[2], V20[1]),
-                    SR_FIXED_MUL(V10[2], V20[0]) - SR_FIXED_MUL(V10[0], V20[2]),
-                    SR_FIXED_MUL(V10[0], V20[1]) - SR_FIXED_MUL(V10[1], V20[0])
-                };
-
                 // Backface culling
-                sr_fixed_t NdotV = SR_FIXED_DOT3(N, V0_);
-                if (NdotV < 0)
+                if (front_facing(V0_, V1_, V2_))
                 {
                     assert(v0->normal * transformed_normal_size < transformed_normal_count);
                     const sr_fixed_t* N0 = &transformed_normals[v0->normal * transformed_normal_size];
