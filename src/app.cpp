@@ -118,8 +118,10 @@ void app_setup(void)
     sr_scissor(backbuffer, border, border, backbuffer->width - 2 * border, backbuffer->height - 2 * border);
 
     bitmap = sr_bitmap_create(gear_width, gear_height, (uint8_t*)gear_bits, allocator, allocator);
+    assert(bitmap != NULL);
 
     pixmap = sr_pixmap_create(gear_width + 4, gear_height + 4, NULL, allocator, allocator);
+    assert(pixmap != NULL);
     sr_pixel_t transparent = SR_PIXEL_MAGENTA;
     pixmap->transparent = transparent;
     sr_clear(pixmap, transparent);

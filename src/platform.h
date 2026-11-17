@@ -28,7 +28,7 @@ void platform_init(void);
  *  Create the display the app renders to.
  *  @param rotation     the display rotation.
  *  @param allocator    the allocator to use.
- *  @return the newly allocated display container.
+ *  @return the newly allocated display container, or NULL if it could not be created.
  */
 sr_display_t* platform_display_create(sr_display_rotation_t rotation, sr_allocator_t allocator);
 

@@ -722,7 +722,8 @@ typedef struct
  *  @param allocator    the general allocator to use to create the sr_backbuffer_t container.
  *  @param backbuffer_allocator the backbuffer memory allocator to use (can be different to allocator;
  *                              this could be specialist memory pages, e.g. DMA capable).
- *  @return the newly created bitmap.
+ *  @return the newly created bitmap, or NULL if w or h is 0 or an allocation fails
+ *  (nothing is left allocated in that case).
  */
 sr_backbuffer_t* sr_bitmap_create(uint16_t w, uint16_t h, uint8_t* bitmap_data, sr_allocator_t allocator, sr_allocator_t backbuffer_allocator);
 
@@ -740,7 +741,8 @@ sr_backbuffer_t* sr_bitmap_create(uint16_t w, uint16_t h, uint8_t* bitmap_data, 
  *  @param allocator    the general allocator to use to create the sr_backbuffer_t container.
  *  @param backbuffer_allocator the backbuffer memory allocator to use (can be different to allocator;
  *                              this could be specialist memory pages, e.g. DMA capable).
- *  @return the newly created pixmap.
+ *  @return the newly created pixmap, or NULL if w or h is 0 or an allocation fails
+ *  (nothing is left allocated in that case).
  */
 sr_backbuffer_t* sr_pixmap_create(uint16_t w, uint16_t h, uint8_t* pixmap_data, sr_allocator_t allocator, sr_allocator_t backbuffer_allocator);
 
@@ -1396,7 +1398,7 @@ typedef void (*sr_display_present_t)(sr_display_t*);
  *  @param destroy  function pointer used by sr_display_destroy.
  *  @param present  function pointer used by sr_display_present.
  *  @param allocator    the general allocator to use to create the sr_display_t container.
- *  @return the newly allocated display container.
+ *  @return the newly allocated display container, or NULL if the allocation fails.
  */
 sr_display_t* sr_display_create(sr_display_destroy_t destroy, sr_display_present_t present, sr_allocator_t allocator);
 
@@ -1819,7 +1821,7 @@ sr_backbuffer_t* sr_bitmap_create(uint16_t w, uint16_t h, uint8_t* bitmap_data, 
 
     assert(allocator.allocate != NULL);
     sr_backbuffer_t* bitmap = (sr_backbuffer_t*)allocator.allocate(allocator.data, sizeof(sr_backbuffer_t));
-    assert(bitmap != NULL);
+    if (bitmap == NULL) { return NULL; }
 
     bitmap->width = w;
     bitmap->height = h;
@@ -1836,8 +1838,13 @@ sr_backbuffer_t* sr_bitmap_create(uint16_t w, uint16_t h, uint8_t* bitmap_data, 
     else
     {
         assert(backbuffer_allocator.allocate != NULL);
-        bitmap->buffer = (uint8_t*)backbuffer_allocator.allocate(backbuffer_allocator.data, bitmap->pitch * bitmap->height);
-        assert(bitmap->buffer != NULL);
+        bitmap->buffer = (uint8_t*)backbuffer_allocator.allocate(backbuffer_allocator.data, (size_t)bitmap->pitch * bitmap->height);
+        if (bitmap->buffer == NULL)
+        {
+            assert(allocator.free != NULL);
+            allocator.free(allocator.data, bitmap);
+            return NULL;
+        }
     }
 
     sr_scissor_reset(bitmap);
@@ -1851,7 +1858,7 @@ sr_backbuffer_t* sr_pixmap_create(uint16_t w, uint16_t h, uint8_t* pixmap_data, 
 
     assert(allocator.allocate != NULL);
     sr_backbuffer_t* pixmap = (sr_backbuffer_t*)allocator.allocate(allocator.data, sizeof(sr_backbuffer_t));
-    assert(pixmap != NULL);
+    if (pixmap == NULL) { return NULL; }
 
     pixmap->width = w;
     pixmap->height = h;
@@ -1872,8 +1879,13 @@ sr_backbuffer_t* sr_pixmap_create(uint16_t w, uint16_t h, uint8_t* pixmap_data, 
     else
     {
         assert(backbuffer_allocator.allocate != NULL);
-        pixmap->buffer = (uint8_t*)backbuffer_allocator.allocate(backbuffer_allocator.data, pixmap->pitch * pixmap->height);
-        assert(pixmap->buffer != NULL);
+        pixmap->buffer = (uint8_t*)backbuffer_allocator.allocate(backbuffer_allocator.data, (size_t)pixmap->pitch * pixmap->height);
+        if (pixmap->buffer == NULL)
+        {
+            assert(allocator.free != NULL);
+            allocator.free(allocator.data, pixmap);
+            return NULL;
+        }
     }
 
     sr_scissor_reset(pixmap);
@@ -4507,7 +4519,7 @@ sr_display_t* sr_display_create(sr_display_destroy_t destroy, sr_display_present
 {
     assert(allocator.allocate != NULL);
     sr_display_t* display = (sr_display_t*)allocator.allocate(allocator.data, sizeof(sr_display_t));
-    assert(display != NULL);
+    if (display == NULL) { return NULL; }
     display->destroy = destroy;
     display->present = present;
     display->allocator = allocator;

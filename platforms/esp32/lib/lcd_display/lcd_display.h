@@ -10,7 +10,8 @@ extern "C" {
  *  Create an LCD backed display container.
  *  @param rotation  the display rotation.
  *  @param allocator    the allocator to use.
- *  @return the newly allocated display container.
+ *  @return the newly allocated display container, or NULL if there is not enough memory
+ *  for it or for its (DMA capable) backbuffer.
  */
 sr_display_t* lcd_display_create(sr_display_rotation_t rotation, sr_allocator_t allocator);
 

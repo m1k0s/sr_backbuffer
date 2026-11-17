@@ -50,10 +50,18 @@ sr_display_t* lcd_display_create(sr_display_rotation_t rotation, sr_allocator_t 
     }
 
     sr_display_t* display = sr_display_create(&lcd_display_destroy, &lcd_display_present, allocator);
-    assert(display != NULL);
+    if (display == NULL)
+    {
+        return NULL;
+    }
 
     display->backbuffer = sr_pixmap_create(width, height, NULL, allocator, dma_allocator);
-    assert(display->backbuffer != NULL);
+    if (display->backbuffer == NULL)
+    {
+        assert(allocator.free != NULL);
+        allocator.free(allocator.data, display);
+        return NULL;
+    }
 
     return display;
 }
