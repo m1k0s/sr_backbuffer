@@ -69,6 +69,20 @@ static int run_trig_and_reciprocal_tests(void)
     if (sfabsf(SR_FIXED_TO_FLOAT(sina) - 1.0f) > 1e-3f) { assert(false); return 1; }
     if (sfabsf(SR_FIXED_TO_FLOAT(cosa) - 0.0f) > 1e-3f) { assert(false); return 1; }
     if (sr_maths_reciprocal_sqrt(SR_FIXED_1) != SR_FIXED_1) { assert(false); return 1; }
+
+    // 1.0 must come out exact, and opposite angles must be exact mirror images.
+    sr_maths_trig(SR_INT32_TO_FIXED(0), &sina, &cosa);
+    if (sina != 0 || cosa != SR_FIXED_1) { assert(false); return 1; }
+    sr_maths_trig(SR_INT32_TO_FIXED(90), &sina, &cosa);
+    if (sina != SR_FIXED_1 || cosa != 0) { assert(false); return 1; }
+    for (int degrees = 0; degrees < 180; ++degrees)
+    {
+        sr_fixed_t sina_opposite = 0, cosa_opposite = 0;
+        sr_maths_trig(SR_INT32_TO_FIXED(degrees), &sina, &cosa);
+        sr_maths_trig(SR_INT32_TO_FIXED(degrees + 180), &sina_opposite, &cosa_opposite);
+        if (sina_opposite != -sina || cosa_opposite != -cosa) { assert(false); return 1; }
+    }
+
     return 0;
 }
 
