@@ -1885,6 +1885,12 @@ void sr_scissor(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, int16_t w, in
 #undef CLAMP
 }
 
+// Whether a point is inside the scissor (never, for an empty one).
+static inline bool sr_scissor_contains(const sr_backbuffer_t* backbuffer, int16_t x, int16_t y)
+{
+    return x >= backbuffer->scissor_x0 && x <= backbuffer->scissor_x1 && y >= backbuffer->scissor_y0 && y <= backbuffer->scissor_y1;
+}
+
 static inline void sr_draw_pixel_noclip(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, sr_pixel_t color)
 {
     assert(backbuffer != NULL);
@@ -2181,214 +2187,302 @@ static bool sr_scissor_clip_line(sr_backbuffer_t* backbuffer, uint16_t checked, 
     return false;
 }
 
+// A line is drawn as steps k = 0..d_major along its major axis. By step k it has moved
+// n(k) = floor((k * num + off) / den) pixels along its minor axis, where num, off and
+// den describe the stepping rule in use (Bresenham or antialiased).
+//
+// Clipping narrows the range of steps to those whose pixels are inside the scissor
+// (given per axis as [lo, hi]) instead of moving the end points, so the pixels that
+// remain are exactly the ones the unclipped line would have drawn.
+// Returns false if no step is visible.
+static bool sr_line_clip_steps(
+    int32_t major0, int32_t s_major, int32_t major_lo, int32_t major_hi,
+    int32_t minor0, int32_t s_minor, int32_t minor_lo, int32_t minor_hi,
+    int32_t d_major, int64_t num, int64_t off, int64_t den,
+    int32_t* k0, int32_t* k1)
+{
+    assert(num > 0 && den > off);
+    assert(k0 != NULL);
+    assert(k1 != NULL);
+
+    int64_t lo = 0;
+    int64_t hi = d_major;
+
+    // Major axis: the pixel at step k is major0 + s_major * k.
+    int64_t first = s_major > 0 ? (int64_t)major_lo - major0 : (int64_t)major0 - major_hi;
+    int64_t last = s_major > 0 ? (int64_t)major_hi - major0 : (int64_t)major0 - major_lo;
+    if (first > lo) { lo = first; }
+    if (last < hi) { hi = last; }
+
+    // Minor axis: the pixel at step k is minor0 + s_minor * n(k), and n(k) never decreases.
+    int64_t n_lo = s_minor > 0 ? (int64_t)minor_lo - minor0 : (int64_t)minor0 - minor_hi;
+    int64_t n_hi = s_minor > 0 ? (int64_t)minor_hi - minor0 : (int64_t)minor0 - minor_lo;
+    if (n_hi < 0) { return false; }
+    if (n_lo > 0)
+    {
+        // The first k with n(k) >= n_lo.
+        first = (n_lo * den - off + num - 1) / num;
+        if (first > lo) { lo = first; }
+    }
+    // The last k with n(k) <= n_hi: one before the first k with n(k) >= n_hi + 1.
+    last = ((n_hi + 1) * den - off + num - 1) / num - 1;
+    if (last < hi) { hi = last; }
+
+    if (lo > hi) { return false; }
+
+    *k0 = (int32_t)lo;
+    *k1 = (int32_t)hi;
+    return true;
+}
+
+// Draw a line that is neither horizontal nor vertical; with clip set, only the part of
+// it that is inside the scissor.
+static void sr_draw_line_steps(sr_backbuffer_t* backbuffer, bool clip, int16_t x0, int16_t y0, int16_t x1, int16_t y1, sr_pixel_t color)
+{
+    assert(backbuffer != NULL);
+
+    int32_t dx = (int32_t)x1 - x0;
+    int32_t dy = (int32_t)y1 - y0;
+    assert(dx != 0 && dy != 0);
+
+    int32_t sx; if (dx < 0) { dx = -dx; sx = -1; } else { sx = 1; }
+    int32_t sy; if (dy < 0) { dy = -dy; sy = -1; } else { sy = 1; }
+
+    // Bresenham along the major axis (x for a diagonal): by step k the line has moved
+    // floor((2 * k * d_minor + d_major) / (2 * d_major)) pixels along the minor axis.
+    bool x_major = dx >= dy;
+    int32_t d_major = x_major ? dx : dy;
+    int32_t d_minor = x_major ? dy : dx;
+    int32_t d_major2 = d_major * 2;
+    int32_t d_minor2 = d_minor * 2;
+
+    int32_t k0 = 0;
+    int32_t k1 = d_major;
+    if (clip)
+    {
+        bool visible = x_major
+            ? sr_line_clip_steps(x0, sx, backbuffer->scissor_x0, backbuffer->scissor_x1, y0, sy, backbuffer->scissor_y0, backbuffer->scissor_y1, d_major, d_minor2, d_major, d_major2, &k0, &k1)
+            : sr_line_clip_steps(y0, sy, backbuffer->scissor_y0, backbuffer->scissor_y1, x0, sx, backbuffer->scissor_x0, backbuffer->scissor_x1, d_major, d_minor2, d_major, d_major2, &k0, &k1);
+        if (!visible) { return; }
+    }
+
+    // Start at step k0, with the error term the stepping below would have reached there.
+    int32_t n0 = 0;
+    int32_t fraction = d_minor2 - d_major;
+    if (k0 != 0)
+    {
+        n0 = (int32_t)(((int64_t)k0 * d_minor2 + d_major) / d_major2);
+        fraction = (int32_t)((int64_t)(k0 + 1) * d_minor2 - d_major - (int64_t)n0 * d_major2);
+    }
+
+    int32_t x = x0 + sx * (x_major ? k0 : n0);
+    int32_t y = y0 + sy * (x_major ? n0 : k0);
+    assert(x >= backbuffer->scissor_x0 && x <= backbuffer->scissor_x1);
+    assert(y >= backbuffer->scissor_y0 && y <= backbuffer->scissor_y1);
+
+    int32_t pixel = (int32_t)sizeof(sr_pixel_t) * sx;
+    int32_t pitch = (int32_t)backbuffer->pitch * sy;
+    int32_t major_step = x_major ? pixel : pitch;
+    int32_t minor_step = x_major ? pitch : pixel;
+
+    uint8_t* buffer = backbuffer->buffer;
+    buffer += backbuffer->pitch * y;
+    buffer += sizeof(sr_pixel_t) * x;
+
+    *(sr_pixel_t*)buffer = color;
+
+    if (d_minor == d_major)
+    {
+        // A diagonal steps along both axes every time.
+        int32_t step = major_step + minor_step;
+        for (int32_t count = k1 - k0; count > 0; --count)
+        {
+            buffer += step;
+            *(sr_pixel_t*)buffer = color;
+        }
+        return;
+    }
+
+    for (int32_t count = k1 - k0; count > 0; --count)
+    {
+        if (fraction >= 0)
+        {
+            buffer += minor_step;
+            fraction -= d_major2;
+        }
+        buffer += major_step;
+        fraction += d_minor2;
+
+        *(sr_pixel_t*)buffer = color;
+    }
+}
+
 static void sr_draw_line_noclip(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, sr_pixel_t color)
 {
     assert(backbuffer != NULL);
 
-    int16_t dy = y1 - y0;
-    int16_t dx = x1 - x0;
-
-    if (dy == 0)
+    if (y0 == y1)
     {
-        if (dx < 0) { int16_t tmp = x1; x1 = x0; x0 = tmp; }
+        if (x1 < x0) { int16_t tmp = x1; x1 = x0; x0 = tmp; }
         sr_draw_line_horizontal_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x0, y0, x1, color);
         return;
     }
 
-    if (dx == 0)
+    if (x0 == x1)
     {
-        if (dy < 0) { int16_t tmp = y1; y1 = y0; y0 = tmp; }
+        if (y1 < y0) { int16_t tmp = y1; y1 = y0; y0 = tmp; }
         sr_draw_line_vertical_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x0, y0, y1, color);
         return;
     }
 
-    int16_t sy; if (dy < 0) { dy = -dy; sy = -1; } else { sy = 1; }
-    int16_t sx; if (dx < 0) { dx = -dx; sx = -1; } else { sx = 1; }
-
     assert((checked & SR_CLIP_CHECKED_ALL) == SR_CLIP_CHECKED_ALL);
-    assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1);
-    assert(y0 >= backbuffer->scissor_y0 && y1 <= backbuffer->scissor_y1);
+    assert(x0 >= backbuffer->scissor_x0 && x0 <= backbuffer->scissor_x1);
+    assert(y0 >= backbuffer->scissor_y0 && y0 <= backbuffer->scissor_y1);
+    assert(x1 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1);
+    assert(y1 >= backbuffer->scissor_y0 && y1 <= backbuffer->scissor_y1);
 
-    uint8_t* buffer = backbuffer->buffer;
-    buffer += backbuffer->pitch * y0;
-    buffer += sizeof(sr_pixel_t) * x0;
-    int16_t pitch = backbuffer->pitch * sy;
-    int16_t pixel = sizeof(sr_pixel_t) * sx;
-
-    *(sr_pixel_t*)buffer = color;
-
-    if (dx == dy)
-    {
-        pitch += pixel;
-        while (x0 != x1)
-        {
-            x0 += sx;
-            buffer += pitch;
-            *(sr_pixel_t*)buffer = color;
-        }
-        return;
-    }
-
-    dy <<= 1;
-    dx <<= 1;
-
-    if (dx > dy)
-    {
-        int fraction = dy - (dx >> 1);
-
-        while (x0 != x1)
-        {
-            if (fraction >= 0)
-            {
-                buffer += pitch;
-                fraction -= dx;
-            }
-            x0 += sx;
-            buffer += pixel;
-            fraction += dy;
-
-            *(sr_pixel_t*)buffer = color;
-        }
-    }
-    else
-    {
-        int fraction = dx - (dy >> 1);
-
-        while (y0 != y1)
-        {
-            if (fraction >= 0)
-            {
-                buffer += pixel;
-                fraction -= dy;
-            }
-            y0 += sy;
-            buffer += pitch;
-            fraction += dx;
-
-            *(sr_pixel_t*)buffer = color;
-        }
-    }
+    sr_draw_line_steps(backbuffer, false, x0, y0, x1, y1, color);
 }
 
-static void sr_draw_aa_line_noclip(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, const sr_aa_pixel_t* aa_color)
+// Draw an antialiased line that is not horizontal, vertical or diagonal; with clip set,
+// only the part of it that is inside the scissor.
+static void sr_draw_aa_line_steps(sr_backbuffer_t* backbuffer, bool clip, int16_t x0, int16_t y0, int16_t x1, int16_t y1, const sr_aa_pixel_t* aa_color)
 {
     assert(backbuffer != NULL);
     assert(aa_color != NULL);
 
-    sr_pixel_t color = aa_color->color;
+    int32_t dx = (int32_t)x1 - x0;
+    int32_t dy = (int32_t)y1 - y0;
 
-    int16_t dy = y1 - y0;
-    int16_t dx = x1 - x0;
+    int32_t sx; if (dx < 0) { dx = -dx; sx = -1; } else { sx = 1; }
+    int32_t sy; if (dy < 0) { dy = -dy; sy = -1; } else { sy = 1; }
+    assert(dx != 0 && dy != 0 && dx != dy);
 
-    if (dy == 0)
+    bool x_major = dx > dy;
+    int32_t d_major = x_major ? dx : dy;
+    int32_t d_minor = x_major ? dy : dx;
+    int32_t s_major = x_major ? sx : sy;
+    int32_t s_minor = x_major ? sy : sx;
+    int32_t major0 = x_major ? x0 : y0;
+    int32_t minor0 = x_major ? y0 : x0;
+    int32_t major_lo = x_major ? backbuffer->scissor_x0 : backbuffer->scissor_y0;
+    int32_t major_hi = x_major ? backbuffer->scissor_x1 : backbuffer->scissor_y1;
+    int32_t minor_lo = x_major ? backbuffer->scissor_y0 : backbuffer->scissor_x0;
+    int32_t minor_hi = x_major ? backbuffer->scissor_y1 : backbuffer->scissor_x1;
+
+    // How far the minor axis advances per step, so by step k the line has moved
+    // floor(k * adjust) pixels along it and the fraction left over is the error.
+    // The step is rounded up so the minor axis advances exactly d_minor times by the
+    // end of the line; truncating left it one step short of the end point whenever the
+    // ratio wasn't exact. The total overshoot stays below one step as long as the major
+    // axis is shorter than 1 << SR_FIXED_SHIFT pixels.
+    sr_fixed_t adjust = (SR_INT32_TO_FIXED(d_minor) + d_major - 1) / d_major;
+
+    int32_t k0 = 0;
+    int32_t k1 = d_major;
+    if (clip)
     {
-        if (dx < 0) { int16_t tmp = x1; x1 = x0; x0 = tmp; }
-        sr_draw_line_horizontal_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x0, y0, x1, color);
-        return;
+        // Each step also blends a neighbour pixel one minor-axis step further on, so a
+        // step is needed when either pixel is inside the scissor: widen the minor range
+        // by one pixel on the side the neighbours come from.
+        int32_t lo = s_minor > 0 ? minor_lo - 1 : minor_lo;
+        int32_t hi = s_minor > 0 ? minor_hi : minor_hi + 1;
+        if (!sr_line_clip_steps(major0, s_major, major_lo, major_hi, minor0, s_minor, lo, hi, d_major, adjust, 0, SR_FIXED_1, &k0, &k1)) { return; }
     }
 
-    if (dx == 0)
+    int32_t pixel = (int32_t)sizeof(sr_pixel_t) * sx;
+    int32_t pitch = (int32_t)backbuffer->pitch * sy;
+    int32_t major_step = x_major ? pixel : pitch;
+    int32_t minor_step = x_major ? pitch : pixel;
+
+    uint8_t* base = backbuffer->buffer;
+
+    int32_t k = k0;
+    if (k == 0)
     {
-        if (dy < 0) { int16_t tmp = y1; y1 = y0; y0 = tmp; }
-        sr_draw_line_vertical_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x0, y0, y1, color);
-        return;
-    }
-
-    int16_t sy; if (dy < 0) { dy = -dy; sy = -1; } else { sy = 1; }
-    int16_t sx; if (dx < 0) { dx = -dx; sx = -1; } else { sx = 1; }
-
-    assert((checked & SR_CLIP_CHECKED_ALL) == SR_CLIP_CHECKED_ALL);
-    assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1);
-    assert(y0 >= backbuffer->scissor_y0 && y1 <= backbuffer->scissor_y1);
-
-    uint8_t* buffer = backbuffer->buffer;
-    buffer += backbuffer->pitch * y0;
-    buffer += sizeof(sr_pixel_t) * x0;
-    int16_t pitch = backbuffer->pitch * sy;
-    int16_t pixel = sizeof(sr_pixel_t) * sx;
-
-    *(sr_pixel_t*)buffer = color;
-
-    if (dx == dy)
-    {
-        pitch += pixel;
-        while (x0 != x1)
+        // The start point is drawn solid.
+        if (minor0 >= minor_lo && minor0 <= minor_hi)
         {
-            x0 += sx;
-            buffer += pitch;
-            *(sr_pixel_t*)buffer = color;
+            *(sr_pixel_t*)(base + (int32_t)backbuffer->pitch * y0 + (int32_t)sizeof(sr_pixel_t) * x0) = aa_color->color;
         }
-        return;
+        if (++k > k1) { return; }
     }
 
-    sr_fixed_t error = 0;
+    // The state at step k, as the stepping below would have reached it.
+    int64_t total = (int64_t)k * adjust;
+    sr_fixed_t error = (sr_fixed_t)(total & SR_FIXED_FRAC_MASK);
+    int32_t major = major0 + s_major * k;
+    int32_t minor = minor0 + s_minor * (int32_t)(total >> SR_FIXED_SHIFT);
 
-    // The step is rounded up so the minor axis advances exactly dy (or dx) times
-    // by the end of the line; truncating left it one step short of the endpoint
-    // whenever the ratio wasn't exact. The total overshoot stays below one step
-    // because the major axis length is far less than 1 << SR_FIXED_SHIFT.
-    //
-    // Each step also blends a neighbour pixel one minor-axis step further on.
-    // It is skipped at intensity level 0 and when it falls outside the scissor
-    // (the main pixel is always inside, as the clipped endpoints are).
+    // The pixel is tracked as an offset rather than a pointer: when clipping, a pixel
+    // can be one step outside the scissor (only its neighbour is drawn), which can be
+    // outside the buffer too.
+    int32_t offset = (int32_t)backbuffer->pitch * (x_major ? minor : major) + (int32_t)sizeof(sr_pixel_t) * (x_major ? major : minor);
 
-    if (dx > dy)
+    if (!clip && d_major < SR_FIXED_1)
     {
-        sr_fixed_t adjust = (SR_INT32_TO_FIXED(dy) + dx - 1) / dx;
-        int16_t y = y0;
-
-        while (x0 != x1)
+        // Unclipped and short enough for the stepping to stay between the end points (see
+        // adjust above): every pixel is inside the scissor, and only a neighbour past the
+        // scissor's far edge on the minor axis can be outside it.
+        int32_t minor_out = s_minor > 0 ? minor_hi + 1 : minor_lo - 1;
+        uint8_t* buffer = base + offset;
+        for (int32_t count = k1 - k; ; --count)
         {
+            assert(error >= 0 && error < SR_FIXED_1);
+            uint32_t e1 = ((uint32_t)error * SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS) >> SR_FIXED_SHIFT;
+            uint32_t e0 = SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS - 1 - e1;
+            *(sr_pixel_t*)buffer = sr_pack_aa_pixel_blend(aa_color, e0, *(sr_pixel_t*)buffer);
+            if (e1 != 0 && minor + s_minor != minor_out)
+            {
+                sr_pixel_t* p = (sr_pixel_t*)(buffer + minor_step);
+                *p = sr_pack_aa_pixel_blend(aa_color, e1, *p);
+            }
+
+            if (count == 0) { break; }
+
             error += adjust;
             if (error >= SR_FIXED_1)
             {
-                buffer += pitch;
-                y += sy;
+                buffer += minor_step;
+                minor += s_minor;
                 error -= SR_FIXED_1;
             }
-            x0 += sx;
-            buffer += pixel;
-
-            assert(error >= 0 && error < SR_FIXED_1);
-            assert(y >= backbuffer->scissor_y0 && y <= backbuffer->scissor_y1);
-            uint32_t e1 = ((error & (SR_FIXED_1 - 1)) * SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS) >> SR_FIXED_SHIFT;
-            uint32_t e0 = SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS - 1 - e1;
-            *(sr_pixel_t*)buffer = sr_pack_aa_pixel_blend(aa_color, e0, *(sr_pixel_t*)buffer);
-            int16_t y_neighbour = y + sy;
-            if (e1 != 0 && y_neighbour >= backbuffer->scissor_y0 && y_neighbour <= backbuffer->scissor_y1)
-            {
-                *(sr_pixel_t*)(buffer + pitch) = sr_pack_aa_pixel_blend(aa_color, e1, *(sr_pixel_t*)(buffer + pitch));
-            }
+            buffer += major_step;
         }
+        return;
     }
-    else
+
+    for (;;)
     {
-        sr_fixed_t adjust = (SR_INT32_TO_FIXED(dx) + dy - 1) / dy;
-        int16_t x = x0;
-
-        while (y0 != y1)
+        // The pixel and its neighbour share the color by how far the line is between
+        // them. Either is skipped when it is outside the scissor (or, for the neighbour,
+        // at intensity level 0).
+        assert(error >= 0 && error < SR_FIXED_1);
+        uint32_t e1 = ((uint32_t)error * SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS) >> SR_FIXED_SHIFT;
+        uint32_t e0 = SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS - 1 - e1;
+        if (minor >= minor_lo && minor <= minor_hi)
         {
-            error += adjust;
-            if (error >= SR_FIXED_1)
-            {
-                buffer += pixel;
-                x += sx;
-                error -= SR_FIXED_1;
-            }
-            y0 += sy;
-            buffer += pitch;
-
-            assert(error >= 0 && error < SR_FIXED_1);
-            assert(x >= backbuffer->scissor_x0 && x <= backbuffer->scissor_x1);
-            uint32_t e1 = ((error & (SR_FIXED_1 - 1)) * SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS) >> SR_FIXED_SHIFT;
-            uint32_t e0 = SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS - 1 - e1;
-            *(sr_pixel_t*)buffer = sr_pack_aa_pixel_blend(aa_color, e0, *(sr_pixel_t*)buffer);
-            int16_t x_neighbour = x + sx;
-            if (e1 != 0 && x_neighbour >= backbuffer->scissor_x0 && x_neighbour <= backbuffer->scissor_x1)
-            {
-                *(sr_pixel_t*)(buffer + pixel) = sr_pack_aa_pixel_blend(aa_color, e1, *(sr_pixel_t*)(buffer + pixel));
-            }
+            sr_pixel_t* p = (sr_pixel_t*)(base + offset);
+            *p = sr_pack_aa_pixel_blend(aa_color, e0, *p);
         }
+        int32_t neighbour = minor + s_minor;
+        if (e1 != 0 && neighbour >= minor_lo && neighbour <= minor_hi)
+        {
+            sr_pixel_t* p = (sr_pixel_t*)(base + offset + minor_step);
+            *p = sr_pack_aa_pixel_blend(aa_color, e1, *p);
+        }
+
+        if (k == k1) { break; }
+        ++k;
+
+        error += adjust;
+        if (error >= SR_FIXED_1)
+        {
+            offset += minor_step;
+            minor += s_minor;
+            error -= SR_FIXED_1;
+        }
+        offset += major_step;
     }
 }
 
@@ -2396,18 +2490,70 @@ void sr_draw_line(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
-    if (sr_scissor_clip_line(backbuffer, checked, &x0, &y0, &x1, &y1)) { return; }
-
-    sr_draw_line_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x0, y0, x1, y1, color);
+    if ((checked & SR_CLIP_CHECKED_ALL) == SR_CLIP_CHECKED_ALL)
+    {
+        sr_draw_line_noclip(backbuffer, checked, x0, y0, x1, y1, color);
+    }
+    else if (sr_scissor_contains(backbuffer, x0, y0) && sr_scissor_contains(backbuffer, x1, y1))
+    {
+        // Both end points inside, so the whole line is: draw it without clipping, which
+        // steps exactly as the clipped line would.
+        sr_draw_line_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x0, y0, x1, y1, color);
+    }
+    else if (y0 == y1)
+    {
+        sr_draw_line_horizontal(backbuffer, checked, x0, y0, x1, color);
+    }
+    else if (x0 == x1)
+    {
+        sr_draw_line_vertical(backbuffer, checked, x0, y0, y1, color);
+    }
+    else
+    {
+        sr_draw_line_steps(backbuffer, true, x0, y0, x1, y1, color);
+    }
 }
 
 void sr_draw_aa_line(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, const sr_aa_pixel_t* aa_color)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+    assert(aa_color != NULL);
 
-    if (sr_scissor_clip_line(backbuffer, checked, &x0, &y0, &x1, &y1)) { return; }
+    int32_t dx = (int32_t)x1 - x0; if (dx < 0) { dx = -dx; }
+    int32_t dy = (int32_t)y1 - y0; if (dy < 0) { dy = -dy; }
 
-    sr_draw_aa_line_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x0, y0, x1, y1, aa_color);
+    if (dx == 0 || dy == 0 || dx == dy)
+    {
+        // Horizontal, vertical and diagonal lines have no partially covered pixels.
+        sr_draw_line(backbuffer, checked, x0, y0, x1, y1, aa_color->color);
+        return;
+    }
+
+    // Both end points inside means the whole line is, and it steps exactly as the clipped
+    // line would, so it needs no clipping.
+    bool clip = (checked & SR_CLIP_CHECKED_ALL) != SR_CLIP_CHECKED_ALL
+        && !(sr_scissor_contains(backbuffer, x0, y0) && sr_scissor_contains(backbuffer, x1, y1));
+    if (clip)
+    {
+        if (dx >= SR_FIXED_1 || dy >= SR_FIXED_1)
+        {
+            // Too long for the rounded-up step to stay on the line all the way to the
+            // scissor (see sr_draw_aa_line_steps), so clip the end points instead. That
+            // can shift the visible pixels slightly, but keeps the line where it belongs.
+            if (sr_scissor_clip_line(backbuffer, checked, &x0, &y0, &x1, &y1)) { return; }
+            sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_ALL, x0, y0, x1, y1, aa_color);
+            return;
+        }
+    }
+    else
+    {
+        assert(x0 >= backbuffer->scissor_x0 && x0 <= backbuffer->scissor_x1);
+        assert(y0 >= backbuffer->scissor_y0 && y0 <= backbuffer->scissor_y1);
+        assert(x1 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1);
+        assert(y1 >= backbuffer->scissor_y0 && y1 <= backbuffer->scissor_y1);
+    }
+
+    sr_draw_aa_line_steps(backbuffer, clip, x0, y0, x1, y1, aa_color);
 }
 
 void sr_draw_rect(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, int16_t w, int16_t h, sr_pixel_t color)
