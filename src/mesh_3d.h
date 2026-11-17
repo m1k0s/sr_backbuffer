@@ -619,11 +619,11 @@ void render_mesh(sr_backbuffer_t* backbuffer, sr_fixed_t* z_buffer, const camera
         vertices = (sr_fixed_t*)backbuffer->allocator.allocate(backbuffer->allocator.data, sizeof(sr_fixed_t) * vertex_count);
     }
 
-    // Initial bounds
-    sr_fixed_t x0 = SR_INT32_TO_FIXED(backbuffer->scissor_x1) + 1;
-    sr_fixed_t y0 = SR_INT32_TO_FIXED(backbuffer->scissor_y1) + 1;
-    sr_fixed_t x1 = SR_INT32_TO_FIXED(backbuffer->scissor_x0) - 1;
-    sr_fixed_t y1 = SR_INT32_TO_FIXED(backbuffer->scissor_y0) - 1;
+    // Bounds of the projected positions
+    sr_fixed_t min_x = SR_FIXED_MAX;
+    sr_fixed_t min_y = SR_FIXED_MAX;
+    sr_fixed_t max_x = -SR_FIXED_MAX;
+    sr_fixed_t max_y = -SR_FIXED_MAX;
 
     for (uint16_t i = 0, j = 0; i < mesh->position_count; i += transformed_position_size, j += mesh_vertex_size)
     {
@@ -638,18 +638,29 @@ void render_mesh(sr_backbuffer_t* backbuffer, sr_fixed_t* z_buffer, const camera
         // Interpolate 1/z scaled up for precision (see MESH_3D_ONE_OVER_Z_SHIFT).
         V[2] *= 1 << MESH_3D_ONE_OVER_Z_SHIFT;
         // Update bounds (each test on its own: a vertex can lower the minimum and still be the maximum)
-        if (V[0] < x0) { x0 = V[0]; }
-        if (V[0] > x1) { x1 = V[0]; }
-        if (V[1] < y0) { y0 = V[1]; }
-        if (V[1] > y1) { y1 = V[1]; }
+        if (V[0] < min_x) { min_x = V[0]; }
+        if (V[0] > max_x) { max_x = V[0]; }
+        if (V[1] < min_y) { min_y = V[1]; }
+        if (V[1] > max_y) { max_y = V[1]; }
     }
 
-    x0 = SR_FIXED_TRUNCATE(x0);
-    y0 = SR_FIXED_TRUNCATE(y0);
-    x1 = SR_FIXED_CEILING(x1);
-    y1 = SR_FIXED_CEILING(y1);
+    // The pixels the mesh can touch: [left, right) x [top, bottom)
+    int32_t left = SR_FIXED_TO_INT32(min_x);
+    int32_t top = SR_FIXED_TO_INT32(min_y);
+    int32_t right = SR_FIXED_TO_INT32(SR_FIXED_CEILING(max_x));
+    int32_t bottom = SR_FIXED_TO_INT32(SR_FIXED_CEILING(max_y));
+    if (left >= right || top >= bottom) { return; }
+    // Nothing to draw if they are all outside the scissor
+    if (right <= backbuffer->scissor_x0 || left > backbuffer->scissor_x1 || bottom <= backbuffer->scissor_y0 || top > backbuffer->scissor_y1) { return; }
+    // The bounds can be far outside the int16_t range sr_scissor_check_rect takes. A side
+    // that is outside the scissor is unchecked however far out it is, so bring each one
+    // in to just outside.
+    if (left < backbuffer->scissor_x0 - 1) { left = backbuffer->scissor_x0 - 1; }
+    if (top < backbuffer->scissor_y0 - 1) { top = backbuffer->scissor_y0 - 1; }
+    if (right > backbuffer->scissor_x1 + 2) { right = backbuffer->scissor_x1 + 2; }
+    if (bottom > backbuffer->scissor_y1 + 2) { bottom = backbuffer->scissor_y1 + 2; }
     // Update bounds check mask
-    uint16_t checked = sr_scissor_check_rect(backbuffer, SR_FIXED_TO_INT32(x0), SR_FIXED_TO_INT32(y0), SR_FIXED_TO_INT32(x1 - x0), SR_FIXED_TO_INT32(y1 - y0));
+    uint16_t checked = sr_scissor_check_rect(backbuffer, (int16_t)left, (int16_t)top, (int16_t)(right - left), (int16_t)(bottom - top));
 
     for (uint16_t i = 0; i < mesh->normal_count; i += transformed_normal_size)
     {
@@ -840,7 +851,7 @@ void render_mesh(sr_backbuffer_t* backbuffer, sr_fixed_t* z_buffer, const camera
     #endif
 
     #if MESH_3D_DEBUG_CLIP
-    sr_draw_rect(backbuffer, SR_CLIP_CHECKED_NONE, SR_FIXED_TO_INT32(x0), SR_FIXED_TO_INT32(y0), SR_FIXED_TO_INT32(x1 - x0), SR_FIXED_TO_INT32(y1 - y0), SR_PIXEL_CYAN);
+    sr_draw_rect(backbuffer, SR_CLIP_CHECKED_NONE, (int16_t)left, (int16_t)top, (int16_t)(right - left), (int16_t)(bottom - top), SR_PIXEL_CYAN);
     #endif
 }
 
