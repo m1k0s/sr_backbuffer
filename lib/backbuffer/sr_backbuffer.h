@@ -232,8 +232,11 @@ void sr_maths_trig(sr_fixed_t a, sr_fixed_t* sina, sr_fixed_t* cosa);
 
 /**
  *  Calculate the inverse square root of a fixed-point number.
- *  @param n    a fixed-point number.
- *  @return 1 / sqrt(n).
+ *  Valid for the whole positive range of sr_fixed_t. The result is 1 / sqrt(n) rounded to the
+ *  nearest representable value, or for a few inputs one unit off it (under 0.001% of them with
+ *  20.12). It uses only integer multiplies, no division.
+ *  @param n    a fixed-point number (>= 0).
+ *  @return 1 / sqrt(n), or SR_FIXED_MAX if n is 0.
  */
 sr_fixed_t sr_maths_reciprocal_sqrt(sr_fixed_t n);
 
