@@ -759,6 +759,12 @@ void sr_scissor_reset(sr_backbuffer_t* backbuffer);
 /**
  *  Set the backbuffer scissor rect.
  *  @note The rect will be clamped to the backbuffer size.
+ *  @note A negative width or height selects the pixels on the other side of x or y:
+ *  (x, w) and (x + w, -w) are the same rect.
+ *  @note A rect with a zero width or height, or one that lies entirely outside the
+ *  backbuffer, gives an empty scissor (scissor_x1 < scissor_x0 and scissor_y1 < scissor_y0):
+ *  nothing is drawn to the backbuffer, and nothing is drawn from it when it is the source
+ *  of sr_draw_image, until the scissor is set again.
  *  @param backbuffer   the backbuffer.
  *  @param x    the scissor rect top-left x coordinate.
  *  @param y    the scissor rect top-left y coordinate.
@@ -1887,23 +1893,42 @@ void sr_scissor(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, int16_t w, in
 {
     assert(backbuffer != NULL);
 
-    int16_t x0 = x;
-    int16_t y0 = y;
-    int16_t x1 = x0 + w - 1;
-    int16_t y1 = y0 + h - 1;
+    // Work with exclusive right/bottom edges, so a negative size is just the same
+    // rect given from its other corner and a zero size is empty.
+    int32_t x0 = x;
+    int32_t y0 = y;
+    int32_t x1 = x0 + w;
+    int32_t y1 = y0 + h;
 
-    if (x0 > x1) { int16_t tmp = x1; x1 = x0; x0 = tmp; }
-    if (y0 > y1) { int16_t tmp = y1; y1 = y0; y0 = tmp; }
+    if (x0 > x1) { int32_t tmp = x1; x1 = x0; x0 = tmp; }
+    if (y0 > y1) { int32_t tmp = y1; y1 = y0; y0 = tmp; }
 
-    int16_t w1 = backbuffer->width - 1;
-    int16_t h1 = backbuffer->height - 1;
+    if (x0 < 0) { x0 = 0; }
+    if (y0 < 0) { y0 = 0; }
+    if (x1 > backbuffer->width) { x1 = backbuffer->width; }
+    if (y1 > backbuffer->height) { y1 = backbuffer->height; }
 
-#define CLAMP(val, low, high) ((val) < (low) ? (low) : ((val) > (high) ? (high) : (val)))
-    backbuffer->scissor_x0 = CLAMP(x0, 0, w1);
-    backbuffer->scissor_y0 = CLAMP(y0, 0, h1);
-    backbuffer->scissor_x1 = CLAMP(x1, 0, w1);
-    backbuffer->scissor_y1 = CLAMP(y1, 0, h1);
-#undef CLAMP
+    if (x0 >= x1 || y0 >= y1)
+    {
+        // Empty: one canonical form, inverted on both axes (see sr_scissor_is_empty).
+        backbuffer->scissor_x0 = 0;
+        backbuffer->scissor_y0 = 0;
+        backbuffer->scissor_x1 = -1;
+        backbuffer->scissor_y1 = -1;
+        return;
+    }
+
+    backbuffer->scissor_x0 = (int16_t)x0;
+    backbuffer->scissor_y0 = (int16_t)y0;
+    backbuffer->scissor_x1 = (int16_t)(x1 - 1);
+    backbuffer->scissor_y1 = (int16_t)(y1 - 1);
+}
+
+// An empty scissor has its right/bottom edge before its left/top one. Clipping against
+// it must reject everything; clamping to it instead would produce inverted spans.
+static inline bool sr_scissor_is_empty(const sr_backbuffer_t* backbuffer)
+{
+    return backbuffer->scissor_x0 > backbuffer->scissor_x1 || backbuffer->scissor_y0 > backbuffer->scissor_y1;
 }
 
 // Whether a point is inside the scissor (never, for an empty one).
@@ -1969,6 +1994,8 @@ void sr_clear(sr_backbuffer_t* backbuffer, sr_pixel_t color)
 {
     assert(backbuffer != NULL);
 
+    if (sr_scissor_is_empty(backbuffer)) { return; }
+
     int16_t x0 = backbuffer->scissor_x0;
     int16_t y0 = backbuffer->scissor_y0;
     int16_t x1 = backbuffer->scissor_x1;
@@ -1992,6 +2019,8 @@ static inline uint16_t sr_scissor_test_rect(sr_backbuffer_t* backbuffer, uint16_
 
     if ((*checked & SR_CLIP_CHECKED_ALL) != SR_CLIP_CHECKED_ALL)
     {
+        if (sr_scissor_is_empty(backbuffer)) { return SR_CLIP_REJECTED; }
+
         if ((*checked & SR_CLIP_CHECKED_LEFT) == 0)
         {
             if (x1 < backbuffer->scissor_x0) { return SR_CLIP_REJECTED; }
@@ -2529,7 +2558,7 @@ void sr_draw_line(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int
     {
         sr_draw_line_vertical(backbuffer, checked, x0, y0, y1, color);
     }
-    else
+    else if (!sr_scissor_is_empty(backbuffer))
     {
         sr_draw_line_steps(backbuffer, true, x0, y0, x1, y1, color);
     }
@@ -2556,6 +2585,8 @@ void sr_draw_aa_line(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, 
         && !(sr_scissor_contains(backbuffer, x0, y0) && sr_scissor_contains(backbuffer, x1, y1));
     if (clip)
     {
+        if (sr_scissor_is_empty(backbuffer)) { return; }
+
         if (dx >= SR_FIXED_1 || dy >= SR_FIXED_1)
         {
             // Too long for the rounded-up step to stay on the line all the way to the
@@ -3494,6 +3525,8 @@ void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t checked, uint
 
     if ((checked & SR_CLIP_CHECKED_ALL) != SR_CLIP_CHECKED_ALL)
     {
+        if (sr_scissor_is_empty(backbuffer)) { return; }
+
         if ((checked & SR_CLIP_CHECKED_LEFT) == 0)
         {
             checked |= SR_CLIP_CHECKED_LEFT;
@@ -4078,6 +4111,9 @@ void sr_draw_image(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int
 
     int16_t src_w = src_x1 - src_x0 + 1;
     int16_t src_h = src_y1 - src_y0 + 1;
+
+    // An empty source scissor: nothing to draw.
+    if (src_w <= 0 || src_h <= 0) { return; }
 
     if (w == src_w && h == src_h)
     {
