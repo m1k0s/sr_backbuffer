@@ -10,10 +10,13 @@ namespace Editor
 	{
 		private static readonly Dictionary<int, int> VertexLookup = new ();
 		private static readonly Dictionary<int, int> NormalLookup = new ();
-		private static readonly Dictionary<int, int> TexCoordLookup = new ();
-		private static readonly Dictionary<int, int> ColorLookup = new ();
 		private static readonly Dictionary<Material, SimpleMaterial> MaterialPool = new ();
 		private static readonly Dictionary<Texture2D, SimpleTexture> TexturePool = new ();
+
+		// A material whose name contains this tag has its diffuse map baked into vertex colours
+		// on export, for palette textures that only stand in for vertex colours (as on the PS1).
+		// The tag is dropped from the exported material's name.
+		private const string BakeVertexColorsTag = "(Bake Vertex Colors)";
 
 		public class SimpleTexture
 		{
@@ -33,6 +36,8 @@ namespace Editor
 			public float Shininess;
 			public float Alpha = 1.0f;
 			public SimpleTexture DiffuseMap;
+			// Set instead of DiffuseMap when the material is tagged BakeVertexColorsTag.
+			public SimpleTexture VertexColorSource;
 		}
 
 		public class SimpleMesh
@@ -42,12 +47,12 @@ namespace Editor
 			internal readonly Dictionary<Vector3, int> VertexPool = new ();
 			internal readonly Dictionary<Vector3, int> NormalPool = new ();
 			internal readonly Dictionary<Vector2, int> TexCoordPool = new ();
-			internal readonly Dictionary<Color, int> ColorPool = new ();
-		
+			internal readonly Dictionary<Color32, int> ColorPool = new ();
+
 			public IReadOnlyCollection<Vector3> Vertices => VertexPool.Keys;
 			public IReadOnlyCollection<Vector3> Normals => NormalPool.Keys;
 			public IReadOnlyCollection<Vector2> TexCoords => TexCoordPool.Keys;
-			public IReadOnlyCollection<Color> Colors => ColorPool.Keys;
+			public IReadOnlyCollection<Color32> Colors => ColorPool.Keys;
 		
 			public class Submesh
 			{
@@ -71,8 +76,6 @@ namespace Editor
 		{
 			VertexLookup.Clear();
 			NormalLookup.Clear();
-			TexCoordLookup.Clear();
-			ColorLookup.Clear();
 		
 			MaterialPool.Clear();
 			TexturePool.Clear();
@@ -119,10 +122,12 @@ namespace Editor
 				if (!MaterialPool.TryGetValue(material, out var simpleMaterial))
 				{
 					var ambientSkyColor = RenderSettings.ambientSkyColor;
-				
+					var bakeVertexColors = material.name.Contains(BakeVertexColorsTag);
+					var name = material.name.Replace(BakeVertexColorsTag, "").Trim();
+
 					simpleMaterial = new SimpleMaterial()
 					{
-						Name = material.name.ToLower().Replace(" ", "_").Replace("-", "_"),
+						Name = name.ToLower().Replace(" ", "_").Replace("-", "_"),
 						Ambient = new Vector3(ambientSkyColor.r, ambientSkyColor.g, ambientSkyColor.b)
 					};
 					MaterialPool.Add(material, simpleMaterial);
@@ -162,6 +167,17 @@ namespace Editor
 							simpleMaterial.DiffuseMap = CreateSimpleTexture(material.GetTexture(prop));
 						}
 					}
+
+					if (bakeVertexColors)
+					{
+						// The texture becomes vertex colours, so it is not exported as a map.
+						simpleMaterial.VertexColorSource = simpleMaterial.DiffuseMap;
+						simpleMaterial.DiffuseMap = null;
+						if (simpleMaterial.VertexColorSource == null)
+						{
+							Debug.LogWarning($"Material '{material.name}' has no readable diffuse map to bake into vertex colours.");
+						}
+					}
 				}
 					
 				return simpleMaterial;
@@ -176,6 +192,24 @@ namespace Editor
 		private static Vector3 ToRightHanded(Vector3 v)
 		{
 			return new Vector3(v.x, v.y, -v.z);
+		}
+
+		private static int Intern<T>(Dictionary<T, int> pool, T value)
+		{
+			if (!pool.TryGetValue(value, out var index))
+			{
+				index = pool.Count;
+				pool.Add(value, index);
+			}
+			return index;
+		}
+
+		// Point-samples the texel under uv (v = 0 is the bottom row, as in GetPixels32).
+		private static Color32 SampleTexel(SimpleTexture texture, Vector2 uv)
+		{
+			int x = Mathf.Clamp(Mathf.FloorToInt(uv.x * texture.Width), 0, texture.Width - 1);
+			int y = Mathf.Clamp(Mathf.FloorToInt(uv.y * texture.Height), 0, texture.Height - 1);
+			return texture.Pixels[y * texture.Width + x];
 		}
 
 		private static void AddSimpleMesh(MeshFilter mf, Transform t, SimpleMesh mesh)
@@ -247,87 +281,15 @@ namespace Editor
 				}
 			}
 		
-			int texCoordLookupStartIndex = TexCoordLookup.Count;
+			// Texcoords and colours are pooled as triangles use them (below), rather than for every
+			// vertex up front, so any that a baked material replaces are left out of the export.
 			var texCoords = m.uv;
-			if (texCoords != null && texCoords.Length > 0)
-			{
-				Debug.Assert(texCoords.Length == vertices.Length);
-				for (int index = 0; index < vertices.Length; ++index)
-				{
-					var v = texCoords[index];
-					if (mesh.TexCoordPool.TryGetValue(v, out var lookup))
-					{
-						TexCoordLookup.Add(index + texCoordLookupStartIndex, lookup);
-					}
-					else
-					{
-						int next = mesh.TexCoordPool.Count;
-						TexCoordLookup.Add(index + texCoordLookupStartIndex, next);
-						mesh.TexCoordPool.Add(v, next);
-					}
-				}
-			}
-			else
-			{
-				var v = Vector2.zero;
-				if (mesh.TexCoordPool.TryGetValue(v, out var lookup))
-				{
-					for (int index = 0; index < vertices.Length; ++index)
-					{
-						TexCoordLookup.Add(index + texCoordLookupStartIndex, lookup);
-					}
-				}
-				else
-				{
-					int next = mesh.TexCoordPool.Count;
-					mesh.TexCoordPool.Add(v, next);
-					for (int index = 0; index < vertices.Length; ++index)
-					{
-						TexCoordLookup.Add(index + texCoordLookupStartIndex, next);
-					}
-				}
-			}
-		
-			int colorLookupStartIndex = ColorLookup.Count;
-			var colors = m.colors;
-			if (colors != null && colors.Length > 0)
-			{
-				Debug.Assert(colors.Length == vertices.Length);
-				for (int index = 0; index < vertices.Length; ++index)
-				{
-					var c = colors[index];
-					if (mesh.ColorPool.TryGetValue(c, out var lookup))
-					{
-						ColorLookup.Add(index + colorLookupStartIndex, lookup);
-					}
-					else
-					{
-						int next = mesh.ColorPool.Count;
-						ColorLookup.Add(index + colorLookupStartIndex, next);
-						mesh.ColorPool.Add(c, next);
-					}
-				}
-			}
-			else
-			{
-				var c = Color.white;
-				if (mesh.ColorPool.TryGetValue(c, out var lookup))
-				{
-					for (int index = 0; index < vertices.Length; ++index)
-					{
-						ColorLookup.Add(index + colorLookupStartIndex, lookup);
-					}
-				}
-				else
-				{
-					int next = mesh.ColorPool.Count;
-					mesh.ColorPool.Add(c, next);
-					for (int index = 0; index < vertices.Length; ++index)
-					{
-						ColorLookup.Add(index + colorLookupStartIndex, next);
-					}
-				}
-			}
+			bool hasTexCoords = texCoords != null && texCoords.Length > 0;
+			Debug.Assert(!hasTexCoords || texCoords.Length == vertices.Length);
+			var colors = m.colors32;
+			bool hasColors = colors != null && colors.Length > 0;
+			Debug.Assert(!hasColors || colors.Length == vertices.Length);
+			var white = new Color32(255, 255, 255, 255);
 		
 			Material[] materials = mf.GetComponent<Renderer>().sharedMaterials;
 			Debug.Assert(materials.Length ==  m.subMeshCount);
@@ -356,6 +318,15 @@ namespace Editor
 					mesh.Submeshes.Add(s);
 				}
 
+				var bakeSource = simpleMaterial.VertexColorSource;
+				bool bake = bakeSource != null && hasTexCoords;
+				if (bakeSource != null && !bake)
+				{
+					Debug.LogWarning($"Mesh '{m.name}' has no UVs to bake material '{materials[index].name}' into vertex colours.");
+				}
+				// Baked triangles have no map to sample, so they all share one placeholder texcoord.
+				int bakedTexCoord = bake ? Intern(mesh.TexCoordPool, Vector2.zero) : 0;
+
 				int[] triangles = m.GetTriangles(index);
 				s.Strips.Capacity = s.Strips.Count + triangles.Length;
 				s.StripLengths.Capacity = s.StripLengths.Count + triangles.Length / 3;
@@ -364,15 +335,25 @@ namespace Editor
 				int[] order = { 0, 2, 1 };
 				for (int i = 0; i < triangles.Length; i += 3)
 				{
+					// A palette maps each triangle into one flat-coloured cell, but its corner UVs
+					// often sit exactly on the cell's edges, so sample at the UV centroid instead.
+					int bakedColor = 0;
+					if (bake)
+					{
+						var centroid = (texCoords[triangles[i]] + texCoords[triangles[i + 1]] + texCoords[triangles[i + 2]]) / 3.0f;
+						bakedColor = Intern(mesh.ColorPool, SampleTexel(bakeSource, centroid));
+					}
+
 					foreach (int j in order)
 					{
-						int tri = triangles[i + j] + vertexLookupStartIndex;
+						int local = triangles[i + j];
+						int tri = local + vertexLookupStartIndex;
 						var v = new SimpleMesh.Submesh.Vertex
 						{
 							vertex = VertexLookup[tri],
 							normal = NormalLookup[tri],
-							texCoord = TexCoordLookup[tri],
-							color = ColorLookup[tri]
+							texCoord = bake ? bakedTexCoord : Intern(mesh.TexCoordPool, hasTexCoords ? texCoords[local] : Vector2.zero),
+							color = bake ? bakedColor : Intern(mesh.ColorPool, hasColors ? colors[local] : white)
 						};
 						s.Strips.Add(v);
 					}
@@ -453,7 +434,7 @@ namespace Editor
 			sb.Append("    static const uint8_t colors[] PROGMEM = {\n");
 			foreach (var c in mesh.Colors)
 			{
-				sb.Append($"        {(int)(c.r * 255.0f)}, {(int)(c.g * 255.0f)}, {(int)(c.b * 255.0f)}, {(int)(c.a * 255.0f)},\n");
+				sb.Append($"        {c.r}, {c.g}, {c.b}, {c.a},\n");
 			}
 			sb.Append("    };\n");
 		
