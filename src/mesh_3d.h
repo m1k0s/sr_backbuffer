@@ -18,7 +18,8 @@ extern "C" {
  *  position, perspective projected, back-face culled and rasterised with
  *  sr_interpolate_triangle(). Shading is Lambertian (ambient + diffuse) from a single
  *  directional light, with optional per-pixel modulation by a diffuse texture, perspective-
- *  correct colour and texture interpolation, and a caller-supplied z-buffer.
+ *  correct colour and texture interpolation, and a caller-supplied z-buffer (which holds
+ *  1/z, so that depth testing needs no per-pixel division).
  *
  *  View space is right-handed: +x right, +y down the screen, and the camera looks down -z,
  *  so everything drawn must lie in front of the eye (z below the eye's z). There is no near
@@ -182,6 +183,9 @@ void perspective_projection_matrix_init(perspective_projection_matrix_t* m, sr_f
 
 /**
  *  Resets a z-buffer to the far value. Call once per frame, before the frame's render_mesh() calls.
+ *  @note The z-buffer holds 1/z in an internal scale (larger is nearer), and render_mesh()
+ *  relies on every entry being at least the far value, so always clear it with this
+ *  function rather than by hand.
  *  @param z_buffer the z-buffer.
  *  @param count    the number of entries (normally backbuffer width * height).
  */
@@ -241,6 +245,10 @@ void render_mesh(sr_backbuffer_t* backbuffer, sr_fixed_t* z_buffer, const camera
 // Colour/z is already large (0..255) and is not scaled.
 #define MESH_3D_ONE_OVER_Z_SHIFT (22 - SR_FIXED_SHIFT)
 
+// The z-buffer holds the interpolated, scaled 1/z, which is linear in screen space, so
+// the depth test needs no division; nearer is larger. The far value is 1 rather than 0,
+// so that a pixel which passes the test always has a positive 1/z to divide by.
+#define MESH_3D_Z_BUFFER_FAR 1
 #if MESH_3D_DEBUG_STRIPS || MESH_3D_DEBUG_VERTICES || MESH_3D_DEBUG_CLIP
 #include <stdio.h>
 #include <string.h>
@@ -253,9 +261,10 @@ typedef struct
     const material_t* material;
 } interpolation_context_t;
 
-static inline bool depth_test(sr_fixed_t z_buffer, sr_fixed_t z)
+// True if a pixel with this (scaled) 1/z is in front of, or level with, what the z-buffer holds.
+static inline bool depth_test(sr_fixed_t z_buffer, sr_fixed_t one_over_z)
 {
-    return z_buffer < z;
+    return one_over_z >= z_buffer;
 }
 
 static inline sr_pixel_t sample(const sr_backbuffer_t* map, sr_fixed_t u, sr_fixed_t v)
@@ -269,10 +278,9 @@ static inline sr_pixel_t sample(const sr_backbuffer_t* map, sr_fixed_t u, sr_fix
 
 static inline void color_zrgb(sr_pixel_t* color_buffer, sr_fixed_t* z_buffer, const sr_fixed_t* a)
 {
-    sr_fixed_t z = *a++;
-    // a[0] is 1/z scaled by MESH_3D_ONE_OVER_Z_SHIFT; this recovers unscaled z.
-    sr_fixed_t one_over_z = SR_FIXED_DIV(SR_INT32_TO_FIXED(1 << MESH_3D_ONE_OVER_Z_SHIFT), z);
-    if (depth_test(*z_buffer, one_over_z))
+    // a[0] is the interpolated 1/z, scaled by MESH_3D_ONE_OVER_Z_SHIFT.
+    sr_fixed_t one_over_z = *a++;
+    if (!depth_test(*z_buffer, one_over_z))
     {
         return;
     }
@@ -283,13 +291,12 @@ static inline void color_zrgb(sr_pixel_t* color_buffer, sr_fixed_t* z_buffer, co
     sr_fixed_t b = *a;
 
 #if MESH_3D_PERSPECTIVE_CORRECTION
-    // a[0] contains interpolated 1/z (stored in vertex z-coordinate)
-    // a[1..3] contain interpolated (attribute/z) values
-    // Perspective-correct attribute = (attribute/z) * z
-    // sr_fixed_t one_over_z = SR_FIXED_DIV(SR_FIXED_1, z);
-    r = SR_FIXED_MUL(r, one_over_z);
-    g = SR_FIXED_MUL(g, one_over_z);
-    b = SR_FIXED_MUL(b, one_over_z);
+    // a[1..3] are interpolated colour/z; the perspective-correct colour is (colour/z) * z.
+    // This is the only per-pixel division, and only pixels that pass the depth test pay it.
+    sr_fixed_t z = SR_FIXED_DIV(SR_INT32_TO_FIXED(1 << MESH_3D_ONE_OVER_Z_SHIFT), one_over_z);
+    r = SR_FIXED_MUL(r, z);
+    g = SR_FIXED_MUL(g, z);
+    b = SR_FIXED_MUL(b, z);
 #endif
 
     *color_buffer = sr_pack_pixel_fixed(r, g, b);
@@ -297,10 +304,9 @@ static inline void color_zrgb(sr_pixel_t* color_buffer, sr_fixed_t* z_buffer, co
 
 static inline void color_zrgbuv(sr_pixel_t* color_buffer, sr_fixed_t* z_buffer, const material_t* material, const sr_fixed_t* a)
 {
-    sr_fixed_t z = *a++;
-    // a[0] is 1/z scaled by MESH_3D_ONE_OVER_Z_SHIFT; this recovers unscaled z.
-    sr_fixed_t one_over_z = SR_FIXED_DIV(SR_INT32_TO_FIXED(1 << MESH_3D_ONE_OVER_Z_SHIFT), z);
-    if (depth_test(*z_buffer, one_over_z))
+    // a[0] is the interpolated 1/z, scaled by MESH_3D_ONE_OVER_Z_SHIFT.
+    sr_fixed_t one_over_z = *a++;
+    if (!depth_test(*z_buffer, one_over_z))
     {
         return;
     }
@@ -313,15 +319,16 @@ static inline void color_zrgbuv(sr_pixel_t* color_buffer, sr_fixed_t* z_buffer, 
     sr_fixed_t v = *a;
 
 #if MESH_3D_PERSPECTIVE_CORRECTION
-    // a[0] contains interpolated 1/z (stored in vertex z-coordinate)
-    // a[1..5] contain interpolated (attribute/z) values
-    // Perspective-correct attribute = (attribute/z) * z
+    // a[1..5] are interpolated attribute/z; the perspective-correct attribute is
+    // (attribute/z) * z. This is the only per-pixel division, and only pixels that pass
+    // the depth test pay it.
     // u/z and v/z are scaled like 1/z, so remove the scale after the multiply.
-    r = SR_FIXED_MUL(r, one_over_z);
-    g = SR_FIXED_MUL(g, one_over_z);
-    b = SR_FIXED_MUL(b, one_over_z);
-    u = SR_FIXED_MUL(u, one_over_z) >> MESH_3D_ONE_OVER_Z_SHIFT;
-    v = SR_FIXED_MUL(v, one_over_z) >> MESH_3D_ONE_OVER_Z_SHIFT;
+    sr_fixed_t z = SR_FIXED_DIV(SR_INT32_TO_FIXED(1 << MESH_3D_ONE_OVER_Z_SHIFT), one_over_z);
+    r = SR_FIXED_MUL(r, z);
+    g = SR_FIXED_MUL(g, z);
+    b = SR_FIXED_MUL(b, z);
+    u = SR_FIXED_MUL(u, z) >> MESH_3D_ONE_OVER_Z_SHIFT;
+    v = SR_FIXED_MUL(v, z) >> MESH_3D_ONE_OVER_Z_SHIFT;
 #endif
 
     sr_pixel_t diffuse = sample(material->diffuse_map, u, v);
@@ -593,7 +600,7 @@ void z_buffer_clear(sr_fixed_t* z_buffer, size_t count)
 
     while (count--)
     {
-        *z_buffer++ = 0x7FFFFFFF;
+        *z_buffer++ = MESH_3D_Z_BUFFER_FAR;
     }
 }
 
