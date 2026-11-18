@@ -888,20 +888,18 @@ void render_mesh(sr_backbuffer_t* backbuffer, sr_fixed_t* z_buffer, const camera
 
             for (strip_length -= 3; strip_length >= 0; --strip_length)
             {
-                assert(v0->normal * MESH_3D_NORMAL_SIZE < mesh->normal_count);
-                const sr_fixed_t* N0 = &transformed_normals[v0->normal * MESH_3D_NORMAL_SIZE];
-
                 assert(v0->position * MESH_3D_POSITION_SIZE < mesh->position_count);
                 const sr_fixed_t* V0 = &transformed_positions[v0->position * MESH_3D_POSITION_SIZE];
+                assert(v1->position * MESH_3D_POSITION_SIZE < mesh->position_count);
+                const sr_fixed_t* V1 = &transformed_positions[v1->position * MESH_3D_POSITION_SIZE];
+                assert(v2->position * MESH_3D_POSITION_SIZE < mesh->position_count);
+                const sr_fixed_t* V2 = &transformed_positions[v2->position * MESH_3D_POSITION_SIZE];
 
                 // Backface culling
-                sr_fixed_t NdotV = SR_FIXED_DOT3(N0, V0);
-                if (NdotV < 0)
+                if (front_facing(V0, V1, V2))
                 {
-                    assert(v1->position * MESH_3D_POSITION_SIZE < mesh->position_count);
-                    const sr_fixed_t* V1 = &transformed_positions[v1->position * MESH_3D_POSITION_SIZE];
-                    assert(v2->position * MESH_3D_POSITION_SIZE < mesh->position_count);
-                    const sr_fixed_t* V2 = &transformed_positions[v2->position * MESH_3D_POSITION_SIZE];
+                    assert(v0->normal * MESH_3D_NORMAL_SIZE < mesh->normal_count);
+                    const sr_fixed_t* N0 = &transformed_normals[v0->normal * MESH_3D_NORMAL_SIZE];
 
                     sr_fixed_t V[3] = {
                         (V0[0] + V1[0] + V2[0]) / 3,
