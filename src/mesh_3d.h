@@ -199,9 +199,10 @@ void z_buffer_clear(sr_fixed_t* z_buffer, size_t count);
  *  clipped to the backbuffer's scissor. Meshes rendered into the same z-buffer between
  *  clears depth-test against each other.
  *
- *  Scratch buffers for transformed positions and normals are static, allocated through the
- *  backbuffer's allocator and grown to the largest mesh seen; they are never freed, and the
- *  function is not re-entrant.
+ *  Scratch memory for transformed positions and normals is static, allocated through the
+ *  backbuffer's allocator and grown to the largest mesh seen (it is released through the
+ *  allocator it came from when it has to grow, and otherwise never freed). The function is
+ *  not re-entrant, and it draws nothing if that allocation fails.
  *
  *  @param backbuffer   the target pixmap.
  *  @param z_buffer     the z-buffer: backbuffer->width * backbuffer->height entries, rows
@@ -249,6 +250,12 @@ void render_mesh(sr_backbuffer_t* backbuffer, sr_fixed_t* z_buffer, const camera
 // the depth test needs no division; nearer is larger. The far value is 1 rather than 0,
 // so that a pixel which passes the test always has a positive 1/z to divide by.
 #define MESH_3D_Z_BUFFER_FAR 1
+
+// Sizes of the elements of the mesh arrays, in array entries.
+#define MESH_3D_POSITION_SIZE 3
+#define MESH_3D_NORMAL_SIZE 3
+#define MESH_3D_TEXCOORD_SIZE 2
+#define MESH_3D_COLOR_SIZE 4
 #if MESH_3D_DEBUG_STRIPS || MESH_3D_DEBUG_VERTICES || MESH_3D_DEBUG_CLIP
 #include <stdio.h>
 #include <string.h>
@@ -604,6 +611,31 @@ void z_buffer_clear(sr_fixed_t* z_buffer, size_t count)
     }
 }
 
+// The scratch memory shared by every render_mesh() call. It is freed through the allocator
+// it was allocated with, whichever backbuffer is being rendered to by then.
+// Returns NULL if the allocation fails.
+static sr_fixed_t* mesh_scratch_reserve(size_t size, sr_allocator_t allocator)
+{
+    static sr_fixed_t* buffer;
+    static size_t buffer_size;
+    static sr_allocator_t buffer_allocator;
+
+    if (buffer_size < size)
+    {
+        if (buffer != NULL)
+        {
+            assert(buffer_allocator.free != NULL);
+            buffer_allocator.free(buffer_allocator.data, buffer);
+        }
+        assert(allocator.allocate != NULL);
+        buffer = (sr_fixed_t*)allocator.allocate(allocator.data, sizeof(sr_fixed_t) * size);
+        buffer_size = buffer != NULL ? size : 0;
+        buffer_allocator = allocator;
+    }
+
+    return buffer;
+}
+
 void render_mesh(sr_backbuffer_t* backbuffer, sr_fixed_t* z_buffer, const camera_t* camera, const light_t* light, const mesh_t* mesh, sr_fixed_t sina, sr_fixed_t cosa)
 {
     assert(backbuffer != NULL);
@@ -615,27 +647,11 @@ void render_mesh(sr_backbuffer_t* backbuffer, sr_fixed_t* z_buffer, const camera
 
     interpolation_context_t context = { z_buffer, NULL };
 
-    const uint16_t transformed_position_size = 3;
-    static sr_fixed_t* transformed_positions = NULL;
-    static uint16_t transformed_position_count = 0;
-    if (transformed_position_count < mesh->position_count)
-    {
-        transformed_position_count = mesh->position_count;
-        if (transformed_positions != NULL) { backbuffer->allocator.free(backbuffer->allocator.data, transformed_positions); }
-        // Create transformed positions buffer (grows to accommodate largest mesh); leaked...
-        transformed_positions = (sr_fixed_t*)backbuffer->allocator.allocate(backbuffer->allocator.data, sizeof(sr_fixed_t) * transformed_position_count);
-    }
-
-    const uint16_t transformed_normal_size = 3;
-    static sr_fixed_t* transformed_normals = NULL;
-    static uint16_t transformed_normal_count = 0;
-    if (transformed_normal_count < mesh->normal_count)
-    {
-        transformed_normal_count = mesh->normal_count;
-        if (transformed_normals != NULL) { backbuffer->allocator.free(backbuffer->allocator.data, transformed_normals); }
-        // Create transformed normals buffer (grows to accommodate largest mesh); leaked...
-        transformed_normals = (sr_fixed_t*)backbuffer->allocator.allocate(backbuffer->allocator.data, sizeof(sr_fixed_t) * transformed_normal_count);
-    }
+    // Whole elements only. The counts are in 32 bits: a mesh can have enough vertices for
+    // the scratch sizes and offsets below not to fit in 16.
+    const uint32_t position_entries = (uint32_t)(mesh->position_count / MESH_3D_POSITION_SIZE) * MESH_3D_POSITION_SIZE;
+    const uint32_t normal_entries = (uint32_t)(mesh->normal_count / MESH_3D_NORMAL_SIZE) * MESH_3D_NORMAL_SIZE;
+    if (position_entries == 0) { return; }
 
     const uint16_t color_size = 4;
 
@@ -650,17 +666,14 @@ void render_mesh(sr_backbuffer_t* backbuffer, sr_fixed_t* z_buffer, const camera
     const uint16_t texcoord0_offset = shaded_color_offset + shaded_color_size;
     const uint16_t mesh_vertex_size = projected_position_size + shaded_color_size + texcoord0_size;
 
-    uint16_t mesh_vertex_count = mesh->position_count * mesh_vertex_size;
-
-    static sr_fixed_t* vertices = NULL;
-    static uint16_t vertex_count = 0;
-    if (vertex_count < mesh_vertex_count)
-    {
-        vertex_count = mesh_vertex_count;
-        if (vertices != NULL) { backbuffer->allocator.free(backbuffer->allocator.data, vertices); }
-        // Create projected vertex buffer (grows to accommodate largest mesh); leaked...
-        vertices = (sr_fixed_t*)backbuffer->allocator.allocate(backbuffer->allocator.data, sizeof(sr_fixed_t) * vertex_count);
-    }
+    // View-space positions, one assembled vertex per position and rotated normals, back
+    // to back. Trading off memory for speed: every triangle that shares a position or a
+    // normal reuses them.
+    const uint32_t vertex_entries = position_entries / MESH_3D_POSITION_SIZE * mesh_vertex_size;
+    sr_fixed_t* transformed_positions = mesh_scratch_reserve((size_t)position_entries + vertex_entries + normal_entries, backbuffer->allocator);
+    if (transformed_positions == NULL) { return; }
+    sr_fixed_t* vertices = transformed_positions + position_entries;
+    sr_fixed_t* transformed_normals = vertices + vertex_entries;
 
     // Bounds of the projected positions
     sr_fixed_t min_x = SR_FIXED_MAX;
@@ -668,9 +681,8 @@ void render_mesh(sr_backbuffer_t* backbuffer, sr_fixed_t* z_buffer, const camera
     sr_fixed_t max_x = -SR_FIXED_MAX;
     sr_fixed_t max_y = -SR_FIXED_MAX;
 
-    for (uint16_t i = 0, j = 0; i < mesh->position_count; i += transformed_position_size, j += mesh_vertex_size)
+    for (uint32_t i = 0, j = 0; i < position_entries; i += MESH_3D_POSITION_SIZE, j += mesh_vertex_size)
     {
-        // Trading off memory for speed; we need to reuse the transformed positions...
         rotate_y(&transformed_positions[i], &mesh->positions[i], sina, cosa);
         // Poor man's view matrix
         transformed_positions[i + 0] -= camera->eye[0];
@@ -705,9 +717,8 @@ void render_mesh(sr_backbuffer_t* backbuffer, sr_fixed_t* z_buffer, const camera
     // Update bounds check mask
     uint16_t checked = sr_scissor_check_rect(backbuffer, (int16_t)left, (int16_t)top, (int16_t)(right - left), (int16_t)(bottom - top));
 
-    for (uint16_t i = 0; i < mesh->normal_count; i += transformed_normal_size)
+    for (uint32_t i = 0; i < normal_entries; i += MESH_3D_NORMAL_SIZE)
     {
-        // Trading off memory for speed; we need to reuse the transformed normal...
         rotate_y(&transformed_normals[i], &mesh->normals[i], sina, cosa);
     }
 
@@ -732,22 +743,22 @@ void render_mesh(sr_backbuffer_t* backbuffer, sr_fixed_t* z_buffer, const camera
 
             for (strip_length -= 3; strip_length >= 0; --strip_length)
             {
-                assert(v0->position * transformed_position_size < transformed_position_count);
-                const sr_fixed_t* V0_ = &transformed_positions[v0->position * transformed_position_size];
-                assert(v1->position * transformed_position_size < transformed_position_count);
-                const sr_fixed_t* V1_ = &transformed_positions[v1->position * transformed_position_size];
-                assert(v2->position * transformed_position_size < transformed_position_count);
-                const sr_fixed_t* V2_ = &transformed_positions[v2->position * transformed_position_size];
+                assert(v0->position * MESH_3D_POSITION_SIZE < mesh->position_count);
+                const sr_fixed_t* V0_ = &transformed_positions[v0->position * MESH_3D_POSITION_SIZE];
+                assert(v1->position * MESH_3D_POSITION_SIZE < mesh->position_count);
+                const sr_fixed_t* V1_ = &transformed_positions[v1->position * MESH_3D_POSITION_SIZE];
+                assert(v2->position * MESH_3D_POSITION_SIZE < mesh->position_count);
+                const sr_fixed_t* V2_ = &transformed_positions[v2->position * MESH_3D_POSITION_SIZE];
 
                 // Backface culling
                 if (front_facing(V0_, V1_, V2_))
                 {
-                    assert(v0->normal * transformed_normal_size < transformed_normal_count);
-                    const sr_fixed_t* N0 = &transformed_normals[v0->normal * transformed_normal_size];
-                    assert(v1->normal * transformed_normal_size < transformed_normal_count);
-                    const sr_fixed_t* N1 = &transformed_normals[v1->normal * transformed_normal_size];
-                    assert(v2->normal * transformed_normal_size < transformed_normal_count);
-                    const sr_fixed_t* N2 = &transformed_normals[v2->normal * transformed_normal_size];
+                    assert(v0->normal * MESH_3D_NORMAL_SIZE < mesh->normal_count);
+                    const sr_fixed_t* N0 = &transformed_normals[v0->normal * MESH_3D_NORMAL_SIZE];
+                    assert(v1->normal * MESH_3D_NORMAL_SIZE < mesh->normal_count);
+                    const sr_fixed_t* N1 = &transformed_normals[v1->normal * MESH_3D_NORMAL_SIZE];
+                    assert(v2->normal * MESH_3D_NORMAL_SIZE < mesh->normal_count);
+                    const sr_fixed_t* N2 = &transformed_normals[v2->normal * MESH_3D_NORMAL_SIZE];
 
                     assert(v0->color * color_size < mesh->colors_count);
                     const uint8_t* C0 = &mesh->colors[v0->color * color_size];
@@ -763,30 +774,30 @@ void render_mesh(sr_backbuffer_t* backbuffer, sr_fixed_t* z_buffer, const camera
                     assert(v2->texcoord0 * texcoord0_size < mesh->texcoords0_count);
                     const uint16_t* UV2 = &mesh->texcoords0[v2->texcoord0 * texcoord0_size];
 
-                    uint16_t i0 = v0->position * mesh_vertex_size;
-                    uint16_t i1 = v1->position * mesh_vertex_size;
-                    uint16_t i2 = v2->position * mesh_vertex_size;
+                    uint32_t i0 = (uint32_t)v0->position * mesh_vertex_size;
+                    uint32_t i1 = (uint32_t)v1->position * mesh_vertex_size;
+                    uint32_t i2 = (uint32_t)v2->position * mesh_vertex_size;
 
                     // Projected position
-                    assert(i0 + projected_position_offset < vertex_count);
+                    assert(i0 + projected_position_offset < vertex_entries);
                     const sr_fixed_t* V0 = &vertices[i0 + projected_position_offset];
                     sr_fixed_t one_over_z0 = V0[2];
-                    assert(i1 + projected_position_offset < vertex_count);
+                    assert(i1 + projected_position_offset < vertex_entries);
                     const sr_fixed_t* V1 = &vertices[i1 + projected_position_offset];
                     sr_fixed_t one_over_z1 = V1[2];
-                    assert(i2 + projected_position_offset < vertex_count);
+                    assert(i2 + projected_position_offset < vertex_entries);
                     const sr_fixed_t* V2 = &vertices[i2 + projected_position_offset];
                     sr_fixed_t one_over_z2 = V2[2];
 
                     // Color (colour/z is not scaled, so it uses the unscaled 1/z)
-                    assert(i0 + shaded_color_offset < vertex_count); shade(&vertices[i0 + shaded_color_offset], light, material, N0, C0, one_over_z0 >> MESH_3D_ONE_OVER_Z_SHIFT);
-                    assert(i1 + shaded_color_offset < vertex_count); shade(&vertices[i1 + shaded_color_offset], light, material, N1, C1, one_over_z1 >> MESH_3D_ONE_OVER_Z_SHIFT);
-                    assert(i2 + shaded_color_offset < vertex_count); shade(&vertices[i2 + shaded_color_offset], light, material, N2, C2, one_over_z2 >> MESH_3D_ONE_OVER_Z_SHIFT);
+                    assert(i0 + shaded_color_offset < vertex_entries); shade(&vertices[i0 + shaded_color_offset], light, material, N0, C0, one_over_z0 >> MESH_3D_ONE_OVER_Z_SHIFT);
+                    assert(i1 + shaded_color_offset < vertex_entries); shade(&vertices[i1 + shaded_color_offset], light, material, N1, C1, one_over_z1 >> MESH_3D_ONE_OVER_Z_SHIFT);
+                    assert(i2 + shaded_color_offset < vertex_entries); shade(&vertices[i2 + shaded_color_offset], light, material, N2, C2, one_over_z2 >> MESH_3D_ONE_OVER_Z_SHIFT);
 
                     // UV
-                    assert(i0 + texcoord0_offset < vertex_count); uv(&vertices[i0 + texcoord0_offset], UV0, one_over_z0);
-                    assert(i1 + texcoord0_offset < vertex_count); uv(&vertices[i1 + texcoord0_offset], UV1, one_over_z1);
-                    assert(i2 + texcoord0_offset < vertex_count); uv(&vertices[i2 + texcoord0_offset], UV2, one_over_z2);
+                    assert(i0 + texcoord0_offset < vertex_entries); uv(&vertices[i0 + texcoord0_offset], UV0, one_over_z0);
+                    assert(i1 + texcoord0_offset < vertex_entries); uv(&vertices[i1 + texcoord0_offset], UV1, one_over_z1);
+                    assert(i2 + texcoord0_offset < vertex_entries); uv(&vertices[i2 + texcoord0_offset], UV2, one_over_z2);
 
                     sr_interpolate_triangle(backbuffer, checked, mesh_vertex_size, V0, V1, V2, interpolate_scanline, (sr_handle_t){ .ptr = (void*)&context });
                 }
@@ -823,20 +834,20 @@ void render_mesh(sr_backbuffer_t* backbuffer, sr_fixed_t* z_buffer, const camera
 
             for (strip_length -= 3; strip_length >= 0; --strip_length)
             {
-                assert(v0->normal * transformed_normal_size < transformed_normal_count);
-                const sr_fixed_t* N0 = &transformed_normals[v0->normal * transformed_normal_size];
+                assert(v0->normal * MESH_3D_NORMAL_SIZE < mesh->normal_count);
+                const sr_fixed_t* N0 = &transformed_normals[v0->normal * MESH_3D_NORMAL_SIZE];
 
-                assert(v0->position * transformed_position_size < transformed_position_count);
-                const sr_fixed_t* V0 = &transformed_positions[v0->position * transformed_position_size];
+                assert(v0->position * MESH_3D_POSITION_SIZE < mesh->position_count);
+                const sr_fixed_t* V0 = &transformed_positions[v0->position * MESH_3D_POSITION_SIZE];
 
                 // Backface culling
                 sr_fixed_t NdotV = SR_FIXED_DOT3(N0, V0);
                 if (NdotV < 0)
                 {
-                    assert(v1->position * transformed_position_size < transformed_position_count);
-                    const sr_fixed_t* V1 = &transformed_positions[v1->position * transformed_position_size];
-                    assert(v2->position * transformed_position_size < transformed_position_count);
-                    const sr_fixed_t* V2 = &transformed_positions[v2->position * transformed_position_size];
+                    assert(v1->position * MESH_3D_POSITION_SIZE < mesh->position_count);
+                    const sr_fixed_t* V1 = &transformed_positions[v1->position * MESH_3D_POSITION_SIZE];
+                    assert(v2->position * MESH_3D_POSITION_SIZE < mesh->position_count);
+                    const sr_fixed_t* V2 = &transformed_positions[v2->position * MESH_3D_POSITION_SIZE];
 
                     sr_fixed_t V[3] = {
                         (V0[0] + V1[0] + V2[0]) / 3,
@@ -872,13 +883,13 @@ void render_mesh(sr_backbuffer_t* backbuffer, sr_fixed_t* z_buffer, const camera
     #endif
 
     #if MESH_3D_DEBUG_VERTICES
-    for (uint16_t i = 0, p = mesh->position_count / transformed_position_size, j = 0; i < p; ++i, j += mesh_vertex_size)
+    for (uint32_t i = 0, p = position_entries / MESH_3D_POSITION_SIZE, j = 0; i < p; ++i, j += mesh_vertex_size)
     {
         sr_fixed_t* v = &vertices[j + projected_position_offset];
         int16_t x = SR_FIXED_TO_INT32(v[0]);
         int16_t y = SR_FIXED_TO_INT32(v[1]);
         sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, x - 1, y - 1, 3, 3, SR_PIXEL_WHITE);
-        char s[16]; snprintf(s, sizeof(s), "%d", i);
+        char s[16]; snprintf(s, sizeof(s), "%d", (int)i);
         sr_draw_text(backbuffer, SR_CLIP_CHECKED_NONE, (uint32_t)strlen(s), s, x + 2, y + 2 + debug_font->baseline, 0, 0, debug_font, SR_PIXEL_WHITE);
     }
     #endif
