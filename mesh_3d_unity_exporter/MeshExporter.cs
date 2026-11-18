@@ -56,14 +56,20 @@ namespace Editor
 		
 			public class Submesh
 			{
-				public struct Vertex
+				public struct Vertex : System.IEquatable<Vertex>
 				{
 					public int vertex;
 					public int normal;
 					public int texCoord;
 					public int color;
+
+					public bool Equals(Vertex other) => vertex == other.vertex && normal == other.normal && texCoord == other.texCoord && color == other.color;
+					public override bool Equals(object obj) => obj is Vertex other && Equals(other);
+					public override int GetHashCode() => ((vertex * 31 + normal) * 31 + texCoord) * 31 + color;
 				}
 
+				// Front faces counter-clockwise; turned into Strips once the whole mesh is in.
+				internal readonly List<(Vertex, Vertex, Vertex)> Triangles = new ();
 				public readonly List<Vertex> Strips = new ();
 				public readonly List<int> StripLengths = new ();
 				public SimpleMaterial Material;
@@ -328,11 +334,10 @@ namespace Editor
 				int bakedTexCoord = bake ? Intern(mesh.TexCoordPool, Vector2.zero) : 0;
 
 				int[] triangles = m.GetTriangles(index);
-				s.Strips.Capacity = s.Strips.Count + triangles.Length;
-				s.StripLengths.Capacity = s.StripLengths.Count + triangles.Length / 3;
 				// With z mirrored back, Unity's triangles are clockwise in the right-handed space;
-				// emit each one as vertices 0, 2, 1 so its front face is counter-clockwise.
+				// take each one as vertices 0, 2, 1 so its front face is counter-clockwise.
 				int[] order = { 0, 2, 1 };
+				var corners = new SimpleMesh.Submesh.Vertex[3];
 				for (int i = 0; i < triangles.Length; i += 3)
 				{
 					// A palette maps each triangle into one flat-coloured cell, but its corner UVs
@@ -344,21 +349,44 @@ namespace Editor
 						bakedColor = Intern(mesh.ColorPool, SampleTexel(bakeSource, centroid));
 					}
 
-					foreach (int j in order)
+					for (int k = 0; k < 3; ++k)
 					{
-						int local = triangles[i + j];
+						int local = triangles[i + order[k]];
 						int tri = local + vertexLookupStartIndex;
-						var v = new SimpleMesh.Submesh.Vertex
+						corners[k] = new SimpleMesh.Submesh.Vertex
 						{
 							vertex = VertexLookup[tri],
 							normal = NormalLookup[tri],
 							texCoord = bake ? bakedTexCoord : Intern(mesh.TexCoordPool, hasTexCoords ? texCoords[local] : Vector2.zero),
 							color = bake ? bakedColor : Intern(mesh.ColorPool, hasColors ? colors[local] : white)
 						};
-						s.Strips.Add(v);
 					}
-					s.StripLengths.Add(3);
+					s.Triangles.Add((corners[0], corners[1], corners[2]));
 				}
+			}
+		}
+
+		private static void BuildStrips(SimpleMesh mesh)
+		{
+			foreach (var s in mesh.Submeshes)
+			{
+				var strips = TriangleStripper.Strip(s.Triangles);
+				var error = TriangleStripper.Verify(s.Triangles, strips);
+				if (error != null)
+				{
+					Debug.LogError($"Stripping submesh '{s.Material.Name}' went wrong ({error}); exporting its triangles unstripped.");
+					strips = s.Triangles.ConvertAll(t => new List<SimpleMesh.Submesh.Vertex> { t.Item1, t.Item2, t.Item3 });
+				}
+
+				s.Strips.Clear();
+				s.StripLengths.Clear();
+				foreach (var strip in strips)
+				{
+					s.Strips.AddRange(strip);
+					s.StripLengths.Add(strip.Count);
+				}
+
+				Debug.Log($"Submesh '{s.Material.Name}': {s.Triangles.Count} triangles in {strips.Count} strips of {s.Strips.Count} vertices (was {s.Triangles.Count * 3}).");
 			}
 		}
 
@@ -386,6 +414,7 @@ namespace Editor
 			Reset();
 			ProcessTransform(t, mesh);
 			Reset();
+			BuildStrips(mesh);
 		
 			return mesh;
 		}
@@ -457,10 +486,11 @@ namespace Editor
 				sb.Append($"    static const vertex_t {name}_strips[] PROGMEM = {{\n");
 				for (int i = 0, j = 0; i < submesh.Strips.Count;)
 				{
+					// One strip per line, wrapped every 8 vertices
 					var length = submesh.StripLengths[j];
-					sb.Append("       ");
 					for (int k = 0; k < length; ++k)
 					{
+						if (k % 8 == 0) sb.Append(k == 0 ? "       " : "\n       ");
 						var v = submesh.Strips[i + k];
 						sb.Append($" {{ {v.vertex}, {v.normal}, {v.texCoord}, {v.color} }},");
 					}
