@@ -233,11 +233,13 @@ void render_mesh(sr_backbuffer_t* backbuffer, sr_fixed_t* z_buffer, const camera
 #define MESH_3D_PERSPECTIVE_CORRECTION 1
 #endif
 
-// 1/z, u/z and v/z are small (1/z <= 1/near, u, v <= 1), so in 18.14 their per-pixel
-// gradients are only tens of units. Each triangle rounds its gradients differently, and
-// the error builds up across a span until the two triangles of a quad disagree along
-// their shared edge: a visible texture seam on the diagonal. They are interpolated
-// scaled up by this many bits instead and the scale is removed per pixel.
+// 1/z, u/z and v/z are small (1/z <= 1/near, u, v <= 1), so at SR_FIXED_SHIFT precision
+// their per-pixel gradients are only tens of units. Each triangle rounds its gradients
+// differently, and the error builds up across a span until the two triangles of a quad
+// disagree along their shared edge: a visible texture seam on the diagonal. They are
+// computed and interpolated with this many extra bits instead (camera_project_point
+// divides at the full precision; it doesn't scale up a rounded 1/z), and the scale is
+// removed per pixel.
 // The screen-space error falls with the total precision SR_FIXED_SHIFT + shift, so keep
 // that at 22 bits whatever SR_FIXED_SHIFT is (8 at 18.14, 10 at 20.12): under half a
 // pixel worst case for faces a few hundred pixels across. The scaled values then peak
@@ -245,6 +247,13 @@ void render_mesh(sr_backbuffer_t* backbuffer, sr_fixed_t* z_buffer, const camera
 // so slivers have the same headroom as before. Must stay below 2^31: F + shift <= ~29.
 // Colour/z is already large (0..255) and is not scaled.
 #define MESH_3D_ONE_OVER_Z_SHIFT (22 - SR_FIXED_SHIFT)
+
+// Projected coordinates are limited to this (2^17 pixels either side of the origin), and
+// the scaled 1/z to the same value (reached 1/128 of a unit from the eye plane with 22
+// bits of precision), so that the difference of any two, and of the attribute/z values
+// made from them, fits in sr_fixed_t. Neither limit is reached by a mesh that keeps to
+// the rule that every vertex is in front of the camera's near plane.
+#define MESH_3D_PROJECTED_MAX ((int64_t)1 << 29)
 
 // The z-buffer holds the interpolated, scaled 1/z, which is linear in screen space, so
 // the depth test needs no division; nearer is larger. The far value is 1 rather than 0,
@@ -464,27 +473,53 @@ void perspective_projection_matrix_init(perspective_projection_matrix_t* m, sr_f
     m->m32 = SR_FIXED_DIV(-(far_near << 1), d);
 }
 
+static inline sr_fixed_t projected_clamp(int64_t n)
+{
+    if (n > MESH_3D_PROJECTED_MAX) { n = MESH_3D_PROJECTED_MAX; }
+    if (n < -MESH_3D_PROJECTED_MAX) { n = -MESH_3D_PROJECTED_MAX; }
+    return (sr_fixed_t)n;
+}
+
+// scale * coordinate / w, plus the viewport centre, as a multiply by the scaled 1/z
+// (2^(SR_FIXED_SHIFT * 2 + MESH_3D_ONE_OVER_Z_SHIFT) / w) rather than a second division.
+// A product that doesn't fit the 32-bit multiply is far off-screen, and takes the division.
+static inline sr_fixed_t project_coordinate(sr_fixed_t scale, sr_fixed_t coordinate, int64_t w, sr_fixed_t one_over_z, sr_fixed_t centre)
+{
+    const int64_t product = (int64_t)scale * coordinate;
+    const int64_t n = product >> SR_FIXED_SHIFT;
+    if (n < INT32_MIN || n > INT32_MAX)
+    {
+        return projected_clamp(product / w + centre);
+    }
+    const int shift = SR_FIXED_SHIFT + MESH_3D_ONE_OVER_Z_SHIFT;
+    return projected_clamp((((int64_t)(int32_t)n * one_over_z + ((int64_t)1 << (shift - 1))) >> shift) + centre);
+}
+
+// Projects a view-space point to { viewport x, viewport y, 1/z scaled by MESH_3D_ONE_OVER_Z_SHIFT }.
+// 1/z comes from a single division by w at the full precision, and x and y are multiplied
+// by it. A reciprocal of w with only SR_FIXED_SHIFT bits is cheaper, but its rounding
+// moves a vertex by up to a pixel at z = 5 (several pixels further out), differently at
+// each depth, so that vertices wobble as a mesh turns, and it leaves the 1/z used for
+// depth just as coarse. Multiplying by the scaled 1/z keeps x and y within a hundredth
+// of a pixel of a full division out to z = 100, with one 64-bit division per vertex
+// rather than one each for x, y and 1/z.
+// result may be the same array as point.
 static inline void camera_project_point(sr_fixed_t* result, const camera_t* camera, const sr_fixed_t* point)
 {
-    sr_fixed_t point_x = *point++;
-    sr_fixed_t point_y = *point++;
-    sr_fixed_t point_z = *point;
+    sr_fixed_t point_x = point[0];
+    sr_fixed_t point_y = point[1];
+    int64_t w = -(int64_t)point[2]; // m23 is -1
+    assert(w != 0);
+    if (w == 0) { w = 1; }
 
-    sr_fixed_t result_x = SR_FIXED_MUL(camera->projection.m00, point_x);
-    sr_fixed_t result_y = SR_FIXED_MUL(camera->projection.m11, point_y);
-    // sr_fixed_t result_z = SR_FIXED_MUL(camera->projection.m22, point_z) + camera->projection.m32;
-    sr_fixed_t result_w = -point_z; // m23 is -1
+    // Viewport pixels per unit of x / w and y / w
+    sr_fixed_t scale_x = SR_FIXED_MUL(camera->projection.m00, camera->half_width);
+    sr_fixed_t scale_y = SR_FIXED_MUL(camera->projection.m11, camera->half_height);
 
-    // Division by w (perspective divide)
-    assert(result_w != 0);
-    result_w = SR_FIXED_DIV(SR_FIXED_1, result_w);
-    result_x = SR_FIXED_MUL(result_x, result_w);
-    result_y = SR_FIXED_MUL(result_y, result_w);
-
-    // Convert to viewport coordinates
-    *result++ = SR_FIXED_MUL(result_x, camera->half_width) + camera->half_width;
-    *result++ = SR_FIXED_MUL(result_y, camera->half_height) + camera->half_height;
-    *result   = result_w;
+    sr_fixed_t one_over_z = projected_clamp(((int64_t)1 << (SR_FIXED_SHIFT * 2 + MESH_3D_ONE_OVER_Z_SHIFT)) / w);
+    result[0] = project_coordinate(scale_x, point_x, w, one_over_z, camera->half_width);
+    result[1] = project_coordinate(scale_y, point_y, w, one_over_z, camera->half_height);
+    result[2] = one_over_z;
 }
 
 static inline void rotate_x(sr_fixed_t *d, const sr_fixed_t *s, sr_fixed_t sina, sr_fixed_t cosa)
@@ -517,6 +552,7 @@ static inline void rotate_z(sr_fixed_t *d, const sr_fixed_t *s, sr_fixed_t sina,
     *d   = z;
 }
 
+// one_over_z is scaled by MESH_3D_ONE_OVER_Z_SHIFT; colour/z is not, so the scale is removed here.
 static inline void shade(sr_fixed_t *color, const light_t* light, const material_t* material, const sr_fixed_t* N, const uint8_t* rgba, sr_fixed_t one_over_z)
 {
     const sr_fixed_t* L = light->direction;
@@ -552,9 +588,11 @@ static inline void shade(sr_fixed_t *color, const light_t* light, const material
     }
 
 #if MESH_3D_PERSPECTIVE_CORRECTION
-    r = SR_FIXED_MUL(r, one_over_z);
-    g = SR_FIXED_MUL(g, one_over_z);
-    b = SR_FIXED_MUL(b, one_over_z);
+    r = (sr_fixed_t)(((int64_t)r * one_over_z) >> (SR_FIXED_SHIFT + MESH_3D_ONE_OVER_Z_SHIFT));
+    g = (sr_fixed_t)(((int64_t)g * one_over_z) >> (SR_FIXED_SHIFT + MESH_3D_ONE_OVER_Z_SHIFT));
+    b = (sr_fixed_t)(((int64_t)b * one_over_z) >> (SR_FIXED_SHIFT + MESH_3D_ONE_OVER_Z_SHIFT));
+#else
+    (void)one_over_z;
 #endif
     *color++ = r;
     *color++ = g;
@@ -569,6 +607,8 @@ static inline void uv(sr_fixed_t *uv, const uint16_t* texcoord, sr_fixed_t one_o
 #if MESH_3D_PERSPECTIVE_CORRECTION
     u = SR_FIXED_MUL(u, one_over_z);
     v = SR_FIXED_MUL(v, one_over_z);
+#else
+    (void)one_over_z;
 #endif
     *uv++ = u;
     *uv   = v;
@@ -627,8 +667,7 @@ static inline void assemble_vertex(sr_fixed_t* vertex, const vertex_t* v, const 
     vertex[1] = V[1];
     vertex[MESH_3D_VERTEX_Z] = one_over_z;
 
-    // Colour/z is not scaled, so it uses the unscaled 1/z
-    shade(&vertex[MESH_3D_VERTEX_COLOR], light, material, N, C, one_over_z >> MESH_3D_ONE_OVER_Z_SHIFT);
+    shade(&vertex[MESH_3D_VERTEX_COLOR], light, material, N, C, one_over_z);
 
     if (material->diffuse_map != NULL)
     {
@@ -715,8 +754,6 @@ void render_mesh(sr_backbuffer_t* backbuffer, sr_fixed_t* z_buffer, const camera
         T[2] -= camera->eye[2];
         sr_fixed_t* V = &projected_positions[i];
         camera_project_point(V, camera, T);
-        // Interpolate 1/z scaled up for precision (see MESH_3D_ONE_OVER_Z_SHIFT).
-        V[2] *= 1 << MESH_3D_ONE_OVER_Z_SHIFT;
         // Update bounds (each test on its own: a vertex can lower the minimum and still be the maximum)
         if (V[0] < min_x) { min_x = V[0]; }
         if (V[0] > max_x) { max_x = V[0]; }
