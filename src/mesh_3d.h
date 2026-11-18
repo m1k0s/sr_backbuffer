@@ -59,13 +59,13 @@ typedef struct
 /**
  *  Surface material.
  *
- *  Untextured: colour = ambient + N.L * diffuse * vertex colour, lit per vertex.
- *  Textured (diffuse_map set): colour = ambient + N.L * vertex colour * texel, with N.L
- *  computed per vertex and the texel applied per pixel; diffuse is not used.
+ *  Untextured: colour = (ambient + N.L * diffuse) * vertex colour, lit per vertex.
+ *  Textured (diffuse_map set): colour = (ambient + N.L) * vertex colour * texel, with the
+ *  lighting computed per vertex and the texel applied per pixel; diffuse is not used.
  */
 typedef struct
 {
-    color_t ambient;                ///< Ambient colour, added regardless of the light.
+    color_t ambient;                ///< Ambient colour, lit regardless of the light and modulated by the vertex colour (and texel) like diffuse.
     color_t diffuse;                ///< Diffuse colour (untextured materials only).
     color_t specular;               ///< Specular colour; reserved, not used yet.
     sr_fixed_t shininess;           ///< Specular exponent; reserved, not used yet.
@@ -373,11 +373,6 @@ static inline void color_zrgbuv(sr_pixel_t* color_buffer, sr_fixed_t* z_buffer, 
     g /= 255;
     b /= 255;
 
-    color_t ambient = material->ambient;
-    r += ambient.r * 255;
-    g += ambient.g * 255;
-    b += ambient.b * 255;
-
     *color_buffer = sr_pack_pixel_fixed(r, g, b);
 }
 
@@ -565,24 +560,27 @@ static inline void shade(sr_fixed_t *color, const light_t* light, const material
     sr_fixed_t NdotL = SR_FIXED_DOT3(N, L);
     if (NdotL < 0) NdotL = 0;
 
+    // Ambient is modulated by the vertex colour, as diffuse is (as with OpenGL's
+    // GL_COLOR_MATERIAL in its default GL_AMBIENT_AND_DIFFUSE mode, and the PS1's GTE).
+    color_t ambient = material->ambient;
+    ambient.r *= rgba[0];
+    ambient.g *= rgba[1];
+    ambient.b *= rgba[2];
+
     sr_fixed_t r;
     sr_fixed_t g;
     sr_fixed_t b;
     if (material->diffuse_map != NULL)
     {
-        // Diffuse is coming from a texture; just shade vertex colors and defer full lighting to the per-pixel calculations
-        r = NdotL * (sr_fixed_t)rgba[0];
-        g = NdotL * (sr_fixed_t)rgba[1];
-        b = NdotL * (sr_fixed_t)rgba[2];
+        // Diffuse is coming from a texture; light the vertex colour here and modulate the
+        // whole of it (ambient included) by the texel per pixel.
+        r = ambient.r + NdotL * (sr_fixed_t)rgba[0];
+        g = ambient.g + NdotL * (sr_fixed_t)rgba[1];
+        b = ambient.b + NdotL * (sr_fixed_t)rgba[2];
     }
     else
     {
         // Diffuse is constant; do the full lighting per vertex
-        color_t ambient = material->ambient;
-        ambient.r *= 255;
-        ambient.g *= 255;
-        ambient.b *= 255;
-
         color_t diffuse = material->diffuse;
         diffuse.r *= rgba[0];
         diffuse.g *= rgba[1];
