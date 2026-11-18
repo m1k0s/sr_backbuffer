@@ -170,17 +170,29 @@ namespace Editor
 			return null;
 		}
 	
-		private static void AddSimpleMesh(MeshFilter mf, Transform t, SimpleMesh mesh) 
-		{	
+		// Unity's left-handed space to mesh_3d's right-handed one: mirror z. This undoes
+		// Unity's own conversion when it imports a right-handed model, so the export matches
+		// the source model, facing the same way.
+		private static Vector3 ToRightHanded(Vector3 v)
+		{
+			return new Vector3(v.x, v.y, -v.z);
+		}
+
+		private static void AddSimpleMesh(MeshFilter mf, Transform t, SimpleMesh mesh)
+		{
 			Mesh m = mf.sharedMesh;
 			if (m == null) return;
 
+			// Unity is left-handed (it mirrors z when it imports a right-handed model) and its
+			// front faces are clockwise. sr_backbuffer's mesh_3d is right-handed and y-up, as
+			// in OpenGL, with counter-clockwise front faces, so mirror z back (positions and
+			// normals) and reverse each triangle (see the triangle loop below).
 			int vertexLookupStartIndex = VertexLookup.Count;
 			var vertices = m.vertices;
 			{
 				for (int index = 0; index < vertices.Length; ++index)
 				{
-					var v = t.TransformPoint(vertices[index]);
+					var v = ToRightHanded(t.TransformPoint(vertices[index]));
 					if (mesh.VertexPool.TryGetValue(v, out var lookup))
 					{
 						VertexLookup.Add(index + vertexLookupStartIndex, lookup);
@@ -201,7 +213,7 @@ namespace Editor
 				Debug.Assert(normals.Length == vertices.Length);
 				for (int index = 0; index < vertices.Length; ++index)
 				{
-					var v = t.TransformDirection(normals[index]);
+					var v = ToRightHanded(t.TransformDirection(normals[index]));
 					if (mesh.NormalPool.TryGetValue(v, out var lookup))
 					{
 						NormalLookup.Add(index + normalLookupStartIndex, lookup);
@@ -216,7 +228,7 @@ namespace Editor
 			}
 			else
 			{
-				var v = t.TransformDirection(Vector3.forward);
+				var v = ToRightHanded(t.TransformDirection(Vector3.forward));
 				if (mesh.NormalPool.TryGetValue(v, out var lookup))
 				{
 					for (int index = 0; index < vertices.Length; ++index)
@@ -347,9 +359,12 @@ namespace Editor
 				int[] triangles = m.GetTriangles(index);
 				s.Strips.Capacity = s.Strips.Count + triangles.Length;
 				s.StripLengths.Capacity = s.StripLengths.Count + triangles.Length / 3;
+				// With z mirrored back, Unity's triangles are clockwise in the right-handed space;
+				// emit each one as vertices 0, 2, 1 so its front face is counter-clockwise.
+				int[] order = { 0, 2, 1 };
 				for (int i = 0; i < triangles.Length; i += 3)
 				{
-					for (int j = 0; j < 3; ++j)
+					foreach (int j in order)
 					{
 						int tri = triangles[i + j] + vertexLookupStartIndex;
 						var v = new SimpleMesh.Submesh.Vertex
