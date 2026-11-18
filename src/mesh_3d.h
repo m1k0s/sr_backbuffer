@@ -172,12 +172,13 @@ typedef struct
 /**
  *  Initialises a perspective projection matrix.
  *  @param m        the matrix to initialise.
- *  @param fovy     the vertical field of view, in degrees.
+ *  @param fovy     the vertical field of view, in degrees: the angle between the top and
+ *                  bottom edges of the viewport, in (0, 180).
  *  @param aspect   the viewport aspect ratio (width / height).
  *  @param near     the distance to the near plane (positive).
  *  @param far      the distance to the far plane (positive, greater than near).
- *  @note The X/Y scale is 2 * near * cot(fovy / 2), so the visible extent depends on near as
- *  well as on fovy.
+ *  @note near and far only set the depth elements, which render_mesh() doesn't use; the
+ *  visible extent depends on fovy and aspect alone.
  */
 void perspective_projection_matrix_init(perspective_projection_matrix_t* m, sr_fixed_t fovy, sr_fixed_t aspect, sr_fixed_t near, sr_fixed_t far);
 
@@ -454,23 +455,25 @@ static void interpolate_scanline_zrgbuv(sr_backbuffer_t* backbuffer, int16_t x0,
 
 void perspective_projection_matrix_init(perspective_projection_matrix_t* m, sr_fixed_t fovy, sr_fixed_t aspect, sr_fixed_t near, sr_fixed_t far)
 {
+    assert(m != NULL);
+
     sr_fixed_t sina;
     sr_fixed_t cosa;
-    sr_maths_trig(fovy >> 1, &sina, &cosa);
+    sr_maths_trig(fovy / 2, &sina, &cosa);
     assert(sina != 0);
     assert(cosa != 0);
 
-    sr_fixed_t near2 = near << 1;
     sr_fixed_t d = far - near;
 
-    // Perspective projection 4x4 matrices are special; we only need 4 elements
-    m->m11 = SR_FIXED_DIV(SR_FIXED_MUL(near2, cosa), sina);
+    // Perspective projection 4x4 matrices are special; we only need 4 elements.
+    // The Y scale is cot(fovy / 2): a point on the top edge of the view has y / -z = tan(fovy / 2).
+    m->m11 = SR_FIXED_DIV(cosa, sina);
     assert(aspect != 0);
     m->m00 = SR_FIXED_DIV(m->m11, aspect);
     assert(d != 0);
     m->m22 = SR_FIXED_DIV(-(far + near), d);
     sr_fixed_t far_near = SR_FIXED_MUL(far, near);
-    m->m32 = SR_FIXED_DIV(-(far_near << 1), d);
+    m->m32 = SR_FIXED_DIV(-(far_near * 2), d);
 }
 
 static inline sr_fixed_t projected_clamp(int64_t n)
