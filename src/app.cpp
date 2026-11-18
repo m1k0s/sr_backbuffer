@@ -23,7 +23,7 @@
 #endif
 
 const sr_font_t* font = proggy_clean_8pt_7b();
-const sr_display_rotation_t display_rotation = sr_display_rotation_90;
+const sr_display_rotation_t display_rotation = sr_display_rotation_270;
 static sr_display_t* display = nullptr;
 static sr_backbuffer_t* bitmap = nullptr;
 static sr_backbuffer_t* pixmap = nullptr;
