@@ -21,9 +21,10 @@ extern "C" {
  *  correct colour and texture interpolation, and a caller-supplied z-buffer (which holds
  *  1/z, so that depth testing needs no per-pixel division).
  *
- *  View space is right-handed: +x right, +y down the screen, and the camera looks down -z,
- *  so everything drawn must lie in front of the eye (z below the eye's z). There is no near
- *  plane clipping.
+ *  View space is right-handed, as in OpenGL: +x right, +y up the screen, and the camera
+ *  looks down -z, so everything drawn must lie in front of the eye (z below the eye's z).
+ *  Front faces are counter-clockwise as seen from the camera. There is no near plane
+ *  clipping.
  *
  *  Single-header: define MESH_3D_IMPLEMENTATION before including this file in exactly one
  *  translation unit.
@@ -93,7 +94,8 @@ typedef struct
  *  two vertices swapped so the whole strip keeps the winding of the first one
  *  (s0 s1 s2, s2 s1 s3, s2 s3 s4, s4 s3 s5, ...). A strip of 3 is a single triangle.
  *
- *  Triangles whose (v1 - v0) x (v2 - v0), taken in that order, faces away from the camera are culled.
+ *  Triangles whose (v1 - v0) x (v2 - v0), taken in that order, faces away from the camera are culled:
+ *  front faces are counter-clockwise as seen from the camera.
  */
 typedef struct
 {
@@ -521,7 +523,8 @@ static inline void camera_project_point(sr_fixed_t* result, const camera_t* came
 
     sr_fixed_t one_over_z = projected_clamp(((int64_t)1 << (SR_FIXED_SHIFT * 2 + MESH_3D_ONE_OVER_Z_SHIFT)) / w);
     result[0] = project_coordinate(scale_x, point_x, w, one_over_z, camera->half_width);
-    result[1] = project_coordinate(scale_y, point_y, w, one_over_z, camera->half_height);
+    // View-space +y is up, and screen y grows downwards
+    result[1] = project_coordinate(-scale_y, point_y, w, one_over_z, camera->half_height);
     result[2] = one_over_z;
 }
 
