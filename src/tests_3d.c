@@ -51,7 +51,9 @@ void test_3d(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_f
     render_cube(backbuffer, z_buffer, &camera, &light, sina, cosa);
     camera.eye[0] = 0;
     camera.eye[1] += SR_FIXED_1;
+    camera.eye[2] -= SR_FIXED_1;
     render_crash(backbuffer, z_buffer, &camera, &light, sina, cosa);
+    camera.eye[2] += SR_FIXED_1;
     camera.eye[1] -= SR_FIXED_1;
 }
 
