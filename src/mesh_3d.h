@@ -627,7 +627,8 @@ static inline void assemble_vertex(sr_fixed_t* vertex, const vertex_t* v, const 
     vertex[1] = V[1];
     vertex[MESH_3D_VERTEX_Z] = one_over_z;
 
-    shade(&vertex[MESH_3D_VERTEX_COLOR], light, material, N, C, one_over_z);
+    // Colour/z is not scaled, so it uses the unscaled 1/z
+    shade(&vertex[MESH_3D_VERTEX_COLOR], light, material, N, C, one_over_z >> MESH_3D_ONE_OVER_Z_SHIFT);
 
     if (material->diffuse_map != NULL)
     {
@@ -714,6 +715,8 @@ void render_mesh(sr_backbuffer_t* backbuffer, sr_fixed_t* z_buffer, const camera
         T[2] -= camera->eye[2];
         sr_fixed_t* V = &projected_positions[i];
         camera_project_point(V, camera, T);
+        // Interpolate 1/z scaled up for precision (see MESH_3D_ONE_OVER_Z_SHIFT).
+        V[2] *= 1 << MESH_3D_ONE_OVER_Z_SHIFT;
         // Update bounds (each test on its own: a vertex can lower the minimum and still be the maximum)
         if (V[0] < min_x) { min_x = V[0]; }
         if (V[0] > max_x) { max_x = V[0]; }
