@@ -115,7 +115,7 @@ typedef struct
     uint16_t position_count;        ///< Number of entries in positions (3 per position).
     const sr_fixed_t* normals;      ///< Unit-length normals, x y z per vertex.
     uint16_t normal_count;          ///< Number of entries in normals (3 per normal).
-    const uint16_t* texcoords0;     ///< Texture coordinates, u v per vertex, 0..65535 for 0..1 (see SR_NORMALIZED_FLOAT_TO_UINT16).
+    const uint16_t* texcoords0;     ///< Texture coordinates, u v per vertex, 0..65535 for 0..1 (see SR_NORMALIZED_FLOAT_TO_UINT16). May be NULL if no submesh has a textured material.
     uint16_t texcoords0_count;      ///< Number of entries in texcoords0 (2 per coordinate).
     const uint8_t* colors;          ///< Vertex colours, r g b a per vertex, 0..255; alpha is not used.
     uint16_t colors_count;          ///< Number of entries in colors (4 per colour).
@@ -256,6 +256,15 @@ void render_mesh(sr_backbuffer_t* backbuffer, sr_fixed_t* z_buffer, const camera
 #define MESH_3D_NORMAL_SIZE 3
 #define MESH_3D_TEXCOORD_SIZE 2
 #define MESH_3D_COLOR_SIZE 4
+
+// The vertices handed to sr_interpolate_triangle are { x, y, 1/z, r, g, b, u, v }; an
+// untextured material stops at b, so u and v are neither set up nor interpolated.
+#define MESH_3D_VERTEX_Z 2
+#define MESH_3D_VERTEX_COLOR 3
+#define MESH_3D_VERTEX_TEXCOORD 6
+#define MESH_3D_VERTEX_SIZE_ZRGB 6
+#define MESH_3D_VERTEX_SIZE_ZRGBUV 8
+
 #if MESH_3D_DEBUG_STRIPS || MESH_3D_DEBUG_VERTICES || MESH_3D_DEBUG_CLIP
 #include <stdio.h>
 #include <string.h>
@@ -601,6 +610,33 @@ static inline bool front_facing(const sr_fixed_t* V0, const sr_fixed_t* V1, cons
     return (int64_t)(int32_t)N[0] * V0[0] + (int64_t)(int32_t)N[1] * V0[1] + (int64_t)(int32_t)N[2] * V0[2] < 0;
 }
 
+// Fills in a vertex for sr_interpolate_triangle: the projected position, the lit colour
+// and, for a textured material, the texture coordinate.
+static inline void assemble_vertex(sr_fixed_t* vertex, const vertex_t* v, const mesh_t* mesh, const sr_fixed_t* projected_positions, const sr_fixed_t* transformed_normals, const light_t* light, const material_t* material)
+{
+    assert(v->position * MESH_3D_POSITION_SIZE < mesh->position_count);
+    const sr_fixed_t* V = &projected_positions[v->position * MESH_3D_POSITION_SIZE];
+    assert(v->normal * MESH_3D_NORMAL_SIZE < mesh->normal_count);
+    const sr_fixed_t* N = &transformed_normals[v->normal * MESH_3D_NORMAL_SIZE];
+    assert(mesh->colors != NULL);
+    assert(v->color * MESH_3D_COLOR_SIZE < mesh->colors_count);
+    const uint8_t* C = &mesh->colors[v->color * MESH_3D_COLOR_SIZE];
+
+    sr_fixed_t one_over_z = V[MESH_3D_VERTEX_Z];
+    vertex[0] = V[0];
+    vertex[1] = V[1];
+    vertex[MESH_3D_VERTEX_Z] = one_over_z;
+
+    shade(&vertex[MESH_3D_VERTEX_COLOR], light, material, N, C, one_over_z);
+
+    if (material->diffuse_map != NULL)
+    {
+        assert(mesh->texcoords0 != NULL);
+        assert(v->texcoord0 * MESH_3D_TEXCOORD_SIZE < mesh->texcoords0_count);
+        uv(&vertex[MESH_3D_VERTEX_TEXCOORD], &mesh->texcoords0[v->texcoord0 * MESH_3D_TEXCOORD_SIZE], one_over_z);
+    }
+}
+
 void z_buffer_clear(sr_fixed_t* z_buffer, size_t count)
 {
     assert(z_buffer != NULL);
@@ -641,6 +677,7 @@ void render_mesh(sr_backbuffer_t* backbuffer, sr_fixed_t* z_buffer, const camera
     assert(backbuffer != NULL);
     assert(z_buffer != NULL);
     assert(camera != NULL);
+    assert(light != NULL);
     assert(mesh != NULL);
 
     if (sr_scissor_is_empty(backbuffer)) { return; }
@@ -653,27 +690,13 @@ void render_mesh(sr_backbuffer_t* backbuffer, sr_fixed_t* z_buffer, const camera
     const uint32_t normal_entries = (uint32_t)(mesh->normal_count / MESH_3D_NORMAL_SIZE) * MESH_3D_NORMAL_SIZE;
     if (position_entries == 0) { return; }
 
-    const uint16_t color_size = 4;
-
-    // The vertex size that we need to produce, ultimately needs to make sense for
-    // the scanline interpolator that will be used;
-    // interpolate_scanline_zrgbuv expects 1 sr_fixed_t for z, 3 for color & 2 for texcoord.
-    const uint16_t projected_position_size = 3;
-    const uint16_t projected_position_offset = 0;
-    const uint16_t shaded_color_size = 3;
-    const uint16_t shaded_color_offset = projected_position_offset + projected_position_size;
-    const uint16_t texcoord0_size = 2;
-    const uint16_t texcoord0_offset = shaded_color_offset + shaded_color_size;
-    const uint16_t mesh_vertex_size = projected_position_size + shaded_color_size + texcoord0_size;
-
-    // View-space positions, one assembled vertex per position and rotated normals, back
-    // to back. Trading off memory for speed: every triangle that shares a position or a
-    // normal reuses them.
-    const uint32_t vertex_entries = position_entries / MESH_3D_POSITION_SIZE * mesh_vertex_size;
-    sr_fixed_t* transformed_positions = mesh_scratch_reserve((size_t)position_entries + vertex_entries + normal_entries, backbuffer->allocator);
+    // View-space positions, projected positions ({ x, y, 1/z }, so the same size) and
+    // rotated normals, back to back. Trading off memory for speed: every triangle that
+    // shares a position or a normal reuses them.
+    sr_fixed_t* transformed_positions = mesh_scratch_reserve((size_t)position_entries * 2 + normal_entries, backbuffer->allocator);
     if (transformed_positions == NULL) { return; }
-    sr_fixed_t* vertices = transformed_positions + position_entries;
-    sr_fixed_t* transformed_normals = vertices + vertex_entries;
+    sr_fixed_t* projected_positions = transformed_positions + position_entries;
+    sr_fixed_t* transformed_normals = projected_positions + position_entries;
 
     // Bounds of the projected positions
     sr_fixed_t min_x = SR_FIXED_MAX;
@@ -681,17 +704,16 @@ void render_mesh(sr_backbuffer_t* backbuffer, sr_fixed_t* z_buffer, const camera
     sr_fixed_t max_x = -SR_FIXED_MAX;
     sr_fixed_t max_y = -SR_FIXED_MAX;
 
-    for (uint32_t i = 0, j = 0; i < position_entries; i += MESH_3D_POSITION_SIZE, j += mesh_vertex_size)
+    for (uint32_t i = 0; i < position_entries; i += MESH_3D_POSITION_SIZE)
     {
-        rotate_y(&transformed_positions[i], &mesh->positions[i], sina, cosa);
+        sr_fixed_t* T = &transformed_positions[i];
+        rotate_y(T, &mesh->positions[i], sina, cosa);
         // Poor man's view matrix
-        transformed_positions[i + 0] -= camera->eye[0];
-        transformed_positions[i + 1] -= camera->eye[1];
-        transformed_positions[i + 2] -= camera->eye[2];
-        sr_fixed_t* V = &vertices[j + projected_position_offset];
-        camera_project_point(V, camera, &transformed_positions[i]);
-        // Interpolate 1/z scaled up for precision (see MESH_3D_ONE_OVER_Z_SHIFT).
-        V[2] *= 1 << MESH_3D_ONE_OVER_Z_SHIFT;
+        T[0] -= camera->eye[0];
+        T[1] -= camera->eye[1];
+        T[2] -= camera->eye[2];
+        sr_fixed_t* V = &projected_positions[i];
+        camera_project_point(V, camera, T);
         // Update bounds (each test on its own: a vertex can lower the minimum and still be the maximum)
         if (V[0] < min_x) { min_x = V[0]; }
         if (V[0] > max_x) { max_x = V[0]; }
@@ -729,7 +751,12 @@ void render_mesh(sr_backbuffer_t* backbuffer, sr_fixed_t* z_buffer, const camera
         if (material == NULL) { continue; }
         context.material = material;
 
-        sr_interpolate_scanline_t interpolate_scanline = material->diffuse_map != NULL ? &interpolate_scanline_zrgbuv : &interpolate_scanline_zrgb;
+        // The vertex size has to make sense for the scanline interpolator:
+        // interpolate_scanline_zrgb expects 1 sr_fixed_t for 1/z and 3 for color after x and y,
+        // interpolate_scanline_zrgbuv 2 more for the texcoord.
+        const bool textured = material->diffuse_map != NULL;
+        sr_interpolate_scanline_t interpolate_scanline = textured ? &interpolate_scanline_zrgbuv : &interpolate_scanline_zrgb;
+        const uint16_t vertex_size = textured ? MESH_3D_VERTEX_SIZE_ZRGBUV : MESH_3D_VERTEX_SIZE_ZRGB;
 
         for (uint16_t i = 0, j = 0; i < submesh->strip_lengths_count; ++i)
         {
@@ -741,72 +768,55 @@ void render_mesh(sr_backbuffer_t* backbuffer, sr_fixed_t* z_buffer, const camera
             assert(j < submesh->strips_count); const vertex_t* v2 = &submesh->strips[j];
             bool odd = false;
 
+            // A triangle shares two vertices with the one before it in the strip. Each
+            // vertex keeps its assembled (lit) form in one of three slots for as long as
+            // it is part of the current triangle, so it is assembled once, and only if a
+            // triangle it belongs to gets drawn.
+            sr_fixed_t slots[3][MESH_3D_VERTEX_SIZE_ZRGBUV];
+            sr_fixed_t* s0 = slots[0];
+            sr_fixed_t* s1 = slots[1];
+            sr_fixed_t* s2 = slots[2];
+            bool assembled0 = false;
+            bool assembled1 = false;
+            bool assembled2 = false;
+
             for (strip_length -= 3; strip_length >= 0; --strip_length)
             {
                 assert(v0->position * MESH_3D_POSITION_SIZE < mesh->position_count);
-                const sr_fixed_t* V0_ = &transformed_positions[v0->position * MESH_3D_POSITION_SIZE];
+                const sr_fixed_t* V0 = &transformed_positions[v0->position * MESH_3D_POSITION_SIZE];
                 assert(v1->position * MESH_3D_POSITION_SIZE < mesh->position_count);
-                const sr_fixed_t* V1_ = &transformed_positions[v1->position * MESH_3D_POSITION_SIZE];
+                const sr_fixed_t* V1 = &transformed_positions[v1->position * MESH_3D_POSITION_SIZE];
                 assert(v2->position * MESH_3D_POSITION_SIZE < mesh->position_count);
-                const sr_fixed_t* V2_ = &transformed_positions[v2->position * MESH_3D_POSITION_SIZE];
+                const sr_fixed_t* V2 = &transformed_positions[v2->position * MESH_3D_POSITION_SIZE];
 
                 // Backface culling
-                if (front_facing(V0_, V1_, V2_))
+                if (front_facing(V0, V1, V2))
                 {
-                    assert(v0->normal * MESH_3D_NORMAL_SIZE < mesh->normal_count);
-                    const sr_fixed_t* N0 = &transformed_normals[v0->normal * MESH_3D_NORMAL_SIZE];
-                    assert(v1->normal * MESH_3D_NORMAL_SIZE < mesh->normal_count);
-                    const sr_fixed_t* N1 = &transformed_normals[v1->normal * MESH_3D_NORMAL_SIZE];
-                    assert(v2->normal * MESH_3D_NORMAL_SIZE < mesh->normal_count);
-                    const sr_fixed_t* N2 = &transformed_normals[v2->normal * MESH_3D_NORMAL_SIZE];
+                    if (!assembled0) { assemble_vertex(s0, v0, mesh, projected_positions, transformed_normals, light, material); assembled0 = true; }
+                    if (!assembled1) { assemble_vertex(s1, v1, mesh, projected_positions, transformed_normals, light, material); assembled1 = true; }
+                    if (!assembled2) { assemble_vertex(s2, v2, mesh, projected_positions, transformed_normals, light, material); assembled2 = true; }
 
-                    assert(v0->color * color_size < mesh->colors_count);
-                    const uint8_t* C0 = &mesh->colors[v0->color * color_size];
-                    assert(v1->color * color_size < mesh->colors_count);
-                    const uint8_t* C1 = &mesh->colors[v1->color * color_size];
-                    assert(v2->color * color_size < mesh->colors_count);
-                    const uint8_t* C2 = &mesh->colors[v2->color * color_size];
-
-                    assert(v0->texcoord0 * texcoord0_size < mesh->texcoords0_count);
-                    const uint16_t* UV0 = &mesh->texcoords0[v0->texcoord0 * texcoord0_size];
-                    assert(v1->texcoord0 * texcoord0_size < mesh->texcoords0_count);
-                    const uint16_t* UV1 = &mesh->texcoords0[v1->texcoord0 * texcoord0_size];
-                    assert(v2->texcoord0 * texcoord0_size < mesh->texcoords0_count);
-                    const uint16_t* UV2 = &mesh->texcoords0[v2->texcoord0 * texcoord0_size];
-
-                    uint32_t i0 = (uint32_t)v0->position * mesh_vertex_size;
-                    uint32_t i1 = (uint32_t)v1->position * mesh_vertex_size;
-                    uint32_t i2 = (uint32_t)v2->position * mesh_vertex_size;
-
-                    // Projected position
-                    assert(i0 + projected_position_offset < vertex_entries);
-                    const sr_fixed_t* V0 = &vertices[i0 + projected_position_offset];
-                    sr_fixed_t one_over_z0 = V0[2];
-                    assert(i1 + projected_position_offset < vertex_entries);
-                    const sr_fixed_t* V1 = &vertices[i1 + projected_position_offset];
-                    sr_fixed_t one_over_z1 = V1[2];
-                    assert(i2 + projected_position_offset < vertex_entries);
-                    const sr_fixed_t* V2 = &vertices[i2 + projected_position_offset];
-                    sr_fixed_t one_over_z2 = V2[2];
-
-                    // Color (colour/z is not scaled, so it uses the unscaled 1/z)
-                    assert(i0 + shaded_color_offset < vertex_entries); shade(&vertices[i0 + shaded_color_offset], light, material, N0, C0, one_over_z0 >> MESH_3D_ONE_OVER_Z_SHIFT);
-                    assert(i1 + shaded_color_offset < vertex_entries); shade(&vertices[i1 + shaded_color_offset], light, material, N1, C1, one_over_z1 >> MESH_3D_ONE_OVER_Z_SHIFT);
-                    assert(i2 + shaded_color_offset < vertex_entries); shade(&vertices[i2 + shaded_color_offset], light, material, N2, C2, one_over_z2 >> MESH_3D_ONE_OVER_Z_SHIFT);
-
-                    // UV
-                    assert(i0 + texcoord0_offset < vertex_entries); uv(&vertices[i0 + texcoord0_offset], UV0, one_over_z0);
-                    assert(i1 + texcoord0_offset < vertex_entries); uv(&vertices[i1 + texcoord0_offset], UV1, one_over_z1);
-                    assert(i2 + texcoord0_offset < vertex_entries); uv(&vertices[i2 + texcoord0_offset], UV2, one_over_z2);
-
-                    sr_interpolate_triangle(backbuffer, checked, mesh_vertex_size, V0, V1, V2, interpolate_scanline, (sr_handle_t){ .ptr = (void*)&context });
+                    sr_interpolate_triangle(backbuffer, checked, vertex_size, s0, s1, s2, interpolate_scanline, (sr_handle_t){ .ptr = (void*)&context });
                 }
 
                 if (++j == submesh->strips_count) { break; }
                 // Tri-strip: each triangle is the previous two vertices plus the next one, with
                 // every other triangle's first two swapped to keep the winding consistent:
                 // s0 s1 s2, s2 s1 s3, s2 s3 s4, s4 s3 s5, ...
-                if (odd) { v1 = v2; } else { v0 = v2; }
+                // The vertex that drops out hands its slot to the new one.
+                if (odd)
+                {
+                    sr_fixed_t* free_slot = s1;
+                    v1 = v2; s1 = s2; assembled1 = assembled2;
+                    s2 = free_slot;
+                }
+                else
+                {
+                    sr_fixed_t* free_slot = s0;
+                    v0 = v2; s0 = s2; assembled0 = assembled2;
+                    s2 = free_slot;
+                }
+                assembled2 = false;
                 odd = !odd;
                 v2 = &submesh->strips[j];
             }
@@ -883,9 +893,9 @@ void render_mesh(sr_backbuffer_t* backbuffer, sr_fixed_t* z_buffer, const camera
     #endif
 
     #if MESH_3D_DEBUG_VERTICES
-    for (uint32_t i = 0, p = position_entries / MESH_3D_POSITION_SIZE, j = 0; i < p; ++i, j += mesh_vertex_size)
+    for (uint32_t i = 0, j = 0; j < position_entries; ++i, j += MESH_3D_POSITION_SIZE)
     {
-        sr_fixed_t* v = &vertices[j + projected_position_offset];
+        const sr_fixed_t* v = &projected_positions[j];
         int16_t x = SR_FIXED_TO_INT32(v[0]);
         int16_t y = SR_FIXED_TO_INT32(v[1]);
         sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, x - 1, y - 1, 3, 3, SR_PIXEL_WHITE);
