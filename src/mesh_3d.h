@@ -410,8 +410,8 @@ void z_buffer_clear(z_buffer_t* z_buffer);
 void render_mesh(sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera_t* camera, const light_t* light, const mesh_t* mesh, const transform_t* model);
 
 /**
- *  1 to build render_mesh() with profiling: it can be stopped after any stage, so that each
- *  stage's cost can be timed by difference, and it counts what it does. Define it the same
+ *  1 to build render_mesh() with staged profiling: it can be stopped after any stage, so that
+ *  each stage's cost can be timed by difference (as the perf suite does). Define it the same
  *  way for every translation unit (in the build flags); it costs nothing when 0.
  */
 #ifndef MESH_3D_PROFILE
@@ -427,31 +427,59 @@ typedef enum
 {
     mesh_3d_profile_transform = 0,  ///< Transform and project the vertices and rotate the normals.
     mesh_3d_profile_assemble,       ///< Also cull the triangles and assemble (light) their vertices.
-    mesh_3d_profile_rasterize,      ///< Also rasterize them, with a scanline function that only counts.
+    mesh_3d_profile_rasterize,      ///< Also rasterize them, with a scanline function that does nothing.
     mesh_3d_profile_depth,          ///< Also depth test and/or write the z-buffer (as each material does), without writing pixels.
     mesh_3d_profile_full,           ///< Everything, writing the pixels too (the default).
 } mesh_3d_profile_stage_t;
 
+extern mesh_3d_profile_stage_t mesh_3d_profile_stage;   ///< The stage render_mesh() stops after.
+
 /**
- *  What render_mesh() did (MESH_3D_PROFILE builds only). It only ever adds to the counts;
- *  reset them between measurements.
+ *  The pixels the depth stage passed: those that pass the depth test or have none, which
+ *  is what writing the pixels would write (MESH_3D_PROFILE builds only). It needs a count per
+ *  pixel, so it is only kept in that stage. It only ever adds up; reset it between
+ *  measurements.
+ */
+extern uint32_t mesh_3d_profile_written;
+#endif
+
+/**
+ *  1 to build render_mesh() with counters: what it does, counted as it renders, at the cost
+ *  of an addition per mesh, vertex or span (never per pixel). Reset them each frame with
+ *  mesh_3d_profile_counters_reset(). Define it the same way for every translation unit (in
+ *  the build flags); it costs nothing when 0.
+ */
+#ifndef MESH_3D_PROFILE_COUNTERS
+#define MESH_3D_PROFILE_COUNTERS 0
+#endif
+
+#if MESH_3D_PROFILE_COUNTERS
+/**
+ *  What render_mesh() did since the counters were last reset (MESH_3D_PROFILE_COUNTERS builds
+ *  only).
  */
 typedef struct
 {
-    uint32_t triangles;     ///< Triangles in the strips.
-    uint32_t front_facing;  ///< Triangles that passed back-face culling (and were drawn).
-    uint32_t spans;         ///< Spans drawn (counted in the rasterize stage only).
-    uint32_t pixels;        ///< Pixels drawn (counted in the rasterize stage only).
-    uint32_t textured;      ///< Of those, the pixels of textured materials.
-    uint32_t depth_passed;  ///< Pixels written: those that passed the depth test, or had none (counted in the depth stage only).
-    uint32_t depth_untested;   ///< Of those, the pixels of materials with depth testing off (counted in the depth stage only).
-    uint32_t depth_untouched;  ///< Of those, the pixels a depth-testing material drew where nothing had written depth, without reading it (counted in the depth stage only).
-    uint32_t segments_cleared; ///< z-buffer segments cleared (counted in the depth stage only).
-    uint32_t scanline_pixels[3][4]; ///< Pixels drawn by each scanline function, by [untextured, MESH_3D_TEXTURE_MODULATE, MESH_3D_TEXTURE_REPLACE][depth_mode] (counted in the rasterize stage only).
-} mesh_3d_profile_stats_t;
+    uint32_t meshes;            ///< render_mesh() calls.
+    uint32_t meshes_in_view;    ///< Of those, the meshes that weren't rejected whole (off the scissor).
+    uint32_t triangles;         ///< Triangles in the strips of the meshes in view.
+    uint32_t front_facing;      ///< Of those, the triangles that passed back-face culling (and were drawn).
+    uint32_t vertices;          ///< Vertices assembled (lit, for lit materials): once per strip that uses them.
+    uint32_t spans;             ///< Spans drawn.
+    uint32_t pixels;            ///< Pixels drawn (before any depth test).
+    uint32_t textured;          ///< Of those, the pixels of textured materials.
+    uint32_t untested;          ///< Of those, the pixels of materials with depth testing off.
+    uint32_t untouched;         ///< Of those, the pixels a depth-testing material drew where nothing had written depth: they passed without reading the z-buffer.
+    uint32_t segments_cleared;  ///< z-buffer segments cleared (see z_buffer_t).
+    uint32_t scanline_pixels[3][4]; ///< The pixels drawn by each scanline function, by [untextured, MESH_3D_TEXTURE_MODULATE, MESH_3D_TEXTURE_REPLACE][depth_mode].
+} mesh_3d_profile_counters_t;
 
-extern mesh_3d_profile_stage_t mesh_3d_profile_stage;   ///< The stage render_mesh() stops after.
-extern mesh_3d_profile_stats_t mesh_3d_profile_stats;   ///< The counts.
+extern mesh_3d_profile_counters_t mesh_3d_profile_counters; ///< The counters.
+
+/**
+ *  Resets the counters (MESH_3D_PROFILE_COUNTERS builds only); call it at the start of a frame.
+ */
+void mesh_3d_profile_counters_reset(void);
 #endif
 
 #ifdef  __cplusplus
@@ -546,8 +574,8 @@ typedef struct
 {
     z_buffer_t* z_buffer;
     const material_t* material;
-#if MESH_3D_PROFILE
-    uint32_t* scanline_pixels;      // The material's mesh_3d_profile_stats_t::scanline_pixels entry.
+#if MESH_3D_PROFILE_COUNTERS
+    uint32_t* scanline_pixels;      // The material's mesh_3d_profile_counters_t::scanline_pixels entry.
 #endif
 } interpolation_context_t;
 
@@ -598,11 +626,8 @@ static void z_buffer_clear_segments(z_buffer_t* z_buffer, int32_t y, uint32_t se
     const int shift = z_buffer->segment_shift;
     depth_t* row = z_buffer->depth + (size_t)z_buffer->width * (size_t)y;
     z_buffer->cleared[y] |= segments;
-#if MESH_3D_PROFILE
-    if (mesh_3d_profile_stage == mesh_3d_profile_depth)
-    {
-        mesh_3d_profile_stats.segments_cleared += (uint32_t)__builtin_popcount(segments);
-    }
+#if MESH_3D_PROFILE_COUNTERS
+    mesh_3d_profile_counters.segments_cleared += (uint32_t)__builtin_popcount(segments);
 #endif
     while (segments != 0)
     {
@@ -771,7 +796,7 @@ static MESH_3D_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, d
             if (depth_pass(z_buffer, one_over_z, test, write)) { ++passed; }
         }
 #if MESH_3D_PROFILE
-        mesh_3d_profile_stats.depth_passed += passed;
+        mesh_3d_profile_written += passed;
 #else
         (void)passed;
 #endif
@@ -853,8 +878,12 @@ static MESH_3D_ALWAYS_INLINE void interpolate_scanline_material(sr_backbuffer_t*
     assert(dx > 0);
     assert(a != NULL);
     assert(a_step != NULL);
-#if MESH_3D_PROFILE
-    if (!shade && !test) { mesh_3d_profile_stats.depth_untested += (uint32_t)dx; }
+#if MESH_3D_PROFILE_COUNTERS
+    ++mesh_3d_profile_counters.spans;
+    mesh_3d_profile_counters.pixels += (uint32_t)dx;
+    if (textured) { mesh_3d_profile_counters.textured += (uint32_t)dx; }
+    if (!test) { mesh_3d_profile_counters.untested += (uint32_t)dx; }
+    *context->scanline_pixels += (uint32_t)dx;
 #endif
 
     sr_pixel_t* color_buffer = (sr_pixel_t*)(backbuffer->buffer + backbuffer->pitch * y0 + sizeof(sr_pixel_t) * x0);
@@ -884,8 +913,8 @@ static MESH_3D_ALWAYS_INLINE void interpolate_scanline_material(sr_backbuffer_t*
     else if (untouched == touched)
     {
         // Nothing in front: every pixel passes.
-#if MESH_3D_PROFILE
-        if (!shade) { mesh_3d_profile_stats.depth_untouched += (uint32_t)dx; }
+#if MESH_3D_PROFILE_COUNTERS
+        mesh_3d_profile_counters.untouched += (uint32_t)dx;
 #endif
         interpolate_pixels(color_buffer, depth, dx, 0, n, a, a_step, material, textured, replace, false, false, shade);
     }
@@ -911,8 +940,8 @@ static MESH_3D_ALWAYS_INLINE void interpolate_scanline_material(sr_backbuffer_t*
             }
             else
             {
-#if MESH_3D_PROFILE
-                if (!shade) { mesh_3d_profile_stats.depth_untouched += (uint32_t)(end - x); }
+#if MESH_3D_PROFILE_COUNTERS
+                mesh_3d_profile_counters.untouched += (uint32_t)(end - x);
 #endif
                 interpolate_pixels(color_buffer + skip, depth + skip, (int16_t)(end - x), skip, n, a, a_step, material, textured, replace, false, false, shade);
             }
@@ -945,18 +974,23 @@ static const sr_interpolate_scanline_t interpolate_scanlines[3][4] = {
     { &interpolate_scanline_zuv, &interpolate_scanline_zuv_no_test, &interpolate_scanline_zuv_no_write, &interpolate_scanline_zuv_no_depth },
 };
 
+#if MESH_3D_PROFILE_COUNTERS
+mesh_3d_profile_counters_t mesh_3d_profile_counters;
+
+void mesh_3d_profile_counters_reset(void)
+{
+    memset(&mesh_3d_profile_counters, 0, sizeof(mesh_3d_profile_counters));
+}
+#endif
+
 #if MESH_3D_PROFILE
 mesh_3d_profile_stage_t mesh_3d_profile_stage = mesh_3d_profile_full;
-mesh_3d_profile_stats_t mesh_3d_profile_stats;
+uint32_t mesh_3d_profile_written;
 
-static void interpolate_scanline_count(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, uint16_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
+// The rasterize stage's scanline function: nothing, so that the stage times the rasterizer.
+static void interpolate_scanline_none(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, uint16_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
 {
-    (void)backbuffer; (void)y0; (void)n; (void)a; (void)a_step;
-    const interpolation_context_t* context = (const interpolation_context_t*)data.ptr;
-    ++mesh_3d_profile_stats.spans;
-    mesh_3d_profile_stats.pixels += (uint32_t)(x1 - x0);
-    if (context->material->diffuse_map != NULL) { mesh_3d_profile_stats.textured += (uint32_t)(x1 - x0); }
-    *context->scanline_pixels += (uint32_t)(x1 - x0);
+    (void)backbuffer; (void)x0; (void)y0; (void)x1; (void)n; (void)a; (void)a_step; (void)data;
 }
 
 // The depth stage: as each depth mode does, without shading.
@@ -1447,6 +1481,9 @@ static inline bool front_facing(const sr_fixed_t* V0, const sr_fixed_t* V1, cons
 // space: view space, or model space (see render_mesh).
 static inline void assemble_vertex(sr_fixed_t* vertex, const vertex_t* v, const mesh_t* mesh, const sr_fixed_t* projected_positions, const sr_fixed_t* normals, const light_t* light, const material_t* material)
 {
+#if MESH_3D_PROFILE_COUNTERS
+    ++mesh_3d_profile_counters.vertices;
+#endif
     assert(v->position * MESH_3D_POSITION_SIZE < mesh->position_count);
     const sr_fixed_t* V = &projected_positions[v->position * MESH_3D_POSITION_SIZE];
     sr_fixed_t one_over_z = V[MESH_3D_VERTEX_Z];
@@ -1557,6 +1594,10 @@ void render_mesh(sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera
     assert(mesh != NULL);
     assert(model != NULL);
 
+#if MESH_3D_PROFILE_COUNTERS
+    ++mesh_3d_profile_counters.meshes;
+#endif
+
     if (sr_scissor_is_empty(backbuffer)) { return; }
 
     // Model space to view space, and the light in view space, where the normals are lit.
@@ -1611,6 +1652,9 @@ void render_mesh(sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera
     if (left >= right || top >= bottom) { return; }
     // Nothing to draw if they are all outside the scissor
     if (right <= backbuffer->scissor_x0 || left > backbuffer->scissor_x1 || bottom <= backbuffer->scissor_y0 || top > backbuffer->scissor_y1) { return; }
+#if MESH_3D_PROFILE_COUNTERS
+    ++mesh_3d_profile_counters.meshes_in_view;
+#endif
     // The bounds can be far outside the int16_t range sr_scissor_check_rect takes. A side
     // that is outside the scissor is unchecked however far out it is, so bring each one
     // in to just outside.
@@ -1687,11 +1731,13 @@ void render_mesh(sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera
         const bool replace = textured && material->texture_blend == MESH_3D_TEXTURE_REPLACE;
         sr_interpolate_scanline_t interpolate_scanline = interpolate_scanlines[replace ? 2 : textured ? 1 : 0][material->depth_mode & (MESH_3D_DEPTH_TEST_OFF | MESH_3D_DEPTH_WRITE_OFF)];
         const uint16_t vertex_size = replace ? MESH_3D_VERTEX_SIZE_ZUV : textured ? MESH_3D_VERTEX_SIZE_ZRGBUV : MESH_3D_VERTEX_SIZE_ZRGB;
+#if MESH_3D_PROFILE_COUNTERS
+        context.scanline_pixels = &mesh_3d_profile_counters.scanline_pixels[replace ? 2 : textured ? 1 : 0][material->depth_mode & (MESH_3D_DEPTH_TEST_OFF | MESH_3D_DEPTH_WRITE_OFF)];
+#endif
         bool draw = true;
 #if MESH_3D_PROFILE
         draw = mesh_3d_profile_stage != mesh_3d_profile_assemble;
-        context.scanline_pixels = &mesh_3d_profile_stats.scanline_pixels[replace ? 2 : textured ? 1 : 0][material->depth_mode & (MESH_3D_DEPTH_TEST_OFF | MESH_3D_DEPTH_WRITE_OFF)];
-        if (mesh_3d_profile_stage == mesh_3d_profile_rasterize) { interpolate_scanline = &interpolate_scanline_count; }
+        if (mesh_3d_profile_stage == mesh_3d_profile_rasterize) { interpolate_scanline = &interpolate_scanline_none; }
         if (mesh_3d_profile_stage == mesh_3d_profile_depth) { interpolate_scanline = interpolate_scanlines_depth[material->depth_mode & (MESH_3D_DEPTH_TEST_OFF | MESH_3D_DEPTH_WRITE_OFF)]; }
 #endif
 
@@ -1726,14 +1772,14 @@ void render_mesh(sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera
                 assert(v2->position * MESH_3D_POSITION_SIZE < mesh->position_count);
                 const sr_fixed_t* V2 = &transformed_positions[v2->position * MESH_3D_POSITION_SIZE];
 
-#if MESH_3D_PROFILE
-                ++mesh_3d_profile_stats.triangles;
+#if MESH_3D_PROFILE_COUNTERS
+                ++mesh_3d_profile_counters.triangles;
 #endif
                 // Backface culling
                 if (front_facing(V0, V1, V2))
                 {
-#if MESH_3D_PROFILE
-                    ++mesh_3d_profile_stats.front_facing;
+#if MESH_3D_PROFILE_COUNTERS
+                    ++mesh_3d_profile_counters.front_facing;
 #endif
                     if (!assembled0) { assemble_vertex(s0, v0, mesh, projected_positions, lit_normals, light, material); assembled0 = true; }
                     if (!assembled1) { assemble_vertex(s1, v1, mesh, projected_positions, lit_normals, light, material); assembled1 = true; }

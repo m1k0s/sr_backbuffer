@@ -361,9 +361,13 @@ static void perf_z_buffer_clear(sr_backbuffer_t* backbuffer)
 }
 
 // Where a 3D scene's time goes (MESH_3D_PROFILE builds): each stage of render_mesh in
-// turn, the scene's z-buffer clear and 2D drawing included in every one, and what it draws.
+// turn, the scene's z-buffer clear and 2D drawing included in every one, and the pixels
+// the depth stage passes. And what one frame of it draws (MESH_3D_PROFILE_COUNTERS builds).
 static void perf_3d_breakdown(sr_backbuffer_t* backbuffer, const char* name, void (*op)(sr_backbuffer_t*, uint16_t))
 {
+    (void)backbuffer;
+    (void)name;
+    (void)op;
 #if MESH_3D_PROFILE
     static const struct { mesh_3d_profile_stage_t stage; const char* name; } stages[] = {
         { mesh_3d_profile_transform, "to transform" },
@@ -380,15 +384,20 @@ static void perf_3d_breakdown(sr_backbuffer_t* backbuffer, const char* name, voi
         perf_run(backbuffer, label, op, 1);
     }
 
-    memset(&mesh_3d_profile_stats, 0, sizeof(mesh_3d_profile_stats));
-    mesh_3d_profile_stage = mesh_3d_profile_rasterize;
-    op(backbuffer, 0);
+    mesh_3d_profile_written = 0;
     mesh_3d_profile_stage = mesh_3d_profile_depth;
     op(backbuffer, 0);
     mesh_3d_profile_stage = mesh_3d_profile_full;
-    const mesh_3d_profile_stats_t* stats = &mesh_3d_profile_stats;
-    perf_log("perf: %s counts: %d triangles, %d front facing, %d spans, %d pixels (%d textured), %d written (%d with no depth test, %d in untouched z segments), %d z segments cleared\n",
-        name, (int)stats->triangles / 2, (int)stats->front_facing / 2, (int)stats->spans, (int)stats->pixels, (int)stats->textured, (int)stats->depth_passed, (int)stats->depth_untested, (int)stats->depth_untouched, (int)stats->segments_cleared);
+    perf_log("perf: %s written: %d pixels (passed depth, or had no depth test)\n", name, (int)mesh_3d_profile_written);
+#endif
+
+#if MESH_3D_PROFILE_COUNTERS
+    mesh_3d_profile_counters_reset();
+    op(backbuffer, 0);
+    const mesh_3d_profile_counters_t* c = &mesh_3d_profile_counters;
+    perf_log("perf: %s counts: %d meshes (%d in view), %d triangles (%d front facing), %d vertices, %d spans, %d pixels (%d textured, %d with no depth test, %d in untouched z segments), %d z segments cleared\n",
+        name, (int)c->meshes, (int)c->meshes_in_view, (int)c->triangles, (int)c->front_facing, (int)c->vertices, (int)c->spans, (int)c->pixels,
+        (int)c->textured, (int)c->untested, (int)c->untouched, (int)c->segments_cleared);
 
     // Pixels by scanline function, the ones used only.
     static const char* const kinds[3] = { "zrgb", "zrgbuv", "zuv" };
@@ -399,7 +408,7 @@ static void perf_3d_breakdown(sr_backbuffer_t* backbuffer, const char* name, voi
     {
         for (int mode = 0; mode < 4; ++mode)
         {
-            const uint32_t pixels = stats->scanline_pixels[kind][mode];
+            const uint32_t pixels = c->scanline_pixels[kind][mode];
             if (pixels != 0 && length >= 0 && length < (int)sizeof(line))
             {
                 length += snprintf(line + length, sizeof(line) - (size_t)length, " %s%s %d,", kinds[kind], modes[mode], (int)pixels);
@@ -408,10 +417,6 @@ static void perf_3d_breakdown(sr_backbuffer_t* backbuffer, const char* name, voi
     }
     if (length > 0 && length < (int)sizeof(line) && line[length - 1] == ',') { line[length - 1] = '\0'; }
     perf_log("%s\n", line);
-#else
-    (void)backbuffer;
-    (void)name;
-    (void)op;
 #endif
 }
 
