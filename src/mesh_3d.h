@@ -428,6 +428,8 @@ typedef struct
     uint32_t pixels;        ///< Pixels drawn (counted in the rasterize stage only).
     uint32_t textured;      ///< Of those, the pixels of textured materials.
     uint32_t depth_passed;  ///< Pixels that passed the depth test (counted in the depth stage only).
+    uint32_t depth_untouched;  ///< Of the pixels that passed, those a depth-testing material drew where nothing had written depth, without reading it (counted in the depth stage only).
+    uint32_t segments_cleared; ///< z-buffer segments cleared (counted in the depth stage only).
 } mesh_3d_profile_stats_t;
 
 extern mesh_3d_profile_stage_t mesh_3d_profile_stage;   ///< The stage render_mesh() stops after.
@@ -572,6 +574,12 @@ static void z_buffer_clear_segments(z_buffer_t* z_buffer, int32_t y, uint32_t se
     const int shift = z_buffer->segment_shift;
     depth_t* row = z_buffer->depth + (size_t)z_buffer->width * (size_t)y;
     z_buffer->cleared[y] |= segments;
+#if MESH_3D_PROFILE
+    if (mesh_3d_profile_stage == mesh_3d_profile_depth)
+    {
+        mesh_3d_profile_stats.segments_cleared += (uint32_t)__builtin_popcount(segments);
+    }
+#endif
     while (segments != 0)
     {
         const int first = __builtin_ctz(segments);
@@ -806,6 +814,9 @@ static MESH_3D_ALWAYS_INLINE void interpolate_scanline_material(sr_backbuffer_t*
     else if (untouched == touched)
     {
         // Nothing in front: every pixel passes.
+#if MESH_3D_PROFILE
+        if (!shade) { mesh_3d_profile_stats.depth_untouched += (uint32_t)dx; }
+#endif
         interpolate_pixels(color_buffer, depth, dx, 0, n, a, a_step, material, textured, false, false, shade);
     }
     else
@@ -830,6 +841,9 @@ static MESH_3D_ALWAYS_INLINE void interpolate_scanline_material(sr_backbuffer_t*
             }
             else
             {
+#if MESH_3D_PROFILE
+                if (!shade) { mesh_3d_profile_stats.depth_untouched += (uint32_t)(end - x); }
+#endif
                 interpolate_pixels(color_buffer + skip, depth + skip, (int16_t)(end - x), skip, n, a, a_step, material, textured, false, false, shade);
             }
             x = end;

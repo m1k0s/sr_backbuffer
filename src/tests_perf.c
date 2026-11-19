@@ -81,7 +81,7 @@ static void perf_point(const sr_backbuffer_t* backbuffer, int32_t margin, bool c
 
 static void perf_log(const char* format, ...)
 {
-    char buffer[128];
+    char buffer[256];
     va_list args;
     va_start(args, format);
     vsnprintf(buffer, sizeof(buffer), format, args);
@@ -337,8 +337,16 @@ static void perf_op_z_buffer_clear(sr_backbuffer_t* backbuffer, uint16_t i)
     z_buffer_clear(perf_z_buffer);
 }
 
-// What a z-buffer clear costs on its own (test_3d and test_3d_scene do one each): only
-// resetting the masks, as clearing is lazy.
+static void perf_op_z_buffer_memset(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    (void)backbuffer;
+    (void)i;
+    memset(perf_z_buffer->depth, 0, sizeof(depth_t) * perf_z_buffer->width * perf_z_buffer->height);
+}
+
+// What a z-buffer clear costs on its own (test_3d and test_3d_scene do one each): the lazy
+// one, which only resets the masks, and clearing every depth for comparison (what the
+// segments being cleared as they are first written cost at most, together).
 static void perf_z_buffer_clear(sr_backbuffer_t* backbuffer)
 {
     if (perf_z_buffer == NULL)
@@ -348,6 +356,7 @@ static void perf_z_buffer_clear(sr_backbuffer_t* backbuffer)
     if (perf_z_buffer != NULL)
     {
         perf_run(backbuffer, "3d z_buffer_clear", &perf_op_z_buffer_clear, 1);
+        perf_run(backbuffer, "3d z_buffer memset", &perf_op_z_buffer_memset, 1);
     }
 }
 
@@ -378,8 +387,8 @@ static void perf_3d_breakdown(sr_backbuffer_t* backbuffer, const char* name, voi
     op(backbuffer, 0);
     mesh_3d_profile_stage = mesh_3d_profile_full;
     const mesh_3d_profile_stats_t* stats = &mesh_3d_profile_stats;
-    perf_log("perf: %s counts: %d triangles, %d front facing, %d spans, %d pixels (%d textured), %d passed depth\n",
-        name, (int)stats->triangles / 2, (int)stats->front_facing / 2, (int)stats->spans, (int)stats->pixels, (int)stats->textured, (int)stats->depth_passed);
+    perf_log("perf: %s counts: %d triangles, %d front facing, %d spans, %d pixels (%d textured), %d passed depth (%d without reading it), %d z segments cleared\n",
+        name, (int)stats->triangles / 2, (int)stats->front_facing / 2, (int)stats->spans, (int)stats->pixels, (int)stats->textured, (int)stats->depth_passed, (int)stats->depth_untouched, (int)stats->segments_cleared);
 #else
     (void)backbuffer;
     (void)name;
