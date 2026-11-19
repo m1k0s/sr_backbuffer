@@ -386,8 +386,9 @@ void z_buffer_clear(z_buffer_t* z_buffer);
  *  mesh's positions and normals, so there is nothing to gain from caching it. The light is
  *  turned into view space with it. Normals are transformed by the inverse transpose of the
  *  modelview's linear part, so they stay perpendicular to the surface under a non-uniform
- *  scale (and are then renormalised one by one; under a rotation and a uniform scale the
- *  matrix is normalised once).
+ *  scale (and are then renormalised one by one). Under a rotation and a uniform scale the
+ *  light is turned into model space instead, once, and the mesh's own normals are lit as
+ *  they are. A mesh whose materials are all MESH_3D_TEXTURE_REPLACE needs no normals.
  *
  *  Every vertex must be in front of the camera (no near plane clipping); triangles are
  *  clipped to the backbuffer's scissor. Meshes rendered into the same z-buffer between
@@ -1442,8 +1443,9 @@ static inline bool front_facing(const sr_fixed_t* V0, const sr_fixed_t* V1, cons
 }
 
 // Fills in a vertex for sr_interpolate_triangle: the projected position, the lit colour
-// and, for a textured material, the texture coordinate.
-static inline void assemble_vertex(sr_fixed_t* vertex, const vertex_t* v, const mesh_t* mesh, const sr_fixed_t* projected_positions, const sr_fixed_t* transformed_normals, const light_t* light, const material_t* material)
+// and, for a textured material, the texture coordinate. The normals are in the light's
+// space: view space, or model space (see render_mesh).
+static inline void assemble_vertex(sr_fixed_t* vertex, const vertex_t* v, const mesh_t* mesh, const sr_fixed_t* projected_positions, const sr_fixed_t* normals, const light_t* light, const material_t* material)
 {
     assert(v->position * MESH_3D_POSITION_SIZE < mesh->position_count);
     const sr_fixed_t* V = &projected_positions[v->position * MESH_3D_POSITION_SIZE];
@@ -1462,7 +1464,7 @@ static inline void assemble_vertex(sr_fixed_t* vertex, const vertex_t* v, const 
     }
 
     assert(v->normal * MESH_3D_NORMAL_SIZE < mesh->normal_count);
-    const sr_fixed_t* N = &transformed_normals[v->normal * MESH_3D_NORMAL_SIZE];
+    const sr_fixed_t* N = &normals[v->normal * MESH_3D_NORMAL_SIZE];
     assert(mesh->colors != NULL);
     assert(v->color * MESH_3D_COLOR_SIZE < mesh->colors_count);
     const uint8_t* C = &mesh->colors[v->color * MESH_3D_COLOR_SIZE];
@@ -1619,16 +1621,51 @@ void render_mesh(sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera
     // Update bounds check mask
     uint16_t checked = sr_scissor_check_rect(backbuffer, (int16_t)left, (int16_t)top, (int16_t)(right - left), (int16_t)(bottom - top));
 
-    sr_fixed_t normals[3][3];
-    const bool renormalize = normal_matrix(normals, &modelview);
-    for (uint32_t i = 0; i < normal_entries; i += MESH_3D_NORMAL_SIZE)
+    // The normals, as lighting needs them. A mesh whose materials are all unlit
+    // (MESH_3D_TEXTURE_REPLACE) needs none. Under a rotation and a uniform scale, the normal
+    // matrix is a rotation R, and (R n).L = n.(R^T L): the light goes into model space once,
+    // and the mesh's own normals are lit as they are, rather than each of them being
+    // transformed into view space. Otherwise each normal is transformed (and renormalised).
+    const sr_fixed_t* lit_normals = transformed_normals;
+    light_t model_light;
+    bool lit = false;
+    for (uint16_t i = 0; i < mesh->submeshes_count && !lit; ++i)
     {
-        sr_fixed_t* N = &transformed_normals[i];
-        const sr_fixed_t* n = &mesh->normals[i];
-        N[0] = transform_row(normals[0], n[0], n[1], n[2]);
-        N[1] = transform_row(normals[1], n[0], n[1], n[2]);
-        N[2] = transform_row(normals[2], n[0], n[1], n[2]);
-        if (renormalize) { normalize3(N); }
+        const material_t* material = mesh->submeshes[i].material;
+        lit = material != NULL && !(material->diffuse_map != NULL && material->texture_blend == MESH_3D_TEXTURE_REPLACE);
+    }
+    if (lit)
+    {
+        sr_fixed_t normals[3][3];
+        const bool renormalize = normal_matrix(normals, &modelview);
+        // MESH_3D_DEBUG_STRIPS draws the view-space normals.
+        if (!renormalize && !MESH_3D_DEBUG_STRIPS)
+        {
+            // The columns of R are the rows of R^T.
+            const sr_fixed_t* L = light->direction;
+            const sr_fixed_t column0[3] = { normals[0][0], normals[1][0], normals[2][0] };
+            const sr_fixed_t column1[3] = { normals[0][1], normals[1][1], normals[2][1] };
+            const sr_fixed_t column2[3] = { normals[0][2], normals[1][2], normals[2][2] };
+            model_light = *light;
+            model_light.direction[0] = transform_row(column0, L[0], L[1], L[2]);
+            model_light.direction[1] = transform_row(column1, L[0], L[1], L[2]);
+            model_light.direction[2] = transform_row(column2, L[0], L[1], L[2]);
+            normalize3(model_light.direction);
+            light = &model_light;
+            lit_normals = mesh->normals;
+        }
+        else
+        {
+            for (uint32_t i = 0; i < normal_entries; i += MESH_3D_NORMAL_SIZE)
+            {
+                sr_fixed_t* N = &transformed_normals[i];
+                const sr_fixed_t* n = &mesh->normals[i];
+                N[0] = transform_row(normals[0], n[0], n[1], n[2]);
+                N[1] = transform_row(normals[1], n[0], n[1], n[2]);
+                N[2] = transform_row(normals[2], n[0], n[1], n[2]);
+                if (renormalize) { normalize3(N); }
+            }
+        }
     }
 
 #if MESH_3D_PROFILE
@@ -1698,9 +1735,9 @@ void render_mesh(sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera
 #if MESH_3D_PROFILE
                     ++mesh_3d_profile_stats.front_facing;
 #endif
-                    if (!assembled0) { assemble_vertex(s0, v0, mesh, projected_positions, transformed_normals, light, material); assembled0 = true; }
-                    if (!assembled1) { assemble_vertex(s1, v1, mesh, projected_positions, transformed_normals, light, material); assembled1 = true; }
-                    if (!assembled2) { assemble_vertex(s2, v2, mesh, projected_positions, transformed_normals, light, material); assembled2 = true; }
+                    if (!assembled0) { assemble_vertex(s0, v0, mesh, projected_positions, lit_normals, light, material); assembled0 = true; }
+                    if (!assembled1) { assemble_vertex(s1, v1, mesh, projected_positions, lit_normals, light, material); assembled1 = true; }
+                    if (!assembled2) { assemble_vertex(s2, v2, mesh, projected_positions, lit_normals, light, material); assembled2 = true; }
 
                     if (draw)
                     {
