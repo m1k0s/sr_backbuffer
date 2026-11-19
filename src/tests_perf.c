@@ -89,6 +89,44 @@ static void perf_log(const char* format, ...)
     platform_log(buffer);
 }
 
+// The rasterizer's own costs: one triangle drawn over and over with a scanline function
+// that does nothing, so that what is timed is the triangle's setup and the rows it walks.
+// Timing it at several heights separates the cost per triangle from the cost per row.
+static sr_fixed_t perf_raster_vertex[3][2 + 6];
+static uint16_t perf_raster_n;
+
+static void perf_scanline_nothing(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, uint16_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
+{
+    (void)backbuffer; (void)x0; (void)y0; (void)x1; (void)n; (void)a; (void)a_step; (void)data;
+}
+
+static void perf_op_raster(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    (void)i;
+    sr_interpolate_triangle(backbuffer, SR_CLIP_CHECKED_NONE, perf_raster_n, perf_raster_vertex[0], perf_raster_vertex[1], perf_raster_vertex[2], &perf_scanline_nothing, (sr_handle_t){ .ptr = NULL });
+}
+
+// A triangle height rows tall and about 16 pixels wide, off the pixel grid, with n - 2
+// attributes on a plane. Clipped, half of its rows are above the scissor and it overhangs
+// the scissor's left side.
+static void perf_raster_triangle(const sr_backbuffer_t* backbuffer, uint16_t n, int16_t height, bool clipped)
+{
+    const int32_t cx = clipped ? backbuffer->scissor_x0 : (backbuffer->scissor_x0 + backbuffer->scissor_x1) / 2;
+    const int32_t top = clipped ? backbuffer->scissor_y0 - height / 2 : (backbuffer->scissor_y0 + backbuffer->scissor_y1 - height) / 2;
+    static const sr_fixed_t dx[3] = { SR_FLOAT_TO_FIXED(-7.7f), SR_FLOAT_TO_FIXED(8.2f), SR_FLOAT_TO_FIXED(0.1f) };
+    const sr_fixed_t dy[3] = { SR_FLOAT_TO_FIXED(0.4f), SR_FLOAT_TO_FIXED(0.6f), SR_INT32_TO_FIXED(height) + SR_FLOAT_TO_FIXED(0.3f) };
+    perf_raster_n = n;
+    for (int k = 0; k < 3; ++k)
+    {
+        perf_raster_vertex[k][0] = SR_INT32_TO_FIXED(cx) + dx[k];
+        perf_raster_vertex[k][1] = SR_INT32_TO_FIXED(top) + dy[k];
+        for (int j = 2; j < n; ++j)
+        {
+            perf_raster_vertex[k][j] = SR_INT32_TO_FIXED(17 * k + 5 * j);
+        }
+    }
+}
+
 static void perf_run(sr_backbuffer_t* backbuffer, const char* name, perf_op_t op, uint16_t shapes)
 {
     uint64_t best_ns = UINT64_MAX;
@@ -418,6 +456,22 @@ void test_perf(sr_display_t* display, sr_backbuffer_t* bitmap, sr_backbuffer_t* 
         perf_seed = 10u + t; perf_triangles(backbuffer, triangles[t].size, triangles[t].clipped);
         perf_run(backbuffer, triangles[t].flat, &perf_op_fill_triangle, PERF_SHAPES);
         perf_run(backbuffer, triangles[t].rgb, &perf_op_interpolate_triangle_rgb, PERF_SHAPES);
+    }
+
+    static const uint16_t raster_n[] = { 2, 5, 8 };
+    static const int16_t raster_height[] = { 1, 16, 64 };
+    for (uint16_t k = 0; k < sizeof(raster_n) / sizeof(raster_n[0]); ++k)
+    {
+        for (uint16_t h = 0; h < sizeof(raster_height) / sizeof(raster_height[0]); ++h)
+        {
+            for (int clipped = 0; clipped < 2; ++clipped)
+            {
+                char name[40];
+                snprintf(name, sizeof(name), "raster %d attr %d rows%s", raster_n[k] - 2, raster_height[h], clipped ? " clip" : "");
+                perf_raster_triangle(backbuffer, raster_n[k], raster_height[h], clipped != 0);
+                perf_run(backbuffer, name, &perf_op_raster, 1);
+            }
+        }
     }
 
     perf_image = pixmap;
