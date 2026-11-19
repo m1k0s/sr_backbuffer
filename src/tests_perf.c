@@ -1,0 +1,455 @@
+#include "tests.h"
+#include "platform.h"
+#include "mesh_3d.h"
+#include "fonts/proggy_clean_8pt_7b.h"
+#include "fonts/free_mono_9pt_7b.h"
+#include "fonts/minogram_6x10.h"
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+/*
+ * Performance suite: times the rasterizer's functions one at a time on fixed workloads,
+ * then each scene of the app's frame, a whole frame, and presenting it. The results go to
+ * platform_log() as one line each, between "perf: begin" and "perf: end", so the same
+ * build can be compared before and after a change (on the ESP32, read them off the serial
+ * port).
+ *
+ * Every workload is generated from a fixed seed, so two builds draw exactly the same
+ * shapes. Each benchmark draws its shapes over and over for PERF_TARGET_US, PERF_RUNS
+ * times, and reports the best run's time per shape (per call, for the scenes).
+ */
+
+#define PERF_SHAPES     64
+#define PERF_TARGET_US  100000u
+#define PERF_RUNS       3
+#define PERF_POLY_MAX   16
+
+typedef void (*perf_op_t)(sr_backbuffer_t* backbuffer, uint16_t index);
+
+static uint32_t perf_seed;
+static sr_display_t* perf_display;
+static sr_backbuffer_t* perf_image;
+static sr_backbuffer_t* perf_bitmap;
+static sr_backbuffer_t* perf_pixmap;
+static sr_fixed_t perf_sina;
+static sr_fixed_t perf_cosa;
+
+// The workload: one of these is filled in per benchmark.
+static int16_t perf_rect[PERF_SHAPES][4];                    // x, y, w, h (or cx, cy, r for arcs)
+static int16_t perf_tri[PERF_SHAPES][6];                     // integer vertices
+static sr_fixed_t perf_vertex[PERF_SHAPES][3][5];            // { x, y, r, g, b } vertices
+static int16_t perf_poly[PERF_SHAPES][PERF_POLY_MAX * 2];    // polygon coordinates
+static uint16_t perf_poly_count;                             // points per polygon
+static sr_pixel_argb_t perf_argb[PERF_SHAPES][4];            // tl, tr, bl, br
+static sr_pixel_t perf_color[PERF_SHAPES];
+static sr_fixed_t perf_angle[PERF_SHAPES][2];                // arc start and end
+
+static uint32_t perf_random(void)
+{
+    perf_seed = perf_seed * 1664525u + 1013904223u;
+    return perf_seed >> 8;
+}
+
+// A random integer in [lo, hi].
+static int32_t perf_range(int32_t lo, int32_t hi)
+{
+    return lo + (int32_t)(perf_random() % (uint32_t)(hi - lo + 1));
+}
+
+// A random point: inside the scissor (minus a margin), or anywhere up to the margin past
+// it when clipped.
+static void perf_point(const sr_backbuffer_t* backbuffer, int32_t margin, bool clipped, int32_t* x, int32_t* y)
+{
+    if (clipped)
+    {
+        *x = perf_range(backbuffer->scissor_x0 - margin, backbuffer->scissor_x1 + margin);
+        *y = perf_range(backbuffer->scissor_y0 - margin, backbuffer->scissor_y1 + margin);
+    }
+    else
+    {
+        // A shape too big to fit is centred on that axis.
+        int32_t x0 = backbuffer->scissor_x0 + margin;
+        int32_t x1 = backbuffer->scissor_x1 - margin;
+        int32_t y0 = backbuffer->scissor_y0 + margin;
+        int32_t y1 = backbuffer->scissor_y1 - margin;
+        *x = x0 <= x1 ? perf_range(x0, x1) : (backbuffer->scissor_x0 + backbuffer->scissor_x1) / 2;
+        *y = y0 <= y1 ? perf_range(y0, y1) : (backbuffer->scissor_y0 + backbuffer->scissor_y1) / 2;
+    }
+}
+
+static void perf_log(const char* format, ...)
+{
+    char buffer[128];
+    va_list args;
+    va_start(args, format);
+    vsnprintf(buffer, sizeof(buffer), format, args);
+    va_end(args);
+    platform_log(buffer);
+}
+
+static void perf_run(sr_backbuffer_t* backbuffer, const char* name, perf_op_t op, uint16_t shapes)
+{
+    uint64_t best_ns = UINT64_MAX;
+    for (int run = 0; run < PERF_RUNS; ++run)
+    {
+        uint32_t ops = 0;
+        uint32_t start = platform_micros();
+        uint32_t elapsed;
+        do
+        {
+            for (uint16_t i = 0; i < shapes; ++i)
+            {
+                op(backbuffer, i);
+            }
+            ops += shapes;
+            elapsed = platform_micros() - start;
+        } while (elapsed < PERF_TARGET_US);
+
+        uint64_t ns = (uint64_t)elapsed * 1000u / ops;
+        if (ns < best_ns) { best_ns = ns; }
+    }
+    perf_log("perf: %-24s %8d.%02d us\n", name, (int)(best_ns / 1000u), (int)(best_ns % 1000u / 10u));
+}
+
+// Workloads.
+
+static void perf_rects(const sr_backbuffer_t* backbuffer, int16_t w, int16_t h, bool clipped)
+{
+    for (uint16_t i = 0; i < PERF_SHAPES; ++i)
+    {
+        int32_t x;
+        int32_t y;
+        perf_point(backbuffer, (w > h ? w : h) / 2 + 1, clipped, &x, &y);
+        perf_rect[i][0] = (int16_t)(x - w / 2);
+        perf_rect[i][1] = (int16_t)(y - h / 2);
+        perf_rect[i][2] = w;
+        perf_rect[i][3] = h;
+        perf_color[i] = sr_pack_pixel((uint8_t)perf_random(), (uint8_t)perf_random(), (uint8_t)perf_random());
+    }
+}
+
+// Triangles with vertices within size of a centre; clipped ones overlap the scissor's edges.
+static void perf_triangles(const sr_backbuffer_t* backbuffer, int16_t size, bool clipped)
+{
+    for (uint16_t i = 0; i < PERF_SHAPES; ++i)
+    {
+        int32_t cx;
+        int32_t cy;
+        perf_point(backbuffer, clipped ? size / 2 : size + 1, clipped, &cx, &cy);
+        for (int k = 0; k < 3; ++k)
+        {
+            // Subpixel vertices for the interpolated triangles, whole pixels for the flat ones.
+            sr_fixed_t x = SR_INT32_TO_FIXED(cx - size) + (sr_fixed_t)(perf_random() % (uint32_t)SR_INT32_TO_FIXED(2 * size));
+            sr_fixed_t y = SR_INT32_TO_FIXED(cy - size) + (sr_fixed_t)(perf_random() % (uint32_t)SR_INT32_TO_FIXED(2 * size));
+            perf_vertex[i][k][0] = x;
+            perf_vertex[i][k][1] = y;
+            perf_vertex[i][k][2] = (sr_fixed_t)(perf_random() % (uint32_t)SR_FIXED_255);
+            perf_vertex[i][k][3] = (sr_fixed_t)(perf_random() % (uint32_t)SR_FIXED_255);
+            perf_vertex[i][k][4] = (sr_fixed_t)(perf_random() % (uint32_t)SR_FIXED_255);
+            perf_tri[i][2 * k] = (int16_t)SR_FIXED_TO_INT32(x);
+            perf_tri[i][2 * k + 1] = (int16_t)SR_FIXED_TO_INT32(y);
+        }
+        perf_color[i] = sr_pack_pixel((uint8_t)perf_random(), (uint8_t)perf_random(), (uint8_t)perf_random());
+    }
+}
+
+// Regular polygons (step 1) or stars (step 2, self-intersecting) of a given radius.
+static void perf_polygons(const sr_backbuffer_t* backbuffer, uint16_t points, uint16_t step, int16_t radius, bool clipped)
+{
+    perf_poly_count = points;
+    for (uint16_t i = 0; i < PERF_SHAPES; ++i)
+    {
+        int32_t cx;
+        int32_t cy;
+        perf_point(backbuffer, clipped ? radius / 2 : radius + 1, clipped, &cx, &cy);
+        sr_fixed_t start = SR_INT32_TO_FIXED((int32_t)(perf_random() % 360u));
+        for (uint16_t k = 0; k < points; ++k)
+        {
+            sr_fixed_t a = (start + SR_INT32_TO_FIXED(360) * (int32_t)((k * step) % points) / points) % SR_FIXED_360;
+            sr_fixed_t sina;
+            sr_fixed_t cosa;
+            sr_maths_trig(a, &sina, &cosa);
+            perf_poly[i][2 * k] = (int16_t)(cx + SR_FIXED_TO_INT32(cosa * radius));
+            perf_poly[i][2 * k + 1] = (int16_t)(cy + SR_FIXED_TO_INT32(sina * radius));
+        }
+        perf_color[i] = sr_pack_pixel((uint8_t)perf_random(), (uint8_t)perf_random(), (uint8_t)perf_random());
+    }
+}
+
+static void perf_arcs(const sr_backbuffer_t* backbuffer, int16_t radius, int32_t degrees, bool clipped)
+{
+    for (uint16_t i = 0; i < PERF_SHAPES; ++i)
+    {
+        int32_t cx;
+        int32_t cy;
+        perf_point(backbuffer, clipped ? radius / 2 : radius + 1, clipped, &cx, &cy);
+        perf_rect[i][0] = (int16_t)cx;
+        perf_rect[i][1] = (int16_t)cy;
+        perf_rect[i][2] = radius;
+        perf_angle[i][0] = SR_INT32_TO_FIXED((int32_t)(perf_random() % 360u));
+        perf_angle[i][1] = perf_angle[i][0] + SR_INT32_TO_FIXED(degrees);
+        perf_color[i] = sr_pack_pixel((uint8_t)perf_random(), (uint8_t)perf_random(), (uint8_t)perf_random());
+    }
+}
+
+// Corner colours: planar ones change the same way across the top as across the bottom.
+static void perf_corner_colors(bool planar, uint8_t alpha)
+{
+    for (uint16_t i = 0; i < PERF_SHAPES; ++i)
+    {
+        uint32_t a = (uint32_t)alpha << 24;
+        sr_pixel_argb_t left = a | (perf_random() & 0xffffffu);
+        sr_pixel_argb_t right = a | (perf_random() & 0xffffffu);
+        perf_argb[i][0] = left;
+        perf_argb[i][1] = right;
+        perf_argb[i][2] = planar ? left : (a | (perf_random() & 0xffffffu));
+        perf_argb[i][3] = planar ? right : (a | (perf_random() & 0xffffffu));
+    }
+}
+
+// Operations.
+
+static void perf_op_clear(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    (void)i;
+    sr_clear(backbuffer, SR_PIXEL_BLACK);
+}
+
+static void perf_op_fill_rect(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, perf_rect[i][0], perf_rect[i][1], perf_rect[i][2], perf_rect[i][3], perf_color[i]);
+}
+
+static void perf_op_fill_rect_rounded(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    sr_fill_rect_rounded(backbuffer, SR_CLIP_CHECKED_NONE, perf_rect[i][0], perf_rect[i][1], perf_rect[i][2], perf_rect[i][3], 12, perf_color[i]);
+}
+
+static void perf_op_fill_circle(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    sr_fill_circle(backbuffer, SR_CLIP_CHECKED_NONE, perf_rect[i][0], perf_rect[i][1], perf_rect[i][2], perf_rect[i][3], perf_color[i]);
+}
+
+static void perf_op_fill_triangle(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    const int16_t* t = perf_tri[i];
+    sr_fill_triangle(backbuffer, SR_CLIP_CHECKED_NONE, t[0], t[1], t[2], t[3], t[4], t[5], perf_color[i]);
+}
+
+static void perf_op_interpolate_triangle_rgb(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    sr_interpolate_triangle(backbuffer, SR_CLIP_CHECKED_NONE, 5, perf_vertex[i][0], perf_vertex[i][1], perf_vertex[i][2], &sr_interpolate_scanline_RGB, (sr_handle_t){ .ptr = NULL });
+}
+
+static void perf_op_draw_image(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    sr_draw_image(backbuffer, SR_CLIP_CHECKED_NONE, perf_rect[i][0], perf_rect[i][1], perf_rect[i][2], perf_rect[i][3], perf_image, SR_PIXEL_WHITE);
+}
+
+static void perf_op_fill_rect_multi_color(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    sr_fill_rect_multi_color(backbuffer, SR_CLIP_CHECKED_NONE, perf_rect[i][0], perf_rect[i][1], perf_rect[i][2], perf_rect[i][3], perf_argb[i][0], perf_argb[i][1], perf_argb[i][2], perf_argb[i][3]);
+}
+
+static void perf_op_fill_polygon(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    sr_fill_polygon(backbuffer, SR_CLIP_CHECKED_NONE, perf_poly[i], (uint16_t)(perf_poly_count * 2), perf_color[i]);
+}
+
+static void perf_op_fill_arc(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    sr_fill_arc(backbuffer, SR_CLIP_CHECKED_NONE, perf_rect[i][0], perf_rect[i][1], perf_rect[i][2], perf_angle[i][0], perf_angle[i][1], perf_color[i]);
+}
+
+// The app's scenes, at a fixed angle and offset.
+static void perf_op_shapes(sr_backbuffer_t* backbuffer, uint16_t i) { (void)i; test_shapes(backbuffer, perf_sina, perf_cosa, 0, 0); }
+static void perf_op_bitmap(sr_backbuffer_t* backbuffer, uint16_t i) { (void)i; test_bitmap(backbuffer, perf_sina, perf_cosa, 0, 0, perf_bitmap); }
+static void perf_op_pixmap(sr_backbuffer_t* backbuffer, uint16_t i) { (void)i; test_pixmap(backbuffer, perf_sina, perf_cosa, 0, 0, perf_pixmap); }
+static void perf_op_text(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    (void)i;
+    test_text(backbuffer, perf_sina, perf_cosa, 0, 0, proggy_clean_8pt_7b());
+    test_text(backbuffer, -perf_sina, perf_cosa, 0, 0, free_mono_9pt_7b());
+    test_text(backbuffer, perf_sina, -perf_cosa, 0, 0, minogram_6x10());
+}
+static void perf_op_tris(sr_backbuffer_t* backbuffer, uint16_t i) { (void)i; test_tris(backbuffer, perf_sina, perf_cosa, 0, 0); }
+static void perf_op_arcs(sr_backbuffer_t* backbuffer, uint16_t i) { (void)i; test_arcs(backbuffer, SR_INT32_TO_FIXED(30), 0, 0); }
+static void perf_op_interpolation(sr_backbuffer_t* backbuffer, uint16_t i) { (void)i; test_interpolation(backbuffer, perf_sina, perf_cosa, 0, 0, false); }
+static void perf_op_rect_multi_color(sr_backbuffer_t* backbuffer, uint16_t i) { (void)i; test_rect_multi_color(backbuffer, 0, 0); }
+static void perf_op_lines(sr_backbuffer_t* backbuffer, uint16_t i) { (void)i; test_lines(backbuffer, perf_sina, perf_cosa, 0, 0); }
+static void perf_op_3d(sr_backbuffer_t* backbuffer, uint16_t i) { (void)i; test_3d(backbuffer, perf_sina, perf_cosa, 0, 0); }
+static void perf_op_3d_clipped(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    (void)i;
+    // Pushed against the scissor's corner, so most triangles are clipped.
+    sr_fixed_t ox = SR_INT32_TO_FIXED((backbuffer->scissor_x1 - backbuffer->scissor_x0) / 3);
+    sr_fixed_t oy = SR_INT32_TO_FIXED((backbuffer->scissor_y1 - backbuffer->scissor_y0) / 3);
+    test_3d(backbuffer, perf_sina, perf_cosa, ox, oy);
+}
+
+static depth_t* perf_z_buffer;
+static size_t perf_z_count;
+
+static void perf_op_z_buffer_clear(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    (void)backbuffer;
+    (void)i;
+    z_buffer_clear(perf_z_buffer, perf_z_count);
+}
+
+// Where test_3d's time goes: a z-buffer clear (as test_3d does), then each stage of
+// render_mesh in turn (MESH_3D_PROFILE builds), and what it draws.
+static void perf_3d_breakdown(sr_backbuffer_t* backbuffer)
+{
+    if (perf_z_buffer == NULL)
+    {
+        perf_z_count = (size_t)backbuffer->width * backbuffer->height;
+        perf_z_buffer = (depth_t*)backbuffer->allocator.allocate(backbuffer->allocator.data, sizeof(depth_t) * perf_z_count);
+    }
+    if (perf_z_buffer != NULL)
+    {
+        perf_run(backbuffer, "3d z_buffer_clear", &perf_op_z_buffer_clear, 1);
+    }
+
+#if MESH_3D_PROFILE
+    static const struct { mesh_3d_profile_stage_t stage; const char* name; } stages[] = {
+        { mesh_3d_profile_transform, "3d to transform" },
+        { mesh_3d_profile_assemble, "3d to cull+light" },
+        { mesh_3d_profile_rasterize, "3d to rasterize" },
+        { mesh_3d_profile_depth, "3d to depth test" },
+        { mesh_3d_profile_full, "3d to shade (full)" },
+    };
+    for (uint16_t i = 0; i < sizeof(stages) / sizeof(stages[0]); ++i)
+    {
+        mesh_3d_profile_stage = stages[i].stage;
+        perf_run(backbuffer, stages[i].name, &perf_op_3d, 1);
+    }
+
+    memset(&mesh_3d_profile_stats, 0, sizeof(mesh_3d_profile_stats));
+    mesh_3d_profile_stage = mesh_3d_profile_rasterize;
+    perf_op_3d(backbuffer, 0);
+    mesh_3d_profile_stage = mesh_3d_profile_depth;
+    perf_op_3d(backbuffer, 0);
+    mesh_3d_profile_stage = mesh_3d_profile_full;
+    const mesh_3d_profile_stats_t* stats = &mesh_3d_profile_stats;
+    perf_log("perf: 3d counts: %d triangles, %d front facing, %d spans, %d pixels (%d textured), %d passed depth\n",
+        (int)stats->triangles / 2, (int)stats->front_facing / 2, (int)stats->spans, (int)stats->pixels, (int)stats->textured, (int)stats->depth_passed);
+#endif
+}
+
+static void perf_op_frame(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    // What the app renders each frame (without Nuklear and the fps counter).
+    sr_clear(backbuffer, sr_pack_pixel(50, 60, 60));
+    perf_op_shapes(backbuffer, i);
+    perf_op_bitmap(backbuffer, i);
+    perf_op_pixmap(backbuffer, i);
+    perf_op_text(backbuffer, i);
+    perf_op_tris(backbuffer, i);
+    perf_op_arcs(backbuffer, i);
+    perf_op_interpolation(backbuffer, i);
+    perf_op_rect_multi_color(backbuffer, i);
+    perf_op_lines(backbuffer, i);
+    perf_op_3d(backbuffer, i);
+}
+
+static void perf_op_present(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    (void)backbuffer;
+    (void)i;
+    sr_display_present(perf_display);
+}
+
+void test_perf(sr_display_t* display, sr_backbuffer_t* bitmap, sr_backbuffer_t* pixmap)
+{
+    assert(display != NULL && display->backbuffer != NULL);
+    assert(bitmap != NULL);
+    assert(pixmap != NULL);
+
+    sr_backbuffer_t* backbuffer = display->backbuffer;
+    perf_display = display;
+    perf_bitmap = bitmap;
+    perf_pixmap = pixmap;
+    sr_maths_trig(SR_INT32_TO_FIXED(30), &perf_sina, &perf_cosa);
+
+    // The scenes change the image scissors; give the stress tests the whole image.
+    sr_scissor_reset(bitmap);
+    sr_scissor_reset(pixmap);
+
+    perf_log("perf: begin %dx%d scissor %d,%d-%d,%d triangle rasterizer %s\n",
+        (int)backbuffer->width, (int)backbuffer->height,
+        (int)backbuffer->scissor_x0, (int)backbuffer->scissor_y0, (int)backbuffer->scissor_x1, (int)backbuffer->scissor_y1,
+#ifdef SR_TRIANGLE_RASTERIZER
+        SR_TRIANGLE_RASTERIZER == 0 ? "edges" : SR_TRIANGLE_RASTERIZER == 1 ? "plane" : "polygon"
+#else
+        "original"
+#endif
+        );
+
+    perf_run(backbuffer, "sr_clear", &perf_op_clear, 1);
+
+    perf_seed = 1; perf_rects(backbuffer, 96, 64, false);
+    perf_run(backbuffer, "sr_fill_rect 96x64", &perf_op_fill_rect, PERF_SHAPES);
+    perf_run(backbuffer, "sr_fill_rect_rounded 96x64", &perf_op_fill_rect_rounded, PERF_SHAPES);
+    perf_seed = 2; perf_rects(backbuffer, 64, 64, false);
+    perf_run(backbuffer, "sr_fill_circle 64", &perf_op_fill_circle, PERF_SHAPES);
+
+    static const struct { const char* flat; const char* rgb; int16_t size; bool clipped; } triangles[] = {
+        { "sr_fill_triangle 8", "sr_interp_triangle rgb 8", 8, false },
+        { "sr_fill_triangle 32", "sr_interp_triangle rgb 32", 32, false },
+        { "sr_fill_triangle 96", "sr_interp_triangle rgb 96", 96, false },
+        { "sr_fill_triangle clip", "sr_interp_triangle rgb clip", 400, true },
+    };
+    for (uint16_t t = 0; t < sizeof(triangles) / sizeof(triangles[0]); ++t)
+    {
+        perf_seed = 10u + t; perf_triangles(backbuffer, triangles[t].size, triangles[t].clipped);
+        perf_run(backbuffer, triangles[t].flat, &perf_op_fill_triangle, PERF_SHAPES);
+        perf_run(backbuffer, triangles[t].rgb, &perf_op_interpolate_triangle_rgb, PERF_SHAPES);
+    }
+
+    perf_image = pixmap;
+    perf_seed = 20; perf_rects(backbuffer, 32, 32, false);
+    perf_run(backbuffer, "sr_draw_image pixmap 32", &perf_op_draw_image, PERF_SHAPES);
+    perf_seed = 21; perf_rects(backbuffer, pixmap->width, pixmap->height, false);
+    perf_run(backbuffer, "sr_draw_image pixmap 1x", &perf_op_draw_image, PERF_SHAPES);
+    perf_seed = 22; perf_rects(backbuffer, (int16_t)(pixmap->width * 2), (int16_t)(pixmap->height * 2), true);
+    perf_run(backbuffer, "sr_draw_image pixmap clip", &perf_op_draw_image, PERF_SHAPES);
+    perf_image = bitmap;
+    perf_seed = 23; perf_rects(backbuffer, bitmap->width, bitmap->height, false);
+    perf_run(backbuffer, "sr_draw_image bitmap 1x", &perf_op_draw_image, PERF_SHAPES);
+
+    perf_seed = 30; perf_rects(backbuffer, 96, 64, false); perf_corner_colors(true, 0xff);
+    perf_run(backbuffer, "sr_fill_rect_multi planar", &perf_op_fill_rect_multi_color, PERF_SHAPES);
+    perf_corner_colors(true, 0x80);
+    perf_run(backbuffer, "sr_fill_rect_multi alpha", &perf_op_fill_rect_multi_color, PERF_SHAPES);
+    perf_corner_colors(false, 0xff);
+    perf_run(backbuffer, "sr_fill_rect_multi 4-color", &perf_op_fill_rect_multi_color, PERF_SHAPES);
+
+    perf_seed = 40; perf_polygons(backbuffer, 5, 2, 40, false);
+    perf_run(backbuffer, "sr_fill_polygon star 40", &perf_op_fill_polygon, PERF_SHAPES);
+    perf_seed = 41; perf_polygons(backbuffer, 16, 1, 40, false);
+    perf_run(backbuffer, "sr_fill_polygon 16-gon 40", &perf_op_fill_polygon, PERF_SHAPES);
+    perf_seed = 42; perf_polygons(backbuffer, 16, 1, 80, true);
+    perf_run(backbuffer, "sr_fill_polygon 16-gon clip", &perf_op_fill_polygon, PERF_SHAPES);
+    perf_seed = 43; perf_arcs(backbuffer, 48, 240, false);
+    perf_run(backbuffer, "sr_fill_arc 48 240deg", &perf_op_fill_arc, PERF_SHAPES);
+
+    perf_run(backbuffer, "scene test_shapes", &perf_op_shapes, 1);
+    perf_run(backbuffer, "scene test_bitmap", &perf_op_bitmap, 1);
+    perf_run(backbuffer, "scene test_pixmap", &perf_op_pixmap, 1);
+    perf_run(backbuffer, "scene test_text x3", &perf_op_text, 1);
+    perf_run(backbuffer, "scene test_tris", &perf_op_tris, 1);
+    perf_run(backbuffer, "scene test_arcs", &perf_op_arcs, 1);
+    perf_run(backbuffer, "scene test_interpolation", &perf_op_interpolation, 1);
+    perf_run(backbuffer, "scene test_rect_multi", &perf_op_rect_multi_color, 1);
+    perf_run(backbuffer, "scene test_lines", &perf_op_lines, 1);
+    perf_run(backbuffer, "scene test_3d", &perf_op_3d, 1);
+    perf_run(backbuffer, "scene test_3d clipped", &perf_op_3d_clipped, 1);
+    perf_3d_breakdown(backbuffer);
+    perf_run(backbuffer, "frame (all scenes)", &perf_op_frame, 1);
+    perf_run(backbuffer, "sr_display_present", &perf_op_present, 1);
+
+    perf_log("perf: end\n");
+}

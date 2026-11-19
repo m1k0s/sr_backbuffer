@@ -18,6 +18,13 @@
 
 #define TEST_NUKLEAR 0
 
+// 1 to run the performance suite (tests_perf.c) over and over instead of the scene; the
+// results go to platform_log (stdout, or the ESP32's USB serial port). It can also be set
+// from the build flags (e.g. PLATFORMIO_BUILD_FLAGS=-DTEST_PERF=1).
+#ifndef TEST_PERF
+#define TEST_PERF 0
+#endif
+
 #if TEST_NUKLEAR
 #include "tests_nuklear.h"
 #endif
@@ -292,6 +299,12 @@ static void render(const state_t* state, uint32_t delta_ms)
 
 void app_loop(void)
 {
+    if (TEST_PERF)
+    {
+        test_perf(display, bitmap, pixmap);
+        return;
+    }
+
     const uint32_t UPDATE_TIME_MILLIS = 33;
 
     static uint32_t previous_ms = platform_millis();
