@@ -4800,26 +4800,37 @@ static void sr_blit_pixmap(sr_backbuffer_t* backbuffer, uint16_t checked, int16_
     sr_blit_pixmap_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x0, y0, x1, y1, image, src_x0, src_y0, src_x1, src_y1, color);
 }
 
-static inline void sr_bit_blit_line_lsb_noclip(sr_pixel_t* dst, int16_t dst_w, uint8_t* src, uint8_t src8_start_mask, sr_pixel_t color)
+// Draws the set bits of up to a byte of a bitmap: pixel i is set if bit i of bits is.
+// Only the pixels up to the last set bit are visited.
+static inline void sr_bit_blit_bits_lsb(sr_pixel_t* dst, uint32_t bits, sr_pixel_t color)
+{
+    for (; bits != 0; bits >>= 1, ++dst)
+    {
+        if (bits & 1) { *dst = color; }
+    }
+}
+
+// A source byte at a time: the first from src_bit up, the rest whole, the last cut short.
+// A plain loop rather than one per pixel that reloads the next byte as it goes: GCC at
+// -O2 turned that one (unrolled) into a tangle of jumps with the mask kept on the stack.
+static inline void sr_bit_blit_line_lsb_noclip(sr_pixel_t* dst, int16_t dst_w, const uint8_t* src, uint8_t src_bit, sr_pixel_t color)
 {
     assert(dst != NULL);
     assert(src != NULL);
     assert(dst_w > 0);
+    assert(src_bit < 8);
 
-    uint8_t src8 = *src;
-    uint8_t src8_mask = src8_start_mask;
-    int16_t n = (dst_w + 7) >> 3;
-    switch (dst_w & 7)
+    uint32_t bits = (uint32_t)*src >> src_bit;
+    int16_t count = 8 - src_bit;
+    while (count < dst_w)
     {
-        case 0: do { if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
-        case 7:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
-        case 6:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
-        case 5:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
-        case 4:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
-        case 3:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
-        case 2:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1;
-        case 1:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask <<= 1; } while (--n > 0);
+        sr_bit_blit_bits_lsb(dst, bits, color);
+        dst += count;
+        dst_w -= count;
+        bits = *++src;
+        count = 8;
     }
+    sr_bit_blit_bits_lsb(dst, bits & ((1u << dst_w) - 1), color);
 }
 
 static void sr_blit_bitmap_lsb_noclip(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, sr_backbuffer_t* image, int16_t src_x0, int16_t src_y0, int16_t src_x1, int16_t src_y1, sr_pixel_t color)
@@ -4840,12 +4851,12 @@ static void sr_blit_bitmap_lsb_noclip(sr_backbuffer_t* backbuffer, uint16_t chec
     src += src_pitch * src_y0;
     src += src_x0 >> 3;
 
-    uint8_t src8_mask = 1 << (src_x0 & 0x7);
+    uint8_t src_bit = src_x0 & 0x7;
 
     int16_t dx = x1 - x0 + 1;
     for (int16_t dst_y = y0; dst_y <= y1; ++dst_y, buffer += pitch, src += src_pitch)
     {
-        sr_bit_blit_line_lsb_noclip((sr_pixel_t*)buffer, dx, src, src8_mask, color);
+        sr_bit_blit_line_lsb_noclip((sr_pixel_t*)buffer, dx, src, src_bit, color);
     }
 }
 
@@ -4861,26 +4872,35 @@ static void sr_blit_bitmap_lsb(sr_backbuffer_t* backbuffer, uint16_t checked, in
     sr_blit_bitmap_lsb_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x0, y0, x1, y1, image, src_x0, src_y0, src_x1, src_y1, color);
 }
 
-static inline void sr_bit_blit_line_msb_noclip(sr_pixel_t* dst, int16_t dst_w, uint8_t* src, uint8_t src8_start_mask, sr_pixel_t color)
+// Draws the set bits of up to a byte of a bitmap: pixel i is set if bit 7 - i of bits is
+// (bits < 256). Only the pixels up to the last set bit are visited.
+static inline void sr_bit_blit_bits_msb(sr_pixel_t* dst, uint32_t bits, sr_pixel_t color)
+{
+    for (; bits != 0; bits = (bits << 1) & 0xff, ++dst)
+    {
+        if (bits & 0x80) { *dst = color; }
+    }
+}
+
+// As sr_bit_blit_line_lsb_noclip, with the first pixel in each byte's top bit.
+static inline void sr_bit_blit_line_msb_noclip(sr_pixel_t* dst, int16_t dst_w, const uint8_t* src, uint8_t src_bit, sr_pixel_t color)
 {
     assert(dst != NULL);
     assert(src != NULL);
     assert(dst_w > 0);
+    assert(src_bit < 8);
 
-    uint8_t src8 = *src;
-    uint8_t src8_mask = src8_start_mask;
-    int16_t n = (dst_w + 7) >> 3;
-    switch (dst_w & 7)
+    uint32_t bits = ((uint32_t)*src << src_bit) & 0xff;
+    int16_t count = 8 - src_bit;
+    while (count < dst_w)
     {
-        case 0: do { if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1;
-        case 7:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1;
-        case 6:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1;
-        case 5:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1;
-        case 4:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1;
-        case 3:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1;
-        case 2:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1;
-        case 1:      if (src8_mask == 0) { src8 = *++src; src8_mask = 1 << 7; } if (src8 & src8_mask) { *dst = color; } ++dst; src8_mask >>= 1; } while (--n > 0);
+        sr_bit_blit_bits_msb(dst, bits, color);
+        dst += count;
+        dst_w -= count;
+        bits = *++src;
+        count = 8;
     }
+    sr_bit_blit_bits_msb(dst, bits & ((0xffu << (8 - dst_w)) & 0xff), color);
 }
 
 static void sr_blit_bitmap_msb_noclip(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, sr_backbuffer_t* image, int16_t src_x0, int16_t src_y0, int16_t src_x1, int16_t src_y1, sr_pixel_t color)
@@ -4905,8 +4925,7 @@ static void sr_blit_bitmap_msb_noclip(sr_backbuffer_t* backbuffer, uint16_t chec
     int16_t dx = x1 - x0 + 1;
     for (int16_t dst_y = y0; dst_y <= y1; ++dst_y, buffer += pitch, src_offset += src_pitch)
     {
-        uint8_t src8_mask = 1 << (7 - (src_offset & 0x7));
-        sr_bit_blit_line_msb_noclip((sr_pixel_t*)buffer, dx, src + (src_offset >> 3), src8_mask, color);
+        sr_bit_blit_line_msb_noclip((sr_pixel_t*)buffer, dx, src + (src_offset >> 3), (uint8_t)(src_offset & 0x7), color);
     }
 }
 
