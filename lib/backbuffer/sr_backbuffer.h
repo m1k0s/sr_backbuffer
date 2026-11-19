@@ -3789,43 +3789,63 @@ static SR_HOT void sr_interpolate_dda_pair(sr_backbuffer_t* backbuffer, bool cli
     int32_t x_min = backbuffer->scissor_x0;
     int32_t x_max = backbuffer->scissor_x1 + 1;
 
+    // The edges are stepped in locals and written back at the end: through the pointers
+    // they would be stored and reloaded around every scanline call, which could alias them
+    // as far as the compiler knows. Field by field, as a struct copy can be a memcpy call
+    // (ESP-IDF builds with -fno-builtin-memcpy).
+    int32_t lx = left->x;
+    int32_t lerr = left->error_term;
+    const int32_t lx_step = left->x_step;
+    const int32_t lnum = left->numerator;
+    const int32_t lden = left->denominator;
+    int32_t rx = right->x;
+    int32_t rerr = right->error_term;
+    const int32_t rx_step = right->x_step;
+    const int32_t rnum = right->numerator;
+    const int32_t rden = right->denominator;
+    #define SR_DDA_PAIR_STEP() \
+        lx += lx_step; lerr += lnum; if (lerr >= lden) { ++lx; lerr -= lden; } \
+        rx += rx_step; rerr += rnum; if (rerr >= rden) { ++rx; rerr -= rden; }
+
     if (attributes > 0)
     {
         const sr_fixed_t* da_dx = gradients->da_dx;
         const sr_fixed_t* da_dy = gradients->da_dy;
         sr_fixed_t a[SR_ATTRIBUTES_MAX_SIZE];
-        for (; height--; ++y, sr_dda_step(left), sr_dda_step(right))
+        for (; height--; ++y)
         {
-            int32_t x0 = left->x;
-            int32_t x1 = right->x;
+            int32_t x0 = lx;
+            int32_t x1 = rx;
             if (sort && x0 > x1) { int32_t t = x0; x0 = x1; x1 = t; }
             if (clip)
             {
                 if (x0 < x_min) { x0 = x_min; }
                 if (x1 > x_max) { x1 = x_max; }
             }
+            // One pass over the attributes: the span's start values, and the plane's values
+            // on the next row (computing the start of an empty span costs less than a
+            // second pass would).
+            for (uint16_t i = 0; i < attributes; ++i)
+            {
+                const sr_fixed_t value = row[i];
+                a[i] = (sr_fixed_t)((uint32_t)value + (uint32_t)x0 * (uint32_t)da_dx[i]);
+                row[i] = SR_FIXED_ADD_WRAP(value, da_dy[i]);
+            }
             if (x0 < x1)
             {
                 assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1 + 1);
                 assert(y >= backbuffer->scissor_y0 && y <= backbuffer->scissor_y1);
-                for (uint16_t i = 0; i < attributes; ++i)
-                {
-                    a[i] = (sr_fixed_t)((uint32_t)row[i] + (uint32_t)x0 * (uint32_t)da_dx[i]);
-                }
                 interpolate_scanline(backbuffer, (int16_t)x0, (int16_t)y, (int16_t)x1, attributes, a, da_dx, data);
             }
-            for (uint16_t i = 0; i < attributes; ++i)
-            {
-                row[i] = SR_FIXED_ADD_WRAP(row[i], da_dy[i]);
-            }
+            SR_DDA_PAIR_STEP();
         }
     }
     else
     {
-        for (; height--; ++y, sr_dda_step(left), sr_dda_step(right))
+        for (; height--; ++y)
         {
-            int32_t x0 = left->x;
-            int32_t x1 = right->x;
+            int32_t x0 = lx;
+            int32_t x1 = rx;
             if (sort && x0 > x1) { int32_t t = x0; x0 = x1; x1 = t; }
             if (clip)
             {
@@ -3838,8 +3858,15 @@ static SR_HOT void sr_interpolate_dda_pair(sr_backbuffer_t* backbuffer, bool cli
                 assert(y >= backbuffer->scissor_y0 && y <= backbuffer->scissor_y1);
                 interpolate_scanline(backbuffer, (int16_t)x0, (int16_t)y, (int16_t)x1, 0, NULL, NULL, data);
             }
+            SR_DDA_PAIR_STEP();
         }
     }
+    #undef SR_DDA_PAIR_STEP
+
+    left->x = lx;
+    left->error_term = lerr;
+    right->x = rx;
+    right->error_term = rerr;
 }
 
 void sr_fill_rect_multi_color(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, int16_t w, int16_t h, sr_pixel_argb_t tl, sr_pixel_argb_t tr, sr_pixel_argb_t bl, sr_pixel_argb_t br)
