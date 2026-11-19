@@ -1,6 +1,6 @@
 #include "mesh_3d.h"
 
-void render_cube(sr_backbuffer_t* backbuffer, depth_t* z_buffer, const camera_t* camera, const light_t* light, sr_fixed_t sina, sr_fixed_t cosa)
+void render_cube(sr_backbuffer_t* backbuffer, depth_t* z_buffer, const camera_t* camera, const light_t* light, const transform_t* model)
 {
     #define checkerboard_pixmap_width 4
     #define checkerboard_pixmap_height 4
@@ -89,5 +89,5 @@ void render_cube(sr_backbuffer_t* backbuffer, depth_t* z_buffer, const camera_t*
         colors, sizeof(colors) / sizeof(colors[0]),
         submeshes, sizeof(submeshes) / sizeof(submeshes[0]),
     };
-    render_mesh(backbuffer, z_buffer, camera, light, &cube, sina, cosa);
+    render_mesh(backbuffer, z_buffer, camera, light, &cube, model);
 }

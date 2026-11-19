@@ -14,15 +14,16 @@ extern "C" {
  *  @file mesh_3d.h
  *  A small fixed-point 3D mesh renderer built on sr_backbuffer.
  *
- *  Meshes are rotated about their Y axis, translated into view space by the camera's eye
- *  position, perspective projected, back-face culled and rasterised with
- *  sr_interpolate_triangle(). Shading is Lambertian (ambient + diffuse) from a single
+ *  Meshes are placed in the world by a model transform (transform_t: translation, rotation
+ *  and scale), seen through a camera's view transform, perspective projected, back-face
+ *  culled and rasterised with sr_interpolate_triangle(). Shading is Lambertian (ambient +
+ *  diffuse) from a single
  *  directional light, with optional per-pixel modulation by a diffuse texture, perspective-
  *  correct colour and texture interpolation, and a caller-supplied z-buffer (which holds
  *  1/z, so that depth testing needs no per-pixel division).
  *
  *  View space is right-handed, as in OpenGL: +x right, +y up the screen, and the camera
- *  looks down -z, so everything drawn must lie in front of the eye (z below the eye's z).
+ *  sits at the origin looking down -z, so everything drawn must end up at negative z.
  *  Front faces are counter-clockwise as seen from the camera. There is no near plane
  *  clipping.
  *
@@ -183,13 +184,26 @@ typedef struct
 } perspective_projection_matrix_t;
 
 /**
- *  A camera: a projection, a position, and the viewport it maps onto.
- *  The view is a translation only (no rotation): the camera looks down -z.
+ *  An affine transform: the top three rows of a 4x4 matrix, which takes a point p to
+ *  m * p + t. As with OpenGL's matrix stack, each of transform_translate(),
+ *  transform_rotate_x() (and _y, _z) and transform_scale() multiplies the transform on the
+ *  right, so the last one called is the first applied to a vertex. A mesh's model transform
+ *  places it in the world; a camera's view transform maps the world into view space.
  */
 typedef struct
 {
+    sr_fixed_t m[3][3];             ///< The linear part (rotation and scale), row-major: m[row][column].
+    sr_fixed_t t[3];                ///< The translation.
+} transform_t;
+
+/**
+ *  A camera: where it looks from (its view transform), a projection and the viewport it
+ *  maps onto. In view space the camera sits at the origin looking down -z, with +y up.
+ */
+typedef struct
+{
+    transform_t view;               ///< World space to view space: the inverse of the camera's placement in the world (see transform_invert()). It should be a rotation and translation only, with no scale.
     perspective_projection_matrix_t projection; ///< The projection; see perspective_projection_matrix_init().
-    sr_fixed_t eye[3];              ///< Camera position in world space.
     sr_fixed_t half_width;          ///< Half the viewport width in pixels, as sr_fixed_t.
     sr_fixed_t half_height;         ///< Half the viewport height in pixels, as sr_fixed_t.
 } camera_t;
@@ -199,9 +213,94 @@ typedef struct
  */
 typedef struct
 {
-    sr_fixed_t direction[3];        ///< Unit vector pointing towards the light, in view space.
+    sr_fixed_t direction[3];        ///< Unit vector pointing towards the light, in world space.
     color_t color;                  ///< Light colour; reserved, not used yet (the light is white).
 } light_t;
+
+/**
+ *  Sets a transform to the identity.
+ *  @param transform    the transform.
+ */
+void transform_identity(transform_t* transform);
+
+/**
+ *  Multiplies two transforms: the result applies b, then a.
+ *  @param result   the product a * b; it may be a or b.
+ *  @param a        the left-hand transform.
+ *  @param b        the right-hand transform.
+ */
+void transform_multiply(transform_t* result, const transform_t* a, const transform_t* b);
+
+/**
+ *  Multiplies a transform on the right by a translation.
+ *  @param transform    the transform.
+ *  @param x            the translation along x.
+ *  @param y            the translation along y.
+ *  @param z            the translation along z.
+ */
+void transform_translate(transform_t* transform, sr_fixed_t x, sr_fixed_t y, sr_fixed_t z);
+
+/**
+ *  Multiplies a transform on the right by a rotation about the x axis, counter-clockwise
+ *  when looking from +x towards the origin (y towards z), as glRotate does.
+ *  @param transform    the transform.
+ *  @param sina         the sine of the angle (see sr_maths_trig()).
+ *  @param cosa         the cosine of the angle.
+ */
+void transform_rotate_x(transform_t* transform, sr_fixed_t sina, sr_fixed_t cosa);
+
+/**
+ *  Multiplies a transform on the right by a rotation about the y axis, counter-clockwise
+ *  when looking from +y towards the origin (z towards x).
+ *  @param transform    the transform.
+ *  @param sina         the sine of the angle (see sr_maths_trig()).
+ *  @param cosa         the cosine of the angle.
+ */
+void transform_rotate_y(transform_t* transform, sr_fixed_t sina, sr_fixed_t cosa);
+
+/**
+ *  Multiplies a transform on the right by a rotation about the z axis, counter-clockwise
+ *  when looking from +z towards the origin (x towards y).
+ *  @param transform    the transform.
+ *  @param sina         the sine of the angle (see sr_maths_trig()).
+ *  @param cosa         the cosine of the angle.
+ */
+void transform_rotate_z(transform_t* transform, sr_fixed_t sina, sr_fixed_t cosa);
+
+/**
+ *  Multiplies a transform on the right by a scale along each axis. The scale factors must be
+ *  positive: a mirrored mesh would have its front faces culled.
+ *  @param transform    the transform.
+ *  @param x            the scale along x.
+ *  @param y            the scale along y.
+ *  @param z            the scale along z.
+ */
+void transform_scale(transform_t* transform, sr_fixed_t x, sr_fixed_t y, sr_fixed_t z);
+
+/**
+ *  Inverts a transform, as for a camera's view: the inverse of where the camera is placed in
+ *  the world. The linear part must not be singular; its entries' magnitudes should stay
+ *  under a few hundred (the cofactors are kept in 64 bits).
+ *  @param result       the inverse; it may be transform.
+ *  @param transform    the transform.
+ */
+void transform_invert(transform_t* result, const transform_t* transform);
+
+/**
+ *  Transforms a point.
+ *  @param result       the transformed point (3 entries); it may be point.
+ *  @param transform    the transform.
+ *  @param point        the point (3 entries).
+ */
+void transform_point(sr_fixed_t* result, const transform_t* transform, const sr_fixed_t* point);
+
+/**
+ *  Transforms a direction: the linear part only, without the translation.
+ *  @param result       the transformed direction (3 entries); it may be direction.
+ *  @param transform    the transform.
+ *  @param direction    the direction (3 entries).
+ */
+void transform_direction(sr_fixed_t* result, const transform_t* transform, const sr_fixed_t* direction);
 
 /**
  *  Initialises a perspective projection matrix.
@@ -226,8 +325,16 @@ void perspective_projection_matrix_init(perspective_projection_matrix_t* m, sr_f
 void z_buffer_clear(depth_t* z_buffer, size_t count);
 
 /**
- *  Renders a mesh, rotated about its Y axis, with perspective, back-face culling, lighting
- *  and depth testing.
+ *  Renders a mesh placed in the world by a model transform, as seen by a camera, with
+ *  perspective, back-face culling, lighting and depth testing.
+ *
+ *  The mesh goes to view space by the camera's view times the model transform (the
+ *  modelview), worked out on each call: a few dozen multiplies, next to nine for each of the
+ *  mesh's positions and normals, so there is nothing to gain from caching it. The light is
+ *  turned into view space with it. Normals are transformed by the inverse transpose of the
+ *  modelview's linear part, so they stay perpendicular to the surface under a non-uniform
+ *  scale (and are then renormalised one by one; under a rotation and a uniform scale the
+ *  matrix is normalised once).
  *
  *  Every vertex must be in front of the camera (no near plane clipping); triangles are
  *  clipped to the backbuffer's scissor. Meshes rendered into the same z-buffer between
@@ -242,13 +349,12 @@ void z_buffer_clear(depth_t* z_buffer, size_t count);
  *  @param backbuffer   the target pixmap.
  *  @param z_buffer     the z-buffer: backbuffer->width * backbuffer->height entries, rows
  *                      backbuffer->width apart; see z_buffer_clear().
- *  @param camera       the camera.
- *  @param light        the light.
+ *  @param camera       the camera, with its view transform.
+ *  @param light        the light, in world space.
  *  @param mesh         the mesh.
- *  @param sina         sine of the mesh's rotation about its Y axis.
- *  @param cosa         cosine of the mesh's rotation about its Y axis.
+ *  @param model        the mesh's model transform: model space to world space.
  */
-void render_mesh(sr_backbuffer_t* backbuffer, depth_t* z_buffer, const camera_t* camera, const light_t* light, const mesh_t* mesh, sr_fixed_t sina, sr_fixed_t cosa);
+void render_mesh(sr_backbuffer_t* backbuffer, depth_t* z_buffer, const camera_t* camera, const light_t* light, const mesh_t* mesh, const transform_t* model);
 
 /**
  *  1 to build render_mesh() with profiling: it can be stopped after any stage, so that each
@@ -661,34 +767,299 @@ static inline void camera_project_point(sr_fixed_t* result, const camera_t* came
     result[2] = one_over_z;
 }
 
-static inline void rotate_x(sr_fixed_t *d, const sr_fixed_t *s, sr_fixed_t sina, sr_fixed_t cosa)
+// The transform functions are written out in full rather than as loops over rows and
+// columns, so that they come out straight-line whatever the compiler unrolls.
+
+// A row of a transform's linear part times a vector, rounded to nearest, from 64-bit
+// products (each term would otherwise be truncated on its own).
+static inline sr_fixed_t transform_row(const sr_fixed_t* row, sr_fixed_t x, sr_fixed_t y, sr_fixed_t z)
 {
-    sr_fixed_t x = *s++;
-    sr_fixed_t y = *s++;
-    sr_fixed_t z = *s;
-    *d++ = x;
-    *d++ = SR_FIXED_MUL(y, cosa) - SR_FIXED_MUL(z, sina);
-    *d   = SR_FIXED_MUL(y, sina) + SR_FIXED_MUL(z, cosa);
+    int64_t sum = (int64_t)row[0] * x + (int64_t)row[1] * y + (int64_t)row[2] * z;
+    return (sr_fixed_t)((sum + ((int64_t)1 << (SR_FIXED_SHIFT - 1))) >> SR_FIXED_SHIFT);
 }
 
-static inline void rotate_y(sr_fixed_t *d, const sr_fixed_t *s, sr_fixed_t sina, sr_fixed_t cosa)
+void transform_identity(transform_t* transform)
 {
-    sr_fixed_t x = *s++;
-    sr_fixed_t y = *s++;
-    sr_fixed_t z = *s;
-    *d++ = SR_FIXED_MUL(x, cosa) - SR_FIXED_MUL(z, sina);
-    *d++ = y;
-    *d   = SR_FIXED_MUL(x, sina) + SR_FIXED_MUL(z, cosa);
+    assert(transform != NULL);
+
+    sr_fixed_t (*m)[3] = transform->m;
+    m[0][0] = SR_FIXED_1; m[0][1] = 0;          m[0][2] = 0;
+    m[1][0] = 0;          m[1][1] = SR_FIXED_1; m[1][2] = 0;
+    m[2][0] = 0;          m[2][1] = 0;          m[2][2] = SR_FIXED_1;
+    transform->t[0] = 0;
+    transform->t[1] = 0;
+    transform->t[2] = 0;
 }
 
-static inline void rotate_z(sr_fixed_t *d, const sr_fixed_t *s, sr_fixed_t sina, sr_fixed_t cosa)
+void transform_multiply(transform_t* result, const transform_t* a, const transform_t* b)
 {
-    sr_fixed_t x = *s++;
-    sr_fixed_t y = *s++;
-    sr_fixed_t z = *s;
-    *d++ = SR_FIXED_MUL(x, cosa) + SR_FIXED_MUL(y, sina);
-    *d++ = SR_FIXED_MUL(x, -sina) + SR_FIXED_MUL(y, cosa);
-    *d   = z;
+    assert(result != NULL);
+    assert(a != NULL);
+    assert(b != NULL);
+
+    // Into a copy: result may be a or b.
+    const sr_fixed_t (*am)[3] = a->m;
+    const sr_fixed_t (*bm)[3] = b->m;
+    transform_t r = { { { 0 } }, { 0 } };
+    r.m[0][0] = transform_row(am[0], bm[0][0], bm[1][0], bm[2][0]);
+    r.m[0][1] = transform_row(am[0], bm[0][1], bm[1][1], bm[2][1]);
+    r.m[0][2] = transform_row(am[0], bm[0][2], bm[1][2], bm[2][2]);
+    r.m[1][0] = transform_row(am[1], bm[0][0], bm[1][0], bm[2][0]);
+    r.m[1][1] = transform_row(am[1], bm[0][1], bm[1][1], bm[2][1]);
+    r.m[1][2] = transform_row(am[1], bm[0][2], bm[1][2], bm[2][2]);
+    r.m[2][0] = transform_row(am[2], bm[0][0], bm[1][0], bm[2][0]);
+    r.m[2][1] = transform_row(am[2], bm[0][1], bm[1][1], bm[2][1]);
+    r.m[2][2] = transform_row(am[2], bm[0][2], bm[1][2], bm[2][2]);
+    r.t[0] = transform_row(am[0], b->t[0], b->t[1], b->t[2]) + a->t[0];
+    r.t[1] = transform_row(am[1], b->t[0], b->t[1], b->t[2]) + a->t[1];
+    r.t[2] = transform_row(am[2], b->t[0], b->t[1], b->t[2]) + a->t[2];
+    *result = r;
+}
+
+void transform_translate(transform_t* transform, sr_fixed_t x, sr_fixed_t y, sr_fixed_t z)
+{
+    assert(transform != NULL);
+
+    transform->t[0] += transform_row(transform->m[0], x, y, z);
+    transform->t[1] += transform_row(transform->m[1], x, y, z);
+    transform->t[2] += transform_row(transform->m[2], x, y, z);
+}
+
+// a0 * b0 + a1 * b1, rounded to nearest as transform_row is.
+static inline sr_fixed_t fixed_dot2(sr_fixed_t a0, sr_fixed_t a1, sr_fixed_t b0, sr_fixed_t b1)
+{
+    int64_t sum = (int64_t)a0 * b0 + (int64_t)a1 * b1;
+    return (sr_fixed_t)((sum + ((int64_t)1 << (SR_FIXED_SHIFT - 1))) >> SR_FIXED_SHIFT);
+}
+
+// Multiplies the linear part on the right by a rotation in the plane of axes a and b,
+// turning a towards b: column a becomes cos * a + sin * b, column b -sin * a + cos * b.
+static inline void transform_rotate_row(sr_fixed_t* row, int a, int b, sr_fixed_t sina, sr_fixed_t cosa)
+{
+    const sr_fixed_t ma = row[a];
+    const sr_fixed_t mb = row[b];
+    row[a] = fixed_dot2(ma, mb, cosa, sina);
+    row[b] = fixed_dot2(ma, mb, -sina, cosa);
+}
+
+static inline void transform_rotate(transform_t* transform, int a, int b, sr_fixed_t sina, sr_fixed_t cosa)
+{
+    assert(transform != NULL);
+
+    transform_rotate_row(transform->m[0], a, b, sina, cosa);
+    transform_rotate_row(transform->m[1], a, b, sina, cosa);
+    transform_rotate_row(transform->m[2], a, b, sina, cosa);
+}
+
+void transform_rotate_x(transform_t* transform, sr_fixed_t sina, sr_fixed_t cosa) { transform_rotate(transform, 1, 2, sina, cosa); }
+void transform_rotate_y(transform_t* transform, sr_fixed_t sina, sr_fixed_t cosa) { transform_rotate(transform, 2, 0, sina, cosa); }
+void transform_rotate_z(transform_t* transform, sr_fixed_t sina, sr_fixed_t cosa) { transform_rotate(transform, 0, 1, sina, cosa); }
+
+void transform_scale(transform_t* transform, sr_fixed_t x, sr_fixed_t y, sr_fixed_t z)
+{
+    assert(transform != NULL);
+    assert(x > 0 && y > 0 && z > 0);
+
+    sr_fixed_t (*m)[3] = transform->m;
+    m[0][0] = SR_FIXED_MUL(m[0][0], x); m[0][1] = SR_FIXED_MUL(m[0][1], y); m[0][2] = SR_FIXED_MUL(m[0][2], z);
+    m[1][0] = SR_FIXED_MUL(m[1][0], x); m[1][1] = SR_FIXED_MUL(m[1][1], y); m[1][2] = SR_FIXED_MUL(m[1][2], z);
+    m[2][0] = SR_FIXED_MUL(m[2][0], x); m[2][1] = SR_FIXED_MUL(m[2][1], y); m[2][2] = SR_FIXED_MUL(m[2][2], z);
+}
+
+void transform_point(sr_fixed_t* result, const transform_t* transform, const sr_fixed_t* point)
+{
+    assert(result != NULL);
+    assert(transform != NULL);
+    assert(point != NULL);
+
+    const sr_fixed_t x = point[0];
+    const sr_fixed_t y = point[1];
+    const sr_fixed_t z = point[2];
+    result[0] = transform_row(transform->m[0], x, y, z) + transform->t[0];
+    result[1] = transform_row(transform->m[1], x, y, z) + transform->t[1];
+    result[2] = transform_row(transform->m[2], x, y, z) + transform->t[2];
+}
+
+void transform_direction(sr_fixed_t* result, const transform_t* transform, const sr_fixed_t* direction)
+{
+    assert(result != NULL);
+    assert(transform != NULL);
+    assert(direction != NULL);
+
+    const sr_fixed_t x = direction[0];
+    const sr_fixed_t y = direction[1];
+    const sr_fixed_t z = direction[2];
+    result[0] = transform_row(transform->m[0], x, y, z);
+    result[1] = transform_row(transform->m[1], x, y, z);
+    result[2] = transform_row(transform->m[2], x, y, z);
+}
+
+// The reciprocal square root of a 64-bit integer n > 0, as r and a shift such that an
+// integer x divided by sqrt(n), as sr_fixed_t, is scale_by_reciprocal(x, r, shift).
+// sr_maths_reciprocal_sqrt takes sr_fixed_t, so n is brought into [1, 4) (as a number
+// with 2 * SR_FIXED_SHIFT fraction bits) by an even shift first: then the result keeps its
+// full precision however long or short the vector is, and the shift is undone after.
+static sr_fixed_t reciprocal_sqrt64(int64_t n, int* shift)
+{
+    assert(n > 0);
+    const int64_t one = (int64_t)1 << (2 * SR_FIXED_SHIFT);
+    // n * 4^k in [1, 4) means 1 / sqrt(n) = 2^k / sqrt(n * 4^k): k less to shift down by.
+    int s = SR_FIXED_SHIFT;
+    while (n < one) { n *= 4; --s; }
+    while (n >= one * 4) { n >>= 2; ++s; }
+    *shift = s;
+    return sr_maths_reciprocal_sqrt((sr_fixed_t)(n >> SR_FIXED_SHIFT));
+}
+
+static inline sr_fixed_t scale_by_reciprocal(int64_t x, sr_fixed_t r, int shift)
+{
+    const int64_t product = x * r;
+    return (sr_fixed_t)(shift >= 0 ? product >> shift : product * ((int64_t)1 << -shift));
+}
+
+// Scales a vector to unit length; a short one (from a squashing scale) keeps its
+// precision, as its squared length is kept in 64 bits (see reciprocal_sqrt64).
+static void normalize3(sr_fixed_t* v)
+{
+    const int64_t n = (int64_t)v[0] * v[0] + (int64_t)v[1] * v[1] + (int64_t)v[2] * v[2];
+    if (n == 0) { return; }
+    int shift;
+    const sr_fixed_t r = reciprocal_sqrt64(n, &shift);
+    v[0] = scale_by_reciprocal(v[0], r, shift);
+    v[1] = scale_by_reciprocal(v[1], r, shift);
+    v[2] = scale_by_reciprocal(v[2], r, shift);
+}
+
+static inline int64_t cofactor(const sr_fixed_t (*m)[3], int i1, int i2, int j1, int j2)
+{
+    return (int64_t)m[i1][j1] * m[i2][j2] - (int64_t)m[i1][j2] * m[i2][j1];
+}
+
+static inline uint64_t magnitude64(int64_t x)
+{
+    return x < 0 ? (uint64_t)0 - (uint64_t)x : (uint64_t)x;
+}
+
+static inline int64_t dot64(const int64_t* a, const int64_t* b)
+{
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+// A row of cofactors divided by the square root of length2.
+static inline void normal_matrix_row(sr_fixed_t* n, const int64_t* c, int64_t length2)
+{
+    if (length2 == 0)
+    {
+        n[0] = n[1] = n[2] = 0;
+        return;
+    }
+    int shift;
+    const sr_fixed_t r = reciprocal_sqrt64(length2, &shift);
+    n[0] = scale_by_reciprocal(c[0], r, shift);
+    n[1] = scale_by_reciprocal(c[1], r, shift);
+    n[2] = scale_by_reciprocal(c[2], r, shift);
+}
+
+// The matrix that takes model-space normals to view space: the inverse transpose of the
+// linear part. That is the matrix of its cofactors divided by its determinant; the
+// determinant (positive, as transform_scale only takes positive scales) only scales the
+// normals, so the cofactors are used as they are, exact in 64 bits, and then normalised.
+// When the linear part is a rotation times a uniform scale s, the cofactor matrix is the
+// rotation times s^2: its rows are scaled to unit length here, once. Otherwise the
+// transformed normals come out of different lengths and each has to be renormalised (the
+// return value).
+static bool normal_matrix(sr_fixed_t n[3][3], const transform_t* transform)
+{
+    const sr_fixed_t (*m)[3] = transform->m;
+    int64_t c[3][3] = {
+        { cofactor(m, 1, 2, 1, 2), cofactor(m, 1, 2, 2, 0), cofactor(m, 1, 2, 0, 1) },
+        { cofactor(m, 2, 0, 1, 2), cofactor(m, 2, 0, 2, 0), cofactor(m, 2, 0, 0, 1) },
+        { cofactor(m, 0, 1, 1, 2), cofactor(m, 0, 1, 2, 0), cofactor(m, 0, 1, 0, 1) },
+    };
+
+    // Bring the largest entry under 2^30, so that the squared row lengths fit in 64 bits.
+    uint64_t bits = 0;
+    bits |= magnitude64(c[0][0]) | magnitude64(c[0][1]) | magnitude64(c[0][2]);
+    bits |= magnitude64(c[1][0]) | magnitude64(c[1][1]) | magnitude64(c[1][2]);
+    bits |= magnitude64(c[2][0]) | magnitude64(c[2][1]) | magnitude64(c[2][2]);
+    if (bits == 0)
+    {
+        // A degenerate transform: the normals don't matter.
+        transform_t identity;
+        transform_identity(&identity);
+        memcpy(n, identity.m, sizeof(identity.m));
+        return false;
+    }
+    int shift = 0;
+    while ((bits >> shift) >= ((uint64_t)1 << 30)) { ++shift; }
+    c[0][0] >>= shift; c[0][1] >>= shift; c[0][2] >>= shift;
+    c[1][0] >>= shift; c[1][1] >>= shift; c[1][2] >>= shift;
+    c[2][0] >>= shift; c[2][1] >>= shift; c[2][2] >>= shift;
+    const int64_t length2[3] = { dot64(c[0], c[0]), dot64(c[1], c[1]), dot64(c[2], c[2]) };
+
+    // A rotation times a uniform scale: rows of the same length, at right angles, to
+    // within the rounding of the transform's entries.
+    const uint64_t tolerance = (uint64_t)length2[0] >> 7;
+    const bool uniform =
+        magnitude64(length2[1] - length2[0]) <= tolerance &&
+        magnitude64(length2[2] - length2[0]) <= tolerance &&
+        magnitude64(dot64(c[0], c[1])) <= tolerance &&
+        magnitude64(dot64(c[1], c[2])) <= tolerance &&
+        magnitude64(dot64(c[2], c[0])) <= tolerance;
+
+    // Uniform: each row to unit length. Otherwise all rows by the longest, which keeps
+    // the normals' directions and their entries in range until they are renormalised.
+    int64_t longest = length2[0];
+    if (length2[1] > longest) { longest = length2[1]; }
+    if (length2[2] > longest) { longest = length2[2]; }
+    normal_matrix_row(n[0], c[0], uniform ? length2[0] : longest);
+    normal_matrix_row(n[1], c[1], uniform ? length2[1] : longest);
+    normal_matrix_row(n[2], c[2], uniform ? length2[2] : longest);
+    return !uniform;
+}
+
+// An entry of an inverse: a cofactor (2 * SR_FIXED_SHIFT fraction bits) divided by the
+// determinant (taken down to 2 * SR_FIXED_SHIFT as well), shifted up to SR_FIXED_SHIFT and
+// rounded to nearest.
+static inline sr_fixed_t invert_entry(int64_t cofactor, int64_t determinant)
+{
+    const uint64_t n = magnitude64(cofactor) << SR_FIXED_SHIFT;
+    const uint64_t d = magnitude64(determinant);
+    const int64_t q = (int64_t)((n + d / 2) / d);
+    return (sr_fixed_t)((cofactor < 0) != (determinant < 0) ? -q : q);
+}
+
+void transform_invert(transform_t* result, const transform_t* transform)
+{
+    assert(result != NULL);
+    assert(transform != NULL);
+
+    // The inverse of the linear part is its cofactor matrix, transposed, divided by its
+    // determinant; the inverse translation is minus that times the translation.
+    const sr_fixed_t (*m)[3] = transform->m;
+    const int64_t c[3][3] = {
+        { cofactor(m, 1, 2, 1, 2), cofactor(m, 1, 2, 2, 0), cofactor(m, 1, 2, 0, 1) },
+        { cofactor(m, 2, 0, 1, 2), cofactor(m, 2, 0, 2, 0), cofactor(m, 2, 0, 0, 1) },
+        { cofactor(m, 0, 1, 1, 2), cofactor(m, 0, 1, 2, 0), cofactor(m, 0, 1, 0, 1) },
+    };
+    const int64_t determinant = (m[0][0] * c[0][0] + m[0][1] * c[0][1] + m[0][2] * c[0][2]) >> SR_FIXED_SHIFT;
+    assert(determinant != 0);
+    if (determinant == 0)
+    {
+        transform_identity(result);
+        return;
+    }
+
+    const sr_fixed_t tx = transform->t[0];
+    const sr_fixed_t ty = transform->t[1];
+    const sr_fixed_t tz = transform->t[2];
+    sr_fixed_t (*r)[3] = result->m;
+    r[0][0] = invert_entry(c[0][0], determinant); r[0][1] = invert_entry(c[1][0], determinant); r[0][2] = invert_entry(c[2][0], determinant);
+    r[1][0] = invert_entry(c[0][1], determinant); r[1][1] = invert_entry(c[1][1], determinant); r[1][2] = invert_entry(c[2][1], determinant);
+    r[2][0] = invert_entry(c[0][2], determinant); r[2][1] = invert_entry(c[1][2], determinant); r[2][2] = invert_entry(c[2][2], determinant);
+    result->t[0] = -transform_row(r[0], tx, ty, tz);
+    result->t[1] = -transform_row(r[1], tx, ty, tz);
+    result->t[2] = -transform_row(r[2], tx, ty, tz);
 }
 
 // one_over_z is scaled by MESH_3D_ONE_OVER_Z_SHIFT; colour/z is not, so the scale is removed here.
@@ -852,15 +1223,24 @@ static sr_fixed_t* mesh_scratch_reserve(size_t size, sr_allocator_t allocator)
     return buffer;
 }
 
-void render_mesh(sr_backbuffer_t* backbuffer, depth_t* z_buffer, const camera_t* camera, const light_t* light, const mesh_t* mesh, sr_fixed_t sina, sr_fixed_t cosa)
+void render_mesh(sr_backbuffer_t* backbuffer, depth_t* z_buffer, const camera_t* camera, const light_t* light, const mesh_t* mesh, const transform_t* model)
 {
     assert(backbuffer != NULL);
     assert(z_buffer != NULL);
     assert(camera != NULL);
     assert(light != NULL);
     assert(mesh != NULL);
+    assert(model != NULL);
 
     if (sr_scissor_is_empty(backbuffer)) { return; }
+
+    // Model space to view space, and the light in view space, where the normals are lit.
+    transform_t modelview;
+    transform_multiply(&modelview, &camera->view, model);
+    light_t view_light = *light;
+    transform_direction(view_light.direction, &camera->view, light->direction);
+    normalize3(view_light.direction);
+    light = &view_light;
 
     interpolation_context_t context = { z_buffer, NULL };
 
@@ -871,7 +1251,7 @@ void render_mesh(sr_backbuffer_t* backbuffer, depth_t* z_buffer, const camera_t*
     if (position_entries == 0) { return; }
 
     // View-space positions, projected positions ({ x, y, 1/z }, so the same size) and
-    // rotated normals, back to back. Trading off memory for speed: every triangle that
+    // view-space normals, back to back. Trading off memory for speed: every triangle that
     // shares a position or a normal reuses them.
     sr_fixed_t* transformed_positions = mesh_scratch_reserve((size_t)position_entries * 2 + normal_entries, backbuffer->allocator);
     if (transformed_positions == NULL) { return; }
@@ -887,11 +1267,7 @@ void render_mesh(sr_backbuffer_t* backbuffer, depth_t* z_buffer, const camera_t*
     for (uint32_t i = 0; i < position_entries; i += MESH_3D_POSITION_SIZE)
     {
         sr_fixed_t* T = &transformed_positions[i];
-        rotate_y(T, &mesh->positions[i], sina, cosa);
-        // Poor man's view matrix
-        T[0] -= camera->eye[0];
-        T[1] -= camera->eye[1];
-        T[2] -= camera->eye[2];
+        transform_point(T, &modelview, &mesh->positions[i]);
         sr_fixed_t* V = &projected_positions[i];
         camera_project_point(V, camera, T);
         // Update bounds (each test on its own: a vertex can lower the minimum and still be the maximum)
@@ -919,9 +1295,16 @@ void render_mesh(sr_backbuffer_t* backbuffer, depth_t* z_buffer, const camera_t*
     // Update bounds check mask
     uint16_t checked = sr_scissor_check_rect(backbuffer, (int16_t)left, (int16_t)top, (int16_t)(right - left), (int16_t)(bottom - top));
 
+    sr_fixed_t normals[3][3];
+    const bool renormalize = normal_matrix(normals, &modelview);
     for (uint32_t i = 0; i < normal_entries; i += MESH_3D_NORMAL_SIZE)
     {
-        rotate_y(&transformed_normals[i], &mesh->normals[i], sina, cosa);
+        sr_fixed_t* N = &transformed_normals[i];
+        const sr_fixed_t* n = &mesh->normals[i];
+        N[0] = transform_row(normals[0], n[0], n[1], n[2]);
+        N[1] = transform_row(normals[1], n[0], n[1], n[2]);
+        N[2] = transform_row(normals[2], n[0], n[1], n[2]);
+        if (renormalize) { normalize3(N); }
     }
 
 #if MESH_3D_PROFILE
