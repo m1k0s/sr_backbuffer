@@ -1148,6 +1148,17 @@ void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint32_t length
 #endif
 
 /**
+ *  Which triangle rasterizer sr_interpolate_triangle() uses (experimental):
+ *  0 steps the attributes along the edges, 1 takes them from the triangle's attribute
+ *  plane at the start of each span, 2 hands the triangle to sr_interpolate_polygon()
+ *  (which also uses the plane). All three draw the same pixels; attribute values can
+ *  differ in the last bit between 0 and the others.
+ */
+#ifndef SR_TRIANGLE_RASTERIZER
+#define SR_TRIANGLE_RASTERIZER 1
+#endif
+
+/**
  *  Step an attribute array (increment each vector element by the corresponding step size).
  *  This is typically invoked per pixel during scanline rasterization.
  *  @note This is the general form; if the exact size is known in advance
@@ -3827,6 +3838,13 @@ void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t checked, uint
     assert(v1 != NULL);
     assert(v2 != NULL);
 
+    if (SR_TRIANGLE_RASTERIZER == 2)
+    {
+        const sr_fixed_t* vertices[3] = { v0, v1, v2 };
+        sr_interpolate_polygon(backbuffer, checked, n, 3, vertices, interpolate_scanline, data);
+        return;
+    }
+
     // Sort vertices by Y coordinate (v0 = top, v1 = middle, v2 = bottom)
     if (v1[1] < v0[1]) { const sr_fixed_t* t = v0; v0 = v1; v1 = t; }
     if (v2[1] < v0[1]) { const sr_fixed_t* t = v0; v0 = v2; v2 = t; }
@@ -3865,6 +3883,68 @@ void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t checked, uint
     int16_t handedness = sr_gradients_initialize(&gradients, n, v0, v1, v2);
     if (handedness == 0)
     {
+        return;
+    }
+
+    if (SR_TRIANGLE_RASTERIZER == 1)
+    {
+        sr_dda_t top_to_bottom;
+        sr_dda_t top_to_middle;
+        sr_dda_t middle_to_bottom;
+
+        int32_t full_height = sr_dda_initialize(&top_to_bottom, v0, v2);
+        if (full_height == 0)
+        {
+            return;
+        }
+        int32_t upper_height = sr_dda_initialize(&top_to_middle, v0, v1);
+        int32_t lower_height = sr_dda_initialize(&middle_to_bottom, v1, v2);
+        assert(full_height == upper_height + lower_height);
+        (void)lower_height;
+
+        sr_dda_t* long_left = handedness > 0 ? &top_to_middle : &top_to_bottom;
+        sr_dda_t* long_right = handedness > 0 ? &top_to_bottom : &top_to_middle;
+
+        // The scanlines of the upper half are [y_top, y_middle), of the lower [y_middle, y_bottom),
+        // and the ones to draw [y_min, y_max).
+        int32_t y_top = top_to_bottom.y;
+        int32_t y_middle = y_top + upper_height;
+        int32_t y_bottom = top_to_bottom.y_end;
+        int32_t y_min = y_top;
+        int32_t y_max = y_bottom;
+        if (clip)
+        {
+            if (y_min < backbuffer->scissor_y0) { y_min = backbuffer->scissor_y0; }
+            if (y_max > backbuffer->scissor_y1 + 1) { y_max = backbuffer->scissor_y1 + 1; }
+        }
+
+        uint16_t attributes = n - 2;
+        sr_fixed_t row[SR_ATTRIBUTES_MAX_SIZE];
+        if (attributes > 0)
+        {
+            sr_attribute_plane_row(row, attributes, &gradients, v0, y_min);
+        }
+
+        if (y_min > y_top)
+        {
+            sr_dda_skip(&top_to_bottom, y_min - y_top);
+        }
+
+        int32_t y_end = y_middle < y_max ? y_middle : y_max;
+        if (y_min < y_end)
+        {
+            if (y_min > y_top) { sr_dda_skip(&top_to_middle, y_min - y_top); }
+            sr_interpolate_dda_pair(backbuffer, clip, false, y_min, y_end - y_min, long_left, long_right, attributes, row, &gradients, interpolate_scanline, data);
+        }
+
+        int32_t y_start = y_middle > y_min ? y_middle : y_min;
+        if (y_start < y_max)
+        {
+            if (y_start > y_middle) { sr_dda_skip(&middle_to_bottom, y_start - y_middle); }
+            sr_dda_t* left = handedness > 0 ? &middle_to_bottom : &top_to_bottom;
+            sr_dda_t* right = handedness > 0 ? &top_to_bottom : &middle_to_bottom;
+            sr_interpolate_dda_pair(backbuffer, clip, false, y_start, y_max - y_start, left, right, attributes, row, &gradients, interpolate_scanline, data);
+        }
         return;
     }
 
