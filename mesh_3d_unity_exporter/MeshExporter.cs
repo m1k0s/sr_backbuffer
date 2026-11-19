@@ -563,6 +563,8 @@ namespace Editor
 				sb.Append($"        {textureName},\n");
 				// depth_mode: depth test and write (MESH_3D_DEPTH_TEST_OFF / MESH_3D_DEPTH_WRITE_OFF to change it by hand)
 				sb.Append("        0,\n");
+				// texture_blend: MESH_3D_TEXTURE_MODULATE (MESH_3D_TEXTURE_REPLACE to change it by hand)
+				sb.Append("        0,\n");
 				sb.Append("    };\n");
 			}
 
