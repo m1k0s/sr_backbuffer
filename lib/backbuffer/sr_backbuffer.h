@@ -1077,10 +1077,11 @@ void sr_draw_polygon(sr_backbuffer_t* backbuffer, uint16_t checked, const int16_
 
 /**
  *  Draw a filled arbitrary polygon between the specified vertices.
- *  @note Uses the polygon fill algorithm by Darel Rex Finley, 2007 and is here for completeness.
+ *  The polygon is filled by the even-odd rule, with sr_interpolate_polygon(), so it covers
+ *  the pixels sr_fill_triangle() would for a triangulation of it (pixel centres on its
+ *  right and bottom edges are outside).
  *  @note The polygon can have at most SR_MAX_POLY_CORNERS points. It is a precondition
  *  (asserted); without asserts only the first SR_MAX_POLY_CORNERS points are used.
- *  @todo Revisit for performance.
  *  @param backbuffer   the backbuffer.
  *  @param checked  clipping checked mask.
  *  @param coords   the coordinate array (x0, y0, x1, y1, ...).
@@ -4417,90 +4418,52 @@ void sr_fill_polygon(sr_backbuffer_t* backbuffer, uint16_t checked, const int16_
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
     assert(coords != NULL);
-    if (count < 4) { return; }
+    if (count < 6) { return; }
     assert(count <= SR_MAX_POLY_CORNERS << 1);
     if (count > SR_MAX_POLY_CORNERS << 1) { count = SR_MAX_POLY_CORNERS << 1; }
-    uint16_t polyCorners = count >> 1;
+    uint16_t corners = count >> 1;
 
-    // Calculate bounding rect
-    const int16_t *c = coords;
-    int16_t left = *c++;
-    int16_t top = *c++;
-    int16_t right = left;
-    int16_t bottom = top;
-    for (uint16_t index = 2; index < count; index += 2)
+    // As sr_interpolate_polygon without attributes, with its edges set up straight from
+    // the integer coordinates rather than from a fixed-point copy of them.
+    bool clip = (checked & SR_CLIP_CHECKED_ALL) != SR_CLIP_CHECKED_ALL;
+    if (clip)
     {
-        int16_t x = *c++;
-        int16_t y = *c++;
-        if (x < left) { left = x; }
-        if (y < top) { top = y; }
-        if (x > right) { right = x; }
-        if (y > bottom) { bottom = y; }
+        int16_t x_lo = coords[0];
+        int16_t x_hi = x_lo;
+        int16_t y_lo = coords[1];
+        int16_t y_hi = y_lo;
+        for (uint16_t i = 2; i < count; i += 2)
+        {
+            int16_t x = coords[i];
+            int16_t y = coords[i + 1];
+            if (x < x_lo) { x_lo = x; } else if (x > x_hi) { x_hi = x; }
+            if (y < y_lo) { y_lo = y; } else if (y > y_hi) { y_hi = y; }
+        }
+        if (!sr_polygon_scissor_test(backbuffer, SR_INT32_TO_FIXED(x_lo), SR_INT32_TO_FIXED(y_lo), SR_INT32_TO_FIXED(x_hi), SR_INT32_TO_FIXED(y_hi), &clip)) { return; }
     }
 
-    uint16_t clip = sr_scissor_test_rect(backbuffer, &checked, left, top, right, bottom);
-    if (clip == SR_CLIP_REJECTED) { return; }
-    if (clip != SR_CLIP_CHECKED_NONE) { sr_scissor_clip_rect(backbuffer, clip, &left, &top, &right, &bottom); }
-
-    ++right;
-    ++bottom;
-
-    int16_t x_min = backbuffer->scissor_x0;
-    int16_t x_max = backbuffer->scissor_x1;
-
-    // Public-domain code by Darel Rex Finley, 2007
-    int16_t nodeX[SR_MAX_POLY_CORNERS];
-
-    //  Loop through the rows of the pixmap.
-    for (int16_t pixelY = top; pixelY < bottom; pixelY++)
+    if (corners == 3)
     {
-        //  Build a list of nodes.
-        uint16_t nodes = 0;
-        for (uint16_t i = 0, j = polyCorners - 1; i < polyCorners; ++i)
-        {
-            int16_t polyY_i = coords[(i << 1) + 1];
-            int16_t polyY_j = coords[(j << 1) + 1];
-            if ((polyY_i < pixelY && polyY_j >= pixelY) || (polyY_j < pixelY && polyY_i >= pixelY))
-            {
-                int16_t polyX_i = coords[i << 1];
-                int16_t polyX_j = coords[j << 1];
-                nodeX[nodes++] = polyX_i + (pixelY - polyY_i) * (polyX_j - polyX_i) / (polyY_j - polyY_i);
-            }
-
-            j = i;
-        }
-
-        //  Sort the nodes, via a simple “Bubble” sort.
-        for (uint16_t i = 0; i < nodes - 1;)
-        {
-            if (nodeX[i] > nodeX[i + 1])
-            {
-                int16_t tmp = nodeX[i];
-                nodeX[i] = nodeX[i + 1];
-                nodeX[i + 1] = tmp;
-                if (i) { --i; }
-            }
-            else
-            {
-                ++i;
-            }
-        }
-
-        //  Fill the pixels between node pairs.
-        for (uint16_t i = 0; i < nodes; i += 2)
-        {
-            if (nodeX[i] > x_max)
-            {
-                break;
-            }
-            if (nodeX[i + 1] > x_min)
-            {
-                if (nodeX[i] < x_min) { nodeX[i] = x_min; }
-                if (nodeX[i + 1] > x_max) { nodeX[i + 1] = x_max; }
-                sr_draw_line_horizontal_noclip(backbuffer, SR_CLIP_CHECKED_ALL, nodeX[i], pixelY, nodeX[i + 1], color);
-            }
-        }
+        // A sliver triangle is dropped, as sr_fill_triangle drops it.
+        sr_fixed_t v0[2] = { SR_INT32_TO_FIXED(coords[0]), SR_INT32_TO_FIXED(coords[1]) };
+        sr_fixed_t v1[2] = { SR_INT32_TO_FIXED(coords[2]), SR_INT32_TO_FIXED(coords[3]) };
+        sr_fixed_t v2[2] = { SR_INT32_TO_FIXED(coords[4]), SR_INT32_TO_FIXED(coords[5]) };
+        sr_gradients_t gradients;
+        if (sr_gradients_initialize(&gradients, 2, v0, v1, v2) == 0) { return; }
     }
+
+    sr_dda_t edges[SR_MAX_POLY_CORNERS];
+    sr_edge_index_t order[SR_MAX_POLY_CORNERS];
+    sr_edge_index_t active[SR_MAX_POLY_CORNERS];
+    sr_edge_table_t table;
+    sr_edge_table_initialize(&table, edges, order, active);
+    for (uint16_t i = 0, j = corners - 1; i < corners; j = i++)
+    {
+        sr_fixed_t a[2] = { SR_INT32_TO_FIXED(coords[j << 1]), SR_INT32_TO_FIXED(coords[(j << 1) + 1]) };
+        sr_fixed_t b[2] = { SR_INT32_TO_FIXED(coords[i << 1]), SR_INT32_TO_FIXED(coords[(i << 1) + 1]) };
+        sr_edge_table_add(&table, a, b);
+    }
+    sr_edge_table_scan(backbuffer, clip, &table, 0, NULL, NULL, &sr_interpolate_scanline_color, (sr_handle_t){ .id = (size_t)color });
 }
 
 // Keep the samples of a stretch-blit scanline inside the image's scissor rect, whatever
