@@ -288,6 +288,7 @@ static void perf_op_3d_clipped(sr_backbuffer_t* backbuffer, uint16_t i)
     sr_fixed_t oy = SR_INT32_TO_FIXED((backbuffer->scissor_y1 - backbuffer->scissor_y0) / 3);
     test_3d(backbuffer, perf_sina, perf_cosa, ox, oy);
 }
+static void perf_op_3d_scene(sr_backbuffer_t* backbuffer, uint16_t i) { (void)i; test_3d_scene(backbuffer, perf_sina, perf_cosa, 0, 0); }
 
 static depth_t* perf_z_buffer;
 static size_t perf_z_count;
@@ -299,9 +300,8 @@ static void perf_op_z_buffer_clear(sr_backbuffer_t* backbuffer, uint16_t i)
     z_buffer_clear(perf_z_buffer, perf_z_count);
 }
 
-// Where test_3d's time goes: a z-buffer clear (as test_3d does), then each stage of
-// render_mesh in turn (MESH_3D_PROFILE builds), and what it draws.
-static void perf_3d_breakdown(sr_backbuffer_t* backbuffer)
+// What a z-buffer clear costs on its own (as test_3d and test_3d_scene do one).
+static void perf_z_buffer_clear(sr_backbuffer_t* backbuffer)
 {
     if (perf_z_buffer == NULL)
     {
@@ -312,30 +312,41 @@ static void perf_3d_breakdown(sr_backbuffer_t* backbuffer)
     {
         perf_run(backbuffer, "3d z_buffer_clear", &perf_op_z_buffer_clear, 1);
     }
+}
 
+// Where a 3D scene's time goes (MESH_3D_PROFILE builds): each stage of render_mesh in
+// turn, the scene's z-buffer clear and 2D drawing included in every one, and what it draws.
+static void perf_3d_breakdown(sr_backbuffer_t* backbuffer, const char* name, void (*op)(sr_backbuffer_t*, uint16_t))
+{
 #if MESH_3D_PROFILE
     static const struct { mesh_3d_profile_stage_t stage; const char* name; } stages[] = {
-        { mesh_3d_profile_transform, "3d to transform" },
-        { mesh_3d_profile_assemble, "3d to cull+light" },
-        { mesh_3d_profile_rasterize, "3d to rasterize" },
-        { mesh_3d_profile_depth, "3d to depth test" },
-        { mesh_3d_profile_full, "3d to shade (full)" },
+        { mesh_3d_profile_transform, "to transform" },
+        { mesh_3d_profile_assemble, "to cull+light" },
+        { mesh_3d_profile_rasterize, "to rasterize" },
+        { mesh_3d_profile_depth, "to depth test" },
+        { mesh_3d_profile_full, "to shade (full)" },
     };
+    char label[48];
     for (uint16_t i = 0; i < sizeof(stages) / sizeof(stages[0]); ++i)
     {
         mesh_3d_profile_stage = stages[i].stage;
-        perf_run(backbuffer, stages[i].name, &perf_op_3d, 1);
+        snprintf(label, sizeof(label), "%s %s", name, stages[i].name);
+        perf_run(backbuffer, label, op, 1);
     }
 
     memset(&mesh_3d_profile_stats, 0, sizeof(mesh_3d_profile_stats));
     mesh_3d_profile_stage = mesh_3d_profile_rasterize;
-    perf_op_3d(backbuffer, 0);
+    op(backbuffer, 0);
     mesh_3d_profile_stage = mesh_3d_profile_depth;
-    perf_op_3d(backbuffer, 0);
+    op(backbuffer, 0);
     mesh_3d_profile_stage = mesh_3d_profile_full;
     const mesh_3d_profile_stats_t* stats = &mesh_3d_profile_stats;
-    perf_log("perf: 3d counts: %d triangles, %d front facing, %d spans, %d pixels (%d textured), %d passed depth\n",
-        (int)stats->triangles / 2, (int)stats->front_facing / 2, (int)stats->spans, (int)stats->pixels, (int)stats->textured, (int)stats->depth_passed);
+    perf_log("perf: %s counts: %d triangles, %d front facing, %d spans, %d pixels (%d textured), %d passed depth\n",
+        name, (int)stats->triangles / 2, (int)stats->front_facing / 2, (int)stats->spans, (int)stats->pixels, (int)stats->textured, (int)stats->depth_passed);
+#else
+    (void)backbuffer;
+    (void)name;
+    (void)op;
 #endif
 }
 
@@ -447,7 +458,10 @@ void test_perf(sr_display_t* display, sr_backbuffer_t* bitmap, sr_backbuffer_t* 
     perf_run(backbuffer, "scene test_lines", &perf_op_lines, 1);
     perf_run(backbuffer, "scene test_3d", &perf_op_3d, 1);
     perf_run(backbuffer, "scene test_3d clipped", &perf_op_3d_clipped, 1);
-    perf_3d_breakdown(backbuffer);
+    perf_z_buffer_clear(backbuffer);
+    perf_3d_breakdown(backbuffer, "3d", &perf_op_3d);
+    perf_run(backbuffer, "scene test_3d_scene", &perf_op_3d_scene, 1);
+    perf_3d_breakdown(backbuffer, "3d scene", &perf_op_3d_scene);
     perf_run(backbuffer, "frame (all scenes)", &perf_op_frame, 1);
     perf_run(backbuffer, "sr_display_present", &perf_op_present, 1);
 
