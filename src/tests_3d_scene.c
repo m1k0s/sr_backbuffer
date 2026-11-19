@@ -8,8 +8,9 @@
 // walls and pillars are stretched cubes). The camera sits behind and above Crash, looking
 // down, as a game camera does.
 //
-// The floor and walls test depth but don't write it (MESH_3D_DEPTH_WRITE_OFF), and are
-// drawn after everything else: they only read the z-buffer where something stands in
+// The floor and walls are unlit (MESH_3D_TEXTURE_REPLACE: their lighting is baked into
+// their textures), and test depth but don't write it (MESH_3D_DEPTH_WRITE_OFF), drawn after
+// everything else: they only read the z-buffer where something stands in
 // front of them, and only that clears it (see z_buffer_t). They don't overlap each other on
 // screen, so they need no depth between them: the floor ends where the walls start.
 //
@@ -37,7 +38,9 @@ static uint8_t scene_clamp8(int32_t v)
 
 typedef void (*scene_texel_t)(int32_t x, int32_t y, int32_t* r, int32_t* g, int32_t* b);
 
-static sr_backbuffer_t* scene_texture(sr_allocator_t allocator, uint16_t width, uint16_t height, scene_texel_t texel)
+// A texture, with light baked into it: each channel scaled by light (in 1/256ths, 256 for
+// none), for a MESH_3D_TEXTURE_REPLACE material, which isn't lit when it is drawn.
+static sr_backbuffer_t* scene_texture_lit(sr_allocator_t allocator, uint16_t width, uint16_t height, scene_texel_t texel, const int32_t light[3])
 {
     sr_backbuffer_t* texture = sr_pixmap_create(width, height, NULL, allocator, allocator);
     assert(texture != NULL);
@@ -48,10 +51,16 @@ static sr_backbuffer_t* scene_texture(sr_allocator_t allocator, uint16_t width, 
         {
             int32_t r, g, b;
             texel(x, y, &r, &g, &b);
-            row[x] = sr_pack_pixel(scene_clamp8(r), scene_clamp8(g), scene_clamp8(b));
+            row[x] = sr_pack_pixel(scene_clamp8(r * light[0] / 256), scene_clamp8(g * light[1] / 256), scene_clamp8(b * light[2] / 256));
         }
     }
     return texture;
+}
+
+static sr_backbuffer_t* scene_texture(sr_allocator_t allocator, uint16_t width, uint16_t height, scene_texel_t texel)
+{
+    static const int32_t unlit[3] = { 256, 256, 256 };
+    return scene_texture_lit(allocator, width, height, texel, unlit);
 }
 
 // Sand: a warm base with fine grain and the odd darker speck.
@@ -170,7 +179,8 @@ static material_t scene_material(sr_fixed_t ambient, sr_fixed_t diffuse, const s
         SCENE_FIXED(0),
         SR_FIXED_1,
         texture,
-        0
+        0,
+        MESH_3D_TEXTURE_MODULATE
     };
     return material;
 }
@@ -244,24 +254,44 @@ static void box_mesh(mesh_t* mesh, submesh_t* submesh, const material_t* materia
 
 // ---------------------------------------------------------------------------------------
 // The floor: a grid of FLOOR_COLUMNS x FLOOR_ROWS cells, FLOOR_CELL units square, in the
-// y = 0 plane. Each row is one strip running left to right (far, near, far, near, ...,
-// which faces up). The texture is mirrored from cell to cell, so that neighbouring cells
-// share their vertices and the sand runs on without a seam; the vertex colours carry the
-// lighting a game would have baked: a bright path down the middle that darkens towards
-// the edges and the back, with some patchiness.
+// y = 0 plane, each cell a strip of four vertices (far, near, far, near, which faces up).
+// The texture is mirrored from cell to cell, so that neighbouring cells share their texture
+// coordinates and the sand runs on without a seam.
+//
+// The floor isn't lit when it is drawn (MESH_3D_TEXTURE_REPLACE): the lighting a game would
+// have baked, a bright path down the middle that darkens towards the edges and the back
+// with some patchiness, is baked into FLOOR_BANDS copies of the sand texture at different
+// brightnesses, and each cell takes the one nearest its own (a submesh per band).
 
 #define FLOOR_COLUMNS 12    // x from -9 to 9, the walls' inner faces
 #define FLOOR_ROWS 10       // z from 3 to -12, the back wall's face
 #define FLOOR_CELL SCENE_FIXED(1.5f)
 #define FLOOR_X0 (-(FLOOR_COLUMNS / 2) * FLOOR_CELL)
 #define FLOOR_Z0 SCENE_FIXED(3.0f)    // the near edge; rows run towards -z
+#define FLOOR_BANDS 4
+
+// The brightness of each band (in 1/256ths), with the sand's light (ambient plus the sun
+// from above) and its warm tint applied when the textures are made.
+static const int32_t floor_band_brightness[FLOOR_BANDS] = { 90, 140, 195, 250 };
 
 static sr_fixed_t floor_positions[(FLOOR_COLUMNS + 1) * (FLOOR_ROWS + 1) * 3];
 static const sr_fixed_t floor_normals[3] = { 0, SR_FIXED_1, 0 };
 static const uint16_t floor_texcoords[4 * 2] = { 0, 0, 65535, 0, 0, 65535, 65535, 65535 };
-static uint8_t floor_colors[(FLOOR_COLUMNS + 1) * (FLOOR_ROWS + 1) * 4];
-static vertex_t floor_strips[FLOOR_ROWS * (FLOOR_COLUMNS + 1) * 2];
-static uint16_t floor_strip_lengths[FLOOR_ROWS];
+static vertex_t floor_strips[FLOOR_ROWS * FLOOR_COLUMNS * 4];
+static uint16_t floor_strip_lengths[FLOOR_ROWS * FLOOR_COLUMNS];
+static submesh_t floor_submeshes[FLOOR_BANDS];
+
+// The baked brightness at a grid vertex, in 1/256ths: the path, the falloff with distance
+// and the patches, lit by the ambient light and the sun (1.25 times, saturating).
+static int32_t floor_brightness(int32_t column, int32_t row)
+{
+    const int32_t side = column - FLOOR_COLUMNS / 2;
+    int32_t brightness = 256 - (side < 0 ? -side : side) * 22 - row * 9;
+    brightness += (int32_t)(scene_hash((uint32_t)column, (uint32_t)row, 7) % 48) - 24;
+    if (brightness < 60) { brightness = 60; }
+    brightness = brightness * 5 / 4;
+    return brightness > 256 ? 256 : brightness;
+}
 
 static void floor_initialize(void)
 {
@@ -270,62 +300,81 @@ static void floor_initialize(void)
         for (int32_t column = 0; column <= FLOOR_COLUMNS; ++column)
         {
             const int32_t i = row * (FLOOR_COLUMNS + 1) + column;
-            const sr_fixed_t x = FLOOR_X0 + column * FLOOR_CELL;
-            const sr_fixed_t z = FLOOR_Z0 - row * FLOOR_CELL;
-            floor_positions[i * 3 + 0] = x;
+            floor_positions[i * 3 + 0] = FLOOR_X0 + column * FLOOR_CELL;
             floor_positions[i * 3 + 1] = 0;
-            floor_positions[i * 3 + 2] = z;
-
-            // Brightness in 1/256ths: the path, the falloff with distance and the patches.
-            const int32_t side = column - FLOOR_COLUMNS / 2;
-            int32_t brightness = 256 - (side < 0 ? -side : side) * 22 - row * 9;
-            brightness += (int32_t)(scene_hash((uint32_t)column, (uint32_t)row, 7) % 48) - 24;
-            if (brightness < 60) { brightness = 60; }
-            floor_colors[i * 4 + 0] = scene_clamp8(brightness);
-            floor_colors[i * 4 + 1] = scene_clamp8(brightness * 240 / 256);
-            floor_colors[i * 4 + 2] = scene_clamp8(brightness * 215 / 256);
-            floor_colors[i * 4 + 3] = 255;
+            floor_positions[i * 3 + 2] = FLOOR_Z0 - row * FLOOR_CELL;
         }
     }
 
-    vertex_t* v = floor_strips;
+    // Each cell's band: the nearest to the average of its corners' brightness.
+    uint8_t band[FLOOR_ROWS][FLOOR_COLUMNS];
     for (int32_t row = 0; row < FLOOR_ROWS; ++row)
     {
-        for (int32_t column = 0; column <= FLOOR_COLUMNS; ++column)
+        for (int32_t column = 0; column < FLOOR_COLUMNS; ++column)
         {
-            // The far vertex first: (near - far) x (next far - far) points up.
-            for (int32_t k = 1; k >= 0; --k)
+            const int32_t brightness = (floor_brightness(column, row) + floor_brightness(column + 1, row) + floor_brightness(column, row + 1) + floor_brightness(column + 1, row + 1)) / 4;
+            uint8_t best = 0;
+            for (uint8_t b = 1; b < FLOOR_BANDS; ++b)
             {
-                const int32_t r = row + k;
-                v->position = (uint16_t)(r * (FLOOR_COLUMNS + 1) + column);
-                v->normal = 0;
-                // u flips each column, v each row (texcoords are { u, v } pairs: 0 0, 1 0, 0 1, 1 1)
-                v->texcoord0 = (uint16_t)((column & 1) | ((r & 1) << 1));
-                v->color = v->position;
-                ++v;
+                const int32_t d = floor_band_brightness[b] - brightness;
+                const int32_t d_best = floor_band_brightness[best] - brightness;
+                if ((d < 0 ? -d : d) < (d_best < 0 ? -d_best : d_best)) { best = b; }
+            }
+            band[row][column] = best;
+        }
+    }
+
+    // The cells band by band, each band's strips back to back.
+    vertex_t* v = floor_strips;
+    uint16_t* length = floor_strip_lengths;
+    for (uint8_t b = 0; b < FLOOR_BANDS; ++b)
+    {
+        submesh_t* submesh = &floor_submeshes[b];
+        submesh->strips = v;
+        submesh->strip_lengths = length;
+        for (int32_t row = 0; row < FLOOR_ROWS; ++row)
+        {
+            for (int32_t column = 0; column < FLOOR_COLUMNS; ++column)
+            {
+                if (band[row][column] != b) { continue; }
+                for (int32_t c = column; c <= column + 1; ++c)
+                {
+                    // The far vertex first: (near - far) x (next far - far) points up.
+                    for (int32_t k = 1; k >= 0; --k)
+                    {
+                        const int32_t r = row + k;
+                        v->position = (uint16_t)(r * (FLOOR_COLUMNS + 1) + c);
+                        v->normal = 0;
+                        // u flips each column, v each row (texcoords are { u, v } pairs: 0 0, 1 0, 0 1, 1 1)
+                        v->texcoord0 = (uint16_t)((c & 1) | ((r & 1) << 1));
+                        v->color = 0;
+                        ++v;
+                    }
+                }
+                *length++ = 4;
             }
         }
-        floor_strip_lengths[row] = (FLOOR_COLUMNS + 1) * 2;
+        submesh->strips_count = (uint16_t)(v - submesh->strips);
+        submesh->strip_lengths_count = (uint16_t)(length - submesh->strip_lengths);
     }
 }
 
-static void floor_mesh(mesh_t* mesh, submesh_t* submesh, const material_t* material)
+static void floor_mesh(mesh_t* mesh, const material_t* materials)
 {
-    submesh->strips = floor_strips;
-    submesh->strips_count = sizeof(floor_strips) / sizeof(*floor_strips);
-    submesh->strip_lengths = floor_strip_lengths;
-    submesh->strip_lengths_count = sizeof(floor_strip_lengths) / sizeof(*floor_strip_lengths);
-    submesh->material = material;
+    for (uint8_t b = 0; b < FLOOR_BANDS; ++b)
+    {
+        floor_submeshes[b].material = &materials[b];
+    }
     mesh->positions = floor_positions;
     mesh->position_count = sizeof(floor_positions) / sizeof(*floor_positions);
     mesh->normals = floor_normals;
     mesh->normal_count = sizeof(floor_normals) / sizeof(*floor_normals);
     mesh->texcoords0 = floor_texcoords;
     mesh->texcoords0_count = sizeof(floor_texcoords) / sizeof(*floor_texcoords);
-    mesh->colors = floor_colors;
-    mesh->colors_count = sizeof(floor_colors) / sizeof(*floor_colors);
-    mesh->submeshes = submesh;
-    mesh->submeshes_count = 1;
+    mesh->colors = NULL;
+    mesh->colors_count = 0;
+    mesh->submeshes = floor_submeshes;
+    mesh->submeshes_count = FLOOR_BANDS;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -451,21 +500,27 @@ static void scene_render(sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, cons
 // don't write depth, so they are in painter's order: where two boxes meet, the side face of
 // the one further from the middle of the view lies just behind its neighbour's front face,
 // and has to be drawn first. So the back wall goes from the outside in, and the side walls
-// from far to near.
-static const scene_placement_t scene_walls[] = {
+// from far to near. Each wall has its own texture, lit for the way it faces.
+static const scene_placement_t scene_back_wall[] = {
     { S(-7.5f), S(3.0f), S(-12.5f), 0, S(1.5f), S(3.0f), S(0.5f) },
     { S( 7.5f), S(3.0f), S(-12.5f), 0, S(1.5f), S(3.0f), S(0.5f) },
     { S(-4.5f), S(3.0f), S(-12.5f), 0, S(1.5f), S(3.0f), S(0.5f) },
     { S( 4.5f), S(3.0f), S(-12.5f), 0, S(1.5f), S(3.0f), S(0.5f) },
     { S(-1.5f), S(3.0f), S(-12.5f), 0, S(1.5f), S(3.0f), S(0.5f) },
     { S( 1.5f), S(3.0f), S(-12.5f), 0, S(1.5f), S(3.0f), S(0.5f) },
+};
+
+static const scene_placement_t scene_left_wall[] = {
     { S(-9.5f), S(3.0f), S(-10.5f), 0, S(0.5f), S(3.0f), S(1.5f) },
-    { S( 9.5f), S(3.0f), S(-10.5f), 0, S(0.5f), S(3.0f), S(1.5f) },
     { S(-9.5f), S(3.0f), S( -7.5f), 0, S(0.5f), S(3.0f), S(1.5f) },
-    { S( 9.5f), S(3.0f), S( -7.5f), 0, S(0.5f), S(3.0f), S(1.5f) },
     { S(-9.5f), S(3.0f), S( -4.5f), 0, S(0.5f), S(3.0f), S(1.5f) },
-    { S( 9.5f), S(3.0f), S( -4.5f), 0, S(0.5f), S(3.0f), S(1.5f) },
     { S(-9.5f), S(3.0f), S( -1.5f), 0, S(0.5f), S(3.0f), S(1.5f) },
+};
+
+static const scene_placement_t scene_right_wall[] = {
+    { S( 9.5f), S(3.0f), S(-10.5f), 0, S(0.5f), S(3.0f), S(1.5f) },
+    { S( 9.5f), S(3.0f), S( -7.5f), 0, S(0.5f), S(3.0f), S(1.5f) },
+    { S( 9.5f), S(3.0f), S( -4.5f), 0, S(0.5f), S(3.0f), S(1.5f) },
     { S( 9.5f), S(3.0f), S( -1.5f), 0, S(0.5f), S(3.0f), S(1.5f) },
 };
 
@@ -501,9 +556,9 @@ void test_3d_scene(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa
 
     static camera_t camera = { 0 };
     static z_buffer_t* z_buffer = NULL;
-    static material_t sand, stone, bands, wood, metal, leaves;
-    static submesh_t floor_submesh, wall_submesh, pillar_submesh, wood_submesh, metal_submesh, bush_submesh;
-    static mesh_t floor, wall, pillar, wooden_crate, metal_crate, bush;
+    static material_t sand[FLOOR_BANDS], back_stone, left_stone, right_stone, bands, wood, metal, leaves;
+    static submesh_t back_wall_submesh, left_wall_submesh, right_wall_submesh, pillar_submesh, wood_submesh, metal_submesh, bush_submesh;
+    static mesh_t floor, back_wall, left_wall, right_wall, pillar, wooden_crate, metal_crate, bush;
 
     // One-off prep
     if (camera.half_width == 0)
@@ -516,10 +571,29 @@ void test_3d_scene(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa
         perspective_projection_matrix_init(&camera.projection, SCENE_FIXED(50.0f), SR_FIXED_DIV(camera.half_width, camera.half_height), SCENE_FIXED(0.3f), SCENE_FIXED(30.0f));
 
         sr_allocator_t allocator = backbuffer->allocator;
-        sand = scene_material(SCENE_FIXED(0.45f), SR_FIXED_1, scene_texture(allocator, 32, 32, &scene_texel_sand));
-        stone = scene_material(SCENE_FIXED(0.4f), SR_FIXED_1, scene_texture(allocator, 32, 32, &scene_texel_stone));
-        sand.depth_mode = MESH_3D_DEPTH_WRITE_OFF;
-        stone.depth_mode = MESH_3D_DEPTH_WRITE_OFF;
+        // The floor and walls: unlit (their light is baked into their textures), and testing
+        // depth without writing it.
+        for (uint8_t b = 0; b < FLOOR_BANDS; ++b)
+        {
+            // The sand's warm tint, as its vertex colours had it.
+            const int32_t level = floor_band_brightness[b];
+            const int32_t light[3] = { level, level * 240 / 256, level * 215 / 256 };
+            sand[b] = scene_material(0, 0, scene_texture_lit(allocator, 32, 32, &scene_texel_sand, light));
+        }
+        // Ambient 0.4 plus the sun's N.L for the way each wall faces: the back wall +z, the
+        // left one +x (away from the sun), the right one -x.
+        static const int32_t back_light[3] = { 205, 205, 205 };
+        static const int32_t left_light[3] = { 102, 102, 102 };
+        static const int32_t right_light[3] = { 217, 217, 217 };
+        back_stone = scene_material(0, 0, scene_texture_lit(allocator, 32, 32, &scene_texel_stone, back_light));
+        left_stone = scene_material(0, 0, scene_texture_lit(allocator, 32, 32, &scene_texel_stone, left_light));
+        right_stone = scene_material(0, 0, scene_texture_lit(allocator, 32, 32, &scene_texel_stone, right_light));
+        material_t* unlit[] = { &sand[0], &sand[1], &sand[2], &sand[3], &back_stone, &left_stone, &right_stone };
+        for (size_t i = 0; i < sizeof(unlit) / sizeof(*unlit); ++i)
+        {
+            unlit[i]->texture_blend = MESH_3D_TEXTURE_REPLACE;
+            unlit[i]->depth_mode = MESH_3D_DEPTH_WRITE_OFF;
+        }
         bands = scene_material(SCENE_FIXED(0.4f), SR_FIXED_1, scene_texture(allocator, 16, 32, &scene_texel_bands));
         wood = scene_material(SCENE_FIXED(0.4f), SR_FIXED_1, scene_texture(allocator, 32, 32, &scene_texel_wood));
         metal = scene_material(SCENE_FIXED(0.4f), SR_FIXED_1, scene_texture(allocator, 32, 32, &scene_texel_metal));
@@ -528,8 +602,10 @@ void test_3d_scene(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa
         box_initialize();
         floor_initialize();
         bush_initialize();
-        floor_mesh(&floor, &floor_submesh, &sand);
-        box_mesh(&wall, &wall_submesh, &stone);
+        floor_mesh(&floor, sand);
+        box_mesh(&back_wall, &back_wall_submesh, &back_stone);
+        box_mesh(&left_wall, &left_wall_submesh, &left_stone);
+        box_mesh(&right_wall, &right_wall_submesh, &right_stone);
         box_mesh(&pillar, &pillar_submesh, &bands);
         box_mesh(&wooden_crate, &wood_submesh, &wood);
         box_mesh(&metal_crate, &metal_submesh, &metal);
@@ -576,5 +652,7 @@ void test_3d_scene(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa
     scene_render(backbuffer, z_buffer, &camera, &light, &pillar, scene_pillars, sizeof(scene_pillars) / sizeof(*scene_pillars));
     transform_identity(&model);
     render_mesh(backbuffer, z_buffer, &camera, &light, &floor, &model);
-    scene_render(backbuffer, z_buffer, &camera, &light, &wall, scene_walls, sizeof(scene_walls) / sizeof(*scene_walls));
+    scene_render(backbuffer, z_buffer, &camera, &light, &back_wall, scene_back_wall, sizeof(scene_back_wall) / sizeof(*scene_back_wall));
+    scene_render(backbuffer, z_buffer, &camera, &light, &left_wall, scene_left_wall, sizeof(scene_left_wall) / sizeof(*scene_left_wall));
+    scene_render(backbuffer, z_buffer, &camera, &light, &right_wall, scene_right_wall, sizeof(scene_right_wall) / sizeof(*scene_right_wall));
 }
