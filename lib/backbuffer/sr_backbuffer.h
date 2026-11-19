@@ -1576,6 +1576,56 @@ static inline void sr_floor_div_mod64(int64_t numerator, int32_t denominator, in
 // Edges are walked on a grid of 1 / (1 << SR_SUBPIXEL_BITS) pixels.
 #define SR_SUBPIXEL_BITS 4
 
+// The high 64 bits of a 64 x 64-bit product, from four 32 x 32-bit products (a pair of
+// multiply instructions each on a 32-bit core).
+static inline uint64_t sr_mul_hi_u64(uint64_t a, uint64_t b)
+{
+    uint64_t a_lo = (uint32_t)a;
+    uint64_t a_hi = a >> 32;
+    uint64_t b_lo = (uint32_t)b;
+    uint64_t b_hi = b >> 32;
+    uint64_t lo_lo = a_lo * b_lo;
+    uint64_t hi_lo = a_hi * b_lo;
+    uint64_t lo_hi = a_lo * b_hi;
+    uint64_t hi_hi = a_hi * b_hi;
+    uint64_t cross = (lo_lo >> 32) + (uint32_t)hi_lo + lo_hi;
+    return hi_hi + (hi_lo >> 32) + (cross >> 32);
+}
+
+// A divisor prepared for dividing many numerators by it: a 64-bit division is a library
+// call on a 32-bit core (several hundred cycles on the ESP32), multiplies are not.
+typedef struct
+{
+    uint64_t magnitude;     ///< |divisor|.
+    uint64_t reciprocal;    ///< floor((2^64 - 1) / magnitude).
+    bool negative;          ///< The divisor is negative.
+} sr_divisor_t;
+
+static inline void sr_divisor_initialize(sr_divisor_t* divisor, int64_t d)
+{
+    assert(d != 0);
+    divisor->negative = d < 0;
+    divisor->magnitude = d < 0 ? (uint64_t)0 - (uint64_t)d : (uint64_t)d;
+    divisor->reciprocal = UINT64_MAX / divisor->magnitude;
+}
+
+// numerator / divisor, truncated towards zero as C's / does, exactly. The reciprocal
+// makes the quotient at most 2 short, which the remainder puts right.
+static inline int64_t sr_divide(int64_t numerator, const sr_divisor_t* divisor)
+{
+    bool negative = (numerator < 0) != divisor->negative;
+    uint64_t n = numerator < 0 ? (uint64_t)0 - (uint64_t)numerator : (uint64_t)numerator;
+    uint64_t q = sr_mul_hi_u64(n, divisor->reciprocal);
+    uint64_t r = n - q * divisor->magnitude;
+    while (r >= divisor->magnitude)
+    {
+        ++q;
+        r -= divisor->magnitude;
+    }
+    // Quotients that matter fit in 63 bits; the caller checks the range it needs.
+    return negative ? -(int64_t)q : (int64_t)q;
+}
+
 typedef struct
 {
     sr_fixed_t da_dx[SR_ATTRIBUTES_MAX_SIZE];   ///< da / dx;
@@ -1622,8 +1672,12 @@ static int16_t sr_gradients_initialize(sr_gradients_t* gradients, uint16_t n, co
         middle += 2;
         bottom += 2;
 
-        int64_t dx = area;
-        int64_t dy = -area;
+        // Each gradient is a numerator divided by the area (or minus the area).
+        sr_divisor_t dx;
+        sr_divisor_t dy;
+        sr_divisor_initialize(&dx, area);
+        dy = dx;
+        dy.negative = !dx.negative;
 
         assert(n < SR_ATTRIBUTES_MAX_SIZE);
         sr_fixed_t* da_dx = gradients->da_dx;
@@ -1635,8 +1689,8 @@ static int16_t sr_gradients_initialize(sr_gradients_t* gradients, uint16_t n, co
             sr_fixed_t a2 = *bottom++;
             sr_fixed_t a0_a2 = a0 - a2;
             sr_fixed_t a1_a2 = a1 - a2;
-            int64_t a_dx = ((int64_t)a1_a2 * y0_y2 - (int64_t)a0_a2 * y1_y2) / dx;
-            int64_t a_dy = ((int64_t)a1_a2 * x0_x2 - (int64_t)a0_a2 * x1_x2) / dy;
+            int64_t a_dx = sr_divide((int64_t)a1_a2 * y0_y2 - (int64_t)a0_a2 * y1_y2, &dx);
+            int64_t a_dy = sr_divide((int64_t)a1_a2 * x0_x2 - (int64_t)a0_a2 * x1_x2, &dy);
             // A triangle so thin that a gradient doesn't fit can't be interpolated. It
             // covers next to no pixel centres, so drop it as degenerate rather than
             // draw those few pixels with meaningless attributes.
