@@ -3827,6 +3827,22 @@ void sr_fill_rect_multi_color(sr_backbuffer_t* backbuffer, uint16_t checked, int
         n = 5;
     }
 
+    // The colours are planar when the change across the top matches the change across
+    // the bottom (a horizontal or vertical gradient, or a solid colour). Then the rect is
+    // one polygon, and draws exactly as the two triangles would. Otherwise each triangle
+    // gets its own plane.
+    bool planar = true;
+    for (uint16_t i = 2; i < n; ++i)
+    {
+        planar = planar && (r0[i] - l0[i] == r1[i] - l1[i]);
+    }
+    if (planar)
+    {
+        const sr_fixed_t* quad[4] = { l0, r0, r1, l1 };
+        sr_interpolate_polygon(backbuffer, checked, n, 4, quad, interpolate_scanline, (sr_handle_t){ .ptr = NULL });
+        return;
+    }
+
     sr_interpolate_triangle(backbuffer, checked, n, l0, r0, l1, interpolate_scanline, (sr_handle_t){ .ptr = NULL });
     sr_interpolate_triangle(backbuffer, checked, n, r0, r1, l1, interpolate_scanline, (sr_handle_t){ .ptr = NULL });
 }
@@ -5003,8 +5019,10 @@ void sr_draw_image(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int
             interpolate_scanline = &sr_interpolate_scanline_UV_bitmap_lsb;
         }
 
-        sr_interpolate_triangle(backbuffer, checked, 4, l0, r0, l1, interpolate_scanline, (sr_handle_t){ .ptr = &info });
-        sr_interpolate_triangle(backbuffer, checked, 4, r0, r1, l1, interpolate_scanline, (sr_handle_t){ .ptr = &info });
+        // U and V are planar (U follows x, V follows y), so the rect is one polygon:
+        // one span per scanline instead of one per triangle.
+        const sr_fixed_t* quad[4] = { l0, r0, r1, l1 };
+        sr_interpolate_polygon(backbuffer, checked, 4, 4, quad, interpolate_scanline, (sr_handle_t){ .ptr = &info });
     }
 }
 
