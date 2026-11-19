@@ -1131,9 +1131,10 @@ void sr_draw_image(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int
 void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint32_t length, const char* text, int16_t x, int16_t y, int16_t w, int16_t h, const sr_font_t* const font, sr_pixel_t color);
 
 /**
- *  The largest number of points sr_fill_polygon can fill, which is also the most points
- *  an arc is approximated with. Define it before including this file to change it; each
- *  polygon fill and arc keeps a few arrays of this size on the stack.
+ *  The largest number of points sr_fill_polygon and sr_interpolate_polygon can fill,
+ *  which is also the most points an arc is approximated with. Define it before including
+ *  this file to change it; each polygon fill and arc keeps a few arrays of this size on
+ *  the stack (sr_interpolate_polygon about 32 bytes per point).
  */
 #ifndef SR_MAX_POLY_CORNERS
 #define SR_MAX_POLY_CORNERS 64
@@ -1394,6 +1395,32 @@ void sr_interpolate_scanline_color(sr_backbuffer_t* backbuffer, int16_t x0, int1
 void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t n, const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2, sr_interpolate_scanline_t interpolate_scanline, sr_handle_t data);
 
 /**
+ *  Rasterize a polygon in one go, interpolating arbitrary attributes over its scanlines.
+ *  Vertex data is as for sr_interpolate_triangle(), and so are the fill rule (pixel
+ *  centres on a left or horizontal top edge are inside) and the clipping: only the pixels
+ *  inside the scissor are drawn, and clipping changes neither which of them are drawn nor
+ *  their attribute values. The polygon can be concave or self-intersecting; it is filled
+ *  by the even-odd rule.
+ *  The attributes must be planar (affine in x and y over the polygon, as they are for any
+ *  triangle, or for a parallelogram whose fourth vertex's attributes follow from the other
+ *  three). It is a precondition (asserted, allowing for rounding): they are interpolated
+ *  on the plane through the polygon's first vertex and the two after it that make the
+ *  largest triangle with it, so other attributes at the other vertices are ignored.
+ *  @note A polygon that is a sliver (or whose attribute gradients don't fit in
+ *  sr_fixed_t) is not drawn, as for sr_interpolate_triangle().
+ *  @note The polygon can have at most SR_MAX_POLY_CORNERS vertices. It is a precondition
+ *  (asserted); without asserts only the first SR_MAX_POLY_CORNERS are used.
+ *  @param backbuffer   the backbuffer.
+ *  @param checked  clipping checked mask.
+ *  @param n    the vertex size.
+ *  @param count    the number of vertices.
+ *  @param vertices the vertex interpolation vectors, in order around the polygon.
+ *  @param interpolate_scanline the scanline function pointer.
+ *  @param data the scanline function internal data handle.
+ */
+void sr_interpolate_polygon(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t n, uint16_t count, const sr_fixed_t* const* vertices, sr_interpolate_scanline_t interpolate_scanline, sr_handle_t data);
+
+/**
  *  Display rotation.
  */
 typedef enum
@@ -1616,6 +1643,109 @@ static int16_t sr_gradients_initialize(sr_gradients_t* gradients, uint16_t n, co
 
 typedef int32_t sr_fixed_28_4_t;
 
+// The x of an edge, a scanline at a time. The edge covers the scanlines y with
+// ceil(y_top) <= y < ceil(y_bottom), and on each one x is ceil() of the edge's exact x
+// there (on the subpixel grid). See sr_edge_initialize for the fill rule that gives.
+typedef struct
+{
+    int32_t x;                                          ///< The x coordinate (can be far outside the backbuffer).
+    int32_t x_step;                                     ///< The x coordinate step.
+    int32_t numerator;                                  ///< The DDA numerator.
+    int32_t denominator;                                ///< The DDA denominator.
+    int32_t error_term;                                 ///< The DDA error term.
+    int32_t y;                                          ///< The first scanline (can be far outside the backbuffer).
+    int32_t y_end;                                      ///< One past the last scanline.
+} sr_dda_t;
+
+// Sets the DDA up at the edge's first scanline and returns the number of scanlines it
+// spans. If that is 0 the DDA is left untouched.
+static int32_t sr_dda_initialize(sr_dda_t* e, const sr_fixed_t* top, const sr_fixed_t* bottom)
+{
+    assert(e != NULL);
+    assert(top != NULL);
+    assert(bottom != NULL);
+
+    sr_fixed_28_4_t y0 = top[1] >> (SR_FIXED_SHIFT - SR_SUBPIXEL_BITS);
+    sr_fixed_28_4_t y1 = bottom[1] >> (SR_FIXED_SHIFT - SR_SUBPIXEL_BITS);
+
+    int32_t y = (y0 + 15) >> 4;
+    int32_t y_end = (y1 + 15) >> 4;
+    assert(y_end >= y);
+    int32_t height = y_end - y;
+
+    if (height == 0)
+    {
+        return 0;
+    }
+
+    sr_fixed_28_4_t x0 = top[0] >> (SR_FIXED_SHIFT - SR_SUBPIXEL_BITS);
+    sr_fixed_28_4_t x1 = bottom[0] >> (SR_FIXED_SHIFT - SR_SUBPIXEL_BITS);
+
+    sr_fixed_28_4_t dN = y1 - y0;
+    sr_fixed_28_4_t dM = x1 - x0;
+    // Multiply rather than shift: dM is negative for left-leaning edges, and left
+    // shifting a negative value is undefined (the compiler emits a shift either way).
+    int32_t dN_ = (int32_t)dN * 16;
+    int32_t dM_ = (int32_t)dM * 16;
+    // The products need 64 bits once a vertex is far outside the backbuffer (a clipped
+    // triangle is not cut down to the scissor before it gets here); the quotient fits.
+    int64_t initial_numerator = (int64_t)dM_ * y - (int64_t)dM * y0 + (int64_t)dN * x0 - 1 + dN_;
+
+    if (initial_numerator == (int32_t)initial_numerator)
+    {
+        sr_floor_div_mod((int32_t)initial_numerator, dN_, &e->x, &e->error_term);
+    }
+    else
+    {
+        sr_floor_div_mod64(initial_numerator, dN_, &e->x, &e->error_term);
+    }
+    sr_floor_div_mod(dM_, dN_, &e->x_step, &e->numerator);
+
+    e->denominator = dN_;
+    e->y = y;
+    e->y_end = y_end;
+
+    return height;
+}
+
+static inline void sr_dda_step(sr_dda_t* e)
+{
+    assert(e != NULL);
+
+    e->x += e->x_step;
+    e->error_term += e->numerator;
+    if (e->error_term >= e->denominator)
+    {
+        ++e->x;
+        e->error_term -= e->denominator;
+    }
+}
+
+// Advances a DDA by a number of scanlines in one go, leaving it exactly as that many
+// calls to sr_dda_step would (apart from y, which isn't stepped). Returns the number of
+// carries into x on the way.
+static int32_t sr_dda_skip(sr_dda_t* e, int32_t rows)
+{
+    assert(e != NULL);
+    assert(rows > 0);
+
+    // Each step adds numerator (< denominator) to the error term and carries into x
+    // when it reaches denominator, so the number of carries is a single division (a
+    // 64-bit one, a library call on the ESP32, only for an edge far outside the scissor).
+    int64_t error = (int64_t)e->error_term + (int64_t)rows * e->numerator;
+    int32_t carries;
+    if (error == (int32_t)error)
+    {
+        sr_floor_div_mod((int32_t)error, e->denominator, &carries, &e->error_term);
+    }
+    else
+    {
+        sr_floor_div_mod64(error, e->denominator, &carries, &e->error_term);
+    }
+    e->x = (int32_t)(e->x + (int64_t)rows * e->x_step + carries);
+    return carries;
+}
+
 typedef struct
 {
     int32_t numerator;                                  ///< The DDA numerator.
@@ -1646,14 +1776,8 @@ static int32_t sr_edge_initialize(sr_edge_t* e, uint16_t n, const sr_gradients_t
     assert(top != NULL);
     assert(bottom != NULL);
 
-    sr_fixed_28_4_t y0 = top[1] >> (SR_FIXED_SHIFT - SR_SUBPIXEL_BITS);
-    sr_fixed_28_4_t y1 = bottom[1] >> (SR_FIXED_SHIFT - SR_SUBPIXEL_BITS);
-
-    int32_t y = (y0 + 15) >> 4;
-    int32_t y_end = (y1 + 15) >> 4;
-    assert(y_end >= y);
-    int32_t height = y_end - y;
-
+    sr_dda_t dda;
+    int32_t height = sr_dda_initialize(&dda, top, bottom);
     if (height == 0)
     {
         return 0;
@@ -1662,37 +1786,19 @@ static int32_t sr_edge_initialize(sr_edge_t* e, uint16_t n, const sr_gradients_t
     assert(n >= 2);
     n -= 2;
 
+    int32_t x = dda.x;
+    int32_t x_step = dda.x_step;
+    int32_t y = dda.y;
     e->n = n;
     e->y = y;
-
-    sr_fixed_28_4_t x0 = top[0] >> (SR_FIXED_SHIFT - SR_SUBPIXEL_BITS);
-    sr_fixed_28_4_t x1 = bottom[0] >> (SR_FIXED_SHIFT - SR_SUBPIXEL_BITS);
-
-    sr_fixed_28_4_t dN = y1 - y0;
-    sr_fixed_28_4_t dM = x1 - x0;
-    // Multiply rather than shift: dM is negative for left-leaning edges, and left
-    // shifting a negative value is undefined (the compiler emits a shift either way).
-    int32_t dN_ = (int32_t)dN * 16;
-    int32_t dM_ = (int32_t)dM * 16;
-    // The products need 64 bits once a vertex is far outside the backbuffer (a clipped
-    // triangle is not cut down to the scissor before it gets here); the quotient fits.
-    int64_t initial_numerator = (int64_t)dM_ * y - (int64_t)dM * y0 + (int64_t)dN * x0 - 1 + dN_;
-
-    int32_t x;
-    int32_t x_step;
-    if (initial_numerator == (int32_t)initial_numerator)
-    {
-        sr_floor_div_mod((int32_t)initial_numerator, dN_, &x, &e->error_term);
-    }
-    else
-    {
-        sr_floor_div_mod64(initial_numerator, dN_, &x, &e->error_term);
-    }
-    sr_floor_div_mod(dM_, dN_, &x_step, &e->numerator);
-
-    e->denominator = dN_;
     e->x = x;
     e->x_step = x_step;
+    e->numerator = dda.numerator;
+    e->denominator = dda.denominator;
+    e->error_term = dda.error_term;
+
+    sr_fixed_28_4_t x0 = top[0] >> (SR_FIXED_SHIFT - SR_SUBPIXEL_BITS);
+    sr_fixed_28_4_t y0 = top[1] >> (SR_FIXED_SHIFT - SR_SUBPIXEL_BITS);
 
     if (n > 0)
     {
@@ -3554,6 +3660,107 @@ static void sr_interpolate_edge_pair_clip(sr_backbuffer_t* backbuffer, const sr_
     }
 }
 
+// Sets row[i] to attribute i's value at pixel (0, y) on the plane through vertex v with
+// the given gradients. The plane is anchored at v snapped to the subpixel grid (as
+// sr_gradients_initialize and sr_edge_initialize snap it): its value at pixel (x, y) is
+// a + (y - y_v) * da_dy + (x - x_v) * da_dx. Splitting x_v and y_v into whole pixels and
+// a fraction leaves one rounded product each, for the fractions; the rest is exact,
+// modulo 2^32 like the edge attributes of a clipped triangle. A span starting at x then
+// starts at row[i] + x * da_dx[i], and the next scanline's row adds da_dy[i].
+static void sr_attribute_plane_row(sr_fixed_t* row, uint16_t attributes, const sr_gradients_t* gradients, const sr_fixed_t* v, int32_t y)
+{
+    assert(row != NULL);
+    assert(attributes > 0 && attributes < SR_ATTRIBUTES_MAX_SIZE);
+    assert(gradients != NULL);
+    assert(v != NULL);
+
+    const sr_fixed_t* da_dx = gradients->da_dx;
+    const sr_fixed_t* da_dy = gradients->da_dy;
+    const sr_fixed_t snap = ~((((sr_fixed_t)1) << (SR_FIXED_SHIFT - SR_SUBPIXEL_BITS)) - 1);
+    sr_fixed_t x_v = v[0] & snap;
+    sr_fixed_t y_v = v[1] & snap;
+    int32_t x_vi = x_v >> SR_FIXED_SHIFT;
+    int32_t y_vi = y_v >> SR_FIXED_SHIFT;
+    sr_fixed_t x_vf = x_v - SR_INT32_TO_FIXED(x_vi);
+    sr_fixed_t y_vf = y_v - SR_INT32_TO_FIXED(y_vi);
+    uint32_t dy = (uint32_t)(y - y_vi);
+    uint32_t dx = (uint32_t)-x_vi;
+    v += 2;
+    for (uint16_t i = 0; i < attributes; ++i)
+    {
+        row[i] = (sr_fixed_t)((uint32_t)v[i]
+            + (uint32_t)SR_FIXED_MUL(-y_vf, da_dy[i]) + (uint32_t)SR_FIXED_MUL(-x_vf, da_dx[i])
+            + dy * (uint32_t)da_dy[i] + dx * (uint32_t)da_dx[i]);
+    }
+}
+
+// Rasterizes the scanlines [y, y + height) between two DDAs, with the attributes on a
+// plane (see sr_attribute_plane_row; row is at y and is left at y + height). With clip,
+// spans are cut down to the scissor's columns (the caller keeps to its rows). Without
+// sort, left is never right of right; with it, either can be (edges that cross).
+static void sr_interpolate_dda_pair(sr_backbuffer_t* backbuffer, bool clip, bool sort, int32_t y, int32_t height, sr_dda_t* left, sr_dda_t* right, uint16_t attributes, sr_fixed_t* row, const sr_gradients_t* gradients, sr_interpolate_scanline_t interpolate_scanline, sr_handle_t data)
+{
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+    assert(height > 0);
+    assert(left != NULL);
+    assert(right != NULL);
+
+    int32_t x_min = backbuffer->scissor_x0;
+    int32_t x_max = backbuffer->scissor_x1 + 1;
+
+    if (attributes > 0)
+    {
+        const sr_fixed_t* da_dx = gradients->da_dx;
+        const sr_fixed_t* da_dy = gradients->da_dy;
+        sr_fixed_t a[SR_ATTRIBUTES_MAX_SIZE];
+        for (; height--; ++y, sr_dda_step(left), sr_dda_step(right))
+        {
+            int32_t x0 = left->x;
+            int32_t x1 = right->x;
+            if (sort && x0 > x1) { int32_t t = x0; x0 = x1; x1 = t; }
+            if (clip)
+            {
+                if (x0 < x_min) { x0 = x_min; }
+                if (x1 > x_max) { x1 = x_max; }
+            }
+            if (x0 < x1)
+            {
+                assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1 + 1);
+                assert(y >= backbuffer->scissor_y0 && y <= backbuffer->scissor_y1);
+                for (uint16_t i = 0; i < attributes; ++i)
+                {
+                    a[i] = (sr_fixed_t)((uint32_t)row[i] + (uint32_t)x0 * (uint32_t)da_dx[i]);
+                }
+                interpolate_scanline(backbuffer, (int16_t)x0, (int16_t)y, (int16_t)x1, attributes, a, da_dx, data);
+            }
+            for (uint16_t i = 0; i < attributes; ++i)
+            {
+                row[i] = SR_FIXED_ADD_WRAP(row[i], da_dy[i]);
+            }
+        }
+    }
+    else
+    {
+        for (; height--; ++y, sr_dda_step(left), sr_dda_step(right))
+        {
+            int32_t x0 = left->x;
+            int32_t x1 = right->x;
+            if (sort && x0 > x1) { int32_t t = x0; x0 = x1; x1 = t; }
+            if (clip)
+            {
+                if (x0 < x_min) { x0 = x_min; }
+                if (x1 > x_max) { x1 = x_max; }
+            }
+            if (x0 < x1)
+            {
+                assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1 + 1);
+                assert(y >= backbuffer->scissor_y0 && y <= backbuffer->scissor_y1);
+                interpolate_scanline(backbuffer, (int16_t)x0, (int16_t)y, (int16_t)x1, 0, NULL, NULL, data);
+            }
+        }
+    }
+}
+
 void sr_fill_rect_multi_color(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, int16_t w, int16_t h, sr_pixel_argb_t tl, sr_pixel_argb_t tr, sr_pixel_argb_t bl, sr_pixel_argb_t br)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
@@ -3749,6 +3956,379 @@ void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t checked, uint
         { left = &top_to_bottom; right = &middle_to_bottom; }
 
         sr_interpolate_edge_pair_clip(backbuffer, &gradients, y_max - y_start, left, right, interpolate_scanline, data);
+    }
+}
+
+// For asserting sr_interpolate_polygon's precondition: true if every vertex's attributes
+// lie on the plane the polygon is interpolated on (through the first vertex, with the
+// given gradients), allowing for rounding. The gradients are truncated (up to a unit per
+// pixel travelled) and come from vertices snapped to the subpixel grid, which tilts the
+// plane a little; non-planar attributes (a bilinear quad, say) are off by far more.
+static inline bool sr_attributes_planar(uint16_t attributes, uint16_t count, const sr_fixed_t* const* vertices, const sr_gradients_t* gradients)
+{
+    const sr_fixed_t snap = ~((((sr_fixed_t)1) << (SR_FIXED_SHIFT - SR_SUBPIXEL_BITS)) - 1);
+    const sr_fixed_t* v0 = vertices[0];
+    int64_t x0 = v0[0] & snap;
+    int64_t y0 = v0[1] & snap;
+    for (uint16_t k = 1; k < count; ++k)
+    {
+        const sr_fixed_t* v = vertices[k];
+        int64_t dx = (int64_t)(v[0] & snap) - x0;
+        int64_t dy = (int64_t)(v[1] & snap) - y0;
+        int64_t pixels = ((dx < 0 ? -dx : dx) + (dy < 0 ? -dy : dy)) >> SR_FIXED_SHIFT;
+        for (uint16_t i = 0; i < attributes; ++i)
+        {
+            int64_t gx = gradients->da_dx[i];
+            int64_t gy = gradients->da_dy[i];
+            int64_t expected = (int64_t)v0[2 + i] + ((dx * gx + dy * gy) >> SR_FIXED_SHIFT);
+            int64_t error = (int64_t)v[2 + i] - expected;
+            int64_t tolerance = 2 * pixels + 4 + (((gx < 0 ? -gx : gx) + (gy < 0 ? -gy : gy)) >> (SR_SUBPIXEL_BITS - 2));
+            if (error < -tolerance || error > tolerance)
+            {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+// The polygon is rasterized the way an active edge table does it: its edges, sorted by
+// their first scanline, join the active list as the scanlines reach them and leave it
+// when they end, the active list is kept in x order, and each scanline fills between
+// pairs of active edges. No edge is split or moved: the edges are walked exactly as a
+// triangle's are (sr_dda_t), so a polygon covers the same pixels as any triangulation
+// of it, and clipping, as for triangles, only skips scanlines and cuts spans short.
+//
+// Edges carry no attributes. The attributes are planar, so a span's start values are
+// the plane's value at its first pixel: a per-scanline base (the plane at x = 0, stepped
+// by da/dy) plus x * da/dx. That is a multiply-add per attribute per span, instead of
+// stepping every attribute on every edge on every scanline, and a clipped span costs
+// nothing extra to set up.
+//
+// The edge table is the bulk of the stack the rasterizer needs (about 30 bytes an edge),
+// so it is sized to the polygon: the arrays belong to whichever (not inlined) function
+// sets the table up, a small one for triangles and quads, a full size one otherwise.
+
+#if defined(__GNUC__) || defined(__clang__)
+#define SR_NOINLINE __attribute__((noinline))
+#elif defined(_MSC_VER)
+#define SR_NOINLINE __declspec(noinline)
+#else
+#define SR_NOINLINE
+#endif
+
+// Indices into an edge table; a polygon has no more edges than corners.
+#if SR_MAX_POLY_CORNERS <= 256
+typedef uint8_t sr_edge_index_t;
+#else
+typedef uint16_t sr_edge_index_t;
+#endif
+
+// The most corners a polygon can have to use the small edge table.
+#define SR_POLYGON_SMALL_CORNERS 8
+
+typedef struct
+{
+    sr_dda_t* edges;            ///< The edges that span at least one scanline.
+    sr_edge_index_t* order;     ///< The edges in order of their first scanline.
+    sr_edge_index_t* active;    ///< Room for the active list.
+    uint16_t count;             ///< The number of edges.
+    int32_t y_end;              ///< One past the last scanline of any edge.
+} sr_edge_table_t;
+
+static inline void sr_edge_table_initialize(sr_edge_table_t* table, sr_dda_t* edges, sr_edge_index_t* order, sr_edge_index_t* active)
+{
+    table->edges = edges;
+    table->order = order;
+    table->active = active;
+    table->count = 0;
+    table->y_end = INT32_MIN;
+}
+
+// Adds the edge between two vertices (in either order), unless it spans no scanline.
+static void sr_edge_table_add(sr_edge_table_t* table, const sr_fixed_t* a, const sr_fixed_t* b)
+{
+    if (b[1] < a[1]) { const sr_fixed_t* t = a; a = b; b = t; }
+
+    sr_dda_t* edges = table->edges;
+    sr_edge_index_t* order = table->order;
+    uint16_t count = table->count;
+    sr_dda_t* e = &edges[count];
+    if (sr_dda_initialize(e, a, b) == 0) { return; }
+    if (e->y_end > table->y_end) { table->y_end = e->y_end; }
+
+    uint16_t k = count;
+    while (k > 0 && edges[order[k - 1]].y > e->y) { order[k] = order[k - 1]; --k; }
+    order[k] = (sr_edge_index_t)count;
+    table->count = count + 1;
+}
+
+// The trivial reject and accept of a polygon with the given bounds, as for triangles.
+// Returns false if it is rejected; otherwise sets *clip to whether it needs clipping.
+static bool sr_polygon_scissor_test(const sr_backbuffer_t* backbuffer, sr_fixed_t x_lo, sr_fixed_t y_lo, sr_fixed_t x_hi, sr_fixed_t y_hi, bool* clip)
+{
+    if (sr_scissor_is_empty(backbuffer)) { return false; }
+
+    sr_fixed_t x_left = SR_INT32_TO_FIXED(backbuffer->scissor_x0);
+    sr_fixed_t x_right = SR_INT32_TO_FIXED(backbuffer->scissor_x1 + 1);
+    sr_fixed_t y_top = SR_INT32_TO_FIXED(backbuffer->scissor_y0);
+    sr_fixed_t y_bottom = SR_INT32_TO_FIXED(backbuffer->scissor_y1 + 1);
+    if (y_hi <= y_top || y_lo >= y_bottom || x_hi <= x_left || x_lo >= x_right) { return false; }
+    *clip = y_lo < y_top || y_hi >= y_bottom || x_lo < x_left || x_hi >= x_right;
+    return true;
+}
+
+// Rasterizes the polygon whose edges are in the table. With attributes, they are on the
+// plane through anchor with the given gradients (see sr_attribute_plane_row).
+static SR_NOINLINE void sr_edge_table_scan(sr_backbuffer_t* backbuffer, bool clip, sr_edge_table_t* table, uint16_t attributes, const sr_gradients_t* gradients, const sr_fixed_t* anchor, sr_interpolate_scanline_t interpolate_scanline, sr_handle_t data)
+{
+    sr_dda_t* edges = table->edges;
+    const sr_edge_index_t* order = table->order;
+    sr_edge_index_t* active = table->active;
+    uint16_t edge_count = table->count;
+    if (edge_count < 2) { return; }
+
+    // The scanlines to draw are [y, y_end).
+    int32_t y = edges[order[0]].y;
+    int32_t y_end = table->y_end;
+    if (clip)
+    {
+        if (y < backbuffer->scissor_y0) { y = backbuffer->scissor_y0; }
+        if (y_end > backbuffer->scissor_y1 + 1) { y_end = backbuffer->scissor_y1 + 1; }
+    }
+    if (y >= y_end) { return; }
+
+    const sr_fixed_t* da_dx = attributes > 0 ? gradients->da_dx : NULL;
+    const sr_fixed_t* da_dy = attributes > 0 ? gradients->da_dy : NULL;
+    sr_fixed_t row[SR_ATTRIBUTES_MAX_SIZE];
+    sr_fixed_t a[SR_ATTRIBUTES_MAX_SIZE];
+    if (attributes > 0)
+    {
+        sr_attribute_plane_row(row, attributes, gradients, anchor, y);
+    }
+
+    int32_t x_min = backbuffer->scissor_x0;
+    int32_t x_max = backbuffer->scissor_x1 + 1;
+
+    // Between events (an edge starting or ending) the active list only changes order, and
+    // only where edges cross. Most of the time (always, for a convex polygon) it holds
+    // two edges, and those scanlines run through the same loop as a triangle's.
+    uint16_t active_count = 0;
+    uint16_t next = 0;
+    for (;;)
+    {
+        // Activate the edges that start on this scanline (or above it, when clipped),
+        // keeping the active list in x order.
+        while (next < edge_count && edges[order[next]].y <= y)
+        {
+            sr_edge_index_t index = order[next++];
+            sr_dda_t* e = &edges[index];
+            if (e->y_end <= y) { continue; }
+            if (e->y < y) { sr_dda_skip(e, y - e->y); }
+
+            uint16_t k = active_count++;
+            while (k > 0 && edges[active[k - 1]].x > e->x) { active[k] = active[k - 1]; --k; }
+            active[k] = index;
+        }
+
+        // The next event.
+        int32_t y_event = y_end;
+        if (next < edge_count && edges[order[next]].y < y_event) { y_event = edges[order[next]].y; }
+        for (uint16_t k = 0; k < active_count; ++k)
+        {
+            if (edges[active[k]].y_end < y_event) { y_event = edges[active[k]].y_end; }
+        }
+        assert(y_event > y || active_count == 0);
+
+        if (active_count == 2)
+        {
+            sr_interpolate_dda_pair(backbuffer, clip, true, y, y_event - y, &edges[active[0]], &edges[active[1]], attributes, row, gradients, interpolate_scanline, data);
+            y = y_event;
+
+            // The pair loop takes whichever edge is left on each scanline, but the list
+            // has to be in x order for the edges the next event adds: two edges from the
+            // same vertex can tie when they're activated, and edges can cross.
+            if (edges[active[0]].x > edges[active[1]].x)
+            {
+                sr_edge_index_t t = active[0];
+                active[0] = active[1];
+                active[1] = t;
+            }
+        }
+        else
+        {
+            for (; y < y_event; ++y)
+            {
+                // Fill between pairs of edges (the even-odd rule).
+                for (uint16_t k = 0; k + 1 < active_count; k += 2)
+                {
+                    int32_t x0 = edges[active[k]].x;
+                    int32_t x1 = edges[active[k + 1]].x;
+                    if (clip)
+                    {
+                        if (x0 < x_min) { x0 = x_min; }
+                        if (x1 > x_max) { x1 = x_max; }
+                    }
+                    if (x0 >= x1) { continue; }
+
+                    assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1 + 1);
+                    assert(y >= backbuffer->scissor_y0 && y <= backbuffer->scissor_y1);
+                    if (attributes > 0)
+                    {
+                        for (uint16_t i = 0; i < attributes; ++i)
+                        {
+                            a[i] = (sr_fixed_t)((uint32_t)row[i] + (uint32_t)x0 * (uint32_t)da_dx[i]);
+                        }
+                        interpolate_scanline(backbuffer, (int16_t)x0, (int16_t)y, (int16_t)x1, attributes, a, da_dx, data);
+                    }
+                    else
+                    {
+                        interpolate_scanline(backbuffer, (int16_t)x0, (int16_t)y, (int16_t)x1, 0, NULL, NULL, data);
+                    }
+                }
+
+                for (uint16_t i = 0; i < attributes; ++i)
+                {
+                    row[i] = SR_FIXED_ADD_WRAP(row[i], da_dy[i]);
+                }
+
+                // Step the edges, keeping them in x order: the edges of a
+                // self-intersecting polygon cross (an insertion sort, close to free when
+                // nothing has).
+                for (uint16_t k = 0; k < active_count; ++k)
+                {
+                    sr_edge_index_t index = active[k];
+                    sr_dda_t* e = &edges[index];
+                    sr_dda_step(e);
+
+                    uint16_t m = k;
+                    while (m > 0 && edges[active[m - 1]].x > e->x) { active[m] = active[m - 1]; --m; }
+                    active[m] = index;
+                }
+            }
+        }
+
+        if (y >= y_end) { break; }
+
+        // Drop the edges that have ended (the rest stay in x order).
+        uint16_t kept = 0;
+        for (uint16_t k = 0; k < active_count; ++k)
+        {
+            if (edges[active[k]].y_end > y) { active[kept++] = active[k]; }
+        }
+        active_count = kept;
+
+        // Skip a gap between parts of the polygon.
+        if (active_count == 0)
+        {
+            if (next == edge_count) { break; }
+            int32_t y_next = edges[order[next]].y;
+            if (y_next >= y_end) { break; }
+            if (y_next > y)
+            {
+                uint32_t rows = (uint32_t)(y_next - y);
+                for (uint16_t i = 0; i < attributes; ++i)
+                {
+                    row[i] = (sr_fixed_t)((uint32_t)row[i] + rows * (uint32_t)da_dy[i]);
+                }
+                y = y_next;
+            }
+        }
+    }
+}
+
+// Sets up an edge table for the polygon, with room for count edges, and rasterizes it.
+static inline void sr_interpolate_polygon_edges(sr_backbuffer_t* backbuffer, bool clip, uint16_t count, const sr_fixed_t* const* vertices, uint16_t attributes, const sr_gradients_t* gradients, sr_interpolate_scanline_t interpolate_scanline, sr_handle_t data, sr_dda_t* edges, sr_edge_index_t* order, sr_edge_index_t* active)
+{
+    sr_edge_table_t table;
+    sr_edge_table_initialize(&table, edges, order, active);
+    for (uint16_t i = 0, j = count - 1; i < count; j = i++)
+    {
+        sr_edge_table_add(&table, vertices[j], vertices[i]);
+    }
+    sr_edge_table_scan(backbuffer, clip, &table, attributes, gradients, vertices[0], interpolate_scanline, data);
+}
+
+static SR_NOINLINE void sr_interpolate_polygon_small(sr_backbuffer_t* backbuffer, bool clip, uint16_t count, const sr_fixed_t* const* vertices, uint16_t attributes, const sr_gradients_t* gradients, sr_interpolate_scanline_t interpolate_scanline, sr_handle_t data)
+{
+    assert(count <= SR_POLYGON_SMALL_CORNERS);
+    sr_dda_t edges[SR_POLYGON_SMALL_CORNERS];
+    sr_edge_index_t order[SR_POLYGON_SMALL_CORNERS];
+    sr_edge_index_t active[SR_POLYGON_SMALL_CORNERS];
+    sr_interpolate_polygon_edges(backbuffer, clip, count, vertices, attributes, gradients, interpolate_scanline, data, edges, order, active);
+}
+
+static SR_NOINLINE void sr_interpolate_polygon_large(sr_backbuffer_t* backbuffer, bool clip, uint16_t count, const sr_fixed_t* const* vertices, uint16_t attributes, const sr_gradients_t* gradients, sr_interpolate_scanline_t interpolate_scanline, sr_handle_t data)
+{
+    assert(count <= SR_MAX_POLY_CORNERS);
+    sr_dda_t edges[SR_MAX_POLY_CORNERS];
+    sr_edge_index_t order[SR_MAX_POLY_CORNERS];
+    sr_edge_index_t active[SR_MAX_POLY_CORNERS];
+    sr_interpolate_polygon_edges(backbuffer, clip, count, vertices, attributes, gradients, interpolate_scanline, data, edges, order, active);
+}
+
+void sr_interpolate_polygon(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t n, uint16_t count, const sr_fixed_t* const* vertices, sr_interpolate_scanline_t interpolate_scanline, sr_handle_t data)
+{
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+    assert(n >= 2);
+    assert(vertices != NULL);
+    assert(count <= SR_MAX_POLY_CORNERS);
+    if (count > SR_MAX_POLY_CORNERS) { count = SR_MAX_POLY_CORNERS; }
+    if (count < 3) { return; }
+
+    bool clip = (checked & SR_CLIP_CHECKED_ALL) != SR_CLIP_CHECKED_ALL;
+    if (clip)
+    {
+        sr_fixed_t x_lo = vertices[0][0];
+        sr_fixed_t x_hi = x_lo;
+        sr_fixed_t y_lo = vertices[0][1];
+        sr_fixed_t y_hi = y_lo;
+        for (uint16_t i = 1; i < count; ++i)
+        {
+            sr_fixed_t x = vertices[i][0];
+            sr_fixed_t y = vertices[i][1];
+            if (x < x_lo) { x_lo = x; } else if (x > x_hi) { x_hi = x; }
+            if (y < y_lo) { y_lo = y; } else if (y > y_hi) { y_hi = y; }
+        }
+        if (!sr_polygon_scissor_test(backbuffer, x_lo, y_lo, x_hi, y_hi, &clip)) { return; }
+    }
+
+    // The attribute plane, from the largest triangle in the fan around the first vertex
+    // (any triangle will do for planar attributes; the largest keeps rounding down).
+    // A triangle is checked for being a sliver even without attributes, as
+    // sr_interpolate_triangle does, so the two draw the same pixels.
+    uint16_t attributes = n - 2;
+    sr_gradients_t gradients;
+    if (count == 3 || attributes > 0)
+    {
+        uint16_t best = 1;
+        if (count > 3)
+        {
+            const sr_fixed_t* v0 = vertices[0];
+            int64_t best_area = 0;
+            for (uint16_t i = 1; i + 1 < count; ++i)
+            {
+                const sr_fixed_t* v1 = vertices[i];
+                const sr_fixed_t* v2 = vertices[i + 1];
+                int64_t area = (int64_t)(v1[0] - v0[0]) * (v2[1] - v0[1]) - (int64_t)(v1[1] - v0[1]) * (v2[0] - v0[0]);
+                if (area < 0) { area = -area; }
+                if (area > best_area) { best_area = area; best = i; }
+            }
+        }
+        if (sr_gradients_initialize(&gradients, n, vertices[0], vertices[best], vertices[best + 1]) == 0)
+        {
+            return;
+        }
+        assert(count == 3 || sr_attributes_planar(attributes, count, vertices, &gradients));
+    }
+
+    if (count <= SR_POLYGON_SMALL_CORNERS)
+    {
+        sr_interpolate_polygon_small(backbuffer, clip, count, vertices, attributes, &gradients, interpolate_scanline, data);
+    }
+    else
+    {
+        sr_interpolate_polygon_large(backbuffer, clip, count, vertices, attributes, &gradients, interpolate_scanline, data);
     }
 }
 
