@@ -1,8 +1,8 @@
 #include "mesh_3d.h"
 
-extern void render_cube(sr_backbuffer_t* backbuffer, depth_t* z_buffer, const camera_t* camera, const light_t* light, const transform_t* model);
-extern void render_buckyball(sr_backbuffer_t* backbuffer, depth_t* z_buffer, const camera_t* camera, const light_t* light, const transform_t* model);
-extern void render_crash(sr_backbuffer_t* backbuffer, depth_t* z_buffer, const camera_t* camera, const light_t* light, const transform_t* model);
+extern void render_cube(sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera_t* camera, const light_t* light, const transform_t* model);
+extern void render_buckyball(sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera_t* camera, const light_t* light, const transform_t* model);
+extern void render_crash(sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera_t* camera, const light_t* light, const transform_t* model);
 
 void test_3d(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy)
 {
@@ -14,8 +14,7 @@ void test_3d(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_f
         { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 },
     };
 
-    static depth_t* z_buffer = NULL;
-    const size_t z_buffer_count = (size_t)backbuffer->width * backbuffer->height;
+    static z_buffer_t* z_buffer = NULL;
 
     // The eye is 3 units back from the meshes
     const sr_fixed_t eye_z = SR_FIXED_1 * 3;
@@ -24,7 +23,7 @@ void test_3d(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_f
     if (camera.half_width == 0)
     {
         // One z-buffer shared by every mesh in the scene, sized to the backbuffer
-        z_buffer = (depth_t*)backbuffer->allocator.allocate(backbuffer->allocator.data, sizeof(depth_t) * z_buffer_count);
+        z_buffer = z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->allocator);
         assert(z_buffer != NULL);
 
         // Prepare the camera details
@@ -49,7 +48,7 @@ void test_3d(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_f
     transform_identity(&camera.view);
     transform_translate(&camera.view, -eye_x, -eye_y, -eye_z);
 
-    z_buffer_clear(z_buffer, z_buffer_count);
+    z_buffer_clear(z_buffer);
 
     // Each mesh spins about its own y axis (clockwise from above), at its place in the row.
     transform_t model;

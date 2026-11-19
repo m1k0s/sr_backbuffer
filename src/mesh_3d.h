@@ -70,7 +70,7 @@ typedef struct
 /**
  *  A z-buffer entry: 1/z with MESH_3D_DEPTH_BITS fraction bits, saturated (larger is
  *  nearer). 1/z is linear in screen space, so it is interpolated and tested directly, and
- *  0 is the far value, which z_buffer_clear() sets.
+ *  0 is the far value.
  */
 typedef uint16_t depth_t;
 
@@ -84,9 +84,31 @@ typedef uint16_t depth_t;
 /**
  *  material_t::depth_mode flag: leave the z-buffer as it is, as M3G's
  *  CompositingMode.setDepthWriteEnable(false). With both flags set the material's pixels
- *  don't touch the z-buffer at all.
+ *  don't touch the z-buffer at all. With only this one, the pixels are tested, but where
+ *  nothing has written depth since the z-buffer was cleared they all pass without reading
+ *  it (see z_buffer_t): draw what writes depth first, and a background such as a floor or
+ *  walls with this flag after it, and the background only pays for depth where something
+ *  is in front of it.
  */
 #define MESH_3D_DEPTH_WRITE_OFF 0x2
+
+/**
+ *  A z-buffer, cleared lazily. Each row is split into segments of 1 << segment_shift pixels,
+ *  and a bit per segment says whether it has been cleared since z_buffer_clear(), which only
+ *  resets those bits. A span that writes depth clears the segments it touches first; one
+ *  that only tests treats a segment nobody has touched as far, without reading it. So
+ *  clearing costs in proportion to the area that depth is written to, rather than the
+ *  whole buffer every frame. Create it with z_buffer_create().
+ */
+typedef struct
+{
+    depth_t* depth;                 ///< width * height entries, row by row; only valid in cleared segments.
+    uint32_t* cleared;              ///< One mask per row: bit s is set once segment s of the row has been cleared.
+    uint16_t width;                 ///< Width in pixels (that of the backbuffer it is used with).
+    uint16_t height;                ///< Height in pixels.
+    uint8_t segment_shift;          ///< Segments are 1 << segment_shift pixels wide: 32 (64 bytes), or wider for rows over 1024 pixels, so that a row has at most 32.
+    sr_allocator_t allocator;       ///< The allocator it came from.
+} z_buffer_t;
 
 /**
  *  Surface material.
@@ -316,13 +338,29 @@ void transform_direction(sr_fixed_t* result, const transform_t* transform, const
 void perspective_projection_matrix_init(perspective_projection_matrix_t* m, sr_fixed_t fovy, sr_fixed_t aspect, sr_fixed_t near, sr_fixed_t far);
 
 /**
- *  Resets a z-buffer to the far value (0). Call once per frame, before the frame's
- *  render_mesh() calls; a frame whose meshes neither depth test nor depend on anything
- *  else doing so can skip it (see material_t::depth_mode).
- *  @param z_buffer the z-buffer.
- *  @param count    the number of entries (normally backbuffer width * height).
+ *  Creates a z-buffer.
+ *  @param width        the width in pixels: the backbuffer's.
+ *  @param height       the height in pixels: the backbuffer's.
+ *  @param allocator    the allocator for it: a small block for the z-buffer and its masks
+ *                      (4 bytes per row), and one for the depths (2 bytes per pixel).
+ *  @return the z-buffer, cleared, or NULL if it could not be allocated.
  */
-void z_buffer_clear(depth_t* z_buffer, size_t count);
+z_buffer_t* z_buffer_create(uint16_t width, uint16_t height, sr_allocator_t allocator);
+
+/**
+ *  Destroys a z-buffer.
+ *  @param z_buffer the z-buffer (or NULL).
+ */
+void z_buffer_destroy(z_buffer_t* z_buffer);
+
+/**
+ *  Resets a z-buffer to the far value: only its segment masks, as clearing is lazy (see
+ *  z_buffer_t). Call once per frame, before the frame's render_mesh() calls; a frame whose
+ *  meshes neither depth test nor depend on anything else doing so can skip it (see
+ *  material_t::depth_mode).
+ *  @param z_buffer the z-buffer.
+ */
+void z_buffer_clear(z_buffer_t* z_buffer);
 
 /**
  *  Renders a mesh placed in the world by a model transform, as seen by a camera, with
@@ -347,14 +385,13 @@ void z_buffer_clear(depth_t* z_buffer, size_t count);
  *  not re-entrant, and it draws nothing if that allocation fails.
  *
  *  @param backbuffer   the target pixmap.
- *  @param z_buffer     the z-buffer: backbuffer->width * backbuffer->height entries, rows
- *                      backbuffer->width apart; see z_buffer_clear().
+ *  @param z_buffer     the z-buffer, the backbuffer's size; see z_buffer_clear().
  *  @param camera       the camera, with its view transform.
  *  @param light        the light, in world space.
  *  @param mesh         the mesh.
  *  @param model        the mesh's model transform: model space to world space.
  */
-void render_mesh(sr_backbuffer_t* backbuffer, depth_t* z_buffer, const camera_t* camera, const light_t* light, const mesh_t* mesh, const transform_t* model);
+void render_mesh(sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera_t* camera, const light_t* light, const mesh_t* mesh, const transform_t* model);
 
 /**
  *  1 to build render_mesh() with profiling: it can be stopped after any stage, so that each
@@ -375,7 +412,7 @@ typedef enum
     mesh_3d_profile_transform = 0,  ///< Transform and project the vertices and rotate the normals.
     mesh_3d_profile_assemble,       ///< Also cull the triangles and assemble (light) their vertices.
     mesh_3d_profile_rasterize,      ///< Also rasterize them, with a scanline function that only counts.
-    mesh_3d_profile_depth,          ///< Also depth test and write the z-buffer, without shading.
+    mesh_3d_profile_depth,          ///< Also depth test and/or write the z-buffer (as each material does), without shading.
     mesh_3d_profile_full,           ///< Everything (the default).
 } mesh_3d_profile_stage_t;
 
@@ -484,7 +521,7 @@ extern mesh_3d_profile_stats_t mesh_3d_profile_stats;   ///< The counts.
 
 typedef struct
 {
-    depth_t* z_buffer;
+    z_buffer_t* z_buffer;
     const material_t* material;
 } interpolation_context_t;
 
@@ -515,6 +552,37 @@ static MESH_3D_ALWAYS_INLINE bool depth_pass(depth_t* z_buffer, sr_fixed_t one_o
         *z_buffer = depth;
     }
     return true;
+}
+
+// The bits of the z-buffer segments that the pixels [x0, x1) of a row are in.
+static inline uint32_t z_buffer_segments(const z_buffer_t* z_buffer, int32_t x0, int32_t x1)
+{
+    const int shift = z_buffer->segment_shift;
+    const uint32_t first = (uint32_t)x0 >> shift;
+    const uint32_t last = (uint32_t)(x1 - 1) >> shift;
+    const uint32_t up_to_last = last >= 31 ? UINT32_MAX : ((uint32_t)2 << last) - 1u;
+    return up_to_last & ~(((uint32_t)1 << first) - 1u);
+}
+
+// Clears the given segments of row y to the far value, each run of them with one memset,
+// and marks them cleared.
+static void z_buffer_clear_segments(z_buffer_t* z_buffer, int32_t y, uint32_t segments)
+{
+    assert(segments != 0);
+    const int shift = z_buffer->segment_shift;
+    depth_t* row = z_buffer->depth + (size_t)z_buffer->width * (size_t)y;
+    z_buffer->cleared[y] |= segments;
+    while (segments != 0)
+    {
+        const int first = __builtin_ctz(segments);
+        const uint32_t rest = segments >> first;
+        const int run = ~rest == 0 ? 32 : __builtin_ctz(~rest);
+        const int32_t x = (int32_t)first << shift;
+        int32_t end = (int32_t)(first + run) << shift;
+        if (end > z_buffer->width) { end = z_buffer->width; }
+        memset(row + x, 0, sizeof(depth_t) * (size_t)(end - x));
+        segments &= ~((run == 32 ? UINT32_MAX : ((uint32_t)1 << run) - 1u) << first);
+    }
 }
 
 // A diffuse map's fields, read once per span into locals. Read through the material for
@@ -624,33 +692,36 @@ static MESH_3D_ALWAYS_INLINE void color_zrgbuv(sr_pixel_t* color_buffer, depth_t
     *color_buffer = modulate_pixel(r, g, b, sample(map, u, v));
 }
 
-// A scanline of a material: textured or not, and depth tested and/or written or not, all
-// constants in each of the functions below, which it is inlined into.
-static MESH_3D_ALWAYS_INLINE void interpolate_scanline_material(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, uint16_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data, bool textured, bool test, bool write)
+// The pixels [x0, x0 + count) of a span, which starts skip pixels before x0 (the
+// attributes in a are the span's start's). A pixel loop for each combination of textured,
+// depth test and depth write, all constants where it is inlined. With shade false (the
+// depth stage of MESH_3D_PROFILE) only the depth is tested and/or written, and the pixels
+// that pass are counted.
+static MESH_3D_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, depth_t* z_buffer, int16_t count, int16_t skip, uint16_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, const material_t* material, bool textured, bool test, bool write, bool shade)
 {
-    assert(backbuffer != NULL);
-
-    assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1 + 1);
-    assert(y0 >= backbuffer->scissor_y0 && y0 <= backbuffer->scissor_y1);
-
-    const interpolation_context_t* context = (const interpolation_context_t*)data.ptr;
-    assert(context != NULL);
-    const material_t* material = context->material;
-    assert(material != NULL);
-
-    int16_t dx = x1 - x0;
-    assert(dx > 0);
-
-    sr_pixel_t* color_buffer = (sr_pixel_t*)(backbuffer->buffer + backbuffer->pitch * y0 + sizeof(sr_pixel_t) * x0);
-    depth_t* z_buffer = context->z_buffer + backbuffer->width * y0 + x0;
-
-    assert(a != NULL);
-    assert(a_step != NULL);
+    assert(count > 0);
+    assert(skip >= 0);
+    // An attribute at the first pixel. skip is a constant 0 except in a split span.
+    #define MESH_3D_START(i) (sr_fixed_t)((uint32_t)a[i] + (uint32_t)skip * (uint32_t)a_step[i])
 
     // A plain counted loop rather than an unrolled one: the Xtensa runs it with no loop
     // overhead, and with one copy of the pixel code the compiler still inlines the
     // per-pixel helpers (sampling, packing) into it.
-    if (textured)
+    if (!shade)
+    {
+        sr_fixed_t one_over_z = MESH_3D_START(0);
+        uint32_t passed = 0;
+        for (int16_t i = 0; i < count; ++i, ++z_buffer, one_over_z = (sr_fixed_t)((uint32_t)one_over_z + (uint32_t)a_step[0]))
+        {
+            if (depth_pass(z_buffer, one_over_z, test, write)) { ++passed; }
+        }
+#if MESH_3D_PROFILE
+        mesh_3d_profile_stats.depth_passed += passed;
+#else
+        (void)passed;
+#endif
+    }
+    else if (textured)
     {
         // 1/z, r, g, b, u, v
         assert(n >= 6);
@@ -663,8 +734,8 @@ static MESH_3D_ALWAYS_INLINE void interpolate_scanline_material(sr_backbuffer_t*
             .height = diffuse_map->height
         };
 
-        sr_fixed_t a_[] = { a[0], a[1], a[2], a[3], a[4], a[5] };
-        for (int16_t i = 0; i < dx; ++i)
+        sr_fixed_t a_[] = { MESH_3D_START(0), MESH_3D_START(1), MESH_3D_START(2), MESH_3D_START(3), MESH_3D_START(4), MESH_3D_START(5) };
+        for (int16_t i = 0; i < count; ++i)
         {
             color_zrgbuv(color_buffer++, z_buffer++, &map, a_, test, write);
             sr_attributes_step6(n, a_, a_step);
@@ -674,25 +745,108 @@ static MESH_3D_ALWAYS_INLINE void interpolate_scanline_material(sr_backbuffer_t*
     {
         // 1/z, r, g, b
         assert(n >= 4);
-        sr_fixed_t a_[] = { a[0], a[1], a[2], a[3] };
-        for (int16_t i = 0; i < dx; ++i)
+        sr_fixed_t a_[] = { MESH_3D_START(0), MESH_3D_START(1), MESH_3D_START(2), MESH_3D_START(3) };
+        for (int16_t i = 0; i < count; ++i)
         {
             color_zrgb(color_buffer++, z_buffer++, material, a_, test, write);
             sr_attributes_step4(n, a_, a_step);
+        }
+    }
+    #undef MESH_3D_START
+}
+
+// A scanline of a material, textured or not, depth tested and/or written or not (all
+// constants in each of the functions below, which it is inlined into), with the z-buffer's
+// lazy clearing. A material that writes depth first clears the segments of the row its
+// span touches that haven't been cleared since z_buffer_clear(). One that only tests treats
+// those as far: every pixel in them passes, and they are neither read nor cleared.
+static MESH_3D_ALWAYS_INLINE void interpolate_scanline_material(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, uint16_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data, bool textured, bool test, bool write, bool shade)
+{
+    assert(backbuffer != NULL);
+
+    assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1 + 1);
+    assert(y0 >= backbuffer->scissor_y0 && y0 <= backbuffer->scissor_y1);
+
+    const interpolation_context_t* context = (const interpolation_context_t*)data.ptr;
+    assert(context != NULL);
+    const material_t* material = context->material;
+    assert(material != NULL);
+    z_buffer_t* z_buffer = context->z_buffer;
+    assert(z_buffer != NULL);
+
+    const int16_t dx = x1 - x0;
+    assert(dx > 0);
+    assert(a != NULL);
+    assert(a_step != NULL);
+
+    sr_pixel_t* color_buffer = (sr_pixel_t*)(backbuffer->buffer + backbuffer->pitch * y0 + sizeof(sr_pixel_t) * x0);
+    depth_t* depth = z_buffer->depth + (size_t)z_buffer->width * (size_t)y0 + (size_t)x0;
+
+    if (!test && !write)
+    {
+        interpolate_pixels(color_buffer, depth, dx, 0, n, a, a_step, material, textured, false, false, shade);
+        return;
+    }
+
+    const uint32_t cleared = z_buffer->cleared[y0];
+    const uint32_t touched = z_buffer_segments(z_buffer, x0, x1);
+    const uint32_t untouched = touched & ~cleared;
+    if (write)
+    {
+        if (untouched != 0)
+        {
+            z_buffer_clear_segments(z_buffer, y0, untouched);
+        }
+        interpolate_pixels(color_buffer, depth, dx, 0, n, a, a_step, material, textured, test, true, shade);
+    }
+    else if (untouched == 0)
+    {
+        interpolate_pixels(color_buffer, depth, dx, 0, n, a, a_step, material, textured, true, false, shade);
+    }
+    else if (untouched == touched)
+    {
+        // Nothing in front: every pixel passes.
+        interpolate_pixels(color_buffer, depth, dx, 0, n, a, a_step, material, textured, false, false, shade);
+    }
+    else
+    {
+        // Partly in front of something: in runs of segments that have, or haven't, been
+        // cleared, tested or not.
+        const int shift = z_buffer->segment_shift;
+        int32_t x = x0;
+        while (x < x1)
+        {
+            const bool in_cleared = ((cleared >> (x >> shift)) & 1u) != 0;
+            int32_t end = x;
+            do
+            {
+                end = ((end >> shift) + 1) << shift;
+            } while (end < x1 && (((cleared >> (end >> shift)) & 1u) != 0) == in_cleared);
+            if (end > x1) { end = x1; }
+            const int16_t skip = (int16_t)(x - x0);
+            if (in_cleared)
+            {
+                interpolate_pixels(color_buffer + skip, depth + skip, (int16_t)(end - x), skip, n, a, a_step, material, textured, true, false, shade);
+            }
+            else
+            {
+                interpolate_pixels(color_buffer + skip, depth + skip, (int16_t)(end - x), skip, n, a, a_step, material, textured, false, false, shade);
+            }
+            x = end;
         }
     }
 }
 
 #define MESH_3D_SCANLINE_PARAMETERS sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, uint16_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data
 #define MESH_3D_SCANLINE_ARGUMENTS backbuffer, x0, y0, x1, n, a, a_step, data
-static MESH_3D_HOT void interpolate_scanline_zrgb(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, true, true); }
-static void interpolate_scanline_zrgb_no_test(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, true); }
-static void interpolate_scanline_zrgb_no_write(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, true, false); }
-static void interpolate_scanline_zrgb_no_depth(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, false); }
-static MESH_3D_HOT void interpolate_scanline_zrgbuv(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, true, true); }
-static void interpolate_scanline_zrgbuv_no_test(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, true); }
-static void interpolate_scanline_zrgbuv_no_write(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, true, false); }
-static void interpolate_scanline_zrgbuv_no_depth(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, false); }
+static MESH_3D_HOT void interpolate_scanline_zrgb(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, true, true, true); }
+static void interpolate_scanline_zrgb_no_test(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, true, true); }
+static void interpolate_scanline_zrgb_no_write(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, true, false, true); }
+static void interpolate_scanline_zrgb_no_depth(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, false, true); }
+static MESH_3D_HOT void interpolate_scanline_zrgbuv(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, true, true, true); }
+static void interpolate_scanline_zrgbuv_no_test(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, true, true); }
+static void interpolate_scanline_zrgbuv_no_write(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, true, false, true); }
+static void interpolate_scanline_zrgbuv_no_depth(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, false, true); }
 #undef MESH_3D_SCANLINE_PARAMETERS
 #undef MESH_3D_SCANLINE_ARGUMENTS
 
@@ -715,22 +869,18 @@ static void interpolate_scanline_count(sr_backbuffer_t* backbuffer, int16_t x0, 
     if (context->material->diffuse_map != NULL) { mesh_3d_profile_stats.textured += (uint32_t)(x1 - x0); }
 }
 
-static void interpolate_scanline_depth(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, uint16_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
-{
-    (void)n;
-    const interpolation_context_t* context = (const interpolation_context_t*)data.ptr;
-    depth_t* z_buffer = context->z_buffer + backbuffer->width * y0 + x0;
-    sr_fixed_t one_over_z = a[0];
-    uint32_t passed = 0;
-    for (int16_t x = x0; x < x1; ++x, ++z_buffer, one_over_z += a_step[0])
-    {
-        if (depth_pass(z_buffer, one_over_z, true, true))
-        {
-            ++passed;
-        }
-    }
-    mesh_3d_profile_stats.depth_passed += passed;
-}
+// The depth stage: as each depth mode does, without shading.
+#define MESH_3D_SCANLINE_PARAMETERS sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, uint16_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data
+#define MESH_3D_SCANLINE_ARGUMENTS backbuffer, x0, y0, x1, n, a, a_step, data
+static void interpolate_scanline_depth(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, true, true, false); }
+static void interpolate_scanline_depth_no_test(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, true, false); }
+static void interpolate_scanline_depth_no_write(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, true, false, false); }
+static void interpolate_scanline_depth_no_depth(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, false, false); }
+#undef MESH_3D_SCANLINE_PARAMETERS
+#undef MESH_3D_SCANLINE_ARGUMENTS
+static const sr_interpolate_scanline_t interpolate_scanlines_depth[4] = {
+    &interpolate_scanline_depth, &interpolate_scanline_depth_no_test, &interpolate_scanline_depth_no_write, &interpolate_scanline_depth_no_depth,
+};
 #endif
 
 void perspective_projection_matrix_init(perspective_projection_matrix_t* m, sr_fixed_t fovy, sr_fixed_t aspect, sr_fixed_t near, sr_fixed_t far)
@@ -1229,12 +1379,47 @@ static inline void assemble_vertex(sr_fixed_t* vertex, const vertex_t* v, const 
     }
 }
 
-void z_buffer_clear(depth_t* z_buffer, size_t count)
+z_buffer_t* z_buffer_create(uint16_t width, uint16_t height, sr_allocator_t allocator)
+{
+    assert(width > 0 && height > 0);
+    assert(allocator.allocate != NULL && allocator.free != NULL);
+
+    // The z-buffer and its masks in one small block (internal RAM, on the ESP32), the depths
+    // in a large one.
+    z_buffer_t* z_buffer = (z_buffer_t*)allocator.allocate(allocator.data, sizeof(z_buffer_t) + sizeof(uint32_t) * height);
+    if (z_buffer == NULL) { return NULL; }
+    z_buffer->depth = (depth_t*)allocator.allocate(allocator.data, sizeof(depth_t) * width * height);
+    if (z_buffer->depth == NULL)
+    {
+        allocator.free(allocator.data, z_buffer);
+        return NULL;
+    }
+    z_buffer->cleared = (uint32_t*)(z_buffer + 1);
+    z_buffer->width = width;
+    z_buffer->height = height;
+    uint8_t shift = 5;
+    while (((uint32_t)32 << shift) < width) { ++shift; }
+    z_buffer->segment_shift = shift;
+    z_buffer->allocator = allocator;
+    z_buffer_clear(z_buffer);
+    return z_buffer;
+}
+
+void z_buffer_destroy(z_buffer_t* z_buffer)
+{
+    if (z_buffer == NULL) { return; }
+    sr_allocator_t allocator = z_buffer->allocator;
+    allocator.free(allocator.data, z_buffer->depth);
+    allocator.free(allocator.data, z_buffer);
+}
+
+void z_buffer_clear(z_buffer_t* z_buffer)
 {
     assert(z_buffer != NULL);
 
-    // The far value is 0.
-    memset(z_buffer, 0, sizeof(depth_t) * count);
+    // Only the masks: segments are cleared to the far value (0) when depth is first written
+    // to them.
+    memset(z_buffer->cleared, 0, sizeof(uint32_t) * z_buffer->height);
 }
 
 // The scratch memory shared by every render_mesh() call. It is freed through the allocator
@@ -1262,10 +1447,11 @@ static sr_fixed_t* mesh_scratch_reserve(size_t size, sr_allocator_t allocator)
     return buffer;
 }
 
-void render_mesh(sr_backbuffer_t* backbuffer, depth_t* z_buffer, const camera_t* camera, const light_t* light, const mesh_t* mesh, const transform_t* model)
+void render_mesh(sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera_t* camera, const light_t* light, const mesh_t* mesh, const transform_t* model)
 {
     assert(backbuffer != NULL);
     assert(z_buffer != NULL);
+    assert(z_buffer->width == backbuffer->width && z_buffer->height == backbuffer->height);
     assert(camera != NULL);
     assert(light != NULL);
     assert(mesh != NULL);
@@ -1367,7 +1553,7 @@ void render_mesh(sr_backbuffer_t* backbuffer, depth_t* z_buffer, const camera_t*
 #if MESH_3D_PROFILE
         draw = mesh_3d_profile_stage != mesh_3d_profile_assemble;
         if (mesh_3d_profile_stage == mesh_3d_profile_rasterize) { interpolate_scanline = &interpolate_scanline_count; }
-        if (mesh_3d_profile_stage == mesh_3d_profile_depth) { interpolate_scanline = &interpolate_scanline_depth; }
+        if (mesh_3d_profile_stage == mesh_3d_profile_depth) { interpolate_scanline = interpolate_scanlines_depth[material->depth_mode & (MESH_3D_DEPTH_TEST_OFF | MESH_3D_DEPTH_WRITE_OFF)]; }
 #endif
 
         for (uint16_t i = 0, j = 0; i < submesh->strip_lengths_count; ++i)

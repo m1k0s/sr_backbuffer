@@ -11,7 +11,7 @@
 // Everything is generated on the first call: the textures into pixmaps, the meshes into
 // static arrays.
 
-extern void render_crash(sr_backbuffer_t* backbuffer, depth_t* z_buffer, const camera_t* camera, const light_t* light, const transform_t* model);
+extern void render_crash(sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera_t* camera, const light_t* light, const transform_t* model);
 
 #define SCENE_FIXED(f) SR_FLOAT_TO_FIXED(f)
 
@@ -421,7 +421,7 @@ typedef struct
     sr_fixed_t sx, sy, sz;      ///< Scale.
 } scene_placement_t;
 
-static void scene_render(sr_backbuffer_t* backbuffer, depth_t* z_buffer, const camera_t* camera, const light_t* light, const mesh_t* mesh, const scene_placement_t* placement, size_t count)
+static void scene_render(sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera_t* camera, const light_t* light, const mesh_t* mesh, const scene_placement_t* placement, size_t count)
 {
     for (size_t i = 0; i < count; ++i)
     {
@@ -491,16 +491,15 @@ void test_3d_scene(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa
     assert(backbuffer != NULL);
 
     static camera_t camera = { 0 };
-    static depth_t* z_buffer = NULL;
+    static z_buffer_t* z_buffer = NULL;
     static material_t sand, stone, bands, wood, metal, leaves;
     static submesh_t floor_submesh, wall_submesh, pillar_submesh, wood_submesh, metal_submesh, bush_submesh;
     static mesh_t floor, wall, pillar, wooden_crate, metal_crate, bush;
-    const size_t z_buffer_count = (size_t)backbuffer->width * backbuffer->height;
 
     // One-off prep
     if (camera.half_width == 0)
     {
-        z_buffer = (depth_t*)backbuffer->allocator.allocate(backbuffer->allocator.data, sizeof(depth_t) * z_buffer_count);
+        z_buffer = z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->allocator);
         assert(z_buffer != NULL);
 
         camera.half_width = SR_INT32_TO_FIXED(backbuffer->width) >> 1;
@@ -551,7 +550,7 @@ void test_3d_scene(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa
         (int16_t)(backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1), (int16_t)(backbuffer->scissor_y1 - backbuffer->scissor_y0 + 1),
         sr_pack_pixel(96, 160, 110));
 
-    z_buffer_clear(z_buffer, z_buffer_count);
+    z_buffer_clear(z_buffer);
 
     // Near to far, roughly, so that most hidden pixels fail the depth test before shading.
     // The player spins, starting with their back to the camera.

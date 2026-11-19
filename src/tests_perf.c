@@ -328,23 +328,22 @@ static void perf_op_3d_clipped(sr_backbuffer_t* backbuffer, uint16_t i)
 }
 static void perf_op_3d_scene(sr_backbuffer_t* backbuffer, uint16_t i) { (void)i; test_3d_scene(backbuffer, perf_sina, perf_cosa, 0, 0); }
 
-static depth_t* perf_z_buffer;
-static size_t perf_z_count;
+static z_buffer_t* perf_z_buffer;
 
 static void perf_op_z_buffer_clear(sr_backbuffer_t* backbuffer, uint16_t i)
 {
     (void)backbuffer;
     (void)i;
-    z_buffer_clear(perf_z_buffer, perf_z_count);
+    z_buffer_clear(perf_z_buffer);
 }
 
-// What a z-buffer clear costs on its own (as test_3d and test_3d_scene do one).
+// What a z-buffer clear costs on its own (test_3d and test_3d_scene do one each): only
+// resetting the masks, as clearing is lazy.
 static void perf_z_buffer_clear(sr_backbuffer_t* backbuffer)
 {
     if (perf_z_buffer == NULL)
     {
-        perf_z_count = (size_t)backbuffer->width * backbuffer->height;
-        perf_z_buffer = (depth_t*)backbuffer->allocator.allocate(backbuffer->allocator.data, sizeof(depth_t) * perf_z_count);
+        perf_z_buffer = z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->allocator);
     }
     if (perf_z_buffer != NULL)
     {
