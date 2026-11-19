@@ -1,0 +1,569 @@
+#include "mesh_3d.h"
+#include "tests.h"
+
+// A third-person platformer-style scene that fills the screen: a sandy floor running into a
+// stone-walled temple court, with pillars, crates, bushes and Crash in the middle. It mixes
+// textured materials with baked vertex colours (the floor), untextured vertex-coloured ones
+// (the bushes) and meshes placed with translations, rotations and non-uniform scales (the
+// walls and pillars are stretched cubes). The camera sits behind and above Crash, looking
+// down, as a game camera does.
+//
+// Everything is generated on the first call: the textures into pixmaps, the meshes into
+// static arrays.
+
+extern void render_crash(sr_backbuffer_t* backbuffer, depth_t* z_buffer, const camera_t* camera, const light_t* light, const transform_t* model);
+
+#define SCENE_FIXED(f) SR_FLOAT_TO_FIXED(f)
+
+// ---------------------------------------------------------------------------------------
+// Textures
+
+static uint32_t scene_hash(uint32_t x, uint32_t y, uint32_t seed)
+{
+    uint32_t h = x * 374761393u + y * 668265263u + seed * 2246822519u;
+    h = (h ^ (h >> 13)) * 1274126177u;
+    return h ^ (h >> 16);
+}
+
+static uint8_t scene_clamp8(int32_t v)
+{
+    return (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v);
+}
+
+typedef void (*scene_texel_t)(int32_t x, int32_t y, int32_t* r, int32_t* g, int32_t* b);
+
+static sr_backbuffer_t* scene_texture(sr_allocator_t allocator, uint16_t width, uint16_t height, scene_texel_t texel)
+{
+    sr_backbuffer_t* texture = sr_pixmap_create(width, height, NULL, allocator, allocator);
+    assert(texture != NULL);
+    for (int32_t y = 0; y < height; ++y)
+    {
+        sr_pixel_t* row = (sr_pixel_t*)(texture->buffer + texture->pitch * y);
+        for (int32_t x = 0; x < width; ++x)
+        {
+            int32_t r, g, b;
+            texel(x, y, &r, &g, &b);
+            row[x] = sr_pack_pixel(scene_clamp8(r), scene_clamp8(g), scene_clamp8(b));
+        }
+    }
+    return texture;
+}
+
+// Sand: a warm base with fine grain and the odd darker speck.
+static void scene_texel_sand(int32_t x, int32_t y, int32_t* r, int32_t* g, int32_t* b)
+{
+    uint32_t h = scene_hash((uint32_t)x, (uint32_t)y, 1);
+    int32_t n = (int32_t)(h % 36) - 18;
+    if (h % 29 == 0) { n -= 40; }
+    *r = 222 + n;
+    *g = 182 + n;
+    *b = 118 + n / 2;
+}
+
+// Stone blocks: rows of 8 texels, the blocks of alternate rows offset by half a block,
+// with dark mortar between them and a shade of their own.
+static void scene_texel_stone(int32_t x, int32_t y, int32_t* r, int32_t* g, int32_t* b)
+{
+    int32_t row = y / 8;
+    int32_t offset = (row & 1) * 8;
+    int32_t block = (x + offset) / 16;
+    if (y % 8 == 0 || (x + offset) % 16 == 0)
+    {
+        *r = 52; *g = 46; *b = 38;
+        return;
+    }
+    int32_t shade = (int32_t)(scene_hash((uint32_t)block, (uint32_t)row, 2) % 40) - 20;
+    int32_t n = (int32_t)(scene_hash((uint32_t)x, (uint32_t)y, 3) % 20) - 10;
+    // Lighter along the top of each block, darker along the bottom
+    int32_t bevel = y % 8 == 1 ? 18 : y % 8 == 7 ? -18 : 0;
+    *r = 128 + shade + n + bevel;
+    *g = 112 + shade + n + bevel;
+    *b = 86 + shade + n + bevel;
+}
+
+// Painted pillar bands with zigzag edges.
+static void scene_texel_bands(int32_t x, int32_t y, int32_t* r, int32_t* g, int32_t* b)
+{
+    static const uint8_t colours[4][3] = { { 176, 52, 30 }, { 36, 24, 18 }, { 214, 160, 58 }, { 36, 24, 18 } };
+    int32_t tooth = x % 8 < 4 ? x % 8 : 8 - x % 8;
+    int32_t band = ((y + tooth) / 4) % 4;
+    int32_t n = (int32_t)(scene_hash((uint32_t)x, (uint32_t)y, 4) % 16) - 8;
+    *r = colours[band][0] + n;
+    *g = colours[band][1] + n;
+    *b = colours[band][2] + n;
+}
+
+// A wooden crate: a dark frame, horizontal planks with grain and a diagonal brace, and a
+// nail in each corner of the frame.
+static void scene_texel_wood(int32_t x, int32_t y, int32_t* r, int32_t* g, int32_t* b)
+{
+    int32_t n = (int32_t)(scene_hash((uint32_t)x / 3, (uint32_t)y, 5) % 24) - 12;
+    bool frame = x < 3 || x > 28 || y < 3 || y > 28;
+    bool nail = (x == 1 || x == 30) && (y == 1 || y == 30);
+    int32_t d = x - y;
+    bool brace = d >= -2 && d <= 2;
+    if (nail)
+    {
+        *r = 200; *g = 200; *b = 190;
+    }
+    else if (frame)
+    {
+        *r = 120 + n; *g = 72 + n; *b = 30 + n / 2;
+    }
+    else if (brace)
+    {
+        *r = 196 + n; *g = 132 + n; *b = 64 + n / 2;
+    }
+    else if ((y - 3) % 7 == 6)
+    {
+        // The gap between two planks
+        *r = 70; *g = 40; *b = 18;
+    }
+    else
+    {
+        *r = 172 + n; *g = 110 + n; *b = 50 + n / 2;
+    }
+}
+
+// A metal crate: brushed grey, a darker riveted rim and a yellow ring in the middle.
+static void scene_texel_metal(int32_t x, int32_t y, int32_t* r, int32_t* g, int32_t* b)
+{
+    int32_t n = (int32_t)(scene_hash((uint32_t)x, (uint32_t)y / 2, 6) % 14) - 7;
+    bool rim = x < 3 || x > 28 || y < 3 || y > 28;
+    bool rivet = rim && (x == 1 || x == 30 || y == 1 || y == 30) && ((x + y) % 6 == 0);
+    int32_t dx = 2 * x - 31;
+    int32_t dy = 2 * y - 31;
+    int32_t d2 = dx * dx + dy * dy;
+    bool ring = d2 >= 14 * 14 && d2 <= 19 * 19;
+    if (rivet)
+    {
+        *r = 210; *g = 214; *b = 220;
+    }
+    else if (rim)
+    {
+        *r = 78 + n; *g = 82 + n; *b = 90 + n;
+    }
+    else if (ring)
+    {
+        *r = 232 + n; *g = 190 + n; *b = 40;
+    }
+    else
+    {
+        *r = 140 + n; *g = 146 + n; *b = 152 + n;
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Materials
+
+static material_t scene_material(sr_fixed_t ambient, sr_fixed_t diffuse, const sr_backbuffer_t* texture)
+{
+    material_t material = {
+        { ambient, ambient, ambient },
+        { diffuse, diffuse, diffuse },
+        { 0, 0, 0 },
+        SCENE_FIXED(0),
+        SR_FIXED_1,
+        texture,
+        0
+    };
+    return material;
+}
+
+// ---------------------------------------------------------------------------------------
+// A box: the cube from -1 to 1, each face its own strip of four vertices with the whole
+// texture on it. Faces are given by their outward normal and the directions of the
+// texture's u and v axes (v up the face), so that (u x v) is the normal and the strip
+// (bottom left, bottom right, top left, top right) winds counter-clockwise from outside.
+
+static sr_fixed_t box_positions[6 * 4 * 3];
+static sr_fixed_t box_normals[6 * 3];
+static const uint16_t box_texcoords[4 * 2] = { 0, 65535, 65535, 65535, 0, 0, 65535, 0 };
+static const uint8_t box_colors[4] = { 255, 255, 255, 255 };
+static vertex_t box_strips[6 * 4];
+static uint16_t box_strip_lengths[6];
+
+static void box_initialize(void)
+{
+    static const int8_t faces[6][3][3] = {
+        // normal, u, v
+        { {  0,  0,  1 }, {  1,  0,  0 }, { 0, 1,  0 } },
+        { {  0,  0, -1 }, { -1,  0,  0 }, { 0, 1,  0 } },
+        { {  1,  0,  0 }, {  0,  0, -1 }, { 0, 1,  0 } },
+        { { -1,  0,  0 }, {  0,  0,  1 }, { 0, 1,  0 } },
+        { {  0,  1,  0 }, {  1,  0,  0 }, { 0, 0, -1 } },
+        { {  0, -1,  0 }, {  1,  0,  0 }, { 0, 0,  1 } },
+    };
+    for (uint16_t f = 0; f < 6; ++f)
+    {
+        for (int k = 0; k < 3; ++k)
+        {
+            box_normals[f * 3 + k] = SR_INT32_TO_FIXED(faces[f][0][k]);
+        }
+        for (uint16_t corner = 0; corner < 4; ++corner)
+        {
+            const int su = (corner & 1) ? 1 : -1;
+            const int sv = (corner & 2) ? 1 : -1;
+            for (int k = 0; k < 3; ++k)
+            {
+                box_positions[(f * 4 + corner) * 3 + k] = SR_INT32_TO_FIXED(faces[f][0][k] + su * faces[f][1][k] + sv * faces[f][2][k]);
+            }
+            vertex_t* v = &box_strips[f * 4 + corner];
+            v->position = (uint16_t)(f * 4 + corner);
+            v->normal = f;
+            v->texcoord0 = corner;
+            v->color = 0;
+        }
+        box_strip_lengths[f] = 4;
+    }
+}
+
+static void box_mesh(mesh_t* mesh, submesh_t* submesh, const material_t* material)
+{
+    submesh->strips = box_strips;
+    submesh->strips_count = sizeof(box_strips) / sizeof(*box_strips);
+    submesh->strip_lengths = box_strip_lengths;
+    submesh->strip_lengths_count = sizeof(box_strip_lengths) / sizeof(*box_strip_lengths);
+    submesh->material = material;
+    mesh->positions = box_positions;
+    mesh->position_count = sizeof(box_positions) / sizeof(*box_positions);
+    mesh->normals = box_normals;
+    mesh->normal_count = sizeof(box_normals) / sizeof(*box_normals);
+    mesh->texcoords0 = box_texcoords;
+    mesh->texcoords0_count = sizeof(box_texcoords) / sizeof(*box_texcoords);
+    mesh->colors = box_colors;
+    mesh->colors_count = sizeof(box_colors) / sizeof(*box_colors);
+    mesh->submeshes = submesh;
+    mesh->submeshes_count = 1;
+}
+
+// ---------------------------------------------------------------------------------------
+// The floor: a grid of FLOOR_COLUMNS x FLOOR_ROWS cells, FLOOR_CELL units square, in the
+// y = 0 plane. Each row is one strip running left to right (far, near, far, near, ...,
+// which faces up). The texture is mirrored from cell to cell, so that neighbouring cells
+// share their vertices and the sand runs on without a seam; the vertex colours carry the
+// lighting a game would have baked: a bright path down the middle that darkens towards
+// the edges and the back, with some patchiness.
+
+#define FLOOR_COLUMNS 14
+#define FLOOR_ROWS 10
+#define FLOOR_CELL SCENE_FIXED(1.5f)
+#define FLOOR_X0 (-(FLOOR_COLUMNS / 2) * FLOOR_CELL)
+#define FLOOR_Z0 SCENE_FIXED(3.0f)    // the near edge; rows run towards -z
+
+static sr_fixed_t floor_positions[(FLOOR_COLUMNS + 1) * (FLOOR_ROWS + 1) * 3];
+static const sr_fixed_t floor_normals[3] = { 0, SR_FIXED_1, 0 };
+static const uint16_t floor_texcoords[4 * 2] = { 0, 0, 65535, 0, 0, 65535, 65535, 65535 };
+static uint8_t floor_colors[(FLOOR_COLUMNS + 1) * (FLOOR_ROWS + 1) * 4];
+static vertex_t floor_strips[FLOOR_ROWS * (FLOOR_COLUMNS + 1) * 2];
+static uint16_t floor_strip_lengths[FLOOR_ROWS];
+
+static void floor_initialize(void)
+{
+    for (int32_t row = 0; row <= FLOOR_ROWS; ++row)
+    {
+        for (int32_t column = 0; column <= FLOOR_COLUMNS; ++column)
+        {
+            const int32_t i = row * (FLOOR_COLUMNS + 1) + column;
+            const sr_fixed_t x = FLOOR_X0 + column * FLOOR_CELL;
+            const sr_fixed_t z = FLOOR_Z0 - row * FLOOR_CELL;
+            floor_positions[i * 3 + 0] = x;
+            floor_positions[i * 3 + 1] = 0;
+            floor_positions[i * 3 + 2] = z;
+
+            // Brightness in 1/256ths: the path, the falloff with distance and the patches.
+            const int32_t side = column - FLOOR_COLUMNS / 2;
+            int32_t brightness = 256 - (side < 0 ? -side : side) * 22 - row * 9;
+            brightness += (int32_t)(scene_hash((uint32_t)column, (uint32_t)row, 7) % 48) - 24;
+            if (brightness < 60) { brightness = 60; }
+            floor_colors[i * 4 + 0] = scene_clamp8(brightness);
+            floor_colors[i * 4 + 1] = scene_clamp8(brightness * 240 / 256);
+            floor_colors[i * 4 + 2] = scene_clamp8(brightness * 215 / 256);
+            floor_colors[i * 4 + 3] = 255;
+        }
+    }
+
+    vertex_t* v = floor_strips;
+    for (int32_t row = 0; row < FLOOR_ROWS; ++row)
+    {
+        for (int32_t column = 0; column <= FLOOR_COLUMNS; ++column)
+        {
+            // The far vertex first: (near - far) x (next far - far) points up.
+            for (int32_t k = 1; k >= 0; --k)
+            {
+                const int32_t r = row + k;
+                v->position = (uint16_t)(r * (FLOOR_COLUMNS + 1) + column);
+                v->normal = 0;
+                // u flips each column, v each row (texcoords are { u, v } pairs: 0 0, 1 0, 0 1, 1 1)
+                v->texcoord0 = (uint16_t)((column & 1) | ((r & 1) << 1));
+                v->color = v->position;
+                ++v;
+            }
+        }
+        floor_strip_lengths[row] = (FLOOR_COLUMNS + 1) * 2;
+    }
+}
+
+static void floor_mesh(mesh_t* mesh, submesh_t* submesh, const material_t* material)
+{
+    submesh->strips = floor_strips;
+    submesh->strips_count = sizeof(floor_strips) / sizeof(*floor_strips);
+    submesh->strip_lengths = floor_strip_lengths;
+    submesh->strip_lengths_count = sizeof(floor_strip_lengths) / sizeof(*floor_strip_lengths);
+    submesh->material = material;
+    mesh->positions = floor_positions;
+    mesh->position_count = sizeof(floor_positions) / sizeof(*floor_positions);
+    mesh->normals = floor_normals;
+    mesh->normal_count = sizeof(floor_normals) / sizeof(*floor_normals);
+    mesh->texcoords0 = floor_texcoords;
+    mesh->texcoords0_count = sizeof(floor_texcoords) / sizeof(*floor_texcoords);
+    mesh->colors = floor_colors;
+    mesh->colors_count = sizeof(floor_colors) / sizeof(*floor_colors);
+    mesh->submeshes = submesh;
+    mesh->submeshes_count = 1;
+}
+
+// ---------------------------------------------------------------------------------------
+// A bush: BUSH_LEAVES flat, diamond-shaped leaves fanning out and drooping from its root,
+// each drawn from both sides (two strips over the same four positions, wound opposite
+// ways, with opposite normals). Untextured: the vertex colours go from a dark root to
+// bright tips.
+
+#define BUSH_LEAVES 7
+
+static sr_fixed_t bush_positions[BUSH_LEAVES * 4 * 3];
+static sr_fixed_t bush_normals[BUSH_LEAVES * 2 * 3];
+static const uint8_t bush_colors[3 * 4] = { 26, 84, 24, 255, 72, 150, 36, 255, 156, 206, 58, 255 };
+static vertex_t bush_strips[BUSH_LEAVES * 2 * 4];
+static uint16_t bush_strip_lengths[BUSH_LEAVES * 2];
+
+static void scene_normalize(sr_fixed_t* v)
+{
+    sr_fixed_t r = sr_maths_reciprocal_sqrt(SR_FIXED_MUL(v[0], v[0]) + SR_FIXED_MUL(v[1], v[1]) + SR_FIXED_MUL(v[2], v[2]));
+    v[0] = SR_FIXED_MUL(v[0], r);
+    v[1] = SR_FIXED_MUL(v[1], r);
+    v[2] = SR_FIXED_MUL(v[2], r);
+}
+
+static void bush_initialize(void)
+{
+    const sr_fixed_t length = SCENE_FIXED(1.4f);
+    const sr_fixed_t half_width = SCENE_FIXED(0.3f);
+    for (uint16_t leaf = 0; leaf < BUSH_LEAVES; ++leaf)
+    {
+        sr_fixed_t s, c;
+        sr_maths_trig(SR_INT32_TO_FIXED(leaf * 360 / BUSH_LEAVES + (int32_t)(scene_hash(leaf, 0, 8) % 20)), &s, &c);
+        // root, left, right, tip
+        sr_fixed_t* p = &bush_positions[leaf * 12];
+        const sr_fixed_t mid_x = SR_FIXED_MUL(c, SR_FIXED_MUL(length, SCENE_FIXED(0.55f)));
+        const sr_fixed_t mid_z = SR_FIXED_MUL(s, SR_FIXED_MUL(length, SCENE_FIXED(0.55f)));
+        const sr_fixed_t mid_y = SCENE_FIXED(0.85f);
+        p[0] = 0; p[1] = SCENE_FIXED(0.1f); p[2] = 0;
+        p[3] = mid_x - SR_FIXED_MUL(s, half_width); p[4] = mid_y; p[5] = mid_z + SR_FIXED_MUL(c, half_width);
+        p[6] = mid_x + SR_FIXED_MUL(s, half_width); p[7] = mid_y; p[8] = mid_z - SR_FIXED_MUL(c, half_width);
+        p[9] = SR_FIXED_MUL(c, length); p[10] = SCENE_FIXED(0.3f); p[11] = SR_FIXED_MUL(s, length);
+
+        // The front's normal is (left - root) x (right - root).
+        const sr_fixed_t a[3] = { p[3] - p[0], p[4] - p[1], p[5] - p[2] };
+        const sr_fixed_t b[3] = { p[6] - p[0], p[7] - p[1], p[8] - p[2] };
+        sr_fixed_t* n = &bush_normals[leaf * 6];
+        n[0] = SR_FIXED_MUL(a[1], b[2]) - SR_FIXED_MUL(a[2], b[1]);
+        n[1] = SR_FIXED_MUL(a[2], b[0]) - SR_FIXED_MUL(a[0], b[2]);
+        n[2] = SR_FIXED_MUL(a[0], b[1]) - SR_FIXED_MUL(a[1], b[0]);
+        scene_normalize(n);
+        n[3] = -n[0]; n[4] = -n[1]; n[5] = -n[2];
+
+        static const uint16_t front[4] = { 0, 1, 2, 3 };
+        static const uint16_t back[4] = { 0, 2, 1, 3 };
+        static const uint16_t colors[4] = { 0, 1, 1, 2 };
+        for (int side = 0; side < 2; ++side)
+        {
+            const uint16_t* order = side == 0 ? front : back;
+            for (int k = 0; k < 4; ++k)
+            {
+                vertex_t* v = &bush_strips[(leaf * 2 + side) * 4 + k];
+                v->position = (uint16_t)(leaf * 4 + order[k]);
+                v->normal = (uint16_t)(leaf * 2 + side);
+                v->texcoord0 = 0;
+                v->color = colors[order[k]];
+            }
+            bush_strip_lengths[leaf * 2 + side] = 4;
+        }
+    }
+}
+
+static void bush_mesh(mesh_t* mesh, submesh_t* submesh, const material_t* material)
+{
+    submesh->strips = bush_strips;
+    submesh->strips_count = sizeof(bush_strips) / sizeof(*bush_strips);
+    submesh->strip_lengths = bush_strip_lengths;
+    submesh->strip_lengths_count = sizeof(bush_strip_lengths) / sizeof(*bush_strip_lengths);
+    submesh->material = material;
+    mesh->positions = bush_positions;
+    mesh->position_count = sizeof(bush_positions) / sizeof(*bush_positions);
+    mesh->normals = bush_normals;
+    mesh->normal_count = sizeof(bush_normals) / sizeof(*bush_normals);
+    mesh->texcoords0 = NULL;
+    mesh->texcoords0_count = 0;
+    mesh->colors = bush_colors;
+    mesh->colors_count = sizeof(bush_colors) / sizeof(*bush_colors);
+    mesh->submeshes = submesh;
+    mesh->submeshes_count = 1;
+}
+
+// ---------------------------------------------------------------------------------------
+// The scene
+
+typedef struct
+{
+    sr_fixed_t x, y, z;         ///< Position.
+    int16_t yaw;                ///< Rotation about y, in degrees.
+    sr_fixed_t sx, sy, sz;      ///< Scale.
+} scene_placement_t;
+
+static void scene_render(sr_backbuffer_t* backbuffer, depth_t* z_buffer, const camera_t* camera, const light_t* light, const mesh_t* mesh, const scene_placement_t* placement, size_t count)
+{
+    for (size_t i = 0; i < count; ++i)
+    {
+        const scene_placement_t* p = &placement[i];
+        transform_t model;
+        transform_identity(&model);
+        transform_translate(&model, p->x, p->y, p->z);
+        if (p->yaw != 0)
+        {
+            sr_fixed_t s, c;
+            sr_maths_trig(SR_INT32_TO_FIXED(p->yaw < 0 ? p->yaw + 360 : p->yaw), &s, &c);
+            transform_rotate_y(&model, s, c);
+        }
+        transform_scale(&model, p->sx, p->sy, p->sz);
+        render_mesh(backbuffer, z_buffer, camera, light, mesh, &model);
+    }
+}
+
+#define S(f) SCENE_FIXED(f)
+
+// Walls: stretched boxes 3 units long, 6 high and 1 thick, standing on the floor.
+static const scene_placement_t scene_walls[] = {
+    { S(-7.5f), S(3.0f), S(-12.5f), 0, S(1.5f), S(3.0f), S(0.5f) },
+    { S(-4.5f), S(3.0f), S(-12.5f), 0, S(1.5f), S(3.0f), S(0.5f) },
+    { S(-1.5f), S(3.0f), S(-12.5f), 0, S(1.5f), S(3.0f), S(0.5f) },
+    { S( 1.5f), S(3.0f), S(-12.5f), 0, S(1.5f), S(3.0f), S(0.5f) },
+    { S( 4.5f), S(3.0f), S(-12.5f), 0, S(1.5f), S(3.0f), S(0.5f) },
+    { S( 7.5f), S(3.0f), S(-12.5f), 0, S(1.5f), S(3.0f), S(0.5f) },
+    { S(-9.5f), S(3.0f), S(-10.5f), 0, S(0.5f), S(3.0f), S(1.5f) },
+    { S(-9.5f), S(3.0f), S( -7.5f), 0, S(0.5f), S(3.0f), S(1.5f) },
+    { S(-9.5f), S(3.0f), S( -4.5f), 0, S(0.5f), S(3.0f), S(1.5f) },
+    { S(-9.5f), S(3.0f), S( -1.5f), 0, S(0.5f), S(3.0f), S(1.5f) },
+    { S( 9.5f), S(3.0f), S(-10.5f), 0, S(0.5f), S(3.0f), S(1.5f) },
+    { S( 9.5f), S(3.0f), S( -7.5f), 0, S(0.5f), S(3.0f), S(1.5f) },
+    { S( 9.5f), S(3.0f), S( -4.5f), 0, S(0.5f), S(3.0f), S(1.5f) },
+    { S( 9.5f), S(3.0f), S( -1.5f), 0, S(0.5f), S(3.0f), S(1.5f) },
+};
+
+static const scene_placement_t scene_pillars[] = {
+    { S(-3.4f), S(2.5f), S(-7.0f), 45, S(0.55f), S(2.5f), S(0.55f) },
+    { S( 3.4f), S(2.5f), S(-7.0f), 45, S(0.55f), S(2.5f), S(0.55f) },
+};
+
+static const scene_placement_t scene_wooden_crates[] = {
+    { S(-1.5f), S(0.45f), S(-1.2f),  15, S(0.45f), S(0.45f), S(0.45f) },
+    { S(-1.5f), S(1.35f), S(-1.2f),  35, S(0.45f), S(0.45f), S(0.45f) },
+    { S(-0.5f), S(0.45f), S(-2.6f), -10, S(0.45f), S(0.45f), S(0.45f) },
+    { S( 2.6f), S(0.45f), S(-5.0f),   5, S(0.45f), S(0.45f), S(0.45f) },
+};
+
+static const scene_placement_t scene_metal_crates[] = {
+    { S( 1.4f), S(0.45f), S(-1.6f),  30, S(0.45f), S(0.45f), S(0.45f) },
+};
+
+static const scene_placement_t scene_bushes[] = {
+    { S(-4.2f), 0, S(-1.0f),   0, S(1.6f), S(1.4f), S(1.6f) },
+    { S( 4.4f), 0, S(-2.5f),  40, S(1.4f), S(1.2f), S(1.4f) },
+    { S(-7.6f), 0, S(-9.5f),  10, S(2.4f), S(2.2f), S(2.4f) },
+    { S( 7.4f), 0, S(-10.0f), 70, S(2.2f), S(2.6f), S(2.2f) },
+    { S(-1.2f), 0, S(-11.0f), 20, S(1.2f), S(1.0f), S(1.2f) },
+};
+
+#undef S
+
+void test_3d_scene(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy)
+{
+    assert(backbuffer != NULL);
+
+    static camera_t camera = { 0 };
+    static depth_t* z_buffer = NULL;
+    static material_t sand, stone, bands, wood, metal, leaves;
+    static submesh_t floor_submesh, wall_submesh, pillar_submesh, wood_submesh, metal_submesh, bush_submesh;
+    static mesh_t floor, wall, pillar, wooden_crate, metal_crate, bush;
+    const size_t z_buffer_count = (size_t)backbuffer->width * backbuffer->height;
+
+    // One-off prep
+    if (camera.half_width == 0)
+    {
+        z_buffer = (depth_t*)backbuffer->allocator.allocate(backbuffer->allocator.data, sizeof(depth_t) * z_buffer_count);
+        assert(z_buffer != NULL);
+
+        camera.half_width = SR_INT32_TO_FIXED(backbuffer->width) >> 1;
+        camera.half_height = SR_INT32_TO_FIXED(backbuffer->height) >> 1;
+        perspective_projection_matrix_init(&camera.projection, SCENE_FIXED(50.0f), SR_FIXED_DIV(camera.half_width, camera.half_height), SCENE_FIXED(0.3f), SCENE_FIXED(30.0f));
+
+        sr_allocator_t allocator = backbuffer->allocator;
+        sand = scene_material(SCENE_FIXED(0.45f), SR_FIXED_1, scene_texture(allocator, 32, 32, &scene_texel_sand));
+        stone = scene_material(SCENE_FIXED(0.4f), SR_FIXED_1, scene_texture(allocator, 32, 32, &scene_texel_stone));
+        bands = scene_material(SCENE_FIXED(0.4f), SR_FIXED_1, scene_texture(allocator, 16, 32, &scene_texel_bands));
+        wood = scene_material(SCENE_FIXED(0.4f), SR_FIXED_1, scene_texture(allocator, 32, 32, &scene_texel_wood));
+        metal = scene_material(SCENE_FIXED(0.4f), SR_FIXED_1, scene_texture(allocator, 32, 32, &scene_texel_metal));
+        leaves = scene_material(SCENE_FIXED(0.35f), SCENE_FIXED(0.8f), NULL);
+
+        box_initialize();
+        floor_initialize();
+        bush_initialize();
+        floor_mesh(&floor, &floor_submesh, &sand);
+        box_mesh(&wall, &wall_submesh, &stone);
+        box_mesh(&pillar, &pillar_submesh, &bands);
+        box_mesh(&wooden_crate, &wood_submesh, &wood);
+        box_mesh(&metal_crate, &metal_submesh, &metal);
+        bush_mesh(&bush, &bush_submesh, &leaves);
+    }
+
+    // The camera: behind and above the player, looking down at 15 degrees. Panning moves it
+    // sideways and up and down, by about a pixel per pixel at the player. It is placed in the
+    // world like any object; its view is the inverse of that placement.
+    const sr_fixed_t units_per_pixel = SR_FIXED_DIV(SCENE_FIXED(2.0f), camera.half_height);
+    transform_t placement;
+    transform_identity(&placement);
+    transform_translate(&placement, -SR_FIXED_MUL(ox, units_per_pixel), SCENE_FIXED(2.3f) + SR_FIXED_MUL(oy, units_per_pixel), SCENE_FIXED(4.0f));
+    sr_fixed_t pitch_s, pitch_c;
+    sr_maths_trig(SR_INT32_TO_FIXED(360 - 15), &pitch_s, &pitch_c);
+    transform_rotate_x(&placement, pitch_s, pitch_c);
+    transform_invert(&camera.view, &placement);
+
+    // Sunlight from above, to the left and in front.
+    static const light_t light = {
+        { SCENE_FIXED(-0.4494f), SCENE_FIXED(0.7990f), SCENE_FIXED(0.3995f) },
+        { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 },
+    };
+
+    // A flat sky behind it all, for wherever the walls don't reach when panning (a gradient
+    // costs more than the meshes' transforms, for pixels that are nearly all covered).
+    sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE,
+        backbuffer->scissor_x0, backbuffer->scissor_y0,
+        (int16_t)(backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1), (int16_t)(backbuffer->scissor_y1 - backbuffer->scissor_y0 + 1),
+        sr_pack_pixel(96, 160, 110));
+
+    z_buffer_clear(z_buffer, z_buffer_count);
+
+    // Near to far, roughly, so that most hidden pixels fail the depth test before shading.
+    // The player spins, starting with their back to the camera.
+    transform_t model;
+    transform_identity(&model);
+    transform_rotate_y(&model, -sina, -cosa);
+    render_crash(backbuffer, z_buffer, &camera, &light, &model);
+    scene_render(backbuffer, z_buffer, &camera, &light, &wooden_crate, scene_wooden_crates, sizeof(scene_wooden_crates) / sizeof(*scene_wooden_crates));
+    scene_render(backbuffer, z_buffer, &camera, &light, &metal_crate, scene_metal_crates, sizeof(scene_metal_crates) / sizeof(*scene_metal_crates));
+    scene_render(backbuffer, z_buffer, &camera, &light, &bush, scene_bushes, sizeof(scene_bushes) / sizeof(*scene_bushes));
+    scene_render(backbuffer, z_buffer, &camera, &light, &pillar, scene_pillars, sizeof(scene_pillars) / sizeof(*scene_pillars));
+    transform_identity(&model);
+    render_mesh(backbuffer, z_buffer, &camera, &light, &floor, &model);
+    scene_render(backbuffer, z_buffer, &camera, &light, &wall, scene_walls, sizeof(scene_walls) / sizeof(*scene_walls));
+}
