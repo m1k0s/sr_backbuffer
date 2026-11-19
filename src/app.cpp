@@ -263,25 +263,25 @@ static void render(const state_t* state, uint32_t delta_ms)
 
     sr_clear(backbuffer, bg);
 
-    // test_shapes(backbuffer, sina, cosa, ox, oy);
-    // test_bitmap(backbuffer, sina, cosa, ox, oy, bitmap);
-    // test_pixmap(backbuffer, sina, cosa, ox, oy, pixmap);
-    // test_text(backbuffer, sina, cosa, ox, oy, font);
-    // test_text(backbuffer, -sina, cosa, ox, oy, free_mono_9pt_7b());
-    // test_text(backbuffer, sina, -cosa, ox, oy, minogram_6x10());
-    // test_tris(backbuffer, sina, cosa, ox, oy);
-    // test_arcs(backbuffer, angle, ox, oy);
-    // test_interpolation(backbuffer, sina, cosa, ox, oy, state->toggle);
-    // test_rect_multi_color(backbuffer, ox, oy);
-    // test_lines(backbuffer, sina, cosa, ox, oy);
-    // test_3d(backbuffer, sina, cosa, ox, oy);
+    test_shapes(backbuffer, sina, cosa, ox, oy);
+    test_bitmap(backbuffer, sina, cosa, ox, oy, bitmap);
+    test_pixmap(backbuffer, sina, cosa, ox, oy, pixmap);
+    test_text(backbuffer, sina, cosa, ox, oy, font);
+    test_text(backbuffer, -sina, cosa, ox, oy, free_mono_9pt_7b());
+    test_text(backbuffer, sina, -cosa, ox, oy, minogram_6x10());
+    test_tris(backbuffer, sina, cosa, ox, oy);
+    test_arcs(backbuffer, angle, ox, oy);
+    test_interpolation(backbuffer, sina, cosa, ox, oy, state->toggle);
+    test_rect_multi_color(backbuffer, ox, oy);
+    test_lines(backbuffer, sina, cosa, ox, oy);
+    test_3d(backbuffer, sina, cosa, ox, oy);
     // test_image_scaling(backbuffer, ox, oy);
     // test_aa_lines(backbuffer, ox, oy);
     // test_scissor_overhang(backbuffer, ox, oy);
     // test_text_overhang(backbuffer, ox, oy);
     // test_large_gradients(backbuffer, ox, oy);
     // test_polygons(backbuffer, sina, cosa, ox, oy);
-    test_3d_scene(backbuffer, sina, cosa, ox, oy);
+    // test_3d_scene(backbuffer, sina, cosa, ox, oy);
 
 #if TEST_NUKLEAR
     test_nuklear_render(backbuffer);
