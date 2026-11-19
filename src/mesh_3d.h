@@ -57,6 +57,23 @@ typedef struct
 } color_t;
 
 /**
+ *  Fraction bits of the 1/z a z-buffer entry holds (see depth_t). Every depth nearer than
+ *  2^(MESH_3D_DEPTH_BITS - 16) units (0.25 at 14) is stored as the nearest, and depths
+ *  around z units away are told apart down to about z^2 / 2^MESH_3D_DEPTH_BITS units.
+ *  Raise it for a scene whose near plane is further out. At most 22.
+ */
+#ifndef MESH_3D_DEPTH_BITS
+#define MESH_3D_DEPTH_BITS 14
+#endif
+
+/**
+ *  A z-buffer entry: 1/z with MESH_3D_DEPTH_BITS fraction bits, saturated (larger is
+ *  nearer). 1/z is linear in screen space, so it is interpolated and tested directly, and
+ *  0 is the far value, which z_buffer_clear() sets.
+ */
+typedef uint16_t depth_t;
+
+/**
  *  Surface material.
  *
  *  Untextured: colour = (ambient + N.L * diffuse) * vertex colour, lit per vertex.
@@ -185,14 +202,12 @@ typedef struct
 void perspective_projection_matrix_init(perspective_projection_matrix_t* m, sr_fixed_t fovy, sr_fixed_t aspect, sr_fixed_t near, sr_fixed_t far);
 
 /**
- *  Resets a z-buffer to the far value. Call once per frame, before the frame's render_mesh() calls.
- *  @note The z-buffer holds 1/z in an internal scale (larger is nearer), and render_mesh()
- *  relies on every entry being at least the far value, so always clear it with this
- *  function rather than by hand.
+ *  Resets a z-buffer to the far value (0). Call once per frame, before the frame's
+ *  render_mesh() calls.
  *  @param z_buffer the z-buffer.
  *  @param count    the number of entries (normally backbuffer width * height).
  */
-void z_buffer_clear(sr_fixed_t* z_buffer, size_t count);
+void z_buffer_clear(depth_t* z_buffer, size_t count);
 
 /**
  *  Renders a mesh, rotated about its Y axis, with perspective, back-face culling, lighting
@@ -216,7 +231,7 @@ void z_buffer_clear(sr_fixed_t* z_buffer, size_t count);
  *  @param sina         sine of the mesh's rotation about its Y axis.
  *  @param cosa         cosine of the mesh's rotation about its Y axis.
  */
-void render_mesh(sr_backbuffer_t* backbuffer, sr_fixed_t* z_buffer, const camera_t* camera, const light_t* light, const mesh_t* mesh, sr_fixed_t sina, sr_fixed_t cosa);
+void render_mesh(sr_backbuffer_t* backbuffer, depth_t* z_buffer, const camera_t* camera, const light_t* light, const mesh_t* mesh, sr_fixed_t sina, sr_fixed_t cosa);
 
 #ifdef  __cplusplus
 }
@@ -225,6 +240,8 @@ void render_mesh(sr_backbuffer_t* backbuffer, sr_fixed_t* z_buffer, const camera
 #endif // MESH_3D_H_
 
 #ifdef MESH_3D_IMPLEMENTATION
+
+#include <string.h>
 
 #define MESH_3D_DEBUG_STRIPS 0
 #define MESH_3D_DEBUG_VERTICES 0
@@ -258,10 +275,13 @@ void render_mesh(sr_backbuffer_t* backbuffer, sr_fixed_t* z_buffer, const camera
 // the rule that every vertex is in front of the camera's near plane.
 #define MESH_3D_PROJECTED_MAX ((int64_t)1 << 29)
 
-// The z-buffer holds the interpolated, scaled 1/z, which is linear in screen space, so
-// the depth test needs no division; nearer is larger. The far value is 1 rather than 0,
-// so that a pixel which passes the test always has a positive 1/z to divide by.
-#define MESH_3D_Z_BUFFER_FAR 1
+// The z-buffer holds the interpolated 1/z (scaled by MESH_3D_ONE_OVER_Z_SHIFT) shifted
+// down to MESH_3D_DEPTH_BITS fraction bits. The interpolation keeps its full precision.
+#define MESH_3D_DEPTH_SHIFT (SR_FIXED_SHIFT + MESH_3D_ONE_OVER_Z_SHIFT - MESH_3D_DEPTH_BITS)
+#if MESH_3D_DEPTH_SHIFT < 0
+#error "MESH_3D_DEPTH_BITS is too large"
+#endif
+#define MESH_3D_DEPTH_MAX 0xffffu
 
 // Sizes of the elements of the mesh arrays, in array entries.
 #define MESH_3D_POSITION_SIZE 3
@@ -285,14 +305,29 @@ void render_mesh(sr_backbuffer_t* backbuffer, sr_fixed_t* z_buffer, const camera
 
 typedef struct
 {
-    sr_fixed_t* z_buffer;
+    depth_t* z_buffer;
     const material_t* material;
 } interpolation_context_t;
 
-// True if a pixel with this (scaled) 1/z is in front of, or level with, what the z-buffer holds.
-static inline bool depth_test(sr_fixed_t z_buffer, sr_fixed_t one_over_z)
+// The z-buffer entry for an interpolated (scaled) 1/z. A negative 1/z (from a vertex
+// behind the eye, against the rules) saturates to the nearest depth.
+static inline depth_t depth_from_one_over_z(sr_fixed_t one_over_z)
 {
-    return one_over_z >= z_buffer;
+    uint32_t depth = (uint32_t)one_over_z >> MESH_3D_DEPTH_SHIFT;
+    return (depth_t)(depth < MESH_3D_DEPTH_MAX ? depth : MESH_3D_DEPTH_MAX);
+}
+
+// Depth tests and writes a pixel: false if it is hidden. A pixel in front of, or level
+// with, what the z-buffer holds passes.
+static inline bool depth_test(depth_t* z_buffer, sr_fixed_t one_over_z)
+{
+    depth_t depth = depth_from_one_over_z(one_over_z);
+    if (depth < *z_buffer)
+    {
+        return false;
+    }
+    *z_buffer = depth;
+    return true;
 }
 
 static inline sr_pixel_t sample(const sr_backbuffer_t* map, sr_fixed_t u, sr_fixed_t v)
@@ -304,15 +339,14 @@ static inline sr_pixel_t sample(const sr_backbuffer_t* map, sr_fixed_t u, sr_fix
     return *(sr_pixel_t*)(map->buffer + map->pitch * y + sizeof(sr_pixel_t) * x);
 }
 
-static inline void color_zrgb(sr_pixel_t* color_buffer, sr_fixed_t* z_buffer, const sr_fixed_t* a)
+static inline void color_zrgb(sr_pixel_t* color_buffer, depth_t* z_buffer, const sr_fixed_t* a)
 {
     // a[0] is the interpolated 1/z, scaled by MESH_3D_ONE_OVER_Z_SHIFT.
     sr_fixed_t one_over_z = *a++;
-    if (!depth_test(*z_buffer, one_over_z))
+    if (!depth_test(z_buffer, one_over_z))
     {
         return;
     }
-    *z_buffer = one_over_z;
 
     sr_fixed_t r = *a++;
     sr_fixed_t g = *a++;
@@ -321,6 +355,8 @@ static inline void color_zrgb(sr_pixel_t* color_buffer, sr_fixed_t* z_buffer, co
 #if MESH_3D_PERSPECTIVE_CORRECTION
     // a[1..3] are interpolated colour/z; the perspective-correct colour is (colour/z) * z.
     // This is the only per-pixel division, and only pixels that pass the depth test pay it.
+    // 1/z is positive for anything in front of the eye; keep a stray 0 from dividing.
+    if (one_over_z < 1) { one_over_z = 1; }
     sr_fixed_t z = SR_FIXED_DIV(SR_INT32_TO_FIXED(1 << MESH_3D_ONE_OVER_Z_SHIFT), one_over_z);
     r = SR_FIXED_MUL(r, z);
     g = SR_FIXED_MUL(g, z);
@@ -330,15 +366,14 @@ static inline void color_zrgb(sr_pixel_t* color_buffer, sr_fixed_t* z_buffer, co
     *color_buffer = sr_pack_pixel_fixed(r, g, b);
 }
 
-static inline void color_zrgbuv(sr_pixel_t* color_buffer, sr_fixed_t* z_buffer, const material_t* material, const sr_fixed_t* a)
+static inline void color_zrgbuv(sr_pixel_t* color_buffer, depth_t* z_buffer, const material_t* material, const sr_fixed_t* a)
 {
     // a[0] is the interpolated 1/z, scaled by MESH_3D_ONE_OVER_Z_SHIFT.
     sr_fixed_t one_over_z = *a++;
-    if (!depth_test(*z_buffer, one_over_z))
+    if (!depth_test(z_buffer, one_over_z))
     {
         return;
     }
-    *z_buffer = one_over_z;
 
     sr_fixed_t r = *a++;
     sr_fixed_t g = *a++;
@@ -351,6 +386,8 @@ static inline void color_zrgbuv(sr_pixel_t* color_buffer, sr_fixed_t* z_buffer, 
     // (attribute/z) * z. This is the only per-pixel division, and only pixels that pass
     // the depth test pay it.
     // u/z and v/z are scaled like 1/z, so remove the scale after the multiply.
+    // 1/z is positive for anything in front of the eye; keep a stray 0 from dividing.
+    if (one_over_z < 1) { one_over_z = 1; }
     sr_fixed_t z = SR_FIXED_DIV(SR_INT32_TO_FIXED(1 << MESH_3D_ONE_OVER_Z_SHIFT), one_over_z);
     r = SR_FIXED_MUL(r, z);
     g = SR_FIXED_MUL(g, z);
@@ -390,7 +427,7 @@ static void interpolate_scanline_zrgb(sr_backbuffer_t* backbuffer, int16_t x0, i
     assert(dx > 0);
 
     sr_pixel_t* color_buffer = (sr_pixel_t*)(backbuffer->buffer + backbuffer->pitch * y0 + sizeof(sr_pixel_t) * x0);
-    sr_fixed_t* z_buffer = context->z_buffer + backbuffer->width * y0 + x0;
+    depth_t* z_buffer = context->z_buffer + backbuffer->width * y0 + x0;
 
     assert(n >= 4);
     assert(a != NULL);
@@ -428,7 +465,7 @@ static void interpolate_scanline_zrgbuv(sr_backbuffer_t* backbuffer, int16_t x0,
     assert(dx > 0);
 
     sr_pixel_t* color_buffer = (sr_pixel_t*)(backbuffer->buffer + backbuffer->pitch * y0 + sizeof(sr_pixel_t) * x0);
-    sr_fixed_t* z_buffer = context->z_buffer + backbuffer->width * y0 + x0;
+    depth_t* z_buffer = context->z_buffer + backbuffer->width * y0 + x0;
 
     assert(n >= 6);
     assert(a != NULL);
@@ -681,14 +718,12 @@ static inline void assemble_vertex(sr_fixed_t* vertex, const vertex_t* v, const 
     }
 }
 
-void z_buffer_clear(sr_fixed_t* z_buffer, size_t count)
+void z_buffer_clear(depth_t* z_buffer, size_t count)
 {
     assert(z_buffer != NULL);
 
-    while (count--)
-    {
-        *z_buffer++ = MESH_3D_Z_BUFFER_FAR;
-    }
+    // The far value is 0.
+    memset(z_buffer, 0, sizeof(depth_t) * count);
 }
 
 // The scratch memory shared by every render_mesh() call. It is freed through the allocator
@@ -716,7 +751,7 @@ static sr_fixed_t* mesh_scratch_reserve(size_t size, sr_allocator_t allocator)
     return buffer;
 }
 
-void render_mesh(sr_backbuffer_t* backbuffer, sr_fixed_t* z_buffer, const camera_t* camera, const light_t* light, const mesh_t* mesh, sr_fixed_t sina, sr_fixed_t cosa)
+void render_mesh(sr_backbuffer_t* backbuffer, depth_t* z_buffer, const camera_t* camera, const light_t* light, const mesh_t* mesh, sr_fixed_t sina, sr_fixed_t cosa)
 {
     assert(backbuffer != NULL);
     assert(z_buffer != NULL);

@@ -1,6 +1,6 @@
 #include "mesh_3d.h"
 
-void render_buckyball(sr_backbuffer_t* backbuffer, sr_fixed_t* z_buffer, const camera_t* camera, const light_t* light, sr_fixed_t sina, sr_fixed_t cosa)
+void render_buckyball(sr_backbuffer_t* backbuffer, depth_t* z_buffer, const camera_t* camera, const light_t* light, sr_fixed_t sina, sr_fixed_t cosa)
 {
     static material_t gold = {
         { SR_FLOAT_TO_FIXED(0.329412), SR_FLOAT_TO_FIXED(0.223529), SR_FLOAT_TO_FIXED(0.027451) },

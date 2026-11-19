@@ -1,8 +1,8 @@
 #include "mesh_3d.h"
 
-extern void render_cube(sr_backbuffer_t* backbuffer, sr_fixed_t* z_buffer, const camera_t* camera, const light_t* light, sr_fixed_t sina, sr_fixed_t cosa);
-extern void render_buckyball(sr_backbuffer_t* backbuffer, sr_fixed_t* z_buffer, const camera_t* camera, const light_t* light, sr_fixed_t sina, sr_fixed_t cosa);
-extern void render_crash(sr_backbuffer_t* backbuffer, sr_fixed_t* z_buffer, const camera_t* camera, const light_t* light, sr_fixed_t sina, sr_fixed_t cosa);
+extern void render_cube(sr_backbuffer_t* backbuffer, depth_t* z_buffer, const camera_t* camera, const light_t* light, sr_fixed_t sina, sr_fixed_t cosa);
+extern void render_buckyball(sr_backbuffer_t* backbuffer, depth_t* z_buffer, const camera_t* camera, const light_t* light, sr_fixed_t sina, sr_fixed_t cosa);
+extern void render_crash(sr_backbuffer_t* backbuffer, depth_t* z_buffer, const camera_t* camera, const light_t* light, sr_fixed_t sina, sr_fixed_t cosa);
 
 void test_3d(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy)
 {
@@ -14,14 +14,14 @@ void test_3d(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_f
         { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 },
     };
 
-    static sr_fixed_t* z_buffer = NULL;
+    static depth_t* z_buffer = NULL;
     const size_t z_buffer_count = (size_t)backbuffer->width * backbuffer->height;
 
     // One-off prep
     if (camera.half_width == 0)
     {
         // One z-buffer shared by every mesh in the scene, sized to the backbuffer
-        z_buffer = (sr_fixed_t*)backbuffer->allocator.allocate(backbuffer->allocator.data, sizeof(sr_fixed_t) * z_buffer_count);
+        z_buffer = (depth_t*)backbuffer->allocator.allocate(backbuffer->allocator.data, sizeof(depth_t) * z_buffer_count);
         assert(z_buffer != NULL);
 
         // Prepare the camera details
