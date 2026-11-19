@@ -1,4 +1,5 @@
 #include "sr_backbuffer.h"
+#include "tests.h"
 #include "fonts/proggy_clean_8pt_7b.h"
 #include "fonts/free_serif_9pt_7b.h"
 #include "fonts/noto_sans_regular_9pt_7b.h"
@@ -191,7 +192,7 @@ void test_tris(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr
         sr_interpolate_triangle(backbuffer, SR_CLIP_CHECKED_NONE, 2, v0, v1, v2, &sr_interpolate_scanline_color, (sr_handle_t){ .id = (size_t)SR_PIXEL_BLUE });
     }
 
-    if (/* DISABLES CODE */ (false))
+    if (TESTS_STRESS)
     {
         #define NUM_TRIS 100
         static sr_pixel_t cols[NUM_TRIS];
@@ -385,7 +386,7 @@ void test_text(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr
     int16_t x;
     int16_t y;
 
-    if (/* DISABLES CODE */ (false))
+    if (TESTS_STRESS)
     {
         x = backbuffer->scissor_x0;
         y = backbuffer->scissor_y0;
@@ -429,7 +430,7 @@ void test_bitmap(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, 
     int16_t y = h2 + SR_FIXED_TO_INT32(h2 * sina);
     sr_scissor(bitmap, x, y, w - 2 * x, h - 2 * y);
 
-    if (/* DISABLES CODE */ (false))
+    if (TESTS_STRESS)
     {
         x = backbuffer->scissor_x0;
         y = backbuffer->scissor_y0;
@@ -466,7 +467,7 @@ void test_pixmap(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, 
     int16_t y = h2 + SR_FIXED_TO_INT32(h2 * sina);
     sr_scissor(pixmap, x, y, w - 2 * x, h - 2 * y);
 
-    if (/* DISABLES CODE */ (false))
+    if (TESTS_STRESS)
     {
         x = backbuffer->scissor_x0;
         y = backbuffer->scissor_y0;

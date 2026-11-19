@@ -1,5 +1,14 @@
 #include "sr_backbuffer.h"
 
+/*
+ * 1 to draw the heavier variants of some scenes (100 triangles in test_tris, a grid of
+ * texts, bitmaps and pixmaps in test_text, test_bitmap and test_pixmap), to load the
+ * rasterizer more than the usual frame does.
+ */
+#ifndef TESTS_STRESS
+#define TESTS_STRESS 0
+#endif
+
 #ifdef  __cplusplus
 extern "C" {
 #endif
