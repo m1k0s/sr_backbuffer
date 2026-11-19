@@ -619,6 +619,21 @@ typedef struct
 #define PROGMEM
 #endif
 
+#ifndef SR_HOT
+#if defined(SR_HOT_SECTION)
+/**
+ *  Macro to place a function where it runs fastest. The rasterizer's per-triangle and
+ *  per-span functions are marked with it. It is empty by default. A platform that runs
+ *  code from flash through a small instruction cache, such as the ESP32, can name a section
+ *  in internal RAM for them with SR_HOT_SECTION (e.g. -DSR_HOT_SECTION=\".iram1.sr_hot\",
+ *  as IRAM_ATTR does), or define SR_HOT itself.
+ */
+#define SR_HOT __attribute__((section(SR_HOT_SECTION)))
+#else
+#define SR_HOT
+#endif
+#endif
+
 /**
  *  Calculate the width & height of (potentially multi-line) text for a particular font.
  *
@@ -1633,7 +1648,7 @@ typedef struct
 } sr_gradients_t;
 
 // Returns the triangle's handedness: 1 or -1, or 0 if it is degenerate.
-static int16_t sr_gradients_initialize(sr_gradients_t* gradients, uint16_t n, const sr_fixed_t *top, const sr_fixed_t *middle, const sr_fixed_t *bottom)
+static SR_HOT int16_t sr_gradients_initialize(sr_gradients_t* gradients, uint16_t n, const sr_fixed_t *top, const sr_fixed_t *middle, const sr_fixed_t *bottom)
 {
     assert(gradients != NULL);
     assert(n >= 2);
@@ -1725,7 +1740,7 @@ typedef struct
 
 // Sets the DDA up at the edge's first scanline and returns the number of scanlines it
 // spans. If that is 0 the DDA is left untouched.
-static int32_t sr_dda_initialize(sr_dda_t* e, const sr_fixed_t* top, const sr_fixed_t* bottom)
+static SR_HOT int32_t sr_dda_initialize(sr_dda_t* e, const sr_fixed_t* top, const sr_fixed_t* bottom)
 {
     assert(e != NULL);
     assert(top != NULL);
@@ -1790,7 +1805,7 @@ static inline void sr_dda_step(sr_dda_t* e)
 // Advances a DDA by a number of scanlines in one go, leaving it exactly as that many
 // calls to sr_dda_step would (apart from y, which isn't stepped). Returns the number of
 // carries into x on the way.
-static int32_t sr_dda_skip(sr_dda_t* e, int32_t rows)
+static SR_HOT int32_t sr_dda_skip(sr_dda_t* e, int32_t rows)
 {
     assert(e != NULL);
     assert(rows > 0);
@@ -3733,7 +3748,7 @@ static void sr_interpolate_edge_pair_clip(sr_backbuffer_t* backbuffer, const sr_
 // a fraction leaves one rounded product each, for the fractions; the rest is exact,
 // modulo 2^32 like the edge attributes of a clipped triangle. A span starting at x then
 // starts at row[i] + x * da_dx[i], and the next scanline's row adds da_dy[i].
-static void sr_attribute_plane_row(sr_fixed_t* row, uint16_t attributes, const sr_gradients_t* gradients, const sr_fixed_t* v, int32_t y)
+static SR_HOT void sr_attribute_plane_row(sr_fixed_t* row, uint16_t attributes, const sr_gradients_t* gradients, const sr_fixed_t* v, int32_t y)
 {
     assert(row != NULL);
     assert(attributes > 0 && attributes < SR_ATTRIBUTES_MAX_SIZE);
@@ -3764,7 +3779,7 @@ static void sr_attribute_plane_row(sr_fixed_t* row, uint16_t attributes, const s
 // plane (see sr_attribute_plane_row; row is at y and is left at y + height). With clip,
 // spans are cut down to the scissor's columns (the caller keeps to its rows). Without
 // sort, left is never right of right; with it, either can be (edges that cross).
-static void sr_interpolate_dda_pair(sr_backbuffer_t* backbuffer, bool clip, bool sort, int32_t y, int32_t height, sr_dda_t* left, sr_dda_t* right, uint16_t attributes, sr_fixed_t* row, const sr_gradients_t* gradients, sr_interpolate_scanline_t interpolate_scanline, sr_handle_t data)
+static SR_HOT void sr_interpolate_dda_pair(sr_backbuffer_t* backbuffer, bool clip, bool sort, int32_t y, int32_t height, sr_dda_t* left, sr_dda_t* right, uint16_t attributes, sr_fixed_t* row, const sr_gradients_t* gradients, sr_interpolate_scanline_t interpolate_scanline, sr_handle_t data)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
     assert(height > 0);
@@ -3901,7 +3916,7 @@ void sr_fill_rect_multi_color(sr_backbuffer_t* backbuffer, uint16_t checked, int
     sr_interpolate_triangle(backbuffer, checked, n, r0, r1, l1, interpolate_scanline, (sr_handle_t){ .ptr = NULL });
 }
 
-void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t n, const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2, sr_interpolate_scanline_t interpolate_scanline, sr_handle_t data)
+SR_HOT void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t n, const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2, sr_interpolate_scanline_t interpolate_scanline, sr_handle_t data)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
     assert(n >= 2);
