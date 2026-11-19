@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include "platform.h"
 #include "sr_backbuffer.h"
 #include "config.h"
@@ -15,6 +16,7 @@
 #include "fonts/proggy_clean_8pt_7b.h"
 #include "gear.xbm"
 #include "tests.h"
+#include "mesh_3d.h"
 
 #define TEST_NUKLEAR 0
 
@@ -27,6 +29,68 @@
 
 #if TEST_NUKLEAR
 #include "tests_nuklear.h"
+#endif
+
+#if MESH_3D_PROFILE_COUNTERS
+// Draws the 3D counters of the frame (see mesh_3d_profile_counters_t) in the scissor's top
+// left corner, one per line, on a dark box so that they can be read over the scene.
+static void render_mesh_3d_counters(sr_backbuffer_t* backbuffer, const sr_font_t* font)
+{
+    const mesh_3d_profile_counters_t* c = &mesh_3d_profile_counters;
+    enum { max_lines = 24 };
+    char lines[max_lines][32];
+    int count = 0;
+    #define COUNTER_LINE(label, format, ...) \
+        do { if (count < max_lines) { snprintf(lines[count++], sizeof(lines[0]), "%-10s " format, label, __VA_ARGS__); } } while (false)
+    char ratio[16];
+    snprintf(ratio, sizeof(ratio), "%d/%d", (int)c->meshes_in_view, (int)c->meshes);
+    COUNTER_LINE("meshes", "%9s", ratio);
+    snprintf(ratio, sizeof(ratio), "%d/%d", (int)c->front_facing, (int)c->triangles);
+    COUNTER_LINE("triangles", "%9s", ratio);
+    COUNTER_LINE("vertices", "%9d", (int)c->vertices);
+    COUNTER_LINE("spans", "%9d", (int)c->spans);
+    COUNTER_LINE("pixels", "%9d", (int)c->pixels);
+    COUNTER_LINE("textured", "%9d", (int)c->textured);
+    COUNTER_LINE("no z-test", "%9d", (int)c->untested);
+    COUNTER_LINE("untouched", "%9d", (int)c->untouched);
+    COUNTER_LINE("z segments", "%9d", (int)c->segments_cleared);
+
+    // Pixels by scanline function, the ones used only; depth modes as a suffix:
+    // test off (-t), write off (-w), both (-d).
+    static const char* const kinds[3] = { "zrgb", "zrgbuv", "zuv" };
+    static const char* const modes[4] = { "", "-t", "-w", "-d" };
+    for (int kind = 0; kind < 3; ++kind)
+    {
+        for (int mode = 0; mode < 4; ++mode)
+        {
+            const uint32_t pixels = c->scanline_pixels[kind][mode];
+            if (pixels != 0)
+            {
+                char name[16];
+                snprintf(name, sizeof(name), "%s%s", kinds[kind], modes[mode]);
+                COUNTER_LINE(name, "%9d", (int)pixels);
+            }
+        }
+    }
+    #undef COUNTER_LINE
+
+    int16_t width = 0;
+    for (int i = 0; i < count; ++i)
+    {
+        int16_t w, h;
+        sr_font_text_size(font, (uint32_t)strlen(lines[i]), lines[i], &w, &h);
+        if (w > width) { width = w; }
+    }
+    const int16_t x = backbuffer->scissor_x0;
+    const int16_t y = backbuffer->scissor_y0;
+    sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, x, y, (int16_t)(width + 4), (int16_t)(font->y_advance * count + 2), SR_PIXEL_BLACK);
+    for (int i = 0; i < count; ++i)
+    {
+        int16_t w, h;
+        sr_font_text_size(font, (uint32_t)strlen(lines[i]), lines[i], &w, &h);
+        sr_draw_text(backbuffer, SR_CLIP_CHECKED_NONE, (uint32_t)strlen(lines[i]), lines[i], (int16_t)(x + 2), (int16_t)(y + 1 + font->baseline + font->y_advance * i), w, h, font, SR_PIXEL_WHITE);
+    }
+}
 #endif
 
 const sr_font_t* font = proggy_clean_8pt_7b();
@@ -263,6 +327,10 @@ static void render(const state_t* state, uint32_t delta_ms)
 
     sr_clear(backbuffer, bg);
 
+#if MESH_3D_PROFILE_COUNTERS
+    mesh_3d_profile_counters_reset();
+#endif
+
     test_shapes(backbuffer, sina, cosa, ox, oy);
     test_bitmap(backbuffer, sina, cosa, ox, oy, bitmap);
     test_pixmap(backbuffer, sina, cosa, ox, oy, pixmap);
@@ -285,6 +353,10 @@ static void render(const state_t* state, uint32_t delta_ms)
 
 #if TEST_NUKLEAR
     test_nuklear_render(backbuffer);
+#endif
+
+#if MESH_3D_PROFILE_COUNTERS
+    render_mesh_3d_counters(backbuffer, font);
 #endif
 
     {
