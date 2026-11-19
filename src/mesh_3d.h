@@ -427,8 +427,8 @@ typedef enum
     mesh_3d_profile_transform = 0,  ///< Transform and project the vertices and rotate the normals.
     mesh_3d_profile_assemble,       ///< Also cull the triangles and assemble (light) their vertices.
     mesh_3d_profile_rasterize,      ///< Also rasterize them, with a scanline function that only counts.
-    mesh_3d_profile_depth,          ///< Also depth test and/or write the z-buffer (as each material does), without shading.
-    mesh_3d_profile_full,           ///< Everything (the default).
+    mesh_3d_profile_depth,          ///< Also depth test and/or write the z-buffer (as each material does), without writing pixels.
+    mesh_3d_profile_full,           ///< Everything, writing the pixels too (the default).
 } mesh_3d_profile_stage_t;
 
 /**
@@ -442,9 +442,11 @@ typedef struct
     uint32_t spans;         ///< Spans drawn (counted in the rasterize stage only).
     uint32_t pixels;        ///< Pixels drawn (counted in the rasterize stage only).
     uint32_t textured;      ///< Of those, the pixels of textured materials.
-    uint32_t depth_passed;  ///< Pixels that passed the depth test (counted in the depth stage only).
-    uint32_t depth_untouched;  ///< Of the pixels that passed, those a depth-testing material drew where nothing had written depth, without reading it (counted in the depth stage only).
+    uint32_t depth_passed;  ///< Pixels written: those that passed the depth test, or had none (counted in the depth stage only).
+    uint32_t depth_untested;   ///< Of those, the pixels of materials with depth testing off (counted in the depth stage only).
+    uint32_t depth_untouched;  ///< Of those, the pixels a depth-testing material drew where nothing had written depth, without reading it (counted in the depth stage only).
     uint32_t segments_cleared; ///< z-buffer segments cleared (counted in the depth stage only).
+    uint32_t scanline_pixels[3][4]; ///< Pixels drawn by each scanline function, by [untextured, MESH_3D_TEXTURE_MODULATE, MESH_3D_TEXTURE_REPLACE][depth_mode] (counted in the rasterize stage only).
 } mesh_3d_profile_stats_t;
 
 extern mesh_3d_profile_stage_t mesh_3d_profile_stage;   ///< The stage render_mesh() stops after.
@@ -543,6 +545,9 @@ typedef struct
 {
     z_buffer_t* z_buffer;
     const material_t* material;
+#if MESH_3D_PROFILE
+    uint32_t* scanline_pixels;      // The material's mesh_3d_profile_stats_t::scanline_pixels entry.
+#endif
 } interpolation_context_t;
 
 // The z-buffer entry for an interpolated (scaled) 1/z. A negative 1/z (from a vertex
@@ -847,6 +852,9 @@ static MESH_3D_ALWAYS_INLINE void interpolate_scanline_material(sr_backbuffer_t*
     assert(dx > 0);
     assert(a != NULL);
     assert(a_step != NULL);
+#if MESH_3D_PROFILE
+    if (!shade && !test) { mesh_3d_profile_stats.depth_untested += (uint32_t)dx; }
+#endif
 
     sr_pixel_t* color_buffer = (sr_pixel_t*)(backbuffer->buffer + backbuffer->pitch * y0 + sizeof(sr_pixel_t) * x0);
     depth_t* depth = z_buffer->depth + (size_t)z_buffer->width * (size_t)y0 + (size_t)x0;
@@ -947,6 +955,7 @@ static void interpolate_scanline_count(sr_backbuffer_t* backbuffer, int16_t x0, 
     ++mesh_3d_profile_stats.spans;
     mesh_3d_profile_stats.pixels += (uint32_t)(x1 - x0);
     if (context->material->diffuse_map != NULL) { mesh_3d_profile_stats.textured += (uint32_t)(x1 - x0); }
+    *context->scanline_pixels += (uint32_t)(x1 - x0);
 }
 
 // The depth stage: as each depth mode does, without shading.
@@ -1556,7 +1565,8 @@ void render_mesh(sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera
     normalize3(view_light.direction);
     light = &view_light;
 
-    interpolation_context_t context = { z_buffer, NULL };
+    interpolation_context_t context = { 0 };
+    context.z_buffer = z_buffer;
 
     // Whole elements only. The counts are in 32 bits: a mesh can have enough vertices for
     // the scratch sizes and offsets below not to fit in 16.
@@ -1643,6 +1653,7 @@ void render_mesh(sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera
         bool draw = true;
 #if MESH_3D_PROFILE
         draw = mesh_3d_profile_stage != mesh_3d_profile_assemble;
+        context.scanline_pixels = &mesh_3d_profile_stats.scanline_pixels[replace ? 2 : textured ? 1 : 0][material->depth_mode & (MESH_3D_DEPTH_TEST_OFF | MESH_3D_DEPTH_WRITE_OFF)];
         if (mesh_3d_profile_stage == mesh_3d_profile_rasterize) { interpolate_scanline = &interpolate_scanline_count; }
         if (mesh_3d_profile_stage == mesh_3d_profile_depth) { interpolate_scanline = interpolate_scanlines_depth[material->depth_mode & (MESH_3D_DEPTH_TEST_OFF | MESH_3D_DEPTH_WRITE_OFF)]; }
 #endif

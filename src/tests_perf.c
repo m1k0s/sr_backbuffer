@@ -370,7 +370,7 @@ static void perf_3d_breakdown(sr_backbuffer_t* backbuffer, const char* name, voi
         { mesh_3d_profile_assemble, "to cull+light" },
         { mesh_3d_profile_rasterize, "to rasterize" },
         { mesh_3d_profile_depth, "to depth test" },
-        { mesh_3d_profile_full, "to shade (full)" },
+        { mesh_3d_profile_full, "to write pixels" },
     };
     char label[48];
     for (uint16_t i = 0; i < sizeof(stages) / sizeof(stages[0]); ++i)
@@ -387,8 +387,27 @@ static void perf_3d_breakdown(sr_backbuffer_t* backbuffer, const char* name, voi
     op(backbuffer, 0);
     mesh_3d_profile_stage = mesh_3d_profile_full;
     const mesh_3d_profile_stats_t* stats = &mesh_3d_profile_stats;
-    perf_log("perf: %s counts: %d triangles, %d front facing, %d spans, %d pixels (%d textured), %d passed depth (%d without reading it), %d z segments cleared\n",
-        name, (int)stats->triangles / 2, (int)stats->front_facing / 2, (int)stats->spans, (int)stats->pixels, (int)stats->textured, (int)stats->depth_passed, (int)stats->depth_untouched, (int)stats->segments_cleared);
+    perf_log("perf: %s counts: %d triangles, %d front facing, %d spans, %d pixels (%d textured), %d written (%d with no depth test, %d in untouched z segments), %d z segments cleared\n",
+        name, (int)stats->triangles / 2, (int)stats->front_facing / 2, (int)stats->spans, (int)stats->pixels, (int)stats->textured, (int)stats->depth_passed, (int)stats->depth_untested, (int)stats->depth_untouched, (int)stats->segments_cleared);
+
+    // Pixels by scanline function, the ones used only.
+    static const char* const kinds[3] = { "zrgb", "zrgbuv", "zuv" };
+    static const char* const modes[4] = { "", " no_test", " no_write", " no_depth" };
+    char line[256];
+    int length = snprintf(line, sizeof(line), "perf: %s pixels by scanline:", name);
+    for (int kind = 0; kind < 3; ++kind)
+    {
+        for (int mode = 0; mode < 4; ++mode)
+        {
+            const uint32_t pixels = stats->scanline_pixels[kind][mode];
+            if (pixels != 0 && length >= 0 && length < (int)sizeof(line))
+            {
+                length += snprintf(line + length, sizeof(line) - (size_t)length, " %s%s %d,", kinds[kind], modes[mode], (int)pixels);
+            }
+        }
+    }
+    if (length > 0 && length < (int)sizeof(line) && line[length - 1] == ',') { line[length - 1] = '\0'; }
+    perf_log("%s\n", line);
 #else
     (void)backbuffer;
     (void)name;
