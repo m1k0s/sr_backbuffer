@@ -9,10 +9,13 @@
 // down, as a game camera does.
 //
 // The floor and walls are unlit (MESH_3D_TEXTURE_REPLACE: their lighting is baked into
-// their textures), and test depth but don't write it (MESH_3D_DEPTH_WRITE_OFF), drawn after
-// everything else: they only read the z-buffer where something stands in
-// front of them, and only that clears it (see z_buffer_t). They don't overlap each other on
-// screen, so they need no depth between them: the floor ends where the walls start.
+// their textures) and have no depth at all (MESH_3D_DEPTH_TEST_OFF and _WRITE_OFF). They are
+// drawn first, as the PS1 drew its backgrounds, and everything else is drawn over them with
+// depth: only the z-buffer segments those cover get cleared (see z_buffer_t). That shades
+// the background behind them too, but an unlit pixel costs little, less than depth testing
+// the whole background. The price is that the scene has to be laid out for it: the floor
+// and walls don't overlap on screen (the floor ends where the walls start), the walls are
+// in painter's order, and nothing reaches behind a wall.
 //
 // Everything is generated on the first call: the textures into pixmaps, the meshes into
 // static arrays.
@@ -497,7 +500,7 @@ static void scene_render(sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, cons
 #define S(f) SCENE_FIXED(f)
 
 // Walls: stretched boxes 3 units long, 6 high and 1 thick, standing on the floor. They
-// don't write depth, so they are in painter's order: where two boxes meet, the side face of
+// have no depth, so they are in painter's order: where two boxes meet, the side face of
 // the one further from the middle of the view lies just behind its neighbour's front face,
 // and has to be drawn first. So the back wall goes from the outside in, and the side walls
 // from far to near. Each wall has its own texture, lit for the way it faces.
@@ -540,12 +543,14 @@ static const scene_placement_t scene_metal_crates[] = {
     { S( 1.4f), S(0.45f), S(-1.6f),  30, S(0.45f), S(0.45f), S(0.45f) },
 };
 
+// The walls don't write depth, so nothing may reach behind them: every leaf stays inside
+// the room (a leaf reaches 1.4 times a bush's horizontal scale from its root).
 static const scene_placement_t scene_bushes[] = {
     { S(-4.2f), 0, S(-1.0f),   0, S(1.6f), S(1.4f), S(1.6f) },
     { S( 4.4f), 0, S(-2.5f),  40, S(1.4f), S(1.2f), S(1.4f) },
-    { S(-7.6f), 0, S(-9.5f),  10, S(2.4f), S(2.2f), S(2.4f) },
-    { S( 7.4f), 0, S(-10.0f), 70, S(2.2f), S(2.6f), S(2.2f) },
-    { S(-1.2f), 0, S(-11.0f), 20, S(1.2f), S(1.0f), S(1.2f) },
+    { S(-6.6f), 0, S(-9.6f),  10, S(1.6f), S(2.0f), S(1.6f) },
+    { S( 6.7f), 0, S(-9.7f),  70, S(1.5f), S(2.2f), S(1.5f) },
+    { S(-1.2f), 0, S(-10.2f), 20, S(1.2f), S(1.0f), S(1.2f) },
 };
 
 #undef S
@@ -571,8 +576,7 @@ void test_3d_scene(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa
         perspective_projection_matrix_init(&camera.projection, SCENE_FIXED(50.0f), SR_FIXED_DIV(camera.half_width, camera.half_height), SCENE_FIXED(0.3f), SCENE_FIXED(30.0f));
 
         sr_allocator_t allocator = backbuffer->allocator;
-        // The floor and walls: unlit (their light is baked into their textures), and testing
-        // depth without writing it.
+        // The floor and walls: unlit (their light is baked into their textures), with no depth.
         for (uint8_t b = 0; b < FLOOR_BANDS; ++b)
         {
             // The sand's warm tint, as its vertex colours had it.
@@ -592,7 +596,7 @@ void test_3d_scene(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa
         for (size_t i = 0; i < sizeof(unlit) / sizeof(*unlit); ++i)
         {
             unlit[i]->texture_blend = MESH_3D_TEXTURE_REPLACE;
-            unlit[i]->depth_mode = MESH_3D_DEPTH_WRITE_OFF;
+            unlit[i]->depth_mode = MESH_3D_DEPTH_TEST_OFF | MESH_3D_DEPTH_WRITE_OFF;
         }
         bands = scene_material(SCENE_FIXED(0.4f), SR_FIXED_1, scene_texture(allocator, 16, 32, &scene_texel_bands));
         wood = scene_material(SCENE_FIXED(0.4f), SR_FIXED_1, scene_texture(allocator, 32, 32, &scene_texel_wood));
@@ -639,10 +643,15 @@ void test_3d_scene(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa
 
     z_buffer_clear(z_buffer);
 
-    // Near to far, roughly, so that most hidden pixels fail the depth test before shading,
-    // and the floor and walls (which only test depth) last.
-    // The player spins, starting with their back to the camera.
+    // The floor and walls first, with no depth. Then everything else, near to far, roughly,
+    // so that most hidden pixels fail the depth test before shading.
     transform_t model;
+    transform_identity(&model);
+    render_mesh(backbuffer, z_buffer, &camera, &light, &floor, &model);
+    scene_render(backbuffer, z_buffer, &camera, &light, &back_wall, scene_back_wall, sizeof(scene_back_wall) / sizeof(*scene_back_wall));
+    scene_render(backbuffer, z_buffer, &camera, &light, &left_wall, scene_left_wall, sizeof(scene_left_wall) / sizeof(*scene_left_wall));
+    scene_render(backbuffer, z_buffer, &camera, &light, &right_wall, scene_right_wall, sizeof(scene_right_wall) / sizeof(*scene_right_wall));
+    // The player spins, starting with their back to the camera.
     transform_identity(&model);
     transform_rotate_y(&model, -sina, -cosa);
     render_crash(backbuffer, z_buffer, &camera, &light, &model);
@@ -650,9 +659,4 @@ void test_3d_scene(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa
     scene_render(backbuffer, z_buffer, &camera, &light, &metal_crate, scene_metal_crates, sizeof(scene_metal_crates) / sizeof(*scene_metal_crates));
     scene_render(backbuffer, z_buffer, &camera, &light, &bush, scene_bushes, sizeof(scene_bushes) / sizeof(*scene_bushes));
     scene_render(backbuffer, z_buffer, &camera, &light, &pillar, scene_pillars, sizeof(scene_pillars) / sizeof(*scene_pillars));
-    transform_identity(&model);
-    render_mesh(backbuffer, z_buffer, &camera, &light, &floor, &model);
-    scene_render(backbuffer, z_buffer, &camera, &light, &back_wall, scene_back_wall, sizeof(scene_back_wall) / sizeof(*scene_back_wall));
-    scene_render(backbuffer, z_buffer, &camera, &light, &left_wall, scene_left_wall, sizeof(scene_left_wall) / sizeof(*scene_left_wall));
-    scene_render(backbuffer, z_buffer, &camera, &light, &right_wall, scene_right_wall, sizeof(scene_right_wall) / sizeof(*scene_right_wall));
 }
