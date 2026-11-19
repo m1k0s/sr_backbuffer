@@ -273,6 +273,7 @@ static void render(const state_t* state, uint32_t delta_ms)
     // test_scissor_overhang(backbuffer, ox, oy);
     // test_text_overhang(backbuffer, ox, oy);
     // test_large_gradients(backbuffer, ox, oy);
+    // test_polygons(backbuffer, sina, cosa, ox, oy);
 
 #if TEST_NUKLEAR
     test_nuklear_render(backbuffer);

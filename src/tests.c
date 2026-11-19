@@ -955,3 +955,87 @@ void test_large_gradients(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t
     sr_interpolate_triangle(backbuffer, SR_CLIP_CHECKED_NONE, 4, tl, tr, bl, &test_interpolate_scanline_UV_checker, (sr_handle_t){ .ptr = NULL });
     sr_interpolate_triangle(backbuffer, SR_CLIP_CHECKED_NONE, 4, tr, br, bl, &test_interpolate_scanline_UV_checker, (sr_handle_t){ .ptr = NULL });
 }
+
+void test_polygons(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy)
+{
+    // sr_interpolate_polygon in a box with its own scissor, which the rotating shapes
+    // overhang: a self-intersecting star (even-odd, so its centre stays empty) and a
+    // concave arrow, both with RGB interpolated on one plane, and a quad drawn one half
+    // as a polygon and the other as two triangles, which must meet without a gap.
+    const int16_t scissor_x0 = backbuffer->scissor_x0;
+    const int16_t scissor_y0 = backbuffer->scissor_y0;
+    const int16_t scissor_x1 = backbuffer->scissor_x1;
+    const int16_t scissor_y1 = backbuffer->scissor_y1;
+
+    const int16_t w = 150;
+    const int16_t h = 70;
+    int16_t bx0 = scissor_x0 + 6 + SR_FIXED_TO_INT32(ox);
+    int16_t by0 = scissor_y0 + 6 + SR_FIXED_TO_INT32(oy);
+
+    sr_draw_rect(backbuffer, SR_CLIP_CHECKED_NONE, bx0 - 1, by0 - 1, w + 2, h + 2, SR_PIXEL_GREEN);
+    sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, bx0, by0, w, h, SR_PIXEL_BLACK);
+
+    // The box's scissor, within the caller's.
+    int16_t x0 = bx0 > scissor_x0 ? bx0 : scissor_x0;
+    int16_t y0 = by0 > scissor_y0 ? by0 : scissor_y0;
+    int16_t x1 = bx0 + w - 1 < scissor_x1 ? bx0 + w - 1 : scissor_x1;
+    int16_t y1 = by0 + h - 1 < scissor_y1 ? by0 + h - 1 : scissor_y1;
+    if (x0 > x1 || y0 > y1) { return; }
+    sr_scissor(backbuffer, x0, y0, x1 - x0 + 1, y1 - y0 + 1);
+
+    // Shapes are rotated about their centres; points are { x, y } offsets in pixels.
+    #define TEST_POLYGON_POINT(v, cx, cy, px, py) \
+        do { \
+            (v)[0] = SR_INT32_TO_FIXED(cx) + (px) * cosa - (py) * sina; \
+            (v)[1] = SR_INT32_TO_FIXED(cy) + (px) * sina + (py) * cosa; \
+        } while (false)
+
+    static const int16_t star[5][2] = { { 0, -40 }, { 24, 32 }, { -38, -12 }, { 38, -12 }, { -24, 32 } };
+    static const int16_t arrow[4][2] = { { -30, -24 }, { 30, 0 }, { -30, 24 }, { -14, 0 } };
+
+    sr_fixed_t v[6][5];
+    const sr_fixed_t* p[6];
+
+    int16_t cx = bx0 + 30;
+    int16_t cy = by0 + 35;
+    for (int i = 0; i < 5; ++i)
+    {
+        TEST_POLYGON_POINT(v[i], cx, cy, star[i][0], star[i][1]);
+        // Planar colour: red follows x, green y, blue is constant.
+        v[i][2] = SR_INT32_TO_FIXED(128 + star[i][0] * 3);
+        v[i][3] = SR_INT32_TO_FIXED(128 + star[i][1] * 3);
+        v[i][4] = SR_INT32_TO_FIXED(160);
+        p[i] = v[i];
+    }
+    sr_interpolate_polygon(backbuffer, SR_CLIP_CHECKED_NONE, 5, 5, p, &sr_interpolate_scanline_RGB, (sr_handle_t){ .ptr = NULL });
+
+    cx = bx0 + 80;
+    for (int i = 0; i < 4; ++i)
+    {
+        TEST_POLYGON_POINT(v[i], cx, cy, arrow[i][0], arrow[i][1]);
+        v[i][2] = SR_INT32_TO_FIXED(128 + arrow[i][0] * 4);
+        v[i][3] = SR_INT32_TO_FIXED(128 - arrow[i][0] * 4);
+        v[i][4] = SR_INT32_TO_FIXED(128 + arrow[i][1] * 5);
+        p[i] = v[i];
+    }
+    sr_interpolate_polygon(backbuffer, SR_CLIP_CHECKED_NONE, 5, 4, p, &sr_interpolate_scanline_RGB, (sr_handle_t){ .ptr = NULL });
+
+    // A quad split down the middle: left half a polygon, right half two triangles.
+    cx = bx0 + 128;
+    static const int16_t quad[6][2] = { { -26, -26 }, { 0, -26 }, { 26, -26 }, { 26, 26 }, { 0, 26 }, { -26, 26 } };
+    for (int i = 0; i < 6; ++i)
+    {
+        TEST_POLYGON_POINT(v[i], cx, cy, quad[i][0], quad[i][1]);
+    }
+    p[0] = v[0]; p[1] = v[1]; p[2] = v[4]; p[3] = v[5];
+    sr_interpolate_polygon(backbuffer, SR_CLIP_CHECKED_NONE, 2, 4, p, &sr_interpolate_scanline_color, (sr_handle_t){ .id = (size_t)SR_PIXEL_WHITE });
+    sr_interpolate_triangle(backbuffer, SR_CLIP_CHECKED_NONE, 2, v[1], v[2], v[3], &sr_interpolate_scanline_color, (sr_handle_t){ .id = (size_t)SR_PIXEL_WHITE });
+    sr_interpolate_triangle(backbuffer, SR_CLIP_CHECKED_NONE, 2, v[3], v[4], v[1], &sr_interpolate_scanline_color, (sr_handle_t){ .id = (size_t)SR_PIXEL_WHITE });
+
+    #undef TEST_POLYGON_POINT
+
+    backbuffer->scissor_x0 = scissor_x0;
+    backbuffer->scissor_y0 = scissor_y0;
+    backbuffer->scissor_x1 = scissor_x1;
+    backbuffer->scissor_y1 = scissor_y1;
+}
