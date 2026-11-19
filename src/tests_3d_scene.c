@@ -8,6 +8,11 @@
 // walls and pillars are stretched cubes). The camera sits behind and above Crash, looking
 // down, as a game camera does.
 //
+// The floor and walls test depth but don't write it (MESH_3D_DEPTH_WRITE_OFF), and are
+// drawn after everything else: they only read the z-buffer where something stands in
+// front of them, and only that clears it (see z_buffer_t). They don't overlap each other on
+// screen, so they need no depth between them: the floor ends where the walls start.
+//
 // Everything is generated on the first call: the textures into pixmaps, the meshes into
 // static arrays.
 
@@ -245,8 +250,8 @@ static void box_mesh(mesh_t* mesh, submesh_t* submesh, const material_t* materia
 // lighting a game would have baked: a bright path down the middle that darkens towards
 // the edges and the back, with some patchiness.
 
-#define FLOOR_COLUMNS 14
-#define FLOOR_ROWS 10
+#define FLOOR_COLUMNS 12    // x from -9 to 9, the walls' inner faces
+#define FLOOR_ROWS 10       // z from 3 to -12, the back wall's face
 #define FLOOR_CELL SCENE_FIXED(1.5f)
 #define FLOOR_X0 (-(FLOOR_COLUMNS / 2) * FLOOR_CELL)
 #define FLOOR_Z0 SCENE_FIXED(3.0f)    // the near edge; rows run towards -z
@@ -442,21 +447,25 @@ static void scene_render(sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, cons
 
 #define S(f) SCENE_FIXED(f)
 
-// Walls: stretched boxes 3 units long, 6 high and 1 thick, standing on the floor.
+// Walls: stretched boxes 3 units long, 6 high and 1 thick, standing on the floor. They
+// don't write depth, so they are in painter's order: where two boxes meet, the side face of
+// the one further from the middle of the view lies just behind its neighbour's front face,
+// and has to be drawn first. So the back wall goes from the outside in, and the side walls
+// from far to near.
 static const scene_placement_t scene_walls[] = {
     { S(-7.5f), S(3.0f), S(-12.5f), 0, S(1.5f), S(3.0f), S(0.5f) },
+    { S( 7.5f), S(3.0f), S(-12.5f), 0, S(1.5f), S(3.0f), S(0.5f) },
     { S(-4.5f), S(3.0f), S(-12.5f), 0, S(1.5f), S(3.0f), S(0.5f) },
+    { S( 4.5f), S(3.0f), S(-12.5f), 0, S(1.5f), S(3.0f), S(0.5f) },
     { S(-1.5f), S(3.0f), S(-12.5f), 0, S(1.5f), S(3.0f), S(0.5f) },
     { S( 1.5f), S(3.0f), S(-12.5f), 0, S(1.5f), S(3.0f), S(0.5f) },
-    { S( 4.5f), S(3.0f), S(-12.5f), 0, S(1.5f), S(3.0f), S(0.5f) },
-    { S( 7.5f), S(3.0f), S(-12.5f), 0, S(1.5f), S(3.0f), S(0.5f) },
     { S(-9.5f), S(3.0f), S(-10.5f), 0, S(0.5f), S(3.0f), S(1.5f) },
-    { S(-9.5f), S(3.0f), S( -7.5f), 0, S(0.5f), S(3.0f), S(1.5f) },
-    { S(-9.5f), S(3.0f), S( -4.5f), 0, S(0.5f), S(3.0f), S(1.5f) },
-    { S(-9.5f), S(3.0f), S( -1.5f), 0, S(0.5f), S(3.0f), S(1.5f) },
     { S( 9.5f), S(3.0f), S(-10.5f), 0, S(0.5f), S(3.0f), S(1.5f) },
+    { S(-9.5f), S(3.0f), S( -7.5f), 0, S(0.5f), S(3.0f), S(1.5f) },
     { S( 9.5f), S(3.0f), S( -7.5f), 0, S(0.5f), S(3.0f), S(1.5f) },
+    { S(-9.5f), S(3.0f), S( -4.5f), 0, S(0.5f), S(3.0f), S(1.5f) },
     { S( 9.5f), S(3.0f), S( -4.5f), 0, S(0.5f), S(3.0f), S(1.5f) },
+    { S(-9.5f), S(3.0f), S( -1.5f), 0, S(0.5f), S(3.0f), S(1.5f) },
     { S( 9.5f), S(3.0f), S( -1.5f), 0, S(0.5f), S(3.0f), S(1.5f) },
 };
 
@@ -509,6 +518,8 @@ void test_3d_scene(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa
         sr_allocator_t allocator = backbuffer->allocator;
         sand = scene_material(SCENE_FIXED(0.45f), SR_FIXED_1, scene_texture(allocator, 32, 32, &scene_texel_sand));
         stone = scene_material(SCENE_FIXED(0.4f), SR_FIXED_1, scene_texture(allocator, 32, 32, &scene_texel_stone));
+        sand.depth_mode = MESH_3D_DEPTH_WRITE_OFF;
+        stone.depth_mode = MESH_3D_DEPTH_WRITE_OFF;
         bands = scene_material(SCENE_FIXED(0.4f), SR_FIXED_1, scene_texture(allocator, 16, 32, &scene_texel_bands));
         wood = scene_material(SCENE_FIXED(0.4f), SR_FIXED_1, scene_texture(allocator, 32, 32, &scene_texel_wood));
         metal = scene_material(SCENE_FIXED(0.4f), SR_FIXED_1, scene_texture(allocator, 32, 32, &scene_texel_metal));
@@ -552,7 +563,8 @@ void test_3d_scene(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa
 
     z_buffer_clear(z_buffer);
 
-    // Near to far, roughly, so that most hidden pixels fail the depth test before shading.
+    // Near to far, roughly, so that most hidden pixels fail the depth test before shading,
+    // and the floor and walls (which only test depth) last.
     // The player spins, starting with their back to the camera.
     transform_t model;
     transform_identity(&model);
