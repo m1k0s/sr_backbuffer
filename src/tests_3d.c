@@ -65,7 +65,7 @@ void test_3d(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_f
     render_cube(backbuffer, z_buffer, &camera, &light, &model);
 
     transform_identity(&model);
-    transform_translate(&model, eye_x, -SR_FIXED_1, SR_FIXED_1);
+    transform_translate(&model, 0, -SR_FIXED_1, SR_FIXED_1);
     transform_rotate_y(&model, -sina, cosa);
     render_crash(backbuffer, z_buffer, &camera, &light, &model);
 }
