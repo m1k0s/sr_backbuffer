@@ -250,6 +250,47 @@ void z_buffer_clear(depth_t* z_buffer, size_t count);
  */
 void render_mesh(sr_backbuffer_t* backbuffer, depth_t* z_buffer, const camera_t* camera, const light_t* light, const mesh_t* mesh, sr_fixed_t sina, sr_fixed_t cosa);
 
+/**
+ *  1 to build render_mesh() with profiling: it can be stopped after any stage, so that each
+ *  stage's cost can be timed by difference, and it counts what it does. Define it the same
+ *  way for every translation unit (in the build flags); it costs nothing when 0.
+ */
+#ifndef MESH_3D_PROFILE
+#define MESH_3D_PROFILE 0
+#endif
+
+#if MESH_3D_PROFILE
+/**
+ *  How far render_mesh() goes (MESH_3D_PROFILE builds only). Each stage includes the ones
+ *  before it.
+ */
+typedef enum
+{
+    mesh_3d_profile_transform = 0,  ///< Transform and project the vertices and rotate the normals.
+    mesh_3d_profile_assemble,       ///< Also cull the triangles and assemble (light) their vertices.
+    mesh_3d_profile_rasterize,      ///< Also rasterize them, with a scanline function that only counts.
+    mesh_3d_profile_depth,          ///< Also depth test and write the z-buffer, without shading.
+    mesh_3d_profile_full,           ///< Everything (the default).
+} mesh_3d_profile_stage_t;
+
+/**
+ *  What render_mesh() did (MESH_3D_PROFILE builds only). It only ever adds to the counts;
+ *  reset them between measurements.
+ */
+typedef struct
+{
+    uint32_t triangles;     ///< Triangles in the strips.
+    uint32_t front_facing;  ///< Triangles that passed back-face culling (and were drawn).
+    uint32_t spans;         ///< Spans drawn (counted in the rasterize stage only).
+    uint32_t pixels;        ///< Pixels drawn (counted in the rasterize stage only).
+    uint32_t textured;      ///< Of those, the pixels of textured materials.
+    uint32_t depth_passed;  ///< Pixels that passed the depth test (counted in the depth stage only).
+} mesh_3d_profile_stats_t;
+
+extern mesh_3d_profile_stage_t mesh_3d_profile_stage;   ///< The stage render_mesh() stops after.
+extern mesh_3d_profile_stats_t mesh_3d_profile_stats;   ///< The counts.
+#endif
+
 #ifdef  __cplusplus
 }
 #endif
@@ -515,6 +556,37 @@ static const sr_interpolate_scanline_t interpolate_scanlines[2][4] = {
     { &interpolate_scanline_zrgb, &interpolate_scanline_zrgb_no_test, &interpolate_scanline_zrgb_no_write, &interpolate_scanline_zrgb_no_depth },
     { &interpolate_scanline_zrgbuv, &interpolate_scanline_zrgbuv_no_test, &interpolate_scanline_zrgbuv_no_write, &interpolate_scanline_zrgbuv_no_depth },
 };
+
+#if MESH_3D_PROFILE
+mesh_3d_profile_stage_t mesh_3d_profile_stage = mesh_3d_profile_full;
+mesh_3d_profile_stats_t mesh_3d_profile_stats;
+
+static void interpolate_scanline_count(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, uint16_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
+{
+    (void)backbuffer; (void)y0; (void)n; (void)a; (void)a_step;
+    const interpolation_context_t* context = (const interpolation_context_t*)data.ptr;
+    ++mesh_3d_profile_stats.spans;
+    mesh_3d_profile_stats.pixels += (uint32_t)(x1 - x0);
+    if (context->material->diffuse_map != NULL) { mesh_3d_profile_stats.textured += (uint32_t)(x1 - x0); }
+}
+
+static void interpolate_scanline_depth(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, uint16_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
+{
+    (void)n;
+    const interpolation_context_t* context = (const interpolation_context_t*)data.ptr;
+    depth_t* z_buffer = context->z_buffer + backbuffer->width * y0 + x0;
+    sr_fixed_t one_over_z = a[0];
+    uint32_t passed = 0;
+    for (int16_t x = x0; x < x1; ++x, ++z_buffer, one_over_z += a_step[0])
+    {
+        if (depth_pass(z_buffer, one_over_z, true, true))
+        {
+            ++passed;
+        }
+    }
+    mesh_3d_profile_stats.depth_passed += passed;
+}
+#endif
 
 void perspective_projection_matrix_init(perspective_projection_matrix_t* m, sr_fixed_t fovy, sr_fixed_t aspect, sr_fixed_t near, sr_fixed_t far)
 {
@@ -852,6 +924,10 @@ void render_mesh(sr_backbuffer_t* backbuffer, depth_t* z_buffer, const camera_t*
         rotate_y(&transformed_normals[i], &mesh->normals[i], sina, cosa);
     }
 
+#if MESH_3D_PROFILE
+    if (mesh_3d_profile_stage == mesh_3d_profile_transform) { return; }
+#endif
+
     for (uint16_t submesh_index = 0; submesh_index < mesh->submeshes_count; ++submesh_index)
     {
         const submesh_t* submesh = &mesh->submeshes[submesh_index];
@@ -865,6 +941,12 @@ void render_mesh(sr_backbuffer_t* backbuffer, depth_t* z_buffer, const camera_t*
         const bool textured = material->diffuse_map != NULL;
         sr_interpolate_scanline_t interpolate_scanline = interpolate_scanlines[textured ? 1 : 0][material->depth_mode & (MESH_3D_DEPTH_TEST_OFF | MESH_3D_DEPTH_WRITE_OFF)];
         const uint16_t vertex_size = textured ? MESH_3D_VERTEX_SIZE_ZRGBUV : MESH_3D_VERTEX_SIZE_ZRGB;
+        bool draw = true;
+#if MESH_3D_PROFILE
+        draw = mesh_3d_profile_stage != mesh_3d_profile_assemble;
+        if (mesh_3d_profile_stage == mesh_3d_profile_rasterize) { interpolate_scanline = &interpolate_scanline_count; }
+        if (mesh_3d_profile_stage == mesh_3d_profile_depth) { interpolate_scanline = &interpolate_scanline_depth; }
+#endif
 
         for (uint16_t i = 0, j = 0; i < submesh->strip_lengths_count; ++i)
         {
@@ -897,14 +979,23 @@ void render_mesh(sr_backbuffer_t* backbuffer, depth_t* z_buffer, const camera_t*
                 assert(v2->position * MESH_3D_POSITION_SIZE < mesh->position_count);
                 const sr_fixed_t* V2 = &transformed_positions[v2->position * MESH_3D_POSITION_SIZE];
 
+#if MESH_3D_PROFILE
+                ++mesh_3d_profile_stats.triangles;
+#endif
                 // Backface culling
                 if (front_facing(V0, V1, V2))
                 {
+#if MESH_3D_PROFILE
+                    ++mesh_3d_profile_stats.front_facing;
+#endif
                     if (!assembled0) { assemble_vertex(s0, v0, mesh, projected_positions, transformed_normals, light, material); assembled0 = true; }
                     if (!assembled1) { assemble_vertex(s1, v1, mesh, projected_positions, transformed_normals, light, material); assembled1 = true; }
                     if (!assembled2) { assemble_vertex(s2, v2, mesh, projected_positions, transformed_normals, light, material); assembled2 = true; }
 
-                    sr_interpolate_triangle(backbuffer, checked, vertex_size, s0, s1, s2, interpolate_scanline, (sr_handle_t){ .ptr = (void*)&context });
+                    if (draw)
+                    {
+                        sr_interpolate_triangle(backbuffer, checked, vertex_size, s0, s1, s2, interpolate_scanline, (sr_handle_t){ .ptr = (void*)&context });
+                    }
                 }
 
                 if (++j == submesh->strips_count) { break; }
