@@ -510,13 +510,50 @@ static MESH_3D_ALWAYS_INLINE bool depth_pass(depth_t* z_buffer, sr_fixed_t one_o
     return true;
 }
 
-static inline sr_pixel_t sample(const sr_backbuffer_t* map, sr_fixed_t u, sr_fixed_t v)
+// A diffuse map's fields, read once per span into locals. Read through the material for
+// every pixel, they would have to be reloaded after each pixel store: the stores are
+// uint16_t, like the map's sizes, so as far as the compiler knows they could change them.
+typedef struct
+{
+    const uint8_t* buffer;
+    int32_t pitch;
+    int32_t width;
+    int32_t height;
+} mesh_3d_texture_t;
+
+static inline sr_pixel_t sample(const mesh_3d_texture_t* map, sr_fixed_t u, sr_fixed_t v)
 {
     int32_t x = SR_FIXED_TO_INT32(u * map->width);
     int32_t y = SR_FIXED_TO_INT32(v * map->height);
     if (x < 0) { x = 0; } else if (x > map->width - 1) { x = map->width - 1; }
     if (y < 0) { y = 0; } else if (y > map->height - 1) { y = map->height - 1; }
-    return *(sr_pixel_t*)(map->buffer + map->pitch * y + sizeof(sr_pixel_t) * x);
+    return *(const sr_pixel_t*)(map->buffer + map->pitch * y + sizeof(sr_pixel_t) * x);
+}
+
+// A channel of the lit colour (sr_fixed_t, 0 to 255, more where the lighting saturates)
+// times a texel's channel (0 to 255), as a pixel channel of the given size. The texel is
+// taken to 0 to 256 first (d + d / 128, so that 255 is 1 exactly; within half a unit of
+// d * 256 / 255 everywhere), so that the product, with SR_FIXED_SHIFT + 8 fraction bits,
+// only needs clamping and shifting down: no division by 255.
+static inline uint32_t modulate_channel(sr_fixed_t lit, uint32_t texel, int size)
+{
+    const int32_t product = lit * (int32_t)(texel + (texel >> 7));
+    const int32_t top = (int32_t)255 << (SR_FIXED_SHIFT + 8);
+    const int32_t clamped = product < 0 ? 0 : product > top ? top : product;
+    return (uint32_t)clamped >> (SR_FIXED_SHIFT + 16 - size);
+}
+
+static inline sr_pixel_t modulate_pixel(sr_fixed_t r, sr_fixed_t g, sr_fixed_t b, sr_pixel_t texel)
+{
+    uint8_t texel_r;
+    uint8_t texel_g;
+    uint8_t texel_b;
+    sr_unpack_pixel(texel, &texel_r, &texel_g, &texel_b);
+    const uint32_t color =
+        (modulate_channel(r, texel_r, sr_pixel_size_r) << sr_pixel_shift_r) |
+        (modulate_channel(g, texel_g, sr_pixel_size_g) << sr_pixel_shift_g) |
+        (modulate_channel(b, texel_b, sr_pixel_size_b) << sr_pixel_shift_b);
+    return SR_PIXEL_FIX_BYTE_ORDER(color);
 }
 
 static MESH_3D_ALWAYS_INLINE void color_zrgb(sr_pixel_t* color_buffer, depth_t* z_buffer, const material_t* material, const sr_fixed_t* a, bool test, bool write)
@@ -547,7 +584,7 @@ static MESH_3D_ALWAYS_INLINE void color_zrgb(sr_pixel_t* color_buffer, depth_t* 
     *color_buffer = sr_pack_pixel_fixed(r, g, b);
 }
 
-static MESH_3D_ALWAYS_INLINE void color_zrgbuv(sr_pixel_t* color_buffer, depth_t* z_buffer, const material_t* material, const sr_fixed_t* a, bool test, bool write)
+static MESH_3D_ALWAYS_INLINE void color_zrgbuv(sr_pixel_t* color_buffer, depth_t* z_buffer, const mesh_3d_texture_t* map, const sr_fixed_t* a, bool test, bool write)
 {
     // a[0] is the interpolated 1/z, scaled by MESH_3D_ONE_OVER_Z_SHIFT.
     sr_fixed_t one_over_z = *a++;
@@ -577,21 +614,7 @@ static MESH_3D_ALWAYS_INLINE void color_zrgbuv(sr_pixel_t* color_buffer, depth_t
     v = SR_FIXED_MUL(v, z) >> MESH_3D_ONE_OVER_Z_SHIFT;
 #endif
 
-    sr_pixel_t diffuse = sample(material->diffuse_map, u, v);
-
-    uint8_t diffuse_r;
-    uint8_t diffuse_g;
-    uint8_t diffuse_b;
-    sr_unpack_pixel(diffuse, &diffuse_r, &diffuse_g, &diffuse_b);
-
-    r *= diffuse_r;
-    g *= diffuse_g;
-    b *= diffuse_b;
-    r /= 255;
-    g /= 255;
-    b /= 255;
-
-    *color_buffer = sr_pack_pixel_fixed(r, g, b);
+    *color_buffer = modulate_pixel(r, g, b, sample(map, u, v));
 }
 
 // A scanline of a material: textured or not, and depth tested and/or written or not, all
@@ -624,10 +647,19 @@ static MESH_3D_ALWAYS_INLINE void interpolate_scanline_material(sr_backbuffer_t*
     {
         // 1/z, r, g, b, u, v
         assert(n >= 6);
+        assert(material->diffuse_map != NULL);
+        const sr_backbuffer_t* diffuse_map = material->diffuse_map;
+        const mesh_3d_texture_t map = {
+            .buffer = diffuse_map->buffer,
+            .pitch = diffuse_map->pitch,
+            .width = diffuse_map->width,
+            .height = diffuse_map->height
+        };
+
         sr_fixed_t a_[] = { a[0], a[1], a[2], a[3], a[4], a[5] };
         for (int16_t i = 0; i < dx; ++i)
         {
-            color_zrgbuv(color_buffer++, z_buffer++, material, a_, test, write);
+            color_zrgbuv(color_buffer++, z_buffer++, &map, a_, test, write);
             sr_attributes_step6(n, a_, a_step);
         }
     }
