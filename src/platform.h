@@ -39,6 +39,18 @@ sr_display_t* platform_display_create(sr_display_rotation_t rotation, sr_allocat
 uint32_t platform_millis(void);
 
 /**
+ *  Get a microsecond clock, for timing (it wraps around every 71 minutes or so).
+ *  @return the elapsed time in microseconds.
+ */
+uint32_t platform_micros(void);
+
+/**
+ *  Write text to the platform's log: stdout, or the serial port on the ESP32.
+ *  @param text the text (a nul terminated string), with any newlines it needs.
+ */
+void platform_log(const char* text);
+
+/**
  *  Get whether a button is currently held down.
  *  @param button   the button index, 0 to PLATFORM_BUTTON_COUNT - 1. Buttons 0 and 1 move
  *                  left/right (and together cycle the rotation mode), 2 and 3 move up/down,

@@ -1,5 +1,6 @@
 #include <SDL2/SDL.h>
 #include <stdbool.h>
+#include <stdio.h>
 #include <string.h>
 #include "nuklear_backbuffer.h"
 #include "sdl_display.h"
@@ -23,6 +24,22 @@ sr_display_t* platform_display_create(sr_display_rotation_t rotation, sr_allocat
 uint32_t platform_millis(void)
 {
     return SDL_GetTicks();
+}
+
+uint32_t platform_micros(void)
+{
+    static double scale = 0.0;
+    if (scale == 0.0)
+    {
+        scale = 1000000.0 / (double)SDL_GetPerformanceFrequency();
+    }
+    return (uint32_t)(uint64_t)((double)SDL_GetPerformanceCounter() * scale);
+}
+
+void platform_log(const char* text)
+{
+    fputs(text, stdout);
+    fflush(stdout);
 }
 
 bool platform_button_pressed(uint8_t button)

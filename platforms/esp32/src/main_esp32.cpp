@@ -10,7 +10,8 @@ void platform_init(void)
     pinMode(PIN_BUTTON_1, INPUT_PULLUP);
     pinMode(PIN_BUTTON_2, INPUT_PULLUP);
 
-    // Serial.begin(115200);
+    // For platform_log (the USB serial port). Add a delay to catch the first lines.
+    Serial.begin(115200);
     // delay(3000);
 }
 
@@ -22,6 +23,16 @@ sr_display_t* platform_display_create(sr_display_rotation_t rotation, sr_allocat
 uint32_t platform_millis(void)
 {
     return millis();
+}
+
+uint32_t platform_micros(void)
+{
+    return micros();
+}
+
+void platform_log(const char* text)
+{
+    Serial.print(text);
 }
 
 bool platform_button_pressed(uint8_t button)
