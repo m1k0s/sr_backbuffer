@@ -561,6 +561,8 @@ namespace Editor
 				sb.Append($"        SR_FLOAT_TO_FIXED({material.Shininess}),\n");
 				sb.Append($"        SR_FLOAT_TO_FIXED({material.Alpha}),\n");
 				sb.Append($"        {textureName},\n");
+				// depth_mode: depth test and write (MESH_3D_DEPTH_TEST_OFF / MESH_3D_DEPTH_WRITE_OFF to change it by hand)
+				sb.Append("        0,\n");
 				sb.Append("    };\n");
 			}
 

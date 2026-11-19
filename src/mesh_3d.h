@@ -74,6 +74,20 @@ typedef struct
 typedef uint16_t depth_t;
 
 /**
+ *  material_t::depth_mode flag: draw the material's pixels without depth testing them, as
+ *  M3G's CompositingMode.setDepthTestEnable(false). With depth writes still on, each pixel
+ *  drawn sets the z-buffer whatever it held before.
+ */
+#define MESH_3D_DEPTH_TEST_OFF  0x1
+
+/**
+ *  material_t::depth_mode flag: leave the z-buffer as it is, as M3G's
+ *  CompositingMode.setDepthWriteEnable(false). With both flags set the material's pixels
+ *  don't touch the z-buffer at all.
+ */
+#define MESH_3D_DEPTH_WRITE_OFF 0x2
+
+/**
  *  Surface material.
  *
  *  Untextured: colour = (ambient + N.L * diffuse) * vertex colour, lit per vertex.
@@ -88,6 +102,7 @@ typedef struct
     sr_fixed_t shininess;           ///< Specular exponent; reserved, not used yet.
     sr_fixed_t alpha;               ///< Opacity; reserved, not used yet.
     const sr_backbuffer_t* diffuse_map; ///< Diffuse texture (a pixmap), or NULL for an untextured material. Sampled with nearest filtering, coordinates clamped to the edges.
+    uint8_t depth_mode;             ///< Depth buffering: MESH_3D_DEPTH_TEST_OFF and/or MESH_3D_DEPTH_WRITE_OFF, or 0 to test and write (M3G's defaults).
 } material_t;
 
 /**
@@ -203,7 +218,8 @@ void perspective_projection_matrix_init(perspective_projection_matrix_t* m, sr_f
 
 /**
  *  Resets a z-buffer to the far value (0). Call once per frame, before the frame's
- *  render_mesh() calls.
+ *  render_mesh() calls; a frame whose meshes neither depth test nor depend on anything
+ *  else doing so can skip it (see material_t::depth_mode).
  *  @param z_buffer the z-buffer.
  *  @param count    the number of entries (normally backbuffer width * height).
  */
@@ -215,7 +231,8 @@ void z_buffer_clear(depth_t* z_buffer, size_t count);
  *
  *  Every vertex must be in front of the camera (no near plane clipping); triangles are
  *  clipped to the backbuffer's scissor. Meshes rendered into the same z-buffer between
- *  clears depth-test against each other.
+ *  clears depth-test against each other, except where a material turns depth testing or
+ *  writing off (material_t::depth_mode).
  *
  *  Scratch memory for transformed positions and normals is static, allocated through the
  *  backbuffer's allocator and grown to the largest mesh seen (it is released through the
@@ -283,6 +300,14 @@ void render_mesh(sr_backbuffer_t* backbuffer, depth_t* z_buffer, const camera_t*
 #endif
 #define MESH_3D_DEPTH_MAX 0xffffu
 
+#ifndef MESH_3D_ALWAYS_INLINE
+#if defined(__GNUC__) || defined(__clang__)
+#define MESH_3D_ALWAYS_INLINE inline __attribute__((always_inline))
+#else
+#define MESH_3D_ALWAYS_INLINE inline
+#endif
+#endif
+
 // Sizes of the elements of the mesh arrays, in array entries.
 #define MESH_3D_POSITION_SIZE 3
 #define MESH_3D_NORMAL_SIZE 3
@@ -317,16 +342,24 @@ static inline depth_t depth_from_one_over_z(sr_fixed_t one_over_z)
     return (depth_t)(depth < MESH_3D_DEPTH_MAX ? depth : MESH_3D_DEPTH_MAX);
 }
 
-// Depth tests and writes a pixel: false if it is hidden. A pixel in front of, or level
-// with, what the z-buffer holds passes.
-static inline bool depth_test(depth_t* z_buffer, sr_fixed_t one_over_z)
+// Depth tests and/or writes a pixel: false if it is hidden. A pixel in front of, or level
+// with, what the z-buffer holds passes. test and write are constants in each scanline
+// function, so a material that turns both off doesn't touch the z-buffer.
+static MESH_3D_ALWAYS_INLINE bool depth_pass(depth_t* z_buffer, sr_fixed_t one_over_z, bool test, bool write)
 {
+    if (!test && !write)
+    {
+        return true;
+    }
     depth_t depth = depth_from_one_over_z(one_over_z);
-    if (depth < *z_buffer)
+    if (test && depth < *z_buffer)
     {
         return false;
     }
-    *z_buffer = depth;
+    if (write)
+    {
+        *z_buffer = depth;
+    }
     return true;
 }
 
@@ -339,11 +372,12 @@ static inline sr_pixel_t sample(const sr_backbuffer_t* map, sr_fixed_t u, sr_fix
     return *(sr_pixel_t*)(map->buffer + map->pitch * y + sizeof(sr_pixel_t) * x);
 }
 
-static inline void color_zrgb(sr_pixel_t* color_buffer, depth_t* z_buffer, const sr_fixed_t* a)
+static MESH_3D_ALWAYS_INLINE void color_zrgb(sr_pixel_t* color_buffer, depth_t* z_buffer, const material_t* material, const sr_fixed_t* a, bool test, bool write)
 {
+    (void)material;
     // a[0] is the interpolated 1/z, scaled by MESH_3D_ONE_OVER_Z_SHIFT.
     sr_fixed_t one_over_z = *a++;
-    if (!depth_test(z_buffer, one_over_z))
+    if (!depth_pass(z_buffer, one_over_z, test, write))
     {
         return;
     }
@@ -366,11 +400,11 @@ static inline void color_zrgb(sr_pixel_t* color_buffer, depth_t* z_buffer, const
     *color_buffer = sr_pack_pixel_fixed(r, g, b);
 }
 
-static inline void color_zrgbuv(sr_pixel_t* color_buffer, depth_t* z_buffer, const material_t* material, const sr_fixed_t* a)
+static MESH_3D_ALWAYS_INLINE void color_zrgbuv(sr_pixel_t* color_buffer, depth_t* z_buffer, const material_t* material, const sr_fixed_t* a, bool test, bool write)
 {
     // a[0] is the interpolated 1/z, scaled by MESH_3D_ONE_OVER_Z_SHIFT.
     sr_fixed_t one_over_z = *a++;
-    if (!depth_test(z_buffer, one_over_z))
+    if (!depth_pass(z_buffer, one_over_z, test, write))
     {
         return;
     }
@@ -413,43 +447,9 @@ static inline void color_zrgbuv(sr_pixel_t* color_buffer, depth_t* z_buffer, con
     *color_buffer = sr_pack_pixel_fixed(r, g, b);
 }
 
-static void interpolate_scanline_zrgb(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, uint16_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
-{
-    assert(backbuffer != NULL);
-
-    assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1 + 1);
-    assert(y0 >= backbuffer->scissor_y0 && y0 <= backbuffer->scissor_y1);
-
-    const interpolation_context_t* context = (const interpolation_context_t*)data.ptr;
-    assert(context != NULL);
-
-    int16_t dx = x1 - x0;
-    assert(dx > 0);
-
-    sr_pixel_t* color_buffer = (sr_pixel_t*)(backbuffer->buffer + backbuffer->pitch * y0 + sizeof(sr_pixel_t) * x0);
-    depth_t* z_buffer = context->z_buffer + backbuffer->width * y0 + x0;
-
-    assert(n >= 4);
-    assert(a != NULL);
-    assert(a_step != NULL);
-    sr_fixed_t a_[] = { a[0], a[1], a[2], a[3] };
-
-    int16_t count = (dx + 7) >> 3;
-
-    switch (dx & 7)
-    {
-        case 0: do { color_zrgb(color_buffer, z_buffer, a_); ++color_buffer; ++z_buffer; sr_attributes_step4(n, a_, a_step);
-        case 7:      color_zrgb(color_buffer, z_buffer, a_); ++color_buffer; ++z_buffer; sr_attributes_step4(n, a_, a_step);
-        case 6:      color_zrgb(color_buffer, z_buffer, a_); ++color_buffer; ++z_buffer; sr_attributes_step4(n, a_, a_step);
-        case 5:      color_zrgb(color_buffer, z_buffer, a_); ++color_buffer; ++z_buffer; sr_attributes_step4(n, a_, a_step);
-        case 4:      color_zrgb(color_buffer, z_buffer, a_); ++color_buffer; ++z_buffer; sr_attributes_step4(n, a_, a_step);
-        case 3:      color_zrgb(color_buffer, z_buffer, a_); ++color_buffer; ++z_buffer; sr_attributes_step4(n, a_, a_step);
-        case 2:      color_zrgb(color_buffer, z_buffer, a_); ++color_buffer; ++z_buffer; sr_attributes_step4(n, a_, a_step);
-        case 1:      color_zrgb(color_buffer, z_buffer, a_); ++color_buffer; ++z_buffer; sr_attributes_step4(n, a_, a_step); } while (--count > 0);
-    }
-}
-
-static void interpolate_scanline_zrgbuv(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, uint16_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
+// A scanline of a material: textured or not, and depth tested and/or written or not, all
+// constants in each of the functions below, which it is inlined into.
+static MESH_3D_ALWAYS_INLINE void interpolate_scanline_material(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, uint16_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data, bool textured, bool test, bool write)
 {
     assert(backbuffer != NULL);
 
@@ -467,25 +467,54 @@ static void interpolate_scanline_zrgbuv(sr_backbuffer_t* backbuffer, int16_t x0,
     sr_pixel_t* color_buffer = (sr_pixel_t*)(backbuffer->buffer + backbuffer->pitch * y0 + sizeof(sr_pixel_t) * x0);
     depth_t* z_buffer = context->z_buffer + backbuffer->width * y0 + x0;
 
-    assert(n >= 6);
     assert(a != NULL);
     assert(a_step != NULL);
-    sr_fixed_t a_[] = { a[0], a[1], a[2], a[3], a[4], a[5] };
 
-    int16_t count = (dx + 7) >> 3;
-
-    switch (dx & 7)
+    // A plain counted loop rather than an unrolled one: the Xtensa runs it with no loop
+    // overhead, and with one copy of the pixel code the compiler still inlines the
+    // per-pixel helpers (sampling, packing) into it.
+    if (textured)
     {
-        case 0: do { color_zrgbuv(color_buffer, z_buffer, material, a_); ++color_buffer; ++z_buffer; sr_attributes_step6(n, a_, a_step);
-        case 7:      color_zrgbuv(color_buffer, z_buffer, material, a_); ++color_buffer; ++z_buffer; sr_attributes_step6(n, a_, a_step);
-        case 6:      color_zrgbuv(color_buffer, z_buffer, material, a_); ++color_buffer; ++z_buffer; sr_attributes_step6(n, a_, a_step);
-        case 5:      color_zrgbuv(color_buffer, z_buffer, material, a_); ++color_buffer; ++z_buffer; sr_attributes_step6(n, a_, a_step);
-        case 4:      color_zrgbuv(color_buffer, z_buffer, material, a_); ++color_buffer; ++z_buffer; sr_attributes_step6(n, a_, a_step);
-        case 3:      color_zrgbuv(color_buffer, z_buffer, material, a_); ++color_buffer; ++z_buffer; sr_attributes_step6(n, a_, a_step);
-        case 2:      color_zrgbuv(color_buffer, z_buffer, material, a_); ++color_buffer; ++z_buffer; sr_attributes_step6(n, a_, a_step);
-        case 1:      color_zrgbuv(color_buffer, z_buffer, material, a_); ++color_buffer; ++z_buffer; sr_attributes_step6(n, a_, a_step); } while (--count > 0);
+        // 1/z, r, g, b, u, v
+        assert(n >= 6);
+        sr_fixed_t a_[] = { a[0], a[1], a[2], a[3], a[4], a[5] };
+        for (int16_t i = 0; i < dx; ++i)
+        {
+            color_zrgbuv(color_buffer++, z_buffer++, material, a_, test, write);
+            sr_attributes_step6(n, a_, a_step);
+        }
+    }
+    else
+    {
+        // 1/z, r, g, b
+        assert(n >= 4);
+        sr_fixed_t a_[] = { a[0], a[1], a[2], a[3] };
+        for (int16_t i = 0; i < dx; ++i)
+        {
+            color_zrgb(color_buffer++, z_buffer++, material, a_, test, write);
+            sr_attributes_step4(n, a_, a_step);
+        }
     }
 }
+
+#define MESH_3D_SCANLINE_PARAMETERS sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, uint16_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data
+#define MESH_3D_SCANLINE_ARGUMENTS backbuffer, x0, y0, x1, n, a, a_step, data
+static void interpolate_scanline_zrgb(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, true, true); }
+static void interpolate_scanline_zrgb_no_test(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, true); }
+static void interpolate_scanline_zrgb_no_write(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, true, false); }
+static void interpolate_scanline_zrgb_no_depth(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, false); }
+static void interpolate_scanline_zrgbuv(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, true, true); }
+static void interpolate_scanline_zrgbuv_no_test(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, true); }
+static void interpolate_scanline_zrgbuv_no_write(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, true, false); }
+static void interpolate_scanline_zrgbuv_no_depth(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, false); }
+#undef MESH_3D_SCANLINE_PARAMETERS
+#undef MESH_3D_SCANLINE_ARGUMENTS
+
+// The scanline functions by [textured][depth_mode].
+static const sr_interpolate_scanline_t interpolate_scanlines[2][4] = {
+    { &interpolate_scanline_zrgb, &interpolate_scanline_zrgb_no_test, &interpolate_scanline_zrgb_no_write, &interpolate_scanline_zrgb_no_depth },
+    { &interpolate_scanline_zrgbuv, &interpolate_scanline_zrgbuv_no_test, &interpolate_scanline_zrgbuv_no_write, &interpolate_scanline_zrgbuv_no_depth },
+};
 
 void perspective_projection_matrix_init(perspective_projection_matrix_t* m, sr_fixed_t fovy, sr_fixed_t aspect, sr_fixed_t near, sr_fixed_t far)
 {
@@ -834,7 +863,7 @@ void render_mesh(sr_backbuffer_t* backbuffer, depth_t* z_buffer, const camera_t*
         // interpolate_scanline_zrgb expects 1 sr_fixed_t for 1/z and 3 for color after x and y,
         // interpolate_scanline_zrgbuv 2 more for the texcoord.
         const bool textured = material->diffuse_map != NULL;
-        sr_interpolate_scanline_t interpolate_scanline = textured ? &interpolate_scanline_zrgbuv : &interpolate_scanline_zrgb;
+        sr_interpolate_scanline_t interpolate_scanline = interpolate_scanlines[textured ? 1 : 0][material->depth_mode & (MESH_3D_DEPTH_TEST_OFF | MESH_3D_DEPTH_WRITE_OFF)];
         const uint16_t vertex_size = textured ? MESH_3D_VERTEX_SIZE_ZRGBUV : MESH_3D_VERTEX_SIZE_ZRGB;
 
         for (uint16_t i = 0, j = 0; i < submesh->strip_lengths_count; ++i)

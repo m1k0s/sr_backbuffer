@@ -30,7 +30,8 @@ void render_cube(sr_backbuffer_t* backbuffer, depth_t* z_buffer, const camera_t*
         { SR_FLOAT_TO_FIXED(0.0), SR_FLOAT_TO_FIXED(0.0), SR_FLOAT_TO_FIXED(0.0) },
         SR_FLOAT_TO_FIXED(80),
         SR_FIXED_1,
-        &checkerboard_backbuffer
+        &checkerboard_backbuffer,
+        0
     };
     static const sr_fixed_t positions[] PROGMEM = {
         -SR_FIXED_1,  SR_FIXED_1, -SR_FIXED_1,

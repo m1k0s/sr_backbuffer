@@ -8,7 +8,8 @@ void render_buckyball(sr_backbuffer_t* backbuffer, depth_t* z_buffer, const came
         { SR_FLOAT_TO_FIXED(0.992157), SR_FLOAT_TO_FIXED(0.941176), SR_FLOAT_TO_FIXED(0.807843) },
         SR_FLOAT_TO_FIXED(80),
         SR_FIXED_1,
-        NULL
+        NULL,
+        0
     };
     static const sr_fixed_t positions[] PROGMEM = {
         SR_FLOAT_TO_FIXED( 0.3540400), SR_FLOAT_TO_FIXED( 0.000000), SR_FLOAT_TO_FIXED( 0.956759),
