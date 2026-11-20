@@ -41,7 +41,7 @@ extern "C" {
 
 /**
  *  Converts a normalised [0, 1] float to the uint16_t texture coordinate format used by
- *  mesh_t::texcoords0 (0 = 0.0, 65535 = 1.0).
+ *  mesh_t::texcoords0 (0 = 0.0, 65535 = 1.0, before mesh_t::texcoords0_scale).
  *  @param n    the normalised value.
  *  @return the texture coordinate.
  */
@@ -107,6 +107,19 @@ typedef uint16_t depth_t;
 #define MESH_3D_TEXTURE_REPLACE 1
 
 /**
+ *  material_t::texture_wrap: repeat the texture along u (M3G's Texture2D.WRAP_REPEAT), so
+ *  that u and u + 1 sample the same texel. The texture's width must be a power of two.
+ *  Without it, u is clamped to the texture's edges (WRAP_CLAMP).
+ */
+#define MESH_3D_TEXTURE_REPEAT_U 0x1
+
+/**
+ *  material_t::texture_wrap: repeat the texture along v, as MESH_3D_TEXTURE_REPEAT_U does
+ *  along u. The texture's height must be a power of two.
+ */
+#define MESH_3D_TEXTURE_REPEAT_V 0x2
+
+/**
  *  A z-buffer, cleared lazily. Each row is split into segments of 1 << segment_shift pixels,
  *  and a bit per segment says whether it has been cleared since z_buffer_clear(), which only
  *  resets those bits. A span that writes depth clears the segments it touches first; one
@@ -138,9 +151,10 @@ typedef struct
     color_t specular;               ///< Specular colour; reserved, not used yet.
     sr_fixed_t shininess;           ///< Specular exponent; reserved, not used yet.
     sr_fixed_t alpha;               ///< Opacity; reserved, not used yet.
-    const sr_backbuffer_t* diffuse_map; ///< Diffuse texture (a pixmap), or NULL for an untextured material. Sampled with nearest filtering, coordinates clamped to the edges.
+    const sr_backbuffer_t* diffuse_map; ///< Diffuse texture (a pixmap), or NULL for an untextured material. Sampled with nearest filtering, coordinates clamped to the edges or repeated (texture_wrap).
     uint8_t depth_mode;             ///< Depth buffering: MESH_3D_DEPTH_TEST_OFF and/or MESH_3D_DEPTH_WRITE_OFF, or 0 to test and write (M3G's defaults).
     uint8_t texture_blend;          ///< How the diffuse texture combines with the lit colour: MESH_3D_TEXTURE_MODULATE (0) or MESH_3D_TEXTURE_REPLACE.
+    uint8_t texture_wrap;           ///< MESH_3D_TEXTURE_REPEAT_U and/or MESH_3D_TEXTURE_REPEAT_V to repeat the texture along that axis, or 0 to clamp both (M3G repeats by default).
 } material_t;
 
 /**
@@ -189,6 +203,7 @@ typedef struct
     uint16_t normal_count;          ///< Number of entries in normals (3 per normal).
     const uint16_t* texcoords0;     ///< Texture coordinates, u v per vertex, 0..65535 for 0..1 (see SR_NORMALIZED_FLOAT_TO_UINT16). May be NULL if no submesh has a textured material.
     uint16_t texcoords0_count;      ///< Number of entries in texcoords0 (2 per coordinate).
+    sr_fixed_t texcoords0_scale;    ///< What texcoords0's range stands for, as M3G's VertexBuffer scales texture coordinates: a coordinate is texcoord * texcoords0_scale / 65536, so 0 to 65535 is 0 to (almost) the scale. 0 for SR_FIXED_1. Above 1, use texture_wrap to repeat the texture; with perspective correction, keep each coordinate times 1/z under 512.
     const uint8_t* colors;          ///< Vertex colours, r g b a per vertex, 0..255; alpha is not used.
     uint16_t colors_count;          ///< Number of entries in colors (4 per colour).
     const submesh_t* submeshes;     ///< The submeshes.
@@ -753,23 +768,61 @@ typedef struct
     int32_t pitch;
     int32_t width;
     int32_t height;
+    uint32_t wrap_x;                // For a repeated axis, its size in texels (a power of two) with SR_FIXED_SHIFT fraction bits, less 1: a mask that takes texels into the first tile. 0 for a clamped axis.
+    uint32_t wrap_y;
 } mesh_3d_texture_t;
 
+static MESH_3D_ALWAYS_INLINE mesh_3d_texture_t texture_of(const material_t* material)
+{
+    const sr_backbuffer_t* diffuse_map = material->diffuse_map;
+    const bool repeat_x = (material->texture_wrap & MESH_3D_TEXTURE_REPEAT_U) != 0;
+    const bool repeat_y = (material->texture_wrap & MESH_3D_TEXTURE_REPEAT_V) != 0;
+    assert(!repeat_x || (diffuse_map->width & (diffuse_map->width - 1)) == 0);
+    assert(!repeat_y || (diffuse_map->height & (diffuse_map->height - 1)) == 0);
+    const mesh_3d_texture_t map = {
+        .buffer = diffuse_map->buffer,
+        .pitch = diffuse_map->pitch,
+        .width = diffuse_map->width,
+        .height = diffuse_map->height,
+        .wrap_x = repeat_x ? ((uint32_t)diffuse_map->width << SR_FIXED_SHIFT) - 1 : 0,
+        .wrap_y = repeat_y ? ((uint32_t)diffuse_map->height << SR_FIXED_SHIFT) - 1 : 0
+    };
+    return map;
+}
+
 // The texel at x, y: the texture coordinate times the map's width and height (texels, with
-// SR_FIXED_SHIFT fraction bits), clamped to the map.
+// SR_FIXED_SHIFT fraction bits), clamped to the map or repeated. A repeated coordinate can
+// have wrapped around 32 bits: the size is a power of two, so the mask still gives the
+// right texel.
 static MESH_3D_ALWAYS_INLINE sr_pixel_t sample_texels(const mesh_3d_texture_t* map, sr_fixed_t x_texels, sr_fixed_t y_texels)
 {
-    int32_t x = SR_FIXED_TO_INT32(x_texels);
-    int32_t y = SR_FIXED_TO_INT32(y_texels);
-    if (x < 0) { x = 0; } else if (x > map->width - 1) { x = map->width - 1; }
-    if (y < 0) { y = 0; } else if (y > map->height - 1) { y = map->height - 1; }
+    int32_t x;
+    int32_t y;
+    if (map->wrap_x != 0)
+    {
+        x = (int32_t)(((uint32_t)x_texels & map->wrap_x) >> SR_FIXED_SHIFT);
+    }
+    else
+    {
+        x = SR_FIXED_TO_INT32(x_texels);
+        if (x < 0) { x = 0; } else if (x > map->width - 1) { x = map->width - 1; }
+    }
+    if (map->wrap_y != 0)
+    {
+        y = (int32_t)(((uint32_t)y_texels & map->wrap_y) >> SR_FIXED_SHIFT);
+    }
+    else
+    {
+        y = SR_FIXED_TO_INT32(y_texels);
+        if (y < 0) { y = 0; } else if (y > map->height - 1) { y = map->height - 1; }
+    }
     return *(const sr_pixel_t*)(map->buffer + map->pitch * y + sizeof(sr_pixel_t) * x);
 }
 
-// The texel at the texture coordinate u, v (0 to 1 across the map), clamped to the map.
+// The texel at the texture coordinate u, v (0 to 1 across the map), clamped or repeated.
 static MESH_3D_ALWAYS_INLINE sr_pixel_t sample(const mesh_3d_texture_t* map, sr_fixed_t u, sr_fixed_t v)
 {
-    return sample_texels(map, u * map->width, v * map->height);
+    return sample_texels(map, (sr_fixed_t)((uint32_t)u * (uint32_t)map->width), (sr_fixed_t)((uint32_t)v * (uint32_t)map->height));
 }
 
 // The texel at x, y in texels, as sample_texels takes them, when they are inside the map.
@@ -962,13 +1015,7 @@ static MESH_3D_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, d
         // 1/z, u, v
         assert(n >= 3);
         assert(material->diffuse_map != NULL);
-        const sr_backbuffer_t* diffuse_map = material->diffuse_map;
-        const mesh_3d_texture_t map = {
-            .buffer = diffuse_map->buffer,
-            .pitch = diffuse_map->pitch,
-            .width = diffuse_map->width,
-            .height = diffuse_map->height
-        };
+        const mesh_3d_texture_t map = texture_of(material);
 
 #if MESH_3D_PERSPECTIVE_CORRECTION
         sr_fixed_t a_[] = { MESH_3D_START(0), MESH_3D_START(1), MESH_3D_START(2) };
@@ -989,8 +1036,13 @@ static MESH_3D_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, d
         const uint32_t one_over_z_step = (uint32_t)a_step[0];
         const uint32_t x_step = (uint32_t)a_step[1] * (uint32_t)map.width;
         const uint32_t y_step = (uint32_t)a_step[2] * (uint32_t)map.height;
+        // A repeated axis starts in its first tile (the same texels, its size being a power
+        // of two), so that a span inside one tile needs no wrapping either.
+        if (map.wrap_x != 0) { x &= map.wrap_x; }
+        if (map.wrap_y != 0) { y &= map.wrap_y; }
 
-        // When x and y are inside the map at both ends of the span, no pixel needs clamping.
+        // When x and y are inside the map at both ends of the span, no pixel needs clamping or
+        // wrapping.
         if (MESH_3D_TEXELS_WITHIN())
         {
             for (int16_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
@@ -998,6 +1050,21 @@ static MESH_3D_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, d
                 if (depth_pass(z_buffer, one_over_z, test, write))
                 {
                     *color_buffer = texel_at(&map, x, y);
+                }
+                one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step);
+                x += x_step;
+                y += y_step;
+            }
+        }
+        else if (map.wrap_x != 0 && span_within((sr_fixed_t)y, (sr_fixed_t)y_step, count, ((uint32_t)map.height << SR_FIXED_SHIFT) - 1))
+        {
+            // Only u leaves the tile it starts in (as along a run of repeated tiles), and it
+            // repeats: a mask instead of clamping.
+            for (int16_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
+            {
+                if (depth_pass(z_buffer, one_over_z, test, write))
+                {
+                    *color_buffer = texel_at(&map, x & map.wrap_x, y);
                 }
                 one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step);
                 x += x_step;
@@ -1024,13 +1091,7 @@ static MESH_3D_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, d
         // 1/z, r, g, b, u, v
         assert(n >= 6);
         assert(material->diffuse_map != NULL);
-        const sr_backbuffer_t* diffuse_map = material->diffuse_map;
-        const mesh_3d_texture_t map = {
-            .buffer = diffuse_map->buffer,
-            .pitch = diffuse_map->pitch,
-            .width = diffuse_map->width,
-            .height = diffuse_map->height
-        };
+        const mesh_3d_texture_t map = texture_of(material);
 
 #if MESH_3D_PERSPECTIVE_CORRECTION
         sr_fixed_t a_[] = { MESH_3D_START(0), MESH_3D_START(1), MESH_3D_START(2), MESH_3D_START(3), MESH_3D_START(4), MESH_3D_START(5) };
@@ -1056,6 +1117,9 @@ static MESH_3D_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, d
         const uint32_t b_step = (uint32_t)a_step[3];
         const uint32_t x_step = (uint32_t)a_step[4] * (uint32_t)map.width;
         const uint32_t y_step = (uint32_t)a_step[5] * (uint32_t)map.height;
+        // As for the unlit spans.
+        if (map.wrap_x != 0) { x &= map.wrap_x; }
+        if (map.wrap_y != 0) { y &= map.wrap_y; }
         #define MESH_3D_STEP() \
             one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step); \
             r = (sr_fixed_t)((uint32_t)r + r_step); \
@@ -1717,10 +1781,21 @@ static inline void shade(sr_fixed_t *color, const light_t* light, const material
 }
 
 // one_over_z is scaled by MESH_3D_ONE_OVER_Z_SHIFT, so u/z and v/z come out scaled too.
-static inline void uv(sr_fixed_t *uv, const uint16_t* texcoord, sr_fixed_t one_over_z)
+// scale is mesh_t::texcoords0_scale's (SR_FIXED_1 for 0).
+static inline void uv(sr_fixed_t *uv, const uint16_t* texcoord, sr_fixed_t scale, sr_fixed_t one_over_z)
 {
-    sr_fixed_t u = (sr_fixed_t)(*texcoord++) >> (16 - SR_FIXED_SHIFT);
-    sr_fixed_t v = (sr_fixed_t)(*texcoord) >> (16 - SR_FIXED_SHIFT);
+    sr_fixed_t u;
+    sr_fixed_t v;
+    if (scale == SR_FIXED_1)
+    {
+        u = (sr_fixed_t)(*texcoord++) >> (16 - SR_FIXED_SHIFT);
+        v = (sr_fixed_t)(*texcoord) >> (16 - SR_FIXED_SHIFT);
+    }
+    else
+    {
+        u = (sr_fixed_t)(((int64_t)*texcoord++ * scale) >> 16);
+        v = (sr_fixed_t)(((int64_t)*texcoord * scale) >> 16);
+    }
 #if MESH_3D_PERSPECTIVE_CORRECTION
     u = SR_FIXED_MUL(u, one_over_z);
     v = SR_FIXED_MUL(v, one_over_z);
@@ -1787,7 +1862,7 @@ static inline void assemble_vertex(sr_fixed_t* vertex, const vertex_t* v, const 
         // The texel as it is: no lighting, so no normal or colour either.
         assert(mesh->texcoords0 != NULL);
         assert(v->texcoord0 * MESH_3D_TEXCOORD_SIZE < mesh->texcoords0_count);
-        uv(&vertex[MESH_3D_VERTEX_TEXCOORD_REPLACE], &mesh->texcoords0[v->texcoord0 * MESH_3D_TEXCOORD_SIZE], one_over_z);
+        uv(&vertex[MESH_3D_VERTEX_TEXCOORD_REPLACE], &mesh->texcoords0[v->texcoord0 * MESH_3D_TEXCOORD_SIZE], mesh->texcoords0_scale != 0 ? mesh->texcoords0_scale : SR_FIXED_1, one_over_z);
         return;
     }
 
@@ -1803,7 +1878,7 @@ static inline void assemble_vertex(sr_fixed_t* vertex, const vertex_t* v, const 
     {
         assert(mesh->texcoords0 != NULL);
         assert(v->texcoord0 * MESH_3D_TEXCOORD_SIZE < mesh->texcoords0_count);
-        uv(&vertex[MESH_3D_VERTEX_TEXCOORD], &mesh->texcoords0[v->texcoord0 * MESH_3D_TEXCOORD_SIZE], one_over_z);
+        uv(&vertex[MESH_3D_VERTEX_TEXCOORD], &mesh->texcoords0[v->texcoord0 * MESH_3D_TEXCOORD_SIZE], mesh->texcoords0_scale != 0 ? mesh->texcoords0_scale : SR_FIXED_1, one_over_z);
     }
 }
 

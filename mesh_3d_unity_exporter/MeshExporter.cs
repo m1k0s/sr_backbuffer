@@ -587,6 +587,8 @@ namespace Editor
 				sb.Append("        0,\n");
 				// texture_blend: MESH_3D_TEXTURE_MODULATE (MESH_3D_TEXTURE_REPLACE to change it by hand)
 				sb.Append("        0,\n");
+				// texture_wrap: clamp both axes (MESH_3D_TEXTURE_REPEAT_U / MESH_3D_TEXTURE_REPEAT_V to change it by hand)
+				sb.Append("        0,\n");
 				sb.Append("    };\n");
 			}
 
@@ -609,6 +611,8 @@ namespace Editor
 			sb.Append("        positions, sizeof(positions) / sizeof(*positions),\n");
 			sb.Append("        normals, sizeof(normals) / sizeof(*normals),\n");
 			sb.Append("        texcoords, sizeof(texcoords) / sizeof(*texcoords),\n");
+			// texcoords0_scale: the texture coordinates span 0 to 1
+			sb.Append("        SR_FIXED_1,\n");
 			sb.Append("        colors, sizeof(colors) / sizeof(*colors),\n");
 			sb.Append("        submeshes, sizeof(submeshes) / sizeof(*submeshes),\n");
 			sb.Append("    };\n");

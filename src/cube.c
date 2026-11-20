@@ -33,6 +33,7 @@ const mesh_t* cube_mesh(void)
         SR_FIXED_1,
         &checkerboard_backbuffer,
         0,
+        0,
         0
     };
     static const sr_fixed_t positions[] PROGMEM = {
@@ -88,6 +89,7 @@ const mesh_t* cube_mesh(void)
         positions, sizeof(positions) / sizeof(positions[0]),
         normals, sizeof(normals) / sizeof(normals[0]),
         texcoords0, sizeof(texcoords0) / sizeof(texcoords0[0]),
+        SR_FIXED_1,
         colors, sizeof(colors) / sizeof(colors[0]),
         submeshes, sizeof(submeshes) / sizeof(submeshes[0]),
     };
