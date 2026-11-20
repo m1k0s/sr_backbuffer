@@ -14,8 +14,9 @@
 // depth: only the z-buffer segments those cover get cleared (see z_buffer_t). That shades
 // the background behind them too, but an unlit pixel costs little, less than depth testing
 // the whole background. The price is that the scene has to be laid out for it: the floor
-// and walls don't overlap on screen (the floor ends where the walls start), the walls are
-// in painter's order, and nothing reaches behind a wall.
+// goes before the walls (it reaches just under them), the walls are in painter's order,
+// and nothing reaches behind a wall. A flat-coloured sky above the walls, drawn before the
+// rest, completes the background: the scene draws every pixel, so it needs no clear.
 //
 // Everything is generated on the first call: the textures into pixmaps, the meshes into
 // static arrays.
@@ -259,7 +260,10 @@ static void box_mesh(mesh_t* mesh, submesh_t* submesh, const material_t* materia
 // The floor: a grid of FLOOR_COLUMNS x FLOOR_ROWS cells, FLOOR_CELL units square, in the
 // y = 0 plane, each cell a strip of four vertices (far, near, far, near, which faces up).
 // The texture is mirrored from cell to cell, so that neighbouring cells share their texture
-// coordinates and the sand runs on without a seam.
+// coordinates and the sand runs on without a seam. The outer cells reach FLOOR_TUCK under
+// the walls: the walls' edges along the floor have fewer vertices than the floor's, so the
+// two don't rasterise to the same pixels, and the walls, drawn over the floor, cover the
+// overlap instead of leaving cracks.
 //
 // The floor isn't lit when it is drawn (MESH_3D_TEXTURE_REPLACE): the lighting a game would
 // have baked, a bright path down the middle that darkens towards the edges and the back
@@ -271,6 +275,7 @@ static void box_mesh(mesh_t* mesh, submesh_t* submesh, const material_t* materia
 #define FLOOR_CELL SCENE_FIXED(1.5f)
 #define FLOOR_X0 (-(FLOOR_COLUMNS / 2) * FLOOR_CELL)
 #define FLOOR_Z0 SCENE_FIXED(3.0f)    // the near edge; rows run towards -z
+#define FLOOR_TUCK SCENE_FIXED(0.25f)  // how far the floor reaches under the walls
 #define FLOOR_BANDS 4
 
 // The brightness of each band (in 1/256ths), with the sand's light (ambient plus the sun
@@ -303,9 +308,13 @@ static void floor_initialize(void)
         for (int32_t column = 0; column <= FLOOR_COLUMNS; ++column)
         {
             const int32_t i = row * (FLOOR_COLUMNS + 1) + column;
-            floor_positions[i * 3 + 0] = FLOOR_X0 + column * FLOOR_CELL;
+            sr_fixed_t x = FLOOR_X0 + column * FLOOR_CELL;
+            sr_fixed_t z = FLOOR_Z0 - row * FLOOR_CELL;
+            if (column == 0) { x -= FLOOR_TUCK; } else if (column == FLOOR_COLUMNS) { x += FLOOR_TUCK; }
+            if (row == FLOOR_ROWS) { z -= FLOOR_TUCK; }
+            floor_positions[i * 3 + 0] = x;
             floor_positions[i * 3 + 1] = 0;
-            floor_positions[i * 3 + 2] = FLOOR_Z0 - row * FLOOR_CELL;
+            floor_positions[i * 3 + 2] = z;
         }
     }
 
@@ -469,6 +478,73 @@ static void bush_mesh(mesh_t* mesh, submesh_t* submesh, const material_t* materi
 }
 
 // ---------------------------------------------------------------------------------------
+// The sky: flat-coloured quads rising from the tops of the back and side walls' outer faces,
+// wherever the room doesn't reach. They start just below the tops, so that the walls cover
+// the join instead of leaving cracks. The sky is drawn first, with no depth, so it only
+// costs pixels where it shows: in the usual view the quads are off the top of the screen.
+// Each quad is a strip (bottom left, bottom right, top left, top right, as seen from inside
+// the room), which winds counter-clockwise towards the camera. Like everything here, every
+// vertex has to be in front of the camera (there is no near-plane clipping) wherever
+// test_3d_scene lets it go: the camera looks down, so a vertex high up and close to it can
+// be behind it. That limits how high the sky reaches and how near the side quads come.
+
+#define S(f) SCENE_FIXED(f)
+
+#define SKY_QUADS 3
+#define SKY_TOP S(12.0f)        // above anything the camera sees over the walls
+#define SKY_BOTTOM S(5.9f)      // just below the walls' tops
+
+static const sr_fixed_t sky_positions[SKY_QUADS * 4 * 3] = {
+    // Above the back wall, facing +z.
+    S(-10.0f), SKY_BOTTOM, S(-13.0f),   S( 10.0f), SKY_BOTTOM, S(-13.0f),
+    S(-10.0f), SKY_TOP,    S(-13.0f),   S( 10.0f), SKY_TOP,    S(-13.0f),
+    // Above the left wall, facing +x.
+    S(-10.0f), SKY_BOTTOM, S(  0.0f),   S(-10.0f), SKY_BOTTOM, S(-13.0f),
+    S(-10.0f), SKY_TOP,    S(  0.0f),   S(-10.0f), SKY_TOP,    S(-13.0f),
+    // Above the right wall, facing -x.
+    S( 10.0f), SKY_BOTTOM, S(-13.0f),   S( 10.0f), SKY_BOTTOM, S(  0.0f),
+    S( 10.0f), SKY_TOP,    S(-13.0f),   S( 10.0f), SKY_TOP,    S(  0.0f),
+};
+static const sr_fixed_t sky_normals[SKY_QUADS * 3] = {
+    0, 0, SR_FIXED_1,
+    SR_FIXED_1, 0, 0,
+    -SR_FIXED_1, 0, 0,
+};
+static const uint8_t sky_colors[4] = { 96, 160, 110, 255 };
+static vertex_t sky_strips[SKY_QUADS * 4];
+static uint16_t sky_strip_lengths[SKY_QUADS];
+
+static void sky_mesh(mesh_t* mesh, submesh_t* submesh, const material_t* material)
+{
+    for (uint16_t i = 0; i < SKY_QUADS * 4; ++i)
+    {
+        sky_strips[i].position = i;
+        sky_strips[i].normal = (uint16_t)(i / 4);
+        sky_strips[i].texcoord0 = 0;
+        sky_strips[i].color = 0;
+    }
+    for (uint16_t i = 0; i < SKY_QUADS; ++i)
+    {
+        sky_strip_lengths[i] = 4;
+    }
+    submesh->strips = sky_strips;
+    submesh->strips_count = sizeof(sky_strips) / sizeof(*sky_strips);
+    submesh->strip_lengths = sky_strip_lengths;
+    submesh->strip_lengths_count = sizeof(sky_strip_lengths) / sizeof(*sky_strip_lengths);
+    submesh->material = material;
+    mesh->positions = sky_positions;
+    mesh->position_count = sizeof(sky_positions) / sizeof(*sky_positions);
+    mesh->normals = sky_normals;
+    mesh->normal_count = sizeof(sky_normals) / sizeof(*sky_normals);
+    mesh->texcoords0 = NULL;
+    mesh->texcoords0_count = 0;
+    mesh->colors = sky_colors;
+    mesh->colors_count = sizeof(sky_colors) / sizeof(*sky_colors);
+    mesh->submeshes = submesh;
+    mesh->submeshes_count = 1;
+}
+
+// ---------------------------------------------------------------------------------------
 // The scene
 
 typedef struct
@@ -497,20 +573,20 @@ static void scene_render(sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, cons
     }
 }
 
-#define S(f) SCENE_FIXED(f)
-
-// Walls: stretched boxes 3 units long, 6 high and 1 thick, standing on the floor. They
-// have no depth, so they are in painter's order: where two boxes meet, the side face of
-// the one further from the middle of the view lies just behind its neighbour's front face,
-// and has to be drawn first. So the back wall goes from the outside in, and the side walls
-// from far to near. Each wall has its own texture, lit for the way it faces.
+// Walls: stretched boxes 6 high and 1 thick, standing on the floor. The back wall runs the
+// full width, x from -10 to 10, and the side walls stand in front of its ends, z from -12
+// to 0, which closes the corners. They have no depth, so they are in painter's order:
+// where two boxes meet, the side face of the one further from the middle of the view lies
+// just behind its neighbour's front face, and has to be drawn first. So the back wall goes
+// from the outside in, then the side walls, which cover its ends, from far to near. Each
+// wall has its own texture, lit for the way it faces.
 static const scene_placement_t scene_back_wall[] = {
-    { S(-7.5f), S(3.0f), S(-12.5f), 0, S(1.5f), S(3.0f), S(0.5f) },
-    { S( 7.5f), S(3.0f), S(-12.5f), 0, S(1.5f), S(3.0f), S(0.5f) },
-    { S(-4.5f), S(3.0f), S(-12.5f), 0, S(1.5f), S(3.0f), S(0.5f) },
-    { S( 4.5f), S(3.0f), S(-12.5f), 0, S(1.5f), S(3.0f), S(0.5f) },
-    { S(-1.5f), S(3.0f), S(-12.5f), 0, S(1.5f), S(3.0f), S(0.5f) },
-    { S( 1.5f), S(3.0f), S(-12.5f), 0, S(1.5f), S(3.0f), S(0.5f) },
+    { S(-8.3333f), S(3.0f), S(-12.5f), 0, S(1.6667f), S(3.0f), S(0.5f) },
+    { S( 8.3333f), S(3.0f), S(-12.5f), 0, S(1.6667f), S(3.0f), S(0.5f) },
+    { S(-5.0f),    S(3.0f), S(-12.5f), 0, S(1.6667f), S(3.0f), S(0.5f) },
+    { S( 5.0f),    S(3.0f), S(-12.5f), 0, S(1.6667f), S(3.0f), S(0.5f) },
+    { S(-1.6667f), S(3.0f), S(-12.5f), 0, S(1.6667f), S(3.0f), S(0.5f) },
+    { S( 1.6667f), S(3.0f), S(-12.5f), 0, S(1.6667f), S(3.0f), S(0.5f) },
 };
 
 static const scene_placement_t scene_left_wall[] = {
@@ -561,9 +637,9 @@ void test_3d_scene(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa
 
     static camera_t camera = { 0 };
     static z_buffer_t* z_buffer = NULL;
-    static material_t sand[FLOOR_BANDS], back_stone, left_stone, right_stone, bands, wood, metal, leaves;
-    static submesh_t back_wall_submesh, left_wall_submesh, right_wall_submesh, pillar_submesh, wood_submesh, metal_submesh, bush_submesh;
-    static mesh_t floor, back_wall, left_wall, right_wall, pillar, wooden_crate, metal_crate, bush;
+    static material_t sand[FLOOR_BANDS], back_stone, left_stone, right_stone, bands, wood, metal, leaves, sky;
+    static submesh_t sky_submesh, back_wall_submesh, left_wall_submesh, right_wall_submesh, pillar_submesh, wood_submesh, metal_submesh, bush_submesh;
+    static mesh_t sky_quads, floor, back_wall, left_wall, right_wall, pillar, wooden_crate, metal_crate, bush;
 
     // One-off prep
     if (camera.half_width == 0)
@@ -602,10 +678,14 @@ void test_3d_scene(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa
         wood = scene_material(SCENE_FIXED(0.4f), SR_FIXED_1, scene_texture(allocator, 32, 32, &scene_texel_wood));
         metal = scene_material(SCENE_FIXED(0.4f), SR_FIXED_1, scene_texture(allocator, 32, 32, &scene_texel_metal));
         leaves = scene_material(SCENE_FIXED(0.35f), SCENE_FIXED(0.8f), NULL);
+        // The sky: its vertex colour as it is (all ambient, no diffuse), with no depth.
+        sky = scene_material(SR_FIXED_1, 0, NULL);
+        sky.depth_mode = MESH_3D_DEPTH_TEST_OFF | MESH_3D_DEPTH_WRITE_OFF;
 
         box_initialize();
         floor_initialize();
         bush_initialize();
+        sky_mesh(&sky_quads, &sky_submesh, &sky);
         floor_mesh(&floor, sand);
         box_mesh(&back_wall, &back_wall_submesh, &back_stone);
         box_mesh(&left_wall, &left_wall_submesh, &left_stone);
@@ -620,9 +700,16 @@ void test_3d_scene(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa
     // sideways and up and down, by about a pixel per pixel at the player. It is placed in the
     // world like any object; its view is the inverse of that placement.
     const sr_fixed_t units_per_pixel = SR_FIXED_DIV(SCENE_FIXED(2.0f), camera.half_height);
+    sr_fixed_t camera_x = -SR_FIXED_MUL(ox, units_per_pixel);
+    sr_fixed_t camera_y = SCENE_FIXED(2.3f) + SR_FIXED_MUL(oy, units_per_pixel);
+    // It stays within 4 units of the middle and from 1 to 9 units up. There the room and the
+    // sky cover the screen (further to the side it would see past the side walls' near ends,
+    // and lower down past the floor's) and every vertex is in front of it.
+    if (camera_x < SCENE_FIXED(-4.0f)) { camera_x = SCENE_FIXED(-4.0f); } else if (camera_x > SCENE_FIXED(4.0f)) { camera_x = SCENE_FIXED(4.0f); }
+    if (camera_y < SCENE_FIXED(1.0f)) { camera_y = SCENE_FIXED(1.0f); } else if (camera_y > SCENE_FIXED(9.0f)) { camera_y = SCENE_FIXED(9.0f); }
     transform_t placement;
     transform_identity(&placement);
-    transform_translate(&placement, -SR_FIXED_MUL(ox, units_per_pixel), SCENE_FIXED(2.3f) + SR_FIXED_MUL(oy, units_per_pixel), SCENE_FIXED(4.0f));
+    transform_translate(&placement, camera_x, camera_y, SCENE_FIXED(4.0f));
     sr_fixed_t pitch_s, pitch_c;
     sr_maths_trig(SR_INT32_TO_FIXED(360 - 15), &pitch_s, &pitch_c);
     transform_rotate_x(&placement, pitch_s, pitch_c);
@@ -634,19 +721,14 @@ void test_3d_scene(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa
         { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 },
     };
 
-    // A flat sky behind it all, for wherever the walls don't reach when panning (a gradient
-    // costs more than the meshes' transforms, for pixels that are nearly all covered).
-    sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE,
-        backbuffer->scissor_x0, backbuffer->scissor_y0,
-        (int16_t)(backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1), (int16_t)(backbuffer->scissor_y1 - backbuffer->scissor_y0 + 1),
-        sr_pack_pixel(96, 160, 110));
-
     z_buffer_clear(z_buffer);
 
-    // The floor and walls first, with no depth. Then everything else, near to far, roughly,
-    // so that most hidden pixels fail the depth test before shading.
+    // The scene covers the whole screen, so it needs no clear: the sky, floor and walls
+    // first, with no depth. Then everything else, near to far, roughly, so that most hidden
+    // pixels fail the depth test before shading.
     transform_t model;
     transform_identity(&model);
+    render_mesh(backbuffer, z_buffer, &camera, &light, &sky_quads, &model);
     render_mesh(backbuffer, z_buffer, &camera, &light, &floor, &model);
     scene_render(backbuffer, z_buffer, &camera, &light, &back_wall, scene_back_wall, sizeof(scene_back_wall) / sizeof(*scene_back_wall));
     scene_render(backbuffer, z_buffer, &camera, &light, &left_wall, scene_left_wall, sizeof(scene_left_wall) / sizeof(*scene_left_wall));
