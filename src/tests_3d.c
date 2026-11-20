@@ -1,8 +1,8 @@
 #include "mesh_3d.h"
 
-extern void render_cube(sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera_t* camera, const light_t* light, const transform_t* model);
-extern void render_buckyball(sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera_t* camera, const light_t* light, const transform_t* model);
-extern void render_crash(sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera_t* camera, const light_t* light, const transform_t* model);
+extern const mesh_t* cube_mesh(void);
+extern const mesh_t* buckyball_mesh(void);
+extern const mesh_t* crash_mesh(void);
 
 void test_3d(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy)
 {
@@ -56,17 +56,17 @@ void test_3d(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_f
     transform_identity(&model);
     transform_translate(&model, SR_FIXED_1 * 3, 0, 0);
     transform_rotate_y(&model, -sina, cosa);
-    render_buckyball(backbuffer, z_buffer, &camera, &light, &model);
+    render_mesh(backbuffer, z_buffer, &camera, &light, buckyball_mesh(), &model);
 
     transform_identity(&model);
     transform_translate(&model, -SR_FIXED_1 * 3, 0, 0);
     transform_rotate_y(&model, -sina, cosa);
-    render_cube(backbuffer, z_buffer, &camera, &light, &model);
+    render_mesh(backbuffer, z_buffer, &camera, &light, cube_mesh(), &model);
 
     transform_identity(&model);
     transform_translate(&model, 0, -SR_FIXED_1, SR_FIXED_1);
     transform_rotate_y(&model, -sina, cosa);
-    render_crash(backbuffer, z_buffer, &camera, &light, &model);
+    render_mesh(backbuffer, z_buffer, &camera, &light, crash_mesh(), &model);
 }
 
 #define MESH_3D_IMPLEMENTATION

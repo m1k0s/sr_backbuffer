@@ -1,6 +1,7 @@
 #include "mesh_3d.h"
 
-void render_cube(sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera_t* camera, const light_t* light, const transform_t* model)
+// The mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs.
+const mesh_t* cube_mesh(void)
 {
     #define checkerboard_pixmap_width 4
     #define checkerboard_pixmap_height 4
@@ -90,5 +91,5 @@ void render_cube(sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera
         colors, sizeof(colors) / sizeof(colors[0]),
         submeshes, sizeof(submeshes) / sizeof(submeshes[0]),
     };
-    render_mesh(backbuffer, z_buffer, camera, light, &cube, model);
+    return &cube;
 }

@@ -1,6 +1,7 @@
 #include "mesh_3d.h"
 
-void render_buckyball(sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera_t* camera, const light_t* light, const transform_t* model)
+// The mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs.
+const mesh_t* buckyball_mesh(void)
 {
     static material_t gold = {
         { SR_FLOAT_TO_FIXED(0.329412), SR_FLOAT_TO_FIXED(0.223529), SR_FLOAT_TO_FIXED(0.027451) },
@@ -192,5 +193,5 @@ void render_buckyball(sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const c
         colors, sizeof(colors) / sizeof(colors[0]),
         submeshes, sizeof(submeshes) / sizeof(submeshes[0]),
     };
-    render_mesh(backbuffer, z_buffer, camera, light, &buckyball, model);
+    return &buckyball;
 }

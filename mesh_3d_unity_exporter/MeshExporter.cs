@@ -422,6 +422,19 @@ namespace Editor
  
 	public class ExportMesh : ScriptableObject
 	{
+		// name as a C identifier: lower case, with anything but letters, digits and underscores
+		// made an underscore, and an underscore in front of a leading digit.
+		private static string CIdentifier(string name)
+		{
+			var sb = new StringBuilder();
+			foreach (var c in name.ToLower())
+			{
+				sb.Append(char.IsLetterOrDigit(c) && c < 128 || c == '_' ? c : '_');
+			}
+			if (sb.Length == 0 || char.IsDigit(sb[0])) { sb.Insert(0, '_'); }
+			return sb.ToString();
+		}
+
 		[MenuItem ("File/Export/Export Mesh")]
 		static void Export()
 		{
@@ -437,7 +450,16 @@ namespace Editor
  
 			var mesh = MeshExporter.CreateSimpleMesh(Selection.gameObjects[0].transform);
 
+			// The whole file: one function, <file name>_mesh(), which returns the mesh, with
+			// all of its data static inside it. Callers draw it with render_mesh().
+			var functionName = CIdentifier(Path.GetFileNameWithoutExtension(fileName)) + "_mesh";
+
 			var sb = new StringBuilder();
+			sb.Append("#include \"mesh_3d.h\"\n");
+			sb.Append("\n");
+			sb.Append("// The mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs.\n");
+			sb.Append($"const mesh_t* {functionName}(void)\n");
+			sb.Append("{\n");
 		
 			sb.Append("    static const sr_fixed_t positions[] PROGMEM = {\n");
 			foreach (var v in mesh.Vertices)
@@ -590,6 +612,8 @@ namespace Editor
 			sb.Append("        colors, sizeof(colors) / sizeof(*colors),\n");
 			sb.Append("        submeshes, sizeof(submeshes) / sizeof(*submeshes),\n");
 			sb.Append("    };\n");
+			sb.Append($"    return &{mesh.Name};\n");
+			sb.Append("}\n");
  
 			using (StreamWriter sw = new StreamWriter(fileName)) 
 			{

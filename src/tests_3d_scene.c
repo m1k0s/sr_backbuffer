@@ -21,7 +21,7 @@
 // Everything is generated on the first call: the textures into pixmaps, the meshes into
 // static arrays.
 
-extern void render_crash(sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera_t* camera, const light_t* light, const transform_t* model);
+extern const mesh_t* crash_mesh(void);
 
 #define SCENE_FIXED(f) SR_FLOAT_TO_FIXED(f)
 
@@ -736,7 +736,7 @@ void test_3d_scene(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa
     // The player spins, starting with their back to the camera.
     transform_identity(&model);
     transform_rotate_y(&model, -sina, -cosa);
-    render_crash(backbuffer, z_buffer, &camera, &light, &model);
+    render_mesh(backbuffer, z_buffer, &camera, &light, crash_mesh(), &model);
     scene_render(backbuffer, z_buffer, &camera, &light, &wooden_crate, scene_wooden_crates, sizeof(scene_wooden_crates) / sizeof(*scene_wooden_crates));
     scene_render(backbuffer, z_buffer, &camera, &light, &metal_crate, scene_metal_crates, sizeof(scene_metal_crates) / sizeof(*scene_metal_crates));
     scene_render(backbuffer, z_buffer, &camera, &light, &bush, scene_bushes, sizeof(scene_bushes) / sizeof(*scene_bushes));
