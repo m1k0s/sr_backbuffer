@@ -49,7 +49,8 @@ Times are from a T-Display-S3-AMOLED unless stated.
 - **TODO** Move `mesh_3d` into its own directory under `lib/`: it has become a substantial single-header renderer in its own right.
 - **TODO** `T-Display-S3` fails to link: `lib/lcd` has no ST7789 driver (from before this branch).
 - **TODO** `Waveshare-S3-Touch-AMOLED` does not render; the DMA capable backbuffer allocation fails but falling back to non-DMA needs thinking about
-- **TODO** Copy `mesh_3d_unity_exporter/MeshExporter.cs` into the Unity project: it now writes `depth_mode` and `texture_blend`.
+- **DONE** (497729d) Each generated mesh file is one accessor, `const mesh_t* <file name>_mesh(void)`, which the exporter writes whole; callers draw it with `render_mesh` or `prepare_mesh`.
+- **TODO** Copy `mesh_3d_unity_exporter/MeshExporter.cs` into the Unity project: it now writes `depth_mode` and `texture_blend`, and the whole accessor function.
 - **TODO** Push `polygon-raster` and open a PR, or merge it into `master`.
 
 ## Performance suite and profiler
@@ -88,7 +89,8 @@ Times are from a T-Display-S3-AMOLED unless stated.
 - **DONE** (1284c91) Light uniformly scaled meshes in model space. Skip normals for meshes whose materials are all `MESH_3D_TEXTURE_REPLACE`.
 - **TODO** Combined view-projection matrix: it would save two multiplies per vertex in `project_coordinate`. Under 0.1 ms in `test_3d_scene`; needs measuring.
 - **TODO** Per-vertex lighting (the culling-and-lighting stage, about 1.8 ms in `test_3d_scene`): likely 0.3–0.8 ms.
-- **TODO** Async present: queue the frame's SPI transfer and return, then prepare the next frame (transform, cull, light and assemble its vertices into an arena of about 50 KB in PSRAM, about 4 ms in `test_3d_scene`) while it is sent, and wait before drawing. Needs `sr_display_wait`, the ESP32 driver queueing all 8 chunks and raising CS in the wait (the Waveshare's CO5300 driver and SDL stay synchronous), `render_mesh` split into prepare and draw, `test_3d_scene` split to match, `render()` reordered and the perf suite timing present plus wait. Up to about 4 ms (41.4 → about 37.5 ms). Risks: the arena's size, PSRAM traffic while the DMA reads the frame buffer, CS timing.
+- **DONE** (f66ebd1, cae94fe, 52b1ce2) Async present: `sr_display_present` returns while the RM67162 driver sends the frame (`sr_display_wait` before drawing again), and `render_mesh` is split into a geometry stage (`prepare_mesh`, into a `triangle_list_t`) and a raster stage (`draw_triangle_list`), so `test_3d_scene` is prepared during the send. A presented frame of the scene went from about 41.2 to 37.30 ms (26.8 fps). Preparing costs 6.0 ms, 2 ms more than inline, for copying each triangle's vertices into the list; it fits inside the 6.7 ms send.
+- **TODO** (optional) Keep each assembled vertex once in a triangle list, with three indices per triangle (as the strips do), rather than three copies per triangle: about half the list (about 55 KB a frame in `test_3d_scene`) and the copying, if preparing ever stops fitting inside the send.
 - **TODO** Store the camera's world transform, so that it can be moved around easily. Compute the view (its inverse) on demand, cached until the transform changes.
 - **TODO** Camera controls.
 - **TODO** Touch and mouse input, to spin the camera around (SDL's mouse; the Waveshare board's touch screen).
@@ -133,6 +135,6 @@ Times are from a T-Display-S3-AMOLED unless stated.
 - **DONE** (a36c444) Draw the floor and walls first with no depth; keep the bushes inside the room (48.3 → 43.3 ms).
 - **DONE** (1caa4b9) The scene owns its sky: quads above the walls instead of a full-screen fill. The room is closed (full-width back wall, floor and sky tucked under the walls) and the camera limited, so every pixel is drawn (38.14 → 37.04 ms).
 - **DONE** (191ecf9) The app's per-frame clear is a line in the scene list, commented out when `test_3d_scene` runs alone (1.23 ms).
-- **TODO** Reach 25 fps (40 ms a frame) before merging: about 41.4 ms now (scene 34.39 ms plus 6.8 ms present). Next: an async present (transform and light the next frame while the last one is sent), then a coverage mask.
+- **DONE** (52b1ce2) Reach 25 fps (40 ms a frame) before merging: a presented frame of `test_3d_scene` is 37.30 ms (26.8 fps).
 - **DONE** (0891a79) Restore the app's scene list, which e608cfa had altered by mistake.
 - **TODO** Animate the camera in the scene.
