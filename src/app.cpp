@@ -332,9 +332,10 @@ static void render(const state_t* state, uint32_t delta_ms)
 
     // Work that draws nothing, done while the last frame may still be being sent to the
     // screen (sr_display_present can return before it has been), then wait for the backbuffer.
-    // The 3D scene is drawn in bands on all the platform's threads, two per thread: enough to
-    // even out the load, while each triangle a band boundary crosses is set up again.
-    // test_3d_scene_prepare(backbuffer, sina, cosa, ox, oy, (uint16_t)(platform_thread_count() * 2)); // with test_3d_scene_draw below
+    // The 3D scene is prepared a mesh at a time and drawn in bands on all the platform's
+    // threads, two bands per thread: enough to even out the load, while each triangle a band
+    // boundary crosses is set up again.
+    // test_3d_scene_prepare(backbuffer, sina, cosa, ox, oy, (uint16_t)(platform_thread_count() * 2), &platform_run_parallel); // with test_3d_scene_draw below
     sr_display_wait(display);
 
     // The background the 2D tests draw over (Nuklear's background colour with TEST_NUKLEAR).

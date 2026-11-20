@@ -39,10 +39,10 @@ void test_perf(sr_display_t* display, sr_backbuffer_t* bitmap, sr_backbuffer_t* 
 void test_3d(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy);
 void test_3d_scene(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy);
 // test_3d_scene in two halves: everything up to the pixels (it writes nothing to the
-// backbuffer, so it can run while the last frame is still being sent), then the pixels, in
-// bands of rows, which run runs at the same time (or NULL, in turn). test_3d_scene draws it in
-// one band on the calling thread.
-void test_3d_scene_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy, uint16_t band_count);
+// backbuffer, so it can run while the last frame is still being sent), a mesh at a time, then
+// the pixels, in bands of rows. run runs the meshes' and then the bands' jobs at the same
+// time (or NULL, in turn). test_3d_scene does both in one band on the calling thread.
+void test_3d_scene_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy, uint16_t band_count, sr_run_parallel_t run);
 void test_3d_scene_draw(sr_backbuffer_t* backbuffer, sr_run_parallel_t run);
 
 #ifdef  __cplusplus

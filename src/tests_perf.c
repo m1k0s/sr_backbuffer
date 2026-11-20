@@ -330,7 +330,7 @@ static void perf_op_3d_clipped(sr_backbuffer_t* backbuffer, uint16_t i)
 }
 static void perf_op_3d_scene(sr_backbuffer_t* backbuffer, uint16_t i) { SR_UNUSED(i); test_3d_scene(backbuffer, perf_sina, perf_cosa, 0, 0); }
 // The part of test_3d_scene that draws nothing, which can overlap the last frame being sent.
-static void perf_op_3d_scene_prepare(sr_backbuffer_t* backbuffer, uint16_t i) { SR_UNUSED(i); test_3d_scene_prepare(backbuffer, perf_sina, perf_cosa, 0, 0, 1); }
+static void perf_op_3d_scene_prepare(sr_backbuffer_t* backbuffer, uint16_t i) { SR_UNUSED(i); test_3d_scene_prepare(backbuffer, perf_sina, perf_cosa, 0, 0, 1, NULL); }
 
 static z_buffer_t* perf_z_buffer;
 
@@ -619,7 +619,7 @@ static void perf_op_present_overlapped(sr_backbuffer_t* backbuffer, uint16_t i)
 {
     SR_UNUSED(i);
     sr_display_present(perf_display);
-    test_3d_scene_prepare(backbuffer, perf_sina, perf_cosa, 0, 0, 1);
+    test_3d_scene_prepare(backbuffer, perf_sina, perf_cosa, 0, 0, 1, NULL);
     sr_display_wait(perf_display);
 }
 
@@ -633,21 +633,21 @@ static sr_run_parallel_t perf_run_parallel = NULL;
 static void perf_op_3d_scene_prepare_banded(sr_backbuffer_t* backbuffer, uint16_t i)
 {
     SR_UNUSED(i);
-    test_3d_scene_prepare(backbuffer, perf_sina, perf_cosa, 0, 0, perf_bands);
+    test_3d_scene_prepare(backbuffer, perf_sina, perf_cosa, 0, 0, perf_bands, perf_run_parallel);
 }
 
 // test_3d_scene drawn in perf_bands bands, run by perf_run_parallel.
 static void perf_op_3d_scene_bands(sr_backbuffer_t* backbuffer, uint16_t i)
 {
     SR_UNUSED(i);
-    test_3d_scene_prepare(backbuffer, perf_sina, perf_cosa, 0, 0, perf_bands);
+    test_3d_scene_prepare(backbuffer, perf_sina, perf_cosa, 0, 0, perf_bands, perf_run_parallel);
     test_3d_scene_draw(backbuffer, perf_run_parallel);
 }
 
 static void perf_op_frame_3d_scene(sr_backbuffer_t* backbuffer, uint16_t i)
 {
     SR_UNUSED(i);
-    test_3d_scene_prepare(backbuffer, perf_sina, perf_cosa, 0, 0, perf_bands);
+    test_3d_scene_prepare(backbuffer, perf_sina, perf_cosa, 0, 0, perf_bands, perf_run_parallel);
     sr_display_wait(perf_display);
     test_3d_scene_draw(backbuffer, perf_run_parallel);
     sr_display_present(perf_display);
