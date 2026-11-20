@@ -38,6 +38,10 @@ void test_polygons(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa
 void test_perf(sr_display_t* display, sr_backbuffer_t* bitmap, sr_backbuffer_t* pixmap);
 void test_3d(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy);
 void test_3d_scene(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy);
+// test_3d_scene in two halves: everything up to the pixels (it writes nothing to the
+// backbuffer, so it can run while the last frame is still being sent), then the pixels.
+void test_3d_scene_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy);
+void test_3d_scene_draw(sr_backbuffer_t* backbuffer);
 
 #ifdef  __cplusplus
 }

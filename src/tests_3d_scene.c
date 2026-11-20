@@ -554,7 +554,7 @@ typedef struct
     sr_fixed_t sx, sy, sz;      ///< Scale.
 } scene_placement_t;
 
-static void scene_render(sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera_t* camera, const light_t* light, const mesh_t* mesh, const scene_placement_t* placement, size_t count)
+static void scene_prepare(triangle_list_t* list, sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera_t* camera, const light_t* light, const mesh_t* mesh, const scene_placement_t* placement, size_t count)
 {
     for (size_t i = 0; i < count; ++i)
     {
@@ -569,7 +569,7 @@ static void scene_render(sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, cons
             transform_rotate_y(&model, s, c);
         }
         transform_scale(&model, p->sx, p->sy, p->sz);
-        render_mesh(backbuffer, z_buffer, camera, light, mesh, &model);
+        prepare_mesh(list, backbuffer, z_buffer, camera, light, mesh, &model);
     }
 }
 
@@ -631,7 +631,10 @@ static const scene_placement_t scene_bushes[] = {
 
 #undef S
 
-void test_3d_scene(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy)
+// The triangles test_3d_scene_prepare prepares, for test_3d_scene_draw to draw.
+static triangle_list_t* scene_triangles = NULL;
+
+void test_3d_scene_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy)
 {
     assert(backbuffer != NULL);
 
@@ -646,6 +649,8 @@ void test_3d_scene(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa
     {
         z_buffer = z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->allocator);
         assert(z_buffer != NULL);
+        scene_triangles = triangle_list_create(backbuffer->allocator);
+        assert(scene_triangles != NULL);
 
         camera.half_width = SR_INT32_TO_FIXED(backbuffer->width) >> 1;
         camera.half_height = SR_INT32_TO_FIXED(backbuffer->height) >> 1;
@@ -721,24 +726,44 @@ void test_3d_scene(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa
         { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 },
     };
 
+    // Only the z-buffer's segment masks: test_3d_scene_draw does the rest of the clearing.
     z_buffer_clear(z_buffer);
+
+    // A list that wasn't drawn starts again.
+    triangle_list_clear(scene_triangles);
 
     // The scene covers the whole screen, so it needs no clear: the sky, floor and walls
     // first, with no depth. Then everything else, near to far, roughly, so that most hidden
     // pixels fail the depth test before shading.
+    triangle_list_t* list = scene_triangles;
     transform_t model;
     transform_identity(&model);
-    render_mesh(backbuffer, z_buffer, &camera, &light, &sky_quads, &model);
-    render_mesh(backbuffer, z_buffer, &camera, &light, &floor, &model);
-    scene_render(backbuffer, z_buffer, &camera, &light, &back_wall, scene_back_wall, sizeof(scene_back_wall) / sizeof(*scene_back_wall));
-    scene_render(backbuffer, z_buffer, &camera, &light, &left_wall, scene_left_wall, sizeof(scene_left_wall) / sizeof(*scene_left_wall));
-    scene_render(backbuffer, z_buffer, &camera, &light, &right_wall, scene_right_wall, sizeof(scene_right_wall) / sizeof(*scene_right_wall));
+    prepare_mesh(list, backbuffer, z_buffer, &camera, &light, &sky_quads, &model);
+    prepare_mesh(list, backbuffer, z_buffer, &camera, &light, &floor, &model);
+    scene_prepare(list, backbuffer, z_buffer, &camera, &light, &back_wall, scene_back_wall, sizeof(scene_back_wall) / sizeof(*scene_back_wall));
+    scene_prepare(list, backbuffer, z_buffer, &camera, &light, &left_wall, scene_left_wall, sizeof(scene_left_wall) / sizeof(*scene_left_wall));
+    scene_prepare(list, backbuffer, z_buffer, &camera, &light, &right_wall, scene_right_wall, sizeof(scene_right_wall) / sizeof(*scene_right_wall));
     // The player spins, starting with their back to the camera.
     transform_identity(&model);
     transform_rotate_y(&model, -sina, -cosa);
-    render_mesh(backbuffer, z_buffer, &camera, &light, crash_mesh(), &model);
-    scene_render(backbuffer, z_buffer, &camera, &light, &wooden_crate, scene_wooden_crates, sizeof(scene_wooden_crates) / sizeof(*scene_wooden_crates));
-    scene_render(backbuffer, z_buffer, &camera, &light, &metal_crate, scene_metal_crates, sizeof(scene_metal_crates) / sizeof(*scene_metal_crates));
-    scene_render(backbuffer, z_buffer, &camera, &light, &bush, scene_bushes, sizeof(scene_bushes) / sizeof(*scene_bushes));
-    scene_render(backbuffer, z_buffer, &camera, &light, &pillar, scene_pillars, sizeof(scene_pillars) / sizeof(*scene_pillars));
+    prepare_mesh(list, backbuffer, z_buffer, &camera, &light, crash_mesh(), &model);
+    scene_prepare(list, backbuffer, z_buffer, &camera, &light, &wooden_crate, scene_wooden_crates, sizeof(scene_wooden_crates) / sizeof(*scene_wooden_crates));
+    scene_prepare(list, backbuffer, z_buffer, &camera, &light, &metal_crate, scene_metal_crates, sizeof(scene_metal_crates) / sizeof(*scene_metal_crates));
+    scene_prepare(list, backbuffer, z_buffer, &camera, &light, &bush, scene_bushes, sizeof(scene_bushes) / sizeof(*scene_bushes));
+    scene_prepare(list, backbuffer, z_buffer, &camera, &light, &pillar, scene_pillars, sizeof(scene_pillars) / sizeof(*scene_pillars));
+}
+
+void test_3d_scene_draw(sr_backbuffer_t* backbuffer)
+{
+    assert(backbuffer != NULL);
+    if (scene_triangles != NULL)
+    {
+        draw_triangle_list(scene_triangles, backbuffer);
+    }
+}
+
+void test_3d_scene(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy)
+{
+    test_3d_scene_prepare(backbuffer, sina, cosa, ox, oy);
+    test_3d_scene_draw(backbuffer);
 }
