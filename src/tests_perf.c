@@ -327,6 +327,8 @@ static void perf_op_3d_clipped(sr_backbuffer_t* backbuffer, uint16_t i)
     test_3d(backbuffer, perf_sina, perf_cosa, ox, oy);
 }
 static void perf_op_3d_scene(sr_backbuffer_t* backbuffer, uint16_t i) { SR_UNUSED(i); test_3d_scene(backbuffer, perf_sina, perf_cosa, 0, 0); }
+// The part of test_3d_scene that draws nothing, which can overlap the last frame being sent.
+static void perf_op_3d_scene_prepare(sr_backbuffer_t* backbuffer, uint16_t i) { SR_UNUSED(i); test_3d_scene_prepare(backbuffer, perf_sina, perf_cosa, 0, 0); }
 
 static z_buffer_t* perf_z_buffer;
 
@@ -436,10 +438,33 @@ static void perf_op_frame(sr_backbuffer_t* backbuffer, uint16_t i)
     perf_op_3d(backbuffer, i);
 }
 
+// Presenting a frame until it has been sent (sr_display_present can return before).
 static void perf_op_present(sr_backbuffer_t* backbuffer, uint16_t i)
 {
     SR_UNUSED(backbuffer);
     SR_UNUSED(i);
+    sr_display_present(perf_display);
+    sr_display_wait(perf_display);
+}
+
+// Presenting a frame with test_3d_scene's next frame prepared while it is sent, as the app
+// does: the longer of the two where present returns before the frame has been sent.
+static void perf_op_present_overlapped(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    SR_UNUSED(i);
+    sr_display_present(perf_display);
+    test_3d_scene_prepare(backbuffer, perf_sina, perf_cosa, 0, 0);
+    sr_display_wait(perf_display);
+}
+
+// A whole frame of test_3d_scene as the app draws it: prepared while the last frame is still
+// being sent, then drawn and presented. Run over and over, it times a frame in the steady state.
+static void perf_op_frame_3d_scene(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    SR_UNUSED(i);
+    test_3d_scene_prepare(backbuffer, perf_sina, perf_cosa, 0, 0);
+    sr_display_wait(perf_display);
+    test_3d_scene_draw(backbuffer);
     sr_display_present(perf_display);
 }
 
@@ -547,9 +572,13 @@ void test_perf(sr_display_t* display, sr_backbuffer_t* bitmap, sr_backbuffer_t* 
     perf_z_buffer_clear(backbuffer);
     perf_3d_breakdown(backbuffer, "3d", &perf_op_3d);
     perf_run(backbuffer, "scene test_3d_scene", &perf_op_3d_scene, 1);
+    perf_run(backbuffer, "scene test_3d_scene prepare", &perf_op_3d_scene_prepare, 1);
     perf_3d_breakdown(backbuffer, "3d scene", &perf_op_3d_scene);
     perf_run(backbuffer, "frame (all scenes)", &perf_op_frame, 1);
     perf_run(backbuffer, "sr_display_present", &perf_op_present, 1);
+    perf_run(backbuffer, "sr_display_present + 3d scene prepare", &perf_op_present_overlapped, 1);
+    perf_run(backbuffer, "frame test_3d_scene, presented", &perf_op_frame_3d_scene, 1);
+    sr_display_wait(perf_display);
 
     perf_log("perf: end\n");
 }
