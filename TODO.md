@@ -72,7 +72,7 @@ Times are from a T-Display-S3-AMOLED unless stated.
 - **DONE** (71f4776) Draw the counters over the app's frame, one per line.
 - **DEPRECATED** On-screen per-frame timings under `MESH_3D_PROFILE_VISUAL`: the overlay shows counters only; see the next item.
 - **TODO** Per-frame timings on screen, from stack-frame based collection with Sean Barrett's iperf.
-- **TODO** (optional) More counters: small (at most 4×4 pixels) and big (at least 50×50) triangles, lit and specular vertices separately.
+- **DONE** (516eccc) More counters: small (at most 4×4 pixels) and big (at least 50×50) triangles drawn (by their bounding box on screen, after clipping; `MESH_3D_PROFILE_SMALL_TRIANGLE`, `MESH_3D_PROFILE_BIG_TRIANGLE`) and lit vertices. `test_3d_scene` draws 76 small and 60 big of its 580 front-facing triangles; 875 of its 1,185 vertices are lit; `test_3d` 81 small and 2 big of 449. Materials have no specular lighting yet, so there are no specular vertices to count.
 - **TODO** (optional) Time each scanline function separately (the profiler would draw one kind at a time).
 - **TODO** (optional) Counters in `sr_backbuffer.h`, under a switch of its own: calls and pixels per low-level writer (horizontal and vertical spans, single pixels, AA lines, the rasteriser's scanlines, blits, `sr_clear`). The `mesh_3d.h` counters only see `render_mesh`, so 2D shapes, lines, images, text and Nuklear go uncounted.
 
