@@ -175,8 +175,8 @@ static bool nk_sdl_event_pump(struct nk_context* ctx, SDL_Window* window)
 
 int main(int argc, char* args[])
 {
-    (void)argc;
-    (void)args;
+    SR_UNUSED(argc);
+    SR_UNUSED(args);
 
     app_setup();
 

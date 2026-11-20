@@ -635,6 +635,14 @@ typedef struct
 #endif
 
 /**
+ *  Macro to mark a variable or parameter as deliberately unused, which silences the
+ *  compiler's warning about it. It takes the variable's address rather than casting its
+ *  value to void: some compilers (ARM's ADS, for one) generated code for (void)var, while
+ *  (void)&var is a no-op everywhere.
+ */
+#define SR_UNUSED(var) ((void)&(var))
+
+/**
  *  Calculate the width & height of (potentially multi-line) text for a particular font.
  *
  *  The result is the text's typographic (layout) box, not its ink (glyph pixel) bounds:
@@ -4014,7 +4022,7 @@ SR_HOT void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t checke
         int32_t upper_height = sr_dda_initialize(&top_to_middle, v0, v1);
         int32_t lower_height = sr_dda_initialize(&middle_to_bottom, v1, v2);
         assert(full_height == upper_height + lower_height);
-        (void)lower_height;
+        SR_UNUSED(lower_height);
 
         sr_dda_t* long_left = handedness > 0 ? &top_to_middle : &top_to_bottom;
         sr_dda_t* long_right = handedness > 0 ? &top_to_bottom : &top_to_middle;

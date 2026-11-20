@@ -118,7 +118,7 @@ static int run_macro_side_effect_test(void)
     __side_effect_counter = 0;
     sr_fixed_t val = SR_INT32_TO_FIXED(1);
     sr_fixed_t r = SR_FIXED_ROUND(__side_effect_val(val));
-    (void)r;
+    SR_UNUSED(r);
     if (__side_effect_counter != 1) { assert(false); return 1; }
     return 0;
 }

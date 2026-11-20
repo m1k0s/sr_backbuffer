@@ -324,7 +324,7 @@ static void render(const state_t* state, uint32_t delta_ms)
 #else
     static sr_pixel_t bg = sr_pack_pixel(50, 60, 60);
 #endif
-    (void)bg; // unused when the clear below is commented out
+    SR_UNUSED(bg); // unused when the clear below is commented out
 
 #if MESH_3D_PROFILE_COUNTERS
     mesh_3d_profile_counters_reset();

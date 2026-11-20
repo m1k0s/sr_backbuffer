@@ -735,7 +735,7 @@ static MESH_3D_ALWAYS_INLINE sr_pixel_t modulate_pixel(sr_fixed_t r, sr_fixed_t 
 
 static MESH_3D_ALWAYS_INLINE void color_zrgb(sr_pixel_t* color_buffer, depth_t* z_buffer, const material_t* material, const sr_fixed_t* a, bool test, bool write)
 {
-    (void)material;
+    SR_UNUSED(material);
     // a[0] is the interpolated 1/z, scaled by MESH_3D_ONE_OVER_Z_SHIFT.
     sr_fixed_t one_over_z = *a++;
     if (!depth_pass(z_buffer, one_over_z, test, write))
@@ -852,7 +852,7 @@ static MESH_3D_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, d
 #if MESH_3D_PROFILE
         mesh_3d_profile_written += passed;
 #else
-        (void)passed;
+        SR_UNUSED(passed);
 #endif
     }
     else if (textured && replace)
@@ -880,7 +880,7 @@ static MESH_3D_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, d
         // span instead of at every pixel, which gives the same texels ((u + i du) w is
         // u w + i du w), and step them in locals. 1/z is stepped only for the depth
         // test or write; with neither, the compiler drops it.
-        (void)n;
+        SR_UNUSED(n);
         sr_fixed_t one_over_z = MESH_3D_START(0);
         uint32_t x = (uint32_t)MESH_3D_START(1) * (uint32_t)map.width;
         uint32_t y = (uint32_t)MESH_3D_START(2) * (uint32_t)map.height;
@@ -941,7 +941,7 @@ static MESH_3D_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, d
         // As for the unlit spans, with the colour stepped in locals too. The colour is linear
         // along the span as well, so when it is within 0 to 255 at both ends it is at every
         // pixel, and modulating needs no clamping either.
-        (void)n;
+        SR_UNUSED(n);
         sr_fixed_t one_over_z = MESH_3D_START(0);
         sr_fixed_t r = MESH_3D_START(1);
         sr_fixed_t g = MESH_3D_START(2);
@@ -1000,7 +1000,7 @@ static MESH_3D_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, d
 #else
         // The colour stepped in locals, and packed with no clamping when it is within 0 to
         // 255 at both ends of the span.
-        (void)n;
+        SR_UNUSED(n);
         sr_fixed_t one_over_z = MESH_3D_START(0);
         sr_fixed_t r = MESH_3D_START(1);
         sr_fixed_t g = MESH_3D_START(2);
@@ -1179,7 +1179,7 @@ uint32_t mesh_3d_profile_written;
 // The rasterize stage's scanline function: nothing, so that the stage times the rasterizer.
 static void interpolate_scanline_none(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, uint16_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
 {
-    (void)backbuffer; (void)x0; (void)y0; (void)x1; (void)n; (void)a; (void)a_step; (void)data;
+    SR_UNUSED(backbuffer); SR_UNUSED(x0); SR_UNUSED(y0); SR_UNUSED(x1); SR_UNUSED(n); SR_UNUSED(a); SR_UNUSED(a_step); SR_UNUSED(data);
 }
 
 // The depth stage: as each depth mode does, without shading.
@@ -1607,7 +1607,7 @@ static inline void shade(sr_fixed_t *color, const light_t* light, const material
     g = (sr_fixed_t)(((int64_t)g * one_over_z) >> (SR_FIXED_SHIFT + MESH_3D_ONE_OVER_Z_SHIFT));
     b = (sr_fixed_t)(((int64_t)b * one_over_z) >> (SR_FIXED_SHIFT + MESH_3D_ONE_OVER_Z_SHIFT));
 #else
-    (void)one_over_z;
+    SR_UNUSED(one_over_z);
 #endif
     *color++ = r;
     *color++ = g;
@@ -1623,7 +1623,7 @@ static inline void uv(sr_fixed_t *uv, const uint16_t* texcoord, sr_fixed_t one_o
     u = SR_FIXED_MUL(u, one_over_z);
     v = SR_FIXED_MUL(v, one_over_z);
 #else
-    (void)one_over_z;
+    SR_UNUSED(one_over_z);
 #endif
     *uv++ = u;
     *uv   = v;
@@ -2006,7 +2006,7 @@ void render_mesh(sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera
 
     #if MESH_3D_DEBUG_STRIPS || MESH_3D_DEBUG_VERTICES || MESH_3D_DEBUG_CLIP
     const sr_font_t* debug_font = proggy_clean_8pt_7b();
-    (void)&debug_font;
+    SR_UNUSED(debug_font);
     #endif
 
     #if MESH_3D_DEBUG_STRIPS

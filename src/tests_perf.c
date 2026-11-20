@@ -97,12 +97,12 @@ static uint16_t perf_raster_n;
 
 static void perf_scanline_nothing(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, uint16_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
 {
-    (void)backbuffer; (void)x0; (void)y0; (void)x1; (void)n; (void)a; (void)a_step; (void)data;
+    SR_UNUSED(backbuffer); SR_UNUSED(x0); SR_UNUSED(y0); SR_UNUSED(x1); SR_UNUSED(n); SR_UNUSED(a); SR_UNUSED(a_step); SR_UNUSED(data);
 }
 
 static void perf_op_raster(sr_backbuffer_t* backbuffer, uint16_t i)
 {
-    (void)i;
+    SR_UNUSED(i);
     sr_interpolate_triangle(backbuffer, SR_CLIP_CHECKED_NONE, perf_raster_n, perf_raster_vertex[0], perf_raster_vertex[1], perf_raster_vertex[2], &perf_scanline_nothing, (sr_handle_t){ .ptr = NULL });
 }
 
@@ -251,7 +251,7 @@ static void perf_corner_colors(bool planar, uint8_t alpha)
 
 static void perf_op_clear(sr_backbuffer_t* backbuffer, uint16_t i)
 {
-    (void)i;
+    SR_UNUSED(i);
     sr_clear(backbuffer, SR_PIXEL_BLACK);
 }
 
@@ -302,45 +302,45 @@ static void perf_op_fill_arc(sr_backbuffer_t* backbuffer, uint16_t i)
 }
 
 // The app's scenes, at a fixed angle and offset.
-static void perf_op_shapes(sr_backbuffer_t* backbuffer, uint16_t i) { (void)i; test_shapes(backbuffer, perf_sina, perf_cosa, 0, 0); }
-static void perf_op_bitmap(sr_backbuffer_t* backbuffer, uint16_t i) { (void)i; test_bitmap(backbuffer, perf_sina, perf_cosa, 0, 0, perf_bitmap); }
-static void perf_op_pixmap(sr_backbuffer_t* backbuffer, uint16_t i) { (void)i; test_pixmap(backbuffer, perf_sina, perf_cosa, 0, 0, perf_pixmap); }
+static void perf_op_shapes(sr_backbuffer_t* backbuffer, uint16_t i) { SR_UNUSED(i); test_shapes(backbuffer, perf_sina, perf_cosa, 0, 0); }
+static void perf_op_bitmap(sr_backbuffer_t* backbuffer, uint16_t i) { SR_UNUSED(i); test_bitmap(backbuffer, perf_sina, perf_cosa, 0, 0, perf_bitmap); }
+static void perf_op_pixmap(sr_backbuffer_t* backbuffer, uint16_t i) { SR_UNUSED(i); test_pixmap(backbuffer, perf_sina, perf_cosa, 0, 0, perf_pixmap); }
 static void perf_op_text(sr_backbuffer_t* backbuffer, uint16_t i)
 {
-    (void)i;
+    SR_UNUSED(i);
     test_text(backbuffer, perf_sina, perf_cosa, 0, 0, proggy_clean_8pt_7b());
     test_text(backbuffer, -perf_sina, perf_cosa, 0, 0, free_mono_9pt_7b());
     test_text(backbuffer, perf_sina, -perf_cosa, 0, 0, minogram_6x10());
 }
-static void perf_op_tris(sr_backbuffer_t* backbuffer, uint16_t i) { (void)i; test_tris(backbuffer, perf_sina, perf_cosa, 0, 0); }
-static void perf_op_arcs(sr_backbuffer_t* backbuffer, uint16_t i) { (void)i; test_arcs(backbuffer, SR_INT32_TO_FIXED(30), 0, 0); }
-static void perf_op_interpolation(sr_backbuffer_t* backbuffer, uint16_t i) { (void)i; test_interpolation(backbuffer, perf_sina, perf_cosa, 0, 0, false); }
-static void perf_op_rect_multi_color(sr_backbuffer_t* backbuffer, uint16_t i) { (void)i; test_rect_multi_color(backbuffer, 0, 0); }
-static void perf_op_lines(sr_backbuffer_t* backbuffer, uint16_t i) { (void)i; test_lines(backbuffer, perf_sina, perf_cosa, 0, 0); }
-static void perf_op_3d(sr_backbuffer_t* backbuffer, uint16_t i) { (void)i; test_3d(backbuffer, perf_sina, perf_cosa, 0, 0); }
+static void perf_op_tris(sr_backbuffer_t* backbuffer, uint16_t i) { SR_UNUSED(i); test_tris(backbuffer, perf_sina, perf_cosa, 0, 0); }
+static void perf_op_arcs(sr_backbuffer_t* backbuffer, uint16_t i) { SR_UNUSED(i); test_arcs(backbuffer, SR_INT32_TO_FIXED(30), 0, 0); }
+static void perf_op_interpolation(sr_backbuffer_t* backbuffer, uint16_t i) { SR_UNUSED(i); test_interpolation(backbuffer, perf_sina, perf_cosa, 0, 0, false); }
+static void perf_op_rect_multi_color(sr_backbuffer_t* backbuffer, uint16_t i) { SR_UNUSED(i); test_rect_multi_color(backbuffer, 0, 0); }
+static void perf_op_lines(sr_backbuffer_t* backbuffer, uint16_t i) { SR_UNUSED(i); test_lines(backbuffer, perf_sina, perf_cosa, 0, 0); }
+static void perf_op_3d(sr_backbuffer_t* backbuffer, uint16_t i) { SR_UNUSED(i); test_3d(backbuffer, perf_sina, perf_cosa, 0, 0); }
 static void perf_op_3d_clipped(sr_backbuffer_t* backbuffer, uint16_t i)
 {
-    (void)i;
+    SR_UNUSED(i);
     // Pushed against the scissor's corner, so most triangles are clipped.
     sr_fixed_t ox = SR_INT32_TO_FIXED((backbuffer->scissor_x1 - backbuffer->scissor_x0) / 3);
     sr_fixed_t oy = SR_INT32_TO_FIXED((backbuffer->scissor_y1 - backbuffer->scissor_y0) / 3);
     test_3d(backbuffer, perf_sina, perf_cosa, ox, oy);
 }
-static void perf_op_3d_scene(sr_backbuffer_t* backbuffer, uint16_t i) { (void)i; test_3d_scene(backbuffer, perf_sina, perf_cosa, 0, 0); }
+static void perf_op_3d_scene(sr_backbuffer_t* backbuffer, uint16_t i) { SR_UNUSED(i); test_3d_scene(backbuffer, perf_sina, perf_cosa, 0, 0); }
 
 static z_buffer_t* perf_z_buffer;
 
 static void perf_op_z_buffer_clear(sr_backbuffer_t* backbuffer, uint16_t i)
 {
-    (void)backbuffer;
-    (void)i;
+    SR_UNUSED(backbuffer);
+    SR_UNUSED(i);
     z_buffer_clear(perf_z_buffer);
 }
 
 static void perf_op_z_buffer_memset(sr_backbuffer_t* backbuffer, uint16_t i)
 {
-    (void)backbuffer;
-    (void)i;
+    SR_UNUSED(backbuffer);
+    SR_UNUSED(i);
     memset(perf_z_buffer->depth, 0, sizeof(depth_t) * perf_z_buffer->width * perf_z_buffer->height);
 }
 
@@ -365,9 +365,9 @@ static void perf_z_buffer_clear(sr_backbuffer_t* backbuffer)
 // the depth stage passes. And what one frame of it draws (MESH_3D_PROFILE_COUNTERS builds).
 static void perf_3d_breakdown(sr_backbuffer_t* backbuffer, const char* name, void (*op)(sr_backbuffer_t*, uint16_t))
 {
-    (void)backbuffer;
-    (void)name;
-    (void)op;
+    SR_UNUSED(backbuffer);
+    SR_UNUSED(name);
+    SR_UNUSED(op);
 #if MESH_3D_PROFILE
     static const struct { mesh_3d_profile_stage_t stage; const char* name; } stages[] = {
         { mesh_3d_profile_transform, "to transform" },
@@ -438,8 +438,8 @@ static void perf_op_frame(sr_backbuffer_t* backbuffer, uint16_t i)
 
 static void perf_op_present(sr_backbuffer_t* backbuffer, uint16_t i)
 {
-    (void)backbuffer;
-    (void)i;
+    SR_UNUSED(backbuffer);
+    SR_UNUSED(i);
     sr_display_present(perf_display);
 }
 

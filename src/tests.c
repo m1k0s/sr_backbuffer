@@ -909,7 +909,7 @@ void test_text_overhang(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t o
 // Checkerboard from interpolated U/V texel coordinates: 256-texel cells.
 static void test_interpolate_scanline_UV_checker(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, uint16_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
 {
-    (void)data;
+    SR_UNUSED(data);
     assert(backbuffer != NULL);
     assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1 + 1);
     assert(y0 >= backbuffer->scissor_y0 && y0 <= backbuffer->scissor_y1);
