@@ -3096,6 +3096,59 @@ void sr_draw_circle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, in
     }
 }
 
+// The rows of a shape that is symmetric about a vertical and a horizontal line, such
+// as an ellipse or a rounded rect, drawn a pair at a time: a row of its top half and
+// its mirror in the bottom half. What stays the same from row to row.
+typedef struct
+{
+    sr_backbuffer_t* backbuffer;
+    void (*draw_line_horizontal)(sr_backbuffer_t*, uint16_t, int16_t, int16_t, int16_t, sr_pixel_t);
+    uint16_t checked;
+    int16_t x0, y0, x1, y1; // the centres: the left and right halves' columns, the top and bottom halves' rows
+    int16_t skip_top;       // the offset of the top half's row that the bottom half draws, or -1
+    int16_t skip_bottom;    // the offset of the bottom half's row that the top half draws, or -1
+    sr_pixel_t color;
+} sr_mirrored_rows_t;
+
+// The halves meet when their centres are the same row (y0 == y1) or the bottom half's
+// is the row above the top half's (y0 == y1 + 1, as with an even height). Each row they
+// share is drawn from one half only. In the second case each half's row 1 is the other
+// half's centre row, which must be at least as wide.
+static inline void sr_mirrored_rows_init(
+    sr_mirrored_rows_t* rows, sr_backbuffer_t* backbuffer,
+    void (*draw_line_horizontal)(sr_backbuffer_t*, uint16_t, int16_t, int16_t, int16_t, sr_pixel_t),
+    uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, sr_pixel_t color)
+{
+    assert(y0 <= y1 + 1);
+
+    rows->backbuffer = backbuffer;
+    rows->draw_line_horizontal = draw_line_horizontal;
+    rows->checked = checked;
+    rows->x0 = x0;
+    rows->y0 = y0;
+    rows->x1 = x1;
+    rows->y1 = y1;
+    rows->skip_top = -1;
+    rows->skip_bottom = -1;
+    if (y0 == y1) { rows->skip_bottom = 0; }
+    else if (y0 == y1 + 1) { rows->skip_top = 1; rows->skip_bottom = 1; }
+    rows->color = color;
+}
+
+// The rows dy above the top half's centre and below the bottom half's, each a span
+// reaching dx beyond the left and right halves' centres.
+static inline void sr_fill_mirrored_rows(const sr_mirrored_rows_t* rows, int16_t dx, int16_t dy)
+{
+    int16_t x0 = rows->x0 - dx;
+    int16_t x1 = rows->x1 + dx;
+    // With an even width the right half's centre is the column left of the left half's,
+    // so a row that reaches no further than them runs backwards.
+    if (x0 > x1) { int16_t tmp = x1; x1 = x0; x0 = tmp; }
+
+    if (dy != rows->skip_top) { rows->draw_line_horizontal(rows->backbuffer, rows->checked, x0, rows->y0 - dy, x1, rows->color); }
+    if (dy != rows->skip_bottom) { rows->draw_line_horizontal(rows->backbuffer, rows->checked, x0, rows->y1 + dy, x1, rows->color); }
+}
+
 void sr_fill_circle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, int16_t w, int16_t h, sr_pixel_t color)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
@@ -3129,10 +3182,10 @@ void sr_fill_circle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, in
     int16_t b = h / 2;
     assert(b >= 1);
 
-    int16_t cx0 = x0 + a;
-    int16_t cx1 = x1 - a;
-    int16_t cy0 = y0 + b;
-    int16_t cy1 = y1 - b;
+    // The centres. With an even width or height they are two columns or rows, and the
+    // right or bottom half's is the one left of or above the other's.
+    sr_mirrored_rows_t rows;
+    sr_mirrored_rows_init(&rows, backbuffer, draw_line_horizontal, checked, x0 + a, y0 + b, x1 - a, y1 - b, color);
 
     int32_t a2 = a * a;
     int32_t b2 = b * b;
@@ -3142,8 +3195,9 @@ void sr_fill_circle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, in
     // First region: step x from the top/bottom of the ellipse, round to where its slope is -1.
     int32_t s = 2 * b2 + a2 * (1 - 2 * b);
     int16_t y_last = b;
+    int16_t x_1;
     {
-        int16_t x, x_1, y;
+        int16_t x, y;
         for (x = 0, x_1 = x - 1, y = b; b2 * x <= a2 * y; ++x, ++x_1)
         {
             if (y < y_last)
@@ -3152,25 +3206,12 @@ void sr_fill_circle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, in
                 // very likely to have multiple steps in x before advancing y.
                 // Only draw the segment when y changes. Note x increments in
                 // every iteration so it is sufficient to just use x-1.
-                int16_t x0_ = cx0 - x_1;
-                int16_t x1_ = cx1 + x_1;
-                draw_line_horizontal(backbuffer, checked, x0_, cy0 - y_last, x1_, color);
-                draw_line_horizontal(backbuffer, checked, x0_, cy1 + y_last, x1_, color);
+                sr_fill_mirrored_rows(&rows, x_1, y_last);
                 y_last = y;
             }
             if (s >= 0) { s += four_a2 * (1 - y); --y; }
             s += b2 * (4 * x + 6);
         }
-
-        // Draw the segment the loop finished on. It is drawn whether or not y advanced
-        // on the way out: the second region doesn't always reach this row, or reaches it
-        // with a shorter span.
-        int16_t x0_ = cx0 - x_1;
-        int16_t x1_ = cx1 + x_1;
-        // With an even width the centre is two columns, cx1 then cx0.
-        if (x0_ > x1_) { int16_t tmp = x1_; x1_ = x0_; x0_ = tmp; }
-        draw_line_horizontal(backbuffer, checked, x0_, cy0 - y_last, x1_, color);
-        draw_line_horizontal(backbuffer, checked, x0_, cy1 + y_last, x1_, color);
     }
 
     // Second region: step y from the left/right of the ellipse, round to the same point.
@@ -3179,20 +3220,14 @@ void sr_fill_circle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, in
     int16_t y_r2 = 0;
     for (; a2 * y_r2 <= b2 * x_r2; ++y_r2)
     {
-        int16_t x0_ = cx0 - x_r2;
-        int16_t x1_ = cx1 + x_r2;
-        int16_t y0_ = cy0 - y_r2;
-        int16_t y1_ = cy1 + y_r2;
-        draw_line_horizontal(backbuffer, checked, x0_, y0_, x1_, color);
-        // With an odd height both halves start on the same row; with an even height
-        // they start on the two centre rows, cy1 then cy0.
-        if (y1_ != y0_)
-        {
-            draw_line_horizontal(backbuffer, checked, x0_, y1_, x1_, color);
-        }
+        sr_fill_mirrored_rows(&rows, x_r2, y_r2);
         if (s >= 0) { s += four_b2 * (1 - x_r2); --x_r2; }
         s += a2 * (4 * y_r2 + 6);
     }
+
+    // The row the first region finished on, whether or not y advanced on the way out,
+    // unless the second region reached it (which it does with a span at least as wide).
+    if (y_last >= y_r2) { sr_fill_mirrored_rows(&rows, x_1, y_last); }
 
     // On a very narrow ellipse the second region runs out (it reaches the centre column)
     // before it gets to the rows the first one drew, which would leave rows unfilled.
@@ -3200,11 +3235,7 @@ void sr_fill_circle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, in
     if (x_r2 < 0) { x_r2 = 0; }
     for (; y_r2 < y_last; ++y_r2)
     {
-        int16_t x0_ = cx0 - x_r2;
-        int16_t x1_ = cx1 + x_r2;
-        if (x0_ > x1_) { int16_t tmp = x1_; x1_ = x0_; x0_ = tmp; }
-        draw_line_horizontal(backbuffer, checked, x0_, cy0 - y_r2, x1_, color);
-        draw_line_horizontal(backbuffer, checked, x0_, cy1 + y_r2, x1_, color);
+        sr_fill_mirrored_rows(&rows, x_r2, y_r2);
     }
 }
 
@@ -3294,32 +3325,6 @@ void sr_draw_rect_rounded(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t
     }
 }
 
-// What sr_fill_rect_rounded_rows needs that stays the same from row to row.
-typedef struct
-{
-    sr_backbuffer_t* backbuffer;
-    void (*draw_line_horizontal)(sr_backbuffer_t*, uint16_t, int16_t, int16_t, int16_t, sr_pixel_t);
-    uint16_t checked;
-    int16_t x0, y0, x1, y1; // the corners' centres
-    int16_t skip_top;       // the offset of the top corners' row that the bottom ones draw, or -1
-    int16_t skip_bottom;    // the offset of the bottom corners' row that the top ones draw, or -1
-    sr_pixel_t color;
-} sr_rect_rounded_rows_t;
-
-// The rows dy above the top corners' centre and below the bottom ones', each a span
-// reaching dx beyond the left and right corners' centres.
-static inline void sr_fill_rect_rounded_rows(const sr_rect_rounded_rows_t* rows, int16_t dx, int16_t dy)
-{
-    int16_t x0 = rows->x0 - dx;
-    int16_t x1 = rows->x1 + dx;
-    // When the rect is exactly two radii wide, the right corners' centre is a column
-    // left of the left ones', so a row that reaches no further than them runs backwards.
-    if (x0 > x1) { int16_t tmp = x1; x1 = x0; x0 = tmp; }
-
-    if (dy != rows->skip_top) { rows->draw_line_horizontal(rows->backbuffer, rows->checked, x0, rows->y0 - dy, x1, rows->color); }
-    if (dy != rows->skip_bottom) { rows->draw_line_horizontal(rows->backbuffer, rows->checked, x0, rows->y1 + dy, x1, rows->color); }
-}
-
 void sr_fill_rect_rounded(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, int16_t w, int16_t h, int16_t radius, sr_pixel_t color)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
@@ -3355,29 +3360,13 @@ void sr_fill_rect_rounded(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t
     }
 
     // Each row of the corners is one span, from the left corner's edge to the right
-    // one's, which covers the top and bottom edges between the corners as well.
-    sr_rect_rounded_rows_t rows;
-    rows.backbuffer = backbuffer;
-    rows.draw_line_horizontal = draw_line_horizontal;
-    rows.checked = checked;
-    rows.x0 = x0 + radius;
-    rows.y0 = y0 + radius;
-    rows.x1 = x1 - radius;
-    rows.y1 = y1 - radius;
-    rows.color = color;
+    // one's, which covers the top and bottom edges between the corners as well. On a
+    // rect at most 2r + 1 high the top and bottom corners meet.
+    sr_mirrored_rows_t rows;
+    sr_mirrored_rows_init(&rows, backbuffer, draw_line_horizontal, checked, x0 + radius, y0 + radius, x1 - radius, y1 - radius, color);
 
     // The rows between the corners, at full width.
     sr_fill_rect(backbuffer, checked, x0, rows.y0 + 1, w, rows.y1 - rows.y0 - 1, color);
-
-    // A rect at most 2r + 1 high has no rows between the corners, so the top and
-    // bottom corners meet: draw each row they share from one of them only. 2r + 1
-    // high, their centres are the same row. 2r high, the bottom corners' centre is
-    // the row above the top ones', so each corners' row 1 is the other corners'
-    // centre row, which is at least as wide.
-    rows.skip_top = -1;
-    rows.skip_bottom = -1;
-    if (rows.y0 == rows.y1) { rows.skip_bottom = 0; }
-    else if (rows.y0 == rows.y1 + 1) { rows.skip_top = 1; rows.skip_bottom = 1; }
 
     int16_t y_last = radius;
 
@@ -3391,11 +3380,11 @@ void sr_fill_rect_rounded(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t
             // very likely to have multiple steps in x before advancing y.
             // Only draw the segment when y changes. Note x increments in
             // every iteration so it is sufficient to just use x-1.
-            sr_fill_rect_rounded_rows(&rows, x_minus_1, y_last);
+            sr_fill_mirrored_rows(&rows, x_minus_1, y_last);
             y_last = y;
         }
 
-        sr_fill_rect_rounded_rows(&rows, y, x);
+        sr_fill_mirrored_rows(&rows, y, x);
 
         if (error_term >= 0) { error_term += 4 - 4 * (y--); }
         error_term += 4 * x + 6;
@@ -3405,7 +3394,7 @@ void sr_fill_rect_rounded(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t
     {
         // Draw the last segment if the loop exited and y advanced, unless the loop
         // has drawn its row already (it draws rows 0 to x - 1 from the centres).
-        sr_fill_rect_rounded_rows(&rows, x_minus_1, y_last);
+        sr_fill_mirrored_rows(&rows, x_minus_1, y_last);
     }
 }
 
