@@ -410,6 +410,64 @@ void z_buffer_clear(z_buffer_t* z_buffer);
 void render_mesh(sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera_t* camera, const light_t* light, const mesh_t* mesh, const transform_t* model);
 
 /**
+ *  Triangles ready to rasterise: render_mesh()'s work split in two, as a GPU splits its
+ *  pipeline. prepare_mesh() does the geometry stage, transforming, culling and lighting a
+ *  mesh (lighting is per vertex) and assembling each front-facing triangle's vertices in
+ *  screen space with the attributes they interpolate. draw_triangle_list() does the rest,
+ *  rasterising the triangles with their materials' texturing and depth. The geometry stage
+ *  can then run while the backbuffer can't be drawn into (while an asynchronous
+ *  sr_display_present() is still sending it, say). Each triangle keeps its own copy of its
+ *  vertices, in a block grown through the list's allocator as needed (a few tens of KB for
+ *  a scene of a few thousand vertices); none of render_mesh()'s scratch data is needed
+ *  after prepare_mesh() returns.
+ */
+typedef struct triangle_list_t triangle_list_t;
+
+/**
+ *  Creates an empty triangle list.
+ *  @param allocator    the allocator for the list and the block its triangles are kept in.
+ *  @return the list, or NULL if it could not be allocated.
+ */
+triangle_list_t* triangle_list_create(sr_allocator_t allocator);
+
+/**
+ *  Destroys a triangle list.
+ *  @param list the list (or NULL).
+ */
+void triangle_list_destroy(triangle_list_t* list);
+
+/**
+ *  Empties a triangle list without drawing it.
+ *  @param list the list.
+ */
+void triangle_list_clear(triangle_list_t* list);
+
+/**
+ *  Prepares a mesh as render_mesh() would render it, adding its triangles to a triangle list
+ *  instead of drawing them: nothing is written to the backbuffer (or the z-buffer), which
+ *  only gives the scissor. Draw the list with draw_triangle_list(), into the same backbuffer
+ *  and with the same scissor; until then the z-buffer, the materials and their textures
+ *  must stay as they are. Triangles that don't fit when the list's block can't grow are
+ *  left out.
+ *  @param list         the list to add to.
+ *  @param backbuffer   the target pixmap (only its scissor and allocator are used here).
+ *  @param z_buffer     the z-buffer the triangles will be depth tested against.
+ *  @param camera       the camera, with its view transform.
+ *  @param light        the light, in world space.
+ *  @param mesh         the mesh.
+ *  @param model        the mesh's model transform: model space to world space.
+ */
+void prepare_mesh(triangle_list_t* list, sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera_t* camera, const light_t* light, const mesh_t* mesh, const transform_t* model);
+
+/**
+ *  Draws a triangle list's triangles, in the order they were prepared, with the pixels
+ *  render_mesh() would have drawn, and empties the list.
+ *  @param list         the list.
+ *  @param backbuffer   the target pixmap the list was prepared for.
+ */
+void draw_triangle_list(triangle_list_t* list, sr_backbuffer_t* backbuffer);
+
+/**
  *  1 to build render_mesh() with staged profiling: it can be stopped after any stage, so that
  *  each stage's cost can be timed by difference (as the perf suite does). Define it the same
  *  way for every translation unit (in the build flags); it costs nothing when 0.
@@ -1773,7 +1831,100 @@ static sr_fixed_t* mesh_scratch_reserve(size_t size, sr_allocator_t allocator)
     return buffer;
 }
 
-void render_mesh(sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera_t* camera, const light_t* light, const mesh_t* mesh, const transform_t* model)
+struct triangle_list_t
+{
+    uint8_t* data;              // Batches, back to back: a triangle_list_batch_t, then its triangles.
+    size_t size;                // Bytes used.
+    size_t capacity;            // Bytes allocated.
+    sr_allocator_t allocator;
+};
+
+// A submesh's front-facing triangles in a triangle list: what sr_interpolate_triangle is given
+// for each, then the triangles (3 * vertex_size sr_fixed_t each).
+typedef struct
+{
+    interpolation_context_t context;
+    sr_interpolate_scanline_t interpolate_scanline;
+    uint32_t triangles;
+    uint16_t checked;
+    uint16_t vertex_size;
+} triangle_list_batch_t;
+
+// Batches start on an 8-byte boundary, which suits their pointers on any target.
+#define TRIANGLE_LIST_ALIGN(n) (((size_t)(n) + 7) & ~(size_t)7)
+
+triangle_list_t* triangle_list_create(sr_allocator_t allocator)
+{
+    assert(allocator.allocate != NULL);
+    triangle_list_t* list = (triangle_list_t*)allocator.allocate(allocator.data, sizeof(triangle_list_t));
+    if (list == NULL) { return NULL; }
+    list->data = NULL;
+    list->size = 0;
+    list->capacity = 0;
+    list->allocator = allocator;
+    return list;
+}
+
+void triangle_list_destroy(triangle_list_t* list)
+{
+    if (list == NULL) { return; }
+    assert(list->allocator.free != NULL);
+    if (list->data != NULL) { list->allocator.free(list->allocator.data, list->data); }
+    list->allocator.free(list->allocator.data, list);
+}
+
+void triangle_list_clear(triangle_list_t* list)
+{
+    assert(list != NULL);
+    list->size = 0;
+}
+
+// Room for bytes more at the end of the list (not yet counted in its size), or NULL if its
+// block can't grow to hold them. Growing moves the block, so batches are kept by offset.
+static uint8_t* triangle_list_reserve(triangle_list_t* list, size_t bytes)
+{
+    if (list->size + bytes > list->capacity)
+    {
+        size_t capacity = list->capacity * 2;
+        if (capacity < list->size + bytes) { capacity = list->size + bytes; }
+        if (capacity < 4096) { capacity = 4096; }
+        uint8_t* data = (uint8_t*)list->allocator.allocate(list->allocator.data, capacity);
+        if (data == NULL) { return NULL; }
+        if (list->data != NULL)
+        {
+            memcpy(data, list->data, list->size);
+            list->allocator.free(list->allocator.data, list->data);
+        }
+        list->data = data;
+        list->capacity = capacity;
+    }
+    return list->data + list->size;
+}
+
+void draw_triangle_list(triangle_list_t* list, sr_backbuffer_t* backbuffer)
+{
+    assert(list != NULL);
+    assert(backbuffer != NULL);
+
+    size_t offset = 0;
+    while (offset < list->size)
+    {
+        triangle_list_batch_t* batch = (triangle_list_batch_t*)(list->data + offset);
+        const sr_fixed_t* v = (const sr_fixed_t*)(list->data + offset + TRIANGLE_LIST_ALIGN(sizeof(triangle_list_batch_t)));
+        const uint16_t vertex_size = batch->vertex_size;
+        for (uint32_t i = 0; i < batch->triangles; ++i, v += 3 * vertex_size)
+        {
+            sr_interpolate_triangle(backbuffer, batch->checked, vertex_size, v, v + vertex_size, v + 2 * vertex_size, batch->interpolate_scanline, (sr_handle_t){ .ptr = (void*)&batch->context });
+        }
+        offset += TRIANGLE_LIST_ALIGN(TRIANGLE_LIST_ALIGN(sizeof(triangle_list_batch_t)) + sizeof(sr_fixed_t) * 3 * vertex_size * batch->triangles);
+    }
+    list->size = 0;
+}
+
+// render_mesh, or with a list prepare_mesh: the same work, except that the triangles go
+// into the list instead of being drawn. Inlined into both, so that each is compiled for its
+// own case.
+static MESH_3D_ALWAYS_INLINE void render_mesh_to(triangle_list_t* list, sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera_t* camera, const light_t* light, const mesh_t* mesh, const transform_t* model)
 {
     assert(backbuffer != NULL);
     assert(z_buffer != NULL);
@@ -1930,6 +2081,24 @@ void render_mesh(sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera
         if (mesh_3d_profile_stage == mesh_3d_profile_depth) { interpolate_scanline = interpolate_scanlines_depth[material->depth_mode & (MESH_3D_DEPTH_TEST_OFF | MESH_3D_DEPTH_WRITE_OFF)]; }
 #endif
 
+        // With a list, the submesh's triangles go into a batch of their own, which records
+        // what drawing them takes. It is kept by its offset, as the list's block can move.
+        size_t batch_offset = 0;
+        const size_t triangle_bytes = sizeof(sr_fixed_t) * 3 * vertex_size;
+        if (list != NULL && draw)
+        {
+            uint8_t* room = triangle_list_reserve(list, TRIANGLE_LIST_ALIGN(sizeof(triangle_list_batch_t)));
+            if (room == NULL) { return; }
+            triangle_list_batch_t* batch = (triangle_list_batch_t*)room;
+            batch->context = context;
+            batch->interpolate_scanline = interpolate_scanline;
+            batch->triangles = 0;
+            batch->checked = checked;
+            batch->vertex_size = vertex_size;
+            batch_offset = list->size;
+            list->size += TRIANGLE_LIST_ALIGN(sizeof(triangle_list_batch_t));
+        }
+
         for (uint16_t i = 0, j = 0; i < submesh->strip_lengths_count; ++i)
         {
             int strip_length = submesh->strip_lengths[i];
@@ -1974,9 +2143,20 @@ void render_mesh(sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera
                     if (!assembled1) { assemble_vertex(s1, v1, mesh, projected_positions, lit_normals, light, material); assembled1 = true; }
                     if (!assembled2) { assemble_vertex(s2, v2, mesh, projected_positions, lit_normals, light, material); assembled2 = true; }
 
-                    if (draw)
+                    if (draw && list == NULL)
                     {
                         sr_interpolate_triangle(backbuffer, checked, vertex_size, s0, s1, s2, interpolate_scanline, (sr_handle_t){ .ptr = (void*)&context });
+                    }
+                    else if (draw)
+                    {
+                        uint8_t* room = triangle_list_reserve(list, triangle_bytes);
+                        if (room != NULL)
+                        {
+                            sr_fixed_t* t = (sr_fixed_t*)room;
+                            for (uint16_t k = 0; k < vertex_size; ++k) { t[k] = s0[k]; t[vertex_size + k] = s1[k]; t[2 * vertex_size + k] = s2[k]; }
+                            list->size += triangle_bytes;
+                            ++((triangle_list_batch_t*)(list->data + batch_offset))->triangles;
+                        }
                     }
                 }
 
@@ -2002,9 +2182,18 @@ void render_mesh(sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera
                 v2 = &submesh->strips[j];
             }
         }
+
+        if (list != NULL && draw)
+        {
+            // A batch with no triangles is dropped; otherwise the next one starts aligned.
+            const triangle_list_batch_t* batch = (const triangle_list_batch_t*)(list->data + batch_offset);
+            list->size = batch->triangles == 0 ? batch_offset : TRIANGLE_LIST_ALIGN(list->size);
+        }
     }
 
     #if MESH_3D_DEBUG_STRIPS || MESH_3D_DEBUG_VERTICES || MESH_3D_DEBUG_CLIP
+    // Drawn straight away, so not when preparing.
+    if (list != NULL) { return; }
     const sr_font_t* debug_font = proggy_clean_8pt_7b();
     SR_UNUSED(debug_font);
     #endif
@@ -2086,6 +2275,17 @@ void render_mesh(sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera
     #if MESH_3D_DEBUG_CLIP
     sr_draw_rect(backbuffer, SR_CLIP_CHECKED_NONE, (int16_t)left, (int16_t)top, (int16_t)(right - left), (int16_t)(bottom - top), SR_PIXEL_CYAN);
     #endif
+}
+
+void render_mesh(sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera_t* camera, const light_t* light, const mesh_t* mesh, const transform_t* model)
+{
+    render_mesh_to(NULL, backbuffer, z_buffer, camera, light, mesh, model);
+}
+
+void prepare_mesh(triangle_list_t* list, sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera_t* camera, const light_t* light, const mesh_t* mesh, const transform_t* model)
+{
+    assert(list != NULL);
+    render_mesh_to(list, backbuffer, z_buffer, camera, light, mesh, model);
 }
 
 #endif // MESH_3D_IMPLEMENTATION
