@@ -13,10 +13,13 @@ extern "C" {
  *  @param width  the SDL window width.
  *  @param height  the SDL window height.
  *  @param rotation  the display rotation.
+ *  @param vsync  whether sr_display_present waits for the display's refresh (vsync): with
+ *                false it doesn't, so the frame rate isn't capped at the refresh rate (it
+ *                then uses the OpenGL renderer, unless SDL_RENDER_DRIVER picks one).
  *  @param allocator    the allocator to use.
  *  @return the newly allocated display container.
  */
-sr_display_t* sdl_display_create(const char* name, uint16_t width, uint16_t height, sr_display_rotation_t rotation, sr_allocator_t allocator);
+sr_display_t* sdl_display_create(const char* name, uint16_t width, uint16_t height, sr_display_rotation_t rotation, bool vsync, sr_allocator_t allocator);
 
 /**
  *  Get the SDL window of a display created by sdl_display_create().

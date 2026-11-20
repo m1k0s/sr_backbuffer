@@ -51,7 +51,7 @@ static void sdl_display_present(sr_display_t* display)
     SDL_RenderPresent(sdl_display->renderer);
 }
 
-sr_display_t* sdl_display_create(const char* name, uint16_t width, uint16_t height, sr_display_rotation_t rotation, sr_allocator_t allocator)
+sr_display_t* sdl_display_create(const char* name, uint16_t width, uint16_t height, sr_display_rotation_t rotation, bool vsync, sr_allocator_t allocator)
 {
     switch (rotation)
     {
@@ -70,6 +70,14 @@ sr_display_t* sdl_display_create(const char* name, uint16_t width, uint16_t heig
     assert(sdl_display != NULL);
 
     SDL_SetHint(SDL_HINT_VIDEO_HIGHDPI_DISABLED, "0");
+    // Without vsync, use the OpenGL renderer unless the environment picks one
+    // (SDL_RENDER_DRIVER): in this app on macOS the Metal renderer still kept presents in step
+    // with the display's refresh (8.3 ms each at 120 Hz) with vsync off, where OpenGL's took
+    // 1.4 ms.
+    if (!vsync && SDL_GetHint(SDL_HINT_RENDER_DRIVER) == NULL)
+    {
+        SDL_SetHint(SDL_HINT_RENDER_DRIVER, "opengl");
+    }
     SDL_Init(SDL_INIT_VIDEO);
 
 #if TEST_BIG_PIXELS
@@ -86,7 +94,7 @@ sr_display_t* sdl_display_create(const char* name, uint16_t width, uint16_t heig
     height /= 2;
 #endif
 
-    sdl_display->renderer = SDL_CreateRenderer(sdl_display->window, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
+    sdl_display->renderer = SDL_CreateRenderer(sdl_display->window, -1, SDL_RENDERER_ACCELERATED | (vsync ? SDL_RENDERER_PRESENTVSYNC : 0));
     assert(sdl_display->renderer != NULL);
 
     int render_width;
