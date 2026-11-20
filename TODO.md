@@ -51,7 +51,7 @@ Times are from a T-Display-S3-AMOLED unless stated.
 - **TODO** `Waveshare-S3-Touch-AMOLED` does not render; the DMA capable backbuffer allocation fails but falling back to non-DMA needs thinking about
 - **DONE** (497729d) Each generated mesh file is one accessor, `const mesh_t* <file name>_mesh(void)`, which the exporter writes whole; callers draw it with `render_mesh` or `prepare_mesh`.
 - **TODO** Copy `mesh_3d_unity_exporter/MeshExporter.cs` into the Unity project: it now writes `depth_mode` and `texture_blend`, and the whole accessor function.
-- **TODO** Push `polygon-raster` and open a PR, or merge it into `master`.
+- **DONE** (13c43bf) Merge `polygon-raster` into `master` (a fast-forward) and push `master` to `origin`.
 
 ## Performance suite and profiler
 
