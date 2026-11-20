@@ -24,8 +24,9 @@ extern "C" {
  *
  *  View space is right-handed, as in OpenGL: +x right, +y up the screen, and the camera
  *  sits at the origin looking down -z, so everything drawn must end up at negative z.
- *  Front faces are counter-clockwise as seen from the camera. There is no near plane
- *  clipping.
+ *  Front faces are counter-clockwise as seen from the camera. Triangles are clipped in
+ *  view space against the camera's near plane and a guard band far around the viewport
+ *  (see render_mesh()) and to the scissor as they are rasterised.
  *
  *  Single-header: define MESH_3D_IMPLEMENTATION before including this file in exactly one
  *  translation unit.
@@ -214,14 +215,15 @@ typedef struct
  *  A perspective projection, as gluPerspective() sets one up: how x and y scale with
  *  distance from the camera, plus the near and far planes. A view-space point (x, y, z),
  *  in front of the camera at negative z, lands at x_scale x / -z and y_scale y / -z across
- *  the viewport, from -1 at one edge to 1 at the other. render_mesh() keeps the far plane
- *  but doesn't use it: depth is the interpolated 1/z.
+ *  the viewport, from -1 at one edge to 1 at the other. render_mesh() clips triangles
+ *  against the near plane; it keeps the far plane but doesn't use it (depth is the
+ *  interpolated 1/z).
  */
 typedef struct
 {
     sr_fixed_t x_scale;             ///< cot(fovy / 2) / aspect: what x / -z is multiplied by.
     sr_fixed_t y_scale;             ///< cot(fovy / 2): what y / -z is multiplied by.
-    sr_fixed_t near;                ///< The distance to the near plane.
+    sr_fixed_t near;                ///< The distance to the near plane, which render_mesh() clips triangles against.
     sr_fixed_t far;                 ///< The distance to the far plane.
 } perspective_projection_t;
 
@@ -350,9 +352,11 @@ void transform_direction(sr_fixed_t* result, const transform_t* transform, const
  *  @param fovy     the vertical field of view, in degrees: the angle between the top and
  *                  bottom edges of the viewport, in (0, 180).
  *  @param aspect   the viewport aspect ratio (width / height).
- *  @param near     the distance to the near plane (positive, at least 1/128).
+ *  @param near     the distance to the near plane (positive, at least 1/128): render_mesh()
+ *                  clips triangles against it.
  *  @param far      the distance to the far plane (greater than near).
- *  @note The visible extent depends on fovy and aspect alone.
+ *  @note render_mesh() doesn't clip against the far plane. The visible extent depends on
+ *  fovy and aspect alone.
  */
 void perspective_projection_init(perspective_projection_t* projection, sr_fixed_t fovy, sr_fixed_t aspect, sr_fixed_t near, sr_fixed_t far);
 
@@ -394,10 +398,17 @@ void z_buffer_clear(z_buffer_t* z_buffer);
  *  light is turned into model space instead, once, and the mesh's own normals are lit as
  *  they are. A mesh whose materials are all MESH_3D_TEXTURE_REPLACE needs no normals.
  *
- *  Every vertex must be in front of the camera (no near plane clipping); triangles are
- *  clipped to the backbuffer's scissor. Meshes rendered into the same z-buffer between
- *  clears depth-test against each other, except where a material turns depth testing or
- *  writing off (material_t::depth_mode).
+ *  Triangles are clipped in view space, before they are projected, against the camera's
+ *  near plane and against a guard band 2^16 pixels from the viewport's origin, beyond
+ *  which projected coordinates would no longer fit (as libximage clips against the view
+ *  frustum's planes). A new vertex is interpolated along the edge from the vertex inside
+ *  to the one outside, whichever triangle the edge is in, so triangles that share an edge
+ *  still share the clipped edge exactly. Inside the guard band, triangles are clipped to
+ *  the backbuffer's scissor as they are rasterised, a scanline at a time, which moves no
+ *  vertex. Nothing is clipped against the far plane. A triangle that is clipped costs
+ *  far more than one that isn't (on the ESP32 about 50 us, against a few for the rest).
+ *  Meshes rendered into the same z-buffer between clears depth-test against each other,
+ *  except where a material turns depth testing or writing off (material_t::depth_mode).
  *
  *  Scratch memory for transformed positions and normals is static, allocated through the
  *  backbuffer's allocator and grown to the largest mesh seen (it is released through the
@@ -570,6 +581,7 @@ typedef struct
     uint32_t meshes_in_view;    ///< Of those, the meshes that weren't rejected whole (off the scissor).
     uint32_t triangles;         ///< Triangles in the strips of the meshes in view.
     uint32_t front_facing;      ///< Of those, the triangles that passed back-face culling (and were drawn).
+    uint32_t clipped;           ///< Of those, the triangles clipped against the near plane or the guard band (see render_mesh()).
     uint32_t vertices;          ///< Vertices assembled (lit, for lit materials): once per strip that uses them.
     uint32_t spans;             ///< Spans drawn.
     uint32_t pixels;            ///< Pixels drawn (before any depth test).
@@ -633,9 +645,17 @@ void mesh_3d_profile_counters_reset(void);
 // Projected coordinates are limited to this (2^17 pixels either side of the origin), and
 // the scaled 1/z to the same value (reached 1/128 of a unit from the eye plane with 22
 // bits of precision), so that the difference of any two, and of the attribute/z values
-// made from them, fits in sr_fixed_t. Neither limit is reached by a mesh that keeps to
-// the rule that every vertex is in front of the camera's near plane.
+// made from them, fits in sr_fixed_t. Triangles are clipped against the near plane (at
+// least 1/128 of a unit out) and the guard band, so neither limit is reached.
 #define MESH_3D_PROJECTED_MAX ((int64_t)1 << 29)
+
+// The guard band: triangles are clipped where they project more than this from the
+// viewport's origin (2^16 pixels), half the limit, so that a vertex made on its edge,
+// rounded, still projects inside the limit.
+#define MESH_3D_GUARD_BAND ((sr_fixed_t)(MESH_3D_PROJECTED_MAX / 2))
+
+// The scaled 1/z of a vertex at z = 1: attributes assembled with it are not divided by z.
+#define MESH_3D_ONE_OVER_Z_UNIT ((sr_fixed_t)1 << (SR_FIXED_SHIFT + MESH_3D_ONE_OVER_Z_SHIFT))
 
 // The z-buffer holds the interpolated 1/z (scaled by MESH_3D_ONE_OVER_Z_SHIFT) shifted
 // down to MESH_3D_DEPTH_BITS fraction bits. The interpolation keeps its full precision.
@@ -650,6 +670,14 @@ void mesh_3d_profile_counters_reset(void);
 #define MESH_3D_ALWAYS_INLINE inline __attribute__((always_inline))
 #else
 #define MESH_3D_ALWAYS_INLINE inline
+#endif
+#endif
+
+#ifndef MESH_3D_NOINLINE
+#if defined(__GNUC__) || defined(__clang__)
+#define MESH_3D_NOINLINE __attribute__((noinline))
+#else
+#define MESH_3D_NOINLINE
 #endif
 #endif
 
@@ -1401,18 +1429,18 @@ static inline sr_fixed_t project_coordinate(sr_fixed_t scale, sr_fixed_t coordin
 // depth just as coarse. Multiplying by the scaled 1/z keeps x and y within a hundredth
 // of a pixel of a full division out to z = 100, with one 64-bit division per vertex
 // rather than one each for x, y and 1/z.
-// result may be the same array as point.
-static inline void camera_project_point(sr_fixed_t* result, const camera_t* camera, const sr_fixed_t* point)
+// result may be the same array as point. scale_x and scale_y are the viewport pixels per
+// unit of x / w and y / w (camera_scale_x, camera_scale_y), worked out once by the caller.
+static MESH_3D_ALWAYS_INLINE sr_fixed_t camera_scale_x(const camera_t* camera) { return SR_FIXED_MUL(camera->projection.x_scale, camera->half_width); }
+static MESH_3D_ALWAYS_INLINE sr_fixed_t camera_scale_y(const camera_t* camera) { return SR_FIXED_MUL(camera->projection.y_scale, camera->half_height); }
+
+static MESH_3D_ALWAYS_INLINE void camera_project_point(sr_fixed_t* result, const camera_t* camera, sr_fixed_t scale_x, sr_fixed_t scale_y, const sr_fixed_t* point)
 {
     sr_fixed_t point_x = point[0];
     sr_fixed_t point_y = point[1];
     int64_t w = -(int64_t)point[2];
     assert(w != 0);
     if (w == 0) { w = 1; }
-
-    // Viewport pixels per unit of x / w and y / w
-    sr_fixed_t scale_x = SR_FIXED_MUL(camera->projection.x_scale, camera->half_width);
-    sr_fixed_t scale_y = SR_FIXED_MUL(camera->projection.y_scale, camera->half_height);
 
     sr_fixed_t one_over_z = projected_clamp(((int64_t)1 << (SR_FIXED_SHIFT * 2 + MESH_3D_ONE_OVER_Z_SHIFT)) / w);
     result[0] = project_coordinate(scale_x, point_x, w, one_over_z, camera->half_width);
@@ -1831,7 +1859,9 @@ static inline bool front_facing(const sr_fixed_t* V0, const sr_fixed_t* V1, cons
 // Fills in a vertex for sr_interpolate_triangle: the projected position, the lit colour
 // and, for a textured material, the texture coordinate. The normals are in the light's
 // space: view space, or model space (see render_mesh).
-static inline void assemble_vertex(sr_fixed_t* vertex, const vertex_t* v, const mesh_t* mesh, const sr_fixed_t* projected_positions, const sr_fixed_t* normals, const light_t* light, const material_t* material)
+static MESH_3D_ALWAYS_INLINE void assemble_attributes(sr_fixed_t* vertex, const vertex_t* v, const mesh_t* mesh, const sr_fixed_t* normals, const light_t* light, const material_t* material, sr_fixed_t one_over_z);
+
+static MESH_3D_NOINLINE void assemble_vertex(sr_fixed_t* vertex, const vertex_t* v, const mesh_t* mesh, const sr_fixed_t* projected_positions, const sr_fixed_t* normals, const light_t* light, const material_t* material)
 {
 #if MESH_3D_PROFILE_COUNTERS
     ++mesh_3d_profile_counters.vertices;
@@ -1842,7 +1872,14 @@ static inline void assemble_vertex(sr_fixed_t* vertex, const vertex_t* v, const 
     vertex[0] = V[0];
     vertex[1] = V[1];
     vertex[MESH_3D_VERTEX_Z] = one_over_z;
+    assemble_attributes(vertex, v, mesh, normals, light, material, one_over_z);
+}
 
+// A vertex's attributes (vertex[MESH_3D_VERTEX_Z + 1] on), divided by z as one_over_z (scaled
+// by MESH_3D_ONE_OVER_Z_SHIFT) has it when perspective correction is on: with
+// MESH_3D_ONE_OVER_Z_UNIT, not divided at all.
+static MESH_3D_ALWAYS_INLINE void assemble_attributes(sr_fixed_t* vertex, const vertex_t* v, const mesh_t* mesh, const sr_fixed_t* normals, const light_t* light, const material_t* material, sr_fixed_t one_over_z)
+{
     if (material->diffuse_map != NULL && material->texture_blend == MESH_3D_TEXTURE_REPLACE)
     {
         // The texel as it is: no lighting, so no normal or colour either.
@@ -2289,6 +2326,362 @@ void draw_triangle_list(triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_r
 // render_mesh, or with a list prepare_mesh: the same work, except that the triangles go
 // into the list instead of being drawn. Inlined into both, so that each is compiled for its
 // own case.
+// Where a submesh's triangles go: drawn straight away (list NULL) or into a list's batch.
+typedef struct
+{
+    const triangle_list_t* list;
+    triangle_list_segment_t* segment;
+    sr_backbuffer_t* backbuffer;
+    interpolation_context_t* context;
+    sr_interpolate_scanline_t interpolate_scanline;
+    size_t batch_offset;
+    uint16_t checked;
+    uint16_t vertex_size;
+} mesh_3d_emit_t;
+
+static MESH_3D_ALWAYS_INLINE void emit_triangle(const mesh_3d_emit_t* emit, const sr_fixed_t* s0, const sr_fixed_t* s1, const sr_fixed_t* s2)
+{
+    if (emit->list == NULL)
+    {
+        sr_interpolate_triangle(emit->backbuffer, emit->checked, emit->vertex_size, s0, s1, s2, emit->interpolate_scanline, (sr_handle_t){ .ptr = (void*)emit->context });
+        return;
+    }
+    const triangle_list_t* list = emit->list;
+    triangle_list_segment_t* segment = emit->segment;
+    const size_t triangle_bytes = TRIANGLE_LIST_TRIANGLE_BYTES(emit->vertex_size);
+    uint8_t* room = triangle_list_reserve(list, segment, triangle_bytes);
+    const uint32_t offset = (uint32_t)segment->size;
+    // Set up once here (dropping a triangle that would draw nothing) rather than in each
+    // band it is drawn in.
+    if (room != NULL && sr_set_up_triangle((sr_fixed_t*)room, emit->vertex_size, s0, s1, s2) &&
+        (list->bands == 1 || triangle_list_add_bands(list, segment, offset, (uint32_t)emit->batch_offset, s0, s1, s2)))
+    {
+        segment->size += triangle_bytes;
+        ++((triangle_list_batch_t*)(segment->data + emit->batch_offset))->triangles;
+    }
+}
+
+// The planes triangles are clipped against, in view space (see render_mesh()), as bits of a
+// vertex's outcode: the near plane, then the guard band's sides.
+#define MESH_3D_CLIP_NEAR 0x01
+#define MESH_3D_CLIP_LEFT 0x02
+#define MESH_3D_CLIP_RIGHT 0x04
+#define MESH_3D_CLIP_TOP 0x08
+#define MESH_3D_CLIP_BOTTOM 0x10
+#define MESH_3D_CLIP_PLANES 5
+// A triangle clipped against every plane has at most this many vertices.
+#define MESH_3D_CLIP_VERTICES (3 + MESH_3D_CLIP_PLANES)
+// The attributes a clipped vertex carries: those after x, y and 1/z.
+#define MESH_3D_CLIP_ATTRIBUTES (MESH_3D_VERTEX_SIZE_ZRGBUV - MESH_3D_VERTEX_Z - 1)
+
+// The planes, as the clipping needs them.
+typedef struct
+{
+    const camera_t* camera;
+    sr_fixed_t near_z;              // The near plane's z (-near): a vertex above it is behind the plane.
+    sr_fixed_t scale_x;             // Viewport pixels per unit of x / w (camera_scale_x).
+    sr_fixed_t scale_y;
+} mesh_3d_clip_t;
+
+// The planes a vertex is outside of: the near plane alone if it is behind that (its
+// projection, V, is then meaningless), otherwise the guard band's sides it is beyond.
+static MESH_3D_ALWAYS_INLINE uint8_t clip_outcode(const sr_fixed_t* T, const sr_fixed_t* V, sr_fixed_t near_z)
+{
+    if (T[2] > near_z) { return MESH_3D_CLIP_NEAR; }
+    uint8_t outcode = 0;
+    if (V[0] < -MESH_3D_GUARD_BAND) { outcode |= MESH_3D_CLIP_LEFT; } else if (V[0] > MESH_3D_GUARD_BAND) { outcode |= MESH_3D_CLIP_RIGHT; }
+    if (V[1] < -MESH_3D_GUARD_BAND) { outcode |= MESH_3D_CLIP_TOP; } else if (V[1] > MESH_3D_GUARD_BAND) { outcode |= MESH_3D_CLIP_BOTTOM; }
+    return outcode;
+}
+
+// The outcodes of a triangle's vertices (positions T, projected V), 5 bits each, in a
+// mesh with a position outside one of the planes. Not inlined: few meshes need it.
+static MESH_3D_NOINLINE uint32_t clip_outcodes(const sr_fixed_t* T0, const sr_fixed_t* T1, const sr_fixed_t* T2, const sr_fixed_t* V0, const sr_fixed_t* V1, const sr_fixed_t* V2, sr_fixed_t near_z)
+{
+    return (uint32_t)clip_outcode(T0, V0, near_z) | ((uint32_t)clip_outcode(T1, V1, near_z) << 5) | ((uint32_t)clip_outcode(T2, V2, near_z) << 10);
+}
+
+// A vertex being clipped: its view-space position and its attributes not divided by z
+// (assembled with MESH_3D_ONE_OVER_Z_UNIT), which are linear in view space. One of the
+// triangle's own vertices also has its assembled form, which is used as it is.
+typedef struct
+{
+    sr_fixed_t position[3];
+    sr_fixed_t attributes[MESH_3D_CLIP_ATTRIBUTES];
+    const sr_fixed_t* assembled;
+} mesh_3d_clip_vertex_t;
+
+// How far inside a plane a view-space point is (negative outside), in units that only mean
+// something against the same plane's. The guard band's sides are only measured once the
+// near plane has been clipped against, so w = -z is positive: x_screen = scale_x x / w +
+// half_width, so x_screen <= G is (G - half_width) w - scale_x x >= 0 (the others likewise).
+static int64_t clip_distance(const mesh_3d_clip_t* clip, int plane, const sr_fixed_t* P)
+{
+    const camera_t* camera = clip->camera;
+    const int64_t w = -(int64_t)P[2];
+    switch (plane)
+    {
+    case 0: return (int64_t)clip->near_z - P[2];
+    case 1: return (int64_t)clip->scale_x * P[0] + (int64_t)(MESH_3D_GUARD_BAND + camera->half_width) * w;
+    case 2: return (int64_t)(MESH_3D_GUARD_BAND - camera->half_width) * w - (int64_t)clip->scale_x * P[0];
+    case 3: return (int64_t)(MESH_3D_GUARD_BAND + camera->half_height) * w - (int64_t)clip->scale_y * P[1];
+    default: return (int64_t)(MESH_3D_GUARD_BAND - camera->half_height) * w + (int64_t)clip->scale_y * P[1];
+    }
+}
+
+// a + (b - a) t, with t in [0, 1] with 30 fraction bits.
+static inline sr_fixed_t clip_lerp(sr_fixed_t a, sr_fixed_t b, int64_t t)
+{
+    return (sr_fixed_t)(a + ((((int64_t)b - a) * t) >> 30));
+}
+
+// Clips a triangle (its three vertices, in order) against the planes, one after the other
+// (Sutherland-Hodgman, as libximage's clip_bound_3d), then emits what is left as a fan of
+// triangles. Not inlined: few triangles are clipped and its vertices take most of a
+// kilobyte of stack.
+static MESH_3D_NOINLINE void clip_triangle(const mesh_3d_emit_t* emit, const mesh_3d_clip_t* clip, const mesh_3d_clip_vertex_t* triangle)
+{
+    const uint16_t attributes = (uint16_t)(emit->vertex_size - MESH_3D_VERTEX_Z - 1);
+    mesh_3d_clip_vertex_t buffers[2][MESH_3D_CLIP_VERTICES];
+    mesh_3d_clip_vertex_t* in = buffers[0];
+    mesh_3d_clip_vertex_t* out = buffers[1];
+    for (int i = 0; i < 3; ++i) { in[i] = triangle[i]; }
+    int count = 3;
+
+    for (int plane = 0; plane < MESH_3D_CLIP_PLANES; ++plane)
+    {
+        int64_t distance[MESH_3D_CLIP_VERTICES];
+        int inside = 0;
+        for (int i = 0; i < count; ++i)
+        {
+            distance[i] = clip_distance(clip, plane, in[i].position);
+            if (distance[i] >= 0) { ++inside; }
+        }
+        if (inside == 0) { return; }
+        if (inside == count) { continue; }
+
+        int clipped = 0;
+        for (int i = 0; i < count; ++i)
+        {
+            const int j = i + 1 == count ? 0 : i + 1;
+            if (distance[i] >= 0) { out[clipped++] = in[i]; }
+            if ((distance[i] >= 0) != (distance[j] >= 0))
+            {
+                // Along the edge from the vertex inside to the one outside, whichever way
+                // round this triangle has it, so that the triangle on its other side makes
+                // the same vertex. t = d_a / (d_a - d_b), with 30 fraction bits, from the
+                // distances brought under 2^31 first.
+                const mesh_3d_clip_vertex_t* a = distance[i] >= 0 ? &in[i] : &in[j];
+                const mesh_3d_clip_vertex_t* b = distance[i] >= 0 ? &in[j] : &in[i];
+                int64_t d_a = distance[i] >= 0 ? distance[i] : distance[j];
+                int64_t span = d_a - (distance[i] >= 0 ? distance[j] : distance[i]);
+                while (span >= ((int64_t)1 << 31)) { d_a >>= 1; span >>= 1; }
+                const int64_t t = (d_a * ((int64_t)1 << 30)) / span;
+                mesh_3d_clip_vertex_t* v = &out[clipped++];
+                for (int k = 0; k < 3; ++k) { v->position[k] = clip_lerp(a->position[k], b->position[k], t); }
+                if (plane == 0) { v->position[2] = clip->near_z; }
+                for (uint16_t k = 0; k < attributes; ++k) { v->attributes[k] = clip_lerp(a->attributes[k], b->attributes[k], t); }
+                v->assembled = NULL;
+            }
+        }
+        mesh_3d_clip_vertex_t* swap = in;
+        in = out;
+        out = swap;
+        count = clipped;
+    }
+    if (count < 3) { return; }
+
+    // The new vertices projected, their attributes divided by z as assemble_vertex's are.
+    sr_fixed_t made[MESH_3D_CLIP_VERTICES][MESH_3D_VERTEX_SIZE_ZRGBUV];
+    const sr_fixed_t* vertices[MESH_3D_CLIP_VERTICES];
+    for (int i = 0; i < count; ++i)
+    {
+        if (in[i].assembled != NULL)
+        {
+            vertices[i] = in[i].assembled;
+            continue;
+        }
+        sr_fixed_t* vertex = made[i];
+        camera_project_point(vertex, clip->camera, clip->scale_x, clip->scale_y, in[i].position);
+        for (uint16_t k = 0; k < attributes; ++k)
+        {
+#if MESH_3D_PERSPECTIVE_CORRECTION
+            vertex[MESH_3D_VERTEX_Z + 1 + k] = (sr_fixed_t)(((int64_t)in[i].attributes[k] * vertex[MESH_3D_VERTEX_Z]) >> (SR_FIXED_SHIFT + MESH_3D_ONE_OVER_Z_SHIFT));
+#else
+            vertex[MESH_3D_VERTEX_Z + 1 + k] = in[i].attributes[k];
+#endif
+        }
+        vertices[i] = vertex;
+    }
+    for (int i = 1; i + 1 < count; ++i)
+    {
+        emit_triangle(emit, vertices[0], vertices[i], vertices[i + 1]);
+    }
+}
+
+// Everything clipping a mesh's triangles takes besides the triangle: the mesh's, filled in
+// before its submeshes, then the submesh's, before its triangles.
+typedef struct
+{
+    mesh_3d_emit_t emit;            // The submesh's.
+    mesh_3d_clip_t clip;
+    const mesh_t* mesh;
+    const sr_fixed_t* projected_positions;
+    const sr_fixed_t* normals;      // As lit (see render_mesh_to).
+    const light_t* light;
+    const material_t* material;     // The submesh's.
+    uint8_t outcodes;               // The planes some position of the mesh is outside of.
+} mesh_3d_clip_context_t;
+
+// A mesh's triangle that is outside one of the planes (outcode, a vertex's): its vertices
+// inside every plane assembled into their slots as render_mesh_to assembles them, so that
+// the triangle's edges still meet its neighbours' (one outside a plane never survives the
+// clipping; one behind the near plane can't be projected), then clipped. assembled has
+// a bit for each slot that holds its vertex already; the function returns it updated. Not
+// inlined, so that the triangle loop stays small.
+static MESH_3D_NOINLINE uint8_t clip_mesh_triangle(const mesh_3d_clip_context_t* context, const vertex_t* const v[3], const sr_fixed_t* const T[3], sr_fixed_t* const slot[3], uint8_t assembled, const uint8_t outcode[3])
+{
+#if MESH_3D_PROFILE_COUNTERS
+    ++mesh_3d_profile_counters.clipped;
+#endif
+    const mesh_3d_emit_t* emit = &context->emit;
+    const mesh_t* mesh = context->mesh;
+    const sr_fixed_t* normals = context->normals;
+    const light_t* light = context->light;
+    const material_t* material = context->material;
+    mesh_3d_clip_vertex_t triangle[3];
+    for (int k = 0; k < 3; ++k)
+    {
+        if (outcode[k] == 0 && (assembled & (1u << k)) == 0)
+        {
+            assemble_vertex(slot[k], v[k], mesh, context->projected_positions, normals, light, material);
+            assembled |= (uint8_t)(1u << k);
+        }
+        sr_fixed_t raw[MESH_3D_VERTEX_SIZE_ZRGBUV];
+        assemble_attributes(raw, v[k], mesh, normals, light, material, MESH_3D_ONE_OVER_Z_UNIT);
+        for (int c = 0; c < 3; ++c) { triangle[k].position[c] = T[k][c]; }
+        for (int c = 0; c < emit->vertex_size - MESH_3D_VERTEX_Z - 1; ++c) { triangle[k].attributes[c] = raw[MESH_3D_VERTEX_Z + 1 + c]; }
+        triangle[k].assembled = outcode[k] == 0 ? slot[k] : NULL;
+    }
+    clip_triangle(emit, &context->clip, triangle);
+    return assembled;
+}
+
+// A submesh's triangles, strip by strip: culled, their vertices assembled and emitted. With
+// clipping (a mesh with a position outside one of the planes), a triangle with a vertex
+// outside one is clipped first. Inlined twice: as it is into render_mesh_to for the meshes
+// that need no clipping, which are most of them; with clipping, into
+// emit_submesh_clipped, so that the checks and the calls clipping takes don't slow down
+// the others (on the ESP32 the triangle loop with them in it was 7% slower, even for
+// triangles that never reached them).
+static MESH_3D_ALWAYS_INLINE void emit_submesh(const mesh_3d_clip_context_t* context, const submesh_t* submesh, const sr_fixed_t* transformed_positions, bool draw, bool clipping)
+{
+    const mesh_3d_emit_t* emit = &context->emit;
+    const mesh_t* mesh = context->mesh;
+    const sr_fixed_t* projected_positions = context->projected_positions;
+    const sr_fixed_t* normals = context->normals;
+    const light_t* light = context->light;
+    const material_t* material = context->material;
+    SR_UNUSED(mesh);
+
+    for (uint16_t i = 0, j = 0; i < submesh->strip_lengths_count; ++i)
+    {
+        int strip_length = submesh->strip_lengths[i];
+        assert(strip_length >= 3);
+
+        assert(j < submesh->strips_count); const vertex_t* v0 = &submesh->strips[j++];
+        assert(j < submesh->strips_count); const vertex_t* v1 = &submesh->strips[j++];
+        assert(j < submesh->strips_count); const vertex_t* v2 = &submesh->strips[j];
+        bool odd = false;
+
+        // A triangle shares two vertices with the one before it in the strip. Each
+        // vertex keeps its assembled (lit) form in one of three slots for as long as
+        // it is part of the current triangle, so it is assembled once, and only if a
+        // triangle it belongs to gets drawn.
+        sr_fixed_t slots[3][MESH_3D_VERTEX_SIZE_ZRGBUV];
+        sr_fixed_t* s0 = slots[0];
+        sr_fixed_t* s1 = slots[1];
+        sr_fixed_t* s2 = slots[2];
+        bool assembled0 = false;
+        bool assembled1 = false;
+        bool assembled2 = false;
+
+        for (strip_length -= 3; strip_length >= 0; --strip_length)
+        {
+            assert(v0->position * MESH_3D_POSITION_SIZE < mesh->position_count);
+            const sr_fixed_t* V0 = &transformed_positions[v0->position * MESH_3D_POSITION_SIZE];
+            assert(v1->position * MESH_3D_POSITION_SIZE < mesh->position_count);
+            const sr_fixed_t* V1 = &transformed_positions[v1->position * MESH_3D_POSITION_SIZE];
+            assert(v2->position * MESH_3D_POSITION_SIZE < mesh->position_count);
+            const sr_fixed_t* V2 = &transformed_positions[v2->position * MESH_3D_POSITION_SIZE];
+
+#if MESH_3D_PROFILE_COUNTERS
+            ++mesh_3d_profile_counters.triangles;
+#endif
+            // Backface culling
+            if (front_facing(V0, V1, V2))
+            {
+#if MESH_3D_PROFILE_COUNTERS
+                ++mesh_3d_profile_counters.front_facing;
+#endif
+                // The planes the triangle's vertices are outside of, if the mesh has any
+                // outside one: inside all of them, the triangle is drawn as it is.
+                uint32_t outcodes = 0;
+                if (clipping)
+                {
+                    outcodes = clip_outcodes(V0, V1, V2, &projected_positions[v0->position * MESH_3D_POSITION_SIZE], &projected_positions[v1->position * MESH_3D_POSITION_SIZE],
+                        &projected_positions[v2->position * MESH_3D_POSITION_SIZE], context->clip.near_z);
+                }
+                if (outcodes == 0)
+                {
+                    if (!assembled0) { assemble_vertex(s0, v0, mesh, projected_positions, normals, light, material); assembled0 = true; }
+                    if (!assembled1) { assemble_vertex(s1, v1, mesh, projected_positions, normals, light, material); assembled1 = true; }
+                    if (!assembled2) { assemble_vertex(s2, v2, mesh, projected_positions, normals, light, material); assembled2 = true; }
+                    if (draw) { emit_triangle(emit, s0, s1, s2); }
+                }
+                else if ((outcodes & (outcodes >> 5) & (outcodes >> 10) & 0x1fu) == 0 && draw)
+                {
+                    const vertex_t* const v[3] = { v0, v1, v2 };
+                    const sr_fixed_t* const T[3] = { V0, V1, V2 };
+                    sr_fixed_t* const slot[3] = { s0, s1, s2 };
+                    const uint8_t outcode[3] = { (uint8_t)(outcodes & 0x1fu), (uint8_t)((outcodes >> 5) & 0x1fu), (uint8_t)(outcodes >> 10) };
+                    const uint8_t assembled = clip_mesh_triangle(context, v, T, slot,
+                        (uint8_t)((assembled0 ? 1u : 0u) | (assembled1 ? 2u : 0u) | (assembled2 ? 4u : 0u)), outcode);
+                    assembled0 = (assembled & 1u) != 0;
+                    assembled1 = (assembled & 2u) != 0;
+                    assembled2 = (assembled & 4u) != 0;
+                }
+            }
+
+            if (++j == submesh->strips_count) { break; }
+            // Tri-strip: each triangle is the previous two vertices plus the next one, with
+            // every other triangle's first two swapped to keep the winding consistent:
+            // s0 s1 s2, s2 s1 s3, s2 s3 s4, s4 s3 s5, ...
+            // The vertex that drops out hands its slot to the new one.
+            if (odd)
+            {
+                sr_fixed_t* free_slot = s1;
+                v1 = v2; s1 = s2; assembled1 = assembled2;
+                s2 = free_slot;
+            }
+            else
+            {
+                sr_fixed_t* free_slot = s0;
+                v0 = v2; s0 = s2; assembled0 = assembled2;
+                s2 = free_slot;
+            }
+            assembled2 = false;
+            odd = !odd;
+            v2 = &submesh->strips[j];
+        }
+    }
+}
+
+static MESH_3D_NOINLINE void emit_submesh_clipped(const mesh_3d_clip_context_t* context, const submesh_t* submesh, const sr_fixed_t* transformed_positions, bool draw)
+{
+    emit_submesh(context, submesh, transformed_positions, draw, true);
+}
+
 static MESH_3D_ALWAYS_INLINE void render_mesh_to(const triangle_list_t* list, triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera_t* camera, const light_t* light, const mesh_t* mesh, const transform_t* model)
 {
     assert(backbuffer != NULL);
@@ -2338,17 +2731,51 @@ static MESH_3D_ALWAYS_INLINE void render_mesh_to(const triangle_list_t* list, tr
     sr_fixed_t max_x = -SR_FIXED_MAX;
     sr_fixed_t max_y = -SR_FIXED_MAX;
 
+    // The near plane and the projection's scales, worked out once for the mesh. A position
+    // behind the near plane is counted (in behind) instead of projected.
+    assert(camera->projection.near > 0);
+    const sr_fixed_t near_z = -camera->projection.near;
+    const sr_fixed_t scale_x = camera_scale_x(camera);
+    const sr_fixed_t scale_y = camera_scale_y(camera);
+    uint32_t behind = 0;
+
     for (uint32_t i = 0; i < position_entries; i += MESH_3D_POSITION_SIZE)
     {
         sr_fixed_t* T = &transformed_positions[i];
         transform_point(T, &modelview, &mesh->positions[i]);
         sr_fixed_t* V = &projected_positions[i];
-        camera_project_point(V, camera, T);
+        if (T[2] > near_z)
+        {
+            // Behind the near plane, where it can't be projected: only ever clipped.
+            V[0] = V[1] = V[2] = 0;
+            ++behind;
+            continue;
+        }
+        camera_project_point(V, camera, scale_x, scale_y, T);
         // Update bounds (each test on its own: a vertex can lower the minimum and still be the maximum)
         if (V[0] < min_x) { min_x = V[0]; }
         if (V[0] > max_x) { max_x = V[0]; }
         if (V[1] < min_y) { min_y = V[1]; }
         if (V[1] > max_y) { max_y = V[1]; }
+    }
+    // Every position behind the near plane: nothing to draw.
+    if (behind * MESH_3D_POSITION_SIZE == position_entries) { return; }
+    // The planes some position is outside of (see clip_outcode): the near plane if one is
+    // behind it, then the guard band's sides, from the bounds.
+    uint8_t outcodes_any = behind != 0 ? MESH_3D_CLIP_NEAR : 0;
+    if (min_x < -MESH_3D_GUARD_BAND) { outcodes_any |= MESH_3D_CLIP_LEFT; }
+    if (max_x > MESH_3D_GUARD_BAND) { outcodes_any |= MESH_3D_CLIP_RIGHT; }
+    if (min_y < -MESH_3D_GUARD_BAND) { outcodes_any |= MESH_3D_CLIP_TOP; }
+    if (max_y > MESH_3D_GUARD_BAND) { outcodes_any |= MESH_3D_CLIP_BOTTOM; }
+
+    // With a position behind the near plane, the projected bounds say nothing about where
+    // the clipped triangles go: take the whole scissor, clipped.
+    if (behind != 0)
+    {
+        min_x = SR_INT32_TO_FIXED(backbuffer->scissor_x0 - 1);
+        min_y = SR_INT32_TO_FIXED(backbuffer->scissor_y0 - 1);
+        max_x = SR_INT32_TO_FIXED(backbuffer->scissor_x1 + 2);
+        max_y = SR_INT32_TO_FIXED(backbuffer->scissor_y1 + 2);
     }
 
     // The pixels the mesh can touch: [left, right) x [top, bottom)
@@ -2423,6 +2850,17 @@ static MESH_3D_ALWAYS_INLINE void render_mesh_to(const triangle_list_t* list, tr
     if (mesh_3d_profile_stage == mesh_3d_profile_transform) { return; }
 #endif
 
+    mesh_3d_clip_context_t clip_context;
+    clip_context.clip.camera = camera;
+    clip_context.clip.near_z = near_z;
+    clip_context.clip.scale_x = scale_x;
+    clip_context.clip.scale_y = scale_y;
+    clip_context.mesh = mesh;
+    clip_context.projected_positions = projected_positions;
+    clip_context.normals = lit_normals;
+    clip_context.light = light;
+    clip_context.outcodes = outcodes_any;
+
     for (uint16_t submesh_index = 0; submesh_index < mesh->submeshes_count; ++submesh_index)
     {
         const submesh_t* submesh = &mesh->submeshes[submesh_index];
@@ -2451,7 +2889,6 @@ static MESH_3D_ALWAYS_INLINE void render_mesh_to(const triangle_list_t* list, tr
         // With a list, the submesh's triangles go into a batch of their own, which records
         // what drawing them takes. It is kept by its offset, as the list's block can move.
         size_t batch_offset = 0;
-        const size_t triangle_bytes = TRIANGLE_LIST_TRIANGLE_BYTES(vertex_size);
         if (list != NULL && draw)
         {
             uint8_t* room = triangle_list_reserve(list, segment, TRIANGLE_LIST_ALIGN(sizeof(triangle_list_batch_t)));
@@ -2465,91 +2902,19 @@ static MESH_3D_ALWAYS_INLINE void render_mesh_to(const triangle_list_t* list, tr
             batch_offset = segment->size;
             segment->size += TRIANGLE_LIST_ALIGN(sizeof(triangle_list_batch_t));
         }
+        const mesh_3d_emit_t emit = { list, segment, backbuffer, &context, interpolate_scanline, batch_offset, checked, vertex_size };
+        clip_context.emit = emit;
+        clip_context.material = material;
 
-        for (uint16_t i = 0, j = 0; i < submesh->strip_lengths_count; ++i)
+        if (clip_context.outcodes != 0)
         {
-            int strip_length = submesh->strip_lengths[i];
-            assert(strip_length >= 3);
-
-            assert(j < submesh->strips_count); const vertex_t* v0 = &submesh->strips[j++];
-            assert(j < submesh->strips_count); const vertex_t* v1 = &submesh->strips[j++];
-            assert(j < submesh->strips_count); const vertex_t* v2 = &submesh->strips[j];
-            bool odd = false;
-
-            // A triangle shares two vertices with the one before it in the strip. Each
-            // vertex keeps its assembled (lit) form in one of three slots for as long as
-            // it is part of the current triangle, so it is assembled once, and only if a
-            // triangle it belongs to gets drawn.
-            sr_fixed_t slots[3][MESH_3D_VERTEX_SIZE_ZRGBUV];
-            sr_fixed_t* s0 = slots[0];
-            sr_fixed_t* s1 = slots[1];
-            sr_fixed_t* s2 = slots[2];
-            bool assembled0 = false;
-            bool assembled1 = false;
-            bool assembled2 = false;
-
-            for (strip_length -= 3; strip_length >= 0; --strip_length)
-            {
-                assert(v0->position * MESH_3D_POSITION_SIZE < mesh->position_count);
-                const sr_fixed_t* V0 = &transformed_positions[v0->position * MESH_3D_POSITION_SIZE];
-                assert(v1->position * MESH_3D_POSITION_SIZE < mesh->position_count);
-                const sr_fixed_t* V1 = &transformed_positions[v1->position * MESH_3D_POSITION_SIZE];
-                assert(v2->position * MESH_3D_POSITION_SIZE < mesh->position_count);
-                const sr_fixed_t* V2 = &transformed_positions[v2->position * MESH_3D_POSITION_SIZE];
-
-#if MESH_3D_PROFILE_COUNTERS
-                ++mesh_3d_profile_counters.triangles;
-#endif
-                // Backface culling
-                if (front_facing(V0, V1, V2))
-                {
-#if MESH_3D_PROFILE_COUNTERS
-                    ++mesh_3d_profile_counters.front_facing;
-#endif
-                    if (!assembled0) { assemble_vertex(s0, v0, mesh, projected_positions, lit_normals, light, material); assembled0 = true; }
-                    if (!assembled1) { assemble_vertex(s1, v1, mesh, projected_positions, lit_normals, light, material); assembled1 = true; }
-                    if (!assembled2) { assemble_vertex(s2, v2, mesh, projected_positions, lit_normals, light, material); assembled2 = true; }
-
-                    if (draw && list == NULL)
-                    {
-                        sr_interpolate_triangle(backbuffer, checked, vertex_size, s0, s1, s2, interpolate_scanline, (sr_handle_t){ .ptr = (void*)&context });
-                    }
-                    else if (draw)
-                    {
-                        uint8_t* room = triangle_list_reserve(list, segment, triangle_bytes);
-                        const uint32_t offset = (uint32_t)segment->size;
-                        // Set up once here (dropping a triangle that would draw nothing)
-                        // rather than in each band it is drawn in.
-                        if (room != NULL && sr_set_up_triangle((sr_fixed_t*)room, vertex_size, s0, s1, s2) &&
-                            (list->bands == 1 || triangle_list_add_bands(list, segment, offset, (uint32_t)batch_offset, s0, s1, s2)))
-                        {
-                            segment->size += triangle_bytes;
-                            ++((triangle_list_batch_t*)(segment->data + batch_offset))->triangles;
-                        }
-                    }
-                }
-
-                if (++j == submesh->strips_count) { break; }
-                // Tri-strip: each triangle is the previous two vertices plus the next one, with
-                // every other triangle's first two swapped to keep the winding consistent:
-                // s0 s1 s2, s2 s1 s3, s2 s3 s4, s4 s3 s5, ...
-                // The vertex that drops out hands its slot to the new one.
-                if (odd)
-                {
-                    sr_fixed_t* free_slot = s1;
-                    v1 = v2; s1 = s2; assembled1 = assembled2;
-                    s2 = free_slot;
-                }
-                else
-                {
-                    sr_fixed_t* free_slot = s0;
-                    v0 = v2; s0 = s2; assembled0 = assembled2;
-                    s2 = free_slot;
-                }
-                assembled2 = false;
-                odd = !odd;
-                v2 = &submesh->strips[j];
-            }
+            emit_submesh_clipped(&clip_context, submesh, transformed_positions, draw);
+        }
+        else
+        {
+            // A copy whose address isn't taken, so that it can live in registers.
+            const mesh_3d_clip_context_t context_copy = clip_context;
+            emit_submesh(&context_copy, submesh, transformed_positions, draw, false);
         }
 
         if (list != NULL && draw)
@@ -2602,8 +2967,8 @@ static MESH_3D_ALWAYS_INLINE void render_mesh_to(const triangle_list_t* list, tr
                         (V0[2] + V1[2] + V2[2]) / 3
                     };
                     sr_fixed_t VN[3] = { V[0] + N0[0], V[1] + N0[1], V[2] + N0[2] };
-                    camera_project_point(V, camera, V);
-                    camera_project_point(VN, camera, VN);
+                    camera_project_point(V, camera, clip_context.clip.scale_x, clip_context.clip.scale_y, V);
+                    camera_project_point(VN, camera, clip_context.clip.scale_x, clip_context.clip.scale_y, VN);
 
                     int16_t x0 = SR_FIXED_TO_INT32(V[0]);
                     int16_t y0 = SR_FIXED_TO_INT32(V[1]);
