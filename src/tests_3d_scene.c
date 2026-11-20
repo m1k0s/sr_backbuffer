@@ -266,7 +266,8 @@ static void box_mesh(mesh_t* mesh, submesh_t* submesh, const material_t* materia
 // coordinates and the sand runs on without a seam. The outer cells reach FLOOR_TUCK under
 // the walls: the walls' edges along the floor have fewer vertices than the floor's, so the
 // two don't rasterise to the same pixels, and the walls, drawn over the floor, cover the
-// overlap instead of leaving cracks.
+// overlap instead of leaving cracks. The nearest row runs on under the camera and behind
+// it, where it is clipped against the near plane.
 //
 // The floor isn't lit when it is drawn (MESH_3D_TEXTURE_REPLACE): the lighting a game would
 // have baked, a bright path down the middle that darkens towards the edges and the back
@@ -274,10 +275,11 @@ static void box_mesh(mesh_t* mesh, submesh_t* submesh, const material_t* materia
 // brightnesses, and each cell takes the one nearest its own (a submesh per band).
 
 #define FLOOR_COLUMNS 12    // x from -9 to 9, the walls' inner faces
-#define FLOOR_ROWS 10       // z from 3 to -12, the back wall's face
+#define FLOOR_ROWS 11       // z from 4.5, behind the camera, to -12, the back wall's face
+#define FLOOR_ROWS_BEHIND 1 // the rows nearer than z = 3, the side walls' near ends
 #define FLOOR_CELL SCENE_FIXED(1.5f)
 #define FLOOR_X0 (-(FLOOR_COLUMNS / 2) * FLOOR_CELL)
-#define FLOOR_Z0 SCENE_FIXED(3.0f)    // the near edge; rows run towards -z
+#define FLOOR_Z0 SCENE_FIXED(4.5f)    // the near edge; rows run towards -z
 #define FLOOR_TUCK SCENE_FIXED(0.25f)  // how far the floor reaches under the walls
 #define FLOOR_BANDS 4
 
@@ -285,12 +287,17 @@ static void box_mesh(mesh_t* mesh, submesh_t* submesh, const material_t* materia
 // from above) and its warm tint applied when the textures are made.
 static const int32_t floor_band_brightness[FLOOR_BANDS] = { 90, 140, 195, 250 };
 
-static sr_fixed_t floor_positions[(FLOOR_COLUMNS + 1) * (FLOOR_ROWS + 1) * 3];
+// The positions, strips and strip lengths are allocated (in PSRAM, on the ESP32): as static
+// arrays they took over 5 KB of the internal RAM the frame buffer needs.
+#define FLOOR_POSITION_ENTRIES ((FLOOR_COLUMNS + 1) * (FLOOR_ROWS + 1) * 3)
+#define FLOOR_STRIP_VERTICES (FLOOR_ROWS * FLOOR_COLUMNS * 4)
+#define FLOOR_STRIPS (FLOOR_ROWS * FLOOR_COLUMNS)
+static sr_fixed_t* floor_positions;
 static const sr_fixed_t floor_normals[3] = { 0, SR_FIXED_1, 0 };
 #define FLOOR_TEXCOORDS_SCALE 16 // above FLOOR_COLUMNS, and a power of two, so that each column's u is exact
 static uint16_t floor_texcoords[(FLOOR_COLUMNS + 1) * 2 * 2];  // { u, v } for each column, v 0 then 1
-static vertex_t floor_strips[FLOOR_ROWS * FLOOR_COLUMNS * 4];
-static uint16_t floor_strip_lengths[FLOOR_ROWS * FLOOR_COLUMNS];
+static vertex_t* floor_strips;
+static uint16_t* floor_strip_lengths;
 static submesh_t floor_submeshes[FLOOR_BANDS];
 
 // The baked brightness at a grid vertex, in 1/256ths: the path, the falloff with distance
@@ -305,8 +312,13 @@ static int32_t floor_brightness(int32_t column, int32_t row)
     return brightness > 256 ? 256 : brightness;
 }
 
-static void floor_initialize(void)
+static void floor_initialize(sr_allocator_t allocator)
 {
+    floor_positions = (sr_fixed_t*)allocator.allocate(allocator.data, sizeof(*floor_positions) * FLOOR_POSITION_ENTRIES);
+    floor_strips = (vertex_t*)allocator.allocate(allocator.data, sizeof(*floor_strips) * FLOOR_STRIP_VERTICES);
+    floor_strip_lengths = (uint16_t*)allocator.allocate(allocator.data, sizeof(*floor_strip_lengths) * FLOOR_STRIPS);
+    assert(floor_positions != NULL && floor_strips != NULL && floor_strip_lengths != NULL);
+
     for (int32_t row = 0; row <= FLOOR_ROWS; ++row)
     {
         for (int32_t column = 0; column <= FLOOR_COLUMNS; ++column)
@@ -328,7 +340,9 @@ static void floor_initialize(void)
     {
         for (int32_t column = 0; column < FLOOR_COLUMNS; ++column)
         {
-            const int32_t brightness = (floor_brightness(column, row) + floor_brightness(column + 1, row) + floor_brightness(column, row + 1) + floor_brightness(column + 1, row + 1)) / 4;
+            // Counted from z = 3, so that the rows behind it don't move the others' bands.
+            const int32_t r = row - FLOOR_ROWS_BEHIND;
+            const int32_t brightness = (floor_brightness(column, r) + floor_brightness(column + 1, r) + floor_brightness(column, r + 1) + floor_brightness(column + 1, r + 1)) / 4;
             uint8_t best = 0;
             for (uint8_t b = 1; b < FLOOR_BANDS; ++b)
             {
@@ -372,8 +386,8 @@ static void floor_initialize(void)
                         const int32_t r = row + k;
                         v->position = (uint16_t)(r * (FLOOR_COLUMNS + 1) + c);
                         v->normal = 0;
-                        // u is the column, v flips each row.
-                        v->texcoord0 = (uint16_t)(c * 2 + (r & 1));
+                        // u is the column, v flips each row (counted from z = 3 too).
+                        v->texcoord0 = (uint16_t)(c * 2 + ((r + FLOOR_ROWS_BEHIND) & 1));
                         v->color = 0;
                         ++v;
                     }
@@ -394,7 +408,7 @@ static void floor_mesh(mesh_t* mesh, const material_t* materials)
         floor_submeshes[b].material = &materials[b];
     }
     mesh->positions = floor_positions;
-    mesh->position_count = sizeof(floor_positions) / sizeof(*floor_positions);
+    mesh->position_count = FLOOR_POSITION_ENTRIES;
     mesh->normals = floor_normals;
     mesh->normal_count = sizeof(floor_normals) / sizeof(*floor_normals);
     mesh->texcoords0 = floor_texcoords;
@@ -500,10 +514,9 @@ static void bush_mesh(mesh_t* mesh, submesh_t* submesh, const material_t* materi
 // the join instead of leaving cracks. The sky is drawn first, with no depth, so it only
 // costs pixels where it shows: in the usual view the quads are off the top of the screen.
 // Each quad is a strip (bottom left, bottom right, top left, top right, as seen from inside
-// the room), which winds counter-clockwise towards the camera. Like everything here, every
-// vertex has to be in front of the camera (there is no near-plane clipping) wherever
-// test_3d_scene lets it go: the camera looks down, so a vertex high up and close to it can
-// be behind it. That limits how high the sky reaches and how near the side quads come.
+// the room), which winds counter-clockwise towards the camera. (How high the sky reaches and
+// how near the side quads come were set when every vertex had to stay in front of the
+// camera, before triangles were clipped against the near plane.)
 
 #define S(f) SCENE_FIXED(f)
 
@@ -724,7 +737,7 @@ void test_3d_scene_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixe
         sky.depth_mode = MESH_3D_DEPTH_TEST_OFF | MESH_3D_DEPTH_WRITE_OFF;
 
         box_initialize();
-        floor_initialize();
+        floor_initialize(allocator);
         bush_initialize();
         sky_mesh(&sky_quads, &sky_submesh, &sky);
         floor_mesh(&floor, sand);
@@ -743,11 +756,11 @@ void test_3d_scene_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixe
     const sr_fixed_t units_per_pixel = SR_FIXED_DIV(SCENE_FIXED(2.0f), camera.half_height);
     sr_fixed_t camera_x = -SR_FIXED_MUL(ox, units_per_pixel);
     sr_fixed_t camera_y = SCENE_FIXED(2.3f) + SR_FIXED_MUL(oy, units_per_pixel);
-    // It stays within 4 units of the middle and from 1 to 9 units up. There the room and the
-    // sky cover the screen (further to the side it would see past the side walls' near ends,
-    // and lower down past the floor's) and every vertex is in front of it.
+    // It stays within 4 units of the middle and from 0.5 to 9 units up. There the room and the
+    // sky cover the screen: further to the side it would see past the side walls' near ends.
+    // Low down, the floor runs on under it and is clipped against the near plane.
     if (camera_x < SCENE_FIXED(-4.0f)) { camera_x = SCENE_FIXED(-4.0f); } else if (camera_x > SCENE_FIXED(4.0f)) { camera_x = SCENE_FIXED(4.0f); }
-    if (camera_y < SCENE_FIXED(1.0f)) { camera_y = SCENE_FIXED(1.0f); } else if (camera_y > SCENE_FIXED(9.0f)) { camera_y = SCENE_FIXED(9.0f); }
+    if (camera_y < SCENE_FIXED(0.5f)) { camera_y = SCENE_FIXED(0.5f); } else if (camera_y > SCENE_FIXED(9.0f)) { camera_y = SCENE_FIXED(9.0f); }
     transform_t placement;
     transform_identity(&placement);
     transform_translate(&placement, camera_x, camera_y, SCENE_FIXED(4.0f));
