@@ -631,12 +631,15 @@ static const scene_placement_t scene_bushes[] = {
 
 #undef S
 
-// The triangles test_3d_scene_prepare prepares, for test_3d_scene_draw to draw.
+// The triangles test_3d_scene_prepare prepares for test_3d_scene_draw to draw.
 static triangle_list_t* scene_triangles = NULL;
+// The bands they are drawn in.
+static uint16_t scene_bands = 0;
 
-void test_3d_scene_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy)
+void test_3d_scene_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy, uint16_t band_count)
 {
     assert(backbuffer != NULL);
+    assert(band_count >= 1);
 
     static camera_t camera = { 0 };
     static z_buffer_t* z_buffer = NULL;
@@ -649,8 +652,6 @@ void test_3d_scene_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixe
     {
         z_buffer = z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->allocator);
         assert(z_buffer != NULL);
-        scene_triangles = triangle_list_create(backbuffer->allocator);
-        assert(scene_triangles != NULL);
 
         camera.half_width = SR_INT32_TO_FIXED(backbuffer->width) >> 1;
         camera.half_height = SR_INT32_TO_FIXED(backbuffer->height) >> 1;
@@ -729,7 +730,14 @@ void test_3d_scene_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixe
     // Only the z-buffer's segment masks: test_3d_scene_draw does the rest of the clearing.
     z_buffer_clear(z_buffer);
 
-    // A list that wasn't drawn starts again.
+    // A new list for a new number of bands; a list that wasn't drawn starts again.
+    if (scene_triangles == NULL || band_count != scene_bands)
+    {
+        triangle_list_destroy(scene_triangles);
+        scene_triangles = triangle_list_create(backbuffer->allocator, band_count);
+        assert(scene_triangles != NULL);
+        scene_bands = band_count;
+    }
     triangle_list_clear(scene_triangles);
 
     // The scene covers the whole screen, so it needs no clear: the sky, floor and walls
@@ -753,17 +761,17 @@ void test_3d_scene_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixe
     scene_prepare(list, backbuffer, z_buffer, &camera, &light, &pillar, scene_pillars, sizeof(scene_pillars) / sizeof(*scene_pillars));
 }
 
-void test_3d_scene_draw(sr_backbuffer_t* backbuffer)
+void test_3d_scene_draw(sr_backbuffer_t* backbuffer, sr_run_parallel_t run)
 {
     assert(backbuffer != NULL);
     if (scene_triangles != NULL)
     {
-        draw_triangle_list(scene_triangles, backbuffer);
+        draw_triangle_list(scene_triangles, backbuffer, run);
     }
 }
 
 void test_3d_scene(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy)
 {
-    test_3d_scene_prepare(backbuffer, sina, cosa, ox, oy);
-    test_3d_scene_draw(backbuffer);
+    test_3d_scene_prepare(backbuffer, sina, cosa, ox, oy, 1);
+    test_3d_scene_draw(backbuffer, NULL);
 }

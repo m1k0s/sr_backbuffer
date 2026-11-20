@@ -330,7 +330,7 @@ static void perf_op_3d_clipped(sr_backbuffer_t* backbuffer, uint16_t i)
 }
 static void perf_op_3d_scene(sr_backbuffer_t* backbuffer, uint16_t i) { SR_UNUSED(i); test_3d_scene(backbuffer, perf_sina, perf_cosa, 0, 0); }
 // The part of test_3d_scene that draws nothing, which can overlap the last frame being sent.
-static void perf_op_3d_scene_prepare(sr_backbuffer_t* backbuffer, uint16_t i) { SR_UNUSED(i); test_3d_scene_prepare(backbuffer, perf_sina, perf_cosa, 0, 0); }
+static void perf_op_3d_scene_prepare(sr_backbuffer_t* backbuffer, uint16_t i) { SR_UNUSED(i); test_3d_scene_prepare(backbuffer, perf_sina, perf_cosa, 0, 0, 1); }
 
 static z_buffer_t* perf_z_buffer;
 
@@ -443,7 +443,7 @@ static bool perf_grid_initialize(sr_backbuffer_t* backbuffer)
     perf_grid_camera.half_height = SR_INT32_TO_FIXED(backbuffer->height) >> 1;
     perspective_projection_matrix_init(&perf_grid_camera.projection, SR_FLOAT_TO_FIXED(50.0f), SR_FIXED_DIV(perf_grid_camera.half_width, perf_grid_camera.half_height), SR_FLOAT_TO_FIXED(0.3f), SR_FLOAT_TO_FIXED(30.0f));
 
-    perf_grid_triangles = triangle_list_create(backbuffer->allocator);
+    perf_grid_triangles = triangle_list_create(backbuffer->allocator, 1);
     return perf_grid_triangles != NULL;
 }
 
@@ -619,7 +619,7 @@ static void perf_op_present_overlapped(sr_backbuffer_t* backbuffer, uint16_t i)
 {
     SR_UNUSED(i);
     sr_display_present(perf_display);
-    test_3d_scene_prepare(backbuffer, perf_sina, perf_cosa, 0, 0);
+    test_3d_scene_prepare(backbuffer, perf_sina, perf_cosa, 0, 0, 1);
     sr_display_wait(perf_display);
 }
 
@@ -628,9 +628,9 @@ static void perf_op_present_overlapped(sr_backbuffer_t* backbuffer, uint16_t i)
 static void perf_op_frame_3d_scene(sr_backbuffer_t* backbuffer, uint16_t i)
 {
     SR_UNUSED(i);
-    test_3d_scene_prepare(backbuffer, perf_sina, perf_cosa, 0, 0);
+    test_3d_scene_prepare(backbuffer, perf_sina, perf_cosa, 0, 0, 1);
     sr_display_wait(perf_display);
-    test_3d_scene_draw(backbuffer);
+    test_3d_scene_draw(backbuffer, NULL);
     sr_display_present(perf_display);
 }
 

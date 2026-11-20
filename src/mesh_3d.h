@@ -420,15 +420,25 @@ void render_mesh(sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera
  *  vertices, in a block grown through the list's allocator as needed (a few tens of KB for
  *  a scene of a few thousand vertices); none of render_mesh()'s scratch data is needed
  *  after prepare_mesh() returns.
+ *
+ *  A list can also be drawn in horizontal bands of rows, on several threads at once: bands
+ *  write disjoint rows of the backbuffer and the z-buffer, each drawing its triangles in
+ *  the order they were prepared, so the pixels are the same however many bands or threads
+ *  there are. prepare_mesh() sorts each triangle into the bands its rows can fall in (as a
+ *  tiling GPU bins them), so a band only looks at its own triangles; one that crosses bands
+ *  is set up in each. More bands than threads even out the load (the rows aren't equally
+ *  costly), at the cost of setting up more triangles more than once.
  */
 typedef struct triangle_list_t triangle_list_t;
 
 /**
  *  Creates an empty triangle list.
- *  @param allocator    the allocator for the list and the block its triangles are kept in.
+ *  @param allocator    the allocator for the list and the blocks its triangles and bands are kept in.
+ *  @param bands        how many bands of rows to draw it in (at least 1): the rows of the
+ *                      backbuffer's scissor when the first mesh is prepared, split evenly.
  *  @return the list, or NULL if it could not be allocated.
  */
-triangle_list_t* triangle_list_create(sr_allocator_t allocator);
+triangle_list_t* triangle_list_create(sr_allocator_t allocator, uint16_t bands);
 
 /**
  *  Destroys a triangle list.
@@ -461,11 +471,15 @@ void prepare_mesh(triangle_list_t* list, sr_backbuffer_t* backbuffer, z_buffer_t
 
 /**
  *  Draws a triangle list's triangles, in the order they were prepared, with the pixels
- *  render_mesh() would have drawn, and empties the list.
+ *  render_mesh() would have drawn, then empties the list. A list with more than one band is
+ *  drawn a band at a time, through run if it is given (bands then run at the same time), or
+ *  in turn on the calling thread. Profiling builds (MESH_3D_PROFILE, MESH_3D_PROFILE_COUNTERS)
+ *  always draw on the calling thread, as their counts aren't safe to update from several.
  *  @param list         the list.
- *  @param backbuffer   the target pixmap the list was prepared for.
+ *  @param backbuffer   the target pixmap the list was prepared for, with the same scissor.
+ *  @param run          runs the bands' jobs, on several threads if it has them; or NULL.
  */
-void draw_triangle_list(triangle_list_t* list, sr_backbuffer_t* backbuffer);
+void draw_triangle_list(triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_run_parallel_t run);
 
 /**
  *  1 to build render_mesh() with staged profiling: it can be stopped after any stage, so that
@@ -1831,16 +1845,36 @@ static sr_fixed_t* mesh_scratch_reserve(size_t size, sr_allocator_t allocator)
     return buffer;
 }
 
+// A triangle's place in the bands (lists with more than one): its offset in the list's data,
+// its batch's offset and the first and last bands its rows can fall in.
+typedef struct
+{
+    uint32_t triangle;
+    uint32_t batch;
+    uint16_t first;
+    uint16_t last;
+} triangle_list_entry_t;
+
 struct triangle_list_t
 {
-    uint8_t* data;              // Batches, back to back: a triangle_list_batch_t, then its triangles.
-    size_t size;                // Bytes used.
-    size_t capacity;            // Bytes allocated.
+    uint8_t* data;                      // Batches, back to back: a triangle_list_batch_t, then its triangles.
+    size_t size;                        // Bytes used.
+    size_t capacity;                    // Bytes allocated.
+    uint16_t bands;                     // How many bands the rows are drawn in.
+    int16_t band_y0;                    // The first row banded: the scissor's top at the first prepare_mesh.
+    int16_t band_rows;                  // How many rows are banded: the scissor's height then.
+    triangle_list_entry_t* entries;     // With bands > 1, each triangle's bands, in list order.
+    size_t entry_count;
+    size_t entry_capacity;              // In entries.
+    uint32_t* band_start;               // bands + 1 of them: where each band's triangles start in band_index.
+    uint32_t* band_cursor;              // bands of them, for filling band_index.
+    uint32_t* band_index;               // The triangles' entries, band by band, in list order within each.
+    size_t band_index_capacity;         // In offsets.
     sr_allocator_t allocator;
 };
 
 // A submesh's front-facing triangles in a triangle list: what sr_interpolate_triangle is given
-// for each, then the triangles (3 * vertex_size sr_fixed_t each).
+// for each, then the triangles' vertices (3 * vertex_size sr_fixed_t each).
 typedef struct
 {
     interpolation_context_t context;
@@ -1853,72 +1887,235 @@ typedef struct
 // Batches start on an 8-byte boundary, which suits their pointers on any target.
 #define TRIANGLE_LIST_ALIGN(n) (((size_t)(n) + 7) & ~(size_t)7)
 
-triangle_list_t* triangle_list_create(sr_allocator_t allocator)
+// The bytes a triangle takes in a batch of the given vertex size.
+#define TRIANGLE_LIST_TRIANGLE_BYTES(vertex_size) (sizeof(sr_fixed_t) * 3 * (size_t)(vertex_size))
+
+// block grown to hold needed bytes, keeping the used ones (or NULL, leaving block as it is,
+// if it can't be): doubling, from at least minimum bytes.
+static void* triangle_list_grow(sr_allocator_t allocator, void* block, size_t used, size_t* capacity, size_t needed, size_t minimum)
+{
+    if (needed <= *capacity) { return block; }
+    size_t grown = *capacity * 2;
+    if (grown < needed) { grown = needed; }
+    if (grown < minimum) { grown = minimum; }
+    void* bigger = allocator.allocate(allocator.data, grown);
+    if (bigger == NULL) { return NULL; }
+    if (block != NULL)
+    {
+        memcpy(bigger, block, used);
+        allocator.free(allocator.data, block);
+    }
+    *capacity = grown;
+    return bigger;
+}
+
+triangle_list_t* triangle_list_create(sr_allocator_t allocator, uint16_t bands)
 {
     assert(allocator.allocate != NULL);
+    assert(bands >= 1);
     triangle_list_t* list = (triangle_list_t*)allocator.allocate(allocator.data, sizeof(triangle_list_t));
     if (list == NULL) { return NULL; }
-    list->data = NULL;
-    list->size = 0;
-    list->capacity = 0;
+    memset(list, 0, sizeof(*list));
     list->allocator = allocator;
+    list->bands = bands;
+    if (bands > 1)
+    {
+        list->band_start = (uint32_t*)allocator.allocate(allocator.data, sizeof(uint32_t) * ((size_t)bands * 2 + 1));
+        if (list->band_start == NULL)
+        {
+            allocator.free(allocator.data, list);
+            return NULL;
+        }
+        list->band_cursor = list->band_start + bands + 1;
+    }
     return list;
 }
 
 void triangle_list_destroy(triangle_list_t* list)
 {
     if (list == NULL) { return; }
-    assert(list->allocator.free != NULL);
-    if (list->data != NULL) { list->allocator.free(list->allocator.data, list->data); }
-    list->allocator.free(list->allocator.data, list);
+    sr_allocator_t allocator = list->allocator;
+    assert(allocator.free != NULL);
+    if (list->data != NULL) { allocator.free(allocator.data, list->data); }
+    if (list->entries != NULL) { allocator.free(allocator.data, list->entries); }
+    if (list->band_start != NULL) { allocator.free(allocator.data, list->band_start); }
+    if (list->band_index != NULL) { allocator.free(allocator.data, list->band_index); }
+    allocator.free(allocator.data, list);
 }
 
 void triangle_list_clear(triangle_list_t* list)
 {
     assert(list != NULL);
     list->size = 0;
+    list->entry_count = 0;
 }
 
 // Room for bytes more at the end of the list (not yet counted in its size), or NULL if its
 // block can't grow to hold them. Growing moves the block, so batches are kept by offset.
 static uint8_t* triangle_list_reserve(triangle_list_t* list, size_t bytes)
 {
-    if (list->size + bytes > list->capacity)
-    {
-        size_t capacity = list->capacity * 2;
-        if (capacity < list->size + bytes) { capacity = list->size + bytes; }
-        if (capacity < 4096) { capacity = 4096; }
-        uint8_t* data = (uint8_t*)list->allocator.allocate(list->allocator.data, capacity);
-        if (data == NULL) { return NULL; }
-        if (list->data != NULL)
-        {
-            memcpy(data, list->data, list->size);
-            list->allocator.free(list->allocator.data, list->data);
-        }
-        list->data = data;
-        list->capacity = capacity;
-    }
+    uint8_t* data = (uint8_t*)triangle_list_grow(list->allocator, list->data, list->size, &list->capacity, list->size + bytes, 4096);
+    if (data == NULL) { return NULL; }
+    list->data = data;
     return list->data + list->size;
 }
 
-void draw_triangle_list(triangle_list_t* list, sr_backbuffer_t* backbuffer)
+// The first row of a band (band == bands gives the row after the last band).
+static int32_t triangle_list_band_top(const triangle_list_t* list, uint32_t band)
+{
+    return list->band_y0 + (int32_t)((uint32_t)list->band_rows * band / list->bands);
+}
+
+// The band a row (within the banded rows) falls in.
+static uint16_t triangle_list_band_of(const triangle_list_t* list, int32_t row)
+{
+    uint32_t band = (uint32_t)(row - list->band_y0) * list->bands / (uint32_t)list->band_rows;
+    if (band >= list->bands) { band = list->bands - 1u; }
+    while (band + 1 < list->bands && triangle_list_band_top(list, band + 1) <= row) { ++band; }
+    while (band > 0 && triangle_list_band_top(list, band) > row) { --band; }
+    return (uint16_t)band;
+}
+
+// Adds the bands of the triangle at offset, in the batch at batch (its vertices v0, v1, v2), to
+// the list, or returns false if there's no room. A triangle wholly above or below the banded
+// rows has none.
+static bool triangle_list_add_bands(triangle_list_t* list, uint32_t offset, uint32_t batch, const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2)
+{
+    // The rows it can touch: it covers the scanlines from ceil(top) up to, but not including,
+    // ceil(bottom), which are among floor(top) to floor(bottom).
+    sr_fixed_t y_min = v0[1];
+    sr_fixed_t y_max = v0[1];
+    if (v1[1] < y_min) { y_min = v1[1]; } else if (v1[1] > y_max) { y_max = v1[1]; }
+    if (v2[1] < y_min) { y_min = v2[1]; } else if (v2[1] > y_max) { y_max = v2[1]; }
+    int32_t top = SR_FIXED_TO_INT32(y_min);
+    int32_t bottom = SR_FIXED_TO_INT32(y_max);
+    const int32_t last_row = list->band_y0 + list->band_rows - 1;
+    if (bottom < list->band_y0 || top > last_row) { return true; }
+    if (top < list->band_y0) { top = list->band_y0; }
+    if (bottom > last_row) { bottom = last_row; }
+
+    triangle_list_entry_t* entries = (triangle_list_entry_t*)triangle_list_grow(list->allocator, list->entries,
+        sizeof(triangle_list_entry_t) * list->entry_count, &list->entry_capacity, sizeof(triangle_list_entry_t) * (list->entry_count + 1),
+        sizeof(triangle_list_entry_t) * 256);
+    if (entries == NULL) { return false; }
+    list->entries = entries;
+    triangle_list_entry_t* entry = &list->entries[list->entry_count++];
+    entry->triangle = offset;
+    entry->batch = batch;
+    entry->first = triangle_list_band_of(list, top);
+    entry->last = triangle_list_band_of(list, bottom);
+    return true;
+}
+
+// Sorts the triangles into their bands (a counting sort, so each band keeps them in list
+// order), or returns false if there's no room for that.
+static bool triangle_list_sort_bands(triangle_list_t* list)
+{
+    const uint16_t bands = list->bands;
+    uint32_t* start = list->band_start;
+    for (uint32_t band = 0; band <= bands; ++band) { start[band] = 0; }
+    for (size_t i = 0; i < list->entry_count; ++i)
+    {
+        const triangle_list_entry_t* entry = &list->entries[i];
+        for (uint32_t band = entry->first; band <= entry->last; ++band) { ++start[band + 1]; }
+    }
+    for (uint32_t band = 0; band < bands; ++band) { start[band + 1] += start[band]; }
+
+    const size_t total = start[bands];
+    size_t capacity_bytes = list->band_index_capacity * sizeof(uint32_t);
+    uint32_t* index = (uint32_t*)triangle_list_grow(list->allocator, list->band_index, 0, &capacity_bytes, total * sizeof(uint32_t), 256 * sizeof(uint32_t));
+    if (index == NULL) { return false; }
+    list->band_index = index;
+    list->band_index_capacity = capacity_bytes / sizeof(uint32_t);
+
+    uint32_t* cursor = list->band_cursor;
+    for (uint32_t band = 0; band < bands; ++band) { cursor[band] = start[band]; }
+    for (size_t i = 0; i < list->entry_count; ++i)
+    {
+        const triangle_list_entry_t* entry = &list->entries[i];
+        for (uint32_t band = entry->first; band <= entry->last; ++band) { index[cursor[band]++] = (uint32_t)i; }
+    }
+    return true;
+}
+
+// Draws the triangle at offset in the list, in the batch at batch_offset, with the batch's
+// clip mask anded with mask.
+static void triangle_list_draw_triangle(const triangle_list_t* list, sr_backbuffer_t* backbuffer, uint32_t offset, uint32_t batch_offset, uint16_t mask)
+{
+    const triangle_list_batch_t* batch = (const triangle_list_batch_t*)(list->data + batch_offset);
+    const sr_fixed_t* v = (const sr_fixed_t*)(list->data + offset);
+    const uint16_t vertex_size = batch->vertex_size;
+    sr_interpolate_triangle(backbuffer, (uint16_t)(batch->checked & mask), vertex_size, v, v + vertex_size, v + 2 * vertex_size, batch->interpolate_scanline, (sr_handle_t){ .ptr = (void*)&batch->context });
+}
+
+typedef struct
+{
+    const triangle_list_t* list;
+    sr_backbuffer_t* backbuffer;
+} triangle_list_draw_t;
+
+// Draws one band of a list (an sr_job_t): its triangles, with the scissor cut down to its
+// rows. Bands write disjoint rows of the backbuffer and the z-buffer, so they can be drawn
+// at the same time.
+static void triangle_list_draw_band(void* data, uint32_t band)
+{
+    const triangle_list_draw_t* draw = (const triangle_list_draw_t*)data;
+    const triangle_list_t* list = draw->list;
+    sr_backbuffer_t backbuffer = *draw->backbuffer;
+    const int32_t top = triangle_list_band_top(list, band);
+    const int32_t bottom = triangle_list_band_top(list, band + 1) - 1;
+    if (top > backbuffer.scissor_y0) { backbuffer.scissor_y0 = (int16_t)top; }
+    if (bottom < backbuffer.scissor_y1) { backbuffer.scissor_y1 = (int16_t)bottom; }
+    if (sr_scissor_is_empty(&backbuffer)) { return; }
+    // The batches' clip masks were worked out against the whole scissor, so a triangle is
+    // no longer known to be within the band's top and bottom.
+    const uint16_t mask = (uint16_t)~(SR_CLIP_CHECKED_TOP | SR_CLIP_CHECKED_BOTTOM);
+    for (uint32_t i = list->band_start[band]; i < list->band_start[band + 1]; ++i)
+    {
+        const triangle_list_entry_t* entry = &list->entries[list->band_index[i]];
+        triangle_list_draw_triangle(list, &backbuffer, entry->triangle, entry->batch, mask);
+    }
+}
+
+void draw_triangle_list(triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_run_parallel_t run)
 {
     assert(list != NULL);
     assert(backbuffer != NULL);
 
-    size_t offset = 0;
-    while (offset < list->size)
+#if MESH_3D_PROFILE || MESH_3D_PROFILE_COUNTERS
+    // The profiler's counts aren't safe to update from several threads.
+    run = NULL;
+#endif
+
+    if (list->bands > 1 && list->size > 0 && triangle_list_sort_bands(list))
     {
-        triangle_list_batch_t* batch = (triangle_list_batch_t*)(list->data + offset);
-        const sr_fixed_t* v = (const sr_fixed_t*)(list->data + offset + TRIANGLE_LIST_ALIGN(sizeof(triangle_list_batch_t)));
-        const uint16_t vertex_size = batch->vertex_size;
-        for (uint32_t i = 0; i < batch->triangles; ++i, v += 3 * vertex_size)
+        triangle_list_draw_t draw = { list, backbuffer };
+        if (run != NULL)
         {
-            sr_interpolate_triangle(backbuffer, batch->checked, vertex_size, v, v + vertex_size, v + 2 * vertex_size, batch->interpolate_scanline, (sr_handle_t){ .ptr = (void*)&batch->context });
+            run(&triangle_list_draw_band, &draw, list->bands);
         }
-        offset += TRIANGLE_LIST_ALIGN(TRIANGLE_LIST_ALIGN(sizeof(triangle_list_batch_t)) + sizeof(sr_fixed_t) * 3 * vertex_size * batch->triangles);
+        else
+        {
+            for (uint32_t band = 0; band < list->bands; ++band) { triangle_list_draw_band(&draw, band); }
+        }
     }
-    list->size = 0;
+    else
+    {
+        // In one go, in list order.
+        size_t offset = 0;
+        while (offset < list->size)
+        {
+            const triangle_list_batch_t* batch = (const triangle_list_batch_t*)(list->data + offset);
+            const size_t triangle_bytes = TRIANGLE_LIST_TRIANGLE_BYTES(batch->vertex_size);
+            size_t triangle = offset + TRIANGLE_LIST_ALIGN(sizeof(triangle_list_batch_t));
+            for (uint32_t i = 0; i < batch->triangles; ++i, triangle += triangle_bytes)
+            {
+                triangle_list_draw_triangle(list, backbuffer, (uint32_t)triangle, (uint32_t)offset, 0xffffu);
+            }
+            offset = TRIANGLE_LIST_ALIGN(triangle);
+        }
+    }
+    triangle_list_clear(list);
 }
 
 // render_mesh, or with a list prepare_mesh: the same work, except that the triangles go
@@ -1939,6 +2136,13 @@ static MESH_3D_ALWAYS_INLINE void render_mesh_to(triangle_list_t* list, sr_backb
 #endif
 
     if (sr_scissor_is_empty(backbuffer)) { return; }
+
+    // A list is banded over the rows of the scissor it was started with.
+    if (list != NULL && list->size == 0)
+    {
+        list->band_y0 = backbuffer->scissor_y0;
+        list->band_rows = (int16_t)(backbuffer->scissor_y1 - backbuffer->scissor_y0 + 1);
+    }
 
     // Model space to view space, and the light in view space, where the normals are lit.
     transform_t modelview;
@@ -2084,7 +2288,7 @@ static MESH_3D_ALWAYS_INLINE void render_mesh_to(triangle_list_t* list, sr_backb
         // With a list, the submesh's triangles go into a batch of their own, which records
         // what drawing them takes. It is kept by its offset, as the list's block can move.
         size_t batch_offset = 0;
-        const size_t triangle_bytes = sizeof(sr_fixed_t) * 3 * vertex_size;
+        const size_t triangle_bytes = TRIANGLE_LIST_TRIANGLE_BYTES(vertex_size);
         if (list != NULL && draw)
         {
             uint8_t* room = triangle_list_reserve(list, TRIANGLE_LIST_ALIGN(sizeof(triangle_list_batch_t)));
@@ -2150,7 +2354,8 @@ static MESH_3D_ALWAYS_INLINE void render_mesh_to(triangle_list_t* list, sr_backb
                     else if (draw)
                     {
                         uint8_t* room = triangle_list_reserve(list, triangle_bytes);
-                        if (room != NULL)
+                        const uint32_t offset = (uint32_t)list->size;
+                        if (room != NULL && (list->bands == 1 || triangle_list_add_bands(list, offset, (uint32_t)batch_offset, s0, s1, s2)))
                         {
                             sr_fixed_t* t = (sr_fixed_t*)room;
                             for (uint16_t k = 0; k < vertex_size; ++k) { t[k] = s0[k]; t[vertex_size + k] = s1[k]; t[2 * vertex_size + k] = s2[k]; }

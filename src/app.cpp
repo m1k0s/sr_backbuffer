@@ -332,7 +332,7 @@ static void render(const state_t* state, uint32_t delta_ms)
 
     // Work that draws nothing, done while the last frame may still be being sent to the
     // screen (sr_display_present can return before it has been), then wait for the backbuffer.
-    // test_3d_scene_prepare(backbuffer, sina, cosa, ox, oy); // with test_3d_scene_draw below
+    // test_3d_scene_prepare(backbuffer, sina, cosa, ox, oy, 1); // with test_3d_scene_draw below
     sr_display_wait(display);
 
     // The background the 2D tests draw over (Nuklear's background colour with TEST_NUKLEAR).
@@ -356,7 +356,7 @@ static void render(const state_t* state, uint32_t delta_ms)
     // test_text_overhang(backbuffer, ox, oy);
     // test_large_gradients(backbuffer, ox, oy);
     // test_polygons(backbuffer, sina, cosa, ox, oy);
-    // test_3d_scene_draw(backbuffer); // with test_3d_scene_prepare above
+    // test_3d_scene_draw(backbuffer, NULL); // with test_3d_scene_prepare above
 
 #if TEST_NUKLEAR
     test_nuklear_render(backbuffer);

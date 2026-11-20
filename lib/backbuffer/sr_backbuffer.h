@@ -635,6 +635,19 @@ typedef struct
 #endif
 
 /**
+ *  A job for sr_run_parallel_t: called once for each index of a run.
+ */
+typedef void (*sr_job_t)(void* data, uint32_t index);
+
+/**
+ *  Runs job(data, index) for every index in [0, count) and returns once all of them have
+ *  run. A platform with several cores runs them on several threads at once (the calling one
+ *  included), in any order, so jobs must not depend on each other; one without runs them in
+ *  turn on the calling thread.
+ */
+typedef void (*sr_run_parallel_t)(sr_job_t job, void* data, uint32_t count);
+
+/**
  *  Macro to mark a variable or parameter as deliberately unused, which silences the
  *  compiler's warning about it. It takes the variable's address rather than casting its
  *  value to void: some compilers (ARM's ADS, for one) generated code for (void)var, while
