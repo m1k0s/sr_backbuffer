@@ -414,11 +414,13 @@ void render_mesh(sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera
  *  Triangles ready to rasterise: render_mesh()'s work split in two, as a GPU splits its
  *  pipeline. prepare_mesh() does the geometry stage, transforming, culling and lighting a
  *  mesh (lighting is per vertex) and assembling each front-facing triangle's vertices in
- *  screen space with the attributes they interpolate. draw_triangle_list() does the rest,
- *  rasterising the triangles with their materials' texturing and depth. The geometry stage
- *  can then run while the backbuffer can't be drawn into (while an asynchronous
- *  sr_display_present() is still sending it, say). Each triangle keeps its own copy of its
- *  vertices. A list is a sequence of segments, one per prepared mesh, each with blocks of its
+ *  screen space with the attributes they interpolate, then setting it up for rasterising
+ *  (sr_set_up_triangle(): its vertices sorted and its attributes' gradients worked out,
+ *  in as much room as the three vertices take). draw_triangle_list() does the rest,
+ *  rasterising the triangles with their materials' texturing and depth, as
+ *  sr_interpolate_triangle() does with SR_TRIANGLE_RASTERIZER 1. The geometry stage can
+ *  then run while the backbuffer can't be drawn into (while an asynchronous
+ *  sr_display_present() is still sending it, say). A list is a sequence of segments, one per prepared mesh, each with blocks of its
  *  own grown through the list's allocator as needed (a few tens of KB in all for a scene of
  *  a few thousand vertices) and kept from frame to frame, so that meshes can be prepared at
  *  the same time (prepare_meshes()).
@@ -428,8 +430,9 @@ void render_mesh(sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera
  *  the order they were prepared, so the pixels are the same however many bands or threads
  *  there are. prepare_mesh() sorts each triangle into the bands its rows can fall in (as a
  *  tiling GPU bins them), so a band only looks at its own triangles; one that crosses bands
- *  is set up in each. More bands than threads even out the load (the rows aren't equally
- *  costly), at the cost of setting up more triangles more than once.
+ *  has its edges set up in each (its gradients only once). More bands than threads even
+ *  out the load (the rows aren't equally costly), at the cost of setting up more edges more
+ *  than once.
  */
 typedef struct triangle_list_t triangle_list_t;
 
@@ -1928,7 +1931,8 @@ typedef struct
 // Batches start on an 8-byte boundary, which suits their pointers on any target.
 #define TRIANGLE_LIST_ALIGN(n) (((size_t)(n) + 7) & ~(size_t)7)
 
-// The bytes a triangle takes in a batch of the given vertex size.
+// The bytes a set-up triangle (sr_set_up_triangle()) takes in a batch of the given vertex
+// size: as many as its three vertices.
 #define TRIANGLE_LIST_TRIANGLE_BYTES(vertex_size) (sizeof(sr_fixed_t) * 3 * (size_t)(vertex_size))
 
 // block grown to hold needed bytes, keeping the used ones (or NULL, leaving block as it is,
@@ -2132,9 +2136,8 @@ static bool triangle_list_sort_bands(const triangle_list_t* list, triangle_list_
 static void triangle_list_draw_triangle(const triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, uint32_t offset, uint32_t batch_offset, uint16_t mask)
 {
     const triangle_list_batch_t* batch = (const triangle_list_batch_t*)(segment->data + batch_offset);
-    const sr_fixed_t* v = (const sr_fixed_t*)(segment->data + offset);
-    const uint16_t vertex_size = batch->vertex_size;
-    sr_interpolate_triangle(backbuffer, (uint16_t)(batch->checked & mask), vertex_size, v, v + vertex_size, v + 2 * vertex_size, batch->interpolate_scanline, (sr_handle_t){ .ptr = (void*)&batch->context });
+    const sr_fixed_t* triangle = (const sr_fixed_t*)(segment->data + offset);
+    sr_interpolate_set_up_triangle(backbuffer, (uint16_t)(batch->checked & mask), batch->vertex_size, triangle, batch->interpolate_scanline, (sr_handle_t){ .ptr = (void*)&batch->context });
 }
 
 typedef struct
@@ -2454,10 +2457,11 @@ static MESH_3D_ALWAYS_INLINE void render_mesh_to(const triangle_list_t* list, tr
                     {
                         uint8_t* room = triangle_list_reserve(list, segment, triangle_bytes);
                         const uint32_t offset = (uint32_t)segment->size;
-                        if (room != NULL && (list->bands == 1 || triangle_list_add_bands(list, segment, offset, (uint32_t)batch_offset, s0, s1, s2)))
+                        // Set up once here (dropping a triangle that would draw nothing)
+                        // rather than in each band it is drawn in.
+                        if (room != NULL && sr_set_up_triangle((sr_fixed_t*)room, vertex_size, s0, s1, s2) &&
+                            (list->bands == 1 || triangle_list_add_bands(list, segment, offset, (uint32_t)batch_offset, s0, s1, s2)))
                         {
-                            sr_fixed_t* t = (sr_fixed_t*)room;
-                            for (uint16_t k = 0; k < vertex_size; ++k) { t[k] = s0[k]; t[vertex_size + k] = s1[k]; t[2 * vertex_size + k] = s2[k]; }
                             segment->size += triangle_bytes;
                             ++((triangle_list_batch_t*)(segment->data + batch_offset))->triangles;
                         }

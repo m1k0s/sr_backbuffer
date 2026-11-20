@@ -1443,6 +1443,37 @@ void sr_interpolate_scanline_color(sr_backbuffer_t* backbuffer, int16_t x0, int1
 void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t n, const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2, sr_interpolate_scanline_t interpolate_scanline, sr_handle_t data);
 
 /**
+ *  Set a triangle up for sr_interpolate_set_up_triangle(): the part of
+ *  sr_interpolate_triangle()'s work that doesn't depend on the backbuffer (sorting the
+ *  vertices and working out the attributes' gradients), done once for a triangle that is
+ *  drawn several times (in several bands of rows, say) or ahead of drawing it.
+ *  The set-up triangle takes as many values as its three vertices: the top vertex (n
+ *  values), the middle and bottom vertices' x and y, then the attributes' gradients along
+ *  x and along y (n - 2 values each).
+ *  @param triangle where to write the set-up triangle (3 * n values).
+ *  @param n    the vertex size.
+ *  @param v0   the first vertex interpolation vector.
+ *  @param v1   the second vertex interpolation vector.
+ *  @param v2   the third vertex interpolation vector.
+ *  @return false if the triangle draws nothing anywhere: it is degenerate, or a gradient
+ *  doesn't fit in sr_fixed_t (see sr_interpolate_triangle()). triangle is then undefined.
+ */
+bool sr_set_up_triangle(sr_fixed_t* triangle, uint16_t n, const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2);
+
+/**
+ *  Rasterize a triangle set up by sr_set_up_triangle(). It draws the pixels and attribute
+ *  values that sr_interpolate_triangle() draws with SR_TRIANGLE_RASTERIZER 1 (the attribute
+ *  plane), whatever SR_TRIANGLE_RASTERIZER is, clipped in the same way.
+ *  @param backbuffer   the backbuffer.
+ *  @param checked  clipping checked mask.
+ *  @param n    the vertex size.
+ *  @param triangle the set-up triangle.
+ *  @param interpolate_scanline the scanline function pointer.
+ *  @param data the scanline function internal data handle.
+ */
+void sr_interpolate_set_up_triangle(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t n, const sr_fixed_t* triangle, sr_interpolate_scanline_t interpolate_scanline, sr_handle_t data);
+
+/**
  *  Rasterize a polygon in one go, interpolating arbitrary attributes over its scanlines.
  *  Vertex data is as for sr_interpolate_triangle(), and so are the fill rule (pixel
  *  centres on a left or horizontal top edge are inside) and the clipping: only the pixels
@@ -4066,6 +4097,106 @@ void sr_fill_rect_multi_color(sr_backbuffer_t* backbuffer, uint16_t checked, int
     sr_interpolate_triangle(backbuffer, checked, n, r0, r1, l1, interpolate_scanline, (sr_handle_t){ .ptr = NULL });
 }
 
+// Returns false for a triangle (its vertices sorted by y) entirely to one side of the
+// scissor (a trivial reject), and otherwise sets *clip_out unless it is entirely inside.
+static SR_HOT bool sr_triangle_clip(const sr_backbuffer_t* backbuffer, uint16_t checked, const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2, bool* clip_out)
+{
+    // Clipping is done while rasterizing: only the scanlines, and the part of each span,
+    // inside the scissor are drawn. The triangle is never cut up into new triangles, whose
+    // rounded vertices would move its edges: then neighbouring triangles, clipped
+    // differently or not at all, would no longer share their edges exactly, and pixels
+    // along them would be drawn twice or not at all.
+    bool clip = (checked & SR_CLIP_CHECKED_ALL) != SR_CLIP_CHECKED_ALL;
+    if (clip)
+    {
+        if (sr_scissor_is_empty(backbuffer)) { return false; }
+
+        // Trivial reject: the triangle is entirely to one side of the scissor. Pixels are
+        // drawn from the ceiling of the top/left edge up to, but not including, the
+        // ceiling of the bottom/right edge.
+        if (v2[1] <= SR_INT32_TO_FIXED(backbuffer->scissor_y0)) { return false; }
+        if (v0[1] >= SR_INT32_TO_FIXED(backbuffer->scissor_y1 + 1)) { return false; }
+        sr_fixed_t x_left = SR_INT32_TO_FIXED(backbuffer->scissor_x0);
+        if (v0[0] <= x_left && v1[0] <= x_left && v2[0] <= x_left) { return false; }
+        sr_fixed_t x_right = SR_INT32_TO_FIXED(backbuffer->scissor_x1 + 1);
+        if (v0[0] >= x_right && v1[0] >= x_right && v2[0] >= x_right) { return false; }
+
+        // Trivial accept: a triangle entirely inside the scissor (as most of a mesh that
+        // only crosses it in places are) draws nothing outside it, so it takes the faster
+        // path. Its pixels and attributes are the same either way.
+        clip = v0[1] < SR_INT32_TO_FIXED(backbuffer->scissor_y0)
+            || v2[1] >= SR_INT32_TO_FIXED(backbuffer->scissor_y1 + 1)
+            || v0[0] < x_left || v1[0] < x_left || v2[0] < x_left
+            || v0[0] >= x_right || v1[0] >= x_right || v2[0] >= x_right;
+    }
+
+    *clip_out = clip;
+    return true;
+}
+
+// Rasterizes a triangle (its vertices sorted by y; only the top one's attributes are used)
+// on its attribute plane: SR_TRIANGLE_RASTERIZER 1.
+static SR_HOT void sr_interpolate_triangle_plane(sr_backbuffer_t* backbuffer, bool clip, uint16_t n, const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2, int16_t handedness, const sr_gradients_t* gradients, sr_interpolate_scanline_t interpolate_scanline, sr_handle_t data)
+{
+    sr_dda_t top_to_bottom;
+    sr_dda_t top_to_middle;
+    sr_dda_t middle_to_bottom;
+
+    int32_t full_height = sr_dda_initialize(&top_to_bottom, v0, v2);
+    if (full_height == 0)
+    {
+        return;
+    }
+    int32_t upper_height = sr_dda_initialize(&top_to_middle, v0, v1);
+    int32_t lower_height = sr_dda_initialize(&middle_to_bottom, v1, v2);
+    assert(full_height == upper_height + lower_height);
+    SR_UNUSED(lower_height);
+
+    sr_dda_t* long_left = handedness > 0 ? &top_to_middle : &top_to_bottom;
+    sr_dda_t* long_right = handedness > 0 ? &top_to_bottom : &top_to_middle;
+
+    // The scanlines of the upper half are [y_top, y_middle), of the lower [y_middle, y_bottom),
+    // and the ones to draw [y_min, y_max).
+    int32_t y_top = top_to_bottom.y;
+    int32_t y_middle = y_top + upper_height;
+    int32_t y_bottom = top_to_bottom.y_end;
+    int32_t y_min = y_top;
+    int32_t y_max = y_bottom;
+    if (clip)
+    {
+        if (y_min < backbuffer->scissor_y0) { y_min = backbuffer->scissor_y0; }
+        if (y_max > backbuffer->scissor_y1 + 1) { y_max = backbuffer->scissor_y1 + 1; }
+    }
+
+    uint16_t attributes = n - 2;
+    sr_fixed_t row[SR_ATTRIBUTES_MAX_SIZE];
+    if (attributes > 0)
+    {
+        sr_attribute_plane_row(row, attributes, gradients, v0, y_min);
+    }
+
+    if (y_min > y_top)
+    {
+        sr_dda_skip(&top_to_bottom, y_min - y_top);
+    }
+
+    int32_t y_end = y_middle < y_max ? y_middle : y_max;
+    if (y_min < y_end)
+    {
+        if (y_min > y_top) { sr_dda_skip(&top_to_middle, y_min - y_top); }
+        sr_interpolate_dda_pair(backbuffer, clip, false, y_min, y_end - y_min, long_left, long_right, attributes, row, gradients, interpolate_scanline, data);
+    }
+
+    int32_t y_start = y_middle > y_min ? y_middle : y_min;
+    if (y_start < y_max)
+    {
+        if (y_start > y_middle) { sr_dda_skip(&middle_to_bottom, y_start - y_middle); }
+        sr_dda_t* left = handedness > 0 ? &middle_to_bottom : &top_to_bottom;
+        sr_dda_t* right = handedness > 0 ? &top_to_bottom : &middle_to_bottom;
+        sr_interpolate_dda_pair(backbuffer, clip, false, y_start, y_max - y_start, left, right, attributes, row, gradients, interpolate_scanline, data);
+    }
+}
+
 SR_HOT void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t n, const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2, sr_interpolate_scanline_t interpolate_scanline, sr_handle_t data)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
@@ -4086,34 +4217,8 @@ SR_HOT void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t checke
     if (v2[1] < v0[1]) { const sr_fixed_t* t = v0; v0 = v2; v2 = t; }
     if (v2[1] < v1[1]) { const sr_fixed_t* t = v1; v1 = v2; v2 = t; }
 
-    // Clipping is done while rasterizing: only the scanlines, and the part of each span,
-    // inside the scissor are drawn. The triangle is never cut up into new triangles, whose
-    // rounded vertices would move its edges: then neighbouring triangles, clipped
-    // differently or not at all, would no longer share their edges exactly, and pixels
-    // along them would be drawn twice or not at all.
-    bool clip = (checked & SR_CLIP_CHECKED_ALL) != SR_CLIP_CHECKED_ALL;
-    if (clip)
-    {
-        if (sr_scissor_is_empty(backbuffer)) { return; }
-
-        // Trivial reject: the triangle is entirely to one side of the scissor. Pixels are
-        // drawn from the ceiling of the top/left edge up to, but not including, the
-        // ceiling of the bottom/right edge.
-        if (v2[1] <= SR_INT32_TO_FIXED(backbuffer->scissor_y0)) { return; }
-        if (v0[1] >= SR_INT32_TO_FIXED(backbuffer->scissor_y1 + 1)) { return; }
-        sr_fixed_t x_left = SR_INT32_TO_FIXED(backbuffer->scissor_x0);
-        if (v0[0] <= x_left && v1[0] <= x_left && v2[0] <= x_left) { return; }
-        sr_fixed_t x_right = SR_INT32_TO_FIXED(backbuffer->scissor_x1 + 1);
-        if (v0[0] >= x_right && v1[0] >= x_right && v2[0] >= x_right) { return; }
-
-        // Trivial accept: a triangle entirely inside the scissor (as most of a mesh that
-        // only crosses it in places are) draws nothing outside it, so it takes the faster
-        // path. Its pixels and attributes are the same either way.
-        clip = v0[1] < SR_INT32_TO_FIXED(backbuffer->scissor_y0)
-            || v2[1] >= SR_INT32_TO_FIXED(backbuffer->scissor_y1 + 1)
-            || v0[0] < x_left || v1[0] < x_left || v2[0] < x_left
-            || v0[0] >= x_right || v1[0] >= x_right || v2[0] >= x_right;
-    }
+    bool clip;
+    if (!sr_triangle_clip(backbuffer, checked, v0, v1, v2, &clip)) { return; }
 
     sr_gradients_t gradients;
     int16_t handedness = sr_gradients_initialize(&gradients, n, v0, v1, v2);
@@ -4124,63 +4229,7 @@ SR_HOT void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t checke
 
     if (SR_TRIANGLE_RASTERIZER == 1)
     {
-        sr_dda_t top_to_bottom;
-        sr_dda_t top_to_middle;
-        sr_dda_t middle_to_bottom;
-
-        int32_t full_height = sr_dda_initialize(&top_to_bottom, v0, v2);
-        if (full_height == 0)
-        {
-            return;
-        }
-        int32_t upper_height = sr_dda_initialize(&top_to_middle, v0, v1);
-        int32_t lower_height = sr_dda_initialize(&middle_to_bottom, v1, v2);
-        assert(full_height == upper_height + lower_height);
-        SR_UNUSED(lower_height);
-
-        sr_dda_t* long_left = handedness > 0 ? &top_to_middle : &top_to_bottom;
-        sr_dda_t* long_right = handedness > 0 ? &top_to_bottom : &top_to_middle;
-
-        // The scanlines of the upper half are [y_top, y_middle), of the lower [y_middle, y_bottom),
-        // and the ones to draw [y_min, y_max).
-        int32_t y_top = top_to_bottom.y;
-        int32_t y_middle = y_top + upper_height;
-        int32_t y_bottom = top_to_bottom.y_end;
-        int32_t y_min = y_top;
-        int32_t y_max = y_bottom;
-        if (clip)
-        {
-            if (y_min < backbuffer->scissor_y0) { y_min = backbuffer->scissor_y0; }
-            if (y_max > backbuffer->scissor_y1 + 1) { y_max = backbuffer->scissor_y1 + 1; }
-        }
-
-        uint16_t attributes = n - 2;
-        sr_fixed_t row[SR_ATTRIBUTES_MAX_SIZE];
-        if (attributes > 0)
-        {
-            sr_attribute_plane_row(row, attributes, &gradients, v0, y_min);
-        }
-
-        if (y_min > y_top)
-        {
-            sr_dda_skip(&top_to_bottom, y_min - y_top);
-        }
-
-        int32_t y_end = y_middle < y_max ? y_middle : y_max;
-        if (y_min < y_end)
-        {
-            if (y_min > y_top) { sr_dda_skip(&top_to_middle, y_min - y_top); }
-            sr_interpolate_dda_pair(backbuffer, clip, false, y_min, y_end - y_min, long_left, long_right, attributes, row, &gradients, interpolate_scanline, data);
-        }
-
-        int32_t y_start = y_middle > y_min ? y_middle : y_min;
-        if (y_start < y_max)
-        {
-            if (y_start > y_middle) { sr_dda_skip(&middle_to_bottom, y_start - y_middle); }
-            sr_dda_t* left = handedness > 0 ? &middle_to_bottom : &top_to_bottom;
-            sr_dda_t* right = handedness > 0 ? &top_to_bottom : &middle_to_bottom;
-            sr_interpolate_dda_pair(backbuffer, clip, false, y_start, y_max - y_start, left, right, attributes, row, &gradients, interpolate_scanline, data);
-        }
+        sr_interpolate_triangle_plane(backbuffer, clip, n, v0, v1, v2, handedness, &gradients, interpolate_scanline, data);
         return;
     }
 
@@ -4273,6 +4322,64 @@ SR_HOT void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t checke
 
         sr_interpolate_edge_pair_clip(backbuffer, &gradients, y_max - y_start, left, right, interpolate_scanline, data);
     }
+}
+
+bool sr_set_up_triangle(sr_fixed_t* triangle, uint16_t n, const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2)
+{
+    assert(triangle != NULL);
+    assert(n >= 2);
+    assert(v0 != NULL);
+    assert(v1 != NULL);
+    assert(v2 != NULL);
+
+    // Sorted as sr_interpolate_triangle sorts them (v0 = top, v1 = middle, v2 = bottom).
+    if (v1[1] < v0[1]) { const sr_fixed_t* t = v0; v0 = v1; v1 = t; }
+    if (v2[1] < v0[1]) { const sr_fixed_t* t = v0; v0 = v2; v2 = t; }
+    if (v2[1] < v1[1]) { const sr_fixed_t* t = v1; v1 = v2; v2 = t; }
+
+    sr_gradients_t gradients;
+    if (sr_gradients_initialize(&gradients, n, v0, v1, v2) == 0)
+    {
+        return false;
+    }
+    for (uint16_t i = 0; i < n; ++i) { triangle[i] = v0[i]; }
+    triangle[n] = v1[0];
+    triangle[n + 1] = v1[1];
+    triangle[n + 2] = v2[0];
+    triangle[n + 3] = v2[1];
+    const uint16_t attributes = n - 2;
+    sr_fixed_t* da_dx = triangle + n + 4;
+    sr_fixed_t* da_dy = da_dx + attributes;
+    for (uint16_t i = 0; i < attributes; ++i) { da_dx[i] = gradients.da_dx[i]; da_dy[i] = gradients.da_dy[i]; }
+    return true;
+}
+
+SR_HOT void sr_interpolate_set_up_triangle(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t n, const sr_fixed_t* triangle, sr_interpolate_scanline_t interpolate_scanline, sr_handle_t data)
+{
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+    assert(n >= 2);
+    assert(triangle != NULL);
+
+    const sr_fixed_t* v0 = triangle;
+    const sr_fixed_t* v1 = triangle + n;
+    const sr_fixed_t* v2 = triangle + n + 2;
+    bool clip;
+    if (!sr_triangle_clip(backbuffer, checked, v0, v1, v2, &clip)) { return; }
+
+    // The handedness is the sign of the area sr_gradients_initialize found not to be 0.
+    const sr_fixed_t snap = ~((((sr_fixed_t)1) << (SR_FIXED_SHIFT - SR_SUBPIXEL_BITS)) - 1);
+    const sr_fixed_t x0_x2 = (v0[0] & snap) - (v2[0] & snap);
+    const sr_fixed_t y0_y2 = (v0[1] & snap) - (v2[1] & snap);
+    const sr_fixed_t x1_x2 = (v1[0] & snap) - (v2[0] & snap);
+    const sr_fixed_t y1_y2 = (v1[1] & snap) - (v2[1] & snap);
+    const int16_t handedness = (int64_t)x1_x2 * y0_y2 > (int64_t)x0_x2 * y1_y2 ? 1 : -1;
+
+    sr_gradients_t gradients;
+    const uint16_t attributes = n - 2;
+    const sr_fixed_t* da_dx = triangle + n + 4;
+    const sr_fixed_t* da_dy = da_dx + attributes;
+    for (uint16_t i = 0; i < attributes; ++i) { gradients.da_dx[i] = da_dx[i]; gradients.da_dy[i] = da_dy[i]; }
+    sr_interpolate_triangle_plane(backbuffer, clip, n, v0, v1, v2, handedness, &gradients, interpolate_scanline, data);
 }
 
 // For asserting sr_interpolate_polygon's precondition: true if every vertex's attributes
