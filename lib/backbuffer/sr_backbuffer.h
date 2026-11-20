@@ -3294,6 +3294,32 @@ void sr_draw_rect_rounded(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t
     }
 }
 
+// What sr_fill_rect_rounded_rows needs that stays the same from row to row.
+typedef struct
+{
+    sr_backbuffer_t* backbuffer;
+    void (*draw_line_horizontal)(sr_backbuffer_t*, uint16_t, int16_t, int16_t, int16_t, sr_pixel_t);
+    uint16_t checked;
+    int16_t x0, y0, x1, y1; // the corners' centres
+    int16_t skip_top;       // the offset of the top corners' row that the bottom ones draw, or -1
+    int16_t skip_bottom;    // the offset of the bottom corners' row that the top ones draw, or -1
+    sr_pixel_t color;
+} sr_rect_rounded_rows_t;
+
+// The rows dy above the top corners' centre and below the bottom ones', each a span
+// reaching dx beyond the left and right corners' centres.
+static inline void sr_fill_rect_rounded_rows(const sr_rect_rounded_rows_t* rows, int16_t dx, int16_t dy)
+{
+    int16_t x0 = rows->x0 - dx;
+    int16_t x1 = rows->x1 + dx;
+    // When the rect is exactly two radii wide, the right corners' centre is a column
+    // left of the left ones', so a row that reaches no further than them runs backwards.
+    if (x0 > x1) { int16_t tmp = x1; x1 = x0; x0 = tmp; }
+
+    if (dy != rows->skip_top) { rows->draw_line_horizontal(rows->backbuffer, rows->checked, x0, rows->y0 - dy, x1, rows->color); }
+    if (dy != rows->skip_bottom) { rows->draw_line_horizontal(rows->backbuffer, rows->checked, x0, rows->y1 + dy, x1, rows->color); }
+}
+
 void sr_fill_rect_rounded(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, int16_t w, int16_t h, int16_t radius, sr_pixel_t color)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
@@ -3328,30 +3354,32 @@ void sr_fill_rect_rounded(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t
         draw_line_horizontal = &sr_draw_line_horizontal_noclip;
     }
 
-    int16_t radius1 = radius + 1;
-    int16_t x0_ = x0 + radius1;
-    int16_t y0_ = y0 + radius1;
-    int16_t x1_ = x1 - radius1;
-    int16_t y1_ = y1 - radius1;
+    // Each row of the corners is one span, from the left corner's edge to the right
+    // one's, which covers the top and bottom edges between the corners as well.
+    sr_rect_rounded_rows_t rows;
+    rows.backbuffer = backbuffer;
+    rows.draw_line_horizontal = draw_line_horizontal;
+    rows.checked = checked;
+    rows.x0 = x0 + radius;
+    rows.y0 = y0 + radius;
+    rows.x1 = x1 - radius;
+    rows.y1 = y1 - radius;
+    rows.color = color;
 
-    if (x0_ <= x1_)
-    {
-        for (; y < y0_; ++y) { draw_line_horizontal(backbuffer, checked, x0_, y, x1_, color); }
-        for (; y <= y1_; ++y) { draw_line_horizontal(backbuffer, checked, x0, y, x1, color); }
-        for (; y <= y1; ++y) { draw_line_horizontal(backbuffer, checked, x0_, y, x1_, color); }
-    }
-    else
-    {
-        for (y = y0_; y <= y1_; ++y) { draw_line_horizontal(backbuffer, checked, x0, y, x1, color); }
-    }
+    // The rows between the corners, at full width.
+    sr_fill_rect(backbuffer, checked, x0, rows.y0 + 1, w, rows.y1 - rows.y0 - 1, color);
 
-    --x0_;
-    --y0_;
-    ++x1_;
-    ++y1_;
+    // A rect at most 2r + 1 high has no rows between the corners, so the top and
+    // bottom corners meet: draw each row they share from one of them only. 2r + 1
+    // high, their centres are the same row. 2r high, the bottom corners' centre is
+    // the row above the top ones', so each corners' row 1 is the other corners'
+    // centre row, which is at least as wide.
+    rows.skip_top = -1;
+    rows.skip_bottom = -1;
+    if (rows.y0 == rows.y1) { rows.skip_bottom = 0; }
+    else if (rows.y0 == rows.y1 + 1) { rows.skip_top = 1; rows.skip_bottom = 1; }
 
     int16_t y_last = radius;
-    int16_t line;
 
     int16_t error_term = 3 - 2 * radius;
     int16_t x_minus_1;
@@ -3363,37 +3391,21 @@ void sr_fill_rect_rounded(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t
             // very likely to have multiple steps in x before advancing y.
             // Only draw the segment when y changes. Note x increments in
             // every iteration so it is sufficient to just use x-1.
-            line = y0_ - y_last;
-            draw_line_horizontal(backbuffer, checked, x0_ - x_minus_1, line, x0_, color);
-            draw_line_horizontal(backbuffer, checked, x1_, line, x1_ + x_minus_1, color);
-            line = y1_ + y_last;
-            draw_line_horizontal(backbuffer, checked, x0_ - x_minus_1, line, x0_, color);
-            draw_line_horizontal(backbuffer, checked, x1_, line, x1_ + x_minus_1, color);
+            sr_fill_rect_rounded_rows(&rows, x_minus_1, y_last);
             y_last = y;
         }
 
-        line = y0_ - x;
-        draw_line_horizontal(backbuffer, checked, x0_ - y, line, x0_, color);
-        draw_line_horizontal(backbuffer, checked, x1_, line, x1_ + y, color);
-
-        line = y1_ + x;
-        draw_line_horizontal(backbuffer, checked, x0_ - y, line, x0_, color);
-        draw_line_horizontal(backbuffer, checked, x1_, line, x1_ + y, color);
+        sr_fill_rect_rounded_rows(&rows, y, x);
 
         if (error_term >= 0) { error_term += 4 - 4 * (y--); }
         error_term += 4 * x + 6;
     }
 
-    if (y < y_last)
+    if (y < y_last && y_last >= x)
     {
-        // Draw the last segment if the loop exited and y advanced.
-        line = y0_ - y_last;
-        draw_line_horizontal(backbuffer, checked, x0_ - x_minus_1, line, x0_, color);
-        draw_line_horizontal(backbuffer, checked, x1_, line, x1_ + x_minus_1, color);
-
-        line = y1_ + y_last;
-        draw_line_horizontal(backbuffer, checked, x0_ - x_minus_1, line, x0_, color);
-        draw_line_horizontal(backbuffer, checked, x1_, line, x1_ + x_minus_1, color);
+        // Draw the last segment if the loop exited and y advanced, unless the loop
+        // has drawn its row already (it draws rows 0 to x - 1 from the centres).
+        sr_fill_rect_rounded_rows(&rows, x_minus_1, y_last);
     }
 }
 
