@@ -1479,15 +1479,18 @@ typedef struct sr_display_t
 
     void (*destroy)(struct sr_display_t*);  ///< Internal function pointer used by sr_display_destroy.
     void (*present)(struct sr_display_t*);  ///< Internal function pointer used by sr_display_present.
+    void (*wait)(struct sr_display_t*);     ///< Internal function pointer used by sr_display_wait; NULL for a display whose present returns once the frame is sent.
 } sr_display_t;
 
 typedef void (*sr_display_destroy_t)(sr_display_t*);
 typedef void (*sr_display_present_t)(sr_display_t*);
+typedef void (*sr_display_wait_t)(sr_display_t*);
 
 /**
  *  Allocate a display container and initialise the destroy & present function pointers.
- *  The other members start out cleared (no data, no backbuffer, sr_display_rotation_0) and
- *  are for the caller to set.
+ *  The other members start out cleared (no data, no backbuffer, sr_display_rotation_0, no
+ *  wait) and are for the caller to set. A display whose present returns while the frame is
+ *  still being sent from the backbuffer sets wait.
  *  @param destroy  function pointer used by sr_display_destroy.
  *  @param present  function pointer used by sr_display_present.
  *  @param allocator    the general allocator to use to create the sr_display_t container.
@@ -1502,10 +1505,22 @@ sr_display_t* sr_display_create(sr_display_destroy_t destroy, sr_display_present
 void sr_display_destroy(sr_display_t* display);
 
 /**
- *  Present the supplied display.
+ *  Present the supplied display: send its backbuffer to the screen. With a display that
+ *  has a wait function this can return while the backbuffer is still being sent, so that
+ *  work that draws nothing (preparing the next frame's meshes, say) can overlap it: call
+ *  sr_display_wait before drawing into the backbuffer again. A present waits for the one
+ *  before it first.
  *  @param display  the display.
  */
 void sr_display_present(sr_display_t* display);
+
+/**
+ *  Wait until the backbuffer of the last sr_display_present has been sent, so that it can
+ *  be drawn into again. Returns straight away for a display without a wait function, or
+ *  with nothing being sent.
+ *  @param display  the display.
+ */
+void sr_display_wait(sr_display_t* display);
 
 #ifdef  __cplusplus
 }
@@ -5400,6 +5415,7 @@ sr_display_t* sr_display_create(sr_display_destroy_t destroy, sr_display_present
     display->rotation = sr_display_rotation_0;
     display->destroy = destroy;
     display->present = present;
+    display->wait = NULL;
     display->allocator = allocator;
     return display;
 }
@@ -5408,6 +5424,7 @@ void sr_display_destroy(sr_display_t* display)
 {
     assert(display != NULL);
     assert(display->destroy != NULL);
+    sr_display_wait(display);
     display->destroy(display);
     assert(display->allocator.free != NULL);
     display->allocator.free(display->allocator.data, display);
@@ -5417,7 +5434,17 @@ void sr_display_present(sr_display_t* display)
 {
     assert(display != NULL);
     assert(display->present != NULL);
+    sr_display_wait(display);
     display->present(display);
+}
+
+void sr_display_wait(sr_display_t* display)
+{
+    assert(display != NULL);
+    if (display->wait != NULL)
+    {
+        display->wait(display);
+    }
 }
 
 static const uint16_t sr_sine_table[45 * 64 + 1] PROGMEM = {

@@ -32,7 +32,15 @@ static void lcd_display_present(sr_display_t* display)
     assert(display != NULL);
     assert(display->backbuffer != NULL);
     lcd_address_set(0, 0, display->backbuffer->width - 1, display->backbuffer->height - 1);
-    lcd_push_colors((sr_pixel_t*)display->backbuffer->buffer, display->backbuffer->width * display->backbuffer->height);
+    // Returns while the backbuffer is still being sent: see lcd_display_wait.
+    lcd_push_colors_async((sr_pixel_t*)display->backbuffer->buffer, display->backbuffer->width * display->backbuffer->height);
+}
+
+static void lcd_display_wait(sr_display_t* display)
+{
+    assert(display != NULL);
+    SR_UNUSED(display);
+    lcd_wait();
 }
 
 sr_display_t* lcd_display_create(sr_display_rotation_t rotation, sr_allocator_t allocator)
@@ -56,6 +64,7 @@ sr_display_t* lcd_display_create(sr_display_rotation_t rotation, sr_allocator_t 
     }
 
     display->rotation = rotation;
+    display->wait = &lcd_display_wait;
 
     display->backbuffer = sr_pixmap_create(width, height, NULL, allocator, dma_allocator);
     if (display->backbuffer == NULL)

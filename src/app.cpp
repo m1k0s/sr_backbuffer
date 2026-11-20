@@ -330,6 +330,10 @@ static void render(const state_t* state, uint32_t delta_ms)
     mesh_3d_profile_counters_reset();
 #endif
 
+    // Work that draws nothing goes here, done while the last frame may still be being sent
+    // to the screen (sr_display_present can return before it has been). Then wait for it.
+    sr_display_wait(display);
+
     // The background the 2D tests draw over (Nuklear's background colour with TEST_NUKLEAR).
     // test_3d_scene draws every pixel itself, so comment this out when it runs on its own.
     sr_clear(backbuffer, bg);

@@ -39,8 +39,16 @@ typedef struct
 
 static spi_device_handle_t spi;
 
+// The transactions of the last lcd_push_colors_async, sent in the background: lcd_wait
+// collects them. Within the device's queue_size; a 536x240 frame takes 8.
+#define LCD_MAX_TRANSFERS 16
+static spi_transaction_ext_t transfers[LCD_MAX_TRANSFERS];
+static uint32_t transfers_pending = 0;
+
 static void lcd_send_cmd(uint8_t cmd, const uint8_t *data, uint8_t len)
 {
+    // A polling transaction can't go while queued ones are still being sent.
+    lcd_wait();
     digitalWrite(LCD_CS, LOW);
     spi_transaction_t t = {
         .flags = SPI_TRANS_MULTILINE_CMD | SPI_TRANS_MULTILINE_ADDR,
@@ -170,10 +178,13 @@ void lcd_address_set(uint16_t x1, uint16_t y1, uint16_t x2, uint16_t y2)
     }
 }
 
-void lcd_push_colors(uint16_t *data, uint32_t len)
+void lcd_push_colors_async(uint16_t *data, uint32_t len)
 {
+    lcd_wait();
     digitalWrite(LCD_CS, LOW);
 
+    // Queue every transaction at once: the SPI driver sends them one after another from
+    // its interrupt, and CS stays low until lcd_wait has them all back.
     bool first_send = true;
     while (len > 0)
     {
@@ -183,34 +194,58 @@ void lcd_push_colors(uint16_t *data, uint32_t len)
             chunk_size = LCD_MAX_PIXELS_PER_TRANSFER;
         }
 
-        spi_transaction_ext_t t = {0};
+        assert(transfers_pending < LCD_MAX_TRANSFERS);
+        spi_transaction_ext_t *t = &transfers[transfers_pending];
+        *t = (spi_transaction_ext_t){};
         if (first_send)
         {
-            t.base.flags = SPI_TRANS_MODE_QIO;
-            t.base.cmd = 0x32;
-            t.base.addr = 0x002C00;
+            t->base.flags = SPI_TRANS_MODE_QIO;
+            t->base.cmd = 0x32;
+            t->base.addr = 0x002C00;
             first_send = false;
         }
         else
         {
-            t.base.flags = SPI_TRANS_MODE_QIO |
-                           SPI_TRANS_VARIABLE_CMD |
-                           SPI_TRANS_VARIABLE_ADDR |
-                           SPI_TRANS_VARIABLE_DUMMY;
+            t->base.flags = SPI_TRANS_MODE_QIO |
+                            SPI_TRANS_VARIABLE_CMD |
+                            SPI_TRANS_VARIABLE_ADDR |
+                            SPI_TRANS_VARIABLE_DUMMY;
         }
 
-        t.base.tx_buffer = data;
-        t.base.length = chunk_size * 16;
+        t->base.tx_buffer = data;
+        t->base.length = chunk_size * 16;
 
-        ESP_ERROR_CHECK(spi_device_queue_trans(spi, &t.base, portMAX_DELAY));
-        spi_transaction_t *result;
-        ESP_ERROR_CHECK(spi_device_get_trans_result(spi, &result, portMAX_DELAY));
+        ESP_ERROR_CHECK(spi_device_queue_trans(spi, &t->base, portMAX_DELAY));
+        ++transfers_pending;
 
         data += chunk_size;
         len -= chunk_size;
     }
 
+    if (transfers_pending == 0)
+    {
+        digitalWrite(LCD_CS, HIGH);
+    }
+}
+
+void lcd_wait(void)
+{
+    if (transfers_pending == 0)
+    {
+        return;
+    }
+    for (; transfers_pending > 0; --transfers_pending)
+    {
+        spi_transaction_t *result;
+        ESP_ERROR_CHECK(spi_device_get_trans_result(spi, &result, portMAX_DELAY));
+    }
     digitalWrite(LCD_CS, HIGH);
+}
+
+void lcd_push_colors(uint16_t *data, uint32_t len)
+{
+    lcd_push_colors_async(data, len);
+    lcd_wait();
 }
 
 void lcd_sleep(void)

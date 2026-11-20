@@ -185,6 +185,17 @@ void lcd_push_colors(uint16_t *data, uint32_t len)
     ESP_ERROR_CHECK(gpio_set_level(LCD_CS_GPIO, 1));
 }
 
+// Each chunk is byte-swapped into s_pixel_buffer before it is sent, so the CPU is busy
+// for the whole push: it can't go in the background.
+void lcd_push_colors_async(uint16_t *data, uint32_t len)
+{
+    lcd_push_colors(data, len);
+}
+
+void lcd_wait(void)
+{
+}
+
 void lcd_sleep(void)
 {
     if (!s_initialized) {
