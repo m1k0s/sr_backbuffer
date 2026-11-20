@@ -563,8 +563,8 @@ static void perf_3d_breakdown(sr_backbuffer_t* backbuffer, const char* name, voi
     mesh_3d_profile_counters_reset();
     op(backbuffer, 0);
     const mesh_3d_profile_counters_t* c = &mesh_3d_profile_counters;
-    perf_log("perf: %s counts: %d meshes (%d in view), %d triangles (%d front facing), %d vertices, %d spans, %d pixels (%d textured, %d with no depth test, %d in untouched z segments), %d z segments cleared\n",
-        name, (int)c->meshes, (int)c->meshes_in_view, (int)c->triangles, (int)c->front_facing, (int)c->vertices, (int)c->spans, (int)c->pixels,
+    perf_log("perf: %s counts: %d meshes (%d in view), %d triangles (%d front facing, %d clipped), %d vertices, %d spans, %d pixels (%d textured, %d with no depth test, %d in untouched z segments), %d z segments cleared\n",
+        name, (int)c->meshes, (int)c->meshes_in_view, (int)c->triangles, (int)c->front_facing, (int)c->clipped, (int)c->vertices, (int)c->spans, (int)c->pixels,
         (int)c->textured, (int)c->untested, (int)c->untouched, (int)c->segments_cleared);
 
     // Pixels by scanline function, the ones used only.
