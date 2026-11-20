@@ -9,6 +9,46 @@ Suggestions from the polygon-raster work, by area. Each is tagged:
 
 Times are from a T-Display-S3-AMOLED unless stated.
 
+## 1.0 (before the repository goes public)
+
+The aim: a stable 1.0, then a public repository. Items elsewhere in this file that 1.0 needs are named here rather than repeated.
+
+Legal and history:
+
+- **TODO** Decide on a licence. Permissive: MIT, BSD-2-Clause, zlib (SDL's, common for game libraries) or Apache-2.0 (with a patent grant). Middle ground: MPL-2.0, file-level copyleft (changes to these files must be shared, but they can go into closed products), which suits single-header libraries. LGPL is awkward for a header compiled into a static embedded binary (its relinking clause); GPL-3.0 makes users' code open too and is often paired with a commercial licence. The fonts' and assets' licences (below) have to fit it.
+- **TODO** Replace the Crash model (see the big items; drop the morph-targets item with it).
+- **TODO** Clean the git history before publishing it: `src/crash.c` is in 13 commits, so deleting it isn't enough. Rewrite the history (`git filter-repo`) or publish a fresh, squashed repository. One commit (163c432) is authored with an employer address: check that nothing in the repository falls under an employment IP agreement; the rewrite can fix its author.
+- **TODO** Audit the fonts' licences and credit them: their files carry no attribution. FreeMono, FreeSans and FreeSerif are GNU FreeFont (GPLv3 with a font exception, which may not cover bitmaps compiled into a program); Noto Sans is under the OFL, whose text has to ship with it; ProggyClean, Org_01 and Picopixel are permissive as far as is known; geebeeyay_8x8 and minogram_6x10 are of unknown origin. Credit them or replace the ones that don't fit the licence.
+- **TODO** Find out where `src/gear.xbm`, the SDL app's icon, the LCD drivers (`platforms/esp32/lib/lcd`, possibly from LilyGO's and Waveshare's examples) and the board definitions came from, under what terms.
+- **TODO** A third-party notices file: Nuklear (public domain or MIT, with this repository's local edits), SDL (zlib) and the fonts.
+
+API (changes after 1.0 would break users):
+
+- **TODO** Prefix `mesh_3d.h`'s public names (`camera_t`, `transform_t`, `color_t`, `light_t`, `mesh_t`, `material_t`, `vertex_t`, `render_mesh`, ...): they are generic enough to clash with users' code.
+- **TODO** Have the exporter write designated initialisers: with positional ones every field added to `material_t` or `mesh_t` breaks every exported mesh (as texture wrapping did).
+- **TODO** Settle the changes to existing structures first: the camera's world transform, `light_t` (colour, intensity, transform), culling and winding control, perspective correction at run time and how `sr_draw_image` offers bilinear sampling (see the 3D pipeline and shading sections). Additions that change no existing structure can wait.
+- **TODO** Version macros, a changelog and release tags (semantic versioning).
+- **TODO** Move `mesh_3d` into its own library (see build and tooling).
+
+Platforms and builds:
+
+- **TODO** Linux and Windows desktop builds, as plain scripts that run the compiler and linker over the files (`build.sh` with `cc`, `build.bat` with `cl`), in keeping with no or minimal dependencies; macOS keeps its Xcode project (for the signing) and SDL. All the desktop needs is a window, an image blitted into it each frame, keyboard and mouse input, a clock and threads, which `platform.h` already separates out. Linux: Xlib directly (MIT-SHM for the blit), reusing libximage's code; Wayland desktops run it through XWayland, so no Wayland code is needed. X11 has no vsync for a blit, so pace frames with a timer. Scale the image up on high-DPI screens when converting it to the window's 24- or 32-bit visual. Windows: Win32 directly, likewise (`StretchDIBits` takes 565 pixels with `BI_BITFIELDS` and scales them). If SDL is kept for either instead, vendor it at one version: Windows' development release; for Linux a static `libSDL2.a` built once from the vendored source (SDL loads X11, Wayland, audio and GL with `dlopen` either way, so only glibc's version is left: build on the oldest distribution to be supported). Consider SDL3 for macOS: SDL2 is in maintenance.
+- **TODO** Portability for MSVC: wrappers for `__builtin_clz`, `__builtin_clzll`, `__builtin_ctz`, `__builtin_popcount` and `__builtin_bswap16`; and for `__attribute__` in `SR_HOT`, `SR_NOINLINE` and the `mesh_3d` inline shims.
+- **TODO** Make every listed board work or drop it: `T-Display-S3` doesn't link and `Waveshare-S3-Touch-AMOLED` doesn't render (see build and tooling).
+- **TODO** Check the ESP32 loop task's stack high-water mark (see the stack section).
+- **TODO** Package the library for its users: a PlatformIO `library.json` (or Arduino `library.properties`), maybe an ESP-IDF component. Desktop users of single headers need nothing more.
+- **TODO** Continuous integration (GitHub Actions): the three desktop builds and every board, running the tests below.
+
+Tests, examples and documentation:
+
+- **TODO** Automated regression tests: the frame-hash harness with committed golden hashes, run in CI next to the coverage tool. There are none today.
+- **TODO** Cover the coverage gaps (see build and tooling), the guard-band clipping and the untouched z-segment shortcut first: they are features nothing exercises.
+- **TODO** Minimal 2D and 3D examples, apart from the test app.
+- **TODO** Publish the Doxygen documentation (GitHub Pages, say), `mesh_3d.h`'s included.
+- **TODO** Update `README.md`: features, platforms, building, the licence and credits; and a screenshot that shows the 3D scene (the current one is a 4.4 MB animated WebP of the 2D scenes).
+- **TODO** Copy the current `MeshExporter.cs` into the Unity project (see build and tooling).
+- **TODO** Decide which working files to publish: `.zed/`, `CLAUDE.md`, `AGENTS.md` and this file (or turn it into a roadmap and GitHub issues). Add a `CONTRIBUTING.md`.
+
 ## Big items
 
 - **DONE** (708b758, 1f750cf) Multithreading, in `mesh_3d` only: triangle lists are drawn in bands of rows on every core, binned at prepare time, with the same pixels for any number of bands or threads. `platform_run_parallel` is a thread pool on both platforms (a task on the ESP32's other core; a thread per core on SDL). A presented frame of `test_3d_scene` went from 37.41 to 26.78 ms on the ESP32 (37 fps); in the SDL app the scene went from 2.75 to 0.51 ms on an M3 Pro's 12 threads.
