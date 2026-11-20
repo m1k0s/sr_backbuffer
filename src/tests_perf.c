@@ -625,13 +625,55 @@ static void perf_op_present_overlapped(sr_backbuffer_t* backbuffer, uint16_t i)
 
 // A whole frame of test_3d_scene as the app draws it: prepared while the last frame is still
 // being sent, then drawn and presented. Run over and over, it times a frame in the steady state.
+// For the ops below: the bands test_3d_scene is drawn in and the jobs' runner (NULL: in turn,
+// on this thread).
+static uint16_t perf_bands = 1;
+static sr_run_parallel_t perf_run_parallel = NULL;
+
+static void perf_op_3d_scene_prepare_banded(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    SR_UNUSED(i);
+    test_3d_scene_prepare(backbuffer, perf_sina, perf_cosa, 0, 0, perf_bands);
+}
+
+// test_3d_scene drawn in perf_bands bands, run by perf_run_parallel.
+static void perf_op_3d_scene_bands(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    SR_UNUSED(i);
+    test_3d_scene_prepare(backbuffer, perf_sina, perf_cosa, 0, 0, perf_bands);
+    test_3d_scene_draw(backbuffer, perf_run_parallel);
+}
+
 static void perf_op_frame_3d_scene(sr_backbuffer_t* backbuffer, uint16_t i)
 {
     SR_UNUSED(i);
-    test_3d_scene_prepare(backbuffer, perf_sina, perf_cosa, 0, 0, 1);
+    test_3d_scene_prepare(backbuffer, perf_sina, perf_cosa, 0, 0, perf_bands);
     sr_display_wait(perf_display);
-    test_3d_scene_draw(backbuffer, NULL);
+    test_3d_scene_draw(backbuffer, perf_run_parallel);
     sr_display_present(perf_display);
+}
+
+// test_3d_scene drawn in bands on all the platform's threads, with a few band counts, then
+// its prepare with the app's bands (two per thread) and a presented frame of it drawn as the
+// app draws it.
+static void perf_3d_scene_threads(sr_backbuffer_t* backbuffer)
+{
+    const uint32_t threads = platform_thread_count();
+    static const uint16_t per_thread[] = { 1, 2, 4, 8 };
+    for (uint16_t k = 0; k < sizeof(per_thread) / sizeof(per_thread[0]); ++k)
+    {
+        perf_bands = (uint16_t)(threads * per_thread[k]);
+        perf_run_parallel = &platform_run_parallel;
+        char name[64];
+        snprintf(name, sizeof(name), "scene test_3d_scene, %u bands on %u threads", (unsigned)perf_bands, (unsigned)threads);
+        perf_run(backbuffer, name, &perf_op_3d_scene_bands, 1);
+    }
+    perf_bands = (uint16_t)(threads * 2);
+    perf_run(backbuffer, "scene test_3d_scene prepare, banded", &perf_op_3d_scene_prepare_banded, 1);
+    perf_run(backbuffer, "frame test_3d_scene, presented, on all threads", &perf_op_frame_3d_scene, 1);
+    sr_display_wait(perf_display);
+    perf_bands = 1;
+    perf_run_parallel = NULL;
 }
 
 void test_perf(sr_display_t* display, sr_backbuffer_t* bitmap, sr_backbuffer_t* pixmap)
@@ -746,6 +788,7 @@ void test_perf(sr_display_t* display, sr_backbuffer_t* bitmap, sr_backbuffer_t* 
     perf_run(backbuffer, "sr_display_present + 3d scene prepare", &perf_op_present_overlapped, 1);
     perf_run(backbuffer, "frame test_3d_scene, presented", &perf_op_frame_3d_scene, 1);
     sr_display_wait(perf_display);
+    perf_3d_scene_threads(backbuffer);
 
     perf_log("perf: end\n");
 }
