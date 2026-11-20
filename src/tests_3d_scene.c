@@ -259,8 +259,10 @@ static void box_mesh(mesh_t* mesh, submesh_t* submesh, const material_t* materia
 
 // ---------------------------------------------------------------------------------------
 // The floor: a grid of FLOOR_COLUMNS x FLOOR_ROWS cells, FLOOR_CELL units square, in the
-// y = 0 plane, each cell a strip of four vertices (far, near, far, near, which faces up).
-// The texture is mirrored from cell to cell, so that neighbouring cells share their texture
+// y = 0 plane. Each run of neighbouring cells along a row with the same band (see below)
+// is one quad, a strip of four vertices (far, near, far, near, which faces up). The texture
+// repeats along u, which is the column (so FLOOR_COLUMNS at most, with texcoords0_scale),
+// and is mirrored from row to row along v, so that neighbouring cells share their texture
 // coordinates and the sand runs on without a seam. The outer cells reach FLOOR_TUCK under
 // the walls: the walls' edges along the floor have fewer vertices than the floor's, so the
 // two don't rasterise to the same pixels, and the walls, drawn over the floor, cover the
@@ -285,7 +287,8 @@ static const int32_t floor_band_brightness[FLOOR_BANDS] = { 90, 140, 195, 250 };
 
 static sr_fixed_t floor_positions[(FLOOR_COLUMNS + 1) * (FLOOR_ROWS + 1) * 3];
 static const sr_fixed_t floor_normals[3] = { 0, SR_FIXED_1, 0 };
-static const uint16_t floor_texcoords[4 * 2] = { 0, 0, 65535, 0, 0, 65535, 65535, 65535 };
+#define FLOOR_TEXCOORDS_SCALE 16 // above FLOOR_COLUMNS, and a power of two, so that each column's u is exact
+static uint16_t floor_texcoords[(FLOOR_COLUMNS + 1) * 2 * 2];  // { u, v } for each column, v 0 then 1
 static vertex_t floor_strips[FLOOR_ROWS * FLOOR_COLUMNS * 4];
 static uint16_t floor_strip_lengths[FLOOR_ROWS * FLOOR_COLUMNS];
 static submesh_t floor_submeshes[FLOOR_BANDS];
@@ -337,7 +340,16 @@ static void floor_initialize(void)
         }
     }
 
-    // The cells band by band, each band's strips back to back.
+    for (int32_t column = 0; column <= FLOOR_COLUMNS; ++column)
+    {
+        for (int32_t k = 0; k < 2; ++k)
+        {
+            floor_texcoords[(column * 2 + k) * 2] = (uint16_t)(column * (65536 / FLOOR_TEXCOORDS_SCALE));
+            floor_texcoords[(column * 2 + k) * 2 + 1] = (uint16_t)(k * (65536 / FLOOR_TEXCOORDS_SCALE));
+        }
+    }
+
+    // The runs band by band, each band's strips back to back.
     vertex_t* v = floor_strips;
     uint16_t* length = floor_strip_lengths;
     for (uint8_t b = 0; b < FLOOR_BANDS; ++b)
@@ -350,7 +362,9 @@ static void floor_initialize(void)
             for (int32_t column = 0; column < FLOOR_COLUMNS; ++column)
             {
                 if (band[row][column] != b) { continue; }
-                for (int32_t c = column; c <= column + 1; ++c)
+                int32_t end = column + 1;
+                while (end < FLOOR_COLUMNS && band[row][end] == b) { ++end; }
+                for (int32_t c = column; c <= end; c += end - column)
                 {
                     // The far vertex first: (near - far) x (next far - far) points up.
                     for (int32_t k = 1; k >= 0; --k)
@@ -358,13 +372,14 @@ static void floor_initialize(void)
                         const int32_t r = row + k;
                         v->position = (uint16_t)(r * (FLOOR_COLUMNS + 1) + c);
                         v->normal = 0;
-                        // u flips each column, v each row (texcoords are { u, v } pairs: 0 0, 1 0, 0 1, 1 1)
-                        v->texcoord0 = (uint16_t)((c & 1) | ((r & 1) << 1));
+                        // u is the column, v flips each row.
+                        v->texcoord0 = (uint16_t)(c * 2 + (r & 1));
                         v->color = 0;
                         ++v;
                     }
                 }
                 *length++ = 4;
+                column = end - 1;
             }
         }
         submesh->strips_count = (uint16_t)(v - submesh->strips);
@@ -384,6 +399,7 @@ static void floor_mesh(mesh_t* mesh, const material_t* materials)
     mesh->normal_count = sizeof(floor_normals) / sizeof(*floor_normals);
     mesh->texcoords0 = floor_texcoords;
     mesh->texcoords0_count = sizeof(floor_texcoords) / sizeof(*floor_texcoords);
+    mesh->texcoords0_scale = SR_INT32_TO_FIXED(FLOOR_TEXCOORDS_SCALE);
     mesh->colors = NULL;
     mesh->colors_count = 0;
     mesh->submeshes = floor_submeshes;
@@ -683,6 +699,7 @@ void test_3d_scene_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixe
             const int32_t level = floor_band_brightness[b];
             const int32_t light[3] = { level, level * 240 / 256, level * 215 / 256 };
             sand[b] = scene_material(0, 0, scene_texture_lit(allocator, 32, 32, &scene_texel_sand, light));
+            sand[b].texture_wrap = MESH_3D_TEXTURE_REPEAT_U | MESH_3D_TEXTURE_REPEAT_V;
         }
         // Ambient 0.4 plus the sun's N.L for the way each wall faces: the back wall +z, the
         // left one +x (away from the sun), the right one -x.
