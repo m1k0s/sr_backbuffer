@@ -653,13 +653,21 @@ typedef struct
     int32_t height;
 } mesh_3d_texture_t;
 
-static inline sr_pixel_t sample(const mesh_3d_texture_t* map, sr_fixed_t u, sr_fixed_t v)
+// The texel at x, y: the texture coordinate times the map's width and height (texels, with
+// SR_FIXED_SHIFT fraction bits), clamped to the map.
+static inline sr_pixel_t sample_texels(const mesh_3d_texture_t* map, sr_fixed_t x_texels, sr_fixed_t y_texels)
 {
-    int32_t x = SR_FIXED_TO_INT32(u * map->width);
-    int32_t y = SR_FIXED_TO_INT32(v * map->height);
+    int32_t x = SR_FIXED_TO_INT32(x_texels);
+    int32_t y = SR_FIXED_TO_INT32(y_texels);
     if (x < 0) { x = 0; } else if (x > map->width - 1) { x = map->width - 1; }
     if (y < 0) { y = 0; } else if (y > map->height - 1) { y = map->height - 1; }
     return *(const sr_pixel_t*)(map->buffer + map->pitch * y + sizeof(sr_pixel_t) * x);
+}
+
+// The texel at the texture coordinate u, v (0 to 1 across the map), clamped to the map.
+static inline sr_pixel_t sample(const mesh_3d_texture_t* map, sr_fixed_t u, sr_fixed_t v)
+{
+    return sample_texels(map, u * map->width, v * map->height);
 }
 
 // A channel of the lit colour (sr_fixed_t, 0 to 255, more where the lighting saturates)
@@ -814,12 +822,61 @@ static MESH_3D_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, d
             .height = diffuse_map->height
         };
 
+#if MESH_3D_PERSPECTIVE_CORRECTION
         sr_fixed_t a_[] = { MESH_3D_START(0), MESH_3D_START(1), MESH_3D_START(2) };
         for (int16_t i = 0; i < count; ++i)
         {
             color_zuv(color_buffer++, z_buffer++, &map, a_, test, write);
             sr_attributes_step3(n, a_, a_step);
         }
+#else
+        // The cheapest pixels: u and v step linearly, so take them to texels once per
+        // span instead of at every pixel, which gives the same texels ((u + i du) w is
+        // u w + i du w), and step them in locals. 1/z is stepped only for the depth
+        // test or write; with neither, the compiler drops it.
+        (void)n;
+        sr_fixed_t one_over_z = MESH_3D_START(0);
+        uint32_t x = (uint32_t)MESH_3D_START(1) * (uint32_t)map.width;
+        uint32_t y = (uint32_t)MESH_3D_START(2) * (uint32_t)map.height;
+        const uint32_t one_over_z_step = (uint32_t)a_step[0];
+        const uint32_t x_step = (uint32_t)a_step[1] * (uint32_t)map.width;
+        const uint32_t y_step = (uint32_t)a_step[2] * (uint32_t)map.height;
+
+        // Being linear, x and y are inside the map at every pixel if they are at the span's
+        // ends (worked out in 64 bits, where nothing wraps). Then no pixel needs clamping.
+        const int64_t last = count - 1;
+        const int64_t x_end = (int64_t)(sr_fixed_t)x + last * (int64_t)(sr_fixed_t)x_step;
+        const int64_t y_end = (int64_t)(sr_fixed_t)y + last * (int64_t)(sr_fixed_t)y_step;
+        const int64_t x_limit = (int64_t)map.width << SR_FIXED_SHIFT;
+        const int64_t y_limit = (int64_t)map.height << SR_FIXED_SHIFT;
+        if ((sr_fixed_t)x >= 0 && (sr_fixed_t)x < x_limit && x_end >= 0 && x_end < x_limit &&
+            (sr_fixed_t)y >= 0 && (sr_fixed_t)y < y_limit && y_end >= 0 && y_end < y_limit)
+        {
+            for (int16_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
+            {
+                if (depth_pass(z_buffer, one_over_z, test, write))
+                {
+                    *color_buffer = *(const sr_pixel_t*)(map.buffer + map.pitch * (int32_t)(y >> SR_FIXED_SHIFT) + sizeof(sr_pixel_t) * (x >> SR_FIXED_SHIFT));
+                }
+                one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step);
+                x += x_step;
+                y += y_step;
+            }
+        }
+        else
+        {
+            for (int16_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
+            {
+                if (depth_pass(z_buffer, one_over_z, test, write))
+                {
+                    *color_buffer = sample_texels(&map, (sr_fixed_t)x, (sr_fixed_t)y);
+                }
+                one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step);
+                x += x_step;
+                y += y_step;
+            }
+        }
+#endif
     }
     else if (textured)
     {
