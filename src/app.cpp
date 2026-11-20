@@ -47,7 +47,10 @@ static void render_mesh_3d_counters(sr_backbuffer_t* backbuffer, const sr_font_t
     COUNTER_LINE("meshes", "%9s", ratio);
     snprintf(ratio, sizeof(ratio), "%d/%d", (int)c->front_facing, (int)c->triangles);
     COUNTER_LINE("triangles", "%9s", ratio);
-    COUNTER_LINE("vertices", "%9d", (int)c->vertices);
+    snprintf(ratio, sizeof(ratio), "%d/%d", (int)c->small_triangles, (int)c->big_triangles);
+    COUNTER_LINE("small/big", "%9s", ratio);
+    snprintf(ratio, sizeof(ratio), "%d/%d", (int)c->lit_vertices, (int)c->vertices);
+    COUNTER_LINE("lit verts", "%9s", ratio);
     COUNTER_LINE("spans", "%9d", (int)c->spans);
     COUNTER_LINE("pixels", "%9d", (int)c->pixels);
     COUNTER_LINE("textured", "%9d", (int)c->textured);

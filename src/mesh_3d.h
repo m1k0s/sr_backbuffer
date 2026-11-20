@@ -562,7 +562,8 @@ extern uint32_t mesh_3d_profile_written;
 
 /**
  *  1 to build render_mesh() with counters: what it does, counted as it renders, at the cost
- *  of an addition per mesh, vertex or span (never per pixel). Reset them each frame with
+ *  of an addition per mesh, vertex or span and a few compares per triangle (never anything
+ *  per pixel). Reset them each frame with
  *  mesh_3d_profile_counters_reset(). Define it the same way for every translation unit (in
  *  the build flags); it costs nothing when 0.
  */
@@ -571,6 +572,22 @@ extern uint32_t mesh_3d_profile_written;
 #endif
 
 #if MESH_3D_PROFILE_COUNTERS
+/**
+ *  The most pixels each way of a triangle that mesh_3d_profile_counters_t::small_triangles
+ *  counts: its setup outweighs its few pixels.
+ */
+#ifndef MESH_3D_PROFILE_SMALL_TRIANGLE
+#define MESH_3D_PROFILE_SMALL_TRIANGLE 4
+#endif
+
+/**
+ *  The fewest pixels each way of a triangle that mesh_3d_profile_counters_t::big_triangles
+ *  counts: its spans outweigh its setup.
+ */
+#ifndef MESH_3D_PROFILE_BIG_TRIANGLE
+#define MESH_3D_PROFILE_BIG_TRIANGLE 50
+#endif
+
 /**
  *  What render_mesh() did since the counters were last reset (MESH_3D_PROFILE_COUNTERS builds
  *  only).
@@ -582,7 +599,10 @@ typedef struct
     uint32_t triangles;         ///< Triangles in the strips of the meshes in view.
     uint32_t front_facing;      ///< Of those, the triangles that passed back-face culling (and were drawn).
     uint32_t clipped;           ///< Of those, the triangles clipped against the near plane or the guard band (see render_mesh()).
-    uint32_t vertices;          ///< Vertices assembled (lit, for lit materials): once per strip that uses them.
+    uint32_t small_triangles;   ///< Triangles drawn (after clipping, which can make several of one) whose bounding box on screen is at most MESH_3D_PROFILE_SMALL_TRIANGLE pixels each way.
+    uint32_t big_triangles;     ///< Triangles drawn whose bounding box on screen is at least MESH_3D_PROFILE_BIG_TRIANGLE pixels each way.
+    uint32_t vertices;          ///< Vertices assembled: once per strip that uses them.
+    uint32_t lit_vertices;      ///< Of those, the vertices lit (those of materials other than MESH_3D_TEXTURE_REPLACE). Materials have no specular lighting yet, so there is no count of it.
     uint32_t spans;             ///< Spans drawn.
     uint32_t pixels;            ///< Pixels drawn (before any depth test).
     uint32_t textured;          ///< Of those, the pixels of textured materials.
@@ -1865,6 +1885,7 @@ static MESH_3D_NOINLINE void assemble_vertex(sr_fixed_t* vertex, const vertex_t*
 {
 #if MESH_3D_PROFILE_COUNTERS
     ++mesh_3d_profile_counters.vertices;
+    if (!(material->diffuse_map != NULL && material->texture_blend == MESH_3D_TEXTURE_REPLACE)) { ++mesh_3d_profile_counters.lit_vertices; }
 #endif
     assert(v->position * MESH_3D_POSITION_SIZE < mesh->position_count);
     const sr_fixed_t* V = &projected_positions[v->position * MESH_3D_POSITION_SIZE];
@@ -2341,6 +2362,19 @@ typedef struct
 
 static MESH_3D_ALWAYS_INLINE void emit_triangle(const mesh_3d_emit_t* emit, const sr_fixed_t* s0, const sr_fixed_t* s1, const sr_fixed_t* s2)
 {
+#if MESH_3D_PROFILE_COUNTERS
+    {
+        // Small and big, by the triangle's bounding box on screen.
+        const sr_fixed_t min_x = s0[0] < s1[0] ? (s0[0] < s2[0] ? s0[0] : s2[0]) : (s1[0] < s2[0] ? s1[0] : s2[0]);
+        const sr_fixed_t max_x = s0[0] > s1[0] ? (s0[0] > s2[0] ? s0[0] : s2[0]) : (s1[0] > s2[0] ? s1[0] : s2[0]);
+        const sr_fixed_t min_y = s0[1] < s1[1] ? (s0[1] < s2[1] ? s0[1] : s2[1]) : (s1[1] < s2[1] ? s1[1] : s2[1]);
+        const sr_fixed_t max_y = s0[1] > s1[1] ? (s0[1] > s2[1] ? s0[1] : s2[1]) : (s1[1] > s2[1] ? s1[1] : s2[1]);
+        const sr_fixed_t width = max_x - min_x;
+        const sr_fixed_t height = max_y - min_y;
+        if (width <= SR_INT32_TO_FIXED(MESH_3D_PROFILE_SMALL_TRIANGLE) && height <= SR_INT32_TO_FIXED(MESH_3D_PROFILE_SMALL_TRIANGLE)) { ++mesh_3d_profile_counters.small_triangles; }
+        if (width >= SR_INT32_TO_FIXED(MESH_3D_PROFILE_BIG_TRIANGLE) && height >= SR_INT32_TO_FIXED(MESH_3D_PROFILE_BIG_TRIANGLE)) { ++mesh_3d_profile_counters.big_triangles; }
+    }
+#endif
     if (emit->list == NULL)
     {
         sr_interpolate_triangle(emit->backbuffer, emit->checked, emit->vertex_size, s0, s1, s2, emit->interpolate_scanline, (sr_handle_t){ .ptr = (void*)emit->context });
