@@ -1,0 +1,138 @@
+# TODO
+
+Suggestions from the polygon-raster work, by area. Each is tagged:
+
+- **TODO**: still open.
+- **DONE** (commit): done in that commit.
+- **WONTDO**: decided against, with the reason.
+- **DEPRECATED**: overtaken by something else, which is named.
+
+Times are from a T-Display-S3-AMOLED unless stated.
+
+## Big items
+
+- **TODO** Multithreading. It's not clear yet whether this belongs in the core `sr_backbuffer` library or in `mesh_3d` only. The ESP32-S3 has two cores and the app's loop runs on one of them. Splitting the screen into bands (each with its own scissor, the z-buffer's rows disjoint) or pipelining (one core transforming the next mesh while the other rasterises) are the obvious shapes. Overlapping `sr_display_present` with drawing pixels would need a second frame buffer, which doesn't fit in internal RAM; overlapping it with work that draws none doesn't (see the async present under 3D pipeline). Likely 10–15 ms in `test_3d_scene` (rasterising screen bands on both cores): the surest way past 25 fps, but the riskiest.
+- **TODO** SIMD, ideally through compiler intrinsics. The ESP32-S3 has 128-bit SIMD instructions (its PIE extension, the `EE.*` instructions used by esp-dsp and esp-nn). As far as I know there are no standard compiler intrinsics for them, only assembly or those libraries' kernels; this needs checking. About nothing for `test_3d_scene`: its texture fetches are gathers, and the clears it could have sped up are gone.
+- **TODO** Simple particles
+- **TODO** Simple animations
+- **TODO** Crash Bandicoot for PS1 was using morph targets; find them if possible
+- **TODO** Replace the Crash model with something that is not copyrighted!
+
+## Polygon rasterisation (ideas from libximage)
+
+- **DONE** (77ce539) Rasterise a whole polygon in one pass with an active edge table (`sr_interpolate_polygon`), instead of splitting it into triangles: concave and self-intersecting polygons, even-odd fill, the triangles' top-left fill rule and per-scanline clipping.
+- **DONE** (77ce539) Edges carry no attributes: attributes are planar, so a span's start values come from the attribute plane (a row base plus x times da/dx).
+- **DONE** (77ce539) Assert the planar-attributes precondition (allowing for rounding).
+- **DONE** (77ce539, cff4d01) Trim the polygon code's stack: byte-sized edge indices, a small edge table for up to 8 corners and a full one above that, `sr_fill_polygon` building edges straight from its `int16_t` coordinates.
+- **WONTDO** Clip polygons against the scissor by inserting vertices into the ring (libximage's `clip_bound`): rounding the new vertices moves the edges, which brings back the double-drawn and missing pixels that 5021505 fixed. Per-scanline clipping already does the same job.
+- **DONE** (610b241) Interpolate triangle attributes on their plane (`SR_TRIANGLE_RASTERIZER` 1, the default). Option 2, triangles through `sr_interpolate_polygon`, is slower for small triangles.
+- **DONE** (cff4d01) `sr_fill_polygon` and `sr_fill_arc` through the edge table, replacing Darel Rex Finley's fill (arcs 55% faster, 16-gons about 40%).
+- **DONE** (2120541) Scaled `sr_draw_image` as one quad. `sr_fill_rect_multi_color` is one quad when its colours are planar.
+- **WONTDO** Rounded rects and ellipses as polygons: the existing span code is faster and matches the outlines `sr_draw_rect_rounded`/`sr_draw_circle` draw.
+- **DONE** (99b131a) `sr_fill_rect_rounded`: draw each corner row as one span instead of three, writing each pixel once (it wrote some up to 4 times). 96x64 with radius 12 went from 92.69 to 82.44 us on the ESP32 (a plain rect is 80.55 us), `test_shapes` from 1259 to 1154 us.
+- **DONE** (7e56a93) `sr_fill_circle` wrote some pixels more than once (up to 3 times): the two centre rows at even heights, and the first region's last row when the second region reached it too. Each is now written once; a 64x64 circle went from 58.74 to 57.11 us on the ESP32.
+- **TODO** Near-plane clipping in `mesh_3d.h`, porting libximage's `clip_bound_3d` (clipping in 3D before projection, where nothing has been rounded yet). Every vertex still has to be in front of the camera; `test_3d_scene`'s floor only works because it stops short of the camera.
+
+## Stack (ESP32 loop task, 8 KB)
+
+- **TODO** Check the real high-water mark on the board (`uxTaskGetStackHighWaterMark`), with the Nuklear demo showing. The compile-time estimate for the deepest chain (a Nuklear arc through `sr_fill_polygon`) is about 3 KB.
+- **TODO** If that's too tight: `SET_LOOP_TASK_STACK_SIZE(16 * 1024)` in `main_esp32.cpp`, or `-DSR_MAX_POLY_CORNERS=32` (about 1.5 KB less, coarser arcs).
+
+## Build and tooling
+
+- **DONE** (9b303bc) `platform_micros` and `platform_log` for timing and logging on either platform.
+- **DONE** (1d3ee49) Heavier test scenes under `TESTS_STRESS`.
+- **DONE** (6a2f318) `test_polygons` scene.
+- **DONE** (a662aba) Stop the Arduino framework's `-Os` overriding the project's `-O2` (`build_unflags`).
+- **DONE** (eaab75b) Ignore clangd's `.cache` folders.
+- **DONE** (be12288) `SR_UNUSED(var)` instead of `(void)var;`, which some compilers generated code for.
+- **TODO** Move `mesh_3d` into its own directory under `lib/`: it has become a substantial single-header renderer in its own right.
+- **TODO** `T-Display-S3` fails to link: `lib/lcd` has no ST7789 driver (from before this branch).
+- **TODO** `Waveshare-S3-Touch-AMOLED` does not render; the DMA capable backbuffer allocation fails but falling back to non-DMA needs thinking about
+- **TODO** Copy `mesh_3d_unity_exporter/MeshExporter.cs` into the Unity project: it now writes `depth_mode` and `texture_blend`.
+- **TODO** Push `polygon-raster` and open a PR, or merge it into `master`.
+
+## Performance suite and profiler
+
+- **DONE** (3374b1c) Performance suite (`TEST_PERF`, `tests_perf.c`).
+- **DONE** (78cf163) Staged 3D profiling (`MESH_3D_PROFILE`): stop `render_mesh` after a stage, time each stage by difference.
+- **DONE** (4121908) Time `test_3d_scene` in the suite, with its stage breakdown.
+- **DONE** (5c28768) Rasteriser micro-benchmarks: cost per triangle and per row, by attribute count.
+- **DONE** (c7b1b0a) Count the lazy z-buffer's work.
+- **DONE** (7f1b7e9) Name the counts for what they count ("write pixels", "written") and count pixels per scanline function.
+- **DONE** (3d5dda1) Split the counters from the stages (`MESH_3D_PROFILE_COUNTERS`), reset per frame, with a do-nothing scanline function for the rasterize stage.
+- **DONE** (71f4776) Draw the counters over the app's frame, one per line.
+- **DEPRECATED** On-screen per-frame timings under `MESH_3D_PROFILE_VISUAL`: the overlay shows counters only; see the next item.
+- **TODO** Per-frame timings on screen, from stack-frame based collection with Sean Barrett's iperf.
+- **TODO** (optional) More counters: small (at most 4×4 pixels) and big (at least 50×50) triangles, lit and specular vertices separately.
+- **TODO** (optional) Time each scanline function separately (the profiler would draw one kind at a time).
+- **TODO** (optional) Counters in `sr_backbuffer.h`, under a switch of its own: calls and pixels per low-level writer (horizontal and vertical spans, single pixels, AA lines, the rasteriser's scanlines, blits, `sr_clear`). The `mesh_3d.h` counters only see `render_mesh`, so 2D shapes, lines, images, text and Nuklear go uncounted.
+
+## 2D rasteriser speed
+
+- **DONE** (4686366) 1:1 bitmap blits a source byte at a time: `-O2` had turned the Duff's-device loops into jumps with the mask on the stack (483 → 256 µs).
+- **DONE** (b43c706) Divide the triangle gradients by one reciprocal of the area instead of two 64-bit divisions per attribute (the divisions turned out to cost only about 60 cycles each).
+- **DONE** (5084ec6) Hot rasteriser code in IRAM on the T-Display-S3-AMOLED (`SR_HOT_SECTION`, about 3 KB). The flag is set for that board only, the only one it was tried on.
+- **WONTDO** More code in IRAM, such as the unlit test-only scanline: about 13 KB crashed the board at boot (it shares internal RAM with the 257 KB frame buffer), for about 1% each time.
+- **WONTDO** Specialise `sr_interpolate_dda_pair` for each attribute count: the extra 4.5 KB of code made small triangles 11–33% slower.
+- **DONE** (f3bfb5c) Step the edges in locals (field by field: a struct copy is a `memcpy` call under ESP-IDF) and pass over the attributes once per row (19% less per row with 6 attributes).
+- **TODO** Triangle setup: about 3.25 µs per triangle with no attributes (mostly the edges' setup: six hardware divides, and calls) plus about 0.82 µs per attribute. The per-attribute cost isn't in the divisions (see below), so where it goes needs finding first. Estimated at 1.5–2.5 ms in `test_3d_scene` before that experiment.
+- **WONTDO** Divide the gradients with 32-bit multiplies (Moller-Granlund's 2-by-1 division with a normalised reciprocal): exact, but only 0.05 ms in `test_3d_scene`. The per-attribute setup cost isn't in the divisions.
+
+## 3D pipeline
+
+- **DONE** (9d680ec) Model transforms (`transform_t`: translate, rotate, scale, multiply, invert) and a camera that owns its view. `render_mesh` takes the model transform; the light is in world space. Normals go through the inverse transpose. The transform code is written out without loops, with the reciprocal square root in place of `isqrt64`.
+- **WONTDO** Make `normal_matrix` public: its normalising is internal to `render_mesh`. `transform_invert` is public instead.
+- **WONTDO** Cache the modelview with dirty flags: computing it costs a few dozen multiplies per mesh against nine per position and normal. It would need a scene graph to live in.
+- **DONE** (dfb0723) Pan Crash with the other meshes in `test_3d`.
+- **DONE** (1284c91) Light uniformly scaled meshes in model space. Skip normals for meshes whose materials are all `MESH_3D_TEXTURE_REPLACE`.
+- **TODO** Combined view-projection matrix: it would save two multiplies per vertex in `project_coordinate`. Under 0.1 ms in `test_3d_scene`; needs measuring.
+- **TODO** Per-vertex lighting (the culling-and-lighting stage, about 1.8 ms in `test_3d_scene`): likely 0.3–0.8 ms.
+- **TODO** Async present: queue the frame's SPI transfer and return, then prepare the next frame (transform, cull, light and assemble its vertices into an arena of about 50 KB in PSRAM, about 4 ms in `test_3d_scene`) while it is sent, and wait before drawing. Needs `sr_display_wait`, the ESP32 driver queueing all 8 chunks and raising CS in the wait (the Waveshare's CO5300 driver and SDL stay synchronous), `render_mesh` split into prepare and draw, `test_3d_scene` split to match, `render()` reordered and the perf suite timing present plus wait. Up to about 4 ms (41.4 → about 37.5 ms). Risks: the arena's size, PSRAM traffic while the DMA reads the frame buffer, CS timing.
+- **TODO** Store the camera's world transform, so that it can be moved around easily. Compute the view (its inverse) on demand, cached until the transform changes.
+- **TODO** Camera controls.
+- **TODO** Touch and mouse input, to spin the camera around (SDL's mouse; the Waveshare board's touch screen).
+- **TODO** Revisit `light_t`: give it a transform (its direction from that) and a colour and intensity (`color` is reserved but unused; the light is white).
+- **TODO** Culling control: back faces only for now. Add front and none, plus clockwise winding as well as counter-clockwise (M3G's `PolygonMode` has culling and winding settings).
+- **TODO** Shading modes other than Gouraud: flat (one colour per triangle, also cheaper), Blinn-Phong or Phong (per pixel, expensive here). M3G's `PolygonMode` has flat and smooth shading.
+- **TODO** Is it worth supporting 3D sprites, for billboards (as M3G's `Sprite3D`)?
+
+## Z-buffer
+
+- **DONE** (40bd740) 16-bit z-buffer (`depth_t`), cleared with `memset` (the clear halved: 14.7 → 7.35 ms).
+- **DONE** (6db143c) Per-material depth test and write switches, after M3G's `CompositingMode`.
+- **WONTDO** Bias each frame's depths so that no clear is needed (like rotating `setDepthRange` slices): it costs a bit of precision per halving of the clear rate, too much at 16 bits.
+- **DEPRECATED** Clear only each mesh's screen bounds: replaced by the lazy clear.
+- **DEPRECATED** A backdrop drawn first with depth test off and write on, to stand in for the clear: replaced by the lazy clear.
+- **DONE** (f24d2f9) Lazy clear by row segment (a 32-bit mask per row, a bit per 32-pixel segment). Test-only materials treat untouched segments as far.
+- **WONTDO** 16-pixel segments: about 16% less cleared, but 1.7 ms slower in `test_3d_scene` (64-bit masks, more split spans and `memset` calls).
+- **WONTDO** Two depths per 32-bit access: slower (the depth stage went from 11.3 to 13.8 ms). The cost is cache-line fills from PSRAM, not loads and stores.
+- **WONTDO** 8-bit depth: about 0.25 units of resolution at z = 4 and 4.5 units at z = 17, so the scene's objects would z-fight.
+- **WONTDO** Quarter-size z-buffer (half width, half height): holes and halos at every depth edge inside a 2×2 block.
+- **TODO** (optional) Per-material depth offset, after M3G's `setDepthOffset(factor, units)`, for decals and coplanar surfaces.
+- **TODO** (optional) Draw less into the z-buffer: the bushes are the largest depth writer among the foreground objects. 0.5–1 ms.
+- **TODO** (scene-specific) Draw the convex crates and pillars back to front with no depth, as the PS1 did (it had no z-buffer), keeping depth for Crash and the bushes: 2–4 ms in `test_3d_scene`, but only for scenes laid out for it.
+- **TODO** A 1-bit coverage mask (16 KB): draw the foreground first and have the floor and walls skip the pixels it covered. About 29,000 background pixels a frame are shaded and then covered, and the floor and walls overlap by about 7,500. 0.5–1 ms now that unlit pixels cost about 10 cycles (1.5–3 ms was the estimate before that).
+
+## Shading
+
+- **DONE** (6db143c) Plain counted loops instead of Duff's device in the mesh scanlines, so the per-pixel helpers stay inlined.
+- **DONE** (fff41ba) Read the texture's fields once per span. Modulate without dividing by 255 (shading 24% faster).
+- **DONE** (9e1d1aa) `MESH_3D_TEXTURE_REPLACE`: the texel as it is, unlit, with three attributes instead of six.
+- **DONE** (8382730) Unlit texture spans with u and v taken to texels once per span and stepped in registers, unclamped when both ends of the span are inside the texture (`test_3d_scene` 42.77 → 38.14 ms).
+- **TODO** (optional) Power-of-two textures: a shift instead of the multiply by the pitch, and cheap wrapping, which would also replace the clamped spans; about 1 ms in `test_3d_scene`.
+- **TODO** Texture wrapping as well as clamping (M3G's `Texture2D` has `WRAP_REPEAT` and `WRAP_CLAMP`). With wrapping, `test_3d_scene`'s floor could take texture coordinates past 1, rather than mirroring its texture cell by cell, and neighbouring cells of the same band could share a quad: the floor is 240 of about 700 triangles. 0.5–1.5 ms.
+- **TODO** Work out how best to expose bilinear sampling. `sr_interpolate_scanline_UV_pixmap_bilinear` exists, but only behind an `if (false)` path in `sr_draw_image`.
+- **DONE** (c094906) Faster lit pixels: attributes stepped in registers, no clamping when a span's colour and texels stay in range, a 32-bit range check and the per-pixel helpers forced inline (`test_3d_scene` 37.04 → 34.39 ms, `test_3d` 19.44 → 17.67 ms).
+
+## `test_3d_scene`
+
+- **DONE** (e608cfa) A full-screen third-person scene: sand floor, temple walls and pillars from stretched cubes, crates, bushes, Crash.
+- **DEPRECATED** The floor and walls testing depth without writing it, drawn last (50b99cd): replaced by drawing them first with no depth (a36c444).
+- **DONE** (b6c0987) Bake the floor and wall lighting into their textures: a texture per wall direction, four brightness bands for the floor (68.5 → 48.3 ms).
+- **DONE** (a36c444) Draw the floor and walls first with no depth; keep the bushes inside the room (48.3 → 43.3 ms).
+- **DONE** (1caa4b9) The scene owns its sky: quads above the walls instead of a full-screen fill. The room is closed (full-width back wall, floor and sky tucked under the walls) and the camera limited, so every pixel is drawn (38.14 → 37.04 ms).
+- **DONE** (191ecf9) The app's per-frame clear is a line in the scene list, commented out when `test_3d_scene` runs alone (1.23 ms).
+- **TODO** Reach 25 fps (40 ms a frame) before merging: about 41.4 ms now (scene 34.39 ms plus 6.8 ms present). Next: an async present (transform and light the next frame while the last one is sent), then a coverage mask.
+- **DONE** (0891a79) Restore the app's scene list, which e608cfa had altered by mistake.
+- **TODO** Animate the camera in the scene.
