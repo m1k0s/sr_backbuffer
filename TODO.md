@@ -11,7 +11,9 @@ Times are from a T-Display-S3-AMOLED unless stated.
 
 ## Big items
 
-- **TODO** Multithreading. It's not clear yet whether this belongs in the core `sr_backbuffer` library or in `mesh_3d` only. The ESP32-S3 has two cores and the app's loop runs on one of them. Splitting the screen into bands (each with its own scissor, the z-buffer's rows disjoint) or pipelining (one core transforming the next mesh while the other rasterises) are the obvious shapes. Overlapping `sr_display_present` with drawing pixels would need a second frame buffer, which doesn't fit in internal RAM; overlapping it with work that draws none doesn't (see the async present under 3D pipeline). Likely 10–15 ms in `test_3d_scene` (rasterising screen bands on both cores): the surest way past 25 fps, but the riskiest.
+- **DONE** (708b758, 1f750cf) Multithreading, in `mesh_3d` only: triangle lists are drawn in bands of rows on every core, binned at prepare time, with the same pixels for any number of bands or threads. `platform_run_parallel` is a thread pool on both platforms (a task on the ESP32's other core; a thread per core on SDL). A presented frame of `test_3d_scene` went from 37.41 to 26.78 ms on the ESP32 (37 fps); in the SDL app the scene went from 2.75 to 0.51 ms on an M3 Pro's 12 threads.
+- **TODO** (optional) Parallel prepare: a scratch buffer and a partial triangle list per thread, joined in order, so the ESP32's other core helps prepare during the send. Binning made the prepare 0.6 ms slower (6.17 → 6.78 ms), just over the 6.68 ms send.
+- **TODO** (optional) Tune bands per thread per platform: two per thread is best on the ESP32, four at 720p on the Mac (48 bands: 0.54 against 0.57 ms with 24).
 - **TODO** SIMD, ideally through compiler intrinsics. The ESP32-S3 has 128-bit SIMD instructions (its PIE extension, the `EE.*` instructions used by esp-dsp and esp-nn). As far as I know there are no standard compiler intrinsics for them, only assembly or those libraries' kernels; this needs checking. About nothing for `test_3d_scene`: its texture fetches are gathers, and the clears it could have sped up are gone.
 - **TODO** Simple particles
 - **TODO** Simple animations
@@ -49,6 +51,9 @@ Times are from a T-Display-S3-AMOLED unless stated.
 - **TODO** Move `mesh_3d` into its own directory under `lib/`: it has become a substantial single-header renderer in its own right.
 - **TODO** `T-Display-S3` fails to link: `lib/lcd` has no ST7789 driver (from before this branch).
 - **TODO** `Waveshare-S3-Touch-AMOLED` does not render; the DMA capable backbuffer allocation fails but falling back to non-DMA needs thinking about
+- **DONE** (f14d190) `SCREEN_VSYNC` in the SDL config: 0 presents uncapped (and then uses OpenGL). The SDL app then draws a presented frame of `test_3d_scene` in 1.99 ms on 12 threads, against the 8.3 ms refresh.
+- **TODO** (optional) Find out why SDL's Metal renderer still paces presents to the refresh with vsync off in the app (a `.app` bundle), when a bare test binary's run uncapped at about 3 ms.
+- **TODO** (optional) Async present on SDL: with vsync off, present (1.4 ms, `SDL_RenderPresent` on the main thread) is most of the Mac's 2 ms frame. The main thread could present while the workers draw the next frame's bands.
 - **DONE** (497729d) Each generated mesh file is one accessor, `const mesh_t* <file name>_mesh(void)`, which the exporter writes whole; callers draw it with `render_mesh` or `prepare_mesh`.
 - **TODO** Copy `mesh_3d_unity_exporter/MeshExporter.cs` into the Unity project: it now writes `depth_mode` and `texture_blend`, and the whole accessor function.
 - **DONE** (13c43bf) Merge `polygon-raster` into `master` (a fast-forward) and push `master` to `origin`.
@@ -137,4 +142,5 @@ Times are from a T-Display-S3-AMOLED unless stated.
 - **DONE** (191ecf9) The app's per-frame clear is a line in the scene list, commented out when `test_3d_scene` runs alone (1.23 ms).
 - **DONE** (52b1ce2) Reach 25 fps (40 ms a frame) before merging: a presented frame of `test_3d_scene` is 37.30 ms (26.8 fps).
 - **DONE** (0891a79) Restore the app's scene list, which e608cfa had altered by mistake.
+- **DONE** (1f750cf) Reach 30 fps: a presented frame of `test_3d_scene` is 26.78 ms (37 fps) on both cores.
 - **TODO** Animate the camera in the scene.
