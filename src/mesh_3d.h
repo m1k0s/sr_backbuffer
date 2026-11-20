@@ -32,6 +32,102 @@ extern "C" {
  *  translation unit.
  */
 
+// ---------------------------------------------------------------------------------------
+// Configuration. Each of these can be defined before this file is included (or in the
+// build flags) to change it. Define them the same way in every translation unit: the
+// profiling switches change the declarations; the rest change what the implementation
+// does. The fixed-point format is sr_backbuffer.h's.
+
+/**
+ *  1 (the default) for perspective-correct interpolation of colour and texture coordinates;
+ *  0 interpolates them linearly in screen space (affine), which saves a division per pixel
+ *  but warps textures on triangles whose depth varies a lot (the ESP32 build turns it off).
+ */
+#ifndef MESH_3D_PERSPECTIVE_CORRECTION
+#define MESH_3D_PERSPECTIVE_CORRECTION 1
+#endif
+
+/**
+ *  Fraction bits of the 1/z a z-buffer entry holds (see depth_t). Every depth nearer than
+ *  2^(MESH_3D_DEPTH_BITS - 16) units (0.25 at 14) is stored as the nearest, and depths
+ *  around z units away are told apart down to about z^2 / 2^MESH_3D_DEPTH_BITS units.
+ *  Raise it for a scene whose near plane is further out. At most 22.
+ */
+#ifndef MESH_3D_DEPTH_BITS
+#define MESH_3D_DEPTH_BITS 14
+#endif
+
+/**
+ *  1 to build render_mesh() with staged profiling: it can be stopped after any stage, so that
+ *  each stage's cost can be timed by difference (as the perf suite does). Define it the same
+ *  way for every translation unit (in the build flags); it costs nothing when 0.
+ */
+#ifndef MESH_3D_PROFILE
+#define MESH_3D_PROFILE 0
+#endif
+
+/**
+ *  1 to build render_mesh() with counters: what it does, counted as it renders, at the cost
+ *  of an addition per mesh, vertex or span and a few compares per triangle (never anything
+ *  per pixel). Reset them each frame with mesh_3d_profile_counters_reset(). Define it the
+ *  same way for every translation unit (in the build flags); it costs nothing when 0.
+ */
+#ifndef MESH_3D_PROFILE_COUNTERS
+#define MESH_3D_PROFILE_COUNTERS 0
+#endif
+
+/**
+ *  The most pixels each way of a triangle that mesh_3d_profile_counters_t::small_triangles
+ *  counts: its setup outweighs its few pixels.
+ */
+#ifndef MESH_3D_PROFILE_SMALL_TRIANGLE
+#define MESH_3D_PROFILE_SMALL_TRIANGLE 4
+#endif
+
+/**
+ *  The fewest pixels each way of a triangle that mesh_3d_profile_counters_t::big_triangles
+ *  counts: its spans outweigh its setup.
+ */
+#ifndef MESH_3D_PROFILE_BIG_TRIANGLE
+#define MESH_3D_PROFILE_BIG_TRIANGLE 50
+#endif
+
+/**
+ *  Where the scanline functions of the default depth mode go: see SR_HOT, the default. The
+ *  others, and render_mesh() (per mesh and per triangle, and large), stay where code
+ *  normally goes: on the ESP32 every byte in IRAM comes out of the internal RAM the frame
+ *  buffer needs.
+ */
+#ifndef MESH_3D_HOT
+#define MESH_3D_HOT SR_HOT
+#endif
+
+/**
+ *  1 to draw, over what render_mesh() draws, each front-facing triangle's centre and the
+ *  normal of its first vertex, labelled with its strip and vertex. Not when preparing.
+ */
+#ifndef MESH_3D_DEBUG_STRIPS
+#define MESH_3D_DEBUG_STRIPS 0
+#endif
+
+/**
+ *  1 to draw, over what render_mesh() draws, each projected position, labelled with its
+ *  index. Not when preparing.
+ */
+#ifndef MESH_3D_DEBUG_VERTICES
+#define MESH_3D_DEBUG_VERTICES 0
+#endif
+
+/**
+ *  1 to draw, over what render_mesh() draws, the mesh's bounds on screen (what its clip
+ *  mask is worked out from). Not when preparing.
+ */
+#ifndef MESH_3D_DEBUG_CLIP
+#define MESH_3D_DEBUG_CLIP 0
+#endif
+
+// ---------------------------------------------------------------------------------------
+
 /**
  *  Dot product of two fixed-point 3-vectors.
  *  @param a    the first vector (array of 3 sr_fixed_t).
@@ -57,16 +153,6 @@ typedef struct
     sr_fixed_t g;                   ///< Green.
     sr_fixed_t b;                   ///< Blue.
 } color_t;
-
-/**
- *  Fraction bits of the 1/z a z-buffer entry holds (see depth_t). Every depth nearer than
- *  2^(MESH_3D_DEPTH_BITS - 16) units (0.25 at 14) is stored as the nearest, and depths
- *  around z units away are told apart down to about z^2 / 2^MESH_3D_DEPTH_BITS units.
- *  Raise it for a scene whose near plane is further out. At most 22.
- */
-#ifndef MESH_3D_DEPTH_BITS
-#define MESH_3D_DEPTH_BITS 14
-#endif
 
 /**
  *  A z-buffer entry: 1/z with MESH_3D_DEPTH_BITS fraction bits, saturated (larger is
@@ -526,15 +612,6 @@ void prepare_meshes(triangle_list_t* list, sr_backbuffer_t* backbuffer, z_buffer
  */
 void draw_triangle_list(triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_run_parallel_t run);
 
-/**
- *  1 to build render_mesh() with staged profiling: it can be stopped after any stage, so that
- *  each stage's cost can be timed by difference (as the perf suite does). Define it the same
- *  way for every translation unit (in the build flags); it costs nothing when 0.
- */
-#ifndef MESH_3D_PROFILE
-#define MESH_3D_PROFILE 0
-#endif
-
 #if MESH_3D_PROFILE
 /**
  *  How far render_mesh() goes (MESH_3D_PROFILE builds only). Each stage includes the ones
@@ -560,34 +637,7 @@ extern mesh_3d_profile_stage_t mesh_3d_profile_stage;   ///< The stage render_me
 extern uint32_t mesh_3d_profile_written;
 #endif
 
-/**
- *  1 to build render_mesh() with counters: what it does, counted as it renders, at the cost
- *  of an addition per mesh, vertex or span and a few compares per triangle (never anything
- *  per pixel). Reset them each frame with
- *  mesh_3d_profile_counters_reset(). Define it the same way for every translation unit (in
- *  the build flags); it costs nothing when 0.
- */
-#ifndef MESH_3D_PROFILE_COUNTERS
-#define MESH_3D_PROFILE_COUNTERS 0
-#endif
-
 #if MESH_3D_PROFILE_COUNTERS
-/**
- *  The most pixels each way of a triangle that mesh_3d_profile_counters_t::small_triangles
- *  counts: its setup outweighs its few pixels.
- */
-#ifndef MESH_3D_PROFILE_SMALL_TRIANGLE
-#define MESH_3D_PROFILE_SMALL_TRIANGLE 4
-#endif
-
-/**
- *  The fewest pixels each way of a triangle that mesh_3d_profile_counters_t::big_triangles
- *  counts: its spans outweigh its setup.
- */
-#ifndef MESH_3D_PROFILE_BIG_TRIANGLE
-#define MESH_3D_PROFILE_BIG_TRIANGLE 50
-#endif
-
 /**
  *  What render_mesh() did since the counters were last reset (MESH_3D_PROFILE_COUNTERS builds
  *  only).
@@ -630,21 +680,25 @@ void mesh_3d_profile_counters_reset(void);
 
 #include <string.h>
 
-// Where the scanline functions of the default depth mode go: see SR_HOT. The others, and
-// render_mesh (per mesh and per triangle, and large), stay where code normally goes: on the
-// ESP32 every byte in IRAM comes out of the internal RAM the frame buffer needs.
-#ifndef MESH_3D_HOT
-#define MESH_3D_HOT SR_HOT
+// Compiler attributes, not settings: the #ifndef only lets a compiler without GCC's
+// __attribute__ (MSVC's __forceinline, say) supply its own. MESH_3D_ALWAYS_INLINE forces the
+// per-pixel helpers inline, which GCC stops inlining as the functions they are in grow;
+// MESH_3D_NOINLINE keeps the rarely taken paths (clipping) out of line, so that the loops
+// they are called from stay small. Both were chosen for speed on the ESP32.
+#ifndef MESH_3D_ALWAYS_INLINE
+#if defined(__GNUC__) || defined(__clang__)
+#define MESH_3D_ALWAYS_INLINE inline __attribute__((always_inline))
+#else
+#define MESH_3D_ALWAYS_INLINE inline
+#endif
 #endif
 
-#define MESH_3D_DEBUG_STRIPS 0
-#define MESH_3D_DEBUG_VERTICES 0
-#define MESH_3D_DEBUG_CLIP 0
-
-// Perspective-correct texture interpolation. It adds per-pixel work, so a platform can
-// turn it off by defining it as 0 in its build flags (the ESP32 build does).
-#ifndef MESH_3D_PERSPECTIVE_CORRECTION
-#define MESH_3D_PERSPECTIVE_CORRECTION 1
+#ifndef MESH_3D_NOINLINE
+#if defined(__GNUC__) || defined(__clang__)
+#define MESH_3D_NOINLINE __attribute__((noinline))
+#else
+#define MESH_3D_NOINLINE
+#endif
 #endif
 
 // 1/z, u/z and v/z are small (1/z <= 1/near, u, v <= 1), so at SR_FIXED_SHIFT precision
@@ -684,22 +738,6 @@ void mesh_3d_profile_counters_reset(void);
 #error "MESH_3D_DEPTH_BITS is too large"
 #endif
 #define MESH_3D_DEPTH_MAX 0xffffu
-
-#ifndef MESH_3D_ALWAYS_INLINE
-#if defined(__GNUC__) || defined(__clang__)
-#define MESH_3D_ALWAYS_INLINE inline __attribute__((always_inline))
-#else
-#define MESH_3D_ALWAYS_INLINE inline
-#endif
-#endif
-
-#ifndef MESH_3D_NOINLINE
-#if defined(__GNUC__) || defined(__clang__)
-#define MESH_3D_NOINLINE __attribute__((noinline))
-#else
-#define MESH_3D_NOINLINE
-#endif
-#endif
 
 // Sizes of the elements of the mesh arrays, in array entries.
 #define MESH_3D_POSITION_SIZE 3

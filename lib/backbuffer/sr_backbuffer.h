@@ -23,15 +23,79 @@
 #include <stddef.h>
 #include <assert.h>
 
-#ifdef  __cplusplus
-extern "C" {
-#endif
+// ---------------------------------------------------------------------------------------
+// Configuration. Each of these can be defined before this file is included (or in the
+// build flags) to change it. Define the pixel format the same way in every translation
+// unit, as it changes the types and the layout of the structures. The fixed-point format
+// (SR_FIXED_SHIFT, below) is not a switch: it is changed by editing it.
 
 /**
- *  Default pixel format is 565 (5-bits red, 6-bits green, 5-bits blue).
+ *  The pixel format: define one of SR_PIXEL_888 (8 bits each of red, green and blue),
+ *  SR_PIXEL_565 (5 bits red, 6 green, 5 blue) or SR_PIXEL_565_SWAP16 (565 with its two
+ *  bytes swapped, as SPI displays take it). SR_PIXEL_565_SWAP16 by default.
  */
 #if !defined(SR_PIXEL_888) && !defined(SR_PIXEL_565) && !defined(SR_PIXEL_565_SWAP16)
 #define SR_PIXEL_565_SWAP16
+#endif
+
+/**
+ *  The largest number of points sr_fill_polygon and sr_interpolate_polygon can fill,
+ *  which is also the most points an arc is approximated with. Each polygon fill and arc
+ *  keeps a few arrays of this size on the stack (sr_interpolate_polygon about 32 bytes per
+ *  point). 64 by default.
+ */
+#ifndef SR_MAX_POLY_CORNERS
+#define SR_MAX_POLY_CORNERS 64
+#endif
+
+/**
+ *  The most attributes a vertex can carry besides x and y in sr_interpolate_triangle(),
+ *  sr_interpolate_polygon() and the rest of the interpolators (the size of the attribute
+ *  arrays they keep, such as each gradient's). At least 8; 8 by default.
+ */
+#ifndef SR_ATTRIBUTES_MAX_SIZE
+#define SR_ATTRIBUTES_MAX_SIZE 8
+#endif
+
+/**
+ *  Which triangle rasterizer sr_interpolate_triangle() uses (experimental):
+ *  0 steps the attributes along the edges, 1 takes them from the triangle's attribute
+ *  plane at the start of each span, 2 hands the triangle to sr_interpolate_polygon()
+ *  (which also uses the plane). All three draw the same pixels; attribute values can
+ *  differ in the last bit between 0 and the others. 1 by default.
+ */
+#ifndef SR_TRIANGLE_RASTERIZER
+#define SR_TRIANGLE_RASTERIZER 1
+#endif
+
+#ifndef SR_HOT
+#if defined(SR_HOT_SECTION)
+/**
+ *  Macro to place a function where it runs fastest. The rasterizer's per-triangle and
+ *  per-span functions are marked with it. It is empty by default. A platform that runs
+ *  code from flash through a small instruction cache, such as the ESP32, can name a section
+ *  in internal RAM for them with SR_HOT_SECTION (e.g. -DSR_HOT_SECTION=\".iram1.sr_hot\",
+ *  as IRAM_ATTR does), or define SR_HOT itself.
+ */
+#define SR_HOT __attribute__((section(SR_HOT_SECTION)))
+#else
+#define SR_HOT
+#endif
+#endif
+
+#ifndef PROGMEM
+/**
+ *  Macro to indicate that the data should be stored in program memory.
+ *  This is used to store font data in flash memory on embedded systems. Empty by default
+ *  (the Arduino framework defines it).
+ */
+#define PROGMEM
+#endif
+
+// ---------------------------------------------------------------------------------------
+
+#ifdef  __cplusplus
+extern "C" {
 #endif
 
 /**
@@ -611,29 +675,6 @@ typedef struct
     sr_font_data_format_t format;   ///< Glyph bitmap data format
 } sr_font_t;
 
-#ifndef PROGMEM
-/**
- *  Macro to indicate that the data should be stored in program memory.
- *  This is used to store font data in flash memory on embedded systems.
- */
-#define PROGMEM
-#endif
-
-#ifndef SR_HOT
-#if defined(SR_HOT_SECTION)
-/**
- *  Macro to place a function where it runs fastest. The rasterizer's per-triangle and
- *  per-span functions are marked with it. It is empty by default. A platform that runs
- *  code from flash through a small instruction cache, such as the ESP32, can name a section
- *  in internal RAM for them with SR_HOT_SECTION (e.g. -DSR_HOT_SECTION=\".iram1.sr_hot\",
- *  as IRAM_ATTR does), or define SR_HOT itself.
- */
-#define SR_HOT __attribute__((section(SR_HOT_SECTION)))
-#else
-#define SR_HOT
-#endif
-#endif
-
 /**
  *  A job for sr_run_parallel_t: called once for each index of a run.
  */
@@ -1166,34 +1207,6 @@ void sr_draw_image(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int
  *  @param color    the fill color (only used if the font is a bitmap font).
  */
 void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint32_t length, const char* text, int16_t x, int16_t y, int16_t w, int16_t h, const sr_font_t* const font, sr_pixel_t color);
-
-/**
- *  The largest number of points sr_fill_polygon and sr_interpolate_polygon can fill,
- *  which is also the most points an arc is approximated with. Define it before including
- *  this file to change it; each polygon fill and arc keeps a few arrays of this size on
- *  the stack (sr_interpolate_polygon about 32 bytes per point).
- */
-#ifndef SR_MAX_POLY_CORNERS
-#define SR_MAX_POLY_CORNERS 64
-#endif
-
-/**
- *  Default attribute array size.
- */
-#ifndef SR_ATTRIBUTES_MAX_SIZE
-#define SR_ATTRIBUTES_MAX_SIZE 8
-#endif
-
-/**
- *  Which triangle rasterizer sr_interpolate_triangle() uses (experimental):
- *  0 steps the attributes along the edges, 1 takes them from the triangle's attribute
- *  plane at the start of each span, 2 hands the triangle to sr_interpolate_polygon()
- *  (which also uses the plane). All three draw the same pixels; attribute values can
- *  differ in the last bit between 0 and the others.
- */
-#ifndef SR_TRIANGLE_RASTERIZER
-#define SR_TRIANGLE_RASTERIZER 1
-#endif
 
 /**
  *  Step an attribute array (increment each vector element by the corresponding step size).

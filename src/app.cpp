@@ -18,7 +18,11 @@
 #include "tests.h"
 #include "mesh_3d.h"
 
+// 1 to show the Nuklear demo over the scene (tests_nuklear.h). It can also be set from the
+// build flags (e.g. -DTEST_NUKLEAR=1).
+#ifndef TEST_NUKLEAR
 #define TEST_NUKLEAR 0
+#endif
 
 // 1 to run the performance suite (tests_perf.c) over and over instead of the scene; the
 // results go to platform_log (stdout, or the ESP32's USB serial port). It can also be set
