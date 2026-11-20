@@ -324,13 +324,15 @@ static void render(const state_t* state, uint32_t delta_ms)
 #else
     static sr_pixel_t bg = sr_pack_pixel(50, 60, 60);
 #endif
-
-    sr_clear(backbuffer, bg);
+    (void)bg; // unused when the clear below is commented out
 
 #if MESH_3D_PROFILE_COUNTERS
     mesh_3d_profile_counters_reset();
 #endif
 
+    // The background the 2D tests draw over (Nuklear's background colour with TEST_NUKLEAR).
+    // test_3d_scene draws every pixel itself, so comment this out when it runs on its own.
+    sr_clear(backbuffer, bg);
     test_shapes(backbuffer, sina, cosa, ox, oy);
     test_bitmap(backbuffer, sina, cosa, ox, oy, bitmap);
     test_pixmap(backbuffer, sina, cosa, ox, oy, pixmap);
