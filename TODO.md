@@ -48,6 +48,7 @@ Times are from a T-Display-S3-AMOLED unless stated.
 - **DONE** (a662aba) Stop the Arduino framework's `-Os` overriding the project's `-O2` (`build_unflags`).
 - **DONE** (eaab75b) Ignore clangd's `.cache` folders.
 - **DONE** (be12288) `SR_UNUSED(var)` instead of `(void)var;`, which some compilers generated code for.
+- **TODO** Measure test coverage of `sr_backbuffer.h` and `mesh_3d.h` (for example clang's `-fprofile-instr-generate -fcoverage-mapping` on the offscreen harnesses and the perf suite), to see which paths no scene or harness exercises.
 - **TODO** Move `mesh_3d` into its own directory under `lib/`: it has become a substantial single-header renderer in its own right.
 - **TODO** `T-Display-S3` fails to link: `lib/lcd` has no ST7789 driver (from before this branch).
 - **TODO** `Waveshare-S3-Touch-AMOLED` does not render; the DMA capable backbuffer allocation fails but falling back to non-DMA needs thinking about
@@ -82,8 +83,8 @@ Times are from a T-Display-S3-AMOLED unless stated.
 - **WONTDO** More code in IRAM, such as the unlit test-only scanline: about 13 KB crashed the board at boot (it shares internal RAM with the 257 KB frame buffer), for about 1% each time.
 - **WONTDO** Specialise `sr_interpolate_dda_pair` for each attribute count: the extra 4.5 KB of code made small triangles 11–33% slower.
 - **DONE** (f3bfb5c) Step the edges in locals (field by field: a struct copy is a `memcpy` call under ESP-IDF) and pass over the attributes once per row (19% less per row with 6 attributes).
-- **TODO** Triangle setup: about 3.25 µs per triangle with no attributes (mostly the edges' setup: six hardware divides, and calls) plus about 0.82 µs per attribute. The per-attribute cost isn't in the divisions (see below), so where it goes needs finding first. Estimated at 1.5–2.5 ms in `test_3d_scene` before that experiment.
-- **WONTDO** Divide the gradients with 32-bit multiplies (Moller-Granlund's 2-by-1 division with a normalised reciprocal): exact, but only 0.05 ms in `test_3d_scene`. The per-attribute setup cost isn't in the divisions.
+- **TODO** Triangle setup. Measured with the cycle counter on the ESP32, per one-row triangle (none, 3 and 6 attributes): entry (sort, clip tests) 83 cycles; gradients' area and divisor (a 64-bit library division) 155; the gradients' per-attribute loop about 165 per attribute, two-thirds of it the two exact divisions (about 56 cycles each) and the rest the 64-bit numerators; the three edges' setup 233; the plane row 2, 115 or 178; one row of spans 154 to 240. A lit, textured triangle (6 attributes) takes 2,087 cycles, half of it in the gradient loop. Ideas: a 32-bit reciprocal of the area instead of exact divisions (about 90 cycles less per attribute, roughly 1.2 ms of single-core time in `test_3d_scene`, but rounding would change some pixels); computing the gradients once per triangle at prepare time rather than in each band it crosses (needs room in the prepare, see the parallel prepare).
+- **WONTDO** Divide the gradients with 32-bit multiplies (Moller-Granlund's 2-by-1 division with a normalised reciprocal): exact, but only 0.05 ms in `test_3d_scene`. The cycle counts above show the divisions are most of the per-attribute cost, so it was this implementation that didn't save much (spills, a generic 64-bit shift), not the idea.
 
 ## 3D pipeline
 
