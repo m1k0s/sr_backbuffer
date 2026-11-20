@@ -1677,6 +1677,61 @@ static inline int64_t sr_divide(int64_t numerator, const sr_divisor_t* divisor)
     return negative ? -(int64_t)q : (int64_t)q;
 }
 
+// A divisor from 1 to 2^32 - 1 as a 32-bit reciprocal, for sr_reciprocal_divide: the
+// divisor shifted up until its top bit is set (d, from 2^31 to 2^32 - 1) and 2^63 / d
+// rounded up, which is under 2^32 unless d is 2^31 (a power of two, divided by shifting).
+typedef struct
+{
+    uint64_t magnitude;     ///< |divisor|.
+    uint32_t reciprocal;    ///< 2^63 / (magnitude << shift), rounded up; 0 for a power of two.
+    uint8_t shift;          ///< The shift that sets magnitude's top bit (as a 32-bit value).
+    bool negative;          ///< The divisor is negative.
+} sr_reciprocal_t;
+
+static inline void sr_reciprocal_initialize(sr_reciprocal_t* reciprocal, int64_t d)
+{
+    assert(d != 0);
+    reciprocal->negative = d < 0;
+    reciprocal->magnitude = d < 0 ? (uint64_t)0 - (uint64_t)d : (uint64_t)d;
+    assert(reciprocal->magnitude <= UINT32_MAX);
+    const uint32_t m = (uint32_t)reciprocal->magnitude;
+    reciprocal->shift = (uint8_t)__builtin_clz(m);   // one instruction (NSAU on the Xtensa)
+    const uint32_t normalised = m << reciprocal->shift;
+    reciprocal->reciprocal = normalised == 0x80000000u ? 0 : (uint32_t)(((uint64_t)INT64_MAX) / normalised + 1);
+}
+
+// numerator / divisor, truncated towards zero, into *quotient, or false if it doesn't fit in
+// an int32_t. Two 32 x 32-bit products, where a 64-bit division takes several times as long:
+// the numerator's magnitude, shifted up as the divisor was (it fits in 63 bits whenever the
+// quotient fits in 31), times the reciprocal, shifted down by 63. With the reciprocal rounded
+// up that is never below the exact quotient's magnitude and at most 1 above it. It is exact
+// whenever the division is (as for a gradient of a whole number of units per pixel). For
+// quotients the size of gradients the 1 above is rare: the drawn pixels are those of exact
+// division in every scene.
+static inline bool sr_reciprocal_divide(int64_t numerator, const sr_reciprocal_t* reciprocal, int32_t* quotient)
+{
+    const bool negative = (numerator < 0) != reciprocal->negative;
+    const uint64_t n = numerator < 0 ? (uint64_t)0 - (uint64_t)numerator : (uint64_t)numerator;
+    if (n >= (reciprocal->magnitude << 31)) { return false; }
+    // n << shift, in 32-bit halves: shift is under 32, which the compiler can't tell.
+    const uint32_t shift = reciprocal->shift;
+    const uint32_t hi = ((uint32_t)(n >> 32) << shift) | (((uint32_t)n >> 1) >> (31 - shift));
+    const uint32_t lo = (uint32_t)n << shift;
+    uint32_t q;
+    if (reciprocal->reciprocal != 0)
+    {
+        const uint64_t product = (uint64_t)hi * reciprocal->reciprocal + (((uint64_t)lo * reciprocal->reciprocal) >> 32);
+        q = (uint32_t)(product >> 31);
+    }
+    else
+    {
+        // A power of two: hi:lo >> 31.
+        q = (hi << 1) | (lo >> 31);
+    }
+    *quotient = negative ? (int32_t)(0u - q) : (int32_t)q;
+    return true;
+}
+
 typedef struct
 {
     sr_fixed_t da_dx[SR_ATTRIBUTES_MAX_SIZE];   ///< da / dx;
@@ -1723,16 +1778,47 @@ static SR_HOT int16_t sr_gradients_initialize(sr_gradients_t* gradients, uint16_
         middle += 2;
         bottom += 2;
 
-        // Each gradient is a numerator divided by the area (or minus the area).
+        assert(n < SR_ATTRIBUTES_MAX_SIZE);
+        sr_fixed_t* da_dx = gradients->da_dx;
+        sr_fixed_t* da_dy = gradients->da_dy;
+
+        // Each gradient is a numerator divided by the area (or minus the area). For an area
+        // under 2^32 (in sr_fixed_t: about 2^20 square pixels, a quarter of a 1024x1024
+        // screen) with its 32-bit reciprocal: exact, or 1/4096 above the exact gradient.
+        const uint64_t area_magnitude = area < 0 ? (uint64_t)0 - (uint64_t)area : (uint64_t)area;
+        if (area_magnitude <= UINT32_MAX)
+        {
+            sr_reciprocal_t dx;
+            sr_reciprocal_initialize(&dx, area);
+            sr_reciprocal_t dy = dx;
+            dy.negative = !dx.negative;
+            while (n--)
+            {
+                const sr_fixed_t a2 = bottom[0];
+                const sr_fixed_t a0_a2 = *top++ - a2;
+                const sr_fixed_t a1_a2 = *middle++ - a2;
+                ++bottom;
+                int32_t a_dx;
+                int32_t a_dy;
+                // A triangle so thin that a gradient doesn't fit can't be interpolated: see
+                // below.
+                if (!sr_reciprocal_divide((int64_t)a1_a2 * y0_y2 - (int64_t)a0_a2 * y1_y2, &dx, &a_dx) ||
+                    !sr_reciprocal_divide((int64_t)a1_a2 * x0_x2 - (int64_t)a0_a2 * x1_x2, &dy, &a_dy))
+                {
+                    return 0;
+                }
+                *da_dx++ = a_dx;
+                *da_dy++ = a_dy;
+            }
+            return area > 0 ? 1 : -1;
+        }
+
+        // A bigger area (a huge triangle, most of it off screen) by exact 64-bit division.
         sr_divisor_t dx;
         sr_divisor_t dy;
         sr_divisor_initialize(&dx, area);
         dy = dx;
         dy.negative = !dx.negative;
-
-        assert(n < SR_ATTRIBUTES_MAX_SIZE);
-        sr_fixed_t* da_dx = gradients->da_dx;
-        sr_fixed_t* da_dy = gradients->da_dy;
         while (n--)
         {
             sr_fixed_t a0 = *top++;
