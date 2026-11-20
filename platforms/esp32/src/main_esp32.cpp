@@ -35,6 +35,73 @@ void platform_log(const char* text)
     Serial.print(text);
 }
 
+// The worker platform_run_parallel runs jobs on besides the calling thread: a task on the
+// other core, started on the first call (so its stack comes out of internal RAM after the
+// frame buffer has). It waits on start, takes job indices from next until none are left,
+// then gives done. The semaphores order the job's fields before the worker reads them and
+// the worker's writes before platform_run_parallel returns.
+static struct
+{
+    TaskHandle_t worker;
+    SemaphoreHandle_t start;
+    SemaphoreHandle_t done;
+    sr_job_t job;
+    void* data;
+    uint32_t count;
+    uint32_t next;
+} pool;
+
+static void pool_work(void)
+{
+    for (;;)
+    {
+        const uint32_t index = __atomic_fetch_add(&pool.next, 1u, __ATOMIC_RELAXED);
+        if (index >= pool.count) { break; }
+        pool.job(pool.data, index);
+    }
+}
+
+static void pool_worker(void* data)
+{
+    SR_UNUSED(data);
+    for (;;)
+    {
+        xSemaphoreTake(pool.start, portMAX_DELAY);
+        pool_work();
+        xSemaphoreGive(pool.done);
+    }
+}
+
+static bool pool_start(void)
+{
+    if (pool.worker != NULL) { return true; }
+    if (portNUM_PROCESSORS < 2) { return false; }
+    if (pool.start == NULL) { pool.start = xSemaphoreCreateBinary(); }
+    if (pool.done == NULL) { pool.done = xSemaphoreCreateBinary(); }
+    if (pool.start == NULL || pool.done == NULL) { return false; }
+    // On the core the app's loop isn't on, at its priority. The deepest drawing path needs
+    // about 3 KB of stack.
+    const BaseType_t core = xPortGetCoreID() == 0 ? 1 : 0;
+    return xTaskCreatePinnedToCore(&pool_worker, "sr_worker", 8192, NULL, uxTaskPriorityGet(NULL), &pool.worker, core) == pdPASS;
+}
+
+uint32_t platform_thread_count(void)
+{
+    return portNUM_PROCESSORS < 2 ? 1 : 2;
+}
+
+void platform_run_parallel(sr_job_t job, void* data, uint32_t count)
+{
+    pool.job = job;
+    pool.data = data;
+    pool.count = count;
+    __atomic_store_n(&pool.next, 0u, __ATOMIC_RELAXED);
+    const bool woken = count > 1 && pool_start();
+    if (woken) { xSemaphoreGive(pool.start); }
+    pool_work();
+    if (woken) { xSemaphoreTake(pool.done, portMAX_DELAY); }
+}
+
 bool platform_button_pressed(uint8_t button)
 {
     assert(button < PLATFORM_BUTTON_COUNT);

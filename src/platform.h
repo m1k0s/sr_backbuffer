@@ -60,6 +60,24 @@ void platform_log(const char* text);
 bool platform_button_pressed(uint8_t button);
 
 /**
+ *  Get how many threads platform_run_parallel() runs jobs on, the calling one included.
+ *  @return the number of threads: 1 on a platform without them.
+ */
+uint32_t platform_thread_count(void);
+
+/**
+ *  Run jobs on the platform's threads (an sr_run_parallel_t): job(data, index) for every
+ *  index in [0, count), as many at once as there are threads, the calling one included,
+ *  returning once all have run. Each thread takes the next index when it finishes a job, so
+ *  jobs of uneven cost even out. Call it from one thread at a time (the app's); the threads
+ *  are started on the first call.
+ *  @param job      the job.
+ *  @param data     passed to every job.
+ *  @param count    how many jobs to run.
+ */
+void platform_run_parallel(sr_job_t job, void* data, uint32_t count);
+
+/**
  *  Set up the app: create the display and the test resources.
  */
 void app_setup(void);

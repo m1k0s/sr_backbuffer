@@ -42,6 +42,93 @@ void platform_log(const char* text)
     fflush(stdout);
 }
 
+// The threads platform_run_parallel runs jobs on besides the calling one, one per CPU core
+// after the first, started on its first call. Each waits on start, takes job indices from
+// next until none are left, then posts done. The semaphores order the job's fields before
+// the workers read them and the workers' writes before platform_run_parallel returns.
+#define PLATFORM_MAX_WORKERS 63
+static struct
+{
+    SDL_Thread* threads[PLATFORM_MAX_WORKERS];
+    int workers;                    // -1 until started
+    SDL_sem* start;
+    SDL_sem* done;
+    SDL_atomic_t quit;
+    sr_job_t job;
+    void* data;
+    uint32_t count;
+    SDL_atomic_t next;
+} pool = { .workers = -1 };
+
+static void pool_work(void)
+{
+    for (;;)
+    {
+        const uint32_t index = (uint32_t)SDL_AtomicAdd(&pool.next, 1);
+        if (index >= pool.count) { break; }
+        pool.job(pool.data, index);
+    }
+}
+
+static int pool_worker(void* data)
+{
+    SR_UNUSED(data);
+    for (;;)
+    {
+        SDL_SemWait(pool.start);
+        if (SDL_AtomicGet(&pool.quit)) { break; }
+        pool_work();
+        SDL_SemPost(pool.done);
+    }
+    return 0;
+}
+
+static void pool_start(void)
+{
+    if (pool.workers >= 0) { return; }
+    pool.workers = 0;
+    pool.start = SDL_CreateSemaphore(0);
+    pool.done = SDL_CreateSemaphore(0);
+    if (pool.start == NULL || pool.done == NULL) { return; }
+    int workers = SDL_GetCPUCount() - 1;
+    if (workers > PLATFORM_MAX_WORKERS) { workers = PLATFORM_MAX_WORKERS; }
+    for (int i = 0; i < workers; ++i)
+    {
+        pool.threads[i] = SDL_CreateThread(&pool_worker, "sr_worker", NULL);
+        if (pool.threads[i] == NULL) { break; }
+        ++pool.workers;
+    }
+}
+
+static void pool_stop(void)
+{
+    if (pool.workers <= 0) { return; }
+    SDL_AtomicSet(&pool.quit, 1);
+    for (int i = 0; i < pool.workers; ++i) { SDL_SemPost(pool.start); }
+    for (int i = 0; i < pool.workers; ++i) { SDL_WaitThread(pool.threads[i], NULL); }
+    pool.workers = 0;
+}
+
+uint32_t platform_thread_count(void)
+{
+    pool_start();
+    return (uint32_t)pool.workers + 1;
+}
+
+void platform_run_parallel(sr_job_t job, void* data, uint32_t count)
+{
+    pool_start();
+    pool.job = job;
+    pool.data = data;
+    pool.count = count;
+    SDL_AtomicSet(&pool.next, 0);
+    // Wake no more workers than there are jobs for, beside this thread's.
+    const int woken = count > 1 ? ((uint32_t)pool.workers < count - 1 ? pool.workers : (int)(count - 1)) : 0;
+    for (int i = 0; i < woken; ++i) { SDL_SemPost(pool.start); }
+    pool_work();
+    for (int i = 0; i < woken; ++i) { SDL_SemWait(pool.done); }
+}
+
 bool platform_button_pressed(uint8_t button)
 {
     static const SDL_Scancode scancodes[PLATFORM_BUTTON_COUNT] =
@@ -193,6 +280,7 @@ int main(int argc, char* args[])
     }
 
     app_teardown();
+    pool_stop();
 
     return 0;
 }
