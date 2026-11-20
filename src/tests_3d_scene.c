@@ -689,7 +689,7 @@ void test_3d_scene_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixe
 
         camera.half_width = SR_INT32_TO_FIXED(backbuffer->width) >> 1;
         camera.half_height = SR_INT32_TO_FIXED(backbuffer->height) >> 1;
-        perspective_projection_matrix_init(&camera.projection, SCENE_FIXED(50.0f), SR_FIXED_DIV(camera.half_width, camera.half_height), SCENE_FIXED(0.3f), SCENE_FIXED(30.0f));
+        perspective_projection_init(&camera.projection, SCENE_FIXED(50.0f), SR_FIXED_DIV(camera.half_width, camera.half_height), SCENE_FIXED(0.3f), SCENE_FIXED(30.0f));
 
         sr_allocator_t allocator = backbuffer->allocator;
         // The floor and walls: unlit (their light is baked into their textures), with no depth.

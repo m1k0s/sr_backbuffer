@@ -211,29 +211,19 @@ typedef struct
 } mesh_t;
 
 /**
- *  A perspective projection matrix, storing only the elements that are not constant.
- *  The commented-out elements are implicitly 0, except m23 which is -1.
- *  Only m00 and m11 are used by render_mesh(); depth comes from the interpolated 1/z.
+ *  A perspective projection, as gluPerspective() sets one up: how x and y scale with
+ *  distance from the camera, plus the near and far planes. A view-space point (x, y, z),
+ *  in front of the camera at negative z, lands at x_scale x / -z and y_scale y / -z across
+ *  the viewport, from -1 at one edge to 1 at the other. render_mesh() keeps the far plane
+ *  but doesn't use it: depth is the interpolated 1/z.
  */
 typedef struct
 {
-    sr_fixed_t m00;                 ///< X scale.
-//    sr_fixed_t m01; //< 0
-//    sr_fixed_t m02; //< 0
-//    sr_fixed_t m03; //< 0
-//    sr_fixed_t m10; //< 0
-    sr_fixed_t m11;                 ///< Y scale.
-//    sr_fixed_t m12; //< 0
-//    sr_fixed_t m13; //< 0
-//    sr_fixed_t m20; //< 0
-//    sr_fixed_t m21; //< 0
-    sr_fixed_t m22;                 ///< Depth scale (not used).
-//    sr_fixed_t m23; //< -1
-//    sr_fixed_t m30; //< 0
-//    sr_fixed_t m31; //< 0
-    sr_fixed_t m32;                 ///< Depth offset (not used).
-//    sr_fixed_t m33; //< 0
-} perspective_projection_matrix_t;
+    sr_fixed_t x_scale;             ///< cot(fovy / 2) / aspect: what x / -z is multiplied by.
+    sr_fixed_t y_scale;             ///< cot(fovy / 2): what y / -z is multiplied by.
+    sr_fixed_t near;                ///< The distance to the near plane.
+    sr_fixed_t far;                 ///< The distance to the far plane.
+} perspective_projection_t;
 
 /**
  *  An affine transform: the top three rows of a 4x4 matrix, which takes a point p to
@@ -255,7 +245,7 @@ typedef struct
 typedef struct
 {
     transform_t view;               ///< World space to view space: the inverse of the camera's placement in the world (see transform_invert()). It should be a rotation and translation only, with no scale.
-    perspective_projection_matrix_t projection; ///< The projection; see perspective_projection_matrix_init().
+    perspective_projection_t projection; ///< The projection; see perspective_projection_init().
     sr_fixed_t half_width;          ///< Half the viewport width in pixels, as sr_fixed_t.
     sr_fixed_t half_height;         ///< Half the viewport height in pixels, as sr_fixed_t.
 } camera_t;
@@ -355,17 +345,16 @@ void transform_point(sr_fixed_t* result, const transform_t* transform, const sr_
 void transform_direction(sr_fixed_t* result, const transform_t* transform, const sr_fixed_t* direction);
 
 /**
- *  Initialises a perspective projection matrix.
- *  @param m        the matrix to initialise.
+ *  Initialises a perspective projection.
+ *  @param projection   the projection to initialise.
  *  @param fovy     the vertical field of view, in degrees: the angle between the top and
  *                  bottom edges of the viewport, in (0, 180).
  *  @param aspect   the viewport aspect ratio (width / height).
- *  @param near     the distance to the near plane (positive).
- *  @param far      the distance to the far plane (positive, greater than near).
- *  @note near and far only set the depth elements, which render_mesh() doesn't use; the
- *  visible extent depends on fovy and aspect alone.
+ *  @param near     the distance to the near plane (positive, at least 1/128).
+ *  @param far      the distance to the far plane (greater than near).
+ *  @note The visible extent depends on fovy and aspect alone.
  */
-void perspective_projection_matrix_init(perspective_projection_matrix_t* m, sr_fixed_t fovy, sr_fixed_t aspect, sr_fixed_t near, sr_fixed_t far);
+void perspective_projection_init(perspective_projection_t* projection, sr_fixed_t fovy, sr_fixed_t aspect, sr_fixed_t near, sr_fixed_t far);
 
 /**
  *  Creates a z-buffer.
@@ -1362,9 +1351,11 @@ static const sr_interpolate_scanline_t interpolate_scanlines_depth[4] = {
 };
 #endif
 
-void perspective_projection_matrix_init(perspective_projection_matrix_t* m, sr_fixed_t fovy, sr_fixed_t aspect, sr_fixed_t near, sr_fixed_t far)
+void perspective_projection_init(perspective_projection_t* projection, sr_fixed_t fovy, sr_fixed_t aspect, sr_fixed_t near, sr_fixed_t far)
 {
-    assert(m != NULL);
+    assert(projection != NULL);
+    assert(near >= SR_FIXED_1 / 128);
+    assert(far > near);
 
     sr_fixed_t sina;
     sr_fixed_t cosa;
@@ -1372,17 +1363,12 @@ void perspective_projection_matrix_init(perspective_projection_matrix_t* m, sr_f
     assert(sina != 0);
     assert(cosa != 0);
 
-    sr_fixed_t d = far - near;
-
-    // Perspective projection 4x4 matrices are special; we only need 4 elements.
-    // The Y scale is cot(fovy / 2): a point on the top edge of the view has y / -z = tan(fovy / 2).
-    m->m11 = SR_FIXED_DIV(cosa, sina);
+    // A point on the top edge of the view has y / -z = tan(fovy / 2).
+    projection->y_scale = SR_FIXED_DIV(cosa, sina);
     assert(aspect != 0);
-    m->m00 = SR_FIXED_DIV(m->m11, aspect);
-    assert(d != 0);
-    m->m22 = SR_FIXED_DIV(-(far + near), d);
-    sr_fixed_t far_near = SR_FIXED_MUL(far, near);
-    m->m32 = SR_FIXED_DIV(-(far_near * 2), d);
+    projection->x_scale = SR_FIXED_DIV(projection->y_scale, aspect);
+    projection->near = near;
+    projection->far = far;
 }
 
 static inline sr_fixed_t projected_clamp(int64_t n)
@@ -1420,13 +1406,13 @@ static inline void camera_project_point(sr_fixed_t* result, const camera_t* came
 {
     sr_fixed_t point_x = point[0];
     sr_fixed_t point_y = point[1];
-    int64_t w = -(int64_t)point[2]; // m23 is -1
+    int64_t w = -(int64_t)point[2];
     assert(w != 0);
     if (w == 0) { w = 1; }
 
     // Viewport pixels per unit of x / w and y / w
-    sr_fixed_t scale_x = SR_FIXED_MUL(camera->projection.m00, camera->half_width);
-    sr_fixed_t scale_y = SR_FIXED_MUL(camera->projection.m11, camera->half_height);
+    sr_fixed_t scale_x = SR_FIXED_MUL(camera->projection.x_scale, camera->half_width);
+    sr_fixed_t scale_y = SR_FIXED_MUL(camera->projection.y_scale, camera->half_height);
 
     sr_fixed_t one_over_z = projected_clamp(((int64_t)1 << (SR_FIXED_SHIFT * 2 + MESH_3D_ONE_OVER_Z_SHIFT)) / w);
     result[0] = project_coordinate(scale_x, point_x, w, one_over_z, camera->half_width);

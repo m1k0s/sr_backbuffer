@@ -441,7 +441,7 @@ static bool perf_grid_initialize(sr_backbuffer_t* backbuffer)
     transform_identity(&perf_grid_camera.view);
     perf_grid_camera.half_width = SR_INT32_TO_FIXED(backbuffer->width) >> 1;
     perf_grid_camera.half_height = SR_INT32_TO_FIXED(backbuffer->height) >> 1;
-    perspective_projection_matrix_init(&perf_grid_camera.projection, SR_FLOAT_TO_FIXED(50.0f), SR_FIXED_DIV(perf_grid_camera.half_width, perf_grid_camera.half_height), SR_FLOAT_TO_FIXED(0.3f), SR_FLOAT_TO_FIXED(30.0f));
+    perspective_projection_init(&perf_grid_camera.projection, SR_FLOAT_TO_FIXED(50.0f), SR_FIXED_DIV(perf_grid_camera.half_width, perf_grid_camera.half_height), SR_FLOAT_TO_FIXED(0.3f), SR_FLOAT_TO_FIXED(30.0f));
 
     perf_grid_triangles = triangle_list_create(backbuffer->allocator, 1);
     return perf_grid_triangles != NULL;

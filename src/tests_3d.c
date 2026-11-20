@@ -29,7 +29,7 @@ void test_3d(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_f
         // Prepare the camera details
         camera.half_width = SR_INT32_TO_FIXED(backbuffer->width) >> 1;
         camera.half_height = SR_INT32_TO_FIXED(backbuffer->height) >> 1;
-        perspective_projection_matrix_init(
+        perspective_projection_init(
             &camera.projection,
             // A wide lens, which keeps all three meshes in view from 3 units away
             SR_FLOAT_TO_FIXED(87.86f),
