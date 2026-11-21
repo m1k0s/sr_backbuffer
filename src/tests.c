@@ -59,8 +59,8 @@ static void test_interpolate_scanline_RGB_toggle(sr_backbuffer_t* backbuffer, in
 
 void test_interpolation(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy, bool toggle)
 {
-    sr_fixed_t w = SR_INT32_TO_FIXED(backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1);
-    sr_fixed_t h = SR_INT32_TO_FIXED(backbuffer->scissor_y1 - backbuffer->scissor_y0 + 1);
+    sr_fixed_t w = SR_INT32_TO_FIXED(backbuffer->width);
+    sr_fixed_t h = SR_INT32_TO_FIXED(backbuffer->height);
     sr_fixed_t d = w < h ? w : h;
     d /= 4;
     sr_fixed_t cx = w - d + ox;
@@ -134,8 +134,8 @@ void test_interpolation(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
             sr_font_text_size(f, sizeof(format) - 1, format, &w, NULL);
         }
 
-        int16_t x = backbuffer->scissor_x1 - w;
-        int16_t y = backbuffer->scissor_y1 + f->baseline - f->y_advance * 4;
+        int16_t x = backbuffer->width - 1 - w;
+        int16_t y = backbuffer->height - 1 + f->baseline - f->y_advance * 4;
         printf_text(backbuffer, SR_CLIP_CHECKED_NONE, x, y, f, SR_PIXEL_CYAN, "v0:%6.1f%6.1f", SR_FIXED_TO_FLOAT(v0[0]), SR_FIXED_TO_FLOAT(v0[1]));
         y += f->y_advance;
         printf_text(backbuffer, SR_CLIP_CHECKED_NONE, x, y, f, SR_PIXEL_CYAN, "v1:%6.1f%6.1f", SR_FIXED_TO_FLOAT(v1[0]), SR_FIXED_TO_FLOAT(v1[1]));
@@ -148,8 +148,8 @@ void test_interpolation(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
 
 void test_arcs(sr_backbuffer_t* backbuffer, sr_fixed_t angle, sr_fixed_t ox, sr_fixed_t oy)
 {
-    int16_t cx = (backbuffer->scissor_x0 + backbuffer->scissor_x1) / 2;
-    int16_t cy = (backbuffer->scissor_y0 + backbuffer->scissor_y1) / 2;
+    int16_t cx = (backbuffer->width - 1) / 2;
+    int16_t cy = (backbuffer->height - 1) / 2;
     cx += SR_FIXED_TO_INT32(ox);
     cy += SR_FIXED_TO_INT32(oy);
     uint16_t checked = sr_scissor_check_rect(backbuffer, cx - 90, cy - 90, 90 * 2, 90 * 2);
@@ -159,8 +159,8 @@ void test_arcs(sr_backbuffer_t* backbuffer, sr_fixed_t angle, sr_fixed_t ox, sr_
 
 void test_tris(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy)
 {
-    sr_fixed_t w = SR_INT32_TO_FIXED(backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1);
-    sr_fixed_t h = SR_INT32_TO_FIXED(backbuffer->scissor_y1 - backbuffer->scissor_y0 + 1);
+    sr_fixed_t w = SR_INT32_TO_FIXED(backbuffer->width);
+    sr_fixed_t h = SR_INT32_TO_FIXED(backbuffer->height);
 
     sr_fixed_t d = w < h ? w : h;
     d /= 4;
@@ -242,12 +242,12 @@ void test_rect_multi_color(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_
         0xffff0000
     };
 
-    int16_t w = backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1;
-    int16_t h = backbuffer->scissor_y1 - backbuffer->scissor_y0 + 1;
+    int16_t w = backbuffer->width;
+    int16_t h = backbuffer->height;
     int16_t d = (w < h ? w : h) / 8;
 
-    int16_t x = backbuffer->scissor_x1 - d - 10;
-    int16_t y = backbuffer->scissor_x0 + d;
+    int16_t x = w - 1 - d - 10;
+    int16_t y = d;
     x += SR_FIXED_TO_INT32(ox);
     y += SR_FIXED_TO_INT32(oy);
     uint16_t checked = sr_scissor_check_rect(backbuffer, x - 9, y - 9, d + 9 * 2, d * 6 + 9 * 2);
@@ -270,13 +270,13 @@ void test_lines(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, s
         sr_aa_pixel_initialize(&aa_color, SR_PIXEL_RED);
     }
 
-    int16_t w = (backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1) / 3;
-    int16_t h = (backbuffer->scissor_y1 - backbuffer->scissor_y0 + 1) / 3;
+    int16_t w = backbuffer->width / 3;
+    int16_t h = backbuffer->height / 3;
 
     sr_fixed_t d = SR_INT32_TO_FIXED(w < h ? w : h);
 
-    sr_fixed_t cx = d + SR_INT32_TO_FIXED(backbuffer->scissor_x0 + 1) + ox;
-    sr_fixed_t cy = d + SR_INT32_TO_FIXED(backbuffer->scissor_y0 + 1) + oy;
+    sr_fixed_t cx = d + SR_FIXED_1 + ox;
+    sr_fixed_t cy = d + SR_FIXED_1 + oy;
 
     sr_fixed_t v0[] = { -d, 0 };
     sr_fixed_t v1[] = { d,  0 };
@@ -294,8 +294,8 @@ void test_lines(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, s
 
 void test_shapes(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy)
 {
-    int16_t w = backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1;
-    int16_t h = backbuffer->scissor_y1 - backbuffer->scissor_y0 + 1;
+    int16_t w = backbuffer->width;
+    int16_t h = backbuffer->height;
 
     int16_t d = (w < h ? w : h) / 5;
     int16_t dw = w / d;
@@ -360,8 +360,8 @@ void test_shapes(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, 
         }
     }
 
-    int16_t cx = (backbuffer->scissor_x0 + backbuffer->scissor_x1 + 1) / 2;
-    int16_t cy = (backbuffer->scissor_y0 + backbuffer->scissor_y1 + 1) / 2;
+    int16_t cx = backbuffer->width / 2;
+    int16_t cy = backbuffer->height / 2;
     cx += SR_FIXED_TO_INT32(ox);
     cy += SR_FIXED_TO_INT32(oy);
     int16_t dx = SR_FIXED_TO_INT32(400 * sina);
@@ -388,8 +388,8 @@ void test_text(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr
 
     if (TESTS_STRESS)
     {
-        x = backbuffer->scissor_x0;
-        y = backbuffer->scissor_y0;
+        x = 0;
+        y = 0;
         int16_t step_x = 115;
         int16_t step_y = 115;
         x += SR_FIXED_TO_INT32(ox);
@@ -404,8 +404,8 @@ void test_text(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr
         sr_draw_text(backbuffer, SR_CLIP_CHECKED_NONE, s_length, s, x + step_x * 3, y + step_y * 1, width, height, font, SR_PIXEL_CYAN);
     }
 
-    int16_t cx = (backbuffer->scissor_x0 + backbuffer->scissor_x1 + 1) / 2;
-    int16_t cy = (backbuffer->scissor_y0 + backbuffer->scissor_y1 + 1) / 2;
+    int16_t cx = backbuffer->width / 2;
+    int16_t cy = backbuffer->height / 2;
     int16_t dx = SR_FIXED_TO_INT32(150 * sina) + (width + 1) / 2;
     int16_t dy = SR_FIXED_TO_INT32(150 * cosa) + (height + 1) / 2;
     x = cx - dx - 1;
@@ -432,8 +432,8 @@ void test_bitmap(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, 
 
     if (TESTS_STRESS)
     {
-        x = backbuffer->scissor_x0;
-        y = backbuffer->scissor_y0;
+        x = 0;
+        y = 0;
         x += SR_FIXED_TO_INT32(ox);
         y += SR_FIXED_TO_INT32(oy);
         int16_t step_x = bitmap->width + 5;
@@ -448,8 +448,8 @@ void test_bitmap(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, 
         sr_draw_image(backbuffer, SR_CLIP_CHECKED_NONE, x + step_x * 3, y + step_y * 1, w, h, bitmap, SR_PIXEL_WHITE);
     }
 
-    x = (backbuffer->scissor_x0 + backbuffer->scissor_x1 + 1) / 2;
-    y = (backbuffer->scissor_y0 + backbuffer->scissor_y1 + 1) / 2;
+    x = backbuffer->width / 2;
+    y = backbuffer->height / 2;
     x += SR_FIXED_TO_INT32(ox);
     y += SR_FIXED_TO_INT32(oy);
     x += SR_FIXED_TO_INT32(50 * sina) - w / 2;
@@ -469,8 +469,8 @@ void test_pixmap(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, 
 
     if (TESTS_STRESS)
     {
-        x = backbuffer->scissor_x0;
-        y = backbuffer->scissor_y0;
+        x = 0;
+        y = 0;
         int16_t step_x = pixmap->width + 5;
         int16_t step_y = pixmap->height + 5;
         sr_draw_image(backbuffer, SR_CLIP_CHECKED_NONE, x + step_x * 0, y + step_y * 0, w, h, pixmap, SR_PIXEL_WHITE);
@@ -483,8 +483,8 @@ void test_pixmap(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, 
         sr_draw_image(backbuffer, SR_CLIP_CHECKED_NONE, x + step_x * 3, y + step_y * 1, w, h, pixmap, SR_PIXEL_WHITE);
     }
 
-    x = (backbuffer->scissor_x0 + backbuffer->scissor_x1 + 1) / 2;
-    y = (backbuffer->scissor_y0 + backbuffer->scissor_y1 + 1) / 2;
+    x = backbuffer->width / 2;
+    y = backbuffer->height / 2;
     x += SR_FIXED_TO_INT32(ox);
     y += SR_FIXED_TO_INT32(oy);
     x += SR_FIXED_TO_INT32(130 * sina) - w / 2;
@@ -571,8 +571,8 @@ void test_image_scaling(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t o
     // Room for the rulers (2px + 1px spacing) on the top and left of each copy.
     const int16_t gap = 6;
 
-    int16_t x = backbuffer->scissor_x0 + gap + SR_FIXED_TO_INT32(ox);
-    int16_t y = backbuffer->scissor_y0 + gap + SR_FIXED_TO_INT32(oy);
+    int16_t x = gap + SR_FIXED_TO_INT32(ox);
+    int16_t y = gap + SR_FIXED_TO_INT32(oy);
 
     // sr_draw_image does not write to the source image.
     sr_backbuffer_t* images[3] = {
@@ -645,8 +645,8 @@ void test_aa_lines(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t oy)
     const int16_t gap = 6;
     const int16_t fan_step = 7;
 
-    int16_t x = scissor_x0 + gap + SR_FIXED_TO_INT32(ox);
-    int16_t y = scissor_y1 - gap - size + 1 + SR_FIXED_TO_INT32(oy);
+    int16_t x = gap + SR_FIXED_TO_INT32(ox);
+    int16_t y = backbuffer->height - gap - size + SR_FIXED_TO_INT32(oy);
 
     for (int16_t box = 0; box < 2; ++box)
     {
@@ -757,8 +757,8 @@ void test_scissor_overhang(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_
     const int16_t gap = 5;
     const int16_t overhang = 6;
 
-    int16_t x = scissor_x1 - 6 - 3 * size - 2 * gap + 1 + SR_FIXED_TO_INT32(ox);
-    int16_t y = scissor_y1 - 6 - size + 1 + SR_FIXED_TO_INT32(oy);
+    int16_t x = backbuffer->width - 6 - 3 * size - 2 * gap + SR_FIXED_TO_INT32(ox);
+    int16_t y = backbuffer->height - 6 - size + SR_FIXED_TO_INT32(oy);
 
     for (int16_t box = 0; box < 3; ++box)
     {
@@ -829,8 +829,8 @@ void test_text_overhang(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t o
 
     const int16_t gap = 6;
 
-    int16_t x = scissor_x1 - 6 - 100 + 1 + SR_FIXED_TO_INT32(ox);
-    int16_t y = scissor_y1 - 6 - 34 - gap - 24 + 1 + SR_FIXED_TO_INT32(oy);
+    int16_t x = backbuffer->width - 6 - 100 + SR_FIXED_TO_INT32(ox);
+    int16_t y = backbuffer->height - 6 - 34 - gap - 24 + SR_FIXED_TO_INT32(oy);
 
     for (int16_t box = 0; box < 2; ++box)
     {
@@ -936,8 +936,8 @@ void test_large_gradients(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t
     const int16_t size = 96;
     const int32_t texels_per_pixel = 32;
 
-    int16_t bx0 = backbuffer->scissor_x1 - 6 - size + 1 + SR_FIXED_TO_INT32(ox);
-    int16_t by0 = backbuffer->scissor_y0 + 6 + SR_FIXED_TO_INT32(oy);
+    int16_t bx0 = backbuffer->width - 6 - size + SR_FIXED_TO_INT32(ox);
+    int16_t by0 = 6 + SR_FIXED_TO_INT32(oy);
 
     sr_draw_rect(backbuffer, SR_CLIP_CHECKED_NONE, bx0 - 1, by0 - 1, size + 2, size + 2, SR_PIXEL_GREEN);
 
@@ -969,8 +969,8 @@ void test_polygons(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa
 
     const int16_t w = 150;
     const int16_t h = 70;
-    int16_t bx0 = scissor_x0 + 6 + SR_FIXED_TO_INT32(ox);
-    int16_t by0 = scissor_y0 + 6 + SR_FIXED_TO_INT32(oy);
+    int16_t bx0 = 6 + SR_FIXED_TO_INT32(ox);
+    int16_t by0 = 6 + SR_FIXED_TO_INT32(oy);
 
     sr_draw_rect(backbuffer, SR_CLIP_CHECKED_NONE, bx0 - 1, by0 - 1, w + 2, h + 2, SR_PIXEL_GREEN);
     sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, bx0, by0, w, h, SR_PIXEL_BLACK);

@@ -36,8 +36,8 @@
 #endif
 
 #if MESH_3D_PROFILE_COUNTERS
-// Draws the 3D counters of the frame (see mesh_3d_profile_counters_t) in the scissor's top
-// left corner, one per line, on a dark box so that they can be read over the scene.
+// Draws the 3D counters of the frame (see mesh_3d_profile_counters_t) in the top left corner,
+// inside the border, one per line, on a dark box so that they can be read over the scene.
 static void render_mesh_3d_counters(sr_backbuffer_t* backbuffer, const sr_font_t* font)
 {
     const mesh_3d_profile_counters_t* c = &mesh_3d_profile_counters;
@@ -88,8 +88,8 @@ static void render_mesh_3d_counters(sr_backbuffer_t* backbuffer, const sr_font_t
         sr_font_text_size(font, (uint32_t)strlen(lines[i]), lines[i], &w, &h);
         if (w > width) { width = w; }
     }
-    const int16_t x = backbuffer->scissor_x0;
-    const int16_t y = backbuffer->scissor_y0;
+    const int16_t x = SCREEN_BORDER;
+    const int16_t y = SCREEN_BORDER;
     sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, x, y, (int16_t)(width + 4), (int16_t)(font->y_advance * count + 2), SR_PIXEL_BLACK);
     for (int i = 0; i < count; ++i)
     {
@@ -381,7 +381,7 @@ static void render(const state_t* state, uint32_t delta_ms)
         snprintf(buffer, sizeof(buffer), "%c %4d", state->rotation == rotation_state_auto ? 'A' : state->rotation == rotation_state_manual ? 'M' : ' ', (int)(state->fps + 0.5f));
         int16_t w, h;
         sr_font_text_size(font, 6, buffer, &w, &h);
-        sr_draw_text(backbuffer, SR_CLIP_CHECKED_NONE, 6, buffer, backbuffer->scissor_x1 - w, backbuffer->scissor_y0 + font->baseline, w, h, font, SR_PIXEL_YELLOW);
+        sr_draw_text(backbuffer, SR_CLIP_CHECKED_NONE, 6, buffer, (int16_t)(backbuffer->width - SCREEN_BORDER - w), (int16_t)(SCREEN_BORDER + font->baseline), w, h, font, SR_PIXEL_YELLOW);
     }
 
     sr_display_present(display);
