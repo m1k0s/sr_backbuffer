@@ -1,5 +1,9 @@
 #if defined(LCD_RM67162)
 
+// Based on LilyGO's RM67162 driver (rm67162.cpp in the examples of
+// https://github.com/Xinyuan-LilyGO/T-Display-S3-AMOLED), MIT License,
+// Copyright (c) 2023 Xinyuan-LilyGO.
+
 #include <Arduino.h>
 #include <driver/spi_master.h>
 #include "lcd.h"
