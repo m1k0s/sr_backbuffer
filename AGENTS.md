@@ -89,6 +89,18 @@ Shared code must not include platform headers (`<SDL2/SDL.h>`, `<Arduino.h>`); p
 - `if (false) { ... }` branches are deliberately disabled test/alternate code paths (e.g. the bilinear sampler in `sr_draw_image`), kept as live code rather than `#if 0` so they stay type-checked and API changes break the build. Don't treat them as dead code or remove them.
 - Mesh/font data files are generated: regenerate rather than hand-edit where possible, and don't reformat them. The mesh generator is `mesh_3d_unity_exporter/MeshExporter.cs`, but it needs Unity to run, so a change to the mesh data layout or vertex ordering (e.g. the switch to true triangle strips) has to be applied to the generated files by script, consistently across all of them, and to the exporter as well (tell the user, who re-exports). Otherwise the next regeneration undoes it. The exported files also carry hand edits (e.g. `texcoords0`, the cube's material and true strips in `cube.c` and `buckyball.c`), so diff a re-export against the file it replaces. Each file is one function, `const mesh_t* <file name>_mesh(void)`, with the data static inside it, which the exporter writes whole; callers draw the mesh with `render_mesh` or `prepare_mesh`.
 
+## API and code style
+
+Implementation details and bug fixes need no consultation. A change to the API or to how callers use it (new entry points, different calling patterns, what a caller has to do each frame) starts with a design in the conversation, with example usage before and after, and is built once the user has agreed it. Start from what the caller writes and work back, and propose the end state with a recommendation rather than the smallest step towards it.
+
+- Keep the public surface minimal. A function, type or field is public only if callers need it in the agreed usage; everything else is `static` in the implementation section (as the recording functions and band pixmaps are: only displays use them). When presenting a change, say what became public.
+- Usage stays the same across configurations: an app draws a frame the same way on a whole-frame display and a banded one. If the app has to know a library's internals to get something right (as `app.cpp` once aligned triangle list bands to display bands), move that knowledge into the library.
+- Names say what their range is: `band_first_row`, `band_row_count`, `sr_backbuffer_band_last_row` (inclusive), rather than `y0`/`y1` or an `end` whose inclusiveness has to be looked up.
+- Nothing is allocated per frame. Buffers that grow (a recording's calls, a band's list, a triangle list's blocks) double to a new maximum and keep their memory for the next frame. When presenting a change, say how it allocates.
+- Don't add a helper with one caller when the code reads better in its context (as the band move does inline in `sr_display_present`). Extract a function when it is shared or names a real concept.
+- Comments describe what the code does, checked against it (a reserve that doubles its room should not read as making room for one more).
+- Formats that store or replay data (recordings, generated mesh and font data) allow for planned changes. Text is Latin-1 today and UTF-8 is planned, so recorded text indexes bytes of the string and counts glyphs, never assuming a byte per character.
+
 ## History
 
 This repo was ESP32Backbuffer; the SDLBackbuffer history was merged into it (`git log` shows both lines, and commits that were cherry-picked between them appear twice). `git log --follow` works across the moves into `platforms/`. For a shared file, plain `git log -- <path>` only walks the ESP32 side, because the file was identical on both sides at the merge; add `--full-history` to see the SDL-side commits too.
