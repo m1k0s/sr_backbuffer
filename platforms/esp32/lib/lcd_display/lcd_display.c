@@ -9,8 +9,8 @@
 // present draws it this many rows at a time into two band pixmaps of that many rows, one
 // drawn while the other is sent, which is all the internal RAM it takes (the recording
 // goes through the app's allocator). For screens whose whole frame doesn't fit in the
-// largest free block of internal RAM. Keep it even: some panels (the CO5300) take windows
-// on even rows only.
+// largest free block of internal RAM. Keep it even: some panels (the SH8601 and CO5300) take
+// windows on even rows only.
 #ifndef LCD_BAND_ROWS
 #define LCD_BAND_ROWS 0
 #endif

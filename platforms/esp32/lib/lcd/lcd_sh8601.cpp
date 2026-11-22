@@ -1,4 +1,4 @@
-#if defined(LCD_CO5300)
+#if defined(LCD_SH8601) || defined(LCD_CO5300)
 
 #include <assert.h>
 #include <stdbool.h>
@@ -13,11 +13,21 @@
 
 #include "lcd.h"
 
-// The panel's first visible column in the controller's memory: 0 on the original board
-// (SH8601 panel, FT3168 touch), which this driver also drives; Waveshare's examples for the
-// V2 board (CO5300 panel, CST820 touch) set 16.
+// The ESP32-S3-Touch-AMOLED-1.8's QSPI AMOLED controllers: the SH8601 on the original board
+// (FT3168 touch), which this driver has been seen working on, and the CO5300 on the V2 board
+// (CST820 touch), not yet tried. The two take the same commands: Waveshare's ESP-IDF colour bar
+// example (examples/esp-idf/13_display_colorbar) sends both this initialisation, through its
+// CO5300 driver, and only sets the V2 panel's X gap.
+
+// The panel's first visible column in the controller's memory: 0 on the original board, 16
+// on the V2 board (as Waveshare's V2 examples set it). An X offset of 16 keeps the original
+// board's panel dark.
 #ifndef LCD_X_OFFSET
+#if defined(LCD_CO5300)
+#define LCD_X_OFFSET 16
+#else
 #define LCD_X_OFFSET 0
+#endif
 #endif
 
 // Waveshare's drivers use 40 MHz; the original board's panel is clean at 80, which halves
