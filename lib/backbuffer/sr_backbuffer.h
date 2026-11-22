@@ -751,7 +751,25 @@ typedef struct
     sr_allocator_t backbuffer_allocator;    ///< Backbuffer allocator details.
 
     sr_pixel_t transparent;                 ///< Chroma key for pixmaps: source pixels exactly equal to this value are skipped when the pixmap is drawn (no alpha blending). Defaults to SR_PIXEL_MAGENTA; ignored for bitmaps.
+
+    int16_t band_first_row;                 ///< The library's: for a pixmap whose buffer holds only a band of its rows, the first row the buffer holds; 0 otherwise.
+    uint16_t band_row_count;                ///< The library's: for a pixmap whose buffer holds only a band of its rows, how many rows the buffer has room for; 0 for any other backbuffer, whose buffer holds every row.
 } sr_backbuffer_t;
+
+/**
+ *  The address of the first pixel of a row of a backbuffer that is drawn into, for code that
+ *  writes pixels itself (a scanline function, say): always find rows with it, never with
+ *  buffer + pitch * y, as a buffer can hold only a band of rows (those in its scissor).
+ *  @param backbuffer   the backbuffer.
+ *  @param y    the row, in the backbuffer's coordinates (from 0 to height - 1), within its scissor.
+ *  @return the address of the row's first pixel.
+ */
+static inline uint8_t* sr_backbuffer_row(const sr_backbuffer_t* backbuffer, int32_t y)
+{
+    assert(backbuffer != NULL && backbuffer->buffer != NULL);
+    assert(y >= backbuffer->band_first_row && y < backbuffer->height && (backbuffer->band_row_count == 0 || y < backbuffer->band_first_row + backbuffer->band_row_count));
+    return backbuffer->buffer + (int32_t)backbuffer->pitch * (y - backbuffer->band_first_row);
+}
 
 /**
  *  No clip bounds checked yet - full clipping.
@@ -2185,9 +2203,7 @@ void sr_interpolate_scanline_RGBA_premult(sr_backbuffer_t* backbuffer, int16_t x
     int16_t dx = x1 - x0;
     assert(dx > 0);
 
-    uint16_t pitch = backbuffer->pitch;
-    uint8_t* buffer = backbuffer->buffer;
-    buffer += pitch * y0;
+    uint8_t* buffer = sr_backbuffer_row(backbuffer, y0);
     buffer += sizeof(sr_pixel_t) * x0;
 
     assert(n >= 4);
@@ -2221,9 +2237,7 @@ void sr_interpolate_scanline_RGB(sr_backbuffer_t* backbuffer, int16_t x0, int16_
     int16_t dx = x1 - x0;
     assert(dx > 0);
 
-    uint16_t pitch = backbuffer->pitch;
-    uint8_t* buffer = backbuffer->buffer;
-    buffer += pitch * y0;
+    uint8_t* buffer = sr_backbuffer_row(backbuffer, y0);
     buffer += sizeof(sr_pixel_t) * x0;
 
     assert(n >= 3);
@@ -2259,8 +2273,7 @@ void sr_interpolate_scanline_color(sr_backbuffer_t* backbuffer, int16_t x0, int1
 
     sr_pixel_t color = (sr_pixel_t)data.id;
 
-    uint8_t* buffer = backbuffer->buffer;
-    buffer += backbuffer->pitch * y0;
+    uint8_t* buffer = sr_backbuffer_row(backbuffer, y0);
     buffer += sizeof(sr_pixel_t) * x0;
 
     sr_pixel_t* dst = (sr_pixel_t*)buffer;
@@ -2290,6 +2303,8 @@ sr_backbuffer_t* sr_bitmap_create(uint16_t w, uint16_t h, uint8_t* bitmap_data, 
     bitmap->width = w;
     bitmap->height = h;
     bitmap->pitch = (bitmap->width + 7) / 8;
+    bitmap->band_first_row = 0;
+    bitmap->band_row_count = 0;
     bitmap->type = sr_backbuffer_type_bitmap;
     bitmap->allocator = allocator;
     bitmap->backbuffer_allocator = backbuffer_allocator;
@@ -2330,6 +2345,8 @@ sr_backbuffer_t* sr_pixmap_create(uint16_t w, uint16_t h, uint8_t* pixmap_data, 
     // Allow for pitch values E [-32768, 32768] (enough for +-8K 32bit pixels)
     assert(pitch < (1 << (sizeof(int16_t) * 8 - 1)));
     pixmap->pitch = (uint16_t)pitch;
+    pixmap->band_first_row = 0;
+    pixmap->band_row_count = 0;
     pixmap->type = sr_backbuffer_type_pixmap;
     pixmap->transparent = SR_PIXEL_MAGENTA; // default chroma key
     pixmap->allocator = allocator;
@@ -2425,8 +2442,7 @@ static inline void sr_draw_pixel_noclip(sr_backbuffer_t* backbuffer, uint16_t ch
     assert(x >= backbuffer->scissor_x0 && x <= backbuffer->scissor_x1);
     assert(y >= backbuffer->scissor_y0 && y <= backbuffer->scissor_y1);
 
-    uint8_t* buffer = backbuffer->buffer;
-    buffer += backbuffer->pitch * y;
+    uint8_t* buffer = sr_backbuffer_row(backbuffer, y);
     buffer += sizeof(sr_pixel_t) * x;
     *(sr_pixel_t*)buffer = color;
 }
@@ -2450,8 +2466,7 @@ static inline void sr_draw_line_horizontal_noclip(sr_backbuffer_t* backbuffer, u
     assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1);
     assert(y0 >= backbuffer->scissor_y0 && y0 <= backbuffer->scissor_y1);
 
-    uint8_t* buffer = backbuffer->buffer;
-    buffer += backbuffer->pitch * y0;
+    uint8_t* buffer = sr_backbuffer_row(backbuffer, y0);
     buffer += sizeof(sr_pixel_t) * x0;
 
     sr_pixel_t* b = (sr_pixel_t*)buffer;
@@ -2582,8 +2597,7 @@ static inline void sr_draw_line_vertical_noclip(sr_backbuffer_t* backbuffer, uin
     assert(y0 >= backbuffer->scissor_y0 && y1 <= backbuffer->scissor_y1);
 
     uint16_t pitch = backbuffer->pitch;
-    uint8_t* buffer = backbuffer->buffer;
-    buffer += pitch * y0;
+    uint8_t* buffer = sr_backbuffer_row(backbuffer, y0);
     buffer += sizeof(sr_pixel_t) * x0;
 
     int16_t dy = y1 - y0 + 1;
@@ -2815,8 +2829,7 @@ static void sr_draw_line_steps(sr_backbuffer_t* backbuffer, bool clip, int16_t x
     int32_t major_step = x_major ? pixel : pitch;
     int32_t minor_step = x_major ? pitch : pixel;
 
-    uint8_t* buffer = backbuffer->buffer;
-    buffer += backbuffer->pitch * y;
+    uint8_t* buffer = sr_backbuffer_row(backbuffer, y);
     buffer += sizeof(sr_pixel_t) * x;
 
     *(sr_pixel_t*)buffer = color;
@@ -2925,7 +2938,9 @@ static void sr_draw_aa_line_steps(sr_backbuffer_t* backbuffer, bool clip, int16_
     int32_t major_step = x_major ? pixel : pitch;
     int32_t minor_step = x_major ? pitch : pixel;
 
+    // Rows are counted from the first one the buffer holds (see sr_backbuffer_row).
     uint8_t* base = backbuffer->buffer;
+    int32_t band_first_row = backbuffer->band_first_row;
 
     int32_t k = k0;
     if (k == 0)
@@ -2933,7 +2948,7 @@ static void sr_draw_aa_line_steps(sr_backbuffer_t* backbuffer, bool clip, int16_
         // The start point is drawn solid.
         if (minor0 >= minor_lo && minor0 <= minor_hi)
         {
-            *(sr_pixel_t*)(base + (int32_t)backbuffer->pitch * y0 + (int32_t)sizeof(sr_pixel_t) * x0) = aa_color->color;
+            *(sr_pixel_t*)(base + (int32_t)backbuffer->pitch * (y0 - band_first_row) + (int32_t)sizeof(sr_pixel_t) * x0) = aa_color->color;
         }
         if (++k > k1) { return; }
     }
@@ -2947,7 +2962,7 @@ static void sr_draw_aa_line_steps(sr_backbuffer_t* backbuffer, bool clip, int16_
     // The pixel is tracked as an offset rather than a pointer: when clipping, a pixel
     // can be one step outside the scissor (only its neighbour is drawn), which can be
     // outside the buffer too.
-    int32_t offset = (int32_t)backbuffer->pitch * (x_major ? minor : major) + (int32_t)sizeof(sr_pixel_t) * (x_major ? major : minor);
+    int32_t offset = (int32_t)backbuffer->pitch * ((x_major ? minor : major) - band_first_row) + (int32_t)sizeof(sr_pixel_t) * (x_major ? major : minor);
 
     if (!clip && d_major < SR_FIXED_1)
     {
@@ -4863,9 +4878,7 @@ static void sr_interpolate_scanline_UV_bitmap_lsb(sr_backbuffer_t* backbuffer, i
     assert(a != NULL);
     assert(a_step != NULL);
 
-    uint16_t pitch = backbuffer->pitch;
-    uint8_t* buffer = backbuffer->buffer;
-    buffer += pitch * y0;
+    uint8_t* buffer = sr_backbuffer_row(backbuffer, y0);
     buffer += sizeof(sr_pixel_t) * x0;
 
     sr_image_interpolation_info_t* info = (sr_image_interpolation_info_t*)data.ptr;
@@ -4914,9 +4927,7 @@ static void sr_interpolate_scanline_UV_bitmap_msb(sr_backbuffer_t* backbuffer, i
     assert(a != NULL);
     assert(a_step != NULL);
 
-    uint16_t pitch = backbuffer->pitch;
-    uint8_t* buffer = backbuffer->buffer;
-    buffer += pitch * y0;
+    uint8_t* buffer = sr_backbuffer_row(backbuffer, y0);
     buffer += sizeof(sr_pixel_t) * x0;
 
     sr_image_interpolation_info_t* info = (sr_image_interpolation_info_t*)data.ptr;
@@ -4967,9 +4978,7 @@ static void sr_interpolate_scanline_UV_pixmap(sr_backbuffer_t* backbuffer, int16
     assert(a != NULL);
     assert(a_step != NULL);
 
-    uint16_t pitch = backbuffer->pitch;
-    uint8_t* buffer = backbuffer->buffer;
-    buffer += pitch * y0;
+    uint8_t* buffer = sr_backbuffer_row(backbuffer, y0);
     buffer += sizeof(sr_pixel_t) * x0;
 
     sr_image_interpolation_info_t* info = (sr_image_interpolation_info_t*)data.ptr;
@@ -5017,9 +5026,7 @@ static void sr_interpolate_scanline_UV_pixmap_bilinear(sr_backbuffer_t* backbuff
     assert(a != NULL);
     assert(a_step != NULL);
 
-    uint16_t pitch = backbuffer->pitch;
-    uint8_t* buffer = backbuffer->buffer;
-    buffer += pitch * y0;
+    uint8_t* buffer = sr_backbuffer_row(backbuffer, y0);
     buffer += sizeof(sr_pixel_t) * x0;
 
     sr_image_interpolation_info_t* info = (sr_image_interpolation_info_t*)data.ptr;
@@ -5110,8 +5117,7 @@ static void sr_blit_pixmap_noclip(sr_backbuffer_t* backbuffer, uint16_t checked,
     assert(y0 >= backbuffer->scissor_y0 && y1 <= backbuffer->scissor_y1);
 
     uint16_t pitch = backbuffer->pitch;
-    uint8_t* buffer = backbuffer->buffer;
-    buffer += pitch * y0;
+    uint8_t* buffer = sr_backbuffer_row(backbuffer, y0);
     buffer += sizeof(sr_pixel_t) * x0;
 
     uint16_t src_pitch = image->pitch;
@@ -5181,8 +5187,7 @@ static void sr_blit_bitmap_lsb_noclip(sr_backbuffer_t* backbuffer, uint16_t chec
     assert(y0 >= backbuffer->scissor_y0 && y1 <= backbuffer->scissor_y1);
 
     uint16_t pitch = backbuffer->pitch;
-    uint8_t* buffer = backbuffer->buffer;
-    buffer += pitch * y0;
+    uint8_t* buffer = sr_backbuffer_row(backbuffer, y0);
     buffer += sizeof(sr_pixel_t) * x0;
 
     uint16_t src_pitch = image->pitch;
@@ -5251,8 +5256,7 @@ static void sr_blit_bitmap_msb_noclip(sr_backbuffer_t* backbuffer, uint16_t chec
     assert(y0 >= backbuffer->scissor_y0 && y1 <= backbuffer->scissor_y1);
 
     uint16_t pitch = backbuffer->pitch;
-    uint8_t* buffer = backbuffer->buffer;
-    buffer += pitch * y0;
+    uint8_t* buffer = sr_backbuffer_row(backbuffer, y0);
     buffer += sizeof(sr_pixel_t) * x0;
 
     uint16_t src_pitch = image->pitch;

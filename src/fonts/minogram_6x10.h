@@ -32,6 +32,8 @@ static const sr_backbuffer_t minogram_6x10_backbuffer PROGMEM = {
     { { 0 }, NULL, NULL },
     { { 0 }, NULL, NULL },
     0,
+    0,
+    0,
 };
 
 static const sr_glyph_t minogram_6x10_glyphs[] PROGMEM = {

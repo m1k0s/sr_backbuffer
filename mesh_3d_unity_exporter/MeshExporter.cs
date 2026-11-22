@@ -566,6 +566,8 @@ namespace Editor
 				sb.Append("        { { 0 }, NULL, NULL },\n");
 				sb.Append("        { { 0 }, NULL, NULL },\n");
 				sb.Append("        SR_PIXEL_MAGENTA,\n");
+				sb.Append("        0,\n");
+				sb.Append("        0,\n");
 				sb.Append("    };\n");
 			}
 

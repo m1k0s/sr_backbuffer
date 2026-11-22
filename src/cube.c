@@ -23,7 +23,9 @@ const mesh_t* cube_mesh(void)
         (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_external),
         { { 0 }, NULL, NULL },
         { { 0 }, NULL, NULL },
-        SR_PIXEL_MAGENTA
+        SR_PIXEL_MAGENTA,
+        0,
+        0,
     };
     static material_t checkerboard_texture = {
         { SR_FLOAT_TO_FIXED(0.2), SR_FLOAT_TO_FIXED(0.2), SR_FLOAT_TO_FIXED(0.2) },

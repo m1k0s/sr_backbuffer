@@ -1316,7 +1316,7 @@ static MESH_3D_ALWAYS_INLINE void interpolate_scanline_material(sr_backbuffer_t*
     *context->scanline_pixels += (uint32_t)dx;
 #endif
 
-    sr_pixel_t* color_buffer = (sr_pixel_t*)(backbuffer->buffer + backbuffer->pitch * y0 + sizeof(sr_pixel_t) * x0);
+    sr_pixel_t* color_buffer = (sr_pixel_t*)(sr_backbuffer_row(backbuffer, y0) + sizeof(sr_pixel_t) * x0);
     depth_t* depth = z_buffer->depth + (size_t)z_buffer->width * (size_t)y0 + (size_t)x0;
 
     if (!test && !write)

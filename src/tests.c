@@ -34,9 +34,7 @@ static void test_interpolate_scanline_RGB_toggle(sr_backbuffer_t* backbuffer, in
     assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1 + 1);
     assert(y0 >= backbuffer->scissor_y0 && y0 <= backbuffer->scissor_y1);
 
-    uint16_t pitch = backbuffer->pitch;
-    uint8_t* buffer = backbuffer->buffer;
-    buffer += pitch * y0;
+    uint8_t* buffer = sr_backbuffer_row(backbuffer, y0);
     buffer += sizeof(sr_pixel_t) * x0;
 
     assert(n >= 3);
@@ -520,7 +518,9 @@ void test_image_scaling(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t o
         (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_external),
         { { 0 }, NULL, NULL },
         { { 0 }, NULL, NULL },
-        SR_PIXEL_MAGENTA
+        SR_PIXEL_MAGENTA,
+        0,
+        0,
     };
     // Checkerboard; LSB rows are byte padded (bit 0 is x = 0).
     static const uint8_t checkerboard_lsb_bitmap[] PROGMEM = {
@@ -541,7 +541,9 @@ void test_image_scaling(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t o
         (sr_backbuffer_type_t)(sr_backbuffer_type_bitmap | sr_backbuffer_type_external),
         { { 0 }, NULL, NULL },
         { { 0 }, NULL, NULL },
-        SR_PIXEL_MAGENTA
+        SR_PIXEL_MAGENTA,
+        0,
+        0,
     };
     // Same checkerboard; MSB rows are packed back to back (pitch in bits).
     static const uint8_t checkerboard_msb_bitmap[] PROGMEM = {
@@ -560,7 +562,9 @@ void test_image_scaling(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t o
         (sr_backbuffer_type_t)(sr_backbuffer_type_bitmap | sr_backbuffer_type_bitmap_msb | sr_backbuffer_type_external),
         { { 0 }, NULL, NULL },
         { { 0 }, NULL, NULL },
-        SR_PIXEL_MAGENTA
+        SR_PIXEL_MAGENTA,
+        0,
+        0,
     };
 
     // 1:1 plus scaled copies. 3x and 5x are whole-number scales whose UV step
@@ -723,7 +727,7 @@ void test_aa_lines(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t oy)
                     bool on_frame = fx == bx0 - 1 || fx == bx1 + 1 || fy == by0 - 1 || fy == by1 + 1;
                     if (!on_frame) { continue; }
                     if (fx < scissor_x0 || fx > scissor_x1 || fy < scissor_y0 || fy > scissor_y1) { continue; }
-                    sr_pixel_t p = *(sr_pixel_t*)(backbuffer->buffer + backbuffer->pitch * fy + sizeof(sr_pixel_t) * fx);
+                    sr_pixel_t p = *(sr_pixel_t*)(sr_backbuffer_row(backbuffer, fy) + sizeof(sr_pixel_t) * fx);
                     if (p != SR_PIXEL_GREEN) { frame_ok = false; }
                 }
             }
@@ -884,7 +888,7 @@ void test_text_overhang(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t o
                     bool on_frame = fx == bx0 - 1 || fx == bx1 + 1 || fy == by0 - 1 || fy == by1 + 1;
                     if (!on_frame) { continue; }
                     if (fx < scissor_x0 || fx > scissor_x1 || fy < scissor_y0 || fy > scissor_y1) { continue; }
-                    sr_pixel_t p = *(sr_pixel_t*)(backbuffer->buffer + backbuffer->pitch * fy + sizeof(sr_pixel_t) * fx);
+                    sr_pixel_t p = *(sr_pixel_t*)(sr_backbuffer_row(backbuffer, fy) + sizeof(sr_pixel_t) * fx);
                     if (p != SR_PIXEL_GREEN) { frame_ok = false; }
                 }
             }
@@ -917,7 +921,7 @@ static void test_interpolate_scanline_UV_checker(sr_backbuffer_t* backbuffer, in
     assert(a != NULL);
     assert(a_step != NULL);
 
-    sr_pixel_t* dst = (sr_pixel_t*)(backbuffer->buffer + backbuffer->pitch * y0 + sizeof(sr_pixel_t) * x0);
+    sr_pixel_t* dst = (sr_pixel_t*)(sr_backbuffer_row(backbuffer, y0) + sizeof(sr_pixel_t) * x0);
     sr_fixed_t u = a[0];
     sr_fixed_t v = a[1];
     for (; x0 < x1; ++x0, u += a_step[0], v += a_step[1])
