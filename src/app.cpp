@@ -417,7 +417,12 @@ static void render(const state_t* state, uint32_t delta_ms)
         snprintf(buffer, sizeof(buffer), "%c %4d", state->rotation == rotation_state_auto ? 'A' : state->rotation == rotation_state_manual ? 'M' : ' ', (int)(state->fps + 0.5f));
         int16_t w, h;
         sr_font_text_size(font, 6, buffer, &w, &h);
-        sr_draw_text(backbuffer, SR_CLIP_CHECKED_NONE, 6, buffer, (int16_t)(backbuffer->width - SCREEN_BORDER - w), (int16_t)(SCREEN_BORDER + font->baseline), w, h, font, SR_PIXEL_YELLOW);
+        // In the top right corner, inside the border, on a black box so that it can be read
+        // over the scene (as the 3D counters are).
+        const int16_t x = (int16_t)(backbuffer->width - SCREEN_BORDER - w - 4);
+        const int16_t y = SCREEN_BORDER;
+        sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, x, y, (int16_t)(w + 4), (int16_t)(h + 2), SR_PIXEL_BLACK);
+        sr_draw_text(backbuffer, SR_CLIP_CHECKED_NONE, 6, buffer, (int16_t)(x + 2), (int16_t)(y + 1 + font->baseline), w, h, font, SR_PIXEL_YELLOW);
     }
 
     sr_display_present(display);
