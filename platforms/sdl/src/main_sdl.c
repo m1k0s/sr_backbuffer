@@ -17,7 +17,7 @@ void platform_init(void)
 
 sr_display_t* platform_display_create(sr_display_rotation_t rotation, sr_allocator_t allocator)
 {
-    display = sdl_display_create(SCREEN_NAME, SCREEN_WIDTH, SCREEN_HEIGHT, rotation, SCREEN_VSYNC != 0, allocator);
+    display = sdl_display_create(SCREEN_NAME, SCREEN_WIDTH, SCREEN_HEIGHT, rotation, SCREEN_VSYNC != 0, SCREEN_BAND_ROWS, allocator);
     return display;
 }
 

@@ -68,6 +68,17 @@
 #define SR_TRIANGLE_RASTERIZER 1
 #endif
 
+/**
+ *  How a banded display's backbuffer (see sr_display_create) records text. Text of at most this many
+ *  glyphs is recorded as a list of its glyphs (6 bytes each), laid out once, so that each
+ *  band draws only the glyphs in its rows. Longer text is recorded as a copy of its
+ *  characters with where each line starts (16 bytes a line), and each band lays out only
+ *  the lines in its rows. Both draw the same pixels; 32 by default.
+ */
+#ifndef SR_RECORD_TEXT_GLYPHS
+#define SR_RECORD_TEXT_GLYPHS 32
+#endif
+
 #ifndef SR_HOT
 #if defined(SR_HOT_SECTION)
 /**
@@ -730,6 +741,11 @@ typedef enum
 } sr_backbuffer_type_t;
 
 /**
+ *  What a banded display's backbuffer (see sr_display_create) records draw calls in.
+ */
+typedef struct sr_recorder_t sr_recorder_t;
+
+/**
  *  The backbuffer.
  */
 typedef struct
@@ -752,14 +768,18 @@ typedef struct
 
     sr_pixel_t transparent;                 ///< Chroma key for pixmaps: source pixels exactly equal to this value are skipped when the pixmap is drawn (no alpha blending). Defaults to SR_PIXEL_MAGENTA; ignored for bitmaps.
 
-    int16_t band_first_row;                 ///< The library's: for a pixmap whose buffer holds only a band of its rows, the first row the buffer holds; 0 otherwise.
-    uint16_t band_row_count;                ///< The library's: for a pixmap whose buffer holds only a band of its rows, how many rows the buffer has room for; 0 for any other backbuffer, whose buffer holds every row.
+    int16_t band_first_row;                 ///< The library's: for a banded display's band pixmaps, which hold only a band of rows, the first row the buffer holds; 0 otherwise.
+    uint16_t band_row_count;                ///< The library's: for a banded display's band pixmaps, how many rows the buffer has room for; 0 for any other backbuffer, whose buffer holds every row.
+
+    sr_recorder_t* recorder;                ///< The library's: for a banded display's backbuffer (see sr_display_create), what it records in (it has no buffer); NULL for any other backbuffer.
 } sr_backbuffer_t;
 
 /**
  *  The address of the first pixel of a row of a backbuffer that is drawn into, for code that
  *  writes pixels itself (a scanline function, say): always find rows with it, never with
- *  buffer + pitch * y, as a buffer can hold only a band of rows (those in its scissor).
+ *  buffer + pitch * y, as a banded display's band pixmaps hold only a band of rows (those
+ *  in their scissor). Nothing can be read back from or written to a banded display's
+ *  backbuffer, which only records.
  *  @param backbuffer   the backbuffer.
  *  @param y    the row, in the backbuffer's coordinates (from 0 to height - 1), within its scissor.
  *  @return the address of the row's first pixel.
@@ -842,20 +862,41 @@ sr_backbuffer_t* sr_bitmap_create(uint16_t w, uint16_t h, uint8_t* bitmap_data, 
 sr_backbuffer_t* sr_pixmap_create(uint16_t w, uint16_t h, uint8_t* pixmap_data, sr_allocator_t allocator, sr_allocator_t backbuffer_allocator);
 
 /**
+ *  How many rows each of the bands a backbuffer is drawn in has, the bands following one
+ *  another from row 0 (the last can have fewer): a banded display's band_rows, for its
+ *  backbuffer and its band pixmaps (see sr_display_create), or the height of any other
+ *  backbuffer, drawn in one go.
+ *  @param backbuffer   the backbuffer.
+ *  @return the rows.
+ */
+uint16_t sr_backbuffer_band_rows(const sr_backbuffer_t* backbuffer);
+
+/**
+ *  Whether a backbuffer records what is drawn into it rather than holding pixels, as a
+ *  banded display's does (see sr_display_create).
+ *  @param backbuffer   the backbuffer.
+ *  @return true if it records.
+ */
+static inline bool sr_backbuffer_is_recording(const sr_backbuffer_t* backbuffer)
+{
+    return backbuffer->recorder != NULL;
+}
+
+/**
  *  Destroy the supplied backbuffer.
  *  @param backbuffer   the backbuffer to destroy.
  */
 void sr_backbuffer_destroy(sr_backbuffer_t* backbuffer);
 
 /**
- *  Reset the backbuffer scissor rect to the full extents.
+ *  Reset the backbuffer scissor rect to the full extents (a band pixmap's band: see sr_backbuffer_row).
  *  @param backbuffer   the backbuffer.
  */
 void sr_scissor_reset(sr_backbuffer_t* backbuffer);
 
 /**
  *  Set the backbuffer scissor rect.
- *  @note The rect will be clamped to the backbuffer size.
+ *  @note The rect will be clamped to the backbuffer size (and to a band pixmap's band: see sr_backbuffer_row).
  *  @note A negative width or height selects the pixels on the other side of x or y:
  *  (x, w) and (x + w, -w) are the same rect.
  *  @note A rect with a zero width or height, or one that lies entirely outside the
@@ -1227,6 +1268,35 @@ void sr_draw_image(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int
 void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint32_t length, const char* text, int16_t x, int16_t y, int16_t w, int16_t h, const sr_font_t* const font, sr_pixel_t color);
 
 /**
+ *  A function of the caller's that draws, for sr_draw_callback.
+ *  @param backbuffer   the backbuffer to draw into, within its scissor (a pixmap, or a band
+ *                      pixmap when a recording is replayed: see sr_draw_callback).
+ *  @param data the copy of the data sr_draw_callback was given.
+ */
+typedef void (*sr_draw_callback_t)(sr_backbuffer_t* backbuffer, const void* data);
+
+/**
+ *  Draw with a function of the caller's, as one call: one that draws something the library's
+ *  calls don't (a list of triangles, say), or several calls that are better recorded as one.
+ *  Into a pixmap, draw is called straight away. A banded display's backbuffer (see
+ *  sr_display_create) records a copy of the data, and draw is called with it when the
+ *  frame is presented, once for each band that rows y0 to y1 cross (the rows it draws in),
+ *  with the band pixmap and the scissor at the time of this call clipped to the band.
+ *  draw must not draw outside those rows or the scissor, and should draw the same pixels
+ *  whether it draws the whole of them in one call or a band at a time.
+ *  @param backbuffer   the backbuffer.
+ *  @param y0   the first row draw can draw in.
+ *  @param y1   the last row draw can draw in.
+ *  @param draw the function.
+ *  @param data the data to give draw (copied, size bytes of it, when recorded: anything it
+ *              points to must stay as it is until the recording is replayed).
+ *  @param size the size of the data in bytes.
+ *  @return false if a banded display's backbuffer didn't record it: it lies outside the
+ *  scissor, or there was no room for it. draw is then never called.
+ */
+bool sr_draw_callback(sr_backbuffer_t* backbuffer, int16_t y0, int16_t y1, sr_draw_callback_t draw, const void* data, uint32_t size);
+
+/**
  *  Step an attribute array (increment each vector element by the corresponding step size).
  *  This is typically invoked per pixel during scanline rasterization.
  *  @note This is the general form; if the exact size is known in advance
@@ -1541,58 +1611,121 @@ typedef enum
     sr_display_rotation_270 = 270   ///< 270 degree rotation.
 } sr_display_rotation_t;
 
+typedef struct sr_display_t sr_display_t;
+
 /**
- *  Generic display container.
+ *  A display's function that frees its own data (data.ptr), for sr_display_destroy, which
+ *  destroys the backbuffer and band pixmaps itself.
+ *  @param display  the display.
  */
-typedef struct sr_display_t
+typedef void (*sr_display_destroy_t)(sr_display_t* display);
+
+/**
+ *  A display's function that starts sending a rect of pixels to the screen, for
+ *  sr_display_present: the whole frame, or a band of rows of it. It can return while the
+ *  pixels are still being sent, but by the time it returns, the pixels it was given before
+ *  must have been sent (as a panel whose window has to be set while nothing is being sent
+ *  has it anyway): a banded display draws the next band into the band pixmap sent before.
+ *  @param display  the display.
+ *  @param pixels   the rect's first (top left) pixel.
+ *  @param pitch    how many bytes apart its rows are.
+ *  @param x    where the rect goes on the screen: its left column,
+ *  @param y    its top row,
+ *  @param w    its width,
+ *  @param h    and its height, in pixels.
+ */
+typedef void (*sr_display_send_t)(sr_display_t* display, const sr_pixel_t* pixels, int32_t pitch, int16_t x, int16_t y, uint16_t w, uint16_t h);
+
+/**
+ *  A display's function that waits until the pixels sent last have been sent, for a display
+ *  whose send returns before they have.
+ *  @param display  the display.
+ */
+typedef void (*sr_display_wait_t)(sr_display_t* display);
+
+/**
+ *  A display: a screen, the backbuffer to draw its frames into, and the display's functions
+ *  that send them. See sr_display_create.
+ */
+struct sr_display_t
 {
-    sr_handle_t data;                       ///< Display internal data.
-    sr_backbuffer_t* backbuffer;            ///< Display backbuffer.
+    sr_handle_t data;                       ///< The display's own data, for its functions.
+    sr_backbuffer_t* backbuffer;            ///< The backbuffer to draw each frame into (the library's): a pixmap, or for a banded display one that records.
     sr_display_rotation_t rotation;         ///< Display rotation.
+    uint16_t band_rows;                     ///< 0 for a display whose backbuffer holds the whole screen; for a banded display, how many rows each band has (the last can have fewer).
 
     sr_allocator_t allocator;               ///< General allocator details.
 
-    void (*destroy)(struct sr_display_t*);  ///< Internal function pointer used by sr_display_destroy.
-    void (*present)(struct sr_display_t*);  ///< Internal function pointer used by sr_display_present.
-    void (*wait)(struct sr_display_t*);     ///< Internal function pointer used by sr_display_wait; NULL for a display whose present returns once the frame is sent.
-} sr_display_t;
+    sr_display_destroy_t destroy;           ///< Frees the display's own data; or NULL.
+    sr_display_send_t send;                 ///< Starts sending pixels to the screen.
+    sr_display_wait_t wait;                 ///< Waits for what send started; NULL for a display whose send returns once its pixels are sent.
 
-typedef void (*sr_display_destroy_t)(sr_display_t*);
-typedef void (*sr_display_present_t)(sr_display_t*);
-typedef void (*sr_display_wait_t)(sr_display_t*);
+    sr_backbuffer_t* bands[2];              ///< The library's: for a banded display, the band pixmaps the frame is drawn into a band at a time, taking turns.
+    uint8_t next_band;                      ///< The library's: the band pixmap the next band is drawn into.
+};
 
 /**
- *  Allocate a display container and initialise the destroy & present function pointers.
- *  The other members start out cleared (no data, no backbuffer, sr_display_rotation_0, no
- *  wait) and are for the caller to set. A display whose present returns while the frame is
- *  still being sent from the backbuffer sets wait.
- *  @param destroy  function pointer used by sr_display_destroy.
- *  @param present  function pointer used by sr_display_present.
- *  @param allocator    the general allocator to use to create the sr_display_t container.
- *  @return the newly allocated display container, or NULL if the allocation fails.
+ *  Allocate a display: the backbuffer to draw its frames into, and the display's functions
+ *  that send them to the screen, which sr_display_present calls. data and rotation start out
+ *  cleared, for the caller to set.
+ *
+ *  A display whose whole frame fits in memory has a pixmap backbuffer (band_rows 0), drawn
+ *  into directly and sent whole. A banded display is for a screen whose whole frame doesn't
+ *  fit in the memory a backbuffer can have (the screen's own memory holds the frame): its
+ *  frames are drawn and sent a band of band_rows rows at a time, as LVGL's partial rendering
+ *  does. Its backbuffer holds no pixels: what is drawn into it, with the same calls as any
+ *  backbuffer, is recorded, each call with the scissor it was made with, filed under the
+ *  bands it can draw in. sr_display_present draws each band's calls into one of two band
+ *  pixmaps, clipped to the band, starts sending it and draws the next band into the other
+ *  while it is being sent: the pixels are those the calls would draw into a whole pixmap.
+ *  @note A banded display records each call with everything it is given, its text, points
+ *  and vertices included, except what it is given pointers to: images (as they are when
+ *  drawn, scissor and chroma key included, but not their pixels), fonts, the data an
+ *  sr_draw_callback is given pointers in, and the data handle of a scanline function.
+ *  Those must stay as they are until the frame is presented. Nothing can read back pixels
+ *  drawn into its backbuffer, and its band pixmaps keep nothing from one frame to the next:
+ *  draw every pixel of the screen each frame.
+ *  @param width    the screen's width in pixels.
+ *  @param height   the screen's height in pixels.
+ *  @param band_rows    0 (or at least height) for a display whose backbuffer holds the
+ *                      whole screen; otherwise how many rows each band of a banded display
+ *                      has (the last can have fewer).
+ *  @param pixel_allocator  the allocator for the pixels: the backbuffer's, or the band
+ *                          pixmaps' (memory the screen can be sent from, DMA capable, say).
+ *  @param destroy  frees the display's own data, for sr_display_destroy; or NULL.
+ *  @param send     starts sending pixels to the screen (see sr_display_send_t).
+ *  @param wait     waits for what send started; NULL if send returns once its pixels are sent.
+ *  @param allocator    the general allocator, for the display and what a banded display records.
+ *  @return the newly allocated display, or NULL if an allocation fails (nothing is left
+ *  allocated in that case).
  */
-sr_display_t* sr_display_create(sr_display_destroy_t destroy, sr_display_present_t present, sr_allocator_t allocator);
+sr_display_t* sr_display_create(uint16_t width, uint16_t height, uint16_t band_rows, sr_allocator_t pixel_allocator, sr_display_destroy_t destroy, sr_display_send_t send, sr_display_wait_t wait, sr_allocator_t allocator);
 
 /**
- *  Destroy & de-allocate the supplied display.
+ *  Destroy & de-allocate the supplied display: wait for what it is sending, free its own data
+ *  (destroy), then its backbuffer and band pixmaps.
  *  @param display  the display.
  */
 void sr_display_destroy(sr_display_t* display);
 
 /**
- *  Present the supplied display: send its backbuffer to the screen. With a display that
- *  has a wait function this can return while the backbuffer is still being sent, so that
- *  work that draws nothing (preparing the next frame's meshes, say) can overlap it: call
- *  sr_display_wait before drawing into the backbuffer again. A present waits for the one
- *  before it first.
+ *  Present the supplied display: send the frame drawn into its backbuffer to the screen.
+ *  With a display that has a wait function this can return while the frame is still being
+ *  sent, so that work that draws nothing (preparing the next frame's meshes, say) can
+ *  overlap it: call sr_display_wait before drawing into the backbuffer again. A present
+ *  waits for the one before it first.
+ *  A banded display draws what was recorded into its band pixmaps a band of rows at a time
+ *  from the top, sending each band while the next is drawn, then discards the recording for
+ *  the next frame; it returns while the last band is still being sent.
  *  @param display  the display.
  */
 void sr_display_present(sr_display_t* display);
 
 /**
- *  Wait until the backbuffer of the last sr_display_present has been sent, so that it can
- *  be drawn into again. Returns straight away for a display without a wait function, or
- *  with nothing being sent.
+ *  Wait until the frame of the last sr_display_present has been sent, so that the backbuffer
+ *  can be drawn into again. Returns straight away for a display without a wait function, or
+ *  with nothing being sent, and for a banded display, whose backbuffer only records, so can
+ *  always be drawn into.
  *  @param display  the display.
  */
 void sr_display_wait(sr_display_t* display);
@@ -1606,6 +1739,14 @@ void sr_display_wait(sr_display_t* display);
 #ifdef SR_BACKBUFFER_IMPLEMENTATION
 
 #include <string.h>
+
+// The last row a backbuffer's buffer holds: its last row, or a band pixmap's band's.
+static inline int16_t sr_backbuffer_band_last_row(const sr_backbuffer_t* backbuffer)
+{
+    int32_t y1 = backbuffer->band_row_count == 0 ? backbuffer->height - 1 : backbuffer->band_first_row + backbuffer->band_row_count - 1;
+    if (y1 >= backbuffer->height) { y1 = backbuffer->height - 1; }
+    return (int16_t)y1;
+}
 
 typedef struct
 {
@@ -2307,6 +2448,7 @@ sr_backbuffer_t* sr_bitmap_create(uint16_t w, uint16_t h, uint8_t* bitmap_data, 
     bitmap->pitch = (bitmap->width + 7) / 8;
     bitmap->band_first_row = 0;
     bitmap->band_row_count = 0;
+    bitmap->recorder = NULL;
     bitmap->type = sr_backbuffer_type_bitmap;
     bitmap->allocator = allocator;
     bitmap->backbuffer_allocator = backbuffer_allocator;
@@ -2333,9 +2475,14 @@ sr_backbuffer_t* sr_bitmap_create(uint16_t w, uint16_t h, uint8_t* bitmap_data, 
     return bitmap;
 }
 
-sr_backbuffer_t* sr_pixmap_create(uint16_t w, uint16_t h, uint8_t* pixmap_data, sr_allocator_t allocator, sr_allocator_t backbuffer_allocator)
+// A band pixmap: a pixmap of the specified size whose buffer holds only some of its rows, a
+// band of rows rows (rows == h gives a plain pixmap), moved by setting band_first_row. It
+// is drawn into in the pixmap's coordinates, and its scissor never extends past its band, so
+// everything drawn outside the band is clipped away. The band starts at row 0.
+static sr_backbuffer_t* sr_pixmap_create_band(uint16_t w, uint16_t h, uint16_t rows, uint8_t* pixmap_data, sr_allocator_t allocator, sr_allocator_t backbuffer_allocator)
 {
     if (w == 0 || h == 0) { return NULL; }
+    assert(rows >= 1 && rows <= h);
 
     assert(allocator.allocate != NULL);
     sr_backbuffer_t* pixmap = (sr_backbuffer_t*)allocator.allocate(allocator.data, sizeof(sr_backbuffer_t));
@@ -2347,8 +2494,10 @@ sr_backbuffer_t* sr_pixmap_create(uint16_t w, uint16_t h, uint8_t* pixmap_data, 
     // Allow for pitch values E [-32768, 32768] (enough for +-8K 32bit pixels)
     assert(pitch < (1 << (sizeof(int16_t) * 8 - 1)));
     pixmap->pitch = (uint16_t)pitch;
+    // A band of every row is a plain pixmap.
     pixmap->band_first_row = 0;
-    pixmap->band_row_count = 0;
+    pixmap->band_row_count = rows == h ? 0 : rows;
+    pixmap->recorder = NULL;
     pixmap->type = sr_backbuffer_type_pixmap;
     pixmap->transparent = SR_PIXEL_MAGENTA; // default chroma key
     pixmap->allocator = allocator;
@@ -2362,7 +2511,7 @@ sr_backbuffer_t* sr_pixmap_create(uint16_t w, uint16_t h, uint8_t* pixmap_data, 
     else
     {
         assert(backbuffer_allocator.allocate != NULL);
-        pixmap->buffer = (uint8_t*)backbuffer_allocator.allocate(backbuffer_allocator.data, (size_t)pixmap->pitch * pixmap->height);
+        pixmap->buffer = (uint8_t*)backbuffer_allocator.allocate(backbuffer_allocator.data, (size_t)pixmap->pitch * rows);
         if (pixmap->buffer == NULL)
         {
             assert(allocator.free != NULL);
@@ -2376,9 +2525,719 @@ sr_backbuffer_t* sr_pixmap_create(uint16_t w, uint16_t h, uint8_t* pixmap_data, 
     return pixmap;
 }
 
+sr_backbuffer_t* sr_pixmap_create(uint16_t w, uint16_t h, uint8_t* pixmap_data, sr_allocator_t allocator, sr_allocator_t backbuffer_allocator)
+{
+    return sr_pixmap_create_band(w, h, h, pixmap_data, allocator, backbuffer_allocator);
+}
+
+// ---------------------------------------------------------------------------------------
+// Recording backbuffers: recording. A recording is the calls drawn into a recording
+// backbuffer, one after another, each an sr_record_t followed by its arguments (one of the
+// sr_record_*_t below, then any arrays it has), and for each band the offsets of the calls
+// that can draw in it. Everything in it is aligned to SR_RECORD_ALIGNMENT bytes, so that
+// pointers and sr_fixed_t can be read in place. sr_recording_replay (further down, with the
+// text it needs) draws them.
+
+#define SR_RECORD_ALIGNMENT 8
+#define SR_RECORD_ALIGN(n) (((uint32_t)(n) + (SR_RECORD_ALIGNMENT - 1)) & ~(uint32_t)(SR_RECORD_ALIGNMENT - 1))
+#define SR_RECORD_NONE UINT32_MAX
+
+typedef enum
+{
+    sr_record_type_data,                     // Not a call: data that calls refer to, filed under no band.
+    sr_record_type_clear,
+    sr_record_type_pixel,
+    sr_record_type_line,
+    sr_record_type_aa_line,
+    sr_record_type_line_horizontal,
+    sr_record_type_line_vertical,
+    sr_record_type_rect,
+    sr_record_type_fill_rect,
+    sr_record_type_fill_rect_multi_color,
+    sr_record_type_circle,
+    sr_record_type_fill_circle,
+    sr_record_type_rect_rounded,
+    sr_record_type_fill_rect_rounded,
+    sr_record_type_arc,
+    sr_record_type_arc_closed,
+    sr_record_type_fill_arc,
+    sr_record_type_triangle,
+    sr_record_type_fill_triangle,
+    sr_record_type_curve,
+    sr_record_type_polyline,
+    sr_record_type_polygon,
+    sr_record_type_fill_polygon,
+    sr_record_type_image,
+    sr_record_type_text_glyphs,
+    sr_record_type_text_lines,
+    sr_record_type_interpolate_triangle,
+    sr_record_type_interpolate_set_up_triangle,
+    sr_record_type_interpolate_polygon,
+    sr_record_type_callback
+} sr_record_type_t;
+
+// A recorded call.
+typedef struct
+{
+    uint32_t size;                      // In bytes, this header and its arguments.
+    uint8_t type;                       // An sr_record_type_t.
+    uint8_t reserved;
+    uint16_t checked;                   // The clipping checked mask it was given.
+    int16_t y0;                         // The rows it can draw in (all of them, and maybe more:
+    int16_t y1;                         // it can reach outside the scissor).
+    int16_t scissor_x0;                 // The scissor it was made with (never empty).
+    int16_t scissor_y0;
+    int16_t scissor_x1;
+    int16_t scissor_y1;
+} sr_record_t;
+
+#define SR_RECORD_HEADER_SIZE SR_RECORD_ALIGN(sizeof(sr_record_t))
+
+// The arguments of the calls that take a few coordinates and a colour: pixels, lines, rects,
+// circles, rounded rects (radius last), triangles and curves, in the order they're given.
+typedef struct
+{
+    int16_t v[8];
+    sr_pixel_t color;
+} sr_record_shape_t;
+
+typedef struct
+{
+    int16_t v[4];
+    uint32_t aa_color;                  // The offset of its sr_aa_pixel_t (in an sr_record_type_data).
+} sr_record_aa_line_t;
+
+typedef struct
+{
+    int16_t x, y, w, h;
+    sr_pixel_argb_t tl, tr, bl, br;
+} sr_record_multi_color_t;
+
+typedef struct
+{
+    sr_fixed_t a_min, a_max;
+    int16_t cx, cy, radius;
+    sr_pixel_t color;
+} sr_record_arc_t;
+
+// Followed by count int16_t.
+typedef struct
+{
+    uint16_t count;
+    sr_pixel_t color;
+} sr_record_poly_t;
+
+typedef struct
+{
+    sr_backbuffer_t image;              // As it was when drawn (its scissor and chroma key).
+    int16_t x, y, w, h;
+    sr_pixel_t color;
+} sr_record_image_t;
+
+// Followed by count sr_record_glyph_t.
+typedef struct
+{
+    const sr_font_t* font;
+    uint16_t count;
+    sr_pixel_t color;
+} sr_record_text_glyphs_t;
+
+typedef struct
+{
+    uint16_t glyph;                     // Its index in the font's glyphs.
+    int16_t x, y;                       // The cursor (y the baseline) it is drawn at.
+} sr_record_glyph_t;
+
+// Followed by line_count sr_record_text_line_t, then the text.
+typedef struct
+{
+    const sr_font_t* font;
+    uint32_t length;
+    uint16_t line_count;
+    int16_t x;                          // Where each line starts.
+    sr_pixel_t color;
+} sr_record_text_lines_t;
+
+// A line of text with glyphs to draw.
+typedef struct
+{
+    uint32_t start;                     // Its first character in the text,
+    uint32_t length;                    // and how many it has.
+    int16_t y;                          // Its baseline.
+    int16_t y0, y1;                     // The rows its glyphs draw in.
+} sr_record_text_line_t;
+
+// Followed by count * n sr_fixed_t: a triangle's three vertices, a set-up triangle (count 3),
+// or a polygon's vertices.
+typedef struct
+{
+    sr_interpolate_scanline_t scanline;
+    sr_handle_t data;
+    uint16_t n;
+    uint16_t count;
+} sr_record_interpolate_t;
+
+// Followed by size bytes of data.
+typedef struct
+{
+    sr_draw_callback_t draw;
+    uint32_t size;
+} sr_record_callback_t;
+
+typedef struct
+{
+    uint32_t* calls;                    // The offsets of the calls that can draw in the band, in order.
+    uint32_t count;
+    uint32_t capacity;
+} sr_recorder_band_t;
+
+struct sr_recorder_t
+{
+    uint8_t* data;                      // The calls.
+    uint32_t size;
+    uint32_t capacity;
+    sr_recorder_band_t* bands;
+    uint16_t band_count;
+    uint16_t band_rows;
+    uint32_t aa_color;                  // The offset of the last sr_aa_pixel_t copied, or SR_RECORD_NONE.
+    bool overflowed;                    // Whether a call didn't fit.
+    sr_allocator_t allocator;
+};
+
+static inline int16_t sr_record_clamp16(int32_t value)
+{
+    return (int16_t)(value < INT16_MIN ? INT16_MIN : value > INT16_MAX ? INT16_MAX : value);
+}
+
+static inline int32_t sr_record_min3(int32_t a, int32_t b, int32_t c) { return a < b ? (a < c ? a : c) : (b < c ? b : c); }
+static inline int32_t sr_record_max3(int32_t a, int32_t b, int32_t c) { return a > b ? (a > c ? a : c) : (b > c ? b : c); }
+
+// Makes sure there is room for size more bytes of calls, doubling the room (4 KB at first,
+// kept for the next recording) until they fit.
+static bool sr_recorder_reserve(sr_recorder_t* recorder, uint32_t size)
+{
+    if (recorder->capacity - recorder->size >= size) { return true; }
+    uint32_t capacity = recorder->capacity != 0 ? recorder->capacity : 4096;
+    while (capacity - recorder->size < size)
+    {
+        if (capacity > UINT32_MAX / 2) { return false; }
+        capacity *= 2;
+    }
+    uint8_t* data = (uint8_t*)recorder->allocator.allocate(recorder->allocator.data, capacity);
+    if (data == NULL) { return false; }
+    if (recorder->data != NULL)
+    {
+        memcpy(data, recorder->data, recorder->size);
+        recorder->allocator.free(recorder->allocator.data, recorder->data);
+    }
+    recorder->data = data;
+    recorder->capacity = capacity;
+    return true;
+}
+
+// Makes sure a band has room for at least one more call, doubling its room (64 calls at
+// first, kept for the next recording) when it is full.
+static bool sr_recorder_band_reserve(sr_recorder_t* recorder, sr_recorder_band_t* band)
+{
+    if (band->count < band->capacity) { return true; }
+    const uint32_t capacity = band->capacity != 0 ? band->capacity * 2 : 64;
+    uint32_t* calls = (uint32_t*)recorder->allocator.allocate(recorder->allocator.data, sizeof(uint32_t) * capacity);
+    if (calls == NULL) { return false; }
+    if (band->calls != NULL)
+    {
+        memcpy(calls, band->calls, sizeof(uint32_t) * band->count);
+        recorder->allocator.free(recorder->allocator.data, band->calls);
+    }
+    band->calls = calls;
+    band->capacity = capacity;
+    return true;
+}
+
+// Records a call of the given type, that can draw in columns x0 to x1 and rows y0 to y1,
+// with the given scissor, filing it under the bands its rows within the scissor cross:
+// returns where its arguments (size bytes) go, which stays valid until the next call is
+// recorded, or NULL if it draws nothing (it lies outside the scissor) or doesn't fit.
+static void* sr_record_call_scissor(
+    sr_backbuffer_t* backbuffer, sr_record_type_t type, uint16_t checked,
+    int32_t x0, int32_t y0, int32_t x1, int32_t y1, uint32_t size,
+    int16_t scissor_x0, int16_t scissor_y0, int16_t scissor_x1, int16_t scissor_y1)
+{
+    sr_recorder_t* recorder = backbuffer->recorder;
+    assert(recorder != NULL);
+
+    if (scissor_x0 > scissor_x1 || scissor_y0 > scissor_y1) { return NULL; }
+    if (x1 < scissor_x0 || x0 > scissor_x1 || y1 < scissor_y0 || y0 > scissor_y1) { return NULL; }
+
+    const int32_t top = y0 < scissor_y0 ? scissor_y0 : y0;
+    const int32_t bottom = y1 > scissor_y1 ? scissor_y1 : y1;
+    assert(top >= 0 && bottom < backbuffer->height);
+    const uint32_t first = (uint32_t)top / recorder->band_rows;
+    const uint32_t last = (uint32_t)bottom / recorder->band_rows;
+    assert(last < recorder->band_count);
+
+    const uint32_t bytes = SR_RECORD_HEADER_SIZE + SR_RECORD_ALIGN(size);
+    bool room = sr_recorder_reserve(recorder, bytes);
+    for (uint32_t band = first; band <= last && room; ++band)
+    {
+        room = sr_recorder_band_reserve(recorder, &recorder->bands[band]);
+    }
+    if (!room)
+    {
+        recorder->overflowed = true;
+        return NULL;
+    }
+
+    sr_record_t* call = (sr_record_t*)(recorder->data + recorder->size);
+    call->size = bytes;
+    call->type = (uint8_t)type;
+    call->reserved = 0;
+    call->checked = checked;
+    call->y0 = sr_record_clamp16(y0);
+    call->y1 = sr_record_clamp16(y1);
+    call->scissor_x0 = scissor_x0;
+    call->scissor_y0 = scissor_y0;
+    call->scissor_x1 = scissor_x1;
+    call->scissor_y1 = scissor_y1;
+    for (uint32_t band = first; band <= last; ++band)
+    {
+        sr_recorder_band_t* b = &recorder->bands[band];
+        b->calls[b->count++] = recorder->size;
+    }
+    recorder->size += bytes;
+    return (uint8_t*)call + SR_RECORD_HEADER_SIZE;
+}
+
+// sr_record_call_scissor with the backbuffer's scissor.
+static inline void* sr_record_call(sr_backbuffer_t* backbuffer, sr_record_type_t type, uint16_t checked, int32_t x0, int32_t y0, int32_t x1, int32_t y1, uint32_t size)
+{
+    return sr_record_call_scissor(backbuffer, type, checked, x0, y0, x1, y1, size,
+        backbuffer->scissor_x0, backbuffer->scissor_y0, backbuffer->scissor_x1, backbuffer->scissor_y1);
+}
+
+// Records a call that takes count coordinates (in v) and a colour, and draws within the box
+// from (x0, y0) to (x1, y1), corners in any order.
+static void sr_record_shape(sr_backbuffer_t* backbuffer, sr_record_type_t type, uint16_t checked, int32_t x0, int32_t y0, int32_t x1, int32_t y1, sr_pixel_t color, uint16_t count, const int16_t* v)
+{
+    assert(count <= 8);
+    if (x0 > x1) { int32_t t = x0; x0 = x1; x1 = t; }
+    if (y0 > y1) { int32_t t = y0; y0 = y1; y1 = t; }
+    sr_record_shape_t* shape = (sr_record_shape_t*)sr_record_call(backbuffer, type, checked, x0, y0, x1, y1, sizeof(sr_record_shape_t));
+    if (shape == NULL) { return; }
+    for (uint16_t i = 0; i < 8; ++i) { shape->v[i] = i < count ? v[i] : 0; }
+    shape->color = color;
+}
+
+// Records a call that takes a rect (and a radius, for the rounded ones) and a colour.
+static void sr_record_rect(sr_backbuffer_t* backbuffer, sr_record_type_t type, uint16_t checked, int16_t x, int16_t y, int16_t w, int16_t h, int16_t radius, sr_pixel_t color)
+{
+    const int16_t v[5] = { x, y, w, h, radius };
+    sr_record_shape(backbuffer, type, checked, x, y, (int32_t)x + w - 1, (int32_t)y + h - 1, color, 5, v);
+}
+
+// Records a call that takes count coordinates (x, y pairs) and a colour.
+static void sr_record_poly(sr_backbuffer_t* backbuffer, sr_record_type_t type, uint16_t checked, const int16_t* coords, uint16_t count, sr_pixel_t color)
+{
+    if (coords == NULL || count < 2) { return; }
+    int32_t x0 = INT32_MAX, y0 = INT32_MAX, x1 = INT32_MIN, y1 = INT32_MIN;
+    for (uint16_t i = 0; i + 1 < count; i += 2)
+    {
+        if (coords[i] < x0) { x0 = coords[i]; }
+        if (coords[i] > x1) { x1 = coords[i]; }
+        if (coords[i + 1] < y0) { y0 = coords[i + 1]; }
+        if (coords[i + 1] > y1) { y1 = coords[i + 1]; }
+    }
+    uint8_t* p = (uint8_t*)sr_record_call(backbuffer, type, checked, x0, y0, x1, y1, SR_RECORD_ALIGN(sizeof(sr_record_poly_t)) + sizeof(int16_t) * count);
+    if (p == NULL) { return; }
+    sr_record_poly_t* poly = (sr_record_poly_t*)p;
+    poly->count = count;
+    poly->color = color;
+    memcpy(p + SR_RECORD_ALIGN(sizeof(sr_record_poly_t)), coords, sizeof(int16_t) * count);
+}
+
+static void sr_record_aa_line(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, const sr_aa_pixel_t* aa_color)
+{
+    sr_recorder_t* recorder = backbuffer->recorder;
+    assert(aa_color != NULL);
+    // Lines of the same colour share a copy of it: the last one copied.
+    if (recorder->aa_color == SR_RECORD_NONE || memcmp(recorder->data + recorder->aa_color, aa_color, sizeof(sr_aa_pixel_t)) != 0)
+    {
+        const uint32_t bytes = SR_RECORD_HEADER_SIZE + SR_RECORD_ALIGN(sizeof(sr_aa_pixel_t));
+        if (!sr_recorder_reserve(recorder, bytes))
+        {
+            recorder->overflowed = true;
+            return;
+        }
+        sr_record_t* data = (sr_record_t*)(recorder->data + recorder->size);
+        memset(data, 0, sizeof(sr_record_t));
+        data->size = bytes;
+        data->type = (uint8_t)sr_record_type_data;
+        memcpy((uint8_t*)data + SR_RECORD_HEADER_SIZE, aa_color, sizeof(sr_aa_pixel_t));
+        recorder->aa_color = recorder->size + SR_RECORD_HEADER_SIZE;
+        recorder->size += bytes;
+    }
+    // Antialiased lines draw a pixel either side of the line.
+    const int32_t left = (x0 < x1 ? x0 : x1) - 1;
+    const int32_t right = (x0 < x1 ? x1 : x0) + 1;
+    const int32_t top = (y0 < y1 ? y0 : y1) - 1;
+    const int32_t bottom = (y0 < y1 ? y1 : y0) + 1;
+    sr_record_aa_line_t* line = (sr_record_aa_line_t*)sr_record_call(backbuffer, sr_record_type_aa_line, checked, left, top, right, bottom, sizeof(sr_record_aa_line_t));
+    if (line == NULL) { return; }
+    line->v[0] = x0;
+    line->v[1] = y0;
+    line->v[2] = x1;
+    line->v[3] = y1;
+    line->aa_color = recorder->aa_color;
+}
+
+static void sr_record_multi_color(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, int16_t w, int16_t h, sr_pixel_argb_t tl, sr_pixel_argb_t tr, sr_pixel_argb_t bl, sr_pixel_argb_t br)
+{
+    int32_t x0 = x, y0 = y, x1 = (int32_t)x + w - 1, y1 = (int32_t)y + h - 1;
+    if (x0 > x1) { int32_t t = x0; x0 = x1; x1 = t; }
+    if (y0 > y1) { int32_t t = y0; y0 = y1; y1 = t; }
+    sr_record_multi_color_t* rect = (sr_record_multi_color_t*)sr_record_call(backbuffer, sr_record_type_fill_rect_multi_color, checked, x0, y0, x1, y1, sizeof(sr_record_multi_color_t));
+    if (rect == NULL) { return; }
+    rect->x = x;
+    rect->y = y;
+    rect->w = w;
+    rect->h = h;
+    rect->tl = tl;
+    rect->tr = tr;
+    rect->bl = bl;
+    rect->br = br;
+}
+
+static void sr_record_arc(sr_backbuffer_t* backbuffer, sr_record_type_t type, uint16_t checked, int16_t cx, int16_t cy, int16_t radius, sr_fixed_t a_min, sr_fixed_t a_max, sr_pixel_t color)
+{
+    const int32_t r = (radius < 0 ? -(int32_t)radius : radius) + 1;
+    sr_record_arc_t* arc = (sr_record_arc_t*)sr_record_call(backbuffer, type, checked, cx - r, cy - r, cx + r, cy + r, sizeof(sr_record_arc_t));
+    if (arc == NULL) { return; }
+    arc->a_min = a_min;
+    arc->a_max = a_max;
+    arc->cx = cx;
+    arc->cy = cy;
+    arc->radius = radius;
+    arc->color = color;
+}
+
+static void sr_record_image(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, int16_t w, int16_t h, const sr_backbuffer_t* image, sr_pixel_t color)
+{
+    if (w <= 0 || h <= 0 || image == NULL) { return; }
+    assert(image->recorder == NULL);
+    sr_record_image_t* call = (sr_record_image_t*)sr_record_call(backbuffer, sr_record_type_image, checked, x, y, (int32_t)x + w - 1, (int32_t)y + h - 1, sizeof(sr_record_image_t));
+    if (call == NULL) { return; }
+    call->image = *image;
+    call->x = x;
+    call->y = y;
+    call->w = w;
+    call->h = h;
+    call->color = color;
+}
+
+// The box a vertex's (subpixel) x, y can draw pixels in, added to x0, y0, x1, y1.
+static inline void sr_record_vertex_box(const sr_fixed_t* v, int32_t* x0, int32_t* y0, int32_t* x1, int32_t* y1)
+{
+    const int32_t left = (int32_t)(v[0] >> SR_FIXED_SHIFT);
+    const int32_t top = (int32_t)(v[1] >> SR_FIXED_SHIFT);
+    const int32_t right = (int32_t)((v[0] >> SR_FIXED_SHIFT) + 1);
+    const int32_t bottom = (int32_t)((v[1] >> SR_FIXED_SHIFT) + 1);
+    if (left < *x0) { *x0 = left; }
+    if (top < *y0) { *y0 = top; }
+    if (right > *x1) { *x1 = right; }
+    if (bottom > *y1) { *y1 = bottom; }
+}
+
+// Records an interpolated triangle (three vertices of n values), set-up triangle (three
+// vertices' worth of values: see sr_set_up_triangle) or polygon (count vertices).
+static void sr_record_interpolate(sr_backbuffer_t* backbuffer, sr_record_type_t type, uint16_t checked, uint16_t n, uint16_t count, const sr_fixed_t* const* vertices, const sr_fixed_t* set_up, sr_interpolate_scanline_t scanline, sr_handle_t data)
+{
+    assert(n >= 2);
+    int32_t x0 = INT32_MAX, y0 = INT32_MAX, x1 = INT32_MIN, y1 = INT32_MIN;
+    if (set_up != NULL)
+    {
+        // The top vertex, then the middle and bottom vertices' x and y.
+        sr_record_vertex_box(set_up, &x0, &y0, &x1, &y1);
+        sr_record_vertex_box(set_up + n, &x0, &y0, &x1, &y1);
+        sr_record_vertex_box(set_up + n + 2, &x0, &y0, &x1, &y1);
+    }
+    else
+    {
+        for (uint16_t i = 0; i < count; ++i) { sr_record_vertex_box(vertices[i], &x0, &y0, &x1, &y1); }
+    }
+    const uint32_t values = (uint32_t)count * n;
+    uint8_t* p = (uint8_t*)sr_record_call(backbuffer, type, checked, x0, y0, x1, y1, SR_RECORD_ALIGN(sizeof(sr_record_interpolate_t)) + sizeof(sr_fixed_t) * values);
+    if (p == NULL) { return; }
+    sr_record_interpolate_t* call = (sr_record_interpolate_t*)p;
+    call->scanline = scanline;
+    call->data = data;
+    call->n = n;
+    call->count = count;
+    sr_fixed_t* v = (sr_fixed_t*)(p + SR_RECORD_ALIGN(sizeof(sr_record_interpolate_t)));
+    if (set_up != NULL)
+    {
+        memcpy(v, set_up, sizeof(sr_fixed_t) * values);
+    }
+    else
+    {
+        for (uint16_t i = 0; i < count; ++i) { memcpy(v + (size_t)i * n, vertices[i], sizeof(sr_fixed_t) * n); }
+    }
+}
+
+// The glyph a character is drawn with: characters the font doesn't have are drawn as spaces.
+static inline const sr_glyph_t* sr_font_glyph(const sr_font_t* font, uint8_t* c)
+{
+    if (*c < font->first || *c > font->last) { *c = ' '; }
+    return &font->glyphs[*c - font->first];
+}
+
+// Records text, laid out as sr_draw_text lays it out: as the glyphs it draws, or for more of
+// them than SR_RECORD_TEXT_GLYPHS, as the text and its lines.
+static void sr_record_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint32_t length, const char* text, int16_t x, int16_t y, int16_t w, int16_t h, const sr_font_t* font, sr_pixel_t color)
+{
+    assert(font != NULL);
+    if (length == 0) { return; }
+    assert(text != NULL);
+
+    int16_t w_actual;
+    int16_t h_actual;
+    sr_font_text_size(font, length, text, &w_actual, &h_actual);
+    if (w == 0) { w = w_actual; }
+    if (h == 0) { h = h_actual; }
+
+    int16_t scissor_x0 = backbuffer->scissor_x0;
+    int16_t scissor_y0 = backbuffer->scissor_y0;
+    int16_t scissor_x1 = backbuffer->scissor_x1;
+    int16_t scissor_y1 = backbuffer->scissor_y1;
+    if (w < w_actual || h < h_actual)
+    {
+        // The text's rect cuts it short: record it with the scissor shrunk to the rect, as
+        // sr_draw_text draws it.
+        const int16_t x0 = x;
+        const int16_t y0 = y - font->baseline;
+        const int16_t x1 = x0 + w - 1;
+        const int16_t y1 = y0 + h - 1;
+        if (x0 > scissor_x1 || x1 < scissor_x0 || y0 > scissor_y1 || y1 < scissor_y0) { return; }
+        if (x0 > scissor_x0) { scissor_x0 = x0; }
+        if (y0 > scissor_y0) { scissor_y0 = y0; }
+        if (x1 < scissor_x1) { scissor_x1 = x1; }
+        if (y1 < scissor_y1) { scissor_y1 = y1; }
+        checked = SR_CLIP_CHECKED_NONE;
+    }
+
+    // Lay it out once to count its glyphs and lines and find where they draw, then again to
+    // record them, with the same arithmetic as sr_draw_text.
+    uint32_t glyph_count = 0;
+    uint32_t line_count = 0;
+    int32_t box_x0 = INT32_MAX, box_y0 = INT32_MAX, box_x1 = INT32_MIN, box_y1 = INT32_MIN;
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        uint8_t* p = NULL;
+        sr_record_glyph_t* glyphs = NULL;
+        sr_record_text_line_t* lines = NULL;
+        const bool as_glyphs = glyph_count <= SR_RECORD_TEXT_GLYPHS;
+        if (pass == 1)
+        {
+            if (glyph_count == 0) { return; }
+            if (as_glyphs)
+            {
+                p = (uint8_t*)sr_record_call_scissor(backbuffer, sr_record_type_text_glyphs, checked, box_x0, box_y0, box_x1, box_y1,
+                    SR_RECORD_ALIGN(sizeof(sr_record_text_glyphs_t)) + sizeof(sr_record_glyph_t) * glyph_count,
+                    scissor_x0, scissor_y0, scissor_x1, scissor_y1);
+                if (p == NULL) { return; }
+                sr_record_text_glyphs_t* call = (sr_record_text_glyphs_t*)p;
+                call->font = font;
+                call->count = (uint16_t)glyph_count;
+                call->color = color;
+                glyphs = (sr_record_glyph_t*)(p + SR_RECORD_ALIGN(sizeof(sr_record_text_glyphs_t)));
+            }
+            else
+            {
+                const uint32_t lines_offset = SR_RECORD_ALIGN(sizeof(sr_record_text_lines_t));
+                const uint32_t text_offset = lines_offset + SR_RECORD_ALIGN(sizeof(sr_record_text_line_t) * line_count);
+                p = (uint8_t*)sr_record_call_scissor(backbuffer, sr_record_type_text_lines, checked, box_x0, box_y0, box_x1, box_y1,
+                    text_offset + length, scissor_x0, scissor_y0, scissor_x1, scissor_y1);
+                if (p == NULL) { return; }
+                sr_record_text_lines_t* call = (sr_record_text_lines_t*)p;
+                call->font = font;
+                call->length = length;
+                call->line_count = (uint16_t)line_count;
+                call->x = x;
+                call->color = color;
+                lines = (sr_record_text_line_t*)(p + lines_offset);
+                memcpy(p + text_offset, text, length);
+            }
+            glyph_count = 0;
+            line_count = 0;
+        }
+
+        int16_t cursor_x = x;
+        int16_t cursor_y = y;
+        uint32_t line_start = 0;
+        int32_t line_y0 = INT32_MAX, line_y1 = INT32_MIN;
+        for (uint32_t i = 0; i <= length; ++i)
+        {
+            uint8_t c = i < length ? (uint8_t)text[i] : '\n';
+            if (c == '\n')
+            {
+                if (line_y0 <= line_y1)
+                {
+                    if (lines != NULL)
+                    {
+                        sr_record_text_line_t* line = &lines[line_count];
+                        line->start = line_start;
+                        line->length = i - line_start;
+                        line->y = cursor_y;
+                        line->y0 = sr_record_clamp16(line_y0);
+                        line->y1 = sr_record_clamp16(line_y1);
+                    }
+                    ++line_count;
+                }
+                cursor_y += font->y_advance;
+                cursor_x = x;
+                line_start = i + 1;
+                line_y0 = INT32_MAX;
+                line_y1 = INT32_MIN;
+                continue;
+            }
+            if (c == '\r') { continue; }
+            const sr_glyph_t* glyph = sr_font_glyph(font, &c);
+            if (c != ' ' && glyph->width != 0 && glyph->height != 0)
+            {
+                const int16_t gx0 = cursor_x + glyph->x_offset;
+                const int16_t gy0 = cursor_y + glyph->y_offset;
+                const int16_t gx1 = (int16_t)(glyph->width - 1) + gx0;
+                const int16_t gy1 = (int16_t)(glyph->height - 1) + gy0;
+                if (gx0 < box_x0) { box_x0 = gx0; }
+                if (gy0 < box_y0) { box_y0 = gy0; }
+                if (gx1 > box_x1) { box_x1 = gx1; }
+                if (gy1 > box_y1) { box_y1 = gy1; }
+                if (gy0 < line_y0) { line_y0 = gy0; }
+                if (gy1 > line_y1) { line_y1 = gy1; }
+                if (glyphs != NULL)
+                {
+                    sr_record_glyph_t* g = &glyphs[glyph_count];
+                    g->glyph = (uint16_t)(glyph - font->glyphs);
+                    g->x = cursor_x;
+                    g->y = cursor_y;
+                }
+                ++glyph_count;
+            }
+            cursor_x += glyph->x_advance;
+        }
+    }
+}
+
+bool sr_draw_callback(sr_backbuffer_t* backbuffer, int16_t y0, int16_t y1, sr_draw_callback_t draw, const void* data, uint32_t size)
+{
+    assert(backbuffer != NULL);
+    assert(draw != NULL);
+    assert(data != NULL || size == 0);
+
+    if (backbuffer->recorder == NULL)
+    {
+        draw(backbuffer, data);
+        return true;
+    }
+
+    uint8_t* p = (uint8_t*)sr_record_call(backbuffer, sr_record_type_callback, SR_CLIP_CHECKED_NONE, 0, y0, backbuffer->width - 1, y1, SR_RECORD_ALIGN(sizeof(sr_record_callback_t)) + size);
+    if (p == NULL) { return false; }
+    sr_record_callback_t* call = (sr_record_callback_t*)p;
+    call->draw = draw;
+    call->size = size;
+    if (size > 0) { memcpy(p + SR_RECORD_ALIGN(sizeof(sr_record_callback_t)), data, size); }
+    return true;
+}
+
+static void sr_recorder_destroy(sr_recorder_t* recorder)
+{
+    sr_allocator_t allocator = recorder->allocator;
+    if (recorder->data != NULL) { allocator.free(allocator.data, recorder->data); }
+    if (recorder->bands != NULL)
+    {
+        for (uint16_t band = 0; band < recorder->band_count; ++band)
+        {
+            if (recorder->bands[band].calls != NULL) { allocator.free(allocator.data, recorder->bands[band].calls); }
+        }
+        allocator.free(allocator.data, recorder->bands);
+    }
+    allocator.free(allocator.data, recorder);
+}
+
+// A backbuffer that records what is drawn into it, filing calls under bands of band_rows rows.
+static sr_backbuffer_t* sr_recording_create(uint16_t w, uint16_t h, uint16_t band_rows, sr_allocator_t allocator)
+{
+    if (w == 0 || h == 0) { return NULL; }
+    if (band_rows == 0 || band_rows > h) { band_rows = h; }
+
+    assert(allocator.allocate != NULL && allocator.free != NULL);
+    sr_backbuffer_t* recording = (sr_backbuffer_t*)allocator.allocate(allocator.data, sizeof(sr_backbuffer_t));
+    sr_recorder_t* recorder = (sr_recorder_t*)allocator.allocate(allocator.data, sizeof(sr_recorder_t));
+    const uint16_t band_count = (uint16_t)((h + band_rows - 1) / band_rows);
+    sr_recorder_band_t* bands = (sr_recorder_band_t*)allocator.allocate(allocator.data, sizeof(sr_recorder_band_t) * band_count);
+    if (recording == NULL || recorder == NULL || bands == NULL)
+    {
+        if (recording != NULL) { allocator.free(allocator.data, recording); }
+        if (recorder != NULL) { allocator.free(allocator.data, recorder); }
+        if (bands != NULL) { allocator.free(allocator.data, bands); }
+        return NULL;
+    }
+
+    for (uint16_t band = 0; band < band_count; ++band)
+    {
+        bands[band].calls = NULL;
+        bands[band].count = 0;
+        bands[band].capacity = 0;
+    }
+    recorder->data = NULL;
+    recorder->size = 0;
+    recorder->capacity = 0;
+    recorder->bands = bands;
+    recorder->band_count = band_count;
+    recorder->band_rows = band_rows;
+    recorder->aa_color = SR_RECORD_NONE;
+    recorder->overflowed = false;
+    recorder->allocator = allocator;
+
+    recording->buffer = NULL;
+    recording->width = w;
+    recording->height = h;
+    recording->pitch = (uint16_t)(sizeof(sr_pixel_t) * w);
+    recording->band_first_row = 0;
+    recording->band_row_count = 0;
+    recording->recorder = recorder;
+    recording->type = (sr_backbuffer_type_t)((uint32_t)sr_backbuffer_type_pixmap | (uint32_t)sr_backbuffer_type_external);
+    recording->transparent = SR_PIXEL_MAGENTA;
+    recording->allocator = allocator;
+    recording->backbuffer_allocator = allocator;
+    sr_scissor_reset(recording);
+    return recording;
+}
+
+// Discards what a recording backbuffer has recorded, keeping its memory and its scissor.
+static void sr_recording_reset(sr_backbuffer_t* recording)
+{
+    assert(recording != NULL && recording->recorder != NULL);
+    sr_recorder_t* recorder = recording->recorder;
+    recorder->size = 0;
+    for (uint16_t band = 0; band < recorder->band_count; ++band) { recorder->bands[band].count = 0; }
+    recorder->aa_color = SR_RECORD_NONE;
+    recorder->overflowed = false;
+}
+
+uint16_t sr_backbuffer_band_rows(const sr_backbuffer_t* backbuffer)
+{
+    assert(backbuffer != NULL);
+    if (backbuffer->recorder != NULL) { return backbuffer->recorder->band_rows; }
+    return backbuffer->band_row_count != 0 ? backbuffer->band_row_count : backbuffer->height;
+}
+
 void sr_backbuffer_destroy(sr_backbuffer_t* backbuffer)
 {
     assert(backbuffer != NULL);
+
+    if (backbuffer->recorder != NULL)
+    {
+        sr_recorder_destroy(backbuffer->recorder);
+    }
 
     if ((backbuffer->type & sr_backbuffer_type_external) == 0)
     {
@@ -2396,9 +3255,9 @@ void sr_scissor_reset(sr_backbuffer_t* backbuffer)
     assert(backbuffer != NULL);
 
     backbuffer->scissor_x0 = 0;
-    backbuffer->scissor_y0 = 0;
+    backbuffer->scissor_y0 = backbuffer->band_first_row;
     backbuffer->scissor_x1 = backbuffer->width - 1;
-    backbuffer->scissor_y1 = backbuffer->height - 1;
+    backbuffer->scissor_y1 = sr_backbuffer_band_last_row(backbuffer);
 }
 
 void sr_scissor(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, int16_t w, int16_t h)
@@ -2416,9 +3275,9 @@ void sr_scissor(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, int16_t w, in
     if (y0 > y1) { int32_t tmp = y1; y1 = y0; y0 = tmp; }
 
     if (x0 < 0) { x0 = 0; }
-    if (y0 < 0) { y0 = 0; }
+    if (y0 < backbuffer->band_first_row) { y0 = backbuffer->band_first_row; }
     if (x1 > backbuffer->width) { x1 = backbuffer->width; }
-    if (y1 > backbuffer->height) { y1 = backbuffer->height; }
+    if (y1 > sr_backbuffer_band_last_row(backbuffer) + 1) { y1 = sr_backbuffer_band_last_row(backbuffer) + 1; }
 
     if (x0 >= x1 || y0 >= y1)
     {
@@ -2451,6 +3310,13 @@ static inline void sr_draw_pixel_noclip(sr_backbuffer_t* backbuffer, uint16_t ch
 
 void sr_draw_pixel(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, sr_pixel_t color)
 {
+    if (backbuffer->recorder != NULL)
+    {
+        const int16_t v[2] = { x, y };
+        sr_record_shape(backbuffer, sr_record_type_pixel, checked, x, y, x, y, color, 2, v);
+        return;
+    }
+
     assert(backbuffer != NULL);
 
     if (x >= backbuffer->scissor_x0 && x <= backbuffer->scissor_x1 && y >= backbuffer->scissor_y0 && y <= backbuffer->scissor_y1)
@@ -2489,6 +3355,12 @@ static inline void sr_draw_line_horizontal_noclip(sr_backbuffer_t* backbuffer, u
 
 void sr_clear(sr_backbuffer_t* backbuffer, sr_pixel_t color)
 {
+    if (backbuffer->recorder != NULL)
+    {
+        sr_record_shape(backbuffer, sr_record_type_clear, SR_CLIP_CHECKED_ALL, backbuffer->scissor_x0, backbuffer->scissor_y0, backbuffer->scissor_x1, backbuffer->scissor_y1, color, 0, NULL);
+        return;
+    }
+
     assert(backbuffer != NULL);
 
     if (sr_scissor_is_empty(backbuffer)) { return; }
@@ -2578,6 +3450,13 @@ static inline void sr_scissor_clip_rect_rect(
 
 void sr_draw_line_horizontal(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, sr_pixel_t color)
 {
+    if (backbuffer->recorder != NULL)
+    {
+        const int16_t v[3] = { x0, y0, x1 };
+        sr_record_shape(backbuffer, sr_record_type_line_horizontal, checked, x0, y0, x1, y0, color, 3, v);
+        return;
+    }
+
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
     if (x0 > x1) { int16_t tmp = x1; x1 = x0; x0 = tmp; }
@@ -2619,6 +3498,13 @@ static inline void sr_draw_line_vertical_noclip(sr_backbuffer_t* backbuffer, uin
 
 void sr_draw_line_vertical(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t y1, sr_pixel_t color)
 {
+    if (backbuffer->recorder != NULL)
+    {
+        const int16_t v[3] = { x0, y0, y1 };
+        sr_record_shape(backbuffer, sr_record_type_line_vertical, checked, x0, y0, x0, y1, color, 3, v);
+        return;
+    }
+
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
     if (y0 > y1) { int16_t tmp = y1; y1 = y0; y0 = tmp; }
@@ -3035,6 +3921,13 @@ static void sr_draw_aa_line_steps(sr_backbuffer_t* backbuffer, bool clip, int16_
 
 void sr_draw_line(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, sr_pixel_t color)
 {
+    if (backbuffer->recorder != NULL)
+    {
+        const int16_t v[4] = { x0, y0, x1, y1 };
+        sr_record_shape(backbuffer, sr_record_type_line, checked, x0, y0, x1, y1, color, 4, v);
+        return;
+    }
+
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
     if ((checked & SR_CLIP_CHECKED_ALL) == SR_CLIP_CHECKED_ALL)
@@ -3063,6 +3956,12 @@ void sr_draw_line(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int
 
 void sr_draw_aa_line(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, const sr_aa_pixel_t* aa_color)
 {
+    if (backbuffer->recorder != NULL)
+    {
+        sr_record_aa_line(backbuffer, checked, x0, y0, x1, y1, aa_color);
+        return;
+    }
+
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
     assert(aa_color != NULL);
 
@@ -3107,6 +4006,12 @@ void sr_draw_aa_line(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, 
 
 void sr_draw_rect(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, int16_t w, int16_t h, sr_pixel_t color)
 {
+    if (backbuffer->recorder != NULL)
+    {
+        sr_record_rect(backbuffer, sr_record_type_rect, checked, x, y, w, h, 0, color);
+        return;
+    }
+
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
     if (w <= 0 || h <= 0) { return; }
@@ -3147,6 +4052,12 @@ void sr_draw_rect(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int1
 
 void sr_fill_rect(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, int16_t w, int16_t h, sr_pixel_t color)
 {
+    if (backbuffer->recorder != NULL)
+    {
+        sr_record_rect(backbuffer, sr_record_type_fill_rect, checked, x, y, w, h, 0, color);
+        return;
+    }
+
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
     if (w <= 0 || h <= 0) { return; }
@@ -3168,6 +4079,12 @@ void sr_fill_rect(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int1
 
 void sr_draw_circle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, int16_t w, int16_t h, sr_pixel_t color)
 {
+    if (backbuffer->recorder != NULL)
+    {
+        sr_record_rect(backbuffer, sr_record_type_circle, checked, x, y, w, h, 0, color);
+        return;
+    }
+
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
     if (w <= 2 || h <= 2)
@@ -3334,6 +4251,12 @@ static inline void sr_fill_mirrored_rows(const sr_mirrored_rows_t* rows, int16_t
 
 void sr_fill_circle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, int16_t w, int16_t h, sr_pixel_t color)
 {
+    if (backbuffer->recorder != NULL)
+    {
+        sr_record_rect(backbuffer, sr_record_type_fill_circle, checked, x, y, w, h, 0, color);
+        return;
+    }
+
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
     if (w <= 2 || h <= 2)
@@ -3424,6 +4347,12 @@ void sr_fill_circle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, in
 
 void sr_draw_rect_rounded(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, int16_t w, int16_t h, int16_t radius, sr_pixel_t color)
 {
+    if (backbuffer->recorder != NULL)
+    {
+        sr_record_rect(backbuffer, sr_record_type_rect_rounded, checked, x, y, w, h, radius, color);
+        return;
+    }
+
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
     if (w <= 0 || h <= 0) { return; }
@@ -3510,6 +4439,12 @@ void sr_draw_rect_rounded(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t
 
 void sr_fill_rect_rounded(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, int16_t w, int16_t h, int16_t radius, sr_pixel_t color)
 {
+    if (backbuffer->recorder != NULL)
+    {
+        sr_record_rect(backbuffer, sr_record_type_fill_rect_rounded, checked, x, y, w, h, radius, color);
+        return;
+    }
+
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
     if (w <= 0 || h <= 0) { return; }
@@ -3700,6 +4635,12 @@ static void sr_draw_path(sr_backbuffer_t* backbuffer, uint16_t checked, const in
 
 void sr_draw_arc(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t cx, int16_t cy, int16_t radius, sr_fixed_t a_min, sr_fixed_t a_max, sr_pixel_t color)
 {
+    if (backbuffer->recorder != NULL)
+    {
+        sr_record_arc(backbuffer, sr_record_type_arc, checked, cx, cy, radius, a_min, a_max, color);
+        return;
+    }
+
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
     if (radius <= 0) { return; }
@@ -3712,6 +4653,12 @@ void sr_draw_arc(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t cx, int1
 
 void sr_draw_arc_closed(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t cx, int16_t cy, int16_t radius, sr_fixed_t a_min, sr_fixed_t a_max, sr_pixel_t color)
 {
+    if (backbuffer->recorder != NULL)
+    {
+        sr_record_arc(backbuffer, sr_record_type_arc_closed, checked, cx, cy, radius, a_min, a_max, color);
+        return;
+    }
+
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
     if (radius <= 0) { return; }
@@ -3728,6 +4675,13 @@ void sr_draw_arc_closed(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t c
 
 void sr_draw_triangle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, sr_pixel_t color)
 {
+    if (backbuffer->recorder != NULL)
+    {
+        const int16_t v[6] = { x0, y0, x1, y1, x2, y2 };
+        sr_record_shape(backbuffer, sr_record_type_triangle, checked, sr_record_min3(x0, x1, x2), sr_record_min3(y0, y1, y2), sr_record_max3(x0, x1, x2), sr_record_max3(y0, y1, y2), color, 6, v);
+        return;
+    }
+
     int16_t coords[] = {
         x0, y0,
         x1, y1,
@@ -3768,6 +4722,18 @@ static void sr_compute_bezier_step(sr_fixed_t* p, uint16_t i0, uint16_t i1, uint
 
 void sr_draw_curve(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, int16_t x3, int16_t y3, sr_pixel_t color)
 {
+    if (backbuffer->recorder != NULL)
+    {
+        // A curve stays inside the box of its control points (allowing a pixel for rounding).
+        const int16_t v[8] = { x0, y0, x1, y1, x2, y2, x3, y3 };
+        const int32_t left = sr_record_min3(x0, x1, x2 < x3 ? x2 : x3) - 1;
+        const int32_t top = sr_record_min3(y0, y1, y2 < y3 ? y2 : y3) - 1;
+        const int32_t right = sr_record_max3(x0, x1, x2 > x3 ? x2 : x3) + 1;
+        const int32_t bottom = sr_record_max3(y0, y1, y2 > y3 ? y2 : y3) + 1;
+        sr_record_shape(backbuffer, sr_record_type_curve, checked, left, top, right, bottom, color, 8, v);
+        return;
+    }
+
     // The curve is drawn as 24 line segments.
     enum { count = 25 };
     sr_fixed_t points[count * 2];
@@ -3805,16 +4771,34 @@ void sr_draw_curve(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, in
 
 void sr_draw_polyline(sr_backbuffer_t* backbuffer, uint16_t checked, const int16_t* coords, uint16_t count, sr_pixel_t color)
 {
+    if (backbuffer->recorder != NULL)
+    {
+        sr_record_poly(backbuffer, sr_record_type_polyline, checked, coords, count, color);
+        return;
+    }
+
     sr_draw_path(backbuffer, checked, coords, count, color, false);
 }
 
 void sr_draw_polygon(sr_backbuffer_t* backbuffer, uint16_t checked, const int16_t* coords, uint16_t count, sr_pixel_t color)
 {
+    if (backbuffer->recorder != NULL)
+    {
+        sr_record_poly(backbuffer, sr_record_type_polygon, checked, coords, count, color);
+        return;
+    }
+
     sr_draw_path(backbuffer, checked, coords, count, color, true);
 }
 
 void sr_fill_arc(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t cx, int16_t cy, int16_t radius, sr_fixed_t a_min, sr_fixed_t a_max, sr_pixel_t color)
 {
+    if (backbuffer->recorder != NULL)
+    {
+        sr_record_arc(backbuffer, sr_record_type_fill_arc, checked, cx, cy, radius, a_min, a_max, color);
+        return;
+    }
+
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
     if (radius <= 0) { return; }
@@ -3827,6 +4811,13 @@ void sr_fill_arc(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t cx, int1
 
 void sr_fill_triangle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, sr_pixel_t color)
 {
+    if (backbuffer->recorder != NULL)
+    {
+        const int16_t v[6] = { x0, y0, x1, y1, x2, y2 };
+        sr_record_shape(backbuffer, sr_record_type_fill_triangle, checked, sr_record_min3(x0, x1, x2), sr_record_min3(y0, y1, y2), sr_record_max3(x0, x1, x2), sr_record_max3(y0, y1, y2), color, 6, v);
+        return;
+    }
+
     sr_fixed_t v0[2] = { SR_INT32_TO_FIXED(x0), SR_INT32_TO_FIXED(y0) };
     sr_fixed_t v1[2] = { SR_INT32_TO_FIXED(x1), SR_INT32_TO_FIXED(y1) };
     sr_fixed_t v2[2] = { SR_INT32_TO_FIXED(x2), SR_INT32_TO_FIXED(y2) };
@@ -4055,6 +5046,12 @@ static SR_HOT void sr_interpolate_dda_pair(sr_backbuffer_t* backbuffer, bool cli
 
 void sr_fill_rect_multi_color(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, int16_t w, int16_t h, sr_pixel_argb_t tl, sr_pixel_argb_t tr, sr_pixel_argb_t bl, sr_pixel_argb_t br)
 {
+    if (backbuffer->recorder != NULL)
+    {
+        sr_record_multi_color(backbuffer, checked, x, y, w, h, tl, tr, bl, br);
+        return;
+    }
+
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
     if (w <= 0 || h <= 0) { return; }
@@ -4229,6 +5226,13 @@ static SR_HOT void sr_interpolate_triangle_plane(sr_backbuffer_t* backbuffer, bo
 
 SR_HOT void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t n, const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2, sr_interpolate_scanline_t interpolate_scanline, sr_handle_t data)
 {
+    if (backbuffer->recorder != NULL)
+    {
+        const sr_fixed_t* const vertices[3] = { v0, v1, v2 };
+        sr_record_interpolate(backbuffer, sr_record_type_interpolate_triangle, checked, n, 3, vertices, NULL, interpolate_scanline, data);
+        return;
+    }
+
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
     assert(n >= 2);
     assert(v0 != NULL);
@@ -4386,6 +5390,12 @@ bool sr_set_up_triangle(sr_fixed_t* triangle, uint16_t n, const sr_fixed_t* v0, 
 
 SR_HOT void sr_interpolate_set_up_triangle(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t n, const sr_fixed_t* triangle, sr_interpolate_scanline_t interpolate_scanline, sr_handle_t data)
 {
+    if (backbuffer->recorder != NULL)
+    {
+        sr_record_interpolate(backbuffer, sr_record_type_interpolate_set_up_triangle, checked, n, 3, NULL, triangle, interpolate_scanline, data);
+        return;
+    }
+
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
     assert(n >= 2);
     assert(triangle != NULL);
@@ -4722,6 +5732,13 @@ static SR_NOINLINE void sr_interpolate_polygon_large(sr_backbuffer_t* backbuffer
 
 void sr_interpolate_polygon(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t n, uint16_t count, const sr_fixed_t* const* vertices, sr_interpolate_scanline_t interpolate_scanline, sr_handle_t data)
 {
+    if (backbuffer->recorder != NULL)
+    {
+        assert(count <= SR_MAX_POLY_CORNERS);
+        sr_record_interpolate(backbuffer, sr_record_type_interpolate_polygon, checked, n, count > SR_MAX_POLY_CORNERS ? SR_MAX_POLY_CORNERS : count, vertices, NULL, interpolate_scanline, data);
+        return;
+    }
+
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
     assert(n >= 2);
     assert(vertices != NULL);
@@ -4787,6 +5804,12 @@ void sr_interpolate_polygon(sr_backbuffer_t* backbuffer, uint16_t checked, uint1
 
 void sr_fill_polygon(sr_backbuffer_t* backbuffer, uint16_t checked, const int16_t* coords, uint16_t count, sr_pixel_t color)
 {
+    if (backbuffer->recorder != NULL)
+    {
+        sr_record_poly(backbuffer, sr_record_type_fill_polygon, checked, coords, count, color);
+        return;
+    }
+
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
     assert(coords != NULL);
@@ -5288,6 +6311,12 @@ static void sr_blit_bitmap_msb(sr_backbuffer_t* backbuffer, uint16_t checked, in
 
 void sr_draw_image(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, int16_t w, int16_t h, sr_backbuffer_t* image, sr_pixel_t color)
 {
+    if (backbuffer->recorder != NULL)
+    {
+        sr_record_image(backbuffer, checked, x, y, w, h, image, color);
+        return;
+    }
+
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
     if (backbuffer == image)
@@ -5391,13 +6420,6 @@ void sr_draw_image(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int
 }
 
 typedef void (*sr_blit_image_t)(sr_backbuffer_t*, uint16_t, int16_t, int16_t, int16_t, int16_t, sr_backbuffer_t*, int16_t, int16_t, int16_t, int16_t, sr_pixel_t);
-
-// The glyph a character is drawn with: characters the font doesn't have are drawn as spaces.
-static inline const sr_glyph_t* sr_font_glyph(const sr_font_t* font, uint8_t* c)
-{
-    if (*c < font->first || *c > font->last) { *c = ' '; }
-    return &font->glyphs[*c - font->first];
-}
 
 // What a font's glyphs are drawn with.
 typedef struct
@@ -5535,6 +6557,12 @@ void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint32_t length
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
+    if (backbuffer->recorder != NULL)
+    {
+        sr_record_text(backbuffer, checked, length, text, x, y, w, h, font, color);
+        return;
+    }
+
     assert(font != NULL);
     // All fonts must define the space character
     assert(font->first <= ' ' && ' ' <= font->last);
@@ -5598,6 +6626,209 @@ void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint32_t length
     }
 }
 
+// ---------------------------------------------------------------------------------------
+// Recording backbuffers: replaying (see the recording, further up).
+
+static void sr_record_play_text_glyphs(sr_backbuffer_t* backbuffer, uint16_t checked, const uint8_t* p)
+{
+    const sr_record_text_glyphs_t* call = (const sr_record_text_glyphs_t*)p;
+    const sr_record_glyph_t* glyphs = (const sr_record_glyph_t*)(p + SR_RECORD_ALIGN(sizeof(sr_record_text_glyphs_t)));
+    const sr_font_t* font = call->font;
+    sr_text_blitter_t blitter;
+    sr_text_blitter_init(&blitter, font, call->color);
+    for (uint16_t i = 0; i < call->count; ++i)
+    {
+        const sr_glyph_t* glyph = &font->glyphs[glyphs[i].glyph];
+        // Only the glyphs in the scissor's rows (a band's).
+        const int16_t y0 = glyphs[i].y + glyph->y_offset;
+        const int16_t y1 = (int16_t)(glyph->height - 1) + y0;
+        if (y1 < backbuffer->scissor_y0 || y0 > backbuffer->scissor_y1) { continue; }
+        sr_text_draw_glyph(backbuffer, checked, &blitter, glyph, glyphs[i].x, glyphs[i].y);
+    }
+}
+
+static void sr_record_play_text_lines(sr_backbuffer_t* backbuffer, uint16_t checked, const uint8_t* p)
+{
+    const sr_record_text_lines_t* call = (const sr_record_text_lines_t*)p;
+    const uint32_t lines_offset = SR_RECORD_ALIGN(sizeof(sr_record_text_lines_t));
+    const uint32_t text_offset = lines_offset + SR_RECORD_ALIGN(sizeof(sr_record_text_line_t) * call->line_count);
+    const sr_record_text_line_t* lines = (const sr_record_text_line_t*)(p + lines_offset);
+    const char* text = (const char*)(p + text_offset);
+    sr_text_blitter_t blitter;
+    sr_text_blitter_init(&blitter, call->font, call->color);
+    for (uint16_t i = 0; i < call->line_count; ++i)
+    {
+        // Only the lines in the scissor's rows (a band's).
+        const sr_record_text_line_t* line = &lines[i];
+        if (line->y1 < backbuffer->scissor_y0 || line->y0 > backbuffer->scissor_y1) { continue; }
+        sr_text_draw_run(backbuffer, checked, &blitter, line->length, text + line->start, call->x, line->y);
+    }
+}
+
+// Draws a recorded call into the target, with its scissor (clipped to the target's band).
+static void sr_record_play(sr_backbuffer_t* target, const sr_recorder_t* recorder, const sr_record_t* call)
+{
+    const uint8_t* p = (const uint8_t*)call + SR_RECORD_HEADER_SIZE;
+
+    // The call was given a checked mask for its scissor, whose top or bottom the band can cut
+    // across: then that side has to be clipped to after all.
+    uint16_t checked = call->checked;
+    if (call->y0 < target->scissor_y0) { checked &= (uint16_t)~SR_CLIP_CHECKED_TOP; }
+    if (call->y1 > target->scissor_y1) { checked &= (uint16_t)~SR_CLIP_CHECKED_BOTTOM; }
+
+    switch ((sr_record_type_t)call->type)
+    {
+        case sr_record_type_data:
+            break;
+        case sr_record_type_clear:
+        {
+            const sr_record_shape_t* shape = (const sr_record_shape_t*)p;
+            sr_clear(target, shape->color);
+            break;
+        }
+#define SR_RECORD_SHAPE const sr_record_shape_t* shape = (const sr_record_shape_t*)p; const int16_t* v = shape->v
+        case sr_record_type_pixel: { SR_RECORD_SHAPE; sr_draw_pixel(target, checked, v[0], v[1], shape->color); break; }
+        case sr_record_type_line: { SR_RECORD_SHAPE; sr_draw_line(target, checked, v[0], v[1], v[2], v[3], shape->color); break; }
+        case sr_record_type_line_horizontal: { SR_RECORD_SHAPE; sr_draw_line_horizontal(target, checked, v[0], v[1], v[2], shape->color); break; }
+        case sr_record_type_line_vertical: { SR_RECORD_SHAPE; sr_draw_line_vertical(target, checked, v[0], v[1], v[2], shape->color); break; }
+        case sr_record_type_rect: { SR_RECORD_SHAPE; sr_draw_rect(target, checked, v[0], v[1], v[2], v[3], shape->color); break; }
+        case sr_record_type_fill_rect: { SR_RECORD_SHAPE; sr_fill_rect(target, checked, v[0], v[1], v[2], v[3], shape->color); break; }
+        case sr_record_type_circle: { SR_RECORD_SHAPE; sr_draw_circle(target, checked, v[0], v[1], v[2], v[3], shape->color); break; }
+        case sr_record_type_fill_circle: { SR_RECORD_SHAPE; sr_fill_circle(target, checked, v[0], v[1], v[2], v[3], shape->color); break; }
+        case sr_record_type_rect_rounded: { SR_RECORD_SHAPE; sr_draw_rect_rounded(target, checked, v[0], v[1], v[2], v[3], v[4], shape->color); break; }
+        case sr_record_type_fill_rect_rounded: { SR_RECORD_SHAPE; sr_fill_rect_rounded(target, checked, v[0], v[1], v[2], v[3], v[4], shape->color); break; }
+        case sr_record_type_triangle: { SR_RECORD_SHAPE; sr_draw_triangle(target, checked, v[0], v[1], v[2], v[3], v[4], v[5], shape->color); break; }
+        case sr_record_type_fill_triangle: { SR_RECORD_SHAPE; sr_fill_triangle(target, checked, v[0], v[1], v[2], v[3], v[4], v[5], shape->color); break; }
+        case sr_record_type_curve: { SR_RECORD_SHAPE; sr_draw_curve(target, checked, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], shape->color); break; }
+#undef SR_RECORD_SHAPE
+        case sr_record_type_aa_line:
+        {
+            const sr_record_aa_line_t* line = (const sr_record_aa_line_t*)p;
+            const sr_aa_pixel_t* aa_color = (const sr_aa_pixel_t*)(recorder->data + line->aa_color);
+            sr_draw_aa_line(target, checked, line->v[0], line->v[1], line->v[2], line->v[3], aa_color);
+            break;
+        }
+        case sr_record_type_fill_rect_multi_color:
+        {
+            const sr_record_multi_color_t* rect = (const sr_record_multi_color_t*)p;
+            sr_fill_rect_multi_color(target, checked, rect->x, rect->y, rect->w, rect->h, rect->tl, rect->tr, rect->bl, rect->br);
+            break;
+        }
+        case sr_record_type_arc:
+        case sr_record_type_arc_closed:
+        case sr_record_type_fill_arc:
+        {
+            const sr_record_arc_t* arc = (const sr_record_arc_t*)p;
+            void (*draw)(sr_backbuffer_t*, uint16_t, int16_t, int16_t, int16_t, sr_fixed_t, sr_fixed_t, sr_pixel_t) =
+                call->type == sr_record_type_arc ? &sr_draw_arc : call->type == sr_record_type_arc_closed ? &sr_draw_arc_closed : &sr_fill_arc;
+            draw(target, checked, arc->cx, arc->cy, arc->radius, arc->a_min, arc->a_max, arc->color);
+            break;
+        }
+        case sr_record_type_polyline:
+        case sr_record_type_polygon:
+        case sr_record_type_fill_polygon:
+        {
+            const sr_record_poly_t* poly = (const sr_record_poly_t*)p;
+            const int16_t* coords = (const int16_t*)(p + SR_RECORD_ALIGN(sizeof(sr_record_poly_t)));
+            void (*draw)(sr_backbuffer_t*, uint16_t, const int16_t*, uint16_t, sr_pixel_t) =
+                call->type == sr_record_type_polyline ? &sr_draw_polyline : call->type == sr_record_type_polygon ? &sr_draw_polygon : &sr_fill_polygon;
+            draw(target, checked, coords, poly->count, poly->color);
+            break;
+        }
+        case sr_record_type_image:
+        {
+            const sr_record_image_t* image = (const sr_record_image_t*)p;
+            sr_draw_image(target, checked, image->x, image->y, image->w, image->h, (sr_backbuffer_t*)&image->image, image->color);
+            break;
+        }
+        case sr_record_type_text_glyphs:
+            sr_record_play_text_glyphs(target, checked, p);
+            break;
+        case sr_record_type_text_lines:
+            sr_record_play_text_lines(target, checked, p);
+            break;
+        case sr_record_type_interpolate_triangle:
+        case sr_record_type_interpolate_set_up_triangle:
+        case sr_record_type_interpolate_polygon:
+        {
+            const sr_record_interpolate_t* interpolate = (const sr_record_interpolate_t*)p;
+            const sr_fixed_t* v = (const sr_fixed_t*)(p + SR_RECORD_ALIGN(sizeof(sr_record_interpolate_t)));
+            const uint16_t n = interpolate->n;
+            if (call->type == sr_record_type_interpolate_triangle)
+            {
+                sr_interpolate_triangle(target, checked, n, v, v + n, v + 2 * n, interpolate->scanline, interpolate->data);
+            }
+            else if (call->type == sr_record_type_interpolate_set_up_triangle)
+            {
+                sr_interpolate_set_up_triangle(target, checked, n, v, interpolate->scanline, interpolate->data);
+            }
+            else
+            {
+                const sr_fixed_t* vertices[SR_MAX_POLY_CORNERS];
+                const uint16_t count = interpolate->count;
+                assert(count <= SR_MAX_POLY_CORNERS);
+                for (uint16_t i = 0; i < count; ++i) { vertices[i] = v + (size_t)i * n; }
+                sr_interpolate_polygon(target, checked, n, count, vertices, interpolate->scanline, interpolate->data);
+            }
+            break;
+        }
+        case sr_record_type_callback:
+        {
+            const sr_record_callback_t* callback = (const sr_record_callback_t*)p;
+            callback->draw(target, p + SR_RECORD_ALIGN(sizeof(sr_record_callback_t)));
+            break;
+        }
+    }
+}
+
+// Draws what a recording backbuffer recorded into a pixmap of its size: all of it, in order,
+// or into a band pixmap (whose band is one of the recording's, or part of one) the calls
+// filed under its band, each clipped to its rows. The pixmap's scissor is reset afterwards.
+static void sr_recording_replay(sr_backbuffer_t* recording, sr_backbuffer_t* target)
+{
+    assert(recording != NULL && recording->recorder != NULL);
+    assert(target != NULL && target->recorder == NULL && target->buffer != NULL);
+    assert((target->type & sr_backbuffer_type_pixmap) != 0);
+    assert(target->width == recording->width && target->height == recording->height);
+
+    const sr_recorder_t* recorder = recording->recorder;
+    const sr_record_t* scissor = NULL;          // The last call whose scissor the target has.
+
+    // Calls in the band (or all of them, in order, for a whole pixmap).
+    const uint32_t* calls = NULL;
+    uint32_t count = 0;
+    uint32_t offset = 0;
+    if (target->band_row_count != 0)
+    {
+        const uint32_t band = (uint32_t)target->band_first_row / recorder->band_rows;
+        assert(band < recorder->band_count);
+        assert(sr_backbuffer_band_last_row(target) < (int32_t)((band + 1) * recorder->band_rows));
+        calls = recorder->bands[band].calls;
+        count = recorder->bands[band].count;
+    }
+
+    for (uint32_t i = 0; calls != NULL ? i < count : offset < recorder->size; ++i)
+    {
+        const sr_record_t* call = (const sr_record_t*)(recorder->data + (calls != NULL ? calls[i] : offset));
+        offset += call->size;
+        if (call->type == sr_record_type_data) { continue; }
+        if (scissor == NULL || call->scissor_x0 != scissor->scissor_x0 || call->scissor_y0 != scissor->scissor_y0 ||
+            call->scissor_x1 != scissor->scissor_x1 || call->scissor_y1 != scissor->scissor_y1)
+        {
+            sr_scissor(target, call->scissor_x0, call->scissor_y0, (int16_t)(call->scissor_x1 - call->scissor_x0 + 1), (int16_t)(call->scissor_y1 - call->scissor_y0 + 1));
+            scissor = call;
+        }
+        if (!sr_scissor_is_empty(target))
+        {
+            sr_record_play(target, recorder, call);
+            // A function of the caller's can leave the scissor changed.
+            if (call->type == sr_record_type_callback) { scissor = NULL; }
+        }
+    }
+
+    sr_scissor_reset(target);
+}
+
 void sr_font_text_size(const sr_font_t* const font, uint32_t length, const char* text, int16_t* w, int16_t* h)
 {
     int16_t width = 0;
@@ -5657,43 +6888,107 @@ done:
     }
 }
 
-sr_display_t* sr_display_create(sr_display_destroy_t destroy, sr_display_present_t present, sr_allocator_t allocator)
+// Destroys a display's backbuffer and band pixmaps (those it has), and the display.
+static void sr_display_free(sr_display_t* display)
 {
+    if (display->backbuffer != NULL) { sr_backbuffer_destroy(display->backbuffer); }
+    for (int i = 0; i < 2; ++i)
+    {
+        if (display->bands[i] != NULL) { sr_backbuffer_destroy(display->bands[i]); }
+    }
+    assert(display->allocator.free != NULL);
+    display->allocator.free(display->allocator.data, display);
+}
+
+sr_display_t* sr_display_create(uint16_t width, uint16_t height, uint16_t band_rows, sr_allocator_t pixel_allocator, sr_display_destroy_t destroy, sr_display_send_t send, sr_display_wait_t wait, sr_allocator_t allocator)
+{
+    assert(send != NULL);
     assert(allocator.allocate != NULL);
+    if (band_rows >= height) { band_rows = 0; }
+
     sr_display_t* display = (sr_display_t*)allocator.allocate(allocator.data, sizeof(sr_display_t));
     if (display == NULL) { return NULL; }
     display->data.ptr = NULL;
     display->backbuffer = NULL;
     display->rotation = sr_display_rotation_0;
-    display->destroy = destroy;
-    display->present = present;
-    display->wait = NULL;
+    display->band_rows = band_rows;
     display->allocator = allocator;
+    display->destroy = destroy;
+    display->send = send;
+    display->wait = wait;
+    display->bands[0] = NULL;
+    display->bands[1] = NULL;
+    display->next_band = 0;
+
+    bool created;
+    if (band_rows == 0)
+    {
+        display->backbuffer = sr_pixmap_create(width, height, NULL, allocator, pixel_allocator);
+        created = display->backbuffer != NULL;
+    }
+    else
+    {
+        display->backbuffer = sr_recording_create(width, height, band_rows, allocator);
+        display->bands[0] = sr_pixmap_create_band(width, height, band_rows, NULL, allocator, pixel_allocator);
+        display->bands[1] = sr_pixmap_create_band(width, height, band_rows, NULL, allocator, pixel_allocator);
+        created = display->backbuffer != NULL && display->bands[0] != NULL && display->bands[1] != NULL;
+    }
+    if (!created)
+    {
+        sr_display_free(display);
+        return NULL;
+    }
     return display;
 }
 
 void sr_display_destroy(sr_display_t* display)
 {
     assert(display != NULL);
-    assert(display->destroy != NULL);
-    sr_display_wait(display);
-    display->destroy(display);
-    assert(display->allocator.free != NULL);
-    display->allocator.free(display->allocator.data, display);
+    // Waits for a banded display's last band too, which sr_display_wait doesn't.
+    if (display->wait != NULL) { display->wait(display); }
+    if (display->destroy != NULL) { display->destroy(display); }
+    sr_display_free(display);
 }
 
 void sr_display_present(sr_display_t* display)
 {
     assert(display != NULL);
-    assert(display->present != NULL);
-    sr_display_wait(display);
-    display->present(display);
+    assert(display->send != NULL);
+    sr_backbuffer_t* backbuffer = display->backbuffer;
+    assert(backbuffer != NULL);
+
+    if (display->band_rows == 0)
+    {
+        sr_display_wait(display);
+        display->send(display, (const sr_pixel_t*)backbuffer->buffer, backbuffer->pitch, 0, 0, backbuffer->width, backbuffer->height);
+        return;
+    }
+
+    // A band at a time, each drawn into the band pixmap sent two bands ago (sent by the time
+    // the band after it was given to send) and sent while the next is drawn.
+    assert(backbuffer->recorder != NULL);
+    // Calls were dropped: the allocator ran out of memory.
+    assert(!backbuffer->recorder->overflowed);
+    for (int32_t y0 = 0; y0 < backbuffer->height; y0 += display->band_rows)
+    {
+        sr_backbuffer_t* band = display->bands[display->next_band];
+        display->next_band ^= 1;
+        // Move the band pixmap to the band: its buffer now holds rows y0 on (its pixels are
+        // left as they were, for the replay to draw over), and its scissor, which never
+        // reaches past them, starts out as all of them.
+        assert(band->band_row_count == display->band_rows);
+        band->band_first_row = (int16_t)y0;
+        sr_scissor_reset(band);
+        sr_recording_replay(backbuffer, band);
+        display->send(display, (const sr_pixel_t*)band->buffer, band->pitch, 0, (int16_t)y0, band->width, (uint16_t)(sr_backbuffer_band_last_row(band) - y0 + 1));
+    }
+    sr_recording_reset(backbuffer);
 }
 
 void sr_display_wait(sr_display_t* display)
 {
     assert(display != NULL);
-    if (display->wait != NULL)
+    if (display->wait != NULL && display->band_rows == 0)
     {
         display->wait(display);
     }

@@ -12,3 +12,9 @@
 #ifndef SCREEN_VSYNC
 #define SCREEN_VSYNC          1
 #endif
+// 0: a backbuffer that holds the whole window; otherwise a banded display, drawn and sent in
+// bands of this many rows, as on a board whose frame doesn't fit in internal RAM (see
+// sr_display_create). Can be set from the build flags.
+#ifndef SCREEN_BAND_ROWS
+#define SCREEN_BAND_ROWS      0
+#endif

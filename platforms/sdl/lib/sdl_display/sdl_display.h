@@ -16,10 +16,12 @@ extern "C" {
  *  @param vsync  whether sr_display_present waits for the display's refresh (vsync): with
  *                false it doesn't, so the frame rate isn't capped at the refresh rate (it
  *                then uses the OpenGL renderer, unless SDL_RENDER_DRIVER picks one).
+ *  @param band_rows    0 for a backbuffer that holds the whole window; otherwise the
+ *                      display is banded, with bands of this many rows (see sr_display_create).
  *  @param allocator    the allocator to use.
  *  @return the newly allocated display container.
  */
-sr_display_t* sdl_display_create(const char* name, uint16_t width, uint16_t height, sr_display_rotation_t rotation, bool vsync, sr_allocator_t allocator);
+sr_display_t* sdl_display_create(const char* name, uint16_t width, uint16_t height, sr_display_rotation_t rotation, bool vsync, uint16_t band_rows, sr_allocator_t allocator);
 
 /**
  *  Get the SDL window of a display created by sdl_display_create().

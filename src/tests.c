@@ -521,6 +521,7 @@ void test_image_scaling(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t o
         SR_PIXEL_MAGENTA,
         0,
         0,
+        NULL,
     };
     // Checkerboard; LSB rows are byte padded (bit 0 is x = 0).
     static const uint8_t checkerboard_lsb_bitmap[] PROGMEM = {
@@ -544,6 +545,7 @@ void test_image_scaling(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t o
         SR_PIXEL_MAGENTA,
         0,
         0,
+        NULL,
     };
     // Same checkerboard; MSB rows are packed back to back (pitch in bits).
     static const uint8_t checkerboard_msb_bitmap[] PROGMEM = {
@@ -565,6 +567,7 @@ void test_image_scaling(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t o
         SR_PIXEL_MAGENTA,
         0,
         0,
+        NULL,
     };
 
     // 1:1 plus scaled copies. 3x and 5x are whole-number scales whose UV step

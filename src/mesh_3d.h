@@ -502,6 +502,12 @@ void z_buffer_clear(z_buffer_t* z_buffer);
  *  not re-entrant, and it draws nothing if that allocation fails. (prepare_mesh() and
  *  prepare_meshes() use scratch memory of the triangle list's, a block per mesh.)
  *
+ *  Into a banded display's backbuffer (sr_display_create()), which records, the
+ *  rendering is recorded (as one sr_draw_callback(), with copies of the camera, light and
+ *  model transform) and happens when the frame is presented, the whole mesh again in each
+ *  band: prepare it and draw a triangle list instead to do its geometry once. Until then
+ *  the mesh and the z-buffer must stay as they are.
+ *
  *  @param backbuffer   the target pixmap.
  *  @param z_buffer     the z-buffer, the backbuffer's size; see z_buffer_clear().
  *  @param camera       the camera, with its view transform.
@@ -533,15 +539,20 @@ void render_mesh(sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera
  *  tiling GPU bins them), so a band only looks at its own triangles; one that crosses bands
  *  has its edges set up in each (its gradients only once). More bands than threads even
  *  out the load (the rows aren't equally costly), at the cost of setting up more edges more
- *  than once.
+ *  than once. The bands split each region of rows drawn at once: the whole scissor, or for a
+ *  backbuffer drawn in bands (a banded display's) each of its bands within the scissor, so
+ *  that every display band is shared between the threads and no list band crosses two.
  */
 typedef struct triangle_list_t triangle_list_t;
 
 /**
  *  Creates an empty triangle list.
  *  @param allocator    the allocator for the list and the blocks its triangles and bands are kept in.
- *  @param bands        how many bands of rows to draw it in (at least 1): the rows of the
- *                      backbuffer's scissor when the first mesh is prepared, split evenly.
+ *  @param bands        how many bands of rows to draw each region in (at least 1): the rows
+ *                      of the backbuffer's scissor when the first mesh is prepared, split
+ *                      evenly; for a backbuffer drawn in bands (sr_backbuffer_band_rows(): a
+ *                      banded display's), each band's rows within the scissor, split evenly. The number of
+ *                      threads, or twice it to even out the load, suits either.
  *  @return the list, or NULL if it could not be allocated.
  */
 triangle_list_t* triangle_list_create(sr_allocator_t allocator, uint16_t bands);
@@ -564,7 +575,8 @@ void triangle_list_clear(triangle_list_t* list);
  *  only gives the scissor. Draw the list with draw_triangle_list(), into the same backbuffer
  *  and with the same scissor; until then the z-buffer, the materials and their textures
  *  must stay as they are. Triangles that don't fit when the list's block can't grow are
- *  left out.
+ *  left out. A list drawn into a banded display's backbuffer can't be prepared into again
+ *  until the frame has been presented (see draw_triangle_list()).
  *  @param list         the list to add to.
  *  @param backbuffer   the target pixmap (only its scissor and allocator are used here).
  *  @param z_buffer     the z-buffer the triangles will be depth tested against.
@@ -606,6 +618,13 @@ void prepare_meshes(triangle_list_t* list, sr_backbuffer_t* backbuffer, z_buffer
  *  drawn a band at a time, through run if it is given (bands then run at the same time), or
  *  in turn on the calling thread. Profiling builds (MESH_3D_PROFILE, MESH_3D_PROFILE_COUNTERS)
  *  always draw on the calling thread, as their counts aren't safe to update from several.
+ *
+ *  Into a banded display's backbuffer (sr_display_create()), which records, the
+ *  drawing is recorded instead (as one sr_draw_callback()) and happens when the frame is
+ *  presented: into each band, only the list's bands that split its rows are drawn, through
+ *  run, and the list is emptied once its last row has been drawn. Until then the list must
+ *  not be prepared into or drawn again, and the z-buffer, the materials and their textures
+ *  must stay as they are.
  *  @param list         the list.
  *  @param backbuffer   the target pixmap the list was prepared for, with the same scissor.
  *  @param run          runs the bands' jobs, on several threads if it has them; or NULL.
@@ -2053,8 +2072,9 @@ typedef struct
     triangle_list_entry_t* entries;     // With bands > 1, each triangle's bands, in order.
     size_t entry_count;
     size_t entry_capacity;              // In bytes.
-    uint32_t* band_start;               // bands + 1 of them: where each band's triangles start in band_index.
-    uint32_t* band_cursor;              // bands of them, for filling band_index.
+    uint32_t* band_start;               // band_count + 1 of them: where each band's triangles start in band_index.
+    uint32_t* band_cursor;              // band_count of them, for filling band_index.
+    uint32_t band_start_bands;          // How many bands band_start and band_cursor have room for.
     uint32_t* band_index;               // The triangles' entries, band by band, in order within each.
     size_t band_index_capacity;         // In bytes.
     sr_fixed_t* scratch;                // Transformed positions and normals, as render_mesh's.
@@ -2068,11 +2088,23 @@ struct triangle_list_t
     uint32_t segment_capacity;          // In segments.
     uint32_t* job_order;                // prepare_meshes' instances, biggest first, then their costs.
     size_t job_order_capacity;          // In bytes.
-    uint16_t bands;                     // How many bands the rows are drawn in.
+    uint16_t bands;                     // How many bands each region's rows are split into (triangle_list_create's bands).
+    uint16_t band_count;                // How many bands there are in all: bands for each region.
     int16_t band_y0;                    // The first row banded: the scissor's top at the first prepare_mesh.
     int16_t band_rows;                  // How many rows are banded: the scissor's height then.
+    int16_t region_rows;                // How many rows each region has, from row 0 (before the scissor cuts the first and last down).
+    int16_t* band_tops;                 // band_count + 1 of them: each band's first row, then the row after the last band.
+    uint32_t band_tops_capacity;        // How many band_tops there's room for.
+    uint8_t sorted;                     // Whether the segments' bands are sorted (TRIANGLE_LIST_SORTED_*).
+    bool recorded;                      // Drawn into a backbuffer that records, and not yet drawn to its last row.
     sr_allocator_t allocator;
 };
+
+// triangle_list_t::sorted: not yet, sorted into bands, or drawn without them (a single band,
+// or no room to sort).
+#define TRIANGLE_LIST_SORTED_NOT 0
+#define TRIANGLE_LIST_SORTED_BANDS 1
+#define TRIANGLE_LIST_SORTED_NONE 2
 
 // A submesh's front-facing triangles in a triangle list: what sr_interpolate_triangle is given
 // for each, then the triangles' vertices (3 * vertex_size sr_fixed_t each).
@@ -2120,6 +2152,7 @@ triangle_list_t* triangle_list_create(sr_allocator_t allocator, uint16_t bands)
     memset(list, 0, sizeof(*list));
     list->allocator = allocator;
     list->bands = bands;
+    list->band_count = bands;
     return list;
 }
 
@@ -2139,6 +2172,7 @@ void triangle_list_destroy(triangle_list_t* list)
     }
     if (list->segments != NULL) { allocator.free(allocator.data, list->segments); }
     if (list->job_order != NULL) { allocator.free(allocator.data, list->job_order); }
+    if (list->band_tops != NULL) { allocator.free(allocator.data, list->band_tops); }
     allocator.free(allocator.data, list);
 }
 
@@ -2146,6 +2180,21 @@ void triangle_list_clear(triangle_list_t* list)
 {
     assert(list != NULL);
     list->segment_count = 0;
+    list->sorted = TRIANGLE_LIST_SORTED_NOT;
+    list->recorded = false;
+}
+
+// The rows of the region a band is in: its first row and how many rows it has.
+static void triangle_list_region(const triangle_list_t* list, uint32_t region, int32_t* top, int32_t* rows)
+{
+    const int32_t first = list->band_y0 / list->region_rows;
+    int32_t y0 = (first + (int32_t)region) * list->region_rows;
+    int32_t y1 = y0 + list->region_rows - 1;
+    const int32_t last_row = list->band_y0 + list->band_rows - 1;
+    if (y0 < list->band_y0) { y0 = list->band_y0; }
+    if (y1 > last_row) { y1 = last_row; }
+    *top = y0;
+    *rows = y1 - y0 + 1;
 }
 
 // Adds count empty segments to the list (reusing ones from earlier frames, with their
@@ -2153,11 +2202,42 @@ void triangle_list_clear(triangle_list_t* list)
 // is banded over the backbuffer's scissor.
 static triangle_list_segment_t* triangle_list_add_segments(triangle_list_t* list, const sr_backbuffer_t* backbuffer, uint32_t count)
 {
+    // A list drawn into a backbuffer that records is still to be drawn, as it is.
+    assert(!list->recorded);
     if (list->segment_count == 0)
     {
+        // The rows of the scissor, in regions: the bands the backbuffer is drawn in (a banded
+        // display's, each drawn on its own), or the whole scissor; and each region in the
+        // list's bands.
         list->band_y0 = backbuffer->scissor_y0;
         list->band_rows = (int16_t)(backbuffer->scissor_y1 - backbuffer->scissor_y0 + 1);
+        list->region_rows = (int16_t)sr_backbuffer_band_rows(backbuffer);
+        const int32_t last_row = list->band_y0 + list->band_rows - 1;
+        const uint32_t regions = (uint32_t)(last_row / list->region_rows - list->band_y0 / list->region_rows + 1);
+        uint32_t band_count = regions * list->bands;
+        assert(band_count < UINT16_MAX);
+        if (band_count >= UINT16_MAX) { band_count = 1; }
+        if (band_count + 1 > list->band_tops_capacity)
+        {
+            if (list->band_tops != NULL) { list->allocator.free(list->allocator.data, list->band_tops); }
+            list->band_tops = (int16_t*)list->allocator.allocate(list->allocator.data, sizeof(int16_t) * (band_count + 1));
+            list->band_tops_capacity = list->band_tops != NULL ? band_count + 1 : 0;
+        }
+        // Without room for the bands' rows, a single band.
+        list->band_count = list->band_tops != NULL ? (uint16_t)band_count : 1;
+        if (list->band_tops != NULL)
+        {
+            for (uint32_t band = 0; band < list->band_count; ++band)
+            {
+                int32_t top;
+                int32_t rows;
+                triangle_list_region(list, band / list->bands, &top, &rows);
+                list->band_tops[band] = (int16_t)(top + (int32_t)((uint32_t)rows * (band % list->bands) / list->bands));
+            }
+            list->band_tops[list->band_count] = (int16_t)(last_row + 1);
+        }
     }
+    list->sorted = TRIANGLE_LIST_SORTED_NOT;
     const uint32_t needed = list->segment_count + count;
     if (needed > list->segment_capacity)
     {
@@ -2203,18 +2283,20 @@ static sr_fixed_t* triangle_list_scratch(const triangle_list_t* list, triangle_l
     return scratch;
 }
 
-// The first row of a band (band == bands gives the row after the last band).
-static int32_t triangle_list_band_top(const triangle_list_t* list, uint32_t band)
+// The first row of a band (band == band_count gives the row after the last band). A region
+// with fewer rows than bands has empty bands, which start where the next band does.
+static inline int32_t triangle_list_band_top(const triangle_list_t* list, uint32_t band)
 {
-    return list->band_y0 + (int32_t)((uint32_t)list->band_rows * band / list->bands);
+    if (list->band_count == 1) { return band == 0 ? list->band_y0 : list->band_y0 + list->band_rows; }
+    return list->band_tops[band];
 }
 
-// The band a row (within the banded rows) falls in.
+// The band a row (within the banded rows) falls in: the last that starts at or above it.
 static uint16_t triangle_list_band_of(const triangle_list_t* list, int32_t row)
 {
-    uint32_t band = (uint32_t)(row - list->band_y0) * list->bands / (uint32_t)list->band_rows;
-    if (band >= list->bands) { band = list->bands - 1u; }
-    while (band + 1 < list->bands && triangle_list_band_top(list, band + 1) <= row) { ++band; }
+    uint32_t band = (uint32_t)(row - list->band_y0) * list->band_count / (uint32_t)list->band_rows;
+    if (band >= list->band_count) { band = list->band_count - 1u; }
+    while (band + 1 < list->band_count && triangle_list_band_top(list, band + 1) <= row) { ++band; }
     while (band > 0 && triangle_list_band_top(list, band) > row) { --band; }
     return (uint16_t)band;
 }
@@ -2257,13 +2339,15 @@ static bool triangle_list_add_bands(const triangle_list_t* list, triangle_list_s
 // boundary.
 static bool triangle_list_sort_bands(const triangle_list_t* list, triangle_list_segment_t* segment)
 {
-    const uint16_t bands = list->bands;
-    if (segment->band_start == NULL)
+    const uint16_t bands = list->band_count;
+    if (segment->band_start == NULL || segment->band_start_bands < bands)
     {
+        if (segment->band_start != NULL) { list->allocator.free(list->allocator.data, segment->band_start); }
         segment->band_start = (uint32_t*)list->allocator.allocate(list->allocator.data, sizeof(uint32_t) * ((size_t)bands * 2 + 1));
+        segment->band_start_bands = segment->band_start != NULL ? bands : 0;
         if (segment->band_start == NULL) { return false; }
-        segment->band_cursor = segment->band_start + bands + 1;
     }
+    segment->band_cursor = segment->band_start + bands + 1;
     uint32_t* start = segment->band_start;
     for (uint32_t band = 0; band <= bands; ++band) { start[band] = 0; }
     for (size_t i = 0; i < segment->entry_count; ++i)
@@ -2301,15 +2385,17 @@ typedef struct
 {
     const triangle_list_t* list;
     sr_backbuffer_t* backbuffer;
+    uint32_t first_band;                // The band job 0 draws.
 } triangle_list_draw_t;
 
-// Draws one band of a list (an sr_job_t): its triangles, segment by segment, with the scissor
-// cut down to its rows. Bands write disjoint rows of the backbuffer and the z-buffer, so they
-// can be drawn at the same time.
-static void triangle_list_draw_band(void* data, uint32_t band)
+// Draws one band of a list (an sr_job_t: band first_band + index): its triangles, segment by
+// segment, with the scissor cut down to its rows. Bands write disjoint rows of the
+// backbuffer and the z-buffer, so they can be drawn at the same time.
+static void triangle_list_draw_band(void* data, uint32_t index)
 {
     const triangle_list_draw_t* draw = (const triangle_list_draw_t*)data;
     const triangle_list_t* list = draw->list;
+    const uint32_t band = draw->first_band + index;
     sr_backbuffer_t backbuffer = *draw->backbuffer;
     const int32_t top = triangle_list_band_top(list, band);
     const int32_t bottom = triangle_list_band_top(list, band + 1) - 1;
@@ -2331,8 +2417,9 @@ static void triangle_list_draw_band(void* data, uint32_t band)
     }
 }
 
-// Draws a segment's triangles in one go, in order.
-static void triangle_list_draw_segment(const triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer)
+// Draws a segment's triangles in one go, in order, with their batches' clip masks anded with
+// mask.
+static void triangle_list_draw_segment(const triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, uint16_t mask)
 {
     size_t offset = 0;
     while (offset < segment->size)
@@ -2342,9 +2429,92 @@ static void triangle_list_draw_segment(const triangle_list_segment_t* segment, s
         size_t triangle = offset + TRIANGLE_LIST_ALIGN(sizeof(triangle_list_batch_t));
         for (uint32_t i = 0; i < batch->triangles; ++i, triangle += triangle_bytes)
         {
-            triangle_list_draw_triangle(segment, backbuffer, (uint32_t)triangle, (uint32_t)offset, 0xffffu);
+            triangle_list_draw_triangle(segment, backbuffer, (uint32_t)triangle, (uint32_t)offset, mask);
         }
         offset = TRIANGLE_LIST_ALIGN(triangle);
+    }
+}
+
+// Sorts the list's segments into their bands, once for the triangles prepared, and returns
+// whether it is drawn in them.
+static bool triangle_list_sort(triangle_list_t* list)
+{
+    if (list->sorted == TRIANGLE_LIST_SORTED_NOT)
+    {
+        bool banded = list->band_count > 1;
+        for (uint32_t s = 0; s < list->segment_count && banded; ++s)
+        {
+            banded = list->segments[s].entry_count == 0 || triangle_list_sort_bands(list, &list->segments[s]);
+        }
+        list->sorted = banded ? TRIANGLE_LIST_SORTED_BANDS : TRIANGLE_LIST_SORTED_NONE;
+    }
+    return list->sorted == TRIANGLE_LIST_SORTED_BANDS;
+}
+
+// Draws the list's bands from first to last (or, unbanded, all of it) into the backbuffer,
+// within its scissor.
+static void triangle_list_draw_bands(triangle_list_t* list, sr_backbuffer_t* backbuffer, uint32_t first, uint32_t last, sr_run_parallel_t run)
+{
+#if MESH_3D_PROFILE || MESH_3D_PROFILE_COUNTERS
+    // The profiler's counts aren't safe to update from several threads.
+    run = NULL;
+#endif
+
+    if (triangle_list_sort(list))
+    {
+        triangle_list_draw_t draw = { list, backbuffer, first };
+        const uint32_t count = last - first + 1;
+        if (run != NULL)
+        {
+            run(&triangle_list_draw_band, &draw, count);
+        }
+        else
+        {
+            for (uint32_t index = 0; index < count; ++index) { triangle_list_draw_band(&draw, index); }
+        }
+    }
+    else
+    {
+        // The batches' clip masks were worked out against the scissor when the list was
+        // prepared, which a band backbuffer's can be shorter than.
+        const bool same = backbuffer->scissor_y0 == list->band_y0 && backbuffer->scissor_y1 == list->band_y0 + list->band_rows - 1;
+        const uint16_t mask = same ? 0xffffu : (uint16_t)~(SR_CLIP_CHECKED_TOP | SR_CLIP_CHECKED_BOTTOM);
+        for (uint32_t s = 0; s < list->segment_count; ++s) { triangle_list_draw_segment(&list->segments[s], backbuffer, mask); }
+    }
+}
+
+// Draws the part of a list in the rows of the backbuffer's scissor (a band's), keeping the
+// list.
+static void triangle_list_draw_rows(triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_run_parallel_t run)
+{
+    if (list->segment_count == 0 || sr_scissor_is_empty(backbuffer)) { return; }
+    int32_t top = backbuffer->scissor_y0;
+    int32_t bottom = backbuffer->scissor_y1;
+    const int32_t last_row = list->band_y0 + list->band_rows - 1;
+    if (top < list->band_y0) { top = list->band_y0; }
+    if (bottom > last_row) { bottom = last_row; }
+    if (top > bottom) { return; }
+    triangle_list_draw_bands(list, backbuffer, triangle_list_band_of(list, top), triangle_list_band_of(list, bottom), run);
+}
+
+// draw_triangle_list into a backbuffer that records: what it records.
+typedef struct
+{
+    triangle_list_t* list;
+    sr_run_parallel_t run;
+    int16_t last_row;                   // The last row it draws in.
+} triangle_list_recorded_t;
+
+// Draws a recorded list in a band (an sr_draw_callback_t), emptying it after its last row:
+// the band's scissor is the one it was drawn with, clipped to the band, so it reaches that
+// row in the last band only.
+static void triangle_list_draw_recorded(sr_backbuffer_t* backbuffer, const void* data)
+{
+    const triangle_list_recorded_t* recorded = (const triangle_list_recorded_t*)data;
+    triangle_list_draw_rows(recorded->list, backbuffer, recorded->run);
+    if (backbuffer->scissor_y1 >= recorded->last_row)
+    {
+        triangle_list_clear(recorded->list);
     }
 }
 
@@ -2352,32 +2522,27 @@ void draw_triangle_list(triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_r
 {
     assert(list != NULL);
     assert(backbuffer != NULL);
+    assert(!list->recorded);
 
-#if MESH_3D_PROFILE || MESH_3D_PROFILE_COUNTERS
-    // The profiler's counts aren't safe to update from several threads.
-    run = NULL;
-#endif
+    if (sr_backbuffer_is_recording(backbuffer))
+    {
+        // The rows the list was banded over, within the scissor.
+        int32_t top = list->band_y0;
+        int32_t bottom = list->band_y0 + list->band_rows - 1;
+        if (top < backbuffer->scissor_y0) { top = backbuffer->scissor_y0; }
+        if (bottom > backbuffer->scissor_y1) { bottom = backbuffer->scissor_y1; }
+        if (list->segment_count > 0 && top <= bottom)
+        {
+            const triangle_list_recorded_t recorded = { list, run, (int16_t)bottom };
+            list->recorded = sr_draw_callback(backbuffer, (int16_t)top, (int16_t)bottom, &triangle_list_draw_recorded, &recorded, sizeof(recorded));
+        }
+        if (!list->recorded) { triangle_list_clear(list); }
+        return;
+    }
 
-    bool banded = list->bands > 1;
-    for (uint32_t s = 0; s < list->segment_count && banded; ++s)
+    if (list->segment_count > 0)
     {
-        banded = list->segments[s].entry_count == 0 || triangle_list_sort_bands(list, &list->segments[s]);
-    }
-    if (banded)
-    {
-        triangle_list_draw_t draw = { list, backbuffer };
-        if (run != NULL)
-        {
-            run(&triangle_list_draw_band, &draw, list->bands);
-        }
-        else
-        {
-            for (uint32_t band = 0; band < list->bands; ++band) { triangle_list_draw_band(&draw, band); }
-        }
-    }
-    else
-    {
-        for (uint32_t s = 0; s < list->segment_count; ++s) { triangle_list_draw_segment(&list->segments[s], backbuffer); }
+        triangle_list_draw_bands(list, backbuffer, 0, list->band_count - 1u, run);
     }
     triangle_list_clear(list);
 }
@@ -2426,7 +2591,7 @@ static MESH_3D_ALWAYS_INLINE void emit_triangle(const mesh_3d_emit_t* emit, cons
     // Set up once here (dropping a triangle that would draw nothing) rather than in each
     // band it is drawn in.
     if (room != NULL && sr_set_up_triangle((sr_fixed_t*)room, emit->vertex_size, s0, s1, s2) &&
-        (list->bands == 1 || triangle_list_add_bands(list, segment, offset, (uint32_t)emit->batch_offset, s0, s1, s2)))
+        (list->band_count == 1 || triangle_list_add_bands(list, segment, offset, (uint32_t)emit->batch_offset, s0, s1, s2)))
     {
         segment->size += triangle_bytes;
         ++((triangle_list_batch_t*)(segment->data + emit->batch_offset))->triangles;
@@ -3083,8 +3248,37 @@ static MESH_3D_ALWAYS_INLINE void render_mesh_to(const triangle_list_t* list, tr
     #endif
 }
 
+// render_mesh into a backbuffer that records: what it records.
+typedef struct
+{
+    z_buffer_t* z_buffer;
+    camera_t camera;
+    light_t light;
+    const mesh_t* mesh;
+    transform_t model;
+} render_mesh_recorded_t;
+
+// Renders a recorded mesh in a band (an sr_draw_callback_t).
+static void render_mesh_recorded(sr_backbuffer_t* backbuffer, const void* data)
+{
+    const render_mesh_recorded_t* recorded = (const render_mesh_recorded_t*)data;
+    render_mesh_to(NULL, NULL, backbuffer, recorded->z_buffer, &recorded->camera, &recorded->light, recorded->mesh, &recorded->model);
+}
+
 void render_mesh(sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera_t* camera, const light_t* light, const mesh_t* mesh, const transform_t* model)
 {
+    assert(backbuffer != NULL);
+    if (sr_backbuffer_is_recording(backbuffer))
+    {
+        render_mesh_recorded_t recorded;
+        recorded.z_buffer = z_buffer;
+        recorded.camera = *camera;
+        recorded.light = *light;
+        recorded.mesh = mesh;
+        recorded.model = *model;
+        sr_draw_callback(backbuffer, backbuffer->scissor_y0, backbuffer->scissor_y1, &render_mesh_recorded, &recorded, sizeof(recorded));
+        return;
+    }
     render_mesh_to(NULL, NULL, backbuffer, z_buffer, camera, light, mesh, model);
 }
 

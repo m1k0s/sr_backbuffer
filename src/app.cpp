@@ -36,11 +36,10 @@
 #endif
 
 #if MESH_3D_PROFILE_COUNTERS
-// Draws the 3D counters of the frame (see mesh_3d_profile_counters_t) in the top left corner,
-// inside the border, one per line, on a dark box so that they can be read over the scene.
-static void render_mesh_3d_counters(sr_backbuffer_t* backbuffer, const sr_font_t* font)
+// Draws 3D counters (see mesh_3d_profile_counters_t) in the top left corner, inside the
+// border, one per line, on a dark box so that they can be read over the scene.
+static void render_mesh_3d_counters(sr_backbuffer_t* backbuffer, const sr_font_t* font, const mesh_3d_profile_counters_t* c)
 {
-    const mesh_3d_profile_counters_t* c = &mesh_3d_profile_counters;
     enum { max_lines = 24 };
     char lines[max_lines][32];
     int count = 0;
@@ -102,6 +101,13 @@ static void render_mesh_3d_counters(sr_backbuffer_t* backbuffer, const sr_font_t
 
 const sr_font_t* font = proggy_clean_8pt_7b();
 const sr_display_rotation_t display_rotation = sr_display_rotation_270;
+// The colour around the scissor (SCREEN_BORDER pixels wide).
+static const sr_pixel_t border_color = sr_pack_pixel(20, 24, 24);
+#if MESH_3D_PROFILE_COUNTERS
+// The last frame's counts, drawn in the next frame: a banded display draws a frame's
+// triangles when it presents it, after the frame has drawn its counts.
+static mesh_3d_profile_counters_t mesh_3d_counters;
+#endif
 static sr_display_t* display = nullptr;
 static sr_backbuffer_t* bitmap = nullptr;
 static sr_backbuffer_t* pixmap = nullptr;
@@ -191,7 +197,7 @@ void app_setup(void)
     assert(display != NULL);
     sr_backbuffer_t* backbuffer = display->backbuffer;
 
-    sr_clear(backbuffer, sr_pack_pixel(20, 24, 24));
+    // The border around the scissor is drawn every frame (see draw_border).
     const int16_t border = SCREEN_BORDER;
     sr_scissor(backbuffer, border, border, backbuffer->width - 2 * border, backbuffer->height - 2 * border);
 
@@ -311,6 +317,32 @@ static void update(state_t* state, uint32_t delta_ms)
     }
 }
 
+// Fills the part of the backbuffer outside its scissor (the border, which the frame doesn't
+// draw). It is drawn every frame, as a banded display keeps no pixels from one frame to
+// the next.
+static void draw_border(sr_backbuffer_t* backbuffer)
+{
+    const int16_t x0 = backbuffer->scissor_x0;
+    const int16_t y0 = backbuffer->scissor_y0;
+    const int16_t x1 = backbuffer->scissor_x1;
+    const int16_t y1 = backbuffer->scissor_y1;
+    const int16_t w = backbuffer->width;
+    const int16_t h = backbuffer->height;
+    sr_scissor_reset(backbuffer);
+    if (x0 > x1 || y0 > y1)
+    {
+        // An empty scissor: all border.
+        sr_clear(backbuffer, border_color);
+        sr_scissor(backbuffer, 0, 0, 0, 0);
+        return;
+    }
+    sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, 0, 0, w, y0, border_color);
+    sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, 0, (int16_t)(y1 + 1), w, (int16_t)(h - y1 - 1), border_color);
+    sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, 0, y0, x0, (int16_t)(y1 - y0 + 1), border_color);
+    sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, (int16_t)(x1 + 1), y0, (int16_t)(w - x1 - 1), (int16_t)(y1 - y0 + 1), border_color);
+    sr_scissor(backbuffer, x0, y0, (int16_t)(x1 - x0 + 1), (int16_t)(y1 - y0 + 1));
+}
+
 static void render(const state_t* state, uint32_t delta_ms)
 {
     sr_fixed_t angle = state->a % SR_FIXED_360;
@@ -334,16 +366,20 @@ static void render(const state_t* state, uint32_t delta_ms)
     SR_UNUSED(bg); // unused when the clear below is commented out
 
 #if MESH_3D_PROFILE_COUNTERS
+    mesh_3d_counters = mesh_3d_profile_counters;
     mesh_3d_profile_counters_reset();
 #endif
 
     // Work that draws nothing, done while the last frame may still be being sent to the
     // screen (sr_display_present can return before it has been), then wait for the backbuffer.
     // The 3D scene is prepared a mesh at a time and drawn in bands on all the platform's
-    // threads, two bands per thread: enough to even out the load, while each triangle a band
-    // boundary crosses is set up again.
+    // threads, two bands per thread (of the scissor, or of each band of a banded display):
+    // enough to even out the load, while each triangle a band boundary crosses is set up
+    // again.
     // test_3d_scene_prepare(backbuffer, sina, cosa, ox, oy, (uint16_t)(platform_thread_count() * 2), &platform_run_parallel); // with test_3d_scene_draw below
     sr_display_wait(display);
+
+    draw_border(backbuffer);
 
     // The background the 2D tests draw over (Nuklear's background colour with TEST_NUKLEAR).
     // test_3d_scene_draw draws every pixel itself, so comment this out when it runs on its own.
@@ -373,7 +409,7 @@ static void render(const state_t* state, uint32_t delta_ms)
 #endif
 
 #if MESH_3D_PROFILE_COUNTERS
-    render_mesh_3d_counters(backbuffer, font);
+    render_mesh_3d_counters(backbuffer, font, &mesh_3d_counters);
 #endif
 
     {

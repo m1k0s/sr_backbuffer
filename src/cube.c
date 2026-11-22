@@ -26,6 +26,7 @@ const mesh_t* cube_mesh(void)
         SR_PIXEL_MAGENTA,
         0,
         0,
+        NULL,
     };
     static material_t checkerboard_texture = {
         { SR_FLOAT_TO_FIXED(0.2), SR_FLOAT_TO_FIXED(0.2), SR_FLOAT_TO_FIXED(0.2) },

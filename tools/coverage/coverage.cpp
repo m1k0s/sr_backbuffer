@@ -35,17 +35,20 @@ static void deallocate(sr_handle_t data, void* p)
     free(p);
 }
 
-static void present(sr_display_t* display)
+static void send(sr_display_t* display, const sr_pixel_t* pixels, int32_t pitch, int16_t x, int16_t y, uint16_t w, uint16_t h)
 {
     SR_UNUSED(display);
+    SR_UNUSED(pixels);
+    SR_UNUSED(pitch);
+    SR_UNUSED(x);
+    SR_UNUSED(y);
+    SR_UNUSED(w);
+    SR_UNUSED(h);
 }
 
-static void destroy(sr_display_t* display)
-{
-    sr_backbuffer_destroy(display->backbuffer);
-}
-
-static void scenes(sr_backbuffer_t* bb, sr_backbuffer_t* bitmap, sr_backbuffer_t* pixmap, int degrees, sr_fixed_t ox, sr_fixed_t oy)
+// banded: drawn into a banded display's backbuffer, which records, so the 3D scene's list is
+// drawn once a frame (each prepare would empty or replace the list the last one recorded).
+static void scenes(sr_backbuffer_t* bb, sr_backbuffer_t* bitmap, sr_backbuffer_t* pixmap, int degrees, sr_fixed_t ox, sr_fixed_t oy, bool banded = false)
 {
     static const sr_font_t* (*const fonts[])(void) = { free_mono_9pt_7b, free_mono_12pt_7b, free_sans_9pt_7b, free_serif_9pt_7b, geebeeyay_8x8, minogram_6x10, noto_sans_regular_9pt_7b, org_01, pico_pixel, proggy_clean_8pt_7b };
     sr_fixed_t s, c;
@@ -70,6 +73,12 @@ static void scenes(sr_backbuffer_t* bb, sr_backbuffer_t* bitmap, sr_backbuffer_t
     test_text_overhang(bb, ox, oy);
     test_large_gradients(bb, ox, oy);
     test_polygons(bb, s, c, ox, oy);
+    if (banded)
+    {
+        test_3d_scene_prepare(bb, s, c, ox, oy, 2, &platform_run_parallel);
+        test_3d_scene_draw(bb, &platform_run_parallel);
+        return;
+    }
     test_3d_scene(bb, s, c, ox, oy);
     static const uint16_t bands[] = { 1, 3, 8 };
     for (size_t b = 0; b < sizeof(bands) / sizeof(*bands); ++b)
@@ -82,8 +91,7 @@ static void scenes(sr_backbuffer_t* bb, sr_backbuffer_t* bitmap, sr_backbuffer_t
 int main(void)
 {
     sr_allocator_t a = { { .ptr = NULL }, &allocate, &deallocate };
-    sr_display_t* display = sr_display_create(&destroy, &present, a);
-    display->backbuffer = sr_pixmap_create(536, 240, NULL, a, a);
+    sr_display_t* display = sr_display_create(536, 240, 0, a, NULL, &send, NULL, a);
     sr_backbuffer_t* bb = display->backbuffer;
     sr_clear(bb, sr_pack_pixel(20, 24, 24));
     sr_scissor(bb, 16, 16, 536 - 32, 240 - 32);
@@ -126,6 +134,24 @@ int main(void)
     }
     sr_scissor_reset(bb);
     sr_scissor(bb, 16, 16, 536 - 32, 240 - 32);
+
+    // The scenes on banded displays, recorded and drawn a band at a time.
+    static const uint16_t band_rows[] = { 32, 7 };
+    for (size_t r = 0; r < sizeof(band_rows) / sizeof(*band_rows); ++r)
+    {
+        sr_display_t* banded = sr_display_create(536, 240, band_rows[r], a, NULL, &send, NULL, a);
+        sr_backbuffer_t* rb = banded->backbuffer;
+        sr_scissor(rb, 16, 16, 536 - 32, 240 - 32);
+        for (int degrees = 0; degrees < 360; degrees += 45)
+        {
+            for (size_t p = 0; p < 3; ++p)
+            {
+                scenes(rb, bitmap, pixmap, degrees, SR_INT32_TO_FIXED(pans[p][0]), SR_INT32_TO_FIXED(pans[p][1]), true);
+                sr_display_present(banded);
+            }
+        }
+        sr_display_destroy(banded);
+    }
 
     // The Nuklear demo, with the mouse moved and clicked across the screen.
     test_nuklear_setup(proggy_clean_8pt_7b());

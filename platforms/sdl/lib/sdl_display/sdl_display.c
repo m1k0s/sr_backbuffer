@@ -13,9 +13,6 @@ static void sdl_display_destroy(sr_display_t* display)
 {
     assert(display != NULL);
 
-    sr_backbuffer_destroy(display->backbuffer);
-    display->backbuffer = NULL;
-
     sdl_display_t* sdl_display = (sdl_display_t*)display->data.ptr;
     assert(sdl_display != NULL);
 
@@ -33,25 +30,25 @@ static void sdl_display_destroy(sr_display_t* display)
     SDL_Quit();
 }
 
-static void sdl_display_present(sr_display_t* display)
+// Copies the pixels into the texture, and once the frame's last row is in, shows it.
+static void sdl_display_send(sr_display_t* display, const sr_pixel_t* pixels, int32_t pitch, int16_t x, int16_t y, uint16_t w, uint16_t h)
 {
     assert(display != NULL);
-
-    sr_backbuffer_t* backbuffer = display->backbuffer;
-    assert(backbuffer != NULL);
 
     sdl_display_t* sdl_display = (sdl_display_t*)display->data.ptr;
     assert(sdl_display != NULL);
 
-    assert(sdl_display->renderer != NULL);
-    // SDL_RenderClear(sdl_display->renderer);
-    SDL_UpdateTexture(sdl_display->texture, NULL, backbuffer->buffer, backbuffer->pitch);
-    assert(sdl_display->renderer != NULL);
-    SDL_RenderCopy(sdl_display->renderer, sdl_display->texture, NULL, NULL);
-    SDL_RenderPresent(sdl_display->renderer);
+    const SDL_Rect rect = { x, y, w, h };
+    SDL_UpdateTexture(sdl_display->texture, &rect, pixels, pitch);
+    if (y + h >= display->backbuffer->height)
+    {
+        assert(sdl_display->renderer != NULL);
+        SDL_RenderCopy(sdl_display->renderer, sdl_display->texture, NULL, NULL);
+        SDL_RenderPresent(sdl_display->renderer);
+    }
 }
 
-sr_display_t* sdl_display_create(const char* name, uint16_t width, uint16_t height, sr_display_rotation_t rotation, bool vsync, sr_allocator_t allocator)
+sr_display_t* sdl_display_create(const char* name, uint16_t width, uint16_t height, sr_display_rotation_t rotation, bool vsync, uint16_t band_rows, sr_allocator_t allocator)
 {
     switch (rotation)
     {
@@ -119,11 +116,8 @@ sr_display_t* sdl_display_create(const char* name, uint16_t width, uint16_t heig
     );
     assert(sdl_display->texture != NULL);
 
-    sr_display_t* display = sr_display_create(&sdl_display_destroy, &sdl_display_present, allocator);
+    sr_display_t* display = sr_display_create(width, height, band_rows, allocator, &sdl_display_destroy, &sdl_display_send, NULL, allocator);
     assert(display != NULL);
-
-    display->backbuffer = sr_pixmap_create(width, height, NULL, allocator, allocator);
-    assert(display->backbuffer != NULL);
 
     display->data.ptr = sdl_display;
     display->rotation = rotation;

@@ -4,6 +4,17 @@
 #include "lcd_display.h"
 #include "lcd.h"
 
+// 0 for a backbuffer that holds the whole screen, in internal DMA capable RAM. Otherwise the
+// display is banded (see sr_display_create): its backbuffer records what is drawn, and the
+// present draws it this many rows at a time into two band pixmaps of that many rows, one
+// drawn while the other is sent, which is all the internal RAM it takes (the recording
+// goes through the app's allocator). For screens whose whole frame doesn't fit in the
+// largest free block of internal RAM. Keep it even: some panels (the CO5300) take windows
+// on even rows only.
+#ifndef LCD_BAND_ROWS
+#define LCD_BAND_ROWS 0
+#endif
+
 static void* dma_allocate(sr_handle_t data, size_t size)
 {
     return heap_caps_malloc(size, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
@@ -20,20 +31,22 @@ static sr_allocator_t dma_allocator = { .allocate = &dma_allocate, .free = &dma_
 static void lcd_display_destroy(sr_display_t* display)
 {
     assert(display != NULL);
-
-    sr_backbuffer_destroy(display->backbuffer);
-    display->backbuffer = NULL;
-
+    SR_UNUSED(display);
     lcd_sleep();
 }
 
-static void lcd_display_present(sr_display_t* display)
+// Sends whole rows (the frame, or a band of it). Returns while they are still being sent,
+// once what was sent before has been: see lcd_display_wait.
+static void lcd_display_send(sr_display_t* display, const sr_pixel_t* pixels, int32_t pitch, int16_t x, int16_t y, uint16_t w, uint16_t h)
 {
     assert(display != NULL);
-    assert(display->backbuffer != NULL);
-    lcd_address_set(0, 0, display->backbuffer->width - 1, display->backbuffer->height - 1);
-    // Returns while the backbuffer is still being sent: see lcd_display_wait.
-    lcd_push_colors_async((sr_pixel_t*)display->backbuffer->buffer, display->backbuffer->width * display->backbuffer->height);
+    SR_UNUSED(display);
+    // Rows back to back, as one transfer.
+    assert(pitch == (int32_t)(sizeof(sr_pixel_t) * w));
+    SR_UNUSED(pitch);
+    lcd_wait();
+    lcd_address_set(x, y, x + w - 1, y + h - 1);
+    lcd_push_colors_async((sr_pixel_t*)pixels, (uint32_t)w * h);
 }
 
 static void lcd_display_wait(sr_display_t* display)
@@ -51,28 +64,17 @@ sr_display_t* lcd_display_create(sr_display_rotation_t rotation, sr_allocator_t 
     uint16_t height;
     switch (rotation)
     {
-        case sr_display_rotation_90: lcd_set_rotation(1, &width, &height); break;
-        case sr_display_rotation_180: lcd_set_rotation(2, &width, &height); break;
-        case sr_display_rotation_270: lcd_set_rotation(3, &width, &height); break;
-        default /* sr_display_rotation_0 */: lcd_set_rotation(0, &width, &height); break;
+        case sr_display_rotation_90: lcd_set_rotation(LCD_ROTATION_90, &width, &height); break;
+        case sr_display_rotation_180: lcd_set_rotation(LCD_ROTATION_180, &width, &height); break;
+        case sr_display_rotation_270: lcd_set_rotation(LCD_ROTATION_270, &width, &height); break;
+        default /* sr_display_rotation_0 */: lcd_set_rotation(LCD_ROTATION_0, &width, &height); break;
     }
 
-    sr_display_t* display = sr_display_create(&lcd_display_destroy, &lcd_display_present, allocator);
+    sr_display_t* display = sr_display_create(width, height, LCD_BAND_ROWS, dma_allocator, &lcd_display_destroy, &lcd_display_send, &lcd_display_wait, allocator);
     if (display == NULL)
     {
         return NULL;
     }
-
     display->rotation = rotation;
-    display->wait = &lcd_display_wait;
-
-    display->backbuffer = sr_pixmap_create(width, height, NULL, allocator, dma_allocator);
-    if (display->backbuffer == NULL)
-    {
-        assert(allocator.free != NULL);
-        allocator.free(allocator.data, display);
-        return NULL;
-    }
-
     return display;
 }

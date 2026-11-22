@@ -696,6 +696,13 @@ void test_perf(sr_display_t* display, sr_backbuffer_t* bitmap, sr_backbuffer_t* 
     assert(pixmap != NULL);
 
     sr_backbuffer_t* backbuffer = display->backbuffer;
+    if (sr_backbuffer_is_recording(backbuffer))
+    {
+        // A banded display records what is drawn and draws it when it presents it, so the
+        // ops below would time recording.
+        perf_log("perf: banded display: not supported yet\n");
+        return;
+    }
     perf_display = display;
     perf_bitmap = bitmap;
     perf_pixmap = pixmap;
