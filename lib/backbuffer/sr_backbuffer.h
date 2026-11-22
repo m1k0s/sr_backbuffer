@@ -1605,6 +1605,8 @@ void sr_display_wait(sr_display_t* display);
 
 #ifdef SR_BACKBUFFER_IMPLEMENTATION
 
+#include <string.h>
+
 typedef struct
 {
     sr_backbuffer_t* image;
@@ -5390,6 +5392,145 @@ void sr_draw_image(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int
 
 typedef void (*sr_blit_image_t)(sr_backbuffer_t*, uint16_t, int16_t, int16_t, int16_t, int16_t, sr_backbuffer_t*, int16_t, int16_t, int16_t, int16_t, sr_pixel_t);
 
+// The glyph a character is drawn with: characters the font doesn't have are drawn as spaces.
+static inline const sr_glyph_t* sr_font_glyph(const sr_font_t* font, uint8_t* c)
+{
+    if (*c < font->first || *c > font->last) { *c = ' '; }
+    return &font->glyphs[*c - font->first];
+}
+
+// What a font's glyphs are drawn with.
+typedef struct
+{
+    sr_blit_image_t blit;
+    sr_backbuffer_t image;              // The font's image, its scissor set to each glyph in turn.
+    sr_pixel_t color;
+    const sr_font_t* font;
+} sr_text_blitter_t;
+
+static void sr_text_blitter_init(sr_text_blitter_t* blitter, const sr_font_t* font, sr_pixel_t color)
+{
+    assert(font != NULL);
+    // All fonts must define the space character
+    assert(font->first <= ' ' && ' ' <= font->last);
+
+    // Clipping is decided per glyph by the clipped blits (which fall through to
+    // their noclip versions when a glyph is fully inside): glyphs may draw outside
+    // the layout box from sr_font_text_size (negative x_offset, or wider than
+    // x_advance), so the layout box can't be used to skip clipping.
+    assert(font->format >= 0 && font->format < 3);
+    static const sr_blit_image_t blit_image[3] = {
+        &sr_blit_pixmap,
+        &sr_blit_bitmap_lsb,
+        &sr_blit_bitmap_msb,
+    };
+    blitter->blit = blit_image[font->format];
+    blitter->font = font;
+    blitter->color = color;
+
+    sr_backbuffer_t* image = &blitter->image;
+    memset(image, 0, sizeof(*image));
+    switch (font->format)
+    {
+        case sr_font_pixmap:
+        {
+            sr_backbuffer_t* font_image = (sr_backbuffer_t*)font->data;
+            assert(font_image != NULL);
+            assert((font_image->type & sr_backbuffer_type_pixmap) != 0);
+            image->buffer = font_image->buffer;
+            image->width = font_image->width;
+            image->height = font_image->height;
+            image->pitch = font_image->pitch;
+            image->type = font_image->type;
+            blitter->color = font_image->transparent;
+            break;
+        }
+        case sr_font_bitmap:
+        {
+            sr_backbuffer_t* font_image = (sr_backbuffer_t*)font->data;
+            assert(font_image != NULL);
+            assert((font_image->type & sr_backbuffer_type_bitmap) != 0);
+            image->buffer = font_image->buffer;
+            image->width = font_image->width;
+            image->height = font_image->height;
+            image->pitch = font_image->pitch;
+            image->type = font_image->type;
+            break;
+        }
+        case sr_font_concat_bitmaps:
+        {
+            image->type = sr_backbuffer_type_bitmap | sr_backbuffer_type_bitmap_msb | sr_backbuffer_type_external;
+            break;
+        }
+    }
+}
+
+// Draws a glyph with the cursor at x, y (y on the baseline).
+static inline void sr_text_draw_glyph(sr_backbuffer_t* backbuffer, uint16_t checked, sr_text_blitter_t* blitter, const sr_glyph_t* glyph, int16_t x, int16_t y)
+{
+    if (glyph->width == 0 || glyph->height == 0) { return; }
+
+    int16_t x1 = glyph->width - 1;
+    int16_t y1 = glyph->height - 1;
+
+    sr_backbuffer_t* image = &blitter->image;
+    if (blitter->font->format == sr_font_concat_bitmaps)
+    {
+        uint8_t* font_data = (uint8_t*)blitter->font->data;
+        assert(glyph->y == 0);
+        font_data += glyph->x;
+        image->buffer = font_data;
+        image->pitch = glyph->width;
+        image->width = glyph->width;
+        image->height = glyph->height;
+        // Keep x0/y0 as zero
+        image->scissor_x1 = x1;
+        image->scissor_y1 = y1;
+    }
+    else
+    {
+        image->scissor_x0 = glyph->x;
+        image->scissor_y0 = glyph->y;
+        image->scissor_x1 = image->scissor_x0 + x1;
+        image->scissor_y1 = image->scissor_y0 + y1;
+    }
+
+    int16_t x0 = x + glyph->x_offset;
+    int16_t y0 = y + glyph->y_offset;
+    x1 += x0;
+    y1 += y0;
+
+    blitter->blit(backbuffer, checked, x0, y0, x1, y1, image, image->scissor_x0, image->scissor_y0, image->scissor_x1, image->scissor_y1, blitter->color);
+}
+
+// Draws text from the cursor at x, y (y on the baseline of its first line), each line
+// starting at x.
+static void sr_text_draw_run(sr_backbuffer_t* backbuffer, uint16_t checked, sr_text_blitter_t* blitter, uint32_t length, const char* text, int16_t x, int16_t y)
+{
+    const sr_font_t* font = blitter->font;
+    int16_t x_start = x;
+    for (uint32_t i = 0; i < length; ++i, ++text)
+    {
+        uint8_t c = *text;
+        if (c == '\n')
+        {
+            y += font->y_advance;
+            x = x_start;
+            continue;
+        }
+        if (c == '\r')
+        {
+            continue;
+        }
+        const sr_glyph_t* glyph = sr_font_glyph(font, &c);
+        if (c != ' ')
+        {
+            sr_text_draw_glyph(backbuffer, checked, blitter, glyph, x, y);
+        }
+        x += glyph->x_advance;
+    }
+}
+
 void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint32_t length, const char* text, int16_t x, int16_t y, int16_t w, int16_t h, const sr_font_t* const font, sr_pixel_t color)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
@@ -5412,9 +5553,6 @@ void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint32_t length
     int16_t scissor_x1 = 0;
     int16_t scissor_y1 = 0;
 
-    int16_t x0 = x;
-    int16_t y0 = y - font->baseline;
-
     if (w < w_actual || h < h_actual)
     {
         scissor_x0 = backbuffer->scissor_x0;
@@ -5422,6 +5560,8 @@ void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint32_t length
         scissor_x1 = backbuffer->scissor_x1;
         scissor_y1 = backbuffer->scissor_y1;
 
+        int16_t x0 = x;
+        int16_t y0 = y - font->baseline;
         int16_t x1_ = x0 + w - 1;
         int16_t y1_ = y0 + h - 1;
 
@@ -5445,120 +5585,9 @@ void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint32_t length
 
     assert(text != NULL);
 
-    int16_t x_start = x0;
-    int16_t x1;
-    int16_t y1;
-
-    // Clipping is decided per glyph by the clipped blits (which fall through to
-    // their noclip versions when a glyph is fully inside): glyphs may draw outside
-    // the layout box from sr_font_text_size (negative x_offset, or wider than
-    // x_advance), so the layout box can't be used to skip clipping.
-    assert(font->format >= 0 && font->format < 3);
-    static sr_blit_image_t blit_image[3] = {
-        &sr_blit_pixmap,
-        &sr_blit_bitmap_lsb,
-        &sr_blit_bitmap_msb,
-    };
-    sr_blit_image_t blit_glyph = blit_image[font->format];
-
-    sr_backbuffer_t image = { 0 };
-    switch (font->format)
-    {
-        case sr_font_pixmap:
-        {
-            sr_backbuffer_t* font_image = (sr_backbuffer_t*)font->data;
-            assert(font_image != NULL);
-            assert((font_image->type & sr_backbuffer_type_pixmap) != 0);
-            image.buffer = font_image->buffer;
-            image.width = font_image->width;
-            image.height = font_image->height;
-            image.pitch = font_image->pitch;
-            image.type = font_image->type;
-            color = font_image->transparent;
-            break;
-        }
-        case sr_font_bitmap:
-        {
-            sr_backbuffer_t* font_image = (sr_backbuffer_t*)font->data;
-            assert(font_image != NULL);
-            assert((font_image->type & sr_backbuffer_type_bitmap) != 0);
-            image.buffer = font_image->buffer;
-            image.width = font_image->width;
-            image.height = font_image->height;
-            image.pitch = font_image->pitch;
-            image.type = font_image->type;
-            break;
-        }
-        case sr_font_concat_bitmaps:
-        {
-            image.type = sr_backbuffer_type_bitmap | sr_backbuffer_type_bitmap_msb | sr_backbuffer_type_external;
-            break;
-        }
-    }
-
-    for (uint32_t i = 0; i < length; ++i, ++text)
-    {
-        uint8_t c = *text;
-        if (c == '\n')
-        {
-            y += font->y_advance;
-            x = x_start;
-            continue;
-        }
-        if (c == '\r')
-        {
-            continue;
-        }
-        if (c < font->first || c > font->last)
-        {
-            c = ' ';
-        }
-        const sr_glyph_t* glyph = &font->glyphs[c - font->first];
-        if (c == ' ')
-        {
-            x += glyph->x_advance;
-            continue;
-        }
-
-        if (glyph->width == 0 || glyph->height == 0)
-        {
-            x += glyph->x_advance;
-            continue;
-        }
-
-        x1 = glyph->width - 1;
-        y1 = glyph->height - 1;
-
-        if (font->format == sr_font_concat_bitmaps)
-        {
-            uint8_t* font_data = (uint8_t*)font->data;
-            assert(glyph->y == 0);
-            font_data += glyph->x;
-            image.buffer = font_data;
-            image.pitch = glyph->width;
-            image.width = glyph->width;
-            image.height = glyph->height;
-            // Keep x0/y0 as zero
-            image.scissor_x1 = x1;
-            image.scissor_y1 = y1;
-        }
-        else
-        {
-            image.scissor_x0 = glyph->x;
-            image.scissor_y0 = glyph->y;
-            image.scissor_x1 = image.scissor_x0 + x1;
-            image.scissor_y1 = image.scissor_y0 + y1;
-        }
-
-        x0 = x + glyph->x_offset;
-        y0 = y + glyph->y_offset;
-        x1 += x0;
-        y1 += y0;
-
-        blit_glyph(backbuffer, checked, x0, y0, x1, y1, &image, image.scissor_x0, image.scissor_y0, image.scissor_x1, image.scissor_y1, color);
-
-        x += glyph->x_advance;
-    }
+    sr_text_blitter_t blitter;
+    sr_text_blitter_init(&blitter, font, color);
+    sr_text_draw_run(backbuffer, checked, &blitter, length, text, x, y);
 
     if (restore_scissor)
     {
