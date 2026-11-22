@@ -1,5 +1,6 @@
 #if defined(LCD_CO5300)
 
+#include <assert.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <string.h>
@@ -12,11 +13,16 @@
 
 #include "lcd.h"
 
+// The panel's first visible column in the controller's memory: 0 on the original board
+// (SH8601 panel, FT3168 touch), which this driver also drives; Waveshare's examples for the
+// V2 board (CO5300 panel, CST820 touch) set 16.
 #ifndef LCD_X_OFFSET
 #define LCD_X_OFFSET 0
 #endif
 
-#define LCD_SPI_CLOCK_HZ (40 * 1000 * 1000)
+// Waveshare's drivers use 40 MHz; the original board's panel is clean at 80, which halves
+// the time a frame takes to send (about 8 ms).
+#define LCD_SPI_CLOCK_HZ (80 * 1000 * 1000)
 #define LCD_SPI_MODE SPI_MODE0
 #define LCD_SPI_HOST SPI2_HOST
 
@@ -24,7 +30,11 @@
 #define LCD_HEIGHT 448
 // #define LCD_WIDTH 365
 // #define LCD_HEIGHT 300
-#define LCD_MAX_PIXELS_PER_TRANSFER 1024
+// 32 rows a transaction: a whole frame is 14 of them, and a 64-row band two.
+#define LCD_MAX_PIXELS_PER_TRANSFER (LCD_WIDTH * 32)
+// The transactions of the last lcd_push_colors_async, sent in the background: lcd_wait
+// collects them. Within the device's queue_size.
+#define LCD_MAX_TRANSFERS 16
 
 #define LCD_CS_GPIO GPIO_NUM_12
 #define LCD_SCLK_GPIO GPIO_NUM_11
@@ -35,19 +45,25 @@
 
 static spi_device_handle_t s_spi;
 static bool s_initialized;
-static DMA_ATTR uint8_t s_pixel_buffer[LCD_MAX_PIXELS_PER_TRANSFER * 2];
+static spi_transaction_ext_t s_transfers[LCD_MAX_TRANSFERS];
+static uint32_t s_transfers_pending = 0;
 
 static void lcd_send_command(uint8_t command, const uint8_t *data, size_t length)
 {
+    // A polling transaction can't go while queued ones are still being sent.
+    lcd_wait();
     spi_transaction_ext_t transaction = {0};
     transaction.base.flags = SPI_TRANS_MULTILINE_CMD | SPI_TRANS_MULTILINE_ADDR;
     transaction.base.cmd = 0x02;
     transaction.base.addr = (uint32_t)command << 8;
     transaction.base.length = length * 8;
-    if (length > 0 && length <= sizeof(transaction.base.tx_data)) {
+    if (length > 0 && length <= sizeof(transaction.base.tx_data))
+    {
         transaction.base.flags |= SPI_TRANS_USE_TXDATA;
         memcpy(transaction.base.tx_data, data, length);
-    } else if (length > 0) {
+    }
+    else if (length > 0)
+    {
         transaction.base.tx_buffer = data;
     }
 
@@ -72,7 +88,8 @@ static void lcd_send_address(uint8_t command, uint16_t start, uint16_t end)
 
 void lcd_init(void)
 {
-    if (s_initialized) {
+    if (s_initialized)
+    {
         return;
     }
 
@@ -94,7 +111,7 @@ void lcd_init(void)
         .clock_speed_hz = LCD_SPI_CLOCK_HZ,
         .spics_io_num = -1,
         .flags = SPI_DEVICE_HALFDUPLEX,
-        .queue_size = 1,
+        .queue_size = LCD_MAX_TRANSFERS,
     };
     ESP_ERROR_CHECK(spi_bus_add_device(LCD_SPI_HOST, &device_config, &s_spi));
 
@@ -125,17 +142,24 @@ void lcd_init(void)
     lcd_set_rotation(LCD_ROTATION_0, NULL, NULL);
 }
 
+// The panel can't exchange rows and columns: MADCTL only flips them (0x02 x, 0x05 y), so 90
+// and 270 degrees give 0 and 180 and the screen stays portrait. Tried: the usual exchange bit
+// (0x20) is ignored, and the controller's memory is wider than the panel, so a landscape
+// frame comes out untransposed with its right-hand columns cut off. Landscape needs rotating
+// in software.
 void lcd_set_rotation(lcd_rotation_t r, uint16_t *width, uint16_t *height)
 {
-    static const uint8_t madctl[] = {0x00, 0x02, 0x07, 0x05};
+    static const uint8_t madctl[] = {0x00, 0x00, 0x07, 0x07};
     const uint8_t rotation = r & 3;
     lcd_write_register(0x36, madctl[rotation]);
 
-    if (width != NULL) {
-        *width = (rotation & 1) ? LCD_HEIGHT : LCD_WIDTH;
+    if (width != NULL)
+    {
+        *width = LCD_WIDTH;
     }
-    if (height != NULL) {
-        *height = (rotation & 1) ? LCD_WIDTH : LCD_HEIGHT;
+    if (height != NULL)
+    {
+        *height = LCD_HEIGHT;
     }
 }
 
@@ -146,59 +170,76 @@ void lcd_address_set(uint16_t x1, uint16_t y1, uint16_t x2, uint16_t y2)
     lcd_send_command(0x2C, NULL, 0);
 }
 
-void lcd_push_colors(uint16_t *data, uint32_t len)
+// Queues every transaction at once, sent by DMA straight from data (which must be DMA
+// capable, and already in the panel's byte order: SR_PIXEL_565_SWAP16), one after another
+// from the SPI driver's interrupt; CS stays low until lcd_wait has them all back.
+void lcd_push_colors_async(uint16_t *data, uint32_t len)
 {
-    if (data == NULL || len == 0) {
+    lcd_wait();
+    if (data == NULL || len == 0)
+    {
         return;
     }
 
     ESP_ERROR_CHECK(gpio_set_level(LCD_CS_GPIO, 0));
     bool first_transfer = true;
-    while (len > 0) {
+    while (len > 0)
+    {
         const uint32_t pixel_count = len > LCD_MAX_PIXELS_PER_TRANSFER
             ? LCD_MAX_PIXELS_PER_TRANSFER
             : len;
-        for (uint32_t i = 0; i < pixel_count; ++i) {
-            const uint16_t color = data[i];
-            s_pixel_buffer[i * 2] = (uint8_t)(color >> 8);
-            s_pixel_buffer[i * 2 + 1] = (uint8_t)color;
-        }
 
-        spi_transaction_ext_t transaction = {0};
-        transaction.base.flags = SPI_TRANS_MODE_QIO;
-        if (first_transfer) {
-            transaction.base.cmd = 0x32;
-            transaction.base.addr = 0x003C00;
+        assert(s_transfers_pending < LCD_MAX_TRANSFERS);
+        spi_transaction_ext_t *transaction = &s_transfers[s_transfers_pending];
+        memset(transaction, 0, sizeof(*transaction));
+        transaction->base.flags = SPI_TRANS_MODE_QIO;
+        if (first_transfer)
+        {
+            // Memory write continue, after lcd_address_set's memory write.
+            transaction->base.cmd = 0x32;
+            transaction->base.addr = 0x003C00;
             first_transfer = false;
-        } else {
-            transaction.base.flags |= SPI_TRANS_VARIABLE_CMD |
-                                      SPI_TRANS_VARIABLE_ADDR |
-                                      SPI_TRANS_VARIABLE_DUMMY;
         }
-        transaction.base.tx_buffer = s_pixel_buffer;
-        transaction.base.length = pixel_count * 16;
-        ESP_ERROR_CHECK(spi_device_polling_transmit(s_spi, &transaction.base));
+        else
+        {
+            transaction->base.flags |= SPI_TRANS_VARIABLE_CMD |
+                                       SPI_TRANS_VARIABLE_ADDR |
+                                       SPI_TRANS_VARIABLE_DUMMY;
+        }
+        transaction->base.tx_buffer = data;
+        transaction->base.length = pixel_count * 16;
+        ESP_ERROR_CHECK(spi_device_queue_trans(s_spi, &transaction->base, portMAX_DELAY));
+        ++s_transfers_pending;
 
         data += pixel_count;
         len -= pixel_count;
     }
-    ESP_ERROR_CHECK(gpio_set_level(LCD_CS_GPIO, 1));
 }
 
-// Each chunk is byte-swapped into s_pixel_buffer before it is sent, so the CPU is busy
-// for the whole push: it can't go in the background.
-void lcd_push_colors_async(uint16_t *data, uint32_t len)
+void lcd_push_colors(uint16_t *data, uint32_t len)
 {
-    lcd_push_colors(data, len);
+    lcd_push_colors_async(data, len);
+    lcd_wait();
 }
 
 void lcd_wait(void)
 {
+    if (s_transfers_pending == 0)
+    {
+        return;
+    }
+    for (; s_transfers_pending > 0; --s_transfers_pending)
+    {
+        spi_transaction_t *result;
+        ESP_ERROR_CHECK(spi_device_get_trans_result(s_spi, &result, portMAX_DELAY));
+    }
+    ESP_ERROR_CHECK(gpio_set_level(LCD_CS_GPIO, 1));
 }
 
 void lcd_sleep(void)
 {
-    if (!s_initialized) {
+    if (!s_initialized)
+    {
         return;
     }
 
