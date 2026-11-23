@@ -73,12 +73,16 @@ static void scenes(sr_backbuffer_t* bb, sr_backbuffer_t* bitmap, sr_backbuffer_t
     test_text_overhang(bb, ox, oy);
     test_large_gradients(bb, ox, oy);
     test_polygons(bb, s, c, ox, oy);
+    // The teapot on threads, which splits its prepare (see prepare_meshes), at either size.
+    test_3d_teapot_prepare(bb, (uint32_t)degrees * 100u, ((degrees / 15) & 1) != 0, ox, oy, 2, &platform_run_parallel);
+    test_3d_teapot_draw(bb, &platform_run_parallel);
     if (banded)
     {
         test_3d_scene_prepare(bb, s, c, ox, oy, 2, &platform_run_parallel);
         test_3d_scene_draw(bb, &platform_run_parallel);
         return;
     }
+    test_3d_teapot(bb, (uint32_t)degrees * 100u, false, ox, oy);
     test_3d_scene(bb, s, c, ox, oy);
     static const uint16_t bands[] = { 1, 3, 8 };
     for (size_t b = 0; b < sizeof(bands) / sizeof(*bands); ++b)

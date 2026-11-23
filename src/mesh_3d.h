@@ -126,6 +126,25 @@ extern "C" {
 #define MESH_3D_DEBUG_CLIP 0
 #endif
 
+/**
+ *  How much of a mesh prepare_meshes() gives each thread: a mesh that costs at least twice
+ *  this (its positions plus its strips' vertices) and more than the other meshes prepared
+ *  with it together is split into parts of about this cost, up to MESH_3D_SPLIT_PARTS of
+ *  them, which the job runner's threads prepare at the same time. 0 never splits a mesh.
+ *  Default: 512.
+ */
+#ifndef MESH_3D_SPLIT_COST
+#define MESH_3D_SPLIT_COST 512
+#endif
+
+/**
+ *  The most parts prepare_meshes() splits a mesh into (see MESH_3D_SPLIT_COST), at least 2.
+ *  Default: 4.
+ */
+#ifndef MESH_3D_SPLIT_PARTS
+#define MESH_3D_SPLIT_PARTS 4
+#endif
+
 // ---------------------------------------------------------------------------------------
 
 /**
@@ -599,8 +618,12 @@ typedef struct
 /**
  *  Prepares meshes as prepare_mesh() would, one after another, but at the same time where run
  *  has the threads: each into a segment of the list of its own, with scratch memory of its
- *  own, so they are drawn in the order given, as they would be one at a time. Profiling
- *  builds (MESH_3D_PROFILE, MESH_3D_PROFILE_COUNTERS) always prepare on the calling thread.
+ *  own, so they are drawn in the order given, as they would be one at a time. A big mesh
+ *  (see MESH_3D_SPLIT_COST) is split, so that one mesh doesn't prepare on one thread while
+ *  the others wait: its positions are transformed a range at a time, then its strips are
+ *  prepared a range at a time, each into a segment of its own, in order, with the same
+ *  triangles in the same order as when it is prepared whole. Profiling builds
+ *  (MESH_3D_PROFILE, MESH_3D_PROFILE_COUNTERS) always prepare on the calling thread.
  *  @param list         the list to add to.
  *  @param backbuffer   the target pixmap (only its scissor and allocator are used here).
  *  @param z_buffer     the z-buffer the triangles will be depth tested against.
@@ -2086,8 +2109,8 @@ struct triangle_list_t
     triangle_list_segment_t* segments;  // The prepared meshes, in order.
     uint32_t segment_count;
     uint32_t segment_capacity;          // In segments.
-    uint32_t* job_order;                // prepare_meshes' instances, biggest first, then their costs.
-    size_t job_order_capacity;          // In bytes.
+    uint8_t* jobs;                      // prepare_meshes' jobs: their order, and the meshes it splits.
+    size_t jobs_capacity;               // In bytes.
     uint16_t bands;                     // How many bands each region's rows are split into (triangle_list_create's bands).
     uint16_t band_count;                // How many bands there are in all: bands for each region.
     int16_t band_y0;                    // The first row banded: the scissor's top at the first prepare_mesh.
@@ -2171,7 +2194,7 @@ void triangle_list_destroy(triangle_list_t* list)
         }
     }
     if (list->segments != NULL) { allocator.free(allocator.data, list->segments); }
-    if (list->job_order != NULL) { allocator.free(allocator.data, list->job_order); }
+    if (list->jobs != NULL) { allocator.free(allocator.data, list->jobs); }
     if (list->band_tops != NULL) { allocator.free(allocator.data, list->band_tops); }
     allocator.free(allocator.data, list);
 }
@@ -2275,7 +2298,7 @@ static uint8_t* triangle_list_reserve(const triangle_list_t* list, triangle_list
     return segment->data + segment->size;
 }
 
-// A segment's scratch for render_mesh_to, of at least size sr_fixed_t, or NULL.
+// A segment's scratch for mesh_3d_begin, of at least size sr_fixed_t, or NULL.
 static sr_fixed_t* triangle_list_scratch(const triangle_list_t* list, triangle_list_segment_t* segment, size_t size)
 {
     sr_fixed_t* scratch = (sr_fixed_t*)triangle_list_grow(list->allocator, segment->scratch, 0, &segment->scratch_capacity, sizeof(sr_fixed_t) * size, 0);
@@ -2547,9 +2570,9 @@ void draw_triangle_list(triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_r
     triangle_list_clear(list);
 }
 
-// render_mesh, or with a list prepare_mesh: the same work, except that the triangles go
-// into the list instead of being drawn. Inlined into both, so that each is compiled for its
-// own case.
+// The geometry stage (mesh_3d_geometry, then mesh_3d_emit) is render_mesh's, or with a list
+// prepare_mesh's: the same work, except that the triangles go into the list instead of being
+// drawn. Inlined into both, so that each is compiled for its own case.
 // Where a submesh's triangles go: drawn straight away (list NULL) or into a list's batch.
 typedef struct
 {
@@ -2764,14 +2787,14 @@ typedef struct
     mesh_3d_clip_t clip;
     const mesh_t* mesh;
     const sr_fixed_t* projected_positions;
-    const sr_fixed_t* normals;      // As lit (see render_mesh_to).
+    const sr_fixed_t* normals;      // As lit (see mesh_3d_begin).
     const light_t* light;
     const material_t* material;     // The submesh's.
     uint8_t outcodes;               // The planes some position of the mesh is outside of.
 } mesh_3d_clip_context_t;
 
 // A mesh's triangle that is outside one of the planes (outcode, a vertex's): its vertices
-// inside every plane assembled into their slots as render_mesh_to assembles them, so that
+// inside every plane assembled into their slots as emit_submesh assembles them, so that
 // the triangle's edges still meet its neighbours' (one outside a plane never survives the
 // clipping; one behind the near plane can't be projected), then clipped. assembled has
 // a bit for each slot that holds its vertex already; the function returns it updated. Not
@@ -2806,7 +2829,7 @@ static MESH_3D_NOINLINE uint8_t clip_mesh_triangle(const mesh_3d_clip_context_t*
 
 // A submesh's triangles, strip by strip: culled, their vertices assembled and emitted. With
 // clipping (a mesh with a position outside one of the planes), a triangle with a vertex
-// outside one is clipped first. Inlined twice: as it is into render_mesh_to for the meshes
+// outside one is clipped first. Inlined twice: as it is into mesh_3d_emit for the meshes
 // that need no clipping, which are most of them; with clipping, into
 // emit_submesh_clipped, so that the checks and the calls clipping takes don't slow down
 // the others (on the ESP32 the triangle loop with them in it was 7% slower, even for
@@ -2919,67 +2942,146 @@ static MESH_3D_NOINLINE void emit_submesh_clipped(const mesh_3d_clip_context_t* 
     emit_submesh(context, submesh, transformed_positions, draw, true);
 }
 
-static MESH_3D_ALWAYS_INLINE void render_mesh_to(const triangle_list_t* list, triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera_t* camera, const light_t* light, const mesh_t* mesh, const transform_t* model)
+// A mesh's geometry stage, in steps that prepare_meshes can also run a part at a time: the
+// mesh's transforms and light (mesh_3d_begin), then its positions
+// (mesh_3d_transform_positions), the bounds they give (mesh_3d_bound) and its normals
+// (mesh_3d_transform_normals), which its strips' triangles then use (mesh_3d_emit).
+typedef struct
 {
-    assert(backbuffer != NULL);
-    assert(z_buffer != NULL);
-    assert(z_buffer->width == backbuffer->width && z_buffer->height == backbuffer->height);
-    assert(camera != NULL);
-    assert(light != NULL);
-    assert(mesh != NULL);
-    assert(model != NULL);
+    const mesh_t* mesh;
+    transform_t modelview;              // Model space to view space.
+    light_t light;                      // As the normals are lit: in view space, or in model space if lit_normals are the mesh's own.
+    sr_fixed_t normal_matrix[3][3];     // If transform_normals: what transforms them into view space.
+    const sr_fixed_t* lit_normals;      // The normals as lit: transformed_normals, or the mesh's own.
+    sr_fixed_t* transformed_positions;  // View-space positions,
+    sr_fixed_t* projected_positions;    // projected positions ({ x, y, 1/z }, so the same size)
+    sr_fixed_t* transformed_normals;    // and view-space normals, back to back in the scratch.
+    uint32_t position_entries;          // Whole elements only. The counts are in 32 bits: a mesh can
+    uint32_t normal_entries;            // have enough vertices for the scratch sizes and offsets not to fit in 16.
+    sr_fixed_t near_z;                  // The near plane and the projection's scales, worked out once for the mesh.
+    sr_fixed_t scale_x;
+    sr_fixed_t scale_y;
+    int32_t left;                       // The pixels the mesh can touch, [left, right) x [top, bottom),
+    int32_t top;                        // brought in to just outside the scissor (mesh_3d_bound).
+    int32_t right;
+    int32_t bottom;
+    bool transform_normals;             // Whether the normals are transformed into transformed_normals,
+    bool renormalize;                   // and renormalised there.
+    uint8_t outcodes;                   // The planes some position is outside of (see clip_outcode).
+    uint16_t checked;                   // The scissor's sides the mesh's bounds cross.
+} mesh_3d_geometry_t;
 
-#if MESH_3D_PROFILE_COUNTERS
-    ++mesh_3d_profile_counters.meshes;
-#endif
+// Some of a mesh's projected positions' bounds, and how many of them are behind the near
+// plane (and so not projected).
+typedef struct
+{
+    sr_fixed_t min_x;
+    sr_fixed_t min_y;
+    sr_fixed_t max_x;
+    sr_fixed_t max_y;
+    uint32_t behind;
+} mesh_3d_bounds_t;
 
-    if (sr_scissor_is_empty(backbuffer)) { return; }
+// A place in a mesh's strips: a submesh, a strip in it and that strip's first vertex in it.
+// { submeshes_count, 0, 0 } is the end.
+typedef struct
+{
+    uint16_t submesh;
+    uint16_t strip;
+    uint16_t vertex;
+} mesh_3d_strip_cursor_t;
+
+// Starts a mesh's geometry: its modelview transform, the light as its normals will be lit and
+// its scratch (a segment's, or render_mesh's), or false if it has no positions or no scratch.
+static MESH_3D_ALWAYS_INLINE bool mesh_3d_begin(mesh_3d_geometry_t* geometry, const triangle_list_t* list, triangle_list_segment_t* segment, const sr_backbuffer_t* backbuffer, const camera_t* camera, const light_t* light, const mesh_t* mesh, const transform_t* model)
+{
+    geometry->mesh = mesh;
 
     // Model space to view space, and the light in view space, where the normals are lit.
-    transform_t modelview;
-    transform_multiply(&modelview, &camera->view, model);
-    light_t view_light = *light;
-    transform_direction(view_light.direction, &camera->view, light->direction);
-    normalize3(view_light.direction);
-    light = &view_light;
+    transform_multiply(&geometry->modelview, &camera->view, model);
+    geometry->light = *light;
+    transform_direction(geometry->light.direction, &camera->view, light->direction);
+    normalize3(geometry->light.direction);
 
-    interpolation_context_t context = { 0 };
-    context.z_buffer = z_buffer;
+    geometry->position_entries = (uint32_t)(mesh->position_count / MESH_3D_POSITION_SIZE) * MESH_3D_POSITION_SIZE;
+    geometry->normal_entries = (uint32_t)(mesh->normal_count / MESH_3D_NORMAL_SIZE) * MESH_3D_NORMAL_SIZE;
+    if (geometry->position_entries == 0) { return false; }
 
-    // Whole elements only. The counts are in 32 bits: a mesh can have enough vertices for
-    // the scratch sizes and offsets below not to fit in 16.
-    const uint32_t position_entries = (uint32_t)(mesh->position_count / MESH_3D_POSITION_SIZE) * MESH_3D_POSITION_SIZE;
-    const uint32_t normal_entries = (uint32_t)(mesh->normal_count / MESH_3D_NORMAL_SIZE) * MESH_3D_NORMAL_SIZE;
-    if (position_entries == 0) { return; }
+    // Trading off memory for speed: every triangle that shares a position or a normal reuses
+    // them. A segment has scratch of its own, so that meshes can be prepared at the same time.
+    const size_t scratch_size = (size_t)geometry->position_entries * 2 + geometry->normal_entries;
+    sr_fixed_t* scratch = segment != NULL ? triangle_list_scratch(list, segment, scratch_size) : mesh_scratch_reserve(scratch_size, backbuffer->allocator);
+    if (scratch == NULL) { return false; }
+    geometry->transformed_positions = scratch;
+    geometry->projected_positions = scratch + geometry->position_entries;
+    geometry->transformed_normals = geometry->projected_positions + geometry->position_entries;
 
-    // View-space positions, projected positions ({ x, y, 1/z }, so the same size) and
-    // view-space normals, back to back. Trading off memory for speed: every triangle that
-    // shares a position or a normal reuses them.
-    // A segment has scratch of its own, so that meshes can be prepared at the same time.
-    const size_t scratch_size = (size_t)position_entries * 2 + normal_entries;
-    sr_fixed_t* transformed_positions = segment != NULL ? triangle_list_scratch(list, segment, scratch_size) : mesh_scratch_reserve(scratch_size, backbuffer->allocator);
-    if (transformed_positions == NULL) { return; }
-    sr_fixed_t* projected_positions = transformed_positions + position_entries;
-    sr_fixed_t* transformed_normals = projected_positions + position_entries;
+    // A position behind the near plane is counted instead of projected.
+    assert(camera->projection.near > 0);
+    geometry->near_z = -camera->projection.near;
+    geometry->scale_x = camera_scale_x(camera);
+    geometry->scale_y = camera_scale_y(camera);
 
-    // Bounds of the projected positions
+    // The normals, as lighting needs them. A mesh whose materials are all unlit
+    // (MESH_3D_TEXTURE_REPLACE) needs none. Under a rotation and a uniform scale, the normal
+    // matrix is a rotation R, and (R n).L = n.(R^T L): the light goes into model space once,
+    // and the mesh's own normals are lit as they are, rather than each of them being
+    // transformed into view space. Otherwise each normal is transformed (and renormalised).
+    geometry->lit_normals = geometry->transformed_normals;
+    geometry->transform_normals = false;
+    geometry->renormalize = false;
+    bool lit = false;
+    for (uint16_t i = 0; i < mesh->submeshes_count && !lit; ++i)
+    {
+        const material_t* material = mesh->submeshes[i].material;
+        lit = material != NULL && !(material->diffuse_map != NULL && material->texture_blend == MESH_3D_TEXTURE_REPLACE);
+    }
+    if (lit)
+    {
+        const bool renormalize = normal_matrix(geometry->normal_matrix, &geometry->modelview);
+        // MESH_3D_DEBUG_STRIPS draws the view-space normals.
+        if (!renormalize && !MESH_3D_DEBUG_STRIPS)
+        {
+            // The columns of R are the rows of R^T.
+            sr_fixed_t (*normals)[3] = geometry->normal_matrix;
+            const sr_fixed_t L[3] = { geometry->light.direction[0], geometry->light.direction[1], geometry->light.direction[2] };
+            const sr_fixed_t column0[3] = { normals[0][0], normals[1][0], normals[2][0] };
+            const sr_fixed_t column1[3] = { normals[0][1], normals[1][1], normals[2][1] };
+            const sr_fixed_t column2[3] = { normals[0][2], normals[1][2], normals[2][2] };
+            geometry->light.direction[0] = transform_row(column0, L[0], L[1], L[2]);
+            geometry->light.direction[1] = transform_row(column1, L[0], L[1], L[2]);
+            geometry->light.direction[2] = transform_row(column2, L[0], L[1], L[2]);
+            normalize3(geometry->light.direction);
+            geometry->lit_normals = mesh->normals;
+        }
+        else
+        {
+            geometry->transform_normals = true;
+            geometry->renormalize = renormalize;
+        }
+    }
+    return true;
+}
+
+// Transforms and projects the positions from entry first up to end, and gives their bounds.
+static MESH_3D_ALWAYS_INLINE void mesh_3d_transform_positions(const mesh_3d_geometry_t* geometry, const camera_t* camera, uint32_t first, uint32_t end, mesh_3d_bounds_t* bounds)
+{
+    const sr_fixed_t* positions = geometry->mesh->positions;
+    sr_fixed_t* transformed_positions = geometry->transformed_positions;
+    sr_fixed_t* projected_positions = geometry->projected_positions;
+    const sr_fixed_t near_z = geometry->near_z;
+    const sr_fixed_t scale_x = geometry->scale_x;
+    const sr_fixed_t scale_y = geometry->scale_y;
     sr_fixed_t min_x = SR_FIXED_MAX;
     sr_fixed_t min_y = SR_FIXED_MAX;
     sr_fixed_t max_x = -SR_FIXED_MAX;
     sr_fixed_t max_y = -SR_FIXED_MAX;
-
-    // The near plane and the projection's scales, worked out once for the mesh. A position
-    // behind the near plane is counted (in behind) instead of projected.
-    assert(camera->projection.near > 0);
-    const sr_fixed_t near_z = -camera->projection.near;
-    const sr_fixed_t scale_x = camera_scale_x(camera);
-    const sr_fixed_t scale_y = camera_scale_y(camera);
     uint32_t behind = 0;
 
-    for (uint32_t i = 0; i < position_entries; i += MESH_3D_POSITION_SIZE)
+    for (uint32_t i = first; i < end; i += MESH_3D_POSITION_SIZE)
     {
         sr_fixed_t* T = &transformed_positions[i];
-        transform_point(T, &modelview, &mesh->positions[i]);
+        transform_point(T, &geometry->modelview, &positions[i]);
         sr_fixed_t* V = &projected_positions[i];
         if (T[2] > near_z)
         {
@@ -2995,8 +3097,44 @@ static MESH_3D_ALWAYS_INLINE void render_mesh_to(const triangle_list_t* list, tr
         if (V[1] < min_y) { min_y = V[1]; }
         if (V[1] > max_y) { max_y = V[1]; }
     }
+    bounds->min_x = min_x;
+    bounds->min_y = min_y;
+    bounds->max_x = max_x;
+    bounds->max_y = max_y;
+    bounds->behind = behind;
+}
+
+// Transforms the normals from entry first up to end into view space, if the mesh's lighting
+// needs them there.
+static MESH_3D_ALWAYS_INLINE void mesh_3d_transform_normals(const mesh_3d_geometry_t* geometry, uint32_t first, uint32_t end)
+{
+    if (!geometry->transform_normals) { return; }
+    const sr_fixed_t (*normals)[3] = geometry->normal_matrix;
+    const bool renormalize = geometry->renormalize;
+    for (uint32_t i = first; i < end; i += MESH_3D_NORMAL_SIZE)
+    {
+        sr_fixed_t* N = &geometry->transformed_normals[i];
+        const sr_fixed_t* n = &geometry->mesh->normals[i];
+        N[0] = transform_row(normals[0], n[0], n[1], n[2]);
+        N[1] = transform_row(normals[1], n[0], n[1], n[2]);
+        N[2] = transform_row(normals[2], n[0], n[1], n[2]);
+        if (renormalize) { normalize3(N); }
+    }
+}
+
+// Works out from all of a mesh's positions' bounds which planes its triangles may need
+// clipping against and which sides of the scissor they cross, or returns false if they
+// can't reach the scissor.
+static MESH_3D_ALWAYS_INLINE bool mesh_3d_bound(mesh_3d_geometry_t* geometry, sr_backbuffer_t* backbuffer, const mesh_3d_bounds_t* bounds)
+{
+    sr_fixed_t min_x = bounds->min_x;
+    sr_fixed_t min_y = bounds->min_y;
+    sr_fixed_t max_x = bounds->max_x;
+    sr_fixed_t max_y = bounds->max_y;
+    const uint32_t behind = bounds->behind;
+
     // Every position behind the near plane: nothing to draw.
-    if (behind * MESH_3D_POSITION_SIZE == position_entries) { return; }
+    if (behind * MESH_3D_POSITION_SIZE == geometry->position_entries) { return false; }
     // The planes some position is outside of (see clip_outcode): the near plane if one is
     // behind it, then the guard band's sides, from the bounds.
     uint8_t outcodes_any = behind != 0 ? MESH_3D_CLIP_NEAR : 0;
@@ -3004,6 +3142,7 @@ static MESH_3D_ALWAYS_INLINE void render_mesh_to(const triangle_list_t* list, tr
     if (max_x > MESH_3D_GUARD_BAND) { outcodes_any |= MESH_3D_CLIP_RIGHT; }
     if (min_y < -MESH_3D_GUARD_BAND) { outcodes_any |= MESH_3D_CLIP_TOP; }
     if (max_y > MESH_3D_GUARD_BAND) { outcodes_any |= MESH_3D_CLIP_BOTTOM; }
+    geometry->outcodes = outcodes_any;
 
     // With a position behind the near plane, the projected bounds say nothing about where
     // the clipped triangles go: take the whole scissor, clipped.
@@ -3020,9 +3159,9 @@ static MESH_3D_ALWAYS_INLINE void render_mesh_to(const triangle_list_t* list, tr
     int32_t top = SR_FIXED_TO_INT32(min_y);
     int32_t right = SR_FIXED_TO_INT32(SR_FIXED_CEILING(max_x));
     int32_t bottom = SR_FIXED_TO_INT32(SR_FIXED_CEILING(max_y));
-    if (left >= right || top >= bottom) { return; }
+    if (left >= right || top >= bottom) { return false; }
     // Nothing to draw if they are all outside the scissor
-    if (right <= backbuffer->scissor_x0 || left > backbuffer->scissor_x1 || bottom <= backbuffer->scissor_y0 || top > backbuffer->scissor_y1) { return; }
+    if (right <= backbuffer->scissor_x0 || left > backbuffer->scissor_x1 || bottom <= backbuffer->scissor_y0 || top > backbuffer->scissor_y1) { return false; }
 #if MESH_3D_PROFILE_COUNTERS
     ++mesh_3d_profile_counters.meshes_in_view;
 #endif
@@ -3033,76 +3172,86 @@ static MESH_3D_ALWAYS_INLINE void render_mesh_to(const triangle_list_t* list, tr
     if (top < backbuffer->scissor_y0 - 1) { top = backbuffer->scissor_y0 - 1; }
     if (right > backbuffer->scissor_x1 + 2) { right = backbuffer->scissor_x1 + 2; }
     if (bottom > backbuffer->scissor_y1 + 2) { bottom = backbuffer->scissor_y1 + 2; }
+    geometry->left = left;
+    geometry->top = top;
+    geometry->right = right;
+    geometry->bottom = bottom;
     // Update bounds check mask
-    uint16_t checked = sr_scissor_check_rect(backbuffer, (int16_t)left, (int16_t)top, (int16_t)(right - left), (int16_t)(bottom - top));
+    geometry->checked = sr_scissor_check_rect(backbuffer, (int16_t)left, (int16_t)top, (int16_t)(right - left), (int16_t)(bottom - top));
+    return true;
+}
 
-    // The normals, as lighting needs them. A mesh whose materials are all unlit
-    // (MESH_3D_TEXTURE_REPLACE) needs none. Under a rotation and a uniform scale, the normal
-    // matrix is a rotation R, and (R n).L = n.(R^T L): the light goes into model space once,
-    // and the mesh's own normals are lit as they are, rather than each of them being
-    // transformed into view space. Otherwise each normal is transformed (and renormalised).
-    const sr_fixed_t* lit_normals = transformed_normals;
-    light_t model_light;
-    bool lit = false;
-    for (uint16_t i = 0; i < mesh->submeshes_count && !lit; ++i)
-    {
-        const material_t* material = mesh->submeshes[i].material;
-        lit = material != NULL && !(material->diffuse_map != NULL && material->texture_blend == MESH_3D_TEXTURE_REPLACE);
-    }
-    if (lit)
-    {
-        sr_fixed_t normals[3][3];
-        const bool renormalize = normal_matrix(normals, &modelview);
-        // MESH_3D_DEBUG_STRIPS draws the view-space normals.
-        if (!renormalize && !MESH_3D_DEBUG_STRIPS)
-        {
-            // The columns of R are the rows of R^T.
-            const sr_fixed_t* L = light->direction;
-            const sr_fixed_t column0[3] = { normals[0][0], normals[1][0], normals[2][0] };
-            const sr_fixed_t column1[3] = { normals[0][1], normals[1][1], normals[2][1] };
-            const sr_fixed_t column2[3] = { normals[0][2], normals[1][2], normals[2][2] };
-            model_light = *light;
-            model_light.direction[0] = transform_row(column0, L[0], L[1], L[2]);
-            model_light.direction[1] = transform_row(column1, L[0], L[1], L[2]);
-            model_light.direction[2] = transform_row(column2, L[0], L[1], L[2]);
-            normalize3(model_light.direction);
-            light = &model_light;
-            lit_normals = mesh->normals;
-        }
-        else
-        {
-            for (uint32_t i = 0; i < normal_entries; i += MESH_3D_NORMAL_SIZE)
-            {
-                sr_fixed_t* N = &transformed_normals[i];
-                const sr_fixed_t* n = &mesh->normals[i];
-                N[0] = transform_row(normals[0], n[0], n[1], n[2]);
-                N[1] = transform_row(normals[1], n[0], n[1], n[2]);
-                N[2] = transform_row(normals[2], n[0], n[1], n[2]);
-                if (renormalize) { normalize3(N); }
-            }
-        }
-    }
+// The whole geometry stage up to the triangles, as render_mesh and prepare_mesh do it: false
+// if there is nothing to draw.
+static MESH_3D_ALWAYS_INLINE bool mesh_3d_geometry(mesh_3d_geometry_t* geometry, const triangle_list_t* list, triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, const z_buffer_t* z_buffer, const camera_t* camera, const light_t* light, const mesh_t* mesh, const transform_t* model)
+{
+    assert(backbuffer != NULL);
+    assert(z_buffer != NULL);
+    assert(z_buffer->width == backbuffer->width && z_buffer->height == backbuffer->height);
+    assert(camera != NULL);
+    assert(light != NULL);
+    assert(mesh != NULL);
+    assert(model != NULL);
+    SR_UNUSED(z_buffer);
+
+#if MESH_3D_PROFILE_COUNTERS
+    ++mesh_3d_profile_counters.meshes;
+#endif
+
+    if (sr_scissor_is_empty(backbuffer)) { return false; }
+    if (!mesh_3d_begin(geometry, list, segment, backbuffer, camera, light, mesh, model)) { return false; }
+    mesh_3d_bounds_t bounds;
+    mesh_3d_transform_positions(geometry, camera, 0, geometry->position_entries, &bounds);
+    if (!mesh_3d_bound(geometry, backbuffer, &bounds)) { return false; }
+    mesh_3d_transform_normals(geometry, 0, geometry->normal_entries);
 
 #if MESH_3D_PROFILE
-    if (mesh_3d_profile_stage == mesh_3d_profile_transform) { return; }
+    if (mesh_3d_profile_stage == mesh_3d_profile_transform) { return false; }
 #endif
+    return true;
+}
+
+// Emits a mesh's triangles from strip cursor from up to cursor to (drawn, or with a list into
+// a segment's batches, one for each submesh they cover), or returns false if the segment's
+// block can't grow to hold them.
+static MESH_3D_ALWAYS_INLINE bool mesh_3d_emit(const mesh_3d_geometry_t* geometry, const triangle_list_t* list, triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera_t* camera, mesh_3d_strip_cursor_t from, mesh_3d_strip_cursor_t to)
+{
+    const mesh_t* mesh = geometry->mesh;
+    interpolation_context_t context = { 0 };
+    context.z_buffer = z_buffer;
 
     mesh_3d_clip_context_t clip_context;
     clip_context.clip.camera = camera;
-    clip_context.clip.near_z = near_z;
-    clip_context.clip.scale_x = scale_x;
-    clip_context.clip.scale_y = scale_y;
+    clip_context.clip.near_z = geometry->near_z;
+    clip_context.clip.scale_x = geometry->scale_x;
+    clip_context.clip.scale_y = geometry->scale_y;
     clip_context.mesh = mesh;
-    clip_context.projected_positions = projected_positions;
-    clip_context.normals = lit_normals;
-    clip_context.light = light;
-    clip_context.outcodes = outcodes_any;
+    clip_context.projected_positions = geometry->projected_positions;
+    clip_context.normals = geometry->lit_normals;
+    clip_context.light = &geometry->light;
+    clip_context.outcodes = geometry->outcodes;
+    const uint16_t checked = geometry->checked;
 
-    for (uint16_t submesh_index = 0; submesh_index < mesh->submeshes_count; ++submesh_index)
+    for (uint32_t submesh_index = from.submesh; submesh_index < mesh->submeshes_count && (submesh_index < to.submesh || (submesh_index == to.submesh && to.strip != 0)); ++submesh_index)
     {
-        const submesh_t* submesh = &mesh->submeshes[submesh_index];
-        const material_t* material = submesh->material;
+        const submesh_t* whole = &mesh->submeshes[submesh_index];
+        const material_t* material = whole->material;
         if (material == NULL) { continue; }
+
+        // The submesh's strips from the cursors. A copy of the submesh field by field: copying
+        // the struct can call memcpy (ESP-IDF builds with -fno-builtin-memcpy).
+        const uint16_t first_strip = submesh_index == from.submesh ? from.strip : 0;
+        const uint16_t first_vertex = submesh_index == from.submesh ? from.vertex : 0;
+        const uint16_t end_strip = submesh_index == to.submesh ? to.strip : whole->strip_lengths_count;
+        const uint16_t end_vertex = submesh_index == to.submesh ? to.vertex : whole->strips_count;
+        if (first_strip >= end_strip) { continue; }
+        submesh_t part;
+        part.strips = whole->strips + first_vertex;
+        part.strips_count = (uint16_t)(end_vertex - first_vertex);
+        part.strip_lengths = whole->strip_lengths + first_strip;
+        part.strip_lengths_count = (uint16_t)(end_strip - first_strip);
+        part.material = material;
+        const submesh_t* submesh = &part;
         context.material = material;
 
         // The vertex size has to make sense for the scanline interpolator:
@@ -3129,7 +3278,7 @@ static MESH_3D_ALWAYS_INLINE void render_mesh_to(const triangle_list_t* list, tr
         if (list != NULL && draw)
         {
             uint8_t* room = triangle_list_reserve(list, segment, TRIANGLE_LIST_ALIGN(sizeof(triangle_list_batch_t)));
-            if (room == NULL) { return; }
+            if (room == NULL) { return false; }
             triangle_list_batch_t* batch = (triangle_list_batch_t*)room;
             batch->context = context;
             batch->interpolate_scanline = interpolate_scanline;
@@ -3145,13 +3294,13 @@ static MESH_3D_ALWAYS_INLINE void render_mesh_to(const triangle_list_t* list, tr
 
         if (clip_context.outcodes != 0)
         {
-            emit_submesh_clipped(&clip_context, submesh, transformed_positions, draw);
+            emit_submesh_clipped(&clip_context, submesh, geometry->transformed_positions, draw);
         }
         else
         {
             // A copy whose address isn't taken, so that it can live in registers.
             const mesh_3d_clip_context_t context_copy = clip_context;
-            emit_submesh(&context_copy, submesh, transformed_positions, draw, false);
+            emit_submesh(&context_copy, submesh, geometry->transformed_positions, draw, false);
         }
 
         if (list != NULL && draw)
@@ -3161,13 +3310,34 @@ static MESH_3D_ALWAYS_INLINE void render_mesh_to(const triangle_list_t* list, tr
             segment->size = batch->triangles == 0 ? batch_offset : TRIANGLE_LIST_ALIGN(segment->size);
         }
     }
+    return true;
+}
 
-    #if MESH_3D_DEBUG_STRIPS || MESH_3D_DEBUG_VERTICES || MESH_3D_DEBUG_CLIP
-    // Drawn straight away, so not when preparing.
-    if (list != NULL) { return; }
+// The cursors at the start and the end of a mesh's strips.
+static const mesh_3d_strip_cursor_t mesh_3d_strips_start = { 0, 0, 0 };
+static MESH_3D_ALWAYS_INLINE mesh_3d_strip_cursor_t mesh_3d_strips_end(const mesh_t* mesh)
+{
+    const mesh_3d_strip_cursor_t end = { mesh->submeshes_count, 0, 0 };
+    return end;
+}
+
+#if MESH_3D_DEBUG_STRIPS || MESH_3D_DEBUG_VERTICES || MESH_3D_DEBUG_CLIP
+// Draws render_mesh's debugging overlays for a mesh whose triangles it has drawn.
+static void render_mesh_debug(const mesh_3d_geometry_t* geometry, sr_backbuffer_t* backbuffer, const camera_t* camera)
+{
+    const mesh_t* mesh = geometry->mesh;
+    const sr_fixed_t* transformed_positions = geometry->transformed_positions;
+    const sr_fixed_t* projected_positions = geometry->projected_positions;
+    const sr_fixed_t* transformed_normals = geometry->transformed_normals;
+    const uint32_t position_entries = geometry->position_entries;
     const sr_font_t* debug_font = proggy_clean_8pt_7b();
     SR_UNUSED(debug_font);
-    #endif
+    SR_UNUSED(mesh);
+    SR_UNUSED(transformed_positions);
+    SR_UNUSED(projected_positions);
+    SR_UNUSED(transformed_normals);
+    SR_UNUSED(position_entries);
+    SR_UNUSED(camera);
 
     #if MESH_3D_DEBUG_STRIPS
     for (uint16_t submesh_index = 0; submesh_index < mesh->submeshes_count; ++submesh_index)
@@ -3204,8 +3374,8 @@ static MESH_3D_ALWAYS_INLINE void render_mesh_to(const triangle_list_t* list, tr
                         (V0[2] + V1[2] + V2[2]) / 3
                     };
                     sr_fixed_t VN[3] = { V[0] + N0[0], V[1] + N0[1], V[2] + N0[2] };
-                    camera_project_point(V, camera, clip_context.clip.scale_x, clip_context.clip.scale_y, V);
-                    camera_project_point(VN, camera, clip_context.clip.scale_x, clip_context.clip.scale_y, VN);
+                    camera_project_point(V, camera, geometry->scale_x, geometry->scale_y, V);
+                    camera_project_point(VN, camera, geometry->scale_x, geometry->scale_y, VN);
 
                     int16_t x0 = SR_FIXED_TO_INT32(V[0]);
                     int16_t y0 = SR_FIXED_TO_INT32(V[1]);
@@ -3244,8 +3414,22 @@ static MESH_3D_ALWAYS_INLINE void render_mesh_to(const triangle_list_t* list, tr
     #endif
 
     #if MESH_3D_DEBUG_CLIP
-    sr_draw_rect(backbuffer, SR_CLIP_CHECKED_NONE, (int16_t)left, (int16_t)top, (int16_t)(right - left), (int16_t)(bottom - top), SR_PIXEL_CYAN);
+    sr_draw_rect(backbuffer, SR_CLIP_CHECKED_NONE, (int16_t)geometry->left, (int16_t)geometry->top, (int16_t)(geometry->right - geometry->left), (int16_t)(geometry->bottom - geometry->top), SR_PIXEL_CYAN);
     #endif
+}
+#endif
+
+// Renders a mesh straight into a backbuffer that doesn't record (or into a band of one that
+// does, as it is replayed).
+static void render_mesh_to(sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera_t* camera, const light_t* light, const mesh_t* mesh, const transform_t* model)
+{
+    mesh_3d_geometry_t geometry;
+    if (!mesh_3d_geometry(&geometry, NULL, NULL, backbuffer, z_buffer, camera, light, mesh, model)) { return; }
+    if (!mesh_3d_emit(&geometry, NULL, NULL, backbuffer, z_buffer, camera, mesh_3d_strips_start, mesh_3d_strips_end(mesh))) { return; }
+#if MESH_3D_DEBUG_STRIPS || MESH_3D_DEBUG_VERTICES || MESH_3D_DEBUG_CLIP
+    // Drawn straight away, so not when preparing.
+    render_mesh_debug(&geometry, backbuffer, camera);
+#endif
 }
 
 // render_mesh into a backbuffer that records: what it records.
@@ -3262,7 +3446,7 @@ typedef struct
 static void render_mesh_recorded(sr_backbuffer_t* backbuffer, const void* data)
 {
     const render_mesh_recorded_t* recorded = (const render_mesh_recorded_t*)data;
-    render_mesh_to(NULL, NULL, backbuffer, recorded->z_buffer, &recorded->camera, &recorded->light, recorded->mesh, &recorded->model);
+    render_mesh_to(backbuffer, recorded->z_buffer, &recorded->camera, &recorded->light, recorded->mesh, &recorded->model);
 }
 
 void render_mesh(sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera_t* camera, const light_t* light, const mesh_t* mesh, const transform_t* model)
@@ -3279,7 +3463,24 @@ void render_mesh(sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera
         sr_draw_callback(backbuffer, backbuffer->scissor_y0, backbuffer->scissor_y1, &render_mesh_recorded, &recorded, sizeof(recorded));
         return;
     }
-    render_mesh_to(NULL, NULL, backbuffer, z_buffer, camera, light, mesh, model);
+    render_mesh_to(backbuffer, z_buffer, camera, light, mesh, model);
+}
+
+
+// Emits a mesh's triangles from one strip cursor to another into a segment: one copy of the
+// triangle loop for every way of preparing a mesh, whole or a part at a time, so that a
+// scene that does both doesn't run two of them through the instruction cache.
+static MESH_3D_NOINLINE void prepare_mesh_emit(const mesh_3d_geometry_t* geometry, const triangle_list_t* list, triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera_t* camera, mesh_3d_strip_cursor_t from, mesh_3d_strip_cursor_t to)
+{
+    mesh_3d_emit(geometry, list, segment, backbuffer, z_buffer, camera, from, to);
+}
+
+// Prepares a whole mesh into a segment, as render_mesh would draw it.
+static void prepare_mesh_to(const triangle_list_t* list, triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera_t* camera, const light_t* light, const mesh_t* mesh, const transform_t* model)
+{
+    mesh_3d_geometry_t geometry;
+    if (!mesh_3d_geometry(&geometry, list, segment, backbuffer, z_buffer, camera, light, mesh, model)) { return; }
+    prepare_mesh_emit(&geometry, list, segment, backbuffer, z_buffer, camera, mesh_3d_strips_start, mesh_3d_strips_end(mesh));
 }
 
 void prepare_mesh(triangle_list_t* list, sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera_t* camera, const light_t* light, const mesh_t* mesh, const transform_t* model)
@@ -3288,8 +3489,27 @@ void prepare_mesh(triangle_list_t* list, sr_backbuffer_t* backbuffer, z_buffer_t
     if (sr_scissor_is_empty(backbuffer)) { return; }
     triangle_list_segment_t* segment = triangle_list_add_segments(list, backbuffer, 1);
     if (segment == NULL) { return; }
-    render_mesh_to(list, segment, backbuffer, z_buffer, camera, light, mesh, model);
+    prepare_mesh_to(list, segment, backbuffer, z_buffer, camera, light, mesh, model);
 }
+
+#if MESH_3D_SPLIT_PARTS < 2
+#error MESH_3D_SPLIT_PARTS must be at least 2 (set MESH_3D_SPLIT_COST to 0 not to split meshes)
+#endif
+
+// A mesh prepare_meshes splits into parts, so that the threads share it: its geometry, which
+// the parts share, worked out in two runs of jobs. The first transforms its positions (and
+// normals) a range at a time, giving each range's bounds; the second emits its strips a
+// range at a time, each into a segment of its own, in order, so that the triangles are drawn
+// in the order they would be if it were prepared whole.
+typedef struct
+{
+    mesh_3d_geometry_t geometry;
+    uint32_t segment;                   // Its first part's segment, from the first prepare_meshes added.
+    uint32_t parts;
+    bool visible;                       // Whether its triangles can reach the scissor (after the first run).
+    mesh_3d_strip_cursor_t cuts[MESH_3D_SPLIT_PARTS + 1]; // Where each part's strips start, then the end.
+    mesh_3d_bounds_t bounds[MESH_3D_SPLIT_PARTS];         // Each part's positions' bounds.
+} prepare_meshes_split_t;
 
 typedef struct
 {
@@ -3300,7 +3520,11 @@ typedef struct
     const camera_t* camera;
     const light_t* light;
     const mesh_instance_t* instances;
-    const uint32_t* order;              // The instance each job prepares, or NULL for job i, instance i.
+    uint32_t count;                     // How many instances there are.
+    const uint32_t* order;              // What each job prepares (see prepare_meshes_job), or NULL for job i, instance i.
+    const uint32_t* segment_of;         // Each instance's (first) segment, or NULL for instance i, segment i.
+    const uint32_t* transforms;         // What each transforming job transforms: split * MESH_3D_SPLIT_PARTS + part.
+    prepare_meshes_split_t* splits;
 } prepare_meshes_t;
 
 // Roughly how long a mesh takes to prepare: its positions and its strips' vertices.
@@ -3311,13 +3535,86 @@ static uint32_t prepare_meshes_cost(const mesh_t* mesh)
     return cost;
 }
 
-// Prepares one instance into its own segment (an sr_job_t).
+// How many parts prepare_meshes splits a mesh of the given cost into, when the other meshes
+// it prepares with it cost others: one for every MESH_3D_SPLIT_COST, up to
+// MESH_3D_SPLIT_PARTS, or 1 (not split) below twice that cost. A mesh that costs no more than
+// the others together isn't split either: on two threads, one can prepare it while the other
+// prepares them, and splitting it would only add its overhead (test_3d_scene, whose Crash is
+// about half its cost, prepared 6% slower on the ESP32 with Crash split).
+static uint32_t prepare_meshes_parts(uint32_t cost, uint32_t others)
+{
+    if (cost <= others) { return 1; }
+    uint32_t parts = MESH_3D_SPLIT_COST > 0 ? cost / MESH_3D_SPLIT_COST : 1;
+    if (parts > MESH_3D_SPLIT_PARTS) { parts = MESH_3D_SPLIT_PARTS; }
+    return parts >= 2 ? parts : 1;
+}
+
+// Cuts a mesh's strips into parts of about the same number of vertices, at strips' starts.
+static void prepare_meshes_cut(const mesh_t* mesh, uint32_t parts, mesh_3d_strip_cursor_t* cuts)
+{
+    uint32_t total = 0;
+    for (uint16_t s = 0; s < mesh->submeshes_count; ++s) { total += mesh->submeshes[s].strips_count; }
+    cuts[0] = mesh_3d_strips_start;
+    uint32_t part = 1;
+    uint32_t before = 0;                // Vertices in the submeshes before this one.
+    for (uint16_t s = 0; s < mesh->submeshes_count && part < parts; ++s)
+    {
+        const submesh_t* submesh = &mesh->submeshes[s];
+        uint32_t vertex = 0;
+        for (uint16_t strip = 0; strip < submesh->strip_lengths_count && part < parts; ++strip)
+        {
+            // A part ends before the first strip that starts at or past its share.
+            while (part < parts && before + vertex >= total * part / parts)
+            {
+                cuts[part].submesh = s;
+                cuts[part].strip = strip;
+                cuts[part].vertex = (uint16_t)vertex;
+                ++part;
+            }
+            vertex += submesh->strip_lengths[strip];
+        }
+        before += submesh->strips_count;
+    }
+    // Any parts left over are empty.
+    for (; part <= parts; ++part) { cuts[part] = mesh_3d_strips_end(mesh); }
+}
+
+// Transforms one range of a split mesh's positions and normals (an sr_job_t, the first run).
+static void prepare_meshes_transform_job(void* data, uint32_t job)
+{
+    const prepare_meshes_t* prepare = (const prepare_meshes_t*)data;
+    const uint32_t code = prepare->transforms[job];
+    prepare_meshes_split_t* split = &prepare->splits[code / MESH_3D_SPLIT_PARTS];
+    const uint32_t part = code % MESH_3D_SPLIT_PARTS;
+    const mesh_3d_geometry_t* geometry = &split->geometry;
+    const uint32_t positions = geometry->position_entries / MESH_3D_POSITION_SIZE;
+    const uint32_t normals = geometry->normal_entries / MESH_3D_NORMAL_SIZE;
+    mesh_3d_transform_positions(geometry, prepare->camera, positions * part / split->parts * MESH_3D_POSITION_SIZE,
+        positions * (part + 1) / split->parts * MESH_3D_POSITION_SIZE, &split->bounds[part]);
+    mesh_3d_transform_normals(geometry, normals * part / split->parts * MESH_3D_NORMAL_SIZE, normals * (part + 1) / split->parts * MESH_3D_NORMAL_SIZE);
+}
+
+// Prepares an instance whole into its own segment, or one part of a split one into its part's
+// (an sr_job_t, the second run): the job's code is the instance's index, or count +
+// split * MESH_3D_SPLIT_PARTS + part.
 static void prepare_meshes_job(void* data, uint32_t job)
 {
     const prepare_meshes_t* prepare = (const prepare_meshes_t*)data;
-    const uint32_t index = prepare->order != NULL ? prepare->order[job] : job;
-    const mesh_instance_t* instance = &prepare->instances[index];
-    render_mesh_to(prepare->list, &prepare->segments[index], prepare->backbuffer, prepare->z_buffer, prepare->camera, prepare->light, instance->mesh, &instance->model);
+    const uint32_t code = prepare->order != NULL ? prepare->order[job] : job;
+    if (code < prepare->count)
+    {
+        const mesh_instance_t* instance = &prepare->instances[code];
+        triangle_list_segment_t* segment = &prepare->segments[prepare->segment_of != NULL ? prepare->segment_of[code] : code];
+        prepare_mesh_to(prepare->list, segment, prepare->backbuffer, prepare->z_buffer, prepare->camera, prepare->light, instance->mesh, &instance->model);
+    }
+    else
+    {
+        const prepare_meshes_split_t* split = &prepare->splits[(code - prepare->count) / MESH_3D_SPLIT_PARTS];
+        const uint32_t part = (code - prepare->count) % MESH_3D_SPLIT_PARTS;
+        if (!split->visible) { return; }
+        prepare_mesh_emit(&split->geometry, prepare->list, &prepare->segments[split->segment + part], prepare->backbuffer, prepare->z_buffer, prepare->camera,
+            split->cuts[part], split->cuts[part + 1]);
+    }
 }
 
 void prepare_meshes(triangle_list_t* list, sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera_t* camera, const light_t* light, const mesh_instance_t* instances, uint32_t count, sr_run_parallel_t run)
@@ -3331,40 +3628,151 @@ void prepare_meshes(triangle_list_t* list, sr_backbuffer_t* backbuffer, z_buffer
     run = NULL;
 #endif
 
-    // A segment for each instance, added before any of them is prepared (so that adding them
-    // can't move the others), in the instances' order.
-    triangle_list_segment_t* segments = triangle_list_add_segments(list, backbuffer, count);
-    if (segments == NULL) { return; }
-    prepare_meshes_t prepare = { list, segments, backbuffer, z_buffer, camera, light, instances, NULL };
-    if (run != NULL)
+    if (run == NULL)
     {
-        // Biggest first, so that the threads finish together rather than one of them taking
-        // a big mesh last. The order the jobs run in doesn't matter otherwise, as each has a
-        // segment of its own. An insertion sort, which is stable: O(n^2) in the worst case
-        // (instances given smallest first), O(n) when they're nearly in order. For test_3d_scene's
-        // 29 instances that is at most 406 comparisons of costs worked out once each, about
-        // 10 us on the ESP32 against a prepare of nearly 5 ms; a scene of thousands of instances
-        // would want a sort in O(n log n) instead.
-        uint32_t* order = (uint32_t*)triangle_list_grow(list->allocator, list->job_order, 0, &list->job_order_capacity, sizeof(uint32_t) * 2 * (size_t)count, sizeof(uint32_t) * 128);
-        if (order != NULL)
+        // One after another, each into its own segment, added before any of them is prepared
+        // (so that adding them can't move the others), in the instances' order.
+        triangle_list_segment_t* segments = triangle_list_add_segments(list, backbuffer, count);
+        if (segments == NULL) { return; }
+        for (uint32_t i = 0; i < count; ++i) { prepare_mesh_to(list, &segments[i], backbuffer, z_buffer, camera, light, instances[i].mesh, &instances[i].model); }
+        return;
+    }
+
+    // Which meshes are split (one that costs more than the others together, of which there is
+    // at most one, so that it doesn't keep one thread busy while the others run out of work)
+    // and into how many parts, each of which takes a segment and a job.
+    uint32_t total_cost = 0;
+    for (uint32_t i = 0; i < count; ++i) { total_cost += prepare_meshes_cost(instances[i].mesh); }
+    uint32_t split_count = 0;
+    uint32_t split_parts = 0;
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        const uint32_t mesh_cost = prepare_meshes_cost(instances[i].mesh);
+        const uint32_t parts = prepare_meshes_parts(mesh_cost, total_cost - mesh_cost);
+        if (parts > 1)
         {
-            list->job_order = order;
-            uint32_t* cost = order + count;
-            for (uint32_t i = 0; i < count; ++i)
-            {
-                cost[i] = prepare_meshes_cost(instances[i].mesh);
-                uint32_t j = i;
-                for (; j > 0 && cost[order[j - 1]] < cost[i]; --j) { order[j] = order[j - 1]; }
-                order[j] = i;
-            }
-            prepare.order = order;
+            ++split_count;
+            split_parts += parts;
         }
-        run(&prepare_meshes_job, &prepare, count);
     }
-    else
+    const uint32_t jobs = count - split_count + split_parts;
+
+    // The jobs' memory: their order and costs, each instance's segment, the transforming jobs
+    // and the split meshes.
+    const size_t order_bytes = TRIANGLE_LIST_ALIGN(sizeof(uint32_t) * ((size_t)jobs * 2 + count + split_parts));
+    const size_t bytes = order_bytes + sizeof(prepare_meshes_split_t) * split_count;
+    uint8_t* memory = (uint8_t*)triangle_list_grow(list->allocator, list->jobs, 0, &list->jobs_capacity, bytes, 512);
+
+    // A segment for each job, added before any of them is prepared (so that adding them can't
+    // move the others), in the instances' order and each split instance's parts in order. With
+    // no room to order or split them, the instances whole, in the order given.
+    triangle_list_segment_t* segments = triangle_list_add_segments(list, backbuffer, memory != NULL ? jobs : count);
+    if (segments == NULL) { return; }
+    prepare_meshes_t prepare = { list, segments, backbuffer, z_buffer, camera, light, instances, count, NULL, NULL, NULL, NULL };
+    if (memory == NULL)
     {
-        for (uint32_t i = 0; i < count; ++i) { prepare_meshes_job(&prepare, i); }
+        run(&prepare_meshes_job, &prepare, count);
+        return;
     }
+    list->jobs = memory;
+    uint32_t* order = (uint32_t*)memory;
+    uint32_t* cost = order + jobs;
+    uint32_t* segment_of = cost + jobs;
+    uint32_t* transforms = segment_of + count;
+    prepare_meshes_split_t* splits = (prepare_meshes_split_t*)(memory + order_bytes);
+    prepare.order = order;
+    prepare.segment_of = segment_of;
+    prepare.transforms = transforms;
+    prepare.splits = splits;
+
+    // Biggest first, so that the threads finish together rather than one of them taking a big
+    // job last. The order the jobs run in doesn't matter otherwise, as each has a segment of
+    // its own. An insertion sort, which is stable: O(n^2) in the worst case (jobs given
+    // smallest first), O(n) when they're nearly in order. For test_3d_scene's 29 instances
+    // that is at most 406 comparisons of costs, about 10 us on the ESP32
+    // against a prepare of nearly 5 ms; a scene of thousands of instances would want a sort
+    // in O(n log n) instead.
+    uint32_t job = 0;
+    uint32_t segment = 0;
+    uint32_t split_index = 0;
+    uint32_t transform = 0;
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        const mesh_t* mesh = instances[i].mesh;
+        const uint32_t mesh_cost = prepare_meshes_cost(mesh);
+        const uint32_t parts = prepare_meshes_parts(mesh_cost, total_cost - mesh_cost);
+        segment_of[i] = segment;
+        uint32_t codes[MESH_3D_SPLIT_PARTS];
+        uint32_t costs[MESH_3D_SPLIT_PARTS];
+        if (parts == 1)
+        {
+            codes[0] = i;
+            costs[0] = mesh_cost;
+        }
+        else
+        {
+            // Started here, on this thread: its transforms, light and scratch (in its first
+            // part's segment), then where its parts' strips start.
+            prepare_meshes_split_t* split = &splits[split_index];
+            split->segment = segment;
+            split->parts = parts;
+            split->visible = mesh_3d_begin(&split->geometry, list, &segments[segment], backbuffer, camera, light, mesh, &instances[i].model);
+            prepare_meshes_cut(mesh, parts, split->cuts);
+            for (uint32_t k = 0; k < parts; ++k)
+            {
+                codes[k] = count + split_index * MESH_3D_SPLIT_PARTS + k;
+                // A part's cost: its strips' vertices, as its positions are transformed first.
+                uint32_t part_cost = 0;
+                for (uint32_t s = split->cuts[k].submesh; s <= split->cuts[k + 1].submesh && s < mesh->submeshes_count; ++s)
+                {
+                    const uint32_t first = s == split->cuts[k].submesh ? split->cuts[k].vertex : 0;
+                    const uint32_t end = s == split->cuts[k + 1].submesh ? split->cuts[k + 1].vertex : mesh->submeshes[s].strips_count;
+                    part_cost += end > first ? end - first : 0;
+                }
+                costs[k] = part_cost;
+                if (split->visible) { transforms[transform++] = split_index * MESH_3D_SPLIT_PARTS + k; }
+            }
+            ++split_index;
+        }
+        segment += parts;
+        for (uint32_t k = 0; k < parts; ++k, ++job)
+        {
+            cost[job] = costs[k];
+            uint32_t j = job;
+            for (; j > 0 && cost[j - 1] < costs[k]; --j)
+            {
+                order[j] = order[j - 1];
+                cost[j] = cost[j - 1];
+            }
+            order[j] = codes[k];
+            cost[j] = costs[k];
+        }
+    }
+
+    // The split meshes' positions and normals, then from their bounds whether each can reach
+    // the scissor, and how.
+    if (transform > 0)
+    {
+        run(&prepare_meshes_transform_job, &prepare, transform);
+        for (uint32_t s = 0; s < split_count; ++s)
+        {
+            prepare_meshes_split_t* split = &splits[s];
+            if (!split->visible) { continue; }
+            mesh_3d_bounds_t bounds = split->bounds[0];
+            for (uint32_t k = 1; k < split->parts; ++k)
+            {
+                const mesh_3d_bounds_t* part = &split->bounds[k];
+                if (part->min_x < bounds.min_x) { bounds.min_x = part->min_x; }
+                if (part->min_y < bounds.min_y) { bounds.min_y = part->min_y; }
+                if (part->max_x > bounds.max_x) { bounds.max_x = part->max_x; }
+                if (part->max_y > bounds.max_y) { bounds.max_y = part->max_y; }
+                bounds.behind += part->behind;
+            }
+            split->visible = mesh_3d_bound(&split->geometry, backbuffer, &bounds);
+        }
+    }
+
+    run(&prepare_meshes_job, &prepare, jobs);
 }
 
 #endif // MESH_3D_IMPLEMENTATION
