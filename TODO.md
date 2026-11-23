@@ -157,6 +157,7 @@ Locals and loop counters are 32-bit; 8- and 16-bit types are for storage and the
 - **DONE** (4686366) 1:1 bitmap blits a source byte at a time: `-O2` had turned the Duff's-device loops into jumps with the mask on the stack (483 → 256 µs).
 - **DONE** (b43c706) Divide the triangle gradients by one reciprocal of the area instead of two 64-bit divisions per attribute (the divisions turned out to cost only about 60 cycles each).
 - **DONE** (5084ec6) Hot rasteriser code in IRAM on the T-Display-S3-AMOLED (`SR_HOT_SECTION`, about 3 KB). The flag is set for that board only, the only one it was tried on.
+- **TODO** (optional) Hot rasteriser code in IRAM on the T-Display-S3 too (`-DSR_HOT_SECTION=\".iram1.sr_hot\"` in its env): its 109 KB frame buffer leaves about 156 KB of internal RAM free, so it has room the AMOLED board barely has. Untried; time it with the perf suite against the build without it.
 - **WONTDO** More code in IRAM, such as the unlit test-only scanline: about 13 KB crashed the board at boot (it shares internal RAM with the 257 KB frame buffer), for about 1% each time.
 - **WONTDO** Specialise `sr_interpolate_dda_pair` for each attribute count: the extra 4.5 KB of code made small triangles 11–33% slower.
 - **DONE** (f3bfb5c) Step the edges in locals (field by field: a struct copy is a `memcpy` call under ESP-IDF) and pass over the attributes once per row (19% less per row with 6 attributes).
