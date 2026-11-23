@@ -35,7 +35,7 @@ void platform_log(const char* text)
 static struct
 {
     pthread_t threads[POOL_MAX_WORKERS];
-    int workers;                    // -1 until started
+    int32_t workers;                    // -1 until started
     dispatch_semaphore_t start;
     dispatch_semaphore_t done;
     sr_job_t job;
@@ -71,7 +71,7 @@ static void pool_start(void)
     if (pool.workers >= 0) { return; }
     pool.start = dispatch_semaphore_create(0);
     pool.done = dispatch_semaphore_create(0);
-    long workers = sysconf(_SC_NPROCESSORS_ONLN) - 1;
+    int32_t workers = (int32_t)sysconf(_SC_NPROCESSORS_ONLN) - 1;
     if (workers > POOL_MAX_WORKERS) { workers = POOL_MAX_WORKERS; }
     for (pool.workers = 0; pool.workers < workers; ++pool.workers)
     {
@@ -93,8 +93,8 @@ void platform_run_parallel(sr_job_t job, void* data, uint32_t count)
     pool.count = count;
     atomic_store(&pool.next, 0);
     // Wake no more workers than there are jobs for, beside this thread's.
-    const int woken = count > 1 ? ((uint32_t)pool.workers < count - 1 ? pool.workers : (int)(count - 1)) : 0;
-    for (int i = 0; i < woken; ++i) { dispatch_semaphore_signal(pool.start); }
+    const int32_t woken = count > 1 ? ((uint32_t)pool.workers < count - 1 ? pool.workers : (int32_t)(count - 1)) : 0;
+    for (int32_t i = 0; i < woken; ++i) { dispatch_semaphore_signal(pool.start); }
     pool_work();
-    for (int i = 0; i < woken; ++i) { dispatch_semaphore_wait(pool.done, DISPATCH_TIME_FOREVER); }
+    for (int32_t i = 0; i < woken; ++i) { dispatch_semaphore_wait(pool.done, DISPATCH_TIME_FOREVER); }
 }

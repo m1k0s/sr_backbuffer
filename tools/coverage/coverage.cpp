@@ -48,7 +48,7 @@ static void send(sr_display_t* display, const sr_pixel_t* pixels, int32_t pitch,
 
 // banded: drawn into a banded display's backbuffer, which records, so the 3D scene's list is
 // drawn once a frame (each prepare would empty or replace the list the last one recorded).
-static void scenes(sr_backbuffer_t* bb, sr_backbuffer_t* bitmap, sr_backbuffer_t* pixmap, int degrees, sr_fixed_t ox, sr_fixed_t oy, bool banded = false)
+static void scenes(sr_backbuffer_t* bb, sr_backbuffer_t* bitmap, sr_backbuffer_t* pixmap, int32_t degrees, sr_fixed_t ox, sr_fixed_t oy, bool banded = false)
 {
     static const sr_font_t* (*const fonts[])(void) = { free_mono_9pt_7b, free_mono_12pt_7b, free_sans_9pt_7b, free_serif_9pt_7b, geebeeyay_8x8, minogram_6x10, noto_sans_regular_9pt_7b, org_01, pico_pixel, proggy_clean_8pt_7b };
     sr_fixed_t s, c;
@@ -107,9 +107,9 @@ int main(void)
     sr_backbuffer_t* pixmap = sr_pixmap_create(gear_width + 4, gear_height + 4, NULL, a, a);
     pixmap->transparent = SR_PIXEL_MAGENTA;
     sr_clear(pixmap, pixmap->transparent);
-    for (int y = 1; y <= 3; ++y)
+    for (int32_t y = 1; y <= 3; ++y)
     {
-        for (int x = 1; x <= 3; ++x)
+        for (int32_t x = 1; x <= 3; ++x)
         {
             sr_draw_image(pixmap, SR_CLIP_CHECKED_ALL, (int16_t)x, (int16_t)y, bitmap->width, bitmap->height, bitmap, (x == 2 && y == 2) ? SR_PIXEL_CYAN : SR_PIXEL_BLACK);
         }
@@ -118,8 +118,8 @@ int main(void)
     test_fixed();
 
     // Every scene, at angles all the way round and pans near and far, in the app's scissor.
-    static const int pans[][2] = { { 0, 0 }, { 60, 0 }, { -60, 0 }, { 0, 40 }, { 0, -40 }, { 300, 0 }, { -300, 0 }, { 0, 200 }, { 0, -110 }, { -250, -500 }, { 600, 300 } };
-    for (int degrees = 0; degrees < 360; degrees += 15)
+    static const int32_t pans[][2] = { { 0, 0 }, { 60, 0 }, { -60, 0 }, { 0, 40 }, { 0, -40 }, { 300, 0 }, { -300, 0 }, { 0, 200 }, { 0, -110 }, { -250, -500 }, { 600, 300 } };
+    for (int32_t degrees = 0; degrees < 360; degrees += 15)
     {
         for (size_t p = 0; p < sizeof(pans) / sizeof(*pans); ++p)
         {
@@ -133,7 +133,7 @@ int main(void)
     {
         sr_scissor_reset(bb);
         sr_scissor(bb, scissors[k][0], scissors[k][1], scissors[k][2], scissors[k][3]);
-        for (int degrees = 0; degrees < 360; degrees += 45)
+        for (int32_t degrees = 0; degrees < 360; degrees += 45)
         {
             scenes(bb, bitmap, pixmap, degrees, 0, 0);
         }
@@ -148,7 +148,7 @@ int main(void)
         sr_display_t* banded = sr_display_create(536, 240, band_rows[r], a, NULL, &send, NULL, a);
         sr_backbuffer_t* rb = banded->backbuffer;
         sr_scissor(rb, 16, 16, 536 - 32, 240 - 32);
-        for (int degrees = 0; degrees < 360; degrees += 45)
+        for (int32_t degrees = 0; degrees < 360; degrees += 45)
         {
             for (size_t p = 0; p < 3; ++p)
             {
@@ -161,10 +161,10 @@ int main(void)
 
     // The Nuklear demo, with the mouse moved and clicked across the screen.
     test_nuklear_setup(proggy_clean_8pt_7b());
-    for (int frame = 0; frame < 400; ++frame)
+    for (int32_t frame = 0; frame < 400; ++frame)
     {
-        const int x = 16 + (frame * 37) % 504;
-        const int y = 16 + (frame * 23) % 208;
+        const int32_t x = 16 + (frame * 37) % 504;
+        const int32_t y = 16 + (frame * 23) % 208;
         nk_input_begin(&nk_ctx);
         nk_input_motion(&nk_ctx, x, y);
         nk_input_button(&nk_ctx, NK_BUTTON_LEFT, x, y, (frame & 1) != 0);

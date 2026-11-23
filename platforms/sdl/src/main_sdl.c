@@ -50,7 +50,7 @@ void platform_log(const char* text)
 static struct
 {
     SDL_Thread* threads[PLATFORM_MAX_WORKERS];
-    int workers;                    // -1 until started
+    int32_t workers;                    // -1 until started
     SDL_sem* start;
     SDL_sem* done;
     SDL_atomic_t quit;
@@ -90,9 +90,9 @@ static void pool_start(void)
     pool.start = SDL_CreateSemaphore(0);
     pool.done = SDL_CreateSemaphore(0);
     if (pool.start == NULL || pool.done == NULL) { return; }
-    int workers = SDL_GetCPUCount() - 1;
+    int32_t workers = SDL_GetCPUCount() - 1;
     if (workers > PLATFORM_MAX_WORKERS) { workers = PLATFORM_MAX_WORKERS; }
-    for (int i = 0; i < workers; ++i)
+    for (int32_t i = 0; i < workers; ++i)
     {
         pool.threads[i] = SDL_CreateThread(&pool_worker, "sr_worker", NULL);
         if (pool.threads[i] == NULL) { break; }
@@ -104,8 +104,8 @@ static void pool_stop(void)
 {
     if (pool.workers <= 0) { return; }
     SDL_AtomicSet(&pool.quit, 1);
-    for (int i = 0; i < pool.workers; ++i) { SDL_SemPost(pool.start); }
-    for (int i = 0; i < pool.workers; ++i) { SDL_WaitThread(pool.threads[i], NULL); }
+    for (int32_t i = 0; i < pool.workers; ++i) { SDL_SemPost(pool.start); }
+    for (int32_t i = 0; i < pool.workers; ++i) { SDL_WaitThread(pool.threads[i], NULL); }
     pool.workers = 0;
 }
 
@@ -123,10 +123,10 @@ void platform_run_parallel(sr_job_t job, void* data, uint32_t count)
     pool.count = count;
     SDL_AtomicSet(&pool.next, 0);
     // Wake no more workers than there are jobs for, beside this thread's.
-    const int woken = count > 1 ? ((uint32_t)pool.workers < count - 1 ? pool.workers : (int)(count - 1)) : 0;
-    for (int i = 0; i < woken; ++i) { SDL_SemPost(pool.start); }
+    const int32_t woken = count > 1 ? ((uint32_t)pool.workers < count - 1 ? pool.workers : (int32_t)(count - 1)) : 0;
+    for (int32_t i = 0; i < woken; ++i) { SDL_SemPost(pool.start); }
     pool_work();
-    for (int i = 0; i < woken; ++i) { SDL_SemWait(pool.done); }
+    for (int32_t i = 0; i < woken; ++i) { SDL_SemWait(pool.done); }
 }
 
 bool platform_button_pressed(uint8_t button)
@@ -144,21 +144,21 @@ bool platform_button_pressed(uint8_t button)
     return SDL_GetKeyboardState(NULL)[scancodes[button]] != 0;
 }
 
-static int nk_sdl_handle_event(struct nk_context* ctx, SDL_Window* window, SDL_Event *evt)
+static bool nk_sdl_handle_event(struct nk_context* ctx, SDL_Window* window, SDL_Event *evt)
 {
     /* optional grabbing behavior */
     if (ctx->input.mouse.grab) {
         SDL_SetRelativeMouseMode(SDL_TRUE);
         ctx->input.mouse.grab = 0;
     } else if (ctx->input.mouse.ungrab) {
-        int x = (int)ctx->input.mouse.prev.x, y = (int)ctx->input.mouse.prev.y;
+        int32_t x = (int32_t)ctx->input.mouse.prev.x, y = (int32_t)ctx->input.mouse.prev.y;
         SDL_SetRelativeMouseMode(SDL_FALSE);
         SDL_WarpMouseInWindow(window, x, y);
         ctx->input.mouse.ungrab = 0;
     }
     if (evt->type == SDL_KEYUP || evt->type == SDL_KEYDOWN) {
         /* key events */
-        int down = evt->type == SDL_KEYDOWN;
+        nk_bool down = evt->type == SDL_KEYDOWN;
         const Uint8* state = SDL_GetKeyboardState(0);
         SDL_Keycode sym = evt->key.keysym.sym;
         if (sym == SDLK_RSHIFT || sym == SDLK_LSHIFT)
@@ -207,12 +207,12 @@ static int nk_sdl_handle_event(struct nk_context* ctx, SDL_Window* window, SDL_E
             if (state[SDL_SCANCODE_LCTRL])
                 nk_input_key(ctx, NK_KEY_TEXT_WORD_RIGHT, down);
             else nk_input_key(ctx, NK_KEY_RIGHT, down);
-        } else return 0;
-        return 1;
+        } else return false;
+        return true;
     } else if (evt->type == SDL_MOUSEBUTTONDOWN || evt->type == SDL_MOUSEBUTTONUP) {
         /* mouse button */
-        int down = evt->type == SDL_MOUSEBUTTONDOWN;
-        const int x = evt->button.x, y = evt->button.y;
+        nk_bool down = evt->type == SDL_MOUSEBUTTONDOWN;
+        const int32_t x = evt->button.x, y = evt->button.y;
         if (evt->button.button == SDL_BUTTON_LEFT) {
             if (evt->button.clicks > 1)
                 nk_input_button(ctx, NK_BUTTON_DOUBLE, x, y, down);
@@ -221,26 +221,26 @@ static int nk_sdl_handle_event(struct nk_context* ctx, SDL_Window* window, SDL_E
             nk_input_button(ctx, NK_BUTTON_MIDDLE, x, y, down);
         else if (evt->button.button == SDL_BUTTON_RIGHT)
             nk_input_button(ctx, NK_BUTTON_RIGHT, x, y, down);
-        return 1;
+        return true;
     } else if (evt->type == SDL_MOUSEMOTION) {
         /* mouse motion */
         if (ctx->input.mouse.grabbed) {
-            int x = (int)ctx->input.mouse.prev.x, y = (int)ctx->input.mouse.prev.y;
+            int32_t x = (int32_t)ctx->input.mouse.prev.x, y = (int32_t)ctx->input.mouse.prev.y;
             nk_input_motion(ctx, x + evt->motion.xrel, y + evt->motion.yrel);
         } else nk_input_motion(ctx, evt->motion.x, evt->motion.y);
-        return 1;
+        return true;
     } else if (evt->type == SDL_TEXTINPUT) {
         /* text input */
         nk_glyph glyph;
         memcpy(glyph, evt->text.text, NK_UTF_SIZE);
         nk_input_glyph(ctx, glyph);
-        return 1;
+        return true;
     } else if (evt->type == SDL_MOUSEWHEEL) {
         /* mouse wheel */
         nk_input_scroll(ctx,nk_vec2((float)evt->wheel.x,(float)evt->wheel.y));
-        return 1;
+        return true;
     }
-    return 0;
+    return false;
 }
 
 /* Feed this frame's SDL events to Nuklear. Returns true when the app should quit. */

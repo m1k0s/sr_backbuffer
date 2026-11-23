@@ -123,7 +123,7 @@ void lcd_init(void)
     };
 
     // Initialize the screen multiple times to prevent initialization failure
-    int n = 3;
+    int32_t n = 3;
     while (n--)
     {
         for (uint32_t i = 0; i < sizeof(rm67162_init) / sizeof(lcd_cmd_t); i++)
