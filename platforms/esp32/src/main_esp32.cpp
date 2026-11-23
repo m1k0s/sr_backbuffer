@@ -117,6 +117,19 @@ bool platform_button_pressed(uint8_t button)
     }
 }
 
+void platform_clipboard_set(const char* text, uint32_t length)
+{
+    SR_UNUSED(text);
+    SR_UNUSED(length);
+}
+
+const char* platform_clipboard_get(uint32_t* length)
+{
+    assert(length != NULL);
+    *length = 0;
+    return NULL;
+}
+
 void setup()
 {
     app_setup();

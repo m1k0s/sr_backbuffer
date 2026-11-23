@@ -151,7 +151,8 @@ void test_arcs(sr_backbuffer_t* backbuffer, sr_fixed_t angle, sr_fixed_t ox, sr_
     int32_t cy = (backbuffer->height - 1) / 2;
     cx += SR_FIXED_TO_INT32(ox);
     cy += SR_FIXED_TO_INT32(oy);
-    uint32_t checked = sr_scissor_check_rect(backbuffer, cx - 90, cy - 90, 90 * 2, 90 * 2);
+    // A radius of 90 reaches 90 pixels either side of the centre: 181 across.
+    uint32_t checked = sr_scissor_check_rect(backbuffer, cx - 90, cy - 90, 90 * 2 + 1, 90 * 2 + 1);
     sr_fill_arc(backbuffer, checked, cx, cy, 90, angle, angle + SR_INT32_TO_FIXED(30), SR_PIXEL_CYAN);
     sr_draw_arc(backbuffer, checked, cx, cy, 90, angle - SR_INT32_TO_FIXED(15), angle + SR_INT32_TO_FIXED(30 + 15), SR_PIXEL_MAGENTA);
 }

@@ -1652,6 +1652,7 @@ struct sr_display_t
 
     sr_backbuffer_t* bands[2];              ///< The library's: for a banded display, the band pixmaps the frame is drawn into a band at a time, taking turns.
     uint8_t next_band;                      ///< The library's: the band pixmap the next band is drawn into.
+    uint32_t pixel_capacity;                ///< The library's: how many bytes of pixels the backbuffer's buffer, or each band pixmap's, has room for (see sr_display_resize).
 };
 
 /**
@@ -1690,6 +1691,24 @@ struct sr_display_t
  *  allocated in that case).
  */
 sr_display_t* sr_display_create(uint16_t width, uint16_t height, uint16_t band_rows, sr_allocator_t pixel_allocator, sr_display_destroy_t destroy, sr_display_send_t send, sr_display_wait_t wait, sr_allocator_t allocator);
+
+/**
+ *  Change the size of a display's frames, between frames (a desktop window's, say): wait
+ *  for what it is sending, then give its backbuffer, and a banded display's band pixmaps and
+ *  recording, the new size. display->backbuffer stays the same backbuffer, with its pixels
+ *  undefined (and a banded display's recording discarded) and its scissor reset to all of
+ *  it. A display stays whole-frame or banded, whatever the size: a banded display's last
+ *  band can have fewer rows, and one shorter than a band has a single band.
+ *  Buffers only grow: one that has to grows to the larger of what the new size needs and
+ *  twice what it had, and keeps its memory when the display shrinks, so that a window being
+ *  resized allocates now and then rather than on every change.
+ *  @param display  the display.
+ *  @param width    the new width in pixels.
+ *  @param height   the new height in pixels.
+ *  @return true if the display has the new size; false if an allocation failed, which leaves
+ *  it as it was.
+ */
+bool sr_display_resize(sr_display_t* display, uint16_t width, uint16_t height);
 
 /**
  *  Destroy & de-allocate the supplied display: wait for what it is sending, free its own data
@@ -2682,6 +2701,7 @@ struct sr_recorder_t
     uint32_t capacity;
     sr_recorder_band_t* bands;
     uint16_t band_count;
+    uint16_t band_capacity;             // How many bands has room for (sr_display_resize keeps them).
     uint16_t band_rows;
     uint32_t aa_color;                  // The offset of the last sr_aa_pixel_t copied, or SR_RECORD_NONE.
     bool overflowed;                    // Whether a call didn't fit.
@@ -3137,7 +3157,7 @@ static void sr_recorder_destroy(sr_recorder_t* recorder)
     if (recorder->data != NULL) { allocator.free(allocator.data, recorder->data); }
     if (recorder->bands != NULL)
     {
-        for (uint32_t band = 0; band < recorder->band_count; ++band)
+        for (uint32_t band = 0; band < recorder->band_capacity; ++band)
         {
             if (recorder->bands[band].calls != NULL) { allocator.free(allocator.data, recorder->bands[band].calls); }
         }
@@ -3176,6 +3196,7 @@ static sr_backbuffer_t* sr_recording_create(uint16_t w, uint16_t h, uint16_t ban
     recorder->capacity = 0;
     recorder->bands = bands;
     recorder->band_count = band_count;
+    recorder->band_capacity = band_count;
     recorder->band_rows = band_rows;
     recorder->aa_color = SR_RECORD_NONE;
     recorder->overflowed = false;
@@ -6932,6 +6953,7 @@ sr_display_t* sr_display_create(uint16_t width, uint16_t height, uint16_t band_r
     display->bands[0] = NULL;
     display->bands[1] = NULL;
     display->next_band = 0;
+    display->pixel_capacity = (uint32_t)(sizeof(sr_pixel_t) * width * (band_rows == 0 ? height : band_rows));
 
     bool created;
     if (band_rows == 0)
@@ -6952,6 +6974,116 @@ sr_display_t* sr_display_create(uint16_t width, uint16_t height, uint16_t band_r
         return NULL;
     }
     return display;
+}
+
+// Gives one of a display's pixmaps (its backbuffer, or a band pixmap) a new size, its buffer
+// holding rows rows, and buffer as its buffer if it isn't NULL.
+static void sr_display_resize_pixmap(sr_backbuffer_t* pixmap, uint16_t width, uint16_t height, uint16_t rows, uint8_t* buffer)
+{
+    if (buffer != NULL)
+    {
+        pixmap->backbuffer_allocator.free(pixmap->backbuffer_allocator.data, pixmap->buffer);
+        pixmap->buffer = buffer;
+    }
+    pixmap->width = width;
+    pixmap->height = height;
+    pixmap->pitch = (uint16_t)(sizeof(sr_pixel_t) * width);
+    pixmap->band_first_row = 0;
+    pixmap->band_row_count = rows == height ? 0 : rows;
+    sr_scissor_reset(pixmap);
+}
+
+bool sr_display_resize(sr_display_t* display, uint16_t width, uint16_t height)
+{
+    assert(display != NULL);
+    assert(width > 0 && height > 0);
+    // The pitch has to fit in an int16_t (see sr_pixmap_create_band).
+    assert(sizeof(sr_pixel_t) * width < (1 << (sizeof(int16_t) * 8 - 1)));
+    sr_backbuffer_t* backbuffer = display->backbuffer;
+    assert(backbuffer != NULL);
+
+    // What is being sent is read from the buffers: wait for all of it, a banded display's last
+    // band included.
+    if (display->wait != NULL) { display->wait(display); }
+
+    // First everything that can fail, so that a failure leaves the display as it was.
+    const bool banded = display->band_rows != 0;
+    const uint16_t rows = !banded || display->band_rows > height ? height : display->band_rows;
+    sr_backbuffer_t* pixmaps[2] = { banded ? display->bands[0] : backbuffer, banded ? display->bands[1] : NULL };
+    const uint32_t pixmap_count = banded ? 2 : 1;
+    sr_allocator_t pixel_allocator = pixmaps[0]->backbuffer_allocator;
+    const uint32_t needed = (uint32_t)(sizeof(sr_pixel_t) * width * rows);
+    uint32_t capacity = display->pixel_capacity;
+    uint8_t* buffers[2] = { NULL, NULL };
+    if (needed > capacity)
+    {
+        capacity = needed > 2 * capacity ? needed : 2 * capacity;
+        for (uint32_t i = 0; i < pixmap_count; ++i)
+        {
+            buffers[i] = (uint8_t*)pixel_allocator.allocate(pixel_allocator.data, capacity);
+            if (buffers[i] == NULL)
+            {
+                for (uint32_t j = 0; j < i; ++j) { pixel_allocator.free(pixel_allocator.data, buffers[j]); }
+                return false;
+            }
+        }
+    }
+    sr_recorder_t* recorder = backbuffer->recorder;
+    const uint32_t band_count = (uint32_t)((height + rows - 1) / rows);
+    sr_recorder_band_t* bands = NULL;
+    uint32_t band_capacity = 0;
+    if (banded && band_count > recorder->band_capacity)
+    {
+        band_capacity = band_count > 2u * recorder->band_capacity ? band_count : 2u * recorder->band_capacity;
+        if (band_capacity > UINT16_MAX) { band_capacity = UINT16_MAX; }
+        bands = (sr_recorder_band_t*)recorder->allocator.allocate(recorder->allocator.data, sizeof(sr_recorder_band_t) * band_capacity);
+        if (bands == NULL)
+        {
+            for (uint32_t i = 0; i < pixmap_count; ++i)
+            {
+                if (buffers[i] != NULL) { pixel_allocator.free(pixel_allocator.data, buffers[i]); }
+            }
+            return false;
+        }
+    }
+
+    for (uint32_t i = 0; i < pixmap_count; ++i)
+    {
+        sr_display_resize_pixmap(pixmaps[i], width, height, rows, buffers[i]);
+    }
+    display->pixel_capacity = capacity;
+    if (banded)
+    {
+        if (bands != NULL)
+        {
+            // The bands it had keep their calls' memory; the new ones start empty.
+            for (uint32_t band = 0; band < band_capacity; ++band)
+            {
+                if (band < recorder->band_capacity)
+                {
+                    bands[band] = recorder->bands[band];
+                }
+                else
+                {
+                    bands[band].calls = NULL;
+                    bands[band].count = 0;
+                    bands[band].capacity = 0;
+                }
+            }
+            recorder->allocator.free(recorder->allocator.data, recorder->bands);
+            recorder->bands = bands;
+            recorder->band_capacity = (uint16_t)band_capacity;
+        }
+        recorder->band_count = (uint16_t)band_count;
+        recorder->band_rows = rows;
+        backbuffer->width = width;
+        backbuffer->height = height;
+        backbuffer->pitch = (uint16_t)(sizeof(sr_pixel_t) * width);
+        sr_recording_reset(backbuffer);
+        sr_scissor_reset(backbuffer);
+        display->next_band = 0;
+    }
+    return true;
 }
 
 void sr_display_destroy(sr_display_t* display)
@@ -6989,7 +7121,7 @@ void sr_display_present(sr_display_t* display)
         // Move the band pixmap to the band: its buffer now holds rows y0 on (its pixels are
         // left as they were, for the replay to draw over), and its scissor, which never
         // reaches past them, starts out as all of them.
-        assert(band->band_row_count == display->band_rows);
+        assert(band->band_row_count == (display->band_rows < backbuffer->height ? display->band_rows : 0));
         band->band_first_row = (int16_t)y0;
         sr_scissor_reset(band);
         sr_recording_replay(backbuffer, band);

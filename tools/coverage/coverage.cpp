@@ -159,6 +159,26 @@ int main(void)
         sr_display_destroy(banded);
     }
 
+    // Displays resized between frames (as a desktop window's are), whole-frame and banded:
+    // growing, shrinking, and shorter than a band.
+    static const uint16_t sizes[][2] = { { 640, 300 }, { 320, 200 }, { 536, 20 }, { 900, 500 }, { 536, 240 } };
+    for (size_t r = 0; r < 2; ++r)
+    {
+        sr_display_t* resized = sr_display_create(536, 240, r == 0 ? 0 : 32, a, NULL, &send, NULL, a);
+        for (size_t k = 0; k < sizeof(sizes) / sizeof(*sizes); ++k)
+        {
+            sr_display_resize(resized, sizes[k][0], sizes[k][1]);
+            sr_backbuffer_t* rb = resized->backbuffer;
+            sr_scissor(rb, 16, 16, (int16_t)(rb->width - 32), (int16_t)(rb->height - 32));
+            for (int32_t degrees = 0; degrees < 360; degrees += 90)
+            {
+                scenes(rb, bitmap, pixmap, degrees, 0, 0, r != 0);
+                sr_display_present(resized);
+            }
+        }
+        sr_display_destroy(resized);
+    }
+
     // The Nuklear demo, with the mouse moved and clicked across the screen.
     test_nuklear_setup(proggy_clean_8pt_7b());
     for (int32_t frame = 0; frame < 400; ++frame)

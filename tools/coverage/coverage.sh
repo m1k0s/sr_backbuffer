@@ -4,7 +4,7 @@
 #
 #   tools/coverage/coverage.sh [configuration ...]
 #
-# Builds the driver (coverage.cpp) in each configuration (all of them by default: sdl, esp32,
+# Builds the driver (coverage.cpp) in each configuration (all of them by default: macos, esp32,
 # pixel888, rasterizer0, rasterizer2, profile), runs them at the same time, then prints each
 # one's llvm-cov report and, merged across them, the lines covered, the functions none runs
 # and the uncovered stretches inside the rest (report.py). Everything goes to
@@ -24,7 +24,7 @@ cov=$(xcrun --find llvm-cov)
 flags_of()
 {
     case $1 in
-        sdl) echo "-DSR_PIXEL_565 -DMESH_3D_PERSPECTIVE_CORRECTION=1" ;;
+        macos) echo "-DSR_PIXEL_565 -DMESH_3D_PERSPECTIVE_CORRECTION=1" ;;
         esp32) echo "-DSR_PIXEL_565_SWAP16 -DMESH_3D_PERSPECTIVE_CORRECTION=0" ;;
         pixel888) echo "-DSR_PIXEL_888" ;;
         rasterizer0) echo "-DSR_PIXEL_565 -DSR_TRIANGLE_RASTERIZER=0" ;;
@@ -34,11 +34,11 @@ flags_of()
     esac
 }
 
-configurations=${*:-sdl esp32 pixel888 rasterizer0 rasterizer2 profile}
+configurations=${*:-macos esp32 pixel888 rasterizer0 rasterizer2 profile}
 sources="$repo/src/sr_backbuffer_implementation.c $repo/src/fonts.c $repo/src/tests.c $repo/src/tests_fixed.c
     $repo/src/tests_3d.c $repo/src/tests_3d_scene.c $repo/src/tests_3d_teapot.c $repo/src/tests_perf.c $repo/src/tests_nuklear_backend.c $repo/src/crash.c
     $repo/src/cube.c $repo/src/buckyball.c $repo/src/utah_teapot.c $repo/lib/nuklear/nuklear_backbuffer.c $repo/external/Nuklear-4.13.4/demo/demo.c
-    $here/platform_host.c"
+    $here/platform_host.c $repo/platforms/posix/platform_posix.c"
 headers="$repo/lib/backbuffer/sr_backbuffer.h $repo/src/mesh_3d.h"
 
 for configuration in $configurations; do
@@ -46,7 +46,7 @@ for configuration in $configurations; do
     rm -rf "$out"
     mkdir -p "$out"
     common="-O1 -g -fprofile-instr-generate -fcoverage-mapping -I$repo/src -I$repo/lib/backbuffer -I$repo/lib/nuklear
-        -I$repo/external/Nuklear-4.13.4 -I$repo/platforms/sdl/src $(flags_of $configuration)"
+        -I$repo/external/Nuklear-4.13.4 -I$repo/platforms/macos/src $(flags_of $configuration)"
     echo "building $configuration"
     for source in $sources; do
         "$clang" -std=gnu99 -c $common -o "$out/$(basename "$source" .c).o" "$source"

@@ -1,0 +1,752 @@
+// The macOS platform layer for the test app (src/app.cpp), on AppKit alone: the entry point
+// and its loop, a window whose view shows the display's frames, keyboard and mouse input, and
+// the buttons. The clock and the thread pool are platforms/posix/platform_posix.c's.
+//
+// main() runs the loop itself, as the ESP32's loop() does: it takes the events AppKit has
+// queued (with SCREEN_VSYNC, waiting until the view's display link has fired since the last
+// frame), then draws a frame with app_loop. The display (sr_display_create) sends each frame,
+// or each band of it, into an IOSurface of 32-bit pixels (converted from 565 ones unless the
+// build is SR_PIXEL_888), and once its last row is in, a layer in the view shows that surface.
+// The surface goes to the window server as it is: a CGImage was copied when the layer was
+// given it, which took 2.6 ms of a frame on an M3 Pro (1280x720), against 0.45 ms to convert
+// it from 565.
+//
+// The pixel size (SCREEN_PIXEL_SIZE, then the View menu's Command-1 to 4) is how many screen
+// pixels across each backbuffer pixel takes. SCREEN_RESIZE picks what resizing the window does:
+// - SCREEN_RESIZE_FIXED: the backbuffer keeps its size, and the layer shows it at the largest
+//   whole number of screen pixels per pixel that fits the window (or smoothly down, if even 1
+//   doesn't), centred, so its pixels are square and evenly sized; the pixel size sizes the
+//   window.
+// - SCREEN_RESIZE_FOLLOW: the backbuffer takes the window's size divided by the pixel size
+//   (sr_display_resize, between frames), shown at the pixel size; the pixel size changes the
+//   backbuffer's size, not the window's.
+#import <Cocoa/Cocoa.h>
+#import <IOSurface/IOSurface.h>
+#import <QuartzCore/QuartzCore.h>
+#include <stdio.h>
+#include <string.h>
+#include "platform.h"
+#include "config.h"
+
+static const bool vsync = SCREEN_VSYNC != 0;
+static const bool follow = SCREEN_RESIZE == SCREEN_RESIZE_FOLLOW;
+static bool quit_requested = false;     // the window was closed or the app told to quit
+static bool frame_due = false;          // the display link has fired since the last frame
+static bool buttons[PLATFORM_BUTTON_COUNT];
+
+// Converts a row of the backbuffer's pixels to the surfaces' (BGRA in memory: 0xAARRGGBB as
+// little-endian 32-bit pixels), opaque. 565 channels are widened by repeating their top bits,
+// so that white stays white.
+static void convert_row(uint32_t* out, const sr_pixel_t* in, uint32_t width)
+{
+    for (uint32_t i = 0; i < width; ++i)
+    {
+#if defined(SR_PIXEL_888)
+        out[i] = 0xff000000u | in[i];
+#else
+        const uint32_t p = SR_PIXEL_FIX_BYTE_ORDER(in[i]);
+        const uint32_t r = (p >> 11) & 0x1f;
+        const uint32_t g = (p >> 5) & 0x3f;
+        const uint32_t b = p & 0x1f;
+        out[i] = 0xff000000u | ((r << 3 | r >> 2) << 16) | ((g << 2 | g >> 4) << 8) | (b << 3 | b >> 2);
+#endif
+    }
+}
+
+// How many surfaces a view cycles through. The window server holds on to a surface for a
+// while after the layer is given the next: on an M3 Pro at 120 Hz, with three, all those not
+// on screen were still in use at the start of 1% of frames drawn in step with the refresh and
+// 15% of frames drawn as fast as they could be; with four, never.
+#define VIEW_SURFACES 4
+
+// The display's view, which is also its data (sr_display_t::data). Each frame goes into a
+// surface the window server isn't using, so that it never shows a frame half drawn.
+@interface BackbufferView : NSView <NSMenuItemValidation>
+{
+    uint32_t width;                     // the backbuffer's size
+    uint32_t height;
+    uint32_t target_width;              // the size it should have (SCREEN_RESIZE_FOLLOW), from layoutImage
+    uint32_t target_height;
+    IOSurfaceRef surfaces[VIEW_SURFACES];
+    uint32_t surface_width;             // the surfaces' size: at least the backbuffer's
+    uint32_t surface_height;
+    uint32_t surface;                   // the one on screen, or being sent into
+    bool frame_started;                 // part of the frame has been sent into it
+    CALayer* image;                     // shows the surfaces, laid out by layoutImage
+    NSRect image_rect;                  // where, in the view's points (top down)
+    uint32_t pixel_size;                // screen pixels per backbuffer pixel the window was sized for
+    NSEventModifierFlags modifiers;     // the last flagsChanged's
+}
+@property (nonatomic, strong) CADisplayLink* display_link;
+- (void)applySize:(sr_display_t*)display;
+@end
+
+// The app's delegate, which turns closing the window or quitting into quit_requested, so
+// that main() can tear the app down, and fires frames from the display link.
+@interface AppDelegate : NSObject <NSApplicationDelegate, NSWindowDelegate>
+@end
+
+static AppDelegate* app_delegate = nil;
+static sr_display_t* app_display = NULL;   // the display platform_display_create made, and its view
+static BackbufferView* app_view = nil;
+
+// A frame: the display's new size first, if the window's has changed (SCREEN_RESIZE_FOLLOW).
+static void run_frame(void)
+{
+    if (follow && app_display != NULL)
+    {
+        [app_view applySize:app_display];
+    }
+    app_loop();
+}
+
+// Ends main()'s wait for events (see pump_events) with an event that only does that.
+static void wake_main_loop(void)
+{
+    [NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0] atStart:NO];
+}
+
+@implementation AppDelegate
+
+// Quitting can come from outside an event main() is handed (the Dock's Quit, for one), and
+// while the window is minimised the display link doesn't fire, so wake main() to see it.
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication*)sender
+{
+    SR_UNUSED(sender);
+    quit_requested = true;
+    wake_main_loop();
+    return NSTerminateCancel;
+}
+
+- (BOOL)windowShouldClose:(NSWindow*)sender
+{
+    SR_UNUSED(sender);
+    quit_requested = true;
+    wake_main_loop();
+    return NO;
+}
+
+- (void)windowDidResignKey:(NSNotification*)notification
+{
+    SR_UNUSED(notification);
+    // Keys that go up in another app's window never reach this one.
+    memset(buttons, 0, sizeof(buttons));
+}
+
+- (void)tick:(CADisplayLink*)link
+{
+    SR_UNUSED(link);
+    // While the window is being resized AppKit runs a loop of its own, and main()'s waits
+    // until it ends; keep drawing from here meanwhile.
+    if ([[[NSRunLoop currentRunLoop] currentMode] isEqualToString:NSEventTrackingRunLoopMode])
+    {
+        run_frame();
+        return;
+    }
+    if (vsync && !frame_due)
+    {
+        frame_due = true;
+        wake_main_loop();
+    }
+}
+
+@end
+
+@implementation BackbufferView
+
+- (instancetype)initWithWidth:(uint32_t)w height:(uint32_t)h
+{
+    self = [super initWithFrame:NSMakeRect(0, 0, w, h)];
+    if (self == nil)
+    {
+        return nil;
+    }
+    width = w;
+    height = h;
+    target_width = w;
+    target_height = h;
+    [self createSurfacesWidth:w height:h];
+
+    pixel_size = SCREEN_PIXEL_SIZE;
+
+    self.wantsLayer = YES;
+    self.layerContentsRedrawPolicy = NSViewLayerContentsRedrawNever;
+    self.layer.backgroundColor = CGColorGetConstantColor(kCGColorBlack);
+    image = [CALayer layer];
+    image.contentsGravity = kCAGravityResize;
+    image.magnificationFilter = kCAFilterNearest;
+    image.minificationFilter = kCAFilterLinear;
+    [self.layer addSublayer:image];
+    [self layoutImage];
+    return self;
+}
+
+- (CGFloat)backingScale
+{
+    return self.window != nil ? self.window.backingScaleFactor : [NSScreen mainScreen].backingScaleFactor;
+}
+
+// Places the image. SCREEN_RESIZE_FIXED: the backbuffer at the largest whole number of screen
+// pixels per pixel that fits the view, or if 1 doesn't, as large as fits. SCREEN_RESIZE_FOLLOW:
+// the backbuffer the size that fits the view at the pixel size (see applySize), at the pixel
+// size. Either way, centred on whole screen pixels.
+- (void)layoutImage
+{
+    const CGFloat backing = [self backingScale];
+    const NSSize size = self.bounds.size;
+    CGFloat scale;
+    if (follow)
+    {
+        // At least 16 pixels each way, and a pitch that fits an int16_t (see sr_display_resize).
+        const uint32_t max = (1u << 15) / sizeof(uint32_t) - 1;
+        const CGFloat w = floor(size.width * backing / pixel_size);
+        const CGFloat h = floor(size.height * backing / pixel_size);
+        target_width = w < 16 ? 16 : w > max ? max : (uint32_t)w;
+        target_height = h < 16 ? 16 : h > max ? max : (uint32_t)h;
+        scale = pixel_size;
+    }
+    else
+    {
+        const CGFloat fit = MIN(size.width * backing / width, size.height * backing / height);
+        scale = fit >= 1.0 ? floor(fit) : fit;
+    }
+    const CGFloat w = target_width * scale / backing;
+    const CGFloat h = target_height * scale / backing;
+    image_rect = NSMakeRect(round((size.width - w) * 0.5 * backing) / backing, round((size.height - h) * 0.5 * backing) / backing, w, h);
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    image.frame = image_rect;
+    [CATransaction commit];
+}
+
+- (void)setFrameSize:(NSSize)size
+{
+    [super setFrameSize:size];
+    [self layoutImage];
+}
+
+- (void)viewDidChangeBackingProperties
+{
+    [super viewDidChangeBackingProperties];
+    [self layoutImage];
+}
+
+// The window's content size for the pixel size, in points.
+- (NSSize)contentSize
+{
+    const CGFloat backing = [self backingScale];
+    return NSMakeSize(width * pixel_size / backing, height * pixel_size / backing);
+}
+
+// Sizes the window for the pixel size, keeping its top left corner where it is, within the
+// screen (which can leave it smaller, at a smaller scale).
+- (void)fitWindow
+{
+    NSWindow* window = self.window;
+    NSRect content = [window contentRectForFrameRect:window.frame];
+    const NSSize size = [self contentSize];
+    content.origin.y += content.size.height - size.height;
+    content.size = size;
+    [window setFrame:[window constrainFrameRect:[window frameRectForContentRect:content] toScreen:window.screen] display:YES];
+}
+
+// The View menu's pixel sizes (see create_menu), by their tags.
+- (void)choosePixelSize:(NSMenuItem*)item
+{
+    pixel_size = (uint32_t)item.tag;
+    if (follow)
+    {
+        [self layoutImage];
+    }
+    else
+    {
+        [self fitWindow];
+    }
+}
+
+- (BOOL)validateMenuItem:(NSMenuItem*)item
+{
+    if (item.action == @selector(choosePixelSize:))
+    {
+        item.state = (uint32_t)item.tag == pixel_size ? NSControlStateValueOn : NSControlStateValueOff;
+    }
+    return YES;
+}
+
+- (void)dealloc
+{
+    for (uint32_t i = 0; i < VIEW_SURFACES; ++i)
+    {
+        CFRelease(surfaces[i]);
+    }
+}
+
+// (Re)creates the surfaces at a size, BGRA ('BGRA', kCVPixelFormatType_32BGRA), in sRGB, as
+// the backbuffer's colours are.
+- (void)createSurfacesWidth:(uint32_t)w height:(uint32_t)h
+{
+    NSDictionary* properties = @{
+        (id)kIOSurfaceWidth: @(w),
+        (id)kIOSurfaceHeight: @(h),
+        (id)kIOSurfaceBytesPerElement: @4,
+        (id)kIOSurfacePixelFormat: @0x42475241,
+    };
+    CGColorSpaceRef color_space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CFPropertyListRef color_space_property = CGColorSpaceCopyPropertyList(color_space);
+    for (uint32_t i = 0; i < VIEW_SURFACES; ++i)
+    {
+        if (surfaces[i] != NULL) { CFRelease(surfaces[i]); }
+        surfaces[i] = IOSurfaceCreate((__bridge CFDictionaryRef)properties);
+        assert(surfaces[i] != NULL);
+        IOSurfaceSetValue(surfaces[i], kIOSurfaceColorSpace, color_space_property);
+    }
+    CFRelease(color_space_property);
+    CGColorSpaceRelease(color_space);
+    surface_width = w;
+    surface_height = h;
+    surface = 0;
+    frame_started = false;
+}
+
+// SCREEN_RESIZE_FOLLOW: gives the display the size layoutImage worked out, if it has changed,
+// between frames. The surfaces only grow, to the next multiple of 256 pixels each way, so that
+// dragging the window's edge only makes new ones now and then; the layer shows the part of
+// them the frame is in.
+- (void)applySize:(sr_display_t*)display
+{
+    if (target_width == width && target_height == height) { return; }
+    if (!sr_display_resize(display, (uint16_t)target_width, (uint16_t)target_height)) { return; }
+    width = target_width;
+    height = target_height;
+    if (width > surface_width || height > surface_height)
+    {
+        const uint32_t w = width > surface_width ? (width + 255) & ~255u : surface_width;
+        const uint32_t h = height > surface_height ? (height + 255) & ~255u : surface_height;
+        [self createSurfacesWidth:w height:h];
+    }
+}
+
+// The layer's contents are set as frames are sent, not drawn.
+- (BOOL)wantsUpdateLayer
+{
+    return YES;
+}
+
+- (void)updateLayer
+{
+}
+
+- (void)send:(const sr_pixel_t*)pixels pitch:(int32_t)pitch x:(int16_t)x y:(int16_t)y w:(uint16_t)w h:(uint16_t)h
+{
+    if (!frame_started)
+    {
+        // A new frame: the first surface after the one on screen, in turn, that the window
+        // server isn't using, or failing that the next one.
+        const uint32_t shown = surface;
+        surface = (shown + 1) % VIEW_SURFACES;
+        for (uint32_t i = 1; i < VIEW_SURFACES; ++i)
+        {
+            if (!IOSurfaceIsInUse(surfaces[(shown + i) % VIEW_SURFACES]))
+            {
+                surface = (shown + i) % VIEW_SURFACES;
+                break;
+            }
+        }
+        frame_started = true;
+    }
+
+    IOSurfaceRef s = surfaces[surface];
+    IOSurfaceLock(s, 0, NULL);
+    uint8_t* base = (uint8_t*)IOSurfaceGetBaseAddress(s);
+    const size_t stride = IOSurfaceGetBytesPerRow(s);
+    for (int32_t row = 0; row < h; ++row)
+    {
+        convert_row((uint32_t*)(base + stride * (uint32_t)(y + row)) + x, (const sr_pixel_t*)((const uint8_t*)pixels + (size_t)pitch * (uint32_t)row), w);
+    }
+    IOSurfaceUnlock(s, 0, NULL);
+    if (y + h < (int32_t)height)
+    {
+        return;
+    }
+
+    // The frame's last row is in: show it.
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    image.contents = (__bridge id)s;
+    image.contentsRect = CGRectMake(0, 0, (CGFloat)width / surface_width, (CGFloat)height / surface_height);
+    [CATransaction commit];
+    frame_started = false;
+}
+
+// Where a point in the view (top down: see isFlipped) falls in the backbuffer (see
+// layoutImage).
+- (NSPoint)backbufferPoint:(NSPoint)point
+{
+    return NSMakePoint(floor((point.x - image_rect.origin.x) * width / image_rect.size.width), floor((point.y - image_rect.origin.y) * height / image_rect.size.height));
+}
+
+- (NSPoint)eventPoint:(NSEvent*)event
+{
+    return [self backbufferPoint:[self convertPoint:event.locationInWindow fromView:nil]];
+}
+
+- (BOOL)isFlipped
+{
+    return YES;
+}
+
+- (BOOL)acceptsFirstResponder
+{
+    return YES;
+}
+
+- (BOOL)acceptsFirstMouse:(NSEvent*)event
+{
+    SR_UNUSED(event);
+    return YES;
+}
+
+// Keys
+
+// The button a key stands in for (see platform_button_pressed), or -1.
+static int32_t key_button(unichar c)
+{
+    switch (c)
+    {
+    case NSLeftArrowFunctionKey: return 0;
+    case NSRightArrowFunctionKey: return 1;
+    case NSUpArrowFunctionKey: return 2;
+    case NSDownArrowFunctionKey: return 3;
+    case ' ': return 4;
+    default: return -1;
+    }
+}
+
+// The app_key_t of a key, by the character it gives without modifiers, or -1.
+static int32_t key_app_key(unichar c)
+{
+    switch (c)
+    {
+    case '\r': case NSEnterCharacter: return APP_KEY_ENTER;
+    case '\t': case NSBackTabCharacter: return APP_KEY_TAB;
+    case NSDeleteCharacter: return APP_KEY_BACKSPACE;
+    case NSDeleteFunctionKey: return APP_KEY_DELETE;
+    case NSLeftArrowFunctionKey: return APP_KEY_LEFT;
+    case NSRightArrowFunctionKey: return APP_KEY_RIGHT;
+    case NSUpArrowFunctionKey: return APP_KEY_UP;
+    case NSDownArrowFunctionKey: return APP_KEY_DOWN;
+    case NSHomeFunctionKey: return APP_KEY_HOME;
+    case NSEndFunctionKey: return APP_KEY_END;
+    case NSPageUpFunctionKey: return APP_KEY_PAGE_UP;
+    case NSPageDownFunctionKey: return APP_KEY_PAGE_DOWN;
+    default:
+        if (c >= 'a' && c <= 'z') { return APP_KEY_A + (c - 'a'); }
+        if (c >= 'A' && c <= 'Z') { return APP_KEY_A + (c - 'A'); }
+        return -1;
+    }
+}
+
+- (void)key:(NSEvent*)event down:(bool)down
+{
+    NSString* keys = event.charactersIgnoringModifiers;
+    if (keys.length > 0)
+    {
+        const unichar c = [keys characterAtIndex:0];
+        const int32_t button = key_button(c);
+        if (button >= 0)
+        {
+            buttons[button] = down;
+        }
+        const int32_t key = key_app_key(c);
+        if (key >= 0)
+        {
+            app_input_key((app_key_t)key, down);
+        }
+    }
+
+    // What it types, unless it's a shortcut: no control characters, nor the function keys'
+    // private-use characters.
+    if (!down || (event.modifierFlags & NSEventModifierFlagCommand) != 0)
+    {
+        return;
+    }
+    NSString* text = event.characters;
+    for (NSUInteger i = 0; i < text.length; ++i)
+    {
+        uint32_t c = [text characterAtIndex:i];
+        if (CFStringIsSurrogateHighCharacter((UniChar)c) && i + 1 < text.length)
+        {
+            c = (uint32_t)CFStringGetLongCharacterForSurrogatePair((UniChar)c, [text characterAtIndex:++i]);
+        }
+        if (c >= 0x20 && c != 0x7f && !(c >= 0xf700 && c <= 0xf8ff))
+        {
+            app_input_text(c);
+        }
+    }
+}
+
+- (void)keyDown:(NSEvent*)event
+{
+    [self key:event down:true];
+}
+
+- (void)keyUp:(NSEvent*)event
+{
+    [self key:event down:false];
+}
+
+- (void)flagsChanged:(NSEvent*)event
+{
+    const NSEventModifierFlags changed = event.modifierFlags ^ modifiers;
+    modifiers = event.modifierFlags;
+    if ((changed & NSEventModifierFlagShift) != 0)
+    {
+        app_input_key(APP_KEY_SHIFT, (modifiers & NSEventModifierFlagShift) != 0);
+    }
+    if ((changed & NSEventModifierFlagCommand) != 0)
+    {
+        app_input_key(APP_KEY_CONTROL, (modifiers & NSEventModifierFlagCommand) != 0);
+    }
+}
+
+// Mouse
+
+- (void)mouse:(NSEvent*)event button:(app_mouse_button_t)button down:(bool)down
+{
+    const NSPoint p = [self eventPoint:event];
+    app_input_mouse_button(button, (int32_t)p.x, (int32_t)p.y, down, down && event.clickCount == 2);
+}
+
+- (void)mouseMoved:(NSEvent*)event
+{
+    const NSPoint p = [self eventPoint:event];
+    app_input_mouse_move((int32_t)p.x, (int32_t)p.y);
+}
+
+- (void)mouseDragged:(NSEvent*)event { [self mouseMoved:event]; }
+- (void)rightMouseDragged:(NSEvent*)event { [self mouseMoved:event]; }
+- (void)otherMouseDragged:(NSEvent*)event { [self mouseMoved:event]; }
+- (void)mouseDown:(NSEvent*)event { [self mouse:event button:APP_MOUSE_LEFT down:true]; }
+- (void)mouseUp:(NSEvent*)event { [self mouse:event button:APP_MOUSE_LEFT down:false]; }
+- (void)rightMouseDown:(NSEvent*)event { [self mouse:event button:APP_MOUSE_RIGHT down:true]; }
+- (void)rightMouseUp:(NSEvent*)event { [self mouse:event button:APP_MOUSE_RIGHT down:false]; }
+
+- (void)otherMouseDown:(NSEvent*)event
+{
+    if (event.buttonNumber == 2)
+    {
+        [self mouse:event button:APP_MOUSE_MIDDLE down:true];
+    }
+}
+
+- (void)otherMouseUp:(NSEvent*)event
+{
+    if (event.buttonNumber == 2)
+    {
+        [self mouse:event button:APP_MOUSE_MIDDLE down:false];
+    }
+}
+
+- (void)scrollWheel:(NSEvent*)event
+{
+    // In lines: a trackpad's precise deltas are in points, about a tenth of a line (as SDL
+    // takes them). AppKit has already turned them for the user's scrolling direction.
+    const CGFloat scale = event.hasPreciseScrollingDeltas ? 0.1 : 1.0;
+    app_input_scroll((float)(-event.scrollingDeltaX * scale), (float)(event.scrollingDeltaY * scale));
+}
+
+@end
+
+// The display
+
+static void display_send(sr_display_t* display, const sr_pixel_t* pixels, int32_t pitch, int16_t x, int16_t y, uint16_t w, uint16_t h)
+{
+    assert(display != NULL);
+    BackbufferView* view = (__bridge BackbufferView*)display->data.ptr;
+    assert(view != nil);
+    [view send:pixels pitch:pitch x:x y:y w:w h:h];
+}
+
+static void display_destroy(sr_display_t* display)
+{
+    assert(display != NULL);
+    BackbufferView* view = (__bridge_transfer BackbufferView*)display->data.ptr;
+    assert(view != nil);
+    display->data.ptr = NULL;
+    [view.display_link invalidate];
+    view.display_link = nil;
+    [view.window close];
+    app_display = NULL;
+    app_view = nil;
+}
+
+// Platform
+
+void platform_init(void)
+{
+}
+
+sr_display_t* platform_display_create(sr_display_rotation_t rotation, sr_allocator_t allocator)
+{
+    uint32_t width = SCREEN_WIDTH;
+    uint32_t height = SCREEN_HEIGHT;
+    if (rotation == sr_display_rotation_90 || rotation == sr_display_rotation_270)
+    {
+        const uint32_t w = width;
+        width = height;
+        height = w;
+    }
+
+    BackbufferView* view = [[BackbufferView alloc] initWithWidth:width height:height];
+    assert(view != nil);
+
+    const NSSize size = [view contentSize];
+    NSWindow* window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, size.width, size.height)
+                                                   styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    window.releasedWhenClosed = NO;
+    window.title = @SCREEN_NAME;
+    window.contentView = view;
+    // Down to half a screen pixel per backbuffer pixel, or with SCREEN_RESIZE_FOLLOW, 160x120
+    // points.
+    window.contentMinSize = follow ? NSMakeSize(160, 120) : NSMakeSize(width * 0.5 / window.backingScaleFactor, height * 0.5 / window.backingScaleFactor);
+    window.acceptsMouseMovedEvents = YES;
+    window.delegate = app_delegate;
+    [view fitWindow];                   // for the screen it's on, which may not be the main one
+    [window center];
+    [window makeKeyAndOrderFront:nil];
+    [window makeFirstResponder:view];
+
+    view.display_link = [view displayLinkWithTarget:app_delegate selector:@selector(tick:)];
+    [view.display_link addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+
+    sr_display_t* display = sr_display_create((uint16_t)width, (uint16_t)height, SCREEN_BAND_ROWS, allocator, &display_destroy, &display_send, NULL, allocator);
+    assert(display != NULL);
+    display->data.ptr = (__bridge_retained void*)view;
+    display->rotation = rotation;
+    app_display = display;
+    app_view = view;
+    return display;
+}
+
+void platform_log(const char* text)
+{
+    fputs(text, stdout);
+    fflush(stdout);
+}
+
+bool platform_button_pressed(uint8_t button)
+{
+    assert(button < PLATFORM_BUTTON_COUNT);
+    return buttons[button];
+}
+
+void platform_clipboard_set(const char* text, uint32_t length)
+{
+    NSString* string = [[NSString alloc] initWithBytes:text length:length encoding:NSUTF8StringEncoding];
+    if (string == nil)
+    {
+        return;                         // not valid UTF-8
+    }
+    NSPasteboard* pasteboard = [NSPasteboard generalPasteboard];
+    [pasteboard clearContents];
+    [pasteboard setString:string forType:NSPasteboardTypeString];
+}
+
+// The text is the autoreleased string's, which lives until main()'s loop empties its pool
+// after app_loop returns.
+const char* platform_clipboard_get(uint32_t* length)
+{
+    assert(length != NULL);
+    *length = 0;
+    NSString* string = [[NSPasteboard generalPasteboard] stringForType:NSPasteboardTypeString];
+    const char* text = string.UTF8String;
+    if (text == NULL)
+    {
+        return NULL;
+    }
+    *length = (uint32_t)strlen(text);
+    return text;
+}
+
+// Entry point
+
+// Hands the events AppKit has queued to their windows (and so to the view's input). With
+// SCREEN_VSYNC it first waits until the display link has fired since the last frame.
+static void pump_events(void)
+{
+    for (;;)
+    {
+        const bool wait = vsync && !frame_due && !quit_requested;
+        NSEvent* event = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:wait ? [NSDate distantFuture] : [NSDate distantPast] inMode:NSDefaultRunLoopMode dequeue:YES];
+        if (event == nil)
+        {
+            break;
+        }
+        if (event.type != NSEventTypeApplicationDefined)
+        {
+            [NSApp sendEvent:event];
+        }
+    }
+    frame_due = false;
+}
+
+// The menu bar: the app's menu, with Quit, and View, with the pixel sizes (which go to the
+// view, as the first responder).
+static void create_menu(void)
+{
+    NSMenu* bar = [[NSMenu alloc] init];
+
+    NSMenuItem* app_item = [[NSMenuItem alloc] init];
+    [bar addItem:app_item];
+    NSMenu* app_menu = [[NSMenu alloc] init];
+    [app_menu addItemWithTitle:@"Quit " SCREEN_NAME action:@selector(terminate:) keyEquivalent:@"q"];
+    app_item.submenu = app_menu;
+
+    NSMenuItem* view_item = [[NSMenuItem alloc] init];
+    [bar addItem:view_item];
+    NSMenu* view_menu = [[NSMenu alloc] initWithTitle:@"View"];
+    for (int32_t size = 1; size <= 4; ++size)
+    {
+        NSMenuItem* item = [view_menu addItemWithTitle:[NSString stringWithFormat:@"Pixel Size %d\u00d7", (int)size] action:@selector(choosePixelSize:) keyEquivalent:[NSString stringWithFormat:@"%d", (int)size]];
+        item.tag = size;
+    }
+    view_item.submenu = view_menu;
+
+    NSApp.mainMenu = bar;
+}
+
+int main(int argc, const char* argv[])
+{
+    SR_UNUSED(argc);
+    SR_UNUSED(argv);
+
+    @autoreleasepool
+    {
+        [NSApplication sharedApplication];
+        app_delegate = [[AppDelegate alloc] init];
+        NSApp.delegate = app_delegate;
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+        create_menu();
+        [NSApp finishLaunching];
+
+        app_setup();
+        [NSApp activate];
+
+        while (!quit_requested)
+        {
+            @autoreleasepool
+            {
+                pump_events();
+                if (!quit_requested)
+                {
+                    run_frame();
+                }
+            }
+        }
+
+        app_teardown();
+    }
+    return 0;
+}

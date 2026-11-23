@@ -148,8 +148,10 @@ void test_3d_teapot_prepare(sr_backbuffer_t* backbuffer, uint32_t ms, bool half,
     assert(backbuffer != NULL);
     assert(band_count >= 1);
 
-    if (teapot_z_buffer == NULL)
+    // Sized to the backbuffer: again whenever its size changes (a desktop window's can).
+    if (teapot_z_buffer == NULL || teapot_z_buffer->width != backbuffer->width || teapot_z_buffer->height != backbuffer->height)
     {
+        if (teapot_z_buffer != NULL) { z_buffer_destroy(teapot_z_buffer); }
         teapot_z_buffer = z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->allocator);
         assert(teapot_z_buffer != NULL);
     }

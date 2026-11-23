@@ -21,9 +21,9 @@ The same library and test app run on two platforms:
   `platformio.ini` is at the repo root, so open the root folder with
   [PlatformIO IDE](https://platformio.org/platformio-ide) & VSCode, or run
   `pio run -e T-Display-S3-AMOLED` (add `-t upload` to flash).
-- **macOS SDL2** (`platforms/sdl`): a desktop harness for developing and checking the
-  library. Xcode project plus `platforms/sdl/build_debug.sh`, `build_release.sh`,
-  `run_debug.sh` and `run_release.sh`.
+- **macOS** (`platforms/macos`): a desktop harness for developing and checking the
+  library, on AppKit alone. Xcode project plus `platforms/macos/build_debug.sh`,
+  `build_release.sh`, `run_debug.sh` and `run_release.sh`.
 
 ## Layout
 
@@ -31,5 +31,6 @@ The same library and test app run on two platforms:
 - `lib/nuklear`: Nuklear renderer on top of it.
 - `src`: the shared test app (`app.cpp`, `platform.h`), test scenes, meshes and fonts.
 - `platforms/<platform>`: each platform's entry point (`main_<platform>.*`), `config.h`,
-  display driver and build files.
-- `external`: vendored Nuklear 4.13.4 and the SDL2 2.30.6 framework.
+  display driver and build files; `platforms/posix` has the clock and thread pool the
+  desktops share.
+- `external`: vendored Nuklear 4.13.4.

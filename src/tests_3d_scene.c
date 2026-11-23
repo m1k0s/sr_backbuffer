@@ -692,17 +692,23 @@ void test_3d_scene_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixe
     static submesh_t sky_submesh, back_wall_submesh, left_wall_submesh, right_wall_submesh, pillar_submesh, wood_submesh, metal_submesh, bush_submesh;
     static mesh_t sky_quads, floor, back_wall, left_wall, right_wall, pillar, wooden_crate, metal_crate, bush;
 
-    // One-off prep
-    if (camera.half_width == 0)
+    // The z-buffer and the camera's projection, sized to the backbuffer: again whenever its
+    // size changes (a desktop window's can).
+    if (z_buffer == NULL || z_buffer->width != backbuffer->width || z_buffer->height != backbuffer->height)
     {
+        if (z_buffer != NULL) { z_buffer_destroy(z_buffer); }
         z_buffer = z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->allocator);
         assert(z_buffer != NULL);
-        scene_instances = (mesh_instance_t*)backbuffer->allocator.allocate(backbuffer->allocator.data, sizeof(mesh_instance_t) * SCENE_MAX_INSTANCES);
-        assert(scene_instances != NULL);
-
         camera.half_width = SR_INT32_TO_FIXED(backbuffer->width) >> 1;
         camera.half_height = SR_INT32_TO_FIXED(backbuffer->height) >> 1;
         perspective_projection_init(&camera.projection, SCENE_FIXED(50.0f), SR_FIXED_DIV(camera.half_width, camera.half_height), SCENE_FIXED(0.3f), SCENE_FIXED(30.0f));
+    }
+
+    // One-off prep
+    if (scene_instances == NULL)
+    {
+        scene_instances = (mesh_instance_t*)backbuffer->allocator.allocate(backbuffer->allocator.data, sizeof(mesh_instance_t) * SCENE_MAX_INSTANCES);
+        assert(scene_instances != NULL);
 
         sr_allocator_t allocator = backbuffer->allocator;
         // The floor and walls: unlit (their light is baked into their textures), with no depth.

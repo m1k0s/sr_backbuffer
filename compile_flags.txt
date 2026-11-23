@@ -7,11 +7,7 @@ lib/nuklear
 -I
 external/Nuklear-4.13.4
 -I
-platforms/sdl/src
--I
-platforms/sdl/lib/sdl_display
--I
-external/SDL2-2.30.6
+platforms/macos/src
 -DSR_BACKBUFFER_IMPLEMENTATION
 -DMESH_3D_IMPLEMENTATION
 -DSR_PIXEL_565

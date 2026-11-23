@@ -8,8 +8,6 @@
 extern "C" {
 #endif
 
-struct nk_context;
-
 /*
  * The interface between the platform independent test app (app.cpp) and each platform
  * (platforms/<platform>/src/main_<platform>.*). The platform provides the platform_*
@@ -60,6 +58,21 @@ void platform_log(const char* text);
 bool platform_button_pressed(uint8_t button);
 
 /**
+ *  Put text on the system clipboard (the Nuklear demo's copy and cut).
+ *  @param text     the text, UTF-8 (not nul terminated),
+ *  @param length   and its length in bytes. A platform without a clipboard ignores it.
+ */
+void platform_clipboard_set(const char* text, uint32_t length);
+
+/**
+ *  Get the system clipboard's text (the Nuklear demo's paste).
+ *  @param[out] length  its length in bytes.
+ *  @return the text, UTF-8 (not nul terminated), valid until the app_loop it was asked for
+ *          in returns; NULL if the clipboard holds no text or the platform has no clipboard.
+ */
+const char* platform_clipboard_get(uint32_t* length);
+
+/**
  *  Get how many threads platform_run_parallel() runs jobs on, the calling one included.
  *  @return the number of threads: 1 on a platform without them.
  */
@@ -92,11 +105,82 @@ void app_loop(void);
  */
 void app_teardown(void);
 
-/**
- *  Get the Nuklear context the app's Nuklear test uses, so the platform can feed it input.
- *  @return the Nuklear context, or NULL if the Nuklear test is disabled.
+/*
+ * Input from a desktop's keyboard and mouse, which the platform passes on as it gets it
+ * (between calls to app_loop, on the thread that calls it); the app takes what it needs
+ * (the Nuklear demo, when TEST_NUKLEAR is on). A platform without a keyboard or mouse calls
+ * none of them. platform_button_pressed stays the platform's: it reads the buttons, or on a
+ * desktop the keys that stand in for them, whatever these calls are given.
  */
-struct nk_context* app_nuklear_context(void);
+
+/** A key app_input_key() reports, by what it does rather than where it is. */
+typedef enum
+{
+    APP_KEY_SHIFT,          ///< Either shift key.
+    APP_KEY_CONTROL,        ///< The key shortcuts are held with: Command on macOS, Ctrl elsewhere.
+    APP_KEY_ENTER,          ///< Return or Enter.
+    APP_KEY_TAB,
+    APP_KEY_BACKSPACE,      ///< Deletes backwards (Delete on a Mac keyboard).
+    APP_KEY_DELETE,         ///< Deletes forwards (Fn-Delete on a Mac keyboard).
+    APP_KEY_LEFT,
+    APP_KEY_RIGHT,
+    APP_KEY_UP,
+    APP_KEY_DOWN,
+    APP_KEY_HOME,
+    APP_KEY_END,
+    APP_KEY_PAGE_UP,
+    APP_KEY_PAGE_DOWN,
+    APP_KEY_A,              ///< A letter key, APP_KEY_A + 0 to 25 for A to Z, by the letter the
+                            ///< keyboard layout gives it (for shortcuts; typing is app_input_text).
+    APP_KEY_Z = APP_KEY_A + 25,
+    APP_KEY_COUNT
+} app_key_t;
+
+/** A mouse button app_input_mouse_button() reports. */
+typedef enum
+{
+    APP_MOUSE_LEFT,
+    APP_MOUSE_MIDDLE,
+    APP_MOUSE_RIGHT
+} app_mouse_button_t;
+
+/**
+ *  A key went down or up.
+ *  @param key  the key.
+ *  @param down true when it went down (again for each auto-repeat), false when it went up.
+ */
+void app_input_key(app_key_t key, bool down);
+
+/**
+ *  A character was typed (with the shortcut key up).
+ *  @param codepoint    its Unicode code point; never a control character.
+ */
+void app_input_text(uint32_t codepoint);
+
+/**
+ *  The mouse moved over the display.
+ *  @param x    where it is, in backbuffer pixels (it can be outside the backbuffer),
+ *  @param y    and its row.
+ */
+void app_input_mouse_move(int32_t x, int32_t y);
+
+/**
+ *  A mouse button went down or up.
+ *  @param button       the button.
+ *  @param x            where the mouse is, in backbuffer pixels,
+ *  @param y            and its row.
+ *  @param down         true when it went down, false when it went up.
+ *  @param double_click true when it went down as the second click of a double click.
+ */
+void app_input_mouse_button(app_mouse_button_t button, int32_t x, int32_t y, bool down, bool double_click);
+
+/**
+ *  The mouse wheel or trackpad scrolled.
+ *  @param dx   how far, in lines, across (positive to the right),
+ *  @param dy   and down the page (positive to move the content down, as a wheel turned away
+ *              from the user does).
+ */
+void app_input_scroll(float dx, float dy);
 
 #ifdef  __cplusplus
 }

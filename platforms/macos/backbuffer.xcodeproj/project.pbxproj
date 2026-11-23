@@ -1,0 +1,497 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		F73BC0DA2FF12E57006D5BBF /* tests.c in Sources */ = {isa = PBXBuildFile; fileRef = F73BC0D92FF12E57006D5BBF /* tests.c */; };
+		F73BC0DD2FF12E68006D5BBF /* tests_3d.c in Sources */ = {isa = PBXBuildFile; fileRef = F73BC0DB2FF12E68006D5BBF /* tests_3d.c */; };
+		F73BC0E12FF12E70006D5BBF /* tests_perf.c in Sources */ = {isa = PBXBuildFile; fileRef = F73BC0E02FF12E70006D5BBF /* tests_perf.c */; };
+		F73BC0E52FF12E80006D5BBF /* tests_3d_scene.c in Sources */ = {isa = PBXBuildFile; fileRef = F73BC0E42FF12E80006D5BBF /* tests_3d_scene.c */; };
+		F73BC0E72FF12E80006D5BBF /* tests_3d_teapot.c in Sources */ = {isa = PBXBuildFile; fileRef = F73BC0E62FF12E80006D5BBF /* tests_3d_teapot.c */; };
+		F73BC0E92FF12E90006D5BBF /* tests_nuklear_backend.c in Sources */ = {isa = PBXBuildFile; fileRef = F73BC0E82FF12E90006D5BBF /* tests_nuklear_backend.c */; };
+		F73BC0E92FF12E80006D5BBF /* utah_teapot.c in Sources */ = {isa = PBXBuildFile; fileRef = F73BC0E82FF12E80006D5BBF /* utah_teapot.c */; };
+		F73BC0DE2FF12E68006D5BBF /* tests_fixed.c in Sources */ = {isa = PBXBuildFile; fileRef = F73BC0DC2FF12E68006D5BBF /* tests_fixed.c */; };
+		F73BC0E22FF13119006D5BBF /* crash.c in Sources */ = {isa = PBXBuildFile; fileRef = F73BC0E02FF13119006D5BBF /* crash.c */; };
+		F73BC0E32FF13119006D5BBF /* cube.c in Sources */ = {isa = PBXBuildFile; fileRef = F73BC0E12FF13119006D5BBF /* cube.c */; };
+		F73BC0E42FF13119006D5BBF /* buckyball.c in Sources */ = {isa = PBXBuildFile; fileRef = F73BC0DF2FF13119006D5BBF /* buckyball.c */; };
+		F777EC092B1CD2BA00CD1D70 /* nuklear_backbuffer.c in Sources */ = {isa = PBXBuildFile; fileRef = F777EC082B1CD2B900CD1D70 /* nuklear_backbuffer.c */; };
+		F777EC0B2B1CDBF900CD1D70 /* nuklear_backbuffer.h in Sources */ = {isa = PBXBuildFile; fileRef = F777EC0A2B1CDBF900CD1D70 /* nuklear_backbuffer.h */; };
+		F79849572B129794009123FE /* app.cpp in Sources */ = {isa = PBXBuildFile; fileRef = F79849552B129794009123FE /* app.cpp */; };
+		F7C0A5010000000000000005 /* platform_posix.c in Sources */ = {isa = PBXBuildFile; fileRef = F7C0A5010000000000000004 /* platform_posix.c */; };
+		F7C0A5010000000000000002 /* main_macos.m in Sources */ = {isa = PBXBuildFile; fileRef = F7C0A5010000000000000001 /* main_macos.m */; };
+		F7988C9B2C7B28940009E0CA /* demo.c in Sources */ = {isa = PBXBuildFile; fileRef = F7988C9A2C7B28940009E0CA /* demo.c */; };
+		F7AEF5C12C8E097400500B41 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F73DC0C52C8E011D0019A104 /* Assets.xcassets */; };
+		F7DFE40A2FF184D300260E21 /* fonts.c in Sources */ = {isa = PBXBuildFile; fileRef = F7DFE4092FF184D300260E21 /* fonts.c */; };
+		F7F549DC2E6094B600162BB8 /* sr_backbuffer_implementation.c in Sources */ = {isa = PBXBuildFile; fileRef = F7F549DB2E6094B600162BB8 /* sr_backbuffer_implementation.c */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		F73BC0D92FF12E57006D5BBF /* tests.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = tests.c; path = src/tests.c; sourceTree = "<group>"; };
+		F73BC0DB2FF12E68006D5BBF /* tests_3d.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = tests_3d.c; path = src/tests_3d.c; sourceTree = "<group>"; };
+		F73BC0E42FF12E80006D5BBF /* tests_3d_scene.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = tests_3d_scene.c; path = src/tests_3d_scene.c; sourceTree = "<group>"; };
+		F73BC0E62FF12E80006D5BBF /* tests_3d_teapot.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = tests_3d_teapot.c; path = src/tests_3d_teapot.c; sourceTree = "<group>"; };
+		F73BC0E82FF12E90006D5BBF /* tests_nuklear_backend.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = tests_nuklear_backend.c; path = src/tests_nuklear_backend.c; sourceTree = "<group>"; };
+		F73BC0E82FF12E80006D5BBF /* utah_teapot.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = utah_teapot.c; path = src/utah_teapot.c; sourceTree = "<group>"; };
+		F73BC0E02FF12E70006D5BBF /* tests_perf.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = tests_perf.c; path = src/tests_perf.c; sourceTree = "<group>"; };
+		F73BC0DC2FF12E68006D5BBF /* tests_fixed.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = tests_fixed.c; path = src/tests_fixed.c; sourceTree = "<group>"; };
+		F73BC0DF2FF13119006D5BBF /* buckyball.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = buckyball.c; path = src/buckyball.c; sourceTree = "<group>"; };
+		F73BC0E02FF13119006D5BBF /* crash.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = crash.c; path = src/crash.c; sourceTree = "<group>"; };
+		F73BC0E12FF13119006D5BBF /* cube.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = cube.c; path = src/cube.c; sourceTree = "<group>"; };
+		F73DC0C52C8E011D0019A104 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = platforms/macos/Assets.xcassets; sourceTree = "<group>"; };
+		F777EC082B1CD2B900CD1D70 /* nuklear_backbuffer.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = nuklear_backbuffer.c; path = lib/nuklear/nuklear_backbuffer.c; sourceTree = "<group>"; };
+		F777EC0A2B1CDBF900CD1D70 /* nuklear_backbuffer.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = nuklear_backbuffer.h; path = lib/nuklear/nuklear_backbuffer.h; sourceTree = "<group>"; };
+		F79849402B1290F0009123FE /* backbuffer.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = backbuffer.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		F79849542B129794009123FE /* tests.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = tests.h; path = src/tests.h; sourceTree = "<group>"; };
+		F7C0A5010000000000000001 /* main_macos.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = main_macos.m; path = platforms/macos/src/main_macos.m; sourceTree = "<group>"; };
+		F7C0A5010000000000000004 /* platform_posix.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = platform_posix.c; path = platforms/posix/platform_posix.c; sourceTree = "<group>"; };
+		F7C0A5010000000000000003 /* platform.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = platform.h; path = src/platform.h; sourceTree = "<group>"; };
+		F79849552B129794009123FE /* app.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = app.cpp; path = src/app.cpp; sourceTree = "<group>"; };
+		F79849672B129850009123FE /* sr_backbuffer.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = sr_backbuffer.h; path = lib/backbuffer/sr_backbuffer.h; sourceTree = "<group>"; };
+		F79849722B137E04009123FE /* config.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = config.h; path = platforms/macos/src/config.h; sourceTree = "<group>"; };
+		F79849732B137E04009123FE /* gear.xbm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text; name = gear.xbm; path = src/gear.xbm; sourceTree = "<group>"; };
+		F7988C8D2C7B28090009E0CA /* nuklear.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = nuklear.h; path = "external/Nuklear-4.13.4/nuklear.h"; sourceTree = "<group>"; };
+		F7988C9A2C7B28940009E0CA /* demo.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = demo.c; path = "external/Nuklear-4.13.4/demo/demo.c"; sourceTree = "<group>"; };
+		F7988CA82C7FD9050009E0CA /* backbuffer.entitlements */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.entitlements; path = platforms/macos/backbuffer.entitlements; sourceTree = "<group>"; };
+		F7988CAC2C7FDEF70009E0CA /* LICENSE */ = {isa = PBXFileReference; lastKnownFileType = text; name = LICENSE; path = "external/Nuklear-4.13.4/LICENSE"; sourceTree = "<group>"; };
+		F7A4AB882B35A5B900B0C239 /* tests_nuklear.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = tests_nuklear.h; path = src/tests_nuklear.h; sourceTree = "<group>"; };
+		F7BC6C782EB0E91500E79B20 /* mesh_3d.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = mesh_3d.h; path = src/mesh_3d.h; sourceTree = "<group>"; };
+		F7DCDE9E2EF19D4900BF8AFD /* geebeeyay_8x8.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = geebeeyay_8x8.h; path = src/fonts/geebeeyay_8x8.h; sourceTree = "<group>"; };
+		F7DFE4092FF184D300260E21 /* fonts.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = fonts.c; path = src/fonts.c; sourceTree = "<group>"; };
+		F7E9657A2B3C3C6600D65DC5 /* org_01.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = org_01.h; path = src/fonts/org_01.h; sourceTree = "<group>"; };
+		F7E9657B2B3C3C6600D65DC5 /* free_sans_9pt_7b.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = free_sans_9pt_7b.h; path = src/fonts/free_sans_9pt_7b.h; sourceTree = "<group>"; };
+		F7E9657C2B3C3C6600D65DC5 /* free_mono_12pt_7b.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = free_mono_12pt_7b.h; path = src/fonts/free_mono_12pt_7b.h; sourceTree = "<group>"; };
+		F7E9657D2B3C3C6600D65DC5 /* free_serif_9pt_7b.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = free_serif_9pt_7b.h; path = src/fonts/free_serif_9pt_7b.h; sourceTree = "<group>"; };
+		F7E9657E2B3C3C6600D65DC5 /* noto_sans_regular_9pt_7b.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = noto_sans_regular_9pt_7b.h; path = src/fonts/noto_sans_regular_9pt_7b.h; sourceTree = "<group>"; };
+		F7E965802B3C3C6600D65DC5 /* free_mono_9pt_7b.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = free_mono_9pt_7b.h; path = src/fonts/free_mono_9pt_7b.h; sourceTree = "<group>"; };
+		F7E965812B3C3C6600D65DC5 /* pico_pixel.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = pico_pixel.h; path = src/fonts/pico_pixel.h; sourceTree = "<group>"; };
+		F7E965822B3C3C6600D65DC5 /* proggy_clean_8pt_7b.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = proggy_clean_8pt_7b.h; path = src/fonts/proggy_clean_8pt_7b.h; sourceTree = "<group>"; };
+		F7F549DB2E6094B600162BB8 /* sr_backbuffer_implementation.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = sr_backbuffer_implementation.c; path = src/sr_backbuffer_implementation.c; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		F798493D2B1290F0009123FE /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		F777EC062B1BA50A00CD1D70 /* nuklear */ = {
+			isa = PBXGroup;
+			children = (
+				F777EC082B1CD2B900CD1D70 /* nuklear_backbuffer.c */,
+				F777EC0A2B1CDBF900CD1D70 /* nuklear_backbuffer.h */,
+			);
+			name = nuklear;
+			sourceTree = "<group>";
+		};
+		F79849372B1290F0009123FE = {
+			isa = PBXGroup;
+			path = ../..;
+			children = (
+				F73DC0C52C8E011D0019A104 /* Assets.xcassets */,
+				F7988CA82C7FD9050009E0CA /* backbuffer.entitlements */,
+				F7988C8B2C7B27DA0009E0CA /* external */,
+				F798495F2B12980A009123FE /* lib */,
+				F79849532B12977F009123FE /* src */,
+				F79849412B1290F0009123FE /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		F79849412B1290F0009123FE /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				F79849402B1290F0009123FE /* backbuffer.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		F79849532B12977F009123FE /* src */ = {
+			isa = PBXGroup;
+			children = (
+				F7DFE4092FF184D300260E21 /* fonts.c */,
+				F73BC0DF2FF13119006D5BBF /* buckyball.c */,
+				F73BC0E02FF13119006D5BBF /* crash.c */,
+				F73BC0E12FF13119006D5BBF /* cube.c */,
+				F7E965792B3C3C5500D65DC5 /* fonts */,
+				F73BC0D92FF12E57006D5BBF /* tests.c */,
+				F7F549DB2E6094B600162BB8 /* sr_backbuffer_implementation.c */,
+				F79849722B137E04009123FE /* config.h */,
+				F79849732B137E04009123FE /* gear.xbm */,
+				F79849552B129794009123FE /* app.cpp */,
+				F7C0A5010000000000000001 /* main_macos.m */,
+				F7C0A5010000000000000004 /* platform_posix.c */,
+				F7C0A5010000000000000003 /* platform.h */,
+				F7BC6C782EB0E91500E79B20 /* mesh_3d.h */,
+				F79849542B129794009123FE /* tests.h */,
+				F73BC0DB2FF12E68006D5BBF /* tests_3d.c */,
+				F73BC0E42FF12E80006D5BBF /* tests_3d_scene.c */,
+				F73BC0E62FF12E80006D5BBF /* tests_3d_teapot.c */,
+				F73BC0E82FF12E90006D5BBF /* tests_nuklear_backend.c */,
+				F73BC0E82FF12E80006D5BBF /* utah_teapot.c */,
+				F73BC0E02FF12E70006D5BBF /* tests_perf.c */,
+				F73BC0DC2FF12E68006D5BBF /* tests_fixed.c */,
+				F7A4AB882B35A5B900B0C239 /* tests_nuklear.h */,
+			);
+			name = src;
+			sourceTree = "<group>";
+		};
+		F798495F2B12980A009123FE /* lib */ = {
+			isa = PBXGroup;
+			children = (
+				F79849602B129841009123FE /* backbuffer */,
+				F777EC062B1BA50A00CD1D70 /* nuklear */,
+			);
+			name = lib;
+			sourceTree = "<group>";
+		};
+		F79849602B129841009123FE /* backbuffer */ = {
+			isa = PBXGroup;
+			children = (
+				F79849672B129850009123FE /* sr_backbuffer.h */,
+			);
+			name = backbuffer;
+			sourceTree = "<group>";
+		};
+		F7988C8B2C7B27DA0009E0CA /* external */ = {
+			isa = PBXGroup;
+			children = (
+				F7988C8C2C7B27F30009E0CA /* Nuklear-4.13.4 */,
+			);
+			name = external;
+			sourceTree = "<group>";
+		};
+		F7988C8C2C7B27F30009E0CA /* Nuklear-4.13.4 */ = {
+			isa = PBXGroup;
+			children = (
+				F7988CAC2C7FDEF70009E0CA /* LICENSE */,
+				F7988C8E2C7B28200009E0CA /* demo */,
+				F7988C8D2C7B28090009E0CA /* nuklear.h */,
+			);
+			name = "Nuklear-4.13.4";
+			sourceTree = "<group>";
+		};
+		F7988C8E2C7B28200009E0CA /* demo */ = {
+			isa = PBXGroup;
+			children = (
+				F7988C9A2C7B28940009E0CA /* demo.c */,
+			);
+			name = demo;
+			sourceTree = "<group>";
+		};
+		F7E965792B3C3C5500D65DC5 /* fonts */ = {
+			isa = PBXGroup;
+			children = (
+				F7E965802B3C3C6600D65DC5 /* free_mono_9pt_7b.h */,
+				F7E9657C2B3C3C6600D65DC5 /* free_mono_12pt_7b.h */,
+				F7E9657B2B3C3C6600D65DC5 /* free_sans_9pt_7b.h */,
+				F7E9657D2B3C3C6600D65DC5 /* free_serif_9pt_7b.h */,
+				F7DCDE9E2EF19D4900BF8AFD /* geebeeyay_8x8.h */,
+				F7E9657E2B3C3C6600D65DC5 /* noto_sans_regular_9pt_7b.h */,
+				F7E9657A2B3C3C6600D65DC5 /* org_01.h */,
+				F7E965812B3C3C6600D65DC5 /* pico_pixel.h */,
+				F7E965822B3C3C6600D65DC5 /* proggy_clean_8pt_7b.h */,
+			);
+			name = fonts;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		F798493F2B1290F0009123FE /* backbuffer */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F79849472B1290F0009123FE /* Build configuration list for PBXNativeTarget backbuffer */;
+			buildPhases = (
+				F798493C2B1290F0009123FE /* Sources */,
+				F798493D2B1290F0009123FE /* Frameworks */,
+				F73DC0CD2C8E04970019A104 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = backbuffer;
+			productName = backbuffer;
+			productReference = F79849402B1290F0009123FE /* backbuffer.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		F79849382B1290F0009123FE /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastUpgradeCheck = 1640;
+				TargetAttributes = {
+					F798493F2B1290F0009123FE = {
+						CreatedOnToolsVersion = 15.3;
+					};
+				};
+			};
+			buildConfigurationList = F798493B2B1290F0009123FE /* Build configuration list for PBXProject backbuffer */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = F79849372B1290F0009123FE;
+			productRefGroup = F79849412B1290F0009123FE /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				F798493F2B1290F0009123FE /* backbuffer */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		F73DC0CD2C8E04970019A104 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F7AEF5C12C8E097400500B41 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		F798493C2B1290F0009123FE /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F777EC0B2B1CDBF900CD1D70 /* nuklear_backbuffer.h in Sources */,
+				F79849572B129794009123FE /* app.cpp in Sources */,
+				F7C0A5010000000000000002 /* main_macos.m in Sources */,
+				F7C0A5010000000000000005 /* platform_posix.c in Sources */,
+				F7988C9B2C7B28940009E0CA /* demo.c in Sources */,
+				F73BC0DD2FF12E68006D5BBF /* tests_3d.c in Sources */,
+				F73BC0E52FF12E80006D5BBF /* tests_3d_scene.c in Sources */,
+				F73BC0E72FF12E80006D5BBF /* tests_3d_teapot.c in Sources */,
+				F73BC0E92FF12E90006D5BBF /* tests_nuklear_backend.c in Sources */,
+				F73BC0E92FF12E80006D5BBF /* utah_teapot.c in Sources */,
+				F73BC0E12FF12E70006D5BBF /* tests_perf.c in Sources */,
+				F73BC0DE2FF12E68006D5BBF /* tests_fixed.c in Sources */,
+				F73BC0E22FF13119006D5BBF /* crash.c in Sources */,
+				F73BC0E32FF13119006D5BBF /* cube.c in Sources */,
+				F73BC0E42FF13119006D5BBF /* buckyball.c in Sources */,
+				F7DFE40A2FF184D300260E21 /* fonts.c in Sources */,
+				F73BC0DA2FF12E57006D5BBF /* tests.c in Sources */,
+				F777EC092B1CD2BA00CD1D70 /* nuklear_backbuffer.c in Sources */,
+				F7F549DC2E6094B600162BB8 /* sr_backbuffer_implementation.c in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		F79849452B1290F0009123FE /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEAD_CODE_STRIPPING = YES;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = 7WP4V692U3;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = c99;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 3;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				GCC_TREAT_WARNINGS_AS_ERRORS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.4;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = NO;
+				SDKROOT = macosx;
+			};
+			name = Debug;
+		};
+		F79849462B1290F0009123FE /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEAD_CODE_STRIPPING = YES;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = 7WP4V692U3;
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = c99;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 3;
+				GCC_PREPROCESSOR_DEFINITIONS = "NDEBUG=1";
+				GCC_TREAT_WARNINGS_AS_ERRORS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.4;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+		F79849482B1290F0009123FE /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = NO;
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				DEAD_CODE_STRIPPING = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					SR_PIXEL_565,
+				);
+				GCC_WARN_UNUSED_FUNCTION = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/../../src",
+				);
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				INFOPLIST_KEY_NSPrincipalClass = NSApplication;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.steliaros.backbuffer";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Debug;
+		};
+		F79849492B1290F0009123FE /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = NO;
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				DEAD_CODE_STRIPPING = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GCC_OPTIMIZATION_LEVEL = 3;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"NDEBUG=1",
+					SR_PIXEL_565,
+				);
+				GCC_WARN_UNUSED_FUNCTION = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/../../src",
+				);
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				INFOPLIST_KEY_NSPrincipalClass = NSApplication;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.steliaros.backbuffer";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		F798493B2B1290F0009123FE /* Build configuration list for PBXProject backbuffer */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F79849452B1290F0009123FE /* Debug */,
+				F79849462B1290F0009123FE /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		F79849472B1290F0009123FE /* Build configuration list for PBXNativeTarget backbuffer */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F79849482B1290F0009123FE /* Debug */,
+				F79849492B1290F0009123FE /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = F79849382B1290F0009123FE /* Project object */;
+}

@@ -41,6 +41,66 @@
 
 #if TEST_NUKLEAR
 #include "tests_nuklear.h"
+
+// Nuklear takes a click when it sees a button down at the end of a frame's input, so a
+// button that goes down and up between two frames (as a trackpad's tap does, a few
+// milliseconds apart) would never click. Its going up waits for the next frame's input.
+static struct
+{
+    bool pressed;                           // went down since nk_input_begin
+    bool release;                           // goes up after the next nk_input_begin
+    int32_t x, y;                           // where it went up
+} input_buttons[NK_BUTTON_MAX];
+
+static void input_button(nk_buttons button, int32_t x, int32_t y, bool down)
+{
+    if (down)
+    {
+        input_buttons[button].pressed = true;
+        input_buttons[button].release = false;
+    }
+    else if (input_buttons[button].pressed)
+    {
+        input_buttons[button].release = true;
+        input_buttons[button].x = x;
+        input_buttons[button].y = y;
+        return;
+    }
+    nk_input_button(&nk_ctx, button, (int)x, (int)y, down);
+}
+
+// Nuklear's copy, cut and paste, on the platform's clipboard.
+static void clipboard_copy(nk_handle handle, const char* text, int length)
+{
+    SR_UNUSED(handle);
+    platform_clipboard_set(text, (uint32_t)length);
+}
+
+static void clipboard_paste(nk_handle handle, nk_text_edit* edit)
+{
+    SR_UNUSED(handle);
+    uint32_t length;
+    const char* text = platform_clipboard_get(&length);
+    if (text != NULL)
+    {
+        nk_textedit_paste(edit, text, (int)length);
+    }
+}
+
+// Starts taking a frame's input, with the buttons that went up too soon after going down.
+static void input_begin(void)
+{
+    nk_input_begin(&nk_ctx);
+    for (int32_t b = 0; b < NK_BUTTON_MAX; ++b)
+    {
+        input_buttons[b].pressed = false;
+        if (input_buttons[b].release)
+        {
+            input_buttons[b].release = false;
+            nk_input_button(&nk_ctx, (nk_buttons)b, (int)input_buttons[b].x, (int)input_buttons[b].y, false);
+        }
+    }
+}
 #endif
 
 #if MESH_3D_PROFILE_COUNTERS
@@ -196,6 +256,15 @@ void state_interpolate(state_t* interpolated, const state_t* previous, const sta
     interpolated->toggle = current->toggle;
 }
 
+// The scissor every frame is drawn in, the border (see draw_border) around it, from the
+// backbuffer's size: set each frame, as the size can change between frames (a desktop
+// window's can; see sr_display_resize, which resets the scissor).
+static void set_frame_scissor(sr_backbuffer_t* backbuffer)
+{
+    const int32_t border = SCREEN_BORDER;
+    sr_scissor(backbuffer, border, border, backbuffer->width - 2 * border, backbuffer->height - 2 * border);
+}
+
 void app_setup(void)
 {
     platform_init();
@@ -205,9 +274,7 @@ void app_setup(void)
     assert(display != NULL);
     sr_backbuffer_t* backbuffer = display->backbuffer;
 
-    // The border around the scissor is drawn every frame (see draw_border).
-    const int32_t border = SCREEN_BORDER;
-    sr_scissor(backbuffer, border, border, backbuffer->width - 2 * border, backbuffer->height - 2 * border);
+    set_frame_scissor(backbuffer);
 
     bitmap = sr_bitmap_create(gear_width, gear_height, (uint8_t*)gear_bits, allocator, allocator);
     assert(bitmap != NULL);
@@ -229,6 +296,9 @@ void app_setup(void)
 
 #if TEST_NUKLEAR
     test_nuklear_setup(font);
+    nk_ctx.clip.copy = &clipboard_copy;
+    nk_ctx.clip.paste = &clipboard_paste;
+    input_begin();                          // for the input before the first frame
 #endif
 
     test_fixed();
@@ -365,9 +435,13 @@ static void render(const state_t* state, uint32_t delta_ms)
 
     assert(display != NULL);
     sr_backbuffer_t* backbuffer = display->backbuffer;
+    set_frame_scissor(backbuffer);
 
 #if TEST_NUKLEAR
+    // The input since the last frame (see app_input_key) goes into this frame's demo.
+    nk_input_end(&nk_ctx);
     sr_pixel_t bg = test_nuklear_update();
+    input_begin();
 #else
     static sr_pixel_t bg = sr_pack_pixel(50, 60, 60);
 #endif
@@ -445,6 +519,7 @@ void app_loop(void)
     {
         // The perf suite only draws inside the scissor, so fill the border as render() does:
         // nothing else does since app_setup stopped clearing the backbuffer.
+        set_frame_scissor(display->backbuffer);
         draw_border(display->backbuffer);
         test_perf(display, bitmap, pixmap);
         return;
@@ -498,11 +573,134 @@ void app_loop(void)
     render(&state, frame_ms);
 }
 
-struct nk_context* app_nuklear_context(void)
+// Input (see platform.h) goes to the Nuklear demo when it's on: it arrives between frames,
+// between input_begin, which app_setup and each frame call after building the demo, and
+// nk_input_end, which each frame calls before building it. Without the demo nothing uses it.
+#if TEST_NUKLEAR
+static bool input_control = false;          // APP_KEY_CONTROL is down
+static bool input_double = false;           // NK_BUTTON_DOUBLE is down
+#endif
+
+void app_input_key(app_key_t key, bool down)
 {
 #if TEST_NUKLEAR
-    return &nk_ctx;
+    nk_context* ctx = &nk_ctx;
+    switch (key)
+    {
+    case APP_KEY_SHIFT: nk_input_key(ctx, NK_KEY_SHIFT, down); break;
+    case APP_KEY_CONTROL:
+        input_control = down;
+        if (!down)
+        {
+            // Let the shortcuts go too: a platform may not report a letter going up while the
+            // control key is down (macOS doesn't with Command).
+            for (int32_t letter = APP_KEY_A; letter <= APP_KEY_Z; ++letter)
+            {
+                app_input_key((app_key_t)letter, false);
+            }
+        }
+        break;
+    case APP_KEY_ENTER: nk_input_key(ctx, NK_KEY_ENTER, down); break;
+    case APP_KEY_TAB: nk_input_key(ctx, NK_KEY_TAB, down); break;
+    case APP_KEY_BACKSPACE: nk_input_key(ctx, NK_KEY_BACKSPACE, down); break;
+    case APP_KEY_DELETE: nk_input_key(ctx, NK_KEY_DEL, down); break;
+    case APP_KEY_UP: nk_input_key(ctx, NK_KEY_UP, down); break;
+    case APP_KEY_DOWN: nk_input_key(ctx, NK_KEY_DOWN, down); break;
+    case APP_KEY_LEFT: nk_input_key(ctx, input_control ? NK_KEY_TEXT_WORD_LEFT : NK_KEY_LEFT, down); break;
+    case APP_KEY_RIGHT: nk_input_key(ctx, input_control ? NK_KEY_TEXT_WORD_RIGHT : NK_KEY_RIGHT, down); break;
+    case APP_KEY_HOME:
+        nk_input_key(ctx, NK_KEY_TEXT_START, down);
+        nk_input_key(ctx, NK_KEY_SCROLL_START, down);
+        break;
+    case APP_KEY_END:
+        nk_input_key(ctx, NK_KEY_TEXT_END, down);
+        nk_input_key(ctx, NK_KEY_SCROLL_END, down);
+        break;
+    case APP_KEY_PAGE_UP: nk_input_key(ctx, NK_KEY_SCROLL_UP, down); break;
+    case APP_KEY_PAGE_DOWN: nk_input_key(ctx, NK_KEY_SCROLL_DOWN, down); break;
+    default:
+        // Shortcuts: a letter with the control key down.
+        if (key >= APP_KEY_A && key <= APP_KEY_Z)
+        {
+            static const struct { char letter; nk_keys key; } shortcuts[] =
+            {
+                { 'a', NK_KEY_TEXT_SELECT_ALL },
+                { 'b', NK_KEY_TEXT_LINE_START },
+                { 'c', NK_KEY_COPY },
+                { 'e', NK_KEY_TEXT_LINE_END },
+                { 'r', NK_KEY_TEXT_REDO },
+                { 'v', NK_KEY_PASTE },
+                { 'x', NK_KEY_CUT },
+                { 'z', NK_KEY_TEXT_UNDO },
+            };
+            const char letter = (char)('a' + (key - APP_KEY_A));
+            for (size_t i = 0; i < sizeof(shortcuts) / sizeof(*shortcuts); ++i)
+            {
+                if (shortcuts[i].letter == letter)
+                {
+                    nk_input_key(ctx, shortcuts[i].key, down && input_control);
+                }
+            }
+        }
+        break;
+    }
 #else
-    return NULL;
+    SR_UNUSED(key);
+    SR_UNUSED(down);
+#endif
+}
+
+void app_input_text(uint32_t codepoint)
+{
+#if TEST_NUKLEAR
+    nk_input_unicode(&nk_ctx, (nk_rune)codepoint);
+#else
+    SR_UNUSED(codepoint);
+#endif
+}
+
+void app_input_mouse_move(int32_t x, int32_t y)
+{
+#if TEST_NUKLEAR
+    nk_input_motion(&nk_ctx, (int)x, (int)y);
+#else
+    SR_UNUSED(x);
+    SR_UNUSED(y);
+#endif
+}
+
+void app_input_mouse_button(app_mouse_button_t button, int32_t x, int32_t y, bool down, bool double_click)
+{
+#if TEST_NUKLEAR
+    switch (button)
+    {
+    case APP_MOUSE_LEFT:
+        // A double click's NK_BUTTON_DOUBLE goes up with the left button that it went down with.
+        if (down ? double_click : input_double)
+        {
+            input_double = down;
+            input_button(NK_BUTTON_DOUBLE, x, y, down);
+        }
+        input_button(NK_BUTTON_LEFT, x, y, down);
+        break;
+    case APP_MOUSE_MIDDLE: input_button(NK_BUTTON_MIDDLE, x, y, down); break;
+    case APP_MOUSE_RIGHT: input_button(NK_BUTTON_RIGHT, x, y, down); break;
+    }
+#else
+    SR_UNUSED(button);
+    SR_UNUSED(x);
+    SR_UNUSED(y);
+    SR_UNUSED(down);
+    SR_UNUSED(double_click);
+#endif
+}
+
+void app_input_scroll(float dx, float dy)
+{
+#if TEST_NUKLEAR
+    nk_input_scroll(&nk_ctx, nk_vec2(dx, dy));
+#else
+    SR_UNUSED(dx);
+    SR_UNUSED(dy);
 #endif
 }

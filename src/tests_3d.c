@@ -19,10 +19,11 @@ void test_3d(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_f
     // The eye is 3 units back from the meshes
     const sr_fixed_t eye_z = SR_FIXED_1 * 3;
 
-    // One-off prep
-    if (camera.half_width == 0)
+    // Prep, again whenever the backbuffer's size changes (a desktop window's can)
+    if (z_buffer == NULL || z_buffer->width != backbuffer->width || z_buffer->height != backbuffer->height)
     {
         // One z-buffer shared by every mesh in the scene, sized to the backbuffer
+        if (z_buffer != NULL) { z_buffer_destroy(z_buffer); }
         z_buffer = z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->allocator);
         assert(z_buffer != NULL);
 

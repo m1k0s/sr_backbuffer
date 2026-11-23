@@ -2,7 +2,7 @@
 [
   {
     "label": "Build Debug",
-    "command": "$ZED_WORKTREE_ROOT/platforms/sdl/build_debug.sh",
+    "command": "$ZED_WORKTREE_ROOT/platforms/macos/build_debug.sh",
     "use_new_terminal": false,
     "allow_concurrent_runs": false,
     "reveal": "always",
@@ -15,7 +15,7 @@
   },
   {
     "label": "Build Release",
-    "command": "$ZED_WORKTREE_ROOT/platforms/sdl/build_release.sh",
+    "command": "$ZED_WORKTREE_ROOT/platforms/macos/build_release.sh",
     "use_new_terminal": false,
     "allow_concurrent_runs": false,
     "reveal": "always",
@@ -28,7 +28,7 @@
   },
   {
     "label": "Run Debug",
-    "command": "$ZED_WORKTREE_ROOT/platforms/sdl/run_debug.sh",
+    "command": "$ZED_WORKTREE_ROOT/platforms/macos/run_debug.sh",
     "use_new_terminal": false,
     "allow_concurrent_runs": false,
     "reveal": "always",
@@ -41,7 +41,7 @@
   },
   {
     "label": "Run Release",
-    "command": "$ZED_WORKTREE_ROOT/platforms/sdl/run_release.sh",
+    "command": "$ZED_WORKTREE_ROOT/platforms/macos/run_release.sh",
     "use_new_terminal": false,
     "allow_concurrent_runs": false,
     "reveal": "always",
