@@ -845,7 +845,7 @@ static MESH_3D_ALWAYS_INLINE bool depth_pass(depth_t* z_buffer, sr_fixed_t one_o
 // The bits of the z-buffer segments that the pixels [x0, x1) of a row are in.
 static inline uint32_t z_buffer_segments(const z_buffer_t* z_buffer, int32_t x0, int32_t x1)
 {
-    const int shift = z_buffer->segment_shift;
+    const int32_t shift = z_buffer->segment_shift;
     const uint32_t first = (uint32_t)x0 >> shift;
     const uint32_t last = (uint32_t)(x1 - 1) >> shift;
     const uint32_t up_to_last = last >= 31 ? UINT32_MAX : ((uint32_t)2 << last) - 1u;
@@ -857,7 +857,7 @@ static inline uint32_t z_buffer_segments(const z_buffer_t* z_buffer, int32_t x0,
 static void z_buffer_clear_segments(z_buffer_t* z_buffer, int32_t y, uint32_t segments)
 {
     assert(segments != 0);
-    const int shift = z_buffer->segment_shift;
+    const int32_t shift = z_buffer->segment_shift;
     depth_t* row = z_buffer->depth + (size_t)z_buffer->width * (size_t)y;
     z_buffer->cleared[y] |= segments;
 #if MESH_3D_PROFILE_COUNTERS
@@ -865,9 +865,9 @@ static void z_buffer_clear_segments(z_buffer_t* z_buffer, int32_t y, uint32_t se
 #endif
     while (segments != 0)
     {
-        const int first = __builtin_ctz(segments);
+        const int32_t first = __builtin_ctz(segments);
         const uint32_t rest = segments >> first;
-        const int run = ~rest == 0 ? 32 : __builtin_ctz(~rest);
+        const int32_t run = ~rest == 0 ? 32 : __builtin_ctz(~rest);
         const int32_t x = (int32_t)first << shift;
         int32_t end = (int32_t)(first + run) << shift;
         if (end > z_buffer->width) { end = z_buffer->width; }
@@ -984,7 +984,7 @@ static MESH_3D_ALWAYS_INLINE sr_pixel_t pack_pixel(sr_fixed_t r, sr_fixed_t g, s
 // d * 256 / 255 everywhere), so that the product, with SR_FIXED_SHIFT + 8 fraction bits,
 // only needs clamping and shifting down: no division by 255. With the lit colour within 0
 // to 255 the product is within range already, and clamp false leaves the clamping out.
-static MESH_3D_ALWAYS_INLINE uint32_t modulate_channel(sr_fixed_t lit, uint32_t texel, int size, bool clamp)
+static MESH_3D_ALWAYS_INLINE uint32_t modulate_channel(sr_fixed_t lit, uint32_t texel, int32_t size, bool clamp)
 {
     const int32_t product = lit * (int32_t)(texel + (texel >> 7));
     const int32_t top = (int32_t)255 << (SR_FIXED_SHIFT + 8);
@@ -1094,7 +1094,7 @@ static MESH_3D_ALWAYS_INLINE void color_zuv(sr_pixel_t* color_buffer, depth_t* z
 // depth test and depth write, all constants where it is inlined. With shade false (the
 // depth stage of MESH_3D_PROFILE) only the depth is tested and/or written, and the pixels
 // that pass are counted.
-static MESH_3D_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, depth_t* z_buffer, int16_t count, int16_t skip, uint16_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, const material_t* material, bool textured, bool replace, bool test, bool write, bool shade)
+static MESH_3D_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, depth_t* z_buffer, int32_t count, int32_t skip, uint16_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, const material_t* material, bool textured, bool replace, bool test, bool write, bool shade)
 {
     assert(count > 0);
     assert(skip >= 0);
@@ -1117,7 +1117,7 @@ static MESH_3D_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, d
     {
         sr_fixed_t one_over_z = MESH_3D_START(0);
         uint32_t passed = 0;
-        for (int16_t i = 0; i < count; ++i, ++z_buffer, one_over_z = (sr_fixed_t)((uint32_t)one_over_z + (uint32_t)a_step[0]))
+        for (int32_t i = 0; i < count; ++i, ++z_buffer, one_over_z = (sr_fixed_t)((uint32_t)one_over_z + (uint32_t)a_step[0]))
         {
             if (depth_pass(z_buffer, one_over_z, test, write)) { ++passed; }
         }
@@ -1136,7 +1136,7 @@ static MESH_3D_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, d
 
 #if MESH_3D_PERSPECTIVE_CORRECTION
         sr_fixed_t a_[] = { MESH_3D_START(0), MESH_3D_START(1), MESH_3D_START(2) };
-        for (int16_t i = 0; i < count; ++i)
+        for (int32_t i = 0; i < count; ++i)
         {
             color_zuv(color_buffer++, z_buffer++, &map, a_, test, write);
             sr_attributes_step3(n, a_, a_step);
@@ -1162,7 +1162,7 @@ static MESH_3D_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, d
         // wrapping.
         if (MESH_3D_TEXELS_WITHIN())
         {
-            for (int16_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
+            for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
             {
                 if (depth_pass(z_buffer, one_over_z, test, write))
                 {
@@ -1177,7 +1177,7 @@ static MESH_3D_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, d
         {
             // Only u leaves the tile it starts in (as along a run of repeated tiles), and it
             // repeats: a mask instead of clamping.
-            for (int16_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
+            for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
             {
                 if (depth_pass(z_buffer, one_over_z, test, write))
                 {
@@ -1190,7 +1190,7 @@ static MESH_3D_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, d
         }
         else
         {
-            for (int16_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
+            for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
             {
                 if (depth_pass(z_buffer, one_over_z, test, write))
                 {
@@ -1212,7 +1212,7 @@ static MESH_3D_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, d
 
 #if MESH_3D_PERSPECTIVE_CORRECTION
         sr_fixed_t a_[] = { MESH_3D_START(0), MESH_3D_START(1), MESH_3D_START(2), MESH_3D_START(3), MESH_3D_START(4), MESH_3D_START(5) };
-        for (int16_t i = 0; i < count; ++i)
+        for (int32_t i = 0; i < count; ++i)
         {
             color_zrgbuv(color_buffer++, z_buffer++, &map, a_, test, write);
             sr_attributes_step6(n, a_, a_step);
@@ -1246,7 +1246,7 @@ static MESH_3D_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, d
             y += y_step
         if (MESH_3D_COLOR_WITHIN() && MESH_3D_TEXELS_WITHIN())
         {
-            for (int16_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
+            for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
             {
                 if (depth_pass(z_buffer, one_over_z, test, write))
                 {
@@ -1257,7 +1257,7 @@ static MESH_3D_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, d
         }
         else
         {
-            for (int16_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
+            for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
             {
                 if (depth_pass(z_buffer, one_over_z, test, write))
                 {
@@ -1275,7 +1275,7 @@ static MESH_3D_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, d
         assert(n >= 4);
 #if MESH_3D_PERSPECTIVE_CORRECTION
         sr_fixed_t a_[] = { MESH_3D_START(0), MESH_3D_START(1), MESH_3D_START(2), MESH_3D_START(3) };
-        for (int16_t i = 0; i < count; ++i)
+        for (int32_t i = 0; i < count; ++i)
         {
             color_zrgb(color_buffer++, z_buffer++, material, a_, test, write);
             sr_attributes_step4(n, a_, a_step);
@@ -1299,7 +1299,7 @@ static MESH_3D_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, d
             b = (sr_fixed_t)((uint32_t)b + b_step)
         if (MESH_3D_COLOR_WITHIN())
         {
-            for (int16_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
+            for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
             {
                 if (depth_pass(z_buffer, one_over_z, test, write))
                 {
@@ -1310,7 +1310,7 @@ static MESH_3D_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, d
         }
         else
         {
-            for (int16_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
+            for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
             {
                 if (depth_pass(z_buffer, one_over_z, test, write))
                 {
@@ -1346,7 +1346,7 @@ static MESH_3D_ALWAYS_INLINE void interpolate_scanline_material(sr_backbuffer_t*
     z_buffer_t* z_buffer = context->z_buffer;
     assert(z_buffer != NULL);
 
-    const int16_t dx = x1 - x0;
+    const int32_t dx = x1 - x0;
     assert(dx > 0);
     assert(a != NULL);
     assert(a_step != NULL);
@@ -1394,7 +1394,7 @@ static MESH_3D_ALWAYS_INLINE void interpolate_scanline_material(sr_backbuffer_t*
     {
         // Partly in front of something: in runs of segments that have, or haven't, been
         // cleared, tested or not.
-        const int shift = z_buffer->segment_shift;
+        const int32_t shift = z_buffer->segment_shift;
         int32_t x = x0;
         while (x < x1)
         {
@@ -1405,17 +1405,17 @@ static MESH_3D_ALWAYS_INLINE void interpolate_scanline_material(sr_backbuffer_t*
                 end = ((end >> shift) + 1) << shift;
             } while (end < x1 && (((cleared >> (end >> shift)) & 1u) != 0) == in_cleared);
             if (end > x1) { end = x1; }
-            const int16_t skip = (int16_t)(x - x0);
+            const int32_t skip = x - x0;
             if (in_cleared)
             {
-                interpolate_pixels(color_buffer + skip, depth + skip, (int16_t)(end - x), skip, n, a, a_step, material, textured, replace, true, false, shade);
+                interpolate_pixels(color_buffer + skip, depth + skip, end - x, skip, n, a, a_step, material, textured, replace, true, false, shade);
             }
             else
             {
 #if MESH_3D_PROFILE_COUNTERS
                 mesh_3d_profile_counters.untouched += (uint32_t)(end - x);
 #endif
-                interpolate_pixels(color_buffer + skip, depth + skip, (int16_t)(end - x), skip, n, a, a_step, material, textured, replace, false, false, shade);
+                interpolate_pixels(color_buffer + skip, depth + skip, end - x, skip, n, a, a_step, material, textured, replace, false, false, shade);
             }
             x = end;
         }
@@ -1517,7 +1517,7 @@ static inline sr_fixed_t project_coordinate(sr_fixed_t scale, sr_fixed_t coordin
     {
         return projected_clamp(product / w + centre);
     }
-    const int shift = SR_FIXED_SHIFT + MESH_3D_ONE_OVER_Z_SHIFT;
+    const int32_t shift = SR_FIXED_SHIFT + MESH_3D_ONE_OVER_Z_SHIFT;
     return projected_clamp((((int64_t)(int32_t)n * one_over_z + ((int64_t)1 << (shift - 1))) >> shift) + centre);
 }
 
@@ -1616,7 +1616,7 @@ static inline sr_fixed_t fixed_dot2(sr_fixed_t a0, sr_fixed_t a1, sr_fixed_t b0,
 
 // Multiplies the linear part on the right by a rotation in the plane of axes a and b,
 // turning a towards b: column a becomes cos * a + sin * b, column b -sin * a + cos * b.
-static inline void transform_rotate_row(sr_fixed_t* row, int a, int b, sr_fixed_t sina, sr_fixed_t cosa)
+static inline void transform_rotate_row(sr_fixed_t* row, int32_t a, int32_t b, sr_fixed_t sina, sr_fixed_t cosa)
 {
     const sr_fixed_t ma = row[a];
     const sr_fixed_t mb = row[b];
@@ -1624,7 +1624,7 @@ static inline void transform_rotate_row(sr_fixed_t* row, int a, int b, sr_fixed_
     row[b] = fixed_dot2(ma, mb, -sina, cosa);
 }
 
-static inline void transform_rotate(transform_t* transform, int a, int b, sr_fixed_t sina, sr_fixed_t cosa)
+static inline void transform_rotate(transform_t* transform, int32_t a, int32_t b, sr_fixed_t sina, sr_fixed_t cosa)
 {
     assert(transform != NULL);
 
@@ -1681,19 +1681,19 @@ void transform_direction(sr_fixed_t* result, const transform_t* transform, const
 // sr_maths_reciprocal_sqrt takes sr_fixed_t, so n is brought into [1, 4) (as a number
 // with 2 * SR_FIXED_SHIFT fraction bits) by an even shift first: then the result keeps its
 // full precision however long or short the vector is, and the shift is undone after.
-static sr_fixed_t reciprocal_sqrt64(int64_t n, int* shift)
+static sr_fixed_t reciprocal_sqrt64(int64_t n, int32_t* shift)
 {
     assert(n > 0);
     const int64_t one = (int64_t)1 << (2 * SR_FIXED_SHIFT);
     // n * 4^k in [1, 4) means 1 / sqrt(n) = 2^k / sqrt(n * 4^k): k less to shift down by.
-    int s = SR_FIXED_SHIFT;
+    int32_t s = SR_FIXED_SHIFT;
     while (n < one) { n *= 4; --s; }
     while (n >= one * 4) { n >>= 2; ++s; }
     *shift = s;
     return sr_maths_reciprocal_sqrt((sr_fixed_t)(n >> SR_FIXED_SHIFT));
 }
 
-static inline sr_fixed_t scale_by_reciprocal(int64_t x, sr_fixed_t r, int shift)
+static inline sr_fixed_t scale_by_reciprocal(int64_t x, sr_fixed_t r, int32_t shift)
 {
     const int64_t product = x * r;
     return (sr_fixed_t)(shift >= 0 ? product >> shift : product * ((int64_t)1 << -shift));
@@ -1705,14 +1705,14 @@ static void normalize3(sr_fixed_t* v)
 {
     const int64_t n = (int64_t)v[0] * v[0] + (int64_t)v[1] * v[1] + (int64_t)v[2] * v[2];
     if (n == 0) { return; }
-    int shift;
+    int32_t shift;
     const sr_fixed_t r = reciprocal_sqrt64(n, &shift);
     v[0] = scale_by_reciprocal(v[0], r, shift);
     v[1] = scale_by_reciprocal(v[1], r, shift);
     v[2] = scale_by_reciprocal(v[2], r, shift);
 }
 
-static inline int64_t cofactor(const sr_fixed_t (*m)[3], int i1, int i2, int j1, int j2)
+static inline int64_t cofactor(const sr_fixed_t (*m)[3], int32_t i1, int32_t i2, int32_t j1, int32_t j2)
 {
     return (int64_t)m[i1][j1] * m[i2][j2] - (int64_t)m[i1][j2] * m[i2][j1];
 }
@@ -1735,7 +1735,7 @@ static inline void normal_matrix_row(sr_fixed_t* n, const int64_t* c, int64_t le
         n[0] = n[1] = n[2] = 0;
         return;
     }
-    int shift;
+    int32_t shift;
     const sr_fixed_t r = reciprocal_sqrt64(length2, &shift);
     n[0] = scale_by_reciprocal(c[0], r, shift);
     n[1] = scale_by_reciprocal(c[1], r, shift);
@@ -1772,7 +1772,7 @@ static bool normal_matrix(sr_fixed_t n[3][3], const transform_t* transform)
         memcpy(n, identity.m, sizeof(identity.m));
         return false;
     }
-    int shift = 0;
+    int32_t shift = 0;
     while ((bits >> shift) >= ((uint64_t)1 << 30)) { ++shift; }
     c[0][0] >>= shift; c[0][1] >>= shift; c[0][2] >>= shift;
     c[1][0] >>= shift; c[1][1] >>= shift; c[1][2] >>= shift;
@@ -1947,7 +1947,7 @@ static inline bool front_facing(const sr_fixed_t* V0, const sr_fixed_t* V1, cons
     {
         // Round to nearest (shifting by one less first, so nothing can overflow): it
         // gets the sign of a nearly edge-on triangle right more often than truncating.
-        const int shift = 34 - __builtin_clzll(bits);
+        const int32_t shift = 34 - __builtin_clzll(bits);
         N[0] = ((N[0] >> (shift - 1)) + 1) >> 1;
         N[1] = ((N[1] >> (shift - 1)) + 1) >> 1;
         N[2] = ((N[2] >> (shift - 1)) + 1) >> 1;
@@ -2024,7 +2024,7 @@ z_buffer_t* z_buffer_create(uint16_t width, uint16_t height, sr_allocator_t allo
     z_buffer->cleared = (uint32_t*)(z_buffer + 1);
     z_buffer->width = width;
     z_buffer->height = height;
-    uint8_t shift = 5;
+    uint32_t shift = 5;
     while (((uint32_t)32 << shift) < width) { ++shift; }
     z_buffer->segment_shift = shift;
     z_buffer->allocator = allocator;
@@ -2362,7 +2362,7 @@ static bool triangle_list_add_bands(const triangle_list_t* list, triangle_list_s
 // boundary.
 static bool triangle_list_sort_bands(const triangle_list_t* list, triangle_list_segment_t* segment)
 {
-    const uint16_t bands = list->band_count;
+    const uint32_t bands = list->band_count;
     if (segment->band_start == NULL || segment->band_start_bands < bands)
     {
         if (segment->band_start != NULL) { list->allocator.free(list->allocator.data, segment->band_start); }
@@ -2427,7 +2427,7 @@ static void triangle_list_draw_band(void* data, uint32_t index)
     if (sr_scissor_is_empty(&backbuffer)) { return; }
     // The batches' clip masks were worked out against the whole scissor, so a triangle is
     // no longer known to be within the band's top and bottom.
-    const uint16_t mask = (uint16_t)~(SR_CLIP_CHECKED_TOP | SR_CLIP_CHECKED_BOTTOM);
+    const uint32_t mask = (uint16_t)~(SR_CLIP_CHECKED_TOP | SR_CLIP_CHECKED_BOTTOM);
     for (uint32_t s = 0; s < list->segment_count; ++s)
     {
         const triangle_list_segment_t* segment = &list->segments[s];
@@ -2501,7 +2501,7 @@ static void triangle_list_draw_bands(triangle_list_t* list, sr_backbuffer_t* bac
         // The batches' clip masks were worked out against the scissor when the list was
         // prepared, which a band backbuffer's can be shorter than.
         const bool same = backbuffer->scissor_y0 == list->band_y0 && backbuffer->scissor_y1 == list->band_y0 + list->band_rows - 1;
-        const uint16_t mask = same ? 0xffffu : (uint16_t)~(SR_CLIP_CHECKED_TOP | SR_CLIP_CHECKED_BOTTOM);
+        const uint32_t mask = same ? 0xffffu : (uint16_t)~(SR_CLIP_CHECKED_TOP | SR_CLIP_CHECKED_BOTTOM);
         for (uint32_t s = 0; s < list->segment_count; ++s) { triangle_list_draw_segment(&list->segments[s], backbuffer, mask); }
     }
 }
@@ -2648,7 +2648,7 @@ typedef struct
 static MESH_3D_ALWAYS_INLINE uint8_t clip_outcode(const sr_fixed_t* T, const sr_fixed_t* V, sr_fixed_t near_z)
 {
     if (T[2] > near_z) { return MESH_3D_CLIP_NEAR; }
-    uint8_t outcode = 0;
+    uint32_t outcode = 0;
     if (V[0] < -MESH_3D_GUARD_BAND) { outcode |= MESH_3D_CLIP_LEFT; } else if (V[0] > MESH_3D_GUARD_BAND) { outcode |= MESH_3D_CLIP_RIGHT; }
     if (V[1] < -MESH_3D_GUARD_BAND) { outcode |= MESH_3D_CLIP_TOP; } else if (V[1] > MESH_3D_GUARD_BAND) { outcode |= MESH_3D_CLIP_BOTTOM; }
     return outcode;
@@ -2675,7 +2675,7 @@ typedef struct
 // something against the same plane's. The guard band's sides are only measured once the
 // near plane has been clipped against, so w = -z is positive: x_screen = scale_x x / w +
 // half_width, so x_screen <= G is (G - half_width) w - scale_x x >= 0 (the others likewise).
-static int64_t clip_distance(const mesh_3d_clip_t* clip, int plane, const sr_fixed_t* P)
+static int64_t clip_distance(const mesh_3d_clip_t* clip, int32_t plane, const sr_fixed_t* P)
 {
     const camera_t* camera = clip->camera;
     const int64_t w = -(int64_t)P[2];
@@ -2701,18 +2701,18 @@ static inline sr_fixed_t clip_lerp(sr_fixed_t a, sr_fixed_t b, int64_t t)
 // kilobyte of stack.
 static MESH_3D_NOINLINE void clip_triangle(const mesh_3d_emit_t* emit, const mesh_3d_clip_t* clip, const mesh_3d_clip_vertex_t* triangle)
 {
-    const uint16_t attributes = (uint16_t)(emit->vertex_size - MESH_3D_VERTEX_Z - 1);
+    const uint32_t attributes = (uint32_t)(emit->vertex_size - MESH_3D_VERTEX_Z - 1);
     mesh_3d_clip_vertex_t buffers[2][MESH_3D_CLIP_VERTICES];
     mesh_3d_clip_vertex_t* in = buffers[0];
     mesh_3d_clip_vertex_t* out = buffers[1];
-    for (int i = 0; i < 3; ++i) { in[i] = triangle[i]; }
-    int count = 3;
+    for (int32_t i = 0; i < 3; ++i) { in[i] = triangle[i]; }
+    int32_t count = 3;
 
-    for (int plane = 0; plane < MESH_3D_CLIP_PLANES; ++plane)
+    for (int32_t plane = 0; plane < MESH_3D_CLIP_PLANES; ++plane)
     {
         int64_t distance[MESH_3D_CLIP_VERTICES];
-        int inside = 0;
-        for (int i = 0; i < count; ++i)
+        int32_t inside = 0;
+        for (int32_t i = 0; i < count; ++i)
         {
             distance[i] = clip_distance(clip, plane, in[i].position);
             if (distance[i] >= 0) { ++inside; }
@@ -2720,10 +2720,10 @@ static MESH_3D_NOINLINE void clip_triangle(const mesh_3d_emit_t* emit, const mes
         if (inside == 0) { return; }
         if (inside == count) { continue; }
 
-        int clipped = 0;
-        for (int i = 0; i < count; ++i)
+        int32_t clipped = 0;
+        for (int32_t i = 0; i < count; ++i)
         {
-            const int j = i + 1 == count ? 0 : i + 1;
+            const int32_t j = i + 1 == count ? 0 : i + 1;
             if (distance[i] >= 0) { out[clipped++] = in[i]; }
             if ((distance[i] >= 0) != (distance[j] >= 0))
             {
@@ -2738,9 +2738,9 @@ static MESH_3D_NOINLINE void clip_triangle(const mesh_3d_emit_t* emit, const mes
                 while (span >= ((int64_t)1 << 31)) { d_a >>= 1; span >>= 1; }
                 const int64_t t = (d_a * ((int64_t)1 << 30)) / span;
                 mesh_3d_clip_vertex_t* v = &out[clipped++];
-                for (int k = 0; k < 3; ++k) { v->position[k] = clip_lerp(a->position[k], b->position[k], t); }
+                for (int32_t k = 0; k < 3; ++k) { v->position[k] = clip_lerp(a->position[k], b->position[k], t); }
                 if (plane == 0) { v->position[2] = clip->near_z; }
-                for (uint16_t k = 0; k < attributes; ++k) { v->attributes[k] = clip_lerp(a->attributes[k], b->attributes[k], t); }
+                for (uint32_t k = 0; k < attributes; ++k) { v->attributes[k] = clip_lerp(a->attributes[k], b->attributes[k], t); }
                 v->assembled = NULL;
             }
         }
@@ -2754,7 +2754,7 @@ static MESH_3D_NOINLINE void clip_triangle(const mesh_3d_emit_t* emit, const mes
     // The new vertices projected, their attributes divided by z as assemble_vertex's are.
     sr_fixed_t made[MESH_3D_CLIP_VERTICES][MESH_3D_VERTEX_SIZE_ZRGBUV];
     const sr_fixed_t* vertices[MESH_3D_CLIP_VERTICES];
-    for (int i = 0; i < count; ++i)
+    for (int32_t i = 0; i < count; ++i)
     {
         if (in[i].assembled != NULL)
         {
@@ -2763,7 +2763,7 @@ static MESH_3D_NOINLINE void clip_triangle(const mesh_3d_emit_t* emit, const mes
         }
         sr_fixed_t* vertex = made[i];
         camera_project_point(vertex, clip->camera, clip->scale_x, clip->scale_y, in[i].position);
-        for (uint16_t k = 0; k < attributes; ++k)
+        for (uint32_t k = 0; k < attributes; ++k)
         {
 #if MESH_3D_PERSPECTIVE_CORRECTION
             vertex[MESH_3D_VERTEX_Z + 1 + k] = (sr_fixed_t)(((int64_t)in[i].attributes[k] * vertex[MESH_3D_VERTEX_Z]) >> (SR_FIXED_SHIFT + MESH_3D_ONE_OVER_Z_SHIFT));
@@ -2773,7 +2773,7 @@ static MESH_3D_NOINLINE void clip_triangle(const mesh_3d_emit_t* emit, const mes
         }
         vertices[i] = vertex;
     }
-    for (int i = 1; i + 1 < count; ++i)
+    for (int32_t i = 1; i + 1 < count; ++i)
     {
         emit_triangle(emit, vertices[0], vertices[i], vertices[i + 1]);
     }
@@ -2810,7 +2810,7 @@ static MESH_3D_NOINLINE uint8_t clip_mesh_triangle(const mesh_3d_clip_context_t*
     const light_t* light = context->light;
     const material_t* material = context->material;
     mesh_3d_clip_vertex_t triangle[3];
-    for (int k = 0; k < 3; ++k)
+    for (int32_t k = 0; k < 3; ++k)
     {
         if (outcode[k] == 0 && (assembled & (1u << k)) == 0)
         {
@@ -2819,8 +2819,8 @@ static MESH_3D_NOINLINE uint8_t clip_mesh_triangle(const mesh_3d_clip_context_t*
         }
         sr_fixed_t raw[MESH_3D_VERTEX_SIZE_ZRGBUV];
         assemble_attributes(raw, v[k], mesh, normals, light, material, MESH_3D_ONE_OVER_Z_UNIT);
-        for (int c = 0; c < 3; ++c) { triangle[k].position[c] = T[k][c]; }
-        for (int c = 0; c < emit->vertex_size - MESH_3D_VERTEX_Z - 1; ++c) { triangle[k].attributes[c] = raw[MESH_3D_VERTEX_Z + 1 + c]; }
+        for (int32_t c = 0; c < 3; ++c) { triangle[k].position[c] = T[k][c]; }
+        for (int32_t c = 0; c < emit->vertex_size - MESH_3D_VERTEX_Z - 1; ++c) { triangle[k].attributes[c] = raw[MESH_3D_VERTEX_Z + 1 + c]; }
         triangle[k].assembled = outcode[k] == 0 ? slot[k] : NULL;
     }
     clip_triangle(emit, &context->clip, triangle);
@@ -2844,9 +2844,9 @@ static MESH_3D_ALWAYS_INLINE void emit_submesh(const mesh_3d_clip_context_t* con
     const material_t* material = context->material;
     SR_UNUSED(mesh);
 
-    for (uint16_t i = 0, j = 0; i < submesh->strip_lengths_count; ++i)
+    for (uint32_t i = 0, j = 0; i < submesh->strip_lengths_count; ++i)
     {
-        int strip_length = submesh->strip_lengths[i];
+        int32_t strip_length = submesh->strip_lengths[i];
         assert(strip_length >= 3);
 
         assert(j < submesh->strips_count); const vertex_t* v0 = &submesh->strips[j++];
@@ -2905,7 +2905,7 @@ static MESH_3D_ALWAYS_INLINE void emit_submesh(const mesh_3d_clip_context_t* con
                     const sr_fixed_t* const T[3] = { V0, V1, V2 };
                     sr_fixed_t* const slot[3] = { s0, s1, s2 };
                     const uint8_t outcode[3] = { (uint8_t)(outcodes & 0x1fu), (uint8_t)((outcodes >> 5) & 0x1fu), (uint8_t)(outcodes >> 10) };
-                    const uint8_t assembled = clip_mesh_triangle(context, v, T, slot,
+                    const uint32_t assembled = clip_mesh_triangle(context, v, T, slot,
                         (uint8_t)((assembled0 ? 1u : 0u) | (assembled1 ? 2u : 0u) | (assembled2 ? 4u : 0u)), outcode);
                     assembled0 = (assembled & 1u) != 0;
                     assembled1 = (assembled & 2u) != 0;
@@ -3031,7 +3031,7 @@ static MESH_3D_ALWAYS_INLINE bool mesh_3d_begin(mesh_3d_geometry_t* geometry, co
     geometry->transform_normals = false;
     geometry->renormalize = false;
     bool lit = false;
-    for (uint16_t i = 0; i < mesh->submeshes_count && !lit; ++i)
+    for (uint32_t i = 0; i < mesh->submeshes_count && !lit; ++i)
     {
         const material_t* material = mesh->submeshes[i].material;
         lit = material != NULL && !(material->diffuse_map != NULL && material->texture_blend == MESH_3D_TEXTURE_REPLACE);
@@ -3137,7 +3137,7 @@ static MESH_3D_ALWAYS_INLINE bool mesh_3d_bound(mesh_3d_geometry_t* geometry, sr
     if (behind * MESH_3D_POSITION_SIZE == geometry->position_entries) { return false; }
     // The planes some position is outside of (see clip_outcode): the near plane if one is
     // behind it, then the guard band's sides, from the bounds.
-    uint8_t outcodes_any = behind != 0 ? MESH_3D_CLIP_NEAR : 0;
+    uint32_t outcodes_any = behind != 0 ? MESH_3D_CLIP_NEAR : 0;
     if (min_x < -MESH_3D_GUARD_BAND) { outcodes_any |= MESH_3D_CLIP_LEFT; }
     if (max_x > MESH_3D_GUARD_BAND) { outcodes_any |= MESH_3D_CLIP_RIGHT; }
     if (min_y < -MESH_3D_GUARD_BAND) { outcodes_any |= MESH_3D_CLIP_TOP; }
@@ -3230,7 +3230,7 @@ static MESH_3D_ALWAYS_INLINE bool mesh_3d_emit(const mesh_3d_geometry_t* geometr
     clip_context.normals = geometry->lit_normals;
     clip_context.light = &geometry->light;
     clip_context.outcodes = geometry->outcodes;
-    const uint16_t checked = geometry->checked;
+    const uint32_t checked = geometry->checked;
 
     for (uint32_t submesh_index = from.submesh; submesh_index < mesh->submeshes_count && (submesh_index < to.submesh || (submesh_index == to.submesh && to.strip != 0)); ++submesh_index)
     {
@@ -3240,10 +3240,10 @@ static MESH_3D_ALWAYS_INLINE bool mesh_3d_emit(const mesh_3d_geometry_t* geometr
 
         // The submesh's strips from the cursors. A copy of the submesh field by field: copying
         // the struct can call memcpy (ESP-IDF builds with -fno-builtin-memcpy).
-        const uint16_t first_strip = submesh_index == from.submesh ? from.strip : 0;
-        const uint16_t first_vertex = submesh_index == from.submesh ? from.vertex : 0;
-        const uint16_t end_strip = submesh_index == to.submesh ? to.strip : whole->strip_lengths_count;
-        const uint16_t end_vertex = submesh_index == to.submesh ? to.vertex : whole->strips_count;
+        const uint32_t first_strip = submesh_index == from.submesh ? from.strip : 0;
+        const uint32_t first_vertex = submesh_index == from.submesh ? from.vertex : 0;
+        const uint32_t end_strip = submesh_index == to.submesh ? to.strip : whole->strip_lengths_count;
+        const uint32_t end_vertex = submesh_index == to.submesh ? to.vertex : whole->strips_count;
         if (first_strip >= end_strip) { continue; }
         submesh_t part;
         part.strips = whole->strips + first_vertex;
@@ -3261,7 +3261,7 @@ static MESH_3D_ALWAYS_INLINE bool mesh_3d_emit(const mesh_3d_geometry_t* geometr
         const bool textured = material->diffuse_map != NULL;
         const bool replace = textured && material->texture_blend == MESH_3D_TEXTURE_REPLACE;
         sr_interpolate_scanline_t interpolate_scanline = interpolate_scanlines[replace ? 2 : textured ? 1 : 0][material->depth_mode & (MESH_3D_DEPTH_TEST_OFF | MESH_3D_DEPTH_WRITE_OFF)];
-        const uint16_t vertex_size = replace ? MESH_3D_VERTEX_SIZE_ZUV : textured ? MESH_3D_VERTEX_SIZE_ZRGBUV : MESH_3D_VERTEX_SIZE_ZRGB;
+        const uint32_t vertex_size = replace ? MESH_3D_VERTEX_SIZE_ZUV : textured ? MESH_3D_VERTEX_SIZE_ZRGBUV : MESH_3D_VERTEX_SIZE_ZRGB;
 #if MESH_3D_PROFILE_COUNTERS
         context.scanline_pixels = &mesh_3d_profile_counters.scanline_pixels[replace ? 2 : textured ? 1 : 0][material->depth_mode & (MESH_3D_DEPTH_TEST_OFF | MESH_3D_DEPTH_WRITE_OFF)];
 #endif
@@ -3340,12 +3340,12 @@ static void render_mesh_debug(const mesh_3d_geometry_t* geometry, sr_backbuffer_
     SR_UNUSED(camera);
 
     #if MESH_3D_DEBUG_STRIPS
-    for (uint16_t submesh_index = 0; submesh_index < mesh->submeshes_count; ++submesh_index)
+    for (uint32_t submesh_index = 0; submesh_index < mesh->submeshes_count; ++submesh_index)
     {
         const submesh_t* submesh = &mesh->submeshes[submesh_index];
-        for (uint16_t i = 0, j = 0; i < submesh->strip_lengths_count; ++i)
+        for (uint32_t i = 0, j = 0; i < submesh->strip_lengths_count; ++i)
         {
-            int strip_length = submesh->strip_lengths[i];
+            int32_t strip_length = submesh->strip_lengths[i];
             assert(strip_length >= 3);
 
             assert(j < submesh->strips_count); const vertex_t* v0 = &submesh->strips[j++];
@@ -3377,14 +3377,14 @@ static void render_mesh_debug(const mesh_3d_geometry_t* geometry, sr_backbuffer_
                     camera_project_point(V, camera, geometry->scale_x, geometry->scale_y, V);
                     camera_project_point(VN, camera, geometry->scale_x, geometry->scale_y, VN);
 
-                    int16_t x0 = SR_FIXED_TO_INT32(V[0]);
-                    int16_t y0 = SR_FIXED_TO_INT32(V[1]);
+                    int32_t x0 = SR_FIXED_TO_INT32(V[0]);
+                    int32_t y0 = SR_FIXED_TO_INT32(V[1]);
                     sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, x0 - 1, y0 - 1, 3, 3, SR_PIXEL_RED);
                     char s[16]; snprintf(s, sizeof(s), "%d/%d", i, j);
                     sr_draw_text(backbuffer, SR_CLIP_CHECKED_NONE, (uint32_t)strlen(s), s, x0 + 2, y0 + 2 + debug_font->baseline, 0, 0, debug_font, SR_PIXEL_RED);
 
-                    int16_t x1 = SR_FIXED_TO_INT32(VN[0]);
-                    int16_t y1 = SR_FIXED_TO_INT32(VN[1]);
+                    int32_t x1 = SR_FIXED_TO_INT32(VN[0]);
+                    int32_t y1 = SR_FIXED_TO_INT32(VN[1]);
                     sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, x1 - 1, y1 - 1, 3, 3, SR_PIXEL_YELLOW);
                     sr_draw_line(backbuffer, SR_CLIP_CHECKED_NONE, x0, y0, x1, y1, SR_PIXEL_YELLOW);
                 }
@@ -3405,8 +3405,8 @@ static void render_mesh_debug(const mesh_3d_geometry_t* geometry, sr_backbuffer_
     for (uint32_t i = 0, j = 0; j < position_entries; ++i, j += MESH_3D_POSITION_SIZE)
     {
         const sr_fixed_t* v = &projected_positions[j];
-        int16_t x = SR_FIXED_TO_INT32(v[0]);
-        int16_t y = SR_FIXED_TO_INT32(v[1]);
+        int32_t x = SR_FIXED_TO_INT32(v[0]);
+        int32_t y = SR_FIXED_TO_INT32(v[1]);
         sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, x - 1, y - 1, 3, 3, SR_PIXEL_WHITE);
         char s[16]; snprintf(s, sizeof(s), "%d", (int)i);
         sr_draw_text(backbuffer, SR_CLIP_CHECKED_NONE, (uint32_t)strlen(s), s, x + 2, y + 2 + debug_font->baseline, 0, 0, debug_font, SR_PIXEL_WHITE);
@@ -3531,7 +3531,7 @@ typedef struct
 static uint32_t prepare_meshes_cost(const mesh_t* mesh)
 {
     uint32_t cost = mesh->position_count / MESH_3D_POSITION_SIZE;
-    for (uint16_t i = 0; i < mesh->submeshes_count; ++i) { cost += mesh->submeshes[i].strips_count; }
+    for (uint32_t i = 0; i < mesh->submeshes_count; ++i) { cost += mesh->submeshes[i].strips_count; }
     return cost;
 }
 
@@ -3553,15 +3553,15 @@ static uint32_t prepare_meshes_parts(uint32_t cost, uint32_t others)
 static void prepare_meshes_cut(const mesh_t* mesh, uint32_t parts, mesh_3d_strip_cursor_t* cuts)
 {
     uint32_t total = 0;
-    for (uint16_t s = 0; s < mesh->submeshes_count; ++s) { total += mesh->submeshes[s].strips_count; }
+    for (uint32_t s = 0; s < mesh->submeshes_count; ++s) { total += mesh->submeshes[s].strips_count; }
     cuts[0] = mesh_3d_strips_start;
     uint32_t part = 1;
     uint32_t before = 0;                // Vertices in the submeshes before this one.
-    for (uint16_t s = 0; s < mesh->submeshes_count && part < parts; ++s)
+    for (uint32_t s = 0; s < mesh->submeshes_count && part < parts; ++s)
     {
         const submesh_t* submesh = &mesh->submeshes[s];
         uint32_t vertex = 0;
-        for (uint16_t strip = 0; strip < submesh->strip_lengths_count && part < parts; ++strip)
+        for (uint32_t strip = 0; strip < submesh->strip_lengths_count && part < parts; ++strip)
         {
             // A part ends before the first strip that starts at or past its share.
             while (part < parts && before + vertex >= total * part / parts)

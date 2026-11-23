@@ -43,10 +43,10 @@ NK_API void nk_backbuffer_render(struct nk_context* context, sr_backbuffer_t* ba
 
     /* Nuklear's scissor commands are applied within the scissor the caller had set,
      * which is put back once the frame is drawn. */
-    const int16_t scissor_x0 = backbuffer->scissor_x0;
-    const int16_t scissor_y0 = backbuffer->scissor_y0;
-    const int16_t scissor_x1 = backbuffer->scissor_x1;
-    const int16_t scissor_y1 = backbuffer->scissor_y1;
+    const int32_t scissor_x0 = backbuffer->scissor_x0;
+    const int32_t scissor_y0 = backbuffer->scissor_y0;
+    const int32_t scissor_x1 = backbuffer->scissor_x1;
+    const int32_t scissor_y1 = backbuffer->scissor_y1;
 
     nk_foreach(cmd, context)
     {
@@ -57,10 +57,10 @@ NK_API void nk_backbuffer_render(struct nk_context* context, sr_backbuffer_t* ba
         case NK_COMMAND_SCISSOR: {
             const struct nk_command_scissor* s =(const struct nk_command_scissor*)cmd;
             /* Intersect with the caller's scissor (inclusive edges). */
-            int x0 = s->x;
-            int y0 = s->y;
-            int x1 = x0 + s->w - 1;
-            int y1 = y0 + s->h - 1;
+            int32_t x0 = s->x;
+            int32_t y0 = s->y;
+            int32_t x1 = x0 + s->w - 1;
+            int32_t y1 = y0 + s->h - 1;
             if (x0 < scissor_x0) { x0 = scissor_x0; }
             if (y0 < scissor_y0) { y0 = scissor_y0; }
             if (x1 > scissor_x1) { x1 = scissor_x1; }
@@ -171,10 +171,10 @@ NK_API void nk_backbuffer_render(struct nk_context* context, sr_backbuffer_t* ba
             if (nk_image_is_subimage(&i->img))
             {
                 /* Draw just the region, leaving the image's own scissor as it was. */
-                const int16_t image_x0 = image->scissor_x0;
-                const int16_t image_y0 = image->scissor_y0;
-                const int16_t image_x1 = image->scissor_x1;
-                const int16_t image_y1 = image->scissor_y1;
+                const int32_t image_x0 = image->scissor_x0;
+                const int32_t image_y0 = image->scissor_y0;
+                const int32_t image_x1 = image->scissor_x1;
+                const int32_t image_y1 = image->scissor_y1;
                 sr_scissor(image, i->img.region[0], i->img.region[1], i->img.region[2], i->img.region[3]);
                 sr_draw_image(backbuffer, SR_CLIP_CHECKED_NONE, i->x, i->y, i->w, i->h, image, nk_color_to_pixel(&i->col));
                 image->scissor_x0 = image_x0;

@@ -126,7 +126,7 @@ void lcd_init(void)
     ESP_ERROR_CHECK(spi_bus_add_device(LCD_SPI_HOST, &device_config, &s_spi));
 
     const gpio_config_t cs_config = {
-        .pin_bit_mask = 1ULL << LCD_CS_GPIO,
+        .pin_bit_mask = (uint64_t)1 << LCD_CS_GPIO,
         .mode = GPIO_MODE_OUTPUT,
         .pull_up_en = GPIO_PULLUP_DISABLE,
         .pull_down_en = GPIO_PULLDOWN_DISABLE,
@@ -160,7 +160,7 @@ void lcd_init(void)
 void lcd_set_rotation(lcd_rotation_t r, uint16_t *width, uint16_t *height)
 {
     static const uint8_t madctl[] = {0x00, 0x00, 0x07, 0x07};
-    const uint8_t rotation = r & 3;
+    const uint32_t rotation = r & 3;
     lcd_write_register(0x36, madctl[rotation]);
 
     if (width != NULL)

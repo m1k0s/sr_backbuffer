@@ -54,7 +54,7 @@ sr_display_t* sdl_display_create(const char* name, uint16_t width, uint16_t heig
     {
     case sr_display_rotation_90:
     case sr_display_rotation_270: {
-        uint16_t tmp = width;
+        uint32_t tmp = width;
         width = height;
         height = tmp;
         break; }

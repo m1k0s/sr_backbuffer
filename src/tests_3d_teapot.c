@@ -132,10 +132,10 @@ static void teapot_restore_scissor(sr_backbuffer_t* backbuffer)
 // Narrows the scissor to the viewport, within the caller's (which the caller restores).
 static void teapot_scissor(sr_backbuffer_t* backbuffer)
 {
-    int16_t x0 = teapot_viewport[0];
-    int16_t y0 = teapot_viewport[1];
-    int16_t x1 = (int16_t)(x0 + teapot_viewport[2] - 1);
-    int16_t y1 = (int16_t)(y0 + teapot_viewport[3] - 1);
+    int32_t x0 = teapot_viewport[0];
+    int32_t y0 = teapot_viewport[1];
+    int32_t x1 = x0 + teapot_viewport[2] - 1;
+    int32_t y1 = y0 + teapot_viewport[3] - 1;
     if (x0 < backbuffer->scissor_x0) { x0 = backbuffer->scissor_x0; }
     if (y0 < backbuffer->scissor_y0) { y0 = backbuffer->scissor_y0; }
     if (x1 > backbuffer->scissor_x1) { x1 = backbuffer->scissor_x1; }
@@ -163,9 +163,9 @@ void test_3d_teapot_prepare(sr_backbuffer_t* backbuffer, uint32_t ms, bool half,
     triangle_list_clear(teapot_triangles);
 
     // The viewport, centred in the backbuffer and panned by ox, oy.
-    const int16_t scale = half ? 2 : 1;
-    const int16_t w = (int16_t)(TEAPOT_WIDTH / scale);
-    const int16_t h = (int16_t)(TEAPOT_HEIGHT / scale);
+    const int32_t scale = half ? 2 : 1;
+    const int32_t w = TEAPOT_WIDTH / scale;
+    const int32_t h = TEAPOT_HEIGHT / scale;
     teapot_viewport[0] = (int16_t)((backbuffer->width - w) / 2 + SR_FIXED_TO_INT32(ox));
     teapot_viewport[1] = (int16_t)((backbuffer->height - h) / 2 + SR_FIXED_TO_INT32(oy));
     teapot_viewport[2] = w;
@@ -214,7 +214,7 @@ void test_3d_teapot_draw(sr_backbuffer_t* backbuffer, sr_run_parallel_t run)
     teapot_scissor(backbuffer);
 
     // The background: a vertical gradient over the layout's 320 rows.
-    for (int16_t y = backbuffer->scissor_y0; y <= backbuffer->scissor_y1; ++y)
+    for (int32_t y = backbuffer->scissor_y0; y <= backbuffer->scissor_y1; ++y)
     {
         const int32_t layout_y = (y - teapot_viewport[1]) * teapot_row_scale;
         const int32_t r = 12 + layout_y * 24 / TEAPOT_HEIGHT;

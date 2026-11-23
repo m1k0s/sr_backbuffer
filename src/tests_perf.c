@@ -118,11 +118,11 @@ static void perf_raster_triangle(const sr_backbuffer_t* backbuffer, uint16_t n, 
     static const sr_fixed_t dx[3] = { SR_FLOAT_TO_FIXED(-7.7f), SR_FLOAT_TO_FIXED(8.2f), SR_FLOAT_TO_FIXED(0.1f) };
     const sr_fixed_t dy[3] = { SR_FLOAT_TO_FIXED(0.4f), SR_FLOAT_TO_FIXED(0.6f), SR_INT32_TO_FIXED(height) + SR_FLOAT_TO_FIXED(0.3f) };
     perf_raster_n = n;
-    for (int k = 0; k < 3; ++k)
+    for (int32_t k = 0; k < 3; ++k)
     {
         perf_raster_vertex[k][0] = SR_INT32_TO_FIXED(cx) + dx[k];
         perf_raster_vertex[k][1] = SR_INT32_TO_FIXED(top) + dy[k];
-        for (int j = 2; j < n; ++j)
+        for (int32_t j = 2; j < n; ++j)
         {
             perf_raster_vertex[k][j] = SR_INT32_TO_FIXED(17 * k + 5 * j);
         }
@@ -133,14 +133,14 @@ static void perf_raster_triangle(const sr_backbuffer_t* backbuffer, uint16_t n, 
 static uint64_t perf_run(sr_backbuffer_t* backbuffer, const char* name, perf_op_t op, uint16_t shapes)
 {
     uint64_t best_ns = UINT64_MAX;
-    for (int run = 0; run < PERF_RUNS; ++run)
+    for (int32_t run = 0; run < PERF_RUNS; ++run)
     {
         uint32_t ops = 0;
         uint32_t start = platform_micros();
         uint32_t elapsed;
         do
         {
-            for (uint16_t i = 0; i < shapes; ++i)
+            for (uint32_t i = 0; i < shapes; ++i)
             {
                 op(backbuffer, i);
             }
@@ -159,7 +159,7 @@ static uint64_t perf_run(sr_backbuffer_t* backbuffer, const char* name, perf_op_
 
 static void perf_rects(const sr_backbuffer_t* backbuffer, int16_t w, int16_t h, bool clipped)
 {
-    for (uint16_t i = 0; i < PERF_SHAPES; ++i)
+    for (uint32_t i = 0; i < PERF_SHAPES; ++i)
     {
         int32_t x;
         int32_t y;
@@ -175,12 +175,12 @@ static void perf_rects(const sr_backbuffer_t* backbuffer, int16_t w, int16_t h, 
 // Triangles with vertices within size of a centre; clipped ones overlap the scissor's edges.
 static void perf_triangles(const sr_backbuffer_t* backbuffer, int16_t size, bool clipped)
 {
-    for (uint16_t i = 0; i < PERF_SHAPES; ++i)
+    for (uint32_t i = 0; i < PERF_SHAPES; ++i)
     {
         int32_t cx;
         int32_t cy;
         perf_point(backbuffer, clipped ? size / 2 : size + 1, clipped, &cx, &cy);
-        for (int k = 0; k < 3; ++k)
+        for (int32_t k = 0; k < 3; ++k)
         {
             // Subpixel vertices for the interpolated triangles, whole pixels for the flat ones.
             sr_fixed_t x = SR_INT32_TO_FIXED(cx - size) + (sr_fixed_t)(perf_random() % (uint32_t)SR_INT32_TO_FIXED(2 * size));
@@ -201,13 +201,13 @@ static void perf_triangles(const sr_backbuffer_t* backbuffer, int16_t size, bool
 static void perf_polygons(const sr_backbuffer_t* backbuffer, uint16_t points, uint16_t step, int16_t radius, bool clipped)
 {
     perf_poly_count = points;
-    for (uint16_t i = 0; i < PERF_SHAPES; ++i)
+    for (uint32_t i = 0; i < PERF_SHAPES; ++i)
     {
         int32_t cx;
         int32_t cy;
         perf_point(backbuffer, clipped ? radius / 2 : radius + 1, clipped, &cx, &cy);
         sr_fixed_t start = SR_INT32_TO_FIXED((int32_t)(perf_random() % 360u));
-        for (uint16_t k = 0; k < points; ++k)
+        for (uint32_t k = 0; k < points; ++k)
         {
             sr_fixed_t a = (start + SR_INT32_TO_FIXED(360) * (int32_t)((k * step) % points) / points) % SR_FIXED_360;
             sr_fixed_t sina;
@@ -222,7 +222,7 @@ static void perf_polygons(const sr_backbuffer_t* backbuffer, uint16_t points, ui
 
 static void perf_arcs(const sr_backbuffer_t* backbuffer, int16_t radius, int32_t degrees, bool clipped)
 {
-    for (uint16_t i = 0; i < PERF_SHAPES; ++i)
+    for (uint32_t i = 0; i < PERF_SHAPES; ++i)
     {
         int32_t cx;
         int32_t cy;
@@ -239,7 +239,7 @@ static void perf_arcs(const sr_backbuffer_t* backbuffer, int16_t radius, int32_t
 // Corner colours: planar ones change the same way across the top as across the bottom.
 static void perf_corner_colors(bool planar, uint8_t alpha)
 {
-    for (uint16_t i = 0; i < PERF_SHAPES; ++i)
+    for (uint32_t i = 0; i < PERF_SHAPES; ++i)
     {
         uint32_t a = (uint32_t)alpha << 24;
         sr_pixel_argb_t left = a | (perf_random() & 0xffffffu);
@@ -410,7 +410,7 @@ static bool perf_grid_initialize(sr_backbuffer_t* backbuffer)
         {
             for (int32_t k = 0; k < 2; ++k)
             {
-                const uint16_t i = (uint16_t)((row + k) * (PERF_GRID + 1) + column);
+                const uint32_t i = (uint32_t)((row + k) * (PERF_GRID + 1) + column);
                 v->position = i;
                 v->normal = i;
                 v->texcoord0 = i;
@@ -488,7 +488,7 @@ static void perf_geometry(sr_backbuffer_t* backbuffer, const char* name, bool te
     const uint64_t vertices = facing ? PERF_GRID_STRIP_VERTICES : 0;
     perf_log("perf:   %u positions, %u strip vertices, %u triangles: %u k positions/s, %u k vertices/s, %u k triangles/s\n",
         (unsigned)PERF_GRID_POSITIONS, (unsigned)vertices, (unsigned)PERF_GRID_TRIANGLES,
-        (unsigned)(PERF_GRID_POSITIONS * 1000000ull / ns), (unsigned)(vertices * 1000000ull / ns), (unsigned)(PERF_GRID_TRIANGLES * 1000000ull / ns));
+        (unsigned)(PERF_GRID_POSITIONS * UINT64_C(1000000) / ns), (unsigned)(vertices * UINT64_C(1000000) / ns), (unsigned)(PERF_GRID_TRIANGLES * UINT64_C(1000000) / ns));
 }
 
 static void perf_op_z_buffer_clear(sr_backbuffer_t* backbuffer, uint16_t i)
@@ -547,7 +547,7 @@ static void perf_3d_breakdown(sr_backbuffer_t* backbuffer, const char* name, voi
         { mesh_3d_profile_full, "to write pixels" },
     };
     char label[96];
-    for (uint16_t i = 0; i < sizeof(stages) / sizeof(stages[0]); ++i)
+    for (uint32_t i = 0; i < sizeof(stages) / sizeof(stages[0]); ++i)
     {
         mesh_3d_profile_stage = stages[i].stage;
         snprintf(label, sizeof(label), "%s %s", name, stages[i].name);
@@ -576,9 +576,9 @@ static void perf_3d_breakdown(sr_backbuffer_t* backbuffer, const char* name, voi
     static const char* const modes[4] = { "", " no_test", " no_write", " no_depth" };
     char line[256];
     int length = snprintf(line, sizeof(line), "perf: %s pixels by scanline:", name);
-    for (int kind = 0; kind < 3; ++kind)
+    for (int32_t kind = 0; kind < 3; ++kind)
     {
-        for (int mode = 0; mode < 4; ++mode)
+        for (int32_t mode = 0; mode < 4; ++mode)
         {
             const uint32_t pixels = c->scanline_pixels[kind][mode];
             if (pixels != 0 && length >= 0 && length < (int)sizeof(line))
@@ -672,7 +672,7 @@ static void perf_3d_scene_threads(sr_backbuffer_t* backbuffer)
 {
     const uint32_t threads = platform_thread_count();
     static const uint16_t per_thread[] = { 1, 2, 4, 8 };
-    for (uint16_t k = 0; k < sizeof(per_thread) / sizeof(per_thread[0]); ++k)
+    for (uint32_t k = 0; k < sizeof(per_thread) / sizeof(per_thread[0]); ++k)
     {
         perf_bands = (uint16_t)(threads * per_thread[k]);
         perf_run_parallel = &platform_run_parallel;
@@ -727,7 +727,7 @@ static void perf_teapot(sr_backbuffer_t* backbuffer)
     const uint32_t threads = platform_thread_count();
     static const uint16_t per_thread[] = { 1, 2, 4, 8 };
     char name[80];
-    for (int half = 1; half >= 0; --half)
+    for (int32_t half = 1; half >= 0; --half)
     {
         perf_teapot_half = half != 0;
         const char* size = half ? "half 240x160" : "full 480x320";
@@ -742,7 +742,7 @@ static void perf_teapot(sr_backbuffer_t* backbuffer)
         perf_3d_breakdown(backbuffer, name, &perf_op_teapot);
 
         perf_teapot_run = &platform_run_parallel;
-        for (uint16_t k = 0; k < sizeof(per_thread) / sizeof(per_thread[0]); ++k)
+        for (uint32_t k = 0; k < sizeof(per_thread) / sizeof(per_thread[0]); ++k)
         {
             perf_teapot_bands = (uint16_t)(threads * per_thread[k]);
             snprintf(name, sizeof(name), "scene test_3d_teapot %s, %u bands on %u threads", size, (unsigned)perf_teapot_bands, (unsigned)threads);
@@ -806,7 +806,7 @@ void test_perf(sr_display_t* display, sr_backbuffer_t* bitmap, sr_backbuffer_t* 
         { "sr_fill_triangle 96", "sr_interp_triangle rgb 96", 96, false },
         { "sr_fill_triangle clip", "sr_interp_triangle rgb clip", 400, true },
     };
-    for (uint16_t t = 0; t < sizeof(triangles) / sizeof(triangles[0]); ++t)
+    for (uint32_t t = 0; t < sizeof(triangles) / sizeof(triangles[0]); ++t)
     {
         perf_seed = 10u + t; perf_triangles(backbuffer, triangles[t].size, triangles[t].clipped);
         perf_run(backbuffer, triangles[t].flat, &perf_op_fill_triangle, PERF_SHAPES);
@@ -815,11 +815,11 @@ void test_perf(sr_display_t* display, sr_backbuffer_t* bitmap, sr_backbuffer_t* 
 
     static const uint16_t raster_n[] = { 2, 5, 8 };
     static const int16_t raster_height[] = { 1, 16, 64 };
-    for (uint16_t k = 0; k < sizeof(raster_n) / sizeof(raster_n[0]); ++k)
+    for (uint32_t k = 0; k < sizeof(raster_n) / sizeof(raster_n[0]); ++k)
     {
-        for (uint16_t h = 0; h < sizeof(raster_height) / sizeof(raster_height[0]); ++h)
+        for (uint32_t h = 0; h < sizeof(raster_height) / sizeof(raster_height[0]); ++h)
         {
-            for (int clipped = 0; clipped < 2; ++clipped)
+            for (int32_t clipped = 0; clipped < 2; ++clipped)
             {
                 char name[40];
                 snprintf(name, sizeof(name), "raster %d attr %d rows%s", raster_n[k] - 2, raster_height[h], clipped ? " clip" : "");

@@ -214,17 +214,17 @@ static void box_initialize(void)
         { {  0,  1,  0 }, {  1,  0,  0 }, { 0, 0, -1 } },
         { {  0, -1,  0 }, {  1,  0,  0 }, { 0, 0,  1 } },
     };
-    for (uint16_t f = 0; f < 6; ++f)
+    for (uint32_t f = 0; f < 6; ++f)
     {
-        for (int k = 0; k < 3; ++k)
+        for (int32_t k = 0; k < 3; ++k)
         {
             box_normals[f * 3 + k] = SR_INT32_TO_FIXED(faces[f][0][k]);
         }
-        for (uint16_t corner = 0; corner < 4; ++corner)
+        for (uint32_t corner = 0; corner < 4; ++corner)
         {
-            const int su = (corner & 1) ? 1 : -1;
-            const int sv = (corner & 2) ? 1 : -1;
-            for (int k = 0; k < 3; ++k)
+            const int32_t su = (corner & 1) ? 1 : -1;
+            const int32_t sv = (corner & 2) ? 1 : -1;
+            for (int32_t k = 0; k < 3; ++k)
             {
                 box_positions[(f * 4 + corner) * 3 + k] = SR_INT32_TO_FIXED(faces[f][0][k] + su * faces[f][1][k] + sv * faces[f][2][k]);
             }
@@ -343,8 +343,8 @@ static void floor_initialize(sr_allocator_t allocator)
             // Counted from z = 3, so that the rows behind it don't move the others' bands.
             const int32_t r = row - FLOOR_ROWS_BEHIND;
             const int32_t brightness = (floor_brightness(column, r) + floor_brightness(column + 1, r) + floor_brightness(column, r + 1) + floor_brightness(column + 1, r + 1)) / 4;
-            uint8_t best = 0;
-            for (uint8_t b = 1; b < FLOOR_BANDS; ++b)
+            uint32_t best = 0;
+            for (uint32_t b = 1; b < FLOOR_BANDS; ++b)
             {
                 const int32_t d = floor_band_brightness[b] - brightness;
                 const int32_t d_best = floor_band_brightness[best] - brightness;
@@ -366,7 +366,7 @@ static void floor_initialize(sr_allocator_t allocator)
     // The runs band by band, each band's strips back to back.
     vertex_t* v = floor_strips;
     uint16_t* length = floor_strip_lengths;
-    for (uint8_t b = 0; b < FLOOR_BANDS; ++b)
+    for (uint32_t b = 0; b < FLOOR_BANDS; ++b)
     {
         submesh_t* submesh = &floor_submeshes[b];
         submesh->strips = v;
@@ -403,7 +403,7 @@ static void floor_initialize(sr_allocator_t allocator)
 
 static void floor_mesh(mesh_t* mesh, const material_t* materials)
 {
-    for (uint8_t b = 0; b < FLOOR_BANDS; ++b)
+    for (uint32_t b = 0; b < FLOOR_BANDS; ++b)
     {
         floor_submeshes[b].material = &materials[b];
     }
@@ -446,7 +446,7 @@ static void bush_initialize(void)
 {
     const sr_fixed_t length = SCENE_FIXED(1.4f);
     const sr_fixed_t half_width = SCENE_FIXED(0.3f);
-    for (uint16_t leaf = 0; leaf < BUSH_LEAVES; ++leaf)
+    for (uint32_t leaf = 0; leaf < BUSH_LEAVES; ++leaf)
     {
         sr_fixed_t s, c;
         sr_maths_trig(SR_INT32_TO_FIXED(leaf * 360 / BUSH_LEAVES + (int32_t)(scene_hash(leaf, 0, 8) % 20)), &s, &c);
@@ -473,10 +473,10 @@ static void bush_initialize(void)
         static const uint16_t front[4] = { 0, 1, 2, 3 };
         static const uint16_t back[4] = { 0, 2, 1, 3 };
         static const uint16_t colors[4] = { 0, 1, 1, 2 };
-        for (int side = 0; side < 2; ++side)
+        for (int32_t side = 0; side < 2; ++side)
         {
             const uint16_t* order = side == 0 ? front : back;
-            for (int k = 0; k < 4; ++k)
+            for (int32_t k = 0; k < 4; ++k)
             {
                 vertex_t* v = &bush_strips[(leaf * 2 + side) * 4 + k];
                 v->position = (uint16_t)(leaf * 4 + order[k]);
@@ -546,14 +546,14 @@ static uint16_t sky_strip_lengths[SKY_QUADS];
 
 static void sky_mesh(mesh_t* mesh, submesh_t* submesh, const material_t* material)
 {
-    for (uint16_t i = 0; i < SKY_QUADS * 4; ++i)
+    for (uint32_t i = 0; i < SKY_QUADS * 4; ++i)
     {
         sky_strips[i].position = i;
         sky_strips[i].normal = (uint16_t)(i / 4);
         sky_strips[i].texcoord0 = 0;
         sky_strips[i].color = 0;
     }
-    for (uint16_t i = 0; i < SKY_QUADS; ++i)
+    for (uint32_t i = 0; i < SKY_QUADS; ++i)
     {
         sky_strip_lengths[i] = 4;
     }
@@ -706,7 +706,7 @@ void test_3d_scene_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixe
 
         sr_allocator_t allocator = backbuffer->allocator;
         // The floor and walls: unlit (their light is baked into their textures), with no depth.
-        for (uint8_t b = 0; b < FLOOR_BANDS; ++b)
+        for (uint32_t b = 0; b < FLOOR_BANDS; ++b)
         {
             // The sand's warm tint, as its vertex colours had it.
             const int32_t level = floor_band_brightness[b];

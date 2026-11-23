@@ -6,11 +6,11 @@ static inline float sfabsf(float x)
     return x < 0.0f ? -x : x;
 }
 
-static int run_rounding_case(float v, int expected)
+static int32_t run_rounding_case(float v, int32_t expected)
 {
     sr_fixed_t f = SR_FLOAT_TO_FIXED(v);
     sr_fixed_t r = SR_FIXED_ROUND(f);
-    int ri = SR_FIXED_TO_INT32(r);
+    int32_t ri = SR_FIXED_TO_INT32(r);
     if (ri != expected)
     {
         assert(false);
@@ -19,15 +19,15 @@ static int run_rounding_case(float v, int expected)
     return 0;
 }
 
-static int run_floor_ceiling_truncate_case(float v, int floor_expected, int ceil_expected, int trunc_expected)
+static int32_t run_floor_ceiling_truncate_case(float v, int32_t floor_expected, int32_t ceil_expected, int32_t trunc_expected)
 {
     sr_fixed_t f = SR_FLOAT_TO_FIXED(v);
     sr_fixed_t fl = SR_FIXED_FLOOR(f);
     sr_fixed_t ce = SR_FIXED_CEILING(f);
     sr_fixed_t tr = SR_FIXED_TRUNCATE(f);
-    int fi = SR_FIXED_TO_INT32(fl);
-    int ci = SR_FIXED_TO_INT32(ce);
-    int ti = SR_FIXED_TO_INT32(tr);
+    int32_t fi = SR_FIXED_TO_INT32(fl);
+    int32_t ci = SR_FIXED_TO_INT32(ce);
+    int32_t ti = SR_FIXED_TO_INT32(tr);
     if (fi != floor_expected || ci != ceil_expected || ti != trunc_expected)
     {
         assert(false);
@@ -36,7 +36,7 @@ static int run_floor_ceiling_truncate_case(float v, int floor_expected, int ceil
     return 0;
 }
 
-static int run_mul_div_case(float a, float b)
+static int32_t run_mul_div_case(float a, float b)
 {
     sr_fixed_t af = SR_FLOAT_TO_FIXED(a);
     sr_fixed_t bf = SR_FLOAT_TO_FIXED(b);
@@ -49,17 +49,17 @@ static int run_mul_div_case(float a, float b)
     return 0;
 }
 
-static int run_conversion_case(int i)
+static int32_t run_conversion_case(int32_t i)
 {
     sr_fixed_t f = SR_INT32_TO_FIXED(i);
-    int ri = SR_FIXED_TO_INT32(f);
+    int32_t ri = SR_FIXED_TO_INT32(f);
     if (ri != i) { assert(false); return 1; }
     float ff = SR_FIXED_TO_FLOAT(f);
     if (sfabsf(ff - (float)i) > 1e-6f) { assert(false); return 1; }
     return 0;
 }
 
-static int run_trig_and_reciprocal_tests(void)
+static int32_t run_trig_and_reciprocal_tests(void)
 {
     sr_fixed_t sina = 0, cosa = 0;
     sr_maths_trig(SR_INT32_TO_FIXED(0), &sina, &cosa);
@@ -75,7 +75,7 @@ static int run_trig_and_reciprocal_tests(void)
     if (sina != 0 || cosa != SR_FIXED_1) { assert(false); return 1; }
     sr_maths_trig(SR_INT32_TO_FIXED(90), &sina, &cosa);
     if (sina != SR_FIXED_1 || cosa != 0) { assert(false); return 1; }
-    for (int degrees = 0; degrees < 180; ++degrees)
+    for (int32_t degrees = 0; degrees < 180; ++degrees)
     {
         sr_fixed_t sina_opposite = 0, cosa_opposite = 0;
         sr_maths_trig(SR_INT32_TO_FIXED(degrees), &sina, &cosa);
@@ -92,28 +92,28 @@ static int run_trig_and_reciprocal_tests(void)
     return 0;
 }
 
-static int run_pixel_pack_tests(void)
+static int32_t run_pixel_pack_tests(void)
 {
-    uint8_t r = 123, g = 45, b = 67;
+    uint32_t r = 123, g = 45, b = 67;
     sr_pixel_t p = sr_pack_pixel(r, g, b);
     uint8_t ur, ug, ub;
     sr_unpack_pixel(p, &ur, &ug, &ub);
-    uint8_t expected_r = (uint8_t)(((uint8_t)(r) >> (8 - sr_pixel_size_r)) << (8 - sr_pixel_size_r));
-    uint8_t expected_g = (uint8_t)(((uint8_t)(g) >> (8 - sr_pixel_size_g)) << (8 - sr_pixel_size_g));
-    uint8_t expected_b = (uint8_t)(((uint8_t)(b) >> (8 - sr_pixel_size_b)) << (8 - sr_pixel_size_b));
+    uint32_t expected_r = (uint8_t)(((uint8_t)(r) >> (8 - sr_pixel_size_r)) << (8 - sr_pixel_size_r));
+    uint32_t expected_g = (uint8_t)(((uint8_t)(g) >> (8 - sr_pixel_size_g)) << (8 - sr_pixel_size_g));
+    uint32_t expected_b = (uint8_t)(((uint8_t)(b) >> (8 - sr_pixel_size_b)) << (8 - sr_pixel_size_b));
     if (ur != expected_r || ug != expected_g || ub != expected_b) { assert(false); return 1; }
     return 0;
 }
 
 /* Helper used by run_macro_side_effect_test to reliably produce a side-effect. */
-static int __side_effect_counter = 0;
+static int32_t __side_effect_counter = 0;
 static sr_fixed_t __side_effect_val(sr_fixed_t v)
 {
     ++__side_effect_counter;
     return v;
 }
 
-static int run_macro_side_effect_test(void)
+static int32_t run_macro_side_effect_test(void)
 {
     __side_effect_counter = 0;
     sr_fixed_t val = SR_INT32_TO_FIXED(1);
@@ -125,7 +125,7 @@ static int run_macro_side_effect_test(void)
 
 void test_fixed(void)
 {
-    int failures = 0;
+    int32_t failures = 0;
 
     failures += run_rounding_case(0.25f, 0);
     failures += run_rounding_case(0.4999f, 0);
