@@ -433,6 +433,9 @@ void app_loop(void)
 {
     if (TEST_PERF)
     {
+        // The perf suite only draws inside the scissor, so fill the border as render() does:
+        // nothing else does since app_setup stopped clearing the backbuffer.
+        draw_border(display->backbuffer);
         test_perf(display, bitmap, pixmap);
         return;
     }
