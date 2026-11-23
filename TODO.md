@@ -81,6 +81,20 @@ Tests, examples and documentation:
 - **TODO** Check the real high-water mark on the board (`uxTaskGetStackHighWaterMark`), with the Nuklear demo showing. The compile-time estimate for the deepest chain (a Nuklear arc through `sr_fill_polygon`) is about 3 KB.
 - **TODO** If that's too tight: `SET_LOOP_TASK_STACK_SIZE(16 * 1024)` in `main_esp32.cpp`, or `-DSR_MAX_POLY_CORNERS=32` (about 1.5 KB less, coarser arcs).
 
+## Integer widths
+
+Locals and loop counters are 32-bit; 8- and 16-bit types are for storage and the draw calls' screen coordinates (see `AGENTS.md`, Conventions).
+
+- **DONE** (0fe5796) Locals and loop counters 32-bit everywhere, the remaining plain `int`s fixed-width; frames identical. On the T-Display 38 perf results faster, 46 within 0.3%, 9 up to 0.9% slower.
+- **DONE** (fcbd609) The lit scanline's clamped colour: spans that never go below 0 clamp only the upper bound, which gave its loop back the register it needed for a zero-overhead loop. `test_3d_teapot` 480x320 on two threads -3.5%, `test_3d_scene` -1 to -2%.
+- **DONE** (500320c) 32-bit scanline callback (`x`, `y`, `width`, `n`), `sr_attributes_step*` and `sr_pack_aa_pixel_blend`; `sr_scissor_contains` internal; the shapes' row helpers, blits, clip helpers and glyph helpers 32-bit behind the public `int16_t` calls (`_clip`/`_noclip`). Filled triangles and polygons 3-5% faster, 3D unchanged. `mesh_3d`'s `interpolate_scanline_material` keeps `int16_t` span bounds: GCC's zero-overhead loops need them.
+- **TODO** Bring these commits into the working tree with the Nuklear backend work (`sr_backbuffer` checkout): expect conflicts in `src/app.cpp`, `src/tests_perf.c`, `tools/coverage/coverage.cpp` and `lib/nuklear/nuklear_backbuffer.c`. Then apply the rule to the Nuklear code that wasn't here to convert (`src/tests_nuklear_backend.c`, the stroke code in `nuklear_backbuffer.c`, the Nuklear part of `tests_perf.c`), and merge that tree's own fixed-width bullet in `AGENTS.md` with the one here (its "Older code still has some unqualified types" is out of date).
+- **TODO** (optional) Time 500320c on the Waveshare V1 once the perf suite runs on banded displays (the Nuklear part does in the Nuklear backend work).
+- **TODO** (optional) Assert the range where fixed-point values become `int16_t` coordinates: `sr_compute_arc_polygon`'s points (`cx + radius * cos`) and `sr_draw_curve`'s, which rely on the caller's values to stay within 16 bits.
+- **TODO** (optional) Try `fcbd609`'s shift-then-clamp in the library-wide `sr_pack_pixel_fixed` (clamping to the channel's own range after the shift, so the limits are immediates), timed on the device.
+- **TODO** (optional) `interpolate_scanline_zrgb_no_depth`'s unclamped loop lost its zero-overhead loop in fcbd609 (17 instructions a pixel against 15); no timed scene uses such a material.
+- **TODO** (optional) A script in `tools/` that lists the hot scanlines' zero-overhead loops and loop bodies from `firmware.elf` (as was done by hand for these commits), so that a change that loses one shows before it is timed. GCC's choices swing with small changes to the surrounding code, so it is a pointer to what to time, not a verdict.
+
 ## Build and tooling
 
 - **DONE** (9b303bc) `platform_micros` and `platform_log` for timing and logging on either platform.
