@@ -31,9 +31,22 @@ void test_large_gradients(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t
 void test_polygons(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy);
 
 /*
+ * Scenes that check the Nuklear renderer (tests_nuklear_backend.c), each with a Nuklear context
+ * of its own. test_nuklear_strokes: every outline Nuklear draws at stroke thicknesses of 1 to 6
+ * pixels, and rects with alpha 0 and 128 over them. test_nuklear_scissor: two windows that
+ * overhang a box set as the scissor, which must cut them off and be left as it was.
+ * test_nuklear_style sets the app's Nuklear colours on a context.
+ */
+struct nk_context;
+void test_nuklear_strokes(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t oy);
+void test_nuklear_scissor(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t oy);
+void test_nuklear_style(struct nk_context* ctx);
+
+/*
  * The performance suite (tests_perf.c): times the rasterizer's functions, the scenes above,
- * a whole frame and presenting it, and writes the results to platform_log(). Takes several
- * seconds. The bitmap and pixmap are the app's test images; their scissors are reset.
+ * a whole frame and presenting it, and Nuklear's demo and test_nuklear_strokes, and writes
+ * the results to platform_log(). Takes several seconds. On a banded display it times only
+ * Nuklear. The bitmap and pixmap are the app's test images; their scissors are reset.
  */
 void test_perf(sr_display_t* display, sr_backbuffer_t* bitmap, sr_backbuffer_t* pixmap);
 void test_3d(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy);

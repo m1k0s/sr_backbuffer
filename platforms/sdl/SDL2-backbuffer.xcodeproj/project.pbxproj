@@ -12,6 +12,7 @@
 		F73BC0E12FF12E70006D5BBF /* tests_perf.c in Sources */ = {isa = PBXBuildFile; fileRef = F73BC0E02FF12E70006D5BBF /* tests_perf.c */; };
 		F73BC0E52FF12E80006D5BBF /* tests_3d_scene.c in Sources */ = {isa = PBXBuildFile; fileRef = F73BC0E42FF12E80006D5BBF /* tests_3d_scene.c */; };
 		F73BC0E72FF12E80006D5BBF /* tests_3d_teapot.c in Sources */ = {isa = PBXBuildFile; fileRef = F73BC0E62FF12E80006D5BBF /* tests_3d_teapot.c */; };
+		F73BC0E92FF12E90006D5BBF /* tests_nuklear_backend.c in Sources */ = {isa = PBXBuildFile; fileRef = F73BC0E82FF12E90006D5BBF /* tests_nuklear_backend.c */; };
 		F73BC0E92FF12E80006D5BBF /* utah_teapot.c in Sources */ = {isa = PBXBuildFile; fileRef = F73BC0E82FF12E80006D5BBF /* utah_teapot.c */; };
 		F73BC0DE2FF12E68006D5BBF /* tests_fixed.c in Sources */ = {isa = PBXBuildFile; fileRef = F73BC0DC2FF12E68006D5BBF /* tests_fixed.c */; };
 		F73BC0E22FF13119006D5BBF /* crash.c in Sources */ = {isa = PBXBuildFile; fileRef = F73BC0E02FF13119006D5BBF /* crash.c */; };
@@ -49,6 +50,7 @@
 		F73BC0DB2FF12E68006D5BBF /* tests_3d.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = tests_3d.c; path = src/tests_3d.c; sourceTree = "<group>"; };
 		F73BC0E42FF12E80006D5BBF /* tests_3d_scene.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = tests_3d_scene.c; path = src/tests_3d_scene.c; sourceTree = "<group>"; };
 		F73BC0E62FF12E80006D5BBF /* tests_3d_teapot.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = tests_3d_teapot.c; path = src/tests_3d_teapot.c; sourceTree = "<group>"; };
+		F73BC0E82FF12E90006D5BBF /* tests_nuklear_backend.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = tests_nuklear_backend.c; path = src/tests_nuklear_backend.c; sourceTree = "<group>"; };
 		F73BC0E82FF12E80006D5BBF /* utah_teapot.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = utah_teapot.c; path = src/utah_teapot.c; sourceTree = "<group>"; };
 		F73BC0E02FF12E70006D5BBF /* tests_perf.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = tests_perf.c; path = src/tests_perf.c; sourceTree = "<group>"; };
 		F73BC0DC2FF12E68006D5BBF /* tests_fixed.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = tests_fixed.c; path = src/tests_fixed.c; sourceTree = "<group>"; };
@@ -170,6 +172,7 @@
 				F73BC0DB2FF12E68006D5BBF /* tests_3d.c */,
 				F73BC0E42FF12E80006D5BBF /* tests_3d_scene.c */,
 				F73BC0E62FF12E80006D5BBF /* tests_3d_teapot.c */,
+				F73BC0E82FF12E90006D5BBF /* tests_nuklear_backend.c */,
 				F73BC0E82FF12E80006D5BBF /* utah_teapot.c */,
 				F73BC0E02FF12E70006D5BBF /* tests_perf.c */,
 				F73BC0DC2FF12E68006D5BBF /* tests_fixed.c */,
@@ -325,6 +328,7 @@
 				F73BC0DD2FF12E68006D5BBF /* tests_3d.c in Sources */,
 				F73BC0E52FF12E80006D5BBF /* tests_3d_scene.c in Sources */,
 				F73BC0E72FF12E80006D5BBF /* tests_3d_teapot.c in Sources */,
+				F73BC0E92FF12E90006D5BBF /* tests_nuklear_backend.c in Sources */,
 				F73BC0E92FF12E80006D5BBF /* utah_teapot.c in Sources */,
 				F73BC0E12FF12E70006D5BBF /* tests_perf.c in Sources */,
 				F73BC0DE2FF12E68006D5BBF /* tests_fixed.c in Sources */,

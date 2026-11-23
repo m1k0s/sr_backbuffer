@@ -73,6 +73,8 @@ static void scenes(sr_backbuffer_t* bb, sr_backbuffer_t* bitmap, sr_backbuffer_t
     test_text_overhang(bb, ox, oy);
     test_large_gradients(bb, ox, oy);
     test_polygons(bb, s, c, ox, oy);
+    test_nuklear_strokes(bb, ox, oy);
+    test_nuklear_scissor(bb, ox, oy);
     // The teapot on threads, which splits its prepare (see prepare_meshes), at either size.
     test_3d_teapot_prepare(bb, (uint32_t)degrees * 100u, ((degrees / 15) & 1) != 0, ox, oy, 2, &platform_run_parallel);
     test_3d_teapot_draw(bb, &platform_run_parallel);

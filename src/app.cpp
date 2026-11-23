@@ -31,6 +31,14 @@
 #define TEST_PERF 0
 #endif
 
+// The display's rotation in degrees (0, 90, 180 or 270; see sr_display_rotation_t). 270 is
+// landscape on the T-Display-S3-AMOLED; 0 or 180 turn it to portrait (240x536), e.g. to give
+// the Nuklear demo's windows more height (-DDISPLAY_ROTATION=0). The Waveshare panels can't
+// exchange rows and columns, so they stay portrait whatever it is.
+#ifndef DISPLAY_ROTATION
+#define DISPLAY_ROTATION 270
+#endif
+
 #if TEST_NUKLEAR
 #include "tests_nuklear.h"
 #endif
@@ -100,7 +108,7 @@ static void render_mesh_3d_counters(sr_backbuffer_t* backbuffer, const sr_font_t
 #endif
 
 const sr_font_t* font = proggy_clean_8pt_7b();
-const sr_display_rotation_t display_rotation = sr_display_rotation_270;
+const sr_display_rotation_t display_rotation = (sr_display_rotation_t)DISPLAY_ROTATION;
 // The colour around the scissor (SCREEN_BORDER pixels wide).
 static const sr_pixel_t border_color = sr_pack_pixel(20, 24, 24);
 #if MESH_3D_PROFILE_COUNTERS
@@ -402,6 +410,8 @@ static void render(const state_t* state, uint32_t delta_ms)
     // test_text_overhang(backbuffer, ox, oy);
     // test_large_gradients(backbuffer, ox, oy);
     // test_polygons(backbuffer, sina, cosa, ox, oy);
+    // test_nuklear_strokes(backbuffer, ox, oy);
+    // test_nuklear_scissor(backbuffer, ox, oy);
     // test_3d_scene_draw(backbuffer, &platform_run_parallel); // with test_3d_scene_prepare above
     // test_3d_teapot(backbuffer, platform_millis(), false, ox, oy); // at 480x320 (true: 240x160)
 

@@ -4,6 +4,7 @@
 #include "fonts/proggy_clean_8pt_7b.h"
 #include "fonts/free_mono_9pt_7b.h"
 #include "fonts/minogram_6x10.h"
+#include "nuklear_backbuffer.h"
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -129,7 +130,30 @@ static void perf_raster_triangle(const sr_backbuffer_t* backbuffer, uint16_t n, 
     }
 }
 
-// Logs the best time per call (per shape) of op and returns it, in nanoseconds.
+// Which run of the suite this is (it repeats), for the progress shown on the screen.
+static uint32_t perf_pass;
+
+// Shows progress on the screen, untimed: the frame the last op drew, with the pass and the
+// result's name in its top left corner, presented and sent before the next op is timed.
+static void perf_show(sr_backbuffer_t* backbuffer, const char* name)
+{
+    sr_display_wait(perf_display);
+    char text[96];
+    snprintf(text, sizeof(text), "pass %d: %s", (int)perf_pass, name);
+    const sr_font_t* font = proggy_clean_8pt_7b();
+    int16_t w;
+    int16_t h;
+    sr_font_text_size(font, (uint32_t)strlen(text), text, &w, &h);
+    const int32_t x = backbuffer->scissor_x0;
+    const int32_t y = backbuffer->scissor_y0;
+    sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, (int16_t)x, (int16_t)y, (int16_t)(w + 4), (int16_t)(h + 2), SR_PIXEL_BLACK);
+    sr_draw_text(backbuffer, SR_CLIP_CHECKED_NONE, (uint32_t)strlen(text), text, (int16_t)(x + 2), (int16_t)(y + 1 + font->baseline), w, h, font, SR_PIXEL_YELLOW);
+    sr_display_present(perf_display);
+    sr_display_wait(perf_display);
+}
+
+// Logs the best time per call (per shape) of op and returns it, in nanoseconds, then shows
+// the name on the screen (perf_show).
 static uint64_t perf_run(sr_backbuffer_t* backbuffer, const char* name, perf_op_t op, uint16_t shapes)
 {
     uint64_t best_ns = UINT64_MAX;
@@ -152,6 +176,7 @@ static uint64_t perf_run(sr_backbuffer_t* backbuffer, const char* name, perf_op_
         if (ns < best_ns) { best_ns = ns; }
     }
     perf_log("perf: %-24s %8d.%02d us\n", name, (int)(best_ns / 1000u), (int)(best_ns % 1000u / 10u));
+    perf_show(backbuffer, name);
     return best_ns;
 }
 
@@ -759,6 +784,218 @@ static void perf_teapot(sr_backbuffer_t* backbuffer)
     perf_teapot_run = NULL;
 }
 
+// Nuklear: the demo (the examples demo.c is built with on this platform) in the app's colours,
+// with no input, so that each frame builds the same UI, and test_nuklear_strokes. The UI's
+// build (the demo's calls into Nuklear) is timed apart from its render (nk_backbuffer_render),
+// as the renderer is what changes; build + render less build is what the renderer costs.
+static struct nk_context* perf_nuklear;
+static struct nk_user_font perf_nuklear_font;
+static sr_display_t* perf_banded;
+
+// demo.c's entry point (tests_nuklear.h declares it too, but is C++ only).
+void demo(struct nk_context* ctx, struct nk_colorf* bg);
+
+static void perf_nuklear_build(void)
+{
+    static struct nk_colorf background = { 50 / 255.0f, 60 / 255.0f, 60 / 255.0f, 1.0f };
+    nk_input_begin(perf_nuklear);
+    nk_input_end(perf_nuklear);
+    demo(perf_nuklear, &background);
+}
+
+static void perf_op_nuklear_build(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    SR_UNUSED(backbuffer);
+    SR_UNUSED(i);
+    perf_nuklear_build();
+    nk_clear(perf_nuklear);
+}
+
+static void perf_op_nuklear(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    SR_UNUSED(i);
+    perf_nuklear_build();
+    nk_backbuffer_render(perf_nuklear, backbuffer);
+}
+
+static void perf_op_nuklear_strokes(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    SR_UNUSED(i);
+    test_nuklear_strokes(backbuffer, 0, 0);
+}
+
+// The same, recorded into a banded display's backbuffer and presented: recorded, then
+// replayed a band at a time (perf_banded's send does nothing, so nothing waits on a panel).
+static void perf_op_banded_present(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    SR_UNUSED(backbuffer);
+    SR_UNUSED(i);
+    sr_display_present(perf_banded);
+    sr_display_wait(perf_banded);
+}
+
+static void perf_op_nuklear_banded(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    perf_op_nuklear(perf_banded->backbuffer, i);
+    perf_op_banded_present(backbuffer, i);
+}
+
+static void perf_op_nuklear_strokes_banded(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    perf_op_nuklear_strokes(perf_banded->backbuffer, i);
+    perf_op_banded_present(backbuffer, i);
+}
+
+static void perf_send_nothing(sr_display_t* display, const sr_pixel_t* pixels, int32_t pitch, int16_t x, int16_t y, uint16_t w, uint16_t h)
+{
+    SR_UNUSED(display); SR_UNUSED(pixels); SR_UNUSED(pitch); SR_UNUSED(x); SR_UNUSED(y); SR_UNUSED(w); SR_UNUSED(h);
+}
+
+// Logs what a frame of the demo asks the renderer to draw: commands by kind, how many have
+// strokes thicker than a pixel or partly transparent colours (which the renderer draws 1 pixel
+// wide and opaque), and the command buffer's size.
+static void perf_nuklear_counts(void)
+{
+    static const char* const kinds[NK_COMMAND_CUSTOM + 1] = {
+        "nop", "scissor", "line", "curve", "rect", "rect_filled", "rect_multi_color", "circle", "circle_filled",
+        "arc", "arc_filled", "triangle", "triangle_filled", "polygon", "polygon_filled", "polyline", "text", "image", "custom" };
+    uint32_t counts[NK_COMMAND_CUSTOM + 1] = { 0 };
+    uint32_t total = 0;
+    uint32_t thick = 0;
+    uint32_t translucent = 0;
+    uint32_t text_bytes = 0;
+    uint32_t translucent_area = 0;
+
+    perf_nuklear_build();
+    const struct nk_command* cmd;
+    nk_foreach(cmd, perf_nuklear)
+    {
+        int32_t thickness = 1;
+        struct nk_color color = { 0, 0, 0, 255 };
+        switch (cmd->type)
+        {
+            case NK_COMMAND_LINE: { const struct nk_command_line* c = (const struct nk_command_line*)cmd; thickness = c->line_thickness; color = c->color; break; }
+            case NK_COMMAND_CURVE: { const struct nk_command_curve* c = (const struct nk_command_curve*)cmd; thickness = c->line_thickness; color = c->color; break; }
+            case NK_COMMAND_RECT: { const struct nk_command_rect* c = (const struct nk_command_rect*)cmd; thickness = c->line_thickness; color = c->color; break; }
+            case NK_COMMAND_RECT_FILLED:
+            {
+                const struct nk_command_rect_filled* c = (const struct nk_command_rect_filled*)cmd;
+                color = c->color;
+                if (c->color.a > 0 && c->color.a < 255)
+                {
+                    // The part on the screen, which the renderer blends when the rect isn't rounded.
+                    const int32_t x0 = c->x < 0 ? 0 : c->x;
+                    const int32_t y0 = c->y < 0 ? 0 : c->y;
+                    const int32_t x1 = c->x + c->w > perf_display->backbuffer->width ? perf_display->backbuffer->width : c->x + c->w;
+                    const int32_t y1 = c->y + c->h > perf_display->backbuffer->height ? perf_display->backbuffer->height : c->y + c->h;
+                    if (x1 > x0 && y1 > y0) { translucent_area += (uint32_t)((x1 - x0) * (y1 - y0)); }
+                }
+                break;
+            }
+            case NK_COMMAND_CIRCLE: { const struct nk_command_circle* c = (const struct nk_command_circle*)cmd; thickness = c->line_thickness; color = c->color; break; }
+            case NK_COMMAND_CIRCLE_FILLED: { const struct nk_command_circle_filled* c = (const struct nk_command_circle_filled*)cmd; color = c->color; break; }
+            case NK_COMMAND_ARC: { const struct nk_command_arc* c = (const struct nk_command_arc*)cmd; thickness = c->line_thickness; color = c->color; break; }
+            case NK_COMMAND_ARC_FILLED: { const struct nk_command_arc_filled* c = (const struct nk_command_arc_filled*)cmd; color = c->color; break; }
+            case NK_COMMAND_TRIANGLE: { const struct nk_command_triangle* c = (const struct nk_command_triangle*)cmd; thickness = c->line_thickness; color = c->color; break; }
+            case NK_COMMAND_TRIANGLE_FILLED: { const struct nk_command_triangle_filled* c = (const struct nk_command_triangle_filled*)cmd; color = c->color; break; }
+            case NK_COMMAND_POLYGON: { const struct nk_command_polygon* c = (const struct nk_command_polygon*)cmd; thickness = c->line_thickness; color = c->color; break; }
+            case NK_COMMAND_POLYGON_FILLED: { const struct nk_command_polygon_filled* c = (const struct nk_command_polygon_filled*)cmd; color = c->color; break; }
+            case NK_COMMAND_POLYLINE: { const struct nk_command_polyline* c = (const struct nk_command_polyline*)cmd; thickness = c->line_thickness; color = c->color; break; }
+            case NK_COMMAND_TEXT: { const struct nk_command_text* c = (const struct nk_command_text*)cmd; color = c->foreground; text_bytes += (uint32_t)c->length; break; }
+            default: break;
+        }
+        if ((uint32_t)cmd->type <= NK_COMMAND_CUSTOM) { ++counts[cmd->type]; }
+        ++total;
+        if (thickness > 1) { ++thick; }
+        if (color.a < 255) { ++translucent; }
+    }
+
+    perf_log("perf: nuklear demo counts: %d commands (%d thicker than 1 px, %d partly transparent, %d px of partly transparent filled rects), %d bytes of text, %d bytes of commands\n",
+        (int)total, (int)thick, (int)translucent, (int)translucent_area, (int)text_bytes, (int)perf_nuklear->memory.needed);
+    char line[256];
+    int length = snprintf(line, sizeof(line), "perf: nuklear demo commands:");
+    for (int32_t kind = 0; kind <= NK_COMMAND_CUSTOM; ++kind)
+    {
+        if (counts[kind] != 0 && length >= 0 && length < (int)sizeof(line))
+        {
+            length += snprintf(line + length, sizeof(line) - (size_t)length, " %s %d,", kinds[kind], (int)counts[kind]);
+        }
+    }
+    if (length > 0 && length < (int)sizeof(line) && line[length - 1] == ',') { line[length - 1] = '\0'; }
+    perf_log("%s\n", line);
+    nk_clear(perf_nuklear);
+}
+
+// On a whole-frame display: the demo and test_nuklear_strokes drawn straight into the
+// backbuffer, then into a banded display of the same size made for the purpose (bands of
+// PERF_NUKLEAR_BAND_ROWS rows, its band pixmaps from the display's general allocator, so in
+// PSRAM on the ESP32, unlike a real banded display's). On a banded display (backbuffer
+// recording): the demo recorded and presented on it, sent to the panel.
+#define PERF_NUKLEAR_BAND_ROWS 64
+
+static void perf_nuklear_suite(sr_backbuffer_t* backbuffer)
+{
+    if (perf_nuklear == NULL)
+    {
+        perf_nuklear = (struct nk_context*)perf_display->allocator.allocate(perf_display->allocator.data, sizeof(struct nk_context));
+        assert(perf_nuklear != NULL);
+        nk_backbuffer_font(&perf_nuklear_font, proggy_clean_8pt_7b());
+        const nk_bool initialised = nk_init_default(perf_nuklear, &perf_nuklear_font);
+        assert(initialised);
+        SR_UNUSED(initialised);
+        test_nuklear_style(perf_nuklear);
+
+        // The examples' windows are laid out for a desktop (the overview is 400x600): build a
+        // frame so that they exist, then cut each one down to fit inside the backbuffer, so
+        // that what is timed is drawn rather than clipped away.
+        perf_nuklear_build();
+        nk_clear(perf_nuklear);
+        for (struct nk_window* window = perf_nuklear->begin; window != NULL; window = window->next)
+        {
+            struct nk_rect* b = &window->bounds;
+            if (b->x < 0) { b->x = 0; }
+            if (b->y < 0) { b->y = 0; }
+            if (b->x + b->w > backbuffer->width) { b->w = backbuffer->width - b->x; }
+            if (b->y + b->h > backbuffer->height) { b->h = backbuffer->height - b->y; }
+        }
+    }
+
+    perf_log("perf: nuklear renderer %d, blend %d\n", (int)NK_BACKBUFFER_RENDERER, (int)NK_BACKBUFFER_BLEND);
+    perf_nuklear_counts();
+    perf_run(backbuffer, "nuklear demo build", &perf_op_nuklear_build, 1);
+
+    if (sr_backbuffer_is_recording(backbuffer))
+    {
+        perf_banded = perf_display;
+        perf_run(backbuffer, "sr_display_present banded, nothing drawn", &perf_op_banded_present, 1);
+        perf_run(backbuffer, "nuklear demo, banded, presented", &perf_op_nuklear_banded, 1);
+        perf_run(backbuffer, "test_nuklear_strokes, banded, presented", &perf_op_nuklear_strokes_banded, 1);
+        perf_banded = NULL;
+        return;
+    }
+
+    perf_run(backbuffer, "nuklear demo", &perf_op_nuklear, 1);
+    perf_run(backbuffer, "scene test_nuklear_strokes", &perf_op_nuklear_strokes, 1);
+
+    perf_banded = sr_display_create(backbuffer->width, backbuffer->height, PERF_NUKLEAR_BAND_ROWS, perf_display->allocator, NULL, &perf_send_nothing, NULL, perf_display->allocator);
+    if (perf_banded == NULL)
+    {
+        perf_log("perf: nuklear banded: no memory for a banded display\n");
+        return;
+    }
+    sr_scissor(perf_banded->backbuffer, backbuffer->scissor_x0, backbuffer->scissor_y0,
+        (int16_t)(backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1), (int16_t)(backbuffer->scissor_y1 - backbuffer->scissor_y0 + 1));
+    char name[80];
+    snprintf(name, sizeof(name), "sr_display_present %d-row bands, nothing drawn", PERF_NUKLEAR_BAND_ROWS);
+    perf_run(backbuffer, name, &perf_op_banded_present, 1);
+    snprintf(name, sizeof(name), "nuklear demo, %d-row bands", PERF_NUKLEAR_BAND_ROWS);
+    perf_run(backbuffer, name, &perf_op_nuklear_banded, 1);
+    snprintf(name, sizeof(name), "test_nuklear_strokes, %d-row bands", PERF_NUKLEAR_BAND_ROWS);
+    perf_run(backbuffer, name, &perf_op_nuklear_strokes_banded, 1);
+    sr_display_destroy(perf_banded);
+    perf_banded = NULL;
+}
+
 void test_perf(sr_display_t* display, sr_backbuffer_t* bitmap, sr_backbuffer_t* pixmap)
 {
     assert(display != NULL && display->backbuffer != NULL);
@@ -766,14 +1003,17 @@ void test_perf(sr_display_t* display, sr_backbuffer_t* bitmap, sr_backbuffer_t* 
     assert(pixmap != NULL);
 
     sr_backbuffer_t* backbuffer = display->backbuffer;
+    perf_display = display;
+    ++perf_pass;
     if (sr_backbuffer_is_recording(backbuffer))
     {
         // A banded display records what is drawn and draws it when it presents it, so the
-        // ops below would time recording.
-        perf_log("perf: banded display: not supported yet\n");
+        // ops below would time recording. Only the Nuklear ops present what they draw.
+        perf_log("perf: begin %dx%d banded, %d-row bands: Nuklear only\n", (int)backbuffer->width, (int)backbuffer->height, (int)display->band_rows);
+        perf_nuklear_suite(backbuffer);
+        perf_log("perf: end\n");
         return;
     }
-    perf_display = display;
     perf_bitmap = bitmap;
     perf_pixmap = pixmap;
     sr_maths_trig(SR_INT32_TO_FIXED(30), &perf_sina, &perf_cosa);
@@ -880,6 +1120,7 @@ void test_perf(sr_display_t* display, sr_backbuffer_t* bitmap, sr_backbuffer_t* 
     sr_display_wait(perf_display);
     perf_3d_scene_threads(backbuffer);
     perf_teapot(backbuffer);
+    perf_nuklear_suite(backbuffer);
 
     perf_log("perf: end\n");
 }
