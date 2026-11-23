@@ -1119,7 +1119,7 @@ static MESH_3D_ALWAYS_INLINE void color_zuv(sr_pixel_t* color_buffer, depth_t* z
 // depth test and depth write, all constants where it is inlined. With shade false (the
 // depth stage of MESH_3D_PROFILE) only the depth is tested and/or written, and the pixels
 // that pass are counted.
-static MESH_3D_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, depth_t* z_buffer, int32_t count, int32_t skip, uint16_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, const material_t* material, bool textured, bool replace, bool test, bool write, bool shade)
+static MESH_3D_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, depth_t* z_buffer, int32_t count, int32_t skip, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, const material_t* material, bool textured, bool replace, bool test, bool write, bool shade)
 {
     assert(count > 0);
     assert(skip >= 0);
@@ -1368,13 +1368,18 @@ static MESH_3D_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, d
 // constants in each of the functions below, which it is inlined into), with the z-buffer's
 // lazy clearing. A material that writes depth first clears the segments of the row its
 // span touches that haven't been cleared since z_buffer_clear(). One that only tests treats
-// those as far: every pixel in them passes, and they are neither read nor cleared.
-static MESH_3D_ALWAYS_INLINE void interpolate_scanline_material(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, uint16_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data, bool textured, bool replace, bool test, bool write, bool shade)
+// those as far: every pixel in them passes, and they are neither read nor cleared. It draws
+// the pixels x0 up to, but not including, x1 of row y. x0 and x1 are int16_t on purpose,
+// though the scanline's coordinates are 32-bit: knowing that a span is shorter than 2^16
+// pixels, GCC makes the pixel loops zero-overhead loops (with 32-bit bounds it counted most
+// of them down with a branch, which made test_3d_scene 1-2% slower on the ESP32), for two
+// sign extensions a row. __builtin_unreachable() assumptions didn't get it there.
+static MESH_3D_ALWAYS_INLINE void interpolate_scanline_material(sr_backbuffer_t* backbuffer, int16_t x0, int32_t y, int16_t x1, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data, bool textured, bool replace, bool test, bool write, bool shade)
 {
     assert(backbuffer != NULL);
 
     assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1 + 1);
-    assert(y0 >= backbuffer->scissor_y0 && y0 <= backbuffer->scissor_y1);
+    assert(y >= backbuffer->scissor_y0 && y <= backbuffer->scissor_y1);
 
     const interpolation_context_t* context = (const interpolation_context_t*)data.ptr;
     assert(context != NULL);
@@ -1395,8 +1400,8 @@ static MESH_3D_ALWAYS_INLINE void interpolate_scanline_material(sr_backbuffer_t*
     *context->scanline_pixels += (uint32_t)dx;
 #endif
 
-    sr_pixel_t* color_buffer = (sr_pixel_t*)(sr_backbuffer_row(backbuffer, y0) + sizeof(sr_pixel_t) * x0);
-    depth_t* depth = z_buffer->depth + (size_t)z_buffer->width * (size_t)y0 + (size_t)x0;
+    sr_pixel_t* color_buffer = (sr_pixel_t*)(sr_backbuffer_row(backbuffer, y) + sizeof(sr_pixel_t) * x0);
+    depth_t* depth = z_buffer->depth + (size_t)z_buffer->width * (size_t)y + (size_t)x0;
 
     if (!test && !write)
     {
@@ -1404,14 +1409,14 @@ static MESH_3D_ALWAYS_INLINE void interpolate_scanline_material(sr_backbuffer_t*
         return;
     }
 
-    const uint32_t cleared = z_buffer->cleared[y0];
+    const uint32_t cleared = z_buffer->cleared[y];
     const uint32_t touched = z_buffer_segments(z_buffer, x0, x1);
     const uint32_t untouched = touched & ~cleared;
     if (write)
     {
         if (untouched != 0)
         {
-            z_buffer_clear_segments(z_buffer, y0, untouched);
+            z_buffer_clear_segments(z_buffer, y, untouched);
         }
         interpolate_pixels(color_buffer, depth, dx, 0, n, a, a_step, material, textured, replace, test, true, shade);
     }
@@ -1459,8 +1464,8 @@ static MESH_3D_ALWAYS_INLINE void interpolate_scanline_material(sr_backbuffer_t*
     }
 }
 
-#define MESH_3D_SCANLINE_PARAMETERS sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, uint16_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data
-#define MESH_3D_SCANLINE_ARGUMENTS backbuffer, x0, y0, x1, n, a, a_step, data
+#define MESH_3D_SCANLINE_PARAMETERS sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data
+#define MESH_3D_SCANLINE_ARGUMENTS backbuffer, (int16_t)x, y, (int16_t)(x + width), n, a, a_step, data
 static MESH_3D_HOT void interpolate_scanline_zrgb(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, true, true, true); }
 static void interpolate_scanline_zrgb_no_test(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, false, true, true); }
 static void interpolate_scanline_zrgb_no_write(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, true, false, true); }
@@ -1497,14 +1502,14 @@ mesh_3d_profile_stage_t mesh_3d_profile_stage = mesh_3d_profile_full;
 uint32_t mesh_3d_profile_written;
 
 // The rasterize stage's scanline function: nothing, so that the stage times the rasterizer.
-static void interpolate_scanline_none(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, uint16_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
+static void interpolate_scanline_none(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
 {
-    SR_UNUSED(backbuffer); SR_UNUSED(x0); SR_UNUSED(y0); SR_UNUSED(x1); SR_UNUSED(n); SR_UNUSED(a); SR_UNUSED(a_step); SR_UNUSED(data);
+    SR_UNUSED(backbuffer); SR_UNUSED(x); SR_UNUSED(y); SR_UNUSED(width); SR_UNUSED(n); SR_UNUSED(a); SR_UNUSED(a_step); SR_UNUSED(data);
 }
 
 // The depth stage: as each depth mode does, without shading.
-#define MESH_3D_SCANLINE_PARAMETERS sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, uint16_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data
-#define MESH_3D_SCANLINE_ARGUMENTS backbuffer, x0, y0, x1, n, a, a_step, data
+#define MESH_3D_SCANLINE_PARAMETERS sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data
+#define MESH_3D_SCANLINE_ARGUMENTS backbuffer, (int16_t)x, y, (int16_t)(x + width), n, a, a_step, data
 static void interpolate_scanline_depth(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, true, true, false); }
 static void interpolate_scanline_depth_no_test(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, false, true, false); }
 static void interpolate_scanline_depth_no_write(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, true, false, false); }

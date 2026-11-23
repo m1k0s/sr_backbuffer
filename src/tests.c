@@ -27,15 +27,15 @@ static inline void TR(sr_fixed_t* v, sr_fixed_t tx, sr_fixed_t ty, sr_fixed_t si
     v[1] = SR_FIXED_MUL(x, sina) + SR_FIXED_MUL(y, cosa) + ty;
 }
 
-static void test_interpolate_scanline_RGB_toggle(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, uint16_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
+static void test_interpolate_scanline_RGB_toggle(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
 {
     assert(backbuffer != NULL);
 
-    assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1 + 1);
-    assert(y0 >= backbuffer->scissor_y0 && y0 <= backbuffer->scissor_y1);
+    assert(x >= backbuffer->scissor_x0 && x + width <= backbuffer->scissor_x1 + 1);
+    assert(y >= backbuffer->scissor_y0 && y <= backbuffer->scissor_y1);
 
-    uint8_t* buffer = sr_backbuffer_row(backbuffer, y0);
-    buffer += sizeof(sr_pixel_t) * x0;
+    uint8_t* buffer = sr_backbuffer_row(backbuffer, y);
+    buffer += sizeof(sr_pixel_t) * x;
 
     assert(n >= 3);
     assert(a != NULL);
@@ -45,11 +45,12 @@ static void test_interpolate_scanline_RGB_toggle(sr_backbuffer_t* backbuffer, in
     sr_pixel_t* dst = (sr_pixel_t*)buffer;
 
     *dst++ = data.id ? SR_PIXEL_WHITE : sr_pack_pixel_fixed(a_[0], a_[1], a_[2]);
-    for (++x0, sr_attributes_step3(n, a_, a_step); x0 < x1 - 1; ++x0, sr_attributes_step3(n, a_, a_step))
+    int32_t i = 1;
+    for (sr_attributes_step3(n, a_, a_step); i < width - 1; ++i, sr_attributes_step3(n, a_, a_step))
     {
         *dst++ = sr_pack_pixel_fixed(a_[0], a_[1], a_[2]);
     }
-    if (x0 < x1)
+    if (i < width)
     {
         *dst++ = data.id ? SR_PIXEL_BLACK : sr_pack_pixel_fixed(a_[0], a_[1], a_[2]);
     }
@@ -914,20 +915,20 @@ void test_text_overhang(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t o
 }
 
 // Checkerboard from interpolated U/V texel coordinates: 256-texel cells.
-static void test_interpolate_scanline_UV_checker(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, uint16_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
+static void test_interpolate_scanline_UV_checker(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
 {
     SR_UNUSED(data);
     assert(backbuffer != NULL);
-    assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1 + 1);
-    assert(y0 >= backbuffer->scissor_y0 && y0 <= backbuffer->scissor_y1);
+    assert(x >= backbuffer->scissor_x0 && x + width <= backbuffer->scissor_x1 + 1);
+    assert(y >= backbuffer->scissor_y0 && y <= backbuffer->scissor_y1);
     assert(n >= 2);
     assert(a != NULL);
     assert(a_step != NULL);
 
-    sr_pixel_t* dst = (sr_pixel_t*)(sr_backbuffer_row(backbuffer, y0) + sizeof(sr_pixel_t) * x0);
+    sr_pixel_t* dst = (sr_pixel_t*)(sr_backbuffer_row(backbuffer, y) + sizeof(sr_pixel_t) * x);
     sr_fixed_t u = a[0];
     sr_fixed_t v = a[1];
-    for (; x0 < x1; ++x0, u += a_step[0], v += a_step[1])
+    for (int32_t i = 0; i < width; ++i, u += a_step[0], v += a_step[1])
     {
         int32_t cell = (SR_FIXED_TO_INT32(u) >> 8) ^ (SR_FIXED_TO_INT32(v) >> 8);
         *dst++ = (cell & 1) != 0 ? SR_PIXEL_WHITE : SR_PIXEL_BLUE;

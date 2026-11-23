@@ -597,7 +597,7 @@ static inline void sr_aa_pixel_initialize(sr_aa_pixel_t* aa_color, sr_pixel_t co
  *  @param src      the "source" pixel.
  *  @return the packed pixel value.
  */
-static inline sr_pixel_t sr_pack_aa_pixel_blend(const sr_aa_pixel_t* aa_color, uint16_t level, sr_pixel_t src)
+static inline sr_pixel_t sr_pack_aa_pixel_blend(const sr_aa_pixel_t* aa_color, uint32_t level, sr_pixel_t src)
 {
     assert(aa_color != NULL);
     assert(level < SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS);
@@ -921,18 +921,6 @@ void sr_scissor(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, int16_t w, in
 static inline bool sr_scissor_is_empty(const sr_backbuffer_t* backbuffer)
 {
     return backbuffer->scissor_x0 > backbuffer->scissor_x1 || backbuffer->scissor_y0 > backbuffer->scissor_y1;
-}
-
-/**
- *  Whether a pixel is inside the backbuffer scissor rect (never, for an empty one).
- *  @param backbuffer   the backbuffer.
- *  @param x    the pixel x coordinate.
- *  @param y    the pixel y coordinate.
- *  @return true if the pixel is inside the scissor rect.
- */
-static inline bool sr_scissor_contains(const sr_backbuffer_t* backbuffer, int16_t x, int16_t y)
-{
-    return x >= backbuffer->scissor_x0 && x <= backbuffer->scissor_x1 && y >= backbuffer->scissor_y0 && y <= backbuffer->scissor_y1;
 }
 
 /**
@@ -1315,7 +1303,7 @@ void sr_attributes_step(uint16_t n, sr_fixed_t* a, const sr_fixed_t* a_step);
  *  @param a    the attribute data.
  *  @param a_step the attribute step data.
  */
-static inline void sr_attributes_step1(uint16_t n, sr_fixed_t* a, const sr_fixed_t* a_step)
+static inline void sr_attributes_step1(uint32_t n, sr_fixed_t* a, const sr_fixed_t* a_step)
 {
     assert(n >= 1);
     assert(a != NULL);
@@ -1331,7 +1319,7 @@ static inline void sr_attributes_step1(uint16_t n, sr_fixed_t* a, const sr_fixed
  *  @param a    the attribute data.
  *  @param a_step the attribute step data.
  */
-static inline void sr_attributes_step2(uint16_t n, sr_fixed_t* a, const sr_fixed_t* a_step)
+static inline void sr_attributes_step2(uint32_t n, sr_fixed_t* a, const sr_fixed_t* a_step)
 {
     assert(n >= 2);
     assert(a != NULL);
@@ -1348,7 +1336,7 @@ static inline void sr_attributes_step2(uint16_t n, sr_fixed_t* a, const sr_fixed
  *  @param a    the attribute data.
  *  @param a_step the attribute step data.
  */
-static inline void sr_attributes_step3(uint16_t n, sr_fixed_t* a, const sr_fixed_t* a_step)
+static inline void sr_attributes_step3(uint32_t n, sr_fixed_t* a, const sr_fixed_t* a_step)
 {
     assert(n >= 3);
     assert(a != NULL);
@@ -1366,7 +1354,7 @@ static inline void sr_attributes_step3(uint16_t n, sr_fixed_t* a, const sr_fixed
  *  @param a    the attribute data.
  *  @param a_step the attribute step data.
  */
-static inline void sr_attributes_step4(uint16_t n, sr_fixed_t* a, const sr_fixed_t* a_step)
+static inline void sr_attributes_step4(uint32_t n, sr_fixed_t* a, const sr_fixed_t* a_step)
 {
     assert(n >= 4);
     assert(a != NULL);
@@ -1385,7 +1373,7 @@ static inline void sr_attributes_step4(uint16_t n, sr_fixed_t* a, const sr_fixed
  *  @param a    the attribute data.
  *  @param a_step the attribute step data.
  */
-static inline void sr_attributes_step5(uint16_t n, sr_fixed_t* a, const sr_fixed_t* a_step)
+static inline void sr_attributes_step5(uint32_t n, sr_fixed_t* a, const sr_fixed_t* a_step)
 {
     assert(n >= 5);
     assert(a != NULL);
@@ -1405,7 +1393,7 @@ static inline void sr_attributes_step5(uint16_t n, sr_fixed_t* a, const sr_fixed
  *  @param a    the attribute data.
  *  @param a_step the attribute step data.
  */
-static inline void sr_attributes_step6(uint16_t n, sr_fixed_t* a, const sr_fixed_t* a_step)
+static inline void sr_attributes_step6(uint32_t n, sr_fixed_t* a, const sr_fixed_t* a_step)
 {
     assert(n >= 6);
     assert(a != NULL);
@@ -1426,7 +1414,7 @@ static inline void sr_attributes_step6(uint16_t n, sr_fixed_t* a, const sr_fixed
  *  @param a    the attribute data.
  *  @param a_step the attribute step data.
  */
-static inline void sr_attributes_step7(uint16_t n, sr_fixed_t* a, const sr_fixed_t* a_step)
+static inline void sr_attributes_step7(uint32_t n, sr_fixed_t* a, const sr_fixed_t* a_step)
 {
     assert(n >= 7);
     assert(a != NULL);
@@ -1448,7 +1436,7 @@ static inline void sr_attributes_step7(uint16_t n, sr_fixed_t* a, const sr_fixed
  *  @param a    the attribute data.
  *  @param a_step the attribute step data.
  */
-static inline void sr_attributes_step8(uint16_t n, sr_fixed_t* a, const sr_fixed_t* a_step)
+static inline void sr_attributes_step8(uint32_t n, sr_fixed_t* a, const sr_fixed_t* a_step)
 {
     assert(n >= 8);
     assert(a != NULL);
@@ -1464,59 +1452,61 @@ static inline void sr_attributes_step8(uint16_t n, sr_fixed_t* a, const sr_fixed
 }
 
 /**
- *  Scanline function pointer definition.
+ *  Scanline function pointer definition: draws the pixels x to x + width - 1 of row y.
+ *  Its parameters are 32-bit, unlike the draw calls' screen coordinates, as it is called for
+ *  every row of every triangle and polygon.
  *  @note Scanline functions do not perform any clipping; this is handled by the triangle rasterizer.
  *  @param backbuffer   the backbuffer.
- *  @param x0   the scanline left x coordinate.
- *  @param y0   the scanline y coordinate.
- *  @param x1   the scanline right x coordinate.
+ *  @param x    the first pixel's x coordinate.
+ *  @param y    the row's y coordinate.
+ *  @param width    the number of pixels (at least 1).
  *  @param n    the attribute count.
- *  @param a    the attribute data.
- *  @param a_step the attribute step data.
+ *  @param a    the attribute data, at the first pixel.
+ *  @param a_step the attribute step data, per pixel.
  *  @param data the scanline function internal data handle.
  */
-typedef void (*sr_interpolate_scanline_t)(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, uint16_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data);
+typedef void (*sr_interpolate_scanline_t)(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data);
 
 /**
  *  Scanline function for interpolating RGBA (pre-multiplied alpha) fixed-point color data while alpha blending with the backbuffer.
  *  The attributes are R * A, G * A, B * A in [0, 255] and 1 - A in [0, 256]
  *  (see sr_pack_pixel_fixed_blend_premult_alpha).
  *  @param backbuffer   the backbuffer.
- *  @param x0   the scanline left x coordinate.
- *  @param y0   the scanline y coordinate.
- *  @param x1   the scanline right x coordinate.
+ *  @param x    the first pixel's x coordinate.
+ *  @param y    the row's y coordinate.
+ *  @param width    the number of pixels (at least 1).
  *  @param n    the attribute count.
  *  @param a    the attribute data.
  *  @param a_step the attribute step data.
  *  @param data the scanline function internal data handle.
  */
-void sr_interpolate_scanline_RGBA_premult(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, uint16_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data);
+void sr_interpolate_scanline_RGBA_premult(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data);
 
 /**
  *  Scanline function for interpolating RGB fixed-point color data to the backbuffer.
  *  @param backbuffer   the backbuffer.
- *  @param x0   the scanline left x coordinate.
- *  @param y0   the scanline y coordinate.
- *  @param x1   the scanline right x coordinate.
+ *  @param x    the first pixel's x coordinate.
+ *  @param y    the row's y coordinate.
+ *  @param width    the number of pixels (at least 1).
  *  @param n    the attribute count.
  *  @param a    the attribute data.
  *  @param a_step the attribute step data.
  *  @param data the scanline function internal data handle.
  */
-void sr_interpolate_scanline_RGB(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, uint16_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data);
+void sr_interpolate_scanline_RGB(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data);
 
 /**
  *  Scanline function for splatting "solid" color data to the backbuffer.
  *  @param backbuffer   the backbuffer.
- *  @param x0   the scanline left x coordinate.
- *  @param y0   the scanline y coordinate.
- *  @param x1   the scanline right x coordinate.
+ *  @param x    the first pixel's x coordinate.
+ *  @param y    the row's y coordinate.
+ *  @param width    the number of pixels (at least 1).
  *  @param n    the attribute count.
  *  @param a    the attribute data.
  *  @param a_step the attribute step data.
  *  @param data the scanline function internal data handle; this is the fill color (sr_pixel_t).
  */
-void sr_interpolate_scanline_color(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, uint16_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data);
+void sr_interpolate_scanline_color(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data);
 
 /**
  *  Rasterize a triangle, interpolating arbitrary attributes over the triangle's scanlines.
@@ -2336,18 +2326,16 @@ static void sr_edge_skip(sr_edge_t* e, int32_t rows)
     }
 }
 
-void sr_interpolate_scanline_RGBA_premult(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, uint16_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
+void sr_interpolate_scanline_RGBA_premult(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
 {
     assert(backbuffer != NULL);
 
-    assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1 + 1);
-    assert(y0 >= backbuffer->scissor_y0 && y0 <= backbuffer->scissor_y1);
+    assert(x >= backbuffer->scissor_x0 && x + width <= backbuffer->scissor_x1 + 1);
+    assert(y >= backbuffer->scissor_y0 && y <= backbuffer->scissor_y1);
+    assert(width > 0);
 
-    int32_t dx = x1 - x0;
-    assert(dx > 0);
-
-    uint8_t* buffer = sr_backbuffer_row(backbuffer, y0);
-    buffer += sizeof(sr_pixel_t) * x0;
+    uint8_t* buffer = sr_backbuffer_row(backbuffer, y);
+    buffer += sizeof(sr_pixel_t) * x;
 
     assert(n >= 4);
     assert(a != NULL);
@@ -2355,9 +2343,9 @@ void sr_interpolate_scanline_RGBA_premult(sr_backbuffer_t* backbuffer, int16_t x
     sr_fixed_t a_[] = { a[0], a[1], a[2], a[3] };
 
     sr_pixel_t* dst = (sr_pixel_t*)buffer;
-    int32_t count = (dx + 7) >> 3;
+    int32_t count = (width + 7) >> 3;
 
-    switch (dx & 7)
+    switch (width & 7)
     {
         case 0: do{ *dst = sr_pack_pixel_fixed_blend_premult_alpha(a_[0], a_[1], a_[2], a_[3], *dst); sr_attributes_step4(n, a_, a_step); ++dst;
         case 7:     *dst = sr_pack_pixel_fixed_blend_premult_alpha(a_[0], a_[1], a_[2], a_[3], *dst); sr_attributes_step4(n, a_, a_step); ++dst;
@@ -2370,18 +2358,16 @@ void sr_interpolate_scanline_RGBA_premult(sr_backbuffer_t* backbuffer, int16_t x
     }
 }
 
-void sr_interpolate_scanline_RGB(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, uint16_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
+void sr_interpolate_scanline_RGB(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
 {
     assert(backbuffer != NULL);
 
-    assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1 + 1);
-    assert(y0 >= backbuffer->scissor_y0 && y0 <= backbuffer->scissor_y1);
+    assert(x >= backbuffer->scissor_x0 && x + width <= backbuffer->scissor_x1 + 1);
+    assert(y >= backbuffer->scissor_y0 && y <= backbuffer->scissor_y1);
+    assert(width > 0);
 
-    int32_t dx = x1 - x0;
-    assert(dx > 0);
-
-    uint8_t* buffer = sr_backbuffer_row(backbuffer, y0);
-    buffer += sizeof(sr_pixel_t) * x0;
+    uint8_t* buffer = sr_backbuffer_row(backbuffer, y);
+    buffer += sizeof(sr_pixel_t) * x;
 
     assert(n >= 3);
     assert(a != NULL);
@@ -2389,9 +2375,9 @@ void sr_interpolate_scanline_RGB(sr_backbuffer_t* backbuffer, int16_t x0, int16_
     sr_fixed_t a_[] = { a[0], a[1], a[2] };
 
     sr_pixel_t* dst = (sr_pixel_t*)buffer;
-    int32_t count = (dx + 7) >> 3;
+    int32_t count = (width + 7) >> 3;
 
-    switch (dx & 7)
+    switch (width & 7)
     {
         case 0: do { *dst++ = sr_pack_pixel_fixed(a_[0], a_[1], a_[2]); sr_attributes_step3(n, a_, a_step);
         case 7:      *dst++ = sr_pack_pixel_fixed(a_[0], a_[1], a_[2]); sr_attributes_step3(n, a_, a_step);
@@ -2404,25 +2390,23 @@ void sr_interpolate_scanline_RGB(sr_backbuffer_t* backbuffer, int16_t x0, int16_
     }
 }
 
-void sr_interpolate_scanline_color(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, uint16_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
+void sr_interpolate_scanline_color(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
 {
     assert(backbuffer != NULL);
 
-    assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1 + 1);
-    assert(y0 >= backbuffer->scissor_y0 && y0 <= backbuffer->scissor_y1);
-
-    int32_t dx = x1 - x0;
-    assert(dx > 0);
+    assert(x >= backbuffer->scissor_x0 && x + width <= backbuffer->scissor_x1 + 1);
+    assert(y >= backbuffer->scissor_y0 && y <= backbuffer->scissor_y1);
+    assert(width > 0);
 
     sr_pixel_t color = (sr_pixel_t)data.id;
 
-    uint8_t* buffer = sr_backbuffer_row(backbuffer, y0);
-    buffer += sizeof(sr_pixel_t) * x0;
+    uint8_t* buffer = sr_backbuffer_row(backbuffer, y);
+    buffer += sizeof(sr_pixel_t) * x;
 
     sr_pixel_t* dst = (sr_pixel_t*)buffer;
-    int32_t count = (dx + 7) >> 3;
+    int32_t count = (width + 7) >> 3;
 
-    switch (dx & 7)
+    switch (width & 7)
     {
         case 0: do{ *dst++ = color;
         case 7:     *dst++ = color;
@@ -3295,7 +3279,7 @@ void sr_scissor(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, int16_t w, in
     backbuffer->scissor_y1 = (int16_t)(y1 - 1);
 }
 
-static inline void sr_draw_pixel_noclip(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, sr_pixel_t color)
+static inline void sr_draw_pixel_noclip(sr_backbuffer_t* backbuffer, uint16_t checked, int32_t x, int32_t y, sr_pixel_t color)
 {
     assert(backbuffer != NULL);
 
@@ -3308,6 +3292,19 @@ static inline void sr_draw_pixel_noclip(sr_backbuffer_t* backbuffer, uint16_t ch
     *(sr_pixel_t*)buffer = color;
 }
 
+// sr_draw_pixel, clipped and drawn (it doesn't record). The shapes draw their pixels and rows
+// with this and the other _clip functions, or the _noclip ones, all with 32-bit coordinates.
+static void sr_draw_pixel_clip(sr_backbuffer_t* backbuffer, uint16_t checked, int32_t x, int32_t y, sr_pixel_t color)
+{
+    SR_UNUSED(checked);
+    assert(backbuffer != NULL);
+
+    if (x >= backbuffer->scissor_x0 && x <= backbuffer->scissor_x1 && y >= backbuffer->scissor_y0 && y <= backbuffer->scissor_y1)
+    {
+        sr_draw_pixel_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x, y, color);
+    }
+}
+
 void sr_draw_pixel(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, sr_pixel_t color)
 {
     if (backbuffer->recorder != NULL)
@@ -3317,15 +3314,10 @@ void sr_draw_pixel(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int
         return;
     }
 
-    assert(backbuffer != NULL);
-
-    if (x >= backbuffer->scissor_x0 && x <= backbuffer->scissor_x1 && y >= backbuffer->scissor_y0 && y <= backbuffer->scissor_y1)
-    {
-        sr_draw_pixel_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x, y, color);
-    }
+    sr_draw_pixel_clip(backbuffer, checked, x, y, color);
 }
 
-static inline void sr_draw_line_horizontal_noclip(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, sr_pixel_t color)
+static inline void sr_draw_line_horizontal_noclip(sr_backbuffer_t* backbuffer, uint16_t checked, int32_t x0, int32_t y0, int32_t x1, sr_pixel_t color)
 {
     assert(backbuffer != NULL);
 
@@ -3376,7 +3368,13 @@ void sr_clear(sr_backbuffer_t* backbuffer, sr_pixel_t color)
     }
 }
 
-static inline uint16_t sr_scissor_test_rect(sr_backbuffer_t* backbuffer, uint16_t* checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1)
+// Whether a pixel is inside the backbuffer's scissor rect (never, for an empty one).
+static inline bool sr_scissor_contains(const sr_backbuffer_t* backbuffer, int32_t x, int32_t y)
+{
+    return x >= backbuffer->scissor_x0 && x <= backbuffer->scissor_x1 && y >= backbuffer->scissor_y0 && y <= backbuffer->scissor_y1;
+}
+
+static inline uint16_t sr_scissor_test_rect(sr_backbuffer_t* backbuffer, uint16_t* checked, int32_t x0, int32_t y0, int32_t x1, int32_t y1)
 {
     assert(backbuffer != NULL);
     assert(checked != NULL);
@@ -3424,7 +3422,7 @@ uint16_t sr_scissor_check_rect(sr_backbuffer_t* backbuffer, int16_t x, int16_t y
     return checked;
 }
 
-static inline void sr_scissor_clip_rect(sr_backbuffer_t* backbuffer, uint16_t clip, int16_t* x0, int16_t* y0, int16_t* x1, int16_t* y1)
+static inline void sr_scissor_clip_rect(sr_backbuffer_t* backbuffer, uint16_t clip, int32_t* x0, int32_t* y0, int32_t* x1, int32_t* y1)
 {
     assert(backbuffer != NULL);
 
@@ -3436,8 +3434,8 @@ static inline void sr_scissor_clip_rect(sr_backbuffer_t* backbuffer, uint16_t cl
 
 static inline void sr_scissor_clip_rect_rect(
     sr_backbuffer_t* backbuffer, uint16_t clip,
-    int16_t* x0, int16_t* y0, int16_t* x1, int16_t* y1,
-    int16_t* src_x0, int16_t* src_y0, int16_t* src_x1, int16_t* src_y1)
+    int32_t* x0, int32_t* y0, int32_t* x1, int32_t* y1,
+    int32_t* src_x0, int32_t* src_y0, int32_t* src_x1, int32_t* src_y1)
 {
     assert(backbuffer != NULL);
 
@@ -3448,15 +3446,9 @@ static inline void sr_scissor_clip_rect_rect(
     if ((clip & SR_CLIP_CHECKED_BOTTOM) != 0) { b = backbuffer->scissor_y1; *src_y1 -= *y1 - b; *y1 = b; }
 }
 
-void sr_draw_line_horizontal(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, sr_pixel_t color)
+// sr_draw_line_horizontal, clipped and drawn (see sr_draw_pixel_clip).
+static void sr_draw_line_horizontal_clip(sr_backbuffer_t* backbuffer, uint16_t checked, int32_t x0, int32_t y0, int32_t x1, sr_pixel_t color)
 {
-    if (backbuffer->recorder != NULL)
-    {
-        const int16_t v[3] = { x0, y0, x1 };
-        sr_record_shape(backbuffer, sr_record_type_line_horizontal, checked, x0, y0, x1, y0, color, 3, v);
-        return;
-    }
-
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
     if (x0 > x1) { int32_t tmp = x1; x1 = x0; x0 = tmp; }
@@ -3468,7 +3460,19 @@ void sr_draw_line_horizontal(sr_backbuffer_t* backbuffer, uint16_t checked, int1
     sr_draw_line_horizontal_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x0, y0, x1, color);
 }
 
-static inline void sr_draw_line_vertical_noclip(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t y1, sr_pixel_t color)
+void sr_draw_line_horizontal(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, sr_pixel_t color)
+{
+    if (backbuffer->recorder != NULL)
+    {
+        const int16_t v[3] = { x0, y0, x1 };
+        sr_record_shape(backbuffer, sr_record_type_line_horizontal, checked, x0, y0, x1, y0, color, 3, v);
+        return;
+    }
+
+    sr_draw_line_horizontal_clip(backbuffer, checked, x0, y0, x1, color);
+}
+
+static inline void sr_draw_line_vertical_noclip(sr_backbuffer_t* backbuffer, uint16_t checked, int32_t x0, int32_t y0, int32_t y1, sr_pixel_t color)
 {
     assert(backbuffer != NULL);
 
@@ -3496,15 +3500,9 @@ static inline void sr_draw_line_vertical_noclip(sr_backbuffer_t* backbuffer, uin
     }
 }
 
-void sr_draw_line_vertical(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t y1, sr_pixel_t color)
+// sr_draw_line_vertical, clipped and drawn (see sr_draw_pixel_clip).
+static void sr_draw_line_vertical_clip(sr_backbuffer_t* backbuffer, uint16_t checked, int32_t x0, int32_t y0, int32_t y1, sr_pixel_t color)
 {
-    if (backbuffer->recorder != NULL)
-    {
-        const int16_t v[3] = { x0, y0, y1 };
-        sr_record_shape(backbuffer, sr_record_type_line_vertical, checked, x0, y0, x0, y1, color, 3, v);
-        return;
-    }
-
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
     if (y0 > y1) { int32_t tmp = y1; y1 = y0; y0 = tmp; }
@@ -3516,7 +3514,19 @@ void sr_draw_line_vertical(sr_backbuffer_t* backbuffer, uint16_t checked, int16_
     sr_draw_line_vertical_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x0, y0, y1, color);
 }
 
-static bool sr_scissor_clip_line(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t* x0, int16_t* y0, int16_t* x1, int16_t* y1)
+void sr_draw_line_vertical(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t y1, sr_pixel_t color)
+{
+    if (backbuffer->recorder != NULL)
+    {
+        const int16_t v[3] = { x0, y0, y1 };
+        sr_record_shape(backbuffer, sr_record_type_line_vertical, checked, x0, y0, x0, y1, color, 3, v);
+        return;
+    }
+
+    sr_draw_line_vertical_clip(backbuffer, checked, x0, y0, y1, color);
+}
+
+static bool sr_scissor_clip_line(sr_backbuffer_t* backbuffer, uint16_t checked, int32_t* x0, int32_t* y0, int32_t* x1, int32_t* y1)
 {
     assert(backbuffer != NULL);
 
@@ -3669,7 +3679,7 @@ static bool sr_line_clip_steps(
 
 // Draw a line that is neither horizontal nor vertical; with clip set, only the part of
 // it that is inside the scissor.
-static void sr_draw_line_steps(sr_backbuffer_t* backbuffer, bool clip, int16_t x0, int16_t y0, int16_t x1, int16_t y1, sr_pixel_t color)
+static void sr_draw_line_steps(sr_backbuffer_t* backbuffer, bool clip, int32_t x0, int32_t y0, int32_t x1, int32_t y1, sr_pixel_t color)
 {
     assert(backbuffer != NULL);
 
@@ -3748,7 +3758,7 @@ static void sr_draw_line_steps(sr_backbuffer_t* backbuffer, bool clip, int16_t x
     }
 }
 
-static void sr_draw_line_noclip(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, sr_pixel_t color)
+static void sr_draw_line_noclip(sr_backbuffer_t* backbuffer, uint16_t checked, int32_t x0, int32_t y0, int32_t x1, int32_t y1, sr_pixel_t color)
 {
     assert(backbuffer != NULL);
 
@@ -3777,7 +3787,7 @@ static void sr_draw_line_noclip(sr_backbuffer_t* backbuffer, uint16_t checked, i
 
 // Draw an antialiased line that is not horizontal, vertical or diagonal; with clip set,
 // only the part of it that is inside the scissor.
-static void sr_draw_aa_line_steps(sr_backbuffer_t* backbuffer, bool clip, int16_t x0, int16_t y0, int16_t x1, int16_t y1, const sr_aa_pixel_t* aa_color)
+static void sr_draw_aa_line_steps(sr_backbuffer_t* backbuffer, bool clip, int32_t x0, int32_t y0, int32_t x1, int32_t y1, const sr_aa_pixel_t* aa_color)
 {
     assert(backbuffer != NULL);
     assert(aa_color != NULL);
@@ -3919,15 +3929,9 @@ static void sr_draw_aa_line_steps(sr_backbuffer_t* backbuffer, bool clip, int16_
     }
 }
 
-void sr_draw_line(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, sr_pixel_t color)
+// sr_draw_line, clipped and drawn (see sr_draw_pixel_clip).
+static void sr_draw_line_clip(sr_backbuffer_t* backbuffer, uint16_t checked, int32_t x0, int32_t y0, int32_t x1, int32_t y1, sr_pixel_t color)
 {
-    if (backbuffer->recorder != NULL)
-    {
-        const int16_t v[4] = { x0, y0, x1, y1 };
-        sr_record_shape(backbuffer, sr_record_type_line, checked, x0, y0, x1, y1, color, 4, v);
-        return;
-    }
-
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
     if ((checked & SR_CLIP_CHECKED_ALL) == SR_CLIP_CHECKED_ALL)
@@ -3942,16 +3946,28 @@ void sr_draw_line(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int
     }
     else if (y0 == y1)
     {
-        sr_draw_line_horizontal(backbuffer, checked, x0, y0, x1, color);
+        sr_draw_line_horizontal_clip(backbuffer, checked, x0, y0, x1, color);
     }
     else if (x0 == x1)
     {
-        sr_draw_line_vertical(backbuffer, checked, x0, y0, y1, color);
+        sr_draw_line_vertical_clip(backbuffer, checked, x0, y0, y1, color);
     }
     else if (!sr_scissor_is_empty(backbuffer))
     {
         sr_draw_line_steps(backbuffer, true, x0, y0, x1, y1, color);
     }
+}
+
+void sr_draw_line(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, sr_pixel_t color)
+{
+    if (backbuffer->recorder != NULL)
+    {
+        const int16_t v[4] = { x0, y0, x1, y1 };
+        sr_record_shape(backbuffer, sr_record_type_line, checked, x0, y0, x1, y1, color, 4, v);
+        return;
+    }
+
+    sr_draw_line_clip(backbuffer, checked, x0, y0, x1, y1, color);
 }
 
 void sr_draw_aa_line(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, const sr_aa_pixel_t* aa_color)
@@ -3971,7 +3987,7 @@ void sr_draw_aa_line(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, 
     if (dx == 0 || dy == 0 || dx == dy)
     {
         // Horizontal, vertical and diagonal lines have no partially covered pixels.
-        sr_draw_line(backbuffer, checked, x0, y0, x1, y1, aa_color->color);
+        sr_draw_line_clip(backbuffer, checked, x0, y0, x1, y1, aa_color->color);
         return;
     }
 
@@ -3988,8 +4004,10 @@ void sr_draw_aa_line(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, 
             // Too long for the rounded-up step to stay on the line all the way to the
             // scissor (see sr_draw_aa_line_steps), so clip the end points instead. That
             // can shift the visible pixels slightly, but keeps the line where it belongs.
-            if (sr_scissor_clip_line(backbuffer, checked, &x0, &y0, &x1, &y1)) { return; }
-            sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_ALL, x0, y0, x1, y1, aa_color);
+            int32_t clipped[4] = { x0, y0, x1, y1 };
+            if (sr_scissor_clip_line(backbuffer, checked, &clipped[0], &clipped[1], &clipped[2], &clipped[3])) { return; }
+            // Within the scissor now, so they fit the coordinates' 16 bits.
+            sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_ALL, (int16_t)clipped[0], (int16_t)clipped[1], (int16_t)clipped[2], (int16_t)clipped[3], aa_color);
             return;
         }
     }
@@ -4024,12 +4042,12 @@ void sr_draw_rect(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int1
     uint32_t clip = sr_scissor_test_rect(backbuffer, &checked, x0, y0, x1, y1);
     if (clip == SR_CLIP_REJECTED) { return; }
 
-    void (*draw_line_horizontal)(sr_backbuffer_t*, uint16_t, int16_t, int16_t, int16_t, sr_pixel_t);
-    void (*draw_line_vertical)(sr_backbuffer_t*, uint16_t, int16_t, int16_t, int16_t, sr_pixel_t);
+    void (*draw_line_horizontal)(sr_backbuffer_t*, uint16_t, int32_t, int32_t, int32_t, sr_pixel_t);
+    void (*draw_line_vertical)(sr_backbuffer_t*, uint16_t, int32_t, int32_t, int32_t, sr_pixel_t);
     if (clip != SR_CLIP_CHECKED_NONE)
     {
-        draw_line_horizontal = &sr_draw_line_horizontal;
-        draw_line_vertical = &sr_draw_line_vertical;
+        draw_line_horizontal = &sr_draw_line_horizontal_clip;
+        draw_line_vertical = &sr_draw_line_vertical_clip;
     }
     else
     {
@@ -4062,10 +4080,10 @@ void sr_fill_rect(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int1
 
     if (w <= 0 || h <= 0) { return; }
 
-    int16_t x0 = x;
-    int16_t y0 = y;
-    int16_t x1 = x + w - 1;
-    int16_t y1 = y + h - 1;
+    int32_t x0 = x;
+    int32_t y0 = y;
+    int32_t x1 = x + w - 1;
+    int32_t y1 = y + h - 1;
 
     uint32_t clip = sr_scissor_test_rect(backbuffer, &checked, x0, y0, x1, y1);
     if (clip == SR_CLIP_REJECTED) { return; }
@@ -4101,10 +4119,10 @@ void sr_draw_circle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, in
     uint32_t clip = sr_scissor_test_rect(backbuffer, &checked, x0, y0, x1, y1);
     if (clip == SR_CLIP_REJECTED) { return; }
 
-    void (*draw_pixel)(sr_backbuffer_t*, uint16_t, int16_t, int16_t, sr_pixel_t);
+    void (*draw_pixel)(sr_backbuffer_t*, uint16_t, int32_t, int32_t, sr_pixel_t);
     if (clip != SR_CLIP_CHECKED_NONE)
     {
-        draw_pixel = &sr_draw_pixel;
+        draw_pixel = &sr_draw_pixel_clip;
     }
     else
     {
@@ -4202,7 +4220,7 @@ void sr_draw_circle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, in
 typedef struct
 {
     sr_backbuffer_t* backbuffer;
-    void (*draw_line_horizontal)(sr_backbuffer_t*, uint16_t, int16_t, int16_t, int16_t, sr_pixel_t);
+    void (*draw_line_horizontal)(sr_backbuffer_t*, uint16_t, int32_t, int32_t, int32_t, sr_pixel_t);
     uint16_t checked;
     int16_t x0, y0, x1, y1; // the centres: the left and right halves' columns, the top and bottom halves' rows
     int16_t skip_top;       // the offset of the top half's row that the bottom half draws, or -1
@@ -4216,8 +4234,8 @@ typedef struct
 // half's centre row, which must be at least as wide.
 static inline void sr_mirrored_rows_init(
     sr_mirrored_rows_t* rows, sr_backbuffer_t* backbuffer,
-    void (*draw_line_horizontal)(sr_backbuffer_t*, uint16_t, int16_t, int16_t, int16_t, sr_pixel_t),
-    uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, sr_pixel_t color)
+    void (*draw_line_horizontal)(sr_backbuffer_t*, uint16_t, int32_t, int32_t, int32_t, sr_pixel_t),
+    uint16_t checked, int32_t x0, int32_t y0, int32_t x1, int32_t y1, sr_pixel_t color)
 {
     assert(y0 <= y1 + 1);
 
@@ -4237,7 +4255,7 @@ static inline void sr_mirrored_rows_init(
 
 // The rows dy above the top half's centre and below the bottom half's, each a span
 // reaching dx beyond the left and right halves' centres.
-static inline void sr_fill_mirrored_rows(const sr_mirrored_rows_t* rows, int16_t dx, int16_t dy)
+static inline void sr_fill_mirrored_rows(const sr_mirrored_rows_t* rows, int32_t dx, int32_t dy)
 {
     int32_t x0 = rows->x0 - dx;
     int32_t x1 = rows->x1 + dx;
@@ -4273,10 +4291,10 @@ void sr_fill_circle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, in
     uint32_t clip = sr_scissor_test_rect(backbuffer, &checked, x0, y0, x1, y1);
     if (clip == SR_CLIP_REJECTED) { return; }
 
-    void (*draw_line_horizontal)(sr_backbuffer_t*, uint16_t, int16_t, int16_t, int16_t, sr_pixel_t);
+    void (*draw_line_horizontal)(sr_backbuffer_t*, uint16_t, int32_t, int32_t, int32_t, sr_pixel_t);
     if (clip != SR_CLIP_CHECKED_NONE)
     {
-        draw_line_horizontal = &sr_draw_line_horizontal;
+        draw_line_horizontal = &sr_draw_line_horizontal_clip;
     }
     else
     {
@@ -4375,14 +4393,14 @@ void sr_draw_rect_rounded(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t
     uint32_t clip = sr_scissor_test_rect(backbuffer, &checked, x0, y0, x1, y1);
     if (clip == SR_CLIP_REJECTED) { return; }
 
-    void (*draw_line_horizontal)(sr_backbuffer_t*, uint16_t, int16_t, int16_t, int16_t, sr_pixel_t);
-    void (*draw_line_vertical)(sr_backbuffer_t*, uint16_t, int16_t, int16_t, int16_t, sr_pixel_t);
-    void (*draw_pixel)(sr_backbuffer_t*, uint16_t, int16_t, int16_t, sr_pixel_t);
+    void (*draw_line_horizontal)(sr_backbuffer_t*, uint16_t, int32_t, int32_t, int32_t, sr_pixel_t);
+    void (*draw_line_vertical)(sr_backbuffer_t*, uint16_t, int32_t, int32_t, int32_t, sr_pixel_t);
+    void (*draw_pixel)(sr_backbuffer_t*, uint16_t, int32_t, int32_t, sr_pixel_t);
     if (clip != SR_CLIP_CHECKED_NONE)
     {
-        draw_line_horizontal = &sr_draw_line_horizontal;
-        draw_line_vertical = &sr_draw_line_vertical;
-        draw_pixel = &sr_draw_pixel;
+        draw_line_horizontal = &sr_draw_line_horizontal_clip;
+        draw_line_vertical = &sr_draw_line_vertical_clip;
+        draw_pixel = &sr_draw_pixel_clip;
     }
     else
     {
@@ -4467,10 +4485,10 @@ void sr_fill_rect_rounded(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t
     uint32_t clip = sr_scissor_test_rect(backbuffer, &checked, x0, y0, x1, y1);
     if (clip == SR_CLIP_REJECTED) { return; }
 
-    void (*draw_line_horizontal)(sr_backbuffer_t*, uint16_t, int16_t, int16_t, int16_t, sr_pixel_t);
+    void (*draw_line_horizontal)(sr_backbuffer_t*, uint16_t, int32_t, int32_t, int32_t, sr_pixel_t);
     if (clip != SR_CLIP_CHECKED_NONE)
     {
-        draw_line_horizontal = &sr_draw_line_horizontal;
+        draw_line_horizontal = &sr_draw_line_horizontal_clip;
     }
     else
     {
@@ -4516,7 +4534,7 @@ void sr_fill_rect_rounded(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t
     }
 }
 
-static uint16_t sr_compute_arc_polygon(int16_t coords[SR_MAX_POLY_CORNERS << 1], int16_t cx, int16_t cy, int16_t radius, sr_fixed_t a_min, sr_fixed_t a_max, bool close)
+static uint16_t sr_compute_arc_polygon(int16_t coords[SR_MAX_POLY_CORNERS << 1], int32_t cx, int32_t cy, int32_t radius, sr_fixed_t a_min, sr_fixed_t a_max, bool close)
 {
     assert(radius > 0);
 
@@ -4603,10 +4621,10 @@ static void sr_draw_path(sr_backbuffer_t* backbuffer, uint16_t checked, const in
     uint32_t clip = sr_scissor_test_rect(backbuffer, &checked, left, top, right, bottom);
     if (clip == SR_CLIP_REJECTED) { return; }
 
-    void (*draw_line)(sr_backbuffer_t*, uint16_t, int16_t, int16_t, int16_t, int16_t, sr_pixel_t);
+    void (*draw_line)(sr_backbuffer_t*, uint16_t, int32_t, int32_t, int32_t, int32_t, sr_pixel_t);
     if (clip != SR_CLIP_CHECKED_NONE)
     {
-        draw_line = &sr_draw_line;
+        draw_line = &sr_draw_line_clip;
     }
     else
     {
@@ -4849,7 +4867,7 @@ static void sr_interpolate_edge_pair_noclip(sr_backbuffer_t* backbuffer, const s
             assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1 + 1);
             assert(y == right->y);
             assert(y >= backbuffer->scissor_y0 && y <= backbuffer->scissor_y1);
-            interpolate_scanline(backbuffer, (int16_t)x0, (int16_t)y, (int16_t)x1, n, a, a_step, data);
+            interpolate_scanline(backbuffer, x0, y, x1 - x0, n, a, a_step, data);
         }
     }
     else
@@ -4864,7 +4882,7 @@ static void sr_interpolate_edge_pair_noclip(sr_backbuffer_t* backbuffer, const s
             assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1 + 1);
             assert(y == right->y);
             assert(y >= backbuffer->scissor_y0 && y <= backbuffer->scissor_y1);
-            interpolate_scanline(backbuffer, (int16_t)x0, (int16_t)y, (int16_t)x1, 0, NULL, NULL, data);
+            interpolate_scanline(backbuffer, x0, y, x1 - x0, 0, NULL, NULL, data);
         }
     }
 }
@@ -4912,7 +4930,7 @@ static void sr_interpolate_edge_pair_clip(sr_backbuffer_t* backbuffer, const sr_
         assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1 + 1);
         assert(y == right->y);
         assert(y >= backbuffer->scissor_y0 && y <= backbuffer->scissor_y1);
-        interpolate_scanline(backbuffer, (int16_t)x0, (int16_t)y, (int16_t)x1, n, a, a_step, data);
+        interpolate_scanline(backbuffer, x0, y, x1 - x0, n, a, a_step, data);
     }
 }
 
@@ -5010,7 +5028,7 @@ static SR_HOT void sr_interpolate_dda_pair(sr_backbuffer_t* backbuffer, bool cli
             {
                 assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1 + 1);
                 assert(y >= backbuffer->scissor_y0 && y <= backbuffer->scissor_y1);
-                interpolate_scanline(backbuffer, (int16_t)x0, (int16_t)y, (int16_t)x1, attributes, a, da_dx, data);
+                interpolate_scanline(backbuffer, x0, y, x1 - x0, attributes, a, da_dx, data);
             }
             SR_DDA_PAIR_STEP();
         }
@@ -5031,7 +5049,7 @@ static SR_HOT void sr_interpolate_dda_pair(sr_backbuffer_t* backbuffer, bool cli
             {
                 assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1 + 1);
                 assert(y >= backbuffer->scissor_y0 && y <= backbuffer->scissor_y1);
-                interpolate_scanline(backbuffer, (int16_t)x0, (int16_t)y, (int16_t)x1, 0, NULL, NULL, data);
+                interpolate_scanline(backbuffer, x0, y, x1 - x0, 0, NULL, NULL, data);
             }
             SR_DDA_PAIR_STEP();
         }
@@ -5642,11 +5660,11 @@ static SR_NOINLINE void sr_edge_table_scan(sr_backbuffer_t* backbuffer, bool cli
                         {
                             a[i] = (sr_fixed_t)((uint32_t)row[i] + (uint32_t)x0 * (uint32_t)da_dx[i]);
                         }
-                        interpolate_scanline(backbuffer, (int16_t)x0, (int16_t)y, (int16_t)x1, attributes, a, da_dx, data);
+                        interpolate_scanline(backbuffer, x0, y, x1 - x0, attributes, a, da_dx, data);
                     }
                     else
                     {
-                        interpolate_scanline(backbuffer, (int16_t)x0, (int16_t)y, (int16_t)x1, 0, NULL, NULL, data);
+                        interpolate_scanline(backbuffer, x0, y, x1 - x0, 0, NULL, NULL, data);
                     }
                 }
 
@@ -5866,7 +5884,7 @@ void sr_fill_polygon(sr_backbuffer_t* backbuffer, uint16_t checked, const int16_
 // image with them unchecked. Samples that are in range already (the normal case) are
 // left exactly as they are; otherwise U is re-interpolated between its clamped ends.
 // Returns the image row to sample, and the U to start from and step by.
-static inline int32_t sr_image_scanline_clamp(const sr_backbuffer_t* image, int16_t dx, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_fixed_t* u, sr_fixed_t* u_step)
+static inline int32_t sr_image_scanline_clamp(const sr_backbuffer_t* image, int32_t dx, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_fixed_t* u, sr_fixed_t* u_step)
 {
     assert(image != NULL);
     assert(dx > 0);
@@ -5892,43 +5910,41 @@ static inline int32_t sr_image_scanline_clamp(const sr_backbuffer_t* image, int1
     return v;
 }
 
-static void sr_interpolate_scanline_UV_bitmap_lsb(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, uint16_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
+static void sr_interpolate_scanline_UV_bitmap_lsb(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
 {
     assert(backbuffer != NULL);
 
-    assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1 + 1);
-    assert(y0 >= backbuffer->scissor_y0 && y0 <= backbuffer->scissor_y1);
+    assert(x >= backbuffer->scissor_x0 && x + width <= backbuffer->scissor_x1 + 1);
+    assert(y >= backbuffer->scissor_y0 && y <= backbuffer->scissor_y1);
 
     assert(n >= 2);
     assert(a != NULL);
     assert(a_step != NULL);
 
-    uint8_t* buffer = sr_backbuffer_row(backbuffer, y0);
-    buffer += sizeof(sr_pixel_t) * x0;
+    uint8_t* buffer = sr_backbuffer_row(backbuffer, y);
+    buffer += sizeof(sr_pixel_t) * x;
 
     sr_image_interpolation_info_t* info = (sr_image_interpolation_info_t*)data.ptr;
     sr_backbuffer_t* bitmap = (sr_backbuffer_t*)info->image;
     sr_pixel_t color = info->color;
     int32_t src_pitch = bitmap->pitch;
     uint8_t* src = bitmap->buffer;
-
-    int32_t dx = x1 - x0;
-    assert(dx > 0);
+    assert(width > 0);
 
     // This is not general UV interpolation; V will not change along
     // the line so safe to only do this once for the entire line.
     // Dont step all attributes; we are just after U in pixmap coords so only step U.
     sr_fixed_t sx;
     sr_fixed_t sx_step;
-    src += src_pitch * sr_image_scanline_clamp(bitmap, dx, a, a_step, &sx, &sx_step);
+    src += src_pitch * sr_image_scanline_clamp(bitmap, width, a, a_step, &sx, &sx_step);
 
     int32_t src_x;
     uint32_t src_block_mask;
 
     sr_pixel_t* dst = (sr_pixel_t*)buffer;
-    int32_t count = (dx + 7) >> 3;
+    int32_t count = (width + 7) >> 3;
 
-    switch (dx & 7)
+    switch (width & 7)
     {
         case 0: do { src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (src_x & 0x7); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
         case 7:      src_x = SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (src_x & 0x7); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
@@ -5941,19 +5957,19 @@ static void sr_interpolate_scanline_UV_bitmap_lsb(sr_backbuffer_t* backbuffer, i
     }
 }
 
-static void sr_interpolate_scanline_UV_bitmap_msb(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, uint16_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
+static void sr_interpolate_scanline_UV_bitmap_msb(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
 {
     assert(backbuffer != NULL);
 
-    assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1 + 1);
-    assert(y0 >= backbuffer->scissor_y0 && y0 <= backbuffer->scissor_y1);
+    assert(x >= backbuffer->scissor_x0 && x + width <= backbuffer->scissor_x1 + 1);
+    assert(y >= backbuffer->scissor_y0 && y <= backbuffer->scissor_y1);
 
     assert(n >= 2);
     assert(a != NULL);
     assert(a_step != NULL);
 
-    uint8_t* buffer = sr_backbuffer_row(backbuffer, y0);
-    buffer += sizeof(sr_pixel_t) * x0;
+    uint8_t* buffer = sr_backbuffer_row(backbuffer, y);
+    buffer += sizeof(sr_pixel_t) * x;
 
     sr_image_interpolation_info_t* info = (sr_image_interpolation_info_t*)data.ptr;
     sr_backbuffer_t* bitmap = (sr_backbuffer_t*)info->image;
@@ -5966,20 +5982,19 @@ static void sr_interpolate_scanline_UV_bitmap_msb(sr_backbuffer_t* backbuffer, i
     // MSB bitmaps are packed (no row padding), so pitch is in bits and
     // pixels are addressed by bit offset from the start of the buffer.
     // Dont step all attributes; we are just after U in pixmap coords so only step U.
-    int32_t dx = x1 - x0;
-    assert(dx > 0);
+    assert(width > 0);
 
     sr_fixed_t sx;
     sr_fixed_t sx_step;
-    uint32_t src_row = (uint32_t)src_pitch * (uint32_t)sr_image_scanline_clamp(bitmap, dx, a, a_step, &sx, &sx_step);
+    uint32_t src_row = (uint32_t)src_pitch * (uint32_t)sr_image_scanline_clamp(bitmap, width, a, a_step, &sx, &sx_step);
 
     uint32_t src_x;
     uint32_t src_block_mask;
 
     sr_pixel_t* dst = (sr_pixel_t*)buffer;
-    int32_t count = (dx + 7) >> 3;
+    int32_t count = (width + 7) >> 3;
 
-    switch (dx & 7)
+    switch (width & 7)
     {
         case 0: do { src_x = src_row + (uint32_t)SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (7 - (src_x & 0x7)); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
         case 7:      src_x = src_row + (uint32_t)SR_FIXED_TO_INT32(sx); src_block_mask = 1u << (7 - (src_x & 0x7)); if (src[src_x >> 3] & src_block_mask) { *dst = color; } ++dst; sx += sx_step;
@@ -5992,42 +6007,40 @@ static void sr_interpolate_scanline_UV_bitmap_msb(sr_backbuffer_t* backbuffer, i
     }
 }
 
-static void sr_interpolate_scanline_UV_pixmap(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, uint16_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
+static void sr_interpolate_scanline_UV_pixmap(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
 {
     assert(backbuffer != NULL);
 
-    assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1 + 1);
-    assert(y0 >= backbuffer->scissor_y0 && y0 <= backbuffer->scissor_y1);
+    assert(x >= backbuffer->scissor_x0 && x + width <= backbuffer->scissor_x1 + 1);
+    assert(y >= backbuffer->scissor_y0 && y <= backbuffer->scissor_y1);
 
     assert(n >= 2);
     assert(a != NULL);
     assert(a_step != NULL);
 
-    uint8_t* buffer = sr_backbuffer_row(backbuffer, y0);
-    buffer += sizeof(sr_pixel_t) * x0;
+    uint8_t* buffer = sr_backbuffer_row(backbuffer, y);
+    buffer += sizeof(sr_pixel_t) * x;
 
     sr_image_interpolation_info_t* info = (sr_image_interpolation_info_t*)data.ptr;
     sr_backbuffer_t* pixmap = (sr_backbuffer_t*)info->image;
     int32_t src_pitch = pixmap->pitch;
     uint8_t* src = pixmap->buffer;
-
-    int32_t dx = x1 - x0;
-    assert(dx > 0);
+    assert(width > 0);
 
     // This is not general UV interpolation; V will not change along
     // the line so safe to only do this once for the entire line.
     // Dont step all attributes; we are just after U in pixmap coords so only step U.
     sr_fixed_t sx;
     sr_fixed_t sx_step;
-    src += src_pitch * sr_image_scanline_clamp(pixmap, dx, a, a_step, &sx, &sx_step);
+    src += src_pitch * sr_image_scanline_clamp(pixmap, width, a, a_step, &sx, &sx_step);
 
     sr_pixel_t* p = (sr_pixel_t*)src;
 
     sr_pixel_t* dst = (sr_pixel_t*)buffer;
     sr_pixel_t src_pixel;
-    int32_t count = (dx + 7) >> 3;
+    int32_t count = (width + 7) >> 3;
 
-    switch (dx & 7)
+    switch (width & 7)
     {
         case 0: do { src_pixel = p[SR_FIXED_TO_INT32(sx)]; if (info->color != src_pixel) { *dst = src_pixel; } ++dst; sx += sx_step;
         case 7:      src_pixel = p[SR_FIXED_TO_INT32(sx)]; if (info->color != src_pixel) { *dst = src_pixel; } ++dst; sx += sx_step;
@@ -6040,19 +6053,19 @@ static void sr_interpolate_scanline_UV_pixmap(sr_backbuffer_t* backbuffer, int16
     }
 }
 
-static void sr_interpolate_scanline_UV_pixmap_bilinear(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, uint16_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
+static void sr_interpolate_scanline_UV_pixmap_bilinear(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
 {
     assert(backbuffer != NULL);
 
-    assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1 + 1);
-    assert(y0 >= backbuffer->scissor_y0 && y0 <= backbuffer->scissor_y1);
+    assert(x >= backbuffer->scissor_x0 && x + width <= backbuffer->scissor_x1 + 1);
+    assert(y >= backbuffer->scissor_y0 && y <= backbuffer->scissor_y1);
 
     assert(n >= 2);
     assert(a != NULL);
     assert(a_step != NULL);
 
-    uint8_t* buffer = sr_backbuffer_row(backbuffer, y0);
-    buffer += sizeof(sr_pixel_t) * x0;
+    uint8_t* buffer = sr_backbuffer_row(backbuffer, y);
+    buffer += sizeof(sr_pixel_t) * x;
 
     sr_image_interpolation_info_t* info = (sr_image_interpolation_info_t*)data.ptr;
     sr_backbuffer_t* pixmap = (sr_backbuffer_t*)info->image;
@@ -6079,7 +6092,7 @@ static void sr_interpolate_scanline_UV_pixmap_bilinear(sr_backbuffer_t* backbuff
     sr_fixed_t sx = a[0];
     sr_fixed_t sx_step = a_step[0];
 
-    for (; x0 < x1; ++x0, buffer += sizeof(sr_pixel_t), sx += sx_step)
+    for (int32_t i = 0; i < width; ++i, buffer += sizeof(sr_pixel_t), sx += sx_step)
     {
         int32_t sx0 = SR_FIXED_TO_INT32(sx);
         sr_pixel_t p00 = p0[sx0]; if (info->color == p00) { continue; }
@@ -6115,7 +6128,7 @@ static void sr_interpolate_scanline_UV_pixmap_bilinear(sr_backbuffer_t* backbuff
     }
 }
 
-static inline void sr_blit_line_noclip(sr_pixel_t* dst, int16_t dst_w, sr_pixel_t* src, sr_pixel_t color)
+static inline void sr_blit_line_noclip(sr_pixel_t* dst, int32_t dst_w, sr_pixel_t* src, sr_pixel_t color)
 {
     assert(dst != NULL);
     assert(src != NULL);
@@ -6136,7 +6149,7 @@ static inline void sr_blit_line_noclip(sr_pixel_t* dst, int16_t dst_w, sr_pixel_
     }
 }
 
-static void sr_blit_pixmap_noclip(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, sr_backbuffer_t* image, int16_t src_x0, int16_t src_y0, int16_t src_x1, int16_t src_y1, sr_pixel_t color)
+static void sr_blit_pixmap_noclip(sr_backbuffer_t* backbuffer, uint16_t checked, int32_t x0, int32_t y0, int32_t x1, int32_t y1, sr_backbuffer_t* image, int32_t src_x0, int32_t src_y0, int32_t src_x1, int32_t src_y1, sr_pixel_t color)
 {
     assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1);
     assert(y0 >= backbuffer->scissor_y0 && y1 <= backbuffer->scissor_y1);
@@ -6158,7 +6171,7 @@ static void sr_blit_pixmap_noclip(sr_backbuffer_t* backbuffer, uint16_t checked,
     }
 }
 
-static void sr_blit_pixmap(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, sr_backbuffer_t* image, int16_t src_x0, int16_t src_y0, int16_t src_x1, int16_t src_y1, sr_pixel_t color)
+static void sr_blit_pixmap(sr_backbuffer_t* backbuffer, uint16_t checked, int32_t x0, int32_t y0, int32_t x1, int32_t y1, sr_backbuffer_t* image, int32_t src_x0, int32_t src_y0, int32_t src_x1, int32_t src_y1, sr_pixel_t color)
 {
     uint32_t clip = sr_scissor_test_rect(backbuffer, &checked, x0, y0, x1, y1);
     if (clip == SR_CLIP_REJECTED) { return; }
@@ -6203,7 +6216,7 @@ static inline void sr_bit_blit_line_lsb_noclip(sr_pixel_t* dst, int32_t dst_w, c
     sr_bit_blit_bits_lsb(dst, bits & ((1u << dst_w) - 1), color);
 }
 
-static void sr_blit_bitmap_lsb_noclip(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, sr_backbuffer_t* image, int16_t src_x0, int16_t src_y0, int16_t src_x1, int16_t src_y1, sr_pixel_t color)
+static void sr_blit_bitmap_lsb_noclip(sr_backbuffer_t* backbuffer, uint16_t checked, int32_t x0, int32_t y0, int32_t x1, int32_t y1, sr_backbuffer_t* image, int32_t src_x0, int32_t src_y0, int32_t src_x1, int32_t src_y1, sr_pixel_t color)
 {
     assert(backbuffer != NULL);
 
@@ -6229,7 +6242,7 @@ static void sr_blit_bitmap_lsb_noclip(sr_backbuffer_t* backbuffer, uint16_t chec
     }
 }
 
-static void sr_blit_bitmap_lsb(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, sr_backbuffer_t* image, int16_t src_x0, int16_t src_y0, int16_t src_x1, int16_t src_y1, sr_pixel_t color)
+static void sr_blit_bitmap_lsb(sr_backbuffer_t* backbuffer, uint16_t checked, int32_t x0, int32_t y0, int32_t x1, int32_t y1, sr_backbuffer_t* image, int32_t src_x0, int32_t src_y0, int32_t src_x1, int32_t src_y1, sr_pixel_t color)
 {
     uint32_t clip = sr_scissor_test_rect(backbuffer, &checked, x0, y0, x1, y1);
     if (clip == SR_CLIP_REJECTED) { return; }
@@ -6272,7 +6285,7 @@ static inline void sr_bit_blit_line_msb_noclip(sr_pixel_t* dst, int32_t dst_w, c
     sr_bit_blit_bits_msb(dst, bits & ((0xffu << (8 - dst_w)) & 0xff), color);
 }
 
-static void sr_blit_bitmap_msb_noclip(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, sr_backbuffer_t* image, int16_t src_x0, int16_t src_y0, int16_t src_x1, int16_t src_y1, sr_pixel_t color)
+static void sr_blit_bitmap_msb_noclip(sr_backbuffer_t* backbuffer, uint16_t checked, int32_t x0, int32_t y0, int32_t x1, int32_t y1, sr_backbuffer_t* image, int32_t src_x0, int32_t src_y0, int32_t src_x1, int32_t src_y1, sr_pixel_t color)
 {
     assert(backbuffer != NULL);
 
@@ -6297,7 +6310,7 @@ static void sr_blit_bitmap_msb_noclip(sr_backbuffer_t* backbuffer, uint16_t chec
     }
 }
 
-static void sr_blit_bitmap_msb(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, sr_backbuffer_t* image, int16_t src_x0, int16_t src_y0, int16_t src_x1, int16_t src_y1, sr_pixel_t color)
+static void sr_blit_bitmap_msb(sr_backbuffer_t* backbuffer, uint16_t checked, int32_t x0, int32_t y0, int32_t x1, int32_t y1, sr_backbuffer_t* image, int32_t src_x0, int32_t src_y0, int32_t src_x1, int32_t src_y1, sr_pixel_t color)
 {
     uint32_t clip = sr_scissor_test_rect(backbuffer, &checked, x0, y0, x1, y1);
     if (clip == SR_CLIP_REJECTED) { return; }
@@ -6419,7 +6432,7 @@ void sr_draw_image(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int
     }
 }
 
-typedef void (*sr_blit_image_t)(sr_backbuffer_t*, uint16_t, int16_t, int16_t, int16_t, int16_t, sr_backbuffer_t*, int16_t, int16_t, int16_t, int16_t, sr_pixel_t);
+typedef void (*sr_blit_image_t)(sr_backbuffer_t*, uint16_t, int32_t, int32_t, int32_t, int32_t, sr_backbuffer_t*, int32_t, int32_t, int32_t, int32_t, sr_pixel_t);
 
 // What a font's glyphs are drawn with.
 typedef struct
@@ -6488,7 +6501,7 @@ static void sr_text_blitter_init(sr_text_blitter_t* blitter, const sr_font_t* fo
 }
 
 // Draws a glyph with the cursor at x, y (y on the baseline).
-static inline void sr_text_draw_glyph(sr_backbuffer_t* backbuffer, uint16_t checked, sr_text_blitter_t* blitter, const sr_glyph_t* glyph, int16_t x, int16_t y)
+static inline void sr_text_draw_glyph(sr_backbuffer_t* backbuffer, uint16_t checked, sr_text_blitter_t* blitter, const sr_glyph_t* glyph, int32_t x, int32_t y)
 {
     if (glyph->width == 0 || glyph->height == 0) { return; }
 
@@ -6527,7 +6540,7 @@ static inline void sr_text_draw_glyph(sr_backbuffer_t* backbuffer, uint16_t chec
 
 // Draws text from the cursor at x, y (y on the baseline of its first line), each line
 // starting at x.
-static void sr_text_draw_run(sr_backbuffer_t* backbuffer, uint16_t checked, sr_text_blitter_t* blitter, uint32_t length, const char* text, int16_t x, int16_t y)
+static void sr_text_draw_run(sr_backbuffer_t* backbuffer, uint16_t checked, sr_text_blitter_t* blitter, uint32_t length, const char* text, int32_t x, int32_t y)
 {
     const sr_font_t* font = blitter->font;
     int32_t x_start = x;
@@ -6687,10 +6700,10 @@ static void sr_record_play(sr_backbuffer_t* target, const sr_recorder_t* recorde
             break;
         }
 #define SR_RECORD_SHAPE const sr_record_shape_t* shape = (const sr_record_shape_t*)p; const int16_t* v = shape->v
-        case sr_record_type_pixel: { SR_RECORD_SHAPE; sr_draw_pixel(target, checked, v[0], v[1], shape->color); break; }
-        case sr_record_type_line: { SR_RECORD_SHAPE; sr_draw_line(target, checked, v[0], v[1], v[2], v[3], shape->color); break; }
-        case sr_record_type_line_horizontal: { SR_RECORD_SHAPE; sr_draw_line_horizontal(target, checked, v[0], v[1], v[2], shape->color); break; }
-        case sr_record_type_line_vertical: { SR_RECORD_SHAPE; sr_draw_line_vertical(target, checked, v[0], v[1], v[2], shape->color); break; }
+        case sr_record_type_pixel: { SR_RECORD_SHAPE; sr_draw_pixel_clip(target, checked, v[0], v[1], shape->color); break; }
+        case sr_record_type_line: { SR_RECORD_SHAPE; sr_draw_line_clip(target, checked, v[0], v[1], v[2], v[3], shape->color); break; }
+        case sr_record_type_line_horizontal: { SR_RECORD_SHAPE; sr_draw_line_horizontal_clip(target, checked, v[0], v[1], v[2], shape->color); break; }
+        case sr_record_type_line_vertical: { SR_RECORD_SHAPE; sr_draw_line_vertical_clip(target, checked, v[0], v[1], v[2], shape->color); break; }
         case sr_record_type_rect: { SR_RECORD_SHAPE; sr_draw_rect(target, checked, v[0], v[1], v[2], v[3], shape->color); break; }
         case sr_record_type_fill_rect: { SR_RECORD_SHAPE; sr_fill_rect(target, checked, v[0], v[1], v[2], v[3], shape->color); break; }
         case sr_record_type_circle: { SR_RECORD_SHAPE; sr_draw_circle(target, checked, v[0], v[1], v[2], v[3], shape->color); break; }

@@ -97,9 +97,9 @@ static void perf_log(const char* format, ...)
 static sr_fixed_t perf_raster_vertex[3][2 + 6];
 static uint16_t perf_raster_n;
 
-static void perf_scanline_nothing(sr_backbuffer_t* backbuffer, int16_t x0, int16_t y0, int16_t x1, uint16_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
+static void perf_scanline_nothing(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
 {
-    SR_UNUSED(backbuffer); SR_UNUSED(x0); SR_UNUSED(y0); SR_UNUSED(x1); SR_UNUSED(n); SR_UNUSED(a); SR_UNUSED(a_step); SR_UNUSED(data);
+    SR_UNUSED(backbuffer); SR_UNUSED(x); SR_UNUSED(y); SR_UNUSED(width); SR_UNUSED(n); SR_UNUSED(a); SR_UNUSED(a_step); SR_UNUSED(data);
 }
 
 static void perf_op_raster(sr_backbuffer_t* backbuffer, uint16_t i)
