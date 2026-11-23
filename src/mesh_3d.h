@@ -953,7 +953,7 @@ static MESH_3D_ALWAYS_INLINE sr_pixel_t texel_at(const mesh_3d_texture_t* map, u
 // need no clamping. Spans are short, so this has to be cheap: with a step under 2^20 and
 // fewer than 2^11 pixels the end fits in 32 bits (anything else just takes the clamped
 // path), and an unsigned compare tests both bounds at once.
-static MESH_3D_ALWAYS_INLINE bool span_within(sr_fixed_t start, sr_fixed_t step, int16_t count, uint32_t max)
+static MESH_3D_ALWAYS_INLINE bool span_within(sr_fixed_t start, sr_fixed_t step, int32_t count, uint32_t max)
 {
     if ((uint32_t)step + (1u << 20) >= (2u << 20) || count > (1 << 11))
     {
@@ -963,19 +963,44 @@ static MESH_3D_ALWAYS_INLINE bool span_within(sr_fixed_t start, sr_fixed_t step,
     return (uint32_t)start <= max && end <= max;
 }
 
-// sr_pack_pixel_fixed, or the same without its clamping (clamp false) for channels known to
-// be within 0 to 255.
-static MESH_3D_ALWAYS_INLINE sr_pixel_t pack_pixel(sr_fixed_t r, sr_fixed_t g, sr_fixed_t b, bool clamp)
+// Whether an attribute that starts at start and steps by step (wrapping, as the scanlines
+// step it) stays at 0 or more over count pixels. It does if both ends are within 0 to
+// INT32_MAX, worked out without wrapping: then nothing in between wraps either.
+static MESH_3D_ALWAYS_INLINE bool span_nonnegative(sr_fixed_t start, sr_fixed_t step, int32_t count)
 {
-    if (clamp)
+    const int64_t end = (int64_t)start + (int64_t)(count - 1) * step;
+    return start >= 0 && end >= 0 && end <= INT32_MAX;
+}
+
+// sr_pack_pixel_fixed, clamping each channel to at most 255 (clamp_high) and at least 0
+// (clamp_low) only where asked to: channels known to be within those bounds need no
+// clamping. A clamped span takes the upper bound alone where it can (see span_nonnegative):
+// with the lower one too, the loop has a register too few for its counter, and GCC no
+// longer turns it into a zero-overhead loop.
+static MESH_3D_ALWAYS_INLINE sr_pixel_t pack_pixel(sr_fixed_t r, sr_fixed_t g, sr_fixed_t b, bool clamp_high, bool clamp_low)
+{
+    // Clamped after the shift, to the channel's own range: the same as clamping to 0 to 255
+    // first (as sr_pack_pixel_fixed does), with limits small enough to be immediates.
+    int32_t R = r >> (SR_FIXED_SHIFT + 8 - sr_pixel_size_r);
+    int32_t G = g >> (SR_FIXED_SHIFT + 8 - sr_pixel_size_g);
+    int32_t B = b >> (SR_FIXED_SHIFT + 8 - sr_pixel_size_b);
+    if (clamp_high)
     {
-        return sr_pack_pixel_fixed(r, g, b);
+        const int32_t max_r = (1 << sr_pixel_size_r) - 1;
+        const int32_t max_g = (1 << sr_pixel_size_g) - 1;
+        const int32_t max_b = (1 << sr_pixel_size_b) - 1;
+        R = R > max_r ? max_r : R;
+        G = G > max_g ? max_g : G;
+        B = B > max_b ? max_b : B;
     }
-    sr_pixel_t R = r >> (SR_FIXED_SHIFT + 8 - sr_pixel_size_r);
-    sr_pixel_t G = g >> (SR_FIXED_SHIFT + 8 - sr_pixel_size_g);
-    sr_pixel_t B = b >> (SR_FIXED_SHIFT + 8 - sr_pixel_size_b);
-    sr_pixel_t color = (R << sr_pixel_shift_r) | (G << sr_pixel_shift_g) | (B << sr_pixel_shift_b);
-    return SR_PIXEL_FIX_BYTE_ORDER(color);
+    if (clamp_low)
+    {
+        R = R < 0 ? 0 : R;
+        G = G < 0 ? 0 : G;
+        B = B < 0 ? 0 : B;
+    }
+    const uint32_t color = ((uint32_t)R << sr_pixel_shift_r) | ((uint32_t)G << sr_pixel_shift_g) | ((uint32_t)B << sr_pixel_shift_b);
+    return SR_PIXEL_FIX_BYTE_ORDER((sr_pixel_t)color);
 }
 
 // A channel of the lit colour (sr_fixed_t, 0 to 255, more where the lighting saturates)
@@ -1303,7 +1328,19 @@ static MESH_3D_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, d
             {
                 if (depth_pass(z_buffer, one_over_z, test, write))
                 {
-                    *color_buffer = pack_pixel(r, g, b, false);
+                    *color_buffer = pack_pixel(r, g, b, false, false);
+                }
+                MESH_3D_STEP();
+            }
+        }
+        else if (span_nonnegative(r, (sr_fixed_t)r_step, count) && span_nonnegative(g, (sr_fixed_t)g_step, count) && span_nonnegative(b, (sr_fixed_t)b_step, count))
+        {
+            // Over 255 somewhere (where the lighting saturates), but never below 0.
+            for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
+            {
+                if (depth_pass(z_buffer, one_over_z, test, write))
+                {
+                    *color_buffer = pack_pixel(r, g, b, true, false);
                 }
                 MESH_3D_STEP();
             }
@@ -1314,7 +1351,7 @@ static MESH_3D_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, d
             {
                 if (depth_pass(z_buffer, one_over_z, test, write))
                 {
-                    *color_buffer = pack_pixel(r, g, b, true);
+                    *color_buffer = pack_pixel(r, g, b, true, true);
                 }
                 MESH_3D_STEP();
             }
