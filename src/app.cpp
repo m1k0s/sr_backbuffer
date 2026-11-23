@@ -403,6 +403,7 @@ static void render(const state_t* state, uint32_t delta_ms)
     // test_large_gradients(backbuffer, ox, oy);
     // test_polygons(backbuffer, sina, cosa, ox, oy);
     // test_3d_scene_draw(backbuffer, &platform_run_parallel); // with test_3d_scene_prepare above
+    // test_3d_teapot(backbuffer, platform_millis(), false, ox, oy); // at 480x320 (true: 240x160)
 
 #if TEST_NUKLEAR
     test_nuklear_render(backbuffer);
