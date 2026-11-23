@@ -546,7 +546,7 @@ static void perf_3d_breakdown(sr_backbuffer_t* backbuffer, const char* name, voi
         { mesh_3d_profile_depth, "to depth test" },
         { mesh_3d_profile_full, "to write pixels" },
     };
-    char label[48];
+    char label[96];
     for (uint16_t i = 0; i < sizeof(stages) / sizeof(stages[0]); ++i)
     {
         mesh_3d_profile_stage = stages[i].stage;
@@ -689,6 +689,76 @@ static void perf_3d_scene_threads(sr_backbuffer_t* backbuffer)
     perf_run_parallel = NULL;
 }
 
+// test_3d_teapot, one big lit mesh, averaged over its animation: each call draws one of
+// PERF_TEAPOT_POSES poses spread over its first 30 seconds, so the time per call is the mean
+// over them.
+#define PERF_TEAPOT_POSES 24
+static bool perf_teapot_half;
+static uint16_t perf_teapot_bands = 1;
+static sr_run_parallel_t perf_teapot_run = NULL;
+
+static uint32_t perf_teapot_ms(uint16_t i)
+{
+    return (uint32_t)i * (30000u / PERF_TEAPOT_POSES);
+}
+
+static void perf_op_teapot(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    test_3d_teapot_prepare(backbuffer, perf_teapot_ms(i), perf_teapot_half, 0, 0, perf_teapot_bands, perf_teapot_run);
+    test_3d_teapot_draw(backbuffer, perf_teapot_run);
+}
+
+static void perf_op_teapot_prepare(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    test_3d_teapot_prepare(backbuffer, perf_teapot_ms(i), perf_teapot_half, 0, 0, perf_teapot_bands, perf_teapot_run);
+}
+
+// A presented frame, as the app would draw it: prepared while the last one is sent.
+static void perf_op_frame_teapot(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    test_3d_teapot_prepare(backbuffer, perf_teapot_ms(i), perf_teapot_half, 0, 0, perf_teapot_bands, perf_teapot_run);
+    sr_display_wait(perf_display);
+    test_3d_teapot_draw(backbuffer, perf_teapot_run);
+    sr_display_present(perf_display);
+}
+
+static void perf_teapot(sr_backbuffer_t* backbuffer)
+{
+    const uint32_t threads = platform_thread_count();
+    static const uint16_t per_thread[] = { 1, 2, 4, 8 };
+    char name[80];
+    for (int half = 1; half >= 0; --half)
+    {
+        perf_teapot_half = half != 0;
+        const char* size = half ? "half 240x160" : "full 480x320";
+
+        perf_teapot_bands = 1;
+        perf_teapot_run = NULL;
+        snprintf(name, sizeof(name), "scene test_3d_teapot %s", size);
+        perf_run(backbuffer, name, &perf_op_teapot, PERF_TEAPOT_POSES);
+        snprintf(name, sizeof(name), "scene test_3d_teapot %s prepare", size);
+        perf_run(backbuffer, name, &perf_op_teapot_prepare, PERF_TEAPOT_POSES);
+        snprintf(name, sizeof(name), "scene test_3d_teapot %s", size);
+        perf_3d_breakdown(backbuffer, name, &perf_op_teapot);
+
+        perf_teapot_run = &platform_run_parallel;
+        for (uint16_t k = 0; k < sizeof(per_thread) / sizeof(per_thread[0]); ++k)
+        {
+            perf_teapot_bands = (uint16_t)(threads * per_thread[k]);
+            snprintf(name, sizeof(name), "scene test_3d_teapot %s, %u bands on %u threads", size, (unsigned)perf_teapot_bands, (unsigned)threads);
+            perf_run(backbuffer, name, &perf_op_teapot, PERF_TEAPOT_POSES);
+        }
+        perf_teapot_bands = (uint16_t)(threads * 2);
+        snprintf(name, sizeof(name), "scene test_3d_teapot %s prepare, on all threads", size);
+        perf_run(backbuffer, name, &perf_op_teapot_prepare, PERF_TEAPOT_POSES);
+        snprintf(name, sizeof(name), "frame test_3d_teapot %s, presented, on all threads", size);
+        perf_run(backbuffer, name, &perf_op_frame_teapot, PERF_TEAPOT_POSES);
+        sr_display_wait(perf_display);
+    }
+    perf_teapot_bands = 1;
+    perf_teapot_run = NULL;
+}
+
 void test_perf(sr_display_t* display, sr_backbuffer_t* bitmap, sr_backbuffer_t* pixmap)
 {
     assert(display != NULL && display->backbuffer != NULL);
@@ -809,6 +879,7 @@ void test_perf(sr_display_t* display, sr_backbuffer_t* bitmap, sr_backbuffer_t* 
     perf_run(backbuffer, "frame test_3d_scene, presented", &perf_op_frame_3d_scene, 1);
     sr_display_wait(perf_display);
     perf_3d_scene_threads(backbuffer);
+    perf_teapot(backbuffer);
 
     perf_log("perf: end\n");
 }
