@@ -18,3 +18,6 @@ xcshareddata/
 
 # clangd
 .cache/
+
+# Board serial numbers (see platformio.ini)
+platformio_local.ini
