@@ -68,6 +68,19 @@ static void convert_row(uint32_t* out, const sr_pixel_t* in, uint32_t width)
 
 // The display's view, which is also its data (sr_display_t::data). Each frame goes into a
 // surface the window server isn't using, so that it never shows a frame half drawn.
+// v rounded down, and to the nearest whole number (halves away from zero), as floor and round
+// do, without libm.
+static CGFloat floor_whole(CGFloat v)
+{
+    const CGFloat i = (CGFloat)(int64_t)v;
+    return v < i ? i - 1 : i;
+}
+
+static CGFloat round_whole(CGFloat v)
+{
+    return v < 0 ? -floor_whole(0.5 - v) : floor_whole(v + 0.5);
+}
+
 @interface BackbufferView : NSView <NSMenuItemValidation>
 {
     uint32_t width;                     // the backbuffer's size
@@ -279,8 +292,8 @@ static void set_suspended(bool hidden)
     {
         // At least 16 pixels each way, and a pitch that fits an int16_t (see sr_display_resize).
         const uint32_t max = (1u << 15) / sizeof(uint32_t) - 1;
-        const CGFloat w = floor(size.width * backing / pixel_size);
-        const CGFloat h = floor(size.height * backing / pixel_size);
+        const CGFloat w = floor_whole(size.width * backing / pixel_size);
+        const CGFloat h = floor_whole(size.height * backing / pixel_size);
         target_width = w < 16 ? 16 : w > max ? max : (uint32_t)w;
         target_height = h < 16 ? 16 : h > max ? max : (uint32_t)h;
         scale = pixel_size;
@@ -288,7 +301,7 @@ static void set_suspended(bool hidden)
     else
     {
         const CGFloat fit = MIN(size.width * backing / width, size.height * backing / height);
-        scale = fit >= 1.0 ? floor(fit) : fit;
+        scale = fit >= 1.0 ? floor_whole(fit) : fit;
         if (scale > pixel_size && [self fillsScreen])
         {
             scale = pixel_size;
@@ -296,7 +309,7 @@ static void set_suspended(bool hidden)
     }
     const CGFloat w = target_width * scale / backing;
     const CGFloat h = target_height * scale / backing;
-    image_rect = NSMakeRect(round((size.width - w) * 0.5 * backing) / backing, round((size.height - h) * 0.5 * backing) / backing, w, h);
+    image_rect = NSMakeRect(round_whole((size.width - w) * 0.5 * backing) / backing, round_whole((size.height - h) * 0.5 * backing) / backing, w, h);
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     image.frame = image_rect;
@@ -482,7 +495,7 @@ static void set_suspended(bool hidden)
 // layoutImage).
 - (NSPoint)backbufferPoint:(NSPoint)point
 {
-    return NSMakePoint(floor((point.x - image_rect.origin.x) * width / image_rect.size.width), floor((point.y - image_rect.origin.y) * height / image_rect.size.height));
+    return NSMakePoint(floor_whole((point.x - image_rect.origin.x) * width / image_rect.size.width), floor_whole((point.y - image_rect.origin.y) * height / image_rect.size.height));
 }
 
 - (NSPoint)eventPoint:(NSEvent*)event
