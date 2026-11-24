@@ -26,7 +26,8 @@
 #define LCD_QSPI_D2			48
 #define LCD_QSPI_D3         5
 
-#define PIN_LED             38
+// The panel's power on V2.0 boards (the green LED on V1.0).
+#define LCD_POWER           38
 
 #define LCD_MADCTL          0x36
 #define LCD_MAD_RGB         0x00
@@ -75,8 +76,8 @@ static void lcd_send_cmd(uint8_t cmd, const uint8_t *data, uint8_t len)
 
 void lcd_init(void)
 {
-    pinMode(PIN_LED, OUTPUT);
-    digitalWrite(PIN_LED, HIGH);
+    pinMode(LCD_POWER, OUTPUT);
+    digitalWrite(LCD_POWER, HIGH);
 
     pinMode(LCD_CS, OUTPUT);
     pinMode(LCD_RES, OUTPUT);
@@ -108,32 +109,35 @@ void lcd_init(void)
     };
     ESP_ERROR_CHECK(spi_bus_add_device(LCD_SPI_HOST, &devcfg, &spi));
 
+    // LilyGO's sequence since February 2024 (rm67162_cmd in LilyGo-AMOLED-Series'
+    // initSequence.cpp), which sets the panel's supply voltages on pages 5 and 1 (0xFE
+    // selects the page). Its MADCTL is left to lcd_set_rotation, and its brightness is ours.
     const static lcd_cmd_t rm67162_init[] = {
-        { 0x11, { 0 }, 0 }, // Sleep Out
+        { 0xfe, { 0x00 }, 1 }, // Page 0
+        { 0x11, { 0 }, 0 },    // Sleep Out
+        { 0xfe, { 0x05 }, 1 }, // Page 5
+        { 0x05, { 0x05 }, 1 }, // ELVSS -3.95 V
+        { 0xfe, { 0x01 }, 1 }, // Page 1
+        { 0x73, { 0x25 }, 1 }, // OVSS -4.0 V
+        { 0xfe, { 0x00 }, 1 }, // Page 0
         // { 0x44, { 0x01, 0x66 }, 2 }, // Set_Tear_Scanline
         // { 0x35, { 0x00 }, 1 }, // TE ON
         // { 0x34, { 0x00 }, 1 }, // TE OFF
-        // { 0x36, { 0x00 }, 1 }, // Scan Direction Control
         { 0x3a, { 0x55 }, 1 }, // Interface Pixel Format 16bit/pixel
         // { 0x3a, { 0x66 }, 1 }, // Interface Pixel Format 18bit/pixel
         // { 0x3a, { 0x77 }, 1 }, // Interface Pixel Format 24bit/pixel
         { 0x51, { 0x00 }, 1 }, // Write Display Brightness MAX_VAL=0xff
-        { 0x29, { 0x00 }, 1 }, // Display on
+        { 0x29, { 0 }, 0 },    // Display on
         { 0x51, { 0xd0 }, 1 }, // Write Display Brightness MAX_VAL=0xff
     };
 
-    // Initialize the screen multiple times to prevent initialization failure
-    int32_t n = 3;
-    while (n--)
+    // 120 ms after Sleep Out and Display on, as LilyGO waits.
+    for (uint32_t i = 0; i < sizeof(rm67162_init) / sizeof(lcd_cmd_t); i++)
     {
-        for (uint32_t i = 0; i < sizeof(rm67162_init) / sizeof(lcd_cmd_t); i++)
+        lcd_send_cmd(rm67162_init[i].cmd, rm67162_init[i].data, rm67162_init[i].len);
+        if (rm67162_init[i].cmd == 0x11 || rm67162_init[i].cmd == 0x29)
         {
-            lcd_send_cmd(rm67162_init[i].cmd, rm67162_init[i].data, rm67162_init[i].len);
-
-            if (rm67162_init[i].cmd == 0x11)
-            {
-                delay(120);
-            }
+            delay(120);
         }
     }
 }
