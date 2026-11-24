@@ -372,6 +372,12 @@ void app_cleanup(void)
 
 // Which keys are down (app_event).
 static bool keys[APP_KEY_COUNT];
+// The fingers on the screen (app_event), each drawn as a ring (render).
+static struct
+{
+    bool down;
+    int32_t x, y;
+} touches[APP_TOUCH_COUNT];
 // app_frame restarts its clock: at the first frame, and after the app was hidden.
 static bool frame_restart = true;
 
@@ -558,6 +564,16 @@ static void render(const state_t* state, uint32_t delta_ms)
 #if MESH_3D_PROFILE_COUNTERS
     render_mesh_3d_counters(backbuffer, font, &mesh_3d_counters);
 #endif
+
+    // A ring around each finger on the screen, to show where touches land.
+    for (uint32_t finger = 0; finger < APP_TOUCH_COUNT; ++finger)
+    {
+        if (touches[finger].down)
+        {
+            const int32_t radius = 24;
+            sr_draw_circle(backbuffer, SR_CLIP_CHECKED_NONE, (int16_t)(touches[finger].x - radius), (int16_t)(touches[finger].y - radius), (int16_t)(radius * 2 + 1), (int16_t)(radius * 2 + 1), finger == 0 ? SR_PIXEL_WHITE : SR_PIXEL_CYAN);
+        }
+    }
 
     {
         char buffer[7];
@@ -762,6 +778,35 @@ static void nuklear_mouse_button(app_mouse_button_t button, int32_t x, int32_t y
 #endif
 }
 
+// Finger 0 as Nuklear's mouse, its left button down while the finger is.
+static void nuklear_touch(app_event_type_t type, int32_t x, int32_t y)
+{
+#if TEST_NUKLEAR
+    switch (type)
+    {
+    case APP_EVENT_TOUCH_DOWN:
+        nk_input_motion(&nk_ctx, (int)x, (int)y);
+        input_button(NK_BUTTON_LEFT, x, y, true);
+        break;
+    case APP_EVENT_TOUCH_MOVE:
+        nk_input_motion(&nk_ctx, (int)x, (int)y);
+        break;
+    case APP_EVENT_TOUCH_UP:
+        input_button(NK_BUTTON_LEFT, x, y, false);
+        break;
+    default:
+        // Cancelled: let go somewhere off every widget, so that nothing takes it as a click.
+        nk_input_motion(&nk_ctx, -10000, -10000);
+        input_button(NK_BUTTON_LEFT, -10000, -10000, false);
+        break;
+    }
+#else
+    SR_UNUSED(type);
+    SR_UNUSED(x);
+    SR_UNUSED(y);
+#endif
+}
+
 static void nuklear_scroll(float dx, float dy)
 {
 #if TEST_NUKLEAR
@@ -801,6 +846,22 @@ void app_event(const app_event_t* event)
         break;
     }
     case APP_EVENT_SCROLL: nuklear_scroll(event->scroll.dx, event->scroll.dy); break;
+    case APP_EVENT_TOUCH_DOWN:
+    case APP_EVENT_TOUCH_MOVE:
+    case APP_EVENT_TOUCH_UP:
+    case APP_EVENT_TOUCH_CANCEL:
+    {
+        const app_touch_event_t* touch = &event->touch;
+        assert(touch->finger < APP_TOUCH_COUNT);
+        touches[touch->finger].down = event->type == APP_EVENT_TOUCH_DOWN || event->type == APP_EVENT_TOUCH_MOVE;
+        touches[touch->finger].x = touch->x;
+        touches[touch->finger].y = touch->y;
+        if (touch->finger == 0)
+        {
+            nuklear_touch(event->type, touch->x, touch->y);
+        }
+        break;
+    }
     case APP_EVENT_UNFOCUSED:
         // Keys down now won't report going up: let go of them.
         for (int32_t key = 0; key < APP_KEY_COUNT; ++key)

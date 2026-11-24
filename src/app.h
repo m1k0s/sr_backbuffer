@@ -117,6 +117,10 @@ typedef enum
     APP_EVENT_MOUSE_DOWN,       ///< mouse_button: a mouse button went down.
     APP_EVENT_MOUSE_UP,         ///< mouse_button: a mouse button went up.
     APP_EVENT_SCROLL,           ///< scroll: the mouse wheel or trackpad scrolled.
+    APP_EVENT_TOUCH_DOWN,       ///< touch: a finger touched the screen.
+    APP_EVENT_TOUCH_MOVE,       ///< touch: a finger on the screen moved.
+    APP_EVENT_TOUCH_UP,         ///< touch: a finger left the screen.
+    APP_EVENT_TOUCH_CANCEL,     ///< touch: the system took a finger's touch away (for a gesture of its own, say): undo what it started rather than act on it.
     APP_EVENT_RESIZED,          ///< resize: the backbuffer's size changed (it already has the new one).
     APP_EVENT_SUSPENDED,        ///< The app is hidden (a minimised window, say): no app_frame until APP_EVENT_RESUMED.
     APP_EVENT_RESUMED,          ///< The app is shown again; the time since the last frame is the time it was hidden.
@@ -166,6 +170,18 @@ typedef struct
     float dy;                       ///< and down the page (positive to move the content down, as a wheel turned away from the user does).
 } app_scroll_event_t;
 
+/** The most fingers on the screen an app is told about at once: app_touch_event_t's finger is below it. */
+#define APP_TOUCH_COUNT 10
+
+/** APP_EVENT_TOUCH_DOWN, APP_EVENT_TOUCH_MOVE, APP_EVENT_TOUCH_UP and APP_EVENT_TOUCH_CANCEL. */
+typedef struct
+{
+    app_event_type_t type;
+    uint32_t finger;                ///< Which finger, 0 to APP_TOUCH_COUNT - 1: the lowest free when it touched, kept until it goes up or is cancelled.
+    int32_t x;                      ///< Where it is, in backbuffer pixels (within the backbuffer),
+    int32_t y;                      ///< and its row.
+} app_touch_event_t;
+
 /** APP_EVENT_RESIZED. */
 typedef struct
 {
@@ -187,13 +203,15 @@ typedef union
     app_mouse_move_event_t mouse_move;
     app_mouse_button_event_t mouse_button;
     app_scroll_event_t scroll;
+    app_touch_event_t touch;
     app_resize_event_t resize;
 } app_event_t;
 
 /**
  *  Something happened: input, or a change to the app's state (see app_event_type_t).
  *  Called between frames, in the order things happened, on the thread that calls app_frame.
- *  A platform without a keyboard, mouse or lifecycle sends none of those.
+ *  A platform without a keyboard, mouse, touch screen or lifecycle sends none of those, and
+ *  a platform turns nothing into another (a touch into a mouse click, say): that's the app's.
  *  @param event    the event, valid until this returns.
  */
 void app_event(const app_event_t* event);

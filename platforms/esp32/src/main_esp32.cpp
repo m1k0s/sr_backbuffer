@@ -4,10 +4,14 @@
 #include "app.h"
 #include "platform.h"
 #include "config.h"
+#if HAS_TOUCH
+#include "touch.h"
+#endif
 
 /* Arduino entry points and ESP32 platform layer for an app (app.h; src/app.cpp is the test
  * app). The display is the board's panel (lcd_display_create), which takes only the app's
- * rotation and allocator from its configuration. */
+ * rotation and allocator from its configuration. Input is the board's buttons and, with a
+ * TOUCH_* driver (lib/touch), its touch screen. */
 
 uint32_t platform_millis(void)
 {
@@ -141,10 +145,162 @@ static void default_free(sr_handle_t data, void* p)
     free(p);
 }
 
+#if HAS_TOUCH
+// The touch controller. Its interrupt says it has something to report; it's read before a
+// frame (as the buttons are) after one, and while anything is down, as a controller needn't
+// interrupt when the last finger goes up, or while a finger keeps still.
+static bool touch_ready = false;
+static volatile bool touch_interrupt = false;
+static bool touch_key = false;                  // its key (the CST816's circle) is down
+static uint32_t touch_fingers_used = 0;         // a bit per app finger that's down
+static bool touch_too_many = false;             // the last read was TOUCH_TOO_MANY
+typedef struct
+{
+    bool down;
+    uint32_t finger;                            // the app's number for it
+    int32_t x, y;                               // where it was last, in backbuffer pixels
+} touch_finger_t;
+static touch_finger_t touch_fingers[TOUCH_MAX_POINTS];  // by the controller's number for the finger
+
+static void IRAM_ATTR touch_isr(void)
+{
+    touch_interrupt = true;
+}
+
+static void touch_setup(void)
+{
+    touch_ready = touch_init(TOUCH_SDA, TOUCH_SCL);
+    if (!touch_ready)
+    {
+        platform_log("touch: the controller didn't answer\n");
+        return;
+    }
+    pinMode(TOUCH_IRQ, INPUT_PULLUP);
+    attachInterrupt(digitalPinToInterrupt(TOUCH_IRQ), &touch_isr, FALLING);
+}
+
+// A point in the controller's coordinates (the backbuffer's at TOUCH_ROTATION) in the
+// backbuffer's, within it.
+static void touch_position(const touch_point_t* point, int32_t* x, int32_t* y)
+{
+    const int32_t width = panel_display->backbuffer->width;
+    const int32_t height = panel_display->backbuffer->height;
+    const uint32_t turn = ((uint32_t)panel_display->rotation + 360u - TOUCH_ROTATION) % 360u;
+    const bool exchanged = turn == 90 || turn == 270;
+    const int32_t touch_width = exchanged ? height : width;
+    const int32_t touch_height = exchanged ? width : height;
+    const int32_t tx = point->x < touch_width ? point->x : touch_width - 1;
+    const int32_t ty = point->y < touch_height ? point->y : touch_height - 1;
+    switch (turn)
+    {
+    case 90: *x = ty; *y = touch_width - 1 - tx; break;
+    case 180: *x = touch_width - 1 - tx; *y = touch_height - 1 - ty; break;
+    case 270: *x = touch_height - 1 - ty; *y = tx; break;
+    default: *x = tx; *y = ty; break;
+    }
+}
+
+static void touch_event(app_event_type_t type, uint32_t finger, int32_t x, int32_t y)
+{
+    app_event_t event;
+    event.touch.type = type;
+    event.touch.finger = finger;
+    event.touch.x = x;
+    event.touch.y = y;
+    app_event(&event);
+}
+
+// The touch screen, as touch events when fingers go down, move or go up, and its key as
+// the second button (APP_KEY_BUTTON_1 + 1).
+static void poll_touch(void)
+{
+    if (!touch_ready || (!touch_interrupt && !touch_key && touch_fingers_used == 0 && !touch_too_many))
+    {
+        return;
+    }
+    touch_interrupt = false;
+    touch_point_t points[TOUCH_MAX_POINTS];
+    bool key;
+    const int32_t count = touch_read(points, &key);
+    // Read every frame until it has placed the fingers again, as the controller needn't
+    // interrupt while they keep still.
+    touch_too_many = count == TOUCH_TOO_MANY;
+    if (count == TOUCH_TOO_MANY)
+    {
+        // More fingers than the controller can place: the ones down are lost, and cancelled
+        // rather than lifted, so that the app doesn't act on them.
+        for (uint32_t id = 0; id < TOUCH_MAX_POINTS; ++id)
+        {
+            if (touch_fingers[id].down)
+            {
+                touch_fingers[id].down = false;
+                touch_fingers_used &= ~(1u << touch_fingers[id].finger);
+                touch_event(APP_EVENT_TOUCH_CANCEL, touch_fingers[id].finger, touch_fingers[id].x, touch_fingers[id].y);
+            }
+        }
+        return;
+    }
+    if (count < 0)
+    {
+        // Asleep, or a failed read: try again next frame if anything is down.
+        return;
+    }
+
+    if (key != touch_key)
+    {
+        touch_key = key;
+        app_event_t event;
+        event.key.type = key ? APP_EVENT_KEY_DOWN : APP_EVENT_KEY_UP;
+        event.key.key = (app_key_t)(APP_KEY_BUTTON_1 + 1);
+        event.key.repeat = false;
+        app_event(&event);
+    }
+
+    bool seen[TOUCH_MAX_POINTS] = { false };
+    for (int32_t i = 0; i < count; ++i)
+    {
+        seen[points[i].id] = true;
+    }
+    for (uint32_t id = 0; id < TOUCH_MAX_POINTS; ++id)
+    {
+        if (touch_fingers[id].down && !seen[id])
+        {
+            touch_fingers[id].down = false;
+            touch_fingers_used &= ~(1u << touch_fingers[id].finger);
+            touch_event(APP_EVENT_TOUCH_UP, touch_fingers[id].finger, touch_fingers[id].x, touch_fingers[id].y);
+        }
+    }
+    for (int32_t i = 0; i < count; ++i)
+    {
+        int32_t x;
+        int32_t y;
+        touch_position(&points[i], &x, &y);
+        touch_finger_t* touched = &touch_fingers[points[i].id];
+        if (!touched->down)
+        {
+            uint32_t finger = 0;
+            while ((touch_fingers_used & (1u << finger)) != 0) { ++finger; }
+            touch_fingers_used |= 1u << finger;
+            touched->down = true;
+            touched->finger = finger;
+            touched->x = x;
+            touched->y = y;
+            touch_event(APP_EVENT_TOUCH_DOWN, finger, x, y);
+        }
+        else if (x != touched->x || y != touched->y)
+        {
+            touched->x = x;
+            touched->y = y;
+            touch_event(APP_EVENT_TOUCH_MOVE, touched->finger, x, y);
+        }
+    }
+}
+#endif
+
 void setup()
 {
-    pinMode(PIN_BUTTON_1, INPUT_PULLUP);
-    pinMode(PIN_BUTTON_2, INPUT_PULLUP);
+    if (PIN_BUTTON_1 >= 0) { pinMode(PIN_BUTTON_1, INPUT_PULLUP); }
+    if (PIN_BUTTON_2 >= 0) { pinMode(PIN_BUTTON_2, INPUT_PULLUP); }
 
     // For platform_log (the USB serial port). Add a delay to catch the first lines.
     Serial.begin(115200);
@@ -165,16 +321,22 @@ void setup()
     sr_display_t* display = lcd_display_create(config.rotation, config.allocator);
     assert(display != NULL);
     panel_display = display;
+#if HAS_TOUCH
+    // After the display, whose frame buffer needs the largest block of internal RAM there
+    // is, and before a CST816 has been left untouched long enough to fall asleep.
+    touch_setup();
+#endif
     app_init(display);
 }
 
 // The buttons, as key events when they change (APP_KEY_BUTTON_1 on): pressed is low.
 static void poll_buttons(void)
 {
-    static const uint8_t pins[] = { PIN_BUTTON_1, PIN_BUTTON_2 };
+    static const int8_t pins[] = { PIN_BUTTON_1, PIN_BUTTON_2 };
     static bool down[sizeof(pins)];
     for (uint32_t i = 0; i < sizeof(pins); ++i)
     {
+        if (pins[i] < 0) { continue; }
         const bool now = digitalRead(pins[i]) == LOW;
         if (now != down[i])
         {
@@ -191,5 +353,8 @@ static void poll_buttons(void)
 void loop()
 {
     poll_buttons();
+#if HAS_TOUCH
+    poll_touch();
+#endif
     app_frame();
 }

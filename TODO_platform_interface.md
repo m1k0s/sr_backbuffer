@@ -56,7 +56,7 @@ The events (`app_event_t`: a type and a union of what each carries, so that new 
 - Lifecycle: `APP_EVENT_RESIZED` (the backbuffer's new size, and the screen's metrics), `APP_EVENT_SUSPENDED` (to the background, minimised, or the surface gone: no frames until RESUMED; save what must survive, as a phone may end the app without another call), `APP_EVENT_RESUMED`, `APP_EVENT_FOCUSED`, `APP_EVENT_UNFOCUSED` (release held keys), `APP_EVENT_LOW_MEMORY`, `APP_EVENT_QUIT_REQUESTED` (the window's close button, Command-Q; the app quits with `platform_quit`, or carries on).
 - Keys: `APP_EVENT_KEY_DOWN` (with `repeat`), `APP_EVENT_KEY_UP`, `APP_EVENT_TEXT` (a code point, composed by the platform's input method). `app_key_t` grows to Escape, space, digits, F1 to F12, Alt/Option, and `APP_KEY_BUTTON_1` to `_4` for a board's buttons, which become key events like any other (the platform polls the pins and reports changes), so `platform_button_pressed` goes and the app keeps its own key state.
 - Mouse: `APP_EVENT_MOUSE_MOVE`, `_DOWN`, `_UP` (button, click count), `APP_EVENT_SCROLL`.
-- Touch: `APP_EVENT_TOUCH_BEGAN`, `_MOVED`, `_ENDED`, `_CANCELLED`, each with the touches that changed (an id per finger, kept while it's down, and its position).
+- Touch: `APP_EVENT_TOUCH_DOWN`, `_MOVE`, `_UP`, `_CANCEL`, an event per finger (numbered 0 to `APP_TOUCH_COUNT` - 1, the lowest free when it touched, kept while it's down) with its position. Built ahead of iOS, for the boards' touch screens, as an event per finger (as SDL3's are) rather than one with every finger that changed: an event keeps a fixed size, and has the mouse's shape. iOS's touches and Android's pointers map onto it, the platform numbering their fingers.
 - Every position is in backbuffer pixels.
 
 The platform (`platform.h`), what it keeps and what it gains:
@@ -141,7 +141,7 @@ void app_frame(void) { update(); render(); }
 2. **Done.** `app_event` in place of `app_input_*` and `platform_button_pressed`, with the lifecycle events macOS has (resized, suspended, focus, quit requested) and `platform_quit`. Built with `app_event_t` as a union of a struct per shape of event, each starting with the type (as SDL's events are), since anonymous union members aren't C99 and `app.h` is included from C99, C++ and Objective-C; and with `APP_KEY_SPACE` and `APP_KEY_BUTTON_1` to `_4` brought forward from step 3, which `platform_button_pressed`'s going needed.
 3. **Done.** The wider key set, `platform_screen`, the 64-bit clock. Built as `platform_screen(platform_screen_t*)`, its type in `platform.h` (scale, insets, rotation; no event, as the app asks each frame), and `platform_micros64`; the boards report their rounded corners as a safe area of 16 on every side, in place of `DISPLAY_BORDER=16` in `platformio.ini`.
 4. Files.
-5. iOS, with touch and `platform_text_input`.
+5. iOS, with touch (its events are built: the boards send them) and `platform_text_input`.
 6. Android.
 
 How it allocates: nothing per frame or per event (events are passed by pointer to the platform's own); the display and anything the platform allocates for the app come from the config's allocator; a file read allocates the file's size from the allocator it's given.
