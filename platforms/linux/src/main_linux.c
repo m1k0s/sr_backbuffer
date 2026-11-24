@@ -27,6 +27,7 @@
 #define _GNU_SOURCE
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
+#include <X11/Xresource.h>
 #include <X11/Xatom.h>
 #include <X11/XKBlib.h>
 #include <X11/keysym.h>
@@ -886,6 +887,29 @@ const char* platform_clipboard_get(uint32_t* length)
 
 // Entry point
 
+// The desktop's scale, as the screen pixels per logical pixel its Xft.dpi says (96 a pixel,
+// 192 at 200%), rounded to a whole number; 1 if X doesn't say.
+static uint32_t desktop_scale(void)
+{
+    const char* resources = XResourceManagerString(x.display);
+    if (resources == NULL)
+    {
+        return 1;
+    }
+    uint32_t scale = 1;
+    XrmInitialize();
+    XrmDatabase database = XrmGetStringDatabase(resources);
+    char* type = NULL;
+    XrmValue value;
+    if (database != NULL && XrmGetResource(database, "Xft.dpi", "Xft.Dpi", &type, &value) && value.addr != NULL)
+    {
+        const double dpi = atof(value.addr);
+        if (dpi >= 96.0) { scale = (uint32_t)(dpi / 96.0 + 0.5); }
+    }
+    if (database != NULL) { XrmDestroyDatabase(database); }
+    return scale;
+}
+
 // The display's allocator unless the app gives one.
 static void* default_allocate(sr_handle_t data, size_t size)
 {
@@ -952,7 +976,7 @@ int main(int argc, char* argv[])
     config.height = LINUX_DEFAULT_HEIGHT;
     config.rotation = sr_display_rotation_0;
     config.band_rows = 0;
-    config.pixel_size = LINUX_DEFAULT_PIXEL_SIZE;
+    config.pixel_size = LINUX_DEFAULT_PIXEL_SIZE != 0 ? LINUX_DEFAULT_PIXEL_SIZE : desktop_scale();
     config.resize = APP_RESIZE_FIXED;
     config.vsync = true;
     config.allocator = (sr_allocator_t){ .data = { .ptr = NULL }, .allocate = &default_allocate, .free = &default_free };
@@ -970,13 +994,13 @@ int main(int argc, char* argv[])
     }
     {
         char line[128];
-        snprintf(line, sizeof(line), "X: MIT-SHM %s, RENDER %s\n", x.shm ? "yes" : "no",
+        snprintf(line, sizeof(line), "X: MIT-SHM %s, RENDER %s, desktop scale %u, pixel size %u\n", x.shm ? "yes" : "no",
 #if LINUX_XRENDER
                  x.render ? "yes" : "no (not on the server)"
 #else
                  "no (built without it)"
 #endif
-                 );
+                 , (unsigned)desktop_scale(), (unsigned)x.pixel_size);
         platform_log(line);
     }
     app_init(display);
