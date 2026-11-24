@@ -1,0 +1,14 @@
+-I
+../../src
+-I
+../../lib/backbuffer
+-I
+../../lib/nuklear
+-I
+../../external/Nuklear-4.13.4
+-I
+src
+-DSR_BACKBUFFER_IMPLEMENTATION
+-DMESH_3D_IMPLEMENTATION
+-DSR_PIXEL_565
+-DLINUX_XRENDER=1

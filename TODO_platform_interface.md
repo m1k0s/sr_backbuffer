@@ -132,7 +132,8 @@ void app_frame(void) { update(); render(); }
 - A board: `setup()` configures, makes the display at the panel's size and calls `app_init`; `loop()` polls the buttons into key events, then calls `app_frame`. No lifecycle events.
 - iOS: most of `main_macos.m`'s view carries over (the IOSurfaces and their conversion, follow-mode resizing); UIKit's app delegate supplies the lifecycle, `CADisplayLink` the frames, `UITouch` the touches, the safe area from `safeAreaInsets`. A shared Apple file for the view and display, with an AppKit and a UIKit file around it.
 - Android: a `GameActivity` (or `NativeActivity`) app in C. The display's `send` locks the window's buffer (`ANativeWindow_lock`), which can be 565 (`WINDOW_FORMAT_RGB_565`) and so needs no conversion, copies the rows and posts it; frames come from `AChoreographer`; the window's creation and destruction are RESUMED and SUSPENDED (the display keeps its size, resized if the new window differs); touches from the input queue; files from `AAssetManager` and the app's files directory. The build: a Gradle project whose CMake or ndk-build runs over the same sources, kept to what the NDK needs.
-- Linux and Windows: as their TODO item says, with these events and files.
+- Linux: built (`platforms/linux`, see `AGENTS.md`) against steps 1 to 3: X's events as `app_event`s, `WM_DELETE_WINDOW` as quit requested, unmap and map as suspended and resumed. Files will be the folder next to the program (resources) and `$XDG_DATA_HOME` (data).
+- Windows: as its TODO item says, with these events and files.
 
 ## Order
 

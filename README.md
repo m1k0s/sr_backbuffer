@@ -13,7 +13,7 @@ although arbitrary interpolator triangle rasterisation is also supported.
 
 ## Platforms
 
-The same library and test app run on two platforms:
+The same library and test app run on three platforms:
 
 - **ESP32-S3** (`platforms/esp32`): the primary target. PlatformIO + Arduino, with board
   environments `T-Display-S3`, `T-Display-S3-AMOLED`, `Waveshare-S3-Touch-AMOLED-V1` and
@@ -24,6 +24,9 @@ The same library and test app run on two platforms:
 - **macOS** (`platforms/macos`): a desktop harness for developing and checking the
   library, on AppKit alone. Xcode project plus `platforms/macos/build_debug.sh`,
   `build_release.sh`, `run_debug.sh` and `run_release.sh`.
+- **Linux** (`platforms/linux`): the same harness on X11 (Xlib, MIT-SHM and RENDER; Wayland
+  desktops through XWayland). `platforms/linux/build.sh [debug|release]` and `run.sh`, with
+  `libx11-dev`, `libxext-dev` and, for scaling on the X server, `libxrender-dev`.
 
 ## Layout
 
