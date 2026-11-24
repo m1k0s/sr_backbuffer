@@ -76,7 +76,7 @@ static void scenes(sr_backbuffer_t* bb, sr_backbuffer_t* bitmap, sr_backbuffer_t
     test_nuklear_strokes(bb, ox, oy);
     test_nuklear_scissor(bb, ox, oy);
     // The teapot on threads, which splits its prepare (see prepare_meshes), at either size.
-    test_3d_teapot_prepare(bb, (uint32_t)degrees * 100u, ((degrees / 15) & 1) != 0, ox, oy, 2, &platform_run_parallel);
+    test_3d_teapot_prepare(bb, (uint32_t)degrees * 100u, NULL, ((degrees / 15) & 1) != 0, ox, oy, 2, &platform_run_parallel);
     test_3d_teapot_draw(bb, &platform_run_parallel);
     if (banded)
     {
@@ -84,7 +84,10 @@ static void scenes(sr_backbuffer_t* bb, sr_backbuffer_t* bitmap, sr_backbuffer_t
         test_3d_scene_draw(bb, &platform_run_parallel);
         return;
     }
-    test_3d_teapot(bb, (uint32_t)degrees * 100u, false, ox, oy);
+    // Turned on top of its animation (as the app turns it by dragging): by the frame's angle
+    // about the view's vertical.
+    const sr_fixed_t turn[9] = { c, 0, s, 0, SR_FIXED_1, 0, -s, 0, c };
+    test_3d_teapot(bb, (uint32_t)degrees * 100u, turn, false, ox, oy);
     test_3d_scene(bb, s, c, ox, oy);
     static const uint16_t bands[] = { 1, 3, 8 };
     for (size_t b = 0; b < sizeof(bands) / sizeof(*bands); ++b)

@@ -729,19 +729,19 @@ static uint32_t perf_teapot_ms(uint16_t i)
 
 static void perf_op_teapot(sr_backbuffer_t* backbuffer, uint16_t i)
 {
-    test_3d_teapot_prepare(backbuffer, perf_teapot_ms(i), perf_teapot_half, 0, 0, perf_teapot_bands, perf_teapot_run);
+    test_3d_teapot_prepare(backbuffer, perf_teapot_ms(i), NULL, perf_teapot_half, 0, 0, perf_teapot_bands, perf_teapot_run);
     test_3d_teapot_draw(backbuffer, perf_teapot_run);
 }
 
 static void perf_op_teapot_prepare(sr_backbuffer_t* backbuffer, uint16_t i)
 {
-    test_3d_teapot_prepare(backbuffer, perf_teapot_ms(i), perf_teapot_half, 0, 0, perf_teapot_bands, perf_teapot_run);
+    test_3d_teapot_prepare(backbuffer, perf_teapot_ms(i), NULL, perf_teapot_half, 0, 0, perf_teapot_bands, perf_teapot_run);
 }
 
 // A presented frame, as the app would draw it: prepared while the last one is sent.
 static void perf_op_frame_teapot(sr_backbuffer_t* backbuffer, uint16_t i)
 {
-    test_3d_teapot_prepare(backbuffer, perf_teapot_ms(i), perf_teapot_half, 0, 0, perf_teapot_bands, perf_teapot_run);
+    test_3d_teapot_prepare(backbuffer, perf_teapot_ms(i), NULL, perf_teapot_half, 0, 0, perf_teapot_bands, perf_teapot_run);
     sr_display_wait(perf_display);
     test_3d_teapot_draw(backbuffer, perf_teapot_run);
     sr_display_present(perf_display);

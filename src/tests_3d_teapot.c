@@ -6,7 +6,8 @@ extern const mesh_t* utah_teapot_mesh(void);
 
 /*
  * test_3d_teapot: the Utah teapot (utah_teapot.c), lit per vertex with a depth buffer, over a
- * vertical gradient, rocking and turning with time, as a benchmark of one big lit mesh.
+ * vertical gradient, rocking and turning with time, as a benchmark of one big lit mesh; turned
+ * on top of that by a rotation of the caller's, to turn it by hand.
  *
  * It is laid out for a 480x320 viewport, with a 60 degree horizontal field of view. half draws
  * it at half the size in each direction instead, a 240x160 viewport with the projection scaled
@@ -88,8 +89,9 @@ static void teapot_rotate(transform_t* model, void (*rotate)(transform_t*, sr_fi
 }
 
 // The teapot's model transform at ms: turning about y at 25 degrees a second and rocking in
-// pitch and roll, in whole degrees, centred on its middle, spout towards +x at rest.
-static void teapot_pose(uint32_t ms, transform_t* model)
+// pitch and roll, in whole degrees, centred on its middle, spout towards +x at rest; then
+// turned by turn (a rotation, row-major), if not NULL.
+static void teapot_pose(uint32_t ms, const sr_fixed_t* turn, transform_t* model)
 {
     const float time = fmodf((float)ms / 1000.0f, 3600.0f);
     const int32_t pitch = (int32_t)(-14.0f + 20.0f * sinf(time * 1.8f));
@@ -97,6 +99,13 @@ static void teapot_pose(uint32_t ms, transform_t* model)
     const int32_t roll = (int32_t)(10.0f * sinf(time * 1.4f));
 
     transform_identity(model);
+    if (turn != NULL)
+    {
+        for (int32_t row = 0; row < 3; ++row)
+        {
+            for (int32_t column = 0; column < 3; ++column) { model->m[row][column] = turn[row * 3 + column]; }
+        }
+    }
     teapot_rotate(model, &transform_rotate_z, roll);
     teapot_rotate(model, &transform_rotate_y, -yaw);
     teapot_rotate(model, &transform_rotate_x, -pitch);
@@ -143,7 +152,7 @@ static void teapot_scissor(sr_backbuffer_t* backbuffer)
     teapot_set_scissor(backbuffer, x0, y0, x1, y1);
 }
 
-void test_3d_teapot_prepare(sr_backbuffer_t* backbuffer, uint32_t ms, bool half, sr_fixed_t ox, sr_fixed_t oy, uint16_t band_count, sr_run_parallel_t run)
+void test_3d_teapot_prepare(sr_backbuffer_t* backbuffer, uint32_t ms, const sr_fixed_t* turn, bool half, sr_fixed_t ox, sr_fixed_t oy, uint16_t band_count, sr_run_parallel_t run)
 {
     assert(backbuffer != NULL);
     assert(band_count >= 1);
@@ -197,7 +206,7 @@ void test_3d_teapot_prepare(sr_backbuffer_t* backbuffer, uint32_t ms, bool half,
 
     mesh_instance_t instance;
     instance.mesh = teapot_glazed_mesh();
-    teapot_pose(ms, &instance.model);
+    teapot_pose(ms, turn, &instance.model);
 
     teapot_save_scissor(backbuffer);
     teapot_scissor(backbuffer);
@@ -230,8 +239,8 @@ void test_3d_teapot_draw(sr_backbuffer_t* backbuffer, sr_run_parallel_t run)
     teapot_restore_scissor(backbuffer);
 }
 
-void test_3d_teapot(sr_backbuffer_t* backbuffer, uint32_t ms, bool half, sr_fixed_t ox, sr_fixed_t oy)
+void test_3d_teapot(sr_backbuffer_t* backbuffer, uint32_t ms, const sr_fixed_t* turn, bool half, sr_fixed_t ox, sr_fixed_t oy)
 {
-    test_3d_teapot_prepare(backbuffer, ms, half, ox, oy, 1, NULL);
+    test_3d_teapot_prepare(backbuffer, ms, turn, half, ox, oy, 1, NULL);
     test_3d_teapot_draw(backbuffer, NULL);
 }

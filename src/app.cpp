@@ -37,6 +37,13 @@
 #define TEST_3D_SCENE 0
 #endif
 
+// 1 to draw test_3d_teapot (tests_3d_teapot.c), the Utah teapot, still, turned by dragging
+// (sideways about the vertical, up and down about the horizontal), instead of the 2D tests and
+// test_3d. It can also be set from the build flags (e.g. -DTEST_3D_TEAPOT=1).
+#ifndef TEST_3D_TEAPOT
+#define TEST_3D_TEAPOT 0
+#endif
+
 // The display's rotation in degrees (0, 90, 180 or 270; see sr_display_rotation_t). 270 is
 // landscape on the T-Display-S3-AMOLED; 0 or 180 turn it to portrait (240x536), e.g. to give
 // the Nuklear demo's windows more height (-DDISPLAY_ROTATION=0). The Waveshare panels can't
@@ -280,9 +287,81 @@ enum rotation_state_t {
     rotation_state_none_transition,
 };
 
+// An orientation, as a unit quaternion in 2.30 fixed point (QUATERNION_ONE is 1): w the
+// cosine of half its angle, x, y, z its axis times the sine.
+#define QUATERNION_SHIFT 30
+#define QUATERNION_ONE ((int32_t)1 << QUATERNION_SHIFT)
+
+typedef struct
+{
+    int32_t w, x, y, z;
+} quaternion_t;
+
+// A sum of products of 2.30 values (2.60, in 64 bits) back to 2.30, rounded.
+static int32_t quaternion_round(int64_t sum)
+{
+    return (int32_t)((sum + ((int64_t)1 << (QUATERNION_SHIFT - 1))) >> QUATERNION_SHIFT);
+}
+
+static quaternion_t quaternion_multiply(const quaternion_t* a, const quaternion_t* b)
+{
+    quaternion_t q;
+    q.w = quaternion_round((int64_t)a->w * b->w - (int64_t)a->x * b->x - (int64_t)a->y * b->y - (int64_t)a->z * b->z);
+    q.x = quaternion_round((int64_t)a->w * b->x + (int64_t)a->x * b->w + (int64_t)a->y * b->z - (int64_t)a->z * b->y);
+    q.y = quaternion_round((int64_t)a->w * b->y - (int64_t)a->x * b->z + (int64_t)a->y * b->w + (int64_t)a->z * b->x);
+    q.z = quaternion_round((int64_t)a->w * b->z + (int64_t)a->x * b->y - (int64_t)a->y * b->x + (int64_t)a->z * b->w);
+    return q;
+}
+
+// Brings q back to unit length, which rounding wears away, with steps of Newton's method
+// for 1 / sqrt(|q|^2) from 1: each scales q by (3 - |q|^2) / 2. One step brings a q within a
+// few units of 1 to within rounding of it; one as short as 0.7 takes three.
+static void quaternion_normalize(quaternion_t* q, int32_t steps)
+{
+    for (int32_t i = 0; i < steps; ++i)
+    {
+        const int64_t length2 = quaternion_round((int64_t)q->w * q->w + (int64_t)q->x * q->x + (int64_t)q->y * q->y + (int64_t)q->z * q->z);
+        const int64_t scale = (3 * (int64_t)QUATERNION_ONE - length2) / 2;
+        q->w = quaternion_round(q->w * scale);
+        q->x = quaternion_round(q->x * scale);
+        q->y = quaternion_round(q->y * scale);
+        q->z = quaternion_round(q->z * scale);
+    }
+}
+
+// Turns q by degrees about the view's x axis (axis 0) or y axis (axis 1), after what q turns.
+static void quaternion_turn(quaternion_t* q, int32_t axis, sr_fixed_t degrees)
+{
+    sr_fixed_t half = (degrees / 2) % SR_FIXED_360;
+    if (half < 0) { half += SR_FIXED_360; }
+    sr_fixed_t s, c;
+    sr_maths_trig(half, &s, &c);
+    const int32_t scale = 1 << (QUATERNION_SHIFT - SR_FIXED_SHIFT);
+    quaternion_t turn = { c * scale, 0, 0, 0 };
+    if (axis == 0) { turn.x = s * scale; } else { turn.y = s * scale; }
+    *q = quaternion_multiply(&turn, q);
+    quaternion_normalize(q, 1);
+}
+
+// The rotation q is, as a row-major 3x3 matrix in sr_fixed_t: worked out in 2.60, then
+// rounded.
+static void quaternion_matrix(const quaternion_t* q, sr_fixed_t* m)
+{
+    const int64_t w = q->w, x = q->x, y = q->y, z = q->z;
+    const int64_t one = (int64_t)1 << (2 * QUATERNION_SHIFT);
+    const int64_t r[9] = {
+        one - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y),
+        2 * (x * y + w * z), one - 2 * (x * x + z * z), 2 * (y * z - w * x),
+        2 * (x * z - w * y), 2 * (y * z + w * x), one - 2 * (x * x + y * y),
+    };
+    const int32_t shift = 2 * QUATERNION_SHIFT - SR_FIXED_SHIFT;
+    for (int32_t i = 0; i < 9; ++i) { m[i] = (sr_fixed_t)((r[i] + ((int64_t)1 << (shift - 1))) >> shift); }
+}
+
 typedef struct
 {
     sr_fixed_t a;
+    quaternion_t turn;                      // turned by dragging (test_3d_teapot)
     sr_fixed_t ox;
     sr_fixed_t oy;
     rotation_state_t rotation;
@@ -294,6 +373,19 @@ void state_interpolate(state_t* interpolated, const state_t* previous, const sta
 {
     sr_fixed_t f1 = SR_FIXED_1 - f;
     interpolated->a = SR_FIXED_MUL(current->a, f) + SR_FIXED_MUL(previous->a, f1);
+    // Between the two orientations the short way round, normalized: close enough to a
+    // spherical interpolation for the turns of one update.
+    const quaternion_t* p = &previous->turn;
+    quaternion_t c = current->turn;
+    if ((int64_t)p->w * c.w + (int64_t)p->x * c.x + (int64_t)p->y * c.y + (int64_t)p->z * c.z < 0)
+    {
+        c.w = -c.w; c.x = -c.x; c.y = -c.y; c.z = -c.z;
+    }
+    interpolated->turn.w = p->w + (int32_t)((((int64_t)c.w - p->w) * f) >> SR_FIXED_SHIFT);
+    interpolated->turn.x = p->x + (int32_t)((((int64_t)c.x - p->x) * f) >> SR_FIXED_SHIFT);
+    interpolated->turn.y = p->y + (int32_t)((((int64_t)c.y - p->y) * f) >> SR_FIXED_SHIFT);
+    interpolated->turn.z = p->z + (int32_t)((((int64_t)c.z - p->z) * f) >> SR_FIXED_SHIFT);
+    quaternion_normalize(&interpolated->turn, 3);
     interpolated->ox = SR_FIXED_MUL(current->ox, f) + SR_FIXED_MUL(previous->ox, f1);
     interpolated->oy = SR_FIXED_MUL(current->oy, f) + SR_FIXED_MUL(previous->oy, f1);
     interpolated->rotation = current->rotation;
@@ -385,11 +477,17 @@ static struct
     int32_t x, y;
 } touches[APP_TOUCH_COUNT];
 // A drag (the left mouse button, or finger 0) turns the angle the buttons turn, once round
-// for the backbuffer's width: where it is, and how far it has gone across since the last
-// update.
+// for the backbuffer's width, and the turn (test_3d_teapot) about the view's vertical and
+// horizontal axes, once round for its width and height: where it is,
+// how far it has gone across and down since the last update, and how fast (pixels an
+// update), which carries the turn on, slowing, once it's let go.
 static bool drag_down = false;
 static int32_t drag_x = 0;
+static int32_t drag_y = 0;
 static int32_t drag_dx = 0;
+static int32_t drag_dy = 0;
+static sr_fixed_t drag_velocity_x = 0;
+static sr_fixed_t drag_velocity_y = 0;
 // app_frame restarts its clock: at the first frame, and after the app was hidden.
 static bool frame_restart = true;
 
@@ -474,10 +572,39 @@ static void update(state_t* state, uint32_t delta_ms)
         state->toggle = !state->toggle;
     }
 
-    if (drag_dx != 0)
+    // While dragging, the drag (and its speed, smoothed, as an update can see none of it);
+    // once let go, the speed it had, slowing by a twelfth an update until it stops.
+    sr_fixed_t step_x;
+    sr_fixed_t step_y;
+    if (drag_down)
     {
-        state->a += (sr_fixed_t)(((int64_t)drag_dx * SR_FIXED_360) / display->backbuffer->width);
-        drag_dx = 0;
+        step_x = SR_INT32_TO_FIXED(drag_dx);
+        step_y = SR_INT32_TO_FIXED(drag_dy);
+        drag_velocity_x = (drag_velocity_x + step_x) / 2;
+        drag_velocity_y = (drag_velocity_y + step_y) / 2;
+    }
+    else
+    {
+        step_x = drag_velocity_x;
+        step_y = drag_velocity_y;
+        drag_velocity_x = drag_velocity_x * 11 / 12;
+        drag_velocity_y = drag_velocity_y * 11 / 12;
+        if ((drag_velocity_x < 0 ? -drag_velocity_x : drag_velocity_x) + (drag_velocity_y < 0 ? -drag_velocity_y : drag_velocity_y) < SR_FIXED_1 / 20)
+        {
+            drag_velocity_x = 0;
+            drag_velocity_y = 0;
+        }
+    }
+    drag_dx = 0;
+    drag_dy = 0;
+    if (step_x != 0 || step_y != 0)
+    {
+        // Degrees: once round for the backbuffer's width (across) and height (down).
+        const sr_fixed_t across = (sr_fixed_t)((int64_t)step_x * 360 / display->backbuffer->width);
+        const sr_fixed_t down = (sr_fixed_t)((int64_t)step_y * 360 / display->backbuffer->height);
+        state->a += across;
+        quaternion_turn(&state->turn, 1, across);
+        quaternion_turn(&state->turn, 0, down);
     }
 }
 
@@ -546,6 +673,11 @@ static void render(const state_t* state, uint32_t delta_ms)
     // again.
 #if TEST_3D_SCENE
     test_3d_scene_prepare(backbuffer, sina, cosa, ox, oy, (uint16_t)(platform_thread_count() * 2), &platform_run_parallel);
+#elif TEST_3D_TEAPOT
+    // At the start of its animation, turned by dragging.
+    sr_fixed_t turn[9];
+    quaternion_matrix(&state->turn, turn);
+    test_3d_teapot_prepare(backbuffer, 0, turn, false, ox, oy, (uint16_t)(platform_thread_count() * 2), &platform_run_parallel);
 #endif
     sr_display_wait(display);
 
@@ -554,6 +686,9 @@ static void render(const state_t* state, uint32_t delta_ms)
 #if TEST_3D_SCENE
     // It draws every pixel itself.
     test_3d_scene_draw(backbuffer, &platform_run_parallel);
+#elif TEST_3D_TEAPOT
+    // It draws every pixel in the scissor itself.
+    test_3d_teapot_draw(backbuffer, &platform_run_parallel);
 #else
     // The background the 2D tests draw over (Nuklear's background colour with TEST_NUKLEAR).
     sr_clear(backbuffer, bg);
@@ -577,7 +712,7 @@ static void render(const state_t* state, uint32_t delta_ms)
     // test_polygons(backbuffer, sina, cosa, ox, oy);
     // test_nuklear_strokes(backbuffer, ox, oy);
     // test_nuklear_scissor(backbuffer, ox, oy);
-    // test_3d_teapot(backbuffer, platform_millis(), false, ox, oy); // at 480x320 (true: 240x160)
+    // test_3d_teapot(backbuffer, platform_millis(), NULL, false, ox, oy); // at 480x320 (true: 240x160), rocking and turning
 #endif
 
 #if TEST_NUKLEAR
@@ -636,7 +771,7 @@ void app_frame(void)
         frame_restart = false;
     }
 
-    static state_t current_state = { 0 };
+    static state_t current_state = { 0, { QUATERNION_ONE, 0, 0, 0 }, 0, 0, rotation_state_none, 0.0f, false };
     static state_t previous_state = current_state;
 
     uint32_t current_ms = platform_millis();
@@ -670,6 +805,7 @@ void app_frame(void)
             current_state.a -= SR_FIXED_360;
             previous_state.a -= SR_FIXED_360;
         }
+
     }
 
     sr_fixed_t f = SR_FIXED_DIV(accumulate_ms, UPDATE_TIME_MILLIS);
@@ -841,7 +977,7 @@ static void nuklear_scroll(float dx, float dy)
 }
 
 // A drag starts with the left mouse button or finger 0 going down, except on a Nuklear window.
-static void drag_start(int32_t x)
+static void drag_start(int32_t x, int32_t y)
 {
 #if TEST_NUKLEAR
     drag_down = !nk_window_is_any_hovered(&nk_ctx);
@@ -849,14 +985,17 @@ static void drag_start(int32_t x)
     drag_down = true;
 #endif
     drag_x = x;
+    drag_y = y;
 }
 
-static void drag_move(int32_t x)
+static void drag_move(int32_t x, int32_t y)
 {
     if (drag_down)
     {
         drag_dx += x - drag_x;
+        drag_dy += y - drag_y;
         drag_x = x;
+        drag_y = y;
     }
 }
 
@@ -881,7 +1020,7 @@ void app_event(const app_event_t* event)
     case APP_EVENT_TEXT: nuklear_text(event->text.codepoint); break;
     case APP_EVENT_MOUSE_MOVE:
         nuklear_mouse_move(event->mouse_move.x, event->mouse_move.y);
-        drag_move(event->mouse_move.x);
+        drag_move(event->mouse_move.x, event->mouse_move.y);
         break;
     case APP_EVENT_MOUSE_DOWN:
     case APP_EVENT_MOUSE_UP:
@@ -891,7 +1030,7 @@ void app_event(const app_event_t* event)
         nuklear_mouse_button(mouse->button, mouse->x, mouse->y, down, down && mouse->clicks == 2);
         if (mouse->button == APP_MOUSE_LEFT)
         {
-            if (down) { drag_start(mouse->x); } else { drag_down = false; }
+            if (down) { drag_start(mouse->x, mouse->y); } else { drag_down = false; }
         }
         break;
     }
@@ -911,8 +1050,8 @@ void app_event(const app_event_t* event)
             nuklear_touch(event->type, touch->x, touch->y);
             switch (event->type)
             {
-            case APP_EVENT_TOUCH_DOWN: drag_start(touch->x); break;
-            case APP_EVENT_TOUCH_MOVE: drag_move(touch->x); break;
+            case APP_EVENT_TOUCH_DOWN: drag_start(touch->x, touch->y); break;
+            case APP_EVENT_TOUCH_MOVE: drag_move(touch->x, touch->y); break;
             default: drag_down = false; break;
             }
         }
