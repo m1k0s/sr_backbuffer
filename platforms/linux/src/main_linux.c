@@ -36,7 +36,6 @@
 #include <sys/shm.h>
 #include <sys/select.h>
 #include <locale.h>
-#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -302,8 +301,10 @@ static void layout(void)
     }
     else
     {
-        const double fit = fmin((double)x.window_width / x.width, (double)x.window_height / x.height);
-        x.scale = fit >= 1.0 ? floor(fit) : fit;
+        const double fit_width = (double)x.window_width / x.width;
+        const double fit_height = (double)x.window_height / x.height;
+        const double fit = fit_width < fit_height ? fit_width : fit_height;
+        x.scale = fit >= 1.0 ? (double)(uint32_t)fit : fit;
     }
     x.shown_width = (uint32_t)(x.target_width * x.scale + 0.5);
     x.shown_height = (uint32_t)(x.target_height * x.scale + 0.5);
@@ -479,7 +480,9 @@ static sr_display_t* create_display(const app_config_t* config)
     x.window_height = height * size;
     if (x.window_width > screen_width || x.window_height > screen_height)
     {
-        const double fit = fmin((double)screen_width / width, (double)screen_height / height) * 0.9;
+        const double fit_width = (double)screen_width / width;
+        const double fit_height = (double)screen_height / height;
+        const double fit = (fit_width < fit_height ? fit_width : fit_height) * 0.9;
         x.window_width = (uint32_t)(width * fit);
         x.window_height = (uint32_t)(height * fit);
     }
@@ -618,7 +621,10 @@ static void key_text(XKeyEvent* event)
 // Where a point in the window falls in the backbuffer (see layout).
 static int32_t window_to_backbuffer(int32_t v, int32_t shown)
 {
-    return (int32_t)floor((v - shown) / x.scale);
+    // Rounded down, also left of or above the picture, where it's negative.
+    const double d = (v - shown) / x.scale;
+    const int32_t i = (int32_t)d;
+    return d < (double)i ? i - 1 : i;
 }
 
 // Hands another client the clipboard's text, as UTF-8, or the targets it comes as.
