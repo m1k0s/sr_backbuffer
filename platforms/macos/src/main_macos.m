@@ -1,6 +1,7 @@
 // The macOS platform layer for an app (app.h; src/app.cpp is the test app), on AppKit alone:
-// the entry point and its loop, a window whose view shows the display's frames, keyboard and
-// mouse input, and the buttons. The clock and the thread pool are
+// the entry point and its loop, a window whose view shows the display's frames, and events
+// (app_event): keyboard and mouse input, and the window's and app's lifecycle (resized,
+// minimised or hidden, focus, quit requested). The clock and the thread pool are
 // platforms/posix/platform_posix.c's.
 //
 // main() asks the app how it wants its display (app_configure), makes the window and the
@@ -36,9 +37,9 @@
 
 static bool vsync = true;               // the config's: wait for the display link before each frame
 static bool follow = false;             // the config's resize is APP_RESIZE_FOLLOW
-static bool quit_requested = false;     // the window was closed or the app told to quit
+static bool quitting = false;           // the app called platform_quit
+static bool suspended = false;          // the window is minimised or the app hidden: no frames
 static bool frame_due = false;          // the display link has fired since the last frame
-static bool buttons[PLATFORM_BUTTON_COUNT];
 
 // Converts a row of the backbuffer's pixels to the surfaces' (BGRA in memory: 0xAARRGGBB as
 // little-endian 32-bit pixels), opaque. 565 channels are widened by repeating their top bits,
@@ -89,8 +90,8 @@ static void convert_row(uint32_t* out, const sr_pixel_t* in, uint32_t width)
 - (void)setPixelSize:(uint32_t)size;
 @end
 
-// The app's delegate, which turns closing the window or quitting into quit_requested, so
-// that main() can tear the app down, and fires frames from the display link.
+// The app's delegate, which turns the window's and the app's changes into events, and fires
+// frames from the display link.
 @interface AppDelegate : NSObject <NSApplicationDelegate, NSWindowDelegate>
 @end
 
@@ -98,9 +99,14 @@ static AppDelegate* app_delegate = nil;
 static sr_display_t* app_display = NULL;   // the display create_display made, and its view
 static BackbufferView* app_view = nil;
 
-// A frame: the display's new size first, if the window's has changed (APP_RESIZE_FOLLOW).
+// A frame, unless the app is hidden: the display's new size first, if the window's has
+// changed (APP_RESIZE_FOLLOW).
 static void run_frame(void)
 {
+    if (suspended || quitting)
+    {
+        return;
+    }
     if (follow && app_display != NULL)
     {
         [app_view applySize:app_display];
@@ -116,22 +122,53 @@ static void wake_main_loop(void)
 
 @implementation AppDelegate
 
-// Quitting can come from outside an event main() is handed (the Dock's Quit, for one), and
-// while the window is minimised the display link doesn't fire, so wake main() to see it.
+// Command-Q, the Dock's Quit and the window's close button ask the app, which quits with
+// platform_quit (which wakes main()).
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication*)sender
 {
     SR_UNUSED(sender);
-    quit_requested = true;
-    wake_main_loop();
+    app_event(&(app_event_t){ .type = APP_EVENT_QUIT_REQUESTED });
     return NSTerminateCancel;
 }
 
 - (BOOL)windowShouldClose:(NSWindow*)sender
 {
     SR_UNUSED(sender);
-    quit_requested = true;
-    wake_main_loop();
+    app_event(&(app_event_t){ .type = APP_EVENT_QUIT_REQUESTED });
     return NO;
+}
+
+// Minimised or hidden: no frames until it's back.
+static void set_suspended(bool hidden)
+{
+    if (hidden == suspended) { return; }
+    suspended = hidden;
+    app_event(&(app_event_t){ .type = hidden ? APP_EVENT_SUSPENDED : APP_EVENT_RESUMED });
+    wake_main_loop();
+}
+
+- (void)windowDidMiniaturize:(NSNotification*)notification
+{
+    SR_UNUSED(notification);
+    set_suspended(true);
+}
+
+- (void)windowDidDeminiaturize:(NSNotification*)notification
+{
+    SR_UNUSED(notification);
+    set_suspended(false);
+}
+
+- (void)applicationDidHide:(NSNotification*)notification
+{
+    SR_UNUSED(notification);
+    set_suspended(true);
+}
+
+- (void)applicationDidUnhide:(NSNotification*)notification
+{
+    SR_UNUSED(notification);
+    set_suspended(app_view.window.isMiniaturized);
 }
 
 // Whether the window fills the screen changes after its size does (see fillsScreen).
@@ -153,11 +190,17 @@ static void wake_main_loop(void)
     [app_view layoutImage];
 }
 
+- (void)windowDidBecomeKey:(NSNotification*)notification
+{
+    SR_UNUSED(notification);
+    app_event(&(app_event_t){ .type = APP_EVENT_FOCUSED });
+}
+
+// Keys that go up in another window never reach this one: the app lets go of them.
 - (void)windowDidResignKey:(NSNotification*)notification
 {
     SR_UNUSED(notification);
-    // Keys that go up in another app's window never reach this one.
-    memset(buttons, 0, sizeof(buttons));
+    app_event(&(app_event_t){ .type = APP_EVENT_UNFOCUSED });
 }
 
 - (void)tick:(CADisplayLink*)link
@@ -373,6 +416,7 @@ static void wake_main_loop(void)
         const uint32_t h = height > surface_height ? (height + 255) & ~255u : surface_height;
         [self createSurfacesWidth:w height:h];
     }
+    app_event(&(app_event_t){ .resize = { APP_EVENT_RESIZED, (uint16_t)width, (uint16_t)height } });
 }
 
 // The layer's contents are set as frames are sent, not drawn.
@@ -457,20 +501,6 @@ static void wake_main_loop(void)
 
 // Keys
 
-// The button a key stands in for (see platform_button_pressed), or -1.
-static int32_t key_button(unichar c)
-{
-    switch (c)
-    {
-    case NSLeftArrowFunctionKey: return 0;
-    case NSRightArrowFunctionKey: return 1;
-    case NSUpArrowFunctionKey: return 2;
-    case NSDownArrowFunctionKey: return 3;
-    case ' ': return 4;
-    default: return -1;
-    }
-}
-
 // The app_key_t of a key, by the character it gives without modifiers, or -1.
 static int32_t key_app_key(unichar c)
 {
@@ -480,6 +510,7 @@ static int32_t key_app_key(unichar c)
     case '\t': case NSBackTabCharacter: return APP_KEY_TAB;
     case NSDeleteCharacter: return APP_KEY_BACKSPACE;
     case NSDeleteFunctionKey: return APP_KEY_DELETE;
+    case ' ': return APP_KEY_SPACE;
     case NSLeftArrowFunctionKey: return APP_KEY_LEFT;
     case NSRightArrowFunctionKey: return APP_KEY_RIGHT;
     case NSUpArrowFunctionKey: return APP_KEY_UP;
@@ -500,16 +531,10 @@ static int32_t key_app_key(unichar c)
     NSString* keys = event.charactersIgnoringModifiers;
     if (keys.length > 0)
     {
-        const unichar c = [keys characterAtIndex:0];
-        const int32_t button = key_button(c);
-        if (button >= 0)
-        {
-            buttons[button] = down;
-        }
-        const int32_t key = key_app_key(c);
+        const int32_t key = key_app_key([keys characterAtIndex:0]);
         if (key >= 0)
         {
-            app_input_key((app_key_t)key, down);
+            app_event(&(app_event_t){ .key = { down ? APP_EVENT_KEY_DOWN : APP_EVENT_KEY_UP, (app_key_t)key, down && event.isARepeat } });
         }
     }
 
@@ -529,7 +554,7 @@ static int32_t key_app_key(unichar c)
         }
         if (c >= 0x20 && c != 0x7f && !(c >= 0xf700 && c <= 0xf8ff))
         {
-            app_input_text(c);
+            app_event(&(app_event_t){ .text = { APP_EVENT_TEXT, c } });
         }
     }
 }
@@ -550,11 +575,11 @@ static int32_t key_app_key(unichar c)
     modifiers = event.modifierFlags;
     if ((changed & NSEventModifierFlagShift) != 0)
     {
-        app_input_key(APP_KEY_SHIFT, (modifiers & NSEventModifierFlagShift) != 0);
+        app_event(&(app_event_t){ .key = { (modifiers & NSEventModifierFlagShift) != 0 ? APP_EVENT_KEY_DOWN : APP_EVENT_KEY_UP, APP_KEY_SHIFT, false } });
     }
     if ((changed & NSEventModifierFlagCommand) != 0)
     {
-        app_input_key(APP_KEY_CONTROL, (modifiers & NSEventModifierFlagCommand) != 0);
+        app_event(&(app_event_t){ .key = { (modifiers & NSEventModifierFlagCommand) != 0 ? APP_EVENT_KEY_DOWN : APP_EVENT_KEY_UP, APP_KEY_CONTROL, false } });
     }
 }
 
@@ -563,13 +588,13 @@ static int32_t key_app_key(unichar c)
 - (void)mouse:(NSEvent*)event button:(app_mouse_button_t)button down:(bool)down
 {
     const NSPoint p = [self eventPoint:event];
-    app_input_mouse_button(button, (int32_t)p.x, (int32_t)p.y, down, down && event.clickCount == 2);
+    app_event(&(app_event_t){ .mouse_button = { down ? APP_EVENT_MOUSE_DOWN : APP_EVENT_MOUSE_UP, (int32_t)p.x, (int32_t)p.y, button, (uint32_t)event.clickCount } });
 }
 
 - (void)mouseMoved:(NSEvent*)event
 {
     const NSPoint p = [self eventPoint:event];
-    app_input_mouse_move((int32_t)p.x, (int32_t)p.y);
+    app_event(&(app_event_t){ .mouse_move = { APP_EVENT_MOUSE_MOVE, (int32_t)p.x, (int32_t)p.y } });
 }
 
 - (void)mouseDragged:(NSEvent*)event { [self mouseMoved:event]; }
@@ -601,7 +626,7 @@ static int32_t key_app_key(unichar c)
     // In lines: a trackpad's precise deltas are in points, about a tenth of a line (as SDL
     // takes them). AppKit has already turned them for the user's scrolling direction.
     const CGFloat scale = event.hasPreciseScrollingDeltas ? 0.1 : 1.0;
-    app_input_scroll((float)(-event.scrollingDeltaX * scale), (float)(event.scrollingDeltaY * scale));
+    app_event(&(app_event_t){ .scroll = { APP_EVENT_SCROLL, (float)(-event.scrollingDeltaX * scale), (float)(event.scrollingDeltaY * scale) } });
 }
 
 @end
@@ -683,10 +708,10 @@ void platform_log(const char* text)
     fflush(stdout);
 }
 
-bool platform_button_pressed(uint8_t button)
+void platform_quit(void)
 {
-    assert(button < PLATFORM_BUTTON_COUNT);
-    return buttons[button];
+    quitting = true;
+    wake_main_loop();
 }
 
 void platform_clipboard_set(const char* text, uint32_t length)
@@ -719,13 +744,14 @@ const char* platform_clipboard_get(uint32_t* length)
 
 // Entry point
 
-// Hands the events AppKit has queued to their windows (and so to the view's input). With
-// the config's vsync it first waits until the display link has fired since the last frame.
+// Hands the events AppKit has queued to their windows (and so to the view's input, which
+// sends the app its events). With the config's vsync it first waits until the display link
+// has fired since the last frame, and while the app is hidden it waits for it to come back.
 static void pump_events(void)
 {
     for (;;)
     {
-        const bool wait = vsync && !frame_due && !quit_requested;
+        const bool wait = ((vsync && !frame_due) || suspended) && !quitting;
         NSEvent* event = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:wait ? [NSDate distantFuture] : [NSDate distantPast] inMode:NSDefaultRunLoopMode dequeue:YES];
         if (event == nil)
         {
@@ -811,15 +837,12 @@ int main(int argc, const char* argv[])
         app_init(display);
         [NSApp activate];
 
-        while (!quit_requested)
+        while (!quitting)
         {
             @autoreleasepool
             {
                 pump_events();
-                if (!quit_requested)
-                {
-                    run_frame();
-                }
+                run_frame();
             }
         }
 

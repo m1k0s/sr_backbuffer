@@ -12,7 +12,7 @@ extern "C" {
  * What an app provides a platform (platforms/<platform>/src/main_<platform>.*), which the
  * platform calls from its entry point, all on one thread: app_configure, then app_init with
  * the display the platform made from the configuration, then app_frame for every frame
- * (input between them), then app_cleanup, after which the platform destroys the display.
+ * (app_event between them), then app_cleanup, after which the platform destroys the display.
  * What a platform provides an app is in platform.h.
  */
 
@@ -66,15 +66,7 @@ void app_frame(void);
  */
 void app_cleanup(void);
 
-/*
- * Input from a desktop's keyboard and mouse, which the platform passes on as it gets it
- * (between calls to app_frame, on the thread that calls it); the app takes what it needs
- * (the Nuklear demo, when TEST_NUKLEAR is on). A platform without a keyboard or mouse calls
- * none of them. platform_button_pressed stays the platform's: it reads the buttons, or on a
- * desktop the keys that stand in for them, whatever these calls are given.
- */
-
-/** A key app_input_key() reports, by what it does rather than where it is. */
+/** A key a key event reports, by what it does rather than where it is. */
 typedef enum
 {
     APP_KEY_SHIFT,          ///< Either shift key.
@@ -83,6 +75,7 @@ typedef enum
     APP_KEY_TAB,
     APP_KEY_BACKSPACE,      ///< Deletes backwards (Delete on a Mac keyboard).
     APP_KEY_DELETE,         ///< Deletes forwards (Fn-Delete on a Mac keyboard).
+    APP_KEY_SPACE,
     APP_KEY_LEFT,
     APP_KEY_RIGHT,
     APP_KEY_UP,
@@ -92,12 +85,14 @@ typedef enum
     APP_KEY_PAGE_UP,
     APP_KEY_PAGE_DOWN,
     APP_KEY_A,              ///< A letter key, APP_KEY_A + 0 to 25 for A to Z, by the letter the
-                            ///< keyboard layout gives it (for shortcuts; typing is app_input_text).
+                            ///< keyboard layout gives it (for shortcuts; typing is APP_EVENT_TEXT).
     APP_KEY_Z = APP_KEY_A + 25,
+    APP_KEY_BUTTON_1,       ///< A board's buttons, APP_KEY_BUTTON_1 + 0 to 3: what they do is the app's.
+    APP_KEY_BUTTON_4 = APP_KEY_BUTTON_1 + 3,
     APP_KEY_COUNT
 } app_key_t;
 
-/** A mouse button app_input_mouse_button() reports. */
+/** A mouse button a mouse event reports. */
 typedef enum
 {
     APP_MOUSE_LEFT,
@@ -105,43 +100,96 @@ typedef enum
     APP_MOUSE_RIGHT
 } app_mouse_button_t;
 
-/**
- *  A key went down or up.
- *  @param key  the key.
- *  @param down true when it went down (again for each auto-repeat), false when it went up.
- */
-void app_input_key(app_key_t key, bool down);
+/** What happened: app_event_t's type, which says which of its members to read. */
+typedef enum
+{
+    APP_EVENT_KEY_DOWN,         ///< key: a key went down (and again for each auto-repeat: repeat).
+    APP_EVENT_KEY_UP,           ///< key: a key went up.
+    APP_EVENT_TEXT,             ///< text: a character was typed (with the shortcut key up).
+    APP_EVENT_MOUSE_MOVE,       ///< mouse_move: the mouse moved (it can be outside the backbuffer).
+    APP_EVENT_MOUSE_DOWN,       ///< mouse_button: a mouse button went down.
+    APP_EVENT_MOUSE_UP,         ///< mouse_button: a mouse button went up.
+    APP_EVENT_SCROLL,           ///< scroll: the mouse wheel or trackpad scrolled.
+    APP_EVENT_RESIZED,          ///< resize: the backbuffer's size changed (it already has the new one).
+    APP_EVENT_SUSPENDED,        ///< The app is hidden (a minimised window, say): no app_frame until APP_EVENT_RESUMED.
+    APP_EVENT_RESUMED,          ///< The app is shown again; the time since the last frame is the time it was hidden.
+    APP_EVENT_FOCUSED,          ///< Keys and text come to the app again.
+    APP_EVENT_UNFOCUSED,        ///< Keys and text go elsewhere: keys down now won't report going up, so let go of them.
+    APP_EVENT_QUIT_REQUESTED    ///< The window's close button, Command-Q and the like: platform_quit to quit, or carry on.
+} app_event_type_t;
+
+/** APP_EVENT_KEY_DOWN and APP_EVENT_KEY_UP. */
+typedef struct
+{
+    app_event_type_t type;
+    app_key_t key;
+    bool repeat;                    ///< KEY_DOWN: an auto-repeat of a key already down.
+} app_key_event_t;
+
+/** APP_EVENT_TEXT. */
+typedef struct
+{
+    app_event_type_t type;
+    uint32_t codepoint;             ///< A Unicode code point; never a control character.
+} app_text_event_t;
+
+/** APP_EVENT_MOUSE_MOVE. */
+typedef struct
+{
+    app_event_type_t type;
+    int32_t x;                      ///< Where the mouse is, in backbuffer pixels,
+    int32_t y;                      ///< and its row.
+} app_mouse_move_event_t;
+
+/** APP_EVENT_MOUSE_DOWN and APP_EVENT_MOUSE_UP. */
+typedef struct
+{
+    app_event_type_t type;
+    int32_t x;                      ///< Where the mouse is, in backbuffer pixels,
+    int32_t y;                      ///< and its row.
+    app_mouse_button_t button;
+    uint32_t clicks;                ///< 1, or 2 for a double click's second, and so on.
+} app_mouse_button_event_t;
+
+/** APP_EVENT_SCROLL. */
+typedef struct
+{
+    app_event_type_t type;
+    float dx;                       ///< How far, in lines, across (positive to the right),
+    float dy;                       ///< and down the page (positive to move the content down, as a wheel turned away from the user does).
+} app_scroll_event_t;
+
+/** APP_EVENT_RESIZED. */
+typedef struct
+{
+    app_event_type_t type;
+    uint16_t width;                 ///< The backbuffer's new width,
+    uint16_t height;                ///< and height.
+} app_resize_event_t;
 
 /**
- *  A character was typed (with the shortcut key up).
- *  @param codepoint    its Unicode code point; never a control character.
+ *  An event (see app_event): type says which member to read (see app_event_type_t). Every
+ *  member starts with the type, so it can be read whatever the event is; events that carry
+ *  nothing else (suspended, focused, ...) are only it.
  */
-void app_input_text(uint32_t codepoint);
+typedef union
+{
+    app_event_type_t type;
+    app_key_event_t key;
+    app_text_event_t text;
+    app_mouse_move_event_t mouse_move;
+    app_mouse_button_event_t mouse_button;
+    app_scroll_event_t scroll;
+    app_resize_event_t resize;
+} app_event_t;
 
 /**
- *  The mouse moved over the display.
- *  @param x    where it is, in backbuffer pixels (it can be outside the backbuffer),
- *  @param y    and its row.
+ *  Something happened: input, or a change to the app's state (see app_event_type_t).
+ *  Called between frames, in the order things happened, on the thread that calls app_frame.
+ *  A platform without a keyboard, mouse or lifecycle sends none of those.
+ *  @param event    the event, valid until this returns.
  */
-void app_input_mouse_move(int32_t x, int32_t y);
-
-/**
- *  A mouse button went down or up.
- *  @param button       the button.
- *  @param x            where the mouse is, in backbuffer pixels,
- *  @param y            and its row.
- *  @param down         true when it went down, false when it went up.
- *  @param double_click true when it went down as the second click of a double click.
- */
-void app_input_mouse_button(app_mouse_button_t button, int32_t x, int32_t y, bool down, bool double_click);
-
-/**
- *  The mouse wheel or trackpad scrolled.
- *  @param dx   how far, in lines, across (positive to the right),
- *  @param dy   and down the page (positive to move the content down, as a wheel turned away
- *              from the user does).
- */
-void app_input_scroll(float dx, float dy);
+void app_event(const app_event_t* event);
 
 #ifdef  __cplusplus
 }

@@ -14,9 +14,6 @@ extern "C" {
  * point, is in app.h.
  */
 
-/** Number of buttons platform_button_pressed() can be asked about. */
-#define PLATFORM_BUTTON_COUNT 5
-
 /**
  *  Get the time since startup.
  *  @return the elapsed time in milliseconds.
@@ -36,13 +33,10 @@ uint32_t platform_micros(void);
 void platform_log(const char* text);
 
 /**
- *  Get whether a button is currently held down: a board's buttons, or on a desktop the keys
- *  that stand in for them (the arrow keys and space on macOS).
- *  @param button   the button index, 0 to PLATFORM_BUTTON_COUNT - 1. A platform without a
- *                  button returns false for it.
- *  @return true if the button is held down.
+ *  End the app after this frame: the platform calls app_cleanup, destroys the display and
+ *  exits. Ignored where an app can't end itself (a board).
  */
-bool platform_button_pressed(uint8_t button);
+void platform_quit(void);
 
 /**
  *  Put text on the system clipboard (the Nuklear demo's copy and cut).

@@ -363,6 +363,11 @@ void app_cleanup(void)
     display = nullptr;
 }
 
+// Which keys are down (app_event).
+static bool keys[APP_KEY_COUNT];
+// app_frame restarts its clock: at the first frame, and after the app was hidden.
+static bool frame_restart = true;
+
 static void update(state_t* state, uint32_t delta_ms)
 {
     static button_state_t button1 = button_state_none;
@@ -371,11 +376,13 @@ static void update(state_t* state, uint32_t delta_ms)
     static button_state_t button4 = button_state_none;
     static button_state_t button5 = button_state_none;
 
-    update_button_state(&button1, platform_button_pressed(0));
-    update_button_state(&button2, platform_button_pressed(1));
-    update_button_state(&button3, platform_button_pressed(2));
-    update_button_state(&button4, platform_button_pressed(3));
-    update_button_state(&button5, platform_button_pressed(4));
+    // A board's buttons, or the arrow keys and space: buttons 1 and 2 move left and right (and
+    // together cycle the rotation mode), 3 and 4 move up and down, 5 toggles.
+    update_button_state(&button1, keys[APP_KEY_LEFT] || keys[APP_KEY_BUTTON_1]);
+    update_button_state(&button2, keys[APP_KEY_RIGHT] || keys[APP_KEY_BUTTON_1 + 1]);
+    update_button_state(&button3, keys[APP_KEY_UP] || keys[APP_KEY_BUTTON_1 + 2]);
+    update_button_state(&button4, keys[APP_KEY_DOWN] || keys[APP_KEY_BUTTON_1 + 3]);
+    update_button_state(&button5, keys[APP_KEY_SPACE]);
 
     switch (state->rotation)
     {
@@ -486,7 +493,7 @@ static void render(const state_t* state, uint32_t delta_ms)
     set_frame_scissor(backbuffer);
 
 #if TEST_NUKLEAR
-    // The input since the last frame (see app_input_key) goes into this frame's demo.
+    // The input since the last frame (see app_event) goes into this frame's demo.
     nk_input_end(&nk_ctx);
     sr_pixel_t bg = test_nuklear_update();
     input_begin();
@@ -575,8 +582,13 @@ void app_frame(void)
 
     const uint32_t UPDATE_TIME_MILLIS = 33;
 
-    static uint32_t previous_ms = platform_millis();
+    static uint32_t previous_ms = 0;
     static uint32_t accumulate_ms = UPDATE_TIME_MILLIS;
+    if (frame_restart)
+    {
+        previous_ms = platform_millis();
+        frame_restart = false;
+    }
 
     static state_t current_state = { 0 };
     static state_t previous_state = current_state;
@@ -621,7 +633,7 @@ void app_frame(void)
     render(&state, frame_ms);
 }
 
-// Input (see platform.h) goes to the Nuklear demo when it's on: it arrives between frames,
+// Input (app_event) goes to the Nuklear demo when it's on: it arrives between frames,
 // between input_begin, which app_init and each frame call after building the demo, and
 // nk_input_end, which each frame calls before building it. Without the demo nothing uses it.
 #if TEST_NUKLEAR
@@ -629,7 +641,7 @@ static bool input_control = false;          // APP_KEY_CONTROL is down
 static bool input_double = false;           // NK_BUTTON_DOUBLE is down
 #endif
 
-void app_input_key(app_key_t key, bool down)
+static void nuklear_key(app_key_t key, bool down)
 {
 #if TEST_NUKLEAR
     nk_context* ctx = &nk_ctx;
@@ -644,7 +656,7 @@ void app_input_key(app_key_t key, bool down)
             // control key is down (macOS doesn't with Command).
             for (int32_t letter = APP_KEY_A; letter <= APP_KEY_Z; ++letter)
             {
-                app_input_key((app_key_t)letter, false);
+                nuklear_key((app_key_t)letter, false);
             }
         }
         break;
@@ -698,7 +710,7 @@ void app_input_key(app_key_t key, bool down)
 #endif
 }
 
-void app_input_text(uint32_t codepoint)
+static void nuklear_text(uint32_t codepoint)
 {
 #if TEST_NUKLEAR
     nk_input_unicode(&nk_ctx, (nk_rune)codepoint);
@@ -707,7 +719,7 @@ void app_input_text(uint32_t codepoint)
 #endif
 }
 
-void app_input_mouse_move(int32_t x, int32_t y)
+static void nuklear_mouse_move(int32_t x, int32_t y)
 {
 #if TEST_NUKLEAR
     nk_input_motion(&nk_ctx, (int)x, (int)y);
@@ -717,7 +729,7 @@ void app_input_mouse_move(int32_t x, int32_t y)
 #endif
 }
 
-void app_input_mouse_button(app_mouse_button_t button, int32_t x, int32_t y, bool down, bool double_click)
+static void nuklear_mouse_button(app_mouse_button_t button, int32_t x, int32_t y, bool down, bool double_click)
 {
 #if TEST_NUKLEAR
     switch (button)
@@ -743,7 +755,7 @@ void app_input_mouse_button(app_mouse_button_t button, int32_t x, int32_t y, boo
 #endif
 }
 
-void app_input_scroll(float dx, float dy)
+static void nuklear_scroll(float dx, float dy)
 {
 #if TEST_NUKLEAR
     nk_input_scroll(&nk_ctx, nk_vec2(dx, dy));
@@ -751,4 +763,56 @@ void app_input_scroll(float dx, float dy)
     SR_UNUSED(dx);
     SR_UNUSED(dy);
 #endif
+}
+
+void app_event(const app_event_t* event)
+{
+    switch (event->type)
+    {
+    case APP_EVENT_KEY_DOWN:
+    case APP_EVENT_KEY_UP:
+    {
+        const bool down = event->type == APP_EVENT_KEY_DOWN;
+        keys[event->key.key] = down;
+        if (event->key.key == APP_KEY_CONTROL && !down)
+        {
+            // A platform may not report a letter going up while the shortcut key is down
+            // (macOS doesn't with Command): let them go with it.
+            for (int32_t letter = APP_KEY_A; letter <= APP_KEY_Z; ++letter) { keys[letter] = false; }
+        }
+        nuklear_key(event->key.key, down);
+        break;
+    }
+    case APP_EVENT_TEXT: nuklear_text(event->text.codepoint); break;
+    case APP_EVENT_MOUSE_MOVE: nuklear_mouse_move(event->mouse_move.x, event->mouse_move.y); break;
+    case APP_EVENT_MOUSE_DOWN:
+    case APP_EVENT_MOUSE_UP:
+    {
+        const bool down = event->type == APP_EVENT_MOUSE_DOWN;
+        const app_mouse_button_event_t* mouse = &event->mouse_button;
+        nuklear_mouse_button(mouse->button, mouse->x, mouse->y, down, down && mouse->clicks == 2);
+        break;
+    }
+    case APP_EVENT_SCROLL: nuklear_scroll(event->scroll.dx, event->scroll.dy); break;
+    case APP_EVENT_UNFOCUSED:
+        // Keys down now won't report going up: let go of them.
+        for (int32_t key = 0; key < APP_KEY_COUNT; ++key)
+        {
+            if (keys[key])
+            {
+                keys[key] = false;
+                nuklear_key((app_key_t)key, false);
+            }
+        }
+        break;
+    case APP_EVENT_RESUMED:
+        // Time stood still while the app was hidden, rather than catching up on it.
+        frame_restart = true;
+        break;
+    case APP_EVENT_QUIT_REQUESTED: platform_quit(); break;
+    case APP_EVENT_RESIZED:     // render() lays out from the backbuffer every frame
+    case APP_EVENT_SUSPENDED:
+    case APP_EVENT_FOCUSED:
+        break;
+    }
 }

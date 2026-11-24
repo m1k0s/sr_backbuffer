@@ -91,19 +91,9 @@ void platform_run_parallel(sr_job_t job, void* data, uint32_t count)
     if (woken) { xSemaphoreTake(pool.done, portMAX_DELAY); }
 }
 
-bool platform_button_pressed(uint8_t button)
+// A board can't end itself.
+void platform_quit(void)
 {
-    assert(button < PLATFORM_BUTTON_COUNT);
-
-    switch (button)
-    {
-    case 0:
-        return digitalRead(PIN_BUTTON_1) == LOW;
-    case 1:
-        return digitalRead(PIN_BUTTON_2) == LOW;
-    default:
-        return false;
-    }
 }
 
 void platform_clipboard_set(const char* text, uint32_t length)
@@ -158,7 +148,28 @@ void setup()
     app_init(display);
 }
 
+// The buttons, as key events when they change (APP_KEY_BUTTON_1 on): pressed is low.
+static void poll_buttons(void)
+{
+    static const uint8_t pins[] = { PIN_BUTTON_1, PIN_BUTTON_2 };
+    static bool down[sizeof(pins)];
+    for (uint32_t i = 0; i < sizeof(pins); ++i)
+    {
+        const bool now = digitalRead(pins[i]) == LOW;
+        if (now != down[i])
+        {
+            down[i] = now;
+            app_event_t event;
+            event.key.type = now ? APP_EVENT_KEY_DOWN : APP_EVENT_KEY_UP;
+            event.key.key = (app_key_t)(APP_KEY_BUTTON_1 + i);
+            event.key.repeat = false;
+            app_event(&event);
+        }
+    }
+}
+
 void loop()
 {
+    poll_buttons();
     app_frame();
 }
