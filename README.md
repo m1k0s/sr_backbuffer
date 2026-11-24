@@ -16,11 +16,13 @@ although arbitrary interpolator triangle rasterisation is also supported.
 The same library and test app run on three platforms:
 
 - **ESP32-S3** (`platforms/esp32`): the primary target. PlatformIO + Arduino, with board
-  environments `T-Display-S3`, `T-Display-S3-AMOLED`, `Waveshare-S3-Touch-AMOLED-V1` and
+  environments `T-Display-S3`, `T-Display-S3-AMOLED-touch`, `-V1` and `-V2` (revisions of the
+  T-Display-S3-AMOLED, built the same for now; V1 and V2 not yet tried),
+  `Waveshare-S3-Touch-AMOLED-V1` and
   `Waveshare-S3-Touch-AMOLED-V2` (not yet tried on a board).
   `platformio.ini` is at the repo root, so open the root folder with
   [PlatformIO IDE](https://platformio.org/platformio-ide) & VSCode, or run
-  `pio run -e T-Display-S3-AMOLED` (add `-t upload` to flash).
+  `pio run -e T-Display-S3-AMOLED-touch` (add `-t upload` to flash).
 - **macOS** (`platforms/macos`): a desktop harness for developing and checking the
   library, on AppKit alone. Xcode project plus `platforms/macos/build_debug.sh`,
   `build_release.sh`, `run_debug.sh` and `run_release.sh`.
