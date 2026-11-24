@@ -1,6 +1,5 @@
 #include "tests.h"
 #include "mesh_3d.h"
-#include <math.h>
 
 extern const mesh_t* utah_teapot_mesh(void);
 
@@ -93,10 +92,17 @@ static void teapot_rotate(transform_t* model, void (*rotate)(transform_t*, sr_fi
 // turned by turn (a rotation, row-major), if not NULL.
 static void teapot_pose(uint32_t ms, const sr_fixed_t* turn, transform_t* model)
 {
-    const float time = fmodf((float)ms / 1000.0f, 3600.0f);
-    const int32_t pitch = (int32_t)(-14.0f + 20.0f * sinf(time * 1.8f));
-    const int32_t yaw = (int32_t)fmodf(25.0f + time * 25.0f, 360.0f);
-    const int32_t roll = (int32_t)(10.0f * sinf(time * 1.4f));
+    // It repeats after an hour. Pitch and roll rock at 1.8 and 1.4 radians a second: in
+    // degrees a second, 103.1324 and 80.2141. Each is truncated to whole degrees, as the float
+    // version this replaced did (whose poses this matches, but for a degree in about 3% of
+    // them, where the sine table's precision tips one over).
+    const int64_t t = ms % 3600000u;
+    sr_fixed_t s, c;
+    sr_maths_trig((sr_fixed_t)(t * SR_FLOAT_TO_FIXED(103.1324f) / 1000 % SR_FIXED_360), &s, &c);
+    const int32_t pitch = (-14 * SR_FIXED_1 + 20 * s) / SR_FIXED_1;
+    const int32_t yaw = (int32_t)((25000 + t * 25) / 1000 % 360);
+    sr_maths_trig((sr_fixed_t)(t * SR_FLOAT_TO_FIXED(80.2141f) / 1000 % SR_FIXED_360), &s, &c);
+    const int32_t roll = 10 * s / SR_FIXED_1;
 
     transform_identity(model);
     if (turn != NULL)
@@ -186,8 +192,7 @@ void test_3d_teapot_prepare(sr_backbuffer_t* backbuffer, uint32_t ms, const sr_f
     // The projection's centre is (half_width, half_height) in the backbuffer, so put it at the
     // viewport's centre, and scale x and y to a focal length of 240 / tan(30 degrees) pixels
     // (60 degrees across 480), halved for half.
-    const float focal = 240.0f / tanf(30.0f * 3.14159265f / 180.0f) / (float)scale;
-    const sr_fixed_t focal_fixed = (sr_fixed_t)(focal * (float)SR_FIXED_1);
+    const sr_fixed_t focal_fixed = SR_FLOAT_TO_FIXED(415.69219f) / scale; // 240 * sqrt(3)
     teapot_camera.half_width = SR_INT32_TO_FIXED(teapot_viewport[0]) + SR_INT32_TO_FIXED(w) / 2;
     teapot_camera.half_height = SR_INT32_TO_FIXED(teapot_viewport[1]) + SR_INT32_TO_FIXED(h) / 2;
     perspective_projection_init(&teapot_camera.projection, SR_INT32_TO_FIXED(60), SR_FIXED_1, TEAPOT_NEAR, TEAPOT_FAR);
