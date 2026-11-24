@@ -158,4 +158,5 @@ void test_fixed(void)
     failures += run_macro_side_effect_test();
 
     assert(failures == 0);
+    SR_UNUSED(failures);    // read only by the assert, which NDEBUG removes
 }
