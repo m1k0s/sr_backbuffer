@@ -1,24 +1,13 @@
 #include <Arduino.h>
+#include <stdlib.h>
 #include "lcd_display.h"
+#include "app.h"
 #include "platform.h"
 #include "config.h"
 
-/* Arduino entry points and ESP32 platform layer for the test app (src/app.cpp). */
-
-void platform_init(void)
-{
-    pinMode(PIN_BUTTON_1, INPUT_PULLUP);
-    pinMode(PIN_BUTTON_2, INPUT_PULLUP);
-
-    // For platform_log (the USB serial port). Add a delay to catch the first lines.
-    Serial.begin(115200);
-    // delay(3000);
-}
-
-sr_display_t* platform_display_create(sr_display_rotation_t rotation, sr_allocator_t allocator)
-{
-    return lcd_display_create(rotation, allocator);
-}
+/* Arduino entry points and ESP32 platform layer for an app (app.h; src/app.cpp is the test
+ * app). The display is the board's panel (lcd_display_create), which takes only the app's
+ * rotation and allocator from its configuration. */
 
 uint32_t platform_millis(void)
 {
@@ -130,12 +119,46 @@ const char* platform_clipboard_get(uint32_t* length)
     return NULL;
 }
 
+// The display's allocator unless the app gives one.
+static void* default_allocate(sr_handle_t data, size_t size)
+{
+    SR_UNUSED(data);
+    return malloc(size);
+}
+
+static void default_free(sr_handle_t data, void* p)
+{
+    SR_UNUSED(data);
+    free(p);
+}
+
 void setup()
 {
-    app_setup();
+    pinMode(PIN_BUTTON_1, INPUT_PULLUP);
+    pinMode(PIN_BUTTON_2, INPUT_PULLUP);
+
+    // For platform_log (the USB serial port). Add a delay to catch the first lines.
+    Serial.begin(115200);
+    // delay(3000);
+
+    app_config_t config;
+    config.title = "";
+    config.width = 0;                   // the panel's
+    config.height = 0;
+    config.rotation = sr_display_rotation_0;
+    config.band_rows = 0;               // LCD_BAND_ROWS
+    config.pixel_size = 1;
+    config.resize = APP_RESIZE_FIXED;
+    config.vsync = true;
+    config.allocator = { { NULL }, &default_allocate, &default_free };
+    app_configure(&config);
+
+    sr_display_t* display = lcd_display_create(config.rotation, config.allocator);
+    assert(display != NULL);
+    app_init(display);
 }
 
 void loop()
 {
-    app_loop();
+    app_frame();
 }

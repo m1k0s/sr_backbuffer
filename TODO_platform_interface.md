@@ -136,7 +136,7 @@ void app_frame(void) { update(); render(); }
 
 ## Order
 
-1. Split `app.h` from `platform.h`; move `SCREEN_BORDER` and the buttons' meanings into the test app; `app_configure`/`app_init`/`app_frame`/`app_cleanup`, the platform making the display. No new features: macOS and the boards only.
+1. **Done.** Split `app.h` from `platform.h`; move `SCREEN_BORDER` and the buttons' meanings into the test app; `app_configure`/`app_init`/`app_frame`/`app_cleanup`, the platform making the display. No new features: macOS and the boards only.
 2. `app_event` in place of `app_input_*` and `platform_button_pressed`, with the lifecycle events macOS has (resized, suspended, focus, quit requested) and `platform_quit`.
 3. The wider key set, `platform_screen`, the 64-bit clock.
 4. Files.

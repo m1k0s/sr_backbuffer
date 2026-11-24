@@ -10,5 +10,3 @@
 #define PIN_BUTTON_2          21
 #endif
 #define PIN_BAT_VOLT          4
-
-#define SCREEN_BORDER         16

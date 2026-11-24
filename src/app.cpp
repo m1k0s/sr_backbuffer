@@ -1,9 +1,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "app.h"
 #include "platform.h"
 #include "sr_backbuffer.h"
-#include "config.h"
 #include "fonts/free_mono_9pt_7b.h"
 #include "fonts/free_mono_12pt_7b.h"
 #include "fonts/free_sans_9pt_7b.h"
@@ -37,6 +37,44 @@
 // exchange rows and columns, so they stay portrait whatever it is.
 #ifndef DISPLAY_ROTATION
 #define DISPLAY_ROTATION 270
+#endif
+
+// The display the test app asks for (see app_config_t); each can also be set from the build
+// flags. A board's display is its panel, so only the rotation and the border apply there.
+// The backbuffer's size on a desktop, before the rotation (e.g. -DDISPLAY_WIDTH=240
+// -DDISPLAY_HEIGHT=536 for the T-Display-S3-AMOLED's).
+#ifndef DISPLAY_WIDTH
+#define DISPLAY_WIDTH 720
+#endif
+#ifndef DISPLAY_HEIGHT
+#define DISPLAY_HEIGHT (DISPLAY_WIDTH * 16 / 9)
+#endif
+// How many pixels wide the border around the scissor is (draw_border): 16 on the boards (in
+// platformio.ini), to keep the scene off the AMOLED panels' rounded corners.
+#ifndef DISPLAY_BORDER
+#define DISPLAY_BORDER 4
+#endif
+// How many screen pixels across each backbuffer pixel takes on a desktop, at the start: 2 is
+// one per point on a Retina screen (macOS's View menu, Command-1 to 4, changes it).
+#ifndef DISPLAY_PIXEL_SIZE
+#define DISPLAY_PIXEL_SIZE 2
+#endif
+// What resizing a desktop's window does: 0 (APP_RESIZE_FIXED) keeps the backbuffer's size,
+// 1 (APP_RESIZE_FOLLOW) gives it the window's.
+#ifndef DISPLAY_RESIZE
+#define DISPLAY_RESIZE 0
+#endif
+// 1: draw a frame per refresh of the screen (120 fps on a ProMotion display); 0: draw frames
+// as fast as they can be drawn, to see the true frame rate (desktop).
+#ifndef DISPLAY_VSYNC
+#define DISPLAY_VSYNC 1
+#endif
+// 0: a backbuffer that holds the whole frame; otherwise a banded display, drawn and sent in
+// bands of this many rows, as on a board whose frame doesn't fit in internal RAM, so that
+// record and replay run off the board (desktop: a board's driver picks its own,
+// LCD_BAND_ROWS).
+#ifndef DISPLAY_BAND_ROWS
+#define DISPLAY_BAND_ROWS 0
 #endif
 
 #if TEST_NUKLEAR
@@ -155,8 +193,8 @@ static void render_mesh_3d_counters(sr_backbuffer_t* backbuffer, const sr_font_t
         sr_font_text_size(font, (uint32_t)strlen(lines[i]), lines[i], &w, &h);
         if (w > width) { width = w; }
     }
-    const int32_t x = SCREEN_BORDER;
-    const int32_t y = SCREEN_BORDER;
+    const int32_t x = DISPLAY_BORDER;
+    const int32_t y = DISPLAY_BORDER;
     sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, x, y, (int16_t)(width + 4), (int16_t)(font->y_advance * count + 2), SR_PIXEL_BLACK);
     for (int32_t i = 0; i < count; ++i)
     {
@@ -169,7 +207,7 @@ static void render_mesh_3d_counters(sr_backbuffer_t* backbuffer, const sr_font_t
 
 const sr_font_t* font = proggy_clean_8pt_7b();
 const sr_display_rotation_t display_rotation = (sr_display_rotation_t)DISPLAY_ROTATION;
-// The colour around the scissor (SCREEN_BORDER pixels wide).
+// The colour around the scissor (DISPLAY_BORDER pixels wide).
 static const sr_pixel_t border_color = sr_pack_pixel(20, 24, 24);
 #if MESH_3D_PROFILE_COUNTERS
 // The last frame's counts, drawn in the next frame: a banded display draws a frame's
@@ -261,16 +299,26 @@ void state_interpolate(state_t* interpolated, const state_t* previous, const sta
 // window's can; see sr_display_resize, which resets the scissor).
 static void set_frame_scissor(sr_backbuffer_t* backbuffer)
 {
-    const int32_t border = SCREEN_BORDER;
+    const int32_t border = DISPLAY_BORDER;
     sr_scissor(backbuffer, border, border, backbuffer->width - 2 * border, backbuffer->height - 2 * border);
 }
 
-void app_setup(void)
+void app_configure(app_config_t* config)
 {
-    platform_init();
+    config->title = "Backbuffer";
+    config->width = DISPLAY_WIDTH;
+    config->height = DISPLAY_HEIGHT;
+    config->rotation = display_rotation;
+    config->band_rows = DISPLAY_BAND_ROWS;
+    config->pixel_size = DISPLAY_PIXEL_SIZE;
+    config->resize = DISPLAY_RESIZE ? APP_RESIZE_FOLLOW : APP_RESIZE_FIXED;
+    config->vsync = DISPLAY_VSYNC != 0;
+    config->allocator = allocator;
+}
 
-    display = platform_display_create(display_rotation, allocator);
-
+void app_init(sr_display_t* app_display)
+{
+    display = app_display;
     assert(display != NULL);
     sr_backbuffer_t* backbuffer = display->backbuffer;
 
@@ -304,7 +352,7 @@ void app_setup(void)
     test_fixed();
 }
 
-void app_teardown(void)
+void app_cleanup(void)
 {
 #if TEST_NUKLEAR
     test_nuklear_teardown();
@@ -312,7 +360,7 @@ void app_teardown(void)
 
     sr_backbuffer_destroy(pixmap);
     sr_backbuffer_destroy(bitmap);
-    sr_display_destroy(display);
+    display = nullptr;
 }
 
 static void update(state_t* state, uint32_t delta_ms)
@@ -504,8 +552,8 @@ static void render(const state_t* state, uint32_t delta_ms)
         sr_font_text_size(font, 6, buffer, &w, &h);
         // In the top right corner, inside the border, on a black box so that it can be read
         // over the scene (as the 3D counters are).
-        const int32_t x = backbuffer->width - SCREEN_BORDER - w - 4;
-        const int32_t y = SCREEN_BORDER;
+        const int32_t x = backbuffer->width - DISPLAY_BORDER - w - 4;
+        const int32_t y = DISPLAY_BORDER;
         sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, x, y, (int16_t)(w + 4), (int16_t)(h + 2), SR_PIXEL_BLACK);
         sr_draw_text(backbuffer, SR_CLIP_CHECKED_NONE, 6, buffer, (int16_t)(x + 2), (int16_t)(y + 1 + font->baseline), w, h, font, SR_PIXEL_YELLOW);
     }
@@ -513,12 +561,12 @@ static void render(const state_t* state, uint32_t delta_ms)
     sr_display_present(display);
 }
 
-void app_loop(void)
+void app_frame(void)
 {
     if (TEST_PERF)
     {
         // The perf suite only draws inside the scissor, so fill the border as render() does:
-        // nothing else does since app_setup stopped clearing the backbuffer.
+        // nothing else does since app_init stopped clearing the backbuffer.
         set_frame_scissor(display->backbuffer);
         draw_border(display->backbuffer);
         test_perf(display, bitmap, pixmap);
@@ -574,7 +622,7 @@ void app_loop(void)
 }
 
 // Input (see platform.h) goes to the Nuklear demo when it's on: it arrives between frames,
-// between input_begin, which app_setup and each frame call after building the demo, and
+// between input_begin, which app_init and each frame call after building the demo, and
 // nk_input_end, which each frame calls before building it. Without the demo nothing uses it.
 #if TEST_NUKLEAR
 static bool input_control = false;          // APP_KEY_CONTROL is down

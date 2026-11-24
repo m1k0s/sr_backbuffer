@@ -1,23 +1,27 @@
-// The macOS platform layer for the test app (src/app.cpp), on AppKit alone: the entry point
-// and its loop, a window whose view shows the display's frames, keyboard and mouse input, and
-// the buttons. The clock and the thread pool are platforms/posix/platform_posix.c's.
+// The macOS platform layer for an app (app.h; src/app.cpp is the test app), on AppKit alone:
+// the entry point and its loop, a window whose view shows the display's frames, keyboard and
+// mouse input, and the buttons. The clock and the thread pool are
+// platforms/posix/platform_posix.c's.
 //
-// main() runs the loop itself, as the ESP32's loop() does: it takes the events AppKit has
-// queued (with SCREEN_VSYNC, waiting until the view's display link has fired since the last
-// frame), then draws a frame with app_loop. The display (sr_display_create) sends each frame,
+// main() asks the app how it wants its display (app_configure), makes the window and the
+// display from that and gives it to the app (app_init), then runs the loop itself, as the
+// ESP32's loop() does: it takes the events AppKit has queued (with the config's vsync,
+// waiting until the view's display link has fired since the last frame), then has the app
+// draw a frame (app_frame). The display (sr_display_create) sends each frame,
 // or each band of it, into an IOSurface of 32-bit pixels (converted from 565 ones unless the
 // build is SR_PIXEL_888), and once its last row is in, a layer in the view shows that surface.
 // The surface goes to the window server as it is: a CGImage was copied when the layer was
 // given it, which took 2.6 ms of a frame on an M3 Pro (1280x720), against 0.45 ms to convert
 // it from 565.
 //
-// The pixel size (SCREEN_PIXEL_SIZE, then the View menu's Command-1 to 4) is how many screen
-// pixels across each backbuffer pixel takes. SCREEN_RESIZE picks what resizing the window does:
-// - SCREEN_RESIZE_FIXED: the backbuffer keeps its size, and the layer shows it at the largest
+// The pixel size (the config's, then the View menu's Command-1 to 4) is how many screen
+// pixels across each backbuffer pixel takes. The config's resize picks what resizing the window
+// does:
+// - APP_RESIZE_FIXED: the backbuffer keeps its size, and the layer shows it at the largest
 //   whole number of screen pixels per pixel that fits the window (or smoothly down, if even 1
 //   doesn't), centred, so its pixels are square and evenly sized; the pixel size sizes the
 //   window.
-// - SCREEN_RESIZE_FOLLOW: the backbuffer takes the window's size divided by the pixel size
+// - APP_RESIZE_FOLLOW: the backbuffer takes the window's size divided by the pixel size
 //   (sr_display_resize, between frames), shown at the pixel size; the pixel size changes the
 //   backbuffer's size, not the window's.
 #import <Cocoa/Cocoa.h>
@@ -25,11 +29,13 @@
 #import <QuartzCore/QuartzCore.h>
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
+#include "app.h"
 #include "platform.h"
 #include "config.h"
 
-static const bool vsync = SCREEN_VSYNC != 0;
-static const bool follow = SCREEN_RESIZE == SCREEN_RESIZE_FOLLOW;
+static bool vsync = true;               // the config's: wait for the display link before each frame
+static bool follow = false;             // the config's resize is APP_RESIZE_FOLLOW
 static bool quit_requested = false;     // the window was closed or the app told to quit
 static bool frame_due = false;          // the display link has fired since the last frame
 static bool buttons[PLATFORM_BUTTON_COUNT];
@@ -65,7 +71,7 @@ static void convert_row(uint32_t* out, const sr_pixel_t* in, uint32_t width)
 {
     uint32_t width;                     // the backbuffer's size
     uint32_t height;
-    uint32_t target_width;              // the size it should have (SCREEN_RESIZE_FOLLOW), from layoutImage
+    uint32_t target_width;              // the size it should have (APP_RESIZE_FOLLOW), from layoutImage
     uint32_t target_height;
     IOSurfaceRef surfaces[VIEW_SURFACES];
     uint32_t surface_width;             // the surfaces' size: at least the backbuffer's
@@ -80,6 +86,7 @@ static void convert_row(uint32_t* out, const sr_pixel_t* in, uint32_t width)
 @property (nonatomic, strong) CADisplayLink* display_link;
 - (void)applySize:(sr_display_t*)display;
 - (void)layoutImage;
+- (void)setPixelSize:(uint32_t)size;
 @end
 
 // The app's delegate, which turns closing the window or quitting into quit_requested, so
@@ -88,17 +95,17 @@ static void convert_row(uint32_t* out, const sr_pixel_t* in, uint32_t width)
 @end
 
 static AppDelegate* app_delegate = nil;
-static sr_display_t* app_display = NULL;   // the display platform_display_create made, and its view
+static sr_display_t* app_display = NULL;   // the display create_display made, and its view
 static BackbufferView* app_view = nil;
 
-// A frame: the display's new size first, if the window's has changed (SCREEN_RESIZE_FOLLOW).
+// A frame: the display's new size first, if the window's has changed (APP_RESIZE_FOLLOW).
 static void run_frame(void)
 {
     if (follow && app_display != NULL)
     {
         [app_view applySize:app_display];
     }
-    app_loop();
+    app_frame();
 }
 
 // Ends main()'s wait for events (see pump_events) with an event that only does that.
@@ -187,7 +194,7 @@ static void wake_main_loop(void)
     target_height = h;
     [self createSurfacesWidth:w height:h];
 
-    pixel_size = SCREEN_PIXEL_SIZE;
+    pixel_size = MACOS_DEFAULT_PIXEL_SIZE;   // create_display sets the config's
 
     self.wantsLayer = YES;
     self.layerContentsRedrawPolicy = NSViewLayerContentsRedrawNever;
@@ -214,9 +221,9 @@ static void wake_main_loop(void)
     return window != nil && ((window.styleMask & NSWindowStyleMaskFullScreen) != 0 || window.isZoomed);
 }
 
-// Places the image. SCREEN_RESIZE_FIXED: the backbuffer at the largest whole number of screen
+// Places the image. APP_RESIZE_FIXED: the backbuffer at the largest whole number of screen
 // pixels per pixel that fits the view (no more than the pixel size while the window fills the
-// screen), or if 1 doesn't, as large as fits. SCREEN_RESIZE_FOLLOW:
+// screen), or if 1 doesn't, as large as fits. APP_RESIZE_FOLLOW:
 // the backbuffer the size that fits the view at the pixel size (see applySize), at the pixel
 // size. Either way, centred on whole screen pixels.
 - (void)layoutImage
@@ -283,7 +290,14 @@ static void wake_main_loop(void)
     [window setFrame:[window constrainFrameRect:[window frameRectForContentRect:content] toScreen:window.screen] display:YES];
 }
 
-// The View menu's pixel sizes (see create_menu), by their tags. With SCREEN_RESIZE_FIXED this
+// The pixel size to start with (create_display), before the window is sized for it.
+- (void)setPixelSize:(uint32_t)size
+{
+    pixel_size = size;
+    [self layoutImage];
+}
+
+// The View menu's pixel sizes (see create_menu), by their tags. With APP_RESIZE_FIXED this
 // sizes the window for the pixel size, unless the window fills the screen: that it keeps, and
 // shows the image at the pixel size (or less, if that doesn't fit), centred.
 - (void)choosePixelSize:(NSMenuItem*)item
@@ -343,7 +357,7 @@ static void wake_main_loop(void)
     frame_started = false;
 }
 
-// SCREEN_RESIZE_FOLLOW: gives the display the size layoutImage worked out, if it has changed,
+// APP_RESIZE_FOLLOW: gives the display the size layoutImage worked out, if it has changed,
 // between frames. The surfaces only grow, to the next multiple of 256 pixels each way, so that
 // dragging the window's edge only makes new ones now and then; the layer shows the part of
 // them the frame is in.
@@ -615,17 +629,12 @@ static void display_destroy(sr_display_t* display)
     app_view = nil;
 }
 
-// Platform
-
-void platform_init(void)
+// Makes the window, its view and the display, from the app's config.
+static sr_display_t* create_display(const app_config_t* config)
 {
-}
-
-sr_display_t* platform_display_create(sr_display_rotation_t rotation, sr_allocator_t allocator)
-{
-    uint32_t width = SCREEN_WIDTH;
-    uint32_t height = SCREEN_HEIGHT;
-    if (rotation == sr_display_rotation_90 || rotation == sr_display_rotation_270)
+    uint32_t width = config->width;
+    uint32_t height = config->height;
+    if (config->rotation == sr_display_rotation_90 || config->rotation == sr_display_rotation_270)
     {
         const uint32_t w = width;
         width = height;
@@ -634,6 +643,7 @@ sr_display_t* platform_display_create(sr_display_rotation_t rotation, sr_allocat
 
     BackbufferView* view = [[BackbufferView alloc] initWithWidth:width height:height];
     assert(view != nil);
+    [view setPixelSize:config->pixel_size];
 
     const NSSize size = [view contentSize];
     NSWindow* window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, size.width, size.height)
@@ -641,9 +651,9 @@ sr_display_t* platform_display_create(sr_display_rotation_t rotation, sr_allocat
                                                      backing:NSBackingStoreBuffered
                                                        defer:NO];
     window.releasedWhenClosed = NO;
-    window.title = @SCREEN_NAME;
+    window.title = [NSString stringWithUTF8String:config->title];
     window.contentView = view;
-    // Down to half a screen pixel per backbuffer pixel, or with SCREEN_RESIZE_FOLLOW, 160x120
+    // Down to half a screen pixel per backbuffer pixel, or with APP_RESIZE_FOLLOW, 160x120
     // points.
     window.contentMinSize = follow ? NSMakeSize(160, 120) : NSMakeSize(width * 0.5 / window.backingScaleFactor, height * 0.5 / window.backingScaleFactor);
     window.acceptsMouseMovedEvents = YES;
@@ -656,14 +666,16 @@ sr_display_t* platform_display_create(sr_display_rotation_t rotation, sr_allocat
     view.display_link = [view displayLinkWithTarget:app_delegate selector:@selector(tick:)];
     [view.display_link addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
 
-    sr_display_t* display = sr_display_create((uint16_t)width, (uint16_t)height, SCREEN_BAND_ROWS, allocator, &display_destroy, &display_send, NULL, allocator);
+    sr_display_t* display = sr_display_create((uint16_t)width, (uint16_t)height, config->band_rows, config->allocator, &display_destroy, &display_send, NULL, config->allocator);
     assert(display != NULL);
     display->data.ptr = (__bridge_retained void*)view;
-    display->rotation = rotation;
+    display->rotation = config->rotation;
     app_display = display;
     app_view = view;
     return display;
 }
+
+// Platform
 
 void platform_log(const char* text)
 {
@@ -690,7 +702,7 @@ void platform_clipboard_set(const char* text, uint32_t length)
 }
 
 // The text is the autoreleased string's, which lives until main()'s loop empties its pool
-// after app_loop returns.
+// after app_frame returns.
 const char* platform_clipboard_get(uint32_t* length)
 {
     assert(length != NULL);
@@ -708,7 +720,7 @@ const char* platform_clipboard_get(uint32_t* length)
 // Entry point
 
 // Hands the events AppKit has queued to their windows (and so to the view's input). With
-// SCREEN_VSYNC it first waits until the display link has fired since the last frame.
+// the config's vsync it first waits until the display link has fired since the last frame.
 static void pump_events(void)
 {
     for (;;)
@@ -729,14 +741,14 @@ static void pump_events(void)
 
 // The menu bar: the app's menu, with Quit, and View, with the pixel sizes (which go to the
 // view, as the first responder).
-static void create_menu(void)
+static void create_menu(const char* title)
 {
     NSMenu* bar = [[NSMenu alloc] init];
 
     NSMenuItem* app_item = [[NSMenuItem alloc] init];
     [bar addItem:app_item];
     NSMenu* app_menu = [[NSMenu alloc] init];
-    [app_menu addItemWithTitle:@"Quit " SCREEN_NAME action:@selector(terminate:) keyEquivalent:@"q"];
+    [app_menu addItemWithTitle:[NSString stringWithFormat:@"Quit %s", title] action:@selector(terminate:) keyEquivalent:@"q"];
     app_item.submenu = app_menu;
 
     NSMenuItem* view_item = [[NSMenuItem alloc] init];
@@ -752,6 +764,19 @@ static void create_menu(void)
     NSApp.mainMenu = bar;
 }
 
+// The display's allocator unless the app gives one.
+static void* default_allocate(sr_handle_t data, size_t size)
+{
+    SR_UNUSED(data);
+    return malloc(size);
+}
+
+static void default_free(sr_handle_t data, void* p)
+{
+    SR_UNUSED(data);
+    free(p);
+}
+
 int main(int argc, const char* argv[])
 {
     SR_UNUSED(argc);
@@ -763,10 +788,27 @@ int main(int argc, const char* argv[])
         app_delegate = [[AppDelegate alloc] init];
         NSApp.delegate = app_delegate;
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
-        create_menu();
+
+        app_config_t config;
+        config.title = [NSProcessInfo processInfo].processName.UTF8String;
+        config.width = MACOS_DEFAULT_WIDTH;
+        config.height = MACOS_DEFAULT_HEIGHT;
+        config.rotation = sr_display_rotation_0;
+        config.band_rows = 0;
+        config.pixel_size = MACOS_DEFAULT_PIXEL_SIZE;
+        config.resize = APP_RESIZE_FIXED;
+        config.vsync = true;
+        config.allocator = (sr_allocator_t){ .data = { .ptr = NULL }, .allocate = &default_allocate, .free = &default_free };
+        app_configure(&config);
+        assert(config.pixel_size >= 1);
+        vsync = config.vsync;
+        follow = config.resize == APP_RESIZE_FOLLOW;
+
+        create_menu(config.title);
         [NSApp finishLaunching];
 
-        app_setup();
+        sr_display_t* display = create_display(&config);
+        app_init(display);
         [NSApp activate];
 
         while (!quit_requested)
@@ -781,7 +823,8 @@ int main(int argc, const char* argv[])
             }
         }
 
-        app_teardown();
+        app_cleanup();
+        sr_display_destroy(display);
     }
     return 0;
 }
