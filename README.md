@@ -17,7 +17,7 @@ The same library and test app run on three platforms:
 
 - **ESP32-S3** (`platforms/esp32`): the primary target. PlatformIO + Arduino, with board
   environments `T-Display-S3`, `T-Display-S3-AMOLED-touch`, `-V1` and `-V2` (revisions of the
-  T-Display-S3-AMOLED, built the same for now; V1 and V2 not yet tried),
+  T-Display-S3-AMOLED, built the same for now; V2, a newer layout, not yet tried),
   `Waveshare-S3-Touch-AMOLED-V1` and
   `Waveshare-S3-Touch-AMOLED-V2` (not yet tried on a board).
   `platformio.ini` is at the repo root, so open the root folder with
