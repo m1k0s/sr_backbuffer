@@ -304,6 +304,10 @@ void setup()
 
     // For platform_log (the USB serial port). Add a delay to catch the first lines.
     Serial.begin(115200);
+    // Drop what doesn't fit rather than wait for a host that isn't reading: the USB port
+    // waits 100 ms a try, up to 20 tries a write, which stalled every frame of a touch (the
+    // core logs each I2C read at the verbose level).
+    Serial.setTxTimeoutMs(0);
     // delay(3000);
 
     app_config_t config;
