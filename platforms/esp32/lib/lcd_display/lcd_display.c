@@ -60,21 +60,18 @@ sr_display_t* lcd_display_create(sr_display_rotation_t rotation, sr_allocator_t 
 {
     lcd_init();
 
+    // The rotation the panel gives, which can differ from the one asked for (the
+    // SH8601's turns 90 and 270 degrees into 0 and 180).
+    static const sr_display_rotation_t rotations[] = { sr_display_rotation_0, sr_display_rotation_90, sr_display_rotation_180, sr_display_rotation_270 };
     uint16_t width;
     uint16_t height;
-    switch (rotation)
-    {
-        case sr_display_rotation_90: lcd_set_rotation(LCD_ROTATION_90, &width, &height); break;
-        case sr_display_rotation_180: lcd_set_rotation(LCD_ROTATION_180, &width, &height); break;
-        case sr_display_rotation_270: lcd_set_rotation(LCD_ROTATION_270, &width, &height); break;
-        default /* sr_display_rotation_0 */: lcd_set_rotation(LCD_ROTATION_0, &width, &height); break;
-    }
+    const lcd_rotation_t given = lcd_set_rotation((lcd_rotation_t)(((uint32_t)rotation / 90) & 3), &width, &height);
 
     sr_display_t* display = sr_display_create(width, height, LCD_BAND_ROWS, dma_allocator, &lcd_display_destroy, &lcd_display_send, &lcd_display_wait, allocator);
     if (display == NULL)
     {
         return NULL;
     }
-    display->rotation = rotation;
+    display->rotation = rotations[given];
     return display;
 }

@@ -157,7 +157,7 @@ void lcd_init(void)
 // (0x20) is ignored, and the controller's memory is wider than the panel, so a landscape
 // frame comes out untransposed with its right-hand columns cut off. Landscape needs rotating
 // in software.
-void lcd_set_rotation(lcd_rotation_t r, uint16_t *width, uint16_t *height)
+lcd_rotation_t lcd_set_rotation(lcd_rotation_t r, uint16_t *width, uint16_t *height)
 {
     static const uint8_t madctl[] = {0x00, 0x00, 0x07, 0x07};
     const uint32_t rotation = r & 3;
@@ -171,6 +171,7 @@ void lcd_set_rotation(lcd_rotation_t r, uint16_t *width, uint16_t *height)
     {
         *height = LCD_HEIGHT;
     }
+    return (rotation & 2) != 0 ? LCD_ROTATION_180 : LCD_ROTATION_0;
 }
 
 void lcd_address_set(uint16_t x1, uint16_t y1, uint16_t x2, uint16_t y2)

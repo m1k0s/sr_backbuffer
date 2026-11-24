@@ -194,7 +194,7 @@ void lcd_init(void)
     ESP_ERROR_CHECK(gpio_set_level(LCD_BACKLIGHT_GPIO, 1));
 }
 
-void lcd_set_rotation(lcd_rotation_t r, uint16_t *width, uint16_t *height)
+lcd_rotation_t lcd_set_rotation(lcd_rotation_t r, uint16_t *width, uint16_t *height)
 {
     uint8_t madctl = 0;
     switch (r & 3)
@@ -222,6 +222,7 @@ void lcd_set_rotation(lcd_rotation_t r, uint16_t *width, uint16_t *height)
     {
         *height = s_exchanged ? LCD_WIDTH : LCD_HEIGHT;
     }
+    return (lcd_rotation_t)(r & 3);
 }
 
 void lcd_address_set(uint16_t x1, uint16_t y1, uint16_t x2, uint16_t y2)

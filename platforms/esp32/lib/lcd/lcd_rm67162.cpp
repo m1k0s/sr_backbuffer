@@ -138,7 +138,7 @@ void lcd_init(void)
     }
 }
 
-void lcd_set_rotation(lcd_rotation_t r, uint16_t *width, uint16_t *height)
+lcd_rotation_t lcd_set_rotation(lcd_rotation_t r, uint16_t *width, uint16_t *height)
 {
     uint8_t data = LCD_MAD_RGB;
 
@@ -166,6 +166,7 @@ void lcd_set_rotation(lcd_rotation_t r, uint16_t *width, uint16_t *height)
     }
 
     lcd_send_cmd(LCD_MADCTL, &data, 1);
+    return (lcd_rotation_t)(r & 3);
 }
 
 void lcd_address_set(uint16_t x1, uint16_t y1, uint16_t x2, uint16_t y2)

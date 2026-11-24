@@ -14,7 +14,9 @@ typedef enum {
 } lcd_rotation_t;
 
 void lcd_init(void);
-void lcd_set_rotation(lcd_rotation_t r, uint16_t *width, uint16_t *height);
+// Turns the panel's picture by r, or the nearest the panel can (see the driver), and returns
+// the rotation it gave, with the picture's size in width and height (either can be NULL).
+lcd_rotation_t lcd_set_rotation(lcd_rotation_t r, uint16_t *width, uint16_t *height);
 void lcd_address_set(uint16_t x1, uint16_t y1, uint16_t x2, uint16_t y2);
 void lcd_push_colors(uint16_t *data, uint32_t len);
 // Starts sending the pixels and returns while they are still being sent from data, which
