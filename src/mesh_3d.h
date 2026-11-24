@@ -129,13 +129,12 @@ extern "C" {
 
 /**
  *  How much of a mesh prepare_meshes() gives each thread: a mesh that costs at least twice
- *  this (its positions plus its strips' vertices) and more than the other meshes prepared
- *  with it together is split into parts of about this cost, up to MESH_3D_SPLIT_PARTS of
- *  them, which the job runner's threads prepare at the same time. 0 never splits a mesh.
- *  Default: 512.
+ *  this (its positions plus its strips' vertices) is split into parts of about this cost, up
+ *  to MESH_3D_SPLIT_PARTS of them, which the job runner's threads prepare at the same time,
+ *  so that equal meshes share the threads evenly too. 0 never splits a mesh. Default: 256.
  */
 #ifndef MESH_3D_SPLIT_COST
-#define MESH_3D_SPLIT_COST 512
+#define MESH_3D_SPLIT_COST 256
 #endif
 
 /**
@@ -3886,15 +3885,16 @@ static uint32_t prepare_meshes_cost(const mesh_t* mesh)
     return cost;
 }
 
-// How many parts prepare_meshes splits a mesh of the given cost into, when the other meshes
-// it prepares with it cost others: one for every MESH_3D_SPLIT_COST, up to
-// MESH_3D_SPLIT_PARTS, or 1 (not split) below twice that cost. A mesh that costs no more than
-// the others together isn't split either: on two threads, one can prepare it while the other
-// prepares them, and splitting it would only add its overhead (test_3d_scene, whose Crash is
-// about half its cost, prepared 6% slower on the ESP32 with Crash split).
-static uint32_t prepare_meshes_parts(uint32_t cost, uint32_t others)
+// How many parts prepare_meshes splits a mesh of the given cost into: one for every
+// MESH_3D_SPLIT_COST, up to MESH_3D_SPLIT_PARTS, or 1 (not split) below twice that cost. A
+// mesh that costs no more than the others prepared with it together was once left whole, as
+// on two threads one could prepare it while the other prepared them; but then three equal
+// meshes went to two threads whole, one taking two of them. On the ESP32, splitting each of
+// test_3d_shading's three teapots made its prepare 11% faster on both cores (21.4 to 18.9 ms),
+// while splitting test_3d_scene's Crash, about half that scene's cost, made its prepare 4%
+// slower (5.9 to 6.1 ms), hidden behind the send.
+static uint32_t prepare_meshes_parts(uint32_t cost)
 {
-    if (cost <= others) { return 1; }
     uint32_t parts = MESH_3D_SPLIT_COST > 0 ? cost / MESH_3D_SPLIT_COST : 1;
     if (parts > MESH_3D_SPLIT_PARTS) { parts = MESH_3D_SPLIT_PARTS; }
     return parts >= 2 ? parts : 1;
@@ -3989,17 +3989,14 @@ void prepare_meshes(triangle_list_t* list, sr_backbuffer_t* backbuffer, z_buffer
         return;
     }
 
-    // Which meshes are split (one that costs more than the others together, of which there is
-    // at most one, so that it doesn't keep one thread busy while the others run out of work)
-    // and into how many parts, each of which takes a segment and a job.
-    uint32_t total_cost = 0;
-    for (uint32_t i = 0; i < count; ++i) { total_cost += prepare_meshes_cost(instances[i].mesh); }
+    // Which meshes are split (the big ones, so that none keeps one thread busy while the others
+    // run out of work) and into how many parts, each of which takes a segment and a job.
     uint32_t split_count = 0;
     uint32_t split_parts = 0;
     for (uint32_t i = 0; i < count; ++i)
     {
         const uint32_t mesh_cost = prepare_meshes_cost(instances[i].mesh);
-        const uint32_t parts = prepare_meshes_parts(mesh_cost, total_cost - mesh_cost);
+        const uint32_t parts = prepare_meshes_parts(mesh_cost);
         if (parts > 1)
         {
             ++split_count;
@@ -4051,7 +4048,7 @@ void prepare_meshes(triangle_list_t* list, sr_backbuffer_t* backbuffer, z_buffer
     {
         const mesh_t* mesh = instances[i].mesh;
         const uint32_t mesh_cost = prepare_meshes_cost(mesh);
-        const uint32_t parts = prepare_meshes_parts(mesh_cost, total_cost - mesh_cost);
+        const uint32_t parts = prepare_meshes_parts(mesh_cost);
         segment_of[i] = segment;
         uint32_t codes[MESH_3D_SPLIT_PARTS];
         uint32_t costs[MESH_3D_SPLIT_PARTS];
