@@ -1,20 +1,30 @@
 #!/bin/sh
-# Builds the Linux app: platforms/linux/build.sh [debug|release] (release by default) makes
-# platforms/linux/build/<configuration>/backbuffer. Needs a C and C++ compiler and the X11
-# headers (libx11-dev, libxext-dev for MIT-SHM); with libxrender-dev the frame is scaled on
+# Builds the Linux app:
+#   platforms/linux/build.sh [debug|release] [compiler flags...]
+# (release by default) makes platforms/linux/build/<configuration>/backbuffer. Flags after the
+# configuration (defines, say: -DTEST_NUKLEAR=1 -DSR_PIXEL_888) are added to CFLAGS, which can
+# also be set in the environment; anything else is an error. Needs a C and C++ compiler and the
+# X11 headers (libx11-dev, libxext-dev for MIT-SHM); with libxrender-dev the frame is scaled on
 # the X server (LINUX_XRENDER), without it (or with LINUX_XRENDER=0 in the environment) on
-# the CPU. Extra flags (defines, say) can be passed in CFLAGS, e.g.
-# CFLAGS="-DSR_PIXEL_888 -DTEST_NUKLEAR=1".
+# the CPU. Every build compiles every source, so a build with other flags replaces the last.
 set -e
 
+usage="usage: $0 [debug|release] [compiler flags, e.g. -DTEST_NUKLEAR=1 ...]"
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
 configuration=${1:-release}
 case $configuration in
     debug) optimise="-O0 -g -DDEBUG=1" ;;
     release) optimise="-O3 -DNDEBUG=1" ;;
-    *) echo "usage: $0 [debug|release]" >&2; exit 1 ;;
+    *) echo "$usage" >&2; exit 1 ;;
 esac
+[ $# -gt 0 ] && shift
+for flag in "$@"; do
+    case $flag in
+        -*) CFLAGS="$CFLAGS $flag" ;;
+        *) echo "$0: not a compiler flag: $flag" >&2; echo "$usage" >&2; exit 1 ;;
+    esac
+done
 out=$here/build/$configuration
 mkdir -p "$out"
 
