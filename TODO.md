@@ -34,6 +34,7 @@ Platforms and builds:
 - **DONE** Drop SDL on macOS: `platforms/macos`, AppKit in one Objective-C file (`main_macos.m`: `main()` runs the loop, taking AppKit's events, waiting for the view's display link with `SCREEN_VSYNC`; the window's view shows each frame as an `IOSurface`, converted from 565 unless the build is `SR_PIXEL_888`; `NSEvent` input). The Xcode project stays for the signing (renamed `backbuffer`). The clock and thread pool are `platforms/posix/platform_posix.c`, which the coverage driver builds too. Platforms pass input to the app (`app_input_key`, `_text`, `_mouse_move`, `_mouse_button`, `_scroll` in `platform.h`), which feeds Nuklear itself; `app_nuklear_context` is gone. A `CGImage` as the layer's contents was copied on every commit (2.6 ms a 1280x720 frame on an M3 Pro); an `IOSurface` isn't (27 us), so the conversion from 565 (0.3-0.45 ms) is what a present costs. Four surfaces, as with three the window server was still holding every free one at the start of 15% of uncapped frames. The Release app uncapped draws the default scenes at about 560 fps against SDL's 260-300, and 120 fps (the refresh) with vsync at 37% of a core. `SCREEN_VSYNC` stays: it's one wait. `external/SDL2-2.30.6` is gone.
 - **DONE** macOS fixed-size resizing: the backbuffer keeps its size and is shown at the largest whole number of screen pixels per pixel that fits the window, centred with black bars (smoothly scaled down below one), so pixels stay square and even. `SCREEN_PIXEL_SIZE` (2 by default: a pixel per point on Retina) sizes the window at start, and View's Command-1 to 4 resize it; the window can shrink to half a screen pixel per pixel.
 - **DONE** macOS follow-size resizing (`SCREEN_RESIZE_FOLLOW`): the backbuffer takes the window's size divided by the pixel size. `sr_display_resize(display, width, height)` (public: between frames, keeping `display->backbuffer`'s pointer, buffers growing to the larger of what's needed and twice what they had and kept, the scissor reset, a failed allocation leaving the display as it was), called by the platform before the next frame; `render()` sets its scissor every frame; the scenes that keep a z-buffer remake it when the size changes. Checked offscreen (ASan and UBSan, three pixel formats): frames drawn into a display resized between frames, whole-frame and banded with 37- and 64-row bands, growing, shrinking and shorter than a band, are identical to those of a display created at that size, and a failed allocation at each step leaves the display as it was. The coverage driver resizes displays too.
+- **TODO** The platform interface as a base for other apps and for iOS and Android, as designed in the platform interface section below: `app.h` (configure, init with the display, frame, events, cleanup) apart from `platform.h`, the platform making the display, lifecycle and touch events, the test app's settings out of the platforms, screen metrics, files. Its order puts it before the Linux and Windows builds, which can then be written against it.
 - **TODO** Linux and Windows builds, native as the macOS one is, so that the desktop builds need nothing beyond the operating system. Linux: Xlib directly (MIT-SHM for the blit), reusing libximage's code; Wayland desktops run it through XWayland. X11 has no vsync for a blit, so pace frames with a timer. Windows: Win32 directly (`StretchDIBits` scales and also takes 565 pixels, with `BI_BITFIELDS`). With `SR_PIXEL_888` (each pixel 0x00RRGGBB, the 32-bit layout both take: X11's TrueColor visuals and a 32-bit DIB), the backbuffer goes to the window as it is; the 565 formats need converting on X11 (Win32 takes 565). Win32 scales the image for high-DPI screens itself; on X11 draw at the window's size (or use XRender to scale). Linux builds `platforms/posix/platform_posix.c` (its `sem_t` branch is untried); Windows has its own on Win32 threads. Each turns its events into the `app_input_*` calls. Both build with plain scripts that run the compiler and linker over the files (`build.sh` with `cc`, `build.bat` with `cl`). An iOS layer could reuse most of `main_macos.m`'s view.
 - **TODO** Portability for MSVC: wrappers for `__builtin_clz`, `__builtin_clzll`, `__builtin_ctz`, `__builtin_popcount` and `__builtin_bswap16`; and for `__attribute__` in `SR_HOT`, `SR_NOINLINE` and the `mesh_3d` inline shims.
 - **TODO** Make every listed board work or drop it: `T-Display-S3` works; `Waveshare-S3-Touch-AMOLED-V1` works; `Waveshare-S3-Touch-AMOLED-V2` builds but hasn't been tried.
@@ -50,6 +51,155 @@ Tests, examples and documentation:
 - **TODO** Update `README.md`: features, platforms, building, the licence and credits; and a screenshot that shows the 3D scene (the current one is a 4.4 MB animated WebP of the 2D scenes).
 - **TODO** Copy the current `MeshExporter.cs` into the Unity project (see build and tooling).
 - **TODO** Decide which working files to publish: `.zed/`, `CLAUDE.md`, `AGENTS.md` and this file (or turn it into a roadmap and GitHub issues). Add a `CONTRIBUTING.md`.
+
+## Platform interface (design)
+
+A design, not built yet (see the 1.0 item). The aim: the platform layers become a base for any app on the library, on a desktop, a board or a phone (iOS, Android), rather than the test app's harness. `sokol_app.h` arrived at much the same shape (a description of the app, then init, frame, event and cleanup callbacks), which is some evidence it holds up.
+
+What's wrong with `platform.h` today, for that:
+
+- The test app shows through. `app.cpp` includes the platform's `config.h` for `SCREEN_BORDER`; `platform.h` documents what the five buttons do in the test app; the Mac layer fixes the arrow keys and space as those buttons, the window's title and the View menu.
+- There's no lifecycle. The display is made once, inside `app_setup`, at a size the platform picks; nothing says the app is going to the background, coming back, losing focus or short of memory, or that the platform wants to quit. On Android the window's surface is destroyed when the app goes to the background and made again (maybe another size) when it returns, and on iOS and Android the surface only exists some time after launch.
+- Input is a desktop's: no touch, no way to show a phone's keyboard, no Escape, space, digits or function keys, and buttons are a second input path of their own (`platform_button_pressed`, polled).
+- The app learns nothing about the screen beyond the backbuffer's size: not the scale, not the safe area (a phone's notch and rounded corners), not the orientation, which is fixed when the display is made.
+- No files: assets are compiled in, and nothing can be read or saved at run time.
+- The app can't ask the platform for anything: to quit, to show the keyboard.
+
+### The end state
+
+Two headers: `app.h`, what an app provides (the platform calls it), and `platform.h`, what a platform provides (the app calls it). Every call goes the same way on every platform, all on one thread (the platform's main or UI thread, or its frame thread on Android).
+
+The app (`app.h`):
+
+```c
+// Called first, before anything else: the platform has filled in its defaults, the app
+// changes what it wants. Nothing else of the platform's can be called yet.
+void app_configure(app_config_t* config);
+
+// Called once, with the app's display, which it keeps until app_cleanup: the platform makes it
+// from the config. Its size can change between frames (APP_EVENT_RESIZED), and on a phone it
+// can be made at a provisional size before the screen's surface exists (resized before the
+// first frame).
+void app_init(sr_display_t* display);
+
+// Draw a frame and present it. Only called while the app is visible: not between
+// APP_EVENT_SUSPENDED and APP_EVENT_RESUMED.
+void app_frame(void);
+
+// Everything else that happens, between frames, in order.
+void app_event(const app_event_t* event);
+
+// Called last; the display is destroyed after it returns.
+void app_cleanup(void);
+
+typedef struct
+{
+    const char* title;                  // the window's title (desktop)
+    uint16_t width, height;             // the backbuffer's starting size (desktop; a board's and a phone's come from the screen)
+    sr_display_rotation_t rotation;
+    uint16_t band_rows;                 // 0: whole frame; otherwise banded (desktop, to try banding: a board's driver picks its own, as LCD_BAND_ROWS does)
+    uint32_t pixel_size;                // screen pixels per backbuffer pixel (desktop, phone)
+    app_resize_t resize;                // APP_RESIZE_FIXED or APP_RESIZE_FOLLOW (desktop); a phone's is FOLLOW
+    bool vsync;
+    sr_allocator_t allocator;           // for the display, and anything the platform allocates for the app
+} app_config_t;
+```
+
+The events (`app_event_t`: a type and a union of what each carries, so that new types don't change any call):
+
+- Lifecycle: `APP_EVENT_RESIZED` (the backbuffer's new size, and the screen's metrics), `APP_EVENT_SUSPENDED` (to the background, minimised, or the surface gone: no frames until RESUMED; save what must survive, as a phone may end the app without another call), `APP_EVENT_RESUMED`, `APP_EVENT_FOCUSED`, `APP_EVENT_UNFOCUSED` (release held keys), `APP_EVENT_LOW_MEMORY`, `APP_EVENT_QUIT_REQUESTED` (the window's close button, Command-Q; the app quits with `platform_quit`, or carries on).
+- Keys: `APP_EVENT_KEY_DOWN` (with `repeat`), `APP_EVENT_KEY_UP`, `APP_EVENT_TEXT` (a code point, composed by the platform's input method). `app_key_t` grows to Escape, space, digits, F1 to F12, Alt/Option, and `APP_KEY_BUTTON_1` to `_4` for a board's buttons, which become key events like any other (the platform polls the pins and reports changes), so `platform_button_pressed` goes and the app keeps its own key state.
+- Mouse: `APP_EVENT_MOUSE_MOVE`, `_DOWN`, `_UP` (button, click count), `APP_EVENT_SCROLL`.
+- Touch: `APP_EVENT_TOUCH_BEGAN`, `_MOVED`, `_ENDED`, `_CANCELLED`, each with the touches that changed (an id per finger, kept while it's down, and its position).
+- Every position is in backbuffer pixels.
+
+The platform (`platform.h`), what it keeps and what it gains:
+
+- Kept: `platform_micros`, `platform_millis`, `platform_log`, `platform_thread_count`, `platform_run_parallel`, `platform_clipboard_set`/`_get`. Gone: `platform_init`, `platform_display_create`, `platform_button_pressed` (the platform makes the display; buttons are keys).
+- `platform_quit()`: ends the app after this frame (app_cleanup, then the process). Ignored on iOS, which doesn't let apps quit.
+- `platform_text_input(bool on, int16_t x, int16_t y, uint16_t w, uint16_t h)`: shows or hides a phone's keyboard, keeping the text field (in backbuffer pixels) in sight; on a desktop it only turns `APP_EVENT_TEXT` on and off. An app calls it when a field gains or loses focus (Nuklear's `nk_edit_*` return `NK_EDIT_ACTIVATED` and `NK_EDIT_DEACTIVATED`).
+- `platform_screen(app_screen_t* screen)`: the screen's metrics now (also in `APP_EVENT_RESIZED`): screen pixels per backbuffer pixel, the safe area (insets from each edge, in backbuffer pixels: zero on a desktop), and the orientation.
+- `platform_file_read(app_files_t where, const char* name, sr_allocator_t allocator, uint32_t* size)` and `platform_file_write(where, name, data, size)`: whole files, `APP_FILES_RESOURCES` (read only: the app's bundle on macOS and iOS, its APK's assets on Android, the folder next to the program on Linux and Windows, a flash file system or nothing on a board) and `APP_FILES_DATA` (the app's own writable folder). Whole files work the same everywhere, APK assets included, which `fopen` doesn't.
+- A 64-bit microsecond clock (`platform_micros` wraps every 71 minutes), so that timing code needn't care.
+
+Each platform's `config.h` keeps only what is the platform's (a board's pins and panel, the Mac's starting pixel size if the app doesn't set one); `SCREEN_BORDER` and the buttons' meanings move into the test app.
+
+### Usage, before and after
+
+The test app today, and what the platform does:
+
+```cpp
+// platform (main_macos.m, main_esp32.cpp)
+app_setup();                                    // calls platform_init, platform_display_create
+for (;;) { pump events into app_input_*(); app_loop(); }
+app_teardown();
+
+// app.cpp
+void app_setup(void)
+{
+    platform_init();
+    display = platform_display_create(rotation, allocator);
+    ...
+}
+void app_loop(void)
+{
+    if (platform_button_pressed(0)) ...         // polled, with its meaning documented in platform.h
+    render();                                   // SCREEN_BORDER from the platform's config.h
+}
+void app_input_key(app_key_t key, bool down) { /* to Nuklear */ }
+```
+
+After:
+
+```cpp
+// platform: owns the order of calls; an app never calls them
+app_configure(&config);
+display = sr_display_create(... from config and the screen ...);
+app_init(display);
+// then, per platform: its own loop (macOS, a board), CADisplayLink (iOS), Choreographer (Android)
+app_event(&event) ...;                          // between frames
+app_frame();                                    // while visible
+app_cleanup();
+sr_display_destroy(display);
+
+// app.cpp
+#define APP_BORDER 4                            // the test app's own
+void app_configure(app_config_t* config) { config->title = "Backbuffer"; config->rotation = sr_display_rotation_270; }
+void app_init(sr_display_t* d) { display = d; ... }
+void app_event(const app_event_t* e)
+{
+    switch (e->type)
+    {
+    case APP_EVENT_KEY_DOWN: case APP_EVENT_KEY_UP: keys[e->key.key] = e->type == APP_EVENT_KEY_DOWN; break;   // buttons too
+    case APP_EVENT_SUSPENDED: save_state(); break;
+    case APP_EVENT_QUIT_REQUESTED: platform_quit(); break;
+    default: break;
+    }
+    nuklear_event(e);                           // what app_input_* do now
+}
+void app_frame(void) { update(); render(); }
+```
+
+### Per platform
+
+- macOS: as now, with `main()` calling the app as above. RESIZED in follow mode (fixed mode never resizes the backbuffer), SUSPENDED when minimised, FOCUSED/UNFOCUSED from the window, QUIT_REQUESTED from the close button and Command-Q.
+- A board: `setup()` configures, makes the display at the panel's size and calls `app_init`; `loop()` polls the buttons into key events, then calls `app_frame`. No lifecycle events.
+- iOS: most of `main_macos.m`'s view carries over (the IOSurfaces and their conversion, follow-mode resizing); UIKit's app delegate supplies the lifecycle, `CADisplayLink` the frames, `UITouch` the touches, the safe area from `safeAreaInsets`. A shared Apple file for the view and display, with an AppKit and a UIKit file around it.
+- Android: a `GameActivity` (or `NativeActivity`) app in C. The display's `send` locks the window's buffer (`ANativeWindow_lock`), which can be 565 (`WINDOW_FORMAT_RGB_565`) and so needs no conversion, copies the rows and posts it; frames come from `AChoreographer`; the window's creation and destruction are RESUMED and SUSPENDED (the display keeps its size, resized if the new window differs); touches from the input queue; files from `AAssetManager` and the app's files directory. The build: a Gradle project whose CMake or ndk-build runs over the same sources, kept to what the NDK needs.
+- Linux and Windows: as their TODO item says, with these events and files.
+
+### Order
+
+1. Split `app.h` from `platform.h`; move `SCREEN_BORDER` and the buttons' meanings into the test app; `app_configure`/`app_init`/`app_frame`/`app_cleanup`, the platform making the display. No new features: macOS and the boards only.
+2. `app_event` in place of `app_input_*` and `platform_button_pressed`, with the lifecycle events macOS has (resized, suspended, focus, quit requested) and `platform_quit`.
+3. The wider key set, `platform_screen`, the 64-bit clock.
+4. Files.
+5. iOS, with touch and `platform_text_input`.
+6. Android.
+
+How it allocates: nothing per frame or per event (events are passed by pointer to the platform's own); the display and anything the platform allocates for the app come from the config's allocator; a file read allocates the file's size from the allocator it's given.
+
+What becomes public: `app.h` (the five app functions, `app_config_t`, `app_event_t` and their enums) and the new `platform_*` functions. It replaces `app_setup`, `app_loop`, `app_teardown`, `app_input_*`, `platform_init`, `platform_display_create` and `platform_button_pressed`.
 
 ## Big items
 
