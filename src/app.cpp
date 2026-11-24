@@ -31,6 +31,12 @@
 #define TEST_PERF 0
 #endif
 
+// 1 to draw test_3d_scene (tests_3d_scene.c), the full-screen 3D scene, instead of the 2D
+// tests and test_3d. It can also be set from the build flags (e.g. -DTEST_3D_SCENE=1).
+#ifndef TEST_3D_SCENE
+#define TEST_3D_SCENE 0
+#endif
+
 // The display's rotation in degrees (0, 90, 180 or 270; see sr_display_rotation_t). 270 is
 // landscape on the T-Display-S3-AMOLED; 0 or 180 turn it to portrait (240x536), e.g. to give
 // the Nuklear demo's windows more height (-DDISPLAY_ROTATION=0). The Waveshare panels can't
@@ -378,6 +384,12 @@ static struct
     bool down;
     int32_t x, y;
 } touches[APP_TOUCH_COUNT];
+// A drag (the left mouse button, or finger 0) turns the angle the buttons turn, once round
+// for the backbuffer's width: where it is, and how far it has gone across since the last
+// update.
+static bool drag_down = false;
+static int32_t drag_x = 0;
+static int32_t drag_dx = 0;
 // app_frame restarts its clock: at the first frame, and after the app was hidden.
 static bool frame_restart = true;
 
@@ -461,6 +473,12 @@ static void update(state_t* state, uint32_t delta_ms)
     {
         state->toggle = !state->toggle;
     }
+
+    if (drag_dx != 0)
+    {
+        state->a += (sr_fixed_t)(((int64_t)drag_dx * SR_FIXED_360) / display->backbuffer->width);
+        drag_dx = 0;
+    }
 }
 
 // Fills the part of the backbuffer outside its scissor (the border, which the frame doesn't
@@ -526,13 +544,18 @@ static void render(const state_t* state, uint32_t delta_ms)
     // threads, two bands per thread (of the scissor, or of each band of a banded display):
     // enough to even out the load, while each triangle a band boundary crosses is set up
     // again.
-    // test_3d_scene_prepare(backbuffer, sina, cosa, ox, oy, (uint16_t)(platform_thread_count() * 2), &platform_run_parallel); // with test_3d_scene_draw below
+#if TEST_3D_SCENE
+    test_3d_scene_prepare(backbuffer, sina, cosa, ox, oy, (uint16_t)(platform_thread_count() * 2), &platform_run_parallel);
+#endif
     sr_display_wait(display);
 
     draw_border(backbuffer);
 
+#if TEST_3D_SCENE
+    // It draws every pixel itself.
+    test_3d_scene_draw(backbuffer, &platform_run_parallel);
+#else
     // The background the 2D tests draw over (Nuklear's background colour with TEST_NUKLEAR).
-    // test_3d_scene_draw draws every pixel itself, so comment this out when it runs on its own.
     sr_clear(backbuffer, bg);
     test_shapes(backbuffer, sina, cosa, ox, oy);
     test_bitmap(backbuffer, sina, cosa, ox, oy, bitmap);
@@ -554,8 +577,8 @@ static void render(const state_t* state, uint32_t delta_ms)
     // test_polygons(backbuffer, sina, cosa, ox, oy);
     // test_nuklear_strokes(backbuffer, ox, oy);
     // test_nuklear_scissor(backbuffer, ox, oy);
-    // test_3d_scene_draw(backbuffer, &platform_run_parallel); // with test_3d_scene_prepare above
     // test_3d_teapot(backbuffer, platform_millis(), false, ox, oy); // at 480x320 (true: 240x160)
+#endif
 
 #if TEST_NUKLEAR
     test_nuklear_render(backbuffer);
@@ -817,6 +840,26 @@ static void nuklear_scroll(float dx, float dy)
 #endif
 }
 
+// A drag starts with the left mouse button or finger 0 going down, except on a Nuklear window.
+static void drag_start(int32_t x)
+{
+#if TEST_NUKLEAR
+    drag_down = !nk_window_is_any_hovered(&nk_ctx);
+#else
+    drag_down = true;
+#endif
+    drag_x = x;
+}
+
+static void drag_move(int32_t x)
+{
+    if (drag_down)
+    {
+        drag_dx += x - drag_x;
+        drag_x = x;
+    }
+}
+
 void app_event(const app_event_t* event)
 {
     switch (event->type)
@@ -836,13 +879,20 @@ void app_event(const app_event_t* event)
         break;
     }
     case APP_EVENT_TEXT: nuklear_text(event->text.codepoint); break;
-    case APP_EVENT_MOUSE_MOVE: nuklear_mouse_move(event->mouse_move.x, event->mouse_move.y); break;
+    case APP_EVENT_MOUSE_MOVE:
+        nuklear_mouse_move(event->mouse_move.x, event->mouse_move.y);
+        drag_move(event->mouse_move.x);
+        break;
     case APP_EVENT_MOUSE_DOWN:
     case APP_EVENT_MOUSE_UP:
     {
         const bool down = event->type == APP_EVENT_MOUSE_DOWN;
         const app_mouse_button_event_t* mouse = &event->mouse_button;
         nuklear_mouse_button(mouse->button, mouse->x, mouse->y, down, down && mouse->clicks == 2);
+        if (mouse->button == APP_MOUSE_LEFT)
+        {
+            if (down) { drag_start(mouse->x); } else { drag_down = false; }
+        }
         break;
     }
     case APP_EVENT_SCROLL: nuklear_scroll(event->scroll.dx, event->scroll.dy); break;
@@ -859,11 +909,18 @@ void app_event(const app_event_t* event)
         if (touch->finger == 0)
         {
             nuklear_touch(event->type, touch->x, touch->y);
+            switch (event->type)
+            {
+            case APP_EVENT_TOUCH_DOWN: drag_start(touch->x); break;
+            case APP_EVENT_TOUCH_MOVE: drag_move(touch->x); break;
+            default: drag_down = false; break;
+            }
         }
         break;
     }
     case APP_EVENT_UNFOCUSED:
-        // Keys down now won't report going up: let go of them.
+        // Keys and buttons down now won't report going up: let go of them.
+        drag_down = false;
         for (int32_t key = 0; key < APP_KEY_COUNT; ++key)
         {
             if (keys[key])
