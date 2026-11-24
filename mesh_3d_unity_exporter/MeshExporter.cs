@@ -592,6 +592,8 @@ namespace Editor
 				sb.Append("        0,\n");
 				// texture_wrap: clamp both axes (MESH_3D_TEXTURE_REPEAT_U / MESH_3D_TEXTURE_REPEAT_V to change it by hand)
 				sb.Append("        0,\n");
+				// shading: lit per vertex (MESH_3D_SHADE_FLAT to change it by hand)
+				sb.Append("        MESH_3D_SHADE_SMOOTH,\n");
 				sb.Append("    };\n");
 			}
 

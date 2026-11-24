@@ -36,7 +36,7 @@ flags_of()
 
 configurations=${*:-macos esp32 pixel888 rasterizer0 rasterizer2 profile}
 sources="$repo/src/sr_backbuffer_implementation.c $repo/src/fonts.c $repo/src/tests.c $repo/src/tests_fixed.c
-    $repo/src/tests_3d.c $repo/src/tests_3d_scene.c $repo/src/tests_3d_teapot.c $repo/src/tests_perf.c $repo/src/tests_nuklear_backend.c $repo/src/crash.c
+    $repo/src/tests_3d.c $repo/src/tests_3d_scene.c $repo/src/tests_3d_teapot.c $repo/src/tests_3d_shading.c $repo/src/tests_perf.c $repo/src/tests_nuklear_backend.c $repo/src/crash.c
     $repo/src/cube.c $repo/src/buckyball.c $repo/src/utah_teapot.c $repo/lib/nuklear/nuklear_backbuffer.c $repo/external/Nuklear-4.13.4/demo/demo.c
     $here/platform_host.c $repo/platforms/posix/platform_posix.c"
 headers="$repo/lib/backbuffer/sr_backbuffer.h $repo/src/mesh_3d.h"

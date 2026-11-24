@@ -64,6 +64,9 @@ void test_3d_scene_draw(sr_backbuffer_t* backbuffer, sr_run_parallel_t run);
 void test_3d_teapot(sr_backbuffer_t* backbuffer, uint32_t ms, const sr_fixed_t* turn, bool half, sr_fixed_t ox, sr_fixed_t oy);
 void test_3d_teapot_prepare(sr_backbuffer_t* backbuffer, uint32_t ms, const sr_fixed_t* turn, bool half, sr_fixed_t ox, sr_fixed_t oy, uint16_t band_count, sr_run_parallel_t run);
 void test_3d_teapot_draw(sr_backbuffer_t* backbuffer, sr_run_parallel_t run);
+// Three Utah teapots, matte, glossy (a specular highlight) and flat (lit once per triangle),
+// under a warm light, turning with the angle: the shading a material can have.
+void test_3d_shading(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy);
 
 #ifdef  __cplusplus
 }

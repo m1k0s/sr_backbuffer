@@ -185,7 +185,8 @@ static material_t scene_material(sr_fixed_t ambient, sr_fixed_t diffuse, const s
         texture,
         0,
         MESH_3D_TEXTURE_MODULATE,
-        0
+        0,
+        MESH_3D_SHADE_SMOOTH
     };
     return material;
 }

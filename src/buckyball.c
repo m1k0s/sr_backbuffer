@@ -12,7 +12,8 @@ const mesh_t* buckyball_mesh(void)
         NULL,
         0,
         0,
-        0
+        0,
+        MESH_3D_SHADE_SMOOTH
     };
     static const sr_fixed_t positions[] PROGMEM = {
         SR_FLOAT_TO_FIXED( 0.3540400), SR_FLOAT_TO_FIXED( 0.000000), SR_FLOAT_TO_FIXED( 0.956759),

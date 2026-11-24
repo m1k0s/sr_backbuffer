@@ -67,6 +67,7 @@ static void scenes(sr_backbuffer_t* bb, sr_backbuffer_t* bitmap, sr_backbuffer_t
     test_rect_multi_color(bb, ox, oy);
     test_lines(bb, s, c, ox, oy);
     test_3d(bb, s, c, ox, oy);
+    test_3d_shading(bb, s, c, ox, oy);
     test_image_scaling(bb, ox, oy);
     test_aa_lines(bb, ox, oy);
     test_scissor_overhang(bb, ox, oy);

@@ -173,6 +173,8 @@ static void render_mesh_3d_counters(sr_backbuffer_t* backbuffer, const sr_font_t
     COUNTER_LINE("small/big", "%9s", ratio);
     snprintf(ratio, sizeof(ratio), "%d/%d", (int)c->lit_vertices, (int)c->vertices);
     COUNTER_LINE("lit verts", "%9s", ratio);
+    COUNTER_LINE("spec verts", "%9d", (int)c->specular_vertices);
+    COUNTER_LINE("flat tris", "%9d", (int)c->flat_triangles);
     COUNTER_LINE("spans", "%9d", (int)c->spans);
     COUNTER_LINE("pixels", "%9d", (int)c->pixels);
     COUNTER_LINE("textured", "%9d", (int)c->textured);
@@ -182,9 +184,9 @@ static void render_mesh_3d_counters(sr_backbuffer_t* backbuffer, const sr_font_t
 
     // Pixels by scanline function, the ones used only; depth modes as a suffix:
     // test off (-t), write off (-w), both (-d).
-    static const char* const kinds[3] = { "zrgb", "zrgbuv", "zuv" };
+    static const char* const kinds[5] = { "zrgb", "zrgbuv", "zuv", "zrgb_flat", "zrgbuv_flat" };
     static const char* const modes[4] = { "", "-t", "-w", "-d" };
-    for (int32_t kind = 0; kind < 3; ++kind)
+    for (int32_t kind = 0; kind < 5; ++kind)
     {
         for (int32_t mode = 0; mode < 4; ++mode)
         {
@@ -713,6 +715,7 @@ static void render(const state_t* state, uint32_t delta_ms)
     // test_nuklear_strokes(backbuffer, ox, oy);
     // test_nuklear_scissor(backbuffer, ox, oy);
     // test_3d_teapot(backbuffer, platform_millis(), NULL, false, ox, oy); // at 480x320 (true: 240x160), rocking and turning
+    // test_3d_shading(backbuffer, sina, cosa, ox, oy); // matte, glossy and flat teapots
 #endif
 
 #if TEST_NUKLEAR

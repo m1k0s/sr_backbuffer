@@ -16,11 +16,12 @@ extern "C" {
  *
  *  Meshes are placed in the world by a model transform (transform_t: translation, rotation
  *  and scale), seen through a camera's view transform, perspective projected, back-face
- *  culled and rasterised with sr_interpolate_triangle(). Shading is Lambertian (ambient +
- *  diffuse) from a single
- *  directional light, with optional per-pixel modulation by a diffuse texture, perspective-
- *  correct colour and texture interpolation, and a caller-supplied z-buffer (which holds
- *  1/z, so that depth testing needs no per-pixel division).
+ *  culled and rasterised with sr_interpolate_triangle(). Shading is Blinn-Phong (ambient,
+ *  diffuse and specular) from a single coloured directional light, worked out per vertex
+ *  (Gouraud) or once per triangle (flat, material_t::shading), with optional per-pixel
+ *  modulation by a diffuse texture, perspective-correct colour and texture interpolation,
+ *  and a caller-supplied z-buffer (which holds 1/z, so that depth testing needs no
+ *  per-pixel division).
  *
  *  View space is right-handed, as in OpenGL: +x right, +y up the screen, and the camera
  *  sits at the origin looking down -z, so everything drawn must end up at negative z.
@@ -226,6 +227,21 @@ typedef uint16_t depth_t;
 #define MESH_3D_TEXTURE_REPEAT_V 0x2
 
 /**
+ *  material_t::shading: light each vertex and interpolate the colours across the triangle
+ *  (Gouraud shading), the default (M3G's PolygonMode.SHADE_SMOOTH).
+ */
+#define MESH_3D_SHADE_SMOOTH 0
+
+/**
+ *  material_t::shading: light each triangle once, with its face normal and the colour of its
+ *  last vertex (the one a strip adds), and draw it in that colour (M3G's
+ *  PolygonMode.SHADE_FLAT). The mesh's normals aren't used. Its pixels interpolate only 1/z
+ *  (and the texture coordinate, for a textured material), so they cost less than smooth
+ *  ones; lighting a triangle costs about as much as lighting a vertex.
+ */
+#define MESH_3D_SHADE_FLAT 1
+
+/**
  *  A z-buffer, cleared lazily. Each row is split into segments of 1 << segment_shift pixels,
  *  and a bit per segment says whether it has been cleared since z_buffer_clear(), which only
  *  resets those bits. A span that writes depth clears the segments it touches first; one
@@ -246,21 +262,28 @@ typedef struct
 /**
  *  Surface material.
  *
- *  Untextured: colour = (ambient + N.L * diffuse) * vertex colour, lit per vertex.
- *  Textured (diffuse_map set): colour = (ambient + N.L) * vertex colour * texel, with the
- *  lighting computed per vertex and the texel applied per pixel; diffuse is not used.
+ *  Untextured: colour = (ambient + N.L * diffuse * light) * vertex colour + specular term.
+ *  Textured (diffuse_map set): colour = ((ambient + N.L * light) * vertex colour + specular
+ *  term) * texel, with the texel applied per pixel; diffuse is not used.
+ *  The specular term is Blinn-Phong's, (N.H)^shininess * specular * light, where H is
+ *  halfway between the direction to the light and the direction to a viewer far away along
+ *  view space's +z (as OpenGL's default, GL_LIGHT_MODEL_LOCAL_VIEWER false), and there is
+ *  none where N.L <= 0. It isn't modulated by the vertex colour. light is light_t::color.
+ *  The lighting is worked out per vertex (MESH_3D_SHADE_SMOOTH) or per triangle
+ *  (MESH_3D_SHADE_FLAT); a MESH_3D_TEXTURE_REPLACE material isn't lit at all.
  */
 typedef struct
 {
     color_t ambient;                ///< Ambient colour, lit regardless of the light and modulated by the vertex colour (and texel) like diffuse.
     color_t diffuse;                ///< Diffuse colour (untextured materials only).
-    color_t specular;               ///< Specular colour; reserved, not used yet.
-    sr_fixed_t shininess;           ///< Specular exponent; reserved, not used yet.
+    color_t specular;               ///< Specular colour. { 0, 0, 0 } for none, which costs nothing.
+    sr_fixed_t shininess;           ///< Specular exponent, rounded to a whole number from 0 to 128 (M3G's range): the larger, the smaller and sharper the highlight.
     sr_fixed_t alpha;               ///< Opacity; reserved, not used yet.
     const sr_backbuffer_t* diffuse_map; ///< Diffuse texture (a pixmap), or NULL for an untextured material. Sampled with nearest filtering, coordinates clamped to the edges or repeated (texture_wrap).
     uint8_t depth_mode;             ///< Depth buffering: MESH_3D_DEPTH_TEST_OFF and/or MESH_3D_DEPTH_WRITE_OFF, or 0 to test and write (M3G's defaults).
     uint8_t texture_blend;          ///< How the diffuse texture combines with the lit colour: MESH_3D_TEXTURE_MODULATE (0) or MESH_3D_TEXTURE_REPLACE.
     uint8_t texture_wrap;           ///< MESH_3D_TEXTURE_REPEAT_U and/or MESH_3D_TEXTURE_REPEAT_V to repeat the texture along that axis, or 0 to clamp both (M3G repeats by default).
+    uint8_t shading;                ///< MESH_3D_SHADE_SMOOTH (0) or MESH_3D_SHADE_FLAT.
 } material_t;
 
 /**
@@ -363,7 +386,7 @@ typedef struct
 typedef struct
 {
     sr_fixed_t direction[3];        ///< Unit vector pointing towards the light, in world space.
-    color_t color;                  ///< Light colour; reserved, not used yet (the light is white).
+    color_t color;                  ///< Light colour, which the diffuse and specular terms are multiplied by (not the ambient). Components over 1 (and under 128) make a brighter light.
 } light_t;
 
 /**
@@ -500,8 +523,10 @@ void z_buffer_clear(z_buffer_t* z_buffer);
  *  turned into view space with it. Normals are transformed by the inverse transpose of the
  *  modelview's linear part, so they stay perpendicular to the surface under a non-uniform
  *  scale (and are then renormalised one by one). Under a rotation and a uniform scale the
- *  light is turned into model space instead, once, and the mesh's own normals are lit as
- *  they are. A mesh whose materials are all MESH_3D_TEXTURE_REPLACE needs no normals.
+ *  light (and the specular half vector) is turned into model space instead, once, and the
+ *  mesh's own normals are lit as they are. A mesh whose materials are all
+ *  MESH_3D_TEXTURE_REPLACE or MESH_3D_SHADE_FLAT needs no normals: a flat triangle is lit
+ *  in view space, from the face normal back-face culling works out.
  *
  *  Triangles are clipped in view space, before they are projected, against the camera's
  *  near plane and against a guard band 2^16 pixels from the viewport's origin, beyond
@@ -539,7 +564,7 @@ void render_mesh(sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera
 /**
  *  Triangles ready to rasterise: render_mesh()'s work split in two, as a GPU splits its
  *  pipeline. prepare_mesh() does the geometry stage, transforming, culling and lighting a
- *  mesh (lighting is per vertex) and assembling each front-facing triangle's vertices in
+ *  mesh (per vertex, or per triangle for a flat material) and assembling each front-facing triangle's vertices in
  *  screen space with the attributes they interpolate, then setting it up for rasterising
  *  (sr_set_up_triangle(): its vertices sorted and its attributes' gradients worked out,
  *  in as much room as the three vertices take). draw_triangle_list() does the rest,
@@ -694,14 +719,16 @@ typedef struct
     uint32_t small_triangles;   ///< Triangles drawn (after clipping, which can make several of one) whose bounding box on screen is at most MESH_3D_PROFILE_SMALL_TRIANGLE pixels each way.
     uint32_t big_triangles;     ///< Triangles drawn whose bounding box on screen is at least MESH_3D_PROFILE_BIG_TRIANGLE pixels each way.
     uint32_t vertices;          ///< Vertices assembled: once per strip that uses them.
-    uint32_t lit_vertices;      ///< Of those, the vertices lit (those of materials other than MESH_3D_TEXTURE_REPLACE). Materials have no specular lighting yet, so there is no count of it.
+    uint32_t lit_vertices;      ///< Of those, the vertices lit (those of smooth materials other than MESH_3D_TEXTURE_REPLACE).
+    uint32_t specular_vertices; ///< Of those, the vertices lit with a specular term.
+    uint32_t flat_triangles;    ///< Front-facing triangles lit once each (those of MESH_3D_SHADE_FLAT materials other than MESH_3D_TEXTURE_REPLACE).
     uint32_t spans;             ///< Spans drawn.
     uint32_t pixels;            ///< Pixels drawn (before any depth test).
     uint32_t textured;          ///< Of those, the pixels of textured materials.
     uint32_t untested;          ///< Of those, the pixels of materials with depth testing off.
     uint32_t untouched;         ///< Of those, the pixels a depth-testing material drew where nothing had written depth: they passed without reading the z-buffer.
     uint32_t segments_cleared;  ///< z-buffer segments cleared (see z_buffer_t).
-    uint32_t scanline_pixels[3][4]; ///< The pixels drawn by each scanline function, by [untextured, MESH_3D_TEXTURE_MODULATE, MESH_3D_TEXTURE_REPLACE][depth_mode].
+    uint32_t scanline_pixels[5][4]; ///< The pixels drawn by each scanline function, by [untextured, MESH_3D_TEXTURE_MODULATE, MESH_3D_TEXTURE_REPLACE, untextured flat, MESH_3D_TEXTURE_MODULATE flat][depth_mode].
 } mesh_3d_profile_counters_t;
 
 extern mesh_3d_profile_counters_t mesh_3d_profile_counters; ///< The counters.
@@ -1116,10 +1143,12 @@ static MESH_3D_ALWAYS_INLINE void color_zuv(sr_pixel_t* color_buffer, depth_t* z
 
 // The pixels [x0, x0 + count) of a span, which starts skip pixels before x0 (the
 // attributes in a are the span's start's). A pixel loop for each combination of textured,
-// depth test and depth write, all constants where it is inlined. With shade false (the
-// depth stage of MESH_3D_PROFILE) only the depth is tested and/or written, and the pixels
-// that pass are counted.
-static MESH_3D_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, depth_t* z_buffer, int32_t count, int32_t skip, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, const material_t* material, bool textured, bool replace, bool test, bool write, bool shade)
+// flat, depth test and depth write, all constants where it is inlined. A flat triangle's
+// colour is the same at every pixel (its vertices all have it, not divided by z, so its
+// gradients are 0): it is read once per span and neither stepped nor corrected for
+// perspective. With shade false (the depth stage of MESH_3D_PROFILE) only the depth is
+// tested and/or written, and the pixels that pass are counted.
+static MESH_3D_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, depth_t* z_buffer, int32_t count, int32_t skip, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, const material_t* material, bool textured, bool replace, bool flat, bool test, bool write, bool shade)
 {
     assert(count > 0);
     assert(skip >= 0);
@@ -1228,6 +1257,40 @@ static MESH_3D_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, d
         }
 #endif
     }
+    else if (textured && flat && MESH_3D_PERSPECTIVE_CORRECTION)
+    {
+        // 1/z, r, g, b (the same at every pixel), u, v: only 1/z, u and v are stepped and
+        // corrected. (Without perspective correction, the smooth loops below do it, with
+        // the colour's steps 0.)
+        assert(n >= 6);
+        assert(material->diffuse_map != NULL);
+        SR_UNUSED(n);
+        const mesh_3d_texture_t map = texture_of(material);
+        const sr_fixed_t r = a[1];
+        const sr_fixed_t g = a[2];
+        const sr_fixed_t b = a[3];
+        sr_fixed_t one_over_z = MESH_3D_START(0);
+        sr_fixed_t u_over_z = MESH_3D_START(4);
+        sr_fixed_t v_over_z = MESH_3D_START(5);
+        const uint32_t one_over_z_step = (uint32_t)a_step[0];
+        const uint32_t u_step = (uint32_t)a_step[4];
+        const uint32_t v_step = (uint32_t)a_step[5];
+        for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
+        {
+            if (depth_pass(z_buffer, one_over_z, test, write))
+            {
+                // As color_zuv does.
+                const sr_fixed_t w = one_over_z < 1 ? 1 : one_over_z;
+                const sr_fixed_t z = SR_FIXED_DIV(SR_INT32_TO_FIXED(1 << MESH_3D_ONE_OVER_Z_SHIFT), w);
+                const sr_fixed_t u = SR_FIXED_MUL(u_over_z, z) >> MESH_3D_ONE_OVER_Z_SHIFT;
+                const sr_fixed_t v = SR_FIXED_MUL(v_over_z, z) >> MESH_3D_ONE_OVER_Z_SHIFT;
+                *color_buffer = modulate_pixel(r, g, b, sample(&map, u, v), true);
+            }
+            one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step);
+            u_over_z = (sr_fixed_t)((uint32_t)u_over_z + u_step);
+            v_over_z = (sr_fixed_t)((uint32_t)v_over_z + v_step);
+        }
+    }
     else if (textured)
     {
         // 1/z, r, g, b, u, v
@@ -1245,18 +1308,19 @@ static MESH_3D_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, d
 #else
         // As for the unlit spans, with the colour stepped in locals too. The colour is linear
         // along the span as well, so when it is within 0 to 255 at both ends it is at every
-        // pixel, and modulating needs no clamping either.
+        // pixel, and modulating needs no clamping either. A flat triangle's colour isn't
+        // stepped at all.
         SR_UNUSED(n);
         sr_fixed_t one_over_z = MESH_3D_START(0);
-        sr_fixed_t r = MESH_3D_START(1);
-        sr_fixed_t g = MESH_3D_START(2);
-        sr_fixed_t b = MESH_3D_START(3);
+        sr_fixed_t r = flat ? a[1] : MESH_3D_START(1);
+        sr_fixed_t g = flat ? a[2] : MESH_3D_START(2);
+        sr_fixed_t b = flat ? a[3] : MESH_3D_START(3);
         uint32_t x = (uint32_t)MESH_3D_START(4) * (uint32_t)map.width;
         uint32_t y = (uint32_t)MESH_3D_START(5) * (uint32_t)map.height;
         const uint32_t one_over_z_step = (uint32_t)a_step[0];
-        const uint32_t r_step = (uint32_t)a_step[1];
-        const uint32_t g_step = (uint32_t)a_step[2];
-        const uint32_t b_step = (uint32_t)a_step[3];
+        const uint32_t r_step = flat ? 0 : (uint32_t)a_step[1];
+        const uint32_t g_step = flat ? 0 : (uint32_t)a_step[2];
+        const uint32_t b_step = flat ? 0 : (uint32_t)a_step[3];
         const uint32_t x_step = (uint32_t)a_step[4] * (uint32_t)map.width;
         const uint32_t y_step = (uint32_t)a_step[5] * (uint32_t)map.height;
         // As for the unlit spans.
@@ -1293,6 +1357,23 @@ static MESH_3D_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, d
         }
         #undef MESH_3D_STEP
 #endif
+    }
+    else if (flat)
+    {
+        // 1/z, r, g, b: one colour, packed once.
+        assert(n >= 4);
+        SR_UNUSED(n);
+        const sr_pixel_t pixel = pack_pixel(a[1], a[2], a[3], true, true);
+        sr_fixed_t one_over_z = MESH_3D_START(0);
+        const uint32_t one_over_z_step = (uint32_t)a_step[0];
+        for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
+        {
+            if (depth_pass(z_buffer, one_over_z, test, write))
+            {
+                *color_buffer = pixel;
+            }
+            one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step);
+        }
     }
     else
     {
@@ -1374,7 +1455,7 @@ static MESH_3D_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, d
 // pixels, GCC makes the pixel loops zero-overhead loops (with 32-bit bounds it counted most
 // of them down with a branch, which made test_3d_scene 1-2% slower on the ESP32), for two
 // sign extensions a row. __builtin_unreachable() assumptions didn't get it there.
-static MESH_3D_ALWAYS_INLINE void interpolate_scanline_material(sr_backbuffer_t* backbuffer, int16_t x0, int32_t y, int16_t x1, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data, bool textured, bool replace, bool test, bool write, bool shade)
+static MESH_3D_ALWAYS_INLINE void interpolate_scanline_material(sr_backbuffer_t* backbuffer, int16_t x0, int32_t y, int16_t x1, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data, bool textured, bool replace, bool flat, bool test, bool write, bool shade)
 {
     assert(backbuffer != NULL);
 
@@ -1405,7 +1486,7 @@ static MESH_3D_ALWAYS_INLINE void interpolate_scanline_material(sr_backbuffer_t*
 
     if (!test && !write)
     {
-        interpolate_pixels(color_buffer, depth, dx, 0, n, a, a_step, material, textured, replace, false, false, shade);
+        interpolate_pixels(color_buffer, depth, dx, 0, n, a, a_step, material, textured, replace, flat, false, false, shade);
         return;
     }
 
@@ -1418,11 +1499,11 @@ static MESH_3D_ALWAYS_INLINE void interpolate_scanline_material(sr_backbuffer_t*
         {
             z_buffer_clear_segments(z_buffer, y, untouched);
         }
-        interpolate_pixels(color_buffer, depth, dx, 0, n, a, a_step, material, textured, replace, test, true, shade);
+        interpolate_pixels(color_buffer, depth, dx, 0, n, a, a_step, material, textured, replace, flat, test, true, shade);
     }
     else if (untouched == 0)
     {
-        interpolate_pixels(color_buffer, depth, dx, 0, n, a, a_step, material, textured, replace, true, false, shade);
+        interpolate_pixels(color_buffer, depth, dx, 0, n, a, a_step, material, textured, replace, flat, true, false, shade);
     }
     else if (untouched == touched)
     {
@@ -1430,7 +1511,7 @@ static MESH_3D_ALWAYS_INLINE void interpolate_scanline_material(sr_backbuffer_t*
 #if MESH_3D_PROFILE_COUNTERS
         mesh_3d_profile_counters.untouched += (uint32_t)dx;
 #endif
-        interpolate_pixels(color_buffer, depth, dx, 0, n, a, a_step, material, textured, replace, false, false, shade);
+        interpolate_pixels(color_buffer, depth, dx, 0, n, a, a_step, material, textured, replace, flat, false, false, shade);
     }
     else
     {
@@ -1450,14 +1531,14 @@ static MESH_3D_ALWAYS_INLINE void interpolate_scanline_material(sr_backbuffer_t*
             const int32_t skip = x - x0;
             if (in_cleared)
             {
-                interpolate_pixels(color_buffer + skip, depth + skip, end - x, skip, n, a, a_step, material, textured, replace, true, false, shade);
+                interpolate_pixels(color_buffer + skip, depth + skip, end - x, skip, n, a, a_step, material, textured, replace, flat, true, false, shade);
             }
             else
             {
 #if MESH_3D_PROFILE_COUNTERS
                 mesh_3d_profile_counters.untouched += (uint32_t)(end - x);
 #endif
-                interpolate_pixels(color_buffer + skip, depth + skip, end - x, skip, n, a, a_step, material, textured, replace, false, false, shade);
+                interpolate_pixels(color_buffer + skip, depth + skip, end - x, skip, n, a, a_step, material, textured, replace, flat, false, false, shade);
             }
             x = end;
         }
@@ -1466,26 +1547,44 @@ static MESH_3D_ALWAYS_INLINE void interpolate_scanline_material(sr_backbuffer_t*
 
 #define MESH_3D_SCANLINE_PARAMETERS sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data
 #define MESH_3D_SCANLINE_ARGUMENTS backbuffer, (int16_t)x, y, (int16_t)(x + width), n, a, a_step, data
-static MESH_3D_HOT void interpolate_scanline_zrgb(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, true, true, true); }
-static void interpolate_scanline_zrgb_no_test(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, false, true, true); }
-static void interpolate_scanline_zrgb_no_write(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, true, false, true); }
-static void interpolate_scanline_zrgb_no_depth(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, false, false, true); }
-static MESH_3D_HOT void interpolate_scanline_zrgbuv(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, true, true, true); }
-static void interpolate_scanline_zrgbuv_no_test(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, false, true, true); }
-static void interpolate_scanline_zrgbuv_no_write(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, true, false, true); }
-static void interpolate_scanline_zrgbuv_no_depth(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, false, false, true); }
-static void interpolate_scanline_zuv(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, true, true, true, true); }
-static void interpolate_scanline_zuv_no_test(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, true, false, true, true); }
-static void interpolate_scanline_zuv_no_write(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, true, true, false, true); }
-static void interpolate_scanline_zuv_no_depth(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, true, false, false, true); }
+static MESH_3D_HOT void interpolate_scanline_zrgb(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, false, true, true, true); }
+static void interpolate_scanline_zrgb_no_test(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, false, false, true, true); }
+static void interpolate_scanline_zrgb_no_write(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, false, true, false, true); }
+static void interpolate_scanline_zrgb_no_depth(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, false, false, false, true); }
+static MESH_3D_HOT void interpolate_scanline_zrgbuv(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, false, true, true, true); }
+static void interpolate_scanline_zrgbuv_no_test(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, false, false, true, true); }
+static void interpolate_scanline_zrgbuv_no_write(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, false, true, false, true); }
+static void interpolate_scanline_zrgbuv_no_depth(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, false, false, false, true); }
+static void interpolate_scanline_zuv(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, true, false, true, true, true); }
+static void interpolate_scanline_zuv_no_test(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, true, false, false, true, true); }
+static void interpolate_scanline_zuv_no_write(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, true, false, true, false, true); }
+static void interpolate_scanline_zuv_no_depth(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, true, false, false, false, true); }
+static void interpolate_scanline_zrgb_flat(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, true, true, true, true); }
+static void interpolate_scanline_zrgb_flat_no_test(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, true, false, true, true); }
+static void interpolate_scanline_zrgb_flat_no_write(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, true, true, false, true); }
+static void interpolate_scanline_zrgb_flat_no_depth(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, true, false, false, true); }
+static void interpolate_scanline_zrgbuv_flat(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, true, true, true, true); }
+static void interpolate_scanline_zrgbuv_flat_no_test(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, true, false, true, true); }
+static void interpolate_scanline_zrgbuv_flat_no_write(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, true, true, false, true); }
+static void interpolate_scanline_zrgbuv_flat_no_depth(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, true, false, false, true); }
 #undef MESH_3D_SCANLINE_PARAMETERS
 #undef MESH_3D_SCANLINE_ARGUMENTS
 
-// The scanline functions by [untextured, modulated or replaced texture][depth_mode].
-static const sr_interpolate_scanline_t interpolate_scanlines[3][4] = {
+// The kinds of scanline function, as interpolate_scanlines and
+// mesh_3d_profile_counters_t::scanline_pixels index them.
+#define MESH_3D_SCANLINE_ZRGB 0
+#define MESH_3D_SCANLINE_ZRGBUV 1
+#define MESH_3D_SCANLINE_ZUV 2
+#define MESH_3D_SCANLINE_ZRGB_FLAT 3
+#define MESH_3D_SCANLINE_ZRGBUV_FLAT 4
+
+// The scanline functions by [kind][depth_mode].
+static const sr_interpolate_scanline_t interpolate_scanlines[5][4] = {
     { &interpolate_scanline_zrgb, &interpolate_scanline_zrgb_no_test, &interpolate_scanline_zrgb_no_write, &interpolate_scanline_zrgb_no_depth },
     { &interpolate_scanline_zrgbuv, &interpolate_scanline_zrgbuv_no_test, &interpolate_scanline_zrgbuv_no_write, &interpolate_scanline_zrgbuv_no_depth },
     { &interpolate_scanline_zuv, &interpolate_scanline_zuv_no_test, &interpolate_scanline_zuv_no_write, &interpolate_scanline_zuv_no_depth },
+    { &interpolate_scanline_zrgb_flat, &interpolate_scanline_zrgb_flat_no_test, &interpolate_scanline_zrgb_flat_no_write, &interpolate_scanline_zrgb_flat_no_depth },
+    { &interpolate_scanline_zrgbuv_flat, &interpolate_scanline_zrgbuv_flat_no_test, &interpolate_scanline_zrgbuv_flat_no_write, &interpolate_scanline_zrgbuv_flat_no_depth },
 };
 
 #if MESH_3D_PROFILE_COUNTERS
@@ -1510,10 +1609,10 @@ static void interpolate_scanline_none(sr_backbuffer_t* backbuffer, int32_t x, in
 // The depth stage: as each depth mode does, without shading.
 #define MESH_3D_SCANLINE_PARAMETERS sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data
 #define MESH_3D_SCANLINE_ARGUMENTS backbuffer, (int16_t)x, y, (int16_t)(x + width), n, a, a_step, data
-static void interpolate_scanline_depth(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, true, true, false); }
-static void interpolate_scanline_depth_no_test(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, false, true, false); }
-static void interpolate_scanline_depth_no_write(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, true, false, false); }
-static void interpolate_scanline_depth_no_depth(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, false, false, false); }
+static void interpolate_scanline_depth(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, false, true, true, false); }
+static void interpolate_scanline_depth_no_test(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, false, false, true, false); }
+static void interpolate_scanline_depth_no_write(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, false, true, false, false); }
+static void interpolate_scanline_depth_no_depth(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, false, false, false, false); }
 #undef MESH_3D_SCANLINE_PARAMETERS
 #undef MESH_3D_SCANLINE_ARGUMENTS
 static const sr_interpolate_scanline_t interpolate_scanlines_depth[4] = {
@@ -1886,42 +1985,103 @@ void transform_invert(transform_t* result, const transform_t* transform)
     result->t[2] = -transform_row(r[2], tx, ty, tz);
 }
 
-// one_over_z is scaled by MESH_3D_ONE_OVER_Z_SHIFT; colour/z is not, so the scale is removed here.
-static inline void shade(sr_fixed_t *color, const light_t* light, const material_t* material, const sr_fixed_t* N, const uint8_t* rgba, sr_fixed_t one_over_z)
+// A submesh's lighting: the light as its normals are lit (in view space for a flat
+// material, whose face normals are in view space; otherwise in the mesh's lit space, see
+// mesh_3d_begin) with the material's colours multiplied by the light's, worked out once per
+// submesh rather than per vertex.
+typedef struct
 {
-    const sr_fixed_t* L = light->direction;
-    sr_fixed_t NdotL = SR_FIXED_DOT3(N, L);
+    sr_fixed_t direction[3];        // Towards the light: L.
+    sr_fixed_t half[3];             // Halfway between L and the viewer (view space's +z): H.
+    color_t ambient;                // The material's ambient.
+    color_t diffuse;                // The material's diffuse (white for a textured material) times the light's colour.
+    color_t specular;               // The material's specular times the light's colour, times 255 (the vertex colour's range).
+    uint32_t shininess;             // The material's, as a whole number.
+    bool textured;                  // Whether the material has a diffuse map, which diffuse is then the light's colour for.
+    bool specular_on;               // Whether specular isn't { 0, 0, 0 }.
+} mesh_3d_lighting_t;
+
+// The submesh's lighting for a material, from the light's direction and half vector (as the
+// material's normals are lit) and colour.
+static void lighting_of(mesh_3d_lighting_t* lighting, const material_t* material, const sr_fixed_t* direction, const sr_fixed_t* half, const color_t* color)
+{
+    for (int32_t i = 0; i < 3; ++i)
+    {
+        lighting->direction[i] = direction[i];
+        lighting->half[i] = half[i];
+    }
+    lighting->ambient = material->ambient;
+    lighting->textured = material->diffuse_map != NULL;
+    // shade multiplies a textured material's in 32 bits.
+    assert(!lighting->textured || (color->r < SR_INT32_TO_FIXED(128) && color->g < SR_INT32_TO_FIXED(128) && color->b < SR_INT32_TO_FIXED(128)));
+    const color_t diffuse = material->diffuse_map != NULL ? (color_t){ SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } : material->diffuse;
+    lighting->diffuse.r = SR_FIXED_MUL(diffuse.r, color->r);
+    lighting->diffuse.g = SR_FIXED_MUL(diffuse.g, color->g);
+    lighting->diffuse.b = SR_FIXED_MUL(diffuse.b, color->b);
+    lighting->specular.r = SR_FIXED_MUL(material->specular.r, color->r) * 255;
+    lighting->specular.g = SR_FIXED_MUL(material->specular.g, color->g) * 255;
+    lighting->specular.b = SR_FIXED_MUL(material->specular.b, color->b) * 255;
+    lighting->specular_on = material->specular.r != 0 || material->specular.g != 0 || material->specular.b != 0;
+    sr_fixed_t shininess = (material->shininess + SR_FIXED_1 / 2) >> SR_FIXED_SHIFT;
+    lighting->shininess = shininess < 0 ? 0u : shininess > 128 ? 128u : (uint32_t)shininess;
+}
+
+// x^n, for x from 0 to 1, by squaring: at most 15 multiplies for n up to 128.
+static inline sr_fixed_t power_of_unit(sr_fixed_t x, uint32_t n)
+{
+    if (x > SR_FIXED_1) { x = SR_FIXED_1; }
+    sr_fixed_t result = SR_FIXED_1;
+    while (n != 0)
+    {
+        if ((n & 1u) != 0) { result = SR_FIXED_MUL(result, x); }
+        n >>= 1;
+        if (n != 0) { x = SR_FIXED_MUL(x, x); }
+    }
+    return result;
+}
+
+// A vertex's (or a flat triangle's) lit colour, 0 to 255 (more where the lighting
+// saturates), divided by z as one_over_z has it: one_over_z is scaled by
+// MESH_3D_ONE_OVER_Z_SHIFT; colour/z is not, so the scale is removed here. specular is a
+// constant where it is inlined: the lighting's specular_on (see shade_vertex).
+static MESH_3D_ALWAYS_INLINE void shade(sr_fixed_t *color, const mesh_3d_lighting_t* lighting, const sr_fixed_t* N, const uint8_t* rgba, sr_fixed_t one_over_z, bool specular)
+{
+    sr_fixed_t NdotL = SR_FIXED_DOT3(N, lighting->direction);
     if (NdotL < 0) NdotL = 0;
 
-    // Ambient is modulated by the vertex colour, as diffuse is (as with OpenGL's
+    // Ambient and diffuse are modulated by the vertex colour (as with OpenGL's
     // GL_COLOR_MATERIAL in its default GL_AMBIENT_AND_DIFFUSE mode, and the PS1's GTE).
-    color_t ambient = material->ambient;
-    ambient.r *= rgba[0];
-    ambient.g *= rgba[1];
-    ambient.b *= rgba[2];
-
-    sr_fixed_t r;
-    sr_fixed_t g;
-    sr_fixed_t b;
-    if (material->diffuse_map != NULL)
+    sr_fixed_t r = lighting->ambient.r * rgba[0];
+    sr_fixed_t g = lighting->ambient.g * rgba[1];
+    sr_fixed_t b = lighting->ambient.b * rgba[2];
+    if (lighting->textured)
     {
-        // Diffuse is coming from a texture; light the vertex colour here and modulate the
-        // whole of it (ambient included) by the texel per pixel.
-        r = ambient.r + NdotL * (sr_fixed_t)rgba[0];
-        g = ambient.g + NdotL * (sr_fixed_t)rgba[1];
-        b = ambient.b + NdotL * (sr_fixed_t)rgba[2];
+        // Diffuse is coming from a texture: light the vertex colour here, and the whole of it
+        // (ambient included) is modulated by the texel per pixel. The light's colour is under
+        // 128 (lighting_of), so N.L times it fits in 32 bits.
+        r += ((NdotL * lighting->diffuse.r) >> SR_FIXED_SHIFT) * (sr_fixed_t)rgba[0];
+        g += ((NdotL * lighting->diffuse.g) >> SR_FIXED_SHIFT) * (sr_fixed_t)rgba[1];
+        b += ((NdotL * lighting->diffuse.b) >> SR_FIXED_SHIFT) * (sr_fixed_t)rgba[2];
     }
     else
     {
-        // Diffuse is constant; do the full lighting per vertex
-        color_t diffuse = material->diffuse;
-        diffuse.r *= rgba[0];
-        diffuse.g *= rgba[1];
-        diffuse.b *= rgba[2];
+        r += SR_FIXED_MUL(NdotL, lighting->diffuse.r * rgba[0]);
+        g += SR_FIXED_MUL(NdotL, lighting->diffuse.g * rgba[1]);
+        b += SR_FIXED_MUL(NdotL, lighting->diffuse.b * rgba[2]);
+    }
 
-        r = ambient.r + SR_FIXED_MUL(NdotL, diffuse.r);
-        g = ambient.g + SR_FIXED_MUL(NdotL, diffuse.g);
-        b = ambient.b + SR_FIXED_MUL(NdotL, diffuse.b);
+    // Blinn-Phong's specular term, only on the side facing the light, and not modulated by
+    // the vertex colour.
+    if (specular && NdotL > 0)
+    {
+        const sr_fixed_t NdotH = SR_FIXED_DOT3(N, lighting->half);
+        if (NdotH > 0)
+        {
+            const sr_fixed_t factor = power_of_unit(NdotH, lighting->shininess);
+            r += SR_FIXED_MUL(factor, lighting->specular.r);
+            g += SR_FIXED_MUL(factor, lighting->specular.g);
+            b += SR_FIXED_MUL(factor, lighting->specular.b);
+        }
     }
 
 #if MESH_3D_PERSPECTIVE_CORRECTION
@@ -1934,6 +2094,26 @@ static inline void shade(sr_fixed_t *color, const light_t* light, const material
     *color++ = r;
     *color++ = g;
     *color   = b;
+}
+
+// shade with a specular term. Not inlined: few materials have one, and with it in the
+// vertex assembly every vertex was slower (its colour no longer fitted in registers).
+static MESH_3D_NOINLINE void shade_specular(sr_fixed_t *color, const mesh_3d_lighting_t* lighting, const sr_fixed_t* N, const uint8_t* rgba, sr_fixed_t one_over_z)
+{
+    shade(color, lighting, N, rgba, one_over_z, true);
+}
+
+// shade, with a specular term if the lighting has one.
+static MESH_3D_ALWAYS_INLINE void shade_vertex(sr_fixed_t *color, const mesh_3d_lighting_t* lighting, const sr_fixed_t* N, const uint8_t* rgba, sr_fixed_t one_over_z)
+{
+    if (lighting->specular_on)
+    {
+        shade_specular(color, lighting, N, rgba, one_over_z);
+    }
+    else
+    {
+        shade(color, lighting, N, rgba, one_over_z, false);
+    }
 }
 
 // one_over_z is scaled by MESH_3D_ONE_OVER_Z_SHIFT, so u/z and v/z come out scaled too.
@@ -1967,7 +2147,9 @@ static inline void uv(sr_fixed_t *uv, const uint16_t* texcoord, sr_fixed_t scale
 // leaves nothing but noise of the normal of a small triangle, which then gets culled or
 // kept at random. Edge vectors are assumed to fit in sr_fixed_t, so every product is a
 // 32x32 -> 64-bit multiply, which is much cheaper than a 64x64 one on the ESP32-S3.
-static inline bool front_facing(const sr_fixed_t* V0, const sr_fixed_t* V1, const sr_fixed_t* V2)
+// normal gets that cross product, scaled down to fit in sr_fixed_t (not to unit length):
+// the face normal, which faces the camera for a front-facing triangle.
+static inline bool front_facing_normal(const sr_fixed_t* V0, const sr_fixed_t* V1, const sr_fixed_t* V2, sr_fixed_t* normal)
 {
     const sr_fixed_t V10[3] = { V1[0] - V0[0], V1[1] - V0[1], V1[2] - V0[2] };
     const sr_fixed_t V20[3] = { V2[0] - V0[0], V2[1] - V0[1], V2[2] - V0[2] };
@@ -1995,19 +2177,33 @@ static inline bool front_facing(const sr_fixed_t* V0, const sr_fixed_t* V1, cons
         N[2] = ((N[2] >> (shift - 1)) + 1) >> 1;
     }
 
+    normal[0] = (sr_fixed_t)N[0];
+    normal[1] = (sr_fixed_t)N[1];
+    normal[2] = (sr_fixed_t)N[2];
     return (int64_t)(int32_t)N[0] * V0[0] + (int64_t)(int32_t)N[1] * V0[1] + (int64_t)(int32_t)N[2] * V0[2] < 0;
 }
 
-// Fills in a vertex for sr_interpolate_triangle: the projected position, the lit colour
-// and, for a textured material, the texture coordinate. The normals are in the light's
-// space: view space, or model space (see render_mesh).
-static MESH_3D_ALWAYS_INLINE void assemble_attributes(sr_fixed_t* vertex, const vertex_t* v, const mesh_t* mesh, const sr_fixed_t* normals, const light_t* light, const material_t* material, sr_fixed_t one_over_z);
+static inline bool front_facing(const sr_fixed_t* V0, const sr_fixed_t* V1, const sr_fixed_t* V2)
+{
+    sr_fixed_t normal[3];
+    return front_facing_normal(V0, V1, V2, normal);
+}
 
-static MESH_3D_NOINLINE void assemble_vertex(sr_fixed_t* vertex, const vertex_t* v, const mesh_t* mesh, const sr_fixed_t* projected_positions, const sr_fixed_t* normals, const light_t* light, const material_t* material)
+// Fills in a vertex for sr_interpolate_triangle: the projected position, the lit colour
+// (except for a flat material, whose triangles are lit one at a time: see flat_color) and,
+// for a textured material, the texture coordinate. The normals are in the light's space:
+// view space, or model space (see render_mesh).
+static MESH_3D_ALWAYS_INLINE void assemble_attributes(sr_fixed_t* vertex, const vertex_t* v, const mesh_t* mesh, const sr_fixed_t* normals, const mesh_3d_lighting_t* lighting, const material_t* material, sr_fixed_t one_over_z);
+
+static MESH_3D_NOINLINE void assemble_vertex(sr_fixed_t* vertex, const vertex_t* v, const mesh_t* mesh, const sr_fixed_t* projected_positions, const sr_fixed_t* normals, const mesh_3d_lighting_t* lighting, const material_t* material)
 {
 #if MESH_3D_PROFILE_COUNTERS
     ++mesh_3d_profile_counters.vertices;
-    if (!(material->diffuse_map != NULL && material->texture_blend == MESH_3D_TEXTURE_REPLACE)) { ++mesh_3d_profile_counters.lit_vertices; }
+    if (!(material->diffuse_map != NULL && material->texture_blend == MESH_3D_TEXTURE_REPLACE) && material->shading != MESH_3D_SHADE_FLAT)
+    {
+        ++mesh_3d_profile_counters.lit_vertices;
+        if (lighting->specular_on) { ++mesh_3d_profile_counters.specular_vertices; }
+    }
 #endif
     assert(v->position * MESH_3D_POSITION_SIZE < mesh->position_count);
     const sr_fixed_t* V = &projected_positions[v->position * MESH_3D_POSITION_SIZE];
@@ -2015,13 +2211,13 @@ static MESH_3D_NOINLINE void assemble_vertex(sr_fixed_t* vertex, const vertex_t*
     vertex[0] = V[0];
     vertex[1] = V[1];
     vertex[MESH_3D_VERTEX_Z] = one_over_z;
-    assemble_attributes(vertex, v, mesh, normals, light, material, one_over_z);
+    assemble_attributes(vertex, v, mesh, normals, lighting, material, one_over_z);
 }
 
 // A vertex's attributes (vertex[MESH_3D_VERTEX_Z + 1] on), divided by z as one_over_z (scaled
 // by MESH_3D_ONE_OVER_Z_SHIFT) has it when perspective correction is on: with
 // MESH_3D_ONE_OVER_Z_UNIT, not divided at all.
-static MESH_3D_ALWAYS_INLINE void assemble_attributes(sr_fixed_t* vertex, const vertex_t* v, const mesh_t* mesh, const sr_fixed_t* normals, const light_t* light, const material_t* material, sr_fixed_t one_over_z)
+static MESH_3D_ALWAYS_INLINE void assemble_attributes(sr_fixed_t* vertex, const vertex_t* v, const mesh_t* mesh, const sr_fixed_t* normals, const mesh_3d_lighting_t* lighting, const material_t* material, sr_fixed_t one_over_z)
 {
     if (material->diffuse_map != NULL && material->texture_blend == MESH_3D_TEXTURE_REPLACE)
     {
@@ -2032,13 +2228,16 @@ static MESH_3D_ALWAYS_INLINE void assemble_attributes(sr_fixed_t* vertex, const 
         return;
     }
 
-    assert(v->normal * MESH_3D_NORMAL_SIZE < mesh->normal_count);
-    const sr_fixed_t* N = &normals[v->normal * MESH_3D_NORMAL_SIZE];
-    assert(mesh->colors != NULL);
-    assert(v->color * MESH_3D_COLOR_SIZE < mesh->colors_count);
-    const uint8_t* C = &mesh->colors[v->color * MESH_3D_COLOR_SIZE];
+    if (material->shading != MESH_3D_SHADE_FLAT)
+    {
+        assert(v->normal * MESH_3D_NORMAL_SIZE < mesh->normal_count);
+        const sr_fixed_t* N = &normals[v->normal * MESH_3D_NORMAL_SIZE];
+        assert(mesh->colors != NULL);
+        assert(v->color * MESH_3D_COLOR_SIZE < mesh->colors_count);
+        const uint8_t* C = &mesh->colors[v->color * MESH_3D_COLOR_SIZE];
 
-    shade(&vertex[MESH_3D_VERTEX_COLOR], light, material, N, C, one_over_z);
+        shade_vertex(&vertex[MESH_3D_VERTEX_COLOR], lighting, N, C, one_over_z);
+    }
 
     if (material->diffuse_map != NULL)
     {
@@ -2046,6 +2245,20 @@ static MESH_3D_ALWAYS_INLINE void assemble_attributes(sr_fixed_t* vertex, const 
         assert(v->texcoord0 * MESH_3D_TEXCOORD_SIZE < mesh->texcoords0_count);
         uv(&vertex[MESH_3D_VERTEX_TEXCOORD], &mesh->texcoords0[v->texcoord0 * MESH_3D_TEXCOORD_SIZE], mesh->texcoords0_scale != 0 ? mesh->texcoords0_scale : SR_FIXED_1, one_over_z);
     }
+}
+
+// A flat triangle's lit colour, from its face normal (front_facing_normal's, in view space,
+// where the lighting is for a flat material) and its last vertex's colour, not divided by z:
+// the same at every pixel.
+static MESH_3D_NOINLINE void flat_color(sr_fixed_t* color, sr_fixed_t* normal, const vertex_t* v, const mesh_t* mesh, const mesh_3d_lighting_t* lighting)
+{
+#if MESH_3D_PROFILE_COUNTERS
+    ++mesh_3d_profile_counters.flat_triangles;
+#endif
+    normalize3(normal);
+    assert(mesh->colors != NULL);
+    assert(v->color * MESH_3D_COLOR_SIZE < mesh->colors_count);
+    shade_vertex(color, lighting, normal, &mesh->colors[v->color * MESH_3D_COLOR_SIZE], MESH_3D_ONE_OVER_Z_UNIT);
 }
 
 z_buffer_t* z_buffer_create(uint16_t width, uint16_t height, sr_allocator_t allocator)
@@ -2626,6 +2839,7 @@ typedef struct
     size_t batch_offset;
     uint16_t checked;
     uint16_t vertex_size;
+    bool flat;                      // Whether the material is flat: its triangles' colours are the same at every vertex, and not divided by z.
 } mesh_3d_emit_t;
 
 static MESH_3D_ALWAYS_INLINE void emit_triangle(const mesh_3d_emit_t* emit, const sr_fixed_t* s0, const sr_fixed_t* s1, const sr_fixed_t* s2)
@@ -2805,7 +3019,11 @@ static MESH_3D_NOINLINE void clip_triangle(const mesh_3d_emit_t* emit, const mes
         }
         sr_fixed_t* vertex = made[i];
         camera_project_point(vertex, clip->camera, clip->scale_x, clip->scale_y, in[i].position);
-        for (uint32_t k = 0; k < attributes; ++k)
+        // A flat triangle's colour (the same at all its vertices, so at the new ones too)
+        // isn't divided by z.
+        const uint32_t first_divided = emit->flat ? 3u : 0u;
+        for (uint32_t k = 0; k < first_divided; ++k) { vertex[MESH_3D_VERTEX_Z + 1 + k] = in[i].attributes[k]; }
+        for (uint32_t k = first_divided; k < attributes; ++k)
         {
 #if MESH_3D_PERSPECTIVE_CORRECTION
             vertex[MESH_3D_VERTEX_Z + 1 + k] = (sr_fixed_t)(((int64_t)in[i].attributes[k] * vertex[MESH_3D_VERTEX_Z]) >> (SR_FIXED_SHIFT + MESH_3D_ONE_OVER_Z_SHIFT));
@@ -2830,7 +3048,7 @@ typedef struct
     const mesh_t* mesh;
     const sr_fixed_t* projected_positions;
     const sr_fixed_t* normals;      // As lit (see mesh_3d_begin).
-    const light_t* light;
+    const mesh_3d_lighting_t* lighting; // The submesh's.
     const material_t* material;     // The submesh's.
     uint8_t outcodes;               // The planes some position of the mesh is outside of.
 } mesh_3d_clip_context_t;
@@ -2839,9 +3057,10 @@ typedef struct
 // inside every plane assembled into their slots as emit_submesh assembles them, so that
 // the triangle's edges still meet its neighbours' (one outside a plane never survives the
 // clipping; one behind the near plane can't be projected), then clipped. assembled has
-// a bit for each slot that holds its vertex already; the function returns it updated. Not
+// a bit for each slot that holds its vertex already; the function returns it updated. A
+// flat triangle's colour is flat (NULL for a smooth one), which its vertices are given. Not
 // inlined, so that the triangle loop stays small.
-static MESH_3D_NOINLINE uint8_t clip_mesh_triangle(const mesh_3d_clip_context_t* context, const vertex_t* const v[3], const sr_fixed_t* const T[3], sr_fixed_t* const slot[3], uint8_t assembled, const uint8_t outcode[3])
+static MESH_3D_NOINLINE uint8_t clip_mesh_triangle(const mesh_3d_clip_context_t* context, const vertex_t* const v[3], const sr_fixed_t* const T[3], sr_fixed_t* const slot[3], uint8_t assembled, const uint8_t outcode[3], const sr_fixed_t* flat)
 {
 #if MESH_3D_PROFILE_COUNTERS
     ++mesh_3d_profile_counters.clipped;
@@ -2849,18 +3068,30 @@ static MESH_3D_NOINLINE uint8_t clip_mesh_triangle(const mesh_3d_clip_context_t*
     const mesh_3d_emit_t* emit = &context->emit;
     const mesh_t* mesh = context->mesh;
     const sr_fixed_t* normals = context->normals;
-    const light_t* light = context->light;
+    const mesh_3d_lighting_t* lighting = context->lighting;
     const material_t* material = context->material;
     mesh_3d_clip_vertex_t triangle[3];
     for (int32_t k = 0; k < 3; ++k)
     {
         if (outcode[k] == 0 && (assembled & (1u << k)) == 0)
         {
-            assemble_vertex(slot[k], v[k], mesh, context->projected_positions, normals, light, material);
+            assemble_vertex(slot[k], v[k], mesh, context->projected_positions, normals, lighting, material);
             assembled |= (uint8_t)(1u << k);
         }
         sr_fixed_t raw[MESH_3D_VERTEX_SIZE_ZRGBUV];
-        assemble_attributes(raw, v[k], mesh, normals, light, material, MESH_3D_ONE_OVER_Z_UNIT);
+        assemble_attributes(raw, v[k], mesh, normals, lighting, material, MESH_3D_ONE_OVER_Z_UNIT);
+        if (flat != NULL)
+        {
+            raw[MESH_3D_VERTEX_COLOR] = flat[0];
+            raw[MESH_3D_VERTEX_COLOR + 1] = flat[1];
+            raw[MESH_3D_VERTEX_COLOR + 2] = flat[2];
+            if (outcode[k] == 0)
+            {
+                slot[k][MESH_3D_VERTEX_COLOR] = flat[0];
+                slot[k][MESH_3D_VERTEX_COLOR + 1] = flat[1];
+                slot[k][MESH_3D_VERTEX_COLOR + 2] = flat[2];
+            }
+        }
         for (int32_t c = 0; c < 3; ++c) { triangle[k].position[c] = T[k][c]; }
         for (int32_t c = 0; c < emit->vertex_size - MESH_3D_VERTEX_Z - 1; ++c) { triangle[k].attributes[c] = raw[MESH_3D_VERTEX_Z + 1 + c]; }
         triangle[k].assembled = outcode[k] == 0 ? slot[k] : NULL;
@@ -2875,15 +3106,20 @@ static MESH_3D_NOINLINE uint8_t clip_mesh_triangle(const mesh_3d_clip_context_t*
 // that need no clipping, which are most of them; with clipping, into
 // emit_submesh_clipped, so that the checks and the calls clipping takes don't slow down
 // the others (on the ESP32 the triangle loop with them in it was 7% slower, even for
-// triangles that never reached them).
-static MESH_3D_ALWAYS_INLINE void emit_submesh(const mesh_3d_clip_context_t* context, const submesh_t* submesh, const sr_fixed_t* transformed_positions, bool draw, bool clipping)
+// triangles that never reached them). Likewise for flat materials (flat, which must be
+// emit->flat), whose face normals and lighting per triangle made the loop 3% slower for
+// smooth ones: emit_submesh_flat and emit_submesh_clipped_flat.
+static MESH_3D_ALWAYS_INLINE void emit_submesh(const mesh_3d_clip_context_t* context, const submesh_t* submesh, const sr_fixed_t* transformed_positions, bool draw, bool clipping, bool flat)
 {
     const mesh_3d_emit_t* emit = &context->emit;
     const mesh_t* mesh = context->mesh;
     const sr_fixed_t* projected_positions = context->projected_positions;
     const sr_fixed_t* normals = context->normals;
-    const light_t* light = context->light;
+    const mesh_3d_lighting_t* lighting = context->lighting;
     const material_t* material = context->material;
+    // A flat material that is lit (not MESH_3D_TEXTURE_REPLACE) has its triangles lit one at
+    // a time, from their face normals.
+    assert(flat == emit->flat);
     SR_UNUSED(mesh);
 
     for (uint32_t i = 0, j = 0; i < submesh->strip_lengths_count; ++i)
@@ -2921,11 +3157,15 @@ static MESH_3D_ALWAYS_INLINE void emit_submesh(const mesh_3d_clip_context_t* con
             ++mesh_3d_profile_counters.triangles;
 #endif
             // Backface culling
-            if (front_facing(V0, V1, V2))
+            sr_fixed_t N[3];
+            if (flat ? front_facing_normal(V0, V1, V2, N) : front_facing(V0, V1, V2))
             {
 #if MESH_3D_PROFILE_COUNTERS
                 ++mesh_3d_profile_counters.front_facing;
 #endif
+                sr_fixed_t color[3];
+                if (flat) { flat_color(color, N, v2, mesh, lighting); }
+
                 // The planes the triangle's vertices are outside of, if the mesh has any
                 // outside one: inside all of them, the triangle is drawn as it is.
                 uint32_t outcodes = 0;
@@ -2936,9 +3176,21 @@ static MESH_3D_ALWAYS_INLINE void emit_submesh(const mesh_3d_clip_context_t* con
                 }
                 if (outcodes == 0)
                 {
-                    if (!assembled0) { assemble_vertex(s0, v0, mesh, projected_positions, normals, light, material); assembled0 = true; }
-                    if (!assembled1) { assemble_vertex(s1, v1, mesh, projected_positions, normals, light, material); assembled1 = true; }
-                    if (!assembled2) { assemble_vertex(s2, v2, mesh, projected_positions, normals, light, material); assembled2 = true; }
+                    if (!assembled0) { assemble_vertex(s0, v0, mesh, projected_positions, normals, lighting, material); assembled0 = true; }
+                    if (!assembled1) { assemble_vertex(s1, v1, mesh, projected_positions, normals, lighting, material); assembled1 = true; }
+                    if (!assembled2) { assemble_vertex(s2, v2, mesh, projected_positions, normals, lighting, material); assembled2 = true; }
+                    if (flat)
+                    {
+                        // The triangle's colour at each of its vertices, over the last
+                        // triangle's: a vertex keeps its slot, but not its colour. Written
+                        // out, as GCC kept a loop with the addresses worked out each time.
+                        const sr_fixed_t r = color[0];
+                        const sr_fixed_t g = color[1];
+                        const sr_fixed_t b = color[2];
+                        s0[MESH_3D_VERTEX_COLOR] = r; s0[MESH_3D_VERTEX_COLOR + 1] = g; s0[MESH_3D_VERTEX_COLOR + 2] = b;
+                        s1[MESH_3D_VERTEX_COLOR] = r; s1[MESH_3D_VERTEX_COLOR + 1] = g; s1[MESH_3D_VERTEX_COLOR + 2] = b;
+                        s2[MESH_3D_VERTEX_COLOR] = r; s2[MESH_3D_VERTEX_COLOR + 1] = g; s2[MESH_3D_VERTEX_COLOR + 2] = b;
+                    }
                     if (draw) { emit_triangle(emit, s0, s1, s2); }
                 }
                 else if ((outcodes & (outcodes >> 5) & (outcodes >> 10) & 0x1fu) == 0 && draw)
@@ -2948,7 +3200,7 @@ static MESH_3D_ALWAYS_INLINE void emit_submesh(const mesh_3d_clip_context_t* con
                     sr_fixed_t* const slot[3] = { s0, s1, s2 };
                     const uint8_t outcode[3] = { (uint8_t)(outcodes & 0x1fu), (uint8_t)((outcodes >> 5) & 0x1fu), (uint8_t)(outcodes >> 10) };
                     const uint32_t assembled = clip_mesh_triangle(context, v, T, slot,
-                        (uint8_t)((assembled0 ? 1u : 0u) | (assembled1 ? 2u : 0u) | (assembled2 ? 4u : 0u)), outcode);
+                        (uint8_t)((assembled0 ? 1u : 0u) | (assembled1 ? 2u : 0u) | (assembled2 ? 4u : 0u)), outcode, flat ? color : NULL);
                     assembled0 = (assembled & 1u) != 0;
                     assembled1 = (assembled & 2u) != 0;
                     assembled2 = (assembled & 4u) != 0;
@@ -2981,7 +3233,17 @@ static MESH_3D_ALWAYS_INLINE void emit_submesh(const mesh_3d_clip_context_t* con
 
 static MESH_3D_NOINLINE void emit_submesh_clipped(const mesh_3d_clip_context_t* context, const submesh_t* submesh, const sr_fixed_t* transformed_positions, bool draw)
 {
-    emit_submesh(context, submesh, transformed_positions, draw, true);
+    emit_submesh(context, submesh, transformed_positions, draw, true, false);
+}
+
+static MESH_3D_NOINLINE void emit_submesh_flat(const mesh_3d_clip_context_t* context, const submesh_t* submesh, const sr_fixed_t* transformed_positions, bool draw)
+{
+    emit_submesh(context, submesh, transformed_positions, draw, false, true);
+}
+
+static MESH_3D_NOINLINE void emit_submesh_clipped_flat(const mesh_3d_clip_context_t* context, const submesh_t* submesh, const sr_fixed_t* transformed_positions, bool draw)
+{
+    emit_submesh(context, submesh, transformed_positions, draw, true, true);
 }
 
 // A mesh's geometry stage, in steps that prepare_meshes can also run a part at a time: the
@@ -2992,7 +3254,11 @@ typedef struct
 {
     const mesh_t* mesh;
     transform_t modelview;              // Model space to view space.
-    light_t light;                      // As the normals are lit: in view space, or in model space if lit_normals are the mesh's own.
+    sr_fixed_t light_direction[3];      // Towards the light, as the normals are lit: in view space, or in model space if lit_normals are the mesh's own.
+    sr_fixed_t light_half[3];           // Blinn-Phong's half vector, likewise.
+    sr_fixed_t view_light_direction[3]; // The same two in view space, as flat materials' face normals are lit.
+    sr_fixed_t view_light_half[3];
+    color_t light_color;
     sr_fixed_t normal_matrix[3][3];     // If transform_normals: what transforms them into view space.
     const sr_fixed_t* lit_normals;      // The normals as lit: transformed_normals, or the mesh's own.
     sr_fixed_t* transformed_positions;  // View-space positions,
@@ -3039,11 +3305,31 @@ static MESH_3D_ALWAYS_INLINE bool mesh_3d_begin(mesh_3d_geometry_t* geometry, co
 {
     geometry->mesh = mesh;
 
-    // Model space to view space, and the light in view space, where the normals are lit.
+    // Model space to view space, and the light in view space, where the normals are lit,
+    // with the half vector between it and the viewer, who is far away along +z.
     transform_multiply(&geometry->modelview, &camera->view, model);
-    geometry->light = *light;
-    transform_direction(geometry->light.direction, &camera->view, light->direction);
-    normalize3(geometry->light.direction);
+    geometry->light_color = light->color;
+    sr_fixed_t* L = geometry->view_light_direction;
+    sr_fixed_t* H = geometry->view_light_half;
+    transform_direction(L, &camera->view, light->direction);
+    normalize3(L);
+    // The half vector only for a mesh that has a specular material (a normalisation each,
+    // which a scene of many small meshes notices).
+    bool specular = false;
+    for (uint32_t i = 0; i < mesh->submeshes_count && !specular; ++i)
+    {
+        const material_t* material = mesh->submeshes[i].material;
+        specular = material != NULL && (material->specular.r != 0 || material->specular.g != 0 || material->specular.b != 0);
+    }
+    H[0] = L[0];
+    H[1] = L[1];
+    H[2] = L[2] + SR_FIXED_1;
+    if (specular) { normalize3(H); }
+    for (int32_t i = 0; i < 3; ++i)
+    {
+        geometry->light_direction[i] = L[i];
+        geometry->light_half[i] = H[i];
+    }
 
     geometry->position_entries = (uint32_t)(mesh->position_count / MESH_3D_POSITION_SIZE) * MESH_3D_POSITION_SIZE;
     geometry->normal_entries = (uint32_t)(mesh->normal_count / MESH_3D_NORMAL_SIZE) * MESH_3D_NORMAL_SIZE;
@@ -3065,10 +3351,11 @@ static MESH_3D_ALWAYS_INLINE bool mesh_3d_begin(mesh_3d_geometry_t* geometry, co
     geometry->scale_y = camera_scale_y(camera);
 
     // The normals, as lighting needs them. A mesh whose materials are all unlit
-    // (MESH_3D_TEXTURE_REPLACE) needs none. Under a rotation and a uniform scale, the normal
-    // matrix is a rotation R, and (R n).L = n.(R^T L): the light goes into model space once,
-    // and the mesh's own normals are lit as they are, rather than each of them being
-    // transformed into view space. Otherwise each normal is transformed (and renormalised).
+    // (MESH_3D_TEXTURE_REPLACE) or flat needs none. Under a rotation and a uniform scale, the
+    // normal matrix is a rotation R, and (R n).L = n.(R^T L): the light (and the half vector)
+    // goes into model space once, and the mesh's own normals are lit as they are, rather than
+    // each of them being transformed into view space. Otherwise each normal is transformed
+    // (and renormalised).
     geometry->lit_normals = geometry->transformed_normals;
     geometry->transform_normals = false;
     geometry->renormalize = false;
@@ -3076,7 +3363,7 @@ static MESH_3D_ALWAYS_INLINE bool mesh_3d_begin(mesh_3d_geometry_t* geometry, co
     for (uint32_t i = 0; i < mesh->submeshes_count && !lit; ++i)
     {
         const material_t* material = mesh->submeshes[i].material;
-        lit = material != NULL && !(material->diffuse_map != NULL && material->texture_blend == MESH_3D_TEXTURE_REPLACE);
+        lit = material != NULL && !(material->diffuse_map != NULL && material->texture_blend == MESH_3D_TEXTURE_REPLACE) && material->shading != MESH_3D_SHADE_FLAT;
     }
     if (lit)
     {
@@ -3086,14 +3373,22 @@ static MESH_3D_ALWAYS_INLINE bool mesh_3d_begin(mesh_3d_geometry_t* geometry, co
         {
             // The columns of R are the rows of R^T.
             sr_fixed_t (*normals)[3] = geometry->normal_matrix;
-            const sr_fixed_t L[3] = { geometry->light.direction[0], geometry->light.direction[1], geometry->light.direction[2] };
             const sr_fixed_t column0[3] = { normals[0][0], normals[1][0], normals[2][0] };
             const sr_fixed_t column1[3] = { normals[0][1], normals[1][1], normals[2][1] };
             const sr_fixed_t column2[3] = { normals[0][2], normals[1][2], normals[2][2] };
-            geometry->light.direction[0] = transform_row(column0, L[0], L[1], L[2]);
-            geometry->light.direction[1] = transform_row(column1, L[0], L[1], L[2]);
-            geometry->light.direction[2] = transform_row(column2, L[0], L[1], L[2]);
-            normalize3(geometry->light.direction);
+            sr_fixed_t* M = geometry->light_direction;
+            M[0] = transform_row(column0, L[0], L[1], L[2]);
+            M[1] = transform_row(column1, L[0], L[1], L[2]);
+            M[2] = transform_row(column2, L[0], L[1], L[2]);
+            normalize3(M);
+            if (specular)
+            {
+                M = geometry->light_half;
+                M[0] = transform_row(column0, H[0], H[1], H[2]);
+                M[1] = transform_row(column1, H[0], H[1], H[2]);
+                M[2] = transform_row(column2, H[0], H[1], H[2]);
+                normalize3(M);
+            }
             geometry->lit_normals = mesh->normals;
         }
         else
@@ -3270,7 +3565,8 @@ static MESH_3D_ALWAYS_INLINE bool mesh_3d_emit(const mesh_3d_geometry_t* geometr
     clip_context.mesh = mesh;
     clip_context.projected_positions = geometry->projected_positions;
     clip_context.normals = geometry->lit_normals;
-    clip_context.light = &geometry->light;
+    mesh_3d_lighting_t lighting;
+    clip_context.lighting = &lighting;
     clip_context.outcodes = geometry->outcodes;
     const uint32_t checked = geometry->checked;
 
@@ -3300,13 +3596,21 @@ static MESH_3D_ALWAYS_INLINE bool mesh_3d_emit(const mesh_3d_geometry_t* geometr
         // interpolate_scanline_zrgb expects 1 sr_fixed_t for 1/z and 3 for color after x and y,
         // interpolate_scanline_zrgbuv 2 more for the texcoord, interpolate_scanline_zuv only
         // 1/z and the texcoord.
+        // A flat one's vertices have the same layout, the colour the same at all three.
         const bool textured = material->diffuse_map != NULL;
         const bool replace = textured && material->texture_blend == MESH_3D_TEXTURE_REPLACE;
-        sr_interpolate_scanline_t interpolate_scanline = interpolate_scanlines[replace ? 2 : textured ? 1 : 0][material->depth_mode & (MESH_3D_DEPTH_TEST_OFF | MESH_3D_DEPTH_WRITE_OFF)];
+        const bool flat = !replace && material->shading == MESH_3D_SHADE_FLAT;
+        const uint32_t kind = replace ? MESH_3D_SCANLINE_ZUV : textured ? (flat ? MESH_3D_SCANLINE_ZRGBUV_FLAT : MESH_3D_SCANLINE_ZRGBUV) : (flat ? MESH_3D_SCANLINE_ZRGB_FLAT : MESH_3D_SCANLINE_ZRGB);
+        sr_interpolate_scanline_t interpolate_scanline = interpolate_scanlines[kind][material->depth_mode & (MESH_3D_DEPTH_TEST_OFF | MESH_3D_DEPTH_WRITE_OFF)];
         const uint32_t vertex_size = replace ? MESH_3D_VERTEX_SIZE_ZUV : textured ? MESH_3D_VERTEX_SIZE_ZRGBUV : MESH_3D_VERTEX_SIZE_ZRGB;
 #if MESH_3D_PROFILE_COUNTERS
-        context.scanline_pixels = &mesh_3d_profile_counters.scanline_pixels[replace ? 2 : textured ? 1 : 0][material->depth_mode & (MESH_3D_DEPTH_TEST_OFF | MESH_3D_DEPTH_WRITE_OFF)];
+        context.scanline_pixels = &mesh_3d_profile_counters.scanline_pixels[kind][material->depth_mode & (MESH_3D_DEPTH_TEST_OFF | MESH_3D_DEPTH_WRITE_OFF)];
 #endif
+        // The light as the submesh's normals are lit, and its colours.
+        if (!replace)
+        {
+            lighting_of(&lighting, material, flat ? geometry->view_light_direction : geometry->light_direction, flat ? geometry->view_light_half : geometry->light_half, &geometry->light_color);
+        }
         bool draw = true;
 #if MESH_3D_PROFILE
         draw = mesh_3d_profile_stage != mesh_3d_profile_assemble;
@@ -3330,19 +3634,24 @@ static MESH_3D_ALWAYS_INLINE bool mesh_3d_emit(const mesh_3d_geometry_t* geometr
             batch_offset = segment->size;
             segment->size += TRIANGLE_LIST_ALIGN(sizeof(triangle_list_batch_t));
         }
-        const mesh_3d_emit_t emit = { list, segment, backbuffer, &context, interpolate_scanline, batch_offset, checked, vertex_size };
+        const mesh_3d_emit_t emit = { list, segment, backbuffer, &context, interpolate_scanline, batch_offset, checked, vertex_size, flat };
         clip_context.emit = emit;
         clip_context.material = material;
 
         if (clip_context.outcodes != 0)
         {
-            emit_submesh_clipped(&clip_context, submesh, geometry->transformed_positions, draw);
+            if (flat) { emit_submesh_clipped_flat(&clip_context, submesh, geometry->transformed_positions, draw); }
+            else { emit_submesh_clipped(&clip_context, submesh, geometry->transformed_positions, draw); }
+        }
+        else if (flat)
+        {
+            emit_submesh_flat(&clip_context, submesh, geometry->transformed_positions, draw);
         }
         else
         {
             // A copy whose address isn't taken, so that it can live in registers.
             const mesh_3d_clip_context_t context_copy = clip_context;
-            emit_submesh(&context_copy, submesh, geometry->transformed_positions, draw, false);
+            emit_submesh(&context_copy, submesh, geometry->transformed_positions, draw, false, false);
         }
 
         if (list != NULL && draw)

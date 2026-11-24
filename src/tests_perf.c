@@ -482,19 +482,23 @@ static void perf_op_geometry(sr_backbuffer_t* backbuffer, uint16_t i)
 }
 
 // Times preparing the grid with a material: lit (untextured), lit and textured, or unlit
-// (MESH_3D_TEXTURE_REPLACE); and facing the camera or turned away from it.
-static void perf_geometry(sr_backbuffer_t* backbuffer, const char* name, bool textured, bool lit, bool facing)
+// (MESH_3D_TEXTURE_REPLACE), with a specular term or not, smooth or flat; and facing the
+// camera or turned away from it.
+static void perf_geometry(sr_backbuffer_t* backbuffer, const char* name, bool textured, bool lit, bool specular, bool flat, bool facing)
 {
     const sr_fixed_t ambient = SR_FLOAT_TO_FIXED(0.4f);
+    const sr_fixed_t shine = specular ? SR_FLOAT_TO_FIXED(0.5f) : 0;
     material_t material = {
         { ambient, ambient, ambient },
         { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 },
-        { 0, 0, 0 },
-        0,
+        { shine, shine, shine },
+        SR_INT32_TO_FIXED(32),
         SR_FIXED_1,
         textured ? perf_grid_texture : NULL,
         0,
-        lit ? MESH_3D_TEXTURE_MODULATE : MESH_3D_TEXTURE_REPLACE
+        lit ? MESH_3D_TEXTURE_MODULATE : MESH_3D_TEXTURE_REPLACE,
+        0,
+        flat ? MESH_3D_SHADE_FLAT : MESH_3D_SHADE_SMOOTH
     };
     perf_grid_material = material;
 
@@ -549,10 +553,13 @@ static void perf_z_buffer_clear(sr_backbuffer_t* backbuffer)
 static void perf_geometries(sr_backbuffer_t* backbuffer)
 {
     if (perf_z_buffer == NULL || !perf_grid_initialize(backbuffer)) { return; }
-    perf_geometry(backbuffer, "3d geometry lit", false, true, true);
-    perf_geometry(backbuffer, "3d geometry lit textured", true, true, true);
-    perf_geometry(backbuffer, "3d geometry unlit textured", true, false, true);
-    perf_geometry(backbuffer, "3d geometry facing away", false, true, false);
+    perf_geometry(backbuffer, "3d geometry lit", false, true, false, false, true);
+    perf_geometry(backbuffer, "3d geometry lit specular", false, true, true, false, true);
+    perf_geometry(backbuffer, "3d geometry lit textured", true, true, false, false, true);
+    perf_geometry(backbuffer, "3d geometry flat", false, true, false, true, true);
+    perf_geometry(backbuffer, "3d geometry flat specular", false, true, true, true, true);
+    perf_geometry(backbuffer, "3d geometry unlit textured", true, false, false, false, true);
+    perf_geometry(backbuffer, "3d geometry facing away", false, true, false, false, false);
 }
 
 // Where a 3D scene's time goes (MESH_3D_PROFILE builds): each stage of render_mesh in
@@ -590,18 +597,18 @@ static void perf_3d_breakdown(sr_backbuffer_t* backbuffer, const char* name, voi
     mesh_3d_profile_counters_reset();
     op(backbuffer, 0);
     const mesh_3d_profile_counters_t* c = &mesh_3d_profile_counters;
-    perf_log("perf: %s counts: %d meshes (%d in view), %d triangles (%d front facing, %d clipped; %d drawn small, %d big), %d vertices (%d lit)\n",
-        name, (int)c->meshes, (int)c->meshes_in_view, (int)c->triangles, (int)c->front_facing, (int)c->clipped, (int)c->small_triangles, (int)c->big_triangles,
-        (int)c->vertices, (int)c->lit_vertices);
+    perf_log("perf: %s counts: %d meshes (%d in view), %d triangles (%d front facing, %d clipped, %d flat; %d drawn small, %d big), %d vertices (%d lit, %d specular)\n",
+        name, (int)c->meshes, (int)c->meshes_in_view, (int)c->triangles, (int)c->front_facing, (int)c->clipped, (int)c->flat_triangles, (int)c->small_triangles, (int)c->big_triangles,
+        (int)c->vertices, (int)c->lit_vertices, (int)c->specular_vertices);
     perf_log("perf: %s pixel counts: %d spans, %d pixels (%d textured, %d with no depth test, %d in untouched z segments), %d z segments cleared\n",
         name, (int)c->spans, (int)c->pixels, (int)c->textured, (int)c->untested, (int)c->untouched, (int)c->segments_cleared);
 
     // Pixels by scanline function, the ones used only.
-    static const char* const kinds[3] = { "zrgb", "zrgbuv", "zuv" };
+    static const char* const kinds[5] = { "zrgb", "zrgbuv", "zuv", "zrgb_flat", "zrgbuv_flat" };
     static const char* const modes[4] = { "", " no_test", " no_write", " no_depth" };
     char line[256];
     int length = snprintf(line, sizeof(line), "perf: %s pixels by scanline:", name);
-    for (int32_t kind = 0; kind < 3; ++kind)
+    for (int32_t kind = 0; kind < 5; ++kind)
     {
         for (int32_t mode = 0; mode < 4; ++mode)
         {

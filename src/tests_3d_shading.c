@@ -1,0 +1,115 @@
+#include "tests.h"
+#include "mesh_3d.h"
+
+extern const mesh_t* utah_teapot_mesh(void);
+
+/*
+ * test_3d_shading: the shading a material can have, side by side, as three Utah Teapots
+ * (utah_teapot.c, from the University of Utah: see tests_3d_teapot.c) in the same red glaze
+ * under a warm light: matte (smooth, no specular), glossy (smooth, with a specular
+ * highlight) and flat (glossy, lit once per triangle). They turn together with the angle.
+ *
+ * The middle one is scaled a little more along y than across, so that its normals are
+ * transformed into view space and lit there; the others are scaled uniformly, so the light
+ * goes into model space instead (see render_mesh()). Both paths light the specular term.
+ *
+ * It is laid out across the backbuffer's width, with a 60 degree horizontal field of view,
+ * and panned by ox, oy.
+ */
+
+#define SHADING_EYE_Z       SR_INT32_TO_FIXED(8)
+#define SHADING_NEAR        SR_FLOAT_TO_FIXED(0.2f)
+#define SHADING_FAR         SR_INT32_TO_FIXED(20)
+#define SHADING_SPACING     SR_FLOAT_TO_FIXED(2.9f)
+#define SHADING_SCALE       SR_FLOAT_TO_FIXED(0.42f)
+// utah_teapot.c is 3.15 tall, its base at y = 0.
+#define SHADING_CENTRE      SR_FLOAT_TO_FIXED(1.575f)
+
+#define SHADING_AMBIENT     { SR_FLOAT_TO_FIXED(0.1027f), SR_FLOAT_TO_FIXED(0.0149f), SR_FLOAT_TO_FIXED(0.0207f) }
+#define SHADING_DIFFUSE     { SR_FLOAT_TO_FIXED(0.7171f), SR_FLOAT_TO_FIXED(0.0771f), SR_FLOAT_TO_FIXED(0.0771f) }
+#define SHADING_SPECULAR    { SR_FLOAT_TO_FIXED(0.8f), SR_FLOAT_TO_FIXED(0.8f), SR_FLOAT_TO_FIXED(0.8f) }
+
+static const material_t shading_materials[3] = {
+    { SHADING_AMBIENT, SHADING_DIFFUSE, { 0, 0, 0 }, 0, SR_FIXED_1, NULL, 0, 0, 0, MESH_3D_SHADE_SMOOTH },
+    { SHADING_AMBIENT, SHADING_DIFFUSE, SHADING_SPECULAR, SR_INT32_TO_FIXED(16), SR_FIXED_1, NULL, 0, 0, 0, MESH_3D_SHADE_SMOOTH },
+    { SHADING_AMBIENT, SHADING_DIFFUSE, SHADING_SPECULAR, SR_INT32_TO_FIXED(16), SR_FIXED_1, NULL, 0, 0, 0, MESH_3D_SHADE_FLAT },
+};
+static submesh_t shading_submeshes[3];
+static mesh_t shading_meshes[3];
+
+void test_3d_shading(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy)
+{
+    assert(backbuffer != NULL);
+
+    static camera_t camera;
+    static z_buffer_t* z_buffer;
+    static triangle_list_t* triangles;
+
+    // A warm key light from the upper left, in front.
+    static const light_t light = {
+        { SR_FLOAT_TO_FIXED(-0.4698f), SR_FLOAT_TO_FIXED(0.5736f), SR_FLOAT_TO_FIXED(0.6710f) },
+        { SR_FIXED_1, SR_FLOAT_TO_FIXED(0.95f), SR_FLOAT_TO_FIXED(0.85f) },
+    };
+
+    // The teapot with each material in place of the exported one.
+    if (shading_meshes[0].submeshes == NULL)
+    {
+        const mesh_t* mesh = utah_teapot_mesh();
+        assert(mesh->submeshes_count == 1);
+        for (int32_t i = 0; i < 3; ++i)
+        {
+            shading_meshes[i] = *mesh;
+            shading_submeshes[i] = mesh->submeshes[0];
+            shading_submeshes[i].material = &shading_materials[i];
+            shading_meshes[i].submeshes = &shading_submeshes[i];
+        }
+    }
+
+    // Sized to the backbuffer: again whenever its size changes (a desktop window's can).
+    if (z_buffer == NULL || z_buffer->width != backbuffer->width || z_buffer->height != backbuffer->height)
+    {
+        if (z_buffer != NULL) { z_buffer_destroy(z_buffer); }
+        z_buffer = z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->allocator);
+        assert(z_buffer != NULL);
+    }
+    if (triangles == NULL)
+    {
+        triangles = triangle_list_create(backbuffer->allocator, 1);
+        assert(triangles != NULL);
+    }
+
+    // Centred in the backbuffer, panned by ox, oy, with a focal length of half the width /
+    // tan(30 degrees) pixels.
+    camera.half_width = SR_INT32_TO_FIXED(backbuffer->width) / 2 + ox;
+    camera.half_height = SR_INT32_TO_FIXED(backbuffer->height) / 2 + oy;
+    const sr_fixed_t focal = SR_FIXED_MUL(SR_INT32_TO_FIXED(backbuffer->width) / 2, SR_FLOAT_TO_FIXED(1.7320508f));
+    perspective_projection_init(&camera.projection, SR_INT32_TO_FIXED(60), SR_FIXED_1, SHADING_NEAR, SHADING_FAR);
+    camera.projection.x_scale = SR_FIXED_DIV(focal, camera.half_width);
+    camera.projection.y_scale = SR_FIXED_DIV(focal, camera.half_height);
+    transform_identity(&camera.view);
+    transform_translate(&camera.view, 0, 0, -SHADING_EYE_Z);
+
+    // The background, every pixel of the scissor (a banded display keeps none).
+    sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, backbuffer->scissor_x0, backbuffer->scissor_y0,
+        (int16_t)(backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1), (int16_t)(backbuffer->scissor_y1 - backbuffer->scissor_y0 + 1), sr_pack_pixel(24, 32, 48));
+
+    z_buffer_clear(z_buffer);
+    mesh_instance_t instances[3];
+    for (int32_t i = 0; i < 3; ++i)
+    {
+        sr_fixed_t s, c;
+        transform_t* model = &instances[i].model;
+        instances[i].mesh = &shading_meshes[i];
+        transform_identity(model);
+        transform_translate(model, (i - 1) * SHADING_SPACING, 0, 0);
+        sr_maths_trig(SR_INT32_TO_FIXED(20), &s, &c);
+        transform_rotate_x(model, s, c);
+        transform_rotate_y(model, sina, cosa);
+        transform_scale(model, SHADING_SCALE, i == 1 ? SR_FIXED_MUL(SHADING_SCALE, SR_FLOAT_TO_FIXED(1.1f)) : SHADING_SCALE, SHADING_SCALE);
+        transform_translate(model, 0, -SHADING_CENTRE, 0);
+    }
+    // Prepared and drawn as a list, which a banded display draws a band at a time (where
+    // render_mesh would render each mesh again in every band).
+    prepare_meshes(triangles, backbuffer, z_buffer, &camera, &light, instances, 3, NULL);
+    draw_triangle_list(triangles, backbuffer, NULL);
+}
