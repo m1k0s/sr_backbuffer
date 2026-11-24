@@ -79,6 +79,7 @@ static void convert_row(uint32_t* out, const sr_pixel_t* in, uint32_t width)
 }
 @property (nonatomic, strong) CADisplayLink* display_link;
 - (void)applySize:(sr_display_t*)display;
+- (void)layoutImage;
 @end
 
 // The app's delegate, which turns closing the window or quitting into quit_requested, so
@@ -124,6 +125,25 @@ static void wake_main_loop(void)
     quit_requested = true;
     wake_main_loop();
     return NO;
+}
+
+// Whether the window fills the screen changes after its size does (see fillsScreen).
+- (void)windowDidEnterFullScreen:(NSNotification*)notification
+{
+    SR_UNUSED(notification);
+    [app_view layoutImage];
+}
+
+- (void)windowDidExitFullScreen:(NSNotification*)notification
+{
+    SR_UNUSED(notification);
+    [app_view layoutImage];
+}
+
+- (void)windowDidResize:(NSNotification*)notification
+{
+    SR_UNUSED(notification);
+    [app_view layoutImage];
 }
 
 - (void)windowDidResignKey:(NSNotification*)notification
@@ -186,8 +206,17 @@ static void wake_main_loop(void)
     return self.window != nil ? self.window.backingScaleFactor : [NSScreen mainScreen].backingScaleFactor;
 }
 
+// Whether the window fills the screen (full screen, or zoomed), so that the pixel size scales
+// the image within it rather than resizing it (see choosePixelSize).
+- (bool)fillsScreen
+{
+    NSWindow* window = self.window;
+    return window != nil && ((window.styleMask & NSWindowStyleMaskFullScreen) != 0 || window.isZoomed);
+}
+
 // Places the image. SCREEN_RESIZE_FIXED: the backbuffer at the largest whole number of screen
-// pixels per pixel that fits the view, or if 1 doesn't, as large as fits. SCREEN_RESIZE_FOLLOW:
+// pixels per pixel that fits the view (no more than the pixel size while the window fills the
+// screen), or if 1 doesn't, as large as fits. SCREEN_RESIZE_FOLLOW:
 // the backbuffer the size that fits the view at the pixel size (see applySize), at the pixel
 // size. Either way, centred on whole screen pixels.
 - (void)layoutImage
@@ -209,6 +238,10 @@ static void wake_main_loop(void)
     {
         const CGFloat fit = MIN(size.width * backing / width, size.height * backing / height);
         scale = fit >= 1.0 ? floor(fit) : fit;
+        if (scale > pixel_size && [self fillsScreen])
+        {
+            scale = pixel_size;
+        }
     }
     const CGFloat w = target_width * scale / backing;
     const CGFloat h = target_height * scale / backing;
@@ -250,11 +283,13 @@ static void wake_main_loop(void)
     [window setFrame:[window constrainFrameRect:[window frameRectForContentRect:content] toScreen:window.screen] display:YES];
 }
 
-// The View menu's pixel sizes (see create_menu), by their tags.
+// The View menu's pixel sizes (see create_menu), by their tags. With SCREEN_RESIZE_FIXED this
+// sizes the window for the pixel size, unless the window fills the screen: that it keeps, and
+// shows the image at the pixel size (or less, if that doesn't fit), centred.
 - (void)choosePixelSize:(NSMenuItem*)item
 {
     pixel_size = (uint32_t)item.tag;
-    if (follow)
+    if (follow || [self fillsScreen])
     {
         [self layoutImage];
     }
