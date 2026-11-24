@@ -65,8 +65,17 @@ void test_3d_teapot(sr_backbuffer_t* backbuffer, uint32_t ms, const sr_fixed_t* 
 void test_3d_teapot_prepare(sr_backbuffer_t* backbuffer, uint32_t ms, const sr_fixed_t* turn, bool half, sr_fixed_t ox, sr_fixed_t oy, uint16_t band_count, sr_run_parallel_t run);
 void test_3d_teapot_draw(sr_backbuffer_t* backbuffer, sr_run_parallel_t run);
 // Three Utah teapots, matte, glossy (a specular highlight) and flat (lit once per triangle),
-// under a warm light, turning with the angle: the shading a material can have.
+// under a warm light, turning with the angle: the shading a material can have. Comes in the
+// same two halves as test_3d_scene; the prepare takes which teapots to draw (bits of
+// TEST_3D_SHADING_ALL: one alone is centred, to time each material on the same geometry).
+// test_3d_shading draws all three, in one band on the calling thread.
+#define TEST_3D_SHADING_MATTE 0x1
+#define TEST_3D_SHADING_GLOSSY 0x2
+#define TEST_3D_SHADING_FLAT 0x4
+#define TEST_3D_SHADING_ALL (TEST_3D_SHADING_MATTE | TEST_3D_SHADING_GLOSSY | TEST_3D_SHADING_FLAT)
 void test_3d_shading(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy);
+void test_3d_shading_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy, uint32_t teapots, uint16_t band_count, sr_run_parallel_t run);
+void test_3d_shading_draw(sr_backbuffer_t* backbuffer, sr_run_parallel_t run);
 
 #ifdef  __cplusplus
 }

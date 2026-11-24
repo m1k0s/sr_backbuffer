@@ -9,12 +9,15 @@ extern const mesh_t* utah_teapot_mesh(void);
  * under a warm light: matte (smooth, no specular), glossy (smooth, with a specular
  * highlight) and flat (glossy, lit once per triangle). They turn together with the angle.
  *
- * The middle one is scaled a little more along y than across, so that its normals are
- * transformed into view space and lit there; the others are scaled uniformly, so the light
- * goes into model space instead (see render_mesh()). Both paths light the specular term.
+ * Side by side, the middle one is scaled a little more along y than across, so that its
+ * normals are transformed into view space and lit there; the others are scaled uniformly, so
+ * the light goes into model space instead (see render_mesh()). Both paths light the specular
+ * term. A teapot prepared alone (one bit of TEST_3D_SHADING_ALL) is centred and scaled
+ * uniformly, whichever it is, so that the three can be timed on the same geometry.
  *
  * It is laid out across the backbuffer's width, with a 60 degree horizontal field of view,
- * and panned by ox, oy.
+ * and panned by ox, oy. It comes in two halves, as test_3d_scene does: the prepare writes no
+ * pixels, so it can run while the last frame is being sent.
  */
 
 #define SHADING_EYE_Z       SR_INT32_TO_FIXED(8)
@@ -37,13 +40,16 @@ static const material_t shading_materials[3] = {
 static submesh_t shading_submeshes[3];
 static mesh_t shading_meshes[3];
 
-void test_3d_shading(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy)
+static camera_t shading_camera;
+static z_buffer_t* shading_z_buffer;
+static triangle_list_t* shading_triangles;
+static uint16_t shading_bands;
+
+void test_3d_shading_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy, uint32_t teapots, uint16_t band_count, sr_run_parallel_t run)
 {
     assert(backbuffer != NULL);
-
-    static camera_t camera;
-    static z_buffer_t* z_buffer;
-    static triangle_list_t* triangles;
+    assert(band_count >= 1);
+    assert(teapots != 0 && (teapots & ~(uint32_t)TEST_3D_SHADING_ALL) == 0);
 
     // A warm key light from the upper left, in front.
     static const light_t light = {
@@ -66,50 +72,75 @@ void test_3d_shading(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t co
     }
 
     // Sized to the backbuffer: again whenever its size changes (a desktop window's can).
-    if (z_buffer == NULL || z_buffer->width != backbuffer->width || z_buffer->height != backbuffer->height)
+    if (shading_z_buffer == NULL || shading_z_buffer->width != backbuffer->width || shading_z_buffer->height != backbuffer->height)
     {
-        if (z_buffer != NULL) { z_buffer_destroy(z_buffer); }
-        z_buffer = z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->allocator);
-        assert(z_buffer != NULL);
+        if (shading_z_buffer != NULL) { z_buffer_destroy(shading_z_buffer); }
+        shading_z_buffer = z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->allocator);
+        assert(shading_z_buffer != NULL);
     }
-    if (triangles == NULL)
+    // A new list for a new number of bands; a list that wasn't drawn starts again.
+    if (shading_triangles == NULL || band_count != shading_bands)
     {
-        triangles = triangle_list_create(backbuffer->allocator, 1);
-        assert(triangles != NULL);
+        triangle_list_destroy(shading_triangles);
+        shading_triangles = triangle_list_create(backbuffer->allocator, band_count);
+        assert(shading_triangles != NULL);
+        shading_bands = band_count;
     }
+    triangle_list_clear(shading_triangles);
 
     // Centred in the backbuffer, panned by ox, oy, with a focal length of half the width /
     // tan(30 degrees) pixels.
-    camera.half_width = SR_INT32_TO_FIXED(backbuffer->width) / 2 + ox;
-    camera.half_height = SR_INT32_TO_FIXED(backbuffer->height) / 2 + oy;
+    camera_t* camera = &shading_camera;
+    camera->half_width = SR_INT32_TO_FIXED(backbuffer->width) / 2 + ox;
+    camera->half_height = SR_INT32_TO_FIXED(backbuffer->height) / 2 + oy;
     const sr_fixed_t focal = SR_FIXED_MUL(SR_INT32_TO_FIXED(backbuffer->width) / 2, SR_FLOAT_TO_FIXED(1.7320508f));
-    perspective_projection_init(&camera.projection, SR_INT32_TO_FIXED(60), SR_FIXED_1, SHADING_NEAR, SHADING_FAR);
-    camera.projection.x_scale = SR_FIXED_DIV(focal, camera.half_width);
-    camera.projection.y_scale = SR_FIXED_DIV(focal, camera.half_height);
-    transform_identity(&camera.view);
-    transform_translate(&camera.view, 0, 0, -SHADING_EYE_Z);
+    perspective_projection_init(&camera->projection, SR_INT32_TO_FIXED(60), SR_FIXED_1, SHADING_NEAR, SHADING_FAR);
+    camera->projection.x_scale = SR_FIXED_DIV(focal, camera->half_width);
+    camera->projection.y_scale = SR_FIXED_DIV(focal, camera->half_height);
+    transform_identity(&camera->view);
+    transform_translate(&camera->view, 0, 0, -SHADING_EYE_Z);
 
-    // The background, every pixel of the scissor (a banded display keeps none).
-    sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, backbuffer->scissor_x0, backbuffer->scissor_y0,
-        (int16_t)(backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1), (int16_t)(backbuffer->scissor_y1 - backbuffer->scissor_y0 + 1), sr_pack_pixel(24, 32, 48));
-
-    z_buffer_clear(z_buffer);
+    z_buffer_clear(shading_z_buffer);
+    // One alone is centred and scaled uniformly (see above).
+    const bool alone = (teapots & (teapots - 1)) == 0;
     mesh_instance_t instances[3];
+    uint32_t count = 0;
     for (int32_t i = 0; i < 3; ++i)
     {
+        if ((teapots & (1u << i)) == 0) { continue; }
         sr_fixed_t s, c;
-        transform_t* model = &instances[i].model;
-        instances[i].mesh = &shading_meshes[i];
+        transform_t* model = &instances[count].model;
+        instances[count].mesh = &shading_meshes[i];
+        ++count;
         transform_identity(model);
-        transform_translate(model, (i - 1) * SHADING_SPACING, 0, 0);
+        transform_translate(model, alone ? 0 : (i - 1) * SHADING_SPACING, 0, 0);
         sr_maths_trig(SR_INT32_TO_FIXED(20), &s, &c);
         transform_rotate_x(model, s, c);
         transform_rotate_y(model, sina, cosa);
-        transform_scale(model, SHADING_SCALE, i == 1 ? SR_FIXED_MUL(SHADING_SCALE, SR_FLOAT_TO_FIXED(1.1f)) : SHADING_SCALE, SHADING_SCALE);
+        transform_scale(model, SHADING_SCALE, i == 1 && !alone ? SR_FIXED_MUL(SHADING_SCALE, SR_FLOAT_TO_FIXED(1.1f)) : SHADING_SCALE, SHADING_SCALE);
         transform_translate(model, 0, -SHADING_CENTRE, 0);
     }
     // Prepared and drawn as a list, which a banded display draws a band at a time (where
     // render_mesh would render each mesh again in every band).
-    prepare_meshes(triangles, backbuffer, z_buffer, &camera, &light, instances, 3, NULL);
-    draw_triangle_list(triangles, backbuffer, NULL);
+    prepare_meshes(shading_triangles, backbuffer, shading_z_buffer, camera, &light, instances, count, run);
+}
+
+void test_3d_shading_draw(sr_backbuffer_t* backbuffer, sr_run_parallel_t run)
+{
+    assert(backbuffer != NULL);
+    if (shading_triangles == NULL)
+    {
+        return;
+    }
+
+    // The background, every pixel of the scissor (a banded display keeps none).
+    sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, backbuffer->scissor_x0, backbuffer->scissor_y0,
+        (int16_t)(backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1), (int16_t)(backbuffer->scissor_y1 - backbuffer->scissor_y0 + 1), sr_pack_pixel(24, 32, 48));
+    draw_triangle_list(shading_triangles, backbuffer, run);
+}
+
+void test_3d_shading(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy)
+{
+    test_3d_shading_prepare(backbuffer, sina, cosa, ox, oy, TEST_3D_SHADING_ALL, 1, NULL);
+    test_3d_shading_draw(backbuffer, NULL);
 }

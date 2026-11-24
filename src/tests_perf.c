@@ -791,6 +791,75 @@ static void perf_teapot(sr_backbuffer_t* backbuffer)
     perf_teapot_run = NULL;
 }
 
+// test_3d_shading: all three teapots, then each alone (centred, on the same geometry), so
+// that matte, glossy (specular) and flat can be compared, averaged over PERF_SHADING_ANGLES
+// angles of a turn.
+#define PERF_SHADING_ANGLES 24
+static uint32_t perf_shading_teapots = TEST_3D_SHADING_ALL;
+static uint16_t perf_shading_bands = 1;
+static sr_run_parallel_t perf_shading_run = NULL;
+
+static void perf_shading_prepare(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    sr_fixed_t s, c;
+    sr_maths_trig(SR_INT32_TO_FIXED((int32_t)i * (360 / PERF_SHADING_ANGLES)), &s, &c);
+    test_3d_shading_prepare(backbuffer, s, c, 0, 0, perf_shading_teapots, perf_shading_bands, perf_shading_run);
+}
+
+static void perf_op_shading(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    perf_shading_prepare(backbuffer, i);
+    test_3d_shading_draw(backbuffer, perf_shading_run);
+}
+
+static void perf_op_shading_prepare(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    perf_shading_prepare(backbuffer, i);
+}
+
+// A presented frame, as the app would draw it: prepared while the last one is sent.
+static void perf_op_frame_shading(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    perf_shading_prepare(backbuffer, i);
+    sr_display_wait(perf_display);
+    test_3d_shading_draw(backbuffer, perf_shading_run);
+    sr_display_present(perf_display);
+}
+
+static void perf_shading(sr_backbuffer_t* backbuffer)
+{
+    static const struct { uint32_t teapots; const char* name; } sets[] = {
+        { TEST_3D_SHADING_ALL, "all" },
+        { TEST_3D_SHADING_MATTE, "matte" },
+        { TEST_3D_SHADING_GLOSSY, "glossy" },
+        { TEST_3D_SHADING_FLAT, "flat" },
+    };
+    char name[80];
+    perf_shading_bands = 1;
+    perf_shading_run = NULL;
+    for (size_t k = 0; k < sizeof(sets) / sizeof(sets[0]); ++k)
+    {
+        perf_shading_teapots = sets[k].teapots;
+        snprintf(name, sizeof(name), "scene test_3d_shading %s", sets[k].name);
+        perf_run(backbuffer, name, &perf_op_shading, PERF_SHADING_ANGLES);
+        snprintf(name, sizeof(name), "scene test_3d_shading %s prepare", sets[k].name);
+        perf_run(backbuffer, name, &perf_op_shading_prepare, PERF_SHADING_ANGLES);
+        snprintf(name, sizeof(name), "scene test_3d_shading %s", sets[k].name);
+        perf_3d_breakdown(backbuffer, name, &perf_op_shading);
+    }
+
+    // All three as the app draws them: two bands per thread.
+    perf_shading_teapots = TEST_3D_SHADING_ALL;
+    perf_shading_run = &platform_run_parallel;
+    perf_shading_bands = (uint16_t)(platform_thread_count() * 2);
+    perf_run(backbuffer, "scene test_3d_shading all, on all threads", &perf_op_shading, PERF_SHADING_ANGLES);
+    perf_run(backbuffer, "scene test_3d_shading all prepare, on all threads", &perf_op_shading_prepare, PERF_SHADING_ANGLES);
+    perf_run(backbuffer, "frame test_3d_shading all, presented, on all threads", &perf_op_frame_shading, PERF_SHADING_ANGLES);
+    sr_display_wait(perf_display);
+    perf_shading_bands = 1;
+    perf_shading_run = NULL;
+}
+
 // Nuklear: the demo (the examples demo.c is built with on this platform) in the app's colours,
 // with no input, so that each frame builds the same UI, and test_nuklear_strokes. The UI's
 // build (the demo's calls into Nuklear) is timed apart from its render (nk_backbuffer_render),
@@ -1127,6 +1196,7 @@ void test_perf(sr_display_t* display, sr_backbuffer_t* bitmap, sr_backbuffer_t* 
     sr_display_wait(perf_display);
     perf_3d_scene_threads(backbuffer);
     perf_teapot(backbuffer);
+    perf_shading(backbuffer);
     perf_nuklear_suite(backbuffer);
 
     perf_log("perf: end\n");

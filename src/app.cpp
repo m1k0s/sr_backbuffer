@@ -44,6 +44,13 @@
 #define TEST_3D_TEAPOT 0
 #endif
 
+// 1 to draw test_3d_shading (tests_3d_shading.c), matte, glossy and flat Utah teapots,
+// turning with the angle (the buttons, or dragging), instead of the 2D tests and test_3d. It
+// can also be set from the build flags (e.g. -DTEST_3D_SHADING=1).
+#ifndef TEST_3D_SHADING
+#define TEST_3D_SHADING 0
+#endif
+
 // The display's rotation in degrees (0, 90, 180 or 270; see sr_display_rotation_t). 270 is
 // landscape on the T-Display-S3-AMOLED; 0 or 180 turn it to portrait (240x536), e.g. to give
 // the Nuklear demo's windows more height (-DDISPLAY_ROTATION=0). The Waveshare panels can't
@@ -680,6 +687,8 @@ static void render(const state_t* state, uint32_t delta_ms)
     sr_fixed_t turn[9];
     quaternion_matrix(&state->turn, turn);
     test_3d_teapot_prepare(backbuffer, 0, turn, false, ox, oy, (uint16_t)(platform_thread_count() * 2), &platform_run_parallel);
+#elif TEST_3D_SHADING
+    test_3d_shading_prepare(backbuffer, sina, cosa, ox, oy, TEST_3D_SHADING_ALL, (uint16_t)(platform_thread_count() * 2), &platform_run_parallel);
 #endif
     sr_display_wait(display);
 
@@ -691,6 +700,9 @@ static void render(const state_t* state, uint32_t delta_ms)
 #elif TEST_3D_TEAPOT
     // It draws every pixel in the scissor itself.
     test_3d_teapot_draw(backbuffer, &platform_run_parallel);
+#elif TEST_3D_SHADING
+    // It draws every pixel in the scissor itself.
+    test_3d_shading_draw(backbuffer, &platform_run_parallel);
 #else
     // The background the 2D tests draw over (Nuklear's background colour with TEST_NUKLEAR).
     sr_clear(backbuffer, bg);
