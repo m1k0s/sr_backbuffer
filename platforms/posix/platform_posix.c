@@ -1,7 +1,8 @@
 // The parts of platform.h that every POSIX desktop shares: the clock (platform_millis,
-// platform_micros) and the thread pool (platform_thread_count, platform_run_parallel), a
-// worker per CPU core after the first on pthreads, started on first use. The macOS app and
-// the coverage driver (tools/coverage) build it; each provides the rest of platform.h.
+// platform_micros, platform_micros64) and the thread pool (platform_thread_count,
+// platform_run_parallel), a worker per CPU core after the first on pthreads, started on first
+// use. The macOS app and the coverage driver (tools/coverage) build it; each provides the rest
+// of platform.h.
 //
 // Each worker waits on start, takes job indices from next until none are left, then posts
 // done. The semaphores order the job's fields before the workers read them and the workers'
@@ -27,11 +28,16 @@ static void pool_semaphore_post(pool_semaphore_t* semaphore) { sem_post(semaphor
 static void pool_semaphore_wait(pool_semaphore_t* semaphore) { while (sem_wait(semaphore) != 0) {} }
 #endif
 
-uint32_t platform_micros(void)
+uint64_t platform_micros64(void)
 {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
-    return (uint32_t)((uint64_t)t.tv_sec * 1000000u + (uint64_t)t.tv_nsec / 1000u);
+    return (uint64_t)t.tv_sec * 1000000u + (uint64_t)t.tv_nsec / 1000u;
+}
+
+uint32_t platform_micros(void)
+{
+    return (uint32_t)platform_micros64();
 }
 
 uint32_t platform_millis(void)

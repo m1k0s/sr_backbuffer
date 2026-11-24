@@ -138,7 +138,7 @@ void app_frame(void) { update(); render(); }
 
 1. **Done.** Split `app.h` from `platform.h`; move `SCREEN_BORDER` and the buttons' meanings into the test app; `app_configure`/`app_init`/`app_frame`/`app_cleanup`, the platform making the display. No new features: macOS and the boards only.
 2. **Done.** `app_event` in place of `app_input_*` and `platform_button_pressed`, with the lifecycle events macOS has (resized, suspended, focus, quit requested) and `platform_quit`. Built with `app_event_t` as a union of a struct per shape of event, each starting with the type (as SDL's events are), since anonymous union members aren't C99 and `app.h` is included from C99, C++ and Objective-C; and with `APP_KEY_SPACE` and `APP_KEY_BUTTON_1` to `_4` brought forward from step 3, which `platform_button_pressed`'s going needed.
-3. The wider key set, `platform_screen`, the 64-bit clock.
+3. **Done.** The wider key set, `platform_screen`, the 64-bit clock. Built as `platform_screen(platform_screen_t*)`, its type in `platform.h` (scale, insets, rotation; no event, as the app asks each frame), and `platform_micros64`; the boards report their rounded corners as a safe area of 16 on every side, in place of `DISPLAY_BORDER=16` in `platformio.ini`.
 4. Files.
 5. iOS, with touch and `platform_text_input`.
 6. Android.

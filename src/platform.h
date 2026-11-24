@@ -27,6 +27,12 @@ uint32_t platform_millis(void);
 uint32_t platform_micros(void);
 
 /**
+ *  Get a 64-bit microsecond clock, which doesn't wrap around (for half a million years).
+ *  @return the elapsed time in microseconds.
+ */
+uint64_t platform_micros64(void);
+
+/**
  *  Write text to the platform's log: stdout, or the serial port on the ESP32.
  *  @param text the text (a nul terminated string), with any newlines it needs.
  */
@@ -37,6 +43,24 @@ void platform_log(const char* text);
  *  exits. Ignored where an app can't end itself (a board).
  */
 void platform_quit(void);
+
+/** The screen the display is shown on, as platform_screen reports it. */
+typedef struct
+{
+    float scale;                    ///< How many screen pixels across each backbuffer pixel is shown as now: 1 on a board, a whole number on a desktop (less than 1 if even one doesn't fit).
+    int16_t inset_left;             ///< The safe area: how far in from the backbuffer's left edge, in its pixels, the app's content should keep (out from under rounded corners, a notch): 0 on a desktop.
+    int16_t inset_top;              ///< From its top edge.
+    int16_t inset_right;            ///< From its right edge.
+    int16_t inset_bottom;           ///< From its bottom edge.
+    sr_display_rotation_t rotation; ///< The display's rotation now: the configuration's, or on a phone, which way it is held.
+} platform_screen_t;
+
+/**
+ *  Get the screen the display is shown on: its scale, safe area and rotation. They can change
+ *  between frames (a window resized, a phone turned), so ask when they are needed.
+ *  @param[out] screen  the screen.
+ */
+void platform_screen(platform_screen_t* screen);
 
 /**
  *  Put text on the system clipboard (the Nuklear demo's copy and cut).

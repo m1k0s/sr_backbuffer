@@ -19,6 +19,11 @@ uint32_t platform_micros(void)
     return micros();
 }
 
+uint64_t platform_micros64(void)
+{
+    return (uint64_t)esp_timer_get_time();
+}
+
 void platform_log(const char* text)
 {
     Serial.print(text);
@@ -91,6 +96,20 @@ void platform_run_parallel(sr_job_t job, void* data, uint32_t count)
     if (woken) { xSemaphoreTake(pool.done, portMAX_DELAY); }
 }
 
+// The panel's display (setup), for platform_screen.
+static sr_display_t* panel_display = NULL;
+
+void platform_screen(platform_screen_t* screen)
+{
+    assert(screen != NULL);
+    screen->scale = 1.0f;
+    screen->inset_left = PANEL_SAFE_INSET;
+    screen->inset_top = PANEL_SAFE_INSET;
+    screen->inset_right = PANEL_SAFE_INSET;
+    screen->inset_bottom = PANEL_SAFE_INSET;
+    screen->rotation = panel_display != NULL ? panel_display->rotation : sr_display_rotation_0;
+}
+
 // A board can't end itself.
 void platform_quit(void)
 {
@@ -145,6 +164,7 @@ void setup()
 
     sr_display_t* display = lcd_display_create(config.rotation, config.allocator);
     assert(display != NULL);
+    panel_display = display;
     app_init(display);
 }
 

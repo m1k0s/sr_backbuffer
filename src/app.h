@@ -71,6 +71,8 @@ typedef enum
 {
     APP_KEY_SHIFT,          ///< Either shift key.
     APP_KEY_CONTROL,        ///< The key shortcuts are held with: Command on macOS, Ctrl elsewhere.
+    APP_KEY_ALT,            ///< Either Alt key: Option on a Mac keyboard.
+    APP_KEY_ESCAPE,
     APP_KEY_ENTER,          ///< Return or Enter.
     APP_KEY_TAB,
     APP_KEY_BACKSPACE,      ///< Deletes backwards (Delete on a Mac keyboard).
@@ -87,6 +89,11 @@ typedef enum
     APP_KEY_A,              ///< A letter key, APP_KEY_A + 0 to 25 for A to Z, by the letter the
                             ///< keyboard layout gives it (for shortcuts; typing is APP_EVENT_TEXT).
     APP_KEY_Z = APP_KEY_A + 25,
+    APP_KEY_0,              ///< A digit key on the main keyboard, APP_KEY_0 + 0 to 9, whatever the
+                            ///< layout puts on it unshifted (typing is APP_EVENT_TEXT).
+    APP_KEY_9 = APP_KEY_0 + 9,
+    APP_KEY_F1,             ///< A function key, APP_KEY_F1 + 0 to 11 for F1 to F12.
+    APP_KEY_F12 = APP_KEY_F1 + 11,
     APP_KEY_BUTTON_1,       ///< A board's buttons, APP_KEY_BUTTON_1 + 0 to 3: what they do is the app's.
     APP_KEY_BUTTON_4 = APP_KEY_BUTTON_1 + 3,
     APP_KEY_COUNT

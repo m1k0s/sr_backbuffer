@@ -88,6 +88,7 @@ static void convert_row(uint32_t* out, const sr_pixel_t* in, uint32_t width)
 - (void)applySize:(sr_display_t*)display;
 - (void)layoutImage;
 - (void)setPixelSize:(uint32_t)size;
+- (float)shownScale;
 @end
 
 // The app's delegate, which turns the window's and the app's changes into events, and fires
@@ -333,6 +334,12 @@ static void set_suspended(bool hidden)
     [window setFrame:[window constrainFrameRect:[window frameRectForContentRect:content] toScreen:window.screen] display:YES];
 }
 
+// How many screen pixels across each backbuffer pixel is shown as (see layoutImage).
+- (float)shownScale
+{
+    return (float)(image_rect.size.width * [self backingScale] / width);
+}
+
 // The pixel size to start with (create_display), before the window is sized for it.
 - (void)setPixelSize:(uint32_t)size
 {
@@ -511,6 +518,7 @@ static int32_t key_app_key(unichar c)
     case NSDeleteCharacter: return APP_KEY_BACKSPACE;
     case NSDeleteFunctionKey: return APP_KEY_DELETE;
     case ' ': return APP_KEY_SPACE;
+    case 0x1b: return APP_KEY_ESCAPE;
     case NSLeftArrowFunctionKey: return APP_KEY_LEFT;
     case NSRightArrowFunctionKey: return APP_KEY_RIGHT;
     case NSUpArrowFunctionKey: return APP_KEY_UP;
@@ -522,8 +530,22 @@ static int32_t key_app_key(unichar c)
     default:
         if (c >= 'a' && c <= 'z') { return APP_KEY_A + (c - 'a'); }
         if (c >= 'A' && c <= 'Z') { return APP_KEY_A + (c - 'A'); }
+        if (c >= NSF1FunctionKey && c <= NSF12FunctionKey) { return APP_KEY_F1 + (c - NSF1FunctionKey); }
         return -1;
     }
+}
+
+// The digit on a key of the main keyboard's number row, by where it is (its virtual key code,
+// kVK_ANSI_0 to _9 in Carbon's Events.h), as the character it gives depends on the layout
+// (AZERTY's are shifted); or -1.
+static int32_t key_digit(unsigned short code)
+{
+    static const unsigned short codes[10] = { 0x1d, 0x12, 0x13, 0x14, 0x15, 0x17, 0x16, 0x1a, 0x1c, 0x19 };
+    for (int32_t digit = 0; digit < 10; ++digit)
+    {
+        if (codes[digit] == code) { return digit; }
+    }
+    return -1;
 }
 
 - (void)key:(NSEvent*)event down:(bool)down
@@ -531,7 +553,8 @@ static int32_t key_app_key(unichar c)
     NSString* keys = event.charactersIgnoringModifiers;
     if (keys.length > 0)
     {
-        const int32_t key = key_app_key([keys characterAtIndex:0]);
+        const int32_t digit = key_digit(event.keyCode);
+        const int32_t key = digit >= 0 ? APP_KEY_0 + digit : key_app_key([keys characterAtIndex:0]);
         if (key >= 0)
         {
             app_event(&(app_event_t){ .key = { down ? APP_EVENT_KEY_DOWN : APP_EVENT_KEY_UP, (app_key_t)key, down && event.isARepeat } });
@@ -576,6 +599,10 @@ static int32_t key_app_key(unichar c)
     if ((changed & NSEventModifierFlagShift) != 0)
     {
         app_event(&(app_event_t){ .key = { (modifiers & NSEventModifierFlagShift) != 0 ? APP_EVENT_KEY_DOWN : APP_EVENT_KEY_UP, APP_KEY_SHIFT, false } });
+    }
+    if ((changed & NSEventModifierFlagOption) != 0)
+    {
+        app_event(&(app_event_t){ .key = { (modifiers & NSEventModifierFlagOption) != 0 ? APP_EVENT_KEY_DOWN : APP_EVENT_KEY_UP, APP_KEY_ALT, false } });
     }
     if ((changed & NSEventModifierFlagCommand) != 0)
     {
@@ -706,6 +733,17 @@ void platform_log(const char* text)
 {
     fputs(text, stdout);
     fflush(stdout);
+}
+
+void platform_screen(platform_screen_t* screen)
+{
+    assert(screen != NULL);
+    screen->scale = app_view != nil ? [app_view shownScale] : 1.0f;
+    screen->inset_left = 0;
+    screen->inset_top = 0;
+    screen->inset_right = 0;
+    screen->inset_bottom = 0;
+    screen->rotation = app_display != NULL ? app_display->rotation : sr_display_rotation_0;
 }
 
 void platform_quit(void)

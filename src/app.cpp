@@ -49,8 +49,8 @@
 #ifndef DISPLAY_HEIGHT
 #define DISPLAY_HEIGHT (DISPLAY_WIDTH * 16 / 9)
 #endif
-// How many pixels wide the border around the scissor is (draw_border): 16 on the boards (in
-// platformio.ini), to keep the scene off the AMOLED panels' rounded corners.
+// How many pixels wide the border around the scissor is at least (draw_border): wider where
+// the screen's safe area is (platform_screen: the boards' rounded corners).
 #ifndef DISPLAY_BORDER
 #define DISPLAY_BORDER 4
 #endif
@@ -193,8 +193,9 @@ static void render_mesh_3d_counters(sr_backbuffer_t* backbuffer, const sr_font_t
         sr_font_text_size(font, (uint32_t)strlen(lines[i]), lines[i], &w, &h);
         if (w > width) { width = w; }
     }
-    const int32_t x = DISPLAY_BORDER;
-    const int32_t y = DISPLAY_BORDER;
+    // In the scissor's top left corner (see set_frame_scissor).
+    const int32_t x = backbuffer->scissor_x0;
+    const int32_t y = backbuffer->scissor_y0;
     sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, x, y, (int16_t)(width + 4), (int16_t)(font->y_advance * count + 2), SR_PIXEL_BLACK);
     for (int32_t i = 0; i < count; ++i)
     {
@@ -207,7 +208,7 @@ static void render_mesh_3d_counters(sr_backbuffer_t* backbuffer, const sr_font_t
 
 const sr_font_t* font = proggy_clean_8pt_7b();
 const sr_display_rotation_t display_rotation = (sr_display_rotation_t)DISPLAY_ROTATION;
-// The colour around the scissor (DISPLAY_BORDER pixels wide).
+// The colour around the scissor (see set_frame_scissor).
 static const sr_pixel_t border_color = sr_pack_pixel(20, 24, 24);
 #if MESH_3D_PROFILE_COUNTERS
 // The last frame's counts, drawn in the next frame: a banded display draws a frame's
@@ -294,13 +295,19 @@ void state_interpolate(state_t* interpolated, const state_t* previous, const sta
     interpolated->toggle = current->toggle;
 }
 
-// The scissor every frame is drawn in, the border (see draw_border) around it, from the
-// backbuffer's size: set each frame, as the size can change between frames (a desktop
-// window's can; see sr_display_resize, which resets the scissor).
+// The scissor every frame is drawn in, the border (see draw_border) around it: DISPLAY_BORDER
+// pixels in from each edge of the backbuffer, or the screen's safe area where that is wider
+// (the boards' rounded corners). Set each frame, as both can change between frames (a desktop
+// window's size; see sr_display_resize, which resets the scissor).
 static void set_frame_scissor(sr_backbuffer_t* backbuffer)
 {
-    const int32_t border = DISPLAY_BORDER;
-    sr_scissor(backbuffer, border, border, backbuffer->width - 2 * border, backbuffer->height - 2 * border);
+    platform_screen_t screen;
+    platform_screen(&screen);
+    const int32_t left = screen.inset_left > DISPLAY_BORDER ? screen.inset_left : DISPLAY_BORDER;
+    const int32_t top = screen.inset_top > DISPLAY_BORDER ? screen.inset_top : DISPLAY_BORDER;
+    const int32_t right = screen.inset_right > DISPLAY_BORDER ? screen.inset_right : DISPLAY_BORDER;
+    const int32_t bottom = screen.inset_bottom > DISPLAY_BORDER ? screen.inset_bottom : DISPLAY_BORDER;
+    sr_scissor(backbuffer, left, top, backbuffer->width - left - right, backbuffer->height - top - bottom);
 }
 
 void app_configure(app_config_t* config)
@@ -557,10 +564,10 @@ static void render(const state_t* state, uint32_t delta_ms)
         snprintf(buffer, sizeof(buffer), "%c %4d", state->rotation == rotation_state_auto ? 'A' : state->rotation == rotation_state_manual ? 'M' : ' ', (int)(state->fps + 0.5f));
         int16_t w, h;
         sr_font_text_size(font, 6, buffer, &w, &h);
-        // In the top right corner, inside the border, on a black box so that it can be read
-        // over the scene (as the 3D counters are).
-        const int32_t x = backbuffer->width - DISPLAY_BORDER - w - 4;
-        const int32_t y = DISPLAY_BORDER;
+        // In the scissor's top right corner, on a black box so that it can be read over the
+        // scene (as the 3D counters are).
+        const int32_t x = backbuffer->scissor_x1 + 1 - w - 4;
+        const int32_t y = backbuffer->scissor_y0;
         sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, x, y, (int16_t)(w + 4), (int16_t)(h + 2), SR_PIXEL_BLACK);
         sr_draw_text(backbuffer, SR_CLIP_CHECKED_NONE, 6, buffer, (int16_t)(x + 2), (int16_t)(y + 1 + font->baseline), w, h, font, SR_PIXEL_YELLOW);
     }
