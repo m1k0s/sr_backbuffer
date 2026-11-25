@@ -32,6 +32,7 @@
 #include <string.h>
 #include "app.h"
 #include "platform.h"
+#include "platform_desktop.h"
 #include "config.h"
 
 static struct
@@ -53,30 +54,20 @@ static struct
     sr_display_t* display_sr;
     uint32_t width;                     // the backbuffer's size
     uint32_t height;
-    uint32_t target_width;              // the size it should have (APP_RESIZE_FOLLOW), from layout
-    uint32_t target_height;
     uint32_t* frame;                    // the frame, 0x00RRGGBB, frame_width pixels a row
     uint32_t frame_width;               // its size: the most it can hold
     uint32_t frame_height;
     bool frame_whole;                   // it holds a whole frame, which a repaint can show
 
-    // Where the frame is shown in the window: from layout.
+    // Where the frame is shown in the window.
     uint32_t window_width;              // the window's client area
     uint32_t window_height;
-    double scale;                       // window pixels per backbuffer pixel
+    desktop_layout_t layout;            // from layout
     bool clear;                         // paint the bars around the frame black (its layout changed)
-    int32_t shown_x;
-    int32_t shown_y;
-    uint32_t shown_width;
-    uint32_t shown_height;
 
     // Input.
     uint32_t buttons_down;              // a bit per app_mouse_button_t: the mouse is captured while any is down
-    app_mouse_button_t last_button;     // the last mouse button pressed, when and where, for
-    DWORD last_press_time;              // click counts
-    int32_t last_press_x;
-    int32_t last_press_y;
-    uint32_t clicks;
+    desktop_clicks_t clicks;            // Windows only tells double clicks
     WCHAR high_surrogate;               // the first half of a character typed as two WM_CHARs
 
     char* paste_text;                   // the text last got from the clipboard
@@ -87,24 +78,6 @@ static struct
     bool quitting;                      // the app called platform_quit
     bool closed;                        // the display is being destroyed: no more events
 } w;
-
-// Converts a row of the backbuffer's pixels to the frame's (0x00RRGGBB). 565 channels are
-// widened by repeating their top bits, so white stays white.
-static void convert_row(uint32_t* out, const sr_pixel_t* in, uint32_t width)
-{
-    for (uint32_t i = 0; i < width; ++i)
-    {
-#if defined(SR_PIXEL_888)
-        out[i] = in[i] & 0xffffffu;
-#else
-        const uint32_t c = SR_PIXEL_FIX_BYTE_ORDER(in[i]);
-        const uint32_t r = (c >> 11) & 0x1f;
-        const uint32_t g = (c >> 5) & 0x3f;
-        const uint32_t b = c & 0x1f;
-        out[i] = ((r << 3 | r >> 2) << 16) | ((g << 2 | g >> 4) << 8) | (b << 3 | b >> 2);
-#endif
-    }
-}
 
 // Makes the frame buffer at least this size, keeping nothing of what it held.
 static bool frame_reserve(uint32_t width, uint32_t height)
@@ -127,36 +100,10 @@ static bool frame_reserve(uint32_t width, uint32_t height)
 }
 
 // Works out where the frame is shown in the window (and with APP_RESIZE_FOLLOW, the size the
-// backbuffer should have): on whole pixels, centred.
+// backbuffer should have).
 static void layout(void)
 {
-    if (w.window_width == 0 || w.window_height == 0)
-    {
-        return;
-    }
-    if (w.follow)
-    {
-        // At least 16 pixels each way, and a pitch that fits an int16_t (see sr_display_resize).
-        const uint32_t max = (1u << 15) / sizeof(uint32_t) - 1;
-        const uint32_t width = w.window_width / w.pixel_size;
-        const uint32_t height = w.window_height / w.pixel_size;
-        w.target_width = width < 16 ? 16 : width > max ? max : width;
-        w.target_height = height < 16 ? 16 : height > max ? max : height;
-        w.scale = w.pixel_size;
-    }
-    else
-    {
-        const double fit_width = (double)w.window_width / w.width;
-        const double fit_height = (double)w.window_height / w.height;
-        const double fit = fit_width < fit_height ? fit_width : fit_height;
-        w.scale = fit >= 1.0 ? (double)(uint32_t)fit : fit;
-    }
-    w.shown_width = (uint32_t)(w.target_width * w.scale + 0.5);
-    w.shown_height = (uint32_t)(w.target_height * w.scale + 0.5);
-    if (w.shown_width < 1) { w.shown_width = 1; }
-    if (w.shown_height < 1) { w.shown_height = 1; }
-    w.shown_x = ((int32_t)w.window_width - (int32_t)w.shown_width) / 2;
-    w.shown_y = ((int32_t)w.window_height - (int32_t)w.shown_height) / 2;
+    desktop_layout(&w.layout, w.window_width, w.window_height, w.width, w.height, w.pixel_size, w.follow, 0);
     w.clear = true;
 }
 
@@ -165,18 +112,18 @@ static void layout(void)
 // dragging the window's edge only makes a new one now and then.
 static void apply_size(void)
 {
-    if (w.target_width == w.width && w.target_height == w.height)
+    const uint32_t width = w.layout.target_width;
+    const uint32_t height = w.layout.target_height;
+    if (width == w.width && height == w.height)
     {
         return;
     }
-    const uint32_t frame_width = w.target_width > w.frame_width ? (w.target_width + 255) & ~255u : w.frame_width;
-    const uint32_t frame_height = w.target_height > w.frame_height ? (w.target_height + 255) & ~255u : w.frame_height;
-    if (!frame_reserve(frame_width, frame_height) || !sr_display_resize(w.display_sr, (uint16_t)w.target_width, (uint16_t)w.target_height))
+    if (!frame_reserve(desktop_grow(width, w.frame_width), desktop_grow(height, w.frame_height)) || !sr_display_resize(w.display_sr, (uint16_t)width, (uint16_t)height))
     {
         return;
     }
-    w.width = w.target_width;
-    w.height = w.target_height;
+    w.width = width;
+    w.height = height;
     w.frame_whole = false;
     app_event(&(app_event_t){ .resize = { APP_EVENT_RESIZED, (uint16_t)w.width, (uint16_t)w.height } });
 }
@@ -191,7 +138,7 @@ static void paint(HDC dc, bool everything)
         SaveDC(dc);
         if (w.frame_whole)
         {
-            ExcludeClipRect(dc, w.shown_x, w.shown_y, w.shown_x + (int)w.shown_width, w.shown_y + (int)w.shown_height);
+            ExcludeClipRect(dc, w.layout.shown_x, w.layout.shown_y, w.layout.shown_x + (int)w.layout.shown_width, w.layout.shown_y + (int)w.layout.shown_height);
         }
         FillRect(dc, &client, (HBRUSH)GetStockObject(BLACK_BRUSH));
         RestoreDC(dc, -1);
@@ -210,7 +157,7 @@ static void paint(HDC dc, bool everything)
     info.bmiHeader.biPlanes = 1;
     info.bmiHeader.biBitCount = 32;
     info.bmiHeader.biCompression = BI_RGB;
-    if (w.scale >= 1.0)
+    if (w.layout.scale >= 1.0)
     {
         SetStretchBltMode(dc, COLORONCOLOR);
     }
@@ -219,7 +166,7 @@ static void paint(HDC dc, bool everything)
         SetStretchBltMode(dc, HALFTONE);
         SetBrushOrgEx(dc, 0, 0, NULL);
     }
-    StretchDIBits(dc, w.shown_x, w.shown_y, (int)w.shown_width, (int)w.shown_height, 0, 0, (int)w.width, (int)w.height, w.frame, &info, DIB_RGB_COLORS, SRCCOPY);
+    StretchDIBits(dc, w.layout.shown_x, w.layout.shown_y, (int)w.layout.shown_width, (int)w.layout.shown_height, 0, 0, (int)w.width, (int)w.height, w.frame, &info, DIB_RGB_COLORS, SRCCOPY);
 }
 
 // The display
@@ -229,7 +176,7 @@ static void display_send(sr_display_t* display, const sr_pixel_t* pixels, int32_
     SR_UNUSED(display);
     for (int32_t row = 0; row < height; ++row)
     {
-        convert_row(w.frame + (size_t)w.frame_width * (uint32_t)(y0 + row) + x0, (const sr_pixel_t*)((const uint8_t*)pixels + (size_t)pitch * (uint32_t)row), width);
+        desktop_convert_row(w.frame + (size_t)w.frame_width * (uint32_t)(y0 + row) + x0, (const sr_pixel_t*)((const uint8_t*)pixels + (size_t)pitch * (uint32_t)row), width, 0);
     }
     if (y0 + height < (int32_t)w.height)
     {
@@ -281,16 +228,10 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LP
 // Makes the window and the display, from the app's config.
 static sr_display_t* create_display(const app_config_t* config)
 {
-    uint32_t width = config->width;
-    uint32_t height = config->height;
-    if (config->rotation == sr_display_rotation_90 || config->rotation == sr_display_rotation_270)
-    {
-        const uint32_t swap = width;
-        width = height;
-        height = swap;
-    }
-    w.width = w.target_width = width;
-    w.height = w.target_height = height;
+    uint32_t width, height;
+    desktop_config_size(config, &width, &height);
+    w.width = width;
+    w.height = height;
     if (!frame_reserve(width, height))
     {
         return NULL;
@@ -309,18 +250,7 @@ static sr_display_t* create_display(const app_config_t* config)
     const uint32_t work_height = (uint32_t)(monitor.rcWork.bottom - monitor.rcWork.top);
     const uint32_t screen_width = work_width > (uint32_t)frame.cx ? work_width - (uint32_t)frame.cx : 1;
     const uint32_t screen_height = work_height > (uint32_t)frame.cy ? work_height - (uint32_t)frame.cy : 1;
-    uint32_t size = w.pixel_size;
-    while (size > 1 && (width * size > screen_width || height * size > screen_height)) { --size; }
-    w.window_width = width * size;
-    w.window_height = height * size;
-    if (w.window_width > screen_width || w.window_height > screen_height)
-    {
-        const double fit_width = (double)screen_width / width;
-        const double fit_height = (double)screen_height / height;
-        const double fit = (fit_width < fit_height ? fit_width : fit_height) * 0.9;
-        w.window_width = (uint32_t)(width * fit);
-        w.window_height = (uint32_t)(height * fit);
-    }
+    desktop_window_size(width, height, w.pixel_size, screen_width, screen_height, &w.window_width, &w.window_height);
 
     const HINSTANCE instance = GetModuleHandleW(NULL);
     WNDCLASSEXW window_class;
@@ -442,15 +372,6 @@ static void key_text(WCHAR unit)
     }
 }
 
-// Where a point in the window falls in the backbuffer (see layout).
-static int32_t window_to_backbuffer(int32_t v, int32_t shown)
-{
-    // Rounded down, also left of or above the picture, where it's negative.
-    const double d = (v - shown) / w.scale;
-    const int32_t i = (int32_t)d;
-    return d < (double)i ? i - 1 : i;
-}
-
 static void mouse_button(app_mouse_button_t button, bool down, LPARAM lparam)
 {
     const int32_t x = GET_X_LPARAM(lparam);
@@ -459,15 +380,7 @@ static void mouse_button(app_mouse_button_t button, bool down, LPARAM lparam)
     {
         // A press soon after the last, near it, is the next click: Windows only tells double
         // clicks.
-        const DWORD time = (DWORD)GetMessageTime();
-        const int32_t near_x = GetSystemMetrics(SM_CXDOUBLECLK) / 2;
-        const int32_t near_y = GetSystemMetrics(SM_CYDOUBLECLK) / 2;
-        const bool again = button == w.last_button && time - w.last_press_time <= GetDoubleClickTime() && abs(x - w.last_press_x) <= near_x && abs(y - w.last_press_y) <= near_y;
-        w.clicks = again ? w.clicks + 1 : 1;
-        w.last_button = button;
-        w.last_press_time = time;
-        w.last_press_x = x;
-        w.last_press_y = y;
+        desktop_click(&w.clicks, button, (uint32_t)GetMessageTime(), x, y, GetDoubleClickTime(), GetSystemMetrics(SM_CXDOUBLECLK) / 2, GetSystemMetrics(SM_CYDOUBLECLK) / 2);
         // Captured while any button is down, so that a drag outside the window carries on.
         if (w.buttons_down == 0) { SetCapture(w.window); }
         w.buttons_down |= 1u << button;
@@ -477,7 +390,9 @@ static void mouse_button(app_mouse_button_t button, bool down, LPARAM lparam)
         w.buttons_down &= ~(1u << button);
         if (w.buttons_down == 0) { ReleaseCapture(); }
     }
-    app_event(&(app_event_t){ .mouse_button = { down ? APP_EVENT_MOUSE_DOWN : APP_EVENT_MOUSE_UP, window_to_backbuffer(x, w.shown_x), window_to_backbuffer(y, w.shown_y), button, w.clicks } });
+    int32_t bx, by;
+    desktop_layout_point(&w.layout, x, y, &bx, &by);
+    app_event(&(app_event_t){ .mouse_button = { down ? APP_EVENT_MOUSE_DOWN : APP_EVENT_MOUSE_UP, bx, by, button, w.clicks.count } });
 }
 
 static void set_suspended(bool hidden)
@@ -536,8 +451,12 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LP
         w.buttons_down = 0;
         return 0;
     case WM_MOUSEMOVE:
-        app_event(&(app_event_t){ .mouse_move = { APP_EVENT_MOUSE_MOVE, window_to_backbuffer(GET_X_LPARAM(lparam), w.shown_x), window_to_backbuffer(GET_Y_LPARAM(lparam), w.shown_y) } });
+    {
+        int32_t x, y;
+        desktop_layout_point(&w.layout, GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam), &x, &y);
+        app_event(&(app_event_t){ .mouse_move = { APP_EVENT_MOUSE_MOVE, x, y } });
         return 0;
+    }
     case WM_MOUSEWHEEL:
         // A notch is WHEEL_DELTA, positive turned away from the user; finer wheels send less.
         app_event(&(app_event_t){ .scroll = { APP_EVENT_SCROLL, 0.0f, (float)GET_WHEEL_DELTA_WPARAM(wparam) / WHEEL_DELTA } });
@@ -672,15 +591,9 @@ static void wait_for_refresh(void)
 
 // Platform
 
-void platform_log(const char* text)
-{
-    fputs(text, stdout);
-    fflush(stdout);
-}
-
 void platform_screen(platform_screen_t* screen)
 {
-    screen->scale = (float)w.scale;
+    screen->scale = (float)w.layout.scale;
     screen->inset_left = 0;
     screen->inset_top = 0;
     screen->inset_right = 0;
@@ -756,19 +669,6 @@ const char* platform_clipboard_get(uint32_t* length)
 
 // Entry point
 
-// The display's allocator unless the app gives one.
-static void* default_allocate(sr_handle_t data, size_t size)
-{
-    SR_UNUSED(data);
-    return malloc(size);
-}
-
-static void default_free(sr_handle_t data, void* p)
-{
-    SR_UNUSED(data);
-    free(p);
-}
-
 int main(int argc, char* argv[])
 {
     SR_UNUSED(argc);
@@ -793,15 +693,7 @@ int main(int argc, char* argv[])
     const uint32_t desktop_scale = dpi >= 96 ? (dpi + 48) / 96 : 1;
 
     app_config_t config;
-    config.title = "backbuffer";
-    config.width = WINDOWS_DEFAULT_WIDTH;
-    config.height = WINDOWS_DEFAULT_HEIGHT;
-    config.rotation = sr_display_rotation_0;
-    config.band_rows = 0;
-    config.pixel_size = WINDOWS_DEFAULT_PIXEL_SIZE != 0 ? WINDOWS_DEFAULT_PIXEL_SIZE : desktop_scale;
-    config.resize = APP_RESIZE_FIXED;
-    config.vsync = true;
-    config.allocator = (sr_allocator_t){ .data = { .ptr = NULL }, .allocate = &default_allocate, .free = &default_free };
+    desktop_config_init(&config, "backbuffer", WINDOWS_DEFAULT_WIDTH, WINDOWS_DEFAULT_HEIGHT, WINDOWS_DEFAULT_PIXEL_SIZE != 0 ? WINDOWS_DEFAULT_PIXEL_SIZE : desktop_scale);
     app_configure(&config);
     if (config.pixel_size < 1) { config.pixel_size = 1; }
     w.vsync = config.vsync;

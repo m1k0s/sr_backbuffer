@@ -46,12 +46,12 @@ esac
 
 common="$optimise $pixel -DLINUX_XRENDER=$render -Wall -Wextra -Werror -Wno-missing-field-initializers
     -Wno-implicit-fallthrough -Wno-unused-function -Wno-unused-parameter -I$repo/src -I$repo/lib/backbuffer -I$repo/lib/nuklear
-    -I$repo/external/Nuklear-4.13.4 -I$here/src $CFLAGS"
+    -I$repo/external/Nuklear-4.13.4 -I$repo/platforms/desktop -I$here/src $CFLAGS"
 # On one line, as each compile is a line of the job list below.
 common=$(echo $common)
 
 sources="$repo/src/*.c $repo/lib/nuklear/nuklear_backbuffer.c $repo/external/Nuklear-4.13.4/demo/demo.c
-    $repo/platforms/posix/platform_posix.c $here/src/main_linux.c"
+    $repo/platforms/posix/platform_posix.c $repo/platforms/desktop/platform_desktop.c $here/src/main_linux.c"
 
 # Every source at once, a job per core; then link.
 jobs=$(nproc 2>/dev/null || echo 4)

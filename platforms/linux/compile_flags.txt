@@ -7,6 +7,8 @@
 -I
 ../../external/Nuklear-4.13.4
 -I
+../desktop
+-I
 src
 -DSR_BACKBUFFER_IMPLEMENTATION
 -DMESH_3D_IMPLEMENTATION

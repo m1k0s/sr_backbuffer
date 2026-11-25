@@ -3,6 +3,7 @@
 /I../../lib/backbuffer
 /I../../lib/nuklear
 /I../../external/Nuklear-4.13.4
+/I../desktop
 /Isrc
 /DSR_BACKBUFFER_IMPLEMENTATION
 /DMESH_3D_IMPLEMENTATION

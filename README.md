@@ -41,5 +41,6 @@ The same library and test app run on four platforms:
 - `src`: the shared test app (`app.cpp`, `platform.h`), test scenes, meshes and fonts.
 - `platforms/<platform>`: each platform's entry point (`main_<platform>.*`), `config.h`,
   display driver and build files; `platforms/posix` has the clock and thread pool that
-  macOS and Linux share (Windows has its own).
+  macOS and Linux share (Windows has its own), and `platforms/desktop` what the three
+  desktops share (the window's layout, the frame's pixel conversion, click counts).
 - `external`: vendored Nuklear 4.13.4.

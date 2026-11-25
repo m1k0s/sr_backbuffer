@@ -24,6 +24,7 @@
 		F777EC0B2B1CDBF900CD1D70 /* nuklear_backbuffer.h in Sources */ = {isa = PBXBuildFile; fileRef = F777EC0A2B1CDBF900CD1D70 /* nuklear_backbuffer.h */; };
 		F79849572B129794009123FE /* app.cpp in Sources */ = {isa = PBXBuildFile; fileRef = F79849552B129794009123FE /* app.cpp */; };
 		F7C0A5010000000000000005 /* platform_posix.c in Sources */ = {isa = PBXBuildFile; fileRef = F7C0A5010000000000000004 /* platform_posix.c */; };
+		F7C0A5010000000000000008 /* platform_desktop.c in Sources */ = {isa = PBXBuildFile; fileRef = F7C0A5010000000000000006 /* platform_desktop.c */; };
 		F7C0A5010000000000000002 /* main_macos.m in Sources */ = {isa = PBXBuildFile; fileRef = F7C0A5010000000000000001 /* main_macos.m */; };
 		F7988C9B2C7B28940009E0CA /* demo.c in Sources */ = {isa = PBXBuildFile; fileRef = F7988C9A2C7B28940009E0CA /* demo.c */; };
 		F7AEF5C12C8E097400500B41 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F73DC0C52C8E011D0019A104 /* Assets.xcassets */; };
@@ -52,6 +53,8 @@
 		F79849542B129794009123FE /* tests.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = tests.h; path = src/tests.h; sourceTree = "<group>"; };
 		F7C0A5010000000000000001 /* main_macos.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = main_macos.m; path = platforms/macos/src/main_macos.m; sourceTree = "<group>"; };
 		F7C0A5010000000000000004 /* platform_posix.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = platform_posix.c; path = platforms/posix/platform_posix.c; sourceTree = "<group>"; };
+		F7C0A5010000000000000006 /* platform_desktop.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = platform_desktop.c; path = platforms/desktop/platform_desktop.c; sourceTree = "<group>"; };
+		F7C0A5010000000000000007 /* platform_desktop.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = platform_desktop.h; path = platforms/desktop/platform_desktop.h; sourceTree = "<group>"; };
 		F7C0A5010000000000000003 /* platform.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = platform.h; path = src/platform.h; sourceTree = "<group>"; };
 		F79849552B129794009123FE /* app.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = app.cpp; path = src/app.cpp; sourceTree = "<group>"; };
 		F79849672B129850009123FE /* sr_backbuffer.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = sr_backbuffer.h; path = lib/backbuffer/sr_backbuffer.h; sourceTree = "<group>"; };
@@ -132,6 +135,8 @@
 				F79849552B129794009123FE /* app.cpp */,
 				F7C0A5010000000000000001 /* main_macos.m */,
 				F7C0A5010000000000000004 /* platform_posix.c */,
+				F7C0A5010000000000000006 /* platform_desktop.c */,
+				F7C0A5010000000000000007 /* platform_desktop.h */,
 				F7C0A5010000000000000003 /* platform.h */,
 				F7BC6C782EB0E91500E79B20 /* mesh_3d.h */,
 				F79849542B129794009123FE /* tests.h */,
@@ -280,6 +285,7 @@
 				F79849572B129794009123FE /* app.cpp in Sources */,
 				F7C0A5010000000000000002 /* main_macos.m in Sources */,
 				F7C0A5010000000000000005 /* platform_posix.c in Sources */,
+				F7C0A5010000000000000008 /* platform_desktop.c in Sources */,
 				F7988C9B2C7B28940009E0CA /* demo.c in Sources */,
 				F73BC0DD2FF12E68006D5BBF /* tests_3d.c in Sources */,
 				F73BC0E52FF12E80006D5BBF /* tests_3d_scene.c in Sources */,
@@ -443,6 +449,7 @@
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(PROJECT_DIR)/../../src",
+					"$(PROJECT_DIR)/../desktop",
 				);
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				INFOPLIST_KEY_NSPrincipalClass = NSApplication;
@@ -470,6 +477,7 @@
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(PROJECT_DIR)/../../src",
+					"$(PROJECT_DIR)/../desktop",
 				);
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				INFOPLIST_KEY_NSPrincipalClass = NSApplication;

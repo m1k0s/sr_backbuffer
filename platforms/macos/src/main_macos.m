@@ -33,6 +33,7 @@
 #include <stdlib.h>
 #include "app.h"
 #include "platform.h"
+#include "platform_desktop.h"
 #include "config.h"
 
 static bool vsync = true;               // the config's: wait for the display link before each frame
@@ -40,25 +41,6 @@ static bool follow = false;             // the config's resize is APP_RESIZE_FOL
 static bool quitting = false;           // the app called platform_quit
 static bool suspended = false;          // the window is minimised or the app hidden: no frames
 static bool frame_due = false;          // the display link has fired since the last frame
-
-// Converts a row of the backbuffer's pixels to the surfaces' (BGRA in memory: 0xAARRGGBB as
-// little-endian 32-bit pixels), opaque. 565 channels are widened by repeating their top bits,
-// so that white stays white.
-static void convert_row(uint32_t* out, const sr_pixel_t* in, uint32_t width)
-{
-    for (uint32_t i = 0; i < width; ++i)
-    {
-#if defined(SR_PIXEL_888)
-        out[i] = 0xff000000u | in[i];
-#else
-        const uint32_t p = SR_PIXEL_FIX_BYTE_ORDER(in[i]);
-        const uint32_t r = (p >> 11) & 0x1f;
-        const uint32_t g = (p >> 5) & 0x3f;
-        const uint32_t b = p & 0x1f;
-        out[i] = 0xff000000u | ((r << 3 | r >> 2) << 16) | ((g << 2 | g >> 4) << 8) | (b << 3 | b >> 2);
-#endif
-    }
-}
 
 // How many surfaces a view cycles through. The window server holds on to a surface for a
 // while after the layer is given the next: on an M3 Pro at 120 Hz, with three, all those not
@@ -68,32 +50,17 @@ static void convert_row(uint32_t* out, const sr_pixel_t* in, uint32_t width)
 
 // The display's view, which is also its data (sr_display_t::data). Each frame goes into a
 // surface the window server isn't using, so that it never shows a frame half drawn.
-// v rounded down, and to the nearest whole number (halves away from zero), as floor and round
-// do, without libm.
-static CGFloat floor_whole(CGFloat v)
-{
-    const CGFloat i = (CGFloat)(int64_t)v;
-    return v < i ? i - 1 : i;
-}
-
-static CGFloat round_whole(CGFloat v)
-{
-    return v < 0 ? -floor_whole(0.5 - v) : floor_whole(v + 0.5);
-}
-
 @interface BackbufferView : NSView <NSMenuItemValidation>
 {
     uint32_t width;                     // the backbuffer's size
     uint32_t height;
-    uint32_t target_width;              // the size it should have (APP_RESIZE_FOLLOW), from layoutImage
-    uint32_t target_height;
+    desktop_layout_t layout;            // where the image is shown, in screen pixels: from layoutImage
     IOSurfaceRef surfaces[VIEW_SURFACES];
     uint32_t surface_width;             // the surfaces' size: at least the backbuffer's
     uint32_t surface_height;
     uint32_t surface;                   // the one on screen, or being sent into
     bool frame_started;                 // part of the frame has been sent into it
     CALayer* image;                     // shows the surfaces, laid out by layoutImage
-    NSRect image_rect;                  // where, in the view's points (top down)
     uint32_t pixel_size;                // screen pixels per backbuffer pixel the window was sized for
     NSEventModifierFlags modifiers;     // the last flagsChanged's
 }
@@ -247,8 +214,6 @@ static void set_suspended(bool hidden)
     }
     width = w;
     height = h;
-    target_width = w;
-    target_height = h;
     [self createSurfacesWidth:w height:h];
 
     pixel_size = MACOS_DEFAULT_PIXEL_SIZE;   // create_display sets the config's
@@ -278,41 +243,16 @@ static void set_suspended(bool hidden)
     return window != nil && ((window.styleMask & NSWindowStyleMaskFullScreen) != 0 || window.isZoomed);
 }
 
-// Places the image. APP_RESIZE_FIXED: the backbuffer at the largest whole number of screen
-// pixels per pixel that fits the view (no more than the pixel size while the window fills the
-// screen), or if 1 doesn't, as large as fits. APP_RESIZE_FOLLOW:
-// the backbuffer the size that fits the view at the pixel size (see applySize), at the pixel
-// size. Either way, centred on whole screen pixels.
+// Places the image (see desktop_layout), in the view's screen pixels: with APP_RESIZE_FIXED, at
+// no more than the pixel size while the window fills the screen.
 - (void)layoutImage
 {
     const CGFloat backing = [self backingScale];
     const NSSize size = self.bounds.size;
-    CGFloat scale;
-    if (follow)
-    {
-        // At least 16 pixels each way, and a pitch that fits an int16_t (see sr_display_resize).
-        const uint32_t max = (1u << 15) / sizeof(uint32_t) - 1;
-        const CGFloat w = floor_whole(size.width * backing / pixel_size);
-        const CGFloat h = floor_whole(size.height * backing / pixel_size);
-        target_width = w < 16 ? 16 : w > max ? max : (uint32_t)w;
-        target_height = h < 16 ? 16 : h > max ? max : (uint32_t)h;
-        scale = pixel_size;
-    }
-    else
-    {
-        const CGFloat fit = MIN(size.width * backing / width, size.height * backing / height);
-        scale = fit >= 1.0 ? floor_whole(fit) : fit;
-        if (scale > pixel_size && [self fillsScreen])
-        {
-            scale = pixel_size;
-        }
-    }
-    const CGFloat w = target_width * scale / backing;
-    const CGFloat h = target_height * scale / backing;
-    image_rect = NSMakeRect(round_whole((size.width - w) * 0.5 * backing) / backing, round_whole((size.height - h) * 0.5 * backing) / backing, w, h);
+    desktop_layout(&layout, (uint32_t)(size.width * backing + 0.5), (uint32_t)(size.height * backing + 0.5), width, height, pixel_size, follow, [self fillsScreen] ? pixel_size : 0);
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    image.frame = image_rect;
+    image.frame = NSMakeRect(layout.shown_x / backing, layout.shown_y / backing, layout.shown_width / backing, layout.shown_height / backing);
     [CATransaction commit];
 }
 
@@ -350,7 +290,7 @@ static void set_suspended(bool hidden)
 // How many screen pixels across each backbuffer pixel is shown as (see layoutImage).
 - (float)shownScale
 {
-    return (float)(image_rect.size.width * [self backingScale] / width);
+    return (float)layout.scale;
 }
 
 // The pixel size to start with (create_display), before the window is sized for it.
@@ -426,15 +366,13 @@ static void set_suspended(bool hidden)
 // them the frame is in.
 - (void)applySize:(sr_display_t*)display
 {
-    if (target_width == width && target_height == height) { return; }
-    if (!sr_display_resize(display, (uint16_t)target_width, (uint16_t)target_height)) { return; }
-    width = target_width;
-    height = target_height;
+    if (layout.target_width == width && layout.target_height == height) { return; }
+    if (!sr_display_resize(display, (uint16_t)layout.target_width, (uint16_t)layout.target_height)) { return; }
+    width = layout.target_width;
+    height = layout.target_height;
     if (width > surface_width || height > surface_height)
     {
-        const uint32_t w = width > surface_width ? (width + 255) & ~255u : surface_width;
-        const uint32_t h = height > surface_height ? (height + 255) & ~255u : surface_height;
-        [self createSurfacesWidth:w height:h];
+        [self createSurfacesWidth:desktop_grow(width, surface_width) height:desktop_grow(height, surface_height)];
     }
     app_event(&(app_event_t){ .resize = { APP_EVENT_RESIZED, (uint16_t)width, (uint16_t)height } });
 }
@@ -474,7 +412,7 @@ static void set_suspended(bool hidden)
     const size_t stride = IOSurfaceGetBytesPerRow(s);
     for (int32_t row = 0; row < h; ++row)
     {
-        convert_row((uint32_t*)(base + stride * (uint32_t)(y + row)) + x, (const sr_pixel_t*)((const uint8_t*)pixels + (size_t)pitch * (uint32_t)row), w);
+        desktop_convert_row((uint32_t*)(base + stride * (uint32_t)(y + row)) + x, (const sr_pixel_t*)((const uint8_t*)pixels + (size_t)pitch * (uint32_t)row), w, 0xff);
     }
     IOSurfaceUnlock(s, 0, NULL);
     if (y + h < (int32_t)height)
@@ -491,16 +429,13 @@ static void set_suspended(bool hidden)
     frame_started = false;
 }
 
-// Where a point in the view (top down: see isFlipped) falls in the backbuffer (see
+// Where an event in the view (top down: see isFlipped) falls in the backbuffer (see
 // layoutImage).
-- (NSPoint)backbufferPoint:(NSPoint)point
+- (void)eventPoint:(NSEvent*)event x:(int32_t*)x y:(int32_t*)y
 {
-    return NSMakePoint(floor_whole((point.x - image_rect.origin.x) * width / image_rect.size.width), floor_whole((point.y - image_rect.origin.y) * height / image_rect.size.height));
-}
-
-- (NSPoint)eventPoint:(NSEvent*)event
-{
-    return [self backbufferPoint:[self convertPoint:event.locationInWindow fromView:nil]];
+    const NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
+    const CGFloat backing = [self backingScale];
+    desktop_layout_point(&layout, point.x * backing, point.y * backing, x, y);
 }
 
 - (BOOL)isFlipped
@@ -627,14 +562,16 @@ static int32_t key_digit(unsigned short code)
 
 - (void)mouse:(NSEvent*)event button:(app_mouse_button_t)button down:(bool)down
 {
-    const NSPoint p = [self eventPoint:event];
-    app_event(&(app_event_t){ .mouse_button = { down ? APP_EVENT_MOUSE_DOWN : APP_EVENT_MOUSE_UP, (int32_t)p.x, (int32_t)p.y, button, (uint32_t)event.clickCount } });
+    int32_t x, y;
+    [self eventPoint:event x:&x y:&y];
+    app_event(&(app_event_t){ .mouse_button = { down ? APP_EVENT_MOUSE_DOWN : APP_EVENT_MOUSE_UP, x, y, button, (uint32_t)event.clickCount } });
 }
 
 - (void)mouseMoved:(NSEvent*)event
 {
-    const NSPoint p = [self eventPoint:event];
-    app_event(&(app_event_t){ .mouse_move = { APP_EVENT_MOUSE_MOVE, (int32_t)p.x, (int32_t)p.y } });
+    int32_t x, y;
+    [self eventPoint:event x:&x y:&y];
+    app_event(&(app_event_t){ .mouse_move = { APP_EVENT_MOUSE_MOVE, x, y } });
 }
 
 - (void)mouseDragged:(NSEvent*)event { [self mouseMoved:event]; }
@@ -697,14 +634,8 @@ static void display_destroy(sr_display_t* display)
 // Makes the window, its view and the display, from the app's config.
 static sr_display_t* create_display(const app_config_t* config)
 {
-    uint32_t width = config->width;
-    uint32_t height = config->height;
-    if (config->rotation == sr_display_rotation_90 || config->rotation == sr_display_rotation_270)
-    {
-        const uint32_t w = width;
-        width = height;
-        height = w;
-    }
+    uint32_t width, height;
+    desktop_config_size(config, &width, &height);
 
     BackbufferView* view = [[BackbufferView alloc] initWithWidth:width height:height];
     assert(view != nil);
@@ -741,12 +672,6 @@ static sr_display_t* create_display(const app_config_t* config)
 }
 
 // Platform
-
-void platform_log(const char* text)
-{
-    fputs(text, stdout);
-    fflush(stdout);
-}
 
 void platform_screen(platform_screen_t* screen)
 {
@@ -841,19 +766,6 @@ static void create_menu(const char* title)
     NSApp.mainMenu = bar;
 }
 
-// The display's allocator unless the app gives one.
-static void* default_allocate(sr_handle_t data, size_t size)
-{
-    SR_UNUSED(data);
-    return malloc(size);
-}
-
-static void default_free(sr_handle_t data, void* p)
-{
-    SR_UNUSED(data);
-    free(p);
-}
-
 int main(int argc, const char* argv[])
 {
     SR_UNUSED(argc);
@@ -867,15 +779,7 @@ int main(int argc, const char* argv[])
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
 
         app_config_t config;
-        config.title = [NSProcessInfo processInfo].processName.UTF8String;
-        config.width = MACOS_DEFAULT_WIDTH;
-        config.height = MACOS_DEFAULT_HEIGHT;
-        config.rotation = sr_display_rotation_0;
-        config.band_rows = 0;
-        config.pixel_size = MACOS_DEFAULT_PIXEL_SIZE;
-        config.resize = APP_RESIZE_FIXED;
-        config.vsync = true;
-        config.allocator = (sr_allocator_t){ .data = { .ptr = NULL }, .allocate = &default_allocate, .free = &default_free };
+        desktop_config_init(&config, [NSProcessInfo processInfo].processName.UTF8String, MACOS_DEFAULT_WIDTH, MACOS_DEFAULT_HEIGHT, MACOS_DEFAULT_PIXEL_SIZE);
         app_configure(&config);
         assert(config.pixel_size >= 1);
         vsync = config.vsync;

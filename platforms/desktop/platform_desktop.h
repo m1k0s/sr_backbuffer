@@ -1,0 +1,79 @@
+// What the desktop platforms (macOS, Linux, Windows) share, none of it tied to a windowing
+// system: the app's default configuration, the size of the window to open, where the frame is
+// shown in the window as it is resized, the frame's pixels as 32-bit ones, and click counts.
+// platform_desktop.c also gives them platform_log. The clock and thread pool aren't here: they
+// are an operating system's (platforms/posix, platforms/windows/src/platform_windows.c).
+#ifndef PLATFORM_DESKTOP_H
+#define PLATFORM_DESKTOP_H
+
+#include "app.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// Fills in a config with a desktop's defaults: whole-frame, unrotated, APP_RESIZE_FIXED,
+// vsync, malloc and free as the allocator, and the title, size and pixel size given.
+void desktop_config_init(app_config_t* config, const char* title, uint16_t width, uint16_t height, uint32_t pixel_size);
+
+// The backbuffer's size for a config: its size, exchanged by a rotation of 90 or 270.
+void desktop_config_size(const app_config_t* config, uint32_t* width, uint32_t* height);
+
+// The size to open a window at (its content, in screen pixels) for a backbuffer of this size,
+// on a screen (the room for the content) of this size: at the pixel size, or the largest
+// whole number of pixels below it that fits; or if even 1 doesn't, 0.9 of the size that fits.
+void desktop_window_size(uint32_t width, uint32_t height, uint32_t pixel_size, uint32_t screen_width, uint32_t screen_height, uint32_t* window_width, uint32_t* window_height);
+
+// Where the frame is shown in a window, worked out by desktop_layout.
+typedef struct
+{
+    uint32_t target_width;              // the backbuffer's size: with APP_RESIZE_FOLLOW, the size it should have
+    uint32_t target_height;
+    double scale;                       // window pixels per backbuffer pixel
+    int32_t shown_x;                    // where it's shown, centred in the window, in window pixels
+    int32_t shown_y;
+    uint32_t shown_width;
+    uint32_t shown_height;
+} desktop_layout_t;
+
+// Lays the frame out in a window of this size (in screen pixels), for a backbuffer of this
+// size. APP_RESIZE_FIXED (follow false): the backbuffer at the largest whole number of window
+// pixels per pixel that fits, no more than scale_limit if it isn't 0, or if 1 doesn't fit, as
+// large as fits. APP_RESIZE_FOLLOW: the backbuffer the size that fits the window at the pixel
+// size (at least 16 pixels each way, and with a pitch of 32-bit pixels that fits an int16_t, as
+// sr_display_resize asks), at the pixel size. Either way centred, on whole pixels. A window
+// with no width or height leaves the layout as it was.
+void desktop_layout(desktop_layout_t* layout, uint32_t window_width, uint32_t window_height, uint32_t width, uint32_t height, uint32_t pixel_size, bool follow, uint32_t scale_limit);
+
+// Where a point in the window (in screen pixels) falls in the backbuffer, rounded down: also
+// left of or above the frame, where it's negative.
+void desktop_layout_point(const desktop_layout_t* layout, double window_x, double window_y, int32_t* x, int32_t* y);
+
+// The size a buffer that only grows (the frame a backbuffer is sent into) takes for a size
+// along one axis: as it is if that fits, or else the next multiple of 256 pixels, so that
+// dragging a window's edge only makes a new one now and then.
+uint32_t desktop_grow(uint32_t size, uint32_t capacity);
+
+// Converts a row of the backbuffer's pixels to 0xAARRGGBB, its alpha the one given (0 or
+// 0xff). 565 channels are widened by repeating their top bits, so that white stays white.
+void desktop_convert_row(uint32_t* out, const sr_pixel_t* in, uint32_t width, uint32_t alpha);
+
+// Click counts, for a windowing system that doesn't count them (X), or only to two (Windows).
+typedef struct
+{
+    uint32_t button;                    // the last press's button, time (in ms) and position
+    uint32_t time;
+    int32_t x;
+    int32_t y;
+    uint32_t count;                     // its click count
+} desktop_clicks_t;
+
+// A press's click count: the next click if it is the same button as the last, at most interval
+// ms after it, and at most near_x and near_y pixels from it; otherwise 1.
+uint32_t desktop_click(desktop_clicks_t* clicks, uint32_t button, uint32_t time, int32_t x, int32_t y, uint32_t interval, int32_t near_x, int32_t near_y);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

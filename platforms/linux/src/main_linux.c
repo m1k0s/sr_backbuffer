@@ -42,6 +42,7 @@
 #include <time.h>
 #include "app.h"
 #include "platform.h"
+#include "platform_desktop.h"
 #include "config.h"
 #include "app_icon.h"
 #if LINUX_XRENDER
@@ -88,20 +89,14 @@ static struct
     sr_display_t* display_sr;
     uint32_t width;                     // the backbuffer's size
     uint32_t height;
-    uint32_t target_width;              // the size it should have (APP_RESIZE_FOLLOW), from layout
-    uint32_t target_height;
     x_image_t frame;                    // the frame, at the backbuffer's size (or more)
     bool frame_started;                 // part of the frame has been sent into it
 
-    // Where the frame is shown in the window: from layout.
+    // Where the frame is shown in the window.
     uint32_t window_width;
     uint32_t window_height;
-    double scale;                       // window pixels per backbuffer pixel
+    desktop_layout_t layout;            // from layout
     bool clear;                         // paint the window black first (its layout changed, or it was exposed)
-    int32_t shown_x;
-    int32_t shown_y;
-    uint32_t shown_width;
-    uint32_t shown_height;
 
 #if LINUX_XRENDER
     bool render;                        // the server has RENDER
@@ -115,11 +110,7 @@ static struct
 
     // Input.
     bool keys_down[256];                // by keycode, to tell an auto-repeat
-    uint32_t last_button;               // the last mouse button pressed, when and where, for
-    Time last_press_time;               // double clicks
-    int32_t last_press_x;
-    int32_t last_press_y;
-    uint32_t clicks;
+    desktop_clicks_t clicks;            // X has no click counts
 
     // The clipboard: the text this app owns, and the text last got from another.
     char* clipboard_text;
@@ -129,25 +120,6 @@ static struct
     bool suspended;                     // unmapped (minimised): no frames
     bool quitting;                      // the app called platform_quit
 } x;
-
-// Converts a row of the backbuffer's pixels to the image's (0x00RRGGBB as 32-bit pixels, the
-// visual's masks). 565 channels are widened by repeating their top bits, so white stays white.
-static void convert_row(uint32_t* out, const sr_pixel_t* in, uint32_t width)
-{
-    for (uint32_t i = 0; i < width; ++i)
-    {
-#if defined(SR_PIXEL_888)
-        uint32_t p = in[i];
-#else
-        const uint32_t c = SR_PIXEL_FIX_BYTE_ORDER(in[i]);
-        const uint32_t r = (c >> 11) & 0x1f;
-        const uint32_t g = (c >> 5) & 0x3f;
-        const uint32_t b = c & 0x1f;
-        uint32_t p = ((r << 3 | r >> 2) << 16) | ((g << 2 | g >> 4) << 8) | (b << 3 | b >> 2);
-#endif
-        out[i] = x.swap ? __builtin_bswap32(p) : p;
-    }
-}
 
 // X errors while trying shared memory (a server that can't reach this machine's, say) are
 // caught rather than fatal: the image falls back to unshared memory.
@@ -287,32 +259,10 @@ static void render_frame_destroy(void)
 #endif
 
 // Works out where the frame is shown in the window (and with APP_RESIZE_FOLLOW, the size the
-// backbuffer should have): on whole pixels, centred.
+// backbuffer should have).
 static void layout(void)
 {
-    if (x.follow)
-    {
-        // At least 16 pixels each way, and a pitch that fits an int16_t (see sr_display_resize).
-        const uint32_t max = (1u << 15) / sizeof(uint32_t) - 1;
-        uint32_t w = x.window_width / x.pixel_size;
-        uint32_t h = x.window_height / x.pixel_size;
-        x.target_width = w < 16 ? 16 : w > max ? max : w;
-        x.target_height = h < 16 ? 16 : h > max ? max : h;
-        x.scale = x.pixel_size;
-    }
-    else
-    {
-        const double fit_width = (double)x.window_width / x.width;
-        const double fit_height = (double)x.window_height / x.height;
-        const double fit = fit_width < fit_height ? fit_width : fit_height;
-        x.scale = fit >= 1.0 ? (double)(uint32_t)fit : fit;
-    }
-    x.shown_width = (uint32_t)(x.target_width * x.scale + 0.5);
-    x.shown_height = (uint32_t)(x.target_height * x.scale + 0.5);
-    if (x.shown_width < 1) { x.shown_width = 1; }
-    if (x.shown_height < 1) { x.shown_height = 1; }
-    x.shown_x = ((int32_t)x.window_width - (int32_t)x.shown_width) / 2;
-    x.shown_y = ((int32_t)x.window_height - (int32_t)x.shown_height) / 2;
+    desktop_layout(&x.layout, x.window_width, x.window_height, x.width, x.height, x.pixel_size, x.follow, 0);
     // The bars around the frame: a resized window can keep what was in it (XWayland does).
     x.clear = true;
 }
@@ -322,20 +272,20 @@ static void layout(void)
 // dragging the window's edge only makes a new one now and then.
 static void apply_size(void)
 {
-    if (x.target_width == x.width && x.target_height == x.height)
+    if (x.layout.target_width == x.width && x.layout.target_height == x.height)
     {
         return;
     }
-    if (!sr_display_resize(x.display_sr, (uint16_t)x.target_width, (uint16_t)x.target_height))
+    if (!sr_display_resize(x.display_sr, (uint16_t)x.layout.target_width, (uint16_t)x.layout.target_height))
     {
         return;
     }
-    x.width = x.target_width;
-    x.height = x.target_height;
+    x.width = x.layout.target_width;
+    x.height = x.layout.target_height;
     if (x.width > x.frame.width || x.height > x.frame.height)
     {
-        const uint32_t w = x.width > x.frame.width ? (x.width + 255) & ~255u : x.frame.width;
-        const uint32_t h = x.height > x.frame.height ? (x.height + 255) & ~255u : x.frame.height;
+        const uint32_t w = desktop_grow(x.width, x.frame.width);
+        const uint32_t h = desktop_grow(x.height, x.frame.height);
         x_image_destroy(&x.frame);
         x_image_create(&x.frame, w, h);
 #if LINUX_XRENDER
@@ -361,59 +311,59 @@ static void present(void)
     if (x.render)
     {
         x_image_put(&x.frame, x.frame_pixmap, 0, 0, x.width, x.height);
-        if (x.frame_picture_scale != x.scale)
+        if (x.frame_picture_scale != x.layout.scale)
         {
             // The transform maps the window's pixels to the frame's.
             XTransform transform = { {
-                { XDoubleToFixed(1.0 / x.scale), 0, 0 },
-                { 0, XDoubleToFixed(1.0 / x.scale), 0 },
+                { XDoubleToFixed(1.0 / x.layout.scale), 0, 0 },
+                { 0, XDoubleToFixed(1.0 / x.layout.scale), 0 },
                 { 0, 0, XDoubleToFixed(1.0) },
             } };
             XRenderSetPictureTransform(x.display, x.frame_picture, &transform);
-            XRenderSetPictureFilter(x.display, x.frame_picture, x.scale >= 1.0 ? FilterNearest : FilterBilinear, NULL, 0);
-            x.frame_picture_scale = x.scale;
+            XRenderSetPictureFilter(x.display, x.frame_picture, x.layout.scale >= 1.0 ? FilterNearest : FilterBilinear, NULL, 0);
+            x.frame_picture_scale = x.layout.scale;
         }
-        XRenderComposite(x.display, PictOpSrc, x.frame_picture, None, x.window_picture, 0, 0, 0, 0, x.shown_x, x.shown_y, x.shown_width, x.shown_height);
+        XRenderComposite(x.display, PictOpSrc, x.frame_picture, None, x.window_picture, 0, 0, 0, 0, x.layout.shown_x, x.layout.shown_y, x.layout.shown_width, x.layout.shown_height);
         XFlush(x.display);
         return;
     }
 #endif
-    if (x.scale == 1.0)
+    if (x.layout.scale == 1.0)
     {
-        x_image_put(&x.frame, x.window, x.shown_x, x.shown_y, x.width, x.height);
+        x_image_put(&x.frame, x.window, x.layout.shown_x, x.layout.shown_y, x.width, x.height);
         XFlush(x.display);
         return;
     }
 
     // Scaled on the CPU, nearest, into an image the size it is shown at.
-    if (x.scaled.image == NULL || x.shown_width > x.scaled.width || x.shown_height > x.scaled.height)
+    if (x.scaled.image == NULL || x.layout.shown_width > x.scaled.width || x.layout.shown_height > x.scaled.height)
     {
         x_image_destroy(&x.scaled);
-        x_image_create(&x.scaled, x.shown_width, x.shown_height);
+        x_image_create(&x.scaled, x.layout.shown_width, x.layout.shown_height);
     }
     x_image_wait(&x.scaled);
     const uint32_t* src = (const uint32_t*)x.frame.image->data;
     const uint32_t src_stride = (uint32_t)x.frame.image->bytes_per_line / sizeof(uint32_t);
     const uint32_t dst_stride = (uint32_t)x.scaled.image->bytes_per_line / sizeof(uint32_t);
     uint32_t* dst = (uint32_t*)x.scaled.image->data;
-    for (uint32_t dy = 0; dy < x.shown_height; ++dy)
+    for (uint32_t dy = 0; dy < x.layout.shown_height; ++dy)
     {
-        uint32_t sy = (uint32_t)(dy / x.scale);
+        uint32_t sy = (uint32_t)(dy / x.layout.scale);
         if (sy >= x.height) { sy = x.height - 1; }
         const uint32_t* s = src + (size_t)src_stride * sy;
         uint32_t* d = dst + (size_t)dst_stride * dy;
-        if (dy > 0 && (uint32_t)((dy - 1) / x.scale) == sy)
+        if (dy > 0 && (uint32_t)((dy - 1) / x.layout.scale) == sy)
         {
-            memcpy(d, d - dst_stride, x.shown_width * sizeof(uint32_t));
+            memcpy(d, d - dst_stride, x.layout.shown_width * sizeof(uint32_t));
             continue;
         }
-        for (uint32_t dx = 0; dx < x.shown_width; ++dx)
+        for (uint32_t dx = 0; dx < x.layout.shown_width; ++dx)
         {
-            uint32_t sx = (uint32_t)(dx / x.scale);
+            uint32_t sx = (uint32_t)(dx / x.layout.scale);
             d[dx] = s[sx < x.width ? sx : x.width - 1];
         }
     }
-    x_image_put(&x.scaled, x.window, x.shown_x, x.shown_y, x.shown_width, x.shown_height);
+    x_image_put(&x.scaled, x.window, x.layout.shown_x, x.layout.shown_y, x.layout.shown_width, x.layout.shown_height);
     XFlush(x.display);
 }
 
@@ -432,7 +382,13 @@ static void display_send(sr_display_t* display, const sr_pixel_t* pixels, int32_
     const size_t stride = (size_t)x.frame.image->bytes_per_line;
     for (int32_t row = 0; row < h; ++row)
     {
-        convert_row((uint32_t*)(base + stride * (uint32_t)(y0 + row)) + x0, (const sr_pixel_t*)((const uint8_t*)pixels + (size_t)pitch * (uint32_t)row), w);
+        uint32_t* out = (uint32_t*)(base + stride * (uint32_t)(y0 + row)) + x0;
+        desktop_convert_row(out, (const sr_pixel_t*)((const uint8_t*)pixels + (size_t)pitch * (uint32_t)row), w, 0);
+        if (x.swap)
+        {
+            // The server's byte order isn't this machine's.
+            for (uint32_t i = 0; i < w; ++i) { out[i] = __builtin_bswap32(out[i]); }
+        }
     }
     if (y0 + h < (int32_t)x.height)
     {
@@ -461,32 +417,13 @@ static void display_destroy(sr_display_t* display)
 // Makes the window and the display, from the app's config.
 static sr_display_t* create_display(const app_config_t* config)
 {
-    uint32_t width = config->width;
-    uint32_t height = config->height;
-    if (config->rotation == sr_display_rotation_90 || config->rotation == sr_display_rotation_270)
-    {
-        const uint32_t w = width;
-        width = height;
-        height = w;
-    }
-    x.width = x.target_width = width;
-    x.height = x.target_height = height;
+    uint32_t width, height;
+    desktop_config_size(config, &width, &height);
+    x.width = width;
+    x.height = height;
 
     // The window at the pixel size, or at the largest that fits on the screen.
-    const uint32_t screen_width = (uint32_t)DisplayWidth(x.display, x.screen);
-    const uint32_t screen_height = (uint32_t)DisplayHeight(x.display, x.screen);
-    uint32_t size = x.pixel_size;
-    while (size > 1 && (width * size > screen_width || height * size > screen_height)) { --size; }
-    x.window_width = width * size;
-    x.window_height = height * size;
-    if (x.window_width > screen_width || x.window_height > screen_height)
-    {
-        const double fit_width = (double)screen_width / width;
-        const double fit_height = (double)screen_height / height;
-        const double fit = (fit_width < fit_height ? fit_width : fit_height) * 0.9;
-        x.window_width = (uint32_t)(width * fit);
-        x.window_height = (uint32_t)(height * fit);
-    }
+    desktop_window_size(width, height, x.pixel_size, (uint32_t)DisplayWidth(x.display, x.screen), (uint32_t)DisplayHeight(x.display, x.screen), &x.window_width, &x.window_height);
 
     XSetWindowAttributes attributes;
     attributes.background_pixel = BlackPixel(x.display, x.screen);
@@ -630,15 +567,6 @@ static void key_text(XKeyEvent* event)
     }
 }
 
-// Where a point in the window falls in the backbuffer (see layout).
-static int32_t window_to_backbuffer(int32_t v, int32_t shown)
-{
-    // Rounded down, also left of or above the picture, where it's negative.
-    const double d = (v - shown) / x.scale;
-    const int32_t i = (int32_t)d;
-    return d < (double)i ? i - 1 : i;
-}
-
 // Hands another client the clipboard's text, as UTF-8, or the targets it comes as.
 static void clipboard_request(const XSelectionRequestEvent* request)
 {
@@ -725,20 +653,21 @@ static void handle_event(XEvent* event)
         if (b->button > 3) { break; }
         if (down)
         {
-            // X has no click counts: a press soon after the last, near it, is the next click.
-            const bool again = b->button == x.last_button && b->time - x.last_press_time < 400 && abs(b->x - x.last_press_x) < 4 && abs(b->y - x.last_press_y) < 4;
-            x.clicks = again ? x.clicks + 1 : 1;
-            x.last_button = b->button;
-            x.last_press_time = b->time;
-            x.last_press_x = b->x;
-            x.last_press_y = b->y;
+            // A press soon after the last, near it, is the next click.
+            desktop_click(&x.clicks, b->button, (uint32_t)b->time, b->x, b->y, 399, 3, 3);
         }
-        app_event(&(app_event_t){ .mouse_button = { down ? APP_EVENT_MOUSE_DOWN : APP_EVENT_MOUSE_UP, window_to_backbuffer(b->x, x.shown_x), window_to_backbuffer(b->y, x.shown_y), button, x.clicks } });
+        int32_t bx, by;
+        desktop_layout_point(&x.layout, b->x, b->y, &bx, &by);
+        app_event(&(app_event_t){ .mouse_button = { down ? APP_EVENT_MOUSE_DOWN : APP_EVENT_MOUSE_UP, bx, by, button, x.clicks.count } });
         break;
     }
     case MotionNotify:
-        app_event(&(app_event_t){ .mouse_move = { APP_EVENT_MOUSE_MOVE, window_to_backbuffer(event->xmotion.x, x.shown_x), window_to_backbuffer(event->xmotion.y, x.shown_y) } });
+    {
+        int32_t mx, my;
+        desktop_layout_point(&x.layout, event->xmotion.x, event->xmotion.y, &mx, &my);
+        app_event(&(app_event_t){ .mouse_move = { APP_EVENT_MOUSE_MOVE, mx, my } });
         break;
+    }
     case ConfigureNotify:
         if ((uint32_t)event->xconfigure.width != x.window_width || (uint32_t)event->xconfigure.height != x.window_height)
         {
@@ -818,15 +747,9 @@ static void wait_for_events(uint64_t until)
 
 // Platform
 
-void platform_log(const char* text)
-{
-    fputs(text, stdout);
-    fflush(stdout);
-}
-
 void platform_screen(platform_screen_t* screen)
 {
-    screen->scale = (float)x.scale;
+    screen->scale = (float)x.layout.scale;
     screen->inset_left = 0;
     screen->inset_top = 0;
     screen->inset_right = 0;
@@ -928,19 +851,6 @@ static uint32_t desktop_scale(void)
     return scale;
 }
 
-// The display's allocator unless the app gives one.
-static void* default_allocate(sr_handle_t data, size_t size)
-{
-    SR_UNUSED(data);
-    return malloc(size);
-}
-
-static void default_free(sr_handle_t data, void* p)
-{
-    SR_UNUSED(data);
-    free(p);
-}
-
 int main(int argc, char* argv[])
 {
     SR_UNUSED(argc);
@@ -989,15 +899,7 @@ int main(int argc, char* argv[])
     XkbSetDetectableAutoRepeat(x.display, True, &detectable);
 
     app_config_t config;
-    config.title = "backbuffer";
-    config.width = LINUX_DEFAULT_WIDTH;
-    config.height = LINUX_DEFAULT_HEIGHT;
-    config.rotation = sr_display_rotation_0;
-    config.band_rows = 0;
-    config.pixel_size = LINUX_DEFAULT_PIXEL_SIZE != 0 ? LINUX_DEFAULT_PIXEL_SIZE : desktop_scale();
-    config.resize = APP_RESIZE_FIXED;
-    config.vsync = true;
-    config.allocator = (sr_allocator_t){ .data = { .ptr = NULL }, .allocate = &default_allocate, .free = &default_free };
+    desktop_config_init(&config, "backbuffer", LINUX_DEFAULT_WIDTH, LINUX_DEFAULT_HEIGHT, LINUX_DEFAULT_PIXEL_SIZE != 0 ? LINUX_DEFAULT_PIXEL_SIZE : desktop_scale());
     app_configure(&config);
     if (config.pixel_size < 1) { config.pixel_size = 1; }
     x.vsync = config.vsync;
