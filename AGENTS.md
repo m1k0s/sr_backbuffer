@@ -38,7 +38,7 @@ same shared code behind a thin platform layer:
   same way goes in it.
 - `platformio.ini`: every ESP32 env (see `platforms/esp32/AGENTS.md`).
 - `tools/coverage/`: `coverage.sh` measures how much of `sr_backbuffer.h` and `mesh_3d.h` the
-  scenes, the Nuklear demo and the perf suite run, in six configurations (macOS, clang's
+  scenes, the Nuklear demo and the perf suite run, in six configurations (macOS or Linux, clang's
   source-based coverage). Rerun it after adding a scene meant to reach new code.
 - `mesh_3d_unity_exporter/`: the Unity scripts that generated the meshes. Notes in its folder:
   read them before editing (the files are hard links).
@@ -64,7 +64,8 @@ platforms\windows\build.bat [debug|release] [flags]  # on Windows (CC=cl for MSV
 - **Verify on every platform.** Shared code must build with Xcode Debug (-O0) and Release
   (-O3), `pio run` for every env, `build.sh debug` and `release` on Linux, and `build.bat debug`
   and `release` on Windows with clang-cl and with cl. The Linux and Windows machines and how to
-  reach them are in their platforms' notes.
+  reach them are in their platforms' notes. `.github/workflows/build.yml` runs the same builds
+  and `coverage.sh` on every push: a new build or configuration goes there too.
 - **Warnings are errors** everywhere, and some only show in one configuration (plain `inline`
   in C gives no linkable symbol at -O0: use `static inline`). Xcode adds `-Wdocumentation`,
   strict prototypes, 64-to-32 and enum conversion and uninitialised variables; GCC wants full

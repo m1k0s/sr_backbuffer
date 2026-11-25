@@ -1,6 +1,7 @@
 #!/bin/bash
 # Measures how much of sr_backbuffer.h and mesh_3d.h the scenes, the Nuklear demo and the perf
-# suite run, with clang's source-based coverage (macOS: Xcode's clang, llvm-profdata, llvm-cov).
+# suite run, with clang's source-based coverage: clang, llvm-profdata and llvm-cov, Xcode's on
+# macOS (found with xcrun), the PATH's elsewhere (Debian and Ubuntu: apt install clang llvm).
 #
 #   tools/coverage/coverage.sh [configuration ...]
 #
@@ -15,10 +16,15 @@ set -e
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
 build=$here/build
-clang=clang     # the /usr/bin shims, which add the SDK
+clang=clang     # on macOS, the /usr/bin shims, which add the SDK
 clangxx=clang++
-profdata=$(xcrun --find llvm-profdata)
-cov=$(xcrun --find llvm-cov)
+if command -v xcrun >/dev/null; then
+    profdata=$(xcrun --find llvm-profdata)
+    cov=$(xcrun --find llvm-cov)
+else
+    profdata=llvm-profdata
+    cov=llvm-cov
+fi
 
 # The defines of each configuration.
 flags_of()
@@ -44,7 +50,7 @@ for configuration in $configurations; do
     out=$build/$configuration
     rm -rf "$out"
     mkdir -p "$out"
-    common="-O1 -g -fprofile-instr-generate -fcoverage-mapping $shared -I$repo/platforms/macos/src $(flags_of $configuration)"
+    common="-O1 -g -fprofile-instr-generate -fcoverage-mapping $shared $(flags_of $configuration)"
     echo "building $configuration"
     for source in $sources; do
         "$clang" -std=gnu99 -c $common -o "$out/$(basename "$source" .c).o" "$source"
