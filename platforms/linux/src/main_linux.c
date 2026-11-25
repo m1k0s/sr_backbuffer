@@ -43,6 +43,7 @@
 #include "app.h"
 #include "platform.h"
 #include "config.h"
+#include "app_icon.h"
 #if LINUX_XRENDER
 #include <X11/extensions/Xrender.h>
 #endif
@@ -510,6 +511,17 @@ static sr_display_t* create_display(const app_config_t* config)
     class_hint->res_class = (char*)config->title;
     XSetClassHint(x.display, x.window, class_hint);
     XFree(class_hint);
+
+    // Its icon (app_icon.h: the macOS app's), for the title bar, Alt-Tab and the overview.
+    // Xlib takes a 32-bit property as an array of longs, 64-bit here, so it is copied into one.
+    const uint32_t icon_count = (uint32_t)(sizeof(app_icon) / sizeof(app_icon[0]));
+    unsigned long* icon = (unsigned long*)malloc(sizeof(unsigned long) * icon_count);
+    if (icon != NULL)
+    {
+        for (uint32_t i = 0; i < icon_count; ++i) { icon[i] = app_icon[i]; }
+        XChangeProperty(x.display, x.window, XInternAtom(x.display, "_NET_WM_ICON", False), XA_CARDINAL, 32, PropModeReplace, (const unsigned char*)icon, (int)icon_count);
+        free(icon);
+    }
 
     // Typed text, composed by the input method (UTF-8); without one, keys' Latin-1 characters.
     x.input_method = XOpenIM(x.display, NULL, NULL, NULL);
