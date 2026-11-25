@@ -459,15 +459,6 @@ void transform_rotate_z(transform_t* transform, sr_fixed_t sina, sr_fixed_t cosa
 void transform_scale(transform_t* transform, sr_fixed_t x, sr_fixed_t y, sr_fixed_t z);
 
 /**
- *  Inverts a transform: for a mesh's model transform, say, world space to model space. The
- *  linear part must not be singular; its entries' magnitudes should stay
- *  under a few hundred (the cofactors are kept in 64 bits).
- *  @param result       the inverse; it may be transform.
- *  @param transform    the transform.
- */
-void transform_invert(transform_t* result, const transform_t* transform);
-
-/**
  *  Transforms a point.
  *  @param result       the transformed point (3 entries); it may be point.
  *  @param transform    the transform.
@@ -2147,50 +2138,6 @@ static bool normal_matrix(sr_fixed_t n[3][3], const transform_t* transform)
     normal_matrix_row(n[1], c[1], uniform ? length2[1] : longest);
     normal_matrix_row(n[2], c[2], uniform ? length2[2] : longest);
     return !uniform;
-}
-
-// An entry of an inverse: a cofactor (2 * SR_FIXED_SHIFT fraction bits) divided by the
-// determinant (taken down to 2 * SR_FIXED_SHIFT as well), shifted up to SR_FIXED_SHIFT and
-// rounded to nearest.
-static inline sr_fixed_t invert_entry(int64_t cofactor, int64_t determinant)
-{
-    const uint64_t n = magnitude64(cofactor) << SR_FIXED_SHIFT;
-    const uint64_t d = magnitude64(determinant);
-    const int64_t q = (int64_t)((n + d / 2) / d);
-    return (sr_fixed_t)((cofactor < 0) != (determinant < 0) ? -q : q);
-}
-
-void transform_invert(transform_t* result, const transform_t* transform)
-{
-    assert(result != NULL);
-    assert(transform != NULL);
-
-    // The inverse of the linear part is its cofactor matrix, transposed, divided by its
-    // determinant; the inverse translation is minus that times the translation.
-    const sr_fixed_t (*m)[3] = transform->m;
-    const int64_t c[3][3] = {
-        { cofactor(m, 1, 2, 1, 2), cofactor(m, 1, 2, 2, 0), cofactor(m, 1, 2, 0, 1) },
-        { cofactor(m, 2, 0, 1, 2), cofactor(m, 2, 0, 2, 0), cofactor(m, 2, 0, 0, 1) },
-        { cofactor(m, 0, 1, 1, 2), cofactor(m, 0, 1, 2, 0), cofactor(m, 0, 1, 0, 1) },
-    };
-    const int64_t determinant = (m[0][0] * c[0][0] + m[0][1] * c[0][1] + m[0][2] * c[0][2]) >> SR_FIXED_SHIFT;
-    assert(determinant != 0);
-    if (determinant == 0)
-    {
-        transform_identity(result);
-        return;
-    }
-
-    const sr_fixed_t tx = transform->t[0];
-    const sr_fixed_t ty = transform->t[1];
-    const sr_fixed_t tz = transform->t[2];
-    sr_fixed_t (*r)[3] = result->m;
-    r[0][0] = invert_entry(c[0][0], determinant); r[0][1] = invert_entry(c[1][0], determinant); r[0][2] = invert_entry(c[2][0], determinant);
-    r[1][0] = invert_entry(c[0][1], determinant); r[1][1] = invert_entry(c[1][1], determinant); r[1][2] = invert_entry(c[2][1], determinant);
-    r[2][0] = invert_entry(c[0][2], determinant); r[2][1] = invert_entry(c[1][2], determinant); r[2][2] = invert_entry(c[2][2], determinant);
-    result->t[0] = -transform_row(r[0], tx, ty, tz);
-    result->t[1] = -transform_row(r[1], tx, ty, tz);
-    result->t[2] = -transform_row(r[2], tx, ty, tz);
 }
 
 // A submesh's lighting: the light as its normals are lit (in view space for a flat
