@@ -9,10 +9,6 @@ void test_3d(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_f
     assert(backbuffer != NULL);
 
     static camera_t camera = { 0 };
-    static light_t light = {
-        { SR_FLOAT_TO_FIXED(0.333251953125f), SR_FLOAT_TO_FIXED(0.66650390625f), SR_FLOAT_TO_FIXED(0.66650390625f) },
-        { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 },
-    };
 
     static z_buffer_t* z_buffer = NULL;
 
@@ -45,9 +41,22 @@ void test_3d(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_f
     // View-space +y is up the screen, so moving the scene down by oy moves the eye up
     const sr_fixed_t eye_y = SR_FIXED_DIV(oy, SR_FIXED_DIV(camera.half_height, eye_z));
 
-    // The camera only moves; its view is the inverse of that.
-    transform_identity(&camera.view);
-    transform_translate(&camera.view, -eye_x, -eye_y, -eye_z);
+    // The camera only moves.
+    transform_identity(&camera.transform);
+    transform_translate(&camera.transform, eye_x, eye_y, eye_z);
+
+    // A white light from above, to the right and in front: turned 26.5 degrees to the right
+    // of +z, then 42 up.
+    light_t light;
+    light.color.r = SR_FIXED_1;
+    light.color.g = SR_FIXED_1;
+    light.color.b = SR_FIXED_1;
+    sr_fixed_t s, c;
+    transform_identity(&light.transform);
+    sr_maths_trig(SR_FLOAT_TO_FIXED(26.5f), &s, &c);
+    transform_rotate_y(&light.transform, s, c);
+    sr_maths_trig(SR_INT32_TO_FIXED(42), &s, &c);
+    transform_rotate_x(&light.transform, -s, c);
 
     z_buffer_clear(z_buffer);
 

@@ -759,7 +759,7 @@ void test_3d_scene_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixe
 
     // The camera: behind and above the player, looking down at 15 degrees. Panning moves it
     // sideways and up and down, by about a pixel per pixel at the player. It is placed in the
-    // world like any object; its view is the inverse of that placement.
+    // world like any object.
     const sr_fixed_t units_per_pixel = SR_FIXED_DIV(SCENE_FIXED(2.0f), camera.half_height);
     sr_fixed_t camera_x = -SR_FIXED_MUL(ox, units_per_pixel);
     sr_fixed_t camera_y = SCENE_FIXED(2.3f) + SR_FIXED_MUL(oy, units_per_pixel);
@@ -768,19 +768,23 @@ void test_3d_scene_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixe
     // Low down, the floor runs on under it and is clipped against the near plane.
     if (camera_x < SCENE_FIXED(-4.0f)) { camera_x = SCENE_FIXED(-4.0f); } else if (camera_x > SCENE_FIXED(4.0f)) { camera_x = SCENE_FIXED(4.0f); }
     if (camera_y < SCENE_FIXED(0.5f)) { camera_y = SCENE_FIXED(0.5f); } else if (camera_y > SCENE_FIXED(9.0f)) { camera_y = SCENE_FIXED(9.0f); }
-    transform_t placement;
-    transform_identity(&placement);
-    transform_translate(&placement, camera_x, camera_y, SCENE_FIXED(4.0f));
-    sr_fixed_t pitch_s, pitch_c;
-    sr_maths_trig(SR_INT32_TO_FIXED(360 - 15), &pitch_s, &pitch_c);
-    transform_rotate_x(&placement, pitch_s, pitch_c);
-    transform_invert(&camera.view, &placement);
+    transform_identity(&camera.transform);
+    transform_translate(&camera.transform, camera_x, camera_y, SCENE_FIXED(4.0f));
+    sr_fixed_t s, c;
+    sr_maths_trig(SR_INT32_TO_FIXED(15), &s, &c);
+    transform_rotate_x(&camera.transform, -s, c);
 
-    // Sunlight from above, to the left and in front.
-    static const light_t light = {
-        { SCENE_FIXED(-0.4494f), SCENE_FIXED(0.7990f), SCENE_FIXED(0.3995f) },
-        { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 },
-    };
+    // Sunlight from above, to the left and in front: turned 48.5 degrees to the left of +z,
+    // then 53 up.
+    light_t light;
+    light.color.r = SR_FIXED_1;
+    light.color.g = SR_FIXED_1;
+    light.color.b = SR_FIXED_1;
+    transform_identity(&light.transform);
+    sr_maths_trig(SR_FLOAT_TO_FIXED(48.5f), &s, &c);
+    transform_rotate_y(&light.transform, -s, c);
+    sr_maths_trig(SR_INT32_TO_FIXED(53), &s, &c);
+    transform_rotate_x(&light.transform, -s, c);
 
     // Only the z-buffer's segment masks: test_3d_scene_draw does the rest of the clearing.
     z_buffer_clear(z_buffer);

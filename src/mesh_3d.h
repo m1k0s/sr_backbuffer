@@ -15,7 +15,7 @@ extern "C" {
  *  A small fixed-point 3D mesh renderer built on sr_backbuffer.
  *
  *  Meshes are placed in the world by a model transform (transform_t: translation, rotation
- *  and scale), seen through a camera's view transform, perspective projected, back-face
+ *  and scale), seen from a camera placed in the world the same way, perspective projected, back-face
  *  culled and rasterised with sr_interpolate_triangle(). Shading is Blinn-Phong (ambient,
  *  diffuse and specular) from a single coloured directional light, worked out per vertex
  *  (Gouraud) or once per triangle (flat, material_t::shading), with optional per-pixel
@@ -359,7 +359,7 @@ typedef struct
  *  m * p + t. As with OpenGL's matrix stack, each of transform_translate(),
  *  transform_rotate_x() (and _y, _z) and transform_scale() multiplies the transform on the
  *  right, so the last one called is the first applied to a vertex. A mesh's model transform
- *  places it in the world; a camera's view transform maps the world into view space.
+ *  places it in the world, and so do a camera's and a light's.
  */
 typedef struct
 {
@@ -368,23 +368,28 @@ typedef struct
 } transform_t;
 
 /**
- *  A camera: where it looks from (its view transform), a projection and the viewport it
- *  maps onto. In view space the camera sits at the origin looking down -z, with +y up.
+ *  A camera: where it is in the world (its transform), a projection and the viewport it
+ *  maps onto. It looks down its own -z axis, with its +y up the screen: view space is the
+ *  camera's own space, so the camera's transform takes view space to world space, and its
+ *  inverse (the view, which render_mesh() works out on each call) takes the world into
+ *  view space.
  */
 typedef struct
 {
-    transform_t view;               ///< World space to view space: the inverse of the camera's placement in the world (see transform_invert()). It should be a rotation and translation only, with no scale.
+    transform_t transform;          ///< The camera's placement: its space (view space) to world space. A rotation and translation only, with no scale, so that its inverse is its transpose.
     perspective_projection_t projection; ///< The projection; see perspective_projection_init().
     sr_fixed_t half_width;          ///< Half the viewport width in pixels, as sr_fixed_t.
     sr_fixed_t half_height;         ///< Half the viewport height in pixels, as sr_fixed_t.
 } camera_t;
 
 /**
- *  A directional light.
+ *  A directional light, which shines down its own -z axis (as M3G's does), so that its
+ *  transform's +z axis points towards it. Only the direction matters: where the light is
+ *  doesn't. Its transform's identity lights the world from +z.
  */
 typedef struct
 {
-    sr_fixed_t direction[3];        ///< Unit vector pointing towards the light, in world space.
+    transform_t transform;          ///< The light's placement: only its +z axis (the third column of its linear part, normalised for each mesh) is used, as the direction towards the light.
     color_t color;                  ///< Light colour, which the diffuse and specular terms are multiplied by (not the ambient). Components over 1 (and under 128) make a brighter light.
 } light_t;
 
@@ -449,8 +454,8 @@ void transform_rotate_z(transform_t* transform, sr_fixed_t sina, sr_fixed_t cosa
 void transform_scale(transform_t* transform, sr_fixed_t x, sr_fixed_t y, sr_fixed_t z);
 
 /**
- *  Inverts a transform, as for a camera's view: the inverse of where the camera is placed in
- *  the world. The linear part must not be singular; its entries' magnitudes should stay
+ *  Inverts a transform: for a mesh's model transform, say, world space to model space. The
+ *  linear part must not be singular; its entries' magnitudes should stay
  *  under a few hundred (the cofactors are kept in 64 bits).
  *  @param result       the inverse; it may be transform.
  *  @param transform    the transform.
@@ -516,10 +521,11 @@ void z_buffer_clear(z_buffer_t* z_buffer);
  *  Renders a mesh placed in the world by a model transform, as seen by a camera, with
  *  perspective, back-face culling, lighting and depth testing.
  *
- *  The mesh goes to view space by the camera's view times the model transform (the
- *  modelview), worked out on each call: a few dozen multiplies, next to nine for each of the
- *  mesh's positions and normals, so there is nothing to gain from caching it. The light is
- *  turned into view space with it. Normals are transformed by the inverse transpose of the
+ *  The mesh goes to view space by the camera's view (the inverse of its transform, a
+ *  transpose) times the model transform (the modelview), worked out on each call: a few
+ *  dozen multiplies, next to nine for each of the mesh's positions and normals, so there is
+ *  nothing to gain from caching it. The light's direction is turned into view space with
+ *  the view. Normals are transformed by the inverse transpose of the
  *  modelview's linear part, so they stay perpendicular to the surface under a non-uniform
  *  scale (and are then renormalised one by one). Under a rotation and a uniform scale the
  *  light (and the specular half vector) is turned into model space instead, once, and the
@@ -553,8 +559,8 @@ void z_buffer_clear(z_buffer_t* z_buffer);
  *
  *  @param backbuffer   the target pixmap.
  *  @param z_buffer     the z-buffer, the backbuffer's size; see z_buffer_clear().
- *  @param camera       the camera, with its view transform.
- *  @param light        the light, in world space.
+ *  @param camera       the camera, placed in the world by its transform.
+ *  @param light        the light, placed in the world by its transform.
  *  @param mesh         the mesh.
  *  @param model        the mesh's model transform: model space to world space.
  */
@@ -623,8 +629,8 @@ void triangle_list_clear(triangle_list_t* list);
  *  @param list         the list to add to.
  *  @param backbuffer   the target pixmap (only its scissor and allocator are used here).
  *  @param z_buffer     the z-buffer the triangles will be depth tested against.
- *  @param camera       the camera, with its view transform.
- *  @param light        the light, in world space.
+ *  @param camera       the camera, placed in the world by its transform.
+ *  @param light        the light, placed in the world by its transform.
  *  @param mesh         the mesh.
  *  @param model        the mesh's model transform: model space to world space.
  */
@@ -651,8 +657,8 @@ typedef struct
  *  @param list         the list to add to.
  *  @param backbuffer   the target pixmap (only its scissor and allocator are used here).
  *  @param z_buffer     the z-buffer the triangles will be depth tested against.
- *  @param camera       the camera, with its view transform.
- *  @param light        the light, in world space.
+ *  @param camera       the camera, placed in the world by its transform.
+ *  @param light        the light, placed in the world by its transform.
  *  @param instances    the meshes and their model transforms, in the order to draw them.
  *  @param count        how many instances there are.
  *  @param run          runs the instances' jobs, on several threads if it has them; or NULL.
@@ -3304,13 +3310,30 @@ static MESH_3D_ALWAYS_INLINE bool mesh_3d_begin(mesh_3d_geometry_t* geometry, co
 {
     geometry->mesh = mesh;
 
+    // The view: the inverse of the camera's transform, a rotation and translation, so its
+    // linear part's inverse is its transpose, and the translation is minus that times the
+    // camera's.
+    const sr_fixed_t (*placement)[3] = camera->transform.m;
+    const sr_fixed_t* position = camera->transform.t;
+    transform_t view;
+    for (int32_t row = 0; row < 3; ++row)
+    {
+        view.m[row][0] = placement[0][row];
+        view.m[row][1] = placement[1][row];
+        view.m[row][2] = placement[2][row];
+        view.t[row] = -transform_row(view.m[row], position[0], position[1], position[2]);
+    }
+
     // Model space to view space, and the light in view space, where the normals are lit,
-    // with the half vector between it and the viewer, who is far away along +z.
-    transform_multiply(&geometry->modelview, &camera->view, model);
+    // with the half vector between it and the viewer, who is far away along +z. The light
+    // shines down its own -z axis: towards it is its transform's +z axis.
+    transform_multiply(&geometry->modelview, &view, model);
     geometry->light_color = light->color;
     sr_fixed_t* L = geometry->view_light_direction;
     sr_fixed_t* H = geometry->view_light_half;
-    transform_direction(L, &camera->view, light->direction);
+    const sr_fixed_t (*light_m)[3] = light->transform.m;
+    const sr_fixed_t towards_light[3] = { light_m[0][2], light_m[1][2], light_m[2][2] };
+    transform_direction(L, &view, towards_light);
     normalize3(L);
     // The half vector only for a mesh that has a specular material (a normalisation each,
     // which a scene of many small meshes notices).

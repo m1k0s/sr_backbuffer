@@ -392,10 +392,7 @@ static sr_backbuffer_t* perf_grid_texture;
 static triangle_list_t* perf_grid_triangles;
 static camera_t perf_grid_camera;
 static transform_t perf_grid_model;
-static const light_t perf_grid_light = {
-    { SR_FLOAT_TO_FIXED(-0.4494f), SR_FLOAT_TO_FIXED(0.7990f), SR_FLOAT_TO_FIXED(0.3995f) },
-    { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 },
-};
+static light_t perf_grid_light;
 
 // Builds the grid, its texture and triangle list, and the camera (once), or returns false.
 static bool perf_grid_initialize(sr_backbuffer_t* backbuffer)
@@ -465,10 +462,21 @@ static bool perf_grid_initialize(sr_backbuffer_t* backbuffer)
     if (perf_grid_texture == NULL) { return false; }
     sr_clear(perf_grid_texture, sr_pack_pixel(180, 140, 90));
 
-    transform_identity(&perf_grid_camera.view);
+    transform_identity(&perf_grid_camera.transform);
     perf_grid_camera.half_width = SR_INT32_TO_FIXED(backbuffer->width) >> 1;
     perf_grid_camera.half_height = SR_INT32_TO_FIXED(backbuffer->height) >> 1;
     perspective_projection_init(&perf_grid_camera.projection, SR_FLOAT_TO_FIXED(50.0f), SR_FIXED_DIV(perf_grid_camera.half_width, perf_grid_camera.half_height), SR_FLOAT_TO_FIXED(0.3f), SR_FLOAT_TO_FIXED(30.0f));
+
+    // test_3d_scene's sunlight: turned 48.5 degrees to the left of +z, then 53 up.
+    perf_grid_light.color.r = SR_FIXED_1;
+    perf_grid_light.color.g = SR_FIXED_1;
+    perf_grid_light.color.b = SR_FIXED_1;
+    sr_fixed_t s, c;
+    transform_identity(&perf_grid_light.transform);
+    sr_maths_trig(SR_FLOAT_TO_FIXED(48.5f), &s, &c);
+    transform_rotate_y(&perf_grid_light.transform, -s, c);
+    sr_maths_trig(SR_INT32_TO_FIXED(53), &s, &c);
+    transform_rotate_x(&perf_grid_light.transform, -s, c);
 
     perf_grid_triangles = triangle_list_create(backbuffer->allocator, 1);
     return perf_grid_triangles != NULL;

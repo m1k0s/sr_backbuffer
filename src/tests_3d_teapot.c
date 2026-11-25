@@ -199,14 +199,20 @@ void test_3d_teapot_prepare(sr_backbuffer_t* backbuffer, uint32_t ms, const sr_f
     perspective_projection_init(&teapot_camera.projection, SR_INT32_TO_FIXED(60), SR_FIXED_1, TEAPOT_NEAR, TEAPOT_FAR);
     teapot_camera.projection.x_scale = SR_FIXED_DIV(focal_fixed, teapot_camera.half_width);
     teapot_camera.projection.y_scale = SR_FIXED_DIV(focal_fixed, teapot_camera.half_height);
-    transform_identity(&teapot_camera.view);
-    transform_translate(&teapot_camera.view, 0, 0, -TEAPOT_EYE_Z);
+    transform_identity(&teapot_camera.transform);
+    transform_translate(&teapot_camera.transform, 0, 0, TEAPOT_EYE_Z);
 
-    // A key light from the upper left, in front.
-    static const light_t light = {
-        { SR_FLOAT_TO_FIXED(-0.4698f), SR_FLOAT_TO_FIXED(0.5736f), SR_FLOAT_TO_FIXED(0.6710f) },
-        { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 },
-    };
+    // A key light from the upper left, in front: turned 35 degrees to the left of +z, then
+    // 35 up.
+    light_t light;
+    light.color.r = SR_FIXED_1;
+    light.color.g = SR_FIXED_1;
+    light.color.b = SR_FIXED_1;
+    sr_fixed_t s, c;
+    sr_maths_trig(SR_INT32_TO_FIXED(35), &s, &c);
+    transform_identity(&light.transform);
+    transform_rotate_y(&light.transform, -s, c);
+    transform_rotate_x(&light.transform, -s, c);
 
     z_buffer_clear(teapot_z_buffer);
 

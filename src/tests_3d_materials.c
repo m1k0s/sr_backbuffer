@@ -112,11 +112,6 @@ void test_3d_materials(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t 
 {
     assert(backbuffer != NULL);
 
-    static const light_t light = {
-        { SR_FLOAT_TO_FIXED(0.333251953125f), SR_FLOAT_TO_FIXED(0.66650390625f), SR_FLOAT_TO_FIXED(0.66650390625f) },
-        { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 },
-    };
-
     if (materials_scene == NULL)
     {
         materials_scene_create(&backbuffer->allocator);
@@ -140,8 +135,21 @@ void test_3d_materials(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t 
     perspective_projection_init(&camera.projection, SR_INT32_TO_FIXED(60), SR_FIXED_1, MATERIALS_NEAR, MATERIALS_FAR);
     camera.projection.x_scale = SR_FIXED_DIV(focal, camera.half_width);
     camera.projection.y_scale = SR_FIXED_DIV(focal, camera.half_height);
-    transform_identity(&camera.view);
-    transform_translate(&camera.view, 0, 0, -MATERIALS_EYE_Z);
+    transform_identity(&camera.transform);
+    transform_translate(&camera.transform, 0, 0, MATERIALS_EYE_Z);
+
+    // A white light from above, to the right and in front: turned 26.5 degrees to the right
+    // of +z, then 42 up.
+    light_t light;
+    light.color.r = SR_FIXED_1;
+    light.color.g = SR_FIXED_1;
+    light.color.b = SR_FIXED_1;
+    sr_fixed_t s, c;
+    transform_identity(&light.transform);
+    sr_maths_trig(SR_FLOAT_TO_FIXED(26.5f), &s, &c);
+    transform_rotate_y(&light.transform, s, c);
+    sr_maths_trig(SR_INT32_TO_FIXED(42), &s, &c);
+    transform_rotate_x(&light.transform, -s, c);
 
     // The background, every pixel of the scissor (a banded display keeps none).
     sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, backbuffer->scissor_x0, backbuffer->scissor_y0,
