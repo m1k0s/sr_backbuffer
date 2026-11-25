@@ -19,8 +19,8 @@ extern "C" {
  *  (back faces, front faces or neither: material_t::culling) and rasterised with sr_interpolate_triangle(). Shading is Blinn-Phong (ambient,
  *  diffuse and specular) from a single coloured directional light, worked out per vertex
  *  (Gouraud) or once per triangle (flat, material_t::shading), with optional per-pixel
- *  modulation by a diffuse texture, perspective-correct colour and texture interpolation,
- *  and a caller-supplied z-buffer (which holds 1/z, so that depth testing needs no
+ *  modulation by a diffuse texture, perspective-correct (or affine, material_t::perspective)
+ *  colour and texture interpolation, and a caller-supplied z-buffer (which holds 1/z, so that depth testing needs no
  *  per-pixel division).
  *
  *  View space is right-handed, as in OpenGL: +x right, +y up the screen, and the camera
@@ -41,9 +41,9 @@ extern "C" {
 // does. The fixed-point format is sr_backbuffer.h's.
 
 /**
- *  1 (the default) for perspective-correct interpolation of colour and texture coordinates;
- *  0 interpolates them linearly in screen space (affine), which saves a division per pixel
- *  but warps textures on triangles whose depth varies a lot (the ESP32 build turns it off).
+ *  1 (the default) to support perspective-correct interpolation of colour and texture
+ *  coordinates, which each material turns on or off (material_t::perspective); 0 draws every
+ *  material affine (MESH_3D_PERSPECTIVE_AFFINE), with less code.
  */
 #ifndef MESH_3D_PERSPECTIVE_CORRECTION
 #define MESH_3D_PERSPECTIVE_CORRECTION 1
@@ -264,6 +264,22 @@ typedef uint16_t depth_t;
 #define MESH_3D_CULL_NONE 2
 
 /**
+ *  material_t::perspective: interpolate colour and the texture coordinate correctly for
+ *  perspective, the default (M3G's PolygonMode.setPerspectiveCorrectionEnable(true)). It
+ *  costs a division per pixel. Built with MESH_3D_PERSPECTIVE_CORRECTION 0, every material is
+ *  drawn as MESH_3D_PERSPECTIVE_AFFINE.
+ */
+#define MESH_3D_PERSPECTIVE_CORRECT 0
+
+/**
+ *  material_t::perspective: interpolate colour and the texture coordinate linearly on the
+ *  screen (affine), with no division per pixel: the cheapest. A texture then bends where a
+ *  triangle's depth varies a lot, as on big triangles near the camera, so keep it for
+ *  materials whose triangles are small or far away.
+ */
+#define MESH_3D_PERSPECTIVE_AFFINE 1
+
+/**
  *  A z-buffer, cleared lazily. Each row is split into segments of 1 << segment_shift pixels,
  *  and a bit per segment says whether it has been cleared since z_buffer_clear(), which only
  *  resets those bits. A span that writes depth clears the segments it touches first; one
@@ -312,6 +328,7 @@ typedef struct
     uint8_t texture_wrap;           ///< MESH_3D_TEXTURE_REPEAT_U and/or MESH_3D_TEXTURE_REPEAT_V to repeat the texture along that axis, or 0 to clamp both (M3G repeats by default).
     uint8_t shading;                ///< MESH_3D_SHADE_SMOOTH (0) or MESH_3D_SHADE_FLAT.
     uint8_t culling;                ///< Which faces are drawn: MESH_3D_CULL_BACK (0, front faces only), MESH_3D_CULL_FRONT or MESH_3D_CULL_NONE.
+    uint8_t perspective;            ///< MESH_3D_PERSPECTIVE_CORRECT (0) or MESH_3D_PERSPECTIVE_AFFINE.
 } material_t;
 
 /**
@@ -1127,7 +1144,6 @@ static SR_ALWAYS_INLINE void color_zrgb(sr_pixel_t* color_buffer, depth_t* z_buf
     sr_fixed_t g = *a++;
     sr_fixed_t b = *a;
 
-#if MESH_3D_PERSPECTIVE_CORRECTION
     // a[1..3] are interpolated colour/z; the perspective-correct colour is (colour/z) * z.
     // This is the only per-pixel division, and only pixels that pass the depth test pay it.
     // 1/z is positive for anything in front of the eye; keep a stray 0 from dividing.
@@ -1136,7 +1152,6 @@ static SR_ALWAYS_INLINE void color_zrgb(sr_pixel_t* color_buffer, depth_t* z_buf
     r = SR_FIXED_MUL(r, z);
     g = SR_FIXED_MUL(g, z);
     b = SR_FIXED_MUL(b, z);
-#endif
 
     *color_buffer = sr_pack_pixel_fixed(r, g, b);
 }
@@ -1156,7 +1171,6 @@ static SR_ALWAYS_INLINE void color_zrgbuv(sr_pixel_t* color_buffer, depth_t* z_b
     sr_fixed_t u = *a++;
     sr_fixed_t v = *a;
 
-#if MESH_3D_PERSPECTIVE_CORRECTION
     // a[1..5] are interpolated attribute/z; the perspective-correct attribute is
     // (attribute/z) * z. This is the only per-pixel division, and only pixels that pass
     // the depth test pay it.
@@ -1169,7 +1183,6 @@ static SR_ALWAYS_INLINE void color_zrgbuv(sr_pixel_t* color_buffer, depth_t* z_b
     b = SR_FIXED_MUL(b, z);
     u = SR_FIXED_MUL(u, z) >> MESH_3D_ONE_OVER_Z_SHIFT;
     v = SR_FIXED_MUL(v, z) >> MESH_3D_ONE_OVER_Z_SHIFT;
-#endif
 
     *color_buffer = modulate_pixel(r, g, b, sample(map, u, v), true);
 }
@@ -1190,7 +1203,6 @@ static SR_ALWAYS_INLINE void color_zrgbsuv(sr_pixel_t* color_buffer, depth_t* z_
     sr_fixed_t u = *a++;
     sr_fixed_t v = *a;
 
-#if MESH_3D_PERSPECTIVE_CORRECTION
     if (one_over_z < 1) { one_over_z = 1; }
     sr_fixed_t z = SR_FIXED_DIV(SR_INT32_TO_FIXED(1 << MESH_3D_ONE_OVER_Z_SHIFT), one_over_z);
     r = SR_FIXED_MUL(r, z);
@@ -1199,7 +1211,6 @@ static SR_ALWAYS_INLINE void color_zrgbsuv(sr_pixel_t* color_buffer, depth_t* z_
     s = SR_FIXED_MUL(s, z);
     u = SR_FIXED_MUL(u, z) >> MESH_3D_ONE_OVER_Z_SHIFT;
     v = SR_FIXED_MUL(v, z) >> MESH_3D_ONE_OVER_Z_SHIFT;
-#endif
 
     *color_buffer = modulate_pixel_add(r, g, b, sample(map, u, v), s * specular_r, s * specular_g, s * specular_b);
 }
@@ -1216,13 +1227,11 @@ static SR_ALWAYS_INLINE void color_zuv(sr_pixel_t* color_buffer, depth_t* z_buff
     sr_fixed_t u = *a++;
     sr_fixed_t v = *a;
 
-#if MESH_3D_PERSPECTIVE_CORRECTION
     // As in color_zrgbuv, for the texture coordinate alone.
     if (one_over_z < 1) { one_over_z = 1; }
     sr_fixed_t z = SR_FIXED_DIV(SR_INT32_TO_FIXED(1 << MESH_3D_ONE_OVER_Z_SHIFT), one_over_z);
     u = SR_FIXED_MUL(u, z) >> MESH_3D_ONE_OVER_Z_SHIFT;
     v = SR_FIXED_MUL(v, z) >> MESH_3D_ONE_OVER_Z_SHIFT;
-#endif
 
     *color_buffer = sample(map, u, v);
 }
@@ -1230,12 +1239,14 @@ static SR_ALWAYS_INLINE void color_zuv(sr_pixel_t* color_buffer, depth_t* z_buff
 // The pixels [x0, x0 + count) of a span, which starts skip pixels before x0 (the
 // attributes in a are the span's start's). A pixel loop for each combination of textured,
 // flat, specular (a textured material's, added after the texel, specular_color times s),
-// depth test and depth write, all constants where it is inlined. A flat triangle's
+// perspective (the colour and texture coordinate interpolated divided by z, and multiplied
+// by z per pixel; or affine, stepped as they are), depth test and depth write, all
+// constants where it is inlined. A flat triangle's
 // colour is the same at every pixel (its vertices all have it, not divided by z, so its
 // gradients are 0): it is read once per span and neither stepped nor corrected for
 // perspective. With shade false (the depth stage of MESH_3D_PROFILE) only the depth is
 // tested and/or written, and the pixels that pass are counted.
-static SR_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, depth_t* z_buffer, int32_t count, int32_t skip, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, const material_t* material, const int32_t* specular_color, bool textured, bool replace, bool flat, bool specular, bool test, bool write, bool shade)
+static SR_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, depth_t* z_buffer, int32_t count, int32_t skip, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, const material_t* material, const int32_t* specular_color, bool textured, bool replace, bool flat, bool specular, bool perspective, bool test, bool write, bool shade)
 {
     assert(count > 0);
     assert(skip >= 0);
@@ -1275,74 +1286,77 @@ static SR_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, depth_
         assert(material->diffuse_map != NULL);
         const mesh_3d_texture_t map = texture_of(material);
 
-#if MESH_3D_PERSPECTIVE_CORRECTION
-        sr_fixed_t a_[] = { MESH_3D_START(0), MESH_3D_START(1), MESH_3D_START(2) };
-        for (int32_t i = 0; i < count; ++i)
+        if (perspective)
         {
-            color_zuv(color_buffer++, z_buffer++, &map, a_, test, write);
-            sr_attributes_step3(n, a_, a_step);
-        }
-#else
-        // The cheapest pixels: u and v step linearly, so take them to texels once per
-        // span instead of at every pixel, which gives the same texels ((u + i du) w is
-        // u w + i du w), and step them in locals. 1/z is stepped only for the depth
-        // test or write; with neither, the compiler drops it.
-        SR_UNUSED(n);
-        sr_fixed_t one_over_z = MESH_3D_START(0);
-        uint32_t x = (uint32_t)MESH_3D_START(1) * (uint32_t)map.width;
-        uint32_t y = (uint32_t)MESH_3D_START(2) * (uint32_t)map.height;
-        const uint32_t one_over_z_step = (uint32_t)a_step[0];
-        const uint32_t x_step = (uint32_t)a_step[1] * (uint32_t)map.width;
-        const uint32_t y_step = (uint32_t)a_step[2] * (uint32_t)map.height;
-        // A repeated axis starts in its first tile (the same texels, its size being a power
-        // of two), so that a span inside one tile needs no wrapping either.
-        if (map.wrap_x != 0) { x &= map.wrap_x; }
-        if (map.wrap_y != 0) { y &= map.wrap_y; }
-
-        // When x and y are inside the map at both ends of the span, no pixel needs clamping or
-        // wrapping.
-        if (MESH_3D_TEXELS_WITHIN())
-        {
-            for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
+            sr_fixed_t a_[] = { MESH_3D_START(0), MESH_3D_START(1), MESH_3D_START(2) };
+            for (int32_t i = 0; i < count; ++i)
             {
-                if (depth_pass(z_buffer, one_over_z, test, write))
-                {
-                    *color_buffer = texel_at(&map, x, y);
-                }
-                one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step);
-                x += x_step;
-                y += y_step;
-            }
-        }
-        else if (map.wrap_x != 0 && span_within((sr_fixed_t)y, (sr_fixed_t)y_step, count, ((uint32_t)map.height << SR_FIXED_SHIFT) - 1))
-        {
-            // Only u leaves the tile it starts in (as along a run of repeated tiles), and it
-            // repeats: a mask instead of clamping.
-            for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
-            {
-                if (depth_pass(z_buffer, one_over_z, test, write))
-                {
-                    *color_buffer = texel_at(&map, x & map.wrap_x, y);
-                }
-                one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step);
-                x += x_step;
-                y += y_step;
+                color_zuv(color_buffer++, z_buffer++, &map, a_, test, write);
+                sr_attributes_step3(n, a_, a_step);
             }
         }
         else
         {
-            for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
+            // The cheapest pixels: u and v step linearly, so take them to texels once per
+            // span instead of at every pixel, which gives the same texels ((u + i du) w is
+            // u w + i du w), and step them in locals. 1/z is stepped only for the depth
+            // test or write; with neither, the compiler drops it.
+            SR_UNUSED(n);
+            sr_fixed_t one_over_z = MESH_3D_START(0);
+            uint32_t x = (uint32_t)MESH_3D_START(1) * (uint32_t)map.width;
+            uint32_t y = (uint32_t)MESH_3D_START(2) * (uint32_t)map.height;
+            const uint32_t one_over_z_step = (uint32_t)a_step[0];
+            const uint32_t x_step = (uint32_t)a_step[1] * (uint32_t)map.width;
+            const uint32_t y_step = (uint32_t)a_step[2] * (uint32_t)map.height;
+            // A repeated axis starts in its first tile (the same texels, its size being a power
+            // of two), so that a span inside one tile needs no wrapping either.
+            if (map.wrap_x != 0) { x &= map.wrap_x; }
+            if (map.wrap_y != 0) { y &= map.wrap_y; }
+
+            // When x and y are inside the map at both ends of the span, no pixel needs clamping or
+            // wrapping.
+            if (MESH_3D_TEXELS_WITHIN())
             {
-                if (depth_pass(z_buffer, one_over_z, test, write))
+                for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
                 {
-                    *color_buffer = sample_texels(&map, (sr_fixed_t)x, (sr_fixed_t)y);
+                    if (depth_pass(z_buffer, one_over_z, test, write))
+                    {
+                        *color_buffer = texel_at(&map, x, y);
+                    }
+                    one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step);
+                    x += x_step;
+                    y += y_step;
                 }
-                one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step);
-                x += x_step;
-                y += y_step;
+            }
+            else if (map.wrap_x != 0 && span_within((sr_fixed_t)y, (sr_fixed_t)y_step, count, ((uint32_t)map.height << SR_FIXED_SHIFT) - 1))
+            {
+                // Only u leaves the tile it starts in (as along a run of repeated tiles), and it
+                // repeats: a mask instead of clamping.
+                for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
+                {
+                    if (depth_pass(z_buffer, one_over_z, test, write))
+                    {
+                        *color_buffer = texel_at(&map, x & map.wrap_x, y);
+                    }
+                    one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step);
+                    x += x_step;
+                    y += y_step;
+                }
+            }
+            else
+            {
+                for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
+                {
+                    if (depth_pass(z_buffer, one_over_z, test, write))
+                    {
+                        *color_buffer = sample_texels(&map, (sr_fixed_t)x, (sr_fixed_t)y);
+                    }
+                    one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step);
+                    x += x_step;
+                    y += y_step;
+                }
             }
         }
-#endif
     }
     else if (textured && specular)
     {
@@ -1356,105 +1370,107 @@ static SR_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, depth_
         const int32_t specular_r = specular_color[0];
         const int32_t specular_g = specular_color[1];
         const int32_t specular_b = specular_color[2];
-#if MESH_3D_PERSPECTIVE_CORRECTION
-        if (flat)
+        if (perspective)
         {
-            // Only 1/z, u and v are stepped and corrected, as for the flat textured spans
-            // below; the specular term is worked out once.
+            if (flat)
+            {
+                // Only 1/z, u and v are stepped and corrected, as for the flat textured spans
+                // below; the specular term is worked out once.
+                SR_UNUSED(n);
+                const sr_fixed_t r = a[1];
+                const sr_fixed_t g = a[2];
+                const sr_fixed_t b = a[3];
+                const int32_t add_r = a[4] * specular_r;
+                const int32_t add_g = a[4] * specular_g;
+                const int32_t add_b = a[4] * specular_b;
+                sr_fixed_t one_over_z = MESH_3D_START(0);
+                sr_fixed_t u_over_z = MESH_3D_START(5);
+                sr_fixed_t v_over_z = MESH_3D_START(6);
+                const uint32_t one_over_z_step = (uint32_t)a_step[0];
+                const uint32_t u_step = (uint32_t)a_step[5];
+                const uint32_t v_step = (uint32_t)a_step[6];
+                for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
+                {
+                    if (depth_pass(z_buffer, one_over_z, test, write))
+                    {
+                        const sr_fixed_t w = one_over_z < 1 ? 1 : one_over_z;
+                        const sr_fixed_t z = SR_FIXED_DIV(SR_INT32_TO_FIXED(1 << MESH_3D_ONE_OVER_Z_SHIFT), w);
+                        const sr_fixed_t u = SR_FIXED_MUL(u_over_z, z) >> MESH_3D_ONE_OVER_Z_SHIFT;
+                        const sr_fixed_t v = SR_FIXED_MUL(v_over_z, z) >> MESH_3D_ONE_OVER_Z_SHIFT;
+                        *color_buffer = modulate_pixel_add(r, g, b, sample(&map, u, v), add_r, add_g, add_b);
+                    }
+                    one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step);
+                    u_over_z = (sr_fixed_t)((uint32_t)u_over_z + u_step);
+                    v_over_z = (sr_fixed_t)((uint32_t)v_over_z + v_step);
+                }
+            }
+            else
+            {
+                sr_fixed_t a_[] = { MESH_3D_START(0), MESH_3D_START(1), MESH_3D_START(2), MESH_3D_START(3), MESH_3D_START(4), MESH_3D_START(5), MESH_3D_START(6) };
+                for (int32_t i = 0; i < count; ++i)
+                {
+                    color_zrgbsuv(color_buffer++, z_buffer++, &map, a_, specular_r, specular_g, specular_b, test, write);
+                    sr_attributes_step7(n, a_, a_step);
+                }
+            }
+        }
+        else
+        {
+            // As the textured spans below, with s stepped too.
             SR_UNUSED(n);
-            const sr_fixed_t r = a[1];
-            const sr_fixed_t g = a[2];
-            const sr_fixed_t b = a[3];
-            const int32_t add_r = a[4] * specular_r;
-            const int32_t add_g = a[4] * specular_g;
-            const int32_t add_b = a[4] * specular_b;
             sr_fixed_t one_over_z = MESH_3D_START(0);
-            sr_fixed_t u_over_z = MESH_3D_START(5);
-            sr_fixed_t v_over_z = MESH_3D_START(6);
+            sr_fixed_t r = flat ? a[1] : MESH_3D_START(1);
+            sr_fixed_t g = flat ? a[2] : MESH_3D_START(2);
+            sr_fixed_t b = flat ? a[3] : MESH_3D_START(3);
+            sr_fixed_t s = flat ? a[4] : MESH_3D_START(4);
+            uint32_t x = (uint32_t)MESH_3D_START(5) * (uint32_t)map.width;
+            uint32_t y = (uint32_t)MESH_3D_START(6) * (uint32_t)map.height;
             const uint32_t one_over_z_step = (uint32_t)a_step[0];
-            const uint32_t u_step = (uint32_t)a_step[5];
-            const uint32_t v_step = (uint32_t)a_step[6];
-            for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
+            const uint32_t r_step = flat ? 0 : (uint32_t)a_step[1];
+            const uint32_t g_step = flat ? 0 : (uint32_t)a_step[2];
+            const uint32_t b_step = flat ? 0 : (uint32_t)a_step[3];
+            const uint32_t s_step = flat ? 0 : (uint32_t)a_step[4];
+            const uint32_t x_step = (uint32_t)a_step[5] * (uint32_t)map.width;
+            const uint32_t y_step = (uint32_t)a_step[6] * (uint32_t)map.height;
+            if (map.wrap_x != 0) { x &= map.wrap_x; }
+            if (map.wrap_y != 0) { y &= map.wrap_y; }
+            #define MESH_3D_STEP() \
+                one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step); \
+                r = (sr_fixed_t)((uint32_t)r + r_step); \
+                g = (sr_fixed_t)((uint32_t)g + g_step); \
+                b = (sr_fixed_t)((uint32_t)b + b_step); \
+                s = (sr_fixed_t)((uint32_t)s + s_step); \
+                x += x_step; \
+                y += y_step
+            if (MESH_3D_TEXELS_WITHIN())
             {
-                if (depth_pass(z_buffer, one_over_z, test, write))
+                for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
                 {
-                    const sr_fixed_t w = one_over_z < 1 ? 1 : one_over_z;
-                    const sr_fixed_t z = SR_FIXED_DIV(SR_INT32_TO_FIXED(1 << MESH_3D_ONE_OVER_Z_SHIFT), w);
-                    const sr_fixed_t u = SR_FIXED_MUL(u_over_z, z) >> MESH_3D_ONE_OVER_Z_SHIFT;
-                    const sr_fixed_t v = SR_FIXED_MUL(v_over_z, z) >> MESH_3D_ONE_OVER_Z_SHIFT;
-                    *color_buffer = modulate_pixel_add(r, g, b, sample(&map, u, v), add_r, add_g, add_b);
+                    if (depth_pass(z_buffer, one_over_z, test, write))
+                    {
+                        *color_buffer = modulate_pixel_add(r, g, b, texel_at(&map, x, y), s * specular_r, s * specular_g, s * specular_b);
+                    }
+                    MESH_3D_STEP();
                 }
-                one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step);
-                u_over_z = (sr_fixed_t)((uint32_t)u_over_z + u_step);
-                v_over_z = (sr_fixed_t)((uint32_t)v_over_z + v_step);
             }
-        }
-        else
-        {
-            sr_fixed_t a_[] = { MESH_3D_START(0), MESH_3D_START(1), MESH_3D_START(2), MESH_3D_START(3), MESH_3D_START(4), MESH_3D_START(5), MESH_3D_START(6) };
-            for (int32_t i = 0; i < count; ++i)
+            else
             {
-                color_zrgbsuv(color_buffer++, z_buffer++, &map, a_, specular_r, specular_g, specular_b, test, write);
-                sr_attributes_step7(n, a_, a_step);
-            }
-        }
-#else
-        // As the textured spans below, with s stepped too.
-        SR_UNUSED(n);
-        sr_fixed_t one_over_z = MESH_3D_START(0);
-        sr_fixed_t r = flat ? a[1] : MESH_3D_START(1);
-        sr_fixed_t g = flat ? a[2] : MESH_3D_START(2);
-        sr_fixed_t b = flat ? a[3] : MESH_3D_START(3);
-        sr_fixed_t s = flat ? a[4] : MESH_3D_START(4);
-        uint32_t x = (uint32_t)MESH_3D_START(5) * (uint32_t)map.width;
-        uint32_t y = (uint32_t)MESH_3D_START(6) * (uint32_t)map.height;
-        const uint32_t one_over_z_step = (uint32_t)a_step[0];
-        const uint32_t r_step = flat ? 0 : (uint32_t)a_step[1];
-        const uint32_t g_step = flat ? 0 : (uint32_t)a_step[2];
-        const uint32_t b_step = flat ? 0 : (uint32_t)a_step[3];
-        const uint32_t s_step = flat ? 0 : (uint32_t)a_step[4];
-        const uint32_t x_step = (uint32_t)a_step[5] * (uint32_t)map.width;
-        const uint32_t y_step = (uint32_t)a_step[6] * (uint32_t)map.height;
-        if (map.wrap_x != 0) { x &= map.wrap_x; }
-        if (map.wrap_y != 0) { y &= map.wrap_y; }
-        #define MESH_3D_STEP() \
-            one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step); \
-            r = (sr_fixed_t)((uint32_t)r + r_step); \
-            g = (sr_fixed_t)((uint32_t)g + g_step); \
-            b = (sr_fixed_t)((uint32_t)b + b_step); \
-            s = (sr_fixed_t)((uint32_t)s + s_step); \
-            x += x_step; \
-            y += y_step
-        if (MESH_3D_TEXELS_WITHIN())
-        {
-            for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
-            {
-                if (depth_pass(z_buffer, one_over_z, test, write))
+                for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
                 {
-                    *color_buffer = modulate_pixel_add(r, g, b, texel_at(&map, x, y), s * specular_r, s * specular_g, s * specular_b);
+                    if (depth_pass(z_buffer, one_over_z, test, write))
+                    {
+                        *color_buffer = modulate_pixel_add(r, g, b, sample_texels(&map, (sr_fixed_t)x, (sr_fixed_t)y), s * specular_r, s * specular_g, s * specular_b);
+                    }
+                    MESH_3D_STEP();
                 }
-                MESH_3D_STEP();
             }
+            #undef MESH_3D_STEP
         }
-        else
-        {
-            for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
-            {
-                if (depth_pass(z_buffer, one_over_z, test, write))
-                {
-                    *color_buffer = modulate_pixel_add(r, g, b, sample_texels(&map, (sr_fixed_t)x, (sr_fixed_t)y), s * specular_r, s * specular_g, s * specular_b);
-                }
-                MESH_3D_STEP();
-            }
-        }
-        #undef MESH_3D_STEP
-#endif
     }
-    else if (textured && flat && MESH_3D_PERSPECTIVE_CORRECTION)
+    else if (textured && flat && perspective)
     {
         // 1/z, r, g, b (the same at every pixel), u, v: only 1/z, u and v are stepped and
-        // corrected. (Without perspective correction, the smooth loops below do it, with
-        // the colour's steps 0.)
+        // corrected. (Affine, the smooth loops below do it, with the colour's steps 0.)
         assert(n >= 6);
         assert(material->diffuse_map != NULL);
         SR_UNUSED(n);
@@ -1491,65 +1507,68 @@ static SR_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, depth_
         assert(material->diffuse_map != NULL);
         const mesh_3d_texture_t map = texture_of(material);
 
-#if MESH_3D_PERSPECTIVE_CORRECTION
-        sr_fixed_t a_[] = { MESH_3D_START(0), MESH_3D_START(1), MESH_3D_START(2), MESH_3D_START(3), MESH_3D_START(4), MESH_3D_START(5) };
-        for (int32_t i = 0; i < count; ++i)
+        if (perspective)
         {
-            color_zrgbuv(color_buffer++, z_buffer++, &map, a_, test, write);
-            sr_attributes_step6(n, a_, a_step);
-        }
-#else
-        // As for the unlit spans, with the colour stepped in locals too. The colour is linear
-        // along the span as well, so when it is within 0 to 255 at both ends it is at every
-        // pixel, and modulating needs no clamping either. A flat triangle's colour isn't
-        // stepped at all.
-        SR_UNUSED(n);
-        sr_fixed_t one_over_z = MESH_3D_START(0);
-        sr_fixed_t r = flat ? a[1] : MESH_3D_START(1);
-        sr_fixed_t g = flat ? a[2] : MESH_3D_START(2);
-        sr_fixed_t b = flat ? a[3] : MESH_3D_START(3);
-        uint32_t x = (uint32_t)MESH_3D_START(4) * (uint32_t)map.width;
-        uint32_t y = (uint32_t)MESH_3D_START(5) * (uint32_t)map.height;
-        const uint32_t one_over_z_step = (uint32_t)a_step[0];
-        const uint32_t r_step = flat ? 0 : (uint32_t)a_step[1];
-        const uint32_t g_step = flat ? 0 : (uint32_t)a_step[2];
-        const uint32_t b_step = flat ? 0 : (uint32_t)a_step[3];
-        const uint32_t x_step = (uint32_t)a_step[4] * (uint32_t)map.width;
-        const uint32_t y_step = (uint32_t)a_step[5] * (uint32_t)map.height;
-        // As for the unlit spans.
-        if (map.wrap_x != 0) { x &= map.wrap_x; }
-        if (map.wrap_y != 0) { y &= map.wrap_y; }
-        #define MESH_3D_STEP() \
-            one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step); \
-            r = (sr_fixed_t)((uint32_t)r + r_step); \
-            g = (sr_fixed_t)((uint32_t)g + g_step); \
-            b = (sr_fixed_t)((uint32_t)b + b_step); \
-            x += x_step; \
-            y += y_step
-        if (MESH_3D_COLOR_WITHIN() && MESH_3D_TEXELS_WITHIN())
-        {
-            for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
+            sr_fixed_t a_[] = { MESH_3D_START(0), MESH_3D_START(1), MESH_3D_START(2), MESH_3D_START(3), MESH_3D_START(4), MESH_3D_START(5) };
+            for (int32_t i = 0; i < count; ++i)
             {
-                if (depth_pass(z_buffer, one_over_z, test, write))
-                {
-                    *color_buffer = modulate_pixel(r, g, b, texel_at(&map, x, y), false);
-                }
-                MESH_3D_STEP();
+                color_zrgbuv(color_buffer++, z_buffer++, &map, a_, test, write);
+                sr_attributes_step6(n, a_, a_step);
             }
         }
         else
         {
-            for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
+            // As for the unlit spans, with the colour stepped in locals too. The colour is linear
+            // along the span as well, so when it is within 0 to 255 at both ends it is at every
+            // pixel, and modulating needs no clamping either. A flat triangle's colour isn't
+            // stepped at all.
+            SR_UNUSED(n);
+            sr_fixed_t one_over_z = MESH_3D_START(0);
+            sr_fixed_t r = flat ? a[1] : MESH_3D_START(1);
+            sr_fixed_t g = flat ? a[2] : MESH_3D_START(2);
+            sr_fixed_t b = flat ? a[3] : MESH_3D_START(3);
+            uint32_t x = (uint32_t)MESH_3D_START(4) * (uint32_t)map.width;
+            uint32_t y = (uint32_t)MESH_3D_START(5) * (uint32_t)map.height;
+            const uint32_t one_over_z_step = (uint32_t)a_step[0];
+            const uint32_t r_step = flat ? 0 : (uint32_t)a_step[1];
+            const uint32_t g_step = flat ? 0 : (uint32_t)a_step[2];
+            const uint32_t b_step = flat ? 0 : (uint32_t)a_step[3];
+            const uint32_t x_step = (uint32_t)a_step[4] * (uint32_t)map.width;
+            const uint32_t y_step = (uint32_t)a_step[5] * (uint32_t)map.height;
+            // As for the unlit spans.
+            if (map.wrap_x != 0) { x &= map.wrap_x; }
+            if (map.wrap_y != 0) { y &= map.wrap_y; }
+            #define MESH_3D_STEP() \
+                one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step); \
+                r = (sr_fixed_t)((uint32_t)r + r_step); \
+                g = (sr_fixed_t)((uint32_t)g + g_step); \
+                b = (sr_fixed_t)((uint32_t)b + b_step); \
+                x += x_step; \
+                y += y_step
+            if (MESH_3D_COLOR_WITHIN() && MESH_3D_TEXELS_WITHIN())
             {
-                if (depth_pass(z_buffer, one_over_z, test, write))
+                for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
                 {
-                    *color_buffer = modulate_pixel(r, g, b, sample_texels(&map, (sr_fixed_t)x, (sr_fixed_t)y), true);
+                    if (depth_pass(z_buffer, one_over_z, test, write))
+                    {
+                        *color_buffer = modulate_pixel(r, g, b, texel_at(&map, x, y), false);
+                    }
+                    MESH_3D_STEP();
                 }
-                MESH_3D_STEP();
             }
+            else
+            {
+                for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
+                {
+                    if (depth_pass(z_buffer, one_over_z, test, write))
+                    {
+                        *color_buffer = modulate_pixel(r, g, b, sample_texels(&map, (sr_fixed_t)x, (sr_fixed_t)y), true);
+                    }
+                    MESH_3D_STEP();
+                }
+            }
+            #undef MESH_3D_STEP
         }
-        #undef MESH_3D_STEP
-#endif
     }
     else if (flat)
     {
@@ -1572,66 +1591,69 @@ static SR_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, depth_
     {
         // 1/z, r, g, b
         assert(n >= 4);
-#if MESH_3D_PERSPECTIVE_CORRECTION
-        sr_fixed_t a_[] = { MESH_3D_START(0), MESH_3D_START(1), MESH_3D_START(2), MESH_3D_START(3) };
-        for (int32_t i = 0; i < count; ++i)
+        if (perspective)
         {
-            color_zrgb(color_buffer++, z_buffer++, material, a_, test, write);
-            sr_attributes_step4(n, a_, a_step);
-        }
-#else
-        // The colour stepped in locals, and packed with no clamping when it is within 0 to
-        // 255 at both ends of the span.
-        SR_UNUSED(n);
-        sr_fixed_t one_over_z = MESH_3D_START(0);
-        sr_fixed_t r = MESH_3D_START(1);
-        sr_fixed_t g = MESH_3D_START(2);
-        sr_fixed_t b = MESH_3D_START(3);
-        const uint32_t one_over_z_step = (uint32_t)a_step[0];
-        const uint32_t r_step = (uint32_t)a_step[1];
-        const uint32_t g_step = (uint32_t)a_step[2];
-        const uint32_t b_step = (uint32_t)a_step[3];
-        #define MESH_3D_STEP() \
-            one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step); \
-            r = (sr_fixed_t)((uint32_t)r + r_step); \
-            g = (sr_fixed_t)((uint32_t)g + g_step); \
-            b = (sr_fixed_t)((uint32_t)b + b_step)
-        if (MESH_3D_COLOR_WITHIN())
-        {
-            for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
+            sr_fixed_t a_[] = { MESH_3D_START(0), MESH_3D_START(1), MESH_3D_START(2), MESH_3D_START(3) };
+            for (int32_t i = 0; i < count; ++i)
             {
-                if (depth_pass(z_buffer, one_over_z, test, write))
-                {
-                    *color_buffer = pack_pixel(r, g, b, false, false);
-                }
-                MESH_3D_STEP();
-            }
-        }
-        else if (span_nonnegative(r, (sr_fixed_t)r_step, count) && span_nonnegative(g, (sr_fixed_t)g_step, count) && span_nonnegative(b, (sr_fixed_t)b_step, count))
-        {
-            // Over 255 somewhere (where the lighting saturates), but never below 0.
-            for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
-            {
-                if (depth_pass(z_buffer, one_over_z, test, write))
-                {
-                    *color_buffer = pack_pixel(r, g, b, true, false);
-                }
-                MESH_3D_STEP();
+                color_zrgb(color_buffer++, z_buffer++, material, a_, test, write);
+                sr_attributes_step4(n, a_, a_step);
             }
         }
         else
         {
-            for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
+            // The colour stepped in locals, and packed with no clamping when it is within 0 to
+            // 255 at both ends of the span.
+            SR_UNUSED(n);
+            sr_fixed_t one_over_z = MESH_3D_START(0);
+            sr_fixed_t r = MESH_3D_START(1);
+            sr_fixed_t g = MESH_3D_START(2);
+            sr_fixed_t b = MESH_3D_START(3);
+            const uint32_t one_over_z_step = (uint32_t)a_step[0];
+            const uint32_t r_step = (uint32_t)a_step[1];
+            const uint32_t g_step = (uint32_t)a_step[2];
+            const uint32_t b_step = (uint32_t)a_step[3];
+            #define MESH_3D_STEP() \
+                one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step); \
+                r = (sr_fixed_t)((uint32_t)r + r_step); \
+                g = (sr_fixed_t)((uint32_t)g + g_step); \
+                b = (sr_fixed_t)((uint32_t)b + b_step)
+            if (MESH_3D_COLOR_WITHIN())
             {
-                if (depth_pass(z_buffer, one_over_z, test, write))
+                for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
                 {
-                    *color_buffer = pack_pixel(r, g, b, true, true);
+                    if (depth_pass(z_buffer, one_over_z, test, write))
+                    {
+                        *color_buffer = pack_pixel(r, g, b, false, false);
+                    }
+                    MESH_3D_STEP();
                 }
-                MESH_3D_STEP();
             }
+            else if (span_nonnegative(r, (sr_fixed_t)r_step, count) && span_nonnegative(g, (sr_fixed_t)g_step, count) && span_nonnegative(b, (sr_fixed_t)b_step, count))
+            {
+                // Over 255 somewhere (where the lighting saturates), but never below 0.
+                for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
+                {
+                    if (depth_pass(z_buffer, one_over_z, test, write))
+                    {
+                        *color_buffer = pack_pixel(r, g, b, true, false);
+                    }
+                    MESH_3D_STEP();
+                }
+            }
+            else
+            {
+                for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
+                {
+                    if (depth_pass(z_buffer, one_over_z, test, write))
+                    {
+                        *color_buffer = pack_pixel(r, g, b, true, true);
+                    }
+                    MESH_3D_STEP();
+                }
+            }
+            #undef MESH_3D_STEP
         }
-        #undef MESH_3D_STEP
-#endif
     }
     #undef MESH_3D_START
     #undef MESH_3D_TEXELS_WITHIN
@@ -1648,7 +1670,7 @@ static SR_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, depth_
 // pixels, GCC makes the pixel loops zero-overhead loops (with 32-bit bounds it counted most
 // of them down with a branch, which made test_3d_scene 1-2% slower on the ESP32), for two
 // sign extensions a row. __builtin_unreachable() assumptions didn't get it there.
-static SR_ALWAYS_INLINE void interpolate_scanline_material(sr_backbuffer_t* backbuffer, int16_t x0, int32_t y, int16_t x1, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data, bool textured, bool replace, bool flat, bool specular, bool test, bool write, bool shade)
+static SR_ALWAYS_INLINE void interpolate_scanline_material(sr_backbuffer_t* backbuffer, int16_t x0, int32_t y, int16_t x1, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data, bool textured, bool replace, bool flat, bool specular, bool perspective, bool test, bool write, bool shade)
 {
     assert(backbuffer != NULL);
 
@@ -1679,7 +1701,7 @@ static SR_ALWAYS_INLINE void interpolate_scanline_material(sr_backbuffer_t* back
 
     if (!test && !write)
     {
-        interpolate_pixels(color_buffer, depth, dx, 0, n, a, a_step, material, context->specular, textured, replace, flat, specular, false, false, shade);
+        interpolate_pixels(color_buffer, depth, dx, 0, n, a, a_step, material, context->specular, textured, replace, flat, specular, perspective, false, false, shade);
         return;
     }
 
@@ -1692,11 +1714,11 @@ static SR_ALWAYS_INLINE void interpolate_scanline_material(sr_backbuffer_t* back
         {
             z_buffer_clear_segments(z_buffer, y, untouched);
         }
-        interpolate_pixels(color_buffer, depth, dx, 0, n, a, a_step, material, context->specular, textured, replace, flat, specular, test, true, shade);
+        interpolate_pixels(color_buffer, depth, dx, 0, n, a, a_step, material, context->specular, textured, replace, flat, specular, perspective, test, true, shade);
     }
     else if (untouched == 0)
     {
-        interpolate_pixels(color_buffer, depth, dx, 0, n, a, a_step, material, context->specular, textured, replace, flat, specular, true, false, shade);
+        interpolate_pixels(color_buffer, depth, dx, 0, n, a, a_step, material, context->specular, textured, replace, flat, specular, perspective, true, false, shade);
     }
     else if (untouched == touched)
     {
@@ -1704,7 +1726,7 @@ static SR_ALWAYS_INLINE void interpolate_scanline_material(sr_backbuffer_t* back
 #if MESH_3D_PROFILE_COUNTERS
         mesh_3d_profile_counters.untouched += (uint32_t)dx;
 #endif
-        interpolate_pixels(color_buffer, depth, dx, 0, n, a, a_step, material, context->specular, textured, replace, flat, specular, false, false, shade);
+        interpolate_pixels(color_buffer, depth, dx, 0, n, a, a_step, material, context->specular, textured, replace, flat, specular, perspective, false, false, shade);
     }
     else
     {
@@ -1724,14 +1746,14 @@ static SR_ALWAYS_INLINE void interpolate_scanline_material(sr_backbuffer_t* back
             const int32_t skip = x - x0;
             if (in_cleared)
             {
-                interpolate_pixels(color_buffer + skip, depth + skip, end - x, skip, n, a, a_step, material, context->specular, textured, replace, flat, specular, true, false, shade);
+                interpolate_pixels(color_buffer + skip, depth + skip, end - x, skip, n, a, a_step, material, context->specular, textured, replace, flat, specular, perspective, true, false, shade);
             }
             else
             {
 #if MESH_3D_PROFILE_COUNTERS
                 mesh_3d_profile_counters.untouched += (uint32_t)(end - x);
 #endif
-                interpolate_pixels(color_buffer + skip, depth + skip, end - x, skip, n, a, a_step, material, context->specular, textured, replace, flat, specular, false, false, shade);
+                interpolate_pixels(color_buffer + skip, depth + skip, end - x, skip, n, a, a_step, material, context->specular, textured, replace, flat, specular, perspective, false, false, shade);
             }
             x = end;
         }
@@ -1740,34 +1762,63 @@ static SR_ALWAYS_INLINE void interpolate_scanline_material(sr_backbuffer_t* back
 
 #define MESH_3D_SCANLINE_PARAMETERS sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data
 #define MESH_3D_SCANLINE_ARGUMENTS backbuffer, (int16_t)x, y, (int16_t)(x + width), n, a, a_step, data
-static MESH_3D_HOT void interpolate_scanline_zrgb(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, false, false, true, true, true); }
-static void interpolate_scanline_zrgb_no_test(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, false, false, false, true, true); }
-static void interpolate_scanline_zrgb_no_write(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, false, false, true, false, true); }
-static void interpolate_scanline_zrgb_no_depth(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, false, false, false, false, true); }
-static MESH_3D_HOT void interpolate_scanline_zrgbuv(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, false, false, true, true, true); }
-static void interpolate_scanline_zrgbuv_no_test(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, false, false, false, true, true); }
-static void interpolate_scanline_zrgbuv_no_write(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, false, false, true, false, true); }
-static void interpolate_scanline_zrgbuv_no_depth(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, false, false, false, false, true); }
-static void interpolate_scanline_zuv(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, true, false, false, true, true, true); }
-static void interpolate_scanline_zuv_no_test(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, true, false, false, false, true, true); }
-static void interpolate_scanline_zuv_no_write(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, true, false, false, true, false, true); }
-static void interpolate_scanline_zuv_no_depth(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, true, false, false, false, false, true); }
-static void interpolate_scanline_zrgb_flat(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, true, false, true, true, true); }
-static void interpolate_scanline_zrgb_flat_no_test(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, true, false, false, true, true); }
-static void interpolate_scanline_zrgb_flat_no_write(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, true, false, true, false, true); }
-static void interpolate_scanline_zrgb_flat_no_depth(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, true, false, false, false, true); }
-static void interpolate_scanline_zrgbuv_flat(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, true, false, true, true, true); }
-static void interpolate_scanline_zrgbuv_flat_no_test(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, true, false, false, true, true); }
-static void interpolate_scanline_zrgbuv_flat_no_write(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, true, false, true, false, true); }
-static void interpolate_scanline_zrgbuv_flat_no_depth(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, true, false, false, false, true); }
-static void interpolate_scanline_zrgbsuv(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, false, true, true, true, true); }
-static void interpolate_scanline_zrgbsuv_no_test(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, false, true, false, true, true); }
-static void interpolate_scanline_zrgbsuv_no_write(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, false, true, true, false, true); }
-static void interpolate_scanline_zrgbsuv_no_depth(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, false, true, false, false, true); }
-static void interpolate_scanline_zrgbsuv_flat(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, true, true, true, true, true); }
-static void interpolate_scanline_zrgbsuv_flat_no_test(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, true, true, false, true, true); }
-static void interpolate_scanline_zrgbsuv_flat_no_write(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, true, true, true, false, true); }
-static void interpolate_scanline_zrgbsuv_flat_no_depth(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, true, true, false, false, true); }
+static MESH_3D_HOT void interpolate_scanline_zrgb(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, false, false, false, true, true, true); }
+static void interpolate_scanline_zrgb_no_test(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, false, false, false, false, true, true); }
+static void interpolate_scanline_zrgb_no_write(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, false, false, false, true, false, true); }
+static void interpolate_scanline_zrgb_no_depth(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, false, false, false, false, false, true); }
+static MESH_3D_HOT void interpolate_scanline_zrgbuv(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, false, false, false, true, true, true); }
+static void interpolate_scanline_zrgbuv_no_test(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, false, false, false, false, true, true); }
+static void interpolate_scanline_zrgbuv_no_write(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, false, false, false, true, false, true); }
+static void interpolate_scanline_zrgbuv_no_depth(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, false, false, false, false, false, true); }
+static void interpolate_scanline_zuv(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, true, false, false, false, true, true, true); }
+static void interpolate_scanline_zuv_no_test(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, true, false, false, false, false, true, true); }
+static void interpolate_scanline_zuv_no_write(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, true, false, false, false, true, false, true); }
+static void interpolate_scanline_zuv_no_depth(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, true, false, false, false, false, false, true); }
+static void interpolate_scanline_zrgb_flat(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, true, false, false, true, true, true); }
+static void interpolate_scanline_zrgb_flat_no_test(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, true, false, false, false, true, true); }
+static void interpolate_scanline_zrgb_flat_no_write(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, true, false, false, true, false, true); }
+static void interpolate_scanline_zrgb_flat_no_depth(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, true, false, false, false, false, true); }
+static void interpolate_scanline_zrgbuv_flat(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, true, false, false, true, true, true); }
+static void interpolate_scanline_zrgbuv_flat_no_test(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, true, false, false, false, true, true); }
+static void interpolate_scanline_zrgbuv_flat_no_write(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, true, false, false, true, false, true); }
+static void interpolate_scanline_zrgbuv_flat_no_depth(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, true, false, false, false, false, true); }
+static void interpolate_scanline_zrgbsuv(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, false, true, false, true, true, true); }
+static void interpolate_scanline_zrgbsuv_no_test(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, false, true, false, false, true, true); }
+static void interpolate_scanline_zrgbsuv_no_write(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, false, true, false, true, false, true); }
+static void interpolate_scanline_zrgbsuv_no_depth(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, false, true, false, false, false, true); }
+static void interpolate_scanline_zrgbsuv_flat(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, true, true, false, true, true, true); }
+static void interpolate_scanline_zrgbsuv_flat_no_test(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, true, true, false, false, true, true); }
+static void interpolate_scanline_zrgbsuv_flat_no_write(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, true, true, false, true, false, true); }
+static void interpolate_scanline_zrgbsuv_flat_no_depth(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, true, true, false, false, false, true); }
+
+// The same, perspective-correct, for the kinds where that changes anything (a flat untextured
+// span has only 1/z, which is interpolated as it is either way).
+#if MESH_3D_PERSPECTIVE_CORRECTION
+static void interpolate_scanline_zrgb_perspective(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, false, false, true, true, true, true); }
+static void interpolate_scanline_zrgb_perspective_no_test(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, false, false, true, false, true, true); }
+static void interpolate_scanline_zrgb_perspective_no_write(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, false, false, true, true, false, true); }
+static void interpolate_scanline_zrgb_perspective_no_depth(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, false, false, true, false, false, true); }
+static void interpolate_scanline_zrgbuv_perspective(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, false, false, true, true, true, true); }
+static void interpolate_scanline_zrgbuv_perspective_no_test(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, false, false, true, false, true, true); }
+static void interpolate_scanline_zrgbuv_perspective_no_write(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, false, false, true, true, false, true); }
+static void interpolate_scanline_zrgbuv_perspective_no_depth(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, false, false, true, false, false, true); }
+static void interpolate_scanline_zuv_perspective(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, true, false, false, true, true, true, true); }
+static void interpolate_scanline_zuv_perspective_no_test(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, true, false, false, true, false, true, true); }
+static void interpolate_scanline_zuv_perspective_no_write(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, true, false, false, true, true, false, true); }
+static void interpolate_scanline_zuv_perspective_no_depth(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, true, false, false, true, false, false, true); }
+static void interpolate_scanline_zrgbuv_flat_perspective(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, true, false, true, true, true, true); }
+static void interpolate_scanline_zrgbuv_flat_perspective_no_test(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, true, false, true, false, true, true); }
+static void interpolate_scanline_zrgbuv_flat_perspective_no_write(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, true, false, true, true, false, true); }
+static void interpolate_scanline_zrgbuv_flat_perspective_no_depth(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, true, false, true, false, false, true); }
+static void interpolate_scanline_zrgbsuv_perspective(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, false, true, true, true, true, true); }
+static void interpolate_scanline_zrgbsuv_perspective_no_test(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, false, true, true, false, true, true); }
+static void interpolate_scanline_zrgbsuv_perspective_no_write(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, false, true, true, true, false, true); }
+static void interpolate_scanline_zrgbsuv_perspective_no_depth(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, false, true, true, false, false, true); }
+static void interpolate_scanline_zrgbsuv_flat_perspective(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, true, true, true, true, true, true); }
+static void interpolate_scanline_zrgbsuv_flat_perspective_no_test(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, true, true, true, false, true, true); }
+static void interpolate_scanline_zrgbsuv_flat_perspective_no_write(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, true, true, true, true, false, true); }
+static void interpolate_scanline_zrgbsuv_flat_perspective_no_depth(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, true, false, true, true, true, false, false, true); }
+#endif
 #undef MESH_3D_SCANLINE_PARAMETERS
 #undef MESH_3D_SCANLINE_ARGUMENTS
 
@@ -1781,15 +1832,29 @@ static void interpolate_scanline_zrgbsuv_flat_no_depth(MESH_3D_SCANLINE_PARAMETE
 #define MESH_3D_SCANLINE_ZRGBSUV 5
 #define MESH_3D_SCANLINE_ZRGBSUV_FLAT 6
 
-// The scanline functions by [kind][depth_mode].
-static const sr_interpolate_scanline_t interpolate_scanlines[MESH_3D_SCANLINE_KINDS][4] = {
-    { &interpolate_scanline_zrgb, &interpolate_scanline_zrgb_no_test, &interpolate_scanline_zrgb_no_write, &interpolate_scanline_zrgb_no_depth },
-    { &interpolate_scanline_zrgbuv, &interpolate_scanline_zrgbuv_no_test, &interpolate_scanline_zrgbuv_no_write, &interpolate_scanline_zrgbuv_no_depth },
-    { &interpolate_scanline_zuv, &interpolate_scanline_zuv_no_test, &interpolate_scanline_zuv_no_write, &interpolate_scanline_zuv_no_depth },
-    { &interpolate_scanline_zrgb_flat, &interpolate_scanline_zrgb_flat_no_test, &interpolate_scanline_zrgb_flat_no_write, &interpolate_scanline_zrgb_flat_no_depth },
-    { &interpolate_scanline_zrgbuv_flat, &interpolate_scanline_zrgbuv_flat_no_test, &interpolate_scanline_zrgbuv_flat_no_write, &interpolate_scanline_zrgbuv_flat_no_depth },
-    { &interpolate_scanline_zrgbsuv, &interpolate_scanline_zrgbsuv_no_test, &interpolate_scanline_zrgbsuv_no_write, &interpolate_scanline_zrgbsuv_no_depth },
-    { &interpolate_scanline_zrgbsuv_flat, &interpolate_scanline_zrgbsuv_flat_no_test, &interpolate_scanline_zrgbsuv_flat_no_write, &interpolate_scanline_zrgbsuv_flat_no_depth },
+// The scanline functions by [perspective-correct][kind][depth_mode]: affine, and with
+// MESH_3D_PERSPECTIVE_CORRECTION perspective-correct.
+static const sr_interpolate_scanline_t interpolate_scanlines[1 + MESH_3D_PERSPECTIVE_CORRECTION][MESH_3D_SCANLINE_KINDS][4] = {
+    {
+        { &interpolate_scanline_zrgb, &interpolate_scanline_zrgb_no_test, &interpolate_scanline_zrgb_no_write, &interpolate_scanline_zrgb_no_depth },
+        { &interpolate_scanline_zrgbuv, &interpolate_scanline_zrgbuv_no_test, &interpolate_scanline_zrgbuv_no_write, &interpolate_scanline_zrgbuv_no_depth },
+        { &interpolate_scanline_zuv, &interpolate_scanline_zuv_no_test, &interpolate_scanline_zuv_no_write, &interpolate_scanline_zuv_no_depth },
+        { &interpolate_scanline_zrgb_flat, &interpolate_scanline_zrgb_flat_no_test, &interpolate_scanline_zrgb_flat_no_write, &interpolate_scanline_zrgb_flat_no_depth },
+        { &interpolate_scanline_zrgbuv_flat, &interpolate_scanline_zrgbuv_flat_no_test, &interpolate_scanline_zrgbuv_flat_no_write, &interpolate_scanline_zrgbuv_flat_no_depth },
+        { &interpolate_scanline_zrgbsuv, &interpolate_scanline_zrgbsuv_no_test, &interpolate_scanline_zrgbsuv_no_write, &interpolate_scanline_zrgbsuv_no_depth },
+        { &interpolate_scanline_zrgbsuv_flat, &interpolate_scanline_zrgbsuv_flat_no_test, &interpolate_scanline_zrgbsuv_flat_no_write, &interpolate_scanline_zrgbsuv_flat_no_depth },
+    },
+#if MESH_3D_PERSPECTIVE_CORRECTION
+    {
+        { &interpolate_scanline_zrgb_perspective, &interpolate_scanline_zrgb_perspective_no_test, &interpolate_scanline_zrgb_perspective_no_write, &interpolate_scanline_zrgb_perspective_no_depth },
+        { &interpolate_scanline_zrgbuv_perspective, &interpolate_scanline_zrgbuv_perspective_no_test, &interpolate_scanline_zrgbuv_perspective_no_write, &interpolate_scanline_zrgbuv_perspective_no_depth },
+        { &interpolate_scanline_zuv_perspective, &interpolate_scanline_zuv_perspective_no_test, &interpolate_scanline_zuv_perspective_no_write, &interpolate_scanline_zuv_perspective_no_depth },
+        { &interpolate_scanline_zrgb_flat, &interpolate_scanline_zrgb_flat_no_test, &interpolate_scanline_zrgb_flat_no_write, &interpolate_scanline_zrgb_flat_no_depth },
+        { &interpolate_scanline_zrgbuv_flat_perspective, &interpolate_scanline_zrgbuv_flat_perspective_no_test, &interpolate_scanline_zrgbuv_flat_perspective_no_write, &interpolate_scanline_zrgbuv_flat_perspective_no_depth },
+        { &interpolate_scanline_zrgbsuv_perspective, &interpolate_scanline_zrgbsuv_perspective_no_test, &interpolate_scanline_zrgbsuv_perspective_no_write, &interpolate_scanline_zrgbsuv_perspective_no_depth },
+        { &interpolate_scanline_zrgbsuv_flat_perspective, &interpolate_scanline_zrgbsuv_flat_perspective_no_test, &interpolate_scanline_zrgbsuv_flat_perspective_no_write, &interpolate_scanline_zrgbsuv_flat_perspective_no_depth },
+    },
+#endif
 };
 
 #if MESH_3D_PROFILE_COUNTERS
@@ -1814,10 +1879,10 @@ static void interpolate_scanline_none(sr_backbuffer_t* backbuffer, int32_t x, in
 // The depth stage: as each depth mode does, without shading.
 #define MESH_3D_SCANLINE_PARAMETERS sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data
 #define MESH_3D_SCANLINE_ARGUMENTS backbuffer, (int16_t)x, y, (int16_t)(x + width), n, a, a_step, data
-static void interpolate_scanline_depth(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, false, false, true, true, false); }
-static void interpolate_scanline_depth_no_test(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, false, false, false, true, false); }
-static void interpolate_scanline_depth_no_write(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, false, false, true, false, false); }
-static void interpolate_scanline_depth_no_depth(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, false, false, false, false, false); }
+static void interpolate_scanline_depth(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, false, false, false, true, true, false); }
+static void interpolate_scanline_depth_no_test(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, false, false, false, false, true, false); }
+static void interpolate_scanline_depth_no_write(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, false, false, false, true, false, false); }
+static void interpolate_scanline_depth_no_depth(MESH_3D_SCANLINE_PARAMETERS) { interpolate_scanline_material(MESH_3D_SCANLINE_ARGUMENTS, false, false, false, false, false, false, false, false); }
 #undef MESH_3D_SCANLINE_PARAMETERS
 #undef MESH_3D_SCANLINE_ARGUMENTS
 static const sr_interpolate_scanline_t interpolate_scanlines_depth[4] = {
@@ -2222,13 +2287,14 @@ static inline sr_fixed_t power_of_unit(sr_fixed_t x, uint32_t n)
 }
 
 // A vertex's (or a flat triangle's) lit colour, 0 to 255 (more where the lighting
-// saturates), divided by z as one_over_z has it: one_over_z is scaled by
-// MESH_3D_ONE_OVER_Z_SHIFT; colour/z is not, so the scale is removed here. specular is a
+// saturates), divided by z as one_over_z has it if perspective (see corrects_perspective):
+// one_over_z is scaled by MESH_3D_ONE_OVER_Z_SHIFT; colour/z is not, so the scale is
+// removed here. specular is a
 // constant where it is inlined: the lighting's specular_on (see shade_vertex). A textured
 // material's specular term is added after the texel, per pixel, so it isn't added here: the
 // highlight's strength s ((N.H)^shininess, 0 to 255) goes into color[3] instead, divided by
 // z likewise, and the scanline adds s times the specular colour.
-static SR_ALWAYS_INLINE void shade(sr_fixed_t *color, const mesh_3d_lighting_t* lighting, const sr_fixed_t* N, const uint8_t* rgba, sr_fixed_t one_over_z, bool specular)
+static SR_ALWAYS_INLINE void shade(sr_fixed_t *color, const mesh_3d_lighting_t* lighting, const sr_fixed_t* N, const uint8_t* rgba, sr_fixed_t one_over_z, bool perspective, bool specular)
 {
     sr_fixed_t NdotL = SR_FIXED_DOT3(N, lighting->direction);
     if (NdotL < 0) NdotL = 0;
@@ -2276,14 +2342,13 @@ static SR_ALWAYS_INLINE void shade(sr_fixed_t *color, const mesh_3d_lighting_t* 
         }
     }
 
-#if MESH_3D_PERSPECTIVE_CORRECTION
-    r = (sr_fixed_t)(((int64_t)r * one_over_z) >> (SR_FIXED_SHIFT + MESH_3D_ONE_OVER_Z_SHIFT));
-    g = (sr_fixed_t)(((int64_t)g * one_over_z) >> (SR_FIXED_SHIFT + MESH_3D_ONE_OVER_Z_SHIFT));
-    b = (sr_fixed_t)(((int64_t)b * one_over_z) >> (SR_FIXED_SHIFT + MESH_3D_ONE_OVER_Z_SHIFT));
-    s = (sr_fixed_t)(((int64_t)s * one_over_z) >> (SR_FIXED_SHIFT + MESH_3D_ONE_OVER_Z_SHIFT));
-#else
-    SR_UNUSED(one_over_z);
-#endif
+    if (perspective)
+    {
+        r = (sr_fixed_t)(((int64_t)r * one_over_z) >> (SR_FIXED_SHIFT + MESH_3D_ONE_OVER_Z_SHIFT));
+        g = (sr_fixed_t)(((int64_t)g * one_over_z) >> (SR_FIXED_SHIFT + MESH_3D_ONE_OVER_Z_SHIFT));
+        b = (sr_fixed_t)(((int64_t)b * one_over_z) >> (SR_FIXED_SHIFT + MESH_3D_ONE_OVER_Z_SHIFT));
+        s = (sr_fixed_t)(((int64_t)s * one_over_z) >> (SR_FIXED_SHIFT + MESH_3D_ONE_OVER_Z_SHIFT));
+    }
     color[0] = r;
     color[1] = g;
     color[2] = b;
@@ -2295,27 +2360,28 @@ static SR_ALWAYS_INLINE void shade(sr_fixed_t *color, const mesh_3d_lighting_t* 
 
 // shade with a specular term. Not inlined: few materials have one, and with it in the
 // vertex assembly every vertex was slower (its colour no longer fitted in registers).
-static SR_NOINLINE void shade_specular(sr_fixed_t *color, const mesh_3d_lighting_t* lighting, const sr_fixed_t* N, const uint8_t* rgba, sr_fixed_t one_over_z)
+static SR_NOINLINE void shade_specular(sr_fixed_t *color, const mesh_3d_lighting_t* lighting, const sr_fixed_t* N, const uint8_t* rgba, sr_fixed_t one_over_z, bool perspective)
 {
-    shade(color, lighting, N, rgba, one_over_z, true);
+    shade(color, lighting, N, rgba, one_over_z, perspective, true);
 }
 
 // shade, with a specular term if the lighting has one.
-static SR_ALWAYS_INLINE void shade_vertex(sr_fixed_t *color, const mesh_3d_lighting_t* lighting, const sr_fixed_t* N, const uint8_t* rgba, sr_fixed_t one_over_z)
+static SR_ALWAYS_INLINE void shade_vertex(sr_fixed_t *color, const mesh_3d_lighting_t* lighting, const sr_fixed_t* N, const uint8_t* rgba, sr_fixed_t one_over_z, bool perspective)
 {
     if (lighting->specular_on)
     {
-        shade_specular(color, lighting, N, rgba, one_over_z);
+        shade_specular(color, lighting, N, rgba, one_over_z, perspective);
     }
     else
     {
-        shade(color, lighting, N, rgba, one_over_z, false);
+        shade(color, lighting, N, rgba, one_over_z, perspective, false);
     }
 }
 
-// one_over_z is scaled by MESH_3D_ONE_OVER_Z_SHIFT, so u/z and v/z come out scaled too.
-// scale is mesh_t::texcoords0_scale's (SR_FIXED_1 for 0).
-static inline void uv(sr_fixed_t *uv, const uint16_t* texcoord, sr_fixed_t scale, sr_fixed_t one_over_z)
+// A texture coordinate, divided by z if perspective: one_over_z is scaled by
+// MESH_3D_ONE_OVER_Z_SHIFT, so u/z and v/z come out scaled too. scale is
+// mesh_t::texcoords0_scale's (SR_FIXED_1 for 0).
+static inline void uv(sr_fixed_t *uv, const uint16_t* texcoord, sr_fixed_t scale, sr_fixed_t one_over_z, bool perspective)
 {
     sr_fixed_t u;
     sr_fixed_t v;
@@ -2329,12 +2395,11 @@ static inline void uv(sr_fixed_t *uv, const uint16_t* texcoord, sr_fixed_t scale
         u = (sr_fixed_t)(((int64_t)*texcoord++ * scale) >> 16);
         v = (sr_fixed_t)(((int64_t)*texcoord * scale) >> 16);
     }
-#if MESH_3D_PERSPECTIVE_CORRECTION
-    u = SR_FIXED_MUL(u, one_over_z);
-    v = SR_FIXED_MUL(v, one_over_z);
-#else
-    SR_UNUSED(one_over_z);
-#endif
+    if (perspective)
+    {
+        u = SR_FIXED_MUL(u, one_over_z);
+        v = SR_FIXED_MUL(v, one_over_z);
+    }
     *uv++ = u;
     *uv   = v;
 }
@@ -2402,6 +2467,13 @@ static inline uint32_t culling_sides(const material_t* material, bool mirrored)
         material->culling == MESH_3D_CULL_FRONT ? (front ^ (MESH_3D_SIDE_CCW | MESH_3D_SIDE_CW)) : front;
 }
 
+// Whether a material's colour and texture coordinate are corrected for perspective: divided
+// by z per vertex and multiplied by it per pixel. Never without MESH_3D_PERSPECTIVE_CORRECTION.
+static inline bool corrects_perspective(const material_t* material)
+{
+    return MESH_3D_PERSPECTIVE_CORRECTION && material->perspective == MESH_3D_PERSPECTIVE_CORRECT;
+}
+
 // Fills in a vertex for sr_interpolate_triangle: the projected position, the lit colour
 // (except for a flat material, whose triangles are lit one at a time: see flat_color) and,
 // for a textured material, the texture coordinate. The normals are in the light's space:
@@ -2428,16 +2500,17 @@ static SR_NOINLINE void assemble_vertex(sr_fixed_t* vertex, const vertex_t* v, c
 }
 
 // A vertex's attributes (vertex[MESH_3D_VERTEX_Z + 1] on), divided by z as one_over_z (scaled
-// by MESH_3D_ONE_OVER_Z_SHIFT) has it when perspective correction is on: with
+// by MESH_3D_ONE_OVER_Z_SHIFT) has it if the material corrects perspective: with
 // MESH_3D_ONE_OVER_Z_UNIT, not divided at all.
 static SR_ALWAYS_INLINE void assemble_attributes(sr_fixed_t* vertex, const vertex_t* v, const mesh_t* mesh, const sr_fixed_t* normals, const mesh_3d_lighting_t* lighting, const material_t* material, sr_fixed_t one_over_z)
 {
+    const bool perspective = corrects_perspective(material);
     if (material->diffuse_map != NULL && material->texture_blend == MESH_3D_TEXTURE_REPLACE)
     {
         // The texel as it is: no lighting, so no normal or colour either.
         assert(mesh->texcoords0 != NULL);
         assert(v->texcoord0 * MESH_3D_TEXCOORD_SIZE < mesh->texcoords0_count);
-        uv(&vertex[MESH_3D_VERTEX_TEXCOORD_REPLACE], &mesh->texcoords0[v->texcoord0 * MESH_3D_TEXCOORD_SIZE], mesh->texcoords0_scale != 0 ? mesh->texcoords0_scale : SR_FIXED_1, one_over_z);
+        uv(&vertex[MESH_3D_VERTEX_TEXCOORD_REPLACE], &mesh->texcoords0[v->texcoord0 * MESH_3D_TEXCOORD_SIZE], mesh->texcoords0_scale != 0 ? mesh->texcoords0_scale : SR_FIXED_1, one_over_z, perspective);
         return;
     }
 
@@ -2449,14 +2522,14 @@ static SR_ALWAYS_INLINE void assemble_attributes(sr_fixed_t* vertex, const verte
         assert(v->color * MESH_3D_COLOR_SIZE < mesh->colors_count);
         const uint8_t* C = &mesh->colors[v->color * MESH_3D_COLOR_SIZE];
 
-        shade_vertex(&vertex[MESH_3D_VERTEX_COLOR], lighting, N, C, one_over_z);
+        shade_vertex(&vertex[MESH_3D_VERTEX_COLOR], lighting, N, C, one_over_z, perspective);
     }
 
     if (material->diffuse_map != NULL)
     {
         assert(mesh->texcoords0 != NULL);
         assert(v->texcoord0 * MESH_3D_TEXCOORD_SIZE < mesh->texcoords0_count);
-        uv(&vertex[lighting->texcoord], &mesh->texcoords0[v->texcoord0 * MESH_3D_TEXCOORD_SIZE], mesh->texcoords0_scale != 0 ? mesh->texcoords0_scale : SR_FIXED_1, one_over_z);
+        uv(&vertex[lighting->texcoord], &mesh->texcoords0[v->texcoord0 * MESH_3D_TEXCOORD_SIZE], mesh->texcoords0_scale != 0 ? mesh->texcoords0_scale : SR_FIXED_1, one_over_z, perspective);
     }
 }
 
@@ -2472,7 +2545,7 @@ static SR_NOINLINE void flat_color(sr_fixed_t* color, sr_fixed_t* normal, const 
     normalize3(normal);
     assert(mesh->colors != NULL);
     assert(v->color * MESH_3D_COLOR_SIZE < mesh->colors_count);
-    shade_vertex(color, lighting, normal, &mesh->colors[v->color * MESH_3D_COLOR_SIZE], MESH_3D_ONE_OVER_Z_UNIT);
+    shade_vertex(color, lighting, normal, &mesh->colors[v->color * MESH_3D_COLOR_SIZE], 0, false);
 }
 
 z_buffer_t* z_buffer_create(uint16_t width, uint16_t height, sr_allocator_t allocator)
@@ -3055,6 +3128,7 @@ typedef struct
     uint16_t vertex_size;
     bool flat;                      // Whether the material is flat: its triangles' colours are the same at every vertex, and not divided by z.
     uint8_t flat_values;            // For a flat material, how many values after 1/z are its triangles' own (r, g, b, and s for a textured one with specular); 0 for a smooth one.
+    bool perspective;               // Whether the material corrects perspective: the other values are divided by z.
 } mesh_3d_emit_t;
 
 static SR_ALWAYS_INLINE void emit_triangle(const mesh_3d_emit_t* emit, const sr_fixed_t* s0, const sr_fixed_t* s1, const sr_fixed_t* s2)
@@ -3240,11 +3314,9 @@ static SR_NOINLINE void clip_triangle(const mesh_3d_emit_t* emit, const mesh_3d_
         for (uint32_t k = 0; k < first_divided; ++k) { vertex[MESH_3D_VERTEX_Z + 1 + k] = in[i].attributes[k]; }
         for (uint32_t k = first_divided; k < attributes; ++k)
         {
-#if MESH_3D_PERSPECTIVE_CORRECTION
-            vertex[MESH_3D_VERTEX_Z + 1 + k] = (sr_fixed_t)(((int64_t)in[i].attributes[k] * vertex[MESH_3D_VERTEX_Z]) >> (SR_FIXED_SHIFT + MESH_3D_ONE_OVER_Z_SHIFT));
-#else
-            vertex[MESH_3D_VERTEX_Z + 1 + k] = in[i].attributes[k];
-#endif
+            vertex[MESH_3D_VERTEX_Z + 1 + k] = MESH_3D_PERSPECTIVE_CORRECTION && emit->perspective ?
+                (sr_fixed_t)(((int64_t)in[i].attributes[k] * vertex[MESH_3D_VERTEX_Z]) >> (SR_FIXED_SHIFT + MESH_3D_ONE_OVER_Z_SHIFT)) :
+                in[i].attributes[k];
         }
         vertices[i] = vertex;
     }
@@ -3888,7 +3960,8 @@ static SR_ALWAYS_INLINE bool mesh_3d_emit(const mesh_3d_geometry_t* geometry, co
             specular ? (flat ? MESH_3D_SCANLINE_ZRGBSUV_FLAT : MESH_3D_SCANLINE_ZRGBSUV) :
             textured ? (flat ? MESH_3D_SCANLINE_ZRGBUV_FLAT : MESH_3D_SCANLINE_ZRGBUV) :
             (flat ? MESH_3D_SCANLINE_ZRGB_FLAT : MESH_3D_SCANLINE_ZRGB);
-        sr_interpolate_scanline_t interpolate_scanline = interpolate_scanlines[kind][material->depth_mode & (MESH_3D_DEPTH_TEST_OFF | MESH_3D_DEPTH_WRITE_OFF)];
+        const bool perspective = corrects_perspective(material);
+        sr_interpolate_scanline_t interpolate_scanline = interpolate_scanlines[perspective ? 1 : 0][kind][material->depth_mode & (MESH_3D_DEPTH_TEST_OFF | MESH_3D_DEPTH_WRITE_OFF)];
         const uint32_t vertex_size = replace ? MESH_3D_VERTEX_SIZE_ZUV : specular ? MESH_3D_VERTEX_SIZE_ZRGBSUV : textured ? MESH_3D_VERTEX_SIZE_ZRGBUV : MESH_3D_VERTEX_SIZE_ZRGB;
         if (specular) { specular_color_of(context.specular, material, &geometry->light_color); }
 #if MESH_3D_PROFILE_COUNTERS
@@ -3932,7 +4005,7 @@ static SR_ALWAYS_INLINE bool mesh_3d_emit(const mesh_3d_geometry_t* geometry, co
             batch_offset = segment->size;
             segment->size += TRIANGLE_LIST_ALIGN(sizeof(triangle_list_batch_t));
         }
-        const mesh_3d_emit_t emit = { list, segment, backbuffer, &context, interpolate_scanline, batch_offset, checked, vertex_size, flat, (uint8_t)(flat ? (specular ? 4 : 3) : 0) };
+        const mesh_3d_emit_t emit = { list, segment, backbuffer, &context, interpolate_scanline, batch_offset, checked, vertex_size, flat, (uint8_t)(flat ? (specular ? 4 : 3) : 0), perspective };
         clip_context.emit = emit;
         clip_context.material = material;
         clip_context.sides = (uint8_t)sides;
