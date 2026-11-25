@@ -1,0 +1,14 @@
+# lib/nuklear
+
+The renderer's modes are documented in `nuklear_backbuffer.h` (`NK_BACKBUFFER_RENDERER`,
+`NK_BACKBUFFER_BLEND`).
+
+- Renderer 0's frames must stay identical to what it drew before renderer 1 existed: check a
+  change to it with an offscreen frame hash.
+- Renderer 1 builds thick strokes from filled shapes that share vertices so the fill rule
+  leaves no gaps: keep shared vertices shared when changing it, and its maths 32-bit fixed point
+  with no new divisions.
+- The UI is drawn opaque. Blending costs about 14 times an opaque pixel on the ESP32 (the demo
+  ran 4 times slower with it), so `NK_BACKBUFFER_BLEND` stays 0 by default.
+- `test_nuklear_strokes` and `test_nuklear_scissor` (`src/tests_nuklear_backend.c`) are the
+  scenes that check it.

@@ -1,0 +1,24 @@
+# lib/backbuffer
+
+`sr_backbuffer.h` documents displays, band pixmaps and recording backbuffers in its Doxygen
+(`sr_display_create`, `sr_display_present`, `sr_display_resize`): read it before changing them.
+What it doesn't make obvious:
+
+- A backbuffer's size can change between frames (`sr_display_resize`, a desktop window's
+  follow mode): nothing sized to it is kept from one frame to the next unchecked.
+- Content lays out from the backbuffer's size (0, 0, width, height), never from the scissor,
+  which only clips (the border, or a band).
+- Code that writes pixels finds a row with `sr_backbuffer_row`, never `buffer + pitch * y`, which
+  is wrong for a band pixmap.
+- Band pixmaps keep nothing from one frame to the next, so a frame on a banded display draws
+  every pixel (the app's `draw_border` included), and nothing can read pixels back from a
+  recording.
+- Every public draw function starts with `if (backbuffer->recorder != NULL)` and records itself;
+  a new one must too, with what it points to copied or recorded by pointer as its neighbours
+  do, and its rows (a conservative box) for filing it under bands. Replay into a band must give
+  the same pixels as drawing the whole frame.
+- The recording functions and band pixmaps are internal: only displays use them.
+- The band fields (`band_first_row`, `band_row_count`) and `recorder` stay last in
+  `sr_backbuffer_t`, all zero for an ordinary backbuffer: the generated fonts, textures and
+  `MeshExporter.cs` initialise it positionally.
+- Display buffers only grow, doubling, and a failed allocation leaves the display as it was.

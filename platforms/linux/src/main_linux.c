@@ -23,7 +23,9 @@
 //   (sr_display_resize, between frames), shown at the pixel size.
 // With the RENDER extension (LINUX_XRENDER) the image is put into a pixmap on the server, and
 // composited into the window through a scaling transform, so the server scales it; without it,
-// the CPU scales it into a second image the size it is shown at.
+// the CPU scales it into a second image the size it is shown at. On the Debian machine a present
+// of 1280x720 shown at 0.72x took 551 us with RENDER against 851 us on the CPU, and 480x270 at
+// 2x 168 against 367 us.
 #define _GNU_SOURCE
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>

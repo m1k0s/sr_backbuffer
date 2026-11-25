@@ -1,0 +1,51 @@
+# platforms/esp32
+
+Boards, panels and touch controllers are described where they're set up: each env in
+`platformio.ini`, each board's block in `src/config.h`, each driver in `lib/lcd`, `lib/touch`
+and `lib/lcd_display`. A panel's pins are in its driver, written for one board's wiring.
+
+## Boards
+
+- `T-Display-S3-AMOLED-touch` is the board every T-Display-S3-AMOLED test and timing was made
+  on; `-V1` is tried and works; `-V2` is untried (the user doesn't have one).
+- `Waveshare-S3-Touch-AMOLED-V1` (SH8601) works; `-V2` (CO5300, same driver at a 16-column
+  offset) is untried. Don't pulse the TCA9554 expander's pins as Waveshare's Arduino examples
+  do: on V1 it kept the panel dark (as does an X offset of 16). Upload resets the board.
+  Waveshare's examples and notes are in `~/Personal/ESP32-S3-Touch-AMOLED-1.8`, LilyGO's
+  T-Display-S3 ones in `~/Personal/T-Display-S3`.
+- Ports: `platformio_local.ini` (gitignored) sets each env's `upload_port`/`monitor_port` as
+  `hwgrep://SER=<USB serial>`, so upload with `pio run -e <env> -t upload` and no
+  `--upload-port`. Never commit serial numbers.
+
+## Measuring performance
+
+Flash a perf build (`PLATFORMIO_BUILD_FLAGS=-DTEST_PERF=1 ~/.platformio/penv/bin/pio run -e <env>
+-t upload`; add `-DINCLUDE_MAIN -DINCLUDE_CANVAS -DINCLUDE_OVERVIEW` for a heavier Nuklear UI)
+and read the lines between `perf: begin` and `perf: end` off the USB serial port; the suite
+repeats, so any complete run will do. Compare builds of the same suite (a `git worktree` of the
+old revision with `tests_perf.c` and the platform hooks copied in), and reflash the normal build
+afterwards. The device's timings repeat to a fraction of a percent.
+
+## Memory
+
+On the T-Display-S3-AMOLED, internal RAM is nearly all the frame buffer's (240x536, 257,280
+bytes; the largest free block is only a few KB more), and allocations up to 4 KB go there too.
+
+- Allocate anything sizeable through an allocator (PSRAM), never as static data: a perf build
+  with 12 KB of static arrays, and one with a scene's 2.5 KB array, no longer booted.
+- `SR_HOT` code goes to IRAM (`SR_HOT_SECTION`), which comes out of the same RAM: keep the set
+  to about 3 KB and check `.iram0.text` (`xtensa-esp32s3-elf-size -A` on `firmware.elf`) before
+  flashing. With 13 KB the board crashed before USB came up and could only be reflashed by
+  holding BOOT while pressing RST.
+- The thread pool's stack is taken in `setup()` straight after the display, before anything
+  else can take the room (see `main_esp32.cpp`).
+
+## Compiler
+
+- The Arduino framework adds `-Os` after the build flags; `platformio.ini` removes it with
+  `build_unflags`. When a scanline gets slower, check the disassembly (`xtensa-esp-elf-objdump -d`
+  on `.pio/build/<env>/firmware.elf`) for per-pixel helpers that stopped inlining.
+- Prefer plain counted loops in per-pixel code (the Xtensa runs them without overhead): `-O2`
+  turned Duff's-device blits into jumps with their state on the stack.
+- ESP-IDF compiles with `-fno-builtin-memcpy`, so a struct copy can become a call: copy fields
+  one by one in hot code.
