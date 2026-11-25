@@ -612,11 +612,11 @@ static void perf_3d_breakdown(sr_backbuffer_t* backbuffer, const char* name, voi
         name, (int)c->spans, (int)c->pixels, (int)c->textured, (int)c->untested, (int)c->untouched, (int)c->segments_cleared);
 
     // Pixels by scanline function, the ones used only.
-    static const char* const kinds[5] = { "zrgb", "zrgbuv", "zuv", "zrgb_flat", "zrgbuv_flat" };
+    static const char* const kinds[MESH_3D_SCANLINE_KINDS] = { "zrgb", "zrgbuv", "zuv", "zrgb_flat", "zrgbuv_flat", "zrgbsuv", "zrgbsuv_flat" };
     static const char* const modes[4] = { "", " no_test", " no_write", " no_depth" };
     char line[256];
     int length = snprintf(line, sizeof(line), "perf: %s pixels by scanline:", name);
-    for (int32_t kind = 0; kind < 5; ++kind)
+    for (int32_t kind = 0; kind < MESH_3D_SCANLINE_KINDS; ++kind)
     {
         for (int32_t mode = 0; mode < 4; ++mode)
         {

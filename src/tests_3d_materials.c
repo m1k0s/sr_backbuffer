@@ -5,9 +5,11 @@ extern const mesh_t* cube_mesh(void);
 
 /*
  * test_3d_materials: every scanline function a material can pick, a cube for each, in a grid:
- * a column per kind (smooth, smooth textured, textured MESH_3D_TEXTURE_REPLACE, flat, flat
- * textured; the lit ones glossy) and a row per depth mode (testing and writing, not testing,
- * not writing, neither), top to bottom.
+ * a column per kind (smooth glossy, smooth textured, smooth textured glossy, textured
+ * MESH_3D_TEXTURE_REPLACE, flat glossy, flat textured, flat textured glossy) and a row per
+ * depth mode (testing and writing, not testing, not writing, neither), top to bottom. A
+ * glossy textured cube's highlight is added after the texel, so it shows on the
+ * checkerboard's black squares too.
  *
  * In each cell the cube turns with the angle between two pieces that depth-test and write as
  * usual: a blue slab across its front half, drawn before it, and a small orange cube in its
@@ -26,7 +28,7 @@ extern const mesh_t* cube_mesh(void);
  * on first use, not static, as on the ESP32 static data takes internal RAM.
  */
 
-#define MATERIALS_KINDS         5
+#define MATERIALS_KINDS         7
 #define MATERIALS_DEPTH_MODES   4
 #define MATERIALS_CELLS         (MATERIALS_KINDS * MATERIALS_DEPTH_MODES)
 #define MATERIALS_SPACING       SR_INT32_TO_FIXED(3)
@@ -47,6 +49,21 @@ static materials_scene_t* materials_scene;
 static z_buffer_t* materials_z_buffer;
 
 // White vertex colours for the slab and the orange cube, in place of the cube's own.
+// Each column's kind.
+#define MATERIALS_TEXTURED      0x1
+#define MATERIALS_REPLACE       0x2
+#define MATERIALS_FLAT          0x4
+#define MATERIALS_GLOSSY        0x8
+static const uint8_t materials_kinds[MATERIALS_KINDS] = {
+    MATERIALS_GLOSSY,
+    MATERIALS_TEXTURED,
+    MATERIALS_TEXTURED | MATERIALS_GLOSSY,
+    MATERIALS_TEXTURED | MATERIALS_REPLACE,
+    MATERIALS_FLAT | MATERIALS_GLOSSY,
+    MATERIALS_FLAT | MATERIALS_TEXTURED,
+    MATERIALS_FLAT | MATERIALS_TEXTURED | MATERIALS_GLOSSY,
+};
+
 static const uint8_t materials_white[16] = {
     255, 255, 255, 255,
     255, 255, 255, 255,
@@ -85,12 +102,19 @@ static void materials_scene_create(const sr_allocator_t* allocator)
         material_t* material = &scene->materials[i];
         if (i < MATERIALS_CELLS)
         {
-            const uint32_t kind = i % MATERIALS_KINDS;
+            const uint32_t kind = materials_kinds[i % MATERIALS_KINDS];
             *material = lit;
             material->depth_mode = (uint8_t)(i / MATERIALS_KINDS);
-            material->diffuse_map = kind == 1 || kind == 2 || kind == 4 ? checkerboard : NULL;
-            material->texture_blend = kind == 2 ? MESH_3D_TEXTURE_REPLACE : MESH_3D_TEXTURE_MODULATE;
-            material->shading = kind >= 3 ? MESH_3D_SHADE_FLAT : MESH_3D_SHADE_SMOOTH;
+            material->diffuse_map = (kind & MATERIALS_TEXTURED) != 0 ? checkerboard : NULL;
+            material->texture_blend = (kind & MATERIALS_REPLACE) != 0 ? MESH_3D_TEXTURE_REPLACE : MESH_3D_TEXTURE_MODULATE;
+            material->shading = (kind & MATERIALS_FLAT) != 0 ? MESH_3D_SHADE_FLAT : MESH_3D_SHADE_SMOOTH;
+            if ((kind & MATERIALS_GLOSSY) == 0)
+            {
+                material->specular.r = 0;
+                material->specular.g = 0;
+                material->specular.b = 0;
+                material->shininess = 0;
+            }
         }
         else
         {
@@ -124,13 +148,14 @@ void test_3d_materials(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t 
         assert(materials_z_buffer != NULL);
     }
 
-    // Centred in the backbuffer, panned by ox, oy, with the grid (15 by 12 units) as large as
-    // fits in the cubes' plane.
+    // Centred in the backbuffer, panned by ox, oy, with the grid (21 by 12 units, and a unit
+    // more each way for the corners that turn towards the eye) as large as fits in the cubes'
+    // plane.
     camera_t camera;
     camera.half_width = SR_INT32_TO_FIXED(backbuffer->width) / 2 + ox;
     camera.half_height = SR_INT32_TO_FIXED(backbuffer->height) / 2 + oy;
-    const sr_fixed_t across = SR_INT32_TO_FIXED(backbuffer->width) / (MATERIALS_KINDS * 3);
-    const sr_fixed_t down = SR_INT32_TO_FIXED(backbuffer->height) / (MATERIALS_DEPTH_MODES * 3);
+    const sr_fixed_t across = SR_INT32_TO_FIXED(backbuffer->width) / (MATERIALS_KINDS * 3 + 1);
+    const sr_fixed_t down = SR_INT32_TO_FIXED(backbuffer->height) / (MATERIALS_DEPTH_MODES * 3 + 1);
     const sr_fixed_t focal = SR_FIXED_MUL(across < down ? across : down, MATERIALS_EYE_Z);
     perspective_projection_init(&camera.projection, SR_INT32_TO_FIXED(60), SR_FIXED_1, MATERIALS_NEAR, MATERIALS_FAR);
     camera.projection.x_scale = SR_FIXED_DIV(focal, camera.half_width);

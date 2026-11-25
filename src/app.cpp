@@ -191,9 +191,9 @@ static void render_mesh_3d_counters(sr_backbuffer_t* backbuffer, const sr_font_t
 
     // Pixels by scanline function, the ones used only; depth modes as a suffix:
     // test off (-t), write off (-w), both (-d).
-    static const char* const kinds[5] = { "zrgb", "zrgbuv", "zuv", "zrgb_flat", "zrgbuv_flat" };
+    static const char* const kinds[MESH_3D_SCANLINE_KINDS] = { "zrgb", "zrgbuv", "zuv", "zrgb_flat", "zrgbuv_flat", "zrgbsuv", "zrgbsuv_flat" };
     static const char* const modes[4] = { "", "-t", "-w", "-d" };
-    for (int32_t kind = 0; kind < 5; ++kind)
+    for (int32_t kind = 0; kind < MESH_3D_SCANLINE_KINDS; ++kind)
     {
         for (int32_t mode = 0; mode < 4; ++mode)
         {
