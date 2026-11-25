@@ -605,8 +605,8 @@ static void perf_3d_breakdown(sr_backbuffer_t* backbuffer, const char* name, voi
     mesh_3d_profile_counters_reset();
     op(backbuffer, 0);
     const mesh_3d_profile_counters_t* c = &mesh_3d_profile_counters;
-    perf_log("perf: %s counts: %d meshes (%d in view), %d triangles (%d front facing, %d clipped, %d flat; %d drawn small, %d big), %d vertices (%d lit, %d specular)\n",
-        name, (int)c->meshes, (int)c->meshes_in_view, (int)c->triangles, (int)c->front_facing, (int)c->clipped, (int)c->flat_triangles, (int)c->small_triangles, (int)c->big_triangles,
+    perf_log("perf: %s counts: %d meshes (%d in view), %d triangles (%d facing, %d clipped, %d flat; %d drawn small, %d big), %d vertices (%d lit, %d specular)\n",
+        name, (int)c->meshes, (int)c->meshes_in_view, (int)c->triangles, (int)c->facing, (int)c->clipped, (int)c->flat_triangles, (int)c->small_triangles, (int)c->big_triangles,
         (int)c->vertices, (int)c->lit_vertices, (int)c->specular_vertices);
     perf_log("perf: %s pixel counts: %d spans, %d pixels (%d textured, %d with no depth test, %d in untouched z segments), %d z segments cleared\n",
         name, (int)c->spans, (int)c->pixels, (int)c->textured, (int)c->untested, (int)c->untouched, (int)c->segments_cleared);

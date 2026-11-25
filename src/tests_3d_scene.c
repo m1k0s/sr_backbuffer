@@ -423,17 +423,17 @@ static void floor_mesh(mesh_t* mesh, const material_t* materials)
 
 // ---------------------------------------------------------------------------------------
 // A bush: BUSH_LEAVES flat, diamond-shaped leaves fanning out and drooping from its root,
-// each drawn from both sides (two strips over the same four positions, wound opposite
-// ways, with opposite normals). Untextured: the vertex colours go from a dark root to
+// each a strip of two triangles drawn from both sides (MESH_3D_CULL_NONE: the underside lit
+// from below, as its normal reversed). Untextured: the vertex colours go from a dark root to
 // bright tips.
 
 #define BUSH_LEAVES 7
 
 static sr_fixed_t bush_positions[BUSH_LEAVES * 4 * 3];
-static sr_fixed_t bush_normals[BUSH_LEAVES * 2 * 3];
+static sr_fixed_t bush_normals[BUSH_LEAVES * 3];
 static const uint8_t bush_colors[3 * 4] = { 26, 84, 24, 255, 72, 150, 36, 255, 156, 206, 58, 255 };
-static vertex_t bush_strips[BUSH_LEAVES * 2 * 4];
-static uint16_t bush_strip_lengths[BUSH_LEAVES * 2];
+static vertex_t bush_strips[BUSH_LEAVES * 4];
+static uint16_t bush_strip_lengths[BUSH_LEAVES];
 
 static void scene_normalize(sr_fixed_t* v)
 {
@@ -464,29 +464,22 @@ static void bush_initialize(void)
         // The front's normal is (left - root) x (right - root).
         const sr_fixed_t a[3] = { p[3] - p[0], p[4] - p[1], p[5] - p[2] };
         const sr_fixed_t b[3] = { p[6] - p[0], p[7] - p[1], p[8] - p[2] };
-        sr_fixed_t* n = &bush_normals[leaf * 6];
+        sr_fixed_t* n = &bush_normals[leaf * 3];
         n[0] = SR_FIXED_MUL(a[1], b[2]) - SR_FIXED_MUL(a[2], b[1]);
         n[1] = SR_FIXED_MUL(a[2], b[0]) - SR_FIXED_MUL(a[0], b[2]);
         n[2] = SR_FIXED_MUL(a[0], b[1]) - SR_FIXED_MUL(a[1], b[0]);
         scene_normalize(n);
-        n[3] = -n[0]; n[4] = -n[1]; n[5] = -n[2];
 
-        static const uint16_t front[4] = { 0, 1, 2, 3 };
-        static const uint16_t back[4] = { 0, 2, 1, 3 };
         static const uint16_t colors[4] = { 0, 1, 1, 2 };
-        for (int32_t side = 0; side < 2; ++side)
+        for (int32_t k = 0; k < 4; ++k)
         {
-            const uint16_t* order = side == 0 ? front : back;
-            for (int32_t k = 0; k < 4; ++k)
-            {
-                vertex_t* v = &bush_strips[(leaf * 2 + side) * 4 + k];
-                v->position = (uint16_t)(leaf * 4 + order[k]);
-                v->normal = (uint16_t)(leaf * 2 + side);
-                v->texcoord0 = 0;
-                v->color = colors[order[k]];
-            }
-            bush_strip_lengths[leaf * 2 + side] = 4;
+            vertex_t* v = &bush_strips[leaf * 4 + k];
+            v->position = (uint16_t)(leaf * 4 + k);
+            v->normal = (uint16_t)leaf;
+            v->texcoord0 = 0;
+            v->color = colors[k];
         }
+        bush_strip_lengths[leaf] = 4;
     }
 }
 
@@ -739,6 +732,7 @@ void test_3d_scene_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixe
         wood = scene_material(SCENE_FIXED(0.4f), SR_FIXED_1, scene_texture(allocator, 32, 32, &scene_texel_wood));
         metal = scene_material(SCENE_FIXED(0.4f), SR_FIXED_1, scene_texture(allocator, 32, 32, &scene_texel_metal));
         leaves = scene_material(SCENE_FIXED(0.35f), SCENE_FIXED(0.8f), NULL);
+        leaves.culling = MESH_3D_CULL_NONE;
         // The sky: its vertex colour as it is (all ambient, no diffuse), with no depth.
         sky = scene_material(SR_FIXED_1, 0, NULL);
         sky.depth_mode = MESH_3D_DEPTH_TEST_OFF | MESH_3D_DEPTH_WRITE_OFF;

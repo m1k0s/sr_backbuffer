@@ -15,8 +15,8 @@ extern "C" {
  *  A small fixed-point 3D mesh renderer built on sr_backbuffer.
  *
  *  Meshes are placed in the world by a model transform (transform_t: translation, rotation
- *  and scale), seen from a camera placed in the world the same way, perspective projected, back-face
- *  culled and rasterised with sr_interpolate_triangle(). Shading is Blinn-Phong (ambient,
+ *  and scale), seen from a camera placed in the world the same way, perspective projected, culled
+ *  (back faces, front faces or neither: material_t::culling) and rasterised with sr_interpolate_triangle(). Shading is Blinn-Phong (ambient,
  *  diffuse and specular) from a single coloured directional light, worked out per vertex
  *  (Gouraud) or once per triangle (flat, material_t::shading), with optional per-pixel
  *  modulation by a diffuse texture, perspective-correct colour and texture interpolation,
@@ -25,7 +25,8 @@ extern "C" {
  *
  *  View space is right-handed, as in OpenGL: +x right, +y up the screen, and the camera
  *  sits at the origin looking down -z, so everything drawn must end up at negative z.
- *  Front faces are counter-clockwise as seen from the camera. Triangles are clipped in
+ *  Front faces are counter-clockwise as seen from the camera (clockwise under a mirrored
+ *  model transform, which is drawn the right way out). Triangles are clipped in
  *  view space against the camera's near plane and a guard band far around the viewport
  *  (see render_mesh()) and to the scissor as they are rasterised.
  *
@@ -241,6 +242,28 @@ typedef uint16_t depth_t;
 #define MESH_3D_SHADE_FLAT 1
 
 /**
+ *  material_t::culling: draw front faces only, the default (M3G's PolygonMode.CULL_BACK).
+ *  A front face is counter-clockwise as seen from the camera (see submesh_t), or clockwise
+ *  under a mirrored model transform.
+ */
+#define MESH_3D_CULL_BACK 0
+
+/**
+ *  material_t::culling: draw back faces only (M3G's PolygonMode.CULL_FRONT), such as the
+ *  inside of a closed mesh: a room from a box. A back face is lit from its own side, as if
+ *  its normals were reversed.
+ */
+#define MESH_3D_CULL_FRONT 1
+
+/**
+ *  material_t::culling: draw both sides (M3G's PolygonMode.CULL_NONE), for surfaces with
+ *  no inside, such as leaves. Each side is lit from its own side (M3G's two-sided lighting,
+ *  always): a back face as if its normals were reversed. Where a strip turns from one side
+ *  to the other, the vertices it shares are lit again for the other side.
+ */
+#define MESH_3D_CULL_NONE 2
+
+/**
  *  A z-buffer, cleared lazily. Each row is split into segments of 1 << segment_shift pixels,
  *  and a bit per segment says whether it has been cleared since z_buffer_clear(), which only
  *  resets those bits. A span that writes depth clears the segments it touches first; one
@@ -288,6 +311,7 @@ typedef struct
     uint8_t texture_blend;          ///< How the diffuse texture combines with the lit colour: MESH_3D_TEXTURE_MODULATE (0) or MESH_3D_TEXTURE_REPLACE.
     uint8_t texture_wrap;           ///< MESH_3D_TEXTURE_REPEAT_U and/or MESH_3D_TEXTURE_REPEAT_V to repeat the texture along that axis, or 0 to clamp both (M3G repeats by default).
     uint8_t shading;                ///< MESH_3D_SHADE_SMOOTH (0) or MESH_3D_SHADE_FLAT.
+    uint8_t culling;                ///< Which faces are drawn: MESH_3D_CULL_BACK (0, front faces only), MESH_3D_CULL_FRONT or MESH_3D_CULL_NONE.
 } material_t;
 
 /**
@@ -311,8 +335,11 @@ typedef struct
  *  two vertices swapped so the whole strip keeps the winding of the first one
  *  (s0 s1 s2, s2 s1 s3, s2 s3 s4, s4 s3 s5, ...). A strip of 3 is a single triangle.
  *
- *  Triangles whose (v1 - v0) x (v2 - v0), taken in that order, faces away from the camera are culled:
- *  front faces are counter-clockwise as seen from the camera.
+ *  A triangle whose (v1 - v0) x (v2 - v0), taken in that order, faces the camera is a front
+ *  face: front faces are counter-clockwise as seen from the camera. A mirrored model
+ *  transform (a negative determinant, such as one negative scale) turns them clockwise on
+ *  the screen, and they are still the front faces. The material's culling picks which are
+ *  drawn.
  */
 typedef struct
 {
@@ -449,8 +476,9 @@ void transform_rotate_y(transform_t* transform, sr_fixed_t sina, sr_fixed_t cosa
 void transform_rotate_z(transform_t* transform, sr_fixed_t sina, sr_fixed_t cosa);
 
 /**
- *  Multiplies a transform on the right by a scale along each axis. The scale factors must be
- *  positive: a mirrored mesh would have its front faces culled.
+ *  Multiplies a transform on the right by a scale along each axis. No factor may be 0. A
+ *  negative factor mirrors the mesh, which is still drawn the right way out: its front faces
+ *  are found and lit as they would be without the mirror.
  *  @param transform    the transform.
  *  @param x            the scale along x.
  *  @param y            the scale along y.
@@ -515,7 +543,7 @@ void z_buffer_clear(z_buffer_t* z_buffer);
 
 /**
  *  Renders a mesh placed in the world by a model transform, as seen by a camera, with
- *  perspective, back-face culling, lighting and depth testing.
+ *  perspective, culling, lighting and depth testing.
  *
  *  The mesh goes to view space by the camera's view (the inverse of its transform, a
  *  transpose) times the model transform (the modelview), worked out on each call: a few
@@ -527,7 +555,7 @@ void z_buffer_clear(z_buffer_t* z_buffer);
  *  light (and the specular half vector) is turned into model space instead, once, and the
  *  mesh's own normals are lit as they are. A mesh whose materials are all
  *  MESH_3D_TEXTURE_REPLACE or MESH_3D_SHADE_FLAT needs no normals: a flat triangle is lit
- *  in view space, from the face normal back-face culling works out.
+ *  in view space, from the face normal culling works out.
  *
  *  Triangles are clipped in view space, before they are projected, against the camera's
  *  near plane and against a guard band 2^16 pixels from the viewport's origin, beyond
@@ -721,7 +749,7 @@ typedef struct
     uint32_t meshes;            ///< render_mesh() calls.
     uint32_t meshes_in_view;    ///< Of those, the meshes that weren't rejected whole (off the scissor).
     uint32_t triangles;         ///< Triangles in the strips of the meshes in view.
-    uint32_t front_facing;      ///< Of those, the triangles that passed back-face culling (and were drawn).
+    uint32_t facing;            ///< Of those, the triangles that face the way their material draws (passed culling), and were drawn.
     uint32_t clipped;           ///< Of those, the triangles clipped against the near plane or the guard band (see render_mesh()).
     uint32_t small_triangles;   ///< Triangles drawn (after clipping, which can make several of one) whose bounding box on screen is at most MESH_3D_PROFILE_SMALL_TRIANGLE pixels each way.
     uint32_t big_triangles;     ///< Triangles drawn whose bounding box on screen is at least MESH_3D_PROFILE_BIG_TRIANGLE pixels each way.
@@ -1959,7 +1987,7 @@ void transform_rotate_z(transform_t* transform, sr_fixed_t sina, sr_fixed_t cosa
 void transform_scale(transform_t* transform, sr_fixed_t x, sr_fixed_t y, sr_fixed_t z)
 {
     assert(transform != NULL);
-    assert(x > 0 && y > 0 && z > 0);
+    assert(x != 0 && y != 0 && z != 0);
 
     sr_fixed_t (*m)[3] = transform->m;
     m[0][0] = SR_FIXED_MUL(m[0][0], x); m[0][1] = SR_FIXED_MUL(m[0][1], y); m[0][2] = SR_FIXED_MUL(m[0][2], z);
@@ -2063,8 +2091,9 @@ static inline void normal_matrix_row(sr_fixed_t* n, const int64_t* c, int64_t le
 
 // The matrix that takes model-space normals to view space: the inverse transpose of the
 // linear part. That is the matrix of its cofactors divided by its determinant; the
-// determinant (positive, as transform_scale only takes positive scales) only scales the
-// normals, so the cofactors are used as they are, exact in 64 bits, and then normalised.
+// determinant only scales the normals, so the cofactors are used as they are, exact in 64
+// bits, and then normalised. Under a mirrored transform (a negative determinant) they point
+// inwards, which the lighting allows for (see emit_submesh).
 // When the linear part is a rotation times a uniform scale s, the cofactor matrix is the
 // rotation times s^2: its rows are scaled to unit length here, once. Otherwise the
 // transformed normals come out of different lengths and each has to be renormalised (the
@@ -2311,14 +2340,16 @@ static inline void uv(sr_fixed_t *uv, const uint16_t* texcoord, sr_fixed_t scale
     *uv   = v;
 }
 
-// True if the triangle's (V1 - V0) x (V2 - V0) faces the camera (the eye is at the origin
-// of view space). The products are kept whole: rounding each one to sr_fixed_t first
+// Which way the triangle's (V1 - V0) x (V2 - V0) faces: negative towards the camera (the eye
+// is at the origin of view space), counter-clockwise on the screen; positive away from it,
+// clockwise; 0 for a degenerate triangle (a strip's turn) or one seen edge-on, which neither
+// side draws. The products are kept whole: rounding each one to sr_fixed_t first
 // leaves nothing but noise of the normal of a small triangle, which then gets culled or
 // kept at random. Edge vectors are assumed to fit in sr_fixed_t, so every product is a
 // 32x32 -> 64-bit multiply, which is much cheaper than a 64x64 one on the ESP32-S3.
 // normal gets that cross product, scaled down to fit in sr_fixed_t (not to unit length):
-// the face normal, which faces the camera for a front-facing triangle.
-static inline bool front_facing_normal(const sr_fixed_t* V0, const sr_fixed_t* V1, const sr_fixed_t* V2, sr_fixed_t* normal)
+// the face normal, which faces the camera for a counter-clockwise triangle.
+static inline int64_t facing_normal(const sr_fixed_t* V0, const sr_fixed_t* V1, const sr_fixed_t* V2, sr_fixed_t* normal)
 {
     const sr_fixed_t V10[3] = { V1[0] - V0[0], V1[1] - V0[1], V1[2] - V0[2] };
     const sr_fixed_t V20[3] = { V2[0] - V0[0], V2[1] - V0[1], V2[2] - V0[2] };
@@ -2349,13 +2380,27 @@ static inline bool front_facing_normal(const sr_fixed_t* V0, const sr_fixed_t* V
     normal[0] = (sr_fixed_t)N[0];
     normal[1] = (sr_fixed_t)N[1];
     normal[2] = (sr_fixed_t)N[2];
-    return (int64_t)(int32_t)N[0] * V0[0] + (int64_t)(int32_t)N[1] * V0[1] + (int64_t)(int32_t)N[2] * V0[2] < 0;
+    return (int64_t)(int32_t)N[0] * V0[0] + (int64_t)(int32_t)N[1] * V0[1] + (int64_t)(int32_t)N[2] * V0[2];
 }
 
-static inline bool front_facing(const sr_fixed_t* V0, const sr_fixed_t* V1, const sr_fixed_t* V2)
+// facing_normal's sides, as bits: MESH_3D_SIDE_CCW for a triangle counter-clockwise on the
+// screen, MESH_3D_SIDE_CW for a clockwise one, 0 for neither.
+#define MESH_3D_SIDE_CCW 1u
+#define MESH_3D_SIDE_CW 2u
+
+static inline uint32_t facing_side(int64_t facing)
 {
-    sr_fixed_t normal[3];
-    return front_facing_normal(V0, V1, V2, normal);
+    return facing < 0 ? MESH_3D_SIDE_CCW : facing > 0 ? MESH_3D_SIDE_CW : 0u;
+}
+
+// The sides of the screen a material's triangles are drawn on (MESH_3D_SIDE_CCW and/or
+// MESH_3D_SIDE_CW): its front faces' (counter-clockwise, or clockwise under a mirrored
+// transform), its back faces' or both, by its culling.
+static inline uint32_t culling_sides(const material_t* material, bool mirrored)
+{
+    const uint32_t front = mirrored ? MESH_3D_SIDE_CW : MESH_3D_SIDE_CCW;
+    return material->culling == MESH_3D_CULL_NONE ? (MESH_3D_SIDE_CCW | MESH_3D_SIDE_CW) :
+        material->culling == MESH_3D_CULL_FRONT ? (front ^ (MESH_3D_SIDE_CCW | MESH_3D_SIDE_CW)) : front;
 }
 
 // Fills in a vertex for sr_interpolate_triangle: the projected position, the lit colour
@@ -2416,7 +2461,7 @@ static SR_ALWAYS_INLINE void assemble_attributes(sr_fixed_t* vertex, const verte
     }
 }
 
-// A flat triangle's lit colour, from its face normal (front_facing_normal's, in view space,
+// A flat triangle's lit colour, from its face normal (facing_normal's, in view space,
 // where the lighting is for a flat material) and its last vertex's colour, not divided by z:
 // the same at every pixel. A textured material with specular has s too (see shade): color
 // has room for 4.
@@ -3219,19 +3264,22 @@ typedef struct
     const mesh_t* mesh;
     const sr_fixed_t* projected_positions;
     const sr_fixed_t* normals;      // As lit (see mesh_3d_begin).
-    const mesh_3d_lighting_t* lighting; // The submesh's.
+    const mesh_3d_lighting_t* lighting; // The submesh's: for the side it is drawn on, or, drawn on both, for its triangles counter-clockwise on the screen,
+    const mesh_3d_lighting_t* lighting_cw; // and for its clockwise ones: the light and half vector reversed, so that N.L is (-N).L, as if the normals were.
     const material_t* material;     // The submesh's.
+    uint8_t sides;                  // The sides of the screen the submesh's triangles are drawn on (culling_sides).
     uint8_t outcodes;               // The planes some position of the mesh is outside of.
 } mesh_3d_clip_context_t;
 
 // A mesh's triangle that is outside one of the planes (outcode, a vertex's): its vertices
 // inside every plane assembled into their slots as emit_submesh assembles them, so that
 // the triangle's edges still meet its neighbours' (one outside a plane never survives the
-// clipping; one behind the near plane can't be projected), then clipped. assembled has
-// a bit for each slot that holds its vertex already; the function returns it updated. A
-// flat triangle's colour (and s) is flat (NULL for a smooth one), which its vertices are given. Not
-// inlined, so that the triangle loop stays small.
-static SR_NOINLINE uint8_t clip_mesh_triangle(const mesh_3d_clip_context_t* context, const vertex_t* const v[3], const sr_fixed_t* const T[3], sr_fixed_t* const slot[3], uint8_t assembled, const uint8_t outcode[3], const sr_fixed_t* flat)
+// clipping; one behind the near plane can't be projected), then clipped, lit by lighting
+// (the triangle's side's). assembled has a bit for each slot that holds its vertex, as lit
+// for that side, already; the function returns it updated. A flat triangle's colour (and s)
+// is flat (NULL for a smooth one), which its vertices are given. Not inlined, so that the
+// triangle loop stays small.
+static SR_NOINLINE uint8_t clip_mesh_triangle(const mesh_3d_clip_context_t* context, const mesh_3d_lighting_t* lighting, const vertex_t* const v[3], const sr_fixed_t* const T[3], sr_fixed_t* const slot[3], uint8_t assembled, const uint8_t outcode[3], const sr_fixed_t* flat)
 {
 #if MESH_3D_PROFILE_COUNTERS
     ++mesh_3d_profile_counters.clipped;
@@ -3239,7 +3287,6 @@ static SR_NOINLINE uint8_t clip_mesh_triangle(const mesh_3d_clip_context_t* cont
     const mesh_3d_emit_t* emit = &context->emit;
     const mesh_t* mesh = context->mesh;
     const sr_fixed_t* normals = context->normals;
-    const mesh_3d_lighting_t* lighting = context->lighting;
     const material_t* material = context->material;
     mesh_3d_clip_vertex_t triangle[3];
     for (int32_t k = 0; k < 3; ++k)
@@ -3276,14 +3323,28 @@ static SR_NOINLINE uint8_t clip_mesh_triangle(const mesh_3d_clip_context_t* cont
 // triangles that never reached them). Likewise for flat materials (flat, which must be
 // emit->flat), whose face normals and lighting per triangle made the loop 3% slower for
 // smooth ones: emit_submesh_flat and emit_submesh_clipped_flat.
-static SR_ALWAYS_INLINE void emit_submesh(const mesh_3d_clip_context_t* context, const submesh_t* submesh, const sr_fixed_t* transformed_positions, bool draw, bool clipping, bool flat)
+// A triangle is drawn if it is on a side of the screen the material's culling draws
+// (context->sides), and lit for that side: a clockwise one with the light reversed, as if its
+// normals were (a back face is lit from its own side, and a mirrored transform's
+// cofactor normals point inwards, so either way the lit normal faces the camera). A
+// submesh drawn on one side only has that side's lighting in context->lighting, and its
+// slots are good for every triangle; one drawn on both (both, which must match
+// context->sides) picks the lighting per triangle, and its slots remember which side they
+// were lit for. That has a loop of its own, emit_submesh_both and _both_flat, with
+// clipping's checks in (an unclipped mesh goes through them unclipped; loops without them
+// made no difference to test_3d_scene's bushes): with it in the one-sided loop, the
+// geometry of every mesh was 1-1.5% slower on the ESP32, and that of a mesh facing away
+// 2.6%.
+static SR_ALWAYS_INLINE void emit_submesh(const mesh_3d_clip_context_t* context, const submesh_t* submesh, const sr_fixed_t* transformed_positions, bool draw, bool clipping, bool flat, bool both)
 {
     const mesh_3d_emit_t* emit = &context->emit;
     const mesh_t* mesh = context->mesh;
     const sr_fixed_t* projected_positions = context->projected_positions;
     const sr_fixed_t* normals = context->normals;
-    const mesh_3d_lighting_t* lighting = context->lighting;
     const material_t* material = context->material;
+    // A one-sided submesh's side: clockwise or not.
+    const bool clockwise = context->sides == MESH_3D_SIDE_CW;
+    assert(both == (context->sides == (MESH_3D_SIDE_CCW | MESH_3D_SIDE_CW)));
     // A flat material that is lit (not MESH_3D_TEXTURE_REPLACE) has its triangles lit one at
     // a time, from their face normals.
     assert(flat == emit->flat);
@@ -3302,14 +3363,17 @@ static SR_ALWAYS_INLINE void emit_submesh(const mesh_3d_clip_context_t* context,
         // A triangle shares two vertices with the one before it in the strip. Each
         // vertex keeps its assembled (lit) form in one of three slots for as long as
         // it is part of the current triangle, so it is assembled once, and only if a
-        // triangle it belongs to gets drawn.
+        // triangle it belongs to gets drawn. Each slot's assembled is the side it was lit
+        // for (MESH_3D_SIDE_CCW or _CW), or 0: where a strip drawn on both sides turns
+        // from one to the other, the vertices it shares are lit again. A flat material's
+        // slots hold nothing lit, so they are good for either side.
         sr_fixed_t slots[3][MESH_3D_VERTEX_SIZE_MAX];
         sr_fixed_t* s0 = slots[0];
         sr_fixed_t* s1 = slots[1];
         sr_fixed_t* s2 = slots[2];
-        bool assembled0 = false;
-        bool assembled1 = false;
-        bool assembled2 = false;
+        uint32_t assembled0 = 0;
+        uint32_t assembled1 = 0;
+        uint32_t assembled2 = 0;
 
         for (strip_length -= 3; strip_length >= 0; --strip_length)
         {
@@ -3323,13 +3387,19 @@ static SR_ALWAYS_INLINE void emit_submesh(const mesh_3d_clip_context_t* context,
 #if MESH_3D_PROFILE_COUNTERS
             ++mesh_3d_profile_counters.triangles;
 #endif
-            // Backface culling
+            // Culling
             sr_fixed_t N[3];
-            if (flat ? front_facing_normal(V0, V1, V2, N) : front_facing(V0, V1, V2))
+            const int64_t facing = facing_normal(V0, V1, V2, N);
+            const uint32_t side = both ? facing_side(facing) : MESH_3D_SIDE_CCW;
+            if (both ? side != 0 : clockwise ? facing > 0 : facing < 0)
             {
 #if MESH_3D_PROFILE_COUNTERS
-                ++mesh_3d_profile_counters.front_facing;
+                ++mesh_3d_profile_counters.facing;
 #endif
+                const mesh_3d_lighting_t* lighting = side == MESH_3D_SIDE_CCW ? context->lighting : context->lighting_cw;
+                // The side the slots' vertices are lit for: always the same, but for a smooth
+                // submesh drawn on both sides.
+                const uint32_t lit = flat ? MESH_3D_SIDE_CCW : side;
                 sr_fixed_t color[4];
                 if (flat) { flat_color(color, N, v2, mesh, lighting); }
 
@@ -3343,9 +3413,9 @@ static SR_ALWAYS_INLINE void emit_submesh(const mesh_3d_clip_context_t* context,
                 }
                 if (outcodes == 0)
                 {
-                    if (!assembled0) { assemble_vertex(s0, v0, mesh, projected_positions, normals, lighting, material); assembled0 = true; }
-                    if (!assembled1) { assemble_vertex(s1, v1, mesh, projected_positions, normals, lighting, material); assembled1 = true; }
-                    if (!assembled2) { assemble_vertex(s2, v2, mesh, projected_positions, normals, lighting, material); assembled2 = true; }
+                    if (assembled0 != lit) { assemble_vertex(s0, v0, mesh, projected_positions, normals, lighting, material); assembled0 = lit; }
+                    if (assembled1 != lit) { assemble_vertex(s1, v1, mesh, projected_positions, normals, lighting, material); assembled1 = lit; }
+                    if (assembled2 != lit) { assemble_vertex(s2, v2, mesh, projected_positions, normals, lighting, material); assembled2 = lit; }
                     if (flat)
                     {
                         // The triangle's colour at each of its vertices, over the last
@@ -3372,11 +3442,12 @@ static SR_ALWAYS_INLINE void emit_submesh(const mesh_3d_clip_context_t* context,
                     const sr_fixed_t* const T[3] = { V0, V1, V2 };
                     sr_fixed_t* const slot[3] = { s0, s1, s2 };
                     const uint8_t outcode[3] = { (uint8_t)(outcodes & 0x1fu), (uint8_t)((outcodes >> 5) & 0x1fu), (uint8_t)(outcodes >> 10) };
-                    const uint32_t assembled = clip_mesh_triangle(context, v, T, slot,
-                        (uint8_t)((assembled0 ? 1u : 0u) | (assembled1 ? 2u : 0u) | (assembled2 ? 4u : 0u)), outcode, flat ? color : NULL);
-                    assembled0 = (assembled & 1u) != 0;
-                    assembled1 = (assembled & 2u) != 0;
-                    assembled2 = (assembled & 4u) != 0;
+                    const uint32_t assembled = clip_mesh_triangle(context, lighting, v, T, slot,
+                        (uint8_t)((assembled0 == lit ? 1u : 0u) | (assembled1 == lit ? 2u : 0u) | (assembled2 == lit ? 4u : 0u)), outcode, flat ? color : NULL);
+                    // A slot clipping didn't assemble keeps what it held.
+                    if ((assembled & 1u) != 0) { assembled0 = lit; }
+                    if ((assembled & 2u) != 0) { assembled1 = lit; }
+                    if ((assembled & 4u) != 0) { assembled2 = lit; }
                 }
             }
 
@@ -3397,7 +3468,7 @@ static SR_ALWAYS_INLINE void emit_submesh(const mesh_3d_clip_context_t* context,
                 v0 = v2; s0 = s2; assembled0 = assembled2;
                 s2 = free_slot;
             }
-            assembled2 = false;
+            assembled2 = 0;
             odd = !odd;
             v2 = &submesh->strips[j];
         }
@@ -3406,17 +3477,27 @@ static SR_ALWAYS_INLINE void emit_submesh(const mesh_3d_clip_context_t* context,
 
 static SR_NOINLINE void emit_submesh_clipped(const mesh_3d_clip_context_t* context, const submesh_t* submesh, const sr_fixed_t* transformed_positions, bool draw)
 {
-    emit_submesh(context, submesh, transformed_positions, draw, true, false);
+    emit_submesh(context, submesh, transformed_positions, draw, true, false, false);
 }
 
 static SR_NOINLINE void emit_submesh_flat(const mesh_3d_clip_context_t* context, const submesh_t* submesh, const sr_fixed_t* transformed_positions, bool draw)
 {
-    emit_submesh(context, submesh, transformed_positions, draw, false, true);
+    emit_submesh(context, submesh, transformed_positions, draw, false, true, false);
 }
 
 static SR_NOINLINE void emit_submesh_clipped_flat(const mesh_3d_clip_context_t* context, const submesh_t* submesh, const sr_fixed_t* transformed_positions, bool draw)
 {
-    emit_submesh(context, submesh, transformed_positions, draw, true, true);
+    emit_submesh(context, submesh, transformed_positions, draw, true, true, false);
+}
+
+static SR_NOINLINE void emit_submesh_both(const mesh_3d_clip_context_t* context, const submesh_t* submesh, const sr_fixed_t* transformed_positions, bool draw)
+{
+    emit_submesh(context, submesh, transformed_positions, draw, true, false, true);
+}
+
+static SR_NOINLINE void emit_submesh_both_flat(const mesh_3d_clip_context_t* context, const submesh_t* submesh, const sr_fixed_t* transformed_positions, bool draw)
+{
+    emit_submesh(context, submesh, transformed_positions, draw, true, true, true);
 }
 
 // A mesh's geometry stage, in steps that prepare_meshes can also run a part at a time: the
@@ -3448,6 +3529,7 @@ typedef struct
     int32_t bottom;
     bool transform_normals;             // Whether the normals are transformed into transformed_normals,
     bool renormalize;                   // and renormalised there.
+    bool mirrored;                      // Whether the modelview's determinant is negative: its front faces are clockwise on the screen.
     uint8_t outcodes;                   // The planes some position is outside of (see clip_outcode).
     uint16_t checked;                   // The scissor's sides the mesh's bounds cross.
 } mesh_3d_geometry_t;
@@ -3496,6 +3578,15 @@ static SR_ALWAYS_INLINE bool mesh_3d_begin(mesh_3d_geometry_t* geometry, const t
     // with the half vector between it and the viewer, who is far away along +z. The light
     // shines down its own -z axis: towards it is its transform's +z axis.
     transform_multiply(&geometry->modelview, &view, model);
+    // A mirrored modelview (the view is a rotation, so a mirrored model transform) turns its
+    // front faces clockwise. The determinant's sign, from cofactors brought down to
+    // SR_FIXED_SHIFT fraction bits, so that the products fit in 64 bits.
+    const sr_fixed_t (*modelview)[3] = geometry->modelview.m;
+    const int64_t determinant =
+        (int64_t)modelview[0][0] * (cofactor(modelview, 1, 2, 1, 2) >> SR_FIXED_SHIFT) +
+        (int64_t)modelview[0][1] * (cofactor(modelview, 1, 2, 2, 0) >> SR_FIXED_SHIFT) +
+        (int64_t)modelview[0][2] * (cofactor(modelview, 1, 2, 0, 1) >> SR_FIXED_SHIFT);
+    geometry->mirrored = determinant < 0;
     geometry->light_color = light->color;
     sr_fixed_t* L = geometry->view_light_direction;
     sr_fixed_t* H = geometry->view_light_half;
@@ -3756,7 +3847,9 @@ static SR_ALWAYS_INLINE bool mesh_3d_emit(const mesh_3d_geometry_t* geometry, co
     clip_context.projected_positions = geometry->projected_positions;
     clip_context.normals = geometry->lit_normals;
     mesh_3d_lighting_t lighting;
+    mesh_3d_lighting_t lighting_cw;
     clip_context.lighting = &lighting;
+    clip_context.lighting_cw = &lighting_cw;
     clip_context.outcodes = geometry->outcodes;
     const uint32_t checked = geometry->checked;
 
@@ -3802,10 +3895,20 @@ static SR_ALWAYS_INLINE bool mesh_3d_emit(const mesh_3d_geometry_t* geometry, co
 #if MESH_3D_PROFILE_COUNTERS
         context.scanline_pixels = &mesh_3d_profile_counters.scanline_pixels[kind][material->depth_mode & (MESH_3D_DEPTH_TEST_OFF | MESH_3D_DEPTH_WRITE_OFF)];
 #endif
-        // The light as the submesh's normals are lit, and its colours.
+        // The light as the submesh's normals are lit, and its colours; reversed for the
+        // triangles drawn clockwise, if there are any (see emit_submesh).
+        const uint32_t sides = culling_sides(material, geometry->mirrored);
         if (!replace)
         {
-            lighting_of(&lighting, material, flat ? geometry->view_light_direction : geometry->light_direction, flat ? geometry->view_light_half : geometry->light_half, &geometry->light_color);
+            const sr_fixed_t* direction = flat ? geometry->view_light_direction : geometry->light_direction;
+            const sr_fixed_t* half = flat ? geometry->view_light_half : geometry->light_half;
+            lighting_of(&lighting, material, direction, half, &geometry->light_color);
+            if ((sides & MESH_3D_SIDE_CW) != 0)
+            {
+                const sr_fixed_t reversed_direction[3] = { -direction[0], -direction[1], -direction[2] };
+                const sr_fixed_t reversed_half[3] = { -half[0], -half[1], -half[2] };
+                lighting_of(&lighting_cw, material, reversed_direction, reversed_half, &geometry->light_color);
+            }
         }
         bool draw = true;
 #if MESH_3D_PROFILE
@@ -3833,8 +3936,15 @@ static SR_ALWAYS_INLINE bool mesh_3d_emit(const mesh_3d_geometry_t* geometry, co
         const mesh_3d_emit_t emit = { list, segment, backbuffer, &context, interpolate_scanline, batch_offset, checked, vertex_size, flat, (uint8_t)(flat ? (specular ? 4 : 3) : 0) };
         clip_context.emit = emit;
         clip_context.material = material;
+        clip_context.sides = (uint8_t)sides;
+        clip_context.lighting = sides == MESH_3D_SIDE_CW ? &lighting_cw : &lighting;
 
-        if (clip_context.outcodes != 0)
+        if (sides == (MESH_3D_SIDE_CCW | MESH_3D_SIDE_CW))
+        {
+            if (flat) { emit_submesh_both_flat(&clip_context, submesh, geometry->transformed_positions, draw); }
+            else { emit_submesh_both(&clip_context, submesh, geometry->transformed_positions, draw); }
+        }
+        else if (clip_context.outcodes != 0)
         {
             if (flat) { emit_submesh_clipped_flat(&clip_context, submesh, geometry->transformed_positions, draw); }
             else { emit_submesh_clipped(&clip_context, submesh, geometry->transformed_positions, draw); }
@@ -3847,7 +3957,7 @@ static SR_ALWAYS_INLINE bool mesh_3d_emit(const mesh_3d_geometry_t* geometry, co
         {
             // A copy whose address isn't taken, so that it can live in registers.
             const mesh_3d_clip_context_t context_copy = clip_context;
-            emit_submesh(&context_copy, submesh, geometry->transformed_positions, draw, false, false);
+            emit_submesh(&context_copy, submesh, geometry->transformed_positions, draw, false, false, false);
         }
 
         if (list != NULL && draw)
@@ -3890,6 +4000,7 @@ static void render_mesh_debug(const mesh_3d_geometry_t* geometry, sr_backbuffer_
     for (uint32_t submesh_index = 0; submesh_index < mesh->submeshes_count; ++submesh_index)
     {
         const submesh_t* submesh = &mesh->submeshes[submesh_index];
+        if (submesh->material == NULL) { continue; }
         for (uint32_t i = 0, j = 0; i < submesh->strip_lengths_count; ++i)
         {
             int32_t strip_length = submesh->strip_lengths[i];
@@ -3909,8 +4020,9 @@ static void render_mesh_debug(const mesh_3d_geometry_t* geometry, sr_backbuffer_
                 assert(v2->position * MESH_3D_POSITION_SIZE < mesh->position_count);
                 const sr_fixed_t* V2 = &transformed_positions[v2->position * MESH_3D_POSITION_SIZE];
 
-                // Backface culling
-                if (front_facing(V0, V1, V2))
+                // Culling
+                sr_fixed_t N[3];
+                if ((facing_side(facing_normal(V0, V1, V2, N)) & culling_sides(submesh->material, geometry->mirrored)) != 0)
                 {
                     assert(v0->normal * MESH_3D_NORMAL_SIZE < mesh->normal_count);
                     const sr_fixed_t* N0 = &transformed_normals[v0->normal * MESH_3D_NORMAL_SIZE];

@@ -174,7 +174,7 @@ static void render_mesh_3d_counters(sr_backbuffer_t* backbuffer, const sr_font_t
     char ratio[16];
     snprintf(ratio, sizeof(ratio), "%d/%d", (int)c->meshes_in_view, (int)c->meshes);
     COUNTER_LINE("meshes", "%9s", ratio);
-    snprintf(ratio, sizeof(ratio), "%d/%d", (int)c->front_facing, (int)c->triangles);
+    snprintf(ratio, sizeof(ratio), "%d/%d", (int)c->facing, (int)c->triangles);
     COUNTER_LINE("triangles", "%9s", ratio);
     snprintf(ratio, sizeof(ratio), "%d/%d", (int)c->small_triangles, (int)c->big_triangles);
     COUNTER_LINE("small/big", "%9s", ratio);
