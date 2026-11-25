@@ -22,14 +22,14 @@ jobs:
     env:
       XCODEBUILD_SETTINGS: CODE_SIGNING_ALLOWED=NO
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: platforms/macos/build.sh debug
       - run: platforms/macos/build.sh release
 
   linux:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: sudo apt-get update && sudo apt-get install -y libx11-dev libxext-dev libxrender-dev clang llvm
       - run: platforms/linux/build.sh debug
       - run: platforms/linux/build.sh release
@@ -45,7 +45,7 @@ jobs:
     env:
       CC: ${{ matrix.cc }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: platforms\windows\build.bat debug
         shell: cmd
       - run: platforms\windows\build.bat release
@@ -54,12 +54,12 @@ jobs:
   esp32:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/cache@v4
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
         with:
           path: ~/.platformio
           key: platformio-${{ hashFiles('platformio.ini') }}
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - run: pip install platformio
