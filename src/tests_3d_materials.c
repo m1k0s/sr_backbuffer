@@ -1,0 +1,184 @@
+#include "tests.h"
+#include "mesh_3d.h"
+
+extern const mesh_t* cube_mesh(void);
+
+/*
+ * test_3d_materials: every scanline function a material can pick, a cube for each, in a grid:
+ * a column per kind (smooth, smooth textured, textured MESH_3D_TEXTURE_REPLACE, flat, flat
+ * textured; the lit ones glossy) and a row per depth mode (testing and writing, not testing,
+ * not writing, neither), top to bottom.
+ *
+ * In each cell the cube turns with the angle between two pieces that depth-test and write as
+ * usual: a blue slab across its front half, drawn before it, and a small orange cube in its
+ * lower right corner, drawn after it. Testing and writing, both cut into the cube where they
+ * meet it. A cube that doesn't test is drawn whole over the slab; one that doesn't write
+ * leaves the orange cube to draw whole over it. The slab is narrower than the turning cube,
+ * so that a cube that tests without writing has spans that cross from the slab's depth into
+ * the z-buffer's untouched segments, where it isn't tested.
+ *
+ * The near plane is closer to the cubes' centres than their corners reach, so it cuts a corner
+ * off each now and then as it turns (open, as back faces aren't drawn): every kind is clipped
+ * against it, flat triangles included.
+ *
+ * It is laid out to fit the backbuffer, centred and panned by ox, oy, and draws every pixel
+ * of the scissor. Its materials and meshes are allocated (through the backbuffer's allocator)
+ * on first use, not static, as on the ESP32 static data takes internal RAM.
+ */
+
+#define MATERIALS_KINDS         5
+#define MATERIALS_DEPTH_MODES   4
+#define MATERIALS_CELLS         (MATERIALS_KINDS * MATERIALS_DEPTH_MODES)
+#define MATERIALS_SPACING       SR_INT32_TO_FIXED(3)
+#define MATERIALS_EYE_Z         SR_INT32_TO_FIXED(20)
+// The turning cube is 1.5 across, so its corners reach 1.3 from its centre.
+#define MATERIALS_NEAR          (MATERIALS_EYE_Z - SR_FLOAT_TO_FIXED(1.05f))
+#define MATERIALS_FAR           SR_INT32_TO_FIXED(30)
+
+typedef struct
+{
+    // A cell's cube, then the slab and the orange cube.
+    material_t materials[MATERIALS_CELLS + 2];
+    submesh_t submeshes[MATERIALS_CELLS + 2];
+    mesh_t meshes[MATERIALS_CELLS + 2];
+} materials_scene_t;
+
+static materials_scene_t* materials_scene;
+static z_buffer_t* materials_z_buffer;
+
+// White vertex colours for the slab and the orange cube, in place of the cube's own.
+static const uint8_t materials_white[16] = {
+    255, 255, 255, 255,
+    255, 255, 255, 255,
+    255, 255, 255, 255,
+    255, 255, 255, 255,
+};
+
+static void materials_scene_create(const sr_allocator_t* allocator)
+{
+    materials_scene_t* scene = (materials_scene_t*)allocator->allocate(allocator->data, sizeof(materials_scene_t));
+    assert(scene != NULL);
+    const mesh_t* cube = cube_mesh();
+    assert(cube->submeshes_count == 1);
+    assert(cube->colors_count == sizeof(materials_white));
+    const sr_backbuffer_t* checkerboard = cube->submeshes[0].material->diffuse_map;
+
+    static const material_t lit = {
+        { SR_FLOAT_TO_FIXED(0.15f), SR_FLOAT_TO_FIXED(0.15f), SR_FLOAT_TO_FIXED(0.15f) },
+        { SR_FLOAT_TO_FIXED(0.8f), SR_FLOAT_TO_FIXED(0.8f), SR_FLOAT_TO_FIXED(0.8f) },
+        { SR_FLOAT_TO_FIXED(0.5f), SR_FLOAT_TO_FIXED(0.5f), SR_FLOAT_TO_FIXED(0.5f) },
+        SR_INT32_TO_FIXED(16), SR_FIXED_1, NULL, 0, 0, 0, MESH_3D_SHADE_SMOOTH
+    };
+    static const material_t slab = {
+        { SR_FLOAT_TO_FIXED(0.08f), SR_FLOAT_TO_FIXED(0.12f), SR_FLOAT_TO_FIXED(0.2f) },
+        { SR_FLOAT_TO_FIXED(0.25f), SR_FLOAT_TO_FIXED(0.4f), SR_FLOAT_TO_FIXED(0.7f) },
+        { 0, 0, 0 }, 0, SR_FIXED_1, NULL, 0, 0, 0, MESH_3D_SHADE_SMOOTH
+    };
+    static const material_t orange = {
+        { SR_FLOAT_TO_FIXED(0.2f), SR_FLOAT_TO_FIXED(0.1f), SR_FLOAT_TO_FIXED(0.02f) },
+        { SR_FLOAT_TO_FIXED(0.9f), SR_FLOAT_TO_FIXED(0.5f), SR_FLOAT_TO_FIXED(0.1f) },
+        { 0, 0, 0 }, 0, SR_FIXED_1, NULL, 0, 0, 0, MESH_3D_SHADE_SMOOTH
+    };
+
+    for (uint32_t i = 0; i < MATERIALS_CELLS + 2; ++i)
+    {
+        material_t* material = &scene->materials[i];
+        if (i < MATERIALS_CELLS)
+        {
+            const uint32_t kind = i % MATERIALS_KINDS;
+            *material = lit;
+            material->depth_mode = (uint8_t)(i / MATERIALS_KINDS);
+            material->diffuse_map = kind == 1 || kind == 2 || kind == 4 ? checkerboard : NULL;
+            material->texture_blend = kind == 2 ? MESH_3D_TEXTURE_REPLACE : MESH_3D_TEXTURE_MODULATE;
+            material->shading = kind >= 3 ? MESH_3D_SHADE_FLAT : MESH_3D_SHADE_SMOOTH;
+        }
+        else
+        {
+            *material = i == MATERIALS_CELLS ? slab : orange;
+        }
+        scene->submeshes[i] = cube->submeshes[0];
+        scene->submeshes[i].material = material;
+        scene->meshes[i] = *cube;
+        scene->meshes[i].submeshes = &scene->submeshes[i];
+        if (i >= MATERIALS_CELLS)
+        {
+            scene->meshes[i].colors = materials_white;
+        }
+    }
+    materials_scene = scene;
+}
+
+void test_3d_materials(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy)
+{
+    assert(backbuffer != NULL);
+
+    static const light_t light = {
+        { SR_FLOAT_TO_FIXED(0.333251953125f), SR_FLOAT_TO_FIXED(0.66650390625f), SR_FLOAT_TO_FIXED(0.66650390625f) },
+        { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 },
+    };
+
+    if (materials_scene == NULL)
+    {
+        materials_scene_create(&backbuffer->allocator);
+    }
+    // Sized to the backbuffer: again whenever its size changes (a desktop window's can).
+    if (materials_z_buffer == NULL || materials_z_buffer->width != backbuffer->width || materials_z_buffer->height != backbuffer->height)
+    {
+        if (materials_z_buffer != NULL) { z_buffer_destroy(materials_z_buffer); }
+        materials_z_buffer = z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->allocator);
+        assert(materials_z_buffer != NULL);
+    }
+
+    // Centred in the backbuffer, panned by ox, oy, with the grid (15 by 12 units) as large as
+    // fits in the cubes' plane.
+    camera_t camera;
+    camera.half_width = SR_INT32_TO_FIXED(backbuffer->width) / 2 + ox;
+    camera.half_height = SR_INT32_TO_FIXED(backbuffer->height) / 2 + oy;
+    const sr_fixed_t across = SR_INT32_TO_FIXED(backbuffer->width) / (MATERIALS_KINDS * 3);
+    const sr_fixed_t down = SR_INT32_TO_FIXED(backbuffer->height) / (MATERIALS_DEPTH_MODES * 3);
+    const sr_fixed_t focal = SR_FIXED_MUL(across < down ? across : down, MATERIALS_EYE_Z);
+    perspective_projection_init(&camera.projection, SR_INT32_TO_FIXED(60), SR_FIXED_1, MATERIALS_NEAR, MATERIALS_FAR);
+    camera.projection.x_scale = SR_FIXED_DIV(focal, camera.half_width);
+    camera.projection.y_scale = SR_FIXED_DIV(focal, camera.half_height);
+    transform_identity(&camera.view);
+    transform_translate(&camera.view, 0, 0, -MATERIALS_EYE_Z);
+
+    // The background, every pixel of the scissor (a banded display keeps none).
+    sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, backbuffer->scissor_x0, backbuffer->scissor_y0,
+        (int16_t)(backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1), (int16_t)(backbuffer->scissor_y1 - backbuffer->scissor_y0 + 1), sr_pack_pixel(24, 32, 48));
+    z_buffer_clear(materials_z_buffer);
+
+    sr_fixed_t tilt_s, tilt_c, turn_s, turn_c;
+    sr_maths_trig(SR_INT32_TO_FIXED(20), &tilt_s, &tilt_c);
+    sr_maths_trig(SR_INT32_TO_FIXED(45), &turn_s, &turn_c);
+    const mesh_t* meshes = materials_scene->meshes;
+    for (int32_t i = 0; i < MATERIALS_CELLS; ++i)
+    {
+        const int32_t column = i % MATERIALS_KINDS;
+        const int32_t row = i / MATERIALS_KINDS;
+        const sr_fixed_t x = (column - MATERIALS_KINDS / 2) * MATERIALS_SPACING;
+        const sr_fixed_t y = (MATERIALS_DEPTH_MODES - 1 - 2 * row) * MATERIALS_SPACING / 2;
+        transform_t model;
+
+        // The slab, across the cube's front half.
+        transform_identity(&model);
+        transform_translate(&model, x, y, SR_FLOAT_TO_FIXED(0.25f));
+        transform_scale(&model, SR_FLOAT_TO_FIXED(0.7f), SR_FLOAT_TO_FIXED(1.1f), SR_FLOAT_TO_FIXED(0.06f));
+        render_mesh(backbuffer, materials_z_buffer, &camera, &light, &meshes[MATERIALS_CELLS], &model);
+
+        // The cube, tilted towards the eye and turning.
+        transform_identity(&model);
+        transform_translate(&model, x, y, 0);
+        transform_rotate_x(&model, tilt_s, tilt_c);
+        transform_rotate_y(&model, sina, cosa);
+        transform_scale(&model, SR_FLOAT_TO_FIXED(0.75f), SR_FLOAT_TO_FIXED(0.75f), SR_FLOAT_TO_FIXED(0.75f));
+        render_mesh(backbuffer, materials_z_buffer, &camera, &light, &meshes[i], &model);
+
+        // The orange cube, in its lower right corner.
+        transform_identity(&model);
+        transform_translate(&model, x + SR_FLOAT_TO_FIXED(0.55f), y - SR_FLOAT_TO_FIXED(0.55f), SR_FLOAT_TO_FIXED(0.5f));
+        transform_rotate_y(&model, turn_s, turn_c);
+        transform_scale(&model, SR_FLOAT_TO_FIXED(0.35f), SR_FLOAT_TO_FIXED(0.35f), SR_FLOAT_TO_FIXED(0.35f));
+        render_mesh(backbuffer, materials_z_buffer, &camera, &light, &meshes[MATERIALS_CELLS + 1], &model);
+    }
+}

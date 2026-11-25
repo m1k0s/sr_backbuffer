@@ -76,6 +76,11 @@ void test_3d_teapot_draw(sr_backbuffer_t* backbuffer, sr_run_parallel_t run);
 void test_3d_shading(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy);
 void test_3d_shading_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy, uint32_t teapots, uint16_t band_count, sr_run_parallel_t run);
 void test_3d_shading_draw(sr_backbuffer_t* backbuffer, sr_run_parallel_t run);
+// A cube for every scanline function a material can pick, in a grid: a column per kind
+// (smooth, smooth textured, replace, flat, flat textured) and a row per depth mode, each between
+// pieces that show what its depth mode does, turning with the angle with the near plane
+// cutting their corners.
+void test_3d_materials(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy);
 
 #ifdef  __cplusplus
 }

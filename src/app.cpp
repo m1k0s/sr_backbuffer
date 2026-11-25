@@ -728,6 +728,7 @@ static void render(const state_t* state, uint32_t delta_ms)
     // test_nuklear_scissor(backbuffer, ox, oy);
     // test_3d_teapot(backbuffer, platform_millis(), NULL, false, ox, oy); // at 480x320 (true: 240x160), rocking and turning
     // test_3d_shading(backbuffer, sina, cosa, ox, oy); // matte, glossy and flat teapots
+    // test_3d_materials(backbuffer, sina, cosa, ox, oy); // every material kind and depth mode
 #endif
 
 #if TEST_NUKLEAR
