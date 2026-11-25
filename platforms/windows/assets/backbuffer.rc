@@ -1,0 +1,3 @@
+// The app's resources: its icon (made by make_icon.py from the macOS app's), which Explorer
+// shows for the .exe and main_windows.c gives its window, as resource 1.
+1 ICON "backbuffer.ico"

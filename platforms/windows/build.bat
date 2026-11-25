@@ -102,6 +102,8 @@ for %%s in ("%repo%\src\*.c" "%repo%\lib\nuklear\nuklear_backbuffer.c" "%repo%\e
 
 %CC% /c /std:c11 !common! /Fo"%out%\\" /Fd"%out%\\" !sources! || exit /b 1
 %CC% /c !cxx_standard! /EHsc !common! /Fo"%out%\\" /Fd"%out%\\" "%repo%\src\app.cpp" || exit /b 1
+rem The icon (assets\backbuffer.rc), by the Windows SDK's resource compiler.
+rc /nologo /fo "%out%\backbuffer.res" "%here%\assets\backbuffer.rc" || exit /b 1
 rem A windowed program that still starts at main() (see main_windows.c).
-%CC% /nologo /Fe"%out%\backbuffer.exe" "%out%\*.obj" user32.lib gdi32.lib dwmapi.lib /link /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup !link_flags! || exit /b 1
+%CC% /nologo /Fe"%out%\backbuffer.exe" "%out%\*.obj" "%out%\backbuffer.res" user32.lib gdi32.lib dwmapi.lib /link /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup !link_flags! || exit /b 1
 echo built %out%\backbuffer.exe (%CC%)

@@ -329,6 +329,10 @@ static sr_display_t* create_display(const app_config_t* config)
     window_class.lpfnWndProc = &window_proc;
     window_class.hInstance = instance;
     window_class.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW);
+    // The app's icon (resource 1, assets/backbuffer.rc), at the sizes the title bar and
+    // Alt-Tab show.
+    window_class.hIcon = (HICON)LoadImageW(instance, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), 0);
+    window_class.hIconSm = (HICON)LoadImageW(instance, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0);
     window_class.lpszClassName = L"sr_backbuffer";
     RegisterClassExW(&window_class);
 
