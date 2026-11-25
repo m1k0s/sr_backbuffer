@@ -50,6 +50,17 @@ extern "C" {
 #endif
 
 /**
+ *  How many pixels apart along a span perspective correction divides, 16 by default: colour
+ *  and the texture coordinate are corrected at the ends of runs of this many pixels (aligned
+ *  to x) and stepped linearly in between, as Quake did. Within a run a texture is affine, so
+ *  a texel edge can land a pixel away from where correcting every pixel puts it; at 16 that
+ *  doesn't show. A power of two; 1 corrects every pixel. Depth (1/z) is exact either way.
+ */
+#ifndef MESH_3D_PERSPECTIVE_STEP
+#define MESH_3D_PERSPECTIVE_STEP 16
+#endif
+
+/**
  *  Fraction bits of the 1/z a z-buffer entry holds (see depth_t). Every depth nearer than
  *  2^(MESH_3D_DEPTH_BITS - 16) units (0.25 at 14) is stored as the nearest, and depths
  *  around z units away are told apart down to about z^2 / 2^MESH_3D_DEPTH_BITS units.
@@ -266,7 +277,7 @@ typedef uint16_t depth_t;
 /**
  *  material_t::perspective: interpolate colour and the texture coordinate correctly for
  *  perspective, the default (M3G's PolygonMode.setPerspectiveCorrectionEnable(true)). It
- *  costs a division per pixel. Built with MESH_3D_PERSPECTIVE_CORRECTION 0, every material is
+ *  costs a division every MESH_3D_PERSPECTIVE_STEP pixels along a span. Built with MESH_3D_PERSPECTIVE_CORRECTION 0, every material is
  *  drawn as MESH_3D_PERSPECTIVE_AFFINE.
  */
 #define MESH_3D_PERSPECTIVE_CORRECT 0
@@ -1012,12 +1023,6 @@ static SR_ALWAYS_INLINE sr_pixel_t sample_texels(const mesh_3d_texture_t* map, s
     return *(const sr_pixel_t*)(map->buffer + map->pitch * y + sizeof(sr_pixel_t) * x);
 }
 
-// The texel at the texture coordinate u, v (0 to 1 across the map), clamped or repeated.
-static SR_ALWAYS_INLINE sr_pixel_t sample(const mesh_3d_texture_t* map, sr_fixed_t u, sr_fixed_t v)
-{
-    return sample_texels(map, (sr_fixed_t)((uint32_t)u * (uint32_t)map->width), (sr_fixed_t)((uint32_t)v * (uint32_t)map->height));
-}
-
 // The texel at x, y in texels, as sample_texels takes them, when they are inside the map.
 static SR_ALWAYS_INLINE sr_pixel_t texel_at(const mesh_3d_texture_t* map, uint32_t x_texels, uint32_t y_texels)
 {
@@ -1130,123 +1135,15 @@ static SR_ALWAYS_INLINE sr_pixel_t modulate_pixel_add(sr_fixed_t r, sr_fixed_t g
     return SR_PIXEL_FIX_BYTE_ORDER(color);
 }
 
-static SR_ALWAYS_INLINE void color_zrgb(sr_pixel_t* color_buffer, depth_t* z_buffer, const material_t* material, const sr_fixed_t* a, bool test, bool write)
-{
-    SR_UNUSED(material);
-    // a[0] is the interpolated 1/z, scaled by MESH_3D_ONE_OVER_Z_SHIFT.
-    sr_fixed_t one_over_z = *a++;
-    if (!depth_pass(z_buffer, one_over_z, test, write))
-    {
-        return;
-    }
-
-    sr_fixed_t r = *a++;
-    sr_fixed_t g = *a++;
-    sr_fixed_t b = *a;
-
-    // a[1..3] are interpolated colour/z; the perspective-correct colour is (colour/z) * z.
-    // This is the only per-pixel division, and only pixels that pass the depth test pay it.
-    // 1/z is positive for anything in front of the eye; keep a stray 0 from dividing.
-    if (one_over_z < 1) { one_over_z = 1; }
-    sr_fixed_t z = SR_FIXED_DIV(SR_INT32_TO_FIXED(1 << MESH_3D_ONE_OVER_Z_SHIFT), one_over_z);
-    r = SR_FIXED_MUL(r, z);
-    g = SR_FIXED_MUL(g, z);
-    b = SR_FIXED_MUL(b, z);
-
-    *color_buffer = sr_pack_pixel_fixed(r, g, b);
-}
-
-static SR_ALWAYS_INLINE void color_zrgbuv(sr_pixel_t* color_buffer, depth_t* z_buffer, const mesh_3d_texture_t* map, const sr_fixed_t* a, bool test, bool write)
-{
-    // a[0] is the interpolated 1/z, scaled by MESH_3D_ONE_OVER_Z_SHIFT.
-    sr_fixed_t one_over_z = *a++;
-    if (!depth_pass(z_buffer, one_over_z, test, write))
-    {
-        return;
-    }
-
-    sr_fixed_t r = *a++;
-    sr_fixed_t g = *a++;
-    sr_fixed_t b = *a++;
-    sr_fixed_t u = *a++;
-    sr_fixed_t v = *a;
-
-    // a[1..5] are interpolated attribute/z; the perspective-correct attribute is
-    // (attribute/z) * z. This is the only per-pixel division, and only pixels that pass
-    // the depth test pay it.
-    // u/z and v/z are scaled like 1/z, so remove the scale after the multiply.
-    // 1/z is positive for anything in front of the eye; keep a stray 0 from dividing.
-    if (one_over_z < 1) { one_over_z = 1; }
-    sr_fixed_t z = SR_FIXED_DIV(SR_INT32_TO_FIXED(1 << MESH_3D_ONE_OVER_Z_SHIFT), one_over_z);
-    r = SR_FIXED_MUL(r, z);
-    g = SR_FIXED_MUL(g, z);
-    b = SR_FIXED_MUL(b, z);
-    u = SR_FIXED_MUL(u, z) >> MESH_3D_ONE_OVER_Z_SHIFT;
-    v = SR_FIXED_MUL(v, z) >> MESH_3D_ONE_OVER_Z_SHIFT;
-
-    *color_buffer = modulate_pixel(r, g, b, sample(map, u, v), true);
-}
-
-// As color_zrgbuv, with s (a[4]) times the specular colour added after the texel.
-static SR_ALWAYS_INLINE void color_zrgbsuv(sr_pixel_t* color_buffer, depth_t* z_buffer, const mesh_3d_texture_t* map, const sr_fixed_t* a, int32_t specular_r, int32_t specular_g, int32_t specular_b, bool test, bool write)
-{
-    sr_fixed_t one_over_z = *a++;
-    if (!depth_pass(z_buffer, one_over_z, test, write))
-    {
-        return;
-    }
-
-    sr_fixed_t r = *a++;
-    sr_fixed_t g = *a++;
-    sr_fixed_t b = *a++;
-    sr_fixed_t s = *a++;
-    sr_fixed_t u = *a++;
-    sr_fixed_t v = *a;
-
-    if (one_over_z < 1) { one_over_z = 1; }
-    sr_fixed_t z = SR_FIXED_DIV(SR_INT32_TO_FIXED(1 << MESH_3D_ONE_OVER_Z_SHIFT), one_over_z);
-    r = SR_FIXED_MUL(r, z);
-    g = SR_FIXED_MUL(g, z);
-    b = SR_FIXED_MUL(b, z);
-    s = SR_FIXED_MUL(s, z);
-    u = SR_FIXED_MUL(u, z) >> MESH_3D_ONE_OVER_Z_SHIFT;
-    v = SR_FIXED_MUL(v, z) >> MESH_3D_ONE_OVER_Z_SHIFT;
-
-    *color_buffer = modulate_pixel_add(r, g, b, sample(map, u, v), s * specular_r, s * specular_g, s * specular_b);
-}
-
-static SR_ALWAYS_INLINE void color_zuv(sr_pixel_t* color_buffer, depth_t* z_buffer, const mesh_3d_texture_t* map, const sr_fixed_t* a, bool test, bool write)
-{
-    // a[0] is the interpolated 1/z, scaled by MESH_3D_ONE_OVER_Z_SHIFT.
-    sr_fixed_t one_over_z = *a++;
-    if (!depth_pass(z_buffer, one_over_z, test, write))
-    {
-        return;
-    }
-
-    sr_fixed_t u = *a++;
-    sr_fixed_t v = *a;
-
-    // As in color_zrgbuv, for the texture coordinate alone.
-    if (one_over_z < 1) { one_over_z = 1; }
-    sr_fixed_t z = SR_FIXED_DIV(SR_INT32_TO_FIXED(1 << MESH_3D_ONE_OVER_Z_SHIFT), one_over_z);
-    u = SR_FIXED_MUL(u, z) >> MESH_3D_ONE_OVER_Z_SHIFT;
-    v = SR_FIXED_MUL(v, z) >> MESH_3D_ONE_OVER_Z_SHIFT;
-
-    *color_buffer = sample(map, u, v);
-}
-
-// The pixels [x0, x0 + count) of a span, which starts skip pixels before x0 (the
-// attributes in a are the span's start's). A pixel loop for each combination of textured,
-// flat, specular (a textured material's, added after the texel, specular_color times s),
-// perspective (the colour and texture coordinate interpolated divided by z, and multiplied
-// by z per pixel; or affine, stepped as they are), depth test and depth write, all
-// constants where it is inlined. A flat triangle's
-// colour is the same at every pixel (its vertices all have it, not divided by z, so its
-// gradients are 0): it is read once per span and neither stepped nor corrected for
-// perspective. With shade false (the depth stage of MESH_3D_PROFILE) only the depth is
-// tested and/or written, and the pixels that pass are counted.
-static SR_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, depth_t* z_buffer, int32_t count, int32_t skip, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, const material_t* material, const int32_t* specular_color, bool textured, bool replace, bool flat, bool specular, bool perspective, bool test, bool write, bool shade)
+// The count pixels of a span from color_buffer, which starts skip pixels before them (the
+// attributes in a are the span's start's), with every attribute stepped linearly (affine). A
+// pixel loop for each combination of textured, flat, specular (a textured material's, added
+// after the texel, specular_color times s), depth test and depth write, all constants where
+// it is inlined. A flat triangle's colour is the same at every pixel (its vertices all have
+// it, not divided by z, so its gradients are 0): it is read once per span and not stepped.
+// With shade false (the depth stage of MESH_3D_PROFILE) only the depth is tested and/or
+// written, and the pixels that pass are counted.
+static SR_ALWAYS_INLINE void interpolate_pixels_affine(sr_pixel_t* color_buffer, depth_t* z_buffer, int32_t count, int32_t skip, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, const material_t* material, const int32_t* specular_color, bool textured, bool replace, bool flat, bool specular, bool test, bool write, bool shade)
 {
     assert(count > 0);
     assert(skip >= 0);
@@ -1286,75 +1183,63 @@ static SR_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, depth_
         assert(material->diffuse_map != NULL);
         const mesh_3d_texture_t map = texture_of(material);
 
-        if (perspective)
+        // The cheapest pixels: u and v step linearly, so take them to texels once per
+        // span instead of at every pixel, which gives the same texels ((u + i du) w is
+        // u w + i du w), and step them in locals. 1/z is stepped only for the depth
+        // test or write; with neither, the compiler drops it.
+        SR_UNUSED(n);
+        sr_fixed_t one_over_z = MESH_3D_START(0);
+        uint32_t x = (uint32_t)MESH_3D_START(1) * (uint32_t)map.width;
+        uint32_t y = (uint32_t)MESH_3D_START(2) * (uint32_t)map.height;
+        const uint32_t one_over_z_step = (uint32_t)a_step[0];
+        const uint32_t x_step = (uint32_t)a_step[1] * (uint32_t)map.width;
+        const uint32_t y_step = (uint32_t)a_step[2] * (uint32_t)map.height;
+        // A repeated axis starts in its first tile (the same texels, its size being a power
+        // of two), so that a span inside one tile needs no wrapping either.
+        if (map.wrap_x != 0) { x &= map.wrap_x; }
+        if (map.wrap_y != 0) { y &= map.wrap_y; }
+
+        // When x and y are inside the map at both ends of the span, no pixel needs clamping or
+        // wrapping.
+        if (MESH_3D_TEXELS_WITHIN())
         {
-            sr_fixed_t a_[] = { MESH_3D_START(0), MESH_3D_START(1), MESH_3D_START(2) };
-            for (int32_t i = 0; i < count; ++i)
+            for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
             {
-                color_zuv(color_buffer++, z_buffer++, &map, a_, test, write);
-                sr_attributes_step3(n, a_, a_step);
+                if (depth_pass(z_buffer, one_over_z, test, write))
+                {
+                    *color_buffer = texel_at(&map, x, y);
+                }
+                one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step);
+                x += x_step;
+                y += y_step;
+            }
+        }
+        else if (map.wrap_x != 0 && span_within((sr_fixed_t)y, (sr_fixed_t)y_step, count, ((uint32_t)map.height << SR_FIXED_SHIFT) - 1))
+        {
+            // Only u leaves the tile it starts in (as along a run of repeated tiles), and it
+            // repeats: a mask instead of clamping.
+            for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
+            {
+                if (depth_pass(z_buffer, one_over_z, test, write))
+                {
+                    *color_buffer = texel_at(&map, x & map.wrap_x, y);
+                }
+                one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step);
+                x += x_step;
+                y += y_step;
             }
         }
         else
         {
-            // The cheapest pixels: u and v step linearly, so take them to texels once per
-            // span instead of at every pixel, which gives the same texels ((u + i du) w is
-            // u w + i du w), and step them in locals. 1/z is stepped only for the depth
-            // test or write; with neither, the compiler drops it.
-            SR_UNUSED(n);
-            sr_fixed_t one_over_z = MESH_3D_START(0);
-            uint32_t x = (uint32_t)MESH_3D_START(1) * (uint32_t)map.width;
-            uint32_t y = (uint32_t)MESH_3D_START(2) * (uint32_t)map.height;
-            const uint32_t one_over_z_step = (uint32_t)a_step[0];
-            const uint32_t x_step = (uint32_t)a_step[1] * (uint32_t)map.width;
-            const uint32_t y_step = (uint32_t)a_step[2] * (uint32_t)map.height;
-            // A repeated axis starts in its first tile (the same texels, its size being a power
-            // of two), so that a span inside one tile needs no wrapping either.
-            if (map.wrap_x != 0) { x &= map.wrap_x; }
-            if (map.wrap_y != 0) { y &= map.wrap_y; }
-
-            // When x and y are inside the map at both ends of the span, no pixel needs clamping or
-            // wrapping.
-            if (MESH_3D_TEXELS_WITHIN())
+            for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
             {
-                for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
+                if (depth_pass(z_buffer, one_over_z, test, write))
                 {
-                    if (depth_pass(z_buffer, one_over_z, test, write))
-                    {
-                        *color_buffer = texel_at(&map, x, y);
-                    }
-                    one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step);
-                    x += x_step;
-                    y += y_step;
+                    *color_buffer = sample_texels(&map, (sr_fixed_t)x, (sr_fixed_t)y);
                 }
-            }
-            else if (map.wrap_x != 0 && span_within((sr_fixed_t)y, (sr_fixed_t)y_step, count, ((uint32_t)map.height << SR_FIXED_SHIFT) - 1))
-            {
-                // Only u leaves the tile it starts in (as along a run of repeated tiles), and it
-                // repeats: a mask instead of clamping.
-                for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
-                {
-                    if (depth_pass(z_buffer, one_over_z, test, write))
-                    {
-                        *color_buffer = texel_at(&map, x & map.wrap_x, y);
-                    }
-                    one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step);
-                    x += x_step;
-                    y += y_step;
-                }
-            }
-            else
-            {
-                for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
-                {
-                    if (depth_pass(z_buffer, one_over_z, test, write))
-                    {
-                        *color_buffer = sample_texels(&map, (sr_fixed_t)x, (sr_fixed_t)y);
-                    }
-                    one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step);
-                    x += x_step;
-                    y += y_step;
-                }
+                one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step);
+                x += x_step;
+                y += y_step;
             }
         }
     }
@@ -1363,142 +1248,62 @@ static SR_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, depth_
         // 1/z, r, g, b, s, u, v: the lit colour modulated by the texel, then s times the
         // specular colour added (as OpenGL's GL_SEPARATE_SPECULAR_COLOR does), so that the
         // texel doesn't darken the highlight. A flat triangle's colour and s are the same at
-        // every pixel: read once per span, and neither stepped nor corrected for perspective.
+        // every pixel: read once per span, and not stepped.
         assert(n >= 7);
         assert(material->diffuse_map != NULL);
         const mesh_3d_texture_t map = texture_of(material);
         const int32_t specular_r = specular_color[0];
         const int32_t specular_g = specular_color[1];
         const int32_t specular_b = specular_color[2];
-        if (perspective)
+        // As the textured spans below, with s stepped too.
+        SR_UNUSED(n);
+        sr_fixed_t one_over_z = MESH_3D_START(0);
+        sr_fixed_t r = flat ? a[1] : MESH_3D_START(1);
+        sr_fixed_t g = flat ? a[2] : MESH_3D_START(2);
+        sr_fixed_t b = flat ? a[3] : MESH_3D_START(3);
+        sr_fixed_t s = flat ? a[4] : MESH_3D_START(4);
+        uint32_t x = (uint32_t)MESH_3D_START(5) * (uint32_t)map.width;
+        uint32_t y = (uint32_t)MESH_3D_START(6) * (uint32_t)map.height;
+        const uint32_t one_over_z_step = (uint32_t)a_step[0];
+        const uint32_t r_step = flat ? 0 : (uint32_t)a_step[1];
+        const uint32_t g_step = flat ? 0 : (uint32_t)a_step[2];
+        const uint32_t b_step = flat ? 0 : (uint32_t)a_step[3];
+        const uint32_t s_step = flat ? 0 : (uint32_t)a_step[4];
+        const uint32_t x_step = (uint32_t)a_step[5] * (uint32_t)map.width;
+        const uint32_t y_step = (uint32_t)a_step[6] * (uint32_t)map.height;
+        if (map.wrap_x != 0) { x &= map.wrap_x; }
+        if (map.wrap_y != 0) { y &= map.wrap_y; }
+        #define MESH_3D_STEP() \
+            one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step); \
+            r = (sr_fixed_t)((uint32_t)r + r_step); \
+            g = (sr_fixed_t)((uint32_t)g + g_step); \
+            b = (sr_fixed_t)((uint32_t)b + b_step); \
+            s = (sr_fixed_t)((uint32_t)s + s_step); \
+            x += x_step; \
+            y += y_step
+        if (MESH_3D_TEXELS_WITHIN())
         {
-            if (flat)
+            for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
             {
-                // Only 1/z, u and v are stepped and corrected, as for the flat textured spans
-                // below; the specular term is worked out once.
-                SR_UNUSED(n);
-                const sr_fixed_t r = a[1];
-                const sr_fixed_t g = a[2];
-                const sr_fixed_t b = a[3];
-                const int32_t add_r = a[4] * specular_r;
-                const int32_t add_g = a[4] * specular_g;
-                const int32_t add_b = a[4] * specular_b;
-                sr_fixed_t one_over_z = MESH_3D_START(0);
-                sr_fixed_t u_over_z = MESH_3D_START(5);
-                sr_fixed_t v_over_z = MESH_3D_START(6);
-                const uint32_t one_over_z_step = (uint32_t)a_step[0];
-                const uint32_t u_step = (uint32_t)a_step[5];
-                const uint32_t v_step = (uint32_t)a_step[6];
-                for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
+                if (depth_pass(z_buffer, one_over_z, test, write))
                 {
-                    if (depth_pass(z_buffer, one_over_z, test, write))
-                    {
-                        const sr_fixed_t w = one_over_z < 1 ? 1 : one_over_z;
-                        const sr_fixed_t z = SR_FIXED_DIV(SR_INT32_TO_FIXED(1 << MESH_3D_ONE_OVER_Z_SHIFT), w);
-                        const sr_fixed_t u = SR_FIXED_MUL(u_over_z, z) >> MESH_3D_ONE_OVER_Z_SHIFT;
-                        const sr_fixed_t v = SR_FIXED_MUL(v_over_z, z) >> MESH_3D_ONE_OVER_Z_SHIFT;
-                        *color_buffer = modulate_pixel_add(r, g, b, sample(&map, u, v), add_r, add_g, add_b);
-                    }
-                    one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step);
-                    u_over_z = (sr_fixed_t)((uint32_t)u_over_z + u_step);
-                    v_over_z = (sr_fixed_t)((uint32_t)v_over_z + v_step);
+                    *color_buffer = modulate_pixel_add(r, g, b, texel_at(&map, x, y), s * specular_r, s * specular_g, s * specular_b);
                 }
-            }
-            else
-            {
-                sr_fixed_t a_[] = { MESH_3D_START(0), MESH_3D_START(1), MESH_3D_START(2), MESH_3D_START(3), MESH_3D_START(4), MESH_3D_START(5), MESH_3D_START(6) };
-                for (int32_t i = 0; i < count; ++i)
-                {
-                    color_zrgbsuv(color_buffer++, z_buffer++, &map, a_, specular_r, specular_g, specular_b, test, write);
-                    sr_attributes_step7(n, a_, a_step);
-                }
+                MESH_3D_STEP();
             }
         }
         else
         {
-            // As the textured spans below, with s stepped too.
-            SR_UNUSED(n);
-            sr_fixed_t one_over_z = MESH_3D_START(0);
-            sr_fixed_t r = flat ? a[1] : MESH_3D_START(1);
-            sr_fixed_t g = flat ? a[2] : MESH_3D_START(2);
-            sr_fixed_t b = flat ? a[3] : MESH_3D_START(3);
-            sr_fixed_t s = flat ? a[4] : MESH_3D_START(4);
-            uint32_t x = (uint32_t)MESH_3D_START(5) * (uint32_t)map.width;
-            uint32_t y = (uint32_t)MESH_3D_START(6) * (uint32_t)map.height;
-            const uint32_t one_over_z_step = (uint32_t)a_step[0];
-            const uint32_t r_step = flat ? 0 : (uint32_t)a_step[1];
-            const uint32_t g_step = flat ? 0 : (uint32_t)a_step[2];
-            const uint32_t b_step = flat ? 0 : (uint32_t)a_step[3];
-            const uint32_t s_step = flat ? 0 : (uint32_t)a_step[4];
-            const uint32_t x_step = (uint32_t)a_step[5] * (uint32_t)map.width;
-            const uint32_t y_step = (uint32_t)a_step[6] * (uint32_t)map.height;
-            if (map.wrap_x != 0) { x &= map.wrap_x; }
-            if (map.wrap_y != 0) { y &= map.wrap_y; }
-            #define MESH_3D_STEP() \
-                one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step); \
-                r = (sr_fixed_t)((uint32_t)r + r_step); \
-                g = (sr_fixed_t)((uint32_t)g + g_step); \
-                b = (sr_fixed_t)((uint32_t)b + b_step); \
-                s = (sr_fixed_t)((uint32_t)s + s_step); \
-                x += x_step; \
-                y += y_step
-            if (MESH_3D_TEXELS_WITHIN())
+            for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
             {
-                for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
+                if (depth_pass(z_buffer, one_over_z, test, write))
                 {
-                    if (depth_pass(z_buffer, one_over_z, test, write))
-                    {
-                        *color_buffer = modulate_pixel_add(r, g, b, texel_at(&map, x, y), s * specular_r, s * specular_g, s * specular_b);
-                    }
-                    MESH_3D_STEP();
+                    *color_buffer = modulate_pixel_add(r, g, b, sample_texels(&map, (sr_fixed_t)x, (sr_fixed_t)y), s * specular_r, s * specular_g, s * specular_b);
                 }
+                MESH_3D_STEP();
             }
-            else
-            {
-                for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
-                {
-                    if (depth_pass(z_buffer, one_over_z, test, write))
-                    {
-                        *color_buffer = modulate_pixel_add(r, g, b, sample_texels(&map, (sr_fixed_t)x, (sr_fixed_t)y), s * specular_r, s * specular_g, s * specular_b);
-                    }
-                    MESH_3D_STEP();
-                }
-            }
-            #undef MESH_3D_STEP
         }
-    }
-    else if (textured && flat && perspective)
-    {
-        // 1/z, r, g, b (the same at every pixel), u, v: only 1/z, u and v are stepped and
-        // corrected. (Affine, the smooth loops below do it, with the colour's steps 0.)
-        assert(n >= 6);
-        assert(material->diffuse_map != NULL);
-        SR_UNUSED(n);
-        const mesh_3d_texture_t map = texture_of(material);
-        const sr_fixed_t r = a[1];
-        const sr_fixed_t g = a[2];
-        const sr_fixed_t b = a[3];
-        sr_fixed_t one_over_z = MESH_3D_START(0);
-        sr_fixed_t u_over_z = MESH_3D_START(4);
-        sr_fixed_t v_over_z = MESH_3D_START(5);
-        const uint32_t one_over_z_step = (uint32_t)a_step[0];
-        const uint32_t u_step = (uint32_t)a_step[4];
-        const uint32_t v_step = (uint32_t)a_step[5];
-        for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
-        {
-            if (depth_pass(z_buffer, one_over_z, test, write))
-            {
-                // As color_zuv does.
-                const sr_fixed_t w = one_over_z < 1 ? 1 : one_over_z;
-                const sr_fixed_t z = SR_FIXED_DIV(SR_INT32_TO_FIXED(1 << MESH_3D_ONE_OVER_Z_SHIFT), w);
-                const sr_fixed_t u = SR_FIXED_MUL(u_over_z, z) >> MESH_3D_ONE_OVER_Z_SHIFT;
-                const sr_fixed_t v = SR_FIXED_MUL(v_over_z, z) >> MESH_3D_ONE_OVER_Z_SHIFT;
-                *color_buffer = modulate_pixel(r, g, b, sample(&map, u, v), true);
-            }
-            one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step);
-            u_over_z = (sr_fixed_t)((uint32_t)u_over_z + u_step);
-            v_over_z = (sr_fixed_t)((uint32_t)v_over_z + v_step);
-        }
+        #undef MESH_3D_STEP
     }
     else if (textured)
     {
@@ -1507,68 +1312,56 @@ static SR_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, depth_
         assert(material->diffuse_map != NULL);
         const mesh_3d_texture_t map = texture_of(material);
 
-        if (perspective)
+        // As for the unlit spans, with the colour stepped in locals too. The colour is linear
+        // along the span as well, so when it is within 0 to 255 at both ends it is at every
+        // pixel, and modulating needs no clamping either. A flat triangle's colour isn't
+        // stepped at all.
+        SR_UNUSED(n);
+        sr_fixed_t one_over_z = MESH_3D_START(0);
+        sr_fixed_t r = flat ? a[1] : MESH_3D_START(1);
+        sr_fixed_t g = flat ? a[2] : MESH_3D_START(2);
+        sr_fixed_t b = flat ? a[3] : MESH_3D_START(3);
+        uint32_t x = (uint32_t)MESH_3D_START(4) * (uint32_t)map.width;
+        uint32_t y = (uint32_t)MESH_3D_START(5) * (uint32_t)map.height;
+        const uint32_t one_over_z_step = (uint32_t)a_step[0];
+        const uint32_t r_step = flat ? 0 : (uint32_t)a_step[1];
+        const uint32_t g_step = flat ? 0 : (uint32_t)a_step[2];
+        const uint32_t b_step = flat ? 0 : (uint32_t)a_step[3];
+        const uint32_t x_step = (uint32_t)a_step[4] * (uint32_t)map.width;
+        const uint32_t y_step = (uint32_t)a_step[5] * (uint32_t)map.height;
+        // As for the unlit spans.
+        if (map.wrap_x != 0) { x &= map.wrap_x; }
+        if (map.wrap_y != 0) { y &= map.wrap_y; }
+        #define MESH_3D_STEP() \
+            one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step); \
+            r = (sr_fixed_t)((uint32_t)r + r_step); \
+            g = (sr_fixed_t)((uint32_t)g + g_step); \
+            b = (sr_fixed_t)((uint32_t)b + b_step); \
+            x += x_step; \
+            y += y_step
+        if (MESH_3D_COLOR_WITHIN() && MESH_3D_TEXELS_WITHIN())
         {
-            sr_fixed_t a_[] = { MESH_3D_START(0), MESH_3D_START(1), MESH_3D_START(2), MESH_3D_START(3), MESH_3D_START(4), MESH_3D_START(5) };
-            for (int32_t i = 0; i < count; ++i)
+            for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
             {
-                color_zrgbuv(color_buffer++, z_buffer++, &map, a_, test, write);
-                sr_attributes_step6(n, a_, a_step);
+                if (depth_pass(z_buffer, one_over_z, test, write))
+                {
+                    *color_buffer = modulate_pixel(r, g, b, texel_at(&map, x, y), false);
+                }
+                MESH_3D_STEP();
             }
         }
         else
         {
-            // As for the unlit spans, with the colour stepped in locals too. The colour is linear
-            // along the span as well, so when it is within 0 to 255 at both ends it is at every
-            // pixel, and modulating needs no clamping either. A flat triangle's colour isn't
-            // stepped at all.
-            SR_UNUSED(n);
-            sr_fixed_t one_over_z = MESH_3D_START(0);
-            sr_fixed_t r = flat ? a[1] : MESH_3D_START(1);
-            sr_fixed_t g = flat ? a[2] : MESH_3D_START(2);
-            sr_fixed_t b = flat ? a[3] : MESH_3D_START(3);
-            uint32_t x = (uint32_t)MESH_3D_START(4) * (uint32_t)map.width;
-            uint32_t y = (uint32_t)MESH_3D_START(5) * (uint32_t)map.height;
-            const uint32_t one_over_z_step = (uint32_t)a_step[0];
-            const uint32_t r_step = flat ? 0 : (uint32_t)a_step[1];
-            const uint32_t g_step = flat ? 0 : (uint32_t)a_step[2];
-            const uint32_t b_step = flat ? 0 : (uint32_t)a_step[3];
-            const uint32_t x_step = (uint32_t)a_step[4] * (uint32_t)map.width;
-            const uint32_t y_step = (uint32_t)a_step[5] * (uint32_t)map.height;
-            // As for the unlit spans.
-            if (map.wrap_x != 0) { x &= map.wrap_x; }
-            if (map.wrap_y != 0) { y &= map.wrap_y; }
-            #define MESH_3D_STEP() \
-                one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step); \
-                r = (sr_fixed_t)((uint32_t)r + r_step); \
-                g = (sr_fixed_t)((uint32_t)g + g_step); \
-                b = (sr_fixed_t)((uint32_t)b + b_step); \
-                x += x_step; \
-                y += y_step
-            if (MESH_3D_COLOR_WITHIN() && MESH_3D_TEXELS_WITHIN())
+            for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
             {
-                for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
+                if (depth_pass(z_buffer, one_over_z, test, write))
                 {
-                    if (depth_pass(z_buffer, one_over_z, test, write))
-                    {
-                        *color_buffer = modulate_pixel(r, g, b, texel_at(&map, x, y), false);
-                    }
-                    MESH_3D_STEP();
+                    *color_buffer = modulate_pixel(r, g, b, sample_texels(&map, (sr_fixed_t)x, (sr_fixed_t)y), true);
                 }
+                MESH_3D_STEP();
             }
-            else
-            {
-                for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
-                {
-                    if (depth_pass(z_buffer, one_over_z, test, write))
-                    {
-                        *color_buffer = modulate_pixel(r, g, b, sample_texels(&map, (sr_fixed_t)x, (sr_fixed_t)y), true);
-                    }
-                    MESH_3D_STEP();
-                }
-            }
-            #undef MESH_3D_STEP
         }
+        #undef MESH_3D_STEP
     }
     else if (flat)
     {
@@ -1591,73 +1384,153 @@ static SR_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, depth_
     {
         // 1/z, r, g, b
         assert(n >= 4);
-        if (perspective)
+        // The colour stepped in locals, and packed with no clamping when it is within 0 to
+        // 255 at both ends of the span.
+        SR_UNUSED(n);
+        sr_fixed_t one_over_z = MESH_3D_START(0);
+        sr_fixed_t r = MESH_3D_START(1);
+        sr_fixed_t g = MESH_3D_START(2);
+        sr_fixed_t b = MESH_3D_START(3);
+        const uint32_t one_over_z_step = (uint32_t)a_step[0];
+        const uint32_t r_step = (uint32_t)a_step[1];
+        const uint32_t g_step = (uint32_t)a_step[2];
+        const uint32_t b_step = (uint32_t)a_step[3];
+        #define MESH_3D_STEP() \
+            one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step); \
+            r = (sr_fixed_t)((uint32_t)r + r_step); \
+            g = (sr_fixed_t)((uint32_t)g + g_step); \
+            b = (sr_fixed_t)((uint32_t)b + b_step)
+        if (MESH_3D_COLOR_WITHIN())
         {
-            sr_fixed_t a_[] = { MESH_3D_START(0), MESH_3D_START(1), MESH_3D_START(2), MESH_3D_START(3) };
-            for (int32_t i = 0; i < count; ++i)
+            for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
             {
-                color_zrgb(color_buffer++, z_buffer++, material, a_, test, write);
-                sr_attributes_step4(n, a_, a_step);
+                if (depth_pass(z_buffer, one_over_z, test, write))
+                {
+                    *color_buffer = pack_pixel(r, g, b, false, false);
+                }
+                MESH_3D_STEP();
+            }
+        }
+        else if (span_nonnegative(r, (sr_fixed_t)r_step, count) && span_nonnegative(g, (sr_fixed_t)g_step, count) && span_nonnegative(b, (sr_fixed_t)b_step, count))
+        {
+            // Over 255 somewhere (where the lighting saturates), but never below 0.
+            for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
+            {
+                if (depth_pass(z_buffer, one_over_z, test, write))
+                {
+                    *color_buffer = pack_pixel(r, g, b, true, false);
+                }
+                MESH_3D_STEP();
             }
         }
         else
         {
-            // The colour stepped in locals, and packed with no clamping when it is within 0 to
-            // 255 at both ends of the span.
-            SR_UNUSED(n);
-            sr_fixed_t one_over_z = MESH_3D_START(0);
-            sr_fixed_t r = MESH_3D_START(1);
-            sr_fixed_t g = MESH_3D_START(2);
-            sr_fixed_t b = MESH_3D_START(3);
-            const uint32_t one_over_z_step = (uint32_t)a_step[0];
-            const uint32_t r_step = (uint32_t)a_step[1];
-            const uint32_t g_step = (uint32_t)a_step[2];
-            const uint32_t b_step = (uint32_t)a_step[3];
-            #define MESH_3D_STEP() \
-                one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step); \
-                r = (sr_fixed_t)((uint32_t)r + r_step); \
-                g = (sr_fixed_t)((uint32_t)g + g_step); \
-                b = (sr_fixed_t)((uint32_t)b + b_step)
-            if (MESH_3D_COLOR_WITHIN())
+            for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
             {
-                for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
+                if (depth_pass(z_buffer, one_over_z, test, write))
                 {
-                    if (depth_pass(z_buffer, one_over_z, test, write))
-                    {
-                        *color_buffer = pack_pixel(r, g, b, false, false);
-                    }
-                    MESH_3D_STEP();
+                    *color_buffer = pack_pixel(r, g, b, true, true);
                 }
+                MESH_3D_STEP();
             }
-            else if (span_nonnegative(r, (sr_fixed_t)r_step, count) && span_nonnegative(g, (sr_fixed_t)g_step, count) && span_nonnegative(b, (sr_fixed_t)b_step, count))
-            {
-                // Over 255 somewhere (where the lighting saturates), but never below 0.
-                for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
-                {
-                    if (depth_pass(z_buffer, one_over_z, test, write))
-                    {
-                        *color_buffer = pack_pixel(r, g, b, true, false);
-                    }
-                    MESH_3D_STEP();
-                }
-            }
-            else
-            {
-                for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
-                {
-                    if (depth_pass(z_buffer, one_over_z, test, write))
-                    {
-                        *color_buffer = pack_pixel(r, g, b, true, true);
-                    }
-                    MESH_3D_STEP();
-                }
-            }
-            #undef MESH_3D_STEP
         }
+        #undef MESH_3D_STEP
     }
     #undef MESH_3D_START
     #undef MESH_3D_TEXELS_WITHIN
     #undef MESH_3D_COLOR_WITHIN
+}
+
+#if (MESH_3D_PERSPECTIVE_STEP & (MESH_3D_PERSPECTIVE_STEP - 1)) != 0 || MESH_3D_PERSPECTIVE_STEP < 1
+#error "MESH_3D_PERSPECTIVE_STEP must be a power of two"
+#endif
+
+// The perspective-correct values from values interpolated divided by z (values[0] is 1/z,
+// scaled by MESH_3D_ONE_OVER_Z_SHIFT): from first, each times z; from first_texcoord, u/z and
+// v/z, scaled like 1/z, have the scale removed too.
+static SR_ALWAYS_INLINE void correct_perspective(sr_fixed_t* corrected, const sr_fixed_t* values, uint32_t first, uint32_t first_texcoord, uint32_t count)
+{
+    // z = 2^(SR_FIXED_SHIFT * 2 + MESH_3D_ONE_OVER_Z_SHIFT) / (1/z), with a 32-bit division
+    // (the ESP32's is an instruction; a 64-bit one is a library call several times as long):
+    // 2^31 over 1/z's top 16 bits, which keeps z to about 1 part in 2^14, then shifted into
+    // place. 1/z is positive for anything in front of the eye; keep a stray 0 from dividing.
+    const uint32_t one_over_z = values[0] < 1 ? 1u : (uint32_t)values[0];
+    const int32_t bits = 32 - (int32_t)SR_CLZ32(one_over_z);
+    const int32_t cut = bits > 16 ? bits - 16 : 0;
+    const uint32_t quotient = ((uint32_t)1 << 31) / (one_over_z >> cut);
+    const int32_t shift = SR_FIXED_SHIFT * 2 + MESH_3D_ONE_OVER_Z_SHIFT - 31 - cut;
+    // Saturated where z wouldn't fit (1/z under 2^(shift + 1), far beyond any far plane).
+    const sr_fixed_t z = shift < 0 ? (sr_fixed_t)(quotient >> -shift) :
+        quotient >= ((uint32_t)1 << (31 - shift)) ? SR_FIXED_MAX : (sr_fixed_t)(quotient << shift);
+    for (uint32_t i = first; i < count; ++i)
+    {
+        const sr_fixed_t value = SR_FIXED_MUL(values[i], z);
+        corrected[i] = i < first_texcoord ? value : value >> MESH_3D_ONE_OVER_Z_SHIFT;
+    }
+}
+
+// The pixels [x, x + count) of a span, which starts skip pixels before x (the attributes in a
+// are the span's start's). With perspective, a's colour and texture coordinate are divided by
+// z: they are corrected at the ends of runs of MESH_3D_PERSPECTIVE_STEP pixels, aligned to
+// x, and each run drawn by the affine loops, stepping linearly between its ends. 1/z steps
+// as it does across the span, so depth is exact. A flat untextured triangle has nothing to
+// correct.
+static SR_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, depth_t* z_buffer, int32_t x, int32_t count, int32_t skip, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, const material_t* material, const int32_t* specular_color, bool textured, bool replace, bool flat, bool specular, bool perspective, bool test, bool write, bool shade)
+{
+    if (!perspective || !shade || (flat && !textured))
+    {
+        SR_UNUSED(x);
+        interpolate_pixels_affine(color_buffer, z_buffer, count, skip, n, a, a_step, material, specular_color, textured, replace, flat, specular, test, write, shade);
+        return;
+    }
+
+    // 1/z; the colour (r, g, b, and s with specular) unless replace; u, v if textured. A flat
+    // triangle's colour isn't divided by z, and isn't stepped.
+    const uint32_t values = replace ? 3u : specular ? 7u : textured ? 6u : 4u;
+    const uint32_t first_divided = flat ? (specular ? 5u : 4u) : 1u;
+    const uint32_t first_texcoord = textured ? values - 2u : values;
+    assert(n >= values);
+    sr_fixed_t start[MESH_3D_VERTEX_SIZE_MAX - 2];      // At the run's first pixel, divided by z.
+    sr_fixed_t corrected[MESH_3D_VERTEX_SIZE_MAX - 2];  // The same, corrected.
+    sr_fixed_t end[MESH_3D_VERTEX_SIZE_MAX - 2];        // At the pixel after the run, divided by z,
+    sr_fixed_t end_corrected[MESH_3D_VERTEX_SIZE_MAX - 2]; // and corrected.
+    sr_fixed_t run[MESH_3D_VERTEX_SIZE_MAX - 2];        // The run's attributes for the affine loops,
+    sr_fixed_t run_step[MESH_3D_VERTEX_SIZE_MAX - 2];   // and their steps.
+    for (uint32_t i = 0; i < values; ++i)
+    {
+        start[i] = (sr_fixed_t)((uint32_t)a[i] + (uint32_t)skip * (uint32_t)a_step[i]);
+        run[i] = a[i];
+        run_step[i] = 0;
+    }
+    run_step[0] = a_step[0];
+    correct_perspective(corrected, start, first_divided, first_texcoord, values);
+
+    int32_t done = 0;
+    while (done < count)
+    {
+        int32_t length = MESH_3D_PERSPECTIVE_STEP - ((x + done) & (MESH_3D_PERSPECTIVE_STEP - 1));
+        if (length > count - done) { length = count - done; }
+        for (uint32_t i = 0; i < values; ++i)
+        {
+            end[i] = (sr_fixed_t)((uint32_t)start[i] + (uint32_t)length * (uint32_t)a_step[i]);
+        }
+        correct_perspective(end_corrected, end, first_divided, first_texcoord, values);
+        run[0] = start[0];
+        for (uint32_t i = first_divided; i < values; ++i)
+        {
+            const sr_fixed_t difference = end_corrected[i] - corrected[i];
+            run[i] = corrected[i];
+            // A whole run's divides by a constant power of two.
+            run_step[i] = length == MESH_3D_PERSPECTIVE_STEP ? difference / MESH_3D_PERSPECTIVE_STEP : difference / length;
+        }
+        interpolate_pixels_affine(color_buffer + done, z_buffer + done, length, 0, n, run, run_step, material, specular_color, textured, replace, flat, specular, test, write, true);
+        for (uint32_t i = 0; i < values; ++i)
+        {
+            start[i] = end[i];
+            corrected[i] = end_corrected[i];
+        }
+        done += length;
+    }
 }
 
 // A scanline of a material, textured or not, depth tested and/or written or not (all
@@ -1701,7 +1574,7 @@ static SR_ALWAYS_INLINE void interpolate_scanline_material(sr_backbuffer_t* back
 
     if (!test && !write)
     {
-        interpolate_pixels(color_buffer, depth, dx, 0, n, a, a_step, material, context->specular, textured, replace, flat, specular, perspective, false, false, shade);
+        interpolate_pixels(color_buffer, depth, x0, dx, 0, n, a, a_step, material, context->specular, textured, replace, flat, specular, perspective, false, false, shade);
         return;
     }
 
@@ -1714,11 +1587,11 @@ static SR_ALWAYS_INLINE void interpolate_scanline_material(sr_backbuffer_t* back
         {
             z_buffer_clear_segments(z_buffer, y, untouched);
         }
-        interpolate_pixels(color_buffer, depth, dx, 0, n, a, a_step, material, context->specular, textured, replace, flat, specular, perspective, test, true, shade);
+        interpolate_pixels(color_buffer, depth, x0, dx, 0, n, a, a_step, material, context->specular, textured, replace, flat, specular, perspective, test, true, shade);
     }
     else if (untouched == 0)
     {
-        interpolate_pixels(color_buffer, depth, dx, 0, n, a, a_step, material, context->specular, textured, replace, flat, specular, perspective, true, false, shade);
+        interpolate_pixels(color_buffer, depth, x0, dx, 0, n, a, a_step, material, context->specular, textured, replace, flat, specular, perspective, true, false, shade);
     }
     else if (untouched == touched)
     {
@@ -1726,7 +1599,7 @@ static SR_ALWAYS_INLINE void interpolate_scanline_material(sr_backbuffer_t* back
 #if MESH_3D_PROFILE_COUNTERS
         mesh_3d_profile_counters.untouched += (uint32_t)dx;
 #endif
-        interpolate_pixels(color_buffer, depth, dx, 0, n, a, a_step, material, context->specular, textured, replace, flat, specular, perspective, false, false, shade);
+        interpolate_pixels(color_buffer, depth, x0, dx, 0, n, a, a_step, material, context->specular, textured, replace, flat, specular, perspective, false, false, shade);
     }
     else
     {
@@ -1746,14 +1619,14 @@ static SR_ALWAYS_INLINE void interpolate_scanline_material(sr_backbuffer_t* back
             const int32_t skip = x - x0;
             if (in_cleared)
             {
-                interpolate_pixels(color_buffer + skip, depth + skip, end - x, skip, n, a, a_step, material, context->specular, textured, replace, flat, specular, perspective, true, false, shade);
+                interpolate_pixels(color_buffer + skip, depth + skip, x, end - x, skip, n, a, a_step, material, context->specular, textured, replace, flat, specular, perspective, true, false, shade);
             }
             else
             {
 #if MESH_3D_PROFILE_COUNTERS
                 mesh_3d_profile_counters.untouched += (uint32_t)(end - x);
 #endif
-                interpolate_pixels(color_buffer + skip, depth + skip, end - x, skip, n, a, a_step, material, context->specular, textured, replace, flat, specular, perspective, false, false, shade);
+                interpolate_pixels(color_buffer + skip, depth + skip, x, end - x, skip, n, a, a_step, material, context->specular, textured, replace, flat, specular, perspective, false, false, shade);
             }
             x = end;
         }
