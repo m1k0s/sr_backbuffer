@@ -45,7 +45,7 @@ Platforms and builds:
 - **TODO** Make every listed board work or drop it: `T-Display-S3` works; `Waveshare-S3-Touch-AMOLED-V1` works; `Waveshare-S3-Touch-AMOLED-V2` builds but hasn't been tried.
 - **TODO** Check the ESP32 loop task's stack high-water mark (see the stack section).
 - **TODO** Package the library for its users: a PlatformIO `library.json` (or Arduino `library.properties`), maybe an ESP-IDF component. Desktop users of single headers need nothing more.
-- **TODO** Continuous integration (GitHub Actions): the four desktop builds (Windows with clang-cl and cl) and every board, running the tests below.
+- **DONE** (be0695d) Continuous integration (GitHub Actions, `.github/workflows/build.yml`): Linux with `coverage.sh`, Windows with clang-cl and cl, and every board on each push; macOS when started by hand (its minutes count ten times on the free plan). The regression tests below join it when they exist.
 
 Tests, examples and documentation:
 
