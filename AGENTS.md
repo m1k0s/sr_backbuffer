@@ -48,15 +48,15 @@ same shared code behind a thin platform layer:
 
 ## Build and run
 
-The Xcode project and `platformio.ini` are the source of truth for sources, flags and defines.
+Every desktop builds and runs the same way (release by default; flags such as
+`-DTEST_NUKLEAR=1` go to the compiler, and a pixel format among them replaces the default),
+into `platforms/<name>/build/<configuration>/`:
 
 ```bash
-platforms/macos/build_debug.sh    # xcodebuild Debug  -> platforms/macos/build/Debug/backbuffer.app
-platforms/macos/build_release.sh  # xcodebuild Release
-platforms/macos/run_debug.sh      # build + open the app
-platforms/linux/build.sh [debug|release] [flags]     # on Linux -> platforms/linux/build/<configuration>/backbuffer
-platforms/linux/run.sh [debug|release] [flags]       # build (always) + run on $DISPLAY
-platforms\windows\build.bat [debug|release] [flags]  # on Windows (CC=cl for MSVC's cl)
+platforms/macos/build.sh [debug|release] [flags]     # xcodebuild
+platforms/macos/run.sh [debug|release] [flags]       # build (always) + open the app
+platforms/linux/build.sh [debug|release] [flags]     # on Linux; run.sh builds and runs on $DISPLAY
+platforms\windows\build.bat [debug|release] [flags]  # on Windows (CC=cl for MSVC's cl); run.bat
 ~/.platformio/penv/bin/pio run                       # every ESP32 env
 ~/.platformio/penv/bin/pio run -e T-Display-S3-AMOLED-touch   # one env (-t upload to flash)
 ```
@@ -81,12 +81,14 @@ platforms\windows\build.bat [debug|release] [flags]  # on Windows (CC=cl for MSV
   dir placed first. `sips -s format png` converts PPMs.
 - Performance is measured on the ESP32 (host timings vary by ~10% and don't reflect the Xtensa
   core): see `platforms/esp32/AGENTS.md`.
-- A new source file in `apps/demo/` is picked up by PlatformIO, `build.sh` and `build.bat`, but
-  goes into the Xcode target by hand (`platforms/macos/backbuffer.xcodeproj/project.pbxproj`,
-  repo-relative paths) and into `coverage.sh`. A new `lib/` folder goes into every build's
-  include paths and the `compile_flags.txt` files.
-- `compile_flags.txt` files are for clangd only (the root's covers shared and Mac code, each
-  platform folder has its own): keep their include paths and defines in step with the builds.
+- Every build takes whole folders, so a new source file in an existing folder needs no edit. A
+  new folder goes into `platforms/desktop/build_flags.txt` (the include paths and `-Wno-*` list
+  of `build.sh`, `build.bat` and `coverage.sh`), Xcode (a synchronised folder and its header
+  search path), `platformio.ini` and `compile_flags.txt`.
+- `compile_flags.txt` and `.clangd` (root only: a second `compile_flags.txt` confuses editors)
+  are for clangd in Zed and vim, set up for shared and Mac code. `.clangd` adds a single
+  header's `*_IMPLEMENTATION` while that header is edited; defining it for every file breaks
+  the files that include the header.
 
 ## Platform differences
 

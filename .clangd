@@ -1,0 +1,11 @@
+# clangd's settings beside compile_flags.txt (which holds the flags every file shares): a
+# single header is checked with its implementation, as C, only while that header is edited.
+If:
+  PathMatch: lib/backbuffer/sr_backbuffer\.h
+CompileFlags:
+  Add: [-xc, -std=c99, -DSR_BACKBUFFER_IMPLEMENTATION]
+---
+If:
+  PathMatch: lib/mesh_3d/mesh_3d\.h
+CompileFlags:
+  Add: [-xc, -std=c99, -DMESH_3D_IMPLEMENTATION]

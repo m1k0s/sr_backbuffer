@@ -1,0 +1,16 @@
+# The flags the desktop scripts share: platforms/linux/build.sh, platforms/windows/build.bat
+# and tools/coverage/coverage.sh. One flag a line; lines starting with # are comments. -I paths
+# are repo-relative. cl takes only the -I lines; gcc, clang and clang-cl take every line.
+# Xcode, PlatformIO and compile_flags.txt keep their own copies: change them with this file.
+-Iapps/demo
+-Iplatforms/common
+-Iplatforms/desktop
+-Ilib/backbuffer
+-Ilib/nuklear
+-Ilib/mesh_3d
+-Ilib/fonts
+-Iexternal/Nuklear-4.13.4
+-Wno-missing-field-initializers
+-Wno-implicit-fallthrough
+-Wno-unused-function
+-Wno-unused-parameter

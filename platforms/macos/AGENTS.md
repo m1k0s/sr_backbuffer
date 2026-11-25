@@ -4,9 +4,12 @@
 frame goes through, resizing, input. The Xcode project (`backbuffer.xcodeproj`) is kept for its
 team and signing; the build scripts call `xcodebuild`.
 
-- Every source file, shared ones included, must be in the Xcode target (`project.pbxproj`, paths
-  repo-relative from the main group), or the Mac build won't see it.
-- Launch the app with `open` (`run_debug.sh` does): a process started from a shell isn't brought
+- The target takes synchronised folders (`project.pbxproj`, repo-relative from the main group):
+  everything in them is built or copied into the app unless excepted, so a file in them that
+  isn't code (notes, `.xbm`, `.dox`, generated `docs/`) goes in that folder's exceptions.
+- The pixel format is the target's `SR_PIXEL` setting, which `build.sh` empties when its flags
+  name another.
+- Launch the app with `open` (`run.sh` does): a process started from a shell isn't brought
   to the front.
 - Capture the app's window alone with `screencapture -l <window id>` (the id from
   `CGWindowListCopyWindowInfo`), not the whole screen, which shows whatever else is open.

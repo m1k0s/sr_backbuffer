@@ -84,8 +84,18 @@ rem warns of what GCC's -Wall -Wextra doesn't, which the code isn't written to: 
 rem conversions (4244, 4305, 4310), shadowing (4456, 4457), unreachable code (4702), and in
 rem Nuklear, which isn't ours to change, 4116, 4701 and 5287. Unused parameters and functions
 rem (4100, 4505) are left out as on Linux.
+rem The flags the desktops share: -I lines for every compiler, the rest for clang-cl alone.
+set "shared="
+for /f "usebackq eol=# delims=" %%f in ("%repo%\platforms\desktop\build_flags.txt") do (
+    set "flag=%%f"
+    if "!flag:~0,2!"=="-I" (
+        set "shared=!shared! /I"!repo!\!flag:~2!""
+    ) else if /i "%CC%"=="clang-cl" (
+        set "shared=!shared! !flag!"
+    )
+)
 if /i "%CC%"=="clang-cl" (
-    set "warnings=/W4 /WX -Wno-missing-field-initializers -Wno-implicit-fallthrough -Wno-unused-function -Wno-unused-parameter"
+    set "warnings=/W4 /WX"
     set "cxx_standard=/std:c++14"
 ) else (
     set "warnings=/W4 /WX /wd4100 /wd4505 /wd4244 /wd4305 /wd4310 /wd4456 /wd4457 /wd4702 /wd4116 /wd4701 /wd5287"
@@ -96,7 +106,7 @@ if defined BUILD_DIR (set "out=%BUILD_DIR%\%configuration%") else (set "out=%her
 if not exist "%out%" mkdir "%out%" || exit /b 1
 del /q "%out%\*.obj" 2>nul
 
-set "common=/nologo /utf-8 !optimise! !pixel! !warnings! /D_CRT_SECURE_NO_WARNINGS /I"%repo%\apps\demo" /I"%repo%\platforms\common" /I"%repo%\lib\mesh_3d" /I"%repo%\lib\fonts" /I"%repo%\lib\backbuffer" /I"%repo%\lib\nuklear" /I"%repo%\external\Nuklear-4.13.4" /I"%repo%\platforms\desktop" /I"%here%\src" !CFLAGS!"
+set "common=/nologo /utf-8 !optimise! !pixel! !warnings! /D_CRT_SECURE_NO_WARNINGS !shared! /I"%here%\src" !CFLAGS!"
 set "sources="
 for %%s in ("%repo%\apps\demo\*.c" "%repo%\lib\nuklear\nuklear_backbuffer.c" "%repo%\external\Nuklear-4.13.4\demo\demo.c" "%repo%\platforms\desktop\platform_desktop.c" "%here%\src\*.c") do set "sources=!sources! "%%~s""
 

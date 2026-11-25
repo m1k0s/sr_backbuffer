@@ -44,9 +44,8 @@ case " $CFLAGS " in
     *) pixel=-DSR_PIXEL_565 ;;
 esac
 
-common="$optimise $pixel -DLINUX_XRENDER=$render -Wall -Wextra -Werror -Wno-missing-field-initializers
-    -Wno-implicit-fallthrough -Wno-unused-function -Wno-unused-parameter -I$repo/apps/demo -I$repo/platforms/common -I$repo/lib/mesh_3d -I$repo/lib/fonts -I$repo/lib/backbuffer -I$repo/lib/nuklear
-    -I$repo/external/Nuklear-4.13.4 -I$repo/platforms/desktop -I$here/src $CFLAGS"
+shared=$(sed -e '/^#/d' -e '/^$/d' -e "s|^-I|-I$repo/|" "$repo/platforms/desktop/build_flags.txt")
+common="$optimise $pixel -DLINUX_XRENDER=$render -Wall -Wextra -Werror $shared -I$here/src $CFLAGS"
 # On one line, as each compile is a line of the job list below.
 common=$(echo $common)
 
