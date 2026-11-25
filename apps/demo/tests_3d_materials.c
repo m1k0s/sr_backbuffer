@@ -18,6 +18,10 @@ extern const mesh_t* cube_mesh(void);
  * MESH_3D_CULL_NONE smooth, flat textured and smooth textured (glossy, so that the reversed
  * half vector is used too), and a closed cube mirrored. That row has no slab or orange cube.
  *
+ * The row after it has the kinds again, testing and writing, drawn MESH_3D_PERSPECTIVE_AFFINE:
+ * the checkerboard bends where the cubes' sides turn away from the eye, most where the near
+ * plane cuts in, against the rows above, which are perspective-correct.
+ *
  * In each cell the cube turns with the angle between two pieces that depth-test and write as
  * usual: a blue slab across its front half, drawn before it, and a small orange cube in its
  * lower right corner, drawn after it. Testing and writing, both cut into the cube where they
@@ -37,7 +41,9 @@ extern const mesh_t* cube_mesh(void);
 
 #define MATERIALS_KINDS         7
 #define MATERIALS_DEPTH_MODES   4
-#define MATERIALS_ROWS          (MATERIALS_DEPTH_MODES + 1)
+#define MATERIALS_CULLING_ROW   MATERIALS_DEPTH_MODES
+#define MATERIALS_AFFINE_ROW    (MATERIALS_DEPTH_MODES + 1)
+#define MATERIALS_ROWS          (MATERIALS_DEPTH_MODES + 2)
 #define MATERIALS_CELLS         (MATERIALS_KINDS * MATERIALS_ROWS)
 // The cube's strips without its top face's (the third of six, four vertices each).
 #define MATERIALS_TOP_STRIP     2
@@ -141,16 +147,18 @@ static void materials_scene_create(const sr_allocator_t* allocator)
     for (uint32_t i = 0; i < MATERIALS_CELLS + 2; ++i)
     {
         material_t* material = &scene->materials[i];
-        const bool culling = i < MATERIALS_CELLS && i / MATERIALS_KINDS == MATERIALS_DEPTH_MODES;
+        const uint32_t row = i / MATERIALS_KINDS;
+        const bool culling = i < MATERIALS_CELLS && row == MATERIALS_CULLING_ROW;
         if (i < MATERIALS_CELLS)
         {
             const uint32_t kind = culling ? materials_culling[i % MATERIALS_KINDS].kind : materials_kinds[i % MATERIALS_KINDS];
             *material = lit;
-            material->depth_mode = culling ? 0 : (uint8_t)(i / MATERIALS_KINDS);
+            material->depth_mode = row < MATERIALS_DEPTH_MODES ? (uint8_t)row : 0;
             material->culling = culling ? materials_culling[i % MATERIALS_KINDS].culling : MESH_3D_CULL_BACK;
             material->diffuse_map = (kind & MATERIALS_TEXTURED) != 0 ? checkerboard : NULL;
             material->texture_blend = (kind & MATERIALS_REPLACE) != 0 ? MESH_3D_TEXTURE_REPLACE : MESH_3D_TEXTURE_MODULATE;
             material->shading = (kind & MATERIALS_FLAT) != 0 ? MESH_3D_SHADE_FLAT : MESH_3D_SHADE_SMOOTH;
+            material->perspective = row == MATERIALS_AFFINE_ROW ? MESH_3D_PERSPECTIVE_AFFINE : MESH_3D_PERSPECTIVE_CORRECT;
             if ((kind & MATERIALS_GLOSSY) == 0)
             {
                 material->specular.r = 0;
@@ -198,7 +206,7 @@ void test_3d_materials(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t 
         assert(materials_z_buffer != NULL);
     }
 
-    // Centred in the backbuffer, panned by ox, oy, with the grid (21 by 15 units, and a unit
+    // Centred in the backbuffer, panned by ox, oy, with the grid (21 by 18 units, and a unit
     // more each way for the corners that turn towards the eye) as large as fits in the cubes'
     // plane.
     camera_t camera;
@@ -242,7 +250,7 @@ void test_3d_materials(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t 
         const int32_t row = i / MATERIALS_KINDS;
         const sr_fixed_t x = (column - MATERIALS_KINDS / 2) * MATERIALS_SPACING;
         const sr_fixed_t y = (MATERIALS_ROWS - 1 - 2 * row) * MATERIALS_SPACING / 2;
-        const bool culling = row == MATERIALS_DEPTH_MODES;
+        const bool culling = row == MATERIALS_CULLING_ROW;
         transform_t model;
 
         // The slab, across the cube's front half.
