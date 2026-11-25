@@ -51,11 +51,17 @@ void test_3d_shading_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fi
     assert(band_count >= 1);
     assert(teapots != 0 && (teapots & ~(uint32_t)TEST_3D_SHADING_ALL) == 0);
 
-    // A warm key light from the upper left, in front.
-    static const light_t light = {
-        { SR_FLOAT_TO_FIXED(-0.4698f), SR_FLOAT_TO_FIXED(0.5736f), SR_FLOAT_TO_FIXED(0.6710f) },
-        { SR_FIXED_1, SR_FLOAT_TO_FIXED(0.95f), SR_FLOAT_TO_FIXED(0.85f) },
-    };
+    // A warm key light from the upper left, in front: turned 35 degrees to the left of +z,
+    // then 35 up.
+    light_t light;
+    light.color.r = SR_FIXED_1;
+    light.color.g = SR_FLOAT_TO_FIXED(0.95f);
+    light.color.b = SR_FLOAT_TO_FIXED(0.85f);
+    sr_fixed_t light_s, light_c;
+    sr_maths_trig(SR_INT32_TO_FIXED(35), &light_s, &light_c);
+    transform_identity(&light.transform);
+    transform_rotate_y(&light.transform, -light_s, light_c);
+    transform_rotate_x(&light.transform, -light_s, light_c);
 
     // The teapot with each material in place of the exported one.
     if (shading_meshes[0].submeshes == NULL)
@@ -97,8 +103,8 @@ void test_3d_shading_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fi
     perspective_projection_init(&camera->projection, SR_INT32_TO_FIXED(60), SR_FIXED_1, SHADING_NEAR, SHADING_FAR);
     camera->projection.x_scale = SR_FIXED_DIV(focal, camera->half_width);
     camera->projection.y_scale = SR_FIXED_DIV(focal, camera->half_height);
-    transform_identity(&camera->view);
-    transform_translate(&camera->view, 0, 0, -SHADING_EYE_Z);
+    transform_identity(&camera->transform);
+    transform_translate(&camera->transform, 0, 0, SHADING_EYE_Z);
 
     z_buffer_clear(shading_z_buffer);
     // One alone is centred and scaled uniformly (see above).

@@ -191,9 +191,9 @@ static void render_mesh_3d_counters(sr_backbuffer_t* backbuffer, const sr_font_t
 
     // Pixels by scanline function, the ones used only; depth modes as a suffix:
     // test off (-t), write off (-w), both (-d).
-    static const char* const kinds[5] = { "zrgb", "zrgbuv", "zuv", "zrgb_flat", "zrgbuv_flat" };
+    static const char* const kinds[MESH_3D_SCANLINE_KINDS] = { "zrgb", "zrgbuv", "zuv", "zrgb_flat", "zrgbuv_flat", "zrgbsuv", "zrgbsuv_flat" };
     static const char* const modes[4] = { "", "-t", "-w", "-d" };
-    for (int32_t kind = 0; kind < 5; ++kind)
+    for (int32_t kind = 0; kind < MESH_3D_SCANLINE_KINDS; ++kind)
     {
         for (int32_t mode = 0; mode < 4; ++mode)
         {
@@ -728,6 +728,7 @@ static void render(const state_t* state, uint32_t delta_ms)
     // test_nuklear_scissor(backbuffer, ox, oy);
     // test_3d_teapot(backbuffer, platform_millis(), NULL, false, ox, oy); // at 480x320 (true: 240x160), rocking and turning
     // test_3d_shading(backbuffer, sina, cosa, ox, oy); // matte, glossy and flat teapots
+    // test_3d_materials(backbuffer, sina, cosa, ox, oy); // every material kind and depth mode
 #endif
 
 #if TEST_NUKLEAR
