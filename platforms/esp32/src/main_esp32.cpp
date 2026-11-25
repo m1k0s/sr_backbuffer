@@ -34,9 +34,13 @@ void platform_log(const char* text)
 }
 
 // The worker platform_run_parallel runs jobs on besides the calling thread: a task on the
-// other core, started on the first call (so its stack comes out of internal RAM after the
-// frame buffer has). It waits on start, takes job indices from next until none are left,
-// then gives done. The semaphores order the job's fields before the worker reads them and
+// other core, started in setup right after the display (pool_start), so that its stack comes
+// out of internal RAM after the frame buffer has, and before anything else can take what is
+// left: allocations of up to 4 KB go to internal RAM (CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL),
+// the library's small blocks among them, and once a test had made them first, there was no
+// room for the stack and every job ran on one core. Without the worker, jobs run on the
+// calling thread. It waits on start, takes job indices from next until none are left, then
+// gives done. The semaphores order the job's fields before the worker reads them and
 // the worker's writes before platform_run_parallel returns.
 static struct
 {
@@ -72,7 +76,7 @@ static void pool_worker(void* data)
 
 static bool pool_start(void)
 {
-    if (pool.worker != NULL) { return true; }
+    assert(pool.worker == NULL);
     if (portNUM_PROCESSORS < 2) { return false; }
     if (pool.start == NULL) { pool.start = xSemaphoreCreateBinary(); }
     if (pool.done == NULL) { pool.done = xSemaphoreCreateBinary(); }
@@ -85,7 +89,7 @@ static bool pool_start(void)
 
 uint32_t platform_thread_count(void)
 {
-    return portNUM_PROCESSORS < 2 ? 1 : 2;
+    return pool.worker != NULL ? 2 : 1;
 }
 
 void platform_run_parallel(sr_job_t job, void* data, uint32_t count)
@@ -94,7 +98,7 @@ void platform_run_parallel(sr_job_t job, void* data, uint32_t count)
     pool.data = data;
     pool.count = count;
     __atomic_store_n(&pool.next, 0u, __ATOMIC_RELAXED);
-    const bool woken = count > 1 && pool_start();
+    const bool woken = count > 1 && pool.worker != NULL;
     if (woken) { xSemaphoreGive(pool.start); }
     pool_work();
     if (woken) { xSemaphoreTake(pool.done, portMAX_DELAY); }
@@ -325,6 +329,11 @@ void setup()
     sr_display_t* display = lcd_display_create(config.rotation, config.allocator);
     assert(display != NULL);
     panel_display = display;
+    // Straight after the frame buffer (see pool).
+    if (portNUM_PROCESSORS > 1 && !pool_start())
+    {
+        platform_log("platform_run_parallel: couldn't start the worker task, so jobs run on one core\n");
+    }
 #if HAS_TOUCH
     // After the display, whose frame buffer needs the largest block of internal RAM there
     // is, and before a CST816 has been left untouched long enough to fall asleep.

@@ -87,8 +87,10 @@ uint32_t platform_thread_count(void);
  *  Run jobs on the platform's threads (an sr_run_parallel_t): job(data, index) for every
  *  index in [0, count), as many at once as there are threads, the calling one included,
  *  returning once all have run. Each thread takes the next index when it finishes a job, so
- *  jobs of uneven cost even out. Call it from one thread at a time (the app's); the threads
- *  are started on the first call.
+ *  jobs of uneven cost even out. Call it from one thread at a time (the app's). A platform
+ *  starts its threads before app_init() (the ESP32) or on the first call (the desktops); if it
+ *  can't start them, it runs the jobs on the calling thread, and platform_thread_count() says
+ *  how many it has.
  *  @param job      the job.
  *  @param data     passed to every job.
  *  @param count    how many jobs to run.
