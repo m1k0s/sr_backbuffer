@@ -79,15 +79,16 @@
 #define SR_RECORD_TEXT_GLYPHS 32
 #endif
 
-#ifndef SR_HOT
-#if defined(SR_HOT_SECTION)
 /**
+ *  @def SR_HOT
  *  Macro to place a function where it runs fastest. The rasterizer's per-triangle and
  *  per-span functions are marked with it. It is empty by default. A platform that runs
  *  code from flash through a small instruction cache, such as the ESP32, can name a section
  *  in internal RAM for them with SR_HOT_SECTION (e.g. -DSR_HOT_SECTION=\".iram1.sr_hot\",
  *  as IRAM_ATTR does), or define SR_HOT itself.
  */
+#ifndef SR_HOT
+#if defined(SR_HOT_SECTION)
 #define SR_HOT __attribute__((section(SR_HOT_SECTION)))
 #else
 #define SR_HOT
@@ -107,6 +108,102 @@
 
 #ifdef  __cplusplus
 extern "C" {
+#endif
+
+// Compiler shims, not settings: what the library and mesh_3d.h ask of the compiler beyond C99,
+// as GCC's and clang's attributes and built-ins, or MSVC's. Each is documented with @def, as
+// Doxygen only reads one of the branches that define it.
+
+/**
+ *  @def SR_ALWAYS_INLINE
+ *  Forces a function inline where the compiler might not inline it, such as mesh_3d.h's
+ *  per-pixel helpers, which GCC stops inlining as the functions they are in grow: GCC's and
+ *  clang's always_inline, or MSVC's __forceinline. Define it to spell it for another compiler.
+ */
+#ifndef SR_ALWAYS_INLINE
+#if defined(__GNUC__) || defined(__clang__)
+#define SR_ALWAYS_INLINE inline __attribute__((always_inline))
+#elif defined(_MSC_VER)
+#define SR_ALWAYS_INLINE __forceinline
+#else
+#define SR_ALWAYS_INLINE inline
+#endif
+#endif
+
+/**
+ *  @def SR_NOINLINE
+ *  Keeps a function out of line: rarely taken paths, so that the loops they are called from
+ *  stay small, and functions whose stack shouldn't add to their caller's. GCC's and clang's
+ *  noinline, or MSVC's __declspec(noinline). Define it to spell it for another compiler.
+ */
+#ifndef SR_NOINLINE
+#if defined(__GNUC__) || defined(__clang__)
+#define SR_NOINLINE __attribute__((noinline))
+#elif defined(_MSC_VER)
+#define SR_NOINLINE __declspec(noinline)
+#else
+#define SR_NOINLINE
+#endif
+#endif
+
+/**
+ *  @def SR_CLZ32(x)
+ *  Counts a 32-bit value's leading zero bits: GCC's and clang's __builtin_clz, or MSVC's
+ *  _BitScanReverse.
+ *  @param x    the value (uint32_t), not 0 (undefined, as it is for __builtin_clz).
+ *  @return how many zero bits are above its highest one bit, 0 to 31.
+ */
+/**
+ *  @def SR_CLZ64(x)
+ *  Counts a 64-bit value's leading zero bits: GCC's and clang's __builtin_clzll, or MSVC's
+ *  _BitScanReverse on each half.
+ *  @param x    the value (uint64_t), not 0 (undefined, as it is for __builtin_clzll).
+ *  @return how many zero bits are above its highest one bit, 0 to 63.
+ */
+/**
+ *  @def SR_CTZ32(x)
+ *  Counts a 32-bit value's trailing zero bits: GCC's and clang's __builtin_ctz, or MSVC's
+ *  _BitScanForward.
+ *  @param x    the value (uint32_t), not 0 (undefined, as it is for __builtin_ctz).
+ *  @return how many zero bits are below its lowest one bit, 0 to 31.
+ */
+/**
+ *  @def SR_POPCOUNT32(x)
+ *  Counts a 32-bit value's one bits: GCC's and clang's __builtin_popcount, or on MSVC a few
+ *  shifts and masks (only profiling counts with it, so it needn't need the POPCNT
+ *  instruction, as MSVC's __popcnt does).
+ *  @param x    the value (uint32_t).
+ *  @return how many of its bits are one, 0 to 32.
+ */
+/**
+ *  @def SR_BSWAP16(x)
+ *  Swaps a 16-bit value's bytes: GCC's and clang's __builtin_bswap16, or MSVC's
+ *  _byteswap_ushort.
+ *  @param x    the value (uint16_t).
+ *  @return the value with its bytes swapped.
+ */
+#if defined(_MSC_VER) && !defined(__clang__)
+#include <intrin.h>
+static SR_ALWAYS_INLINE int32_t sr_clz32(uint32_t x) { unsigned long i; _BitScanReverse(&i, x); return 31 - (int32_t)i; }
+static SR_ALWAYS_INLINE int32_t sr_clz64(uint64_t x) { return (x >> 32) != 0 ? sr_clz32((uint32_t)(x >> 32)) : 32 + sr_clz32((uint32_t)x); }
+static SR_ALWAYS_INLINE int32_t sr_ctz32(uint32_t x) { unsigned long i; _BitScanForward(&i, x); return (int32_t)i; }
+static SR_ALWAYS_INLINE int32_t sr_popcount32(uint32_t x)
+{
+    x = x - ((x >> 1) & 0x55555555u);
+    x = (x & 0x33333333u) + ((x >> 2) & 0x33333333u);
+    return (int32_t)((((x + (x >> 4)) & 0x0f0f0f0fu) * 0x01010101u) >> 24);
+}
+#define SR_CLZ32(x) sr_clz32(x)
+#define SR_CLZ64(x) sr_clz64(x)
+#define SR_CTZ32(x) sr_ctz32(x)
+#define SR_POPCOUNT32(x) sr_popcount32(x)
+#define SR_BSWAP16(x) _byteswap_ushort(x)
+#else
+#define SR_CLZ32(x) __builtin_clz(x)
+#define SR_CLZ64(x) __builtin_clzll(x)
+#define SR_CTZ32(x) __builtin_ctz(x)
+#define SR_POPCOUNT32(x) __builtin_popcount(x)
+#define SR_BSWAP16(x) __builtin_bswap16(x)
 #endif
 
 /**
@@ -385,9 +482,14 @@ typedef uint16_t sr_pixel_t;
 #endif
 
 /**
- *  The display backbuffer native pixel type related constants.
+ *  The layout of the display backbuffer's native pixel type (sr_pixel_t): each channel's
+ *  mask, shift and size in bits, and the pixel's size, as constants. The tag only names the
+ *  constants; nothing has this type. The values are the build's pixel format's: 565 (red
+ *  in bits 11-15, green 5-10, blue 0-4) with SR_PIXEL_565 and SR_PIXEL_565_SWAP16, before
+ *  SR_PIXEL_FIX_BYTE_ORDER; 888 (red in bits 16-23, green 8-15, blue 0-7) with SR_PIXEL_888.
  */
-enum {
+enum sr_pixel_layout
+{
 #if defined(SR_PIXEL_888)
     sr_pixel_mask_r = 0b111111110000000000000000u,  ///< The native pixel red mask.
     sr_pixel_mask_g = 0b000000001111111100000000u,  ///< The native pixel green mask.
@@ -412,8 +514,17 @@ enum {
     sr_pixel_bits = sr_pixel_size_r + sr_pixel_size_g + sr_pixel_size_b ///< The native pixel size in bits.
 };
 
+/**
+ *  @def SR_PIXEL_FIX_BYTE_ORDER(p)
+ *  Converts a pixel between the channels' order (the masks and shifts above) and the order
+ *  its bytes are stored in: with SR_PIXEL_565_SWAP16 its two bytes are swapped, as a panel
+ *  that takes them most significant first wants them; otherwise it is left as it is. A swap
+ *  undoes itself, so the same macro converts either way.
+ *  @param p    the pixel (sr_pixel_t).
+ *  @return the pixel in the other order.
+ */
 #if defined(SR_PIXEL_565_SWAP16)
-#define SR_PIXEL_FIX_BYTE_ORDER(p) ((sr_pixel_t)__builtin_bswap16((uint16_t)(p)))
+#define SR_PIXEL_FIX_BYTE_ORDER(p) ((sr_pixel_t)SR_BSWAP16((uint16_t)(p)))
 #else
 #define SR_PIXEL_FIX_BYTE_ORDER(p) ((sr_pixel_t)(p))
 #endif
@@ -1909,7 +2020,7 @@ static inline void sr_reciprocal_initialize(sr_reciprocal_t* reciprocal, int64_t
     reciprocal->magnitude = d < 0 ? (uint64_t)0 - (uint64_t)d : (uint64_t)d;
     assert(reciprocal->magnitude <= UINT32_MAX);
     const uint32_t m = (uint32_t)reciprocal->magnitude;
-    reciprocal->shift = (uint8_t)__builtin_clz(m);   // one instruction (NSAU on the Xtensa)
+    reciprocal->shift = (uint8_t)SR_CLZ32(m);   // one instruction (NSAU on the Xtensa)
     const uint32_t normalised = m << reciprocal->shift;
     reciprocal->reciprocal = normalised == 0x80000000u ? 0 : (uint32_t)(((uint64_t)INT64_MAX) / normalised + 1);
 }
@@ -5511,14 +5622,6 @@ static inline bool sr_attributes_planar(uint16_t attributes, uint16_t count, con
 // so it is sized to the polygon: the arrays belong to whichever (not inlined) function
 // sets the table up, a small one for triangles and quads, a full size one otherwise.
 
-#if defined(__GNUC__) || defined(__clang__)
-#define SR_NOINLINE __attribute__((noinline))
-#elif defined(_MSC_VER)
-#define SR_NOINLINE __declspec(noinline)
-#else
-#define SR_NOINLINE
-#endif
-
 // Indices into an edge table; a polygon has no more edges than corners.
 #if SR_MAX_POLY_CORNERS <= 256
 typedef uint8_t sr_edge_index_t;
@@ -7432,7 +7535,7 @@ sr_fixed_t sr_maths_reciprocal_sqrt(sr_fixed_t n)
     // m = n << e is M = m / 2^32 in [0.25, 1). e has the same parity as SR_FIXED_SHIFT, so the
     // power of two left over, n / 2^SR_FIXED_SHIFT = M * 2^(32 - e - SR_FIXED_SHIFT), is even
     // and its square root is exact.
-    const int32_t z = __builtin_clz((uint32_t)n);
+    const int32_t z = SR_CLZ32((uint32_t)n);
     const int32_t e = z - ((z ^ SR_FIXED_SHIFT) & 1);
     const uint32_t m = (uint32_t)n << e;
 

@@ -748,27 +748,6 @@ void mesh_3d_profile_counters_reset(void);
 
 #include <string.h>
 
-// Compiler attributes, not settings: the #ifndef only lets a compiler without GCC's
-// __attribute__ (MSVC's __forceinline, say) supply its own. MESH_3D_ALWAYS_INLINE forces the
-// per-pixel helpers inline, which GCC stops inlining as the functions they are in grow;
-// MESH_3D_NOINLINE keeps the rarely taken paths (clipping) out of line, so that the loops
-// they are called from stay small. Both were chosen for speed on the ESP32.
-#ifndef MESH_3D_ALWAYS_INLINE
-#if defined(__GNUC__) || defined(__clang__)
-#define MESH_3D_ALWAYS_INLINE inline __attribute__((always_inline))
-#else
-#define MESH_3D_ALWAYS_INLINE inline
-#endif
-#endif
-
-#ifndef MESH_3D_NOINLINE
-#if defined(__GNUC__) || defined(__clang__)
-#define MESH_3D_NOINLINE __attribute__((noinline))
-#else
-#define MESH_3D_NOINLINE
-#endif
-#endif
-
 // 1/z, u/z and v/z are small (1/z <= 1/near, u, v <= 1), so at SR_FIXED_SHIFT precision
 // their per-pixel gradients are only tens of units. Each triangle rounds its gradients
 // differently, and the error builds up across a span until the two triangles of a quad
@@ -850,7 +829,7 @@ static inline depth_t depth_from_one_over_z(sr_fixed_t one_over_z)
 // Depth tests and/or writes a pixel: false if it is hidden. A pixel in front of, or level
 // with, what the z-buffer holds passes. test and write are constants in each scanline
 // function, so a material that turns both off doesn't touch the z-buffer.
-static MESH_3D_ALWAYS_INLINE bool depth_pass(depth_t* z_buffer, sr_fixed_t one_over_z, bool test, bool write)
+static SR_ALWAYS_INLINE bool depth_pass(depth_t* z_buffer, sr_fixed_t one_over_z, bool test, bool write)
 {
     if (!test && !write)
     {
@@ -887,13 +866,13 @@ static void z_buffer_clear_segments(z_buffer_t* z_buffer, int32_t y, uint32_t se
     depth_t* row = z_buffer->depth + (size_t)z_buffer->width * (size_t)y;
     z_buffer->cleared[y] |= segments;
 #if MESH_3D_PROFILE_COUNTERS
-    mesh_3d_profile_counters.segments_cleared += (uint32_t)__builtin_popcount(segments);
+    mesh_3d_profile_counters.segments_cleared += (uint32_t)SR_POPCOUNT32(segments);
 #endif
     while (segments != 0)
     {
-        const int32_t first = __builtin_ctz(segments);
+        const int32_t first = SR_CTZ32(segments);
         const uint32_t rest = segments >> first;
-        const int32_t run = ~rest == 0 ? 32 : __builtin_ctz(~rest);
+        const int32_t run = ~rest == 0 ? 32 : SR_CTZ32(~rest);
         const int32_t x = (int32_t)first << shift;
         int32_t end = (int32_t)(first + run) << shift;
         if (end > z_buffer->width) { end = z_buffer->width; }
@@ -915,7 +894,7 @@ typedef struct
     uint32_t wrap_y;
 } mesh_3d_texture_t;
 
-static MESH_3D_ALWAYS_INLINE mesh_3d_texture_t texture_of(const material_t* material)
+static SR_ALWAYS_INLINE mesh_3d_texture_t texture_of(const material_t* material)
 {
     const sr_backbuffer_t* diffuse_map = material->diffuse_map;
     const bool repeat_x = (material->texture_wrap & MESH_3D_TEXTURE_REPEAT_U) != 0;
@@ -937,7 +916,7 @@ static MESH_3D_ALWAYS_INLINE mesh_3d_texture_t texture_of(const material_t* mate
 // SR_FIXED_SHIFT fraction bits), clamped to the map or repeated. A repeated coordinate can
 // have wrapped around 32 bits: the size is a power of two, so the mask still gives the
 // right texel.
-static MESH_3D_ALWAYS_INLINE sr_pixel_t sample_texels(const mesh_3d_texture_t* map, sr_fixed_t x_texels, sr_fixed_t y_texels)
+static SR_ALWAYS_INLINE sr_pixel_t sample_texels(const mesh_3d_texture_t* map, sr_fixed_t x_texels, sr_fixed_t y_texels)
 {
     int32_t x;
     int32_t y;
@@ -963,13 +942,13 @@ static MESH_3D_ALWAYS_INLINE sr_pixel_t sample_texels(const mesh_3d_texture_t* m
 }
 
 // The texel at the texture coordinate u, v (0 to 1 across the map), clamped or repeated.
-static MESH_3D_ALWAYS_INLINE sr_pixel_t sample(const mesh_3d_texture_t* map, sr_fixed_t u, sr_fixed_t v)
+static SR_ALWAYS_INLINE sr_pixel_t sample(const mesh_3d_texture_t* map, sr_fixed_t u, sr_fixed_t v)
 {
     return sample_texels(map, (sr_fixed_t)((uint32_t)u * (uint32_t)map->width), (sr_fixed_t)((uint32_t)v * (uint32_t)map->height));
 }
 
 // The texel at x, y in texels, as sample_texels takes them, when they are inside the map.
-static MESH_3D_ALWAYS_INLINE sr_pixel_t texel_at(const mesh_3d_texture_t* map, uint32_t x_texels, uint32_t y_texels)
+static SR_ALWAYS_INLINE sr_pixel_t texel_at(const mesh_3d_texture_t* map, uint32_t x_texels, uint32_t y_texels)
 {
     return *(const sr_pixel_t*)(map->buffer + map->pitch * (int32_t)(y_texels >> SR_FIXED_SHIFT) + sizeof(sr_pixel_t) * (x_texels >> SR_FIXED_SHIFT));
 }
@@ -979,7 +958,7 @@ static MESH_3D_ALWAYS_INLINE sr_pixel_t texel_at(const mesh_3d_texture_t* map, u
 // need no clamping. Spans are short, so this has to be cheap: with a step under 2^20 and
 // fewer than 2^11 pixels the end fits in 32 bits (anything else just takes the clamped
 // path), and an unsigned compare tests both bounds at once.
-static MESH_3D_ALWAYS_INLINE bool span_within(sr_fixed_t start, sr_fixed_t step, int32_t count, uint32_t max)
+static SR_ALWAYS_INLINE bool span_within(sr_fixed_t start, sr_fixed_t step, int32_t count, uint32_t max)
 {
     if ((uint32_t)step + (1u << 20) >= (2u << 20) || count > (1 << 11))
     {
@@ -992,7 +971,7 @@ static MESH_3D_ALWAYS_INLINE bool span_within(sr_fixed_t start, sr_fixed_t step,
 // Whether an attribute that starts at start and steps by step (wrapping, as the scanlines
 // step it) stays at 0 or more over count pixels. It does if both ends are within 0 to
 // INT32_MAX, worked out without wrapping: then nothing in between wraps either.
-static MESH_3D_ALWAYS_INLINE bool span_nonnegative(sr_fixed_t start, sr_fixed_t step, int32_t count)
+static SR_ALWAYS_INLINE bool span_nonnegative(sr_fixed_t start, sr_fixed_t step, int32_t count)
 {
     const int64_t end = (int64_t)start + (int64_t)(count - 1) * step;
     return start >= 0 && end >= 0 && end <= INT32_MAX;
@@ -1003,7 +982,7 @@ static MESH_3D_ALWAYS_INLINE bool span_nonnegative(sr_fixed_t start, sr_fixed_t 
 // clamping. A clamped span takes the upper bound alone where it can (see span_nonnegative):
 // with the lower one too, the loop has a register too few for its counter, and GCC no
 // longer turns it into a zero-overhead loop.
-static MESH_3D_ALWAYS_INLINE sr_pixel_t pack_pixel(sr_fixed_t r, sr_fixed_t g, sr_fixed_t b, bool clamp_high, bool clamp_low)
+static SR_ALWAYS_INLINE sr_pixel_t pack_pixel(sr_fixed_t r, sr_fixed_t g, sr_fixed_t b, bool clamp_high, bool clamp_low)
 {
     // Clamped after the shift, to the channel's own range: the same as clamping to 0 to 255
     // first (as sr_pack_pixel_fixed does), with limits small enough to be immediates.
@@ -1035,7 +1014,7 @@ static MESH_3D_ALWAYS_INLINE sr_pixel_t pack_pixel(sr_fixed_t r, sr_fixed_t g, s
 // d * 256 / 255 everywhere), so that the product, with SR_FIXED_SHIFT + 8 fraction bits,
 // only needs clamping and shifting down: no division by 255. With the lit colour within 0
 // to 255 the product is within range already, and clamp false leaves the clamping out.
-static MESH_3D_ALWAYS_INLINE uint32_t modulate_channel(sr_fixed_t lit, uint32_t texel, int32_t size, bool clamp)
+static SR_ALWAYS_INLINE uint32_t modulate_channel(sr_fixed_t lit, uint32_t texel, int32_t size, bool clamp)
 {
     const int32_t product = lit * (int32_t)(texel + (texel >> 7));
     const int32_t top = (int32_t)255 << (SR_FIXED_SHIFT + 8);
@@ -1043,7 +1022,7 @@ static MESH_3D_ALWAYS_INLINE uint32_t modulate_channel(sr_fixed_t lit, uint32_t 
     return (uint32_t)clamped >> (SR_FIXED_SHIFT + 16 - size);
 }
 
-static MESH_3D_ALWAYS_INLINE sr_pixel_t modulate_pixel(sr_fixed_t r, sr_fixed_t g, sr_fixed_t b, sr_pixel_t texel, bool clamp)
+static SR_ALWAYS_INLINE sr_pixel_t modulate_pixel(sr_fixed_t r, sr_fixed_t g, sr_fixed_t b, sr_pixel_t texel, bool clamp)
 {
     uint8_t texel_r;
     uint8_t texel_g;
@@ -1056,7 +1035,7 @@ static MESH_3D_ALWAYS_INLINE sr_pixel_t modulate_pixel(sr_fixed_t r, sr_fixed_t 
     return SR_PIXEL_FIX_BYTE_ORDER(color);
 }
 
-static MESH_3D_ALWAYS_INLINE void color_zrgb(sr_pixel_t* color_buffer, depth_t* z_buffer, const material_t* material, const sr_fixed_t* a, bool test, bool write)
+static SR_ALWAYS_INLINE void color_zrgb(sr_pixel_t* color_buffer, depth_t* z_buffer, const material_t* material, const sr_fixed_t* a, bool test, bool write)
 {
     SR_UNUSED(material);
     // a[0] is the interpolated 1/z, scaled by MESH_3D_ONE_OVER_Z_SHIFT.
@@ -1084,7 +1063,7 @@ static MESH_3D_ALWAYS_INLINE void color_zrgb(sr_pixel_t* color_buffer, depth_t* 
     *color_buffer = sr_pack_pixel_fixed(r, g, b);
 }
 
-static MESH_3D_ALWAYS_INLINE void color_zrgbuv(sr_pixel_t* color_buffer, depth_t* z_buffer, const mesh_3d_texture_t* map, const sr_fixed_t* a, bool test, bool write)
+static SR_ALWAYS_INLINE void color_zrgbuv(sr_pixel_t* color_buffer, depth_t* z_buffer, const mesh_3d_texture_t* map, const sr_fixed_t* a, bool test, bool write)
 {
     // a[0] is the interpolated 1/z, scaled by MESH_3D_ONE_OVER_Z_SHIFT.
     sr_fixed_t one_over_z = *a++;
@@ -1117,7 +1096,7 @@ static MESH_3D_ALWAYS_INLINE void color_zrgbuv(sr_pixel_t* color_buffer, depth_t
     *color_buffer = modulate_pixel(r, g, b, sample(map, u, v), true);
 }
 
-static MESH_3D_ALWAYS_INLINE void color_zuv(sr_pixel_t* color_buffer, depth_t* z_buffer, const mesh_3d_texture_t* map, const sr_fixed_t* a, bool test, bool write)
+static SR_ALWAYS_INLINE void color_zuv(sr_pixel_t* color_buffer, depth_t* z_buffer, const mesh_3d_texture_t* map, const sr_fixed_t* a, bool test, bool write)
 {
     // a[0] is the interpolated 1/z, scaled by MESH_3D_ONE_OVER_Z_SHIFT.
     sr_fixed_t one_over_z = *a++;
@@ -1147,7 +1126,7 @@ static MESH_3D_ALWAYS_INLINE void color_zuv(sr_pixel_t* color_buffer, depth_t* z
 // gradients are 0): it is read once per span and neither stepped nor corrected for
 // perspective. With shade false (the depth stage of MESH_3D_PROFILE) only the depth is
 // tested and/or written, and the pixels that pass are counted.
-static MESH_3D_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, depth_t* z_buffer, int32_t count, int32_t skip, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, const material_t* material, bool textured, bool replace, bool flat, bool test, bool write, bool shade)
+static SR_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, depth_t* z_buffer, int32_t count, int32_t skip, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, const material_t* material, bool textured, bool replace, bool flat, bool test, bool write, bool shade)
 {
     assert(count > 0);
     assert(skip >= 0);
@@ -1454,7 +1433,7 @@ static MESH_3D_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, d
 // pixels, GCC makes the pixel loops zero-overhead loops (with 32-bit bounds it counted most
 // of them down with a branch, which made test_3d_scene 1-2% slower on the ESP32), for two
 // sign extensions a row. __builtin_unreachable() assumptions didn't get it there.
-static MESH_3D_ALWAYS_INLINE void interpolate_scanline_material(sr_backbuffer_t* backbuffer, int16_t x0, int32_t y, int16_t x1, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data, bool textured, bool replace, bool flat, bool test, bool write, bool shade)
+static SR_ALWAYS_INLINE void interpolate_scanline_material(sr_backbuffer_t* backbuffer, int16_t x0, int32_t y, int16_t x1, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data, bool textured, bool replace, bool flat, bool test, bool write, bool shade)
 {
     assert(backbuffer != NULL);
 
@@ -1671,10 +1650,10 @@ static inline sr_fixed_t project_coordinate(sr_fixed_t scale, sr_fixed_t coordin
 // rather than one each for x, y and 1/z.
 // result may be the same array as point. scale_x and scale_y are the viewport pixels per
 // unit of x / w and y / w (camera_scale_x, camera_scale_y), worked out once by the caller.
-static MESH_3D_ALWAYS_INLINE sr_fixed_t camera_scale_x(const camera_t* camera) { return SR_FIXED_MUL(camera->projection.x_scale, camera->half_width); }
-static MESH_3D_ALWAYS_INLINE sr_fixed_t camera_scale_y(const camera_t* camera) { return SR_FIXED_MUL(camera->projection.y_scale, camera->half_height); }
+static SR_ALWAYS_INLINE sr_fixed_t camera_scale_x(const camera_t* camera) { return SR_FIXED_MUL(camera->projection.x_scale, camera->half_width); }
+static SR_ALWAYS_INLINE sr_fixed_t camera_scale_y(const camera_t* camera) { return SR_FIXED_MUL(camera->projection.y_scale, camera->half_height); }
 
-static MESH_3D_ALWAYS_INLINE void camera_project_point(sr_fixed_t* result, const camera_t* camera, sr_fixed_t scale_x, sr_fixed_t scale_y, const sr_fixed_t* point)
+static SR_ALWAYS_INLINE void camera_project_point(sr_fixed_t* result, const camera_t* camera, sr_fixed_t scale_x, sr_fixed_t scale_y, const sr_fixed_t* point)
 {
     sr_fixed_t point_x = point[0];
     sr_fixed_t point_y = point[1];
@@ -2043,7 +2022,7 @@ static inline sr_fixed_t power_of_unit(sr_fixed_t x, uint32_t n)
 // saturates), divided by z as one_over_z has it: one_over_z is scaled by
 // MESH_3D_ONE_OVER_Z_SHIFT; colour/z is not, so the scale is removed here. specular is a
 // constant where it is inlined: the lighting's specular_on (see shade_vertex).
-static MESH_3D_ALWAYS_INLINE void shade(sr_fixed_t *color, const mesh_3d_lighting_t* lighting, const sr_fixed_t* N, const uint8_t* rgba, sr_fixed_t one_over_z, bool specular)
+static SR_ALWAYS_INLINE void shade(sr_fixed_t *color, const mesh_3d_lighting_t* lighting, const sr_fixed_t* N, const uint8_t* rgba, sr_fixed_t one_over_z, bool specular)
 {
     sr_fixed_t NdotL = SR_FIXED_DOT3(N, lighting->direction);
     if (NdotL < 0) NdotL = 0;
@@ -2097,13 +2076,13 @@ static MESH_3D_ALWAYS_INLINE void shade(sr_fixed_t *color, const mesh_3d_lightin
 
 // shade with a specular term. Not inlined: few materials have one, and with it in the
 // vertex assembly every vertex was slower (its colour no longer fitted in registers).
-static MESH_3D_NOINLINE void shade_specular(sr_fixed_t *color, const mesh_3d_lighting_t* lighting, const sr_fixed_t* N, const uint8_t* rgba, sr_fixed_t one_over_z)
+static SR_NOINLINE void shade_specular(sr_fixed_t *color, const mesh_3d_lighting_t* lighting, const sr_fixed_t* N, const uint8_t* rgba, sr_fixed_t one_over_z)
 {
     shade(color, lighting, N, rgba, one_over_z, true);
 }
 
 // shade, with a specular term if the lighting has one.
-static MESH_3D_ALWAYS_INLINE void shade_vertex(sr_fixed_t *color, const mesh_3d_lighting_t* lighting, const sr_fixed_t* N, const uint8_t* rgba, sr_fixed_t one_over_z)
+static SR_ALWAYS_INLINE void shade_vertex(sr_fixed_t *color, const mesh_3d_lighting_t* lighting, const sr_fixed_t* N, const uint8_t* rgba, sr_fixed_t one_over_z)
 {
     if (lighting->specular_on)
     {
@@ -2170,7 +2149,7 @@ static inline bool front_facing_normal(const sr_fixed_t* V0, const sr_fixed_t* V
     {
         // Round to nearest (shifting by one less first, so nothing can overflow): it
         // gets the sign of a nearly edge-on triangle right more often than truncating.
-        const int32_t shift = 34 - __builtin_clzll(bits);
+        const int32_t shift = 34 - SR_CLZ64(bits);
         N[0] = ((N[0] >> (shift - 1)) + 1) >> 1;
         N[1] = ((N[1] >> (shift - 1)) + 1) >> 1;
         N[2] = ((N[2] >> (shift - 1)) + 1) >> 1;
@@ -2192,9 +2171,9 @@ static inline bool front_facing(const sr_fixed_t* V0, const sr_fixed_t* V1, cons
 // (except for a flat material, whose triangles are lit one at a time: see flat_color) and,
 // for a textured material, the texture coordinate. The normals are in the light's space:
 // view space, or model space (see render_mesh).
-static MESH_3D_ALWAYS_INLINE void assemble_attributes(sr_fixed_t* vertex, const vertex_t* v, const mesh_t* mesh, const sr_fixed_t* normals, const mesh_3d_lighting_t* lighting, const material_t* material, sr_fixed_t one_over_z);
+static SR_ALWAYS_INLINE void assemble_attributes(sr_fixed_t* vertex, const vertex_t* v, const mesh_t* mesh, const sr_fixed_t* normals, const mesh_3d_lighting_t* lighting, const material_t* material, sr_fixed_t one_over_z);
 
-static MESH_3D_NOINLINE void assemble_vertex(sr_fixed_t* vertex, const vertex_t* v, const mesh_t* mesh, const sr_fixed_t* projected_positions, const sr_fixed_t* normals, const mesh_3d_lighting_t* lighting, const material_t* material)
+static SR_NOINLINE void assemble_vertex(sr_fixed_t* vertex, const vertex_t* v, const mesh_t* mesh, const sr_fixed_t* projected_positions, const sr_fixed_t* normals, const mesh_3d_lighting_t* lighting, const material_t* material)
 {
 #if MESH_3D_PROFILE_COUNTERS
     ++mesh_3d_profile_counters.vertices;
@@ -2216,7 +2195,7 @@ static MESH_3D_NOINLINE void assemble_vertex(sr_fixed_t* vertex, const vertex_t*
 // A vertex's attributes (vertex[MESH_3D_VERTEX_Z + 1] on), divided by z as one_over_z (scaled
 // by MESH_3D_ONE_OVER_Z_SHIFT) has it when perspective correction is on: with
 // MESH_3D_ONE_OVER_Z_UNIT, not divided at all.
-static MESH_3D_ALWAYS_INLINE void assemble_attributes(sr_fixed_t* vertex, const vertex_t* v, const mesh_t* mesh, const sr_fixed_t* normals, const mesh_3d_lighting_t* lighting, const material_t* material, sr_fixed_t one_over_z)
+static SR_ALWAYS_INLINE void assemble_attributes(sr_fixed_t* vertex, const vertex_t* v, const mesh_t* mesh, const sr_fixed_t* normals, const mesh_3d_lighting_t* lighting, const material_t* material, sr_fixed_t one_over_z)
 {
     if (material->diffuse_map != NULL && material->texture_blend == MESH_3D_TEXTURE_REPLACE)
     {
@@ -2249,7 +2228,7 @@ static MESH_3D_ALWAYS_INLINE void assemble_attributes(sr_fixed_t* vertex, const 
 // A flat triangle's lit colour, from its face normal (front_facing_normal's, in view space,
 // where the lighting is for a flat material) and its last vertex's colour, not divided by z:
 // the same at every pixel.
-static MESH_3D_NOINLINE void flat_color(sr_fixed_t* color, sr_fixed_t* normal, const vertex_t* v, const mesh_t* mesh, const mesh_3d_lighting_t* lighting)
+static SR_NOINLINE void flat_color(sr_fixed_t* color, sr_fixed_t* normal, const vertex_t* v, const mesh_t* mesh, const mesh_3d_lighting_t* lighting)
 {
 #if MESH_3D_PROFILE_COUNTERS
     ++mesh_3d_profile_counters.flat_triangles;
@@ -2841,7 +2820,7 @@ typedef struct
     bool flat;                      // Whether the material is flat: its triangles' colours are the same at every vertex, and not divided by z.
 } mesh_3d_emit_t;
 
-static MESH_3D_ALWAYS_INLINE void emit_triangle(const mesh_3d_emit_t* emit, const sr_fixed_t* s0, const sr_fixed_t* s1, const sr_fixed_t* s2)
+static SR_ALWAYS_INLINE void emit_triangle(const mesh_3d_emit_t* emit, const sr_fixed_t* s0, const sr_fixed_t* s1, const sr_fixed_t* s2)
 {
 #if MESH_3D_PROFILE_COUNTERS
     {
@@ -2900,7 +2879,7 @@ typedef struct
 
 // The planes a vertex is outside of: the near plane alone if it is behind that (its
 // projection, V, is then meaningless), otherwise the guard band's sides it is beyond.
-static MESH_3D_ALWAYS_INLINE uint8_t clip_outcode(const sr_fixed_t* T, const sr_fixed_t* V, sr_fixed_t near_z)
+static SR_ALWAYS_INLINE uint8_t clip_outcode(const sr_fixed_t* T, const sr_fixed_t* V, sr_fixed_t near_z)
 {
     if (T[2] > near_z) { return MESH_3D_CLIP_NEAR; }
     uint32_t outcode = 0;
@@ -2911,7 +2890,7 @@ static MESH_3D_ALWAYS_INLINE uint8_t clip_outcode(const sr_fixed_t* T, const sr_
 
 // The outcodes of a triangle's vertices (positions T, projected V), 5 bits each, in a
 // mesh with a position outside one of the planes. Not inlined: few meshes need it.
-static MESH_3D_NOINLINE uint32_t clip_outcodes(const sr_fixed_t* T0, const sr_fixed_t* T1, const sr_fixed_t* T2, const sr_fixed_t* V0, const sr_fixed_t* V1, const sr_fixed_t* V2, sr_fixed_t near_z)
+static SR_NOINLINE uint32_t clip_outcodes(const sr_fixed_t* T0, const sr_fixed_t* T1, const sr_fixed_t* T2, const sr_fixed_t* V0, const sr_fixed_t* V1, const sr_fixed_t* V2, sr_fixed_t near_z)
 {
     return (uint32_t)clip_outcode(T0, V0, near_z) | ((uint32_t)clip_outcode(T1, V1, near_z) << 5) | ((uint32_t)clip_outcode(T2, V2, near_z) << 10);
 }
@@ -2954,7 +2933,7 @@ static inline sr_fixed_t clip_lerp(sr_fixed_t a, sr_fixed_t b, int64_t t)
 // (Sutherland-Hodgman, as libximage's clip_bound_3d), then emits what is left as a fan of
 // triangles. Not inlined: few triangles are clipped and its vertices take most of a
 // kilobyte of stack.
-static MESH_3D_NOINLINE void clip_triangle(const mesh_3d_emit_t* emit, const mesh_3d_clip_t* clip, const mesh_3d_clip_vertex_t* triangle)
+static SR_NOINLINE void clip_triangle(const mesh_3d_emit_t* emit, const mesh_3d_clip_t* clip, const mesh_3d_clip_vertex_t* triangle)
 {
     const uint32_t attributes = (uint32_t)(emit->vertex_size - MESH_3D_VERTEX_Z - 1);
     mesh_3d_clip_vertex_t buffers[2][MESH_3D_CLIP_VERTICES];
@@ -3059,7 +3038,7 @@ typedef struct
 // a bit for each slot that holds its vertex already; the function returns it updated. A
 // flat triangle's colour is flat (NULL for a smooth one), which its vertices are given. Not
 // inlined, so that the triangle loop stays small.
-static MESH_3D_NOINLINE uint8_t clip_mesh_triangle(const mesh_3d_clip_context_t* context, const vertex_t* const v[3], const sr_fixed_t* const T[3], sr_fixed_t* const slot[3], uint8_t assembled, const uint8_t outcode[3], const sr_fixed_t* flat)
+static SR_NOINLINE uint8_t clip_mesh_triangle(const mesh_3d_clip_context_t* context, const vertex_t* const v[3], const sr_fixed_t* const T[3], sr_fixed_t* const slot[3], uint8_t assembled, const uint8_t outcode[3], const sr_fixed_t* flat)
 {
 #if MESH_3D_PROFILE_COUNTERS
     ++mesh_3d_profile_counters.clipped;
@@ -3108,7 +3087,7 @@ static MESH_3D_NOINLINE uint8_t clip_mesh_triangle(const mesh_3d_clip_context_t*
 // triangles that never reached them). Likewise for flat materials (flat, which must be
 // emit->flat), whose face normals and lighting per triangle made the loop 3% slower for
 // smooth ones: emit_submesh_flat and emit_submesh_clipped_flat.
-static MESH_3D_ALWAYS_INLINE void emit_submesh(const mesh_3d_clip_context_t* context, const submesh_t* submesh, const sr_fixed_t* transformed_positions, bool draw, bool clipping, bool flat)
+static SR_ALWAYS_INLINE void emit_submesh(const mesh_3d_clip_context_t* context, const submesh_t* submesh, const sr_fixed_t* transformed_positions, bool draw, bool clipping, bool flat)
 {
     const mesh_3d_emit_t* emit = &context->emit;
     const mesh_t* mesh = context->mesh;
@@ -3230,17 +3209,17 @@ static MESH_3D_ALWAYS_INLINE void emit_submesh(const mesh_3d_clip_context_t* con
     }
 }
 
-static MESH_3D_NOINLINE void emit_submesh_clipped(const mesh_3d_clip_context_t* context, const submesh_t* submesh, const sr_fixed_t* transformed_positions, bool draw)
+static SR_NOINLINE void emit_submesh_clipped(const mesh_3d_clip_context_t* context, const submesh_t* submesh, const sr_fixed_t* transformed_positions, bool draw)
 {
     emit_submesh(context, submesh, transformed_positions, draw, true, false);
 }
 
-static MESH_3D_NOINLINE void emit_submesh_flat(const mesh_3d_clip_context_t* context, const submesh_t* submesh, const sr_fixed_t* transformed_positions, bool draw)
+static SR_NOINLINE void emit_submesh_flat(const mesh_3d_clip_context_t* context, const submesh_t* submesh, const sr_fixed_t* transformed_positions, bool draw)
 {
     emit_submesh(context, submesh, transformed_positions, draw, false, true);
 }
 
-static MESH_3D_NOINLINE void emit_submesh_clipped_flat(const mesh_3d_clip_context_t* context, const submesh_t* submesh, const sr_fixed_t* transformed_positions, bool draw)
+static SR_NOINLINE void emit_submesh_clipped_flat(const mesh_3d_clip_context_t* context, const submesh_t* submesh, const sr_fixed_t* transformed_positions, bool draw)
 {
     emit_submesh(context, submesh, transformed_positions, draw, true, true);
 }
@@ -3300,7 +3279,7 @@ typedef struct
 
 // Starts a mesh's geometry: its modelview transform, the light as its normals will be lit and
 // its scratch (a segment's, or render_mesh's), or false if it has no positions or no scratch.
-static MESH_3D_ALWAYS_INLINE bool mesh_3d_begin(mesh_3d_geometry_t* geometry, const triangle_list_t* list, triangle_list_segment_t* segment, const sr_backbuffer_t* backbuffer, const camera_t* camera, const light_t* light, const mesh_t* mesh, const transform_t* model)
+static SR_ALWAYS_INLINE bool mesh_3d_begin(mesh_3d_geometry_t* geometry, const triangle_list_t* list, triangle_list_segment_t* segment, const sr_backbuffer_t* backbuffer, const camera_t* camera, const light_t* light, const mesh_t* mesh, const transform_t* model)
 {
     geometry->mesh = mesh;
 
@@ -3400,7 +3379,7 @@ static MESH_3D_ALWAYS_INLINE bool mesh_3d_begin(mesh_3d_geometry_t* geometry, co
 }
 
 // Transforms and projects the positions from entry first up to end, and gives their bounds.
-static MESH_3D_ALWAYS_INLINE void mesh_3d_transform_positions(const mesh_3d_geometry_t* geometry, const camera_t* camera, uint32_t first, uint32_t end, mesh_3d_bounds_t* bounds)
+static SR_ALWAYS_INLINE void mesh_3d_transform_positions(const mesh_3d_geometry_t* geometry, const camera_t* camera, uint32_t first, uint32_t end, mesh_3d_bounds_t* bounds)
 {
     const sr_fixed_t* positions = geometry->mesh->positions;
     sr_fixed_t* transformed_positions = geometry->transformed_positions;
@@ -3442,7 +3421,7 @@ static MESH_3D_ALWAYS_INLINE void mesh_3d_transform_positions(const mesh_3d_geom
 
 // Transforms the normals from entry first up to end into view space, if the mesh's lighting
 // needs them there.
-static MESH_3D_ALWAYS_INLINE void mesh_3d_transform_normals(const mesh_3d_geometry_t* geometry, uint32_t first, uint32_t end)
+static SR_ALWAYS_INLINE void mesh_3d_transform_normals(const mesh_3d_geometry_t* geometry, uint32_t first, uint32_t end)
 {
     if (!geometry->transform_normals) { return; }
     const sr_fixed_t (*normals)[3] = geometry->normal_matrix;
@@ -3461,7 +3440,7 @@ static MESH_3D_ALWAYS_INLINE void mesh_3d_transform_normals(const mesh_3d_geomet
 // Works out from all of a mesh's positions' bounds which planes its triangles may need
 // clipping against and which sides of the scissor they cross, or returns false if they
 // can't reach the scissor.
-static MESH_3D_ALWAYS_INLINE bool mesh_3d_bound(mesh_3d_geometry_t* geometry, sr_backbuffer_t* backbuffer, const mesh_3d_bounds_t* bounds)
+static SR_ALWAYS_INLINE bool mesh_3d_bound(mesh_3d_geometry_t* geometry, sr_backbuffer_t* backbuffer, const mesh_3d_bounds_t* bounds)
 {
     sr_fixed_t min_x = bounds->min_x;
     sr_fixed_t min_y = bounds->min_y;
@@ -3519,7 +3498,7 @@ static MESH_3D_ALWAYS_INLINE bool mesh_3d_bound(mesh_3d_geometry_t* geometry, sr
 
 // The whole geometry stage up to the triangles, as render_mesh and prepare_mesh do it: false
 // if there is nothing to draw.
-static MESH_3D_ALWAYS_INLINE bool mesh_3d_geometry(mesh_3d_geometry_t* geometry, const triangle_list_t* list, triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, const z_buffer_t* z_buffer, const camera_t* camera, const light_t* light, const mesh_t* mesh, const transform_t* model)
+static SR_ALWAYS_INLINE bool mesh_3d_geometry(mesh_3d_geometry_t* geometry, const triangle_list_t* list, triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, const z_buffer_t* z_buffer, const camera_t* camera, const light_t* light, const mesh_t* mesh, const transform_t* model)
 {
     assert(backbuffer != NULL);
     assert(z_buffer != NULL);
@@ -3550,7 +3529,7 @@ static MESH_3D_ALWAYS_INLINE bool mesh_3d_geometry(mesh_3d_geometry_t* geometry,
 // Emits a mesh's triangles from strip cursor from up to cursor to (drawn, or with a list into
 // a segment's batches, one for each submesh they cover), or returns false if the segment's
 // block can't grow to hold them.
-static MESH_3D_ALWAYS_INLINE bool mesh_3d_emit(const mesh_3d_geometry_t* geometry, const triangle_list_t* list, triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera_t* camera, mesh_3d_strip_cursor_t from, mesh_3d_strip_cursor_t to)
+static SR_ALWAYS_INLINE bool mesh_3d_emit(const mesh_3d_geometry_t* geometry, const triangle_list_t* list, triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera_t* camera, mesh_3d_strip_cursor_t from, mesh_3d_strip_cursor_t to)
 {
     const mesh_t* mesh = geometry->mesh;
     interpolation_context_t context = { 0 };
@@ -3665,7 +3644,7 @@ static MESH_3D_ALWAYS_INLINE bool mesh_3d_emit(const mesh_3d_geometry_t* geometr
 
 // The cursors at the start and the end of a mesh's strips.
 static const mesh_3d_strip_cursor_t mesh_3d_strips_start = { 0, 0, 0 };
-static MESH_3D_ALWAYS_INLINE mesh_3d_strip_cursor_t mesh_3d_strips_end(const mesh_t* mesh)
+static SR_ALWAYS_INLINE mesh_3d_strip_cursor_t mesh_3d_strips_end(const mesh_t* mesh)
 {
     const mesh_3d_strip_cursor_t end = { mesh->submeshes_count, 0, 0 };
     return end;
@@ -3820,7 +3799,7 @@ void render_mesh(sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera
 // Emits a mesh's triangles from one strip cursor to another into a segment: one copy of the
 // triangle loop for every way of preparing a mesh, whole or a part at a time, so that a
 // scene that does both doesn't run two of them through the instruction cache.
-static MESH_3D_NOINLINE void prepare_mesh_emit(const mesh_3d_geometry_t* geometry, const triangle_list_t* list, triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera_t* camera, mesh_3d_strip_cursor_t from, mesh_3d_strip_cursor_t to)
+static SR_NOINLINE void prepare_mesh_emit(const mesh_3d_geometry_t* geometry, const triangle_list_t* list, triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera_t* camera, mesh_3d_strip_cursor_t from, mesh_3d_strip_cursor_t to)
 {
     mesh_3d_emit(geometry, list, segment, backbuffer, z_buffer, camera, from, to);
 }
