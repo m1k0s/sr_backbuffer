@@ -41,6 +41,7 @@ static bool follow = false;             // the config's resize is APP_RESIZE_FOL
 static bool quitting = false;           // the app called platform_quit
 static bool suspended = false;          // the window is minimised or the app hidden: no frames
 static bool frame_due = false;          // the display link has fired since the last frame
+static char app_name[256];              // desktop_app_name
 
 // How many surfaces a view cycles through. The window server holds on to a surface for a
 // while after the layer is given the next: on an M3 Pro at 120 Hz, with three, all those not
@@ -741,16 +742,16 @@ static void pump_events(void)
     frame_due = false;
 }
 
-// The menu bar: the app's menu, with Quit, and View, with the pixel sizes (which go to the
-// view, as the first responder).
-static void create_menu(const char* title)
+// The menu bar: the app's menu, with Quit (by the app's name, whatever its title), and View,
+// with the pixel sizes (which go to the view, as the first responder).
+static void create_menu(const char* name)
 {
     NSMenu* bar = [[NSMenu alloc] init];
 
     NSMenuItem* app_item = [[NSMenuItem alloc] init];
     [bar addItem:app_item];
     NSMenu* app_menu = [[NSMenu alloc] init];
-    [app_menu addItemWithTitle:[NSString stringWithFormat:@"Quit %s", title] action:@selector(terminate:) keyEquivalent:@"q"];
+    [app_menu addItemWithTitle:[NSString stringWithFormat:@"Quit %@", [NSString stringWithUTF8String:name]] action:@selector(terminate:) keyEquivalent:@"q"];
     app_item.submenu = app_menu;
 
     NSMenuItem* view_item = [[NSMenuItem alloc] init];
@@ -769,7 +770,7 @@ static void create_menu(const char* title)
 int main(int argc, const char* argv[])
 {
     SR_UNUSED(argc);
-    SR_UNUSED(argv);
+    desktop_app_name(argv[0], app_name, sizeof(app_name));
 
     @autoreleasepool
     {
@@ -779,13 +780,13 @@ int main(int argc, const char* argv[])
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
 
         app_config_t config;
-        desktop_config_init(&config, [NSProcessInfo processInfo].processName.UTF8String, MACOS_DEFAULT_WIDTH, MACOS_DEFAULT_HEIGHT, MACOS_DEFAULT_PIXEL_SIZE);
+        desktop_config_init(&config, app_name, MACOS_DEFAULT_WIDTH, MACOS_DEFAULT_HEIGHT, MACOS_DEFAULT_PIXEL_SIZE);
         app_configure(&config);
         assert(config.pixel_size >= 1);
         vsync = config.vsync;
         follow = config.resize == APP_RESIZE_FOLLOW;
 
-        create_menu(config.title);
+        create_menu(app_name);
         [NSApp finishLaunching];
 
         sr_display_t* display = create_display(&config);

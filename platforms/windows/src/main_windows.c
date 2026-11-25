@@ -41,7 +41,8 @@ static struct
     DWORD style;
     DWORD ex_style;
 
-    // The app's configuration.
+    // The app's name (desktop_app_name) and configuration.
+    char name[256];
     bool vsync;
     bool follow;
     uint32_t pixel_size;
@@ -263,7 +264,9 @@ static sr_display_t* create_display(const app_config_t* config)
     // Alt-Tab show.
     window_class.hIcon = (HICON)LoadImageW(instance, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), 0);
     window_class.hIconSm = (HICON)LoadImageW(instance, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0);
-    window_class.lpszClassName = L"sr_backbuffer";
+    // The class by the app's name, whatever its title.
+    WCHAR* class_name = utf8_to_utf16(w.name, -1);
+    window_class.lpszClassName = class_name != NULL ? class_name : L"app";
     RegisterClassExW(&window_class);
 
     WCHAR* title = utf8_to_utf16(config->title, -1);
@@ -274,6 +277,7 @@ static sr_display_t* create_display(const app_config_t* config)
                                left > monitor.rcWork.left ? left : monitor.rcWork.left, top > monitor.rcWork.top ? top : monitor.rcWork.top,
                                outer.cx, outer.cy, NULL, NULL, instance, NULL);
     free(title);
+    free(class_name);
     if (w.window == NULL)
     {
         return NULL;
@@ -674,6 +678,16 @@ int main(int argc, char* argv[])
     SR_UNUSED(argc);
     SR_UNUSED(argv);
 
+    // The app's name, from its executable's path, as UTF-8 (argv[0] is in the ANSI code page).
+    {
+        WCHAR path[MAX_PATH];
+        char path_utf8[MAX_PATH * 3];
+        const DWORD length = GetModuleFileNameW(NULL, path, MAX_PATH);
+        const int converted = length > 0 && length < MAX_PATH ? WideCharToMultiByte(CP_UTF8, 0, path, (int)length, path_utf8, (int)sizeof(path_utf8) - 1, NULL, NULL) : 0;
+        path_utf8[converted > 0 ? converted : 0] = '\0';
+        desktop_app_name(path_utf8, w.name, sizeof(w.name));
+    }
+
     // The app is a windowed program (build.bat links it so), as a console program's console
     // opens in front of its window and keeps the focus. Its log (stdout) goes where whatever
     // started it sent its output, a file, say, or else to that program's console, if it has
@@ -693,7 +707,7 @@ int main(int argc, char* argv[])
     const uint32_t desktop_scale = dpi >= 96 ? (dpi + 48) / 96 : 1;
 
     app_config_t config;
-    desktop_config_init(&config, "backbuffer", WINDOWS_DEFAULT_WIDTH, WINDOWS_DEFAULT_HEIGHT, WINDOWS_DEFAULT_PIXEL_SIZE != 0 ? WINDOWS_DEFAULT_PIXEL_SIZE : desktop_scale);
+    desktop_config_init(&config, w.name, WINDOWS_DEFAULT_WIDTH, WINDOWS_DEFAULT_HEIGHT, WINDOWS_DEFAULT_PIXEL_SIZE != 0 ? WINDOWS_DEFAULT_PIXEL_SIZE : desktop_scale);
     app_configure(&config);
     if (config.pixel_size < 1) { config.pixel_size = 1; }
     w.vsync = config.vsync;

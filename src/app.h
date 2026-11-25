@@ -30,7 +30,7 @@ typedef enum
  */
 typedef struct
 {
-    const char* title;              ///< The window's title (desktop).
+    const char* title;              ///< The window's title (desktop: the executable's name by default).
     uint16_t width;                 ///< The backbuffer's width before the rotation (desktop; with APP_RESIZE_FOLLOW, at the start).
     uint16_t height;                ///< Its height.
     sr_display_rotation_t rotation; ///< The display's rotation: 90 and 270 exchange the width and height.

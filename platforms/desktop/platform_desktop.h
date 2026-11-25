@@ -12,8 +12,15 @@
 extern "C" {
 #endif
 
+// The app's name, from the path its executable was started by (argv[0], say): the file's name,
+// without the directories before it or a ".exe" after it, cut to fit in size bytes with its
+// nul; "app" if that leaves nothing. The default title, and what the windowing system knows the
+// app by (X's WM_CLASS, a Win32 window class, the Mac's Quit menu item), whatever its title.
+void desktop_app_name(const char* path, char* name, uint32_t size);
+
 // Fills in a config with a desktop's defaults: whole-frame, unrotated, APP_RESIZE_FIXED,
-// vsync, malloc and free as the allocator, and the title, size and pixel size given.
+// vsync, malloc and free as the allocator, and the title (the app's name), size and pixel size
+// given.
 void desktop_config_init(app_config_t* config, const char* title, uint16_t width, uint16_t height, uint32_t pixel_size);
 
 // The backbuffer's size for a config: its size, exchanged by a rotation of 90 or 270.

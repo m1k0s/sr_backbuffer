@@ -1,6 +1,7 @@
 // What the desktop platforms share: see platform_desktop.h.
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include "platform.h"
 #include "platform_desktop.h"
 
@@ -20,6 +21,35 @@ static void default_free(sr_handle_t data, void* p)
 {
     SR_UNUSED(data);
     free(p);
+}
+
+void desktop_app_name(const char* path, char* name, uint32_t size)
+{
+    const char* start = path;
+    for (const char* c = path; *c != '\0'; ++c)
+    {
+        if (*c == '/' || *c == '\\') { start = c + 1; }
+    }
+    uint32_t length = (uint32_t)strlen(start);
+    const char* exe = ".exe";
+    if (length > 4)
+    {
+        bool matches = true;
+        for (uint32_t i = 0; i < 4; ++i)
+        {
+            const uint32_t c = (uint8_t)start[length - 4 + i];
+            matches = matches && (c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c) == (uint8_t)exe[i];
+        }
+        if (matches) { length -= 4; }
+    }
+    if (length == 0)
+    {
+        start = "app";
+        length = 3;
+    }
+    if (length > size - 1) { length = size - 1; }
+    memcpy(name, start, length);
+    name[length] = '\0';
 }
 
 void desktop_config_init(app_config_t* config, const char* title, uint16_t width, uint16_t height, uint32_t pixel_size)

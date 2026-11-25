@@ -80,7 +80,8 @@ static struct
     int completion;                     // the event type a shared put's completion arrives as
     bool swap;                          // the server's byte order isn't this machine's
 
-    // The app's configuration.
+    // The app's name (desktop_app_name) and configuration.
+    char name[256];
     bool vsync;
     bool follow;
     uint32_t pixel_size;
@@ -443,9 +444,10 @@ static sr_display_t* create_display(const app_config_t* config)
     hints->min_height = x.follow ? 120 : (int)((height + 1) / 2);
     XSetWMNormalHints(x.display, x.window, hints);
     XFree(hints);
+    // What the window manager knows it by, whatever its title.
     XClassHint* class_hint = XAllocClassHint();
-    class_hint->res_name = (char*)config->title;
-    class_hint->res_class = (char*)config->title;
+    class_hint->res_name = x.name;
+    class_hint->res_class = x.name;
     XSetClassHint(x.display, x.window, class_hint);
     XFree(class_hint);
 
@@ -854,7 +856,7 @@ static uint32_t desktop_scale(void)
 int main(int argc, char* argv[])
 {
     SR_UNUSED(argc);
-    SR_UNUSED(argv);
+    desktop_app_name(argv[0], x.name, sizeof(x.name));
 
     // For the input method's UTF-8.
     setlocale(LC_CTYPE, "");
@@ -899,7 +901,7 @@ int main(int argc, char* argv[])
     XkbSetDetectableAutoRepeat(x.display, True, &detectable);
 
     app_config_t config;
-    desktop_config_init(&config, "backbuffer", LINUX_DEFAULT_WIDTH, LINUX_DEFAULT_HEIGHT, LINUX_DEFAULT_PIXEL_SIZE != 0 ? LINUX_DEFAULT_PIXEL_SIZE : desktop_scale());
+    desktop_config_init(&config, x.name, LINUX_DEFAULT_WIDTH, LINUX_DEFAULT_HEIGHT, LINUX_DEFAULT_PIXEL_SIZE != 0 ? LINUX_DEFAULT_PIXEL_SIZE : desktop_scale());
     app_configure(&config);
     if (config.pixel_size < 1) { config.pixel_size = 1; }
     x.vsync = config.vsync;
