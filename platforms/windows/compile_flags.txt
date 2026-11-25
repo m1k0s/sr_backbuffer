@@ -1,0 +1,10 @@
+--driver-mode=cl
+/I../../src
+/I../../lib/backbuffer
+/I../../lib/nuklear
+/I../../external/Nuklear-4.13.4
+/Isrc
+/DSR_BACKBUFFER_IMPLEMENTATION
+/DMESH_3D_IMPLEMENTATION
+/DSR_PIXEL_565
+/D_CRT_SECURE_NO_WARNINGS

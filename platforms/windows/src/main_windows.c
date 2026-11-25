@@ -1,0 +1,848 @@
+// The Windows platform layer for an app (app.h; src/app.cpp is the test app), on Win32 and
+// GDI alone: the entry point and its loop, a window that shows the display's frames, and
+// events (app_event): keyboard and mouse input, the clipboard, and the window's lifecycle
+// (resized, minimised, focus, closed). The clock and the thread pool are platform_windows.c's.
+//
+// main() asks the app how it wants its display (app_configure), makes the window and the
+// display from that and gives it to the app (app_init), then runs the loop: it hands the app
+// the messages Windows has queued, waits (with vsync, until the desktop compositor's next
+// refresh, still handing it messages as they come), then has the app draw a frame
+// (app_frame). While the window is being moved or resized, Windows runs a loop of its own, so
+// a timer draws frames meanwhile.
+//
+// The display (sr_display_create) sends each frame, or each band of it, into a buffer of
+// 32-bit pixels (0x00RRGGBB, a top-down DIB; converted from 565 ones unless the build is
+// SR_PIXEL_888), and once its last row is in, GDI stretches it into the window
+// (StretchDIBits: nearest at a whole number of pixels, HALFTONE when smaller). The buffer
+// keeps the last frame, so the window can be repainted without the app. The config's resize
+// mode picks what resizing the window does, as on macOS and Linux:
+// - APP_RESIZE_FIXED: the backbuffer keeps its size and is shown at the largest whole number
+//   of screen pixels per pixel that fits the window (or smoothly down, if even 1 doesn't),
+//   centred on black.
+// - APP_RESIZE_FOLLOW: the backbuffer takes the window's size divided by the pixel size
+//   (sr_display_resize, between frames), shown at the pixel size.
+// The process is per-monitor DPI aware, so a window pixel is a screen pixel.
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <windowsx.h>
+#include <dwmapi.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "app.h"
+#include "platform.h"
+#include "config.h"
+
+static struct
+{
+    HWND window;
+    DWORD style;
+    DWORD ex_style;
+
+    // The app's configuration.
+    bool vsync;
+    bool follow;
+    uint32_t pixel_size;
+
+    // Vsync (wait_for_refresh).
+    HANDLE refresh_timer;
+    uint64_t last_refresh;              // the refresh the last frame waited for, in performance counter ticks
+
+    // The display, and the frame it is sent into.
+    sr_display_t* display_sr;
+    uint32_t width;                     // the backbuffer's size
+    uint32_t height;
+    uint32_t target_width;              // the size it should have (APP_RESIZE_FOLLOW), from layout
+    uint32_t target_height;
+    uint32_t* frame;                    // the frame, 0x00RRGGBB, frame_width pixels a row
+    uint32_t frame_width;               // its size: the most it can hold
+    uint32_t frame_height;
+    bool frame_whole;                   // it holds a whole frame, which a repaint can show
+
+    // Where the frame is shown in the window: from layout.
+    uint32_t window_width;              // the window's client area
+    uint32_t window_height;
+    double scale;                       // window pixels per backbuffer pixel
+    bool clear;                         // paint the bars around the frame black (its layout changed)
+    int32_t shown_x;
+    int32_t shown_y;
+    uint32_t shown_width;
+    uint32_t shown_height;
+
+    // Input.
+    uint32_t buttons_down;              // a bit per app_mouse_button_t: the mouse is captured while any is down
+    app_mouse_button_t last_button;     // the last mouse button pressed, when and where, for
+    DWORD last_press_time;              // click counts
+    int32_t last_press_x;
+    int32_t last_press_y;
+    uint32_t clicks;
+    WCHAR high_surrogate;               // the first half of a character typed as two WM_CHARs
+
+    char* paste_text;                   // the text last got from the clipboard
+
+    bool sizing;                        // in Windows's loop for moving or resizing the window
+    bool in_frame;                      // in app_frame
+    bool suspended;                     // minimised: no frames
+    bool quitting;                      // the app called platform_quit
+    bool closed;                        // the display is being destroyed: no more events
+} w;
+
+// Converts a row of the backbuffer's pixels to the frame's (0x00RRGGBB). 565 channels are
+// widened by repeating their top bits, so white stays white.
+static void convert_row(uint32_t* out, const sr_pixel_t* in, uint32_t width)
+{
+    for (uint32_t i = 0; i < width; ++i)
+    {
+#if defined(SR_PIXEL_888)
+        out[i] = in[i] & 0xffffffu;
+#else
+        const uint32_t c = SR_PIXEL_FIX_BYTE_ORDER(in[i]);
+        const uint32_t r = (c >> 11) & 0x1f;
+        const uint32_t g = (c >> 5) & 0x3f;
+        const uint32_t b = c & 0x1f;
+        out[i] = ((r << 3 | r >> 2) << 16) | ((g << 2 | g >> 4) << 8) | (b << 3 | b >> 2);
+#endif
+    }
+}
+
+// Makes the frame buffer at least this size, keeping nothing of what it held.
+static bool frame_reserve(uint32_t width, uint32_t height)
+{
+    if (w.frame != NULL && width <= w.frame_width && height <= w.frame_height)
+    {
+        return true;
+    }
+    uint32_t* frame = (uint32_t*)malloc(sizeof(uint32_t) * width * height);
+    if (frame == NULL)
+    {
+        return false;
+    }
+    free(w.frame);
+    w.frame = frame;
+    w.frame_width = width;
+    w.frame_height = height;
+    w.frame_whole = false;
+    return true;
+}
+
+// Works out where the frame is shown in the window (and with APP_RESIZE_FOLLOW, the size the
+// backbuffer should have): on whole pixels, centred.
+static void layout(void)
+{
+    if (w.window_width == 0 || w.window_height == 0)
+    {
+        return;
+    }
+    if (w.follow)
+    {
+        // At least 16 pixels each way, and a pitch that fits an int16_t (see sr_display_resize).
+        const uint32_t max = (1u << 15) / sizeof(uint32_t) - 1;
+        const uint32_t width = w.window_width / w.pixel_size;
+        const uint32_t height = w.window_height / w.pixel_size;
+        w.target_width = width < 16 ? 16 : width > max ? max : width;
+        w.target_height = height < 16 ? 16 : height > max ? max : height;
+        w.scale = w.pixel_size;
+    }
+    else
+    {
+        const double fit_width = (double)w.window_width / w.width;
+        const double fit_height = (double)w.window_height / w.height;
+        const double fit = fit_width < fit_height ? fit_width : fit_height;
+        w.scale = fit >= 1.0 ? (double)(uint32_t)fit : fit;
+    }
+    w.shown_width = (uint32_t)(w.target_width * w.scale + 0.5);
+    w.shown_height = (uint32_t)(w.target_height * w.scale + 0.5);
+    if (w.shown_width < 1) { w.shown_width = 1; }
+    if (w.shown_height < 1) { w.shown_height = 1; }
+    w.shown_x = ((int32_t)w.window_width - (int32_t)w.shown_width) / 2;
+    w.shown_y = ((int32_t)w.window_height - (int32_t)w.shown_height) / 2;
+    w.clear = true;
+}
+
+// APP_RESIZE_FOLLOW: gives the display the size layout worked out, if it has changed, between
+// frames. The frame buffer only grows, to the next multiple of 256 pixels each way, so that
+// dragging the window's edge only makes a new one now and then.
+static void apply_size(void)
+{
+    if (w.target_width == w.width && w.target_height == w.height)
+    {
+        return;
+    }
+    const uint32_t frame_width = w.target_width > w.frame_width ? (w.target_width + 255) & ~255u : w.frame_width;
+    const uint32_t frame_height = w.target_height > w.frame_height ? (w.target_height + 255) & ~255u : w.frame_height;
+    if (!frame_reserve(frame_width, frame_height) || !sr_display_resize(w.display_sr, (uint16_t)w.target_width, (uint16_t)w.target_height))
+    {
+        return;
+    }
+    w.width = w.target_width;
+    w.height = w.target_height;
+    w.frame_whole = false;
+    app_event(&(app_event_t){ .resize = { APP_EVENT_RESIZED, (uint16_t)w.width, (uint16_t)w.height } });
+}
+
+// Paints the window: the bars around the frame (all of it if everything, or if its layout has
+// changed), and the frame, scaled and centred (see layout).
+static void paint(HDC dc, bool everything)
+{
+    if (everything || w.clear)
+    {
+        RECT client = { 0, 0, (LONG)w.window_width, (LONG)w.window_height };
+        SaveDC(dc);
+        if (w.frame_whole)
+        {
+            ExcludeClipRect(dc, w.shown_x, w.shown_y, w.shown_x + (int)w.shown_width, w.shown_y + (int)w.shown_height);
+        }
+        FillRect(dc, &client, (HBRUSH)GetStockObject(BLACK_BRUSH));
+        RestoreDC(dc, -1);
+        w.clear = false;
+    }
+    if (!w.frame_whole)
+    {
+        return;
+    }
+    // The frame's first height rows are a top-down DIB of their own, frame_width pixels a row.
+    BITMAPINFO info;
+    memset(&info, 0, sizeof(info));
+    info.bmiHeader.biSize = sizeof(info.bmiHeader);
+    info.bmiHeader.biWidth = (LONG)w.frame_width;
+    info.bmiHeader.biHeight = -(LONG)w.height;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    if (w.scale >= 1.0)
+    {
+        SetStretchBltMode(dc, COLORONCOLOR);
+    }
+    else
+    {
+        SetStretchBltMode(dc, HALFTONE);
+        SetBrushOrgEx(dc, 0, 0, NULL);
+    }
+    StretchDIBits(dc, w.shown_x, w.shown_y, (int)w.shown_width, (int)w.shown_height, 0, 0, (int)w.width, (int)w.height, w.frame, &info, DIB_RGB_COLORS, SRCCOPY);
+}
+
+// The display
+
+static void display_send(sr_display_t* display, const sr_pixel_t* pixels, int32_t pitch, int16_t x0, int16_t y0, uint16_t width, uint16_t height)
+{
+    SR_UNUSED(display);
+    for (int32_t row = 0; row < height; ++row)
+    {
+        convert_row(w.frame + (size_t)w.frame_width * (uint32_t)(y0 + row) + x0, (const sr_pixel_t*)((const uint8_t*)pixels + (size_t)pitch * (uint32_t)row), width);
+    }
+    if (y0 + height < (int32_t)w.height)
+    {
+        return;
+    }
+    w.frame_whole = true;
+    HDC dc = GetDC(w.window);
+    paint(dc, false);
+    ReleaseDC(w.window, dc);
+}
+
+static void display_destroy(sr_display_t* display)
+{
+    SR_UNUSED(display);
+    w.closed = true;                    // destroying the window sends it messages (losing focus)
+    DestroyWindow(w.window);
+    w.window = NULL;
+    free(w.frame);
+    w.frame = NULL;
+    w.display_sr = NULL;
+}
+
+// Converts UTF-8 (length bytes, or nul terminated if length is -1) to UTF-16, nul terminated,
+// in memory to free; NULL if it can't.
+static WCHAR* utf8_to_utf16(const char* text, int length)
+{
+    const int count = MultiByteToWideChar(CP_UTF8, 0, text, length, NULL, 0);
+    WCHAR* wide = (WCHAR*)malloc(sizeof(WCHAR) * ((size_t)count + 1));
+    if (wide == NULL)
+    {
+        return NULL;
+    }
+    MultiByteToWideChar(CP_UTF8, 0, text, length, wide, count);
+    wide[count] = 0;
+    return wide;
+}
+
+// The window's size for a client area of this size, at its DPI.
+static SIZE window_size(uint32_t client_width, uint32_t client_height, UINT dpi)
+{
+    RECT rect = { 0, 0, (LONG)client_width, (LONG)client_height };
+    AdjustWindowRectExForDpi(&rect, w.style, FALSE, w.ex_style, dpi);
+    const SIZE size = { rect.right - rect.left, rect.bottom - rect.top };
+    return size;
+}
+
+static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam);
+
+// Makes the window and the display, from the app's config.
+static sr_display_t* create_display(const app_config_t* config)
+{
+    uint32_t width = config->width;
+    uint32_t height = config->height;
+    if (config->rotation == sr_display_rotation_90 || config->rotation == sr_display_rotation_270)
+    {
+        const uint32_t swap = width;
+        width = height;
+        height = swap;
+    }
+    w.width = w.target_width = width;
+    w.height = w.target_height = height;
+    if (!frame_reserve(width, height))
+    {
+        return NULL;
+    }
+
+    // The window at the pixel size, or at the largest that fits in the primary monitor's work
+    // area (the screen less the taskbar), with room for its frame.
+    w.style = WS_OVERLAPPEDWINDOW;
+    w.ex_style = 0;
+    const POINT origin = { 0, 0 };
+    MONITORINFO monitor = { .cbSize = sizeof(MONITORINFO) };
+    GetMonitorInfoW(MonitorFromPoint(origin, MONITOR_DEFAULTTOPRIMARY), &monitor);
+    const UINT dpi = GetDpiForSystem();
+    const SIZE frame = window_size(0, 0, dpi);
+    const uint32_t work_width = (uint32_t)(monitor.rcWork.right - monitor.rcWork.left);
+    const uint32_t work_height = (uint32_t)(monitor.rcWork.bottom - monitor.rcWork.top);
+    const uint32_t screen_width = work_width > (uint32_t)frame.cx ? work_width - (uint32_t)frame.cx : 1;
+    const uint32_t screen_height = work_height > (uint32_t)frame.cy ? work_height - (uint32_t)frame.cy : 1;
+    uint32_t size = w.pixel_size;
+    while (size > 1 && (width * size > screen_width || height * size > screen_height)) { --size; }
+    w.window_width = width * size;
+    w.window_height = height * size;
+    if (w.window_width > screen_width || w.window_height > screen_height)
+    {
+        const double fit_width = (double)screen_width / width;
+        const double fit_height = (double)screen_height / height;
+        const double fit = (fit_width < fit_height ? fit_width : fit_height) * 0.9;
+        w.window_width = (uint32_t)(width * fit);
+        w.window_height = (uint32_t)(height * fit);
+    }
+
+    const HINSTANCE instance = GetModuleHandleW(NULL);
+    WNDCLASSEXW window_class;
+    memset(&window_class, 0, sizeof(window_class));
+    window_class.cbSize = sizeof(window_class);
+    window_class.lpfnWndProc = &window_proc;
+    window_class.hInstance = instance;
+    window_class.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW);
+    window_class.lpszClassName = L"sr_backbuffer";
+    RegisterClassExW(&window_class);
+
+    WCHAR* title = utf8_to_utf16(config->title, -1);
+    const SIZE outer = window_size(w.window_width, w.window_height, dpi);
+    const int32_t left = monitor.rcWork.left + ((int32_t)work_width - outer.cx) / 2;
+    const int32_t top = monitor.rcWork.top + ((int32_t)work_height - outer.cy) / 2;
+    w.window = CreateWindowExW(w.ex_style, window_class.lpszClassName, title != NULL ? title : L"", w.style,
+                               left > monitor.rcWork.left ? left : monitor.rcWork.left, top > monitor.rcWork.top ? top : monitor.rcWork.top,
+                               outer.cx, outer.cy, NULL, NULL, instance, NULL);
+    free(title);
+    if (w.window == NULL)
+    {
+        return NULL;
+    }
+    RECT client;
+    GetClientRect(w.window, &client);
+    w.window_width = (uint32_t)client.right;
+    w.window_height = (uint32_t)client.bottom;
+    layout();
+
+    sr_display_t* display = sr_display_create((uint16_t)width, (uint16_t)height, config->band_rows, config->allocator, &display_destroy, &display_send, NULL, config->allocator);
+    if (display == NULL)
+    {
+        return NULL;
+    }
+    display->rotation = config->rotation;
+    w.display_sr = display;
+    ShowWindow(w.window, SW_SHOWNORMAL);
+    return display;
+}
+
+// Has the app draw a frame, giving it the window's size first with APP_RESIZE_FOLLOW.
+static void run_frame(void)
+{
+    if (w.in_frame || w.suspended || w.quitting)
+    {
+        return;
+    }
+    w.in_frame = true;
+    if (w.follow)
+    {
+        apply_size();
+    }
+    app_frame();
+    w.in_frame = false;
+}
+
+// Events
+
+// The app_key_t of a key, or -1: by its virtual key, which the keyboard layout gives letters,
+// except for the digits of the main keyboard's number row, which go by where they are (the
+// scan code), as what the layout puts on them varies (AZERTY's are shifted).
+static int32_t key_app_key(WPARAM key, LPARAM lparam)
+{
+    const uint32_t scan = (uint32_t)(lparam >> 16) & 0xffu;
+    const bool extended = (lparam & (1 << 24)) != 0;
+    if (!extended && scan >= 0x02 && scan <= 0x0b)
+    {
+        return scan == 0x0b ? APP_KEY_0 : APP_KEY_0 + (int32_t)(scan - 1);
+    }
+    switch (key)
+    {
+    case VK_SHIFT: return APP_KEY_SHIFT;
+    case VK_CONTROL: return APP_KEY_CONTROL;
+    case VK_MENU: return APP_KEY_ALT;
+    case VK_ESCAPE: return APP_KEY_ESCAPE;
+    case VK_RETURN: return APP_KEY_ENTER;
+    case VK_TAB: return APP_KEY_TAB;
+    case VK_BACK: return APP_KEY_BACKSPACE;
+    case VK_DELETE: return APP_KEY_DELETE;
+    case VK_SPACE: return APP_KEY_SPACE;
+    case VK_LEFT: return APP_KEY_LEFT;
+    case VK_RIGHT: return APP_KEY_RIGHT;
+    case VK_UP: return APP_KEY_UP;
+    case VK_DOWN: return APP_KEY_DOWN;
+    case VK_HOME: return APP_KEY_HOME;
+    case VK_END: return APP_KEY_END;
+    case VK_PRIOR: return APP_KEY_PAGE_UP;
+    case VK_NEXT: return APP_KEY_PAGE_DOWN;
+    default:
+        if (key >= 'A' && key <= 'Z') { return APP_KEY_A + (int32_t)(key - 'A'); }
+        if (key >= VK_F1 && key <= VK_F12) { return APP_KEY_F1 + (int32_t)(key - VK_F1); }
+        return -1;
+    }
+}
+
+// Sends what WM_CHAR types, as code points: a character outside the BMP comes as two, a
+// surrogate pair. Control characters (Ctrl with a letter, say) aren't text.
+static void key_text(WCHAR unit)
+{
+    uint32_t c = unit;
+    if (unit >= 0xd800 && unit < 0xdc00)
+    {
+        w.high_surrogate = unit;
+        return;
+    }
+    if (unit >= 0xdc00 && unit < 0xe000)
+    {
+        if (w.high_surrogate == 0) { return; }
+        c = 0x10000u + (((uint32_t)w.high_surrogate - 0xd800u) << 10) + ((uint32_t)unit - 0xdc00u);
+    }
+    w.high_surrogate = 0;
+    if (c >= 0x20 && c != 0x7f)
+    {
+        app_event(&(app_event_t){ .text = { APP_EVENT_TEXT, c } });
+    }
+}
+
+// Where a point in the window falls in the backbuffer (see layout).
+static int32_t window_to_backbuffer(int32_t v, int32_t shown)
+{
+    // Rounded down, also left of or above the picture, where it's negative.
+    const double d = (v - shown) / w.scale;
+    const int32_t i = (int32_t)d;
+    return d < (double)i ? i - 1 : i;
+}
+
+static void mouse_button(app_mouse_button_t button, bool down, LPARAM lparam)
+{
+    const int32_t x = GET_X_LPARAM(lparam);
+    const int32_t y = GET_Y_LPARAM(lparam);
+    if (down)
+    {
+        // A press soon after the last, near it, is the next click: Windows only tells double
+        // clicks.
+        const DWORD time = (DWORD)GetMessageTime();
+        const int32_t near_x = GetSystemMetrics(SM_CXDOUBLECLK) / 2;
+        const int32_t near_y = GetSystemMetrics(SM_CYDOUBLECLK) / 2;
+        const bool again = button == w.last_button && time - w.last_press_time <= GetDoubleClickTime() && abs(x - w.last_press_x) <= near_x && abs(y - w.last_press_y) <= near_y;
+        w.clicks = again ? w.clicks + 1 : 1;
+        w.last_button = button;
+        w.last_press_time = time;
+        w.last_press_x = x;
+        w.last_press_y = y;
+        // Captured while any button is down, so that a drag outside the window carries on.
+        if (w.buttons_down == 0) { SetCapture(w.window); }
+        w.buttons_down |= 1u << button;
+    }
+    else
+    {
+        w.buttons_down &= ~(1u << button);
+        if (w.buttons_down == 0) { ReleaseCapture(); }
+    }
+    app_event(&(app_event_t){ .mouse_button = { down ? APP_EVENT_MOUSE_DOWN : APP_EVENT_MOUSE_UP, window_to_backbuffer(x, w.shown_x), window_to_backbuffer(y, w.shown_y), button, w.clicks } });
+}
+
+static void set_suspended(bool hidden)
+{
+    if (hidden == w.suspended) { return; }
+    w.suspended = hidden;
+    app_event(&(app_event_t){ .type = hidden ? APP_EVENT_SUSPENDED : APP_EVENT_RESUMED });
+}
+
+// The timer that draws frames while Windows runs its own loop to move or resize the window.
+#define SIZING_TIMER 1
+
+static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam)
+{
+    if (w.closed)
+    {
+        return DefWindowProcW(window, message, wparam, lparam);
+    }
+    switch (message)
+    {
+    case WM_KEYDOWN:
+    case WM_SYSKEYDOWN:
+    case WM_KEYUP:
+    case WM_SYSKEYUP:
+    {
+        const bool down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
+        const int32_t key = key_app_key(wparam, lparam);
+        if (key >= 0)
+        {
+            const bool repeat = down && (lparam & (1 << 30)) != 0;
+            app_event(&(app_event_t){ .key = { down ? APP_EVENT_KEY_DOWN : APP_EVENT_KEY_UP, (app_key_t)key, repeat } });
+        }
+        // Alt's keys still go to Windows, for Alt-F4 (WM_CLOSE).
+        if (message == WM_SYSKEYDOWN || message == WM_SYSKEYUP) { break; }
+        return 0;
+    }
+    case WM_CHAR:
+        key_text((WCHAR)wparam);
+        return 0;
+    case WM_SYSCHAR:
+        // Alt with a key: Alt-Space opens the window menu; others would only beep.
+        if (wparam == ' ') { break; }
+        return 0;
+    case WM_SYSCOMMAND:
+        // Alt or F10 alone would put the keyboard in the window menu, which this window
+        // doesn't show: they stay keys.
+        if ((wparam & 0xfff0) == SC_KEYMENU && lparam == 0) { return 0; }
+        break;
+    case WM_LBUTTONDOWN: mouse_button(APP_MOUSE_LEFT, true, lparam); return 0;
+    case WM_LBUTTONUP: mouse_button(APP_MOUSE_LEFT, false, lparam); return 0;
+    case WM_MBUTTONDOWN: mouse_button(APP_MOUSE_MIDDLE, true, lparam); return 0;
+    case WM_MBUTTONUP: mouse_button(APP_MOUSE_MIDDLE, false, lparam); return 0;
+    case WM_RBUTTONDOWN: mouse_button(APP_MOUSE_RIGHT, true, lparam); return 0;
+    case WM_RBUTTONUP: mouse_button(APP_MOUSE_RIGHT, false, lparam); return 0;
+    case WM_CAPTURECHANGED:
+        w.buttons_down = 0;
+        return 0;
+    case WM_MOUSEMOVE:
+        app_event(&(app_event_t){ .mouse_move = { APP_EVENT_MOUSE_MOVE, window_to_backbuffer(GET_X_LPARAM(lparam), w.shown_x), window_to_backbuffer(GET_Y_LPARAM(lparam), w.shown_y) } });
+        return 0;
+    case WM_MOUSEWHEEL:
+        // A notch is WHEEL_DELTA, positive turned away from the user; finer wheels send less.
+        app_event(&(app_event_t){ .scroll = { APP_EVENT_SCROLL, 0.0f, (float)GET_WHEEL_DELTA_WPARAM(wparam) / WHEEL_DELTA } });
+        return 0;
+    case WM_MOUSEHWHEEL:
+        // Positive tilted to the right.
+        app_event(&(app_event_t){ .scroll = { APP_EVENT_SCROLL, (float)GET_WHEEL_DELTA_WPARAM(wparam) / WHEEL_DELTA, 0.0f } });
+        return 0;
+    case WM_SIZE:
+        if (wparam == SIZE_MINIMIZED)
+        {
+            set_suspended(true);
+            return 0;
+        }
+        set_suspended(false);
+        if ((uint32_t)LOWORD(lparam) != w.window_width || (uint32_t)HIWORD(lparam) != w.window_height)
+        {
+            w.window_width = LOWORD(lparam);
+            w.window_height = HIWORD(lparam);
+            layout();
+        }
+        return 0;
+    case WM_ENTERSIZEMOVE:
+        w.sizing = true;
+        SetTimer(window, SIZING_TIMER, USER_TIMER_MINIMUM, NULL);
+        return 0;
+    case WM_EXITSIZEMOVE:
+        w.sizing = false;
+        KillTimer(window, SIZING_TIMER);
+        return 0;
+    case WM_TIMER:
+        if (wparam == SIZING_TIMER && w.sizing) { run_frame(); }
+        return 0;
+    case WM_GETMINMAXINFO:
+    {
+        // At least half a screen pixel per backbuffer pixel, or with APP_RESIZE_FOLLOW, 160x120.
+        MINMAXINFO* info = (MINMAXINFO*)lparam;
+        const SIZE size = window_size(w.follow ? 160 : (w.width + 1) / 2, w.follow ? 120 : (w.height + 1) / 2, GetDpiForWindow(window));
+        info->ptMinTrackSize.x = size.cx;
+        info->ptMinTrackSize.y = size.cy;
+        return 0;
+    }
+    case WM_DPICHANGED:
+    {
+        // Moved to a monitor of another scale: take the size Windows suggests for it.
+        const RECT* rect = (const RECT*)lparam;
+        SetWindowPos(window, NULL, rect->left, rect->top, rect->right - rect->left, rect->bottom - rect->top, SWP_NOZORDER | SWP_NOACTIVATE);
+        return 0;
+    }
+    case WM_ERASEBKGND:
+        return 1;                       // painted with the frame
+    case WM_PAINT:
+    {
+        PAINTSTRUCT paint_struct;
+        HDC dc = BeginPaint(window, &paint_struct);
+        paint(dc, true);
+        EndPaint(window, &paint_struct);
+        return 0;
+    }
+    case WM_SETFOCUS:
+        app_event(&(app_event_t){ .type = APP_EVENT_FOCUSED });
+        return 0;
+    case WM_KILLFOCUS:
+        w.high_surrogate = 0;
+        app_event(&(app_event_t){ .type = APP_EVENT_UNFOCUSED });
+        return 0;
+    case WM_CLOSE:
+        app_event(&(app_event_t){ .type = APP_EVENT_QUIT_REQUESTED });
+        return 0;
+    default:
+        break;
+    }
+    return DefWindowProcW(window, message, wparam, lparam);
+}
+
+// Hands the app the messages Windows has queued.
+static void pump_messages(void)
+{
+    MSG message;
+    while (PeekMessageW(&message, NULL, 0, 0, PM_REMOVE))
+    {
+        TranslateMessage(&message);
+        DispatchMessageW(&message);
+    }
+}
+
+// Vsync: waits until the compositor's next refresh after the last frame's, handing the app
+// messages as they come. DwmFlush would wait for it too, but after a frame drawn with GDI it
+// waited for two (31 fps on a 64 Hz desktop), and handles no messages meanwhile; so frames are
+// paced to the times the compositor gives instead, on a high-resolution timer. Without its
+// timing (no compositor), a 60th of a second after the last.
+static void wait_for_refresh(void)
+{
+    LARGE_INTEGER frequency, now;
+    QueryPerformanceFrequency(&frequency);
+    QueryPerformanceCounter(&now);
+    DWM_TIMING_INFO timing;
+    memset(&timing, 0, sizeof(timing));
+    timing.cbSize = sizeof(timing);
+    uint64_t period = (uint64_t)frequency.QuadPart / 60;
+    uint64_t next = w.last_refresh + period;
+    if (SUCCEEDED(DwmGetCompositionTimingInfo(NULL, &timing)) && timing.qpcRefreshPeriod != 0)
+    {
+        // The first refresh from now on, but not the one the last frame waited for.
+        period = timing.qpcRefreshPeriod;
+        next = timing.qpcVBlank;
+        if (next <= (uint64_t)now.QuadPart) { next += ((uint64_t)now.QuadPart - next) / period * period + period; }
+        if (next < w.last_refresh + period / 2) { next += period; }
+    }
+    if (next <= (uint64_t)now.QuadPart || next > (uint64_t)now.QuadPart + 4 * period)
+    {
+        next = (uint64_t)now.QuadPart;  // late (or the clock was out): draw now
+    }
+    w.last_refresh = next;
+    while (!w.quitting && !w.suspended)
+    {
+        QueryPerformanceCounter(&now);
+        if ((uint64_t)now.QuadPart >= next)
+        {
+            return;
+        }
+        // In 100 ns units, negative for a time relative to now.
+        LARGE_INTEGER due;
+        due.QuadPart = -(LONGLONG)((next - (uint64_t)now.QuadPart) * 10000000u / (uint64_t)frequency.QuadPart) - 1;
+        SetWaitableTimer(w.refresh_timer, &due, 0, NULL, NULL, FALSE);
+        if (MsgWaitForMultipleObjects(1, &w.refresh_timer, FALSE, INFINITE, QS_ALLINPUT) == WAIT_OBJECT_0 + 1)
+        {
+            pump_messages();
+        }
+    }
+}
+
+// Platform
+
+void platform_log(const char* text)
+{
+    fputs(text, stdout);
+    fflush(stdout);
+}
+
+void platform_screen(platform_screen_t* screen)
+{
+    screen->scale = (float)w.scale;
+    screen->inset_left = 0;
+    screen->inset_top = 0;
+    screen->inset_right = 0;
+    screen->inset_bottom = 0;
+    screen->rotation = w.display_sr != NULL ? w.display_sr->rotation : sr_display_rotation_0;
+}
+
+void platform_quit(void)
+{
+    w.quitting = true;
+}
+
+void platform_clipboard_set(const char* text, uint32_t length)
+{
+    const int count = MultiByteToWideChar(CP_UTF8, 0, text, (int)length, NULL, 0);
+    HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, sizeof(WCHAR) * ((size_t)count + 1));
+    if (memory == NULL)
+    {
+        return;
+    }
+    WCHAR* wide = (WCHAR*)GlobalLock(memory);
+    MultiByteToWideChar(CP_UTF8, 0, text, (int)length, wide, count);
+    wide[count] = 0;
+    GlobalUnlock(memory);
+    if (!OpenClipboard(w.window))
+    {
+        GlobalFree(memory);
+        return;
+    }
+    EmptyClipboard();
+    if (SetClipboardData(CF_UNICODETEXT, memory) == NULL)
+    {
+        GlobalFree(memory);             // the clipboard didn't take it
+    }
+    CloseClipboard();
+}
+
+// The text stays the platform's until the next call. Windows's line ends (CR LF) come as LF,
+// as the other platforms' do.
+const char* platform_clipboard_get(uint32_t* length)
+{
+    *length = 0;
+    if (!OpenClipboard(w.window))
+    {
+        return NULL;
+    }
+    const char* result = NULL;
+    HANDLE memory = GetClipboardData(CF_UNICODETEXT);
+    const WCHAR* wide = memory != NULL ? (const WCHAR*)GlobalLock(memory) : NULL;
+    if (wide != NULL)
+    {
+        const int count = WideCharToMultiByte(CP_UTF8, 0, wide, -1, NULL, 0, NULL, NULL);
+        free(w.paste_text);
+        w.paste_text = count > 0 ? (char*)malloc((size_t)count) : NULL;
+        if (w.paste_text != NULL)
+        {
+            WideCharToMultiByte(CP_UTF8, 0, wide, -1, w.paste_text, count, NULL, NULL);
+            uint32_t kept = 0;
+            for (int i = 0; i < count - 1; ++i)
+            {
+                if (w.paste_text[i] == '\r' && w.paste_text[i + 1] == '\n') { continue; }
+                w.paste_text[kept++] = w.paste_text[i];
+            }
+            w.paste_text[kept] = '\0';
+            *length = kept;
+            result = w.paste_text;
+        }
+        GlobalUnlock(memory);
+    }
+    CloseClipboard();
+    return result;
+}
+
+// Entry point
+
+// The display's allocator unless the app gives one.
+static void* default_allocate(sr_handle_t data, size_t size)
+{
+    SR_UNUSED(data);
+    return malloc(size);
+}
+
+static void default_free(sr_handle_t data, void* p)
+{
+    SR_UNUSED(data);
+    free(p);
+}
+
+int main(int argc, char* argv[])
+{
+    SR_UNUSED(argc);
+    SR_UNUSED(argv);
+
+    // The app is a windowed program (build.bat links it so), as a console program's console
+    // opens in front of its window and keeps the focus. Its log (stdout) goes where whatever
+    // started it sent its output, a file, say, or else to that program's console, if it has
+    // one; started from Explorer, nowhere.
+    const HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
+    if ((out == NULL || out == INVALID_HANDLE_VALUE) && AttachConsole(ATTACH_PARENT_PROCESS))
+    {
+        freopen("CONOUT$", "w", stdout);
+        freopen("CONOUT$", "w", stderr);
+    }
+
+    // Window pixels are screen pixels, on every monitor.
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    // The desktop's scale, as screen pixels per logical pixel (96 DPI a pixel, 192 at 200%),
+    // rounded to a whole number.
+    const UINT dpi = GetDpiForSystem();
+    const uint32_t desktop_scale = dpi >= 96 ? (dpi + 48) / 96 : 1;
+
+    app_config_t config;
+    config.title = "backbuffer";
+    config.width = WINDOWS_DEFAULT_WIDTH;
+    config.height = WINDOWS_DEFAULT_HEIGHT;
+    config.rotation = sr_display_rotation_0;
+    config.band_rows = 0;
+    config.pixel_size = WINDOWS_DEFAULT_PIXEL_SIZE != 0 ? WINDOWS_DEFAULT_PIXEL_SIZE : desktop_scale;
+    config.resize = APP_RESIZE_FIXED;
+    config.vsync = true;
+    config.allocator = (sr_allocator_t){ .data = { .ptr = NULL }, .allocate = &default_allocate, .free = &default_free };
+    app_configure(&config);
+    if (config.pixel_size < 1) { config.pixel_size = 1; }
+    w.vsync = config.vsync;
+    w.follow = config.resize == APP_RESIZE_FOLLOW;
+    w.pixel_size = config.pixel_size;
+    w.refresh_timer = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+    if (w.refresh_timer == NULL)
+    {
+        w.refresh_timer = CreateWaitableTimerW(NULL, FALSE, NULL);
+    }
+
+    sr_display_t* display = create_display(&config);
+    if (display == NULL)
+    {
+        fprintf(stderr, "Can't make the window and display\n");
+        return 1;
+    }
+    {
+        char line[128];
+        snprintf(line, sizeof(line), "Windows: DPI %u, desktop scale %u, pixel size %u\n", (unsigned)dpi, (unsigned)desktop_scale, (unsigned)w.pixel_size);
+        platform_log(line);
+    }
+    app_init(display);
+
+    while (!w.quitting)
+    {
+        pump_messages();
+        if (w.quitting)
+        {
+            break;
+        }
+        if (w.suspended)
+        {
+            WaitMessage();
+            continue;
+        }
+        if (w.vsync)
+        {
+            wait_for_refresh();
+        }
+        run_frame();
+    }
+
+    app_cleanup();
+    sr_display_destroy(display);
+    free(w.paste_text);
+    return 0;
+}

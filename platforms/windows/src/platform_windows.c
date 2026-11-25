@@ -1,0 +1,120 @@
+// The parts of platform.h that don't need the window, as platforms/posix/platform_posix.c
+// gives them on the POSIX desktops: the clock (platform_millis, platform_micros,
+// platform_micros64), on the performance counter, and the thread pool (platform_thread_count,
+// platform_run_parallel), a worker per logical processor after the first, started on first
+// use. main_windows.c provides the rest of platform.h.
+//
+// Each worker waits on start, takes job indices from next until none are left, then releases
+// done. The semaphores order the job's fields before the workers read them and the workers'
+// writes before platform_run_parallel returns.
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include "platform.h"
+
+// The performance counter's ticks per second, read once (it is fixed at boot).
+static uint64_t counter_frequency(void)
+{
+    static uint64_t frequency;
+    if (frequency == 0)
+    {
+        LARGE_INTEGER f;
+        QueryPerformanceFrequency(&f);
+        frequency = (uint64_t)f.QuadPart;
+    }
+    return frequency;
+}
+
+// The counter in units of 1/scale seconds, without overflowing the multiplication.
+static uint64_t counter_time(uint64_t scale)
+{
+    LARGE_INTEGER t;
+    QueryPerformanceCounter(&t);
+    const uint64_t ticks = (uint64_t)t.QuadPart;
+    const uint64_t frequency = counter_frequency();
+    return ticks / frequency * scale + ticks % frequency * scale / frequency;
+}
+
+uint64_t platform_micros64(void)
+{
+    return counter_time(1000000u);
+}
+
+uint32_t platform_micros(void)
+{
+    return (uint32_t)platform_micros64();
+}
+
+uint32_t platform_millis(void)
+{
+    return (uint32_t)counter_time(1000u);
+}
+
+#define POOL_MAX_WORKERS 63
+static struct
+{
+    HANDLE threads[POOL_MAX_WORKERS];
+    int32_t workers;                    // -1 until started
+    HANDLE start;
+    HANDLE done;
+    sr_job_t job;
+    void* data;
+    uint32_t count;
+    volatile LONG next;
+} pool = { .workers = -1 };
+
+static void pool_work(void)
+{
+    for (;;)
+    {
+        const uint32_t index = (uint32_t)InterlockedIncrement(&pool.next) - 1;
+        if (index >= pool.count) { break; }
+        pool.job(pool.data, index);
+    }
+}
+
+// Workers run until the process exits: nothing needs them stopped before then.
+static DWORD WINAPI pool_worker(LPVOID data)
+{
+    SR_UNUSED(data);
+    for (;;)
+    {
+        WaitForSingleObject(pool.start, INFINITE);
+        pool_work();
+        ReleaseSemaphore(pool.done, 1, NULL);
+    }
+}
+
+static void pool_start(void)
+{
+    if (pool.workers >= 0) { return; }
+    pool.start = CreateSemaphoreW(NULL, 0, POOL_MAX_WORKERS, NULL);
+    pool.done = CreateSemaphoreW(NULL, 0, POOL_MAX_WORKERS, NULL);
+    int32_t workers = (int32_t)GetActiveProcessorCount(ALL_PROCESSOR_GROUPS) - 1;
+    if (workers > POOL_MAX_WORKERS) { workers = POOL_MAX_WORKERS; }
+    for (pool.workers = 0; pool.workers < workers; ++pool.workers)
+    {
+        pool.threads[pool.workers] = CreateThread(NULL, 0, &pool_worker, NULL, 0, NULL);
+        if (pool.threads[pool.workers] == NULL) { break; }
+    }
+}
+
+uint32_t platform_thread_count(void)
+{
+    pool_start();
+    return (uint32_t)pool.workers + 1;
+}
+
+void platform_run_parallel(sr_job_t job, void* data, uint32_t count)
+{
+    pool_start();
+    pool.job = job;
+    pool.data = data;
+    pool.count = count;
+    InterlockedExchange(&pool.next, 0);
+    // Wake no more workers than there are jobs for, beside this thread's.
+    const int32_t woken = count > 1 ? ((uint32_t)pool.workers < count - 1 ? pool.workers : (int32_t)(count - 1)) : 0;
+    if (woken > 0) { ReleaseSemaphore(pool.start, woken, NULL); }
+    pool_work();
+    for (int32_t i = 0; i < woken; ++i) { WaitForSingleObject(pool.done, INFINITE); }
+}
