@@ -1,5 +1,11 @@
 -I
-src
+apps/demo
+-I
+platforms/common
+-I
+lib/mesh_3d
+-I
+lib/fonts
 -I
 lib/backbuffer
 -I

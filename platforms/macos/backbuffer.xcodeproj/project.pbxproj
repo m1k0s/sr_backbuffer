@@ -33,50 +33,50 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
-		F73BC0D92FF12E57006D5BBF /* tests.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = tests.c; path = src/tests.c; sourceTree = "<group>"; };
-		F73BC0DB2FF12E68006D5BBF /* tests_3d.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = tests_3d.c; path = src/tests_3d.c; sourceTree = "<group>"; };
-		F73BC0E42FF12E80006D5BBF /* tests_3d_scene.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = tests_3d_scene.c; path = src/tests_3d_scene.c; sourceTree = "<group>"; };
-		A1C5D0E12FF4A00000D5B0A1 /* tests_3d_shading.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = tests_3d_shading.c; path = src/tests_3d_shading.c; sourceTree = "<group>"; };
-		A1C5D0F12FF4A00000D5B0A1 /* tests_3d_materials.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = tests_3d_materials.c; path = src/tests_3d_materials.c; sourceTree = "<group>"; };
-		F73BC0E62FF12E80006D5BBF /* tests_3d_teapot.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = tests_3d_teapot.c; path = src/tests_3d_teapot.c; sourceTree = "<group>"; };
-		F73BC0E82FF12E90006D5BBF /* tests_nuklear_backend.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = tests_nuklear_backend.c; path = src/tests_nuklear_backend.c; sourceTree = "<group>"; };
-		F73BC0E82FF12E80006D5BBF /* utah_teapot.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = utah_teapot.c; path = src/utah_teapot.c; sourceTree = "<group>"; };
-		F73BC0E02FF12E70006D5BBF /* tests_perf.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = tests_perf.c; path = src/tests_perf.c; sourceTree = "<group>"; };
-		F73BC0DC2FF12E68006D5BBF /* tests_fixed.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = tests_fixed.c; path = src/tests_fixed.c; sourceTree = "<group>"; };
-		F73BC0DF2FF13119006D5BBF /* buckyball.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = buckyball.c; path = src/buckyball.c; sourceTree = "<group>"; };
-		F73BC0E02FF13119006D5BBF /* crash.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = crash.c; path = src/crash.c; sourceTree = "<group>"; };
-		F73BC0E12FF13119006D5BBF /* cube.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = cube.c; path = src/cube.c; sourceTree = "<group>"; };
+		F73BC0D92FF12E57006D5BBF /* tests.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = tests.c; path = apps/demo/tests.c; sourceTree = "<group>"; };
+		F73BC0DB2FF12E68006D5BBF /* tests_3d.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = tests_3d.c; path = apps/demo/tests_3d.c; sourceTree = "<group>"; };
+		F73BC0E42FF12E80006D5BBF /* tests_3d_scene.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = tests_3d_scene.c; path = apps/demo/tests_3d_scene.c; sourceTree = "<group>"; };
+		A1C5D0E12FF4A00000D5B0A1 /* tests_3d_shading.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = tests_3d_shading.c; path = apps/demo/tests_3d_shading.c; sourceTree = "<group>"; };
+		A1C5D0F12FF4A00000D5B0A1 /* tests_3d_materials.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = tests_3d_materials.c; path = apps/demo/tests_3d_materials.c; sourceTree = "<group>"; };
+		F73BC0E62FF12E80006D5BBF /* tests_3d_teapot.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = tests_3d_teapot.c; path = apps/demo/tests_3d_teapot.c; sourceTree = "<group>"; };
+		F73BC0E82FF12E90006D5BBF /* tests_nuklear_backend.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = tests_nuklear_backend.c; path = apps/demo/tests_nuklear_backend.c; sourceTree = "<group>"; };
+		F73BC0E82FF12E80006D5BBF /* utah_teapot.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = utah_teapot.c; path = apps/demo/utah_teapot.c; sourceTree = "<group>"; };
+		F73BC0E02FF12E70006D5BBF /* tests_perf.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = tests_perf.c; path = apps/demo/tests_perf.c; sourceTree = "<group>"; };
+		F73BC0DC2FF12E68006D5BBF /* tests_fixed.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = tests_fixed.c; path = apps/demo/tests_fixed.c; sourceTree = "<group>"; };
+		F73BC0DF2FF13119006D5BBF /* buckyball.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = buckyball.c; path = apps/demo/buckyball.c; sourceTree = "<group>"; };
+		F73BC0E02FF13119006D5BBF /* crash.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = crash.c; path = apps/demo/crash.c; sourceTree = "<group>"; };
+		F73BC0E12FF13119006D5BBF /* cube.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = cube.c; path = apps/demo/cube.c; sourceTree = "<group>"; };
 		F73DC0C52C8E011D0019A104 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = platforms/macos/Assets.xcassets; sourceTree = "<group>"; };
 		F777EC082B1CD2B900CD1D70 /* nuklear_backbuffer.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = nuklear_backbuffer.c; path = lib/nuklear/nuklear_backbuffer.c; sourceTree = "<group>"; };
 		F777EC0A2B1CDBF900CD1D70 /* nuklear_backbuffer.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = nuklear_backbuffer.h; path = lib/nuklear/nuklear_backbuffer.h; sourceTree = "<group>"; };
 		F79849402B1290F0009123FE /* backbuffer.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = backbuffer.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		F79849542B129794009123FE /* tests.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = tests.h; path = src/tests.h; sourceTree = "<group>"; };
+		F79849542B129794009123FE /* tests.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = tests.h; path = apps/demo/tests.h; sourceTree = "<group>"; };
 		F7C0A5010000000000000001 /* main_macos.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = main_macos.m; path = platforms/macos/src/main_macos.m; sourceTree = "<group>"; };
 		F7C0A5010000000000000004 /* platform_posix.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = platform_posix.c; path = platforms/posix/platform_posix.c; sourceTree = "<group>"; };
 		F7C0A5010000000000000006 /* platform_desktop.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = platform_desktop.c; path = platforms/desktop/platform_desktop.c; sourceTree = "<group>"; };
 		F7C0A5010000000000000007 /* platform_desktop.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = platform_desktop.h; path = platforms/desktop/platform_desktop.h; sourceTree = "<group>"; };
-		F7C0A5010000000000000003 /* platform.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = platform.h; path = src/platform.h; sourceTree = "<group>"; };
-		F79849552B129794009123FE /* app.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = app.cpp; path = src/app.cpp; sourceTree = "<group>"; };
+		F7C0A5010000000000000003 /* platform.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = platform.h; path = platforms/common/platform.h; sourceTree = "<group>"; };
+		F79849552B129794009123FE /* app.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = app.cpp; path = apps/demo/app.cpp; sourceTree = "<group>"; };
 		F79849672B129850009123FE /* sr_backbuffer.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = sr_backbuffer.h; path = lib/backbuffer/sr_backbuffer.h; sourceTree = "<group>"; };
 		F79849722B137E04009123FE /* config.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = config.h; path = platforms/macos/src/config.h; sourceTree = "<group>"; };
-		F79849732B137E04009123FE /* gear.xbm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text; name = gear.xbm; path = src/gear.xbm; sourceTree = "<group>"; };
+		F79849732B137E04009123FE /* gear.xbm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text; name = gear.xbm; path = apps/demo/gear.xbm; sourceTree = "<group>"; };
 		F7988C8D2C7B28090009E0CA /* nuklear.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = nuklear.h; path = "external/Nuklear-4.13.4/nuklear.h"; sourceTree = "<group>"; };
 		F7988C9A2C7B28940009E0CA /* demo.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = demo.c; path = "external/Nuklear-4.13.4/demo/demo.c"; sourceTree = "<group>"; };
 		F7988CA82C7FD9050009E0CA /* backbuffer.entitlements */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.entitlements; path = platforms/macos/backbuffer.entitlements; sourceTree = "<group>"; };
 		F7988CAC2C7FDEF70009E0CA /* LICENSE */ = {isa = PBXFileReference; lastKnownFileType = text; name = LICENSE; path = "external/Nuklear-4.13.4/LICENSE"; sourceTree = "<group>"; };
-		F7A4AB882B35A5B900B0C239 /* tests_nuklear.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = tests_nuklear.h; path = src/tests_nuklear.h; sourceTree = "<group>"; };
-		F7BC6C782EB0E91500E79B20 /* mesh_3d.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = mesh_3d.h; path = src/mesh_3d.h; sourceTree = "<group>"; };
-		F7DCDE9E2EF19D4900BF8AFD /* geebeeyay_8x8.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = geebeeyay_8x8.h; path = src/fonts/geebeeyay_8x8.h; sourceTree = "<group>"; };
-		F7DFE4092FF184D300260E21 /* fonts.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = fonts.c; path = src/fonts.c; sourceTree = "<group>"; };
-		F7E9657A2B3C3C6600D65DC5 /* org_01.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = org_01.h; path = src/fonts/org_01.h; sourceTree = "<group>"; };
-		F7E9657B2B3C3C6600D65DC5 /* free_sans_9pt_7b.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = free_sans_9pt_7b.h; path = src/fonts/free_sans_9pt_7b.h; sourceTree = "<group>"; };
-		F7E9657C2B3C3C6600D65DC5 /* free_mono_12pt_7b.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = free_mono_12pt_7b.h; path = src/fonts/free_mono_12pt_7b.h; sourceTree = "<group>"; };
-		F7E9657D2B3C3C6600D65DC5 /* free_serif_9pt_7b.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = free_serif_9pt_7b.h; path = src/fonts/free_serif_9pt_7b.h; sourceTree = "<group>"; };
-		F7E9657E2B3C3C6600D65DC5 /* noto_sans_regular_9pt_7b.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = noto_sans_regular_9pt_7b.h; path = src/fonts/noto_sans_regular_9pt_7b.h; sourceTree = "<group>"; };
-		F7E965802B3C3C6600D65DC5 /* free_mono_9pt_7b.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = free_mono_9pt_7b.h; path = src/fonts/free_mono_9pt_7b.h; sourceTree = "<group>"; };
-		F7E965812B3C3C6600D65DC5 /* pico_pixel.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = pico_pixel.h; path = src/fonts/pico_pixel.h; sourceTree = "<group>"; };
-		F7E965822B3C3C6600D65DC5 /* proggy_clean_8pt_7b.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = proggy_clean_8pt_7b.h; path = src/fonts/proggy_clean_8pt_7b.h; sourceTree = "<group>"; };
-		F7F549DB2E6094B600162BB8 /* sr_backbuffer_implementation.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = sr_backbuffer_implementation.c; path = src/sr_backbuffer_implementation.c; sourceTree = "<group>"; };
+		F7A4AB882B35A5B900B0C239 /* tests_nuklear.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = tests_nuklear.h; path = apps/demo/tests_nuklear.h; sourceTree = "<group>"; };
+		F7BC6C782EB0E91500E79B20 /* mesh_3d.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = mesh_3d.h; path = lib/mesh_3d/mesh_3d.h; sourceTree = "<group>"; };
+		F7DCDE9E2EF19D4900BF8AFD /* geebeeyay_8x8.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = geebeeyay_8x8.h; path = lib/fonts/geebeeyay_8x8.h; sourceTree = "<group>"; };
+		F7DFE4092FF184D300260E21 /* fonts.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = fonts.c; path = apps/demo/fonts.c; sourceTree = "<group>"; };
+		F7E9657A2B3C3C6600D65DC5 /* org_01.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = org_01.h; path = lib/fonts/org_01.h; sourceTree = "<group>"; };
+		F7E9657B2B3C3C6600D65DC5 /* free_sans_9pt_7b.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = free_sans_9pt_7b.h; path = lib/fonts/free_sans_9pt_7b.h; sourceTree = "<group>"; };
+		F7E9657C2B3C3C6600D65DC5 /* free_mono_12pt_7b.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = free_mono_12pt_7b.h; path = lib/fonts/free_mono_12pt_7b.h; sourceTree = "<group>"; };
+		F7E9657D2B3C3C6600D65DC5 /* free_serif_9pt_7b.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = free_serif_9pt_7b.h; path = lib/fonts/free_serif_9pt_7b.h; sourceTree = "<group>"; };
+		F7E9657E2B3C3C6600D65DC5 /* noto_sans_regular_9pt_7b.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = noto_sans_regular_9pt_7b.h; path = lib/fonts/noto_sans_regular_9pt_7b.h; sourceTree = "<group>"; };
+		F7E965802B3C3C6600D65DC5 /* free_mono_9pt_7b.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = free_mono_9pt_7b.h; path = lib/fonts/free_mono_9pt_7b.h; sourceTree = "<group>"; };
+		F7E965812B3C3C6600D65DC5 /* pico_pixel.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = pico_pixel.h; path = lib/fonts/pico_pixel.h; sourceTree = "<group>"; };
+		F7E965822B3C3C6600D65DC5 /* proggy_clean_8pt_7b.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = proggy_clean_8pt_7b.h; path = lib/fonts/proggy_clean_8pt_7b.h; sourceTree = "<group>"; };
+		F7F549DB2E6094B600162BB8 /* sr_backbuffer_implementation.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = sr_backbuffer_implementation.c; path = apps/demo/sr_backbuffer_implementation.c; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -448,7 +448,10 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",
-					"$(PROJECT_DIR)/../../src",
+					"$(PROJECT_DIR)/../../apps/demo",
+					"$(PROJECT_DIR)/../common",
+					"$(PROJECT_DIR)/../../lib/mesh_3d",
+					"$(PROJECT_DIR)/../../lib/fonts",
 					"$(PROJECT_DIR)/../desktop",
 				);
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
@@ -476,7 +479,10 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",
-					"$(PROJECT_DIR)/../../src",
+					"$(PROJECT_DIR)/../../apps/demo",
+					"$(PROJECT_DIR)/../common",
+					"$(PROJECT_DIR)/../../lib/mesh_3d",
+					"$(PROJECT_DIR)/../../lib/fonts",
 					"$(PROJECT_DIR)/../desktop",
 				);
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";

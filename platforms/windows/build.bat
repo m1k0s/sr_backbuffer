@@ -96,12 +96,12 @@ if defined BUILD_DIR (set "out=%BUILD_DIR%\%configuration%") else (set "out=%her
 if not exist "%out%" mkdir "%out%" || exit /b 1
 del /q "%out%\*.obj" 2>nul
 
-set "common=/nologo /utf-8 !optimise! !pixel! !warnings! /D_CRT_SECURE_NO_WARNINGS /I"%repo%\src" /I"%repo%\lib\backbuffer" /I"%repo%\lib\nuklear" /I"%repo%\external\Nuklear-4.13.4" /I"%repo%\platforms\desktop" /I"%here%\src" !CFLAGS!"
+set "common=/nologo /utf-8 !optimise! !pixel! !warnings! /D_CRT_SECURE_NO_WARNINGS /I"%repo%\apps\demo" /I"%repo%\platforms\common" /I"%repo%\lib\mesh_3d" /I"%repo%\lib\fonts" /I"%repo%\lib\backbuffer" /I"%repo%\lib\nuklear" /I"%repo%\external\Nuklear-4.13.4" /I"%repo%\platforms\desktop" /I"%here%\src" !CFLAGS!"
 set "sources="
-for %%s in ("%repo%\src\*.c" "%repo%\lib\nuklear\nuklear_backbuffer.c" "%repo%\external\Nuklear-4.13.4\demo\demo.c" "%repo%\platforms\desktop\platform_desktop.c" "%here%\src\*.c") do set "sources=!sources! "%%~s""
+for %%s in ("%repo%\apps\demo\*.c" "%repo%\lib\nuklear\nuklear_backbuffer.c" "%repo%\external\Nuklear-4.13.4\demo\demo.c" "%repo%\platforms\desktop\platform_desktop.c" "%here%\src\*.c") do set "sources=!sources! "%%~s""
 
 %CC% /c /std:c11 !common! /Fo"%out%\\" /Fd"%out%\\" !sources! || exit /b 1
-%CC% /c !cxx_standard! /EHsc !common! /Fo"%out%\\" /Fd"%out%\\" "%repo%\src\app.cpp" || exit /b 1
+%CC% /c !cxx_standard! /EHsc !common! /Fo"%out%\\" /Fd"%out%\\" "%repo%\apps\demo\app.cpp" || exit /b 1
 rem The icon (assets\backbuffer.rc), by the Windows SDK's resource compiler.
 rc /nologo /fo "%out%\backbuffer.res" "%here%\assets\backbuffer.rc" || exit /b 1
 rem A windowed program that still starts at main() (see main_windows.c).

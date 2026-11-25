@@ -1,0 +1,22 @@
+# lib/mesh_3d
+
+Its Doxygen describes the pipeline. What a change can break:
+
+- It includes `sr_backbuffer.h` and nothing else of ours: its debug overlays draw with a private
+  font, Proggy's glyphs from space to `9`, not one from `lib/fonts`.
+- View space is right-handed, y up, counter-clockwise front faces, and mesh data follows it.
+  Submeshes are true triangle strips: alternate triangles swap their first two vertices. Strips
+  turn with degenerate triangles, which no culling mode draws.
+- Pixels are the same for any number of bands or threads: bands write disjoint rows, each in
+  list order, and a split mesh keeps strip order. Keep it so (check with a frame hash).
+- A list prepared into a recording backbuffer is drawn as bands are replayed and can't be
+  prepared into again until the last band (asserted). `render_mesh` into a recording renders the
+  whole mesh in every band, so banded displays prepare and draw a list.
+- Profiling builds prepare and draw on one thread: their counters aren't thread-safe.
+- Measured choices, each slower the other way on the ESP32: the per-pixel helpers are
+  `SR_ALWAYS_INLINE`; `interpolate_scanline_material` takes `int16_t` span bounds (GCC then makes
+  zero-overhead loops; 32-bit was 1-2% slower); unclipped meshes take a copy of the triangle loop
+  without clip checks (7%); submeshes drawn on both sides (`MESH_3D_CULL_NONE`) have loops of
+  their own (a side test in the one-sided loop was 1-2.6%); `shade_specular` isn't inlined and
+  flat triangles have loops of their own (inlining either slowed smooth geometry 2-3%). GCC's loop choices swing with small changes:
+  time a hot-loop change on the device.

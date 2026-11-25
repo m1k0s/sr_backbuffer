@@ -1,4 +1,4 @@
-# src
+# apps/demo
 
 ## The test app (`app.cpp`)
 
@@ -14,11 +14,6 @@
   Undo does nothing in the demo's fields: `nk_edit_string` clears Nuklear's edit state, undo
   history included, on every call (only a persistent `nk_text_edit` with `nk_edit_buffer` keeps
   one).
-
-## The app/platform interface (`app.h`, `platform.h`)
-
-Documented in the headers. Everything runs on one thread, and everything that happens reaches
-the app as an `app_event_t`. A platform reports touches as touches, never as mouse events.
 
 ## Scenes (`tests*.c`)
 
@@ -39,24 +34,3 @@ One line per result to `platform_log`. With `-DMESH_3D_PROFILE=1` it also times 
 `test_3d` and `test_3d_scene`; each stage's line is cumulative, so a stage's own cost is the
 difference from the line before. `-DMESH_3D_PROFILE_COUNTERS=1` counts work but slows a frame,
 so time with `MESH_3D_PROFILE` alone. On a banded display it runs only the Nuklear part.
-
-## `mesh_3d.h`
-
-Its Doxygen describes the pipeline. What a change can break:
-
-- View space is right-handed, y up, counter-clockwise front faces, and mesh data follows it.
-  Submeshes are true triangle strips: alternate triangles swap their first two vertices. Strips
-  turn with degenerate triangles, which no culling mode draws.
-- Pixels are the same for any number of bands or threads: bands write disjoint rows, each in
-  list order, and a split mesh keeps strip order. Keep it so (check with a frame hash).
-- A list prepared into a recording backbuffer is drawn as bands are replayed and can't be
-  prepared into again until the last band (asserted). `render_mesh` into a recording renders the
-  whole mesh in every band, so banded displays prepare and draw a list.
-- Profiling builds prepare and draw on one thread: their counters aren't thread-safe.
-- Measured choices, each slower the other way on the ESP32: the per-pixel helpers are
-  `SR_ALWAYS_INLINE`; `interpolate_scanline_material` takes `int16_t` span bounds (GCC then makes
-  zero-overhead loops; 32-bit was 1-2% slower); unclipped meshes take a copy of the triangle loop
-  without clip checks (7%); submeshes drawn on both sides (`MESH_3D_CULL_NONE`) have loops of
-  their own (a side test in the one-sided loop was 1-2.6%); `shade_specular` isn't inlined and flat triangles have loops of their
-  own (inlining either slowed smooth geometry 2-3%). GCC's loop choices swing with small changes:
-  time a hot-loop change on the device.

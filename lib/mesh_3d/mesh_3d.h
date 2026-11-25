@@ -860,7 +860,6 @@ void mesh_3d_profile_counters_reset(void);
 #if MESH_3D_DEBUG_STRIPS || MESH_3D_DEBUG_VERTICES || MESH_3D_DEBUG_CLIP
 #include <stdio.h>
 #include <string.h>
-#include "fonts/proggy_clean_8pt_7b.h"
 #endif
 
 typedef struct
@@ -3979,6 +3978,50 @@ static SR_ALWAYS_INLINE mesh_3d_strip_cursor_t mesh_3d_strips_end(const mesh_t* 
 }
 
 #if MESH_3D_DEBUG_STRIPS || MESH_3D_DEBUG_VERTICES || MESH_3D_DEBUG_CLIP
+// render_mesh_debug's font: proggy_clean_8pt_7b's glyphs from ' ' (which every font needs) to
+// '9', the characters the overlays draw, so that mesh_3d.h needs no font from outside.
+static const uint8_t mesh_3d_debug_font_bitmaps[] PROGMEM = {
+    0x00, 0xFD, 0xB6, 0x80, 0x14, 0x29, 0xF9, 0x42, 0x9F, 0x94, 0x28, 0x23,
+    0xE9, 0x47, 0x14, 0xBE, 0x20, 0x45, 0x52, 0xA2, 0x81, 0x45, 0x4A, 0xA2,
+    0x62, 0x49, 0x19, 0x96, 0x28, 0x9D, 0xE0, 0x29, 0x49, 0x24, 0x48, 0x80,
+    0x89, 0x12, 0x49, 0x4A, 0x00, 0x25, 0x5D, 0x52, 0x00, 0x21, 0x3E, 0x42,
+    0x00, 0x56, 0xF8, 0xC0, 0x08, 0x44, 0x22, 0x11, 0x08, 0x84, 0x00, 0x74,
+    0x63, 0x5A, 0xC6, 0x2E, 0x23, 0x28, 0x42, 0x10, 0x9F, 0x74, 0x42, 0x22,
+    0x22, 0x1F, 0x74, 0x42, 0x60, 0x86, 0x2E, 0x08, 0x62, 0x92, 0x8B, 0xF0,
+    0x82, 0xFC, 0x21, 0xE0, 0x86, 0x2E, 0x32, 0x21, 0xE8, 0xC6, 0x2E, 0xF8,
+    0x44, 0x22, 0x11, 0x08, 0x74, 0x62, 0xE8, 0xC6, 0x2E, 0x74, 0x63, 0x17,
+    0x84, 0x4C,
+};
+static const sr_glyph_t mesh_3d_debug_font_glyphs[] PROGMEM = {
+    {     0,    0,   1,   1,   7,    0,    0 },   // 0x20 ' '
+    {     1,    0,   1,   8,   7,    3,   -7 },   // 0x21 '!'
+    {     2,    0,   3,   3,   7,    2,   -8 },   // 0x22 '"'
+    {     4,    0,   7,   8,   7,    0,   -7 },   // 0x23 '#'
+    {    11,    0,   5,   9,   7,    1,   -7 },   // 0x24 '$'
+    {    17,    0,   7,   8,   7,    0,   -7 },   // 0x25 '%'
+    {    24,    0,   6,   8,   7,    1,   -7 },   // 0x26 '&'
+    {    30,    0,   1,   3,   7,    3,   -8 },   // 0x27 '''
+    {    31,    0,   3,  11,   7,    2,   -8 },   // 0x28 '('
+    {    36,    0,   3,  11,   7,    2,   -8 },   // 0x29 ')'
+    {    41,    0,   5,   5,   7,    1,   -5 },   // 0x2A '*'
+    {    45,    0,   5,   5,   7,    1,   -5 },   // 0x2B '+'
+    {    49,    0,   2,   4,   7,    1,   -1 },   // 0x2C ','
+    {    50,    0,   5,   1,   7,    1,   -3 },   // 0x2D '-'
+    {    51,    0,   1,   2,   7,    2,   -1 },   // 0x2E '.'
+    {    52,    0,   5,  10,   7,    1,   -8 },   // 0x2F '/'
+    {    59,    0,   5,   8,   7,    1,   -7 },   // 0x30 '0'
+    {    64,    0,   5,   8,   7,    1,   -7 },   // 0x31 '1'
+    {    69,    0,   5,   8,   7,    1,   -7 },   // 0x32 '2'
+    {    74,    0,   5,   8,   7,    1,   -7 },   // 0x33 '3'
+    {    79,    0,   6,   8,   7,    1,   -7 },   // 0x34 '4'
+    {    85,    0,   5,   8,   7,    1,   -7 },   // 0x35 '5'
+    {    90,    0,   5,   8,   7,    1,   -7 },   // 0x36 '6'
+    {    95,    0,   5,   8,   7,    1,   -7 },   // 0x37 '7'
+    {   100,    0,   5,   8,   7,    1,   -7 },   // 0x38 '8'
+    {   105,    0,   5,   8,   7,    1,   -7 },   // 0x39 '9'
+};
+static const sr_font_t mesh_3d_debug_font = { (uint8_t*)mesh_3d_debug_font_bitmaps, (sr_glyph_t*)mesh_3d_debug_font_glyphs, 0x20, 0x39, 13, 9, sr_font_concat_bitmaps };
+
 // Draws render_mesh's debugging overlays for a mesh whose triangles it has drawn.
 static void render_mesh_debug(const mesh_3d_geometry_t* geometry, sr_backbuffer_t* backbuffer, const camera_t* camera)
 {
@@ -3987,7 +4030,7 @@ static void render_mesh_debug(const mesh_3d_geometry_t* geometry, sr_backbuffer_
     const sr_fixed_t* projected_positions = geometry->projected_positions;
     const sr_fixed_t* transformed_normals = geometry->transformed_normals;
     const uint32_t position_entries = geometry->position_entries;
-    const sr_font_t* debug_font = proggy_clean_8pt_7b();
+    const sr_font_t* debug_font = &mesh_3d_debug_font;
     SR_UNUSED(debug_font);
     SR_UNUSED(mesh);
     SR_UNUSED(transformed_positions);

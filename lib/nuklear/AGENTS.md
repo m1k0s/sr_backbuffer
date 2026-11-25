@@ -10,5 +10,5 @@ The renderer's modes are documented in `nuklear_backbuffer.h` (`NK_BACKBUFFER_RE
   with no new divisions.
 - The UI is drawn opaque. Blending costs about 14 times an opaque pixel on the ESP32 (the demo
   ran 4 times slower with it), so `NK_BACKBUFFER_BLEND` stays 0 by default.
-- `test_nuklear_strokes` and `test_nuklear_scissor` (`src/tests_nuklear_backend.c`) are the
+- `test_nuklear_strokes` and `test_nuklear_scissor` (`apps/demo/tests_nuklear_backend.c`) are the
   scenes that check it.

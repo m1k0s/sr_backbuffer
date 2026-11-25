@@ -1,9 +1,9 @@
 #include "tests.h"
 #include "platform.h"
 #include "mesh_3d.h"
-#include "fonts/proggy_clean_8pt_7b.h"
-#include "fonts/free_mono_9pt_7b.h"
-#include "fonts/minogram_6x10.h"
+#include "proggy_clean_8pt_7b.h"
+#include "free_mono_9pt_7b.h"
+#include "minogram_6x10.h"
 #include "nuklear_backbuffer.h"
 #include <stdarg.h>
 #include <stdint.h>

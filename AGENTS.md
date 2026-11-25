@@ -23,9 +23,14 @@ same shared code behind a thin platform layer:
   is its Doxygen config; `docs/` is generated (gitignored, apart from `docs/backbuffer.webp`).
   Notes: `lib/backbuffer/AGENTS.md`.
 - `lib/nuklear/`: the Nuklear renderer. Notes: `lib/nuklear/AGENTS.md`.
-- `src/`: the shared code: the test app (`app.cpp`), the app/platform interface (`app.h`,
-  `platform.h`; `TODO_platform_interface.md` is its design), the scenes (`tests*.c`), the perf
-  suite (`tests_perf.c`), `mesh_3d.h` and generated meshes and fonts. Notes: `src/AGENTS.md`.
+- `lib/mesh_3d/`: `mesh_3d.h`, the 3D pipeline; it depends on `sr_backbuffer.h` alone. Notes:
+  `lib/mesh_3d/AGENTS.md`.
+- `lib/fonts/`: generated fonts, included by bare name (`-Ilib/fonts`); an app defines the
+  `*_IMPLEMENTATION`s it uses in one file.
+- `apps/demo/`: the test app every platform builds: `app.cpp`, the scenes (`tests*.c`), the perf
+  suite (`tests_perf.c`), generated meshes. Notes: `apps/demo/AGENTS.md`.
+- `platforms/common/`: `app.h` and `platform.h`, the app/platform interface
+  (`TODO_platform_interface.md` is its design). Notes: `platforms/common/AGENTS.md`.
 - `platforms/<name>/`: each platform's entry point, `config.h`, build files and notes
   (`platforms/<name>/AGENTS.md`). `platforms/posix/` has the clock and thread pool macOS, Linux
   and the coverage driver share; `platforms/desktop/` what the three desktops share
@@ -68,17 +73,18 @@ platforms\windows\build.bat [debug|release] [flags]  # on Windows (CC=cl for MSV
   `SR_POPCOUNT32`, `SR_BSWAP16`) and add one beside them for anything new.
 - There are no automated tests: "tests" are visual scenes. Build, and run the app when a change
   affects rendering. For rendering changes an offscreen check is faster and surer: a harness in
-  a temp dir (not the repo) that draws scenes from `src/tests*.c` into an `sr_pixmap_create`
+  a temp dir (not the repo) that draws scenes from `apps/demo/tests*.c` into an `sr_pixmap_create`
   backbuffer (malloc/free allocator) at fixed angles and hashes or dumps each frame as PPM;
-  compile it with clang against `src/sr_backbuffer_implementation.c` and the needed `src/*.c`
-  (`-DSR_PIXEL_565 -Isrc -Ilib/backbuffer`). Identical frames prove a refactor changes nothing;
+  compile it with clang against `apps/demo/sr_backbuffer_implementation.c` and the needed `apps/demo/*.c`
+  (`-DSR_PIXEL_565` and `-I` for `apps/demo`, `platforms/common` and each `lib/` folder). Identical frames prove a refactor changes nothing;
   to compare header versions, put `git show <rev>:lib/backbuffer/sr_backbuffer.h` in an include
   dir placed first. `sips -s format png` converts PPMs.
 - Performance is measured on the ESP32 (host timings vary by ~10% and don't reflect the Xtensa
   core): see `platforms/esp32/AGENTS.md`.
-- A new shared source file goes in `src/` (PlatformIO picks it up) **and** into the Xcode target
-  in `platforms/macos/backbuffer.xcodeproj/project.pbxproj` (paths are repo-relative), and into
-  `build.sh` and `build.bat` if it isn't under `src/`.
+- A new source file in `apps/demo/` is picked up by PlatformIO, `build.sh` and `build.bat`, but
+  goes into the Xcode target by hand (`platforms/macos/backbuffer.xcodeproj/project.pbxproj`,
+  repo-relative paths) and into `coverage.sh`. A new `lib/` folder goes into every build's
+  include paths and the `compile_flags.txt` files.
 - `compile_flags.txt` files are for clangd only (the root's covers shared and Mac code, each
   platform folder has its own): keep their include paths and defines in step with the builds.
 

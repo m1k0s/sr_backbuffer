@@ -35,17 +35,17 @@ flags_of()
 }
 
 configurations=${*:-macos esp32 pixel888 rasterizer0 rasterizer2 profile}
-sources="$repo/src/sr_backbuffer_implementation.c $repo/src/fonts.c $repo/src/tests.c $repo/src/tests_fixed.c
-    $repo/src/tests_3d.c $repo/src/tests_3d_scene.c $repo/src/tests_3d_teapot.c $repo/src/tests_3d_shading.c $repo/src/tests_3d_materials.c $repo/src/tests_perf.c $repo/src/tests_nuklear_backend.c $repo/src/crash.c
-    $repo/src/cube.c $repo/src/buckyball.c $repo/src/utah_teapot.c $repo/lib/nuklear/nuklear_backbuffer.c $repo/external/Nuklear-4.13.4/demo/demo.c
+sources="$repo/apps/demo/sr_backbuffer_implementation.c $repo/apps/demo/fonts.c $repo/apps/demo/tests.c $repo/apps/demo/tests_fixed.c
+    $repo/apps/demo/tests_3d.c $repo/apps/demo/tests_3d_scene.c $repo/apps/demo/tests_3d_teapot.c $repo/apps/demo/tests_3d_shading.c $repo/apps/demo/tests_3d_materials.c $repo/apps/demo/tests_perf.c $repo/apps/demo/tests_nuklear_backend.c $repo/apps/demo/crash.c
+    $repo/apps/demo/cube.c $repo/apps/demo/buckyball.c $repo/apps/demo/utah_teapot.c $repo/lib/nuklear/nuklear_backbuffer.c $repo/external/Nuklear-4.13.4/demo/demo.c
     $here/platform_host.c $repo/platforms/posix/platform_posix.c"
-headers="$repo/lib/backbuffer/sr_backbuffer.h $repo/src/mesh_3d.h"
+headers="$repo/lib/backbuffer/sr_backbuffer.h $repo/lib/mesh_3d/mesh_3d.h"
 
 for configuration in $configurations; do
     out=$build/$configuration
     rm -rf "$out"
     mkdir -p "$out"
-    common="-O1 -g -fprofile-instr-generate -fcoverage-mapping -I$repo/src -I$repo/lib/backbuffer -I$repo/lib/nuklear
+    common="-O1 -g -fprofile-instr-generate -fcoverage-mapping -I$repo/apps/demo -I$repo/platforms/common -I$repo/lib/mesh_3d -I$repo/lib/fonts -I$repo/lib/backbuffer -I$repo/lib/nuklear
         -I$repo/external/Nuklear-4.13.4 -I$repo/platforms/macos/src $(flags_of $configuration)"
     echo "building $configuration"
     for source in $sources; do

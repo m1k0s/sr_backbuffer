@@ -45,12 +45,12 @@ case " $CFLAGS " in
 esac
 
 common="$optimise $pixel -DLINUX_XRENDER=$render -Wall -Wextra -Werror -Wno-missing-field-initializers
-    -Wno-implicit-fallthrough -Wno-unused-function -Wno-unused-parameter -I$repo/src -I$repo/lib/backbuffer -I$repo/lib/nuklear
+    -Wno-implicit-fallthrough -Wno-unused-function -Wno-unused-parameter -I$repo/apps/demo -I$repo/platforms/common -I$repo/lib/mesh_3d -I$repo/lib/fonts -I$repo/lib/backbuffer -I$repo/lib/nuklear
     -I$repo/external/Nuklear-4.13.4 -I$repo/platforms/desktop -I$here/src $CFLAGS"
 # On one line, as each compile is a line of the job list below.
 common=$(echo $common)
 
-sources="$repo/src/*.c $repo/lib/nuklear/nuklear_backbuffer.c $repo/external/Nuklear-4.13.4/demo/demo.c
+sources="$repo/apps/demo/*.c $repo/lib/nuklear/nuklear_backbuffer.c $repo/external/Nuklear-4.13.4/demo/demo.c
     $repo/platforms/posix/platform_posix.c $repo/platforms/desktop/platform_desktop.c $here/src/main_linux.c"
 
 # Every source at once, a job per core; then link.
@@ -59,7 +59,7 @@ jobs=$(nproc 2>/dev/null || echo 4)
     for source in $sources; do
         echo "$cc -std=gnu99 -c $common -o $out/$(basename "$source" .c).o $source"
     done
-    echo "$cxx -std=c++14 -c $common -o $out/app.o $repo/src/app.cpp"
+    echo "$cxx -std=c++14 -c $common -o $out/app.o $repo/apps/demo/app.cpp"
 } | tr '\n' '\0' | xargs -0 -P "$jobs" -I{} sh -c '{}'
 $cxx -o "$out/backbuffer" "$out"/*.o $libs
 echo "built $out/backbuffer (RENDER: $([ $render = 1 ] && echo yes || echo no, install libxrender-dev))"

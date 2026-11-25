@@ -1,8 +1,8 @@
 #include "sr_backbuffer.h"
 #include "tests.h"
-#include "fonts/proggy_clean_8pt_7b.h"
-#include "fonts/free_serif_9pt_7b.h"
-#include "fonts/noto_sans_regular_9pt_7b.h"
+#include "proggy_clean_8pt_7b.h"
+#include "free_serif_9pt_7b.h"
+#include "noto_sans_regular_9pt_7b.h"
 #include <stdarg.h>
 #include <stdint.h>
 #include <string.h>

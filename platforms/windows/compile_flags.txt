@@ -1,5 +1,8 @@
 --driver-mode=cl
-/I../../src
+/I../../apps/demo
+/I../common
+/I../../lib/mesh_3d
+/I../../lib/fonts
 /I../../lib/backbuffer
 /I../../lib/nuklear
 /I../../external/Nuklear-4.13.4

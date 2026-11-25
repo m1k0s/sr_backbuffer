@@ -1,6 +1,6 @@
 #include "tests.h"
 #include "nuklear_backbuffer.h"
-#include "fonts/proggy_clean_8pt_7b.h"
+#include "proggy_clean_8pt_7b.h"
 #include <assert.h>
 
 // Scenes that check the Nuklear renderer (lib/nuklear) rather than Nuklear's demo. Each has its own
