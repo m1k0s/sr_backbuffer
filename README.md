@@ -13,7 +13,7 @@ although arbitrary interpolator triangle rasterisation is also supported.
 
 ## Platforms
 
-The same library and test app run on three platforms:
+The same library and test app run on four platforms:
 
 - **ESP32-S3** (`platforms/esp32`): the primary target. PlatformIO + Arduino, with board
   environments `T-Display-S3`, `T-Display-S3-AMOLED-touch`, `-V1` and `-V2` (revisions of the
@@ -29,6 +29,10 @@ The same library and test app run on three platforms:
 - **Linux** (`platforms/linux`): the same harness on X11 (Xlib, MIT-SHM and RENDER; Wayland
   desktops through XWayland). `platforms/linux/build.sh [debug|release]` and `run.sh`, with
   `libx11-dev`, `libxext-dev` and, for scaling on the X server, `libxrender-dev`.
+- **Windows** (`platforms/windows`): the same harness on Win32 and GDI.
+  `platforms\windows\build.bat [debug|release]`, with Visual Studio's C++ build tools (the Build
+  Tools will do) and the Windows SDK; it builds with clang-cl (the C++ Clang tools component), or
+  with MSVC's cl when `CC=cl`.
 
 ## Layout
 
@@ -36,6 +40,6 @@ The same library and test app run on three platforms:
 - `lib/nuklear`: Nuklear renderer on top of it.
 - `src`: the shared test app (`app.cpp`, `platform.h`), test scenes, meshes and fonts.
 - `platforms/<platform>`: each platform's entry point (`main_<platform>.*`), `config.h`,
-  display driver and build files; `platforms/posix` has the clock and thread pool the
-  desktops share.
+  display driver and build files; `platforms/posix` has the clock and thread pool that
+  macOS and Linux share (Windows has its own).
 - `external`: vendored Nuklear 4.13.4.

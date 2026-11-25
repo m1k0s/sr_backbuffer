@@ -45,7 +45,7 @@ Platforms and builds:
 - **TODO** Make every listed board work or drop it: `T-Display-S3` works; `Waveshare-S3-Touch-AMOLED-V1` works; `Waveshare-S3-Touch-AMOLED-V2` builds but hasn't been tried.
 - **TODO** Check the ESP32 loop task's stack high-water mark (see the stack section).
 - **TODO** Package the library for its users: a PlatformIO `library.json` (or Arduino `library.properties`), maybe an ESP-IDF component. Desktop users of single headers need nothing more.
-- **TODO** Continuous integration (GitHub Actions): the three desktop builds and every board, running the tests below.
+- **TODO** Continuous integration (GitHub Actions): the four desktop builds (Windows with clang-cl and cl) and every board, running the tests below.
 
 Tests, examples and documentation:
 
