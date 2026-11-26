@@ -1547,8 +1547,10 @@ static SR_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, depth_
         {
             const sr_fixed_t difference = end_corrected[i] - corrected[i];
             run[i] = corrected[i];
-            // A whole run's divides by a constant power of two.
-            run_step[i] = length == MESH_3D_PERSPECTIVE_STEP ? difference / MESH_3D_PERSPECTIVE_STEP : difference / length;
+            // A whole run's divides by a constant power of two, rounded to nearest: rounded
+            // towards 0, the end of a run fell up to MESH_3D_PERSPECTIVE_STEP / 4096 of a texel
+            // short, which moves a texel edge a pixel where texels are wide.
+            run_step[i] = length == MESH_3D_PERSPECTIVE_STEP ? (difference + MESH_3D_PERSPECTIVE_STEP / 2) >> SR_CTZ32(MESH_3D_PERSPECTIVE_STEP) : difference / length;
         }
         interpolate_pixels_affine(color_buffer + done, z_buffer + done, length, 0, n, run, run_step, MESH_3D_DITHER_FROM(x + done), material, specular_color, textured, replace, flat, specular, test, write, true);
         for (uint32_t i = 0; i < values; ++i)
