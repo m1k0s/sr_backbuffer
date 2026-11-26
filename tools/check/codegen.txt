@@ -205,7 +205,7 @@ interpolate_scanline_zrgbuv loop 73 17 0
 interpolate_scanline_zrgbuv branch 113 23 0
 interpolate_scanline_zrgbuv_flat loop 100 18 0
 interpolate_scanline_zrgbuv_flat branch 65 10 0
-interpolate_scanline_zrgbuv_flat_no_depth loop 84 14 0
+interpolate_scanline_zrgbuv_flat_no_depth loop 85 14 0
 interpolate_scanline_zrgbuv_flat_no_depth branch 52 5 0
 interpolate_scanline_zrgbuv_flat_no_test branch 61 9 0
 interpolate_scanline_zrgbuv_flat_no_write loop 105 24 0
@@ -224,7 +224,7 @@ interpolate_scanline_zrgbuv_flat_perspective branch 65 9 0
 interpolate_scanline_zrgbuv_flat_perspective_no_depth loop 6 0 0
 interpolate_scanline_zrgbuv_flat_perspective_no_depth loop 8 0 0
 interpolate_scanline_zrgbuv_flat_perspective_no_depth branch 52 5 0
-interpolate_scanline_zrgbuv_flat_perspective_no_depth loop 84 14 0
+interpolate_scanline_zrgbuv_flat_perspective_no_depth loop 85 14 0
 interpolate_scanline_zrgbuv_flat_perspective_no_test loop 6 0 0
 interpolate_scanline_zrgbuv_flat_perspective_no_test loop 8 0 0
 interpolate_scanline_zrgbuv_flat_perspective_no_test branch 61 8 0
@@ -348,7 +348,7 @@ interpolate_scanline_zuv_perspective_no_write branch 10 0 0
 interpolate_scanline_zuv_perspective_no_write branch 10 0 0
 interpolate_scanline_zuv_perspective_no_write branch 9 0 0
 interpolate_scanline_zuv_perspective_no_write branch 23 3 0
-interpolate_scanline_zuv_perspective_no_write loop 46 7 0
+interpolate_scanline_zuv_perspective_no_write loop 47 8 0
 interpolate_scanline_zuv_perspective_no_write loop 19 2 0
 interpolate_scanline_zuv_perspective_no_write loop 35 3 0
 interpolate_scanline_zuv_perspective_no_write branch 10 0 0
