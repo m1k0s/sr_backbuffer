@@ -27,6 +27,11 @@ if not defined VCToolsInstallDir (
     call "!vs!\VC\Auxiliary\Build\vcvars64.bat" >nul || exit /b 1
 )
 
+rem Visual Studio's own clang-cl (its C++ Clang tools) ahead of any other on PATH: its STL
+rem refuses a clang older than the one it ships with (STL1000), and a standalone LLVM, as on
+rem GitHub's runners, can be.
+if /i "%CC%"=="clang-cl" if exist "%VCINSTALLDIR%Tools\Llvm\x64\bin\clang-cl.exe" set "PATH=%VCINSTALLDIR%Tools\Llvm\x64\bin;%PATH%"
+
 rem The flags the desktops share: -I lines for every compiler, the rest for clang-cl alone.
 set "shared="
 for /f "usebackq eol=# delims=" %%f in ("%repo%\platforms\desktop\build_flags.txt") do (
