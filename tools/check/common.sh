@@ -3,20 +3,18 @@
 
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
-all_configurations="macos esp32 pixel888 rasterizer0 rasterizer2 profile"
+all_configurations=$(sed -e '/^#/d' -e '/^$/d' -e 's/ .*//' "$here/configurations.txt" | tr '\n' ' ')
 
-# The defines of each configuration.
+# The defines of each configuration (configurations.txt).
 flags_of()
 {
-    case $1 in
-        macos) echo "-DSR_PIXEL_565 -DMESH_3D_PERSPECTIVE_CORRECTION=1" ;;
-        esp32) echo "-DSR_PIXEL_565_SWAP16 -DMESH_3D_PERSPECTIVE_CORRECTION=0" ;;
-        pixel888) echo "-DSR_PIXEL_888" ;;
-        rasterizer0) echo "-DSR_PIXEL_565 -DSR_TRIANGLE_RASTERIZER=0" ;;
-        rasterizer2) echo "-DSR_PIXEL_565 -DSR_TRIANGLE_RASTERIZER=2" ;;
-        profile) echo "-DSR_PIXEL_565_SWAP16 -DMESH_3D_PERSPECTIVE_CORRECTION=0 -DMESH_3D_PROFILE=1 -DMESH_3D_PROFILE_COUNTERS=1" ;;
-        *) echo "unknown configuration: $1" >&2; return 1 ;;
-    esac
+    local line
+    line=$(sed -e '/^#/d' "$here/configurations.txt" | awk -v name="$1" '$1 == name')
+    if [ -z "$line" ]; then
+        echo "unknown configuration: $1" >&2
+        return 1
+    fi
+    echo "${line#* }"
 }
 
 # check_build OUT CONFIGURATION LIB CC CXX [FLAGS...]: builds OUT/check in CONFIGURATION, with

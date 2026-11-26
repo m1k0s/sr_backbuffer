@@ -307,7 +307,7 @@ int main(int argc, char** argv)
         check.capture = (uint8_t*)malloc(CAPTURE_MAX_WIDTH * CAPTURE_MAX_HEIGHT * 3);
     }
 
-    sr_allocator_t a = { { .ptr = NULL }, &allocate, &deallocate };
+    sr_allocator_t a = { { NULL }, &allocate, &deallocate };
     sr_display_t* display = sr_display_create(536, 240, 0, a, NULL, &send, NULL, a);
 
     // The app's test images.

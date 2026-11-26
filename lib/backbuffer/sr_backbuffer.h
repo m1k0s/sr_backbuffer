@@ -177,8 +177,9 @@ extern "C" {
  */
 /**
  *  @def SR_BSWAP16(x)
- *  Swaps a 16-bit value's bytes: GCC's and clang's __builtin_bswap16, or MSVC's
- *  _byteswap_ushort.
+ *  Swaps a 16-bit value's bytes, as a constant expression (sr_pixel's colours initialise
+ *  static data): GCC's and clang's __builtin_bswap16, or on MSVC shifts, which it compiles to
+ *  a rotate (its _byteswap_ushort isn't a constant expression). MSVC's evaluates x twice.
  *  @param x    the value (uint16_t).
  *  @return the value with its bytes swapped.
  */
@@ -197,7 +198,7 @@ static SR_ALWAYS_INLINE int32_t sr_popcount32(uint32_t x)
 #define SR_CLZ64(x) sr_clz64(x)
 #define SR_CTZ32(x) sr_ctz32(x)
 #define SR_POPCOUNT32(x) sr_popcount32(x)
-#define SR_BSWAP16(x) _byteswap_ushort(x)
+#define SR_BSWAP16(x) ((uint16_t)(((uint16_t)(x) << 8) | ((uint16_t)(x) >> 8)))
 #else
 #define SR_CLZ32(x) __builtin_clz(x)
 #define SR_CLZ64(x) __builtin_clzll(x)

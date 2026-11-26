@@ -51,56 +51,11 @@ set "CFLAGS=!CFLAGS! !flag!"
 goto flags
 :flags_done
 
-if not defined CC set "CC=clang-cl"
-if /i not "%CC%"=="clang-cl" if /i not "%CC%"=="cl" (
-    echo %~nx0: CC must be clang-cl or cl, not %CC% 1>&2
-    exit /b 1
-)
-
-rem Visual Studio's environment (the compilers, the SDK's headers and libraries), unless this
-rem is already a developer prompt.
-if not defined VCToolsInstallDir (
-    set "vswhere=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
-    if not exist "!vswhere!" (
-        echo %~nx0: Visual Studio's C++ build tools aren't installed 1>&2
-        exit /b 1
-    )
-    set "vs="
-    for /f "usebackq delims=" %%i in (`"!vswhere!" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "vs=%%i"
-    if not defined vs (
-        echo %~nx0: Visual Studio's C++ build tools aren't installed 1>&2
-        exit /b 1
-    )
-    call "!vs!\VC\Auxiliary\Build\vcvars64.bat" >nul || exit /b 1
-)
+call "%here%\compiler.bat" || exit /b 1
 
 rem The pixel format the backbuffer is in, unless CFLAGS picks one: 565, as on the boards.
 set "pixel=/DSR_PIXEL_565"
 echo !CFLAGS! | findstr /c:"SR_PIXEL_" >nul && set "pixel="
-
-rem Warnings as errors, as on the other platforms. clang-cl's /W4 is clang's -Wall -Wextra
-rem (its /Wall is -Weverything), less what the Linux build leaves out too. cl's /W4 also
-rem warns of what GCC's -Wall -Wextra doesn't, which the code isn't written to: narrowing
-rem conversions (4244, 4305, 4310), shadowing (4456, 4457), unreachable code (4702), and in
-rem Nuklear, which isn't ours to change, 4116, 4701 and 5287. Unused parameters and functions
-rem (4100, 4505) are left out as on Linux.
-rem The flags the desktops share: -I lines for every compiler, the rest for clang-cl alone.
-set "shared="
-for /f "usebackq eol=# delims=" %%f in ("%repo%\platforms\desktop\build_flags.txt") do (
-    set "flag=%%f"
-    if "!flag:~0,2!"=="-I" (
-        set "shared=!shared! /I"!repo!\!flag:~2!""
-    ) else if /i "%CC%"=="clang-cl" (
-        set "shared=!shared! !flag!"
-    )
-)
-if /i "%CC%"=="clang-cl" (
-    set "warnings=/W4 /WX"
-    set "cxx_standard=/std:c++14"
-) else (
-    set "warnings=/W4 /WX /wd4100 /wd4505 /wd4244 /wd4305 /wd4310 /wd4456 /wd4457 /wd4702 /wd4116 /wd4701 /wd5287"
-    set "cxx_standard=/std:c++20"
-)
 
 if defined BUILD_DIR (set "out=%BUILD_DIR%\%configuration%") else (set "out=%here%\build\%configuration%")
 if not exist "%out%" mkdir "%out%" || exit /b 1

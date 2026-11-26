@@ -1,16 +1,18 @@
 # platforms/windows
 
 `src/main_windows.c` (Win32 and GDI alone) describes itself at its top; `src/platform_windows.c`
-has the clock and thread pool. `build.bat [debug|release] [flags]` finds Visual Studio itself
-(`vswhere`, `vcvars64.bat`); `CC=cl` builds with MSVC's cl instead of clang-cl, and `BUILD_DIR`
-moves the output.
+has the clock and thread pool. `build.bat [debug|release] [flags]` and
+`tools\check\regression.bat` set up the compiler with `compiler.bat`, which finds Visual Studio
+itself (`vswhere`, `vcvars64.bat`); `CC=cl` builds with MSVC's cl instead of clang-cl, and
+`BUILD_DIR` moves the output.
 
 - Batch files are CRLF (`.gitattributes`): cmd mislocates labels in LF ones. Set variables as
   `set "X=value"`: `set X=value && ...` keeps the space before the `&&`.
 - cl's `/W4` warns of things the code isn't written to (narrowing, shadowing, unreachable code,
-  some of Nuklear): `build.bat` turns those off, and the list is in it. clang-cl's `/W4` is
+  some of Nuklear): `compiler.bat` turns those off, and the list is in it. clang-cl's `/W4` is
   `-Wall -Wextra`; its `/Wall` is `-Weverything`.
-- Windows is LLP64: `long` is 32 bits.
+- Windows is LLP64: `long` is 32 bits. MSVC's intrinsics aren't constant expressions: a
+  shim used in static data (`SR_BSWAP16`, through `sr_pixel`) can't be one.
 - It is developed in a Windows 11 VM (`win11`, libvirt) on `debian.local`. Debian's `~/vm` is the
   VM's `Z:`: rsync the tree into a folder of your own there (`~/vm/sr_backbuffer_clean`, say),
   never one another session may be using, and never `rsync --delete` into a folder you didn't

@@ -39,8 +39,9 @@ same shared code behind a thin platform layer:
 - `platformio.ini`: every ESP32 env (see `platforms/esp32/AGENTS.md`).
 - `tools/check/`: `check.cpp` draws every scene in frames of its own (angles, pans, scissors,
   banded and resized displays) and the Nuklear demo, and hashes each frame. `regression.sh`
-  compares the hashes with `golden/` in five configurations; `coverage.sh` measures how much of
-  `sr_backbuffer.h` and `mesh_3d.h` they and the perf suite run. Both run on macOS or Linux.
+  compares the hashes with `golden/` in five configurations (`configurations.txt`), and
+  `regression.bat` does on Windows; `coverage.sh` measures how much of `sr_backbuffer.h` and
+  `mesh_3d.h` they and the perf suite run. The `.sh` scripts run on macOS or Linux.
 - `mesh_3d_unity_exporter/`: the Unity scripts that generated the meshes. Notes in its folder:
   read them before editing (the files are hard links).
 - `external/Nuklear-4.13.4`: vendored, with deliberate local edits (`nuklear.h`,
@@ -77,7 +78,7 @@ platforms\windows\build.bat [debug|release] [flags]  # on Windows (CC=cl for MSV
   (passing proves a refactor changes nothing). A change meant to alter them runs
   `regression.sh --update` and commits the golden files' diff with it, after looking at what
   changed with `regression.sh --compare [REV]` (both versions of each differing frame, as PNG).
-  The hashes are the same on every compiler only without fused multiply-adds
+  The hashes are the same on clang, gcc, clang-cl and cl only without fused multiply-adds
   (`-ffp-contract=off`): Nuklear lays out in floats. Run the app too when a change affects
   rendering.
 - Performance is measured on the ESP32 (host timings vary by ~10% and don't reflect the Xtensa

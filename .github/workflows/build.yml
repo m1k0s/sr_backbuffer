@@ -1,6 +1,7 @@
 # Builds what AGENTS.md's "Verify on every platform" asks for: each desktop in debug and
 # release (Windows with clang-cl and with cl), every ESP32 env, the regression tests (every
-# scene's frames against the golden hashes, asserts on) and coverage. The macOS job runs only when started by hand (Actions, this
+# scene's frames against the golden hashes, asserts on: on Linux and with both Windows
+# compilers) and coverage. The macOS job runs only when started by hand (Actions, this
 # workflow, "Run workflow"): a private repository's macOS minutes count ten times on the free
 # plan, and the Mac builds every change before it's committed anyway.
 name: build
@@ -49,6 +50,8 @@ jobs:
       - run: platforms\windows\build.bat debug
         shell: cmd
       - run: platforms\windows\build.bat release
+        shell: cmd
+      - run: tools\check\regression.bat
         shell: cmd
 
   esp32:

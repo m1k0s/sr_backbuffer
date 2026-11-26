@@ -50,7 +50,7 @@ Platforms and builds:
 Tests, examples and documentation:
 
 - **DONE** Automated regression tests: `tools/check/regression.sh` hashes every scene's frames (the check driver, `check.cpp`, which coverage also runs) against `tools/check/golden/`, in five configurations, with `--update` and `--compare REV`; the same hashes on macOS (clang, arm64) and Linux (gcc and clang, x86-64) with `-ffp-contract=off`.
-- **TODO** A Windows `regression.bat`, so that cl and clang-cl are checked against the same golden hashes.
+- **DONE** `tools/check/regression.bat`: cl and clang-cl checked against the same golden hashes, in CI's Windows jobs; MSVC's `SR_BSWAP16` became a constant expression on the way, as `sr_pixel` colours in static data need it (`SR_PIXEL_565_SWAP16` didn't build with cl).
 - **TODO** Cover the coverage gaps (see build and tooling), the guard-band clipping and the untouched z-segment shortcut first: they are features nothing exercises.
 - **TODO** Minimal 2D and 3D examples, apart from the test app.
 - **TODO** Publish the Doxygen documentation (GitHub Pages, say), `mesh_3d.h`'s included.
