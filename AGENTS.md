@@ -42,6 +42,8 @@ same shared code behind a thin platform layer:
   compares the hashes with `golden/` in five configurations (`configurations.txt`), and
   `regression.bat` does on Windows; `coverage.sh` measures how much of `sr_backbuffer.h` and
   `mesh_3d.h` they and the perf suite run. The `.sh` scripts run on macOS or Linux.
+- `tools/icons/make_icons.py`: makes the Linux and Windows icons from the Mac's; rerun it when
+  that changes.
 - `mesh_3d_unity_exporter/`: the Unity scripts that generated the meshes. Notes in its folder:
   read them before editing (the files are hard links).
 - `external/Nuklear-4.13.4`: vendored, with deliberate local edits (`nuklear.h`,
