@@ -2,12 +2,14 @@
 # regression.bat: a name, then its defines. profile must draw as esp32 does (regression.sh
 # and regression.bat check it; it has no golden file). affine is mesh_3d.h built without
 # perspective correction, every material drawn affine; nodither is esp32 with dithering
-# off (SR_DITHER).
+# off (SR_DITHER); blend is macos with Nuklear's translucent fills blended
+# (NK_BACKBUFFER_BLEND).
 macos -DSR_PIXEL_565 -DMESH_3D_PERSPECTIVE_CORRECTION=1
 esp32 -DSR_PIXEL_565_SWAP16
 affine -DSR_PIXEL_565_SWAP16 -DMESH_3D_PERSPECTIVE_CORRECTION=0
 pixel888 -DSR_PIXEL_888
 nodither -DSR_PIXEL_565_SWAP16 -DSR_DITHER=0
+blend -DSR_PIXEL_565 -DNK_BACKBUFFER_BLEND=1
 rasterizer0 -DSR_PIXEL_565 -DSR_TRIANGLE_RASTERIZER=0
 rasterizer2 -DSR_PIXEL_565 -DSR_TRIANGLE_RASTERIZER=2
 profile -DSR_PIXEL_565_SWAP16 -DMESH_3D_PROFILE=1 -DMESH_3D_PROFILE_COUNTERS=1
