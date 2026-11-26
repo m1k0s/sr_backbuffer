@@ -29,6 +29,9 @@ void test_scissor_overhang(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_
 void test_text_overhang(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t oy);
 void test_large_gradients(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t oy);
 void test_polygons(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy);
+// What the other scenes don't draw (tests_edge_cases.c): the calls none makes, shapes at
+// their limits, lines the scissor clips, missing glyphs, and pixmap scaled to slivers.
+void test_edge_cases(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy, sr_backbuffer_t* pixmap);
 
 /*
  * Scenes that check the Nuklear renderer (tests_nuklear_backend.c), each with a Nuklear context
@@ -81,6 +84,10 @@ void test_3d_shading_draw(sr_backbuffer_t* backbuffer, sr_run_parallel_t run);
 // pieces that show what its depth mode does, turning with the angle with the near plane
 // cutting their corners.
 void test_3d_materials(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy);
+// Meshes the other 3D scenes don't draw (tests_3d_edge_cases.c): a repeated texture, cubes
+// flattened by their transforms, a row of cubes through a triangle list, and a cube far off
+// to the side.
+void test_3d_edge_cases(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy);
 
 #ifdef  __cplusplus
 }

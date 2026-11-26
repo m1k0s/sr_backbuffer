@@ -16,6 +16,8 @@ frame scissor_overhang 3d7427a4cd2f36e5
 frame text_overhang 6b09d7e0ca7bc2b5
 frame large_gradients 806dd0930e1c87d5
 frame polygons 038614d4189f8c92
+frame edge_cases 0991a552579b5e47
+frame 3d_edge_cases fcdc71932b589e2c
 frame nuklear_strokes 0feaa630307abf25
 frame nuklear_scissor 8e959d3e1f59e545
 frame 3d_teapot_threads e45e0fa1fab89849
@@ -43,6 +45,8 @@ scissors scissor_overhang 180a8180623cf9f5
 scissors text_overhang 180a8180623cf9f5
 scissors large_gradients 180a8180623cf9f5
 scissors polygons c9cd7d2a5925a7c1
+scissors edge_cases 2abe1dc2e1b0c093
+scissors 3d_edge_cases fd62de4567ba43a5
 scissors nuklear_strokes ff97f72bbc83a715
 scissors nuklear_scissor 187ca5aa0fb04815
 scissors 3d_teapot_threads 19175cd5b6b2240f
@@ -70,6 +74,8 @@ banded32 scissor_overhang cc62edf587560315
 banded32 text_overhang 72ac7be89c4e5655
 banded32 large_gradients f68f46b091286395
 banded32 polygons df130b99b2566ad2
+banded32 edge_cases bec5d1e1ac491daa
+banded32 3d_edge_cases 9535224a554112cd
 banded32 nuklear_strokes a7ed6a359f471545
 banded32 nuklear_scissor 185ba2a3fa201e85
 banded32 3d_teapot_threads e9b01c5a3c2945b7
@@ -92,6 +98,8 @@ banded7 scissor_overhang 505fdea498a24795
 banded7 text_overhang 1c17e78ca3432535
 banded7 large_gradients 7586720932b5b545
 banded7 polygons 544fa98a6a03c86b
+banded7 edge_cases d88423cbca35adeb
+banded7 3d_edge_cases f4538e0355de6212
 banded7 nuklear_strokes eb308dd844d933e5
 banded7 nuklear_scissor 59dd2eb471daff75
 banded7 3d_teapot_threads 1d4d3123d05431a1
@@ -114,6 +122,8 @@ resized scissor_overhang 7bf3d86505c016d5
 resized text_overhang c32e113e0f42ba1d
 resized large_gradients fe37a8d63f8c2635
 resized polygons fc4cdd95cffe9df4
+resized edge_cases 9f895775b7cba7c1
+resized 3d_edge_cases 8f75466e5dae57d9
 resized nuklear_strokes 99af263e91829d65
 resized nuklear_scissor f45badd2ec6f3645
 resized 3d_teapot_threads c42a33963363dd2c
@@ -141,6 +151,8 @@ resized_banded32 scissor_overhang 7f8a219e80b5db2d
 resized_banded32 text_overhang cc56b649e350d89d
 resized_banded32 large_gradients 7e5e8c9bfe3eab45
 resized_banded32 polygons b17264f08f316c0f
+resized_banded32 edge_cases 7a7816db5f975158
+resized_banded32 3d_edge_cases 851212f183cf7e09
 resized_banded32 nuklear_strokes 4a5d6d2d6303d595
 resized_banded32 nuklear_scissor 05e85e485ecdd425
 resized_banded32 3d_teapot_threads 072d83640761cb35

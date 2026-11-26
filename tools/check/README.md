@@ -3,8 +3,10 @@
 `check.cpp` draws every scene the demo app can show, each in frames of its own: at angles all
 the way round and pans near and far, in small scissors, on banded displays (drawn and sent a
 band of rows at a time) and on displays resized between frames, then the Nuklear demo with
-the mouse moved and clicked. It hashes what each frame sends to the display. The scripts here
-build it and use those hashes:
+the mouse moved and clicked. It hashes what each frame sends to the display. It also checks
+what draws nothing (allocations failing in each function that makes something, the attribute
+steppers, the display's wait), and fails the run if one goes wrong. The scripts here build it
+and use those hashes:
 
 | Script | What it does |
 |---|---|
