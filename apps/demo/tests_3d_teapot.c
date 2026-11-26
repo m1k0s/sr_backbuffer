@@ -63,6 +63,8 @@ static const material_t teapot_glaze = {
     0,
     0,
     MESH_3D_SHADE_SMOOTH,
+    MESH_3D_CULL_BACK,
+    MESH_3D_PERSPECTIVE_AFFINE,
 };
 static mesh_t teapot_mesh;
 static submesh_t teapot_submesh;

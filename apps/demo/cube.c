@@ -38,7 +38,9 @@ const mesh_t* cube_mesh(void)
         0,
         0,
         0,
-        MESH_3D_SHADE_SMOOTH
+        MESH_3D_SHADE_SMOOTH,
+        MESH_3D_CULL_BACK,
+        MESH_3D_PERSPECTIVE_CORRECT
     };
     static const sr_fixed_t positions[] PROGMEM = {
         -SR_FIXED_1,  SR_FIXED_1, -SR_FIXED_1,

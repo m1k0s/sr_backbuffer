@@ -50,14 +50,15 @@ extern "C" {
 #endif
 
 /**
- *  How many pixels apart along a span perspective correction divides, 16 by default: colour
- *  and the texture coordinate are corrected at the ends of runs of this many pixels (from
- *  the span's start) and stepped linearly in between, as Quake did. Within a run a texture is affine, so
- *  a texel edge can land a pixel away from where correcting every pixel puts it; at 16 that
- *  doesn't show. A power of two; 1 corrects every pixel. Depth (1/z) is exact either way.
+ *  How many pixels apart along a span perspective correction divides, 32 by default: colour
+ *  and the texture coordinate are corrected at the ends of runs of this many pixels (from the
+ *  span's start) and stepped linearly in between, as Quake did. Within a run a texture is
+ *  affine, so a texel edge can land a pixel away from where correcting every pixel puts it;
+ *  at 32 that doesn't show. A power of two; 1 corrects every pixel. Depth (1/z) is exact
+ *  either way.
  */
 #ifndef MESH_3D_PERSPECTIVE_STEP
-#define MESH_3D_PERSPECTIVE_STEP 16
+#define MESH_3D_PERSPECTIVE_STEP 32
 #endif
 
 /**
@@ -246,8 +247,12 @@ typedef uint16_t depth_t;
 /**
  *  material_t::shading: light each triangle once, with its face normal and the colour of its
  *  last vertex (the one a strip adds), and draw it in that colour (M3G's
- *  PolygonMode.SHADE_FLAT). The mesh's normals aren't used. Its pixels interpolate only 1/z
- *  (and the texture coordinate, for a textured material), so they cost less than smooth
+ *  PolygonMode.SHADE_FLAT). The mesh's normals aren't used: M3G and OpenGL light the last
+ *  vertex with its own normal instead, which is the same for a mesh whose normals are per
+ *  face, and lights each facet of a smooth mesh as its last vertex is rather than as the
+ *  facet faces. Vertex colours aren't interpolated; for flat lighting with interpolated
+ *  colours, give the mesh a normal per face and shade it smooth. Its pixels interpolate only
+ *  1/z (and the texture coordinate, for a textured material), so they cost less than smooth
  *  ones; lighting a triangle costs about as much as lighting a vertex.
  */
 #define MESH_3D_SHADE_FLAT 1

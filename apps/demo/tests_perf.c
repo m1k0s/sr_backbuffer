@@ -506,7 +506,9 @@ static void perf_geometry(sr_backbuffer_t* backbuffer, const char* name, bool te
         0,
         lit ? MESH_3D_TEXTURE_MODULATE : MESH_3D_TEXTURE_REPLACE,
         0,
-        flat ? MESH_3D_SHADE_FLAT : MESH_3D_SHADE_SMOOTH
+        flat ? MESH_3D_SHADE_FLAT : MESH_3D_SHADE_SMOOTH,
+        MESH_3D_CULL_BACK,
+        MESH_3D_PERSPECTIVE_AFFINE
     };
     perf_grid_material = material;
 

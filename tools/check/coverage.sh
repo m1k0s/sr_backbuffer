@@ -6,10 +6,10 @@
 #
 #   tools/check/coverage.sh [configuration ...]
 #
-# Builds the driver in each configuration (all of them by default: macos, esp32, pixel888,
-# rasterizer0, rasterizer2, profile), runs them at the same time, then prints each one's llvm-cov
-# report and, merged across them, the lines covered, the functions none runs and the uncovered
-# stretches inside the rest (report.py). Everything goes to tools/check/build/coverage/
+# Builds the driver in each configuration (all of them by default: macos, esp32, affine,
+# pixel888, rasterizer0, rasterizer2, profile), runs them at the same time, then prints each
+# one's llvm-cov report and, merged across them, the lines covered, the functions none runs and
+# the uncovered stretches inside the rest (report.py). Everything goes to tools/check/build/coverage/
 # <configuration>: the profile, an lcov file and an HTML report (html/index.html). A run takes a
 # few minutes.
 set -e

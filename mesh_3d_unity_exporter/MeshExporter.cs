@@ -18,6 +18,13 @@ namespace Editor
 		// The tag is dropped from the exported material's name.
 		private const string BakeVertexColorsTag = "(Bake Vertex Colors)";
 
+		// A material whose name contains this tag is exported MESH_3D_PERSPECTIVE_AFFINE: its colour
+		// and texture coordinate are interpolated linearly on the screen, the cheapest, which suits
+		// meshes of small triangles. Without it a material is MESH_3D_PERSPECTIVE_CORRECT, as its
+		// textures bend on big triangles near the camera otherwise. Unity has no setting for it.
+		// The tag is dropped from the exported material's name.
+		private const string AffineTexturesTag = "(Affine Textures)";
+
 		public class SimpleTexture
 		{
 			public string Name;
@@ -38,6 +45,8 @@ namespace Editor
 			public SimpleTexture DiffuseMap;
 			// Set instead of DiffuseMap when the material is tagged BakeVertexColorsTag.
 			public SimpleTexture VertexColorSource;
+			// Whether the material is tagged AffineTexturesTag.
+			public bool AffineTextures;
 		}
 
 		public class SimpleMesh
@@ -129,12 +138,14 @@ namespace Editor
 				{
 					var ambientSkyColor = RenderSettings.ambientSkyColor;
 					var bakeVertexColors = material.name.Contains(BakeVertexColorsTag);
-					var name = material.name.Replace(BakeVertexColorsTag, "").Trim();
+					var affineTextures = material.name.Contains(AffineTexturesTag);
+					var name = material.name.Replace(BakeVertexColorsTag, "").Replace(AffineTexturesTag, "").Trim();
 
 					simpleMaterial = new SimpleMaterial()
 					{
 						Name = name.ToLower().Replace(" ", "_").Replace("-", "_"),
-						Ambient = new Vector3(ambientSkyColor.r, ambientSkyColor.g, ambientSkyColor.b)
+						Ambient = new Vector3(ambientSkyColor.r, ambientSkyColor.g, ambientSkyColor.b),
+						AffineTextures = affineTextures
 					};
 					MaterialPool.Add(material, simpleMaterial);
 				
@@ -594,6 +605,10 @@ namespace Editor
 				sb.Append("        0,\n");
 				// shading: lit per vertex (MESH_3D_SHADE_FLAT to change it by hand)
 				sb.Append("        MESH_3D_SHADE_SMOOTH,\n");
+				// culling: front faces only (MESH_3D_CULL_FRONT / MESH_3D_CULL_NONE to change it by hand)
+				sb.Append("        MESH_3D_CULL_BACK,\n");
+				// perspective: corrected, unless the material's name is tagged AffineTexturesTag
+				sb.Append(material.AffineTextures ? "        MESH_3D_PERSPECTIVE_AFFINE,\n" : "        MESH_3D_PERSPECTIVE_CORRECT,\n");
 				sb.Append("    };\n");
 			}
 

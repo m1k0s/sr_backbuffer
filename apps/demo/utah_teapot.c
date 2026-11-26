@@ -2820,6 +2820,8 @@ const mesh_t* utah_teapot_mesh(void)
         0,
         0,
         MESH_3D_SHADE_SMOOTH,
+        MESH_3D_CULL_BACK,
+        MESH_3D_PERSPECTIVE_AFFINE,
     };
     static const submesh_t submeshes[] PROGMEM = {
         {

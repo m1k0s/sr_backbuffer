@@ -736,6 +736,13 @@ void test_3d_scene_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixe
         // The sky: its vertex colour as it is (all ambient, no diffuse), with no depth.
         sky = scene_material(SR_FIXED_1, 0, NULL);
         sky.depth_mode = MESH_3D_DEPTH_TEST_OFF | MESH_3D_DEPTH_WRITE_OFF;
+        // Only the floor and walls, whose triangles reach from under the camera to far away,
+        // are corrected for perspective; the rest are small enough to draw affine.
+        material_t* affine[] = { &bands, &wood, &metal, &leaves, &sky };
+        for (size_t i = 0; i < sizeof(affine) / sizeof(*affine); ++i)
+        {
+            affine[i]->perspective = MESH_3D_PERSPECTIVE_AFFINE;
+        }
 
         box_initialize();
         floor_initialize(allocator);

@@ -39,7 +39,7 @@ same shared code behind a thin platform layer:
 - `platformio.ini`: every ESP32 env (see `platforms/esp32/AGENTS.md`).
 - `tools/check/`: `check.cpp` draws every scene in frames of its own (angles, pans, scissors,
   banded and resized displays) and the Nuklear demo, and hashes each frame. `regression.sh`
-  compares the hashes with `golden/` in five configurations (`configurations.txt`), and
+  compares the hashes with `golden/` in six configurations (`configurations.txt`), and
   `regression.bat` does on Windows; `coverage.sh` measures how much of `sr_backbuffer.h` and
   `mesh_3d.h` they and the perf suite run. The `.sh` scripts run on macOS or Linux.
 - `tools/icons/make_icons.py`: makes the Linux and Windows icons from the Mac's; rerun it when
@@ -101,7 +101,6 @@ Deliberate, and set per platform, never in shared code:
 | Setting | macOS, Linux, Windows | ESP32 |
 |---|---|---|
 | Pixel format | `SR_PIXEL_565` (Xcode, `build.sh`, `build.bat`, unless the flags pick one) | per env |
-| `MESH_3D_PERSPECTIVE_CORRECTION` | 1 (the default) | 0 |
 | Nuklear examples in `demo()` | all (`INCLUDE_ALL`) | `INCLUDE_CALCULATOR`, `INCLUDE_CALCULATOR_COMPACT` |
 | Display size, border | `DISPLAY_*` in `app.cpp` or the build flags | the panel's; border widened to `PANEL_SAFE_INSET` (16) |
 | Buttons, touch | arrow keys and space; no touch | per board in `platforms/esp32/src/config.h` |
