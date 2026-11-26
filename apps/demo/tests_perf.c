@@ -457,6 +457,7 @@ static bool perf_grid_initialize(sr_backbuffer_t* backbuffer)
     perf_grid_mesh.colors_count = sizeof(perf_grid_colors) / sizeof(*perf_grid_colors);
     perf_grid_mesh.submeshes = &perf_grid_submesh;
     perf_grid_mesh.submeshes_count = 1;
+    mesh_compute_bounds(&perf_grid_mesh);
 
     perf_grid_texture = sr_pixmap_create(16, 16, NULL, backbuffer->allocator, backbuffer->allocator);
     if (perf_grid_texture == NULL) { return false; }
@@ -607,8 +608,8 @@ static void perf_3d_breakdown(sr_backbuffer_t* backbuffer, const char* name, voi
     mesh_3d_profile_counters_reset();
     op(backbuffer, 0);
     const mesh_3d_profile_counters_t* c = &mesh_3d_profile_counters;
-    perf_log("perf: %s counts: %d meshes (%d in view), %d triangles (%d facing, %d clipped, %d flat; %d drawn small, %d big), %d vertices (%d lit, %d specular)\n",
-        name, (int)c->meshes, (int)c->meshes_in_view, (int)c->triangles, (int)c->facing, (int)c->clipped, (int)c->flat_triangles, (int)c->small_triangles, (int)c->big_triangles,
+    perf_log("perf: %s counts: %d meshes (%d culled by their boxes, %d in view), %d triangles (%d facing, %d clipped, %d flat; %d drawn small, %d big), %d vertices (%d lit, %d specular)\n",
+        name, (int)c->meshes, (int)c->meshes_culled, (int)c->meshes_in_view, (int)c->triangles, (int)c->facing, (int)c->clipped, (int)c->flat_triangles, (int)c->small_triangles, (int)c->big_triangles,
         (int)c->vertices, (int)c->lit_vertices, (int)c->specular_vertices);
     perf_log("perf: %s pixel counts: %d spans, %d pixels (%d textured, %d with no depth test, %d in untouched z segments), %d z segments cleared\n",
         name, (int)c->spans, (int)c->pixels, (int)c->textured, (int)c->untested, (int)c->untouched, (int)c->segments_cleared);
@@ -729,6 +730,69 @@ static void perf_3d_scene_threads(sr_backbuffer_t* backbuffer)
     sr_display_wait(perf_display);
     perf_bands = 1;
     perf_run_parallel = NULL;
+}
+
+// Many instances, most of them out of view: PERF_CRATES x PERF_CRATES cubes on a grid around
+// the grid's camera (at the origin, looking down -z), which sees about a quarter of them, so
+// that rejecting meshes whole shows. Prepared with prepare_meshes, on one thread or all.
+#define PERF_CRATES 8
+#define PERF_CRATE_SPACING SR_INT32_TO_FIXED(3)
+extern const mesh_t* cube_mesh(void);
+static mesh_instance_t* perf_crates;
+static triangle_list_t* perf_crates_triangles;          // One band, for one thread.
+static triangle_list_t* perf_crates_triangles_threads;  // Two bands for each thread.
+static sr_run_parallel_t perf_crates_run = NULL;
+
+static bool perf_crates_initialize(sr_backbuffer_t* backbuffer)
+{
+    if (perf_crates != NULL) { return true; }
+    sr_allocator_t allocator = backbuffer->allocator;
+    perf_crates_triangles = triangle_list_create(allocator, 1);
+    perf_crates_triangles_threads = triangle_list_create(allocator, (uint16_t)(platform_thread_count() * 2));
+    if (perf_crates_triangles == NULL || perf_crates_triangles_threads == NULL) { return false; }
+    perf_crates = (mesh_instance_t*)allocator.allocate(allocator.data, sizeof(mesh_instance_t) * PERF_CRATES * PERF_CRATES);
+    if (perf_crates == NULL) { return false; }
+    for (int32_t row = 0; row < PERF_CRATES; ++row)
+    {
+        for (int32_t column = 0; column < PERF_CRATES; ++column)
+        {
+            mesh_instance_t* instance = &perf_crates[row * PERF_CRATES + column];
+            instance->mesh = cube_mesh();
+            transform_identity(&instance->model);
+            transform_translate(&instance->model, (column * 2 - (PERF_CRATES - 1)) * (PERF_CRATE_SPACING / 2), SR_FLOAT_TO_FIXED(-1.5f),
+                (row * 2 - (PERF_CRATES - 1)) * (PERF_CRATE_SPACING / 2));
+        }
+    }
+    return true;
+}
+
+static void perf_op_crates_prepare(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    SR_UNUSED(i);
+    triangle_list_t* list = perf_crates_run != NULL ? perf_crates_triangles_threads : perf_crates_triangles;
+    triangle_list_clear(list);
+    prepare_meshes(list, backbuffer, perf_z_buffer, &perf_grid_camera, &perf_grid_light, perf_crates, PERF_CRATES * PERF_CRATES, perf_crates_run);
+}
+
+static void perf_op_crates(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    sr_clear(backbuffer, SR_PIXEL_BLACK);
+    z_buffer_clear(perf_z_buffer);
+    perf_op_crates_prepare(backbuffer, i);
+    draw_triangle_list(perf_crates_run != NULL ? perf_crates_triangles_threads : perf_crates_triangles, backbuffer, perf_crates_run);
+}
+
+static void perf_crates_suite(sr_backbuffer_t* backbuffer)
+{
+    if (perf_z_buffer == NULL || !perf_grid_initialize(backbuffer) || !perf_crates_initialize(backbuffer)) { return; }
+    perf_crates_run = NULL;
+    perf_run(backbuffer, "scene crates 64", &perf_op_crates, 1);
+    perf_run(backbuffer, "scene crates 64 prepare", &perf_op_crates_prepare, 1);
+    perf_3d_breakdown(backbuffer, "crates 64", &perf_op_crates);
+    perf_crates_run = &platform_run_parallel;
+    perf_run(backbuffer, "scene crates 64, on all threads", &perf_op_crates, 1);
+    perf_run(backbuffer, "scene crates 64 prepare, on all threads", &perf_op_crates_prepare, 1);
+    perf_crates_run = NULL;
 }
 
 // test_3d_teapot, one big lit mesh, averaged over its animation: each call draws one of
@@ -1199,6 +1263,7 @@ void test_perf(sr_display_t* display, sr_backbuffer_t* bitmap, sr_backbuffer_t* 
     perf_run(backbuffer, "scene test_3d_scene", &perf_op_3d_scene, 1);
     perf_run(backbuffer, "scene test_3d_scene prepare", &perf_op_3d_scene_prepare, 1);
     perf_3d_breakdown(backbuffer, "3d scene", &perf_op_3d_scene);
+    perf_crates_suite(backbuffer);
     perf_run(backbuffer, "frame (all scenes)", &perf_op_frame, 1);
     perf_run(backbuffer, "sr_display_present", &perf_op_present, 1);
     perf_run(backbuffer, "sr_display_present + 3d scene prepare", &perf_op_present_overlapped, 1);

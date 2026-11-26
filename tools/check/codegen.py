@@ -10,7 +10,10 @@
 #
 # env is a platformio.ini env (T-Display-S3-AMOLED-touch, the one timed, by default). --update
 # rewrites codegen.txt from the build, after a change that makes a loop better, or worse on
-# purpose (time it on the device first).
+# purpose (time it on the device first). It reads the object file the scanlines are compiled
+# into, not the linked firmware: there, PC-relative operands (an l32r's literal) change with
+# the link layout, which changes how padding inside a function decodes, and with it the loops
+# found, when the code hasn't changed at all.
 import os, re, subprocess, sys
 
 here = os.path.dirname(os.path.abspath(__file__))
@@ -19,26 +22,31 @@ budget_path = os.path.join(here, 'codegen.txt')
 update = '--update' in sys.argv[1:]
 args = [a for a in sys.argv[1:] if a != '--update']
 env = args[0] if args else 'T-Display-S3-AMOLED-touch'
-elf = os.path.join(repo, '.pio', 'build', env, 'firmware.elf')
+build = os.path.join(repo, '.pio', 'build', env, 'src')
 # The compiler's own toolchain (an older one's objdump doesn't decode all of this code).
 tools = os.path.join(os.path.expanduser(os.environ.get('PLATFORMIO_CORE_DIR', '~/.platformio')), 'packages', 'toolchain-xtensa-esp-elf', 'bin')
 objdump = os.path.join(tools, 'xtensa-esp32s3-elf-objdump')
-nm = os.path.join(tools, 'xtensa-esp32s3-elf-nm')
-for path in (elf, objdump, nm):
+for path in (build, objdump):
     if not os.path.exists(path):
         sys.exit(f'codegen: no {path} (build {env} with pio run first)')
 
-# The functions checked: the scanlines, which the pixel loops are inlined into, with their
-# addresses and sizes.
+# The functions checked: the scanlines, which the pixel loops are inlined into, with the
+# object file, section, offset in it and size of each.
 functions = {}
-for fields in (line.split() for line in subprocess.run([nm, '-S', elf], capture_output=True, text=True, check=True).stdout.splitlines()):
-    if len(fields) == 4 and fields[2] in 'tT' and fields[3].startswith('interpolate_scanline_'):
-        functions[fields[3]] = (int(fields[0], 16), int(fields[1], 16))
+for directory, _, names in os.walk(build):
+    for name in names:
+        if not name.endswith('.o'):
+            continue
+        obj = os.path.join(directory, name)
+        for line in subprocess.run([objdump, '-t', obj], capture_output=True, text=True, check=True).stdout.splitlines():
+            m = re.match(r'([0-9a-f]+) .{7} (\S+)\t([0-9a-f]+) (interpolate_scanline_\S+)$', line)
+            if m and ' F ' in line and int(m.group(3), 16) > 0:
+                functions[m.group(4)] = (obj, m.group(2), int(m.group(1), 16), int(m.group(3), 16))
 if not functions:
-    sys.exit(f'codegen: no interpolate_scanline_ functions in {elf}')
+    sys.exit(f'codegen: no interpolate_scanline_ functions in {build}')
 
-def disassemble(start, stop):
-    out = subprocess.run([objdump, '-d', '--no-show-raw-insn', f'--start-address={start:#x}', f'--stop-address={stop:#x}', elf], capture_output=True, text=True, check=True).stdout
+def disassemble(obj, section, start, stop):
+    out = subprocess.run([objdump, '-d', '--no-show-raw-insn', '-j', section, f'--start-address={start:#x}', f'--stop-address={stop:#x}', obj], capture_output=True, text=True, check=True).stdout
     found = []
     for line in out.splitlines():
         m = re.match(r'\s*([0-9a-f]+):\t(\S+)\s*(.*)', line)
@@ -62,9 +70,9 @@ ENDS = ('j', 'j.n', 'jx', 'jx.n', 'ret', 'ret.n', 'retw', 'retw.n', 'ill', 'ill.
 # of a longer one), so that a branch's target isn't among them: decode again from each such
 # target until the two agree, and drop what that overlaps.
 def instructions_of(symbol):
-    start, size = functions[symbol]
+    obj, section, start, size = functions[symbol]
     stop = start + size
-    found = {a: (op, ops) for a, op, ops in disassemble(start, stop)}
+    found = {a: (op, ops) for a, op, ops in disassemble(obj, section, start, stop)}
     while True:
         targets = sorted({target(ops) for op, ops in found.values()
                           if (is_branch(op) or op in ('loop', 'loopnez', 'loopgtz')) and target(ops) is not None
@@ -76,7 +84,7 @@ def instructions_of(symbol):
                 continue
             taken = []
             resync = stop
-            for a, op, ops in disassemble(t, stop):
+            for a, op, ops in disassemble(obj, section, t, stop):
                 if a in found and found[a] == (op, ops):
                     resync = a
                     break

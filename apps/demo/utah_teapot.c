@@ -2837,6 +2837,8 @@ const mesh_t* utah_teapot_mesh(void)
         SR_FIXED_1,
         colors, sizeof(colors) / sizeof(*colors),
         submeshes, sizeof(submeshes) / sizeof(*submeshes),
+        { SR_FLOAT_TO_FIXED(-0.217041015625), SR_FLOAT_TO_FIXED(1.574951171875), SR_FLOAT_TO_FIXED(0) },
+        { SR_FLOAT_TO_FIXED(3.217041015625), SR_FLOAT_TO_FIXED(1.574951171875), SR_FLOAT_TO_FIXED(2) },
     };
     return &utah_teapot;
 }

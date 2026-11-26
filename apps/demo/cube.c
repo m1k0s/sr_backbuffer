@@ -98,6 +98,8 @@ const mesh_t* cube_mesh(void)
         SR_FIXED_1,
         colors, sizeof(colors) / sizeof(colors[0]),
         submeshes, sizeof(submeshes) / sizeof(submeshes[0]),
+        { SR_FLOAT_TO_FIXED(0), SR_FLOAT_TO_FIXED(0), SR_FLOAT_TO_FIXED(0) },
+        { SR_FLOAT_TO_FIXED(1), SR_FLOAT_TO_FIXED(1), SR_FLOAT_TO_FIXED(1) },
     };
     return &cube;
 }

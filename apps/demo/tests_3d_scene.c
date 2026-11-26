@@ -256,6 +256,7 @@ static void box_mesh(mesh_t* mesh, submesh_t* submesh, const material_t* materia
     mesh->colors_count = sizeof(box_colors) / sizeof(*box_colors);
     mesh->submeshes = submesh;
     mesh->submeshes_count = 1;
+    mesh_compute_bounds(mesh);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -419,6 +420,7 @@ static void floor_mesh(mesh_t* mesh, const material_t* materials)
     mesh->colors_count = 0;
     mesh->submeshes = floor_submeshes;
     mesh->submeshes_count = FLOOR_BANDS;
+    mesh_compute_bounds(mesh);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -500,6 +502,7 @@ static void bush_mesh(mesh_t* mesh, submesh_t* submesh, const material_t* materi
     mesh->colors_count = sizeof(bush_colors) / sizeof(*bush_colors);
     mesh->submeshes = submesh;
     mesh->submeshes_count = 1;
+    mesh_compute_bounds(mesh);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -566,6 +569,7 @@ static void sky_mesh(mesh_t* mesh, submesh_t* submesh, const material_t* materia
     mesh->colors_count = sizeof(sky_colors) / sizeof(*sky_colors);
     mesh->submeshes = submesh;
     mesh->submeshes_count = 1;
+    mesh_compute_bounds(mesh);
 }
 
 // ---------------------------------------------------------------------------------------
