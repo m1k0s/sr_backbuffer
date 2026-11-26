@@ -387,6 +387,11 @@ typedef struct
  *  A mesh: shared attribute arrays plus one or more submeshes that index them.
  *  All arrays may live in PROGMEM. The counts are numbers of array entries (scalars), not
  *  numbers of elements.
+ *
+ *  Its bounding box lets render_mesh() and prepare_mesh() reject a mesh that can't reach the
+ *  scissor from the box alone, before transforming any position: one wholly behind the
+ *  camera's near plane or wholly beyond one of the scissor's sides. Exported meshes have
+ *  theirs; mesh_compute_bounds() works one out for a mesh built at run time.
  */
 typedef struct
 {
@@ -401,6 +406,8 @@ typedef struct
     uint16_t colors_count;          ///< Number of entries in colors (4 per colour).
     const submesh_t* submeshes;     ///< The submeshes.
     uint16_t submeshes_count;       ///< Number of submeshes.
+    sr_fixed_t bounds_centre[3];    ///< The centre of a box aligned with model space's axes that holds every position (see mesh_compute_bounds()).
+    sr_fixed_t bounds_extents[3];   ///< The box's half-sizes along x, y and z; all 0 for no box, so that the mesh is never rejected before it is transformed.
 } mesh_t;
 
 /**
@@ -575,6 +582,15 @@ void z_buffer_destroy(z_buffer_t* z_buffer);
 void z_buffer_clear(z_buffer_t* z_buffer);
 
 /**
+ *  Computes a mesh's bounding box (mesh_t::bounds_centre, mesh_t::bounds_extents) from its
+ *  positions: the smallest box aligned with model space's axes that holds them all. For a
+ *  mesh built at run time; exported meshes have theirs. Call it again if the positions
+ *  change.
+ *  @param mesh the mesh.
+ */
+void mesh_compute_bounds(mesh_t* mesh);
+
+/**
  *  Renders a mesh placed in the world by a model transform, as seen by a camera, with
  *  perspective, culling, lighting and depth testing.
  *
@@ -589,6 +605,10 @@ void z_buffer_clear(z_buffer_t* z_buffer);
  *  mesh's own normals are lit as they are. A mesh whose materials are all
  *  MESH_3D_TEXTURE_REPLACE or MESH_3D_SHADE_FLAT needs no normals: a flat triangle is lit
  *  in view space, from the face normal culling works out.
+ *
+ *  A mesh whose bounding box (mesh_t::bounds_extents) lies wholly behind the near plane or
+ *  wholly beyond one of the scissor's sides is rejected before anything else, from the box's
+ *  centre and the modelview alone, without transforming any position.
  *
  *  Triangles are clipped in view space, before they are projected, against the camera's
  *  near plane and against a guard band 2^16 pixels from the viewport's origin, beyond
@@ -611,8 +631,9 @@ void z_buffer_clear(z_buffer_t* z_buffer);
  *  Into a banded display's backbuffer (sr_display_create()), which records, the
  *  rendering is recorded (as one sr_draw_callback(), with copies of the camera, light and
  *  model transform) and happens when the frame is presented, the whole mesh again in each
- *  band: prepare it and draw a triangle list instead to do its geometry once. Until then
- *  the mesh and the z-buffer must stay as they are.
+ *  band its bounding box can reach (every band, for a mesh with no box): prepare it and draw
+ *  a triangle list instead to do its geometry once. Until then the mesh and the z-buffer
+ *  must stay as they are.
  *
  *  @param backbuffer   the target pixmap.
  *  @param z_buffer     the z-buffer, the backbuffer's size; see z_buffer_clear().
@@ -780,6 +801,7 @@ extern uint32_t mesh_3d_profile_written;
 typedef struct
 {
     uint32_t meshes;            ///< render_mesh() calls.
+    uint32_t meshes_culled;     ///< Of those, the meshes rejected by their bounding box, before their positions were transformed (see mesh_t::bounds_extents).
     uint32_t meshes_in_view;    ///< Of those, the meshes that weren't rejected whole (off the scissor).
     uint32_t triangles;         ///< Triangles in the strips of the meshes in view.
     uint32_t facing;            ///< Of those, the triangles that face the way their material draws (passed culling), and were drawn.
@@ -1989,6 +2011,48 @@ void transform_direction(sr_fixed_t* result, const transform_t* transform, const
     result[0] = transform_row(transform->m[0], x, y, z);
     result[1] = transform_row(transform->m[1], x, y, z);
     result[2] = transform_row(transform->m[2], x, y, z);
+}
+
+// A bounding box's centre and extent along one axis from the positions' minimum and maximum
+// along it: the centre rounded down, so that the extent reaching the maximum also reaches the
+// minimum. The difference as unsigned, which can't overflow, halved.
+static inline void bounds_axis(sr_fixed_t min, sr_fixed_t max, sr_fixed_t* centre, sr_fixed_t* extent)
+{
+    *centre = min + (sr_fixed_t)(((uint32_t)max - (uint32_t)min) >> 1);
+    *extent = max - *centre;
+}
+
+void mesh_compute_bounds(mesh_t* mesh)
+{
+    assert(mesh != NULL);
+    const uint32_t entries = (uint32_t)(mesh->position_count / MESH_3D_POSITION_SIZE) * MESH_3D_POSITION_SIZE;
+    // One pass over the positions, x y z together as they are stored, from the first (none:
+    // an empty box). Written out per axis, as GCC keeps a loop over the axes, with the minima
+    // and maxima in memory.
+    const sr_fixed_t* positions = mesh->positions;
+    sr_fixed_t min_x = 0, min_y = 0, min_z = 0;
+    sr_fixed_t max_x = 0, max_y = 0, max_z = 0;
+    if (entries > 0)
+    {
+        min_x = max_x = positions[0];
+        min_y = max_y = positions[1];
+        min_z = max_z = positions[2];
+    }
+    for (uint32_t i = MESH_3D_POSITION_SIZE; i < entries; i += MESH_3D_POSITION_SIZE)
+    {
+        const sr_fixed_t x = positions[i];
+        const sr_fixed_t y = positions[i + 1];
+        const sr_fixed_t z = positions[i + 2];
+        if (x < min_x) { min_x = x; }
+        if (x > max_x) { max_x = x; }
+        if (y < min_y) { min_y = y; }
+        if (y > max_y) { max_y = y; }
+        if (z < min_z) { min_z = z; }
+        if (z > max_z) { max_z = z; }
+    }
+    bounds_axis(min_x, max_x, &mesh->bounds_centre[0], &mesh->bounds_extents[0]);
+    bounds_axis(min_y, max_y, &mesh->bounds_centre[1], &mesh->bounds_extents[1]);
+    bounds_axis(min_z, max_z, &mesh->bounds_centre[2], &mesh->bounds_extents[2]);
 }
 
 // The reciprocal square root of a 64-bit integer n > 0, as r and a shift such that an
@@ -3529,30 +3593,144 @@ typedef struct
     uint16_t vertex;
 } mesh_3d_strip_cursor_t;
 
+// The view: the inverse of the camera's transform, a rotation and translation, so its linear
+// part's inverse is its transpose, and the translation is minus that times the camera's.
+static void camera_view(transform_t* view, const camera_t* camera)
+{
+    const sr_fixed_t (*placement)[3] = camera->transform.m;
+    const sr_fixed_t* position = camera->transform.t;
+    for (int32_t row = 0; row < 3; ++row)
+    {
+        view->m[row][0] = placement[0][row];
+        view->m[row][1] = placement[1][row];
+        view->m[row][2] = placement[2][row];
+        view->t[row] = -transform_row(view->m[row], position[0], position[1], position[2]);
+    }
+}
+
+// How far a mesh's bounding box reaches along a view-space direction n from its centre:
+// sum_j |n . M_j| e_j, where M_j are the modelview's columns and e_j the box's extents, plus
+// MESH_3D_BOX_SLACK units of the transforms' rounding per component of n (in SR_FIXED_SHIFT * 2
+// fraction bits, as n . p is).
+#define MESH_3D_BOX_SLACK 2
+static int64_t mesh_3d_box_reach(const transform_t* modelview, const sr_fixed_t* extents, sr_fixed_t nx, sr_fixed_t ny, sr_fixed_t nz)
+{
+    const sr_fixed_t (*m)[3] = modelview->m;
+    int64_t reach = (int64_t)MESH_3D_BOX_SLACK * ((nx < 0 ? -(int64_t)nx : nx) + (ny < 0 ? -(int64_t)ny : ny) + (nz < 0 ? -(int64_t)nz : nz));
+    for (int32_t j = 0; j < 3; ++j)
+    {
+        const int64_t along = (int64_t)nx * m[0][j] + (int64_t)ny * m[1][j] + (int64_t)nz * m[2][j];
+        // |n . M_j| rounded up to SR_FIXED_SHIFT fraction bits, then times the extent.
+        const int64_t magnitude = ((along < 0 ? -along : along) + SR_FIXED_FRAC_MASK) >> SR_FIXED_SHIFT;
+        reach += magnitude * extents[j];
+    }
+    return reach;
+}
+
+// Whether a mesh's bounding box, its centre c already in view space, lies wholly where
+// n . p + offset < 0.
+static SR_ALWAYS_INLINE bool mesh_3d_box_outside(const transform_t* modelview, const sr_fixed_t* extents, const sr_fixed_t* c, sr_fixed_t nx, sr_fixed_t ny, sr_fixed_t nz, sr_fixed_t offset)
+{
+    const int64_t at_centre = (int64_t)nx * c[0] + (int64_t)ny * c[1] + (int64_t)nz * c[2] + (int64_t)offset * SR_FIXED_1;
+    return at_centre + mesh_3d_box_reach(modelview, extents, nx, ny, nz) < 0;
+}
+
+// Whether a mesh's bounding box shows it can draw nothing into the scissor: the box wholly
+// behind the near plane, as mesh_3d_bound would find every position, or wholly beyond a plane
+// through the eye and a pixel outside one of the scissor's sides, so that each of its
+// triangles, clipped or not, projects outside that side, where mesh_3d_bound would find them
+// all or the scissor would clip them away. False for a mesh with no box. scale_x and scale_y
+// are camera_scale_x and camera_scale_y.
+static bool mesh_3d_culled(const mesh_t* mesh, const transform_t* modelview, const camera_t* camera, const sr_backbuffer_t* backbuffer, sr_fixed_t scale_x, sr_fixed_t scale_y)
+{
+    const sr_fixed_t* e = mesh->bounds_extents;
+    if (e[0] == 0 && e[1] == 0 && e[2] == 0) { return false; }
+    sr_fixed_t c[3];
+    transform_point(c, modelview, mesh->bounds_centre);
+
+    // In front of the near plane where -z + near_z >= 0.
+    const sr_fixed_t near_z = -camera->projection.near;
+    bool culled = mesh_3d_box_outside(modelview, e, c, 0, 0, -SR_FIXED_1, near_z);
+    // Right of a vertical line at viewport x = left, where x = half_width + scale_x x / -z,
+    // where scale_x x + (left - half_width) z >= 0, and likewise for the others (view-space
+    // +y is up, and screen y grows downwards).
+    const sr_fixed_t half_width = camera->half_width;
+    const sr_fixed_t half_height = camera->half_height;
+    const sr_fixed_t left = SR_INT32_TO_FIXED(backbuffer->scissor_x0 - 1);
+    const sr_fixed_t right = SR_INT32_TO_FIXED(backbuffer->scissor_x1 + 2);
+    const sr_fixed_t top = SR_INT32_TO_FIXED(backbuffer->scissor_y0 - 1);
+    const sr_fixed_t bottom = SR_INT32_TO_FIXED(backbuffer->scissor_y1 + 2);
+    culled = culled || mesh_3d_box_outside(modelview, e, c, scale_x, 0, left - half_width, 0);
+    culled = culled || mesh_3d_box_outside(modelview, e, c, -scale_x, 0, half_width - right, 0);
+    culled = culled || mesh_3d_box_outside(modelview, e, c, 0, -scale_y, top - half_height, 0);
+    culled = culled || mesh_3d_box_outside(modelview, e, c, 0, scale_y, half_height - bottom, 0);
+#if MESH_3D_PROFILE_COUNTERS
+    if (culled) { ++mesh_3d_profile_counters.meshes_culled; }
+#endif
+    return culled;
+}
+
+// The rows of the scissor a mesh can draw in, from its bounding box: false if it can draw in
+// none (mesh_3d_culled), otherwise the scissor's rows, narrowed to those the box projects onto
+// where the box is wholly in front of the near plane. The box's reach along view space's y
+// and z bounds it by a box there, whose every point has a depth of at least d - reach_z and
+// a y within reach_y of the centre's, so that its slopes y / depth are within the extremes of
+// (y +- reach_y) / (d -+ reach_z): looser than projecting the box's corners, with no divisions
+// by a corner's own depth.
+static bool mesh_3d_rows(const mesh_t* mesh, const camera_t* camera, const sr_backbuffer_t* backbuffer, const transform_t* model, int32_t* first_row, int32_t* last_row)
+{
+    *first_row = backbuffer->scissor_y0;
+    *last_row = backbuffer->scissor_y1;
+    const sr_fixed_t* e = mesh->bounds_extents;
+    if (e[0] == 0 && e[1] == 0 && e[2] == 0) { return true; }
+
+    transform_t view;
+    transform_t modelview;
+    camera_view(&view, camera);
+    transform_multiply(&modelview, &view, model);
+    const sr_fixed_t scale_y = camera_scale_y(camera);
+    if (mesh_3d_culled(mesh, &modelview, camera, backbuffer, camera_scale_x(camera), scale_y)) { return false; }
+
+    sr_fixed_t c[3];
+    transform_point(c, &modelview, mesh->bounds_centre);
+    // The reaches, at SR_FIXED_SHIFT fraction bits, rounded up.
+    const int64_t reach_y = (mesh_3d_box_reach(&modelview, e, 0, SR_FIXED_1, 0) + SR_FIXED_FRAC_MASK) >> SR_FIXED_SHIFT;
+    const int64_t reach_z = (mesh_3d_box_reach(&modelview, e, 0, 0, SR_FIXED_1) + SR_FIXED_FRAC_MASK) >> SR_FIXED_SHIFT;
+    const int64_t nearest = -(int64_t)c[2] - reach_z;
+    if (nearest < camera->projection.near) { return true; }
+    const int64_t furthest = -(int64_t)c[2] + reach_z;
+    const int64_t low = (int64_t)c[1] - reach_y;
+    const int64_t high = (int64_t)c[1] + reach_y;
+    // The extreme slopes, times scale_y (at SR_FIXED_SHIFT fraction bits).
+    const int64_t lowest = (int64_t)scale_y * low / (low >= 0 ? furthest : nearest);
+    const int64_t highest = (int64_t)scale_y * high / (high >= 0 ? nearest : furthest);
+    // Screen y is half_height minus those, a row's margin either side.
+    const int64_t first = ((int64_t)camera->half_height - highest) >> SR_FIXED_SHIFT;
+    const int64_t last = ((int64_t)camera->half_height - lowest + SR_FIXED_FRAC_MASK) >> SR_FIXED_SHIFT;
+    if (first - 1 > *first_row) { *first_row = first - 1 > *last_row ? *last_row : (int32_t)(first - 1); }
+    if (last + 1 < *last_row) { *last_row = last + 1 < *first_row ? *first_row : (int32_t)(last + 1); }
+    return true;
+}
+
 // Starts a mesh's geometry: its modelview transform, the light as its normals will be lit and
-// its scratch (a segment's, or render_mesh's), or false if it has no positions or no scratch.
+// its scratch (a segment's, or render_mesh's), or false if its bounding box shows it can't
+// reach the scissor, or it has no positions or no scratch.
 static SR_ALWAYS_INLINE bool mesh_3d_begin(mesh_3d_geometry_t* geometry, const triangle_list_t* list, triangle_list_segment_t* segment, const sr_backbuffer_t* backbuffer, const camera_t* camera, const light_t* light, const mesh_t* mesh, const transform_t* model)
 {
     geometry->mesh = mesh;
 
-    // The view: the inverse of the camera's transform, a rotation and translation, so its
-    // linear part's inverse is its transpose, and the translation is minus that times the
-    // camera's.
-    const sr_fixed_t (*placement)[3] = camera->transform.m;
-    const sr_fixed_t* position = camera->transform.t;
+    // Model space to view space, first, to reject a mesh from its bounding box before anything
+    // else.
     transform_t view;
-    for (int32_t row = 0; row < 3; ++row)
-    {
-        view.m[row][0] = placement[0][row];
-        view.m[row][1] = placement[1][row];
-        view.m[row][2] = placement[2][row];
-        view.t[row] = -transform_row(view.m[row], position[0], position[1], position[2]);
-    }
-
-    // Model space to view space, and the light in view space, where the normals are lit,
-    // with the half vector between it and the viewer, who is far away along +z. The light
-    // shines down its own -z axis: towards it is its transform's +z axis.
+    camera_view(&view, camera);
     transform_multiply(&geometry->modelview, &view, model);
+    geometry->scale_x = camera_scale_x(camera);
+    geometry->scale_y = camera_scale_y(camera);
+    if (mesh_3d_culled(mesh, &geometry->modelview, camera, backbuffer, geometry->scale_x, geometry->scale_y)) { return false; }
+
+    // The light in view space, where the normals are lit, with the half vector between it and
+    // the viewer, who is far away along +z. The light shines down its own -z axis: towards it
+    // is its transform's +z axis.
     // A mirrored modelview (the view is a rotation, so a mirrored model transform) turns its
     // front faces clockwise. The determinant's sign, from cofactors brought down to
     // SR_FIXED_SHIFT fraction bits, so that the products fit in 64 bits.
@@ -3603,8 +3781,6 @@ static SR_ALWAYS_INLINE bool mesh_3d_begin(mesh_3d_geometry_t* geometry, const t
     // A position behind the near plane is counted instead of projected.
     assert(camera->projection.near > 0);
     geometry->near_z = -camera->projection.near;
-    geometry->scale_x = camera_scale_x(camera);
-    geometry->scale_y = camera_scale_y(camera);
 
     // The normals, as lighting needs them. A mesh whose materials are all unlit
     // (MESH_3D_TEXTURE_REPLACE) or flat needs none. Under a rotation and a uniform scale, the
@@ -4139,7 +4315,11 @@ void render_mesh(sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera
         recorded.light = *light;
         recorded.mesh = mesh;
         recorded.model = *model;
-        sr_draw_callback(backbuffer, backbuffer->scissor_y0, backbuffer->scissor_y1, &render_mesh_recorded, &recorded, sizeof(recorded));
+        // Only into the bands of the rows its bounding box can reach, if any.
+        int32_t first_row;
+        int32_t last_row;
+        if (sr_scissor_is_empty(backbuffer) || !mesh_3d_rows(mesh, camera, backbuffer, model, &first_row, &last_row)) { return; }
+        sr_draw_callback(backbuffer, (int16_t)first_row, (int16_t)last_row, &render_mesh_recorded, &recorded, sizeof(recorded));
         return;
     }
     render_mesh_to(backbuffer, z_buffer, camera, light, mesh, model);

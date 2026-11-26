@@ -12,7 +12,9 @@ Its Doxygen describes the pipeline. What a change can break:
   it: `3d_scene_bands1`, `3` and `8` must match).
 - A list prepared into a recording backbuffer is drawn as bands are replayed and can't be
   prepared into again until the last band (asserted). `render_mesh` into a recording renders the
-  whole mesh in every band, so banded displays prepare and draw a list.
+  whole mesh in every band its box reaches, so banded displays prepare and draw a list.
+- The bounding-box cull (`mesh_3d_culled`) and the rows recorded for it (`mesh_3d_rows`) only
+  reject what would draw nothing: any change to them must leave `regression.sh` unchanged.
 - Profiling builds prepare and draw on one thread: their counters aren't thread-safe.
 - Measured choices, each slower the other way on the ESP32: the per-pixel helpers are
   `SR_ALWAYS_INLINE`; `interpolate_scanline_material` takes `int16_t` span bounds (GCC then makes

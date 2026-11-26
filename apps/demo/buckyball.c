@@ -197,6 +197,8 @@ const mesh_t* buckyball_mesh(void)
         SR_FIXED_1,
         colors, sizeof(colors) / sizeof(colors[0]),
         submeshes, sizeof(submeshes) / sizeof(submeshes[0]),
+        { SR_FLOAT_TO_FIXED(0), SR_FLOAT_TO_FIXED(0), SR_FLOAT_TO_FIXED(0) },
+        { SR_FLOAT_TO_FIXED(0.983642578125), SR_FLOAT_TO_FIXED(1), SR_FLOAT_TO_FIXED(0.95654296875) },
     };
     return &buckyball;
 }

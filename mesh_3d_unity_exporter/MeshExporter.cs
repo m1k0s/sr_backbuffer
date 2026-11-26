@@ -446,6 +446,48 @@ namespace Editor
 			return sb.ToString();
 		}
 
+		// What SR_FLOAT_TO_FIXED makes of a float written as it is in the positions: the number
+		// the C compiler reads, times 4096 (1 << SR_FIXED_SHIFT), truncated.
+		private static long Fixed(float value)
+		{
+			return (long)(double.Parse($"{value}") * 4096.0);
+		}
+
+		// A fixed-point number k / 4096 written so that SR_FLOAT_TO_FIXED gives k back exactly.
+		private static string FixedText(long k)
+		{
+			return "SR_FLOAT_TO_FIXED(" + (k / 4096.0).ToString("R", System.Globalization.CultureInfo.InvariantCulture) + ")";
+		}
+
+		// The mesh's bounding box (mesh_t::bounds_centre and bounds_extents), as mesh_compute_bounds()
+		// works it out from the positions as written: the centre rounded down between each
+		// axis's minimum and maximum, the extent from it to the maximum.
+		private static string BoundsText(IReadOnlyCollection<Vector3> vertices)
+		{
+			var min = new long[3];
+			var max = new long[3];
+			var first = true;
+			foreach (var v in vertices)
+			{
+				long[] p = { Fixed(v.x), Fixed(v.y), Fixed(v.z) };
+				for (int axis = 0; axis < 3; ++axis)
+				{
+					if (first || p[axis] < min[axis]) { min[axis] = p[axis]; }
+					if (first || p[axis] > max[axis]) { max[axis] = p[axis]; }
+				}
+				first = false;
+			}
+			var centre = new long[3];
+			var extents = new long[3];
+			for (int axis = 0; axis < 3; ++axis)
+			{
+				centre[axis] = (long)System.Math.Floor((min[axis] + max[axis]) / 2.0);
+				extents[axis] = max[axis] - centre[axis];
+			}
+			return $"        {{ {FixedText(centre[0])}, {FixedText(centre[1])}, {FixedText(centre[2])} }},\n" +
+				$"        {{ {FixedText(extents[0])}, {FixedText(extents[1])}, {FixedText(extents[2])} }},\n";
+		}
+
 		[MenuItem ("File/Export/Export Mesh")]
 		static void Export()
 		{
@@ -635,6 +677,8 @@ namespace Editor
 			sb.Append("        SR_FIXED_1,\n");
 			sb.Append("        colors, sizeof(colors) / sizeof(*colors),\n");
 			sb.Append("        submeshes, sizeof(submeshes) / sizeof(*submeshes),\n");
+			// bounds_centre and bounds_extents
+			sb.Append(BoundsText(mesh.Vertices));
 			sb.Append("    };\n");
 			sb.Append($"    return &{mesh.Name};\n");
 			sb.Append("}\n");
