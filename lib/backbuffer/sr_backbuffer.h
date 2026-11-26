@@ -2548,6 +2548,48 @@ static inline sr_pixel_t sr_pack_pixel_fixed_blend_premult_alpha_dither(sr_fixed
     return SR_PIXEL_FIX_BYTE_ORDER((sr_pixel_t)color);
 }
 
+// A pixel of a dithered span: r, g and b with offset (one of sr_dither_offsets) added to red
+// and blue, and shifted down by SR_DITHER_GREEN_SHIFT to green, truncated. clamp false for
+// channels known to be within 0 to SR_DITHER_COLOR_MAX, which need no clamping, offset or not;
+// with clamp, sr_pack_pixel_fixed clamps after the offset, which takes a channel offset past
+// its top back to it.
+static SR_ALWAYS_INLINE sr_pixel_t sr_pack_pixel_fixed_dither(sr_fixed_t r, sr_fixed_t g, sr_fixed_t b, sr_fixed_t offset, bool clamp)
+{
+    if (clamp)
+    {
+        return sr_pack_pixel_fixed(r + offset, g + (offset >> SR_DITHER_GREEN_SHIFT), b + offset);
+    }
+    const uint32_t R = (uint32_t)(r + offset) >> (SR_FIXED_SHIFT + 8 - sr_pixel_size_r);
+    const uint32_t G = (uint32_t)(g + (offset >> SR_DITHER_GREEN_SHIFT)) >> (SR_FIXED_SHIFT + 8 - sr_pixel_size_g);
+    const uint32_t B = (uint32_t)(b + offset) >> (SR_FIXED_SHIFT + 8 - sr_pixel_size_b);
+    return SR_PIXEL_FIX_BYTE_ORDER((sr_pixel_t)((R << sr_pixel_shift_r) | (G << sr_pixel_shift_g) | (B << sr_pixel_shift_b)));
+}
+
+// The loop of a dithered span: pixel(offset) draws a pixel (*dst, from a_) with the given
+// dither offset and steps on to the next. The span starts at column x of a row whose offsets
+// are row (one of sr_dither_offsets' rows). A span of SR_DITHER_SPAN_GROUPED pixels or more
+// draws the pixels up to the first column that is a multiple of 4 one at a time, then groups
+// of four, which take row[0] to row[3] in order (no index to work out and mask for each
+// pixel), then the rest one at a time; a shorter one, where those three loops cost more
+// than they save, takes each pixel's offset from row by its column.
+#define SR_DITHER_SPAN_GROUPED 16
+#define SR_DITHER_SPAN(x, width, row, pixel) \
+    do \
+    { \
+        if ((width) < SR_DITHER_SPAN_GROUPED) \
+        { \
+            const sr_fixed_t* offsets_ = &(row)[(x) & 3]; \
+            for (int32_t i_ = 0; i_ < (width); ++i_) { pixel(offsets_[i_ & 3]); } \
+            break; \
+        } \
+        const int32_t lead_ = -(x) & 3; \
+        for (int32_t i_ = 0; i_ < lead_; ++i_) { pixel((row)[((x) + i_) & 3]); } \
+        const int32_t groups_ = ((width) - lead_) >> 2; \
+        for (int32_t i_ = 0; i_ < groups_; ++i_) { pixel((row)[0]); pixel((row)[1]); pixel((row)[2]); pixel((row)[3]); } \
+        const int32_t rest_ = (width) - lead_ - (groups_ << 2); \
+        for (int32_t i_ = 0; i_ < rest_; ++i_) { pixel((row)[i_]); } \
+    } while (false)
+
 // sr_interpolate_scanline_RGBA_premult, dithered or not (a constant where it is inlined).
 static SR_ALWAYS_INLINE void sr_interpolate_scanline_RGBA_premult_dithered(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, bool dither)
 {
@@ -2641,29 +2683,21 @@ void sr_interpolate_scanline_RGB(sr_backbuffer_t* backbuffer, int32_t x, int32_t
             }
             return;
         }
+        // Every channel within 0 to SR_DITHER_COLOR_MAX at both ends of the span is within it at
+        // every pixel: no clamping.
+        const sr_fixed_t* row = sr_dither_offsets[y & 3];
         if (sr_dither_span_within(a_[0], a_step[0], width) && sr_dither_span_within(a_[1], a_step[1], width) && sr_dither_span_within(a_[2], a_step[2], width))
         {
-            // Every channel within 0 to SR_DITHER_COLOR_MAX at both ends, so at every pixel: no
-            // clamping, offset or not.
-            for (int32_t i = 0; i < width; ++i)
-            {
-                const sr_fixed_t offset = offsets[i & 3];
-                const uint32_t R = (uint32_t)(a_[0] + offset) >> (SR_FIXED_SHIFT + 8 - sr_pixel_size_r);
-                const uint32_t G = (uint32_t)(a_[1] + (offset >> SR_DITHER_GREEN_SHIFT)) >> (SR_FIXED_SHIFT + 8 - sr_pixel_size_g);
-                const uint32_t B = (uint32_t)(a_[2] + offset) >> (SR_FIXED_SHIFT + 8 - sr_pixel_size_b);
-                *dst++ = SR_PIXEL_FIX_BYTE_ORDER((sr_pixel_t)((R << sr_pixel_shift_r) | (G << sr_pixel_shift_g) | (B << sr_pixel_shift_b)));
-                sr_attributes_step3(n, a_, a_step);
-            }
+            #define SR_DITHER_PIXEL(offset) \
+                do { *dst++ = sr_pack_pixel_fixed_dither(a_[0], a_[1], a_[2], offset, false); sr_attributes_step3(n, a_, a_step); } while (false)
+            SR_DITHER_SPAN(x, width, row, SR_DITHER_PIXEL);
+            #undef SR_DITHER_PIXEL
             return;
         }
-        // Each channel with its offset; sr_pack_pixel_fixed clamps after, which takes a
-        // channel offset past its top back to it.
-        for (int32_t i = 0; i < width; ++i)
-        {
-            const sr_fixed_t offset = offsets[i & 3];
-            *dst++ = sr_pack_pixel_fixed(a_[0] + offset, a_[1] + (offset >> SR_DITHER_GREEN_SHIFT), a_[2] + offset);
-            sr_attributes_step3(n, a_, a_step);
-        }
+        #define SR_DITHER_PIXEL(offset) \
+            do { *dst++ = sr_pack_pixel_fixed_dither(a_[0], a_[1], a_[2], offset, true); sr_attributes_step3(n, a_, a_step); } while (false)
+        SR_DITHER_SPAN(x, width, row, SR_DITHER_PIXEL);
+        #undef SR_DITHER_PIXEL
         return;
     }
 
@@ -2681,6 +2715,9 @@ void sr_interpolate_scanline_RGB(sr_backbuffer_t* backbuffer, int32_t x, int32_t
         case 1:      *dst++ = sr_pack_pixel_fixed(a_[0], a_[1], a_[2]); sr_attributes_step3(n, a_, a_step); } while (--count > 0);
     }
 }
+
+#undef SR_DITHER_SPAN
+#undef SR_DITHER_SPAN_GROUPED
 
 void sr_interpolate_scanline_color(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
 {
