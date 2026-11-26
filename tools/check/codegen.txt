@@ -252,7 +252,7 @@ interpolate_scanline_zrgbuv_no_write branch 10 0 0
 interpolate_scanline_zrgbuv_no_write branch 84 24 0
 interpolate_scanline_zrgbuv_no_write branch 58 8 0
 interpolate_scanline_zrgbuv_no_write branch 117 28 0
-interpolate_scanline_zrgbuv_no_write branch 66 14 0
+interpolate_scanline_zrgbuv_no_write branch 63 12 0
 interpolate_scanline_zrgbuv_no_write branch 76 19 0
 interpolate_scanline_zrgbuv_perspective loop 6 0 0
 interpolate_scanline_zrgbuv_perspective loop 2 0 0

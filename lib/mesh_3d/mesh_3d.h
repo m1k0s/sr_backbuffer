@@ -1091,9 +1091,12 @@ static SR_ALWAYS_INLINE bool span_nonnegative(sr_fixed_t start, sr_fixed_t step,
 }
 
 // The most a lit colour channel can be for its value, dithered, to need no clamping: 256 less
-// a step of red or blue. Clamping a channel to it loses nothing: from there up, any offset
+// a step of that channel. Clamping a channel to it loses nothing: from there up, any offset
 // takes it to the top value.
-#define MESH_3D_COLOR_MAX (SR_DITHERING ? SR_INT32_TO_FIXED(256 - (1 << (8 - sr_pixel_size_r))) : SR_FIXED_255)
+#define MESH_3D_COLOR_MAX(size) (SR_DITHERING ? SR_INT32_TO_FIXED(256 - (1 << (8 - (size)))) : SR_FIXED_255)
+#define MESH_3D_COLOR_MAX_R MESH_3D_COLOR_MAX(sr_pixel_size_r)
+#define MESH_3D_COLOR_MAX_G MESH_3D_COLOR_MAX(sr_pixel_size_g)
+#define MESH_3D_COLOR_MAX_B MESH_3D_COLOR_MAX(sr_pixel_size_b)
 
 // sr_pack_pixel_fixed, clamping each channel to at most 255 (clamp_high) and at least 0
 // (clamp_low) only where asked to: channels known to be within those bounds need no
@@ -1132,8 +1135,8 @@ static SR_ALWAYS_INLINE sr_pixel_t pack_pixel(sr_fixed_t r, sr_fixed_t g, sr_fix
 // unit of d * 256 / 255 everywhere), so that the product, with SR_FIXED_SHIFT + 8 fraction
 // bits, only needs clamping and shifting down: no division by 255. add has as many fraction
 // bits: the specular term (added after the texel) and the dither offset. With the lit
-// colour within 0 to MESH_3D_COLOR_MAX and no specular term the sum is within range already,
-// and clamp false leaves the clamping out.
+// colour within 0 to MESH_3D_COLOR_MAX of the channel's size and no specular term the sum
+// is within range already, and clamp false leaves the clamping out.
 static SR_ALWAYS_INLINE uint32_t modulate_channel(sr_fixed_t lit, uint32_t texel, int32_t add, int32_t size, bool clamp)
 {
     const int32_t sum = lit * (int32_t)(texel + (texel >> 7)) + add;
@@ -1171,15 +1174,15 @@ static SR_ALWAYS_INLINE void interpolate_pixels_affine(sr_pixel_t* color_buffer,
     // An attribute at the first pixel. skip is a constant 0 except in a split span.
     #define MESH_3D_START(i) (sr_fixed_t)((uint32_t)a[i] + (uint32_t)skip * (uint32_t)a_step[i])
     // Whether the texel coordinates x and y, stepping by x_step and y_step, stay inside the
-    // map over the span; and the lit colour r, g, b within 0 to MESH_3D_COLOR_MAX, so that
-    // neither it nor its dithered value needs clamping.
+    // map over the span; and the lit colour r, g, b within 0 to MESH_3D_COLOR_MAX_R, _G and
+    // _B, so that neither it nor its dithered value needs clamping.
     #define MESH_3D_TEXELS_WITHIN() \
         (span_within((sr_fixed_t)x, (sr_fixed_t)x_step, count, ((uint32_t)map.width << SR_FIXED_SHIFT) - 1) && \
          span_within((sr_fixed_t)y, (sr_fixed_t)y_step, count, ((uint32_t)map.height << SR_FIXED_SHIFT) - 1))
     #define MESH_3D_COLOR_WITHIN() \
-        (span_within(r, (sr_fixed_t)r_step, count, MESH_3D_COLOR_MAX) && \
-         span_within(g, (sr_fixed_t)g_step, count, MESH_3D_COLOR_MAX) && \
-         span_within(b, (sr_fixed_t)b_step, count, MESH_3D_COLOR_MAX))
+        (span_within(r, (sr_fixed_t)r_step, count, MESH_3D_COLOR_MAX_R) && \
+         span_within(g, (sr_fixed_t)g_step, count, MESH_3D_COLOR_MAX_G) && \
+         span_within(b, (sr_fixed_t)b_step, count, MESH_3D_COLOR_MAX_B))
     // Pixel i's dither offset for red and blue (0 without dithering), and for green; and the
     // same, with the SR_FIXED_SHIFT + 8 fraction bits of a modulated texel. (Taken from the
     // table: a word of four offsets rotated a byte each pixel needs none, but cost these
@@ -1402,10 +1405,11 @@ static SR_ALWAYS_INLINE void interpolate_pixels_affine(sr_pixel_t* color_buffer,
         const uint32_t one_over_z_step = (uint32_t)a_step[0];
         if (SR_DITHERING)
         {
-            // Clamped once, to 0 to MESH_3D_COLOR_MAX, so that the four need no clamping.
-            const sr_fixed_t r = a[1] < 0 ? 0 : a[1] > MESH_3D_COLOR_MAX ? MESH_3D_COLOR_MAX : a[1];
-            const sr_fixed_t g = a[2] < 0 ? 0 : a[2] > MESH_3D_COLOR_MAX ? MESH_3D_COLOR_MAX : a[2];
-            const sr_fixed_t b = a[3] < 0 ? 0 : a[3] > MESH_3D_COLOR_MAX ? MESH_3D_COLOR_MAX : a[3];
+            // Clamped once, to 0 to MESH_3D_COLOR_MAX_R, _G and _B, so that the four need no
+            // clamping.
+            const sr_fixed_t r = a[1] < 0 ? 0 : a[1] > MESH_3D_COLOR_MAX_R ? MESH_3D_COLOR_MAX_R : a[1];
+            const sr_fixed_t g = a[2] < 0 ? 0 : a[2] > MESH_3D_COLOR_MAX_G ? MESH_3D_COLOR_MAX_G : a[2];
+            const sr_fixed_t b = a[3] < 0 ? 0 : a[3] > MESH_3D_COLOR_MAX_B ? MESH_3D_COLOR_MAX_B : a[3];
             sr_pixel_t pixels[4];
             for (int32_t i = 0; i < 4; ++i)
             {

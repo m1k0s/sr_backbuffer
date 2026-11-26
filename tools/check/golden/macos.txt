@@ -7,7 +7,7 @@ frame arcs 688834f656592d30
 frame interpolation 8060b2f29af2b0a1
 frame rect_multi_color dcd66757e92bc6c5
 frame lines b46abf002497a8af
-frame 3d af813d0b3c37d728
+frame 3d c67eb8cb9cd20032
 frame 3d_shading d86cfa97afc78c04
 frame 3d_materials 154a8ac6b62c7fa5
 frame image_scaling 6d4b1532385e5a65

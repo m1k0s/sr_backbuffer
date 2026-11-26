@@ -541,6 +541,11 @@ enum sr_pixel_layout
  */
 #define SR_DITHER_GREEN_SHIFT (sr_pixel_size_g - sr_pixel_size_r)
 
+// One table of dither offsets serves every channel (see sr_dither_offsets): red's, blue's the
+// same, green's shifted down. A pixel format that dithers with blue a size other than red's,
+// or green narrower, fails to compile here.
+typedef char sr_dither_channels_check[!SR_DITHERING || (sr_pixel_size_b == sr_pixel_size_r && sr_pixel_size_g >= sr_pixel_size_r) ? 1 : -1];
+
 /**
  *  The dither offsets, added to a red or blue channel (sr_fixed_t, 0 to 255) before it is
  *  truncated to its size: a 4x4 Bayer matrix's thresholds b, as (2b + 1) / 32 of a step of
