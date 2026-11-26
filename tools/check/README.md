@@ -11,6 +11,7 @@ build it and use those hashes:
 | `regression.sh` | Checks that every scene draws exactly what it did (macOS, Linux). |
 | `regression.bat` | The same check on Windows, with clang-cl or cl. |
 | `coverage.sh` | Measures how much of `sr_backbuffer.h` and `mesh_3d.h` the frames, and the perf suite, run. |
+| `codegen.py` | Checks the ESP32 build's pixel loops against `codegen.txt` (any platform, after `pio run`). |
 
 Each builds the driver in several configurations (`configurations.txt`): the pixel formats,
 the ESP32's settings, `mesh_3d.h` without perspective correction, the triangle rasterisers. The
@@ -116,3 +117,24 @@ prints each one's report, then, merged across them, the functions no configurati
 the stretches of lines inside the rest none reaches. Each configuration's HTML report is in
 `build/coverage/<configuration>/html/index.html`. It takes a few minutes; on Linux it needs
 `clang` and `llvm` installed.
+
+## The ESP32's pixel loops
+
+```bash
+~/.platformio/penv/bin/pio run -e T-Display-S3-AMOLED-touch
+tools/check/codegen.py
+```
+
+GCC's register allocation and its choice of the Xtensa's zero-overhead loops swing with small
+changes anywhere in a scanline function, and a loop that loses either is slower on the device.
+`codegen.py` reads every innermost loop of each scanline function in the timed env's build and
+compares it with `codegen.txt`: whether it is a zero-overhead loop, its instructions, its stack
+accesses (values that didn't fit in registers) and its calls. It fails when one gets worse,
+naming the function and the loop, and says when one got better. Either way, time the change on
+the device (`platforms/esp32/AGENTS.md`), then record the loops:
+
+```bash
+tools/check/codegen.py --update
+```
+
+and commit `codegen.txt` with the change. CI runs it after building every env.

@@ -43,8 +43,12 @@ bytes; the largest free block is only a few KB more), and allocations up to 4 KB
 ## Compiler
 
 - The Arduino framework adds `-Os` after the build flags; `platformio.ini` removes it with
-  `build_unflags`. When a scanline gets slower, check the disassembly (`xtensa-esp-elf-objdump -d`
-  on `.pio/build/<env>/firmware.elf`) for per-pixel helpers that stopped inlining.
+  `build_unflags`.
+- `tools/check/codegen.py` (after `pio run`; CI runs it) fails when a scanline's pixel loop in
+  the timed env gets worse: no longer zero-overhead, or more instructions, stack accesses or
+  calls. Time such a change on the device; `--update` records it once it is meant. Disassemble
+  with the compiler's own toolchain (`toolchain-xtensa-esp-elf`), not an older one left in
+  `~/.platformio/packages`.
 - Prefer plain counted loops in per-pixel code (the Xtensa runs them without overhead): `-O2`
   turned Duff's-device blits into jumps with their state on the stack.
 - ESP-IDF compiles with `-fno-builtin-memcpy`, so a struct copy can become a call: copy fields
