@@ -1,7 +1,7 @@
 // The parts of platform.h that every POSIX desktop shares: the clock (platform_millis,
 // platform_micros, platform_micros64) and the thread pool (platform_thread_count,
 // platform_run_parallel), a worker per CPU core after the first on pthreads, started on first
-// use. The macOS app and the coverage driver (tools/coverage) build it; each provides the rest
+// use. The macOS app and the check driver (tools/check) build it; each provides the rest
 // of platform.h.
 //
 // Each worker waits on start, takes job indices from next until none are left, then posts

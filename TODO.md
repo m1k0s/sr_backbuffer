@@ -45,11 +45,12 @@ Platforms and builds:
 - **TODO** Make every listed board work or drop it: `T-Display-S3` works; `Waveshare-S3-Touch-AMOLED-V1` works; `Waveshare-S3-Touch-AMOLED-V2` builds but hasn't been tried.
 - **TODO** Check the ESP32 loop task's stack high-water mark (see the stack section).
 - **TODO** Package the library for its users: a PlatformIO `library.json` (or Arduino `library.properties`), maybe an ESP-IDF component. Desktop users of single headers need nothing more.
-- **DONE** (be0695d) Continuous integration (GitHub Actions, `.github/workflows/build.yml`): Linux with `coverage.sh`, Windows with clang-cl and cl, and every board on each push; macOS when started by hand (its minutes count ten times on the free plan). The regression tests below join it when they exist.
+- **DONE** (be0695d) Continuous integration (GitHub Actions, `.github/workflows/build.yml`): Linux with `coverage.sh`, Windows with clang-cl and cl, and every board on each push; macOS when started by hand (its minutes count ten times on the free plan). It runs the regression tests below and coverage in the Linux job.
 
 Tests, examples and documentation:
 
-- **TODO** Automated regression tests: the frame-hash harness with committed golden hashes, run in CI next to the coverage tool. There are none today.
+- **DONE** Automated regression tests: `tools/check/regression.sh` hashes every scene's frames (the check driver, `check.cpp`, which coverage also runs) against `tools/check/golden/`, in five configurations, with `--update` and `--compare REV`; the same hashes on macOS (clang, arm64) and Linux (gcc and clang, x86-64) with `-ffp-contract=off`.
+- **TODO** A Windows `regression.bat`, so that cl and clang-cl are checked against the same golden hashes.
 - **TODO** Cover the coverage gaps (see build and tooling), the guard-band clipping and the untouched z-segment shortcut first: they are features nothing exercises.
 - **TODO** Minimal 2D and 3D examples, apart from the test app.
 - **TODO** Publish the Doxygen documentation (GitHub Pages, say), `mesh_3d.h`'s included.

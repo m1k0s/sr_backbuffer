@@ -8,7 +8,8 @@ Its Doxygen describes the pipeline. What a change can break:
   Submeshes are true triangle strips: alternate triangles swap their first two vertices. Strips
   turn with degenerate triangles, which no culling mode draws.
 - Pixels are the same for any number of bands or threads: bands write disjoint rows, each in
-  list order, and a split mesh keeps strip order. Keep it so (check with a frame hash).
+  list order, and a split mesh keeps strip order. Keep it so (`tools/check/check.cpp` checks
+  it: `3d_scene_bands1`, `3` and `8` must match).
 - A list prepared into a recording backbuffer is drawn as bands are replayed and can't be
   prepared into again until the last band (asserted). `render_mesh` into a recording renders the
   whole mesh in every band, so banded displays prepare and draw a list.

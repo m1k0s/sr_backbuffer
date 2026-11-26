@@ -33,13 +33,14 @@ same shared code behind a thin platform layer:
   (`TODO_platform_interface.md` is its design). Notes: `platforms/common/AGENTS.md`.
 - `platforms/<name>/`: each platform's entry point, `config.h`, build files and notes
   (`platforms/<name>/AGENTS.md`). `platforms/posix/` has the clock and thread pool macOS, Linux
-  and the coverage driver share; `platforms/desktop/` what the three desktops share
+  and the check driver share; `platforms/desktop/` what the three desktops share
   (`platform_desktop.h`): a new desktop starts from it, and logic two desktops would write the
   same way goes in it.
 - `platformio.ini`: every ESP32 env (see `platforms/esp32/AGENTS.md`).
-- `tools/coverage/`: `coverage.sh` measures how much of `sr_backbuffer.h` and `mesh_3d.h` the
-  scenes, the Nuklear demo and the perf suite run, in six configurations (macOS or Linux, clang's
-  source-based coverage). Rerun it after adding a scene meant to reach new code.
+- `tools/check/`: `check.cpp` draws every scene in frames of its own (angles, pans, scissors,
+  banded and resized displays) and the Nuklear demo, and hashes each frame. `regression.sh`
+  compares the hashes with `golden/` in five configurations; `coverage.sh` measures how much of
+  `sr_backbuffer.h` and `mesh_3d.h` they and the perf suite run. Both run on macOS or Linux.
 - `mesh_3d_unity_exporter/`: the Unity scripts that generated the meshes. Notes in its folder:
   read them before editing (the files are hard links).
 - `external/Nuklear-4.13.4`: vendored, with deliberate local edits (`nuklear.h`,
@@ -64,22 +65,21 @@ platforms\windows\build.bat [debug|release] [flags]  # on Windows (CC=cl for MSV
 - **Verify on every platform.** Shared code must build with Xcode Debug (-O0) and Release
   (-O3), `pio run` for every env, `build.sh debug` and `release` on Linux, and `build.bat debug`
   and `release` on Windows with clang-cl and with cl. The Linux and Windows machines and how to
-  reach them are in their platforms' notes. `.github/workflows/build.yml` runs the same builds
-  and `coverage.sh` on every push: a new build or configuration goes there too.
+  reach them are in their platforms' notes. `.github/workflows/build.yml` runs the same builds,
+  `regression.sh` and `coverage.sh` on every push: a new build or configuration goes there too.
 - **Warnings are errors** everywhere, and some only show in one configuration (plain `inline`
   in C gives no linkable symbol at -O0: use `static inline`). Xcode adds `-Wdocumentation`,
   strict prototypes, 64-to-32 and enum conversion and uninitialised variables; GCC wants full
   braces in nested initialisers; MSVC has no `__builtin_*` or `__attribute__`, so use the
   library's shims (`SR_ALWAYS_INLINE`, `SR_NOINLINE`, `SR_CLZ32`, `SR_CLZ64`, `SR_CTZ32`,
   `SR_POPCOUNT32`, `SR_BSWAP16`) and add one beside them for anything new.
-- There are no automated tests: "tests" are visual scenes. Build, and run the app when a change
-  affects rendering. For rendering changes an offscreen check is faster and surer: a harness in
-  a temp dir (not the repo) that draws scenes from `apps/demo/tests*.c` into an `sr_pixmap_create`
-  backbuffer (malloc/free allocator) at fixed angles and hashes or dumps each frame as PPM;
-  compile it with clang against `apps/demo/sr_backbuffer_implementation.c` and the needed `apps/demo/*.c`
-  (`-DSR_PIXEL_565` and `-I` for `apps/demo`, `platforms/common` and each `lib/` folder). Identical frames prove a refactor changes nothing;
-  to compare header versions, put `git show <rev>:lib/backbuffer/sr_backbuffer.h` in an include
-  dir placed first. `sips -s format png` converts PPMs.
+- **Regression tests:** `tools/check/regression.sh` after any change that could alter pixels
+  (passing proves a refactor changes nothing). A change meant to alter them runs
+  `regression.sh --update` and commits the golden files' diff with it, after looking at what
+  changed with `regression.sh --compare [REV]` (both versions of each differing frame, as PNG).
+  The hashes are the same on every compiler only without fused multiply-adds
+  (`-ffp-contract=off`): Nuklear lays out in floats. Run the app too when a change affects
+  rendering.
 - Performance is measured on the ESP32 (host timings vary by ~10% and don't reflect the Xtensa
   core): see `platforms/esp32/AGENTS.md`.
 - Every build takes whole folders, so a new source file in an existing folder needs no edit. A

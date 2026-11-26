@@ -4,7 +4,7 @@ The renderer's modes are documented in `nuklear_backbuffer.h` (`NK_BACKBUFFER_RE
 `NK_BACKBUFFER_BLEND`).
 
 - Renderer 0's frames must stay identical to what it drew before renderer 1 existed: check a
-  change to it with an offscreen frame hash.
+  change to it with `tools/check/regression.sh`.
 - Renderer 1 builds thick strokes from filled shapes that share vertices so the fill rule
   leaves no gaps: keep shared vertices shared when changing it, and its maths 32-bit fixed point
   with no new divisions.

@@ -1,0 +1,430 @@
+// The check driver, for coverage.sh and regression.sh: draws every scene the app can show, each
+// on its own in frames of its own, at many angles, pans and scissors, on whole-frame, banded and
+// resized displays, then the Nuklear demo with the mouse moved and clicked, and hashes what each
+// frame sends to the display (64-bit FNV-1a over the rects and their pixels).
+//
+//   check                 runs every frame, then the perf suite (coverage.sh: what code runs)
+//   check --hashes        prints a line per setting and scene: its frames' hashes, folded
+//   check --frames        prints a line per frame: setting, scene, index and hash
+//   check --dump DIR ID   writes frames, named setting/scene/index (as --frames prints them),
+//                         to DIR as PPM files
+//
+// It also checks what must hold whatever the golden hashes say: the 3D scene draws the same
+// pixels with its list split into 1, 3 or 8 bands. A run that finds otherwise exits with 1.
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "platform.h"
+#include "sr_backbuffer.h"
+#include "free_mono_9pt_7b.h"
+#include "free_mono_12pt_7b.h"
+#include "free_sans_9pt_7b.h"
+#include "free_serif_9pt_7b.h"
+#include "geebeeyay_8x8.h"
+#include "minogram_6x10.h"
+#include "noto_sans_regular_9pt_7b.h"
+#include "org_01.h"
+#include "pico_pixel.h"
+#include "proggy_clean_8pt_7b.h"
+#include "gear.xbm"
+#include "tests.h"
+#include "mesh_3d.h"
+#include "tests_nuklear.h"
+
+static void* allocate(sr_handle_t data, size_t size)
+{
+    SR_UNUSED(data);
+    return malloc(size);
+}
+
+static void deallocate(sr_handle_t data, void* p)
+{
+    SR_UNUSED(data);
+    free(p);
+}
+
+// What a frame draws a scene with.
+typedef struct
+{
+    sr_backbuffer_t* bb;
+    sr_backbuffer_t* bitmap;
+    sr_backbuffer_t* pixmap;
+    int32_t degrees;
+    sr_fixed_t s, c, ox, oy;
+} frame_t;
+
+typedef struct
+{
+    const char* name;
+    void (*draw)(const frame_t* f);
+    bool whole_frame_only;  // draws its 3D list more than once a frame, which a banded display can't
+} scene_t;
+
+static const sr_font_t* (*const fonts[])(void) = { free_mono_9pt_7b, free_mono_12pt_7b, free_sans_9pt_7b, free_serif_9pt_7b, geebeeyay_8x8, minogram_6x10, noto_sans_regular_9pt_7b, org_01, pico_pixel, proggy_clean_8pt_7b };
+
+static void draw_text(const frame_t* f)
+{
+    for (size_t i = 0; i < sizeof(fonts) / sizeof(*fonts); ++i)
+    {
+        test_text(f->bb, (i & 1) ? -f->s : f->s, (i & 2) ? -f->c : f->c, f->ox, f->oy, fonts[i]());
+    }
+}
+
+static void draw_3d_scene_bands(const frame_t* f, uint16_t bands)
+{
+    test_3d_scene_prepare(f->bb, f->s, f->c, f->ox, f->oy, bands, bands == 1 ? NULL : &platform_run_parallel);
+    test_3d_scene_draw(f->bb, bands == 1 ? NULL : &platform_run_parallel);
+}
+
+static const scene_t scene_list[] =
+{
+    { "shapes", [](const frame_t* f) { test_shapes(f->bb, f->s, f->c, f->ox, f->oy); }, false },
+    { "bitmap", [](const frame_t* f) { test_bitmap(f->bb, f->s, f->c, f->ox, f->oy, f->bitmap); }, false },
+    { "pixmap", [](const frame_t* f) { test_pixmap(f->bb, f->s, f->c, f->ox, f->oy, f->pixmap); }, false },
+    { "text", draw_text, false },
+    { "tris", [](const frame_t* f) { test_tris(f->bb, f->s, f->c, f->ox, f->oy); }, false },
+    { "arcs", [](const frame_t* f) { test_arcs(f->bb, SR_INT32_TO_FIXED(f->degrees), f->ox, f->oy); }, false },
+    { "interpolation", [](const frame_t* f) { test_interpolation(f->bb, f->s, f->c, f->ox, f->oy, ((f->degrees / 15) & 1) != 0); }, false },
+    { "rect_multi_color", [](const frame_t* f) { test_rect_multi_color(f->bb, f->ox, f->oy); }, false },
+    { "lines", [](const frame_t* f) { test_lines(f->bb, f->s, f->c, f->ox, f->oy); }, false },
+    { "3d", [](const frame_t* f) { test_3d(f->bb, f->s, f->c, f->ox, f->oy); }, false },
+    { "3d_shading", [](const frame_t* f) { test_3d_shading(f->bb, f->s, f->c, f->ox, f->oy); }, false },
+    { "3d_materials", [](const frame_t* f) { test_3d_materials(f->bb, f->s, f->c, f->ox, f->oy); }, false },
+    { "image_scaling", [](const frame_t* f) { test_image_scaling(f->bb, f->ox, f->oy); }, false },
+    { "aa_lines", [](const frame_t* f) { test_aa_lines(f->bb, f->ox, f->oy); }, false },
+    { "scissor_overhang", [](const frame_t* f) { test_scissor_overhang(f->bb, f->ox, f->oy); }, false },
+    { "text_overhang", [](const frame_t* f) { test_text_overhang(f->bb, f->ox, f->oy); }, false },
+    { "large_gradients", [](const frame_t* f) { test_large_gradients(f->bb, f->ox, f->oy); }, false },
+    { "polygons", [](const frame_t* f) { test_polygons(f->bb, f->s, f->c, f->ox, f->oy); }, false },
+    { "nuklear_strokes", [](const frame_t* f) { test_nuklear_strokes(f->bb, f->ox, f->oy); }, false },
+    { "nuklear_scissor", [](const frame_t* f) { test_nuklear_scissor(f->bb, f->ox, f->oy); }, false },
+    // The teapot on threads, which splits its prepare (see prepare_meshes), at either size.
+    { "3d_teapot_threads", [](const frame_t* f)
+        {
+            test_3d_teapot_prepare(f->bb, (uint32_t)f->degrees * 100u, NULL, ((f->degrees / 15) & 1) != 0, f->ox, f->oy, 2, &platform_run_parallel);
+            test_3d_teapot_draw(f->bb, &platform_run_parallel);
+        }, false },
+    { "3d_scene_threads", [](const frame_t* f) { draw_3d_scene_bands(f, 2); }, false },
+    // Turned on top of its animation (as the app turns it by dragging): by the frame's angle
+    // about the view's vertical.
+    { "3d_teapot_turned", [](const frame_t* f)
+        {
+            const sr_fixed_t turn[9] = { f->c, 0, f->s, 0, SR_FIXED_1, 0, -f->s, 0, f->c };
+            test_3d_teapot(f->bb, (uint32_t)f->degrees * 100u, turn, false, f->ox, f->oy);
+        }, true },
+    { "3d_scene", [](const frame_t* f) { test_3d_scene(f->bb, f->s, f->c, f->ox, f->oy); }, true },
+    // Must draw the same pixels as each other (checked below), whatever the golden hashes say.
+    { "3d_scene_bands1", [](const frame_t* f) { draw_3d_scene_bands(f, 1); }, true },
+    { "3d_scene_bands3", [](const frame_t* f) { draw_3d_scene_bands(f, 3); }, true },
+    { "3d_scene_bands8", [](const frame_t* f) { draw_3d_scene_bands(f, 8); }, true },
+};
+enum { SCENE_COUNT = sizeof(scene_list) / sizeof(*scene_list), SCENE_BANDS1 = SCENE_COUNT - 3 };
+
+// The settings frames are drawn in, each a line of hashes per scene.
+static const char* const setting_names[] = { "frame", "scissors", "banded32", "banded7", "resized", "resized_banded32", "nuklear" };
+enum { SETTING_FRAME, SETTING_SCISSORS, SETTING_BANDED32, SETTING_BANDED7, SETTING_RESIZED, SETTING_RESIZED_BANDED32, SETTING_NUKLEAR, SETTING_COUNT };
+
+static const uint64_t fnv_offset = 0xcbf29ce484222325ull;
+static const uint64_t fnv_prime = 0x100000001b3ull;
+
+static uint64_t fnv(uint64_t hash, const void* data, size_t size)
+{
+    const uint8_t* bytes = (const uint8_t*)data;
+    for (size_t i = 0; i < size; ++i)
+    {
+        hash = (hash ^ bytes[i]) * fnv_prime;
+    }
+    return hash;
+}
+
+static struct
+{
+    bool print_frames;
+    const char* dump_dir;
+    char** dump_ids;
+    int dump_count;
+
+    uint64_t frame_hash;        // the frame being sent
+    uint8_t* capture;           // its RGB pixels, when it's to be dumped
+    uint16_t capture_width;
+    uint16_t capture_height;
+
+    uint64_t folded[SETTING_COUNT][SCENE_COUNT];
+    uint32_t frames[SETTING_COUNT][SCENE_COUNT];
+    bool used[SETTING_COUNT][SCENE_COUNT];
+    bool failed;
+} check;
+
+enum { CAPTURE_MAX_WIDTH = 900, CAPTURE_MAX_HEIGHT = 500 };
+
+static void send(sr_display_t* display, const sr_pixel_t* pixels, int32_t pitch, int16_t x, int16_t y, uint16_t w, uint16_t h)
+{
+    SR_UNUSED(display);
+    const int32_t rect[4] = { x, y, w, h };
+    check.frame_hash = fnv(check.frame_hash, rect, sizeof(rect));
+    for (int32_t row = 0; row < h; ++row)
+    {
+        const sr_pixel_t* line = (const sr_pixel_t*)((const uint8_t*)pixels + row * pitch);
+        check.frame_hash = fnv(check.frame_hash, line, w * sizeof(sr_pixel_t));
+        if (check.capture != NULL && y + row < CAPTURE_MAX_HEIGHT)
+        {
+            for (int32_t col = 0; col < w && x + col < CAPTURE_MAX_WIDTH; ++col)
+            {
+                uint8_t* rgb = &check.capture[((y + row) * CAPTURE_MAX_WIDTH + x + col) * 3];
+                sr_unpack_pixel(line[col], &rgb[0], &rgb[1], &rgb[2]);
+            }
+        }
+    }
+}
+
+static void dump(const char* id, uint16_t width, uint16_t height)
+{
+    char path[512];
+    snprintf(path, sizeof(path), "%s/%s.ppm", check.dump_dir, id);
+    for (char* c = path + strlen(check.dump_dir) + 1; *c != '\0'; ++c)
+    {
+        if (*c == '/')
+        {
+            *c = '-';
+        }
+    }
+    FILE* file = fopen(path, "wb");
+    if (file == NULL)
+    {
+        fprintf(stderr, "can't write %s\n", path);
+        check.failed = true;
+        return;
+    }
+    fprintf(file, "P6\n%u %u\n255\n", (unsigned)width, (unsigned)height);
+    for (uint32_t row = 0; row < height; ++row)
+    {
+        fwrite(&check.capture[row * CAPTURE_MAX_WIDTH * 3], 3, width, file);
+    }
+    fclose(file);
+}
+
+// Presents the frame drawn for a setting's scene and adds its hash to theirs.
+static uint64_t present(sr_display_t* display, uint32_t setting, uint32_t scene)
+{
+    const uint32_t index = check.frames[setting][scene]++;
+    char id[128];
+    snprintf(id, sizeof(id), "%s/%s/%u", setting_names[setting], setting == SETTING_NUKLEAR ? "demo" : scene_list[scene].name, (unsigned)index);
+    bool capture = false;
+    for (int i = 0; i < check.dump_count; ++i)
+    {
+        capture = capture || strcmp(check.dump_ids[i], id) == 0;
+    }
+    if (capture)
+    {
+        memset(check.capture, 0, CAPTURE_MAX_WIDTH * CAPTURE_MAX_HEIGHT * 3);
+    }
+    uint8_t* const capture_buffer = check.capture;
+    check.capture = capture ? capture_buffer : NULL;
+    check.frame_hash = fnv_offset;
+    sr_display_present(display);
+    check.capture = capture_buffer;
+
+    if (capture)
+    {
+        dump(id, display->backbuffer->width, display->backbuffer->height);
+    }
+    if (check.print_frames)
+    {
+        printf("%s %016llx\n", id, (unsigned long long)check.frame_hash);
+    }
+    if (!check.used[setting][scene])
+    {
+        check.used[setting][scene] = true;
+        check.folded[setting][scene] = fnv_offset;
+    }
+    check.folded[setting][scene] = fnv(check.folded[setting][scene], &check.frame_hash, sizeof(check.frame_hash));
+    return check.frame_hash;
+}
+
+static const sr_pixel_t background = SR_PIXEL_BLACK;
+
+// Draws each scene the display can show in a frame of its own, in the scissor given (cleared
+// outside it first, so that no frame keeps another's pixels).
+static void scenes(sr_display_t* display, uint32_t setting, sr_backbuffer_t* bitmap, sr_backbuffer_t* pixmap, int32_t degrees, sr_fixed_t ox, sr_fixed_t oy, const int16_t* scissor, bool banded)
+{
+    sr_backbuffer_t* bb = display->backbuffer;
+    frame_t f = { bb, bitmap, pixmap, degrees, 0, 0, ox, oy };
+    sr_maths_trig(SR_INT32_TO_FIXED(degrees), &f.s, &f.c);
+    uint64_t bands_hash = 0;
+    for (uint32_t scene = 0; scene < SCENE_COUNT; ++scene)
+    {
+        if (banded && scene_list[scene].whole_frame_only)
+        {
+            continue;
+        }
+        sr_scissor_reset(bb);
+        sr_clear(bb, background);
+        sr_scissor(bb, scissor[0], scissor[1], scissor[2], scissor[3]);
+        sr_clear(bb, sr_pack_pixel(20, 24, 24));
+        scene_list[scene].draw(&f);
+        const uint64_t hash = present(display, setting, scene);
+        if (scene == SCENE_BANDS1)
+        {
+            bands_hash = hash;
+        }
+        else if (scene > SCENE_BANDS1 && hash != bands_hash)
+        {
+            fprintf(stderr, "%s: %s at %d degrees, pan (%d, %d), differs from %s\n", setting_names[setting], scene_list[scene].name, (int)degrees, (int)SR_FIXED_TO_INT32(ox), (int)SR_FIXED_TO_INT32(oy), scene_list[SCENE_BANDS1].name);
+            check.failed = true;
+        }
+    }
+}
+
+int main(int argc, char** argv)
+{
+    bool print_hashes = false;
+    bool coverage = argc == 1;
+    for (int i = 1; i < argc; ++i)
+    {
+        if (strcmp(argv[i], "--hashes") == 0)
+        {
+            print_hashes = true;
+        }
+        else if (strcmp(argv[i], "--frames") == 0)
+        {
+            check.print_frames = true;
+        }
+        else if (strcmp(argv[i], "--dump") == 0 && i + 1 < argc)
+        {
+            check.dump_dir = argv[i + 1];
+            check.dump_ids = &argv[i + 2];
+            check.dump_count = argc - (i + 2);
+            break;
+        }
+        else
+        {
+            fprintf(stderr, "usage: %s [--hashes | --frames | --dump DIR ID...]\n", argv[0]);
+            return 2;
+        }
+    }
+    if (check.dump_count > 0)
+    {
+        check.capture = (uint8_t*)malloc(CAPTURE_MAX_WIDTH * CAPTURE_MAX_HEIGHT * 3);
+    }
+
+    sr_allocator_t a = { { .ptr = NULL }, &allocate, &deallocate };
+    sr_display_t* display = sr_display_create(536, 240, 0, a, NULL, &send, NULL, a);
+
+    // The app's test images.
+    sr_backbuffer_t* bitmap = sr_bitmap_create(gear_width, gear_height, (uint8_t*)gear_bits, a, a);
+    sr_backbuffer_t* pixmap = sr_pixmap_create(gear_width + 4, gear_height + 4, NULL, a, a);
+    pixmap->transparent = SR_PIXEL_MAGENTA;
+    sr_clear(pixmap, pixmap->transparent);
+    for (int32_t y = 1; y <= 3; ++y)
+    {
+        for (int32_t x = 1; x <= 3; ++x)
+        {
+            sr_draw_image(pixmap, SR_CLIP_CHECKED_ALL, (int16_t)x, (int16_t)y, bitmap->width, bitmap->height, bitmap, (x == 2 && y == 2) ? SR_PIXEL_CYAN : SR_PIXEL_BLACK);
+        }
+    }
+
+    test_fixed();
+
+    // Every scene, at angles all the way round and pans near and far, in the app's scissor.
+    static const int16_t app_scissor[4] = { 16, 16, 536 - 32, 240 - 32 };
+    static const int32_t pans[][2] = { { 0, 0 }, { 60, 0 }, { -60, 0 }, { 0, 40 }, { 0, -40 }, { 300, 0 }, { -300, 0 }, { 0, 200 }, { 0, -110 }, { -250, -500 }, { 600, 300 } };
+    for (int32_t degrees = 0; degrees < 360; degrees += 15)
+    {
+        for (size_t p = 0; p < sizeof(pans) / sizeof(*pans); ++p)
+        {
+            scenes(display, SETTING_FRAME, bitmap, pixmap, degrees, SR_INT32_TO_FIXED(pans[p][0]), SR_INT32_TO_FIXED(pans[p][1]), app_scissor, false);
+        }
+    }
+
+    // A small scissor, one a pixel high and an empty one.
+    static const int16_t scissors[][4] = { { 100, 50, 200, 100 }, { 0, 120, 536, 1 }, { 10, 10, 0, 0 } };
+    for (size_t k = 0; k < sizeof(scissors) / sizeof(*scissors); ++k)
+    {
+        for (int32_t degrees = 0; degrees < 360; degrees += 45)
+        {
+            scenes(display, SETTING_SCISSORS, bitmap, pixmap, degrees, 0, 0, scissors[k], false);
+        }
+    }
+
+    // The scenes on banded displays, recorded and drawn a band at a time.
+    static const uint16_t band_rows[] = { 32, 7 };
+    for (size_t r = 0; r < sizeof(band_rows) / sizeof(*band_rows); ++r)
+    {
+        sr_display_t* banded = sr_display_create(536, 240, band_rows[r], a, NULL, &send, NULL, a);
+        for (int32_t degrees = 0; degrees < 360; degrees += 45)
+        {
+            for (size_t p = 0; p < 3; ++p)
+            {
+                scenes(banded, r == 0 ? SETTING_BANDED32 : SETTING_BANDED7, bitmap, pixmap, degrees, SR_INT32_TO_FIXED(pans[p][0]), SR_INT32_TO_FIXED(pans[p][1]), app_scissor, true);
+            }
+        }
+        sr_display_destroy(banded);
+    }
+
+    // Displays resized between frames (as a desktop window's are), whole-frame and banded:
+    // growing, shrinking, and shorter than a band.
+    static const uint16_t sizes[][2] = { { 640, 300 }, { 320, 200 }, { 536, 20 }, { CAPTURE_MAX_WIDTH, CAPTURE_MAX_HEIGHT }, { 536, 240 } };
+    for (size_t r = 0; r < 2; ++r)
+    {
+        sr_display_t* resized = sr_display_create(536, 240, r == 0 ? 0 : 32, a, NULL, &send, NULL, a);
+        for (size_t k = 0; k < sizeof(sizes) / sizeof(*sizes); ++k)
+        {
+            sr_display_resize(resized, sizes[k][0], sizes[k][1]);
+            const int16_t scissor[4] = { 16, 16, (int16_t)(sizes[k][0] - 32), (int16_t)(sizes[k][1] - 32) };
+            for (int32_t degrees = 0; degrees < 360; degrees += 90)
+            {
+                scenes(resized, r == 0 ? SETTING_RESIZED : SETTING_RESIZED_BANDED32, bitmap, pixmap, degrees, 0, 0, scissor, r != 0);
+            }
+        }
+        sr_display_destroy(resized);
+    }
+
+    // The Nuklear demo, with the mouse moved and clicked across the screen.
+    sr_backbuffer_t* bb = display->backbuffer;
+    sr_scissor_reset(bb);
+    test_nuklear_setup(proggy_clean_8pt_7b());
+    for (int32_t frame = 0; frame < 400; ++frame)
+    {
+        const int32_t x = 16 + (frame * 37) % 504;
+        const int32_t y = 16 + (frame * 23) % 208;
+        nk_input_begin(&nk_ctx);
+        nk_input_motion(&nk_ctx, x, y);
+        nk_input_button(&nk_ctx, NK_BUTTON_LEFT, x, y, (frame & 1) != 0);
+        if (frame % 50 == 0)
+        {
+            nk_input_scroll(&nk_ctx, nk_vec2(0, -1));
+        }
+        nk_input_end(&nk_ctx);
+        const sr_pixel_t bg = test_nuklear_update();
+        sr_clear(bb, bg);
+        test_nuklear_render(bb);
+        present(display, SETTING_NUKLEAR, 0);
+    }
+    test_nuklear_teardown();
+
+    // The perf suite, for coverage alone: what it draws isn't checked.
+    if (coverage)
+    {
+        test_perf(display, bitmap, pixmap);
+    }
+
+    if (print_hashes)
+    {
+        for (uint32_t setting = 0; setting < SETTING_COUNT; ++setting)
+        {
+            for (uint32_t scene = 0; scene < SCENE_COUNT; ++scene)
+            {
+                if (check.used[setting][scene])
+                {
+                    printf("%s %s %016llx\n", setting_names[setting], setting == SETTING_NUKLEAR ? "demo" : scene_list[scene].name, (unsigned long long)check.folded[setting][scene]);
+                }
+            }
+        }
+    }
+
+    free(check.capture);
+    sr_backbuffer_destroy(pixmap);
+    sr_backbuffer_destroy(bitmap);
+    sr_display_destroy(display);
+    return check.failed ? 1 : 0;
+}

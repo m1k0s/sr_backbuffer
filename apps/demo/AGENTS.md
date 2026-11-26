@@ -20,8 +20,8 @@
 - A scene that took real effort to build (one that shows an issue no other scene covers) stays
   in the repo: a `test_*` function declared in `tests.h`, its call in `render()` commented out
   beside the other optional scenes. Lay it out from the backbuffer's size, offset by `ox`/`oy`;
-  a scene that sets its own scissor sets it within the caller's and restores it after. The
-  offscreen harness that dumps its frames stays in a temp dir.
+  a scene that sets its own scissor sets it within the caller's and restores it after. Add it
+  to `scene_list` in `tools/check/check.cpp` too, then `regression.sh --update` for its hashes.
 - `test_3d_scene` draws every pixel (no clear) and its floor and walls have no depth, so nothing
   may reach behind a wall: see the comment at the top of `tests_3d_scene.c`.
 - The Utah teapot (`utah_teapot.c`) must be called the Utah Teapot and credited to the
