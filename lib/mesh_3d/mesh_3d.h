@@ -51,8 +51,8 @@ extern "C" {
 
 /**
  *  How many pixels apart along a span perspective correction divides, 16 by default: colour
- *  and the texture coordinate are corrected at the ends of runs of this many pixels (aligned
- *  to x) and stepped linearly in between, as Quake did. Within a run a texture is affine, so
+ *  and the texture coordinate are corrected at the ends of runs of this many pixels (from
+ *  the span's start) and stepped linearly in between, as Quake did. Within a run a texture is affine, so
  *  a texel edge can land a pixel away from where correcting every pixel puts it; at 16 that
  *  doesn't show. A power of two; 1 corrects every pixel. Depth (1/z) is exact either way.
  */
@@ -1469,17 +1469,16 @@ static SR_ALWAYS_INLINE void correct_perspective(sr_fixed_t* corrected, const sr
     }
 }
 
-// The pixels [x, x + count) of a span, which starts skip pixels before x (the attributes in a
-// are the span's start's). With perspective, a's colour and texture coordinate are divided by
-// z: they are corrected at the ends of runs of MESH_3D_PERSPECTIVE_STEP pixels, aligned to
-// x, and each run drawn by the affine loops, stepping linearly between its ends. 1/z steps
-// as it does across the span, so depth is exact. A flat untextured triangle has nothing to
-// correct.
-static SR_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, depth_t* z_buffer, int32_t x, int32_t count, int32_t skip, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, const material_t* material, const int32_t* specular_color, bool textured, bool replace, bool flat, bool specular, bool perspective, bool test, bool write, bool shade)
+// The count pixels of a span from color_buffer, which starts skip pixels before them (the
+// attributes in a are the span's start's). With perspective, a's colour and texture coordinate
+// are divided by z: they are corrected at the ends of runs of MESH_3D_PERSPECTIVE_STEP pixels
+// from the span's start (so a span split by the z-buffer has the same runs as a whole one), and
+// each run drawn by the affine loops, stepping linearly between its ends. 1/z steps as it does
+// across the span, so depth is exact. A flat untextured triangle has nothing to correct.
+static SR_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, depth_t* z_buffer, int32_t count, int32_t skip, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, const material_t* material, const int32_t* specular_color, bool textured, bool replace, bool flat, bool specular, bool perspective, bool test, bool write, bool shade)
 {
     if (!perspective || !shade || (flat && !textured))
     {
-        SR_UNUSED(x);
         interpolate_pixels_affine(color_buffer, z_buffer, count, skip, n, a, a_step, material, specular_color, textured, replace, flat, specular, test, write, shade);
         return;
     }
@@ -1508,7 +1507,7 @@ static SR_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, depth_
     int32_t done = 0;
     while (done < count)
     {
-        int32_t length = MESH_3D_PERSPECTIVE_STEP - ((x + done) & (MESH_3D_PERSPECTIVE_STEP - 1));
+        int32_t length = MESH_3D_PERSPECTIVE_STEP - ((skip + done) & (MESH_3D_PERSPECTIVE_STEP - 1));
         if (length > count - done) { length = count - done; }
         for (uint32_t i = 0; i < values; ++i)
         {
@@ -1574,7 +1573,7 @@ static SR_ALWAYS_INLINE void interpolate_scanline_material(sr_backbuffer_t* back
 
     if (!test && !write)
     {
-        interpolate_pixels(color_buffer, depth, x0, dx, 0, n, a, a_step, material, context->specular, textured, replace, flat, specular, perspective, false, false, shade);
+        interpolate_pixels(color_buffer, depth, dx, 0, n, a, a_step, material, context->specular, textured, replace, flat, specular, perspective, false, false, shade);
         return;
     }
 
@@ -1587,11 +1586,11 @@ static SR_ALWAYS_INLINE void interpolate_scanline_material(sr_backbuffer_t* back
         {
             z_buffer_clear_segments(z_buffer, y, untouched);
         }
-        interpolate_pixels(color_buffer, depth, x0, dx, 0, n, a, a_step, material, context->specular, textured, replace, flat, specular, perspective, test, true, shade);
+        interpolate_pixels(color_buffer, depth, dx, 0, n, a, a_step, material, context->specular, textured, replace, flat, specular, perspective, test, true, shade);
     }
     else if (untouched == 0)
     {
-        interpolate_pixels(color_buffer, depth, x0, dx, 0, n, a, a_step, material, context->specular, textured, replace, flat, specular, perspective, true, false, shade);
+        interpolate_pixels(color_buffer, depth, dx, 0, n, a, a_step, material, context->specular, textured, replace, flat, specular, perspective, true, false, shade);
     }
     else if (untouched == touched)
     {
@@ -1599,7 +1598,7 @@ static SR_ALWAYS_INLINE void interpolate_scanline_material(sr_backbuffer_t* back
 #if MESH_3D_PROFILE_COUNTERS
         mesh_3d_profile_counters.untouched += (uint32_t)dx;
 #endif
-        interpolate_pixels(color_buffer, depth, x0, dx, 0, n, a, a_step, material, context->specular, textured, replace, flat, specular, perspective, false, false, shade);
+        interpolate_pixels(color_buffer, depth, dx, 0, n, a, a_step, material, context->specular, textured, replace, flat, specular, perspective, false, false, shade);
     }
     else
     {
@@ -1619,14 +1618,14 @@ static SR_ALWAYS_INLINE void interpolate_scanline_material(sr_backbuffer_t* back
             const int32_t skip = x - x0;
             if (in_cleared)
             {
-                interpolate_pixels(color_buffer + skip, depth + skip, x, end - x, skip, n, a, a_step, material, context->specular, textured, replace, flat, specular, perspective, true, false, shade);
+                interpolate_pixels(color_buffer + skip, depth + skip, end - x, skip, n, a, a_step, material, context->specular, textured, replace, flat, specular, perspective, true, false, shade);
             }
             else
             {
 #if MESH_3D_PROFILE_COUNTERS
                 mesh_3d_profile_counters.untouched += (uint32_t)(end - x);
 #endif
-                interpolate_pixels(color_buffer + skip, depth + skip, x, end - x, skip, n, a, a_step, material, context->specular, textured, replace, flat, specular, perspective, false, false, shade);
+                interpolate_pixels(color_buffer + skip, depth + skip, end - x, skip, n, a, a_step, material, context->specular, textured, replace, flat, specular, perspective, false, false, shade);
             }
             x = end;
         }
