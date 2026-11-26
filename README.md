@@ -46,4 +46,6 @@ The same library and test app run on four platforms:
   display driver and build files; `platforms/posix` has the clock and thread pool that
   macOS and Linux share (Windows has its own), and `platforms/desktop` what the three
   desktops share (the window's layout, the frame's pixel conversion, click counts).
+- `tools/check`: the regression tests and coverage: what to do when a test fails is in its
+  [README](tools/check/README.md).
 - `external`: vendored Nuklear 4.13.4.

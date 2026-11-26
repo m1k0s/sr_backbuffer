@@ -17,19 +17,19 @@ flags_of()
     echo "${line#* }"
 }
 
-# check_build OUT CONFIGURATION LIB CC CXX [FLAGS...]: builds OUT/check in CONFIGURATION, with
-# FLAGS, from the library folders in LIB (the repo's lib, or another revision's).
+# check_build OUT CONFIGURATION ROOT CC CXX [FLAGS...]: builds OUT/check in CONFIGURATION, with
+# FLAGS, from the library and scenes (lib/, apps/) in ROOT: the repo's, or another revision's.
 check_build()
 {
-    local out=$1 configuration=$2 lib=$3 cc=$4 cxx=$5
+    local out=$1 configuration=$2 root=$3 cc=$4 cxx=$5
     shift 5
     local defines shared common source
     defines=$(flags_of "$configuration") || return 1
-    shared=$(sed -e '/^#/d' -e '/^$/d' -e "s|^-Ilib/|-I$lib/|" -e "s|^-I\([^/]\)|-I$repo/\1|" "$repo/platforms/desktop/build_flags.txt")
+    shared=$(sed -e '/^#/d' -e '/^$/d' -e "s|^-Ilib/|-I$root/lib/|" -e "s|^-Iapps/|-I$root/apps/|" -e "s|^-I\([^/]\)|-I$repo/\1|" "$repo/platforms/desktop/build_flags.txt")
     common="$* -pthread $shared $defines"
     rm -rf "$out"
     mkdir -p "$out"
-    for source in "$repo"/apps/demo/*.c "$lib/nuklear/nuklear_backbuffer.c" "$repo/external/Nuklear-4.13.4/demo/demo.c" \
+    for source in "$root"/apps/demo/*.c "$root/lib/nuklear/nuklear_backbuffer.c" "$repo/external/Nuklear-4.13.4/demo/demo.c" \
         "$here/platform_host.c" "$repo/platforms/posix/platform_posix.c"; do
         "$cc" -std=gnu99 -c $common -o "$out/$(basename "$source" .c).o" "$source" || return 1
     done

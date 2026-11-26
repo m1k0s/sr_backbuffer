@@ -29,7 +29,7 @@ echo "building $configurations"
 pids=
 for configuration in $configurations; do
     # clang: on macOS, the /usr/bin shims, which add the SDK.
-    check_build "$build/$configuration" "$configuration" "$repo/lib" clang clang++ -O1 -g -fprofile-instr-generate -fcoverage-mapping &
+    check_build "$build/$configuration" "$configuration" "$repo" clang clang++ -O1 -g -fprofile-instr-generate -fcoverage-mapping &
     pids="$pids $!"
 done
 wait_all $pids

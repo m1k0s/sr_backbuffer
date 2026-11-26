@@ -79,7 +79,7 @@ platforms\windows\build.bat [debug|release] [flags]  # on Windows (CC=cl for MSV
 - **Regression tests:** `tools/check/regression.sh` after any change that could alter pixels
   (passing proves a refactor changes nothing). A change meant to alter them runs
   `regression.sh --update` and commits the golden files' diff with it, after looking at what
-  changed with `regression.sh --compare [REV]` (both versions of each differing frame, as PNG).
+  changed with `regression.sh --compare` (`tools/check/README.md` has the flow).
   The hashes are the same on clang, gcc, clang-cl and cl only without fused multiply-adds
   (`-ffp-contract=off`): Nuklear lays out in floats. Run the app too when a change affects
   rendering.

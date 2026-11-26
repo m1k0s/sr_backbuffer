@@ -1,0 +1,117 @@
+# Regression tests and coverage
+
+`check.cpp` draws every scene the demo app can show, each in frames of its own: at angles all
+the way round and pans near and far, in small scissors, on banded displays (drawn and sent a
+band of rows at a time) and on displays resized between frames, then the Nuklear demo with
+the mouse moved and clicked. It hashes what each frame sends to the display. The scripts here
+build it and use those hashes:
+
+| Script | What it does |
+|---|---|
+| `regression.sh` | Checks that every scene draws exactly what it did (macOS, Linux). |
+| `regression.bat` | The same check on Windows, with clang-cl or cl. |
+| `coverage.sh` | Measures how much of `sr_backbuffer.h` and `mesh_3d.h` the frames, and the perf suite, run. |
+
+Each builds the driver in several configurations (`configurations.txt`): the pixel formats,
+the ESP32's settings, the triangle rasterisers. The golden hashes in `golden/` are the same on
+clang, gcc, clang-cl and cl, so a test that passes on one passes on every one. CI runs the
+regression tests on Linux and with both Windows compilers on every push.
+
+## When the regression test fails
+
+Run it after any change that could alter what is drawn:
+
+```bash
+tools/check/regression.sh
+```
+
+It takes about 15 seconds. Each configuration says `unchanged`, or `changed` and the setting
+and scene whose pixels changed (`frame shapes`, `banded32 text`, ...), and the last line says
+what to run next:
+
+```
+macos: changed (setting, scene):
+  frame shapes
+  frame rect_multi_color
+  ...
+to see what changed: tools/check/regression.sh --compare macos esp32
+```
+
+### See what changed
+
+```bash
+tools/check/regression.sh --compare macos
+```
+
+One configuration is usually enough. This builds the library and scenes as they were at the
+last commit that changed `golden/` (the commit whose pixels the golden hashes are) beside the
+working tree's, finds every frame that differs, and prints:
+
+```
+building 3502624 "Regression tests: ..." (the last commit to change golden/): its library and scenes
+macos: 2801 frames differ from 3502624
+see tools/check/build/regression/compare/index.html
+3502624's lib/ and apps/ (to diff against the working tree): tools/check/build/regression/compare/rev-3502624
+```
+
+Open the page:
+
+```bash
+open tools/check/build/regression/compare/index.html
+```
+
+It shows up to three frames of each changed scene, each as three panels: before, after, and
+the pixels that changed in red over a dimmed copy of the frame.
+
+To find the code that did it, diff that revision's source against the working tree (it holds
+only `lib/` and `apps/`), with any diff tool:
+
+```bash
+bcomp tools/check/build/regression/compare/rev-3502624 .
+```
+
+`--compare REV` compares against another revision instead, such as `HEAD` to see only what
+the working tree's uncommitted changes did.
+
+### Then, one of two things
+
+- **It's a bug.** Fix it (or undo it) until `regression.sh` says `unchanged` everywhere.
+- **The change is meant to alter the pixels.** Check on the compare page that it changes
+  what was intended and nothing else, then rewrite the golden files and commit them with the
+  change, so that its diff shows which scenes it changed:
+
+  ```bash
+  tools/check/regression.sh --update
+  ```
+
+`--update` is the only way the golden files change: on Windows, `regression.bat` only checks.
+
+### Failing on Windows alone
+
+The compilers agree on every hash, so a change in what is drawn fails on Linux and macOS too,
+where `--compare` shows it. A failure on Windows alone means cl or clang-cl computes something
+differently (a conversion, a shift, an intrinsic): build the app there with the same
+configuration's defines and compare by eye.
+
+## Adding a scene
+
+A new scene goes into `scene_list` in `check.cpp` as well as into the app, then:
+
+```bash
+tools/check/regression.sh --update
+```
+
+adds its hashes. `coverage.sh` then shows what of the library it reaches that nothing did
+before.
+
+## Coverage
+
+```bash
+tools/check/coverage.sh
+```
+
+Builds the driver with clang's source-based coverage in every configuration, runs them, and
+prints each one's report, then, merged across them, the functions no configuration runs and
+the stretches of lines inside the rest none reaches. Each configuration's HTML report is in
+`build/coverage/<configuration>/html/index.html`. It takes a few minutes; on Linux it needs
+`clang` and `llvm` installed.
