@@ -16,17 +16,19 @@ extern const mesh_t* cube_mesh(void);
  * MESH_3D_CULL_FRONT (only the inside) and MESH_3D_CULL_NONE (both, the inside lit from its
  * own side), then mirrored (a negative scale along x), which must look the same, mirrored:
  * MESH_3D_CULL_NONE smooth, flat textured and smooth textured (glossy, so that the reversed
- * half vector is used too), and a closed cube mirrored. That row has no slab or orange cube.
+ * half vector is used too), and a closed cube mirrored. That row has no slab or small cube.
  *
  * The row after it has the kinds again, testing and writing, drawn MESH_3D_PERSPECTIVE_AFFINE:
  * the checkerboard bends where the cubes' sides turn away from the eye, most where the near
  * plane cuts in, against the rows above, which are perspective-correct.
  *
  * In each cell the cube turns with the angle between two pieces that depth-test and write as
- * usual: a blue slab across its front half, drawn before it, and a small orange cube in its
- * lower right corner, drawn after it. Testing and writing, both cut into the cube where they
+ * usual: a blue slab across its front half, drawn before it, and a small checkered cube in
+ * its lower right corner, drawn after it. The small cube is unlit (MESH_3D_TEXTURE_MODULATE,
+ * white ambient and vertex colours, drawn with a black light), so mesh_3d.h draws its
+ * triangles as MESH_3D_TEXTURE_REPLACE (see MESH_3D_SHADE_SMOOTH). Testing and writing, both cut into the cube where they
  * meet it. A cube that doesn't test is drawn whole over the slab; one that doesn't write
- * leaves the orange cube to draw whole over it. The slab is narrower than the turning cube,
+ * leaves the small cube to draw whole over it. The slab is narrower than the turning cube,
  * so that a cube that tests without writing has spans that cross from the slab's depth into
  * the z-buffer's untouched segments, where it isn't tested.
  *
@@ -56,7 +58,7 @@ extern const mesh_t* cube_mesh(void);
 
 typedef struct
 {
-    // A cell's cube, then the slab and the orange cube.
+    // A cell's cube, then the slab and the small cube.
     material_t materials[MATERIALS_CELLS + 2];
     submesh_t submeshes[MATERIALS_CELLS + 2];
     mesh_t meshes[MATERIALS_CELLS + 2];
@@ -67,7 +69,7 @@ typedef struct
 static materials_scene_t* materials_scene;
 static z_buffer_t* materials_z_buffer;
 
-// White vertex colours for the slab and the orange cube, in place of the cube's own.
+// White vertex colours for the slab and the small cube, in place of the cube's own.
 // Each column's kind.
 #define MATERIALS_TEXTURED      0x1
 #define MATERIALS_REPLACE       0x2
@@ -138,10 +140,11 @@ static void materials_scene_create(const sr_allocator_t* allocator)
         { SR_FLOAT_TO_FIXED(0.25f), SR_FLOAT_TO_FIXED(0.4f), SR_FLOAT_TO_FIXED(0.7f) },
         { 0, 0, 0 }, 0, SR_FIXED_1, NULL, 0, 0, 0, MESH_3D_SHADE_SMOOTH
     };
-    static const material_t orange = {
-        { SR_FLOAT_TO_FIXED(0.2f), SR_FLOAT_TO_FIXED(0.1f), SR_FLOAT_TO_FIXED(0.02f) },
-        { SR_FLOAT_TO_FIXED(0.9f), SR_FLOAT_TO_FIXED(0.5f), SR_FLOAT_TO_FIXED(0.1f) },
-        { 0, 0, 0 }, 0, SR_FIXED_1, NULL, 0, 0, 0, MESH_3D_SHADE_SMOOTH
+    // The small cube's diffuse map is set below: a static initialiser can't take it.
+    const material_t unlit = {
+        { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 },
+        { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 },
+        { 0, 0, 0 }, 0, SR_FIXED_1, checkerboard, 0, 0, 0, MESH_3D_SHADE_SMOOTH
     };
 
     for (uint32_t i = 0; i < MATERIALS_CELLS + 2; ++i)
@@ -169,7 +172,7 @@ static void materials_scene_create(const sr_allocator_t* allocator)
         }
         else
         {
-            *material = i == MATERIALS_CELLS ? slab : orange;
+            *material = i == MATERIALS_CELLS ? slab : unlit;
         }
         scene->submeshes[i] = cube->submeshes[0];
         scene->submeshes[i].material = material;
@@ -233,6 +236,11 @@ void test_3d_materials(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t 
     transform_rotate_y(&light.transform, s, c);
     sr_maths_trig(SR_INT32_TO_FIXED(42), &s, &c);
     transform_rotate_x(&light.transform, -s, c);
+    // The small cube's: black, so that its white ambient alone lights it.
+    light_t unlit = light;
+    unlit.color.r = 0;
+    unlit.color.g = 0;
+    unlit.color.b = 0;
 
     // The background, every pixel of the scissor (a banded display keeps none).
     sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, backbuffer->scissor_x0, backbuffer->scissor_y0,
@@ -273,11 +281,11 @@ void test_3d_materials(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t 
         render_mesh(backbuffer, materials_z_buffer, &camera, &light, &meshes[i], &model);
         if (culling) { continue; }
 
-        // The orange cube, in its lower right corner.
+        // The small cube, in its lower right corner, unlit.
         transform_identity(&model);
         transform_translate(&model, x + SR_FLOAT_TO_FIXED(0.55f), y - SR_FLOAT_TO_FIXED(0.55f), SR_FLOAT_TO_FIXED(0.5f));
         transform_rotate_y(&model, turn_s, turn_c);
         transform_scale(&model, SR_FLOAT_TO_FIXED(0.35f), SR_FLOAT_TO_FIXED(0.35f), SR_FLOAT_TO_FIXED(0.35f));
-        render_mesh(backbuffer, materials_z_buffer, &camera, &light, &meshes[MATERIALS_CELLS + 1], &model);
+        render_mesh(backbuffer, materials_z_buffer, &camera, &unlit, &meshes[MATERIALS_CELLS + 1], &model);
     }
 }
