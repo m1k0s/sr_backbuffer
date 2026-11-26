@@ -80,6 +80,18 @@
 #endif
 
 /**
+ *  1 (the default) to dither colour gradients into 565 pixel formats with a 4x4 ordered
+ *  (Bayer) pattern fixed to the screen (see sr_dither_offsets): sr_interpolate_scanline_RGB
+ *  and sr_interpolate_scanline_RGBA_premult (so sr_fill_rect_multi_color's gradients), and
+ *  mesh_3d.h's shaded pixels. A gradient then shows no bands where a channel steps from one
+ *  565 value to the next, and truncation no longer darkens it by half a step on average. 0
+ *  truncates. Solid colours are never dithered, and SR_PIXEL_888 has nothing to dither.
+ */
+#ifndef SR_DITHER
+#define SR_DITHER 1
+#endif
+
+/**
  *  @def SR_HOT
  *  Macro to place a function where it runs fastest. The rasterizer's per-triangle and
  *  per-span functions are marked with it. It is empty by default. A platform that runs
@@ -514,6 +526,30 @@ enum sr_pixel_layout
 #endif
     sr_pixel_bits = sr_pixel_size_r + sr_pixel_size_g + sr_pixel_size_b ///< The native pixel size in bits.
 };
+
+/**
+ *  Whether gradients are dithered: SR_DITHER, in a pixel format with channels narrower than
+ *  8 bits (each of which has red and blue the same size and green at least as big). A
+ *  constant expression, so that code without dithering has no trace of it.
+ */
+#define SR_DITHERING (SR_DITHER != 0 && sr_pixel_size_g < 8)
+
+/**
+ *  How far down green's dither offsets are shifted from red's and blue's (see
+ *  sr_dither_offsets): green's steps are 2^SR_DITHER_GREEN_SHIFT times smaller.
+ */
+#define SR_DITHER_GREEN_SHIFT (sr_pixel_size_g - sr_pixel_size_r)
+
+/**
+ *  The dither offsets, added to a red or blue channel (sr_fixed_t, 0 to 255) before it is
+ *  truncated to its size: a 4x4 Bayer matrix's thresholds b, as (2b + 1) / 32 of a step of
+ *  the channel, so that they average half a step (truncation's bias) and stay under one.
+ *  Green takes them shifted down by SR_DITHER_GREEN_SHIFT, to 32nds of its own steps. Row
+ *  y & 3 is for screen rows y, and holds its four offsets twice, so that row + (x & 3) holds
+ *  those of a scanline's pixels from column x: a span starting at x takes element i & 3 from
+ *  there for its pixel i.
+ */
+extern const sr_fixed_t sr_dither_offsets[4][8];
 
 /**
  *  @def SR_PIXEL_FIX_BYTE_ORDER(p)
@@ -1142,6 +1178,7 @@ void sr_fill_rect(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int1
  *  Draw a gradient-filled rectangle.
  *  The fill color is interpolated from the four corner colors.
  *  If any of the alpha values are non-opaque, the fill operation is additionally alpha-blended with the contents of the backbuffer.
+ *  A gradient is dithered (see SR_DITHER); one colour at all four corners is not.
  *  @param backbuffer   the backbuffer.
  *  @param checked  clipping checked mask.
  *  @param x    the rect top-left x coordinate.
@@ -1582,7 +1619,7 @@ typedef void (*sr_interpolate_scanline_t)(sr_backbuffer_t* backbuffer, int32_t x
 /**
  *  Scanline function for interpolating RGBA (pre-multiplied alpha) fixed-point color data while alpha blending with the backbuffer.
  *  The attributes are R * A, G * A, B * A in [0, 255] and 1 - A in [0, 256]
- *  (see sr_pack_pixel_fixed_blend_premult_alpha).
+ *  (see sr_pack_pixel_fixed_blend_premult_alpha). Dithered (see SR_DITHER).
  *  @param backbuffer   the backbuffer.
  *  @param x    the first pixel's x coordinate.
  *  @param y    the row's y coordinate.
@@ -1595,7 +1632,8 @@ typedef void (*sr_interpolate_scanline_t)(sr_backbuffer_t* backbuffer, int32_t x
 void sr_interpolate_scanline_RGBA_premult(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data);
 
 /**
- *  Scanline function for interpolating RGB fixed-point color data to the backbuffer.
+ *  Scanline function for interpolating RGB fixed-point color data to the backbuffer. Dithered
+ *  (see SR_DITHER).
  *  @param backbuffer   the backbuffer.
  *  @param x    the first pixel's x coordinate.
  *  @param y    the row's y coordinate.
@@ -2457,7 +2495,61 @@ static void sr_edge_skip(sr_edge_t* e, int32_t rows)
     }
 }
 
-void sr_interpolate_scanline_RGBA_premult(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
+#define SR_DITHER_OFFSET(b) ((sr_fixed_t)(2 * (b) + 1) << (SR_FIXED_SHIFT + 8 - sr_pixel_size_r - 5))
+#define SR_DITHER_ROW(b0, b1, b2, b3) \
+    { SR_DITHER_OFFSET(b0), SR_DITHER_OFFSET(b1), SR_DITHER_OFFSET(b2), SR_DITHER_OFFSET(b3), \
+      SR_DITHER_OFFSET(b0), SR_DITHER_OFFSET(b1), SR_DITHER_OFFSET(b2), SR_DITHER_OFFSET(b3) }
+const sr_fixed_t sr_dither_offsets[4][8] = {
+    SR_DITHER_ROW(0, 8, 2, 10),
+    SR_DITHER_ROW(12, 4, 14, 6),
+    SR_DITHER_ROW(3, 11, 1, 9),
+    SR_DITHER_ROW(15, 7, 13, 5)
+};
+#undef SR_DITHER_ROW
+#undef SR_DITHER_OFFSET
+
+// The most a colour channel (sr_fixed_t, 0 to 255) can be for its value, dithered, to need no
+// clamping: 256 less a step of red or blue. Clamping a channel to it loses nothing: from
+// there up, any offset takes it to the top value.
+#define SR_DITHER_COLOR_MAX SR_INT32_TO_FIXED(256 - (1 << (8 - sr_pixel_size_r)))
+
+// Whether a channel that starts at start and steps by step stays within 0 to
+// SR_DITHER_COLOR_MAX over count pixels: being linear, it does if it is at both ends.
+static inline bool sr_dither_span_within(sr_fixed_t start, sr_fixed_t step, int32_t count)
+{
+    const int64_t end = (int64_t)start + (int64_t)(count - 1) * step;
+    return start >= 0 && start <= SR_DITHER_COLOR_MAX && end >= 0 && end <= SR_DITHER_COLOR_MAX;
+}
+
+// sr_pack_pixel_fixed_blend_premult_alpha with offset (one of sr_dither_offsets) added to
+// the colour's red and blue, and shifted down by SR_DITHER_GREEN_SHIFT to its green, before
+// the blend is truncated, and the sum clamped: an offset can take a channel at its top past
+// it.
+static inline sr_pixel_t sr_pack_pixel_fixed_blend_premult_alpha_dither(sr_fixed_t r_a, sr_fixed_t g_a, sr_fixed_t b_a, sr_fixed_t inv_a, sr_pixel_t src, sr_fixed_t offset)
+{
+    uint8_t src_r;
+    uint8_t src_g;
+    uint8_t src_b;
+    sr_unpack_pixel(src, &src_r, &src_g, &src_b);
+    const uint32_t inv_A = (uint32_t)SR_FIXED_TO_INT32(inv_a);
+    uint32_t R = (uint32_t)SR_FIXED_TO_INT32(r_a + offset) + (((uint32_t)src_r * inv_A) >> 8);
+    uint32_t G = (uint32_t)SR_FIXED_TO_INT32(g_a + (offset >> SR_DITHER_GREEN_SHIFT)) + (((uint32_t)src_g * inv_A) >> 8);
+    uint32_t B = (uint32_t)SR_FIXED_TO_INT32(b_a + offset) + (((uint32_t)src_b * inv_A) >> 8);
+    R >>= 8 - sr_pixel_size_r;
+    G >>= 8 - sr_pixel_size_g;
+    B >>= 8 - sr_pixel_size_b;
+    const uint32_t max_r = (1u << sr_pixel_size_r) - 1u;
+    const uint32_t max_g = (1u << sr_pixel_size_g) - 1u;
+    const uint32_t max_b = (1u << sr_pixel_size_b) - 1u;
+    R = R > max_r ? max_r : R;
+    G = G > max_g ? max_g : G;
+    B = B > max_b ? max_b : B;
+    const uint32_t color = (R << sr_pixel_shift_r) | (G << sr_pixel_shift_g) | (B << sr_pixel_shift_b);
+    return SR_PIXEL_FIX_BYTE_ORDER((sr_pixel_t)color);
+}
+
+// sr_interpolate_scanline_RGBA_premult, dithered or not (a constant where it is inlined).
+static SR_ALWAYS_INLINE void sr_interpolate_scanline_RGBA_premult_dithered(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, bool dither)
 {
     assert(backbuffer != NULL);
 
@@ -2474,6 +2566,17 @@ void sr_interpolate_scanline_RGBA_premult(sr_backbuffer_t* backbuffer, int32_t x
     sr_fixed_t a_[] = { a[0], a[1], a[2], a[3] };
 
     sr_pixel_t* dst = (sr_pixel_t*)buffer;
+    if (dither)
+    {
+        const sr_fixed_t* offsets = &sr_dither_offsets[y & 3][x & 3];
+        for (int32_t i = 0; i < width; ++i, ++dst)
+        {
+            *dst = sr_pack_pixel_fixed_blend_premult_alpha_dither(a_[0], a_[1], a_[2], a_[3], *dst, offsets[i & 3]);
+            sr_attributes_step4(n, a_, a_step);
+        }
+        return;
+    }
+
     int32_t count = (width + 7) >> 3;
 
     switch (width & 7)
@@ -2487,6 +2590,20 @@ void sr_interpolate_scanline_RGBA_premult(sr_backbuffer_t* backbuffer, int32_t x
         case 2:     *dst = sr_pack_pixel_fixed_blend_premult_alpha(a_[0], a_[1], a_[2], a_[3], *dst); sr_attributes_step4(n, a_, a_step); ++dst;
         case 1:     *dst = sr_pack_pixel_fixed_blend_premult_alpha(a_[0], a_[1], a_[2], a_[3], *dst); sr_attributes_step4(n, a_, a_step); ++dst; } while (--count > 0);
     }
+}
+
+void sr_interpolate_scanline_RGBA_premult(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
+{
+    SR_UNUSED(data);
+    sr_interpolate_scanline_RGBA_premult_dithered(backbuffer, x, y, width, n, a, a_step, SR_DITHERING);
+}
+
+// sr_interpolate_scanline_RGBA_premult, never dithered: for a solid colour blended (see
+// sr_fill_rect_multi_color).
+static void sr_interpolate_scanline_RGBA_premult_solid(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
+{
+    SR_UNUSED(data);
+    sr_interpolate_scanline_RGBA_premult_dithered(backbuffer, x, y, width, n, a, a_step, false);
 }
 
 void sr_interpolate_scanline_RGB(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
@@ -2506,6 +2623,50 @@ void sr_interpolate_scanline_RGB(sr_backbuffer_t* backbuffer, int32_t x, int32_t
     sr_fixed_t a_[] = { a[0], a[1], a[2] };
 
     sr_pixel_t* dst = (sr_pixel_t*)buffer;
+    if (SR_DITHERING)
+    {
+        const sr_fixed_t* offsets = &sr_dither_offsets[y & 3][x & 3];
+        if (a_step[0] == 0 && a_step[1] == 0 && a_step[2] == 0)
+        {
+            // One colour along the span (a vertical gradient's): four pixels, one for each
+            // offset, repeated.
+            sr_pixel_t pixels[4];
+            for (int32_t i = 0; i < 4; ++i)
+            {
+                pixels[i] = sr_pack_pixel_fixed(a_[0] + offsets[i], a_[1] + (offsets[i] >> SR_DITHER_GREEN_SHIFT), a_[2] + offsets[i]);
+            }
+            for (int32_t i = 0; i < width; ++i)
+            {
+                *dst++ = pixels[i & 3];
+            }
+            return;
+        }
+        if (sr_dither_span_within(a_[0], a_step[0], width) && sr_dither_span_within(a_[1], a_step[1], width) && sr_dither_span_within(a_[2], a_step[2], width))
+        {
+            // Every channel within 0 to SR_DITHER_COLOR_MAX at both ends, so at every pixel: no
+            // clamping, offset or not.
+            for (int32_t i = 0; i < width; ++i)
+            {
+                const sr_fixed_t offset = offsets[i & 3];
+                const uint32_t R = (uint32_t)(a_[0] + offset) >> (SR_FIXED_SHIFT + 8 - sr_pixel_size_r);
+                const uint32_t G = (uint32_t)(a_[1] + (offset >> SR_DITHER_GREEN_SHIFT)) >> (SR_FIXED_SHIFT + 8 - sr_pixel_size_g);
+                const uint32_t B = (uint32_t)(a_[2] + offset) >> (SR_FIXED_SHIFT + 8 - sr_pixel_size_b);
+                *dst++ = SR_PIXEL_FIX_BYTE_ORDER((sr_pixel_t)((R << sr_pixel_shift_r) | (G << sr_pixel_shift_g) | (B << sr_pixel_shift_b)));
+                sr_attributes_step3(n, a_, a_step);
+            }
+            return;
+        }
+        // Each channel with its offset; sr_pack_pixel_fixed clamps after, which takes a
+        // channel offset past its top back to it.
+        for (int32_t i = 0; i < width; ++i)
+        {
+            const sr_fixed_t offset = offsets[i & 3];
+            *dst++ = sr_pack_pixel_fixed(a_[0] + offset, a_[1] + (offset >> SR_DITHER_GREEN_SHIFT), a_[2] + offset);
+            sr_attributes_step3(n, a_, a_step);
+        }
+        return;
+    }
+
     int32_t count = (width + 7) >> 3;
 
     switch (width & 7)
@@ -5229,6 +5390,14 @@ void sr_fill_rect_multi_color(sr_backbuffer_t* backbuffer, uint16_t checked, int
 
     sr_interpolate_scanline_t interpolate_scanline;
     uint32_t n;
+    // One colour all over: nothing to dither (a solid colour isn't), and an opaque one is a
+    // plain fill.
+    const bool solid = tl == tr && tl == bl && tl == br;
+    if (solid && (tl & 0xff000000) == 0xff000000)
+    {
+        sr_fill_rect(backbuffer, checked, x, y, w, h, sr_pixel(tl));
+        return;
+    }
 
     if ((tl & tr & bl & br & 0xff000000) != 0xff000000)
     {
@@ -5246,7 +5415,7 @@ void sr_fill_rect_multi_color(sr_backbuffer_t* backbuffer, uint16_t checked, int
         PREPARE_FIXED_PREMULT_ALPHA(r1[2], r1[3], r1[4], r1[5]);
         #undef PREPARE_FIXED_PREMULT_ALPHA
 
-        interpolate_scanline = &sr_interpolate_scanline_RGBA_premult;
+        interpolate_scanline = solid ? &sr_interpolate_scanline_RGBA_premult_solid : &sr_interpolate_scanline_RGBA_premult;
         n = 6;
     }
     else

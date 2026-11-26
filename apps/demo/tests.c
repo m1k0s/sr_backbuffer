@@ -252,6 +252,7 @@ void test_rect_multi_color(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_
     y += SR_FIXED_TO_INT32(oy);
     uint32_t checked = sr_scissor_check_rect(backbuffer, x - 9, y - 9, d + 9 * 2, d * 6 + 9 * 2);
 
+    const int32_t top = y;
     for (int32_t i = 0; i < 6; ++i, y += d)
     {
         sr_fill_rect_multi_color(backbuffer, checked, x, y, d, d, hues[i], hues[i], hues[i + 1], hues[i + 1]);
@@ -260,6 +261,10 @@ void test_rect_multi_color(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_
         sr_draw_rect(backbuffer, checked, x + d, y + d, 9, 9, SR_PIXEL_GREEN);
         sr_draw_rect(backbuffer, checked, x - 9, y + d, 9, 9, SR_PIXEL_YELLOW);
     }
+
+    // A blended gradient over the left half of the hues: black, mostly opaque at the left
+    // edge, fading to nothing.
+    sr_fill_rect_multi_color(backbuffer, checked, x, top, d / 2, d * 6, 0xc0000000, 0x00000000, 0xc0000000, 0x00000000);
 }
 
 void test_lines(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy)

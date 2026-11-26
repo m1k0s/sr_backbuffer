@@ -1058,6 +1058,11 @@ static SR_ALWAYS_INLINE bool span_nonnegative(sr_fixed_t start, sr_fixed_t step,
     return start >= 0 && end >= 0 && end <= INT32_MAX;
 }
 
+// The most a lit colour channel can be for its value, dithered, to need no clamping: 256 less
+// a step of red or blue. Clamping a channel to it loses nothing: from there up, any offset
+// takes it to the top value.
+#define MESH_3D_COLOR_MAX (SR_DITHERING ? SR_INT32_TO_FIXED(256 - (1 << (8 - sr_pixel_size_r))) : SR_FIXED_255)
+
 // sr_pack_pixel_fixed, clamping each channel to at most 255 (clamp_high) and at least 0
 // (clamp_low) only where asked to: channels known to be within those bounds need no
 // clamping. A clamped span takes the upper bound alone where it can (see span_nonnegative):
@@ -1090,53 +1095,31 @@ static SR_ALWAYS_INLINE sr_pixel_t pack_pixel(sr_fixed_t r, sr_fixed_t g, sr_fix
 }
 
 // A channel of the lit colour (sr_fixed_t, 0 to 255, more where the lighting saturates)
-// times a texel's channel (0 to 255), as a pixel channel of the given size. The texel is
-// taken to 0 to 256 first (d + d / 128, so that 255 is 1 exactly; within half a unit of
-// d * 256 / 255 everywhere), so that the product, with SR_FIXED_SHIFT + 8 fraction bits,
-// only needs clamping and shifting down: no division by 255. With the lit colour within 0
-// to 255 the product is within range already, and clamp false leaves the clamping out.
-static SR_ALWAYS_INLINE uint32_t modulate_channel(sr_fixed_t lit, uint32_t texel, int32_t size, bool clamp)
-{
-    const int32_t product = lit * (int32_t)(texel + (texel >> 7));
-    const int32_t top = (int32_t)255 << (SR_FIXED_SHIFT + 8);
-    const int32_t clamped = !clamp ? product : product < 0 ? 0 : product > top ? top : product;
-    return (uint32_t)clamped >> (SR_FIXED_SHIFT + 16 - size);
-}
-
-static SR_ALWAYS_INLINE sr_pixel_t modulate_pixel(sr_fixed_t r, sr_fixed_t g, sr_fixed_t b, sr_pixel_t texel, bool clamp)
-{
-    uint8_t texel_r;
-    uint8_t texel_g;
-    uint8_t texel_b;
-    sr_unpack_pixel(texel, &texel_r, &texel_g, &texel_b);
-    const uint32_t color =
-        (modulate_channel(r, texel_r, sr_pixel_size_r, clamp) << sr_pixel_shift_r) |
-        (modulate_channel(g, texel_g, sr_pixel_size_g, clamp) << sr_pixel_shift_g) |
-        (modulate_channel(b, texel_b, sr_pixel_size_b, clamp) << sr_pixel_shift_b);
-    return SR_PIXEL_FIX_BYTE_ORDER(color);
-}
-
-// modulate_channel with add (the specular term, with SR_FIXED_SHIFT + 8 fraction bits, as
-// the product has) added after the texel, clamped: the sum can go over 255 wherever there
-// is a highlight.
-static SR_ALWAYS_INLINE uint32_t modulate_channel_add(sr_fixed_t lit, uint32_t texel, int32_t add, int32_t size)
+// times a texel's channel (0 to 255), plus add, as a pixel channel of the given size. The
+// texel is taken to 0 to 256 first (d + d / 128, so that 255 is 1 exactly; within half a
+// unit of d * 256 / 255 everywhere), so that the product, with SR_FIXED_SHIFT + 8 fraction
+// bits, only needs clamping and shifting down: no division by 255. add has as many fraction
+// bits: the specular term (added after the texel) and the dither offset. With the lit
+// colour within 0 to MESH_3D_COLOR_MAX and no specular term the sum is within range already,
+// and clamp false leaves the clamping out.
+static SR_ALWAYS_INLINE uint32_t modulate_channel(sr_fixed_t lit, uint32_t texel, int32_t add, int32_t size, bool clamp)
 {
     const int32_t sum = lit * (int32_t)(texel + (texel >> 7)) + add;
     const int32_t top = (int32_t)255 << (SR_FIXED_SHIFT + 8);
-    const int32_t clamped = sum < 0 ? 0 : sum > top ? top : sum;
+    const int32_t clamped = !clamp ? sum : sum < 0 ? 0 : sum > top ? top : sum;
     return (uint32_t)clamped >> (SR_FIXED_SHIFT + 16 - size);
 }
 
-static SR_ALWAYS_INLINE sr_pixel_t modulate_pixel_add(sr_fixed_t r, sr_fixed_t g, sr_fixed_t b, sr_pixel_t texel, int32_t add_r, int32_t add_g, int32_t add_b)
+static SR_ALWAYS_INLINE sr_pixel_t modulate_pixel(sr_fixed_t r, sr_fixed_t g, sr_fixed_t b, sr_pixel_t texel, int32_t add_r, int32_t add_g, int32_t add_b, bool clamp)
 {
     uint8_t texel_r;
     uint8_t texel_g;
     uint8_t texel_b;
     sr_unpack_pixel(texel, &texel_r, &texel_g, &texel_b);
     const uint32_t color =
-        (modulate_channel_add(r, texel_r, add_r, sr_pixel_size_r) << sr_pixel_shift_r) |
-        (modulate_channel_add(g, texel_g, add_g, sr_pixel_size_g) << sr_pixel_shift_g) |
-        (modulate_channel_add(b, texel_b, add_b, sr_pixel_size_b) << sr_pixel_shift_b);
+        (modulate_channel(r, texel_r, add_r, sr_pixel_size_r, clamp) << sr_pixel_shift_r) |
+        (modulate_channel(g, texel_g, add_g, sr_pixel_size_g, clamp) << sr_pixel_shift_g) |
+        (modulate_channel(b, texel_b, add_b, sr_pixel_size_b, clamp) << sr_pixel_shift_b);
     return SR_PIXEL_FIX_BYTE_ORDER(color);
 }
 
@@ -1147,22 +1130,32 @@ static SR_ALWAYS_INLINE sr_pixel_t modulate_pixel_add(sr_fixed_t r, sr_fixed_t g
 // it is inlined. A flat triangle's colour is the same at every pixel (its vertices all have
 // it, not divided by z, so its gradients are 0): it is read once per span and not stepped.
 // With shade false (the depth stage of MESH_3D_PROFILE) only the depth is tested and/or
-// written, and the pixels that pass are counted.
-static SR_ALWAYS_INLINE void interpolate_pixels_affine(sr_pixel_t* color_buffer, depth_t* z_buffer, int32_t count, int32_t skip, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, const material_t* material, const int32_t* specular_color, bool textured, bool replace, bool flat, bool specular, bool test, bool write, bool shade)
+// written, and the pixels that pass are counted. With SR_DITHERING, pixel i of the span
+// takes the dither offset dither[i & 3] (see sr_dither_offsets); dither is unused without.
+static SR_ALWAYS_INLINE void interpolate_pixels_affine(sr_pixel_t* color_buffer, depth_t* z_buffer, int32_t count, int32_t skip, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, const sr_fixed_t* dither, const material_t* material, const int32_t* specular_color, bool textured, bool replace, bool flat, bool specular, bool test, bool write, bool shade)
 {
     assert(count > 0);
     assert(skip >= 0);
     // An attribute at the first pixel. skip is a constant 0 except in a split span.
     #define MESH_3D_START(i) (sr_fixed_t)((uint32_t)a[i] + (uint32_t)skip * (uint32_t)a_step[i])
     // Whether the texel coordinates x and y, stepping by x_step and y_step, stay inside the
-    // map over the span; and the lit colour r, g, b within 0 to 255.
+    // map over the span; and the lit colour r, g, b within 0 to MESH_3D_COLOR_MAX, so that
+    // neither it nor its dithered value needs clamping.
     #define MESH_3D_TEXELS_WITHIN() \
         (span_within((sr_fixed_t)x, (sr_fixed_t)x_step, count, ((uint32_t)map.width << SR_FIXED_SHIFT) - 1) && \
          span_within((sr_fixed_t)y, (sr_fixed_t)y_step, count, ((uint32_t)map.height << SR_FIXED_SHIFT) - 1))
     #define MESH_3D_COLOR_WITHIN() \
-        (span_within(r, (sr_fixed_t)r_step, count, SR_FIXED_255) && \
-         span_within(g, (sr_fixed_t)g_step, count, SR_FIXED_255) && \
-         span_within(b, (sr_fixed_t)b_step, count, SR_FIXED_255))
+        (span_within(r, (sr_fixed_t)r_step, count, MESH_3D_COLOR_MAX) && \
+         span_within(g, (sr_fixed_t)g_step, count, MESH_3D_COLOR_MAX) && \
+         span_within(b, (sr_fixed_t)b_step, count, MESH_3D_COLOR_MAX))
+    // Pixel i's dither offset for red and blue (0 without dithering), and for green; and the
+    // same, with the SR_FIXED_SHIFT + 8 fraction bits of a modulated texel. (Taken from the
+    // table: a word of four offsets rotated a byte each pixel needs none, but cost these
+    // loops their zero-overhead loops on the ESP32, which made smooth spans slower.)
+    #define MESH_3D_DITHER_RB(i) (SR_DITHERING ? dither[(i) & 3] : 0)
+    #define MESH_3D_DITHER_G(i) (MESH_3D_DITHER_RB(i) >> SR_DITHER_GREEN_SHIFT)
+    #define MESH_3D_DITHER_RB_MODULATED(i) (MESH_3D_DITHER_RB(i) * 256)
+    #define MESH_3D_DITHER_G_MODULATED(i) (MESH_3D_DITHER_G(i) * 256)
 
     // A plain counted loop rather than an unrolled one: the Xtensa runs it with no loop
     // overhead, and with one copy of the pixel code the compiler still inlines the
@@ -1292,7 +1285,7 @@ static SR_ALWAYS_INLINE void interpolate_pixels_affine(sr_pixel_t* color_buffer,
             {
                 if (depth_pass(z_buffer, one_over_z, test, write))
                 {
-                    *color_buffer = modulate_pixel_add(r, g, b, texel_at(&map, x, y), s * specular_r, s * specular_g, s * specular_b);
+                    *color_buffer = modulate_pixel(r, g, b, texel_at(&map, x, y), s * specular_r + MESH_3D_DITHER_RB_MODULATED(i), s * specular_g + MESH_3D_DITHER_G_MODULATED(i), s * specular_b + MESH_3D_DITHER_RB_MODULATED(i), true);
                 }
                 MESH_3D_STEP();
             }
@@ -1303,7 +1296,7 @@ static SR_ALWAYS_INLINE void interpolate_pixels_affine(sr_pixel_t* color_buffer,
             {
                 if (depth_pass(z_buffer, one_over_z, test, write))
                 {
-                    *color_buffer = modulate_pixel_add(r, g, b, sample_texels(&map, (sr_fixed_t)x, (sr_fixed_t)y), s * specular_r, s * specular_g, s * specular_b);
+                    *color_buffer = modulate_pixel(r, g, b, sample_texels(&map, (sr_fixed_t)x, (sr_fixed_t)y), s * specular_r + MESH_3D_DITHER_RB_MODULATED(i), s * specular_g + MESH_3D_DITHER_G_MODULATED(i), s * specular_b + MESH_3D_DITHER_RB_MODULATED(i), true);
                 }
                 MESH_3D_STEP();
             }
@@ -1350,7 +1343,7 @@ static SR_ALWAYS_INLINE void interpolate_pixels_affine(sr_pixel_t* color_buffer,
             {
                 if (depth_pass(z_buffer, one_over_z, test, write))
                 {
-                    *color_buffer = modulate_pixel(r, g, b, texel_at(&map, x, y), false);
+                    *color_buffer = modulate_pixel(r, g, b, texel_at(&map, x, y), MESH_3D_DITHER_RB_MODULATED(i), MESH_3D_DITHER_G_MODULATED(i), MESH_3D_DITHER_RB_MODULATED(i), false);
                 }
                 MESH_3D_STEP();
             }
@@ -1361,7 +1354,7 @@ static SR_ALWAYS_INLINE void interpolate_pixels_affine(sr_pixel_t* color_buffer,
             {
                 if (depth_pass(z_buffer, one_over_z, test, write))
                 {
-                    *color_buffer = modulate_pixel(r, g, b, sample_texels(&map, (sr_fixed_t)x, (sr_fixed_t)y), true);
+                    *color_buffer = modulate_pixel(r, g, b, sample_texels(&map, (sr_fixed_t)x, (sr_fixed_t)y), MESH_3D_DITHER_RB_MODULATED(i), MESH_3D_DITHER_G_MODULATED(i), MESH_3D_DITHER_RB_MODULATED(i), true);
                 }
                 MESH_3D_STEP();
             }
@@ -1370,19 +1363,42 @@ static SR_ALWAYS_INLINE void interpolate_pixels_affine(sr_pixel_t* color_buffer,
     }
     else if (flat)
     {
-        // 1/z, r, g, b: one colour, packed once.
+        // 1/z, r, g, b: one colour, packed once; dithered, four, one for each offset.
         assert(n >= 4);
         SR_UNUSED(n);
-        const sr_pixel_t pixel = pack_pixel(a[1], a[2], a[3], true, true);
         sr_fixed_t one_over_z = MESH_3D_START(0);
         const uint32_t one_over_z_step = (uint32_t)a_step[0];
-        for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
+        if (SR_DITHERING)
         {
-            if (depth_pass(z_buffer, one_over_z, test, write))
+            // Clamped once, to 0 to MESH_3D_COLOR_MAX, so that the four need no clamping.
+            const sr_fixed_t r = a[1] < 0 ? 0 : a[1] > MESH_3D_COLOR_MAX ? MESH_3D_COLOR_MAX : a[1];
+            const sr_fixed_t g = a[2] < 0 ? 0 : a[2] > MESH_3D_COLOR_MAX ? MESH_3D_COLOR_MAX : a[2];
+            const sr_fixed_t b = a[3] < 0 ? 0 : a[3] > MESH_3D_COLOR_MAX ? MESH_3D_COLOR_MAX : a[3];
+            sr_pixel_t pixels[4];
+            for (int32_t i = 0; i < 4; ++i)
             {
-                *color_buffer = pixel;
+                pixels[i] = pack_pixel(r + MESH_3D_DITHER_RB(i), g + MESH_3D_DITHER_G(i), b + MESH_3D_DITHER_RB(i), false, false);
             }
-            one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step);
+            for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
+            {
+                if (depth_pass(z_buffer, one_over_z, test, write))
+                {
+                    *color_buffer = pixels[i & 3];
+                }
+                one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step);
+            }
+        }
+        else
+        {
+            const sr_pixel_t pixel = pack_pixel(a[1], a[2], a[3], true, true);
+            for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
+            {
+                if (depth_pass(z_buffer, one_over_z, test, write))
+                {
+                    *color_buffer = pixel;
+                }
+                one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step);
+            }
         }
     }
     else
@@ -1411,7 +1427,7 @@ static SR_ALWAYS_INLINE void interpolate_pixels_affine(sr_pixel_t* color_buffer,
             {
                 if (depth_pass(z_buffer, one_over_z, test, write))
                 {
-                    *color_buffer = pack_pixel(r, g, b, false, false);
+                    *color_buffer = pack_pixel(r + MESH_3D_DITHER_RB(i), g + MESH_3D_DITHER_G(i), b + MESH_3D_DITHER_RB(i), false, false);
                 }
                 MESH_3D_STEP();
             }
@@ -1423,7 +1439,7 @@ static SR_ALWAYS_INLINE void interpolate_pixels_affine(sr_pixel_t* color_buffer,
             {
                 if (depth_pass(z_buffer, one_over_z, test, write))
                 {
-                    *color_buffer = pack_pixel(r, g, b, true, false);
+                    *color_buffer = pack_pixel(r + MESH_3D_DITHER_RB(i), g + MESH_3D_DITHER_G(i), b + MESH_3D_DITHER_RB(i), true, false);
                 }
                 MESH_3D_STEP();
             }
@@ -1434,7 +1450,7 @@ static SR_ALWAYS_INLINE void interpolate_pixels_affine(sr_pixel_t* color_buffer,
             {
                 if (depth_pass(z_buffer, one_over_z, test, write))
                 {
-                    *color_buffer = pack_pixel(r, g, b, true, true);
+                    *color_buffer = pack_pixel(r + MESH_3D_DITHER_RB(i), g + MESH_3D_DITHER_G(i), b + MESH_3D_DITHER_RB(i), true, true);
                 }
                 MESH_3D_STEP();
             }
@@ -1444,6 +1460,10 @@ static SR_ALWAYS_INLINE void interpolate_pixels_affine(sr_pixel_t* color_buffer,
     #undef MESH_3D_START
     #undef MESH_3D_TEXELS_WITHIN
     #undef MESH_3D_COLOR_WITHIN
+    #undef MESH_3D_DITHER_RB
+    #undef MESH_3D_DITHER_G
+    #undef MESH_3D_DITHER_RB_MODULATED
+    #undef MESH_3D_DITHER_G_MODULATED
 }
 
 #if (MESH_3D_PERSPECTIVE_STEP & (MESH_3D_PERSPECTIVE_STEP - 1)) != 0 || MESH_3D_PERSPECTIVE_STEP < 1
@@ -1480,11 +1500,14 @@ static SR_ALWAYS_INLINE void correct_perspective(sr_fixed_t* corrected, const sr
 // from the span's start (so a span split by the z-buffer has the same runs as a whole one), and
 // each run drawn by the affine loops, stepping linearly between its ends. 1/z steps as it does
 // across the span, so depth is exact. A flat untextured triangle has nothing to correct.
-static SR_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, depth_t* z_buffer, int32_t count, int32_t skip, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, const material_t* material, const int32_t* specular_color, bool textured, bool replace, bool flat, bool specular, bool perspective, bool test, bool write, bool shade)
+// With SR_DITHERING, dither_row is the scanline's row of sr_dither_offsets, and x the first
+// pixel's column.
+static SR_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, depth_t* z_buffer, int32_t x, int32_t count, int32_t skip, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, const sr_fixed_t* dither_row, const material_t* material, const int32_t* specular_color, bool textured, bool replace, bool flat, bool specular, bool perspective, bool test, bool write, bool shade)
 {
+    #define MESH_3D_DITHER_FROM(column) (SR_DITHERING ? dither_row + ((column) & 3) : NULL)
     if (!perspective || !shade || (flat && !textured))
     {
-        interpolate_pixels_affine(color_buffer, z_buffer, count, skip, n, a, a_step, material, specular_color, textured, replace, flat, specular, test, write, shade);
+        interpolate_pixels_affine(color_buffer, z_buffer, count, skip, n, a, a_step, MESH_3D_DITHER_FROM(x), material, specular_color, textured, replace, flat, specular, test, write, shade);
         return;
     }
 
@@ -1527,7 +1550,7 @@ static SR_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, depth_
             // A whole run's divides by a constant power of two.
             run_step[i] = length == MESH_3D_PERSPECTIVE_STEP ? difference / MESH_3D_PERSPECTIVE_STEP : difference / length;
         }
-        interpolate_pixels_affine(color_buffer + done, z_buffer + done, length, 0, n, run, run_step, material, specular_color, textured, replace, flat, specular, test, write, true);
+        interpolate_pixels_affine(color_buffer + done, z_buffer + done, length, 0, n, run, run_step, MESH_3D_DITHER_FROM(x + done), material, specular_color, textured, replace, flat, specular, test, write, true);
         for (uint32_t i = 0; i < values; ++i)
         {
             start[i] = end[i];
@@ -1535,6 +1558,7 @@ static SR_ALWAYS_INLINE void interpolate_pixels(sr_pixel_t* color_buffer, depth_
         }
         done += length;
     }
+    #undef MESH_3D_DITHER_FROM
 }
 
 // A scanline of a material, textured or not, depth tested and/or written or not (all
@@ -1575,10 +1599,11 @@ static SR_ALWAYS_INLINE void interpolate_scanline_material(sr_backbuffer_t* back
 
     sr_pixel_t* color_buffer = (sr_pixel_t*)(sr_backbuffer_row(backbuffer, y) + sizeof(sr_pixel_t) * x0);
     depth_t* depth = z_buffer->depth + (size_t)z_buffer->width * (size_t)y + (size_t)x0;
+    const sr_fixed_t* dither_row = SR_DITHERING ? sr_dither_offsets[y & 3] : NULL;
 
     if (!test && !write)
     {
-        interpolate_pixels(color_buffer, depth, dx, 0, n, a, a_step, material, context->specular, textured, replace, flat, specular, perspective, false, false, shade);
+        interpolate_pixels(color_buffer, depth, x0, dx, 0, n, a, a_step, dither_row, material, context->specular, textured, replace, flat, specular, perspective, false, false, shade);
         return;
     }
 
@@ -1591,11 +1616,11 @@ static SR_ALWAYS_INLINE void interpolate_scanline_material(sr_backbuffer_t* back
         {
             z_buffer_clear_segments(z_buffer, y, untouched);
         }
-        interpolate_pixels(color_buffer, depth, dx, 0, n, a, a_step, material, context->specular, textured, replace, flat, specular, perspective, test, true, shade);
+        interpolate_pixels(color_buffer, depth, x0, dx, 0, n, a, a_step, dither_row, material, context->specular, textured, replace, flat, specular, perspective, test, true, shade);
     }
     else if (untouched == 0)
     {
-        interpolate_pixels(color_buffer, depth, dx, 0, n, a, a_step, material, context->specular, textured, replace, flat, specular, perspective, true, false, shade);
+        interpolate_pixels(color_buffer, depth, x0, dx, 0, n, a, a_step, dither_row, material, context->specular, textured, replace, flat, specular, perspective, true, false, shade);
     }
     else if (untouched == touched)
     {
@@ -1603,7 +1628,7 @@ static SR_ALWAYS_INLINE void interpolate_scanline_material(sr_backbuffer_t* back
 #if MESH_3D_PROFILE_COUNTERS
         mesh_3d_profile_counters.untouched += (uint32_t)dx;
 #endif
-        interpolate_pixels(color_buffer, depth, dx, 0, n, a, a_step, material, context->specular, textured, replace, flat, specular, perspective, false, false, shade);
+        interpolate_pixels(color_buffer, depth, x0, dx, 0, n, a, a_step, dither_row, material, context->specular, textured, replace, flat, specular, perspective, false, false, shade);
     }
     else
     {
@@ -1623,14 +1648,14 @@ static SR_ALWAYS_INLINE void interpolate_scanline_material(sr_backbuffer_t* back
             const int32_t skip = x - x0;
             if (in_cleared)
             {
-                interpolate_pixels(color_buffer + skip, depth + skip, end - x, skip, n, a, a_step, material, context->specular, textured, replace, flat, specular, perspective, true, false, shade);
+                interpolate_pixels(color_buffer + skip, depth + skip, x, end - x, skip, n, a, a_step, dither_row, material, context->specular, textured, replace, flat, specular, perspective, true, false, shade);
             }
             else
             {
 #if MESH_3D_PROFILE_COUNTERS
                 mesh_3d_profile_counters.untouched += (uint32_t)(end - x);
 #endif
-                interpolate_pixels(color_buffer + skip, depth + skip, end - x, skip, n, a, a_step, material, context->specular, textured, replace, flat, specular, perspective, false, false, shade);
+                interpolate_pixels(color_buffer + skip, depth + skip, x, end - x, skip, n, a, a_step, dither_row, material, context->specular, textured, replace, flat, specular, perspective, false, false, shade);
             }
             x = end;
         }

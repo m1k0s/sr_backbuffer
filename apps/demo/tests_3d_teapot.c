@@ -49,7 +49,6 @@ static triangle_list_t* teapot_triangles;
 static uint16_t teapot_bands;
 static int16_t teapot_viewport[4];         // x, y, w, h
 static int16_t teapot_saved_scissor[4];    // the caller's: x0, y0, x1, y1 (inclusive)
-static uint16_t teapot_row_scale;          // rows of the 480x320 layout per drawn row
 
 // The mesh with a glaze of its own in place of the exported grey.
 static const material_t teapot_glaze = {
@@ -190,7 +189,6 @@ void test_3d_teapot_prepare(sr_backbuffer_t* backbuffer, uint32_t ms, const sr_f
     teapot_viewport[1] = (int16_t)((backbuffer->height - h) / 2 + SR_FIXED_TO_INT32(oy));
     teapot_viewport[2] = w;
     teapot_viewport[3] = h;
-    teapot_row_scale = (uint16_t)scale;
 
     // The projection's centre is (half_width, half_height) in the backbuffer, so put it at the
     // viewport's centre, and scale x and y to a focal length of 240 / tan(30 degrees) pixels
@@ -238,16 +236,11 @@ void test_3d_teapot_draw(sr_backbuffer_t* backbuffer, sr_run_parallel_t run)
     teapot_save_scissor(backbuffer);
     teapot_scissor(backbuffer);
 
-    // The background: a vertical gradient over the layout's 320 rows.
-    for (int32_t y = backbuffer->scissor_y0; y <= backbuffer->scissor_y1; ++y)
-    {
-        const int32_t layout_y = (y - teapot_viewport[1]) * teapot_row_scale;
-        const int32_t r = 12 + layout_y * 24 / TEAPOT_HEIGHT;
-        const int32_t g = 28 + layout_y * 56 / TEAPOT_HEIGHT;
-        const int32_t b = 54 + layout_y * 72 / TEAPOT_HEIGHT;
-        const sr_pixel_t color = sr_pack_pixel_fixed(SR_INT32_TO_FIXED(r), SR_INT32_TO_FIXED(g), SR_INT32_TO_FIXED(b));
-        sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, backbuffer->scissor_x0, y, (int16_t)(backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1), 1, color);
-    }
+    // The background: a vertical gradient down the viewport, from (12, 28, 54) at its top to
+    // (36, 84, 126) at its bottom, dithered (see SR_DITHER).
+    const sr_pixel_argb_t top = 0xff0c1c36;
+    const sr_pixel_argb_t bottom = 0xff24547e;
+    sr_fill_rect_multi_color(backbuffer, SR_CLIP_CHECKED_NONE, teapot_viewport[0], teapot_viewport[1], teapot_viewport[2], teapot_viewport[3], top, top, bottom, bottom);
 
     draw_triangle_list(teapot_triangles, backbuffer, run);
     teapot_restore_scissor(backbuffer);
