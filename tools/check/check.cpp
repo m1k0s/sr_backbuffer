@@ -10,7 +10,10 @@
 //                         to DIR as PPM files
 //
 // It also checks what must hold whatever the golden hashes say: the 3D scene draws the same
-// pixels with its list split into 1, 3 or 8 bands. A run that finds otherwise exits with 1.
+// pixels with its list split into 1, 3 or 8 bands, and what draws no pixels (library_checks:
+// the creation functions free what they took when an allocation fails, and so on). A run
+// that finds otherwise exits with 1.
+#include <atomic>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -96,6 +99,8 @@ static const scene_t scene_list[] =
     { "text_overhang", [](const frame_t* f) { test_text_overhang(f->bb, f->ox, f->oy); }, false },
     { "large_gradients", [](const frame_t* f) { test_large_gradients(f->bb, f->ox, f->oy); }, false },
     { "polygons", [](const frame_t* f) { test_polygons(f->bb, f->s, f->c, f->ox, f->oy); }, false },
+    { "edge_cases", [](const frame_t* f) { test_edge_cases(f->bb, f->s, f->c, f->ox, f->oy, f->pixmap); }, false },
+    { "3d_edge_cases", [](const frame_t* f) { test_3d_edge_cases(f->bb, f->s, f->c, f->ox, f->oy); }, false },
     { "nuklear_strokes", [](const frame_t* f) { test_nuklear_strokes(f->bb, f->ox, f->oy); }, false },
     { "nuklear_scissor", [](const frame_t* f) { test_nuklear_scissor(f->bb, f->ox, f->oy); }, false },
     // The teapot on threads, which splits its prepare (see prepare_meshes), at either size.
@@ -241,6 +246,238 @@ static uint64_t present(sr_display_t* display, uint32_t setting, uint32_t scene)
     return check.frame_hash;
 }
 
+// An allocator that fails its countdown'th allocation (0: the first) and no other, and counts
+// the blocks it has handed out and not had back. Atomic: meshes are prepared on threads.
+static struct
+{
+    std::atomic<int32_t> countdown;
+    std::atomic<int32_t> live;
+} failing;
+
+static void* failing_allocate(sr_handle_t data, size_t size)
+{
+    SR_UNUSED(data);
+    if (failing.countdown.fetch_sub(1) == 0)
+    {
+        return NULL;
+    }
+    ++failing.live;
+    return malloc(size);
+}
+
+static void failing_free(sr_handle_t data, void* p)
+{
+    SR_UNUSED(data);
+    if (p != NULL)
+    {
+        --failing.live;
+        free(p);
+    }
+}
+
+static void fail(const char* what, int32_t allocation)
+{
+    fprintf(stderr, "%s, failing allocation %d: %d blocks not freed\n", what, (int)allocation, (int)failing.live.load());
+    check.failed = true;
+}
+
+// Whether the allocation set to fail was made.
+static bool allocation_failed(void)
+{
+    return failing.countdown < 0;
+}
+
+// Makes an object with each of its allocations failing in turn, until one is made with none
+// failing: it comes back NULL having freed what it took, or made, and destroying it frees the
+// rest.
+template <typename Create, typename Destroy> static void check_allocation_failures(const char* what, Create create, Destroy destroy)
+{
+    for (int32_t allocation = 0;; ++allocation)
+    {
+        failing.countdown = allocation;
+        failing.live = 0;
+        auto* object = create();
+        const bool failed = allocation_failed();
+        if (object != NULL) { destroy(object); }
+        if (failing.live != 0) { fail(what, allocation); }
+        if (!failed) { return; }
+    }
+}
+
+extern "C" const mesh_t* cube_mesh(void);
+
+static int32_t waits;
+
+static void count_wait(sr_display_t* display)
+{
+    SR_UNUSED(display);
+    ++waits;
+}
+
+static void ignore_send(sr_display_t* display, const sr_pixel_t* pixels, int32_t pitch, int16_t x, int16_t y, uint16_t w, uint16_t h)
+{
+    SR_UNUSED(display);
+    SR_UNUSED(pixels);
+    SR_UNUSED(pitch);
+    SR_UNUSED(x);
+    SR_UNUSED(y);
+    SR_UNUSED(w);
+    SR_UNUSED(h);
+}
+
+// What draws no pixels: the attribute steppers, packing ARGB, the creation functions when
+// allocations fail, a display resized when they do, the display's wait, a pixmap on the
+// caller's pixels, and preparing and drawing meshes when allocations fail.
+static void library_checks(void)
+{
+    // Each stepper against stepping one value at a time.
+    for (uint16_t n = 1; n <= 8; ++n)
+    {
+        void (*const steppers[])(uint32_t, sr_fixed_t*, const sr_fixed_t*) = { sr_attributes_step1, sr_attributes_step2, sr_attributes_step3, sr_attributes_step4, sr_attributes_step5, sr_attributes_step6, sr_attributes_step7, sr_attributes_step8 };
+        sr_fixed_t a[8], b[8], expected[8], step[8];
+        for (uint32_t i = 0; i < n; ++i)
+        {
+            a[i] = b[i] = (sr_fixed_t)(i * 1000 - 3000);
+            step[i] = (sr_fixed_t)(i * 37 - 100);
+            expected[i] = a[i] + step[i];
+        }
+        steppers[n - 1](n, a, step);
+        sr_attributes_step(n, b, step);
+        if (memcmp(a, expected, n * sizeof(sr_fixed_t)) != 0 || memcmp(b, expected, n * sizeof(sr_fixed_t)) != 0)
+        {
+            fprintf(stderr, "sr_attributes_step%u or sr_attributes_step(%u) steps wrongly\n", (unsigned)n, (unsigned)n);
+            check.failed = true;
+        }
+    }
+    for (uint16_t n = 9; n <= SR_ATTRIBUTES_MAX_SIZE; n = (uint16_t)(n + 7))
+    {
+        sr_fixed_t a[SR_ATTRIBUTES_MAX_SIZE], step[SR_ATTRIBUTES_MAX_SIZE];
+        for (uint32_t i = 0; i < n; ++i) { a[i] = (sr_fixed_t)i; step[i] = (sr_fixed_t)(2 * i + 1); }
+        sr_attributes_step(n, a, step);
+        for (uint32_t i = 0; i < n; ++i)
+        {
+            if (a[i] != (sr_fixed_t)(3 * i + 1))
+            {
+                fprintf(stderr, "sr_attributes_step(%u) steps wrongly\n", (unsigned)n);
+                check.failed = true;
+                break;
+            }
+        }
+    }
+
+    uint8_t r, g, b, alpha;
+    sr_unpack_pixel_argb(sr_pack_pixel_argb(1, 2, 3, 4), &r, &g, &b, &alpha);
+    if (r != 1 || g != 2 || b != 3 || alpha != 4)
+    {
+        fprintf(stderr, "sr_pack_pixel_argb and sr_unpack_pixel_argb don't round-trip\n");
+        check.failed = true;
+    }
+
+    const sr_allocator_t f = { { NULL }, &failing_allocate, &failing_free };
+    auto destroy_backbuffer = [](sr_backbuffer_t* backbuffer) { sr_backbuffer_destroy(backbuffer); };
+    auto destroy_display = [](sr_display_t* display) { sr_display_destroy(display); };
+    check_allocation_failures("sr_bitmap_create", [&] { return sr_bitmap_create(40, 30, NULL, f, f); }, destroy_backbuffer);
+    check_allocation_failures("sr_pixmap_create", [&] { return sr_pixmap_create(40, 30, NULL, f, f); }, destroy_backbuffer);
+    check_allocation_failures("sr_display_create", [&] { return sr_display_create(64, 48, 0, f, NULL, &ignore_send, NULL, f); }, destroy_display);
+    check_allocation_failures("sr_display_create, banded", [&] { return sr_display_create(64, 48, 16, f, NULL, &ignore_send, NULL, f); }, destroy_display);
+    check_allocation_failures("z_buffer_create", [&] { return z_buffer_create(64, 48, f); }, [](z_buffer_t* z_buffer) { z_buffer_destroy(z_buffer); });
+    check_allocation_failures("triangle_list_create", [&] { return triangle_list_create(f, 2); }, [](triangle_list_t* list) { triangle_list_destroy(list); });
+
+    // Displays grown with each of the resize's allocations failing in turn: each failure
+    // leaves the display as it was, still drawing and presenting.
+    for (uint16_t band_rows = 0; band_rows <= 16; band_rows = (uint16_t)(band_rows + 16))
+    {
+        failing.countdown = INT32_MAX;
+        failing.live = 0;
+        sr_display_t* display = sr_display_create(64, 48, band_rows, f, NULL, &ignore_send, NULL, f);
+        for (int32_t allocation = 0;; ++allocation)
+        {
+            failing.countdown = allocation;
+            const bool resized = sr_display_resize(display, 200, 150);
+            const bool failed = allocation_failed();
+            failing.countdown = INT32_MAX;
+            if (!resized && (display->backbuffer->width != 64 || display->backbuffer->height != 48))
+            {
+                fprintf(stderr, "sr_display_resize, failing allocation %d, %s: the display changed size\n", (int)allocation, band_rows != 0 ? "banded" : "whole-frame");
+                check.failed = true;
+            }
+            sr_clear(display->backbuffer, SR_PIXEL_BLUE);
+            sr_fill_rect(display->backbuffer, SR_CLIP_CHECKED_NONE, 10, 10, 300, 300, SR_PIXEL_RED);
+            sr_display_present(display);
+            if (!failed) { break; }
+        }
+        sr_display_destroy(display);
+        if (failing.live != 0) { fail("sr_display_resize", -1); }
+    }
+
+    // The display's wait: for a whole-frame display, by sr_display_wait and before each
+    // present; for a banded one (whose send waits for itself) only when it is destroyed.
+    sr_allocator_t a = { { NULL }, &allocate, &deallocate };
+    for (uint16_t band_rows = 0; band_rows <= 16; band_rows = (uint16_t)(band_rows + 16))
+    {
+        waits = 0;
+        sr_display_t* display = sr_display_create(64, 48, band_rows, a, NULL, &ignore_send, &count_wait, a);
+        sr_display_present(display);
+        sr_display_wait(display);
+        sr_display_destroy(display);
+        if (waits != (band_rows == 0 ? 3 : 1))
+        {
+            fprintf(stderr, "sr_display_wait, %s: %d waits for a present, a wait and a destroy\n", band_rows != 0 ? "banded" : "whole-frame", (int)waits);
+            check.failed = true;
+        }
+    }
+
+    // A pixmap drawing into the caller's pixels, which destroying it leaves alone.
+    sr_pixel_t pixels[8 * 4];
+    memset(pixels, 0, sizeof(pixels));
+    sr_backbuffer_t* external = sr_pixmap_create(8, 4, (uint8_t*)pixels, a, a);
+    sr_fill_rect(external, SR_CLIP_CHECKED_NONE, 2, 1, 3, 2, SR_PIXEL_RED);
+    sr_backbuffer_destroy(external);
+    if (pixels[1 * 8 + 2] != SR_PIXEL_RED || pixels[1 * 8 + 1] != 0)
+    {
+        fprintf(stderr, "sr_pixmap_create: a pixmap on the caller's pixels doesn't draw into them\n");
+        check.failed = true;
+    }
+
+    // prepare_meshes and drawing the list with each of their allocations failing in turn:
+    // they draw what fits, and destroying the list frees everything.
+    sr_backbuffer_t* target = sr_pixmap_create(64, 48, NULL, a, a);
+    z_buffer_t* z_buffer = z_buffer_create(64, 48, a);
+    camera_t camera;
+    camera.half_width = SR_INT32_TO_FIXED(32);
+    camera.half_height = SR_INT32_TO_FIXED(24);
+    perspective_projection_init(&camera.projection, SR_INT32_TO_FIXED(60), SR_FIXED_DIV(camera.half_width, camera.half_height), SR_FIXED_1 / 2, SR_INT32_TO_FIXED(100));
+    transform_identity(&camera.transform);
+    transform_translate(&camera.transform, 0, 0, SR_INT32_TO_FIXED(5));
+    light_t light;
+    light.color.r = light.color.g = light.color.b = SR_FIXED_1;
+    transform_identity(&light.transform);
+    mesh_instance_t instances[3];
+    for (int32_t i = 0; i < 3; ++i)
+    {
+        instances[i].mesh = cube_mesh();
+        transform_identity(&instances[i].model);
+        transform_translate(&instances[i].model, SR_INT32_TO_FIXED(i - 1), 0, 0);
+        transform_rotate_y(&instances[i].model, SR_FLOAT_TO_FIXED(0.5f), SR_FLOAT_TO_FIXED(0.866f));
+    }
+    for (int32_t allocation = 0;; ++allocation)
+    {
+        failing.countdown = INT32_MAX;
+        failing.live = 0;
+        triangle_list_t* list = triangle_list_create(f, 2);
+        failing.countdown = allocation;
+        z_buffer_clear(z_buffer);
+        prepare_meshes(list, target, z_buffer, &camera, &light, instances, 3, &platform_run_parallel);
+        draw_triangle_list(list, target, &platform_run_parallel);
+        const bool failed = allocation_failed();
+        triangle_list_destroy(list);
+        if (failing.live != 0) { fail("prepare_meshes", allocation); }
+        if (!failed) { break; }
+    }
+    z_buffer_destroy(z_buffer);
+    sr_backbuffer_destroy(target);
+}
+
 static const sr_pixel_t background = SR_PIXEL_BLACK;
 
 // Draws each scene the display can show in a frame of its own, in the scissor given (cleared
@@ -324,6 +561,7 @@ int main(int argc, char** argv)
     }
 
     test_fixed();
+    library_checks();
 
     // Every scene, at angles all the way round and pans near and far, in the app's scissor.
     static const int16_t app_scissor[4] = { 16, 16, 536 - 32, 240 - 32 };

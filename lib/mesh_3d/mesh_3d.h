@@ -4312,6 +4312,9 @@ void prepare_meshes(triangle_list_t* list, sr_backbuffer_t* backbuffer, z_buffer
     const size_t order_bytes = TRIANGLE_LIST_ALIGN(sizeof(uint32_t) * ((size_t)jobs * 2 + count + split_parts));
     const size_t bytes = order_bytes + sizeof(prepare_meshes_split_t) * split_count;
     uint8_t* memory = (uint8_t*)triangle_list_grow(list->allocator, list->jobs, 0, &list->jobs_capacity, bytes, 512);
+    // Kept now: growing it freed the old block, and the list frees it even if nothing below
+    // gets to use it.
+    if (memory != NULL) { list->jobs = memory; }
 
     // A segment for each job, added before any of them is prepared (so that adding them can't
     // move the others), in the instances' order and each split instance's parts in order. With
@@ -4324,7 +4327,6 @@ void prepare_meshes(triangle_list_t* list, sr_backbuffer_t* backbuffer, z_buffer
         run(&prepare_meshes_job, &prepare, count);
         return;
     }
-    list->jobs = memory;
     uint32_t* order = (uint32_t*)memory;
     uint32_t* cost = order + jobs;
     uint32_t* segment_of = cost + jobs;

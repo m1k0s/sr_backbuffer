@@ -729,6 +729,8 @@ static void render(const state_t* state, uint32_t delta_ms)
     // test_3d_teapot(backbuffer, platform_millis(), NULL, false, ox, oy); // at 480x320 (true: 240x160), rocking and turning
     // test_3d_shading(backbuffer, sina, cosa, ox, oy); // matte, glossy and flat teapots
     // test_3d_materials(backbuffer, sina, cosa, ox, oy); // every material kind and depth mode
+    // test_edge_cases(backbuffer, sina, cosa, ox, oy, pixmap); // what no other scene draws
+    // test_3d_edge_cases(backbuffer, sina, cosa, ox, oy); // meshes no other scene draws
 #endif
 
 #if TEST_NUKLEAR
