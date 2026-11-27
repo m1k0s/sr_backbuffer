@@ -1,0 +1,89 @@
+# 1. Docker and Gitea on Linux
+
+How the local origin and CI server was installed on debian.local (Debian 13), and how to do it
+again there or on another Linux machine. Next: [first setup](2_first_setup.md).
+
+## What runs where
+
+```
+ debian.local
+   docker:  gitea          Gitea 28.4.0: web on :3000, git over SSH on :2222
+            gitea-runner   act_runner 0.6.1, runs ubuntu-latest jobs (3_linux_runner.md)
+   ~/gitea/
+     compose.yaml          from tools/ci/compose.yaml (deploy.sh copies it)
+     runner.yaml           from tools/ci/runner.yaml
+     data/                 Gitea's repositories, database (SQLite), app.ini, CI logs
+     runner/               the runner's registration (.runner) and its cache
+```
+
+Everything Gitea keeps is in `~/gitea/data`, on the home disk, owned by your user (uid 1000).
+Not on a TrueNAS share: Gitea's SQLite database can corrupt over NFS. The containers are
+disposable; the data folder is not.
+
+## 1. Docker
+
+Debian's own packages, nothing from outside its archive (needs your password):
+
+```bash
+sudo apt install -y docker.io docker-compose
+```
+
+```bash
+sudo usermod -aG docker "$USER"
+```
+
+The group takes effect at your next login (a new ssh session is enough). Check:
+
+```bash
+docker version --format '{{.Server.Version}}' && docker compose version
+```
+
+**libvirt's VMs.** Docker and libvirt share the host's firewall. Docker sets the forwarding
+policy to drop only when it has to switch IP forwarding on itself; libvirt already has, so the
+Windows VM keeps its network. Check after installing Docker, or after changing its networking,
+that the VM still reaches the internet:
+
+```bash
+ssh -J debian.local <user>@192.168.122.60 '(Test-NetConnection github.com -Port 443).TcpTestSucceeded'
+```
+
+## 2. Gitea
+
+From a checkout on the Mac:
+
+```bash
+tools/ci/deploy.sh
+```
+
+It creates `~/gitea` on debian, copies `compose.yaml` and `runner.yaml` there and runs
+`docker compose up -d`. Until the runner is registered ([3_linux_runner.md](3_linux_runner.md))
+its container can't take jobs and may restart over and over: that is expected.
+
+The settings `compose.yaml` gives Gitea, through environment variables:
+
+| Setting | Why |
+|---|---|
+| `DB_TYPE=sqlite3` | one file, nothing else to run |
+| `ROOT_URL=http://debian.local:3000/` | the address in links and in jobs' checkouts |
+| `SSH_PORT=2222` | the container's SSH server; the host keeps port 22 |
+| `DISABLE_REGISTRATION=true` | only the admin can add accounts |
+| `actions ENABLED=true`, `DEFAULT_ACTIONS_URL=github` | Gitea Actions, with `uses: actions/...` fetched from github.com as on GitHub |
+| `USER_UID=1000`, `USER_GID=1000` | the data belongs to your user, not root |
+
+Check it answers:
+
+```bash
+curl -s http://debian.local:3000/api/v1/version
+```
+
+## Upgrading
+
+Change the image's version in `compose.yaml` (check Gitea's release notes for migrations),
+commit, and run `tools/ci/deploy.sh` again: it pulls the new image and recreates the container;
+the data stays. The same goes for the runner's image.
+
+## Moving it
+
+Everything is in `~/gitea`. Stop it (`docker compose down` there), copy the folder, deploy on
+the new machine with `CI_HOST=<host> tools/ci/deploy.sh`. For Gitea on TrueNAS SCALE's own app
+later, use `gitea dump` instead, which writes one archive its restore reads.
