@@ -7,46 +7,63 @@ rem   tools\check\regression.bat [configuration ...]
 rem CC picks the compiler, clang-cl (the default) or cl, set up as build.bat does
 rem (platforms\windows\compiler.bat). The builds go to %BUILD_DIR%\check if BUILD_DIR is set (a
 rem folder on a local disk when the repository is on a network or shared drive), else to
-rem tools\check\build\regression-windows.
+rem tools\check\build\regression-windows. The configurations build and run at the same time,
+rem as many as there are processors, each a copy of this script (--one) that writes its
+rem output to build.log and its result to status.txt in its folder.
 setlocal EnableDelayedExpansion
 
 set "here=%~dp0"
 set "here=%here:~0,-1%"
 for %%i in ("%here%\..\..") do set "repo=%%~fi"
+if defined BUILD_DIR (set "build=%BUILD_DIR%\check") else (set "build=%here%\build\regression-windows")
+if "%~1"=="--one" goto one
+
 call "%repo%\platforms\windows\compiler.bat" || exit /b 1
 
 set "configurations=%*"
 if not defined configurations (
     for /f "usebackq eol=# tokens=1" %%a in ("%here%\configurations.txt") do set "configurations=!configurations! %%a"
+    set "configurations=!configurations:~1!"
 )
-if defined BUILD_DIR (set "build=%BUILD_DIR%\check") else (set "build=%here%\build\regression-windows")
 
 rem Asserts on (no NDEBUG), and no fused multiply-adds, which would change the hashes: cl
 rem contracts only under /fp:contract, clang-cl unless told not to.
 set "fp="
 if /i "%CC%"=="clang-cl" set "fp=/clang:-ffp-contract=off"
 
-set "failed=0"
+set "count=0"
 for %%c in (!configurations!) do (
-    set "defines="
-    for /f "usebackq eol=# tokens=1,*" %%a in ("%here%\configurations.txt") do if "%%a"=="%%c" set "defines=%%b"
-    if not defined defines (
+    set "known="
+    for /f "usebackq eol=# tokens=1" %%a in ("%here%\configurations.txt") do if "%%a"=="%%c" set "known=1"
+    if not defined known (
         echo regression.bat: unknown configuration: %%c 1>&2
         exit /b 1
     )
+    if not exist "!build!\%%c" mkdir "!build!\%%c" || exit /b 1
+    del /q "!build!\%%c\status.txt" 2>nul
+    set /a count+=1
+)
+
+echo building and running !configurations! ^(%CC%^)
+set "started=0"
+for %%c in (!configurations!) do (
+    call :wait_for_fewer_than %NUMBER_OF_PROCESSORS%
+    start "" /b cmd /v:on /c call "%~f0" --one %%c
+    set /a started+=1
+)
+call :wait_for_fewer_than 1
+
+set "failed=0"
+for %%c in (!configurations!) do (
     set "out=!build!\%%c"
-    if not exist "!out!" mkdir "!out!" || exit /b 1
-    del /q "!out!\*.obj" 2>nul
-    echo building %%c ^(%CC%^)
-    set "common=/nologo /utf-8 /O2 /MT !fp! !warnings! /D_CRT_SECURE_NO_WARNINGS !shared! !defines!"
-    set "sources="
-    for %%s in ("!repo!\apps\demo\*.c" "!repo!\lib\nuklear\nuklear_backbuffer.c" "!repo!\external\Nuklear-4.13.4\demo\demo.c" "!here!\platform_host.c" "!repo!\platforms\windows\src\platform_windows.c") do set "sources=!sources! "%%~s""
-    %CC% /c /std:c11 !common! /Fo"!out!\\" !sources! >"!out!\build.log" || (type "!out!\build.log" & exit /b 1)
-    %CC% /c /std:c++14 /EHsc !common! /Fo"!out!\\" "!here!\check.cpp" >>"!out!\build.log" || (type "!out!\build.log" & exit /b 1)
-    %CC% /nologo /Fe"!out!\check.exe" "!out!\*.obj" >>"!out!\build.log" || (type "!out!\build.log" & exit /b 1)
-    "!out!\check.exe" --hashes >"!out!\hashes.txt"
-    if errorlevel 1 (
-        echo %%c: the check driver failed ^(see above^)
+    set /p status=<"!out!\status.txt"
+    if "!status!"=="build" (
+        echo %%c: doesn't build:
+        type "!out!\build.log"
+        set "failed=1"
+    ) else if "!status!"=="run" (
+        echo %%c: the check driver failed:
+        type "!out!\build.log"
         set "failed=1"
     ) else (
         if /i "%%c"=="profile" (
@@ -71,3 +88,40 @@ for %%c in (!configurations!) do (
     )
 )
 exit /b !failed!
+
+rem :wait_for_fewer_than N: waits until fewer than N of the configurations started are still
+rem running (have no status.txt).
+:wait_for_fewer_than
+set "running=!started!"
+for %%c in (!configurations!) do if exist "!build!\%%c\status.txt" set /a running-=1
+if !running! lss %1 exit /b 0
+ping -n 2 127.0.0.1 >nul
+goto wait_for_fewer_than
+
+rem --one CONFIGURATION: builds and runs one configuration, with the compiler set up by the
+rem script that started it, and writes ok, build or run to its status.txt.
+:one
+set "c=%~2"
+set "out=!build!\!c!"
+set "defines="
+for /f "usebackq eol=# tokens=1,*" %%a in ("%here%\configurations.txt") do if "%%a"=="!c!" set "defines=%%b"
+call :build_and_run >"!out!\build.log" 2>&1
+set "result=!errorlevel!"
+set "status=ok"
+if "!result!"=="1" set "status=build"
+if "!result!"=="2" set "status=run"
+rem Written whole and then renamed, so that the waiting script never reads half of it.
+>"!out!\status.tmp" echo !status!
+move /y "!out!\status.tmp" "!out!\status.txt" >nul
+exit /b 0
+
+:build_and_run
+del /q "!out!\*.obj" 2>nul
+set "common=/nologo /utf-8 /O2 /MT !fp! !warnings! /D_CRT_SECURE_NO_WARNINGS !shared! !defines!"
+set "sources="
+for %%s in ("!repo!\apps\demo\*.c" "!repo!\lib\nuklear\nuklear_backbuffer.c" "!repo!\external\Nuklear-4.13.4\demo\demo.c" "!here!\platform_host.c" "!repo!\platforms\windows\src\platform_windows.c") do set "sources=!sources! "%%~s""
+%CC% /c /std:c11 !common! /Fo"!out!\\" !sources! || exit /b 1
+%CC% /c /std:c++14 /EHsc !common! /Fo"!out!\\" "!here!\check.cpp" || exit /b 1
+%CC% /nologo /Fe"!out!\check.exe" "!out!\*.obj" || exit /b 1
+"!out!\check.exe" --hashes >"!out!\hashes.txt" || exit /b 2
+exit /b 0
