@@ -60,8 +60,7 @@ needs no credential) and fails if both moved; until then the user does it by han
    with step 6.
 3. `tools/ci.py`, with the user's read token in the keychain: done.
 4. Windows VM runner (`tools/ci/runner-windows.yaml`): `windows-latest` jobs on the VM itself.
-5. Mac runner, `macos:host`: the macOS job's `if: github.event_name == 'workflow_dispatch'`
-   becomes "or not on github.com" (`github.server_url`).
+5. Mac runner (`tools/ci/runner-macos.yaml`): the macOS job on every push to the local Gitea.
 6. A hardware job on `esp32-hw`: flash a perf build to each board, collect `perf: begin` …
    `perf: end`, as an artifact; started by hand (`workflow_dispatch` with the env as input).
 7. AGENTS.md: "Verify on every platform" becomes: while iterating, `regression.sh` (one or two

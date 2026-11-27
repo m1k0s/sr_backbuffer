@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>AssociatedBundleIdentifiers</key>
+	<array>
+		<string>com.gitea.act_runner</string>
+	</array>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key>
+		<string>/opt/local/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+	</dict>
+	<key>KeepAlive</key>
+	<true/>
+	<key>Label</key>
+	<string>com.gitea.act_runner</string>
+	<key>ProcessType</key>
+	<string>Background</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>HOME/act_runner/ActRunner.app/Contents/MacOS/act_runner</string>
+		<string>daemon</string>
+		<string>--config</string>
+		<string>HOME/act_runner/config.yaml</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>StandardErrorPath</key>
+	<string>HOME/act_runner/runner.log</string>
+	<key>StandardOutPath</key>
+	<string>HOME/act_runner/runner.log</string>
+	<key>WorkingDirectory</key>
+	<string>HOME/act_runner</string>
+</dict>
+</plist>

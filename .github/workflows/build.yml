@@ -1,10 +1,11 @@
 # Builds what AGENTS.md's "Verify on every platform" asks for: each desktop in debug and
 # release (Windows with clang-cl and with cl), every ESP32 env, the regression tests (every
 # scene's frames against the golden hashes, asserts on: on Linux and with both Windows
-# compilers), coverage, and the ESP32 build's pixel loops (codegen.py). The macOS job runs only
-# when started by hand (Actions, this workflow, "Run workflow"): a private repository's macOS
-# minutes count ten times on the free plan, and the Mac builds every change before it's
-# committed anyway.
+# compilers), coverage, and the ESP32 build's pixel loops (codegen.py). It runs on GitHub and on
+# the local Gitea (tools/ci), whose runners take the same labels. On GitHub the macOS job runs
+# only when started by hand (Actions, this workflow, "Run workflow"): a private repository's
+# macOS minutes count ten times on the free plan. On the local Gitea it runs on every push, on
+# the Mac's own runner.
 name: build
 
 on:
@@ -19,7 +20,7 @@ concurrency:
 
 jobs:
   macos:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' || github.server_url != 'https://github.com'
     runs-on: macos-latest
     env:
       XCODEBUILD_SETTINGS: CODE_SIGNING_ALLOWED=NO

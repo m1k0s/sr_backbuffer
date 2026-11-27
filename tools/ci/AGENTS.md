@@ -1,7 +1,7 @@
 # tools/ci
 
 The local origin and CI server: Gitea in Docker on debian.local (`compose.yaml`, started by
-`deploy.sh`), and runners on debian and the Windows VM. How each was set up is in `README.md`
+`deploy.sh`), and runners on debian, the Windows VM and the Mac. How each was set up is in `README.md`
 and the numbered guides beside it; the plan and what is still to do are in `TODO_ci.md`.
 
 - The user owns its accounts and credentials: the admin account, SSH keys, API and runner
@@ -10,6 +10,10 @@ and the numbered guides beside it; the plan and what is still to do are in `TODO
 - The Windows VM's runner is `C:\act_runner` (act_runner.exe, `config.yaml` from
   `runner-windows.yaml`, `.runner`), started at boot as SYSTEM by the scheduled task `act_runner`:
   no one need be logged in. After changing its config, copy it there and restart the task.
+- The Mac's runner is `~/act_runner/ActRunner.app`, started at login by the launchd agent
+  `com.gitea.act_runner`. macOS's Local Network privacy blocks a background program from the LAN
+  unless it is an app bundle the user allowed (`5_mac_runner.md`); `connect: no route to host`
+  means it isn't allowed, or is listed but off.
 - A job's log is on Gitea's page for its run, and on debian as
   `~/gitea/data/gitea/actions_log/<owner>/<repo>/<nn>/<task>.log.zst` (`zstd -dc`) once it ends.
 - Its data is `~/gitea/data` on debian, nowhere else: don't move it onto a network share
