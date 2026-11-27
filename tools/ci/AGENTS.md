@@ -1,0 +1,11 @@
+# tools/ci
+
+The local origin and CI server: Gitea in Docker on debian.local (`compose.yaml`, started by
+`deploy.sh`). The plan and what is still to do are in `TODO_ci.md`.
+
+- The user owns its accounts and credentials: the admin account, SSH keys, API and runner
+  tokens. Never create an account, or put a token in a file, a command line or a URL.
+- Its data is `~/gitea/data` on debian, nowhere else: don't move it onto a network share
+  (SQLite over NFS can corrupt). Upgrade by changing an image's version and deploying again.
+- Docker shares debian's firewall with libvirt: after a change to Docker's networking, check
+  that the Windows VM still answers (`ssh -J debian.local <user>@192.168.122.60`).

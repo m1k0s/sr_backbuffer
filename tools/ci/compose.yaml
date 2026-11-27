@@ -1,0 +1,29 @@
+# Gitea, the local origin and CI server (TODO_ci.md), on debian.local: the web at
+# http://debian.local:3000, git over SSH at ssh://git@debian.local:2222. deploy.sh copies this
+# file to ~/gitea on debian and starts it there; its data is ~/gitea/data, owned by the user
+# (uid 1000). The first visit to the web shows Gitea's install page, these settings filled in,
+# where the user makes the admin account; nobody can register after that.
+services:
+  gitea:
+    image: gitea/gitea:28.4.0
+    container_name: gitea
+    restart: unless-stopped
+    environment:
+      - USER_UID=1000
+      - USER_GID=1000
+      - GITEA__database__DB_TYPE=sqlite3
+      - GITEA__server__DOMAIN=debian.local
+      - GITEA__server__ROOT_URL=http://debian.local:3000/
+      - GITEA__server__SSH_DOMAIN=debian.local
+      - GITEA__server__SSH_PORT=2222
+      - GITEA__service__DISABLE_REGISTRATION=true
+      - GITEA__actions__ENABLED=true
+      # Workflows' `uses: actions/...` come from github.com, as on GitHub.
+      - GITEA__actions__DEFAULT_ACTIONS_URL=github
+    volumes:
+      - ./data:/data
+      - /etc/timezone:/etc/timezone:ro
+      - /etc/localtime:/etc/localtime:ro
+    ports:
+      - "3000:3000"
+      - "2222:22"

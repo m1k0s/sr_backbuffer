@@ -38,21 +38,26 @@ reaches it unless the user pushes.
 
 ## Where Gitea runs
 
-The TrueNAS box is TrueNAS CORE 13.0 (FreeBSD; 4 threads, 16 GB, mostly ZFS cache). SCALE has a
-Gitea app; CORE doesn't, but FreeBSD packages Gitea (`pkg install gitea`) for a jail. Gitea
-needs little (one Go process, SQLite, ~200 MB), and its data (repositories, `gitea.db`,
-`app.ini`) copies across, so it need not wait for the CORE to SCALE upgrade:
+In Docker on debian (`tools/ci/`), its data (repositories, `gitea.db`, `app.ini`, CI logs) in
+`~/gitea/data` on the home disk: not on a TrueNAS share, as SQLite over NFS can corrupt. A
+nightly `gitea dump` goes to a TrueNAS dataset, where ZFS snapshots and the UPS cover it. After
+the TrueNAS CORE to SCALE upgrade, Gitea can move to SCALE's app, restored from a dump. Every
+branch also lives on the Mac and master on GitHub; only CI history and `wip/` branches are
+Gitea's alone. Runners never run on the TrueNAS box.
 
-1. Now: a CORE jail, data on a dataset of its own. Jails don't migrate to SCALE.
-2. After the upgrade: the SCALE app, with that dataset's data.
-3. Or, in between: Docker on debian, with the data on a TrueNAS share.
+## GitHub
 
-Runners never run on the TrueNAS box.
+Sessions push to `local` only (`wip/<task>`, and `master` when the user says to); the user
+pushes `master` to GitHub. Nothing on debian holds a GitHub credential, so no push mirror. Once
+the repository is public, a scheduled job fast-forwards local `master` to GitHub's (fetching
+needs no credential) and fails if both moved; until then the user does it by hand
+(`git fetch origin && git push local origin/master:master`).
 
 ## Steps
 
-1. Gitea up, a `sr_backbuffer` repository, the Mac's checkouts with a `local` remote. (User:
-   install, admin account, the API token sessions use, kept out of the repository.)
+1. Gitea up (`tools/ci/compose.yaml`), a `sr_backbuffer` repository, the Mac's checkouts with
+   a `local` remote over SSH. (User: Docker on debian, the admin account, the Mac's SSH key, the
+   API token sessions use, kept out of the repository.) Then the nightly dump.
 2. Debian runner, `ubuntu-latest:docker://…` and `esp32-hw:host`: Linux, regression, coverage,
    every ESP32 env and codegen. (User: registration tokens.)
 3. `tools/ci.sh`: push the working tree to `wip/<worktree>`, wait for the run through the API,
