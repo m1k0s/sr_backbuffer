@@ -29,8 +29,8 @@ same shared code behind a thin platform layer:
   `*_IMPLEMENTATION`s it uses in one file.
 - `apps/demo/`: the test app every platform builds: `app.cpp`, the scenes (`tests*.c`), the perf
   suite (`tests_perf.c`), generated meshes. Notes: `apps/demo/AGENTS.md`.
-- `platforms/common/`: `app.h` and `platform.h`, the app/platform interface
-  (`TODO_platform_interface.md` is its design). Notes: `platforms/common/AGENTS.md`.
+- `platforms/common/`: `app.h` and `platform.h`, the app/platform interface. Notes:
+  `platforms/common/AGENTS.md`.
 - `platforms/<name>/`: each platform's entry point, `config.h`, build files and notes
   (`platforms/<name>/AGENTS.md`). `platforms/posix/` has the clock and thread pool macOS, Linux
   and the check driver share; `platforms/desktop/` what the three desktops share
