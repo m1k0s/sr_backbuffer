@@ -43,6 +43,7 @@ same shared code behind a thin platform layer:
   `regression.bat` does on Windows; `coverage.sh` measures how much of `sr_backbuffer.h` and
   `sr_3d.h` they and the perf suite run; `codegen.py` checks the ESP32 build's pixel loops
   against `codegen.txt`. The `.sh` scripts run on macOS or Linux.
+- `tools/ci.py`: runs the local CI (`tools/ci/`) on the working tree and waits for the result.
 - `tools/verify.sh`: everything a commit has to pass, at the same time; `--remote` adds Linux on
   debian and Windows in its VM, copying the working tree to folders of the checkout's own.
 - `tools/ci/`: the local origin and CI server (Gitea on debian), `TODO_ci.md` its plan. Notes:
@@ -222,4 +223,5 @@ between them appear twice). `git log --follow` works across the moves into `plat
 shared file add `--full-history` to see the SDL side.
 
 Commit subjects are short, imperative or descriptive, saying what changed and often why (see
-`git log`). Commit only when asked.
+`git log`). Commit only when asked; `tools/ci.py` pushing the working tree to `local` as
+`wip/<checkout>` is not a commit and needs no asking.

@@ -25,10 +25,8 @@ reaches it unless the user pushes.
   several machines and a git server; it reads `.github/workflows/` (no second pipeline to keep
   in step, as a Jenkinsfile would be). Forgejo would do too; Gitea's runner has more use on
   Windows hosts.
-- **Pushing without committing.** `git push local $(git stash create || git rev-parse
-  HEAD):refs/heads/wip/<task>` sends the working tree as a commit object without touching the
-  branch, index or stash. AGENTS.md's "commit only when asked" gains a line allowing `wip/`
-  pushes to `local`.
+- **Pushing without committing.** `tools/ci.py` commits the working tree through an index of
+  its own and pushes it as `wip/<checkout>`, leaving the branch, index and stash alone.
 - **Debian takes the ESP32 work:** a runner with the boards plugged in permanently, the
   PlatformIO cache on its disk (a host directory, not `actions/cache`), and
   `platformio_local.ini` with the boards' serial numbers. Perf runs (`TEST_PERF=1`, flash, read
@@ -61,8 +59,7 @@ needs no credential) and fails if both moved; until then the user does it by han
 2. Debian runner (`tools/ci/runner.yaml`): `ubuntu-latest` jobs in containers run Linux,
    regression, coverage, every ESP32 env and codegen. `esp32-hw:host`, for the boards, comes
    with step 6.
-3. `tools/ci.sh`: push the working tree to `wip/<worktree>`, wait for the run through the API,
-   print each job's result and a failing job's log tail; exit status for the whole.
+3. `tools/ci.py`, with the user's read token in the keychain: done.
 4. Windows VM runner, `windows-latest:host`: Node.js on the host for `actions/checkout`; check
    `shell: cmd` (reported rough on act's Windows host mode).
 5. Mac runner, `macos:host`: the macOS job's `if: github.event_name == 'workflow_dispatch'`

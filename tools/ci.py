@@ -1,0 +1,117 @@
+#!/usr/bin/env python3
+# Runs the local CI (Gitea on debian, TODO_ci.md) on the working tree as it is, committed or not,
+# and waits for the result:
+#
+#   tools/ci.py
+#
+# Pushes a commit of the working tree (untracked files too, ignored ones not) to the `local`
+# remote as wip/<checkout>, leaving the branch, index and stash alone, then follows the run that
+# push starts: a line per job as it ends, a failed job's last lines, and exit status 1 if any
+# failed. A job no online runner has the labels for is reported, not waited for. Reads the run
+# through Gitea's API with the user's token: the macOS keychain's item gitea-local, or
+# GITEA_TOKEN. CI_URL is Gitea's web, http://debian.local:3000 by default.
+import json, os, re, subprocess, sys, tempfile, time, urllib.request
+
+web = os.environ.get('CI_URL', 'http://debian.local:3000')
+poll = 10          # seconds between looks at the run
+log_lines = 30     # of a failed job's log, up to its failed step
+
+
+def git(*args, env=None):
+    return subprocess.run(['git', '-C', repo] + list(args), check=True, capture_output=True, text=True,
+                          env=env).stdout.strip()
+
+
+def token():
+    if os.environ.get('GITEA_TOKEN'):
+        return os.environ['GITEA_TOKEN']
+    found = subprocess.run(['security', 'find-generic-password', '-s', 'gitea-local', '-w'], capture_output=True, text=True)
+    if found.returncode != 0 or not found.stdout.strip():
+        sys.exit('ci.py: no Gitea token (the keychain item gitea-local, or GITEA_TOKEN)')
+    return found.stdout.strip()
+
+
+def get(path, raw=False):
+    request = urllib.request.Request(f'{api}/{path}', headers={'Authorization': f'token {secret}'})
+    with urllib.request.urlopen(request, timeout=30) as response:
+        body = response.read().decode('utf-8', 'replace')
+    return body if raw else json.loads(body)
+
+
+def duration(job):
+    # A job that never started (skipped, say) has 1970's.
+    if not job.get('started_at') or not job.get('completed_at') or job['started_at'].startswith('1970'):
+        return ''
+    stamp = lambda s: time.mktime(time.strptime(s[:19], '%Y-%m-%dT%H:%M:%S'))
+    seconds = int(stamp(job['completed_at']) - stamp(job['started_at']))
+    return f' ({seconds // 60} min {seconds % 60} s)' if seconds >= 60 else f' ({seconds} s)'
+
+
+repo = subprocess.run(['git', 'rev-parse', '--show-toplevel'], check=True, capture_output=True, text=True).stdout.strip()
+checkout = os.path.basename(repo)
+path = re.sub(r'\.git$', '', re.sub(r'^[a-z]+://[^/]+/', '', git('remote', 'get-url', 'local')))
+api = f'{web}/api/v1/repos/{path}'
+secret = token()
+
+# The working tree as a commit on HEAD, staged through an index of its own.
+with tempfile.TemporaryDirectory() as scratch:
+    env = dict(os.environ, GIT_INDEX_FILE=os.path.join(scratch, 'index'))
+    git('read-tree', 'HEAD', env=env)
+    git('add', '-A', env=env)
+    tree = git('write-tree', env=env)
+commit = git('rev-parse', 'HEAD')
+if tree != git('rev-parse', 'HEAD^{tree}'):
+    commit = git('commit-tree', tree, '-p', 'HEAD', '-m', f"wip: {checkout}'s working tree")
+branch = f'wip/{checkout}'
+git('push', '-q', '-f', 'local', f'{commit}:refs/heads/{branch}')
+print(f'pushed {commit[:7]} to {branch}')
+
+# The run the push started.
+run = None
+for _ in range(12):
+    runs = get(f'actions/runs?head_sha={commit}').get('workflow_runs') or []
+    if runs:
+        run = max(runs, key=lambda r: r['id'])
+        break
+    time.sleep(5)
+if run is None:
+    sys.exit(f'ci.py: no run started for {commit[:7]} (does a workflow run on pushes to {branch}?)')
+print(f"run {run['id']}: {run.get('html_url', '')}")
+
+# Its jobs, until each has ended or has no runner to take it.
+reported = set()
+failed = []
+while True:
+    jobs = get(f"actions/runs/{run['id']}/jobs").get('jobs') or []
+    runners = [r for r in (get('actions/runners').get('runners') or []) if r.get('status') == 'online']
+    online = [{label['name'] for label in r.get('labels', [])} for r in runners]
+    waiting = 0
+    for job in jobs:
+        if job['id'] in reported:
+            continue
+        if job['status'] == 'completed':
+            conclusion = job.get('conclusion') or 'unknown'
+            word = {'success': 'ok', 'skipped': 'skipped', 'cancelled': 'cancelled'}.get(conclusion, 'FAILED')
+            print(f"  {word:<8}{job['name']}{duration(job)}", flush=True)
+            if word == 'FAILED':
+                failed.append(job)
+            reported.add(job['id'])
+        elif job['status'] in ('queued', 'waiting') and not any(set(job.get('labels', [])) <= labels for labels in online):
+            print(f"  no runner {job['name']} ({', '.join(job.get('labels', []))})", flush=True)
+            reported.add(job['id'])
+        else:
+            waiting += 1
+    if jobs and waiting == 0:
+        break
+    time.sleep(poll)
+
+# A failed job's output up to its first failed step (the runner's line naming it, and its exit
+# code), or the end of its log if no step failed.
+for job in failed:
+    lines = [re.sub(r'^\d{4}-\d\d-\d\dT[\d:.]+Z ', '', line) for line in get(f"actions/jobs/{job['id']}/logs", raw=True).splitlines()]
+    end = next((i + 2 for i, line in enumerate(lines) if 'Failure - ' in line), len(lines))
+    step = next((line.split('Failure - ', 1)[1] for line in lines[:end] if 'Failure - ' in line), 'the end of its log')
+    print(f"\n== {job['name']}: {step}")
+    print('\n'.join(lines[max(0, end - log_lines):end]))
+print('failed' if failed else 'all passed')
+sys.exit(1 if failed else 0)
