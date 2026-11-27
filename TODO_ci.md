@@ -63,10 +63,8 @@ needs no credential) and fails if both moved; until then the user does it by han
 5. Mac runner (`tools/ci/runner-macos.yaml`): the macOS job on every push to the local Gitea.
 6. A hardware job on `esp32-hw`: flash a perf build to each board, collect `perf: begin` …
    `perf: end`, as an artifact; started by hand (`workflow_dispatch` with the env as input).
-7. AGENTS.md: "Verify on every platform" becomes: while iterating, `regression.sh` (one or two
-   configurations) and the build the change affects; before a commit, `tools/ci.py`. The
-   rsync and ssh how-tos in `platforms/linux` and `platforms/windows` shrink to what a person
-   needs to look at the app there.
+7. AGENTS.md: verifying is `tools/ci.py`; the Linux and Windows notes' rsync and ssh are for
+   running the app there.
 8. Not critical: a nightly `gitea dump` to a TrueNAS dataset (ZFS snapshots, the UPS).
 
 ## Open

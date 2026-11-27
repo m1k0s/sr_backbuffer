@@ -13,12 +13,12 @@ itself (`vswhere`, `vcvars64.bat`); `CC=cl` builds with MSVC's cl instead of cla
   `-Wall -Wextra`; its `/Wall` is `-Weverything`.
 - Windows is LLP64: `long` is 32 bits. MSVC's intrinsics aren't constant expressions: a
   shim used in static data (`SR_BSWAP16`, through `sr_pixel`) can't be one.
-- It is developed in a Windows 11 VM (`win11`, libvirt) on `debian.local`. Debian's `~/vm` is the
-  VM's `Z:`: rsync the tree into a folder of your own there (`~/vm/sr_backbuffer_clean`, say),
-  never one another session may be using, and never `rsync --delete` into a folder you didn't
-  create. Build over ssh (`ssh -J debian.local <user>@192.168.122.60`, PowerShell, elevated)
-  with `BUILD_DIR` on `C:` (a folder of your own there too), as objects and PDBs are slow on the
-  share.
+- It is built and tested in a Windows 11 VM (`win11`, libvirt) on `debian.local`, by the local
+  CI (`tools/ci.py`). To run the app there, rsync the tree into a folder of your own under
+  debian's `~/vm` (the VM's `Z:`), never one another session may be using, and never
+  `rsync --delete` into a folder you didn't create; build over ssh (`ssh -J debian.local
+  <user>@192.168.122.60`, PowerShell, elevated) with `BUILD_DIR` on `C:`, a folder of your own
+  too: objects and PDBs are slow on the share.
 - A window can't be shown from the ssh session: run the app as a scheduled task on the desktop
   (`schtasks /create /f /it /tn <name> /tr "cmd /c <exe> > C:\build\run.log 2>&1" /sc once /st
   23:59`, then `/run`), read its log from that file, take the screen with

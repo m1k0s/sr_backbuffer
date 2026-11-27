@@ -76,13 +76,13 @@ platforms\windows\build.bat [debug|release] [flags]  # on Windows (CC=cl for MSV
   `git worktree add -b <task> ../sr_backbuffer_<task>`, copy the gitignored
   `platformio_local.ini` into it, and work there. Reading the main checkout is fine. The Linux
   and Windows machines are shared the same way (their notes say how).
-- **Verify on every platform.** Shared code must build with Xcode Debug (-O0) and Release
-  (-O3), `pio run` for every env, `build.sh debug` and `release` on Linux, and `build.bat debug`
-  and `release` on Windows with clang-cl and with cl. `tools/verify.sh --remote` runs all of it
-  and the regression tests, at once (~5 minutes, most of it cl). The Linux and Windows machines
-  and how to reach them are in their platforms' notes. `.github/workflows/build.yml` runs the
-  same builds, `regression.sh` and `coverage.sh` on every push: a new build or configuration
-  goes there too.
+- **Verify on every platform, with `tools/ci.py`.** Shared code must build with Xcode Debug
+  (-O0) and Release (-O3), every `pio run` env (and pass `codegen.py`), `build.sh debug` and
+  `release` on Linux and `build.bat debug` and `release` on Windows with clang-cl and with cl,
+  and pass the regression tests. `tools/ci.py` runs all of it on the working tree, uncommitted,
+  on the local CI (`tools/ci/`, ~7 minutes): run it before asking to commit, and report what it
+  printed. Without the local CI, `tools/verify.sh --remote` does the same. Both run
+  `.github/workflows/build.yml`, as GitHub does: a new build or configuration goes there.
 - **Warnings are errors** everywhere, and some only show in one configuration (plain `inline`
   in C gives no linkable symbol at -O0: use `static inline`). Xcode adds `-Wdocumentation`,
   strict prototypes, 64-to-32 and enum conversion and uninitialised variables; GCC wants full
@@ -90,13 +90,13 @@ platforms\windows\build.bat [debug|release] [flags]  # on Windows (CC=cl for MSV
   library's shims (`SR_ALWAYS_INLINE`, `SR_NOINLINE`, `SR_CLZ32`, `SR_CLZ64`, `SR_CTZ32`,
   `SR_POPCOUNT32`, `SR_BSWAP16`) and add one beside them for anything new.
 - **Regression tests:** `tools/check/regression.sh` after any change that could alter pixels
-  (passing proves a refactor changes nothing): `regression.sh macos esp32` while iterating (it
-  compiles only what changed), every configuration before a commit. A change meant to alter
-  them runs `regression.sh --update` and commits the golden files' diff with it, after looking
-  at what changed with `regression.sh --compare` (`tools/check/README.md` has the flow).
-  The hashes are the same on clang, gcc, clang-cl and cl only without fused multiply-adds
-  (`-ffp-contract=off`): Nuklear lays out in floats. Run the app too when a change affects
-  rendering.
+  (passing proves a refactor changes nothing). While iterating, `regression.sh macos esp32` (it
+  compiles only what changed) and the build the change affects; `tools/ci.py` runs every
+  configuration on every compiler. A change meant to alter them runs `regression.sh --update`
+  and commits the golden files' diff with it, after looking at what changed with
+  `regression.sh --compare` (`tools/check/README.md` has the flow). The hashes are the same on
+  clang, gcc, clang-cl and cl only without fused multiply-adds (`-ffp-contract=off`): Nuklear
+  lays out in floats. Run the app too when a change affects rendering.
 - Performance is measured on the ESP32 (host timings vary by ~10% and don't reflect the Xtensa
   core): see `platforms/esp32/AGENTS.md`.
 - Every build takes whole folders, so a new source file in an existing folder needs no edit. A

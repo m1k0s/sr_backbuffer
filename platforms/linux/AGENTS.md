@@ -4,11 +4,11 @@
 builds every source (flags after the configuration go into `CFLAGS`; `LINUX_XRENDER=0` forces
 CPU scaling); `run.sh` takes the same arguments and always builds first.
 
-- It is developed on `debian.local` (Debian 13, GNOME on Wayland, so X through XWayland). Copy
-  the tree with rsync into a folder of your own, named after your checkout
-  (`~/sr_backbuffer_clean`, say), never one another session may be using, and never
-  `rsync --delete` into a folder you didn't create: other sessions build there too. No
-  credentials for the origin go on that machine.
+- It is built and tested on `debian.local` (Debian 13, GNOME on Wayland, so X through
+  XWayland) by the local CI (`tools/ci.py`). To run or look at the app there, rsync the tree into
+  a folder of your own, named after your checkout (`~/sr_backbuffer_<task>`), never one another
+  session may be using, and never `rsync --delete` into a folder you didn't create. No
+  credentials for GitHub go on that machine.
 - Show the app on its desktop with `DISPLAY=:1 XAUTHORITY=/run/user/1000/gdm/Xauthority`.
   Capture it with `xwd -id` of the app's own window (`xwininfo -root -tree`, the child with class
   `("<name>" "<name>")`), not its window manager frame, whose pixels come out garbled.
