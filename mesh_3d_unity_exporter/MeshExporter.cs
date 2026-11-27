@@ -173,7 +173,7 @@ namespace Editor
 					{
 						if (prop == "_Shininess")
 						{
-							simpleMaterial.Shininess = material.GetFloat(prop);
+							simpleMaterial.Shininess = material.GetFloat(prop) * 128.0f;
 						}
 					}
 				
