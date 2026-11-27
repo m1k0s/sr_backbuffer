@@ -1,9 +1,9 @@
-#include "mesh_3d.h"
+#include "sr_3d.h"
 
 // The mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs.
-const mesh_t* buckyball_mesh(void)
+const sr_3d_mesh_t* buckyball_mesh(void)
 {
-    static material_t gold = {
+    static sr_3d_material_t gold = {
         { SR_FLOAT_TO_FIXED(0.329412), SR_FLOAT_TO_FIXED(0.223529), SR_FLOAT_TO_FIXED(0.027451) },
         { SR_FLOAT_TO_FIXED(0.780392), SR_FLOAT_TO_FIXED(0.568627), SR_FLOAT_TO_FIXED(0.113725) },
         { SR_FLOAT_TO_FIXED(0.992157), SR_FLOAT_TO_FIXED(0.941176), SR_FLOAT_TO_FIXED(0.807843) },
@@ -13,9 +13,9 @@ const mesh_t* buckyball_mesh(void)
         0,
         0,
         0,
-        MESH_3D_SHADE_SMOOTH,
-        MESH_3D_CULL_BACK,
-        MESH_3D_PERSPECTIVE_AFFINE
+        SR_3D_SHADE_SMOOTH,
+        SR_3D_CULL_BACK,
+        SR_3D_PERSPECTIVE_AFFINE
     };
     static const sr_fixed_t positions[] PROGMEM = {
         SR_FLOAT_TO_FIXED( 0.3540400), SR_FLOAT_TO_FIXED( 0.000000), SR_FLOAT_TO_FIXED( 0.956759),
@@ -114,12 +114,12 @@ const mesh_t* buckyball_mesh(void)
         SR_FLOAT_TO_FIXED(-0.49107642820318), SR_FLOAT_TO_FIXED( 0.35681350557458), SR_FLOAT_TO_FIXED(-0.79468740011579),
     };
     static const uint16_t texcoords0[] PROGMEM = {
-        SR_NORMALIZED_FLOAT_TO_UINT16(0), SR_NORMALIZED_FLOAT_TO_UINT16(0),
+        SR_3D_FLOAT_TO_TEXCOORD(0), SR_3D_FLOAT_TO_TEXCOORD(0),
     };
     static const uint8_t colors[] PROGMEM = {
         255, 255, 255, 255,
     };
-    static const vertex_t strips[] PROGMEM = {
+    static const sr_3d_vertex_t strips[] PROGMEM = {
         {  3,  0 }, {  2,  0 }, {  4,  0 }, {  1,  0 }, {  0,  0 },
         {  8,  1 }, {  7,  1 }, {  9,  1 }, {  6,  1 }, {  5,  1 },
         { 13,  2 }, { 12,  2 }, { 14,  2 }, { 11,  2 }, { 10,  2 },
@@ -187,10 +187,10 @@ const mesh_t* buckyball_mesh(void)
         6,
         6,
     };
-    static const submesh_t submeshes[] PROGMEM = {
+    static const sr_3d_submesh_t submeshes[] PROGMEM = {
         { strips, sizeof(strips) / sizeof(strips[0]), strip_lengths, sizeof(strip_lengths) / sizeof(strip_lengths[0]), &gold },
     };
-    static const mesh_t buckyball PROGMEM = {
+    static const sr_3d_mesh_t buckyball PROGMEM = {
         positions, sizeof(positions) / sizeof(positions[0]),
         normals, sizeof(normals) / sizeof(normals[0]),
         texcoords0, sizeof(texcoords0) / sizeof(texcoords0[0]),

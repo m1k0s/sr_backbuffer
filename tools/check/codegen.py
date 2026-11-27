@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Checks the code GCC makes of mesh_3d.h's pixel loops in an ESP32 build against
+# Checks the code GCC makes of sr_3d.h's pixel loops in an ESP32 build against
 # tools/check/codegen.txt, and fails when one gets worse: when it stops being a zero-overhead
 # loop, or takes more instructions, more stack accesses (values that didn't fit in registers)
 # or more calls, or when a function's loops change. GCC's register allocation and its choice of
@@ -39,11 +39,11 @@ for directory, _, names in os.walk(build):
             continue
         obj = os.path.join(directory, name)
         for line in subprocess.run([objdump, '-t', obj], capture_output=True, text=True, check=True).stdout.splitlines():
-            m = re.match(r'([0-9a-f]+) .{7} (\S+)\t([0-9a-f]+) (interpolate_scanline_\S+)$', line)
+            m = re.match(r'([0-9a-f]+) .{7} (\S+)\t([0-9a-f]+) (sr_3d_interpolate_scanline_\S+)$', line)
             if m and ' F ' in line and int(m.group(3), 16) > 0:
                 functions[m.group(4)] = (obj, m.group(2), int(m.group(1), 16), int(m.group(3), 16))
 if not functions:
-    sys.exit(f'codegen: no interpolate_scanline_ functions in {build}')
+    sys.exit(f'codegen: no sr_3d_interpolate_scanline_ functions in {build}')
 
 def disassemble(obj, section, start, stop):
     out = subprocess.run([objdump, '-d', '--no-show-raw-insn', '-j', section, f'--start-address={start:#x}', f'--stop-address={stop:#x}', obj], capture_output=True, text=True, check=True).stdout
@@ -206,7 +206,7 @@ def describe(loop):
 
 if update:
     with open(budget_path, 'w') as f:
-        f.write('# Written by codegen.py --update: each scanline function of mesh_3d.h in the ESP32 build, then\n'
+        f.write('# Written by codegen.py --update: each scanline function of sr_3d.h in the ESP32 build, then\n'
                 '# one line per innermost loop: zero-overhead (loop) or counted by a branch, its\n'
                 '# instructions, its stack accesses and its calls. codegen.py fails when one gets worse.\n')
         for name in sorted(found):

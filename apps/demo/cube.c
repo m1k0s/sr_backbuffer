@@ -1,7 +1,7 @@
-#include "mesh_3d.h"
+#include "sr_3d.h"
 
 // The mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs.
-const mesh_t* cube_mesh(void)
+const sr_3d_mesh_t* cube_mesh(void)
 {
     #define checkerboard_pixmap_width 4
     #define checkerboard_pixmap_height 4
@@ -28,7 +28,7 @@ const mesh_t* cube_mesh(void)
         0,
         NULL,
     };
-    static material_t checkerboard_texture = {
+    static sr_3d_material_t checkerboard_texture = {
         { SR_FLOAT_TO_FIXED(0.2), SR_FLOAT_TO_FIXED(0.2), SR_FLOAT_TO_FIXED(0.2) },
         { SR_FLOAT_TO_FIXED(0.8), SR_FLOAT_TO_FIXED(0.8), SR_FLOAT_TO_FIXED(0.8) },
         { SR_FLOAT_TO_FIXED(0.0), SR_FLOAT_TO_FIXED(0.0), SR_FLOAT_TO_FIXED(0.0) },
@@ -38,9 +38,9 @@ const mesh_t* cube_mesh(void)
         0,
         0,
         0,
-        MESH_3D_SHADE_SMOOTH,
-        MESH_3D_CULL_BACK,
-        MESH_3D_PERSPECTIVE_CORRECT
+        SR_3D_SHADE_SMOOTH,
+        SR_3D_CULL_BACK,
+        SR_3D_PERSPECTIVE_CORRECT
     };
     static const sr_fixed_t positions[] PROGMEM = {
         -SR_FIXED_1,  SR_FIXED_1, -SR_FIXED_1,
@@ -61,10 +61,10 @@ const mesh_t* cube_mesh(void)
          SR_FIXED_1,           0,           0,
     };
     static const uint16_t texcoords0[] PROGMEM = {
-         SR_NORMALIZED_FLOAT_TO_UINT16(0), SR_NORMALIZED_FLOAT_TO_UINT16(0),
-         SR_NORMALIZED_FLOAT_TO_UINT16(1), SR_NORMALIZED_FLOAT_TO_UINT16(0),
-         SR_NORMALIZED_FLOAT_TO_UINT16(0), SR_NORMALIZED_FLOAT_TO_UINT16(1),
-         SR_NORMALIZED_FLOAT_TO_UINT16(1), SR_NORMALIZED_FLOAT_TO_UINT16(1),
+         SR_3D_FLOAT_TO_TEXCOORD(0), SR_3D_FLOAT_TO_TEXCOORD(0),
+         SR_3D_FLOAT_TO_TEXCOORD(1), SR_3D_FLOAT_TO_TEXCOORD(0),
+         SR_3D_FLOAT_TO_TEXCOORD(0), SR_3D_FLOAT_TO_TEXCOORD(1),
+         SR_3D_FLOAT_TO_TEXCOORD(1), SR_3D_FLOAT_TO_TEXCOORD(1),
     };
     static const uint8_t colors[] PROGMEM = {
          255,   0,   0, 255,
@@ -72,7 +72,7 @@ const mesh_t* cube_mesh(void)
            0,   0, 255, 255,
          255, 255, 255, 255,
     };
-    static const vertex_t strips[] PROGMEM = {
+    static const sr_3d_vertex_t strips[] PROGMEM = {
         { 1, 0, 3, 3 }, { 0, 0, 1, 1 }, { 2, 0, 2, 2 }, { 3, 0, 0, 0 },
         { 6, 1, 3, 3 }, { 7, 1, 1, 1 }, { 5, 1, 2, 2 }, { 4, 1, 0, 0 },
         { 3, 2, 3, 3 }, { 0, 2, 1, 1 }, { 7, 2, 2, 2 }, { 4, 2, 0, 0 },
@@ -88,10 +88,10 @@ const mesh_t* cube_mesh(void)
         4,
         4,
     };
-    static const submesh_t submeshes[] PROGMEM = {
+    static const sr_3d_submesh_t submeshes[] PROGMEM = {
         { strips, sizeof(strips) / sizeof(strips[0]), strip_lengths, sizeof(strip_lengths) / sizeof(strip_lengths[0]), &checkerboard_texture },
     };
-    static const mesh_t cube PROGMEM = {
+    static const sr_3d_mesh_t cube PROGMEM = {
         positions, sizeof(positions) / sizeof(positions[0]),
         normals, sizeof(normals) / sizeof(normals[0]),
         texcoords0, sizeof(texcoords0) / sizeof(texcoords0[0]),

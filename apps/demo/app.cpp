@@ -16,7 +16,7 @@
 #include "proggy_clean_8pt_7b.h"
 #include "gear.xbm"
 #include "tests.h"
-#include "mesh_3d.h"
+#include "sr_3d.h"
 
 // 1 to show the Nuklear demo over the scene (tests_nuklear.h). It can also be set from the
 // build flags (e.g. -DTEST_NUKLEAR=1).
@@ -161,10 +161,10 @@ static void input_begin(void)
 }
 #endif
 
-#if MESH_3D_PROFILE_COUNTERS
-// Draws 3D counters (see mesh_3d_profile_counters_t) in the top left corner, inside the
+#if SR_3D_PROFILE_COUNTERS
+// Draws 3D counters (see sr_3d_profile_counters_t) in the top left corner, inside the
 // border, one per line, on a dark box so that they can be read over the scene.
-static void render_mesh_3d_counters(sr_backbuffer_t* backbuffer, const sr_font_t* font, const mesh_3d_profile_counters_t* c)
+static void render_counters_3d(sr_backbuffer_t* backbuffer, const sr_font_t* font, const sr_3d_profile_counters_t* c)
 {
     enum { max_lines = 24 };
     char lines[max_lines][32];
@@ -191,9 +191,9 @@ static void render_mesh_3d_counters(sr_backbuffer_t* backbuffer, const sr_font_t
 
     // Pixels by scanline function, the ones used only; depth modes as a suffix:
     // test off (-t), write off (-w), both (-d).
-    static const char* const kinds[MESH_3D_SCANLINE_KINDS] = { "zrgb", "zrgbuv", "zuv", "zrgb_flat", "zrgbuv_flat", "zrgbsuv", "zrgbsuv_flat" };
+    static const char* const kinds[SR_3D_SCANLINE_KINDS] = { "zrgb", "zrgbuv", "zuv", "zrgb_flat", "zrgbuv_flat", "zrgbsuv", "zrgbsuv_flat" };
     static const char* const modes[4] = { "", "-t", "-w", "-d" };
-    for (int32_t kind = 0; kind < MESH_3D_SCANLINE_KINDS; ++kind)
+    for (int32_t kind = 0; kind < SR_3D_SCANLINE_KINDS; ++kind)
     {
         for (int32_t mode = 0; mode < 4; ++mode)
         {
@@ -232,10 +232,10 @@ const sr_font_t* font = proggy_clean_8pt_7b();
 const sr_display_rotation_t display_rotation = (sr_display_rotation_t)DISPLAY_ROTATION;
 // The colour around the scissor (see set_frame_scissor).
 static const sr_pixel_t border_color = sr_pack_pixel(20, 24, 24);
-#if MESH_3D_PROFILE_COUNTERS
+#if SR_3D_PROFILE_COUNTERS
 // The last frame's counts, drawn in the next frame: a banded display draws a frame's
 // triangles when it presents it, after the frame has drawn its counts.
-static mesh_3d_profile_counters_t mesh_3d_counters;
+static sr_3d_profile_counters_t counters_3d;
 #endif
 static sr_display_t* display = nullptr;
 static sr_backbuffer_t* bitmap = nullptr;
@@ -669,9 +669,9 @@ static void render(const state_t* state, uint32_t delta_ms)
 #endif
     SR_UNUSED(bg); // unused when the clear below is commented out
 
-#if MESH_3D_PROFILE_COUNTERS
-    mesh_3d_counters = mesh_3d_profile_counters;
-    mesh_3d_profile_counters_reset();
+#if SR_3D_PROFILE_COUNTERS
+    counters_3d = sr_3d_profile_counters;
+    sr_3d_profile_counters_reset();
 #endif
 
     // Work that draws nothing, done while the last frame may still be being sent to the
@@ -737,8 +737,8 @@ static void render(const state_t* state, uint32_t delta_ms)
     test_nuklear_render(backbuffer);
 #endif
 
-#if MESH_3D_PROFILE_COUNTERS
-    render_mesh_3d_counters(backbuffer, font, &mesh_3d_counters);
+#if SR_3D_PROFILE_COUNTERS
+    render_counters_3d(backbuffer, font, &counters_3d);
 #endif
 
     // A ring around each finger on the screen, to show where touches land.

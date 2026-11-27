@@ -1,5 +1,5 @@
 #!/bin/bash
-# Measures how much of sr_backbuffer.h and mesh_3d.h the check driver's frames (check.cpp: every
+# Measures how much of sr_backbuffer.h and sr_3d.h the check driver's frames (check.cpp: every
 # scene, the Nuklear demo) and the perf suite run, with clang's source-based coverage: clang,
 # llvm-profdata and llvm-cov, Xcode's on macOS (found with xcrun), the PATH's elsewhere (Debian
 # and Ubuntu: apt install clang llvm).
@@ -23,7 +23,7 @@ else
     cov=llvm-cov
 fi
 configurations=${*:-$all_configurations}
-headers="$repo/lib/backbuffer/sr_backbuffer.h $repo/lib/mesh_3d/mesh_3d.h"
+headers="$repo/lib/backbuffer/sr_backbuffer.h $repo/lib/sr_3d/sr_3d.h"
 
 echo "building $configurations"
 pids=

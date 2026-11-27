@@ -6,6 +6,6 @@ CompileFlags:
   Add: [-xc, -std=c99, -DSR_BACKBUFFER_IMPLEMENTATION]
 ---
 If:
-  PathMatch: lib/mesh_3d/mesh_3d\.h
+  PathMatch: lib/sr_3d/sr_3d\.h
 CompileFlags:
-  Add: [-xc, -std=c99, -DMESH_3D_IMPLEMENTATION]
+  Add: [-xc, -std=c99, -DSR_3D_IMPLEMENTATION]

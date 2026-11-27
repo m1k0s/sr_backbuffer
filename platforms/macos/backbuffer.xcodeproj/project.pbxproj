@@ -48,7 +48,7 @@
 			);
 			target = F798493F2B1290F0009123FE /* backbuffer */;
 		};
-		F7C0A6000000000000000008 /* Exceptions for "lib/mesh_3d" folder in "backbuffer" target */ = {
+		F7C0A6000000000000000008 /* Exceptions for "lib/sr_3d" folder in "backbuffer" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				AGENTS.md,
@@ -98,12 +98,12 @@
 			path = lib/nuklear;
 			sourceTree = "<group>";
 		};
-		F7C0A6000000000000000007 /* lib/mesh_3d */ = {
+		F7C0A6000000000000000007 /* lib/sr_3d */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
-				F7C0A6000000000000000008 /* Exceptions for "lib/mesh_3d" folder in "backbuffer" target */,
+				F7C0A6000000000000000008 /* Exceptions for "lib/sr_3d" folder in "backbuffer" target */,
 			);
-			path = lib/mesh_3d;
+			path = lib/sr_3d;
 			sourceTree = "<group>";
 		};
 		F7C0A6000000000000000009 /* lib/fonts */ = {
@@ -160,7 +160,7 @@
 				F7C0A6000000000000000001 /* apps/demo */,
 				F7C0A6000000000000000003 /* lib/backbuffer */,
 				F7C0A6000000000000000005 /* lib/nuklear */,
-				F7C0A6000000000000000007 /* lib/mesh_3d */,
+				F7C0A6000000000000000007 /* lib/sr_3d */,
 				F7C0A6000000000000000009 /* lib/fonts */,
 				F7C0A600000000000000000B /* platforms/common */,
 				F7C0A600000000000000000D /* platforms/desktop */,
@@ -223,7 +223,7 @@
 				F7C0A6000000000000000001 /* apps/demo */,
 				F7C0A6000000000000000003 /* lib/backbuffer */,
 				F7C0A6000000000000000005 /* lib/nuklear */,
-				F7C0A6000000000000000007 /* lib/mesh_3d */,
+				F7C0A6000000000000000007 /* lib/sr_3d */,
 				F7C0A6000000000000000009 /* lib/fonts */,
 				F7C0A600000000000000000B /* platforms/common */,
 				F7C0A600000000000000000D /* platforms/desktop */,
@@ -431,7 +431,7 @@
 					"$(inherited)",
 					"$(PROJECT_DIR)/../../apps/demo",
 					"$(PROJECT_DIR)/../common",
-					"$(PROJECT_DIR)/../../lib/mesh_3d",
+					"$(PROJECT_DIR)/../../lib/sr_3d",
 					"$(PROJECT_DIR)/../../lib/fonts",
 					"$(PROJECT_DIR)/../desktop",
 				);
@@ -463,7 +463,7 @@
 					"$(inherited)",
 					"$(PROJECT_DIR)/../../apps/demo",
 					"$(PROJECT_DIR)/../common",
-					"$(PROJECT_DIR)/../../lib/mesh_3d",
+					"$(PROJECT_DIR)/../../lib/sr_3d",
 					"$(PROJECT_DIR)/../../lib/fonts",
 					"$(PROJECT_DIR)/../desktop",
 				);

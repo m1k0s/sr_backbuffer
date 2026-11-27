@@ -38,7 +38,7 @@ The same library and test app run on four platforms:
 
 - `lib/backbuffer`: `sr_backbuffer.h`, the single-header rasteriser.
 - `lib/nuklear`: Nuklear renderer on top of it.
-- `lib/mesh_3d`: `mesh_3d.h`, a small 3D mesh pipeline on top of it.
+- `lib/sr_3d`: `sr_3d.h`, a small 3D mesh pipeline on top of it.
 - `lib/fonts`: fonts in the library's format.
 - `apps/demo`: the test app every platform builds (`app.cpp`), its scenes and meshes.
 - `platforms/common`: `app.h` and `platform.h`, the interface between an app and a platform.

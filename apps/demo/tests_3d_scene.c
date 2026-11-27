@@ -1,4 +1,4 @@
-#include "mesh_3d.h"
+#include "sr_3d.h"
 #include "tests.h"
 
 // A third-person platformer-style scene that fills the screen: a sandy floor running into a
@@ -8,10 +8,10 @@
 // walls and pillars are stretched cubes). The camera sits behind and above Crash, looking
 // down, as a game camera does.
 //
-// The floor and walls are unlit (MESH_3D_TEXTURE_REPLACE: their lighting is baked into
-// their textures) and have no depth at all (MESH_3D_DEPTH_TEST_OFF and _WRITE_OFF). They are
+// The floor and walls are unlit (SR_3D_TEXTURE_REPLACE: their lighting is baked into
+// their textures) and have no depth at all (SR_3D_DEPTH_TEST_OFF and _WRITE_OFF). They are
 // drawn first, as the PS1 drew its backgrounds, and everything else is drawn over them with
-// depth: only the z-buffer segments those cover get cleared (see z_buffer_t). That shades
+// depth: only the z-buffer segments those cover get cleared (see sr_3d_z_buffer_t). That shades
 // the background behind them too, but an unlit pixel costs little, less than depth testing
 // the whole background. The price is that the scene has to be laid out for it: the floor
 // goes before the walls (it reaches just under them), the walls are in painter's order,
@@ -21,7 +21,7 @@
 // Everything is generated on the first call: the textures into pixmaps, the meshes into
 // static arrays.
 
-extern const mesh_t* crash_mesh(void);
+extern const sr_3d_mesh_t* crash_mesh(void);
 
 #define SCENE_FIXED(f) SR_FLOAT_TO_FIXED(f)
 
@@ -43,7 +43,7 @@ static uint8_t scene_clamp8(int32_t v)
 typedef void (*scene_texel_t)(int32_t x, int32_t y, int32_t* r, int32_t* g, int32_t* b);
 
 // A texture, with light baked into it: each channel scaled by light (in 1/256ths, 256 for
-// none), for a MESH_3D_TEXTURE_REPLACE material, which isn't lit when it is drawn.
+// none), for a SR_3D_TEXTURE_REPLACE material, which isn't lit when it is drawn.
 static sr_backbuffer_t* scene_texture_lit(sr_allocator_t allocator, uint16_t width, uint16_t height, scene_texel_t texel, const int32_t light[3])
 {
     sr_backbuffer_t* texture = sr_pixmap_create(width, height, NULL, allocator, allocator);
@@ -174,9 +174,9 @@ static void scene_texel_metal(int32_t x, int32_t y, int32_t* r, int32_t* g, int3
 // ---------------------------------------------------------------------------------------
 // Materials
 
-static material_t scene_material(sr_fixed_t ambient, sr_fixed_t diffuse, const sr_backbuffer_t* texture)
+static sr_3d_material_t scene_material(sr_fixed_t ambient, sr_fixed_t diffuse, const sr_backbuffer_t* texture)
 {
-    material_t material = {
+    sr_3d_material_t material = {
         { ambient, ambient, ambient },
         { diffuse, diffuse, diffuse },
         { 0, 0, 0 },
@@ -184,9 +184,9 @@ static material_t scene_material(sr_fixed_t ambient, sr_fixed_t diffuse, const s
         SR_FIXED_1,
         texture,
         0,
-        MESH_3D_TEXTURE_MODULATE,
+        SR_3D_TEXTURE_MODULATE,
         0,
-        MESH_3D_SHADE_SMOOTH
+        SR_3D_SHADE_SMOOTH
     };
     return material;
 }
@@ -201,7 +201,7 @@ static sr_fixed_t box_positions[6 * 4 * 3];
 static sr_fixed_t box_normals[6 * 3];
 static const uint16_t box_texcoords[4 * 2] = { 0, 65535, 65535, 65535, 0, 0, 65535, 0 };
 static const uint8_t box_colors[4] = { 255, 255, 255, 255 };
-static vertex_t box_strips[6 * 4];
+static sr_3d_vertex_t box_strips[6 * 4];
 static uint16_t box_strip_lengths[6];
 
 static void box_initialize(void)
@@ -229,7 +229,7 @@ static void box_initialize(void)
             {
                 box_positions[(f * 4 + corner) * 3 + k] = SR_INT32_TO_FIXED(faces[f][0][k] + su * faces[f][1][k] + sv * faces[f][2][k]);
             }
-            vertex_t* v = &box_strips[f * 4 + corner];
+            sr_3d_vertex_t* v = &box_strips[f * 4 + corner];
             v->position = (uint16_t)(f * 4 + corner);
             v->normal = f;
             v->texcoord0 = corner;
@@ -239,7 +239,7 @@ static void box_initialize(void)
     }
 }
 
-static void box_mesh(mesh_t* mesh, submesh_t* submesh, const material_t* material)
+static void box_mesh(sr_3d_mesh_t* mesh, sr_3d_submesh_t* submesh, const sr_3d_material_t* material)
 {
     submesh->strips = box_strips;
     submesh->strips_count = sizeof(box_strips) / sizeof(*box_strips);
@@ -256,7 +256,7 @@ static void box_mesh(mesh_t* mesh, submesh_t* submesh, const material_t* materia
     mesh->colors_count = sizeof(box_colors) / sizeof(*box_colors);
     mesh->submeshes = submesh;
     mesh->submeshes_count = 1;
-    mesh_compute_bounds(mesh);
+    sr_3d_mesh_compute_bounds(mesh);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -271,7 +271,7 @@ static void box_mesh(mesh_t* mesh, submesh_t* submesh, const material_t* materia
 // overlap instead of leaving cracks. The nearest row runs on under the camera and behind
 // it, where it is clipped against the near plane.
 //
-// The floor isn't lit when it is drawn (MESH_3D_TEXTURE_REPLACE): the lighting a game would
+// The floor isn't lit when it is drawn (SR_3D_TEXTURE_REPLACE): the lighting a game would
 // have baked, a bright path down the middle that darkens towards the edges and the back
 // with some patchiness, is baked into FLOOR_BANDS copies of the sand texture at different
 // brightnesses, and each cell takes the one nearest its own (a submesh per band).
@@ -298,9 +298,9 @@ static sr_fixed_t* floor_positions;
 static const sr_fixed_t floor_normals[3] = { 0, SR_FIXED_1, 0 };
 #define FLOOR_TEXCOORDS_SCALE 16 // above FLOOR_COLUMNS, and a power of two, so that each column's u is exact
 static uint16_t floor_texcoords[(FLOOR_COLUMNS + 1) * 2 * 2];  // { u, v } for each column, v 0 then 1
-static vertex_t* floor_strips;
+static sr_3d_vertex_t* floor_strips;
 static uint16_t* floor_strip_lengths;
-static submesh_t floor_submeshes[FLOOR_BANDS];
+static sr_3d_submesh_t floor_submeshes[FLOOR_BANDS];
 
 // The baked brightness at a grid vertex, in 1/256ths: the path, the falloff with distance
 // and the patches, lit by the ambient light and the sun (1.25 times, saturating).
@@ -317,7 +317,7 @@ static int32_t floor_brightness(int32_t column, int32_t row)
 static void floor_initialize(sr_allocator_t allocator)
 {
     floor_positions = (sr_fixed_t*)allocator.allocate(allocator.data, sizeof(*floor_positions) * FLOOR_POSITION_ENTRIES);
-    floor_strips = (vertex_t*)allocator.allocate(allocator.data, sizeof(*floor_strips) * FLOOR_STRIP_VERTICES);
+    floor_strips = (sr_3d_vertex_t*)allocator.allocate(allocator.data, sizeof(*floor_strips) * FLOOR_STRIP_VERTICES);
     floor_strip_lengths = (uint16_t*)allocator.allocate(allocator.data, sizeof(*floor_strip_lengths) * FLOOR_STRIPS);
     assert(floor_positions != NULL && floor_strips != NULL && floor_strip_lengths != NULL);
 
@@ -366,11 +366,11 @@ static void floor_initialize(sr_allocator_t allocator)
     }
 
     // The runs band by band, each band's strips back to back.
-    vertex_t* v = floor_strips;
+    sr_3d_vertex_t* v = floor_strips;
     uint16_t* length = floor_strip_lengths;
     for (uint32_t b = 0; b < FLOOR_BANDS; ++b)
     {
-        submesh_t* submesh = &floor_submeshes[b];
+        sr_3d_submesh_t* submesh = &floor_submeshes[b];
         submesh->strips = v;
         submesh->strip_lengths = length;
         for (int32_t row = 0; row < FLOOR_ROWS; ++row)
@@ -403,7 +403,7 @@ static void floor_initialize(sr_allocator_t allocator)
     }
 }
 
-static void floor_mesh(mesh_t* mesh, const material_t* materials)
+static void floor_mesh(sr_3d_mesh_t* mesh, const sr_3d_material_t* materials)
 {
     for (uint32_t b = 0; b < FLOOR_BANDS; ++b)
     {
@@ -420,12 +420,12 @@ static void floor_mesh(mesh_t* mesh, const material_t* materials)
     mesh->colors_count = 0;
     mesh->submeshes = floor_submeshes;
     mesh->submeshes_count = FLOOR_BANDS;
-    mesh_compute_bounds(mesh);
+    sr_3d_mesh_compute_bounds(mesh);
 }
 
 // ---------------------------------------------------------------------------------------
 // A bush: BUSH_LEAVES flat, diamond-shaped leaves fanning out and drooping from its root,
-// each a strip of two triangles drawn from both sides (MESH_3D_CULL_NONE: the underside lit
+// each a strip of two triangles drawn from both sides (SR_3D_CULL_NONE: the underside lit
 // from below, as its normal reversed). Untextured: the vertex colours go from a dark root to
 // bright tips.
 
@@ -434,7 +434,7 @@ static void floor_mesh(mesh_t* mesh, const material_t* materials)
 static sr_fixed_t bush_positions[BUSH_LEAVES * 4 * 3];
 static sr_fixed_t bush_normals[BUSH_LEAVES * 3];
 static const uint8_t bush_colors[3 * 4] = { 26, 84, 24, 255, 72, 150, 36, 255, 156, 206, 58, 255 };
-static vertex_t bush_strips[BUSH_LEAVES * 4];
+static sr_3d_vertex_t bush_strips[BUSH_LEAVES * 4];
 static uint16_t bush_strip_lengths[BUSH_LEAVES];
 
 static void scene_normalize(sr_fixed_t* v)
@@ -475,7 +475,7 @@ static void bush_initialize(void)
         static const uint16_t colors[4] = { 0, 1, 1, 2 };
         for (int32_t k = 0; k < 4; ++k)
         {
-            vertex_t* v = &bush_strips[leaf * 4 + k];
+            sr_3d_vertex_t* v = &bush_strips[leaf * 4 + k];
             v->position = (uint16_t)(leaf * 4 + k);
             v->normal = (uint16_t)leaf;
             v->texcoord0 = 0;
@@ -485,7 +485,7 @@ static void bush_initialize(void)
     }
 }
 
-static void bush_mesh(mesh_t* mesh, submesh_t* submesh, const material_t* material)
+static void bush_mesh(sr_3d_mesh_t* mesh, sr_3d_submesh_t* submesh, const sr_3d_material_t* material)
 {
     submesh->strips = bush_strips;
     submesh->strips_count = sizeof(bush_strips) / sizeof(*bush_strips);
@@ -502,7 +502,7 @@ static void bush_mesh(mesh_t* mesh, submesh_t* submesh, const material_t* materi
     mesh->colors_count = sizeof(bush_colors) / sizeof(*bush_colors);
     mesh->submeshes = submesh;
     mesh->submeshes_count = 1;
-    mesh_compute_bounds(mesh);
+    sr_3d_mesh_compute_bounds(mesh);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -538,10 +538,10 @@ static const sr_fixed_t sky_normals[SKY_QUADS * 3] = {
     -SR_FIXED_1, 0, 0,
 };
 static const uint8_t sky_colors[4] = { 96, 160, 110, 255 };
-static vertex_t sky_strips[SKY_QUADS * 4];
+static sr_3d_vertex_t sky_strips[SKY_QUADS * 4];
 static uint16_t sky_strip_lengths[SKY_QUADS];
 
-static void sky_mesh(mesh_t* mesh, submesh_t* submesh, const material_t* material)
+static void sky_mesh(sr_3d_mesh_t* mesh, sr_3d_submesh_t* submesh, const sr_3d_material_t* material)
 {
     for (uint32_t i = 0; i < SKY_QUADS * 4; ++i)
     {
@@ -569,7 +569,7 @@ static void sky_mesh(mesh_t* mesh, submesh_t* submesh, const material_t* materia
     mesh->colors_count = sizeof(sky_colors) / sizeof(*sky_colors);
     mesh->submeshes = submesh;
     mesh->submeshes_count = 1;
-    mesh_compute_bounds(mesh);
+    sr_3d_mesh_compute_bounds(mesh);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -585,33 +585,33 @@ typedef struct
 // The meshes test_3d_scene_prepare prepares, in the order they are drawn. Allocated (in
 // PSRAM on the ESP32): as a static array they would take internal RAM the frame buffer needs.
 #define SCENE_MAX_INSTANCES 48
-static mesh_instance_t* scene_instances = NULL;
+static sr_3d_mesh_instance_t* scene_instances = NULL;
 static uint32_t scene_instance_count;
 
-static void scene_add(const mesh_t* mesh, const transform_t* model)
+static void scene_add(const sr_3d_mesh_t* mesh, const sr_3d_transform_t* model)
 {
     assert(scene_instances != NULL);
     assert(scene_instance_count < SCENE_MAX_INSTANCES);
-    mesh_instance_t* instance = &scene_instances[scene_instance_count++];
+    sr_3d_mesh_instance_t* instance = &scene_instances[scene_instance_count++];
     instance->mesh = mesh;
     instance->model = *model;
 }
 
-static void scene_add_placed(const mesh_t* mesh, const scene_placement_t* placement, size_t count)
+static void scene_add_placed(const sr_3d_mesh_t* mesh, const scene_placement_t* placement, size_t count)
 {
     for (size_t i = 0; i < count; ++i)
     {
         const scene_placement_t* p = &placement[i];
-        transform_t model;
-        transform_identity(&model);
-        transform_translate(&model, p->x, p->y, p->z);
+        sr_3d_transform_t model;
+        sr_3d_transform_identity(&model);
+        sr_3d_transform_translate(&model, p->x, p->y, p->z);
         if (p->yaw != 0)
         {
             sr_fixed_t s, c;
             sr_maths_trig(SR_INT32_TO_FIXED(p->yaw < 0 ? p->yaw + 360 : p->yaw), &s, &c);
-            transform_rotate_y(&model, s, c);
+            sr_3d_transform_rotate_y(&model, s, c);
         }
-        transform_scale(&model, p->sx, p->sy, p->sz);
+        sr_3d_transform_scale(&model, p->sx, p->sy, p->sz);
         scene_add(mesh, &model);
     }
 }
@@ -675,7 +675,7 @@ static const scene_placement_t scene_bushes[] = {
 #undef S
 
 // The triangles test_3d_scene_prepare prepares for test_3d_scene_draw to draw.
-static triangle_list_t* scene_triangles = NULL;
+static sr_3d_triangle_list_t* scene_triangles = NULL;
 // The bands they are drawn in.
 static uint16_t scene_bands = 0;
 
@@ -684,28 +684,28 @@ void test_3d_scene_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixe
     assert(backbuffer != NULL);
     assert(band_count >= 1);
 
-    static camera_t camera = { 0 };
-    static z_buffer_t* z_buffer = NULL;
-    static material_t sand[FLOOR_BANDS], back_stone, left_stone, right_stone, bands, wood, metal, leaves, sky;
-    static submesh_t sky_submesh, back_wall_submesh, left_wall_submesh, right_wall_submesh, pillar_submesh, wood_submesh, metal_submesh, bush_submesh;
-    static mesh_t sky_quads, floor, back_wall, left_wall, right_wall, pillar, wooden_crate, metal_crate, bush;
+    static sr_3d_camera_t camera = { 0 };
+    static sr_3d_z_buffer_t* z_buffer = NULL;
+    static sr_3d_material_t sand[FLOOR_BANDS], back_stone, left_stone, right_stone, bands, wood, metal, leaves, sky;
+    static sr_3d_submesh_t sky_submesh, back_wall_submesh, left_wall_submesh, right_wall_submesh, pillar_submesh, wood_submesh, metal_submesh, bush_submesh;
+    static sr_3d_mesh_t sky_quads, floor, back_wall, left_wall, right_wall, pillar, wooden_crate, metal_crate, bush;
 
     // The z-buffer and the camera's projection, sized to the backbuffer: again whenever its
     // size changes (a desktop window's can).
     if (z_buffer == NULL || z_buffer->width != backbuffer->width || z_buffer->height != backbuffer->height)
     {
-        if (z_buffer != NULL) { z_buffer_destroy(z_buffer); }
-        z_buffer = z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->allocator);
+        if (z_buffer != NULL) { sr_3d_z_buffer_destroy(z_buffer); }
+        z_buffer = sr_3d_z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->allocator);
         assert(z_buffer != NULL);
         camera.half_width = SR_INT32_TO_FIXED(backbuffer->width) >> 1;
         camera.half_height = SR_INT32_TO_FIXED(backbuffer->height) >> 1;
-        perspective_projection_init(&camera.projection, SCENE_FIXED(50.0f), SR_FIXED_DIV(camera.half_width, camera.half_height), SCENE_FIXED(0.3f), SCENE_FIXED(30.0f));
+        sr_3d_perspective_init(&camera.projection, SCENE_FIXED(50.0f), SR_FIXED_DIV(camera.half_width, camera.half_height), SCENE_FIXED(0.3f), SCENE_FIXED(30.0f));
     }
 
     // One-off prep
     if (scene_instances == NULL)
     {
-        scene_instances = (mesh_instance_t*)backbuffer->allocator.allocate(backbuffer->allocator.data, sizeof(mesh_instance_t) * SCENE_MAX_INSTANCES);
+        scene_instances = (sr_3d_mesh_instance_t*)backbuffer->allocator.allocate(backbuffer->allocator.data, sizeof(sr_3d_mesh_instance_t) * SCENE_MAX_INSTANCES);
         assert(scene_instances != NULL);
 
         sr_allocator_t allocator = backbuffer->allocator;
@@ -716,7 +716,7 @@ void test_3d_scene_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixe
             const int32_t level = floor_band_brightness[b];
             const int32_t light[3] = { level, level * 240 / 256, level * 215 / 256 };
             sand[b] = scene_material(0, 0, scene_texture_lit(allocator, 32, 32, &scene_texel_sand, light));
-            sand[b].texture_wrap = MESH_3D_TEXTURE_REPEAT_U | MESH_3D_TEXTURE_REPEAT_V;
+            sand[b].texture_wrap = SR_3D_TEXTURE_REPEAT_U | SR_3D_TEXTURE_REPEAT_V;
         }
         // Ambient 0.4 plus the sun's N.L for the way each wall faces: the back wall +z, the
         // left one +x (away from the sun), the right one -x.
@@ -726,26 +726,26 @@ void test_3d_scene_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixe
         back_stone = scene_material(0, 0, scene_texture_lit(allocator, 32, 32, &scene_texel_stone, back_light));
         left_stone = scene_material(0, 0, scene_texture_lit(allocator, 32, 32, &scene_texel_stone, left_light));
         right_stone = scene_material(0, 0, scene_texture_lit(allocator, 32, 32, &scene_texel_stone, right_light));
-        material_t* unlit[] = { &sand[0], &sand[1], &sand[2], &sand[3], &back_stone, &left_stone, &right_stone };
+        sr_3d_material_t* unlit[] = { &sand[0], &sand[1], &sand[2], &sand[3], &back_stone, &left_stone, &right_stone };
         for (size_t i = 0; i < sizeof(unlit) / sizeof(*unlit); ++i)
         {
-            unlit[i]->texture_blend = MESH_3D_TEXTURE_REPLACE;
-            unlit[i]->depth_mode = MESH_3D_DEPTH_TEST_OFF | MESH_3D_DEPTH_WRITE_OFF;
+            unlit[i]->texture_blend = SR_3D_TEXTURE_REPLACE;
+            unlit[i]->depth_mode = SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF;
         }
         bands = scene_material(SCENE_FIXED(0.4f), SR_FIXED_1, scene_texture(allocator, 16, 32, &scene_texel_bands));
         wood = scene_material(SCENE_FIXED(0.4f), SR_FIXED_1, scene_texture(allocator, 32, 32, &scene_texel_wood));
         metal = scene_material(SCENE_FIXED(0.4f), SR_FIXED_1, scene_texture(allocator, 32, 32, &scene_texel_metal));
         leaves = scene_material(SCENE_FIXED(0.35f), SCENE_FIXED(0.8f), NULL);
-        leaves.culling = MESH_3D_CULL_NONE;
+        leaves.culling = SR_3D_CULL_NONE;
         // The sky: its vertex colour as it is (all ambient, no diffuse), with no depth.
         sky = scene_material(SR_FIXED_1, 0, NULL);
-        sky.depth_mode = MESH_3D_DEPTH_TEST_OFF | MESH_3D_DEPTH_WRITE_OFF;
+        sky.depth_mode = SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF;
         // Only the floor and walls, whose triangles reach from under the camera to far away,
         // are corrected for perspective; the rest are small enough to draw affine.
-        material_t* affine[] = { &bands, &wood, &metal, &leaves, &sky };
+        sr_3d_material_t* affine[] = { &bands, &wood, &metal, &leaves, &sky };
         for (size_t i = 0; i < sizeof(affine) / sizeof(*affine); ++i)
         {
-            affine[i]->perspective = MESH_3D_PERSPECTIVE_AFFINE;
+            affine[i]->perspective = SR_3D_PERSPECTIVE_AFFINE;
         }
 
         box_initialize();
@@ -773,57 +773,57 @@ void test_3d_scene_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixe
     // Low down, the floor runs on under it and is clipped against the near plane.
     if (camera_x < SCENE_FIXED(-4.0f)) { camera_x = SCENE_FIXED(-4.0f); } else if (camera_x > SCENE_FIXED(4.0f)) { camera_x = SCENE_FIXED(4.0f); }
     if (camera_y < SCENE_FIXED(0.5f)) { camera_y = SCENE_FIXED(0.5f); } else if (camera_y > SCENE_FIXED(9.0f)) { camera_y = SCENE_FIXED(9.0f); }
-    transform_identity(&camera.transform);
-    transform_translate(&camera.transform, camera_x, camera_y, SCENE_FIXED(4.0f));
+    sr_3d_transform_identity(&camera.transform);
+    sr_3d_transform_translate(&camera.transform, camera_x, camera_y, SCENE_FIXED(4.0f));
     sr_fixed_t s, c;
     sr_maths_trig(SR_INT32_TO_FIXED(15), &s, &c);
-    transform_rotate_x(&camera.transform, -s, c);
+    sr_3d_transform_rotate_x(&camera.transform, -s, c);
 
     // Sunlight from above, to the left and in front: turned 48.5 degrees to the left of +z,
     // then 53 up.
-    light_t light;
+    sr_3d_light_t light;
     light.color.r = SR_FIXED_1;
     light.color.g = SR_FIXED_1;
     light.color.b = SR_FIXED_1;
-    transform_identity(&light.transform);
+    sr_3d_transform_identity(&light.transform);
     sr_maths_trig(SR_FLOAT_TO_FIXED(48.5f), &s, &c);
-    transform_rotate_y(&light.transform, -s, c);
+    sr_3d_transform_rotate_y(&light.transform, -s, c);
     sr_maths_trig(SR_INT32_TO_FIXED(53), &s, &c);
-    transform_rotate_x(&light.transform, -s, c);
+    sr_3d_transform_rotate_x(&light.transform, -s, c);
 
     // Only the z-buffer's segment masks: test_3d_scene_draw does the rest of the clearing.
-    z_buffer_clear(z_buffer);
+    sr_3d_z_buffer_clear(z_buffer);
 
     // A new list for a new number of bands; a list that wasn't drawn starts again.
     if (scene_triangles == NULL || band_count != scene_bands)
     {
-        triangle_list_destroy(scene_triangles);
-        scene_triangles = triangle_list_create(backbuffer->allocator, band_count);
+        sr_3d_triangle_list_destroy(scene_triangles);
+        scene_triangles = sr_3d_triangle_list_create(backbuffer->allocator, band_count);
         assert(scene_triangles != NULL);
         scene_bands = band_count;
     }
-    triangle_list_clear(scene_triangles);
+    sr_3d_triangle_list_clear(scene_triangles);
 
     // The scene covers the whole screen, so it needs no clear: the sky, floor and walls
     // first, with no depth. Then everything else, near to far, roughly, so that most hidden
     // pixels fail the depth test before shading.
     scene_instance_count = 0;
-    transform_t model;
-    transform_identity(&model);
+    sr_3d_transform_t model;
+    sr_3d_transform_identity(&model);
     scene_add(&sky_quads, &model);
     scene_add(&floor, &model);
     scene_add_placed(&back_wall, scene_back_wall, sizeof(scene_back_wall) / sizeof(*scene_back_wall));
     scene_add_placed(&left_wall, scene_left_wall, sizeof(scene_left_wall) / sizeof(*scene_left_wall));
     scene_add_placed(&right_wall, scene_right_wall, sizeof(scene_right_wall) / sizeof(*scene_right_wall));
     // The player spins, starting with their back to the camera.
-    transform_identity(&model);
-    transform_rotate_y(&model, -sina, -cosa);
+    sr_3d_transform_identity(&model);
+    sr_3d_transform_rotate_y(&model, -sina, -cosa);
     scene_add(crash_mesh(), &model);
     scene_add_placed(&wooden_crate, scene_wooden_crates, sizeof(scene_wooden_crates) / sizeof(*scene_wooden_crates));
     scene_add_placed(&metal_crate, scene_metal_crates, sizeof(scene_metal_crates) / sizeof(*scene_metal_crates));
     scene_add_placed(&bush, scene_bushes, sizeof(scene_bushes) / sizeof(*scene_bushes));
     scene_add_placed(&pillar, scene_pillars, sizeof(scene_pillars) / sizeof(*scene_pillars));
-    prepare_meshes(scene_triangles, backbuffer, z_buffer, &camera, &light, scene_instances, scene_instance_count, run);
+    sr_3d_prepare_meshes(scene_triangles, backbuffer, z_buffer, &camera, &light, scene_instances, scene_instance_count, run);
 }
 
 void test_3d_scene_draw(sr_backbuffer_t* backbuffer, sr_run_parallel_t run)
@@ -831,7 +831,7 @@ void test_3d_scene_draw(sr_backbuffer_t* backbuffer, sr_run_parallel_t run)
     assert(backbuffer != NULL);
     if (scene_triangles != NULL)
     {
-        draw_triangle_list(scene_triangles, backbuffer, run);
+        sr_3d_draw_triangle_list(scene_triangles, backbuffer, run);
     }
 }
 

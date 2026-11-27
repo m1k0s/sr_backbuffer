@@ -1,7 +1,7 @@
 #include "tests.h"
-#include "mesh_3d.h"
+#include "sr_3d.h"
 
-extern const mesh_t* utah_teapot_mesh(void);
+extern const sr_3d_mesh_t* utah_teapot_mesh(void);
 
 /*
  * test_3d_teapot: the Utah teapot (utah_teapot.c), lit per vertex with a depth buffer, over a
@@ -43,15 +43,15 @@ extern const mesh_t* utah_teapot_mesh(void);
 #define TEAPOT_NEAR         SR_FLOAT_TO_FIXED(0.2f)
 #define TEAPOT_FAR          SR_INT32_TO_FIXED(20)
 
-static camera_t teapot_camera;
-static z_buffer_t* teapot_z_buffer;
-static triangle_list_t* teapot_triangles;
+static sr_3d_camera_t teapot_camera;
+static sr_3d_z_buffer_t* teapot_z_buffer;
+static sr_3d_triangle_list_t* teapot_triangles;
 static uint16_t teapot_bands;
 static int16_t teapot_viewport[4];         // x, y, w, h
 static int16_t teapot_saved_scissor[4];    // the caller's: x0, y0, x1, y1 (inclusive)
 
 // The mesh with a glaze of its own in place of the exported grey.
-static const material_t teapot_glaze = {
+static const sr_3d_material_t teapot_glaze = {
     { SR_FLOAT_TO_FIXED(0.1027f), SR_FLOAT_TO_FIXED(0.0149f), SR_FLOAT_TO_FIXED(0.0207f) },
     { SR_FLOAT_TO_FIXED(0.7171f), SR_FLOAT_TO_FIXED(0.0771f), SR_FLOAT_TO_FIXED(0.0771f) },
     { 0, 0, 0 },
@@ -61,18 +61,18 @@ static const material_t teapot_glaze = {
     0,
     0,
     0,
-    MESH_3D_SHADE_SMOOTH,
-    MESH_3D_CULL_BACK,
-    MESH_3D_PERSPECTIVE_AFFINE,
+    SR_3D_SHADE_SMOOTH,
+    SR_3D_CULL_BACK,
+    SR_3D_PERSPECTIVE_AFFINE,
 };
-static mesh_t teapot_mesh;
-static submesh_t teapot_submesh;
+static sr_3d_mesh_t teapot_mesh;
+static sr_3d_submesh_t teapot_submesh;
 
-static const mesh_t* teapot_glazed_mesh(void)
+static const sr_3d_mesh_t* teapot_glazed_mesh(void)
 {
     if (teapot_mesh.submeshes == NULL)
     {
-        const mesh_t* mesh = utah_teapot_mesh();
+        const sr_3d_mesh_t* mesh = utah_teapot_mesh();
         assert(mesh->submeshes_count == 1);
         teapot_mesh = *mesh;
         teapot_submesh = mesh->submeshes[0];
@@ -82,7 +82,7 @@ static const mesh_t* teapot_glazed_mesh(void)
     return &teapot_mesh;
 }
 
-static void teapot_rotate(transform_t* model, void (*rotate)(transform_t*, sr_fixed_t, sr_fixed_t), int32_t degrees)
+static void teapot_rotate(sr_3d_transform_t* model, void (*rotate)(sr_3d_transform_t*, sr_fixed_t, sr_fixed_t), int32_t degrees)
 {
     sr_fixed_t s, c;
     sr_maths_trig(SR_INT32_TO_FIXED(((degrees % 360) + 360) % 360), &s, &c);
@@ -92,7 +92,7 @@ static void teapot_rotate(transform_t* model, void (*rotate)(transform_t*, sr_fi
 // The teapot's model transform at ms: turning about y at 25 degrees a second and rocking in
 // pitch and roll, in whole degrees, centred on its middle, spout towards +x at rest; then
 // turned by turn (a rotation, row-major), if not NULL.
-static void teapot_pose(uint32_t ms, const sr_fixed_t* turn, transform_t* model)
+static void teapot_pose(uint32_t ms, const sr_fixed_t* turn, sr_3d_transform_t* model)
 {
     // It repeats after an hour. Pitch and roll rock at 1.8 and 1.4 radians a second: in
     // degrees a second, 103.1324 and 80.2141. Each is truncated to whole degrees, as the float
@@ -106,7 +106,7 @@ static void teapot_pose(uint32_t ms, const sr_fixed_t* turn, transform_t* model)
     sr_maths_trig((sr_fixed_t)(t * SR_FLOAT_TO_FIXED(80.2141f) / 1000 % SR_FIXED_360), &s, &c);
     const int32_t roll = 10 * s / SR_FIXED_1;
 
-    transform_identity(model);
+    sr_3d_transform_identity(model);
     if (turn != NULL)
     {
         for (int32_t row = 0; row < 3; ++row)
@@ -114,11 +114,11 @@ static void teapot_pose(uint32_t ms, const sr_fixed_t* turn, transform_t* model)
             for (int32_t column = 0; column < 3; ++column) { model->m[row][column] = turn[row * 3 + column]; }
         }
     }
-    teapot_rotate(model, &transform_rotate_z, roll);
-    teapot_rotate(model, &transform_rotate_y, -yaw);
-    teapot_rotate(model, &transform_rotate_x, -pitch);
-    transform_translate(model, 0, -TEAPOT_MODEL_CENTRE, 0);
-    teapot_rotate(model, &transform_rotate_y, 180);
+    teapot_rotate(model, &sr_3d_transform_rotate_z, roll);
+    teapot_rotate(model, &sr_3d_transform_rotate_y, -yaw);
+    teapot_rotate(model, &sr_3d_transform_rotate_x, -pitch);
+    sr_3d_transform_translate(model, 0, -TEAPOT_MODEL_CENTRE, 0);
+    teapot_rotate(model, &sr_3d_transform_rotate_y, 180);
 }
 
 // Sets the scissor to x0, y0 to x1, y1 inclusive, or to an empty one if that is (a negative
@@ -168,18 +168,18 @@ void test_3d_teapot_prepare(sr_backbuffer_t* backbuffer, uint32_t ms, const sr_f
     // Sized to the backbuffer: again whenever its size changes (a desktop window's can).
     if (teapot_z_buffer == NULL || teapot_z_buffer->width != backbuffer->width || teapot_z_buffer->height != backbuffer->height)
     {
-        if (teapot_z_buffer != NULL) { z_buffer_destroy(teapot_z_buffer); }
-        teapot_z_buffer = z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->allocator);
+        if (teapot_z_buffer != NULL) { sr_3d_z_buffer_destroy(teapot_z_buffer); }
+        teapot_z_buffer = sr_3d_z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->allocator);
         assert(teapot_z_buffer != NULL);
     }
     if (teapot_triangles == NULL || band_count != teapot_bands)
     {
-        triangle_list_destroy(teapot_triangles);
-        teapot_triangles = triangle_list_create(backbuffer->allocator, band_count);
+        sr_3d_triangle_list_destroy(teapot_triangles);
+        teapot_triangles = sr_3d_triangle_list_create(backbuffer->allocator, band_count);
         assert(teapot_triangles != NULL);
         teapot_bands = band_count;
     }
-    triangle_list_clear(teapot_triangles);
+    sr_3d_triangle_list_clear(teapot_triangles);
 
     // The viewport, centred in the backbuffer and panned by ox, oy.
     const int32_t scale = half ? 2 : 1;
@@ -196,33 +196,33 @@ void test_3d_teapot_prepare(sr_backbuffer_t* backbuffer, uint32_t ms, const sr_f
     const sr_fixed_t focal_fixed = SR_FLOAT_TO_FIXED(415.69219f) / scale; // 240 * sqrt(3)
     teapot_camera.half_width = SR_INT32_TO_FIXED(teapot_viewport[0]) + SR_INT32_TO_FIXED(w) / 2;
     teapot_camera.half_height = SR_INT32_TO_FIXED(teapot_viewport[1]) + SR_INT32_TO_FIXED(h) / 2;
-    perspective_projection_init(&teapot_camera.projection, SR_INT32_TO_FIXED(60), SR_FIXED_1, TEAPOT_NEAR, TEAPOT_FAR);
+    sr_3d_perspective_init(&teapot_camera.projection, SR_INT32_TO_FIXED(60), SR_FIXED_1, TEAPOT_NEAR, TEAPOT_FAR);
     teapot_camera.projection.x_scale = SR_FIXED_DIV(focal_fixed, teapot_camera.half_width);
     teapot_camera.projection.y_scale = SR_FIXED_DIV(focal_fixed, teapot_camera.half_height);
-    transform_identity(&teapot_camera.transform);
-    transform_translate(&teapot_camera.transform, 0, 0, TEAPOT_EYE_Z);
+    sr_3d_transform_identity(&teapot_camera.transform);
+    sr_3d_transform_translate(&teapot_camera.transform, 0, 0, TEAPOT_EYE_Z);
 
     // A key light from the upper left, in front: turned 35 degrees to the left of +z, then
     // 35 up.
-    light_t light;
+    sr_3d_light_t light;
     light.color.r = SR_FIXED_1;
     light.color.g = SR_FIXED_1;
     light.color.b = SR_FIXED_1;
     sr_fixed_t s, c;
     sr_maths_trig(SR_INT32_TO_FIXED(35), &s, &c);
-    transform_identity(&light.transform);
-    transform_rotate_y(&light.transform, -s, c);
-    transform_rotate_x(&light.transform, -s, c);
+    sr_3d_transform_identity(&light.transform);
+    sr_3d_transform_rotate_y(&light.transform, -s, c);
+    sr_3d_transform_rotate_x(&light.transform, -s, c);
 
-    z_buffer_clear(teapot_z_buffer);
+    sr_3d_z_buffer_clear(teapot_z_buffer);
 
-    mesh_instance_t instance;
+    sr_3d_mesh_instance_t instance;
     instance.mesh = teapot_glazed_mesh();
     teapot_pose(ms, turn, &instance.model);
 
     teapot_save_scissor(backbuffer);
     teapot_scissor(backbuffer);
-    prepare_meshes(teapot_triangles, backbuffer, teapot_z_buffer, &teapot_camera, &light, &instance, 1, run);
+    sr_3d_prepare_meshes(teapot_triangles, backbuffer, teapot_z_buffer, &teapot_camera, &light, &instance, 1, run);
     teapot_restore_scissor(backbuffer);
 }
 
@@ -242,7 +242,7 @@ void test_3d_teapot_draw(sr_backbuffer_t* backbuffer, sr_run_parallel_t run)
     const sr_pixel_argb_t bottom = 0xff24547e;
     sr_fill_rect_multi_color(backbuffer, SR_CLIP_CHECKED_NONE, teapot_viewport[0], teapot_viewport[1], teapot_viewport[2], teapot_viewport[3], top, top, bottom, bottom);
 
-    draw_triangle_list(teapot_triangles, backbuffer, run);
+    sr_3d_draw_triangle_list(teapot_triangles, backbuffer, run);
     teapot_restore_scissor(backbuffer);
 }
 

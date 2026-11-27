@@ -12,11 +12,11 @@ and use those hashes:
 |---|---|
 | `regression.sh` | Checks that every scene draws exactly what it did (macOS, Linux). |
 | `regression.bat` | The same check on Windows, with clang-cl or cl. |
-| `coverage.sh` | Measures how much of `sr_backbuffer.h` and `mesh_3d.h` the frames, and the perf suite, run. |
+| `coverage.sh` | Measures how much of `sr_backbuffer.h` and `sr_3d.h` the frames, and the perf suite, run. |
 | `codegen.py` | Checks the ESP32 build's pixel loops against `codegen.txt` (any platform, after `pio run`). |
 
 Each builds the driver in several configurations (`configurations.txt`): the pixel formats,
-the ESP32's settings, `mesh_3d.h` without perspective correction, the triangle rasterisers. The
+the ESP32's settings, `sr_3d.h` without perspective correction, the triangle rasterisers. The
 golden hashes in `golden/` are the same on clang, gcc, clang-cl and cl, so a test that passes on
 one passes on every one. CI runs the regression tests on Linux and with both Windows compilers
 on every push.

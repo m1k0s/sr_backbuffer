@@ -83,7 +83,7 @@
  *  1 (the default) to dither colour gradients into 565 pixel formats with a 4x4 ordered
  *  (Bayer) pattern fixed to the screen (see sr_dither_offsets): sr_interpolate_scanline_RGB
  *  and sr_interpolate_scanline_RGBA_premult (so sr_fill_rect_multi_color's gradients), and
- *  mesh_3d.h's shaded pixels. A gradient then shows no bands where a channel steps from one
+ *  sr_3d.h's shaded pixels. A gradient then shows no bands where a channel steps from one
  *  565 value to the next, and truncation (of a blend too) no longer darkens it by half a step
  *  on average. 0 truncates. Opaque solid colours are never dithered, and SR_PIXEL_888 has
  *  nothing to dither.
@@ -123,13 +123,13 @@
 extern "C" {
 #endif
 
-// Compiler shims, not settings: what the library and mesh_3d.h ask of the compiler beyond C99,
+// Compiler shims, not settings: what the library and sr_3d.h ask of the compiler beyond C99,
 // as GCC's and clang's attributes and built-ins, or MSVC's. Each is documented with @def, as
 // Doxygen only reads one of the branches that define it.
 
 /**
  *  @def SR_ALWAYS_INLINE
- *  Forces a function inline where the compiler might not inline it, such as mesh_3d.h's
+ *  Forces a function inline where the compiler might not inline it, such as sr_3d.h's
  *  per-pixel helpers, which GCC stops inlining as the functions they are in grow: GCC's and
  *  clang's always_inline, or MSVC's __forceinline. Define it to spell it for another compiler.
  */

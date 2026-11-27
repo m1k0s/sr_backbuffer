@@ -1,4 +1,4 @@
-# lib/mesh_3d
+# lib/sr_3d
 
 Its Doxygen describes the pipeline. What a change can break:
 
@@ -11,18 +11,18 @@ Its Doxygen describes the pipeline. What a change can break:
   list order, and a split mesh keeps strip order. Keep it so (`tools/check/check.cpp` checks
   it: `3d_scene_bands1`, `3` and `8` must match).
 - A list prepared into a recording backbuffer is drawn as bands are replayed and can't be
-  prepared into again until the last band (asserted). `render_mesh` into a recording renders the
+  prepared into again until the last band (asserted). `sr_3d_draw_mesh` into a recording renders the
   whole mesh in every band its box reaches, so banded displays prepare and draw a list.
-- The bounding-box cull (`mesh_3d_culled`) and the rows recorded for it (`mesh_3d_rows`) only
+- The bounding-box cull (`sr_3d_culled`) and the rows recorded for it (`sr_3d_rows`) only
   reject what would draw nothing: any change to them must leave `regression.sh` unchanged.
 - Profiling builds prepare and draw on one thread: their counters aren't thread-safe.
 - Measured choices, each slower the other way on the ESP32: the per-pixel helpers are
-  `SR_ALWAYS_INLINE`; `interpolate_scanline_material` takes `int16_t` span bounds (GCC then makes
-  zero-overhead loops; 32-bit was 1-2% slower); unclipped meshes take a copy of the triangle loop
-  without clip checks (7%); submeshes drawn on both sides (`MESH_3D_CULL_NONE`) have loops of their
-  own (a side test in the one-sided loop was 1-2.6%); `shade_specular` isn't inlined and flat
-  triangles have loops of their own (inlining either slowed smooth geometry 2-3%). Smooth triangles
-  of one colour are found at draw time (`triangle_list_draw_triangle`), not in the triangle loop
-  (3-11% on smooth meshes' prepare). GCC's loop choices swing with small changes anywhere in a
-  scanline function (`tools/check/codegen.py` names the loop that moved): time a hot-loop change on
-  the device.
+  `SR_ALWAYS_INLINE`; `sr_3d_interpolate_scanline_material` takes `int16_t` span bounds (GCC then
+  makes zero-overhead loops; 32-bit was 1-2% slower); unclipped meshes take a copy of the triangle
+  loop without clip checks (7%); submeshes drawn on both sides (`SR_3D_CULL_NONE`) have loops of
+  their own (a side test in the one-sided loop was 1-2.6%); `sr_3d_shade_specular` isn't inlined and
+  flat triangles have loops of their own (inlining either slowed smooth geometry 2-3%). Smooth
+  triangles of one colour are found at draw time (`sr_3d_triangle_list_draw_triangle`), not in the
+  triangle loop (3-11% on smooth meshes' prepare). GCC's loop choices swing with small changes
+  anywhere in a scanline function (`tools/check/codegen.py` names the loop that moved): time a
+  hot-loop change on the device.

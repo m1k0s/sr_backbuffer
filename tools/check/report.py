@@ -1,5 +1,5 @@
 # Merges the lcov files coverage.sh writes (one per configuration) and prints, for
-# sr_backbuffer.h and mesh_3d.h, the lines that run in some configuration, the functions
+# sr_backbuffer.h and sr_3d.h, the lines that run in some configuration, the functions
 # that run in none and the stretches of two lines or more that run in none inside the rest.
 #
 #   python3 report.py <repo> <lcov file> ...

@@ -18,9 +18,9 @@ namespace Editor
 		// The tag is dropped from the exported material's name.
 		private const string BakeVertexColorsTag = "(Bake Vertex Colors)";
 
-		// A material whose name contains this tag is exported MESH_3D_PERSPECTIVE_AFFINE: its colour
+		// A material whose name contains this tag is exported SR_3D_PERSPECTIVE_AFFINE: its colour
 		// and texture coordinate are interpolated linearly on the screen, the cheapest, which suits
-		// meshes of small triangles. Without it a material is MESH_3D_PERSPECTIVE_CORRECT, as its
+		// meshes of small triangles. Without it a material is SR_3D_PERSPECTIVE_CORRECT, as its
 		// textures bend on big triangles near the camera otherwise. Unity has no setting for it.
 		// The tag is dropped from the exported material's name.
 		private const string AffineTexturesTag = "(Affine Textures)";
@@ -203,7 +203,7 @@ namespace Editor
 			return null;
 		}
 	
-		// Unity's left-handed space to mesh_3d's right-handed one: mirror z. This undoes
+		// Unity's left-handed space to sr_3d's right-handed one: mirror z. This undoes
 		// Unity's own conversion when it imports a right-handed model, so the export matches
 		// the source model, facing the same way.
 		private static Vector3 ToRightHanded(Vector3 v)
@@ -459,7 +459,7 @@ namespace Editor
 			return "SR_FLOAT_TO_FIXED(" + (k / 4096.0).ToString("R", System.Globalization.CultureInfo.InvariantCulture) + ")";
 		}
 
-		// The mesh's bounding box (mesh_t::bounds_centre and bounds_extents), as mesh_compute_bounds()
+		// The mesh's bounding box (sr_3d_mesh_t::bounds_centre and bounds_extents), as sr_3d_mesh_compute_bounds()
 		// works it out from the positions as written: the centre rounded down between each
 		// axis's minimum and maximum, the extent from it to the maximum.
 		private static string BoundsText(IReadOnlyCollection<Vector3> vertices)
@@ -504,14 +504,14 @@ namespace Editor
 			var mesh = MeshExporter.CreateSimpleMesh(Selection.gameObjects[0].transform);
 
 			// The whole file: one function, <file name>_mesh(), which returns the mesh, with
-			// all of its data static inside it. Callers draw it with render_mesh().
+			// all of its data static inside it. Callers draw it with sr_3d_draw_mesh().
 			var functionName = CIdentifier(Path.GetFileNameWithoutExtension(fileName)) + "_mesh";
 
 			var sb = new StringBuilder();
-			sb.Append("#include \"mesh_3d.h\"\n");
+			sb.Append("#include \"sr_3d.h\"\n");
 			sb.Append("\n");
 			sb.Append("// The mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs.\n");
-			sb.Append($"const mesh_t* {functionName}(void)\n");
+			sb.Append($"const sr_3d_mesh_t* {functionName}(void)\n");
 			sb.Append("{\n");
 		
 			sb.Append("    static const sr_fixed_t positions[] PROGMEM = {\n");
@@ -531,7 +531,7 @@ namespace Editor
 			sb.Append("    static const uint16_t texcoords[] PROGMEM = {\n");
 			foreach (var v in mesh.TexCoords)
 			{
-				sb.Append($"        SR_NORMALIZED_FLOAT_TO_UINT16({v.x}), SR_NORMALIZED_FLOAT_TO_UINT16({v.y}),\n");
+				sb.Append($"        SR_3D_FLOAT_TO_TEXCOORD({v.x}), SR_3D_FLOAT_TO_TEXCOORD({v.y}),\n");
 			}
 			sb.Append("    };\n");
 		
@@ -558,7 +558,7 @@ namespace Editor
 			
 				var name = submesh.Material.Name;
 			
-				sb.Append($"    static const vertex_t {name}_strips[] PROGMEM = {{\n");
+				sb.Append($"    static const sr_3d_vertex_t {name}_strips[] PROGMEM = {{\n");
 				for (int i = 0, j = 0; i < submesh.Strips.Count;)
 				{
 					// One strip per line, wrapped every 8 vertices
@@ -631,30 +631,30 @@ namespace Editor
 				var d = material.Diffuse;
 				var s = material.Specular;
 				var textureName = material.DiffuseMap != null ?  $"&{material.DiffuseMap.Name}_backbuffer" : "NULL";
-				sb.Append($"    static const material_t {material.Name} PROGMEM = {{\n");
-				// color_t members get their own braces: GCC (-Werror=missing-braces) rejects them flattened
+				sb.Append($"    static const sr_3d_material_t {material.Name} PROGMEM = {{\n");
+				// sr_3d_color_t members get their own braces: GCC (-Werror=missing-braces) rejects them flattened
 				sb.Append($"        {{ SR_FLOAT_TO_FIXED({a.x}), SR_FLOAT_TO_FIXED({a.y}), SR_FLOAT_TO_FIXED({a.z}) }},\n");
 				sb.Append($"        {{ SR_FLOAT_TO_FIXED({d.x}), SR_FLOAT_TO_FIXED({d.y}), SR_FLOAT_TO_FIXED({d.z}) }},\n");
 				sb.Append($"        {{ SR_FLOAT_TO_FIXED({s.x}), SR_FLOAT_TO_FIXED({s.y}), SR_FLOAT_TO_FIXED({s.z}) }},\n");
 				sb.Append($"        SR_FLOAT_TO_FIXED({material.Shininess}),\n");
 				sb.Append($"        SR_FLOAT_TO_FIXED({material.Alpha}),\n");
 				sb.Append($"        {textureName},\n");
-				// depth_mode: depth test and write (MESH_3D_DEPTH_TEST_OFF / MESH_3D_DEPTH_WRITE_OFF to change it by hand)
+				// depth_mode: depth test and write (SR_3D_DEPTH_TEST_OFF / SR_3D_DEPTH_WRITE_OFF to change it by hand)
 				sb.Append("        0,\n");
-				// texture_blend: MESH_3D_TEXTURE_MODULATE (MESH_3D_TEXTURE_REPLACE to change it by hand)
+				// texture_blend: SR_3D_TEXTURE_MODULATE (SR_3D_TEXTURE_REPLACE to change it by hand)
 				sb.Append("        0,\n");
-				// texture_wrap: clamp both axes (MESH_3D_TEXTURE_REPEAT_U / MESH_3D_TEXTURE_REPEAT_V to change it by hand)
+				// texture_wrap: clamp both axes (SR_3D_TEXTURE_REPEAT_U / SR_3D_TEXTURE_REPEAT_V to change it by hand)
 				sb.Append("        0,\n");
-				// shading: lit per vertex (MESH_3D_SHADE_FLAT to change it by hand)
-				sb.Append("        MESH_3D_SHADE_SMOOTH,\n");
-				// culling: front faces only (MESH_3D_CULL_FRONT / MESH_3D_CULL_NONE to change it by hand)
-				sb.Append("        MESH_3D_CULL_BACK,\n");
+				// shading: lit per vertex (SR_3D_SHADE_FLAT to change it by hand)
+				sb.Append("        SR_3D_SHADE_SMOOTH,\n");
+				// culling: front faces only (SR_3D_CULL_FRONT / SR_3D_CULL_NONE to change it by hand)
+				sb.Append("        SR_3D_CULL_BACK,\n");
 				// perspective: corrected, unless the material's name is tagged AffineTexturesTag
-				sb.Append(material.AffineTextures ? "        MESH_3D_PERSPECTIVE_AFFINE,\n" : "        MESH_3D_PERSPECTIVE_CORRECT,\n");
+				sb.Append(material.AffineTextures ? "        SR_3D_PERSPECTIVE_AFFINE,\n" : "        SR_3D_PERSPECTIVE_CORRECT,\n");
 				sb.Append("    };\n");
 			}
 
-			sb.Append("    static const submesh_t submeshes[] PROGMEM = {\n");
+			sb.Append("    static const sr_3d_submesh_t submeshes[] PROGMEM = {\n");
 			foreach (var submesh in mesh.Submeshes)
 			{
 				var material = submesh.Material;
@@ -669,7 +669,7 @@ namespace Editor
 			}
 			sb.Append("    };\n");
 		
-			sb.Append($"    static const mesh_t {mesh.Name} PROGMEM = {{\n");
+			sb.Append($"    static const sr_3d_mesh_t {mesh.Name} PROGMEM = {{\n");
 			sb.Append("        positions, sizeof(positions) / sizeof(*positions),\n");
 			sb.Append("        normals, sizeof(normals) / sizeof(*normals),\n");
 			sb.Append("        texcoords, sizeof(texcoords) / sizeof(*texcoords),\n");

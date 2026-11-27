@@ -4,14 +4,14 @@ using System.Collections.Generic;
 namespace Editor
 {
 	/// <summary>
-	/// Turns a triangle list into triangle strips in mesh_3d's format, keeping every triangle's
+	/// Turns a triangle list into triangle strips in sr_3d's format, keeping every triangle's
 	/// winding. A strip is an ordinary triangle strip: triangle k is s[k] s[k+1] s[k+2], with
 	/// the first two swapped for odd k (s0 s1 s2, s2 s1 s3, s2 s3 s4, ...).
 	///
 	/// A strip normally leaves each triangle across the edge made of its two newest vertices.
 	/// To leave across the other free edge instead, the stripper inserts a "swap": the
 	/// triangle's oldest vertex again, before its newest one. That adds a degenerate triangle
-	/// (a repeated vertex, so zero area, which mesh_3d's back-face test always culls) and costs
+	/// (a repeated vertex, so zero area, which sr_3d's back-face test always culls) and costs
 	/// one vertex, where ending the strip and starting another would cost two plus a length.
 	///
 	/// It is greedy, but tries hard: several strategies (where to start each strip, and which
@@ -22,7 +22,7 @@ namespace Editor
 	/// </summary>
 	public static class TriangleStripper
 	{
-		// Bytes in the exported C: a vertex_t is 4 uint16_t, and each strip has a uint16_t length.
+		// Bytes in the exported C: an sr_3d_vertex_t is 4 uint16_t, and each strip has a uint16_t length.
 		private const int VertexBytes = 8;
 		private const int StripBytes = 2;
 

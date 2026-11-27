@@ -8,7 +8,7 @@
 -Iplatforms/desktop
 -Ilib/backbuffer
 -Ilib/nuklear
--Ilib/mesh_3d
+-Ilib/sr_3d
 -Ilib/fonts
 -Iexternal/Nuklear-4.13.4
 -Wno-missing-field-initializers

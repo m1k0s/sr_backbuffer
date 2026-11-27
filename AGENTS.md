@@ -23,8 +23,8 @@ same shared code behind a thin platform layer:
   is its Doxygen config; `docs/` is generated (gitignored, apart from `docs/backbuffer.webp`).
   Notes: `lib/backbuffer/AGENTS.md`.
 - `lib/nuklear/`: the Nuklear renderer. Notes: `lib/nuklear/AGENTS.md`.
-- `lib/mesh_3d/`: `mesh_3d.h`, the 3D pipeline; it depends on `sr_backbuffer.h` alone. Notes:
-  `lib/mesh_3d/AGENTS.md`.
+- `lib/sr_3d/`: `sr_3d.h`, the 3D pipeline; it depends on `sr_backbuffer.h` alone. Notes:
+  `lib/sr_3d/AGENTS.md`.
 - `lib/fonts/`: generated fonts, included by bare name (`-Ilib/fonts`); an app defines the
   `*_IMPLEMENTATION`s it uses in one file.
 - `apps/demo/`: the test app every platform builds: `app.cpp`, the scenes (`tests*.c`), the perf
@@ -41,7 +41,7 @@ same shared code behind a thin platform layer:
   banded and resized displays) and the Nuklear demo, and hashes each frame. `regression.sh`
   compares the hashes with `golden/` in six configurations (`configurations.txt`), and
   `regression.bat` does on Windows; `coverage.sh` measures how much of `sr_backbuffer.h` and
-  `mesh_3d.h` they and the perf suite run; `codegen.py` checks the ESP32 build's pixel loops
+  `sr_3d.h` they and the perf suite run; `codegen.py` checks the ESP32 build's pixel loops
   against `codegen.txt`. The `.sh` scripts run on macOS or Linux.
 - `tools/icons/make_icons.py`: makes the Linux and Windows icons from the Mac's; rerun it when
   that changes.
@@ -118,7 +118,7 @@ Shared code never includes platform headers (`<Cocoa/Cocoa.h>`, `<X11/Xlib.h>`, 
 - 4-space indent, LF, UTF-8, trailing newline (`.editorconfig`; batch files are CRLF). Allman
   braces. `snake_case`; library symbols `sr_`/`SR_`, types end in `_t`.
 - Single headers: `#define X_IMPLEMENTATION` in **exactly one** file (`sr_backbuffer_implementation.c`,
-  `tests_3d.c` for `mesh_3d.h`, `fonts.c`). A second definition is a recurring bug.
+  `tests_3d.c` for `sr_3d.h`, `fonts.c`). A second definition is a recurring bug.
 - Fixed-width types and `bool`, never plain `short`, `int`, `long` or `unsigned` (`long` is 32
   bits on Xtensa and Windows). Locals and loop counters are 32-bit even when the value is
   smaller (both cores are 32-bit; narrower costs extensions and wraps sooner); 8- and 16-bit
@@ -140,11 +140,11 @@ Shared code never includes platform headers (`<Cocoa/Cocoa.h>`, `<X11/Xlib.h>`, 
 - Library memory goes through the caller's `sr_allocator_t`, never malloc/free. `assert` for
   preconditions; `snprintf`, not `sprintf`.
 - Build switches (`#ifndef X` / `#define X default`) go in the configuration block at the top of
-  `sr_backbuffer.h` or `mesh_3d.h`, each with a Doxygen comment giving its default. Constants not
+  `sr_backbuffer.h` or `sr_3d.h`, each with a Doxygen comment giving its default. Constants not
   meant to be set from outside stay plain `#define`s by their code; the compiler shims are
   together in `sr_backbuffer.h`.
 - `SR_UNUSED(x)`, never `(void)x;`.
-- Public API in `sr_backbuffer.h`, `mesh_3d.h`, `app.h` and `platform.h` has Doxygen comments
+- Public API in `sr_backbuffer.h`, `sr_3d.h`, `app.h` and `platform.h` has Doxygen comments
   (`///<` for members); `@param` names must match (clang checks). Every public `#define` needs
   its own comment. A macro defined in several `#if` branches is documented once, with `@def`,
   before the `#if`. Keep the docs in step with behaviour.

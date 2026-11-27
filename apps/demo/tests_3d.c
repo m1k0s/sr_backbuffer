@@ -1,16 +1,16 @@
-#include "mesh_3d.h"
+#include "sr_3d.h"
 
-extern const mesh_t* cube_mesh(void);
-extern const mesh_t* buckyball_mesh(void);
-extern const mesh_t* crash_mesh(void);
+extern const sr_3d_mesh_t* cube_mesh(void);
+extern const sr_3d_mesh_t* buckyball_mesh(void);
+extern const sr_3d_mesh_t* crash_mesh(void);
 
 void test_3d(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy)
 {
     assert(backbuffer != NULL);
 
-    static camera_t camera = { 0 };
+    static sr_3d_camera_t camera = { 0 };
 
-    static z_buffer_t* z_buffer = NULL;
+    static sr_3d_z_buffer_t* z_buffer = NULL;
 
     // The eye is 3 units back from the meshes
     const sr_fixed_t eye_z = SR_FIXED_1 * 3;
@@ -19,14 +19,14 @@ void test_3d(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_f
     if (z_buffer == NULL || z_buffer->width != backbuffer->width || z_buffer->height != backbuffer->height)
     {
         // One z-buffer shared by every mesh in the scene, sized to the backbuffer
-        if (z_buffer != NULL) { z_buffer_destroy(z_buffer); }
-        z_buffer = z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->allocator);
+        if (z_buffer != NULL) { sr_3d_z_buffer_destroy(z_buffer); }
+        z_buffer = sr_3d_z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->allocator);
         assert(z_buffer != NULL);
 
         // Prepare the camera details
         camera.half_width = SR_INT32_TO_FIXED(backbuffer->width) >> 1;
         camera.half_height = SR_INT32_TO_FIXED(backbuffer->height) >> 1;
-        perspective_projection_init(
+        sr_3d_perspective_init(
             &camera.projection,
             // A wide lens, which keeps all three meshes in view from 3 units away
             SR_FLOAT_TO_FIXED(87.86f),
@@ -42,42 +42,42 @@ void test_3d(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_f
     const sr_fixed_t eye_y = SR_FIXED_DIV(oy, SR_FIXED_DIV(camera.half_height, eye_z));
 
     // The camera only moves.
-    transform_identity(&camera.transform);
-    transform_translate(&camera.transform, eye_x, eye_y, eye_z);
+    sr_3d_transform_identity(&camera.transform);
+    sr_3d_transform_translate(&camera.transform, eye_x, eye_y, eye_z);
 
     // A white light from above, to the right and in front: turned 26.5 degrees to the right
     // of +z, then 42 up.
-    light_t light;
+    sr_3d_light_t light;
     light.color.r = SR_FIXED_1;
     light.color.g = SR_FIXED_1;
     light.color.b = SR_FIXED_1;
     sr_fixed_t s, c;
-    transform_identity(&light.transform);
+    sr_3d_transform_identity(&light.transform);
     sr_maths_trig(SR_FLOAT_TO_FIXED(26.5f), &s, &c);
-    transform_rotate_y(&light.transform, s, c);
+    sr_3d_transform_rotate_y(&light.transform, s, c);
     sr_maths_trig(SR_INT32_TO_FIXED(42), &s, &c);
-    transform_rotate_x(&light.transform, -s, c);
+    sr_3d_transform_rotate_x(&light.transform, -s, c);
 
-    z_buffer_clear(z_buffer);
+    sr_3d_z_buffer_clear(z_buffer);
 
     // Each mesh spins about its own y axis (clockwise from above), at its place in the row.
-    transform_t model;
+    sr_3d_transform_t model;
 
-    transform_identity(&model);
-    transform_translate(&model, SR_FIXED_1 * 3, 0, 0);
-    transform_rotate_y(&model, -sina, cosa);
-    render_mesh(backbuffer, z_buffer, &camera, &light, buckyball_mesh(), &model);
+    sr_3d_transform_identity(&model);
+    sr_3d_transform_translate(&model, SR_FIXED_1 * 3, 0, 0);
+    sr_3d_transform_rotate_y(&model, -sina, cosa);
+    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, buckyball_mesh(), &model);
 
-    transform_identity(&model);
-    transform_translate(&model, -SR_FIXED_1 * 3, 0, 0);
-    transform_rotate_y(&model, -sina, cosa);
-    render_mesh(backbuffer, z_buffer, &camera, &light, cube_mesh(), &model);
+    sr_3d_transform_identity(&model);
+    sr_3d_transform_translate(&model, -SR_FIXED_1 * 3, 0, 0);
+    sr_3d_transform_rotate_y(&model, -sina, cosa);
+    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, cube_mesh(), &model);
 
-    transform_identity(&model);
-    transform_translate(&model, 0, -SR_FIXED_1, SR_FIXED_1);
-    transform_rotate_y(&model, -sina, cosa);
-    render_mesh(backbuffer, z_buffer, &camera, &light, crash_mesh(), &model);
+    sr_3d_transform_identity(&model);
+    sr_3d_transform_translate(&model, 0, -SR_FIXED_1, SR_FIXED_1);
+    sr_3d_transform_rotate_y(&model, -sina, cosa);
+    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, crash_mesh(), &model);
 }
 
-#define MESH_3D_IMPLEMENTATION
-#include "mesh_3d.h"
+#define SR_3D_IMPLEMENTATION
+#include "sr_3d.h"

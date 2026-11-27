@@ -31,7 +31,7 @@
 #include "proggy_clean_8pt_7b.h"
 #include "gear.xbm"
 #include "tests.h"
-#include "mesh_3d.h"
+#include "sr_3d.h"
 #include "tests_nuklear.h"
 
 static void* allocate(sr_handle_t data, size_t size)
@@ -103,7 +103,7 @@ static const scene_t scene_list[] =
     { "3d_edge_cases", [](const frame_t* f) { test_3d_edge_cases(f->bb, f->s, f->c, f->ox, f->oy); }, false },
     { "nuklear_strokes", [](const frame_t* f) { test_nuklear_strokes(f->bb, f->ox, f->oy); }, false },
     { "nuklear_scissor", [](const frame_t* f) { test_nuklear_scissor(f->bb, f->ox, f->oy); }, false },
-    // The teapot on threads, which splits its prepare (see prepare_meshes), at either size.
+    // The teapot on threads, which splits its prepare (see sr_3d_prepare_meshes), at either size.
     { "3d_teapot_threads", [](const frame_t* f)
         {
             test_3d_teapot_prepare(f->bb, (uint32_t)f->degrees * 100u, NULL, ((f->degrees / 15) & 1) != 0, f->ox, f->oy, 2, &platform_run_parallel);
@@ -304,7 +304,7 @@ template <typename Create, typename Destroy> static void check_allocation_failur
     }
 }
 
-extern "C" const mesh_t* cube_mesh(void);
+extern "C" const sr_3d_mesh_t* cube_mesh(void);
 
 static int32_t waits;
 
@@ -380,8 +380,8 @@ static void library_checks(void)
     check_allocation_failures("sr_pixmap_create", [&] { return sr_pixmap_create(40, 30, NULL, f, f); }, destroy_backbuffer);
     check_allocation_failures("sr_display_create", [&] { return sr_display_create(64, 48, 0, f, NULL, &ignore_send, NULL, f); }, destroy_display);
     check_allocation_failures("sr_display_create, banded", [&] { return sr_display_create(64, 48, 16, f, NULL, &ignore_send, NULL, f); }, destroy_display);
-    check_allocation_failures("z_buffer_create", [&] { return z_buffer_create(64, 48, f); }, [](z_buffer_t* z_buffer) { z_buffer_destroy(z_buffer); });
-    check_allocation_failures("triangle_list_create", [&] { return triangle_list_create(f, 2); }, [](triangle_list_t* list) { triangle_list_destroy(list); });
+    check_allocation_failures("sr_3d_z_buffer_create", [&] { return sr_3d_z_buffer_create(64, 48, f); }, [](sr_3d_z_buffer_t* z_buffer) { sr_3d_z_buffer_destroy(z_buffer); });
+    check_allocation_failures("sr_3d_triangle_list_create", [&] { return sr_3d_triangle_list_create(f, 2); }, [](sr_3d_triangle_list_t* list) { sr_3d_triangle_list_destroy(list); });
 
     // Displays grown with each of the resize's allocations failing in turn: each failure
     // leaves the display as it was, still drawing and presenting.
@@ -439,42 +439,42 @@ static void library_checks(void)
         check.failed = true;
     }
 
-    // prepare_meshes and drawing the list with each of their allocations failing in turn:
+    // sr_3d_prepare_meshes and drawing the list with each of their allocations failing in turn:
     // they draw what fits, and destroying the list frees everything.
     sr_backbuffer_t* target = sr_pixmap_create(64, 48, NULL, a, a);
-    z_buffer_t* z_buffer = z_buffer_create(64, 48, a);
-    camera_t camera;
+    sr_3d_z_buffer_t* z_buffer = sr_3d_z_buffer_create(64, 48, a);
+    sr_3d_camera_t camera;
     camera.half_width = SR_INT32_TO_FIXED(32);
     camera.half_height = SR_INT32_TO_FIXED(24);
-    perspective_projection_init(&camera.projection, SR_INT32_TO_FIXED(60), SR_FIXED_DIV(camera.half_width, camera.half_height), SR_FIXED_1 / 2, SR_INT32_TO_FIXED(100));
-    transform_identity(&camera.transform);
-    transform_translate(&camera.transform, 0, 0, SR_INT32_TO_FIXED(5));
-    light_t light;
+    sr_3d_perspective_init(&camera.projection, SR_INT32_TO_FIXED(60), SR_FIXED_DIV(camera.half_width, camera.half_height), SR_FIXED_1 / 2, SR_INT32_TO_FIXED(100));
+    sr_3d_transform_identity(&camera.transform);
+    sr_3d_transform_translate(&camera.transform, 0, 0, SR_INT32_TO_FIXED(5));
+    sr_3d_light_t light;
     light.color.r = light.color.g = light.color.b = SR_FIXED_1;
-    transform_identity(&light.transform);
-    mesh_instance_t instances[3];
+    sr_3d_transform_identity(&light.transform);
+    sr_3d_mesh_instance_t instances[3];
     for (int32_t i = 0; i < 3; ++i)
     {
         instances[i].mesh = cube_mesh();
-        transform_identity(&instances[i].model);
-        transform_translate(&instances[i].model, SR_INT32_TO_FIXED(i - 1), 0, 0);
-        transform_rotate_y(&instances[i].model, SR_FLOAT_TO_FIXED(0.5f), SR_FLOAT_TO_FIXED(0.866f));
+        sr_3d_transform_identity(&instances[i].model);
+        sr_3d_transform_translate(&instances[i].model, SR_INT32_TO_FIXED(i - 1), 0, 0);
+        sr_3d_transform_rotate_y(&instances[i].model, SR_FLOAT_TO_FIXED(0.5f), SR_FLOAT_TO_FIXED(0.866f));
     }
     for (int32_t allocation = 0;; ++allocation)
     {
         failing.countdown = INT32_MAX;
         failing.live = 0;
-        triangle_list_t* list = triangle_list_create(f, 2);
+        sr_3d_triangle_list_t* list = sr_3d_triangle_list_create(f, 2);
         failing.countdown = allocation;
-        z_buffer_clear(z_buffer);
-        prepare_meshes(list, target, z_buffer, &camera, &light, instances, 3, &platform_run_parallel);
-        draw_triangle_list(list, target, &platform_run_parallel);
+        sr_3d_z_buffer_clear(z_buffer);
+        sr_3d_prepare_meshes(list, target, z_buffer, &camera, &light, instances, 3, &platform_run_parallel);
+        sr_3d_draw_triangle_list(list, target, &platform_run_parallel);
         const bool failed = allocation_failed();
-        triangle_list_destroy(list);
-        if (failing.live != 0) { fail("prepare_meshes", allocation); }
+        sr_3d_triangle_list_destroy(list);
+        if (failing.live != 0) { fail("sr_3d_prepare_meshes", allocation); }
         if (!failed) { break; }
     }
-    z_buffer_destroy(z_buffer);
+    sr_3d_z_buffer_destroy(z_buffer);
     sr_backbuffer_destroy(target);
 }
 

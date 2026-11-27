@@ -30,7 +30,7 @@
 
 ## The perf suite (`tests_perf.c`)
 
-One line per result to `platform_log`. With `-DMESH_3D_PROFILE=1` it also times each stage of
+One line per result to `platform_log`. With `-DSR_3D_PROFILE=1` it also times each stage of
 `test_3d` and `test_3d_scene`; each stage's line is cumulative, so a stage's own cost is the
-difference from the line before. `-DMESH_3D_PROFILE_COUNTERS=1` counts work but slows a frame,
-so time with `MESH_3D_PROFILE` alone. On a banded display it runs only the Nuklear part.
+difference from the line before. `-DSR_3D_PROFILE_COUNTERS=1` counts work but slows a frame,
+so time with `SR_3D_PROFILE` alone. On a banded display it runs only the Nuklear part.

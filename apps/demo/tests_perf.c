@@ -1,6 +1,6 @@
 #include "tests.h"
 #include "platform.h"
-#include "mesh_3d.h"
+#include "sr_3d.h"
 #include "proggy_clean_8pt_7b.h"
 #include "free_mono_9pt_7b.h"
 #include "minogram_6x10.h"
@@ -359,9 +359,9 @@ static void perf_op_3d_scene(sr_backbuffer_t* backbuffer, uint16_t i) { SR_UNUSE
 // The part of test_3d_scene that draws nothing, which can overlap the last frame being sent.
 static void perf_op_3d_scene_prepare(sr_backbuffer_t* backbuffer, uint16_t i) { SR_UNUSED(i); test_3d_scene_prepare(backbuffer, perf_sina, perf_cosa, 0, 0, 1, NULL); }
 
-static z_buffer_t* perf_z_buffer;
+static sr_3d_z_buffer_t* perf_z_buffer;
 
-// Geometry throughput: prepare_mesh alone (transforming, culling, lighting and assembling
+// Geometry throughput: sr_3d_prepare_mesh alone (transforming, culling, lighting and assembling
 // the vertices, and copying each front-facing triangle into a triangle list), with nothing
 // drawn. The mesh is a grid of PERF_GRID x PERF_GRID quads, a strip per row, facing a camera
 // at the origin from 4 units away and filling about half the screen's height: every triangle
@@ -379,20 +379,20 @@ typedef struct
     sr_fixed_t positions[PERF_GRID_POSITIONS * 3];
     sr_fixed_t normals[PERF_GRID_POSITIONS * 3];
     uint16_t texcoords[PERF_GRID_POSITIONS * 2];
-    vertex_t strips[PERF_GRID_STRIP_VERTICES];
+    sr_3d_vertex_t strips[PERF_GRID_STRIP_VERTICES];
     uint16_t strip_lengths[PERF_GRID];
 } perf_grid_t;
 
 static perf_grid_t* perf_grid;
 static const uint8_t perf_grid_colors[4] = { 200, 180, 160, 255 };
-static submesh_t perf_grid_submesh;
-static mesh_t perf_grid_mesh;
-static material_t perf_grid_material;
+static sr_3d_submesh_t perf_grid_submesh;
+static sr_3d_mesh_t perf_grid_mesh;
+static sr_3d_material_t perf_grid_material;
 static sr_backbuffer_t* perf_grid_texture;
-static triangle_list_t* perf_grid_triangles;
-static camera_t perf_grid_camera;
-static transform_t perf_grid_model;
-static light_t perf_grid_light;
+static sr_3d_triangle_list_t* perf_grid_triangles;
+static sr_3d_camera_t perf_grid_camera;
+static sr_3d_transform_t perf_grid_model;
+static sr_3d_light_t perf_grid_light;
 
 // Builds the grid, its texture and triangle list, and the camera (once), or returns false.
 static bool perf_grid_initialize(sr_backbuffer_t* backbuffer)
@@ -404,7 +404,7 @@ static bool perf_grid_initialize(sr_backbuffer_t* backbuffer)
     sr_fixed_t* perf_grid_positions = perf_grid->positions;
     sr_fixed_t* perf_grid_normals = perf_grid->normals;
     uint16_t* perf_grid_texcoords = perf_grid->texcoords;
-    vertex_t* perf_grid_strips = perf_grid->strips;
+    sr_3d_vertex_t* perf_grid_strips = perf_grid->strips;
     uint16_t* perf_grid_strip_lengths = perf_grid->strip_lengths;
 
     for (int32_t row = 0; row <= PERF_GRID; ++row)
@@ -425,7 +425,7 @@ static bool perf_grid_initialize(sr_backbuffer_t* backbuffer)
     }
     // Each row's strip goes top, bottom, top, bottom across the columns: the first triangle
     // (top left, bottom left, top right) winds counter-clockwise seen from +z.
-    vertex_t* v = perf_grid_strips;
+    sr_3d_vertex_t* v = perf_grid_strips;
     for (int32_t row = 0; row < PERF_GRID; ++row)
     {
         for (int32_t column = 0; column <= PERF_GRID; ++column)
@@ -457,47 +457,47 @@ static bool perf_grid_initialize(sr_backbuffer_t* backbuffer)
     perf_grid_mesh.colors_count = sizeof(perf_grid_colors) / sizeof(*perf_grid_colors);
     perf_grid_mesh.submeshes = &perf_grid_submesh;
     perf_grid_mesh.submeshes_count = 1;
-    mesh_compute_bounds(&perf_grid_mesh);
+    sr_3d_mesh_compute_bounds(&perf_grid_mesh);
 
     perf_grid_texture = sr_pixmap_create(16, 16, NULL, backbuffer->allocator, backbuffer->allocator);
     if (perf_grid_texture == NULL) { return false; }
     sr_clear(perf_grid_texture, sr_pack_pixel(180, 140, 90));
 
-    transform_identity(&perf_grid_camera.transform);
+    sr_3d_transform_identity(&perf_grid_camera.transform);
     perf_grid_camera.half_width = SR_INT32_TO_FIXED(backbuffer->width) >> 1;
     perf_grid_camera.half_height = SR_INT32_TO_FIXED(backbuffer->height) >> 1;
-    perspective_projection_init(&perf_grid_camera.projection, SR_FLOAT_TO_FIXED(50.0f), SR_FIXED_DIV(perf_grid_camera.half_width, perf_grid_camera.half_height), SR_FLOAT_TO_FIXED(0.3f), SR_FLOAT_TO_FIXED(30.0f));
+    sr_3d_perspective_init(&perf_grid_camera.projection, SR_FLOAT_TO_FIXED(50.0f), SR_FIXED_DIV(perf_grid_camera.half_width, perf_grid_camera.half_height), SR_FLOAT_TO_FIXED(0.3f), SR_FLOAT_TO_FIXED(30.0f));
 
     // test_3d_scene's sunlight: turned 48.5 degrees to the left of +z, then 53 up.
     perf_grid_light.color.r = SR_FIXED_1;
     perf_grid_light.color.g = SR_FIXED_1;
     perf_grid_light.color.b = SR_FIXED_1;
     sr_fixed_t s, c;
-    transform_identity(&perf_grid_light.transform);
+    sr_3d_transform_identity(&perf_grid_light.transform);
     sr_maths_trig(SR_FLOAT_TO_FIXED(48.5f), &s, &c);
-    transform_rotate_y(&perf_grid_light.transform, -s, c);
+    sr_3d_transform_rotate_y(&perf_grid_light.transform, -s, c);
     sr_maths_trig(SR_INT32_TO_FIXED(53), &s, &c);
-    transform_rotate_x(&perf_grid_light.transform, -s, c);
+    sr_3d_transform_rotate_x(&perf_grid_light.transform, -s, c);
 
-    perf_grid_triangles = triangle_list_create(backbuffer->allocator, 1);
+    perf_grid_triangles = sr_3d_triangle_list_create(backbuffer->allocator, 1);
     return perf_grid_triangles != NULL;
 }
 
 static void perf_op_geometry(sr_backbuffer_t* backbuffer, uint16_t i)
 {
     SR_UNUSED(i);
-    triangle_list_clear(perf_grid_triangles);
-    prepare_mesh(perf_grid_triangles, backbuffer, perf_z_buffer, &perf_grid_camera, &perf_grid_light, &perf_grid_mesh, &perf_grid_model);
+    sr_3d_triangle_list_clear(perf_grid_triangles);
+    sr_3d_prepare_mesh(perf_grid_triangles, backbuffer, perf_z_buffer, &perf_grid_camera, &perf_grid_light, &perf_grid_mesh, &perf_grid_model);
 }
 
 // Times preparing the grid with a material: lit (untextured), lit and textured, or unlit
-// (MESH_3D_TEXTURE_REPLACE), with a specular term or not, smooth or flat; and facing the
+// (SR_3D_TEXTURE_REPLACE), with a specular term or not, smooth or flat; and facing the
 // camera or turned away from it.
 static void perf_geometry(sr_backbuffer_t* backbuffer, const char* name, bool textured, bool lit, bool specular, bool flat, bool facing)
 {
     const sr_fixed_t ambient = SR_FLOAT_TO_FIXED(0.4f);
     const sr_fixed_t shine = specular ? SR_FLOAT_TO_FIXED(0.5f) : 0;
-    material_t material = {
+    sr_3d_material_t material = {
         { ambient, ambient, ambient },
         { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 },
         { shine, shine, shine },
@@ -505,21 +505,21 @@ static void perf_geometry(sr_backbuffer_t* backbuffer, const char* name, bool te
         SR_FIXED_1,
         textured ? perf_grid_texture : NULL,
         0,
-        lit ? MESH_3D_TEXTURE_MODULATE : MESH_3D_TEXTURE_REPLACE,
+        lit ? SR_3D_TEXTURE_MODULATE : SR_3D_TEXTURE_REPLACE,
         0,
-        flat ? MESH_3D_SHADE_FLAT : MESH_3D_SHADE_SMOOTH,
-        MESH_3D_CULL_BACK,
-        MESH_3D_PERSPECTIVE_AFFINE
+        flat ? SR_3D_SHADE_FLAT : SR_3D_SHADE_SMOOTH,
+        SR_3D_CULL_BACK,
+        SR_3D_PERSPECTIVE_AFFINE
     };
     perf_grid_material = material;
 
-    transform_identity(&perf_grid_model);
-    transform_translate(&perf_grid_model, 0, 0, SR_FLOAT_TO_FIXED(-4.0f));
+    sr_3d_transform_identity(&perf_grid_model);
+    sr_3d_transform_translate(&perf_grid_model, 0, 0, SR_FLOAT_TO_FIXED(-4.0f));
     if (!facing)
     {
         sr_fixed_t s, c;
         sr_maths_trig(SR_INT32_TO_FIXED(180), &s, &c);
-        transform_rotate_y(&perf_grid_model, s, c);
+        sr_3d_transform_rotate_y(&perf_grid_model, s, c);
     }
 
     const uint64_t ns = perf_run(backbuffer, name, &perf_op_geometry, 1);
@@ -535,14 +535,14 @@ static void perf_op_z_buffer_clear(sr_backbuffer_t* backbuffer, uint16_t i)
 {
     SR_UNUSED(backbuffer);
     SR_UNUSED(i);
-    z_buffer_clear(perf_z_buffer);
+    sr_3d_z_buffer_clear(perf_z_buffer);
 }
 
 static void perf_op_z_buffer_memset(sr_backbuffer_t* backbuffer, uint16_t i)
 {
     SR_UNUSED(backbuffer);
     SR_UNUSED(i);
-    memset(perf_z_buffer->depth, 0, sizeof(depth_t) * perf_z_buffer->width * perf_z_buffer->height);
+    memset(perf_z_buffer->depth, 0, sizeof(sr_3d_depth_t) * perf_z_buffer->width * perf_z_buffer->height);
 }
 
 // What a z-buffer clear costs on its own (test_3d and test_3d_scene do one each): the lazy
@@ -552,11 +552,11 @@ static void perf_z_buffer_clear(sr_backbuffer_t* backbuffer)
 {
     if (perf_z_buffer == NULL)
     {
-        perf_z_buffer = z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->allocator);
+        perf_z_buffer = sr_3d_z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->allocator);
     }
     if (perf_z_buffer != NULL)
     {
-        perf_run(backbuffer, "3d z_buffer_clear", &perf_op_z_buffer_clear, 1);
+        perf_run(backbuffer, "3d sr_3d_z_buffer_clear", &perf_op_z_buffer_clear, 1);
         perf_run(backbuffer, "3d z_buffer memset", &perf_op_z_buffer_memset, 1);
     }
 }
@@ -573,41 +573,41 @@ static void perf_geometries(sr_backbuffer_t* backbuffer)
     perf_geometry(backbuffer, "3d geometry facing away", false, true, false, false, false);
 }
 
-// Where a 3D scene's time goes (MESH_3D_PROFILE builds): each stage of render_mesh in
+// Where a 3D scene's time goes (SR_3D_PROFILE builds): each stage of sr_3d_draw_mesh in
 // turn, the scene's z-buffer clear and 2D drawing included in every one, and the pixels
-// the depth stage passes. And what one frame of it draws (MESH_3D_PROFILE_COUNTERS builds).
+// the depth stage passes. And what one frame of it draws (SR_3D_PROFILE_COUNTERS builds).
 static void perf_3d_breakdown(sr_backbuffer_t* backbuffer, const char* name, void (*op)(sr_backbuffer_t*, uint16_t))
 {
     SR_UNUSED(backbuffer);
     SR_UNUSED(name);
     SR_UNUSED(op);
-#if MESH_3D_PROFILE
-    static const struct { mesh_3d_profile_stage_t stage; const char* name; } stages[] = {
-        { mesh_3d_profile_transform, "to transform" },
-        { mesh_3d_profile_assemble, "to cull+light" },
-        { mesh_3d_profile_rasterize, "to rasterize" },
-        { mesh_3d_profile_depth, "to depth test" },
-        { mesh_3d_profile_full, "to write pixels" },
+#if SR_3D_PROFILE
+    static const struct { sr_3d_profile_stage_t stage; const char* name; } stages[] = {
+        { sr_3d_profile_transform, "to transform" },
+        { sr_3d_profile_assemble, "to cull+light" },
+        { sr_3d_profile_rasterize, "to rasterize" },
+        { sr_3d_profile_depth, "to depth test" },
+        { sr_3d_profile_full, "to write pixels" },
     };
     char label[96];
     for (uint32_t i = 0; i < sizeof(stages) / sizeof(stages[0]); ++i)
     {
-        mesh_3d_profile_stage = stages[i].stage;
+        sr_3d_profile_stage = stages[i].stage;
         snprintf(label, sizeof(label), "%s %s", name, stages[i].name);
         perf_run(backbuffer, label, op, 1);
     }
 
-    mesh_3d_profile_written = 0;
-    mesh_3d_profile_stage = mesh_3d_profile_depth;
+    sr_3d_profile_written = 0;
+    sr_3d_profile_stage = sr_3d_profile_depth;
     op(backbuffer, 0);
-    mesh_3d_profile_stage = mesh_3d_profile_full;
-    perf_log("perf: %s written: %d pixels (passed depth, or had no depth test)\n", name, (int)mesh_3d_profile_written);
+    sr_3d_profile_stage = sr_3d_profile_full;
+    perf_log("perf: %s written: %d pixels (passed depth, or had no depth test)\n", name, (int)sr_3d_profile_written);
 #endif
 
-#if MESH_3D_PROFILE_COUNTERS
-    mesh_3d_profile_counters_reset();
+#if SR_3D_PROFILE_COUNTERS
+    sr_3d_profile_counters_reset();
     op(backbuffer, 0);
-    const mesh_3d_profile_counters_t* c = &mesh_3d_profile_counters;
+    const sr_3d_profile_counters_t* c = &sr_3d_profile_counters;
     perf_log("perf: %s counts: %d meshes (%d culled by their boxes, %d in view), %d triangles (%d facing, %d clipped, %d flat; %d drawn small, %d big), %d vertices (%d lit, %d specular)\n",
         name, (int)c->meshes, (int)c->meshes_culled, (int)c->meshes_in_view, (int)c->triangles, (int)c->facing, (int)c->clipped, (int)c->flat_triangles, (int)c->small_triangles, (int)c->big_triangles,
         (int)c->vertices, (int)c->lit_vertices, (int)c->specular_vertices);
@@ -615,11 +615,11 @@ static void perf_3d_breakdown(sr_backbuffer_t* backbuffer, const char* name, voi
         name, (int)c->spans, (int)c->pixels, (int)c->textured, (int)c->untested, (int)c->untouched, (int)c->segments_cleared);
 
     // Pixels by scanline function, the ones used only.
-    static const char* const kinds[MESH_3D_SCANLINE_KINDS] = { "zrgb", "zrgbuv", "zuv", "zrgb_flat", "zrgbuv_flat", "zrgbsuv", "zrgbsuv_flat" };
+    static const char* const kinds[SR_3D_SCANLINE_KINDS] = { "zrgb", "zrgbuv", "zuv", "zrgb_flat", "zrgbuv_flat", "zrgbsuv", "zrgbsuv_flat" };
     static const char* const modes[4] = { "", " no_test", " no_write", " no_depth" };
     char line[256];
     int length = snprintf(line, sizeof(line), "perf: %s pixels by scanline:", name);
-    for (int32_t kind = 0; kind < MESH_3D_SCANLINE_KINDS; ++kind)
+    for (int32_t kind = 0; kind < SR_3D_SCANLINE_KINDS; ++kind)
     {
         for (int32_t mode = 0; mode < 4; ++mode)
         {
@@ -734,32 +734,32 @@ static void perf_3d_scene_threads(sr_backbuffer_t* backbuffer)
 
 // Many instances, most of them out of view: PERF_CRATES x PERF_CRATES cubes on a grid around
 // the grid's camera (at the origin, looking down -z), which sees about a quarter of them, so
-// that rejecting meshes whole shows. Prepared with prepare_meshes, on one thread or all.
+// that rejecting meshes whole shows. Prepared with sr_3d_prepare_meshes, on one thread or all.
 #define PERF_CRATES 8
 #define PERF_CRATE_SPACING SR_INT32_TO_FIXED(3)
-extern const mesh_t* cube_mesh(void);
-static mesh_instance_t* perf_crates;
-static triangle_list_t* perf_crates_triangles;          // One band, for one thread.
-static triangle_list_t* perf_crates_triangles_threads;  // Two bands for each thread.
+extern const sr_3d_mesh_t* cube_mesh(void);
+static sr_3d_mesh_instance_t* perf_crates;
+static sr_3d_triangle_list_t* perf_crates_triangles;          // One band, for one thread.
+static sr_3d_triangle_list_t* perf_crates_triangles_threads;  // Two bands for each thread.
 static sr_run_parallel_t perf_crates_run = NULL;
 
 static bool perf_crates_initialize(sr_backbuffer_t* backbuffer)
 {
     if (perf_crates != NULL) { return true; }
     sr_allocator_t allocator = backbuffer->allocator;
-    perf_crates_triangles = triangle_list_create(allocator, 1);
-    perf_crates_triangles_threads = triangle_list_create(allocator, (uint16_t)(platform_thread_count() * 2));
+    perf_crates_triangles = sr_3d_triangle_list_create(allocator, 1);
+    perf_crates_triangles_threads = sr_3d_triangle_list_create(allocator, (uint16_t)(platform_thread_count() * 2));
     if (perf_crates_triangles == NULL || perf_crates_triangles_threads == NULL) { return false; }
-    perf_crates = (mesh_instance_t*)allocator.allocate(allocator.data, sizeof(mesh_instance_t) * PERF_CRATES * PERF_CRATES);
+    perf_crates = (sr_3d_mesh_instance_t*)allocator.allocate(allocator.data, sizeof(sr_3d_mesh_instance_t) * PERF_CRATES * PERF_CRATES);
     if (perf_crates == NULL) { return false; }
     for (int32_t row = 0; row < PERF_CRATES; ++row)
     {
         for (int32_t column = 0; column < PERF_CRATES; ++column)
         {
-            mesh_instance_t* instance = &perf_crates[row * PERF_CRATES + column];
+            sr_3d_mesh_instance_t* instance = &perf_crates[row * PERF_CRATES + column];
             instance->mesh = cube_mesh();
-            transform_identity(&instance->model);
-            transform_translate(&instance->model, (column * 2 - (PERF_CRATES - 1)) * (PERF_CRATE_SPACING / 2), SR_FLOAT_TO_FIXED(-1.5f),
+            sr_3d_transform_identity(&instance->model);
+            sr_3d_transform_translate(&instance->model, (column * 2 - (PERF_CRATES - 1)) * (PERF_CRATE_SPACING / 2), SR_FLOAT_TO_FIXED(-1.5f),
                 (row * 2 - (PERF_CRATES - 1)) * (PERF_CRATE_SPACING / 2));
         }
     }
@@ -769,17 +769,17 @@ static bool perf_crates_initialize(sr_backbuffer_t* backbuffer)
 static void perf_op_crates_prepare(sr_backbuffer_t* backbuffer, uint16_t i)
 {
     SR_UNUSED(i);
-    triangle_list_t* list = perf_crates_run != NULL ? perf_crates_triangles_threads : perf_crates_triangles;
-    triangle_list_clear(list);
-    prepare_meshes(list, backbuffer, perf_z_buffer, &perf_grid_camera, &perf_grid_light, perf_crates, PERF_CRATES * PERF_CRATES, perf_crates_run);
+    sr_3d_triangle_list_t* list = perf_crates_run != NULL ? perf_crates_triangles_threads : perf_crates_triangles;
+    sr_3d_triangle_list_clear(list);
+    sr_3d_prepare_meshes(list, backbuffer, perf_z_buffer, &perf_grid_camera, &perf_grid_light, perf_crates, PERF_CRATES * PERF_CRATES, perf_crates_run);
 }
 
 static void perf_op_crates(sr_backbuffer_t* backbuffer, uint16_t i)
 {
     sr_clear(backbuffer, SR_PIXEL_BLACK);
-    z_buffer_clear(perf_z_buffer);
+    sr_3d_z_buffer_clear(perf_z_buffer);
     perf_op_crates_prepare(backbuffer, i);
-    draw_triangle_list(perf_crates_run != NULL ? perf_crates_triangles_threads : perf_crates_triangles, backbuffer, perf_crates_run);
+    sr_3d_draw_triangle_list(perf_crates_run != NULL ? perf_crates_triangles_threads : perf_crates_triangles, backbuffer, perf_crates_run);
 }
 
 static void perf_crates_suite(sr_backbuffer_t* backbuffer)
