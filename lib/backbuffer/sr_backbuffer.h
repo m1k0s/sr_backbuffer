@@ -3631,6 +3631,8 @@ static void sr_draw_pixel_clip(sr_backbuffer_t* backbuffer, uint16_t checked, in
 
 void sr_draw_pixel(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, sr_pixel_t color)
 {
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+
     if (backbuffer->recorder != NULL)
     {
         const int16_t v[2] = { x, y };
@@ -3671,13 +3673,13 @@ static inline void sr_draw_line_horizontal_noclip(sr_backbuffer_t* backbuffer, u
 
 void sr_clear(sr_backbuffer_t* backbuffer, sr_pixel_t color)
 {
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+
     if (backbuffer->recorder != NULL)
     {
         sr_record_shape(backbuffer, sr_record_type_clear, SR_CLIP_CHECKED_ALL, backbuffer->scissor_x0, backbuffer->scissor_y0, backbuffer->scissor_x1, backbuffer->scissor_y1, color, 0, NULL);
         return;
     }
-
-    assert(backbuffer != NULL);
 
     if (sr_scissor_is_empty(backbuffer)) { return; }
 
@@ -3786,6 +3788,8 @@ static void sr_draw_line_horizontal_clip(sr_backbuffer_t* backbuffer, uint16_t c
 
 void sr_draw_line_horizontal(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, sr_pixel_t color)
 {
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+
     if (backbuffer->recorder != NULL)
     {
         const int16_t v[3] = { x0, y0, x1 };
@@ -3840,6 +3844,8 @@ static void sr_draw_line_vertical_clip(sr_backbuffer_t* backbuffer, uint16_t che
 
 void sr_draw_line_vertical(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t y1, sr_pixel_t color)
 {
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+
     if (backbuffer->recorder != NULL)
     {
         const int16_t v[3] = { x0, y0, y1 };
@@ -4284,6 +4290,8 @@ static void sr_draw_line_clip(sr_backbuffer_t* backbuffer, uint16_t checked, int
 
 void sr_draw_line(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, sr_pixel_t color)
 {
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+
     if (backbuffer->recorder != NULL)
     {
         const int16_t v[4] = { x0, y0, x1, y1 };
@@ -4296,14 +4304,14 @@ void sr_draw_line(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int
 
 void sr_draw_aa_line(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, const sr_aa_pixel_t* aa_color)
 {
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+    assert(aa_color != NULL);
+
     if (backbuffer->recorder != NULL)
     {
         sr_record_aa_line(backbuffer, checked, x0, y0, x1, y1, aa_color);
         return;
     }
-
-    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
-    assert(aa_color != NULL);
 
     int32_t dx = (int32_t)x1 - x0; if (dx < 0) { dx = -dx; }
     int32_t dy = (int32_t)y1 - y0; if (dy < 0) { dy = -dy; }
@@ -4348,13 +4356,13 @@ void sr_draw_aa_line(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, 
 
 void sr_draw_rect(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, int16_t w, int16_t h, sr_pixel_t color)
 {
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+
     if (backbuffer->recorder != NULL)
     {
         sr_record_rect(backbuffer, sr_record_type_rect, checked, x, y, w, h, 0, color);
         return;
     }
-
-    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
     if (w <= 0 || h <= 0) { return; }
 
@@ -4394,13 +4402,13 @@ void sr_draw_rect(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int1
 
 void sr_fill_rect(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, int16_t w, int16_t h, sr_pixel_t color)
 {
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+
     if (backbuffer->recorder != NULL)
     {
         sr_record_rect(backbuffer, sr_record_type_fill_rect, checked, x, y, w, h, 0, color);
         return;
     }
-
-    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
     if (w <= 0 || h <= 0) { return; }
 
@@ -4421,13 +4429,13 @@ void sr_fill_rect(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int1
 
 void sr_draw_circle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, int16_t w, int16_t h, sr_pixel_t color)
 {
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+
     if (backbuffer->recorder != NULL)
     {
         sr_record_rect(backbuffer, sr_record_type_circle, checked, x, y, w, h, 0, color);
         return;
     }
-
-    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
     if (w <= 2 || h <= 2)
     {
@@ -4593,13 +4601,13 @@ static inline void sr_fill_mirrored_rows(const sr_mirrored_rows_t* rows, int32_t
 
 void sr_fill_circle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, int16_t w, int16_t h, sr_pixel_t color)
 {
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+
     if (backbuffer->recorder != NULL)
     {
         sr_record_rect(backbuffer, sr_record_type_fill_circle, checked, x, y, w, h, 0, color);
         return;
     }
-
-    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
     if (w <= 2 || h <= 2)
     {
@@ -4689,13 +4697,13 @@ void sr_fill_circle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, in
 
 void sr_draw_rect_rounded(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, int16_t w, int16_t h, int16_t radius, sr_pixel_t color)
 {
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+
     if (backbuffer->recorder != NULL)
     {
         sr_record_rect(backbuffer, sr_record_type_rect_rounded, checked, x, y, w, h, radius, color);
         return;
     }
-
-    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
     if (w <= 0 || h <= 0) { return; }
 
@@ -4781,13 +4789,13 @@ void sr_draw_rect_rounded(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t
 
 void sr_fill_rect_rounded(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, int16_t w, int16_t h, int16_t radius, sr_pixel_t color)
 {
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+
     if (backbuffer->recorder != NULL)
     {
         sr_record_rect(backbuffer, sr_record_type_fill_rect_rounded, checked, x, y, w, h, radius, color);
         return;
     }
-
-    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
     if (w <= 0 || h <= 0) { return; }
 
@@ -4977,13 +4985,13 @@ static void sr_draw_path(sr_backbuffer_t* backbuffer, uint16_t checked, const in
 
 void sr_draw_arc(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t cx, int16_t cy, int16_t radius, sr_fixed_t a_min, sr_fixed_t a_max, sr_pixel_t color)
 {
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+
     if (backbuffer->recorder != NULL)
     {
         sr_record_arc(backbuffer, sr_record_type_arc, checked, cx, cy, radius, a_min, a_max, color);
         return;
     }
-
-    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
     if (radius <= 0) { return; }
 
@@ -4995,13 +5003,13 @@ void sr_draw_arc(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t cx, int1
 
 void sr_draw_arc_closed(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t cx, int16_t cy, int16_t radius, sr_fixed_t a_min, sr_fixed_t a_max, sr_pixel_t color)
 {
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+
     if (backbuffer->recorder != NULL)
     {
         sr_record_arc(backbuffer, sr_record_type_arc_closed, checked, cx, cy, radius, a_min, a_max, color);
         return;
     }
-
-    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
     if (radius <= 0) { return; }
 
@@ -5017,6 +5025,8 @@ void sr_draw_arc_closed(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t c
 
 void sr_draw_triangle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, sr_pixel_t color)
 {
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+
     if (backbuffer->recorder != NULL)
     {
         const int16_t v[6] = { x0, y0, x1, y1, x2, y2 };
@@ -5064,6 +5074,8 @@ static void sr_compute_bezier_step(sr_fixed_t* p, uint16_t i0, uint16_t i1, uint
 
 void sr_draw_curve(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, int16_t x3, int16_t y3, sr_pixel_t color)
 {
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+
     if (backbuffer->recorder != NULL)
     {
         // A curve stays inside the box of its control points (allowing a pixel for rounding).
@@ -5113,6 +5125,8 @@ void sr_draw_curve(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, in
 
 void sr_draw_polyline(sr_backbuffer_t* backbuffer, uint16_t checked, const int16_t* coords, uint16_t count, sr_pixel_t color)
 {
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+
     if (backbuffer->recorder != NULL)
     {
         sr_record_poly(backbuffer, sr_record_type_polyline, checked, coords, count, color);
@@ -5124,6 +5138,8 @@ void sr_draw_polyline(sr_backbuffer_t* backbuffer, uint16_t checked, const int16
 
 void sr_draw_polygon(sr_backbuffer_t* backbuffer, uint16_t checked, const int16_t* coords, uint16_t count, sr_pixel_t color)
 {
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+
     if (backbuffer->recorder != NULL)
     {
         sr_record_poly(backbuffer, sr_record_type_polygon, checked, coords, count, color);
@@ -5135,13 +5151,13 @@ void sr_draw_polygon(sr_backbuffer_t* backbuffer, uint16_t checked, const int16_
 
 void sr_fill_arc(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t cx, int16_t cy, int16_t radius, sr_fixed_t a_min, sr_fixed_t a_max, sr_pixel_t color)
 {
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+
     if (backbuffer->recorder != NULL)
     {
         sr_record_arc(backbuffer, sr_record_type_fill_arc, checked, cx, cy, radius, a_min, a_max, color);
         return;
     }
-
-    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
     if (radius <= 0) { return; }
 
@@ -5153,6 +5169,8 @@ void sr_fill_arc(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t cx, int1
 
 void sr_fill_triangle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, sr_pixel_t color)
 {
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+
     if (backbuffer->recorder != NULL)
     {
         const int16_t v[6] = { x0, y0, x1, y1, x2, y2 };
@@ -5388,13 +5406,13 @@ static SR_HOT void sr_interpolate_dda_pair(sr_backbuffer_t* backbuffer, bool cli
 
 void sr_fill_rect_multi_color(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, int16_t w, int16_t h, sr_pixel_argb_t tl, sr_pixel_argb_t tr, sr_pixel_argb_t bl, sr_pixel_argb_t br)
 {
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+
     if (backbuffer->recorder != NULL)
     {
         sr_record_multi_color(backbuffer, checked, x, y, w, h, tl, tr, bl, br);
         return;
     }
-
-    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
     if (w <= 0 || h <= 0) { return; }
 
@@ -5574,18 +5592,18 @@ static SR_HOT void sr_interpolate_triangle_plane(sr_backbuffer_t* backbuffer, bo
 
 SR_HOT void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t n, const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2, sr_interpolate_scanline_t interpolate_scanline, sr_handle_t data)
 {
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+    assert(n >= 2);
+    assert(v0 != NULL);
+    assert(v1 != NULL);
+    assert(v2 != NULL);
+
     if (backbuffer->recorder != NULL)
     {
         const sr_fixed_t* const vertices[3] = { v0, v1, v2 };
         sr_record_interpolate(backbuffer, sr_record_type_interpolate_triangle, checked, n, 3, vertices, NULL, interpolate_scanline, data);
         return;
     }
-
-    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
-    assert(n >= 2);
-    assert(v0 != NULL);
-    assert(v1 != NULL);
-    assert(v2 != NULL);
 
     if (SR_TRIANGLE_RASTERIZER == 2)
     {
@@ -5738,15 +5756,15 @@ bool sr_set_up_triangle(sr_fixed_t* triangle, uint16_t n, const sr_fixed_t* v0, 
 
 SR_HOT void sr_interpolate_set_up_triangle(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t n, const sr_fixed_t* triangle, sr_interpolate_scanline_t interpolate_scanline, sr_handle_t data)
 {
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+    assert(n >= 2);
+    assert(triangle != NULL);
+
     if (backbuffer->recorder != NULL)
     {
         sr_record_interpolate(backbuffer, sr_record_type_interpolate_set_up_triangle, checked, n, 3, NULL, triangle, interpolate_scanline, data);
         return;
     }
-
-    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
-    assert(n >= 2);
-    assert(triangle != NULL);
 
     const sr_fixed_t* v0 = triangle;
     const sr_fixed_t* v1 = triangle + n;
@@ -6072,18 +6090,18 @@ static SR_NOINLINE void sr_interpolate_polygon_large(sr_backbuffer_t* backbuffer
 
 void sr_interpolate_polygon(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t n, uint16_t count, const sr_fixed_t* const* vertices, sr_interpolate_scanline_t interpolate_scanline, sr_handle_t data)
 {
-    if (backbuffer->recorder != NULL)
-    {
-        assert(count <= SR_MAX_POLY_CORNERS);
-        sr_record_interpolate(backbuffer, sr_record_type_interpolate_polygon, checked, n, count > SR_MAX_POLY_CORNERS ? SR_MAX_POLY_CORNERS : count, vertices, NULL, interpolate_scanline, data);
-        return;
-    }
-
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
     assert(n >= 2);
     assert(vertices != NULL);
     assert(count <= SR_MAX_POLY_CORNERS);
     if (count > SR_MAX_POLY_CORNERS) { count = SR_MAX_POLY_CORNERS; }
+
+    if (backbuffer->recorder != NULL)
+    {
+        sr_record_interpolate(backbuffer, sr_record_type_interpolate_polygon, checked, n, count, vertices, NULL, interpolate_scanline, data);
+        return;
+    }
+
     if (count < 3) { return; }
 
     bool clip = (checked & SR_CLIP_CHECKED_ALL) != SR_CLIP_CHECKED_ALL;
@@ -6144,15 +6162,15 @@ void sr_interpolate_polygon(sr_backbuffer_t* backbuffer, uint16_t checked, uint1
 
 void sr_fill_polygon(sr_backbuffer_t* backbuffer, uint16_t checked, const int16_t* coords, uint16_t count, sr_pixel_t color)
 {
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+    assert(coords != NULL);
+
     if (backbuffer->recorder != NULL)
     {
         sr_record_poly(backbuffer, sr_record_type_fill_polygon, checked, coords, count, color);
         return;
     }
 
-    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
-
-    assert(coords != NULL);
     if (count < 6) { return; }
     assert(count <= SR_MAX_POLY_CORNERS << 1);
     if (count > SR_MAX_POLY_CORNERS << 1) { count = SR_MAX_POLY_CORNERS << 1; }
@@ -6646,13 +6664,13 @@ static void sr_blit_bitmap_msb(sr_backbuffer_t* backbuffer, uint16_t checked, in
 
 void sr_draw_image(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, int16_t w, int16_t h, sr_backbuffer_t* image, sr_pixel_t color)
 {
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+
     if (backbuffer->recorder != NULL)
     {
         sr_record_image(backbuffer, checked, x, y, w, h, image, color);
         return;
     }
-
-    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
     if (backbuffer == image)
     {
@@ -6891,16 +6909,15 @@ static void sr_text_draw_run(sr_backbuffer_t* backbuffer, uint16_t checked, sr_t
 void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint32_t length, const char* text, int16_t x, int16_t y, int16_t w, int16_t h, const sr_font_t* const font, sr_pixel_t color)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+    assert(font != NULL);
+    // All fonts must define the space character
+    assert(font->first <= ' ' && ' ' <= font->last);
 
     if (backbuffer->recorder != NULL)
     {
         sr_record_text(backbuffer, checked, length, text, x, y, w, h, font, color);
         return;
     }
-
-    assert(font != NULL);
-    // All fonts must define the space character
-    assert(font->first <= ' ' && ' ' <= font->last);
 
     if (length == 0) { return; }
 
