@@ -78,6 +78,3 @@ void test_3d(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_f
     sr_3d_transform_rotate_y(&model, -sina, cosa);
     sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, crash_mesh(), &model);
 }
-
-#define SR_3D_IMPLEMENTATION
-#include "sr_3d.h"

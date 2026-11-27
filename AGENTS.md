@@ -123,7 +123,7 @@ Shared code never includes platform headers (`<Cocoa/Cocoa.h>`, `<X11/Xlib.h>`, 
 - 4-space indent, LF, UTF-8, trailing newline (`.editorconfig`; batch files are CRLF). Allman
   braces. `snake_case`; library symbols `sr_`/`SR_`, types end in `_t`.
 - Single headers: `#define X_IMPLEMENTATION` in **exactly one** file (`sr_backbuffer_implementation.c`,
-  `tests_3d.c` for `sr_3d.h`, `fonts.c`). A second definition is a recurring bug.
+  `sr_3d_implementation.c`, `fonts.c`). A second definition is a recurring bug.
 - Fixed-width types and `bool`, never plain `short`, `int`, `long` or `unsigned` (`long` is 32
   bits on Xtensa and Windows). Locals and loop counters are 32-bit even when the value is
   smaller (both cores are 32-bit; narrower costs extensions and wraps sooner); 8- and 16-bit
