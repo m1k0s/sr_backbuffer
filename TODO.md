@@ -146,10 +146,7 @@ Locals and loop counters are 32-bit; 8- and 16-bit types are for storage and the
 - **TODO** (optional) Reach `sr_gradients_initialize`'s degenerate return on the exact 64-bit path: a huge triangle with a gradient too steep to fit.
 - **TODO** (optional) Reach `sr_image_scanline_clamp`'s clamping: rounding that takes U outside the image's scissor.
 - **TODO** (optional) Reach the profiler's depth-stage scanlines that don't test or don't write depth: `MESH_3D_PROFILE` profiles no material that turns either off.
-- **TODO** Remove or assert the zero-length branch of `normal_matrix_row`, unreachable as written: a zero row only reaches it in a uniform matrix, which is all zero and returns earlier.
-- **TODO** Remove or assert `sr_edge_table_scan`'s skip over rows without edges, unreachable as written: one closed polygon has an edge across every row between its parts.
-- **TODO** Remove or assert `sr_record_play`'s `sr_record_type_data` case, unreachable as written: data records are never in a band's calls.
-- **TODO** Remove or assert `sr_scissor_clip_line`'s last `else`, unreachable as written (its comment says so).
+- **DONE** The branches coverage found unreachable as written, removed or asserted: `normal_matrix_row`'s zero length (`reciprocal_sqrt64` asserts it), `sr_edge_table_scan`'s skip over rows without edges (one closed polygon has an edge across every row between its parts), `sr_scissor_clip_line`'s last `else` (the bottom case is now that `else`) and `sr_record_play`'s `sr_record_type_data` case (an assert, so the only one coverage still lists).
 - **DONE** (6b9f122) Move `mesh_3d` into its own directory under `lib/` (see 1.0).
 - **DONE** `T-Display-S3` works: `lcd_st7789.cpp`, an ST7789 driver on ESP-IDF's `esp_lcd` I80 panel IO (8-bit parallel), whole-frame, sent asynchronously by DMA in 6.9 ms at 16 MHz (20 MHz lost a byte every few seconds, 40 MHz didn't work at all).
 - **DONE** `Waveshare-S3-Touch-AMOLED` renders, banded: band pixmaps (`sr_pixmap_create_band`) and banded displays, with `LCD_BAND_ROWS` in `lcd_display.c` and the CO5300 driver sending bands by queued DMA. The 3D scene runs at about 30 fps on the original board (SH8601 panel), with 64-row bands and QSPI at 80 MHz (26 fps with 32-row bands at 40 MHz), timed with the first version, in which the app drew each band itself.

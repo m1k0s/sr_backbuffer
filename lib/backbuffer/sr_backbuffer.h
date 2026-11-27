@@ -3929,17 +3929,13 @@ static bool sr_scissor_clip_line(sr_backbuffer_t* backbuffer, uint16_t checked, 
             if (y < y_min) { new_clipcode |= SR_CLIP_CHECKED_TOP; } else if (y > y_max) { new_clipcode |= SR_CLIP_CHECKED_BOTTOM; }
             x = x_max;
         }
-        else if (clipcode & SR_CLIP_CHECKED_BOTTOM)
+        else
         {
+            // The only bit left (clipcode isn't 0).
+            assert(clipcode == SR_CLIP_CHECKED_BOTTOM);
             x = *x0 + (*x1 - *x0) * (y_max - *y0) / (*y1 - *y0);
             if (x < x_min) { new_clipcode |= SR_CLIP_CHECKED_LEFT; } else if (x > x_max) { new_clipcode |= SR_CLIP_CHECKED_RIGHT; }
             y = y_max;
-        }
-        else
-        {
-            // Unreachable; silence warning.
-            x = *x0;
-            y = *y0;
         }
 
         if (clipcode == clipcode0)
@@ -5959,7 +5955,10 @@ static SR_NOINLINE void sr_edge_table_scan(sr_backbuffer_t* backbuffer, bool cli
         {
             if (edges[active[k]].y_end < y_event) { y_event = edges[active[k]].y_end; }
         }
-        assert(y_event > y || active_count == 0);
+        // The table holds one closed polygon, whose edges cover every row from its top to
+        // its bottom without a gap (an edge's rows end where the next one's start), so some
+        // are active on every row.
+        assert(active_count > 0 && y_event > y);
 
         if (active_count == 2)
         {
@@ -6038,23 +6037,6 @@ static SR_NOINLINE void sr_edge_table_scan(sr_backbuffer_t* backbuffer, bool cli
             if (edges[active[k]].y_end > y) { active[kept++] = active[k]; }
         }
         active_count = kept;
-
-        // Skip a gap between parts of the polygon.
-        if (active_count == 0)
-        {
-            if (next == edge_count) { break; }
-            int32_t y_next = edges[order[next]].y;
-            if (y_next >= y_end) { break; }
-            if (y_next > y)
-            {
-                uint32_t rows = (uint32_t)(y_next - y);
-                for (uint32_t i = 0; i < attributes; ++i)
-                {
-                    row[i] = (sr_fixed_t)((uint32_t)row[i] + rows * (uint32_t)da_dy[i]);
-                }
-                y = y_next;
-            }
-        }
     }
 }
 
@@ -7031,6 +7013,8 @@ static void sr_record_play(sr_backbuffer_t* target, const sr_recorder_t* recorde
     switch ((sr_record_type_t)call->type)
     {
         case sr_record_type_data:
+            // Not a call: sr_recording_replay skips data records, and bands never list them.
+            assert(false);
             break;
         case sr_record_type_clear:
         {

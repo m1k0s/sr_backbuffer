@@ -2114,14 +2114,11 @@ static inline int64_t dot64(const int64_t* a, const int64_t* b)
     return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
 
-// A row of cofactors divided by the square root of length2.
+// A row of cofactors divided by the square root of length2, which normal_matrix never
+// passes as 0: an all-zero matrix returns before it, and otherwise either the longest row
+// or a row within 1/128 of the first's length, all non-zero, comes here.
 static inline void normal_matrix_row(sr_fixed_t* n, const int64_t* c, int64_t length2)
 {
-    if (length2 == 0)
-    {
-        n[0] = n[1] = n[2] = 0;
-        return;
-    }
     int32_t shift;
     const sr_fixed_t r = reciprocal_sqrt64(length2, &shift);
     n[0] = scale_by_reciprocal(c[0], r, shift);
