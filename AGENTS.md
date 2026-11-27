@@ -43,6 +43,8 @@ same shared code behind a thin platform layer:
   `regression.bat` does on Windows; `coverage.sh` measures how much of `sr_backbuffer.h` and
   `sr_3d.h` they and the perf suite run; `codegen.py` checks the ESP32 build's pixel loops
   against `codegen.txt`. The `.sh` scripts run on macOS or Linux.
+- `tools/verify.sh`: everything a commit has to pass, at the same time; `--remote` adds Linux on
+  debian and Windows in its VM, copying the working tree to folders of the checkout's own.
 - `tools/icons/make_icons.py`: makes the Linux and Windows icons from the Mac's; rerun it when
   that changes.
 - `mesh_3d_unity_exporter/`: the Unity scripts that generated the meshes. Notes in its folder:
@@ -73,9 +75,11 @@ platforms\windows\build.bat [debug|release] [flags]  # on Windows (CC=cl for MSV
   and Windows machines are shared the same way (their notes say how).
 - **Verify on every platform.** Shared code must build with Xcode Debug (-O0) and Release
   (-O3), `pio run` for every env, `build.sh debug` and `release` on Linux, and `build.bat debug`
-  and `release` on Windows with clang-cl and with cl. The Linux and Windows machines and how to
-  reach them are in their platforms' notes. `.github/workflows/build.yml` runs the same builds,
-  `regression.sh` and `coverage.sh` on every push: a new build or configuration goes there too.
+  and `release` on Windows with clang-cl and with cl. `tools/verify.sh --remote` runs all of it
+  and the regression tests, at once (~5 minutes, most of it cl). The Linux and Windows machines
+  and how to reach them are in their platforms' notes. `.github/workflows/build.yml` runs the
+  same builds, `regression.sh` and `coverage.sh` on every push: a new build or configuration
+  goes there too.
 - **Warnings are errors** everywhere, and some only show in one configuration (plain `inline`
   in C gives no linkable symbol at -O0: use `static inline`). Xcode adds `-Wdocumentation`,
   strict prototypes, 64-to-32 and enum conversion and uninitialised variables; GCC wants full
