@@ -1,11 +1,15 @@
 # tools/ci
 
 The local origin and CI server: Gitea in Docker on debian.local (`compose.yaml`, started by
-`deploy.sh`). The plan and what is still to do are in `TODO_ci.md`.
+`deploy.sh`), and runners on debian and the Windows VM. The plan and what is still to do are in
+`TODO_ci.md`.
 
 - The user owns its accounts and credentials: the admin account, SSH keys, API and runner
   tokens. Never create an account, or put a token in a file, a command line or a URL.
   `tools/ci.py` reads the user's read-only token from the macOS keychain (item `gitea-local`).
+- The Windows VM's runner is `C:\act_runner` (act_runner.exe, `config.yaml` from
+  `runner-windows.yaml`, `.runner`), started at boot as SYSTEM by the scheduled task `act_runner`:
+  no one need be logged in. After changing its config, copy it there and restart the task.
 - A job's log is on Gitea's page for its run, and on debian as
   `~/gitea/data/gitea/actions_log/<owner>/<repo>/<nn>/<task>.log.zst` (`zstd -dc`) once it ends.
 - Its data is `~/gitea/data` on debian, nowhere else: don't move it onto a network share

@@ -1,0 +1,17 @@
+# The Windows VM's runner configuration (act_runner 0.6.1), C:\act_runner\config.yaml there:
+# windows-latest jobs run on the VM itself, as SYSTEM, started at boot by the scheduled task
+# act_runner. One job at a time: a Windows job builds every configuration at once already.
+log:
+  level: info
+runner:
+  file: C:\act_runner\.runner
+  capacity: 1
+  timeout: 3h
+  labels:
+    - "windows-latest:host"
+cache:
+  enabled: true
+  dir: C:\act_runner\cache
+host:
+  # Short paths: MSVC's tools and Windows' MAX_PATH meet long ones.
+  workdir_parent: C:\actions

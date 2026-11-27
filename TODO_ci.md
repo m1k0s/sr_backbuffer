@@ -17,7 +17,7 @@ reaches it unless the user pushes.
                                      ├─ debian   (host: esp32-hw)          pio run, codegen, flash + perf
                                      ├─ win11 VM (host: windows-latest)    clang-cl, cl, regression.bat
                                      └─ Mac      (host: macos)             Xcode debug and release
- tools/ci.sh waits, prints a line per job and the tail of a failing log
+ tools/ci.py waits, prints a line per job and a failed job's output
  the user pulls from local and pushes to GitHub when they choose
 ```
 
@@ -37,11 +37,10 @@ reaches it unless the user pushes.
 ## Where Gitea runs
 
 In Docker on debian (`tools/ci/`), its data (repositories, `gitea.db`, `app.ini`, CI logs) in
-`~/gitea/data` on the home disk: not on a TrueNAS share, as SQLite over NFS can corrupt. A
-nightly `gitea dump` goes to a TrueNAS dataset, where ZFS snapshots and the UPS cover it. After
-the TrueNAS CORE to SCALE upgrade, Gitea can move to SCALE's app, restored from a dump. Every
+`~/gitea/data` on the home disk: not on a TrueNAS share, as SQLite over NFS can corrupt. Every
 branch also lives on the Mac and master on GitHub; only CI history and `wip/` branches are
-Gitea's alone. Runners never run on the TrueNAS box.
+Gitea's alone, so a backup can wait (step 8). After the TrueNAS CORE to SCALE upgrade, Gitea can
+move to SCALE's app, restored from a `gitea dump`. Runners never run on the TrueNAS box.
 
 ## GitHub
 
@@ -55,21 +54,21 @@ needs no credential) and fails if both moved; until then the user does it by han
 
 1. Gitea up (`tools/ci/compose.yaml`), a `sr_backbuffer` repository, the Mac's checkouts with
    a `local` remote over SSH. (User: Docker on debian, the admin account, the Mac's SSH key, the
-   API token sessions use, kept out of the repository.) Then the nightly dump.
+   API token sessions use, kept out of the repository.)
 2. Debian runner (`tools/ci/runner.yaml`): `ubuntu-latest` jobs in containers run Linux,
    regression, coverage, every ESP32 env and codegen. `esp32-hw:host`, for the boards, comes
    with step 6.
 3. `tools/ci.py`, with the user's read token in the keychain: done.
-4. Windows VM runner, `windows-latest:host`: Node.js on the host for `actions/checkout`; check
-   `shell: cmd` (reported rough on act's Windows host mode).
+4. Windows VM runner (`tools/ci/runner-windows.yaml`): `windows-latest` jobs on the VM itself.
 5. Mac runner, `macos:host`: the macOS job's `if: github.event_name == 'workflow_dispatch'`
    becomes "or not on github.com" (`github.server_url`).
 6. A hardware job on `esp32-hw`: flash a perf build to each board, collect `perf: begin` …
    `perf: end`, as an artifact; started by hand (`workflow_dispatch` with the env as input).
 7. AGENTS.md: "Verify on every platform" becomes: while iterating, `regression.sh` (one or two
-   configurations) and the build the change affects; before a commit, `tools/ci.sh`. The
+   configurations) and the build the change affects; before a commit, `tools/ci.py`. The
    rsync and ssh how-tos in `platforms/linux` and `platforms/windows` shrink to what a person
    needs to look at the app there.
+8. Not critical: a nightly `gitea dump` to a TrueNAS dataset (ZFS snapshots, the UPS).
 
 ## Open
 
