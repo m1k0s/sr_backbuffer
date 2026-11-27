@@ -2517,7 +2517,7 @@ const sr_3d_mesh_t* utah_teapot_mesh(void)
     static const uint8_t colors[] PROGMEM = {
         255, 255, 255, 255,
     };
-    static const sr_3d_vertex_t defaultmat_strips[] PROGMEM = {
+    static const sr_3d_vertex_t red_strips[] PROGMEM = {
         { 325, 40, 354, 0 }, { 324, 319, 347, 0 }, { 330, 323, 353, 0 }, { 326, 320, 349, 0 }, { 334, 327, 358, 0 }, { 331, 324, 355, 0 }, { 338, 330, 363, 0 }, { 335, 328, 359, 0 },
         { 341, 332, 366, 0 }, { 339, 310, 364, 0 }, { 347, 338, 374, 0 }, { 346, 337, 373, 0 }, { 490, 478, 530, 0 }, { 487, 478, 527, 0 }, { 491, 481, 531, 0 }, { 488, 479, 528, 0 },
         { 495, 484, 535, 0 }, { 489, 480, 529, 0 }, { 499, 487, 539, 0 }, { 494, 16, 534, 0 }, { 503, 491, 543, 0 }, { 498, 486, 538, 0 }, { 556, 538, 606, 0 }, { 561, 543, 611, 0 },
@@ -2757,7 +2757,7 @@ const sr_3d_mesh_t* utah_teapot_mesh(void)
         { 803, 764, 885, 0 }, { 804, 58, 886, 0 }, { 806, 766, 888, 0 }, { 804, 58, 886, 0 }, { 808, 768, 890, 0 }, { 804, 58, 886, 0 }, { 810, 770, 892, 0 }, { 804, 58, 886, 0 },
         { 812, 772, 894, 0 }, { 804, 58, 886, 0 }, { 814, 774, 896, 0 }, { 804, 58, 886, 0 }, { 816, 776, 898, 0 }, { 820, 780, 902, 0 },
     };
-    static const uint16_t defaultmat_strip_lengths[] PROGMEM = {
+    static const uint16_t red_strip_lengths[] PROGMEM = {
         61,
         59,
         61,
@@ -2809,11 +2809,11 @@ const sr_3d_mesh_t* utah_teapot_mesh(void)
         211,
         206,
     };
-    static const sr_3d_material_t defaultmat PROGMEM = {
+    static const sr_3d_material_t red PROGMEM = {
         .ambient = { SR_FLOAT_TO_FIXED(0.2), SR_FLOAT_TO_FIXED(0.2), SR_FLOAT_TO_FIXED(0.2) },
-        .diffuse = { SR_FLOAT_TO_FIXED(0.8), SR_FLOAT_TO_FIXED(0.8), SR_FLOAT_TO_FIXED(0.8) },
-        .specular = { SR_FLOAT_TO_FIXED(0), SR_FLOAT_TO_FIXED(0), SR_FLOAT_TO_FIXED(0) },
-        .shininess = SR_FLOAT_TO_FIXED(0),
+        .diffuse = { SR_FLOAT_TO_FIXED(0.8113208), SR_FLOAT_TO_FIXED(0.1492524), SR_FLOAT_TO_FIXED(0.1492524) },
+        .specular = { SR_FLOAT_TO_FIXED(0.8113208), SR_FLOAT_TO_FIXED(0.8113208), SR_FLOAT_TO_FIXED(0.8113208) },
+        .shininess = SR_FLOAT_TO_FIXED(36.224),
         .alpha = SR_FLOAT_TO_FIXED(1),
         .diffuse_map = NULL,
         .depth_mode = 0,
@@ -2825,9 +2825,9 @@ const sr_3d_mesh_t* utah_teapot_mesh(void)
     };
     static const sr_3d_submesh_t submeshes[] PROGMEM = {
         {
-            .strips = defaultmat_strips, .strips_count = sizeof(defaultmat_strips) / sizeof(*defaultmat_strips),
-            .strip_lengths = defaultmat_strip_lengths, .strip_lengths_count = sizeof(defaultmat_strip_lengths) / sizeof(*defaultmat_strip_lengths),
-            .material = &defaultmat,
+            .strips = red_strips, .strips_count = sizeof(red_strips) / sizeof(*red_strips),
+            .strip_lengths = red_strip_lengths, .strip_lengths_count = sizeof(red_strip_lengths) / sizeof(*red_strip_lengths),
+            .material = &red,
         },
     };
     static const sr_3d_mesh_t utah_teapot PROGMEM = {
