@@ -36,6 +36,17 @@ ssh -p 2222 git@debian.local
 It answers `Hi there, <user>! You've successfully authenticated...` and closes (Gitea gives no
 shell).
 
+Then verify the key, which proves you hold its private half: pushing works without it, but
+Gitea only shows commits signed with an unverified key as unverified. **Verify** beside the key
+shows a token; sign it on the Mac, putting the token in place of `<token>`:
+
+```bash
+echo -n '<token>' | ssh-keygen -Y sign -n gitea -f ~/.ssh/id_rsa
+```
+
+Paste everything it prints, from `-----BEGIN SSH SIGNATURE-----` to
+`-----END SSH SIGNATURE-----`, into the box and **Verify**. The key now shows **Verified Key**.
+
 ## 3. The repository
 
 **+ → New Repository**:

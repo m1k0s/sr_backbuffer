@@ -50,7 +50,7 @@ these values: they ask, and you do it.
 | Secret | Where | Made by | If it leaks |
 |---|---|---|---|
 | Gitea admin password | your password manager | you, on the install page | change it under **Settings → Account** |
-| The Mac's SSH key | `~/.ssh/id_rsa` on the Mac; its public half in Gitea | already there | remove the key in Gitea's **SSH / GPG Keys**, add a new one |
+| The Mac's SSH key | `~/.ssh/id_rsa` on the Mac; its public half in Gitea | already there | remove the key in Gitea's **SSH / GPG Keys**, add and verify a new one ([2_first_setup.md](2_first_setup.md)) |
 | `tools/ci.py`'s API token, repository: Read | the Mac's keychain, item `gitea-local` | you, in **Settings → Applications** | delete it there; it can only read |
 | Runner registration token | `~/gitea/.env` on debian, briefly; deleted after | you, in **Settings → Actions → Runners** | **Reset registration token** on that page; runners already registered keep working |
 | A runner's credentials | `~/gitea/runner/.runner` on debian, `C:\act_runner\.runner` on the VM | the runner, when it registers | delete the runner in **Settings → Actions → Runners** and register it again |
