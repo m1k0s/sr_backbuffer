@@ -55,8 +55,8 @@ From a checkout on the Mac:
 tools/ci/deploy.sh
 ```
 
-It creates `~/gitea` on debian, copies `compose.yaml` and `runner.yaml` there and runs
-`docker compose up -d`. Until the runner is registered ([3_linux_runner.md](3_linux_runner.md))
+It creates `~/gitea` on debian, copies `compose.yaml` and `runner.yaml` there, builds the jobs'
+image (`job-ubuntu.Dockerfile`, as `sr-ci-ubuntu`) and runs `docker compose up -d`. Until the runner is registered ([3_linux_runner.md](3_linux_runner.md))
 its container can't take jobs and may restart over and over: that is expected.
 
 The settings `compose.yaml` gives Gitea, through environment variables:
@@ -80,7 +80,8 @@ curl -s http://debian.local:3000/api/v1/version
 
 Change the image's version in `compose.yaml` (check Gitea's release notes for migrations),
 commit, and run `tools/ci/deploy.sh` again: it pulls the new image and recreates the container;
-the data stays. The same goes for the runner's image.
+the data stays. The same goes for the runner's image. The jobs' image is rebuilt from the newest
+base on every deploy.
 
 ## Moving it
 

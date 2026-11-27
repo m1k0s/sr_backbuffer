@@ -10,7 +10,9 @@ runner:
   capacity: 2
   timeout: 3h
   labels:
-    - "ubuntu-latest:docker://docker.gitea.com/runner-images:ubuntu-latest"
+    # Gitea's runner image with the Linux job's packages, built on debian by deploy.sh
+    # (job-ubuntu.Dockerfile).
+    - "ubuntu-latest:docker://sr-ci-ubuntu"
 cache:
   # The runner's own cache server, for actions/cache; jobs reach it over the network below.
   enabled: true
@@ -20,5 +22,5 @@ container:
   # The checkout URL is Gitea's ROOT_URL, http://debian.local:3000: map that name to the host,
   # as containers don't resolve .local names.
   options: --add-host=debian.local:host-gateway
-  # An image is pulled when missing; deploy again to update one.
+  # An image is pulled when missing (sr-ci-ubuntu never is); deploy again to update one.
   force_pull: false

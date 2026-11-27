@@ -8,8 +8,10 @@ Windows: [4_windows_runner.md](4_windows_runner.md).
 
 `gitea-runner` is a second container in `compose.yaml`, act_runner 0.6.1, configured by
 `runner.yaml`. It starts each job in a container of its own, through the host's Docker socket,
-from the image its label names (`docker.gitea.com/runner-images:ubuntu-latest`, 1.7 GB, pulled
-once). Two jobs at once: in containers, the ESP32 builds don't meet PlatformIO's shared-package
+from the image its label names: `sr-ci-ubuntu`, which `deploy.sh` builds on debian from
+`job-ubuntu.Dockerfile`, Gitea's `runner-images:ubuntu-latest` (1.7 GB) with the packages the
+Linux job installs, so that its apt-get step skips. A package added to that step goes in the
+Dockerfile too. Two jobs at once: in containers, the ESP32 builds don't meet PlatformIO's shared-package
 race (`platforms/esp32/AGENTS.md`).
 
 Three settings in `runner.yaml` that it doesn't work without:

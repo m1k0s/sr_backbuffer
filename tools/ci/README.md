@@ -27,10 +27,11 @@ How it was set up, in order:
 |---|---|
 | `compose.yaml` | Gitea and the debian runner, in Docker |
 | `runner.yaml` | the debian runner's configuration |
+| `job-ubuntu.Dockerfile` | the image of the debian runner's jobs |
 | `runner-windows.yaml` | the Windows VM runner's configuration |
 | `runner-macos.yaml` | the Mac runner's configuration |
 | `macos/` | the Mac runner's app bundle `Info.plist` and launchd agent |
 | `runner-esp32.yaml`, `debian/` | debian's runner for its boards, and its systemd user service |
 | `../perf.py` | reads one perf run off a board's serial port |
-| `deploy.sh` | copies `compose.yaml` and `runner.yaml` to debian and starts them |
+| `deploy.sh` | copies `compose.yaml` and `runner.yaml` to debian, builds the jobs' image and starts them |
 | `../ci.py` | runs the CI on a checkout's working tree and waits for the result |

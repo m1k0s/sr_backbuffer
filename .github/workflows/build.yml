@@ -33,7 +33,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - run: sudo apt-get update && sudo apt-get install -y libx11-dev libxext-dev libxrender-dev clang llvm
+      # The local CI's job image has these already (tools/ci/job-ubuntu.Dockerfile, the same list).
+      - run: |
+          dpkg -s libx11-dev libxext-dev libxrender-dev clang llvm >/dev/null 2>&1 ||
+            (sudo apt-get update && sudo apt-get install -y libx11-dev libxext-dev libxrender-dev clang llvm)
       - run: platforms/linux/build.sh debug
       - run: platforms/linux/build.sh release
       - run: tools/check/regression.sh
