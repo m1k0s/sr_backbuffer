@@ -16,6 +16,9 @@ and `lib/lcd_display`. A panel's pins are in its driver, written for one board's
 - Ports: `platformio_local.ini` (gitignored) sets each env's `upload_port`/`monitor_port` as
   `hwgrep://SER=<USB serial>`, so upload with `pio run -e <env> -t upload` and no
   `--upload-port`. Never commit serial numbers.
+- Two `pio run`s at once on one machine can fail each other (`pioarduino-build.py.esp32s3: No
+  such file or directory`): the platform edits and restores a file in the shared framework
+  package on every build. Build envs in one `pio run`.
 
 ## Measuring performance
 
