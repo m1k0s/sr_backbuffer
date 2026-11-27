@@ -33,7 +33,7 @@ uint32_t platform_micros(void);
 uint64_t platform_micros64(void);
 
 /**
- *  Write text to the platform's log: stdout, or the serial port on the ESP32.
+ *  Write text to the platform's log: stdout, or a board's serial port.
  *  @param text the text (a nul terminated string), with any newlines it needs.
  */
 void platform_log(const char* text);
@@ -63,14 +63,15 @@ typedef struct
 void platform_screen(platform_screen_t* screen);
 
 /**
- *  Put text on the system clipboard (the Nuklear demo's copy and cut).
- *  @param text     the text, UTF-8 (not nul terminated),
- *  @param length   and its length in bytes. A platform without a clipboard ignores it.
+ *  Put text on the system clipboard, for an app's copy and cut.
+ *  A platform without a clipboard ignores it.
+ *  @param text     the text, UTF-8, not nul terminated.
+ *  @param length   the text's length in bytes.
  */
 void platform_clipboard_set(const char* text, uint32_t length);
 
 /**
- *  Get the system clipboard's text (the Nuklear demo's paste).
+ *  Get the system clipboard's text, for an app's paste.
  *  @param[out] length  its length in bytes.
  *  @return the text, UTF-8 (not nul terminated), valid until the app_frame it was asked for
  *          in returns; NULL if the clipboard holds no text or the platform has no clipboard.
@@ -84,13 +85,12 @@ const char* platform_clipboard_get(uint32_t* length);
 uint32_t platform_thread_count(void);
 
 /**
- *  Run jobs on the platform's threads (an sr_run_parallel_t): job(data, index) for every
- *  index in [0, count), as many at once as there are threads, the calling one included,
- *  returning once all have run. Each thread takes the next index when it finishes a job, so
- *  jobs of uneven cost even out. Call it from one thread at a time (the app's). A platform
- *  starts its threads before app_init() (the ESP32) or on the first call (the desktops); if it
- *  can't start them, it runs the jobs on the calling thread, and platform_thread_count() says
- *  how many it has.
+ *  Run jobs on the platform's threads, as an sr_run_parallel_t: job(data, index) for every index
+ *  from 0 to count - 1, as many at once as there are threads, the calling one included. It
+ *  returns once they have all run. Each thread takes the next index when it finishes a job, so
+ *  jobs of uneven cost even out. Call it from the app's thread only. A platform starts its
+ *  threads before app_init() or on the first call. If it can't start them, it runs the jobs on
+ *  the calling thread; platform_thread_count() says how many it has.
  *  @param job      the job.
  *  @param data     passed to every job.
  *  @param count    how many jobs to run.

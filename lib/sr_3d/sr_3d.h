@@ -12,26 +12,58 @@ extern "C" {
 
 /**
  *  @file sr_3d.h
- *  A small fixed-point 3D mesh renderer built on sr_backbuffer.
+ *  A fixed-point 3D renderer for meshes, drawn into sr_backbuffer.h's backbuffers, in a single
+ *  header.
  *
- *  Meshes are placed in the world by a model transform (sr_3d_transform_t: translation, rotation
- *  and scale), seen from a camera placed in the world the same way, perspective projected, culled
- *  (back faces, front faces or neither: sr_3d_material_t::culling) and rasterised with sr_interpolate_triangle(). Shading is Blinn-Phong (ambient,
- *  diffuse and specular) from a single coloured directional light, worked out per vertex
- *  (Gouraud) or once per triangle (flat, sr_3d_material_t::shading), with optional per-pixel
- *  modulation by a diffuse texture, perspective-correct (or affine, sr_3d_material_t::perspective)
- *  colour and texture interpolation, and a caller-supplied z-buffer (which holds 1/z, so that depth testing needs no
- *  per-pixel division).
+ *  - **Meshes** (sr_3d_mesh_t): triangle strips indexing shared positions, normals, texture
+ *    coordinates and vertex colours, in submeshes of one material each. They can stay in program
+ *    memory. mesh_3d_unity_exporter writes them from Unity.
+ *  - **Materials** (sr_3d_material_t): Blinn-Phong lighting from one coloured directional light,
+ *    per vertex or per triangle, an optional diffuse texture, perspective-correct or affine and
+ *    a choice of which faces are drawn and how depth is tested.
+ *  - **Placement:** affine transforms (sr_3d_transform_t) put meshes, the camera and the light in
+ *    the world. The camera (sr_3d_camera_t) has a perspective projection.
+ *  - **Depth:** a z-buffer of 1/z (sr_3d_z_buffer_t), cleared lazily.
+ *  - **Drawing:** sr_3d_draw_mesh() draws a mesh at once. Triangle lists split the work in two:
+ *    prepare meshes while the backbuffer is busy and on several threads, then draw the triangles
+ *    in bands of rows on several threads.
+ *  - **Profiling and debugging:** builds that count what is drawn, stop after a stage, or draw
+ *    strips, vertices and bounds over the picture (see the configuration below).
  *
- *  View space is right-handed, as in OpenGL: +x right, +y up the screen, and the camera
- *  sits at the origin looking down -z, so everything drawn must end up at negative z.
- *  Front faces are counter-clockwise as seen from the camera (clockwise under a mirrored
- *  model transform, which is drawn the right way out). Triangles are clipped in
- *  view space against the camera's near plane and a guard band far around the viewport
- *  (see sr_3d_draw_mesh()) and to the scissor as they are rasterised.
+ *  @code
+ *  mesh -> transform, cull, light, clip, project -> rasterise, texture, depth test -> backbuffer
+ *          |-------- sr_3d_prepare_mesh() -------|  |---- sr_3d_draw_triangle_list() ---|
+ *          |--------------------------- sr_3d_draw_mesh() ----------------------------------|
+ *  @endcode
  *
- *  Single-header: define SR_3D_IMPLEMENTATION before including this file in exactly one
- *  translation unit.
+ *  A mesh's model transform takes its model space to world space and the camera's transform
+ *  takes view space to world space. View space is right-handed, as OpenGL's: +x to the right, +y
+ *  up the screen and the camera at the origin looking down -z. Front faces are counter-clockwise
+ *  as the camera sees them.
+ *
+ *  Include it after sr_backbuffer.h's configuration, the same way everywhere. Define
+ *  SR_3D_IMPLEMENTATION before including it in exactly one file. A frame:
+ *  @code
+ *  // Once:
+ *  sr_3d_camera_t camera;
+ *  sr_3d_transform_identity(&camera.transform);
+ *  sr_3d_transform_translate(&camera.transform, 0, 0, SR_INT32_TO_FIXED(5));
+ *  camera.half_width = SR_INT32_TO_FIXED(backbuffer->width) / 2;
+ *  camera.half_height = SR_INT32_TO_FIXED(backbuffer->height) / 2;
+ *  sr_3d_perspective_init(&camera.projection, SR_INT32_TO_FIXED(60),
+ *      SR_FIXED_DIV(camera.half_width, camera.half_height), SR_FIXED_HALF, SR_INT32_TO_FIXED(100));
+ *  sr_3d_light_t light = { .color = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } };
+ *  sr_3d_transform_identity(&light.transform);
+ *  sr_3d_z_buffer_t* z_buffer =
+ *      sr_3d_z_buffer_create(backbuffer->width, backbuffer->height, allocator);
+ *
+ *  // Each frame:
+ *  sr_3d_transform_t model;
+ *  sr_3d_transform_identity(&model);
+ *  sr_3d_transform_rotate_y(&model, sina, cosa);
+ *  sr_3d_z_buffer_clear(z_buffer);
+ *  sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, cube_mesh(), &model);
+ *  @endcode
  */
 
 // ---------------------------------------------------------------------------------------
@@ -41,110 +73,107 @@ extern "C" {
 // does. The fixed-point format is sr_backbuffer.h's.
 
 /**
- *  1 (the default) to support perspective-correct interpolation of colour and texture
- *  coordinates, which each material turns on or off (sr_3d_material_t::perspective); 0 draws every
- *  material affine (SR_3D_PERSPECTIVE_AFFINE), with less code.
+ *  1 (the default) to support perspective-correct colours and texture coordinates, which each
+ *  material turns on or off (sr_3d_material_t::perspective). 0 draws every material affine
+ *  (SR_3D_PERSPECTIVE_AFFINE), with less code.
  */
 #ifndef SR_3D_PERSPECTIVE_CORRECTION
 #define SR_3D_PERSPECTIVE_CORRECTION 1
 #endif
 
 /**
- *  How many pixels apart along a span perspective correction divides, 32 by default: colour
- *  and the texture coordinate are corrected at the ends of runs of this many pixels (from the
- *  span's start) and stepped linearly in between, as Quake did. Within a run a texture is
- *  affine, so a texel edge can land a pixel away from where correcting every pixel puts it;
- *  at 32 that doesn't show. A power of two; 1 corrects every pixel. Depth (1/z) is exact
- *  either way.
+ *  How many pixels apart perspective correction divides along a span, 32 by default: colours and
+ *  texture coordinates are corrected every this many pixels from the span's start and stepped
+ *  linearly in between, as Quake did. In between, a texel edge can land a pixel away from where
+ *  correcting every pixel puts it, which doesn't show at 32. A power of two; 1 corrects every
+ *  pixel. Depth is exact either way.
  */
 #ifndef SR_3D_PERSPECTIVE_STEP
 #define SR_3D_PERSPECTIVE_STEP 32
 #endif
 
 /**
- *  Fraction bits of the 1/z a z-buffer entry holds (see sr_3d_depth_t). Every depth nearer than
- *  2^(SR_3D_DEPTH_BITS - 16) units (0.25 at 14) is stored as the nearest, and depths
- *  around z units away are told apart down to about z^2 / 2^SR_3D_DEPTH_BITS units.
- *  Raise it for a scene whose near plane is further out. At most 22.
+ *  Fraction bits of the 1/z a z-buffer entry holds (sr_3d_depth_t), 14 by default. Depths
+ *  nearer than 2^(SR_3D_DEPTH_BITS - 16) units, 0.25 at 14, are all stored as the nearest and
+ *  depths about z units away are told apart down to about z^2 / 2^SR_3D_DEPTH_BITS units. Raise
+ *  it for a scene whose near plane is further out. At most 22.
  */
 #ifndef SR_3D_DEPTH_BITS
 #define SR_3D_DEPTH_BITS 14
 #endif
 
 /**
- *  1 to build sr_3d_draw_mesh() with staged profiling: it can be stopped after any stage, so that
- *  each stage's cost can be timed by difference (as the perf suite does). Define it the same
- *  way for every translation unit (in the build flags); it costs nothing when 0.
+ *  1 to build sr_3d_draw_mesh() with staged profiling: it stops after the stage
+ *  sr_3d_profile_stage names, so that each stage can be timed by difference, as the perf suite
+ *  does. Costs nothing when 0, the default.
  */
 #ifndef SR_3D_PROFILE
 #define SR_3D_PROFILE 0
 #endif
 
 /**
- *  1 to build sr_3d_draw_mesh() with counters: what it does, counted as it renders, at the cost
- *  of an addition per mesh, vertex or span and a few compares per triangle (never anything
- *  per pixel). Reset them each frame with sr_3d_profile_counters_reset(). Define it the
- *  same way for every translation unit (in the build flags); it costs nothing when 0.
+ *  1 to build with counters of what is drawn (sr_3d_profile_counters), at the cost of an
+ *  addition per mesh, vertex or span and a few compares per triangle, never anything per pixel.
+ *  Reset them each frame with sr_3d_profile_counters_reset(). Costs nothing when 0, the default.
  */
 #ifndef SR_3D_PROFILE_COUNTERS
 #define SR_3D_PROFILE_COUNTERS 0
 #endif
 
 /**
- *  The most pixels each way of a triangle that sr_3d_profile_counters_t::small_triangles
- *  counts: its setup outweighs its few pixels.
+ *  The most pixels each way of a triangle that sr_3d_profile_counters_t::small_triangles counts:
+ *  one whose setup outweighs its pixels. 4 by default.
  */
 #ifndef SR_3D_PROFILE_SMALL_TRIANGLE
 #define SR_3D_PROFILE_SMALL_TRIANGLE 4
 #endif
 
 /**
- *  The fewest pixels each way of a triangle that sr_3d_profile_counters_t::big_triangles
- *  counts: its spans outweigh its setup.
+ *  The fewest pixels each way of a triangle that sr_3d_profile_counters_t::big_triangles counts:
+ *  one whose spans outweigh its setup. 50 by default.
  */
 #ifndef SR_3D_PROFILE_BIG_TRIANGLE
 #define SR_3D_PROFILE_BIG_TRIANGLE 50
 #endif
 
 /**
- *  Where the scanline functions of the default depth mode go: see SR_HOT, the default. The
- *  others, and sr_3d_draw_mesh() (per mesh and per triangle, and large), stay where code
- *  normally goes: on the ESP32 every byte in IRAM comes out of the internal RAM the frame
- *  buffer needs.
+ *  Places the scanline functions of the default depth mode, as SR_HOT places sr_backbuffer.h's.
+ *  SR_HOT by default. The rest of the renderer stays where code normally goes: on the
+ *  ESP32, each byte in IRAM is a byte less of internal RAM for the frame.
  */
 #ifndef SR_3D_HOT
 #define SR_3D_HOT SR_HOT
 #endif
 
 /**
- *  1 to draw, over what sr_3d_draw_mesh() draws, each front-facing triangle's centre and the
- *  normal of its first vertex, labelled with its strip and vertex. Not when preparing.
+ *  1 to draw each front-facing triangle's centre and its first vertex's normal over what
+ *  sr_3d_draw_mesh() draws, labelled with the strip and vertex. Not for triangle lists.
  */
 #ifndef SR_3D_DEBUG_STRIPS
 #define SR_3D_DEBUG_STRIPS 0
 #endif
 
 /**
- *  1 to draw, over what sr_3d_draw_mesh() draws, each projected position, labelled with its
- *  index. Not when preparing.
+ *  1 to draw each projected position over what sr_3d_draw_mesh() draws, labelled with its index.
+ *  Not for triangle lists.
  */
 #ifndef SR_3D_DEBUG_VERTICES
 #define SR_3D_DEBUG_VERTICES 0
 #endif
 
 /**
- *  1 to draw, over what sr_3d_draw_mesh() draws, the mesh's bounds on screen (what its clip
- *  mask is worked out from). Not when preparing.
+ *  1 to draw the mesh's bounds on the screen over what sr_3d_draw_mesh() draws: what its clip
+ *  mask is worked out from. Not for triangle lists.
  */
 #ifndef SR_3D_DEBUG_CLIP
 #define SR_3D_DEBUG_CLIP 0
 #endif
 
 /**
- *  How much of a mesh sr_3d_prepare_meshes() gives each thread: a mesh that costs at least twice
- *  this (its positions plus its strips' vertices) is split into parts of about this cost, up
- *  to SR_3D_SPLIT_PARTS of them, which the job runner's threads prepare at the same time,
- *  so that equal meshes share the threads evenly too. 0 never splits a mesh. Default: 256.
+ *  How much of a mesh sr_3d_prepare_meshes() gives a thread, 256 by default. A mesh that costs at
+ *  least twice this, counting its positions and its strips' vertices, is split into parts of
+ *  about this cost, up to SR_3D_SPLIT_PARTS of them, which threads prepare at the same time. 0
+ *  never splits a mesh.
  */
 #ifndef SR_3D_SPLIT_COST
 #define SR_3D_SPLIT_COST 256
@@ -152,7 +181,7 @@ extern "C" {
 
 /**
  *  The most parts sr_3d_prepare_meshes() splits a mesh into (see SR_3D_SPLIT_COST), at least 2.
- *  Default: 4.
+ *  4 by default.
  */
 #ifndef SR_3D_SPLIT_PARTS
 #define SR_3D_SPLIT_PARTS 4
@@ -161,44 +190,43 @@ extern "C" {
 // ---------------------------------------------------------------------------------------
 
 /**
- *  Converts a normalised [0, 1] float to the uint16_t texture coordinate format used by
- *  sr_3d_mesh_t::texcoords0 (0 = 0.0, 65535 = 1.0, before sr_3d_mesh_t::texcoords0_scale).
- *  @param n    the normalised value.
+ *  Converts a float from 0 to 1 to a texture coordinate as sr_3d_mesh_t::texcoords0 holds them:
+ *  0 to 65535, before sr_3d_mesh_t::texcoords0_scale.
+ *  @param n    the float.
  *  @return the texture coordinate.
  */
 #define SR_3D_FLOAT_TO_TEXCOORD(n) ((uint16_t)(((float)(n) * 65535.0f)))
 
 /**
- *  An RGB colour with fixed-point components, nominally in [0, 1].
+ *  A colour with fixed-point channels, nominally from 0 to 1.
  */
 typedef struct
 {
-    sr_fixed_t r;                   ///< Red.
-    sr_fixed_t g;                   ///< Green.
-    sr_fixed_t b;                   ///< Blue.
+    sr_fixed_t r;   ///< Red.
+    sr_fixed_t g;   ///< Green.
+    sr_fixed_t b;   ///< Blue.
 } sr_3d_color_t;
 
 /**
- *  A z-buffer entry: 1/z with SR_3D_DEPTH_BITS fraction bits, saturated (larger is
- *  nearer). 1/z is linear in screen space, so it is interpolated and tested directly, and
- *  0 is the far value.
+ *  A z-buffer entry: 1/z with SR_3D_DEPTH_BITS fraction bits, saturated. Larger is nearer and 0
+ *  is the far value. 1/z changes linearly across the screen, so it is interpolated and tested as
+ *  it is.
  */
 typedef uint16_t sr_3d_depth_t;
 
 /**
  *  sr_3d_material_t::depth_mode flag: draw the material's pixels without depth testing them, as
- *  M3G's CompositingMode.setDepthTestEnable(false). With depth writes still on, each pixel
- *  drawn sets the z-buffer whatever it held before.
+ *  M3G's CompositingMode.setDepthTestEnable(false). With depth writes still on, each pixel drawn
+ *  sets the z-buffer, whatever it held.
  */
 #define SR_3D_DEPTH_TEST_OFF  0x1
 
 /**
  *  sr_3d_material_t::depth_mode flag: leave the z-buffer as it is, as M3G's
- *  CompositingMode.setDepthWriteEnable(false). With both flags set the material's pixels
- *  don't touch the z-buffer at all. With only this one, the pixels are tested, but where
- *  nothing has written depth since the z-buffer was cleared they all pass without reading
- *  it (see sr_3d_z_buffer_t): draw what writes depth first, and a background such as a floor or
- *  walls with this flag after it, and the background only pays for depth where something
+ *  CompositingMode.setDepthWriteEnable(false). With both flags, the material's pixels don't touch
+ *  the z-buffer at all. With only this one they are tested, but pass without reading it where
+ *  nothing has written depth since it was cleared. So draw what writes depth first, then a
+ *  background such as a floor with this flag: the background pays for depth only where something
  *  is in front of it.
  */
 #define SR_3D_DEPTH_WRITE_OFF 0x2
@@ -210,255 +238,245 @@ typedef uint16_t sr_3d_depth_t;
 #define SR_3D_TEXTURE_MODULATE 0
 
 /**
- *  sr_3d_material_t::texture_blend: the texel as it is (M3G's Texture2D.FUNC_REPLACE). There is no
- *  lighting and no vertex colour, per vertex or per pixel, and only 1/z and the texture
- *  coordinate are interpolated: the cheapest textured material. Bake any lighting into the
- *  texture.
+ *  sr_3d_material_t::texture_blend: the texel as it is (M3G's Texture2D.FUNC_REPLACE), without
+ *  lighting or vertex colours. Only depth and the texture coordinate are interpolated, so it is
+ *  the cheapest textured material. Bake any lighting into the texture.
  */
 #define SR_3D_TEXTURE_REPLACE 1
 
 /**
- *  sr_3d_material_t::texture_wrap: repeat the texture along u (M3G's Texture2D.WRAP_REPEAT), so
- *  that u and u + 1 sample the same texel. The texture's width must be a power of two.
- *  Without it, u is clamped to the texture's edges (WRAP_CLAMP).
+ *  sr_3d_material_t::texture_wrap flag: repeat the texture along u (M3G's
+ *  Texture2D.WRAP_REPEAT), so that u and u + 1 sample the same texel. The texture's width must be
+ *  a power of two. Without it, u is clamped to the texture's edges (WRAP_CLAMP).
  */
 #define SR_3D_TEXTURE_REPEAT_U 0x1
 
 /**
- *  sr_3d_material_t::texture_wrap: repeat the texture along v, as SR_3D_TEXTURE_REPEAT_U does
+ *  sr_3d_material_t::texture_wrap flag: repeat the texture along v, as SR_3D_TEXTURE_REPEAT_U does
  *  along u. The texture's height must be a power of two.
  */
 #define SR_3D_TEXTURE_REPEAT_V 0x2
 
 /**
  *  sr_3d_material_t::shading: light each vertex and interpolate the colours across the triangle
- *  (Gouraud shading), the default (M3G's PolygonMode.SHADE_SMOOTH). In a triangle list
- *  (sr_3d_prepare_mesh()), a triangle of an untextured or SR_3D_TEXTURE_MODULATE material without
- *  specular, drawn SR_3D_PERSPECTIVE_AFFINE, whose colour is the same across it is drawn as
- *  a flat one, for less: so unlit and vertex-coloured meshes with faces of one colour cost
- *  less to draw.
+ *  (Gouraud shading), the default (M3G's PolygonMode.SHADE_SMOOTH). In a triangle list, a
+ *  triangle whose colour is the same at its three vertices is drawn as a flat one, for less, when
+ *  its material is untextured or SR_3D_TEXTURE_MODULATE, has no specular and is affine. So unlit
+ *  meshes with faces of one colour cost less.
  */
 #define SR_3D_SHADE_SMOOTH 0
 
 /**
- *  sr_3d_material_t::shading: light each triangle once, with its face normal and the colour of its
- *  last vertex (the one a strip adds), and draw it in that colour (M3G's
- *  PolygonMode.SHADE_FLAT). The mesh's normals aren't used: M3G and OpenGL light the last
- *  vertex with its own normal instead, which is the same for a mesh whose normals are per
- *  face, and lights each facet of a smooth mesh as its last vertex is rather than as the
- *  facet faces. Vertex colours aren't interpolated; for flat lighting with interpolated
- *  colours, give the mesh a normal per face and shade it smooth. Its pixels interpolate only
- *  1/z (and the texture coordinate, for a textured material), so they cost less than smooth
- *  ones; lighting a triangle costs about as much as lighting a vertex.
+ *  sr_3d_material_t::shading: light each triangle once and draw it in one colour (M3G's
+ *  PolygonMode.SHADE_FLAT). It is lit with its face normal and the colour of its last vertex,
+ *  the one a strip adds, so the mesh's normals aren't used. M3G and OpenGL light the last vertex
+ *  with its own normal instead, which is the same for a mesh with a normal per face. For flat
+ *  lighting with interpolated vertex colours, give the mesh a normal per face and shade it
+ *  smooth. Flat pixels interpolate only depth and the texture coordinate of a textured material,
+ *  so they cost less than smooth ones.
  */
 #define SR_3D_SHADE_FLAT 1
 
 /**
  *  sr_3d_material_t::culling: draw front faces only, the default (M3G's PolygonMode.CULL_BACK).
- *  A front face is counter-clockwise as seen from the camera (see sr_3d_submesh_t), or clockwise
+ *  A front face is counter-clockwise as the camera sees it (see sr_3d_submesh_t), or clockwise
  *  under a mirrored model transform.
  */
 #define SR_3D_CULL_BACK 0
 
 /**
  *  sr_3d_material_t::culling: draw back faces only (M3G's PolygonMode.CULL_FRONT), such as the
- *  inside of a closed mesh: a room from a box. A back face is lit from its own side, as if
+ *  inside of a closed mesh, to make a room of a box. A back face is lit from its own side, as if
  *  its normals were reversed.
  */
 #define SR_3D_CULL_FRONT 1
 
 /**
- *  sr_3d_material_t::culling: draw both sides (M3G's PolygonMode.CULL_NONE), for surfaces with
- *  no inside, such as leaves. Each side is lit from its own side (M3G's two-sided lighting,
- *  always): a back face as if its normals were reversed. Where a strip turns from one side
- *  to the other, the vertices it shares are lit again for the other side.
+ *  sr_3d_material_t::culling: draw both sides (M3G's PolygonMode.CULL_NONE), for surfaces with no
+ *  inside, such as leaves. Each side is lit from its own side, as M3G's two-sided lighting does:
+ *  a back face as if its normals were reversed.
  */
 #define SR_3D_CULL_NONE 2
 
 /**
- *  sr_3d_material_t::perspective: interpolate colour and the texture coordinate correctly for
- *  perspective, the default (M3G's PolygonMode.setPerspectiveCorrectionEnable(true)). It
- *  costs a division every SR_3D_PERSPECTIVE_STEP pixels along a span. Built with SR_3D_PERSPECTIVE_CORRECTION 0, every material is
- *  drawn as SR_3D_PERSPECTIVE_AFFINE.
+ *  sr_3d_material_t::perspective: interpolate colours and the texture coordinate correctly for
+ *  perspective, the default (M3G's PolygonMode.setPerspectiveCorrectionEnable(true)). It costs a
+ *  division every SR_3D_PERSPECTIVE_STEP pixels along a span. With
+ *  SR_3D_PERSPECTIVE_CORRECTION 0, every material is drawn SR_3D_PERSPECTIVE_AFFINE.
  */
 #define SR_3D_PERSPECTIVE_CORRECT 0
 
 /**
- *  sr_3d_material_t::perspective: interpolate colour and the texture coordinate linearly on the
- *  screen (affine), with no division per pixel: the cheapest. A texture then bends where a
- *  triangle's depth varies a lot, as on big triangles near the camera, so keep it for
- *  materials whose triangles are small or far away.
+ *  sr_3d_material_t::perspective: interpolate colours and the texture coordinate linearly across
+ *  the screen, with no division: the cheapest. A texture then bends where depth changes a lot
+ *  across a triangle, as on big triangles near the camera, so keep it for materials whose
+ *  triangles are small or far away.
  */
 #define SR_3D_PERSPECTIVE_AFFINE 1
 
 /**
- *  A z-buffer, cleared lazily. Each row is split into segments of 1 << segment_shift pixels,
- *  and a bit per segment says whether it has been cleared since sr_3d_z_buffer_clear(), which only
- *  resets those bits. A span that writes depth clears the segments it touches first; one
- *  that only tests treats a segment nobody has touched as far, without reading it. So
- *  clearing costs in proportion to the area that depth is written to, rather than the
- *  whole buffer every frame. Create it with sr_3d_z_buffer_create().
+ *  A z-buffer, with a depth for each pixel of the backbuffer it is used with. Create it with
+ *  sr_3d_z_buffer_create() and clear it each frame with sr_3d_z_buffer_clear(). Clearing is lazy,
+ *  so it costs in proportion to the area depth is written to rather than the whole buffer. The
+ *  fields are internal.
  */
 typedef struct
 {
-    sr_3d_depth_t* depth;           ///< width * height entries, row by row; only valid in cleared segments.
-    uint32_t* cleared;              ///< One mask per row: bit s is set once segment s of the row has been cleared.
-    uint16_t width;                 ///< Width in pixels (that of the backbuffer it is used with).
-    uint16_t height;                ///< Height in pixels.
-    uint8_t segment_shift;          ///< Segments are 1 << segment_shift pixels wide: 32 (64 bytes), or wider for rows over 1024 pixels, so that a row has at most 32.
-    sr_allocator_t allocator;       ///< The allocator it came from.
+    sr_3d_depth_t* depth;       ///< width * height entries, row by row, valid only in cleared segments.
+    uint32_t* cleared;          ///< A mask per row: bit s is set once the row's segment s has been cleared.
+    uint16_t width;             ///< The width in pixels: the backbuffer's.
+    uint16_t height;            ///< The height in pixels.
+    uint8_t segment_shift;      ///< Segments are 1 << segment_shift pixels wide: 32, or wider for rows over 1024 pixels, so that a row has at most 32.
+    sr_allocator_t allocator;   ///< The allocator it came from.
 } sr_3d_z_buffer_t;
 
 /**
- *  Surface material.
- *
- *  Untextured: colour = (ambient + N.L * diffuse * light) * vertex colour + specular term.
- *  Textured (diffuse_map set): colour = (ambient + N.L * light) * vertex colour * texel +
- *  specular term, with the texel applied per pixel; diffuse is not used. The specular term
- *  is added after the texel (as OpenGL's GL_SEPARATE_SPECULAR_COLOR does), so that a dark
- *  texel doesn't darken the highlight: its strength is interpolated across the triangle,
- *  one more value per pixel, and multiplied by the specular colour per pixel, so a textured
- *  material with specular costs more per pixel than one without. Its specular colour times
- *  the light's is capped at 4.
- *  The specular term is Blinn-Phong's, (N.H)^shininess * specular * light, where H is
- *  halfway between the direction to the light and the direction to a viewer far away along
- *  view space's +z (as OpenGL's default, GL_LIGHT_MODEL_LOCAL_VIEWER false), and there is
- *  none where N.L <= 0. It isn't modulated by the vertex colour. light is sr_3d_light_t::color.
- *  The lighting is worked out per vertex (SR_3D_SHADE_SMOOTH) or per triangle
- *  (SR_3D_SHADE_FLAT); a SR_3D_TEXTURE_REPLACE material isn't lit at all.
+ *  How a surface is lit, textured, culled and depth tested. All zeros but the colours is the
+ *  default for every option, at full quality:
+ *  @code
+ *  untextured:  colour = (ambient + N.L * diffuse * light) * vertex colour + specular
+ *  textured:    colour = (ambient + N.L * light) * vertex colour * texel + specular
+ *  specular:    (N.H)^shininess * specular colour * light, or 0 where N.L <= 0
+ *  @endcode
+ *  light is sr_3d_light_t::color. N is the normal, L the direction to the light and H halfway
+ *  between L and +z, as for a viewer far away (OpenGL's default). Specular is added after the
+ *  texel, as OpenGL's GL_SEPARATE_SPECULAR_COLOR does, so that a dark texel doesn't darken the
+ *  highlight; a textured material with specular costs more per pixel than one without. The
+ *  specular colour times the light's is capped at 4. A SR_3D_TEXTURE_REPLACE material isn't lit.
  */
 typedef struct
 {
-    sr_3d_color_t ambient;          ///< Ambient colour, lit regardless of the light and modulated by the vertex colour (and texel) like diffuse.
-    sr_3d_color_t diffuse;          ///< Diffuse colour (untextured materials only).
-    sr_3d_color_t specular;         ///< Specular colour. { 0, 0, 0 } for none, which costs nothing (and, for a textured material, takes the cheaper pixels of one without).
-    sr_fixed_t shininess;           ///< Specular exponent, rounded to a whole number from 0 to 128 (M3G's range): the larger, the smaller and sharper the highlight.
-    sr_fixed_t alpha;               ///< Opacity; reserved, not used yet.
-    const sr_backbuffer_t* diffuse_map; ///< Diffuse texture (a pixmap), or NULL for an untextured material. Sampled with nearest filtering, coordinates clamped to the edges or repeated (texture_wrap).
-    uint8_t depth_mode;             ///< Depth buffering: SR_3D_DEPTH_TEST_OFF and/or SR_3D_DEPTH_WRITE_OFF, or 0 to test and write (M3G's defaults).
-    uint8_t texture_blend;          ///< How the diffuse texture combines with the lit colour: SR_3D_TEXTURE_MODULATE (0) or SR_3D_TEXTURE_REPLACE.
-    uint8_t texture_wrap;           ///< SR_3D_TEXTURE_REPEAT_U and/or SR_3D_TEXTURE_REPEAT_V to repeat the texture along that axis, or 0 to clamp both (M3G repeats by default).
-    uint8_t shading;                ///< SR_3D_SHADE_SMOOTH (0) or SR_3D_SHADE_FLAT.
-    uint8_t culling;                ///< Which faces are drawn: SR_3D_CULL_BACK (0, front faces only), SR_3D_CULL_FRONT or SR_3D_CULL_NONE.
-    uint8_t perspective;            ///< SR_3D_PERSPECTIVE_CORRECT (0) or SR_3D_PERSPECTIVE_AFFINE.
+    sr_3d_color_t ambient;              ///< The ambient colour: lit whatever the light and modulated by the vertex colour and texel as diffuse is.
+    sr_3d_color_t diffuse;              ///< The diffuse colour, for untextured materials.
+    sr_3d_color_t specular;             ///< The specular colour, or { 0, 0, 0 } for none, which costs nothing.
+    sr_fixed_t shininess;               ///< The specular exponent, rounded to a whole number from 0 to 128 (M3G's range): the larger, the smaller and sharper the highlight.
+    sr_fixed_t alpha;                   ///< Opacity: reserved, not used yet.
+    const sr_backbuffer_t* diffuse_map; ///< The diffuse texture, a pixmap, or NULL for none. Sampled from the nearest texel, clamped or repeated (texture_wrap).
+    uint8_t depth_mode;                 ///< SR_3D_DEPTH_TEST_OFF and SR_3D_DEPTH_WRITE_OFF flags, or 0 to test and write (M3G's defaults).
+    uint8_t texture_blend;              ///< How the texture combines with the lit colour: SR_3D_TEXTURE_MODULATE (0) or SR_3D_TEXTURE_REPLACE.
+    uint8_t texture_wrap;               ///< SR_3D_TEXTURE_REPEAT_U and SR_3D_TEXTURE_REPEAT_V flags, or 0 to clamp both ways (M3G repeats by default).
+    uint8_t shading;                    ///< SR_3D_SHADE_SMOOTH (0) or SR_3D_SHADE_FLAT.
+    uint8_t culling;                    ///< Which faces are drawn: SR_3D_CULL_BACK (0, front faces only), SR_3D_CULL_FRONT or SR_3D_CULL_NONE.
+    uint8_t perspective;                ///< SR_3D_PERSPECTIVE_CORRECT (0) or SR_3D_PERSPECTIVE_AFFINE.
 } sr_3d_material_t;
 
 /**
- *  A mesh vertex: indices into the mesh's attribute arrays. Each index counts whole
- *  elements (a position, normal, texture coordinate or colour), not array entries.
+ *  A vertex of a mesh: an index into each of its arrays. Each counts whole elements (a position,
+ *  normal, texture coordinate or colour), not array entries.
  */
 typedef struct
 {
-    uint16_t position;              ///< Index into sr_3d_mesh_t::positions (3 entries each).
-    uint16_t normal;                ///< Index into sr_3d_mesh_t::normals (3 entries each).
-    uint16_t texcoord0;             ///< Index into sr_3d_mesh_t::texcoords0 (2 entries each).
-    uint16_t color;                 ///< Index into sr_3d_mesh_t::colors (4 entries each).
+    uint16_t position;  ///< Index into sr_3d_mesh_t::positions, 3 entries each.
+    uint16_t normal;    ///< Index into sr_3d_mesh_t::normals, 3 entries each.
+    uint16_t texcoord0; ///< Index into sr_3d_mesh_t::texcoords0, 2 entries each.
+    uint16_t color;     ///< Index into sr_3d_mesh_t::colors, 4 entries each.
 } sr_3d_vertex_t;
 
 /**
- *  A run of triangle strips sharing one material.
- *
- *  strips holds the vertices of every strip back to back, and strip_lengths the number of
- *  vertices in each (at least 3). Each strip is an ordinary triangle strip: every vertex after
- *  the second forms a triangle with the two before it, and every other triangle has its first
- *  two vertices swapped so the whole strip keeps the winding of the first one
- *  (s0 s1 s2, s2 s1 s3, s2 s3 s4, s4 s3 s5, ...). A strip of 3 is a single triangle.
- *
- *  A triangle whose (v1 - v0) x (v2 - v0), taken in that order, faces the camera is a front
- *  face: front faces are counter-clockwise as seen from the camera. A mirrored model
- *  transform (a negative determinant, such as one negative scale) turns them clockwise on
- *  the screen, and they are still the front faces. The material's culling picks which are
- *  drawn.
+ *  Triangle strips of one material. strips holds the vertices of every strip one after another.
+ *  strip_lengths holds how many vertices each has, at least 3. Each vertex after a strip's second
+ *  makes a triangle with the two before it. Every other triangle has its first two vertices
+ *  swapped, so that the whole strip keeps the first triangle's winding:
+ *  @code
+ *   s0---s2---s4
+ *    |  / |  / |     s0 s1 s2,  s2 s1 s3,  s2 s3 s4,  s4 s3 s5
+ *    | /  | /  |
+ *   s1---s3---s5
+ *  @endcode
+ *  A triangle is a front face when its corners are counter-clockwise as the camera sees them, as
+ *  s0 s1 s2 is above. Under a mirrored model transform, one with a negative scale, they are
+ *  clockwise on the screen and still the front faces. The material's culling picks which faces
+ *  are drawn.
  */
 typedef struct
 {
-    const sr_3d_vertex_t* strips;   ///< Vertices of all strips, back to back.
-    uint16_t strips_count;          ///< Total number of vertices in strips.
-    const uint16_t* strip_lengths;  ///< Number of vertices in each strip.
-    uint16_t strip_lengths_count;   ///< Number of strips.
-    const sr_3d_material_t* material; ///< Material for every triangle in the submesh; a submesh with NULL is skipped.
+    const sr_3d_vertex_t* strips;       ///< The vertices of every strip, one strip after another.
+    uint16_t strips_count;              ///< How many vertices strips has.
+    const uint16_t* strip_lengths;      ///< How many vertices each strip has.
+    uint16_t strip_lengths_count;       ///< How many strips there are.
+    const sr_3d_material_t* material;   ///< The material, or NULL to skip the submesh.
 } sr_3d_submesh_t;
 
 /**
- *  A mesh: shared attribute arrays plus one or more submeshes that index them.
- *  All arrays may live in PROGMEM. The counts are numbers of array entries (scalars), not
- *  numbers of elements.
+ *  A mesh: arrays of positions, normals, texture coordinates and colours that its submeshes'
+ *  vertices index. Every array can be in PROGMEM. Each count is the number of entries in its
+ *  array, not of elements.
  *
- *  Its bounding box lets sr_3d_draw_mesh() and sr_3d_prepare_mesh() reject a mesh that can't reach the
- *  scissor from the box alone, before transforming any position: one wholly behind the
- *  camera's near plane or wholly beyond one of the scissor's sides. Exported meshes have
- *  theirs; sr_3d_mesh_compute_bounds() works one out for a mesh built at run time.
+ *  Its bounding box lets sr_3d_draw_mesh() and sr_3d_prepare_mesh() reject a mesh that can't
+ *  reach the scissor before transforming a position: one wholly behind the camera's near plane or
+ *  beyond a side of the scissor. Exported meshes have one; sr_3d_mesh_compute_bounds() works one
+ *  out for a mesh built as the program runs.
  */
 typedef struct
 {
-    const sr_fixed_t* positions;    ///< Model-space positions, x y z per vertex.
-    uint16_t positions_count;       ///< Number of entries in positions (3 per position).
-    const sr_fixed_t* normals;      ///< Unit-length normals, x y z per vertex.
-    uint16_t normals_count;         ///< Number of entries in normals (3 per normal).
-    const uint16_t* texcoords0;     ///< Texture coordinates, u v per vertex, 0..65535 for 0..1 (see SR_3D_FLOAT_TO_TEXCOORD). May be NULL if no submesh has a textured material.
-    uint16_t texcoords0_count;      ///< Number of entries in texcoords0 (2 per coordinate).
-    sr_fixed_t texcoords0_scale;    ///< What texcoords0's range stands for, as M3G's VertexBuffer scales texture coordinates: a coordinate is texcoord * texcoords0_scale / 65536, so 0 to 65535 is 0 to (almost) the scale. 0 for SR_FIXED_1. Above 1, use texture_wrap to repeat the texture; with perspective correction, keep each coordinate times 1/z under 512.
-    const uint8_t* colors;          ///< Vertex colours, r g b a per vertex, 0..255; alpha is not used.
-    uint16_t colors_count;          ///< Number of entries in colors (4 per colour).
-    const sr_3d_submesh_t* submeshes; ///< The submeshes.
-    uint16_t submeshes_count;       ///< Number of submeshes.
-    sr_fixed_t bounds_centre[3];    ///< The centre of a box aligned with model space's axes that holds every position (see sr_3d_mesh_compute_bounds()).
-    sr_fixed_t bounds_extents[3];   ///< The box's half-sizes along x, y and z; all 0 for no box, so that the mesh is never rejected before it is transformed.
+    const sr_fixed_t* positions;        ///< Positions in model space, x, y and z each.
+    uint16_t positions_count;           ///< How many entries positions has: 3 per position.
+    const sr_fixed_t* normals;          ///< Unit-length normals, x, y and z each.
+    uint16_t normals_count;             ///< How many entries normals has: 3 per normal.
+    const uint16_t* texcoords0;         ///< Texture coordinates, u and v each, from 0 to 65535 (SR_3D_FLOAT_TO_TEXCOORD()), or NULL if no material has a texture.
+    uint16_t texcoords0_count;          ///< How many entries texcoords0 has: 2 per coordinate.
+    sr_fixed_t texcoords0_scale;        ///< What 65536 in texcoords0 stands for, or 0 for 1. Above 1, repeat the texture (texture_wrap) and with perspective correction keep each coordinate times 1/z under 512.
+    const uint8_t* colors;              ///< Vertex colours, red, green, blue and alpha each, from 0 to 255. Alpha isn't used.
+    uint16_t colors_count;              ///< How many entries colors has: 4 per colour.
+    const sr_3d_submesh_t* submeshes;   ///< The submeshes.
+    uint16_t submeshes_count;           ///< How many submeshes there are.
+    sr_fixed_t bounds_centre[3];        ///< The centre of a box in model space, aligned with its axes, that holds every position (sr_3d_mesh_compute_bounds()).
+    sr_fixed_t bounds_extents[3];       ///< The box's half-sizes along x, y and z, or all 0 for no box, which is never rejected.
 } sr_3d_mesh_t;
 
 /**
- *  A perspective projection, as gluPerspective() sets one up: how x and y scale with
- *  distance from the camera, plus the near and far planes. A view-space point (x, y, z),
- *  in front of the camera at negative z, lands at x_scale x / -z and y_scale y / -z across
- *  the viewport, from -1 at one edge to 1 at the other. sr_3d_draw_mesh() clips triangles
- *  against the near plane; it keeps the far plane but doesn't use it (depth is the
- *  interpolated 1/z).
+ *  A perspective projection, as gluPerspective() sets one up: how x and y scale with distance
+ *  from the camera, with the near and far planes. A point (x, y, z) in view space, in front of the
+ *  camera at negative z, lands at x_scale * x / -z and y_scale * y / -z, from -1 at one edge of
+ *  the viewport to 1 at the other. Set it up with sr_3d_perspective_init().
  */
 typedef struct
 {
-    sr_fixed_t x_scale;             ///< cot(fovy / 2) / aspect: what x / -z is multiplied by.
-    sr_fixed_t y_scale;             ///< cot(fovy / 2): what y / -z is multiplied by.
-    sr_fixed_t near;                ///< The distance to the near plane, which sr_3d_draw_mesh() clips triangles against.
-    sr_fixed_t far;                 ///< The distance to the far plane.
+    sr_fixed_t x_scale; ///< cot(fovy / 2) / aspect: what x / -z is multiplied by.
+    sr_fixed_t y_scale; ///< cot(fovy / 2): what y / -z is multiplied by.
+    sr_fixed_t near;    ///< The distance to the near plane, which triangles are clipped against.
+    sr_fixed_t far;     ///< The distance to the far plane, which nothing is clipped against.
 } sr_3d_perspective_t;
 
 /**
- *  An affine transform: the top three rows of a 4x4 matrix, which takes a point p to
- *  m * p + t. As with OpenGL's matrix stack, each of sr_3d_transform_translate(),
- *  sr_3d_transform_rotate_x() (and _y, _z) and sr_3d_transform_scale() multiplies the transform on the
- *  right, so the last one called is the first applied to a vertex. A mesh's model transform
- *  places it in the world, and so do a camera's and a light's.
+ *  An affine transform: the top three rows of a 4x4 matrix, taking a point p to m * p + t. A
+ *  mesh's model transform places it in the world. So do the camera's and the light's. As with
+ *  OpenGL's matrix stack, sr_3d_transform_translate(), sr_3d_transform_rotate_x() (and _y, _z) and
+ *  sr_3d_transform_scale() multiply the transform on the right, so the last one called is the
+ *  first applied to a vertex:
+ *  @code
+ *  sr_3d_transform_identity(&model);
+ *  sr_3d_transform_translate(&model, x, y, z);    // then moves it
+ *  sr_3d_transform_rotate_y(&model, sina, cosa);  // turns the mesh first
+ *  @endcode
  */
 typedef struct
 {
-    sr_fixed_t m[3][3];             ///< The linear part (rotation and scale), row-major: m[row][column].
-    sr_fixed_t t[3];                ///< The translation.
+    sr_fixed_t m[3][3]; ///< The linear part, rotation and scale, as m[row][column].
+    sr_fixed_t t[3];    ///< The translation.
 } sr_3d_transform_t;
 
 /**
- *  A camera: where it is in the world (its transform), a projection and the viewport it
- *  maps onto. It looks down its own -z axis, with its +y up the screen: view space is the
- *  camera's own space, so the camera's transform takes view space to world space, and its
- *  inverse (the view, which sr_3d_draw_mesh() works out on each call) takes the world into
- *  view space.
+ *  A camera: where it is in the world, its projection and the viewport it draws to. It looks down
+ *  its own -z axis, with its +y up the screen, so view space is its own space.
  */
 typedef struct
 {
-    sr_3d_transform_t transform;    ///< The camera's placement: its space (view space) to world space. A rotation and translation only, with no scale, so that its inverse is its transpose.
-    sr_3d_perspective_t projection; ///< The projection; see sr_3d_perspective_init().
-    sr_fixed_t half_width;          ///< Half the viewport width in pixels, as sr_fixed_t.
-    sr_fixed_t half_height;         ///< Half the viewport height in pixels, as sr_fixed_t.
+    sr_3d_transform_t transform;    ///< From view space to world space: a rotation and a translation, without scale.
+    sr_3d_perspective_t projection; ///< The projection: see sr_3d_perspective_init().
+    sr_fixed_t half_width;          ///< Half the viewport's width in pixels. It spans columns 0 to twice this.
+    sr_fixed_t half_height;         ///< Half the viewport's height in pixels. It spans rows 0 to twice this.
 } sr_3d_camera_t;
 
 /**
- *  A directional light, which shines down its own -z axis (as M3G's does), so that its
- *  transform's +z axis points towards it. Only the direction matters: where the light is
- *  doesn't. Its transform's identity lights the world from +z.
+ *  A directional light. It shines down its own -z axis, as M3G's does, so its transform's +z axis
+ *  points towards it. Only its direction matters. The identity transform lights the world
+ *  from +z.
  */
 typedef struct
 {
-    sr_3d_transform_t transform;    ///< The light's placement: only its +z axis (the third column of its linear part, normalised for each mesh) is used, as the direction towards the light.
-    sr_3d_color_t color;            ///< Light colour, which the diffuse and specular terms are multiplied by (not the ambient). Components over 1 (and under 128) make a brighter light.
+    sr_3d_transform_t transform;    ///< Its placement: only its +z axis is used, as the direction towards the light.
+    sr_3d_color_t color;            ///< Its colour, which multiplies the diffuse and specular terms but not the ambient. Channels over 1 make a brighter light, up to 128.
 } sr_3d_light_t;
 
 /**
@@ -485,204 +503,180 @@ void sr_3d_transform_multiply(sr_3d_transform_t* result, const sr_3d_transform_t
 void sr_3d_transform_translate(sr_3d_transform_t* transform, sr_fixed_t x, sr_fixed_t y, sr_fixed_t z);
 
 /**
- *  Multiplies a transform on the right by a rotation about the x axis, counter-clockwise
- *  when looking from +x towards the origin (y towards z), as glRotate does.
+ *  Multiplies a transform on the right by a rotation about the x axis: counter-clockwise looking
+ *  from +x towards the origin, turning y towards z, as glRotate does.
  *  @param transform    the transform.
- *  @param sina         the sine of the angle (see sr_maths_trig()).
+ *  @param sina         the sine of the angle (sr_maths_trig()).
  *  @param cosa         the cosine of the angle.
  */
 void sr_3d_transform_rotate_x(sr_3d_transform_t* transform, sr_fixed_t sina, sr_fixed_t cosa);
 
 /**
- *  Multiplies a transform on the right by a rotation about the y axis, counter-clockwise
- *  when looking from +y towards the origin (z towards x).
+ *  Multiplies a transform on the right by a rotation about the y axis: counter-clockwise looking
+ *  from +y towards the origin, turning z towards x.
  *  @param transform    the transform.
- *  @param sina         the sine of the angle (see sr_maths_trig()).
+ *  @param sina         the sine of the angle (sr_maths_trig()).
  *  @param cosa         the cosine of the angle.
  */
 void sr_3d_transform_rotate_y(sr_3d_transform_t* transform, sr_fixed_t sina, sr_fixed_t cosa);
 
 /**
- *  Multiplies a transform on the right by a rotation about the z axis, counter-clockwise
- *  when looking from +z towards the origin (x towards y).
+ *  Multiplies a transform on the right by a rotation about the z axis: counter-clockwise looking
+ *  from +z towards the origin, turning x towards y.
  *  @param transform    the transform.
- *  @param sina         the sine of the angle (see sr_maths_trig()).
+ *  @param sina         the sine of the angle (sr_maths_trig()).
  *  @param cosa         the cosine of the angle.
  */
 void sr_3d_transform_rotate_z(sr_3d_transform_t* transform, sr_fixed_t sina, sr_fixed_t cosa);
 
 /**
- *  Multiplies a transform on the right by a scale along each axis. No factor may be 0. A
- *  negative factor mirrors the mesh, which is still drawn the right way out: its front faces
- *  are found and lit as they would be without the mirror.
+ *  Multiplies a transform on the right by a scale along each axis. A negative scale mirrors the
+ *  mesh, which is still drawn the right way out: its front faces are found and lit as they would
+ *  be without the mirror.
  *  @param transform    the transform.
- *  @param x            the scale along x.
- *  @param y            the scale along y.
- *  @param z            the scale along z.
+ *  @param x            the scale along x, not 0.
+ *  @param y            the scale along y, not 0.
+ *  @param z            the scale along z, not 0.
  */
 void sr_3d_transform_scale(sr_3d_transform_t* transform, sr_fixed_t x, sr_fixed_t y, sr_fixed_t z);
 
 /**
  *  Transforms a point.
- *  @param result       the transformed point (3 entries); it may be point.
+ *  @param result       the transformed point, 3 entries; it may be point.
  *  @param transform    the transform.
- *  @param point        the point (3 entries).
+ *  @param point        the point, 3 entries.
  */
 void sr_3d_transform_point(sr_fixed_t* result, const sr_3d_transform_t* transform, const sr_fixed_t* point);
 
 /**
- *  Transforms a direction: the linear part only, without the translation.
- *  @param result       the transformed direction (3 entries); it may be direction.
+ *  Transforms a direction: by the linear part only, without the translation.
+ *  @param result       the transformed direction, 3 entries; it may be direction.
  *  @param transform    the transform.
- *  @param direction    the direction (3 entries).
+ *  @param direction    the direction, 3 entries.
  */
 void sr_3d_transform_direction(sr_fixed_t* result, const sr_3d_transform_t* transform, const sr_fixed_t* direction);
 
 /**
- *  Initialises a perspective projection.
- *  @param projection   the projection to initialise.
- *  @param fovy     the vertical field of view, in degrees: the angle between the top and
- *                  bottom edges of the viewport, in (0, 180).
- *  @param aspect   the viewport aspect ratio (width / height).
- *  @param near     the distance to the near plane (positive, at least 1/128): sr_3d_draw_mesh()
- *                  clips triangles against it.
- *  @param far      the distance to the far plane (greater than near).
- *  @note sr_3d_draw_mesh() doesn't clip against the far plane. The visible extent depends on
- *  fovy and aspect alone.
+ *  Sets up a perspective projection, as gluPerspective() does. What the camera sees depends on
+ *  fovy and aspect alone, as nothing is clipped against the far plane.
+ *  @param projection   the projection to set up.
+ *  @param fovy         the field of view in degrees, between the viewport's top and bottom edges:
+ *                      more than 0 and less than 180.
+ *  @param aspect       the viewport's width / height.
+ *  @param near         the distance to the near plane, at least 1/128. Triangles are clipped
+ *                      against it.
+ *  @param far          the distance to the far plane, more than near.
  */
 void sr_3d_perspective_init(sr_3d_perspective_t* projection, sr_fixed_t fovy, sr_fixed_t aspect, sr_fixed_t near, sr_fixed_t far);
 
 /**
- *  Creates a z-buffer.
+ *  Creates a z-buffer, cleared.
  *  @param width        the width in pixels: the backbuffer's.
  *  @param height       the height in pixels: the backbuffer's.
- *  @param allocator    the allocator for it: a small block for the z-buffer and its masks
- *                      (4 bytes per row), and one for the depths (2 bytes per pixel).
- *  @return the z-buffer, cleared, or NULL if it could not be allocated.
+ *  @param allocator    the allocator for it: a block for the z-buffer with its masks, 4 bytes per
+ *                      row, plus one for the depths, 2 bytes per pixel.
+ *  @return the z-buffer, or NULL if it could not be allocated.
  */
 sr_3d_z_buffer_t* sr_3d_z_buffer_create(uint16_t width, uint16_t height, sr_allocator_t allocator);
 
 /**
  *  Destroys a z-buffer.
- *  @param z_buffer the z-buffer (or NULL).
+ *  @param z_buffer the z-buffer, or NULL.
  */
 void sr_3d_z_buffer_destroy(sr_3d_z_buffer_t* z_buffer);
 
 /**
- *  Resets a z-buffer to the far value: only its segment masks, as clearing is lazy (see
- *  sr_3d_z_buffer_t). Call once per frame, before the frame's sr_3d_draw_mesh() calls; a frame whose
- *  meshes neither depth test nor depend on anything else doing so can skip it (see
- *  sr_3d_material_t::depth_mode).
+ *  Clears a z-buffer to the far value, lazily: it only resets which parts of it have been
+ *  cleared. Call it once a frame, before drawing. A frame whose materials neither test nor write
+ *  depth can skip it.
  *  @param z_buffer the z-buffer.
  */
 void sr_3d_z_buffer_clear(sr_3d_z_buffer_t* z_buffer);
 
 /**
- *  Computes a mesh's bounding box (sr_3d_mesh_t::bounds_centre, sr_3d_mesh_t::bounds_extents) from its
- *  positions: the smallest box aligned with model space's axes that holds them all. For a
- *  mesh built at run time; exported meshes have theirs. Call it again if the positions
+ *  Works out a mesh's bounding box (sr_3d_mesh_t::bounds_centre and bounds_extents) from its
+ *  positions: the smallest box aligned with model space's axes that holds them all. For a mesh
+ *  built as the program runs, as exported meshes have theirs. Call it again if the positions
  *  change.
  *  @param mesh the mesh.
  */
 void sr_3d_mesh_compute_bounds(sr_3d_mesh_t* mesh);
 
 /**
- *  Renders a mesh placed in the world by a model transform, as seen by a camera, with
- *  perspective, culling, lighting and depth testing.
- *
- *  The mesh goes to view space by the camera's view (the inverse of its transform, a
- *  transpose) times the model transform (the modelview), worked out on each call: a few
- *  dozen multiplies, next to nine for each of the mesh's positions and normals, so there is
- *  nothing to gain from caching it. The light's direction is turned into view space with
- *  the view. Normals are transformed by the inverse transpose of the
- *  modelview's linear part, so they stay perpendicular to the surface under a non-uniform
- *  scale (and are then renormalised one by one). Under a rotation and a uniform scale the
- *  light (and the specular half vector) is turned into model space instead, once, and the
- *  mesh's own normals are lit as they are. A mesh whose materials are all
- *  SR_3D_TEXTURE_REPLACE or SR_3D_SHADE_FLAT needs no normals: a flat triangle is lit
- *  in view space, from the face normal culling works out.
- *
- *  A mesh whose bounding box (sr_3d_mesh_t::bounds_extents) lies wholly behind the near plane or
- *  wholly beyond one of the scissor's sides is rejected before anything else, from the box's
- *  centre and the modelview alone, without transforming any position.
- *
- *  Triangles are clipped in view space, before they are projected, against the camera's
- *  near plane and against a guard band 2^16 pixels from the viewport's origin, beyond
- *  which projected coordinates would no longer fit (as libximage clips against the view
- *  frustum's planes). A new vertex is interpolated along the edge from the vertex inside
- *  to the one outside, whichever triangle the edge is in, so triangles that share an edge
- *  still share the clipped edge exactly. Inside the guard band, triangles are clipped to
- *  the backbuffer's scissor as they are rasterised, a scanline at a time, which moves no
- *  vertex. Nothing is clipped against the far plane. A triangle that is clipped costs
- *  far more than one that isn't (on the ESP32 about 50 us, against a few for the rest).
- *  Meshes rendered into the same z-buffer between clears depth-test against each other,
- *  except where a material turns depth testing or writing off (sr_3d_material_t::depth_mode).
- *
- *  Scratch memory for transformed positions and normals is static, allocated through the
- *  backbuffer's allocator and grown to the largest mesh seen (it is released through the
- *  allocator it came from when it has to grow, and otherwise never freed). The function is
- *  not re-entrant, and it draws nothing if that allocation fails. (sr_3d_prepare_mesh() and
- *  sr_3d_prepare_meshes() use scratch memory of the triangle list's, a block per mesh.)
- *
- *  Into a banded display's backbuffer (sr_display_create()), which records, the
- *  rendering is recorded (as one sr_draw_callback(), with copies of the camera, light and
- *  model transform) and happens when the frame is presented, the whole mesh again in each
- *  band its bounding box can reach (every band, for a mesh with no box): prepare it and draw
- *  a triangle list instead to do its geometry once. Until then the mesh and the z-buffer
- *  must stay as they are.
- *
- *  @param backbuffer   the target pixmap.
- *  @param z_buffer     the z-buffer, the backbuffer's size; see sr_3d_z_buffer_clear().
- *  @param camera       the camera, placed in the world by its transform.
- *  @param light        the light, placed in the world by its transform.
- *  @param mesh         the mesh.
- *  @param model        the mesh's model transform: model space to world space.
+ *  Draws a mesh placed in the world by a model transform, as the camera sees it: culled, lit,
+ *  clipped, depth tested and textured as its materials say.
+ *  - A mesh whose bounding box is wholly behind the near plane or beyond a side of the scissor
+ *    is rejected before any position is transformed.
+ *  - Triangles are clipped against the near plane but not the far plane. A clipped
+ *    triangle costs much more than one that isn't: about 50 us on the ESP32, against a few.
+ *  - Meshes drawn into the same z-buffer between clears are depth tested against each other,
+ *    except where a material turns depth testing or writing off (sr_3d_material_t::depth_mode).
+ *  - Normals are lit correctly under any scale, uniform or not. A mesh whose materials are all
+ *    SR_3D_TEXTURE_REPLACE or SR_3D_SHADE_FLAT needs no normals.
+ *  - It isn't re-entrant: it keeps scratch memory for transformed positions and normals,
+ *    allocated through the backbuffer's allocator, grown to the largest mesh drawn and never
+ *    freed. If it can't grow, nothing is drawn.
+ *  - Into a banded display's backbuffer, it is recorded and drawn when the frame is presented:
+ *    the whole mesh again in each band its bounding box reaches, or every band for a mesh with
+ *    none. The mesh and the z-buffer must stay as they are until then. Prepare a triangle list
+ *    instead to transform and light the mesh once for all the bands.
+ *  @param backbuffer   the target: a pixmap, or a banded display's backbuffer.
+ *  @param z_buffer     the z-buffer (sr_3d_z_buffer_t), the backbuffer's size.
+ *  @param camera       the camera (sr_3d_camera_t), placed in the world by its transform.
+ *  @param light        the light (sr_3d_light_t), placed in the world by its transform.
+ *  @param mesh         the mesh (sr_3d_mesh_t).
+ *  @param model        the mesh's model transform, from model space to world space.
+ *  @see sr_3d_prepare_mesh() and sr_3d_draw_triangle_list(), which split the work in two.
  */
 void sr_3d_draw_mesh(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_transform_t* model);
 
 /**
- *  Triangles ready to rasterise: sr_3d_draw_mesh()'s work split in two, as a GPU splits its
- *  pipeline. sr_3d_prepare_mesh() does the geometry stage, transforming, culling and lighting a
- *  mesh (per vertex, or per triangle for a flat material) and assembling each front-facing triangle's vertices in
- *  screen space with the attributes they interpolate, then setting it up for rasterising
- *  (sr_set_up_triangle(): its vertices sorted and its attributes' gradients worked out,
- *  in as much room as the three vertices take). sr_3d_draw_triangle_list() does the rest,
- *  rasterising the triangles with their materials' texturing and depth, as
- *  sr_interpolate_triangle() does with SR_TRIANGLE_RASTERIZER 1. The geometry stage can
- *  then run while the backbuffer can't be drawn into (while an asynchronous
- *  sr_display_present() is still sending it, say). A list is a sequence of segments, one per prepared mesh, each with blocks of its
- *  own grown through the list's allocator as needed (a few tens of KB in all for a scene of
- *  a few thousand vertices) and kept from frame to frame, so that meshes can be prepared at
- *  the same time (sr_3d_prepare_meshes()).
+ *  Triangles ready to draw, for doing sr_3d_draw_mesh()'s work in two steps, as a GPU splits its
+ *  pipeline:
+ *  - sr_3d_prepare_mesh() transforms, culls and lights a mesh and sets each of its triangles up
+ *    for drawing (sr_set_up_triangle()). It doesn't draw, so it can run while the backbuffer is
+ *    busy, such as while sr_display_present() is still sending it.
+ *  - sr_3d_draw_triangle_list() draws the triangles, with their materials' texturing and depth
+ *    testing.
  *
- *  A list can also be drawn in horizontal bands of rows, on several threads at once: bands
- *  write disjoint rows of the backbuffer and the z-buffer, each drawing its triangles in
- *  the order they were prepared, so the pixels are the same however many bands or threads
- *  there are. sr_3d_prepare_mesh() sorts each triangle into the bands its rows can fall in (as a
- *  tiling GPU bins them), so a band only looks at its own triangles; one that crosses bands
- *  has its edges set up in each (its gradients only once). More bands than threads even
- *  out the load (the rows aren't equally costly), at the cost of setting up more edges more
- *  than once. The bands split each region of rows drawn at once: the whole scissor, or for a
- *  backbuffer drawn in bands (a banded display's) each of its bands within the scissor, so
- *  that every display band is shared between the threads and no list band crosses two.
+ *  Each mesh prepared gets a segment of the list with memory of its own, so that
+ *  sr_3d_prepare_meshes() can prepare several at once. The memory comes from the list's
+ *  allocator, grows as needed and is kept from frame to frame: a few tens of KB for a scene of a
+ *  few thousand vertices.
+ *
+ *  A list is drawn in horizontal bands of rows, on several threads at once. Each band writes only
+ *  its own rows of the backbuffer and z-buffer, drawing the triangles in the order they were
+ *  prepared, so the pixels are the same for any number of bands or threads. Preparing files each
+ *  triangle under the bands it can reach, as a tiling GPU bins them, so a band only looks at its
+ *  own. More bands than threads even out the load, as rows don't cost the same, but a triangle
+ *  that crosses bands sets its edges up in each.
+ *  @code
+ *            +----------------+
+ *   band 0   |    /\          |   thread 1
+ *   band 1   |   /  \    /\   |   thread 2
+ *   band 2   |  /____\  /__\  |   thread 1
+ *   band 3   |                |   thread 2
+ *            +----------------+
+ *  @endcode
+ *  For a banded display's backbuffer, the list's bands split each display band within the
+ *  scissor, so that no list band crosses two.
  */
 typedef struct sr_3d_triangle_list_t sr_3d_triangle_list_t;
 
 /**
  *  Creates an empty triangle list.
- *  @param allocator    the allocator for the list and the blocks its triangles and bands are kept in.
- *  @param bands        how many bands of rows to draw each region in (at least 1): the rows
- *                      of the backbuffer's scissor when the first mesh is prepared, split
- *                      evenly; for a backbuffer drawn in bands (sr_backbuffer_band_rows(): a
- *                      banded display's), each band's rows within the scissor, split evenly. The number of
- *                      threads, or twice it to even out the load, suits either.
+ *  @param allocator    the allocator for the list and the memory its triangles are kept in.
+ *  @param bands        how many bands of rows to draw it in, at least 1: the number of threads,
+ *                      or twice it to even out the load. The bands split the scissor's rows when
+ *                      the first mesh is prepared, or for a banded display's backbuffer each
+ *                      display band's rows within the scissor.
  *  @return the list, or NULL if it could not be allocated.
  */
 sr_3d_triangle_list_t* sr_3d_triangle_list_create(sr_allocator_t allocator, uint16_t bands);
 
 /**
  *  Destroys a triangle list.
- *  @param list the list (or NULL).
+ *  @param list the list, or NULL.
  */
 void sr_3d_triangle_list_destroy(sr_3d_triangle_list_t* list);
 
@@ -693,134 +687,127 @@ void sr_3d_triangle_list_destroy(sr_3d_triangle_list_t* list);
 void sr_3d_triangle_list_clear(sr_3d_triangle_list_t* list);
 
 /**
- *  Prepares a mesh as sr_3d_draw_mesh() would render it, adding its triangles to a triangle list
- *  instead of drawing them: nothing is written to the backbuffer (or the z-buffer), which
- *  only gives the scissor. Draw the list with sr_3d_draw_triangle_list(), into the same backbuffer
- *  and with the same scissor; until then the z-buffer, the materials and their textures
- *  must stay as they are. Triangles that don't fit when the list's block can't grow are
- *  left out. A list drawn into a banded display's backbuffer can't be prepared into again
- *  until the frame has been presented (see sr_3d_draw_triangle_list()).
+ *  Prepares a mesh as sr_3d_draw_mesh() would draw it, adding its triangles to a triangle list
+ *  instead of drawing them. Nothing is written to the backbuffer or the z-buffer. Draw the list
+ *  with sr_3d_draw_triangle_list(), into the same backbuffer with the same scissor; until then
+ *  the z-buffer, the materials and their textures must stay as they are. Triangles that don't fit
+ *  when the list can't grow are left out. A list drawn into a banded display's backbuffer can't
+ *  be prepared into again until the frame has been presented.
  *  @param list         the list to add to.
- *  @param backbuffer   the target pixmap (only its scissor and allocator are used here).
- *  @param z_buffer     the z-buffer the triangles will be depth tested against.
- *  @param camera       the camera, placed in the world by its transform.
- *  @param light        the light, placed in the world by its transform.
- *  @param mesh         the mesh.
- *  @param model        the mesh's model transform: model space to world space.
+ *  @param backbuffer   the target: only its scissor and allocator are used here.
+ *  @param z_buffer     the z-buffer (sr_3d_z_buffer_t) the triangles will be depth tested against.
+ *  @param camera       the camera (sr_3d_camera_t), placed in the world by its transform.
+ *  @param light        the light (sr_3d_light_t), placed in the world by its transform.
+ *  @param mesh         the mesh (sr_3d_mesh_t).
+ *  @param model        the mesh's model transform, from model space to world space.
  */
 void sr_3d_prepare_mesh(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_transform_t* model);
 
 /**
- *  A mesh and the model transform to place it with, for sr_3d_prepare_meshes().
+ *  A mesh and the model transform that places it, for sr_3d_prepare_meshes().
  */
 typedef struct
 {
-    const sr_3d_mesh_t* mesh;       ///< The mesh.
-    sr_3d_transform_t model;        ///< Its model transform: model space to world space.
+    const sr_3d_mesh_t* mesh;   ///< The mesh.
+    sr_3d_transform_t model;    ///< Its model transform, from model space to world space.
 } sr_3d_mesh_instance_t;
 
 /**
- *  Prepares meshes as sr_3d_prepare_mesh() would, one after another, but at the same time where run
- *  has the threads: each into a segment of the list of its own, with scratch memory of its
- *  own, so they are drawn in the order given, as they would be one at a time. A big mesh
- *  (see SR_3D_SPLIT_COST) is split, so that one mesh doesn't prepare on one thread while
- *  the others wait: its positions are transformed a range at a time, then its strips are
- *  prepared a range at a time, each into a segment of its own, in order, with the same
- *  triangles in the same order as when it is prepared whole. Profiling builds
- *  (SR_3D_PROFILE, SR_3D_PROFILE_COUNTERS) always prepare on the calling thread.
+ *  Prepares meshes as sr_3d_prepare_mesh() would one after another, but at the same time on the
+ *  threads run has. Each mesh goes into a segment of the list of its own, so they are drawn in the
+ *  order given. A big mesh (SR_3D_SPLIT_COST) is split into parts prepared at the same time, so
+ *  that one mesh doesn't keep one thread busy while the others wait; its triangles end up the same
+ *  and in the same order. Profiling builds prepare on the calling thread.
  *  @param list         the list to add to.
- *  @param backbuffer   the target pixmap (only its scissor and allocator are used here).
- *  @param z_buffer     the z-buffer the triangles will be depth tested against.
- *  @param camera       the camera, placed in the world by its transform.
- *  @param light        the light, placed in the world by its transform.
+ *  @param backbuffer   the target: only its scissor and allocator are used here.
+ *  @param z_buffer     the z-buffer (sr_3d_z_buffer_t) the triangles will be depth tested against.
+ *  @param camera       the camera (sr_3d_camera_t), placed in the world by its transform.
+ *  @param light        the light (sr_3d_light_t), placed in the world by its transform.
  *  @param instances    the meshes and their model transforms, in the order to draw them.
  *  @param count        how many instances there are.
- *  @param run          runs the instances' jobs, on several threads if it has them; or NULL.
+ *  @param run          runs the jobs, on several threads if it has them; or NULL for the calling
+ *                      thread.
  */
 void sr_3d_prepare_meshes(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_instance_t* instances, uint32_t count, sr_run_parallel_t run);
 
 /**
- *  Draws a triangle list's triangles, in the order they were prepared, with the pixels
- *  sr_3d_draw_mesh() would have drawn, then empties the list. A list with more than one band is
- *  drawn a band at a time, through run if it is given (bands then run at the same time), or
- *  in turn on the calling thread. Profiling builds (SR_3D_PROFILE, SR_3D_PROFILE_COUNTERS)
- *  always draw on the calling thread, as their counts aren't safe to update from several.
+ *  Draws a triangle list's triangles in the order they were prepared, with the pixels
+ *  sr_3d_draw_mesh() would have drawn, then empties the list. Its bands are drawn at the same time
+ *  through run, or in turn on the calling thread. Profiling builds draw on the calling thread.
  *
- *  Into a banded display's backbuffer (sr_display_create()), which records, the
- *  drawing is recorded instead (as one sr_draw_callback()) and happens when the frame is
- *  presented: into each band, only the list's bands that split its rows are drawn, through
- *  run, and the list is emptied once its last row has been drawn. Until then the list must
- *  not be prepared into or drawn again, and the z-buffer, the materials and their textures
- *  must stay as they are.
+ *  Into a banded display's backbuffer, the drawing is recorded and happens when the frame is
+ *  presented: into each display band, the list's bands within it. The list is emptied once its
+ *  last row has been drawn. Until then it must not be prepared into or drawn again and the
+ *  z-buffer, the materials and their textures must stay as they are.
  *  @param list         the list.
- *  @param backbuffer   the target pixmap the list was prepared for, with the same scissor.
- *  @param run          runs the bands' jobs, on several threads if it has them; or NULL.
+ *  @param backbuffer   the target the list was prepared for, with the same scissor.
+ *  @param run          runs the bands, on several threads if it has them; or NULL for the calling
+ *                      thread.
  */
 void sr_3d_draw_triangle_list(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_run_parallel_t run);
 
 #if SR_3D_PROFILE
 /**
- *  How far sr_3d_draw_mesh() goes (SR_3D_PROFILE builds only). Each stage includes the ones
- *  before it.
+ *  How far sr_3d_draw_mesh() goes, in SR_3D_PROFILE builds. Each stage includes the ones before
+ *  it.
  */
 typedef enum
 {
-    sr_3d_profile_transform = 0,  ///< Transform and project the vertices and rotate the normals.
-    sr_3d_profile_assemble,       ///< Also cull the triangles and assemble (light) their vertices.
-    sr_3d_profile_rasterize,      ///< Also rasterize them, with a scanline function that does nothing.
-    sr_3d_profile_depth,          ///< Also depth test and/or write the z-buffer (as each material does), without writing pixels.
-    sr_3d_profile_full,           ///< Everything, writing the pixels too (the default).
+    sr_3d_profile_transform = 0,    ///< Transform and project the vertices and turn the normals.
+    sr_3d_profile_assemble,         ///< Also cull the triangles and assemble and light their vertices.
+    sr_3d_profile_rasterize,        ///< Also rasterize them, with a scanline function that does nothing.
+    sr_3d_profile_depth,            ///< Also test and write depth as each material does, without writing pixels.
+    sr_3d_profile_full,             ///< Everything, writing the pixels too: the default.
 } sr_3d_profile_stage_t;
 
 extern sr_3d_profile_stage_t sr_3d_profile_stage;   ///< The stage sr_3d_draw_mesh() stops after.
 
 /**
- *  The pixels the depth stage passed: those that pass the depth test or have none, which
- *  is what writing the pixels would write (SR_3D_PROFILE builds only). It needs a count per
- *  pixel, so it is only kept in that stage. It only ever adds up; reset it between
- *  measurements.
+ *  The pixels the depth stage passed, those that pass the depth test or have none, which is what
+ *  writing the pixels would write (SR_3D_PROFILE builds). Only that stage counts them, as it
+ *  costs a count per pixel. It only adds up: reset it between measurements.
  */
 extern uint32_t sr_3d_profile_written;
 #endif
 
 /**
- *  How many kinds of scanline function there are: what sr_3d_profile_counters_t's
- *  scanline_pixels counts by.
+ *  How many kinds of scanline function there are: what sr_3d_profile_counters_t::scanline_pixels
+ *  counts by.
  */
 #define SR_3D_SCANLINE_KINDS 7
 
 #if SR_3D_PROFILE_COUNTERS
 /**
- *  What sr_3d_draw_mesh() did since the counters were last reset (SR_3D_PROFILE_COUNTERS builds
- *  only).
+ *  What sr_3d_draw_mesh() did since the counters were last reset, in SR_3D_PROFILE_COUNTERS
+ *  builds.
  */
 typedef struct
 {
-    uint32_t meshes;            ///< sr_3d_draw_mesh() calls.
-    uint32_t meshes_culled;     ///< Of those, the meshes rejected by their bounding box, before their positions were transformed (see sr_3d_mesh_t::bounds_extents).
-    uint32_t meshes_in_view;    ///< Of those, the meshes that weren't rejected whole (off the scissor).
-    uint32_t triangles;         ///< Triangles in the strips of the meshes in view.
-    uint32_t facing;            ///< Of those, the triangles that face the way their material draws (passed culling), and were drawn.
-    uint32_t clipped;           ///< Of those, the triangles clipped against the near plane or the guard band (see sr_3d_draw_mesh()).
-    uint32_t small_triangles;   ///< Triangles drawn (after clipping, which can make several of one) whose bounding box on screen is at most SR_3D_PROFILE_SMALL_TRIANGLE pixels each way.
-    uint32_t big_triangles;     ///< Triangles drawn whose bounding box on screen is at least SR_3D_PROFILE_BIG_TRIANGLE pixels each way.
-    uint32_t vertices;          ///< Vertices assembled: once per strip that uses them.
-    uint32_t lit_vertices;      ///< Of those, the vertices lit (those of smooth materials other than SR_3D_TEXTURE_REPLACE).
-    uint32_t specular_vertices; ///< Of those, the vertices lit with a specular term.
-    uint32_t flat_triangles;    ///< Front-facing triangles lit once each (those of SR_3D_SHADE_FLAT materials other than SR_3D_TEXTURE_REPLACE).
-    uint32_t spans;             ///< Spans drawn.
-    uint32_t pixels;            ///< Pixels drawn (before any depth test).
-    uint32_t textured;          ///< Of those, the pixels of textured materials.
-    uint32_t untested;          ///< Of those, the pixels of materials with depth testing off.
-    uint32_t untouched;         ///< Of those, the pixels a depth-testing material drew where nothing had written depth: they passed without reading the z-buffer.
-    uint32_t segments_cleared;  ///< z-buffer segments cleared (see sr_3d_z_buffer_t).
-    uint32_t scanline_pixels[SR_3D_SCANLINE_KINDS][4]; ///< The pixels drawn by each scanline function, by [untextured, SR_3D_TEXTURE_MODULATE, SR_3D_TEXTURE_REPLACE, untextured flat, SR_3D_TEXTURE_MODULATE flat, SR_3D_TEXTURE_MODULATE with specular, SR_3D_TEXTURE_MODULATE flat with specular][depth_mode]: a smooth triangle drawn flat (see SR_3D_SHADE_SMOOTH) counts as smooth.
+    uint32_t meshes;                                    ///< sr_3d_draw_mesh() calls.
+    uint32_t meshes_culled;                             ///< Of those, the meshes rejected by their bounding box before their positions were transformed.
+    uint32_t meshes_in_view;                            ///< Of those, the meshes that weren't rejected whole, off the scissor.
+    uint32_t triangles;                                 ///< Triangles in the strips of the meshes in view.
+    uint32_t facing;                                    ///< Of those, the triangles that face the way their material draws and were drawn.
+    uint32_t clipped;                                   ///< Of those, the triangles clipped against the near plane or the guard band.
+    uint32_t small_triangles;                           ///< Triangles drawn, after clipping, whose box on the screen is at most SR_3D_PROFILE_SMALL_TRIANGLE pixels each way.
+    uint32_t big_triangles;                             ///< Triangles drawn whose box on the screen is at least SR_3D_PROFILE_BIG_TRIANGLE pixels each way.
+    uint32_t vertices;                                  ///< Vertices assembled: once for each strip that uses them.
+    uint32_t lit_vertices;                              ///< Of those, the vertices lit: those of smooth materials other than SR_3D_TEXTURE_REPLACE.
+    uint32_t specular_vertices;                         ///< Of those, the vertices lit with a specular term.
+    uint32_t flat_triangles;                            ///< Front-facing triangles lit once each: those of SR_3D_SHADE_FLAT materials other than SR_3D_TEXTURE_REPLACE.
+    uint32_t spans;                                     ///< Spans drawn.
+    uint32_t pixels;                                    ///< Pixels drawn, before any depth test.
+    uint32_t textured;                                  ///< Of those, the pixels of textured materials.
+    uint32_t untested;                                  ///< Of those, the pixels of materials with depth testing off.
+    uint32_t untouched;                                 ///< Of those, the pixels a depth-testing material drew where nothing had written depth, which passed without reading the z-buffer.
+    uint32_t segments_cleared;                          ///< z-buffer segments cleared.
+    uint32_t scanline_pixels[SR_3D_SCANLINE_KINDS][4];  ///< The pixels each scanline function drew, by kind and depth_mode. The kinds are untextured, SR_3D_TEXTURE_MODULATE, SR_3D_TEXTURE_REPLACE, untextured flat, SR_3D_TEXTURE_MODULATE flat, SR_3D_TEXTURE_MODULATE with specular and SR_3D_TEXTURE_MODULATE flat with specular. A smooth triangle drawn flat counts as smooth.
 } sr_3d_profile_counters_t;
 
 extern sr_3d_profile_counters_t sr_3d_profile_counters; ///< The counters.
 
 /**
- *  Resets the counters (SR_3D_PROFILE_COUNTERS builds only); call it at the start of a frame.
+ *  Resets the counters, in SR_3D_PROFILE_COUNTERS builds. Call it at the start of a frame.
  */
 void sr_3d_profile_counters_reset(void);
 #endif
@@ -4324,6 +4311,22 @@ static void sr_3d_draw_mesh_recorded(sr_backbuffer_t* backbuffer, const void* da
     sr_3d_draw_mesh_to(backbuffer, recorded->z_buffer, &recorded->camera, &recorded->light, recorded->mesh, &recorded->model);
 }
 
+// How a mesh is drawn. It goes to view space by the camera's view, the inverse of its transform (a
+// transpose), times the model transform: the modelview, worked out on each call. That is a few dozen
+// multiplies, next to nine for each position and normal, so there is nothing to gain from caching
+// it. The light's direction goes to view space by the view. Normals are transformed by the inverse
+// transpose of the modelview's linear part, so that they stay perpendicular to the surface under a
+// non-uniform scale, then renormalised one by one. Under a rotation and a uniform scale, the light
+// and the specular half vector go to model space instead, once, and the mesh's own normals are lit
+// as they are. A flat triangle is lit in view space, from the face normal culling works out.
+//
+// The bounding box is rejected from its centre and the modelview alone. Triangles are clipped in
+// view space before they are projected, against the near plane and a guard band 2^16 pixels from the
+// viewport's origin, beyond which projected coordinates wouldn't fit (as libximage clips against the
+// view frustum's planes). A new vertex is interpolated along the edge from the vertex inside to the
+// one outside, whichever triangle the edge is in, so triangles that share an edge still share the
+// clipped edge exactly. Inside the guard band, triangles are clipped to the scissor a row at a time
+// as they are rasterised, which moves no vertex.
 void sr_3d_draw_mesh(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_transform_t* model)
 {
     assert(backbuffer != NULL);

@@ -3,19 +3,43 @@
 
 /**
  *  @file
- *  Backbuffer creation & drawing functionality.
+ *  A fixed-point software rasteriser for small screens, in a single header.
  *
- *  Define one of the SR_PIXEL_888, SR_PIXEL_565 or SR_PIXEL_565_SWAP16 macros to select the pixel format other than the default.
- *  // e.g. it should look like this:
- *  #define SR_PIXEL_888
- *  #include "sr_backbuffer.h"
+ *  - **Backbuffers:** pixmaps (one sr_pixel_t per pixel) and 1-bit bitmaps, in memory the
+ *    library allocates or the caller's own. Each has a scissor rect that clips what is drawn.
+ *  - **2D drawing:** pixels, lines and antialiased lines, rects (outlined, filled, rounded or
+ *    with a gradient), circles and ellipses, arcs and sectors, triangles, polygons, polylines,
+ *    Bezier curves, scaled images and text in bitmap fonts.
+ *  - **Interpolation:** triangles and polygons whose vertices carry attributes, drawn a span
+ *    at a time by a scanline function. The library's do gradients; the caller's can do
+ *    anything else (sr_3d.h's texturing and depth testing are built on it).
+ *  - **Displays:** a backbuffer the size of the screen and the functions that send frames to
+ *    it. A frame is sent whole, or a band of rows at a time for a screen whose frame doesn't
+ *    fit in RAM. Sending can overlap drawing the next frame.
+ *  - **Utilities:** 20.12 fixed point, sine and cosine from tables, pixel packing for the
+ *    build's pixel format and the allocator and job-runner types the library takes.
  *
- *  Define SR_BACKBUFFER_IMPLEMENTATION before you include this file in *one* C or C++ file to create the implementation.
- *  // i.e. it should look like this:
- *  #include ...
- *  #include ...
+ *  Include it the same way everywhere, with the same configuration macros (see below). In
+ *  exactly one C or C++ file, define SR_BACKBUFFER_IMPLEMENTATION first:
+ *  @code
+ *  #define SR_PIXEL_565    // optional: the pixel format, SR_PIXEL_565_SWAP16 by default
  *  #define SR_BACKBUFFER_IMPLEMENTATION
  *  #include "sr_backbuffer.h"
+ *  @endcode
+ *
+ *  **Drawing.** Every draw call takes the target backbuffer, a clip mask and its shape:
+ *  - Coordinates are pixels, with x to the right and y down from the top-left corner. A rect
+ *    (x, y, w, h) covers columns x to x + w - 1 and rows y to y + h - 1. A rect with a width
+ *    or height of 0 or less draws nothing. Both ends of a line are drawn.
+ *  - What is drawn is clipped to the backbuffer's scissor (sr_scissor()).
+ *  - The clip mask is normally SR_CLIP_CHECKED_NONE. To skip clipping tests for many calls
+ *    inside one rect, test the rect once with sr_scissor_check_rect() and pass its mask.
+ *  - The target is a pixmap. Bitmaps are only drawn from, by sr_draw_image() and as fonts.
+ *  - A banded display's backbuffer records each call to draw it when the frame is presented.
+ *    Whatever a call is given a pointer to must stay as it is until then (sr_display_create()).
+ *
+ *  **Memory** comes from the sr_allocator_t passed to each creation function. Nothing is
+ *  allocated as a frame is drawn, except as a banded display's recording grows.
  */
 
 #include <stdbool.h>
@@ -31,62 +55,61 @@
 
 /**
  *  The pixel format: define one of SR_PIXEL_888 (8 bits each of red, green and blue),
- *  SR_PIXEL_565 (5 bits red, 6 green, 5 blue) or SR_PIXEL_565_SWAP16 (565 with its two
- *  bytes swapped, as SPI displays take it). SR_PIXEL_565_SWAP16 by default.
+ *  SR_PIXEL_565 (5 bits of red, 6 of green and 5 of blue) or SR_PIXEL_565_SWAP16 (565 with its
+ *  two bytes swapped, the order SPI panels take). SR_PIXEL_565_SWAP16 by default.
  */
 #if !defined(SR_PIXEL_888) && !defined(SR_PIXEL_565) && !defined(SR_PIXEL_565_SWAP16)
 #define SR_PIXEL_565_SWAP16
 #endif
 
 /**
- *  The largest number of points sr_fill_polygon and sr_interpolate_polygon can fill,
- *  which is also the most points an arc is approximated with. Each polygon fill and arc
- *  keeps a few arrays of this size on the stack (sr_interpolate_polygon about 32 bytes per
- *  point). 64 by default.
+ *  The most points a polygon can have in sr_fill_polygon() and sr_interpolate_polygon(), 64 by
+ *  default. Arcs are drawn as polygons with fewer points than this. Each polygon or arc keeps
+ *  arrays of this size on the stack: sr_interpolate_polygon() about 32 bytes per point.
  */
 #ifndef SR_MAX_POLY_CORNERS
 #define SR_MAX_POLY_CORNERS 64
 #endif
 
 /**
- *  The most attributes a vertex can carry besides x and y in sr_interpolate_triangle(),
- *  sr_interpolate_polygon() and the rest of the interpolators (the size of the attribute
- *  arrays they keep, such as each gradient's). At least 8; 8 by default.
+ *  The most attributes a vertex can have besides x and y in sr_interpolate_triangle(),
+ *  sr_interpolate_polygon() and sr_set_up_triangle(), which keep arrays of this size. 8 by
+ *  default and at least 8.
  */
 #ifndef SR_ATTRIBUTES_MAX_SIZE
 #define SR_ATTRIBUTES_MAX_SIZE 8
 #endif
 
 /**
- *  Which triangle rasterizer sr_interpolate_triangle() uses (experimental):
- *  0 steps the attributes along the edges, 1 takes them from the triangle's attribute
- *  plane at the start of each span, 2 hands the triangle to sr_interpolate_polygon()
- *  (which also uses the plane). All three draw the same pixels; attribute values can
- *  differ in the last bit between 0 and the others. 1 by default.
+ *  Which rasterizer sr_interpolate_triangle() uses, 1 by default (experimental). 0 steps the
+ *  attributes along the edges. 1 takes them from the triangle's attribute plane at the start
+ *  of each span. 2 hands the triangle to sr_interpolate_polygon(), which also uses the plane.
+ *  All three draw the same pixels. Attribute values can differ in the last bit between 0 and
+ *  the others.
  */
 #ifndef SR_TRIANGLE_RASTERIZER
 #define SR_TRIANGLE_RASTERIZER 1
 #endif
 
 /**
- *  How a banded display's backbuffer (see sr_display_create) records text. Text of at most this many
- *  glyphs is recorded as a list of its glyphs (6 bytes each), laid out once, so that each
- *  band draws only the glyphs in its rows. Longer text is recorded as a copy of its
- *  characters with where each line starts (16 bytes a line), and each band lays out only
- *  the lines in its rows. Both draw the same pixels; 32 by default.
+ *  How a banded display records text (see sr_display_create()), 32 by default. Text of up to
+ *  this many glyphs is laid out once and recorded as its glyphs, 6 bytes each, so that each
+ *  band draws only the glyphs in its rows. Longer text is recorded as its characters and where
+ *  each line starts, 16 bytes a line. Each band lays out only the lines in its rows. Both
+ *  draw the same pixels.
  */
 #ifndef SR_RECORD_TEXT_GLYPHS
 #define SR_RECORD_TEXT_GLYPHS 32
 #endif
 
 /**
- *  1 (the default) to dither colour gradients into 565 pixel formats with a 4x4 ordered
- *  (Bayer) pattern fixed to the screen (see sr_dither_offsets): sr_interpolate_scanline_RGB
- *  and sr_interpolate_scanline_RGBA_premult (so sr_fill_rect_multi_color's gradients), and
- *  any pixels that code built on the library dithers with sr_dither_offsets. A gradient then
- *  shows no bands where a channel steps from one 565 value to the next, and truncation (of a
- *  blend too) no longer darkens it by half a step on average. 0 truncates. Opaque solid colours are never dithered, and SR_PIXEL_888 has
- *  nothing to dither.
+ *  1 (the default) to dither gradients and blends into 565 pixels, with a 4x4 ordered (Bayer)
+ *  pattern fixed to the screen. A gradient then shows no bands where a channel steps to the
+ *  next 565 value and truncation no longer darkens it by half a step on average. 0 truncates.
+ *  It applies to sr_fill_rect_multi_color(), sr_interpolate_scanline_RGB(),
+ *  sr_interpolate_scanline_RGBA_premult() and code built on the library that dithers with
+ *  sr_dither_offsets. Solid opaque colours are never dithered and SR_PIXEL_888 has nothing to
+ *  dither.
  */
 #ifndef SR_DITHER
 #define SR_DITHER 1
@@ -94,11 +117,10 @@
 
 /**
  *  @def SR_HOT
- *  Macro to place a function where it runs fastest. The rasterizer's per-triangle and
- *  per-span functions are marked with it. It is empty by default. A platform that runs
- *  code from flash through a small instruction cache, such as the ESP32, can name a section
- *  in internal RAM for them with SR_HOT_SECTION (e.g. -DSR_HOT_SECTION=\".iram1.sr_hot\",
- *  as IRAM_ATTR does), or define SR_HOT itself.
+ *  Places the rasterizer's per-triangle and per-span functions where code runs fastest. Empty
+ *  by default. Where code runs from flash through a small cache, as on the ESP32, define
+ *  SR_HOT_SECTION to name a section in internal RAM (`-DSR_HOT_SECTION=\".iram1.sr_hot\"`, as
+ *  IRAM_ATTR does), or define SR_HOT itself.
  */
 #ifndef SR_HOT
 #if defined(SR_HOT_SECTION)
@@ -110,9 +132,8 @@
 
 #ifndef PROGMEM
 /**
- *  Macro to indicate that the data should be stored in program memory.
- *  This is used to store font data in flash memory on embedded systems. Empty by default
- *  (the Arduino framework defines it).
+ *  Places constant data, such as fonts and images, in program memory on embedded targets.
+ *  Empty unless the platform defines it, as Arduino does.
  */
 #define PROGMEM
 #endif
@@ -123,15 +144,14 @@
 extern "C" {
 #endif
 
-// Compiler shims, not settings: what the library and code built on it ask of the compiler
-// beyond C99, as GCC's and clang's attributes and built-ins, or MSVC's. Each is documented with
-// @def, as Doxygen only reads one of the branches that define it.
+// Compiler shims, not settings: what the library and code built on it need from the compiler
+// beyond C99, as GCC's and clang's attributes and built-ins or MSVC's. Each is documented with
+// @def, as Doxygen reads only one of the branches that define it.
 
 /**
  *  @def SR_ALWAYS_INLINE
- *  Forces a function inline where the compiler might not inline it, such as per-pixel helpers,
- *  which GCC stops inlining as the functions they are in grow: GCC's and clang's always_inline,
- *  or MSVC's __forceinline. Define it to spell it for another compiler.
+ *  Inlines a function the compiler might not, such as a per-pixel helper in a large function:
+ *  always_inline, or MSVC's __forceinline. Define it to spell it for another compiler.
  */
 #ifndef SR_ALWAYS_INLINE
 #if defined(__GNUC__) || defined(__clang__)
@@ -145,9 +165,8 @@ extern "C" {
 
 /**
  *  @def SR_NOINLINE
- *  Keeps a function out of line: rarely taken paths, so that the loops they are called from
- *  stay small, and functions whose stack shouldn't add to their caller's. GCC's and clang's
- *  noinline, or MSVC's __declspec(noinline). Define it to spell it for another compiler.
+ *  Keeps a function out of line, such as a rarely taken path out of a loop: noinline, or
+ *  MSVC's __declspec(noinline). Define it to spell it for another compiler.
  */
 #ifndef SR_NOINLINE
 #if defined(__GNUC__) || defined(__clang__)
@@ -161,38 +180,34 @@ extern "C" {
 
 /**
  *  @def SR_CLZ32(x)
- *  Counts a 32-bit value's leading zero bits: GCC's and clang's __builtin_clz, or MSVC's
- *  _BitScanReverse.
- *  @param x    the value (uint32_t), not 0 (undefined, as it is for __builtin_clz).
+ *  Counts a 32-bit value's leading zero bits: __builtin_clz, or MSVC's _BitScanReverse.
+ *  @param x    the value (uint32_t), not 0.
  *  @return how many zero bits are above its highest one bit, 0 to 31.
  */
 /**
  *  @def SR_CLZ64(x)
- *  Counts a 64-bit value's leading zero bits: GCC's and clang's __builtin_clzll, or MSVC's
- *  _BitScanReverse on each half.
- *  @param x    the value (uint64_t), not 0 (undefined, as it is for __builtin_clzll).
+ *  Counts a 64-bit value's leading zero bits: __builtin_clzll, or MSVC's _BitScanReverse on
+ *  each half.
+ *  @param x    the value (uint64_t), not 0.
  *  @return how many zero bits are above its highest one bit, 0 to 63.
  */
 /**
  *  @def SR_CTZ32(x)
- *  Counts a 32-bit value's trailing zero bits: GCC's and clang's __builtin_ctz, or MSVC's
- *  _BitScanForward.
- *  @param x    the value (uint32_t), not 0 (undefined, as it is for __builtin_ctz).
+ *  Counts a 32-bit value's trailing zero bits: __builtin_ctz, or MSVC's _BitScanForward.
+ *  @param x    the value (uint32_t), not 0.
  *  @return how many zero bits are below its lowest one bit, 0 to 31.
  */
 /**
  *  @def SR_POPCOUNT32(x)
- *  Counts a 32-bit value's one bits: GCC's and clang's __builtin_popcount, or on MSVC a few
- *  shifts and masks (only profiling counts with it, so it needn't need the POPCNT
- *  instruction, as MSVC's __popcnt does).
+ *  Counts a 32-bit value's one bits: __builtin_popcount, or on MSVC shifts and masks, which
+ *  unlike its __popcnt don't need the POPCNT instruction.
  *  @param x    the value (uint32_t).
  *  @return how many of its bits are one, 0 to 32.
  */
 /**
  *  @def SR_BSWAP16(x)
- *  Swaps a 16-bit value's bytes, as a constant expression (sr_pixel's colours initialise
- *  static data): GCC's and clang's __builtin_bswap16, or on MSVC shifts, which it compiles to
- *  a rotate (its _byteswap_ushort isn't a constant expression). MSVC's evaluates x twice.
+ *  Swaps a 16-bit value's bytes as a constant expression, so that sr_pixel() can initialise
+ *  static data: __builtin_bswap16, or on MSVC shifts. MSVC's evaluates x twice.
  *  @param x    the value (uint16_t).
  *  @return the value with its bytes swapped.
  */
@@ -221,81 +236,84 @@ static SR_ALWAYS_INLINE int32_t sr_popcount32(uint32_t x)
 #endif
 
 /**
- *  The handle type.
+ *  A pointer or an integer of the caller's, passed through the library to the caller's own
+ *  functions: an allocator's state, a scanline function's data or a display's.
  */
 typedef union
 {
-    void* ptr;
-    size_t id;
+    void* ptr;  ///< As a pointer.
+    size_t id;  ///< As an integer.
 } sr_handle_t;
 
 /**
- *  The allocator.
+ *  An allocator of the caller's. The library allocates everything through one, never with
+ *  malloc, so memory can come from wherever suits it: internal RAM, PSRAM or DMA-capable RAM.
  */
 typedef struct
 {
-    sr_handle_t data;                        ///< Optional data handle that can be used by the allocator
-    void* (*allocate)(sr_handle_t, size_t);  ///< Function pointer used to allocate memory
-    void (*free)(sr_handle_t, void*);        ///< Function pointer used to free any allocated memory
+    sr_handle_t data;                       ///< Passed to allocate and free: the allocator's own state, if it has any.
+    void* (*allocate)(sr_handle_t, size_t); ///< Returns a block of at least the size given, aligned as malloc's are, or NULL if it can't.
+    void (*free)(sr_handle_t, void*);       ///< Frees a block that allocate returned.
 } sr_allocator_t;
 
 /**
- *  The fixed-point type.
+ *  A fixed-point number: signed 20.12, with SR_FIXED_SHIFT fraction bits. Convert to and from
+ *  it with SR_INT32_TO_FIXED() and SR_FIXED_TO_INT32(). Multiply and divide with SR_FIXED_MUL()
+ *  and SR_FIXED_DIV().
  */
 typedef int32_t sr_fixed_t;
 
 /**
- *  The fixed-point shift constant.
+ *  How many fraction bits sr_fixed_t has. Not a configuration switch: change it by editing it.
  */
 #define SR_FIXED_SHIFT 12
 
 /**
- *  The fixed-point fractional part mask.
+ *  The mask of sr_fixed_t's fraction bits.
  */
 #define SR_FIXED_FRAC_MASK (((sr_fixed_t)1 << SR_FIXED_SHIFT) - 1)
 
 /**
- *  Fixed-point multiplication.
- *  @param a    the LHS side of the multiplication.
- *  @param b    the RHS side of the multiplication.
- *  @return the multiplication result.
+ *  Multiplies two fixed-point numbers, through a 64-bit product.
+ *  @param a    the first number.
+ *  @param b    the second number.
+ *  @return a * b, rounded down.
  */
 #define SR_FIXED_MUL(a, b) ((sr_fixed_t)(((int64_t)(a) * (int64_t)(b)) >> SR_FIXED_SHIFT))
 
 /**
- *  Fixed-point division.
+ *  Divides two fixed-point numbers, through a 64-bit numerator.
  *  @param a    the numerator.
- *  @param b    the denominator.
- *  @return the division result.
+ *  @param b    the denominator, not 0.
+ *  @return a / b, rounded towards zero.
  */
 #define SR_FIXED_DIV(a, b) ((sr_fixed_t)(((int64_t)(a) * ((int64_t)1 << SR_FIXED_SHIFT)) / (int64_t)(b)))
 
 /**
- *  Fixed-point rounding down.
- *  @param n    the fixed-point number.
- *  @return the rounded fixed-point number.
+ *  Rounds a fixed-point number down to a whole number.
+ *  @param n    the number.
+ *  @return the largest whole number not above n, in fixed point.
  */
 #define SR_FIXED_FLOOR(n) (((sr_fixed_t)(n) & ~SR_FIXED_FRAC_MASK))
 
 /**
- *  Fixed-point rounding up.
- *  @param n    the fixed-point number.
- *  @return the rounded fixed-point number.
+ *  Rounds a fixed-point number up to a whole number.
+ *  @param n    the number.
+ *  @return the smallest whole number not below n, in fixed point.
  */
 #define SR_FIXED_CEILING(n) ((((sr_fixed_t)(n) + SR_FIXED_FRAC_MASK) & ~SR_FIXED_FRAC_MASK))
 
 /**
- *  Fixed-point rounding to nearest integer (towards zero).
- *  @param n    the fixed-point number to truncate.
- *  @return the truncated fixed-point number.
+ *  Rounds a fixed-point number towards zero to a whole number.
+ *  @param n    the number.
+ *  @return its whole part, in fixed point.
  */
 #define SR_FIXED_TRUNCATE(n) (((sr_fixed_t)(n) / ((sr_fixed_t)1 << SR_FIXED_SHIFT)) * ((sr_fixed_t)1 << SR_FIXED_SHIFT))
 
 /**
- *  Fixed-point rounding to nearest integer (away from zero).
- *  @note Uses single-evaluation semantics to avoid side-effects.
- *  @param n    the fixed-point number to round.
- *  @return the rounded fixed-point number.
+ *  SR_FIXED_ROUND() as a function, so that n is evaluated once.
+ *  @param n    the number.
+ *  @return the nearest whole number, in fixed point, with halves rounded away from zero.
  */
 static inline sr_fixed_t sr_fixed_round(sr_fixed_t n)
 {
@@ -308,47 +326,48 @@ static inline sr_fixed_t sr_fixed_round(sr_fixed_t n)
 }
 
 /**
- *  Fixed-point rounding to nearest integer (away from zero).
- *  @param n    the fixed-point number to round.
- *  @return the rounded fixed-point number.
+ *  Rounds a fixed-point number to the nearest whole number, with halves away from zero.
+ *  @param n    the number.
+ *  @return the nearest whole number, in fixed point.
  */
 #define SR_FIXED_ROUND(n) sr_fixed_round((sr_fixed_t)(n))
 
 /**
- *  Convert a 32-bit integer to fixed-point.
- *  @param n    the integer.
- *  @return the fixed-point result.
+ *  Converts an integer to fixed point.
+ *  @param n    the integer, from -2^19 to 2^19 - 1.
+ *  @return n in fixed point.
  */
 #define SR_INT32_TO_FIXED(n) ((sr_fixed_t)((uint32_t)(n) << SR_FIXED_SHIFT))
 
 /**
- *  Convert a fixed-point number to a 32-bit integer (no rounding).
- *  @param n    the fixed-point number.
- *  @return the 32-bit integer result.
+ *  Converts a fixed-point number to an integer, rounding down.
+ *  @param n    the number.
+ *  @return the largest integer not above n.
  */
 #define SR_FIXED_TO_INT32(n) ((int32_t)((sr_fixed_t)(n) >> SR_FIXED_SHIFT))
 
 /**
- *  Convert a single precision float to fixed-point.
+ *  Converts a float to fixed point, rounding towards zero. Meant for constants: the library
+ *  does no float maths as it draws.
  *  @param n    the float.
- *  @return the fixed-point result.
+ *  @return n in fixed point.
  */
 #define SR_FLOAT_TO_FIXED(n) ((sr_fixed_t)((int32_t)((n) * (float)(1 << SR_FIXED_SHIFT))))
 
 /**
- *  Convert a fixed-point number to a single precision float.
- *  @param n    the fixed-point number.
- *  @return the float result.
+ *  Converts a fixed-point number to a float.
+ *  @param n    the number.
+ *  @return n as a float.
  */
 #define SR_FIXED_TO_FLOAT(n) ((float)((sr_fixed_t)(n)) * (1.0f / (float)(1 << SR_FIXED_SHIFT)))
 
 /**
- *  The largest fixed-point number.
+ *  The largest sr_fixed_t, just under 2^19.
  */
 #define SR_FIXED_MAX ((sr_fixed_t)0x7fffffff)
 
 /**
- *  The smallest fixed-point number.
+ *  The smallest positive sr_fixed_t, 2^-12.
  */
 #define SR_FIXED_EPSILON ((sr_fixed_t)0x00000001)
 
@@ -408,36 +427,33 @@ static inline sr_fixed_t sr_fixed_round(sr_fixed_t n)
 #define SR_FIXED_RECIPROCAL_SQRT_3 SR_FLOAT_TO_FIXED(0.57735f)
 
 /**
- *  Calculate sin & cos for the supplied angle. This is calculated using tables and
- *  has a resolution of 1/64 of a degree.
- *  @param a    the angle (degrees); must E [0, 360).
- *  @param[out] sina   returns sin(a).
- *  @param[out] cosa   returns cos(a).
+ *  Works out the sine and cosine of an angle from tables, to 1/64 of a degree.
+ *  @param a            the angle in degrees, at least 0 and under 360.
+ *  @param[out] sina    the sine.
+ *  @param[out] cosa    the cosine.
  */
 void sr_maths_trig(sr_fixed_t a, sr_fixed_t* sina, sr_fixed_t* cosa);
 
 /**
- *  Calculate the inverse square root of a fixed-point number.
- *  Valid for the whole positive range of sr_fixed_t. The result is 1 / sqrt(n) rounded to the
- *  nearest representable value, or for a few inputs one unit off it (under 0.001% of them with
- *  20.12). It uses only integer multiplies, no division.
- *  @param n    a fixed-point number (>= 0).
+ *  Works out 1 / sqrt(n) with integer multiplies, without dividing. The result is the nearest
+ *  sr_fixed_t to it, or for a few inputs one unit off (under 0.001% of them).
+ *  @param n    the number, 0 or more.
  *  @return 1 / sqrt(n), or SR_FIXED_MAX if n is 0.
  */
 sr_fixed_t sr_maths_reciprocal_sqrt(sr_fixed_t n);
 
 /**
- *  The packed ARGB pixel type.
+ *  A colour as 0xAARRGGBB, 8 bits a channel, whatever the pixel format.
  */
 typedef uint32_t sr_pixel_argb_t;
 
 /**
- *  Pack 8-bits per channel R, G, B, A values into a single sr_pixel_argb_t value.
- *  @param r    the R component.
- *  @param g    the G component.
- *  @param b    the B component.
- *  @param a    the A component.
- *  @return the packed ARGB value.
+ *  Packs 8-bit channels into an ARGB colour.
+ *  @param r    red.
+ *  @param g    green.
+ *  @param b    blue.
+ *  @param a    alpha, 255 for opaque.
+ *  @return the colour.
  */
 static inline sr_pixel_argb_t sr_pack_pixel_argb(uint8_t r, uint8_t g, uint8_t b, uint8_t a)
 {
@@ -445,12 +461,12 @@ static inline sr_pixel_argb_t sr_pack_pixel_argb(uint8_t r, uint8_t g, uint8_t b
 }
 
 /**
- *  Unpack a single sr_pixel_argb_t value into individual 8-bits per channel R, G, B, A values.
- *  @param p    the packed ARGB value.
- *  @param[out] r   returns the unpacked R component.
- *  @param[out] g   returns the unpacked G component.
- *  @param[out] b   returns the unpacked B component.
- *  @param[out] a   returns the unpacked A component.
+ *  Unpacks an ARGB colour into 8-bit channels.
+ *  @param p        the colour.
+ *  @param[out] r   red.
+ *  @param[out] g   green.
+ *  @param[out] b   blue.
+ *  @param[out] a   alpha.
  */
 static inline void sr_unpack_pixel_argb(sr_pixel_argb_t p, uint8_t* r, uint8_t* g, uint8_t* b, uint8_t* a)
 {
@@ -465,12 +481,12 @@ static inline void sr_unpack_pixel_argb(sr_pixel_argb_t p, uint8_t* r, uint8_t* 
 }
 
 /**
- *  Unpack a single sr_pixel_argb_t value into individual fixed-point R, G, B, A values.
- *  @param p    the packed ARGB value.
- *  @param[out] r   returns the unpacked R component.
- *  @param[out] g   returns the unpacked G component.
- *  @param[out] b   returns the unpacked B component.
- *  @param[out] a   returns the unpacked A component.
+ *  Unpacks an ARGB colour into fixed-point channels from 0 to 255.
+ *  @param p        the colour.
+ *  @param[out] r   red.
+ *  @param[out] g   green.
+ *  @param[out] b   blue.
+ *  @param[out] a   alpha.
  */
 static inline void sr_unpack_pixel_argb_fixed(sr_pixel_argb_t p, sr_fixed_t* r, sr_fixed_t* g, sr_fixed_t* b, sr_fixed_t* a)
 {
@@ -485,7 +501,8 @@ static inline void sr_unpack_pixel_argb_fixed(sr_pixel_argb_t p, sr_fixed_t* r, 
 }
 
 /**
- *  The display backbuffer native pixel type.
+ *  A pixel in the build's pixel format, stored as the screen takes it: a uint16_t for 565 and
+ *  a uint32_t for 888. Make one with sr_pixel() or sr_pack_pixel().
  */
 #if defined(SR_PIXEL_888)
 typedef uint32_t sr_pixel_t;
@@ -496,73 +513,63 @@ typedef uint16_t sr_pixel_t;
 #endif
 
 /**
- *  The layout of the display backbuffer's native pixel type (sr_pixel_t): each channel's
- *  mask, shift and size in bits, and the pixel's size, as constants. The tag only names the
- *  constants; nothing has this type. The values are the build's pixel format's: 565 (red
- *  in bits 11-15, green 5-10, blue 0-4) with SR_PIXEL_565 and SR_PIXEL_565_SWAP16, before
- *  SR_PIXEL_FIX_BYTE_ORDER; 888 (red in bits 16-23, green 8-15, blue 0-7) with SR_PIXEL_888.
+ *  The layout of sr_pixel_t in the build's pixel format: each channel's mask, shift and size in
+ *  bits. Nothing has this type; it only names the constants. 565 has red in bits 11-15, green
+ *  in 5-10 and blue in 0-4, before SR_PIXEL_FIX_BYTE_ORDER() swaps its bytes for
+ *  SR_PIXEL_565_SWAP16. 888 has red in bits 16-23, green in 8-15 and blue in 0-7.
  */
 enum sr_pixel_layout
 {
 #if defined(SR_PIXEL_888)
-    sr_pixel_mask_r = 0b111111110000000000000000u,  ///< The native pixel red mask.
-    sr_pixel_mask_g = 0b000000001111111100000000u,  ///< The native pixel green mask.
-    sr_pixel_mask_b = 0b000000000000000011111111u,  ///< The native pixel blue mask.
-    sr_pixel_shift_r = 16,                          ///< The native pixel red channel shift constant.
-    sr_pixel_shift_g = 8,                           ///< The native pixel green channel shift constant.
-    sr_pixel_shift_b = 0,                           ///< The native pixel blue channel shift constant.
-    sr_pixel_size_r = 8,                            ///< The native pixel red channel size in bits.
-    sr_pixel_size_g = 8,                            ///< The native pixel green channel size in bits.
-    sr_pixel_size_b = 8,                            ///< The native pixel blue channel size in bits.
+    sr_pixel_mask_r = 0b111111110000000000000000u,  ///< The red channel's mask.
+    sr_pixel_mask_g = 0b000000001111111100000000u,  ///< The green channel's mask.
+    sr_pixel_mask_b = 0b000000000000000011111111u,  ///< The blue channel's mask.
+    sr_pixel_shift_r = 16,                          ///< How far up the red channel is shifted.
+    sr_pixel_shift_g = 8,                           ///< How far up the green channel is shifted.
+    sr_pixel_shift_b = 0,                           ///< How far up the blue channel is shifted.
+    sr_pixel_size_r = 8,                            ///< The red channel's size in bits.
+    sr_pixel_size_g = 8,                            ///< The green channel's size in bits.
+    sr_pixel_size_b = 8,                            ///< The blue channel's size in bits.
 #elif defined(SR_PIXEL_565) || defined(SR_PIXEL_565_SWAP16)
-    sr_pixel_mask_r = 0b1111100000000000u,  ///< The native pixel red mask.
-    sr_pixel_mask_g = 0b0000011111100000u,  ///< The native pixel green mask.
-    sr_pixel_mask_b = 0b0000000000011111u,  ///< The native pixel blue mask.
-    sr_pixel_shift_r = 11,                  ///< The native pixel red channel shift constant.
-    sr_pixel_shift_g = 5,                   ///< The native pixel green channel shift constant.
-    sr_pixel_shift_b = 0,                   ///< The native pixel blue channel shift constant.
-    sr_pixel_size_r = 5,                    ///< The native pixel red channel size in bits.
-    sr_pixel_size_g = 6,                    ///< The native pixel green channel size in bits.
-    sr_pixel_size_b = 5,                    ///< The native pixel blue channel size in bits.
+    sr_pixel_mask_r = 0b1111100000000000u,          ///< The red channel's mask.
+    sr_pixel_mask_g = 0b0000011111100000u,          ///< The green channel's mask.
+    sr_pixel_mask_b = 0b0000000000011111u,          ///< The blue channel's mask.
+    sr_pixel_shift_r = 11,                          ///< How far up the red channel is shifted.
+    sr_pixel_shift_g = 5,                           ///< How far up the green channel is shifted.
+    sr_pixel_shift_b = 0,                           ///< How far up the blue channel is shifted.
+    sr_pixel_size_r = 5,                            ///< The red channel's size in bits.
+    sr_pixel_size_g = 6,                            ///< The green channel's size in bits.
+    sr_pixel_size_b = 5,                            ///< The blue channel's size in bits.
 #endif
-    sr_pixel_bits = sr_pixel_size_r + sr_pixel_size_g + sr_pixel_size_b ///< The native pixel size in bits.
+    /** The pixel's size in bits, without padding. */
+    sr_pixel_bits = sr_pixel_size_r + sr_pixel_size_g + sr_pixel_size_b
 };
 
 /**
- *  Whether gradients are dithered: SR_DITHER, in a pixel format with channels narrower than
- *  8 bits (each of which has red and blue the same size and green at least as big). A
- *  constant expression, so that code without dithering has no trace of it.
+ *  Whether this build dithers: SR_DITHER is on and the pixel format's channels are narrower
+ *  than 8 bits. A constant expression, so that code that doesn't dither compiles away.
  */
 #define SR_DITHERING (SR_DITHER != 0 && sr_pixel_size_g < 8)
 
 /**
- *  How far down green's dither offsets are shifted from red's and blue's (see
- *  sr_dither_offsets): green's steps are 2^SR_DITHER_GREEN_SHIFT times smaller.
+ *  How far green's dither offsets are shifted down from red's and blue's, as green's steps are
+ *  smaller.
  */
 #define SR_DITHER_GREEN_SHIFT (sr_pixel_size_g - sr_pixel_size_r)
 
-// One table of dither offsets serves every channel (see sr_dither_offsets): red's, blue's the
-// same, green's shifted down. A pixel format that dithers with blue a size other than red's,
-// or green narrower, fails to compile here.
-typedef char sr_dither_channels_check[!SR_DITHERING || (sr_pixel_size_b == sr_pixel_size_r && sr_pixel_size_g >= sr_pixel_size_r) ? 1 : -1];
-
 /**
- *  The dither offsets, added to a red or blue channel (sr_fixed_t, 0 to 255) before it is
- *  truncated to its size: a 4x4 Bayer matrix's thresholds b, as (2b + 1) / 32 of a step of
- *  the channel, so that they average half a step (truncation's bias) and stay under one.
- *  Green takes them shifted down by SR_DITHER_GREEN_SHIFT, to 32nds of its own steps. Row
- *  y & 3 is for screen rows y, and holds its four offsets twice, so that row + (x & 3) holds
- *  those of a scanline's pixels from column x: a span starting at x takes element i & 3 from
- *  there for its pixel i.
+ *  For a scanline function of the caller's that dithers as the library's do: the offsets to
+ *  add to a red or blue channel, a fixed-point value from 0 to 255, before truncating it. For
+ *  a span from column x on row y, pixel i takes (sr_dither_offsets[y & 3] + (x & 3))[i & 3].
+ *  Green takes the same offsets shifted down by SR_DITHER_GREEN_SHIFT.
  */
 extern const sr_fixed_t sr_dither_offsets[4][8];
 
 /**
  *  @def SR_PIXEL_FIX_BYTE_ORDER(p)
- *  Converts a pixel between the channels' order (the masks and shifts above) and the order
- *  its bytes are stored in: with SR_PIXEL_565_SWAP16 its two bytes are swapped, as a panel
- *  that takes them most significant first wants them; otherwise it is left as it is. A swap
- *  undoes itself, so the same macro converts either way.
+ *  Converts a pixel between the order of its channels (sr_pixel_layout) and the order of its
+ *  bytes in memory. With SR_PIXEL_565_SWAP16 it swaps the two bytes; otherwise it does nothing.
+ *  A swap undoes itself, so the same macro converts either way.
  *  @param p    the pixel (sr_pixel_t).
  *  @return the pixel in the other order.
  */
@@ -573,9 +580,10 @@ extern const sr_fixed_t sr_dither_offsets[4][8];
 #endif
 
 /**
- *  Convert a single sr_pixel_argb_t value into a packed sr_pixel_t value.
- *  @param p    the packed sr_pixel_argb_t value.
- *  @return the packed pixel value.
+ *  Converts an ARGB colour to a pixel, dropping alpha. A constant expression for a constant
+ *  colour, so it can initialise static data.
+ *  @param p    the colour (sr_pixel_argb_t).
+ *  @return the pixel.
  */
 #define sr_pixel(p) SR_PIXEL_FIX_BYTE_ORDER( \
     ((sr_pixel_t)(((sr_pixel_argb_t)(p) >> (16 + 8 - sr_pixel_size_r)) << sr_pixel_shift_r) & sr_pixel_mask_r) | \
@@ -583,11 +591,11 @@ extern const sr_fixed_t sr_dither_offsets[4][8];
     ((sr_pixel_t)(((sr_pixel_argb_t)(p) >> ( 0 + 8 - sr_pixel_size_b)) << sr_pixel_shift_b) & sr_pixel_mask_b))
 
 /**
- *  Pack 8-bits per channel R, G, B values into a single sr_pixel_t value.
- *  @param r    the R component.
- *  @param g    the G component.
- *  @param b    the B component.
- *  @return the packed pixel value.
+ *  Packs 8-bit channels into a pixel. A constant expression for constant channels.
+ *  @param r    red.
+ *  @param g    green.
+ *  @param b    blue.
+ *  @return the pixel.
  */
 #define sr_pack_pixel(r, g, b) SR_PIXEL_FIX_BYTE_ORDER( \
     ((sr_pixel_t)((uint8_t)(r) >> (8 - sr_pixel_size_r)) << sr_pixel_shift_r) | \
@@ -595,11 +603,11 @@ extern const sr_fixed_t sr_dither_offsets[4][8];
     ((sr_pixel_t)((uint8_t)(b) >> (8 - sr_pixel_size_b)) << sr_pixel_shift_b))
 
 /**
- *  Unpack a single sr_pixel_t value into individual 8-bits per channel R, G, B values.
- *  @param p    the packed pixel value.
- *  @param[out] r   returns the unpacked R component.
- *  @param[out] g   returns the unpacked G component.
- *  @param[out] b   returns the unpacked B component.
+ *  Unpacks a pixel into 8-bit channels, with 0 in the low bits a channel of the format lacks.
+ *  @param p        the pixel.
+ *  @param[out] r   red.
+ *  @param[out] g   green.
+ *  @param[out] b   blue.
  */
 static inline void sr_unpack_pixel(sr_pixel_t p, uint8_t* r, uint8_t* g, uint8_t* b)
 {
@@ -616,11 +624,11 @@ static inline void sr_unpack_pixel(sr_pixel_t p, uint8_t* r, uint8_t* g, uint8_t
 }
 
 /**
- *  Pack fixed-point R, G, B values into a single sr_pixel_t value.
- *  @param r    the R component.
- *  @param g    the G component.
- *  @param b    the B component.
- *  @return the packed pixel value.
+ *  Packs fixed-point channels into a pixel, clamping each to 0 to 255.
+ *  @param r    red.
+ *  @param g    green.
+ *  @param b    blue.
+ *  @return the pixel.
  */
 static inline sr_pixel_t sr_pack_pixel_fixed(sr_fixed_t r, sr_fixed_t g, sr_fixed_t b)
 {
@@ -635,11 +643,11 @@ static inline sr_pixel_t sr_pack_pixel_fixed(sr_fixed_t r, sr_fixed_t g, sr_fixe
 }
 
 /**
- *  Unpack a single sr_pixel_t value into individual fixed-point R, G, B values.
- *  @param p    the packed pixel value.
- *  @param[out] r   returns the unpacked R component.
- *  @param[out] g   returns the unpacked G component.
- *  @param[out] b   returns the unpacked B component.
+ *  Unpacks a pixel into fixed-point channels from 0 to 255.
+ *  @param p        the pixel.
+ *  @param[out] r   red.
+ *  @param[out] g   green.
+ *  @param[out] b   blue.
  */
 static inline void sr_unpack_pixel_fixed(sr_pixel_t p, sr_fixed_t* r, sr_fixed_t* g, sr_fixed_t* b)
 {
@@ -656,15 +664,13 @@ static inline void sr_unpack_pixel_fixed(sr_pixel_t p, sr_fixed_t* r, sr_fixed_t
 }
 
 /**
- *  Perform premultiplied-alpha blending between R*A, G*A, B*A and an existing pixel value
- *  packing the result back into a pixel value.
- *  @param r_a      the premultiplied-alpha R component.
- *  @param g_a      the premultiplied-alpha G component.
- *  @param b_a      the premultiplied-alpha B component.
- *  @param inv_a    one minus alpha, as a fixed-point value in [0, 256]: 256 leaves the
- *                  existing pixel unchanged and 0 replaces it.
- *  @param src      the "source" pixel.
- *  @return the packed pixel value.
+ *  Blends a colour with premultiplied alpha over a pixel: each channel becomes c * a + p * (1 - a).
+ *  @param r_a      red times alpha, fixed point from 0 to 255.
+ *  @param g_a      green times alpha.
+ *  @param b_a      blue times alpha.
+ *  @param inv_a    1 - alpha, fixed point from 0 to 256: 256 keeps the pixel and 0 replaces it.
+ *  @param src      the pixel to blend over.
+ *  @return the blended pixel.
  */
 static inline sr_pixel_t sr_pack_pixel_fixed_blend_premult_alpha(sr_fixed_t r_a, sr_fixed_t g_a, sr_fixed_t b_a, sr_fixed_t inv_a, sr_pixel_t src)
 {
@@ -689,34 +695,33 @@ static inline sr_pixel_t sr_pack_pixel_fixed_blend_premult_alpha(sr_fixed_t r_a,
     return SR_PIXEL_FIX_BYTE_ORDER(color);
 }
 
- /**
-  *  Number of intensity level bits for antialiased pixels.
-  *  Results into 2^bits intensity levels.
-  */
+/**
+ *  How many bits of coverage an antialiased pixel has.
+ */
 #define SR_ANTIALIASED_PIXEL_INTENSITY_BITS 3
 
 /**
- *  Number of intensity levels for antialiased pixels.
+ *  How many coverage levels an antialiased pixel has, from none to full.
  */
 #define SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS ((1 << SR_ANTIALIASED_PIXEL_INTENSITY_BITS) + 1)
 
 /**
- *  Antialiased pixel precomputed color information.
+ *  A colour prepared for antialiased drawing with sr_draw_aa_line(): its channels times each
+ *  level of coverage, worked out once by sr_aa_pixel_initialize().
  */
 typedef struct
 {
-    sr_pixel_t color;
-    sr_fixed_t r_a[SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS];
-    sr_fixed_t g_a[SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS];
-    sr_fixed_t b_a[SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS];
-    sr_fixed_t inv_a[SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS];
+    sr_pixel_t color;                                           ///< The colour.
+    sr_fixed_t r_a[SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS];      ///< Red times each level's coverage.
+    sr_fixed_t g_a[SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS];      ///< Green times each level's coverage.
+    sr_fixed_t b_a[SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS];      ///< Blue times each level's coverage.
+    sr_fixed_t inv_a[SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS];    ///< 1 - each level's coverage, from 256 to 0.
 } sr_aa_pixel_t;
 
 /**
- *  Initialize an antialiased pixel struct for a specific color.
- *  Caches premultiplied alpha color data at various intensity levels.
- *  @param aa_color the antialiased pixel to initialize.
- *  @param color    the color value to cache antialiased pixel data for.
+ *  Prepares a colour for antialiased drawing.
+ *  @param aa_color the prepared colour to fill in.
+ *  @param color    the colour.
  */
 static inline void sr_aa_pixel_initialize(sr_aa_pixel_t* aa_color, sr_pixel_t color)
 {
@@ -744,12 +749,12 @@ static inline void sr_aa_pixel_initialize(sr_aa_pixel_t* aa_color, sr_pixel_t co
 }
 
 /**
- *  Perform premultiplied-alpha blending between a precomputed antialiased pixel struct and an existing pixel value
- *  packing the result back into a pixel value.
- *  @param aa_color the precomputed antialiased pixel color.
- *  @param level    the intensity level (E [0, SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS)).
- *  @param src      the "source" pixel.
- *  @return the packed pixel value.
+ *  Blends a prepared colour over a pixel at a level of coverage.
+ *  @param aa_color the prepared colour.
+ *  @param level    the coverage, from 0 for none to SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS - 1
+ *                  for full.
+ *  @param src      the pixel to blend over.
+ *  @return the blended pixel.
  */
 static inline sr_pixel_t sr_pack_aa_pixel_blend(const sr_aa_pixel_t* aa_color, uint32_t level, sr_pixel_t src)
 {
@@ -803,139 +808,145 @@ static inline sr_pixel_t sr_pack_aa_pixel_blend(const sr_aa_pixel_t* aa_color, u
 #define SR_PIXEL_WHITE sr_pixel(0xffffffff)
 
 /**
- *  Font data format type.
+ *  How a font's glyph images are stored.
  */
 typedef enum
 {
-    sr_font_pixmap = 0,             ///< Texture atlas (backbuffer_type_pixmap)
-    sr_font_bitmap = 1,             ///< Texture atlas (backbuffer_type_bitmap)
-    sr_font_concat_bitmaps = 2,     ///< Adafruit GFX compatible (concatenated bitmaps)
+    sr_font_pixmap = 0,         ///< In a pixmap, each glyph in its own colours. sr_font_t::data is an sr_backbuffer_t*.
+    sr_font_bitmap = 1,         ///< In a bitmap, drawn in the text's colour. sr_font_t::data is an sr_backbuffer_t*.
+    sr_font_concat_bitmaps = 2, ///< As Adafruit GFX fonts are: each glyph's bits one after another. sr_font_t::data is a uint8_t*.
 } sr_font_data_format_t;
 
 /**
- *  Glyph data type.
+ *  A glyph: where its image is and where it goes relative to the pen, which is on the baseline.
+ *  @code
+ *        x_offset
+ *     |<-------->|
+ *                +--------+  ---
+ *                | image  |   |  -y_offset
+ *     o----------|--------|---+------ baseline
+ *    pen         +--------+
+ *     |<------- x_advance ------->|
+ *  @endcode
  */
 typedef struct
 {
-    uint16_t x;                     ///< Glyph x offset into bitmap/pixmap (or byte offset into concatenated bitmaps byte array)
-    uint16_t y;                     ///< Glyph y offset into bitmap/pixmap (or 0 if concatenated bitmaps byte array)
-    uint16_t width;                 ///< Glyph width in pixels
-    uint16_t height;                ///< Glyph height in pixels
-    uint16_t x_advance;             ///< Distance to advance cursor (x axis)
-    int16_t x_offset;               ///< X distance from cursor pos to upper-left corner
-    int16_t y_offset;               ///< Y distance from cursor pos to upper-left corner
+    uint16_t x;         ///< Its left column in the font's pixmap or bitmap, or its first byte with sr_font_concat_bitmaps.
+    uint16_t y;         ///< Its top row in the font's pixmap or bitmap; 0 with sr_font_concat_bitmaps.
+    uint16_t width;     ///< Its width in pixels.
+    uint16_t height;    ///< Its height in pixels.
+    uint16_t x_advance; ///< How far the pen moves right after it.
+    int16_t x_offset;   ///< From the pen to the image's left edge.
+    int16_t y_offset;   ///< From the baseline to the image's top edge: negative above it.
 } sr_glyph_t;
 
 /**
- *  Font data type.
+ *  A bitmap font: a glyph for each character code from first to last.
  */
 typedef struct
 {
-    void* data;                     ///< Glyph data; sr_backbuffer_t* (if pixmap/bitmap) or uint8_t* (if concatenated bitmaps)
-    sr_glyph_t *glyphs;             ///< Glyph array
-    uint16_t first;                 ///< ASCII extents (first char)
-    uint16_t last;                  ///< ASCII extents (last char)
-    uint16_t y_advance;             ///< Newline distance (y axis)
-    uint16_t baseline;              ///< Baseline distance (y axis)
-    sr_font_data_format_t format;   ///< Glyph bitmap data format
+    void* data;                     ///< The glyphs' images: see format.
+    sr_glyph_t *glyphs;             ///< last - first + 1 glyphs, from first on.
+    uint16_t first;                 ///< The first character code. A font must have the space.
+    uint16_t last;                  ///< The last character code.
+    uint16_t y_advance;             ///< How far apart lines are.
+    uint16_t baseline;              ///< How far the baseline is below the top of a line.
+    sr_font_data_format_t format;   ///< How the images are stored.
 } sr_font_t;
 
 /**
- *  A job for sr_run_parallel_t: called once for each index of a run.
+ *  A job for sr_run_parallel_t, called once for each index of a run.
+ *  @param data     the run's data.
+ *  @param index    the index, from 0 to the run's count - 1.
  */
 typedef void (*sr_job_t)(void* data, uint32_t index);
 
 /**
- *  Runs job(data, index) for every index in [0, count) and returns once all of them have
- *  run. A platform with several cores runs them on several threads at once (the calling one
- *  included), in any order, so jobs must not depend on each other; one without runs them in
- *  turn on the calling thread.
+ *  Runs job(data, index) for every index from 0 to count - 1 and returns once they have all
+ *  run. With several cores they run on several threads at once, the calling one included and
+ *  in any order, so jobs must not depend on each other. Without, they run in turn on the
+ *  calling thread.
  */
 typedef void (*sr_run_parallel_t)(sr_job_t job, void* data, uint32_t count);
 
 /**
- *  Macro to mark a variable or parameter as deliberately unused, which silences the
- *  compiler's warning about it. It takes the variable's address rather than casting its
- *  value to void: some compilers (ARM's ADS, for one) generated code for (void)var, while
- *  (void)&var is a no-op everywhere.
+ *  Marks a variable or parameter as unused on purpose, which silences the compiler's warning.
+ *  It takes the address, as some compilers generate code for a cast of the value to void.
  */
 #define SR_UNUSED(var) ((void)&(var))
 
 /**
- *  Calculate the width & height of (potentially multi-line) text for a particular font.
+ *  Measures text in a font, over as many lines as it has.
  *
- *  The result is the text's typographic (layout) box, not its ink (glyph pixel) bounds:
+ *  The result is the text's layout box, not the bounds of its pixels:
  *  - the width is the widest line's sum of glyph x_advance values;
  *  - the height is the number of lines times the font's y_advance.
  *
- *  This is the box to use for positioning, alignment and cursor placement. Glyph
- *  pixels are not guaranteed to lie inside it: a glyph may start left of the cursor
- *  (negative x_offset), extend past its advance (x_offset + width > x_advance), or
- *  reach above the baseline offset or below the line. Don't use this box as a bound
- *  for what will be drawn (e.g. to skip clipping); sr_draw_text clips each glyph on
- *  its own rect for this reason.
- *  @todo Add UTF-8 support; currently only supports latin1.
- *  @param font the font.
- *  @param length   the text length.
- *  @param text the text.
- *  @param[out] w   returns the computed width.
- *  @param[out] h   returns the computed height.
+ *  Use the box to position and align text. A glyph's pixels can lie outside it: left of the pen
+ *  (a negative x_offset), past its advance, above the line or below it. So don't use the box as
+ *  a bound on what will be drawn, such as to skip clipping. sr_draw_text() clips each glyph.
+ *  @todo UTF-8: text is Latin-1.
+ *  @param font     the font.
+ *  @param length   the text's length in bytes.
+ *  @param text     the text, with '\n' between lines.
+ *  @param[out] w   the width in pixels.
+ *  @param[out] h   the height in pixels.
  */
 void sr_font_text_size(const sr_font_t* const font, uint32_t length, const char* text, int16_t* w, int16_t* h);
 
 /**
- *  Backbuffer format type.
+ *  What a backbuffer holds and whose its memory is.
  */
 typedef enum
 {
-    sr_backbuffer_type_pixmap = 1 << 0,     ///< Backbuffer is a pixmap (one \ref sr_pixel_t per pixel).
-    sr_backbuffer_type_bitmap = 1 << 1,     ///< Backbuffer is a bitmap (one bit per pixel).
-    sr_backbuffer_type_bitmap_msb = 1 << 6, ///< Flag indicating an Adafruit-GFX style packed bitmap: bits are ordered most to least significant, rows are packed back to back with no byte padding, and pitch is in bits (not bytes).
-    sr_backbuffer_type_external = 1 << 7    ///< Flag indicating that the pixmap/bitmap allocation policy is external.
+    sr_backbuffer_type_pixmap = 1 << 0,     ///< One sr_pixel_t per pixel. Only pixmaps are drawn into.
+    sr_backbuffer_type_bitmap = 1 << 1,     ///< One bit per pixel, its set bits drawn in one colour. Rows are padded to whole bytes, bit 0 leftmost.
+    sr_backbuffer_type_bitmap_msb = 1 << 6, ///< With sr_backbuffer_type_bitmap, Adafruit GFX's layout: bits from the most significant, rows back to back without padding and the pitch in bits.
+    sr_backbuffer_type_external = 1 << 7    ///< The pixels are the caller's and sr_backbuffer_destroy() doesn't free them.
 } sr_backbuffer_type_t;
 
 /**
- *  What a banded display's backbuffer (see sr_display_create) records draw calls in.
+ *  What a banded display's backbuffer records into. Internal.
  */
 typedef struct sr_recorder_t sr_recorder_t;
 
 /**
- *  The backbuffer.
+ *  A pixmap or bitmap and the scissor rect that clips what is drawn into it. Create one with
+ *  sr_pixmap_create() or sr_bitmap_create(). An image in program memory can also be a static
+ *  sr_backbuffer_t, with its fields from buffer to transparent set and the rest left zero.
  */
 typedef struct
 {
-    uint8_t* buffer;                        ///< The backbuffer backing memory.
+    uint8_t* buffer;                        ///< The pixels, row by row. A banded display's backbuffer has none: it records.
 
-    uint16_t width;                         ///< The backbuffer width (pixels).
-    uint16_t height;                        ///< The backbuffer height (pixels).
-    uint16_t pitch;                         ///< The backbuffer pitch (bytes; bits for sr_backbuffer_type_bitmap_msb bitmaps).
+    uint16_t width;                         ///< The width in pixels.
+    uint16_t height;                        ///< The height in pixels.
+    uint16_t pitch;                         ///< How far apart rows are: in bytes, or in bits for sr_backbuffer_type_bitmap_msb.
 
-    int16_t scissor_x0;                     ///< The backbuffer scissor top-left x coordinate.
-    int16_t scissor_y0;                     ///< The backbuffer scissor top-left y coordinate.
-    int16_t scissor_x1;                     ///< The backbuffer scissor bottom-right x coordinate.
-    int16_t scissor_y1;                     ///< The backbuffer scissor bottom-right y coordinate.
+    int16_t scissor_x0;                     ///< The scissor's left column. Set the scissor with sr_scissor().
+    int16_t scissor_y0;                     ///< The scissor's top row.
+    int16_t scissor_x1;                     ///< The scissor's right column, inclusive.
+    int16_t scissor_y1;                     ///< The scissor's bottom row, inclusive.
 
-    sr_backbuffer_type_t type;              ///< The backbuffer type.
+    sr_backbuffer_type_t type;              ///< What it holds and whose its memory is.
 
-    sr_allocator_t allocator;               ///< General allocator details.
-    sr_allocator_t backbuffer_allocator;    ///< Backbuffer allocator details.
+    sr_allocator_t allocator;               ///< The allocator the backbuffer came from.
+    sr_allocator_t backbuffer_allocator;    ///< The allocator its pixels came from, unless they are external.
 
-    sr_pixel_t transparent;                 ///< Chroma key for pixmaps: source pixels exactly equal to this value are skipped when the pixmap is drawn (no alpha blending). Defaults to SR_PIXEL_MAGENTA; ignored for bitmaps.
+    sr_pixel_t transparent;                 ///< A pixmap's chroma key: its pixels of exactly this value aren't drawn when it is drawn from. SR_PIXEL_MAGENTA by default.
 
-    int16_t band_first_row;                 ///< The library's: for a banded display's band pixmaps, which hold only a band of rows, the first row the buffer holds; 0 otherwise.
-    uint16_t band_row_count;                ///< The library's: for a banded display's band pixmaps, how many rows the buffer has room for; 0 for any other backbuffer, whose buffer holds every row.
+    int16_t band_first_row;                 ///< Internal: a band pixmap's first row. 0 otherwise.
+    uint16_t band_row_count;                ///< Internal: how many rows a band pixmap holds. 0 otherwise.
 
-    sr_recorder_t* recorder;                ///< The library's: for a banded display's backbuffer (see sr_display_create), what it records in (it has no buffer); NULL for any other backbuffer.
+    sr_recorder_t* recorder;                ///< Internal: a banded display's recording. NULL otherwise.
 } sr_backbuffer_t;
 
 /**
- *  The address of the first pixel of a row of a backbuffer that is drawn into, for code that
- *  writes pixels itself (a scanline function, say): always find rows with it, never with
- *  buffer + pitch * y, as a banded display's band pixmaps hold only a band of rows (those
- *  in their scissor). Nothing can be read back from or written to a banded display's
- *  backbuffer, which only records.
+ *  The address of a row's first pixel, for code that writes pixels itself, such as a scanline
+ *  function. Always find rows with it, never with buffer + pitch * y: a band pixmap holds only
+ *  its band's rows. A banded display's backbuffer has no pixels to write.
  *  @param backbuffer   the backbuffer.
- *  @param y    the row, in the backbuffer's coordinates (from 0 to height - 1), within its scissor.
+ *  @param y            the row, inside the scissor.
  *  @return the address of the row's first pixel.
  */
 static inline uint8_t* sr_backbuffer_row(const sr_backbuffer_t* backbuffer, int32_t y)
@@ -946,88 +957,78 @@ static inline uint8_t* sr_backbuffer_row(const sr_backbuffer_t* backbuffer, int3
 }
 
 /**
- *  No clip bounds checked yet - full clipping.
+ *  Clip mask: nothing known about the shape, so the draw call tests it against every side of the
+ *  scissor. What draw calls are normally given.
  */
 #define SR_CLIP_CHECKED_NONE    0x0
 
 /**
- *  Left clip bound checked.
+ *  Clip mask bit: the shape is known to be inside the scissor's left edge.
  */
 #define SR_CLIP_CHECKED_LEFT    0x1
 
 /**
- *  Top clip bound checked.
+ *  Clip mask bit: the shape is known to be inside the scissor's top edge.
  */
 #define SR_CLIP_CHECKED_TOP     0x2
 
 /**
- *  Right clip bound checked.
+ *  Clip mask bit: the shape is known to be inside the scissor's right edge.
  */
 #define SR_CLIP_CHECKED_RIGHT   0x4
 
 /**
- *  Bottom clip bound checked.
+ *  Clip mask bit: the shape is known to be inside the scissor's bottom edge.
  */
 #define SR_CLIP_CHECKED_BOTTOM  0x8
 
 /**
- *  All clip bound checked - no clipping.
+ *  Clip mask: the shape is known to be inside the scissor, so the draw call doesn't clip it.
  */
 #define SR_CLIP_CHECKED_ALL     (SR_CLIP_CHECKED_LEFT | SR_CLIP_CHECKED_TOP | SR_CLIP_CHECKED_RIGHT | SR_CLIP_CHECKED_BOTTOM)
 
 /**
- *  Returned by the internal scissor rect test when the rect is entirely outside the scissor.
- *  Kept apart from the SR_CLIP_CHECKED_* bits so a rect that overhangs all four sides (clip mask SR_CLIP_CHECKED_ALL) is not mistaken for a rejected one.
- */
-#define SR_CLIP_REJECTED        0x8000
-
-/**
- *  Create a backbuffer representing a bitmap (i.e. 1-bit per pixel) of the specified size.
- *  @note Bitmaps cannot be written to by any of the clear, draw, fill or interpolate functions.
- *  @param w    width in pixels.
- *  @param h    height in pixels.
- *  @param bitmap_data  the bitmap data pointer if the source data is already known, or NULL
- *                      (in which case backbuffer_allocator will be used to allocate an appropriately sized buffer).
- *  @param allocator    the general allocator to use to create the sr_backbuffer_t container.
- *  @param backbuffer_allocator the backbuffer memory allocator to use (can be different to allocator;
- *                              this could be specialist memory pages, e.g. DMA capable).
- *  @return the newly created bitmap, or NULL if w or h is 0 or an allocation fails
- *  (nothing is left allocated in that case).
+ *  Creates a bitmap, one bit per pixel, to draw from with sr_draw_image() or to use as a font.
+ *  Nothing can draw into it. Its scissor is the whole bitmap.
+ *  @param w                    the width in pixels.
+ *  @param h                    the height in pixels.
+ *  @param bitmap_data          the bits, rows padded to whole bytes and bit 0 leftmost, which stay
+ *                              the caller's; or NULL to allocate them, uninitialised.
+ *  @param allocator            the allocator for the sr_backbuffer_t.
+ *  @param backbuffer_allocator the allocator for the bits when bitmap_data is NULL.
+ *  @return the bitmap, or NULL if w or h is 0 or an allocation fails, which leaves nothing
+ *  allocated.
  */
 sr_backbuffer_t* sr_bitmap_create(uint16_t w, uint16_t h, uint8_t* bitmap_data, sr_allocator_t allocator, sr_allocator_t backbuffer_allocator);
 
 /**
- *  Create a backbuffer representing a pixmap (i.e. one sr_pixel_t per pixel) of the specified size.
- *  @note Subject to pixmap memory being read-write, pixmaps can themselves be targets of any
- *  of the clear, draw, fill or interpolate functions.
- *  @note The pixmap's transparent (chroma key) color defaults to SR_PIXEL_MAGENTA;
- *  any pixel of exactly that value is skipped when the pixmap is drawn. Set
- *  pixmap->transparent to change the key.
- *  @param w    width in pixels.
- *  @param h    height in pixels.
- *  @param pixmap_data  the pixmap data pointer if the source data is already known, or NULL
- *                      (in which case backbuffer_allocator will be used to allocate an appropriately sized buffer).
- *  @param allocator    the general allocator to use to create the sr_backbuffer_t container.
- *  @param backbuffer_allocator the backbuffer memory allocator to use (can be different to allocator;
- *                              this could be specialist memory pages, e.g. DMA capable).
- *  @return the newly created pixmap, or NULL if w or h is 0 or an allocation fails
- *  (nothing is left allocated in that case).
+ *  Creates a pixmap, one sr_pixel_t per pixel, to draw into or draw from. Its scissor is the
+ *  whole pixmap and its chroma key (sr_backbuffer_t::transparent) SR_PIXEL_MAGENTA.
+ *  @param w                    the width in pixels.
+ *  @param h                    the height in pixels.
+ *  @param pixmap_data          the pixels, w * sizeof(sr_pixel_t) bytes a row, which stay the
+ *                              caller's; or NULL to allocate them, uninitialised.
+ *  @param allocator            the allocator for the sr_backbuffer_t.
+ *  @param backbuffer_allocator the allocator for the pixels when pixmap_data is NULL, such as
+ *                              DMA-capable memory a display can send from.
+ *  @return the pixmap, or NULL if w or h is 0 or an allocation fails, which leaves nothing
+ *  allocated.
  */
 sr_backbuffer_t* sr_pixmap_create(uint16_t w, uint16_t h, uint8_t* pixmap_data, sr_allocator_t allocator, sr_allocator_t backbuffer_allocator);
 
 /**
- *  How many rows each of the bands a backbuffer is drawn in has, the bands following one
- *  another from row 0 (the last can have fewer): a banded display's band_rows, for its
- *  backbuffer and its band pixmaps (see sr_display_create), or the height of any other
- *  backbuffer, drawn in one go.
+ *  How many rows a backbuffer is drawn in at a time: a banded display's band_rows for its
+ *  backbuffer, or the height of any other. The bands follow one another from row 0 and the
+ *  last can have fewer rows. For code that splits its work by band, as sr_3d.h's triangle
+ *  lists do.
  *  @param backbuffer   the backbuffer.
- *  @return the rows.
+ *  @return the rows in a band.
  */
 uint16_t sr_backbuffer_band_rows(const sr_backbuffer_t* backbuffer);
 
 /**
- *  Whether a backbuffer records what is drawn into it rather than holding pixels, as a
- *  banded display's does (see sr_display_create).
+ *  Whether a backbuffer records what is drawn into it instead of holding pixels, as a banded
+ *  display's does (see sr_display_create()).
  *  @param backbuffer   the backbuffer.
  *  @return true if it records.
  */
@@ -1037,40 +1038,37 @@ static inline bool sr_backbuffer_is_recording(const sr_backbuffer_t* backbuffer)
 }
 
 /**
- *  Destroy the supplied backbuffer.
- *  @param backbuffer   the backbuffer to destroy.
+ *  Destroys a backbuffer and its pixels unless they are external.
+ *  @param backbuffer   the backbuffer.
  */
 void sr_backbuffer_destroy(sr_backbuffer_t* backbuffer);
 
 /**
- *  Reset the backbuffer scissor rect to the full extents (a band pixmap's band: see sr_backbuffer_row).
+ *  Resets the scissor to the whole backbuffer.
  *  @param backbuffer   the backbuffer.
  */
 void sr_scissor_reset(sr_backbuffer_t* backbuffer);
 
 /**
- *  Set the backbuffer scissor rect.
- *  @note The rect will be clamped to the backbuffer size (and to a band pixmap's band: see sr_backbuffer_row).
- *  @note A negative width or height selects the pixels on the other side of x or y:
- *  (x, w) and (x + w, -w) are the same rect.
- *  @note A rect with a zero width or height, or one that lies entirely outside the
- *  backbuffer, gives an empty scissor (scissor_x1 < scissor_x0 and scissor_y1 < scissor_y0):
- *  nothing is drawn to the backbuffer, and nothing is drawn from it when it is the source
- *  of sr_draw_image, until the scissor is set again.
+ *  Sets the scissor, the rect that every draw call into the backbuffer is clipped to. It is
+ *  clamped to the backbuffer. A negative width or height reaches the other way from x or y, so
+ *  (x, w) and (x + w, -w) are the same rect. A rect of no width or height, or one wholly outside
+ *  the backbuffer, gives an empty scissor: nothing is drawn into the backbuffer and nothing is
+ *  drawn from it as an image, until the scissor is set again.
  *  @param backbuffer   the backbuffer.
- *  @param x    the scissor rect top-left x coordinate.
- *  @param y    the scissor rect top-left y coordinate.
- *  @param w    the scissor rect width.
- *  @param h    the scissor rect height.
+ *  @param x            the rect's left column.
+ *  @param y            the rect's top row.
+ *  @param w            the rect's width.
+ *  @param h            the rect's height.
  */
 void sr_scissor(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, int16_t w, int16_t h);
 
 /**
- *  Whether the backbuffer scissor rect is empty (see sr_scissor), in which case nothing
- *  is drawn. An empty scissor has its right/bottom edge before its left/top one, so code
- *  that clamps to the scissor must check for it first, or it will produce inverted spans.
+ *  Whether the scissor is empty, in which case nothing is drawn. An empty scissor has its right
+ *  edge left of its left one, or its bottom above its top, so check for it before clamping
+ *  anything to it.
  *  @param backbuffer   the backbuffer.
- *  @return true if the scissor rect is empty.
+ *  @return true if the scissor is empty.
  */
 static inline bool sr_scissor_is_empty(const sr_backbuffer_t* backbuffer)
 {
@@ -1078,386 +1076,391 @@ static inline bool sr_scissor_is_empty(const sr_backbuffer_t* backbuffer)
 }
 
 /**
- *  Check the supplied rect against the backbuffer scissor rect and compute a check mask
- *  that can be passed to subsequent draw calls that are known to be fully contained in
- *  the supplied rect.
- *  The mask is used to optimise clipping checks against the sides of the scissor rect.
- *  @note If used incorrectly, subsequent draw calls will likely cause asserts in DEBUG
- *  (and most likely a crash in NDEBUG).
+ *  Tests a rect against the scissor once, for draw calls whose shapes are all inside it: pass
+ *  them the mask it returns and they skip the tests it has done. A mask passed to a call that
+ *  draws outside its rect fails an assert, or without asserts writes outside the scissor.
+ *  @code
+ *  uint16_t checked = sr_scissor_check_rect(backbuffer, x, y, w, h);
+ *  sr_fill_rect(backbuffer, checked, x, y, w, h, face);
+ *  sr_draw_rect(backbuffer, checked, x, y, w, h, border);
+ *  sr_draw_line(backbuffer, checked, x, y, x + w - 1, y + h - 1, border);
+ *  @endcode
  *  @param backbuffer   the backbuffer.
- *  @param x    the rect top-left x coordinate.
- *  @param y    the rect top-left y coordinate.
- *  @param w    the rect width.
- *  @param h    the rect height.
- *  @return a check mask that can be passed to draw calls inside the supplied rect.
+ *  @param x            the rect's left column.
+ *  @param y            the rect's top row.
+ *  @param w            the rect's width, at least 1.
+ *  @param h            the rect's height, at least 1.
+ *  @return a clip mask with a bit set for each side of the scissor the rect is inside.
  */
 uint16_t sr_scissor_check_rect(sr_backbuffer_t* backbuffer, int16_t x, int16_t y, int16_t w, int16_t h);
 
 /**
- *  Clear the backbuffer scissor rect to the specified color.
+ *  Fills the scissor with a colour.
  *  @param backbuffer   the backbuffer.
- *  @param color    the clear color.
+ *  @param color        the colour.
  */
 void sr_clear(sr_backbuffer_t* backbuffer, sr_pixel_t color);
 
 /**
- *  Draw a pixel.
+ *  Draws a pixel.
  *  @param backbuffer   the backbuffer.
- *  @param checked  clipping checked mask.
- *  @param x   the pixel x coordinate.
- *  @param y   the pixel y coordinate.
- *  @param color    the draw color.
+ *  @param checked      the clip mask: SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect().
+ *  @param x            the pixel's column.
+ *  @param y            the pixel's row.
+ *  @param color        the colour.
  */
 void sr_draw_pixel(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, sr_pixel_t color);
 
 /**
- *  Draw a line.
+ *  Draws a line one pixel wide, from (x0, y0) to (x1, y1), both ends included.
  *  @param backbuffer   the backbuffer.
- *  @param checked  clipping checked mask.
- *  @param x0   the line start x coordinate.
- *  @param y0   the line start y coordinate.
- *  @param x1   the line end x coordinate.
- *  @param y1   the line end y coordinate.
- *  @param color    the draw color.
+ *  @param checked      the clip mask: SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect().
+ *  @param x0           the start's column.
+ *  @param y0           the start's row.
+ *  @param x1           the end's column.
+ *  @param y1           the end's row.
+ *  @param color        the colour.
  */
 void sr_draw_line(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, sr_pixel_t color);
 
 /**
- *  Draw an antialiased line.
+ *  Draws an antialiased line from (x0, y0) to (x1, y1): each pixel is blended with the colour
+ *  by how much of it the line covers.
  *  @param backbuffer   the backbuffer.
- *  @param checked  clipping checked mask.
- *  @param x0   the line start x coordinate.
- *  @param y0   the line start y coordinate.
- *  @param x1   the line end x coordinate.
- *  @param y1   the line end y coordinate.
- *  @param aa_color    the precomputed antialiased color to use for drawing.
+ *  @param checked      the clip mask: SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect().
+ *  @param x0           the start's column.
+ *  @param y0           the start's row.
+ *  @param x1           the end's column.
+ *  @param y1           the end's row.
+ *  @param aa_color     the colour, prepared by sr_aa_pixel_initialize().
  */
 void sr_draw_aa_line(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, const sr_aa_pixel_t* aa_color);
 
 /**
- *  Draw a horizontal line.
+ *  Draws a horizontal line, from column x0 to column x1, both included, in either order.
  *  @param backbuffer   the backbuffer.
- *  @param checked  clipping checked mask.
- *  @param x0   the line start x coordinate.
- *  @param y0   the line y coordinate.
- *  @param x1   the line end x coordinate.
- *  @param color    the draw color.
+ *  @param checked      the clip mask: SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect().
+ *  @param x0           the start's column.
+ *  @param y0           the row.
+ *  @param x1           the end's column.
+ *  @param color        the colour.
  */
 void sr_draw_line_horizontal(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, sr_pixel_t color);
 
 /**
- *  Draw a vertical line.
+ *  Draws a vertical line, from row y0 to row y1, both included, in either order.
  *  @param backbuffer   the backbuffer.
- *  @param checked  clipping checked mask.
- *  @param x0   the line x coordinate.
- *  @param y0   the line start y coordinate.
- *  @param y1   the line end y coordinate.
- *  @param color    the draw color.
+ *  @param checked      the clip mask: SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect().
+ *  @param x0           the column.
+ *  @param y0           the start's row.
+ *  @param y1           the end's row.
+ *  @param color        the colour.
  */
 void sr_draw_line_vertical(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t y1, sr_pixel_t color);
 
 /**
- *  Draw a rectangle outline.
+ *  Draws a rect's outline, one pixel wide, on the rect's outermost pixels. A rect with a width
+ *  or height of 0 or less draws nothing.
  *  @param backbuffer   the backbuffer.
- *  @param checked  clipping checked mask.
- *  @param x    the rect top-left x coordinate.
- *  @param y    the rect top-left y coordinate.
- *  @param w    the rect width.
- *  @param h    the rect height.
- *  @param color    the draw color.
+ *  @param checked      the clip mask: SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect().
+ *  @param x            the rect's left column.
+ *  @param y            the rect's top row.
+ *  @param w            the rect's width.
+ *  @param h            the rect's height.
+ *  @param color        the colour.
  */
 void sr_draw_rect(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, int16_t w, int16_t h, sr_pixel_t color);
 
 /**
- *  Draw a filled rectangle.
+ *  Fills a rect with a colour: columns x to x + w - 1 and rows y to y + h - 1. A rect with a
+ *  width or height of 0 or less draws nothing.
  *  @param backbuffer   the backbuffer.
- *  @param checked  clipping checked mask.
- *  @param x    the rect top-left x coordinate.
- *  @param y    the rect top-left y coordinate.
- *  @param w    the rect width.
- *  @param h    the rect height.
- *  @param color    the fill color.
+ *  @param checked      the clip mask: SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect().
+ *  @param x            the rect's left column.
+ *  @param y            the rect's top row.
+ *  @param w            the rect's width.
+ *  @param h            the rect's height.
+ *  @param color        the colour.
  */
 void sr_fill_rect(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, int16_t w, int16_t h, sr_pixel_t color);
 
 /**
- *  Draw a gradient-filled rectangle.
- *  The fill color is interpolated from the four corner colors.
- *  If any of the alpha values are non-opaque, the fill operation is additionally alpha-blended with the contents of the backbuffer.
- *  A gradient or a blend is dithered (see SR_DITHER); one opaque colour at all four corners is
- *  a plain fill (sr_fill_rect), not dithered.
+ *  Fills a rect with a gradient between colours at its four corners. Where they aren't opaque,
+ *  the gradient is blended over what is there. Gradients and blends are dithered (SR_DITHER);
+ *  one opaque colour at all four corners is a plain sr_fill_rect().
  *  @param backbuffer   the backbuffer.
- *  @param checked  clipping checked mask.
- *  @param x    the rect top-left x coordinate.
- *  @param y    the rect top-left y coordinate.
- *  @param w    the rect width.
- *  @param h    the rect height.
- *  @param tl   the top-left ARGB fill color.
- *  @param tr   the top-right ARGB fill color.
- *  @param bl   the bottom-left ARGB fill color.
- *  @param br   the bottom-right ARGB fill color.
+ *  @param checked      the clip mask: SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect().
+ *  @param x            the rect's left column.
+ *  @param y            the rect's top row.
+ *  @param w            the rect's width.
+ *  @param h            the rect's height.
+ *  @param tl           the top-left colour.
+ *  @param tr           the top-right colour.
+ *  @param bl           the bottom-left colour.
+ *  @param br           the bottom-right colour.
  */
 void sr_fill_rect_multi_color(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, int16_t w, int16_t h, sr_pixel_argb_t tl, sr_pixel_argb_t tr, sr_pixel_argb_t bl, sr_pixel_argb_t br);
 
 /**
- *  Draw an circular outline.
+ *  Draws the outline of the circle or ellipse that fits a rect, one pixel wide. A rect 2 pixels
+ *  or less across is filled instead.
  *  @param backbuffer   the backbuffer.
- *  @param checked  clipping checked mask.
- *  @param x    the circumscribed rect top-left x coordinate.
- *  @param y    the circumscribed rect top-left y coordinate.
- *  @param w    the circumscribed rect width.
- *  @param h    the circumscribed rect height.
- *  @param color    the draw color.
+ *  @param checked      the clip mask: SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect().
+ *  @param x            the rect's left column.
+ *  @param y            the rect's top row.
+ *  @param w            the rect's width.
+ *  @param h            the rect's height.
+ *  @param color        the colour.
  */
 void sr_draw_circle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, int16_t w, int16_t h, sr_pixel_t color);
 
 /**
- *  Draw a filled circle.
+ *  Fills the circle or ellipse that fits a rect.
  *  @param backbuffer   the backbuffer.
- *  @param checked  clipping checked mask.
- *  @param x    the circumscribed rect top-left x coordinate.
- *  @param y    the circumscribed rect top-left y coordinate.
- *  @param w    the circumscribed rect width.
- *  @param h    the circumscribed rect height.
- *  @param color    the draw color.
+ *  @param checked      the clip mask: SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect().
+ *  @param x            the rect's left column.
+ *  @param y            the rect's top row.
+ *  @param w            the rect's width.
+ *  @param h            the rect's height.
+ *  @param color        the colour.
  */
 void sr_fill_circle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, int16_t w, int16_t h, sr_pixel_t color);
 
 /**
- *  Draw a rectangle outline with rounded corners.
+ *  Draws a rect's outline with rounded corners, one pixel wide. The radius is limited to half the
+ *  rect's shorter side and a radius of 0 or less draws square corners.
  *  @param backbuffer   the backbuffer.
- *  @param checked  clipping checked mask.
- *  @param x    the rect top-left x coordinate.
- *  @param y    the rect top-left y coordinate.
- *  @param w    the rect width.
- *  @param h    the rect height.
- *  @param radius   the corner radius.
- *  @param color    the draw color.
+ *  @param checked      the clip mask: SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect().
+ *  @param x            the rect's left column.
+ *  @param y            the rect's top row.
+ *  @param w            the rect's width.
+ *  @param h            the rect's height.
+ *  @param radius       the corners' radius.
+ *  @param color        the colour.
  */
 void sr_draw_rect_rounded(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, int16_t w, int16_t h, int16_t radius, sr_pixel_t color);
 
 /**
- *  Draw a filled rectangle with rounded corners.
+ *  Fills a rect with rounded corners. The radius is limited to half the rect's shorter side and
+ *  a radius of 0 or less fills square corners.
  *  @param backbuffer   the backbuffer.
- *  @param checked  clipping checked mask.
- *  @param x    the rect top-left x coordinate.
- *  @param y    the rect top-left y coordinate.
- *  @param w    the rect width.
- *  @param h    the rect height.
- *  @param radius   the corner radius.
- *  @param color    the fill color.
+ *  @param checked      the clip mask: SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect().
+ *  @param x            the rect's left column.
+ *  @param y            the rect's top row.
+ *  @param w            the rect's width.
+ *  @param h            the rect's height.
+ *  @param radius       the corners' radius.
+ *  @param color        the colour.
  */
 void sr_fill_rect_rounded(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, int16_t w, int16_t h, int16_t radius, sr_pixel_t color);
 
 /**
- *  Draw an arc at the specified center & radius.
+ *  Draws an arc of a circle, as a polyline of fewer than SR_MAX_POLY_CORNERS points. Angles are
+ *  in degrees, 0 pointing right and rising clockwise on the screen, as y points down. The arc
+ *  runs clockwise from a_min to a_max, taken modulo 360, so it can cross 0; equal angles draw
+ *  the whole circle.
+ *  @code
+ *            270
+ *             |
+ *     180 ----+---- 0
+ *             |
+ *             90
+ *  @endcode
  *  @param backbuffer   the backbuffer.
- *  @param checked  clipping checked mask.
- *  @param cx   the circle center x coordinate.
- *  @param cy   the circle center y coordinate.
- *  @param radius   the circle radius.
- *  @param a_min    the arc start angle (degrees).
- *  @param a_max    the arc end angle (degrees).
- *  @param color    the draw color.
+ *  @param checked      the clip mask: SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect().
+ *  @param cx           the centre's column.
+ *  @param cy           the centre's row.
+ *  @param radius       the radius in pixels; 0 or less draws nothing.
+ *  @param a_min        the start angle in degrees.
+ *  @param a_max        the end angle in degrees.
+ *  @param color        the colour.
  */
 void sr_draw_arc(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t cx, int16_t cy, int16_t radius, sr_fixed_t a_min, sr_fixed_t a_max, sr_pixel_t color);
 
 /**
- *  Draw a circle sector outline at the specified center & radius.
+ *  Draws the outline of a sector of a circle: the arc sr_draw_arc() draws, plus the two radii
+ *  from its ends to the centre.
  *  @param backbuffer   the backbuffer.
- *  @param checked  clipping checked mask.
- *  @param cx   the circle center x coordinate.
- *  @param cy   the circle center y coordinate.
- *  @param radius   the circle radius.
- *  @param a_min    the arc start angle (degrees).
- *  @param a_max    the arc end angle (degrees).
- *  @param color    the draw color.
+ *  @param checked      the clip mask: SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect().
+ *  @param cx           the centre's column.
+ *  @param cy           the centre's row.
+ *  @param radius       the radius in pixels; 0 or less draws nothing.
+ *  @param a_min        the start angle in degrees.
+ *  @param a_max        the end angle in degrees.
+ *  @param color        the colour.
  */
 void sr_draw_arc_closed(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t cx, int16_t cy, int16_t radius, sr_fixed_t a_min, sr_fixed_t a_max, sr_pixel_t color);
 
 /**
- *  Draw a filled circle sector at the specified center & radius.
+ *  Fills a sector of a circle, with the angles of sr_draw_arc().
  *  @param backbuffer   the backbuffer.
- *  @param checked  clipping checked mask.
- *  @param cx   the circle center x coordinate.
- *  @param cy   the circle center y coordinate.
- *  @param radius   the circle radius.
- *  @param a_min    the arc start angle (degrees).
- *  @param a_max    the arc end angle (degrees).
- *  @param color    the draw color.
+ *  @param checked      the clip mask: SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect().
+ *  @param cx           the centre's column.
+ *  @param cy           the centre's row.
+ *  @param radius       the radius in pixels; 0 or less draws nothing.
+ *  @param a_min        the start angle in degrees.
+ *  @param a_max        the end angle in degrees.
+ *  @param color        the colour.
  */
 void sr_fill_arc(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t cx, int16_t cy, int16_t radius, sr_fixed_t a_min, sr_fixed_t a_max, sr_pixel_t color);
 
 /**
- *  Draw a triangle outline.
+ *  Draws a triangle's outline, one pixel wide.
  *  @param backbuffer   the backbuffer.
- *  @param checked  clipping checked mask.
- *  @param x0   the first vertex x coordinate.
- *  @param y0   the first vertex y coordinate.
- *  @param x1   the second vertex x coordinate.
- *  @param y1   the second vertex y coordinate.
- *  @param x2   the third vertex x coordinate.
- *  @param y2   the third vertex y coordinate.
- *  @param color    the draw color.
+ *  @param checked      the clip mask: SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect().
+ *  @param x0           the first corner's column.
+ *  @param y0           the first corner's row.
+ *  @param x1           the second corner's column.
+ *  @param y1           the second corner's row.
+ *  @param x2           the third corner's column.
+ *  @param y2           the third corner's row.
+ *  @param color        the colour.
  */
 void sr_draw_triangle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, sr_pixel_t color);
 
 /**
- *  Draw a filled triangle.
+ *  Fills a triangle, in either winding. Pixel centres on its left and top edges are inside and
+ *  those on its right and bottom edges outside, so triangles that share an edge fill each pixel
+ *  once.
  *  @param backbuffer   the backbuffer.
- *  @param checked  clipping checked mask.
- *  @param x0   the first vertex x coordinate.
- *  @param y0   the first vertex y coordinate.
- *  @param x1   the second vertex x coordinate.
- *  @param y1   the second vertex y coordinate.
- *  @param x2   the third vertex x coordinate.
- *  @param y2   the third vertex y coordinate.
- *  @param color    the draw color.
+ *  @param checked      the clip mask: SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect().
+ *  @param x0           the first corner's column.
+ *  @param y0           the first corner's row.
+ *  @param x1           the second corner's column.
+ *  @param y1           the second corner's row.
+ *  @param x2           the third corner's column.
+ *  @param y2           the third corner's row.
+ *  @param color        the colour.
  */
 void sr_fill_triangle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, sr_pixel_t color);
 
 /**
- *  Draw a bezier curve between the four control points.
- *  @note This is using a 2-recursion-step implementation always producing exactly 25 vertices.
+ *  Draws a cubic Bezier curve from (x0, y0) to (x3, y3), pulled towards (x1, y1) and (x2, y2),
+ *  as a polyline of 25 points.
  *  @param backbuffer   the backbuffer.
- *  @param checked  clipping checked mask.
- *  @param x0   the first control point x coordinate.
- *  @param y0   the first control point y coordinate.
- *  @param x1   the second control point x coordinate.
- *  @param y1   the second control point y coordinate.
- *  @param x2   the third control point x coordinate.
- *  @param y2   the third control point y coordinate.
- *  @param x3   the fourth control point x coordinate.
- *  @param y3   the fourth control point y coordinate.
- *  @param color    the draw color.
+ *  @param checked      the clip mask: SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect().
+ *  @param x0           the start's column.
+ *  @param y0           the start's row.
+ *  @param x1           the first control point's column.
+ *  @param y1           the first control point's row.
+ *  @param x2           the second control point's column.
+ *  @param y2           the second control point's row.
+ *  @param x3           the end's column.
+ *  @param y3           the end's row.
+ *  @param color        the colour.
  */
 void sr_draw_curve(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, int16_t x3, int16_t y3, sr_pixel_t color);
 
 /**
- *  Draw a arbitrary polyline between the specified vertices.
+ *  Draws lines joining points one after another.
  *  @param backbuffer   the backbuffer.
- *  @param checked  clipping checked mask.
- *  @param coords   the coordinate array (x0, y0, x1, y1, ...).
- *  @param count    the number of values in the coordinate array: two per point, so twice
- *                  the number of points.
- *  @param color    the draw color.
+ *  @param checked      the clip mask: SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect().
+ *  @param coords       the points, as x0, y0, x1, y1 and so on.
+ *  @param count        how many values coords has: twice the number of points.
+ *  @param color        the colour.
  */
 void sr_draw_polyline(sr_backbuffer_t* backbuffer, uint16_t checked, const int16_t* coords, uint16_t count, sr_pixel_t color);
 
 /**
- *  Draw a (closed) arbitrary polygon between the specified vertices.
+ *  Draws a polygon's outline: sr_draw_polyline() plus a line from the last point back to the
+ *  first.
  *  @param backbuffer   the backbuffer.
- *  @param checked  clipping checked mask.
- *  @param coords   the coordinate array (x0, y0, x1, y1, ...).
- *  @param count    the number of values in the coordinate array: two per point, so twice
- *                  the number of points.
- *  @param color    the draw color.
+ *  @param checked      the clip mask: SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect().
+ *  @param coords       the points, as x0, y0, x1, y1 and so on.
+ *  @param count        how many values coords has: twice the number of points.
+ *  @param color        the colour.
  */
 void sr_draw_polygon(sr_backbuffer_t* backbuffer, uint16_t checked, const int16_t* coords, uint16_t count, sr_pixel_t color);
 
 /**
- *  Draw a filled arbitrary polygon between the specified vertices.
- *  The polygon is filled by the even-odd rule, with sr_interpolate_polygon(), so it covers
- *  the pixels sr_fill_triangle() would for a triangulation of it (pixel centres on its
- *  right and bottom edges are outside).
- *  @note The polygon can have at most SR_MAX_POLY_CORNERS points. It is a precondition
- *  (asserted); without asserts only the first SR_MAX_POLY_CORNERS points are used.
+ *  Fills a polygon, which can be concave or cross itself, by the even-odd rule. Its edges are
+ *  filled as sr_fill_triangle() fills them: pixel centres on its left and top edges are inside.
  *  @param backbuffer   the backbuffer.
- *  @param checked  clipping checked mask.
- *  @param coords   the coordinate array (x0, y0, x1, y1, ...).
- *  @param count    the number of values in the coordinate array: two per point, so twice
- *                  the number of points.
- *  @param color    the draw color.
+ *  @param checked      the clip mask: SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect().
+ *  @param coords       the points, as x0, y0, x1, y1 and so on.
+ *  @param count        how many values coords has: twice the number of points, which is at
+ *                      most SR_MAX_POLY_CORNERS (asserted; without asserts, the rest are ignored).
+ *  @param color        the colour.
  */
 void sr_fill_polygon(sr_backbuffer_t* backbuffer, uint16_t checked, const int16_t* coords, uint16_t count, sr_pixel_t color);
 
 /**
- *  Draw an image/sprite/backbuffer at the specified rect in a stretch-blit fashion.
- *  The source image scissor rect is used to constrain the source rect.
- *  Pixmap sources are chroma keyed: pixels equal to image->transparent are not drawn.
- *  Bitmap sources draw set bits in `color` and leave clear bits untouched.
- *  @note No bilinear interpolation due to performance implications for now.
- *  @note The source image must be different to the target backbuffer.
- *  @param backbuffer   the backbuffer.
- *  @param checked  clipping checked mask.
- *  @param x    the target rect top-left x coordinate.
- *  @param y    the target rect top-left y coordinate.
- *  @param w    the target rect width.
- *  @param h    the target rect height.
- *  @param image    the source image.
- *  @param color    the fill color (only used if the source is a bitmap).
+ *  Draws an image, scaled to fill a rect: the part of it inside its own scissor. Scaling picks
+ *  the nearest pixel. A pixmap's pixels equal to its chroma key (sr_backbuffer_t::transparent)
+ *  aren't drawn. A bitmap's set bits are drawn in a colour and its clear bits aren't drawn.
+ *  @param backbuffer   the backbuffer, not the image.
+ *  @param checked      the clip mask: SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect().
+ *  @param x            the rect's left column.
+ *  @param y            the rect's top row.
+ *  @param w            the rect's width; 0 or less draws nothing.
+ *  @param h            the rect's height; 0 or less draws nothing.
+ *  @param image        the image: a pixmap or a bitmap.
+ *  @param color        the colour of a bitmap's set bits.
  */
 void sr_draw_image(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, int16_t w, int16_t h, sr_backbuffer_t* image, sr_pixel_t color);
 
 /**
- *  Draw text at the specified position using the supplied font.
- *  The text starts at x, with the baseline of its first line at y. Its layout box (see
- *  sr_font_text_size) therefore has its top-left corner at (x, y - font->baseline).
- *  @todo Add UTF-8 support; currently only supports latin1.
- *  @note w and h give a rect, with the same top-left corner as the layout box, that is used
- *  as a scissor rect in the backbuffer and not as a stretch-blit target: text outside it is
- *  not drawn. It only takes effect where it is smaller than the layout box.
+ *  Draws text in a font. The pen starts at (x, y), on the baseline of the first line, so the
+ *  text's layout box (sr_font_text_size()) has its top-left corner at (x, y - font->baseline).
+ *  Each '\n' starts a new line font->y_advance below, back at x.
+ *  @todo UTF-8: text is Latin-1.
  *  @param backbuffer   the backbuffer.
- *  @param checked  clipping checked mask.
- *  @param length   the text length.
- *  @param text the text.
- *  @param x    the x coordinate of the start of the text (the left edge of the layout box).
- *  @param y    the y coordinate of the baseline of the first line (not the top of the
- *              text: that is font->baseline pixels above).
- *  @param w    the scissor-rect width, or 0 for the width of the text.
- *  @param h    the scissor-rect height, or 0 for the height of the text.
- *  @param font the font.
- *  @param color    the fill color (only used if the font is a bitmap font).
+ *  @param checked      the clip mask: SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect().
+ *  @param length       the text's length in bytes.
+ *  @param text         the text.
+ *  @param x            where the text starts: its layout box's left column.
+ *  @param y            the first line's baseline: font->baseline rows below the box's top.
+ *  @param w            a width to clip the text to, from the box's left edge; 0 for none.
+ *  @param h            a height to clip the text to, from the box's top edge; 0 for none.
+ *  @param font         the font.
+ *  @param color        the colour of a bitmap font's glyphs.
  */
 void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint32_t length, const char* text, int16_t x, int16_t y, int16_t w, int16_t h, const sr_font_t* const font, sr_pixel_t color);
 
 /**
- *  A function of the caller's that draws, for sr_draw_callback.
- *  @param backbuffer   the backbuffer to draw into, within its scissor (a pixmap, or a band
- *                      pixmap when a recording is replayed: see sr_draw_callback).
- *  @param data the copy of the data sr_draw_callback was given.
+ *  A function of the caller's that draws, for sr_draw_callback().
+ *  @param backbuffer   where to draw, only inside its scissor: a pixmap, or a band pixmap when a
+ *                      banded display's recording is drawn.
+ *  @param data         the data sr_draw_callback() was given, or its copy if it was recorded.
  */
 typedef void (*sr_draw_callback_t)(sr_backbuffer_t* backbuffer, const void* data);
 
 /**
- *  Draw with a function of the caller's, as one call: one that draws something the library's
- *  calls don't (a list of triangles, say), or several calls that are better recorded as one.
- *  Into a pixmap, draw is called straight away. A banded display's backbuffer (see
- *  sr_display_create) records a copy of the data, and draw is called with it when the
- *  frame is presented, once for each band that rows y0 to y1 cross (the rows it draws in),
- *  with the band pixmap and the scissor at the time of this call clipped to the band.
- *  draw must not draw outside those rows or the scissor, and should draw the same pixels
- *  whether it draws the whole of them in one call or a band at a time.
+ *  Draws with a function of the caller's, as one draw call. Use it for what the library's calls
+ *  don't draw, such as sr_3d.h's triangle lists, or for several calls better recorded as one.
+ *
+ *  Into a pixmap, draw is called at once. A banded display's backbuffer records a copy of the
+ *  data instead. When the frame is presented, draw is called with the copy once for each band
+ *  that rows y0 to y1 reach, given the band pixmap and this call's scissor clipped to the band.
+ *  So draw must stay inside rows y0 to y1 and the scissor. It must also draw the same pixels
+ *  whether it draws all its rows at once or a band at a time.
  *  @param backbuffer   the backbuffer.
- *  @param y0   the first row draw can draw in.
- *  @param y1   the last row draw can draw in.
- *  @param draw the function.
- *  @param data the data to give draw (copied, size bytes of it, when recorded: anything it
- *              points to must stay as it is until the recording is replayed).
- *  @param size the size of the data in bytes.
- *  @return false if a banded display's backbuffer didn't record it: it lies outside the
- *  scissor, or there was no room for it. draw is then never called.
+ *  @param y0           the first row draw can draw in.
+ *  @param y1           the last row draw can draw in.
+ *  @param draw         the function.
+ *  @param data         the data to give draw. A recording copies size bytes of it, but not what it
+ *                      points to, which must stay as it is until the frame is presented.
+ *  @param size         the data's size in bytes.
+ *  @return false if a banded display's backbuffer didn't record the call, because the rows are
+ *  outside the scissor or there was no room. draw is then never called.
  */
 bool sr_draw_callback(sr_backbuffer_t* backbuffer, int16_t y0, int16_t y1, sr_draw_callback_t draw, const void* data, uint32_t size);
 
 /**
- *  Step an attribute array (increment each vector element by the corresponding step size).
- *  This is typically invoked per pixel during scanline rasterization.
- *  @note This is the general form; if the exact size is known in advance
- *  it is always faster to use one of the stepN specializations.
- *  @param n    the attribute count.
- *  @param a    the attribute data.
- *  @param a_step the attribute step data.
+ *  Adds each attribute's step to it, for a scanline function moving on to the next pixel.
+ *  sr_attributes_step1() to sr_attributes_step8() do the same, faster, for a count known when
+ *  compiling.
+ *  @param n        how many attributes.
+ *  @param a        the attributes.
+ *  @param a_step   their steps.
  */
 void sr_attributes_step(uint16_t n, sr_fixed_t* a, const sr_fixed_t* a_step);
 
 /**
- *  Step an attribute array (increment each vector element by the corresponding step size).
- *  This is typically invoked per pixel during scanline rasterization.
- *  @note This is a specialization for attribute arrays known to be of size 1.
- *  @param n    the attribute count.
- *  @param a    the attribute data.
- *  @param a_step the attribute step data.
+ *  sr_attributes_step() for 1 attribute.
+ *  @param n        how many attributes, at least 1.
+ *  @param a        the attributes.
+ *  @param a_step   their steps.
  */
 static inline void sr_attributes_step1(uint32_t n, sr_fixed_t* a, const sr_fixed_t* a_step)
 {
@@ -1468,12 +1471,10 @@ static inline void sr_attributes_step1(uint32_t n, sr_fixed_t* a, const sr_fixed
 }
 
 /**
- *  Step an attribute array (increment each vector element by the corresponding step size).
- *  This is typically invoked per pixel during scanline rasterization.
- *  @note This is a specialization for attribute arrays known to be of size 2.
- *  @param n    the attribute count.
- *  @param a    the attribute data.
- *  @param a_step the attribute step data.
+ *  sr_attributes_step() for 2 attributes.
+ *  @param n        how many attributes, at least 2.
+ *  @param a        the attributes.
+ *  @param a_step   their steps.
  */
 static inline void sr_attributes_step2(uint32_t n, sr_fixed_t* a, const sr_fixed_t* a_step)
 {
@@ -1485,12 +1486,10 @@ static inline void sr_attributes_step2(uint32_t n, sr_fixed_t* a, const sr_fixed
 }
 
 /**
- *  Step an attribute array (increment each vector element by the corresponding step size).
- *  This is typically invoked per pixel during scanline rasterization.
- *  @note This is a specialization for attribute arrays known to be of size 3.
- *  @param n    the attribute count.
- *  @param a    the attribute data.
- *  @param a_step the attribute step data.
+ *  sr_attributes_step() for 3 attributes.
+ *  @param n        how many attributes, at least 3.
+ *  @param a        the attributes.
+ *  @param a_step   their steps.
  */
 static inline void sr_attributes_step3(uint32_t n, sr_fixed_t* a, const sr_fixed_t* a_step)
 {
@@ -1503,12 +1502,10 @@ static inline void sr_attributes_step3(uint32_t n, sr_fixed_t* a, const sr_fixed
 }
 
 /**
- *  Step an attribute array (increment each vector element by the corresponding step size).
- *  This is typically invoked per pixel during scanline rasterization.
- *  @note This is a specialization for attribute arrays known to be of size 4.
- *  @param n    the attribute count.
- *  @param a    the attribute data.
- *  @param a_step the attribute step data.
+ *  sr_attributes_step() for 4 attributes.
+ *  @param n        how many attributes, at least 4.
+ *  @param a        the attributes.
+ *  @param a_step   their steps.
  */
 static inline void sr_attributes_step4(uint32_t n, sr_fixed_t* a, const sr_fixed_t* a_step)
 {
@@ -1522,12 +1519,10 @@ static inline void sr_attributes_step4(uint32_t n, sr_fixed_t* a, const sr_fixed
 }
 
 /**
- *  Step an attribute array (increment each vector element by the corresponding step size).
- *  This is typically invoked per pixel during scanline rasterization.
- *  @note This is a specialization for attribute arrays known to be of size 5.
- *  @param n    the attribute count.
- *  @param a    the attribute data.
- *  @param a_step the attribute step data.
+ *  sr_attributes_step() for 5 attributes.
+ *  @param n        how many attributes, at least 5.
+ *  @param a        the attributes.
+ *  @param a_step   their steps.
  */
 static inline void sr_attributes_step5(uint32_t n, sr_fixed_t* a, const sr_fixed_t* a_step)
 {
@@ -1542,12 +1537,10 @@ static inline void sr_attributes_step5(uint32_t n, sr_fixed_t* a, const sr_fixed
 }
 
 /**
- *  Step an attribute array (increment each vector element by the corresponding step size).
- *  This is typically invoked per pixel during scanline rasterization.
- *  @note This is a specialization for attribute arrays known to be of size 6.
- *  @param n    the attribute count.
- *  @param a    the attribute data.
- *  @param a_step the attribute step data.
+ *  sr_attributes_step() for 6 attributes.
+ *  @param n        how many attributes, at least 6.
+ *  @param a        the attributes.
+ *  @param a_step   their steps.
  */
 static inline void sr_attributes_step6(uint32_t n, sr_fixed_t* a, const sr_fixed_t* a_step)
 {
@@ -1563,12 +1556,10 @@ static inline void sr_attributes_step6(uint32_t n, sr_fixed_t* a, const sr_fixed
 }
 
 /**
- *  Step an attribute array (increment each vector element by the corresponding step size).
- *  This is typically invoked per pixel during scanline rasterization.
- *  @note This is a specialization for attribute arrays known to be of size 7.
- *  @param n    the attribute count.
- *  @param a    the attribute data.
- *  @param a_step the attribute step data.
+ *  sr_attributes_step() for 7 attributes.
+ *  @param n        how many attributes, at least 7.
+ *  @param a        the attributes.
+ *  @param a_step   their steps.
  */
 static inline void sr_attributes_step7(uint32_t n, sr_fixed_t* a, const sr_fixed_t* a_step)
 {
@@ -1585,12 +1576,10 @@ static inline void sr_attributes_step7(uint32_t n, sr_fixed_t* a, const sr_fixed
 }
 
 /**
- *  Step an attribute array (increment each vector element by the corresponding step size).
- *  This is typically invoked per pixel during scanline rasterization.
- *  @note This is a specialization for attribute arrays known to be of size 8.
- *  @param n    the attribute count.
- *  @param a    the attribute data.
- *  @param a_step the attribute step data.
+ *  sr_attributes_step() for 8 attributes.
+ *  @param n        how many attributes, at least 8.
+ *  @param a        the attributes.
+ *  @param a_step   their steps.
  */
 static inline void sr_attributes_step8(uint32_t n, sr_fixed_t* a, const sr_fixed_t* a_step)
 {
@@ -1608,290 +1597,289 @@ static inline void sr_attributes_step8(uint32_t n, sr_fixed_t* a, const sr_fixed
 }
 
 /**
- *  Scanline function pointer definition: draws the pixels x to x + width - 1 of row y.
- *  Its parameters are 32-bit, unlike the draw calls' screen coordinates, as it is called for
- *  every row of every triangle and polygon.
- *  @note Scanline functions do not perform any clipping; this is handled by the triangle rasterizer.
- *  @param backbuffer   the backbuffer.
- *  @param x    the first pixel's x coordinate.
- *  @param y    the row's y coordinate.
- *  @param width    the number of pixels (at least 1).
- *  @param n    the attribute count.
- *  @param a    the attribute data, at the first pixel.
- *  @param a_step the attribute step data, per pixel.
- *  @param data the scanline function internal data handle.
+ *  A scanline function: draws pixels x to x + width - 1 of row y, from attributes that start at a
+ *  and change by a_step from one pixel to the next. sr_interpolate_triangle() and
+ *  sr_interpolate_polygon() call it for each row they cover, with only pixels inside the scissor,
+ *  so it doesn't clip. Its parameters are 32-bit, unlike the draw calls' coordinates, as it runs
+ *  for every row of every triangle.
+ *  @param backbuffer   the backbuffer. Find rows with sr_backbuffer_row().
+ *  @param x            the first pixel's column.
+ *  @param y            the row.
+ *  @param width        how many pixels, at least 1.
+ *  @param n            how many attributes.
+ *  @param a            the attributes at the first pixel.
+ *  @param a_step       how much they change from one pixel to the next.
+ *  @param data         the data the triangle or polygon was drawn with.
  */
 typedef void (*sr_interpolate_scanline_t)(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data);
 
 /**
- *  Scanline function for interpolating RGBA (pre-multiplied alpha) fixed-point color data while alpha blending with the backbuffer.
- *  The attributes are R * A, G * A, B * A in [0, 255] and 1 - A in [0, 256]
- *  (see sr_pack_pixel_fixed_blend_premult_alpha). Dithered (see SR_DITHER).
+ *  A scanline function that blends a gradient over the backbuffer, dithered (SR_DITHER). Its
+ *  attributes are red, green and blue times alpha, fixed point from 0 to 255, then 1 - alpha from
+ *  0 to 256, as sr_pack_pixel_fixed_blend_premult_alpha() takes them.
  *  @param backbuffer   the backbuffer.
- *  @param x    the first pixel's x coordinate.
- *  @param y    the row's y coordinate.
- *  @param width    the number of pixels (at least 1).
- *  @param n    the attribute count.
- *  @param a    the attribute data.
- *  @param a_step the attribute step data.
- *  @param data the scanline function internal data handle.
+ *  @param x            the first pixel's column.
+ *  @param y            the row.
+ *  @param width        how many pixels, at least 1.
+ *  @param n            how many attributes: 4.
+ *  @param a            the attributes at the first pixel.
+ *  @param a_step       how much they change from one pixel to the next.
+ *  @param data         unused.
  */
 void sr_interpolate_scanline_RGBA_premult(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data);
 
 /**
- *  Scanline function for interpolating RGB fixed-point color data to the backbuffer. Dithered
- *  (see SR_DITHER).
+ *  A scanline function that draws a gradient, dithered (SR_DITHER). Its attributes are red, green
+ *  and blue, fixed point from 0 to 255.
  *  @param backbuffer   the backbuffer.
- *  @param x    the first pixel's x coordinate.
- *  @param y    the row's y coordinate.
- *  @param width    the number of pixels (at least 1).
- *  @param n    the attribute count.
- *  @param a    the attribute data.
- *  @param a_step the attribute step data.
- *  @param data the scanline function internal data handle.
+ *  @param x            the first pixel's column.
+ *  @param y            the row.
+ *  @param width        how many pixels, at least 1.
+ *  @param n            how many attributes: 3.
+ *  @param a            the attributes at the first pixel.
+ *  @param a_step       how much they change from one pixel to the next.
+ *  @param data         unused.
  */
 void sr_interpolate_scanline_RGB(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data);
 
 /**
- *  Scanline function for splatting "solid" color data to the backbuffer.
+ *  A scanline function that fills with one colour, without attributes.
  *  @param backbuffer   the backbuffer.
- *  @param x    the first pixel's x coordinate.
- *  @param y    the row's y coordinate.
- *  @param width    the number of pixels (at least 1).
- *  @param n    the attribute count.
- *  @param a    the attribute data.
- *  @param a_step the attribute step data.
- *  @param data the scanline function internal data handle; this is the fill color (sr_pixel_t).
+ *  @param x            the first pixel's column.
+ *  @param y            the row.
+ *  @param width        how many pixels, at least 1.
+ *  @param n            how many attributes: unused.
+ *  @param a            unused.
+ *  @param a_step       unused.
+ *  @param data         the colour, as data.id.
  */
 void sr_interpolate_scanline_color(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data);
 
 /**
- *  Rasterize a triangle, interpolating arbitrary attributes over the triangle's scanlines.
- *  Vertex data is { x, y, a[0], a[1], ... }, where { x, y } are the (subpixel) screen-space
- *  vertex coordinates and { a[0], a[1], ... } are the attribute values. It is up to the
- *  scanline function to interpolate and use the attribute values along the scanline.
- *  Pixel centres are at integer coordinates, and those on an edge are drawn by the
- *  top-left rule: a pixel centre on a left edge or a horizontal top edge is inside, on a
- *  right or bottom edge outside. So triangles that share edges (sharing the vertices
- *  exactly) draw each pixel once, whatever their vertex order or winding.
- *  Only the pixels inside the backbuffer's scissor rect are drawn, unless the clipping mask
- *  says all four sides were checked. Clipping doesn't change which of the remaining pixels
- *  are drawn or the attribute values they get.
- *  @note A triangle so thin that an attribute's gradient doesn't fit in sr_fixed_t is not
- *  drawn (when it has attributes); such a triangle covers next to no pixel centres.
- *  @param backbuffer   the backbuffer.
- *  @param checked  clipping checked mask.
- *  @param n    the vertex size.
- *  @param v0   the first vertex interpolation vector.
- *  @param v1   the second vertex interpolation vector.
- *  @param v2   the third vertex interpolation vector.
- *  @param interpolate_scanline the scanline function pointer.
- *  @param data the scanline function internal data handle.
+ *  Draws a triangle whose vertices carry attributes, a row at a time with a scanline function,
+ *  which works out each pixel from the attributes interpolated across the triangle. A vertex is n
+ *  fixed-point values: its x and y on the screen, which can have fractions, then its attributes.
+ *  @code
+ *  sr_fixed_t v0[] = { SR_INT32_TO_FIXED(10), SR_INT32_TO_FIXED(10), SR_FIXED_255, 0, 0 };
+ *  sr_fixed_t v1[] = { SR_INT32_TO_FIXED(90), SR_INT32_TO_FIXED(20), 0, SR_FIXED_255, 0 };
+ *  sr_fixed_t v2[] = { SR_INT32_TO_FIXED(40), SR_INT32_TO_FIXED(80), 0, 0, SR_FIXED_255 };
+ *  sr_handle_t none = { 0 };
+ *  sr_interpolate_triangle(backbuffer, SR_CLIP_CHECKED_NONE, 5, v0, v1, v2,
+ *                          &sr_interpolate_scanline_RGB, none);
+ *  @endcode
+ *  Pixel centres are at whole coordinates. A centre on a left edge, or on a flat top edge, is
+ *  inside and one on a right or bottom edge is outside. So triangles that share an edge draw
+ *  each of its pixels once, whatever their winding. Pixels outside the scissor aren't drawn and
+ *  clipping changes neither which of the others are drawn nor their attributes.
+ *  @note A triangle so thin that an attribute's gradient doesn't fit in sr_fixed_t isn't drawn.
+ *  It covers next to no pixel centres anyway.
+ *  @param backbuffer           the backbuffer.
+ *  @param checked              the clip mask: SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect().
+ *  @param n                    the vertex size: 2 plus the number of attributes, which is at most
+ *                              SR_ATTRIBUTES_MAX_SIZE.
+ *  @param v0                   the first vertex.
+ *  @param v1                   the second vertex.
+ *  @param v2                   the third vertex.
+ *  @param interpolate_scanline the scanline function.
+ *  @param data                 data for the scanline function.
  */
 void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t n, const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2, sr_interpolate_scanline_t interpolate_scanline, sr_handle_t data);
 
 /**
- *  Set a triangle up for sr_interpolate_set_up_triangle(): the part of
- *  sr_interpolate_triangle()'s work that doesn't depend on the backbuffer (sorting the
- *  vertices and working out the attributes' gradients), done once for a triangle that is
- *  drawn several times (in several bands of rows, say) or ahead of drawing it.
- *  The set-up triangle takes as many values as its three vertices: the top vertex (n
- *  values), the middle and bottom vertices' x and y, then the attributes' gradients along
- *  x and along y (n - 2 values each).
- *  @param triangle where to write the set-up triangle (3 * n values).
- *  @param n    the vertex size.
- *  @param v0   the first vertex interpolation vector.
- *  @param v1   the second vertex interpolation vector.
- *  @param v2   the third vertex interpolation vector.
- *  @return false if the triangle draws nothing anywhere: it is degenerate, or a gradient
- *  doesn't fit in sr_fixed_t (see sr_interpolate_triangle()). triangle is then undefined.
+ *  Does the part of sr_interpolate_triangle()'s work that doesn't need the backbuffer: sorting the
+ *  vertices and working out the attributes' gradients. Do it once for a triangle drawn several
+ *  times, in several bands of rows, or before it can be drawn. Draw it with
+ *  sr_interpolate_set_up_triangle().
+ *  @param triangle where to write the set-up triangle, in as many values as its three vertices
+ *                  take: the top vertex, the other two's x and y, then the attributes' gradients
+ *                  along x and along y.
+ *  @param n        the vertex size, as for sr_interpolate_triangle().
+ *  @param v0       the first vertex.
+ *  @param v1       the second vertex.
+ *  @param v2       the third vertex.
+ *  @return false if the triangle draws nothing anywhere: it has no area, or a gradient doesn't fit
+ *  in sr_fixed_t. triangle is then undefined.
  */
 bool sr_set_up_triangle(sr_fixed_t* triangle, uint16_t n, const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2);
 
 /**
- *  Rasterize a triangle set up by sr_set_up_triangle(). It draws the pixels and attribute
- *  values that sr_interpolate_triangle() draws with SR_TRIANGLE_RASTERIZER 1 (the attribute
- *  plane), whatever SR_TRIANGLE_RASTERIZER is, clipped in the same way.
- *  @param backbuffer   the backbuffer.
- *  @param checked  clipping checked mask.
- *  @param n    the vertex size.
- *  @param triangle the set-up triangle.
- *  @param interpolate_scanline the scanline function pointer.
- *  @param data the scanline function internal data handle.
+ *  Draws a triangle set up by sr_set_up_triangle(). Its pixels and attributes are those
+ *  sr_interpolate_triangle() draws with SR_TRIANGLE_RASTERIZER 1, whatever that is.
+ *  @param backbuffer           the backbuffer.
+ *  @param checked              the clip mask: SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect().
+ *  @param n                    the vertex size.
+ *  @param triangle             the set-up triangle.
+ *  @param interpolate_scanline the scanline function.
+ *  @param data                 data for the scanline function.
  */
 void sr_interpolate_set_up_triangle(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t n, const sr_fixed_t* triangle, sr_interpolate_scanline_t interpolate_scanline, sr_handle_t data);
 
 /**
- *  Rasterize a polygon in one go, interpolating arbitrary attributes over its scanlines.
- *  Vertex data is as for sr_interpolate_triangle(), and so are the fill rule (pixel
- *  centres on a left or horizontal top edge are inside) and the clipping: only the pixels
- *  inside the scissor are drawn, and clipping changes neither which of them are drawn nor
- *  their attribute values. The polygon can be concave or self-intersecting; it is filled
- *  by the even-odd rule.
- *  The attributes must be planar (affine in x and y over the polygon, as they are for any
- *  triangle, or for a parallelogram whose fourth vertex's attributes follow from the other
- *  three). It is a precondition (asserted, allowing for rounding): they are interpolated
- *  on the plane through the polygon's first vertex and the two after it that make the
- *  largest triangle with it, so other attributes at the other vertices are ignored.
- *  @note A polygon that is a sliver (or whose attribute gradients don't fit in
- *  sr_fixed_t) is not drawn, as for sr_interpolate_triangle().
- *  @note The polygon can have at most SR_MAX_POLY_CORNERS vertices. It is a precondition
- *  (asserted); without asserts only the first SR_MAX_POLY_CORNERS are used.
- *  @param backbuffer   the backbuffer.
- *  @param checked  clipping checked mask.
- *  @param n    the vertex size.
- *  @param count    the number of vertices.
- *  @param vertices the vertex interpolation vectors, in order around the polygon.
- *  @param interpolate_scanline the scanline function pointer.
- *  @param data the scanline function internal data handle.
+ *  Draws a polygon whose vertices carry attributes in one go, as sr_interpolate_triangle() draws
+ *  a triangle: with the same vertices, edge rule and clipping. It can be concave or cross itself.
+ *  It is filled by the even-odd rule.
+ *
+ *  The attributes must lie on a plane, changing linearly in x and y over the polygon, as they do
+ *  over any triangle (asserted, allowing for rounding). They are taken from the plane through the
+ *  first vertex and the two that make the largest triangle with it, so the other vertices'
+ *  attributes are ignored.
+ *  @note A sliver of a polygon, or one whose gradients don't fit in sr_fixed_t, isn't drawn.
+ *  @param backbuffer           the backbuffer.
+ *  @param checked              the clip mask: SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect().
+ *  @param n                    the vertex size, as for sr_interpolate_triangle().
+ *  @param count                how many vertices, at most SR_MAX_POLY_CORNERS (asserted; without
+ *                              asserts, the rest are ignored).
+ *  @param vertices             the vertices, in order around the polygon.
+ *  @param interpolate_scanline the scanline function.
+ *  @param data                 data for the scanline function.
  */
 void sr_interpolate_polygon(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t n, uint16_t count, const sr_fixed_t* const* vertices, sr_interpolate_scanline_t interpolate_scanline, sr_handle_t data);
 
 /**
- *  Display rotation.
+ *  How a display's screen is turned, for the display's own functions. The library doesn't use it.
  */
 typedef enum
 {
-    sr_display_rotation_0 = 0,      ///< 0 degree rotation.
-    sr_display_rotation_90 = 90,    ///< 90 degree rotation.
-    sr_display_rotation_180 = 180,  ///< 180 degree rotation.
-    sr_display_rotation_270 = 270   ///< 270 degree rotation.
+    sr_display_rotation_0 = 0,      ///< Not turned.
+    sr_display_rotation_90 = 90,    ///< Turned 90 degrees.
+    sr_display_rotation_180 = 180,  ///< Turned 180 degrees.
+    sr_display_rotation_270 = 270   ///< Turned 270 degrees.
 } sr_display_rotation_t;
 
 typedef struct sr_display_t sr_display_t;
 
 /**
- *  A display's function that frees its own data (data.ptr), for sr_display_destroy, which
- *  destroys the backbuffer and band pixmaps itself.
+ *  A display's function that frees its own data (sr_display_t::data). sr_display_destroy() calls
+ *  it, then frees the backbuffer and band pixmaps itself.
  *  @param display  the display.
  */
 typedef void (*sr_display_destroy_t)(sr_display_t* display);
 
 /**
  *  A display's function that starts sending a rect of pixels to the screen, for
- *  sr_display_present: the whole frame, or a band of rows of it. It can return while the
- *  pixels are still being sent, but by the time it returns, the pixels it was given before
- *  must have been sent (as a panel whose window has to be set while nothing is being sent
- *  has it anyway): a banded display draws the next band into the band pixmap sent before.
+ *  sr_display_present(): the whole frame, or a band of it. It can return while they are still
+ *  being sent, but only once the pixels of its last call have been sent, as a banded display
+ *  then draws into the band pixmap they came from.
  *  @param display  the display.
- *  @param pixels   the rect's first (top left) pixel.
+ *  @param pixels   the rect's top-left pixel.
  *  @param pitch    how many bytes apart its rows are.
- *  @param x    where the rect goes on the screen: its left column,
- *  @param y    its top row,
- *  @param w    its width,
- *  @param h    and its height, in pixels.
+ *  @param x        the screen column its left edge goes to.
+ *  @param y        the screen row its top edge goes to.
+ *  @param w        its width in pixels.
+ *  @param h        its height in pixels.
  */
 typedef void (*sr_display_send_t)(sr_display_t* display, const sr_pixel_t* pixels, int32_t pitch, int16_t x, int16_t y, uint16_t w, uint16_t h);
 
 /**
- *  A display's function that waits until the pixels sent last have been sent, for a display
- *  whose send returns before they have.
+ *  A display's function that waits until the pixels it was last sent have been sent, for a
+ *  display whose send returns before then.
  *  @param display  the display.
  */
 typedef void (*sr_display_wait_t)(sr_display_t* display);
 
 /**
- *  A display: a screen, the backbuffer to draw its frames into, and the display's functions
- *  that send them. See sr_display_create.
+ *  A display: a screen, the backbuffer its frames are drawn into and the functions that send them
+ *  there. Create it with sr_display_create().
  */
 struct sr_display_t
 {
-    sr_handle_t data;                       ///< The display's own data, for its functions.
-    sr_backbuffer_t* backbuffer;            ///< The backbuffer to draw each frame into (the library's): a pixmap, or for a banded display one that records.
-    sr_display_rotation_t rotation;         ///< Display rotation.
-    uint16_t band_rows;                     ///< 0 for a display whose backbuffer holds the whole screen; for a banded display, how many rows each band has (the last can have fewer).
+    sr_handle_t data;               ///< The display's own data, for its functions. Starts cleared.
+    sr_backbuffer_t* backbuffer;    ///< Draw each frame into this: a pixmap, or for a banded display a backbuffer that records. The display's.
+    sr_display_rotation_t rotation; ///< How the screen is turned, for the display's functions. Starts as sr_display_rotation_0.
+    uint16_t band_rows;             ///< 0 for a display whose backbuffer holds the whole frame; for a banded display, how many rows a band has.
 
-    sr_allocator_t allocator;               ///< General allocator details.
+    sr_allocator_t allocator;       ///< The allocator for the display and a banded display's recording.
 
-    sr_display_destroy_t destroy;           ///< Frees the display's own data; or NULL.
-    sr_display_send_t send;                 ///< Starts sending pixels to the screen.
-    sr_display_wait_t wait;                 ///< Waits for what send started; NULL for a display whose send returns once its pixels are sent.
+    sr_display_destroy_t destroy;   ///< Frees the display's own data, or NULL.
+    sr_display_send_t send;         ///< Starts sending pixels to the screen.
+    sr_display_wait_t wait;         ///< Waits for what send started, or NULL if send returns once its pixels have been sent.
 
-    sr_backbuffer_t* bands[2];              ///< The library's: for a banded display, the band pixmaps the frame is drawn into a band at a time, taking turns.
-    uint8_t next_band;                      ///< The library's: the band pixmap the next band is drawn into.
-    uint32_t pixel_capacity;                ///< The library's: how many bytes of pixels the backbuffer's buffer, or each band pixmap's, has room for (see sr_display_resize).
+    sr_backbuffer_t* bands[2];      ///< Internal: a banded display's band pixmaps, drawn into in turn.
+    uint8_t next_band;              ///< Internal: the band pixmap the next band is drawn into.
+    uint32_t pixel_capacity;        ///< Internal: how many bytes of pixels the backbuffer, or each band pixmap, has room for.
 };
 
 /**
- *  Allocate a display: the backbuffer to draw its frames into, and the display's functions
- *  that send them to the screen, which sr_display_present calls. data and rotation start out
- *  cleared, for the caller to set.
+ *  Creates a display: the backbuffer to draw its frames into and the functions
+ *  sr_display_present() sends them to the screen with. data starts cleared and rotation at 0, for
+ *  the caller to set.
  *
- *  A display whose whole frame fits in memory has a pixmap backbuffer (band_rows 0), drawn
- *  into directly and sent whole. A banded display is for a screen whose whole frame doesn't
- *  fit in the memory a backbuffer can have (the screen's own memory holds the frame): its
- *  frames are drawn and sent a band of band_rows rows at a time, as LVGL's partial rendering
- *  does. Its backbuffer holds no pixels: what is drawn into it, with the same calls as any
- *  backbuffer, is recorded, each call with the scissor it was made with, filed under the
- *  bands it can draw in. sr_display_present draws each band's calls into one of two band
- *  pixmaps, clipped to the band, starts sending it and draws the next band into the other
- *  while it is being sent: the pixels are those the calls would draw into a whole pixmap.
- *  @note A banded display records each call with everything it is given, its text, points
- *  and vertices included, except what it is given pointers to: images (as they are when
- *  drawn, scissor and chroma key included, but not their pixels), fonts, the data an
- *  sr_draw_callback is given pointers in, and the data handle of a scanline function.
- *  Those must stay as they are until the frame is presented. Nothing can read back pixels
- *  drawn into its backbuffer, and its band pixmaps keep nothing from one frame to the next:
- *  draw every pixel of the screen each frame.
- *  @param width    the screen's width in pixels.
- *  @param height   the screen's height in pixels.
- *  @param band_rows    0 (or at least height) for a display whose backbuffer holds the
- *                      whole screen; otherwise how many rows each band of a banded display
- *                      has (the last can have fewer).
- *  @param pixel_allocator  the allocator for the pixels: the backbuffer's, or the band
- *                          pixmaps' (memory the screen can be sent from, DMA capable, say).
- *  @param destroy  frees the display's own data, for sr_display_destroy; or NULL.
- *  @param send     starts sending pixels to the screen (see sr_display_send_t).
- *  @param wait     waits for what send started; NULL if send returns once its pixels are sent.
- *  @param allocator    the general allocator, for the display and what a banded display records.
- *  @return the newly allocated display, or NULL if an allocation fails (nothing is left
- *  allocated in that case).
+ *  A display whose whole frame fits in memory has a pixmap for its backbuffer (band_rows 0).
+ *  Frames are drawn into it and sent whole.
+ *
+ *  A banded display is for a screen that keeps the frame in its own memory when the frame doesn't
+ *  fit in the backbuffer's. It draws and sends each frame a band of band_rows rows at a time, as
+ *  LVGL's partial rendering does. Its backbuffer holds no pixels: the draw calls made into it are
+ *  recorded with their scissor and filed under the bands they can draw in. sr_display_present()
+ *  draws each band's calls into one of two band pixmaps, clipped to the band. It sends that band
+ *  while it draws the next into the other. The pixels are those the calls would draw into a
+ *  pixmap of the whole frame.
+ *  @code
+ *  draw:   band 0 into A | band 1 into B | band 2 into A | ...
+ *  send:                 | A (band 0)    | B (band 1)    | A (band 2) ...
+ *  @endcode
+ *  @note A banded display records everything a call is given, except what it points to: images
+ *  (it keeps their scissor and chroma key but not their pixels), fonts, what sr_draw_callback()'s
+ *  data points to and a scanline function's data. Those must stay as they are until the frame is
+ *  presented. Pixels can't be read back from its backbuffer and its band pixmaps keep nothing
+ *  from one frame to the next, so draw every pixel of the screen each frame.
+ *  @param width            the screen's width in pixels.
+ *  @param height           the screen's height in pixels.
+ *  @param band_rows        0, or height or more, for a display whose backbuffer holds the whole
+ *                          frame; otherwise how many rows a band has.
+ *  @param pixel_allocator  the allocator for the backbuffer's pixels or the band pixmaps': memory
+ *                          the screen can be sent from, such as DMA-capable RAM.
+ *  @param destroy          frees the display's own data, for sr_display_destroy(); or NULL.
+ *  @param send             starts sending pixels to the screen.
+ *  @param wait             waits for what send started; NULL if send returns once its pixels have
+ *                          been sent.
+ *  @param allocator        the allocator for the display and a banded display's recording.
+ *  @return the display, or NULL if an allocation fails, which leaves nothing allocated.
  */
 sr_display_t* sr_display_create(uint16_t width, uint16_t height, uint16_t band_rows, sr_allocator_t pixel_allocator, sr_display_destroy_t destroy, sr_display_send_t send, sr_display_wait_t wait, sr_allocator_t allocator);
 
 /**
- *  Change the size of a display's frames, between frames (a desktop window's, say): wait
- *  for what it is sending, then give its backbuffer, and a banded display's band pixmaps and
- *  recording, the new size. display->backbuffer stays the same backbuffer, with its pixels
- *  undefined (and a banded display's recording discarded) and its scissor reset to all of
- *  it. A display stays whole-frame or banded, whatever the size: a banded display's last
- *  band can have fewer rows, and one shorter than a band has a single band.
- *  Buffers only grow: one that has to grows to the larger of what the new size needs and
- *  twice what it had, and keeps its memory when the display shrinks, so that a window being
- *  resized allocates now and then rather than on every change.
+ *  Changes the size of a display's frames between frames, as a desktop window does. It waits for
+ *  what the display is sending, then resizes its backbuffer and a banded display's band pixmaps
+ *  and recording. display->backbuffer stays the same backbuffer, with its pixels undefined, a
+ *  banded display's recording discarded and its scissor reset to the whole frame. A banded
+ *  display stays banded at any size.
+ *
+ *  Buffers only grow, to the larger of what the new size needs and twice what they had. They keep
+ *  their memory when the display shrinks, so a window being resized allocates now and then rather
+ *  than at every step.
  *  @param display  the display.
  *  @param width    the new width in pixels.
  *  @param height   the new height in pixels.
- *  @return true if the display has the new size; false if an allocation failed, which leaves
+ *  @return true if the display has the new size, or false if an allocation failed, which leaves
  *  it as it was.
  */
 bool sr_display_resize(sr_display_t* display, uint16_t width, uint16_t height);
 
 /**
- *  Destroy & de-allocate the supplied display: wait for what it is sending, free its own data
- *  (destroy), then its backbuffer and band pixmaps.
+ *  Destroys a display: waits for what it is sending, frees its own data with its destroy function,
+ *  then frees its backbuffer and band pixmaps.
  *  @param display  the display.
  */
 void sr_display_destroy(sr_display_t* display);
 
 /**
- *  Present the supplied display: send the frame drawn into its backbuffer to the screen.
- *  With a display that has a wait function this can return while the frame is still being
- *  sent, so that work that draws nothing (preparing the next frame's meshes, say) can
- *  overlap it: call sr_display_wait before drawing into the backbuffer again. A present
- *  waits for the one before it first.
- *  A banded display draws what was recorded into its band pixmaps a band of rows at a time
- *  from the top, sending each band while the next is drawn, then discards the recording for
- *  the next frame; it returns while the last band is still being sent.
+ *  Sends the frame drawn into a display's backbuffer to the screen, once the last frame presented
+ *  has been sent. A display with a wait function can return while the frame is still being sent,
+ *  so that work that doesn't draw, such as preparing the next frame's meshes, overlaps sending
+ *  it. Call sr_display_wait() before drawing into the backbuffer again.
+ *
+ *  A banded display draws its recording a band at a time from the top, sending each band while it
+ *  draws the next, then discards the recording for the next frame. It returns while the last band
+ *  is still being sent.
  *  @param display  the display.
  */
 void sr_display_present(sr_display_t* display);
 
 /**
- *  Wait until the frame of the last sr_display_present has been sent, so that the backbuffer
- *  can be drawn into again. Returns straight away for a display without a wait function, or
- *  with nothing being sent, and for a banded display, whose backbuffer only records, so can
- *  always be drawn into.
+ *  Waits until the frame last presented has been sent, so that the backbuffer can be drawn into
+ *  again. It returns at once for a display without a wait function, one sending nothing, or a
+ *  banded display, whose backbuffer only records and can always be drawn into.
  *  @param display  the display.
  */
 void sr_display_wait(sr_display_t* display);
@@ -1905,6 +1893,11 @@ void sr_display_wait(sr_display_t* display);
 #ifdef SR_BACKBUFFER_IMPLEMENTATION
 
 #include <string.h>
+
+// What the scissor rect test returns for a rect wholly outside the scissor. It is apart from the
+// SR_CLIP_CHECKED_* bits, so that a rect that overhangs all four sides (SR_CLIP_CHECKED_ALL) is
+// not mistaken for a rejected one.
+#define SR_CLIP_REJECTED 0x8000
 
 // The last row a backbuffer's buffer holds: its last row, or a band pixmap's band's.
 static inline int16_t sr_backbuffer_band_last_row(const sr_backbuffer_t* backbuffer)
@@ -2222,13 +2215,13 @@ typedef int32_t sr_fixed_28_4_t;
 // there (on the subpixel grid). See sr_edge_initialize for the fill rule that gives.
 typedef struct
 {
-    int32_t x;                                          ///< The x coordinate (can be far outside the backbuffer).
-    int32_t x_step;                                     ///< The x coordinate step.
-    int32_t numerator;                                  ///< The DDA numerator.
-    int32_t denominator;                                ///< The DDA denominator.
-    int32_t error_term;                                 ///< The DDA error term.
-    int32_t y;                                          ///< The first scanline (can be far outside the backbuffer).
-    int32_t y_end;                                      ///< One past the last scanline.
+    int32_t x;              ///< The x coordinate (can be far outside the backbuffer).
+    int32_t x_step;         ///< The x coordinate step.
+    int32_t numerator;      ///< The DDA numerator.
+    int32_t denominator;    ///< The DDA denominator.
+    int32_t error_term;     ///< The DDA error term.
+    int32_t y;              ///< The first scanline (can be far outside the backbuffer).
+    int32_t y_end;          ///< One past the last scanline.
 } sr_dda_t;
 
 // Sets the DDA up at the edge's first scanline and returns the number of scanlines it
@@ -2322,16 +2315,16 @@ static SR_HOT int32_t sr_dda_skip(sr_dda_t* e, int32_t rows)
 
 typedef struct
 {
-    int32_t numerator;                                  ///< The DDA numerator.
-    int32_t denominator;                                ///< The DDA denominator.
-    int32_t error_term;                                 ///< The DDA error term.
-    sr_fixed_t a[SR_ATTRIBUTES_MAX_SIZE];               ///< The interpolant values.
-    sr_fixed_t a_step[SR_ATTRIBUTES_MAX_SIZE];          ///< The interpolant step values.
-    const sr_fixed_t* a_step_extra;                     ///< The interpolant step extra values.
-    uint16_t n;                                         ///< The number of interpolants.
-    int32_t x;                                          ///< The x coordinate (can be far outside the backbuffer).
-    int32_t x_step;                                     ///< The x coordinate step.
-    int32_t y;                                          ///< The y coordinate (can be far outside the backbuffer).
+    int32_t numerator;                          ///< The DDA numerator.
+    int32_t denominator;                        ///< The DDA denominator.
+    int32_t error_term;                         ///< The DDA error term.
+    sr_fixed_t a[SR_ATTRIBUTES_MAX_SIZE];       ///< The interpolant values.
+    sr_fixed_t a_step[SR_ATTRIBUTES_MAX_SIZE];  ///< The interpolant step values.
+    const sr_fixed_t* a_step_extra;             ///< The interpolant step extra values.
+    uint16_t n;                                 ///< The number of interpolants.
+    int32_t x;                                  ///< The x coordinate (can be far outside the backbuffer).
+    int32_t x_step;                             ///< The x coordinate step.
+    int32_t y;                                  ///< The y coordinate (can be far outside the backbuffer).
 } sr_edge_t;
 
 // Sets the edge up at its first scanline and returns the number of scanlines it spans.
@@ -2502,6 +2495,16 @@ static void sr_edge_skip(sr_edge_t* e, int32_t rows)
     }
 }
 
+// One table of dither offsets serves every channel: red's, blue's the same and green's shifted
+// down. A pixel format that dithers with blue a size other than red's, or green narrower, fails
+// to compile here.
+typedef char sr_dither_channels_check[!SR_DITHERING || (sr_pixel_size_b == sr_pixel_size_r && sr_pixel_size_g >= sr_pixel_size_r) ? 1 : -1];
+
+// The dither offsets are a 4x4 Bayer matrix's thresholds b, each as (2b + 1) / 32 of a step of
+// the channel, so that they average half a step (truncation's bias) and stay under one. Green
+// takes them shifted down by SR_DITHER_GREEN_SHIFT, to 32nds of its own steps. Row y & 3 is for
+// screen rows y and holds its four offsets twice, so that row + (x & 3) holds those of a span's
+// pixels from column x on.
 #define SR_DITHER_OFFSET(b) ((sr_fixed_t)(2 * (b) + 1) << (SR_FIXED_SHIFT + 8 - sr_pixel_size_r - 5))
 #define SR_DITHER_ROW(b0, b1, b2, b3) \
     { SR_DITHER_OFFSET(b0), SR_DITHER_OFFSET(b1), SR_DITHER_OFFSET(b2), SR_DITHER_OFFSET(b3), \

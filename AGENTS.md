@@ -149,10 +149,17 @@ Shared code never includes platform headers (`<Cocoa/Cocoa.h>`, `<X11/Xlib.h>`, 
   meant to be set from outside stay plain `#define`s by their code; the compiler shims are
   together in `sr_backbuffer.h`.
 - `SR_UNUSED(x)`, never `(void)x;`.
-- Public API in `sr_backbuffer.h`, `sr_3d.h`, `app.h` and `platform.h` has Doxygen comments
-  (`///<` for members); `@param` names must match (clang checks). Every public `#define` needs
-  its own comment. A macro defined in several `#if` branches is documented once, with `@def`,
-  before the `#if`. Keep the docs in step with behaviour.
+- Public API in `sr_backbuffer.h`, `sr_3d.h`, `nuklear_backbuffer.h`, `app.h` and `platform.h`
+  has Doxygen comments (`///<` for members); `@param` names must match (clang checks). Every
+  public `#define` needs its own comment. A macro defined in several `#if` branches is
+  documented once, with `@def`, before the `#if`. Keep the docs in step with behaviour and
+  each header's `@file` block a summary of everything it offers.
+- API docs are written for the caller: the contract (ranges, units, what happens at the edges,
+  who owns what and what must stay valid until when), not how it is done, which goes in a
+  comment by the definition. Plain, short sentences: few parentheses, no dashes, no comma
+  before "and". A diagram (`@code` ASCII) where words get long. Prose wraps at 100 columns;
+  `///<` comments line up within each struct at a tab stop past its longest member.
+  `lib/backbuffer/backbuffer.dox` builds the docs without warnings.
 - `if (false) { ... }` blocks are deliberately disabled alternatives, kept compiling: don't
   remove them.
 - Mesh and font data are generated: don't reformat or hand-edit them where they can be

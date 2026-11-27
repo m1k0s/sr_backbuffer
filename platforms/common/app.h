@@ -19,13 +19,13 @@ extern "C" {
 /** What resizing a desktop's window does to the backbuffer. */
 typedef enum
 {
-    APP_RESIZE_FIXED,       ///< It keeps its size, shown at the largest whole number of screen pixels per pixel that fits the window.
-    APP_RESIZE_FOLLOW       ///< It takes the window's size divided by the pixel size (sr_display_resize, between frames).
+    APP_RESIZE_FIXED,   ///< It keeps its size, shown at the largest whole number of screen pixels per pixel that fits the window.
+    APP_RESIZE_FOLLOW   ///< It takes the window's size divided by the pixel size (sr_display_resize, between frames).
 } app_resize_t;
 
 /**
  *  How the app wants its display, which app_configure fills in. The platform sets every
- *  field to its default first, and uses what it can: a board's display is its panel, so it
+ *  field to its default first and uses what it can: a board's display is its panel, so it
  *  takes only the rotation and the allocator.
  */
 typedef struct
@@ -69,14 +69,14 @@ void app_cleanup(void);
 /** A key a key event reports, by what it does rather than where it is. */
 typedef enum
 {
-    APP_KEY_SHIFT,          ///< Either shift key.
-    APP_KEY_CONTROL,        ///< The key shortcuts are held with: Command on macOS, Ctrl elsewhere.
-    APP_KEY_ALT,            ///< Either Alt key: Option on a Mac keyboard.
+    APP_KEY_SHIFT,      ///< Either shift key.
+    APP_KEY_CONTROL,    ///< The key shortcuts are held with: Command on macOS, Ctrl elsewhere.
+    APP_KEY_ALT,        ///< Either Alt key: Option on a Mac keyboard.
     APP_KEY_ESCAPE,
-    APP_KEY_ENTER,          ///< Return or Enter.
+    APP_KEY_ENTER,      ///< Return or Enter.
     APP_KEY_TAB,
-    APP_KEY_BACKSPACE,      ///< Deletes backwards (Delete on a Mac keyboard).
-    APP_KEY_DELETE,         ///< Deletes forwards (Fn-Delete on a Mac keyboard).
+    APP_KEY_BACKSPACE,  ///< Deletes backwards (Delete on a Mac keyboard).
+    APP_KEY_DELETE,     ///< Deletes forwards (Fn-Delete on a Mac keyboard).
     APP_KEY_SPACE,
     APP_KEY_LEFT,
     APP_KEY_RIGHT,
@@ -86,15 +86,15 @@ typedef enum
     APP_KEY_END,
     APP_KEY_PAGE_UP,
     APP_KEY_PAGE_DOWN,
-    APP_KEY_A,              ///< A letter key, APP_KEY_A + 0 to 25 for A to Z, by the letter the
-                            ///< keyboard layout gives it (for shortcuts; typing is APP_EVENT_TEXT).
+    APP_KEY_A,          ///< A letter key, APP_KEY_A + 0 to 25 for A to Z, by the letter the
+                        ///< keyboard layout gives it (for shortcuts; typing is APP_EVENT_TEXT).
     APP_KEY_Z = APP_KEY_A + 25,
-    APP_KEY_0,              ///< A digit key on the main keyboard, APP_KEY_0 + 0 to 9, whatever the
-                            ///< layout puts on it unshifted (typing is APP_EVENT_TEXT).
+    APP_KEY_0,          ///< A digit key on the main keyboard, APP_KEY_0 + 0 to 9, whatever the
+                        ///< layout puts on it unshifted (typing is APP_EVENT_TEXT).
     APP_KEY_9 = APP_KEY_0 + 9,
-    APP_KEY_F1,             ///< A function key, APP_KEY_F1 + 0 to 11 for F1 to F12.
+    APP_KEY_F1,         ///< A function key, APP_KEY_F1 + 0 to 11 for F1 to F12.
     APP_KEY_F12 = APP_KEY_F1 + 11,
-    APP_KEY_BUTTON_1,       ///< A board's buttons, APP_KEY_BUTTON_1 + 0 to 3: what they do is the app's.
+    APP_KEY_BUTTON_1,   ///< A board's buttons, APP_KEY_BUTTON_1 + 0 to 3: what they do is the app's.
     APP_KEY_BUTTON_4 = APP_KEY_BUTTON_1 + 3,
     APP_KEY_COUNT
 } app_key_t;
@@ -120,9 +120,9 @@ typedef enum
     APP_EVENT_TOUCH_DOWN,       ///< touch: a finger touched the screen.
     APP_EVENT_TOUCH_MOVE,       ///< touch: a finger on the screen moved.
     APP_EVENT_TOUCH_UP,         ///< touch: a finger left the screen.
-    APP_EVENT_TOUCH_CANCEL,     ///< touch: the system took a finger's touch away (for a gesture of its own, say): undo what it started rather than act on it.
+    APP_EVENT_TOUCH_CANCEL,     ///< touch: the system took a finger's touch away for a gesture of its own: undo what it started rather than act on it.
     APP_EVENT_RESIZED,          ///< resize: the backbuffer's size changed (it already has the new one).
-    APP_EVENT_SUSPENDED,        ///< The app is hidden (a minimised window, say): no app_frame until APP_EVENT_RESUMED.
+    APP_EVENT_SUSPENDED,        ///< The app is hidden, such as a minimised window: no app_frame until APP_EVENT_RESUMED.
     APP_EVENT_RESUMED,          ///< The app is shown again; the time since the last frame is the time it was hidden.
     APP_EVENT_FOCUSED,          ///< Keys and text come to the app again.
     APP_EVENT_UNFOCUSED,        ///< Keys and text go elsewhere: keys down now won't report going up, so let go of them.
@@ -134,40 +134,40 @@ typedef struct
 {
     app_event_type_t type;
     app_key_t key;
-    bool repeat;                    ///< KEY_DOWN: an auto-repeat of a key already down.
+    bool repeat;    ///< KEY_DOWN: an auto-repeat of a key already down.
 } app_key_event_t;
 
 /** APP_EVENT_TEXT. */
 typedef struct
 {
     app_event_type_t type;
-    uint32_t codepoint;             ///< A Unicode code point; never a control character.
+    uint32_t codepoint; ///< A Unicode code point; never a control character.
 } app_text_event_t;
 
 /** APP_EVENT_MOUSE_MOVE. */
 typedef struct
 {
     app_event_type_t type;
-    int32_t x;                      ///< Where the mouse is, in backbuffer pixels,
-    int32_t y;                      ///< and its row.
+    int32_t x;  ///< The mouse's column, in backbuffer pixels.
+    int32_t y;  ///< The mouse's row.
 } app_mouse_move_event_t;
 
 /** APP_EVENT_MOUSE_DOWN and APP_EVENT_MOUSE_UP. */
 typedef struct
 {
     app_event_type_t type;
-    int32_t x;                      ///< Where the mouse is, in backbuffer pixels,
-    int32_t y;                      ///< and its row.
+    int32_t x;          ///< The mouse's column, in backbuffer pixels.
+    int32_t y;          ///< The mouse's row.
     app_mouse_button_t button;
-    uint32_t clicks;                ///< 1, or 2 for a double click's second, and so on.
+    uint32_t clicks;    ///< 1, 2 for a double click's second, 3 for a triple click's third and so on.
 } app_mouse_button_event_t;
 
 /** APP_EVENT_SCROLL. */
 typedef struct
 {
     app_event_type_t type;
-    float dx;                       ///< How far, in lines, across (positive to the right),
-    float dy;                       ///< and down the page (positive to move the content down, as a wheel turned away from the user does).
+    float dx;   ///< How far across, in lines: positive to the right.
+    float dy;   ///< How far down the page, in lines: positive to move the content down, as a wheel turned away from the user does.
 } app_scroll_event_t;
 
 /** The most fingers on the screen an app is told about at once: app_touch_event_t's finger is below it. */
@@ -177,17 +177,17 @@ typedef struct
 typedef struct
 {
     app_event_type_t type;
-    uint32_t finger;                ///< Which finger, 0 to APP_TOUCH_COUNT - 1: the lowest free when it touched, kept until it goes up or is cancelled.
-    int32_t x;                      ///< Where it is, in backbuffer pixels (within the backbuffer),
-    int32_t y;                      ///< and its row.
+    uint32_t finger;    ///< Which finger, 0 to APP_TOUCH_COUNT - 1: the lowest free when it touched, kept until it goes up or is cancelled.
+    int32_t x;          ///< The finger's column, in backbuffer pixels, within the backbuffer.
+    int32_t y;          ///< The finger's row.
 } app_touch_event_t;
 
 /** APP_EVENT_RESIZED. */
 typedef struct
 {
     app_event_type_t type;
-    uint16_t width;                 ///< The backbuffer's new width,
-    uint16_t height;                ///< and height.
+    uint16_t width;     ///< The backbuffer's new width.
+    uint16_t height;    ///< The backbuffer's new height.
 } app_resize_event_t;
 
 /**
@@ -210,8 +210,8 @@ typedef union
 /**
  *  Something happened: input, or a change to the app's state (see app_event_type_t).
  *  Called between frames, in the order things happened, on the thread that calls app_frame.
- *  A platform without a keyboard, mouse, touch screen or lifecycle sends none of those, and
- *  a platform turns nothing into another (a touch into a mouse click, say): that's the app's.
+ *  A platform without a keyboard, mouse, touch screen or lifecycle sends none of those. A
+ *  platform turns nothing into another, such as a touch into a mouse click: that's the app's.
  *  @param event    the event, valid until this returns.
  */
 void app_event(const app_event_t* event);
