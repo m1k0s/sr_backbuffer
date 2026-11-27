@@ -66,6 +66,11 @@ platforms\windows\build.bat [debug|release] [flags]  # on Windows (CC=cl for MSV
 ~/.platformio/penv/bin/pio run -e T-Display-S3-AMOLED-touch   # one env (-t upload to flash)
 ```
 
+- **Work in a worktree of your own, always.** Several agents work on this repository at once,
+  and the main checkout may hold another's uncommitted work: before the first edit or build,
+  `git worktree add -b <task> ../sr_backbuffer_<task>`, copy the gitignored
+  `platformio_local.ini` into it, and work there. Reading the main checkout is fine. The Linux
+  and Windows machines are shared the same way (their notes say how).
 - **Verify on every platform.** Shared code must build with Xcode Debug (-O0) and Release
   (-O3), `pio run` for every env, `build.sh debug` and `release` on Linux, and `build.bat debug`
   and `release` on Windows with clang-cl and with cl. The Linux and Windows machines and how to
