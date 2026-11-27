@@ -9,7 +9,8 @@ what you push. The plan, and what is still to do, is in [`TODO_ci.md`](../../TOD
  Mac: git push local ...  ──►  Gitea, debian.local:3000 (git over SSH on :2222)
       tools/ci.py               ├─ debian runner   ubuntu-latest   Linux, ESP32, coverage
                                 ├─ win11vm runner  windows-latest  clang-cl, cl, regression.bat
-                                └─ mac runner      macos-latest    Xcode debug and release
+                                ├─ mac runner      macos-latest    Xcode debug and release
+                                └─ debian-hw       esp32-hw        perf suite on the boards
 ```
 
 How it was set up, in order:
@@ -20,6 +21,7 @@ How it was set up, in order:
 3. [The Linux runner, and secrets](3_linux_runner.md)
 4. [The Windows runner](4_windows_runner.md)
 5. [The Mac runner](5_mac_runner.md), and macOS's Local Network privacy
+6. [Perf runs on debian's boards](6_hardware.md): `tools/ci.py --perf <env>`
 
 | File | What it is |
 |---|---|
@@ -28,5 +30,7 @@ How it was set up, in order:
 | `runner-windows.yaml` | the Windows VM runner's configuration |
 | `runner-macos.yaml` | the Mac runner's configuration |
 | `macos/` | the Mac runner's app bundle `Info.plist` and launchd agent |
+| `runner-esp32.yaml`, `debian/` | debian's runner for its boards, and its systemd user service |
+| `../perf.py` | reads one perf run off a board's serial port |
 | `deploy.sh` | copies `compose.yaml` and `runner.yaml` to debian and starts them |
 | `../ci.py` | runs the CI on a checkout's working tree and waits for the result |

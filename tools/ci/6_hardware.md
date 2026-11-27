@@ -1,0 +1,103 @@
+# 6. Perf runs on debian's boards
+
+After [the Mac runner](5_mac_runner.md). A second runner on debian, `debian-hw`, flashes the
+perf suite (`apps/demo/tests_perf.c`) to a board plugged into debian, reads one run's timings off
+its serial port, and flashes the normal build back.
+
+## Running it
+
+From a checkout, on its working tree, uncommitted:
+
+```bash
+tools/ci.py --perf T-Display-S3-AMOLED-V1
+```
+
+It pushes to `perf/<env>/<checkout>`, which starts `.github/workflows/perf.yml`, and prints the
+timings when the job ends: about 2 minutes on the AMOLED V1, 1 on the Waveshare V1 (whose banded
+display runs the Nuklear benchmarks only). Or in Gitea: **Actions → perf → Run workflow**, with a
+branch, the board's env and extra build flags (`-DINCLUDE_MAIN -DINCLUDE_CANVAS
+-DINCLUDE_OVERVIEW` for a heavier Nuklear UI). The timings are in the job's log and its artifact
+(`perf-<env>`), on the run's page.
+
+The boards on debian: `T-Display-S3-AMOLED-V1` and `Waveshare-S3-Touch-AMOLED-V1`. Any other env
+is refused before anything is flashed. Compare two runs of the same suite, as before; a board
+repeats to a fraction of a percent (the AMOLED V1's Nuklear demo: 1599.82 µs, then 1598.98).
+
+`tools/perf.py <env>` is the reading half alone, for a board flashed with a perf build by hand,
+on the Mac too: it finds the board by its serial number in `platformio_local.ini` and opens the
+port without resetting it.
+
+## How it runs
+
+```
+ debian.local
+   ~/act_runner_hw/
+     act_runner              0.6.1, copied out of the gitea/act_runner image
+     config.yaml             from tools/ci/runner-esp32.yaml, HOME filled in
+     platformio_local.ini    the two boards' ports only (not committed)
+     .runner                 its credentials
+   ~/.config/systemd/user/act_runner_hw.service   from tools/ci/debian/
+```
+
+Jobs run on debian itself (label `esp32-hw`, host mode), as you, with PlatformIO's own install
+(`~/.platformio`), one at a time: two `pio run`s at once can fail each other. The workflow:
+
+1. checks the env is a board pinned in the runner's `platformio_local.ini` (PlatformIO would
+   guess another board's port and flash it) and copies that file into the checkout;
+2. builds and flashes with `PLATFORMIO_BUILD_FLAGS="-DTEST_PERF=1 <flags>"`;
+3. `tools/perf.py` reads from `perf: begin` to `perf: end` (10 minutes at most);
+4. uploads them (`upload-artifact@v3`: v4 refuses any server but github.com);
+5. flashes the normal build back, whatever failed before, once a board was chosen.
+
+## Setting it up
+
+Needs your password on debian: the serial ports, Node.js (`actions/checkout` and
+`upload-artifact` run on it), and user services that run without a login:
+
+```bash
+sudo usermod -aG dialout "$USER"
+sudo apt install -y nodejs
+sudo loginctl enable-linger "$USER"
+```
+
+Then, from the Mac (the binary comes out of the image the debian runner already uses):
+
+```bash
+ssh debian.local 'mkdir -p ~/act_runner_hw && id=$(docker create gitea/act_runner:0.6.1) && docker cp -q $id:/usr/local/bin/act_runner ~/act_runner_hw/act_runner; docker rm -f $id'
+scp tools/ci/runner-esp32.yaml debian.local:act_runner_hw/config.yaml.in
+scp tools/ci/debian/act_runner_hw.service debian.local:.config/systemd/user/
+ssh debian.local 'cd ~/act_runner_hw && sed "s|HOME|$HOME|g" config.yaml.in > config.yaml && rm config.yaml.in'
+```
+
+and on debian, `~/act_runner_hw/platformio_local.ini`: the `[env:...]` sections of the boards
+plugged in, copied from the main `platformio_local.ini`.
+
+Register it, in a new login (so that `dialout` applies), with a token from **sr_backbuffer →
+Settings → Actions → Runners → Create new runner**:
+
+```bash
+cd ~/act_runner_hw && ./act_runner register --config config.yaml
+```
+
+| Prompt | Answer |
+|---|---|
+| Instance URL | `http://localhost:3000`: act_runner is a static Go program and asks DNS for names, which doesn't know `debian.local`; on the same machine it needs no name |
+| Token | paste it |
+| Name | `debian-hw` |
+| Labels | leave empty: it takes `esp32-hw:host` from the config |
+
+Start it:
+
+```bash
+systemctl --user daemon-reload && systemctl --user enable --now act_runner_hw
+```
+
+`journalctl --user -u act_runner_hw` should say `declare successfully`. Its groups must include
+dialout (`grep Groups /proc/$(systemctl --user show -p MainPID --value act_runner_hw)/status`
+lists 20): services take their groups from the user's systemd manager, which a new login may
+not restart.
+
+## A board moved
+
+Plug it in, add its `[env:...]` to `~/act_runner_hw/platformio_local.ini`, and add the env to
+the `options` of `perf.yml`'s `env` input. A board unplugged: remove both.
