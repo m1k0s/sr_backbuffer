@@ -1,7 +1,8 @@
 // The check driver, for coverage.sh and regression.sh: draws every scene the app can show, each
 // on its own in frames of its own, at many angles, pans and scissors, on whole-frame, banded and
 // resized displays, then the Nuklear demo with the mouse moved and clicked, and hashes what each
-// frame sends to the display (64-bit FNV-1a over the rects and their pixels).
+// frame sends to the display (64-bit FNV-1a over the rects, and over their pixels a word at a
+// time).
 //
 //   check                 runs every frame, then the perf suite (coverage.sh: what code runs)
 //   check --hashes        prints a line per setting and scene: its frames' hashes, folded
@@ -142,6 +143,31 @@ static uint64_t fnv(uint64_t hash, const void* data, size_t size)
     return hash;
 }
 
+// FNV-1a over 64-bit words, in four lanes that take a word in turn (so that their multiplies
+// overlap), the lanes then folded into hash, then the bytes left over: several times as fast
+// as fnv over a frame's pixels. A word is read in the host's order: every host the driver
+// runs on is little-endian.
+static uint64_t fnv_words(uint64_t hash, const void* data, size_t size)
+{
+    const uint8_t* bytes = (const uint8_t*)data;
+    uint64_t lanes[4] = { hash, hash ^ 1, hash ^ 2, hash ^ 3 };
+    size_t i = 0;
+    for (; i + sizeof(lanes) <= size; i += sizeof(lanes))
+    {
+        for (size_t k = 0; k < 4; ++k)
+        {
+            uint64_t word;
+            memcpy(&word, bytes + i + k * sizeof(word), sizeof(word));
+            lanes[k] = (lanes[k] ^ word) * fnv_prime;
+        }
+    }
+    for (size_t k = 0; k < 4; ++k)
+    {
+        hash = (hash ^ lanes[k]) * fnv_prime;
+    }
+    return fnv(hash, bytes + i, size - i);
+}
+
 static struct
 {
     bool print_frames;
@@ -170,7 +196,7 @@ static void send(sr_display_t* display, const sr_pixel_t* pixels, int32_t pitch,
     for (int32_t row = 0; row < h; ++row)
     {
         const sr_pixel_t* line = (const sr_pixel_t*)((const uint8_t*)pixels + row * pitch);
-        check.frame_hash = fnv(check.frame_hash, line, w * sizeof(sr_pixel_t));
+        check.frame_hash = fnv_words(check.frame_hash, line, w * sizeof(sr_pixel_t));
         if (check.capture != NULL && y + row < CAPTURE_MAX_HEIGHT)
         {
             for (int32_t col = 0; col < w && x + col < CAPTURE_MAX_WIDTH; ++col)
