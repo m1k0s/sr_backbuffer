@@ -301,7 +301,7 @@ typedef uint16_t sr_3d_depth_t;
  */
 typedef struct
 {
-    sr_3d_depth_t* depth;                 ///< width * height entries, row by row; only valid in cleared segments.
+    sr_3d_depth_t* depth;           ///< width * height entries, row by row; only valid in cleared segments.
     uint32_t* cleared;              ///< One mask per row: bit s is set once segment s of the row has been cleared.
     uint16_t width;                 ///< Width in pixels (that of the backbuffer it is used with).
     uint16_t height;                ///< Height in pixels.
@@ -329,9 +329,9 @@ typedef struct
  */
 typedef struct
 {
-    sr_3d_color_t ambient;                ///< Ambient colour, lit regardless of the light and modulated by the vertex colour (and texel) like diffuse.
-    sr_3d_color_t diffuse;                ///< Diffuse colour (untextured materials only).
-    sr_3d_color_t specular;               ///< Specular colour. { 0, 0, 0 } for none, which costs nothing (and, for a textured material, takes the cheaper pixels of one without).
+    sr_3d_color_t ambient;          ///< Ambient colour, lit regardless of the light and modulated by the vertex colour (and texel) like diffuse.
+    sr_3d_color_t diffuse;          ///< Diffuse colour (untextured materials only).
+    sr_3d_color_t specular;         ///< Specular colour. { 0, 0, 0 } for none, which costs nothing (and, for a textured material, takes the cheaper pixels of one without).
     sr_fixed_t shininess;           ///< Specular exponent, rounded to a whole number from 0 to 128 (M3G's range): the larger, the smaller and sharper the highlight.
     sr_fixed_t alpha;               ///< Opacity; reserved, not used yet.
     const sr_backbuffer_t* diffuse_map; ///< Diffuse texture (a pixmap), or NULL for an untextured material. Sampled with nearest filtering, coordinates clamped to the edges or repeated (texture_wrap).
@@ -372,11 +372,11 @@ typedef struct
  */
 typedef struct
 {
-    const sr_3d_vertex_t* strips;         ///< Vertices of all strips, back to back.
+    const sr_3d_vertex_t* strips;   ///< Vertices of all strips, back to back.
     uint16_t strips_count;          ///< Total number of vertices in strips.
     const uint16_t* strip_lengths;  ///< Number of vertices in each strip.
     uint16_t strip_lengths_count;   ///< Number of strips.
-    const sr_3d_material_t* material;     ///< Material for every triangle in the submesh; a submesh with NULL is skipped.
+    const sr_3d_material_t* material; ///< Material for every triangle in the submesh; a submesh with NULL is skipped.
 } sr_3d_submesh_t;
 
 /**
@@ -392,15 +392,15 @@ typedef struct
 typedef struct
 {
     const sr_fixed_t* positions;    ///< Model-space positions, x y z per vertex.
-    uint16_t position_count;        ///< Number of entries in positions (3 per position).
+    uint16_t positions_count;       ///< Number of entries in positions (3 per position).
     const sr_fixed_t* normals;      ///< Unit-length normals, x y z per vertex.
-    uint16_t normal_count;          ///< Number of entries in normals (3 per normal).
+    uint16_t normals_count;         ///< Number of entries in normals (3 per normal).
     const uint16_t* texcoords0;     ///< Texture coordinates, u v per vertex, 0..65535 for 0..1 (see SR_3D_FLOAT_TO_TEXCOORD). May be NULL if no submesh has a textured material.
     uint16_t texcoords0_count;      ///< Number of entries in texcoords0 (2 per coordinate).
     sr_fixed_t texcoords0_scale;    ///< What texcoords0's range stands for, as M3G's VertexBuffer scales texture coordinates: a coordinate is texcoord * texcoords0_scale / 65536, so 0 to 65535 is 0 to (almost) the scale. 0 for SR_FIXED_1. Above 1, use texture_wrap to repeat the texture; with perspective correction, keep each coordinate times 1/z under 512.
     const uint8_t* colors;          ///< Vertex colours, r g b a per vertex, 0..255; alpha is not used.
     uint16_t colors_count;          ///< Number of entries in colors (4 per colour).
-    const sr_3d_submesh_t* submeshes;     ///< The submeshes.
+    const sr_3d_submesh_t* submeshes; ///< The submeshes.
     uint16_t submeshes_count;       ///< Number of submeshes.
     sr_fixed_t bounds_centre[3];    ///< The centre of a box aligned with model space's axes that holds every position (see sr_3d_mesh_compute_bounds()).
     sr_fixed_t bounds_extents[3];   ///< The box's half-sizes along x, y and z; all 0 for no box, so that the mesh is never rejected before it is transformed.
@@ -444,7 +444,7 @@ typedef struct
  */
 typedef struct
 {
-    sr_3d_transform_t transform;          ///< The camera's placement: its space (view space) to world space. A rotation and translation only, with no scale, so that its inverse is its transpose.
+    sr_3d_transform_t transform;    ///< The camera's placement: its space (view space) to world space. A rotation and translation only, with no scale, so that its inverse is its transpose.
     sr_3d_perspective_t projection; ///< The projection; see sr_3d_perspective_init().
     sr_fixed_t half_width;          ///< Half the viewport width in pixels, as sr_fixed_t.
     sr_fixed_t half_height;         ///< Half the viewport height in pixels, as sr_fixed_t.
@@ -457,8 +457,8 @@ typedef struct
  */
 typedef struct
 {
-    sr_3d_transform_t transform;          ///< The light's placement: only its +z axis (the third column of its linear part, normalised for each mesh) is used, as the direction towards the light.
-    sr_3d_color_t color;                  ///< Light colour, which the diffuse and specular terms are multiplied by (not the ambient). Components over 1 (and under 128) make a brighter light.
+    sr_3d_transform_t transform;    ///< The light's placement: only its +z axis (the third column of its linear part, normalised for each mesh) is used, as the direction towards the light.
+    sr_3d_color_t color;            ///< Light colour, which the diffuse and specular terms are multiplied by (not the ambient). Components over 1 (and under 128) make a brighter light.
 } sr_3d_light_t;
 
 /**
@@ -715,8 +715,8 @@ void sr_3d_prepare_mesh(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer
  */
 typedef struct
 {
-    const sr_3d_mesh_t* mesh;             ///< The mesh.
-    sr_3d_transform_t model;              ///< Its model transform: model space to world space.
+    const sr_3d_mesh_t* mesh;       ///< The mesh.
+    sr_3d_transform_t model;        ///< Its model transform: model space to world space.
 } sr_3d_mesh_instance_t;
 
 /**
@@ -2028,7 +2028,7 @@ static inline void sr_3d_bounds_axis(sr_fixed_t min, sr_fixed_t max, sr_fixed_t*
 void sr_3d_mesh_compute_bounds(sr_3d_mesh_t* mesh)
 {
     assert(mesh != NULL);
-    const uint32_t entries = (uint32_t)(mesh->position_count / SR_3D_POSITION_SIZE) * SR_3D_POSITION_SIZE;
+    const uint32_t entries = (uint32_t)(mesh->positions_count / SR_3D_POSITION_SIZE) * SR_3D_POSITION_SIZE;
     // One pass over the positions, x y z together as they are stored, from the first (none:
     // an empty box). Written out per axis, as GCC keeps a loop over the axes, with the minima
     // and maxima in memory.
@@ -2458,7 +2458,7 @@ static SR_NOINLINE void sr_3d_assemble_vertex(sr_fixed_t* vertex, const sr_3d_ve
         if (lighting->specular_on) { ++sr_3d_profile_counters.specular_vertices; }
     }
 #endif
-    assert(v->position * SR_3D_POSITION_SIZE < mesh->position_count);
+    assert(v->position * SR_3D_POSITION_SIZE < mesh->positions_count);
     const sr_fixed_t* V = &projected_positions[v->position * SR_3D_POSITION_SIZE];
     sr_fixed_t one_over_z = V[SR_3D_VERTEX_Z];
     vertex[0] = V[0];
@@ -2484,7 +2484,7 @@ static SR_ALWAYS_INLINE void sr_3d_assemble_attributes(sr_fixed_t* vertex, const
 
     if (material->shading != SR_3D_SHADE_FLAT)
     {
-        assert(v->normal * SR_3D_NORMAL_SIZE < mesh->normal_count);
+        assert(v->normal * SR_3D_NORMAL_SIZE < mesh->normals_count);
         const sr_fixed_t* N = &normals[v->normal * SR_3D_NORMAL_SIZE];
         assert(mesh->colors != NULL);
         assert(v->color * SR_3D_COLOR_SIZE < mesh->colors_count);
@@ -3429,11 +3429,11 @@ static SR_ALWAYS_INLINE void sr_3d_emit_submesh(const sr_3d_clip_context_t* cont
 
         for (strip_length -= 3; strip_length >= 0; --strip_length)
         {
-            assert(v0->position * SR_3D_POSITION_SIZE < mesh->position_count);
+            assert(v0->position * SR_3D_POSITION_SIZE < mesh->positions_count);
             const sr_fixed_t* V0 = &transformed_positions[v0->position * SR_3D_POSITION_SIZE];
-            assert(v1->position * SR_3D_POSITION_SIZE < mesh->position_count);
+            assert(v1->position * SR_3D_POSITION_SIZE < mesh->positions_count);
             const sr_fixed_t* V1 = &transformed_positions[v1->position * SR_3D_POSITION_SIZE];
-            assert(v2->position * SR_3D_POSITION_SIZE < mesh->position_count);
+            assert(v2->position * SR_3D_POSITION_SIZE < mesh->positions_count);
             const sr_fixed_t* V2 = &transformed_positions[v2->position * SR_3D_POSITION_SIZE];
 
 #if SR_3D_PROFILE_COUNTERS
@@ -3778,8 +3778,8 @@ static SR_ALWAYS_INLINE bool sr_3d_begin(sr_3d_geometry_t* geometry, const sr_3d
         geometry->light_half[i] = H[i];
     }
 
-    geometry->position_entries = (uint32_t)(mesh->position_count / SR_3D_POSITION_SIZE) * SR_3D_POSITION_SIZE;
-    geometry->normal_entries = (uint32_t)(mesh->normal_count / SR_3D_NORMAL_SIZE) * SR_3D_NORMAL_SIZE;
+    geometry->position_entries = (uint32_t)(mesh->positions_count / SR_3D_POSITION_SIZE) * SR_3D_POSITION_SIZE;
+    geometry->normal_entries = (uint32_t)(mesh->normals_count / SR_3D_NORMAL_SIZE) * SR_3D_NORMAL_SIZE;
     if (geometry->position_entries == 0) { return false; }
 
     // Trading off memory for speed: every triangle that shares a position or a normal reuses
@@ -4229,18 +4229,18 @@ static void sr_3d_draw_mesh_debug(const sr_3d_geometry_t* geometry, sr_backbuffe
 
             for (strip_length -= 3; strip_length >= 0; --strip_length)
             {
-                assert(v0->position * SR_3D_POSITION_SIZE < mesh->position_count);
+                assert(v0->position * SR_3D_POSITION_SIZE < mesh->positions_count);
                 const sr_fixed_t* V0 = &transformed_positions[v0->position * SR_3D_POSITION_SIZE];
-                assert(v1->position * SR_3D_POSITION_SIZE < mesh->position_count);
+                assert(v1->position * SR_3D_POSITION_SIZE < mesh->positions_count);
                 const sr_fixed_t* V1 = &transformed_positions[v1->position * SR_3D_POSITION_SIZE];
-                assert(v2->position * SR_3D_POSITION_SIZE < mesh->position_count);
+                assert(v2->position * SR_3D_POSITION_SIZE < mesh->positions_count);
                 const sr_fixed_t* V2 = &transformed_positions[v2->position * SR_3D_POSITION_SIZE];
 
                 // Culling
                 sr_fixed_t N[3];
                 if ((sr_3d_facing_side(sr_3d_facing_normal(V0, V1, V2, N)) & sr_3d_culling_sides(submesh->material, geometry->mirrored)) != 0)
                 {
-                    assert(v0->normal * SR_3D_NORMAL_SIZE < mesh->normal_count);
+                    assert(v0->normal * SR_3D_NORMAL_SIZE < mesh->normals_count);
                     const sr_fixed_t* N0 = &transformed_normals[v0->normal * SR_3D_NORMAL_SIZE];
 
                     sr_fixed_t V[3] = {
@@ -4409,7 +4409,7 @@ typedef struct
 // Roughly how long a mesh takes to prepare: its positions and its strips' vertices.
 static uint32_t sr_3d_prepare_meshes_cost(const sr_3d_mesh_t* mesh)
 {
-    uint32_t cost = mesh->position_count / SR_3D_POSITION_SIZE;
+    uint32_t cost = mesh->positions_count / SR_3D_POSITION_SIZE;
     for (uint32_t i = 0; i < mesh->submeshes_count; ++i) { cost += mesh->submeshes[i].strips_count; }
     return cost;
 }

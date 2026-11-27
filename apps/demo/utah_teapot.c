@@ -2831,8 +2831,8 @@ const sr_3d_mesh_t* utah_teapot_mesh(void)
         },
     };
     static const sr_3d_mesh_t utah_teapot PROGMEM = {
-        .positions = positions, .position_count = sizeof(positions) / sizeof(*positions),
-        .normals = normals, .normal_count = sizeof(normals) / sizeof(*normals),
+        .positions = positions, .positions_count = sizeof(positions) / sizeof(*positions),
+        .normals = normals, .normals_count = sizeof(normals) / sizeof(*normals),
         .texcoords0 = texcoords, .texcoords0_count = sizeof(texcoords) / sizeof(*texcoords),
         .texcoords0_scale = SR_FIXED_1,
         .colors = colors, .colors_count = sizeof(colors) / sizeof(*colors),

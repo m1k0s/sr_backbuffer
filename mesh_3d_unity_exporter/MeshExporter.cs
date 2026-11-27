@@ -667,8 +667,8 @@ namespace Editor
 			sb.Append("    };\n");
 		
 			sb.Append($"    static const sr_3d_mesh_t {mesh.Name} PROGMEM = {{\n");
-			sb.Append("        .positions = positions, .position_count = sizeof(positions) / sizeof(*positions),\n");
-			sb.Append("        .normals = normals, .normal_count = sizeof(normals) / sizeof(*normals),\n");
+			sb.Append("        .positions = positions, .positions_count = sizeof(positions) / sizeof(*positions),\n");
+			sb.Append("        .normals = normals, .normals_count = sizeof(normals) / sizeof(*normals),\n");
 			sb.Append("        .texcoords0 = texcoords, .texcoords0_count = sizeof(texcoords) / sizeof(*texcoords),\n");
 			// The texture coordinates span 0 to 1
 			sb.Append("        .texcoords0_scale = SR_FIXED_1,\n");

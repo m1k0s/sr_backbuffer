@@ -448,9 +448,9 @@ static bool perf_grid_initialize(sr_backbuffer_t* backbuffer)
     perf_grid_submesh.strip_lengths_count = PERF_GRID;
     perf_grid_submesh.material = &perf_grid_material;
     perf_grid_mesh.positions = perf_grid_positions;
-    perf_grid_mesh.position_count = PERF_GRID_POSITIONS * 3;
+    perf_grid_mesh.positions_count = PERF_GRID_POSITIONS * 3;
     perf_grid_mesh.normals = perf_grid_normals;
-    perf_grid_mesh.normal_count = PERF_GRID_POSITIONS * 3;
+    perf_grid_mesh.normals_count = PERF_GRID_POSITIONS * 3;
     perf_grid_mesh.texcoords0 = perf_grid_texcoords;
     perf_grid_mesh.texcoords0_count = PERF_GRID_POSITIONS * 2;
     perf_grid_mesh.colors = perf_grid_colors;

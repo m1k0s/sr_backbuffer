@@ -195,8 +195,8 @@ const sr_3d_mesh_t* buckyball_mesh(void)
         },
     };
     static const sr_3d_mesh_t buckyball PROGMEM = {
-        .positions = positions, .position_count = sizeof(positions) / sizeof(positions[0]),
-        .normals = normals, .normal_count = sizeof(normals) / sizeof(normals[0]),
+        .positions = positions, .positions_count = sizeof(positions) / sizeof(positions[0]),
+        .normals = normals, .normals_count = sizeof(normals) / sizeof(normals[0]),
         .texcoords0 = texcoords0, .texcoords0_count = sizeof(texcoords0) / sizeof(texcoords0[0]),
         .texcoords0_scale = SR_FIXED_1,
         .colors = colors, .colors_count = sizeof(colors) / sizeof(colors[0]),

@@ -244,9 +244,9 @@ static void box_mesh(sr_3d_mesh_t* mesh, sr_3d_submesh_t* submesh, const sr_3d_m
     submesh->strip_lengths_count = sizeof(box_strip_lengths) / sizeof(*box_strip_lengths);
     submesh->material = material;
     mesh->positions = box_positions;
-    mesh->position_count = sizeof(box_positions) / sizeof(*box_positions);
+    mesh->positions_count = sizeof(box_positions) / sizeof(*box_positions);
     mesh->normals = box_normals;
-    mesh->normal_count = sizeof(box_normals) / sizeof(*box_normals);
+    mesh->normals_count = sizeof(box_normals) / sizeof(*box_normals);
     mesh->texcoords0 = box_texcoords;
     mesh->texcoords0_count = sizeof(box_texcoords) / sizeof(*box_texcoords);
     mesh->colors = box_colors;
@@ -407,9 +407,9 @@ static void floor_mesh(sr_3d_mesh_t* mesh, const sr_3d_material_t* materials)
         floor_submeshes[b].material = &materials[b];
     }
     mesh->positions = floor_positions;
-    mesh->position_count = FLOOR_POSITION_ENTRIES;
+    mesh->positions_count = FLOOR_POSITION_ENTRIES;
     mesh->normals = floor_normals;
-    mesh->normal_count = sizeof(floor_normals) / sizeof(*floor_normals);
+    mesh->normals_count = sizeof(floor_normals) / sizeof(*floor_normals);
     mesh->texcoords0 = floor_texcoords;
     mesh->texcoords0_count = sizeof(floor_texcoords) / sizeof(*floor_texcoords);
     mesh->texcoords0_scale = SR_INT32_TO_FIXED(FLOOR_TEXCOORDS_SCALE);
@@ -490,9 +490,9 @@ static void bush_mesh(sr_3d_mesh_t* mesh, sr_3d_submesh_t* submesh, const sr_3d_
     submesh->strip_lengths_count = sizeof(bush_strip_lengths) / sizeof(*bush_strip_lengths);
     submesh->material = material;
     mesh->positions = bush_positions;
-    mesh->position_count = sizeof(bush_positions) / sizeof(*bush_positions);
+    mesh->positions_count = sizeof(bush_positions) / sizeof(*bush_positions);
     mesh->normals = bush_normals;
-    mesh->normal_count = sizeof(bush_normals) / sizeof(*bush_normals);
+    mesh->normals_count = sizeof(bush_normals) / sizeof(*bush_normals);
     mesh->texcoords0 = NULL;
     mesh->texcoords0_count = 0;
     mesh->colors = bush_colors;
@@ -557,9 +557,9 @@ static void sky_mesh(sr_3d_mesh_t* mesh, sr_3d_submesh_t* submesh, const sr_3d_m
     submesh->strip_lengths_count = sizeof(sky_strip_lengths) / sizeof(*sky_strip_lengths);
     submesh->material = material;
     mesh->positions = sky_positions;
-    mesh->position_count = sizeof(sky_positions) / sizeof(*sky_positions);
+    mesh->positions_count = sizeof(sky_positions) / sizeof(*sky_positions);
     mesh->normals = sky_normals;
-    mesh->normal_count = sizeof(sky_normals) / sizeof(*sky_normals);
+    mesh->normals_count = sizeof(sky_normals) / sizeof(*sky_normals);
     mesh->texcoords0 = NULL;
     mesh->texcoords0_count = 0;
     mesh->colors = sky_colors;
