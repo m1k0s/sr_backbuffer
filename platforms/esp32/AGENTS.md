@@ -22,12 +22,14 @@ and `lib/lcd_display`. A panel's pins are in its driver, written for one board's
 
 ## Measuring performance
 
-Flash a perf build (`PLATFORMIO_BUILD_FLAGS=-DTEST_PERF=1 ~/.platformio/penv/bin/pio run -e <env>
--t upload`; add `-DINCLUDE_MAIN -DINCLUDE_CANVAS -DINCLUDE_OVERVIEW` for a heavier Nuklear UI)
-and read the lines between `perf: begin` and `perf: end` off the USB serial port; the suite
-repeats, so any complete run will do. Compare builds of the same suite (a `git worktree` of the
-old revision with `tests_perf.c` and the platform hooks copied in), and reflash the normal build
-afterwards. The device's timings repeat to a fraction of a percent.
+`tools/ci.py --perf <env>` does all of this on a board plugged into debian (the AMOLED V1 and
+the Waveshare V1; `tools/ci/6_hardware.md`). By hand: flash a perf build
+(`PLATFORMIO_BUILD_FLAGS=-DTEST_PERF=1 ~/.platformio/penv/bin/pio run -e <env> -t upload`; add
+`-DINCLUDE_MAIN -DINCLUDE_CANVAS -DINCLUDE_OVERVIEW` for a heavier Nuklear UI) and read the
+lines between `perf: begin` and `perf: end` off the USB serial port (`tools/perf.py <env>`); the
+suite repeats, so any complete run will do. Compare builds of the same suite (a `git worktree`
+of the old revision with `tests_perf.c` and the platform hooks copied in), and reflash the
+normal build afterwards. The device's timings repeat to a fraction of a percent.
 
 ## Memory
 

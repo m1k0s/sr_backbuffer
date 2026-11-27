@@ -1,0 +1,19 @@
+# debian's second runner, for the boards plugged into it (act_runner 0.6.1),
+# ~/act_runner_hw/config.yaml there, HOME replaced by the home folder when it's installed:
+# esp32-hw jobs (.github/workflows/perf.yml) run on debian itself, as the user, who must be in
+# the dialout group for the serial ports. Started at boot by the systemd user service
+# act_runner_hw (debian/). One job at a time: two `pio run`s at once can fail each other.
+log:
+  level: info
+runner:
+  file: .runner
+  capacity: 1
+  timeout: 1h
+  envs:
+    PIO: HOME/.platformio/penv/bin/pio
+    # The boards' ports, only those plugged into debian: a copy of platformio_local.ini.
+    SR_PLATFORMIO_LOCAL_INI: HOME/act_runner_hw/platformio_local.ini
+  labels:
+    - "esp32-hw:host"
+cache:
+  enabled: false

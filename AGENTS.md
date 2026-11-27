@@ -98,7 +98,7 @@ platforms\windows\build.bat [debug|release] [flags]  # on Windows (CC=cl for MSV
   clang, gcc, clang-cl and cl only without fused multiply-adds (`-ffp-contract=off`): Nuklear
   lays out in floats. Run the app too when a change affects rendering.
 - Performance is measured on the ESP32 (host timings vary by ~10% and don't reflect the Xtensa
-  core): see `platforms/esp32/AGENTS.md`.
+  core): `tools/ci.py --perf <env>` on a board on debian, or see `platforms/esp32/AGENTS.md`.
 - Every build takes whole folders, so a new source file in an existing folder needs no edit. A
   new folder goes into `platforms/desktop/build_flags.txt` (the include paths and `-Wno-*` list
   of `build.sh`, `build.bat` and `coverage.sh`), Xcode (a synchronised folder and its header

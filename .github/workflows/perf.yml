@@ -1,0 +1,57 @@
+# Times the perf suite (apps/demo/tests_perf.c) on a board plugged into debian, on the local
+# Gitea only (tools/ci), on its runner labelled esp32-hw: flashes a perf build, reads one run's
+# timings (tools/perf.py) into the log and an artifact, then flashes the normal build back.
+# Started by hand (Actions, perf, "Run workflow": the board's env and extra build flags), or by
+# pushing to perf/<env>/<name>, as tools/ci.py --perf does. The runner gives PIO (PlatformIO's
+# pio) and SR_PLATFORMIO_LOCAL_INI (the boards' ports, platformio_local.ini).
+name: perf
+
+on:
+  push:
+    branches: ['perf/**']
+  workflow_dispatch:
+    inputs:
+      env:
+        description: The board's env
+        type: choice
+        options: [T-Display-S3-AMOLED-V1, Waveshare-S3-Touch-AMOLED-V1]
+      flags:
+        description: Extra build flags, e.g. -DINCLUDE_MAIN -DINCLUDE_CANVAS -DINCLUDE_OVERVIEW
+        default: ''
+
+concurrency:
+  group: perf
+  cancel-in-progress: false
+
+jobs:
+  perf:
+    if: github.server_url != 'https://github.com'
+    runs-on: esp32-hw
+    env:
+      INPUT_ENV: ${{ github.event.inputs.env }}
+      INPUT_FLAGS: ${{ github.event.inputs.flags }}
+      REF_NAME: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Board
+        run: |
+          board=$INPUT_ENV
+          [ -n "$board" ] || board=$(echo "$REF_NAME" | cut -d/ -f2)
+          # Only a board whose port is pinned: PlatformIO would guess another's, and flash it.
+          if ! grep -qxF "[env:$board]" "$SR_PLATFORMIO_LOCAL_INI"; then
+            echo "no board for env $board on this machine"
+            exit 1
+          fi
+          cp "$SR_PLATFORMIO_LOCAL_INI" platformio_local.ini
+          echo "BOARD=$board" >> "$GITHUB_ENV"
+      - name: Flash a perf build
+        run: PLATFORMIO_BUILD_FLAGS="-DTEST_PERF=1 $INPUT_FLAGS" "$PIO" run -e "$BOARD" -t upload
+      - name: Read its timings
+        run: '"$(dirname "$PIO")/python" tools/perf.py "$BOARD" --output "perf-$BOARD.txt"'
+      - uses: actions/upload-artifact@v3
+        with:
+          name: perf-${{ env.BOARD }}
+          path: perf-*.txt
+      - name: Flash the normal build back
+        if: always() && env.BOARD != ''
+        run: '"$PIO" run -e "$BOARD" -t upload'

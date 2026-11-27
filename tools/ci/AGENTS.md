@@ -14,6 +14,9 @@ and the numbered guides beside it; the plan and what is still to do are in `TODO
   `com.gitea.act_runner`. macOS's Local Network privacy blocks a background program from the LAN
   unless it is an app bundle the user allowed (`5_mac_runner.md`); `connect: no route to host`
   means it isn't allowed, or is listed but off.
+- debian's second runner, `debian-hw` (`~/act_runner_hw`, the systemd user service
+  `act_runner_hw`), flashes and times the boards plugged into debian (`6_hardware.md`): don't
+  flash them by hand while it may be running a job.
 - A job's log is on Gitea's page for its run, and on debian as
   `~/gitea/data/gitea/actions_log/<owner>/<repo>/<nn>/<task>.log.zst` (`zstd -dc`) once it ends.
 - Its data is `~/gitea/data` on debian, nowhere else: don't move it onto a network share

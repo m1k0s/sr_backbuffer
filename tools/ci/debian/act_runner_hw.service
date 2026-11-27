@@ -1,0 +1,15 @@
+# debian's runner for its boards (tools/ci/runner-esp32.yaml), as a systemd user service:
+# ~/.config/systemd/user/act_runner_hw.service. Runs at boot without a login once lingering is
+# on (loginctl enable-linger).
+[Unit]
+Description=Gitea act_runner for the ESP32 boards (tools/ci/runner-esp32.yaml)
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/act_runner_hw
+ExecStart=%h/act_runner_hw/act_runner daemon --config %h/act_runner_hw/config.yaml
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target
