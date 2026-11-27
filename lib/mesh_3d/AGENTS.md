@@ -19,8 +19,10 @@ Its Doxygen describes the pipeline. What a change can break:
 - Measured choices, each slower the other way on the ESP32: the per-pixel helpers are
   `SR_ALWAYS_INLINE`; `interpolate_scanline_material` takes `int16_t` span bounds (GCC then makes
   zero-overhead loops; 32-bit was 1-2% slower); unclipped meshes take a copy of the triangle loop
-  without clip checks (7%); submeshes drawn on both sides (`MESH_3D_CULL_NONE`) have loops of
-  their own (a side test in the one-sided loop was 1-2.6%); `shade_specular` isn't inlined and
-  flat triangles have loops of their own (inlining either slowed smooth geometry 2-3%). GCC's loop choices swing with small changes
-  anywhere in a scanline function (`tools/check/codegen.py` names the loop that moved): time a
-  hot-loop change on the device.
+  without clip checks (7%); submeshes drawn on both sides (`MESH_3D_CULL_NONE`) have loops of their
+  own (a side test in the one-sided loop was 1-2.6%); `shade_specular` isn't inlined and flat
+  triangles have loops of their own (inlining either slowed smooth geometry 2-3%). Smooth triangles
+  of one colour are found at draw time (`triangle_list_draw_triangle`), not in the triangle loop
+  (3-11% on smooth meshes' prepare). GCC's loop choices swing with small changes anywhere in a
+  scanline function (`tools/check/codegen.py` names the loop that moved): time a hot-loop change on
+  the device.

@@ -213,8 +213,7 @@ typedef uint16_t depth_t;
 
 /**
  *  material_t::texture_blend: the lit colour times the texel, the default (M3G's
- *  Texture2D.FUNC_MODULATE). A smooth triangle lit white is drawn as MESH_3D_TEXTURE_REPLACE
- *  (see MESH_3D_SHADE_SMOOTH).
+ *  Texture2D.FUNC_MODULATE).
  */
 #define MESH_3D_TEXTURE_MODULATE 0
 
@@ -241,10 +240,11 @@ typedef uint16_t depth_t;
 
 /**
  *  material_t::shading: light each vertex and interpolate the colours across the triangle
- *  (Gouraud shading), the default (M3G's PolygonMode.SHADE_SMOOTH). A triangle lit the same
- *  colour at all three vertices is drawn as a flat one, for less; one of a MESH_3D_TEXTURE_MODULATE material without specular lit
- *  white at all three is drawn as MESH_3D_TEXTURE_REPLACE. So unlit and vertex-coloured
- *  meshes with faces of one colour cost what flat ones do.
+ *  (Gouraud shading), the default (M3G's PolygonMode.SHADE_SMOOTH). In a triangle list
+ *  (prepare_mesh()), a triangle of an untextured or MESH_3D_TEXTURE_MODULATE material without
+ *  specular, drawn MESH_3D_PERSPECTIVE_AFFINE, whose colour is the same across it is drawn as
+ *  a flat one, for less: so unlit and vertex-coloured meshes with faces of one colour cost
+ *  less to draw.
  */
 #define MESH_3D_SHADE_SMOOTH 0
 
@@ -822,7 +822,7 @@ typedef struct
     uint32_t untested;          ///< Of those, the pixels of materials with depth testing off.
     uint32_t untouched;         ///< Of those, the pixels a depth-testing material drew where nothing had written depth: they passed without reading the z-buffer.
     uint32_t segments_cleared;  ///< z-buffer segments cleared (see z_buffer_t).
-    uint32_t scanline_pixels[MESH_3D_SCANLINE_KINDS][4]; ///< The pixels drawn by each scanline function, by [untextured, MESH_3D_TEXTURE_MODULATE, MESH_3D_TEXTURE_REPLACE, untextured flat, MESH_3D_TEXTURE_MODULATE flat, MESH_3D_TEXTURE_MODULATE with specular, MESH_3D_TEXTURE_MODULATE flat with specular][depth_mode]: a smooth triangle drawn flat or as replace (see MESH_3D_SHADE_SMOOTH) counts as one.
+    uint32_t scanline_pixels[MESH_3D_SCANLINE_KINDS][4]; ///< The pixels drawn by each scanline function, by [untextured, MESH_3D_TEXTURE_MODULATE, MESH_3D_TEXTURE_REPLACE, untextured flat, MESH_3D_TEXTURE_MODULATE flat, MESH_3D_TEXTURE_MODULATE with specular, MESH_3D_TEXTURE_MODULATE flat with specular][depth_mode]: a smooth triangle drawn flat (see MESH_3D_SHADE_SMOOTH) counts as smooth.
 } mesh_3d_profile_counters_t;
 
 extern mesh_3d_profile_counters_t mesh_3d_profile_counters; ///< The counters.
@@ -903,14 +903,8 @@ void mesh_3d_profile_counters_reset(void);
 #define MESH_3D_VERTEX_SPECULAR 6
 #define MESH_3D_VERTEX_TEXCOORD_SPECULAR 7
 #define MESH_3D_VERTEX_SIZE_ZRGBSUV 9
-// The largest of them.
+// The largest of them, which the vertices assembled on the stack have room for.
 #define MESH_3D_VERTEX_SIZE_MAX MESH_3D_VERTEX_SIZE_ZRGBSUV
-// A smooth vertex assembled on the stack (see assemble_vertex) of a material that corrects
-// perspective has its colour (r, g, b) not divided by z after the largest of them, where
-// the rasteriser doesn't read it, for emit_submesh to compare: the vertices assembled on
-// the stack have room for it.
-#define MESH_3D_VERTEX_UNDIVIDED MESH_3D_VERTEX_SIZE_MAX
-#define MESH_3D_VERTEX_ASSEMBLED_SIZE (MESH_3D_VERTEX_SIZE_MAX + 3)
 
 // The specular colour a scanline adds s times (interpolation_context_t::specular) has 8
 // fraction bits, so that s times it has as many as a texel times the lit colour.
@@ -2275,10 +2269,8 @@ static inline sr_fixed_t power_of_unit(sr_fixed_t x, uint32_t n)
 // constant where it is inlined: the lighting's specular_on (see shade_vertex). A textured
 // material's specular term is added after the texel, per pixel, so it isn't added here: the
 // highlight's strength s ((N.H)^shininess, 0 to 255) goes into color[3] instead, divided by
-// z likewise, and the scanline adds s times the specular colour. With undivided and
-// perspective, the colour not divided by z goes where a vertex's MESH_3D_VERTEX_UNDIVIDED
-// is, as color is that vertex's colour.
-static SR_ALWAYS_INLINE void shade(sr_fixed_t *color, const mesh_3d_lighting_t* lighting, const sr_fixed_t* N, const uint8_t* rgba, sr_fixed_t one_over_z, bool perspective, bool specular, bool undivided)
+// z likewise, and the scanline adds s times the specular colour.
+static SR_ALWAYS_INLINE void shade(sr_fixed_t *color, const mesh_3d_lighting_t* lighting, const sr_fixed_t* N, const uint8_t* rgba, sr_fixed_t one_over_z, bool perspective, bool specular)
 {
     sr_fixed_t NdotL = SR_FIXED_DOT3(N, lighting->direction);
     if (NdotL < 0) NdotL = 0;
@@ -2328,12 +2320,6 @@ static SR_ALWAYS_INLINE void shade(sr_fixed_t *color, const mesh_3d_lighting_t* 
 
     if (perspective)
     {
-        if (undivided)
-        {
-            color[MESH_3D_VERTEX_UNDIVIDED - MESH_3D_VERTEX_COLOR] = r;
-            color[MESH_3D_VERTEX_UNDIVIDED + 1 - MESH_3D_VERTEX_COLOR] = g;
-            color[MESH_3D_VERTEX_UNDIVIDED + 2 - MESH_3D_VERTEX_COLOR] = b;
-        }
         r = (sr_fixed_t)(((int64_t)r * one_over_z) >> (SR_FIXED_SHIFT + MESH_3D_ONE_OVER_Z_SHIFT));
         g = (sr_fixed_t)(((int64_t)g * one_over_z) >> (SR_FIXED_SHIFT + MESH_3D_ONE_OVER_Z_SHIFT));
         b = (sr_fixed_t)(((int64_t)b * one_over_z) >> (SR_FIXED_SHIFT + MESH_3D_ONE_OVER_Z_SHIFT));
@@ -2350,21 +2336,21 @@ static SR_ALWAYS_INLINE void shade(sr_fixed_t *color, const mesh_3d_lighting_t* 
 
 // shade with a specular term. Not inlined: few materials have one, and with it in the
 // vertex assembly every vertex was slower (its colour no longer fitted in registers).
-static SR_NOINLINE void shade_specular(sr_fixed_t *color, const mesh_3d_lighting_t* lighting, const sr_fixed_t* N, const uint8_t* rgba, sr_fixed_t one_over_z, bool perspective, bool undivided)
+static SR_NOINLINE void shade_specular(sr_fixed_t *color, const mesh_3d_lighting_t* lighting, const sr_fixed_t* N, const uint8_t* rgba, sr_fixed_t one_over_z, bool perspective)
 {
-    shade(color, lighting, N, rgba, one_over_z, perspective, true, undivided);
+    shade(color, lighting, N, rgba, one_over_z, perspective, true);
 }
 
 // shade, with a specular term if the lighting has one.
-static SR_ALWAYS_INLINE void shade_vertex(sr_fixed_t *color, const mesh_3d_lighting_t* lighting, const sr_fixed_t* N, const uint8_t* rgba, sr_fixed_t one_over_z, bool perspective, bool undivided)
+static SR_ALWAYS_INLINE void shade_vertex(sr_fixed_t *color, const mesh_3d_lighting_t* lighting, const sr_fixed_t* N, const uint8_t* rgba, sr_fixed_t one_over_z, bool perspective)
 {
     if (lighting->specular_on)
     {
-        shade_specular(color, lighting, N, rgba, one_over_z, perspective, undivided);
+        shade_specular(color, lighting, N, rgba, one_over_z, perspective);
     }
     else
     {
-        shade(color, lighting, N, rgba, one_over_z, perspective, false, undivided);
+        shade(color, lighting, N, rgba, one_over_z, perspective, false);
     }
 }
 
@@ -2466,9 +2452,7 @@ static inline bool corrects_perspective(const material_t* material)
 
 // Fills in a vertex for sr_interpolate_triangle: the projected position, the lit colour
 // (except for a flat material, whose triangles are lit one at a time: see flat_color) and,
-// for a textured material, the texture coordinate; a smooth material's colour not divided
-// by z after them if it corrects perspective (MESH_3D_VERTEX_UNDIVIDED: vertex has room
-// for MESH_3D_VERTEX_ASSEMBLED_SIZE). The normals are in the light's space:
+// for a textured material, the texture coordinate. The normals are in the light's space:
 // view space, or model space (see render_mesh).
 static SR_ALWAYS_INLINE void assemble_attributes(sr_fixed_t* vertex, const vertex_t* v, const mesh_t* mesh, const sr_fixed_t* normals, const mesh_3d_lighting_t* lighting, const material_t* material, sr_fixed_t one_over_z);
 
@@ -2514,7 +2498,7 @@ static SR_ALWAYS_INLINE void assemble_attributes(sr_fixed_t* vertex, const verte
         assert(v->color * MESH_3D_COLOR_SIZE < mesh->colors_count);
         const uint8_t* C = &mesh->colors[v->color * MESH_3D_COLOR_SIZE];
 
-        shade_vertex(&vertex[MESH_3D_VERTEX_COLOR], lighting, N, C, one_over_z, perspective, true);
+        shade_vertex(&vertex[MESH_3D_VERTEX_COLOR], lighting, N, C, one_over_z, perspective);
     }
 
     if (material->diffuse_map != NULL)
@@ -2537,7 +2521,7 @@ static SR_NOINLINE void flat_color(sr_fixed_t* color, sr_fixed_t* normal, const 
     normalize3(normal);
     assert(mesh->colors != NULL);
     assert(v->color * MESH_3D_COLOR_SIZE < mesh->colors_count);
-    shade_vertex(color, lighting, normal, &mesh->colors[v->color * MESH_3D_COLOR_SIZE], 0, false, false);
+    shade_vertex(color, lighting, normal, &mesh->colors[v->color * MESH_3D_COLOR_SIZE], 0, false);
 }
 
 z_buffer_t* z_buffer_create(uint16_t width, uint16_t height, sr_allocator_t allocator)
@@ -2669,6 +2653,7 @@ typedef struct
 {
     interpolation_context_t context;
     sr_interpolate_scanline_t interpolate_scanline;
+    sr_interpolate_scanline_t flat_scanline;    // For a smooth material that can, the flat one, which a triangle whose colour gradients are all 0 is drawn with; otherwise NULL.
     uint32_t triangles;
     uint16_t checked;
     uint16_t vertex_size;
@@ -2930,12 +2915,24 @@ static bool triangle_list_sort_bands(const triangle_list_t* list, triangle_list_
 }
 
 // Draws the triangle at offset in a segment, in the batch at batch_offset, with the batch's
-// clip mask anded with mask.
+// clip mask anded with mask: with the batch's flat scanline if it has one and the triangle's
+// colour is the same across it. Checked here rather than as the triangles are prepared: in
+// the triangle loop, a check slows smooth meshes' geometry stage more than this costs (a
+// triangle in several bands is checked in each, but it is a few loads each time).
 static void triangle_list_draw_triangle(const triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, uint32_t offset, uint32_t batch_offset, uint16_t mask)
 {
     const triangle_list_batch_t* batch = (const triangle_list_batch_t*)(segment->data + batch_offset);
     const sr_fixed_t* triangle = (const sr_fixed_t*)(segment->data + offset);
-    sr_interpolate_set_up_triangle(backbuffer, (uint16_t)(batch->checked & mask), batch->vertex_size, triangle, batch->interpolate_scanline, (sr_handle_t){ .ptr = (void*)&batch->context });
+    sr_interpolate_scanline_t interpolate_scanline = batch->interpolate_scanline;
+    if (batch->flat_scanline != NULL)
+    {
+        // r, g and b's gradients along x, then along y (see sr_set_up_triangle).
+        const uint32_t attributes = batch->vertex_size - 2u;
+        const sr_fixed_t* da_dx = triangle + batch->vertex_size + 4 + (MESH_3D_VERTEX_COLOR - 2);
+        const sr_fixed_t* da_dy = da_dx + attributes;
+        if ((da_dx[0] | da_dx[1] | da_dx[2] | da_dy[0] | da_dy[1] | da_dy[2]) == 0) { interpolate_scanline = batch->flat_scanline; }
+    }
+    sr_interpolate_set_up_triangle(backbuffer, (uint16_t)(batch->checked & mask), batch->vertex_size, triangle, interpolate_scanline, (sr_handle_t){ .ptr = (void*)&batch->context });
 }
 
 typedef struct
@@ -3107,74 +3104,23 @@ void draw_triangle_list(triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_r
 // The geometry stage (mesh_3d_geometry, then mesh_3d_emit) is render_mesh's, or with a list
 // prepare_mesh's: the same work, except that the triangles go into the list instead of being
 // drawn. Inlined into both, so that each is compiled for its own case.
-// How a submesh's triangle is drawn (indexing mesh_3d_emit_t's arrays): as its material
-// says; or, smooth with the same colour at all three vertices, with the flat pixel loop;
-// or, a MESH_3D_TEXTURE_MODULATE one without specular lit white, as
-// MESH_3D_TEXTURE_REPLACE (see emit_triangle_uniform).
-#define MESH_3D_DRAW_MATERIAL 0
-#define MESH_3D_DRAW_FLAT 1
-#define MESH_3D_DRAW_REPLACE 2
-#define MESH_3D_DRAWS 3
-
-// With a list, the batch a submesh's triangles are going into: a triangle drawn another way
-// than the one before it starts a new batch, so that the list keeps the triangles' order.
-typedef struct
-{
-    size_t offset;                  // The batch's offset in the segment.
-    uint32_t draw;                  // How its triangles are drawn (MESH_3D_DRAW_*), or MESH_3D_DRAWS before the submesh's first.
-} mesh_3d_batch_t;
-
-// Where a submesh's triangles go: drawn straight away (list NULL) or into a list's batches.
+// Where a submesh's triangles go: drawn straight away (list NULL) or into a list's batch.
 typedef struct
 {
     const triangle_list_t* list;
     triangle_list_segment_t* segment;
-    mesh_3d_batch_t* batch;
     sr_backbuffer_t* backbuffer;
-    const interpolation_context_t* context; // By MESH_3D_DRAW_*, as are the next two.
-    sr_interpolate_scanline_t interpolate_scanline[MESH_3D_DRAWS];
-    uint16_t vertex_size[MESH_3D_DRAWS];
+    interpolation_context_t* context;
+    sr_interpolate_scanline_t interpolate_scanline;
+    size_t batch_offset;
     uint16_t checked;
-    uint8_t draws;                  // How many of the MESH_3D_DRAW_* ways the submesh's triangles can be drawn, in order: 1 for a flat or MESH_3D_TEXTURE_REPLACE material, or a textured one with specular; 2 for another untextured one; 3 for another textured one.
+    uint16_t vertex_size;
     bool flat;                      // Whether the material is flat: its triangles' colours are the same at every vertex, and not divided by z.
     uint8_t flat_values;            // For a flat material, how many values after 1/z are its triangles' own (r, g, b, and s for a textured one with specular); 0 for a smooth one.
     bool perspective;               // Whether the material corrects perspective: the other values are divided by z.
 } mesh_3d_emit_t;
 
-// Ends the batch a submesh's triangles are going into, if there is one: dropped if it has
-// none, otherwise the segment's size taken to where the next one can start.
-static void mesh_3d_end_batch(const mesh_3d_emit_t* emit)
-{
-    mesh_3d_batch_t* batch = emit->batch;
-    if (batch->draw == MESH_3D_DRAWS) { return; }
-    triangle_list_segment_t* segment = emit->segment;
-    const triangle_list_batch_t* ended = (const triangle_list_batch_t*)(segment->data + batch->offset);
-    segment->size = ended->triangles == 0 ? batch->offset : TRIANGLE_LIST_ALIGN(segment->size);
-    batch->draw = MESH_3D_DRAWS;
-}
-
-// Starts a batch for the triangles drawn one way (MESH_3D_DRAW_*), after ending the one
-// before it. Returns false if there's no room for it.
-static SR_NOINLINE bool mesh_3d_start_batch(const mesh_3d_emit_t* emit, uint32_t draw)
-{
-    mesh_3d_end_batch(emit);
-    triangle_list_segment_t* segment = emit->segment;
-    uint8_t* room = triangle_list_reserve(emit->list, segment, TRIANGLE_LIST_ALIGN(sizeof(triangle_list_batch_t)));
-    if (room == NULL) { return false; }
-    triangle_list_batch_t* batch = (triangle_list_batch_t*)room;
-    batch->context = emit->context[draw];
-    batch->interpolate_scanline = emit->interpolate_scanline[draw];
-    batch->triangles = 0;
-    batch->checked = emit->checked;
-    batch->vertex_size = emit->vertex_size[draw];
-    emit->batch->offset = segment->size;
-    emit->batch->draw = draw;
-    segment->size += TRIANGLE_LIST_ALIGN(sizeof(triangle_list_batch_t));
-    return true;
-}
-
-// Draws a triangle one way (MESH_3D_DRAW_*), or puts it in the list.
-static SR_ALWAYS_INLINE void emit_triangle(const mesh_3d_emit_t* emit, uint32_t draw, const sr_fixed_t* s0, const sr_fixed_t* s1, const sr_fixed_t* s2)
+static SR_ALWAYS_INLINE void emit_triangle(const mesh_3d_emit_t* emit, const sr_fixed_t* s0, const sr_fixed_t* s1, const sr_fixed_t* s2)
 {
 #if MESH_3D_PROFILE_COUNTERS
     {
@@ -3191,63 +3137,22 @@ static SR_ALWAYS_INLINE void emit_triangle(const mesh_3d_emit_t* emit, uint32_t 
 #endif
     if (emit->list == NULL)
     {
-        sr_interpolate_triangle(emit->backbuffer, emit->checked, emit->vertex_size[draw], s0, s1, s2, emit->interpolate_scanline[draw], (sr_handle_t){ .ptr = (void*)&emit->context[draw] });
+        sr_interpolate_triangle(emit->backbuffer, emit->checked, emit->vertex_size, s0, s1, s2, emit->interpolate_scanline, (sr_handle_t){ .ptr = (void*)emit->context });
         return;
     }
-    if (emit->batch->draw != draw && !mesh_3d_start_batch(emit, draw)) { return; }
     const triangle_list_t* list = emit->list;
     triangle_list_segment_t* segment = emit->segment;
-    const size_t batch_offset = emit->batch->offset;
-    const size_t triangle_bytes = TRIANGLE_LIST_TRIANGLE_BYTES(emit->vertex_size[draw]);
+    const size_t triangle_bytes = TRIANGLE_LIST_TRIANGLE_BYTES(emit->vertex_size);
     uint8_t* room = triangle_list_reserve(list, segment, triangle_bytes);
     const uint32_t offset = (uint32_t)segment->size;
     // Set up once here (dropping a triangle that would draw nothing) rather than in each
     // band it is drawn in.
-    if (room != NULL && sr_set_up_triangle((sr_fixed_t*)room, emit->vertex_size[draw], s0, s1, s2) &&
-        (list->band_count == 1 || triangle_list_add_bands(list, segment, offset, (uint32_t)batch_offset, s0, s1, s2)))
+    if (room != NULL && sr_set_up_triangle((sr_fixed_t*)room, emit->vertex_size, s0, s1, s2) &&
+        (list->band_count == 1 || triangle_list_add_bands(list, segment, offset, (uint32_t)emit->batch_offset, s0, s1, s2)))
     {
         segment->size += triangle_bytes;
-        ++((triangle_list_batch_t*)(segment->data + batch_offset))->triangles;
+        ++((triangle_list_batch_t*)(segment->data + emit->batch_offset))->triangles;
     }
-}
-
-// A smooth triangle whose vertices all have the same colour (not divided by z): drawn
-// flat, or if the colour is white (255, so that modulating a texel draws the texel) and
-// the submesh can draw it so, as MESH_3D_TEXTURE_REPLACE. The same pixels but by a step
-// where the smooth loops rounded (modulating by 255 can come out a step under the texel;
-// a perspective-correct colour is rounded where it is multiplied by z again), for less:
-// the flat loops read the colour once per span, and replace doesn't modulate. An affine
-// triangle's vertices go as they are; a perspective-correct one's have their colour
-// replaced by the one not divided by z, as a flat triangle's isn't. Not inlined, so that
-// the triangle loop stays small.
-static SR_NOINLINE void emit_triangle_uniform(const mesh_3d_emit_t* emit, const sr_fixed_t* s0, const sr_fixed_t* s1, const sr_fixed_t* s2)
-{
-    const sr_fixed_t* const color = &s0[emit->perspective ? MESH_3D_VERTEX_UNDIVIDED : MESH_3D_VERTEX_COLOR];
-    const sr_fixed_t* const s[3] = { s0, s1, s2 };
-    sr_fixed_t vertices[3][MESH_3D_VERTEX_SIZE_MAX];
-    if (emit->draws > MESH_3D_DRAW_REPLACE && color[0] == SR_FIXED_255 && color[1] == SR_FIXED_255 && color[2] == SR_FIXED_255)
-    {
-        // x, y, 1/z, u, v: the texture coordinate is divided by z as the material has it.
-        for (int32_t k = 0; k < 3; ++k)
-        {
-            for (int32_t c = 0; c < MESH_3D_VERTEX_TEXCOORD_REPLACE; ++c) { vertices[k][c] = s[k][c]; }
-            vertices[k][MESH_3D_VERTEX_TEXCOORD_REPLACE] = s[k][MESH_3D_VERTEX_TEXCOORD];
-            vertices[k][MESH_3D_VERTEX_TEXCOORD_REPLACE + 1] = s[k][MESH_3D_VERTEX_TEXCOORD + 1];
-        }
-        emit_triangle(emit, MESH_3D_DRAW_REPLACE, vertices[0], vertices[1], vertices[2]);
-        return;
-    }
-    if (!emit->perspective)
-    {
-        emit_triangle(emit, MESH_3D_DRAW_FLAT, s0, s1, s2);
-        return;
-    }
-    for (int32_t k = 0; k < 3; ++k)
-    {
-        for (int32_t c = 0; c < emit->vertex_size[MESH_3D_DRAW_FLAT]; ++c) { vertices[k][c] = s[k][c]; }
-        for (int32_t c = 0; c < 3; ++c) { vertices[k][MESH_3D_VERTEX_COLOR + c] = color[c]; }
-    }
-    emit_triangle(emit, MESH_3D_DRAW_FLAT, vertices[0], vertices[1], vertices[2]);
 }
 
 // The planes triangles are clipped against, in view space (see render_mesh()), as bits of a
@@ -3330,7 +3235,7 @@ static inline sr_fixed_t clip_lerp(sr_fixed_t a, sr_fixed_t b, int64_t t)
 // kilobyte of stack.
 static SR_NOINLINE void clip_triangle(const mesh_3d_emit_t* emit, const mesh_3d_clip_t* clip, const mesh_3d_clip_vertex_t* triangle)
 {
-    const uint32_t attributes = (uint32_t)(emit->vertex_size[MESH_3D_DRAW_MATERIAL] - MESH_3D_VERTEX_Z - 1);
+    const uint32_t attributes = (uint32_t)(emit->vertex_size - MESH_3D_VERTEX_Z - 1);
     mesh_3d_clip_vertex_t buffers[2][MESH_3D_CLIP_VERTICES];
     mesh_3d_clip_vertex_t* in = buffers[0];
     mesh_3d_clip_vertex_t* out = buffers[1];
@@ -3406,7 +3311,7 @@ static SR_NOINLINE void clip_triangle(const mesh_3d_emit_t* emit, const mesh_3d_
     }
     for (int32_t i = 1; i + 1 < count; ++i)
     {
-        emit_triangle(emit, MESH_3D_DRAW_MATERIAL, vertices[0], vertices[i], vertices[i + 1]);
+        emit_triangle(emit, vertices[0], vertices[i], vertices[i + 1]);
     }
 }
 
@@ -3451,7 +3356,7 @@ static SR_NOINLINE uint8_t clip_mesh_triangle(const mesh_3d_clip_context_t* cont
             assemble_vertex(slot[k], v[k], mesh, context->projected_positions, normals, lighting, material);
             assembled |= (uint8_t)(1u << k);
         }
-        sr_fixed_t raw[MESH_3D_VERTEX_ASSEMBLED_SIZE];
+        sr_fixed_t raw[MESH_3D_VERTEX_SIZE_MAX];
         assemble_attributes(raw, v[k], mesh, normals, lighting, material, MESH_3D_ONE_OVER_Z_UNIT);
         if (flat != NULL)
         {
@@ -3462,7 +3367,7 @@ static SR_NOINLINE uint8_t clip_mesh_triangle(const mesh_3d_clip_context_t* cont
             }
         }
         for (int32_t c = 0; c < 3; ++c) { triangle[k].position[c] = T[k][c]; }
-        for (int32_t c = 0; c < emit->vertex_size[MESH_3D_DRAW_MATERIAL] - MESH_3D_VERTEX_Z - 1; ++c) { triangle[k].attributes[c] = raw[MESH_3D_VERTEX_Z + 1 + c]; }
+        for (int32_t c = 0; c < emit->vertex_size - MESH_3D_VERTEX_Z - 1; ++c) { triangle[k].attributes[c] = raw[MESH_3D_VERTEX_Z + 1 + c]; }
         triangle[k].assembled = outcode[k] == 0 ? slot[k] : NULL;
     }
     clip_triangle(emit, &context->clip, triangle);
@@ -3522,7 +3427,7 @@ static SR_ALWAYS_INLINE void emit_submesh(const mesh_3d_clip_context_t* context,
         // for (MESH_3D_SIDE_CCW or _CW), or 0: where a strip drawn on both sides turns
         // from one to the other, the vertices it shares are lit again. A flat material's
         // slots hold nothing lit, so they are good for either side.
-        sr_fixed_t slots[3][MESH_3D_VERTEX_ASSEMBLED_SIZE];
+        sr_fixed_t slots[3][MESH_3D_VERTEX_SIZE_MAX];
         sr_fixed_t* s0 = slots[0];
         sr_fixed_t* s1 = slots[1];
         sr_fixed_t* s2 = slots[2];
@@ -3589,21 +3494,7 @@ static SR_ALWAYS_INLINE void emit_submesh(const mesh_3d_clip_context_t* context,
                             s2[MESH_3D_VERTEX_SPECULAR] = color[3];
                         }
                     }
-                    if (draw)
-                    {
-                        // A smooth triangle with one colour at all three vertices is drawn as
-                        // a flat one (see emit_triangle_uniform).
-                        const uint32_t c = emit->perspective ? MESH_3D_VERTEX_UNDIVIDED : MESH_3D_VERTEX_COLOR;
-                        if (!flat && emit->draws > MESH_3D_DRAW_FLAT &&
-                            s0[c] == s1[c] && s0[c] == s2[c] && s0[c + 1] == s1[c + 1] && s0[c + 1] == s2[c + 1] && s0[c + 2] == s1[c + 2] && s0[c + 2] == s2[c + 2])
-                        {
-                            emit_triangle_uniform(emit, s0, s1, s2);
-                        }
-                        else
-                        {
-                            emit_triangle(emit, MESH_3D_DRAW_MATERIAL, s0, s1, s2);
-                        }
-                    }
+                    if (draw) { emit_triangle(emit, s0, s1, s2); }
                 }
                 else if ((outcodes & (outcodes >> 5) & (outcodes >> 10) & 0x1fu) == 0 && draw)
                 {
@@ -4110,16 +4001,14 @@ static SR_ALWAYS_INLINE bool mesh_3d_geometry(mesh_3d_geometry_t* geometry, cons
     return true;
 }
 
-// Emits a mesh's triangles from strip cursor from up to cursor to: drawn, or with a list into
-// a segment's batches, at least one for each submesh they cover (see mesh_3d_batch_t). A
-// triangle the segment's block can't grow to hold is dropped.
-static SR_ALWAYS_INLINE void mesh_3d_emit(const mesh_3d_geometry_t* geometry, const triangle_list_t* list, triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera_t* camera, mesh_3d_strip_cursor_t from, mesh_3d_strip_cursor_t to)
+// Emits a mesh's triangles from strip cursor from up to cursor to (drawn, or with a list into
+// a segment's batches, one for each submesh they cover), or returns false if the segment's
+// block can't grow to hold them.
+static SR_ALWAYS_INLINE bool mesh_3d_emit(const mesh_3d_geometry_t* geometry, const triangle_list_t* list, triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, const camera_t* camera, mesh_3d_strip_cursor_t from, mesh_3d_strip_cursor_t to)
 {
     const mesh_t* mesh = geometry->mesh;
     interpolation_context_t context = { 0 };
     context.z_buffer = z_buffer;
-    interpolation_context_t contexts[MESH_3D_DRAWS];
-    mesh_3d_batch_t batch;
 
     mesh_3d_clip_context_t clip_context;
     clip_context.clip.camera = camera;
@@ -4163,8 +4052,7 @@ static SR_ALWAYS_INLINE void mesh_3d_emit(const mesh_3d_geometry_t* geometry, co
         // interpolate_scanline_zrgbuv 2 more for the texcoord, interpolate_scanline_zrgbsuv s
         // between the colour and the texcoord, interpolate_scanline_zuv only 1/z and the
         // texcoord. A flat one's vertices have the same layout, the colour (and s) the same at
-        // all three, as do those of a smooth triangle drawn flat (MESH_3D_DRAW_FLAT); one
-        // drawn as replace (MESH_3D_DRAW_REPLACE) has interpolate_scanline_zuv's.
+        // all three.
         const bool textured = material->diffuse_map != NULL;
         const bool replace = textured && material->texture_blend == MESH_3D_TEXTURE_REPLACE;
         const bool flat = !replace && material->shading == MESH_3D_SHADE_FLAT;
@@ -4174,25 +4062,17 @@ static SR_ALWAYS_INLINE void mesh_3d_emit(const mesh_3d_geometry_t* geometry, co
             textured ? (flat ? MESH_3D_SCANLINE_ZRGBUV_FLAT : MESH_3D_SCANLINE_ZRGBUV) :
             (flat ? MESH_3D_SCANLINE_ZRGB_FLAT : MESH_3D_SCANLINE_ZRGB);
         const bool perspective = corrects_perspective(material);
-        const uint32_t depth_mode = material->depth_mode & (MESH_3D_DEPTH_TEST_OFF | MESH_3D_DEPTH_WRITE_OFF);
+        sr_interpolate_scanline_t interpolate_scanline = interpolate_scanlines[perspective ? 1 : 0][kind][material->depth_mode & (MESH_3D_DEPTH_TEST_OFF | MESH_3D_DEPTH_WRITE_OFF)];
+        // With a list, an affine smooth material's triangles of one colour are drawn flat
+        // (see triangle_list_draw_triangle): with the same vertices, the colour the same at
+        // all three. A perspective-correct one's colour is divided by z, so isn't.
+        sr_interpolate_scanline_t flat_scanline = perspective || (kind != MESH_3D_SCANLINE_ZRGB && kind != MESH_3D_SCANLINE_ZRGBUV) ? NULL :
+            interpolate_scanlines[0][kind == MESH_3D_SCANLINE_ZRGB ? MESH_3D_SCANLINE_ZRGB_FLAT : MESH_3D_SCANLINE_ZRGBUV_FLAT][material->depth_mode & (MESH_3D_DEPTH_TEST_OFF | MESH_3D_DEPTH_WRITE_OFF)];
         const uint32_t vertex_size = replace ? MESH_3D_VERTEX_SIZE_ZUV : specular ? MESH_3D_VERTEX_SIZE_ZRGBSUV : textured ? MESH_3D_VERTEX_SIZE_ZRGBUV : MESH_3D_VERTEX_SIZE_ZRGB;
         if (specular) { specular_color_of(context.specular, material, &geometry->light_color); }
-        // The ways its triangles can be drawn (MESH_3D_DRAW_*): its kind, and a smooth one's
-        // triangles of one colour flat, or (textured, without specular) white as replace.
-        const uint32_t draws = replace || flat || specular ? 1u : textured ? 3u : 2u;
-        const uint32_t kinds[MESH_3D_DRAWS] = { kind, textured ? MESH_3D_SCANLINE_ZRGBUV_FLAT : MESH_3D_SCANLINE_ZRGB_FLAT, MESH_3D_SCANLINE_ZUV };
-        const uint32_t vertex_sizes[MESH_3D_DRAWS] = { vertex_size, vertex_size, MESH_3D_VERTEX_SIZE_ZUV };
-        sr_interpolate_scanline_t interpolate_scanline[MESH_3D_DRAWS];
-        for (uint32_t d = 0; d < draws; ++d)
-        {
-            interpolate_scanline[d] = interpolate_scanlines[perspective ? 1 : 0][kinds[d]][depth_mode];
-            contexts[d] = context;
 #if MESH_3D_PROFILE_COUNTERS
-            contexts[d].scanline_pixels = &mesh_3d_profile_counters.scanline_pixels[kinds[d]][depth_mode];
+        context.scanline_pixels = &mesh_3d_profile_counters.scanline_pixels[kind][material->depth_mode & (MESH_3D_DEPTH_TEST_OFF | MESH_3D_DEPTH_WRITE_OFF)];
 #endif
-        }
-        for (uint32_t d = draws; d < MESH_3D_DRAWS; ++d) { interpolate_scanline[d] = NULL; }
-
         // The light as the submesh's normals are lit, and its colours; reversed for the
         // triangles drawn clockwise, if there are any (see emit_submesh).
         const uint32_t sides = culling_sides(material, geometry->mirrored);
@@ -4211,23 +4091,29 @@ static SR_ALWAYS_INLINE void mesh_3d_emit(const mesh_3d_geometry_t* geometry, co
         bool draw = true;
 #if MESH_3D_PROFILE
         draw = mesh_3d_profile_stage != mesh_3d_profile_assemble;
-        for (uint32_t d = 0; d < draws; ++d)
-        {
-            if (mesh_3d_profile_stage == mesh_3d_profile_rasterize) { interpolate_scanline[d] = &interpolate_scanline_none; }
-            if (mesh_3d_profile_stage == mesh_3d_profile_depth) { interpolate_scanline[d] = interpolate_scanlines_depth[depth_mode]; }
-        }
+        if (mesh_3d_profile_stage == mesh_3d_profile_rasterize) { interpolate_scanline = &interpolate_scanline_none; }
+        if (mesh_3d_profile_stage == mesh_3d_profile_depth) { interpolate_scanline = interpolate_scanlines_depth[material->depth_mode & (MESH_3D_DEPTH_TEST_OFF | MESH_3D_DEPTH_WRITE_OFF)]; }
+        if (mesh_3d_profile_stage == mesh_3d_profile_rasterize || mesh_3d_profile_stage == mesh_3d_profile_depth) { flat_scanline = NULL; }
 #endif
 
-        // With a list, the submesh's triangles go into batches of their own, which record
-        // what drawing them takes, started as its triangles need them (mesh_3d_start_batch).
-        // A batch is kept by its offset, as the list's block can move.
-        batch.offset = 0;
-        batch.draw = MESH_3D_DRAWS;
-        const mesh_3d_emit_t emit = {
-            list, segment, &batch, backbuffer, contexts,
-            { interpolate_scanline[0], interpolate_scanline[1], interpolate_scanline[2] },
-            { (uint16_t)vertex_sizes[0], (uint16_t)vertex_sizes[1], (uint16_t)vertex_sizes[2] },
-            (uint16_t)checked, (uint8_t)draws, flat, (uint8_t)(flat ? (specular ? 4 : 3) : 0), perspective };
+        // With a list, the submesh's triangles go into a batch of their own, which records
+        // what drawing them takes. It is kept by its offset, as the list's block can move.
+        size_t batch_offset = 0;
+        if (list != NULL && draw)
+        {
+            uint8_t* room = triangle_list_reserve(list, segment, TRIANGLE_LIST_ALIGN(sizeof(triangle_list_batch_t)));
+            if (room == NULL) { return false; }
+            triangle_list_batch_t* batch = (triangle_list_batch_t*)room;
+            batch->context = context;
+            batch->interpolate_scanline = interpolate_scanline;
+            batch->flat_scanline = flat_scanline;
+            batch->triangles = 0;
+            batch->checked = checked;
+            batch->vertex_size = vertex_size;
+            batch_offset = segment->size;
+            segment->size += TRIANGLE_LIST_ALIGN(sizeof(triangle_list_batch_t));
+        }
+        const mesh_3d_emit_t emit = { list, segment, backbuffer, &context, interpolate_scanline, batch_offset, checked, vertex_size, flat, (uint8_t)(flat ? (specular ? 4 : 3) : 0), perspective };
         clip_context.emit = emit;
         clip_context.material = material;
         clip_context.sides = (uint8_t)sides;
@@ -4254,8 +4140,14 @@ static SR_ALWAYS_INLINE void mesh_3d_emit(const mesh_3d_geometry_t* geometry, co
             emit_submesh(&context_copy, submesh, geometry->transformed_positions, draw, false, false, false);
         }
 
-        if (list != NULL) { mesh_3d_end_batch(&emit); }
+        if (list != NULL && draw)
+        {
+            // A batch with no triangles is dropped; otherwise the next one starts aligned.
+            const triangle_list_batch_t* batch = (const triangle_list_batch_t*)(segment->data + batch_offset);
+            segment->size = batch->triangles == 0 ? batch_offset : TRIANGLE_LIST_ALIGN(segment->size);
+        }
     }
+    return true;
 }
 
 // The cursors at the start and the end of a mesh's strips.
@@ -4416,7 +4308,7 @@ static void render_mesh_to(sr_backbuffer_t* backbuffer, z_buffer_t* z_buffer, co
 {
     mesh_3d_geometry_t geometry;
     if (!mesh_3d_geometry(&geometry, NULL, NULL, backbuffer, z_buffer, camera, light, mesh, model)) { return; }
-    mesh_3d_emit(&geometry, NULL, NULL, backbuffer, z_buffer, camera, mesh_3d_strips_start, mesh_3d_strips_end(mesh));
+    if (!mesh_3d_emit(&geometry, NULL, NULL, backbuffer, z_buffer, camera, mesh_3d_strips_start, mesh_3d_strips_end(mesh))) { return; }
 #if MESH_3D_DEBUG_STRIPS || MESH_3D_DEBUG_VERTICES || MESH_3D_DEBUG_CLIP
     // Drawn straight away, so not when preparing.
     render_mesh_debug(&geometry, backbuffer, camera);
