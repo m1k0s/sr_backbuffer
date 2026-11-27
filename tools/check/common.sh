@@ -17,24 +17,25 @@ flags_of()
     echo "${line#* }"
 }
 
-# check_build OUT CONFIGURATION ROOT CC CXX [FLAGS...]: builds OUT/check in CONFIGURATION, with
-# FLAGS, from the library and scenes (lib/, apps/) in ROOT: the repo's, or another revision's.
+# The cores to run jobs on.
+jobs=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
+
+# check_build BUILD ROOT CC CXX "CONFIGURATION..." [FLAGS...]: builds BUILD/<configuration>/check
+# in each configuration, with FLAGS, from the library and scenes (lib/, apps/) in ROOT: the
+# repo's, or another revision's. Compiles what changed since the last build in BUILD, the
+# configurations' files at the same time (check.mk).
 check_build()
 {
-    local out=$1 configuration=$2 root=$3 cc=$4 cxx=$5
+    local build=$1 root=$2 cc=$3 cxx=$4 configurations=$5 configuration shared defines
     shift 5
-    local defines shared common source
-    defines=$(flags_of "$configuration") || return 1
-    shared=$(sed -e '/^#/d' -e '/^$/d' -e "s|^-Ilib/|-I$root/lib/|" -e "s|^-Iapps/|-I$root/apps/|" -e "s|^-I\([^/]\)|-I$repo/\1|" "$repo/platforms/desktop/build_flags.txt")
-    common="$* -pthread $shared $defines"
-    rm -rf "$out"
-    mkdir -p "$out"
-    for source in "$root"/apps/demo/*.c "$root/lib/nuklear/nuklear_backbuffer.c" "$repo/external/Nuklear-4.13.4/demo/demo.c" \
-        "$here/platform_host.c" "$repo/platforms/posix/platform_posix.c"; do
-        "$cc" -std=gnu99 -c $common -o "$out/$(basename "$source" .c).o" "$source" || return 1
+    local variables=("FLAGS=$*")
+    shared=$(sed -e '/^#/d' -e '/^$/d' -e "s|^-Ilib/|-I$root/lib/|" -e "s|^-Iapps/|-I$root/apps/|" -e "s|^-I\([^/]\)|-I$repo/\1|" "$repo/platforms/desktop/build_flags.txt" | tr '\n' ' ')
+    for configuration in $configurations; do
+        defines=$(flags_of "$configuration") || return 1
+        variables+=("DEFINES_$configuration=$defines")
     done
-    "$cxx" -std=c++14 -c $common -o "$out/check.o" "$here/check.cpp" || return 1
-    "$cxx" $* -pthread -o "$out/check" "$out"/*.o
+    make -s --no-print-directory -j "$jobs" -f "$here/check.mk" REPO="$repo" ROOT="$root" BUILD="$build" \
+        CC="$cc" CXX="$cxx" SHARED="$shared" CONFIGURATIONS="$configurations" "${variables[@]}"
 }
 
 # wait_all PID...: waits for each, and fails if any did.

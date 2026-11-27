@@ -29,7 +29,10 @@ Run it after any change that could alter what is drawn:
 tools/check/regression.sh
 ```
 
-It takes about 15 seconds. Each configuration says `unchanged`, or `changed` and the setting
+It compiles only what changed since its last run, every configuration's files at once, and
+takes 2 to 12 seconds on a recent Mac, most when `sr_backbuffer.h` or `sr_3d.h` changed. While
+iterating, one or two configurations are enough (`regression.sh macos esp32`); run them all
+before a commit. Each configuration says `unchanged`, or `changed` and the setting
 and scene whose pixels changed (`frame shapes`, `banded32 text`, ...), and the last line says
 what to run next:
 

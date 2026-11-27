@@ -58,12 +58,7 @@ for configuration in $configurations; do
 done
 
 echo "building $configurations"
-pids=
-for configuration in $configurations; do
-    check_build "$build/$configuration" "$configuration" "$repo" "$cc" "$cxx" $flags &
-    pids="$pids $!"
-done
-wait_all $pids
+check_build "$build" "$repo" "$cc" "$cxx" "$configurations" $flags
 
 if [ $mode = compare ]; then
     if ! hash=$(git -C "$repo" rev-parse --short "$rev^{commit}" 2>/dev/null); then
@@ -77,22 +72,19 @@ if [ $mode = compare ]; then
     git -C "$repo" archive "$rev" lib apps | tar -x -C "$old"
     echo "building $rev \"$(git -C "$repo" log -1 --format=%s "$rev")\"$why: its library and scenes"
     first=${configurations%% *}
-    if ! check_build "$build/compare/$first/build" "$first" "$old" "$cc" "$cxx" $flags 2>/dev/null; then
+    oldbuild=$build/compare/build
+    if ! check_build "$oldbuild" "$old" "$cc" "$cxx" "$first" $flags 2>/dev/null; then
         echo "$rev's scenes don't build with this driver: comparing its library with today's scenes"
-        rm -rf "$old/apps"
+        rm -rf "$old/apps" "$oldbuild"
         ln -s "$repo/apps" "$old/apps"
-        check_build "$build/compare/$first/build" "$first" "$old" "$cc" "$cxx" $flags
+        check_build "$oldbuild" "$old" "$cc" "$cxx" "$first" $flags
     fi
-    pids=
-    for configuration in ${configurations#$first}; do
-        check_build "$build/compare/$configuration/build" "$configuration" "$old" "$cc" "$cxx" $flags &
-        pids="$pids $!"
-    done
-    wait_all $pids
+    check_build "$oldbuild" "$old" "$cc" "$cxx" "$configurations" $flags
     total=0
     for configuration in $configurations; do
         out=$build/compare/$configuration
-        if ! "$out/build/check" --frames > "$out/old.txt"; then
+        mkdir -p "$out"
+        if ! "$oldbuild/$configuration/check" --frames > "$out/old.txt"; then
             echo "$configuration: $rev fails the check driver (see above)"
             exit 1
         fi
@@ -108,7 +100,7 @@ if [ $mode = compare ]; then
         # Up to 3 frames of each changed setting and scene.
         shown=$(echo "$ids" | awk -F/ 'seen[$1 "/" $2]++ < 3')
         mkdir -p "$out/old" "$out/new"
-        "$out/build/check" --dump "$out/old" $shown >/dev/null
+        "$oldbuild/$configuration/check" --dump "$out/old" $shown >/dev/null
         "$build/$configuration/check" --dump "$out/new" $shown >/dev/null
     done
     [ $total -gt 0 ] || exit 0

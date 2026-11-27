@@ -83,9 +83,10 @@ platforms\windows\build.bat [debug|release] [flags]  # on Windows (CC=cl for MSV
   library's shims (`SR_ALWAYS_INLINE`, `SR_NOINLINE`, `SR_CLZ32`, `SR_CLZ64`, `SR_CTZ32`,
   `SR_POPCOUNT32`, `SR_BSWAP16`) and add one beside them for anything new.
 - **Regression tests:** `tools/check/regression.sh` after any change that could alter pixels
-  (passing proves a refactor changes nothing). A change meant to alter them runs
-  `regression.sh --update` and commits the golden files' diff with it, after looking at what
-  changed with `regression.sh --compare` (`tools/check/README.md` has the flow).
+  (passing proves a refactor changes nothing): `regression.sh macos esp32` while iterating (it
+  compiles only what changed), every configuration before a commit. A change meant to alter
+  them runs `regression.sh --update` and commits the golden files' diff with it, after looking
+  at what changed with `regression.sh --compare` (`tools/check/README.md` has the flow).
   The hashes are the same on clang, gcc, clang-cl and cl only without fused multiply-adds
   (`-ffp-contract=off`): Nuklear lays out in floats. Run the app too when a change affects
   rendering.

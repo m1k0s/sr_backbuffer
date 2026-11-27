@@ -26,13 +26,8 @@ configurations=${*:-$all_configurations}
 headers="$repo/lib/backbuffer/sr_backbuffer.h $repo/lib/sr_3d/sr_3d.h"
 
 echo "building $configurations"
-pids=
-for configuration in $configurations; do
-    # clang: on macOS, the /usr/bin shims, which add the SDK.
-    check_build "$build/$configuration" "$configuration" "$repo" clang clang++ -O1 -g -fprofile-instr-generate -fcoverage-mapping &
-    pids="$pids $!"
-done
-wait_all $pids
+# clang: on macOS, the /usr/bin shims, which add the SDK.
+check_build "$build" "$repo" clang clang++ "$configurations" -O1 -g -fprofile-instr-generate -fcoverage-mapping
 
 echo "running $configurations"
 pids=
