@@ -82,7 +82,8 @@ platforms\windows\build.bat [debug|release] [flags]  # on Windows (CC=cl for MSV
   and pass the regression tests. `tools/ci.py` runs all of it on the working tree, uncommitted,
   on the local CI (`tools/ci/`, ~7 minutes): run it before asking to commit, and report what it
   printed. Without the local CI, `tools/verify.sh --remote` does the same. Both run
-  `.github/workflows/build.yml`, as GitHub does: a new build or configuration goes there.
+  `.github/workflows/build.yml` (GitHub runs only its Linux job on a push): a new build or
+  configuration goes there.
 - **Warnings are errors** everywhere, and some only show in one configuration (plain `inline`
   in C gives no linkable symbol at -O0: use `static inline`). Xcode adds `-Wdocumentation`,
   strict prototypes, 64-to-32 and enum conversion and uninitialised variables; GCC wants full
