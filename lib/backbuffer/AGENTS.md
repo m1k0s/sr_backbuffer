@@ -19,6 +19,6 @@ What it doesn't make obvious:
   the same pixels as drawing the whole frame.
 - The recording functions and band pixmaps are internal: only displays use them.
 - The band fields (`band_first_row`, `band_row_count`) and `recorder` stay last in
-  `sr_backbuffer_t`, all zero for an ordinary backbuffer: the generated fonts, textures and
-  `MeshExporter.cs` initialise it positionally.
+  `sr_backbuffer_t`, all zero for an ordinary backbuffer: the generated fonts initialise it
+  positionally.
 - Display buffers only grow, doubling, and a failed allocation leaves the display as it was.

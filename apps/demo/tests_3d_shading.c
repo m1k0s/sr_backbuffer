@@ -33,9 +33,34 @@ extern const sr_3d_mesh_t* utah_teapot_mesh(void);
 #define SHADING_SPECULAR    { SR_FLOAT_TO_FIXED(0.8f), SR_FLOAT_TO_FIXED(0.8f), SR_FLOAT_TO_FIXED(0.8f) }
 
 static const sr_3d_material_t shading_materials[3] = {
-    { SHADING_AMBIENT, SHADING_DIFFUSE, { 0, 0, 0 }, 0, SR_FIXED_1, NULL, 0, 0, 0, SR_3D_SHADE_SMOOTH, SR_3D_CULL_BACK, SR_3D_PERSPECTIVE_AFFINE },
-    { SHADING_AMBIENT, SHADING_DIFFUSE, SHADING_SPECULAR, SR_INT32_TO_FIXED(16), SR_FIXED_1, NULL, 0, 0, 0, SR_3D_SHADE_SMOOTH, SR_3D_CULL_BACK, SR_3D_PERSPECTIVE_AFFINE },
-    { SHADING_AMBIENT, SHADING_DIFFUSE, SHADING_SPECULAR, SR_INT32_TO_FIXED(16), SR_FIXED_1, NULL, 0, 0, 0, SR_3D_SHADE_FLAT, SR_3D_CULL_BACK, SR_3D_PERSPECTIVE_AFFINE },
+    {
+        .ambient = SHADING_AMBIENT,
+        .diffuse = SHADING_DIFFUSE,
+        .alpha = SR_FIXED_1,
+        .shading = SR_3D_SHADE_SMOOTH,
+        .culling = SR_3D_CULL_BACK,
+        .perspective = SR_3D_PERSPECTIVE_AFFINE,
+    },
+    {
+        .ambient = SHADING_AMBIENT,
+        .diffuse = SHADING_DIFFUSE,
+        .specular = SHADING_SPECULAR,
+        .shininess = SR_INT32_TO_FIXED(16),
+        .alpha = SR_FIXED_1,
+        .shading = SR_3D_SHADE_SMOOTH,
+        .culling = SR_3D_CULL_BACK,
+        .perspective = SR_3D_PERSPECTIVE_AFFINE,
+    },
+    {
+        .ambient = SHADING_AMBIENT,
+        .diffuse = SHADING_DIFFUSE,
+        .specular = SHADING_SPECULAR,
+        .shininess = SR_INT32_TO_FIXED(16),
+        .alpha = SR_FIXED_1,
+        .shading = SR_3D_SHADE_FLAT,
+        .culling = SR_3D_CULL_BACK,
+        .perspective = SR_3D_PERSPECTIVE_AFFINE,
+    },
 };
 static sr_3d_submesh_t shading_submeshes[3];
 static sr_3d_mesh_t shading_meshes[3];

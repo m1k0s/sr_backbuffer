@@ -484,8 +484,8 @@ namespace Editor
 				centre[axis] = (long)System.Math.Floor((min[axis] + max[axis]) / 2.0);
 				extents[axis] = max[axis] - centre[axis];
 			}
-			return $"        {{ {FixedText(centre[0])}, {FixedText(centre[1])}, {FixedText(centre[2])} }},\n" +
-				$"        {{ {FixedText(extents[0])}, {FixedText(extents[1])}, {FixedText(extents[2])} }},\n";
+			return $"        .bounds_centre = {{ {FixedText(centre[0])}, {FixedText(centre[1])}, {FixedText(centre[2])} }},\n" +
+				$"        .bounds_extents = {{ {FixedText(extents[0])}, {FixedText(extents[1])}, {FixedText(extents[2])} }},\n";
 		}
 
 		[MenuItem ("File/Export/Export Mesh")]
@@ -606,22 +606,20 @@ namespace Editor
 				}
 				sb.Append("    };\n");
 					
+				// Designated initialisers throughout, so that a field added to a structure breaks
+				// no exported mesh. The backbuffer's other fields (its allocators and the
+				// library's own) stay zero.
 				sb.Append($"    static const sr_backbuffer_t {name}_backbuffer PROGMEM = {{\n");
-				sb.Append($"        (uint8_t *){name}_pixmap,\n");
-				sb.Append($"        {name}_pixmap_width,\n");
-				sb.Append($"        {name}_pixmap_height,\n");
-				sb.Append($"        {name}_pixmap_width * sizeof(*{name}_pixmap),\n");
-				sb.Append("        0,\n");
-				sb.Append("        0,\n");
-				sb.Append($"        {name}_pixmap_width - 1,\n");
-				sb.Append($"        {name}_pixmap_height - 1,\n");
-				sb.Append("        (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_external),\n");
-				sb.Append("        { { 0 }, NULL, NULL },\n");
-				sb.Append("        { { 0 }, NULL, NULL },\n");
-				sb.Append("        SR_PIXEL_MAGENTA,\n");
-				sb.Append("        0,\n");
-				sb.Append("        0,\n");
-				sb.Append("        NULL,\n");
+				sb.Append($"        .buffer = (uint8_t *){name}_pixmap,\n");
+				sb.Append($"        .width = {name}_pixmap_width,\n");
+				sb.Append($"        .height = {name}_pixmap_height,\n");
+				sb.Append($"        .pitch = {name}_pixmap_width * sizeof(*{name}_pixmap),\n");
+				sb.Append("        .scissor_x0 = 0,\n");
+				sb.Append("        .scissor_y0 = 0,\n");
+				sb.Append($"        .scissor_x1 = {name}_pixmap_width - 1,\n");
+				sb.Append($"        .scissor_y1 = {name}_pixmap_height - 1,\n");
+				sb.Append("        .type = (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_external),\n");
+				sb.Append("        .transparent = SR_PIXEL_MAGENTA,\n");
 				sb.Append("    };\n");
 			}
 
@@ -632,25 +630,24 @@ namespace Editor
 				var s = material.Specular;
 				var textureName = material.DiffuseMap != null ?  $"&{material.DiffuseMap.Name}_backbuffer" : "NULL";
 				sb.Append($"    static const sr_3d_material_t {material.Name} PROGMEM = {{\n");
-				// sr_3d_color_t members get their own braces: GCC (-Werror=missing-braces) rejects them flattened
-				sb.Append($"        {{ SR_FLOAT_TO_FIXED({a.x}), SR_FLOAT_TO_FIXED({a.y}), SR_FLOAT_TO_FIXED({a.z}) }},\n");
-				sb.Append($"        {{ SR_FLOAT_TO_FIXED({d.x}), SR_FLOAT_TO_FIXED({d.y}), SR_FLOAT_TO_FIXED({d.z}) }},\n");
-				sb.Append($"        {{ SR_FLOAT_TO_FIXED({s.x}), SR_FLOAT_TO_FIXED({s.y}), SR_FLOAT_TO_FIXED({s.z}) }},\n");
-				sb.Append($"        SR_FLOAT_TO_FIXED({material.Shininess}),\n");
-				sb.Append($"        SR_FLOAT_TO_FIXED({material.Alpha}),\n");
-				sb.Append($"        {textureName},\n");
-				// depth_mode: depth test and write (SR_3D_DEPTH_TEST_OFF / SR_3D_DEPTH_WRITE_OFF to change it by hand)
-				sb.Append("        0,\n");
-				// texture_blend: SR_3D_TEXTURE_MODULATE (SR_3D_TEXTURE_REPLACE to change it by hand)
-				sb.Append("        0,\n");
-				// texture_wrap: clamp both axes (SR_3D_TEXTURE_REPEAT_U / SR_3D_TEXTURE_REPEAT_V to change it by hand)
-				sb.Append("        0,\n");
-				// shading: lit per vertex (SR_3D_SHADE_FLAT to change it by hand)
-				sb.Append("        SR_3D_SHADE_SMOOTH,\n");
-				// culling: front faces only (SR_3D_CULL_FRONT / SR_3D_CULL_NONE to change it by hand)
-				sb.Append("        SR_3D_CULL_BACK,\n");
-				// perspective: corrected, unless the material's name is tagged AffineTexturesTag
-				sb.Append(material.AffineTextures ? "        SR_3D_PERSPECTIVE_AFFINE,\n" : "        SR_3D_PERSPECTIVE_CORRECT,\n");
+				sb.Append($"        .ambient = {{ SR_FLOAT_TO_FIXED({a.x}), SR_FLOAT_TO_FIXED({a.y}), SR_FLOAT_TO_FIXED({a.z}) }},\n");
+				sb.Append($"        .diffuse = {{ SR_FLOAT_TO_FIXED({d.x}), SR_FLOAT_TO_FIXED({d.y}), SR_FLOAT_TO_FIXED({d.z}) }},\n");
+				sb.Append($"        .specular = {{ SR_FLOAT_TO_FIXED({s.x}), SR_FLOAT_TO_FIXED({s.y}), SR_FLOAT_TO_FIXED({s.z}) }},\n");
+				sb.Append($"        .shininess = SR_FLOAT_TO_FIXED({material.Shininess}),\n");
+				sb.Append($"        .alpha = SR_FLOAT_TO_FIXED({material.Alpha}),\n");
+				sb.Append($"        .diffuse_map = {textureName},\n");
+				// Depth test and write (SR_3D_DEPTH_TEST_OFF / SR_3D_DEPTH_WRITE_OFF to change it by hand)
+				sb.Append("        .depth_mode = 0,\n");
+				// SR_3D_TEXTURE_REPLACE to change it by hand
+				sb.Append("        .texture_blend = SR_3D_TEXTURE_MODULATE,\n");
+				// Clamp both axes (SR_3D_TEXTURE_REPEAT_U / SR_3D_TEXTURE_REPEAT_V to change it by hand)
+				sb.Append("        .texture_wrap = 0,\n");
+				// Lit per vertex (SR_3D_SHADE_FLAT to change it by hand)
+				sb.Append("        .shading = SR_3D_SHADE_SMOOTH,\n");
+				// Front faces only (SR_3D_CULL_FRONT / SR_3D_CULL_NONE to change it by hand)
+				sb.Append("        .culling = SR_3D_CULL_BACK,\n");
+				// Corrected, unless the material's name is tagged AffineTexturesTag
+				sb.Append(material.AffineTextures ? "        .perspective = SR_3D_PERSPECTIVE_AFFINE,\n" : "        .perspective = SR_3D_PERSPECTIVE_CORRECT,\n");
 				sb.Append("    };\n");
 			}
 
@@ -662,22 +659,21 @@ namespace Editor
 			
 				var name = submesh.Material.Name;
 				sb.Append("        {\n");
-				sb.Append($"            {name}_strips, sizeof({name}_strips) / sizeof(*{name}_strips),\n");
-				sb.Append($"            {name}_strip_lengths, sizeof({name}_strip_lengths) / sizeof(*{name}_strip_lengths),\n");
-				sb.Append($"            &{name},\n");
+				sb.Append($"            .strips = {name}_strips, .strips_count = sizeof({name}_strips) / sizeof(*{name}_strips),\n");
+				sb.Append($"            .strip_lengths = {name}_strip_lengths, .strip_lengths_count = sizeof({name}_strip_lengths) / sizeof(*{name}_strip_lengths),\n");
+				sb.Append($"            .material = &{name},\n");
 				sb.Append("        },\n");
 			}
 			sb.Append("    };\n");
 		
 			sb.Append($"    static const sr_3d_mesh_t {mesh.Name} PROGMEM = {{\n");
-			sb.Append("        positions, sizeof(positions) / sizeof(*positions),\n");
-			sb.Append("        normals, sizeof(normals) / sizeof(*normals),\n");
-			sb.Append("        texcoords, sizeof(texcoords) / sizeof(*texcoords),\n");
-			// texcoords0_scale: the texture coordinates span 0 to 1
-			sb.Append("        SR_FIXED_1,\n");
-			sb.Append("        colors, sizeof(colors) / sizeof(*colors),\n");
-			sb.Append("        submeshes, sizeof(submeshes) / sizeof(*submeshes),\n");
-			// bounds_centre and bounds_extents
+			sb.Append("        .positions = positions, .position_count = sizeof(positions) / sizeof(*positions),\n");
+			sb.Append("        .normals = normals, .normal_count = sizeof(normals) / sizeof(*normals),\n");
+			sb.Append("        .texcoords0 = texcoords, .texcoords0_count = sizeof(texcoords) / sizeof(*texcoords),\n");
+			// The texture coordinates span 0 to 1
+			sb.Append("        .texcoords0_scale = SR_FIXED_1,\n");
+			sb.Append("        .colors = colors, .colors_count = sizeof(colors) / sizeof(*colors),\n");
+			sb.Append("        .submeshes = submeshes, .submeshes_count = sizeof(submeshes) / sizeof(*submeshes),\n");
 			sb.Append(BoundsText(mesh.Vertices));
 			sb.Append("    };\n");
 			sb.Append($"    return &{mesh.Name};\n");

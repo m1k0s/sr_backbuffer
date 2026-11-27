@@ -177,16 +177,13 @@ static void scene_texel_metal(int32_t x, int32_t y, int32_t* r, int32_t* g, int3
 static sr_3d_material_t scene_material(sr_fixed_t ambient, sr_fixed_t diffuse, const sr_backbuffer_t* texture)
 {
     sr_3d_material_t material = {
-        { ambient, ambient, ambient },
-        { diffuse, diffuse, diffuse },
-        { 0, 0, 0 },
-        SCENE_FIXED(0),
-        SR_FIXED_1,
-        texture,
-        0,
-        SR_3D_TEXTURE_MODULATE,
-        0,
-        SR_3D_SHADE_SMOOTH
+        .ambient = { ambient, ambient, ambient },
+        .diffuse = { diffuse, diffuse, diffuse },
+        .shininess = SCENE_FIXED(0),
+        .alpha = SR_FIXED_1,
+        .diffuse_map = texture,
+        .texture_blend = SR_3D_TEXTURE_MODULATE,
+        .shading = SR_3D_SHADE_SMOOTH,
     };
     return material;
 }

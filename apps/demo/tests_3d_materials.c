@@ -130,21 +130,26 @@ static void materials_scene_create(const sr_allocator_t* allocator)
     }
 
     static const sr_3d_material_t lit = {
-        { SR_FLOAT_TO_FIXED(0.15f), SR_FLOAT_TO_FIXED(0.15f), SR_FLOAT_TO_FIXED(0.15f) },
-        { SR_FLOAT_TO_FIXED(0.8f), SR_FLOAT_TO_FIXED(0.8f), SR_FLOAT_TO_FIXED(0.8f) },
-        { SR_FLOAT_TO_FIXED(0.5f), SR_FLOAT_TO_FIXED(0.5f), SR_FLOAT_TO_FIXED(0.5f) },
-        SR_INT32_TO_FIXED(16), SR_FIXED_1, NULL, 0, 0, 0, SR_3D_SHADE_SMOOTH
+        .ambient = { SR_FLOAT_TO_FIXED(0.15f), SR_FLOAT_TO_FIXED(0.15f), SR_FLOAT_TO_FIXED(0.15f) },
+        .diffuse = { SR_FLOAT_TO_FIXED(0.8f), SR_FLOAT_TO_FIXED(0.8f), SR_FLOAT_TO_FIXED(0.8f) },
+        .specular = { SR_FLOAT_TO_FIXED(0.5f), SR_FLOAT_TO_FIXED(0.5f), SR_FLOAT_TO_FIXED(0.5f) },
+        .shininess = SR_INT32_TO_FIXED(16),
+        .alpha = SR_FIXED_1,
+        .shading = SR_3D_SHADE_SMOOTH,
     };
     static const sr_3d_material_t slab = {
-        { SR_FLOAT_TO_FIXED(0.08f), SR_FLOAT_TO_FIXED(0.12f), SR_FLOAT_TO_FIXED(0.2f) },
-        { SR_FLOAT_TO_FIXED(0.25f), SR_FLOAT_TO_FIXED(0.4f), SR_FLOAT_TO_FIXED(0.7f) },
-        { 0, 0, 0 }, 0, SR_FIXED_1, NULL, 0, 0, 0, SR_3D_SHADE_SMOOTH
+        .ambient = { SR_FLOAT_TO_FIXED(0.08f), SR_FLOAT_TO_FIXED(0.12f), SR_FLOAT_TO_FIXED(0.2f) },
+        .diffuse = { SR_FLOAT_TO_FIXED(0.25f), SR_FLOAT_TO_FIXED(0.4f), SR_FLOAT_TO_FIXED(0.7f) },
+        .alpha = SR_FIXED_1,
+        .shading = SR_3D_SHADE_SMOOTH,
     };
     // The small cube's diffuse map is set below: a static initialiser can't take it.
     const sr_3d_material_t unlit = {
-        { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 },
-        { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 },
-        { 0, 0, 0 }, 0, SR_FIXED_1, checkerboard, 0, 0, 0, SR_3D_SHADE_SMOOTH
+        .ambient = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 },
+        .diffuse = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 },
+        .alpha = SR_FIXED_1,
+        .diffuse_map = checkerboard,
+        .shading = SR_3D_SHADE_SMOOTH,
     };
 
     for (uint32_t i = 0; i < MATERIALS_CELLS + 2; ++i)

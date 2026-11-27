@@ -12,35 +12,30 @@ const sr_3d_mesh_t* cube_mesh(void)
         SR_PIXEL_BLACK, SR_PIXEL_WHITE, SR_PIXEL_BLACK, SR_PIXEL_WHITE,
     };
     static const sr_backbuffer_t checkerboard_backbuffer PROGMEM = {
-        (uint8_t *)checkerboard_pixmap,
-        checkerboard_pixmap_width,
-        checkerboard_pixmap_height,
-        checkerboard_pixmap_width * sizeof(checkerboard_pixmap[0]),
-        0,
-        0,
-        checkerboard_pixmap_width - 1,
-        checkerboard_pixmap_height - 1,
-        (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_external),
-        { { 0 }, NULL, NULL },
-        { { 0 }, NULL, NULL },
-        SR_PIXEL_MAGENTA,
-        0,
-        0,
-        NULL,
+        .buffer = (uint8_t *)checkerboard_pixmap,
+        .width = checkerboard_pixmap_width,
+        .height = checkerboard_pixmap_height,
+        .pitch = checkerboard_pixmap_width * sizeof(checkerboard_pixmap[0]),
+        .scissor_x0 = 0,
+        .scissor_y0 = 0,
+        .scissor_x1 = checkerboard_pixmap_width - 1,
+        .scissor_y1 = checkerboard_pixmap_height - 1,
+        .type = (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_external),
+        .transparent = SR_PIXEL_MAGENTA,
     };
     static sr_3d_material_t checkerboard_texture = {
-        { SR_FLOAT_TO_FIXED(0.2), SR_FLOAT_TO_FIXED(0.2), SR_FLOAT_TO_FIXED(0.2) },
-        { SR_FLOAT_TO_FIXED(0.8), SR_FLOAT_TO_FIXED(0.8), SR_FLOAT_TO_FIXED(0.8) },
-        { SR_FLOAT_TO_FIXED(0.0), SR_FLOAT_TO_FIXED(0.0), SR_FLOAT_TO_FIXED(0.0) },
-        SR_FLOAT_TO_FIXED(80),
-        SR_FIXED_1,
-        &checkerboard_backbuffer,
-        0,
-        0,
-        0,
-        SR_3D_SHADE_SMOOTH,
-        SR_3D_CULL_BACK,
-        SR_3D_PERSPECTIVE_CORRECT
+        .ambient = { SR_FLOAT_TO_FIXED(0.2), SR_FLOAT_TO_FIXED(0.2), SR_FLOAT_TO_FIXED(0.2) },
+        .diffuse = { SR_FLOAT_TO_FIXED(0.8), SR_FLOAT_TO_FIXED(0.8), SR_FLOAT_TO_FIXED(0.8) },
+        .specular = { SR_FLOAT_TO_FIXED(0.0), SR_FLOAT_TO_FIXED(0.0), SR_FLOAT_TO_FIXED(0.0) },
+        .shininess = SR_FLOAT_TO_FIXED(80),
+        .alpha = SR_FIXED_1,
+        .diffuse_map = &checkerboard_backbuffer,
+        .depth_mode = 0,
+        .texture_blend = SR_3D_TEXTURE_MODULATE,
+        .texture_wrap = 0,
+        .shading = SR_3D_SHADE_SMOOTH,
+        .culling = SR_3D_CULL_BACK,
+        .perspective = SR_3D_PERSPECTIVE_CORRECT,
     };
     static const sr_fixed_t positions[] PROGMEM = {
         -SR_FIXED_1,  SR_FIXED_1, -SR_FIXED_1,
@@ -89,17 +84,21 @@ const sr_3d_mesh_t* cube_mesh(void)
         4,
     };
     static const sr_3d_submesh_t submeshes[] PROGMEM = {
-        { strips, sizeof(strips) / sizeof(strips[0]), strip_lengths, sizeof(strip_lengths) / sizeof(strip_lengths[0]), &checkerboard_texture },
+        {
+            .strips = strips, .strips_count = sizeof(strips) / sizeof(strips[0]),
+            .strip_lengths = strip_lengths, .strip_lengths_count = sizeof(strip_lengths) / sizeof(strip_lengths[0]),
+            .material = &checkerboard_texture,
+        },
     };
     static const sr_3d_mesh_t cube PROGMEM = {
-        positions, sizeof(positions) / sizeof(positions[0]),
-        normals, sizeof(normals) / sizeof(normals[0]),
-        texcoords0, sizeof(texcoords0) / sizeof(texcoords0[0]),
-        SR_FIXED_1,
-        colors, sizeof(colors) / sizeof(colors[0]),
-        submeshes, sizeof(submeshes) / sizeof(submeshes[0]),
-        { SR_FLOAT_TO_FIXED(0), SR_FLOAT_TO_FIXED(0), SR_FLOAT_TO_FIXED(0) },
-        { SR_FLOAT_TO_FIXED(1), SR_FLOAT_TO_FIXED(1), SR_FLOAT_TO_FIXED(1) },
+        .positions = positions, .position_count = sizeof(positions) / sizeof(positions[0]),
+        .normals = normals, .normal_count = sizeof(normals) / sizeof(normals[0]),
+        .texcoords0 = texcoords0, .texcoords0_count = sizeof(texcoords0) / sizeof(texcoords0[0]),
+        .texcoords0_scale = SR_FIXED_1,
+        .colors = colors, .colors_count = sizeof(colors) / sizeof(colors[0]),
+        .submeshes = submeshes, .submeshes_count = sizeof(submeshes) / sizeof(submeshes[0]),
+        .bounds_centre = { SR_FLOAT_TO_FIXED(0), SR_FLOAT_TO_FIXED(0), SR_FLOAT_TO_FIXED(0) },
+        .bounds_extents = { SR_FLOAT_TO_FIXED(1), SR_FLOAT_TO_FIXED(1), SR_FLOAT_TO_FIXED(1) },
     };
     return &cube;
 }

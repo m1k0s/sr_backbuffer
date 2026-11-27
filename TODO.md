@@ -25,7 +25,7 @@ Legal and history:
 API (changes after 1.0 would break users):
 
 - **DONE** Prefix the 3D library's names: `mesh_3d.h` is `lib/sr_3d/sr_3d.h`, and every name in it, private ones too (as `sr_backbuffer.h`'s are), starts `sr_3d_` or `SR_3D_`, so it can't clash with users' code or with `sr_backbuffer.h`'s `sr_`. `render_mesh` is `sr_3d_draw_mesh`, `perspective_projection_t` `sr_3d_perspective_t`, `SR_NORMALIZED_FLOAT_TO_UINT16` `SR_3D_FLOAT_TO_TEXCOORD`; `SR_FIXED_DOT3` is private.
-- **TODO** Have the exporter write designated initialisers: with positional ones every field added to `sr_3d_material_t` or `sr_3d_mesh_t` breaks every exported mesh (as texture wrapping did).
+- **DONE** The exporter writes designated initialisers (materials, submeshes, the mesh and its textures' `sr_backbuffer_t`, which names only the fields an app sets), so a field added to a structure breaks no exported mesh; the generated meshes and the tests' materials and pixmaps are converted. Strip vertices (`sr_3d_vertex_t`) stay positional: four indices a vertex, in every strip.
 - **DONE** Settle the changes to existing structures before 1.0: the camera's world transform, `light_t`'s colour and transform, culling and perspective correction at run time (see the 3D pipeline section). Additions that change no existing structure can wait.
 - **TODO** Settle how `sr_draw_image` offers bilinear sampling (see the shading section), the one change to an existing structure left.
 - **TODO** Version macros (semantic versioning).

@@ -2810,35 +2810,35 @@ const sr_3d_mesh_t* utah_teapot_mesh(void)
         206,
     };
     static const sr_3d_material_t defaultmat PROGMEM = {
-        { SR_FLOAT_TO_FIXED(0.2), SR_FLOAT_TO_FIXED(0.2), SR_FLOAT_TO_FIXED(0.2) },
-        { SR_FLOAT_TO_FIXED(0.8), SR_FLOAT_TO_FIXED(0.8), SR_FLOAT_TO_FIXED(0.8) },
-        { SR_FLOAT_TO_FIXED(0), SR_FLOAT_TO_FIXED(0), SR_FLOAT_TO_FIXED(0) },
-        SR_FLOAT_TO_FIXED(0),
-        SR_FLOAT_TO_FIXED(1),
-        NULL,
-        0,
-        0,
-        0,
-        SR_3D_SHADE_SMOOTH,
-        SR_3D_CULL_BACK,
-        SR_3D_PERSPECTIVE_AFFINE,
+        .ambient = { SR_FLOAT_TO_FIXED(0.2), SR_FLOAT_TO_FIXED(0.2), SR_FLOAT_TO_FIXED(0.2) },
+        .diffuse = { SR_FLOAT_TO_FIXED(0.8), SR_FLOAT_TO_FIXED(0.8), SR_FLOAT_TO_FIXED(0.8) },
+        .specular = { SR_FLOAT_TO_FIXED(0), SR_FLOAT_TO_FIXED(0), SR_FLOAT_TO_FIXED(0) },
+        .shininess = SR_FLOAT_TO_FIXED(0),
+        .alpha = SR_FLOAT_TO_FIXED(1),
+        .diffuse_map = NULL,
+        .depth_mode = 0,
+        .texture_blend = SR_3D_TEXTURE_MODULATE,
+        .texture_wrap = 0,
+        .shading = SR_3D_SHADE_SMOOTH,
+        .culling = SR_3D_CULL_BACK,
+        .perspective = SR_3D_PERSPECTIVE_AFFINE,
     };
     static const sr_3d_submesh_t submeshes[] PROGMEM = {
         {
-            defaultmat_strips, sizeof(defaultmat_strips) / sizeof(*defaultmat_strips),
-            defaultmat_strip_lengths, sizeof(defaultmat_strip_lengths) / sizeof(*defaultmat_strip_lengths),
-            &defaultmat,
+            .strips = defaultmat_strips, .strips_count = sizeof(defaultmat_strips) / sizeof(*defaultmat_strips),
+            .strip_lengths = defaultmat_strip_lengths, .strip_lengths_count = sizeof(defaultmat_strip_lengths) / sizeof(*defaultmat_strip_lengths),
+            .material = &defaultmat,
         },
     };
     static const sr_3d_mesh_t utah_teapot PROGMEM = {
-        positions, sizeof(positions) / sizeof(*positions),
-        normals, sizeof(normals) / sizeof(*normals),
-        texcoords, sizeof(texcoords) / sizeof(*texcoords),
-        SR_FIXED_1,
-        colors, sizeof(colors) / sizeof(*colors),
-        submeshes, sizeof(submeshes) / sizeof(*submeshes),
-        { SR_FLOAT_TO_FIXED(-0.217041015625), SR_FLOAT_TO_FIXED(1.574951171875), SR_FLOAT_TO_FIXED(0) },
-        { SR_FLOAT_TO_FIXED(3.217041015625), SR_FLOAT_TO_FIXED(1.574951171875), SR_FLOAT_TO_FIXED(2) },
+        .positions = positions, .position_count = sizeof(positions) / sizeof(*positions),
+        .normals = normals, .normal_count = sizeof(normals) / sizeof(*normals),
+        .texcoords0 = texcoords, .texcoords0_count = sizeof(texcoords) / sizeof(*texcoords),
+        .texcoords0_scale = SR_FIXED_1,
+        .colors = colors, .colors_count = sizeof(colors) / sizeof(*colors),
+        .submeshes = submeshes, .submeshes_count = sizeof(submeshes) / sizeof(*submeshes),
+        .bounds_centre = { SR_FLOAT_TO_FIXED(-0.217041015625), SR_FLOAT_TO_FIXED(1.574951171875), SR_FLOAT_TO_FIXED(0) },
+        .bounds_extents = { SR_FLOAT_TO_FIXED(3.217041015625), SR_FLOAT_TO_FIXED(1.574951171875), SR_FLOAT_TO_FIXED(2) },
     };
     return &utah_teapot;
 }

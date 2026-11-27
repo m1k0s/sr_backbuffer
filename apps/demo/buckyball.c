@@ -4,18 +4,18 @@
 const sr_3d_mesh_t* buckyball_mesh(void)
 {
     static sr_3d_material_t gold = {
-        { SR_FLOAT_TO_FIXED(0.329412), SR_FLOAT_TO_FIXED(0.223529), SR_FLOAT_TO_FIXED(0.027451) },
-        { SR_FLOAT_TO_FIXED(0.780392), SR_FLOAT_TO_FIXED(0.568627), SR_FLOAT_TO_FIXED(0.113725) },
-        { SR_FLOAT_TO_FIXED(0.992157), SR_FLOAT_TO_FIXED(0.941176), SR_FLOAT_TO_FIXED(0.807843) },
-        SR_FLOAT_TO_FIXED(80),
-        SR_FIXED_1,
-        NULL,
-        0,
-        0,
-        0,
-        SR_3D_SHADE_SMOOTH,
-        SR_3D_CULL_BACK,
-        SR_3D_PERSPECTIVE_AFFINE
+        .ambient = { SR_FLOAT_TO_FIXED(0.329412), SR_FLOAT_TO_FIXED(0.223529), SR_FLOAT_TO_FIXED(0.027451) },
+        .diffuse = { SR_FLOAT_TO_FIXED(0.780392), SR_FLOAT_TO_FIXED(0.568627), SR_FLOAT_TO_FIXED(0.113725) },
+        .specular = { SR_FLOAT_TO_FIXED(0.992157), SR_FLOAT_TO_FIXED(0.941176), SR_FLOAT_TO_FIXED(0.807843) },
+        .shininess = SR_FLOAT_TO_FIXED(80),
+        .alpha = SR_FIXED_1,
+        .diffuse_map = NULL,
+        .depth_mode = 0,
+        .texture_blend = SR_3D_TEXTURE_MODULATE,
+        .texture_wrap = 0,
+        .shading = SR_3D_SHADE_SMOOTH,
+        .culling = SR_3D_CULL_BACK,
+        .perspective = SR_3D_PERSPECTIVE_AFFINE,
     };
     static const sr_fixed_t positions[] PROGMEM = {
         SR_FLOAT_TO_FIXED( 0.3540400), SR_FLOAT_TO_FIXED( 0.000000), SR_FLOAT_TO_FIXED( 0.956759),
@@ -188,17 +188,21 @@ const sr_3d_mesh_t* buckyball_mesh(void)
         6,
     };
     static const sr_3d_submesh_t submeshes[] PROGMEM = {
-        { strips, sizeof(strips) / sizeof(strips[0]), strip_lengths, sizeof(strip_lengths) / sizeof(strip_lengths[0]), &gold },
+        {
+            .strips = strips, .strips_count = sizeof(strips) / sizeof(strips[0]),
+            .strip_lengths = strip_lengths, .strip_lengths_count = sizeof(strip_lengths) / sizeof(strip_lengths[0]),
+            .material = &gold,
+        },
     };
     static const sr_3d_mesh_t buckyball PROGMEM = {
-        positions, sizeof(positions) / sizeof(positions[0]),
-        normals, sizeof(normals) / sizeof(normals[0]),
-        texcoords0, sizeof(texcoords0) / sizeof(texcoords0[0]),
-        SR_FIXED_1,
-        colors, sizeof(colors) / sizeof(colors[0]),
-        submeshes, sizeof(submeshes) / sizeof(submeshes[0]),
-        { SR_FLOAT_TO_FIXED(0), SR_FLOAT_TO_FIXED(0), SR_FLOAT_TO_FIXED(0) },
-        { SR_FLOAT_TO_FIXED(0.983642578125), SR_FLOAT_TO_FIXED(1), SR_FLOAT_TO_FIXED(0.95654296875) },
+        .positions = positions, .position_count = sizeof(positions) / sizeof(positions[0]),
+        .normals = normals, .normal_count = sizeof(normals) / sizeof(normals[0]),
+        .texcoords0 = texcoords0, .texcoords0_count = sizeof(texcoords0) / sizeof(texcoords0[0]),
+        .texcoords0_scale = SR_FIXED_1,
+        .colors = colors, .colors_count = sizeof(colors) / sizeof(colors[0]),
+        .submeshes = submeshes, .submeshes_count = sizeof(submeshes) / sizeof(submeshes[0]),
+        .bounds_centre = { SR_FLOAT_TO_FIXED(0), SR_FLOAT_TO_FIXED(0), SR_FLOAT_TO_FIXED(0) },
+        .bounds_extents = { SR_FLOAT_TO_FIXED(0.983642578125), SR_FLOAT_TO_FIXED(1), SR_FLOAT_TO_FIXED(0.95654296875) },
     };
     return &buckyball;
 }

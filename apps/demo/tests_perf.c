@@ -498,18 +498,16 @@ static void perf_geometry(sr_backbuffer_t* backbuffer, const char* name, bool te
     const sr_fixed_t ambient = SR_FLOAT_TO_FIXED(0.4f);
     const sr_fixed_t shine = specular ? SR_FLOAT_TO_FIXED(0.5f) : 0;
     sr_3d_material_t material = {
-        { ambient, ambient, ambient },
-        { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 },
-        { shine, shine, shine },
-        SR_INT32_TO_FIXED(32),
-        SR_FIXED_1,
-        textured ? perf_grid_texture : NULL,
-        0,
-        lit ? SR_3D_TEXTURE_MODULATE : SR_3D_TEXTURE_REPLACE,
-        0,
-        flat ? SR_3D_SHADE_FLAT : SR_3D_SHADE_SMOOTH,
-        SR_3D_CULL_BACK,
-        SR_3D_PERSPECTIVE_AFFINE
+        .ambient = { ambient, ambient, ambient },
+        .diffuse = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 },
+        .specular = { shine, shine, shine },
+        .shininess = SR_INT32_TO_FIXED(32),
+        .alpha = SR_FIXED_1,
+        .diffuse_map = textured ? perf_grid_texture : NULL,
+        .texture_blend = lit ? SR_3D_TEXTURE_MODULATE : SR_3D_TEXTURE_REPLACE,
+        .shading = flat ? SR_3D_SHADE_FLAT : SR_3D_SHADE_SMOOTH,
+        .culling = SR_3D_CULL_BACK,
+        .perspective = SR_3D_PERSPECTIVE_AFFINE,
     };
     perf_grid_material = material;
 
