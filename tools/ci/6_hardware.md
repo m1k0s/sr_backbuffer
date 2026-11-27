@@ -9,19 +9,20 @@ its serial port, and flashes the normal build back.
 From a checkout, on its working tree, uncommitted:
 
 ```bash
-tools/ci.py --perf T-Display-S3-AMOLED-V1
+tools/ci.py --perf T-Display-S3-AMOLED-touch
 ```
 
 It pushes to `perf/<env>/<checkout>`, which starts `.github/workflows/perf.yml`, and prints the
-timings when the job ends: about 2 minutes on the AMOLED V1, 1 on the Waveshare V1 (whose banded
-display runs the Nuklear benchmarks only). Or in Gitea: **Actions → perf → Run workflow**, with a
+timings when the job ends, in about 2 minutes. Or in Gitea: **Actions → perf → Run workflow**, with a
 branch, the board's env and extra build flags (`-DINCLUDE_MAIN -DINCLUDE_CANVAS
 -DINCLUDE_OVERVIEW` for a heavier Nuklear UI). The timings are in the job's log and its artifact
 (`perf-<env>`), on the run's page.
 
-The boards on debian: `T-Display-S3-AMOLED-V1` and `Waveshare-S3-Touch-AMOLED-V1`. Any other env
-is refused before anything is flashed. Compare two runs of the same suite, as before; a board
-repeats to a fraction of a percent (the AMOLED V1's Nuklear demo: 1599.82 µs, then 1598.98).
+The boards on debian: `T-Display-S3-AMOLED-touch`, the one every timing in the notes was made
+on, and `T-Display-S3`; the AMOLED V1 and the Waveshare V1 are on the Mac, for running the app.
+Any other env is refused before anything is flashed. Compare two runs of the same suite on the
+same board, as before: a board repeats to a fraction of a percent (the AMOLED V1's Nuklear
+demo: 1599.82 µs, then 1598.98), but two boards of one kind needn't agree (the touch's: 1554.10).
 
 `tools/perf.py <env>` is the reading half alone, for a board flashed with a perf build by hand,
 on the Mac too: it finds the board by its serial number in `platformio_local.ini` and opens the

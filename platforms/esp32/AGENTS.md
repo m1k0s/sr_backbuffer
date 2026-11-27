@@ -22,8 +22,8 @@ and `lib/lcd_display`. A panel's pins are in its driver, written for one board's
 
 ## Measuring performance
 
-`tools/ci.py --perf <env>` does all of this on a board plugged into debian (the AMOLED V1 and
-the Waveshare V1; `tools/ci/6_hardware.md`). By hand: flash a perf build
+`tools/ci.py --perf <env>` does all of this on a board plugged into debian (the AMOLED touch and
+the T-Display; `tools/ci/6_hardware.md`). By hand: flash a perf build
 (`PLATFORMIO_BUILD_FLAGS=-DTEST_PERF=1 ~/.platformio/penv/bin/pio run -e <env> -t upload`; add
 `-DINCLUDE_MAIN -DINCLUDE_CANVAS -DINCLUDE_OVERVIEW` for a heavier Nuklear UI) and read the
 lines between `perf: begin` and `perf: end` off the USB serial port (`tools/perf.py <env>`); the

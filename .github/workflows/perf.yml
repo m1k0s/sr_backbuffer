@@ -14,7 +14,7 @@ on:
       env:
         description: The board's env
         type: choice
-        options: [T-Display-S3-AMOLED-V1, Waveshare-S3-Touch-AMOLED-V1]
+        options: [T-Display-S3-AMOLED-touch, T-Display-S3]
       flags:
         description: Extra build flags, e.g. -DINCLUDE_MAIN -DINCLUDE_CANVAS -DINCLUDE_OVERVIEW
         default: ''
