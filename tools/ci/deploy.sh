@@ -1,5 +1,6 @@
 #!/bin/bash
-# Copies compose.yaml to ~/gitea on debian and starts (or updates) what it describes there:
+# Copies compose.yaml and runner.yaml to ~/gitea on debian and starts (or updates) what they
+# describe there:
 #
 #   tools/ci/deploy.sh
 #
@@ -8,6 +9,6 @@
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 host=${CI_HOST:-debian.local}
-ssh -o BatchMode=yes "$host" 'mkdir -p gitea/data'
-rsync -a "$here/compose.yaml" "$host:gitea/compose.yaml"
+ssh -o BatchMode=yes "$host" 'mkdir -p gitea/data gitea/runner'
+rsync -a "$here/compose.yaml" "$here/runner.yaml" "$host:gitea/"
 ssh -o BatchMode=yes "$host" 'cd gitea && docker compose up -d && docker compose ps'

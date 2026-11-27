@@ -5,6 +5,8 @@ The local origin and CI server: Gitea in Docker on debian.local (`compose.yaml`,
 
 - The user owns its accounts and credentials: the admin account, SSH keys, API and runner
   tokens. Never create an account, or put a token in a file, a command line or a URL.
+- A job's log is on Gitea's page for its run, and on debian as
+  `~/gitea/data/gitea/actions_log/<owner>/<repo>/<nn>/<task>.log.zst` (`zstd -dc`) once it ends.
 - Its data is `~/gitea/data` on debian, nowhere else: don't move it onto a network share
   (SQLite over NFS can corrupt). Upgrade by changing an image's version and deploying again.
 - Docker shares debian's firewall with libvirt: after a change to Docker's networking, check

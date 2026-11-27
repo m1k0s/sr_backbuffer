@@ -1,0 +1,24 @@
+# The debian runner's configuration (act_runner 0.6.1; `act_runner generate-config` lists every
+# setting): compose.yaml mounts it into the runner's container. Each job runs in a container of
+# its own, from the image its label names, on the compose project's network.
+log:
+  level: info
+runner:
+  file: .runner
+  # Jobs at once: each is a container, so ESP32 builds don't meet the shared-package race
+  # (platforms/esp32/AGENTS.md).
+  capacity: 2
+  timeout: 3h
+  labels:
+    - "ubuntu-latest:docker://docker.gitea.com/runner-images:ubuntu-latest"
+cache:
+  # The runner's own cache server, for actions/cache; jobs reach it over the network below.
+  enabled: true
+  dir: /data/cache
+container:
+  network: gitea_default
+  # The checkout URL is Gitea's ROOT_URL, http://debian.local:3000: map that name to the host,
+  # as containers don't resolve .local names.
+  options: --add-host=debian.local:host-gateway
+  # An image is pulled when missing; deploy again to update one.
+  force_pull: false

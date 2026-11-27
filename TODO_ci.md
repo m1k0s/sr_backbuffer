@@ -58,8 +58,9 @@ needs no credential) and fails if both moved; until then the user does it by han
 1. Gitea up (`tools/ci/compose.yaml`), a `sr_backbuffer` repository, the Mac's checkouts with
    a `local` remote over SSH. (User: Docker on debian, the admin account, the Mac's SSH key, the
    API token sessions use, kept out of the repository.) Then the nightly dump.
-2. Debian runner, `ubuntu-latest:docker://…` and `esp32-hw:host`: Linux, regression, coverage,
-   every ESP32 env and codegen. (User: registration tokens.)
+2. Debian runner (`tools/ci/runner.yaml`): `ubuntu-latest` jobs in containers run Linux,
+   regression, coverage, every ESP32 env and codegen. `esp32-hw:host`, for the boards, comes
+   with step 6.
 3. `tools/ci.sh`: push the working tree to `wip/<worktree>`, wait for the run through the API,
    print each job's result and a failing job's log tail; exit status for the whole.
 4. Windows VM runner, `windows-latest:host`: Node.js on the host for `actions/checkout`; check
