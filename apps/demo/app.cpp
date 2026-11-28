@@ -1,3 +1,4 @@
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -239,6 +240,26 @@ static void render_counters_3d(sr_backbuffer_t* backbuffer, const sr_font_t* fon
 #endif
 
 const sr_font_t* font = proggy_clean_8pt_7b();
+
+// A line of the overlay in the top right corner (SHOW_FPS, SHOW_MEMORY), formatted and measured
+// only when what it shows changes, not every frame.
+typedef struct
+{
+    char text[24];
+    uint32_t length;
+    int16_t w;
+    int16_t h;
+} overlay_line_t;
+
+static void overlay_line_format(overlay_line_t* line, const char* format, ...)
+{
+    va_list args;
+    va_start(args, format);
+    const int length = vsnprintf(line->text, sizeof(line->text), format, args);
+    va_end(args);
+    line->length = length < 0 ? 0 : (uint32_t)length < sizeof(line->text) ? (uint32_t)length : (uint32_t)sizeof(line->text) - 1;
+    sr_font_text_size(font, line->length, line->text, &line->w, &line->h);
+}
 const sr_display_rotation_t display_rotation = (sr_display_rotation_t)DISPLAY_ROTATION;
 // The colour around the scissor (see set_frame_scissor).
 static const sr_pixel_t border_color = sr_pack_pixel(20, 24, 24);
@@ -768,37 +789,54 @@ static void render(const state_t* state, uint32_t delta_ms)
     }
 
     {
-        // What SHOW_FPS and SHOW_MEMORY show, a line each.
-        char lines[2][24];
+        // What SHOW_FPS and SHOW_MEMORY show, a line each, formatted again when it changes.
+        static overlay_line_t fps_line;
+        static int32_t fps_shown = -1;
+        static char rotation_shown = 0;
+        static overlay_line_t memory_line;
+        static uint32_t memory_shown_ms = UINT32_MAX;
+        const overlay_line_t* lines[2];
         uint32_t line_count = 0;
         if (SHOW_FPS)
         {
-            snprintf(lines[line_count++], sizeof(lines[0]), "%c %4d", state->rotation == rotation_state_auto ? 'A' : state->rotation == rotation_state_manual ? 'M' : ' ', (int)(state->fps + 0.5f));
+            const int32_t fps = (int32_t)(state->fps + 0.5f);
+            const char rotation = state->rotation == rotation_state_auto ? 'A' : state->rotation == rotation_state_manual ? 'M' : ' ';
+            if (fps != fps_shown || rotation != rotation_shown)
+            {
+                overlay_line_format(&fps_line, "%c %4d", rotation, (int)fps);
+                fps_shown = fps;
+                rotation_shown = rotation;
+            }
+            lines[line_count++] = &fps_line;
         }
         if (SHOW_MEMORY && state->resident > 0)
         {
-            const bool megabytes = state->resident_peak >= 10u * 1024u * 1024u;
-            const uint32_t shift = megabytes ? 20 : 10;
-            snprintf(lines[line_count++], sizeof(lines[0]), "%u/%u%c", (unsigned)(state->resident >> shift), (unsigned)(state->resident_peak >> shift), megabytes ? 'M' : 'K');
+            if (state->memory_ms != memory_shown_ms)
+            {
+                const bool megabytes = state->resident_peak >= 10u * 1024u * 1024u;
+                const uint32_t shift = megabytes ? 20 : 10;
+                overlay_line_format(&memory_line, "%u/%u%c", (unsigned)(state->resident >> shift), (unsigned)(state->resident_peak >> shift), megabytes ? 'M' : 'K');
+                memory_shown_ms = state->memory_ms;
+            }
+            lines[line_count++] = &memory_line;
         }
         if (line_count > 0)
         {
-            int16_t line_w[2];
-            int16_t line_h = 0;
             int32_t w = 0;
             for (uint32_t i = 0; i < line_count; ++i)
             {
-                sr_font_text_size(font, (uint32_t)strlen(lines[i]), lines[i], &line_w[i], &line_h);
-                if (line_w[i] > w) { w = line_w[i]; }
+                if (lines[i]->w > w) { w = lines[i]->w; }
             }
+            const int32_t h = lines[0]->h;
             // In the scissor's top right corner, each line right aligned, on a black box so that
             // they can be read over the scene (as the 3D counters are).
             const int32_t x = backbuffer->scissor_x1 + 1 - w - 4;
             const int32_t y = backbuffer->scissor_y0;
-            sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, (int16_t)x, (int16_t)y, (int16_t)(w + 4), (int16_t)(line_h * (int32_t)line_count + 2), SR_PIXEL_BLACK);
+            sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, (int16_t)x, (int16_t)y, (int16_t)(w + 4), (int16_t)(h * (int32_t)line_count + 2), SR_PIXEL_BLACK);
             for (uint32_t i = 0; i < line_count; ++i)
             {
-                sr_draw_text(backbuffer, SR_CLIP_CHECKED_NONE, (uint32_t)strlen(lines[i]), lines[i], (int16_t)(x + 2 + w - line_w[i]), (int16_t)(y + 1 + line_h * (int32_t)i + font->baseline), line_w[i], line_h, font, SR_PIXEL_YELLOW);
+                const overlay_line_t* line = lines[i];
+                sr_draw_text(backbuffer, SR_CLIP_CHECKED_NONE, line->length, line->text, (int16_t)(x + 2 + w - line->w), (int16_t)(y + 1 + h * (int32_t)i + font->baseline), line->w, line->h, font, SR_PIXEL_YELLOW);
             }
         }
     }
