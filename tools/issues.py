@@ -5,12 +5,15 @@
 #   tools/issues.py show N
 #   tools/issues.py new TITLE [-l LABEL ...] [-m MILESTONE]     the body from stdin
 #   tools/issues.py comment N                                   the comment from stdin
-#   tools/issues.py close N [-l LABEL ...]                      a comment from stdin, if any
+#   tools/issues.py close N [-l LABEL ...]                      the comment from stdin
 #   tools/issues.py labels
+#
+# The text from stdin is required, and must start arriving within a second: an agent's shell
+# gives a pipe that never closes, which would otherwise block forever.
 #
 # The repository is the `local` remote's. Writes with the token in the macOS keychain's item
 # gitea-local-issues, or GITEA_TOKEN. CI_URL is Gitea's web, http://debian.local:3000 by default.
-import argparse, json, os, re, subprocess, sys, urllib.error, urllib.parse, urllib.request
+import argparse, json, os, re, select, subprocess, sys, urllib.error, urllib.parse, urllib.request
 
 web = os.environ.get('CI_URL', 'http://debian.local:3000')
 
@@ -62,9 +65,11 @@ def milestone_id(name):
     return found[0]
 
 
-def stdin_text(required):
-    text = '' if sys.stdin.isatty() else sys.stdin.read().strip()
-    if required and not text:
+def stdin_text():
+    text = ''
+    if not sys.stdin.isatty() and select.select([sys.stdin], [], [], 1)[0]:
+        text = sys.stdin.read().strip()
+    if not text:
         sys.exit('issues.py: the text comes from stdin')
     return text
 
@@ -119,17 +124,15 @@ elif args.command == 'show':
     for comment in pages(f'issues/{args.number}/comments?'):
         print(f'\n--- {comment["created_at"][:10]}\n{comment["body"]}')
 elif args.command == 'new':
-    fields = {'title': args.title, 'body': stdin_text(False), 'labels': label_ids(args.label)}
+    fields = {'title': args.title, 'body': stdin_text(), 'labels': label_ids(args.label)}
     if args.milestone:
         fields['milestone'] = milestone_id(args.milestone)
     issue = call('POST', 'issues', fields)
     print(f'#{issue["number"]} {issue["html_url"]}')
 elif args.command == 'comment':
-    call('POST', f'issues/{args.number}/comments', {'body': stdin_text(True)})
+    call('POST', f'issues/{args.number}/comments', {'body': stdin_text()})
 elif args.command == 'close':
-    text = stdin_text(False)
-    if text:
-        call('POST', f'issues/{args.number}/comments', {'body': text})
+    call('POST', f'issues/{args.number}/comments', {'body': stdin_text()})
     if args.label:
         call('POST', f'issues/{args.number}/labels', {'labels': label_ids(args.label)})
     call('PATCH', f'issues/{args.number}', {'state': 'closed'})
