@@ -720,6 +720,18 @@ static void perf_op_frame_3d_scene(sr_backbuffer_t* backbuffer, uint16_t i)
     sr_display_present(perf_display);
 }
 
+// A presented frame of test_3d_scene drawn as the app draws it (two bands per thread, on all
+// threads), which a banded display times too: it draws what was recorded as it presents it.
+static void perf_3d_scene_frames(sr_backbuffer_t* backbuffer)
+{
+    perf_bands = (uint16_t)(platform_thread_count() * 2);
+    perf_run_parallel = &platform_run_parallel;
+    perf_run(backbuffer, "frame test_3d_scene, presented, on all threads", &perf_op_frame_3d_scene, 1);
+    sr_display_wait(perf_display);
+    perf_bands = 1;
+    perf_run_parallel = NULL;
+}
+
 // test_3d_scene drawn in bands on all the platform's threads, with a few band counts, then
 // its prepare with the app's bands (two per thread) and a presented frame of it drawn as the
 // app draws it.
@@ -738,10 +750,7 @@ static void perf_3d_scene_threads(sr_backbuffer_t* backbuffer)
     perf_bands = (uint16_t)(threads * 2);
     perf_run(backbuffer, "scene test_3d_scene prepare, on all threads", &perf_op_3d_scene_prepare_banded, 1);
     perf_run(backbuffer, "sr_display_present + 3d scene prepare, on all threads", &perf_op_present_overlapped_threads, 1);
-    perf_run(backbuffer, "frame test_3d_scene, presented, on all threads", &perf_op_frame_3d_scene, 1);
-    sr_display_wait(perf_display);
-    perf_bands = 1;
-    perf_run_parallel = NULL;
+    perf_3d_scene_frames(backbuffer);
 }
 
 // Many instances, most of them out of view: PERF_CRATES x PERF_CRATES cubes on a grid around
@@ -1170,8 +1179,11 @@ void test_perf(sr_display_t* display, sr_backbuffer_t* bitmap, sr_backbuffer_t* 
     if (sr_backbuffer_is_recording(backbuffer))
     {
         // A banded display records what is drawn and draws it when it presents it, so the
-        // ops below would time recording. Only the Nuklear ops present what they draw.
-        perf_log("perf: begin %dx%d banded, %d-row bands: Nuklear only\n", (int)backbuffer->width, (int)backbuffer->height, (int)display->band_rows);
+        // ops below would time recording. Only those that present what they draw run: a frame
+        // of test_3d_scene and the Nuklear ops.
+        perf_log("perf: begin %dx%d banded, %d-row bands: 3D scene frame and Nuklear only\n", (int)backbuffer->width, (int)backbuffer->height, (int)display->band_rows);
+        sr_maths_trig(SR_INT32_TO_FIXED(30), &perf_sina, &perf_cosa);
+        perf_3d_scene_frames(backbuffer);
         perf_nuklear_suite(backbuffer);
         perf_log_stacks();
         perf_log("perf: end\n");
