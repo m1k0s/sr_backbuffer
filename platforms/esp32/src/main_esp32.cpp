@@ -81,8 +81,8 @@ static bool pool_start(void)
     if (pool.start == NULL) { pool.start = xSemaphoreCreateBinary(); }
     if (pool.done == NULL) { pool.done = xSemaphoreCreateBinary(); }
     if (pool.start == NULL || pool.done == NULL) { return false; }
-    // On the core the app's loop isn't on, at its priority. The deepest drawing path needs
-    // about 3 KB of stack.
+    // On the core the app's loop isn't on, at its priority. The deepest jobs (the 3D scene's
+    // and the perf suite's) use about 3.3 KB of stack.
     const BaseType_t core = xPortGetCoreID() == 0 ? 1 : 0;
     return xTaskCreatePinnedToCore(&pool_worker, "sr_worker", 8192, NULL, uxTaskPriorityGet(NULL), &pool.worker, core) == pdPASS;
 }
