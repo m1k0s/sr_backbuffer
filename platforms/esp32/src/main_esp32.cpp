@@ -21,6 +21,18 @@
 #define REPORT_STACK 0
 #endif
 
+// 1 to print internal DMA capable RAM (what the frame buffer or band pixmaps come out of, and
+// IRAM code shrinks) every 2 seconds, before and after the display was created and now, as
+// "memory: internal DMA before display free N largest N, after free N largest N, now free N
+// largest N". It can also be set from the build flags (tools/board.py ENV --flags
+// "-DREPORT_MEMORY=1" --grep '^memory:').
+#ifndef REPORT_MEMORY
+#define REPORT_MEMORY 0
+#endif
+#if REPORT_MEMORY
+#include <esp_heap_caps.h>
+#endif
+
 uint32_t platform_millis(void)
 {
     return millis();
@@ -328,6 +340,30 @@ static void poll_touch(void)
 }
 #endif
 
+#if REPORT_MEMORY
+// Internal DMA capable RAM before the display took any, and after it (setup).
+static size_t memory_before_display_free = 0;
+static size_t memory_before_display_largest = 0;
+static size_t memory_after_display_free = 0;
+static size_t memory_after_display_largest = 0;
+
+// Internal DMA capable RAM, before and after the display and now, every 2 seconds
+// (REPORT_MEMORY).
+static void report_memory(void)
+{
+    static uint32_t last = 0;
+    if (last != 0 && millis() - last < 2000) { return; }
+    last = millis();
+    const uint32_t caps = MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL;
+    char line[160];
+    snprintf(line, sizeof(line), "memory: internal DMA before display free %u largest %u, after free %u largest %u, now free %u largest %u\n",
+        (unsigned)memory_before_display_free, (unsigned)memory_before_display_largest,
+        (unsigned)memory_after_display_free, (unsigned)memory_after_display_largest,
+        (unsigned)heap_caps_get_free_size(caps), (unsigned)heap_caps_get_largest_free_block(caps));
+    platform_log(line);
+}
+#endif
+
 void setup()
 {
     loop_task = xTaskGetCurrentTaskHandle();
@@ -354,9 +390,17 @@ void setup()
     config.allocator = { { NULL }, &default_allocate, &default_free };
     app_configure(&config);
 
+#if REPORT_MEMORY
+    memory_before_display_free = heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    memory_before_display_largest = heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+#endif
     sr_display_t* display = lcd_display_create(config.rotation, config.allocator);
     assert(display != NULL);
     panel_display = display;
+#if REPORT_MEMORY
+    memory_after_display_free = heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    memory_after_display_largest = heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+#endif
     // Straight after the frame buffer (see pool).
     if (portNUM_PROCESSORS > 1 && !pool_start())
     {
@@ -423,5 +467,8 @@ void loop()
     app_frame();
 #if REPORT_STACK
     report_stack();
+#endif
+#if REPORT_MEMORY
+    report_memory();
 #endif
 }
