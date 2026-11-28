@@ -42,7 +42,8 @@ gives a pipe that never closes, which would otherwise block forever. Label names
 An edit keeps the body it replaces in a comment, so the comments have every version; each OLD
 must appear in the body exactly once. Adding a status/* label moves the issue's card on each
 project board it is on to the column of the same name (status/in_progress: "In progress"); an
-issue not on a board stays off it. Closing an issue takes its card off every board.
+issue not on a board stays off it. Closing an issue drops its status label and takes its card
+off every board.
 
 The repository is the `local` remote's. Writes with the token in the macOS keychain's item
 gitea-local-issues, or GITEA_TOKEN. CI_URL is Gitea's web, http://debian.local:3000 by default.
@@ -210,6 +211,10 @@ elif args.command == 'close':
     if args.label:
         call('POST', f'issues/{args.number}/labels', {'labels': label_ids(args.label)})
     issue = call('PATCH', f'issues/{args.number}', {'state': 'closed'})
+    # Closed means done, so a closed issue has no status.
+    for label in [l for l in issue['labels'] if l['name'].lower().startswith('status/')]:
+        call('DELETE', f'issues/{args.number}/labels/{label["id"]}')
+        issue['labels'].remove(label)
     print(line(issue))
     # A closed issue leaves every board it is on: the API removes a card by its column, so find it.
     for project in issue.get('projects') or []:
