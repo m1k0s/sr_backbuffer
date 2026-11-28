@@ -6,7 +6,9 @@
 # (`Board-Args: --flags "-DREPORT_STACK=1" --grep '^stack:'`; --perf without one), or by hand
 # for a perf run (Actions, board, "Run workflow": the board's env and extra build flags). The
 # runner gives PIO (PlatformIO's pio) and SR_PLATFORMIO_LOCAL_INI (the boards' ports,
-# platformio_local.ini).
+# platformio_local.ini). Runs queue on the runner, which takes one job at a time (capacity: 1 in
+# tools/ci/runner-esp32.yaml): no concurrency group, which would cancel a waiting run when a
+# third arrives.
 name: board
 
 on:
@@ -21,10 +23,6 @@ on:
       flags:
         description: A perf run's extra build flags, e.g. -DINCLUDE_MAIN -DINCLUDE_CANVAS -DINCLUDE_OVERVIEW
         default: ''
-
-concurrency:
-  group: board
-  cancel-in-progress: false
 
 jobs:
   board:
