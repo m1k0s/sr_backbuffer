@@ -53,6 +53,9 @@ bytes; the largest free block is only a few KB more), and allocations up to 4 KB
 
 - The Arduino framework adds `-Os` after the build flags; `platformio.ini` removes it with
   `build_unflags`.
+- The framework's flags come after `build_flags` and turn eight warnings back from errors;
+  `werror.py` makes them errors again in our sources, but for `unused-function`. A `-Werror=`
+  in `build_flags` loses.
 - `tools/check/codegen.py` (after `pio run`; the local CI runs it) fails when a scanline's pixel
   loop in the timed env gets worse: no longer zero-overhead, or more instructions, stack
   accesses or calls. Time such a change on the device; `--update` records it once it is meant.
