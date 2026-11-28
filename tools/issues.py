@@ -6,7 +6,9 @@
   tools/issues.py new TITLE [-l LABEL ...] [-m MILESTONE]     the body from stdin
   tools/issues.py comment N                                   the comment from stdin
   tools/issues.py close N [-l LABEL ...]                      the comment from stdin
-  tools/issues.py label N [-a LABEL ...] [-r LABEL ...]       adds and removes labels
+  tools/issues.py label N [-a LABEL ...] [-r LABEL ...] [-m MILESTONE]
+                                                              adds and removes labels, and
+                                                              sets the milestone (none: clears)
   tools/issues.py retitle N TITLE                             renames an issue
   tools/issues.py edit N [-r OLD NEW ...]                     the body from stdin, or with
                                                               each OLD replaced by NEW
@@ -24,6 +26,7 @@ Examples:
   echo 'Done in abc1234.' | tools/issues.py close 263
   echo 'Not worth the code.' | tools/issues.py close 263 -l wontdo
   tools/issues.py label 263 -a optional -r esp32
+  tools/issues.py label 263 -m 1.0                            puts it on the 1.0 milestone
   tools/issues.py retitle 263 'Arcs: seams at multiples of 45 degrees'
   tools/issues.py edit 263 -r 'see the shading section' 'see #88'
   tools/issues.py edit 263 <<'EOF'                            the whole body rewritten
@@ -150,6 +153,7 @@ labelling = commands.add_parser('label')
 labelling.add_argument('number', type=int)
 labelling.add_argument('-a', '--add', action='append', default=[])
 labelling.add_argument('-r', '--remove', action='append', default=[])
+labelling.add_argument('-m', '--milestone')
 retitling = commands.add_parser('retitle')
 retitling.add_argument('number', type=int)
 retitling.add_argument('title')
@@ -202,12 +206,15 @@ elif args.command == 'close':
         call('POST', f'issues/{args.number}/labels', {'labels': label_ids(args.label)})
     print(line(call('PATCH', f'issues/{args.number}', {'state': 'closed'})))
 elif args.command == 'label':
-    if not args.add and not args.remove:
-        sys.exit('issues.py: label takes -a LABEL or -r LABEL')
+    if not args.add and not args.remove and args.milestone is None:
+        sys.exit('issues.py: label takes -a LABEL, -r LABEL or -m MILESTONE')
     if args.add:
         call('POST', f'issues/{args.number}/labels', {'labels': label_ids(args.add)})
     for label in label_ids(args.remove):
         call('DELETE', f'issues/{args.number}/labels/{label}')
+    if args.milestone is not None:
+        milestone = 0 if args.milestone.lower() == 'none' else known_milestone(args.milestone, 'id')
+        call('PATCH', f'issues/{args.number}', {'milestone': milestone})
     print(line(call('GET', f'issues/{args.number}')))
 elif args.command == 'retitle':
     print(line(call('PATCH', f'issues/{args.number}', {'title': args.title})))
