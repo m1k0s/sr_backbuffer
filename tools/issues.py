@@ -42,7 +42,7 @@ gives a pipe that never closes, which would otherwise block forever. Label names
 An edit keeps the body it replaces in a comment, so the comments have every version; each OLD
 must appear in the body exactly once. Adding a status/* label moves the issue's card on each
 project board it is on to the column of the same name (status/in_progress: "In progress"); an
-issue not on a board stays off it.
+issue not on a board stays off it. Closing an issue takes its card off every board.
 
 The repository is the `local` remote's. Writes with the token in the macOS keychain's item
 gitea-local-issues, or GITEA_TOKEN. CI_URL is Gitea's web, http://debian.local:3000 by default.
@@ -209,7 +209,16 @@ elif args.command == 'close':
     call('POST', f'issues/{args.number}/comments', {'body': stdin_text()})
     if args.label:
         call('POST', f'issues/{args.number}/labels', {'labels': label_ids(args.label)})
-    print(line(call('PATCH', f'issues/{args.number}', {'state': 'closed'})))
+    issue = call('PATCH', f'issues/{args.number}', {'state': 'closed'})
+    print(line(issue))
+    # A closed issue leaves every board it is on: the API removes a card by its column, so find it.
+    for project in issue.get('projects') or []:
+        for column in pages(f'projects/{project["id"]}/columns?'):
+            path = f'projects/{project["id"]}/columns/{column["id"]}/issues'
+            if any(card['id'] == issue['id'] for card in pages(path + '?')):
+                call('DELETE', f'{path}/{issue["id"]}')
+                print(f'  off {link(project["title"], project["html_url"])}')
+                break
 elif args.command == 'label':
     if not args.add and not args.remove and args.milestone is None:
         sys.exit('issues.py: label takes -a LABEL, -r LABEL or -m MILESTONE')
