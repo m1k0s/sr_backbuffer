@@ -1,13 +1,14 @@
 // The parts of platform.h that every POSIX desktop shares: the clock (platform_millis,
 // platform_micros, platform_micros64) and the thread pool (platform_thread_count,
-// platform_run_parallel), a worker per CPU core after the first on pthreads, started on first
-// use. The macOS app and the check driver (tools/check) build it; each provides the rest
+// platform_run_parallel, platform_stack), a worker per CPU core after the first on pthreads,
+// started on first use. The macOS app and the check driver (tools/check) build it; each provides the rest
 // of platform.h.
 //
 // Each worker waits on start, takes job indices from next until none are left, then posts
 // done. The semaphores order the job's fields before the workers read them and the workers'
 // writes before platform_run_parallel returns. macOS has no unnamed POSIX semaphores
 // (sem_init fails), so it uses dispatch semaphores.
+#include <assert.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <time.h>
@@ -114,4 +115,14 @@ void platform_run_parallel(sr_job_t job, void* data, uint32_t count)
     for (int32_t i = 0; i < woken; ++i) { pool_semaphore_post(&pool.start); }
     pool_work();
     for (int32_t i = 0; i < woken; ++i) { pool_semaphore_wait(&pool.done); }
+}
+
+// No call tells how much of another thread's stack it has used, and stacks here are megabytes.
+bool platform_stack(uint32_t thread, platform_stack_t* stack)
+{
+    assert(thread < platform_thread_count());
+    assert(stack != NULL);
+    SR_UNUSED(thread);
+    SR_UNUSED(stack);
+    return false;
 }

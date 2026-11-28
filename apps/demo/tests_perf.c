@@ -12,7 +12,8 @@
 
 /*
  * Performance suite: times the rasterizer's functions one at a time on fixed workloads,
- * then each scene of the app's frame, a whole frame, and presenting it. The results go to
+ * then each scene of the app's frame, a whole frame, and presenting it, and ends with each
+ * thread's stack use where the platform can tell (platform_stack). The results go to
  * platform_log() as one line each, between "perf: begin" and "perf: end", so the same
  * build can be compared before and after a change (on the ESP32, read them off the serial
  * port).
@@ -90,6 +91,19 @@ static void perf_log(const char* format, ...)
     // A line too long for the buffer still ends one, rather than running into the next.
     if (length >= (int)sizeof(buffer)) { buffer[sizeof(buffer) - 2] = '\n'; }
     platform_log(buffer);
+}
+
+// Each thread's stack use so far, where the platform can tell (platform_stack).
+static void perf_log_stacks(void)
+{
+    for (uint32_t thread = 0; thread < platform_thread_count(); ++thread)
+    {
+        platform_stack_t stack;
+        if (platform_stack(thread, &stack))
+        {
+            perf_log("perf: stack thread %u used %u of %u bytes\n", (unsigned)thread, (unsigned)stack.used, (unsigned)stack.size);
+        }
+    }
 }
 
 // The rasterizer's own costs: one triangle drawn over and over with a scanline function
@@ -1159,6 +1173,7 @@ void test_perf(sr_display_t* display, sr_backbuffer_t* bitmap, sr_backbuffer_t* 
         // ops below would time recording. Only the Nuklear ops present what they draw.
         perf_log("perf: begin %dx%d banded, %d-row bands: Nuklear only\n", (int)backbuffer->width, (int)backbuffer->height, (int)display->band_rows);
         perf_nuklear_suite(backbuffer);
+        perf_log_stacks();
         perf_log("perf: end\n");
         return;
     }
@@ -1271,6 +1286,7 @@ void test_perf(sr_display_t* display, sr_backbuffer_t* bitmap, sr_backbuffer_t* 
     perf_teapot(backbuffer);
     perf_shading(backbuffer);
     perf_nuklear_suite(backbuffer);
+    perf_log_stacks();
 
     perf_log("perf: end\n");
 }

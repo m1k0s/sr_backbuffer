@@ -97,6 +97,24 @@ uint32_t platform_thread_count(void);
  */
 void platform_run_parallel(sr_job_t job, void* data, uint32_t count);
 
+/** A thread's stack, as platform_stack reports it. */
+typedef struct
+{
+    uint32_t size;  ///< Its size in bytes.
+    uint32_t used;  ///< The most of it the thread has used since it started, in bytes.
+} platform_stack_t;
+
+/**
+ *  Get how much of a thread's stack it has used: the most since the thread started, which
+ *  never goes down. Thread 0 is the app's thread (the one app_frame() runs on); 1 to
+ *  platform_thread_count() - 1 are the threads platform_run_parallel() runs jobs on. Any
+ *  thread can ask about any thread.
+ *  @param thread       the thread, less than platform_thread_count().
+ *  @param[out] stack   its stack.
+ *  @return false if the platform can't tell (the desktops), and stack is left alone.
+ */
+bool platform_stack(uint32_t thread, platform_stack_t* stack);
+
 #ifdef  __cplusplus
 }
 #endif

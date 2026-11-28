@@ -1,8 +1,8 @@
 // The parts of platform.h that don't need the window, as platforms/posix/platform_posix.c
 // gives them on the POSIX desktops: the clock (platform_millis, platform_micros,
 // platform_micros64), on the performance counter, and the thread pool (platform_thread_count,
-// platform_run_parallel), a worker per logical processor after the first, started on first
-// use. main_windows.c provides the rest of platform.h.
+// platform_run_parallel, platform_stack), a worker per logical processor after the first,
+// started on first use. main_windows.c provides the rest of platform.h.
 //
 // Each worker waits on start, takes job indices from next until none are left, then releases
 // done. The semaphores order the job's fields before the workers read them and the workers'
@@ -10,6 +10,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <assert.h>
 #include "platform.h"
 
 // The performance counter's ticks per second, read once (it is fixed at boot).
@@ -117,4 +118,14 @@ void platform_run_parallel(sr_job_t job, void* data, uint32_t count)
     if (woken > 0) { ReleaseSemaphore(pool.start, woken, NULL); }
     pool_work();
     for (int32_t i = 0; i < woken; ++i) { WaitForSingleObject(pool.done, INFINITE); }
+}
+
+// No call tells how much of another thread's stack it has used, and stacks here are megabytes.
+bool platform_stack(uint32_t thread, platform_stack_t* stack)
+{
+    assert(thread < platform_thread_count());
+    assert(stack != NULL);
+    SR_UNUSED(thread);
+    SR_UNUSED(stack);
+    return false;
 }

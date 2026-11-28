@@ -115,6 +115,22 @@ void platform_run_parallel(sr_job_t job, void* data, uint32_t count)
     if (woken) { xSemaphoreTake(pool.done, portMAX_DELAY); }
 }
 
+// The app's thread, the task setup and loop run on (setup), for platform_stack: asking for the
+// running task's mark would give the worker's on a job.
+static TaskHandle_t loop_task = NULL;
+
+bool platform_stack(uint32_t thread, platform_stack_t* stack)
+{
+    assert(thread < platform_thread_count());
+    assert(stack != NULL);
+    const TaskHandle_t task = thread == 0 ? loop_task : pool.worker;
+    if (task == NULL) { return false; }
+    // A task's high-water mark is the least of its stack it has had left, in bytes on ESP-IDF.
+    stack->size = thread == 0 ? (uint32_t)getArduinoLoopTaskStackSize() : pool_stack_size;
+    stack->used = stack->size - (uint32_t)uxTaskGetStackHighWaterMark(task);
+    return true;
+}
+
 // The panel's display (setup), for platform_screen.
 static sr_display_t* panel_display = NULL;
 
@@ -314,6 +330,7 @@ static void poll_touch(void)
 
 void setup()
 {
+    loop_task = xTaskGetCurrentTaskHandle();
     if (PIN_BUTTON_1 >= 0) { pinMode(PIN_BUTTON_1, INPUT_PULLUP); }
     if (PIN_BUTTON_2 >= 0) { pinMode(PIN_BUTTON_2, INPUT_PULLUP); }
 
@@ -375,24 +392,23 @@ static void poll_buttons(void)
 }
 
 #if REPORT_STACK
-// The stacks' use so far, every 2 seconds (REPORT_STACK). A task's high-water mark is the least
-// of its stack it has left, in bytes on ESP-IDF.
+// The stacks' use so far, every 2 seconds (REPORT_STACK).
 static void report_stack(void)
 {
     static uint32_t last = 0;
     if (last != 0 && millis() - last < 2000) { return; }
     last = millis();
-    const uint32_t loop_size = (uint32_t)getArduinoLoopTaskStackSize();
-    const uint32_t loop_used = loop_size - (uint32_t)uxTaskGetStackHighWaterMark(NULL);
+    platform_stack_t loop_stack;
+    platform_stack(0, &loop_stack);
     char line[96];
-    if (pool.worker != NULL)
+    platform_stack_t worker_stack;
+    if (platform_thread_count() > 1 && platform_stack(1, &worker_stack))
     {
-        const uint32_t worker_used = pool_stack_size - (uint32_t)uxTaskGetStackHighWaterMark(pool.worker);
-        snprintf(line, sizeof(line), "stack: loop used %u of %u bytes, worker used %u of %u bytes\n", (unsigned)loop_used, (unsigned)loop_size, (unsigned)worker_used, (unsigned)pool_stack_size);
+        snprintf(line, sizeof(line), "stack: loop used %u of %u bytes, worker used %u of %u bytes\n", (unsigned)loop_stack.used, (unsigned)loop_stack.size, (unsigned)worker_stack.used, (unsigned)worker_stack.size);
     }
     else
     {
-        snprintf(line, sizeof(line), "stack: loop used %u of %u bytes\n", (unsigned)loop_used, (unsigned)loop_size);
+        snprintf(line, sizeof(line), "stack: loop used %u of %u bytes\n", (unsigned)loop_stack.used, (unsigned)loop_stack.size);
     }
     platform_log(line);
 }
