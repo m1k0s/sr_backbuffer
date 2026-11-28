@@ -229,8 +229,8 @@ costs tokens on every task. Keep them to what can't be learnt faster from the co
   for planned later work, none for optional.
 - An open issue's status is one exclusive label: `status/backlog`, `ready`, `in_progress` or
   `blocked` (say on what in a comment); closed means done. Mark an issue `in_progress` when you
-  start on it. Change status, milestone and state with `tools/issues.py`, which keeps the
-  Roadmap board in step at once; changes in Gitea's pages wait for `sync` (every 10 minutes).
+  start on it. `tools/issues.py -h` shows each step; use it rather than Gitea's pages, whose
+  changes reach the Roadmap board only at `sync` (every 10 minutes).
 - Close an issue with a comment naming the commit that did it; one decided against gets the
   `wontdo` label and the reason. Don't write `#N` in commit messages: the numbers change if the
   issues move to GitHub.
