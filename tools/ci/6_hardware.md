@@ -10,13 +10,15 @@ From a checkout, on its working tree, uncommitted:
 
 ```bash
 tools/ci.py --perf T-Display-S3-AMOLED-touch
+tools/ci.py --perf T-Display-S3-AMOLED-touch --flags "-DINCLUDE_MAIN -DINCLUDE_CANVAS -DINCLUDE_OVERVIEW"
 ```
 
 It pushes to `perf/<env>/<checkout>`, which starts `.github/workflows/perf.yml`, and prints the
-timings when the job ends, in about 2 minutes. Or in Gitea: **Actions → perf → Run workflow**, with a
-branch, the board's env and extra build flags (`-DINCLUDE_MAIN -DINCLUDE_CANVAS
--DINCLUDE_OVERVIEW` for a heavier Nuklear UI). The timings are in the job's log and its artifact
-(`perf-<env>`), on the run's page.
+timings when the job ends, in about 2 minutes. `--flags` adds build flags (the second line, a
+heavier Nuklear UI): they go in the pushed commit's message as a `Perf-Flags:` trailer, so a
+branch pushed to `perf/<env>/<anything>` by hand takes them the same way. Or in Gitea:
+**Actions → perf → Run workflow**, with a branch, the board's env and extra build flags. The
+timings are in the job's log and its artifact (`perf-<env>`), on the run's page.
 
 The boards on debian: `T-Display-S3-AMOLED-touch`, the one every timing in the notes was made
 on, and `T-Display-S3`; the AMOLED V1 and the Waveshare V1 are on the Mac, for running the app.

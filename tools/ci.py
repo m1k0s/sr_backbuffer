@@ -4,13 +4,17 @@
 #
 #   tools/ci.py               every build and test (.github/workflows/build.yml)
 #   tools/ci.py --perf ENV    the perf suite on ENV's board on debian (.github/workflows/perf.yml)
+#   tools/ci.py --perf ENV --flags "-DINCLUDE_MAIN -DINCLUDE_CANVAS -DINCLUDE_OVERVIEW"
+#                             the same, built with extra flags
 #
 # Pushes a commit of the working tree (untracked files too, ignored ones not) to the `local`
 # remote as wip/<checkout> (perf/<env>/<checkout> for --perf), leaving the branch, index and
-# stash alone, then follows the run that push starts, printing --perf's timings: a line per job as it ends, a failed job's last lines, and exit status 1 if any
-# failed. A job no online runner has the labels for is reported, not waited for. Reads the run
-# through Gitea's API with the user's token: the macOS keychain's item gitea-local, or
-# GITEA_TOKEN. CI_URL is Gitea's web, http://debian.local:3000 by default.
+# stash alone, then follows the run that push starts: a line per job as it ends, a failed job's
+# last lines, --perf's timings, and exit status 1 if any failed. --flags goes in the commit's
+# message as a Perf-Flags trailer, which perf.yml adds to the build's flags. A job no online
+# runner has the labels for is reported, not waited for. Reads the run through Gitea's API with
+# the user's token: the macOS keychain's item gitea-local, or GITEA_TOKEN. CI_URL is Gitea's
+# web, http://debian.local:3000 by default.
 import argparse, json, os, re, subprocess, sys, tempfile, time, urllib.request
 
 web = os.environ.get('CI_URL', 'http://debian.local:3000')
@@ -50,7 +54,12 @@ def duration(job):
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--perf', metavar='ENV', help="time the perf suite on ENV's board on debian")
+parser.add_argument('--flags', help='extra build flags for --perf, e.g. "-DINCLUDE_MAIN -DINCLUDE_CANVAS"')
 args = parser.parse_args()
+if args.flags is not None and not args.perf:
+    parser.error('--flags needs --perf')
+if args.flags is not None and '\n' in args.flags:
+    parser.error('--flags is one line')
 repo = subprocess.run(['git', 'rev-parse', '--show-toplevel'], check=True, capture_output=True, text=True).stdout.strip()
 checkout = os.path.basename(repo)
 path = re.sub(r'\.git$', '', re.sub(r'^[a-z]+://[^/]+/', '', git('remote', 'get-url', 'local')))
@@ -64,11 +73,14 @@ with tempfile.TemporaryDirectory() as scratch:
     git('add', '-A', env=env)
     tree = git('write-tree', env=env)
 commit = git('rev-parse', 'HEAD')
-if tree != git('rev-parse', 'HEAD^{tree}'):
-    commit = git('commit-tree', tree, '-p', 'HEAD', '-m', f"wip: {checkout}'s working tree")
+if tree != git('rev-parse', 'HEAD^{tree}') or args.flags:
+    message = f"wip: {checkout}'s working tree"
+    if args.flags:
+        message += f'\n\nPerf-Flags: {args.flags}'
+    commit = git('commit-tree', tree, '-p', 'HEAD', '-m', message)
 branch = f'perf/{args.perf}/{checkout}' if args.perf else f'wip/{checkout}'
 git('push', '-q', '-f', 'local', f'{commit}:refs/heads/{branch}')
-print(f'pushed {commit[:7]} to {branch}')
+print(f'pushed {commit[:7]} to {branch}' + (f' with flags {args.flags}' if args.flags else ''))
 
 # The run the push started.
 run = None

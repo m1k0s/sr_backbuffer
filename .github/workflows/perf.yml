@@ -2,8 +2,10 @@
 # Gitea only (tools/ci), on its runner labelled esp32-hw: flashes a perf build, reads one run's
 # timings (tools/perf.py) into the log and an artifact, then flashes the normal build back.
 # Started by hand (Actions, perf, "Run workflow": the board's env and extra build flags), or by
-# pushing to perf/<env>/<name>, as tools/ci.py --perf does. The runner gives PIO (PlatformIO's
-# pio) and SR_PLATFORMIO_LOCAL_INI (the boards' ports, platformio_local.ini).
+# pushing to perf/<env>/<name>, as tools/ci.py --perf does, with any extra build flags in the
+# head commit's message as a trailer (`Perf-Flags: -DINCLUDE_MAIN -DINCLUDE_CANVAS`). The runner
+# gives PIO (PlatformIO's pio) and SR_PLATFORMIO_LOCAL_INI (the boards' ports,
+# platformio_local.ini).
 name: perf
 
 on:
@@ -44,8 +46,12 @@ jobs:
           fi
           cp "$SR_PLATFORMIO_LOCAL_INI" platformio_local.ini
           echo "BOARD=$board" >> "$GITHUB_ENV"
+          flags=$INPUT_FLAGS
+          [ -n "$flags" ] || flags=$(git log -1 --format='%(trailers:key=Perf-Flags,valueonly,separator= )')
+          echo "extra build flags: ${flags:-none}"
+          echo "PERF_FLAGS=$flags" >> "$GITHUB_ENV"
       - name: Flash a perf build
-        run: PLATFORMIO_BUILD_FLAGS="-DTEST_PERF=1 $INPUT_FLAGS" "$PIO" run -e "$BOARD" -t upload
+        run: PLATFORMIO_BUILD_FLAGS="-DTEST_PERF=1 $PERF_FLAGS" "$PIO" run -e "$BOARD" -t upload
       - name: Read its timings
         run: '"$(dirname "$PIO")/python" tools/perf.py "$BOARD" --output "perf-$BOARD.txt"'
       - uses: actions/upload-artifact@v3
