@@ -1288,7 +1288,8 @@ void sr_fill_rect_rounded(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t
  *  @param checked      the clip mask: SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect().
  *  @param cx           the centre's column.
  *  @param cy           the centre's row.
- *  @param radius       the radius in pixels; 0 or less draws nothing.
+ *  @param radius       the radius in pixels; 0 or less draws nothing. The circle's box, cx and cy
+ *                      plus and minus radius, must fit in int16_t.
  *  @param a_min        the start angle in degrees.
  *  @param a_max        the end angle in degrees.
  *  @param color        the colour.
@@ -1302,7 +1303,8 @@ void sr_draw_arc(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t cx, int1
  *  @param checked      the clip mask: SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect().
  *  @param cx           the centre's column.
  *  @param cy           the centre's row.
- *  @param radius       the radius in pixels; 0 or less draws nothing.
+ *  @param radius       the radius in pixels; 0 or less draws nothing. The circle's box, cx and cy
+ *                      plus and minus radius, must fit in int16_t.
  *  @param a_min        the start angle in degrees.
  *  @param a_max        the end angle in degrees.
  *  @param color        the colour.
@@ -1315,7 +1317,8 @@ void sr_draw_arc_closed(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t c
  *  @param checked      the clip mask: SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect().
  *  @param cx           the centre's column.
  *  @param cy           the centre's row.
- *  @param radius       the radius in pixels; 0 or less draws nothing.
+ *  @param radius       the radius in pixels; 0 or less draws nothing. The circle's box, cx and cy
+ *                      plus and minus radius, must fit in int16_t.
  *  @param a_min        the start angle in degrees.
  *  @param a_max        the end angle in degrees.
  *  @param color        the colour.
@@ -4886,6 +4889,9 @@ void sr_fill_rect_rounded(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t
 static uint16_t sr_compute_arc_polygon(int16_t coords[SR_MAX_POLY_CORNERS << 1], int32_t cx, int32_t cy, int32_t radius, sr_fixed_t a_min, sr_fixed_t a_max, bool close)
 {
     assert(radius > 0);
+    // sr_maths_trig() returns at most 1, so every point lies in the circle's box.
+    assert(cx - radius >= INT16_MIN && cx + radius <= INT16_MAX);
+    assert(cy - radius >= INT16_MIN && cy + radius <= INT16_MAX);
 
     a_min = a_min % SR_FIXED_360; if (a_min < 0) { a_min += SR_FIXED_360; }
     a_max = a_max % SR_FIXED_360; if (a_max < 0) { a_max += SR_FIXED_360; }
@@ -4914,21 +4920,21 @@ static uint16_t sr_compute_arc_polygon(int16_t coords[SR_MAX_POLY_CORNERS << 1],
     sr_fixed_t cosa;
 
     sr_maths_trig(a, &sina, &cosa);
-    *c++ = cx + (int16_t)SR_FIXED_TO_INT32(radius * cosa);
-    *c++ = cy + (int16_t)SR_FIXED_TO_INT32(radius * sina);
+    *c++ = (int16_t)(cx + SR_FIXED_TO_INT32(radius * cosa));
+    *c++ = (int16_t)(cy + SR_FIXED_TO_INT32(radius * sina));
     a += a_step;
     ++count;
 
     for (; a < a_max; a += a_step, ++count)
     {
         sr_maths_trig((a >= SR_FIXED_360) ? a - SR_FIXED_360 : a, &sina, &cosa);
-        *c++ = cx + (int16_t)SR_FIXED_TO_INT32(radius * cosa);
-        *c++ = cy + (int16_t)SR_FIXED_TO_INT32(radius * sina);
+        *c++ = (int16_t)(cx + SR_FIXED_TO_INT32(radius * cosa));
+        *c++ = (int16_t)(cy + SR_FIXED_TO_INT32(radius * sina));
     }
 
     sr_maths_trig((a_max >= SR_FIXED_360) ? a_max - SR_FIXED_360 : a_max, &sina, &cosa);
-    *c++ = cx + (int16_t)SR_FIXED_TO_INT32(radius * cosa);
-    *c++ = cy + (int16_t)SR_FIXED_TO_INT32(radius * sina);
+    *c++ = (int16_t)(cx + SR_FIXED_TO_INT32(radius * cosa));
+    *c++ = (int16_t)(cy + SR_FIXED_TO_INT32(radius * sina));
     ++count;
 
     if (close)
@@ -5128,13 +5134,15 @@ void sr_draw_curve(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, in
 
     sr_compute_bezier_step(points, i0, i1, i2, i3);
 
+    // Every point is a midpoint of two inside the control points' box, so it fits in int16_t
+    // like them.
     int16_t coords[count * 2];
     int16_t* c = coords;
 
     for (uint32_t i = 0; i < count; ++i)
     {
-        *c++ = SR_FIXED_TO_INT32(*p++);
-        *c++ = SR_FIXED_TO_INT32(*p++);
+        *c++ = (int16_t)SR_FIXED_TO_INT32(*p++);
+        *c++ = (int16_t)SR_FIXED_TO_INT32(*p++);
     }
 
     sr_draw_path(backbuffer, checked, coords, count * 2, color, false);
