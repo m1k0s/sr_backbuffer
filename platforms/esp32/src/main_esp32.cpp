@@ -399,7 +399,7 @@ static void report_stack(void)
     if (last != 0 && millis() - last < 2000) { return; }
     last = millis();
     platform_stack_t loop_stack;
-    platform_stack(0, &loop_stack);
+    if (!platform_stack(0, &loop_stack)) { return; }
     char line[96];
     platform_stack_t worker_stack;
     if (platform_thread_count() > 1 && platform_stack(1, &worker_stack))
