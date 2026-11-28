@@ -46,19 +46,20 @@ An edit keeps the body it replaces in a comment, so the comments have every vers
 must appear in the body exactly once. Adding a status/* label moves the issue's card on each
 project board it is on to the column of the same name (status/in_progress: "In progress"); an
 issue not on a board stays off it. Closing an issue drops its status label and takes its card
-off every board. A new issue takes status/backlog unless -l gives a status. A board named like a
-milestone (1.0) holds that milestone's open issues: new -m and label -m put the card on it, and
-label -m takes it off the old milestone's.
+off every board. A new issue takes status/backlog unless -l gives a status. The board named
+Roadmap holds every open issue on a milestone (its page filters by milestone): new -m and label -m
+put the card on it, and label -m none takes it off.
 
-Sync does the same for what was changed in Gitea's pages: it puts each milestone's open issues on
-its board and takes the rest off, drops closed issues' status labels, and where a card's column
+Sync does the same for what was changed in Gitea's pages: it puts the open issues on a milestone
+on Roadmap and takes the rest off, drops closed issues' status labels, and where a card's column
 and its issue's status label differ, the one changed last wins (a dragged card sets the label).
 .github/workflows/issues.yml runs it on the local Gitea every 10 minutes.
 
-The repository is the `local` remote's, or GITHUB_REPOSITORY's in a workflow. Writes with the token in the macOS keychain's item
-gitea-local-issues, or GITEA_TOKEN. CI_URL is Gitea's web, http://debian.local:3000 by default.
-On a terminal, an issue's number, its labels and the milestones are underlined and link to their
-pages (OSC 8): a label's lists the issues that have it.
+The repository is the `local` remote's, or GITHUB_REPOSITORY's in a workflow. Writes with the
+token in the macOS keychain's item gitea-local-issues, or GITEA_TOKEN. CI_URL is Gitea's web,
+http://debian.local:3000 by default. On a terminal, an issue's number, its labels and the
+milestones are underlined and link to their pages (OSC 8): a label's lists the issues that have
+it.
 """
 import argparse, json, os, re, select, subprocess, sys, urllib.error, urllib.parse, urllib.request
 
@@ -155,7 +156,8 @@ def status_column(project, issue):
     label (status/in_progress: "In progress"), or the board's default for an issue with none."""
     status = [l['name'][7:].lower() for l in issue['labels'] if is_status(l['name'])]
     for column in pages(f'projects/{project["id"]}/columns?'):
-        if (column['title'].lower().replace(' ', '_') == status[0] if status else column['default']):
+        named = column['title'].lower().replace(' ', '_')
+        if (named == status[0] if status else column['default']):
             return column
     wanted = f'status/{status[0]}' if status else 'issues with no status'
     print(f'issues.py: board {project["title"]} has no column for {wanted}', file=sys.stderr)
@@ -179,12 +181,9 @@ def take_off(issue, project):
             return
 
 
-def milestone_board(issue):
-    """The open board named like the issue's milestone, which holds that milestone's open issues."""
-    if not issue.get('milestone'):
-        return None
-    title = issue['milestone']['title'].lower()
-    return next((p for p in pages('projects?state=open') if p['title'].lower() == title), None)
+def roadmap():
+    """The open board named Roadmap, which holds every open issue on a milestone, or None."""
+    return next((p for p in pages('projects?state=open') if p['title'].lower() == 'roadmap'), None)
 
 
 parser = argparse.ArgumentParser(description=__doc__,
@@ -263,7 +262,7 @@ elif args.command == 'new':
         fields['milestone'] = known_milestone(args.milestone, 'id')
     issue = call('POST', 'issues', fields)
     print(f'#{issue["number"]} {issue["html_url"]}')
-    board = milestone_board(issue)
+    board = roadmap() if issue.get('milestone') else None
     if board:
         put_on(issue, board)
 elif args.command == 'comment':
@@ -303,15 +302,14 @@ elif args.command == 'label':
                 call('POST', f'projects/{project["id"]}/issues/{issue["id"]}/move',
                      {'column_id': column['id']})
                 print(f'  {link(project["title"], project["html_url"])}: {column["title"]}')
-    # A new milestone moves the card from the old milestone's board to the new one's.
-    if args.milestone is not None:
-        board = milestone_board(issue)
-        milestones = {m['title'].lower() for m in pages('milestones?state=all')}
-        for project in projects:
-            if project['title'].lower() in milestones and project['id'] != (board or {}).get('id'):
-                take_off(issue, project)
-        if board and board['id'] not in {p['id'] for p in projects} and issue['state'] == 'open':
+    # An open issue is on Roadmap while it is on a milestone.
+    board = roadmap() if args.milestone is not None else None
+    if board:
+        on = board['id'] in {p['id'] for p in projects}
+        if issue.get('milestone') and issue['state'] == 'open' and not on:
             put_on(issue, board)
+        elif not issue.get('milestone') and on:
+            take_off(issue, board)
 elif args.command == 'retitle':
     print(line(call('PATCH', f'issues/{args.number}', {'title': args.title})))
 elif args.command == 'edit':
@@ -346,30 +344,28 @@ elif args.command == 'sync':
         for issue in pages('issues?' + query):
             call('DELETE', f'issues/{issue["number"]}/labels/{label["id"]}')
             print(f'{line(issue)}: closed, drops {name}')
-    milestones = {m['title'].lower() for m in pages('milestones?state=all')}
-    for project in pages('projects?state=open'):
-        if project['title'].lower() not in milestones:
-            continue
+    project = roadmap()
+    if project:
         board = link(project['title'], project['html_url'])
         columns = list(pages(f'projects/{project["id"]}/columns?'))
         cards, carded = {}, {}
         for column in columns:
             for issue in pages(f'projects/{project["id"]}/columns/{column["id"]}/issues?'):
                 cards[issue['id']], carded[issue['id']] = column, issue
-        query = urllib.parse.urlencode({'type': 'issues', 'state': 'open',
-                                        'milestones': project['title']})
-        wanted = {issue['id']: issue for issue in pages('issues?' + query)}
+        wanted = {issue['id']: issue for issue in pages('issues?type=issues&state=open')
+                  if issue['milestone']}
         for issue_id, column in list(cards.items()):
             if issue_id not in wanted:
                 call('DELETE', f'projects/{project["id"]}/columns/{column["id"]}/issues/{issue_id}')
-                print(f'{line(carded[issue_id])}: off {board}, closed or on another milestone')
+                print(f'{line(carded[issue_id])}: off {board}, closed or on no milestone')
                 del cards[issue_id]
         for issue_id, issue in wanted.items():
             status = [l['name'][7:].lower() for l in issue['labels'] if is_status(l['name'])]
             if issue_id not in cards:
                 column = status_column(project, issue)
                 if column:
-                    call('POST', f'projects/{project["id"]}/columns/{column["id"]}/issues/{issue_id}')
+                    path = f'projects/{project["id"]}/columns/{column["id"]}/issues'
+                    call('POST', f'{path}/{issue_id}')
                     print(f'{line(issue)}: on {board}, {column["title"]}')
                     cards[issue_id] = column
                     name = 'status/' + column['title'].lower().replace(' ', '_')
