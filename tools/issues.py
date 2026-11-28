@@ -8,6 +8,8 @@
   tools/issues.py close N [-l LABEL ...]                      the comment from stdin
   tools/issues.py label N [-a LABEL ...] [-r LABEL ...]       adds and removes labels
   tools/issues.py retitle N TITLE                             renames an issue
+  tools/issues.py edit N [-r OLD NEW ...]                     the body from stdin, or with
+                                                              each OLD replaced by NEW
   tools/issues.py labels                                      the labels and milestones
   tools/issues.py labels --rename OLD NEW                     renames a label on every issue
 
@@ -23,10 +25,16 @@ Examples:
   echo 'Not worth the code.' | tools/issues.py close 263 -l wontdo
   tools/issues.py label 263 -a optional -r esp32
   tools/issues.py retitle 263 'Arcs: seams at multiples of 45 degrees'
+  tools/issues.py edit 263 -r 'see the shading section' 'see #88'
+  tools/issues.py edit 263 <<'EOF'                            the whole body rewritten
+  What happens, and where, as it is now.
+  EOF
   tools/issues.py labels --rename perf_suite profiler
 
 The text from stdin is required, and must start arriving within a second: an agent's shell
 gives a pipe that never closes, which would otherwise block forever. Label names ignore case.
+An edit keeps the body it replaces in a comment, so the comments have every version; each OLD
+must appear in the body exactly once.
 
 The repository is the `local` remote's. Writes with the token in the macOS keychain's item
 gitea-local-issues, or GITEA_TOKEN. CI_URL is Gitea's web, http://debian.local:3000 by default.
@@ -145,6 +153,9 @@ labelling.add_argument('-r', '--remove', action='append', default=[])
 retitling = commands.add_parser('retitle')
 retitling.add_argument('number', type=int)
 retitling.add_argument('title')
+editing = commands.add_parser('edit')
+editing.add_argument('number', type=int)
+editing.add_argument('-r', '--replace', nargs=2, action='append', default=[], metavar=('OLD', 'NEW'))
 commands.add_parser('labels').add_argument('--rename', nargs=2, metavar=('OLD', 'NEW'))
 args = parser.parse_args()
 
@@ -200,6 +211,18 @@ elif args.command == 'label':
     print(line(call('GET', f'issues/{args.number}')))
 elif args.command == 'retitle':
     print(line(call('PATCH', f'issues/{args.number}', {'title': args.title})))
+elif args.command == 'edit':
+    old = call('GET', f'issues/{args.number}')['body']
+    body = old if args.replace else stdin_text()
+    for text, replacement in args.replace:
+        if body.count(text) != 1:
+            sys.exit(f'issues.py: #{args.number} has {text!r} {body.count(text)} times, not once')
+        body = body.replace(text, replacement)
+    if body == old:
+        sys.exit(f'issues.py: #{args.number} is unchanged')
+    call('POST', f'issues/{args.number}/comments',
+         {'body': 'Before an edit:\n\n' + '\n'.join(f'> {l}' if l else '>' for l in old.split('\n'))})
+    print(line(call('PATCH', f'issues/{args.number}', {'body': body})))
 elif args.command == 'labels' and args.rename:
     old, new = args.rename
     [label] = label_ids([old])
