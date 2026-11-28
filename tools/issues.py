@@ -72,6 +72,10 @@ def known_labels(names, key):
     known = {l['name'].lower(): l[key] for l in pages('labels?')}
     missing = [n for n in names if n.lower() not in known]
     if missing:
+        milestones = {m['title'].lower() for m in pages('milestones?state=all')}
+        for name in missing:
+            if name.lower() in milestones:
+                sys.exit(f'issues.py: {name} is a milestone, not a label: -m {name}')
         sys.exit(f'issues.py: no label {", ".join(missing)} (tools/issues.py labels)')
     return [known[n.lower()] for n in names]
 
@@ -80,10 +84,10 @@ def label_ids(names):
     return known_labels(names, 'id')
 
 
-def milestone_id(name):
-    found = [m['id'] for m in pages('milestones?state=all') if m['title'] == name]
+def known_milestone(name, key):
+    found = [m[key] for m in pages('milestones?state=all') if m['title'].lower() == name.lower()]
     if not found:
-        sys.exit(f'issues.py: no milestone {name}')
+        sys.exit(f'issues.py: no milestone {name} (tools/issues.py labels)')
     return found[0]
 
 
@@ -151,7 +155,7 @@ if args.command == 'list':
     if args.label:
         query['labels'] = ','.join(known_labels(args.label, 'name'))
     if args.milestone:
-        query['milestones'] = args.milestone
+        query['milestones'] = known_milestone(args.milestone, 'title')
     if args.search:
         query['q'] = args.search
     excluded = set(known_labels(args.exclude, 'name'))
@@ -170,7 +174,7 @@ elif args.command == 'show':
 elif args.command == 'new':
     fields = {'title': args.title, 'body': stdin_text(), 'labels': label_ids(args.label)}
     if args.milestone:
-        fields['milestone'] = milestone_id(args.milestone)
+        fields['milestone'] = known_milestone(args.milestone, 'id')
     issue = call('POST', 'issues', fields)
     print(f'#{issue["number"]} {issue["html_url"]}')
 elif args.command == 'comment':
