@@ -49,8 +49,7 @@ same shared code behind a thin platform layer:
 - `tools/issues.py`: the open work, as issues on the local Gitea (see Issues and designs).
 - `tools/verify.sh`: everything a commit has to pass, at the same time; `--remote` adds Linux on
   debian and Windows in its VM, copying the working tree to folders of the checkout's own.
-- `tools/ci/`: the local origin and CI server (Gitea on debian), `TODO_ci.md` its plan. Notes:
-  `tools/ci/AGENTS.md`.
+- `tools/ci/`: the local origin and CI server (Gitea on debian). Notes: `tools/ci/AGENTS.md`.
 - `tools/icons/make_icons.py`: makes the Linux and Windows icons from the Mac's; rerun it when
   that changes.
 - `mesh_3d_unity_exporter/`: the Unity scripts that generated the meshes. Notes in its folder:

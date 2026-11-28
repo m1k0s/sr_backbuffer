@@ -1,4 +1,4 @@
-# Gitea, the local origin and CI server (TODO_ci.md), on debian.local: the web at
+# Gitea, the local origin and CI server (tools/ci/README.md), on debian.local: the web at
 # http://debian.local:3000, git over SSH at ssh://git@debian.local:2222, and its runner. deploy.sh
 # copies this file and runner.yaml to ~/gitea on debian and starts them there; Gitea's data is
 # ~/gitea/data, owned by the user (uid 1000), the runner's ~/gitea/runner. The first visit to the

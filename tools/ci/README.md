@@ -3,7 +3,7 @@
 A git server and CI on our own machines: Gitea on debian.local runs
 `.github/workflows/build.yml` on every push, on runners on debian (Linux, ESP32), the Windows VM
 and the Mac. Sessions push their work there and get one answer (`tools/ci.py`); GitHub only gets
-what you push. The plan, and what is still to do, is in [`TODO_ci.md`](../../TODO_ci.md).
+what you push. What is still to do is in issues (`tools/issues.py list -s Gitea`).
 
 ```
  Mac: git push local ...  ──►  Gitea, debian.local:3000 (git over SSH on :2222)

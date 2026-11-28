@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Runs the local CI (Gitea on debian, TODO_ci.md) on the working tree as it is, committed or not,
+# Runs the local CI (Gitea on debian, tools/ci/) on the working tree as it is, committed or not,
 # and waits for the result:
 #
 #   tools/ci.py                   every build and test (.github/workflows/build.yml)

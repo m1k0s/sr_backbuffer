@@ -1,8 +1,9 @@
 # tools/ci
 
 The local origin and CI server: Gitea in Docker on debian.local (`compose.yaml`, started by
-`deploy.sh`), and runners on debian, the Windows VM and the Mac. How each was set up is in `README.md`
-and the numbered guides beside it; the plan and what is still to do are in `TODO_ci.md`.
+`deploy.sh`), and runners on debian, the Windows VM and the Mac. How each was set up is in
+`README.md` and the numbered guides beside it; what is still to do is in issues
+(`tools/issues.py list -s Gitea`).
 
 - The user owns its accounts and credentials: the admin account, SSH keys, API and runner
   tokens. Never create an account, or put a token in a file, a command line or a URL.
