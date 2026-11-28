@@ -1143,7 +1143,7 @@ static SR_ALWAYS_INLINE sr_pixel_t sr_3d_modulate_pixel(sr_fixed_t r, sr_fixed_t
 // With shade false (the depth stage of SR_3D_PROFILE) only the depth is tested and/or
 // written, and the pixels that pass are counted. With SR_DITHERING, pixel i of the span
 // takes the dither offset dither[i & 3] (see sr_dither_offsets); dither is unused without.
-static SR_ALWAYS_INLINE void sr_3d_interpolate_pixels_affine(sr_pixel_t* color_buffer, sr_3d_depth_t* z_buffer, int32_t count, int32_t skip, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, const sr_fixed_t* dither, const sr_3d_material_t* material, const int32_t* specular_color, bool textured, bool replace, bool flat, bool specular, bool test, bool write, bool shade)
+static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* color_buffer, sr_3d_depth_t* z_buffer, int32_t count, int32_t skip, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, const sr_fixed_t* dither, const sr_3d_material_t* material, const int32_t* specular_color, bool textured, bool replace, bool flat, bool specular, bool test, bool write, bool shade)
 {
     assert(count > 0);
     assert(skip >= 0);
@@ -1514,7 +1514,7 @@ static SR_ALWAYS_INLINE void sr_3d_correct_perspective(sr_fixed_t* corrected, co
 // across the span, so depth is exact. A flat untextured triangle has nothing to correct.
 // With SR_DITHERING, dither_row is the scanline's row of sr_dither_offsets, and x the first
 // pixel's column.
-static SR_ALWAYS_INLINE void sr_3d_interpolate_pixels(sr_pixel_t* color_buffer, sr_3d_depth_t* z_buffer, int32_t x, int32_t count, int32_t skip, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, const sr_fixed_t* dither_row, const sr_3d_material_t* material, const int32_t* specular_color, bool textured, bool replace, bool flat, bool specular, bool perspective, bool test, bool write, bool shade)
+static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels(sr_pixel_t* color_buffer, sr_3d_depth_t* z_buffer, int32_t x, int32_t count, int32_t skip, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, const sr_fixed_t* dither_row, const sr_3d_material_t* material, const int32_t* specular_color, bool textured, bool replace, bool flat, bool specular, bool perspective, bool test, bool write, bool shade)
 {
     #define SR_3D_DITHER_FROM(column) (SR_DITHERING ? dither_row + ((column) & 3) : NULL)
     if (!perspective || !shade || (flat && !textured))
@@ -1585,7 +1585,7 @@ static SR_ALWAYS_INLINE void sr_3d_interpolate_pixels(sr_pixel_t* color_buffer, 
 // pixels, GCC makes the pixel loops zero-overhead loops (with 32-bit bounds it counted most
 // of them down with a branch, which made test_3d_scene 1-2% slower on the ESP32), for two
 // sign extensions a row. __builtin_unreachable() assumptions didn't get it there.
-static SR_ALWAYS_INLINE void sr_3d_interpolate_scanline_material(sr_backbuffer_t* backbuffer, int16_t x0, int32_t y, int16_t x1, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data, bool textured, bool replace, bool flat, bool specular, bool perspective, bool test, bool write, bool shade)
+static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_scanline_material(sr_backbuffer_t* backbuffer, int16_t x0, int32_t y, int16_t x1, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data, bool textured, bool replace, bool flat, bool specular, bool perspective, bool test, bool write, bool shade)
 {
     assert(backbuffer != NULL);
 

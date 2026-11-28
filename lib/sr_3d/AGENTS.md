@@ -16,6 +16,9 @@ Its Doxygen describes the pipeline. What a change can break:
 - The bounding-box cull (`sr_3d_culled`) and the rows recorded for it (`sr_3d_rows`) only
   reject what would draw nothing: any change to them must leave `regression.sh` unchanged.
 - Profiling builds prepare and draw on one thread: their counters aren't thread-safe.
+- The scanline layers that the variants call with constant flags are `SR_ALWAYS_INLINE_LARGE`,
+  which cl doesn't force (its comment has the trade-off): a large function specialised by its
+  callers takes it, not `SR_ALWAYS_INLINE`.
 - Measured choices, each slower the other way on the ESP32: the per-pixel helpers are
   `SR_ALWAYS_INLINE`; `sr_3d_interpolate_scanline_material` takes `int16_t` span bounds (GCC then
   makes zero-overhead loops; 32-bit was 1-2% slower); unclipped meshes take a copy of the triangle
