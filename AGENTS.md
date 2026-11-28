@@ -43,10 +43,11 @@ same shared code behind a thin platform layer:
   `regression.bat` does on Windows; `coverage.sh` measures how much of `sr_backbuffer.h` and
   `sr_3d.h` they and the perf suite run; `codegen.py` checks the ESP32 build's pixel loops
   against `codegen.txt`. The `.sh` scripts run on macOS or Linux.
-- `tools/ci.py`: runs the local CI (`tools/ci/`) on the working tree and waits for the result.
+- `tools/ci.py`: runs the local CI (`tools/ci/`) on the working tree.
 - `tools/board.py`: flashes an ESP32 board with a build, reads what it prints, flashes the normal
   build back (`tools/ci.py --board` on debian's boards).
 - `tools/issues.py`: the open work, as issues on the local Gitea (see Issues and designs).
+- `tools/loc.py`: lines of code, and Claude's share.
 - `tools/verify.sh`: everything a commit has to pass, at the same time; `--remote` adds Linux on
   debian and Windows in its VM, copying the working tree to folders of the checkout's own.
 - `tools/ci/`: the local origin and CI server (Gitea on debian). Notes: `tools/ci/AGENTS.md`.
