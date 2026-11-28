@@ -32,6 +32,7 @@ Examples:
   tools/issues.py label 263 -a status/blocked                 replaces its other status label,
                                                               and moves its card on any board
   tools/issues.py list -l status/ready -m 1.0                 what can be picked up for 1.0
+  tools/issues.py list -m none                                the issues on no milestone
   tools/issues.py retitle 263 'Arcs: seams at multiples of 45 degrees'
   tools/issues.py edit 263 -r 'see the shading section' 'see #88'
   tools/issues.py edit 263 <<'EOF'                            the whole body rewritten
@@ -233,12 +234,16 @@ if args.command == 'list':
     query = {'type': 'issues', 'state': 'all' if args.all else 'closed' if args.closed else 'open'}
     if args.label:
         query['labels'] = ','.join(known_labels(args.label, 'name'))
-    if args.milestone:
+    # The API has no filter for issues on no milestone, so -m none filters here.
+    unplanned = (args.milestone or '').lower() == 'none'
+    if args.milestone and not unplanned:
         query['milestones'] = known_milestone(args.milestone, 'title')
     if args.search:
         query['q'] = args.search
     excluded = set(known_labels(args.exclude, 'name'))
     for issue in pages('issues?' + urllib.parse.urlencode(query)):
+        if unplanned and issue['milestone']:
+            continue
         if not excluded & {l['name'] for l in issue['labels']}:
             print(line(issue))
 elif args.command == 'show':
