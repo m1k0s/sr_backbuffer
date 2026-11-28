@@ -1,0 +1,25 @@
+# Keeps the local Gitea's milestone boards and status labels in step (tools/issues.py sync), for
+# what was changed in Gitea's pages: a card dragged to another column, a label changed, an issue
+# closed or moved to another milestone. On the local Gitea only (tools/ci), every 10 minutes from
+# master, or by hand (Actions, issues, "Run workflow"); it writes with the job's own token.
+name: issues
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.server_url != 'https://github.com'
+    runs-on: ubuntu-latest
+    env:
+      CI_URL: ${{ github.server_url }}
+      GITEA_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 tools/issues.py sync

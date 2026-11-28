@@ -14,6 +14,8 @@
                                                               each OLD replaced by NEW
   tools/issues.py labels                                      the labels and milestones
   tools/issues.py labels --rename OLD NEW                     renames a label on every issue
+  tools/issues.py sync                                        brings the boards and the status
+                                                              labels into step
 
 Examples:
   tools/issues.py list -l esp32 -l optional                   open issues with both labels
@@ -43,9 +45,16 @@ An edit keeps the body it replaces in a comment, so the comments have every vers
 must appear in the body exactly once. Adding a status/* label moves the issue's card on each
 project board it is on to the column of the same name (status/in_progress: "In progress"); an
 issue not on a board stays off it. Closing an issue drops its status label and takes its card
-off every board.
+off every board. A new issue takes status/backlog unless -l gives a status. A board named like a
+milestone (1.0) holds that milestone's open issues: new -m and label -m put the card on it, and
+label -m takes it off the old milestone's.
 
-The repository is the `local` remote's. Writes with the token in the macOS keychain's item
+Sync does the same for what was changed in Gitea's pages: it puts each milestone's open issues on
+its board and takes the rest off, drops closed issues' status labels, and where a card's column
+and its issue's status label differ, the one changed last wins (a dragged card sets the label).
+.github/workflows/issues.yml runs it on the local Gitea every 10 minutes.
+
+The repository is the `local` remote's, or GITHUB_REPOSITORY's in a workflow. Writes with the token in the macOS keychain's item
 gitea-local-issues, or GITEA_TOKEN. CI_URL is Gitea's web, http://debian.local:3000 by default.
 On a terminal, an issue's number, its labels and the milestones are underlined and link to their
 pages (OSC 8): a label's lists the issues that have it.
@@ -136,6 +145,47 @@ def line(issue):
     return f'{number}{closed} {issue["title"]}' + (f'  [{labels}]' if labels else '')
 
 
+def is_status(name):
+    return name.lower().startswith('status/')
+
+
+def status_column(project, issue):
+    """The column of a board that an issue's status puts it in: the one named like its status
+    label (status/in_progress: "In progress"), or the board's default for an issue with none."""
+    status = [l['name'][7:].lower() for l in issue['labels'] if is_status(l['name'])]
+    for column in pages(f'projects/{project["id"]}/columns?'):
+        if (column['title'].lower().replace(' ', '_') == status[0] if status else column['default']):
+            return column
+    wanted = f'status/{status[0]}' if status else 'issues with no status'
+    print(f'issues.py: board {project["title"]} has no column for {wanted}', file=sys.stderr)
+    return None
+
+
+def put_on(issue, project):
+    column = status_column(project, issue)
+    if column:
+        call('POST', f'projects/{project["id"]}/columns/{column["id"]}/issues/{issue["id"]}')
+        print(f'  {link(project["title"], project["html_url"])}: {column["title"]}')
+
+
+def take_off(issue, project):
+    # The API removes a card by its column, so find it.
+    for column in pages(f'projects/{project["id"]}/columns?'):
+        path = f'projects/{project["id"]}/columns/{column["id"]}/issues'
+        if any(card['id'] == issue['id'] for card in pages(path + '?')):
+            call('DELETE', f'{path}/{issue["id"]}')
+            print(f'  off {link(project["title"], project["html_url"])}')
+            return
+
+
+def milestone_board(issue):
+    """The open board named like the issue's milestone, which holds that milestone's open issues."""
+    if not issue.get('milestone'):
+        return None
+    title = issue['milestone']['title'].lower()
+    return next((p for p in pages('projects?state=open') if p['title'].lower() == title), None)
+
+
 parser = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
 commands = parser.add_subparsers(dest='command', required=True)
@@ -167,11 +217,14 @@ editing = commands.add_parser('edit')
 editing.add_argument('number', type=int)
 editing.add_argument('-r', '--replace', nargs=2, action='append', default=[], metavar=('OLD', 'NEW'))
 commands.add_parser('labels').add_argument('--rename', nargs=2, metavar=('OLD', 'NEW'))
+commands.add_parser('sync')
 args = parser.parse_args()
 
-remote = subprocess.run(['git', 'remote', 'get-url', 'local'], check=True, capture_output=True,
-                        text=True).stdout.strip()
-repository = re.sub(r'\.git$', '', re.sub(r'^[a-z]+://[^/]+/', '', remote))
+repository = os.environ.get('GITHUB_REPOSITORY')
+if not repository:
+    remote = subprocess.run(['git', 'remote', 'get-url', 'local'], check=True,
+                            capture_output=True, text=True).stdout.strip()
+    repository = re.sub(r'\.git$', '', re.sub(r'^[a-z]+://[^/]+/', '', remote))
 api = f'{web}/api/v1/repos/{repository}'
 site = f'{web}/{repository}'
 secret = token()
@@ -198,11 +251,16 @@ elif args.command == 'show':
     for comment in pages(f'issues/{args.number}/comments?'):
         print(f'\n--- {comment["created_at"][:10]}\n{comment["body"]}')
 elif args.command == 'new':
-    fields = {'title': args.title, 'body': stdin_text(), 'labels': label_ids(args.label)}
+    # Every open issue has a status: a new one starts in the backlog unless it is given one.
+    labels = args.label + ([] if any(is_status(l) for l in args.label) else ['status/backlog'])
+    fields = {'title': args.title, 'body': stdin_text(), 'labels': label_ids(labels)}
     if args.milestone:
         fields['milestone'] = known_milestone(args.milestone, 'id')
     issue = call('POST', 'issues', fields)
     print(f'#{issue["number"]} {issue["html_url"]}')
+    board = milestone_board(issue)
+    if board:
+        put_on(issue, board)
 elif args.command == 'comment':
     comment = call('POST', f'issues/{args.number}/comments', {'body': stdin_text()})
     print(comment['html_url'])
@@ -212,18 +270,13 @@ elif args.command == 'close':
         call('POST', f'issues/{args.number}/labels', {'labels': label_ids(args.label)})
     issue = call('PATCH', f'issues/{args.number}', {'state': 'closed'})
     # Closed means done, so a closed issue has no status.
-    for label in [l for l in issue['labels'] if l['name'].lower().startswith('status/')]:
+    for label in [l for l in issue['labels'] if is_status(l['name'])]:
         call('DELETE', f'issues/{args.number}/labels/{label["id"]}')
         issue['labels'].remove(label)
     print(line(issue))
-    # A closed issue leaves every board it is on: the API removes a card by its column, so find it.
+    # A closed issue leaves every board it is on.
     for project in issue.get('projects') or []:
-        for column in pages(f'projects/{project["id"]}/columns?'):
-            path = f'projects/{project["id"]}/columns/{column["id"]}/issues'
-            if any(card['id'] == issue['id'] for card in pages(path + '?')):
-                call('DELETE', f'{path}/{issue["id"]}')
-                print(f'  off {link(project["title"], project["html_url"])}')
-                break
+        take_off(issue, project)
 elif args.command == 'label':
     if not args.add and not args.remove and args.milestone is None:
         sys.exit('issues.py: label takes -a LABEL, -r LABEL or -m MILESTONE')
@@ -236,20 +289,24 @@ elif args.command == 'label':
         call('PATCH', f'issues/{args.number}', {'milestone': milestone})
     issue = call('GET', f'issues/{args.number}')
     print(line(issue))
-    # A new status moves the issue's card on every board it is on, to the column named like the
-    # label: status/in_progress goes to "In progress".
-    status = [l['name'][7:] for l in issue['labels'] if l['name'].lower().startswith('status/')]
-    if status and any(a.lower().startswith('status/') for a in args.add):
-        for project in issue.get('projects') or []:
-            columns = [c for c in pages(f'projects/{project["id"]}/columns?')
-                       if c['title'].lower().replace(' ', '_') == status[0].lower()]
-            if not columns:
-                print(f'issues.py: board {project["title"]} has no column for status/{status[0]}',
-                      file=sys.stderr)
-                continue
-            call('POST', f'projects/{project["id"]}/issues/{issue["id"]}/move',
-                 {'column_id': columns[0]['id']})
-            print(f'  {link(project["title"], project["html_url"])}: {columns[0]["title"]}')
+    projects = issue.get('projects') or []
+    # A new status moves the issue's card on every board it is on.
+    if any(is_status(l) for l in args.add):
+        for project in projects:
+            column = status_column(project, issue)
+            if column:
+                call('POST', f'projects/{project["id"]}/issues/{issue["id"]}/move',
+                     {'column_id': column['id']})
+                print(f'  {link(project["title"], project["html_url"])}: {column["title"]}')
+    # A new milestone moves the card from the old milestone's board to the new one's.
+    if args.milestone is not None:
+        board = milestone_board(issue)
+        milestones = {m['title'].lower() for m in pages('milestones?state=all')}
+        for project in projects:
+            if project['title'].lower() in milestones and project['id'] != (board or {}).get('id'):
+                take_off(issue, project)
+        if board and board['id'] not in {p['id'] for p in projects} and issue['state'] == 'open':
+            put_on(issue, board)
 elif args.command == 'retitle':
     print(line(call('PATCH', f'issues/{args.number}', {'title': args.title})))
 elif args.command == 'edit':
@@ -276,3 +333,67 @@ elif args.command == 'labels':
         print(label_link(label))
     for milestone in pages('milestones?state=all'):
         print('milestone: ' + link(milestone['title'], f'{site}/milestone/{milestone["id"]}'))
+elif args.command == 'sync':
+    statuses = {l['name'].lower(): l for l in pages('labels?') if is_status(l['name'])}
+    # A closed issue has no status.
+    for name, label in statuses.items():
+        query = urllib.parse.urlencode({'type': 'issues', 'state': 'closed', 'labels': name})
+        for issue in pages('issues?' + query):
+            call('DELETE', f'issues/{issue["number"]}/labels/{label["id"]}')
+            print(f'{line(issue)}: closed, drops {name}')
+    milestones = {m['title'].lower() for m in pages('milestones?state=all')}
+    for project in pages('projects?state=open'):
+        if project['title'].lower() not in milestones:
+            continue
+        board = link(project['title'], project['html_url'])
+        columns = list(pages(f'projects/{project["id"]}/columns?'))
+        cards, carded = {}, {}
+        for column in columns:
+            for issue in pages(f'projects/{project["id"]}/columns/{column["id"]}/issues?'):
+                cards[issue['id']], carded[issue['id']] = column, issue
+        query = urllib.parse.urlencode({'type': 'issues', 'state': 'open',
+                                        'milestones': project['title']})
+        wanted = {issue['id']: issue for issue in pages('issues?' + query)}
+        for issue_id, column in list(cards.items()):
+            if issue_id not in wanted:
+                call('DELETE', f'projects/{project["id"]}/columns/{column["id"]}/issues/{issue_id}')
+                print(f'{line(carded[issue_id])}: off {board}, closed or on another milestone')
+                del cards[issue_id]
+        for issue_id, issue in wanted.items():
+            status = [l['name'][7:].lower() for l in issue['labels'] if is_status(l['name'])]
+            if issue_id not in cards:
+                column = status_column(project, issue)
+                if column:
+                    call('POST', f'projects/{project["id"]}/columns/{column["id"]}/issues/{issue_id}')
+                    print(f'{line(issue)}: on {board}, {column["title"]}')
+                    cards[issue_id] = column
+                    name = 'status/' + column['title'].lower().replace(' ', '_')
+                    if not status and name in statuses:
+                        call('POST', f'issues/{issue["number"]}/labels',
+                             {'labels': [statuses[name]['id']]})
+                        print(f'{line(issue)}: takes {name}')
+                continue
+            column = cards[issue_id]
+            column_status = column['title'].lower().replace(' ', '_')
+            if status and status[0] == column_status:
+                continue
+            # They differ: the one changed last wins. Timestamps are to the second, and a tie goes
+            # to the card, as this script changes the label first and then moves the card.
+            events = list(pages(f'issues/{issue["number"]}/timeline?'))
+            labelled = max((e['created_at'] for e in events if e['type'] == 'label'
+                            and e.get('label') and is_status(e['label']['name'])), default='')
+            moved = max((e['created_at'] for e in events
+                         if e['type'] in ('project', 'project_board')), default='')
+            if status and labelled > moved:
+                target = status_column(project, issue)
+                if target:
+                    call('POST', f'projects/{project["id"]}/issues/{issue_id}/move',
+                         {'column_id': target['id']})
+                    print(f'{line(issue)}: card to {target["title"]} on {board}')
+            elif f'status/{column_status}' in statuses:
+                label = statuses[f'status/{column_status}']
+                call('POST', f'issues/{issue["number"]}/labels', {'labels': [label['id']]})
+                print(f'{line(issue)}: takes {label["name"]}, from its card on {board}')
+            else:
+                print(f'issues.py: board {project["title"]} column {column["title"]} is no status',
+                      file=sys.stderr)
