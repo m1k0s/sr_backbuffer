@@ -7,6 +7,7 @@
   tools/issues.py comment N                                   the comment from stdin
   tools/issues.py close N [-l LABEL ...]                      the comment from stdin
   tools/issues.py label N [-a LABEL ...] [-r LABEL ...]       adds and removes labels
+  tools/issues.py retitle N TITLE                             renames an issue
   tools/issues.py labels                                      the labels and milestones
   tools/issues.py labels --rename OLD NEW                     renames a label on every issue
 
@@ -21,6 +22,7 @@ Examples:
   echo 'Done in abc1234.' | tools/issues.py close 263
   echo 'Not worth the code.' | tools/issues.py close 263 -l wontdo
   tools/issues.py label 263 -a optional -r esp32
+  tools/issues.py retitle 263 'Arcs: seams at multiples of 45 degrees'
   tools/issues.py labels --rename perf_suite profiler
 
 The text from stdin is required, and must start arriving within a second: an agent's shell
@@ -140,6 +142,9 @@ labelling = commands.add_parser('label')
 labelling.add_argument('number', type=int)
 labelling.add_argument('-a', '--add', action='append', default=[])
 labelling.add_argument('-r', '--remove', action='append', default=[])
+retitling = commands.add_parser('retitle')
+retitling.add_argument('number', type=int)
+retitling.add_argument('title')
 commands.add_parser('labels').add_argument('--rename', nargs=2, metavar=('OLD', 'NEW'))
 args = parser.parse_args()
 
@@ -193,6 +198,8 @@ elif args.command == 'label':
     for label in label_ids(args.remove):
         call('DELETE', f'issues/{args.number}/labels/{label}')
     print(line(call('GET', f'issues/{args.number}')))
+elif args.command == 'retitle':
+    print(line(call('PATCH', f'issues/{args.number}', {'title': args.title})))
 elif args.command == 'labels' and args.rename:
     old, new = args.rename
     [label] = label_ids([old])
