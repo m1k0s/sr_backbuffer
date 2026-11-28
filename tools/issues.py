@@ -27,6 +27,8 @@ Examples:
   echo 'Not worth the code.' | tools/issues.py close 263 -l wontdo
   tools/issues.py label 263 -a optional -r esp32
   tools/issues.py label 263 -m 1.0                            puts it on the 1.0 milestone
+  tools/issues.py label 263 -a status/blocked                 replaces its other status label
+  tools/issues.py list -l status/ready -m 1.0                 what can be picked up for 1.0
   tools/issues.py retitle 263 'Arcs: seams at multiples of 45 degrees'
   tools/issues.py edit 263 -r 'see the shading section' 'see #88'
   tools/issues.py edit 263 <<'EOF'                            the whole body rewritten

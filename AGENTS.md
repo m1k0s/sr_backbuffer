@@ -226,6 +226,9 @@ costs tokens on every task. Keep them to what can't be learnt faster from the co
   `retitle`, `edit`; `-h` has examples). Search before filing. Labels are lower_snake_case
   (`tools/issues.py labels`): an issue takes every one that fits, its area, platforms and kind
   (`performance`, `optional` for nice-to-haves). 1.0 is a milestone (`-m`), not a label.
+- An open issue's status is one exclusive label: `status/backlog`, `ready`, `in_progress` or
+  `blocked` (say on what in a comment). Adding one removes the other; closed means done. Mark
+  an issue `in_progress` when you start on it.
 - Close an issue with a comment naming the commit that did it; one decided against gets the
   `wontdo` label and the reason. Don't write `#N` in commit messages: the numbers change if the
   issues move to GitHub.
