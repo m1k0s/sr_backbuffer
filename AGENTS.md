@@ -225,7 +225,8 @@ costs tokens on every task. Keep them to what can't be learnt faster from the co
   local Gitea, through `tools/issues.py` (`list`, `show`, `new`, `comment`, `close`, `label`,
   `retitle`, `edit`; `-h` has examples). Search before filing. Labels are lower_snake_case
   (`tools/issues.py labels`): an issue takes every one that fits, its area, platforms and kind
-  (`performance`, `optional` for nice-to-haves). 1.0 is a milestone (`-m`), not a label.
+  (`performance`, `optional` for nice-to-haves). Milestones (`-m`), not labels: 1.0, `post-1.0`
+  for planned later work, none for optional.
 - An open issue's status is one exclusive label: `status/backlog`, `ready`, `in_progress` or
   `blocked` (say on what in a comment); closed means done. Mark an issue `in_progress` when you
   start on it. Change status, milestone and state with `tools/issues.py`, which keeps the 1.0
