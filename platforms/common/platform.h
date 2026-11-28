@@ -115,6 +115,25 @@ typedef struct
  */
 bool platform_stack(uint32_t thread, platform_stack_t* stack);
 
+/** Memory, as platform_memory reports it: bytes, 0 where the platform can't tell. */
+typedef struct
+{
+    uint64_t system_total;  ///< The RAM the system has.
+    uint64_t system_free;   ///< Of it, what an app could have now without the system swapping or killing.
+    uint64_t resident;      ///< The app's memory in RAM now: on a board, the same as used.
+    uint64_t used;          ///< The memory the app has allocated and not freed: its heap in use.
+} platform_memory_t;
+
+/**
+ *  Get the system's memory and the app's. A desktop asks the system for each value, reading a
+ *  file on Linux, so it costs more than a frame should spend every time: ask about once a
+ *  second to show it. On a board the system and the app are one, so the system's memory is the
+ *  heap's (internal RAM and PSRAM together) and the app's is what of it is allocated.
+ *  @param[out] memory  the memory.
+ *  @return false if the platform can't tell any of it, and memory is left alone.
+ */
+bool platform_memory(platform_memory_t* memory);
+
 #ifdef  __cplusplus
 }
 #endif

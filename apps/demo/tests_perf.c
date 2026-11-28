@@ -13,7 +13,8 @@
 /*
  * Performance suite: times the rasterizer's functions one at a time on fixed workloads,
  * then each scene of the app's frame, a whole frame, and presenting it, and ends with each
- * thread's stack use where the platform can tell (platform_stack). The results go to
+ * thread's stack use and the memory, where the platform can tell (platform_stack,
+ * platform_memory). The results go to
  * platform_log() as one line each, between "perf: begin" and "perf: end", so the same
  * build can be compared before and after a change (on the ESP32, read them off the serial
  * port).
@@ -93,8 +94,9 @@ static void perf_log(const char* format, ...)
     platform_log(buffer);
 }
 
-// Each thread's stack use so far, where the platform can tell (platform_stack).
-static void perf_log_stacks(void)
+// Each thread's stack use so far and the memory, where the platform can tell (platform_stack,
+// platform_memory).
+static void perf_log_memory(void)
 {
     for (uint32_t thread = 0; thread < platform_thread_count(); ++thread)
     {
@@ -103,6 +105,13 @@ static void perf_log_stacks(void)
         {
             perf_log("perf: stack thread %u used %u of %u bytes\n", (unsigned)thread, (unsigned)stack.used, (unsigned)stack.size);
         }
+    }
+    platform_memory_t memory;
+    if (platform_memory(&memory))
+    {
+        perf_log("perf: memory system %u of %u KiB free, resident %u KiB, used %u KiB\n",
+            (unsigned)(memory.system_free / 1024u), (unsigned)(memory.system_total / 1024u),
+            (unsigned)(memory.resident / 1024u), (unsigned)(memory.used / 1024u));
     }
 }
 
@@ -1185,7 +1194,7 @@ void test_perf(sr_display_t* display, sr_backbuffer_t* bitmap, sr_backbuffer_t* 
         sr_maths_trig(SR_INT32_TO_FIXED(30), &perf_sina, &perf_cosa);
         perf_3d_scene_frames(backbuffer);
         perf_nuklear_suite(backbuffer);
-        perf_log_stacks();
+        perf_log_memory();
         perf_log("perf: end\n");
         return;
     }
@@ -1298,7 +1307,7 @@ void test_perf(sr_display_t* display, sr_backbuffer_t* bitmap, sr_backbuffer_t* 
     perf_teapot(backbuffer);
     perf_shading(backbuffer);
     perf_nuklear_suite(backbuffer);
-    perf_log_stacks();
+    perf_log_memory();
 
     perf_log("perf: end\n");
 }

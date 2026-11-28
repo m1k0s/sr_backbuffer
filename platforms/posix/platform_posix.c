@@ -1,14 +1,15 @@
 // The parts of platform.h that every POSIX desktop shares: the clock (platform_millis,
-// platform_micros, platform_micros64) and the thread pool (platform_thread_count,
+// platform_micros, platform_micros64), the thread pool (platform_thread_count,
 // platform_run_parallel, platform_stack), a worker per CPU core after the first on pthreads,
-// started on first use. The macOS app and the check driver (tools/check) build it; each provides the rest
-// of platform.h.
+// started on first use, and the memory (platform_memory). The macOS and Linux apps and the
+// check driver (tools/check) build it; each provides the rest of platform.h.
 //
 // Each worker waits on start, takes job indices from next until none are left, then posts
 // done. The semaphores order the job's fields before the workers read them and the workers'
 // writes before platform_run_parallel returns. macOS has no unnamed POSIX semaphores
 // (sem_init fails), so it uses dispatch semaphores.
 #include <assert.h>
+#include <inttypes.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <time.h>
@@ -17,12 +18,19 @@
 
 #if defined(__APPLE__)
 #include <dispatch/dispatch.h>
+#include <malloc/malloc.h>
+#include <mach/mach.h>
+#include <sys/sysctl.h>
 typedef dispatch_semaphore_t pool_semaphore_t;
 static void pool_semaphore_init(pool_semaphore_t* semaphore) { *semaphore = dispatch_semaphore_create(0); }
 static void pool_semaphore_post(pool_semaphore_t* semaphore) { dispatch_semaphore_signal(*semaphore); }
 static void pool_semaphore_wait(pool_semaphore_t* semaphore) { dispatch_semaphore_wait(*semaphore, DISPATCH_TIME_FOREVER); }
 #else
+#include <malloc.h>
 #include <semaphore.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 typedef sem_t pool_semaphore_t;
 static void pool_semaphore_init(pool_semaphore_t* semaphore) { sem_init(semaphore, 0, 0); }
 static void pool_semaphore_post(pool_semaphore_t* semaphore) { sem_post(semaphore); }
@@ -126,3 +134,90 @@ bool platform_stack(uint32_t thread, platform_stack_t* stack)
     SR_UNUSED(stack);
     return false;
 }
+
+#if defined(__APPLE__)
+
+bool platform_memory(platform_memory_t* memory)
+{
+    assert(memory != NULL);
+    uint64_t total = 0;
+    size_t total_size = sizeof(total);
+    if (sysctlbyname("hw.memsize", &total, &total_size, NULL, 0) != 0) { total = 0; }
+    // What Activity Monitor counts as available: the free pages, the file cache (external) and
+    // what apps have marked purgeable. The free count leaves out speculative pages, which are
+    // file cache too and counted in external.
+    uint64_t available = 0;
+    vm_statistics64_data_t vm;
+    mach_msg_type_number_t vm_count = HOST_VM_INFO64_COUNT;
+    if (host_statistics64(mach_host_self(), HOST_VM_INFO64, (host_info64_t)&vm, &vm_count) == KERN_SUCCESS)
+    {
+        available = ((uint64_t)vm.free_count + vm.external_page_count + vm.purgeable_count) * vm_kernel_page_size;
+    }
+    // The footprint, as Activity Monitor's Memory column shows it: resident_size leaves out
+    // memory that has been compressed.
+    uint64_t resident = 0;
+    task_vm_info_data_t task;
+    mach_msg_type_number_t task_count = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&task, &task_count) == KERN_SUCCESS)
+    {
+        resident = task.phys_footprint;
+    }
+    // Every malloc zone's, summed.
+    malloc_statistics_t heap;
+    malloc_zone_statistics(NULL, &heap);
+    memory->system_total = total;
+    memory->system_free = available;
+    memory->resident = resident;
+    memory->used = heap.size_in_use;
+    return true;
+}
+
+#else
+
+// A line of /proc/meminfo, in bytes: 0 if it isn't there.
+static uint64_t meminfo_value(const char* text, const char* key)
+{
+    const char* line = strstr(text, key);
+    return line != NULL ? (uint64_t)strtoull(line + strlen(key), NULL, 10) * 1024u : 0;
+}
+
+bool platform_memory(platform_memory_t* memory)
+{
+    assert(memory != NULL);
+    // Its values are in kB, and the two needed are near its top.
+    char text[512];
+    size_t length = 0;
+    FILE* file = fopen("/proc/meminfo", "r");
+    if (file != NULL)
+    {
+        length = fread(text, 1, sizeof(text) - 1, file);
+        fclose(file);
+    }
+    text[length] = 0;
+    // statm's second value is the resident set, in pages.
+    uint64_t resident = 0;
+    file = fopen("/proc/self/statm", "r");
+    if (file != NULL)
+    {
+        uint64_t size = 0;
+        uint64_t pages = 0;
+        if (fscanf(file, "%" SCNu64 " %" SCNu64, &size, &pages) == 2) { resident = pages * (uint64_t)sysconf(_SC_PAGESIZE); }
+        fclose(file);
+    }
+    // The heap's chunks in use and the blocks it mapped on their own.
+    uint64_t used = 0;
+#if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 33))
+    const struct mallinfo2 heap = mallinfo2();
+    used = (uint64_t)heap.uordblks + (uint64_t)heap.hblkhd;
+#endif
+    const uint64_t total = meminfo_value(text, "MemTotal:");
+    const uint64_t available = meminfo_value(text, "MemAvailable:");
+    if (total == 0 && available == 0 && resident == 0 && used == 0) { return false; }
+    memory->system_total = total;
+    memory->system_free = available;
+    memory->resident = resident;
+    memory->used = used;
+    return true;
+}
+
+#endif

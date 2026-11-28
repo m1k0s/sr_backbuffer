@@ -24,9 +24,9 @@ and `lib/lcd_display`. A panel's pins are in its driver, written for one board's
 
 `tools/ci.py --perf <env>` on a board plugged into debian (the AMOLED touch and the T-Display;
 `tools/ci/6_hardware.md`), or `tools/board.py <env> --perf` on one plugged into the Mac: either
-flashes a perf build, prints one run's timings and each thread's stack use (`perf: stack`), and
-flashes the normal build back. Add `--flags "-DINCLUDE_MAIN -DINCLUDE_CANVAS -DINCLUDE_OVERVIEW"`
-for a heavier Nuklear UI. Compare builds of the same suite (a `git worktree` of the old revision
+flashes a perf build, prints one run's timings, each thread's stack use (`perf: stack`) and the
+heap (`perf: memory`), and flashes the normal build back. Add `--flags "-DINCLUDE_MAIN
+-DINCLUDE_CANVAS -DINCLUDE_OVERVIEW"` for a heavier Nuklear UI. Compare builds of the same suite (a `git worktree` of the old revision
 with `tests_perf.c` and the platform hooks copied in). The device's timings repeat to a fraction
 of a percent.
 

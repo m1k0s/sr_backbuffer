@@ -96,6 +96,16 @@
 #ifndef DISPLAY_BAND_ROWS
 #define DISPLAY_BAND_ROWS 0
 #endif
+// 1: show the frame rate in the top right corner, after A while it auto-rotates and M while it
+// is turned by hand.
+#ifndef SHOW_FPS
+#define SHOW_FPS 1
+#endif
+// 1: show the app's resident memory and the most it has been in the top right corner, under
+// the frame rate, as "resident/peak" in KiB (K) or, from 10 MiB, in MiB (M).
+#ifndef SHOW_MEMORY
+#define SHOW_MEMORY 1
+#endif
 
 #if TEST_NUKLEAR
 #include "tests_nuklear.h"
@@ -375,6 +385,9 @@ typedef struct
     sr_fixed_t oy;
     rotation_state_t rotation;
     float fps;
+    uint32_t memory_ms;                     // when resident was read (SHOW_MEMORY)
+    uint64_t resident;                      // the app's resident memory, 0 if the platform can't tell
+    uint64_t resident_peak;                 // the most resident has been
     bool toggle;
 } state_t;
 
@@ -399,6 +412,9 @@ void state_interpolate(state_t* interpolated, const state_t* previous, const sta
     interpolated->oy = SR_FIXED_MUL(current->oy, f) + SR_FIXED_MUL(previous->oy, f1);
     interpolated->rotation = current->rotation;
     interpolated->fps = current->fps;
+    interpolated->memory_ms = current->memory_ms;
+    interpolated->resident = current->resident;
+    interpolated->resident_peak = current->resident_peak;
     interpolated->toggle = current->toggle;
 }
 
@@ -752,16 +768,39 @@ static void render(const state_t* state, uint32_t delta_ms)
     }
 
     {
-        char buffer[7];
-        snprintf(buffer, sizeof(buffer), "%c %4d", state->rotation == rotation_state_auto ? 'A' : state->rotation == rotation_state_manual ? 'M' : ' ', (int)(state->fps + 0.5f));
-        int16_t w, h;
-        sr_font_text_size(font, 6, buffer, &w, &h);
-        // In the scissor's top right corner, on a black box so that it can be read over the
-        // scene (as the 3D counters are).
-        const int32_t x = backbuffer->scissor_x1 + 1 - w - 4;
-        const int32_t y = backbuffer->scissor_y0;
-        sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, x, y, (int16_t)(w + 4), (int16_t)(h + 2), SR_PIXEL_BLACK);
-        sr_draw_text(backbuffer, SR_CLIP_CHECKED_NONE, 6, buffer, (int16_t)(x + 2), (int16_t)(y + 1 + font->baseline), w, h, font, SR_PIXEL_YELLOW);
+        // What SHOW_FPS and SHOW_MEMORY show, a line each.
+        char lines[2][24];
+        uint32_t line_count = 0;
+        if (SHOW_FPS)
+        {
+            snprintf(lines[line_count++], sizeof(lines[0]), "%c %4d", state->rotation == rotation_state_auto ? 'A' : state->rotation == rotation_state_manual ? 'M' : ' ', (int)(state->fps + 0.5f));
+        }
+        if (SHOW_MEMORY && state->resident > 0)
+        {
+            const bool megabytes = state->resident_peak >= 10u * 1024u * 1024u;
+            const uint32_t shift = megabytes ? 20 : 10;
+            snprintf(lines[line_count++], sizeof(lines[0]), "%u/%u%c", (unsigned)(state->resident >> shift), (unsigned)(state->resident_peak >> shift), megabytes ? 'M' : 'K');
+        }
+        if (line_count > 0)
+        {
+            int16_t line_w[2];
+            int16_t line_h = 0;
+            int32_t w = 0;
+            for (uint32_t i = 0; i < line_count; ++i)
+            {
+                sr_font_text_size(font, (uint32_t)strlen(lines[i]), lines[i], &line_w[i], &line_h);
+                if (line_w[i] > w) { w = line_w[i]; }
+            }
+            // In the scissor's top right corner, each line right aligned, on a black box so that
+            // they can be read over the scene (as the 3D counters are).
+            const int32_t x = backbuffer->scissor_x1 + 1 - w - 4;
+            const int32_t y = backbuffer->scissor_y0;
+            sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, (int16_t)x, (int16_t)y, (int16_t)(w + 4), (int16_t)(line_h * (int32_t)line_count + 2), SR_PIXEL_BLACK);
+            for (uint32_t i = 0; i < line_count; ++i)
+            {
+                sr_draw_text(backbuffer, SR_CLIP_CHECKED_NONE, (uint32_t)strlen(lines[i]), lines[i], (int16_t)(x + 2 + w - line_w[i]), (int16_t)(y + 1 + line_h * (int32_t)i + font->baseline), line_w[i], line_h, font, SR_PIXEL_YELLOW);
+            }
+        }
     }
 
     sr_display_present(display);
@@ -789,17 +828,27 @@ void app_frame(void)
         frame_restart = false;
     }
 
-    static state_t current_state = { 0, { QUATERNION_ONE, 0, 0, 0 }, 0, 0, rotation_state_none, 0.0f, false };
+    static state_t current_state = { 0, { QUATERNION_ONE, 0, 0, 0 }, 0, 0, rotation_state_none, 0.0f, 0, 0, 0, false };
     static state_t previous_state = current_state;
 
     uint32_t current_ms = platform_millis();
     uint32_t frame_ms = current_ms - previous_ms;
     previous_ms = current_ms;
 
-    if (frame_ms > 0)
+    if (SHOW_FPS && frame_ms > 0)
     {
         float fps = 1000.0f / frame_ms;
         current_state.fps = current_state.fps * 0.9f + fps * 0.1f;
+    }
+
+    // The app's resident memory and the most it has been, read once a second as asking costs
+    // more than a frame should spend.
+    if (SHOW_MEMORY && (current_state.memory_ms == 0 || current_ms - current_state.memory_ms >= 1000))
+    {
+        current_state.memory_ms = current_ms;
+        platform_memory_t memory;
+        current_state.resident = platform_memory(&memory) ? memory.resident : 0;
+        if (current_state.resident > current_state.resident_peak) { current_state.resident_peak = current_state.resident; }
     }
 
     accumulate_ms += frame_ms;

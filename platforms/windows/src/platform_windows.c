@@ -2,7 +2,8 @@
 // gives them on the POSIX desktops: the clock (platform_millis, platform_micros,
 // platform_micros64), on the performance counter, and the thread pool (platform_thread_count,
 // platform_run_parallel, platform_stack), a worker per logical processor after the first,
-// started on first use. main_windows.c provides the rest of platform.h.
+// started on first use, and the memory (platform_memory). main_windows.c provides the rest of
+// platform.h.
 //
 // Each worker waits on start, takes job indices from next until none are left, then releases
 // done. The semaphores order the job's fields before the workers read them and the workers'
@@ -10,6 +11,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <psapi.h>
 #include <assert.h>
 #include "platform.h"
 
@@ -128,4 +130,23 @@ bool platform_stack(uint32_t thread, platform_stack_t* stack)
     SR_UNUSED(thread);
     SR_UNUSED(stack);
     return false;
+}
+
+// Windows' heap keeps no total of what is allocated from it, so used is the committed memory
+// only this process can use (PrivateUsage): the heap's, and the stacks' and static data's too.
+// psapi.h makes GetProcessMemoryInfo kernel32's K32GetProcessMemoryInfo, which needs no
+// library of its own.
+bool platform_memory(platform_memory_t* memory)
+{
+    assert(memory != NULL);
+    MEMORYSTATUSEX system = { .dwLength = sizeof(system) };
+    const bool system_known = GlobalMemoryStatusEx(&system) != 0;
+    PROCESS_MEMORY_COUNTERS_EX process = { .cb = sizeof(process) };
+    const bool process_known = GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS*)&process, sizeof(process)) != 0;
+    if (!system_known && !process_known) { return false; }
+    memory->system_total = system_known ? system.ullTotalPhys : 0;
+    memory->system_free = system_known ? system.ullAvailPhys : 0;
+    memory->resident = process_known ? process.WorkingSetSize : 0;
+    memory->used = process_known ? process.PrivateUsage : 0;
+    return true;
 }

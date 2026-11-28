@@ -29,9 +29,7 @@
 #ifndef REPORT_MEMORY
 #define REPORT_MEMORY 0
 #endif
-#if REPORT_MEMORY
 #include <esp_heap_caps.h>
-#endif
 
 uint32_t platform_millis(void)
 {
@@ -140,6 +138,20 @@ bool platform_stack(uint32_t thread, platform_stack_t* stack)
     // A task's high-water mark is the least of its stack it has had left, in bytes on ESP-IDF.
     stack->size = thread == 0 ? (uint32_t)getArduinoLoopTaskStackSize() : pool_stack_size;
     stack->used = stack->size - (uint32_t)uxTaskGetStackHighWaterMark(task);
+    return true;
+}
+
+// The system and the app are one: the heap is internal RAM and PSRAM together, and everything
+// allocated from it is the app's.
+bool platform_memory(platform_memory_t* memory)
+{
+    assert(memory != NULL);
+    const uint64_t total = heap_caps_get_total_size(MALLOC_CAP_8BIT);
+    const uint64_t available = heap_caps_get_free_size(MALLOC_CAP_8BIT);
+    memory->system_total = total;
+    memory->system_free = available;
+    memory->resident = total - available;
+    memory->used = total - available;
     return true;
 }
 
