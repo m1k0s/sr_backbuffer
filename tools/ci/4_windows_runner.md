@@ -100,8 +100,8 @@ existed start at once, one after another.
 
 ## Running it
 
-- `tools/ci.py` now waits for the Windows jobs too: `clang-cl` takes about 1 min 15 s and `cl`
-  about 4 min 40 s (cl compiles `sr_3d_implementation.c` slowly, in every configuration), one
+- `tools/ci.py` now waits for the Windows jobs too: `clang-cl` takes about 1 min 40 s and `cl`
+  about 1 min 25 s, one
   after the other.
 - After changing `runner-windows.yaml`, copy it to `C:\act_runner\config.yaml` and restart the
   task: `Stop-ScheduledTask act_runner; Start-ScheduledTask act_runner`.
