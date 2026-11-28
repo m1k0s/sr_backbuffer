@@ -21,7 +21,7 @@ How it was set up, in order:
 3. [The Linux runner, and secrets](3_linux_runner.md)
 4. [The Windows runner](4_windows_runner.md)
 5. [The Mac runner](5_mac_runner.md), and macOS's Local Network privacy
-6. [Perf runs on debian's boards](6_hardware.md): `tools/ci.py --perf <env>`
+6. [Runs on debian's boards](6_hardware.md): `tools/ci.py --perf <env>`, `--board <env>`
 
 | File | What it is |
 |---|---|
@@ -32,6 +32,6 @@ How it was set up, in order:
 | `runner-macos.yaml` | the Mac runner's configuration |
 | `macos/` | the Mac runner's app bundle `Info.plist` and launchd agent |
 | `runner-esp32.yaml`, `debian/` | debian's runner for its boards, and its systemd user service |
-| `../perf.py` | reads one perf run off a board's serial port |
+| `../board.py` | flashes a board with a build, reads its output, flashes the normal build back |
 | `deploy.sh` | copies `compose.yaml` and `runner.yaml` to debian, builds the jobs' image and starts them |
 | `../ci.py` | runs the CI on a checkout's working tree and waits for the result |

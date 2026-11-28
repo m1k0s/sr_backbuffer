@@ -61,7 +61,7 @@ needs no credential) and fails if both moved; until then the user does it by han
 3. `tools/ci.py`, with the user's read token in the keychain: done.
 4. Windows VM runner (`tools/ci/runner-windows.yaml`): `windows-latest` jobs on the VM itself.
 5. Mac runner (`tools/ci/runner-macos.yaml`): the macOS job on every push to the local Gitea.
-6. Perf runs on debian's boards (`tools/ci.py --perf <env>`, `.github/workflows/perf.yml`).
+6. Perf runs on debian's boards (`tools/ci.py --perf <env>`, `.github/workflows/board.yml`).
 7. AGENTS.md: verifying is `tools/ci.py`; the Linux and Windows notes' rsync and ssh are for
    running the app there.
 8. Not critical: a nightly `gitea dump` to a TrueNAS dataset (ZFS snapshots, the UPS).

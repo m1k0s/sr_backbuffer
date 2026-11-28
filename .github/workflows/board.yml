@@ -1,0 +1,66 @@
+# Flashes a board plugged into debian with a build of the test app and reads what it prints, on
+# the local Gitea only (tools/ci), on its runner labelled esp32-hw: tools/board.py flashes the
+# build, reads its output into the log and an artifact, and the normal build goes back after.
+# Started by pushing to board/<env>/<name> (or perf/<env>/<name>), as tools/ci.py --board and
+# --perf do, with board.py's arguments in the head commit's message as a trailer
+# (`Board-Args: --flags "-DREPORT_STACK=1" --grep '^stack:'`; --perf without one), or by hand
+# for a perf run (Actions, board, "Run workflow": the board's env and extra build flags). The
+# runner gives PIO (PlatformIO's pio) and SR_PLATFORMIO_LOCAL_INI (the boards' ports,
+# platformio_local.ini).
+name: board
+
+on:
+  push:
+    branches: ['board/**', 'perf/**']
+  workflow_dispatch:
+    inputs:
+      env:
+        description: The board's env
+        type: choice
+        options: [T-Display-S3-AMOLED-touch, T-Display-S3]
+      flags:
+        description: A perf run's extra build flags, e.g. -DINCLUDE_MAIN -DINCLUDE_CANVAS -DINCLUDE_OVERVIEW
+        default: ''
+
+concurrency:
+  group: board
+  cancel-in-progress: false
+
+jobs:
+  board:
+    if: github.server_url != 'https://github.com'
+    runs-on: esp32-hw
+    env:
+      INPUT_ENV: ${{ github.event.inputs.env }}
+      INPUT_FLAGS: ${{ github.event.inputs.flags }}
+      REF_NAME: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Board
+        run: |
+          board=$INPUT_ENV
+          [ -n "$board" ] || board=$(echo "$REF_NAME" | cut -d/ -f2)
+          # Only a board whose port is pinned: PlatformIO would guess another's, and flash it.
+          if ! grep -qxF "[env:$board]" "$SR_PLATFORMIO_LOCAL_INI"; then
+            echo "no board for env $board on this machine"
+            exit 1
+          fi
+          cp "$SR_PLATFORMIO_LOCAL_INI" platformio_local.ini
+          echo "BOARD=$board" >> "$GITHUB_ENV"
+      # --keep: the last step flashes the normal build back, even if this one is cancelled.
+      - name: Flash and read
+        run: |
+          if [ -n "$INPUT_ENV" ]; then
+            set -- --perf --flags="$INPUT_FLAGS"
+          else
+            set -- --args-from-head
+          fi
+          "$(dirname "$PIO")/python" tools/board.py "$BOARD" --keep --output "board-$BOARD.txt" "$@"
+      - uses: actions/upload-artifact@v3
+        if: always() && env.BOARD != ''
+        with:
+          name: board-${{ env.BOARD }}
+          path: board-*.txt
+      - name: Flash the normal build back
+        if: always() && env.BOARD != ''
+        run: '"$PIO" run -e "$BOARD" -t upload'

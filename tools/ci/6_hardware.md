@@ -1,8 +1,9 @@
-# 6. Perf runs on debian's boards
+# 6. Runs on debian's boards
 
-After [the Mac runner](5_mac_runner.md). A second runner on debian, `debian-hw`, flashes the
-perf suite (`apps/demo/tests_perf.c`) to a board plugged into debian, reads one run's timings off
-its serial port, and flashes the normal build back.
+After [the Mac runner](5_mac_runner.md). A second runner on debian, `debian-hw`, flashes a board
+plugged into debian with a build of the test app, reads what it prints off its serial port
+(`tools/board.py`), and flashes the normal build back: one run of the perf suite
+(`apps/demo/tests_perf.c`), or any build's output, such as its stack use.
 
 ## Running it
 
@@ -11,14 +12,17 @@ From a checkout, on its working tree, uncommitted:
 ```bash
 tools/ci.py --perf T-Display-S3-AMOLED-touch
 tools/ci.py --perf T-Display-S3-AMOLED-touch --flags "-DINCLUDE_MAIN -DINCLUDE_CANVAS -DINCLUDE_OVERVIEW"
+tools/ci.py --board T-Display-S3-AMOLED-touch --flags "-DREPORT_STACK=1 -DTEST_3D_SCENE=1" --grep '^stack:' --seconds 20
 ```
 
-It pushes to `perf/<env>/<checkout>`, which starts `.github/workflows/perf.yml`, and prints the
-timings when the job ends, in about 2 minutes. `--flags` adds build flags (the second line, a
-heavier Nuklear UI): they go in the pushed commit's message as a `Perf-Flags:` trailer, so a
-branch pushed to `perf/<env>/<anything>` by hand takes them the same way. Or in Gitea:
-**Actions → perf → Run workflow**, with a branch, the board's env and extra build flags. The
-timings are in the job's log and its artifact (`perf-<env>`), on the run's page.
+It pushes to `board/<env>/<checkout>`, which starts `.github/workflows/board.yml`, and prints
+`tools/board.py`'s output when the job ends: about 2 minutes for a perf run, 1 for 20 seconds of
+output. The arguments after the env are `board.py`'s (`--flags`, `--grep`, `--seconds` and the
+rest; see its header). They go in the pushed commit's message as a `Board-Args:` trailer, so a
+branch pushed to `board/<env>/<anything>` or `perf/<env>/<anything>` by hand takes them the same
+way, and is a perf run without one. Or in Gitea: **Actions → board → Run workflow**, a perf run
+with a branch, the board's env and extra build flags. The output is in the job's log and its
+artifact (`board-<env>`), on the run's page.
 
 The boards on debian: `T-Display-S3-AMOLED-touch`, the one every timing in the notes was made
 on, and `T-Display-S3`; the AMOLED V1 and the Waveshare V1 are on the Mac, for running the app.
@@ -26,9 +30,9 @@ Any other env is refused before anything is flashed. Compare two runs of the sam
 same board, as before: a board repeats to a fraction of a percent (the AMOLED V1's Nuklear
 demo: 1599.82 µs, then 1598.98), but two boards of one kind needn't agree (the touch's: 1554.10).
 
-`tools/perf.py <env>` is the reading half alone, for a board flashed with a perf build by hand,
-on the Mac too: it finds the board by its serial number in `platformio_local.ini` and opens the
-port without resetting it.
+`tools/board.py <env> ...` does the same on a board plugged into the Mac, with `--keep` to leave
+the build on it and `--read` to read it without flashing: it finds the board by its serial
+number in `platformio_local.ini` and opens the port without resetting it.
 
 ## How it runs
 
@@ -47,10 +51,10 @@ Jobs run on debian itself (label `esp32-hw`, host mode), as you, with PlatformIO
 
 1. checks the env is a board pinned in the runner's `platformio_local.ini` (PlatformIO would
    guess another board's port and flash it) and copies that file into the checkout;
-2. builds and flashes with `PLATFORMIO_BUILD_FLAGS="-DTEST_PERF=1 <flags>"`;
-3. `tools/perf.py` reads from `perf: begin` to `perf: end` (10 minutes at most);
-4. uploads them (`upload-artifact@v3`: v4 refuses any server but github.com);
-5. flashes the normal build back, whatever failed before, once a board was chosen.
+2. `tools/board.py` builds and flashes with the commit's `Board-Args:` (`--perf` without them),
+   and reads the output;
+3. uploads it (`upload-artifact@v3`: v4 refuses any server but github.com);
+4. flashes the normal build back, whatever failed before, once a board was chosen.
 
 ## Setting it up
 
@@ -103,4 +107,4 @@ not restart.
 ## A board moved
 
 Plug it in, add its `[env:...]` to `~/act_runner_hw/platformio_local.ini`, and add the env to
-the `options` of `perf.yml`'s `env` input. A board unplugged: remove both.
+the `options` of `board.yml`'s `env` input. A board unplugged: remove both.

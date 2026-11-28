@@ -13,6 +13,14 @@
  * rotation and allocator from its configuration. Input is the board's buttons and, with a
  * TOUCH_* driver (lib/touch), its touch screen. */
 
+// 1 to print the loop task's and the worker's stack use (their high-water marks) on the USB
+// serial port every 2 seconds, as "stack: loop used N of N bytes, worker used N of N bytes". It
+// can also be set from the build flags (tools/board.py ENV --flags "-DREPORT_STACK=1" --grep
+// '^stack:').
+#ifndef REPORT_STACK
+#define REPORT_STACK 0
+#endif
+
 uint32_t platform_millis(void)
 {
     return millis();
@@ -32,6 +40,9 @@ void platform_log(const char* text)
 {
     Serial.print(text);
 }
+
+// The worker's stack, in bytes.
+static const uint32_t pool_stack_size = 8192;
 
 // The worker platform_run_parallel runs jobs on besides the calling thread: a task on the
 // other core, started in setup right after the display (pool_start), so that its stack comes
@@ -84,7 +95,7 @@ static bool pool_start(void)
     // On the core the app's loop isn't on, at its priority. The deepest jobs (the 3D scene's
     // and the perf suite's) use about 3.3 KB of stack.
     const BaseType_t core = xPortGetCoreID() == 0 ? 1 : 0;
-    return xTaskCreatePinnedToCore(&pool_worker, "sr_worker", 8192, NULL, uxTaskPriorityGet(NULL), &pool.worker, core) == pdPASS;
+    return xTaskCreatePinnedToCore(&pool_worker, "sr_worker", pool_stack_size, NULL, uxTaskPriorityGet(NULL), &pool.worker, core) == pdPASS;
 }
 
 uint32_t platform_thread_count(void)
@@ -363,6 +374,30 @@ static void poll_buttons(void)
     }
 }
 
+#if REPORT_STACK
+// The stacks' use so far, every 2 seconds (REPORT_STACK). A task's high-water mark is the least
+// of its stack it has left, in bytes on ESP-IDF.
+static void report_stack(void)
+{
+    static uint32_t last = 0;
+    if (last != 0 && millis() - last < 2000) { return; }
+    last = millis();
+    const uint32_t loop_size = (uint32_t)getArduinoLoopTaskStackSize();
+    const uint32_t loop_used = loop_size - (uint32_t)uxTaskGetStackHighWaterMark(NULL);
+    char line[96];
+    if (pool.worker != NULL)
+    {
+        const uint32_t worker_used = pool_stack_size - (uint32_t)uxTaskGetStackHighWaterMark(pool.worker);
+        snprintf(line, sizeof(line), "stack: loop used %u of %u bytes, worker used %u of %u bytes\n", (unsigned)loop_used, (unsigned)loop_size, (unsigned)worker_used, (unsigned)pool_stack_size);
+    }
+    else
+    {
+        snprintf(line, sizeof(line), "stack: loop used %u of %u bytes\n", (unsigned)loop_used, (unsigned)loop_size);
+    }
+    platform_log(line);
+}
+#endif
+
 void loop()
 {
     poll_buttons();
@@ -370,4 +405,7 @@ void loop()
     poll_touch();
 #endif
     app_frame();
+#if REPORT_STACK
+    report_stack();
+#endif
 }

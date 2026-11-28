@@ -22,14 +22,17 @@ and `lib/lcd_display`. A panel's pins are in its driver, written for one board's
 
 ## Measuring performance
 
-`tools/ci.py --perf <env>` does all of this on a board plugged into debian (the AMOLED touch and
-the T-Display; `tools/ci/6_hardware.md`), with `--flags` for extra build flags. By hand: flash a perf build
-(`PLATFORMIO_BUILD_FLAGS=-DTEST_PERF=1 ~/.platformio/penv/bin/pio run -e <env> -t upload`; add
-`-DINCLUDE_MAIN -DINCLUDE_CANVAS -DINCLUDE_OVERVIEW` for a heavier Nuklear UI) and read the
-lines between `perf: begin` and `perf: end` off the USB serial port (`tools/perf.py <env>`); the
-suite repeats, so any complete run will do. Compare builds of the same suite (a `git worktree`
-of the old revision with `tests_perf.c` and the platform hooks copied in), and reflash the
-normal build afterwards. The device's timings repeat to a fraction of a percent.
+`tools/ci.py --perf <env>` on a board plugged into debian (the AMOLED touch and the T-Display;
+`tools/ci/6_hardware.md`), or `tools/board.py <env> --perf` on one plugged into the Mac: either
+flashes a perf build, prints one run's timings and flashes the normal build back. Add `--flags
+"-DINCLUDE_MAIN -DINCLUDE_CANVAS -DINCLUDE_OVERVIEW"` for a heavier Nuklear UI. Compare builds of
+the same suite (a `git worktree` of the old revision with `tests_perf.c` and the platform hooks
+copied in). The device's timings repeat to a fraction of a percent.
+
+Anything else a build prints goes the same way (`tools/ci.py --board <env>` or `tools/board.py
+<env>`, with `--flags`, `--grep` and `--seconds`): `-DREPORT_STACK=1` prints the loop task's and
+the worker's stack use every 2 seconds. Read for 20 seconds or more: the 3D scene's worker reached
+its peak after 14.
 
 ## Memory
 

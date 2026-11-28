@@ -2,20 +2,23 @@
 # Runs the local CI (Gitea on debian, TODO_ci.md) on the working tree as it is, committed or not,
 # and waits for the result:
 #
-#   tools/ci.py               every build and test (.github/workflows/build.yml)
-#   tools/ci.py --perf ENV    the perf suite on ENV's board on debian (.github/workflows/perf.yml)
-#   tools/ci.py --perf ENV --flags "-DINCLUDE_MAIN -DINCLUDE_CANVAS -DINCLUDE_OVERVIEW"
-#                             the same, built with extra flags
+#   tools/ci.py                   every build and test (.github/workflows/build.yml)
+#   tools/ci.py --board ENV ARGS  tools/board.py ENV ARGS on ENV's board on debian
+#                                 (.github/workflows/board.yml)
+#   tools/ci.py --perf ENV ARGS   the same with --perf: the perf suite
+#
+# e.g. tools/ci.py --perf T-Display-S3-AMOLED-touch --flags "-DINCLUDE_MAIN -DINCLUDE_CANVAS"
+#      tools/ci.py --board T-Display-S3 --flags "-DREPORT_STACK=1" --grep '^stack:' --seconds 20
 #
 # Pushes a commit of the working tree (untracked files too, ignored ones not) to the `local`
-# remote as wip/<checkout> (perf/<env>/<checkout> for --perf), leaving the branch, index and
-# stash alone, then follows the run that push starts: a line per job as it ends, a failed job's
-# last lines, --perf's timings, and exit status 1 if any failed. --flags goes in the commit's
-# message as a Perf-Flags trailer, which perf.yml adds to the build's flags. A job no online
-# runner has the labels for is reported, not waited for. Reads the run through Gitea's API with
+# remote as wip/<checkout> (board/<env>/<checkout> for --board and --perf), leaving the branch,
+# index and stash alone, then follows the run that push starts: a line per job as it ends, a
+# failed job's last lines, board.py's output, and exit status 1 if any failed. board.py's
+# arguments go in the commit's message as a Board-Args trailer. A job no online runner has the
+# labels for is reported, not waited for. Reads the run through Gitea's API with
 # the user's token: the macOS keychain's item gitea-local, or GITEA_TOKEN. CI_URL is Gitea's
 # web, http://debian.local:3000 by default.
-import argparse, json, os, re, subprocess, sys, tempfile, time, urllib.request
+import argparse, json, os, re, shlex, subprocess, sys, tempfile, time, urllib.request
 
 web = os.environ.get('CI_URL', 'http://debian.local:3000')
 poll = 10          # seconds between looks at the run
@@ -52,14 +55,19 @@ def duration(job):
     return f' ({seconds // 60} min {seconds % 60} s)' if seconds >= 60 else f' ({seconds} s)'
 
 
-parser = argparse.ArgumentParser()
-parser.add_argument('--perf', metavar='ENV', help="time the perf suite on ENV's board on debian")
-parser.add_argument('--flags', help='extra build flags for --perf, e.g. "-DINCLUDE_MAIN -DINCLUDE_CANVAS"')
-args = parser.parse_args()
-if args.flags is not None and not args.perf:
-    parser.error('--flags needs --perf')
-if args.flags is not None and '\n' in args.flags:
-    parser.error('--flags is one line')
+parser = argparse.ArgumentParser(allow_abbrev=False, epilog="Other arguments go to tools/board.py, with --board or --perf.")
+parser.add_argument('--board', metavar='ENV', help="run tools/board.py on ENV's board on debian")
+parser.add_argument('--perf', metavar='ENV', help='the same with --perf: time the perf suite')
+args, board_args = parser.parse_known_args()
+if args.board and args.perf:
+    parser.error('--board or --perf, not both')
+board = args.board or args.perf
+if args.perf:
+    board_args = ['--perf'] + board_args
+if board_args and not board:
+    parser.error(f'unrecognised arguments: {" ".join(board_args)}')
+if any('\n' in arg for arg in board_args):
+    parser.error("board.py's arguments are one line each")
 repo = subprocess.run(['git', 'rev-parse', '--show-toplevel'], check=True, capture_output=True, text=True).stdout.strip()
 checkout = os.path.basename(repo)
 path = re.sub(r'\.git$', '', re.sub(r'^[a-z]+://[^/]+/', '', git('remote', 'get-url', 'local')))
@@ -73,14 +81,14 @@ with tempfile.TemporaryDirectory() as scratch:
     git('add', '-A', env=env)
     tree = git('write-tree', env=env)
 commit = git('rev-parse', 'HEAD')
-if tree != git('rev-parse', 'HEAD^{tree}') or args.flags:
+if tree != git('rev-parse', 'HEAD^{tree}') or board_args:
     message = f"wip: {checkout}'s working tree"
-    if args.flags:
-        message += f'\n\nPerf-Flags: {args.flags}'
+    if board_args:
+        message += f'\n\nBoard-Args: {shlex.join(board_args)}'
     commit = git('commit-tree', tree, '-p', 'HEAD', '-m', message)
-branch = f'perf/{args.perf}/{checkout}' if args.perf else f'wip/{checkout}'
+branch = f'board/{board}/{checkout}' if board else f'wip/{checkout}'
 git('push', '-q', '-f', 'local', f'{commit}:refs/heads/{branch}')
-print(f'pushed {commit[:7]} to {branch}' + (f' with flags {args.flags}' if args.flags else ''))
+print(f'pushed {commit[:7]} to {branch}' + (f' for board.py {shlex.join(board_args)}' if board_args else ''))
 
 # The run the push started.
 run = None
@@ -129,12 +137,12 @@ for job in failed:
     step = next((line.split('Failure - ', 1)[1] for line in lines[:end] if 'Failure - ' in line), 'the end of its log')
     print(f"\n== {job['name']}: {step}")
     print('\n'.join(lines[max(0, end - log_lines):end]))
-# --perf's timings, from its job's log.
-if args.perf and not failed:
+# board.py's output, from its job's log.
+if board and not failed:
     for job in jobs:
         lines = [re.sub(r'^\d{4}-\d\d-\d\dT[\d:.]+Z ', '', line) for line in get(f"actions/jobs/{job['id']}/logs", raw=True).splitlines()]
-        begin = next((i for i, line in enumerate(lines) if 'perf: begin' in line), None)
-        end = next((i for i, line in enumerate(lines) if 'perf: end' in line and begin is not None and i > begin), None)
+        begin = next((i for i, line in enumerate(lines) if line.startswith('board.py: begin')), None)
+        end = next((i for i, line in enumerate(lines) if line.startswith('board.py: end') and begin is not None and i > begin), None)
         if begin is not None and end is not None:
             print('\n' + '\n'.join(lines[begin:end + 1]))
 print('failed' if failed else 'all passed')
