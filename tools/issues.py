@@ -8,6 +8,7 @@
   tools/issues.py close N [-l LABEL ...]                      the comment from stdin
   tools/issues.py label N [-a LABEL ...] [-r LABEL ...]       adds and removes labels
   tools/issues.py labels                                      the labels and milestones
+  tools/issues.py labels --rename OLD NEW                     renames a label on every issue
 
 Examples:
   tools/issues.py list -l esp32 -l optional                   open issues with both labels
@@ -20,13 +21,15 @@ Examples:
   echo 'Done in abc1234.' | tools/issues.py close 263
   echo 'Not worth the code.' | tools/issues.py close 263 -l wontdo
   tools/issues.py label 263 -a optional -r esp32
+  tools/issues.py labels --rename perf_suite profiler
 
 The text from stdin is required, and must start arriving within a second: an agent's shell
 gives a pipe that never closes, which would otherwise block forever. Label names ignore case.
 
 The repository is the `local` remote's. Writes with the token in the macOS keychain's item
 gitea-local-issues, or GITEA_TOKEN. CI_URL is Gitea's web, http://debian.local:3000 by default.
-On a terminal, an issue's number is underlined and links to its page (OSC 8).
+On a terminal, an issue's number, its labels and the milestones are underlined and link to their
+pages (OSC 8): a label's lists the issues that have it.
 """
 import argparse, json, os, re, select, subprocess, sys, urllib.error, urllib.parse, urllib.request
 
@@ -93,12 +96,20 @@ def stdin_text():
     return text
 
 
+def link(text, url):
+    if not sys.stdout.isatty():
+        return text
+    return f'\033]8;;{url}\033\\\033[4m{text}\033[24m\033]8;;\033\\'
+
+
+def label_link(label):
+    return link(label['name'], f'{site}/issues?labels={label["id"]}')
+
+
 def line(issue):
-    labels = ', '.join(l['name'] for l in issue['labels'])
+    labels = ', '.join(label_link(l) for l in issue['labels'])
     closed = ' (closed)' if issue['state'] == 'closed' else ''
-    number = f'#{issue["number"]}'
-    if sys.stdout.isatty():
-        number = f'\033]8;;{issue["html_url"]}\033\\\033[4m{number}\033[24m\033]8;;\033\\'
+    number = link(f'#{issue["number"]}', issue['html_url'])
     return f'{number}{closed} {issue["title"]}' + (f'  [{labels}]' if labels else '')
 
 
@@ -125,12 +136,14 @@ labelling = commands.add_parser('label')
 labelling.add_argument('number', type=int)
 labelling.add_argument('-a', '--add', action='append', default=[])
 labelling.add_argument('-r', '--remove', action='append', default=[])
-commands.add_parser('labels')
+commands.add_parser('labels').add_argument('--rename', nargs=2, metavar=('OLD', 'NEW'))
 args = parser.parse_args()
 
 remote = subprocess.run(['git', 'remote', 'get-url', 'local'], check=True, capture_output=True,
                         text=True).stdout.strip()
-api = f'{web}/api/v1/repos/' + re.sub(r'\.git$', '', re.sub(r'^[a-z]+://[^/]+/', '', remote))
+repository = re.sub(r'\.git$', '', re.sub(r'^[a-z]+://[^/]+/', '', remote))
+api = f'{web}/api/v1/repos/{repository}'
+site = f'{web}/{repository}'
 secret = token()
 
 if args.command == 'list':
@@ -176,8 +189,15 @@ elif args.command == 'label':
     for label in label_ids(args.remove):
         call('DELETE', f'issues/{args.number}/labels/{label}')
     print(line(call('GET', f'issues/{args.number}')))
+elif args.command == 'labels' and args.rename:
+    old, new = args.rename
+    [label] = label_ids([old])
+    taken = {l['name'].lower(): l['id'] for l in pages('labels?')}
+    if taken.get(new.lower(), label) != label:
+        sys.exit(f'issues.py: there is a label {new} already')
+    print(label_link(call('PATCH', f'labels/{label}', {'name': new})))
 elif args.command == 'labels':
     for label in pages('labels?'):
-        print(label['name'])
+        print(label_link(label))
     for milestone in pages('milestones?state=all'):
-        print(f'milestone: {milestone["title"]}')
+        print('milestone: ' + link(milestone['title'], f'{site}/milestone/{milestone["id"]}'))
