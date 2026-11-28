@@ -27,7 +27,8 @@ Examples:
   echo 'Not worth the code.' | tools/issues.py close 263 -l wontdo
   tools/issues.py label 263 -a optional -r esp32
   tools/issues.py label 263 -m 1.0                            puts it on the 1.0 milestone
-  tools/issues.py label 263 -a status/blocked                 replaces its other status label
+  tools/issues.py label 263 -a status/blocked                 replaces its other status label,
+                                                              and moves its card on any board
   tools/issues.py list -l status/ready -m 1.0                 what can be picked up for 1.0
   tools/issues.py retitle 263 'Arcs: seams at multiples of 45 degrees'
   tools/issues.py edit 263 -r 'see the shading section' 'see #88'
@@ -39,7 +40,9 @@ Examples:
 The text from stdin is required, and must start arriving within a second: an agent's shell
 gives a pipe that never closes, which would otherwise block forever. Label names ignore case.
 An edit keeps the body it replaces in a comment, so the comments have every version; each OLD
-must appear in the body exactly once.
+must appear in the body exactly once. Adding a status/* label moves the issue's card on each
+project board it is on to the column of the same name (status/in_progress: "In progress"); an
+issue not on a board stays off it.
 
 The repository is the `local` remote's. Writes with the token in the macOS keychain's item
 gitea-local-issues, or GITEA_TOKEN. CI_URL is Gitea's web, http://debian.local:3000 by default.
@@ -217,7 +220,22 @@ elif args.command == 'label':
     if args.milestone is not None:
         milestone = 0 if args.milestone.lower() == 'none' else known_milestone(args.milestone, 'id')
         call('PATCH', f'issues/{args.number}', {'milestone': milestone})
-    print(line(call('GET', f'issues/{args.number}')))
+    issue = call('GET', f'issues/{args.number}')
+    print(line(issue))
+    # A new status moves the issue's card on every board it is on, to the column named like the
+    # label: status/in_progress goes to "In progress".
+    status = [l['name'][7:] for l in issue['labels'] if l['name'].lower().startswith('status/')]
+    if status and any(a.lower().startswith('status/') for a in args.add):
+        for project in issue.get('projects') or []:
+            columns = [c for c in pages(f'projects/{project["id"]}/columns?')
+                       if c['title'].lower().replace(' ', '_') == status[0].lower()]
+            if not columns:
+                print(f'issues.py: board {project["title"]} has no column for status/{status[0]}',
+                      file=sys.stderr)
+                continue
+            call('POST', f'projects/{project["id"]}/issues/{issue["id"]}/move',
+                 {'column_id': columns[0]['id']})
+            print(f'  {link(project["title"], project["html_url"])}: {columns[0]["title"]}')
 elif args.command == 'retitle':
     print(line(call('PATCH', f'issues/{args.number}', {'title': args.title})))
 elif args.command == 'edit':
