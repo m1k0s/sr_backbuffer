@@ -14,7 +14,7 @@ Examples:
   tools/issues.py list -l esp32 -x optional                   with esp32 and without optional
   tools/issues.py list -s banding --all                       open and closed, matching text
   tools/issues.py show 263
-  tools/issues.py new 'Arcs: seams at 45 degrees' -l Shading -m 1.0 <<'EOF'
+  tools/issues.py new 'Arcs: seams at 45 degrees' -l shading -m 1.0 <<'EOF'
   What happens, and where.
   EOF
   echo 'Done in abc1234.' | tools/issues.py close 263
