@@ -44,6 +44,7 @@ same shared code behind a thin platform layer:
   `sr_3d.h` they and the perf suite run; `codegen.py` checks the ESP32 build's pixel loops
   against `codegen.txt`. The `.sh` scripts run on macOS or Linux.
 - `tools/ci.py`: runs the local CI (`tools/ci/`) on the working tree and waits for the result.
+- `tools/issues.py`: the open work, as issues on the local Gitea (see Issues and designs).
 - `tools/verify.sh`: everything a commit has to pass, at the same time; `--remote` adds Linux on
   debian and Windows in its VM, copying the working tree to folders of the checkout's own.
 - `tools/ci/`: the local origin and CI server (Gitea on debian), `TODO_ci.md` its plan. Notes:
@@ -205,7 +206,7 @@ costs tokens on every task. Keep them to what can't be learnt faster from the co
 - **What goes in:** rules, invariants that the code doesn't enforce, traps that have caused real
   bugs or wasted real time, and where to look. **What doesn't:** how code works (its comments and
   Doxygen), what a change did or why (the commit message), history and narratives (`was`, `once`,
-  `used to`, `now`, `before the switch`), plans (`TODO.md`), and measurements, except one number
+  `used to`, `now`, `before the switch`), plans (issues), and measurements, except one number
   that justifies a choice someone might otherwise undo.
 - **Where:** a note goes in the `AGENTS.md` of the folder it concerns; this file only takes what
   applies everywhere. A new folder that needs notes gets an `AGENTS.md` and a `CLAUDE.md` holding
@@ -216,6 +217,17 @@ costs tokens on every task. Keep them to what can't be learnt faster from the co
 - **Budget:** this file stays under 2,500 words and each folder's under 1,000
   (`wc -w AGENTS.md */AGENTS.md */*/AGENTS.md`). A change that takes one over trims it in the
   same change.
+
+## Issues and designs
+
+- Open work, follow-ups found along the way and decisions not to do something are issues on the
+  local Gitea, through `tools/issues.py` (`list`, `show`, `new`, `comment`, `close`), labelled
+  by area; `optional` marks nice-to-haves, and 1.0 is a milestone. Search before filing.
+- Close an issue with a comment naming the commit that did it; one decided against gets the
+  `wontdo` label and the reason. Don't write `#N` in commit messages: the numbers change if the
+  issues move to GitHub.
+- A design longer than an issue goes in `TODO_<topic>.md` at the root, linked from its issue,
+  and is dropped once built.
 
 ## History and commits
 

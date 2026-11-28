@@ -6,7 +6,8 @@ and the numbered guides beside it; the plan and what is still to do are in `TODO
 
 - The user owns its accounts and credentials: the admin account, SSH keys, API and runner
   tokens. Never create an account, or put a token in a file, a command line or a URL.
-  `tools/ci.py` reads the user's read-only token from the macOS keychain (item `gitea-local`).
+  `tools/ci.py` reads the user's read-only token from the macOS keychain (item `gitea-local`),
+  `tools/issues.py` one that writes issues (item `gitea-local-issues`).
 - The Windows VM's runner is `C:\act_runner` (act_runner.exe, `config.yaml` from
   `runner-windows.yaml`, `.runner`), started at boot as SYSTEM by the scheduled task `act_runner`:
   no one need be logged in. After changing its config, copy it there and restart the task.
