@@ -1,38 +1,45 @@
 #!/usr/bin/env python3
 """The repository's open work, as issues on the local Gitea (tools/ci/).
 
-  tools/issues.py list [-l LABEL ...] [-x LABEL ...] [-m MILESTONE] [-s TEXT] [--closed | --all]
+  tools/issues.py list [-l LABEL ...] [-x LABEL ...] [-m MILESTONE|none] [-s TEXT] [--closed|--all]
   tools/issues.py show N
-  tools/issues.py new TITLE [-l LABEL ...] [-m MILESTONE]     the body from stdin
-  tools/issues.py comment N                                   the comment from stdin
-  tools/issues.py close N [-l LABEL ...]                      the comment from stdin
-  tools/issues.py label N [-a LABEL ...] [-r LABEL ...] [-m MILESTONE]
-                                                              adds and removes labels, and
-                                                              sets the milestone (none: clears)
-  tools/issues.py retitle N TITLE                             renames an issue
-  tools/issues.py edit N [-r OLD NEW ...]                     the body from stdin, or with
-                                                              each OLD replaced by NEW
-  tools/issues.py labels                                      the labels and milestones
-  tools/issues.py labels --rename OLD NEW                     renames a label on every issue
-  tools/issues.py sync                                        brings the boards and the status
-                                                              labels into step
+  tools/issues.py new TITLE [-l LABEL ...] [-m MILESTONE]     body from stdin
+  tools/issues.py comment N                                   comment from stdin
+  tools/issues.py close N [-l LABEL ...]                      comment from stdin
+  tools/issues.py label N [-a LABEL ...] [-r LABEL ...] [-m MILESTONE|none]
+  tools/issues.py retitle N TITLE
+  tools/issues.py edit N [-r OLD NEW ...]                     body from stdin, or OLD to NEW
+  tools/issues.py labels [--rename OLD NEW]                   lists labels and milestones
+  tools/issues.py sync                                        catches up with changes made in
+                                                              Gitea's pages (runs every 10 min)
 
-Examples:
+Status: every open issue has exactly one status/ label. Adding one replaces the other.
+  status/backlog       not yet ready (a new issue starts here)
+  status/ready         can be picked up
+  status/in_progress   being worked on
+  status/blocked       waiting on something: say what in a comment
+  closed               done (closing drops the status label)
+
+  tools/issues.py list -l status/ready -m 1.0                 what can be picked up for 1.0
+  tools/issues.py list -l status/in_progress                  what is being worked on
+  tools/issues.py label 263 -a status/in_progress             starting on it
+  echo 'Waiting on the banding rework.' | tools/issues.py comment 263
+  tools/issues.py label 263 -a status/blocked                 blocked, with the reason above
+  tools/issues.py label 263 -a status/ready                   unblocked
+  echo 'Done in abc1234.' | tools/issues.py close 263         done
+  echo 'Not worth the code.' | tools/issues.py close 263 -l wontdo
+  tools/issues.py new 'Arcs: seams at 45 degrees' -l shading -l status/ready <<'EOF'
+  What happens, and where.
+  EOF
+
+Other examples:
   tools/issues.py list -l esp32 -l optional                   open issues with both labels
   tools/issues.py list -l esp32 -x optional                   with esp32 and without optional
   tools/issues.py list -s banding --all                       open and closed, matching text
+  tools/issues.py list -m none                                on no milestone
   tools/issues.py show 263
-  tools/issues.py new 'Arcs: seams at 45 degrees' -l shading -m 1.0 <<'EOF'
-  What happens, and where.
-  EOF
-  echo 'Done in abc1234.' | tools/issues.py close 263
-  echo 'Not worth the code.' | tools/issues.py close 263 -l wontdo
   tools/issues.py label 263 -a optional -r esp32
-  tools/issues.py label 263 -m 1.0                            puts it on the 1.0 milestone
-  tools/issues.py label 263 -a status/blocked                 replaces its other status label,
-                                                              and moves its card on any board
-  tools/issues.py list -l status/ready -m 1.0                 what can be picked up for 1.0
-  tools/issues.py list -m none                                the issues on no milestone
+  tools/issues.py label 263 -m 1.0                            on the 1.0 milestone (none: off)
   tools/issues.py retitle 263 'Arcs: seams at multiples of 45 degrees'
   tools/issues.py edit 263 -r 'see the shading section' 'see #88'
   tools/issues.py edit 263 <<'EOF'                            the whole body rewritten
@@ -40,27 +47,27 @@ Examples:
   EOF
   tools/issues.py labels --rename perf_suite profiler
 
-The text from stdin is required, and must start arriving within a second: an agent's shell
-gives a pipe that never closes, which would otherwise block forever. Label names ignore case.
-An edit keeps the body it replaces in a comment, so the comments have every version; each OLD
-must appear in the body exactly once. Adding a status/* label moves the issue's card on each
-project board it is on to the column of the same name (status/in_progress: "In progress"); an
-issue not on a board stays off it. Closing an issue drops its status label and takes its card
-off every board. A new issue takes status/backlog unless -l gives a status. The board named
-Roadmap holds every open issue on a milestone (its page filters by milestone): new -m and label -m
-put the card on it, and label -m none takes it off.
-
-Sync does the same for what was changed in Gitea's pages: it puts the open issues on a milestone
-on Roadmap and takes the rest off, drops closed issues' status labels, and where a card's column
-and its issue's status label differ, the one changed last wins (a dragged card sets the label).
-.github/workflows/issues.yml runs it on the local Gitea every 10 minutes.
-
-The repository is the `local` remote's, or GITHUB_REPOSITORY's in a workflow. Writes with the
-token in the macOS keychain's item gitea-local-issues, or GITEA_TOKEN. CI_URL is Gitea's web,
-http://debian.local:3000 by default. On a terminal, an issue's number, its labels and the
-milestones are underlined and link to their pages (OSC 8): a label's lists the issues that have
-it.
+Text from stdin is required and must start arriving within a second. Label names ignore case.
+An edit keeps the old body in a comment; each OLD must appear in the body exactly once.
+The token is GITEA_TOKEN or the keychain item gitea-local-issues; CI_URL overrides Gitea's address.
 """
+# Details behind the help above:
+# - Stdin must start within a second because an agent's shell gives a pipe that never closes,
+#   which would otherwise block forever (stdin_text).
+# - Status labels are exclusive in Gitea (scoped labels), so adding one drops the other.
+# - Boards follow the status: adding a status/* label moves the issue's card on each board it is
+#   on to the column of the same name (status/in_progress: "In progress"); an issue not on a board
+#   stays off it. Closing drops the status label and takes the card off every board.
+# - The board named Roadmap holds every open issue on a milestone (its page filters by
+#   milestone): new -m and label -m put the card on it, label -m none takes it off.
+# - sync does the same for changes made in Gitea's pages: it puts the open issues on a milestone
+#   on Roadmap and takes the rest off, drops closed issues' status labels, and where a card's
+#   column and its issue's status label differ, the one changed last wins (a dragged card sets
+#   the label). .github/workflows/issues.yml runs it on the local Gitea every 10 minutes.
+# - The repository is the `local` remote's, or GITHUB_REPOSITORY's in a workflow. CI_URL
+#   defaults to http://debian.local:3000.
+# - On a terminal, issue numbers, labels and milestones are OSC 8 links to their pages; a
+#   label's lists the issues that have it (link).
 import argparse, json, os, re, select, subprocess, sys, urllib.error, urllib.parse, urllib.request
 
 web = os.environ.get('CI_URL', 'http://debian.local:3000')
