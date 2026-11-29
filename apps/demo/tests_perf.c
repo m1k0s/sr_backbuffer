@@ -534,14 +534,9 @@ static void perf_geometry(sr_backbuffer_t* backbuffer, const char* name, bool te
     };
     perf_grid_material = material;
 
-    sr_3d_transform_identity(&perf_grid_model);
-    sr_3d_transform_translate(&perf_grid_model, 0, 0, SR_FLOAT_TO_FIXED(-4.0f));
-    if (!facing)
-    {
-        sr_fixed_t s, c;
-        sr_maths_trig(SR_INT32_TO_FIXED(180), &s, &c);
-        sr_3d_transform_rotate_y(&perf_grid_model, s, c);
-    }
+    sr_3d_placement_t place = { { 0, 0, SR_FLOAT_TO_FIXED(-4.0f) }, { 0, 0, 0, 0 }, { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } };
+    sr_3d_quaternion_rotation(&place.rotation, facing ? 0 : SR_INT32_TO_FIXED(180), 0, SR_FIXED_1, 0);
+    sr_3d_transform_from_placement(&perf_grid_model, &place);
 
     const uint64_t ns = perf_run(backbuffer, name, &perf_op_geometry, 1);
     // Strip vertices are assembled (once per strip they are in) only for triangles that are

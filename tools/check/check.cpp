@@ -483,9 +483,9 @@ static void library_checks(void)
     for (int32_t i = 0; i < 3; ++i)
     {
         instances[i].mesh = cube_mesh();
-        sr_3d_transform_identity(&instances[i].model);
-        sr_3d_transform_translate(&instances[i].model, SR_INT32_TO_FIXED(i - 1), 0, 0);
-        sr_3d_transform_rotate_y(&instances[i].model, SR_FLOAT_TO_FIXED(0.5f), SR_FLOAT_TO_FIXED(0.866f));
+        sr_3d_placement_t place = { { SR_INT32_TO_FIXED(i - 1), 0, 0 }, { 0, 0, 0, 0 }, { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } };
+        sr_3d_quaternion_rotation(&place.rotation, SR_INT32_TO_FIXED(30), 0, SR_FIXED_1, 0);
+        sr_3d_transform_from_placement(&instances[i].model, &place);
     }
     for (int32_t allocation = 0;; ++allocation)
     {

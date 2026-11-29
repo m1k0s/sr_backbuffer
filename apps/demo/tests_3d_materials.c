@@ -252,10 +252,9 @@ void test_3d_materials(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t 
         (int16_t)(backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1), (int16_t)(backbuffer->scissor_y1 - backbuffer->scissor_y0 + 1), sr_pack_pixel(24, 32, 48));
     sr_3d_z_buffer_clear(materials_z_buffer);
 
-    sr_fixed_t tilt_s, tilt_c, open_s, open_c, turn_s, turn_c;
+    sr_fixed_t tilt_s, tilt_c, open_s, open_c;
     sr_maths_trig(SR_INT32_TO_FIXED(20), &tilt_s, &tilt_c);
     sr_maths_trig(SR_INT32_TO_FIXED(50), &open_s, &open_c);
-    sr_maths_trig(SR_INT32_TO_FIXED(45), &turn_s, &turn_c);
     const sr_3d_mesh_t* meshes = materials_scene->meshes;
     for (int32_t i = 0; i < MATERIALS_CELLS; ++i)
     {
@@ -269,9 +268,8 @@ void test_3d_materials(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t 
         // The slab, across the cube's front half.
         if (!culling)
         {
-            sr_3d_transform_identity(&model);
-            sr_3d_transform_translate(&model, x, y, SR_FLOAT_TO_FIXED(0.25f));
-            sr_3d_transform_scale(&model, SR_FLOAT_TO_FIXED(0.7f), SR_FLOAT_TO_FIXED(1.1f), SR_FLOAT_TO_FIXED(0.06f));
+            const sr_3d_placement_t slab = { { x, y, SR_FLOAT_TO_FIXED(0.25f) }, { 0, 0, 0, SR_3D_QUATERNION_ONE }, { SR_FLOAT_TO_FIXED(0.7f), SR_FLOAT_TO_FIXED(1.1f), SR_FLOAT_TO_FIXED(0.06f) } };
+            sr_3d_transform_from_placement(&model, &slab);
             sr_3d_draw_mesh(backbuffer, materials_z_buffer, &camera, &light, &meshes[MATERIALS_CELLS], &model);
         }
 
@@ -287,10 +285,10 @@ void test_3d_materials(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t 
         if (culling) { continue; }
 
         // The small cube, in its lower right corner, unlit.
-        sr_3d_transform_identity(&model);
-        sr_3d_transform_translate(&model, x + SR_FLOAT_TO_FIXED(0.55f), y - SR_FLOAT_TO_FIXED(0.55f), SR_FLOAT_TO_FIXED(0.5f));
-        sr_3d_transform_rotate_y(&model, turn_s, turn_c);
-        sr_3d_transform_scale(&model, SR_FLOAT_TO_FIXED(0.35f), SR_FLOAT_TO_FIXED(0.35f), SR_FLOAT_TO_FIXED(0.35f));
+        const sr_fixed_t small = SR_FLOAT_TO_FIXED(0.35f);
+        sr_3d_placement_t corner = { { x + SR_FLOAT_TO_FIXED(0.55f), y - SR_FLOAT_TO_FIXED(0.55f), SR_FLOAT_TO_FIXED(0.5f) }, { 0, 0, 0, 0 }, { small, small, small } };
+        sr_3d_quaternion_rotation(&corner.rotation, SR_INT32_TO_FIXED(45), 0, SR_FIXED_1, 0);
+        sr_3d_transform_from_placement(&model, &corner);
         sr_3d_draw_mesh(backbuffer, materials_z_buffer, &camera, &unlit, &meshes[MATERIALS_CELLS + 1], &model);
     }
 }

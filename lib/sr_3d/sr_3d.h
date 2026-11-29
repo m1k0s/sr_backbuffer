@@ -23,7 +23,8 @@ extern "C" {
  *    a choice of which faces are drawn and how depth is tested.
  *  - **Placement:** affine transforms (sr_3d_transform_t) put meshes, the camera and the light in
  *    the world. The camera (sr_3d_camera_t) has a perspective projection. Quaternions
- *    (sr_3d_quaternion_t) hold rotations to combine and blend, as for animation.
+ *    (sr_3d_quaternion_t) hold rotations to combine and blend, as for animation, and placements
+ *    (sr_3d_placement_t) a position, rotation and scale to make a transform from.
  *  - **Depth:** a z-buffer of 1/z (sr_3d_z_buffer_t), cleared lazily.
  *  - **Drawing:** sr_3d_draw_mesh() draws a mesh at once. Triangle lists split the work in two:
  *    prepare meshes while the backbuffer is busy and on several threads, then draw the triangles
@@ -628,6 +629,29 @@ void sr_3d_quaternion_normalize(sr_3d_quaternion_t* q);
  *  @param q            the rotation, a unit quaternion.
  */
 void sr_3d_transform_rotate(sr_3d_transform_t* transform, const sr_3d_quaternion_t* q);
+
+/**
+ *  Where something is, how it is turned and how big it is: a translation, a rotation and a scale,
+ *  for placing and animating meshes, the camera and the light. Each part can be changed or
+ *  blended on its own, and the rotation never wears away from a rotation.
+ *  sr_3d_transform_from_placement() makes the transform the draw calls take. The scale applies
+ *  first, then the rotation, then the translation.
+ */
+typedef struct
+{
+    sr_fixed_t position[3];         ///< The translation.
+    sr_3d_quaternion_t rotation;    ///< The rotation, a unit quaternion.
+    sr_fixed_t scale[3];            ///< The scale along its own x, y and z, none 0. A negative one mirrors, as sr_3d_transform_scale() does.
+} sr_3d_placement_t;
+
+/**
+ *  Sets a transform to a placement: its scale, then its rotation, then its translation, with
+ *  each entry rounded once. To place something within something else, multiply the transforms
+ *  (sr_3d_transform_multiply()).
+ *  @param transform    the transform.
+ *  @param placement    the placement.
+ */
+void sr_3d_transform_from_placement(sr_3d_transform_t* transform, const sr_3d_placement_t* placement);
 
 /**
  *  Sets up a perspective projection, as gluPerspective() does. What the camera sees depends on
@@ -2230,12 +2254,10 @@ static inline void sr_3d_transform_row_times_rotation(sr_fixed_t* row, const int
     row[2] = sr_3d_quaternion_round((int64_t)m0 * r[0][2] + (int64_t)m1 * r[1][2] + (int64_t)m2 * r[2][2]);
 }
 
-void sr_3d_transform_rotate(sr_3d_transform_t* transform, const sr_3d_quaternion_t* q)
+// The rotation q is as a matrix in 2.30, r[row][column], each entry worked out in 4.60 and
+// rounded once.
+static void sr_3d_quaternion_matrix(const sr_3d_quaternion_t* q, int32_t (*r)[3])
 {
-    assert(transform != NULL);
-    assert(q != NULL);
-
-    // The rotation as a matrix in 2.30, each entry worked out in 4.60 and rounded once.
     const int32_t x = q->x;
     const int32_t y = q->y;
     const int32_t z = q->z;
@@ -2244,14 +2266,41 @@ void sr_3d_transform_rotate(sr_3d_transform_t* transform, const sr_3d_quaternion
     const int64_t xy = (int64_t)x * y, xz = (int64_t)x * z, yz = (int64_t)y * z;
     const int64_t wx = (int64_t)w * x, wy = (int64_t)w * y, wz = (int64_t)w * z;
     const int64_t one = (int64_t)1 << (2 * SR_3D_QUATERNION_SHIFT);
-    const int32_t r[3][3] = {
-        { sr_3d_quaternion_round(one - 2 * (yy + zz)), sr_3d_quaternion_round(2 * (xy - wz)), sr_3d_quaternion_round(2 * (xz + wy)) },
-        { sr_3d_quaternion_round(2 * (xy + wz)), sr_3d_quaternion_round(one - 2 * (xx + zz)), sr_3d_quaternion_round(2 * (yz - wx)) },
-        { sr_3d_quaternion_round(2 * (xz - wy)), sr_3d_quaternion_round(2 * (yz + wx)), sr_3d_quaternion_round(one - 2 * (xx + yy)) },
-    };
-    sr_3d_transform_row_times_rotation(transform->m[0], r);
-    sr_3d_transform_row_times_rotation(transform->m[1], r);
-    sr_3d_transform_row_times_rotation(transform->m[2], r);
+    r[0][0] = sr_3d_quaternion_round(one - 2 * (yy + zz)); r[0][1] = sr_3d_quaternion_round(2 * (xy - wz)); r[0][2] = sr_3d_quaternion_round(2 * (xz + wy));
+    r[1][0] = sr_3d_quaternion_round(2 * (xy + wz)); r[1][1] = sr_3d_quaternion_round(one - 2 * (xx + zz)); r[1][2] = sr_3d_quaternion_round(2 * (yz - wx));
+    r[2][0] = sr_3d_quaternion_round(2 * (xz - wy)); r[2][1] = sr_3d_quaternion_round(2 * (yz + wx)); r[2][2] = sr_3d_quaternion_round(one - 2 * (xx + yy));
+}
+
+void sr_3d_transform_rotate(sr_3d_transform_t* transform, const sr_3d_quaternion_t* q)
+{
+    assert(transform != NULL);
+    assert(q != NULL);
+
+    int32_t r[3][3];
+    sr_3d_quaternion_matrix(q, r);
+    sr_3d_transform_row_times_rotation(transform->m[0], (const int32_t (*)[3])r);
+    sr_3d_transform_row_times_rotation(transform->m[1], (const int32_t (*)[3])r);
+    sr_3d_transform_row_times_rotation(transform->m[2], (const int32_t (*)[3])r);
+}
+
+void sr_3d_transform_from_placement(sr_3d_transform_t* transform, const sr_3d_placement_t* placement)
+{
+    assert(transform != NULL);
+    assert(placement != NULL);
+    const sr_fixed_t* scale = placement->scale;
+    assert(scale[0] != 0 && scale[1] != 0 && scale[2] != 0);
+
+    // The rotation's columns times the scale: the rotation in 2.30 times sr_fixed_t, rounded
+    // once to sr_fixed_t.
+    int32_t r[3][3];
+    sr_3d_quaternion_matrix(&placement->rotation, r);
+    sr_fixed_t (*m)[3] = transform->m;
+    m[0][0] = sr_3d_quaternion_round((int64_t)r[0][0] * scale[0]); m[0][1] = sr_3d_quaternion_round((int64_t)r[0][1] * scale[1]); m[0][2] = sr_3d_quaternion_round((int64_t)r[0][2] * scale[2]);
+    m[1][0] = sr_3d_quaternion_round((int64_t)r[1][0] * scale[0]); m[1][1] = sr_3d_quaternion_round((int64_t)r[1][1] * scale[1]); m[1][2] = sr_3d_quaternion_round((int64_t)r[1][2] * scale[2]);
+    m[2][0] = sr_3d_quaternion_round((int64_t)r[2][0] * scale[0]); m[2][1] = sr_3d_quaternion_round((int64_t)r[2][1] * scale[1]); m[2][2] = sr_3d_quaternion_round((int64_t)r[2][2] * scale[2]);
+    transform->t[0] = placement->position[0];
+    transform->t[1] = placement->position[1];
+    transform->t[2] = placement->position[2];
 }
 
 // A bounding box's centre and extent along one axis from the positions' minimum and maximum

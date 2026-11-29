@@ -599,16 +599,10 @@ static void scene_add_placed(const sr_3d_mesh_t* mesh, const scene_placement_t* 
     for (size_t i = 0; i < count; ++i)
     {
         const scene_placement_t* p = &placement[i];
+        sr_3d_placement_t place = { { p->x, p->y, p->z }, { 0, 0, 0, 0 }, { p->sx, p->sy, p->sz } };
+        sr_3d_quaternion_rotation(&place.rotation, SR_INT32_TO_FIXED(p->yaw), 0, SR_FIXED_1, 0);
         sr_3d_transform_t model;
-        sr_3d_transform_identity(&model);
-        sr_3d_transform_translate(&model, p->x, p->y, p->z);
-        if (p->yaw != 0)
-        {
-            sr_fixed_t s, c;
-            sr_maths_trig(SR_INT32_TO_FIXED(p->yaw < 0 ? p->yaw + 360 : p->yaw), &s, &c);
-            sr_3d_transform_rotate_y(&model, s, c);
-        }
-        sr_3d_transform_scale(&model, p->sx, p->sy, p->sz);
+        sr_3d_transform_from_placement(&model, &place);
         scene_add(mesh, &model);
     }
 }
@@ -770,11 +764,9 @@ void test_3d_scene_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixe
     // Low down, the floor runs on under it and is clipped against the near plane.
     if (camera_x < SCENE_FIXED(-4.0f)) { camera_x = SCENE_FIXED(-4.0f); } else if (camera_x > SCENE_FIXED(4.0f)) { camera_x = SCENE_FIXED(4.0f); }
     if (camera_y < SCENE_FIXED(0.5f)) { camera_y = SCENE_FIXED(0.5f); } else if (camera_y > SCENE_FIXED(9.0f)) { camera_y = SCENE_FIXED(9.0f); }
-    sr_3d_transform_identity(&camera.transform);
-    sr_3d_transform_translate(&camera.transform, camera_x, camera_y, SCENE_FIXED(4.0f));
-    sr_fixed_t s, c;
-    sr_maths_trig(SR_INT32_TO_FIXED(15), &s, &c);
-    sr_3d_transform_rotate_x(&camera.transform, -s, c);
+    sr_3d_placement_t place = { { camera_x, camera_y, SCENE_FIXED(4.0f) }, { 0, 0, 0, 0 }, { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } };
+    sr_3d_quaternion_rotation(&place.rotation, SR_INT32_TO_FIXED(-15), SR_FIXED_1, 0, 0);
+    sr_3d_transform_from_placement(&camera.transform, &place);
 
     // Sunlight from above, to the left and in front: turned 48.5 degrees to the left of +z,
     // then 53 up.
@@ -783,6 +775,7 @@ void test_3d_scene_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixe
     light.color.g = SR_FIXED_1;
     light.color.b = SR_FIXED_1;
     sr_3d_transform_identity(&light.transform);
+    sr_fixed_t s, c;
     sr_maths_trig(SR_FLOAT_TO_FIXED(48.5f), &s, &c);
     sr_3d_transform_rotate_y(&light.transform, -s, c);
     sr_maths_trig(SR_INT32_TO_FIXED(53), &s, &c);
