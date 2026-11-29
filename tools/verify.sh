@@ -3,8 +3,8 @@
 #
 #   tools/verify.sh            this machine: the regression tests (every configuration), the
 #                              apps in debug and release (Xcode on macOS, build.sh on Linux),
-#                              every ESP32 env, codegen.py and hello_2d_world on one env (when
-#                              PlatformIO is installed)
+#                              every ESP32 env, codegen.py and the hello apps on one env
+#                              (when PlatformIO is installed)
 #   tools/verify.sh --remote   and Linux on debian, and Windows (clang-cl and cl) in its VM
 #
 # Each step's output goes to build/verify/<step>.log; a failed step's last lines are printed at
@@ -55,29 +55,32 @@ app()
 {
     case $(uname) in
         Darwin) platforms/macos/build.sh debug && platforms/macos/build.sh release &&
-            platforms/macos/build.sh debug hello_2d_world && platforms/macos/build.sh release hello_2d_world ;;
+            platforms/macos/build.sh debug hello_2d_world && platforms/macos/build.sh release hello_2d_world &&
+            platforms/macos/build.sh debug hello_3d_world && platforms/macos/build.sh release hello_3d_world ;;
         Linux) platforms/linux/build.sh debug && platforms/linux/build.sh release &&
-            platforms/linux/build.sh debug hello_2d_world && platforms/linux/build.sh release hello_2d_world ;;
+            platforms/linux/build.sh debug hello_2d_world && platforms/linux/build.sh release hello_2d_world &&
+            platforms/linux/build.sh debug hello_3d_world && platforms/linux/build.sh release hello_3d_world ;;
     esac
 }
 
 # Every env, one after another: a build edits a file in the framework's package, so two at once
-# on one machine can fail each other. hello_2d_world after codegen.py, which reads the demo's.
+# on one machine can fail each other. The hello apps after codegen.py, which reads the demo's.
 esp32()
 {
     "$pio" run && python3 -I tools/check/codegen.py &&
-        SR_APP=hello_2d_world "$pio" run -e T-Display-S3-AMOLED-touch
+        SR_APP=hello_2d_world "$pio" run -e T-Display-S3-AMOLED-touch &&
+        SR_APP=hello_3d_world "$pio" run -e T-Display-S3-AMOLED-touch
 }
 
 on_linux()
 {
-    ssh -o BatchMode=yes "$linux" "cd verify/$checkout && platforms/linux/build.sh debug && platforms/linux/build.sh release && platforms/linux/build.sh debug hello_2d_world && platforms/linux/build.sh release hello_2d_world && tools/check/regression.sh"
+    ssh -o BatchMode=yes "$linux" "cd verify/$checkout && platforms/linux/build.sh debug && platforms/linux/build.sh release && platforms/linux/build.sh debug hello_2d_world && platforms/linux/build.sh release hello_2d_world && platforms/linux/build.sh debug hello_3d_world && platforms/linux/build.sh release hello_3d_world && tools/check/regression.sh"
 }
 
 # on_windows COMPILER
 on_windows()
 {
-    ssh -o BatchMode=yes -J "$linux" "$windows" "cmd /c \"set CC=$1&& set BUILD_DIR=C:\\build\\verify-$checkout-$1&& cd /d C:\\verify\\$checkout&& platforms\\windows\\build.bat debug&& platforms\\windows\\build.bat release&& platforms\\windows\\build.bat debug hello_2d_world&& platforms\\windows\\build.bat release hello_2d_world&& tools\\check\\regression.bat\""
+    ssh -o BatchMode=yes -J "$linux" "$windows" "cmd /c \"set CC=$1&& set BUILD_DIR=C:\\build\\verify-$checkout-$1&& cd /d C:\\verify\\$checkout&& platforms\\windows\\build.bat debug&& platforms\\windows\\build.bat release&& platforms\\windows\\build.bat debug hello_2d_world&& platforms\\windows\\build.bat release hello_2d_world&& platforms\\windows\\build.bat debug hello_3d_world&& platforms\\windows\\build.bat release hello_3d_world&& tools\\check\\regression.bat\""
 }
 
 if $remote; then

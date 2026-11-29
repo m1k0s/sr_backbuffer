@@ -41,7 +41,8 @@ The same library and test app run on four platforms:
 - `lib/sr_3d`: `sr_3d.h`, a small 3D mesh pipeline on top of it.
 - `lib/fonts`: fonts in the library's format.
 - `apps/demo`: the test app every platform builds (`app.cpp`), its scenes and meshes.
-- `apps/hello_2d_world`: the least an app does, in one file (`app.c`): start from it.
+- `apps/hello_2d_world`, `apps/hello_3d_world`: the least an app does with each library, in
+  one file (`app.c`): start from them.
 - `platforms/common`: `app.h` and `platform.h`, the interface between an app and a platform.
 - `platforms/<platform>`: each platform's entry point (`main_<platform>.*`), `config.h`,
   display driver and build files; `platforms/posix` has the clock and thread pool that

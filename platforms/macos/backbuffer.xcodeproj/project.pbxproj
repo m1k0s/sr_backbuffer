@@ -10,12 +10,16 @@
 		F7988C9B2C7B28940009E0CA /* demo.c in Sources */ = {isa = PBXBuildFile; fileRef = F7988C9A2C7B28940009E0CA /* demo.c */; };
 		F7AEF5C12C8E097400500B41 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F73DC0C52C8E011D0019A104 /* Assets.xcassets */; };
 		F7C0A6000000000000000019 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F73DC0C52C8E011D0019A104 /* Assets.xcassets */; };
+		F7C0A6000000000000000024 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F73DC0C52C8E011D0019A104 /* Assets.xcassets */; };
+		F7C0A6000000000000000029 /* cube.c in Sources */ = {isa = PBXBuildFile; fileRef = F7C0A6000000000000000028 /* cube.c */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		F73DC0C52C8E011D0019A104 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = platforms/macos/Assets.xcassets; sourceTree = "<group>"; };
 		F79849402B1290F0009123FE /* backbuffer.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = backbuffer.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F7C0A6000000000000000015 /* hello_2d_world.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = hello_2d_world.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		F7C0A6000000000000000020 /* hello_3d_world.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = hello_3d_world.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		F7C0A6000000000000000028 /* cube.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = cube.c; path = apps/demo/cube.c; sourceTree = "<group>"; };
 		F7988C8D2C7B28090009E0CA /* nuklear.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = nuklear.h; path = "external/Nuklear-4.13.4/nuklear.h"; sourceTree = "<group>"; };
 		F7988C9A2C7B28940009E0CA /* demo.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = demo.c; path = "external/Nuklear-4.13.4/demo/demo.c"; sourceTree = "<group>"; };
 		F7988CA82C7FD9050009E0CA /* backbuffer.entitlements */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.entitlements; path = platforms/macos/backbuffer.entitlements; sourceTree = "<group>"; };
@@ -74,6 +78,13 @@
 			);
 			target = F798493F2B1290F0009123FE /* backbuffer */;
 		};
+		F7C0A600000000000000001E /* Exceptions for "apps/hello_3d_world" folder in "hello_3d_world" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				sources.txt,
+			);
+			target = F7C0A600000000000000001F /* hello_3d_world */;
+		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -88,6 +99,14 @@
 		F7C0A6000000000000000013 /* apps/hello_2d_world */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = apps/hello_2d_world;
+			sourceTree = "<group>";
+		};
+		F7C0A600000000000000001D /* apps/hello_3d_world */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				F7C0A600000000000000001E /* Exceptions for "apps/hello_3d_world" folder in "hello_3d_world" target */,
+			);
+			path = apps/hello_3d_world;
 			sourceTree = "<group>";
 		};
 		F7C0A6000000000000000003 /* lib/backbuffer */ = {
@@ -162,6 +181,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		F7C0A6000000000000000022 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -172,8 +198,10 @@
 				F73DC0C52C8E011D0019A104 /* Assets.xcassets */,
 				F7988CA82C7FD9050009E0CA /* backbuffer.entitlements */,
 				F7988C8B2C7B27DA0009E0CA /* external */,
+				F7C0A6000000000000000028 /* cube.c */,
 				F7C0A6000000000000000001 /* apps/demo */,
 				F7C0A6000000000000000013 /* apps/hello_2d_world */,
+				F7C0A600000000000000001D /* apps/hello_3d_world */,
 				F7C0A6000000000000000003 /* lib/backbuffer */,
 				F7C0A6000000000000000005 /* lib/nuklear */,
 				F7C0A6000000000000000007 /* lib/sr_3d */,
@@ -191,6 +219,7 @@
 			children = (
 				F79849402B1290F0009123FE /* backbuffer.app */,
 				F7C0A6000000000000000015 /* hello_2d_world.app */,
+				F7C0A6000000000000000020 /* hello_3d_world.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -275,6 +304,29 @@
 			productReference = F7C0A6000000000000000015 /* hello_2d_world.app */;
 			productType = "com.apple.product-type.application";
 		};
+		F7C0A600000000000000001F /* hello_3d_world */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F7C0A6000000000000000025 /* Build configuration list for PBXNativeTarget hello_3d_world */;
+			buildPhases = (
+				F7C0A6000000000000000021 /* Sources */,
+				F7C0A6000000000000000022 /* Frameworks */,
+				F7C0A6000000000000000023 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				F7C0A600000000000000001D /* apps/hello_3d_world */,
+				F7C0A600000000000000000D /* platforms/desktop */,
+				F7C0A600000000000000000F /* platforms/posix */,
+				F7C0A6000000000000000011 /* platforms/macos/src */,
+			);
+			name = hello_3d_world;
+			productName = hello_3d_world;
+			productReference = F7C0A6000000000000000020 /* hello_3d_world.app */;
+			productType = "com.apple.product-type.application";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -304,6 +356,7 @@
 			targets = (
 				F798493F2B1290F0009123FE /* backbuffer */,
 				F7C0A6000000000000000014 /* hello_2d_world */,
+				F7C0A600000000000000001F /* hello_3d_world */,
 			);
 		};
 /* End PBXProject section */
@@ -325,6 +378,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		F7C0A6000000000000000023 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F7C0A6000000000000000024 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -340,6 +401,14 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F7C0A6000000000000000021 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F7C0A6000000000000000029 /* cube.c in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -551,6 +620,28 @@
 			};
 			name = Release;
 		};
+		F7C0A6000000000000000026 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				HEADER_SEARCH_PATHS = (
+					"$(PROJECT_DIR)/../../apps/hello_3d_world",
+					"$(inherited)",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "com.steliaros.hello-3d-world";
+			};
+			name = Debug;
+		};
+		F7C0A6000000000000000027 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				HEADER_SEARCH_PATHS = (
+					"$(PROJECT_DIR)/../../apps/hello_3d_world",
+					"$(inherited)",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "com.steliaros.hello-3d-world";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -577,6 +668,15 @@
 			buildConfigurations = (
 				F7C0A600000000000000001B /* Debug */,
 				F7C0A600000000000000001C /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		F7C0A6000000000000000025 /* Build configuration list for PBXNativeTarget hello_3d_world */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F7C0A6000000000000000026 /* Debug */,
+				F7C0A6000000000000000027 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
