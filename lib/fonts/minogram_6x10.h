@@ -15,7 +15,10 @@ const sr_font_t* minogram_6x10(void);
 
 #endif // MINOGRAM_6X10_H_
 
-#ifdef MINOGRAM_6X10_IMPLEMENTATION
+// Compiled once in the file that defines MINOGRAM_6X10_IMPLEMENTATION,
+// however many of its includes reach this header.
+#if defined(MINOGRAM_6X10_IMPLEMENTATION) && !defined(MINOGRAM_6X10_IMPLEMENTED_)
+#define MINOGRAM_6X10_IMPLEMENTED_
 
 #include "minogram_6x10.xbm"
 

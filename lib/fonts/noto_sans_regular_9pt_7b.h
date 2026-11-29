@@ -15,7 +15,10 @@ const sr_font_t* noto_sans_regular_9pt_7b(void);
 
 #endif // NOTO_SANS_REGULAR_9PT_7B_H_
 
-#ifdef NOTO_SANS_REGULAR_9PT_7B_IMPLEMENTATION
+// Compiled once in the file that defines NOTO_SANS_REGULAR_9PT_7B_IMPLEMENTATION,
+// however many of its includes reach this header.
+#if defined(NOTO_SANS_REGULAR_9PT_7B_IMPLEMENTATION) && !defined(NOTO_SANS_REGULAR_9PT_7B_IMPLEMENTED_)
+#define NOTO_SANS_REGULAR_9PT_7B_IMPLEMENTED_
 
 static const uint8_t noto_sans_regular_9pt_7b_bitmaps[] PROGMEM = {
     0x00, 0xF5, 0x55, 0x43, 0xC0, 0xDE, 0xF3, 0x9C, 0x80, 0x0C, 0x81, 0x10,

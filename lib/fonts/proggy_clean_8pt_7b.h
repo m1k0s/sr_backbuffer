@@ -15,7 +15,10 @@ const sr_font_t* proggy_clean_8pt_7b(void);
 
 #endif // PROGGY_CLEAN_8PT_7B_H_
 
-#ifdef PROGGY_CLEAN_8PT_7B_IMPLEMENTATION
+// Compiled once in the file that defines PROGGY_CLEAN_8PT_7B_IMPLEMENTATION,
+// however many of its includes reach this header.
+#if defined(PROGGY_CLEAN_8PT_7B_IMPLEMENTATION) && !defined(PROGGY_CLEAN_8PT_7B_IMPLEMENTED_)
+#define PROGGY_CLEAN_8PT_7B_IMPLEMENTED_
 
 static const uint8_t proggy_clean_8pt_7b_bitmaps[] PROGMEM = {
     0x00, 0xFD, 0xB6, 0x80, 0x14, 0x29, 0xF9, 0x42, 0x9F, 0x94, 0x28, 0x23,
