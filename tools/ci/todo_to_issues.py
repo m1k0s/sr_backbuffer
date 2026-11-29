@@ -10,11 +10,13 @@
 # similar one left when the text changed. Each item becomes an issue, opened at the commit that
 # added it, labelled by its section (`## ...`) and the 1.0 section's groups, with a comment for
 # every later version of its text and closed when it is marked DONE, WONTDO or DEPRECATED or leaves
-# the file. The design files (TODO_*.md, on any branch) become comments carrying their text on the
-# issue of the item that names them, or an issue of their own when none does. Gitea's API can't set
-# dates, so every body and comment names its commit and date (GitHub's can't either, so this
-# survives a transfer). Writes with a token that can write issues and labels: the keychain's item
-# gitea-local-issues, or GITEA_TOKEN. CI_URL is Gitea's web, http://debian.local:3000 by default.
+# the file. A change that reached the first-parent line through a merge cites the commit that made
+# it on the merged branch, not the merge (Credit). The design files (TODO_*.md, on any branch)
+# become comments carrying their text on the issue of the item that names them, or an issue of
+# their own when none does. Gitea's API can't set dates, so every body and comment names its commit
+# and date (GitHub's can't either, so this survives a transfer). Writes with a token that can write
+# issues and labels: the keychain's item gitea-local-issues, or GITEA_TOKEN. CI_URL is Gitea's web,
+# http://debian.local:3000 by default.
 import argparse, difflib, json, os, re, subprocess, sys, urllib.error, urllib.request, zlib
 
 web = os.environ.get('CI_URL', 'http://debian.local:3000')
@@ -61,8 +63,8 @@ def parse(text):
 class Item:
     def __init__(self, number):
         self.number = number        # the order of appearance, the issue's number in an empty repo
-        self.versions = []          # (commit, parsed item)
-        self.removed = None         # (commit, related item numbers)
+        self.versions = []          # (commit, parsed item, commit cited, commit that wrote its line)
+        self.removed = None         # (commit, related item numbers, commit cited)
 
     def latest(self):
         return self.versions[-1][1]
@@ -90,13 +92,68 @@ def likeness(a, b):
     return score
 
 
+class Credit:
+    # Who made a change that the first-parent walk saw at a merge: the commits the merge brought
+    # in, asked through git blame (an item's line as it is at the merge) or their diffs (a line
+    # they removed). A commit on the first-parent line is credited with its own changes.
+    def __init__(self, previous, commit):
+        self.commit, self.range = commit, f'{previous}..{commit.sha}'
+        merge = len(git('rev-list', '--parents', '-1', commit.sha).split()) > 2
+        self.brought = set(git('rev-list', '--no-merges', self.range).split()) if merge and previous else set()
+        self.blames = {}
+
+    def blame(self, sha, text):
+        # The commit that last wrote the item's line at sha, if the merge brought it in.
+        if sha not in self.blames:
+            lines, author, self.blames[sha] = git('blame', '--porcelain', sha, '--', 'TODO.md'), None, {}
+            for line in lines.splitlines():
+                if re.match(r'^[0-9a-f]{40} ', line):
+                    author = line.split()[0]
+                elif line.startswith('\t'):
+                    match = item_pattern.match(line[1:])
+                    if match:
+                        self.blames[sha].setdefault(match.group(3).strip(), author)
+        found = self.blames[sha].get(text)
+        return found if found in self.brought else None
+
+    def added(self, text):
+        # The commit that added the item, followed back through the versions of its text on the
+        # merged branch to the first.
+        found = self.blame(self.commit.sha, text)
+        while found:
+            parent = git('rev-parse', f'{found}^').strip()
+            if parent not in self.brought:
+                break
+            scored = max(((likeness(p['text'], text), p['text'])
+                          for p in parse(git('show', f'{parent}:TODO.md'))), default=(0, None))
+            earlier = self.blame(parent, scored[1]) if scored[0] >= similar else None
+            if not earlier:
+                break
+            found, text = earlier, scored[1]
+        return Commit(found) if found else self.commit
+
+    def changed(self, text):
+        found = self.blame(self.commit.sha, text)
+        return Commit(found) if found else self.commit
+
+    def removed(self, text):
+        # The last commit brought in that removed the item's line.
+        for sha in git('rev-list', '--no-merges', self.range, '--', 'TODO.md').split() if self.brought else []:
+            for line in git('show', '--format=', sha, '--', 'TODO.md').splitlines():
+                match = item_pattern.match(line[1:]) if line.startswith('-') else None
+                if match and match.group(3).strip() == text:
+                    return Commit(sha)
+        return self.commit
+
+
 def replay():
     # Up to the commit that retired TODO.md for the issues.
     shas = [sha for sha in git('rev-list', '--first-parent', '--reverse', 'HEAD', '--', 'TODO.md').split()
             if subprocess.run(['git', '-C', repo, 'cat-file', '-e', f'{sha}:TODO.md']).returncode == 0]
     items, live = [], []
-    for sha in shas:
+    for previous, sha in zip([None] + shas, shas):
         commit = Commit(sha)
+        credit = Credit(previous, commit)
         new = parse(git('show', f'{sha}:TODO.md'))
         unmatched_old = list(live)
         pairs = []
@@ -130,7 +187,9 @@ def replay():
                 pairs.append((item, parsed))
         for item, parsed in pairs:
             if not item.versions or item.latest() != parsed:
-                item.versions.append((commit, parsed))
+                written = credit.changed(parsed['text'])
+                cited = credit.added(parsed['text']) if not item.versions else written
+                item.versions.append((commit, parsed, cited, written))
         live = [item for item, _ in pairs]
         # A removed item usually went on in one this commit added or rewrote (a TODO folded into a
         # DONE, one split in several): point at the most alike.
@@ -141,7 +200,7 @@ def replay():
                                       shared_words(item.latest()['text'], c.latest()['text'])), c.number)
                                  for c in changed), reverse=True)
                 near = sorted(n for score, n in scores[:4] if score >= related)
-                item.removed = (commit, near)
+                item.removed = (commit, near, credit.removed(item.latest()['text']))
     return items
 
 
@@ -158,7 +217,7 @@ def designs(items):
         if len(parts) >= 2 and re.fullmatch(r'TODO_[A-Za-z0-9_]+\.md', parts[-1]):
             found.setdefault(parts[-1], []).append((Commit(sha), parts[0][0]))
     for name, versions in found.items():
-        owner = next((i for i in items for _, v in i.versions if name in v['text']), None)
+        owner = next((i for i in items for _, v, _, _ in i.versions if name in v['text']), None)
         if not owner:
             # Named only on a branch merged later: the item most like the line that names it.
             for sha in git('log', '--all', '--format=%H', f'-S{name}', '--', 'TODO.md').split():
@@ -212,16 +271,16 @@ def status_note(parsed, commit):
 
 
 def events(items, design_files):
-    # (commit date, phase, order, version, kind, item or design, commit, details), sorted into one
-    # timeline: in a commit, items opened and changed, then removed (pointing at those opened), then
-    # designs (on the issues opened).
+    # (commit date, phase, order, version, kind, item or design, commit cited, details), sorted
+    # into one timeline by the first-parent commit: in a commit, items opened and changed, then
+    # removed (pointing at those opened), then designs (on the issues opened).
     timeline = []
     for item in items:
-        for n, (commit, parsed) in enumerate(item.versions):
-            timeline.append((commit.date, 0, item.number, n, 'open' if n == 0 else 'edit', item, commit, parsed))
+        for n, (commit, parsed, cited, _) in enumerate(item.versions):
+            timeline.append((commit.date, 0, item.number, n, 'open' if n == 0 else 'edit', item, cited, parsed))
         if item.removed:
-            commit, _ = item.removed
-            timeline.append((commit.date, 1, item.number, len(item.versions), 'remove', item, commit, None))
+            commit, _, cited = item.removed
+            timeline.append((commit.date, 1, item.number, len(item.versions), 'remove', item, cited, None))
     for name, (owner, versions) in sorted(design_files.items()):
         for n, (commit, change) in enumerate(versions):
             # A design on a branch merged later waits for its item's issue.
@@ -303,7 +362,8 @@ def run(timeline, gitea, verbose):
             numbers[item.number] = issue
             show(f'{commit.when} {commit.short}  open  #{issue} [{parsed["status"]}] {title(parsed["text"])}')
             if parsed['status'] != 'TODO':
-                comment(issue, status_note(parsed, commit))
+                # Added and marked on a merged branch: the mark cites the commit that made it.
+                comment(issue, status_note(parsed, item.versions[0][3]))
                 close(issue, status_labels(parsed))
                 show(f'{commit.when} {commit.short}  close #{issue} {parsed["status"]} {",".join(parsed["refs"])}')
         elif kind == 'edit':
@@ -313,7 +373,7 @@ def run(timeline, gitea, verbose):
             if parsed['text'] != previous['text']:
                 comment(issue, f'Changed at {commit.cite()}:\n\n> {parsed["text"]}')
                 gitea.call('PATCH', f'issues/{issue}', {'body': f'{parsed["text"]}\n\n---\nFrom TODO.md, '
-                                                        f'added at {item.versions[0][0].cite()}; this text '
+                                                        f'added at {item.versions[0][2].cite()}; this text '
                                                         f'from {commit.short} ({commit.when}). The '
                                                         f'comments have every version.'})
                 show(f'{commit.when} {commit.short}  edit  #{issue}')
