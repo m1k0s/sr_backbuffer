@@ -1,15 +1,17 @@
 #!/bin/sh
-# Builds the Linux app:
-#   platforms/linux/build.sh [debug|release] [compiler flags...]
-# (release by default) makes platforms/linux/build/<configuration>/backbuffer. Flags after the
-# configuration (defines, say: -DTEST_NUKLEAR=1 -DSR_PIXEL_888) are added to CFLAGS, which can
-# also be set in the environment; anything else is an error. Needs a C and C++ compiler and the
+# Builds a Linux app:
+#   platforms/linux/build.sh [debug|release] [app] [compiler flags...]
+# (release by default) makes platforms/linux/build/<configuration>/<app>. The app is a folder in
+# apps/, the test app (demo, whose executable is backbuffer) by default; it builds from its
+# own .c and .cpp files and those its sources.txt names. Flags after them (defines, say:
+# -DTEST_NUKLEAR=1 -DSR_PIXEL_888) are added to CFLAGS, which can also be set in the
+# environment; anything else is an error. Needs a C and C++ compiler and the
 # X11 headers (libx11-dev, libxext-dev for MIT-SHM); with libxrender-dev the frame is scaled on
 # the X server (LINUX_XRENDER), without it (or with LINUX_XRENDER=0 in the environment) on
 # the CPU. Every build compiles every source, so a build with other flags replaces the last.
 set -e
 
-usage="usage: $0 [debug|release] [compiler flags, e.g. -DTEST_NUKLEAR=1 ...]"
+usage="usage: $0 [debug|release] [app] [compiler flags, e.g. -DTEST_NUKLEAR=1 ...]"
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
 configuration=${1:-release}
@@ -19,6 +21,14 @@ case $configuration in
     *) echo "$usage" >&2; exit 1 ;;
 esac
 [ $# -gt 0 ] && shift
+app=demo
+case $1 in
+    -*|'') ;;
+    *) app=$1; shift ;;
+esac
+[ -d "$repo/apps/$app" ] || { echo "$0: no app in apps/$app" >&2; echo "$usage" >&2; exit 1; }
+executable=$app
+[ "$app" = demo ] && executable=backbuffer
 for flag in "$@"; do
     case $flag in
         -*) CFLAGS="$CFLAGS $flag" ;;
@@ -26,7 +36,9 @@ for flag in "$@"; do
     esac
 done
 out=$here/build/$configuration
-mkdir -p "$out"
+objects=$out/obj/$app
+mkdir -p "$objects"
+rm -f "$objects"/*.o
 
 cc=${CC:-cc}
 cxx=${CXX:-c++}
@@ -45,20 +57,27 @@ case " $CFLAGS " in
 esac
 
 shared=$(sed -e '/^#/d' -e '/^$/d' -e "s|^-I|-I$repo/|" "$repo/platforms/desktop/build_flags.txt")
-common="$optimise $pixel -DLINUX_XRENDER=$render -Wall -Wextra -Werror $shared -I$here/src $CFLAGS"
+common="$optimise $pixel -DLINUX_XRENDER=$render -Wall -Wextra -Werror -I$repo/apps/$app $shared -I$here/src $CFLAGS"
 # On one line, as each compile is a line of the job list below.
 common=$(echo $common)
 
-sources="$repo/apps/demo/*.c $repo/lib/nuklear/nuklear_backbuffer.c $repo/external/Nuklear-4.13.4/demo/demo.c
-    $repo/platforms/posix/platform_posix.c $repo/platforms/desktop/platform_desktop.c $here/src/main_linux.c"
+sources="$repo/platforms/posix/platform_posix.c $repo/platforms/desktop/platform_desktop.c $here/src/main_linux.c"
+for source in "$repo/apps/$app"/*.c "$repo/apps/$app"/*.cpp; do
+    [ -f "$source" ] && sources="$sources $source"
+done
+if [ -f "$repo/apps/$app/sources.txt" ]; then
+    sources="$sources $(sed -e '/^#/d' -e '/^$/d' -e "s|^|$repo/|" "$repo/apps/$app/sources.txt" | tr '\n' ' ')"
+fi
 
 # Every source at once, a job per core; then link.
 jobs=$(nproc 2>/dev/null || echo 4)
 {
     for source in $sources; do
-        echo "$cc -std=gnu99 -c $common -o $out/$(basename "$source" .c).o $source"
+        case $source in
+            *.cpp) echo "$cxx -std=c++14 -c $common -o $objects/$(basename "$source" .cpp).o $source" ;;
+            *) echo "$cc -std=gnu99 -c $common -o $objects/$(basename "$source" .c).o $source" ;;
+        esac
     done
-    echo "$cxx -std=c++14 -c $common -o $out/app.o $repo/apps/demo/app.cpp"
 } | tr '\n' '\0' | xargs -0 -P "$jobs" -I{} sh -c '{}'
-$cxx -o "$out/backbuffer" "$out"/*.o $libs
-echo "built $out/backbuffer (RENDER: $([ $render = 1 ] && echo yes || echo no, install libxrender-dev))"
+$cxx -o "$out/$executable" "$objects"/*.o $libs
+echo "built $out/$executable (RENDER: $([ $render = 1 ] && echo yes || echo no, install libxrender-dev))"

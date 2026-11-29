@@ -1,18 +1,19 @@
 @echo off
-rem Builds the Windows app:
-rem   platforms\windows\build.bat [debug^|release] [compiler flags...]
-rem (release by default) makes platforms\windows\build\<configuration>\backbuffer.exe, or
-rem %BUILD_DIR%\<configuration>\backbuffer.exe if BUILD_DIR is set (a folder on a local disk
-rem when the repository is on a network or shared drive). Flags after the configuration
-rem (defines, say: -DTEST_NUKLEAR=1 -DSR_PIXEL_888) are added to CFLAGS, which can also be set
-rem in the environment; anything else is an error. CC picks the compiler: clang-cl (the
-rem default) or cl, MSVC's own. Needs Visual Studio's C++ build tools (its Build Tools will
-rem do) with the Windows SDK and, for clang-cl, its C++ Clang tools; run from anywhere, it
-rem finds them itself. Every build compiles every source, so a build with other flags
-rem replaces the last.
+rem Builds a Windows app:
+rem   platforms\windows\build.bat [debug^|release] [app] [compiler flags...]
+rem (release by default) makes platforms\windows\build\<configuration>\<app>.exe, or
+rem %BUILD_DIR%\<configuration>\<app>.exe if BUILD_DIR is set (a folder on a local disk when the
+rem repository is on a network or shared drive). The app is a folder in apps\, the test app
+rem (demo, whose executable is backbuffer.exe) by default; it builds from its own .c and .cpp
+rem files and those its sources.txt names. Flags after them (defines, say: -DTEST_NUKLEAR=1
+rem -DSR_PIXEL_888) are added to CFLAGS, which can also be set in the environment; anything
+rem else is an error. CC picks the compiler: clang-cl (the default) or cl, MSVC's own. Needs
+rem Visual Studio's C++ build tools (its Build Tools will do) with the Windows SDK and, for
+rem clang-cl, its C++ Clang tools; run from anywhere, it finds them itself. Every build
+rem compiles every source, so a build with other flags replaces the last.
 setlocal EnableDelayedExpansion
 
-set "usage=usage: %~nx0 [debug|release] [compiler flags, e.g. -DTEST_NUKLEAR=1 ...]"
+set "usage=usage: %~nx0 [debug|release] [app] [compiler flags, e.g. -DTEST_NUKLEAR=1 ...]"
 set "here=%~dp0"
 set "here=%here:~0,-1%"
 for %%i in ("%here%\..\..") do set "repo=%%~fi"
@@ -32,8 +33,10 @@ if /i "%configuration%"=="debug" (
     exit /b 1
 )
 
-rem The flags after the configuration, as they were typed: %%2 and on would split -DX=1 at
-rem the =. Each must start with - or /.
+rem The app and the flags after the configuration, as they were typed: %%2 and on would split
+rem -DX=1 at the =. The first can be the app; each flag must start with - or /.
+set "app=demo"
+set "first=1"
 set "rest="
 for /f "tokens=1,*" %%a in ("%*") do set "rest=%%b"
 :flags
@@ -43,13 +46,26 @@ for /f "tokens=1,*" %%a in ("!rest!") do (
     set "rest=%%b"
 )
 if not "!flag:~0,1!"=="-" if not "!flag:~0,1!"=="/" (
+    if defined first (
+        set "app=!flag!"
+        set "first="
+        goto flags
+    )
     echo %~nx0: not a compiler flag: !flag! 1>&2
     echo !usage! 1>&2
     exit /b 1
 )
+set "first="
 set "CFLAGS=!CFLAGS! !flag!"
 goto flags
 :flags_done
+if not exist "%repo%\apps\!app!\" (
+    echo %~nx0: no app in apps\!app! 1>&2
+    echo !usage! 1>&2
+    exit /b 1
+)
+set "executable=!app!"
+if "!app!"=="demo" set "executable=backbuffer"
 
 call "%here%\compiler.bat" || exit /b 1
 
@@ -58,17 +74,26 @@ set "pixel=/DSR_PIXEL_565"
 echo !CFLAGS! | findstr /c:"SR_PIXEL_" >nul && set "pixel="
 
 if defined BUILD_DIR (set "out=%BUILD_DIR%\%configuration%") else (set "out=%here%\build\%configuration%")
-if not exist "%out%" mkdir "%out%" || exit /b 1
-del /q "%out%\*.obj" 2>nul
+set "objects=!out!\obj\!app!"
+if not exist "!objects!" mkdir "!objects!" || exit /b 1
+del /q "!objects!\*.obj" 2>nul
 
-set "common=/nologo /utf-8 !optimise! !pixel! !warnings! /D_CRT_SECURE_NO_WARNINGS !shared! /I"%here%\src" !CFLAGS!"
+set "common=/nologo /utf-8 !optimise! !pixel! !warnings! /D_CRT_SECURE_NO_WARNINGS /I"!repo!\apps\!app!" !shared! /I"%here%\src" !CFLAGS!"
 set "sources="
-for %%s in ("%repo%\apps\demo\*.c" "%repo%\lib\nuklear\nuklear_backbuffer.c" "%repo%\external\Nuklear-4.13.4\demo\demo.c" "%repo%\platforms\desktop\platform_desktop.c" "%here%\src\*.c") do set "sources=!sources! "%%~s""
+for %%s in ("!repo!\apps\!app!\*.c" "%repo%\platforms\desktop\platform_desktop.c" "%here%\src\*.c") do set "sources=!sources! "%%~s""
+set "cxx_sources="
+for %%s in ("!repo!\apps\!app!\*.cpp") do set "cxx_sources=!cxx_sources! "%%~s""
+if exist "!repo!\apps\!app!\sources.txt" for /f "usebackq eol=# delims=" %%f in ("!repo!\apps\!app!\sources.txt") do (
+    set "source=%%f"
+    if /i "!source:~-4!"==".cpp" (set "cxx_sources=!cxx_sources! "!repo!\!source:/=\!"") else (set "sources=!sources! "!repo!\!source:/=\!"")
+)
 
-%CC% /c /std:c11 !common! /Fo"%out%\\" /Fd"%out%\\" !sources! || exit /b 1
-%CC% /c !cxx_standard! /EHsc !common! /Fo"%out%\\" /Fd"%out%\\" "%repo%\apps\demo\app.cpp" || exit /b 1
+%CC% /c /std:c11 !common! /Fo"!objects!\\" /Fd"!objects!\\" !sources! || exit /b 1
+if defined cxx_sources (
+    %CC% /c !cxx_standard! /EHsc !common! /Fo"!objects!\\" /Fd"!objects!\\" !cxx_sources! || exit /b 1
+)
 rem The icon (assets\backbuffer.rc), by the Windows SDK's resource compiler.
-rc /nologo /fo "%out%\backbuffer.res" "%here%\assets\backbuffer.rc" || exit /b 1
+rc /nologo /fo "!objects!\backbuffer.res" "%here%\assets\backbuffer.rc" || exit /b 1
 rem A windowed program that still starts at main() (see main_windows.c).
-%CC% /nologo /Fe"%out%\backbuffer.exe" "%out%\*.obj" "%out%\backbuffer.res" user32.lib gdi32.lib dwmapi.lib /link /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup !link_flags! || exit /b 1
-echo built %out%\backbuffer.exe (%CC%)
+%CC% /nologo /Fe"!out!\!executable!.exe" "!objects!\*.obj" "!objects!\backbuffer.res" user32.lib gdi32.lib dwmapi.lib /link /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup !link_flags! || exit /b 1
+echo built !out!\!executable!.exe (%CC%)

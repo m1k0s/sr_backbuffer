@@ -9,11 +9,13 @@
 /* Begin PBXBuildFile section */
 		F7988C9B2C7B28940009E0CA /* demo.c in Sources */ = {isa = PBXBuildFile; fileRef = F7988C9A2C7B28940009E0CA /* demo.c */; };
 		F7AEF5C12C8E097400500B41 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F73DC0C52C8E011D0019A104 /* Assets.xcassets */; };
+		F7C0A6000000000000000019 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F73DC0C52C8E011D0019A104 /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		F73DC0C52C8E011D0019A104 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = platforms/macos/Assets.xcassets; sourceTree = "<group>"; };
 		F79849402B1290F0009123FE /* backbuffer.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = backbuffer.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		F7C0A6000000000000000015 /* hello_2d_world.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = hello_2d_world.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F7988C8D2C7B28090009E0CA /* nuklear.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = nuklear.h; path = "external/Nuklear-4.13.4/nuklear.h"; sourceTree = "<group>"; };
 		F7988C9A2C7B28940009E0CA /* demo.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = demo.c; path = "external/Nuklear-4.13.4/demo/demo.c"; sourceTree = "<group>"; };
 		F7988CA82C7FD9050009E0CA /* backbuffer.entitlements */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.entitlements; path = platforms/macos/backbuffer.entitlements; sourceTree = "<group>"; };
@@ -27,6 +29,7 @@
 				AGENTS.md,
 				CLAUDE.md,
 				gear.xbm,
+				sources.txt,
 			);
 			target = F798493F2B1290F0009123FE /* backbuffer */;
 		};
@@ -80,6 +83,11 @@
 				F7C0A6000000000000000002 /* Exceptions for "apps/demo" folder in "backbuffer" target */,
 			);
 			path = apps/demo;
+			sourceTree = "<group>";
+		};
+		F7C0A6000000000000000013 /* apps/hello_2d_world */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = apps/hello_2d_world;
 			sourceTree = "<group>";
 		};
 		F7C0A6000000000000000003 /* lib/backbuffer */ = {
@@ -147,6 +155,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		F7C0A6000000000000000017 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -158,6 +173,7 @@
 				F7988CA82C7FD9050009E0CA /* backbuffer.entitlements */,
 				F7988C8B2C7B27DA0009E0CA /* external */,
 				F7C0A6000000000000000001 /* apps/demo */,
+				F7C0A6000000000000000013 /* apps/hello_2d_world */,
 				F7C0A6000000000000000003 /* lib/backbuffer */,
 				F7C0A6000000000000000005 /* lib/nuklear */,
 				F7C0A6000000000000000007 /* lib/sr_3d */,
@@ -174,6 +190,7 @@
 			isa = PBXGroup;
 			children = (
 				F79849402B1290F0009123FE /* backbuffer.app */,
+				F7C0A6000000000000000015 /* hello_2d_world.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -235,6 +252,29 @@
 			productReference = F79849402B1290F0009123FE /* backbuffer.app */;
 			productType = "com.apple.product-type.application";
 		};
+		F7C0A6000000000000000014 /* hello_2d_world */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F7C0A600000000000000001A /* Build configuration list for PBXNativeTarget hello_2d_world */;
+			buildPhases = (
+				F7C0A6000000000000000016 /* Sources */,
+				F7C0A6000000000000000017 /* Frameworks */,
+				F7C0A6000000000000000018 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				F7C0A6000000000000000013 /* apps/hello_2d_world */,
+				F7C0A600000000000000000D /* platforms/desktop */,
+				F7C0A600000000000000000F /* platforms/posix */,
+				F7C0A6000000000000000011 /* platforms/macos/src */,
+			);
+			name = hello_2d_world;
+			productName = hello_2d_world;
+			productReference = F7C0A6000000000000000015 /* hello_2d_world.app */;
+			productType = "com.apple.product-type.application";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -263,6 +303,7 @@
 			projectRoot = "";
 			targets = (
 				F798493F2B1290F0009123FE /* backbuffer */,
+				F7C0A6000000000000000014 /* hello_2d_world */,
 			);
 		};
 /* End PBXProject section */
@@ -273,6 +314,14 @@
 			buildActionMask = 2147483647;
 			files = (
 				F7AEF5C12C8E097400500B41 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F7C0A6000000000000000018 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F7C0A6000000000000000019 /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -287,6 +336,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		F7C0A6000000000000000016 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin XCBuildConfiguration section */
@@ -294,6 +350,8 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
@@ -323,33 +381,49 @@
 				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
 				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = 7WP4V692U3;
+				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GCC_C_LANGUAGE_STANDARD = c99;
 				GCC_DYNAMIC_NO_PIC = NO;
 				GCC_NO_COMMON_BLOCKS = YES;
-				GCC_OPTIMIZATION_LEVEL = 3;
+				GCC_OPTIMIZATION_LEVEL = 0;
 				GCC_PREPROCESSOR_DEFINITIONS = (
 					"DEBUG=1",
-					"$(inherited)",
+					"$(SR_PIXEL)",
 				);
 				GCC_TREAT_WARNINGS_AS_ERRORS = YES;
 				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
 				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
 				GCC_WARN_UNDECLARED_SELECTOR = YES;
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
-				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_FUNCTION = NO;
 				GCC_WARN_UNUSED_VARIABLE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/../common",
+					"$(PROJECT_DIR)/../../lib/backbuffer",
+					"$(PROJECT_DIR)/../../lib/sr_3d",
+					"$(PROJECT_DIR)/../../lib/fonts",
+					"$(PROJECT_DIR)/../desktop",
+				);
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				INFOPLIST_KEY_NSPrincipalClass = NSApplication;
 				MACOSX_DEPLOYMENT_TARGET = 14.4;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = NO;
+				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = macosx;
+				SR_PIXEL = SR_PIXEL_565;
 			};
 			name = Debug;
 		};
@@ -357,6 +431,8 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
@@ -386,92 +462,91 @@
 				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
 				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = 7WP4V692U3;
 				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GCC_C_LANGUAGE_STANDARD = c99;
 				GCC_NO_COMMON_BLOCKS = YES;
 				GCC_OPTIMIZATION_LEVEL = 3;
-				GCC_PREPROCESSOR_DEFINITIONS = "NDEBUG=1";
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"NDEBUG=1",
+					"$(SR_PIXEL)",
+				);
 				GCC_TREAT_WARNINGS_AS_ERRORS = YES;
 				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
 				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
 				GCC_WARN_UNDECLARED_SELECTOR = YES;
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
-				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_FUNCTION = NO;
 				GCC_WARN_UNUSED_VARIABLE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/../common",
+					"$(PROJECT_DIR)/../../lib/backbuffer",
+					"$(PROJECT_DIR)/../../lib/sr_3d",
+					"$(PROJECT_DIR)/../../lib/fonts",
+					"$(PROJECT_DIR)/../desktop",
+				);
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				INFOPLIST_KEY_NSPrincipalClass = NSApplication;
 				MACOSX_DEPLOYMENT_TARGET = 14.4;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = macosx;
+				SR_PIXEL = SR_PIXEL_565;
 			};
 			name = Release;
 		};
 		F79849482B1290F0009123FE /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = NO;
-				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
-				CODE_SIGN_STYLE = Automatic;
-				DEAD_CODE_STRIPPING = YES;
-				ENABLE_HARDENED_RUNTIME = YES;
-				GCC_OPTIMIZATION_LEVEL = 0;
-				GCC_PREPROCESSOR_DEFINITIONS = (
-					"DEBUG=1",
-					"$(SR_PIXEL)",
-				);
-				GCC_WARN_UNUSED_FUNCTION = NO;
-				GENERATE_INFOPLIST_FILE = YES;
 				HEADER_SEARCH_PATHS = (
-					"$(inherited)",
 					"$(PROJECT_DIR)/../../apps/demo",
-					"$(PROJECT_DIR)/../common",
-					"$(PROJECT_DIR)/../../lib/sr_3d",
-					"$(PROJECT_DIR)/../../lib/fonts",
-					"$(PROJECT_DIR)/../desktop",
+					"$(inherited)",
 				);
-				INFOPLIST_KEY_NSHumanReadableCopyright = "";
-				INFOPLIST_KEY_NSPrincipalClass = NSApplication;
 				PRODUCT_BUNDLE_IDENTIFIER = "com.steliaros.backbuffer";
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SR_PIXEL = SR_PIXEL_565;
 			};
 			name = Debug;
 		};
 		F79849492B1290F0009123FE /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = NO;
-				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
-				CODE_SIGN_STYLE = Automatic;
-				DEAD_CODE_STRIPPING = YES;
-				ENABLE_HARDENED_RUNTIME = YES;
-				GCC_OPTIMIZATION_LEVEL = 3;
-				GCC_PREPROCESSOR_DEFINITIONS = (
-					"NDEBUG=1",
-					"$(SR_PIXEL)",
-				);
-				GCC_WARN_UNUSED_FUNCTION = NO;
-				GENERATE_INFOPLIST_FILE = YES;
 				HEADER_SEARCH_PATHS = (
-					"$(inherited)",
 					"$(PROJECT_DIR)/../../apps/demo",
-					"$(PROJECT_DIR)/../common",
-					"$(PROJECT_DIR)/../../lib/sr_3d",
-					"$(PROJECT_DIR)/../../lib/fonts",
-					"$(PROJECT_DIR)/../desktop",
+					"$(inherited)",
 				);
-				INFOPLIST_KEY_NSHumanReadableCopyright = "";
-				INFOPLIST_KEY_NSPrincipalClass = NSApplication;
 				PRODUCT_BUNDLE_IDENTIFIER = "com.steliaros.backbuffer";
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SR_PIXEL = SR_PIXEL_565;
+			};
+			name = Release;
+		};
+		F7C0A600000000000000001B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				HEADER_SEARCH_PATHS = (
+					"$(PROJECT_DIR)/../../apps/hello_2d_world",
+					"$(inherited)",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "com.steliaros.hello-2d-world";
+			};
+			name = Debug;
+		};
+		F7C0A600000000000000001C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				HEADER_SEARCH_PATHS = (
+					"$(PROJECT_DIR)/../../apps/hello_2d_world",
+					"$(inherited)",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "com.steliaros.hello-2d-world";
 			};
 			name = Release;
 		};
@@ -492,6 +567,15 @@
 			buildConfigurations = (
 				F79849482B1290F0009123FE /* Debug */,
 				F79849492B1290F0009123FE /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		F7C0A600000000000000001A /* Build configuration list for PBXNativeTarget hello_2d_world */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F7C0A600000000000000001B /* Debug */,
+				F7C0A600000000000000001C /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

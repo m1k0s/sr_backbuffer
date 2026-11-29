@@ -16,6 +16,9 @@ HERE := $(REPO)/tools/check
 SOURCES := $(wildcard $(ROOT)/apps/demo/*.c) $(ROOT)/lib/nuklear/nuklear_backbuffer.c \
     $(REPO)/external/Nuklear-4.13.4/demo/demo.c $(HERE)/platform_host.c $(REPO)/platforms/posix/platform_posix.c
 OBJECTS := $(notdir $(SOURCES:.c=.o)) check.o
+# The scenes' headers, ahead of the shared include paths, as the desktops' builds put an app's.
+# Not added to SHARED, which the command line sets and so overrides.
+APP := -I$(ROOT)/apps/demo
 vpath %.c $(sort $(dir $(SOURCES)))
 vpath %.cpp $(HERE)
 
@@ -27,10 +30,10 @@ $(BUILD)/$(1)/check: $(addprefix $(BUILD)/$(1)/,$(OBJECTS))
 	$$(CXX) $$(FLAGS) -pthread -o $$@ $$^
 
 $(BUILD)/$(1)/%.o: %.c $(BUILD)/$(1)/flags
-	$$(CC) -std=gnu99 -c $$(FLAGS) -pthread $$(SHARED) $$(DEFINES_$(1)) -MMD -MP -o $$@ $$<
+	$$(CC) -std=gnu99 -c $$(FLAGS) -pthread $(APP) $$(SHARED) $$(DEFINES_$(1)) -MMD -MP -o $$@ $$<
 
 $(BUILD)/$(1)/check.o: check.cpp $(BUILD)/$(1)/flags
-	$$(CXX) -std=c++14 -c $$(FLAGS) -pthread $$(SHARED) $$(DEFINES_$(1)) -MMD -MP -o $$@ $$<
+	$$(CXX) -std=c++14 -c $$(FLAGS) -pthread $(APP) $$(SHARED) $$(DEFINES_$(1)) -MMD -MP -o $$@ $$<
 
 $(BUILD)/$(1)/flags: FORCE
 	@mkdir -p $$(@D)

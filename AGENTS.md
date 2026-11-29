@@ -3,7 +3,7 @@
 Guidance for AI coding agents working in this repository. This file holds what applies
 everywhere; each area's own traps are in an `AGENTS.md` in its folder (listed under Layout),
 which Claude Code loads through the `CLAUDE.md` beside it when you work there. How the code
-works is in its comments and Doxygen: read those rather than expecting it here.
+works is in its comments and Doxygen.
 
 ## What this is
 
@@ -29,6 +29,7 @@ same shared code behind a thin platform layer:
   `*_IMPLEMENTATION`s it uses in one file.
 - `apps/demo/`: the test app every platform builds: `app.cpp`, the scenes (`tests*.c`), the perf
   suite (`tests_perf.c`), generated meshes. Notes: `apps/demo/AGENTS.md`.
+- `apps/hello_2d_world/`: the least an app does, in one file.
 - `platforms/common/`: `app.h` and `platform.h`, the app/platform interface. Notes:
   `platforms/common/AGENTS.md`.
 - `platforms/<name>/`: each platform's entry point, `config.h`, build files and notes
@@ -37,19 +38,17 @@ same shared code behind a thin platform layer:
   (`platform_desktop.h`): a new desktop starts from it, and logic two desktops would write the
   same way goes in it.
 - `platformio.ini`: every ESP32 env (see `platforms/esp32/AGENTS.md`).
-- `tools/check/`: `check.cpp` draws every scene in frames of its own (angles, pans, scissors,
-  banded and resized displays) and the Nuklear demo, and hashes each frame. `regression.sh`
-  compares the hashes with `golden/` in six configurations (`configurations.txt`), and
-  `regression.bat` does on Windows; `coverage.sh` measures how much of `sr_backbuffer.h` and
-  `sr_3d.h` they and the perf suite run; `codegen.py` checks the ESP32 build's pixel loops
-  against `codegen.txt`. The `.sh` scripts run on macOS or Linux.
+- `tools/check/`: `check.cpp` hashes frames of every scene and the Nuklear demo;
+  `regression.sh` (`.bat` on Windows) compares them with `golden/` in each of
+  `configurations.txt`; `coverage.sh` measures what they and the perf suite
+  run; `codegen.py` checks the ESP32 build's pixel loops against `codegen.txt`.
 - `tools/ci.py`: runs the local CI (`tools/ci/`) on the working tree.
 - `tools/board.py`: flashes an ESP32 board with a build, reads what it prints, flashes the normal
   build back (`tools/ci.py --board` on debian's boards).
 - `tools/issues.py`: the open work, as issues on the local Gitea (see Issues and designs).
 - `tools/loc.py`: lines of code, and Claude's share.
 - `tools/verify.sh`: everything a commit has to pass, at the same time; `--remote` adds Linux on
-  debian and Windows in its VM, copying the working tree to folders of the checkout's own.
+  debian and Windows in its VM.
 - `tools/ci/`: the local origin and CI server (Gitea on debian). Notes: `tools/ci/AGENTS.md`.
 - `tools/icons/make_icons.py`: makes the Linux and Windows icons from the Mac's; rerun it when
   that changes.
@@ -61,16 +60,16 @@ same shared code behind a thin platform layer:
 
 ## Build and run
 
-Every desktop builds and runs the same way (release by default; flags such as
-`-DTEST_NUKLEAR=1` go to the compiler, and a pixel format among them replaces the default),
-into `platforms/<name>/build/<configuration>/`:
+Every desktop builds and runs the same way (release by default; `app` is a folder in `apps/`,
+the test app by default; flags such as `-DTEST_NUKLEAR=1` go to the compiler, and a pixel
+format among them replaces the default), into `platforms/<name>/build/<configuration>/`:
 
 ```bash
-platforms/macos/build.sh [debug|release] [flags]     # xcodebuild
-platforms/macos/run.sh [debug|release] [flags]       # build (always) + open the app
-platforms/linux/build.sh [debug|release] [flags]     # on Linux; run.sh builds and runs on $DISPLAY
-platforms\windows\build.bat [debug|release] [flags]  # on Windows (CC=cl for MSVC's cl); run.bat
-~/.platformio/penv/bin/pio run                       # every ESP32 env
+platforms/macos/build.sh [debug|release] [app] [flags]     # xcodebuild
+platforms/macos/run.sh [debug|release] [app] [flags]       # build (always) + open the app
+platforms/linux/build.sh [debug|release] [app] [flags]     # on Linux; run.sh builds and runs
+platforms\windows\build.bat [debug|release] [app] [flags]  # on Windows (CC=cl for cl); run.bat
+~/.platformio/penv/bin/pio run              # every ESP32 env (SR_APP=<app> for another app)
 ~/.platformio/penv/bin/pio run -e T-Display-S3-AMOLED-touch   # one env (-t upload to flash)
 ```
 
@@ -80,9 +79,8 @@ platforms\windows\build.bat [debug|release] [flags]  # on Windows (CC=cl for MSV
   `platformio_local.ini` into it, and work there. Reading the main checkout is fine. The Linux
   and Windows machines are shared the same way (their notes say how).
 - **Verify on every platform, with `tools/ci.py`.** Shared code must build with Xcode Debug
-  (-O0) and Release (-O3), every `pio run` env (and pass `codegen.py`), `build.sh debug` and
-  `release` on Linux and `build.bat debug` and `release` on Windows with clang-cl and with cl,
-  and pass the regression tests. `tools/ci.py` runs all of it on the working tree, uncommitted,
+  (-O0) and Release (-O3), every `pio run` env (and pass `codegen.py`), Linux and Windows
+  (clang-cl and cl) debug and release, and pass the regression tests. `tools/ci.py` runs all of it on the working tree, uncommitted,
   on the local CI (`tools/ci/`, ~7 minutes): run it before asking to commit, and report what it
   printed. Without the local CI, `tools/verify.sh --remote` does the same. Both run
   `.github/workflows/build.yml` (GitHub runs only its Linux job on a push): a new build or
@@ -106,7 +104,8 @@ platforms\windows\build.bat [debug|release] [flags]  # on Windows (CC=cl for MSV
 - Every build takes whole folders, so a new source file in an existing folder needs no edit. A
   new folder goes into `platforms/desktop/build_flags.txt` (the include paths and `-Wno-*` list
   of `build.sh`, `build.bat` and `coverage.sh`), Xcode (a synchronised folder and its header
-  search path), `platformio.ini` and `compile_flags.txt`.
+  search path), `platformio.ini` and `compile_flags.txt`. A new app is a folder in `apps/`
+  (its `sources.txt` names what it builds from elsewhere) and an Xcode target of its name.
 - `compile_flags.txt` and `.clangd` (root only: a second `compile_flags.txt` confuses editors)
   are for clangd in Zed and vim, set up for shared and Mac code. `.clangd` adds a single
   header's `*_IMPLEMENTATION` while that header is edited; defining it for every file breaks

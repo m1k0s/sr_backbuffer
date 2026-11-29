@@ -24,13 +24,13 @@ The same library and test app run on four platforms:
   [PlatformIO IDE](https://platformio.org/platformio-ide) & VSCode, or run
   `pio run -e T-Display-S3-AMOLED-touch` (add `-t upload` to flash).
 - **macOS** (`platforms/macos`): a desktop harness for developing and checking the
-  library, on AppKit alone. Xcode project plus `platforms/macos/build.sh [debug|release]`
+  library, on AppKit alone. Xcode project plus `platforms/macos/build.sh [debug|release] [app]`
   and `run.sh`.
 - **Linux** (`platforms/linux`): the same harness on X11 (Xlib, MIT-SHM and RENDER; Wayland
-  desktops through XWayland). `platforms/linux/build.sh [debug|release]` and `run.sh`, with
+  desktops through XWayland). `platforms/linux/build.sh [debug|release] [app]` and `run.sh`, with
   `libx11-dev`, `libxext-dev` and, for scaling on the X server, `libxrender-dev`.
 - **Windows** (`platforms/windows`): the same harness on Win32 and GDI.
-  `platforms\windows\build.bat [debug|release]` and `run.bat`, with Visual Studio's C++ build tools (the Build
+  `platforms\windows\build.bat [debug|release] [app]` and `run.bat`, with Visual Studio's C++ build tools (the Build
   Tools will do) and the Windows SDK; it builds with clang-cl (the C++ Clang tools component), or
   with MSVC's cl when `CC=cl`.
 
@@ -41,6 +41,7 @@ The same library and test app run on four platforms:
 - `lib/sr_3d`: `sr_3d.h`, a small 3D mesh pipeline on top of it.
 - `lib/fonts`: fonts in the library's format.
 - `apps/demo`: the test app every platform builds (`app.cpp`), its scenes and meshes.
+- `apps/hello_2d_world`: the least an app does, in one file (`app.c`): start from it.
 - `platforms/common`: `app.h` and `platform.h`, the interface between an app and a platform.
 - `platforms/<platform>`: each platform's entry point (`main_<platform>.*`), `config.h`,
   display driver and build files; `platforms/posix` has the clock and thread pool that

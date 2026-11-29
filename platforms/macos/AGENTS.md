@@ -4,9 +4,11 @@
 frame goes through, resizing, input. The Xcode project (`backbuffer.xcodeproj`) is kept for its
 team and signing; the build scripts call `xcodebuild`.
 
-- The target takes synchronised folders (`project.pbxproj`, repo-relative from the main group):
-  everything in them is built or copied into the app unless excepted, so a file in them that
-  isn't code (notes, `.xbm`, `.dox`, generated `docs/`) goes in that folder's exceptions.
+- A target per app (the test app's is `backbuffer`) takes synchronised folders
+  (`project.pbxproj`, repo-relative from the main group): everything in them is built or copied
+  into the app unless excepted, so a file in them that isn't code (notes, `.xbm`, `.dox`,
+  generated `docs/`) goes in that folder's exceptions, which are per target. Settings are the
+  project's; a target sets only its app's header path and bundle identifier.
 - The pixel format is the target's `SR_PIXEL` setting, which `build.sh` empties when its flags
   name another.
 - Launch the app with `open` (`run.sh` does): a process started from a shell isn't brought

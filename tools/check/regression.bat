@@ -117,7 +117,7 @@ exit /b 0
 
 :build_and_run
 del /q "!out!\*.obj" 2>nul
-set "common=/nologo /utf-8 /O2 /MT !fp! !warnings! /D_CRT_SECURE_NO_WARNINGS !shared! !defines!"
+set "common=/nologo /utf-8 /O2 /MT !fp! !warnings! /D_CRT_SECURE_NO_WARNINGS /I"!repo!\apps\demo" !shared! !defines!"
 set "sources="
 for %%s in ("!repo!\apps\demo\*.c" "!repo!\lib\nuklear\nuklear_backbuffer.c" "!repo!\external\Nuklear-4.13.4\demo\demo.c" "!here!\platform_host.c" "!repo!\platforms\windows\src\platform_windows.c") do set "sources=!sources! "%%~s""
 %CC% /c /std:c11 !common! /Fo"!out!\\" !sources! || exit /b 1
