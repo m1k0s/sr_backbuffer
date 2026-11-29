@@ -327,7 +327,7 @@ enum rotation_state_t {
     rotation_state_none_transition,
 };
 
-// The rotation q is, as a row-major 3x3 matrix in sr_fixed_t: worked out in 2.60, then
+// The rotation q is, as a row-major 3x3 matrix in sr_fixed_t: worked out in 4.60, then
 // rounded.
 static void quaternion_matrix(const sr_3d_quaternion_t* q, sr_fixed_t* m)
 {

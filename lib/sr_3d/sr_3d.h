@@ -2071,7 +2071,7 @@ void sr_3d_transform_direction(sr_fixed_t* result, const sr_3d_transform_t* tran
     result[2] = sr_3d_transform_row(transform->m[2], x, y, z);
 }
 
-// A sum of products of 2.30 values (2.60, in 64 bits) back to 2.30, rounded to nearest.
+// A sum of products of 2.30 values (4.60, in 64 bits) back to 2.30, rounded to nearest.
 static inline int32_t sr_3d_quaternion_round(int64_t sum)
 {
     return (int32_t)((sum + ((int64_t)1 << (SR_3D_QUATERNION_SHIFT - 1))) >> SR_3D_QUATERNION_SHIFT);
