@@ -654,7 +654,7 @@ static void render(const state_t* state, uint32_t delta_ms)
     // It draws every pixel itself.
     test_3d_scene_draw(backbuffer, &platform_run_parallel);
 #elif TEST_3D_TEAPOT
-    // It draws every pixel in the scissor itself.
+    // It draws every pixel of its viewport itself, or of the scissor with TEST_3D_TEAPOT_FILL.
     test_3d_teapot_draw(backbuffer, &platform_run_parallel);
 #elif TEST_3D_SHADING
     // It draws every pixel in the scissor itself.

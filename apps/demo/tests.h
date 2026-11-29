@@ -10,6 +10,15 @@
 #define TESTS_STRESS 0
 #endif
 
+/*
+ * 1 for test_3d_teapot to draw its gradient over the whole scissor, filling the screen,
+ * instead of over its viewport alone. The teapot stays the same size either way. Off by
+ * default: the regression frames and the perf suite's timings are of the viewport alone.
+ */
+#ifndef TEST_3D_TEAPOT_FILL
+#define TEST_3D_TEAPOT_FILL 0
+#endif
+
 #ifdef  __cplusplus
 extern "C" {
 #endif
@@ -63,7 +72,8 @@ void test_3d_scene_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixe
 void test_3d_scene_draw(sr_backbuffer_t* backbuffer, sr_run_parallel_t run);
 // The Utah teapot, lit, over a gradient, rocking and turning at time ms, then turned by turn
 // (a rotation in view space, or NULL for none), in a 480x320 viewport (or 240x160 with half)
-// centred in the backbuffer: one big mesh. Comes in the same two halves as test_3d_scene;
+// centred in the backbuffer (the gradient over the whole scissor with TEST_3D_TEAPOT_FILL): one
+// big mesh. Comes in the same two halves as test_3d_scene;
 // test_3d_teapot does both in one band on the calling thread.
 void test_3d_teapot(sr_backbuffer_t* backbuffer, uint32_t ms, const sr_3d_quaternion_t* turn, bool half, sr_fixed_t ox, sr_fixed_t oy);
 void test_3d_teapot_prepare(sr_backbuffer_t* backbuffer, uint32_t ms, const sr_3d_quaternion_t* turn, bool half, sr_fixed_t ox, sr_fixed_t oy, uint16_t band_count, sr_run_parallel_t run);
