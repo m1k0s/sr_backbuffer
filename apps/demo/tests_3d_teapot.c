@@ -85,8 +85,8 @@ static void teapot_rotate(sr_3d_transform_t* model, void (*rotate)(sr_3d_transfo
 
 // The teapot's model transform at ms: turning about y at 25 degrees a second and rocking in
 // pitch and roll, in whole degrees, centred on its middle, spout towards +x at rest; then
-// turned by turn (a rotation, row-major), if not NULL.
-static void teapot_pose(uint32_t ms, const sr_fixed_t* turn, sr_3d_transform_t* model)
+// turned by turn, if not NULL.
+static void teapot_pose(uint32_t ms, const sr_3d_quaternion_t* turn, sr_3d_transform_t* model)
 {
     // It repeats after an hour. Pitch and roll rock at 1.8 and 1.4 radians a second: in
     // degrees a second, 103.1324 and 80.2141. Each is truncated to whole degrees, as the float
@@ -101,13 +101,7 @@ static void teapot_pose(uint32_t ms, const sr_fixed_t* turn, sr_3d_transform_t* 
     const int32_t roll = 10 * s / SR_FIXED_1;
 
     sr_3d_transform_identity(model);
-    if (turn != NULL)
-    {
-        for (int32_t row = 0; row < 3; ++row)
-        {
-            for (int32_t column = 0; column < 3; ++column) { model->m[row][column] = turn[row * 3 + column]; }
-        }
-    }
+    if (turn != NULL) { sr_3d_transform_rotate(model, turn); }
     teapot_rotate(model, &sr_3d_transform_rotate_z, roll);
     teapot_rotate(model, &sr_3d_transform_rotate_y, -yaw);
     teapot_rotate(model, &sr_3d_transform_rotate_x, -pitch);
@@ -154,7 +148,7 @@ static void teapot_scissor(sr_backbuffer_t* backbuffer)
     teapot_set_scissor(backbuffer, x0, y0, x1, y1);
 }
 
-void test_3d_teapot_prepare(sr_backbuffer_t* backbuffer, uint32_t ms, const sr_fixed_t* turn, bool half, sr_fixed_t ox, sr_fixed_t oy, uint16_t band_count, sr_run_parallel_t run)
+void test_3d_teapot_prepare(sr_backbuffer_t* backbuffer, uint32_t ms, const sr_3d_quaternion_t* turn, bool half, sr_fixed_t ox, sr_fixed_t oy, uint16_t band_count, sr_run_parallel_t run)
 {
     assert(backbuffer != NULL);
     assert(band_count >= 1);
@@ -240,7 +234,7 @@ void test_3d_teapot_draw(sr_backbuffer_t* backbuffer, sr_run_parallel_t run)
     teapot_restore_scissor(backbuffer);
 }
 
-void test_3d_teapot(sr_backbuffer_t* backbuffer, uint32_t ms, const sr_fixed_t* turn, bool half, sr_fixed_t ox, sr_fixed_t oy)
+void test_3d_teapot(sr_backbuffer_t* backbuffer, uint32_t ms, const sr_3d_quaternion_t* turn, bool half, sr_fixed_t ox, sr_fixed_t oy)
 {
     test_3d_teapot_prepare(backbuffer, ms, turn, half, ox, oy, 1, NULL);
     test_3d_teapot_draw(backbuffer, NULL);

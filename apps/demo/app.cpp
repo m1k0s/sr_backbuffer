@@ -327,21 +327,6 @@ enum rotation_state_t {
     rotation_state_none_transition,
 };
 
-// The rotation q is, as a row-major 3x3 matrix in sr_fixed_t: worked out in 4.60, then
-// rounded.
-static void quaternion_matrix(const sr_3d_quaternion_t* q, sr_fixed_t* m)
-{
-    const int64_t w = q->w, x = q->x, y = q->y, z = q->z;
-    const int64_t one = (int64_t)1 << (2 * SR_3D_QUATERNION_SHIFT);
-    const int64_t r[9] = {
-        one - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y),
-        2 * (x * y + w * z), one - 2 * (x * x + z * z), 2 * (y * z - w * x),
-        2 * (x * z - w * y), 2 * (y * z + w * x), one - 2 * (x * x + y * y),
-    };
-    const int32_t shift = 2 * SR_3D_QUATERNION_SHIFT - SR_FIXED_SHIFT;
-    for (int32_t i = 0; i < 9; ++i) { m[i] = (sr_fixed_t)((r[i] + ((int64_t)1 << (shift - 1))) >> shift); }
-}
-
 typedef struct
 {
     sr_fixed_t a;
@@ -657,9 +642,7 @@ static void render(const state_t* state, uint32_t delta_ms)
     test_3d_scene_prepare(backbuffer, sina, cosa, ox, oy, (uint16_t)(platform_thread_count() * 2), &platform_run_parallel);
 #elif TEST_3D_TEAPOT
     // At the start of its animation, turned by dragging.
-    sr_fixed_t turn[9];
-    quaternion_matrix(&state->turn, turn);
-    test_3d_teapot_prepare(backbuffer, 0, turn, false, ox, oy, (uint16_t)(platform_thread_count() * 2), &platform_run_parallel);
+    test_3d_teapot_prepare(backbuffer, 0, &state->turn, false, ox, oy, (uint16_t)(platform_thread_count() * 2), &platform_run_parallel);
 #elif TEST_3D_SHADING
     test_3d_shading_prepare(backbuffer, sina, cosa, ox, oy, TEST_3D_SHADING_ALL, (uint16_t)(platform_thread_count() * 2), &platform_run_parallel);
 #endif

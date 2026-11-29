@@ -115,8 +115,9 @@ static const scene_t scene_list[] =
     // about the view's vertical.
     { "3d_teapot_turned", [](const frame_t* f)
         {
-            const sr_fixed_t turn[9] = { f->c, 0, f->s, 0, SR_FIXED_1, 0, -f->s, 0, f->c };
-            test_3d_teapot(f->bb, (uint32_t)f->degrees * 100u, turn, false, f->ox, f->oy);
+            sr_3d_quaternion_t turn;
+            sr_3d_quaternion_rotation(&turn, SR_INT32_TO_FIXED(f->degrees), 0, SR_FIXED_1, 0);
+            test_3d_teapot(f->bb, (uint32_t)f->degrees * 100u, &turn, false, f->ox, f->oy);
         }, true },
     { "3d_scene", [](const frame_t* f) { test_3d_scene(f->bb, f->s, f->c, f->ox, f->oy); }, true },
     // Must draw the same pixels as each other (checked below), whatever the golden hashes say.

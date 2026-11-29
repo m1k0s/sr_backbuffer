@@ -442,8 +442,8 @@ typedef struct
 /**
  *  An affine transform: the top three rows of a 4x4 matrix, taking a point p to m * p + t. A
  *  mesh's model transform places it in the world. So do the camera's and the light's. As with
- *  OpenGL's matrix stack, sr_3d_transform_translate(), sr_3d_transform_rotate_x() (and _y, _z) and
- *  sr_3d_transform_scale() multiply the transform on the right, so the last one called is the
+ *  OpenGL's matrix stack, sr_3d_transform_translate(), sr_3d_transform_rotate() (and _x, _y, _z)
+ *  and sr_3d_transform_scale() multiply the transform on the right, so the last one called is the
  *  first applied to a vertex:
  *  @code
  *  sr_3d_transform_identity(&model);
@@ -620,6 +620,14 @@ void sr_3d_quaternion_interpolate(sr_3d_quaternion_t* result, const sr_3d_quater
  *  @param q    the quaternion, of any length.
  */
 void sr_3d_quaternion_normalize(sr_3d_quaternion_t* q);
+
+/**
+ *  Multiplies a transform on the right by a rotation, as sr_3d_transform_rotate_x() does by one
+ *  about x: the rotation turns the mesh first, then the rest of the transform applies.
+ *  @param transform    the transform.
+ *  @param q            the rotation, a unit quaternion.
+ */
+void sr_3d_transform_rotate(sr_3d_transform_t* transform, const sr_3d_quaternion_t* q);
 
 /**
  *  Sets up a perspective projection, as gluPerspective() does. What the camera sees depends on
@@ -2019,7 +2027,7 @@ static inline void sr_3d_transform_rotate_row(sr_fixed_t* row, int32_t a, int32_
     row[b] = sr_3d_fixed_dot2(ma, mb, -sina, cosa);
 }
 
-static inline void sr_3d_transform_rotate(sr_3d_transform_t* transform, int32_t a, int32_t b, sr_fixed_t sina, sr_fixed_t cosa)
+static inline void sr_3d_transform_rotate_plane(sr_3d_transform_t* transform, int32_t a, int32_t b, sr_fixed_t sina, sr_fixed_t cosa)
 {
     assert(transform != NULL);
 
@@ -2028,9 +2036,9 @@ static inline void sr_3d_transform_rotate(sr_3d_transform_t* transform, int32_t 
     sr_3d_transform_rotate_row(transform->m[2], a, b, sina, cosa);
 }
 
-void sr_3d_transform_rotate_x(sr_3d_transform_t* transform, sr_fixed_t sina, sr_fixed_t cosa) { sr_3d_transform_rotate(transform, 1, 2, sina, cosa); }
-void sr_3d_transform_rotate_y(sr_3d_transform_t* transform, sr_fixed_t sina, sr_fixed_t cosa) { sr_3d_transform_rotate(transform, 2, 0, sina, cosa); }
-void sr_3d_transform_rotate_z(sr_3d_transform_t* transform, sr_fixed_t sina, sr_fixed_t cosa) { sr_3d_transform_rotate(transform, 0, 1, sina, cosa); }
+void sr_3d_transform_rotate_x(sr_3d_transform_t* transform, sr_fixed_t sina, sr_fixed_t cosa) { sr_3d_transform_rotate_plane(transform, 1, 2, sina, cosa); }
+void sr_3d_transform_rotate_y(sr_3d_transform_t* transform, sr_fixed_t sina, sr_fixed_t cosa) { sr_3d_transform_rotate_plane(transform, 2, 0, sina, cosa); }
+void sr_3d_transform_rotate_z(sr_3d_transform_t* transform, sr_fixed_t sina, sr_fixed_t cosa) { sr_3d_transform_rotate_plane(transform, 0, 1, sina, cosa); }
 
 void sr_3d_transform_scale(sr_3d_transform_t* transform, sr_fixed_t x, sr_fixed_t y, sr_fixed_t z)
 {
@@ -2071,7 +2079,8 @@ void sr_3d_transform_direction(sr_fixed_t* result, const sr_3d_transform_t* tran
     result[2] = sr_3d_transform_row(transform->m[2], x, y, z);
 }
 
-// A sum of products of 2.30 values (4.60, in 64 bits) back to 2.30, rounded to nearest.
+// A sum of products with a 2.30 factor back to the other factor's format, rounded to nearest:
+// 2.30 values (4.60, in 64 bits) back to 2.30, or sr_fixed_t ones back to sr_fixed_t.
 static inline int32_t sr_3d_quaternion_round(int64_t sum)
 {
     return (int32_t)((sum + ((int64_t)1 << (SR_3D_QUATERNION_SHIFT - 1))) >> SR_3D_QUATERNION_SHIFT);
@@ -2199,6 +2208,42 @@ void sr_3d_quaternion_normalize(sr_3d_quaternion_t* q)
     assert(q != NULL);
 
     sr_3d_quaternion_unit(q, q->x, q->y, q->z, q->w);
+}
+
+// A row of a transform's linear part times a rotation matrix in 2.30, r[row][column], with each
+// entry rounded once.
+static inline void sr_3d_transform_row_times_rotation(sr_fixed_t* row, const int32_t (*r)[3])
+{
+    const sr_fixed_t m0 = row[0];
+    const sr_fixed_t m1 = row[1];
+    const sr_fixed_t m2 = row[2];
+    row[0] = sr_3d_quaternion_round((int64_t)m0 * r[0][0] + (int64_t)m1 * r[1][0] + (int64_t)m2 * r[2][0]);
+    row[1] = sr_3d_quaternion_round((int64_t)m0 * r[0][1] + (int64_t)m1 * r[1][1] + (int64_t)m2 * r[2][1]);
+    row[2] = sr_3d_quaternion_round((int64_t)m0 * r[0][2] + (int64_t)m1 * r[1][2] + (int64_t)m2 * r[2][2]);
+}
+
+void sr_3d_transform_rotate(sr_3d_transform_t* transform, const sr_3d_quaternion_t* q)
+{
+    assert(transform != NULL);
+    assert(q != NULL);
+
+    // The rotation as a matrix in 2.30, each entry worked out in 4.60 and rounded once.
+    const int32_t x = q->x;
+    const int32_t y = q->y;
+    const int32_t z = q->z;
+    const int32_t w = q->w;
+    const int64_t xx = (int64_t)x * x, yy = (int64_t)y * y, zz = (int64_t)z * z;
+    const int64_t xy = (int64_t)x * y, xz = (int64_t)x * z, yz = (int64_t)y * z;
+    const int64_t wx = (int64_t)w * x, wy = (int64_t)w * y, wz = (int64_t)w * z;
+    const int64_t one = (int64_t)1 << (2 * SR_3D_QUATERNION_SHIFT);
+    const int32_t r[3][3] = {
+        { sr_3d_quaternion_round(one - 2 * (yy + zz)), sr_3d_quaternion_round(2 * (xy - wz)), sr_3d_quaternion_round(2 * (xz + wy)) },
+        { sr_3d_quaternion_round(2 * (xy + wz)), sr_3d_quaternion_round(one - 2 * (xx + zz)), sr_3d_quaternion_round(2 * (yz - wx)) },
+        { sr_3d_quaternion_round(2 * (xz - wy)), sr_3d_quaternion_round(2 * (yz + wx)), sr_3d_quaternion_round(one - 2 * (xx + yy)) },
+    };
+    sr_3d_transform_row_times_rotation(transform->m[0], r);
+    sr_3d_transform_row_times_rotation(transform->m[1], r);
+    sr_3d_transform_row_times_rotation(transform->m[2], r);
 }
 
 // A bounding box's centre and extent along one axis from the positions' minimum and maximum
