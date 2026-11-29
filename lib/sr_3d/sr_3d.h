@@ -818,7 +818,10 @@ void sr_3d_profile_counters_reset(void);
 
 #endif // SR_3D_H_
 
-#ifdef SR_3D_IMPLEMENTATION
+// Compiled once in the file that defines SR_3D_IMPLEMENTATION, however many of its
+// includes reach this header.
+#if defined(SR_3D_IMPLEMENTATION) && !defined(SR_3D_IMPLEMENTED_)
+#define SR_3D_IMPLEMENTED_
 
 #include <string.h>
 

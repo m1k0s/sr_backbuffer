@@ -1911,7 +1911,10 @@ void sr_display_wait(sr_display_t* display);
 
 #endif // SR_BACKBUFFER_H_
 
-#ifdef SR_BACKBUFFER_IMPLEMENTATION
+// Compiled once in the file that defines SR_BACKBUFFER_IMPLEMENTATION, however many of its
+// includes reach this header (through a font or sr_3d.h, say).
+#if defined(SR_BACKBUFFER_IMPLEMENTATION) && !defined(SR_BACKBUFFER_IMPLEMENTED_)
+#define SR_BACKBUFFER_IMPLEMENTED_
 
 #include <string.h>
 
