@@ -22,7 +22,8 @@ extern "C" {
  *    per vertex or per triangle, an optional diffuse texture, perspective-correct or affine and
  *    a choice of which faces are drawn and how depth is tested.
  *  - **Placement:** affine transforms (sr_3d_transform_t) put meshes, the camera and the light in
- *    the world. The camera (sr_3d_camera_t) has a perspective projection.
+ *    the world. The camera (sr_3d_camera_t) has a perspective projection. Quaternions
+ *    (sr_3d_quaternion_t) hold rotations to combine and blend, as for animation.
  *  - **Depth:** a z-buffer of 1/z (sr_3d_z_buffer_t), cleared lazily.
  *  - **Drawing:** sr_3d_draw_mesh() draws a mesh at once. Triangle lists split the work in two:
  *    prepare meshes while the backbuffer is busy and on several threads, then draw the triangles
@@ -555,6 +556,70 @@ void sr_3d_transform_point(sr_fixed_t* result, const sr_3d_transform_t* transfor
  *  @param direction    the direction, 3 entries.
  */
 void sr_3d_transform_direction(sr_fixed_t* result, const sr_3d_transform_t* transform, const sr_fixed_t* direction);
+
+/**
+ *  The number of fractional bits in an sr_3d_quaternion_t's members, which are 2.30 fixed point.
+ */
+#define SR_3D_QUATERNION_SHIFT 30
+
+/**
+ *  1 in an sr_3d_quaternion_t's members.
+ */
+#define SR_3D_QUATERNION_ONE ((int32_t)1 << SR_3D_QUATERNION_SHIFT)
+
+/**
+ *  A rotation, as a unit quaternion in 2.30 fixed point: finer than sr_fixed_t, so that rotations
+ *  can be combined many times over without wearing away. A rotation by an angle about a unit axis
+ *  is the axis times the sine of half the angle, and w the cosine. The identity is
+ *  { 0, 0, 0, SR_3D_QUATERNION_ONE }, and q and -q are the same rotation. Its inverse is
+ *  { -x, -y, -z, w }. The functions below return unit quaternions.
+ */
+typedef struct
+{
+    int32_t x;  ///< The axis's x times the sine of half the angle.
+    int32_t y;  ///< The axis's y times the sine of half the angle.
+    int32_t z;  ///< The axis's z times the sine of half the angle.
+    int32_t w;  ///< The cosine of half the angle.
+} sr_3d_quaternion_t;
+
+/**
+ *  Sets a quaternion to a rotation about an axis: counter-clockwise looking from the axis
+ *  towards the origin, as glRotate does and sr_3d_transform_rotate_x() turns about x.
+ *  @param q        the quaternion.
+ *  @param degrees  the angle in degrees, any value: negative or a turn and more.
+ *  @param x        the axis's x.
+ *  @param y        the axis's y.
+ *  @param z        the axis's z. The axis can have any length. A length of 0 gives the identity.
+ */
+void sr_3d_quaternion_rotation(sr_3d_quaternion_t* q, sr_fixed_t degrees, sr_fixed_t x, sr_fixed_t y, sr_fixed_t z);
+
+/**
+ *  Multiplies two rotations: the result turns by b, then by a. To turn q about a fixed axis of
+ *  the space it turns in, multiply on the left (q = turn * q). To turn it about one of its own
+ *  axes, multiply on the right (q = q * turn), as sr_3d_transform_rotate_x() does.
+ *  @param result   the product a * b; it may be a or b.
+ *  @param a        the left-hand rotation, a unit quaternion.
+ *  @param b        the right-hand rotation, a unit quaternion.
+ */
+void sr_3d_quaternion_multiply(sr_3d_quaternion_t* result, const sr_3d_quaternion_t* a, const sr_3d_quaternion_t* b);
+
+/**
+ *  Blends two rotations, the short way round: a straight line between them, brought back to unit
+ *  length. Between nearby rotations, such as two updates of an animation, it turns at close to
+ *  an even rate. Between rotations far apart it turns faster in the middle than at the ends.
+ *  @param result   the blend; it may be a or b.
+ *  @param a        the rotation at f = 0, a unit quaternion.
+ *  @param b        the rotation at f = SR_FIXED_1, a unit quaternion.
+ *  @param f        how far from a to b, from 0 to SR_FIXED_1.
+ */
+void sr_3d_quaternion_interpolate(sr_3d_quaternion_t* result, const sr_3d_quaternion_t* a, const sr_3d_quaternion_t* b, sr_fixed_t f);
+
+/**
+ *  Scales a quaternion to unit length, for one made or changed by the caller. A quaternion of
+ *  length 0 becomes the identity.
+ *  @param q    the quaternion, of any length.
+ */
+void sr_3d_quaternion_normalize(sr_3d_quaternion_t* q);
 
 /**
  *  Sets up a perspective projection, as gluPerspective() does. What the camera sees depends on
@@ -2004,6 +2069,136 @@ void sr_3d_transform_direction(sr_fixed_t* result, const sr_3d_transform_t* tran
     result[0] = sr_3d_transform_row(transform->m[0], x, y, z);
     result[1] = sr_3d_transform_row(transform->m[1], x, y, z);
     result[2] = sr_3d_transform_row(transform->m[2], x, y, z);
+}
+
+// A sum of products of 2.30 values (2.60, in 64 bits) back to 2.30, rounded to nearest.
+static inline int32_t sr_3d_quaternion_round(int64_t sum)
+{
+    return (int32_t)((sum + ((int64_t)1 << (SR_3D_QUATERNION_SHIFT - 1))) >> SR_3D_QUATERNION_SHIFT);
+}
+
+// The quaternion functions take 32-bit values and multiply them 32 by 32 bits into 64: a
+// product of a 64-bit value costs the Xtensa four multiplies, not two.
+
+// Brings q of nearly unit length back to it with a step of Newton's method for 1 / sqrt(|q|^2)
+// from 1: q times (3 - |q|^2) / 2. An error e in |q|^2 becomes about 3/4 e^2, so a quaternion
+// that rounding has moved a few units from unit length takes one step.
+static void sr_3d_quaternion_renormalize(sr_3d_quaternion_t* q)
+{
+    const int32_t length2 = sr_3d_quaternion_round((int64_t)q->x * q->x + (int64_t)q->y * q->y + (int64_t)q->z * q->z + (int64_t)q->w * q->w);
+    const int32_t scale = SR_3D_QUATERNION_ONE + (SR_3D_QUATERNION_ONE - length2) / 2;
+    q->x = sr_3d_quaternion_round((int64_t)q->x * scale);
+    q->y = sr_3d_quaternion_round((int64_t)q->y * scale);
+    q->z = sr_3d_quaternion_round((int64_t)q->z * scale);
+    q->w = sr_3d_quaternion_round((int64_t)q->w * scale);
+}
+
+// |v|, which an unsigned value holds even for INT32_MIN.
+static inline uint32_t sr_3d_magnitude(int32_t v)
+{
+    return v < 0 ? 0u - (uint32_t)v : (uint32_t)v;
+}
+
+// Sets q to (x, y, z, w) scaled to unit length, or to the identity if they are all 0. Scaling
+// by a power of two, which doesn't change the direction, brings the largest to [2^29, 2^30),
+// so |q|^2 is from 1/4 to 4. sr_maths_reciprocal_sqrt() then takes it to within about 1/1000 of
+// unit length, and two steps of Newton's method to within rounding.
+static void sr_3d_quaternion_unit(sr_3d_quaternion_t* q, int32_t x, int32_t y, int32_t z, int32_t w)
+{
+    // Tested before the magnitudes are taken: testing them instead lets GCC turn each
+    // magnitude into a branch, where the Xtensa has an abs instruction.
+    if ((x | y | z | w) == 0)
+    {
+        q->x = 0;
+        q->y = 0;
+        q->z = 0;
+        q->w = SR_3D_QUATERNION_ONE;
+        return;
+    }
+    // The largest has the highest bit of them all.
+    const uint32_t bits = sr_3d_magnitude(x) | sr_3d_magnitude(y) | sr_3d_magnitude(z) | sr_3d_magnitude(w);
+    const int32_t shift = (int32_t)SR_CLZ32(bits) - 2;
+    if (shift >= 0)
+    {
+        const int32_t up = (int32_t)1 << shift;
+        x *= up; y *= up; z *= up; w *= up;
+    }
+    else
+    {
+        x >>= -shift; y >>= -shift; z >>= -shift; w >>= -shift;
+    }
+    // |q|^2 in sr_fixed_t, rounded, for its reciprocal square root.
+    const int32_t to_fixed = 2 * SR_3D_QUATERNION_SHIFT - SR_FIXED_SHIFT;
+    const int64_t length2 = (int64_t)x * x + (int64_t)y * y + (int64_t)z * z + (int64_t)w * w;
+    const sr_fixed_t scale = sr_maths_reciprocal_sqrt((sr_fixed_t)((length2 + ((int64_t)1 << (to_fixed - 1))) >> to_fixed));
+    const int64_t half = (int64_t)1 << (SR_FIXED_SHIFT - 1);
+    q->x = (int32_t)(((int64_t)x * scale + half) >> SR_FIXED_SHIFT);
+    q->y = (int32_t)(((int64_t)y * scale + half) >> SR_FIXED_SHIFT);
+    q->z = (int32_t)(((int64_t)z * scale + half) >> SR_FIXED_SHIFT);
+    q->w = (int32_t)(((int64_t)w * scale + half) >> SR_FIXED_SHIFT);
+    sr_3d_quaternion_renormalize(q);
+    sr_3d_quaternion_renormalize(q);
+}
+
+void sr_3d_quaternion_rotation(sr_3d_quaternion_t* q, sr_fixed_t degrees, sr_fixed_t x, sr_fixed_t y, sr_fixed_t z)
+{
+    assert(q != NULL);
+
+    // Half the angle, within a turn: a turn more is -q, the same rotation.
+    sr_fixed_t half = (degrees / 2) % SR_FIXED_360;
+    if (half < 0) { half += SR_FIXED_360; }
+    sr_fixed_t sina, cosa;
+    sr_maths_trig(half, &sina, &cosa);
+    sr_3d_quaternion_t axis;
+    sr_3d_quaternion_unit(&axis, x, y, z, 0);
+    const int64_t half_unit = (int64_t)1 << (SR_FIXED_SHIFT - 1);
+    sr_3d_quaternion_unit(q,
+        (int32_t)(((int64_t)axis.x * sina + half_unit) >> SR_FIXED_SHIFT),
+        (int32_t)(((int64_t)axis.y * sina + half_unit) >> SR_FIXED_SHIFT),
+        (int32_t)(((int64_t)axis.z * sina + half_unit) >> SR_FIXED_SHIFT),
+        cosa * ((int32_t)1 << (SR_3D_QUATERNION_SHIFT - SR_FIXED_SHIFT)));
+}
+
+void sr_3d_quaternion_multiply(sr_3d_quaternion_t* result, const sr_3d_quaternion_t* a, const sr_3d_quaternion_t* b)
+{
+    assert(result != NULL);
+    assert(a != NULL);
+    assert(b != NULL);
+
+    // Into a copy: result may be a or b.
+    sr_3d_quaternion_t q;
+    q.x = sr_3d_quaternion_round((int64_t)a->w * b->x + (int64_t)a->x * b->w + (int64_t)a->y * b->z - (int64_t)a->z * b->y);
+    q.y = sr_3d_quaternion_round((int64_t)a->w * b->y - (int64_t)a->x * b->z + (int64_t)a->y * b->w + (int64_t)a->z * b->x);
+    q.z = sr_3d_quaternion_round((int64_t)a->w * b->z + (int64_t)a->x * b->y - (int64_t)a->y * b->x + (int64_t)a->z * b->w);
+    q.w = sr_3d_quaternion_round((int64_t)a->w * b->w - (int64_t)a->x * b->x - (int64_t)a->y * b->y - (int64_t)a->z * b->z);
+    sr_3d_quaternion_renormalize(&q);
+    *result = q;
+}
+
+void sr_3d_quaternion_interpolate(sr_3d_quaternion_t* result, const sr_3d_quaternion_t* a, const sr_3d_quaternion_t* b, sr_fixed_t f)
+{
+    assert(result != NULL);
+    assert(a != NULL);
+    assert(b != NULL);
+    assert(f >= 0 && f <= SR_FIXED_1);
+
+    // The short way round is towards whichever of b and -b is nearer a. Their members then
+    // differ by at most sqrt(2), and the blend is at least 1 / sqrt(2) long.
+    const int64_t dot = (int64_t)a->x * b->x + (int64_t)a->y * b->y + (int64_t)a->z * b->z + (int64_t)a->w * b->w;
+    sr_3d_quaternion_t c = *b;
+    if (dot < 0) { c.x = -c.x; c.y = -c.y; c.z = -c.z; c.w = -c.w; }
+    sr_3d_quaternion_unit(result,
+        a->x + (int32_t)(((int64_t)(c.x - a->x) * f) >> SR_FIXED_SHIFT),
+        a->y + (int32_t)(((int64_t)(c.y - a->y) * f) >> SR_FIXED_SHIFT),
+        a->z + (int32_t)(((int64_t)(c.z - a->z) * f) >> SR_FIXED_SHIFT),
+        a->w + (int32_t)(((int64_t)(c.w - a->w) * f) >> SR_FIXED_SHIFT));
+}
+
+void sr_3d_quaternion_normalize(sr_3d_quaternion_t* q)
+{
+    assert(q != NULL);
+
+    sr_3d_quaternion_unit(q, q->x, q->y, q->z, q->w);
 }
 
 // A bounding box's centre and extent along one axis from the positions' minimum and maximum

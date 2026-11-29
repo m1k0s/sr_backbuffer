@@ -327,81 +327,25 @@ enum rotation_state_t {
     rotation_state_none_transition,
 };
 
-// An orientation, as a unit quaternion in 2.30 fixed point (QUATERNION_ONE is 1): w the
-// cosine of half its angle, x, y, z its axis times the sine.
-#define QUATERNION_SHIFT 30
-#define QUATERNION_ONE ((int32_t)1 << QUATERNION_SHIFT)
-
-typedef struct
-{
-    int32_t w, x, y, z;
-} quaternion_t;
-
-// A sum of products of 2.30 values (2.60, in 64 bits) back to 2.30, rounded.
-static int32_t quaternion_round(int64_t sum)
-{
-    return (int32_t)((sum + ((int64_t)1 << (QUATERNION_SHIFT - 1))) >> QUATERNION_SHIFT);
-}
-
-static quaternion_t quaternion_multiply(const quaternion_t* a, const quaternion_t* b)
-{
-    quaternion_t q;
-    q.w = quaternion_round((int64_t)a->w * b->w - (int64_t)a->x * b->x - (int64_t)a->y * b->y - (int64_t)a->z * b->z);
-    q.x = quaternion_round((int64_t)a->w * b->x + (int64_t)a->x * b->w + (int64_t)a->y * b->z - (int64_t)a->z * b->y);
-    q.y = quaternion_round((int64_t)a->w * b->y - (int64_t)a->x * b->z + (int64_t)a->y * b->w + (int64_t)a->z * b->x);
-    q.z = quaternion_round((int64_t)a->w * b->z + (int64_t)a->x * b->y - (int64_t)a->y * b->x + (int64_t)a->z * b->w);
-    return q;
-}
-
-// Brings q back to unit length, which rounding wears away, with steps of Newton's method
-// for 1 / sqrt(|q|^2) from 1: each scales q by (3 - |q|^2) / 2. One step brings a q within a
-// few units of 1 to within rounding of it; one as short as 0.7 takes three.
-static void quaternion_normalize(quaternion_t* q, int32_t steps)
-{
-    for (int32_t i = 0; i < steps; ++i)
-    {
-        const int64_t length2 = quaternion_round((int64_t)q->w * q->w + (int64_t)q->x * q->x + (int64_t)q->y * q->y + (int64_t)q->z * q->z);
-        const int64_t scale = (3 * (int64_t)QUATERNION_ONE - length2) / 2;
-        q->w = quaternion_round(q->w * scale);
-        q->x = quaternion_round(q->x * scale);
-        q->y = quaternion_round(q->y * scale);
-        q->z = quaternion_round(q->z * scale);
-    }
-}
-
-// Turns q by degrees about the view's x axis (axis 0) or y axis (axis 1), after what q turns.
-static void quaternion_turn(quaternion_t* q, int32_t axis, sr_fixed_t degrees)
-{
-    sr_fixed_t half = (degrees / 2) % SR_FIXED_360;
-    if (half < 0) { half += SR_FIXED_360; }
-    sr_fixed_t s, c;
-    sr_maths_trig(half, &s, &c);
-    const int32_t scale = 1 << (QUATERNION_SHIFT - SR_FIXED_SHIFT);
-    quaternion_t turn = { c * scale, 0, 0, 0 };
-    if (axis == 0) { turn.x = s * scale; } else { turn.y = s * scale; }
-    *q = quaternion_multiply(&turn, q);
-    quaternion_normalize(q, 1);
-}
-
 // The rotation q is, as a row-major 3x3 matrix in sr_fixed_t: worked out in 2.60, then
 // rounded.
-static void quaternion_matrix(const quaternion_t* q, sr_fixed_t* m)
+static void quaternion_matrix(const sr_3d_quaternion_t* q, sr_fixed_t* m)
 {
     const int64_t w = q->w, x = q->x, y = q->y, z = q->z;
-    const int64_t one = (int64_t)1 << (2 * QUATERNION_SHIFT);
+    const int64_t one = (int64_t)1 << (2 * SR_3D_QUATERNION_SHIFT);
     const int64_t r[9] = {
         one - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y),
         2 * (x * y + w * z), one - 2 * (x * x + z * z), 2 * (y * z - w * x),
         2 * (x * z - w * y), 2 * (y * z + w * x), one - 2 * (x * x + y * y),
     };
-    const int32_t shift = 2 * QUATERNION_SHIFT - SR_FIXED_SHIFT;
+    const int32_t shift = 2 * SR_3D_QUATERNION_SHIFT - SR_FIXED_SHIFT;
     for (int32_t i = 0; i < 9; ++i) { m[i] = (sr_fixed_t)((r[i] + ((int64_t)1 << (shift - 1))) >> shift); }
 }
 
 typedef struct
 {
     sr_fixed_t a;
-    quaternion_t turn;                      // turned by dragging (test_3d_teapot)
+    sr_3d_quaternion_t turn;                // turned by dragging (test_3d_teapot)
     sr_fixed_t ox;
     sr_fixed_t oy;
     rotation_state_t rotation;
@@ -416,19 +360,7 @@ void state_interpolate(state_t* interpolated, const state_t* previous, const sta
 {
     sr_fixed_t f1 = SR_FIXED_1 - f;
     interpolated->a = SR_FIXED_MUL(current->a, f) + SR_FIXED_MUL(previous->a, f1);
-    // Between the two orientations the short way round, normalized: close enough to a
-    // spherical interpolation for the turns of one update.
-    const quaternion_t* p = &previous->turn;
-    quaternion_t c = current->turn;
-    if ((int64_t)p->w * c.w + (int64_t)p->x * c.x + (int64_t)p->y * c.y + (int64_t)p->z * c.z < 0)
-    {
-        c.w = -c.w; c.x = -c.x; c.y = -c.y; c.z = -c.z;
-    }
-    interpolated->turn.w = p->w + (int32_t)((((int64_t)c.w - p->w) * f) >> SR_FIXED_SHIFT);
-    interpolated->turn.x = p->x + (int32_t)((((int64_t)c.x - p->x) * f) >> SR_FIXED_SHIFT);
-    interpolated->turn.y = p->y + (int32_t)((((int64_t)c.y - p->y) * f) >> SR_FIXED_SHIFT);
-    interpolated->turn.z = p->z + (int32_t)((((int64_t)c.z - p->z) * f) >> SR_FIXED_SHIFT);
-    quaternion_normalize(&interpolated->turn, 3);
+    sr_3d_quaternion_interpolate(&interpolated->turn, &previous->turn, &current->turn, f);
     interpolated->ox = SR_FIXED_MUL(current->ox, f) + SR_FIXED_MUL(previous->ox, f1);
     interpolated->oy = SR_FIXED_MUL(current->oy, f) + SR_FIXED_MUL(previous->oy, f1);
     interpolated->rotation = current->rotation;
@@ -649,8 +581,12 @@ static void update(state_t* state, uint32_t delta_ms)
         const sr_fixed_t across = (sr_fixed_t)((int64_t)step_x * 360 / display->backbuffer->width);
         const sr_fixed_t down = (sr_fixed_t)((int64_t)step_y * 360 / display->backbuffer->height);
         state->a += across;
-        quaternion_turn(&state->turn, 1, across);
-        quaternion_turn(&state->turn, 0, down);
+        // About the view's y axis, then its x axis, after what it has turned.
+        sr_3d_quaternion_t step;
+        sr_3d_quaternion_rotation(&step, across, 0, SR_FIXED_1, 0);
+        sr_3d_quaternion_multiply(&state->turn, &step, &state->turn);
+        sr_3d_quaternion_rotation(&step, down, SR_FIXED_1, 0, 0);
+        sr_3d_quaternion_multiply(&state->turn, &step, &state->turn);
     }
 }
 
@@ -866,7 +802,7 @@ void app_frame(void)
         frame_restart = false;
     }
 
-    static state_t current_state = { 0, { QUATERNION_ONE, 0, 0, 0 }, 0, 0, rotation_state_none, 0.0f, 0, 0, 0, false };
+    static state_t current_state = { 0, { 0, 0, 0, SR_3D_QUATERNION_ONE }, 0, 0, rotation_state_none, 0.0f, 0, 0, 0, false };
     static state_t previous_state = current_state;
 
     uint32_t current_ms = platform_millis();
