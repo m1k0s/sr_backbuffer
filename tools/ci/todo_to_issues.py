@@ -295,8 +295,10 @@ def design_body(name, commit, change):
         return f'`{name}` dropped at {commit.cite()}.'
     text = git('show', f'{commit.sha}:{name}')
     verb = 'added' if change == 'A' else 'changed'
+    # Gitea links a hash only with a space (or `)`, `]`, punctuation and a space) after it, so not
+    # one against </summary>.
     return (f'Design `{name}` {verb} at {commit.cite()}:\n\n<details><summary>{name} at {commit.short}'
-            f'</summary>\n\n{text}\n</details>')
+            f' </summary>\n\n{text}\n</details>')
 
 
 class Gitea:
