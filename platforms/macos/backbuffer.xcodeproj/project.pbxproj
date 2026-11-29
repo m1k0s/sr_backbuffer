@@ -11,7 +11,6 @@
 		F7AEF5C12C8E097400500B41 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F73DC0C52C8E011D0019A104 /* Assets.xcassets */; };
 		F7C0A6000000000000000019 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F73DC0C52C8E011D0019A104 /* Assets.xcassets */; };
 		F7C0A6000000000000000024 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F73DC0C52C8E011D0019A104 /* Assets.xcassets */; };
-		F7C0A6000000000000000029 /* cube.c in Sources */ = {isa = PBXBuildFile; fileRef = F7C0A6000000000000000028 /* cube.c */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -19,7 +18,6 @@
 		F79849402B1290F0009123FE /* backbuffer.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = backbuffer.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F7C0A6000000000000000015 /* hello_2d_world.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = hello_2d_world.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F7C0A6000000000000000020 /* hello_3d_world.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = hello_3d_world.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		F7C0A6000000000000000028 /* cube.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = cube.c; path = apps/demo/cube.c; sourceTree = "<group>"; };
 		F7988C8D2C7B28090009E0CA /* nuklear.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = nuklear.h; path = "external/Nuklear-4.13.4/nuklear.h"; sourceTree = "<group>"; };
 		F7988C9A2C7B28940009E0CA /* demo.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = demo.c; path = "external/Nuklear-4.13.4/demo/demo.c"; sourceTree = "<group>"; };
 		F7988CA82C7FD9050009E0CA /* backbuffer.entitlements */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.entitlements; path = platforms/macos/backbuffer.entitlements; sourceTree = "<group>"; };
@@ -63,7 +61,7 @@
 			);
 			target = F798493F2B1290F0009123FE /* backbuffer */;
 		};
-		F7C0A600000000000000000A /* Exceptions for "lib/fonts" folder in "backbuffer" target */ = {
+		F7C0A600000000000000000A /* Exceptions for "apps/content/fonts" folder in "backbuffer" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				minogram_6x10.xbm,
@@ -77,13 +75,6 @@
 				CLAUDE.md,
 			);
 			target = F798493F2B1290F0009123FE /* backbuffer */;
-		};
-		F7C0A600000000000000001E /* Exceptions for "apps/hello_3d_world" folder in "hello_3d_world" target */ = {
-			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
-			membershipExceptions = (
-				sources.txt,
-			);
-			target = F7C0A600000000000000001F /* hello_3d_world */;
 		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
@@ -103,10 +94,12 @@
 		};
 		F7C0A600000000000000001D /* apps/hello_3d_world */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
-			exceptions = (
-				F7C0A600000000000000001E /* Exceptions for "apps/hello_3d_world" folder in "hello_3d_world" target */,
-			);
 			path = apps/hello_3d_world;
+			sourceTree = "<group>";
+		};
+		F7C0A600000000000000002A /* apps/content/meshes */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = apps/content/meshes;
 			sourceTree = "<group>";
 		};
 		F7C0A6000000000000000003 /* lib/backbuffer */ = {
@@ -133,12 +126,12 @@
 			path = lib/sr_3d;
 			sourceTree = "<group>";
 		};
-		F7C0A6000000000000000009 /* lib/fonts */ = {
+		F7C0A6000000000000000009 /* apps/content/fonts */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
-				F7C0A600000000000000000A /* Exceptions for "lib/fonts" folder in "backbuffer" target */,
+				F7C0A600000000000000000A /* Exceptions for "apps/content/fonts" folder in "backbuffer" target */,
 			);
-			path = lib/fonts;
+			path = apps/content/fonts;
 			sourceTree = "<group>";
 		};
 		F7C0A600000000000000000B /* platforms/common */ = {
@@ -198,14 +191,14 @@
 				F73DC0C52C8E011D0019A104 /* Assets.xcassets */,
 				F7988CA82C7FD9050009E0CA /* backbuffer.entitlements */,
 				F7988C8B2C7B27DA0009E0CA /* external */,
-				F7C0A6000000000000000028 /* cube.c */,
 				F7C0A6000000000000000001 /* apps/demo */,
 				F7C0A6000000000000000013 /* apps/hello_2d_world */,
 				F7C0A600000000000000001D /* apps/hello_3d_world */,
+				F7C0A600000000000000002A /* apps/content/meshes */,
 				F7C0A6000000000000000003 /* lib/backbuffer */,
 				F7C0A6000000000000000005 /* lib/nuklear */,
 				F7C0A6000000000000000007 /* lib/sr_3d */,
-				F7C0A6000000000000000009 /* lib/fonts */,
+				F7C0A6000000000000000009 /* apps/content/fonts */,
 				F7C0A600000000000000000B /* platforms/common */,
 				F7C0A600000000000000000D /* platforms/desktop */,
 				F7C0A600000000000000000F /* platforms/posix */,
@@ -267,10 +260,11 @@
 			);
 			fileSystemSynchronizedGroups = (
 				F7C0A6000000000000000001 /* apps/demo */,
+				F7C0A600000000000000002A /* apps/content/meshes */,
 				F7C0A6000000000000000003 /* lib/backbuffer */,
 				F7C0A6000000000000000005 /* lib/nuklear */,
 				F7C0A6000000000000000007 /* lib/sr_3d */,
-				F7C0A6000000000000000009 /* lib/fonts */,
+				F7C0A6000000000000000009 /* apps/content/fonts */,
 				F7C0A600000000000000000B /* platforms/common */,
 				F7C0A600000000000000000D /* platforms/desktop */,
 				F7C0A600000000000000000F /* platforms/posix */,
@@ -408,7 +402,6 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				F7C0A6000000000000000029 /* cube.c in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -482,7 +475,7 @@
 					"$(PROJECT_DIR)/../common",
 					"$(PROJECT_DIR)/../../lib/backbuffer",
 					"$(PROJECT_DIR)/../../lib/sr_3d",
-					"$(PROJECT_DIR)/../../lib/fonts",
+					"$(PROJECT_DIR)/../../apps/content/fonts",
 					"$(PROJECT_DIR)/../desktop",
 				);
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
@@ -562,7 +555,7 @@
 					"$(PROJECT_DIR)/../common",
 					"$(PROJECT_DIR)/../../lib/backbuffer",
 					"$(PROJECT_DIR)/../../lib/sr_3d",
-					"$(PROJECT_DIR)/../../lib/fonts",
+					"$(PROJECT_DIR)/../../apps/content/fonts",
 					"$(PROJECT_DIR)/../desktop",
 				);
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";

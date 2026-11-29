@@ -8,7 +8,7 @@
 -Ilib/backbuffer
 -Ilib/nuklear
 -Ilib/sr_3d
--Ilib/fonts
+-Iapps/content/fonts
 -Iexternal/Nuklear-4.13.4
 -Wno-missing-field-initializers
 -Wno-implicit-fallthrough

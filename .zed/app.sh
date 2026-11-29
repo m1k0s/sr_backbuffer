@@ -1,6 +1,6 @@
 #!/bin/sh
 # The app Zed's tasks build (tasks.json): the folder in apps/ that holds the open file, or the
-# test app (demo) when the open file is anywhere else.
+# test app (demo) when the open file is anywhere else, apps/content included.
 #   .zed/app.sh DIR                 prints the app's name; DIR is the open file's folder,
 #                                   relative to the repository (${ZED_RELATIVE_DIR:.})
 #   .zed/app.sh DIR --lldb debug    also writes platforms/macos/build/debug/zed-app.lldb, the
@@ -9,6 +9,7 @@
 #                                   link's path, and the app takes its name from it.
 set -e
 case $1 in
+    apps/content|apps/content/*) app=demo ;;
     apps/*) app=${1#apps/}; app=${app%%/*} ;;
     *) app=demo ;;
 esac

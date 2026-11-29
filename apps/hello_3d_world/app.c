@@ -1,7 +1,12 @@
-// The least an app does to draw a mesh with sr_3d, the same on every platform: a lit,
-// textured cube that turns once every 6 seconds, and a line of text. The cube is the test
-// app's (apps/demo/cube.c, which sources.txt adds). Build it with an app name after the
-// configuration, such as platforms/macos/run.sh release hello_3d_world (see AGENTS.md).
+// The least an app does to draw a mesh with sr_3d, the same on every platform: a lit cube with
+// a colour per face that turns once every 6 seconds, and a line of text. The cube is defined
+// here, to show what a mesh is made of; an exported one (apps/content/meshes) is used the same
+// way. Build it with an app name after the configuration, such as platforms/macos/run.sh
+// release hello_3d_world (see AGENTS.md).
+//
+// What doesn't change from frame to frame is set up once: in app_init, and again when the
+// backbuffer's size changes (APP_EVENT_RESIZED) for what depends on it. A frame only turns the
+// cube and draws.
 
 // The libraries and the font are single headers: their code is compiled in one file, this one.
 #define SR_BACKBUFFER_IMPLEMENTATION
@@ -13,10 +18,88 @@
 #include "app.h"
 #include "platform.h"
 
-extern const sr_3d_mesh_t* cube_mesh(void);
+// A cube 2 units across with a colour per face. Each face is a triangle strip of 4 vertices,
+// counter-clockwise from outside, and each vertex indexes the arrays above it.
+static const sr_fixed_t cube_positions[] = {
+    -SR_FIXED_1,  SR_FIXED_1, -SR_FIXED_1,   -SR_FIXED_1, -SR_FIXED_1, -SR_FIXED_1,
+     SR_FIXED_1, -SR_FIXED_1, -SR_FIXED_1,    SR_FIXED_1,  SR_FIXED_1, -SR_FIXED_1,
+    -SR_FIXED_1,  SR_FIXED_1,  SR_FIXED_1,   -SR_FIXED_1, -SR_FIXED_1,  SR_FIXED_1,
+     SR_FIXED_1, -SR_FIXED_1,  SR_FIXED_1,    SR_FIXED_1,  SR_FIXED_1,  SR_FIXED_1,
+};
+static const sr_fixed_t cube_normals[] = {
+    0, 0, -SR_FIXED_1,    0, 0, SR_FIXED_1,    0, SR_FIXED_1, 0,
+    0, -SR_FIXED_1, 0,    -SR_FIXED_1, 0, 0,   SR_FIXED_1, 0, 0,
+};
+static const uint8_t cube_colors[] = {
+    255, 80, 80, 255,    80, 255, 80, 255,    80, 80, 255, 255,
+    255, 255, 80, 255,   80, 255, 255, 255,   255, 80, 255, 255,
+};
+static const sr_3d_vertex_t cube_strips[] = {
+    // { position, normal, texture coordinate (none), colour }
+    { 1, 0, 0, 0 }, { 0, 0, 0, 0 }, { 2, 0, 0, 0 }, { 3, 0, 0, 0 },   // back
+    { 6, 1, 0, 1 }, { 7, 1, 0, 1 }, { 5, 1, 0, 1 }, { 4, 1, 0, 1 },   // front
+    { 3, 2, 0, 2 }, { 0, 2, 0, 2 }, { 7, 2, 0, 2 }, { 4, 2, 0, 2 },   // top
+    { 1, 3, 0, 3 }, { 2, 3, 0, 3 }, { 5, 3, 0, 3 }, { 6, 3, 0, 3 },   // bottom
+    { 5, 4, 0, 4 }, { 4, 4, 0, 4 }, { 1, 4, 0, 4 }, { 0, 4, 0, 4 },   // left
+    { 2, 5, 0, 5 }, { 3, 5, 0, 5 }, { 6, 5, 0, 5 }, { 7, 5, 0, 5 },   // right
+};
+static const uint16_t cube_strip_lengths[] = { 4, 4, 4, 4, 4, 4 };
+// Lit from the vertex colours: zeros elsewhere are the defaults (back faces culled, smooth
+// shading, depth tested and written).
+static const sr_3d_material_t cube_material = {
+    .ambient = { SR_FIXED_1 / 5, SR_FIXED_1 / 5, SR_FIXED_1 / 5 },
+    .diffuse = { SR_FIXED_1 * 4 / 5, SR_FIXED_1 * 4 / 5, SR_FIXED_1 * 4 / 5 },
+    .alpha = SR_FIXED_1,
+};
+static const sr_3d_submesh_t cube_submesh = {
+    .strips = cube_strips, .strips_count = sizeof(cube_strips) / sizeof(cube_strips[0]),
+    .strip_lengths = cube_strip_lengths, .strip_lengths_count = sizeof(cube_strip_lengths) / sizeof(cube_strip_lengths[0]),
+    .material = &cube_material,
+};
+static const sr_3d_mesh_t cube = {
+    .positions = cube_positions, .positions_count = sizeof(cube_positions) / sizeof(cube_positions[0]),
+    .normals = cube_normals, .normals_count = sizeof(cube_normals) / sizeof(cube_normals[0]),
+    .colors = cube_colors, .colors_count = sizeof(cube_colors) / sizeof(cube_colors[0]),
+    .submeshes = &cube_submesh, .submeshes_count = 1,
+    .bounds_extents = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 },
+};
+
+static const char text[] = "Hello, 3D world!";
+#define TEXT_LENGTH (sizeof(text) - 1)
 
 static sr_display_t* display;
+static const sr_font_t* font;
+static int16_t text_width;
+static int16_t text_height;
+static sr_3d_light_t light;
+static sr_fixed_t tilt_sin;
+static sr_fixed_t tilt_cos;
+
+// What depends on the backbuffer's size.
 static sr_3d_z_buffer_t* z_buffer;
+static sr_3d_camera_t camera;
+static int32_t text_x;
+static int32_t text_y;
+
+// A depth for every pixel, the camera's viewport and the text's place, for the backbuffer's
+// size.
+static void resize(const sr_backbuffer_t* backbuffer)
+{
+    if (z_buffer != NULL)
+    {
+        sr_3d_z_buffer_destroy(z_buffer);
+    }
+    z_buffer = sr_3d_z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->allocator);
+    assert(z_buffer != NULL);
+
+    camera.half_width = SR_INT32_TO_FIXED(backbuffer->width) / 2;
+    camera.half_height = SR_INT32_TO_FIXED(backbuffer->height) / 2;
+    sr_3d_perspective_init(&camera.projection, SR_INT32_TO_FIXED(60), SR_FIXED_DIV(camera.half_width, camera.half_height), SR_FIXED_1, SR_INT32_TO_FIXED(20));
+
+    // Centred near the bottom.
+    text_x = (backbuffer->width - text_width) / 2;
+    text_y = backbuffer->height - text_height * 2 + font->baseline;
+}
 
 void app_configure(app_config_t* config)
 {
@@ -29,37 +112,15 @@ void app_configure(app_config_t* config)
 void app_init(sr_display_t* app_display)
 {
     display = app_display;
-}
-
-void app_frame(void)
-{
-    // Wait until the last frame has been sent, then draw this one. The backbuffer's size can
-    // change between frames, so lay out from it every frame.
-    sr_display_wait(display);
-    sr_backbuffer_t* backbuffer = display->backbuffer;
-
-    // A depth for every pixel, made again whenever the backbuffer's size changes.
-    if (z_buffer == NULL || z_buffer->width != backbuffer->width || z_buffer->height != backbuffer->height)
-    {
-        if (z_buffer != NULL)
-        {
-            sr_3d_z_buffer_destroy(z_buffer);
-        }
-        z_buffer = sr_3d_z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->allocator);
-        assert(z_buffer != NULL);
-    }
+    font = free_sans_9pt_7b();
+    sr_font_text_size(font, TEXT_LENGTH, text, &text_width, &text_height);
 
     // The camera 7 units back from the cube, which is 2 across: far enough that the cube fits
     // across a portrait panel too.
-    sr_3d_camera_t camera;
     sr_3d_transform_identity(&camera.transform);
     sr_3d_transform_translate(&camera.transform, 0, 0, SR_INT32_TO_FIXED(7));
-    camera.half_width = SR_INT32_TO_FIXED(backbuffer->width) / 2;
-    camera.half_height = SR_INT32_TO_FIXED(backbuffer->height) / 2;
-    sr_3d_perspective_init(&camera.projection, SR_INT32_TO_FIXED(60), SR_FIXED_DIV(camera.half_width, camera.half_height), SR_FIXED_1, SR_INT32_TO_FIXED(20));
 
     // A white light from above, to the right and in front.
-    sr_3d_light_t light;
     light.color.r = SR_FIXED_1;
     light.color.g = SR_FIXED_1;
     light.color.b = SR_FIXED_1;
@@ -70,27 +131,32 @@ void app_frame(void)
     sr_3d_transform_rotate_y(&light.transform, sina, cosa);
     sr_3d_transform_rotate_x(&light.transform, -sina, cosa);
 
+    // The cube is tipped 25 degrees towards the camera.
+    sr_maths_trig(SR_INT32_TO_FIXED(25), &tilt_sin, &tilt_cos);
+
+    resize(display->backbuffer);
+}
+
+void app_frame(void)
+{
+    // Wait until the last frame has been sent, then draw this one.
+    sr_display_wait(display);
+    sr_backbuffer_t* backbuffer = display->backbuffer;
+
     // The cube tipped towards the camera, turning about its vertical.
     const sr_fixed_t turn = SR_FIXED_DIV(SR_INT32_TO_FIXED(platform_millis() % 6000), SR_INT32_TO_FIXED(6000));
+    sr_fixed_t sina;
+    sr_fixed_t cosa;
+    sr_maths_trig(SR_FIXED_MUL(SR_FIXED_360, turn), &sina, &cosa);
     sr_3d_transform_t model;
     sr_3d_transform_identity(&model);
-    sr_maths_trig(SR_INT32_TO_FIXED(25), &sina, &cosa);
-    sr_3d_transform_rotate_x(&model, sina, cosa);
-    sr_maths_trig(SR_FIXED_MUL(SR_FIXED_360, turn), &sina, &cosa);
+    sr_3d_transform_rotate_x(&model, tilt_sin, tilt_cos);
     sr_3d_transform_rotate_y(&model, sina, cosa);
 
     sr_clear(backbuffer, sr_pack_pixel(30, 34, 46));
     sr_3d_z_buffer_clear(z_buffer);
-    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, cube_mesh(), &model);
-
-    // The text centred near the bottom.
-    static const char text[] = "Hello, 3D world!";
-    const sr_font_t* font = free_sans_9pt_7b();
-    int16_t text_width;
-    int16_t text_height;
-    sr_font_text_size(font, sizeof(text) - 1, text, &text_width, &text_height);
-    const int32_t text_top = backbuffer->height - text_height * 2;
-    sr_draw_text(backbuffer, SR_CLIP_CHECKED_NONE, sizeof(text) - 1, text, (int16_t)((backbuffer->width - text_width) / 2), (int16_t)(text_top + font->baseline), 0, 0, font, SR_PIXEL_WHITE);
+    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, &cube, &model);
+    sr_draw_text(backbuffer, SR_CLIP_CHECKED_NONE, TEXT_LENGTH, text, (int16_t)text_x, (int16_t)text_y, 0, 0, font, SR_PIXEL_WHITE);
 
     // Send it to the screen: it can still be being sent when this returns.
     sr_display_present(display);
@@ -98,18 +164,23 @@ void app_frame(void)
 
 void app_cleanup(void)
 {
-    if (z_buffer != NULL)
-    {
-        sr_3d_z_buffer_destroy(z_buffer);
-        z_buffer = NULL;
-    }
+    sr_3d_z_buffer_destroy(z_buffer);
+    z_buffer = NULL;
 }
 
 void app_event(const app_event_t* event)
 {
-    // A desktop's close button asks first: this app quits whenever it's asked to.
-    if (event->type == APP_EVENT_QUIT_REQUESTED)
+    switch (event->type)
     {
+    case APP_EVENT_RESIZED:
+        // The backbuffer already has its new size.
+        resize(display->backbuffer);
+        break;
+    case APP_EVENT_QUIT_REQUESTED:
+        // A desktop's close button asks first: this app quits whenever it's asked to.
         platform_quit();
+        break;
+    default:
+        break;
     }
 }

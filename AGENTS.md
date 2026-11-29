@@ -1,9 +1,8 @@
 # AGENTS.md
 
 Guidance for AI coding agents working in this repository. This file holds what applies
-everywhere; each area's own traps are in an `AGENTS.md` in its folder (listed under Layout),
-which Claude Code loads through the `CLAUDE.md` beside it when you work there. How the code
-works is in its comments and Doxygen.
+everywhere; each area's own traps are in an `AGENTS.md` in its folder (listed under Layout).
+How the code works is in its comments and Doxygen.
 
 ## What this is
 
@@ -25,10 +24,11 @@ same shared code behind a thin platform layer:
 - `lib/nuklear/`: the Nuklear renderer. Notes: `lib/nuklear/AGENTS.md`.
 - `lib/sr_3d/`: `sr_3d.h`, the 3D pipeline; it depends on `sr_backbuffer.h` alone. Notes:
   `lib/sr_3d/AGENTS.md`.
-- `lib/fonts/`: generated fonts, included by bare name (`-Ilib/fonts`); an app defines the
-  `*_IMPLEMENTATION`s it uses in one file.
+- `apps/content/`: generated content the apps share, not an app. `fonts/`, included by bare name
+  (`-Iapps/content/fonts`): an app defines the `*_IMPLEMENTATION`s it uses in one file.
+  `meshes/`: an app lists those it draws in its `sources.txt` and declares them itself.
 - `apps/demo/`: the test app every platform builds: `app.cpp`, the scenes (`tests*.c`), the perf
-  suite (`tests_perf.c`), generated meshes. Notes: `apps/demo/AGENTS.md`.
+  suite (`tests_perf.c`). Notes: `apps/demo/AGENTS.md`.
 - `apps/hello_2d_world/`, `apps/hello_3d_world/`: the least an app does, in one file.
 - `platforms/common/`: `app.h` and `platform.h`, the app/platform interface. Notes:
   `platforms/common/AGENTS.md`.
