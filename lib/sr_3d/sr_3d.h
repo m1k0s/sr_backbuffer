@@ -2153,19 +2153,27 @@ void sr_3d_quaternion_rotation(sr_3d_quaternion_t* q, sr_fixed_t degrees, sr_fix
 {
     assert(q != NULL);
 
-    // Half the angle, within a turn: a turn more is -q, the same rotation.
-    sr_fixed_t half = (degrees / 2) % SR_FIXED_360;
-    if (half < 0) { half += SR_FIXED_360; }
+    // From the whole angle's sine and cosine, not the half angle's: the matrix made from the
+    // quaternion works them back out, and the half angle's, rounded to sr_fixed_t, would make
+    // it about twice as far out. (axis sin a, 1 + cos a) is the quaternion times 2 cos a/2, and
+    // (axis (1 - cos a), sin a) it times 2 sin a/2, so either one, brought to unit length, is
+    // it: the first is short near 180 degrees and the second near 0, so cos a picks. Both are
+    // halved in 2.30, as 1 + cos a reaches 2.
+    sr_fixed_t angle = degrees % SR_FIXED_360;
+    if (angle < 0) { angle += SR_FIXED_360; }
     sr_fixed_t sina, cosa;
-    sr_maths_trig(half, &sina, &cosa);
+    sr_maths_trig(angle, &sina, &cosa);
+    const sr_fixed_t sine_part = cosa >= 0 ? sina : SR_FIXED_1 - cosa;
+    const sr_fixed_t cosine_part = cosa >= 0 ? SR_FIXED_1 + cosa : sina;
     sr_3d_quaternion_t axis;
     sr_3d_quaternion_unit(&axis, x, y, z, 0);
-    const int64_t half_unit = (int64_t)1 << (SR_FIXED_SHIFT - 1);
+    const int32_t to_half = SR_FIXED_SHIFT + 1;
+    const int64_t half_unit = (int64_t)1 << (to_half - 1);
     sr_3d_quaternion_unit(q,
-        (int32_t)(((int64_t)axis.x * sina + half_unit) >> SR_FIXED_SHIFT),
-        (int32_t)(((int64_t)axis.y * sina + half_unit) >> SR_FIXED_SHIFT),
-        (int32_t)(((int64_t)axis.z * sina + half_unit) >> SR_FIXED_SHIFT),
-        cosa * ((int32_t)1 << (SR_3D_QUATERNION_SHIFT - SR_FIXED_SHIFT)));
+        (int32_t)(((int64_t)axis.x * sine_part + half_unit) >> to_half),
+        (int32_t)(((int64_t)axis.y * sine_part + half_unit) >> to_half),
+        (int32_t)(((int64_t)axis.z * sine_part + half_unit) >> to_half),
+        cosine_part * ((int32_t)1 << (SR_3D_QUATERNION_SHIFT - SR_FIXED_SHIFT - 1)));
 }
 
 void sr_3d_quaternion_multiply(sr_3d_quaternion_t* result, const sr_3d_quaternion_t* a, const sr_3d_quaternion_t* b)
