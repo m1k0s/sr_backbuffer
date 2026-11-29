@@ -88,3 +88,45 @@ base on every deploy.
 Everything is in `~/gitea`. Stop it (`docker compose down` there), copy the folder, deploy on
 the new machine with `CI_HOST=<host> tools/ci/deploy.sh`. For Gitea on TrueNAS SCALE's own app
 later, use `gitea dump` instead, which writes one archive its restore reads.
+
+## Backups
+
+Two, both automatic once deployed:
+
+- **A nightly `gitea dump`** at 03:00 (`debian/gitea_dump.sh`, the systemd user timer
+  `gitea_dump.timer` that `deploy.sh` installs) into `~/gitea_backups` on debian, kept 14 days.
+  The workflow `backup.yml` copies them to the Mac's `~/Backups/gitea` every morning on the Mac
+  runner, kept 90 days. A dump has everything: the database, repositories, CI logs, `app.ini`.
+- **The issues in git:** the workflow `issues.yml` runs `tools/issues.py export` every 10 minutes
+  and commits what changed to the branch `backup/issues`: issues and their comments, labels,
+  milestones and the boards, as JSON. Fetch it from `local`; push it to GitHub with the rest.
+
+Check them: `ssh debian.local 'ls -lh gitea_backups; journalctl --user -u gitea_dump -n 3'`,
+`ls -lh ~/Backups/gitea`, `git log -1 local/backup/issues`.
+
+### Restoring a dump
+
+On debian (or a new machine, after `tools/ci/deploy.sh` there, with a dump copied from the Mac
+into `~/gitea_backups`). This replaces Gitea's data:
+
+```bash
+cd ~/gitea && docker compose down && mkdir restore && cd restore && unzip -q ~/gitea_backups/gitea-dump-<date>.zip
+```
+
+```bash
+rm -rf ../data/gitea ../data/git && mkdir -p ../data/gitea/conf ../data/git && mv data/* ../data/gitea/ && mv app.ini ../data/gitea/conf/ && mv repos ../data/git/repositories
+```
+
+The dump's `data/` holds a copy of the database taken while Gitea ran; rebuild it from the dump's
+SQL, which is consistent:
+
+```bash
+rm ../data/gitea/gitea.db && docker run --rm --user 1000:1000 --entrypoint sh -v ~/gitea/data:/data -v "$PWD":/r gitea/gitea:28.4.0 -c 'sqlite3 /data/gitea/gitea.db < /r/gitea-db.sql'
+```
+
+```bash
+cd .. && rm -rf restore && docker compose up -d && docker exec -u git gitea gitea admin regenerate hooks
+```
+
+Use the image version of `compose.yaml` at the time of the dump. The runners keep their
+registrations, as these are in the database.

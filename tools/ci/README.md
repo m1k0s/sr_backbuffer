@@ -31,7 +31,7 @@ How it was set up, in order:
 | `runner-windows.yaml` | the Windows VM runner's configuration |
 | `runner-macos.yaml` | the Mac runner's configuration |
 | `macos/` | the Mac runner's app bundle `Info.plist` and launchd agent |
-| `runner-esp32.yaml`, `debian/` | debian's runner for its boards, and its systemd user service |
+| `runner-esp32.yaml`, `debian/` | debian's runner for its boards, its systemd user service, and the nightly `gitea dump` (backups: `1_server.md`) |
 | `../board.py` | flashes a board with a build, reads its output, flashes the normal build back |
-| `deploy.sh` | copies `compose.yaml` and `runner.yaml` to debian, builds the jobs' image and starts them |
+| `deploy.sh` | copies `compose.yaml` and `runner.yaml` to debian, builds the jobs' image and starts them, and installs the nightly dump |
 | `../ci.py` | runs the CI on a checkout's working tree and waits for the result |

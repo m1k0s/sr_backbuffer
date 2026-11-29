@@ -23,5 +23,8 @@ The local origin and CI server: Gitea in Docker on debian.local (`compose.yaml`,
   `~/gitea/data/gitea/actions_log/<owner>/<repo>/<nn>/<task>.log.zst` (`zstd -dc`) once it ends.
 - Its data is `~/gitea/data` on debian, nowhere else: don't move it onto a network share
   (SQLite over NFS can corrupt). Upgrade by changing an image's version and deploying again.
+- Its backups (`1_server.md`): a nightly `gitea dump` into `~/gitea_backups` on debian, copied to
+  the Mac's `~/Backups/gitea` by `backup.yml`, and the issues as JSON on the branch
+  `backup/issues`. Restore a dump by its SQL, not the `gitea.db` inside it.
 - Docker shares debian's firewall with libvirt: after a change to Docker's networking, check
   that the Windows VM still answers (`ssh -J debian.local <user>@192.168.122.60`).

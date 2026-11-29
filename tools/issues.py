@@ -12,6 +12,8 @@
   tools/issues.py labels [--rename OLD NEW]                   lists labels and milestones
   tools/issues.py sync                                        catches up with changes made in
                                                               Gitea's pages (runs every 10 min)
+  tools/issues.py export DIR                                  writes every issue, label,
+                                                              milestone and board to DIR as JSON
 
 Status: every open issue has exactly one status/ label. Adding one replaces the other.
   status/backlog       not yet ready (a new issue starts here)
@@ -64,6 +66,11 @@ The token is GITEA_TOKEN or the keychain item gitea-local-issues; CI_URL overrid
 #   on Roadmap and takes the rest off, drops closed issues' status labels, and where a card's
 #   column and its issue's status label differ, the one changed last wins (a dragged card sets
 #   the label). .github/workflows/issues.yml runs it on the local Gitea every 10 minutes.
+# - export is the issues' backup in git: issues.yml runs it after sync and commits what changed to
+#   the branch backup/issues. It keeps what someone would read or need to recreate them (no ids
+#   or URLs, which would change), sorted, so an unchanged issue writes the same file. The issues'
+#   timelines (label and board moves) aren't kept: the nightly gitea dump has those
+#   (tools/ci/debian/gitea_dump.sh).
 # - The repository is the `local` remote's, or GITHUB_REPOSITORY's in a workflow. CI_URL
 #   defaults to http://debian.local:3000.
 # - On a terminal, issue numbers, labels and milestones are OSC 8 links to their pages; a
@@ -225,6 +232,7 @@ editing.add_argument('number', type=int)
 editing.add_argument('-r', '--replace', nargs=2, action='append', default=[], metavar=('OLD', 'NEW'))
 commands.add_parser('labels').add_argument('--rename', nargs=2, metavar=('OLD', 'NEW'))
 commands.add_parser('sync')
+commands.add_parser('export').add_argument('dir')
 args = parser.parse_args()
 
 repository = os.environ.get('GITHUB_REPOSITORY')
@@ -405,3 +413,48 @@ elif args.command == 'sync':
             else:
                 print(f'issues.py: board {project["title"]} column {column["title"]} is no status',
                       file=sys.stderr)
+elif args.command == 'export':
+    def write(path, value):
+        with open(os.path.join(args.dir, path), 'w', encoding='utf-8', newline='\n') as out:
+            json.dump(value, out, indent=1, ensure_ascii=False, sort_keys=True)
+            out.write('\n')
+
+    # Every file this writes is written again, so an issue gone from Gitea leaves no file behind.
+    os.makedirs(os.path.join(args.dir, 'issues'), exist_ok=True)
+    for name in os.listdir(os.path.join(args.dir, 'issues')):
+        if re.fullmatch(r'\d+\.json', name):
+            os.remove(os.path.join(args.dir, 'issues', name))
+    comments = {}
+    for comment in pages('issues/comments?'):
+        number = int(comment['issue_url'].rsplit('/', 1)[1])
+        comments.setdefault(number, []).append({
+            'author': comment['user']['login'], 'created': comment['created_at'],
+            'updated': comment['updated_at'], 'body': comment['body']})
+    issues = list(pages('issues?type=issues&state=all'))
+    for issue in issues:
+        write(f'issues/{issue["number"]:04}.json', {
+            'number': issue['number'], 'title': issue['title'], 'state': issue['state'],
+            'author': issue['user']['login'], 'created': issue['created_at'],
+            'updated': issue['updated_at'], 'closed': issue['closed_at'],
+            'labels': sorted(l['name'] for l in issue['labels']),
+            'milestone': issue['milestone']['title'] if issue['milestone'] else None,
+            'body': issue['body'],
+            'comments': sorted(comments.get(issue['number'], []), key=lambda c: c['created'])})
+    write('labels.json', sorted(({'name': l['name'], 'color': l['color'],
+                                  'description': l['description'], 'exclusive': l['exclusive']}
+                                 for l in pages('labels?')), key=lambda l: l['name'].lower()))
+    write('milestones.json', sorted(({'title': m['title'], 'description': m['description'],
+                                      'state': m['state'], 'due': m['due_on']}
+                                     for m in pages('milestones?state=all')),
+                                    key=lambda m: m['title']))
+    boards = []
+    for project in pages('projects?state=all'):
+        columns = [{'title': column['title'], 'default': column['default'],
+                    'cards': [card['number'] for card in
+                              pages(f'projects/{project["id"]}/columns/{column["id"]}/issues?')]}
+                   for column in pages(f'projects/{project["id"]}/columns?')]
+        boards.append({'title': project['title'], 'description': project['description'],
+                       'state': project['state'], 'columns': columns})
+    write('boards.json', sorted(boards, key=lambda b: b['title']))
+    print(f'{args.dir}: {len(issues)} issues, {sum(map(len, comments.values()))} comments, '
+          f'{len(boards)} boards')

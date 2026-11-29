@@ -1,0 +1,9 @@
+# A gitea dump into ~/gitea_backups (gitea_dump.sh), started by gitea_dump.timer. A systemd user
+# service: deploy.sh copies it to ~/.config/systemd/user. `journalctl --user -u gitea_dump` has
+# its output.
+[Unit]
+Description=gitea dump into ~/gitea_backups
+
+[Service]
+Type=oneshot
+ExecStart=%h/gitea/gitea_dump.sh

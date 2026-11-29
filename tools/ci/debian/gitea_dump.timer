@@ -1,0 +1,11 @@
+# Runs gitea_dump.service every night, and at the next boot when debian was off at 03:00. Runs
+# without a login, as lingering is on (loginctl enable-linger).
+[Unit]
+Description=Nightly gitea dump
+
+[Timer]
+OnCalendar=*-*-* 03:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
