@@ -1,15 +1,20 @@
 # Copies debian's nightly gitea dumps (tools/ci/debian/gitea_dump.sh, ~/gitea_backups) to the
 # Mac's ~/Backups/gitea, so that they outlive debian's disk, and drops the Mac's copies older than
-# 90 days. On the local Gitea only (tools/ci), every morning from master, or by hand (Actions,
-# backup, "Run workflow"). It runs on the Mac runner because macOS lets only an app the user
-# allowed reach the LAN from the background (tools/ci/5_mac_runner.md), and the runner is one; it
-# reaches debian with your SSH key, as the runner runs as you.
+# 90 days. On the local Gitea only (tools/ci), from master every 3 hours from 09:00 to 21:00, when
+# the laptop is usually awake (a run copies every dump it hasn't, so one it misses costs nothing),
+# or by hand (Actions, backup, "Run workflow"). It runs on the Mac runner because macOS lets only
+# an app the user allowed reach the LAN from the background (tools/ci/5_mac_runner.md), and the
+# runner is one; it reaches debian with your SSH key, as the runner runs as you.
 name: backup
 
 on:
   schedule:
-    - cron: '30 4 * * *'
+    - cron: '0 9-21/3 * * *'
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
 
 jobs:
   copy:
