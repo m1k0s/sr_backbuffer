@@ -4,10 +4,12 @@
 // see: https://zed.dev/docs/debugger
 [
   {
-    "label": "Debug",
+    // The macOS debug build of the open file's app (see app.sh). Its build task writes the
+    // LLDB command that makes that build the target.
+    "label": "Debug (open file's app)",
     "adapter": "CodeLLDB",
-    "program": "$ZED_WORKTREE_ROOT/platforms/macos/build/debug/backbuffer.app/Contents/MacOS/backbuffer",
+    "targetCreateCommands": ["command source $ZED_WORKTREE_ROOT/platforms/macos/build/debug/zed-app.lldb"],
     "request": "launch",
-    "build": "Build Debug",
+    "build": "Build Debug (open file's app)",
   },
 ]
