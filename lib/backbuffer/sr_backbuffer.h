@@ -7736,8 +7736,8 @@ void sr_maths_trig(sr_fixed_t a, sr_fixed_t* sina, sr_fixed_t* cosa)
         *sina = sr_cosine_table[t];
         *cosa = sr_sine_table[t];
     }
-    else if (a_ >= 0 * 64)
-    { /* t */
+    else
+    { /* t: a_ is at least 0 (asserted), and every path sets both */
         t = a_;
 
         *sina = sr_sine_table[t];
