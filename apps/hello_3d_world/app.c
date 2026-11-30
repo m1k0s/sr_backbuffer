@@ -19,16 +19,19 @@
 #include "platform.h"
 
 // A cube 2 units across with a colour per face. Each face is a triangle strip of 4 vertices,
-// counter-clockwise from outside, and each vertex indexes the arrays above it.
-static const sr_fixed_t cube_positions[] = {
-    -SR_FIXED_1,  SR_FIXED_1, -SR_FIXED_1,   -SR_FIXED_1, -SR_FIXED_1, -SR_FIXED_1,
-     SR_FIXED_1, -SR_FIXED_1, -SR_FIXED_1,    SR_FIXED_1,  SR_FIXED_1, -SR_FIXED_1,
-    -SR_FIXED_1,  SR_FIXED_1,  SR_FIXED_1,   -SR_FIXED_1, -SR_FIXED_1,  SR_FIXED_1,
-     SR_FIXED_1, -SR_FIXED_1,  SR_FIXED_1,    SR_FIXED_1,  SR_FIXED_1,  SR_FIXED_1,
+// counter-clockwise from outside, and each vertex indexes the arrays above it. Positions take
+// 16 bits, 32768 standing for 2 to the power of the mesh's positions_range_log2: with 1, the
+// cube's corners at 1 are 16384. Normals take 8 bits, 127 standing for 1.
+#define ONE 16384
+static const int16_t cube_positions[] = {
+    -ONE,  ONE, -ONE,   -ONE, -ONE, -ONE,
+     ONE, -ONE, -ONE,    ONE,  ONE, -ONE,
+    -ONE,  ONE,  ONE,   -ONE, -ONE,  ONE,
+     ONE, -ONE,  ONE,    ONE,  ONE,  ONE,
 };
-static const sr_fixed_t cube_normals[] = {
-    0, 0, -SR_FIXED_1,    0, 0, SR_FIXED_1,    0, SR_FIXED_1, 0,
-    0, -SR_FIXED_1, 0,    -SR_FIXED_1, 0, 0,   SR_FIXED_1, 0, 0,
+static const int8_t cube_normals[] = {
+    0, 0, -127,    0, 0, 127,    0, 127, 0,
+    0, -127, 0,    -127, 0, 0,   127, 0, 0,
 };
 static const uint8_t cube_colors[] = {
     255, 80, 80, 255,    80, 255, 80, 255,    80, 80, 255, 255,
@@ -58,10 +61,11 @@ static const sr_3d_submesh_t cube_submesh = {
 };
 static const sr_3d_mesh_t cube = {
     .positions = cube_positions, .positions_count = sizeof(cube_positions) / sizeof(cube_positions[0]),
+    .positions_range_log2 = 1,
     .normals = cube_normals, .normals_count = sizeof(cube_normals) / sizeof(cube_normals[0]),
     .colors = cube_colors, .colors_count = sizeof(cube_colors) / sizeof(cube_colors[0]),
     .submeshes = &cube_submesh, .submeshes_count = 1,
-    .bounds_extents = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 },
+    .positions_extents = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 },
 };
 
 static const char text[] = "Hello, 3D world!";

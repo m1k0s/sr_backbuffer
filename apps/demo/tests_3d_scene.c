@@ -2,11 +2,11 @@
 #include "tests.h"
 
 // A third-person platformer-style scene that fills the screen: a sandy floor running into a
-// stone-walled temple court, with pillars, crates, bushes and Crash in the middle. It mixes
-// textured materials with baked vertex colours (the floor), untextured vertex-coloured ones
-// (the bushes) and meshes placed with translations, rotations and non-uniform scales (the
-// walls and pillars are stretched cubes). The camera sits behind and above Crash, looking
-// down, as a game camera does.
+// stone-walled temple court, with pillars, crates, bushes and a wooden mannequin in the middle.
+// It mixes textured materials with baked vertex colours (the floor), untextured vertex-coloured
+// ones (the bushes) and meshes placed with translations, rotations and non-uniform scales (the
+// walls and pillars are stretched cubes). The camera sits behind and above the mannequin,
+// looking down, as a game camera does.
 //
 // The floor and walls are unlit (SR_3D_TEXTURE_REPLACE: their lighting is baked into
 // their textures) and have no depth at all (SR_3D_DEPTH_TEST_OFF and _WRITE_OFF). They are
@@ -21,7 +21,7 @@
 // Everything is generated on the first call: the textures into pixmaps, the meshes into
 // static arrays.
 
-extern const sr_3d_mesh_t* crash_mesh(void);
+extern const sr_3d_mesh_t* mannequin_mesh(void);
 
 #define SCENE_FIXED(f) SR_FLOAT_TO_FIXED(f)
 
@@ -194,8 +194,10 @@ static sr_3d_material_t scene_material(sr_fixed_t ambient, sr_fixed_t diffuse, c
 // texture's u and v axes (v up the face), so that (u x v) is the normal and the strip
 // (bottom left, bottom right, top left, top right) winds counter-clockwise from outside.
 
-static sr_fixed_t box_positions[6 * 4 * 3];
-static sr_fixed_t box_normals[6 * 3];
+#define BOX_RANGE_LOG2 1    // positions from -2 to 2, so that 1 fits
+
+static int16_t box_positions[6 * 4 * 3];
+static int8_t box_normals[6 * 3];
 static const uint16_t box_texcoords[4 * 2] = { 0, 65535, 65535, 65535, 0, 0, 65535, 0 };
 static const uint8_t box_colors[4] = { 255, 255, 255, 255 };
 static sr_3d_vertex_t box_strips[6 * 4];
@@ -216,7 +218,7 @@ static void box_initialize(void)
     {
         for (int32_t k = 0; k < 3; ++k)
         {
-            box_normals[f * 3 + k] = SR_INT32_TO_FIXED(faces[f][0][k]);
+            box_normals[f * 3 + k] = SR_3D_FIXED_TO_NORMAL(SR_INT32_TO_FIXED(faces[f][0][k]));
         }
         for (uint32_t corner = 0; corner < 4; ++corner)
         {
@@ -224,7 +226,7 @@ static void box_initialize(void)
             const int32_t sv = (corner & 2) ? 1 : -1;
             for (int32_t k = 0; k < 3; ++k)
             {
-                box_positions[(f * 4 + corner) * 3 + k] = SR_INT32_TO_FIXED(faces[f][0][k] + su * faces[f][1][k] + sv * faces[f][2][k]);
+                box_positions[(f * 4 + corner) * 3 + k] = SR_3D_FIXED_TO_POSITION(SR_INT32_TO_FIXED(faces[f][0][k] + su * faces[f][1][k] + sv * faces[f][2][k]), BOX_RANGE_LOG2);
             }
             sr_3d_vertex_t* v = &box_strips[f * 4 + corner];
             v->position = (uint16_t)(f * 4 + corner);
@@ -245,6 +247,7 @@ static void box_mesh(sr_3d_mesh_t* mesh, sr_3d_submesh_t* submesh, const sr_3d_m
     submesh->material = material;
     mesh->positions = box_positions;
     mesh->positions_count = sizeof(box_positions) / sizeof(*box_positions);
+    mesh->positions_range_log2 = BOX_RANGE_LOG2;
     mesh->normals = box_normals;
     mesh->normals_count = sizeof(box_normals) / sizeof(*box_normals);
     mesh->texcoords0 = box_texcoords;
@@ -253,7 +256,7 @@ static void box_mesh(sr_3d_mesh_t* mesh, sr_3d_submesh_t* submesh, const sr_3d_m
     mesh->colors_count = sizeof(box_colors) / sizeof(*box_colors);
     mesh->submeshes = submesh;
     mesh->submeshes_count = 1;
-    sr_3d_mesh_compute_bounds(mesh);
+    sr_3d_mesh_compute_extents(mesh);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -284,6 +287,7 @@ static void box_mesh(sr_3d_mesh_t* mesh, sr_3d_submesh_t* submesh, const sr_3d_m
 #define FLOOR_Z0 SCENE_FIXED(4.5f)    // the near edge; rows run towards -z
 #define FLOOR_TUCK SCENE_FIXED(0.25f)  // how far the floor reaches under the walls
 #define FLOOR_BANDS 4
+#define FLOOR_RANGE_LOG2 4  // positions from -16 to 16: x to 9.25, z to -12.25, on steps of 1/2048
 
 // The brightness of each band (in 1/256ths), with the sand's light (ambient plus the sun
 // from above) and its warm tint applied when the textures are made.
@@ -294,8 +298,8 @@ static const int32_t floor_band_brightness[FLOOR_BANDS] = { 90, 140, 195, 250 };
 #define FLOOR_POSITION_ENTRIES ((FLOOR_COLUMNS + 1) * (FLOOR_ROWS + 1) * 3)
 #define FLOOR_STRIP_VERTICES (FLOOR_ROWS * FLOOR_COLUMNS * 4)
 #define FLOOR_STRIPS (FLOOR_ROWS * FLOOR_COLUMNS)
-static sr_fixed_t* floor_positions;
-static const sr_fixed_t floor_normals[3] = { 0, SR_FIXED_1, 0 };
+static int16_t* floor_positions;
+static const int8_t floor_normals[3] = { 0, 127, 0 };
 #define FLOOR_TEXCOORDS_SCALE 16 // above FLOOR_COLUMNS, and a power of two, so that each column's u is exact
 static uint16_t floor_texcoords[(FLOOR_COLUMNS + 1) * 2 * 2];  // { u, v } for each column, v 0 then 1
 static sr_3d_vertex_t* floor_strips;
@@ -316,7 +320,7 @@ static int32_t floor_brightness(int32_t column, int32_t row)
 
 static void floor_initialize(sr_allocator_t allocator)
 {
-    floor_positions = (sr_fixed_t*)allocator.allocate(allocator.data, sizeof(*floor_positions) * FLOOR_POSITION_ENTRIES);
+    floor_positions = (int16_t*)allocator.allocate(allocator.data, sizeof(*floor_positions) * FLOOR_POSITION_ENTRIES);
     floor_strips = (sr_3d_vertex_t*)allocator.allocate(allocator.data, sizeof(*floor_strips) * FLOOR_STRIP_VERTICES);
     floor_strip_lengths = (uint16_t*)allocator.allocate(allocator.data, sizeof(*floor_strip_lengths) * FLOOR_STRIPS);
     assert(floor_positions != NULL && floor_strips != NULL && floor_strip_lengths != NULL);
@@ -330,9 +334,9 @@ static void floor_initialize(sr_allocator_t allocator)
             sr_fixed_t z = FLOOR_Z0 - row * FLOOR_CELL;
             if (column == 0) { x -= FLOOR_TUCK; } else if (column == FLOOR_COLUMNS) { x += FLOOR_TUCK; }
             if (row == FLOOR_ROWS) { z -= FLOOR_TUCK; }
-            floor_positions[i * 3 + 0] = x;
+            floor_positions[i * 3 + 0] = SR_3D_FIXED_TO_POSITION(x, FLOOR_RANGE_LOG2);
             floor_positions[i * 3 + 1] = 0;
-            floor_positions[i * 3 + 2] = z;
+            floor_positions[i * 3 + 2] = SR_3D_FIXED_TO_POSITION(z, FLOOR_RANGE_LOG2);
         }
     }
 
@@ -414,6 +418,7 @@ static void floor_mesh(sr_3d_mesh_t* mesh, const sr_3d_material_t* materials)
     }
     mesh->positions = floor_positions;
     mesh->positions_count = FLOOR_POSITION_ENTRIES;
+    mesh->positions_range_log2 = FLOOR_RANGE_LOG2;
     mesh->normals = floor_normals;
     mesh->normals_count = sizeof(floor_normals) / sizeof(*floor_normals);
     mesh->texcoords0 = floor_texcoords;
@@ -423,7 +428,7 @@ static void floor_mesh(sr_3d_mesh_t* mesh, const sr_3d_material_t* materials)
     mesh->colors_count = 0;
     mesh->submeshes = floor_submeshes;
     mesh->submeshes_count = FLOOR_BANDS;
-    sr_3d_mesh_compute_bounds(mesh);
+    sr_3d_mesh_compute_extents(mesh);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -433,9 +438,10 @@ static void floor_mesh(sr_3d_mesh_t* mesh, const sr_3d_material_t* materials)
 // bright tips.
 
 #define BUSH_LEAVES 7
+#define BUSH_RANGE_LOG2 1   // positions from -2 to 2: a leaf reaches 1.4 from the root
 
-static sr_fixed_t bush_positions[BUSH_LEAVES * 4 * 3];
-static sr_fixed_t bush_normals[BUSH_LEAVES * 3];
+static int16_t bush_positions[BUSH_LEAVES * 4 * 3];
+static int8_t bush_normals[BUSH_LEAVES * 3];
 static const uint8_t bush_colors[3 * 4] = { 26, 84, 24, 255, 72, 150, 36, 255, 156, 206, 58, 255 };
 static sr_3d_vertex_t bush_strips[BUSH_LEAVES * 4];
 static uint16_t bush_strip_lengths[BUSH_LEAVES];
@@ -457,7 +463,7 @@ static void bush_initialize(void)
         sr_fixed_t s, c;
         sr_maths_trig(SR_INT32_TO_FIXED(leaf * 360 / BUSH_LEAVES + (int32_t)(scene_hash(leaf, 0, 8) % 20)), &s, &c);
         // root, left, right, tip
-        sr_fixed_t* p = &bush_positions[leaf * 12];
+        sr_fixed_t p[12];
         const sr_fixed_t mid_x = SR_FIXED_MUL(c, SR_FIXED_MUL(length, SCENE_FIXED(0.55f)));
         const sr_fixed_t mid_z = SR_FIXED_MUL(s, SR_FIXED_MUL(length, SCENE_FIXED(0.55f)));
         const sr_fixed_t mid_y = SCENE_FIXED(0.85f);
@@ -469,11 +475,13 @@ static void bush_initialize(void)
         // The front's normal is (left - root) x (right - root).
         const sr_fixed_t a[3] = { p[3] - p[0], p[4] - p[1], p[5] - p[2] };
         const sr_fixed_t b[3] = { p[6] - p[0], p[7] - p[1], p[8] - p[2] };
-        sr_fixed_t* n = &bush_normals[leaf * 3];
+        sr_fixed_t n[3];
         n[0] = SR_FIXED_MUL(a[1], b[2]) - SR_FIXED_MUL(a[2], b[1]);
         n[1] = SR_FIXED_MUL(a[2], b[0]) - SR_FIXED_MUL(a[0], b[2]);
         n[2] = SR_FIXED_MUL(a[0], b[1]) - SR_FIXED_MUL(a[1], b[0]);
         scene_normalize(n);
+        for (int32_t k = 0; k < 12; ++k) { bush_positions[leaf * 12 + k] = SR_3D_FIXED_TO_POSITION(p[k], BUSH_RANGE_LOG2); }
+        for (int32_t k = 0; k < 3; ++k) { bush_normals[leaf * 3 + k] = SR_3D_FIXED_TO_NORMAL(n[k]); }
 
         static const uint16_t colors[4] = { 0, 1, 1, 2 };
         for (int32_t k = 0; k < 4; ++k)
@@ -497,6 +505,7 @@ static void bush_mesh(sr_3d_mesh_t* mesh, sr_3d_submesh_t* submesh, const sr_3d_
     submesh->material = material;
     mesh->positions = bush_positions;
     mesh->positions_count = sizeof(bush_positions) / sizeof(*bush_positions);
+    mesh->positions_range_log2 = BUSH_RANGE_LOG2;
     mesh->normals = bush_normals;
     mesh->normals_count = sizeof(bush_normals) / sizeof(*bush_normals);
     mesh->texcoords0 = NULL;
@@ -505,7 +514,7 @@ static void bush_mesh(sr_3d_mesh_t* mesh, sr_3d_submesh_t* submesh, const sr_3d_
     mesh->colors_count = sizeof(bush_colors) / sizeof(*bush_colors);
     mesh->submeshes = submesh;
     mesh->submeshes_count = 1;
-    sr_3d_mesh_compute_bounds(mesh);
+    sr_3d_mesh_compute_extents(mesh);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -521,24 +530,26 @@ static void bush_mesh(sr_3d_mesh_t* mesh, sr_3d_submesh_t* submesh, const sr_3d_
 #define S(f) SCENE_FIXED(f)
 
 #define SKY_QUADS 3
-#define SKY_TOP S(12.0f)        // above anything the camera sees over the walls
-#define SKY_BOTTOM S(5.9f)      // just below the walls' tops
+#define SKY_RANGE_LOG2 4        // positions from -16 to 16
+#define SKY(f) SR_3D_FLOAT_TO_POSITION(f, SKY_RANGE_LOG2)
+#define SKY_TOP SKY(12.0f)      // above anything the camera sees over the walls
+#define SKY_BOTTOM SKY(5.9f)    // just below the walls' tops
 
-static const sr_fixed_t sky_positions[SKY_QUADS * 4 * 3] = {
+static const int16_t sky_positions[SKY_QUADS * 4 * 3] = {
     // Above the back wall, facing +z.
-    S(-10.0f), SKY_BOTTOM, S(-13.0f),   S( 10.0f), SKY_BOTTOM, S(-13.0f),
-    S(-10.0f), SKY_TOP,    S(-13.0f),   S( 10.0f), SKY_TOP,    S(-13.0f),
+    SKY(-10.0f), SKY_BOTTOM, SKY(-13.0f),   SKY( 10.0f), SKY_BOTTOM, SKY(-13.0f),
+    SKY(-10.0f), SKY_TOP,    SKY(-13.0f),   SKY( 10.0f), SKY_TOP,    SKY(-13.0f),
     // Above the left wall, facing +x.
-    S(-10.0f), SKY_BOTTOM, S(  0.0f),   S(-10.0f), SKY_BOTTOM, S(-13.0f),
-    S(-10.0f), SKY_TOP,    S(  0.0f),   S(-10.0f), SKY_TOP,    S(-13.0f),
+    SKY(-10.0f), SKY_BOTTOM, SKY(  0.0f),   SKY(-10.0f), SKY_BOTTOM, SKY(-13.0f),
+    SKY(-10.0f), SKY_TOP,    SKY(  0.0f),   SKY(-10.0f), SKY_TOP,    SKY(-13.0f),
     // Above the right wall, facing -x.
-    S( 10.0f), SKY_BOTTOM, S(-13.0f),   S( 10.0f), SKY_BOTTOM, S(  0.0f),
-    S( 10.0f), SKY_TOP,    S(-13.0f),   S( 10.0f), SKY_TOP,    S(  0.0f),
+    SKY( 10.0f), SKY_BOTTOM, SKY(-13.0f),   SKY( 10.0f), SKY_BOTTOM, SKY(  0.0f),
+    SKY( 10.0f), SKY_TOP,    SKY(-13.0f),   SKY( 10.0f), SKY_TOP,    SKY(  0.0f),
 };
-static const sr_fixed_t sky_normals[SKY_QUADS * 3] = {
-    0, 0, SR_FIXED_1,
-    SR_FIXED_1, 0, 0,
-    -SR_FIXED_1, 0, 0,
+static const int8_t sky_normals[SKY_QUADS * 3] = {
+    0, 0, 127,
+    127, 0, 0,
+    -127, 0, 0,
 };
 static const uint8_t sky_colors[4] = { 96, 160, 110, 255 };
 static sr_3d_vertex_t sky_strips[SKY_QUADS * 4];
@@ -564,6 +575,7 @@ static void sky_mesh(sr_3d_mesh_t* mesh, sr_3d_submesh_t* submesh, const sr_3d_m
     submesh->material = material;
     mesh->positions = sky_positions;
     mesh->positions_count = sizeof(sky_positions) / sizeof(*sky_positions);
+    mesh->positions_range_log2 = SKY_RANGE_LOG2;
     mesh->normals = sky_normals;
     mesh->normals_count = sizeof(sky_normals) / sizeof(*sky_normals);
     mesh->texcoords0 = NULL;
@@ -572,7 +584,7 @@ static void sky_mesh(sr_3d_mesh_t* mesh, sr_3d_submesh_t* submesh, const sr_3d_m
     mesh->colors_count = sizeof(sky_colors) / sizeof(*sky_colors);
     mesh->submeshes = submesh;
     mesh->submeshes_count = 1;
-    sr_3d_mesh_compute_bounds(mesh);
+    sr_3d_mesh_compute_extents(mesh);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -819,7 +831,7 @@ void test_3d_scene_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixe
     // The player spins, starting with their back to the camera.
     sr_3d_transform_identity(&model);
     sr_3d_transform_rotate_y(&model, -sina, -cosa);
-    scene_add(crash_mesh(), &model);
+    scene_add(mannequin_mesh(), &model);
     scene_add_placed(&wooden_crate, scene_wooden_crates, sizeof(scene_wooden_crates) / sizeof(*scene_wooden_crates));
     scene_add_placed(&metal_crate, scene_metal_crates, sizeof(scene_metal_crates) / sizeof(*scene_metal_crates));
     scene_add_placed(&bush, scene_bushes, sizeof(scene_bushes) / sizeof(*scene_bushes));

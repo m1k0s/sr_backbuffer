@@ -446,30 +446,32 @@ namespace Editor
 			return sb.ToString();
 		}
 
-		// What SR_FLOAT_TO_FIXED makes of a float written as it is in the positions: the number
-		// the C compiler reads, times 4096 (1 << SR_FIXED_SHIFT), truncated.
-		private static long Fixed(float value)
-		{
-			return (long)(double.Parse($"{value}") * 4096.0);
-		}
-
-		// A fixed-point number k / 4096 written so that SR_FLOAT_TO_FIXED gives k back exactly.
+		// A fixed-point number k / 4096 (1 << SR_FIXED_SHIFT) written so that SR_FLOAT_TO_FIXED
+		// gives k back exactly.
 		private static string FixedText(long k)
 		{
 			return "SR_FLOAT_TO_FIXED(" + (k / 4096.0).ToString("R", System.Globalization.CultureInfo.InvariantCulture) + ")";
 		}
 
-		// The mesh's bounding box (sr_3d_mesh_t::bounds_centre and bounds_extents), as sr_3d_mesh_compute_bounds()
-		// works it out from the positions as written: the centre rounded down between each
-		// axis's minimum and maximum, the extent from it to the maximum.
-		private static string BoundsText(IReadOnlyCollection<Vector3> vertices)
+		// The positions as sr_3d_mesh_t stores them: 16 bits a coordinate, 32768 standing for
+		// 2^RangeLog2, less Center (fixed point). The range is the smallest power of two that
+		// holds every position less the centre, and the centre lies on the range's steps and on
+		// fixed point's, so that meshes whose positions share the steps meet exactly.
+		private sealed class StoredPositions
 		{
-			var min = new long[3];
-			var max = new long[3];
+			public int RangeLog2;
+			public readonly long[] Center = new long[3];
+			public readonly List<short> Values = new ();
+		}
+
+		private static StoredPositions StorePositions(IReadOnlyCollection<Vector3> vertices)
+		{
+			var min = new double[3];
+			var max = new double[3];
 			var first = true;
 			foreach (var v in vertices)
 			{
-				long[] p = { Fixed(v.x), Fixed(v.y), Fixed(v.z) };
+				double[] p = { v.x, v.y, v.z };
 				for (int axis = 0; axis < 3; ++axis)
 				{
 					if (first || p[axis] < min[axis]) { min[axis] = p[axis]; }
@@ -477,15 +479,53 @@ namespace Editor
 				}
 				first = false;
 			}
-			var centre = new long[3];
-			var extents = new long[3];
-			for (int axis = 0; axis < 3; ++axis)
+			for (int n = -16; n <= 15; ++n)
 			{
-				centre[axis] = (long)System.Math.Floor((min[axis] + max[axis]) / 2.0);
-				extents[axis] = max[axis] - centre[axis];
+				var step = System.Math.Pow(2.0, n - 15);
+				var grid = System.Math.Max(step, 1.0 / 4096.0);
+				var center = new double[3];
+				var fits = true;
+				for (int axis = 0; axis < 3; ++axis)
+				{
+					center[axis] = System.Math.Round((min[axis] + max[axis]) / 2.0 / grid) * grid;
+					fits &= max[axis] - center[axis] <= 32767 * step && center[axis] - min[axis] <= 32768 * step;
+				}
+				if (!fits) { continue; }
+				var stored = new StoredPositions { RangeLog2 = n };
+				for (int axis = 0; axis < 3; ++axis) { stored.Center[axis] = (long)System.Math.Round(center[axis] * 4096.0); }
+				foreach (var v in vertices)
+				{
+					double[] p = { v.x, v.y, v.z };
+					for (int axis = 0; axis < 3; ++axis)
+					{
+						stored.Values.Add((short)System.Math.Floor((p[axis] - center[axis]) / step + 0.5));
+					}
+				}
+				return stored;
 			}
-			return $"        .bounds_centre = {{ {FixedText(centre[0])}, {FixedText(centre[1])}, {FixedText(centre[2])} }},\n" +
-				$"        .bounds_extents = {{ {FixedText(extents[0])}, {FixedText(extents[1])}, {FixedText(extents[2])} }},\n";
+			throw new System.InvalidOperationException("The mesh reaches too far for 16-bit positions.");
+		}
+
+		// A normal component as sr_3d_mesh_t stores it: -127 to 127 for -1 to 1.
+		private static int StoredNormal(float value)
+		{
+			return Mathf.Clamp(Mathf.FloorToInt(value * 127.0f + 0.5f), -127, 127);
+		}
+
+		// The mesh's bounding box's half-sizes (sr_3d_mesh_t::positions_extents) about its centre,
+		// as sr_3d_mesh_compute_extents() works them out from the stored positions: each axis's
+		// farther end from the centre, in fixed point, rounded outwards.
+		private static string ExtentsText(StoredPositions stored)
+		{
+			var step = System.Math.Pow(2.0, stored.RangeLog2 - 15) * 4096.0;
+			var extents = new long[3];
+			for (int i = 0; i < stored.Values.Count; ++i)
+			{
+				int axis = i % 3;
+				var reach = (long)System.Math.Ceiling(System.Math.Abs(stored.Values[i] * step));
+				if (reach > extents[axis]) { extents[axis] = reach; }
+			}
+			return $"        .positions_extents = {{ {FixedText(extents[0])}, {FixedText(extents[1])}, {FixedText(extents[2])} }},\n";
 		}
 
 		[MenuItem ("File/Export/Export Mesh")]
@@ -514,17 +554,18 @@ namespace Editor
 			sb.Append($"const sr_3d_mesh_t* {functionName}(void)\n");
 			sb.Append("{\n");
 		
-			sb.Append("    static const sr_fixed_t positions[] PROGMEM = {\n");
-			foreach (var v in mesh.Vertices)
+			var stored = StorePositions(mesh.Vertices);
+			sb.Append("    static const int16_t positions[] PROGMEM = {\n");
+			for (int i = 0; i < stored.Values.Count; i += 3)
 			{
-				sb.Append($"        SR_FLOAT_TO_FIXED({v.x}), SR_FLOAT_TO_FIXED({v.y}), SR_FLOAT_TO_FIXED({v.z}),\n");
+				sb.Append($"        {stored.Values[i],6}, {stored.Values[i + 1],6}, {stored.Values[i + 2],6},\n");
 			}
 			sb.Append("    };\n");
-		
-			sb.Append("    static const sr_fixed_t normals[] PROGMEM = {\n");
+
+			sb.Append("    static const int8_t normals[] PROGMEM = {\n");
 			foreach (var v in mesh.Normals)
 			{
-				sb.Append($"        SR_FLOAT_TO_FIXED({v.x}), SR_FLOAT_TO_FIXED({v.y}), SR_FLOAT_TO_FIXED({v.z}),\n");
+				sb.Append($"        {StoredNormal(v.x),4}, {StoredNormal(v.y),4}, {StoredNormal(v.z),4},\n");
 			}
 			sb.Append("    };\n");
 		
@@ -668,13 +709,14 @@ namespace Editor
 		
 			sb.Append($"    static const sr_3d_mesh_t {mesh.Name} PROGMEM = {{\n");
 			sb.Append("        .positions = positions, .positions_count = sizeof(positions) / sizeof(*positions),\n");
+			sb.Append($"        .positions_range_log2 = {stored.RangeLog2}, .positions_center = {{ {FixedText(stored.Center[0])}, {FixedText(stored.Center[1])}, {FixedText(stored.Center[2])} }},\n");
+			sb.Append(ExtentsText(stored));
 			sb.Append("        .normals = normals, .normals_count = sizeof(normals) / sizeof(*normals),\n");
 			sb.Append("        .texcoords0 = texcoords, .texcoords0_count = sizeof(texcoords) / sizeof(*texcoords),\n");
 			// The texture coordinates span 0 to 1
 			sb.Append("        .texcoords0_scale = SR_FIXED_1,\n");
 			sb.Append("        .colors = colors, .colors_count = sizeof(colors) / sizeof(*colors),\n");
 			sb.Append("        .submeshes = submeshes, .submeshes_count = sizeof(submeshes) / sizeof(*submeshes),\n");
-			sb.Append(BoundsText(mesh.Vertices));
 			sb.Append("    };\n");
 			sb.Append($"    return &{mesh.Name};\n");
 			sb.Append("}\n");

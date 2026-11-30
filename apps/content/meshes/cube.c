@@ -37,23 +37,23 @@ const sr_3d_mesh_t* cube_mesh(void)
         .culling = SR_3D_CULL_BACK,
         .perspective = SR_3D_PERSPECTIVE_CORRECT,
     };
-    static const sr_fixed_t positions[] PROGMEM = {
-        -SR_FIXED_1,  SR_FIXED_1, -SR_FIXED_1,
-        -SR_FIXED_1, -SR_FIXED_1, -SR_FIXED_1,
-         SR_FIXED_1, -SR_FIXED_1, -SR_FIXED_1,
-         SR_FIXED_1,  SR_FIXED_1, -SR_FIXED_1,
-        -SR_FIXED_1,  SR_FIXED_1,  SR_FIXED_1,
-        -SR_FIXED_1, -SR_FIXED_1,  SR_FIXED_1,
-         SR_FIXED_1, -SR_FIXED_1,  SR_FIXED_1,
-         SR_FIXED_1,  SR_FIXED_1,  SR_FIXED_1,
+    static const int16_t positions[] PROGMEM = {
+        -16384,  16384, -16384,
+        -16384, -16384, -16384,
+         16384, -16384, -16384,
+         16384,  16384, -16384,
+        -16384,  16384,  16384,
+        -16384, -16384,  16384,
+         16384, -16384,  16384,
+         16384,  16384,  16384,
     };
-    static const sr_fixed_t normals[] PROGMEM = {
-                  0,           0, -SR_FIXED_1,
-                  0,           0,  SR_FIXED_1,
-                  0,  SR_FIXED_1,           0,
-                  0, -SR_FIXED_1,           0,
-        -SR_FIXED_1,           0,           0,
-         SR_FIXED_1,           0,           0,
+    static const int8_t normals[] PROGMEM = {
+           0,    0, -127,
+           0,    0,  127,
+           0,  127,    0,
+           0, -127,    0,
+        -127,    0,    0,
+         127,    0,    0,
     };
     static const uint16_t texcoords0[] PROGMEM = {
          SR_3D_FLOAT_TO_TEXCOORD(0), SR_3D_FLOAT_TO_TEXCOORD(0),
@@ -92,13 +92,13 @@ const sr_3d_mesh_t* cube_mesh(void)
     };
     static const sr_3d_mesh_t cube PROGMEM = {
         .positions = positions, .positions_count = sizeof(positions) / sizeof(positions[0]),
+        .positions_range_log2 = 1, .positions_center = { 0, 0, 0 },
+        .positions_extents = { SR_FLOAT_TO_FIXED(1.0), SR_FLOAT_TO_FIXED(1.0), SR_FLOAT_TO_FIXED(1.0) },
         .normals = normals, .normals_count = sizeof(normals) / sizeof(normals[0]),
         .texcoords0 = texcoords0, .texcoords0_count = sizeof(texcoords0) / sizeof(texcoords0[0]),
         .texcoords0_scale = SR_FIXED_1,
         .colors = colors, .colors_count = sizeof(colors) / sizeof(colors[0]),
         .submeshes = submeshes, .submeshes_count = sizeof(submeshes) / sizeof(submeshes[0]),
-        .bounds_centre = { SR_FLOAT_TO_FIXED(0), SR_FLOAT_TO_FIXED(0), SR_FLOAT_TO_FIXED(0) },
-        .bounds_extents = { SR_FLOAT_TO_FIXED(1), SR_FLOAT_TO_FIXED(1), SR_FLOAT_TO_FIXED(1) },
     };
     return &cube;
 }

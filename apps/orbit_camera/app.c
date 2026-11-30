@@ -28,12 +28,15 @@
 // The teapot, as exported (its own red glaze): 6.4 long and 3.15 tall, its base at y = 0.
 extern const sr_3d_mesh_t* utah_teapot_mesh(void);
 
-// A floor 12 units square under it, one strip facing up, a colour at each corner.
-static const sr_fixed_t floor_positions[] = {
-    -6 * SR_FIXED_1, 0, -6 * SR_FIXED_1,    -6 * SR_FIXED_1, 0, 6 * SR_FIXED_1,
-     6 * SR_FIXED_1, 0, -6 * SR_FIXED_1,     6 * SR_FIXED_1, 0, 6 * SR_FIXED_1,
+// A floor 12 units square under it, one strip facing up, a colour at each corner. Its
+// positions reach from -8 to 8 (a range of 2^3), so 6 is 6 / 8 of 32768. Its normal's 127 is 1.
+#define FLOOR_RANGE_LOG2 3
+#define FLOOR_EDGE SR_3D_FIXED_TO_POSITION(6 * SR_FIXED_1, FLOOR_RANGE_LOG2)
+static const int16_t floor_positions[] = {
+    -FLOOR_EDGE, 0, -FLOOR_EDGE,    -FLOOR_EDGE, 0, FLOOR_EDGE,
+     FLOOR_EDGE, 0, -FLOOR_EDGE,     FLOOR_EDGE, 0, FLOOR_EDGE,
 };
-static const sr_fixed_t floor_normals[] = { 0, SR_FIXED_1, 0 };
+static const int8_t floor_normals[] = { 0, 127, 0 };
 static const uint8_t floor_colors[] = {
     70, 90, 120, 255,    110, 140, 170, 255,    90, 110, 140, 255,    140, 170, 200, 255,
 };
@@ -54,10 +57,11 @@ static const sr_3d_submesh_t floor_submesh = {
 };
 static const sr_3d_mesh_t floor_mesh = {
     .positions = floor_positions, .positions_count = sizeof(floor_positions) / sizeof(floor_positions[0]),
+    .positions_range_log2 = FLOOR_RANGE_LOG2,
     .normals = floor_normals, .normals_count = 3,
     .colors = floor_colors, .colors_count = sizeof(floor_colors) / sizeof(floor_colors[0]),
     .submeshes = &floor_submesh, .submeshes_count = 1,
-    .bounds_extents = { 6 * SR_FIXED_1, 0, 6 * SR_FIXED_1 },
+    .positions_extents = { 6 * SR_FIXED_1, 0, 6 * SR_FIXED_1 },
 };
 
 static const char text[] = "Drag to turn, scroll to zoom";

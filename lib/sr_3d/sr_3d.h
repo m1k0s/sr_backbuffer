@@ -21,9 +21,9 @@ extern "C" {
  *  A fixed-point 3D renderer for meshes, drawn into sr_backbuffer.h's backbuffers, in a single
  *  header.
  *
- *  - **Meshes** (sr_3d_mesh_t): triangle strips indexing shared positions, normals, texture
- *    coordinates and vertex colours, in submeshes of one material each. They can stay in program
- *    memory. mesh_3d_unity_exporter writes them from Unity.
+ *  - **Meshes** (sr_3d_mesh_t): triangle strips indexing shared positions (16 bits a coordinate),
+ *    normals (8 bits), texture coordinates and vertex colours, in submeshes of one material each.
+ *    They can stay in program memory. mesh_3d_unity_exporter writes them from Unity.
  *  - **Materials** (sr_3d_material_t): Blinn-Phong lighting from one coloured directional light,
  *    per vertex or per triangle, an optional diffuse texture, perspective-correct or affine and
  *    a choice of which faces are drawn and how depth is tested.
@@ -204,6 +204,43 @@ extern "C" {
  *  @return the texture coordinate.
  */
 #define SR_3D_FLOAT_TO_TEXCOORD(n) ((uint16_t)(((float)(n) * 65535.0f)))
+
+/**
+ *  Converts a float to a position coordinate as sr_3d_mesh_t::positions holds them, rounded to
+ *  nearest: 32768 stands for 2 to the power of range_log2. Subtract sr_3d_mesh_t::positions_center
+ *  first. The result must lie from -32768 to 32767, which nothing checks.
+ *  @param f            the coordinate, in model space less the centre.
+ *  @param range_log2   sr_3d_mesh_t::positions_range_log2, from -16 to 15.
+ *  @return the position coordinate.
+ */
+#define SR_3D_FLOAT_TO_POSITION(f, range_log2) \
+    ((int16_t)((float)(f) * (float)(1u << (15 - (range_log2))) + ((float)(f) < 0.0f ? -0.5f : 0.5f)))
+
+/**
+ *  Converts a fixed-point value to a position coordinate as sr_3d_mesh_t::positions holds them,
+ *  rounded to nearest, as SR_3D_FLOAT_TO_POSITION() does.
+ *  @param v            the coordinate (sr_fixed_t), in model space less the centre.
+ *  @param range_log2   sr_3d_mesh_t::positions_range_log2, from -16 to 15.
+ *  @return the position coordinate.
+ */
+#define SR_3D_FIXED_TO_POSITION(v, range_log2) \
+    ((int16_t)(((int64_t)(v) * (int64_t)(1u << (15 - (range_log2))) + (SR_FIXED_1 >> 1)) >> SR_FIXED_SHIFT))
+
+/**
+ *  Converts a float from -1 to 1 to a normal component as sr_3d_mesh_t::normals holds them:
+ *  -127 to 127, rounded to nearest.
+ *  @param f    the component.
+ *  @return the normal component.
+ */
+#define SR_3D_FLOAT_TO_NORMAL(f) ((int8_t)((float)(f) * 127.0f + ((float)(f) < 0.0f ? -0.5f : 0.5f)))
+
+/**
+ *  Converts a fixed-point value from -1 to 1 to a normal component as sr_3d_mesh_t::normals holds
+ *  them: -127 to 127, rounded to nearest.
+ *  @param v    the component (sr_fixed_t).
+ *  @return the normal component.
+ */
+#define SR_3D_FIXED_TO_NORMAL(v) ((int8_t)(((int32_t)(v) * 127 + (SR_FIXED_1 >> 1)) >> SR_FIXED_SHIFT))
 
 /**
  *  A colour with fixed-point channels, nominally from 0 to 1.
@@ -410,16 +447,29 @@ typedef struct
  *  vertices index. Every array can be in PROGMEM. Each count is the number of entries in its
  *  array, not of elements.
  *
- *  Its bounding box lets sr_3d_draw_mesh() and sr_3d_prepare_mesh() reject a mesh that can't
- *  reach the scissor before transforming a position: one wholly behind the camera's near plane or
- *  beyond a side of the scissor. Exported meshes have one; sr_3d_mesh_compute_bounds() works one
- *  out for a mesh built as the program runs.
+ *  Positions take 16 bits a coordinate and normals 8. A position in model space is
+ *  @code
+ *  positions_center + positions[i] * 2^positions_range_log2 / 32768
+ *  @endcode
+ *  so the most precise range is the smallest power of two that holds every position less the
+ *  centre. Each step is then a power of two in model space, exact in fixed point, so meshes whose
+ *  positions lie on the same steps meet with no cracks. Transforming them costs no more than
+ *  fixed-point positions would.
+ *
+ *  Its bounding box, positions_extents either side of positions_center, lets sr_3d_draw_mesh()
+ *  and sr_3d_prepare_mesh() reject a mesh that can't reach the scissor before transforming a
+ *  position: one wholly behind the camera's near plane or beyond a side of the scissor. Exported
+ *  meshes have one; sr_3d_mesh_compute_extents() works one out for a mesh built as the program
+ *  runs.
  */
 typedef struct
 {
-    const sr_fixed_t* positions;        ///< Positions in model space, x, y and z each.
+    const int16_t* positions;           ///< Positions, x, y and z each: model space less positions_center, where 32768 stands for 2 to the power of positions_range_log2 (SR_3D_FLOAT_TO_POSITION()).
     uint16_t positions_count;           ///< How many entries positions has: 3 per position.
-    const sr_fixed_t* normals;          ///< Unit-length normals, x, y and z each.
+    int8_t positions_range_log2;        ///< From -16 to 15: the positions reach from -2^n to just under 2^n either side of positions_center. The smallest that holds them is the most precise.
+    sr_fixed_t positions_center[3];     ///< What every position is added to, in model space: the middle of the positions, on the range's steps. Also the bounding box's centre.
+    sr_fixed_t positions_extents[3];    ///< The bounding box's half-sizes along x, y and z from positions_center, holding every position (sr_3d_mesh_compute_extents()), or all 0 for no box, which is never rejected.
+    const int8_t* normals;              ///< Unit-length normals, x, y and z each, from -127 to 127 for -1 to 1 (SR_3D_FLOAT_TO_NORMAL()).
     uint16_t normals_count;             ///< How many entries normals has: 3 per normal.
     const uint16_t* texcoords0;         ///< Texture coordinates, u and v each, from 0 to 65535 (SR_3D_FLOAT_TO_TEXCOORD()), or NULL if no material has a texture.
     uint16_t texcoords0_count;          ///< How many entries texcoords0 has: 2 per coordinate.
@@ -428,8 +478,6 @@ typedef struct
     uint16_t colors_count;              ///< How many entries colors has: 4 per colour.
     const sr_3d_submesh_t* submeshes;   ///< The submeshes.
     uint16_t submeshes_count;           ///< How many submeshes there are.
-    sr_fixed_t bounds_centre[3];        ///< The centre of a box in model space, aligned with its axes, that holds every position (sr_3d_mesh_compute_bounds()).
-    sr_fixed_t bounds_extents[3];       ///< The box's half-sizes along x, y and z, or all 0 for no box, which is never rejected.
 } sr_3d_mesh_t;
 
 /**
@@ -710,13 +758,13 @@ void sr_3d_z_buffer_destroy(sr_3d_z_buffer_t* z_buffer);
 void sr_3d_z_buffer_clear(sr_3d_z_buffer_t* z_buffer);
 
 /**
- *  Works out a mesh's bounding box (sr_3d_mesh_t::bounds_centre and bounds_extents) from its
- *  positions: the smallest box aligned with model space's axes that holds them all. For a mesh
- *  built as the program runs, as exported meshes have theirs. Call it again if the positions
- *  change.
+ *  Works out a mesh's bounding box (sr_3d_mesh_t::positions_extents) from its positions: the
+ *  smallest box about positions_center, aligned with model space's axes, that holds them all.
+ *  For a mesh built as the program runs, as exported meshes have theirs. Call it again if the
+ *  positions change. A centre in the middle of the positions gives the tightest box.
  *  @param mesh the mesh.
  */
-void sr_3d_mesh_compute_bounds(sr_3d_mesh_t* mesh);
+void sr_3d_mesh_compute_extents(sr_3d_mesh_t* mesh);
 
 /**
  *  Draws a mesh placed in the world by a model transform, as the camera sees it: culled, lit,
@@ -2365,25 +2413,26 @@ void sr_3d_transform_look_at(sr_3d_transform_t* transform, const sr_fixed_t* eye
     transform->t[2] = eye[2];
 }
 
-// A bounding box's centre and extent along one axis from the positions' minimum and maximum
-// along it: the centre rounded down, so that the extent reaching the maximum also reaches the
-// minimum. The difference as unsigned, which can't overflow, halved.
-static inline void sr_3d_bounds_axis(sr_fixed_t min, sr_fixed_t max, sr_fixed_t* centre, sr_fixed_t* extent)
+// A stored position coordinate in fixed point, less the centre: rounded down, or up, where the
+// range's steps are finer than fixed point's.
+static inline sr_fixed_t sr_3d_position_to_fixed(int32_t q, int32_t range_log2, bool round_up)
 {
-    *centre = min + (sr_fixed_t)(((uint32_t)max - (uint32_t)min) >> 1);
-    *extent = max - *centre;
+    const int32_t shift = 15 - SR_FIXED_SHIFT - range_log2;
+    if (shift <= 0) { return q * (1 << -shift); }
+    return round_up ? -((-q) >> shift) : q >> shift;
 }
 
-void sr_3d_mesh_compute_bounds(sr_3d_mesh_t* mesh)
+void sr_3d_mesh_compute_extents(sr_3d_mesh_t* mesh)
 {
     assert(mesh != NULL);
+    assert(mesh->positions_range_log2 >= -16 && mesh->positions_range_log2 <= 15);
     const uint32_t entries = (uint32_t)(mesh->positions_count / SR_3D_POSITION_SIZE) * SR_3D_POSITION_SIZE;
     // One pass over the positions, x y z together as they are stored, from the first (none:
     // an empty box). Written out per axis, as GCC keeps a loop over the axes, with the minima
     // and maxima in memory.
-    const sr_fixed_t* positions = mesh->positions;
-    sr_fixed_t min_x = 0, min_y = 0, min_z = 0;
-    sr_fixed_t max_x = 0, max_y = 0, max_z = 0;
+    const int16_t* positions = mesh->positions;
+    int32_t min_x = 0, min_y = 0, min_z = 0;
+    int32_t max_x = 0, max_y = 0, max_z = 0;
     if (entries > 0)
     {
         min_x = max_x = positions[0];
@@ -2392,9 +2441,9 @@ void sr_3d_mesh_compute_bounds(sr_3d_mesh_t* mesh)
     }
     for (uint32_t i = SR_3D_POSITION_SIZE; i < entries; i += SR_3D_POSITION_SIZE)
     {
-        const sr_fixed_t x = positions[i];
-        const sr_fixed_t y = positions[i + 1];
-        const sr_fixed_t z = positions[i + 2];
+        const int32_t x = positions[i];
+        const int32_t y = positions[i + 1];
+        const int32_t z = positions[i + 2];
         if (x < min_x) { min_x = x; }
         if (x > max_x) { max_x = x; }
         if (y < min_y) { min_y = y; }
@@ -2402,9 +2451,13 @@ void sr_3d_mesh_compute_bounds(sr_3d_mesh_t* mesh)
         if (z < min_z) { min_z = z; }
         if (z > max_z) { max_z = z; }
     }
-    sr_3d_bounds_axis(min_x, max_x, &mesh->bounds_centre[0], &mesh->bounds_extents[0]);
-    sr_3d_bounds_axis(min_y, max_y, &mesh->bounds_centre[1], &mesh->bounds_extents[1]);
-    sr_3d_bounds_axis(min_z, max_z, &mesh->bounds_centre[2], &mesh->bounds_extents[2]);
+    // The farther of each axis's minimum and maximum from the centre, in fixed point, rounded
+    // outwards, so that the box holds every position.
+    const int32_t n = mesh->positions_range_log2;
+    sr_fixed_t* e = mesh->positions_extents;
+    e[0] = sr_3d_position_to_fixed(max_x, n, true); if (-sr_3d_position_to_fixed(min_x, n, false) > e[0]) { e[0] = -sr_3d_position_to_fixed(min_x, n, false); }
+    e[1] = sr_3d_position_to_fixed(max_y, n, true); if (-sr_3d_position_to_fixed(min_y, n, false) > e[1]) { e[1] = -sr_3d_position_to_fixed(min_y, n, false); }
+    e[2] = sr_3d_position_to_fixed(max_z, n, true); if (-sr_3d_position_to_fixed(min_z, n, false) > e[2]) { e[2] = -sr_3d_position_to_fixed(min_z, n, false); }
 }
 
 // The reciprocal square root of a 64-bit integer n > 0, as r and a shift such that an
@@ -2795,9 +2848,9 @@ static inline bool sr_3d_corrects_perspective(const sr_3d_material_t* material)
 // (except for a flat material, whose triangles are lit one at a time: see sr_3d_flat_color) and,
 // for a textured material, the texture coordinate. The normals are in the light's space:
 // view space, or model space (see sr_3d_draw_mesh).
-static SR_ALWAYS_INLINE void sr_3d_assemble_attributes(sr_fixed_t* vertex, const sr_3d_vertex_t* v, const sr_3d_mesh_t* mesh, const sr_fixed_t* normals, const sr_3d_lighting_t* lighting, const sr_3d_material_t* material, sr_fixed_t one_over_z);
+static SR_ALWAYS_INLINE void sr_3d_assemble_attributes(sr_fixed_t* vertex, const sr_3d_vertex_t* v, const sr_3d_mesh_t* mesh, const int8_t* normals, const sr_3d_lighting_t* lighting, const sr_3d_material_t* material, sr_fixed_t one_over_z);
 
-static SR_NOINLINE void sr_3d_assemble_vertex(sr_fixed_t* vertex, const sr_3d_vertex_t* v, const sr_3d_mesh_t* mesh, const sr_fixed_t* projected_positions, const sr_fixed_t* normals, const sr_3d_lighting_t* lighting, const sr_3d_material_t* material)
+static SR_NOINLINE void sr_3d_assemble_vertex(sr_fixed_t* vertex, const sr_3d_vertex_t* v, const sr_3d_mesh_t* mesh, const sr_fixed_t* projected_positions, const int8_t* normals, const sr_3d_lighting_t* lighting, const sr_3d_material_t* material)
 {
 #if SR_3D_PROFILE_COUNTERS
     ++sr_3d_profile_counters.vertices;
@@ -2819,7 +2872,7 @@ static SR_NOINLINE void sr_3d_assemble_vertex(sr_fixed_t* vertex, const sr_3d_ve
 // A vertex's attributes (vertex[SR_3D_VERTEX_Z + 1] on), divided by z as one_over_z (scaled
 // by SR_3D_ONE_OVER_Z_SHIFT) has it if the material corrects perspective: with
 // SR_3D_ONE_OVER_Z_UNIT, not divided at all.
-static SR_ALWAYS_INLINE void sr_3d_assemble_attributes(sr_fixed_t* vertex, const sr_3d_vertex_t* v, const sr_3d_mesh_t* mesh, const sr_fixed_t* normals, const sr_3d_lighting_t* lighting, const sr_3d_material_t* material, sr_fixed_t one_over_z)
+static SR_ALWAYS_INLINE void sr_3d_assemble_attributes(sr_fixed_t* vertex, const sr_3d_vertex_t* v, const sr_3d_mesh_t* mesh, const int8_t* normals, const sr_3d_lighting_t* lighting, const sr_3d_material_t* material, sr_fixed_t one_over_z)
 {
     const bool perspective = sr_3d_corrects_perspective(material);
     if (material->diffuse_map != NULL && material->texture_blend == SR_3D_TEXTURE_REPLACE)
@@ -2834,7 +2887,9 @@ static SR_ALWAYS_INLINE void sr_3d_assemble_attributes(sr_fixed_t* vertex, const
     if (material->shading != SR_3D_SHADE_FLAT)
     {
         assert(v->normal * SR_3D_NORMAL_SIZE < mesh->normals_count);
-        const sr_fixed_t* N = &normals[v->normal * SR_3D_NORMAL_SIZE];
+        // As stored, 127 for 1: the lighting's light is scaled to match (sr_3d_scale_for_normals).
+        const int8_t* n = &normals[v->normal * SR_3D_NORMAL_SIZE];
+        const sr_fixed_t N[3] = { n[0], n[1], n[2] };
         assert(mesh->colors != NULL);
         assert(v->color * SR_3D_COLOR_SIZE < mesh->colors_count);
         const uint8_t* C = &mesh->colors[v->color * SR_3D_COLOR_SIZE];
@@ -3669,7 +3724,7 @@ typedef struct
     sr_3d_clip_t clip;
     const sr_3d_mesh_t* mesh;
     const sr_fixed_t* projected_positions;
-    const sr_fixed_t* normals;      // As lit (see sr_3d_begin).
+    const int8_t* normals;          // As lit (see sr_3d_begin).
     const sr_3d_lighting_t* lighting; // The submesh's: for the side it is drawn on, or, drawn on both, for its triangles counter-clockwise on the screen,
     const sr_3d_lighting_t* lighting_cw; // and for its clockwise ones: the light and half vector reversed, so that N.L is (-N).L, as if the normals were.
     const sr_3d_material_t* material;     // The submesh's.
@@ -3692,7 +3747,7 @@ static SR_NOINLINE uint8_t sr_3d_clip_mesh_triangle(const sr_3d_clip_context_t* 
 #endif
     const sr_3d_emit_t* emit = &context->emit;
     const sr_3d_mesh_t* mesh = context->mesh;
-    const sr_fixed_t* normals = context->normals;
+    const int8_t* normals = context->normals;
     const sr_3d_material_t* material = context->material;
     sr_3d_clip_vertex_t triangle[3];
     for (int32_t k = 0; k < 3; ++k)
@@ -3746,7 +3801,7 @@ static SR_ALWAYS_INLINE void sr_3d_emit_submesh(const sr_3d_clip_context_t* cont
     const sr_3d_emit_t* emit = &context->emit;
     const sr_3d_mesh_t* mesh = context->mesh;
     const sr_fixed_t* projected_positions = context->projected_positions;
-    const sr_fixed_t* normals = context->normals;
+    const int8_t* normals = context->normals;
     const sr_3d_material_t* material = context->material;
     // A one-sided submesh's side: clockwise or not.
     const bool clockwise = context->sides == SR_3D_SIDE_CW;
@@ -3914,16 +3969,19 @@ typedef struct
 {
     const sr_3d_mesh_t* mesh;
     sr_3d_transform_t modelview;              // Model space to view space.
-    sr_fixed_t light_direction[3];      // Towards the light, as the normals are lit: in view space, or in model space if lit_normals are the mesh's own.
+    sr_fixed_t positions_translation[3];      // Stored positions to view space: each coordinate times positions_up and shifted right by positions_down,
+    int32_t positions_up;                     // to SR_3D_POSITION_SHIFT fraction bits, then modelview's linear part and this, its
+    int32_t positions_down;                   // translation with the positions' centre brought in.
+    sr_fixed_t light_direction[3];      // Towards the light, as the normals are lit (in view space, or in model space if they are the mesh's own), times SR_FIXED_1 / 127, so that N.L of an 8-bit normal is the cosine.
     sr_fixed_t light_half[3];           // Blinn-Phong's half vector, likewise.
-    sr_fixed_t view_light_direction[3]; // The same two in view space, as flat materials' face normals are lit.
+    sr_fixed_t view_light_direction[3]; // The same two in view space and not scaled, as flat materials' face normals are lit.
     sr_fixed_t view_light_half[3];
     sr_3d_color_t light_color;
     sr_fixed_t normal_matrix[3][3];     // If transform_normals: what transforms them into view space.
-    const sr_fixed_t* lit_normals;      // The normals as lit: transformed_normals, or the mesh's own.
+    const int8_t* lit_normals;          // The normals as lit, 127 for 1: the mesh's own, or transformed_normals.
     sr_fixed_t* transformed_positions;  // View-space positions,
     sr_fixed_t* projected_positions;    // projected positions ({ x, y, 1/z }, so the same size)
-    sr_fixed_t* transformed_normals;    // and view-space normals, back to back in the scratch.
+    int8_t* transformed_normals;        // and view-space normals, 8 bits as the mesh's, back to back in the scratch.
     uint32_t position_entries;          // Whole elements only. The counts are in 32 bits: a mesh can
     uint32_t normal_entries;            // have enough vertices for the scratch sizes and offsets not to fit in 16.
     sr_fixed_t near_z;                  // The near plane and the projection's scales, worked out once for the mesh.
@@ -4010,10 +4068,10 @@ static SR_ALWAYS_INLINE bool sr_3d_box_outside(const sr_3d_transform_t* modelvie
 // are sr_3d_camera_scale_x and sr_3d_camera_scale_y.
 static bool sr_3d_culled(const sr_3d_mesh_t* mesh, const sr_3d_transform_t* modelview, const sr_3d_camera_t* camera, const sr_backbuffer_t* backbuffer, sr_fixed_t scale_x, sr_fixed_t scale_y)
 {
-    const sr_fixed_t* e = mesh->bounds_extents;
+    const sr_fixed_t* e = mesh->positions_extents;
     if (e[0] == 0 && e[1] == 0 && e[2] == 0) { return false; }
     sr_fixed_t c[3];
-    sr_3d_transform_point(c, modelview, mesh->bounds_centre);
+    sr_3d_transform_point(c, modelview, mesh->positions_center);
 
     // In front of the near plane where -z + near_z >= 0.
     const sr_fixed_t near_z = -camera->projection.near;
@@ -4048,7 +4106,7 @@ static bool sr_3d_rows(const sr_3d_mesh_t* mesh, const sr_3d_camera_t* camera, c
 {
     *first_row = backbuffer->scissor_y0;
     *last_row = backbuffer->scissor_y1;
-    const sr_fixed_t* e = mesh->bounds_extents;
+    const sr_fixed_t* e = mesh->positions_extents;
     if (e[0] == 0 && e[1] == 0 && e[2] == 0) { return true; }
 
     sr_3d_transform_t view;
@@ -4059,7 +4117,7 @@ static bool sr_3d_rows(const sr_3d_mesh_t* mesh, const sr_3d_camera_t* camera, c
     if (sr_3d_culled(mesh, &modelview, camera, backbuffer, sr_3d_camera_scale_x(camera), scale_y)) { return false; }
 
     sr_fixed_t c[3];
-    sr_3d_transform_point(c, &modelview, mesh->bounds_centre);
+    sr_3d_transform_point(c, &modelview, mesh->positions_center);
     // The reaches, at SR_FIXED_SHIFT fraction bits, rounded up.
     const int64_t reach_y = (sr_3d_box_reach(&modelview, e, 0, SR_FIXED_1, 0) + SR_FIXED_FRAC_MASK) >> SR_FIXED_SHIFT;
     const int64_t reach_z = (sr_3d_box_reach(&modelview, e, 0, 0, SR_FIXED_1) + SR_FIXED_FRAC_MASK) >> SR_FIXED_SHIFT;
@@ -4079,6 +4137,26 @@ static bool sr_3d_rows(const sr_3d_mesh_t* mesh, const sr_3d_camera_t* camera, c
     return true;
 }
 
+// A stored normal component, -127 to 127, in fixed point: times SR_FIXED_1 / 127, from a
+// multiplier with SR_3D_NORMAL_DECODE_SHIFT more fraction bits, rounded to nearest (127 gives
+// SR_FIXED_1 exactly). Only for normals that are transformed, and debugging: lighting takes the
+// stored values as they are (sr_3d_scale_for_normals).
+#define SR_3D_NORMAL_DECODE_SHIFT 10
+#define SR_3D_NORMAL_DECODE ((SR_FIXED_1 * (1 << SR_3D_NORMAL_DECODE_SHIFT)) / 127)
+
+static SR_ALWAYS_INLINE sr_fixed_t sr_3d_decode_normal(int32_t n)
+{
+    return (n * SR_3D_NORMAL_DECODE + (1 << (SR_3D_NORMAL_DECODE_SHIFT - 1))) >> SR_3D_NORMAL_DECODE_SHIFT;
+}
+
+// A component of the light or the half vector, times SR_FIXED_1 / 127 and rounded to nearest,
+// so that its dot product (SR_3D_DOT3) with a stored normal, -127 to 127, is the one with the
+// unit normal that stands for.
+static inline sr_fixed_t sr_3d_scale_for_normals(sr_fixed_t v)
+{
+    return (sr_fixed_t)(((int64_t)v * SR_FIXED_1 * 2 + (v < 0 ? -127 : 127)) / 254);
+}
+
 // Starts a mesh's geometry: its modelview transform, the light as its normals will be lit and
 // its scratch (a segment's, or sr_3d_draw_mesh's), or false if its bounding box shows it can't
 // reach the scissor, or it has no positions or no scratch.
@@ -4094,6 +4172,16 @@ static SR_ALWAYS_INLINE bool sr_3d_begin(sr_3d_geometry_t* geometry, const sr_3d
     geometry->scale_x = sr_3d_camera_scale_x(camera);
     geometry->scale_y = sr_3d_camera_scale_y(camera);
     if (sr_3d_culled(mesh, &geometry->modelview, camera, backbuffer, geometry->scale_x, geometry->scale_y)) { return false; }
+
+    // Stored positions to view space. A stored coordinate q stands for q * 2^range_log2 with
+    // SR_3D_POSITION_SHIFT fraction bits: up from a range of 1 by a 32-bit multiply, down from it
+    // by a 32-bit shift (a range under 1 then keeps 1/32768 of a unit), so that the 64-bit sums
+    // are shifted by a constant. Exact for ranges from 1 up, as each step is a power of two. The
+    // centre goes into the translation.
+    assert(mesh->positions_range_log2 >= -16 && mesh->positions_range_log2 <= 15);
+    geometry->positions_up = mesh->positions_range_log2 > 0 ? 1 << mesh->positions_range_log2 : 1;
+    geometry->positions_down = mesh->positions_range_log2 < 0 ? -mesh->positions_range_log2 : 0;
+    sr_3d_transform_point(geometry->positions_translation, &geometry->modelview, mesh->positions_center);
 
     // The light in view space, where the normals are lit, with the half vector between it and
     // the viewer, who is far away along +z. The light shines down its own -z axis: towards it
@@ -4143,7 +4231,7 @@ static SR_ALWAYS_INLINE bool sr_3d_begin(sr_3d_geometry_t* geometry, const sr_3d
     if (scratch == NULL) { return false; }
     geometry->transformed_positions = scratch;
     geometry->projected_positions = scratch + geometry->position_entries;
-    geometry->transformed_normals = geometry->projected_positions + geometry->position_entries;
+    geometry->transformed_normals = (int8_t*)(geometry->projected_positions + geometry->position_entries);
 
     // A position behind the near plane is counted instead of projected.
     assert(camera->projection.near > 0);
@@ -4154,8 +4242,8 @@ static SR_ALWAYS_INLINE bool sr_3d_begin(sr_3d_geometry_t* geometry, const sr_3d
     // normal matrix is a rotation R, and (R n).L = n.(R^T L): the light (and the half vector)
     // goes into model space once, and the mesh's own normals are lit as they are, rather than
     // each of them being transformed into view space. Otherwise each normal is transformed
-    // (and renormalised).
-    geometry->lit_normals = geometry->transformed_normals;
+    // (and renormalised) into the scratch, in 8 bits as the mesh's.
+    geometry->lit_normals = mesh->normals;
     geometry->transform_normals = false;
     geometry->renormalize = false;
     bool lit = false;
@@ -4188,23 +4276,40 @@ static SR_ALWAYS_INLINE bool sr_3d_begin(sr_3d_geometry_t* geometry, const sr_3d
                 M[2] = sr_3d_transform_row(column2, H[0], H[1], H[2]);
                 sr_3d_normalize3(M);
             }
-            geometry->lit_normals = mesh->normals;
         }
         else
         {
+            geometry->lit_normals = geometry->transformed_normals;
             geometry->transform_normals = true;
             geometry->renormalize = renormalize;
+        }
+        // The normals are lit as they are stored, 127 for 1: the light and half vector take the
+        // 1/127 instead, once for the mesh, rather than every normal being decoded.
+        for (int32_t i = 0; i < 3; ++i)
+        {
+            geometry->light_direction[i] = sr_3d_scale_for_normals(geometry->light_direction[i]);
+            geometry->light_half[i] = sr_3d_scale_for_normals(geometry->light_half[i]);
         }
     }
     return true;
 }
 
+// The fraction bits stored positions are transformed with: the 15 of a range of 1. The 64-bit
+// sums are shifted by this constant, as the Xtensa's GCC calls a library function for a 64-bit
+// shift by a variable (3 a position made a scene of small meshes' prepare 20% slower).
+#define SR_3D_POSITION_SHIFT 15
+
 // Transforms and projects the positions from entry first up to end, and gives their bounds.
 static SR_ALWAYS_INLINE void sr_3d_transform_positions(const sr_3d_geometry_t* geometry, const sr_3d_camera_t* camera, uint32_t first, uint32_t end, sr_3d_bounds_t* bounds)
 {
-    const sr_fixed_t* positions = geometry->mesh->positions;
+    const int16_t* positions = geometry->mesh->positions;
     sr_fixed_t* transformed_positions = geometry->transformed_positions;
     sr_fixed_t* projected_positions = geometry->projected_positions;
+    const sr_fixed_t (*m)[3] = geometry->modelview.m;
+    const sr_fixed_t* t = geometry->positions_translation;
+    const int32_t up = geometry->positions_up;
+    const int32_t down = geometry->positions_down;
+    const int64_t round = (int64_t)1 << (SR_3D_POSITION_SHIFT - 1);
     const sr_fixed_t near_z = geometry->near_z;
     const sr_fixed_t scale_x = geometry->scale_x;
     const sr_fixed_t scale_y = geometry->scale_y;
@@ -4216,8 +4321,15 @@ static SR_ALWAYS_INLINE void sr_3d_transform_positions(const sr_3d_geometry_t* g
 
     for (uint32_t i = first; i < end; i += SR_3D_POSITION_SIZE)
     {
+        // As sr_3d_transform_point, from coordinates with SR_3D_POSITION_SHIFT fraction bits:
+        // each row from 64-bit products, rounded to nearest.
         sr_fixed_t* T = &transformed_positions[i];
-        sr_3d_transform_point(T, &geometry->modelview, &positions[i]);
+        const int32_t x = (positions[i] * up) >> down;
+        const int32_t y = (positions[i + 1] * up) >> down;
+        const int32_t z = (positions[i + 2] * up) >> down;
+        T[0] = (sr_fixed_t)(((int64_t)m[0][0] * x + (int64_t)m[0][1] * y + (int64_t)m[0][2] * z + round) >> SR_3D_POSITION_SHIFT) + t[0];
+        T[1] = (sr_fixed_t)(((int64_t)m[1][0] * x + (int64_t)m[1][1] * y + (int64_t)m[1][2] * z + round) >> SR_3D_POSITION_SHIFT) + t[1];
+        T[2] = (sr_fixed_t)(((int64_t)m[2][0] * x + (int64_t)m[2][1] * y + (int64_t)m[2][2] * z + round) >> SR_3D_POSITION_SHIFT) + t[2];
         sr_fixed_t* V = &projected_positions[i];
         if (T[2] > near_z)
         {
@@ -4240,21 +4352,29 @@ static SR_ALWAYS_INLINE void sr_3d_transform_positions(const sr_3d_geometry_t* g
     bounds->behind = behind;
 }
 
-// Transforms the normals from entry first up to end into view space, if the mesh's lighting
-// needs them there.
+// Transforms the normals from entry first up to end into view space, in 8 bits as the mesh's,
+// if the mesh's lighting needs them there.
 static SR_ALWAYS_INLINE void sr_3d_transform_normals(const sr_3d_geometry_t* geometry, uint32_t first, uint32_t end)
 {
     if (!geometry->transform_normals) { return; }
-    const sr_fixed_t (*normals)[3] = geometry->normal_matrix;
+    const int8_t* normals = geometry->mesh->normals;
+    int8_t* transformed_normals = geometry->transformed_normals;
+    const sr_fixed_t (*matrix)[3] = geometry->normal_matrix;
     const bool renormalize = geometry->renormalize;
     for (uint32_t i = first; i < end; i += SR_3D_NORMAL_SIZE)
     {
-        sr_fixed_t* N = &geometry->transformed_normals[i];
-        const sr_fixed_t* n = &geometry->mesh->normals[i];
-        N[0] = sr_3d_transform_row(normals[0], n[0], n[1], n[2]);
-        N[1] = sr_3d_transform_row(normals[1], n[0], n[1], n[2]);
-        N[2] = sr_3d_transform_row(normals[2], n[0], n[1], n[2]);
+        const sr_fixed_t x = sr_3d_decode_normal(normals[i]);
+        const sr_fixed_t y = sr_3d_decode_normal(normals[i + 1]);
+        const sr_fixed_t z = sr_3d_decode_normal(normals[i + 2]);
+        sr_fixed_t N[3] = {
+            sr_3d_transform_row(matrix[0], x, y, z),
+            sr_3d_transform_row(matrix[1], x, y, z),
+            sr_3d_transform_row(matrix[2], x, y, z),
+        };
         if (renormalize) { sr_3d_normalize3(N); }
+        transformed_normals[i] = SR_3D_FIXED_TO_NORMAL(N[0]);
+        transformed_normals[i + 1] = SR_3D_FIXED_TO_NORMAL(N[1]);
+        transformed_normals[i + 2] = SR_3D_FIXED_TO_NORMAL(N[2]);
     }
 }
 
@@ -4555,7 +4675,7 @@ static void sr_3d_draw_mesh_debug(const sr_3d_geometry_t* geometry, sr_backbuffe
     const sr_3d_mesh_t* mesh = geometry->mesh;
     const sr_fixed_t* transformed_positions = geometry->transformed_positions;
     const sr_fixed_t* projected_positions = geometry->projected_positions;
-    const sr_fixed_t* transformed_normals = geometry->transformed_normals;
+    const int8_t* transformed_normals = geometry->transformed_normals;
     const uint32_t position_entries = geometry->position_entries;
     const sr_font_t* debug_font = &sr_3d_debug_font;
     SR_UNUSED(debug_font);
@@ -4595,7 +4715,8 @@ static void sr_3d_draw_mesh_debug(const sr_3d_geometry_t* geometry, sr_backbuffe
                 if ((sr_3d_facing_side(sr_3d_facing_normal(V0, V1, V2, N)) & sr_3d_culling_sides(submesh->material, geometry->mirrored)) != 0)
                 {
                     assert(v0->normal * SR_3D_NORMAL_SIZE < mesh->normals_count);
-                    const sr_fixed_t* N0 = &transformed_normals[v0->normal * SR_3D_NORMAL_SIZE];
+                    const int8_t* n0 = &transformed_normals[v0->normal * SR_3D_NORMAL_SIZE];
+                    const sr_fixed_t N0[3] = { sr_3d_decode_normal(n0[0]), sr_3d_decode_normal(n0[1]), sr_3d_decode_normal(n0[2]) };
 
                     sr_fixed_t V[3] = {
                         (V0[0] + V1[0] + V2[0]) / 3,
@@ -4790,7 +4911,7 @@ static uint32_t sr_3d_prepare_meshes_cost(const sr_3d_mesh_t* mesh)
 // on two threads one could prepare it while the other prepared them; but then three equal
 // meshes went to two threads whole, one taking two of them. On the ESP32, splitting each of
 // test_3d_shading's three teapots made its prepare 11% faster on both cores (21.4 to 18.9 ms),
-// while splitting test_3d_scene's Crash, about half that scene's cost, made its prepare 4%
+// while splitting test_3d_scene's character, about half that scene's cost, made its prepare 4%
 // slower (5.9 to 6.1 ms), hidden behind the send.
 static uint32_t sr_3d_prepare_meshes_parts(uint32_t cost)
 {

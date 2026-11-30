@@ -394,13 +394,14 @@ static sr_3d_z_buffer_t* perf_z_buffer;
 #define PERF_GRID_POSITIONS ((PERF_GRID + 1) * (PERF_GRID + 1))
 #define PERF_GRID_STRIP_VERTICES (PERF_GRID * (PERF_GRID + 1) * 2)
 #define PERF_GRID_TRIANGLES (PERF_GRID * PERF_GRID * 2)
+#define PERF_GRID_RANGE_LOG2 1  // positions from -2 to 2
 
 // The grid's arrays, about 12 KB, are allocated (in PSRAM on the ESP32): as statics they
 // would come out of the internal RAM the frame buffer needs, which has only a few KB to spare.
 typedef struct
 {
-    sr_fixed_t positions[PERF_GRID_POSITIONS * 3];
-    sr_fixed_t normals[PERF_GRID_POSITIONS * 3];
+    int16_t positions[PERF_GRID_POSITIONS * 3];
+    int8_t normals[PERF_GRID_POSITIONS * 3];
     uint16_t texcoords[PERF_GRID_POSITIONS * 2];
     sr_3d_vertex_t strips[PERF_GRID_STRIP_VERTICES];
     uint16_t strip_lengths[PERF_GRID];
@@ -424,8 +425,8 @@ static bool perf_grid_initialize(sr_backbuffer_t* backbuffer)
 
     perf_grid = (perf_grid_t*)backbuffer->allocator.allocate(backbuffer->allocator.data, sizeof(perf_grid_t));
     if (perf_grid == NULL) { return false; }
-    sr_fixed_t* perf_grid_positions = perf_grid->positions;
-    sr_fixed_t* perf_grid_normals = perf_grid->normals;
+    int16_t* perf_grid_positions = perf_grid->positions;
+    int8_t* perf_grid_normals = perf_grid->normals;
     uint16_t* perf_grid_texcoords = perf_grid->texcoords;
     sr_3d_vertex_t* perf_grid_strips = perf_grid->strips;
     uint16_t* perf_grid_strip_lengths = perf_grid->strip_lengths;
@@ -436,12 +437,12 @@ static bool perf_grid_initialize(sr_backbuffer_t* backbuffer)
         {
             const int32_t i = row * (PERF_GRID + 1) + column;
             // x from -1.5 to 1.5, y from 1 down to -1, in the z = 0 plane, facing +z.
-            perf_grid_positions[i * 3 + 0] = SR_FLOAT_TO_FIXED(-1.5f) + column * SR_FLOAT_TO_FIXED(3.0f) / PERF_GRID;
-            perf_grid_positions[i * 3 + 1] = SR_FLOAT_TO_FIXED(1.0f) - row * SR_FLOAT_TO_FIXED(2.0f) / PERF_GRID;
+            perf_grid_positions[i * 3 + 0] = SR_3D_FIXED_TO_POSITION(SR_FLOAT_TO_FIXED(-1.5f) + column * SR_FLOAT_TO_FIXED(3.0f) / PERF_GRID, PERF_GRID_RANGE_LOG2);
+            perf_grid_positions[i * 3 + 1] = SR_3D_FIXED_TO_POSITION(SR_FLOAT_TO_FIXED(1.0f) - row * SR_FLOAT_TO_FIXED(2.0f) / PERF_GRID, PERF_GRID_RANGE_LOG2);
             perf_grid_positions[i * 3 + 2] = 0;
             perf_grid_normals[i * 3 + 0] = 0;
             perf_grid_normals[i * 3 + 1] = 0;
-            perf_grid_normals[i * 3 + 2] = SR_FIXED_1;
+            perf_grid_normals[i * 3 + 2] = 127;
             perf_grid_texcoords[i * 2 + 0] = (uint16_t)(column * 65535 / PERF_GRID);
             perf_grid_texcoords[i * 2 + 1] = (uint16_t)(row * 65535 / PERF_GRID);
         }
@@ -472,6 +473,7 @@ static bool perf_grid_initialize(sr_backbuffer_t* backbuffer)
     perf_grid_submesh.material = &perf_grid_material;
     perf_grid_mesh.positions = perf_grid_positions;
     perf_grid_mesh.positions_count = PERF_GRID_POSITIONS * 3;
+    perf_grid_mesh.positions_range_log2 = PERF_GRID_RANGE_LOG2;
     perf_grid_mesh.normals = perf_grid_normals;
     perf_grid_mesh.normals_count = PERF_GRID_POSITIONS * 3;
     perf_grid_mesh.texcoords0 = perf_grid_texcoords;
@@ -480,7 +482,7 @@ static bool perf_grid_initialize(sr_backbuffer_t* backbuffer)
     perf_grid_mesh.colors_count = sizeof(perf_grid_colors) / sizeof(*perf_grid_colors);
     perf_grid_mesh.submeshes = &perf_grid_submesh;
     perf_grid_mesh.submeshes_count = 1;
-    sr_3d_mesh_compute_bounds(&perf_grid_mesh);
+    sr_3d_mesh_compute_extents(&perf_grid_mesh);
 
     perf_grid_texture = sr_pixmap_create(16, 16, NULL, backbuffer->allocator, backbuffer->allocator);
     if (perf_grid_texture == NULL) { return false; }

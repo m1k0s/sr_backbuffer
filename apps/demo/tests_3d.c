@@ -2,7 +2,7 @@
 
 extern const sr_3d_mesh_t* cube_mesh(void);
 extern const sr_3d_mesh_t* buckyball_mesh(void);
-extern const sr_3d_mesh_t* crash_mesh(void);
+extern const sr_3d_mesh_t* mannequin_mesh(void);
 
 void test_3d(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy)
 {
@@ -76,5 +76,5 @@ void test_3d(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_f
     sr_3d_transform_identity(&model);
     sr_3d_transform_translate(&model, 0, -SR_FIXED_1, SR_FIXED_1);
     sr_3d_transform_rotate_y(&model, -sina, cosa);
-    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, crash_mesh(), &model);
+    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, mannequin_mesh(), &model);
 }

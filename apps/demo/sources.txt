@@ -5,6 +5,6 @@
 lib/nuklear/nuklear_backbuffer.c
 external/Nuklear-4.13.4/demo/demo.c
 apps/content/meshes/buckyball.c
-apps/content/meshes/crash.c
 apps/content/meshes/cube.c
+apps/content/meshes/mannequin.c
 apps/content/meshes/utah_teapot.c

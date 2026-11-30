@@ -31,8 +31,8 @@
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				buckyball.c,
-				crash.c,
 				cube.c,
+				mannequin.c,
 			);
 			target = F7C0A600000000000000002C /* orbit_camera */;
 		};
