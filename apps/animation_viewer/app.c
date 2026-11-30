@@ -21,7 +21,7 @@
 // - A tap on the character plays ONE_OFF_CLIP once, then blends back.
 //
 // The line at the top says the clip, the key frame it's on of how many, and how it plays, with
-// a bar for the blend from that key frame to the next.
+// a bar for the blend from that key frame to the next, and the frames drawn a second at its right.
 //
 // Blending into another clip freezes the key frame the character is on and blends from it to the
 // key frame at the same point of the new clip's cycle, which then plays on from there (see
@@ -84,10 +84,15 @@ static const sr_3d_vertex_t floor_strip[] = {
     { 0, 0, 0, 0 }, { 1, 0, 0, 1 }, { 2, 0, 0, 2 }, { 3, 0, 0, 3 },
 };
 static const uint16_t floor_strip_lengths[] = { 4 };
+// The floor is drawn first and with no depth, as test_3d_scene draws its floor: nothing is ever
+// under it (the character stands on it, and from below it faces away and isn't drawn), so the
+// character drawn after it covers it correctly, and the z-buffer is only touched where the
+// character is. It covers most of the screen, so its depth was most of the frame's.
 static const sr_3d_material_t floor_material = {
     .ambient = { SR_FIXED_1 / 3, SR_FIXED_1 / 3, SR_FIXED_1 / 3 },
     .diffuse = { SR_FIXED_1 * 2 / 3, SR_FIXED_1 * 2 / 3, SR_FIXED_1 * 2 / 3 },
     .alpha = SR_FIXED_1,
+    .depth_mode = SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF,
 };
 static const sr_3d_submesh_t floor_submesh = {
     .strips = floor_strip, .strips_count = 4,
@@ -203,6 +208,13 @@ static int32_t name_x[CHARACTER_MALE_G_CLIP_COUNT + 1];
 static int32_t strip_scroll;
 
 static uint32_t last_ms;
+
+// Frames a second, counted over FPS_PERIOD_MS: frames drawn and milliseconds since the count
+// began, and the last count's rate.
+#define FPS_PERIOD_MS 500
+static uint32_t fps_frames;
+static uint32_t fps_ms;
+static int32_t fps;
 
 // A key frame's time in a clip, from its start, for key 0 to frames_count (frames_count: a looping
 // clip's duration).
@@ -602,6 +614,15 @@ static void draw_overlay(sr_backbuffer_t* backbuffer, const sr_3d_pose_t* pose)
     const int32_t bar_height = layout.line_height / 2;
     const int32_t bar_y = text_y + (layout.line_height - bar_height) / 2;
     sr_draw_rect(backbuffer, SR_CLIP_CHECKED_NONE, (int16_t)bar_x, (int16_t)bar_y, (int16_t)bar_width, (int16_t)bar_height, SR_PIXEL_WHITE);
+    // Frames a second at the line's right, or under it where the line reaches that far.
+    char fps_text[16];
+    snprintf(fps_text, sizeof(fps_text), "%d fps", (int)fps);
+    const uint32_t fps_length = (uint32_t)strlen(fps_text);
+    int16_t fps_width, fps_height;
+    sr_font_text_size(font, fps_length, fps_text, &fps_width, &fps_height);
+    const int32_t fps_x = layout.right - margin - fps_width;
+    const int32_t fps_baseline = fps_x < bar_x + bar_width + margin ? baseline + layout.line_height : baseline;
+    sr_draw_text(backbuffer, SR_CLIP_CHECKED_NONE, fps_length, fps_text, (int16_t)fps_x, (int16_t)fps_baseline, 0, 0, font, SR_PIXEL_WHITE);
     const int32_t filled = SR_FIXED_TO_INT32(pose->blend * (bar_width - 2));
     if (filled > 0)
     {
@@ -654,6 +675,14 @@ void app_frame(void)
     const uint32_t now = platform_millis();
     uint32_t ms = now - last_ms;
     last_ms = now;
+    ++fps_frames;
+    fps_ms += ms;
+    if (fps_ms >= FPS_PERIOD_MS)
+    {
+        fps = (int32_t)((fps_frames * 1000u + fps_ms / 2) / fps_ms);
+        fps_frames = 0;
+        fps_ms = 0;
+    }
     if (ms > 100) { ms = 100; }
     const sr_fixed_t seconds = SR_INT32_TO_FIXED((int32_t)ms) / 1000;
 
