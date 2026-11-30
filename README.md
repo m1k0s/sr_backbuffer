@@ -34,6 +34,13 @@ The same library and test app run on four platforms:
   Tools will do) and the Windows SDK; it builds with clang-cl (the C++ Clang tools component), or
   with MSVC's cl when `CC=cl`.
 
+## Versions
+
+The library follows [semantic versioning](https://semver.org): `SR_BACKBUFFER_VERSION` in
+`sr_backbuffer.h`, one version for it, `sr_3d.h` and `nuklear_backbuffer.h`. Before 1.0 a minor
+version may break the API. The API includes the public structures' layout, but not the exact
+pixels drawn, which a minor version may change.
+
 ## Layout
 
 - `lib/backbuffer`: `sr_backbuffer.h`, the single-header rasteriser.

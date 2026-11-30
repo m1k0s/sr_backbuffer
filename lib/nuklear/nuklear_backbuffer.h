@@ -18,6 +18,12 @@
 
 #include "sr_backbuffer.h"
 
+// Released with one version of sr_backbuffer.h, this one's: a copy from another release may not
+// match it.
+#if SR_BACKBUFFER_VERSION != 0x000900
+#error "nuklear_backbuffer.h needs the sr_backbuffer.h of its own release, 0.9.0"
+#endif
+
 /**
  *  Which renderer nk_backbuffer_render() uses, 1 by default. 0 draws each command as one
  *  sr_backbuffer.h call, with every outline a pixel wide: the fastest. 1 does the same, but

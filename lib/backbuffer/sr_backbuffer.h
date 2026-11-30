@@ -40,12 +40,44 @@
  *
  *  **Memory** comes from the sr_allocator_t passed to each creation function. Nothing is
  *  allocated as a frame is drawn, except as a banded display's recording grows.
+ *
+ *  **Versions** follow semantic versioning (SR_BACKBUFFER_VERSION). sr_backbuffer.h, sr_3d.h
+ *  and nuklear_backbuffer.h are released together with one version. The API includes the
+ *  layout of the public structures, as fonts and images initialise them in order. It doesn't
+ *  include the exact pixels drawn, which a minor version may change, or anything internal.
  */
 
 #include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
 #include <assert.h>
+
+/**
+ *  The library's major version. It changes when a release breaks code or data written for the
+ *  one before.
+ */
+#define SR_BACKBUFFER_VERSION_MAJOR 0
+
+/**
+ *  The library's minor version. It changes when a release adds to the API without breaking it.
+ */
+#define SR_BACKBUFFER_VERSION_MINOR 9
+
+/**
+ *  The library's patch version. It changes when a release only fixes bugs.
+ */
+#define SR_BACKBUFFER_VERSION_PATCH 0
+
+/**
+ *  The library's version as one number, 0xMMmmpp: major, minor and patch a byte each. Compare it
+ *  to require a version:
+ *  @code
+ *  #if SR_BACKBUFFER_VERSION < 0x010000
+ *  #error "needs sr_backbuffer 1.0"
+ *  #endif
+ *  @endcode
+ */
+#define SR_BACKBUFFER_VERSION ((SR_BACKBUFFER_VERSION_MAJOR << 16) | (SR_BACKBUFFER_VERSION_MINOR << 8) | SR_BACKBUFFER_VERSION_PATCH)
 
 // ---------------------------------------------------------------------------------------
 // Configuration. Each of these can be defined before this file is included (or in the

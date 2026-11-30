@@ -6,6 +6,12 @@
 #include <stddef.h>
 #include <stdint.h>
 
+// Released with one version of sr_backbuffer.h, this one's: a copy from another release may not
+// match it.
+#if SR_BACKBUFFER_VERSION != 0x000900
+#error "sr_3d.h needs the sr_backbuffer.h of its own release, 0.9.0"
+#endif
+
 #ifdef  __cplusplus
 extern "C" {
 #endif
