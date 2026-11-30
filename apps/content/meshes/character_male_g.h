@@ -50042,7 +50042,7 @@ const sr_3d_mesh_t* character_male_g_mesh(void)
     static const sr_3d_material_t colormap PROGMEM = {
         .ambient = { SR_FLOAT_TO_FIXED(0.2), SR_FLOAT_TO_FIXED(0.2), SR_FLOAT_TO_FIXED(0.2) },
         .diffuse = { SR_FLOAT_TO_FIXED(1), SR_FLOAT_TO_FIXED(1), SR_FLOAT_TO_FIXED(1) },
-        .specular = { SR_FLOAT_TO_FIXED(0.5), SR_FLOAT_TO_FIXED(0.5), SR_FLOAT_TO_FIXED(0.5) },
+        .specular = { SR_FLOAT_TO_FIXED(0), SR_FLOAT_TO_FIXED(0), SR_FLOAT_TO_FIXED(0) },
         .shininess = SR_FLOAT_TO_FIXED(10),
         .alpha = SR_FLOAT_TO_FIXED(1),
         .diffuse_map = NULL,
@@ -50051,7 +50051,7 @@ const sr_3d_mesh_t* character_male_g_mesh(void)
         .texture_wrap = 0,
         .shading = SR_3D_SHADE_SMOOTH,
         .culling = SR_3D_CULL_BACK,
-        .perspective = SR_3D_PERSPECTIVE_CORRECT,
+        .perspective = SR_3D_PERSPECTIVE_AFFINE,
     };
     static const sr_3d_submesh_t submeshes[] PROGMEM = {
         {

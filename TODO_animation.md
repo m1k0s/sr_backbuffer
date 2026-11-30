@@ -3,7 +3,7 @@
 Animated meshes for `sr_3d.h`, PS1 style: key frames of whole-mesh positions and normals,
 blended between two frames per vertex. Skinning is too heavy for the ESP32, so Unity does it
 offline and exports the result. It serves the character that replaces the test scenes' mannequin
-(#118), a viewer app for its clips and a small 3D game example built on it.
+(#301), a viewer app for its clips and a small 3D game example built on it.
 
 ## What the caller writes
 
@@ -209,7 +209,7 @@ Built, and run on `character_male_g` (re-exporting it gives the committed header
 ## The character
 
 Kenney Mini Characters 1 (CC0, 12 characters, 32 animations each), replacing the mannequin
-(#118).
+(#301).
 Check the licence file in the download and that the clips survive the FBX import (a user reports
 an import that dropped them). Pick idle, walk, run and jump to start.
 
@@ -257,5 +257,5 @@ allocated per frame. Text uses a font from `apps/content/fonts`.
    (and in `tools/check/check.cpp`) so the regression tests cover it before any export.
 2. Exporter: baking and merging by every frame.
 3. The viewer app, to check the export clip by clip.
-4. The new character in place of the mannequin (#118): `regression.sh --update`, a perf run.
+4. The new character in place of the mannequin (#301): built, `regression.sh --update`; a perf run.
 5. The game example: a new app in `apps/`, its own issue.

@@ -1,13 +1,13 @@
 #include "sr_3d.h"
-#include "mannequin.h"
+#include "character_male_g.h"
 #include "tests.h"
 
 // A third-person platformer-style scene that fills the screen: a sandy floor running into a
-// stone-walled temple court, with pillars, crates, bushes and a wooden mannequin in the middle.
-// It mixes textured materials with baked vertex colours (the floor), untextured vertex-coloured
-// ones (the bushes) and meshes placed with translations, rotations and non-uniform scales (the
-// walls and pillars are stretched cubes). The camera sits behind and above the mannequin,
-// looking down, as a game camera does.
+// stone-walled temple court, with pillars, crates, bushes and a character in the middle (Kenney's
+// character-male-g, standing in its idle pose). It mixes textured materials with baked vertex
+// colours (the floor), untextured vertex-coloured ones (the bushes) and meshes placed with
+// translations, rotations and non-uniform scales (the walls and pillars are stretched cubes). The
+// camera sits behind and above the character, looking down, as a game camera does.
 //
 // The floor and walls are unlit (SR_3D_TEXTURE_REPLACE: their lighting is baked into
 // their textures) and have no depth at all (SR_3D_DEPTH_TEST_OFF and _WRITE_OFF). They are
@@ -610,6 +610,10 @@ static void scene_add(const sr_3d_mesh_t* mesh, const sr_3d_transform_t* model)
     sr_3d_mesh_instance_t* instance = &scene_instances[scene_instance_count++];
     instance->mesh = mesh;
     instance->model = *model;
+    // The first key frame of an animated mesh (the character's idle), ignored by the others.
+    instance->pose.frame = 0;
+    instance->pose.next_frame = 0;
+    instance->pose.blend = 0;
 }
 
 static void scene_add_placed(const sr_3d_mesh_t* mesh, const scene_placement_t* placement, size_t count)
@@ -828,10 +832,12 @@ void test_3d_scene_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixe
     scene_add_placed(&back_wall, scene_back_wall, sizeof(scene_back_wall) / sizeof(*scene_back_wall));
     scene_add_placed(&left_wall, scene_left_wall, sizeof(scene_left_wall) / sizeof(*scene_left_wall));
     scene_add_placed(&right_wall, scene_right_wall, sizeof(scene_right_wall) / sizeof(*scene_right_wall));
-    // The player spins, starting with their back to the camera.
+    // The player spins, starting with their back to the camera (the character faces -z), scaled
+    // from 0.67 tall to 1.7. A zeroed pose is its first key frame, idle's first.
     sr_3d_transform_identity(&model);
-    sr_3d_transform_rotate_y(&model, -sina, -cosa);
-    scene_add(mannequin_mesh(), &model);
+    sr_3d_transform_rotate_y(&model, sina, cosa);
+    sr_3d_transform_scale(&model, SCENE_FIXED(2.5f), SCENE_FIXED(2.5f), SCENE_FIXED(2.5f));
+    scene_add(character_male_g_mesh(), &model);
     scene_add_placed(&wooden_crate, scene_wooden_crates, sizeof(scene_wooden_crates) / sizeof(*scene_wooden_crates));
     scene_add_placed(&metal_crate, scene_metal_crates, sizeof(scene_metal_crates) / sizeof(*scene_metal_crates));
     scene_add_placed(&bush, scene_bushes, sizeof(scene_bushes) / sizeof(*scene_bushes));
