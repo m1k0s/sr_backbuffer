@@ -2,16 +2,16 @@
 
 Animated meshes for `sr_3d.h`, PS1 style: key frames of whole-mesh positions and normals,
 blended between two frames per vertex. Skinning is too heavy for the ESP32, so Unity does it
-offline and exports the result. It serves the character that replaces Crash, a viewer app for
-its clips and a small 3D game example built on it.
+offline and exports the result. It serves the character that replaces the test scenes' mannequin
+(#118), a viewer app for its clips and a small 3D game example built on it.
 
 ## What the caller writes
 
 Before:
 
 ```c
-sr_3d_draw_mesh(bb, z, &camera, &light, crash_mesh(), &model);
-instances[n++] = (sr_3d_mesh_instance_t){ crash_mesh(), model };
+sr_3d_draw_mesh(bb, z, &camera, &light, mannequin_mesh(), &model);
+instances[n++] = (sr_3d_mesh_instance_t){ mannequin_mesh(), model };
 ```
 
 After:
@@ -32,7 +32,7 @@ Usage is the same for a whole-frame display and a banded one.
 - **`sr_3d_mesh_t`** gains key frames and clips. The frames hold positions and normals only:
   texture coordinates, colours, strips and materials stay shared. `positions` and `normals`
   remain the first frame (and the only one for an unanimated mesh), so every mesh keeps working.
-  The bounding box holds every frame.
+  The bounding box (`positions_extents` about `positions_center`) holds every frame.
 - **Clip:** first frame, frame count, frames per second, whether it loops.
   The exporter writes an enum of clip indices beside the mesh (`HERO_CLIP_RUN`).
 - **`sr_3d_pose_t`:** two frame indices and a blend between them (see The pose below).
@@ -40,11 +40,13 @@ Usage is the same for a whole-frame display and a banded one.
   the two frames and the blend. Pure arithmetic; it touches no mesh data.
 - **Drawing:** `sr_3d_draw_mesh` and `sr_3d_prepare_mesh` take a `const sr_3d_pose_t*` after the
   mesh; `sr_3d_mesh_instance_t` gains a `pose` member. The geometry stage blends each position as
-  it reads it, before the model transform, and each normal before lighting it. The blended
-  normal is not renormalised: neighbouring frames are close enough for diffuse lighting
-  (measure against renormalising with `sr_maths_reciprocal_sqrt` before deciding).
-- **Storage:** each frame in the mesh's own format (#297): `int16_t` positions with the mesh's
-  scale and bias, which then hold every frame, and `int8_t` normals. Positions and normals keep
+  it reads it, before the model transform, and each normal before lighting it. Blended normals
+  stay in 8 bits and are lit as stored, the light scaled once per mesh as it is now. They aren't
+  renormalised: neighbouring frames are close enough for diffuse lighting (measure against
+  renormalising with `sr_maths_reciprocal_sqrt` before deciding).
+- **Storage:** each frame in the mesh's own format: `int16_t` positions on the mesh's
+  `positions_range_log2` about its `positions_center`, which then hold every frame, and `int8_t`
+  normals. Positions and normals keep
   their own indices, so texture and normal seams add nothing to a frame. Read in place from flash
   (see Size below).
 - **Allocation:** none per frame. The blend feeds the transform that already reads each position.
@@ -90,10 +92,11 @@ of seconds on every iteration.
    within a tolerance (idles and holds drop most). Clips then carry each kept frame's time, and
    `sr_3d_animation_pose()` searches them; the pose and the blend stay as they are. Likely 2 to 4
    times smaller on real clips: measure.
-3. **Tighter packing than #297's 9 bytes:** frame positions as 11-11-10 bits in 32 bits (about
-   1/1000 of the character's size, well under a pixel at our sizes), normals as `int8_t`.
-   Unpacking is a few shifts a vertex, and frames then differ from the mesh's own format. Octahedral normals in 2 bytes save one more but need a reciprocal square root
-   per normal to decode: not worth it.
+3. **Tighter packing than the mesh format's 9 bytes:** frame positions as 11-11-10 bits in 32
+   bits (about 1/1000 of the character's size, well under a pixel at our sizes), normals as
+   `int8_t`. Unpacking is a few shifts a vertex, and frames then differ from the mesh's own
+   format. Octahedral normals in 2 bytes save one more but need a reciprocal square root per
+   normal to decode: not worth it.
 4. **Only the vertices that move:** per clip, a list of the vertices that move beyond a tolerance,
    the rest taken from the first frame. An idle moves few. The indirection costs a lookup a vertex.
 5. **Deltas from the first frame in 8 bits,** with a scale per clip: 3 bytes for a position and
@@ -116,9 +119,10 @@ of seconds on every iteration.
 
 ### Recommendation
 
-Start with #297's format (9 bytes) and 1, and build 2 in the exporter from the start, as it
+Start with the mesh format (9 bytes) and 1, and build 2 in the exporter from the start, as it
 changes only what the exporter writes and the clip's key times. That should fit one character
-with all its clips in 1 to 2 MB. Add 3 if that is short. Measure the real model before deciding on 4 or 7; 6 only if those fall short.
+with all its clips in 1 to 2 MB. Add 3 if that is short. Measure the real model before deciding
+on 4 or 7; 6 only if those fall short.
 Repartition (one app partition without OTA, about 15 MB) before reaching for any of them if only
 the room is short.
 
@@ -193,7 +197,8 @@ writes the same lines, it moves into the library as a helper.
 
 ## The character
 
-Kenney Mini Characters 1 (CC0, 12 characters, 32 animations each), replacing Crash (#118).
+Kenney Mini Characters 1 (CC0, 12 characters, 32 animations each), replacing the mannequin
+(#118).
 Check the licence file in the download and that the clips survive the FBX import (a user reports
 an import that dropped them). Pick idle, walk, run and jump to start.
 
@@ -227,17 +232,17 @@ line of text with the clip's name, the frame and a bar for the blend between fra
 - A timeline above the strip: dragging along it scrubs the clip, paused, with the blend bar
   following.
 - Tapping the character plays a one-off clip (a wave or a jump, whatever the pack has), then
-  blends back into the clip it was playing. The hit test is the mesh's bounds, projected.
+  blends back into the clip it was playing. The hit test is the mesh's box (`positions_extents`),
+  projected.
 
 Laid out from the backbuffer's size, so it works at any size and on a banded display. Nothing is
 allocated per frame. Text uses a font from `apps/content/fonts`.
 
 ## Order
 
-0. The mesh format (#297), first.
 1. Library: frames, clips, pose and blending, with a small hand-built animated mesh in a scene
    (and in `tools/check/check.cpp`) so the regression tests cover it before any export.
 2. Exporter: baking and merging by every frame.
 3. The viewer app, to check the export clip by clip.
-4. The new character in place of Crash (#118): `regression.sh --update`, a perf run.
+4. The new character in place of the mannequin (#118): `regression.sh --update`, a perf run.
 5. The game example: a new app in `apps/`, its own issue.
