@@ -29,7 +29,7 @@ same shared code behind a thin platform layer:
   `meshes/`: an app lists those it draws in its `sources.txt` and declares them itself.
 - `apps/demo/`: the test app every platform builds: `app.cpp`, the scenes (`tests*.c`), the perf
   suite (`tests_perf.c`). Notes: `apps/demo/AGENTS.md`.
-- `apps/hello_2d_world/`, `apps/hello_3d_world/`: the least an app does, in one file.
+- `apps/hello_2d_world/`, `apps/hello_3d_world/`, `apps/orbit_camera/`: one-file examples.
 - `platforms/common/`: `app.h` and `platform.h`, the app/platform interface. Notes:
   `platforms/common/AGENTS.md`.
 - `platforms/<name>/`: each platform's entry point, `config.h`, build files and notes

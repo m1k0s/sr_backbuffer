@@ -1,0 +1,3 @@
+# The sources orbit_camera builds from outside its folder, one repo-relative path a line (see
+# apps/demo/sources.txt): the Utah Teapot.
+apps/content/meshes/utah_teapot.c

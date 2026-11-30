@@ -43,6 +43,8 @@ The same library and test app run on four platforms:
 - `apps/demo`: the test app every platform builds (`app.cpp`) and its scenes.
 - `apps/hello_2d_world`, `apps/hello_3d_world`: the least an app does with each library, in
   one file (`app.c`): start from them.
+- `apps/orbit_camera`: a camera turned round a mesh by dragging, scrolling, pinching and keys,
+  in one file (`app.c`).
 - `platforms/common`: `app.h` and `platform.h`, the interface between an app and a platform.
 - `platforms/<platform>`: each platform's entry point (`main_<platform>.*`), `config.h`,
   display driver and build files; `platforms/posix` has the clock and thread pool that
