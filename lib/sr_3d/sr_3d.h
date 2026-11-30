@@ -347,9 +347,10 @@ typedef uint16_t sr_3d_depth_t;
 #define SR_3D_CULL_NONE 2
 
 /**
- *  sr_3d_material_t::perspective: interpolate colours and the texture coordinate correctly for
- *  perspective, the default (M3G's PolygonMode.setPerspectiveCorrectionEnable(true)). It costs a
- *  division every SR_3D_PERSPECTIVE_STEP pixels along a span. With
+ *  sr_3d_material_t::perspective: interpolate the texture coordinate, and colours with it,
+ *  correctly for perspective, the default (M3G's PolygonMode.setPerspectiveCorrectionEnable(true)).
+ *  It costs a division every SR_3D_PERSPECTIVE_STEP pixels along a span. A material without a
+ *  texture is drawn SR_3D_PERSPECTIVE_AFFINE whatever its setting: colours alone hardly bend. With
  *  SR_3D_PERSPECTIVE_CORRECTION 0, every material is drawn SR_3D_PERSPECTIVE_AFFINE.
  */
 #define SR_3D_PERSPECTIVE_CORRECT 0
@@ -2984,10 +2985,12 @@ static inline uint32_t sr_3d_culling_sides(const sr_3d_material_t* material, boo
 }
 
 // Whether a material's colour and texture coordinate are corrected for perspective: divided
-// by z per vertex and multiplied by it per pixel. Never without SR_3D_PERSPECTIVE_CORRECTION.
+// by z per vertex and multiplied by it per pixel. Never without SR_3D_PERSPECTIVE_CORRECTION, and
+// never without a texture: correcting colours alone costs the division at every run's ends (two
+// on a span shorter than a run) for a difference hardly seen.
 static inline bool sr_3d_corrects_perspective(const sr_3d_material_t* material)
 {
-    return SR_3D_PERSPECTIVE_CORRECTION && material->perspective == SR_3D_PERSPECTIVE_CORRECT;
+    return SR_3D_PERSPECTIVE_CORRECTION && material->perspective == SR_3D_PERSPECTIVE_CORRECT && material->diffuse_map != NULL;
 }
 
 // Fills in a vertex for sr_interpolate_triangle: the projected position, the lit colour

@@ -26,6 +26,9 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- A material without a texture is drawn `SR_3D_PERSPECTIVE_AFFINE` whatever its `perspective`:
+  correcting colours alone cost a division along every span for a difference hardly seen. Its
+  pixels change slightly where it was corrected, the default.
 - The meshes in `apps/content/meshes` are single headers, as the fonts are: an app includes
   `cube.h` and defines `CUBE_IMPLEMENTATION` in one file, rather than building `cube.c` and
   declaring `cube_mesh()` itself. `MeshExporter.cs` writes them.
