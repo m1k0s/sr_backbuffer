@@ -1971,34 +1971,14 @@ typedef struct
     sr_pixel_t color;
 } sr_image_interpolation_info_t;
 
-#if SR_ATTRIBUTES_MAX_SIZE == 8
-#define SR_DUFFS_INIT(n)
-#define SR_DUFFS_PRE
-#define SR_DUFFS_POST
-#elif SR_ATTRIBUTES_MAX_SIZE > 8
-#define SR_DUFFS_INIT(n) int16_t c__ = ((n) + 7) >> 3
-#define SR_DUFFS_PRE do {
-#define SR_DUFFS_POST } while (--c__ > 0);
-#else
-#error "SR_ATTRIBUTES_MAX_SIZE must be at least 8"
-#endif
-
 void sr_attributes_step(uint16_t n, sr_fixed_t* a, const sr_fixed_t* a_step)
 {
     assert(n > 0);
     assert(a != NULL);
     assert(a_step != NULL);
-    SR_DUFFS_INIT(n);
-    switch (n & 7)
+    for (uint32_t i = 0; i < n; ++i)
     {
-        case 0: SR_DUFFS_PRE *a++ += *a_step++;
-        case 7:              *a++ += *a_step++;
-        case 6:              *a++ += *a_step++;
-        case 5:              *a++ += *a_step++;
-        case 4:              *a++ += *a_step++;
-        case 3:              *a++ += *a_step++;
-        case 2:              *a++ += *a_step++;
-        case 1:              *a++ += *a_step++; SR_DUFFS_POST
+        a[i] += a_step[i];
     }
 }
 
@@ -2444,22 +2424,11 @@ static int32_t sr_edge_initialize(sr_edge_t* e, uint16_t n, const sr_gradients_t
 
         // x_step * da_dx can overflow for a near horizontal edge, though the step along
         // the edge (the sum) fits: work modulo 2^32.
-        #define SR_EDGE_ATTRIBUTE \
-            *a++ = SR_FIXED_ADD_WRAP(SR_FIXED_ADD_WRAP(*top++, SR_FIXED_MUL(y_prestep, *da_dy)), SR_FIXED_MUL(x_prestep, *da_dx)); \
-            *a_step++ = (sr_fixed_t)((uint32_t)x_step * (uint32_t)*da_dx + (uint32_t)*da_dy); ++da_dx; ++da_dy;
-        SR_DUFFS_INIT(n);
-        switch (n & 7)
+        for (uint32_t i = 0; i < n; ++i)
         {
-            case 0: SR_DUFFS_PRE SR_EDGE_ATTRIBUTE
-            case 7:              SR_EDGE_ATTRIBUTE
-            case 6:              SR_EDGE_ATTRIBUTE
-            case 5:              SR_EDGE_ATTRIBUTE
-            case 4:              SR_EDGE_ATTRIBUTE
-            case 3:              SR_EDGE_ATTRIBUTE
-            case 2:              SR_EDGE_ATTRIBUTE
-            case 1:              SR_EDGE_ATTRIBUTE SR_DUFFS_POST
+            a[i] = SR_FIXED_ADD_WRAP(SR_FIXED_ADD_WRAP(top[i], SR_FIXED_MUL(y_prestep, da_dy[i])), SR_FIXED_MUL(x_prestep, da_dx[i]));
+            a_step[i] = (sr_fixed_t)((uint32_t)x_step * (uint32_t)da_dx[i] + (uint32_t)da_dy[i]);
         }
-        #undef SR_EDGE_ATTRIBUTE
     }
 
     assert(height > 0);
@@ -2476,19 +2445,11 @@ static inline void sr_edge_step(sr_edge_t* e)
     uint32_t n = e->n;
     if (n > 0)
     {
-  		sr_fixed_t* a = e->a;
-  		sr_fixed_t* a_step = e->a_step;
-        SR_DUFFS_INIT(n);
-        switch (n & 7)
+        sr_fixed_t* a = e->a;
+        const sr_fixed_t* a_step = e->a_step;
+        for (uint32_t i = 0; i < n; ++i)
         {
-            case 0: SR_DUFFS_PRE *a = SR_FIXED_ADD_WRAP(*a, *a_step); ++a; ++a_step;
-            case 7:              *a = SR_FIXED_ADD_WRAP(*a, *a_step); ++a; ++a_step;
-            case 6:              *a = SR_FIXED_ADD_WRAP(*a, *a_step); ++a; ++a_step;
-            case 5:              *a = SR_FIXED_ADD_WRAP(*a, *a_step); ++a; ++a_step;
-            case 4:              *a = SR_FIXED_ADD_WRAP(*a, *a_step); ++a; ++a_step;
-            case 3:              *a = SR_FIXED_ADD_WRAP(*a, *a_step); ++a; ++a_step;
-            case 2:              *a = SR_FIXED_ADD_WRAP(*a, *a_step); ++a; ++a_step;
-            case 1:              *a = SR_FIXED_ADD_WRAP(*a, *a_step); ++a; ++a_step; SR_DUFFS_POST
+            a[i] = SR_FIXED_ADD_WRAP(a[i], a_step[i]);
         }
     }
 
@@ -2500,19 +2461,11 @@ static inline void sr_edge_step(sr_edge_t* e)
 
         if (n > 0)
         {
-      		sr_fixed_t* a = e->a;
-      		const sr_fixed_t* a_step_extra = e->a_step_extra;
-            SR_DUFFS_INIT(n);
-            switch (n & 7)
+            sr_fixed_t* a = e->a;
+            const sr_fixed_t* a_step_extra = e->a_step_extra;
+            for (uint32_t i = 0; i < n; ++i)
             {
-                case 0: SR_DUFFS_PRE *a = SR_FIXED_ADD_WRAP(*a, *a_step_extra); ++a; ++a_step_extra;
-                case 7:              *a = SR_FIXED_ADD_WRAP(*a, *a_step_extra); ++a; ++a_step_extra;
-                case 6:              *a = SR_FIXED_ADD_WRAP(*a, *a_step_extra); ++a; ++a_step_extra;
-                case 5:              *a = SR_FIXED_ADD_WRAP(*a, *a_step_extra); ++a; ++a_step_extra;
-                case 4:              *a = SR_FIXED_ADD_WRAP(*a, *a_step_extra); ++a; ++a_step_extra;
-                case 3:              *a = SR_FIXED_ADD_WRAP(*a, *a_step_extra); ++a; ++a_step_extra;
-                case 2:              *a = SR_FIXED_ADD_WRAP(*a, *a_step_extra); ++a; ++a_step_extra;
-                case 1:              *a = SR_FIXED_ADD_WRAP(*a, *a_step_extra); ++a; ++a_step_extra; SR_DUFFS_POST
+                a[i] = SR_FIXED_ADD_WRAP(a[i], a_step_extra[i]);
             }
         }
     }
@@ -2707,18 +2660,10 @@ void sr_interpolate_scanline_RGBA_premult(sr_backbuffer_t* backbuffer, int32_t x
         return;
     }
 
-    int32_t count = (width + 7) >> 3;
 
-    switch (width & 7)
+    for (int32_t i = 0; i < width; ++i)
     {
-        case 0: do{ *dst = sr_pack_pixel_fixed_blend_premult_alpha(a_[0], a_[1], a_[2], a_[3], *dst); sr_attributes_step4(n, a_, a_step); ++dst;
-        case 7:     *dst = sr_pack_pixel_fixed_blend_premult_alpha(a_[0], a_[1], a_[2], a_[3], *dst); sr_attributes_step4(n, a_, a_step); ++dst;
-        case 6:     *dst = sr_pack_pixel_fixed_blend_premult_alpha(a_[0], a_[1], a_[2], a_[3], *dst); sr_attributes_step4(n, a_, a_step); ++dst;
-        case 5:     *dst = sr_pack_pixel_fixed_blend_premult_alpha(a_[0], a_[1], a_[2], a_[3], *dst); sr_attributes_step4(n, a_, a_step); ++dst;
-        case 4:     *dst = sr_pack_pixel_fixed_blend_premult_alpha(a_[0], a_[1], a_[2], a_[3], *dst); sr_attributes_step4(n, a_, a_step); ++dst;
-        case 3:     *dst = sr_pack_pixel_fixed_blend_premult_alpha(a_[0], a_[1], a_[2], a_[3], *dst); sr_attributes_step4(n, a_, a_step); ++dst;
-        case 2:     *dst = sr_pack_pixel_fixed_blend_premult_alpha(a_[0], a_[1], a_[2], a_[3], *dst); sr_attributes_step4(n, a_, a_step); ++dst;
-        case 1:     *dst = sr_pack_pixel_fixed_blend_premult_alpha(a_[0], a_[1], a_[2], a_[3], *dst); sr_attributes_step4(n, a_, a_step); ++dst; } while (--count > 0);
+        *dst = sr_pack_pixel_fixed_blend_premult_alpha(a_[0], a_[1], a_[2], a_[3], *dst); sr_attributes_step4(n, a_, a_step); ++dst;
     }
 }
 
@@ -2794,18 +2739,10 @@ void sr_interpolate_scanline_RGB(sr_backbuffer_t* backbuffer, int32_t x, int32_t
         return;
     }
 
-    int32_t count = (width + 7) >> 3;
 
-    switch (width & 7)
+    for (int32_t i = 0; i < width; ++i)
     {
-        case 0: do { *dst++ = sr_pack_pixel_fixed(a_[0], a_[1], a_[2]); sr_attributes_step3(n, a_, a_step);
-        case 7:      *dst++ = sr_pack_pixel_fixed(a_[0], a_[1], a_[2]); sr_attributes_step3(n, a_, a_step);
-        case 6:      *dst++ = sr_pack_pixel_fixed(a_[0], a_[1], a_[2]); sr_attributes_step3(n, a_, a_step);
-        case 5:      *dst++ = sr_pack_pixel_fixed(a_[0], a_[1], a_[2]); sr_attributes_step3(n, a_, a_step);
-        case 4:      *dst++ = sr_pack_pixel_fixed(a_[0], a_[1], a_[2]); sr_attributes_step3(n, a_, a_step);
-        case 3:      *dst++ = sr_pack_pixel_fixed(a_[0], a_[1], a_[2]); sr_attributes_step3(n, a_, a_step);
-        case 2:      *dst++ = sr_pack_pixel_fixed(a_[0], a_[1], a_[2]); sr_attributes_step3(n, a_, a_step);
-        case 1:      *dst++ = sr_pack_pixel_fixed(a_[0], a_[1], a_[2]); sr_attributes_step3(n, a_, a_step); } while (--count > 0);
+        *dst++ = sr_pack_pixel_fixed(a_[0], a_[1], a_[2]); sr_attributes_step3(n, a_, a_step);
     }
 }
 
@@ -2826,18 +2763,10 @@ void sr_interpolate_scanline_color(sr_backbuffer_t* backbuffer, int32_t x, int32
     buffer += sizeof(sr_pixel_t) * x;
 
     sr_pixel_t* dst = (sr_pixel_t*)buffer;
-    int32_t count = (width + 7) >> 3;
 
-    switch (width & 7)
+    for (int32_t i = 0; i < width; ++i)
     {
-        case 0: do{ *dst++ = color;
-        case 7:     *dst++ = color;
-        case 6:     *dst++ = color;
-        case 5:     *dst++ = color;
-        case 4:     *dst++ = color;
-        case 3:     *dst++ = color;
-        case 2:     *dst++ = color;
-        case 1:     *dst++ = color; } while (--count > 0);
+        *dst++ = color;
     }
 }
 
@@ -3758,18 +3687,10 @@ static inline void sr_draw_line_horizontal_noclip(sr_backbuffer_t* backbuffer, u
     buffer += sizeof(sr_pixel_t) * x0;
 
     sr_pixel_t* b = (sr_pixel_t*)buffer;
-    int32_t dx = x1 - x0 + 1;
-    int32_t n = (dx + 7) >> 3;
-    switch (dx & 7)
+    uint32_t dx = (uint32_t)(x1 - x0) + 1;
+    for (uint32_t i = 0; i < dx; ++i)
     {
-        case 0: do{ *b++ = color;
-        case 7:     *b++ = color;
-        case 6:     *b++ = color;
-        case 5:     *b++ = color;
-        case 4:     *b++ = color;
-        case 3:     *b++ = color;
-        case 2:     *b++ = color;
-        case 1:     *b++ = color; } while (--n > 0);
+        *b++ = color;
     }
 }
 
@@ -3916,17 +3837,9 @@ static inline void sr_draw_line_vertical_noclip(sr_backbuffer_t* backbuffer, uin
     buffer += sizeof(sr_pixel_t) * x0;
 
     int32_t dy = y1 - y0 + 1;
-    int32_t n = (dy + 7) >> 3;
-    switch (dy & 7)
+    for (int32_t i = 0; i < dy; ++i, buffer += pitch)
     {
-        case 0: do{ *(sr_pixel_t*)buffer = color; buffer += pitch;
-        case 7:     *(sr_pixel_t*)buffer = color; buffer += pitch;
-        case 6:     *(sr_pixel_t*)buffer = color; buffer += pitch;
-        case 5:     *(sr_pixel_t*)buffer = color; buffer += pitch;
-        case 4:     *(sr_pixel_t*)buffer = color; buffer += pitch;
-        case 3:     *(sr_pixel_t*)buffer = color; buffer += pitch;
-        case 2:     *(sr_pixel_t*)buffer = color; buffer += pitch;
-        case 1:     *(sr_pixel_t*)buffer = color; buffer += pitch; } while (--n > 0);
+        *(sr_pixel_t*)buffer = color;
     }
 }
 
@@ -6452,6 +6365,8 @@ static void sr_interpolate_scanline_UV_pixmap(sr_backbuffer_t* backbuffer, int32
 
     sr_image_interpolation_info_t* info = (sr_image_interpolation_info_t*)data.ptr;
     sr_backbuffer_t* pixmap = (sr_backbuffer_t*)info->image;
+    // A copy: as far as the compiler knows, a pixel written could change info->color.
+    sr_pixel_t color = info->color;
     int32_t src_pitch = pixmap->pitch;
     uint8_t* src = pixmap->buffer;
     assert(width > 0);
@@ -6471,14 +6386,14 @@ static void sr_interpolate_scanline_UV_pixmap(sr_backbuffer_t* backbuffer, int32
 
     switch (width & 7)
     {
-        case 0: do { src_pixel = p[SR_FIXED_TO_INT32(sx)]; if (info->color != src_pixel) { *dst = src_pixel; } ++dst; sx += sx_step;
-        case 7:      src_pixel = p[SR_FIXED_TO_INT32(sx)]; if (info->color != src_pixel) { *dst = src_pixel; } ++dst; sx += sx_step;
-        case 6:      src_pixel = p[SR_FIXED_TO_INT32(sx)]; if (info->color != src_pixel) { *dst = src_pixel; } ++dst; sx += sx_step;
-        case 5:      src_pixel = p[SR_FIXED_TO_INT32(sx)]; if (info->color != src_pixel) { *dst = src_pixel; } ++dst; sx += sx_step;
-        case 4:      src_pixel = p[SR_FIXED_TO_INT32(sx)]; if (info->color != src_pixel) { *dst = src_pixel; } ++dst; sx += sx_step;
-        case 3:      src_pixel = p[SR_FIXED_TO_INT32(sx)]; if (info->color != src_pixel) { *dst = src_pixel; } ++dst; sx += sx_step;
-        case 2:      src_pixel = p[SR_FIXED_TO_INT32(sx)]; if (info->color != src_pixel) { *dst = src_pixel; } ++dst; sx += sx_step;
-        case 1:      src_pixel = p[SR_FIXED_TO_INT32(sx)]; if (info->color != src_pixel) { *dst = src_pixel; } ++dst; sx += sx_step; } while (--count > 0);
+        case 0: do { src_pixel = p[SR_FIXED_TO_INT32(sx)]; if (color != src_pixel) { *dst = src_pixel; } ++dst; sx += sx_step;
+        case 7:      src_pixel = p[SR_FIXED_TO_INT32(sx)]; if (color != src_pixel) { *dst = src_pixel; } ++dst; sx += sx_step;
+        case 6:      src_pixel = p[SR_FIXED_TO_INT32(sx)]; if (color != src_pixel) { *dst = src_pixel; } ++dst; sx += sx_step;
+        case 5:      src_pixel = p[SR_FIXED_TO_INT32(sx)]; if (color != src_pixel) { *dst = src_pixel; } ++dst; sx += sx_step;
+        case 4:      src_pixel = p[SR_FIXED_TO_INT32(sx)]; if (color != src_pixel) { *dst = src_pixel; } ++dst; sx += sx_step;
+        case 3:      src_pixel = p[SR_FIXED_TO_INT32(sx)]; if (color != src_pixel) { *dst = src_pixel; } ++dst; sx += sx_step;
+        case 2:      src_pixel = p[SR_FIXED_TO_INT32(sx)]; if (color != src_pixel) { *dst = src_pixel; } ++dst; sx += sx_step;
+        case 1:      src_pixel = p[SR_FIXED_TO_INT32(sx)]; if (color != src_pixel) { *dst = src_pixel; } ++dst; sx += sx_step; } while (--count > 0);
     }
 }
 
@@ -6498,6 +6413,8 @@ static void sr_interpolate_scanline_UV_pixmap_bilinear(sr_backbuffer_t* backbuff
 
     sr_image_interpolation_info_t* info = (sr_image_interpolation_info_t*)data.ptr;
     sr_backbuffer_t* pixmap = (sr_backbuffer_t*)info->image;
+    // A copy: as far as the compiler knows, a pixel written could change info->color.
+    sr_pixel_t color = info->color;
     int32_t src_pitch = pixmap->pitch;
     uint8_t* src0 = pixmap->buffer;
 
@@ -6524,11 +6441,11 @@ static void sr_interpolate_scanline_UV_pixmap_bilinear(sr_backbuffer_t* backbuff
     for (int32_t i = 0; i < width; ++i, buffer += sizeof(sr_pixel_t), sx += sx_step)
     {
         int32_t sx0 = SR_FIXED_TO_INT32(sx);
-        sr_pixel_t p00 = p0[sx0]; if (info->color == p00) { continue; }
-        sr_pixel_t p10 = p1[sx0]; if (info->color == p10) { continue; }
+        sr_pixel_t p00 = p0[sx0]; if (color == p00) { continue; }
+        sr_pixel_t p10 = p1[sx0]; if (color == p10) { continue; }
         int32_t sx1 = (sx0 < scissor_x1) ? sx0 + 1 : sx0;
-        sr_pixel_t p01 = p0[sx1]; if (info->color == p01) { continue; }
-        sr_pixel_t p11 = p1[sx1]; if (info->color == p11) { continue; }
+        sr_pixel_t p01 = p0[sx1]; if (color == p01) { continue; }
+        sr_pixel_t p11 = p1[sx1]; if (color == p11) { continue; }
 
         uint8_t r00, g00, b00;
         uint8_t r01, g01, b01;
