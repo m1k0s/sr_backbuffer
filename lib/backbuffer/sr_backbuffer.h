@@ -2542,6 +2542,29 @@ static inline bool sr_dither_span_within(sr_fixed_t start, sr_fixed_t step, int3
     return start >= 0 && start <= SR_DITHER_COLOR_MAX && end >= 0 && end <= SR_DITHER_COLOR_MAX;
 }
 
+// The most a colour channel can be, undithered, to need no clamping: anything under 256
+// truncates to a value of the channel.
+#define SR_SPAN_COLOR_MAX ((uint32_t)SR_INT32_TO_FIXED(256) - 1u)
+
+// The fewest pixels an undithered span checks for needing no clamping: a shorter one costs
+// more to check than the clamps it would save.
+#define SR_SPAN_CHECKED 8
+
+// Whether a channel that starts at start and steps by step stays within 0 to
+// SR_SPAN_COLOR_MAX over count pixels: being linear, it does if it is at both ends. Cheaper
+// than sr_dither_span_within: with a step under 2^20 and fewer than 2^11 pixels the end fits
+// in 32 bits (anything else just takes the clamped path), and an unsigned compare tests both
+// bounds at once. The dithered spans keep the 64-bit check, which was faster there.
+static inline bool sr_span_within(sr_fixed_t start, sr_fixed_t step, int32_t count)
+{
+    if ((uint32_t)step + (1u << 20) >= (2u << 20) || count > (1 << 11))
+    {
+        return false;
+    }
+    const uint32_t end = (uint32_t)start + (uint32_t)(count - 1) * (uint32_t)step;
+    return (uint32_t)start <= SR_SPAN_COLOR_MAX && end <= SR_SPAN_COLOR_MAX;
+}
+
 // Whether a channel that starts at start and steps by step (wrapping, as the scanline steps
 // it) stays at 0 or more over count pixels. It does if both ends are within 0 to INT32_MAX,
 // worked out without wrapping: then nothing in between wraps either.
@@ -2689,6 +2712,27 @@ static SR_NOINLINE void sr_interpolate_scanline_RGB_dither_clamped(sr_pixel_t* d
     #undef SR_DITHER_PIXEL
 }
 
+// The spans of sr_interpolate_scanline_RGB without dithering. Out of line, so that the
+// dithered build's code is the same with them as without.
+static SR_NOINLINE void sr_interpolate_scanline_RGB_undithered(sr_pixel_t* dst, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step)
+{
+    sr_fixed_t a_[] = { a[0], a[1], a[2] };
+    // Every channel within 0 to SR_SPAN_COLOR_MAX at both ends of the span is within it at every
+    // pixel: no clamping (sr_pack_pixel_fixed_dither with no offset just truncates).
+    if (width >= SR_SPAN_CHECKED && sr_span_within(a_[0], a_step[0], width) && sr_span_within(a_[1], a_step[1], width) && sr_span_within(a_[2], a_step[2], width))
+    {
+        for (int32_t i = 0; i < width; ++i)
+        {
+            *dst++ = sr_pack_pixel_fixed_dither(a_[0], a_[1], a_[2], 0, false, false); sr_attributes_step3(n, a_, a_step);
+        }
+        return;
+    }
+    for (int32_t i = 0; i < width; ++i)
+    {
+        *dst++ = sr_pack_pixel_fixed(a_[0], a_[1], a_[2]); sr_attributes_step3(n, a_, a_step);
+    }
+}
+
 void sr_interpolate_scanline_RGB(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
 {
     assert(backbuffer != NULL);
@@ -2738,12 +2782,7 @@ void sr_interpolate_scanline_RGB(sr_backbuffer_t* backbuffer, int32_t x, int32_t
         sr_interpolate_scanline_RGB_dither_clamped(dst, x, width, n, a_, a_step, row);
         return;
     }
-
-
-    for (int32_t i = 0; i < width; ++i)
-    {
-        *dst++ = sr_pack_pixel_fixed(a_[0], a_[1], a_[2]); sr_attributes_step3(n, a_, a_step);
-    }
+    sr_interpolate_scanline_RGB_undithered(dst, width, n, a, a_step);
 }
 
 #undef SR_DITHER_SPAN
