@@ -28,7 +28,8 @@ same shared code behind a thin platform layer:
   headers included by bare name: an app defines the `*_IMPLEMENTATION`s it uses in one file.
 - `apps/demo/`: the test app every platform builds: `app.cpp`, the scenes (`tests*.c`), the perf
   suite (`tests_perf.c`). Notes: `apps/demo/AGENTS.md`.
-- `apps/hello_2d_world/`, `apps/hello_3d_world/`, `apps/orbit_camera/`: one-file examples.
+- `apps/hello_2d_world/`, `hello_3d_world/`, `orbit_camera/`, `animation_viewer/`: one-file
+  examples.
 - `platforms/common/`: `app.h` and `platform.h`, the app/platform interface. Notes:
   `platforms/common/AGENTS.md`.
 - `platforms/<name>/`: each platform's entry point, `config.h`, build files and notes
@@ -90,14 +91,13 @@ platforms\windows\build.bat [debug|release] [app] [flags]  # on Windows (CC=cl f
   braces in nested initialisers; MSVC has no `__builtin_*` or `__attribute__`, so use the
   library's shims (`SR_ALWAYS_INLINE`, `SR_NOINLINE`, `SR_CLZ32`, `SR_CLZ64`, `SR_CTZ32`,
   `SR_POPCOUNT32`, `SR_BSWAP16`) and add one beside them for anything new.
-- **Regression tests:** `tools/check/regression.sh` after any change that could alter pixels
-  (passing proves a refactor changes nothing). While iterating, `regression.sh macos esp32` (it
-  compiles only what changed) and the build the change affects; `tools/ci.py` runs every
-  configuration on every compiler. A change meant to alter them runs `regression.sh --update`
-  and commits the golden files' diff with it, after looking at what changed with
-  `regression.sh --compare` (`tools/check/README.md` has the flow). The hashes are the same on
-  clang, gcc, clang-cl and cl only without fused multiply-adds (`-ffp-contract=off`): Nuklear
-  lays out in floats. Run the app too when a change affects rendering.
+- **Regression tests:** `tools/check/regression.sh` after any change that could alter pixels. While
+  iterating, `regression.sh macos esp32` (it compiles only what changed) and the build the change
+  affects; `tools/ci.py` runs every configuration on every compiler. A change meant to alter them
+  runs `regression.sh --update` and commits the golden files' diff with it, after looking at what
+  changed with `regression.sh --compare` (`tools/check/README.md` has the flow). The hashes are the
+  same on clang, gcc, clang-cl and cl only without fused multiply-adds (`-ffp-contract=off`):
+  Nuklear lays out in floats. Run the app too when a change affects rendering.
 - Performance is measured on the ESP32 (host timings vary by ~10% and don't reflect the Xtensa
   core): `tools/ci.py --perf <env>` on a board on debian, or see `platforms/esp32/AGENTS.md`.
 - Every build takes whole folders, so a new source file in an existing folder needs no edit. A

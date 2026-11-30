@@ -21,6 +21,8 @@ to the pixels drawn is listed under Changed.
 - `MeshExporter.cs` exports `SkinnedMeshRenderer`s, and bakes a model's animation clips (those
   an Animation component on it lists, or all of them) into key frames, with an enum of the clips
   and their names.
+- `apps/animation_viewer`: Kenney's Mini Characters character-male-g (CC0) with five of its
+  clips, to play, blend between, slow, pause and step through with two buttons or touch.
 
 ### Changed
 

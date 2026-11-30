@@ -215,6 +215,8 @@ an import that dropped them). Pick idle, walk, run and jump to start.
 
 ## The viewer app (`apps/animation_viewer/`)
 
+Built, run on macOS; its buttons and touch untried by hand, and not yet on a board.
+
 A one-file example, like `orbit_camera`, separate from the game. It shows the character's clips
 and what the library does with them, and doubles as the check of each export: every clip, frame
 by frame. It has to be useful with two buttons alone, and gets richer with touch.
