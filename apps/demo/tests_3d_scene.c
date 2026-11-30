@@ -259,7 +259,10 @@ static void box_mesh(sr_3d_mesh_t* mesh, sr_3d_submesh_t* submesh, const sr_3d_m
 // ---------------------------------------------------------------------------------------
 // The floor: a grid of FLOOR_COLUMNS x FLOOR_ROWS cells, FLOOR_CELL units square, in the
 // y = 0 plane. Each run of neighbouring cells along a row with the same band (see below)
-// is one quad, a strip of four vertices (far, near, far, near, which faces up). The texture
+// is one strip (far, near, far, near and so on, which faces up). Bands are chosen for pairs
+// of cells, so runs start and end on even columns, and each strip has the vertices of every
+// even column in it: a row's edge then meets its neighbours' at every vertex, as one longer
+// edge meeting two would leave cracks along it once the camera turns. The texture
 // repeats along u, which is the column (so FLOOR_COLUMNS at most, with texcoords0_scale),
 // and is mirrored from row to row along v, so that neighbouring cells share their texture
 // coordinates and the sand runs on without a seam. The outer cells reach FLOOR_TUCK under
@@ -271,9 +274,9 @@ static void box_mesh(sr_3d_mesh_t* mesh, sr_3d_submesh_t* submesh, const sr_3d_m
 // The floor isn't lit when it is drawn (SR_3D_TEXTURE_REPLACE): the lighting a game would
 // have baked, a bright path down the middle that darkens towards the edges and the back
 // with some patchiness, is baked into FLOOR_BANDS copies of the sand texture at different
-// brightnesses, and each cell takes the one nearest its own (a submesh per band).
+// brightnesses, and each pair of cells takes the one nearest its own (a submesh per band).
 
-#define FLOOR_COLUMNS 12    // x from -9 to 9, the walls' inner faces
+#define FLOOR_COLUMNS 12    // x from -9 to 9, the walls' inner faces; even, for the pairs
 #define FLOOR_ROWS 11       // z from 4.5, behind the camera, to -12, the back wall's face
 #define FLOOR_ROWS_BEHIND 1 // the rows nearer than z = 3, the side walls' near ends
 #define FLOOR_CELL SCENE_FIXED(1.5f)
@@ -333,15 +336,17 @@ static void floor_initialize(sr_allocator_t allocator)
         }
     }
 
-    // Each cell's band: the nearest to the average of its corners' brightness.
+    // Each pair of cells' band: the nearest to the average of the two cells' corners'
+    // brightness.
     uint8_t band[FLOOR_ROWS][FLOOR_COLUMNS];
     for (int32_t row = 0; row < FLOOR_ROWS; ++row)
     {
-        for (int32_t column = 0; column < FLOOR_COLUMNS; ++column)
+        for (int32_t column = 0; column < FLOOR_COLUMNS; column += 2)
         {
             // Counted from z = 3, so that the rows behind it don't move the others' bands.
             const int32_t r = row - FLOOR_ROWS_BEHIND;
-            const int32_t brightness = (floor_brightness(column, r) + floor_brightness(column + 1, r) + floor_brightness(column, r + 1) + floor_brightness(column + 1, r + 1)) / 4;
+            const int32_t brightness = (floor_brightness(column, r) + 2 * floor_brightness(column + 1, r) + floor_brightness(column + 2, r)
+                + floor_brightness(column, r + 1) + 2 * floor_brightness(column + 1, r + 1) + floor_brightness(column + 2, r + 1)) / 8;
             uint32_t best = 0;
             for (uint32_t b = 1; b < FLOOR_BANDS; ++b)
             {
@@ -349,7 +354,8 @@ static void floor_initialize(sr_allocator_t allocator)
                 const int32_t d_best = floor_band_brightness[best] - brightness;
                 if ((d < 0 ? -d : d) < (d_best < 0 ? -d_best : d_best)) { best = b; }
             }
-            band[row][column] = best;
+            band[row][column] = (uint8_t)best;
+            band[row][column + 1] = (uint8_t)best;
         }
     }
 
@@ -377,7 +383,7 @@ static void floor_initialize(sr_allocator_t allocator)
                 if (band[row][column] != b) { continue; }
                 int32_t end = column + 1;
                 while (end < FLOOR_COLUMNS && band[row][end] == b) { ++end; }
-                for (int32_t c = column; c <= end; c += end - column)
+                for (int32_t c = column; c <= end; c += 2)
                 {
                     // The far vertex first: (near - far) x (next far - far) points up.
                     for (int32_t k = 1; k >= 0; --k)
@@ -391,7 +397,7 @@ static void floor_initialize(sr_allocator_t allocator)
                         ++v;
                     }
                 }
-                *length++ = 4;
+                *length++ = (uint16_t)(end - column + 2);
                 column = end - 1;
             }
         }
@@ -609,32 +615,33 @@ static void scene_add_placed(const sr_3d_mesh_t* mesh, const scene_placement_t* 
 
 // Walls: stretched boxes 6 high and 1 thick, standing on the floor. The back wall runs the
 // full width, x from -10 to 10, and the side walls stand in front of its ends, z from -12
-// to 0, which closes the corners. They have no depth, so they are in painter's order:
-// where two boxes meet, the side face of the one further from the middle of the view lies
-// just behind its neighbour's front face, and has to be drawn first. So the back wall goes
-// from the outside in, then the side walls, which cover its ends, from far to near. Each
-// wall has its own texture, lit for the way it faces.
+// to 0, which closes the corners. Neighbouring boxes reach a fiftieth of a unit into each
+// other, as edges that only meet leave cracks once the camera turns. They have no depth, so
+// they are in painter's order: where two boxes meet, the side face of the one further from
+// the middle of the view lies just behind its neighbour's front face, and has to be drawn
+// first. So the back wall goes from the outside in, then the side walls, which cover its
+// ends, from far to near. Each wall has its own texture, lit for the way it faces.
 static const scene_placement_t scene_back_wall[] = {
-    { S(-8.3333f), S(3.0f), S(-12.5f), 0, S(1.6667f), S(3.0f), S(0.5f) },
-    { S( 8.3333f), S(3.0f), S(-12.5f), 0, S(1.6667f), S(3.0f), S(0.5f) },
-    { S(-5.0f),    S(3.0f), S(-12.5f), 0, S(1.6667f), S(3.0f), S(0.5f) },
-    { S( 5.0f),    S(3.0f), S(-12.5f), 0, S(1.6667f), S(3.0f), S(0.5f) },
-    { S(-1.6667f), S(3.0f), S(-12.5f), 0, S(1.6667f), S(3.0f), S(0.5f) },
-    { S( 1.6667f), S(3.0f), S(-12.5f), 0, S(1.6667f), S(3.0f), S(0.5f) },
+    { S(-8.3333f), S(3.0f), S(-12.5f), 0, S(1.6875f), S(3.0f), S(0.5f) },
+    { S( 8.3333f), S(3.0f), S(-12.5f), 0, S(1.6875f), S(3.0f), S(0.5f) },
+    { S(-5.0f),    S(3.0f), S(-12.5f), 0, S(1.6875f), S(3.0f), S(0.5f) },
+    { S( 5.0f),    S(3.0f), S(-12.5f), 0, S(1.6875f), S(3.0f), S(0.5f) },
+    { S(-1.6667f), S(3.0f), S(-12.5f), 0, S(1.6875f), S(3.0f), S(0.5f) },
+    { S( 1.6667f), S(3.0f), S(-12.5f), 0, S(1.6875f), S(3.0f), S(0.5f) },
 };
 
 static const scene_placement_t scene_left_wall[] = {
-    { S(-9.5f), S(3.0f), S(-10.5f), 0, S(0.5f), S(3.0f), S(1.5f) },
-    { S(-9.5f), S(3.0f), S( -7.5f), 0, S(0.5f), S(3.0f), S(1.5f) },
-    { S(-9.5f), S(3.0f), S( -4.5f), 0, S(0.5f), S(3.0f), S(1.5f) },
-    { S(-9.5f), S(3.0f), S( -1.5f), 0, S(0.5f), S(3.0f), S(1.5f) },
+    { S(-9.5f), S(3.0f), S(-10.5f), 0, S(0.5f), S(3.0f), S(1.52f) },
+    { S(-9.5f), S(3.0f), S( -7.5f), 0, S(0.5f), S(3.0f), S(1.52f) },
+    { S(-9.5f), S(3.0f), S( -4.5f), 0, S(0.5f), S(3.0f), S(1.52f) },
+    { S(-9.5f), S(3.0f), S( -1.5f), 0, S(0.5f), S(3.0f), S(1.52f) },
 };
 
 static const scene_placement_t scene_right_wall[] = {
-    { S( 9.5f), S(3.0f), S(-10.5f), 0, S(0.5f), S(3.0f), S(1.5f) },
-    { S( 9.5f), S(3.0f), S( -7.5f), 0, S(0.5f), S(3.0f), S(1.5f) },
-    { S( 9.5f), S(3.0f), S( -4.5f), 0, S(0.5f), S(3.0f), S(1.5f) },
-    { S( 9.5f), S(3.0f), S( -1.5f), 0, S(0.5f), S(3.0f), S(1.5f) },
+    { S( 9.5f), S(3.0f), S(-10.5f), 0, S(0.5f), S(3.0f), S(1.52f) },
+    { S( 9.5f), S(3.0f), S( -7.5f), 0, S(0.5f), S(3.0f), S(1.52f) },
+    { S( 9.5f), S(3.0f), S( -4.5f), 0, S(0.5f), S(3.0f), S(1.52f) },
+    { S( 9.5f), S(3.0f), S( -1.5f), 0, S(0.5f), S(3.0f), S(1.52f) },
 };
 
 static const scene_placement_t scene_pillars[] = {
@@ -753,20 +760,24 @@ void test_3d_scene_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixe
         bush_mesh(&bush, &bush_submesh, &leaves);
     }
 
-    // The camera: behind and above the player, looking down at 15 degrees. Panning moves it
-    // sideways and up and down, by about a pixel per pixel at the player. It is placed in the
-    // world like any object.
+    // The camera: behind and above the player, 2.3 up and 4 back, looking down at 15 degrees
+    // at a point 4 ahead. It drifts a unit to either side once per turn of the player, still
+    // looking at that point, and bobs 0.4 up and down with it. Panning moves it and the point
+    // sideways and up and down, by about a pixel per pixel at the player.
     const sr_fixed_t units_per_pixel = SR_FIXED_DIV(SCENE_FIXED(2.0f), camera.half_height);
-    sr_fixed_t camera_x = -SR_FIXED_MUL(ox, units_per_pixel);
-    sr_fixed_t camera_y = SCENE_FIXED(2.3f) + SR_FIXED_MUL(oy, units_per_pixel);
-    // It stays within 4 units of the middle and from 0.5 to 9 units up. There the room and the
-    // sky cover the screen: further to the side it would see past the side walls' near ends.
-    // Low down, the floor runs on under it and is clipped against the near plane.
-    if (camera_x < SCENE_FIXED(-4.0f)) { camera_x = SCENE_FIXED(-4.0f); } else if (camera_x > SCENE_FIXED(4.0f)) { camera_x = SCENE_FIXED(4.0f); }
-    if (camera_y < SCENE_FIXED(0.5f)) { camera_y = SCENE_FIXED(0.5f); } else if (camera_y > SCENE_FIXED(9.0f)) { camera_y = SCENE_FIXED(9.0f); }
-    sr_3d_placement_t place = { { camera_x, camera_y, SCENE_FIXED(4.0f) }, { 0, 0, 0, 0 }, { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } };
-    sr_3d_quaternion_rotation(&place.rotation, SR_INT32_TO_FIXED(-15), SR_FIXED_1, 0, 0);
-    sr_3d_transform_from_placement(&camera.transform, &place);
+    sr_fixed_t pan_x = -SR_FIXED_MUL(ox, units_per_pixel);
+    sr_fixed_t pan_y = SCENE_FIXED(2.3f) + SR_FIXED_MUL(oy, units_per_pixel);
+    // Within these the room and the sky cover the screen at every angle, on screens up to
+    // 536x240's shape: further to the side, turned, it would see past the side walls' near
+    // ends, and higher up over the sky. Low down, the floor runs on under it and is clipped
+    // against the near plane.
+    if (pan_x < SCENE_FIXED(-1.5f)) { pan_x = SCENE_FIXED(-1.5f); } else if (pan_x > SCENE_FIXED(1.5f)) { pan_x = SCENE_FIXED(1.5f); }
+    if (pan_y < SCENE_FIXED(0.9f)) { pan_y = SCENE_FIXED(0.9f); } else if (pan_y > SCENE_FIXED(7.5f)) { pan_y = SCENE_FIXED(7.5f); }
+    const sr_fixed_t bob = SR_FIXED_MUL(SCENE_FIXED(0.4f), cosa);
+    const sr_fixed_t eye[3] = { pan_x + sina, pan_y + bob, SCENE_FIXED(4.0f) };
+    const sr_fixed_t target[3] = { pan_x, pan_y + bob - SCENE_FIXED(1.0718f), 0 };
+    const sr_fixed_t up[3] = { 0, SR_FIXED_1, 0 };
+    sr_3d_transform_look_at(&camera.transform, eye, target, up);
 
     // Sunlight from above, to the left and in front: turned 48.5 degrees to the left of +z,
     // then 53 up.

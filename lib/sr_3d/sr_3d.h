@@ -654,6 +654,18 @@ typedef struct
 void sr_3d_transform_from_placement(sr_3d_transform_t* transform, const sr_3d_placement_t* placement);
 
 /**
+ *  Sets a transform to place something that looks down its -z, as a camera does, at eye and
+ *  looking at target, with its +y as near to up as it can be, as gluLookAt() places a camera. A
+ *  light shines down its -z too, so it aims a light the same way. The transform is a rotation
+ *  and the translation eye, with no scale.
+ *  @param transform    the transform.
+ *  @param eye          where it is, 3 entries.
+ *  @param target       what it looks at, 3 entries, not eye.
+ *  @param up           which way is up, 3 entries of any length but 0, not along target - eye.
+ */
+void sr_3d_transform_look_at(sr_3d_transform_t* transform, const sr_fixed_t* eye, const sr_fixed_t* target, const sr_fixed_t* up);
+
+/**
  *  Sets up a perspective projection, as gluPerspective() does. What the camera sees depends on
  *  fovy and aspect alone, as nothing is clipped against the far plane.
  *  @param projection   the projection to set up.
@@ -2301,6 +2313,49 @@ void sr_3d_transform_from_placement(sr_3d_transform_t* transform, const sr_3d_pl
     transform->t[0] = placement->position[0];
     transform->t[1] = placement->position[1];
     transform->t[2] = placement->position[2];
+}
+
+// a x b for unit vectors in 2.30 (a quaternion's x, y and z), in 2.30.
+static void sr_3d_cross_unit(sr_3d_quaternion_t* result, const sr_3d_quaternion_t* a, const sr_3d_quaternion_t* b)
+{
+    result->x = sr_3d_quaternion_round((int64_t)a->y * b->z - (int64_t)a->z * b->y);
+    result->y = sr_3d_quaternion_round((int64_t)a->z * b->x - (int64_t)a->x * b->z);
+    result->z = sr_3d_quaternion_round((int64_t)a->x * b->y - (int64_t)a->y * b->x);
+    result->w = 0;
+}
+
+// A 2.30 value to sr_fixed_t, rounded.
+static inline sr_fixed_t sr_3d_unit_to_fixed(int32_t v)
+{
+    const int32_t shift = SR_3D_QUATERNION_SHIFT - SR_FIXED_SHIFT;
+    return (v + ((int32_t)1 << (shift - 1))) >> shift;
+}
+
+void sr_3d_transform_look_at(sr_3d_transform_t* transform, const sr_fixed_t* eye, const sr_fixed_t* target, const sr_fixed_t* up)
+{
+    assert(transform != NULL);
+    assert(eye != NULL);
+    assert(target != NULL);
+    assert(up != NULL);
+    assert(eye[0] != target[0] || eye[1] != target[1] || eye[2] != target[2]);
+
+    // Its axes, each brought to unit length in 2.30 (as a quaternion with w 0, which takes any
+    // length): back (+z) from target to eye, right (+x) at right angles to up and back, and
+    // its own up (+y) at right angles to both, which needs no normalising.
+    sr_3d_quaternion_t back, up_hint, right, own_up;
+    sr_3d_quaternion_unit(&back, eye[0] - target[0], eye[1] - target[1], eye[2] - target[2], 0);
+    sr_3d_quaternion_unit(&up_hint, up[0], up[1], up[2], 0);
+    sr_3d_cross_unit(&right, &up_hint, &back);
+    assert(right.x != 0 || right.y != 0 || right.z != 0);
+    sr_3d_quaternion_unit(&right, right.x, right.y, right.z, 0);
+    sr_3d_cross_unit(&own_up, &back, &right);
+    sr_fixed_t (*m)[3] = transform->m;
+    m[0][0] = sr_3d_unit_to_fixed(right.x); m[0][1] = sr_3d_unit_to_fixed(own_up.x); m[0][2] = sr_3d_unit_to_fixed(back.x);
+    m[1][0] = sr_3d_unit_to_fixed(right.y); m[1][1] = sr_3d_unit_to_fixed(own_up.y); m[1][2] = sr_3d_unit_to_fixed(back.y);
+    m[2][0] = sr_3d_unit_to_fixed(right.z); m[2][1] = sr_3d_unit_to_fixed(own_up.z); m[2][2] = sr_3d_unit_to_fixed(back.z);
+    transform->t[0] = eye[0];
+    transform->t[1] = eye[1];
+    transform->t[2] = eye[2];
 }
 
 // A bounding box's centre and extent along one axis from the positions' minimum and maximum
