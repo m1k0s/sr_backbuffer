@@ -62,3 +62,10 @@ pixels drawn, which a minor version may change.
 - `tools/check`: the regression tests and coverage: what to do when a test fails is in its
   [README](tools/check/README.md).
 - `external`: vendored Nuklear 4.13.4.
+
+## Credits
+
+- `apps/content/meshes/character_male_g.h`: character-male-g from
+  [Mini Characters](https://kenney.nl/assets/mini-characters) 2.0 by Kenney
+  ([www.kenney.nl](https://www.kenney.nl)), CC0 1.0
+  ([licence](apps/content/meshes/kenney_mini_characters_license.txt)).
