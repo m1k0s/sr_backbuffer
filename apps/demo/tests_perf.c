@@ -1265,6 +1265,15 @@ void test_perf(sr_display_t* display, sr_backbuffer_t* bitmap, sr_backbuffer_t* 
     perf_run(backbuffer, "sr_fill_rect_multi alpha", &perf_op_fill_rect_multi_color, PERF_SHAPES);
     perf_corner_colors(false, 0xff);
     perf_run(backbuffer, "sr_fill_rect_multi 4-color", &perf_op_fill_rect_multi_color, PERF_SHAPES);
+    // Planar gradients to white, which take channels past the top that dithering can reach
+    // unclamped.
+    perf_corner_colors(true, 0xff);
+    for (uint32_t i = 0; i < PERF_SHAPES; ++i)
+    {
+        perf_argb[i][1] = 0xffffffffu;
+        perf_argb[i][3] = 0xffffffffu;
+    }
+    perf_run(backbuffer, "sr_fill_rect_multi to white", &perf_op_fill_rect_multi_color, PERF_SHAPES);
 
     perf_seed = 40; perf_polygons(backbuffer, 5, 2, 40, false);
     perf_run(backbuffer, "sr_fill_polygon star 40", &perf_op_fill_polygon, PERF_SHAPES);

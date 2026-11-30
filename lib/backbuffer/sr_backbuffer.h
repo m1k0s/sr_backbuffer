@@ -2557,6 +2557,15 @@ static inline bool sr_dither_span_within(sr_fixed_t start, sr_fixed_t step, int3
     return start >= 0 && start <= SR_DITHER_COLOR_MAX && end >= 0 && end <= SR_DITHER_COLOR_MAX;
 }
 
+// Whether a channel that starts at start and steps by step (wrapping, as the scanline steps
+// it) stays at 0 or more over count pixels. It does if both ends are within 0 to INT32_MAX,
+// worked out without wrapping: then nothing in between wraps either.
+static inline bool sr_dither_span_nonnegative(sr_fixed_t start, sr_fixed_t step, int32_t count)
+{
+    const int64_t end = (int64_t)start + (int64_t)(count - 1) * step;
+    return start >= 0 && end >= 0 && end <= INT32_MAX;
+}
+
 // sr_pack_pixel_fixed_blend_premult_alpha with offset (one of sr_dither_offsets) added to
 // the colour's red and blue, and shifted down by SR_DITHER_GREEN_SHIFT to its green, before
 // the blend is truncated, and the sum clamped: an offset can take a channel at its top past
@@ -2585,19 +2594,30 @@ static inline sr_pixel_t sr_pack_pixel_fixed_blend_premult_alpha_dither(sr_fixed
 }
 
 // A pixel of a dithered span: r, g and b with offset (one of sr_dither_offsets) added to red
-// and blue, and shifted down by SR_DITHER_GREEN_SHIFT to green, truncated. clamp false for
-// channels known to be within 0 to SR_DITHER_COLOR_MAX, which need no clamping, offset or not;
-// with clamp, sr_pack_pixel_fixed clamps after the offset, which takes a channel offset past
-// its top back to it.
-static SR_ALWAYS_INLINE sr_pixel_t sr_pack_pixel_fixed_dither(sr_fixed_t r, sr_fixed_t g, sr_fixed_t b, sr_fixed_t offset, bool clamp)
+// and blue, and shifted down by SR_DITHER_GREEN_SHIFT to green, truncated. Neither clamp for
+// channels known to be within 0 to SR_DITHER_COLOR_MAX, which need no clamping, offset or not.
+// clamp_high alone for channels known to be at 0 or more: each sum is clamped to at most 255,
+// which takes a channel offset past its top back to it. clamp_low with it for any channels:
+// sr_pack_pixel_fixed clamps the sums to 0 to 255.
+static SR_ALWAYS_INLINE sr_pixel_t sr_pack_pixel_fixed_dither(sr_fixed_t r, sr_fixed_t g, sr_fixed_t b, sr_fixed_t offset, bool clamp_high, bool clamp_low)
 {
-    if (clamp)
+    if (clamp_low)
     {
         return sr_pack_pixel_fixed(r + offset, g + (offset >> SR_DITHER_GREEN_SHIFT), b + offset);
     }
-    const uint32_t R = (uint32_t)(r + offset) >> (SR_FIXED_SHIFT + 8 - sr_pixel_size_r);
-    const uint32_t G = (uint32_t)(g + (offset >> SR_DITHER_GREEN_SHIFT)) >> (SR_FIXED_SHIFT + 8 - sr_pixel_size_g);
-    const uint32_t B = (uint32_t)(b + offset) >> (SR_FIXED_SHIFT + 8 - sr_pixel_size_b);
+    uint32_t R = (uint32_t)(r + offset);
+    uint32_t G = (uint32_t)(g + (offset >> SR_DITHER_GREEN_SHIFT));
+    uint32_t B = (uint32_t)(b + offset);
+    if (clamp_high)
+    {
+        // One limit for every channel, held in a single register.
+        R = R > (uint32_t)SR_FIXED_255 ? (uint32_t)SR_FIXED_255 : R;
+        G = G > (uint32_t)SR_FIXED_255 ? (uint32_t)SR_FIXED_255 : G;
+        B = B > (uint32_t)SR_FIXED_255 ? (uint32_t)SR_FIXED_255 : B;
+    }
+    R >>= SR_FIXED_SHIFT + 8 - sr_pixel_size_r;
+    G >>= SR_FIXED_SHIFT + 8 - sr_pixel_size_g;
+    B >>= SR_FIXED_SHIFT + 8 - sr_pixel_size_b;
     return SR_PIXEL_FIX_BYTE_ORDER((sr_pixel_t)((R << sr_pixel_shift_r) | (G << sr_pixel_shift_g) | (B << sr_pixel_shift_b)));
 }
 
@@ -2670,6 +2690,28 @@ void sr_interpolate_scanline_RGBA_premult(sr_backbuffer_t* backbuffer, int32_t x
     }
 }
 
+// The dithered spans of sr_interpolate_scanline_RGB that leave 0 to SR_DITHER_COLOR_MAX and so
+// need clamping (most of a gradient to white, few of any other). Out of line, so that its
+// loops leave the unclamped ones' code as it was.
+static SR_NOINLINE void sr_interpolate_scanline_RGB_dither_clamped(sr_pixel_t* dst, int32_t x, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, const sr_fixed_t* row)
+{
+    sr_fixed_t a_[] = { a[0], a[1], a[2] };
+    // Past the top somewhere, but never below 0: the clamp to 255 alone, with one limit for
+    // every channel.
+    if (sr_dither_span_nonnegative(a_[0], a_step[0], width) && sr_dither_span_nonnegative(a_[1], a_step[1], width) && sr_dither_span_nonnegative(a_[2], a_step[2], width))
+    {
+        #define SR_DITHER_PIXEL(offset) \
+            do { *dst++ = sr_pack_pixel_fixed_dither(a_[0], a_[1], a_[2], offset, true, false); sr_attributes_step3(n, a_, a_step); } while (false)
+        SR_DITHER_SPAN(x, width, row, SR_DITHER_PIXEL);
+        #undef SR_DITHER_PIXEL
+        return;
+    }
+    #define SR_DITHER_PIXEL(offset) \
+        do { *dst++ = sr_pack_pixel_fixed_dither(a_[0], a_[1], a_[2], offset, true, true); sr_attributes_step3(n, a_, a_step); } while (false)
+    SR_DITHER_SPAN(x, width, row, SR_DITHER_PIXEL);
+    #undef SR_DITHER_PIXEL
+}
+
 void sr_interpolate_scanline_RGB(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
 {
     assert(backbuffer != NULL);
@@ -2711,15 +2753,12 @@ void sr_interpolate_scanline_RGB(sr_backbuffer_t* backbuffer, int32_t x, int32_t
         if (sr_dither_span_within(a_[0], a_step[0], width) && sr_dither_span_within(a_[1], a_step[1], width) && sr_dither_span_within(a_[2], a_step[2], width))
         {
             #define SR_DITHER_PIXEL(offset) \
-                do { *dst++ = sr_pack_pixel_fixed_dither(a_[0], a_[1], a_[2], offset, false); sr_attributes_step3(n, a_, a_step); } while (false)
+                do { *dst++ = sr_pack_pixel_fixed_dither(a_[0], a_[1], a_[2], offset, false, false); sr_attributes_step3(n, a_, a_step); } while (false)
             SR_DITHER_SPAN(x, width, row, SR_DITHER_PIXEL);
             #undef SR_DITHER_PIXEL
             return;
         }
-        #define SR_DITHER_PIXEL(offset) \
-            do { *dst++ = sr_pack_pixel_fixed_dither(a_[0], a_[1], a_[2], offset, true); sr_attributes_step3(n, a_, a_step); } while (false)
-        SR_DITHER_SPAN(x, width, row, SR_DITHER_PIXEL);
-        #undef SR_DITHER_PIXEL
+        sr_interpolate_scanline_RGB_dither_clamped(dst, x, width, n, a_, a_step, row);
         return;
     }
 
