@@ -386,8 +386,9 @@ sr_blit_bitmap_lsb branch 7 0 0
 sr_blit_bitmap_lsb branch 8 0 0
 sr_blit_bitmap_msb branch 6 0 0
 sr_blit_bitmap_msb branch 6 0 0
-sr_blit_pixmap loop 8 0 0
-sr_blit_pixmap branch 43 0 0
+sr_blit_pixmap loop 6 0 0
+sr_blit_pixmap loop 14 0 0
+sr_blit_pixmap branch 6 0 0
 sr_clear loop 2 0 0
 sr_draw_aa_line branch 102 7 0
 sr_draw_aa_line branch 133 17 0
@@ -430,6 +431,7 @@ sr_interpolate_scanline_RGB_dither_clamped branch 98 26 0
 sr_interpolate_scanline_RGB_dither_clamped branch 25 0 0
 sr_interpolate_scanline_UV_bitmap_lsb branch 78 8 0
 sr_interpolate_scanline_UV_bitmap_msb branch 110 8 0
-sr_interpolate_scanline_UV_pixmap branch 62 0 0
+sr_interpolate_scanline_UV_pixmap branch 27 0 0
+sr_interpolate_scanline_UV_pixmap branch 8 0 0
 sr_interpolate_scanline_color loop 2 0 0
 sr_text_draw_run branch 92 20 1

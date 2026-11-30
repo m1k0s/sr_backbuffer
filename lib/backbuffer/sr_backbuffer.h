@@ -6355,6 +6355,7 @@ static void sr_interpolate_scanline_UV_bitmap_lsb(sr_backbuffer_t* backbuffer, i
     uint32_t src_block_mask;
 
     sr_pixel_t* dst = (sr_pixel_t*)buffer;
+    // A Duff's device: unrolled by four instead, this kept more on the stack and drew slower.
     int32_t count = (width + 7) >> 3;
 
     switch (width & 7)
@@ -6405,6 +6406,7 @@ static void sr_interpolate_scanline_UV_bitmap_msb(sr_backbuffer_t* backbuffer, i
     uint32_t src_block_mask;
 
     sr_pixel_t* dst = (sr_pixel_t*)buffer;
+    // A Duff's device: unrolled by four instead, this kept more on the stack and drew slower.
     int32_t count = (width + 7) >> 3;
 
     switch (width & 7)
@@ -6453,18 +6455,19 @@ static void sr_interpolate_scanline_UV_pixmap(sr_backbuffer_t* backbuffer, int32
 
     sr_pixel_t* dst = (sr_pixel_t*)buffer;
     sr_pixel_t src_pixel;
-    int32_t count = (width + 7) >> 3;
 
-    switch (width & 7)
+    // Four pixels a pass, then the rest. Unrolled this way GCC can still make it a zero-overhead
+    // loop, which a Duff's device never gets.
+    for (int32_t i = 0; i < width >> 2; ++i)
     {
-        case 0: do { src_pixel = p[SR_FIXED_TO_INT32(sx)]; if (color != src_pixel) { *dst = src_pixel; } ++dst; sx += sx_step;
-        case 7:      src_pixel = p[SR_FIXED_TO_INT32(sx)]; if (color != src_pixel) { *dst = src_pixel; } ++dst; sx += sx_step;
-        case 6:      src_pixel = p[SR_FIXED_TO_INT32(sx)]; if (color != src_pixel) { *dst = src_pixel; } ++dst; sx += sx_step;
-        case 5:      src_pixel = p[SR_FIXED_TO_INT32(sx)]; if (color != src_pixel) { *dst = src_pixel; } ++dst; sx += sx_step;
-        case 4:      src_pixel = p[SR_FIXED_TO_INT32(sx)]; if (color != src_pixel) { *dst = src_pixel; } ++dst; sx += sx_step;
-        case 3:      src_pixel = p[SR_FIXED_TO_INT32(sx)]; if (color != src_pixel) { *dst = src_pixel; } ++dst; sx += sx_step;
-        case 2:      src_pixel = p[SR_FIXED_TO_INT32(sx)]; if (color != src_pixel) { *dst = src_pixel; } ++dst; sx += sx_step;
-        case 1:      src_pixel = p[SR_FIXED_TO_INT32(sx)]; if (color != src_pixel) { *dst = src_pixel; } ++dst; sx += sx_step; } while (--count > 0);
+        src_pixel = p[SR_FIXED_TO_INT32(sx)]; if (color != src_pixel) { *dst = src_pixel; } ++dst; sx += sx_step;
+        src_pixel = p[SR_FIXED_TO_INT32(sx)]; if (color != src_pixel) { *dst = src_pixel; } ++dst; sx += sx_step;
+        src_pixel = p[SR_FIXED_TO_INT32(sx)]; if (color != src_pixel) { *dst = src_pixel; } ++dst; sx += sx_step;
+        src_pixel = p[SR_FIXED_TO_INT32(sx)]; if (color != src_pixel) { *dst = src_pixel; } ++dst; sx += sx_step;
+    }
+    for (int32_t i = 0; i < (width & 3); ++i)
+    {
+        src_pixel = p[SR_FIXED_TO_INT32(sx)]; if (color != src_pixel) { *dst = src_pixel; } ++dst; sx += sx_step;
     }
 }
 
@@ -6552,17 +6555,18 @@ static inline void sr_blit_line_noclip(sr_pixel_t* dst, int32_t dst_w, sr_pixel_
     assert(dst_w > 0);
 
     sr_pixel_t src_pixel;
-    int32_t n = (dst_w + 7) >> 3;
-    switch (dst_w & 7)
+    // Four pixels a pass, then the rest. Unrolled this way GCC can still make it a zero-overhead
+    // loop, which a Duff's device never gets.
+    for (int32_t i = 0; i < dst_w >> 2; ++i)
     {
-        case 0: do { src_pixel = *src++; if (color != src_pixel) { *dst = src_pixel; } ++dst;
-        case 7:      src_pixel = *src++; if (color != src_pixel) { *dst = src_pixel; } ++dst;
-        case 6:      src_pixel = *src++; if (color != src_pixel) { *dst = src_pixel; } ++dst;
-        case 5:      src_pixel = *src++; if (color != src_pixel) { *dst = src_pixel; } ++dst;
-        case 4:      src_pixel = *src++; if (color != src_pixel) { *dst = src_pixel; } ++dst;
-        case 3:      src_pixel = *src++; if (color != src_pixel) { *dst = src_pixel; } ++dst;
-        case 2:      src_pixel = *src++; if (color != src_pixel) { *dst = src_pixel; } ++dst;
-        case 1:      src_pixel = *src++; if (color != src_pixel) { *dst = src_pixel; } ++dst; } while (--n > 0);
+        src_pixel = *src++; if (color != src_pixel) { *dst = src_pixel; } ++dst;
+        src_pixel = *src++; if (color != src_pixel) { *dst = src_pixel; } ++dst;
+        src_pixel = *src++; if (color != src_pixel) { *dst = src_pixel; } ++dst;
+        src_pixel = *src++; if (color != src_pixel) { *dst = src_pixel; } ++dst;
+    }
+    for (int32_t i = 0; i < (dst_w & 3); ++i)
+    {
+        src_pixel = *src++; if (color != src_pixel) { *dst = src_pixel; } ++dst;
     }
 }
 

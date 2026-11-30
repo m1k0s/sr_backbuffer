@@ -65,9 +65,9 @@ slower, and neither more hot code in IRAM nor the scene's data in internal RAM w
   meant.
   Disassemble with the compiler's own toolchain (`toolchain-xtensa-esp-elf`), not an older one
   left in `~/.platformio/packages`.
-- Prefer plain counted loops in per-pixel code: GCC makes them zero-overhead loops, which a
-  Duff's device, entered in the middle, never gets. A body that stores conditionally (the
-  colour-keyed blits) gets none either way, and there a Duff's device measured faster.
+- Prefer plain counted loops in per-pixel code: GCC makes them zero-overhead loops, even with a
+  conditional store inside, which a Duff's device, entered in the middle, never gets. Only the
+  bitmap scanlines keep one: unrolled by four, they spilled more and measured slower.
 - A new loop in a scanline function can change how GCC compiles its other loops, even where
   the new one never runs in that build (a pixel format's dead branch): extra stack accesses cost
   1 to 2%. A rare path goes in an `SR_NOINLINE` function of its own, with its colours copied to
