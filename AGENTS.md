@@ -129,10 +129,10 @@ Shared code never includes platform headers (`<Cocoa/Cocoa.h>`, `<X11/Xlib.h>`, 
 
 - C99 for the library and tests; `app.cpp` and `main_esp32.cpp` are C++ (C++14 in Xcode),
   `main_macos.m` Objective-C. Public headers wrap declarations in `extern "C"`. Nuklear's demo
-  doesn't build as C++, so `demo.c` is its own C file and `tests_nuklear.h` only declares
-  `demo()`.
+  isn't C++: `demo.c` is C and `tests_nuklear.h` only declares `demo()`.
 - 4-space indent, LF, UTF-8, trailing newline (`.editorconfig`; batch files are CRLF). Allman
-  braces. `snake_case`; library symbols `sr_`/`SR_`, types end in `_t`.
+  braces. `snake_case`; library symbols `sr_`/`SR_`, types end in `_t`. Names are US English
+  (`color`, `center`), comments UK (`colour`, `centre`).
 - Single headers: `#define X_IMPLEMENTATION` in **exactly one** file (`sr_backbuffer_implementation.c`,
   `sr_3d_implementation.c`, `fonts.c`). A second definition is a recurring bug.
 - Fixed-width types and `bool`, never plain `short`, `int`, `long` or `unsigned` (`long` is 32
