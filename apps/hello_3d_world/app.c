@@ -120,16 +120,16 @@ void app_init(sr_display_t* app_display)
     sr_3d_transform_identity(&camera.transform);
     sr_3d_transform_translate(&camera.transform, 0, 0, SR_INT32_TO_FIXED(7));
 
-    // A white light from above, to the right and in front.
+    // A white light from above, to the right and in front. It shines down its -z as a camera
+    // looks, so it is aimed as one would be: placed there, looking at the cube. Only its
+    // direction matters, not how far away it is.
     light.color.r = SR_FIXED_1;
     light.color.g = SR_FIXED_1;
     light.color.b = SR_FIXED_1;
-    sr_fixed_t sina;
-    sr_fixed_t cosa;
-    sr_3d_transform_identity(&light.transform);
-    sr_maths_trig(SR_INT32_TO_FIXED(30), &sina, &cosa);
-    sr_3d_transform_rotate_y(&light.transform, sina, cosa);
-    sr_3d_transform_rotate_x(&light.transform, -sina, cosa);
+    const sr_fixed_t light_position[3] = { SR_INT32_TO_FIXED(2), SR_INT32_TO_FIXED(2), SR_INT32_TO_FIXED(3) };
+    const sr_fixed_t cube_centre[3] = { 0, 0, 0 };
+    const sr_fixed_t up[3] = { 0, SR_FIXED_1, 0 };
+    sr_3d_transform_look_at(&light.transform, light_position, cube_centre, up);
 
     // The cube is tipped 25 degrees towards the camera.
     sr_maths_trig(SR_INT32_TO_FIXED(25), &tilt_sin, &tilt_cos);
