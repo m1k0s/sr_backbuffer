@@ -8,6 +8,11 @@ to the pixels drawn is listed under Changed.
 
 ## [Unreleased]
 
+### Added
+
+- `SR_MAY_ALIAS` in `sr_backbuffer.h`, beside the other compiler shims (`SR_NOINLINE`): GCC's
+  and clang's `may_alias`, nothing on MSVC. Define it to spell it for another compiler.
+
 ## [0.9.0] - 2026-11-30
 
 The first versioned release. Earlier history is in git.

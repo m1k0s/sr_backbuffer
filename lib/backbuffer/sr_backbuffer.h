@@ -229,6 +229,20 @@ extern "C" {
 #endif
 
 /**
+ *  @def SR_MAY_ALIAS
+ *  Lets a type's stores reach memory of any other type, as a char's do: may_alias. MSVC, which
+ *  doesn't assume that types don't alias, needs nothing. Define it to spell it for another
+ *  compiler.
+ */
+#ifndef SR_MAY_ALIAS
+#if defined(__GNUC__) || defined(__clang__)
+#define SR_MAY_ALIAS __attribute__((may_alias))
+#else
+#define SR_MAY_ALIAS
+#endif
+#endif
+
+/**
  *  @def SR_CLZ32(x)
  *  Counts a 32-bit value's leading zero bits: __builtin_clz, or MSVC's _BitScanReverse.
  *  @param x    the value (uint32_t), not 0.
@@ -2788,6 +2802,34 @@ void sr_interpolate_scanline_RGB(sr_backbuffer_t* backbuffer, int32_t x, int32_t
 #undef SR_DITHER_SPAN
 #undef SR_DITHER_SPAN_GROUPED
 
+// Fills width pixels from dst with one colour. 16-bit pixels go two to a 32-bit store from the
+// first 4-byte boundary on (the Xtensa can't store 32 bits unaligned).
+static inline void sr_fill_span(sr_pixel_t* dst, uint32_t width, sr_pixel_t color)
+{
+    assert(dst != NULL);
+    if (sizeof(sr_pixel_t) == 2 && width >= 4)
+    {
+        typedef uint32_t SR_MAY_ALIAS sr_pixel_pair_t;
+        if (((uintptr_t)dst & 2) != 0)
+        {
+            *dst++ = color;
+            --width;
+        }
+        sr_pixel_pair_t pair = (uint32_t)color * 0x10001u;
+        sr_pixel_pair_t* pairs = (sr_pixel_pair_t*)(void*)dst;
+        for (uint32_t i = 0; i < width >> 1; ++i)
+        {
+            pairs[i] = pair;
+        }
+        dst += width & ~1u;
+        width &= 1;
+    }
+    for (uint32_t i = 0; i < width; ++i)
+    {
+        dst[i] = color;
+    }
+}
+
 void sr_interpolate_scanline_color(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
 {
     assert(backbuffer != NULL);
@@ -2801,12 +2843,7 @@ void sr_interpolate_scanline_color(sr_backbuffer_t* backbuffer, int32_t x, int32
     uint8_t* buffer = sr_backbuffer_row(backbuffer, y);
     buffer += sizeof(sr_pixel_t) * x;
 
-    sr_pixel_t* dst = (sr_pixel_t*)buffer;
-
-    for (int32_t i = 0; i < width; ++i)
-    {
-        *dst++ = color;
-    }
+    sr_fill_span((sr_pixel_t*)buffer, (uint32_t)width, color);
 }
 
 sr_backbuffer_t* sr_bitmap_create(uint16_t w, uint16_t h, uint8_t* bitmap_data, sr_allocator_t allocator, sr_allocator_t backbuffer_allocator)
@@ -3725,12 +3762,7 @@ static inline void sr_draw_line_horizontal_noclip(sr_backbuffer_t* backbuffer, u
     uint8_t* buffer = sr_backbuffer_row(backbuffer, y0);
     buffer += sizeof(sr_pixel_t) * x0;
 
-    sr_pixel_t* b = (sr_pixel_t*)buffer;
-    uint32_t dx = (uint32_t)(x1 - x0) + 1;
-    for (uint32_t i = 0; i < dx; ++i)
-    {
-        *b++ = color;
-    }
+    sr_fill_span((sr_pixel_t*)buffer, (uint32_t)(x1 - x0) + 1, color);
 }
 
 void sr_clear(sr_backbuffer_t* backbuffer, sr_pixel_t color)
