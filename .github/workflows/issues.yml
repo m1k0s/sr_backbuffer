@@ -23,7 +23,7 @@ jobs:
       CI_URL: ${{ github.server_url }}
       GITEA_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: python3 tools/issues.py sync
       - name: Back the issues up to backup/issues
         run: |

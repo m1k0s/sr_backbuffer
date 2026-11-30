@@ -7,6 +7,11 @@
 # sessions verify with (tools/ci.py). On GitHub, a push runs the Linux job alone; the macOS,
 # Windows and ESP32 jobs run only when started by hand (Actions, this workflow, "Run workflow"),
 # as the local CI has run them before anything reaches GitHub.
+#
+# Actions are pinned to a commit, with its release in a comment, and PlatformIO to a version
+# (PLATFORMIO_VERSION, which debian's and the Mac's own installs match: tools/ci/AGENTS.md). Bump
+# them by hand. The runners' images (runs-on: *-latest) are not pinned, as the local runners
+# take those labels.
 name: build
 
 on:
@@ -26,7 +31,7 @@ jobs:
     env:
       XCODEBUILD_SETTINGS: CODE_SIGNING_ALLOWED=NO
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: platforms/macos/build.sh debug
       - run: platforms/macos/build.sh release
       - run: platforms/macos/build.sh debug hello_2d_world
@@ -39,7 +44,7 @@ jobs:
   linux:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The local CI's job image has these already (tools/ci/job-ubuntu.Dockerfile, the same list).
       - run: |
           dpkg -s libx11-dev libxext-dev libxrender-dev clang llvm >/dev/null 2>&1 ||
@@ -65,7 +70,7 @@ jobs:
     env:
       CC: ${{ matrix.cc }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: platforms\windows\build.bat debug
         shell: cmd
       - run: platforms\windows\build.bat release
@@ -88,16 +93,18 @@ jobs:
   esp32:
     if: github.event_name == 'workflow_dispatch' || github.server_url != 'https://github.com'
     runs-on: ubuntu-latest
+    env:
+      PLATFORMIO_VERSION: 6.2.0
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/cache@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.platformio
-          key: platformio-${{ hashFiles('platformio.ini') }}
-      - uses: actions/setup-python@v7
+          key: platformio-${{ env.PLATFORMIO_VERSION }}-${{ hashFiles('platformio.ini') }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-      - run: pip install platformio
+      - run: pip install "platformio==$PLATFORMIO_VERSION"
       - run: pio run
       - run: python3 tools/check/codegen.py
       # After codegen.py, which reads the demo's build.

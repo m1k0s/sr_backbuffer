@@ -19,6 +19,10 @@ The local origin and CI server: Gitea in Docker on debian.local (`compose.yaml`,
 - debian's second runner, `debian-hw` (`~/act_runner_hw`, the systemd user service
   `act_runner_hw`), flashes and times the boards plugged into debian (`6_hardware.md`): don't
   flash them by hand while it may be running a job.
+- PlatformIO is one version everywhere: `PLATFORMIO_VERSION` in `build.yml`, debian's
+  `~/.platformio` (the board jobs) and the Mac's. To bump it, change all three
+  (`~/.platformio/penv/bin/pip install platformio==<version>`); `pio upgrade` takes the newest,
+  whatever is pinned.
 - A job's log is on Gitea's page for its run, and on debian as
   `~/gitea/data/gitea/actions_log/<owner>/<repo>/<nn>/<task>.log.zst` (`zstd -dc`) once it ends.
 - Its data is `~/gitea/data` on debian, nowhere else: don't move it onto a network share
