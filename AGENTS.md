@@ -239,10 +239,10 @@ costs tokens on every task. Keep them to what can't be learnt faster from the co
 
 ## History and commits
 
-This repo was ESP32Backbuffer, with the SDLBackbuffer history merged in (commits cherry-picked
-between them appear twice). `git log --follow` works across the moves into `platforms/`; for a
-shared file add `--full-history` to see the SDL side.
+This repo merges the ESP32Backbuffer and SDLBackbuffer histories (cherry-picked commits appear
+twice): `git log --follow` follows the moves into `platforms/`, and `--full-history` shows a
+shared file's SDL side.
 
-Commit subjects are short, imperative or descriptive, saying what changed and often why (see
-`git log`). Commit only when asked; `tools/ci.py` pushing the working tree to `local` as
-`wip/<checkout>` is not a commit and needs no asking.
+Commit subjects say what changed and often why (see `git log`). A change callers can see (the
+API, its behaviour or the pixels) adds a line under Unreleased in `CHANGELOG.md`. Commit only
+when asked; `tools/ci.py` pushing the working tree to `local` (`wip/<checkout>`) needs no asking.
