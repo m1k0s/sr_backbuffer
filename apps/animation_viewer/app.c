@@ -43,6 +43,7 @@
 #include "free_sans_9pt_7b.h"
 #include "app.h"
 #include "platform.h"
+#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -205,6 +206,32 @@ static struct
     int32_t strip_y, strip_height;
 } layout;
 static int32_t name_x[CHARACTER_MALE_G_CLIP_COUNT + 1];
+static uint32_t name_length[CHARACTER_MALE_G_CLIP_COUNT];
+
+// A line of the overlay, formatted and measured only when what it shows changes, not every
+// frame: snprintf and sr_font_text_size each frame cost the demo noticeably. shown packs what
+// it shows, -1 for nothing yet (and after a resize, which can change the font).
+typedef struct
+{
+    int32_t shown;
+    char text[64];
+    uint32_t length;
+    int16_t width;
+} text_line_t;
+static text_line_t status_line;
+static text_line_t fps_line;
+
+static void text_line_format(text_line_t* line, int32_t shown, const char* format, ...)
+{
+    va_list args;
+    va_start(args, format);
+    const int length = vsnprintf(line->text, sizeof(line->text), format, args);
+    va_end(args);
+    line->shown = shown;
+    line->length = length < 0 ? 0 : (uint32_t)length < sizeof(line->text) ? (uint32_t)length : (uint32_t)sizeof(line->text) - 1;
+    int16_t height;
+    sr_font_text_size(font, line->length, line->text, &line->width, &height);
+}
 static int32_t strip_scroll;
 
 static uint32_t last_ms;
@@ -390,10 +417,13 @@ static void resize(const sr_backbuffer_t* backbuffer)
     for (int32_t c = 0; c < CHARACTER_MALE_G_CLIP_COUNT; ++c)
     {
         int16_t width;
-        sr_font_text_size(font, (uint32_t)strlen(clip_names[c]), clip_names[c], &width, &height);
+        name_length[c] = (uint32_t)strlen(clip_names[c]);
+        sr_font_text_size(font, name_length[c], clip_names[c], &width, &height);
         name_x[c + 1] = name_x[c] + width + space_width;
     }
     layout.name_gap = space_width;
+    status_line.shown = -1;
+    fps_line.shown = -1;
 
     platform_screen_t screen;
     platform_screen(&screen);
@@ -594,35 +624,34 @@ static void draw_overlay(sr_backbuffer_t* backbuffer, const sr_3d_pose_t* pose)
     const int16_t baseline = (int16_t)(text_y + font->baseline);
 
     // The clip, the key frame and the mode, and the blend's bar after them.
-    char text[96];
     const int32_t key = (int32_t)pose->frame - c->first_frame;
-    if (transition.active)
+    const int32_t shown = transition.active ? (1 << 30) | clip : clip | (key << 8) | ((int32_t)mode << 24) | ((int32_t)paused << 26);
+    if (shown != status_line.shown)
     {
-        snprintf(text, sizeof(text), "-> %s  blending", clip_names[clip]);
+        if (transition.active)
+        {
+            text_line_format(&status_line, shown, "-> %s  blending", clip_names[clip]);
+        }
+        else
+        {
+            text_line_format(&status_line, shown, "%s  %d/%u  %s%s", clip_names[clip], (int)(key + 1), (unsigned)c->frames_count,
+                             mode_names[mode], paused ? ", paused" : "");
+        }
     }
-    else
-    {
-        snprintf(text, sizeof(text), "%s  %d/%u  %s%s", clip_names[clip], (int)(key + 1), (unsigned)c->frames_count,
-                 mode_names[mode], paused ? ", paused" : "");
-    }
-    const uint32_t length = (uint32_t)strlen(text);
-    int16_t text_width, text_height;
-    sr_font_text_size(font, length, text, &text_width, &text_height);
-    sr_draw_text(backbuffer, SR_CLIP_CHECKED_NONE, length, text, (int16_t)text_x, baseline, 0, 0, font, SR_PIXEL_WHITE);
-    const int32_t bar_x = text_x + text_width + margin;
+    sr_draw_text(backbuffer, SR_CLIP_CHECKED_NONE, status_line.length, status_line.text, (int16_t)text_x, baseline, 0, 0, font, SR_PIXEL_WHITE);
+    const int32_t bar_x = text_x + status_line.width + margin;
     const int32_t bar_width = layout.line_height * 3;
     const int32_t bar_height = layout.line_height / 2;
     const int32_t bar_y = text_y + (layout.line_height - bar_height) / 2;
     sr_draw_rect(backbuffer, SR_CLIP_CHECKED_NONE, (int16_t)bar_x, (int16_t)bar_y, (int16_t)bar_width, (int16_t)bar_height, SR_PIXEL_WHITE);
     // Frames a second at the line's right, or under it where the line reaches that far.
-    char fps_text[16];
-    snprintf(fps_text, sizeof(fps_text), "%d fps", (int)fps);
-    const uint32_t fps_length = (uint32_t)strlen(fps_text);
-    int16_t fps_width, fps_height;
-    sr_font_text_size(font, fps_length, fps_text, &fps_width, &fps_height);
-    const int32_t fps_x = layout.right - margin - fps_width;
+    if (fps != fps_line.shown)
+    {
+        text_line_format(&fps_line, fps, "%d fps", (int)fps);
+    }
+    const int32_t fps_x = layout.right - margin - fps_line.width;
     const int32_t fps_baseline = fps_x < bar_x + bar_width + margin ? baseline + layout.line_height : baseline;
-    sr_draw_text(backbuffer, SR_CLIP_CHECKED_NONE, fps_length, fps_text, (int16_t)fps_x, (int16_t)fps_baseline, 0, 0, font, SR_PIXEL_WHITE);
+    sr_draw_text(backbuffer, SR_CLIP_CHECKED_NONE, fps_line.length, fps_line.text, (int16_t)fps_x, (int16_t)fps_baseline, 0, 0, font, SR_PIXEL_WHITE);
     const int32_t filled = SR_FIXED_TO_INT32(pose->blend * (bar_width - 2));
     if (filled > 0)
     {
@@ -665,7 +694,7 @@ static void draw_overlay(sr_backbuffer_t* backbuffer, const sr_3d_pose_t* pose)
             sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, (int16_t)(x - layout.name_gap / 2), (int16_t)layout.strip_y,
                          (int16_t)(name_x[n + 1] - name_x[n]), (int16_t)layout.strip_height, sr_pack_pixel(70, 90, 140));
         }
-        sr_draw_text(backbuffer, SR_CLIP_CHECKED_NONE, (uint32_t)strlen(clip_names[n]), clip_names[n], (int16_t)x, strip_baseline, 0, 0, font,
+        sr_draw_text(backbuffer, SR_CLIP_CHECKED_NONE, name_length[n], clip_names[n], (int16_t)x, strip_baseline, 0, 0, font,
                      n == clip ? SR_PIXEL_WHITE : dim);
     }
 }
