@@ -680,11 +680,12 @@ void sr_3d_perspective_init(sr_3d_perspective_t* projection, sr_fixed_t fovy, sr
 
 /**
  *  Creates a z-buffer, cleared.
- *  @param width        the width in pixels: the backbuffer's.
+ *  @param width        the width in pixels: the backbuffer's, at most 16383.
  *  @param height       the height in pixels: the backbuffer's.
  *  @param allocator    the allocator for it: a block for the z-buffer with its masks, 4 bytes per
  *                      row, plus one for the depths, 2 bytes per pixel.
- *  @return the z-buffer, or NULL if it could not be allocated.
+ *  @return the z-buffer, or NULL if width or height is 0, width is too wide or an allocation
+ *  fails, which leaves nothing allocated.
  */
 sr_3d_z_buffer_t* sr_3d_z_buffer_create(uint16_t width, uint16_t height, sr_allocator_t allocator);
 
@@ -2860,14 +2861,16 @@ static SR_NOINLINE void sr_3d_flat_color(sr_fixed_t* color, sr_fixed_t* normal, 
 
 sr_3d_z_buffer_t* sr_3d_z_buffer_create(uint16_t width, uint16_t height, sr_allocator_t allocator)
 {
-    assert(width > 0 && height > 0);
+    // A row of at most INT16_MAX bytes, as a pixmap's, which also keeps the depths' bytes
+    // within a 32-bit size_t.
+    if (width == 0 || height == 0 || (uint32_t)sizeof(sr_3d_depth_t) * width > INT16_MAX) { return NULL; }
     assert(allocator.allocate != NULL && allocator.free != NULL);
 
     // The z-buffer and its masks in one small block (internal RAM, on the ESP32), the depths
     // in a large one.
     sr_3d_z_buffer_t* z_buffer = (sr_3d_z_buffer_t*)allocator.allocate(allocator.data, sizeof(sr_3d_z_buffer_t) + sizeof(uint32_t) * height);
     if (z_buffer == NULL) { return NULL; }
-    z_buffer->depth = (sr_3d_depth_t*)allocator.allocate(allocator.data, sizeof(sr_3d_depth_t) * width * height);
+    z_buffer->depth = (sr_3d_depth_t*)allocator.allocate(allocator.data, sizeof(sr_3d_depth_t) * width * (size_t)height);
     if (z_buffer->depth == NULL)
     {
         allocator.free(allocator.data, z_buffer);
@@ -3005,7 +3008,7 @@ typedef struct
 static void* sr_3d_triangle_list_grow(sr_allocator_t allocator, void* block, size_t used, size_t* capacity, size_t needed, size_t minimum)
 {
     if (needed <= *capacity) { return block; }
-    size_t grown = *capacity * 2;
+    size_t grown = *capacity <= SIZE_MAX / 2 ? *capacity * 2 : needed;
     if (grown < needed) { grown = needed; }
     if (grown < minimum) { grown = minimum; }
     void* bigger = allocator.allocate(allocator.data, grown);
@@ -3117,7 +3120,10 @@ static sr_3d_triangle_list_segment_t* sr_3d_triangle_list_add_segments(sr_3d_tri
     const uint32_t needed = list->segment_count + count;
     if (needed > list->segment_capacity)
     {
-        uint32_t capacity = list->segment_capacity * 2;
+        // Segments whose bytes would overflow a uint32_t (and so maybe a size_t) aren't tried.
+        const uint32_t most = (uint32_t)(UINT32_MAX / sizeof(sr_3d_triangle_list_segment_t));
+        if (needed > most || needed < count) { return NULL; }
+        uint32_t capacity = list->segment_capacity <= most / 2 ? list->segment_capacity * 2 : most;
         if (capacity < needed) { capacity = needed; }
         if (capacity < 16) { capacity = 16; }
         sr_3d_triangle_list_segment_t* segments = (sr_3d_triangle_list_segment_t*)list->allocator.allocate(list->allocator.data, sizeof(sr_3d_triangle_list_segment_t) * capacity);

@@ -1022,15 +1022,16 @@ sr_backbuffer_t* sr_bitmap_create(uint16_t w, uint16_t h, uint8_t* bitmap_data, 
 /**
  *  Creates a pixmap, one sr_pixel_t per pixel, to draw into or draw from. Its scissor is the
  *  whole pixmap and its chroma key (sr_backbuffer_t::transparent) SR_PIXEL_MAGENTA.
- *  @param w                    the width in pixels.
+ *  @param w                    the width in pixels, at most 32767 bytes of pixels: 16383 pixels
+ *                              in SR_PIXEL_565 and SR_PIXEL_565_SWAP16, 8191 in SR_PIXEL_888.
  *  @param h                    the height in pixels.
  *  @param pixmap_data          the pixels, w * sizeof(sr_pixel_t) bytes a row, which stay the
  *                              caller's; or NULL to allocate them, uninitialised.
  *  @param allocator            the allocator for the sr_backbuffer_t.
  *  @param backbuffer_allocator the allocator for the pixels when pixmap_data is NULL, such as
  *                              DMA-capable memory a display can send from.
- *  @return the pixmap, or NULL if w or h is 0 or an allocation fails, which leaves nothing
- *  allocated.
+ *  @return the pixmap, or NULL if w or h is 0, w is too wide or an allocation fails, which
+ *  leaves nothing allocated.
  */
 sr_backbuffer_t* sr_pixmap_create(uint16_t w, uint16_t h, uint8_t* pixmap_data, sr_allocator_t allocator, sr_allocator_t backbuffer_allocator);
 
@@ -1844,7 +1845,7 @@ struct sr_display_t
  *  data points to and a scanline function's data. Those must stay as they are until the frame is
  *  presented. Pixels can't be read back from its backbuffer and its band pixmaps keep nothing
  *  from one frame to the next, so draw every pixel of the screen each frame.
- *  @param width            the screen's width in pixels.
+ *  @param width            the screen's width in pixels, at most sr_pixmap_create()'s.
  *  @param height           the screen's height in pixels.
  *  @param band_rows        0, or height or more, for a display whose backbuffer holds the whole
  *                          frame; otherwise how many rows a band has.
@@ -1855,7 +1856,8 @@ struct sr_display_t
  *  @param wait             waits for what send started; NULL if send returns once its pixels have
  *                          been sent.
  *  @param allocator        the allocator for the display and a banded display's recording.
- *  @return the display, or NULL if an allocation fails, which leaves nothing allocated.
+ *  @return the display, or NULL if width is too wide or an allocation fails, which leaves
+ *  nothing allocated.
  */
 sr_display_t* sr_display_create(uint16_t width, uint16_t height, uint16_t band_rows, sr_allocator_t pixel_allocator, sr_display_destroy_t destroy, sr_display_send_t send, sr_display_wait_t wait, sr_allocator_t allocator);
 
@@ -1870,10 +1872,10 @@ sr_display_t* sr_display_create(uint16_t width, uint16_t height, uint16_t band_r
  *  their memory when the display shrinks, so a window being resized allocates now and then rather
  *  than at every step.
  *  @param display  the display.
- *  @param width    the new width in pixels.
+ *  @param width    the new width in pixels, at most sr_pixmap_create()'s.
  *  @param height   the new height in pixels.
- *  @return true if the display has the new size, or false if an allocation failed, which leaves
- *  it as it was.
+ *  @return true if the display has the new size, or false if width is too wide or an allocation
+ *  failed, which leaves it as it was.
  */
 bool sr_display_resize(sr_display_t* display, uint16_t width, uint16_t height);
 
@@ -2814,7 +2816,10 @@ sr_backbuffer_t* sr_bitmap_create(uint16_t w, uint16_t h, uint8_t* bitmap_data, 
 // everything drawn outside the band is clipped away. The band starts at row 0.
 static sr_backbuffer_t* sr_pixmap_create_band(uint16_t w, uint16_t h, uint16_t rows, uint8_t* pixmap_data, sr_allocator_t allocator, sr_allocator_t backbuffer_allocator)
 {
-    if (w == 0 || h == 0) { return NULL; }
+    // A pitch of at most INT16_MAX keeps any row's offset, pitch times a uint16_t row, within
+    // an int32_t.
+    const uint32_t pitch = (uint32_t)sizeof(sr_pixel_t) * w;
+    if (w == 0 || h == 0 || pitch > INT16_MAX) { return NULL; }
     assert(rows >= 1 && rows <= h);
 
     assert(allocator.allocate != NULL);
@@ -2823,9 +2828,6 @@ static sr_backbuffer_t* sr_pixmap_create_band(uint16_t w, uint16_t h, uint16_t r
 
     pixmap->width = w;
     pixmap->height = h;
-    uint64_t pitch = sizeof(sr_pixel_t) * pixmap->width;
-    // Allow for pitch values E [-32768, 32768] (enough for +-8K 32bit pixels)
-    assert(pitch < (1 << (sizeof(int16_t) * 8 - 1)));
     pixmap->pitch = (uint16_t)pitch;
     // A band of every row is a plain pixmap.
     pixmap->band_first_row = 0;
@@ -3074,6 +3076,8 @@ static bool sr_recorder_reserve(sr_recorder_t* recorder, uint32_t size)
 static bool sr_recorder_band_reserve(sr_recorder_t* recorder, sr_recorder_band_t* band)
 {
     if (band->count < band->capacity) { return true; }
+    // Doubled, its bytes still fit a uint32_t, and so a size_t.
+    if (band->capacity > UINT32_MAX / sizeof(uint32_t) / 2) { return false; }
     const uint32_t capacity = band->capacity != 0 ? band->capacity * 2 : 64;
     uint32_t* calls = (uint32_t*)recorder->allocator.allocate(recorder->allocator.data, sizeof(uint32_t) * capacity);
     if (calls == NULL) { return false; }
@@ -7331,8 +7335,8 @@ bool sr_display_resize(sr_display_t* display, uint16_t width, uint16_t height)
 {
     assert(display != NULL);
     assert(width > 0 && height > 0);
-    // The pitch has to fit in an int16_t (see sr_pixmap_create_band).
-    assert(sizeof(sr_pixel_t) * width < (1 << (sizeof(int16_t) * 8 - 1)));
+    // The pitch's limit (see sr_pixmap_create_band).
+    if ((uint32_t)sizeof(sr_pixel_t) * width > INT16_MAX) { return false; }
     sr_backbuffer_t* backbuffer = display->backbuffer;
     assert(backbuffer != NULL);
 

@@ -410,6 +410,38 @@ static void library_checks(void)
     check_allocation_failures("sr_3d_z_buffer_create", [&] { return sr_3d_z_buffer_create(64, 48, f); }, [](sr_3d_z_buffer_t* z_buffer) { sr_3d_z_buffer_destroy(z_buffer); });
     check_allocation_failures("sr_3d_triangle_list_create", [&] { return sr_3d_triangle_list_create(f, 2); }, [](sr_3d_triangle_list_t* list) { sr_3d_triangle_list_destroy(list); });
 
+    // Sizes the library can't hold: a pixmap or display too wide for its pitch comes back NULL
+    // (or isn't resized) with nothing left allocated, and the widest it can hold is made.
+    const uint16_t widest = (uint16_t)(INT16_MAX / sizeof(sr_pixel_t));
+    failing.countdown = INT32_MAX;
+    failing.live = 0;
+    sr_backbuffer_t* too_wide = sr_pixmap_create((uint16_t)(widest + 1), 2, NULL, f, f);
+    sr_backbuffer_t* wide = sr_pixmap_create(widest, 2, NULL, f, f);
+    sr_display_t* too_wide_display = sr_display_create((uint16_t)(widest + 1), 2, 0, f, NULL, &ignore_send, NULL, f);
+    sr_display_t* resized_display = sr_display_create(64, 48, 16, f, NULL, &ignore_send, NULL, f);
+    const bool resized_too_wide = sr_display_resize(resized_display, (uint16_t)(widest + 1), 48);
+    if (too_wide != NULL || wide == NULL || too_wide_display != NULL || resized_too_wide || resized_display->backbuffer->width != 64)
+    {
+        fprintf(stderr, "sr_pixmap_create, sr_display_create or sr_display_resize: a width of %u at most %u wasn't refused, or %u was\n", (unsigned)(widest + 1), (unsigned)widest, (unsigned)widest);
+        check.failed = true;
+    }
+    if (wide != NULL) { sr_backbuffer_destroy(wide); }
+    sr_display_destroy(resized_display);
+    if (failing.live != 0) { fail("too wide a pixmap or display", -1); }
+
+    // The same for a z-buffer, and one with no pixels.
+    const uint16_t widest_depths = (uint16_t)(INT16_MAX / sizeof(sr_3d_depth_t));
+    sr_3d_z_buffer_t* too_wide_depths = sr_3d_z_buffer_create((uint16_t)(widest_depths + 1), 2, f);
+    sr_3d_z_buffer_t* no_depths = sr_3d_z_buffer_create(0, 2, f);
+    sr_3d_z_buffer_t* wide_depths = sr_3d_z_buffer_create(widest_depths, 2, f);
+    if (too_wide_depths != NULL || no_depths != NULL || wide_depths == NULL)
+    {
+        fprintf(stderr, "sr_3d_z_buffer_create: a width of 0 or %u wasn't refused, or %u was\n", (unsigned)(widest_depths + 1), (unsigned)widest_depths);
+        check.failed = true;
+    }
+    if (wide_depths != NULL) { sr_3d_z_buffer_destroy(wide_depths); }
+    if (failing.live != 0) { fail("too wide a z-buffer", -1); }
+
     // Displays grown with each of the resize's allocations failing in turn: each failure
     // leaves the display as it was, still drawing and presenting.
     for (uint16_t band_rows = 0; band_rows <= 16; band_rows = (uint16_t)(band_rows + 16))
