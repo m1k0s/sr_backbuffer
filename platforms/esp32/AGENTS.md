@@ -66,5 +66,9 @@ slower, and neither more hot code in IRAM nor the scene's data in internal RAM w
   left in `~/.platformio/packages`.
 - Prefer plain counted loops in per-pixel code (the Xtensa runs them without overhead): `-O2`
   turned Duff's-device blits into jumps with their state on the stack.
+- A new loop in a scanline function can change how GCC compiles its other loops, even where
+  the new one never runs in that build (a pixel format's dead branch): extra stack accesses cost
+  1 to 2%. A rare path goes in an `SR_NOINLINE` function of its own, with its colours copied to
+  locals; check that the other builds' object code is unchanged (`objdump -d`, then `cmp`).
 - ESP-IDF compiles with `-fno-builtin-memcpy`, so a struct copy can become a call: copy fields
   one by one in hot code.
