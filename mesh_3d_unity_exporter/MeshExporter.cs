@@ -8,8 +8,19 @@ namespace Editor
 {
 	public static class MeshExporter
 	{
-		private static readonly Dictionary<int, int> VertexLookup = new ();
-		private static readonly Dictionary<int, int> NormalLookup = new ();
+		// Animated meshes: the selection's clips are sampled at this many frames a second (the
+		// library's blend fills between them), and those that blending their neighbours
+		// reproduces are dropped. The clips are those of an Animation component or Animator on
+		// the selection, in its order, so an app's export can hold only the clips it plays, or
+		// else every clip of the model the selection was instantiated from.
+		private const float SampleRate = 15.0f;
+
+		// A key frame is dropped when blending the frames kept either side of it puts every
+		// position within this fraction of the mesh's size of where it is, and every normal
+		// within NormalTolerance (normals run from -1 to 1).
+		private const float PositionTolerance = 1.0f / 256.0f;
+		private const float NormalTolerance = 0.02f;
+
 		private static readonly Dictionary<Material, SimpleMaterial> MaterialPool = new ();
 		private static readonly Dictionary<Texture2D, SimpleTexture> TexturePool = new ();
 
@@ -49,17 +60,66 @@ namespace Editor
 			public bool AffineTextures;
 		}
 
+		// A position or normal in every key frame: one frame for a mesh that isn't animated. Equal
+		// only when equal in every frame, so that the pools merge vertices that stay together and
+		// a seam never tears as the mesh moves.
+		public readonly struct Track : System.IEquatable<Track>
+		{
+			public readonly Vector3[] Frames;
+			private readonly int hash;
+
+			public Track(Vector3[] frames)
+			{
+				Frames = frames;
+				int h = 17;
+				foreach (var f in frames) { h = h * 31 + f.GetHashCode(); }
+				hash = h;
+			}
+
+			public bool Equals(Track other)
+			{
+				if (Frames.Length != other.Frames.Length) return false;
+				for (int i = 0; i < Frames.Length; ++i)
+				{
+					if (!Frames[i].Equals(other.Frames[i])) return false;
+				}
+				return true;
+			}
+
+			public override bool Equals(object obj) => obj is Track other && Equals(other);
+			public override int GetHashCode() => hash;
+		}
+
+		// An animation clip as sr_3d_animation_clip_t holds it: a run of the mesh's key frames.
+		public class SimpleClip
+		{
+			public string Name;
+			public int FirstFrame;
+			// Each kept key frame's time in seconds, from 0.
+			public readonly List<float> FrameTimes = new ();
+			// The time a looping clip takes to come round to its first frame again.
+			public float Duration;
+			public bool Loops;
+			// Whether every sampled frame was kept, so the frames are evenly spaced at
+			// FramesPerSecond and need no times.
+			public bool EvenlySpaced;
+			public float FramesPerSecond;
+			public int SampledCount;
+		}
+
 		public class SimpleMesh
 		{
 			public string Name;
-		
-			internal readonly Dictionary<Vector3, int> VertexPool = new ();
-			internal readonly Dictionary<Vector3, int> NormalPool = new ();
+			public int FramesCount = 1;
+			public readonly List<SimpleClip> Clips = new ();
+
+			internal readonly Dictionary<Track, int> VertexPool = new ();
+			internal readonly Dictionary<Track, int> NormalPool = new ();
 			internal readonly Dictionary<Vector2, int> TexCoordPool = new ();
 			internal readonly Dictionary<Color32, int> ColorPool = new ();
 
-			public IReadOnlyCollection<Vector3> Vertices => VertexPool.Keys;
-			public IReadOnlyCollection<Vector3> Normals => NormalPool.Keys;
+			public IReadOnlyCollection<Track> Vertices => VertexPool.Keys;
+			public IReadOnlyCollection<Track> Normals => NormalPool.Keys;
 			public IReadOnlyCollection<Vector2> TexCoords => TexCoordPool.Keys;
 			public IReadOnlyCollection<Color32> Colors => ColorPool.Keys;
 		
@@ -89,9 +149,6 @@ namespace Editor
  
 		private static void Reset()
 		{
-			VertexLookup.Clear();
-			NormalLookup.Clear();
-		
 			MaterialPool.Clear();
 			TexturePool.Clear();
 		}
@@ -229,86 +286,118 @@ namespace Editor
 			return texture.Pixels[y * texture.Width + x];
 		}
 
-		private static void AddSimpleMesh(MeshFilter mf, Transform t, SimpleMesh mesh)
+		// A mesh in the selection, and where its vertices are in each sampled frame.
+		private sealed class Source
 		{
-			Mesh m = mf.sharedMesh;
-			if (m == null) return;
+			public Transform Transform;
+			public Renderer Renderer;
+			public Mesh Mesh;
+			public SkinnedMeshRenderer Skin;
+		}
 
-			// Unity is left-handed (it mirrors z when it imports a right-handed model) and its
-			// front faces are clockwise. sr_backbuffer's mesh_3d is right-handed and y-up, as
-			// in OpenGL, with counter-clockwise front faces, so mirror z back (positions and
-			// normals) and reverse each triangle (see the triangle loop below).
-			int vertexLookupStartIndex = VertexLookup.Count;
-			var vertices = m.vertices;
+		// One sampled frame: each source's positions and normals in it, right-handed.
+		private sealed class Frame
+		{
+			public Vector3[][] Positions;
+			public Vector3[][] Normals;
+		}
+
+		// Unity is left-handed (it mirrors z when it imports a right-handed model) and its front
+		// faces are clockwise. sr_backbuffer's mesh_3d is right-handed and y-up, as in OpenGL,
+		// with counter-clockwise front faces, so mirror z back (positions and normals) here and
+		// reverse each triangle (see the triangle loop in AddSimpleMesh).
+		private static Frame SampleFrame(List<Source> sources, Mesh baked)
+		{
+			var frame = new Frame { Positions = new Vector3[sources.Count][], Normals = new Vector3[sources.Count][] };
+			for (int s = 0; s < sources.Count; ++s)
 			{
-				for (int index = 0; index < vertices.Length; ++index)
+				var source = sources[s];
+				var t = source.Transform;
+				Vector3[] vertices, normals;
+				System.Func<Vector3, Vector3> point, direction;
+				if (source.Skin != null)
 				{
-					var v = ToRightHanded(t.TransformPoint(vertices[index]));
-					if (mesh.VertexPool.TryGetValue(v, out var lookup))
-					{
-						VertexLookup.Add(index + vertexLookupStartIndex, lookup);
-					}
-					else
-					{
-						int next = mesh.VertexPool.Count;
-						VertexLookup.Add(index + vertexLookupStartIndex, next);
-						mesh.VertexPool.Add(v, next);
-					}
-				}
-			}
-		
-			int normalLookupStartIndex = NormalLookup.Count;
-			var normals = m.normals;
-			if (normals != null && normals.Length > 0)
-			{
-				Debug.Assert(normals.Length == vertices.Length);
-				for (int index = 0; index < vertices.Length; ++index)
-				{
-					var v = ToRightHanded(t.TransformDirection(normals[index]));
-					if (mesh.NormalPool.TryGetValue(v, out var lookup))
-					{
-						NormalLookup.Add(index + normalLookupStartIndex, lookup);
-					}
-					else
-					{
-						int next = mesh.NormalPool.Count;
-						NormalLookup.Add(index + normalLookupStartIndex, next);
-						mesh.NormalPool.Add(v, next);
-					}
-				}
-			}
-			else
-			{
-				var v = ToRightHanded(t.TransformDirection(Vector3.forward));
-				if (mesh.NormalPool.TryGetValue(v, out var lookup))
-				{
-					for (int index = 0; index < vertices.Length; ++index)
-					{
-						NormalLookup.Add(index + normalLookupStartIndex, lookup);
-					}
+					// Baked with the renderer's scale, in its space less that scale.
+					source.Skin.BakeMesh(baked, true);
+					vertices = baked.vertices;
+					normals = baked.normals;
+					var placement = Matrix4x4.TRS(t.position, t.rotation, Vector3.one);
+					point = placement.MultiplyPoint3x4;
+					direction = n => (t.rotation * n).normalized;
 				}
 				else
 				{
-					int next = mesh.NormalPool.Count;
-					mesh.NormalPool.Add(v, next);
-					for (int index = 0; index < vertices.Length; ++index)
-					{
-						NormalLookup.Add(index + normalLookupStartIndex, next);
-					}
+					vertices = source.Mesh.vertices;
+					normals = source.Mesh.normals;
+					point = t.TransformPoint;
+					direction = t.TransformDirection;
+				}
+
+				bool hasNormals = normals != null && normals.Length > 0;
+				Debug.Assert(!hasNormals || normals.Length == vertices.Length);
+				var positions = new Vector3[vertices.Length];
+				var directions = new Vector3[vertices.Length];
+				var forward = ToRightHanded(t.TransformDirection(Vector3.forward));
+				for (int i = 0; i < vertices.Length; ++i)
+				{
+					positions[i] = ToRightHanded(point(vertices[i]));
+					directions[i] = hasNormals ? ToRightHanded(direction(normals[i])) : forward;
+				}
+				frame.Positions[s] = positions;
+				frame.Normals[s] = directions;
+			}
+			return frame;
+		}
+
+		// Whether blending a and b by weight puts every position of middle within tolerance of
+		// where it is, and every normal within NormalTolerance, as the library's blend would.
+		private static bool Reproduces(Frame a, Frame b, float weight, Frame middle, float tolerance)
+		{
+			for (int s = 0; s < middle.Positions.Length; ++s)
+			{
+				var pa = a.Positions[s]; var pb = b.Positions[s]; var pm = middle.Positions[s];
+				var na = a.Normals[s]; var nb = b.Normals[s]; var nm = middle.Normals[s];
+				for (int i = 0; i < pm.Length; ++i)
+				{
+					if ((Vector3.LerpUnclamped(pa[i], pb[i], weight) - pm[i]).magnitude > tolerance) return false;
+					if ((Vector3.LerpUnclamped(na[i], nb[i], weight) - nm[i]).magnitude > NormalTolerance) return false;
 				}
 			}
-		
+			return true;
+		}
+
+		private static void AddSimpleMesh(Source source, List<Frame> frames, int sourceIndex, SimpleMesh mesh)
+		{
+			Mesh m = source.Mesh;
+			var vertexCount = m.vertexCount;
+
+			// Each vertex's and normal's index in the pools.
+			var vertexLookup = new int[vertexCount];
+			var normalLookup = new int[vertexCount];
+			for (int index = 0; index < vertexCount; ++index)
+			{
+				var positions = new Vector3[frames.Count];
+				var normals = new Vector3[frames.Count];
+				for (int f = 0; f < frames.Count; ++f)
+				{
+					positions[f] = frames[f].Positions[sourceIndex][index];
+					normals[f] = frames[f].Normals[sourceIndex][index];
+				}
+				vertexLookup[index] = Intern(mesh.VertexPool, new Track(positions));
+				normalLookup[index] = Intern(mesh.NormalPool, new Track(normals));
+			}
+
 			// Texcoords and colours are pooled as triangles use them (below), rather than for every
 			// vertex up front, so any that a baked material replaces are left out of the export.
 			var texCoords = m.uv;
 			bool hasTexCoords = texCoords != null && texCoords.Length > 0;
-			Debug.Assert(!hasTexCoords || texCoords.Length == vertices.Length);
+			Debug.Assert(!hasTexCoords || texCoords.Length == vertexCount);
 			var colors = m.colors32;
 			bool hasColors = colors != null && colors.Length > 0;
-			Debug.Assert(!hasColors || colors.Length == vertices.Length);
+			Debug.Assert(!hasColors || colors.Length == vertexCount);
 			var white = new Color32(255, 255, 255, 255);
 		
-			Material[] materials = mf.GetComponent<Renderer>().sharedMaterials;
+			Material[] materials = source.Renderer.sharedMaterials;
 			Debug.Assert(materials.Length ==  m.subMeshCount);
 			for (int index = 0; index < materials.Length; ++index)
 			{
@@ -363,11 +452,10 @@ namespace Editor
 					for (int k = 0; k < 3; ++k)
 					{
 						int local = triangles[i + order[k]];
-						int tri = local + vertexLookupStartIndex;
 						corners[k] = new SimpleMesh.Submesh.Vertex
 						{
-							vertex = VertexLookup[tri],
-							normal = NormalLookup[tri],
+							vertex = vertexLookup[local],
+							normal = normalLookup[local],
 							texCoord = bake ? bakedTexCoord : Intern(mesh.TexCoordPool, hasTexCoords ? texCoords[local] : Vector2.zero),
 							color = bake ? bakedColor : Intern(mesh.ColorPool, hasColors ? colors[local] : white)
 						};
@@ -401,20 +489,116 @@ namespace Editor
 			}
 		}
 
-		private static void ProcessTransform(Transform t, SimpleMesh mesh)
+		// Every mesh under t, t's own first: each MeshFilter and SkinnedMeshRenderer.
+		private static void FindSources(Transform t, List<Source> sources)
 		{
 			var mf = t.GetComponent<MeshFilter>();
-			if (mf != null)
+			if (mf != null && mf.sharedMesh != null)
 			{
-				AddSimpleMesh(mf, t, mesh);
+				sources.Add(new Source { Transform = t, Renderer = mf.GetComponent<Renderer>(), Mesh = mf.sharedMesh });
 			}
- 
+			var smr = t.GetComponent<SkinnedMeshRenderer>();
+			if (smr != null && smr.sharedMesh != null)
+			{
+				sources.Add(new Source { Transform = t, Renderer = smr, Mesh = smr.sharedMesh, Skin = smr });
+			}
+
 			for(int i = 0; i < t.childCount; i++)
 			{
-				ProcessTransform(t.GetChild(i), mesh);
+				FindSources(t.GetChild(i), sources);
 			}
 		}
-	
+
+		// The clips of the Animation component or Animator on root, in its order, or else, for a
+		// skinned mesh, every clip of the model root was instantiated from, by name. A model's
+		// clips don't animate a mesh that isn't skinned unless a component lists them, so that a
+		// static model keeps exporting as it is.
+		private static List<AnimationClip> FindClips(GameObject root, bool skinned)
+		{
+			var clips = new List<AnimationClip>();
+			foreach (var clip in AnimationUtility.GetAnimationClips(root))
+			{
+				if (clip != null && !clips.Contains(clip)) { clips.Add(clip); }
+			}
+			if (clips.Count > 0 || !skinned) return clips;
+
+			var model = PrefabUtility.GetCorrespondingObjectFromOriginalSource(root);
+			var path = AssetDatabase.GetAssetPath(model != null ? model : root);
+			if (string.IsNullOrEmpty(path)) return clips;
+			foreach (var asset in AssetDatabase.LoadAllAssetsAtPath(path))
+			{
+				if (asset is AnimationClip clip && !clip.name.StartsWith("__preview__")) { clips.Add(clip); }
+			}
+			clips.Sort((a, b) => string.CompareOrdinal(a.name, b.name));
+			return clips;
+		}
+
+		// Samples clip at SampleRate and keeps the frames that blending can't reproduce: always the
+		// first, and the last unless the clip loops, when the library blends its last kept frame
+		// into its first instead. A clip loops when it is set to or ends where it starts.
+		private static SimpleClip BakeClip(GameObject root, AnimationClip clip, List<Source> sources, Mesh baked, float tolerance, List<Frame> frames)
+		{
+			var length = clip.length;
+			int intervals = length > 0.0f ? Mathf.Max(1, Mathf.RoundToInt(length * SampleRate)) : 0;
+			var samples = new List<Frame>();
+			var times = new List<float>();
+			for (int i = 0; i <= intervals; ++i)
+			{
+				var time = intervals > 0 ? length * i / intervals : 0.0f;
+				AnimationMode.BeginSampling();
+				AnimationMode.SampleAnimationClip(root, clip, time);
+				AnimationMode.EndSampling();
+				samples.Add(SampleFrame(sources, baked));
+				times.Add(time);
+			}
+
+			int last = intervals;
+			bool loops = intervals > 0 && (clip.isLooping || Reproduces(samples[0], samples[0], 0.0f, samples[last], tolerance));
+			if (loops) { samples[last] = samples[0]; }
+
+			// From each kept frame, reach as far as blending to it reproduces every frame between.
+			var kept = new List<int> { 0 };
+			for (int from = 0; from < last;)
+			{
+				int to = from + 1;
+				while (to < last)
+				{
+					bool spans = true;
+					for (int j = from + 1; j <= to && spans; ++j)
+					{
+						var weight = (times[j] - times[from]) / (times[to + 1] - times[from]);
+						spans = Reproduces(samples[from], samples[to + 1], weight, samples[j], tolerance);
+					}
+					if (!spans) break;
+					++to;
+				}
+				kept.Add(to);
+				from = to;
+			}
+			if (loops) { kept.RemoveAt(kept.Count - 1); }
+
+			var simpleClip = new SimpleClip
+			{
+				Name = clip.name,
+				FirstFrame = frames.Count,
+				Duration = length,
+				Loops = loops,
+				EvenlySpaced = kept.Count == (loops ? intervals : intervals + 1),
+				FramesPerSecond = intervals > 0 ? intervals / length : SampleRate,
+				SampledCount = loops ? intervals : intervals + 1
+			};
+			foreach (var k in kept)
+			{
+				frames.Add(samples[k]);
+				simpleClip.FrameTimes.Add(times[k]);
+			}
+			Debug.Log($"Clip '{clip.name}': {length:0.###} s, {kept.Count} of {simpleClip.SampledCount} frames kept{(loops ? ", looping" : "")}.");
+			return simpleClip;
+		}
+
+		// The mesh under t, every MeshFilter and SkinnedMeshRenderer in it, in model space. With
+		// clips (FindClips) and a SkinnedMeshRenderer or a mesh that moves with them, key frames
+		// baked from every clip; otherwise one frame, as the meshes are posed.
 		public static SimpleMesh CreateSimpleMesh(Transform t)
 		{
 			SimpleMesh mesh = new SimpleMesh
@@ -422,11 +606,64 @@ namespace Editor
 				Name = t.name.ToLower().Replace(" ", "_").Replace("-", "_")
 			};
 
+			var sources = new List<Source>();
+			FindSources(t, sources);
+			var baked = new Mesh();
+			var frames = new List<Frame> { SampleFrame(sources, baked) };
+
+			bool skinned = sources.Exists(s => s.Skin != null);
+			var clips = FindClips(t.gameObject, skinned);
+			if (clips.Count > 0)
+			{
+				// The tolerance is a fraction of the mesh's size as it's posed.
+				var bounds = new Bounds();
+				bool first = true;
+				foreach (var positions in frames[0].Positions)
+				{
+					foreach (var p in positions)
+					{
+						if (first) { bounds = new Bounds(p, Vector3.zero); first = false; }
+						else { bounds.Encapsulate(p); }
+					}
+				}
+				var tolerance = PositionTolerance * Mathf.Max(bounds.size.x, bounds.size.y, bounds.size.z);
+
+				frames.Clear();
+				bool wasSampling = AnimationMode.InAnimationMode();
+				if (!wasSampling) { AnimationMode.StartAnimationMode(); }
+				try
+				{
+					foreach (var clip in clips)
+					{
+						mesh.Clips.Add(BakeClip(t.gameObject, clip, sources, baked, tolerance, frames));
+					}
+				}
+				finally
+				{
+					if (!wasSampling) { AnimationMode.StopAnimationMode(); }
+				}
+				mesh.FramesCount = frames.Count;
+			}
+			else if (skinned)
+			{
+				Debug.LogWarning($"'{t.name}' has a SkinnedMeshRenderer but no clips: exporting it as it is posed.");
+			}
+			Object.DestroyImmediate(baked);
+
 			Reset();
-			ProcessTransform(t, mesh);
+			for (int s = 0; s < sources.Count; ++s)
+			{
+				AddSimpleMesh(sources[s], frames, s, mesh);
+			}
 			Reset();
 			BuildStrips(mesh);
-		
+
+			if (mesh.FramesCount > 1)
+			{
+				var bytes = mesh.FramesCount * (mesh.Vertices.Count * 6 + mesh.Normals.Count * 3);
+				Debug.Log($"'{t.name}': {mesh.Vertices.Count} positions and {mesh.Normals.Count} normals in {mesh.FramesCount} key frames, {bytes / 1024} KB of them.");
+			}
+
 			return mesh;
 		}
 	}
@@ -528,10 +765,32 @@ namespace Editor
 			return $"        .positions_extents = {{ {FixedText(extents[0])}, {FixedText(extents[1])}, {FixedText(extents[2])} }},\n";
 		}
 
-		// The header's declarations, in the fonts' single-header pattern (apps/content/fonts): the
-		// function that returns the mesh, which <NAME>_IMPLEMENTATION defines.
-		private static string DeclarationsText(string prefix, string functionName)
+		// A value in fixed point, rounded.
+		private static long FixedFromFloat(float seconds)
 		{
+			return (long)System.Math.Round(seconds * 4096.0);
+		}
+
+		// Each clip's name as a C identifier, unique among them.
+		private static List<string> ClipNames(MeshExporter.SimpleMesh mesh)
+		{
+			var names = new List<string>();
+			foreach (var clip in mesh.Clips)
+			{
+				var name = CIdentifier(clip.Name);
+				var unique = name;
+				for (int n = 2; names.Contains(unique); ++n) { unique = $"{name}_{n}"; }
+				names.Add(unique);
+			}
+			return names;
+		}
+
+		// The header's declarations, in the fonts' single-header pattern (apps/content/fonts): for an
+		// animated mesh, an enum of its clips' indices in sr_3d_mesh_t::clips and their names; and
+		// the function that returns the mesh, which <NAME>_IMPLEMENTATION defines (DefinitionHead).
+		private static string DeclarationsText(string prefix, string functionName, MeshExporter.SimpleMesh mesh, List<string> clipNames)
+		{
+			var baseName = prefix.ToLower();
 			var sb = new StringBuilder();
 			sb.Append($"#ifndef {prefix}_H_\n");
 			sb.Append($"#define {prefix}_H_\n");
@@ -542,6 +801,29 @@ namespace Editor
 			sb.Append("extern \"C\" {\n");
 			sb.Append("#endif\n");
 			sb.Append("\n");
+			if (mesh.Clips.Count > 0)
+			{
+				sb.Append($"// The clips of {functionName}(), as exported by mesh_3d_unity_exporter/MeshExporter.cs:\n");
+				sb.Append("// indices into its sr_3d_mesh_t::clips.\n");
+				sb.Append("typedef enum\n");
+				sb.Append("{\n");
+				for (int c = 0; c < clipNames.Count; ++c)
+				{
+					sb.Append($"    {prefix}_CLIP_{clipNames[c].ToUpper()},\n");
+				}
+				sb.Append($"    {prefix}_CLIP_COUNT\n");
+				sb.Append($"}} {baseName}_clip_t;\n");
+				sb.Append("\n");
+				sb.Append("// The clips' names, in the same order, for an array of strings:\n");
+				sb.Append($"// static const char* const names[] = {{ {prefix}_CLIP_NAMES }};\n");
+				sb.Append($"#define {prefix}_CLIP_NAMES \\\n");
+				for (int c = 0; c < mesh.Clips.Count; ++c)
+				{
+					var name = mesh.Clips[c].Name.Replace("\\", "\\\\").Replace("\"", "\\\"");
+					sb.Append(c + 1 < mesh.Clips.Count ? $"    \"{name}\", \\\n" : $"    \"{name}\"\n");
+				}
+				sb.Append("\n");
+			}
 			sb.Append("// The mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs.\n");
 			sb.Append($"const sr_3d_mesh_t* {functionName}(void);\n");
 			sb.Append("\n");
@@ -581,13 +863,25 @@ namespace Editor
 			var baseName = CIdentifier(Path.GetFileNameWithoutExtension(fileName));
 			var prefix = baseName.ToUpper();
 			var functionName = baseName + "_mesh";
+			var clipNames = ClipNames(mesh);
 
 			var sb = new StringBuilder();
-			sb.Append(DeclarationsText(prefix, functionName));
+			sb.Append(DeclarationsText(prefix, functionName, mesh, clipNames));
 			sb.Append($"const sr_3d_mesh_t* {functionName}(void)\n");
 			sb.Append("{\n");
 		
-			var stored = StorePositions(mesh.Vertices);
+			// An animated mesh's key frames one after another, each a whole set of positions and
+			// of normals, on one range and centre that hold them all.
+			var framePositions = new List<Vector3>();
+			for (int f = 0; f < mesh.FramesCount; ++f)
+			{
+				foreach (var v in mesh.Vertices) { framePositions.Add(v.Frames[f]); }
+			}
+			var stored = StorePositions(framePositions);
+			if (mesh.Vertices.Count * 3 > ushort.MaxValue || mesh.Normals.Count * 3 > ushort.MaxValue)
+			{
+				Debug.LogError($"'{mesh.Name}' has more positions or normals than sr_3d_mesh_t's 16-bit counts hold.");
+			}
 			sb.Append("    static const int16_t positions[] PROGMEM = {\n");
 			for (int i = 0; i < stored.Values.Count; i += 3)
 			{
@@ -596,7 +890,12 @@ namespace Editor
 			sb.Append("    };\n");
 
 			sb.Append("    static const int8_t normals[] PROGMEM = {\n");
-			foreach (var v in mesh.Normals)
+			var frameNormals = new List<Vector3>();
+			for (int f = 0; f < mesh.FramesCount; ++f)
+			{
+				foreach (var v in mesh.Normals) { frameNormals.Add(v.Frames[f]); }
+			}
+			foreach (var v in frameNormals)
 			{
 				sb.Append($"        {StoredNormal(v.x),4}, {StoredNormal(v.y),4}, {StoredNormal(v.z),4},\n");
 			}
@@ -740,11 +1039,47 @@ namespace Editor
 			}
 			sb.Append("    };\n");
 		
+			var animated = mesh.Clips.Count > 0;
+			if (animated)
+			{
+				for (int c = 0; c < mesh.Clips.Count; ++c)
+				{
+					var clip = mesh.Clips[c];
+					if (clip.EvenlySpaced) continue;
+					sb.Append($"    static const sr_fixed_t {clipNames[c]}_frame_times[] PROGMEM = {{\n       ");
+					foreach (var time in clip.FrameTimes) { sb.Append($" {FixedText(FixedFromFloat(time))},"); }
+					if (clip.Loops) { sb.Append($" {FixedText(FixedFromFloat(clip.Duration))},"); }
+					sb.Append("\n    };\n");
+				}
+
+				sb.Append("    static const sr_3d_animation_clip_t clips[] PROGMEM = {\n");
+				for (int c = 0; c < mesh.Clips.Count; ++c)
+				{
+					var clip = mesh.Clips[c];
+					var times = clip.EvenlySpaced ? "NULL" : $"{clipNames[c]}_frame_times";
+					var rate = clip.EvenlySpaced ? FixedText(FixedFromFloat(clip.FramesPerSecond)) : "0";
+					sb.Append($"        // {clip.Name}: {clip.Duration.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)} s, {clip.FrameTimes.Count} of {clip.SampledCount} key frames{(clip.Loops ? ", looping" : "")}\n");
+					sb.Append($"        {{ .frame_times = {times}, .frames_per_second = {rate}, .first_frame = {clip.FirstFrame}, .frames_count = {clip.FrameTimes.Count}, .loops = {(clip.Loops ? "true" : "false")} }},\n");
+				}
+				sb.Append("    };\n");
+			}
+
 			sb.Append($"    static const sr_3d_mesh_t {mesh.Name} PROGMEM = {{\n");
-			sb.Append("        .positions = positions, .positions_count = sizeof(positions) / sizeof(*positions),\n");
+			sb.Append(animated
+				? $"        .positions = positions, .positions_count = sizeof(positions) / sizeof(*positions) / {mesh.FramesCount},\n"
+				: "        .positions = positions, .positions_count = sizeof(positions) / sizeof(*positions),\n");
 			sb.Append($"        .positions_range_log2 = {stored.RangeLog2}, .positions_center = {{ {FixedText(stored.Center[0])}, {FixedText(stored.Center[1])}, {FixedText(stored.Center[2])} }},\n");
 			sb.Append(ExtentsText(stored));
-			sb.Append("        .normals = normals, .normals_count = sizeof(normals) / sizeof(*normals),\n");
+			if (animated)
+			{
+				sb.Append($"        .normals = normals, .normals_count = sizeof(normals) / sizeof(*normals) / {mesh.FramesCount},\n");
+				sb.Append($"        .frames_count = {mesh.FramesCount},\n");
+				sb.Append("        .clips = clips, .clips_count = sizeof(clips) / sizeof(*clips),\n");
+			}
+			else
+			{
+				sb.Append("        .normals = normals, .normals_count = sizeof(normals) / sizeof(*normals),\n");
+			}
 			sb.Append("        .texcoords0 = texcoords, .texcoords0_count = sizeof(texcoords) / sizeof(*texcoords),\n");
 			// The texture coordinates span 0 to 1
 			sb.Append("        .texcoords0_scale = SR_FIXED_1,\n");

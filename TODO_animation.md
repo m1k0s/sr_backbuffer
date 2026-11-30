@@ -88,6 +88,10 @@ One character with a chosen set of clips fits at 9 or 7 bytes with nothing more.
 several characters, need the options below. Cost besides flash: an upload of a few MB takes tens
 of seconds on every iteration.
 
+Measured on the export of `character_male_g`: 550 positions and 481 normals a frame, 181 key
+frames for all 32 clips (they last 0.1 to 1.3 s), 850 KB. Key frame reduction kept 181 of 205
+sampled frames. Everything fits without the options below.
+
 ### Options
 
 1. **Fewer frames:** export only the clips an app uses, at 10 to 15 frames per second; the blend
@@ -187,17 +191,20 @@ writes the same lines, it moves into the library as a helper.
 
 ## The exporter (`mesh_3d_unity_exporter/MeshExporter.cs`)
 
-- #139 first: the Unity project's copy is behind the repository's.
-- For a `SkinnedMeshRenderer`, sample each `AnimationClip` with `clip.SampleAnimation(go, t)` and
-  `smr.BakeMesh(mesh)` at a chosen rate (10 to 15 frames per second; the blend fills the rest),
-  keeping the last frame of a looping clip off (it equals the first).
-- **Trap:** the exporter merges vertices with equal positions (`VertexPool`), and normals the
-  same way. That is only right for a mesh that never moves. With frames, merge only vertices
-  equal in every frame, or seams tear as the character moves.
-- Strip once, from the first frame's topology: it is the same in every frame.
-- Write the frames' scale, the frames, the clips and the clip enum. A change to the mesh layout
-  applies by script to every generated mesh file (see the root `AGENTS.md`).
-- The user re-exports in Unity.
+Built, and run on `character_male_g` (re-exporting it gives the committed header byte for byte):
+
+- Takes `SkinnedMeshRenderer`s as well as `MeshFilter`s. The clips are those of an Animation
+  component or Animator on the selection, in its order (so an app's export holds only the clips
+  it plays), or else every clip of a skinned model's FBX, by name.
+- Samples each clip at 15 frames per second (`AnimationMode.SampleAnimationClip`, then
+  `BakeMesh`), and treats it as looping when Loop Time is set or it ends where it starts. Keeps
+  the frames that blending their kept neighbours can't reproduce within 1/256 of the mesh's
+  size (normals within 0.02); a clip that drops any carries `frame_times`.
+- Merges positions and normals only where they are equal in every frame (`Track`).
+- Writes the frames, the clips (a comment each: duration, frames kept of sampled, looping), and
+  in the mesh's single header the clip enum (`<NAME>_CLIP_IDLE`, `<NAME>_CLIP_COUNT`) and names
+  (`<NAME>_CLIP_NAMES`). It logs each clip and the frames' size.
+- A mesh with no clips exports as before.
 
 ## The character
 

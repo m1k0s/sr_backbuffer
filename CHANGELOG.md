@@ -18,6 +18,9 @@ to the pixels drawn is listed under Changed.
   (`sr_3d_pose_t`) blends two key frames as the mesh is drawn; `sr_3d_animation_pose()` works
   one out from a clip and a time. The test app has a scene of a hand-built animated mesh
   (`test_3d_animation`).
+- `MeshExporter.cs` exports `SkinnedMeshRenderer`s, and bakes a model's animation clips (those
+  an Animation component on it lists, or all of them) into key frames, with an enum of the clips
+  and their names.
 
 ### Changed
 
