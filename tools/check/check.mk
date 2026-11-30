@@ -13,7 +13,7 @@
 # file holding them, rewritten only when they change. GNU Make 3.81 (macOS's) and later.
 
 HERE := $(REPO)/tools/check
-SOURCES := $(wildcard $(ROOT)/apps/demo/*.c) $(wildcard $(ROOT)/apps/content/meshes/*.c) \
+SOURCES := $(wildcard $(ROOT)/apps/demo/*.c) \
     $(ROOT)/lib/nuklear/nuklear_backbuffer.c \
     $(REPO)/external/Nuklear-4.13.4/demo/demo.c $(HERE)/platform_host.c $(REPO)/platforms/posix/platform_posix.c
 OBJECTS := $(notdir $(SOURCES:.c=.o)) check.o

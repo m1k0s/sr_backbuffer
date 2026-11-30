@@ -1,7 +1,6 @@
 #include "tests.h"
 #include "sr_3d.h"
-
-extern const sr_3d_mesh_t* utah_teapot_mesh(void);
+#include "utah_teapot.h"
 
 /*
  * test_3d_shading: the shading a material can have, side by side, as three Utah Teapots

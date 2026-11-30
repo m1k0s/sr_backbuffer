@@ -1,8 +1,7 @@
 #include "sr_3d.h"
-
-extern const sr_3d_mesh_t* cube_mesh(void);
-extern const sr_3d_mesh_t* buckyball_mesh(void);
-extern const sr_3d_mesh_t* mannequin_mesh(void);
+#include "buckyball.h"
+#include "cube.h"
+#include "mannequin.h"
 
 void test_3d(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy)
 {

@@ -1,6 +1,26 @@
+#ifndef UTAH_TEAPOT_H_
+#define UTAH_TEAPOT_H_
+
 #include "sr_3d.h"
 
+#ifdef  __cplusplus
+extern "C" {
+#endif
+
 // The mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs.
+const sr_3d_mesh_t* utah_teapot_mesh(void);
+
+#ifdef  __cplusplus
+}
+#endif
+
+#endif // UTAH_TEAPOT_H_
+
+// Compiled once in the file that defines UTAH_TEAPOT_IMPLEMENTATION,
+// however many of its includes reach this header.
+#if defined(UTAH_TEAPOT_IMPLEMENTATION) && !defined(UTAH_TEAPOT_IMPLEMENTED_)
+#define UTAH_TEAPOT_IMPLEMENTED_
+
 const sr_3d_mesh_t* utah_teapot_mesh(void)
 {
     static const int16_t positions[] PROGMEM = {
@@ -2842,3 +2862,5 @@ const sr_3d_mesh_t* utah_teapot_mesh(void)
     };
     return &utah_teapot;
 }
+
+#endif // UTAH_TEAPOT_IMPLEMENTATION

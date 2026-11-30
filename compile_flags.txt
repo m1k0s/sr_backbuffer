@@ -5,6 +5,7 @@
 -Ilib/nuklear
 -Ilib/sr_3d
 -Iapps/content/fonts
+-Iapps/content/meshes
 -Iexternal/Nuklear-4.13.4
 -Iplatforms/macos/src
 -DSR_PIXEL_565

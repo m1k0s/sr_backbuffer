@@ -1,6 +1,7 @@
 #include "tests.h"
 #include "platform.h"
 #include "sr_3d.h"
+#include "cube.h"
 #include "proggy_clean_8pt_7b.h"
 #include "free_mono_9pt_7b.h"
 #include "minogram_6x10.h"
@@ -764,7 +765,6 @@ static void perf_3d_scene_threads(sr_backbuffer_t* backbuffer)
 // that rejecting meshes whole shows. Prepared with sr_3d_prepare_meshes, on one thread or all.
 #define PERF_CRATES 8
 #define PERF_CRATE_SPACING SR_INT32_TO_FIXED(3)
-extern const sr_3d_mesh_t* cube_mesh(void);
 static sr_3d_mesh_instance_t* perf_crates;
 static sr_3d_triangle_list_t* perf_crates_triangles;          // One band, for one thread.
 static sr_3d_triangle_list_t* perf_crates_triangles_threads;  // Two bands for each thread.

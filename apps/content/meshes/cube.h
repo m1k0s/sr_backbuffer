@@ -1,6 +1,26 @@
+#ifndef CUBE_H_
+#define CUBE_H_
+
 #include "sr_3d.h"
 
+#ifdef  __cplusplus
+extern "C" {
+#endif
+
 // The mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs.
+const sr_3d_mesh_t* cube_mesh(void);
+
+#ifdef  __cplusplus
+}
+#endif
+
+#endif // CUBE_H_
+
+// Compiled once in the file that defines CUBE_IMPLEMENTATION,
+// however many of its includes reach this header.
+#if defined(CUBE_IMPLEMENTATION) && !defined(CUBE_IMPLEMENTED_)
+#define CUBE_IMPLEMENTED_
+
 const sr_3d_mesh_t* cube_mesh(void)
 {
     #define checkerboard_pixmap_width 4
@@ -102,3 +122,5 @@ const sr_3d_mesh_t* cube_mesh(void)
     };
     return &cube;
 }
+
+#endif // CUBE_IMPLEMENTATION

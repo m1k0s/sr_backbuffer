@@ -21,6 +21,9 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- The meshes in `apps/content/meshes` are single headers, as the fonts are: an app includes
+  `cube.h` and defines `CUBE_IMPLEMENTATION` in one file, rather than building `cube.c` and
+  declaring `cube_mesh()` itself. `MeshExporter.cs` and `tools/make_mannequin.py` write them.
 - `sr_3d_draw_mesh()` and `sr_3d_prepare_mesh()` take a pose after the mesh, `NULL` for a mesh
   that isn't animated, and `sr_3d_mesh_instance_t` has a `pose`, zeroed for one.
 - `sr_3d_mesh_t` stores positions in 16 bits a coordinate and normals in 8: `positions` is

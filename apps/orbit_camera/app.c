@@ -1,5 +1,5 @@
 // A camera orbiting a mesh, the same on every platform: the Utah Teapot (from the University of
-// Utah, apps/content/meshes/utah_teapot.c) on a floor, seen from a camera that drags round it.
+// Utah, apps/content/meshes/utah_teapot.h) on a floor, seen from a camera that drags round it.
 // Build it with an app name after the configuration, such as platforms/macos/run.sh release
 // orbit_camera (see AGENTS.md).
 //
@@ -15,18 +15,19 @@
 //
 // Everything is drawn again every frame over a clear, so the camera can go anywhere.
 
-// The libraries and the font are single headers: their code is compiled in one file, this one.
+// The libraries, the font and the mesh are single headers: their code is compiled in one file,
+// this one.
 #define SR_BACKBUFFER_IMPLEMENTATION
 #include "sr_backbuffer.h"
 #define SR_3D_IMPLEMENTATION
 #include "sr_3d.h"
 #define FREE_SANS_9PT_7B_IMPLEMENTATION
 #include "free_sans_9pt_7b.h"
+// The teapot, as exported (its own red glaze): 6.4 long and 3.15 tall, its base at y = 0.
+#define UTAH_TEAPOT_IMPLEMENTATION
+#include "utah_teapot.h"
 #include "app.h"
 #include "platform.h"
-
-// The teapot, as exported (its own red glaze): 6.4 long and 3.15 tall, its base at y = 0.
-extern const sr_3d_mesh_t* utah_teapot_mesh(void);
 
 // A floor 12 units square under it, one strip facing up, a colour at each corner. Its
 // positions reach from -8 to 8 (a range of 2^3), so 6 is 6 / 8 of 32768. Its normal's 127 is 1.

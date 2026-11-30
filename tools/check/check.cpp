@@ -26,6 +26,7 @@
 #include "free_serif_9pt_7b.h"
 #include "geebeeyay_8x8.h"
 #include "minogram_6x10.h"
+#include "cube.h"
 #include "noto_sans_regular_9pt_7b.h"
 #include "org_01.h"
 #include "pico_pixel.h"
@@ -331,8 +332,6 @@ template <typename Create, typename Destroy> static void check_allocation_failur
         if (!failed) { return; }
     }
 }
-
-extern "C" const sr_3d_mesh_t* cube_mesh(void);
 
 static int32_t waits;
 

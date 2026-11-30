@@ -1,6 +1,26 @@
+#ifndef BUCKYBALL_H_
+#define BUCKYBALL_H_
+
 #include "sr_3d.h"
 
+#ifdef  __cplusplus
+extern "C" {
+#endif
+
 // The mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs.
+const sr_3d_mesh_t* buckyball_mesh(void);
+
+#ifdef  __cplusplus
+}
+#endif
+
+#endif // BUCKYBALL_H_
+
+// Compiled once in the file that defines BUCKYBALL_IMPLEMENTATION,
+// however many of its includes reach this header.
+#if defined(BUCKYBALL_IMPLEMENTATION) && !defined(BUCKYBALL_IMPLEMENTED_)
+#define BUCKYBALL_IMPLEMENTED_
+
 const sr_3d_mesh_t* buckyball_mesh(void)
 {
     static sr_3d_material_t gold = {
@@ -206,3 +226,5 @@ const sr_3d_mesh_t* buckyball_mesh(void)
     };
     return &buckyball;
 }
+
+#endif // BUCKYBALL_IMPLEMENTATION

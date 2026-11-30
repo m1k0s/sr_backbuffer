@@ -1,10 +1,5 @@
 # The sources the demo builds from outside apps/demo, one repo-relative path a line, for every
 # platform's build: platforms/linux/build.sh, platforms/windows/build.bat and PlatformIO's
-# platforms/esp32/app.py. Xcode's backbuffer target lists them itself (the meshes as a
-# synchronised folder).
+# platforms/esp32/app.py. Xcode's backbuffer target lists them itself.
 lib/nuklear/nuklear_backbuffer.c
 external/Nuklear-4.13.4/demo/demo.c
-apps/content/meshes/buckyball.c
-apps/content/meshes/cube.c
-apps/content/meshes/mannequin.c
-apps/content/meshes/utah_teapot.c

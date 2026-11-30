@@ -1,7 +1,6 @@
 #include "tests.h"
 #include "sr_3d.h"
-
-extern const sr_3d_mesh_t* cube_mesh(void);
+#include "cube.h"
 
 /*
  * test_3d_materials: every scanline function a material can pick, a cube for each, in a grid:

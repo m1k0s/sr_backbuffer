@@ -1,4 +1,5 @@
 #include "sr_3d.h"
+#include "mannequin.h"
 #include "tests.h"
 
 // A third-person platformer-style scene that fills the screen: a sandy floor running into a
@@ -21,7 +22,6 @@
 // Everything is generated on the first call: the textures into pixmaps, the meshes into
 // static arrays.
 
-extern const sr_3d_mesh_t* mannequin_mesh(void);
 
 #define SCENE_FIXED(f) SR_FLOAT_TO_FIXED(f)
 

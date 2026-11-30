@@ -528,6 +528,37 @@ namespace Editor
 			return $"        .positions_extents = {{ {FixedText(extents[0])}, {FixedText(extents[1])}, {FixedText(extents[2])} }},\n";
 		}
 
+		// The header's declarations, in the fonts' single-header pattern (apps/content/fonts): the
+		// function that returns the mesh, which <NAME>_IMPLEMENTATION defines.
+		private static string DeclarationsText(string prefix, string functionName)
+		{
+			var sb = new StringBuilder();
+			sb.Append($"#ifndef {prefix}_H_\n");
+			sb.Append($"#define {prefix}_H_\n");
+			sb.Append("\n");
+			sb.Append("#include \"sr_3d.h\"\n");
+			sb.Append("\n");
+			sb.Append("#ifdef  __cplusplus\n");
+			sb.Append("extern \"C\" {\n");
+			sb.Append("#endif\n");
+			sb.Append("\n");
+			sb.Append("// The mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs.\n");
+			sb.Append($"const sr_3d_mesh_t* {functionName}(void);\n");
+			sb.Append("\n");
+			sb.Append("#ifdef  __cplusplus\n");
+			sb.Append("}\n");
+			sb.Append("#endif\n");
+			sb.Append("\n");
+			sb.Append($"#endif // {prefix}_H_\n");
+			sb.Append("\n");
+			sb.Append($"// Compiled once in the file that defines {prefix}_IMPLEMENTATION,\n");
+			sb.Append("// however many of its includes reach this header.\n");
+			sb.Append($"#if defined({prefix}_IMPLEMENTATION) && !defined({prefix}_IMPLEMENTED_)\n");
+			sb.Append($"#define {prefix}_IMPLEMENTED_\n");
+			sb.Append("\n");
+			return sb.ToString();
+		}
+
 		[MenuItem ("File/Export/Export Mesh")]
 		static void Export()
 		{
@@ -538,19 +569,21 @@ namespace Editor
 			}
  
 			var meshName = Selection.gameObjects[0].name.ToLower().Replace(" ", "_").Replace("-", "_");
-			var fileName = EditorUtility.SaveFilePanel("Export .c file", "", meshName, "c");
+			var fileName = EditorUtility.SaveFilePanel("Export .h file", "", meshName, "h");
 			if (string.IsNullOrEmpty(fileName)) return;
  
 			var mesh = MeshExporter.CreateSimpleMesh(Selection.gameObjects[0].transform);
 
-			// The whole file: one function, <file name>_mesh(), which returns the mesh, with
-			// all of its data static inside it. Callers draw it with sr_3d_draw_mesh().
-			var functionName = CIdentifier(Path.GetFileNameWithoutExtension(fileName)) + "_mesh";
+			// The whole file: a single header, as the fonts are. It declares one function,
+			// <file name>_mesh(), which returns the mesh, with all of its data static inside it,
+			// and defines it where <FILE NAME>_IMPLEMENTATION is defined. Callers draw it with
+			// sr_3d_draw_mesh().
+			var baseName = CIdentifier(Path.GetFileNameWithoutExtension(fileName));
+			var prefix = baseName.ToUpper();
+			var functionName = baseName + "_mesh";
 
 			var sb = new StringBuilder();
-			sb.Append("#include \"sr_3d.h\"\n");
-			sb.Append("\n");
-			sb.Append("// The mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs.\n");
+			sb.Append(DeclarationsText(prefix, functionName));
 			sb.Append($"const sr_3d_mesh_t* {functionName}(void)\n");
 			sb.Append("{\n");
 		
@@ -720,6 +753,8 @@ namespace Editor
 			sb.Append("    };\n");
 			sb.Append($"    return &{mesh.Name};\n");
 			sb.Append("}\n");
+			sb.Append("\n");
+			sb.Append($"#endif // {prefix}_IMPLEMENTATION\n");
  
 			using (StreamWriter sw = new StreamWriter(fileName)) 
 			{
