@@ -662,18 +662,18 @@ static void render(const state_t* state, uint32_t delta_ms)
 #else
     // The background the 2D tests draw over (Nuklear's background colour with TEST_NUKLEAR).
     sr_clear(backbuffer, bg);
-    test_shapes(backbuffer, sina, cosa, ox, oy);
-    test_bitmap(backbuffer, sina, cosa, ox, oy, bitmap);
-    test_pixmap(backbuffer, sina, cosa, ox, oy, pixmap);
-    test_text(backbuffer, sina, cosa, ox, oy, font);
-    test_text(backbuffer, -sina, cosa, ox, oy, free_mono_9pt_7b());
-    test_text(backbuffer, sina, -cosa, ox, oy, minogram_6x10());
-    test_tris(backbuffer, sina, cosa, ox, oy);
-    test_arcs(backbuffer, angle, ox, oy);
-    test_interpolation(backbuffer, sina, cosa, ox, oy, state->toggle);
-    test_rect_multi_color(backbuffer, ox, oy);
-    test_lines(backbuffer, sina, cosa, ox, oy);
-    test_3d(backbuffer, sina, cosa, ox, oy);
+    // test_shapes(backbuffer, sina, cosa, ox, oy);
+    // test_bitmap(backbuffer, sina, cosa, ox, oy, bitmap);
+    // test_pixmap(backbuffer, sina, cosa, ox, oy, pixmap);
+    // test_text(backbuffer, sina, cosa, ox, oy, font);
+    // test_text(backbuffer, -sina, cosa, ox, oy, free_mono_9pt_7b());
+    // test_text(backbuffer, sina, -cosa, ox, oy, minogram_6x10());
+    // test_tris(backbuffer, sina, cosa, ox, oy);
+    // test_arcs(backbuffer, angle, ox, oy);
+    // test_interpolation(backbuffer, sina, cosa, ox, oy, state->toggle);
+    // test_rect_multi_color(backbuffer, ox, oy);
+    // test_lines(backbuffer, sina, cosa, ox, oy);
+    // test_3d(backbuffer, sina, cosa, ox, oy);
     // test_image_scaling(backbuffer, ox, oy);
     // test_aa_lines(backbuffer, ox, oy);
     // test_scissor_overhang(backbuffer, ox, oy);
@@ -687,6 +687,7 @@ static void render(const state_t* state, uint32_t delta_ms)
     // test_3d_materials(backbuffer, sina, cosa, ox, oy); // every material kind and depth mode
     // test_edge_cases(backbuffer, sina, cosa, ox, oy, pixmap); // what no other scene draws
     // test_3d_edge_cases(backbuffer, sina, cosa, ox, oy); // meshes no other scene draws
+    test_3d_animation(backbuffer, sina, cosa, ox, oy); // a hand-built animated mesh
 #endif
 
 #if TEST_NUKLEAR

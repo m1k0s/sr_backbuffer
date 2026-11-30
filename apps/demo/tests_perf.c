@@ -512,7 +512,7 @@ static void perf_op_geometry(sr_backbuffer_t* backbuffer, uint16_t i)
 {
     SR_UNUSED(i);
     sr_3d_triangle_list_clear(perf_grid_triangles);
-    sr_3d_prepare_mesh(perf_grid_triangles, backbuffer, perf_z_buffer, &perf_grid_camera, &perf_grid_light, &perf_grid_mesh, &perf_grid_model);
+    sr_3d_prepare_mesh(perf_grid_triangles, backbuffer, perf_z_buffer, &perf_grid_camera, &perf_grid_light, &perf_grid_mesh, NULL, &perf_grid_model);
 }
 
 // Times preparing the grid with a material: lit (untextured), lit and textured, or unlit

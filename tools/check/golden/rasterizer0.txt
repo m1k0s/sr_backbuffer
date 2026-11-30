@@ -18,6 +18,7 @@ frame large_gradients 5b7818eb4da36325
 frame polygons f2f089ad803aac9e
 frame edge_cases 453020155cbb8849
 frame 3d_edge_cases 3063bdec06ccb728
+frame 3d_animation 1adcfb36046b8f84
 frame nuklear_strokes 96e43d8583216825
 frame nuklear_scissor 9d90bd78d5fa8925
 frame 3d_teapot_threads d2f8a50451fc6a5c
@@ -47,6 +48,7 @@ scissors large_gradients 944034934ebb6705
 scissors polygons fb4f165e6fb79877
 scissors edge_cases 6aa9907b2960fcf0
 scissors 3d_edge_cases 33047065766e746f
+scissors 3d_animation 0233aede5ab371b4
 scissors nuklear_strokes 26904eca033c1855
 scissors nuklear_scissor 80e0550560dc79b5
 scissors 3d_teapot_threads af65be3c773cb7ce
@@ -76,6 +78,7 @@ banded32 large_gradients ef686309c3c002f5
 banded32 polygons 076e5ab8816d4b1b
 banded32 edge_cases 614b0619705dbfb4
 banded32 3d_edge_cases b8fad3c841b2e0bc
+banded32 3d_animation 6a3e219075224ad3
 banded32 nuklear_strokes b6b03769a7ae3de5
 banded32 nuklear_scissor 23b4b8400c86bc35
 banded32 3d_teapot_threads 08cc432392221e66
@@ -100,6 +103,7 @@ banded7 large_gradients fc07ba47d9f3eb15
 banded7 polygons 5a93bbc3304fe0c7
 banded7 edge_cases 9fea8cede81d978e
 banded7 3d_edge_cases ac53f930193a8027
+banded7 3d_animation 13e6c3e58b5824a1
 banded7 nuklear_strokes 2db6507ab7801b95
 banded7 nuklear_scissor 3bf5ca1a87814d95
 banded7 3d_teapot_threads 3a9b1fec9f43e247
@@ -124,6 +128,7 @@ resized large_gradients ff0eb9dcd2f3ffbd
 resized polygons 3739ca1935c1f2c0
 resized edge_cases f37d98bd5e787504
 resized 3d_edge_cases 73cc89cf60a3ccf6
+resized 3d_animation 76d06fdcc471d08e
 resized nuklear_strokes b48f605561c09bed
 resized nuklear_scissor 29df300489151ef5
 resized 3d_teapot_threads d9d015b4d2076df6
@@ -153,6 +158,7 @@ resized_banded32 large_gradients d918189a24a51985
 resized_banded32 polygons a8550fa7088cb501
 resized_banded32 edge_cases 4a21234ba2589883
 resized_banded32 3d_edge_cases 99c5d7aaae70fa59
+resized_banded32 3d_animation 92103f4d09191190
 resized_banded32 nuklear_strokes 64150f7f1b060a55
 resized_banded32 nuklear_scissor 731fa9f82b2b2765
 resized_banded32 3d_teapot_threads 2df50fa97f197a4c

@@ -99,6 +99,9 @@ void test_3d_materials(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t 
 // flattened by their transforms, a row of cubes through a triangle list, and a cube far off
 // to the side.
 void test_3d_edge_cases(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy);
+// A hand-built animated mesh (tests_3d_animation.c): a column swaying, squashing and blended
+// from one clip into the other, with the angle.
+void test_3d_animation(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy);
 
 #ifdef  __cplusplus
 }

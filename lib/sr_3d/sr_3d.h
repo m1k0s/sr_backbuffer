@@ -24,6 +24,9 @@ extern "C" {
  *  - **Meshes** (sr_3d_mesh_t): triangle strips indexing shared positions (16 bits a coordinate),
  *    normals (8 bits), texture coordinates and vertex colours, in submeshes of one material each.
  *    They can stay in program memory. mesh_3d_unity_exporter writes them from Unity.
+ *  - **Animation:** a mesh can hold key frames of its positions and normals, and clips of them
+ *    (sr_3d_animation_clip_t). A pose (sr_3d_pose_t, sr_3d_animation_pose()) blends two frames
+ *    as the mesh is drawn.
  *  - **Materials** (sr_3d_material_t): Blinn-Phong lighting from one coloured directional light,
  *    per vertex or per triangle, an optional diffuse texture, perspective-correct or affine and
  *    a choice of which faces are drawn and how depth is tested.
@@ -70,7 +73,7 @@ extern "C" {
  *  sr_3d_transform_identity(&model);
  *  sr_3d_transform_rotate_y(&model, sina, cosa);
  *  sr_3d_z_buffer_clear(z_buffer);
- *  sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, cube_mesh(), &model);
+ *  sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, cube_mesh(), NULL, &model);
  *  @endcode
  */
 
@@ -443,6 +446,27 @@ typedef struct
 } sr_3d_submesh_t;
 
 /**
+ *  An animation of a mesh: a run of its key frames (sr_3d_mesh_t::frames_count), played in
+ *  order. sr_3d_animation_pose() finds the pose at a time in it. Key frames are evenly spaced
+ *  at frames_per_second, or each has its own time in frame_times, so that frames a blend of
+ *  their neighbours reproduces can be left out. A looping clip blends its last frame into its
+ *  first, which it doesn't repeat:
+ *  @code
+ *  frame:   first  first+1  ...  first+count-1  first      (looping)
+ *  time:    0      t1       ...  t(count-1)     duration
+ *  @endcode
+ *  It can be in PROGMEM.
+ */
+typedef struct
+{
+    const sr_fixed_t* frame_times;  ///< Each key frame's time in seconds from the clip's start, from 0 upwards, then for a looping clip its duration: frames_count entries, plus one if it loops. Or NULL for frames evenly spaced at frames_per_second.
+    sr_fixed_t frames_per_second;   ///< How many key frames a second when frame_times is NULL, more than 0.
+    uint16_t first_frame;           ///< The mesh's key frame it starts at.
+    uint16_t frames_count;          ///< How many key frames it plays, at least 1.
+    bool loops;                     ///< Whether it plays again from its start. Otherwise it holds its last frame.
+} sr_3d_animation_clip_t;
+
+/**
  *  A mesh: arrays of positions, normals, texture coordinates and colours that its submeshes'
  *  vertices index. Every array can be in PROGMEM. Each count is the number of entries in its
  *  array, not of elements.
@@ -461,23 +485,36 @@ typedef struct
  *  position: one wholly behind the camera's near plane or beyond a side of the scissor. Exported
  *  meshes have one; sr_3d_mesh_compute_extents() works one out for a mesh built as the program
  *  runs.
+ *
+ *  An animated mesh has key frames: a whole set of positions and normals for each, one frame
+ *  after another in positions and normals. Strips, texture coordinates, colours and materials
+ *  are the same in every frame. The draw calls take a pose (sr_3d_pose_t), which blends two
+ *  frames, and clips (sr_3d_animation_clip_t) say which frames play when. The first frame is
+ *  what an unanimated draw shows, and the range, centre and bounding box hold every frame.
+ *  @code
+ *  positions:  | frame 0: positions_count entries | frame 1 | ... | frame frames_count - 1 |
+ *  normals:    | frame 0: normals_count entries   | frame 1 | ... | frame frames_count - 1 |
+ *  @endcode
  */
 typedef struct
 {
-    const int16_t* positions;           ///< Positions, x, y and z each: model space less positions_center, where 32768 stands for 2 to the power of positions_range_log2 (SR_3D_FLOAT_TO_POSITION()).
-    uint16_t positions_count;           ///< How many entries positions has: 3 per position.
-    int8_t positions_range_log2;        ///< From -16 to 15: the positions reach from -2^n to just under 2^n either side of positions_center. The smallest that holds them is the most precise.
-    sr_fixed_t positions_center[3];     ///< What every position is added to, in model space: the middle of the positions, on the range's steps. Also the bounding box's centre.
-    sr_fixed_t positions_extents[3];    ///< The bounding box's half-sizes along x, y and z from positions_center, holding every position (sr_3d_mesh_compute_extents()), or all 0 for no box, which is never rejected.
-    const int8_t* normals;              ///< Unit-length normals, x, y and z each, from -127 to 127 for -1 to 1 (SR_3D_FLOAT_TO_NORMAL()).
-    uint16_t normals_count;             ///< How many entries normals has: 3 per normal.
-    const uint16_t* texcoords0;         ///< Texture coordinates, u and v each, from 0 to 65535 (SR_3D_FLOAT_TO_TEXCOORD()), or NULL if no material has a texture.
-    uint16_t texcoords0_count;          ///< How many entries texcoords0 has: 2 per coordinate.
-    sr_fixed_t texcoords0_scale;        ///< What 65536 in texcoords0 stands for, or 0 for 1. Above 1, repeat the texture (texture_wrap) and with perspective correction keep each coordinate times 1/z under 512.
-    const uint8_t* colors;              ///< Vertex colours, red, green, blue and alpha each, from 0 to 255. Alpha isn't used.
-    uint16_t colors_count;              ///< How many entries colors has: 4 per colour.
-    const sr_3d_submesh_t* submeshes;   ///< The submeshes.
-    uint16_t submeshes_count;           ///< How many submeshes there are.
+    const int16_t* positions;               ///< Positions, x, y and z each: model space less positions_center, where 32768 stands for 2 to the power of positions_range_log2 (SR_3D_FLOAT_TO_POSITION()). An animated mesh's key frames one after another.
+    uint16_t positions_count;               ///< How many entries positions has in each key frame: 3 per position.
+    int8_t positions_range_log2;            ///< From -16 to 15: the positions reach from -2^n to just under 2^n either side of positions_center. The smallest that holds them is the most precise.
+    sr_fixed_t positions_center[3];         ///< What every position is added to, in model space: the middle of the positions, on the range's steps. Also the bounding box's centre.
+    sr_fixed_t positions_extents[3];        ///< The bounding box's half-sizes along x, y and z from positions_center, holding every position of every key frame (sr_3d_mesh_compute_extents()), or all 0 for no box, which is never rejected.
+    const int8_t* normals;                  ///< Unit-length normals, x, y and z each, from -127 to 127 for -1 to 1 (SR_3D_FLOAT_TO_NORMAL()). An animated mesh's key frames one after another.
+    uint16_t normals_count;                 ///< How many entries normals has in each key frame: 3 per normal.
+    uint16_t frames_count;                  ///< How many key frames positions and normals hold: 0 or 1 for a mesh that isn't animated.
+    const sr_3d_animation_clip_t* clips;    ///< The animations of its key frames, or NULL. The library doesn't read them: they are for the caller, with sr_3d_animation_pose().
+    uint16_t clips_count;                   ///< How many clips there are.
+    const uint16_t* texcoords0;             ///< Texture coordinates, u and v each, from 0 to 65535 (SR_3D_FLOAT_TO_TEXCOORD()), or NULL if no material has a texture.
+    uint16_t texcoords0_count;              ///< How many entries texcoords0 has: 2 per coordinate.
+    sr_fixed_t texcoords0_scale;            ///< What 65536 in texcoords0 stands for, or 0 for 1. Above 1, repeat the texture (texture_wrap) and with perspective correction keep each coordinate times 1/z under 512.
+    const uint8_t* colors;                  ///< Vertex colours, red, green, blue and alpha each, from 0 to 255. Alpha isn't used.
+    uint16_t colors_count;                  ///< How many entries colors has: 4 per colour.
+    const sr_3d_submesh_t* submeshes;       ///< The submeshes.
+    uint16_t submeshes_count;               ///< How many submeshes there are.
 } sr_3d_mesh_t;
 
 /**
@@ -761,10 +798,34 @@ void sr_3d_z_buffer_clear(sr_3d_z_buffer_t* z_buffer);
  *  Works out a mesh's bounding box (sr_3d_mesh_t::positions_extents) from its positions: the
  *  smallest box about positions_center, aligned with model space's axes, that holds them all.
  *  For a mesh built as the program runs, as exported meshes have theirs. Call it again if the
- *  positions change. A centre in the middle of the positions gives the tightest box.
+ *  positions change. A centre in the middle of the positions gives the tightest box. An animated
+ *  mesh's box holds every key frame.
  *  @param mesh the mesh.
  */
 void sr_3d_mesh_compute_extents(sr_3d_mesh_t* mesh);
+
+/**
+ *  Where an animated mesh is in its animation: a blend between two of its key frames.
+ *  sr_3d_animation_pose() works one out from a clip and a time. A zeroed pose is the first
+ *  frame, and a mesh that isn't animated ignores its pose. The two frames can come from different
+ *  clips, to blend from one into another.
+ */
+typedef struct
+{
+    uint16_t frame;         ///< The key frame to blend from, less than the mesh's frames_count.
+    uint16_t next_frame;    ///< The key frame to blend to, less than the mesh's frames_count.
+    sr_fixed_t blend;       ///< How far from frame to next_frame, from 0 to SR_FIXED_1, in steps of SR_FIXED_1 / 256.
+} sr_3d_pose_t;
+
+/**
+ *  Works out the pose of a clip at a time: the key frames either side of it and how far between
+ *  them it is. A looping clip wraps the time round, negative times too. One that doesn't loop
+ *  holds its first frame before 0 and its last after its end.
+ *  @param clip     the clip.
+ *  @param time     the time in seconds from the clip's start, any value.
+ *  @param pose     the pose, set.
+ */
+void sr_3d_animation_pose(const sr_3d_animation_clip_t* clip, sr_fixed_t time, sr_3d_pose_t* pose);
 
 /**
  *  Draws a mesh placed in the world by a model transform, as the camera sees it: culled, lit,
@@ -789,10 +850,12 @@ void sr_3d_mesh_compute_extents(sr_3d_mesh_t* mesh);
  *  @param camera       the camera (sr_3d_camera_t), placed in the world by its transform.
  *  @param light        the light (sr_3d_light_t), placed in the world by its transform.
  *  @param mesh         the mesh (sr_3d_mesh_t).
+ *  @param pose         an animated mesh's pose (sr_3d_pose_t), the blend of key frames to draw;
+ *                      or NULL for its first frame, and for a mesh that isn't animated.
  *  @param model        the mesh's model transform, from model space to world space.
  *  @see sr_3d_prepare_mesh() and sr_3d_draw_triangle_list(), which split the work in two.
  */
-void sr_3d_draw_mesh(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_transform_t* model);
+void sr_3d_draw_mesh(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model);
 
 /**
  *  Triangles ready to draw, for doing sr_3d_draw_mesh()'s work in two steps, as a GPU splits its
@@ -863,17 +926,20 @@ void sr_3d_triangle_list_clear(sr_3d_triangle_list_t* list);
  *  @param camera       the camera (sr_3d_camera_t), placed in the world by its transform.
  *  @param light        the light (sr_3d_light_t), placed in the world by its transform.
  *  @param mesh         the mesh (sr_3d_mesh_t).
+ *  @param pose         an animated mesh's pose (sr_3d_pose_t), or NULL for its first frame, as
+ *                      sr_3d_draw_mesh() takes it.
  *  @param model        the mesh's model transform, from model space to world space.
  */
-void sr_3d_prepare_mesh(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_transform_t* model);
+void sr_3d_prepare_mesh(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model);
 
 /**
- *  A mesh and the model transform that places it, for sr_3d_prepare_meshes().
+ *  A mesh, the model transform that places it and its pose, for sr_3d_prepare_meshes().
  */
 typedef struct
 {
     const sr_3d_mesh_t* mesh;   ///< The mesh.
     sr_3d_transform_t model;    ///< Its model transform, from model space to world space.
+    sr_3d_pose_t pose;          ///< An animated mesh's pose: zeroed for its first frame. A mesh that isn't animated ignores it.
 } sr_3d_mesh_instance_t;
 
 /**
@@ -887,7 +953,7 @@ typedef struct
  *  @param z_buffer     the z-buffer (sr_3d_z_buffer_t) the triangles will be depth tested against.
  *  @param camera       the camera (sr_3d_camera_t), placed in the world by its transform.
  *  @param light        the light (sr_3d_light_t), placed in the world by its transform.
- *  @param instances    the meshes and their model transforms, in the order to draw them.
+ *  @param instances    the meshes, their model transforms and poses, in the order to draw them.
  *  @param count        how many instances there are.
  *  @param run          runs the jobs, on several threads if it has them; or NULL for the calling
  *                      thread.
@@ -2427,29 +2493,33 @@ void sr_3d_mesh_compute_extents(sr_3d_mesh_t* mesh)
     assert(mesh != NULL);
     assert(mesh->positions_range_log2 >= -16 && mesh->positions_range_log2 <= 15);
     const uint32_t entries = (uint32_t)(mesh->positions_count / SR_3D_POSITION_SIZE) * SR_3D_POSITION_SIZE;
-    // One pass over the positions, x y z together as they are stored, from the first (none:
-    // an empty box). Written out per axis, as GCC keeps a loop over the axes, with the minima
-    // and maxima in memory.
-    const int16_t* positions = mesh->positions;
+    const uint32_t frames = mesh->frames_count > 1 ? mesh->frames_count : 1;
+    // One pass over each key frame's positions, x y z together as they are stored, from the
+    // first (none: an empty box). Written out per axis, as GCC keeps a loop over the axes, with
+    // the minima and maxima in memory.
     int32_t min_x = 0, min_y = 0, min_z = 0;
     int32_t max_x = 0, max_y = 0, max_z = 0;
     if (entries > 0)
     {
-        min_x = max_x = positions[0];
-        min_y = max_y = positions[1];
-        min_z = max_z = positions[2];
+        min_x = max_x = mesh->positions[0];
+        min_y = max_y = mesh->positions[1];
+        min_z = max_z = mesh->positions[2];
     }
-    for (uint32_t i = SR_3D_POSITION_SIZE; i < entries; i += SR_3D_POSITION_SIZE)
+    for (uint32_t frame = 0; frame < frames; ++frame)
     {
-        const int32_t x = positions[i];
-        const int32_t y = positions[i + 1];
-        const int32_t z = positions[i + 2];
-        if (x < min_x) { min_x = x; }
-        if (x > max_x) { max_x = x; }
-        if (y < min_y) { min_y = y; }
-        if (y > max_y) { max_y = y; }
-        if (z < min_z) { min_z = z; }
-        if (z > max_z) { max_z = z; }
+        const int16_t* positions = &mesh->positions[frame * mesh->positions_count];
+        for (uint32_t i = 0; i < entries; i += SR_3D_POSITION_SIZE)
+        {
+            const int32_t x = positions[i];
+            const int32_t y = positions[i + 1];
+            const int32_t z = positions[i + 2];
+            if (x < min_x) { min_x = x; }
+            if (x > max_x) { max_x = x; }
+            if (y < min_y) { min_y = y; }
+            if (y > max_y) { max_y = y; }
+            if (z < min_z) { min_z = z; }
+            if (z > max_z) { max_z = z; }
+        }
     }
     // The farther of each axis's minimum and maximum from the centre, in fixed point, rounded
     // outwards, so that the box holds every position.
@@ -2458,6 +2528,82 @@ void sr_3d_mesh_compute_extents(sr_3d_mesh_t* mesh)
     e[0] = sr_3d_position_to_fixed(max_x, n, true); if (-sr_3d_position_to_fixed(min_x, n, false) > e[0]) { e[0] = -sr_3d_position_to_fixed(min_x, n, false); }
     e[1] = sr_3d_position_to_fixed(max_y, n, true); if (-sr_3d_position_to_fixed(min_y, n, false) > e[1]) { e[1] = -sr_3d_position_to_fixed(min_y, n, false); }
     e[2] = sr_3d_position_to_fixed(max_z, n, true); if (-sr_3d_position_to_fixed(min_z, n, false) > e[2]) { e[2] = -sr_3d_position_to_fixed(min_z, n, false); }
+}
+
+void sr_3d_animation_pose(const sr_3d_animation_clip_t* clip, sr_fixed_t time, sr_3d_pose_t* pose)
+{
+    assert(clip != NULL);
+    assert(pose != NULL);
+    assert(clip->frames_count >= 1);
+    const int32_t count = clip->frames_count;
+    const bool loops = clip->loops;
+    int32_t index;
+    int32_t next;
+    sr_fixed_t blend;
+    if (clip->frame_times == NULL)
+    {
+        // In key frames from the start, in 64 bits so that a long-running time doesn't overflow:
+        // wrapped round count of them, or held between the first and the last.
+        assert(clip->frames_per_second > 0);
+        int64_t at = ((int64_t)time * clip->frames_per_second) >> SR_FIXED_SHIFT;
+        if (loops)
+        {
+            const int64_t period = (int64_t)count << SR_FIXED_SHIFT;
+            at %= period;
+            if (at < 0) { at += period; }
+        }
+        else
+        {
+            const int64_t last = (int64_t)(count - 1) << SR_FIXED_SHIFT;
+            if (at < 0) { at = 0; }
+            if (at > last) { at = last; }
+        }
+        index = (int32_t)(at >> SR_FIXED_SHIFT);
+        blend = (sr_fixed_t)at & SR_FIXED_FRAC_MASK;
+        next = index + 1 < count ? index + 1 : (loops ? 0 : index);
+    }
+    else
+    {
+        // Wrapped round the duration, the time after the last frame, or held. Then the last key
+        // frame at or before it, found by bisection, and the next, or the first again.
+        const sr_fixed_t* times = clip->frame_times;
+        assert(times[0] == 0);
+        if (loops)
+        {
+            const sr_fixed_t duration = times[count];
+            assert(duration > times[count - 1]);
+            time %= duration;
+            if (time < 0) { time += duration; }
+        }
+        else
+        {
+            if (time < 0) { time = 0; }
+            if (time > times[count - 1]) { time = times[count - 1]; }
+        }
+        int32_t low = 0;
+        int32_t high = count - 1;
+        while (low < high)
+        {
+            const int32_t middle = (low + high + 1) / 2;
+            if (times[middle] <= time) { low = middle; } else { high = middle - 1; }
+        }
+        index = low;
+        if (index + 1 < count || loops)
+        {
+            const sr_fixed_t span = times[index + 1] - times[index];
+            assert(span > 0);
+            next = index + 1 < count ? index + 1 : 0;
+            blend = SR_FIXED_DIV(time - times[index], span);
+        }
+        else
+        {
+            next = index;
+            blend = 0;
+        }
+    }
+    pose->frame = (uint16_t)(clip->first_frame + index);
+    pose->next_frame = (uint16_t)(clip->first_frame + next);
+    pose->blend = blend;
 }
 
 // The reciprocal square root of a 64-bit integer n > 0, as r and a shift such that an
@@ -3968,6 +4114,11 @@ static SR_NOINLINE void sr_3d_emit_submesh_both_flat(const sr_3d_clip_context_t*
 typedef struct
 {
     const sr_3d_mesh_t* mesh;
+    const int16_t* positions;                 // The pose's key frame's positions and normals,
+    const int8_t* normals;
+    const int16_t* next_positions;            // and its next frame's to blend them with, or NULL when the pose is a frame
+    const int8_t* next_normals;               // as it is (or its normals aren't lit),
+    int32_t blend;                            // by this much of the next, from 1 to 255 in 256ths.
     sr_3d_transform_t modelview;              // Model space to view space.
     sr_fixed_t positions_translation[3];      // Stored positions to view space: each coordinate times positions_up and shifted right by positions_down,
     int32_t positions_up;                     // to SR_3D_POSITION_SHIFT fraction bits, then modelview's linear part and this, its
@@ -3992,7 +4143,7 @@ typedef struct
     int32_t right;
     int32_t bottom;
     bool transform_normals;             // Whether the normals are transformed into transformed_normals,
-    bool renormalize;                   // and renormalised there.
+    bool renormalize;                   // and renormalised there. Blended normals go there too, transformed or not.
     bool mirrored;                      // Whether the modelview's determinant is negative: its front faces are clockwise on the screen.
     uint8_t outcodes;                   // The planes some position is outside of (see sr_3d_clip_outcode).
     uint16_t checked;                   // The scissor's sides the mesh's bounds cross.
@@ -4160,9 +4311,32 @@ static inline sr_fixed_t sr_3d_scale_for_normals(sr_fixed_t v)
 // Starts a mesh's geometry: its modelview transform, the light as its normals will be lit and
 // its scratch (a segment's, or sr_3d_draw_mesh's), or false if its bounding box shows it can't
 // reach the scissor, or it has no positions or no scratch.
-static SR_ALWAYS_INLINE bool sr_3d_begin(sr_3d_geometry_t* geometry, const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, const sr_backbuffer_t* backbuffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_transform_t* model)
+static SR_ALWAYS_INLINE bool sr_3d_begin(sr_3d_geometry_t* geometry, const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, const sr_backbuffer_t* backbuffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model)
 {
     geometry->mesh = mesh;
+
+    // The pose's key frames, and how much of the next to blend in, in 8 bits: enough for 16-bit
+    // positions, and the products stay in 32. A blend that rounds to either frame draws that
+    // frame as it is, as an unanimated mesh does.
+    uint32_t frame = 0;
+    uint32_t next_frame = 0;
+    int32_t blend = 0;
+    if (pose != NULL && mesh->frames_count > 1)
+    {
+        assert(pose->frame < mesh->frames_count);
+        assert(pose->next_frame < mesh->frames_count);
+        assert(pose->blend >= 0 && pose->blend <= SR_FIXED_1);
+        frame = pose->frame;
+        next_frame = pose->next_frame;
+        blend = (pose->blend + (1 << (SR_FIXED_SHIFT - 9))) >> (SR_FIXED_SHIFT - 8);
+        if (blend >= 256) { frame = next_frame; }
+        if (blend >= 256 || frame == next_frame) { blend = 0; }
+    }
+    geometry->positions = &mesh->positions[frame * mesh->positions_count];
+    geometry->normals = mesh->normals != NULL ? &mesh->normals[frame * mesh->normals_count] : NULL;
+    geometry->next_positions = blend != 0 ? &mesh->positions[next_frame * mesh->positions_count] : NULL;
+    geometry->next_normals = blend != 0 && mesh->normals != NULL ? &mesh->normals[next_frame * mesh->normals_count] : NULL;
+    geometry->blend = blend;
 
     // Model space to view space, first, to reject a mesh from its bounding box before anything
     // else.
@@ -4243,7 +4417,7 @@ static SR_ALWAYS_INLINE bool sr_3d_begin(sr_3d_geometry_t* geometry, const sr_3d
     // goes into model space once, and the mesh's own normals are lit as they are, rather than
     // each of them being transformed into view space. Otherwise each normal is transformed
     // (and renormalised) into the scratch, in 8 bits as the mesh's.
-    geometry->lit_normals = mesh->normals;
+    geometry->lit_normals = geometry->normals;
     geometry->transform_normals = false;
     geometry->renormalize = false;
     bool lit = false;
@@ -4283,6 +4457,9 @@ static SR_ALWAYS_INLINE bool sr_3d_begin(sr_3d_geometry_t* geometry, const sr_3d
             geometry->transform_normals = true;
             geometry->renormalize = renormalize;
         }
+        // Blended normals are lit from the scratch, transformed or not. They aren't
+        // renormalised: neighbouring key frames are close enough for diffuse lighting.
+        if (geometry->next_normals != NULL) { geometry->lit_normals = geometry->transformed_normals; }
         // The normals are lit as they are stored, 127 for 1: the light and half vector take the
         // 1/127 instead, once for the mesh, rather than every normal being decoded.
         for (int32_t i = 0; i < 3; ++i)
@@ -4290,6 +4467,11 @@ static SR_ALWAYS_INLINE bool sr_3d_begin(sr_3d_geometry_t* geometry, const sr_3d
             geometry->light_direction[i] = sr_3d_scale_for_normals(geometry->light_direction[i]);
             geometry->light_half[i] = sr_3d_scale_for_normals(geometry->light_half[i]);
         }
+    }
+    else
+    {
+        // Nothing lights the normals: nothing to blend.
+        geometry->next_normals = NULL;
     }
     return true;
 }
@@ -4299,10 +4481,13 @@ static SR_ALWAYS_INLINE bool sr_3d_begin(sr_3d_geometry_t* geometry, const sr_3d
 // shift by a variable (3 a position made a scene of small meshes' prepare 20% slower).
 #define SR_3D_POSITION_SHIFT 15
 
-// Transforms and projects the positions from entry first up to end, and gives their bounds.
-static SR_ALWAYS_INLINE void sr_3d_transform_positions(const sr_3d_geometry_t* geometry, const sr_3d_camera_t* camera, uint32_t first, uint32_t end, sr_3d_bounds_t* bounds)
+// Transforms and projects the positions from entry first up to end, and gives their bounds:
+// the pose's key frame's, or with blend, blended with the next frame's.
+static SR_ALWAYS_INLINE void sr_3d_transform_positions_blended(const sr_3d_geometry_t* geometry, const sr_3d_camera_t* camera, uint32_t first, uint32_t end, sr_3d_bounds_t* bounds, bool blend)
 {
-    const int16_t* positions = geometry->mesh->positions;
+    const int16_t* positions = geometry->positions;
+    const int16_t* next_positions = geometry->next_positions;
+    const int32_t weight = geometry->blend;
     sr_fixed_t* transformed_positions = geometry->transformed_positions;
     sr_fixed_t* projected_positions = geometry->projected_positions;
     const sr_fixed_t (*m)[3] = geometry->modelview.m;
@@ -4324,9 +4509,18 @@ static SR_ALWAYS_INLINE void sr_3d_transform_positions(const sr_3d_geometry_t* g
         // As sr_3d_transform_point, from coordinates with SR_3D_POSITION_SHIFT fraction bits:
         // each row from 64-bit products, rounded to nearest.
         sr_fixed_t* T = &transformed_positions[i];
-        const int32_t x = (positions[i] * up) >> down;
-        const int32_t y = (positions[i + 1] * up) >> down;
-        const int32_t z = (positions[i + 2] * up) >> down;
+        int32_t px = positions[i];
+        int32_t py = positions[i + 1];
+        int32_t pz = positions[i + 2];
+        if (blend)
+        {
+            px += ((next_positions[i] - px) * weight + 128) >> 8;
+            py += ((next_positions[i + 1] - py) * weight + 128) >> 8;
+            pz += ((next_positions[i + 2] - pz) * weight + 128) >> 8;
+        }
+        const int32_t x = (px * up) >> down;
+        const int32_t y = (py * up) >> down;
+        const int32_t z = (pz * up) >> down;
         T[0] = (sr_fixed_t)(((int64_t)m[0][0] * x + (int64_t)m[0][1] * y + (int64_t)m[0][2] * z + round) >> SR_3D_POSITION_SHIFT) + t[0];
         T[1] = (sr_fixed_t)(((int64_t)m[1][0] * x + (int64_t)m[1][1] * y + (int64_t)m[1][2] * z + round) >> SR_3D_POSITION_SHIFT) + t[1];
         T[2] = (sr_fixed_t)(((int64_t)m[2][0] * x + (int64_t)m[2][1] * y + (int64_t)m[2][2] * z + round) >> SR_3D_POSITION_SHIFT) + t[2];
@@ -4352,13 +4546,33 @@ static SR_ALWAYS_INLINE void sr_3d_transform_positions(const sr_3d_geometry_t* g
     bounds->behind = behind;
 }
 
+// sr_3d_transform_positions_blended, with a loop of its own for a pose that blends, so that
+// meshes that don't lose nothing to it.
+static SR_ALWAYS_INLINE void sr_3d_transform_positions(const sr_3d_geometry_t* geometry, const sr_3d_camera_t* camera, uint32_t first, uint32_t end, sr_3d_bounds_t* bounds)
+{
+    if (geometry->next_positions != NULL) { sr_3d_transform_positions_blended(geometry, camera, first, end, bounds, true); }
+    else { sr_3d_transform_positions_blended(geometry, camera, first, end, bounds, false); }
+}
+
 // Transforms the normals from entry first up to end into view space, in 8 bits as the mesh's,
-// if the mesh's lighting needs them there.
+// if the mesh's lighting needs them there, blending them first if the pose blends: either way
+// into transformed_normals.
 static SR_ALWAYS_INLINE void sr_3d_transform_normals(const sr_3d_geometry_t* geometry, uint32_t first, uint32_t end)
 {
-    if (!geometry->transform_normals) { return; }
-    const int8_t* normals = geometry->mesh->normals;
+    const int8_t* normals = geometry->normals;
+    const int8_t* next_normals = geometry->next_normals;
     int8_t* transformed_normals = geometry->transformed_normals;
+    if (next_normals != NULL)
+    {
+        const int32_t weight = geometry->blend;
+        for (uint32_t i = first; i < end; ++i)
+        {
+            const int32_t n = normals[i];
+            transformed_normals[i] = (int8_t)(n + (((next_normals[i] - n) * weight + 128) >> 8));
+        }
+        normals = transformed_normals;
+    }
+    if (!geometry->transform_normals) { return; }
     const sr_fixed_t (*matrix)[3] = geometry->normal_matrix;
     const bool renormalize = geometry->renormalize;
     for (uint32_t i = first; i < end; i += SR_3D_NORMAL_SIZE)
@@ -4439,7 +4653,7 @@ static SR_ALWAYS_INLINE bool sr_3d_bound(sr_3d_geometry_t* geometry, sr_backbuff
 
 // The whole geometry stage up to the triangles, as sr_3d_draw_mesh and sr_3d_prepare_mesh do it: false
 // if there is nothing to draw.
-static SR_ALWAYS_INLINE bool sr_3d_geometry(sr_3d_geometry_t* geometry, const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, const sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_transform_t* model)
+static SR_ALWAYS_INLINE bool sr_3d_geometry(sr_3d_geometry_t* geometry, const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, const sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model)
 {
     assert(backbuffer != NULL);
     assert(z_buffer != NULL);
@@ -4455,7 +4669,7 @@ static SR_ALWAYS_INLINE bool sr_3d_geometry(sr_3d_geometry_t* geometry, const sr
 #endif
 
     if (sr_scissor_is_empty(backbuffer)) { return false; }
-    if (!sr_3d_begin(geometry, list, segment, backbuffer, camera, light, mesh, model)) { return false; }
+    if (!sr_3d_begin(geometry, list, segment, backbuffer, camera, light, mesh, pose, model)) { return false; }
     sr_3d_bounds_t bounds;
     sr_3d_transform_positions(geometry, camera, 0, geometry->position_entries, &bounds);
     if (!sr_3d_bound(geometry, backbuffer, &bounds)) { return false; }
@@ -4771,10 +4985,10 @@ static void sr_3d_draw_mesh_debug(const sr_3d_geometry_t* geometry, sr_backbuffe
 
 // Renders a mesh straight into a backbuffer that doesn't record (or into a band of one that
 // does, as it is replayed).
-static void sr_3d_draw_mesh_to(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_transform_t* model)
+static void sr_3d_draw_mesh_to(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model)
 {
     sr_3d_geometry_t geometry;
-    if (!sr_3d_geometry(&geometry, NULL, NULL, backbuffer, z_buffer, camera, light, mesh, model)) { return; }
+    if (!sr_3d_geometry(&geometry, NULL, NULL, backbuffer, z_buffer, camera, light, mesh, pose, model)) { return; }
     if (!sr_3d_emit(&geometry, NULL, NULL, backbuffer, z_buffer, camera, sr_3d_strips_start, sr_3d_strips_end(mesh))) { return; }
 #if SR_3D_DEBUG_STRIPS || SR_3D_DEBUG_VERTICES || SR_3D_DEBUG_CLIP
     // Drawn straight away, so not when preparing.
@@ -4789,6 +5003,7 @@ typedef struct
     sr_3d_camera_t camera;
     sr_3d_light_t light;
     const sr_3d_mesh_t* mesh;
+    sr_3d_pose_t pose;
     sr_3d_transform_t model;
 } sr_3d_draw_mesh_recorded_t;
 
@@ -4796,7 +5011,7 @@ typedef struct
 static void sr_3d_draw_mesh_recorded(sr_backbuffer_t* backbuffer, const void* data)
 {
     const sr_3d_draw_mesh_recorded_t* recorded = (const sr_3d_draw_mesh_recorded_t*)data;
-    sr_3d_draw_mesh_to(backbuffer, recorded->z_buffer, &recorded->camera, &recorded->light, recorded->mesh, &recorded->model);
+    sr_3d_draw_mesh_to(backbuffer, recorded->z_buffer, &recorded->camera, &recorded->light, recorded->mesh, &recorded->pose, &recorded->model);
 }
 
 // How a mesh is drawn. It goes to view space by the camera's view, the inverse of its transform (a
@@ -4815,7 +5030,7 @@ static void sr_3d_draw_mesh_recorded(sr_backbuffer_t* backbuffer, const void* da
 // one outside, whichever triangle the edge is in, so triangles that share an edge still share the
 // clipped edge exactly. Inside the guard band, triangles are clipped to the scissor a row at a time
 // as they are rasterised, which moves no vertex.
-void sr_3d_draw_mesh(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_transform_t* model)
+void sr_3d_draw_mesh(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model)
 {
     assert(backbuffer != NULL);
     if (sr_backbuffer_is_recording(backbuffer))
@@ -4825,6 +5040,9 @@ void sr_3d_draw_mesh(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, co
         recorded.camera = *camera;
         recorded.light = *light;
         recorded.mesh = mesh;
+        // A NULL pose is the first frame, as a zeroed one is.
+        memset(&recorded.pose, 0, sizeof(recorded.pose));
+        if (pose != NULL) { recorded.pose = *pose; }
         recorded.model = *model;
         // Only into the bands of the rows its bounding box can reach, if any.
         int32_t first_row;
@@ -4833,7 +5051,7 @@ void sr_3d_draw_mesh(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, co
         sr_draw_callback(backbuffer, (int16_t)first_row, (int16_t)last_row, &sr_3d_draw_mesh_recorded, &recorded, sizeof(recorded));
         return;
     }
-    sr_3d_draw_mesh_to(backbuffer, z_buffer, camera, light, mesh, model);
+    sr_3d_draw_mesh_to(backbuffer, z_buffer, camera, light, mesh, pose, model);
 }
 
 
@@ -4846,20 +5064,20 @@ static SR_NOINLINE void sr_3d_prepare_mesh_emit(const sr_3d_geometry_t* geometry
 }
 
 // Prepares a whole mesh into a segment, as sr_3d_draw_mesh would draw it.
-static void sr_3d_prepare_mesh_to(const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_transform_t* model)
+static void sr_3d_prepare_mesh_to(const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model)
 {
     sr_3d_geometry_t geometry;
-    if (!sr_3d_geometry(&geometry, list, segment, backbuffer, z_buffer, camera, light, mesh, model)) { return; }
+    if (!sr_3d_geometry(&geometry, list, segment, backbuffer, z_buffer, camera, light, mesh, pose, model)) { return; }
     sr_3d_prepare_mesh_emit(&geometry, list, segment, backbuffer, z_buffer, camera, sr_3d_strips_start, sr_3d_strips_end(mesh));
 }
 
-void sr_3d_prepare_mesh(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_transform_t* model)
+void sr_3d_prepare_mesh(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model)
 {
     assert(list != NULL);
     if (sr_scissor_is_empty(backbuffer)) { return; }
     sr_3d_triangle_list_segment_t* segment = sr_3d_triangle_list_add_segments(list, backbuffer, 1);
     if (segment == NULL) { return; }
-    sr_3d_prepare_mesh_to(list, segment, backbuffer, z_buffer, camera, light, mesh, model);
+    sr_3d_prepare_mesh_to(list, segment, backbuffer, z_buffer, camera, light, mesh, pose, model);
 }
 
 #if SR_3D_SPLIT_PARTS < 2
@@ -4976,7 +5194,7 @@ static void sr_3d_prepare_meshes_job(void* data, uint32_t job)
     {
         const sr_3d_mesh_instance_t* instance = &prepare->instances[code];
         sr_3d_triangle_list_segment_t* segment = &prepare->segments[prepare->segment_of != NULL ? prepare->segment_of[code] : code];
-        sr_3d_prepare_mesh_to(prepare->list, segment, prepare->backbuffer, prepare->z_buffer, prepare->camera, prepare->light, instance->mesh, &instance->model);
+        sr_3d_prepare_mesh_to(prepare->list, segment, prepare->backbuffer, prepare->z_buffer, prepare->camera, prepare->light, instance->mesh, &instance->pose, &instance->model);
     }
     else
     {
@@ -5005,7 +5223,7 @@ void sr_3d_prepare_meshes(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuff
         // (so that adding them can't move the others), in the instances' order.
         sr_3d_triangle_list_segment_t* segments = sr_3d_triangle_list_add_segments(list, backbuffer, count);
         if (segments == NULL) { return; }
-        for (uint32_t i = 0; i < count; ++i) { sr_3d_prepare_mesh_to(list, &segments[i], backbuffer, z_buffer, camera, light, instances[i].mesh, &instances[i].model); }
+        for (uint32_t i = 0; i < count; ++i) { sr_3d_prepare_mesh_to(list, &segments[i], backbuffer, z_buffer, camera, light, instances[i].mesh, &instances[i].pose, &instances[i].model); }
         return;
     }
 
@@ -5086,7 +5304,7 @@ void sr_3d_prepare_meshes(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuff
             sr_3d_prepare_meshes_split_t* split = &splits[split_index];
             split->segment = segment;
             split->parts = parts;
-            split->visible = sr_3d_begin(&split->geometry, list, &segments[segment], backbuffer, camera, light, mesh, &instances[i].model);
+            split->visible = sr_3d_begin(&split->geometry, list, &segments[segment], backbuffer, camera, light, mesh, &instances[i].pose, &instances[i].model);
             sr_3d_prepare_meshes_cut(mesh, parts, split->cuts);
             for (uint32_t k = 0; k < parts; ++k)
             {

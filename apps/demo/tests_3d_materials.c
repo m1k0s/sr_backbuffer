@@ -270,7 +270,7 @@ void test_3d_materials(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t 
         {
             const sr_3d_placement_t slab = { { x, y, SR_FLOAT_TO_FIXED(0.25f) }, { 0, 0, 0, SR_3D_QUATERNION_ONE }, { SR_FLOAT_TO_FIXED(0.7f), SR_FLOAT_TO_FIXED(1.1f), SR_FLOAT_TO_FIXED(0.06f) } };
             sr_3d_transform_from_placement(&model, &slab);
-            sr_3d_draw_mesh(backbuffer, materials_z_buffer, &camera, &light, &meshes[MATERIALS_CELLS], &model);
+            sr_3d_draw_mesh(backbuffer, materials_z_buffer, &camera, &light, &meshes[MATERIALS_CELLS], NULL, &model);
         }
 
         // The cube, tilted towards the eye and turning; the culling row's further (50 degrees),
@@ -281,7 +281,7 @@ void test_3d_materials(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t 
         sr_3d_transform_rotate_x(&model, culling ? open_s : tilt_s, culling ? open_c : tilt_c);
         sr_3d_transform_rotate_y(&model, sina, cosa);
         sr_3d_transform_scale(&model, culling && materials_culling[column].mirrored ? -size : size, size, size);
-        sr_3d_draw_mesh(backbuffer, materials_z_buffer, &camera, &light, &meshes[i], &model);
+        sr_3d_draw_mesh(backbuffer, materials_z_buffer, &camera, &light, &meshes[i], NULL, &model);
         if (culling) { continue; }
 
         // The small cube, in its lower right corner, unlit.
@@ -289,6 +289,6 @@ void test_3d_materials(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t 
         sr_3d_placement_t corner = { { x + SR_FLOAT_TO_FIXED(0.55f), y - SR_FLOAT_TO_FIXED(0.55f), SR_FLOAT_TO_FIXED(0.5f) }, { 0, 0, 0, 0 }, { small, small, small } };
         sr_3d_quaternion_rotation(&corner.rotation, SR_INT32_TO_FIXED(45), 0, SR_FIXED_1, 0);
         sr_3d_transform_from_placement(&model, &corner);
-        sr_3d_draw_mesh(backbuffer, materials_z_buffer, &camera, &unlit, &meshes[MATERIALS_CELLS + 1], &model);
+        sr_3d_draw_mesh(backbuffer, materials_z_buffer, &camera, &unlit, &meshes[MATERIALS_CELLS + 1], NULL, &model);
     }
 }

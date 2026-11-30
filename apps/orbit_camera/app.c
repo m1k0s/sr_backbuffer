@@ -241,8 +241,8 @@ void app_frame(void)
     sr_3d_transform_identity(&model);
     sr_clear(target_backbuffer, sr_pack_pixel(30, 34, 46));
     sr_3d_z_buffer_clear(z_buffer);
-    sr_3d_draw_mesh(target_backbuffer, z_buffer, &camera, &light, &floor_mesh, &model);
-    sr_3d_draw_mesh(target_backbuffer, z_buffer, &camera, &light, utah_teapot_mesh(), &model);
+    sr_3d_draw_mesh(target_backbuffer, z_buffer, &camera, &light, &floor_mesh, NULL, &model);
+    sr_3d_draw_mesh(target_backbuffer, z_buffer, &camera, &light, utah_teapot_mesh(), NULL, &model);
     sr_draw_text(target_backbuffer, SR_CLIP_CHECKED_NONE, TEXT_LENGTH, text, (int16_t)text_x, (int16_t)text_y, 0, 0, font, SR_PIXEL_WHITE);
 
     // Send it to the screen: it can still be being sent when this returns.

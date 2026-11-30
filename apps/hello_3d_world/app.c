@@ -159,7 +159,7 @@ void app_frame(void)
 
     sr_clear(backbuffer, sr_pack_pixel(30, 34, 46));
     sr_3d_z_buffer_clear(z_buffer);
-    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, &cube, &model);
+    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, &cube, NULL, &model);
     sr_draw_text(backbuffer, SR_CLIP_CHECKED_NONE, TEXT_LENGTH, text, (int16_t)text_x, (int16_t)text_y, 0, 0, font, SR_PIXEL_WHITE);
 
     // Send it to the screen: it can still be being sent when this returns.

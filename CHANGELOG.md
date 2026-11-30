@@ -12,9 +12,17 @@ to the pixels drawn is listed under Changed.
 
 - `SR_MAY_ALIAS` in `sr_backbuffer.h`, beside the other compiler shims (`SR_NOINLINE`): GCC's
   and clang's `may_alias`, nothing on MSVC. Define it to spell it for another compiler.
+- Animated meshes in `sr_3d.h`: key frames of positions and normals, one after another in an
+  `sr_3d_mesh_t`'s `positions` and `normals` (the new `frames_count`), and clips of them
+  (`sr_3d_animation_clip_t`, the mesh's new `clips` and `clips_count`). A pose
+  (`sr_3d_pose_t`) blends two key frames as the mesh is drawn; `sr_3d_animation_pose()` works
+  one out from a clip and a time. The test app has a scene of a hand-built animated mesh
+  (`test_3d_animation`).
 
 ### Changed
 
+- `sr_3d_draw_mesh()` and `sr_3d_prepare_mesh()` take a pose after the mesh, `NULL` for a mesh
+  that isn't animated, and `sr_3d_mesh_instance_t` has a `pose`, zeroed for one.
 - `sr_3d_mesh_t` stores positions in 16 bits a coordinate and normals in 8: `positions` is
   `int16_t`, scaled by the new `positions_range_log2` (32768 stands for 2 to its power) and
   offset by the new `positions_center`; `normals` is `int8_t`, from -127 to 127. Positions take

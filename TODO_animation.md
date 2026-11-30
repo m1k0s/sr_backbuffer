@@ -29,11 +29,15 @@ Usage is the same for a whole-frame display and a banded one.
 
 ## The library
 
-- **`sr_3d_mesh_t`** gains key frames and clips. The frames hold positions and normals only:
-  texture coordinates, colours, strips and materials stay shared. `positions` and `normals`
-  remain the first frame (and the only one for an unanimated mesh), so every mesh keeps working.
-  The bounding box (`positions_extents` about `positions_center`) holds every frame.
-- **Clip:** first frame, frame count, frames per second, whether it loops.
+- **`sr_3d_mesh_t`** gains key frames and clips (built: `frames_count`, `clips`,
+  `clips_count`). The frames hold positions and normals only: texture coordinates, colours,
+  strips and materials stay shared. The frames are one after another in `positions` and
+  `normals`, each `positions_count` and `normals_count` entries, so the first frame is where it
+  is for an unanimated mesh and every mesh keeps working. The bounding box (`positions_extents`
+  about `positions_center`) holds every frame.
+- **Clip** (built: `sr_3d_animation_clip_t`): first frame, frame count, whether it loops, and
+  frames per second or, for key frame reduction (option 2), each frame's time (`frame_times`,
+  with the duration after them for a looping clip).
   The exporter writes an enum of clip indices beside the mesh (`HERO_CLIP_RUN`).
 - **`sr_3d_pose_t`:** two frame indices and a blend between them (see The pose below).
 - **`sr_3d_animation_pose(clip, time, pose)`:** wraps or clamps the time to the clip, then picks

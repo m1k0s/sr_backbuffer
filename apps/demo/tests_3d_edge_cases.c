@@ -95,7 +95,7 @@ void test_3d_edge_cases(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
     sr_3d_transform_rotate_x(&model, tilt_s, tilt_c);
     sr_3d_transform_rotate_y(&model, sina, cosa);
     sr_3d_transform_scale(&model, SR_FLOAT_TO_FIXED(1.2f), SR_FLOAT_TO_FIXED(1.2f), SR_FLOAT_TO_FIXED(1.2f));
-    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, &repeated_cube, &model);
+    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, &repeated_cube, NULL, &model);
 
     // Flattened onto the plane, then the line: world z, then y and z, zeroed (sr_3d_transform_scale
     // takes no zero scale, and flattens model space, not the world's).
@@ -104,19 +104,19 @@ void test_3d_edge_cases(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
     sr_3d_transform_rotate_y(&model, sina, cosa);
     sr_3d_transform_rotate_x(&model, tilt_s, tilt_c);
     for (int32_t column = 0; column < 3; ++column) { model.m[2][column] = 0; }
-    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, cube, &model);
+    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, cube, NULL, &model);
     sr_3d_transform_identity(&model);
     sr_3d_transform_translate(&model, SR_INT32_TO_FIXED(3), 0, 0);
     sr_3d_transform_rotate_y(&model, sina, cosa);
     for (int32_t column = 0; column < 3; ++column) { model.m[1][column] = 0; model.m[2][column] = 0; }
-    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, cube, &model);
+    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, cube, NULL, &model);
 
     // The cube far off to the right: 2500 units across, 500 further away than the cubes.
     sr_3d_transform_identity(&model);
     sr_3d_transform_translate(&model, SR_INT32_TO_FIXED(2500), 0, SR_INT32_TO_FIXED(-500));
     sr_3d_transform_rotate_y(&model, sina, cosa);
     sr_3d_transform_scale(&model, SR_INT32_TO_FIXED(100), SR_INT32_TO_FIXED(100), SR_INT32_TO_FIXED(100));
-    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, cube, &model);
+    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, cube, NULL, &model);
 
     // The row, through the triangle list.
     sr_3d_triangle_list_clear(list);
@@ -127,7 +127,7 @@ void test_3d_edge_cases(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
         sr_3d_transform_rotate_y(&model, (i & 1) != 0 ? -sina : sina, cosa);
         sr_3d_transform_rotate_x(&model, tilt_s, tilt_c);
         sr_3d_transform_scale(&model, SR_FIXED_1 / 5, SR_FIXED_1 / 5, SR_FIXED_1 / 5);
-        sr_3d_prepare_mesh(list, backbuffer, z_buffer, &camera, &light, cube, &model);
+        sr_3d_prepare_mesh(list, backbuffer, z_buffer, &camera, &light, cube, NULL, &model);
     }
     sr_3d_draw_triangle_list(list, backbuffer, NULL);
 }

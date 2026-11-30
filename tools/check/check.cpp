@@ -102,6 +102,7 @@ static const scene_t scene_list[] =
     { "polygons", [](const frame_t* f) { test_polygons(f->bb, f->s, f->c, f->ox, f->oy); }, false },
     { "edge_cases", [](const frame_t* f) { test_edge_cases(f->bb, f->s, f->c, f->ox, f->oy, f->pixmap); }, false },
     { "3d_edge_cases", [](const frame_t* f) { test_3d_edge_cases(f->bb, f->s, f->c, f->ox, f->oy); }, false },
+    { "3d_animation", [](const frame_t* f) { test_3d_animation(f->bb, f->s, f->c, f->ox, f->oy); }, false },
     { "nuklear_strokes", [](const frame_t* f) { test_nuklear_strokes(f->bb, f->ox, f->oy); }, false },
     { "nuklear_scissor", [](const frame_t* f) { test_nuklear_scissor(f->bb, f->ox, f->oy); }, false },
     // The teapot on threads, which splits its prepare (see sr_3d_prepare_meshes), at either size.
