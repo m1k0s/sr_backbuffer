@@ -131,10 +131,12 @@ tools/check/codegen.py
 ```
 
 GCC's register allocation and its choice of the Xtensa's zero-overhead loops swing with small
-changes anywhere in a scanline function, and a loop that loses either is slower on the device.
-`codegen.py` reads every innermost loop of each scanline function in the timed env's build and
-compares it with `codegen.txt`: whether it is a zero-overhead loop, its instructions, its stack
-accesses (values that didn't fit in registers) and its calls. It fails when one gets worse,
+changes anywhere in a function, and a loop that loses either is slower on the device.
+`codegen.py` reads every innermost loop of each function with pixel loops (`CHECKED` in it: the
+scanlines of `sr_3d.h` and `sr_backbuffer.h`, and `sr_backbuffer.h`'s fills, lines, blits and
+edge walks) in the timed env's build, Duff's devices included, and compares it with
+`codegen.txt`: whether it is a zero-overhead loop, its instructions, its stack accesses (values
+that didn't fit in registers) and its calls. It fails when one gets worse,
 naming the function and the loop, and says when one got better. Either way, time the change on
 the device (`platforms/esp32/AGENTS.md`), then record the loops:
 

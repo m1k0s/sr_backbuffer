@@ -59,13 +59,15 @@ slower, and neither more hot code in IRAM nor the scene's data in internal RAM w
 - The framework's flags come after `build_flags` and turn eight warnings back from errors;
   `werror.py` makes them errors again in our sources, but for `unused-function`. A `-Werror=`
   in `build_flags` loses.
-- `tools/check/codegen.py` (after `pio run`; the local CI runs it) fails when a scanline's pixel
-  loop in the timed env gets worse: no longer zero-overhead, or more instructions, stack
-  accesses or calls. Time such a change on the device; `--update` records it once it is meant.
+- `tools/check/codegen.py` (after `pio run`; the local CI runs it) fails when a pixel loop
+  (`CHECKED` in it) in the timed env gets worse: no longer zero-overhead, or more instructions,
+  stack accesses or calls. Time such a change on the device; `--update` records it once it is
+  meant.
   Disassemble with the compiler's own toolchain (`toolchain-xtensa-esp-elf`), not an older one
   left in `~/.platformio/packages`.
-- Prefer plain counted loops in per-pixel code (the Xtensa runs them without overhead): `-O2`
-  turned Duff's-device blits into jumps with their state on the stack.
+- Prefer plain counted loops in per-pixel code: GCC makes them zero-overhead loops, which a
+  Duff's device, entered in the middle, never gets. A body that stores conditionally (the
+  colour-keyed blits) gets none either way, and there a Duff's device measured faster.
 - A new loop in a scanline function can change how GCC compiles its other loops, even where
   the new one never runs in that build (a pixel format's dead branch): extra stack accesses cost
   1 to 2%. A rare path goes in an `SR_NOINLINE` function of its own, with its colours copied to
