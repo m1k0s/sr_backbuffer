@@ -87,6 +87,34 @@
 			);
 			target = F798493F2B1290F0009123FE /* backbuffer */;
 		};
+		F7C0A6000000000000000042 /* Exceptions for "platforms/desktop" folder in "backbuffer" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				build_flags.txt,
+			);
+			target = F798493F2B1290F0009123FE /* backbuffer */;
+		};
+		F7C0A6000000000000000043 /* Exceptions for "platforms/desktop" folder in "hello_2d_world" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				build_flags.txt,
+			);
+			target = F7C0A6000000000000000014 /* hello_2d_world */;
+		};
+		F7C0A6000000000000000044 /* Exceptions for "platforms/desktop" folder in "hello_3d_world" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				build_flags.txt,
+			);
+			target = F7C0A600000000000000001F /* hello_3d_world */;
+		};
+		F7C0A6000000000000000045 /* Exceptions for "platforms/desktop" folder in "orbit_camera" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				build_flags.txt,
+			);
+			target = F7C0A600000000000000002C /* orbit_camera */;
+		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -163,6 +191,12 @@
 		};
 		F7C0A600000000000000000D /* platforms/desktop */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				F7C0A6000000000000000042 /* Exceptions for "platforms/desktop" folder in "backbuffer" target */,
+				F7C0A6000000000000000043 /* Exceptions for "platforms/desktop" folder in "hello_2d_world" target */,
+				F7C0A6000000000000000044 /* Exceptions for "platforms/desktop" folder in "hello_3d_world" target */,
+				F7C0A6000000000000000045 /* Exceptions for "platforms/desktop" folder in "orbit_camera" target */,
+			);
 			path = platforms/desktop;
 			sourceTree = "<group>";
 		};
