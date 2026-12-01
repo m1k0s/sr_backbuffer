@@ -54,6 +54,8 @@ pixels drawn, which a minor version may change.
   in one file (`app.c`).
 - `apps/animation_viewer`: an animated character's clips, played, blended between, slowed,
   paused and stepped with two buttons or touch, in one file (`app.c`).
+- `apps/animated_crate`: the animator on placements and a light: a crate that squashes, hops
+  and spins when tapped, in one file (`app.c`).
 - `platforms/common`: `app.h` and `platform.h`, the interface between an app and a platform.
 - `platforms/<platform>`: each platform's entry point (`main_<platform>.*`), `config.h`,
   display driver and build files; `platforms/posix` has the clock and thread pool that

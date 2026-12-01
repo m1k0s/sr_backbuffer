@@ -10,6 +10,9 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- `apps/animated_crate`: the animator on placements and a light, with no mesh key frames: a
+  crate that squashes, hops (raising dust on landing) and spins when tapped, blending back to a
+  pulse, and a light that turns round it, warm to cool.
 - `sr_3d_linear_interpolate()` in `sr_3d.h`: blends runs of values in a straight line (one for an
   intensity, 3 for a position, a scale or a colour), so that an animator can animate any values
   as it does a mesh, its key frames holding only what is animated. Rotations blend with

@@ -13,6 +13,7 @@
 		F7C0A6000000000000000024 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F73DC0C52C8E011D0019A104 /* Assets.xcassets */; };
 		F7C0A6000000000000000031 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F73DC0C52C8E011D0019A104 /* Assets.xcassets */; };
 		F7C0A600000000000000003C /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F73DC0C52C8E011D0019A104 /* Assets.xcassets */; };
+		F7C0A600000000000000004D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F73DC0C52C8E011D0019A104 /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -22,6 +23,7 @@
 		F7C0A6000000000000000020 /* hello_3d_world.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = hello_3d_world.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F7C0A600000000000000002D /* orbit_camera.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = orbit_camera.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F7C0A6000000000000000038 /* animation_viewer.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = animation_viewer.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		F7C0A6000000000000000049 /* animated_crate.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = animated_crate.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F7988C8D2C7B28090009E0CA /* nuklear.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = nuklear.h; path = "external/Nuklear-4.13.4/nuklear.h"; sourceTree = "<group>"; };
 		F7988C9A2C7B28940009E0CA /* demo.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = demo.c; path = "external/Nuklear-4.13.4/demo/demo.c"; sourceTree = "<group>"; };
 		F7988CA82C7FD9050009E0CA /* backbuffer.entitlements */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.entitlements; path = platforms/macos/backbuffer.entitlements; sourceTree = "<group>"; };
@@ -115,6 +117,13 @@
 			);
 			target = F7C0A6000000000000000037 /* animation_viewer */;
 		};
+		F7C0A6000000000000000051 /* Exceptions for "platforms/desktop" folder in "animated_crate" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				build_flags.txt,
+			);
+			target = F7C0A6000000000000000048 /* animated_crate */;
+		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -144,6 +153,11 @@
 		F7C0A6000000000000000036 /* apps/animation_viewer */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = apps/animation_viewer;
+			sourceTree = "<group>";
+		};
+		F7C0A6000000000000000047 /* apps/animated_crate */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = apps/animated_crate;
 			sourceTree = "<group>";
 		};
 		F7C0A600000000000000002A /* apps/content/meshes */ = {
@@ -199,6 +213,7 @@
 				F7C0A6000000000000000044 /* Exceptions for "platforms/desktop" folder in "hello_3d_world" target */,
 				F7C0A6000000000000000045 /* Exceptions for "platforms/desktop" folder in "orbit_camera" target */,
 				F7C0A6000000000000000046 /* Exceptions for "platforms/desktop" folder in "animation_viewer" target */,
+				F7C0A6000000000000000051 /* Exceptions for "platforms/desktop" folder in "animated_crate" target */,
 			);
 			path = platforms/desktop;
 			sourceTree = "<group>";
@@ -251,6 +266,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		F7C0A600000000000000004B /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -266,6 +288,7 @@
 				F7C0A600000000000000001D /* apps/hello_3d_world */,
 				F7C0A600000000000000002B /* apps/orbit_camera */,
 				F7C0A6000000000000000036 /* apps/animation_viewer */,
+				F7C0A6000000000000000047 /* apps/animated_crate */,
 				F7C0A600000000000000002A /* apps/content/meshes */,
 				F7C0A6000000000000000003 /* lib/backbuffer */,
 				F7C0A6000000000000000005 /* lib/nuklear */,
@@ -287,6 +310,7 @@
 				F7C0A6000000000000000020 /* hello_3d_world.app */,
 				F7C0A600000000000000002D /* orbit_camera.app */,
 				F7C0A6000000000000000038 /* animation_viewer.app */,
+				F7C0A6000000000000000049 /* animated_crate.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -440,6 +464,29 @@
 			productReference = F7C0A6000000000000000038 /* animation_viewer.app */;
 			productType = "com.apple.product-type.application";
 		};
+		F7C0A6000000000000000048 /* animated_crate */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F7C0A600000000000000004E /* Build configuration list for PBXNativeTarget animated_crate */;
+			buildPhases = (
+				F7C0A600000000000000004A /* Sources */,
+				F7C0A600000000000000004B /* Frameworks */,
+				F7C0A600000000000000004C /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				F7C0A6000000000000000047 /* apps/animated_crate */,
+				F7C0A600000000000000000D /* platforms/desktop */,
+				F7C0A600000000000000000F /* platforms/posix */,
+				F7C0A6000000000000000011 /* platforms/macos/src */,
+			);
+			name = animated_crate;
+			productName = animated_crate;
+			productReference = F7C0A6000000000000000049 /* animated_crate.app */;
+			productType = "com.apple.product-type.application";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -472,6 +519,7 @@
 				F7C0A600000000000000001F /* hello_3d_world */,
 				F7C0A600000000000000002C /* orbit_camera */,
 				F7C0A6000000000000000037 /* animation_viewer */,
+				F7C0A6000000000000000048 /* animated_crate */,
 			);
 		};
 /* End PBXProject section */
@@ -517,6 +565,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		F7C0A600000000000000004C /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F7C0A600000000000000004D /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -550,6 +606,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		F7C0A6000000000000000039 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F7C0A600000000000000004A /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -821,6 +884,17 @@
 			};
 			name = Debug;
 		};
+		F7C0A600000000000000004F /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				HEADER_SEARCH_PATHS = (
+					"$(PROJECT_DIR)/../../apps/animated_crate",
+					"$(inherited)",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "com.steliaros.animated-crate";
+			};
+			name = Debug;
+		};
 		F7C0A600000000000000003F /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -829,6 +903,17 @@
 					"$(inherited)",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = "com.steliaros.animation-viewer";
+			};
+			name = Release;
+		};
+		F7C0A6000000000000000050 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				HEADER_SEARCH_PATHS = (
+					"$(PROJECT_DIR)/../../apps/animated_crate",
+					"$(inherited)",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "com.steliaros.animated-crate";
 			};
 			name = Release;
 		};
@@ -885,6 +970,15 @@
 			buildConfigurations = (
 				F7C0A600000000000000003E /* Debug */,
 				F7C0A600000000000000003F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		F7C0A600000000000000004E /* Build configuration list for PBXNativeTarget animated_crate */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F7C0A600000000000000004F /* Debug */,
+				F7C0A6000000000000000050 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

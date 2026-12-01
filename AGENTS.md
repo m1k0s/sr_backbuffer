@@ -28,8 +28,8 @@ same shared code behind a thin platform layer:
   headers included by bare name: an app defines the `*_IMPLEMENTATION`s it uses in one file.
 - `apps/demo/`: the test app every platform builds: `app.cpp`, the scenes (`tests*.c`), the perf
   suite (`tests_perf.c`). Notes: `apps/demo/AGENTS.md`.
-- `apps/hello_2d_world/`, `hello_3d_world/`, `orbit_camera/`, `animation_viewer/`: one-file
-  examples.
+- `apps/hello_2d_world/`, `hello_3d_world/`, `orbit_camera/`, `animation_viewer/`,
+  `animated_crate/`: one-file examples.
 - `platforms/common/`: `app.h` and `platform.h`, the app/platform interface. Notes:
   `platforms/common/AGENTS.md`.
 - `platforms/<name>/`: each platform's entry point, `config.h`, build files and notes
