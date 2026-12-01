@@ -4,7 +4,7 @@
 # (release by default) makes platforms/linux/build/<configuration>/<app>. The app is a folder in
 # apps/, the test app (demo, whose executable is backbuffer) by default; it builds from its
 # own .c and .cpp files and those its sources.txt names. Flags after them (defines, say:
-# -DTEST_NUKLEAR=1 -DSR_PIXEL_888) are added to CFLAGS, which can also be set in the
+# -DTEST_NUKLEAR=1 -DSR_PIXEL_XRGB8888) are added to CFLAGS, which can also be set in the
 # environment; anything else is an error. Needs a C and C++ compiler and the
 # X11 headers (libx11-dev, libxext-dev for MIT-SHM); with libxrender-dev the frame is scaled on
 # the X server (LINUX_XRENDER), without it (or with LINUX_XRENDER=0 in the environment) on
@@ -53,7 +53,7 @@ fi
 # The pixel format the backbuffer is in, unless CFLAGS picks one: 565, as on the boards.
 case " $CFLAGS " in
     *SR_PIXEL_*) pixel= ;;
-    *) pixel=-DSR_PIXEL_565 ;;
+    *) pixel=-DSR_PIXEL_RGB565 ;;
 esac
 
 shared=$(sed -e '/^#/d' -e '/^$/d' -e "s|^-I|-I$repo/|" "$repo/platforms/desktop/build_flags.txt")

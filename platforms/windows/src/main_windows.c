@@ -12,7 +12,7 @@
 //
 // The display (sr_display_create) sends each frame, or each band of it, into a buffer of
 // 32-bit pixels (0x00RRGGBB, a top-down DIB; converted from 565 ones unless the build is
-// SR_PIXEL_888), and once its last row is in, GDI stretches it into the window
+// SR_PIXEL_XRGB8888), and once its last row is in, GDI stretches it into the window
 // (StretchDIBits: nearest at a whole number of pixels, HALFTONE when smaller). The buffer
 // keeps the last frame, so the window can be repainted without the app. The config's resize
 // mode picks what resizing the window does, as on macOS and Linux:

@@ -6,7 +6,7 @@ rem %BUILD_DIR%\<configuration>\<app>.exe if BUILD_DIR is set (a folder on a loc
 rem repository is on a network or shared drive). The app is a folder in apps\, the test app
 rem (demo, whose executable is backbuffer.exe) by default; it builds from its own .c and .cpp
 rem files and those its sources.txt names. Flags after them (defines, say: -DTEST_NUKLEAR=1
-rem -DSR_PIXEL_888) are added to CFLAGS, which can also be set in the environment; anything
+rem -DSR_PIXEL_XRGB8888) are added to CFLAGS, which can also be set in the environment; anything
 rem else is an error. CC picks the compiler: clang-cl (the default) or cl, MSVC's own. Needs
 rem Visual Studio's C++ build tools (its Build Tools will do) with the Windows SDK and, for
 rem clang-cl, its C++ Clang tools; run from anywhere, it finds them itself. Every build
@@ -70,7 +70,7 @@ if "!app!"=="demo" set "executable=backbuffer"
 call "%here%\compiler.bat" || exit /b 1
 
 rem The pixel format the backbuffer is in, unless CFLAGS picks one: 565, as on the boards.
-set "pixel=/DSR_PIXEL_565"
+set "pixel=/DSR_PIXEL_RGB565"
 echo !CFLAGS! | findstr /c:"SR_PIXEL_" >nul && set "pixel="
 
 if defined BUILD_DIR (set "out=%BUILD_DIR%\%configuration%") else (set "out=%here%\build\%configuration%")

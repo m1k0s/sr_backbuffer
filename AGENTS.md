@@ -117,7 +117,7 @@ Deliberate, and set per platform, never in shared code:
 
 | Setting | macOS, Linux, Windows | ESP32 |
 |---|---|---|
-| Pixel format | `SR_PIXEL_565` (Xcode, `build.sh`, `build.bat`, unless the flags pick one) | per env |
+| Pixel format | `SR_PIXEL_RGB565` (Xcode, `build.sh`, `build.bat`, unless the flags pick one) | per env |
 | Nuklear examples in `demo()` | all (`INCLUDE_ALL`) | `INCLUDE_CALCULATOR`, `INCLUDE_CALCULATOR_COMPACT` |
 | Display size, border | `DISPLAY_*` in `app.cpp` or the build flags | the panel's; border widened to `PANEL_SAFE_INSET` (16) |
 | Buttons, touch | arrow keys and space; no touch | per board in `platforms/esp32/src/config.h` |
@@ -143,8 +143,8 @@ Shared code never includes platform headers (`<Cocoa/Cocoa.h>`, `<X11/Xlib.h>`, 
   code. Prefer `int32_t` for anything that meets signed arithmetic; convert a `char` to a code
   through `(uint8_t)`. `int` only where something outside our code fixes it, and in the `(int)`
   and `(unsigned)` casts for `%d` and `%u` (`int32_t` is `long` on Xtensa).
-- Code works under all three pixel formats: `SR_PIXEL_888`, `SR_PIXEL_565`, `SR_PIXEL_565_SWAP16`
-  (the header's default).
+- Code works under all three pixel formats: `SR_PIXEL_XRGB8888`, `SR_PIXEL_RGB565`,
+  `SR_PIXEL_RGB565_SWAPPED` (the header's default).
 - Fixed point (`sr_fixed_t`, 20.12): `SR_FIXED_MUL`/`SR_FIXED_DIV` and the `SR_*_TO_FIXED` /
   `SR_FIXED_TO_*` macros, never raw `*` and `/`. No floats in hot paths and no libm anywhere in
   our code (`sr_maths_trig`, `sr_maths_reciprocal_sqrt`; a value that needs more precision takes

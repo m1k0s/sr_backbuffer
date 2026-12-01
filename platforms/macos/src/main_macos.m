@@ -10,7 +10,7 @@
 // waiting until the view's display link has fired since the last frame), then has the app
 // draw a frame (app_frame). The display (sr_display_create) sends each frame,
 // or each band of it, into an IOSurface of 32-bit pixels (converted from 565 ones unless the
-// build is SR_PIXEL_888), and once its last row is in, a layer in the view shows that surface.
+// build is SR_PIXEL_XRGB8888), and once its last row is in, a layer in the view shows that surface.
 // The surface goes to the window server as it is: a CGImage was copied when the layer was
 // given it, which took 2.6 ms of a frame on an M3 Pro (1280x720), against 0.45 ms to convert
 // it from 565.

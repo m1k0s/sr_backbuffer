@@ -145,8 +145,8 @@ sr_clear(&thumbnail, SR_PIXEL_BLACK);
 The pitch is at most 32767 bytes, so the larger buffer is at most 16383 pixels wide in 565 and
 8191 in 888.
 
-The pixel format is set when compiling (`SR_PIXEL_888`, `SR_PIXEL_565` or
-`SR_PIXEL_565_SWAP16`, the default), so pick the one your buffer uses.
+The pixel format is set when compiling (`SR_PIXEL_XRGB8888`, `SR_PIXEL_RGB565` or
+`SR_PIXEL_RGB565_SWAPPED`, the default), so pick the one your buffer uses.
 
 The API is documented in the headers. The top of each describes what it offers and how to set
 it up, and its configuration macros (the pixel format, fixed-point options, debug builds) come
@@ -168,7 +168,7 @@ A few choices run through the whole code and explain much of it:
 
 - **Fixed point.** Coordinates, maths and shading are 20.12 fixed point (`sr_fixed_t`), with
   sine and cosine from tables. There is no floating point in the drawing and no libm.
-- **Pixels.** RGB565 by default, byte-swapped for SPI panels (`SR_PIXEL_565_SWAP16`), or plain
+- **Pixels.** RGB565 by default, byte-swapped for SPI panels (`SR_PIXEL_RGB565_SWAPPED`), or plain
   565 or 888, chosen at build time.
 - **Memory.** Everything comes from a caller's allocator, and nothing is allocated while a
   frame is drawn.

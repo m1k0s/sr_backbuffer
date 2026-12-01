@@ -701,7 +701,7 @@
 				ONLY_ACTIVE_ARCH = NO;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = macosx;
-				SR_PIXEL = SR_PIXEL_565;
+				SR_PIXEL = SR_PIXEL_RGB565;
 			};
 			name = Debug;
 		};
@@ -781,7 +781,7 @@
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = macosx;
-				SR_PIXEL = SR_PIXEL_565;
+				SR_PIXEL = SR_PIXEL_RGB565;
 			};
 			name = Release;
 		};

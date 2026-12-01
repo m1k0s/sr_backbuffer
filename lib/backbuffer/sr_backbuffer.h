@@ -22,7 +22,7 @@
  *  Include it the same way everywhere, with the same configuration macros (see below). In
  *  exactly one C or C++ file, define SR_BACKBUFFER_IMPLEMENTATION first:
  *  @code
- *  #define SR_PIXEL_565    // optional: the pixel format, SR_PIXEL_565_SWAP16 by default
+ *  #define SR_PIXEL_RGB565 // optional: the pixel format, SR_PIXEL_RGB565_SWAPPED by default
  *  #define SR_BACKBUFFER_IMPLEMENTATION
  *  #include "sr_backbuffer.h"
  *  @endcode
@@ -118,12 +118,29 @@
 // (SR_FIXED_SHIFT, below) is not a switch: it is changed by editing it.
 
 /**
- *  The pixel format: define one of SR_PIXEL_888 (8 bits each of red, green and blue),
- *  SR_PIXEL_565 (5 bits of red, 6 of green and 5 of blue) or SR_PIXEL_565_SWAP16 (565 with its
- *  two bytes swapped, the order SPI panels take). SR_PIXEL_565_SWAP16 by default.
+ *  The pixel format: define one of these, SR_PIXEL_RGB565_SWAPPED by default. The bytes are
+ *  those of a little-endian core, as the ESP32, x86 and ARM are.
+ *  @code
+ *  format                    sr_pixel_t  bits                     bytes in memory
+ *  SR_PIXEL_XRGB8888         uint32_t    0 R8 G8 B8 (top byte 0)  B, G, R, 0
+ *  SR_PIXEL_RGB565           uint16_t    R5 G6 B5                 low byte, high byte
+ *  SR_PIXEL_RGB565_SWAPPED   uint16_t    R5 G6 B5, bytes swapped  high byte, low byte
+ *  @endcode
+ *  SR_PIXEL_RGB565_SWAPPED is the order SPI panels take. An XRGB8888 pixel's top byte is 0, so
+ *  as ARGB it is transparent. The names SR_PIXEL_888, SR_PIXEL_565 and SR_PIXEL_565_SWAP16 are
+ *  still accepted for these three.
  */
-#if !defined(SR_PIXEL_888) && !defined(SR_PIXEL_565) && !defined(SR_PIXEL_565_SWAP16)
-#define SR_PIXEL_565_SWAP16
+#if defined(SR_PIXEL_888) && !defined(SR_PIXEL_XRGB8888)
+#define SR_PIXEL_XRGB8888
+#endif
+#if defined(SR_PIXEL_565) && !defined(SR_PIXEL_RGB565)
+#define SR_PIXEL_RGB565
+#endif
+#if defined(SR_PIXEL_565_SWAP16) && !defined(SR_PIXEL_RGB565_SWAPPED)
+#define SR_PIXEL_RGB565_SWAPPED
+#endif
+#if !defined(SR_PIXEL_XRGB8888) && !defined(SR_PIXEL_RGB565) && !defined(SR_PIXEL_RGB565_SWAPPED)
+#define SR_PIXEL_RGB565_SWAPPED
 #endif
 
 /**
@@ -172,8 +189,8 @@
  *  next 565 value and truncation no longer darkens it by half a step on average. 0 truncates.
  *  It applies to sr_fill_rect_multi_color(), sr_interpolate_scanline_RGB(),
  *  sr_interpolate_scanline_RGBA_premult() and code built on the library that dithers with
- *  sr_dither_offsets. Solid opaque colours are never dithered and SR_PIXEL_888 has nothing to
- *  dither.
+ *  sr_dither_offsets. Solid opaque colours are never dithered and SR_PIXEL_XRGB8888 has nothing
+ *  to dither.
  */
 #ifndef SR_DITHER
 #define SR_DITHER 1
@@ -597,12 +614,12 @@ static inline void sr_unpack_pixel_argb_fixed(sr_pixel_argb_t p, sr_fixed_t* r, 
 }
 
 /**
- *  A pixel in the build's pixel format, stored as the screen takes it: a uint16_t for 565 and
- *  a uint32_t for 888. Make one with sr_pixel() or sr_pack_pixel().
+ *  A pixel in the build's pixel format, stored as the screen takes it: a uint16_t for RGB565 and
+ *  a uint32_t for XRGB8888. Make one with sr_pixel() or sr_pack_pixel().
  */
-#if defined(SR_PIXEL_888)
+#if defined(SR_PIXEL_XRGB8888)
 typedef uint32_t sr_pixel_t;
-#elif defined(SR_PIXEL_565) || defined(SR_PIXEL_565_SWAP16)
+#elif defined(SR_PIXEL_RGB565) || defined(SR_PIXEL_RGB565_SWAPPED)
 typedef uint16_t sr_pixel_t;
 #else
 #error Define a pixel format
@@ -610,13 +627,13 @@ typedef uint16_t sr_pixel_t;
 
 /**
  *  The layout of sr_pixel_t in the build's pixel format: each channel's mask, shift and size in
- *  bits. Nothing has this type; it only names the constants. 565 has red in bits 11-15, green
- *  in 5-10 and blue in 0-4, before SR_PIXEL_FIX_BYTE_ORDER() swaps its bytes for
- *  SR_PIXEL_565_SWAP16. 888 has red in bits 16-23, green in 8-15 and blue in 0-7.
+ *  bits. Nothing has this type; it only names the constants. RGB565 has red in bits 11-15,
+ *  green in 5-10 and blue in 0-4, before SR_PIXEL_FIX_BYTE_ORDER() swaps its bytes for
+ *  SR_PIXEL_RGB565_SWAPPED. XRGB8888 has red in bits 16-23, green in 8-15 and blue in 0-7.
  */
 enum sr_pixel_layout
 {
-#if defined(SR_PIXEL_888)
+#if defined(SR_PIXEL_XRGB8888)
     sr_pixel_mask_r = 0b111111110000000000000000u,  ///< The red channel's mask.
     sr_pixel_mask_g = 0b000000001111111100000000u,  ///< The green channel's mask.
     sr_pixel_mask_b = 0b000000000000000011111111u,  ///< The blue channel's mask.
@@ -626,7 +643,7 @@ enum sr_pixel_layout
     sr_pixel_size_r = 8,                            ///< The red channel's size in bits.
     sr_pixel_size_g = 8,                            ///< The green channel's size in bits.
     sr_pixel_size_b = 8,                            ///< The blue channel's size in bits.
-#elif defined(SR_PIXEL_565) || defined(SR_PIXEL_565_SWAP16)
+#elif defined(SR_PIXEL_RGB565) || defined(SR_PIXEL_RGB565_SWAPPED)
     sr_pixel_mask_r = 0b1111100000000000u,          ///< The red channel's mask.
     sr_pixel_mask_g = 0b0000011111100000u,          ///< The green channel's mask.
     sr_pixel_mask_b = 0b0000000000011111u,          ///< The blue channel's mask.
@@ -664,12 +681,12 @@ extern const sr_fixed_t sr_dither_offsets[4][8];
 /**
  *  @def SR_PIXEL_FIX_BYTE_ORDER(p)
  *  Converts a pixel between the order of its channels (sr_pixel_layout) and the order of its
- *  bytes in memory. With SR_PIXEL_565_SWAP16 it swaps the two bytes; otherwise it does nothing.
- *  A swap undoes itself, so the same macro converts either way.
+ *  bytes in memory. With SR_PIXEL_RGB565_SWAPPED it swaps the two bytes; otherwise it does
+ *  nothing. A swap undoes itself, so the same macro converts either way.
  *  @param p    the pixel (sr_pixel_t).
  *  @return the pixel in the other order.
  */
-#if defined(SR_PIXEL_565_SWAP16)
+#if defined(SR_PIXEL_RGB565_SWAPPED)
 #define SR_PIXEL_FIX_BYTE_ORDER(p) ((sr_pixel_t)SR_BSWAP16((uint16_t)(p)))
 #else
 #define SR_PIXEL_FIX_BYTE_ORDER(p) ((sr_pixel_t)(p))
@@ -1107,11 +1124,10 @@ sr_backbuffer_t* sr_bitmap_create(uint16_t w, uint16_t h, uint8_t* bitmap_data, 
  *
  *  Its rows are w * sizeof(sr_pixel_t) bytes apart. For the caller's pixels with wider rows, such
  *  as a region of a larger buffer, set its pitch to their stride before drawing into it or from
- *  it. The stride must be a multiple of
- *  sizeof(sr_pixel_t), from w * sizeof(sr_pixel_t) to INT16_MAX bytes (asserted as rows are
- *  drawn).
+ *  it. The stride must be a multiple of sizeof(sr_pixel_t), from w * sizeof(sr_pixel_t) to
+ *  INT16_MAX bytes (asserted as rows are drawn).
  *  @param w                  the width in pixels, at most 32767 bytes of pixels: 16383 pixels
- *                              in SR_PIXEL_565 and SR_PIXEL_565_SWAP16, 8191 in SR_PIXEL_888.
+ *                              in RGB565, 8191 in XRGB8888.
  *  @param h                    the height in pixels.
  *  @param pixmap_data          the pixels, which stay the caller's; or NULL to allocate them,
  *                              uninitialised.

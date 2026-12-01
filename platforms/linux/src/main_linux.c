@@ -13,7 +13,7 @@
 //
 // The display (sr_display_create) sends each frame, or each band of it, into an XImage of
 // 32-bit pixels at the backbuffer's size (converted from 565 ones unless the build is
-// SR_PIXEL_888), in memory shared with the X server where it can be (MIT-SHM), and once its
+// SR_PIXEL_XRGB8888), in memory shared with the X server where it can be (MIT-SHM), and once its
 // last row is in, puts it in the window. The config's resize mode picks what resizing the
 // window does, as on macOS:
 // - APP_RESIZE_FIXED: the backbuffer keeps its size and is shown at the largest whole number

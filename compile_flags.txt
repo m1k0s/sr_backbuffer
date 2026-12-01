@@ -8,7 +8,7 @@
 -Iapps/content/meshes
 -Iexternal/Nuklear-4.13.4
 -Iplatforms/macos/src
--DSR_PIXEL_565
+-DSR_PIXEL_RGB565
 -Wno-missing-field-initializers
 -Wno-implicit-fallthrough
 -Wno-unused-function

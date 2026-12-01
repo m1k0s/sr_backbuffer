@@ -182,7 +182,7 @@ void lcd_address_set(uint16_t x1, uint16_t y1, uint16_t x2, uint16_t y2)
 }
 
 // Queues every transaction at once, sent by DMA straight from data (which must be DMA
-// capable, and already in the panel's byte order: SR_PIXEL_565_SWAP16), one after another
+// capable, and already in the panel's byte order: SR_PIXEL_RGB565_SWAPPED), one after another
 // from the SPI driver's interrupt; CS stays low until lcd_wait has them all back.
 void lcd_push_colors_async(uint16_t *data, uint32_t len)
 {

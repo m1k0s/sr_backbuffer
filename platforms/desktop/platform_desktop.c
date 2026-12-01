@@ -147,7 +147,7 @@ void desktop_convert_row(uint32_t* out, const sr_pixel_t* in, uint32_t width, ui
     const uint32_t a = alpha << 24;
     for (uint32_t i = 0; i < width; ++i)
     {
-#if defined(SR_PIXEL_888)
+#if defined(SR_PIXEL_XRGB8888)
         out[i] = a | (in[i] & 0xffffffu);
 #else
         const uint32_t p = SR_PIXEL_FIX_BYTE_ORDER(in[i]);

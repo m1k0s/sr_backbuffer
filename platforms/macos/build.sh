@@ -4,7 +4,7 @@
 # (release by default) into platforms/macos/build/<configuration>/<app>.app, e.g.
 # build.sh debug -DTEST_NUKLEAR=1. The app is a folder in apps/ with a target of its name, the
 # test app (demo, whose target is backbuffer) by default. The flags go into OTHER_CFLAGS, after
-# the project's; one naming a pixel format (SR_PIXEL_*) replaces the project's SR_PIXEL_565.
+# the project's; one naming a pixel format (SR_PIXEL_*) replaces the project's SR_PIXEL_RGB565.
 # XCODEBUILD_SETTINGS adds xcodebuild settings, e.g. CODE_SIGNING_ALLOWED=NO where the team's
 # certificate isn't.
 set -e

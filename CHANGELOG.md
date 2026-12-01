@@ -15,7 +15,6 @@ to the pixels drawn is listed under Changed.
   pixels' stride, for a region of a larger buffer, checked by an assert as rows are drawn. The
   pixmap can also be an `sr_backbuffer_t` of the caller's, on the stack, after
   `sr_scissor_reset()`.
-
 - `apps/animated_crate`: the animator on placements and a light, with no mesh key frames: a
   crate that squashes, hops (raising dust on landing) and spins when tapped, blending back to a
   pulse, and a light that turns round it, warm to cool.
@@ -46,6 +45,9 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- The pixel formats are named for what they hold, in common usage: `SR_PIXEL_XRGB8888` (32 bits,
+  the top byte 0), `SR_PIXEL_RGB565` and `SR_PIXEL_RGB565_SWAPPED` (the default, for SPI
+  panels). `SR_PIXEL_888`, `SR_PIXEL_565` and `SR_PIXEL_565_SWAP16` are still accepted.
 - A material without a texture is drawn `SR_3D_PERSPECTIVE_AFFINE` whatever its `perspective`:
   correcting colours alone cost a division along every span for a difference hardly seen. Its
   pixels change slightly where it was corrected, the default.

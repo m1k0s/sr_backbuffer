@@ -234,7 +234,7 @@ void lcd_address_set(uint16_t x1, uint16_t y1, uint16_t x2, uint16_t y2)
 }
 
 // Sends the pixels with the memory write command (0x2C) as one DMA transfer straight from
-// data, which must be DMA capable and already in the panel's byte order (SR_PIXEL_565_SWAP16:
+// data, which must be DMA capable and already in the panel's byte order (SR_PIXEL_RGB565_SWAPPED:
 // the bus sends bytes in memory order and the panel takes the high one first).
 void lcd_push_colors_async(uint16_t *data, uint32_t len)
 {
