@@ -25,9 +25,10 @@ extern "C" {
  *    normals (8 bits), texture coordinates and vertex colours, in submeshes of one material each.
  *    They can stay in program memory. mesh_3d_unity_exporter writes them from Unity.
  *  - **Animation:** a mesh can hold key frames of its positions and normals, and clips of them
- *    (sr_3d_animation_clip_t). A pose (sr_3d_pose_t, sr_3d_animation_pose()) blends two frames
- *    as the mesh is drawn. An animator (sr_3d_animator_t) plays clips, pauses, changes speed and
- *    blends from one clip into another.
+ *    (sr_3d_animation_clip_t). A pose (sr_3d_pose_t, sr_3d_animation_pose()) blends two frames as
+ *    the mesh is drawn. An animator (sr_3d_animator_t) plays clips, pauses, changes speed and
+ *    blends from one clip into another. Its clips can animate any values as well, such as a
+ *    placement's parts, blended by sr_3d_linear_interpolate() and sr_3d_quaternion_interpolate().
  *  - **Materials** (sr_3d_material_t): Blinn-Phong lighting from one coloured directional light,
  *    per vertex or per triangle, an optional diffuse texture, perspective-correct or affine and
  *    a choice of which faces are drawn and how depth is tested.
@@ -745,6 +746,28 @@ typedef struct
  *  @param placement    the placement.
  */
 void sr_3d_transform_from_placement(sr_3d_transform_t* transform, const sr_3d_placement_t* placement);
+
+/**
+ *  Blends values in a straight line, each a at f = 0 and b at f = SR_FIXED_1: one for an
+ *  intensity or a fade, 3 for a position, a scale or a colour, or any run of them. With an
+ *  animator (sr_3d_animator_t) over key frames of such values, it sets what they animate, and
+ *  the key frames hold only what is animated. sr_3d_quaternion_interpolate() blends rotations.
+ *  The differences are taken in 64 bits, so values as far apart as sr_fixed_t holds don't
+ *  overflow.
+ *  @code
+ *  sr_3d_animator_pose(&crate_animator, &pose);
+ *  sr_3d_linear_interpolate(crate.scale, squash_scales[pose.frame], squash_scales[pose.next_frame],
+ *                           pose.blend, 3);
+ *  sr_3d_linear_interpolate(&glow, &glows[pose.frame], &glows[pose.next_frame], pose.blend, 1);
+ *  sr_3d_transform_from_placement(&model, &crate);
+ *  @endcode
+ *  @param result   the blend, count entries; it may be a or b.
+ *  @param a        the values at f = 0, count entries.
+ *  @param b        the values at f = SR_FIXED_1, count entries.
+ *  @param f        how far from a to b, from 0 to SR_FIXED_1, such as a pose's blend.
+ *  @param count    how many values.
+ */
+void sr_3d_linear_interpolate(sr_fixed_t* result, const sr_fixed_t* a, const sr_fixed_t* b, sr_fixed_t f, uint32_t count);
 
 /**
  *  Sets a transform to place something that looks down its -z, as a camera does, at eye and
@@ -2595,6 +2618,16 @@ void sr_3d_transform_from_placement(sr_3d_transform_t* transform, const sr_3d_pl
     transform->t[0] = placement->position[0];
     transform->t[1] = placement->position[1];
     transform->t[2] = placement->position[2];
+}
+
+void sr_3d_linear_interpolate(sr_fixed_t* result, const sr_fixed_t* a, const sr_fixed_t* b, sr_fixed_t f, uint32_t count)
+{
+    assert(count == 0 || (result != NULL && a != NULL && b != NULL));
+    // Each entry is read before it is written, so result may be a or b.
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        result[i] = a[i] + (sr_fixed_t)((((int64_t)b[i] - (int64_t)a[i]) * (int64_t)f) >> SR_FIXED_SHIFT);
+    }
 }
 
 // a x b for unit vectors in 2.30 (a quaternion's x, y and z), in 2.30.

@@ -507,6 +507,50 @@ static void animator_checks(void)
     a.speed = SR_FIXED_1;
 }
 
+// Whether blended values are the ones expected, exactly.
+static void expect_values(const char* what, const sr_fixed_t* values, const sr_fixed_t* expected, uint32_t count)
+{
+    if (memcmp(values, expected, count * sizeof(sr_fixed_t)) != 0)
+    {
+        fprintf(stderr, "sr_3d_linear_interpolate, %s: not the values expected\n", what);
+        check.failed = true;
+    }
+}
+
+// sr_3d_linear_interpolate at its ends, half way, in place, for one value, far apart and for none.
+static void blend_checks(void)
+{
+    const sr_fixed_t a[3] = { 0, SR_FIXED_1, SR_INT32_TO_FIXED(-3) };
+    const sr_fixed_t b[3] = { SR_INT32_TO_FIXED(4), -SR_FIXED_1, SR_INT32_TO_FIXED(5) };
+    const sr_fixed_t half[3] = { SR_INT32_TO_FIXED(2), 0, SR_FIXED_1 };
+    sr_fixed_t result[3];
+    sr_3d_linear_interpolate(result, a, b, 0, 3);
+    expect_values("at 0", result, a, 3);
+    sr_3d_linear_interpolate(result, a, b, SR_FIXED_1, 3);
+    expect_values("at 1", result, b, 3);
+    sr_3d_linear_interpolate(result, a, b, SR_FIXED_1 / 2, 3);
+    expect_values("half way", result, half, 3);
+
+    sr_fixed_t in_place[3] = { a[0], a[1], a[2] };
+    sr_3d_linear_interpolate(in_place, in_place, b, SR_FIXED_1 / 2, 3);
+    expect_values("in place", in_place, half, 3);
+
+    const sr_fixed_t one_a = SR_FIXED_1, one_b = SR_INT32_TO_FIXED(2), one_quarter = SR_FIXED_1 + SR_FIXED_1 / 4;
+    sr_fixed_t one;
+    sr_3d_linear_interpolate(&one, &one_a, &one_b, SR_FIXED_1 / 4, 1);
+    expect_values("one value", &one, &one_quarter, 1);
+
+    // Further apart than sr_fixed_t holds: half way is the middle.
+    const sr_fixed_t far_a = SR_INT32_TO_FIXED(-400000), far_b = SR_INT32_TO_FIXED(400000), middle = 0;
+    sr_fixed_t far;
+    sr_3d_linear_interpolate(&far, &far_a, &far_b, SR_FIXED_1 / 2, 1);
+    expect_values("far apart", &far, &middle, 1);
+
+    sr_fixed_t untouched = one_a;
+    sr_3d_linear_interpolate(&untouched, &one_b, &one_b, SR_FIXED_1, 0);
+    expect_values("none", &untouched, &one_a, 1);
+}
+
 // What draws no pixels: the attribute steppers, packing ARGB, the creation functions when
 // allocations fail, a display resized when they do, the display's wait, a pixmap on the
 // caller's pixels, and preparing and drawing meshes when allocations fail.
@@ -777,6 +821,7 @@ int main(int argc, char** argv)
     test_fixed();
     library_checks();
     animator_checks();
+    blend_checks();
 
     // Every scene, at angles all the way round and pans near and far, in the app's scissor.
     static const int16_t app_scissor[4] = { 16, 16, 536 - 32, 240 - 32 };

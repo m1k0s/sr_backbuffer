@@ -10,6 +10,10 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- `sr_3d_linear_interpolate()` in `sr_3d.h`: blends runs of values in a straight line (one for an
+  intensity, 3 for a position, a scale or a colour), so that an animator can animate any values
+  as it does a mesh, its key frames holding only what is animated. Rotations blend with
+  `sr_3d_quaternion_interpolate()`.
 - `sr_3d_animator_t` in `sr_3d.h`: plays an animated mesh's clips, with `sr_3d_animator_play()`
   blending into another clip from the start or in step (`SR_3D_PLAY_IN_STEP`) and once or
   looping (`SR_3D_PLAY_ONCE`), `sr_3d_animator_advance()` by each frame's time, returning what
