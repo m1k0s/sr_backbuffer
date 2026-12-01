@@ -226,13 +226,17 @@ static void text_line_format(text_line_t* line, int32_t shown, const char* forma
 }
 static int32_t strip_scroll;
 
-static uint32_t last_ms;
+// The time of the last frame, in microseconds: a frame can take less than a millisecond. What
+// converting frames' times to sr_fixed_t seconds (steps of 1/4096) left over, in millionths of a
+// step, so that they add up at any frame rate.
+static uint32_t last_us;
+static uint32_t seconds_left;
 
-// Frames a second, counted over FPS_PERIOD_MS: frames drawn and milliseconds since the count
+// Frames a second, counted over FPS_PERIOD_US: frames drawn and microseconds since the count
 // began, and the last count's rate.
-#define FPS_PERIOD_MS 500
+#define FPS_PERIOD_US 500000u
 static uint32_t fps_frames;
-static uint32_t fps_ms;
+static uint32_t fps_us;
 static int32_t fps;
 
 // A key frame's time in a clip, from its start, for key 0 to frames_count (frames_count: a looping
@@ -432,7 +436,7 @@ void app_init(sr_display_t* app_display)
     sr_3d_transform_look_at(&light.transform, light_position, origin, up);
 
     resize(display->backbuffer);
-    last_ms = platform_millis();
+    last_us = platform_micros();
 }
 
 // Acts on a button held long enough: button 1 goes back a clip each HOLD_MS, button 2 pauses
@@ -665,18 +669,22 @@ static void draw_overlay(sr_backbuffer_t* backbuffer, const sr_3d_pose_t* pose)
 void app_frame(void)
 {
     const uint32_t now = platform_millis();
-    uint32_t ms = now - last_ms;
-    last_ms = now;
+    const uint32_t now_us = platform_micros();
+    uint32_t us = now_us - last_us;
+    last_us = now_us;
     ++fps_frames;
-    fps_ms += ms;
-    if (fps_ms >= FPS_PERIOD_MS)
+    fps_us += us;
+    if (fps_us >= FPS_PERIOD_US)
     {
-        fps = (int32_t)((fps_frames * 1000u + fps_ms / 2) / fps_ms);
+        fps = (int32_t)(((uint64_t)fps_frames * 1000000u + fps_us / 2) / fps_us);
         fps_frames = 0;
-        fps_ms = 0;
+        fps_us = 0;
     }
-    if (ms > 100) { ms = 100; }
-    const sr_fixed_t seconds = SR_INT32_TO_FIXED((int32_t)ms) / 1000;
+    // At most a tenth of a second, so that a stall doesn't jump the animation.
+    if (us > 100000u) { us = 100000u; }
+    const uint64_t steps = (uint64_t)us * (uint64_t)SR_FIXED_1 + seconds_left;
+    seconds_left = (uint32_t)(steps % 1000000u);
+    const sr_fixed_t seconds = (sr_fixed_t)(steps / 1000000u);
 
     hold_buttons(now);
     play(seconds);
