@@ -19,8 +19,8 @@ same shared code behind a thin platform layer:
 ## Layout
 
 - `lib/backbuffer/sr_backbuffer.h`: the library (displays, banding, recording). `backbuffer.dox`
-  is its Doxygen config; `docs/` is generated (gitignored, apart from the README's images).
-  Notes: `lib/backbuffer/AGENTS.md`.
+  is its Doxygen config, which generates `lib/backbuffer/docs/` (gitignored). Notes:
+  `lib/backbuffer/AGENTS.md`.
 - `lib/nuklear/`: the Nuklear renderer. Notes: `lib/nuklear/AGENTS.md`.
 - `lib/sr_3d/`: `sr_3d.h`, the 3D pipeline; it depends on `sr_backbuffer.h` alone. Notes:
   `lib/sr_3d/AGENTS.md`.
@@ -38,6 +38,7 @@ same shared code behind a thin platform layer:
   (`platform_desktop.h`): a new desktop starts from it, and logic two desktops would write the
   same way goes in it.
 - `platformio.ini`: every ESP32 env (see `platforms/esp32/AGENTS.md`).
+- `docs/`: the README's images.
 - `tools/check/`: `check.cpp` hashes frames of every scene and the Nuklear demo;
   `regression.sh` (`.bat` on Windows) compares them with `golden/` in each of
   `configurations.txt`; `coverage.sh` measures what they and the perf suite

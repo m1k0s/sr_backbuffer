@@ -1,8 +1,8 @@
 .DS_Store
-docs/*
-!docs/backbuffer.webp
-!docs/screenshots*.png
 build/
+
+# Doxygen output (lib/backbuffer/backbuffer.dox)
+lib/backbuffer/docs/
 
 # PlatformIO
 .pio
