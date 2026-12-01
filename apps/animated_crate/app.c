@@ -116,6 +116,73 @@ static const sr_3d_animation_clip_t light_clips[] = { { NULL, SR_FIXED_1 / 3, 0,
 #undef STILL
 
 // ---------------------------------------------------------------------------------------------
+// The crate: the cube mesh (cube.h) with a wooden crate on each face instead of its tinted
+// checkerboard, the test app's 3D scene's crate (tests_3d_scene.c) at 8 by 8: a dark frame, two
+// planks with a gap between them and a diagonal brace. Made at the start (crate_create).
+
+#define CRATE_FRAME sr_pixel(0xff78481e)
+#define CRATE_PLANK sr_pixel(0xffac6e32)
+#define CRATE_BRACE sr_pixel(0xffc48440)
+#define CRATE_GAP sr_pixel(0xff462812)
+#define F CRATE_FRAME
+#define P CRATE_PLANK
+#define B CRATE_BRACE
+#define G CRATE_GAP
+static const sr_pixel_t crate_pixels[] = {
+    F, F, F, F, F, F, F, F,
+    F, B, P, P, P, P, P, F,
+    F, P, B, P, P, P, P, F,
+    F, P, P, B, P, P, P, F,
+    F, G, G, G, B, G, G, F,
+    F, P, P, P, P, B, P, F,
+    F, P, P, P, P, P, B, F,
+    F, F, F, F, F, F, F, F,
+};
+#undef F
+#undef P
+#undef B
+#undef G
+#define CRATE_TEXTURE_SIZE 8
+static const sr_backbuffer_t crate_texture = {
+    .buffer = (uint8_t*)crate_pixels,
+    .width = CRATE_TEXTURE_SIZE,
+    .height = CRATE_TEXTURE_SIZE,
+    .pitch = CRATE_TEXTURE_SIZE * sizeof(sr_pixel_t),
+    .scissor_x1 = CRATE_TEXTURE_SIZE - 1,
+    .scissor_y1 = CRATE_TEXTURE_SIZE - 1,
+    .type = (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_external),
+    .transparent = SR_PIXEL_MAGENTA,
+};
+static const sr_3d_material_t crate_material = {
+    .ambient = { SR_FIXED_1 / 4, SR_FIXED_1 / 4, SR_FIXED_1 / 4 },
+    .diffuse = { SR_FIXED_1 * 3 / 4, SR_FIXED_1 * 3 / 4, SR_FIXED_1 * 3 / 4 },
+    .alpha = SR_FIXED_1,
+    .diffuse_map = &crate_texture,
+    .texture_blend = SR_3D_TEXTURE_MODULATE,
+    .shading = SR_3D_SHADE_SMOOTH,
+    .culling = SR_3D_CULL_BACK,
+    .perspective = SR_3D_PERSPECTIVE_CORRECT,
+};
+// White, so that the texture isn't tinted: one for each of the cube's four colours.
+static const uint8_t crate_colors[] = {
+    255, 255, 255, 255,    255, 255, 255, 255,    255, 255, 255, 255,    255, 255, 255, 255,
+};
+static sr_3d_submesh_t crate_submesh;
+static sr_3d_mesh_t crate_mesh;
+
+// The cube with the crate's material and colours.
+static void crate_create(void)
+{
+    const sr_3d_mesh_t* cube = cube_mesh();
+    assert(cube->submeshes_count == 1 && cube->colors_count == sizeof(crate_colors));
+    crate_submesh = cube->submeshes[0];
+    crate_submesh.material = &crate_material;
+    crate_mesh = *cube;
+    crate_mesh.colors = crate_colors;
+    crate_mesh.submeshes = &crate_submesh;
+}
+
+// ---------------------------------------------------------------------------------------------
 // A floor under the crate, drawn first with no depth (see apps/animation_viewer).
 
 #define FLOOR_RANGE_LOG2 2
@@ -335,6 +402,7 @@ void app_init(sr_display_t* app_display)
         sr_maths_trig(SR_INT32_TO_FIXED(i * 360 / DUST_SPECKS), &speck_sin[i], &speck_cos[i]);
     }
 
+    crate_create();
     triangles = sr_3d_triangle_list_create(display->backbuffer->allocator, (uint16_t)(platform_thread_count() * 2));
     assert(triangles != NULL);
 
@@ -504,7 +572,7 @@ void app_frame(void)
     sr_3d_transform_from_placement(&model, &crate);
     sr_3d_transform_scale(&model, SR_FIXED_1 / 2, SR_FIXED_1 / 2, SR_FIXED_1 / 2);
     sr_3d_transform_translate(&model, 0, SR_FIXED_1, 0);
-    add_instance(cube_mesh(), &model);
+    add_instance(&crate_mesh, &model);
     // The dust: its specks out round the crate's base, shrinking as they go.
     if (dust_rising)
     {
