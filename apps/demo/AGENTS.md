@@ -24,7 +24,7 @@
   to `scene_list` in `tools/check/check.cpp` too, then `regression.sh --update` for its hashes.
 - `test_3d_scene` draws every pixel (no clear) and its floor and walls have no depth, so nothing
   may reach behind a wall: see the comment at the top of `tests_3d_scene.c`.
-- The Utah teapot (`utah_teapot.c`) must be called the Utah Teapot and credited to the
+- The Utah teapot (`utah_teapot.h`) must be called the Utah Teapot and credited to the
   University of Utah (`tests_3d_teapot.c`).
 - `tests_3d_materials.c` is for checking and coverage, not timing.
 
