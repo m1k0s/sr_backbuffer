@@ -1,72 +1,206 @@
 # sr_backbuffer
 
-An optimised software rasteriser that renders to an offscreen backbuffer.
+A fixed-point software rasteriser for small screens, in a few single-header C libraries: 2D
+drawing and text, a 3D mesh renderer with animation, and a backend for the
+[Nuklear](https://github.com/Immediate-Mode-UI/Nuklear) UI library. It was written for ESP32-S3
+boards with fast DMA-capable panels, such as the LILYGO T-Display-S3-AMOLED, which can send a
+whole frame to the screen at a high frame rate. The same code runs on macOS, Linux and Windows,
+where most of it is developed and tested.
 
-Initialy put together to explore ESP32 devices coupled with fast DMA-capable displays
-(e.g. LILYGO T-Display-S3-AMOLED) that make it possible to update the full framebuffer
-of their SPI display at high fps.
+![The 3D scene, matte, glossy and flat teapots, a textured and an animated mesh, and Nuklear's
+node editor, as drawn for the T-Display-S3-AMOLED's 536x240 panel](docs/screenshots.png)
 
-The 2D API has been largely driven by enabling support for ![Nuklear](https://github.com/Immediate-Mode-UI/Nuklear)
-although arbitrary interpolator triangle rasterisation is also supported.
+![2D: hello_2d_world, filled and outlined circles, sectors and rounded rects, a polygon and a
+triangle with colours interpolated across them, and lines without and with antialiasing, the
+last two enlarged](docs/screenshots_2d.png)
 
-![ESP32-backbuffer running on the T-Display-S3-AMOLED board](docs/backbuffer.webp)
+The project is at 0.9, working towards 1.0. Before 1.0 a minor version may still break the API.
 
-## Platforms
+## What's here
 
-The same library and test app run on four platforms:
+The repository holds three kinds of thing: the libraries, apps that use them and the platforms
+the apps run on.
 
-- **ESP32-S3** (`platforms/esp32`): the primary target. PlatformIO + Arduino, with board
-  environments `T-Display-S3`, `T-Display-S3-AMOLED-touch`, `-V1` and `-V2` (revisions of the
-  T-Display-S3-AMOLED, built the same for now; V2, a newer layout, not yet tried),
-  `Waveshare-S3-Touch-AMOLED-V1` and
-  `Waveshare-S3-Touch-AMOLED-V2` (not yet tried on a board).
-  `platformio.ini` is at the repo root, so open the root folder with
-  [PlatformIO IDE](https://platformio.org/platformio-ide) & VSCode, or run
-  `pio run -e T-Display-S3-AMOLED-touch` (add `-t upload` to flash).
-- **macOS** (`platforms/macos`): a desktop harness for developing and checking the
-  library, on AppKit alone. Xcode project plus `platforms/macos/build.sh [debug|release] [app]`
-  and `run.sh`.
-- **Linux** (`platforms/linux`): the same harness on X11 (Xlib, MIT-SHM and RENDER; Wayland
-  desktops through XWayland). `platforms/linux/build.sh [debug|release] [app]` and `run.sh`, with
-  `libx11-dev`, `libxext-dev` and, for scaling on the X server, `libxrender-dev`.
-- **Windows** (`platforms/windows`): the same harness on Win32 and GDI.
-  `platforms\windows\build.bat [debug|release] [app]` and `run.bat`, with Visual Studio's C++ build tools (the Build
-  Tools will do) and the Windows SDK; it builds with clang-cl (the C++ Clang tools component), or
-  with MSVC's cl when `CC=cl`.
+| Part | Where | What it is |
+|---|---|---|
+| **sr_backbuffer.h** | `lib/backbuffer/` | The rasteriser: backbuffers, 2D drawing, text, images, triangles with interpolated attributes, and displays that send frames whole or a band of rows at a time. |
+| **sr_3d.h** | `lib/sr_3d/` | Meshes, materials and lighting, a camera, a z-buffer, animated meshes and an animator, drawn on several threads. Needs `sr_backbuffer.h` alone. |
+| **nuklear_backbuffer.h** | `lib/nuklear/` | Draws a Nuklear context's commands with `sr_backbuffer.h`. |
+| **Apps** | `apps/` | The test app and small examples. Each runs unchanged on every platform. |
+| **Content** | `apps/content/` | Fonts and meshes in the libraries' formats, generated, shared by the apps. |
+| **Platforms** | `platforms/` | The window or panel, input and threads behind each app, one folder per platform. |
+| **Tools** | `tools/` | Regression tests, coverage, CI and board scripts. |
+
+The libraries depend on nothing but the C standard library and allocate only through an
+allocator you pass them. The platforms and apps are there to develop and show the libraries:
+to use the libraries elsewhere, you need only `lib/`.
+
+## Try it
+
+Each desktop builds with its own compiler and a plain script, with no other build system. The
+first argument is `debug` or `release` (release by default), the second an app's folder in
+`apps/` (the test app, `demo`, by default):
+
+```bash
+platforms/macos/run.sh release hello_3d_world
+```
+
+| Platform | Needs | Build, or build and run |
+|---|---|---|
+| macOS | Xcode | `platforms/macos/build.sh`, `run.sh` |
+| Linux (X11; Wayland through XWayland) | a C compiler, `libx11-dev` and `libxext-dev`; `libxrender-dev` to scale on the X server | `platforms/linux/build.sh`, `run.sh` |
+| Windows | Visual Studio's C++ build tools with the Clang tools, and the Windows SDK (`CC=cl` builds with cl) | `platforms\windows\build.bat`, `run.bat` |
+| ESP32-S3 | [PlatformIO](https://platformio.org) | `pio run -e <env>`, with `-t upload` to flash |
+
+On a desktop the arrow keys and space stand in for a board's buttons, and the mouse for touch.
+
+### The apps
+
+Start with the hello worlds: each is one short file that shows the least an app does.
+
+| App | What it shows |
+|---|---|
+| `hello_2d_world` | A dial and a line of text: drawing with `sr_backbuffer.h`. |
+| `hello_3d_world` | A lit, turning mesh: drawing with `sr_3d.h`. |
+| `orbit_camera` | A camera turned round a mesh by dragging, scrolling, pinching and keys. |
+| `animation_viewer` | An animated character's clips, played, blended, slowed, paused and stepped. |
+| `animated_crate` | The animator on placements and a light: a crate that squashes, hops and spins when tapped. |
+| `demo` | The test app: every 2D and 3D scene, and Nuklear's demo with `-DTEST_NUKLEAR=1`. |
+
+### ESP32 boards
+
+`platformio.ini`, at the root, has an env per board. Open the root folder in VS Code with
+[PlatformIO IDE](https://platformio.org/platformio-ide), or run `pio run -e <env>`.
+`SR_APP=<app>` builds another app.
+
+| Env | Board | Status |
+|---|---|---|
+| `T-Display-S3` | LILYGO T-Display-S3 (ST7789) | works |
+| `T-Display-S3-AMOLED-touch` | LILYGO T-Display-S3-AMOLED with touch (RM67162) | works; the reference for timings |
+| `T-Display-S3-AMOLED-V1` | LILYGO T-Display-S3-AMOLED V1 | works |
+| `T-Display-S3-AMOLED-V2` | LILYGO T-Display-S3-AMOLED V2 | not yet tried |
+| `Waveshare-S3-Touch-AMOLED-V1` | Waveshare ESP32-S3-Touch-AMOLED-1.8 (SH8601) | works |
+| `Waveshare-S3-Touch-AMOLED-V2` | Waveshare ESP32-S3-Touch-AMOLED-1.8 (CO5300) | not yet tried |
+
+![The test app's 2D scenes on a T-Display-S3-AMOLED](docs/backbuffer.webp)
+
+## Using the libraries
+
+Copy the headers you need from `lib/` into your project. Include them the same way everywhere,
+and in exactly one C or C++ file define the implementation first:
+
+```c
+#define SR_BACKBUFFER_IMPLEMENTATION
+#include "sr_backbuffer.h"
+#define SR_3D_IMPLEMENTATION    // if you use sr_3d.h
+#include "sr_3d.h"
+```
+
+A display is a backbuffer the size of the screen and the functions that send it there. Each
+frame waits for the last one to be sent, draws and presents:
+
+```c
+sr_display_wait(display);
+sr_backbuffer_t* backbuffer = display->backbuffer;
+sr_clear(backbuffer, sr_pack_pixel(30, 34, 46));
+sr_fill_circle(backbuffer, SR_CLIP_CHECKED_NONE, 40, 40, 100, 100, sr_pack_pixel(60, 120, 160));
+sr_draw_text(backbuffer, SR_CLIP_CHECKED_NONE, 6, "Hello!", 40, 170, 0, 0, font, SR_PIXEL_WHITE);
+sr_display_present(display);
+```
+
+`sr_display_create()` takes your screen's send and wait functions. `platforms/` has them for
+each platform here: an ESP32 panel's DMA, an AppKit view, an X11 window and a GDI one.
+
+The API is documented in the headers. The top of each describes what it offers and how to set
+it up, and its configuration macros (the pixel format, fixed-point options, debug builds) come
+next, with their defaults. [`apps/hello_2d_world/app.c`](apps/hello_2d_world/app.c) and
+[`apps/hello_3d_world/app.c`](apps/hello_3d_world/app.c) are complete examples. Doxygen builds
+the docs from `lib/backbuffer/backbuffer.dox`.
+
+### Writing an app
+
+To have an app run on every platform here, put it in a folder of `apps/` and implement
+`platforms/common/app.h`: `app_configure()`, `app_init()`, `app_frame()`, `app_event()` and
+`app_cleanup()`. `platforms/common/platform.h` is what the platform gives it back: time,
+logging, the screen's safe insets, the clipboard and a thread pool. An app never includes a
+platform's own headers. A `sources.txt` beside the app names files it builds from elsewhere.
+
+## How it works
+
+A few choices run through the whole code and explain much of it:
+
+- **Fixed point.** Coordinates, maths and shading are 20.12 fixed point (`sr_fixed_t`), with
+  sine and cosine from tables. There is no floating point in the drawing and no libm.
+- **Pixels.** RGB565 by default, byte-swapped for SPI panels (`SR_PIXEL_565_SWAP16`), or plain
+  565 or 888, chosen at build time.
+- **Memory.** Everything comes from a caller's allocator, and nothing is allocated while a
+  frame is drawn.
+- **Banding.** A screen whose frame doesn't fit in RAM can be drawn a band of rows at a time.
+  The calls are recorded and replayed for each band, so an app draws the same way either way.
+- **Overlap.** Sending a frame can overlap drawing the next one, and 3D meshes are prepared and
+  drawn on several threads.
+
+## Repository layout
+
+```
+lib/
+  backbuffer/        sr_backbuffer.h, and backbuffer.dox for the docs
+  sr_3d/             sr_3d.h
+  nuklear/           nuklear_backbuffer.h and .c
+apps/
+  content/           fonts/ and meshes/: generated single headers
+  demo/              the test app, its scenes (tests*.c) and the performance suite (tests_perf.c)
+  hello_2d_world/    and the other examples, one app.c each
+platforms/
+  common/            app.h and platform.h: the interface between an app and a platform
+  desktop/           what macOS, Linux and Windows share
+  posix/             the clock and thread pool macOS and Linux share
+  macos/ linux/ windows/ esp32/
+                     each platform's entry point, config.h, display driver and build files
+tools/
+  check/             regression tests, coverage and the ESP32 code checks
+  ci/                the maintainers' local CI server
+external/            Nuklear 4.13.4, with small local edits
+mesh_3d_unity_exporter/
+                     the Unity scripts that write the meshes in apps/content/meshes
+```
+
+## Testing
+
+The regression tests draw every scene in many configurations (each pixel format, the ESP32's
+settings, banded and resized displays) and compare a hash of each frame with the ones in
+`tools/check/golden/`:
+
+```bash
+tools/check/regression.sh
+```
+
+The hashes are the same with clang, gcc, clang-cl and cl. When a change alters the pixels,
+`regression.sh --compare` shows what changed, and [tools/check/README.md](tools/check/README.md)
+says what to do next. `tools/verify.sh` runs everything a commit has to pass on this machine:
+every build in debug and release, with warnings as errors, and the tests. GitHub runs the Linux
+build and tests on every push (`.github/workflows/build.yml`).
+
+## Contributing
+
+The conventions (code style, naming, fixed-point rules, what a change has to pass) are in
+[AGENTS.md](AGENTS.md), with notes for each area in the `AGENTS.md` of its folder. They are
+written for AI coding agents and people alike. A change callers can see adds a line under
+Unreleased in [CHANGELOG.md](CHANGELOG.md).
 
 ## Versions
 
-The library follows [semantic versioning](https://semver.org): `SR_BACKBUFFER_VERSION` in
-`sr_backbuffer.h`, one version for it, `sr_3d.h` and `nuklear_backbuffer.h`. Before 1.0 a minor
-version may break the API. The API includes the public structures' layout, but not the exact
-pixels drawn, which a minor version may change.
+The libraries share one version, `SR_BACKBUFFER_VERSION` in `sr_backbuffer.h`, and follow
+[semantic versioning](https://semver.org). The API includes the public structures' layout but
+not the exact pixels drawn, which a minor version may change. [CHANGELOG.md](CHANGELOG.md) lists
+what changed.
 
-## Layout
+## Licence and credits
 
-- `lib/backbuffer`: `sr_backbuffer.h`, the single-header rasteriser.
-- `lib/nuklear`: Nuklear renderer on top of it.
-- `lib/sr_3d`: `sr_3d.h`, a small 3D mesh pipeline on top of it.
-- `apps/content`: the fonts and meshes the apps share, in the libraries' formats.
-- `apps/demo`: the test app every platform builds (`app.cpp`) and its scenes.
-- `apps/hello_2d_world`, `apps/hello_3d_world`: the least an app does with each library, in
-  one file (`app.c`): start from them.
-- `apps/orbit_camera`: a camera turned round a mesh by dragging, scrolling, pinching and keys,
-  in one file (`app.c`).
-- `apps/animation_viewer`: an animated character's clips, played, blended between, slowed,
-  paused and stepped with two buttons or touch, in one file (`app.c`).
-- `apps/animated_crate`: the animator on placements and a light: a crate that squashes, hops
-  and spins when tapped, in one file (`app.c`).
-- `platforms/common`: `app.h` and `platform.h`, the interface between an app and a platform.
-- `platforms/<platform>`: each platform's entry point (`main_<platform>.*`), `config.h`,
-  display driver and build files; `platforms/posix` has the clock and thread pool that
-  macOS and Linux share (Windows has its own), and `platforms/desktop` what the three
-  desktops share (the window's layout, the frame's pixel conversion, click counts).
-- `tools/check`: the regression tests and coverage: what to do when a test fails is in its
-  [README](tools/check/README.md).
-- `external`: vendored Nuklear 4.13.4.
+See [LICENSE](LICENSE).
 
-## Credits
-
+- [Nuklear](https://github.com/Immediate-Mode-UI/Nuklear) 4.13.4 (`external/`): by Micha Mettke
+  and its contributors, MIT or public domain.
 - `apps/content/meshes/character_male_g.h`: character-male-g from
   [Mini Characters](https://kenney.nl/assets/mini-characters) 2.0 by Kenney
   ([www.kenney.nl](https://www.kenney.nl)), CC0 1.0
