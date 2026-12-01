@@ -18,16 +18,10 @@
 // work overlaps the last frame's send, then the list is drawn in bands on all the platform's
 // threads; on a banded display, each triangle only in the bands it reaches.
 
-// The libraries, the font and the mesh are single headers: their code is compiled in one file,
-// this one.
-#define SR_BACKBUFFER_IMPLEMENTATION
 #include "sr_backbuffer.h"
-#define SR_3D_IMPLEMENTATION
 #include "sr_3d.h"
-#define FREE_SANS_9PT_7B_IMPLEMENTATION
 #include "free_sans_9pt_7b.h"
 // The teapot, as exported (its own red glaze): 6.4 long and 3.15 tall, its base at y = 0.
-#define UTAH_TEAPOT_IMPLEMENTATION
 #include "utah_teapot.h"
 #include "app.h"
 #include "platform.h"
@@ -362,3 +356,14 @@ void app_event(const app_event_t* event)
         break;
     }
 }
+
+// The single headers' code: compiled once, in this file, after the app so that its own code
+// can't lean on what the implementations include.
+#define SR_BACKBUFFER_IMPLEMENTATION
+#include "sr_backbuffer.h"
+#define SR_3D_IMPLEMENTATION
+#include "sr_3d.h"
+#define FREE_SANS_9PT_7B_IMPLEMENTATION
+#include "free_sans_9pt_7b.h"
+#define UTAH_TEAPOT_IMPLEMENTATION
+#include "utah_teapot.h"

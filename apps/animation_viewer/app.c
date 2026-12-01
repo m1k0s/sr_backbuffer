@@ -36,15 +36,9 @@
 // rounded corners), so it works at any size and on a banded display: the text is Free Sans from
 // SMALL_HEIGHT rows up, and the smaller Minogram below. Nothing is allocated after a resize.
 
-// The libraries, the fonts and the mesh are single headers: their code is compiled in one file,
-// this one.
-#define SR_BACKBUFFER_IMPLEMENTATION
 #include "sr_backbuffer.h"
-#define SR_3D_IMPLEMENTATION
 #include "sr_3d.h"
-#define MINOGRAM_6X10_IMPLEMENTATION
 #include "minogram_6x10.h"
-#define FREE_SANS_9PT_7B_IMPLEMENTATION
 #include "free_sans_9pt_7b.h"
 #include "app.h"
 #include "platform.h"
@@ -53,7 +47,6 @@
 #include <string.h>
 
 // The character, with its clip enum and names.
-#define CHARACTER_MALE_G_IMPLEMENTATION
 #include "character_male_g.h"
 
 static const char* const clip_names[CHARACTER_MALE_G_CLIP_COUNT] = { CHARACTER_MALE_G_CLIP_NAMES };
@@ -834,3 +827,16 @@ void app_event(const app_event_t* event)
         break;
     }
 }
+
+// The single headers' code: compiled once, in this file, after the app so that its own code
+// can't lean on what the implementations include.
+#define SR_BACKBUFFER_IMPLEMENTATION
+#include "sr_backbuffer.h"
+#define SR_3D_IMPLEMENTATION
+#include "sr_3d.h"
+#define MINOGRAM_6X10_IMPLEMENTATION
+#include "minogram_6x10.h"
+#define FREE_SANS_9PT_7B_IMPLEMENTATION
+#include "free_sans_9pt_7b.h"
+#define CHARACTER_MALE_G_IMPLEMENTATION
+#include "character_male_g.h"

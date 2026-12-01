@@ -5,10 +5,7 @@
 // What doesn't change from frame to frame is worked out once: in app_init, and again when the
 // backbuffer's size changes (APP_EVENT_RESIZED) for what depends on it. A frame only draws.
 
-// The library and the font are single headers: their code is compiled in one file, this one.
-#define SR_BACKBUFFER_IMPLEMENTATION
 #include "sr_backbuffer.h"
-#define FREE_SANS_9PT_7B_IMPLEMENTATION
 #include "free_sans_9pt_7b.h"
 #include "app.h"
 #include "platform.h"
@@ -102,3 +99,10 @@ void app_event(const app_event_t* event)
         break;
     }
 }
+
+// The single headers' code: compiled once, in this file, after the app so that its own code
+// can't lean on what the implementations include.
+#define SR_BACKBUFFER_IMPLEMENTATION
+#include "sr_backbuffer.h"
+#define FREE_SANS_9PT_7B_IMPLEMENTATION
+#include "free_sans_9pt_7b.h"
