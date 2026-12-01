@@ -2,8 +2,8 @@
 #include "character_male_g.h"
 #include "tests.h"
 
-// A third-person platformer-style scene that fills the screen: a sandy floor running into a
-// stone-walled temple court, with pillars, crates, bushes and a character in the middle (Kenney's
+// A third-person platformer-style scene that fills the screen: a tiled floor running into a
+// stone-walled court, with pillars, crates, bushes and a character in the middle (Kenney's
 // character-male-g, standing in its idle pose). It mixes textured materials with baked vertex
 // colours (the floor), untextured vertex-coloured ones (the bushes) and meshes placed with
 // translations, rotations and non-uniform scales (the walls and pillars are stretched cubes). The
@@ -67,107 +67,119 @@ static sr_backbuffer_t* scene_texture(sr_allocator_t allocator, uint16_t width, 
     return scene_texture_lit(allocator, width, height, texel, unlit);
 }
 
-// Sand: a warm base with fine grain and the odd darker speck.
-static void scene_texel_sand(int32_t x, int32_t y, int32_t* r, int32_t* g, int32_t* b)
+// The textures are flat colours with soft gradients rather than detail, in the style of
+// Kenney's own sets, to go with his character: lavender-grey stone, warm orange wood and a
+// muted floor.
+
+// The floor: a muted tile per cell, lighter towards its middle, with a soft groove along its
+// edges. Symmetric, as it is mirrored from row to row.
+static void scene_texel_floor(int32_t x, int32_t y, int32_t* r, int32_t* g, int32_t* b)
 {
-    uint32_t h = scene_hash((uint32_t)x, (uint32_t)y, 1);
-    int32_t n = (int32_t)(h % 36) - 18;
-    if (h % 29 == 0) { n -= 40; }
-    *r = 222 + n;
-    *g = 182 + n;
-    *b = 118 + n / 2;
+    const int32_t dx = x < 16 ? x : 31 - x;
+    const int32_t dy = y < 16 ? y : 31 - y;
+    const int32_t edge = dx < dy ? dx : dy;
+    const int32_t shade = edge == 0 ? -22 : edge == 1 ? -8 : edge > 8 ? 8 : edge;
+    *r = 176 + shade;
+    *g = 166 + shade;
+    *b = 160 + shade;
 }
 
-// Stone blocks: rows of 8 texels, the blocks of alternate rows offset by half a block,
-// with dark mortar between them and a shade of their own.
+// Stone blocks: rows of 8 texels, the blocks of alternate rows offset by half a block, with a
+// darker lavender mortar between them, each block lighter at its top. The top row is a
+// lighter cap.
 static void scene_texel_stone(int32_t x, int32_t y, int32_t* r, int32_t* g, int32_t* b)
 {
-    int32_t row = y / 8;
-    int32_t offset = (row & 1) * 8;
-    int32_t block = (x + offset) / 16;
-    if (y % 8 == 0 || (x + offset) % 16 == 0)
+    if (y < 4)
     {
-        *r = 52; *g = 46; *b = 38;
+        const int32_t shade = y == 3 ? -14 : 12 - y * 4;
+        *r = 196 + shade; *g = 188 + shade; *b = 214 + shade;
         return;
     }
-    int32_t shade = (int32_t)(scene_hash((uint32_t)block, (uint32_t)row, 2) % 40) - 20;
-    int32_t n = (int32_t)(scene_hash((uint32_t)x, (uint32_t)y, 3) % 20) - 10;
-    // Lighter along the top of each block, darker along the bottom
-    int32_t bevel = y % 8 == 1 ? 18 : y % 8 == 7 ? -18 : 0;
-    *r = 128 + shade + n + bevel;
-    *g = 112 + shade + n + bevel;
-    *b = 86 + shade + n + bevel;
+    const int32_t row = y / 8;
+    const int32_t offset = (row & 1) * 8;
+    const int32_t block = (x + offset) / 16;
+    if (y % 8 == 0 || (x + offset) % 16 == 0)
+    {
+        *r = 104; *g = 98; *b = 128;
+        return;
+    }
+    // A little shade of its own, and a gradient from top to bottom
+    const int32_t shade = (int32_t)(scene_hash((uint32_t)block, (uint32_t)row, 2) % 3) * 5 - 5 + 12 - (y % 8) * 3;
+    *r = 150 + shade;
+    *g = 142 + shade;
+    *b = 172 + shade;
 }
 
-// Painted pillar bands with zigzag edges.
-static void scene_texel_bands(int32_t x, int32_t y, int32_t* r, int32_t* g, int32_t* b)
+// A pillar: lavender stone drums, each lighter at its top, between lighter caps at the top and
+// bottom, with a darker line at every joint.
+static void scene_texel_pillar(int32_t x, int32_t y, int32_t* r, int32_t* g, int32_t* b)
 {
-    static const uint8_t colours[4][3] = { { 176, 52, 30 }, { 36, 24, 18 }, { 214, 160, 58 }, { 36, 24, 18 } };
-    int32_t tooth = x % 8 < 4 ? x % 8 : 8 - x % 8;
-    int32_t band = ((y + tooth) / 4) % 4;
-    int32_t n = (int32_t)(scene_hash((uint32_t)x, (uint32_t)y, 4) % 16) - 8;
-    *r = colours[band][0] + n;
-    *g = colours[band][1] + n;
-    *b = colours[band][2] + n;
+    SR_UNUSED(x);
+    int32_t shade;
+    if (y < 3 || y > 28)
+    {
+        shade = 40;
+    }
+    else if ((y - 3) % 9 == 0 || y == 28)
+    {
+        shade = -16;
+    }
+    else
+    {
+        shade = 14 - ((y - 3) % 9) * 3;
+    }
+    *r = 150 + shade;
+    *g = 142 + shade;
+    *b = 172 + shade;
 }
 
-// A wooden crate: a dark frame, horizontal planks with grain and a diagonal brace, and a
-// nail in each corner of the frame.
+// A wooden crate: a darker orange frame, horizontal planks, each lighter at its top, and a
+// diagonal brace.
 static void scene_texel_wood(int32_t x, int32_t y, int32_t* r, int32_t* g, int32_t* b)
 {
-    int32_t n = (int32_t)(scene_hash((uint32_t)x / 3, (uint32_t)y, 5) % 24) - 12;
-    bool frame = x < 3 || x > 28 || y < 3 || y > 28;
-    bool nail = (x == 1 || x == 30) && (y == 1 || y == 30);
-    int32_t d = x - y;
-    bool brace = d >= -2 && d <= 2;
-    if (nail)
+    const bool frame = x < 3 || x > 28 || y < 3 || y > 28;
+    const int32_t d = x - y;
+    const bool brace = d >= -2 && d <= 2;
+    if (frame)
     {
-        *r = 200; *g = 200; *b = 190;
-    }
-    else if (frame)
-    {
-        *r = 120 + n; *g = 72 + n; *b = 30 + n / 2;
+        *r = 186; *g = 96; *b = 52;
     }
     else if (brace)
     {
-        *r = 196 + n; *g = 132 + n; *b = 64 + n / 2;
+        *r = 238; *g = 150; *b = 82;
     }
     else if ((y - 3) % 7 == 6)
     {
         // The gap between two planks
-        *r = 70; *g = 40; *b = 18;
+        *r = 160; *g = 78; *b = 42;
     }
     else
     {
-        *r = 172 + n; *g = 110 + n; *b = 50 + n / 2;
+        const int32_t shade = 8 - ((y - 3) % 7) * 3;
+        *r = 222 + shade; *g = 132 + shade; *b = 70 + shade;
     }
 }
 
-// A metal crate: brushed grey, a darker riveted rim and a yellow ring in the middle.
+// A metal crate: blue-grey, a charcoal rim and a soft gold ring in the middle.
 static void scene_texel_metal(int32_t x, int32_t y, int32_t* r, int32_t* g, int32_t* b)
 {
-    int32_t n = (int32_t)(scene_hash((uint32_t)x, (uint32_t)y / 2, 6) % 14) - 7;
-    bool rim = x < 3 || x > 28 || y < 3 || y > 28;
-    bool rivet = rim && (x == 1 || x == 30 || y == 1 || y == 30) && ((x + y) % 6 == 0);
-    int32_t dx = 2 * x - 31;
-    int32_t dy = 2 * y - 31;
-    int32_t d2 = dx * dx + dy * dy;
-    bool ring = d2 >= 14 * 14 && d2 <= 19 * 19;
-    if (rivet)
+    const bool rim = x < 3 || x > 28 || y < 3 || y > 28;
+    const int32_t dx = 2 * x - 31;
+    const int32_t dy = 2 * y - 31;
+    const int32_t d2 = dx * dx + dy * dy;
+    const bool ring = d2 >= 14 * 14 && d2 <= 19 * 19;
+    if (rim)
     {
-        *r = 210; *g = 214; *b = 220;
-    }
-    else if (rim)
-    {
-        *r = 78 + n; *g = 82 + n; *b = 90 + n;
+        *r = 74; *g = 74; *b = 92;
     }
     else if (ring)
     {
-        *r = 232 + n; *g = 190 + n; *b = 40;
+        *r = 226; *g = 186; *b = 96;
     }
     else
     {
-        *r = 140 + n; *g = 146 + n; *b = 152 + n;
+        const int32_t shade = 8 - y / 2;
+        *r = 140 + shade; *g = 144 + shade; *b = 164 + shade;
     }
 }
 
@@ -268,7 +280,7 @@ static void box_mesh(sr_3d_mesh_t* mesh, sr_3d_submesh_t* submesh, const sr_3d_m
 // edge meeting two would leave cracks along it once the camera turns. The texture
 // repeats along u, which is the column (so FLOOR_COLUMNS at most, with texcoords0_scale),
 // and is mirrored from row to row along v, so that neighbouring cells share their texture
-// coordinates and the sand runs on without a seam. The outer cells reach FLOOR_TUCK under
+// coordinates and the tiles run on without a seam. The outer cells reach FLOOR_TUCK under
 // the walls: the walls' edges along the floor have fewer vertices than the floor's, so the
 // two don't rasterise to the same pixels, and the walls, drawn over the floor, cover the
 // overlap instead of leaving cracks. The nearest row runs on under the camera and behind
@@ -276,7 +288,7 @@ static void box_mesh(sr_3d_mesh_t* mesh, sr_3d_submesh_t* submesh, const sr_3d_m
 //
 // The floor isn't lit when it is drawn (SR_3D_TEXTURE_REPLACE): the lighting a game would
 // have baked, a bright path down the middle that darkens towards the edges and the back
-// with some patchiness, is baked into FLOOR_BANDS copies of the sand texture at different
+// with some patchiness, is baked into FLOOR_BANDS copies of the floor texture at different
 // brightnesses, and each pair of cells takes the one nearest its own (a submesh per band).
 
 #define FLOOR_COLUMNS 12    // x from -9 to 9, the walls' inner faces; even, for the pairs
@@ -289,7 +301,7 @@ static void box_mesh(sr_3d_mesh_t* mesh, sr_3d_submesh_t* submesh, const sr_3d_m
 #define FLOOR_BANDS 4
 #define FLOOR_RANGE_LOG2 4  // positions from -16 to 16: x to 9.25, z to -12.25, on steps of 1/2048
 
-// The brightness of each band (in 1/256ths), with the sand's light (ambient plus the sun
+// The brightness of each band (in 1/256ths), with the floor's light (ambient plus the sun
 // from above) and its warm tint applied when the textures are made.
 static const int32_t floor_band_brightness[FLOOR_BANDS] = { 90, 140, 195, 250 };
 
@@ -434,15 +446,15 @@ static void floor_mesh(sr_3d_mesh_t* mesh, const sr_3d_material_t* materials)
 // ---------------------------------------------------------------------------------------
 // A bush: BUSH_LEAVES flat, diamond-shaped leaves fanning out and drooping from its root,
 // each a strip of two triangles drawn from both sides (SR_3D_CULL_NONE: the underside lit
-// from below, as its normal reversed). Untextured: the vertex colours go from a dark root to
-// bright tips.
+// from below, as its normal reversed). Untextured: the vertex colours go from a darker root to
+// lighter tips.
 
 #define BUSH_LEAVES 7
 #define BUSH_RANGE_LOG2 1   // positions from -2 to 2: a leaf reaches 1.4 from the root
 
 static int16_t bush_positions[BUSH_LEAVES * 4 * 3];
 static int8_t bush_normals[BUSH_LEAVES * 3];
-static const uint8_t bush_colors[3 * 4] = { 26, 84, 24, 255, 72, 150, 36, 255, 156, 206, 58, 255 };
+static const uint8_t bush_colors[3 * 4] = { 66, 110, 82, 255, 96, 146, 92, 255, 134, 180, 106, 255 };
 static sr_3d_vertex_t bush_strips[BUSH_LEAVES * 4];
 static uint16_t bush_strip_lengths[BUSH_LEAVES];
 
@@ -518,7 +530,7 @@ static void bush_mesh(sr_3d_mesh_t* mesh, sr_3d_submesh_t* submesh, const sr_3d_
 }
 
 // ---------------------------------------------------------------------------------------
-// The sky: flat-coloured quads rising from the tops of the back and side walls' outer faces,
+// The sky: dark, flat-coloured quads rising from the tops of the back and side walls' outer faces,
 // wherever the room doesn't reach. They start just below the tops, so that the walls cover
 // the join instead of leaving cracks. The sky is drawn first, with no depth, so it only
 // costs pixels where it shows: in the usual view the quads are off the top of the screen.
@@ -551,7 +563,7 @@ static const int8_t sky_normals[SKY_QUADS * 3] = {
     127, 0, 0,
     -127, 0, 0,
 };
-static const uint8_t sky_colors[4] = { 96, 160, 110, 255 };
+static const uint8_t sky_colors[4] = { 42, 40, 52, 255 };
 static sr_3d_vertex_t sky_strips[SKY_QUADS * 4];
 static uint16_t sky_strip_lengths[SKY_QUADS];
 
@@ -700,7 +712,7 @@ void test_3d_scene_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixe
 
     static sr_3d_camera_t camera = { 0 };
     static sr_3d_z_buffer_t* z_buffer = NULL;
-    static sr_3d_material_t sand[FLOOR_BANDS], back_stone, left_stone, right_stone, bands, wood, metal, leaves, sky;
+    static sr_3d_material_t tiles[FLOOR_BANDS], back_stone, left_stone, right_stone, pillar_stone, wood, metal, leaves, sky;
     static sr_3d_submesh_t sky_submesh, back_wall_submesh, left_wall_submesh, right_wall_submesh, pillar_submesh, wood_submesh, metal_submesh, bush_submesh;
     static sr_3d_mesh_t sky_quads, floor, back_wall, left_wall, right_wall, pillar, wooden_crate, metal_crate, bush;
 
@@ -726,11 +738,11 @@ void test_3d_scene_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixe
         // The floor and walls: unlit (their light is baked into their textures), with no depth.
         for (uint32_t b = 0; b < FLOOR_BANDS; ++b)
         {
-            // The sand's warm tint, as its vertex colours had it.
+            // A slightly warm light, as the sun's.
             const int32_t level = floor_band_brightness[b];
-            const int32_t light[3] = { level, level * 240 / 256, level * 215 / 256 };
-            sand[b] = scene_material(0, 0, scene_texture_lit(allocator, 32, 32, &scene_texel_sand, light));
-            sand[b].texture_wrap = SR_3D_TEXTURE_REPEAT_U | SR_3D_TEXTURE_REPEAT_V;
+            const int32_t light[3] = { level, level * 248 / 256, level * 236 / 256 };
+            tiles[b] = scene_material(0, 0, scene_texture_lit(allocator, 32, 32, &scene_texel_floor, light));
+            tiles[b].texture_wrap = SR_3D_TEXTURE_REPEAT_U | SR_3D_TEXTURE_REPEAT_V;
         }
         // Ambient 0.4 plus the sun's N.L for the way each wall faces: the back wall +z, the
         // left one +x (away from the sun), the right one -x.
@@ -740,13 +752,13 @@ void test_3d_scene_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixe
         back_stone = scene_material(0, 0, scene_texture_lit(allocator, 32, 32, &scene_texel_stone, back_light));
         left_stone = scene_material(0, 0, scene_texture_lit(allocator, 32, 32, &scene_texel_stone, left_light));
         right_stone = scene_material(0, 0, scene_texture_lit(allocator, 32, 32, &scene_texel_stone, right_light));
-        sr_3d_material_t* unlit[] = { &sand[0], &sand[1], &sand[2], &sand[3], &back_stone, &left_stone, &right_stone };
+        sr_3d_material_t* unlit[] = { &tiles[0], &tiles[1], &tiles[2], &tiles[3], &back_stone, &left_stone, &right_stone };
         for (size_t i = 0; i < sizeof(unlit) / sizeof(*unlit); ++i)
         {
             unlit[i]->texture_blend = SR_3D_TEXTURE_REPLACE;
             unlit[i]->depth_mode = SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF;
         }
-        bands = scene_material(SCENE_FIXED(0.4f), SR_FIXED_1, scene_texture(allocator, 16, 32, &scene_texel_bands));
+        pillar_stone = scene_material(SCENE_FIXED(0.4f), SR_FIXED_1, scene_texture(allocator, 16, 32, &scene_texel_pillar));
         wood = scene_material(SCENE_FIXED(0.4f), SR_FIXED_1, scene_texture(allocator, 32, 32, &scene_texel_wood));
         metal = scene_material(SCENE_FIXED(0.4f), SR_FIXED_1, scene_texture(allocator, 32, 32, &scene_texel_metal));
         leaves = scene_material(SCENE_FIXED(0.35f), SCENE_FIXED(0.8f), NULL);
@@ -756,7 +768,7 @@ void test_3d_scene_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixe
         sky.depth_mode = SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF;
         // Only the floor and walls, whose triangles reach from under the camera to far away,
         // are corrected for perspective; the rest are small enough to draw affine.
-        sr_3d_material_t* affine[] = { &bands, &wood, &metal, &leaves, &sky };
+        sr_3d_material_t* affine[] = { &pillar_stone, &wood, &metal, &leaves, &sky };
         for (size_t i = 0; i < sizeof(affine) / sizeof(*affine); ++i)
         {
             affine[i]->perspective = SR_3D_PERSPECTIVE_AFFINE;
@@ -766,11 +778,11 @@ void test_3d_scene_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixe
         floor_initialize(allocator);
         bush_initialize();
         sky_mesh(&sky_quads, &sky_submesh, &sky);
-        floor_mesh(&floor, sand);
+        floor_mesh(&floor, tiles);
         box_mesh(&back_wall, &back_wall_submesh, &back_stone);
         box_mesh(&left_wall, &left_wall_submesh, &left_stone);
         box_mesh(&right_wall, &right_wall_submesh, &right_stone);
-        box_mesh(&pillar, &pillar_submesh, &bands);
+        box_mesh(&pillar, &pillar_submesh, &pillar_stone);
         box_mesh(&wooden_crate, &wood_submesh, &wood);
         box_mesh(&metal_crate, &metal_submesh, &metal);
         bush_mesh(&bush, &bush_submesh, &leaves);

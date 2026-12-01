@@ -45,6 +45,10 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- The demo's 3D scene is recoloured to suit Kenney's character, in the style of his own sets:
+  flat colours with soft gradients, lavender-grey stone with lighter caps, orange crates, a muted
+  tiled floor and charcoal above the walls. Its geometry, textures' sizes and materials are as
+  they were, so its timings compare with earlier ones.
 - The pixel formats are named for what they hold, in common usage: `SR_PIXEL_XRGB8888` (32 bits,
   the top byte 0), `SR_PIXEL_RGB565` and `SR_PIXEL_RGB565_SWAPPED` (the default, for SPI
   panels). `SR_PIXEL_888`, `SR_PIXEL_565` and `SR_PIXEL_565_SWAP16` are still accepted.
