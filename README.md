@@ -8,7 +8,7 @@ whole frame to the screen at a high frame rate. The same code runs on macOS, Lin
 where most of it is developed and tested.
 
 ![The 3D scene, matte, glossy and flat teapots, a textured and an animated mesh, and Nuklear's
-node editor, as drawn for the T-Display-S3-AMOLED's 536x240 panel](docs/screenshots.png)
+compact calculator, as drawn for the T-Display-S3-AMOLED's 536x240 panel](docs/screenshots.png)
 
 ![2D: hello_2d_world, filled and outlined circles, sectors and rounded rects, a polygon and a
 triangle with colours interpolated across them, and lines without and with antialiasing, the
