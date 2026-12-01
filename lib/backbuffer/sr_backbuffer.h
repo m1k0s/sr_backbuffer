@@ -1964,6 +1964,13 @@ void sr_display_wait(sr_display_t* display);
 #if defined(SR_BACKBUFFER_IMPLEMENTATION) && !defined(SR_BACKBUFFER_IMPLEMENTED_)
 #define SR_BACKBUFFER_IMPLEMENTED_
 
+// The implementation may come after the including file's own code: its parameters and locals can
+// then share names with that file's globals (display, font, camera), which cl warns of (C4459).
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(push)
+#pragma warning(disable : 4459)
+#endif
+
 #include <string.h>
 
 // What the scissor rect test returns for a rect wholly outside the scissor. It is apart from the
@@ -7870,5 +7877,9 @@ sr_fixed_t sr_maths_reciprocal_sqrt(sr_fixed_t n)
 
     return r > (uint32_t)SR_FIXED_MAX ? SR_FIXED_MAX : (sr_fixed_t)r;
 }
+
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(pop)
+#endif
 
 #endif // SR_BACKBUFFER_IMPLEMENTATION

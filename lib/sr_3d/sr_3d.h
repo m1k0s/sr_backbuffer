@@ -1237,6 +1237,13 @@ void sr_3d_profile_counters_reset(void);
 #if defined(SR_3D_IMPLEMENTATION) && !defined(SR_3D_IMPLEMENTED_)
 #define SR_3D_IMPLEMENTED_
 
+// The implementation may come after the including file's own code: its parameters and locals can
+// then share names with that file's globals (display, font, camera), which cl warns of (C4459).
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(push)
+#pragma warning(disable : 4459)
+#endif
+
 #include <string.h>
 
 // The dot product of two fixed-point 3-vectors (arrays of 3 sr_fixed_t).
@@ -5745,5 +5752,9 @@ void sr_3d_prepare_meshes(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuff
 
     run(&sr_3d_prepare_meshes_job, &prepare, jobs);
 }
+
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(pop)
+#endif
 
 #endif // SR_3D_IMPLEMENTATION
