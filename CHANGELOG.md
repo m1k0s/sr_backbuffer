@@ -10,6 +10,13 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- `sr_3d_animator_t` in `sr_3d.h`: plays an animated mesh's clips, with `sr_3d_animator_play()`
+  blending into another clip from the start or in step (`SR_3D_PLAY_IN_STEP`) and once or
+  looping (`SR_3D_PLAY_ONCE`), `sr_3d_animator_advance()` by each frame's time, returning what
+  happened (`SR_3D_ANIMATOR_LOOPED`, `_FINISHED`, `_BLENDED`), `sr_3d_animator_passed()` for
+  whether a step went past a time (a footstep), a speed, pause, `sr_3d_animator_seek()`,
+  `sr_3d_animator_finished()` and `sr_3d_animator_pose()` for the pose to draw.
+  `apps/animation_viewer` uses it.
 - `SR_MAY_ALIAS` in `sr_backbuffer.h`, beside the other compiler shims (`SR_NOINLINE`): GCC's
   and clang's `may_alias`, nothing on MSVC. Define it to spell it for another compiler.
 - Animated meshes in `sr_3d.h`: key frames of positions and normals, one after another in an

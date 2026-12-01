@@ -26,7 +26,8 @@ extern "C" {
  *    They can stay in program memory. mesh_3d_unity_exporter writes them from Unity.
  *  - **Animation:** a mesh can hold key frames of its positions and normals, and clips of them
  *    (sr_3d_animation_clip_t). A pose (sr_3d_pose_t, sr_3d_animation_pose()) blends two frames
- *    as the mesh is drawn.
+ *    as the mesh is drawn. An animator (sr_3d_animator_t) plays clips, pauses, changes speed and
+ *    blends from one clip into another.
  *  - **Materials** (sr_3d_material_t): Blinn-Phong lighting from one coloured directional light,
  *    per vertex or per triangle, an optional diffuse texture, perspective-correct or affine and
  *    a choice of which faces are drawn and how depth is tested.
@@ -447,11 +448,11 @@ typedef struct
 } sr_3d_submesh_t;
 
 /**
- *  An animation of a mesh: a run of its key frames (sr_3d_mesh_t::frames_count), played in
- *  order. sr_3d_animation_pose() finds the pose at a time in it. Key frames are evenly spaced
- *  at frames_per_second, or each has its own time in frame_times, so that frames a blend of
- *  their neighbours reproduces can be left out. A looping clip blends its last frame into its
- *  first, which it doesn't repeat:
+ *  An animation: a run of key frames, played in order. The key frames are a mesh's
+ *  (sr_3d_mesh_t::frames_count), or a caller's own blended by the pose. sr_3d_animation_pose()
+ *  finds the pose at a time in it. Key frames are evenly spaced at frames_per_second, or each has
+ *  its own time in frame_times, so that frames a blend of their neighbours reproduces can be left
+ *  out. A looping clip blends its last frame into its first, which it doesn't repeat:
  *  @code
  *  frame:   first  first+1  ...  first+count-1  first      (looping)
  *  time:    0      t1       ...  t(count-1)     duration
@@ -462,7 +463,7 @@ typedef struct
 {
     const sr_fixed_t* frame_times;  ///< Each key frame's time in seconds from the clip's start, from 0 upwards, then for a looping clip its duration: frames_count entries, plus one if it loops. Or NULL for frames evenly spaced at frames_per_second.
     sr_fixed_t frames_per_second;   ///< How many key frames a second when frame_times is NULL, more than 0.
-    uint16_t first_frame;           ///< The mesh's key frame it starts at.
+    uint16_t first_frame;           ///< The key frame it starts at.
     uint16_t frames_count;          ///< How many key frames it plays, at least 1.
     bool loops;                     ///< Whether it plays again from its start. Otherwise it holds its last frame.
 } sr_3d_animation_clip_t;
@@ -806,16 +807,22 @@ void sr_3d_z_buffer_clear(sr_3d_z_buffer_t* z_buffer);
 void sr_3d_mesh_compute_extents(sr_3d_mesh_t* mesh);
 
 /**
- *  Where an animated mesh is in its animation: a blend between two of its key frames.
- *  sr_3d_animation_pose() works one out from a clip and a time. A zeroed pose is the first
- *  frame, and a mesh that isn't animated ignores its pose. The two frames can come from different
- *  clips, to blend from one into another.
+ *  Where an animation is: a blend between two of its key frames. The key frames are whatever the
+ *  clips animate: an animated mesh's (sr_3d_mesh_t), which sr_3d_draw_mesh() blends by the pose,
+ *  or a caller's own, such as placements or colours, which it blends itself. A zeroed pose is the
+ *  first frame, and a mesh that isn't animated ignores its pose. An animator (sr_3d_animator_t)
+ *  plays clips and gives the pose. sr_3d_animation_pose() works one out from a clip and its time,
+ *  for a caller that keeps its own.
+ *
+ *  Every clip's key frames are in one list of frames, so the two frames can come from different
+ *  clips. That is how an animator blends from one clip into another: it holds the frame it was
+ *  nearest and blends to the next clip's.
  */
 typedef struct
 {
-    uint16_t frame;         ///< The key frame to blend from, less than the mesh's frames_count.
-    uint16_t next_frame;    ///< The key frame to blend to, less than the mesh's frames_count.
-    sr_fixed_t blend;       ///< How far from frame to next_frame, from 0 to SR_FIXED_1, in steps of SR_FIXED_1 / 256.
+    uint16_t frame;         ///< The key frame to blend from: for a mesh, less than its frames_count.
+    uint16_t next_frame;    ///< The key frame to blend to: for a mesh, less than its frames_count.
+    sr_fixed_t blend;       ///< How far from frame to next_frame, from 0 to SR_FIXED_1. sr_3d_draw_mesh() blends a mesh by it to 1/256.
 } sr_3d_pose_t;
 
 /**
@@ -823,10 +830,163 @@ typedef struct
  *  them it is. A looping clip wraps the time round, negative times too. One that doesn't loop
  *  holds its first frame before 0 and its last after its end.
  *  @param clip     the clip.
- *  @param time     the time in seconds from the clip's start, any value.
+ *  @param time     the clip's time in seconds: the game's time less the time the clip started.
+ *                  Any value: a looping clip wraps it, and one that doesn't loop clamps it.
  *  @param pose     the pose, set.
  */
 void sr_3d_animation_pose(const sr_3d_animation_clip_t* clip, sr_fixed_t time, sr_3d_pose_t* pose);
+
+/**
+ *  sr_3d_animator_play(): start the clip from its start in the direction it plays: its first
+ *  frame, or its end when the animator's speed is negative. The default, 0.
+ */
+#define SR_3D_PLAY_FROM_START 0
+
+/**
+ *  sr_3d_animator_play(): start the clip at the same point of its cycle as the clip before, for
+ *  clips that move alike, such as a walk and a run: the feet carry on where they were.
+ */
+#define SR_3D_PLAY_IN_STEP 1
+
+/**
+ *  sr_3d_animator_play(): play the clip once and hold its end, even if it loops, as for a jump or
+ *  an emote. A looping clip's end is its first frame again. sr_3d_animator_finished() says when
+ *  it is there.
+ */
+#define SR_3D_PLAY_ONCE 2
+
+/**
+ *  sr_3d_animator_advance(): the clip came round to its start at least once (or, played
+ *  backwards, to its end), as a looping clip does each cycle.
+ */
+#define SR_3D_ANIMATOR_LOOPED 1
+
+/**
+ *  sr_3d_animator_advance(): the clip reached its end and stopped there (or, played backwards,
+ *  its start), as one played once or that doesn't loop does. Only on the step it happens:
+ *  sr_3d_animator_finished() says whether it is there now.
+ */
+#define SR_3D_ANIMATOR_FINISHED 2
+
+/**
+ *  sr_3d_animator_advance(): the blend into the clip ended, and the clip plays on.
+ */
+#define SR_3D_ANIMATOR_BLENDED 4
+
+/**
+ *  Plays clips, such as an animated mesh's: which clip, its time, how fast, and a blend into it
+ *  when it changes. The pose it gives draws the mesh, or blends a caller's own key frames. The
+ *  caller keeps it, set up by sr_3d_animator_init(), and it allocates nothing. The caller sets
+ *  speed and paused whenever it likes; the rest changes only through the functions.
+ *  @code
+ *  sr_3d_animator_t hero;
+ *  sr_3d_animator_init(&hero, mesh->clips, mesh->clips_count, HERO_CLIP_IDLE);
+ *
+ *  // When the game changes clip: walk carries on in step, the jump starts at its start.
+ *  sr_3d_animator_play(&hero, HERO_CLIP_WALK, SR_FLOAT_TO_FIXED(0.2f), SR_3D_PLAY_IN_STEP);
+ *  sr_3d_animator_play(&hero, HERO_CLIP_JUMP, SR_FLOAT_TO_FIXED(0.1f), SR_3D_PLAY_ONCE);
+ *
+ *  // Each frame: on by the frame's time, acting on what happened, then the pose to draw.
+ *  const uint32_t events = sr_3d_animator_advance(&hero, seconds);
+ *  if (events & SR_3D_ANIMATOR_FINISHED)
+ *  {
+ *      sr_3d_animator_play(&hero, HERO_CLIP_IDLE, SR_FLOAT_TO_FIXED(0.2f), SR_3D_PLAY_FROM_START);
+ *  }
+ *  if (hero.clip == HERO_CLIP_WALK && sr_3d_animator_passed(&hero, LEFT_FOOT_DOWN))
+ *  {
+ *      play_footstep();
+ *  }
+ *  sr_3d_pose_t pose;
+ *  sr_3d_animator_pose(&hero, &pose);
+ *  sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, mesh, &pose, &model);
+ *  @endcode
+ *  A blend holds the frame it was nearest while it morphs into the new clip, whose time waits
+ *  until the blend ends. Over about 0.2 s the eye takes that for a step.
+ */
+typedef struct
+{
+    const sr_3d_animation_clip_t* clips;    ///< The clips it plays from, such as a mesh's.
+    sr_fixed_t time;                        ///< The clip's time in seconds, within its duration.
+    sr_fixed_t previous_time;               ///< The clip's time before the last sr_3d_animator_advance(), or as play or seek set it: what lies between happened in that step.
+    sr_fixed_t speed;                       ///< How fast time moves: SR_FIXED_1 (the default) as the clip was made, less to slow it, negative to play it backwards. The caller's to set.
+    sr_fixed_t blend_time;                  ///< How far into the blend, in seconds.
+    sr_fixed_t blend_duration;              ///< How long the blend lasts, or 0 when there is none.
+    uint16_t clips_count;                   ///< How many clips there are.
+    uint16_t clip;                          ///< The clip playing, an index into clips.
+    uint16_t blend_frame;                   ///< The key frame the blend holds, from before the clip changed.
+    uint8_t flags;                          ///< How the clip was played: SR_3D_PLAY_FROM_START, SR_3D_PLAY_IN_STEP and SR_3D_PLAY_ONCE.
+    uint8_t events;                         ///< What the last sr_3d_animator_advance() returned, or 0 after play or seek.
+    bool paused;                            ///< Whether time stands still. The caller's to set.
+} sr_3d_animator_t;
+
+/**
+ *  Sets up an animator playing a clip from its start, at normal speed, not paused.
+ *  @param animator     the animator.
+ *  @param clips        the clips it plays, such as an animated mesh's (sr_3d_mesh_t::clips). They
+ *                      must stay valid while the animator is used.
+ *  @param clips_count  how many clips there are, at least 1.
+ *  @param clip         the clip, an index into clips.
+ */
+void sr_3d_animator_init(sr_3d_animator_t* animator, const sr_3d_animation_clip_t* clips, uint32_t clips_count, uint32_t clip);
+
+/**
+ *  Plays a clip, blending into it from the pose the animator is in. Playing the clip it already
+ *  plays starts it again.
+ *  @param animator         the animator.
+ *  @param clip             the clip, an index into the animator's clips.
+ *  @param blend_seconds    how long the blend takes, 0 or more: 0 changes at once.
+ *  @param flags            SR_3D_PLAY_FROM_START, or SR_3D_PLAY_IN_STEP, with SR_3D_PLAY_ONCE or
+ *                          not.
+ */
+void sr_3d_animator_play(sr_3d_animator_t* animator, uint32_t clip, sr_fixed_t blend_seconds, uint32_t flags);
+
+/**
+ *  Moves an animator on: its blend, then its clip's time, by seconds times its speed, unless it
+ *  is paused. A looping clip wraps round. One that doesn't, or is played once, holds its end.
+ *  What happened is returned for the caller to act on in the same frame, such as playing the
+ *  next clip when one finishes.
+ *  @param animator the animator.
+ *  @param seconds  the time since the last call, such as a frame's.
+ *  @return what happened: SR_3D_ANIMATOR_LOOPED, SR_3D_ANIMATOR_FINISHED and
+ *          SR_3D_ANIMATOR_BLENDED, or 0.
+ */
+uint32_t sr_3d_animator_advance(sr_3d_animator_t* animator, sr_fixed_t seconds);
+
+/**
+ *  Puts an animator's clip at a time, ending any blend, as for scrubbing a timeline.
+ *  @param animator the animator.
+ *  @param time     the clip's time in seconds: wrapped or held as sr_3d_animator_advance() does.
+ */
+void sr_3d_animator_seek(sr_3d_animator_t* animator, sr_fixed_t time);
+
+/**
+ *  Gets the pose an animator's clips are in: what to draw its mesh in, or to blend other key
+ *  frames by.
+ *  @param animator the animator.
+ *  @param pose     the pose, set.
+ */
+void sr_3d_animator_pose(const sr_3d_animator_t* animator, sr_3d_pose_t* pose);
+
+/**
+ *  Whether the last sr_3d_animator_advance() went past a time in the clip, as for a footstep or a
+ *  sound at a point of a clip. The step covers the times after its start up to and including its
+ *  end, round the clip's end and start when it came round, and the other way when it played
+ *  backwards. A step that came round more than once counts once. Call it before changing the
+ *  animator's speed, which tells it which way the step went.
+ *  @param animator the animator.
+ *  @param time     the time in the clip, in seconds.
+ *  @return whether the step went past it.
+ */
+bool sr_3d_animator_passed(const sr_3d_animator_t* animator, sr_fixed_t time);
+
+/**
+ *  Whether an animator's clip has reached its end, with no blend under way: one played once, or
+ *  that doesn't loop, at its end, or at its start when played backwards. A looping clip played
+ *  normally never finishes.
+ *  @param animator the animator.
+ *  @return whether it has finished.
+ */
+bool sr_3d_animator_finished(const sr_3d_animator_t* animator);
 
 /**
  *  Draws a mesh placed in the world by a model transform, as the camera sees it: culled, lit,
@@ -2605,6 +2765,193 @@ void sr_3d_animation_pose(const sr_3d_animation_clip_t* clip, sr_fixed_t time, s
     pose->frame = (uint16_t)(clip->first_frame + index);
     pose->next_frame = (uint16_t)(clip->first_frame + next);
     pose->blend = blend;
+}
+
+// A clip's key frame's time in seconds from its start, for key 0 to frames_count (frames_count is
+// a looping clip's duration).
+static sr_fixed_t sr_3d_animation_key_time(const sr_3d_animation_clip_t* clip, uint32_t key)
+{
+    assert(key <= clip->frames_count);
+    if (clip->frame_times != NULL) { return clip->frame_times[key]; }
+    return SR_FIXED_DIV(SR_INT32_TO_FIXED((int32_t)key), clip->frames_per_second);
+}
+
+// How long a clip takes: round to its first frame again if it loops, to its last if it doesn't.
+static sr_fixed_t sr_3d_animation_duration(const sr_3d_animation_clip_t* clip)
+{
+    return sr_3d_animation_key_time(clip, clip->loops ? clip->frames_count : clip->frames_count - 1u);
+}
+
+// The key frame nearest a pose's blend between its two.
+static uint32_t sr_3d_pose_nearest(const sr_3d_pose_t* pose)
+{
+    return pose->blend < SR_FIXED_1 / 2 ? pose->frame : pose->next_frame;
+}
+
+// Keeps an animator's time within its clip: wrapped round a looping clip, held at the ends of
+// one that doesn't loop or is played once. Whether a looping clip came round.
+static bool sr_3d_animator_wrap(sr_3d_animator_t* animator)
+{
+    const sr_3d_animation_clip_t* clip = &animator->clips[animator->clip];
+    const sr_fixed_t duration = sr_3d_animation_duration(clip);
+    if (clip->loops && (animator->flags & SR_3D_PLAY_ONCE) == 0)
+    {
+        if (duration <= 0)
+        {
+            animator->time = 0;
+            return false;
+        }
+        // Forwards it comes round at its end, into [0, duration); backwards at its start, into
+        // (0, duration], so that played backwards from its end it comes round a cycle later.
+        if (animator->speed >= 0)
+        {
+            const bool came_round = animator->time < 0 || animator->time >= duration;
+            animator->time %= duration;
+            if (animator->time < 0) { animator->time += duration; }
+            return came_round;
+        }
+        const bool came_round = animator->time <= 0 || animator->time > duration;
+        animator->time %= duration;
+        if (animator->time <= 0) { animator->time += duration; }
+        return came_round;
+    }
+    else
+    {
+        if (animator->time < 0) { animator->time = 0; }
+        if (animator->time > duration) { animator->time = duration; }
+    }
+    return false;
+}
+
+void sr_3d_animator_init(sr_3d_animator_t* animator, const sr_3d_animation_clip_t* clips, uint32_t clips_count, uint32_t clip)
+{
+    assert(animator != NULL);
+    assert(clips != NULL && clip < clips_count && clips_count <= UINT16_MAX);
+    animator->clips = clips;
+    animator->clips_count = (uint16_t)clips_count;
+    animator->time = 0;
+    animator->previous_time = 0;
+    animator->speed = SR_FIXED_1;
+    animator->blend_time = 0;
+    animator->blend_duration = 0;
+    animator->clip = (uint16_t)clip;
+    animator->blend_frame = 0;
+    animator->flags = SR_3D_PLAY_FROM_START;
+    animator->events = 0;
+    animator->paused = false;
+}
+
+void sr_3d_animator_play(sr_3d_animator_t* animator, uint32_t clip, sr_fixed_t blend_seconds, uint32_t flags)
+{
+    assert(animator != NULL && animator->clips != NULL);
+    assert(clip < animator->clips_count);
+    assert(blend_seconds >= 0);
+    assert((flags & ~(uint32_t)(SR_3D_PLAY_IN_STEP | SR_3D_PLAY_ONCE)) == 0);
+    const sr_3d_animation_clip_t* from = &animator->clips[animator->clip];
+    const sr_3d_animation_clip_t* to = &animator->clips[clip];
+
+    // The blend starts from the frame the mesh is nearest now, mid-blend or not.
+    sr_3d_pose_t pose;
+    sr_3d_animator_pose(animator, &pose);
+    const uint32_t held = sr_3d_pose_nearest(&pose);
+
+    // In step: the clip's key frame at the same fraction of its cycle as the frame the old clip
+    // is nearest at its time (during a blend, the frame the blend is going to).
+    uint32_t key = 0;
+    if ((flags & SR_3D_PLAY_IN_STEP) != 0)
+    {
+        sr_3d_animation_pose(from, animator->time, &pose);
+        key = (sr_3d_pose_nearest(&pose) - from->first_frame) * to->frames_count / from->frames_count;
+    }
+
+    animator->clip = (uint16_t)clip;
+    animator->flags = (uint8_t)flags;
+    // From the start in the direction of play: backwards, the clip's end.
+    animator->time = (flags & SR_3D_PLAY_IN_STEP) == 0 && animator->speed < 0 ? sr_3d_animation_duration(to) : sr_3d_animation_key_time(to, key);
+    sr_3d_animator_wrap(animator);
+    animator->previous_time = animator->time;
+    animator->events = 0;
+    animator->blend_frame = (uint16_t)held;
+    animator->blend_time = 0;
+    animator->blend_duration = blend_seconds;
+}
+
+uint32_t sr_3d_animator_advance(sr_3d_animator_t* animator, sr_fixed_t seconds)
+{
+    assert(animator != NULL && animator->clips != NULL);
+    animator->previous_time = animator->time;
+    animator->events = 0;
+    if (animator->paused) { return 0; }
+    uint32_t events = 0;
+    sr_fixed_t step = SR_FIXED_MUL(seconds, animator->speed);
+    if (animator->blend_duration > 0)
+    {
+        // A blend goes forwards whichever way the clip runs. The clip's time waits until it
+        // ends, then takes what is left of the step.
+        const sr_fixed_t magnitude = step < 0 ? -step : step;
+        animator->blend_time += magnitude;
+        if (animator->blend_time < animator->blend_duration) { return 0; }
+        const sr_fixed_t left = animator->blend_time - animator->blend_duration;
+        step = step < 0 ? -left : left;
+        animator->blend_time = 0;
+        animator->blend_duration = 0;
+        events |= SR_3D_ANIMATOR_BLENDED;
+    }
+    const bool was_finished = sr_3d_animator_finished(animator);
+    animator->time += step;
+    if (sr_3d_animator_wrap(animator)) { events |= SR_3D_ANIMATOR_LOOPED; }
+    if (!was_finished && sr_3d_animator_finished(animator)) { events |= SR_3D_ANIMATOR_FINISHED; }
+    animator->events = (uint8_t)events;
+    return events;
+}
+
+void sr_3d_animator_seek(sr_3d_animator_t* animator, sr_fixed_t time)
+{
+    assert(animator != NULL && animator->clips != NULL);
+    animator->time = time;
+    animator->blend_time = 0;
+    animator->blend_duration = 0;
+    sr_3d_animator_wrap(animator);
+    animator->previous_time = animator->time;
+    animator->events = 0;
+}
+
+void sr_3d_animator_pose(const sr_3d_animator_t* animator, sr_3d_pose_t* pose)
+{
+    assert(animator != NULL && animator->clips != NULL);
+    assert(pose != NULL);
+    // A looping clip played once ends at its duration, and one played backwards starts there:
+    // the pose wraps it to the first frame, the same pose.
+    sr_3d_animation_pose(&animator->clips[animator->clip], animator->time, pose);
+    if (animator->blend_duration > 0)
+    {
+        // From the frame held to the new clip's nearest at its time, which it then plays on from.
+        const sr_fixed_t blend = SR_FIXED_DIV(animator->blend_time, animator->blend_duration);
+        pose->next_frame = (uint16_t)sr_3d_pose_nearest(pose);
+        pose->frame = animator->blend_frame;
+        pose->blend = blend < SR_FIXED_1 ? blend : SR_FIXED_1;
+    }
+}
+
+bool sr_3d_animator_passed(const sr_3d_animator_t* animator, sr_fixed_t time)
+{
+    assert(animator != NULL);
+    const sr_fixed_t from = animator->previous_time;
+    const sr_fixed_t to = animator->time;
+    const bool came_round = (animator->events & SR_3D_ANIMATOR_LOOPED) != 0;
+    if (animator->speed >= 0)
+    {
+        return came_round ? (time > from || time <= to) : (time > from && time <= to);
+    }
+    return came_round ? (time < from || time >= to) : (time < from && time >= to);
+}
+
+bool sr_3d_animator_finished(const sr_3d_animator_t* animator)
+{
+    assert(animator != NULL && animator->clips != NULL);
+    const sr_3d_animation_clip_t* clip = &animator->clips[animator->clip];
+    if (animator->blend_duration > 0 || (clip->loops && (animator->flags & SR_3D_PLAY_ONCE) == 0)) { return false; }
+    return animator->speed >= 0 ? animator->time >= sr_3d_animation_duration(clip) : animator->time <= 0;
 }
 
 // The reciprocal square root of a 64-bit integer n > 0, as r and a shift such that an

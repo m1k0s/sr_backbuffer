@@ -23,12 +23,9 @@
 // The line at the top says the clip, the key frame it's on of how many, and how it plays, with
 // a bar for the blend from that key frame to the next, and the frames drawn a second at its right.
 //
-// Blending into another clip freezes the key frame the character is on and blends from it to the
-// key frame at the same point of the new clip's cycle, which then plays on from there, so the
-// feet carry on where they were. The pose's two frames come from the two clips for that
-// (start_clip, current_pose): the library needs nothing more. Both clips playing as they mix
-// would blend four frames, a second pose and a weight; at TRANSITION_TIME the eye takes the
-// freeze for a step.
+// An animator (sr_3d_animator_t) plays the clips: it blends into another clip in step, at the
+// same point of its cycle, so the feet carry on where they were, and it slows and pauses. The app
+// keeps only what the viewer adds: the key frames alone, stepping, scrubbing, and the one-off.
 //
 // Everything is laid out from the backbuffer's size, inside the screen's safe area (a board's
 // rounded corners), so it works at any size and on a banded display: the text is Free Sans from
@@ -145,19 +142,11 @@ static sr_fixed_t yaw = SR_INT32_TO_FIXED(200);
 static sr_fixed_t pitch = SR_INT32_TO_FIXED(12);
 static sr_fixed_t distance = SR_FLOAT_TO_FIXED(2.2f);
 
-// What plays: the clip and the time in it, in seconds. While a blend into it is under way,
-// the time waits at the key frame the blend ends on.
-static int32_t clip = FIRST_CLIP;
-static sr_fixed_t clip_time;
+// What plays, and how. A clip that doesn't loop holds its end for END_HOLD_TIME (end_held so far)
+// before it starts again.
+static sr_3d_animator_t animator;
 static play_mode_t mode = MODE_NORMAL;
-static bool paused;
-static struct
-{
-    bool active;
-    uint16_t from_frame;    // the key frame it was on, frozen
-    uint16_t to_frame;      // the new clip's key frame at the same point of its cycle
-    sr_fixed_t elapsed;
-} transition;
+static sr_fixed_t end_held;
 // Whether ONE_OFF_CLIP is playing once, and the clip to blend back into after it.
 static bool one_off;
 static int32_t return_clip;
@@ -260,21 +249,16 @@ static sr_fixed_t clip_duration(const sr_3d_animation_clip_t* c)
     return key_time(c, c->loops ? c->frames_count : c->frames_count - 1u);
 }
 
-// The pose drawn this frame: the blend into another clip, or the clip at its time. Key frames
-// alone show the nearer of the two.
+// Whether a blend into the clip is under way.
+static bool blending(void)
+{
+    return animator.blend_duration > 0;
+}
+
+// The pose drawn this frame, the animator's. Key frames alone show the nearer of its two.
 static void current_pose(sr_3d_pose_t* pose)
 {
-    if (transition.active)
-    {
-        pose->frame = transition.from_frame;
-        pose->next_frame = transition.to_frame;
-        const sr_fixed_t blend = SR_FIXED_DIV(transition.elapsed, TRANSITION_TIME);
-        pose->blend = blend < SR_FIXED_1 ? blend : SR_FIXED_1;
-    }
-    else
-    {
-        sr_3d_animation_pose(&character->clips[clip], clip_time, pose);
-    }
+    sr_3d_animator_pose(&animator, pose);
     if (mode == MODE_KEYS)
     {
         if (pose->blend >= SR_FIXED_1 / 2) { pose->frame = pose->next_frame; }
@@ -302,76 +286,50 @@ static void show_in_strip(int32_t c)
     if (strip_scroll < 0) { strip_scroll = 0; }
 }
 
-// Plays another clip from the key frame at the same point of its cycle as the one the character
-// is on, blending across to it unless paused.
-static void start_clip(int32_t next)
+// Plays another clip, blending into it unless paused (a paused blend would never end).
+static void start_clip(int32_t next, uint32_t flags)
 {
-    const sr_3d_animation_clip_t* from = &character->clips[clip];
-    const sr_3d_animation_clip_t* to = &character->clips[next];
-    const uint32_t held = held_frame();
-    uint32_t key = 0;
-    if (held >= from->first_frame && held < (uint32_t)from->first_frame + from->frames_count)
-    {
-        key = (held - from->first_frame) * to->frames_count / from->frames_count;
-    }
-    transition.active = !paused;
-    transition.from_frame = (uint16_t)held;
-    transition.to_frame = (uint16_t)(to->first_frame + key);
-    transition.elapsed = 0;
-    clip = next;
-    clip_time = key_time(to, key);
-    show_in_strip(clip);
+    sr_3d_animator_play(&animator, (uint32_t)next, animator.paused ? 0 : TRANSITION_TIME, flags);
+    end_held = 0;
+    show_in_strip(next);
 }
 
 static void change_clip(int32_t step)
 {
     one_off = false;
-    start_clip((clip + step + CHARACTER_MALE_G_CLIP_COUNT) % CHARACTER_MALE_G_CLIP_COUNT);
+    start_clip((animator.clip + step + CHARACTER_MALE_G_CLIP_COUNT) % CHARACTER_MALE_G_CLIP_COUNT, SR_3D_PLAY_IN_STEP);
 }
 
 // Steps a key frame forward or back while paused, round a looping clip and to its ends otherwise.
 static void step_key(int32_t step)
 {
-    const sr_3d_animation_clip_t* c = &character->clips[clip];
-    transition.active = false;
+    const sr_3d_animation_clip_t* c = &character->clips[animator.clip];
     int32_t key = (int32_t)held_frame() - c->first_frame + step;
     const int32_t count = c->frames_count;
     if (c->loops) { key = (key + count) % count; }
     else if (key < 0) { key = 0; }
     else if (key >= count) { key = count - 1; }
-    clip_time = key_time(c, (uint32_t)key);
+    sr_3d_animator_seek(&animator, key_time(c, (uint32_t)key));
 }
 
-// Moves time on by a frame's seconds, at the mode's speed.
+// Moves time on by a frame's seconds, at the mode's speed: the one-off then hands back, and a clip
+// that doesn't loop starts again after holding its end.
 static void play(sr_fixed_t seconds)
 {
-    if (paused) { return; }
-    if (mode == MODE_QUARTER) { seconds /= 4; }
-    if (transition.active)
+    animator.speed = mode == MODE_QUARTER ? SR_FIXED_1 / 4 : SR_FIXED_1;
+    const uint32_t events = sr_3d_animator_advance(&animator, seconds);
+    if (one_off && (events & SR_3D_ANIMATOR_FINISHED) != 0)
     {
-        transition.elapsed += seconds;
-        if (transition.elapsed >= TRANSITION_TIME) { transition.active = false; }
+        one_off = false;
+        start_clip(return_clip, SR_3D_PLAY_IN_STEP);
         return;
     }
-    const sr_3d_animation_clip_t* c = &character->clips[clip];
-    const sr_fixed_t duration = clip_duration(c);
-    clip_time += seconds;
-    if (one_off)
+    if (animator.paused || !sr_3d_animator_finished(&animator)) { return; }
+    end_held += seconds;
+    if (end_held >= END_HOLD_TIME)
     {
-        if (clip_time >= duration)
-        {
-            one_off = false;
-            start_clip(return_clip);
-        }
-    }
-    else if (c->loops)
-    {
-        // sr_3d_animation_pose() wraps any time; wrapping here keeps it from growing.
-        if (duration > 0) { clip_time %= duration; }
-    }
-    else if (clip_time >= duration + END_HOLD_TIME)
-    {
-        clip_time = 0;
+        end_held = 0;
+        sr_3d_animator_seek(&animator, 0);
     }
 }
 
@@ -447,7 +405,7 @@ static void resize(const sr_backbuffer_t* backbuffer)
     layout.timeline_width = layout.right - layout.left - 2 * layout.line_height;
     layout.timeline_y = layout.timeline_top + layout.line_height;
     strip_scroll = 0;
-    show_in_strip(clip);
+    show_in_strip(animator.clip);
 }
 
 void app_configure(app_config_t* config)
@@ -461,6 +419,7 @@ void app_init(sr_display_t* app_display)
 {
     display = app_display;
     character = character_male_g_mesh();
+    sr_3d_animator_init(&animator, character->clips, character->clips_count, FIRST_CLIP);
     assert(character->clips_count == CHARACTER_MALE_G_CLIP_COUNT);
 
     // From in front of the character, which faces -z, high and to one side.
@@ -485,7 +444,7 @@ static void hold_buttons(uint32_t now)
         button_t* button = &buttons[b];
         if (!button->down || now - button->down_ms < HOLD_MS * (button->holds + 1)) { continue; }
         if (b == 0) { change_clip(-1); }
-        else if (button->holds == 0) { paused = !paused; }
+        else if (button->holds == 0) { animator.paused = !animator.paused; }
         ++button->holds;
     }
 }
@@ -507,7 +466,7 @@ static void press_button(int32_t b, bool down)
     button->down = false;
     if (button->holds > 0) { return; }
     // A tap.
-    if (paused) { step_key(b == 0 ? -1 : 1); }
+    if (animator.paused) { step_key(b == 0 ? -1 : 1); }
     else if (b == 0) { change_clip(1); }
     else { mode = (play_mode_t)((mode + 1) % MODE_COUNT); }
 }
@@ -515,13 +474,12 @@ static void press_button(int32_t b, bool down)
 // Scrubs the clip to the pointer's place along the timeline, paused.
 static void scrub(int32_t x)
 {
-    const sr_3d_animation_clip_t* c = &character->clips[clip];
+    const sr_3d_animation_clip_t* c = &character->clips[animator.clip];
     if (x < layout.timeline_x) { x = layout.timeline_x; }
     if (x > layout.timeline_x + layout.timeline_width) { x = layout.timeline_x + layout.timeline_width; }
-    paused = true;
+    animator.paused = true;
     one_off = false;
-    transition.active = false;
-    clip_time = (sr_fixed_t)((int64_t)clip_duration(c) * (x - layout.timeline_x) / layout.timeline_width);
+    sr_3d_animator_seek(&animator, (sr_fixed_t)((int64_t)clip_duration(c) * (x - layout.timeline_x) / layout.timeline_width));
 }
 
 // Whether a point is on the character: its box about the screen's centre, where the camera looks,
@@ -604,15 +562,15 @@ static void pointer_up(void)
             if (x >= name_x[c] && x < name_x[c + 1])
             {
                 one_off = false;
-                start_clip(c);
+                start_clip(c, SR_3D_PLAY_IN_STEP);
                 break;
             }
         }
     }
     else if (pointer.target == POINTER_VIEW && on_character(pointer.x, pointer.y) && !one_off)
     {
-        return_clip = clip;
-        start_clip(ONE_OFF_CLIP);
+        return_clip = animator.clip;
+        start_clip(ONE_OFF_CLIP, SR_3D_PLAY_ONCE);
         one_off = true;
     }
 }
@@ -620,6 +578,8 @@ static void pointer_up(void)
 // The text line, the timeline and the strip.
 static void draw_overlay(sr_backbuffer_t* backbuffer, const sr_3d_pose_t* pose)
 {
+    const int32_t clip = animator.clip;
+    const bool paused = animator.paused;
     const sr_3d_animation_clip_t* c = &character->clips[clip];
     const int32_t margin = layout.line_height / 2;
     const int32_t text_x = layout.left + margin;
@@ -628,10 +588,10 @@ static void draw_overlay(sr_backbuffer_t* backbuffer, const sr_3d_pose_t* pose)
 
     // The clip, the key frame and the mode, and the blend's bar after them.
     const int32_t key = (int32_t)pose->frame - c->first_frame;
-    const int32_t shown = transition.active ? (1 << 30) | clip : clip | (key << 8) | ((int32_t)mode << 24) | ((int32_t)paused << 26);
+    const int32_t shown = blending() ? (1 << 30) | clip : clip | (key << 8) | ((int32_t)mode << 24) | ((int32_t)paused << 26);
     if (shown != status_line.shown)
     {
-        if (transition.active)
+        if (blending())
         {
             text_line_format(&status_line, shown, "-> %s  blending", clip_names[clip]);
         }
@@ -675,9 +635,9 @@ static void draw_overlay(sr_backbuffer_t* backbuffer, const sr_3d_pose_t* pose)
         const int32_t x = duration > 0 ? layout.timeline_x + (int32_t)((int64_t)key_time(c, k) * layout.timeline_width / duration) : layout.timeline_x;
         sr_draw_line_vertical(backbuffer, SR_CLIP_CHECKED_NONE, (int16_t)x, (int16_t)(line_y - layout.line_height / 4), (int16_t)(line_y + layout.line_height / 4), dim);
     }
-    if (!transition.active && duration > 0)
+    if (!blending() && duration > 0)
     {
-        sr_fixed_t t = clip_time;
+        sr_fixed_t t = animator.time;
         if (t > duration) { t = duration; }
         const int32_t x = layout.timeline_x + (int32_t)((int64_t)t * layout.timeline_width / duration);
         sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, (int16_t)(x - 2), (int16_t)(line_y - layout.timeline_height / 2),
@@ -720,7 +680,7 @@ void app_frame(void)
 
     hold_buttons(now);
     play(seconds);
-    if (!paused && !(pointer.down && pointer.target == POINTER_VIEW))
+    if (!animator.paused && !(pointer.down && pointer.target == POINTER_VIEW))
     {
         turn(SR_FIXED_MUL(TURN_SPEED, seconds), 0);
     }

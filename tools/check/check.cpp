@@ -352,6 +352,161 @@ static void ignore_send(sr_display_t* display, const sr_pixel_t* pixels, int32_t
     SR_UNUSED(h);
 }
 
+// Whether an animator's pose is the one expected, as frames and a blend in 1/4096ths.
+static void expect_pose(const char* what, const sr_3d_animator_t* animator, uint32_t frame, uint32_t next_frame, sr_fixed_t blend)
+{
+    sr_3d_pose_t pose;
+    sr_3d_animator_pose(animator, &pose);
+    if (pose.frame != frame || pose.next_frame != next_frame || pose.blend != blend)
+    {
+        fprintf(stderr, "sr_3d_animator, %s: frames %u to %u, blend %d; expected %u to %u, %d\n", what,
+                (unsigned)pose.frame, (unsigned)pose.next_frame, (int)pose.blend, (unsigned)frame, (unsigned)next_frame, (int)blend);
+        check.failed = true;
+    }
+}
+
+// Whether an animator's step reported what was expected.
+static void expect_events(const char* what, uint32_t events, uint32_t expected)
+{
+    if (events != expected)
+    {
+        fprintf(stderr, "sr_3d_animator, %s: events %u, expected %u\n", what, (unsigned)events, (unsigned)expected);
+        check.failed = true;
+    }
+}
+
+// Whether an animator's last step passed each of times, as expected (a string of 0s and 1s).
+static void expect_passed(const char* what, const sr_3d_animator_t* animator, const sr_fixed_t* times, uint32_t count, const char* expected)
+{
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        if (sr_3d_animator_passed(animator, times[i]) != (expected[i] == '1'))
+        {
+            fprintf(stderr, "sr_3d_animator_passed, %s: time %d, expected %c\n", what, (int)times[i], expected[i]);
+            check.failed = true;
+        }
+    }
+}
+
+// An animator through its cases, on three clips whose times are exact in fixed point: walk, 4 key
+// frames at 2 a second, looping (frames 0 to 3); run, 8 at 4 a second, looping (4 to 11); jump,
+// at 0, 0.25 and 1 s, not looping (12 to 14). The animator needs only the clips.
+static void animator_checks(void)
+{
+    static const sr_fixed_t jump_times[] = { 0, SR_FIXED_1 / 4, SR_FIXED_1 };
+    static const sr_3d_animation_clip_t clips[] = {
+        { NULL, SR_INT32_TO_FIXED(2), 0, 4, true },
+        { NULL, SR_INT32_TO_FIXED(4), 4, 8, true },
+        { jump_times, 0, 12, 3, false },
+    };
+    enum { WALK, RUN, JUMP };
+    const sr_fixed_t half = SR_FIXED_1 / 2;
+    const sr_fixed_t quarter = SR_FIXED_1 / 4;
+    const sr_fixed_t eighth = SR_FIXED_1 / 8;
+    const sr_fixed_t sixteenth = SR_FIXED_1 / 16;
+
+    sr_3d_animator_t a;
+    sr_3d_animator_init(&a, clips, 3, WALK);
+    expect_pose("init", &a, 0, 1, 0);
+    sr_3d_animator_advance(&a, 3 * quarter);
+    expect_pose("walk at 0.75 s", &a, 1, 2, half);
+
+    // In step: walk is nearest its frame 2 of 4, so run starts at its frame 4 of 8, 1 s in, and
+    // the blend holds walk's frame 2 meanwhile.
+    sr_3d_animator_play(&a, RUN, quarter, SR_3D_PLAY_IN_STEP);
+    expect_pose("blend into run, start", &a, 2, 8, 0);
+    expect_events("blend into run, half way", sr_3d_animator_advance(&a, eighth), 0);
+    expect_pose("blend into run, half way", &a, 2, 8, half);
+    expect_events("blend into run, end", sr_3d_animator_advance(&a, 3 * sixteenth), SR_3D_ANIMATOR_BLENDED);
+    expect_pose("run after the blend, with the step's rest", &a, 8, 9, quarter);
+    a.paused = true;
+    expect_events("paused", sr_3d_animator_advance(&a, SR_FIXED_1), 0);
+    expect_pose("paused", &a, 8, 9, quarter);
+    a.paused = false;
+    a.speed = half;
+    sr_3d_animator_advance(&a, eighth);
+    expect_pose("half speed", &a, 8, 9, half);
+    a.speed = SR_FIXED_1;
+
+    // Once, from the start: jump plays to its last frame and holds it.
+    sr_3d_animator_play(&a, JUMP, 0, SR_3D_PLAY_ONCE);
+    expect_pose("jump, start", &a, 12, 13, 0);
+    sr_3d_animator_advance(&a, eighth);
+    expect_pose("jump at 0.125 s", &a, 12, 13, half);
+    if (sr_3d_animator_finished(&a)) { fprintf(stderr, "sr_3d_animator: jump finished early\n"); check.failed = true; }
+    expect_events("jump to its end", sr_3d_animator_advance(&a, SR_INT32_TO_FIXED(2)), SR_3D_ANIMATOR_FINISHED);
+    expect_pose("jump held at its end", &a, 14, 14, 0);
+    if (!sr_3d_animator_finished(&a)) { fprintf(stderr, "sr_3d_animator: jump didn't finish\n"); check.failed = true; }
+    expect_events("jump held", sr_3d_animator_advance(&a, eighth), 0);
+
+    // A looping clip played once ends back on its first frame; played normally, it wraps.
+    sr_3d_animator_play(&a, WALK, 0, SR_3D_PLAY_ONCE);
+    sr_3d_animator_advance(&a, SR_INT32_TO_FIXED(2) + half);
+    expect_pose("walk once, held at its end", &a, 0, 1, 0);
+    if (!sr_3d_animator_finished(&a)) { fprintf(stderr, "sr_3d_animator: walk played once didn't finish\n"); check.failed = true; }
+    sr_3d_animator_play(&a, WALK, 0, SR_3D_PLAY_FROM_START);
+    expect_events("walk wrapping", sr_3d_animator_advance(&a, SR_INT32_TO_FIXED(2) + half), SR_3D_ANIMATOR_LOOPED);
+    expect_pose("walk wrapped", &a, 1, 2, 0);
+    if (a.previous_time != 0 || a.time != half) { fprintf(stderr, "sr_3d_animator: walk's times across its wrap\n"); check.failed = true; }
+    expect_events("walk within its cycle", sr_3d_animator_advance(&a, quarter), 0);
+    {
+        // 0.5 to 0.75 s: after its start, up to and including its end.
+        const sr_fixed_t times[] = { 0, half, half + sixteenth, 3 * quarter, 3 * quarter + sixteenth };
+        expect_passed("walk 0.5 to 0.75 s", &a, times, 5, "00110");
+    }
+    sr_3d_animator_seek(&a, SR_FIXED_1 + 3 * quarter);
+    expect_events("walk round its end", sr_3d_animator_advance(&a, half), SR_3D_ANIMATOR_LOOPED);
+    {
+        // 1.75 s round to 0.25 s.
+        const sr_fixed_t times[] = { SR_FIXED_1, SR_FIXED_1 + 3 * quarter, SR_FIXED_1 + 7 * eighth, 0, quarter, half };
+        expect_passed("walk 1.75 round to 0.25 s", &a, times, 6, "001110");
+    }
+    a.paused = true;
+    sr_3d_animator_advance(&a, quarter);
+    {
+        const sr_fixed_t times[] = { 0, quarter, half };
+        expect_passed("walk paused", &a, times, 3, "000");
+    }
+    a.paused = false;
+    if (sr_3d_animator_finished(&a)) { fprintf(stderr, "sr_3d_animator: a looping walk finished\n"); check.failed = true; }
+    sr_3d_animator_seek(&a, -half);
+    expect_pose("walk sought to -0.5 s", &a, 3, 0, 0);
+
+    // Backwards, a clip that doesn't loop finishes at its start.
+    sr_3d_animator_play(&a, JUMP, 0, SR_3D_PLAY_FROM_START);
+    sr_3d_animator_seek(&a, half);
+    a.speed = -SR_FIXED_1;
+    sr_3d_animator_advance(&a, quarter);
+    expect_pose("jump backwards to 0.25 s", &a, 13, 14, 0);
+    {
+        // 0.5 back to 0.25 s.
+        const sr_fixed_t times[] = { half + sixteenth, half, 3 * eighth, quarter, eighth };
+        expect_passed("jump 0.5 back to 0.25 s", &a, times, 5, "00110");
+    }
+    sr_3d_animator_advance(&a, SR_FIXED_1);
+    if (!sr_3d_animator_finished(&a)) { fprintf(stderr, "sr_3d_animator: jump backwards didn't finish at its start\n"); check.failed = true; }
+
+    // Backwards from the start: from the end, which a looping clip comes round to a cycle later.
+    sr_3d_animator_play(&a, WALK, 0, SR_3D_PLAY_FROM_START);
+    expect_pose("walk backwards, start", &a, 0, 1, 0);
+    expect_events("walk backwards to 1.75 s", sr_3d_animator_advance(&a, quarter), 0);
+    expect_pose("walk backwards at 1.75 s", &a, 3, 0, half);
+    expect_events("walk backwards round its start", sr_3d_animator_advance(&a, SR_FIXED_1 + 3 * quarter), SR_3D_ANIMATOR_LOOPED);
+    expect_pose("walk backwards round its start", &a, 0, 1, 0);
+    {
+        // From 1.75 s, not included, back round its start to 2 s.
+        const sr_fixed_t times[] = { SR_FIXED_1 + 7 * eighth, SR_FIXED_1 + 3 * quarter, half, 0, SR_FIXED_1 * 2 };
+        expect_passed("walk 1.75 s back round to 2 s", &a, times, 5, "00111");
+    }
+    sr_3d_animator_play(&a, JUMP, 0, SR_3D_PLAY_FROM_START);
+    expect_pose("jump backwards, start", &a, 14, 14, 0);
+    expect_events("jump backwards to 0.25 s", sr_3d_animator_advance(&a, 3 * quarter), 0);
+    expect_pose("jump backwards at 0.25 s", &a, 13, 14, 0);
+    expect_events("jump backwards to its start", sr_3d_animator_advance(&a, SR_FIXED_1), SR_3D_ANIMATOR_FINISHED);
+    expect_pose("jump backwards at its start", &a, 12, 13, 0);
+    a.speed = SR_FIXED_1;
+}
+
 // What draws no pixels: the attribute steppers, packing ARGB, the creation functions when
 // allocations fail, a display resized when they do, the display's wait, a pixmap on the
 // caller's pixels, and preparing and drawing meshes when allocations fail.
@@ -621,6 +776,7 @@ int main(int argc, char** argv)
 
     test_fixed();
     library_checks();
+    animator_checks();
 
     // Every scene, at angles all the way round and pans near and far, in the app's scissor.
     static const int16_t app_scissor[4] = { 16, 16, 536 - 32, 240 - 32 };
