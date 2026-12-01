@@ -54,6 +54,15 @@
  *  sr_fill_circle(image, SR_CLIP_CHECKED_NONE, 100, 60, 120, 120, SR_PIXEL_YELLOW);
  *  sr_backbuffer_destroy(image);   // pixels now holds the picture
  *  @endcode
+ *  Nothing has to be allocated: a pixmap can also be an sr_backbuffer_t of your own, on the stack
+ *  or static, with its fields set as sr_backbuffer_t describes and nothing to destroy.
+ *  @code
+ *  sr_backbuffer_t image = { .buffer = (uint8_t*)pixels, .width = 320, .height = 240,
+ *                            .pitch = sizeof(pixels[0]), .type = sr_backbuffer_type_pixmap,
+ *                            .transparent = SR_PIXEL_MAGENTA };
+ *  sr_scissor_reset(&image);       // the scissor: the whole pixmap
+ *  sr_clear(&image, SR_PIXEL_BLACK);
+ *  @endcode
  *
  *  **Versions** follow semantic versioning (SR_BACKBUFFER_VERSION). sr_backbuffer.h, sr_3d.h
  *  and nuklear_backbuffer.h are released together with one version. The API includes the
@@ -990,8 +999,10 @@ typedef struct sr_recorder_t sr_recorder_t;
 
 /**
  *  A pixmap or bitmap and the scissor rect that clips what is drawn into it. Create one with
- *  sr_pixmap_create() or sr_bitmap_create(). An image in program memory can also be a static
- *  sr_backbuffer_t, with its fields from buffer to transparent set and the rest left zero.
+ *  sr_pixmap_create() or sr_bitmap_create(). It can also be an sr_backbuffer_t of your own, such
+ *  as an image in program memory or a pixmap on the stack over your pixels: set its fields from
+ *  buffer to transparent and leave the rest zero. Set the scissor of one drawn into with
+ *  sr_scissor_reset(), and don't destroy it.
  */
 typedef struct
 {

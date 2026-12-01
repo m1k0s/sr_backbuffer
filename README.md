@@ -125,6 +125,18 @@ sr_fill_circle(image, SR_CLIP_CHECKED_NONE, 100, 60, 120, 120, SR_PIXEL_YELLOW);
 sr_backbuffer_destroy(image);         // frees the pixmap, not the pixels
 ```
 
+For the adventurous, nothing has to be allocated at all. A pixmap is a plain struct, so it can
+live on the stack, with nothing to destroy:
+
+```c
+sr_backbuffer_t image = { .buffer = (uint8_t*)pixels, .width = 320, .height = 240,
+                          .pitch = sizeof(pixels[0]), .type = sr_backbuffer_type_pixmap,
+                          .transparent = SR_PIXEL_MAGENTA };
+sr_scissor_reset(&image);             // the scissor: the whole pixmap
+sr_clear(&image, SR_PIXEL_BLACK);
+sr_fill_circle(&image, SR_CLIP_CHECKED_NONE, 100, 60, 120, 120, SR_PIXEL_YELLOW);
+```
+
 The pixel format is set when compiling (`SR_PIXEL_888`, `SR_PIXEL_565` or
 `SR_PIXEL_565_SWAP16`, the default), so pick the one your buffer uses.
 
