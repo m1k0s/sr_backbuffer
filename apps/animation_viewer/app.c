@@ -24,8 +24,11 @@
 // a bar for the blend from that key frame to the next, and the frames drawn a second at its right.
 //
 // Blending into another clip freezes the key frame the character is on and blends from it to the
-// key frame at the same point of the new clip's cycle, which then plays on from there (see
-// TODO_animation.md, Blending from one clip into another).
+// key frame at the same point of the new clip's cycle, which then plays on from there, so the
+// feet carry on where they were. The pose's two frames come from the two clips for that
+// (start_clip, current_pose): the library needs nothing more. Both clips playing as they mix
+// would blend four frames, a second pose and a weight; at TRANSITION_TIME the eye takes the
+// freeze for a step.
 //
 // Everything is laid out from the backbuffer's size, inside the screen's safe area (a board's
 // rounded corners), so it works at any size and on a banded display: the text is Free Sans from
