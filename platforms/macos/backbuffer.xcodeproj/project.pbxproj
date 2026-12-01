@@ -47,7 +47,6 @@
 				AGENTS.md,
 				CLAUDE.md,
 				backbuffer.dox,
-				docs,
 			);
 			target = F798493F2B1290F0009123FE /* backbuffer */;
 		};

@@ -152,7 +152,8 @@ The API is documented in the headers. The top of each describes what it offers a
 it up, and its configuration macros (the pixel format, fixed-point options, debug builds) come
 next, with their defaults. [`apps/hello_2d_world/app.c`](apps/hello_2d_world/app.c) and
 [`apps/hello_3d_world/app.c`](apps/hello_3d_world/app.c) are complete examples. Doxygen builds
-the docs from `lib/backbuffer/backbuffer.dox`.
+the docs from `lib/backbuffer/backbuffer.dox`:
+`cd lib/backbuffer && doxygen backbuffer.dox`.
 
 ### Writing an app
 

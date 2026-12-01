@@ -19,7 +19,7 @@ same shared code behind a thin platform layer:
 ## Layout
 
 - `lib/backbuffer/sr_backbuffer.h`: the library (displays, banding, recording). `backbuffer.dox`
-  is its Doxygen config, which generates `lib/backbuffer/docs/` (gitignored). Notes:
+  is its Doxygen config, which generates `docs/backbuffer/` (gitignored). Notes:
   `lib/backbuffer/AGENTS.md`.
 - `lib/nuklear/`: the Nuklear renderer. Notes: `lib/nuklear/AGENTS.md`.
 - `lib/sr_3d/`: `sr_3d.h`, the 3D pipeline; it depends on `sr_backbuffer.h` alone. Notes:

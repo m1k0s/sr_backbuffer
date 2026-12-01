@@ -2,7 +2,7 @@
 build/
 
 # Doxygen output (lib/backbuffer/backbuffer.dox)
-lib/backbuffer/docs/
+docs/backbuffer/
 
 # PlatformIO
 .pio
