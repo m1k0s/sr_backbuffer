@@ -111,6 +111,23 @@ sr_display_present(display);
 `sr_display_create()` takes your screen's send and wait functions. `platforms/` has them for
 each platform here: an ESP32 panel's DMA, an AppKit view, an X11 window and a GDI one.
 
+### Drawing without a screen
+
+A display is only for sending frames to a screen. To render headless, into an image file, a
+texture or a test, wrap your own pixels in a pixmap and draw into it, `sr_3d.h` included:
+
+```c
+static sr_pixel_t pixels[240][336];   // in the build's pixel format, rows padded to 336 pixels
+sr_backbuffer_t* image = sr_pixmap_create(320, 240, (uint8_t*)pixels, allocator, allocator);
+image->pitch = sizeof(pixels[0]);     // the stride in bytes, if rows aren't packed
+sr_clear(image, SR_PIXEL_BLACK);
+sr_fill_circle(image, SR_CLIP_CHECKED_NONE, 100, 60, 120, 120, SR_PIXEL_YELLOW);
+sr_backbuffer_destroy(image);         // frees the pixmap, not the pixels
+```
+
+The pixel format is set when compiling (`SR_PIXEL_888`, `SR_PIXEL_565` or
+`SR_PIXEL_565_SWAP16`, the default), so pick the one your buffer uses.
+
 The API is documented in the headers. The top of each describes what it offers and how to set
 it up, and its configuration macros (the pixel format, fixed-point options, debug builds) come
 next, with their defaults. [`apps/hello_2d_world/app.c`](apps/hello_2d_world/app.c) and

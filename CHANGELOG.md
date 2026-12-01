@@ -10,6 +10,10 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- Drawing without a screen, documented in `sr_backbuffer.h` and the README: a pixmap of the
+  caller's pixels, with `sr_pixmap_create()`, needs no display. Its `pitch` can be set to the
+  pixels' stride when their rows are padded, checked by an assert as rows are drawn.
+
 - `apps/animated_crate`: the animator on placements and a light, with no mesh key frames: a
   crate that squashes, hops (raising dust on landing) and spins when tapped, blending back to a
   pulse, and a light that turns round it, warm to cool.

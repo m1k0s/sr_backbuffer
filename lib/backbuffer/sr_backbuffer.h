@@ -41,6 +41,20 @@
  *  **Memory** comes from the sr_allocator_t passed to each creation function. Nothing is
  *  allocated as a frame is drawn, except as a banded display's recording grows.
  *
+ *  **Without a screen.** A display is only for sending frames to a screen. To draw into an
+ *  image, a texture or a test instead, make a pixmap of your own pixels with sr_pixmap_create()
+ *  and draw into it. They must be in the build's pixel format. If their rows are further apart
+ *  than width * sizeof(sr_pixel_t) bytes, set the pixmap's pitch to their stride.
+ *  sr_backbuffer_destroy() leaves them yours.
+ *  @code
+ *  static sr_pixel_t pixels[240][336];     // rows padded to 336 pixels
+ *  sr_backbuffer_t* image = sr_pixmap_create(320, 240, (uint8_t*)pixels, allocator, allocator);
+ *  image->pitch = sizeof(pixels[0]);       // the stride in bytes
+ *  sr_clear(image, SR_PIXEL_BLACK);
+ *  sr_fill_circle(image, SR_CLIP_CHECKED_NONE, 100, 60, 120, 120, SR_PIXEL_YELLOW);
+ *  sr_backbuffer_destroy(image);   // pixels now holds the picture
+ *  @endcode
+ *
  *  **Versions** follow semantic versioning (SR_BACKBUFFER_VERSION). sr_backbuffer.h, sr_3d.h
  *  and nuklear_backbuffer.h are released together with one version. The API includes the
  *  layout of the public structures, as fonts and images initialise them in order. It doesn't
@@ -985,7 +999,7 @@ typedef struct
 
     uint16_t width;                         ///< The width in pixels.
     uint16_t height;                        ///< The height in pixels.
-    uint16_t pitch;                         ///< How far apart rows are: in bytes, or in bits for sr_backbuffer_type_bitmap_msb.
+    uint16_t pitch;                         ///< How far apart rows are: in bytes, or in bits for sr_backbuffer_type_bitmap_msb. Set it for the caller's pixels with wider rows (see sr_pixmap_create()).
 
     int16_t scissor_x0;                     ///< The scissor's left column. Set the scissor with sr_scissor().
     int16_t scissor_y0;                     ///< The scissor's top row.
@@ -1016,6 +1030,8 @@ typedef struct
 static inline uint8_t* sr_backbuffer_row(const sr_backbuffer_t* backbuffer, int32_t y)
 {
     assert(backbuffer != NULL && backbuffer->buffer != NULL);
+    // A pitch the caller set for its own pixels (see sr_pixmap_create()).
+    assert(backbuffer->pitch >= sizeof(sr_pixel_t) * backbuffer->width && backbuffer->pitch % sizeof(sr_pixel_t) == 0 && backbuffer->pitch <= INT16_MAX);
     assert(y >= backbuffer->band_first_row && y < backbuffer->height && (backbuffer->band_row_count == 0 || y < backbuffer->band_first_row + backbuffer->band_row_count));
     return backbuffer->buffer + (int32_t)backbuffer->pitch * (y - backbuffer->band_first_row);
 }
@@ -1068,11 +1084,16 @@ sr_backbuffer_t* sr_bitmap_create(uint16_t w, uint16_t h, uint8_t* bitmap_data, 
 /**
  *  Creates a pixmap, one sr_pixel_t per pixel, to draw into or draw from. Its scissor is the
  *  whole pixmap and its chroma key (sr_backbuffer_t::transparent) SR_PIXEL_MAGENTA.
- *  @param w                    the width in pixels, at most 32767 bytes of pixels: 16383 pixels
+ *
+ *  Its rows are w * sizeof(sr_pixel_t) bytes apart. For the caller's pixels with wider rows, set
+ *  its pitch to their stride before drawing into it or from it. The stride must be a multiple of
+ *  sizeof(sr_pixel_t), from w * sizeof(sr_pixel_t) to INT16_MAX bytes (asserted as rows are
+ *  drawn).
+ *  @param w                  the width in pixels, at most 32767 bytes of pixels: 16383 pixels
  *                              in SR_PIXEL_565 and SR_PIXEL_565_SWAP16, 8191 in SR_PIXEL_888.
  *  @param h                    the height in pixels.
- *  @param pixmap_data          the pixels, w * sizeof(sr_pixel_t) bytes a row, which stay the
- *                              caller's; or NULL to allocate them, uninitialised.
+ *  @param pixmap_data          the pixels, which stay the caller's; or NULL to allocate them,
+ *                              uninitialised.
  *  @param allocator            the allocator for the sr_backbuffer_t.
  *  @param backbuffer_allocator the allocator for the pixels when pixmap_data is NULL, such as
  *                              DMA-capable memory a display can send from.
