@@ -43,25 +43,34 @@
  *
  *  **Without a screen.** A display is only for sending frames to a screen. To draw into an
  *  image, a texture or a test instead, make a pixmap of your own pixels with sr_pixmap_create()
- *  and draw into it. They must be in the build's pixel format. If their rows are further apart
- *  than width * sizeof(sr_pixel_t) bytes, set the pixmap's pitch to their stride.
- *  sr_backbuffer_destroy() leaves them yours.
+ *  and draw into it. They must be in the build's pixel format. sr_backbuffer_destroy() leaves
+ *  them yours.
+ *
+ *  The pixmap can be a region of a larger buffer, such as a view in a frame or a thumbnail in an
+ *  atlas. Give it the region's top-left pixel and set its pitch to the larger buffer's row in
+ *  bytes. What is drawn into it is clipped to the region, so it never touches the pixels around
+ *  it. The pitch is at most INT16_MAX bytes, so the larger buffer is at most 16383 pixels wide in
+ *  565 and 8191 in 888.
  *  @code
- *  static sr_pixel_t pixels[240][336];     // rows padded to 336 pixels
- *  sr_backbuffer_t* image = sr_pixmap_create(320, 240, (uint8_t*)pixels, allocator, allocator);
- *  image->pitch = sizeof(pixels[0]);       // the stride in bytes
- *  sr_clear(image, SR_PIXEL_BLACK);
- *  sr_fill_circle(image, SR_CLIP_CHECKED_NONE, 100, 60, 120, 120, SR_PIXEL_YELLOW);
- *  sr_backbuffer_destroy(image);   // pixels now holds the picture
+ *  static sr_pixel_t frame[1080][1920];
+ *  // A 320x240 view at column 200, row 100 of the frame.
+ *  sr_backbuffer_t* view = sr_pixmap_create(320, 240, (uint8_t*)&frame[100][200],
+ *                                           allocator, allocator);
+ *  view->pitch = 1920 * sizeof(sr_pixel_t);
+ *  sr_clear(view, SR_PIXEL_BLACK);
+ *  sr_fill_circle(view, SR_CLIP_CHECKED_NONE, 100, 60, 120, 120, SR_PIXEL_YELLOW);
+ *  sr_backbuffer_destroy(view);    // the frame now holds the picture
  *  @endcode
  *  Nothing has to be allocated: a pixmap can also be an sr_backbuffer_t of your own, on the stack
  *  or static, with its fields set as sr_backbuffer_t describes and nothing to destroy.
  *  @code
- *  sr_backbuffer_t image = { .buffer = (uint8_t*)pixels, .width = 320, .height = 240,
- *                            .pitch = sizeof(pixels[0]), .type = sr_backbuffer_type_pixmap,
- *                            .transparent = SR_PIXEL_MAGENTA };
- *  sr_scissor_reset(&image);       // the scissor: the whole pixmap
- *  sr_clear(&image, SR_PIXEL_BLACK);
+ *  // A 64x64 thumbnail at column 0, row 0 of the frame.
+ *  sr_backbuffer_t thumbnail = { .buffer = (uint8_t*)&frame[0][0], .width = 64, .height = 64,
+ *                                .pitch = 1920 * sizeof(sr_pixel_t),
+ *                                .type = sr_backbuffer_type_pixmap,
+ *                                .transparent = SR_PIXEL_MAGENTA };
+ *  sr_scissor_reset(&thumbnail);   // the scissor: the whole pixmap
+ *  sr_clear(&thumbnail, SR_PIXEL_BLACK);
  *  @endcode
  *
  *  **Versions** follow semantic versioning (SR_BACKBUFFER_VERSION). sr_backbuffer.h, sr_3d.h
@@ -1096,8 +1105,9 @@ sr_backbuffer_t* sr_bitmap_create(uint16_t w, uint16_t h, uint8_t* bitmap_data, 
  *  Creates a pixmap, one sr_pixel_t per pixel, to draw into or draw from. Its scissor is the
  *  whole pixmap and its chroma key (sr_backbuffer_t::transparent) SR_PIXEL_MAGENTA.
  *
- *  Its rows are w * sizeof(sr_pixel_t) bytes apart. For the caller's pixels with wider rows, set
- *  its pitch to their stride before drawing into it or from it. The stride must be a multiple of
+ *  Its rows are w * sizeof(sr_pixel_t) bytes apart. For the caller's pixels with wider rows, such
+ *  as a region of a larger buffer, set its pitch to their stride before drawing into it or from
+ *  it. The stride must be a multiple of
  *  sizeof(sr_pixel_t), from w * sizeof(sr_pixel_t) to INT16_MAX bytes (asserted as rows are
  *  drawn).
  *  @param w                  the width in pixels, at most 32767 bytes of pixels: 16383 pixels

@@ -114,28 +114,36 @@ each platform here: an ESP32 panel's DMA, an AppKit view, an X11 window and a GD
 ### Drawing without a screen
 
 A display is only for sending frames to a screen. To render headless, into an image file, a
-texture or a test, wrap your own pixels in a pixmap and draw into it, `sr_3d.h` included:
+texture or a test, wrap your own pixels in a pixmap and draw into it, `sr_3d.h` included. The
+pixmap can be a region of a larger buffer, such as a view in a frame or a thumbnail in an
+atlas: point it at the region's top-left pixel and set its `pitch` to the larger buffer's row in
+bytes. Drawing is clipped to the region, so it never touches the pixels around it.
 
 ```c
-static sr_pixel_t pixels[240][336];   // in the build's pixel format, rows padded to 336 pixels
-sr_backbuffer_t* image = sr_pixmap_create(320, 240, (uint8_t*)pixels, allocator, allocator);
-image->pitch = sizeof(pixels[0]);     // the stride in bytes, if rows aren't packed
-sr_clear(image, SR_PIXEL_BLACK);
-sr_fill_circle(image, SR_CLIP_CHECKED_NONE, 100, 60, 120, 120, SR_PIXEL_YELLOW);
-sr_backbuffer_destroy(image);         // frees the pixmap, not the pixels
+static sr_pixel_t frame[1080][1920];  // in the build's pixel format
+// A 320x240 view at column 200, row 100 of the frame.
+sr_backbuffer_t* view = sr_pixmap_create(320, 240, (uint8_t*)&frame[100][200], allocator, allocator);
+view->pitch = 1920 * sizeof(sr_pixel_t);   // the frame's row, in bytes
+sr_clear(view, SR_PIXEL_BLACK);
+sr_fill_circle(view, SR_CLIP_CHECKED_NONE, 100, 60, 120, 120, SR_PIXEL_YELLOW);
+sr_backbuffer_destroy(view);          // frees the pixmap, not the pixels
 ```
 
 For the adventurous, nothing has to be allocated at all. A pixmap is a plain struct, so it can
 live on the stack, with nothing to destroy:
 
 ```c
-sr_backbuffer_t image = { .buffer = (uint8_t*)pixels, .width = 320, .height = 240,
-                          .pitch = sizeof(pixels[0]), .type = sr_backbuffer_type_pixmap,
-                          .transparent = SR_PIXEL_MAGENTA };
-sr_scissor_reset(&image);             // the scissor: the whole pixmap
-sr_clear(&image, SR_PIXEL_BLACK);
-sr_fill_circle(&image, SR_CLIP_CHECKED_NONE, 100, 60, 120, 120, SR_PIXEL_YELLOW);
+// A 64x64 thumbnail at column 0, row 0 of the frame.
+sr_backbuffer_t thumbnail = { .buffer = (uint8_t*)&frame[0][0], .width = 64, .height = 64,
+                              .pitch = 1920 * sizeof(sr_pixel_t),
+                              .type = sr_backbuffer_type_pixmap,
+                              .transparent = SR_PIXEL_MAGENTA };
+sr_scissor_reset(&thumbnail);         // the scissor: the whole pixmap
+sr_clear(&thumbnail, SR_PIXEL_BLACK);
 ```
+
+The pitch is at most 32767 bytes, so the larger buffer is at most 16383 pixels wide in 565 and
+8191 in 888.
 
 The pixel format is set when compiling (`SR_PIXEL_888`, `SR_PIXEL_565` or
 `SR_PIXEL_565_SWAP16`, the default), so pick the one your buffer uses.
