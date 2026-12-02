@@ -100,6 +100,12 @@ to the pixels drawn is listed under Changed.
 - The test app's 3D scenes draw Kenney's character-male-g (CC0), standing in the first key frame
   of its idle, in place of the previous character model.
 
+### Fixed
+
+- Triangle lists check the sizes of the blocks they allocate. A size that would wrap leaves a
+  list's memory as it was, as running out of memory does. Such a size used to allocate too small a
+  block. A segment holds at most 4 GiB of triangles, as its offsets are 32-bit.
+
 ## [0.9.0] - 2026-11-30
 
 The first versioned release. Earlier history is in git.

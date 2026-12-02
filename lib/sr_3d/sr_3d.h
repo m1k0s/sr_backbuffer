@@ -3632,9 +3632,26 @@ void sr_3d_z_buffer_clear(sr_3d_z_buffer_t* z_buffer)
     memset(z_buffer->cleared, 0, sizeof(uint32_t) * z_buffer->height);
 }
 
+// Checked sizes for allocations: a + b, and a x b, in *result, or false (leaving *result as it
+// is) if it doesn't fit a size_t, so that a wrapped size never allocates too small a block.
+static inline bool sr_3d_size_add(size_t a, size_t b, size_t* result)
+{
+    if (a > SIZE_MAX - b) { return false; }
+    *result = a + b;
+    return true;
+}
+
+static inline bool sr_3d_size_mul(size_t a, size_t b, size_t* result)
+{
+    if (b != 0 && a > SIZE_MAX / b) { return false; }
+    *result = a * b;
+    return true;
+}
+
 // The scratch memory shared by every sr_3d_draw_mesh() call. It is freed through the allocator
 // it was allocated with, whichever backbuffer is being rendered to by then.
-// Returns NULL if the allocation fails.
+// Returns NULL if the allocation fails, or if size sr_fixed_t don't fit a size_t (keeping the
+// buffer it has).
 static sr_fixed_t* sr_3d_mesh_scratch_reserve(size_t size, sr_allocator_t allocator)
 {
     static sr_fixed_t* buffer;
@@ -3643,13 +3660,15 @@ static sr_fixed_t* sr_3d_mesh_scratch_reserve(size_t size, sr_allocator_t alloca
 
     if (buffer_size < size)
     {
+        size_t bytes;
+        if (!sr_3d_size_mul(sizeof(sr_fixed_t), size, &bytes)) { return NULL; }
         if (buffer != NULL)
         {
             assert(buffer_allocator.free != NULL);
             buffer_allocator.free(buffer_allocator.data, buffer);
         }
         assert(allocator.allocate != NULL);
-        buffer = (sr_fixed_t*)allocator.allocate(allocator.data, sizeof(sr_fixed_t) * size);
+        buffer = (sr_fixed_t*)allocator.allocate(allocator.data, bytes);
         buffer_size = buffer != NULL ? size : 0;
         buffer_allocator = allocator;
     }
@@ -3727,6 +3746,19 @@ typedef struct
 
 // Batches start on an 8-byte boundary, which suits their pointers on any target.
 #define SR_3D_TRIANGLE_LIST_ALIGN(n) (((size_t)(n) + 7) & ~(size_t)7)
+
+// n aligned as SR_3D_TRIANGLE_LIST_ALIGN does, in *result, or false (leaving *result as it is)
+// if that doesn't fit a size_t.
+static inline bool sr_3d_size_align(size_t n, size_t* result)
+{
+    if (n > SIZE_MAX - 7) { return false; }
+    *result = SR_3D_TRIANGLE_LIST_ALIGN(n);
+    return true;
+}
+
+// The most bytes a segment's data holds: its triangles and batches are found by uint32_t
+// offsets. A multiple of 8, so that a size within it stays within it when aligned.
+#define SR_3D_TRIANGLE_LIST_MOST_BYTES ((size_t)(UINT32_MAX & ~(uint32_t)7))
 
 // The bytes a set-up triangle (sr_set_up_triangle()) takes in a batch of the given vertex
 // size: as many as its three vertices.
@@ -3877,19 +3909,25 @@ static sr_3d_triangle_list_segment_t* sr_3d_triangle_list_add_segments(sr_3d_tri
 }
 
 // Room for bytes more at the end of a segment (not yet counted in its size), or NULL if its
-// block can't grow to hold them. Growing moves the block, so batches are kept by offset.
+// block can't grow to hold them or they would take it past SR_3D_TRIANGLE_LIST_MOST_BYTES.
+// Growing moves the block, so batches are kept by offset.
 static uint8_t* sr_3d_triangle_list_reserve(const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, size_t bytes)
 {
+    // The size is never past the most, so neither this nor the sum below can wrap.
+    if (bytes > SR_3D_TRIANGLE_LIST_MOST_BYTES - segment->size) { return NULL; }
     uint8_t* data = (uint8_t*)sr_3d_triangle_list_grow(list->allocator, segment->data, segment->size, &segment->capacity, segment->size + bytes, 4096);
     if (data == NULL) { return NULL; }
     segment->data = data;
     return segment->data + segment->size;
 }
 
-// A segment's scratch for sr_3d_begin, of at least size sr_fixed_t, or NULL.
+// A segment's scratch for sr_3d_begin, of at least size sr_fixed_t, or NULL (keeping the
+// scratch it has).
 static sr_fixed_t* sr_3d_triangle_list_scratch(const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, size_t size)
 {
-    sr_fixed_t* scratch = (sr_fixed_t*)sr_3d_triangle_list_grow(list->allocator, segment->scratch, 0, &segment->scratch_capacity, sizeof(sr_fixed_t) * size, 0);
+    size_t bytes;
+    if (!sr_3d_size_mul(sizeof(sr_fixed_t), size, &bytes)) { return NULL; }
+    sr_fixed_t* scratch = (sr_fixed_t*)sr_3d_triangle_list_grow(list->allocator, segment->scratch, 0, &segment->scratch_capacity, bytes, 0);
     if (scratch != NULL) { segment->scratch = scratch; }
     return scratch;
 }
@@ -3930,8 +3968,11 @@ static bool sr_3d_triangle_list_add_bands(const sr_3d_triangle_list_t* list, sr_
     if (top < list->band_y0) { top = list->band_y0; }
     if (bottom > last_row) { bottom = last_row; }
 
-    sr_3d_triangle_list_entry_t* entries = (sr_3d_triangle_list_entry_t*)sr_3d_triangle_list_grow(list->allocator, segment->entries,
-        sizeof(sr_3d_triangle_list_entry_t) * segment->entry_count, &segment->entry_capacity, sizeof(sr_3d_triangle_list_entry_t) * (segment->entry_count + 1),
+    // The entries there are already fit in their block, so only one more can overflow.
+    const size_t used = sizeof(sr_3d_triangle_list_entry_t) * segment->entry_count;
+    size_t needed;
+    if (!sr_3d_size_add(used, sizeof(sr_3d_triangle_list_entry_t), &needed)) { return false; }
+    sr_3d_triangle_list_entry_t* entries = (sr_3d_triangle_list_entry_t*)sr_3d_triangle_list_grow(list->allocator, segment->entries, used, &segment->entry_capacity, needed,
         sizeof(sr_3d_triangle_list_entry_t) * 256);
     if (entries == NULL) { return false; }
     segment->entries = entries;
@@ -3953,23 +3994,33 @@ static bool sr_3d_triangle_list_sort_bands(const sr_3d_triangle_list_t* list, sr
     const uint32_t bands = list->band_count;
     if (segment->band_start == NULL || segment->band_start_bands < bands)
     {
+        // Each band's start, then the one after the last band, then each band's cursor.
+        size_t count;
+        size_t bytes;
+        if (!sr_3d_size_mul(bands, 2, &count) || !sr_3d_size_add(count, 1, &count) || !sr_3d_size_mul(sizeof(uint32_t), count, &bytes)) { return false; }
+        uint32_t* band_start = (uint32_t*)list->allocator.allocate(list->allocator.data, bytes);
+        if (band_start == NULL) { return false; }
         if (segment->band_start != NULL) { list->allocator.free(list->allocator.data, segment->band_start); }
-        segment->band_start = (uint32_t*)list->allocator.allocate(list->allocator.data, sizeof(uint32_t) * ((size_t)bands * 2 + 1));
-        segment->band_start_bands = segment->band_start != NULL ? bands : 0;
-        if (segment->band_start == NULL) { return false; }
+        segment->band_start = band_start;
+        segment->band_start_bands = bands;
     }
     segment->band_cursor = segment->band_start + bands + 1;
     uint32_t* start = segment->band_start;
     for (uint32_t band = 0; band <= bands; ++band) { start[band] = 0; }
+    // The index's entries, counted in 64 bits: a total past UINT32_MAX would wrap the starts.
+    uint64_t spans = 0;
     for (size_t i = 0; i < segment->entry_count; ++i)
     {
         const sr_3d_triangle_list_entry_t* entry = &segment->entries[i];
+        spans += (uint32_t)entry->last - entry->first + 1u;
         for (uint32_t band = entry->first; band <= entry->last; ++band) { ++start[band + 1]; }
     }
+    if (spans > UINT32_MAX) { return false; }
     for (uint32_t band = 0; band < bands; ++band) { start[band + 1] += start[band]; }
 
-    const size_t total = start[bands];
-    uint32_t* index = (uint32_t*)sr_3d_triangle_list_grow(list->allocator, segment->band_index, 0, &segment->band_index_capacity, total * sizeof(uint32_t), 256 * sizeof(uint32_t));
+    size_t bytes;
+    if (!sr_3d_size_mul((size_t)spans, sizeof(uint32_t), &bytes)) { return false; }
+    uint32_t* index = (uint32_t*)sr_3d_triangle_list_grow(list->allocator, segment->band_index, 0, &segment->band_index_capacity, bytes, 256 * sizeof(uint32_t));
     if (index == NULL) { return false; }
     segment->band_index = index;
 
@@ -4990,7 +5041,8 @@ static SR_ALWAYS_INLINE bool sr_3d_begin(sr_3d_geometry_t* geometry, const sr_3d
     // Trading off memory for speed: every triangle that shares a position or a normal reuses
     // them. A segment has scratch of its own, so that meshes can be prepared at the same time,
     // except in sr_3d_draw_mesh's list, which prepares one at a time.
-    const size_t scratch_size = (size_t)geometry->position_entries * 2 + geometry->normal_entries;
+    size_t scratch_size;
+    if (!sr_3d_size_mul(geometry->position_entries, 2, &scratch_size) || !sr_3d_size_add(scratch_size, geometry->normal_entries, &scratch_size)) { return false; }
     sr_fixed_t* scratch = segment != NULL && !list->draw_mesh ? sr_3d_triangle_list_scratch(list, segment, scratch_size) : sr_3d_mesh_scratch_reserve(scratch_size, backbuffer->allocator);
     if (scratch == NULL) { return false; }
     geometry->transformed_positions = scratch;
@@ -5949,8 +6001,9 @@ static void sr_3d_prepare_meshes_run(sr_3d_triangle_list_t* list, sr_backbuffer_
 
     // Which meshes are split (the big ones, so that none keeps one thread busy while the others
     // run out of work) and into how many parts, each of which takes a segment and a job.
+    // The parts and the jobs are counted in 64 bits, so that neither can wrap.
     uint32_t split_count = 0;
-    uint32_t split_parts = 0;
+    uint64_t split_parts = 0;
     for (uint32_t i = 0; i < count; ++i)
     {
         const uint32_t mesh_cost = sr_3d_prepare_meshes_cost(instances[i].mesh);
@@ -5961,13 +6014,21 @@ static void sr_3d_prepare_meshes_run(sr_3d_triangle_list_t* list, sr_backbuffer_
             split_parts += parts;
         }
     }
-    const uint32_t jobs = count - split_count + split_parts;
+    const uint64_t all_jobs = (uint64_t)count - split_count + split_parts;
+    const uint32_t jobs = (uint32_t)all_jobs;
 
     // The jobs' memory: their order and costs, each instance's segment, the transforming jobs
-    // and the split meshes.
-    const size_t order_bytes = SR_3D_TRIANGLE_LIST_ALIGN(sizeof(uint32_t) * ((size_t)jobs * 2 + count + split_parts));
-    const size_t bytes = order_bytes + sizeof(sr_3d_prepare_meshes_split_t) * split_count;
-    uint8_t* memory = (uint8_t*)sr_3d_triangle_list_grow(list->allocator, list->jobs, 0, &list->jobs_capacity, bytes, 512);
+    // and the split meshes. None if there are more jobs than a uint32_t counts (then there are
+    // no more split parts either) or their bytes don't fit a size_t.
+    size_t words = 0;
+    size_t order_bytes = 0;
+    size_t split_bytes = 0;
+    size_t bytes = 0;
+    const bool sized = all_jobs <= UINT32_MAX && sr_3d_size_mul(jobs, 2, &words) && sr_3d_size_add(words, count, &words) &&
+        sr_3d_size_add(words, (size_t)split_parts, &words) && sr_3d_size_mul(sizeof(uint32_t), words, &order_bytes) &&
+        sr_3d_size_align(order_bytes, &order_bytes) && sr_3d_size_mul(sizeof(sr_3d_prepare_meshes_split_t), split_count, &split_bytes) &&
+        sr_3d_size_add(order_bytes, split_bytes, &bytes);
+    uint8_t* memory = sized ? (uint8_t*)sr_3d_triangle_list_grow(list->allocator, list->jobs, 0, &list->jobs_capacity, bytes, 512) : NULL;
     // Kept now: growing it freed the old block, and the list frees it even if nothing below
     // gets to use it.
     if (memory != NULL) { list->jobs = memory; }
