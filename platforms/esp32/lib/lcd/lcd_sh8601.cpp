@@ -57,6 +57,11 @@ static spi_device_handle_t s_spi;
 static bool s_initialized;
 static spi_transaction_ext_t s_transfers[LCD_MAX_TRANSFERS];
 static uint32_t s_transfers_pending = 0;
+// The window lcd_address_set last sent, and the row after the last one it was asked for:
+// where the panel writes next. LCD_HEIGHT or more when no window continues there.
+static uint32_t s_window_first_column;
+static uint32_t s_window_last_column;
+static uint32_t s_window_next_row = UINT32_MAX;
 
 static void lcd_send_command(uint8_t command, const uint8_t *data, size_t length)
 {
@@ -162,6 +167,7 @@ lcd_rotation_t lcd_set_rotation(lcd_rotation_t r, uint16_t *width, uint16_t *hei
     static const uint8_t madctl[] = {0x00, 0x00, 0x07, 0x07};
     const uint32_t rotation = r & 3;
     lcd_write_register(0x36, madctl[rotation]);
+    s_window_next_row = UINT32_MAX;
 
     if (width != NULL)
     {
@@ -174,11 +180,23 @@ lcd_rotation_t lcd_set_rotation(lcd_rotation_t r, uint16_t *width, uint16_t *hei
     return (rotation & 2) != 0 ? LCD_ROTATION_180 : LCD_ROTATION_0;
 }
 
+// A window that starts on the row after the last one, with the same columns (the next band
+// of a frame), sends nothing: the window set runs to the panel's last row, so the pixels
+// carry on where the last ones stopped (lcd_push_colors_async writes with memory write
+// continue). That saves three commands a band, each waiting on its own transaction.
 void lcd_address_set(uint16_t x1, uint16_t y1, uint16_t x2, uint16_t y2)
 {
+    if (x1 == s_window_first_column && x2 == s_window_last_column && y1 == s_window_next_row)
+    {
+        s_window_next_row = (uint32_t)y2 + 1;
+        return;
+    }
     lcd_send_address(0x2A, x1 + LCD_X_OFFSET, x2 + LCD_X_OFFSET);
-    lcd_send_address(0x2B, y1, y2);
+    lcd_send_address(0x2B, y1, LCD_HEIGHT - 1);
     lcd_send_command(0x2C, NULL, 0);
+    s_window_first_column = x1;
+    s_window_last_column = x2;
+    s_window_next_row = (uint32_t)y2 + 1;
 }
 
 // Queues every transaction at once, sent by DMA straight from data (which must be DMA
