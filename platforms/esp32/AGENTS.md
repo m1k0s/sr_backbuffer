@@ -26,14 +26,15 @@ and `lib/lcd_display`. A panel's pins are in its driver, written for one board's
 `tools/ci/6_hardware.md`), or `tools/board.py <env> --perf` on one plugged into the Mac: either
 flashes a perf build, prints one run's timings, each thread's stack use (`perf: stack`) and the
 heap (`perf: memory`), and flashes the normal build back. Add `--flags "-DINCLUDE_MAIN
--DINCLUDE_CANVAS -DINCLUDE_OVERVIEW"` for a heavier Nuklear UI. Compare builds of the same suite (a `git worktree` of the old revision
-with `tests_perf.c` and the platform hooks copied in). The device's timings repeat to a fraction
-of a percent.
+-DINCLUDE_CANVAS -DINCLUDE_OVERVIEW"` for a heavier Nuklear UI. Compare builds of the same suite:
+`--rev <old revision>` builds that instead of the working tree, but its perf suite may differ.
+The device's timings repeat to a fraction of a percent.
 
 Anything else a build prints goes the same way (`tools/ci.py --board <env>` or `tools/board.py
-<env>`, with `--flags`, `--grep` and `--seconds`): `-DREPORT_STACK=1` prints the loop task's and
-the worker's stack use every 2 seconds. Read for 20 seconds or more: the 3D scene's worker reached
-its peak after 14.
+<env>`, with `--app`, `--rev`, `--flags`, `--grep` and `--seconds`), with no edit to the app:
+`-DREPORT_FPS=1` prints any app's frame rate, `-DREPORT_STACK=1` the loop task's and the worker's
+stack use, every 2 seconds. Read for 20 seconds or more: the 3D scene's worker reached its peak
+after 14. A line `platform_log` gets without a newline never reaches `--grep`.
 
 ## Memory
 

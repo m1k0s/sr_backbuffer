@@ -94,8 +94,8 @@ platforms\windows\build.bat [debug|release] [app] [flags]  # on Windows (CC=cl f
   `SR_POPCOUNT32`, `SR_BSWAP16`) and add one beside them for anything new.
 - **Regression tests:** `tools/check/regression.sh` after any change that could alter pixels. While
   iterating, `regression.sh macos esp32` (it compiles only what changed) and the build the change
-  affects; `tools/ci.py` runs every configuration on every compiler. A change meant to alter them
-  runs `regression.sh --update` and commits the golden files' diff with it, after looking at what
+  affects; all of `regression.sh` before `tools/ci.py`. A change meant to alter them runs
+  `regression.sh --update` and commits the golden files' diff with it, after looking at what
   changed with `regression.sh --compare` (`tools/check/README.md` has the flow). The hashes are the
   same on clang, gcc, clang-cl and cl only without fused multiply-adds (`-ffp-contract=off`):
   Nuklear lays out in floats. Run the app too when a change affects rendering.
@@ -128,8 +128,10 @@ Shared code never includes platform headers (`<Cocoa/Cocoa.h>`, `<X11/Xlib.h>`, 
 ## Conventions
 
 - C99 for the library and tests; `app.cpp` and `main_esp32.cpp` are C++ (C++14 in Xcode),
-  `main_macos.m` Objective-C. Public headers wrap declarations in `extern "C"`. Nuklear's demo
-  isn't C++: `demo.c` is C and `tests_nuklear.h` only declares `demo()`.
+  `main_macos.m` Objective-C; `check.cpp` C++20, as cl rejects designated initialisers (`SR_ARGS`
+  options) before it: Xcode's `-Wc++20-designator` catches them. Public headers wrap
+  declarations in `extern "C"`. Nuklear's demo isn't C++: `demo.c` is C and `tests_nuklear.h`
+  only declares `demo()`.
 - 4-space indent, LF, UTF-8, trailing newline (`.editorconfig`; batch files are CRLF). Allman
   braces. `snake_case`; library symbols `sr_`/`SR_`, types end in `_t`. Names are US English
   (`color`, `center`), comments UK (`colour`, `centre`).

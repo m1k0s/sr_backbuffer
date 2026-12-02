@@ -21,6 +21,13 @@
 #define REPORT_STACK 0
 #endif
 
+// 1 to print the frame rate over the last 2 seconds (app_frame calls a second) on the USB serial
+// port every 2 seconds, as "fps: N.N", for any app. It can also be set from the build flags
+// (tools/board.py ENV --app APP --flags "-DREPORT_FPS=1" --grep '^fps:').
+#ifndef REPORT_FPS
+#define REPORT_FPS 0
+#endif
+
 // 1 to print internal DMA capable RAM (what the frame buffer or band pixmaps come out of, and
 // IRAM code shrinks) every 2 seconds, before and after the display was created and now, as
 // "memory: internal DMA before display free N largest N, after free N largest N, now free N
@@ -472,6 +479,26 @@ static void report_stack(void)
 }
 #endif
 
+#if REPORT_FPS
+// The frames a second since the last report, every 2 seconds (REPORT_FPS).
+static void report_fps(void)
+{
+    static uint64_t last_us = 0;
+    static uint32_t frames = 0;
+    const uint64_t now_us = platform_micros64();
+    if (last_us == 0) { last_us = now_us; return; }
+    ++frames;
+    const uint64_t elapsed_us = now_us - last_us;
+    if (elapsed_us < 2000000) { return; }
+    const uint32_t tenths = (uint32_t)(((uint64_t)frames * 10000000 + elapsed_us / 2) / elapsed_us);
+    char line[32];
+    snprintf(line, sizeof(line), "fps: %u.%u\n", (unsigned)(tenths / 10), (unsigned)(tenths % 10));
+    platform_log(line);
+    last_us = now_us;
+    frames = 0;
+}
+#endif
+
 void loop()
 {
     poll_buttons();
@@ -484,5 +511,8 @@ void loop()
 #endif
 #if REPORT_MEMORY
     report_memory();
+#endif
+#if REPORT_FPS
+    report_fps();
 #endif
 }

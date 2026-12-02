@@ -282,7 +282,7 @@ static void allocator_free(sr_handle_t data, void* ptr)
     return free(ptr);
 }
 
-static sr_allocator_t allocator = { .allocate = &allocator_allocate, .free = &allocator_free };
+static sr_allocator_t allocator = { { NULL }, &allocator_allocate, &allocator_free };
 
 enum button_state_t {
     button_state_none,
