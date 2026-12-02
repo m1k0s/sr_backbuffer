@@ -45,6 +45,11 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- `sr_3d_draw_mesh()` into a banded display's backbuffer transforms, lights and sets up a mesh
+  once, as preparing a triangle list does, rather than again in every band it reaches. Only the
+  z-buffer, materials and textures need to stay as they are until the frame is presented, not
+  the mesh. The pixels are the same, except under the experimental `SR_TRIANGLE_RASTERIZER` 0 and
+  2, where a banded display's meshes now draw as triangle lists do, with rasteriser 1.
 - The demo's 3D scene is recoloured to suit Kenney's character, in the style of his own sets:
   flat colours with soft gradients, lavender-grey stone with lighter caps, orange crates, a muted
   tiled floor and charcoal above the walls. Its geometry, textures' sizes and materials are as
