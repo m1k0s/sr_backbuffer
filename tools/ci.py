@@ -14,7 +14,7 @@
 # remote as wip/<checkout> (board/<env>/<checkout> for --board and --perf), leaving the branch,
 # index and stash alone, then follows the run that push starts: a line per job as it ends (a
 # failed one's with its failed step and first error), a failed job's last lines, board.py's
-# output, and exit status 1 if any failed. board.py's
+# output, and exit status 1 if any failed, was cancelled or had no runner. board.py's
 # arguments go in the commit's message as a Board-Args trailer. A job no online runner has the
 # labels for is reported, not waited for. Reads the run through Gitea's API with
 # the user's token: the macOS keychain's item gitea-local, or GITEA_TOKEN. CI_URL is Gitea's
@@ -122,6 +122,7 @@ print(f"run {run['id']}: {run.get('html_url', '')}")
 # Its jobs, until each has ended or has no runner to take it.
 reported = set()
 failed = []
+unfinished = []    # the names of jobs cancelled, or with no runner to take them
 while True:
     jobs = get(f"actions/runs/{run['id']}/jobs").get('jobs') or []
     runners = [r for r in (get('actions/runners').get('runners') or []) if r.get('status') == 'online']
@@ -138,10 +139,13 @@ while True:
                 failed.append(job)
                 _, _, step, first = job_log(job)
                 why = f': {step}' + (f': {first[:200]}' if first else '')
-            print(f"  {word:<8}{job['name']}{duration(job)}{why}", flush=True)
+            elif word == 'cancelled':
+                unfinished.append(job['name'])
+            print(f"  {word:<10}{job['name']}{duration(job)}{why}", flush=True)
             reported.add(job['id'])
         elif job['status'] in ('queued', 'waiting') and not any(set(job.get('labels', [])) <= labels for labels in online):
-            print(f"  no runner {job['name']} ({', '.join(job.get('labels', []))})", flush=True)
+            print(f"  {'no runner':<10}{job['name']} ({', '.join(job.get('labels', []))})", flush=True)
+            unfinished.append(job['name'])
             reported.add(job['id'])
         else:
             waiting += 1
@@ -163,5 +167,10 @@ if board and not failed:
         end = next((i for i, line in enumerate(lines) if line.startswith('board.py: end') and begin is not None and i > begin), None)
         if begin is not None and end is not None:
             print('\n' + '\n'.join(lines[begin:end + 1]))
-print('failed' if failed else 'all passed')
-sys.exit(1 if failed else 0)
+if failed:
+    print('failed')
+elif unfinished:
+    print(f"not all passed: {', '.join(unfinished)} didn't run to the end")
+else:
+    print('all passed')
+sys.exit(1 if failed or unfinished else 0)
