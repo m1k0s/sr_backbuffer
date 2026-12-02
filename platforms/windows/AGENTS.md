@@ -4,7 +4,7 @@
 has the clock and thread pool. `build.bat [debug|release] [flags]` and
 `tools\check\regression.bat` set up the compiler with `compiler.bat`, which finds Visual Studio
 itself (`vswhere`, `vcvars64.bat`); `CC=cl` builds with MSVC's cl instead of clang-cl, and
-`BUILD_DIR` moves the output.
+`BUILD_DIR` moves the output: give each compiler its own, as their objects don't link together.
 
 - Batch files are CRLF (`.gitattributes`): cmd mislocates labels in LF ones. Set variables as
   `set "X=value"`: `set X=value && ...` keeps the space before the `&&`.
@@ -21,7 +21,8 @@ itself (`vswhere`, `vcvars64.bat`); `CC=cl` builds with MSVC's cl instead of cla
   too: objects and PDBs are slow on the share.
 - A window can't be shown from the ssh session: run the app as a scheduled task on the desktop
   (`schtasks /create /f /it /tn <name> /tr "cmd /c <exe> > C:\build\run.log 2>&1" /sc once /st
-  23:59`, then `/run`), read its log from that file, and delete the task after. `<exe> --snap
+  23:59`, then `/run`), read its log from that file, and delete the task after: the app outlives
+  the task, so `taskkill /f /im <exe>` it too, or it locks the next link. `<exe> --snap
   FILE.png [--snap-frame N]`, built with `-DREPORT_SNAPSHOT=1`, writes a frame and quits
   (`platform_desktop.h`); the screen itself
   is `virsh -c qemu:///system screenshot win11` on debian. A Remote

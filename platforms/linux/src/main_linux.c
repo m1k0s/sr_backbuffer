@@ -13,9 +13,15 @@
 //
 // The display (sr_display_create) sends each frame, or each band of it, into an XImage of
 // 32-bit pixels at the backbuffer's size (converted from 565 ones unless the build is
-// SR_PIXEL_XRGB8888), in memory shared with the X server where it can be (MIT-SHM), and once its
-// last row is in, puts it in the window. The config's resize mode picks what resizing the
-// window does, as on macOS:
+// SR_PIXEL_XRGB8888), in memory shared with the X server where it can be (MIT-SHM). Once its
+// last row is in, the presenter, a thread with a connection to the server of its own, puts it
+// in the window and waits until the server has read it, while the app draws the next frame
+// into the other of two images. The next frame's present waits for the presenter. Only the
+// presenter's connection touches the images, the pixmap and pictures, and the app's thread does
+// only while the presenter is idle (a resize, the end). With MIT-SHM the server already reads
+// the image on its own time, so on the Debian machine this took only 1.5% off frames with vsync
+// off (about 1 ms each, where XWayland showing them is what limits the rate). The config's
+// resize mode picks what resizing the window does, as on macOS:
 // - APP_RESIZE_FIXED: the backbuffer keeps its size and is shown at the largest whole number
 //   of screen pixels per pixel that fits the window (or smoothly down, if even 1 doesn't),
 //   centred on the window's black background.
@@ -38,6 +44,8 @@
 #include <sys/shm.h>
 #include <sys/select.h>
 #include <locale.h>
+#include <pthread.h>
+#include <semaphore.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -62,14 +70,23 @@ typedef struct
     uint32_t height;
 } x_image_t;
 
+// What the presenter shows: a frame image's first width by height pixels, where layout says.
+typedef struct
+{
+    x_image_t* frame;
+    desktop_layout_t layout;
+    uint32_t width;
+    uint32_t height;
+    bool clear;                         // paint the window black first
+} present_job_t;
+
 static struct
 {
-    Display* display;
+    Display* display;                   // the app's thread's connection: the window, events, the clipboard
     int screen;
     Visual* visual;
     int depth;
     Window window;
-    GC gc;
     Atom wm_protocols;
     Atom wm_delete_window;
     Atom clipboard;
@@ -78,9 +95,20 @@ static struct
     Atom selection_property;
     XIM input_method;
     XIC input_context;
+    bool swap;                          // the server's byte order isn't this machine's
+
+    // The presenter: its connection, and what the images below are made on.
+    Display* present_display;
+    Visual* present_visual;
+    GC present_gc;
     bool shm;                           // the server shares memory (MIT-SHM)
     int completion;                     // the event type a shared put's completion arrives as
-    bool swap;                          // the server's byte order isn't this machine's
+    pthread_t present_thread;
+    bool present_threaded;              // the thread runs: without it, frames are presented on the app's
+    sem_t present_start;
+    sem_t present_done;
+    present_job_t present_job;
+    bool presenting;                    // a job has been started and not waited for
 
     // The app's name (desktop_app_name) and configuration.
     char name[256];
@@ -92,8 +120,8 @@ static struct
     sr_display_t* display_sr;
     uint32_t width;                     // the backbuffer's size
     uint32_t height;
-    x_image_t frame;                    // the frame, at the backbuffer's size (or more)
-    bool frame_started;                 // part of the frame has been sent into it
+    x_image_t frames[2];                // the frames, at the backbuffer's size (or more): one sent into while the other is shown
+    uint32_t frame_next;                // the one the next frame is sent into
 
     // Where the frame is shown in the window.
     uint32_t window_width;
@@ -144,7 +172,7 @@ static bool x_image_create(x_image_t* image, uint32_t width, uint32_t height)
     image->height = height;
     if (x.shm)
     {
-        image->image = XShmCreateImage(x.display, x.visual, (unsigned)x.depth, ZPixmap, NULL, &image->segment, width, height);
+        image->image = XShmCreateImage(x.present_display, x.present_visual, (unsigned)x.depth, ZPixmap, NULL, &image->segment, width, height);
         if (image->image != NULL)
         {
             image->segment.shmid = shmget(IPC_PRIVATE, (size_t)image->image->bytes_per_line * height, IPC_CREAT | 0600);
@@ -156,8 +184,8 @@ static bool x_image_create(x_image_t* image, uint32_t width, uint32_t height)
                     image->segment.readOnly = False;
                     x_error_trapped = false;
                     int (*handler)(Display*, XErrorEvent*) = XSetErrorHandler(&x_error_trap_handler);
-                    const Status attached = XShmAttach(x.display, &image->segment);
-                    XSync(x.display, False);
+                    const Status attached = XShmAttach(x.present_display, &image->segment);
+                    XSync(x.present_display, False);
                     XSetErrorHandler(handler);
                     // Marked for removal now, so it goes when both sides detach, even if the
                     // app ends without detaching.
@@ -181,7 +209,7 @@ static bool x_image_create(x_image_t* image, uint32_t width, uint32_t height)
         x.shm = false;
         platform_log("MIT-SHM unavailable: using unshared images\n");
     }
-    image->image = XCreateImage(x.display, x.visual, (unsigned)x.depth, ZPixmap, 0, NULL, width, height, 32, 0);
+    image->image = XCreateImage(x.present_display, x.present_visual, (unsigned)x.depth, ZPixmap, 0, NULL, width, height, 32, 0);
     if (image->image == NULL)
     {
         return false;
@@ -198,15 +226,14 @@ static Bool x_image_completed(Display* display, XEvent* event, XPointer arg)
     return event->type == x.completion && ((XShmCompletionEvent*)event)->shmseg == image->segment.shmseg;
 }
 
-// Waits until the server has read an image put earlier, before it is written again. Its
-// completion may already have been taken off the queue with the other events (handle_event),
-// which clears pending.
+// Waits until the server has read an image put earlier, before it is written again. The
+// presenter's connection selects no events, so a completion is all that arrives on it.
 static void x_image_wait(x_image_t* image)
 {
     if (image->pending)
     {
         XEvent event;
-        XIfEvent(x.display, &event, &x_image_completed, (XPointer)image);
+        XIfEvent(x.present_display, &event, &x_image_completed, (XPointer)image);
         image->pending = false;
     }
 }
@@ -220,8 +247,8 @@ static void x_image_destroy(x_image_t* image)
     x_image_wait(image);
     if (image->shared)
     {
-        XShmDetach(x.display, &image->segment);
-        XSync(x.display, False);
+        XShmDetach(x.present_display, &image->segment);
+        XSync(x.present_display, False);
         shmdt(image->segment.shmaddr);
         image->image->data = NULL;
     }
@@ -234,28 +261,28 @@ static void x_image_put(x_image_t* image, Drawable drawable, int32_t x0, int32_t
 {
     if (image->shared)
     {
-        XShmPutImage(x.display, drawable, x.gc, image->image, 0, 0, x0, y0, width, height, True);
+        XShmPutImage(x.present_display, drawable, x.present_gc, image->image, 0, 0, x0, y0, width, height, True);
         image->pending = true;
     }
     else
     {
-        XPutImage(x.display, drawable, x.gc, image->image, 0, 0, x0, y0, width, height);
+        XPutImage(x.present_display, drawable, x.present_gc, image->image, 0, 0, x0, y0, width, height);
     }
 }
 
 #if LINUX_XRENDER
-// The frame's pixmap and picture, the frame image's size.
+// The frame's pixmap and picture, the frame images' size.
 static void render_frame_create(void)
 {
-    x.frame_pixmap = XCreatePixmap(x.display, x.window, x.frame.width, x.frame.height, (unsigned)x.depth);
-    x.frame_picture = XRenderCreatePicture(x.display, x.frame_pixmap, x.format, 0, NULL);
+    x.frame_pixmap = XCreatePixmap(x.present_display, x.window, x.frames[0].width, x.frames[0].height, (unsigned)x.depth);
+    x.frame_picture = XRenderCreatePicture(x.present_display, x.frame_pixmap, x.format, 0, NULL);
     x.frame_picture_scale = 0;
 }
 
 static void render_frame_destroy(void)
 {
-    if (x.frame_picture != None) { XRenderFreePicture(x.display, x.frame_picture); }
-    if (x.frame_pixmap != None) { XFreePixmap(x.display, x.frame_pixmap); }
+    if (x.frame_picture != None) { XRenderFreePicture(x.present_display, x.frame_picture); }
+    if (x.frame_pixmap != None) { XFreePixmap(x.present_display, x.frame_pixmap); }
     x.frame_picture = None;
     x.frame_pixmap = None;
 }
@@ -270,8 +297,130 @@ static void layout(void)
     x.clear = true;
 }
 
+// The presenter
+
+// Shows a frame in the window, scaled and centred (see layout), then waits until the server
+// has read its image, so that it can be written again.
+static void present(const present_job_t* job)
+{
+    x_image_t* frame = job->frame;
+    const desktop_layout_t* l = &job->layout;
+    if (job->clear)
+    {
+        XClearWindow(x.present_display, x.window);
+    }
+#if LINUX_XRENDER
+    if (x.render)
+    {
+        x_image_put(frame, x.frame_pixmap, 0, 0, job->width, job->height);
+        if (x.frame_picture_scale != l->scale)
+        {
+            // The transform maps the window's pixels to the frame's.
+            XTransform transform = { {
+                { XDoubleToFixed(1.0 / l->scale), 0, 0 },
+                { 0, XDoubleToFixed(1.0 / l->scale), 0 },
+                { 0, 0, XDoubleToFixed(1.0) },
+            } };
+            XRenderSetPictureTransform(x.present_display, x.frame_picture, &transform);
+            XRenderSetPictureFilter(x.present_display, x.frame_picture, l->scale >= 1.0 ? FilterNearest : FilterBilinear, NULL, 0);
+            x.frame_picture_scale = l->scale;
+        }
+        XRenderComposite(x.present_display, PictOpSrc, x.frame_picture, None, x.window_picture, 0, 0, 0, 0, l->shown_x, l->shown_y, l->shown_width, l->shown_height);
+        XFlush(x.present_display);
+        x_image_wait(frame);
+        return;
+    }
+#endif
+    if (l->scale == 1.0)
+    {
+        x_image_put(frame, x.window, l->shown_x, l->shown_y, job->width, job->height);
+        XFlush(x.present_display);
+        x_image_wait(frame);
+        return;
+    }
+
+    // Scaled on the CPU, nearest, into an image the size it is shown at.
+    if (x.scaled.image == NULL || l->shown_width > x.scaled.width || l->shown_height > x.scaled.height)
+    {
+        x_image_destroy(&x.scaled);
+        x_image_create(&x.scaled, l->shown_width, l->shown_height);
+    }
+    x_image_wait(&x.scaled);
+    const uint32_t* src = (const uint32_t*)frame->image->data;
+    const uint32_t src_stride = (uint32_t)frame->image->bytes_per_line / sizeof(uint32_t);
+    const uint32_t dst_stride = (uint32_t)x.scaled.image->bytes_per_line / sizeof(uint32_t);
+    uint32_t* dst = (uint32_t*)x.scaled.image->data;
+    for (uint32_t dy = 0; dy < l->shown_height; ++dy)
+    {
+        uint32_t sy = (uint32_t)(dy / l->scale);
+        if (sy >= job->height) { sy = job->height - 1; }
+        const uint32_t* s = src + (size_t)src_stride * sy;
+        uint32_t* d = dst + (size_t)dst_stride * dy;
+        if (dy > 0 && (uint32_t)((dy - 1) / l->scale) == sy)
+        {
+            memcpy(d, d - dst_stride, l->shown_width * sizeof(uint32_t));
+            continue;
+        }
+        for (uint32_t dx = 0; dx < l->shown_width; ++dx)
+        {
+            uint32_t sx = (uint32_t)(dx / l->scale);
+            d[dx] = s[sx < job->width ? sx : job->width - 1];
+        }
+    }
+    x_image_put(&x.scaled, x.window, l->shown_x, l->shown_y, l->shown_width, l->shown_height);
+    XFlush(x.present_display);
+}
+
+// The presenter's thread runs until the process exits: nothing needs it stopped before then.
+static void* presenter(void* data)
+{
+    SR_UNUSED(data);
+    for (;;)
+    {
+        while (sem_wait(&x.present_start) != 0) {}
+        present(&x.present_job);
+        sem_post(&x.present_done);
+    }
+    return NULL;
+}
+
+// Waits until the frame last presented has been shown and the server has read it: then the
+// images and the presenter's connection are the app's thread's until the next start.
+static void present_wait(void)
+{
+    if (x.presenting && x.present_threaded)
+    {
+        while (sem_wait(&x.present_done) != 0) {}
+    }
+    x.presenting = false;
+}
+
+// Starts presenting the frame just sent, as it is laid out now, once the last has been: on
+// the presenter's thread, or without one, before returning. The next frame goes into the
+// other image.
+static void present_start(void)
+{
+    present_wait();
+    x.present_job.frame = &x.frames[x.frame_next];
+    x.frame_next ^= 1;
+    x.present_job.layout = x.layout;
+    x.present_job.width = x.width;
+    x.present_job.height = x.height;
+    x.present_job.clear = x.clear;
+    x.clear = false;
+    x.presenting = true;
+    if (x.present_threaded)
+    {
+        sem_post(&x.present_start);
+    }
+    else
+    {
+        present(&x.present_job);
+    }
+}
+
 // APP_RESIZE_FOLLOW: gives the display the size layout worked out, if it has changed, between
-// frames. The frame image only grows, to the next multiple of 256 pixels each way, so that
+// frames. The frame images only grow, to the next multiple of 256 pixels each way, so that
 // dragging the window's edge only makes a new one now and then.
 static void apply_size(void)
 {
@@ -285,12 +434,16 @@ static void apply_size(void)
     }
     x.width = x.layout.target_width;
     x.height = x.layout.target_height;
-    if (x.width > x.frame.width || x.height > x.frame.height)
+    if (x.width > x.frames[0].width || x.height > x.frames[0].height)
     {
-        const uint32_t w = desktop_grow(x.width, x.frame.width);
-        const uint32_t h = desktop_grow(x.height, x.frame.height);
-        x_image_destroy(&x.frame);
-        x_image_create(&x.frame, w, h);
+        const uint32_t w = desktop_grow(x.width, x.frames[0].width);
+        const uint32_t h = desktop_grow(x.height, x.frames[0].height);
+        present_wait();
+        for (uint32_t i = 0; i < 2; ++i)
+        {
+            x_image_destroy(&x.frames[i]);
+            x_image_create(&x.frames[i], w, h);
+        }
 #if LINUX_XRENDER
         if (x.render)
         {
@@ -302,87 +455,15 @@ static void apply_size(void)
     app_event(&(app_event_t){ .resize = { APP_EVENT_RESIZED, (uint16_t)x.width, (uint16_t)x.height } });
 }
 
-// Shows the frame in the window, scaled and centred (see layout).
-static void present(void)
-{
-    if (x.clear)
-    {
-        XClearWindow(x.display, x.window);
-        x.clear = false;
-    }
-#if LINUX_XRENDER
-    if (x.render)
-    {
-        x_image_put(&x.frame, x.frame_pixmap, 0, 0, x.width, x.height);
-        if (x.frame_picture_scale != x.layout.scale)
-        {
-            // The transform maps the window's pixels to the frame's.
-            XTransform transform = { {
-                { XDoubleToFixed(1.0 / x.layout.scale), 0, 0 },
-                { 0, XDoubleToFixed(1.0 / x.layout.scale), 0 },
-                { 0, 0, XDoubleToFixed(1.0) },
-            } };
-            XRenderSetPictureTransform(x.display, x.frame_picture, &transform);
-            XRenderSetPictureFilter(x.display, x.frame_picture, x.layout.scale >= 1.0 ? FilterNearest : FilterBilinear, NULL, 0);
-            x.frame_picture_scale = x.layout.scale;
-        }
-        XRenderComposite(x.display, PictOpSrc, x.frame_picture, None, x.window_picture, 0, 0, 0, 0, x.layout.shown_x, x.layout.shown_y, x.layout.shown_width, x.layout.shown_height);
-        XFlush(x.display);
-        return;
-    }
-#endif
-    if (x.layout.scale == 1.0)
-    {
-        x_image_put(&x.frame, x.window, x.layout.shown_x, x.layout.shown_y, x.width, x.height);
-        XFlush(x.display);
-        return;
-    }
-
-    // Scaled on the CPU, nearest, into an image the size it is shown at.
-    if (x.scaled.image == NULL || x.layout.shown_width > x.scaled.width || x.layout.shown_height > x.scaled.height)
-    {
-        x_image_destroy(&x.scaled);
-        x_image_create(&x.scaled, x.layout.shown_width, x.layout.shown_height);
-    }
-    x_image_wait(&x.scaled);
-    const uint32_t* src = (const uint32_t*)x.frame.image->data;
-    const uint32_t src_stride = (uint32_t)x.frame.image->bytes_per_line / sizeof(uint32_t);
-    const uint32_t dst_stride = (uint32_t)x.scaled.image->bytes_per_line / sizeof(uint32_t);
-    uint32_t* dst = (uint32_t*)x.scaled.image->data;
-    for (uint32_t dy = 0; dy < x.layout.shown_height; ++dy)
-    {
-        uint32_t sy = (uint32_t)(dy / x.layout.scale);
-        if (sy >= x.height) { sy = x.height - 1; }
-        const uint32_t* s = src + (size_t)src_stride * sy;
-        uint32_t* d = dst + (size_t)dst_stride * dy;
-        if (dy > 0 && (uint32_t)((dy - 1) / x.layout.scale) == sy)
-        {
-            memcpy(d, d - dst_stride, x.layout.shown_width * sizeof(uint32_t));
-            continue;
-        }
-        for (uint32_t dx = 0; dx < x.layout.shown_width; ++dx)
-        {
-            uint32_t sx = (uint32_t)(dx / x.layout.scale);
-            d[dx] = s[sx < x.width ? sx : x.width - 1];
-        }
-    }
-    x_image_put(&x.scaled, x.window, x.layout.shown_x, x.layout.shown_y, x.layout.shown_width, x.layout.shown_height);
-    XFlush(x.display);
-}
-
 // The display
 
 static void display_send(sr_display_t* display, const sr_pixel_t* pixels, int32_t pitch, int16_t x0, int16_t y0, uint16_t w, uint16_t h)
 {
     SR_UNUSED(display);
-    if (!x.frame_started)
-    {
-        // The server may still be reading the last frame out of shared memory.
-        x_image_wait(&x.frame);
-        x.frame_started = true;
-    }
-    uint8_t* base = (uint8_t*)x.frame.image->data;
-    const size_t stride = (size_t)x.frame.image->bytes_per_line;
+    // Not the image the presenter may be showing.
+    const XImage* image = x.frames[x.frame_next].image;
+    uint8_t* base = (uint8_t*)image->data;
+    const size_t stride = (size_t)image->bytes_per_line;
     for (int32_t row = 0; row < h; ++row)
     {
         uint32_t* out = (uint32_t*)(base + stride * (uint32_t)(y0 + row)) + x0;
@@ -397,22 +478,25 @@ static void display_send(sr_display_t* display, const sr_pixel_t* pixels, int32_
     {
         return;
     }
-    present();
-    x.frame_started = false;
+    present_start();
 }
 
 static void display_destroy(sr_display_t* display)
 {
     SR_UNUSED(display);
+    present_wait();
 #if LINUX_XRENDER
     if (x.render)
     {
         render_frame_destroy();
-        XRenderFreePicture(x.display, x.window_picture);
+        XRenderFreePicture(x.present_display, x.window_picture);
     }
 #endif
     x_image_destroy(&x.scaled);
-    x_image_destroy(&x.frame);
+    x_image_destroy(&x.frames[0]);
+    x_image_destroy(&x.frames[1]);
+    XFreeGC(x.present_display, x.present_gc);
+    XCloseDisplay(x.present_display);
     XDestroyWindow(x.display, x.window);
     x.display_sr = NULL;
 }
@@ -433,7 +517,6 @@ static sr_display_t* create_display(const app_config_t* config)
     attributes.bit_gravity = ForgetGravity;
     attributes.event_mask = ExposureMask | KeyPressMask | KeyReleaseMask | ButtonPressMask | ButtonReleaseMask | PointerMotionMask | StructureNotifyMask | FocusChangeMask;
     x.window = XCreateWindow(x.display, RootWindow(x.display, x.screen), 0, 0, x.window_width, x.window_height, 0, x.depth, InputOutput, x.visual, CWBackPixel | CWBitGravity | CWEventMask, &attributes);
-    x.gc = XCreateGC(x.display, x.window, 0, NULL);
 
     // Its title, its close button, and how small it can be: half a screen pixel per backbuffer
     // pixel, or with APP_RESIZE_FOLLOW, 160x120.
@@ -471,14 +554,14 @@ static sr_display_t* create_display(const app_config_t* config)
         x.input_context = XCreateIC(x.input_method, XNInputStyle, XIMPreeditNothing | XIMStatusNothing, XNClientWindow, x.window, XNFocusWindow, x.window, NULL);
     }
 
-    if (!x_image_create(&x.frame, width, height))
+    if (!x_image_create(&x.frames[0], width, height) || !x_image_create(&x.frames[1], width, height))
     {
         return NULL;
     }
 #if LINUX_XRENDER
     if (x.render)
     {
-        x.window_picture = XRenderCreatePicture(x.display, x.window, x.format, 0, NULL);
+        x.window_picture = XRenderCreatePicture(x.present_display, x.window, x.format, 0, NULL);
         render_frame_create();
     }
 #endif
@@ -608,13 +691,6 @@ static void set_suspended(bool hidden)
 // Hands the app one X event.
 static void handle_event(XEvent* event)
 {
-    if (event->type == x.completion)
-    {
-        // The server has read an image put in shared memory: it can be written again.
-        if (x_image_completed(x.display, event, (XPointer)&x.frame)) { x.frame.pending = false; }
-        if (x_image_completed(x.display, event, (XPointer)&x.scaled)) { x.scaled.pending = false; }
-        return;
-    }
     if (XFilterEvent(event, None))
     {
         return;                         // the input method's
@@ -865,8 +941,11 @@ int main(int argc, char* argv[])
     setlocale(LC_CTYPE, "");
     XSetLocaleModifiers("");
 
+    // Two threads use Xlib, each on a connection of its own: Xlib's own state is shared.
+    XInitThreads();
     x.display = XOpenDisplay(NULL);
-    if (x.display == NULL)
+    x.present_display = x.display != NULL ? XOpenDisplay(DisplayString(x.display)) : NULL;
+    if (x.display == NULL || x.present_display == NULL)
     {
         fprintf(stderr, "Can't open the X display (is DISPLAY set?)\n");
         return 1;
@@ -882,17 +961,23 @@ int main(int argc, char* argv[])
     // Pixels are written as this machine's 32-bit words: swapped if the server's order differs.
     const uint32_t one = 1;
     x.swap = (ImageByteOrder(x.display) == LSBFirst) != (*(const uint8_t*)&one == 1);
-    x.shm = XShmQueryExtension(x.display);
-    x.completion = XShmGetEventBase(x.display) + ShmCompletion;
+    // The presenter's connection, which the frame's images, pixmap and pictures are made on.
+    x.present_visual = DefaultVisual(x.present_display, x.screen);
+    x.present_gc = XCreateGC(x.present_display, RootWindow(x.present_display, x.screen), 0, NULL);
+    x.shm = XShmQueryExtension(x.present_display);
+    x.completion = XShmGetEventBase(x.present_display) + ShmCompletion;
 #if LINUX_XRENDER
     int render_event, render_error;
-    x.render = XRenderQueryExtension(x.display, &render_event, &render_error);
+    x.render = XRenderQueryExtension(x.present_display, &render_event, &render_error);
     if (x.render)
     {
-        x.format = XRenderFindVisualFormat(x.display, x.visual);
+        x.format = XRenderFindVisualFormat(x.present_display, x.present_visual);
         x.render = x.format != NULL;
     }
 #endif
+    sem_init(&x.present_start, 0, 0);
+    sem_init(&x.present_done, 0, 0);
+    x.present_threaded = pthread_create(&x.present_thread, NULL, &presenter, NULL) == 0;
     x.wm_protocols = XInternAtom(x.display, "WM_PROTOCOLS", False);
     x.wm_delete_window = XInternAtom(x.display, "WM_DELETE_WINDOW", False);
     x.clipboard = XInternAtom(x.display, "CLIPBOARD", False);
@@ -918,14 +1003,14 @@ int main(int argc, char* argv[])
         return 1;
     }
     {
-        char line[128];
-        snprintf(line, sizeof(line), "X: MIT-SHM %s, RENDER %s, desktop scale %u, pixel size %u\n", x.shm ? "yes" : "no",
+        char line[160];
+        snprintf(line, sizeof(line), "X: MIT-SHM %s, RENDER %s, presenter thread %s, desktop scale %u, pixel size %u\n", x.shm ? "yes" : "no",
 #if LINUX_XRENDER
                  x.render ? "yes" : "no (not on the server)"
 #else
                  "no (built without it)"
 #endif
-                 , (unsigned)desktop_scale(), (unsigned)x.pixel_size);
+                 , x.present_threaded ? "yes" : "no", (unsigned)desktop_scale(), (unsigned)x.pixel_size);
         platform_log(line);
     }
     desktop_snapshot(display, argc, (const char* const*)argv);
@@ -971,7 +1056,6 @@ int main(int argc, char* argv[])
     sr_display_destroy(display);
     if (x.input_context != NULL) { XDestroyIC(x.input_context); }
     if (x.input_method != NULL) { XCloseIM(x.input_method); }
-    XFreeGC(x.display, x.gc);
     free(x.clipboard_text);
     free(x.paste_text);
     XCloseDisplay(x.display);

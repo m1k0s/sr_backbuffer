@@ -10,12 +10,15 @@
 // (app_frame). While the window is being moved or resized, Windows runs a loop of its own, so
 // a timer draws frames meanwhile.
 //
-// The display (sr_display_create) sends each frame, or each band of it, into a buffer of
-// 32-bit pixels (0x00RRGGBB, a top-down DIB; converted from 565 ones unless the build is
-// SR_PIXEL_XRGB8888), and once its last row is in, GDI stretches it into the window
-// (StretchDIBits: nearest at a whole number of pixels, HALFTONE when smaller). The buffer
-// keeps the last frame, so the window can be repainted without the app. The config's resize
-// mode picks what resizing the window does, as on macOS and Linux:
+// The display (sr_display_create) sends each frame, or each band of it, into one of two
+// buffers of 32-bit pixels (0x00RRGGBB, a top-down DIB; converted from 565 ones unless the
+// build is SR_PIXEL_XRGB8888). Once its last row is in, the presenter, a thread of its own,
+// has GDI stretch it into the window (StretchDIBits: nearest at a whole number of pixels,
+// HALFTONE when smaller) while the app draws the next frame into the other buffer; the next
+// frame's present waits for it: in the Windows VM, that took a scaled present's 0.8 ms off an
+// 11 ms frame with vsync off. The buffer last presented keeps its frame, so the window can be
+// repainted without the app. The config's resize mode picks what resizing the window does,
+// as on macOS and Linux:
 // - APP_RESIZE_FIXED: the backbuffer keeps its size and is shown at the largest whole number
 //   of screen pixels per pixel that fits the window (or smoothly down, if even 1 doesn't),
 //   centred on black.
@@ -34,6 +37,20 @@
 #include "platform.h"
 #include "platform_desktop.h"
 #include "config.h"
+
+// What paint shows: the first width by height pixels of a frame frame_width pixels a row, in
+// a window of this size, where layout says.
+typedef struct
+{
+    const uint32_t* frame;              // NULL for none yet
+    uint32_t frame_width;
+    uint32_t width;
+    uint32_t height;
+    desktop_layout_t layout;
+    uint32_t window_width;
+    uint32_t window_height;
+    bool clear;                         // paint the bars around the frame black
+} present_job_t;
 
 static struct
 {
@@ -55,10 +72,18 @@ static struct
     sr_display_t* display_sr;
     uint32_t width;                     // the backbuffer's size
     uint32_t height;
-    uint32_t* frame;                    // the frame, 0x00RRGGBB, frame_width pixels a row
-    uint32_t frame_width;               // its size: the most it can hold
+    uint32_t* frames[2];                // the frames, 0x00RRGGBB, frame_width pixels a row: one sent into while the other is shown
+    uint32_t frame_width;               // their size: the most each can hold
     uint32_t frame_height;
-    bool frame_whole;                   // it holds a whole frame, which a repaint can show
+    uint32_t frame_next;                // the one the next frame is sent into
+    bool frame_whole;                   // the other holds a whole frame, which a repaint can show
+
+    // The presenter.
+    HANDLE present_thread;              // NULL if it couldn't start: frames are presented on the app's thread
+    HANDLE present_start;
+    HANDLE present_done;
+    present_job_t present_job;
+    bool presenting;                    // a job has been started and not waited for
 
     // Where the frame is shown in the window.
     uint32_t window_width;              // the window's client area
@@ -80,20 +105,29 @@ static struct
     bool closed;                        // the display is being destroyed: no more events
 } w;
 
-// Makes the frame buffer at least this size, keeping nothing of what it held.
+static void present_wait(void);
+
+// Makes the frame buffers at least this size, keeping nothing of what they held.
 static bool frame_reserve(uint32_t width, uint32_t height)
 {
-    if (w.frame != NULL && width <= w.frame_width && height <= w.frame_height)
+    if (w.frames[0] != NULL && width <= w.frame_width && height <= w.frame_height)
     {
         return true;
     }
-    uint32_t* frame = (uint32_t*)malloc(sizeof(uint32_t) * width * height);
-    if (frame == NULL)
+    uint32_t* frames[2];
+    frames[0] = (uint32_t*)malloc(sizeof(uint32_t) * width * height);
+    frames[1] = frames[0] != NULL ? (uint32_t*)malloc(sizeof(uint32_t) * width * height) : NULL;
+    if (frames[1] == NULL)
     {
+        free(frames[0]);
         return false;
     }
-    free(w.frame);
-    w.frame = frame;
+    present_wait();
+    for (uint32_t i = 0; i < 2; ++i)
+    {
+        free(w.frames[i]);
+        w.frames[i] = frames[i];
+    }
     w.frame_width = width;
     w.frame_height = height;
     w.frame_whole = false;
@@ -129,23 +163,23 @@ static void apply_size(void)
     app_event(&(app_event_t){ .resize = { APP_EVENT_RESIZED, (uint16_t)w.width, (uint16_t)w.height } });
 }
 
-// Paints the window: the bars around the frame (all of it if everything, or if its layout has
-// changed), and the frame, scaled and centred (see layout).
-static void paint(HDC dc, bool everything)
+// Paints the window: the bars around the frame (if clear), and the frame, scaled and centred
+// (see layout).
+static void paint(HDC dc, const present_job_t* job)
 {
-    if (everything || w.clear)
+    const desktop_layout_t* l = &job->layout;
+    if (job->clear)
     {
-        RECT client = { 0, 0, (LONG)w.window_width, (LONG)w.window_height };
+        RECT client = { 0, 0, (LONG)job->window_width, (LONG)job->window_height };
         SaveDC(dc);
-        if (w.frame_whole)
+        if (job->frame != NULL)
         {
-            ExcludeClipRect(dc, w.layout.shown_x, w.layout.shown_y, w.layout.shown_x + (int)w.layout.shown_width, w.layout.shown_y + (int)w.layout.shown_height);
+            ExcludeClipRect(dc, l->shown_x, l->shown_y, l->shown_x + (int)l->shown_width, l->shown_y + (int)l->shown_height);
         }
         FillRect(dc, &client, (HBRUSH)GetStockObject(BLACK_BRUSH));
         RestoreDC(dc, -1);
-        w.clear = false;
     }
-    if (!w.frame_whole)
+    if (job->frame == NULL)
     {
         return;
     }
@@ -153,12 +187,12 @@ static void paint(HDC dc, bool everything)
     BITMAPINFO info;
     memset(&info, 0, sizeof(info));
     info.bmiHeader.biSize = sizeof(info.bmiHeader);
-    info.bmiHeader.biWidth = (LONG)w.frame_width;
-    info.bmiHeader.biHeight = -(LONG)w.height;
+    info.bmiHeader.biWidth = (LONG)job->frame_width;
+    info.bmiHeader.biHeight = -(LONG)job->height;
     info.bmiHeader.biPlanes = 1;
     info.bmiHeader.biBitCount = 32;
     info.bmiHeader.biCompression = BI_RGB;
-    if (w.layout.scale >= 1.0)
+    if (l->scale >= 1.0)
     {
         SetStretchBltMode(dc, COLORONCOLOR);
     }
@@ -167,7 +201,69 @@ static void paint(HDC dc, bool everything)
         SetStretchBltMode(dc, HALFTONE);
         SetBrushOrgEx(dc, 0, 0, NULL);
     }
-    StretchDIBits(dc, w.layout.shown_x, w.layout.shown_y, (int)w.layout.shown_width, (int)w.layout.shown_height, 0, 0, (int)w.width, (int)w.height, w.frame, &info, DIB_RGB_COLORS, SRCCOPY);
+    StretchDIBits(dc, l->shown_x, l->shown_y, (int)l->shown_width, (int)l->shown_height, 0, 0, (int)job->width, (int)job->height, job->frame, &info, DIB_RGB_COLORS, SRCCOPY);
+}
+
+// What paint shows now: the frame last presented, as the window is laid out now, with the bars
+// if everything, or if the layout has changed since they were last painted.
+static void present_job(present_job_t* job, bool everything)
+{
+    job->frame = w.frame_whole ? w.frames[w.frame_next ^ 1] : NULL;
+    job->frame_width = w.frame_width;
+    job->width = w.width;
+    job->height = w.height;
+    job->layout = w.layout;
+    job->window_width = w.window_width;
+    job->window_height = w.window_height;
+    job->clear = everything || w.clear;
+    w.clear = false;
+}
+
+// The presenter's thread runs until the process exits: nothing needs it stopped before then.
+static DWORD WINAPI presenter(LPVOID data)
+{
+    SR_UNUSED(data);
+    for (;;)
+    {
+        WaitForSingleObject(w.present_start, INFINITE);
+        HDC dc = GetDC(w.window);
+        paint(dc, &w.present_job);
+        ReleaseDC(w.window, dc);
+        ReleaseSemaphore(w.present_done, 1, NULL);
+    }
+}
+
+// Waits until the frame last presented has been painted: then the frame buffers are the app's
+// thread's until the next start.
+static void present_wait(void)
+{
+    if (w.presenting && w.present_thread != NULL)
+    {
+        WaitForSingleObject(w.present_done, INFINITE);
+    }
+    w.presenting = false;
+}
+
+// Starts presenting the frame just sent, as the window is laid out now, once the last has been:
+// on the presenter's thread, or without one, before returning. The next frame goes into the
+// other buffer.
+static void present_start(void)
+{
+    present_wait();
+    w.frame_next ^= 1;
+    w.frame_whole = true;
+    present_job(&w.present_job, false);
+    w.presenting = true;
+    if (w.present_thread != NULL)
+    {
+        ReleaseSemaphore(w.present_start, 1, NULL);
+    }
+    else
+    {
+        HDC dc = GetDC(w.window);
+        paint(dc, &w.present_job);
+        ReleaseDC(w.window, dc);
+    }
 }
 
 // The display
@@ -175,28 +271,31 @@ static void paint(HDC dc, bool everything)
 static void display_send(sr_display_t* display, const sr_pixel_t* pixels, int32_t pitch, int16_t x0, int16_t y0, uint16_t width, uint16_t height)
 {
     SR_UNUSED(display);
+    // Not the buffer the presenter may be showing.
+    uint32_t* frame = w.frames[w.frame_next];
     for (int32_t row = 0; row < height; ++row)
     {
-        desktop_convert_row(w.frame + (size_t)w.frame_width * (uint32_t)(y0 + row) + x0, (const sr_pixel_t*)((const uint8_t*)pixels + (size_t)pitch * (uint32_t)row), width, 0);
+        desktop_convert_row(frame + (size_t)w.frame_width * (uint32_t)(y0 + row) + x0, (const sr_pixel_t*)((const uint8_t*)pixels + (size_t)pitch * (uint32_t)row), width, 0);
     }
     if (y0 + height < (int32_t)w.height)
     {
         return;
     }
-    w.frame_whole = true;
-    HDC dc = GetDC(w.window);
-    paint(dc, false);
-    ReleaseDC(w.window, dc);
+    present_start();
 }
 
 static void display_destroy(sr_display_t* display)
 {
     SR_UNUSED(display);
+    present_wait();
     w.closed = true;                    // destroying the window sends it messages (losing focus)
     DestroyWindow(w.window);
     w.window = NULL;
-    free(w.frame);
-    w.frame = NULL;
+    for (uint32_t i = 0; i < 2; ++i)
+    {
+        free(w.frames[i]);
+        w.frames[i] = NULL;
+    }
     w.display_sr = NULL;
 }
 
@@ -519,7 +618,10 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LP
     {
         PAINTSTRUCT paint_struct;
         HDC dc = BeginPaint(window, &paint_struct);
-        paint(dc, true);
+        present_wait();
+        present_job_t job;
+        present_job(&job, true);
+        paint(dc, &job);
         EndPaint(window, &paint_struct);
         return 0;
     }
@@ -718,6 +820,12 @@ int main(int argc, char* argv[])
     {
         w.refresh_timer = CreateWaitableTimerW(NULL, FALSE, NULL);
     }
+    w.present_start = CreateSemaphoreW(NULL, 0, 1, NULL);
+    w.present_done = CreateSemaphoreW(NULL, 0, 1, NULL);
+    if (w.present_start != NULL && w.present_done != NULL)
+    {
+        w.present_thread = CreateThread(NULL, 0, &presenter, NULL, 0, NULL);
+    }
 
     sr_display_t* display = create_display(&config);
     if (display == NULL)
@@ -727,7 +835,7 @@ int main(int argc, char* argv[])
     }
     {
         char line[128];
-        snprintf(line, sizeof(line), "Windows: DPI %u, desktop scale %u, pixel size %u\n", (unsigned)dpi, (unsigned)desktop_scale, (unsigned)w.pixel_size);
+        snprintf(line, sizeof(line), "Windows: DPI %u, desktop scale %u, pixel size %u, presenter thread %s\n", (unsigned)dpi, (unsigned)desktop_scale, (unsigned)w.pixel_size, w.present_thread != NULL ? "yes" : "no");
         platform_log(line);
     }
     // argv is in the ANSI code page, as fopen takes its paths.
