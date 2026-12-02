@@ -17,6 +17,9 @@
 // and the teapot are prepared into a triangle list before the frame waits for the display, so the
 // work overlaps the last frame's send, then the list is drawn in bands on all the platform's
 // threads; on a banded display, each triangle only in the bands it reaches.
+//
+// The frame rate shows at the top right. Frames aren't held to the screen's refresh on a
+// desktop, so it shows what a frame costs.
 
 #include "sr_backbuffer.h"
 #include "sr_3d.h"
@@ -25,6 +28,7 @@
 #include "utah_teapot.h"
 #include "app.h"
 #include "platform.h"
+#include <stdio.h>
 #include <string.h>
 
 // A floor 12 units square under it, one strip facing up, a colour at each corner. Its
@@ -107,6 +111,24 @@ static struct
 } fingers[2];
 static uint32_t last_ms;
 
+// Frames a second, counted over FPS_PERIOD_US: frames drawn and microseconds since the count
+// began, and the last count's rate.
+#define FPS_PERIOD_US 500000u
+static uint32_t last_us;
+static uint32_t fps_frames;
+static uint32_t fps_us;
+static int32_t fps;
+
+// The rate as text, formatted and measured only when it changes (snprintf and
+// sr_font_text_size every frame cost a board noticeably), -1 for nothing yet; and where it goes,
+// its right edge inside the screen's safe area.
+static int32_t fps_shown = -1;
+static char fps_text[16];
+static uint32_t fps_length;
+static int16_t fps_width;
+static int32_t fps_right;
+static int32_t fps_y;
+
 // A depth for every pixel, the camera's viewport and the text's place, for the backbuffer's
 // size.
 static void resize(const sr_backbuffer_t* backbuffer)
@@ -125,6 +147,12 @@ static void resize(const sr_backbuffer_t* backbuffer)
     // Centred near the bottom.
     text_x = (backbuffer->width - text_width) / 2;
     text_y = backbuffer->height - text_height * 2 + font->baseline;
+
+    // Half a line in from the safe area's top right corner.
+    platform_screen_t screen;
+    platform_screen(&screen);
+    fps_right = backbuffer->width - screen.inset_right - font->y_advance / 2;
+    fps_y = screen.inset_top + font->y_advance / 2 + font->baseline;
 }
 
 // Turns the camera by degrees across and up, keeping it short of looking straight down or up.
@@ -158,6 +186,8 @@ void app_configure(app_config_t* config)
     config->width = 480;
     config->height = 320;
     config->resize = APP_RESIZE_FOLLOW;
+    // As fast as frames can be drawn, so the frame rate shows what a frame costs (desktop).
+    config->vsync = false;
 }
 
 void app_init(sr_display_t* app_display)
@@ -182,6 +212,7 @@ void app_init(sr_display_t* app_display)
 
     resize(display->backbuffer);
     last_ms = platform_millis();
+    last_us = platform_micros();
 }
 
 void app_frame(void)
@@ -192,6 +223,27 @@ void app_frame(void)
     last_ms = now;
     if (ms > 100) { ms = 100; }
     const sr_fixed_t seconds = SR_INT32_TO_FIXED((int32_t)ms) / 1000;
+
+    // Frames a second, in microseconds: a frame can take less than a millisecond.
+    const uint32_t now_us = platform_micros();
+    const uint32_t us = now_us - last_us;
+    last_us = now_us;
+    ++fps_frames;
+    fps_us += us;
+    if (fps_us >= FPS_PERIOD_US)
+    {
+        fps = (int32_t)(((uint64_t)fps_frames * 1000000u + fps_us / 2) / fps_us);
+        fps_frames = 0;
+        fps_us = 0;
+    }
+    if (fps != fps_shown)
+    {
+        const int length = snprintf(fps_text, sizeof(fps_text), "%d fps", (int)fps);
+        fps_length = length < 0 ? 0 : (uint32_t)length < sizeof(fps_text) ? (uint32_t)length : (uint32_t)sizeof(fps_text) - 1;
+        int16_t height;
+        sr_font_text_size(font, fps_length, fps_text, &fps_width, &height);
+        fps_shown = fps;
+    }
 
     // A drag turns the camera by as far as it went, once round for the screen's width, and
     // sets the speed it carries on at once let go. Without one, that speed slows, by about
@@ -257,6 +309,7 @@ void app_frame(void)
     sr_clear(target_backbuffer, sr_pack_pixel(30, 34, 46));
     sr_3d_draw_triangle_list(triangles, target_backbuffer);
     sr_draw_text(target_backbuffer, SR_CLIP_CHECKED_NONE, TEXT_LENGTH, text, (int16_t)text_x, (int16_t)text_y, 0, 0, font, SR_PIXEL_WHITE);
+    sr_draw_text(target_backbuffer, SR_CLIP_CHECKED_NONE, fps_length, fps_text, (int16_t)(fps_right - fps_width), (int16_t)fps_y, 0, 0, font, SR_PIXEL_WHITE);
 
     // Send it to the screen: it can still be being sent when this returns.
     sr_display_present(display);

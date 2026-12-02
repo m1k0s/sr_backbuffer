@@ -51,6 +51,8 @@ to the pixels drawn is listed under Changed.
   and their names.
 - `apps/animation_viewer`: Kenney's Mini Characters character-male-g (CC0) with five of its
   clips, to play, blend between, slow, pause and step through with two buttons or touch.
+- `apps/orbit_camera` shows its frames a second at the top right, as `animation_viewer` does,
+  and no longer waits for the screen's refresh on a desktop.
 
 ### Changed
 
