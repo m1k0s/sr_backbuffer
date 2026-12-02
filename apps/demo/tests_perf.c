@@ -604,6 +604,7 @@ static const int16_t perf_quad_positions[12] = {
 };
 static const int8_t perf_quad_normals[12] = { 0, 0, 127, 0, 0, 127, 0, 0, 127, 0, 0, 127 };
 static const uint8_t perf_quad_colors[16] = { 200, 120, 60, 255, 90, 160, 70, 255, 70, 110, 190, 255, 180, 170, 150, 255 };
+static const uint16_t perf_quad_texcoords[8] = { 0, 0, 0, 65535, 65535, 0, 65535, 65535 };
 // Top left, bottom left, top right, bottom right: counter-clockwise seen from +z.
 static const sr_3d_vertex_t perf_quad_strip[4] = { { 0, 0, 0, 0 }, { 1, 1, 1, 1 }, { 2, 2, 2, 2 }, { 3, 3, 3, 3 } };
 static const uint16_t perf_quad_strip_lengths[1] = { 4 };
@@ -636,6 +637,27 @@ static void perf_fill(sr_backbuffer_t* backbuffer, const char* name, uint8_t dep
     perf_run(backbuffer, name, &perf_op_fill, 1);
 }
 
+// The same quad lit and textured (the grid's texture, modulated), so that nearly all the time
+// is the lit-texture pixel loops: affine or perspective-correct, with a specular term or not.
+static void perf_fill_textured(sr_backbuffer_t* backbuffer, const char* name, bool specular, uint8_t perspective)
+{
+    const sr_fixed_t shine = specular ? SR_FLOAT_TO_FIXED(0.5f) : 0;
+    sr_3d_material_t material = {
+        .ambient = { SR_FLOAT_TO_FIXED(0.3f), SR_FLOAT_TO_FIXED(0.3f), SR_FLOAT_TO_FIXED(0.3f) },
+        .diffuse = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 },
+        .specular = { shine, shine, shine },
+        .shininess = SR_INT32_TO_FIXED(16),
+        .alpha = SR_FIXED_1,
+        .diffuse_map = perf_grid_texture,
+        .texture_blend = SR_3D_TEXTURE_MODULATE,
+        .shading = SR_3D_SHADE_SMOOTH,
+        .culling = SR_3D_CULL_BACK,
+        .perspective = perspective,
+    };
+    perf_quad_material = material;
+    perf_run(backbuffer, name, &perf_op_fill, 1);
+}
+
 static void perf_fills(sr_backbuffer_t* backbuffer)
 {
     if (perf_z_buffer == NULL || !perf_grid_initialize(backbuffer)) { return; }
@@ -651,6 +673,8 @@ static void perf_fills(sr_backbuffer_t* backbuffer)
     perf_quad_mesh.normals_count = 12;
     perf_quad_mesh.colors = perf_quad_colors;
     perf_quad_mesh.colors_count = 16;
+    perf_quad_mesh.texcoords0 = perf_quad_texcoords;
+    perf_quad_mesh.texcoords0_count = 8;
     perf_quad_mesh.submeshes = &perf_quad_submesh;
     perf_quad_mesh.submeshes_count = 1;
     sr_3d_mesh_compute_extents(&perf_quad_mesh);
@@ -659,6 +683,9 @@ static void perf_fills(sr_backbuffer_t* backbuffer)
     sr_3d_transform_from_placement(&perf_quad_model, &place);
     perf_fill(backbuffer, "3d fill smooth", 0);
     perf_fill(backbuffer, "3d fill smooth no depth", SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF);
+    perf_fill_textured(backbuffer, "3d fill lit textured", false, SR_3D_PERSPECTIVE_AFFINE);
+    perf_fill_textured(backbuffer, "3d fill lit textured perspective", false, SR_3D_PERSPECTIVE_CORRECT);
+    perf_fill_textured(backbuffer, "3d fill lit textured specular perspective", true, SR_3D_PERSPECTIVE_CORRECT);
 }
 
 // Where a 3D scene's time goes (SR_3D_PROFILE builds): each stage of sr_3d_draw_mesh in
