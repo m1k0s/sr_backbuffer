@@ -1,5 +1,6 @@
 // What the desktop platforms share: see platform_desktop.h.
 #include <assert.h>
+#include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -381,5 +382,86 @@ void desktop_snapshot(sr_display_t* display, int argc, const char* const argv[])
     SR_UNUSED(frame);
     platform_log("snapshot: --snap needs a build with -DREPORT_SNAPSHOT=1\n");
     platform_quit();
+#endif
+}
+
+#if REPORT_FPS
+// The frames a second since the last report, every 2 seconds, from the first frame on.
+static void report_fps(uint64_t now_us)
+{
+    static uint64_t last_us = 0;
+    static uint32_t frames = 0;
+    if (last_us == 0) { last_us = now_us; return; }
+    ++frames;
+    const uint64_t elapsed_us = now_us - last_us;
+    if (elapsed_us < 2000000u) { return; }
+    const uint32_t tenths = (uint32_t)(((uint64_t)frames * 10000000u + elapsed_us / 2) / elapsed_us);
+    char line[32];
+    snprintf(line, sizeof(line), "fps: %u.%u\n", (unsigned)(tenths / 10), (unsigned)(tenths % 10));
+    platform_log(line);
+    last_us = now_us;
+    frames = 0;
+}
+#endif
+
+#if REPORT_MEMORY
+static void report_memory(void)
+{
+    platform_memory_t memory;
+    if (!platform_memory(&memory)) { return; }
+    char line[160];
+    snprintf(line, sizeof(line), "memory: app resident %" PRIu64 " used %" PRIu64 ", system free %" PRIu64 " of %" PRIu64 "\n",
+             memory.resident, memory.used, memory.system_free, memory.system_total);
+    platform_log(line);
+}
+#endif
+
+#if REPORT_STACK
+// Every thread's stack use the platform can tell, on one line; once only, that it can't.
+static void report_stack(void)
+{
+    static bool unknown_said = false;
+    char line[512];
+    int32_t length = snprintf(line, sizeof(line), "stack:");
+    bool any = false;
+    for (uint32_t thread = 0; thread < platform_thread_count() && length < (int32_t)sizeof(line); ++thread)
+    {
+        platform_stack_t stack;
+        if (!platform_stack(thread, &stack)) { continue; }
+        length += snprintf(line + length, sizeof(line) - (size_t)length, "%s thread %u used %u of %u bytes", any ? "," : "", (unsigned)thread, (unsigned)stack.used, (unsigned)stack.size);
+        any = true;
+    }
+    if (any)
+    {
+        platform_log(line);
+        platform_log("\n");
+    }
+    else if (!unknown_said)
+    {
+        platform_log("stack: this platform can't tell its threads' stack use\n");
+        unknown_said = true;
+    }
+}
+#endif
+
+void desktop_report(void)
+{
+#if REPORT_FPS || REPORT_MEMORY || REPORT_STACK
+    const uint64_t now_us = platform_micros64();
+#endif
+#if REPORT_FPS
+    report_fps(now_us);
+#endif
+#if REPORT_MEMORY || REPORT_STACK
+    // The others every 2 seconds, from the first frame on.
+    static uint64_t last_us = 0;
+    if (last_us != 0 && now_us - last_us < 2000000u) { return; }
+    last_us = now_us;
+#endif
+#if REPORT_MEMORY
+    report_memory();
+#endif
+#if REPORT_STACK
+    report_stack();
 #endif
 }

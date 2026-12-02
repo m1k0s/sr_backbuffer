@@ -314,6 +314,7 @@ static void run_frame(void)
         apply_size();
     }
     app_frame();
+    desktop_report();
     w.in_frame = false;
 }
 

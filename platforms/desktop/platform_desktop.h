@@ -1,7 +1,7 @@
 // What the desktop platforms (macOS, Linux, Windows) share, none of it tied to a windowing
 // system: the app's default configuration, the size of the window to open, where the frame is
-// shown in the window as it is resized, the frame's pixels as 32-bit ones, and click counts.
-// platform_desktop.c also gives them platform_log. The clock and thread pool aren't here: they
+// shown in the window as it is resized, the frame's pixels as 32-bit ones, click counts, and
+// the REPORT_* switches' snapshots and reports. platform_desktop.c also gives them platform_log. The clock and thread pool aren't here: they
 // are an operating system's (platforms/posix, platforms/windows/src/platform_windows.c).
 #ifndef PLATFORM_DESKTOP_H
 #define PLATFORM_DESKTOP_H
@@ -97,6 +97,27 @@ uint32_t desktop_click(desktop_clicks_t* clicks, uint32_t button, uint32_t time,
 // with open is /. What went wrong (no file name, a file it can't write, a build without
 // REPORT_SNAPSHOT) goes to platform_log, and the app quits all the same.
 void desktop_snapshot(sr_display_t* display, int argc, const char* const argv[]);
+
+// Reports to platform_log every 2 seconds, as on the ESP32 (main_esp32.cpp), each built in with
+// -D<name>=1, for a script or an agent to grep:
+//
+//     REPORT_FPS      "fps: N.N", app_frame calls a second since the last report
+//     REPORT_MEMORY   "memory: app resident N used N, system free N of N" (bytes, platform_memory)
+//     REPORT_STACK    "stack: thread T used N of N bytes, ..." (platform_stack), or once that the
+//                     platform can't tell, as no desktop can yet
+#ifndef REPORT_FPS
+#define REPORT_FPS 0
+#endif
+#ifndef REPORT_MEMORY
+#define REPORT_MEMORY 0
+#endif
+#ifndef REPORT_STACK
+#define REPORT_STACK 0
+#endif
+
+// Makes the reports built in (REPORT_FPS, REPORT_MEMORY, REPORT_STACK) that are due: call after
+// every app_frame. Without any built in, it does nothing.
+void desktop_report(void);
 
 #ifdef __cplusplus
 }

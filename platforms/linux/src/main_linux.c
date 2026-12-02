@@ -964,6 +964,7 @@ int main(int argc, char* argv[])
             apply_size();
         }
         app_frame();
+        desktop_report();
     }
 
     app_cleanup();
