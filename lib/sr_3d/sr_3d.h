@@ -1668,7 +1668,8 @@ static SR_ALWAYS_INLINE uint32_t sr_3d_modulate_channel(sr_fixed_t lit, uint32_t
     return (uint32_t)clamped >> (SR_FIXED_SHIFT + 16 - size);
 }
 
-static SR_ALWAYS_INLINE sr_pixel_t sr_3d_modulate_pixel(sr_fixed_t r, sr_fixed_t g, sr_fixed_t b, sr_pixel_t texel, int32_t add_r, int32_t add_g, int32_t add_b, bool clamp)
+// The modulated pixel, before SR_PIXEL_FIX_BYTE_ORDER (for sr_3d_store_pixel).
+static SR_ALWAYS_INLINE uint32_t sr_3d_modulate_pixel(sr_fixed_t r, sr_fixed_t g, sr_fixed_t b, sr_pixel_t texel, int32_t add_r, int32_t add_g, int32_t add_b, bool clamp)
 {
     uint8_t texel_r;
     uint8_t texel_g;
@@ -1678,7 +1679,7 @@ static SR_ALWAYS_INLINE sr_pixel_t sr_3d_modulate_pixel(sr_fixed_t r, sr_fixed_t
         (sr_3d_modulate_channel(r, texel_r, add_r, sr_pixel_size_r, clamp) << sr_pixel_shift_r) |
         (sr_3d_modulate_channel(g, texel_g, add_g, sr_pixel_size_g, clamp) << sr_pixel_shift_g) |
         (sr_3d_modulate_channel(b, texel_b, add_b, sr_pixel_size_b, clamp) << sr_pixel_shift_b);
-    return SR_PIXEL_FIX_BYTE_ORDER(color);
+    return color;
 }
 
 // The count pixels of a span from color_buffer, which starts skip pixels before them (the
@@ -1843,7 +1844,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
             {
                 if (sr_3d_depth_pass(z_buffer, one_over_z, test, write))
                 {
-                    *color_buffer = sr_3d_modulate_pixel(r, g, b, sr_3d_texel_at(&map, x, y), s * specular_r + SR_3D_DITHER_RB_MODULATED(i), s * specular_g + SR_3D_DITHER_G_MODULATED(i), s * specular_b + SR_3D_DITHER_RB_MODULATED(i), true);
+                    sr_3d_store_pixel(color_buffer, sr_3d_modulate_pixel(r, g, b, sr_3d_texel_at(&map, x, y), s * specular_r + SR_3D_DITHER_RB_MODULATED(i), s * specular_g + SR_3D_DITHER_G_MODULATED(i), s * specular_b + SR_3D_DITHER_RB_MODULATED(i), true));
                 }
                 SR_3D_STEP();
             }
@@ -1854,7 +1855,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
             {
                 if (sr_3d_depth_pass(z_buffer, one_over_z, test, write))
                 {
-                    *color_buffer = sr_3d_modulate_pixel(r, g, b, sr_3d_sample_texels(&map, (sr_fixed_t)x, (sr_fixed_t)y), s * specular_r + SR_3D_DITHER_RB_MODULATED(i), s * specular_g + SR_3D_DITHER_G_MODULATED(i), s * specular_b + SR_3D_DITHER_RB_MODULATED(i), true);
+                    sr_3d_store_pixel(color_buffer, sr_3d_modulate_pixel(r, g, b, sr_3d_sample_texels(&map, (sr_fixed_t)x, (sr_fixed_t)y), s * specular_r + SR_3D_DITHER_RB_MODULATED(i), s * specular_g + SR_3D_DITHER_G_MODULATED(i), s * specular_b + SR_3D_DITHER_RB_MODULATED(i), true));
                 }
                 SR_3D_STEP();
             }
@@ -1901,7 +1902,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
             {
                 if (sr_3d_depth_pass(z_buffer, one_over_z, test, write))
                 {
-                    *color_buffer = sr_3d_modulate_pixel(r, g, b, sr_3d_texel_at(&map, x, y), SR_3D_DITHER_RB_MODULATED(i), SR_3D_DITHER_G_MODULATED(i), SR_3D_DITHER_RB_MODULATED(i), false);
+                    sr_3d_store_pixel(color_buffer, sr_3d_modulate_pixel(r, g, b, sr_3d_texel_at(&map, x, y), SR_3D_DITHER_RB_MODULATED(i), SR_3D_DITHER_G_MODULATED(i), SR_3D_DITHER_RB_MODULATED(i), false));
                 }
                 SR_3D_STEP();
             }
@@ -1912,7 +1913,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
             {
                 if (sr_3d_depth_pass(z_buffer, one_over_z, test, write))
                 {
-                    *color_buffer = sr_3d_modulate_pixel(r, g, b, sr_3d_sample_texels(&map, (sr_fixed_t)x, (sr_fixed_t)y), SR_3D_DITHER_RB_MODULATED(i), SR_3D_DITHER_G_MODULATED(i), SR_3D_DITHER_RB_MODULATED(i), true);
+                    sr_3d_store_pixel(color_buffer, sr_3d_modulate_pixel(r, g, b, sr_3d_sample_texels(&map, (sr_fixed_t)x, (sr_fixed_t)y), SR_3D_DITHER_RB_MODULATED(i), SR_3D_DITHER_G_MODULATED(i), SR_3D_DITHER_RB_MODULATED(i), true));
                 }
                 SR_3D_STEP();
             }
