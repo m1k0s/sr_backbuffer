@@ -12,8 +12,9 @@
 #
 # Pushes a commit of the working tree (untracked files too, ignored ones not) to the `local`
 # remote as wip/<checkout> (board/<env>/<checkout> for --board and --perf), leaving the branch,
-# index and stash alone, then follows the run that push starts: a line per job as it ends, a
-# failed job's last lines, board.py's output, and exit status 1 if any failed. board.py's
+# index and stash alone, then follows the run that push starts: a line per job as it ends (a
+# failed one's with its failed step and first error), a failed job's last lines, board.py's
+# output, and exit status 1 if any failed. board.py's
 # arguments go in the commit's message as a Board-Args trailer. A job no online runner has the
 # labels for is reported, not waited for. Reads the run through Gitea's API with
 # the user's token: the macOS keychain's item gitea-local, or GITEA_TOKEN. CI_URL is Gitea's
@@ -44,6 +45,22 @@ def get(path, raw=False):
     with urllib.request.urlopen(request, timeout=30) as response:
         body = response.read().decode('utf-8', 'replace')
     return body if raw else json.loads(body)
+
+
+# A line that says why a step failed: a compiler's error, a killed or crashed process.
+error_line = re.compile(r'(\berror\b(?!s? generated)|\bfatal\b|Killed: \d|Segmentation fault|Abort trap|panicked|^\w+: changed \()', re.IGNORECASE)
+
+
+def job_log(job):
+    # The job's log, without the runner's timestamps; the index after its first failed step
+    # (the runner's line naming it, and its exit code), or its end; the step; the step's first
+    # error line, or ''.
+    lines = [re.sub(r'^\d{4}-\d\d-\d\dT[\d:.]+Z ', '', line) for line in get(f"actions/jobs/{job['id']}/logs", raw=True).splitlines()]
+    end = next((i + 2 for i, line in enumerate(lines) if 'Failure - ' in line), len(lines))
+    step = next((line.split('Failure - ', 1)[1] for line in lines[:end] if 'Failure - ' in line), 'the end of its log')
+    start = max((i for i, line in enumerate(lines[:end]) if line.startswith('::group::Run ')), default=0)
+    first = next((line.strip() for line in lines[start:end] if error_line.search(line) and 'Failure - ' not in line), '')
+    return lines, end, step, first
 
 
 def duration(job):
@@ -116,9 +133,12 @@ while True:
         if job['status'] == 'completed':
             conclusion = job.get('conclusion') or 'unknown'
             word = {'success': 'ok', 'skipped': 'skipped', 'cancelled': 'cancelled'}.get(conclusion, 'FAILED')
-            print(f"  {word:<8}{job['name']}{duration(job)}", flush=True)
+            why = ''
             if word == 'FAILED':
                 failed.append(job)
+                _, _, step, first = job_log(job)
+                why = f': {step}' + (f': {first[:200]}' if first else '')
+            print(f"  {word:<8}{job['name']}{duration(job)}{why}", flush=True)
             reported.add(job['id'])
         elif job['status'] in ('queued', 'waiting') and not any(set(job.get('labels', [])) <= labels for labels in online):
             print(f"  no runner {job['name']} ({', '.join(job.get('labels', []))})", flush=True)
@@ -132,9 +152,7 @@ while True:
 # A failed job's output up to its first failed step (the runner's line naming it, and its exit
 # code), or the end of its log if no step failed.
 for job in failed:
-    lines = [re.sub(r'^\d{4}-\d\d-\d\dT[\d:.]+Z ', '', line) for line in get(f"actions/jobs/{job['id']}/logs", raw=True).splitlines()]
-    end = next((i + 2 for i, line in enumerate(lines) if 'Failure - ' in line), len(lines))
-    step = next((line.split('Failure - ', 1)[1] for line in lines[:end] if 'Failure - ' in line), 'the end of its log')
+    lines, end, step, _ = job_log(job)
     print(f"\n== {job['name']}: {step}")
     print('\n'.join(lines[max(0, end - log_lines):end]))
 # board.py's output, from its job's log.

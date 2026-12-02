@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-# Flashes an ESP32 board with a build of an app (the test app by default), reads what it prints on its USB serial
-# port, and flashes the normal build back: on the Mac's boards by hand, and on debian's through
-# the local CI (tools/ci.py --board, .github/workflows/board.yml).
+# Flashes an ESP32 board with a build of an app (the test app by default), reads what it prints
+# on its USB serial port, and flashes the normal build back: on the Mac's boards by hand, and on
+# debian's through the local CI (tools/ci.py --board, .github/workflows/board.yml).
 #
 #   tools/board.py ENV --perf [--flags FLAGS]    one run of the perf suite (apps/demo/tests_perf.c)
 #   tools/board.py ENV --flags "-DREPORT_STACK=1 -DTEST_3D_SCENE=1" --grep '^stack:' --seconds 20
@@ -10,20 +10,22 @@
 #
 # --flags are the build's extra flags (PLATFORMIO_BUILD_FLAGS), --app the app in apps/ (SR_APP),
 # and --rev a revision to build instead of the working tree (from git archive, in a temporary
-# folder; fetched first if this clone doesn't have it, as on the local CI's shallow checkout). The output is the lines from the
-# last one matching --from (or from the start) to the first matching --until (or for --seconds,
-# 30 by default), of them those matching --grep, between "board.py: begin" and "board.py: end"
-# lines; a panic's lines are always printed. --perf builds with -DTEST_PERF=1 and reads from
-# "perf: begin" to "perf: end", for 600 s at most. Exit status 1 if --until didn't come in time,
-# the board panicked, or a build failed. The normal build goes back after a build with flags,
-# however the read ended, unless --keep: the test app, from the working tree. Progress goes to
-# stderr, with what the read missed: nothing from the board, no line matching --from or --grep,
-# or a last line with no newline (which --grep never sees).
+# folder; fetched first if this clone doesn't have it, as on the local CI's shallow checkout,
+# which needs a branch, a tag or a full SHA). The output is the lines from the last one matching
+# --from (or from the start) to the first matching --until (or for --seconds, 30 by default), of
+# them those matching --grep, between "board.py: begin" and "board.py: end" lines; a panic's
+# lines are always printed. --perf builds with -DTEST_PERF=1 and reads from "perf: begin" to
+# "perf: end", for 600 s at most. Exit status 1 if --until didn't come in time, the board
+# panicked, or a build failed. The normal build goes back after a build with flags, an app or a
+# revision, however the read ended, unless --keep: the test app, from the working tree. Progress
+# goes to stderr, with what the read missed: nothing from the board, no line matching --from or
+# --grep, or a last line with no newline (which --grep never sees).
 #
 # The board is ENV's ports in platformio_local.ini (hwgrep://SER=<serial>: by serial number, as
 # the ports swap); an env without them is refused, as PlatformIO would guess another board's
-# port, and one whose port matches no USB device is refused before building. The port is opened as pyserial opens it by default, DTR and RTS raised, which leaves a
-# running board alone. Needs pyserial: without it, runs itself again with PlatformIO's Python.
+# port, and one whose port matches no USB device is refused before building. The port is opened
+# as pyserial opens it by default, DTR and RTS raised, which leaves a running board alone. Needs
+# pyserial: without it, runs itself again with PlatformIO's Python.
 import argparse, collections, configparser, os, re, shlex, shutil, subprocess, sys, tempfile, time
 
 try:
@@ -117,7 +119,8 @@ def checkout(rev):
     if git('cat-file', '-e', f'{rev}^{{commit}}').returncode != 0:
         progress(f'fetching {rev}')
         if git('fetch', '-q', '--depth=1', 'origin', rev).returncode != 0:
-            sys.exit(f'board.py: no revision {rev}, here or on origin')
+            sys.exit(f'board.py: no revision {rev}, here or on origin (which can give only a branch, a tag or a '
+                     'full SHA)')
         rev = 'FETCH_HEAD'
     folder = tempfile.mkdtemp(prefix='board_rev_')
     archive = subprocess.Popen(['git', '-C', repo, 'archive', rev], stdout=subprocess.PIPE)

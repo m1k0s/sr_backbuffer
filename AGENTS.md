@@ -35,8 +35,7 @@ same shared code behind a thin platform layer:
 - `platforms/<name>/`: each platform's entry point, `config.h`, build files and notes
   (`platforms/<name>/AGENTS.md`). `platforms/posix/` has the clock and thread pool macOS, Linux
   and the check driver share; `platforms/desktop/` what the three desktops share
-  (`platform_desktop.h`): a new desktop starts from it, and logic two desktops would write the
-  same way goes in it.
+  (`platform_desktop.h`): a new desktop starts from it; logic two desktops share goes in it.
 - `platformio.ini`: every ESP32 env (see `platforms/esp32/AGENTS.md`).
 - `docs/`: the README's images.
 - `tools/check/`: `check.cpp` hashes frames of every scene and the Nuklear demo;
@@ -44,8 +43,7 @@ same shared code behind a thin platform layer:
   `configurations.txt`; `coverage.sh` measures what they and the perf suite
   run; `codegen.py` checks the ESP32 build's pixel loops against `codegen.txt`.
 - `tools/ci.py`: runs the local CI (`tools/ci/`) on the working tree.
-- `tools/board.py`: flashes an ESP32 board with a build, reads what it prints, flashes the normal
-  build back (`tools/ci.py --board` on debian's boards).
+- `tools/board.py`: builds, flashes and reads an ESP32 board (`tools/ci.py --board` on debian's).
 - `tools/issues.py`: the open work, as issues on the local Gitea (see Issues and designs).
 - `tools/loc.py`: lines of code, and Claude's share.
 - `tools/verify.sh`: everything a commit has to pass, at the same time; `--remote` adds Linux on
@@ -53,8 +51,8 @@ same shared code behind a thin platform layer:
 - `tools/ci/`: the local origin and CI server (Gitea on debian). Notes: `tools/ci/AGENTS.md`.
 - `tools/icons/make_icons.py`: makes the Linux and Windows icons from the Mac's; rerun it when
   that changes.
-- `mesh_3d_unity_exporter/`: the Unity scripts that generated the meshes. Notes in its folder:
-  read them before editing (the files are hard links).
+- `mesh_3d_unity_exporter/`: the Unity scripts that generated the meshes. Read its notes before
+  editing (hard links).
 - `external/Nuklear-4.13.4`: vendored, with deliberate local edits (`nuklear.h`,
   `demo/common/canvas.c`, `overview.c`, `style_configurator.c`, `calculator.c`); `demo/demo.c`
   is ours. Keep edits small, and carry them over when upgrading (diff against the upstream tag).
@@ -74,16 +72,18 @@ platforms\windows\build.bat [debug|release] [app] [flags]  # on Windows (CC=cl f
 ~/.platformio/penv/bin/pio run -e T-Display-S3-AMOLED-touch   # one env (-t upload to flash)
 ```
 
-- **Work in a worktree of your own, always.** Several agents work on this repository at once,
-  and the main checkout may hold another's uncommitted work: before the first edit or build,
-  `git worktree add -b <task> ../sr_backbuffer_<task>`, copy the gitignored
-  `platformio_local.ini` into it, and work there. Reading the main checkout is fine. The Linux
-  and Windows machines are shared the same way (their notes say how).
+- **Work in a worktree of your own, always.** The main checkout may hold another agent's
+  uncommitted work: before the first edit or build, `git worktree add -b <task>
+  ../sr_backbuffer_<task>`, copy the gitignored `platformio_local.ini` into it, and work there.
+  Reading the main checkout is fine; Linux and Windows machines are shared alike (see their
+  notes). An isolated session's guard refuses heredocs, multi-line `sed` and git
+  in compound commands: edit with the Edit tool or a script file, run git alone.
 - **Verify on every platform, with `tools/ci.py`.** Shared code must build with Xcode Debug
   (-O0) and Release (-O3), every `pio run` env (and pass `codegen.py`), Linux and Windows
-  (clang-cl and cl) debug and release, and pass the regression tests. `tools/ci.py` runs all of it on the working tree, uncommitted,
-  on the local CI (`tools/ci/`, ~7 minutes): run it before asking to commit, and report what it
-  printed. Without the local CI, `tools/verify.sh --remote` does the same. Both run
+  (clang-cl and cl) debug and release, and pass the regression tests. `tools/ci.py` runs all of
+  it on the working tree, uncommitted, on the local CI (`tools/ci/`, ~7 minutes): run it before
+  asking to commit, and report what it printed (a failed job's line gives its first
+  error). Without the local CI, `tools/verify.sh --remote` does the same. Both run
   `.github/workflows/build.yml` (GitHub runs only its Linux job on a push): a new build or
   configuration goes there.
 - **Warnings are errors** everywhere, and some only show in one configuration (plain `inline`
