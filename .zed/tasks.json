@@ -1,18 +1,10 @@
 // Project tasks configuration. See https://zed.dev/docs/tasks for documentation.
 //
 // Each task builds the app the open file is in (a folder in apps/), or the test app when the
-// open file is anywhere else: see app.sh. Fields left out take Zed's defaults.
+// open file is anywhere else: see app.sh. Uploads go through tools/board.py, which refuses a
+// board without ports in platformio_local.ini, flashes the working tree, leaves the build on the
+// board (--keep) and prints what it says for 30 s. Fields left out take Zed's defaults.
 [
-  {
-    "label": "Build Debug (open file's app)",
-    "command": "$ZED_WORKTREE_ROOT/platforms/macos/build.sh debug $($ZED_WORKTREE_ROOT/.zed/app.sh ${ZED_RELATIVE_DIR:.} --lldb debug)",
-    "save": "all",
-  },
-  {
-    "label": "Build Release (open file's app)",
-    "command": "$ZED_WORKTREE_ROOT/platforms/macos/build.sh release $($ZED_WORKTREE_ROOT/.zed/app.sh ${ZED_RELATIVE_DIR:.})",
-    "save": "all",
-  },
   {
     "label": "Run Debug (open file's app)",
     "command": "$ZED_WORKTREE_ROOT/platforms/macos/run.sh debug $($ZED_WORKTREE_ROOT/.zed/app.sh ${ZED_RELATIVE_DIR:.})",
@@ -24,48 +16,33 @@
     "save": "all",
   },
   {
-    "label": "ESP32 Build All (open file's app)",
-    "command": "cd $ZED_WORKTREE_ROOT && SR_APP=$(.zed/app.sh ${ZED_RELATIVE_DIR:.}) ~/.platformio/penv/bin/pio run",
+    "label": "Build Debug (open file's app)",
+    "command": "$ZED_WORKTREE_ROOT/platforms/macos/build.sh debug $($ZED_WORKTREE_ROOT/.zed/app.sh ${ZED_RELATIVE_DIR:.} --lldb debug)",
     "save": "all",
   },
   {
-    "label": "ESP32 Build T-Display-S3-AMOLED-V1 (open file's app)",
-    "command": "cd $ZED_WORKTREE_ROOT && SR_APP=$(.zed/app.sh ${ZED_RELATIVE_DIR:.}) ~/.platformio/penv/bin/pio run -e T-Display-S3-AMOLED-V1",
+    "label": "Build Release (open file's app)",
+    "command": "$ZED_WORKTREE_ROOT/platforms/macos/build.sh release $($ZED_WORKTREE_ROOT/.zed/app.sh ${ZED_RELATIVE_DIR:.})",
     "save": "all",
   },
   {
-    "label": "ESP32 Upload T-Display-S3-AMOLED-V1 (open file's app)",
-    "command": "cd $ZED_WORKTREE_ROOT && SR_APP=$(.zed/app.sh ${ZED_RELATIVE_DIR:.}) ~/.platformio/penv/bin/pio run -e T-Display-S3-AMOLED-V1 -t upload",
+    "label": "ESP32 Upload and read T-Display-S3-AMOLED-V1 (open file's app)",
+    "command": "cd $ZED_WORKTREE_ROOT && tools/board.py T-Display-S3-AMOLED-V1 --app $(.zed/app.sh ${ZED_RELATIVE_DIR:.}) --keep --seconds 30",
     "save": "all",
   },
   {
-    "label": "ESP32 Build T-Display-S3-AMOLED-touch (open file's app)",
-    "command": "cd $ZED_WORKTREE_ROOT && SR_APP=$(.zed/app.sh ${ZED_RELATIVE_DIR:.}) ~/.platformio/penv/bin/pio run -e T-Display-S3-AMOLED-touch",
+    "label": "ESP32 Upload and read T-Display-S3-AMOLED-touch (open file's app)",
+    "command": "cd $ZED_WORKTREE_ROOT && tools/board.py T-Display-S3-AMOLED-touch --app $(.zed/app.sh ${ZED_RELATIVE_DIR:.}) --keep --seconds 30",
     "save": "all",
   },
   {
-    "label": "ESP32 Upload T-Display-S3-AMOLED-touch (open file's app)",
-    "command": "cd $ZED_WORKTREE_ROOT && SR_APP=$(.zed/app.sh ${ZED_RELATIVE_DIR:.}) ~/.platformio/penv/bin/pio run -e T-Display-S3-AMOLED-touch -t upload",
+    "label": "ESP32 Upload and read Waveshare-S3-Touch-AMOLED-V1 (open file's app)",
+    "command": "cd $ZED_WORKTREE_ROOT && tools/board.py Waveshare-S3-Touch-AMOLED-V1 --app $(.zed/app.sh ${ZED_RELATIVE_DIR:.}) --keep --seconds 30",
     "save": "all",
   },
   {
-    "label": "ESP32 Build Waveshare-S3-Touch-AMOLED-V1 (open file's app)",
-    "command": "cd $ZED_WORKTREE_ROOT && SR_APP=$(.zed/app.sh ${ZED_RELATIVE_DIR:.}) ~/.platformio/penv/bin/pio run -e Waveshare-S3-Touch-AMOLED-V1",
-    "save": "all",
-  },
-  {
-    "label": "ESP32 Upload Waveshare-S3-Touch-AMOLED-V1 (open file's app)",
-    "command": "cd $ZED_WORKTREE_ROOT && SR_APP=$(.zed/app.sh ${ZED_RELATIVE_DIR:.}) ~/.platformio/penv/bin/pio run -e Waveshare-S3-Touch-AMOLED-V1 -t upload",
-    "save": "all",
-  },
-  {
-    "label": "ESP32 Build Waveshare-S3-Touch-AMOLED-V2 (open file's app)",
-    "command": "cd $ZED_WORKTREE_ROOT && SR_APP=$(.zed/app.sh ${ZED_RELATIVE_DIR:.}) ~/.platformio/penv/bin/pio run -e Waveshare-S3-Touch-AMOLED-V2",
-    "save": "all",
-  },
-  {
-    "label": "ESP32 Upload Waveshare-S3-Touch-AMOLED-V2 (open file's app)",
-    "command": "cd $ZED_WORKTREE_ROOT && SR_APP=$(.zed/app.sh ${ZED_RELATIVE_DIR:.}) ~/.platformio/penv/bin/pio run -e Waveshare-S3-Touch-AMOLED-V2 -t upload",
+    "label": "ESP32 Upload and read Waveshare-S3-Touch-AMOLED-V2 (open file's app)",
+    "command": "cd $ZED_WORKTREE_ROOT && tools/board.py Waveshare-S3-Touch-AMOLED-V2 --app $(.zed/app.sh ${ZED_RELATIVE_DIR:.}) --keep --seconds 30",
     "save": "all",
   },
 ]
