@@ -34,7 +34,7 @@ $(BUILD)/$(1)/%.o: %.c $(BUILD)/$(1)/flags
 	$$(CC) -std=gnu99 -c $$(FLAGS) -pthread $(APP) $$(SHARED) $$(DEFINES_$(1)) -MMD -MP -o $$@ $$<
 
 $(BUILD)/$(1)/check.o: check.cpp $(BUILD)/$(1)/flags
-	$$(CXX) -std=c++14 -c $$(FLAGS) -pthread $(APP) $$(SHARED) $$(DEFINES_$(1)) -MMD -MP -o $$@ $$<
+	$$(CXX) -std=c++20 -c $$(FLAGS) -pthread $(APP) $$(SHARED) $$(DEFINES_$(1)) -MMD -MP -o $$@ $$<
 
 $(BUILD)/$(1)/flags: FORCE
 	@mkdir -p $$(@D)

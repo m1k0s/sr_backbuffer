@@ -854,7 +854,7 @@ void test_3d_scene_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixe
     scene_add_placed(&metal_crate, scene_metal_crates, sizeof(scene_metal_crates) / sizeof(*scene_metal_crates));
     scene_add_placed(&bush, scene_bushes, sizeof(scene_bushes) / sizeof(*scene_bushes));
     scene_add_placed(&pillar, scene_pillars, sizeof(scene_pillars) / sizeof(*scene_pillars));
-    sr_3d_prepare_meshes(scene_triangles, backbuffer, z_buffer, &camera, &light, scene_instances, scene_instance_count, run);
+    sr_3d_prepare_meshes(scene_triangles, backbuffer, z_buffer, &camera, &light, scene_instances, scene_instance_count, .run = run);
 }
 
 void test_3d_scene_draw(sr_backbuffer_t* backbuffer, sr_run_parallel_t run)
@@ -862,12 +862,12 @@ void test_3d_scene_draw(sr_backbuffer_t* backbuffer, sr_run_parallel_t run)
     assert(backbuffer != NULL);
     if (scene_triangles != NULL)
     {
-        sr_3d_draw_triangle_list(scene_triangles, backbuffer, run);
+        sr_3d_draw_triangle_list(scene_triangles, backbuffer, .run = run);
     }
 }
 
 void test_3d_scene(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy)
 {
-    test_3d_scene_prepare(backbuffer, sina, cosa, ox, oy, 1, NULL);
-    test_3d_scene_draw(backbuffer, NULL);
+    test_3d_scene_prepare(backbuffer, sina, cosa, ox, oy, 1, &sr_run_serial);
+    test_3d_scene_draw(backbuffer, &sr_run_serial);
 }

@@ -117,9 +117,9 @@ resized arcs 0ac98849d9972574
 resized interpolation 0b5cca785a8f681e
 resized rect_multi_color bf44bcc182f8ff9d
 resized lines 42d27ac3e097fb91
-resized 3d a940e7afd28743bf
+resized 3d 6c34433e1b213fe1
 resized 3d_shading 106b4060c0907fb5
-resized 3d_materials daead6cdd2dca0cd
+resized 3d_materials 5a7b2703dcfc0d33
 resized image_scaling d90805616c351255
 resized aa_lines 9b5070e3ad94b39d
 resized scissor_overhang 0e6a61c91a74ffbd
@@ -127,7 +127,7 @@ resized text_overhang b303bcb28be36255
 resized large_gradients ff0eb9dcd2f3ffbd
 resized polygons 3739ca1935c1f2c0
 resized edge_cases f37d98bd5e787504
-resized 3d_edge_cases 73cc89cf60a3ccf6
+resized 3d_edge_cases 6644134c8916f951
 resized 3d_animation a893938013e4e5b4
 resized nuklear_strokes b48f605561c09bed
 resized nuklear_scissor 29df300489151ef5

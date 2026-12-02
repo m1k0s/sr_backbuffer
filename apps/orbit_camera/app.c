@@ -250,12 +250,12 @@ void app_frame(void)
     instances[1].model = model;
     sr_3d_z_buffer_clear(z_buffer);
     sr_3d_triangle_list_clear(triangles);
-    sr_3d_prepare_meshes(triangles, display->backbuffer, z_buffer, &camera, &light, instances, 2, &platform_run_parallel);
+    sr_3d_prepare_meshes(triangles, display->backbuffer, z_buffer, &camera, &light, instances, 2);
 
     sr_display_wait(display);
     sr_backbuffer_t* target_backbuffer = display->backbuffer;
     sr_clear(target_backbuffer, sr_pack_pixel(30, 34, 46));
-    sr_3d_draw_triangle_list(triangles, target_backbuffer, &platform_run_parallel);
+    sr_3d_draw_triangle_list(triangles, target_backbuffer);
     sr_draw_text(target_backbuffer, SR_CLIP_CHECKED_NONE, TEXT_LENGTH, text, (int16_t)text_x, (int16_t)text_y, 0, 0, font, SR_PIXEL_WHITE);
 
     // Send it to the screen: it can still be being sent when this returns.

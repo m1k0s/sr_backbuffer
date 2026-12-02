@@ -77,8 +77,8 @@ static void draw_text(const frame_t* f)
 
 static void draw_3d_scene_bands(const frame_t* f, uint16_t bands)
 {
-    test_3d_scene_prepare(f->bb, f->s, f->c, f->ox, f->oy, bands, bands == 1 ? NULL : &platform_run_parallel);
-    test_3d_scene_draw(f->bb, bands == 1 ? NULL : &platform_run_parallel);
+    test_3d_scene_prepare(f->bb, f->s, f->c, f->ox, f->oy, bands, bands == 1 ? &sr_run_serial : &platform_run_parallel);
+    test_3d_scene_draw(f->bb, bands == 1 ? &sr_run_serial : &platform_run_parallel);
 }
 
 static const scene_t scene_list[] =
@@ -718,6 +718,8 @@ static void library_checks(void)
         sr_3d_quaternion_rotation(&place.rotation, SR_INT32_TO_FIXED(30), 0, SR_FIXED_1, 0);
         sr_3d_transform_from_placement(&instances[i].model, &place);
     }
+    // On threads: C++ before C++20 can't name .run, so the target carries them.
+    target->run = &platform_run_parallel;
     for (int32_t allocation = 0;; ++allocation)
     {
         failing.countdown = INT32_MAX;
@@ -725,8 +727,8 @@ static void library_checks(void)
         sr_3d_triangle_list_t* list = sr_3d_triangle_list_create(f, 2);
         failing.countdown = allocation;
         sr_3d_z_buffer_clear(z_buffer);
-        sr_3d_prepare_meshes(list, target, z_buffer, &camera, &light, instances, 3, &platform_run_parallel);
-        sr_3d_draw_triangle_list(list, target, &platform_run_parallel);
+        sr_3d_prepare_meshes(list, target, z_buffer, &camera, &light, instances, 3);
+        sr_3d_draw_triangle_list(list, target);
         const bool failed = allocation_failed();
         sr_3d_triangle_list_destroy(list);
         if (failing.live != 0) { fail("sr_3d_prepare_meshes", allocation); }
@@ -849,6 +851,8 @@ int main(int argc, char** argv)
     for (size_t r = 0; r < sizeof(band_rows) / sizeof(*band_rows); ++r)
     {
         sr_display_t* banded = sr_display_create(536, 240, band_rows[r], a, NULL, &send, NULL, a);
+        // On threads: a mesh's pixels are the same on any (see sr_3d_draw_mesh_args_t::run).
+        banded->backbuffer->run = &platform_run_parallel;
         for (int32_t degrees = 0; degrees < 360; degrees += 45)
         {
             for (size_t p = 0; p < 3; ++p)
@@ -865,6 +869,8 @@ int main(int argc, char** argv)
     for (size_t r = 0; r < 2; ++r)
     {
         sr_display_t* resized = sr_display_create(536, 240, r == 0 ? 0 : 32, a, NULL, &send, NULL, a);
+        // The whole-frame one on threads, drawing its meshes straight away.
+        if (r == 0) { resized->backbuffer->run = &platform_run_parallel; }
         for (size_t k = 0; k < sizeof(sizes) / sizeof(*sizes); ++k)
         {
             sr_display_resize(resized, sizes[k][0], sizes[k][1]);

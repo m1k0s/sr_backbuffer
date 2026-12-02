@@ -983,10 +983,33 @@ typedef void (*sr_job_t)(void* data, uint32_t index);
 typedef void (*sr_run_parallel_t)(sr_job_t job, void* data, uint32_t count);
 
 /**
+ *  An sr_run_parallel_t that runs the jobs in turn on the calling thread, in index order.
+ *  @param job      the job.
+ *  @param data     the run's data.
+ *  @param count    how many times to run it.
+ */
+void sr_run_serial(sr_job_t job, void* data, uint32_t count);
+
+/**
  *  Marks a variable or parameter as unused on purpose, which silences the compiler's warning.
  *  It takes the address, as some compilers generate code for a cast of the value to void.
  */
 #define SR_UNUSED(var) ((void)&(var))
+
+/**
+ *  @def SR_ARGS
+ *  Makes a struct value from designated initialisers, as calls with optional arguments by name
+ *  build their last argument: a compound literal in C99, a braced initialiser in C++, which
+ *  takes the members in the order they are declared and needs C++20.
+ *  @code
+ *  SR_ARGS(sr_3d_draw_mesh_args_t){ .model = &model, .run = &sr_run_serial }
+ *  @endcode
+ */
+#ifdef __cplusplus
+#define SR_ARGS(type) type
+#else
+#define SR_ARGS(type) (type)
+#endif
 
 /**
  *  Measures text in a font, over as many lines as it has.
@@ -1054,6 +1077,8 @@ typedef struct
     uint16_t band_row_count;                ///< Internal: how many rows a band pixmap holds. 0 otherwise.
 
     sr_recorder_t* recorder;                ///< Internal: a banded display's recording. NULL otherwise.
+
+    sr_run_parallel_t run;                  ///< The threads that work drawn into it can share, such as sr_3d.h's meshes: set it once, as the platform makes its display. NULL, the default, for the calling thread alone. Last, so that backbuffers initialised by position (the generated fonts') leave it NULL.
 } sr_backbuffer_t;
 
 /**
@@ -2926,6 +2951,7 @@ sr_backbuffer_t* sr_bitmap_create(uint16_t w, uint16_t h, uint8_t* bitmap_data, 
     bitmap->band_row_count = 0;
     bitmap->recorder = NULL;
     bitmap->type = sr_backbuffer_type_bitmap;
+    bitmap->run = NULL;
     bitmap->allocator = allocator;
     bitmap->backbuffer_allocator = backbuffer_allocator;
 
@@ -2976,6 +3002,7 @@ static sr_backbuffer_t* sr_pixmap_create_band(uint16_t w, uint16_t h, uint16_t r
     pixmap->recorder = NULL;
     pixmap->type = sr_backbuffer_type_pixmap;
     pixmap->transparent = SR_PIXEL_MAGENTA; // default chroma key
+    pixmap->run = NULL;
     pixmap->allocator = allocator;
     pixmap->backbuffer_allocator = backbuffer_allocator;
 
@@ -3605,6 +3632,11 @@ static void sr_record_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint32
     }
 }
 
+void sr_run_serial(sr_job_t job, void* data, uint32_t count)
+{
+    for (uint32_t index = 0; index < count; ++index) { job(data, index); }
+}
+
 bool sr_draw_callback(sr_backbuffer_t* backbuffer, int16_t y0, int16_t y1, sr_draw_callback_t draw, const void* data, uint32_t size)
 {
     assert(backbuffer != NULL);
@@ -3686,6 +3718,7 @@ static sr_backbuffer_t* sr_recording_create(uint16_t w, uint16_t h, uint16_t ban
     recording->recorder = recorder;
     recording->type = (sr_backbuffer_type_t)((uint32_t)sr_backbuffer_type_pixmap | (uint32_t)sr_backbuffer_type_external);
     recording->transparent = SR_PIXEL_MAGENTA;
+    recording->run = NULL;
     recording->allocator = allocator;
     recording->backbuffer_allocator = allocator;
     sr_scissor_reset(recording);

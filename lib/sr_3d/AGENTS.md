@@ -18,6 +18,9 @@ Its Doxygen describes the pipeline. What a change can break:
 - The bounding-box cull (`sr_3d_culled`) and the rows recorded for it (`sr_3d_rows`) only
   reject what would draw nothing: any change to them must leave `regression.sh` unchanged.
 - Profiling builds prepare and draw on one thread: their counters aren't thread-safe.
+- A zero `.run` means the backbuffer's threads, not one thread: code that must stay on the
+  calling thread (the perf suite's serial timings, `check.cpp`'s `bands1` reference) passes
+  `sr_run_serial`.
 - The scanline layers that the variants call with constant flags are `SR_ALWAYS_INLINE_LARGE`,
   which cl doesn't force (its comment has the trade-off): a large function specialised by its
   callers takes it, not `SR_ALWAYS_INLINE`.

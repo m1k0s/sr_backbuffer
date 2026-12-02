@@ -128,5 +128,5 @@ void test_3d_edge_cases(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
         sr_3d_transform_scale(&model, SR_FIXED_1 / 5, SR_FIXED_1 / 5, SR_FIXED_1 / 5);
         sr_3d_prepare_mesh(list, backbuffer, z_buffer, &camera, &light, cube, NULL, &model);
     }
-    sr_3d_draw_triangle_list(list, backbuffer, NULL);
+    sr_3d_draw_triangle_list(list, backbuffer);
 }

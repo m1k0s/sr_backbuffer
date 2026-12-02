@@ -727,12 +727,12 @@ void app_frame(void)
     sr_backbuffer_t* backbuffer = display->backbuffer;
     sr_3d_z_buffer_clear(z_buffer);
     sr_3d_triangle_list_clear(triangles);
-    sr_3d_prepare_meshes(triangles, backbuffer, z_buffer, &camera, &light, instances, 2, &platform_run_parallel);
+    sr_3d_prepare_meshes(triangles, backbuffer, z_buffer, &camera, &light, instances, 2);
 
     sr_display_wait(display);
     backbuffer = display->backbuffer;
     sr_clear(backbuffer, sr_pack_pixel(30, 34, 46));
-    sr_3d_draw_triangle_list(triangles, backbuffer, &platform_run_parallel);
+    sr_3d_draw_triangle_list(triangles, backbuffer);
     draw_overlay(backbuffer, &pose);
     sr_display_present(display);
 }

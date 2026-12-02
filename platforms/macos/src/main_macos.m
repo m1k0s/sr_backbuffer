@@ -665,6 +665,8 @@ static sr_display_t* create_display(const app_config_t* config)
 
     sr_display_t* display = sr_display_create((uint16_t)width, (uint16_t)height, config->band_rows, config->allocator, &display_destroy, &display_send, NULL, config->allocator);
     assert(display != NULL);
+    // 3D drawn into the display shares its work between the pool's threads.
+    display->backbuffer->run = &platform_run_parallel;
     display->data.ptr = (__bridge_retained void*)view;
     display->rotation = config->rotation;
     app_display = display;

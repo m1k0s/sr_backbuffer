@@ -250,6 +250,6 @@ void test_3d_animation(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t 
     sr_3d_transform_translate(&instance.model, SR_INT32_TO_FIXED(4), SR_INT32_TO_FIXED(-3), 0);
     sr_3d_transform_rotate_x(&instance.model, tilt_s, tilt_c);
     sr_3d_transform_rotate_y(&instance.model, -sina, cosa);
-    sr_3d_prepare_meshes(list, backbuffer, z_buffer, &camera, &light, &instance, 1, NULL);
-    sr_3d_draw_triangle_list(list, backbuffer, NULL);
+    sr_3d_prepare_meshes(list, backbuffer, z_buffer, &camera, &light, &instance, 1);
+    sr_3d_draw_triangle_list(list, backbuffer);
 }

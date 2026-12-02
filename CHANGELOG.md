@@ -10,6 +10,15 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- Threads for 3D on the backbuffer: `sr_backbuffer_t::run`, set once by the platform (all four
+  set it), is what `sr_3d_draw_mesh()`, `sr_3d_prepare_meshes()` and `sr_3d_draw_triangle_list()`
+  share their work on. `sr_3d_draw_mesh()` on threads prepares a mesh as `sr_3d_prepare_meshes()`
+  does and draws each band's rows on them (`SR_3D_DRAW_MESH_BANDS`): `animation_viewer` drawing
+  with it on the Waveshare ESP32-S3-Touch-AMOLED-1.8 runs at 39-44 fps, as with a triangle list,
+  against 26-30 on one thread. `sr_run_serial()` runs jobs in turn on the calling thread.
+- Optional arguments by name (`SR_ARGS`): `sr_3d_draw_mesh()`,
+  `sr_3d_prepare_meshes()` and `sr_3d_draw_triangle_list()` are macros over `_with_args()`
+  functions whose last positional argument starts a struct of options, so far `.run`.
 - Drawing without a screen, documented in `sr_backbuffer.h` and the README: a pixmap of the
   caller's pixels, with `sr_pixmap_create()`, needs no display. Its `pitch` can be set to the
   pixels' stride, for a region of a larger buffer, checked by an assert as rows are drawn. The
@@ -45,6 +54,9 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- `sr_3d_prepare_meshes()` and `sr_3d_draw_triangle_list()` no longer take `run`: they use the
+  backbuffer's threads, or `.run = ...` by name; `.run = &sr_run_serial` for the calling thread,
+  where `NULL` was passed. In C++, calling them needs C++20.
 - `sr_3d_draw_mesh()` into a banded display's backbuffer transforms, lights and sets up a mesh
   once, as preparing a triangle list does, rather than again in every band it reaches. Only the
   z-buffer, materials and textures need to stay as they are until the frame is presented, not

@@ -381,7 +381,7 @@ static void perf_op_3d_clipped(sr_backbuffer_t* backbuffer, uint16_t i)
 }
 static void perf_op_3d_scene(sr_backbuffer_t* backbuffer, uint16_t i) { SR_UNUSED(i); test_3d_scene(backbuffer, perf_sina, perf_cosa, 0, 0); }
 // The part of test_3d_scene that draws nothing, which can overlap the last frame being sent.
-static void perf_op_3d_scene_prepare(sr_backbuffer_t* backbuffer, uint16_t i) { SR_UNUSED(i); test_3d_scene_prepare(backbuffer, perf_sina, perf_cosa, 0, 0, 1, NULL); }
+static void perf_op_3d_scene_prepare(sr_backbuffer_t* backbuffer, uint16_t i) { SR_UNUSED(i); test_3d_scene_prepare(backbuffer, perf_sina, perf_cosa, 0, 0, 1, &sr_run_serial); }
 
 static sr_3d_z_buffer_t* perf_z_buffer;
 
@@ -685,7 +685,7 @@ static void perf_op_present_overlapped(sr_backbuffer_t* backbuffer, uint16_t i)
 {
     SR_UNUSED(i);
     sr_display_present(perf_display);
-    test_3d_scene_prepare(backbuffer, perf_sina, perf_cosa, 0, 0, 1, NULL);
+    test_3d_scene_prepare(backbuffer, perf_sina, perf_cosa, 0, 0, 1, &sr_run_serial);
     sr_display_wait(perf_display);
 }
 
@@ -694,7 +694,7 @@ static void perf_op_present_overlapped(sr_backbuffer_t* backbuffer, uint16_t i)
 // For the ops below: the bands test_3d_scene is drawn in and the jobs' runner (NULL: in turn,
 // on this thread).
 static uint16_t perf_bands = 1;
-static sr_run_parallel_t perf_run_parallel = NULL;
+static sr_run_parallel_t perf_run_parallel = &sr_run_serial;
 
 static void perf_op_present_overlapped_threads(sr_backbuffer_t* backbuffer, uint16_t i)
 {
@@ -736,7 +736,7 @@ static void perf_3d_scene_frames(sr_backbuffer_t* backbuffer)
     perf_run(backbuffer, "frame test_3d_scene, presented, on all threads", &perf_op_frame_3d_scene, 1);
     sr_display_wait(perf_display);
     perf_bands = 1;
-    perf_run_parallel = NULL;
+    perf_run_parallel = &sr_run_serial;
 }
 
 // test_3d_scene drawn in bands on all the platform's threads, with a few band counts, then
@@ -768,7 +768,7 @@ static void perf_3d_scene_threads(sr_backbuffer_t* backbuffer)
 static sr_3d_mesh_instance_t* perf_crates;
 static sr_3d_triangle_list_t* perf_crates_triangles;          // One band, for one thread.
 static sr_3d_triangle_list_t* perf_crates_triangles_threads;  // Two bands for each thread.
-static sr_run_parallel_t perf_crates_run = NULL;
+static sr_run_parallel_t perf_crates_run = &sr_run_serial;
 
 static bool perf_crates_initialize(sr_backbuffer_t* backbuffer)
 {
@@ -796,9 +796,9 @@ static bool perf_crates_initialize(sr_backbuffer_t* backbuffer)
 static void perf_op_crates_prepare(sr_backbuffer_t* backbuffer, uint16_t i)
 {
     SR_UNUSED(i);
-    sr_3d_triangle_list_t* list = perf_crates_run != NULL ? perf_crates_triangles_threads : perf_crates_triangles;
+    sr_3d_triangle_list_t* list = perf_crates_run != &sr_run_serial ? perf_crates_triangles_threads : perf_crates_triangles;
     sr_3d_triangle_list_clear(list);
-    sr_3d_prepare_meshes(list, backbuffer, perf_z_buffer, &perf_grid_camera, &perf_grid_light, perf_crates, PERF_CRATES * PERF_CRATES, perf_crates_run);
+    sr_3d_prepare_meshes(list, backbuffer, perf_z_buffer, &perf_grid_camera, &perf_grid_light, perf_crates, PERF_CRATES * PERF_CRATES, .run = perf_crates_run);
 }
 
 static void perf_op_crates(sr_backbuffer_t* backbuffer, uint16_t i)
@@ -806,20 +806,20 @@ static void perf_op_crates(sr_backbuffer_t* backbuffer, uint16_t i)
     sr_clear(backbuffer, SR_PIXEL_BLACK);
     sr_3d_z_buffer_clear(perf_z_buffer);
     perf_op_crates_prepare(backbuffer, i);
-    sr_3d_draw_triangle_list(perf_crates_run != NULL ? perf_crates_triangles_threads : perf_crates_triangles, backbuffer, perf_crates_run);
+    sr_3d_draw_triangle_list(perf_crates_run != &sr_run_serial ? perf_crates_triangles_threads : perf_crates_triangles, backbuffer, .run = perf_crates_run);
 }
 
 static void perf_crates_suite(sr_backbuffer_t* backbuffer)
 {
     if (perf_z_buffer == NULL || !perf_grid_initialize(backbuffer) || !perf_crates_initialize(backbuffer)) { return; }
-    perf_crates_run = NULL;
+    perf_crates_run = &sr_run_serial;
     perf_run(backbuffer, "scene crates 64", &perf_op_crates, 1);
     perf_run(backbuffer, "scene crates 64 prepare", &perf_op_crates_prepare, 1);
     perf_3d_breakdown(backbuffer, "crates 64", &perf_op_crates);
     perf_crates_run = &platform_run_parallel;
     perf_run(backbuffer, "scene crates 64, on all threads", &perf_op_crates, 1);
     perf_run(backbuffer, "scene crates 64 prepare, on all threads", &perf_op_crates_prepare, 1);
-    perf_crates_run = NULL;
+    perf_crates_run = &sr_run_serial;
 }
 
 // test_3d_teapot, one big lit mesh, averaged over its animation: each call draws one of
@@ -828,7 +828,7 @@ static void perf_crates_suite(sr_backbuffer_t* backbuffer)
 #define PERF_TEAPOT_POSES 24
 static bool perf_teapot_half;
 static uint16_t perf_teapot_bands = 1;
-static sr_run_parallel_t perf_teapot_run = NULL;
+static sr_run_parallel_t perf_teapot_run = &sr_run_serial;
 
 static uint32_t perf_teapot_ms(uint16_t i)
 {
@@ -866,7 +866,7 @@ static void perf_teapot(sr_backbuffer_t* backbuffer)
         const char* size = half ? "half 240x160" : "full 480x320";
 
         perf_teapot_bands = 1;
-        perf_teapot_run = NULL;
+        perf_teapot_run = &sr_run_serial;
         snprintf(name, sizeof(name), "scene test_3d_teapot %s", size);
         perf_run(backbuffer, name, &perf_op_teapot, PERF_TEAPOT_POSES);
         snprintf(name, sizeof(name), "scene test_3d_teapot %s prepare", size);
@@ -889,7 +889,7 @@ static void perf_teapot(sr_backbuffer_t* backbuffer)
         sr_display_wait(perf_display);
     }
     perf_teapot_bands = 1;
-    perf_teapot_run = NULL;
+    perf_teapot_run = &sr_run_serial;
 }
 
 // test_3d_shading: all three teapots, then each alone (centred, on the same geometry), so
@@ -898,7 +898,7 @@ static void perf_teapot(sr_backbuffer_t* backbuffer)
 #define PERF_SHADING_ANGLES 24
 static uint32_t perf_shading_teapots = TEST_3D_SHADING_ALL;
 static uint16_t perf_shading_bands = 1;
-static sr_run_parallel_t perf_shading_run = NULL;
+static sr_run_parallel_t perf_shading_run = &sr_run_serial;
 
 static void perf_shading_prepare(sr_backbuffer_t* backbuffer, uint16_t i)
 {
@@ -937,7 +937,7 @@ static void perf_shading(sr_backbuffer_t* backbuffer)
     };
     char name[80];
     perf_shading_bands = 1;
-    perf_shading_run = NULL;
+    perf_shading_run = &sr_run_serial;
     for (size_t k = 0; k < sizeof(sets) / sizeof(sets[0]); ++k)
     {
         perf_shading_teapots = sets[k].teapots;
@@ -958,7 +958,7 @@ static void perf_shading(sr_backbuffer_t* backbuffer)
     perf_run(backbuffer, "frame test_3d_shading all, presented, on all threads", &perf_op_frame_shading, PERF_SHADING_ANGLES);
     sr_display_wait(perf_display);
     perf_shading_bands = 1;
-    perf_shading_run = NULL;
+    perf_shading_run = &sr_run_serial;
 }
 
 // Nuklear: the demo (the examples demo.c is built with on this platform) in the app's colours,

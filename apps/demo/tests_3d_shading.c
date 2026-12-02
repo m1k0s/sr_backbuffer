@@ -152,7 +152,7 @@ void test_3d_shading_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fi
     }
     // Prepared and drawn as a list, which a banded display draws a band at a time (where
     // sr_3d_draw_mesh would render each mesh again in every band).
-    sr_3d_prepare_meshes(shading_triangles, backbuffer, shading_z_buffer, camera, &light, instances, count, run);
+    sr_3d_prepare_meshes(shading_triangles, backbuffer, shading_z_buffer, camera, &light, instances, count, .run = run);
 }
 
 void test_3d_shading_draw(sr_backbuffer_t* backbuffer, sr_run_parallel_t run)
@@ -166,11 +166,11 @@ void test_3d_shading_draw(sr_backbuffer_t* backbuffer, sr_run_parallel_t run)
     // The background, every pixel of the scissor (a banded display keeps none).
     sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, backbuffer->scissor_x0, backbuffer->scissor_y0,
         (int16_t)(backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1), (int16_t)(backbuffer->scissor_y1 - backbuffer->scissor_y0 + 1), sr_pack_pixel(24, 32, 48));
-    sr_3d_draw_triangle_list(shading_triangles, backbuffer, run);
+    sr_3d_draw_triangle_list(shading_triangles, backbuffer, .run = run);
 }
 
 void test_3d_shading(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy)
 {
-    test_3d_shading_prepare(backbuffer, sina, cosa, ox, oy, TEST_3D_SHADING_ALL, 1, NULL);
-    test_3d_shading_draw(backbuffer, NULL);
+    test_3d_shading_prepare(backbuffer, sina, cosa, ox, oy, TEST_3D_SHADING_ALL, 1, &sr_run_serial);
+    test_3d_shading_draw(backbuffer, &sr_run_serial);
 }

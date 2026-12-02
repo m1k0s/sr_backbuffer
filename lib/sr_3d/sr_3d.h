@@ -183,6 +183,15 @@ extern "C" {
 #endif
 
 /**
+ *  How many bands sr_3d_draw_mesh() splits each display band's rows into to draw a mesh on
+ *  threads, 4 by default: twice the threads of a two-core ESP32, which evens out the load as
+ *  rows don't cost the same. A triangle that crosses bands sets its edges up in each.
+ */
+#ifndef SR_3D_DRAW_MESH_BANDS
+#define SR_3D_DRAW_MESH_BANDS 4
+#endif
+
+/**
  *  How much of a mesh sr_3d_prepare_meshes() gives a thread, 256 by default. A mesh that costs at
  *  least twice this, counting its positions and its strips' vertices, is split into parts of
  *  about this cost, up to SR_3D_SPLIT_PARTS of them, which threads prepare at the same time. 0
@@ -1012,6 +1021,16 @@ bool sr_3d_animator_passed(const sr_3d_animator_t* animator, sr_fixed_t time);
 bool sr_3d_animator_finished(const sr_3d_animator_t* animator);
 
 /**
+ *  sr_3d_draw_mesh()'s last argument and the optional ones after it, given by name. Those left out
+ *  are zero, which means their defaults.
+ */
+typedef struct
+{
+    const sr_3d_transform_t* model; ///< The mesh's model transform, from model space to world space: sr_3d_draw_mesh()'s last positional argument.
+    sr_run_parallel_t run;          ///< The threads to prepare and draw the mesh on: 0 for the backbuffer's (sr_backbuffer_t::run), or sr_run_serial for the calling thread alone.
+} sr_3d_draw_mesh_args_t;
+
+/**
  *  Draws a mesh placed in the world by a model transform, as the camera sees it: culled, lit,
  *  clipped, depth tested and textured as its materials say.
  *  - A mesh whose bounding box is wholly behind the near plane or beyond a side of the scissor
@@ -1032,7 +1051,10 @@ bool sr_3d_animator_finished(const sr_3d_animator_t* animator);
  *    in memory of its own, allocated through the first such backbuffer's allocator, grown to
  *    the most a frame has drawn and never freed. If it can't grow, the mesh is recorded as it
  *    is and transformed again in each band its bounding box reaches, so the mesh must then stay
- *    as it is too. Triangle lists also prepare and draw on several threads.
+ *    as it is too.
+ *  - With threads (sr_3d_draw_mesh_args_t::run, or the backbuffer's), it prepares the mesh as
+ *    sr_3d_prepare_meshes() does, splitting a big one between them, and draws its rows on them,
+ *    a share of each band each. The pixels are the same with any threads.
  *  @param backbuffer   the target: a pixmap, or a banded display's backbuffer.
  *  @param z_buffer     the z-buffer (sr_3d_z_buffer_t), the backbuffer's size.
  *  @param camera       the camera (sr_3d_camera_t), placed in the world by its transform.
@@ -1040,10 +1062,23 @@ bool sr_3d_animator_finished(const sr_3d_animator_t* animator);
  *  @param mesh         the mesh (sr_3d_mesh_t).
  *  @param pose         an animated mesh's pose (sr_3d_pose_t), the blend of key frames to draw;
  *                      or NULL for its first frame, and for a mesh that isn't animated.
- *  @param model        the mesh's model transform, from model space to world space.
+ *  @param args         the mesh's model transform and the optional arguments
+ *                      (sr_3d_draw_mesh_args_t).
  *  @see sr_3d_prepare_mesh() and sr_3d_draw_triangle_list(), which split the work in two.
  */
-void sr_3d_draw_mesh(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model);
+void sr_3d_draw_mesh_with_args(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, sr_3d_draw_mesh_args_t args);
+
+/**
+ *  Draws a mesh: sr_3d_draw_mesh_with_args() with the model transform last, then any optional
+ *  arguments by name (sr_3d_draw_mesh_args_t). In C++, which needs C++20, they go in the order
+ *  they are declared.
+ *  @code
+ *  sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, mesh, &pose, &model);
+ *  sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, mesh, &pose, &model, .run = &sr_run_serial);
+ *  @endcode
+ */
+#define sr_3d_draw_mesh(backbuffer, z_buffer, camera, light, mesh, pose, ...) \
+    sr_3d_draw_mesh_with_args(backbuffer, z_buffer, camera, light, mesh, pose, SR_ARGS(sr_3d_draw_mesh_args_t){ .model = __VA_ARGS__ })
 
 /**
  *  Triangles ready to draw, for doing sr_3d_draw_mesh()'s work in two steps, as a GPU splits its
@@ -1131,38 +1166,80 @@ typedef struct
 } sr_3d_mesh_instance_t;
 
 /**
+ *  sr_3d_prepare_meshes()'s last argument and the optional ones after it, given by name. Those left
+ *  out are zero, which means their defaults.
+ */
+typedef struct
+{
+    uint32_t count;                 ///< How many instances there are: sr_3d_prepare_meshes()'s last positional argument.
+    sr_run_parallel_t run;          ///< The threads to prepare on: 0 for the backbuffer's (sr_backbuffer_t::run), or sr_run_serial for the calling thread alone.
+} sr_3d_prepare_meshes_args_t;
+
+/**
  *  Prepares meshes as sr_3d_prepare_mesh() would one after another, but at the same time on the
- *  threads run has. Each mesh goes into a segment of the list of its own, so they are drawn in the
- *  order given. A big mesh (SR_3D_SPLIT_COST) is split into parts prepared at the same time, so
- *  that one mesh doesn't keep one thread busy while the others wait; its triangles end up the same
- *  and in the same order. Profiling builds prepare on the calling thread.
+ *  backbuffer's threads (sr_backbuffer_t::run) or those given. Each mesh goes into a segment of the
+ *  list of its own, so they are drawn in the order given. A big mesh (SR_3D_SPLIT_COST) is split
+ *  into parts prepared at the same time, so that one mesh doesn't keep one thread busy while the
+ *  others wait; its triangles end up the same and in the same order. Profiling builds prepare on
+ *  the calling thread.
  *  @param list         the list to add to.
- *  @param backbuffer   the target: only its scissor and allocator are used here.
+ *  @param backbuffer   the target: only its scissor, allocator and threads are used here.
  *  @param z_buffer     the z-buffer (sr_3d_z_buffer_t) the triangles will be depth tested against.
  *  @param camera       the camera (sr_3d_camera_t), placed in the world by its transform.
  *  @param light        the light (sr_3d_light_t), placed in the world by its transform.
  *  @param instances    the meshes, their model transforms and poses, in the order to draw them.
- *  @param count        how many instances there are.
- *  @param run          runs the jobs, on several threads if it has them; or NULL for the calling
- *                      thread.
+ *  @param args         how many instances there are and the optional arguments
+ *                      (sr_3d_prepare_meshes_args_t).
  */
-void sr_3d_prepare_meshes(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_instance_t* instances, uint32_t count, sr_run_parallel_t run);
+void sr_3d_prepare_meshes_with_args(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_instance_t* instances, sr_3d_prepare_meshes_args_t args);
+
+/**
+ *  Prepares meshes: sr_3d_prepare_meshes_with_args() with the count last, then any optional
+ *  arguments by name (sr_3d_prepare_meshes_args_t).
+ *  @code
+ *  sr_3d_prepare_meshes(list, backbuffer, z_buffer, &camera, &light, instances, count);
+ *  sr_3d_prepare_meshes(list, backbuffer, z_buffer, &camera, &light, instances, count, .run = &sr_run_serial);
+ *  @endcode
+ */
+#define sr_3d_prepare_meshes(list, backbuffer, z_buffer, camera, light, instances, ...) \
+    sr_3d_prepare_meshes_with_args(list, backbuffer, z_buffer, camera, light, instances, SR_ARGS(sr_3d_prepare_meshes_args_t){ .count = __VA_ARGS__ })
+
+/**
+ *  sr_3d_draw_triangle_list()'s last argument and the optional ones after it, given by name. Those
+ *  left out are zero, which means their defaults.
+ */
+typedef struct
+{
+    sr_backbuffer_t* backbuffer;    ///< The target: sr_3d_draw_triangle_list()'s last positional argument.
+    sr_run_parallel_t run;          ///< The threads to draw the bands on: 0 for the backbuffer's (sr_backbuffer_t::run), or sr_run_serial for the calling thread alone.
+} sr_3d_draw_triangle_list_args_t;
 
 /**
  *  Draws a triangle list's triangles in the order they were prepared, with the pixels
  *  sr_3d_draw_mesh() would have drawn, then empties the list. Its bands are drawn at the same time
- *  through run, or in turn on the calling thread. Profiling builds draw on the calling thread.
+ *  on the backbuffer's threads (sr_backbuffer_t::run) or those given, or in turn on the calling
+ *  thread. Profiling builds draw on the calling thread.
  *
  *  Into a banded display's backbuffer, the drawing is recorded and happens when the frame is
  *  presented: into each display band, the list's bands within it. The list is emptied once its
  *  last row has been drawn. Until then it must not be prepared into or drawn again and the
  *  z-buffer, the materials and their textures must stay as they are.
  *  @param list         the list.
- *  @param backbuffer   the target the list was prepared for, with the same scissor.
- *  @param run          runs the bands, on several threads if it has them; or NULL for the calling
- *                      thread.
+ *  @param args         the target the list was prepared for, with the same scissor, and the
+ *                      optional arguments (sr_3d_draw_triangle_list_args_t).
  */
-void sr_3d_draw_triangle_list(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_run_parallel_t run);
+void sr_3d_draw_triangle_list_with_args(sr_3d_triangle_list_t* list, sr_3d_draw_triangle_list_args_t args);
+
+/**
+ *  Draws a triangle list: sr_3d_draw_triangle_list_with_args() with the backbuffer last, then any
+ *  optional arguments by name (sr_3d_draw_triangle_list_args_t).
+ *  @code
+ *  sr_3d_draw_triangle_list(list, backbuffer);
+ *  sr_3d_draw_triangle_list(list, backbuffer, .run = &sr_run_serial);
+ *  @endcode
+ */
+#define sr_3d_draw_triangle_list(list, ...) \
+    sr_3d_draw_triangle_list_with_args(list, SR_ARGS(sr_3d_draw_triangle_list_args_t){ .backbuffer = __VA_ARGS__ })
 
 #if SR_3D_PROFILE
 /**
@@ -4016,11 +4093,21 @@ static void sr_3d_triangle_list_draw_recorded(sr_backbuffer_t* backbuffer, const
     }
 }
 
-void sr_3d_draw_triangle_list(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_run_parallel_t run)
+// The threads a call runs on: those it was given, or else the backbuffer's, or NULL for the
+// calling thread alone (sr_run_serial, or none).
+static sr_run_parallel_t sr_3d_run(const sr_backbuffer_t* backbuffer, sr_run_parallel_t run)
 {
+    if (run == NULL) { run = backbuffer->run; }
+    return run == &sr_run_serial ? NULL : run;
+}
+
+void sr_3d_draw_triangle_list_with_args(sr_3d_triangle_list_t* list, sr_3d_draw_triangle_list_args_t args)
+{
+    sr_backbuffer_t* backbuffer = args.backbuffer;
     assert(list != NULL);
     assert(backbuffer != NULL);
     assert(!list->recorded);
+    const sr_run_parallel_t run = sr_3d_run(backbuffer, args.run);
 
     if (sr_backbuffer_is_recording(backbuffer))
     {
@@ -5412,7 +5499,7 @@ static void sr_3d_draw_mesh_recorded(sr_backbuffer_t* backbuffer, const void* da
     sr_3d_draw_mesh_to(backbuffer, recorded->z_buffer, &recorded->camera, &recorded->light, recorded->mesh, &recorded->pose, &recorded->model);
 }
 
-static void sr_3d_prepare_mesh_to(const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model);
+static void sr_3d_prepare_meshes_run(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_instance_t* instances, uint32_t count, sr_run_parallel_t run);
 
 // The triangle list sr_3d_draw_mesh prepares meshes into for a backbuffer that records, one
 // segment each, so that the bands it is replayed in draw them without each doing the geometry
@@ -5426,7 +5513,9 @@ static uint32_t sr_3d_draw_mesh_pending;
 // sr_3d_draw_mesh into a backbuffer that records, by way of its list: what it records.
 typedef struct
 {
-    uint32_t segment;                   // The mesh's segment of sr_3d_draw_mesh_list.
+    uint32_t first_segment;             // The mesh's segments of sr_3d_draw_mesh_list (more than one when it was split): from first_segment to before end_segment.
+    uint32_t end_segment;
+    sr_run_parallel_t run;              // The threads to draw its bands on, or NULL.
     int16_t last_row;                   // The last row it draws in.
 } sr_3d_draw_mesh_prepared_t;
 
@@ -5437,18 +5526,19 @@ static void sr_3d_draw_mesh_prepared(sr_backbuffer_t* backbuffer, const void* da
 {
     const sr_3d_draw_mesh_prepared_t* prepared = (const sr_3d_draw_mesh_prepared_t*)data;
     sr_3d_triangle_list_t* list = sr_3d_draw_mesh_list;
-    assert(list != NULL && prepared->segment < list->segment_count && sr_3d_draw_mesh_pending > 0);
-    sr_3d_triangle_list_draw_rows(list, backbuffer, prepared->segment, prepared->segment + 1, NULL);
+    assert(list != NULL && prepared->end_segment <= list->segment_count && sr_3d_draw_mesh_pending > 0);
+    sr_3d_triangle_list_draw_rows(list, backbuffer, prepared->first_segment, prepared->end_segment, prepared->run);
     if (backbuffer->scissor_y1 >= prepared->last_row && --sr_3d_draw_mesh_pending == 0)
     {
         sr_3d_triangle_list_clear(list);
     }
 }
 
-// Prepares a mesh into sr_3d_draw_mesh_list and records the drawing of its triangles, in the
-// rows they reach. Returns false, having recorded nothing, if the list has no room for it:
-// the mesh is then recorded as it is.
-static bool sr_3d_draw_mesh_prepare(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model)
+// Prepares a mesh into sr_3d_draw_mesh_list on run's threads (or the calling one, run NULL), then
+// draws its triangles on them, or into a backbuffer that records, records drawing them in the
+// rows they reach. Returns false, having drawn and recorded nothing, if the list has no room for
+// it: the mesh is then drawn as it is.
+static bool sr_3d_draw_mesh_prepare(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, sr_run_parallel_t run)
 {
     if (sr_3d_draw_mesh_list == NULL)
     {
@@ -5460,35 +5550,63 @@ static bool sr_3d_draw_mesh_prepare(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_
     // Nothing recorded is still to be drawn, so what the list holds is done with: segments of
     // meshes that drew nothing, or of earlier frames.
     if (sr_3d_draw_mesh_pending == 0) { sr_3d_triangle_list_clear(list); }
+    // A list being started is banded for the threads it has, if any; a mesh drawn on other
+    // threads after it draws in its bands all the same.
+    if (list->segment_count == 0) { list->bands = run != NULL ? SR_3D_DRAW_MESH_BANDS : 1; }
     // The list is banded over the rows of the backbuffer it was started with. Another banded
     // display's of another size, while this one's are still to be drawn, records its meshes
     // as they are.
     if (list->segment_count > 0 && (list->band_rows != (int16_t)backbuffer->height || list->region_rows != (int16_t)sr_backbuffer_band_rows(backbuffer))) { return false; }
-    sr_3d_triangle_list_segment_t* segment = sr_3d_triangle_list_add_segments(list, backbuffer, 1);
-    if (segment == NULL) { return false; }
-    const uint32_t index = list->segment_count - 1u;
-    sr_3d_prepare_mesh_to(list, segment, backbuffer, z_buffer, camera, light, mesh, pose, model);
-    if (segment->size == 0) { return true; }
+    // One instance, which a big mesh on threads splits into parts, each a segment of its own.
+    sr_3d_mesh_instance_t instance;
+    instance.mesh = mesh;
+    instance.model = *model;
+    // A NULL pose is the first frame, as a zeroed one is.
+    memset(&instance.pose, 0, sizeof(instance.pose));
+    if (pose != NULL) { instance.pose = *pose; }
+    const uint32_t first_segment = list->segment_count;
+    sr_3d_prepare_meshes_run(list, backbuffer, z_buffer, camera, light, &instance, 1, run);
+    const uint32_t end_segment = list->segment_count;
+    if (end_segment == first_segment) { return false; }
 
-    // The rows of the bands its triangles are in, within the scissor.
-    int32_t top = backbuffer->scissor_y0;
-    int32_t bottom = backbuffer->scissor_y1;
-    if (segment->entry_count > 0)
+    // The rows of the bands its triangles are in, within the scissor: none if it has none, every
+    // one if a segment's aren't filed under bands (a list of one band).
+    bool drawn = false;
+    bool every = false;
+    uint32_t first = UINT32_MAX;
+    uint32_t last = 0;
+    for (uint32_t s = first_segment; s < end_segment; ++s)
     {
-        uint32_t first = segment->entries[0].first;
-        uint32_t last = segment->entries[0].last;
-        for (size_t i = 1; i < segment->entry_count; ++i)
+        const sr_3d_triangle_list_segment_t* segment = &list->segments[s];
+        if (segment->size == 0) { continue; }
+        drawn = true;
+        if (segment->entry_count == 0) { every = true; }
+        for (size_t i = 0; i < segment->entry_count; ++i)
         {
             if (segment->entries[i].first < first) { first = segment->entries[i].first; }
             if (segment->entries[i].last > last) { last = segment->entries[i].last; }
         }
+    }
+    if (!drawn) { return true; }
+    int32_t top = backbuffer->scissor_y0;
+    int32_t bottom = backbuffer->scissor_y1;
+    if (!every)
+    {
         const int32_t band_top = sr_3d_triangle_list_band_top(list, first);
         const int32_t band_bottom = sr_3d_triangle_list_band_top(list, last + 1u) - 1;
         if (band_top > top) { top = band_top; }
         if (band_bottom < bottom) { bottom = band_bottom; }
     }
     if (top > bottom) { return true; }
-    const sr_3d_draw_mesh_prepared_t prepared = { index, (int16_t)bottom };
+
+    if (!sr_backbuffer_is_recording(backbuffer))
+    {
+        // Drawn now, then let go of unless a recording still has some of the list to draw.
+        sr_3d_triangle_list_draw_rows(list, backbuffer, first_segment, end_segment, run);
+        if (sr_3d_draw_mesh_pending == 0) { sr_3d_triangle_list_clear(list); }
+        return true;
+    }
+    const sr_3d_draw_mesh_prepared_t prepared = { first_segment, end_segment, run, (int16_t)bottom };
     if (sr_draw_callback(backbuffer, (int16_t)top, (int16_t)bottom, &sr_3d_draw_mesh_prepared, &prepared, sizeof(prepared))) { ++sr_3d_draw_mesh_pending; }
     return true;
 }
@@ -5509,17 +5627,28 @@ static bool sr_3d_draw_mesh_prepare(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_
 // one outside, whichever triangle the edge is in, so triangles that share an edge still share the
 // clipped edge exactly. Inside the guard band, triangles are clipped to the scissor a row at a time
 // as they are rasterised, which moves no vertex.
-void sr_3d_draw_mesh(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model)
+void sr_3d_draw_mesh_with_args(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, sr_3d_draw_mesh_args_t args)
 {
     assert(backbuffer != NULL);
+    assert(args.model != NULL);
+    const sr_3d_transform_t* model = args.model;
+    sr_run_parallel_t run = sr_3d_run(backbuffer, args.run);
+#if SR_3D_PROFILE || SR_3D_PROFILE_COUNTERS
+    // The profiler's counts aren't safe to update from several threads, and its stages time
+    // drawing straight away.
+    run = NULL;
+#endif
+#if !(SR_3D_DEBUG_STRIPS || SR_3D_DEBUG_VERTICES || SR_3D_DEBUG_CLIP)
+    // Prepared once for every band, or for several threads, unless the list has no room. The
+    // debug overlays are drawn by sr_3d_draw_mesh_to, so their builds draw the mesh as it is.
+    if (sr_backbuffer_is_recording(backbuffer) || run != NULL)
+    {
+        if (sr_scissor_is_empty(backbuffer)) { return; }
+        if (sr_3d_draw_mesh_prepare(backbuffer, z_buffer, camera, light, mesh, pose, model, run)) { return; }
+    }
+#endif
     if (sr_backbuffer_is_recording(backbuffer))
     {
-#if !(SR_3D_DEBUG_STRIPS || SR_3D_DEBUG_VERTICES || SR_3D_DEBUG_CLIP)
-        // Prepared once for every band, unless the list has no room. The debug overlays are
-        // drawn by sr_3d_draw_mesh_to, so their builds record the mesh as it is.
-        if (sr_scissor_is_empty(backbuffer)) { return; }
-        if (sr_3d_draw_mesh_prepare(backbuffer, z_buffer, camera, light, mesh, pose, model)) { return; }
-#endif
         sr_3d_draw_mesh_recorded_t recorded;
         recorded.z_buffer = z_buffer;
         recorded.camera = *camera;
@@ -5691,7 +5820,8 @@ static void sr_3d_prepare_meshes_job(void* data, uint32_t job)
     }
 }
 
-void sr_3d_prepare_meshes(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_instance_t* instances, uint32_t count, sr_run_parallel_t run)
+// sr_3d_prepare_meshes on run's threads, or the calling thread's alone (run NULL).
+static void sr_3d_prepare_meshes_run(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_instance_t* instances, uint32_t count, sr_run_parallel_t run)
 {
     assert(list != NULL);
     assert(instances != NULL || count == 0);
@@ -5846,6 +5976,12 @@ void sr_3d_prepare_meshes(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuff
     }
 
     run(&sr_3d_prepare_meshes_job, &prepare, jobs);
+}
+
+void sr_3d_prepare_meshes_with_args(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_instance_t* instances, sr_3d_prepare_meshes_args_t args)
+{
+    assert(backbuffer != NULL);
+    sr_3d_prepare_meshes_run(list, backbuffer, z_buffer, camera, light, instances, args.count, sr_3d_run(backbuffer, args.run));
 }
 
 #if defined(_MSC_VER) && !defined(__clang__)

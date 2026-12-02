@@ -209,7 +209,7 @@ void test_3d_teapot_prepare(sr_backbuffer_t* backbuffer, uint32_t ms, const sr_3
 
     teapot_save_scissor(backbuffer);
     teapot_scissor(backbuffer);
-    sr_3d_prepare_meshes(teapot_triangles, backbuffer, teapot_z_buffer, &teapot_camera, &light, &instance, 1, run);
+    sr_3d_prepare_meshes(teapot_triangles, backbuffer, teapot_z_buffer, &teapot_camera, &light, &instance, 1, .run = run);
     teapot_restore_scissor(backbuffer);
 }
 
@@ -239,12 +239,12 @@ void test_3d_teapot_draw(sr_backbuffer_t* backbuffer, sr_run_parallel_t run)
         sr_fill_rect_multi_color(backbuffer, SR_CLIP_CHECKED_NONE, teapot_viewport[0], teapot_viewport[1], teapot_viewport[2], teapot_viewport[3], top, top, bottom, bottom);
     }
 
-    sr_3d_draw_triangle_list(teapot_triangles, backbuffer, run);
+    sr_3d_draw_triangle_list(teapot_triangles, backbuffer, .run = run);
     teapot_restore_scissor(backbuffer);
 }
 
 void test_3d_teapot(sr_backbuffer_t* backbuffer, uint32_t ms, const sr_3d_quaternion_t* turn, bool half, sr_fixed_t ox, sr_fixed_t oy)
 {
-    test_3d_teapot_prepare(backbuffer, ms, turn, half, ox, oy, 1, NULL);
-    test_3d_teapot_draw(backbuffer, NULL);
+    test_3d_teapot_prepare(backbuffer, ms, turn, half, ox, oy, 1, &sr_run_serial);
+    test_3d_teapot_draw(backbuffer, &sr_run_serial);
 }

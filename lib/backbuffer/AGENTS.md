@@ -18,7 +18,7 @@ What it doesn't make obvious:
   do, and its rows (a conservative box) for filing it under bands. Replay into a band must give
   the same pixels as drawing the whole frame.
 - The recording functions and band pixmaps are internal: only displays use them.
-- The band fields (`band_first_row`, `band_row_count`) and `recorder` stay last in
+- The band fields (`band_first_row`, `band_row_count`), `recorder` and `run` stay last in
   `sr_backbuffer_t`, all zero for an ordinary backbuffer: the generated fonts initialise it
-  positionally.
+  positionally (up to `recorder`), and every create function sets each field.
 - Display buffers only grow, doubling, and a failed allocation leaves the display as it was.

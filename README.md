@@ -243,3 +243,5 @@ See [LICENSE](LICENSE).
   [Mini Characters](https://kenney.nl/assets/mini-characters) 2.0 by Kenney
   ([www.kenney.nl](https://www.kenney.nl)), CC0 1.0
   ([licence](apps/content/meshes/kenney_mini_characters_license.txt)).
+- `SR_ARGS` (`sr_backbuffer.h`), optional arguments by name through a variadic macro: the idea
+  of Vjekoslav Krajačić ([@vkrajacic](https://x.com/vkrajacic) on X).
