@@ -592,6 +592,75 @@ static void perf_geometries(sr_backbuffer_t* backbuffer)
     perf_geometry(backbuffer, "3d geometry facing away", false, true, false, false, false);
 }
 
+// Smooth spans, as a floor in four corner colours draws them: a quad facing the camera,
+// filling the screen's height and most of its width, prepared and drawn on this thread
+// after a z-buffer clear. Its two triangles have long spans, so it times their pixels more
+// than their set-up.
+static const int16_t perf_quad_positions[12] = {
+    SR_3D_FIXED_TO_POSITION(SR_FLOAT_TO_FIXED(-1.5f), 1), SR_3D_FIXED_TO_POSITION(SR_FLOAT_TO_FIXED(1.0f), 1), 0,
+    SR_3D_FIXED_TO_POSITION(SR_FLOAT_TO_FIXED(-1.5f), 1), SR_3D_FIXED_TO_POSITION(SR_FLOAT_TO_FIXED(-1.0f), 1), 0,
+    SR_3D_FIXED_TO_POSITION(SR_FLOAT_TO_FIXED(1.5f), 1), SR_3D_FIXED_TO_POSITION(SR_FLOAT_TO_FIXED(1.0f), 1), 0,
+    SR_3D_FIXED_TO_POSITION(SR_FLOAT_TO_FIXED(1.5f), 1), SR_3D_FIXED_TO_POSITION(SR_FLOAT_TO_FIXED(-1.0f), 1), 0,
+};
+static const int8_t perf_quad_normals[12] = { 0, 0, 127, 0, 0, 127, 0, 0, 127, 0, 0, 127 };
+static const uint8_t perf_quad_colors[16] = { 200, 120, 60, 255, 90, 160, 70, 255, 70, 110, 190, 255, 180, 170, 150, 255 };
+// Top left, bottom left, top right, bottom right: counter-clockwise seen from +z.
+static const sr_3d_vertex_t perf_quad_strip[4] = { { 0, 0, 0, 0 }, { 1, 1, 1, 1 }, { 2, 2, 2, 2 }, { 3, 3, 3, 3 } };
+static const uint16_t perf_quad_strip_lengths[1] = { 4 };
+static sr_3d_submesh_t perf_quad_submesh;
+static sr_3d_mesh_t perf_quad_mesh;
+static sr_3d_material_t perf_quad_material;
+static sr_3d_transform_t perf_quad_model;
+
+static void perf_op_fill(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    SR_UNUSED(i);
+    sr_3d_z_buffer_clear(perf_z_buffer);
+    sr_3d_triangle_list_clear(perf_grid_triangles);
+    sr_3d_prepare_mesh(perf_grid_triangles, backbuffer, perf_z_buffer, &perf_grid_camera, &perf_grid_light, &perf_quad_mesh, NULL, &perf_quad_model);
+    sr_3d_draw_triangle_list(perf_grid_triangles, backbuffer, .run = &sr_run_serial);
+}
+
+static void perf_fill(sr_backbuffer_t* backbuffer, const char* name, uint8_t depth_mode)
+{
+    // Ambient alone: each vertex in its own colour, as an unlit floor.
+    sr_3d_material_t material = {
+        .ambient = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 },
+        .alpha = SR_FIXED_1,
+        .shading = SR_3D_SHADE_SMOOTH,
+        .culling = SR_3D_CULL_BACK,
+        .perspective = SR_3D_PERSPECTIVE_AFFINE,
+        .depth_mode = depth_mode,
+    };
+    perf_quad_material = material;
+    perf_run(backbuffer, name, &perf_op_fill, 1);
+}
+
+static void perf_fills(sr_backbuffer_t* backbuffer)
+{
+    if (perf_z_buffer == NULL || !perf_grid_initialize(backbuffer)) { return; }
+    perf_quad_submesh.strips = perf_quad_strip;
+    perf_quad_submesh.strips_count = 4;
+    perf_quad_submesh.strip_lengths = perf_quad_strip_lengths;
+    perf_quad_submesh.strip_lengths_count = 1;
+    perf_quad_submesh.material = &perf_quad_material;
+    perf_quad_mesh.positions = perf_quad_positions;
+    perf_quad_mesh.positions_count = 12;
+    perf_quad_mesh.positions_range_log2 = 1;
+    perf_quad_mesh.normals = perf_quad_normals;
+    perf_quad_mesh.normals_count = 12;
+    perf_quad_mesh.colors = perf_quad_colors;
+    perf_quad_mesh.colors_count = 16;
+    perf_quad_mesh.submeshes = &perf_quad_submesh;
+    perf_quad_mesh.submeshes_count = 1;
+    sr_3d_mesh_compute_extents(&perf_quad_mesh);
+    sr_3d_placement_t place = { { 0, 0, SR_FLOAT_TO_FIXED(-2.2f) }, { 0, 0, 0, 0 }, { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } };
+    sr_3d_quaternion_rotation(&place.rotation, 0, 0, SR_FIXED_1, 0);
+    sr_3d_transform_from_placement(&perf_quad_model, &place);
+    perf_fill(backbuffer, "3d fill smooth", 0);
+    perf_fill(backbuffer, "3d fill smooth no depth", SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF);
+}
+
 // Where a 3D scene's time goes (SR_3D_PROFILE builds): each stage of sr_3d_draw_mesh in
 // turn, the scene's z-buffer clear and 2D drawing included in every one, and the pixels
 // the depth stage passes. And what one frame of it draws (SR_3D_PROFILE_COUNTERS builds).
@@ -1299,6 +1368,7 @@ void test_perf(sr_display_t* display, sr_backbuffer_t* bitmap, sr_backbuffer_t* 
     perf_run(backbuffer, "scene test_3d clipped", &perf_op_3d_clipped, 1);
     perf_z_buffer_clear(backbuffer);
     perf_geometries(backbuffer);
+    perf_fills(backbuffer);
     perf_3d_breakdown(backbuffer, "3d", &perf_op_3d);
     perf_run(backbuffer, "scene test_3d_scene", &perf_op_3d_scene, 1);
     perf_run(backbuffer, "scene test_3d_scene prepare", &perf_op_3d_scene_prepare, 1);
