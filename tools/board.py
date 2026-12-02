@@ -7,6 +7,7 @@
 #   tools/board.py ENV --flags "-DREPORT_STACK=1 -DTEST_3D_SCENE=1" --grep '^stack:' --seconds 20
 #   tools/board.py ENV --read --seconds 10       the board as it is, without flashing
 #   tools/board.py ENV --app animation_viewer --flags -DREPORT_FPS=1 --grep '^fps:' --rev master
+#   tools/board.py ENV --snap shot.png --flags -DTEST_3D_SCENE=1   a frame of a build, as a PNG
 #
 # --flags are the build's extra flags (PLATFORMIO_BUILD_FLAGS), --app the app in apps/ (SR_APP),
 # and --rev a revision to build instead of the working tree (from git archive, in a temporary
@@ -21,12 +22,18 @@
 # goes to stderr, with what the read missed: nothing from the board, no line matching --from or
 # --grep, or a last line with no newline (which --grep never sees).
 #
+# --snap FILE asks the board for a frame ("snap" on its serial port, every few seconds until it
+# begins one; see snapshot in main_esp32.cpp) and writes it to FILE as a PNG, ending the read
+# (exit status 1 if none came in time, or each failed its crc). It flashes a build with
+# -DREPORT_SNAPSHOT=1 (and any --flags, --app or --rev) and snaps one of its first frames; with
+# --read, the board as it is, which must be running such a build (one left there by --keep).
+#
 # The board is ENV's ports in platformio_local.ini (hwgrep://SER=<serial>: by serial number, as
 # the ports swap); an env without them is refused, as PlatformIO would guess another board's
 # port, and one whose port matches no USB device is refused before building. The port is opened
 # as pyserial opens it by default, DTR and RTS raised, which leaves a running board alone. Needs
 # pyserial: without it, runs itself again with PlatformIO's Python.
-import argparse, collections, configparser, os, re, shlex, shutil, subprocess, sys, tempfile, time
+import argparse, base64, collections, configparser, os, re, shlex, shutil, struct, subprocess, sys, tempfile, time, zlib
 
 try:
     import serial
@@ -79,6 +86,7 @@ parser.add_argument('--until', metavar='REGEX', help='stop after a line matching
 parser.add_argument('--grep', metavar='REGEX', help='output only the lines matching this')
 parser.add_argument('--seconds', type=float, help='read for at most this long (30; 600 with --perf)')
 parser.add_argument('--output', metavar='FILE', help='write the output to FILE too')
+parser.add_argument('--snap', metavar='FILE', help='write the next frame the board shows to FILE, a PNG')
 parser.add_argument('--args-from-head', action='store_true', help="add the HEAD commit's Board-Args trailer (tools/ci.py)")
 repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 argv = glued(sys.argv[1:])
@@ -92,6 +100,8 @@ if args.perf:
 seconds = args.seconds or (600 if args.perf else 30)
 if args.read and (args.flags or args.app or args.rev):
     parser.error('--read flashes nothing, so takes no --flags, --perf, --app or --rev')
+if args.snap and not args.read:
+    args.flags = f'-DREPORT_SNAPSHOT=1 {args.flags}'.strip()
 
 ini = configparser.ConfigParser(inline_comment_prefixes=(';',), interpolation=None)
 ini.read(os.path.join(repo, 'platformio_local.ini'))
@@ -146,6 +156,80 @@ def flash(flags, app=None, tree=repo):
         sys.exit(f'board.py: the build or upload failed for {args.env}')
 
 
+snap_line = re.compile(r'@@snap (begin (\d+) (\d+) (\w+)|end (\d+) ([0-9a-f]{8}))$')
+base64_line = re.compile(r'[A-Za-z0-9+/=]+$')
+
+
+def write_png(path, width, height, format, pixels):
+    # The board's pixels, as they were in its memory, as 8-bit RGB.
+    rgb = bytearray(width * height * 3)
+    if format == 'xrgb8888':
+        rgb[0::3], rgb[1::3], rgb[2::3] = pixels[2::4], pixels[1::4], pixels[0::4]
+    else:
+        values = struct.unpack(('>' if format == 'rgb565_swapped' else '<') + f'{width * height}H', pixels)
+        five = [(v << 3) | (v >> 2) for v in range(32)]
+        six = [(v << 2) | (v >> 4) for v in range(64)]
+        rgb[0::3] = bytes(five[v >> 11] for v in values)
+        rgb[1::3] = bytes(six[(v >> 5) & 63] for v in values)
+        rgb[2::3] = bytes(five[v & 31] for v in values)
+    stride = width * 3
+    rows = b''.join(b'\0' + bytes(rgb[y * stride:(y + 1) * stride]) for y in range(height))
+
+    def chunk(kind, data):
+        return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
+    with open(path, 'wb') as f:
+        f.write(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0)) +
+                chunk(b'IDAT', zlib.compress(rows, 9)) + chunk(b'IEND', b''))
+
+
+class Snapshot:
+    # Asks for a frame until one begins and takes its lines, asking again if one fails.
+    ask_seconds = 3
+
+    def __init__(self, board):
+        self.board = board
+        self.asked = None
+        self.begin = None
+        self.digits = []
+        self.written = False
+
+    def poll(self):
+        if self.begin is None and (self.asked is None or time.monotonic() - self.asked > self.ask_seconds):
+            self.board.write(b'snap\n')
+            self.asked = time.monotonic()
+
+    def take(self, line):
+        # True if the line was the snapshot's; it is done once written is set.
+        match = snap_line.match(line)
+        if match and match.group(2):
+            self.begin = (int(match.group(2)), int(match.group(3)), match.group(4))
+            self.digits = []
+            self.began = time.monotonic()
+            return True
+        if self.begin is None:
+            # The end of a frame begun before this read, or one a reader gave up on.
+            return bool(match)
+        if match:
+            width, height, format = self.begin
+            self.begin = None
+            pixels = base64.b64decode(''.join(self.digits))
+            bytes_per_pixel = 4 if format == 'xrgb8888' else 2
+            if (len(pixels) != int(match.group(5)) or len(pixels) != width * height * bytes_per_pixel
+                    or zlib.crc32(pixels) != int(match.group(6), 16)):
+                progress(f'snap: {len(pixels)} bytes failed their size or crc, asking again')
+                self.asked = None
+                return True
+            write_png(args.snap, width, height, format, pixels)
+            progress(f'snap: wrote {args.snap}, {width}x{height} {format}, '
+                     f'sent in {time.monotonic() - self.began:.2f} s')
+            self.written = True
+            return True
+        if base64_line.match(line):
+            self.digits.append(line)
+            return True
+        return False
+
+
 def read():
     # Whole lines only: a read that times out mid-line keeps the part for the next.
     give_up = time.monotonic() + open_seconds
@@ -162,14 +246,21 @@ def read():
     lines = [] if args.start is None else None
     panics = []
     pending = b''
+    snapshot = Snapshot(board) if args.snap else None
     with board:
         while time.monotonic() < deadline:
+            if snapshot:
+                snapshot.poll()
             data = board.read(board.in_waiting or 1)
             missed['bytes'] += len(data)
             pending += data
             *complete, pending = pending.split(b'\n')
             for raw in complete:
                 line = raw.decode('utf-8', 'replace').rstrip('\r')
+                if snapshot and snapshot.take(line):
+                    if snapshot.written:
+                        return lines or [], 'done', panics
+                    continue
                 missed['recent'].append(line)
                 if panic.search(line):
                     panics.append(line)
@@ -186,7 +277,7 @@ def read():
                     return lines, 'done', panics
     missed['started'] = lines is not None
     missed['pending'] = pending.decode('utf-8', 'replace').rstrip('\r')
-    return lines or [], ('out of time' if args.until else 'done'), panics
+    return lines or [], ('out of time' if args.until or args.snap else 'done'), panics
 
 
 def report_missed(lines):
@@ -222,6 +313,9 @@ finally:
     if tree != repo:
         shutil.rmtree(tree, ignore_errors=True)
 report_missed(lines)
+if args.snap and ended != 'done':
+    progress('no frame came' + (': --read needs a board running a build with -DREPORT_SNAPSHOT=1 (--snap --keep '
+                                'leaves one)' if args.read else ''))
 
 what = ', '.join(filter(None, [args.app or '', f'at {args.rev}' if args.rev else '',
                              f'built with {flags}' if flags else '', f'lines matching {args.grep}' if args.grep else '']))

@@ -36,6 +36,14 @@
 #ifndef REPORT_MEMORY
 #define REPORT_MEMORY 0
 #endif
+
+// 1 to send a frame to the host when it asks (see snapshot), with the polling for commands and
+// the wrapper around the display's send that takes: tools/board.py ENV --snap FILE builds with
+// it. Off in other builds: the code never runs while the perf suite times, but moving the rest
+// in flash moved some timings by up to 12%.
+#ifndef REPORT_SNAPSHOT
+#define REPORT_SNAPSHOT 0
+#endif
 #include <esp_heap_caps.h>
 
 uint32_t platform_millis(void)
@@ -383,6 +391,156 @@ static void report_memory(void)
 }
 #endif
 
+#if REPORT_SNAPSHOT
+// Snapshots: the host sends "snap" (tools/board.py --snap) and the next frame the display
+// sends to the panel goes to the host too, as it is sent: the whole frame, or band by band,
+// so that a banded display needs no memory for it. It goes on the USB serial port as base64
+// lines between two lines that frame it:
+//
+//     @@snap begin <width> <height> <format>      format: xrgb8888, rgb565 or rgb565_swapped
+//     <the pixels' bytes as they are in memory, top row first, 64 base64 digits a line>
+//     @@snap end <bytes> <crc32 of the bytes, in hex>
+//
+// Sending them stalls that frame, by about the time the host takes to read 4/3 of the frame's
+// bytes. A write the host doesn't take within snapshot_timeout_ms ends the snapshot without its
+// end line. Lines logged meanwhile can fall between the base64 lines (the host skips them), or
+// inside one (the crc then fails).
+static const uint32_t snapshot_timeout_ms = 500;
+
+static struct
+{
+    sr_display_send_t send;     // the panel display's own
+    bool requested;             // the next frame goes to the host
+    bool sending;               // this one is going
+    bool failed;                // a write timed out: send nothing more of it
+    uint32_t bytes;             // how many bytes of pixels so far
+    uint32_t crc;               // their crc32, as it goes (inverted)
+    uint32_t group;             // up to 2 bytes not yet in base64, and how many
+    uint32_t group_bytes;
+    char line[64 + 1];          // base64 digits not yet sent, and their newline
+    uint32_t line_length;
+} snapshot;
+
+static void snapshot_write(const char* text, uint32_t length)
+{
+    if (snapshot.failed) { return; }
+    snapshot.failed = Serial.write((const uint8_t*)text, length) != length;
+}
+
+static void snapshot_digits(uint32_t group, uint32_t count)
+{
+    static const char digits[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    // group holds 3 bytes, the first highest; count of its 4 digits are sent, then padding.
+    for (uint32_t i = 0; i < 4; ++i)
+    {
+        snapshot.line[snapshot.line_length++] = i < count ? digits[(group >> (18 - 6 * i)) & 63] : '=';
+    }
+}
+
+static void snapshot_flush_line(void)
+{
+    if (snapshot.line_length == 0) { return; }
+    snapshot.line[snapshot.line_length++] = '\n';
+    snapshot_write(snapshot.line, snapshot.line_length);
+    snapshot.line_length = 0;
+}
+
+static void snapshot_add(const uint8_t* bytes, uint32_t count)
+{
+    uint32_t crc = snapshot.crc;
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        crc ^= bytes[i];
+        for (uint32_t bit = 0; bit < 8; ++bit)
+        {
+            crc = (crc >> 1) ^ (0xedb88320u & (0u - (crc & 1u)));
+        }
+        snapshot.group = (snapshot.group << 8) | bytes[i];
+        if (++snapshot.group_bytes == 3)
+        {
+            snapshot_digits(snapshot.group, 4);
+            snapshot.group = 0;
+            snapshot.group_bytes = 0;
+            if (snapshot.line_length == 64) { snapshot_flush_line(); }
+        }
+    }
+    snapshot.crc = crc;
+    snapshot.bytes += count;
+}
+
+// The panel display's send, which also sends a requested frame to the host. The band's pixels
+// stay as they are until this returns (see sr_display_send_t), so they are written after the
+// panel has started on them.
+static void snapshot_send(sr_display_t* display, const sr_pixel_t* pixels, int32_t pitch, int16_t x, int16_t y, uint16_t w, uint16_t h)
+{
+    snapshot.send(display, pixels, pitch, x, y, w, h);
+    const sr_backbuffer_t* backbuffer = display->backbuffer;
+    if (snapshot.requested && y == 0)
+    {
+#if defined(SR_PIXEL_XRGB8888)
+        static const char format[] = "xrgb8888";
+#elif defined(SR_PIXEL_RGB565)
+        static const char format[] = "rgb565";
+#else
+        static const char format[] = "rgb565_swapped";
+#endif
+        snapshot.requested = false;
+        snapshot.sending = true;
+        snapshot.failed = false;
+        snapshot.bytes = 0;
+        snapshot.crc = 0xffffffffu;
+        snapshot.group = 0;
+        snapshot.group_bytes = 0;
+        snapshot.line_length = 0;
+        Serial.setTxTimeoutMs(snapshot_timeout_ms);
+        char line[64];
+        const int length = snprintf(line, sizeof(line), "\n@@snap begin %u %u %s\n", (unsigned)backbuffer->width, (unsigned)backbuffer->height, format);
+        snapshot_write(line, (uint32_t)length);
+    }
+    if (!snapshot.sending) { return; }
+    // Whole rows: what isn't, the host would put in the wrong place.
+    assert(x == 0 && w == backbuffer->width);
+    for (uint32_t row = 0; row < h && !snapshot.failed; ++row)
+    {
+        snapshot_add((const uint8_t*)pixels + (int32_t)row * pitch, (uint32_t)w * sizeof(sr_pixel_t));
+    }
+    if (y + h < backbuffer->height) { return; }
+    if (snapshot.group_bytes > 0)
+    {
+        snapshot_digits(snapshot.group << (8 * (3 - snapshot.group_bytes)), snapshot.group_bytes + 1);
+    }
+    snapshot_flush_line();
+    char line[64];
+    const int length = snprintf(line, sizeof(line), "@@snap end %u %08x\n", (unsigned)snapshot.bytes, (unsigned)~snapshot.crc);
+    snapshot_write(line, (uint32_t)length);
+    snapshot.sending = false;
+    // As setup leaves it (see there).
+    Serial.setTxTimeoutMs(0);
+}
+
+// Commands from the host, a line at a time on the USB serial port: "snap" sends the next frame
+// to the host (snapshot). Others are ignored.
+static void poll_commands(void)
+{
+    static char line[32];
+    static uint32_t length = 0;
+    while (Serial.available() > 0)
+    {
+        const int c = Serial.read();
+        if (c < 0) { break; }
+        if (c != '\n' && c != '\r')
+        {
+            // A line too long for any command is let through, cut, to be ignored.
+            if (length < sizeof(line) - 1) { line[length++] = (char)c; }
+            continue;
+        }
+        line[length] = '\0';
+        length = 0;
+        if (strcmp(line, "snap") == 0) { snapshot.requested = true; }
+    }
+}
+#endif
+
 void setup()
 {
     loop_task = xTaskGetCurrentTaskHandle();
@@ -416,6 +574,10 @@ void setup()
     sr_display_t* display = lcd_display_create(config.rotation, config.allocator);
     assert(display != NULL);
     panel_display = display;
+#if REPORT_SNAPSHOT
+    snapshot.send = display->send;
+    display->send = &snapshot_send;
+#endif
 #if REPORT_MEMORY
     memory_after_display_free = heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     memory_after_display_largest = heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
@@ -501,6 +663,9 @@ static void report_fps(void)
 
 void loop()
 {
+#if REPORT_SNAPSHOT
+    poll_commands();
+#endif
     poll_buttons();
 #if HAS_TOUCH
     poll_touch();

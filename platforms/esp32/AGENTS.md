@@ -34,7 +34,8 @@ Anything else a build prints goes the same way (`tools/ci.py --board <env>` or `
 <env>`, with `--app`, `--rev`, `--flags`, `--grep` and `--seconds`), with no edit to the app:
 `-DREPORT_FPS=1` prints any app's frame rate, `-DREPORT_STACK=1` the loop task's and the worker's
 stack use, every 2 seconds. Read for 20 seconds or more: the 3D scene's worker reached its peak
-after 14. A line `platform_log` gets without a newline never reaches `--grep`.
+after 14. A line `platform_log` gets without a newline never reaches `--grep`. `--snap shot.png`
+saves a frame as a PNG from a build with `-DREPORT_SNAPSHOT=1`, which it adds.
 
 ## Memory
 
