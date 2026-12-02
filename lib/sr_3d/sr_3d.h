@@ -1610,6 +1610,48 @@ static SR_ALWAYS_INLINE sr_pixel_t sr_3d_pack_pixel(sr_fixed_t r, sr_fixed_t g, 
     return SR_PIXEL_FIX_BYTE_ORDER((sr_pixel_t)color);
 }
 
+// sr_3d_pack_pixel of r + offset, green + (offset >> SR_DITHER_GREEN_SHIFT) and b + offset,
+// before SR_PIXEL_FIX_BYTE_ORDER (for sr_3d_store_pixel), from g_scaled, green times
+// 1 << SR_DITHER_GREEN_SHIFT: then every channel takes the same offset and the same shift, which
+// saves the loops an instruction and a register a pixel. The pixel is the same: the dither
+// offsets are multiples of 1 << SR_DITHER_GREEN_SHIFT (offset is 0 without dithering).
+static SR_ALWAYS_INLINE uint32_t sr_3d_pack_pixel_scaled(sr_fixed_t r, sr_fixed_t g_scaled, sr_fixed_t b, sr_fixed_t offset, bool clamp_high, bool clamp_low)
+{
+    const int32_t shift = SR_FIXED_SHIFT + 8 - sr_pixel_size_r;
+    int32_t R = (sr_fixed_t)((uint32_t)r + (uint32_t)offset) >> shift;
+    int32_t G = (sr_fixed_t)((uint32_t)g_scaled + (uint32_t)offset) >> shift;
+    int32_t B = (sr_fixed_t)((uint32_t)b + (uint32_t)offset) >> shift;
+    if (clamp_high)
+    {
+        const int32_t max_r = (1 << sr_pixel_size_r) - 1;
+        const int32_t max_g = (1 << sr_pixel_size_g) - 1;
+        const int32_t max_b = (1 << sr_pixel_size_b) - 1;
+        R = R > max_r ? max_r : R;
+        G = G > max_g ? max_g : G;
+        B = B > max_b ? max_b : B;
+    }
+    if (clamp_low)
+    {
+        R = R < 0 ? 0 : R;
+        G = G < 0 ? 0 : G;
+        B = B < 0 ? 0 : B;
+    }
+    return ((uint32_t)R << sr_pixel_shift_r) | ((uint32_t)G << sr_pixel_shift_g) | ((uint32_t)B << sr_pixel_shift_b);
+}
+
+// Stores a pixel packed in the format's channel order, before SR_PIXEL_FIX_BYTE_ORDER. A
+// swapped pixel goes in as two bytes, high one first: on the ESP32 that is an instruction less
+// than swapping them and storing the halfword.
+static SR_ALWAYS_INLINE void sr_3d_store_pixel(sr_pixel_t* to, uint32_t color)
+{
+#if defined(SR_PIXEL_RGB565_SWAPPED)
+    ((uint8_t*)to)[0] = (uint8_t)(color >> 8);
+    ((uint8_t*)to)[1] = (uint8_t)color;
+#else
+    *to = (sr_pixel_t)color;
+#endif
+}
+
 // A channel of the lit colour (sr_fixed_t, 0 to 255, more where the lighting saturates)
 // times a texel's channel (0 to 255), plus add, as a pixel channel of the given size. The
 // texel is taken to 0 to 256 first (d + d / 128, so that 255 is 1 exactly; within half a
@@ -1923,7 +1965,8 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
         // 1/z, r, g, b
         assert(n >= 4);
         // The colour stepped in locals, and packed with no clamping when it is within 0 to
-        // 255 at both ends of the span.
+        // 255 at both ends of the span. Green is stepped scaled up by SR_DITHER_GREEN_SHIFT,
+        // so that it takes red's and blue's dither offset as it is (see sr_3d_pack_pixel_scaled).
         SR_UNUSED(n);
         sr_fixed_t one_over_z = SR_3D_START(0);
         sr_fixed_t r = SR_3D_START(1);
@@ -1933,18 +1976,21 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
         const uint32_t r_step = (uint32_t)a_step[1];
         const uint32_t g_step = (uint32_t)a_step[2];
         const uint32_t b_step = (uint32_t)a_step[3];
+        const uint32_t g_scaled_step = g_step * (1u << SR_DITHER_GREEN_SHIFT);
+        #define SR_3D_SCALE_GREEN() g = (sr_fixed_t)((uint32_t)g * (1u << SR_DITHER_GREEN_SHIFT))
         #define SR_3D_STEP() \
             one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step); \
             r = (sr_fixed_t)((uint32_t)r + r_step); \
-            g = (sr_fixed_t)((uint32_t)g + g_step); \
+            g = (sr_fixed_t)((uint32_t)g + g_scaled_step); \
             b = (sr_fixed_t)((uint32_t)b + b_step)
         if (SR_3D_COLOR_WITHIN())
         {
+            SR_3D_SCALE_GREEN();
             for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
             {
                 if (sr_3d_depth_pass(z_buffer, one_over_z, test, write))
                 {
-                    *color_buffer = sr_3d_pack_pixel(r + SR_3D_DITHER_RB(i), g + SR_3D_DITHER_G(i), b + SR_3D_DITHER_RB(i), false, false);
+                    sr_3d_store_pixel(color_buffer, sr_3d_pack_pixel_scaled(r, g, b, SR_3D_DITHER_RB(i), false, false));
                 }
                 SR_3D_STEP();
             }
@@ -1952,26 +1998,29 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
         else if (sr_3d_span_nonnegative(r, (sr_fixed_t)r_step, count) && sr_3d_span_nonnegative(g, (sr_fixed_t)g_step, count) && sr_3d_span_nonnegative(b, (sr_fixed_t)b_step, count))
         {
             // Over 255 somewhere (where the lighting saturates), but never below 0.
+            SR_3D_SCALE_GREEN();
             for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
             {
                 if (sr_3d_depth_pass(z_buffer, one_over_z, test, write))
                 {
-                    *color_buffer = sr_3d_pack_pixel(r + SR_3D_DITHER_RB(i), g + SR_3D_DITHER_G(i), b + SR_3D_DITHER_RB(i), true, false);
+                    sr_3d_store_pixel(color_buffer, sr_3d_pack_pixel_scaled(r, g, b, SR_3D_DITHER_RB(i), true, false));
                 }
                 SR_3D_STEP();
             }
         }
         else
         {
+            SR_3D_SCALE_GREEN();
             for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
             {
                 if (sr_3d_depth_pass(z_buffer, one_over_z, test, write))
                 {
-                    *color_buffer = sr_3d_pack_pixel(r + SR_3D_DITHER_RB(i), g + SR_3D_DITHER_G(i), b + SR_3D_DITHER_RB(i), true, true);
+                    sr_3d_store_pixel(color_buffer, sr_3d_pack_pixel_scaled(r, g, b, SR_3D_DITHER_RB(i), true, true));
                 }
                 SR_3D_STEP();
             }
         }
+        #undef SR_3D_SCALE_GREEN
         #undef SR_3D_STEP
     }
     #undef SR_3D_START
