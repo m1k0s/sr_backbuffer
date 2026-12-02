@@ -677,9 +677,6 @@ const char* platform_clipboard_get(uint32_t* length)
 
 int main(int argc, char* argv[])
 {
-    SR_UNUSED(argc);
-    SR_UNUSED(argv);
-
     // The app's name, from its executable's path, as UTF-8 (argv[0] is in the ANSI code page).
     {
         WCHAR path[MAX_PATH];
@@ -732,6 +729,8 @@ int main(int argc, char* argv[])
         snprintf(line, sizeof(line), "Windows: DPI %u, desktop scale %u, pixel size %u\n", (unsigned)dpi, (unsigned)desktop_scale, (unsigned)w.pixel_size);
         platform_log(line);
     }
+    // argv is in the ANSI code page, as fopen takes its paths.
+    desktop_snapshot(display, argc, (const char* const*)argv);
     app_init(display);
 
     while (!w.quitting)

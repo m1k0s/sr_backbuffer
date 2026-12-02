@@ -10,7 +10,8 @@ CPU scaling); `run.sh` takes the same arguments and always builds first.
   session may be using, and never `rsync --delete` into a folder you didn't create. No
   credentials for GitHub go on that machine.
 - Show the app on its desktop with `DISPLAY=:1 XAUTHORITY=/run/user/1000/gdm/Xauthority`.
-  Capture it with `xwd -id` of the app's own window (`xwininfo -root -tree`, the child with class
+  See a frame with `--snap FILE.png [--snap-frame N]` (`platform_desktop.h`; the app quits
+  after). Capture the window itself with `xwd -id` of the app's own window (`xwininfo -root -tree`, the child with class
   `("<name>" "<name>")`), not its window manager frame, whose pixels come out garbled.
 - Check the fallbacks in Xephyr (installed there): `Xephyr :6 -ac -screen 1024x768 -extension
   MIT-SHM` (and/or `-extension RENDER`) for a server without them, and `-listen tcp` with

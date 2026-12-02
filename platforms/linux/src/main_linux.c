@@ -859,7 +859,6 @@ static uint32_t desktop_scale(void)
 
 int main(int argc, char* argv[])
 {
-    SR_UNUSED(argc);
     desktop_app_name(argv[0], x.name, sizeof(x.name));
 
     // For the input method's UTF-8.
@@ -929,6 +928,7 @@ int main(int argc, char* argv[])
                  , (unsigned)desktop_scale(), (unsigned)x.pixel_size);
         platform_log(line);
     }
+    desktop_snapshot(display, argc, (const char* const*)argv);
     app_init(display);
 
     const uint64_t period = 1000000u / LINUX_REFRESH_HZ;

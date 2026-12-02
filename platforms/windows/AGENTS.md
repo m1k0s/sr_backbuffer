@@ -21,6 +21,7 @@ itself (`vswhere`, `vcvars64.bat`); `CC=cl` builds with MSVC's cl instead of cla
   too: objects and PDBs are slow on the share.
 - A window can't be shown from the ssh session: run the app as a scheduled task on the desktop
   (`schtasks /create /f /it /tn <name> /tr "cmd /c <exe> > C:\build\run.log 2>&1" /sc once /st
-  23:59`, then `/run`), read its log from that file, take the screen with
-  `virsh -c qemu:///system screenshot win11` on debian, and delete the task after. A Remote
+  23:59`, then `/run`), read its log from that file, and delete the task after. `<exe> --snap
+  FILE.png [--snap-frame N]` writes a frame and quits (`platform_desktop.h`); the screen itself
+  is `virsh -c qemu:///system screenshot win11` on debian. A Remote
   Desktop session locks the VM's own screen, so screenshots then show the lock screen.

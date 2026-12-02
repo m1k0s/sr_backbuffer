@@ -771,7 +771,6 @@ static void create_menu(const char* name)
 
 int main(int argc, const char* argv[])
 {
-    SR_UNUSED(argc);
     desktop_app_name(argv[0], app_name, sizeof(app_name));
 
     @autoreleasepool
@@ -792,6 +791,7 @@ int main(int argc, const char* argv[])
         [NSApp finishLaunching];
 
         sr_display_t* display = create_display(&config);
+        desktop_snapshot(display, argc, argv);
         app_init(display);
         [NSApp activate];
 

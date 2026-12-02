@@ -1,4 +1,5 @@
 // What the desktop platforms share: see platform_desktop.h.
+#include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -168,4 +169,203 @@ uint32_t desktop_click(desktop_clicks_t* clicks, uint32_t button, uint32_t time,
     clicks->x = x;
     clicks->y = y;
     return clicks->count;
+}
+
+// Snapshots (desktop_snapshot): the requested frame's rows are converted to RGB as they are
+// sent, into PNG scanlines (a filter byte, 0, then the pixels), and written once the last row
+// is in, uncompressed (stored deflate blocks), which needs no zlib.
+static struct
+{
+    sr_display_send_t send;             // the display's own
+    const char* path;
+    uint32_t frame;                     // the frame to write, from 1
+    uint32_t frames;                    // frames begun so far
+    uint8_t* scanlines;                 // while that frame is being sent
+    uint32_t width;
+    uint32_t height;
+    uint32_t crc;                       // of the chunk being written
+    bool failed;                        // a write failed
+} snapshot;
+
+static uint32_t snapshot_crc(uint32_t crc, const uint8_t* bytes, size_t count)
+{
+    crc = ~crc;
+    for (size_t i = 0; i < count; ++i)
+    {
+        crc ^= bytes[i];
+        for (uint32_t bit = 0; bit < 8; ++bit)
+        {
+            crc = (crc >> 1) ^ (0xedb88320u & (0u - (crc & 1u)));
+        }
+    }
+    return ~crc;
+}
+
+// Writes bytes of the chunk being written, adding them to its crc.
+static void snapshot_write(FILE* file, const void* bytes, size_t count)
+{
+    snapshot.crc = snapshot_crc(snapshot.crc, (const uint8_t*)bytes, count);
+    snapshot.failed = snapshot.failed || fwrite(bytes, 1, count, file) != count;
+}
+
+static void snapshot_write_u32(FILE* file, uint32_t value)
+{
+    const uint8_t bytes[4] = { (uint8_t)(value >> 24), (uint8_t)(value >> 16), (uint8_t)(value >> 8), (uint8_t)value };
+    snapshot_write(file, bytes, 4);
+}
+
+// A chunk's length and type; its data follows, then snapshot_chunk_end.
+static void snapshot_chunk_begin(FILE* file, const char* type, uint32_t length)
+{
+    snapshot_write_u32(file, length);
+    snapshot.crc = 0;
+    snapshot_write(file, type, 4);
+}
+
+static void snapshot_chunk_end(FILE* file)
+{
+    const uint32_t crc = snapshot.crc;
+    snapshot_write_u32(file, crc);
+}
+
+static bool snapshot_write_png(void)
+{
+    FILE* file = fopen(snapshot.path, "wb");
+    if (file == NULL)
+    {
+        return false;
+    }
+    snapshot.failed = false;
+    static const uint8_t signature[8] = { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n' };
+    snapshot_write(file, signature, sizeof(signature));
+
+    snapshot_chunk_begin(file, "IHDR", 13);
+    snapshot_write_u32(file, snapshot.width);
+    snapshot_write_u32(file, snapshot.height);
+    static const uint8_t format[5] = { 8, 2, 0, 0, 0 };     // 8-bit RGB, deflate, no interlace
+    snapshot_write(file, format, sizeof(format));
+    snapshot_chunk_end(file);
+
+    // A zlib stream of stored blocks of up to 65535 bytes, each after a 5-byte header.
+    const size_t size = (size_t)snapshot.height * (1 + (size_t)snapshot.width * 3);
+    const size_t blocks = (size + 65534) / 65535;
+    snapshot_chunk_begin(file, "IDAT", (uint32_t)(2 + size + 5 * blocks + 4));
+    static const uint8_t zlib_header[2] = { 0x78, 0x01 };
+    snapshot_write(file, zlib_header, sizeof(zlib_header));
+    uint32_t adler_a = 1;
+    uint32_t adler_b = 0;
+    for (size_t at = 0; at < size; at += 65535)
+    {
+        const uint32_t length = (uint32_t)(size - at < 65535 ? size - at : 65535);
+        const uint8_t header[5] = { (uint8_t)(at + length == size ? 1 : 0), (uint8_t)length, (uint8_t)(length >> 8), (uint8_t)~length, (uint8_t)(~length >> 8) };
+        snapshot_write(file, header, sizeof(header));
+        snapshot_write(file, snapshot.scanlines + at, length);
+        for (uint32_t i = 0; i < length; ++i)
+        {
+            adler_a = (adler_a + snapshot.scanlines[at + i]) % 65521;
+            adler_b = (adler_b + adler_a) % 65521;
+        }
+    }
+    snapshot_write_u32(file, (adler_b << 16) | adler_a);
+    snapshot_chunk_end(file);
+
+    snapshot_chunk_begin(file, "IEND", 0);
+    snapshot_chunk_end(file);
+    const bool closed = fclose(file) == 0;
+    return closed && !snapshot.failed;
+}
+
+static void snapshot_send(sr_display_t* display, const sr_pixel_t* pixels, int32_t pitch, int16_t x, int16_t y, uint16_t w, uint16_t h)
+{
+    snapshot.send(display, pixels, pitch, x, y, w, h);
+    const sr_backbuffer_t* backbuffer = display->backbuffer;
+    if (y == 0 && ++snapshot.frames == snapshot.frame)
+    {
+        snapshot.width = (uint32_t)backbuffer->width;
+        snapshot.height = (uint32_t)backbuffer->height;
+        snapshot.scanlines = (uint8_t*)calloc(snapshot.height, 1 + (size_t)snapshot.width * 3);
+        if (snapshot.scanlines == NULL)
+        {
+            platform_log("snapshot: no memory for the frame\n");
+            platform_quit();
+            return;
+        }
+    }
+    if (snapshot.scanlines == NULL)
+    {
+        return;
+    }
+    // Whole rows, as sr_display_present sends them.
+    assert(x == 0 && w == snapshot.width && (uint32_t)y + h <= snapshot.height);
+    for (uint32_t row = 0; row < h; ++row)
+    {
+        const sr_pixel_t* in = (const sr_pixel_t*)((const uint8_t*)pixels + (int32_t)row * pitch);
+        uint8_t* out = snapshot.scanlines + ((size_t)y + row) * (1 + (size_t)snapshot.width * 3) + 1;
+        // A piece of the row at a time.
+        for (uint32_t first = 0; first < w; first += 256)
+        {
+            uint32_t argb[256];
+            const uint32_t count = w - first < 256 ? w - first : 256;
+            desktop_convert_row(argb, in + first, count, 0);
+            for (uint32_t i = 0; i < count; ++i)
+            {
+                out[3 * (first + i) + 0] = (uint8_t)(argb[i] >> 16);
+                out[3 * (first + i) + 1] = (uint8_t)(argb[i] >> 8);
+                out[3 * (first + i) + 2] = (uint8_t)argb[i];
+            }
+        }
+    }
+    if ((uint32_t)y + h < snapshot.height)
+    {
+        return;
+    }
+    char line[512];
+    if (snapshot_write_png())
+    {
+        snprintf(line, sizeof(line), "snapshot: wrote frame %u, %ux%u, to %s\n", (unsigned)snapshot.frame, (unsigned)snapshot.width, (unsigned)snapshot.height, snapshot.path);
+    }
+    else
+    {
+        snprintf(line, sizeof(line), "snapshot: couldn't write %s\n", snapshot.path);
+    }
+    platform_log(line);
+    free(snapshot.scanlines);
+    snapshot.scanlines = NULL;
+    platform_quit();
+}
+
+void desktop_snapshot(sr_display_t* display, int argc, const char* const argv[])
+{
+    assert(display != NULL);
+    snapshot.frame = 1;
+    for (int32_t i = 1; i < (int32_t)argc; ++i)
+    {
+        const bool has_value = i + 1 < (int32_t)argc;
+        if (strcmp(argv[i], "--snap") == 0)
+        {
+            snapshot.path = has_value ? argv[++i] : "";
+        }
+        else if (strcmp(argv[i], "--snap-frame") == 0 && has_value)
+        {
+            // Digits only, up to a million frames; anything else is frame 1.
+            uint32_t frame = 0;
+            for (const char* c = argv[++i]; *c >= '0' && *c <= '9' && frame < 1000000; ++c)
+            {
+                frame = frame * 10 + (uint32_t)(*c - '0');
+            }
+            snapshot.frame = frame >= 1 ? frame : 1;
+        }
+    }
+    if (snapshot.path == NULL)
+    {
+        return;
+    }
+    if (snapshot.path[0] == '\0')
+    {
+        platform_log("snapshot: --snap needs a file name\n");
+        platform_quit();
+        return;
+    }
+    snapshot.send = display->send;
+    display->send = &snapshot_send;
 }

@@ -13,5 +13,7 @@ team and signing; the build scripts call `xcodebuild`.
   name another.
 - Launch the app with `open` (`run.sh` does): a process started from a shell isn't brought
   to the front.
-- Capture the app's window alone with `screencapture -l <window id>` (the id from
+- See a frame with `build/<configuration>/<app>.app/Contents/MacOS/<app> --snap FILE.png
+  [--snap-frame N]` (`platform_desktop.h`): no screen recording permission, and the app quits
+  after. For the window itself, `screencapture -l <window id>` (the id from
   `CGWindowListCopyWindowInfo`), not the whole screen, which shows whatever else is open.
