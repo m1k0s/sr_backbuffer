@@ -4304,8 +4304,67 @@ static int64_t sr_3d_clip_distance(const sr_3d_clip_t* clip, int32_t plane, cons
     }
 }
 
+// How far along an edge the plane cuts it: d_a / (d_a - d_b), from the distances of its
+// inside vertex (d_a >= 0) and its outside one (d_b < 0), with 30 fraction bits, rounded
+// down. The distances are brought under 2^31 first, both shifted down by the same amount
+// (those from the guard band's sides are 64-bit products), and the quotient is that of
+// (d_a << 30) / span, exactly, without a 64-bit division, which is a libgcc call on the
+// ESP32: a 64-by-32-bit long division in two 16-bit digits (Knuth's algorithm D, as
+// libgcc's __udiv_qrnnd_c), each from a 32-bit division by the divisor's top 16 bits and
+// corrected at most twice.
+static uint32_t sr_3d_clip_fraction(int64_t d_a, int64_t d_b)
+{
+    assert(d_a >= 0 && d_b < 0);
+    uint64_t numerator = (uint64_t)d_a;
+    uint64_t span = (uint64_t)(d_a - d_b);
+    const int32_t excess = 64 - 31 - (int32_t)SR_CLZ64(span);
+    if (excess > 0)
+    {
+        numerator >>= excess;
+        span >>= excess;
+    }
+    // The divisor with its top bit set, and the numerator, at most the divisor, likewise
+    // shifted; the dividend is the numerator times 2^30, in two 32-bit halves, the high one
+    // below the divisor, so that the quotient fits in 32 bits.
+    const uint32_t shift = (uint32_t)SR_CLZ32((uint32_t)span);
+    const uint32_t divisor = (uint32_t)span << shift;
+    const uint32_t n = (uint32_t)numerator << shift;
+    const uint32_t high = n >> 2;
+    const uint32_t low = n << 30;
+    const uint32_t divisor_high = divisor >> 16;
+    const uint32_t divisor_low = divisor & 0xffffu;
+
+    // Each digit is estimated from the remainder's top bits over divisor_high, which can
+    // only overshoot, by two at most; a remainder that comes out below the product it
+    // must cover means one too many. Adding the divisor back wraps when the remainder
+    // has become large enough, which ends the correction.
+    uint32_t q1 = high / divisor_high;
+    uint32_t r1 = high - q1 * divisor_high;
+    uint32_t m = q1 * divisor_low;
+    r1 = (r1 << 16) | (low >> 16);
+    if (r1 < m)
+    {
+        --q1;
+        r1 += divisor;
+        if (r1 >= divisor && r1 < m) { --q1; r1 += divisor; }
+    }
+    r1 -= m;
+
+    uint32_t q0 = r1 / divisor_high;
+    uint32_t r0 = r1 - q0 * divisor_high;
+    m = q0 * divisor_low;
+    r0 = (r0 << 16) | (low & 0xffffu);
+    if (r0 < m)
+    {
+        --q0;
+        r0 += divisor;
+        if (r0 >= divisor && r0 < m) { --q0; }
+    }
+    return (q1 << 16) | q0;
+}
+
 // a + (b - a) t, with t in [0, 1] with 30 fraction bits.
-static inline sr_fixed_t sr_3d_clip_lerp(sr_fixed_t a, sr_fixed_t b, int64_t t)
+static inline sr_fixed_t sr_3d_clip_lerp(sr_fixed_t a, sr_fixed_t b, uint32_t t)
 {
     return (sr_fixed_t)(a + ((((int64_t)b - a) * t) >> 30));
 }
@@ -4344,14 +4403,10 @@ static SR_NOINLINE void sr_3d_clip_triangle(const sr_3d_emit_t* emit, const sr_3
             {
                 // Along the edge from the vertex inside to the one outside, whichever way
                 // round this triangle has it, so that the triangle on its other side makes
-                // the same vertex. t = d_a / (d_a - d_b), with 30 fraction bits, from the
-                // distances brought under 2^31 first.
+                // the same vertex.
                 const sr_3d_clip_vertex_t* a = distance[i] >= 0 ? &in[i] : &in[j];
                 const sr_3d_clip_vertex_t* b = distance[i] >= 0 ? &in[j] : &in[i];
-                int64_t d_a = distance[i] >= 0 ? distance[i] : distance[j];
-                int64_t span = d_a - (distance[i] >= 0 ? distance[j] : distance[i]);
-                while (span >= ((int64_t)1 << 31)) { d_a >>= 1; span >>= 1; }
-                const int64_t t = (d_a * ((int64_t)1 << 30)) / span;
+                const uint32_t t = distance[i] >= 0 ? sr_3d_clip_fraction(distance[i], distance[j]) : sr_3d_clip_fraction(distance[j], distance[i]);
                 sr_3d_clip_vertex_t* v = &out[clipped++];
                 for (int32_t k = 0; k < 3; ++k) { v->position[k] = sr_3d_clip_lerp(a->position[k], b->position[k], t); }
                 if (plane == 0) { v->position[2] = clip->near_z; }
