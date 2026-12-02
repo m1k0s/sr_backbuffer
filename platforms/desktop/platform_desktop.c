@@ -171,6 +171,7 @@ uint32_t desktop_click(desktop_clicks_t* clicks, uint32_t button, uint32_t time,
     return clicks->count;
 }
 
+#if REPORT_SNAPSHOT
 // Snapshots (desktop_snapshot): the requested frame's rows are converted to RGB as they are
 // sent, into PNG scanlines (a filter byte, 0, then the pixels), and written once the last row
 // is in, uncompressed (stored deflate blocks), which needs no zlib.
@@ -333,39 +334,52 @@ static void snapshot_send(sr_display_t* display, const sr_pixel_t* pixels, int32
     snapshot.scanlines = NULL;
     platform_quit();
 }
+#endif
 
+// The options are read whatever the build, so that one built without REPORT_SNAPSHOT says so
+// and quits rather than run on for a script waiting for its file.
 void desktop_snapshot(sr_display_t* display, int argc, const char* const argv[])
 {
     assert(display != NULL);
-    snapshot.frame = 1;
+    const char* path = NULL;
+    uint32_t frame = 1;
     for (int32_t i = 1; i < (int32_t)argc; ++i)
     {
         const bool has_value = i + 1 < (int32_t)argc;
         if (strcmp(argv[i], "--snap") == 0)
         {
-            snapshot.path = has_value ? argv[++i] : "";
+            path = has_value ? argv[++i] : "";
         }
         else if (strcmp(argv[i], "--snap-frame") == 0 && has_value)
         {
             // Digits only, up to a million frames; anything else is frame 1.
-            uint32_t frame = 0;
-            for (const char* c = argv[++i]; *c >= '0' && *c <= '9' && frame < 1000000; ++c)
+            uint32_t n = 0;
+            for (const char* c = argv[++i]; *c >= '0' && *c <= '9' && n < 1000000; ++c)
             {
-                frame = frame * 10 + (uint32_t)(*c - '0');
+                n = n * 10 + (uint32_t)(*c - '0');
             }
-            snapshot.frame = frame >= 1 ? frame : 1;
+            frame = n >= 1 ? n : 1;
         }
     }
-    if (snapshot.path == NULL)
+    if (path == NULL)
     {
         return;
     }
-    if (snapshot.path[0] == '\0')
+#if REPORT_SNAPSHOT
+    if (path[0] == '\0')
     {
         platform_log("snapshot: --snap needs a file name\n");
         platform_quit();
         return;
     }
+    snapshot.path = path;
+    snapshot.frame = frame;
     snapshot.send = display->send;
     display->send = &snapshot_send;
+#else
+    SR_UNUSED(display);
+    SR_UNUSED(frame);
+    platform_log("snapshot: --snap needs a build with -DREPORT_SNAPSHOT=1\n");
+    platform_quit();
+#endif
 }

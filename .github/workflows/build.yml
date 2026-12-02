@@ -1,6 +1,7 @@
 # Builds what AGENTS.md's "Verify on every platform" asks for: each desktop's apps (the test
 # app, hello_2d_world, hello_3d_world, orbit_camera, animation_viewer and animated_crate) in debug and release (Windows with
-# clang-cl and with cl), every ESP32 env and the other apps on one, the regression tests (every
+# clang-cl and with cl), every ESP32 env and the other apps on one, the test app with snapshots
+# (-DREPORT_SNAPSHOT=1, off otherwise) once on each platform, the regression tests (every
 # scene's frames against the golden hashes, asserts on: on Linux and with both Windows
 # compilers), coverage, and the ESP32 build's pixel loops (codegen.py). It runs on the local
 # Gitea (tools/ci), whose runners take the same labels, every job on every push: that is what
@@ -44,6 +45,7 @@ jobs:
       - run: platforms/macos/build.sh release animation_viewer
       - run: platforms/macos/build.sh debug animated_crate
       - run: platforms/macos/build.sh release animated_crate
+      - run: platforms/macos/build.sh debug demo -DREPORT_SNAPSHOT=1
 
   linux:
     runs-on: ubuntu-latest
@@ -65,6 +67,7 @@ jobs:
       - run: platforms/linux/build.sh release animation_viewer
       - run: platforms/linux/build.sh debug animated_crate
       - run: platforms/linux/build.sh release animated_crate
+      - run: platforms/linux/build.sh release demo -DREPORT_SNAPSHOT=1
       - run: tools/check/regression.sh
       - run: tools/check/coverage.sh
 
@@ -103,6 +106,8 @@ jobs:
         shell: cmd
       - run: platforms\windows\build.bat release animated_crate
         shell: cmd
+      - run: platforms\windows\build.bat release demo -DREPORT_SNAPSHOT=1
+        shell: cmd
       - run: tools\check\regression.bat
         shell: cmd
 
@@ -129,3 +134,4 @@ jobs:
       - run: SR_APP=orbit_camera pio run -e T-Display-S3-AMOLED-touch
       - run: SR_APP=animation_viewer pio run -e T-Display-S3-AMOLED-touch
       - run: SR_APP=animated_crate pio run -e T-Display-S3-AMOLED-touch
+      - run: PLATFORMIO_BUILD_FLAGS=-DREPORT_SNAPSHOT=1 pio run -e T-Display-S3-AMOLED-touch

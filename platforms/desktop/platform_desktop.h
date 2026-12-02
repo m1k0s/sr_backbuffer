@@ -79,6 +79,12 @@ typedef struct
 // ms after it, and at most near_x and near_y pixels from it; otherwise 1.
 uint32_t desktop_click(desktop_clicks_t* clicks, uint32_t button, uint32_t time, int32_t x, int32_t y, uint32_t interval, int32_t near_x, int32_t near_y);
 
+// 1 to build in snapshots (desktop_snapshot), as on the ESP32 (main_esp32.cpp): build with
+// -DREPORT_SNAPSHOT=1.
+#ifndef REPORT_SNAPSHOT
+#define REPORT_SNAPSHOT 0
+#endif
+
 // Snapshots from the command line, for a script or an agent to see the app without the window
 // server's screenshots and their permissions: the backbuffer's pixels as they were sent.
 //
@@ -88,8 +94,8 @@ uint32_t desktop_click(desktop_clicks_t* clicks, uint32_t button, uint32_t time,
 // Call once the display is made, before the first frame. Without --snap it changes nothing;
 // with it, it takes over the display's send, passing every frame on. Other arguments are left
 // for the platform. A path is relative to the working directory, which for a Mac app started
-// with open is /. What went wrong (no file name, a file it can't write) goes to platform_log,
-// and the app quits all the same.
+// with open is /. What went wrong (no file name, a file it can't write, a build without
+// REPORT_SNAPSHOT) goes to platform_log, and the app quits all the same.
 void desktop_snapshot(sr_display_t* display, int argc, const char* const argv[]);
 
 #ifdef __cplusplus
