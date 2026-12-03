@@ -122,6 +122,10 @@ to the pixels drawn is listed under Changed.
 
 ### Fixed
 
+- A textured material lit by a light brighter than about 127 no longer overflows. N.L is held to
+  1: a normal stored in 8 bits can be a little longer than 1, and N.L with it, up to 0.6% past 1.
+  A few pixels lit almost head on change by one step of their colour.
+
 - `sr_3d.h` compiles with `SR_3D_DEBUG_STRIPS`, `SR_3D_DEBUG_VERTICES` or `SR_3D_DEBUG_CLIP`,
   which warned of an unused variable.
 

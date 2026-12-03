@@ -3376,8 +3376,12 @@ static SR_NOINLINE void sr_3d_specular_color_of(int32_t* specular, const sr_3d_m
 // z likewise, and the scanline adds s times the specular colour.
 static SR_ALWAYS_INLINE void sr_3d_shade(sr_fixed_t *color, const sr_3d_lighting_t* lighting, const sr_fixed_t* N, const uint8_t* rgba, sr_fixed_t one_over_z, bool perspective, bool specular)
 {
+    // N.L from 0 to 1. A stored normal is rounded to 8 bits, so it can be a little longer than 1
+    // (up to 0.7%), and N.L with it; past 1 is only that error, and would overflow the 32 bits
+    // that N.L times the light's colour has below.
     sr_fixed_t NdotL = sr_3d_dot3(N, lighting->direction);
     if (NdotL < 0) NdotL = 0;
+    if (NdotL > SR_FIXED_1) NdotL = SR_FIXED_1;
 
     // Ambient and diffuse are modulated by the vertex colour (as with OpenGL's
     // GL_COLOR_MATERIAL in its default GL_AMBIENT_AND_DIFFUSE mode, and the PS1's GTE).
@@ -3387,8 +3391,8 @@ static SR_ALWAYS_INLINE void sr_3d_shade(sr_fixed_t *color, const sr_3d_lighting
     if (lighting->textured)
     {
         // Diffuse is coming from a texture: light the vertex colour here, and the whole of it
-        // (ambient included) is modulated by the texel per pixel. The light's colour is under
-        // 128 (sr_3d_lighting_of), so N.L times it fits in 32 bits.
+        // (ambient included) is modulated by the texel per pixel. N.L is at most 1 and the
+        // light's colour is under 128 (sr_3d_lighting_of), so their product fits in 32 bits.
         r += ((NdotL * lighting->diffuse.r) >> SR_FIXED_SHIFT) * (sr_fixed_t)rgba[0];
         g += ((NdotL * lighting->diffuse.g) >> SR_FIXED_SHIFT) * (sr_fixed_t)rgba[1];
         b += ((NdotL * lighting->diffuse.b) >> SR_FIXED_SHIFT) * (sr_fixed_t)rgba[2];
