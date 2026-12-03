@@ -26,6 +26,9 @@ void desktop_config_init(app_config_t* config, const char* title, uint16_t width
 // The backbuffer's size for a config: its size, exchanged by a rotation of 90 or 270.
 void desktop_config_size(const app_config_t* config, uint32_t* width, uint32_t* height);
 
+// The largest pixel size the keys choose (Command-1 to 4 on macOS, Ctrl-1 to 4 elsewhere).
+#define DESKTOP_PIXEL_SIZE_MAX 4
+
 // The size to open a window at (its content, in screen pixels) for a backbuffer of this size,
 // on a screen (the room for the content) of this size: at the pixel size, or the largest
 // whole number of pixels below it that fits; or if even 1 doesn't, 0.9 of the size that fits.

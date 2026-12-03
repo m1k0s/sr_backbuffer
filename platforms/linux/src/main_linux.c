@@ -29,6 +29,7 @@
 //   centred on the window's black background.
 // - APP_RESIZE_FOLLOW: the backbuffer takes the window's size divided by the pixel size
 //   (sr_display_resize, between frames), shown at the pixel size.
+// The pixel size is the config's, then Ctrl-1 to 4's (set_pixel_size), as macOS's View menu.
 // With the RENDER extension (LINUX_XRENDER) the image is put into a pixmap on the server, and
 // composited into the window through a scaling transform, so the server scales it; without it,
 // the CPU scales it into a second image the size it is shown at. On the Debian machine a present
@@ -100,6 +101,10 @@ static struct
     Window window;
     Atom wm_protocols;
     Atom wm_delete_window;
+    Atom wm_state;                      // _NET_WM_STATE, and the states in it that fill the screen
+    Atom wm_state_maximized_horz;
+    Atom wm_state_maximized_vert;
+    Atom wm_state_fullscreen;
     Atom clipboard;
     Atom utf8_string;
     Atom targets;
@@ -139,6 +144,7 @@ static struct
     uint32_t window_height;
     desktop_layout_t layout;            // from layout
     bool clear;                         // paint the window black first (its layout changed, or it was exposed)
+    bool fills_screen;                  // maximised or full screen: the pixel size scales the frame within it
 
 #if LINUX_XRENDER
     bool render;                        // the server has RENDER
@@ -315,10 +321,11 @@ static void render_frame_destroy(void)
 #endif
 
 // Works out where the frame is shown in the window (and with APP_RESIZE_FOLLOW, the size the
-// backbuffer should have).
+// backbuffer should have): with APP_RESIZE_FIXED, at no more than the pixel size while the
+// window fills the screen.
 static void layout(void)
 {
-    desktop_layout(&x.layout, x.window_width, x.window_height, x.width, x.height, x.pixel_size, x.follow, 0);
+    desktop_layout(&x.layout, x.window_width, x.window_height, x.width, x.height, x.pixel_size, x.follow, x.fills_screen ? x.pixel_size : 0);
     // The bars around the frame: a resized window can keep what was in it (XWayland does).
     x.clear = true;
 }
@@ -741,7 +748,7 @@ static sr_display_t* create_display(const app_config_t* config)
     XSetWindowAttributes attributes;
     attributes.background_pixel = BlackPixel(x.display, x.screen);
     attributes.bit_gravity = ForgetGravity;
-    attributes.event_mask = ExposureMask | KeyPressMask | KeyReleaseMask | ButtonPressMask | ButtonReleaseMask | PointerMotionMask | StructureNotifyMask | FocusChangeMask;
+    attributes.event_mask = ExposureMask | KeyPressMask | KeyReleaseMask | ButtonPressMask | ButtonReleaseMask | PointerMotionMask | StructureNotifyMask | FocusChangeMask | PropertyChangeMask;
     x.window = XCreateWindow(x.display, RootWindow(x.display, x.screen), 0, 0, x.window_width, x.window_height, 0, x.depth, InputOutput, x.visual, CWBackPixel | CWBitGravity | CWEventMask, &attributes);
 
     // Its title, its close button, and how small it can be: half a screen pixel per backbuffer
@@ -922,6 +929,59 @@ static void set_suspended(bool hidden)
     app_event(&(app_event_t){ .type = hidden ? APP_EVENT_SUSPENDED : APP_EVENT_RESUMED });
 }
 
+// Whether the window manager has the window maximised (both ways) or full screen, from its
+// _NET_WM_STATE.
+static bool window_fills_screen(void)
+{
+    Atom type;
+    int format;
+    unsigned long count, after;
+    unsigned char* data = NULL;
+    if (XGetWindowProperty(x.display, x.window, x.wm_state, 0, 64, False, XA_ATOM, &type, &format, &count, &after, &data) != Success || data == NULL)
+    {
+        return false;
+    }
+    bool horizontal = false, vertical = false, fullscreen = false;
+    if (type == XA_ATOM && format == 32)
+    {
+        const Atom* states = (const Atom*)data;
+        for (unsigned long i = 0; i < count; ++i)
+        {
+            horizontal = horizontal || states[i] == x.wm_state_maximized_horz;
+            vertical = vertical || states[i] == x.wm_state_maximized_vert;
+            fullscreen = fullscreen || states[i] == x.wm_state_fullscreen;
+        }
+    }
+    XFree(data);
+    return fullscreen || (horizontal && vertical);
+}
+
+// Ctrl-1 to 4 (the number row's, wherever the layout puts the digits): the pixel size. With
+// APP_RESIZE_FIXED this sizes the window for it, unless the window fills the screen: that it
+// keeps, and shows the frame at the pixel size (or less, if that doesn't fit), centred. With
+// APP_RESIZE_FOLLOW it changes the backbuffer's size, not the window's.
+static void set_pixel_size(uint32_t size)
+{
+    x.pixel_size = size;
+    layout();
+    if (!x.follow && !x.fills_screen)
+    {
+        uint32_t window_width, window_height;
+        desktop_window_size(x.width, x.height, size, (uint32_t)DisplayWidth(x.display, x.screen), (uint32_t)DisplayHeight(x.display, x.screen), &window_width, &window_height);
+        XResizeWindow(x.display, x.window, window_width, window_height);
+    }
+}
+
+// The pixel size a key chooses (see set_pixel_size), or 0 if it isn't one of those keys.
+static uint32_t key_pixel_size(const XKeyEvent* event)
+{
+    if ((event->state & (ControlMask | Mod1Mask)) != ControlMask || event->keycode < 10 || event->keycode >= 10 + DESKTOP_PIXEL_SIZE_MAX)
+    {
+        return 0;
+    }
+    return event->keycode - 9;
+}
+
 // Hands the app one X event.
 static void handle_event(XEvent* event)
 {
@@ -938,6 +998,13 @@ static void handle_event(XEvent* event)
         const uint32_t code = event->xkey.keycode & 0xffu;
         const bool repeat = down && x.keys_down[code];
         x.keys_down[code] = down;
+        // The pixel size's keys are the platform's, as they are the View menu's on macOS.
+        const uint32_t pixel_size = key_pixel_size(&event->xkey);
+        if (pixel_size != 0)
+        {
+            if (down && !repeat) { set_pixel_size(pixel_size); }
+            break;
+        }
         const int32_t key = key_app_key(&event->xkey);
         if (key >= 0)
         {
@@ -990,6 +1057,17 @@ static void handle_event(XEvent* event)
             x.window_width = (uint32_t)event->xconfigure.width;
             x.window_height = (uint32_t)event->xconfigure.height;
             layout();
+        }
+        break;
+    case PropertyNotify:
+        if (event->xproperty.atom == x.wm_state)
+        {
+            const bool fills = window_fills_screen();
+            if (fills != x.fills_screen)
+            {
+                x.fills_screen = fills;
+                layout();
+            }
         }
         break;
     case Expose: x.clear = true; break;
@@ -1214,6 +1292,10 @@ int main(int argc, char* argv[])
     x.present_threaded = pthread_create(&x.present_thread, NULL, &presenter, NULL) == 0;
     x.wm_protocols = XInternAtom(x.display, "WM_PROTOCOLS", False);
     x.wm_delete_window = XInternAtom(x.display, "WM_DELETE_WINDOW", False);
+    x.wm_state = XInternAtom(x.display, "_NET_WM_STATE", False);
+    x.wm_state_maximized_horz = XInternAtom(x.display, "_NET_WM_STATE_MAXIMIZED_HORZ", False);
+    x.wm_state_maximized_vert = XInternAtom(x.display, "_NET_WM_STATE_MAXIMIZED_VERT", False);
+    x.wm_state_fullscreen = XInternAtom(x.display, "_NET_WM_STATE_FULLSCREEN", False);
     x.clipboard = XInternAtom(x.display, "CLIPBOARD", False);
     x.utf8_string = XInternAtom(x.display, "UTF8_STRING", False);
     x.targets = XInternAtom(x.display, "TARGETS", False);

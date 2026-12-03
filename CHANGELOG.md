@@ -14,6 +14,10 @@ to the pixels drawn is listed under Changed.
   LilyGO's and SensorLib's code in the ESP32 platform layer, the board definitions), each with its
   licence and what a product that includes it has to carry. The library itself needs nothing.
 
+- Ctrl-1 to 4 choose the pixel size on Linux and Windows, as Command-1 to 4 in the View menu do
+  on macOS: the window is sized for it, or a maximised or full-screen one shows the frame at no
+  more than it, as a zoomed window on macOS does. The app doesn't get those keys.
+
 - The desktops report as the ESP32 does, every 2 seconds to the log, with `-DREPORT_FPS=1`
   (`fps:`), `-DREPORT_MEMORY=1` (`memory:`, the app's and the system's, from
   `platform_memory`) and `-DREPORT_STACK=1` (`stack:`, from `platform_stack`, which no desktop

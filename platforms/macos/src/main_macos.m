@@ -757,7 +757,7 @@ static void create_menu(const char* name)
     NSMenuItem* view_item = [[NSMenuItem alloc] init];
     [bar addItem:view_item];
     NSMenu* view_menu = [[NSMenu alloc] initWithTitle:@"View"];
-    for (int32_t size = 1; size <= 4; ++size)
+    for (int32_t size = 1; size <= DESKTOP_PIXEL_SIZE_MAX; ++size)
     {
         NSMenuItem* item = [view_menu addItemWithTitle:[NSString stringWithFormat:@"Pixel Size %d\u00d7", (int)size] action:@selector(choosePixelSize:) keyEquivalent:[NSString stringWithFormat:@"%d", (int)size]];
         item.tag = size;

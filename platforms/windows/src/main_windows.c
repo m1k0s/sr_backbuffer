@@ -24,6 +24,7 @@
 //   centred on black.
 // - APP_RESIZE_FOLLOW: the backbuffer takes the window's size divided by the pixel size
 //   (sr_display_resize, between frames), shown at the pixel size.
+// The pixel size is the config's, then Ctrl-1 to 4's (set_pixel_size), as macOS's View menu.
 // The process is per-monitor DPI aware, so a window pixel is a screen pixel.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -90,6 +91,7 @@ static struct
     uint32_t window_height;
     desktop_layout_t layout;            // from layout
     bool clear;                         // paint the bars around the frame black (its layout changed)
+    bool zoomed;                        // maximised: the pixel size scales the frame within it
 
     // Input.
     uint32_t buttons_down;              // a bit per app_mouse_button_t: the mouse is captured while any is down
@@ -135,10 +137,11 @@ static bool frame_reserve(uint32_t width, uint32_t height)
 }
 
 // Works out where the frame is shown in the window (and with APP_RESIZE_FOLLOW, the size the
-// backbuffer should have).
+// backbuffer should have): with APP_RESIZE_FIXED, at no more than the pixel size while the
+// window is maximised.
 static void layout(void)
 {
-    desktop_layout(&w.layout, w.window_width, w.window_height, w.width, w.height, w.pixel_size, w.follow, 0);
+    desktop_layout(&w.layout, w.window_width, w.window_height, w.width, w.height, w.pixel_size, w.follow, w.zoomed ? w.pixel_size : 0);
     w.clear = true;
 }
 
@@ -320,6 +323,18 @@ static SIZE window_size(uint32_t client_width, uint32_t client_height, UINT dpi)
     return size;
 }
 
+// The client area for the pixel size, or the largest that fits in a monitor's work area (the
+// screen less the taskbar) with room for the window's frame at a DPI.
+static void window_fit(const RECT* work, UINT dpi, uint32_t* client_width, uint32_t* client_height)
+{
+    const SIZE frame = window_size(0, 0, dpi);
+    const uint32_t work_width = (uint32_t)(work->right - work->left);
+    const uint32_t work_height = (uint32_t)(work->bottom - work->top);
+    const uint32_t screen_width = work_width > (uint32_t)frame.cx ? work_width - (uint32_t)frame.cx : 1;
+    const uint32_t screen_height = work_height > (uint32_t)frame.cy ? work_height - (uint32_t)frame.cy : 1;
+    desktop_window_size(w.width, w.height, w.pixel_size, screen_width, screen_height, client_width, client_height);
+}
+
 static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam);
 
 // Makes the window and the display, from the app's config.
@@ -342,12 +357,9 @@ static sr_display_t* create_display(const app_config_t* config)
     MONITORINFO monitor = { .cbSize = sizeof(MONITORINFO) };
     GetMonitorInfoW(MonitorFromPoint(origin, MONITOR_DEFAULTTOPRIMARY), &monitor);
     const UINT dpi = GetDpiForSystem();
-    const SIZE frame = window_size(0, 0, dpi);
-    const uint32_t work_width = (uint32_t)(monitor.rcWork.right - monitor.rcWork.left);
-    const uint32_t work_height = (uint32_t)(monitor.rcWork.bottom - monitor.rcWork.top);
-    const uint32_t screen_width = work_width > (uint32_t)frame.cx ? work_width - (uint32_t)frame.cx : 1;
-    const uint32_t screen_height = work_height > (uint32_t)frame.cy ? work_height - (uint32_t)frame.cy : 1;
-    desktop_window_size(width, height, w.pixel_size, screen_width, screen_height, &w.window_width, &w.window_height);
+    const int32_t work_width = monitor.rcWork.right - monitor.rcWork.left;
+    const int32_t work_height = monitor.rcWork.bottom - monitor.rcWork.top;
+    window_fit(&monitor.rcWork, dpi, &w.window_width, &w.window_height);
 
     const HINSTANCE instance = GetModuleHandleW(NULL);
     WNDCLASSEXW window_class;
@@ -367,8 +379,8 @@ static sr_display_t* create_display(const app_config_t* config)
 
     WCHAR* title = utf8_to_utf16(config->title, -1);
     const SIZE outer = window_size(w.window_width, w.window_height, dpi);
-    const int32_t left = monitor.rcWork.left + ((int32_t)work_width - outer.cx) / 2;
-    const int32_t top = monitor.rcWork.top + ((int32_t)work_height - outer.cy) / 2;
+    const int32_t left = monitor.rcWork.left + (work_width - outer.cx) / 2;
+    const int32_t top = monitor.rcWork.top + (work_height - outer.cy) / 2;
     w.window = CreateWindowExW(w.ex_style, window_class.lpszClassName, title != NULL ? title : L"", w.style,
                                left > monitor.rcWork.left ? left : monitor.rcWork.left, top > monitor.rcWork.top ? top : monitor.rcWork.top,
                                outer.cx, outer.cy, NULL, NULL, instance, NULL);
@@ -498,6 +510,49 @@ static void mouse_button(app_mouse_button_t button, bool down, LPARAM lparam)
     app_event(&(app_event_t){ .mouse_button = { down ? APP_EVENT_MOUSE_DOWN : APP_EVENT_MOUSE_UP, bx, by, button, w.clicks.count } });
 }
 
+// Ctrl-1 to 4 (the number row's, wherever the layout puts the digits): the pixel size. With
+// APP_RESIZE_FIXED this sizes the window for it, keeping its top left corner where it is within
+// its monitor's work area, unless the window is maximised: that it keeps, and shows the frame
+// at the pixel size (or less, if that doesn't fit), centred. With APP_RESIZE_FOLLOW it changes
+// the backbuffer's size, not the window's.
+static void set_pixel_size(uint32_t size)
+{
+    w.pixel_size = size;
+    layout();
+    if (w.follow || w.zoomed)
+    {
+        return;
+    }
+    MONITORINFO monitor = { .cbSize = sizeof(MONITORINFO) };
+    GetMonitorInfoW(MonitorFromWindow(w.window, MONITOR_DEFAULTTONEAREST), &monitor);
+    const UINT dpi = GetDpiForWindow(w.window);
+    uint32_t client_width, client_height;
+    window_fit(&monitor.rcWork, dpi, &client_width, &client_height);
+    const SIZE outer = window_size(client_width, client_height, dpi);
+    RECT rect;
+    GetWindowRect(w.window, &rect);
+    int32_t left = rect.left;
+    int32_t top = rect.top;
+    if (left + outer.cx > monitor.rcWork.right) { left = monitor.rcWork.right - outer.cx; }
+    if (top + outer.cy > monitor.rcWork.bottom) { top = monitor.rcWork.bottom - outer.cy; }
+    if (left < monitor.rcWork.left) { left = monitor.rcWork.left; }
+    if (top < monitor.rcWork.top) { top = monitor.rcWork.top; }
+    SetWindowPos(w.window, NULL, left, top, outer.cx, outer.cy, SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+// The pixel size a key message chooses (see set_pixel_size), or 0 if it isn't one of those
+// keys: Ctrl without Alt (AltGr is both), so that AltGr's characters stay text.
+static uint32_t key_pixel_size(LPARAM lparam)
+{
+    const uint32_t scan = (uint32_t)(lparam >> 16) & 0xffu;
+    const bool extended = (lparam & (1 << 24)) != 0;
+    if (extended || scan < 0x02 || scan >= 0x02 + DESKTOP_PIXEL_SIZE_MAX || GetKeyState(VK_CONTROL) >= 0 || GetKeyState(VK_MENU) < 0)
+    {
+        return 0;
+    }
+    return scan - 1;
+}
+
 static void set_suspended(bool hidden)
 {
     if (hidden == w.suspended) { return; }
@@ -522,10 +577,17 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LP
     case WM_SYSKEYUP:
     {
         const bool down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
+        const bool repeat = down && (lparam & (1 << 30)) != 0;
+        // The pixel size's keys are the platform's, as they are the View menu's on macOS.
+        const uint32_t pixel_size = message == WM_KEYDOWN || message == WM_KEYUP ? key_pixel_size(lparam) : 0;
+        if (pixel_size != 0)
+        {
+            if (down && !repeat) { set_pixel_size(pixel_size); }
+            return 0;
+        }
         const int32_t key = key_app_key(wparam, lparam);
         if (key >= 0)
         {
-            const bool repeat = down && (lparam & (1 << 30)) != 0;
             app_event(&(app_event_t){ .key = { down ? APP_EVENT_KEY_DOWN : APP_EVENT_KEY_UP, (app_key_t)key, repeat } });
         }
         // Alt's keys still go to Windows, for Alt-F4 (WM_CLOSE).
@@ -575,10 +637,11 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LP
             return 0;
         }
         set_suspended(false);
-        if ((uint32_t)LOWORD(lparam) != w.window_width || (uint32_t)HIWORD(lparam) != w.window_height)
+        if ((uint32_t)LOWORD(lparam) != w.window_width || (uint32_t)HIWORD(lparam) != w.window_height || (wparam == SIZE_MAXIMIZED) != w.zoomed)
         {
             w.window_width = LOWORD(lparam);
             w.window_height = HIWORD(lparam);
+            w.zoomed = wparam == SIZE_MAXIMIZED;
             layout();
         }
         return 0;
