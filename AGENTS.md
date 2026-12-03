@@ -45,7 +45,7 @@ same shared code behind a thin platform layer:
   run; `codegen.py` checks the ESP32 build's pixel loops against `codegen.txt`.
 - `tools/ci.py`: runs the local CI (`tools/ci/`) on the working tree.
 - `tools/board.py`: builds, flashes and reads an ESP32 board (`tools/ci.py --board` on debian's).
-- `tools/land.py`: lands a worktree's branch on master, pushes it to `local` and cleans up.
+- `tools/land.py`: lands or drops a worktree's branch.
 - `tools/issues.py`: the open work, as issues on the local Gitea (see Issues and designs).
 - `tools/loc.py`: lines of code, and Claude's share.
 - `tools/retro.py`: digests of agent sessions; `.claude/` has the hooks logging each and the
@@ -79,8 +79,8 @@ platforms\windows\build.bat [debug|release] [app] [flags]  # on Windows (CC=cl f
   uncommitted work: before the first edit or build, `git worktree add -b <task>
   ../sr_backbuffer_<task>`, copy the gitignored `platformio_local.ini` into it, and work there.
   Reading the main checkout is fine; Linux and Windows machines are shared alike (see their
-  notes). "Land it" means `ExitWorktree`, then `tools/land.py <task>` in the main checkout: it
-  merges into master, pushes to `local` and cleans up.
+  notes). "Land it" means `ExitWorktree`, then `tools/land.py <task>` in the main checkout. A
+  session drops work it doesn't land (`--drop`) or says it kept it.
 - **The isolation guard refuses** what it can't confine to the worktree: variables and `$(...)`
   (write paths out, `$CLAUDE_JOB_DIR` too), heredocs, multi-line `sed`, git in compound
   commands, `git -C` or `cd` out of it, `.git/` paths and relative `worktree add` paths. Edit

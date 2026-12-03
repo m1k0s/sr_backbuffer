@@ -7,6 +7,7 @@
 #                                              has moved on (or -m MESSAGE)
 #   tools/land.py BRANCH --keep                keep BRANCH's worktree, its branch and its CI
 #                                              branches, for more work
+#   tools/land.py BRANCH --drop                clean up without landing: a prototype not kept
 #
 # Runs in the main checkout, on master: a session isolated in a worktree leaves it first
 # (ExitWorktree). It checks before it changes anything: BRANCH's worktree has nothing
@@ -14,6 +15,9 @@
 # to `local`, deletes the checkout's CI branches there that exist (wip/<checkout> and
 # board/<env>/<checkout>, as tools/ci.py names them), removes the worktree and deletes the branch.
 # A merge commit is signed, so it waits for Touch ID. Pushing to GitHub stays with the user.
+# --drop merges and pushes nothing: it cleans up the same way, and prints the commit BRANCH was
+# at, which `git branch BRANCH <commit>` brings back until git collects it. Commit what is worth
+# keeping first: it refuses a worktree with changes, as landing does.
 import argparse, os, subprocess, sys
 
 
@@ -33,7 +37,10 @@ parser.add_argument('branch')
 parser.add_argument('-m', dest='message', help='the merge commit\'s message, if it takes one')
 parser.add_argument('-F', dest='file', help='a file holding the merge commit\'s message')
 parser.add_argument('--keep', action='store_true', help='keep the worktree, the branch and its CI branches')
+parser.add_argument('--drop', action='store_true', help='clean up without merging or pushing')
 args = parser.parse_args()
+if args.drop and (args.keep or args.message or args.file):
+    parser.error('--drop lands nothing: it takes no --keep, -m or -F')
 
 # The main checkout, on master.
 repo = git('rev-parse', '--show-toplevel')
@@ -61,7 +68,11 @@ if worktree and git('status', '--porcelain', cwd=worktree):
 # A fast-forward, or a merge commit with the message given.
 ahead = git('rev-list', '--count', f'master..{args.branch}', cwd=repo)
 fast = git('merge-base', '--is-ancestor', 'master', args.branch, cwd=repo, check=False).returncode == 0
-if ahead == '0':
+tip = git('rev-parse', args.branch, cwd=repo)
+if args.drop:
+    step(f'dropping {args.branch} at {tip[:12]}, with {ahead} commits master lacks')
+    ahead = '0'
+elif ahead == '0':
     step(f'{args.branch} has nothing master lacks')
 elif not fast and not (args.message or args.file):
     behind = git('log', '--oneline', f'{args.branch}..master', cwd=repo)
@@ -95,5 +106,5 @@ if checkout:
         step(f"deleted on local: {', '.join(ours)}")
     git('worktree', 'remove', worktree, cwd=repo)
     step(f'removed the worktree {worktree}')
-git('branch', '-d', args.branch, cwd=repo)
-step(f'deleted the branch {args.branch}')
+git('branch', '-D' if args.drop else '-d', args.branch, cwd=repo)
+step(f'deleted the branch {args.branch}' + (f' (git branch {args.branch} {tip[:12]} brings it back)' if args.drop else ''))

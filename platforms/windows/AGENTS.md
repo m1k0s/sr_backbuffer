@@ -14,7 +14,7 @@ itself (`vswhere`, `vcvars64.bat`); `CC=cl` builds with MSVC's cl instead of cla
 - Windows is LLP64: `long` is 32 bits. MSVC's intrinsics aren't constant expressions: a
   shim used in static data (`SR_BSWAP16`, through `sr_pixel`) can't be one.
 - It is built and tested in a Windows 11 VM (`win11`, libvirt) on `debian.local`, by the local
-  CI (`tools/ci.py`). To run the app there, rsync the tree into a folder of your own under
+  CI (`tools/ci.py`), whose jobs keep no executables. To run the app there, rsync the tree into a folder of your own under
   debian's `~/vm` (the VM's `Z:`), never one another session may be using, and never
   `rsync --delete` into a folder you didn't create; build over ssh (`ssh -J debian.local
   <user>@192.168.122.60`, PowerShell, elevated) with `BUILD_DIR` on `C:`, a folder of your own

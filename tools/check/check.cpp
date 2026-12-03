@@ -7,6 +7,9 @@
 //   check                 runs every frame, then the perf suite (coverage.sh: what code runs)
 //   check --hashes        prints a line per setting and scene: its frames' hashes, folded
 //   check --frames        prints a line per frame: setting, scene, index and hash
+//   check --counters      prints a line per setting and scene that draws meshes: its frames
+//                         and sr_3d.h's counters, summed (SR_3D_PROFILE_COUNTERS builds: the
+//                         profile configuration; regression.sh --counters runs it)
 //   check --dump DIR ID   writes frames, named setting/scene/index (as --frames prints them),
 //                         to DIR as PPM files
 //
@@ -186,7 +189,45 @@ static struct
     uint32_t frames[SETTING_COUNT][SCENE_COUNT];
     bool used[SETTING_COUNT][SCENE_COUNT];
     bool failed;
+#if SR_3D_PROFILE_COUNTERS
+    sr_3d_profile_counters_t counters[SETTING_COUNT][SCENE_COUNT];  // summed over the frames
+#endif
 } check;
+
+#if SR_3D_PROFILE_COUNTERS
+// Adds sr_3d.h's counters, all uint32_t, to a scene's.
+static void add_counters(sr_3d_profile_counters_t* sum)
+{
+    static_assert(sizeof(sr_3d_profile_counters_t) % sizeof(uint32_t) == 0, "the counters are all uint32_t");
+    uint32_t* to = (uint32_t*)sum;
+    const uint32_t* from = (const uint32_t*)&sr_3d_profile_counters;
+    for (size_t i = 0; i < sizeof(sr_3d_profile_counters_t) / sizeof(uint32_t); ++i)
+    {
+        to[i] += from[i];
+    }
+}
+
+// A line per setting and scene that drew a mesh: its frames and sr_3d.h's counters, summed.
+static void print_scene_counters(void)
+{
+    for (uint32_t setting = 0; setting < SETTING_NUKLEAR; ++setting)
+    {
+        for (uint32_t scene = 0; scene < SCENE_COUNT; ++scene)
+        {
+            const sr_3d_profile_counters_t* c = &check.counters[setting][scene];
+            if (c->meshes == 0)
+            {
+                continue;
+            }
+            printf("%s %s frames %u meshes %u culled %u in_view %u triangles %u facing %u clipped %u clip_left %u clip_top %u clip_right %u clip_bottom %u clip_near %u small %u big %u vertices %u spans %u pixels %u textured %u untested %u untouched %u segments_cleared %u\n",
+                setting_names[setting], scene_list[scene].name, (unsigned)check.frames[setting][scene], (unsigned)c->meshes, (unsigned)c->meshes_culled, (unsigned)c->meshes_in_view,
+                (unsigned)c->triangles, (unsigned)c->facing, (unsigned)c->clipped, (unsigned)c->clipped_by_plane[0], (unsigned)c->clipped_by_plane[1], (unsigned)c->clipped_by_plane[2],
+                (unsigned)c->clipped_by_plane[3], (unsigned)c->clipped_by_plane[4], (unsigned)c->small_triangles, (unsigned)c->big_triangles, (unsigned)c->vertices, (unsigned)c->spans,
+                (unsigned)c->pixels, (unsigned)c->textured, (unsigned)c->untested, (unsigned)c->untouched, (unsigned)c->segments_cleared);
+        }
+    }
+}
+#endif
 
 enum { CAPTURE_MAX_WIDTH = 900, CAPTURE_MAX_HEIGHT = 500 };
 
@@ -776,8 +817,15 @@ static void scenes(sr_display_t* display, uint32_t setting, sr_backbuffer_t* bit
         sr_clear(bb, background);
         sr_scissor(bb, scissor[0], scissor[1], scissor[2], scissor[3]);
         sr_clear(bb, sr_pack_pixel(20, 24, 24));
+#if SR_3D_PROFILE_COUNTERS
+        sr_3d_profile_counters_reset();
+#endif
         scene_list[scene].draw(&f);
         const uint64_t hash = present(display, setting, scene);
+#if SR_3D_PROFILE_COUNTERS
+        // After present: a banded display draws its meshes as it replays the bands.
+        add_counters(&check.counters[setting][scene]);
+#endif
         if (scene == SCENE_BANDS1)
         {
             bands_hash = hash;
@@ -793,6 +841,7 @@ static void scenes(sr_display_t* display, uint32_t setting, sr_backbuffer_t* bit
 int main(int argc, char** argv)
 {
     bool print_hashes = false;
+    bool print_counters = false;
     bool coverage = argc == 1;
     for (int i = 1; i < argc; ++i)
     {
@@ -804,6 +853,15 @@ int main(int argc, char** argv)
         {
             check.print_frames = true;
         }
+        else if (strcmp(argv[i], "--counters") == 0)
+        {
+#if SR_3D_PROFILE_COUNTERS
+            print_counters = true;
+#else
+            fprintf(stderr, "%s: --counters needs SR_3D_PROFILE_COUNTERS (the profile configuration: tools/check/regression.sh --counters)\n", argv[0]);
+            return 2;
+#endif
+        }
         else if (strcmp(argv[i], "--dump") == 0 && i + 1 < argc)
         {
             check.dump_dir = argv[i + 1];
@@ -813,7 +871,7 @@ int main(int argc, char** argv)
         }
         else
         {
-            fprintf(stderr, "usage: %s [--hashes | --frames | --dump DIR ID...]\n", argv[0]);
+            fprintf(stderr, "usage: %s [--hashes | --frames | --counters | --dump DIR ID...]\n", argv[0]);
             return 2;
         }
     }
@@ -943,6 +1001,15 @@ int main(int argc, char** argv)
             }
         }
     }
+
+#if SR_3D_PROFILE_COUNTERS
+    if (print_counters)
+    {
+        print_scene_counters();
+    }
+#else
+    SR_UNUSED(print_counters);
+#endif
 
     free(check.capture);
     sr_backbuffer_destroy(pixmap);

@@ -5,14 +5,16 @@ builds every source (flags after the configuration go into `CFLAGS`; `LINUX_XREN
 CPU scaling); `run.sh` takes the same arguments and always builds first.
 
 - It is built and tested on `debian.local` (Debian 13, GNOME on Wayland, so X through
-  XWayland) by the local CI (`tools/ci.py`). To run or look at the app there, rsync the tree into
+  XWayland) by the local CI (`tools/ci.py`), whose jobs keep no executables. To run or look at
+  the app there, rsync the tree into
   a folder of your own, named after your checkout (`~/sr_backbuffer_<task>`), never one another
   session may be using, and never `rsync --delete` into a folder you didn't create. No
   credentials for GitHub go on that machine.
 - Show the app on its desktop with `DISPLAY=:1 XAUTHORITY=/run/user/1000/gdm/Xauthority`.
   See a frame with `--snap FILE.png [--snap-frame N]` from a build with `-DREPORT_SNAPSHOT=1`
   (`platform_desktop.h`; the app quits after). Capture the window itself with `xwd -id` of the app's own window (`xwininfo -root -tree`, the child with class
-  `("<name>" "<name>")`), not its window manager frame, whose pixels come out garbled.
+  `("<name>" "<name>")`), not its window manager frame, whose pixels come out garbled. Send it
+  keys and clicks with `xdotool` (`xdotool search --name <name> windowactivate --sync key ctrl+2`).
 - Check the fallbacks in Xephyr (installed there): `Xephyr :6 -ac -screen 1024x768 -extension
   MIT-SHM` (and/or `-extension RENDER`) for a server without them, and `-listen tcp` with
   `DISPLAY=127.0.0.1:9` for one that advertises MIT-SHM but can't attach a client's memory

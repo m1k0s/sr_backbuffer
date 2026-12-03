@@ -1289,6 +1289,7 @@ typedef struct
     uint32_t triangles;                                 ///< Triangles in the strips of the meshes in view.
     uint32_t facing;                                    ///< Of those, the triangles that face the way their material draws and were drawn.
     uint32_t clipped;                                   ///< Of those, the triangles clipped against the near plane or the guard band.
+    uint32_t clipped_by_plane[5];                       ///< Of those, the triangles each plane cut or rejected: the guard band's left, top, right and bottom sides, then the near plane. A triangle counts at each plane that cuts it, so these can add up to more than clipped.
     uint32_t small_triangles;                           ///< Triangles drawn, after clipping, whose box on the screen is at most SR_3D_PROFILE_SMALL_TRIANGLE pixels each way.
     uint32_t big_triangles;                             ///< Triangles drawn whose box on the screen is at least SR_3D_PROFILE_BIG_TRIANGLE pixels each way.
     uint32_t vertices;                                  ///< Vertices assembled: once for each strip that uses them.
@@ -4545,6 +4546,10 @@ static SR_NOINLINE void sr_3d_clip_triangle(const sr_3d_emit_t* emit, const sr_3
             distance[i] = sr_3d_clip_distance(clip, plane, in[i].position);
             if (distance[i] >= 0) { ++inside; }
         }
+#if SR_3D_PROFILE_COUNTERS
+        // The plane's SR_3D_CLIP_* bit's position is its index.
+        if (inside < count) { ++sr_3d_profile_counters.clipped_by_plane[SR_CTZ32(plane)]; }
+#endif
         if (inside == 0) { return; }
         if (inside == count) { continue; }
 

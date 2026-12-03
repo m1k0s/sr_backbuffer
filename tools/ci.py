@@ -8,7 +8,8 @@
 #   tools/ci.py --perf ENV ARGS   the same with --perf: the perf suite
 #
 # A --rev in ARGS that this checkout knows (a short SHA, a local branch) goes as its full SHA,
-# which debian's shallow clone can fetch; the commit must be on `local` for it to.
+# which debian's shallow clone can fetch; the commit must be on `local` for it to. --output FILE
+# is written here, from the job's log, not by board.py on debian.
 #
 # e.g. tools/ci.py --perf T-Display-S3-AMOLED-touch --flags "-DINCLUDE_MAIN -DINCLUDE_CANVAS"
 #      tools/ci.py --board T-Display-S3 --flags "-DREPORT_STACK=1" --grep '^stack:' --seconds 20
@@ -88,6 +89,13 @@ if board_args and not board:
     parser.error(f'unrecognised arguments: {" ".join(board_args)}')
 if any('\n' in arg for arg in board_args):
     parser.error("board.py's arguments are one line each")
+# --output FILE is written here, from the job's log: board.py on debian can't write a path here.
+output = None
+for i, arg in enumerate(board_args):
+    if arg == '--output' and i + 1 < len(board_args) or arg.startswith('--output='):
+        output = arg[len('--output='):] if arg.startswith('--output=') else board_args[i + 1]
+        del board_args[i:i + (1 if arg.startswith('--output=') else 2)]
+        break
 repo = subprocess.run(['git', 'rev-parse', '--show-toplevel'], check=True, capture_output=True, text=True).stdout.strip()
 checkout = os.path.basename(repo)
 # board.py on debian can fetch a full SHA, a branch or a tag from origin, but not a short SHA or
@@ -182,6 +190,12 @@ if board and not failed:
         end = next((i for i, line in enumerate(lines) if line.startswith('board.py: end') and begin is not None and i > begin), None)
         if begin is not None and end is not None:
             print('\n' + '\n'.join(lines[begin:end + 1]))
+            if output:
+                # What board.py --output writes: the board's lines, without board.py's own.
+                start = next(i for i in range(begin, end) if lines[i].startswith('board.py: begin'))
+                with open(output, 'w') as f:
+                    f.write('\n'.join(line for line in lines[start + 1:end] if line != 'board.py: it panicked:') + '\n')
+                print(f'wrote {output}')
 if failed:
     print('failed')
 elif unfinished:

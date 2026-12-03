@@ -6,6 +6,7 @@
 #   tools/check/regression.sh [configuration ...]             fails, naming what changed
 #   tools/check/regression.sh --update [configuration ...]    rewrites the golden files
 #   tools/check/regression.sh --compare [REV] [configuration ...]
+#   tools/check/regression.sh --counters [scene ...]          what sr_3d.h counts, per scene
 #
 # All configurations by default (configurations.txt). After an intended change, --update and
 # commit the golden files' diff with it. --compare shows what changed against REV, by default
@@ -15,7 +16,9 @@
 # tree's, finds the frames that differ (matched by id; frames only one side draws are listed by
 # scene), and writes up to 3 of each changed scene as PNGs (before, after, the pixels that
 # changed in red) with an index.html, in build/regression/compare, beside REV's source
-# (rev-<hash>, to diff against the working tree). Built with CC and CXX (cc and c++ by
+# (rev-<hash>, to diff against the working tree). --counters builds the profile configuration
+# and prints, a line per setting and scene that draws meshes, its frames and sr_3d.h's profile
+# counters summed over them (clip_left to clip_near: the triangles each plane cut). Built with CC and CXX (cc and c++ by
 # default) at -O2 without fused multiply-adds, so that every compiler draws the same pixels.
 set -e
 . "$(dirname "$0")/common.sh"
@@ -50,6 +53,13 @@ case $1 in
             why=" (the last commit to change golden/)"
         fi
         rev=${rev:-HEAD}
+        ;;
+    --counters)
+        shift
+        check_build "$build" "$repo" "$cc" "$cxx" profile $flags
+        # Every scene's lines, or those of the scenes named (the second field).
+        "$build/profile/check" --counters | awk -v names=" $* " 'names == "  " || index(names, " " $2 " ")'
+        exit "${PIPESTATUS[0]}"
         ;;
     -*) sed -n '2,/^set -e/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
 esac

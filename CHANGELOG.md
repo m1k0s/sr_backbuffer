@@ -10,6 +10,8 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- `sr_3d_profile_counters_t::clipped_by_plane`: the triangles each guard band side and the near
+  plane cut. `tools/check/regression.sh --counters [scene ...]` prints the 3D counters per scene.
 - `THIRD_PARTY_NOTICES.md`: the work of others in the repository (Nuklear, the fonts, two meshes,
   LilyGO's and SensorLib's code in the ESP32 platform layer, the board definitions), each with its
   licence and what a product that includes it has to carry. The library itself needs nothing.
