@@ -40,8 +40,9 @@ it doesn't include them.
 Each file in `apps/content/fonts` says where it came from. `tools/fonts/make_fonts.py` makes the
 ones that can be remade.
 
-- `noto_sans_regular_9pt_7b.h`, `noto_sans_mono_regular_9pt_7b.h`,
-  `noto_sans_mono_regular_12pt_7b.h` and `noto_serif_regular_9pt_7b.h`:
+- `noto_sans_regular_8pt_7b.h`, `noto_sans_regular_13pt_7b.h`,
+  `noto_sans_mono_regular_8pt_7b.h`, `noto_sans_mono_regular_13pt_7b.h`,
+  `noto_serif_regular_7pt_7b.h` and `noto_serif_regular_12pt_7b.h`:
   [Noto](https://github.com/notofonts/latin-greek-cyrillic) Sans, Sans Mono and Serif, Copyright
   2022 The Noto Project Authors, under the SIL Open Font License 1.1. Each file ends with the
   licence, which has to go with every copy of the font, in source or compiled.

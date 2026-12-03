@@ -69,6 +69,12 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- The Noto fonts come in sizes whose strokes all have one width: Sans and Sans Mono at 8pt (1
+  pixel) and 13pt (2 pixels), Serif at 7pt (1 pixel) and 12pt (2 pixels), all made by
+  `tools/fonts/make_fonts.py` from today's Noto. They replace Sans 9pt, Sans Mono 9pt and 12pt
+  and Serif 9pt, where stems took 2 pixels and bars 1 (Sans 9pt mixed 1 and 2 in its stems). The
+  examples' text is Sans 8pt, a pixel shorter than before.
+
 - An untextured material's diffuse and specular colours times the light's must stay under 128 a
   channel, as a textured material's diffuse already had to (asserted). Its lighting is worked out
   in 32 bits, as a textured material's is, and rounds the same way: up to 0.3% of a lit frame's

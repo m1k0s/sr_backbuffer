@@ -27,7 +27,7 @@
 #include "sr_backbuffer.h"
 #include "sr_3d.h"
 #include "minogram_6x10.h"
-#include "noto_sans_regular_9pt_7b.h"
+#include "noto_sans_regular_8pt_7b.h"
 #include "cube.h"
 #include "app.h"
 #include "platform.h"
@@ -358,7 +358,7 @@ static void resize(const sr_backbuffer_t* backbuffer)
     const sr_fixed_t up[3] = { 0, SR_FIXED_1, 0 };
     sr_3d_transform_look_at(&camera.transform, eye, target, up);
 
-    font = backbuffer->height >= SMALL_HEIGHT ? noto_sans_regular_9pt_7b() : minogram_6x10();
+    font = backbuffer->height >= SMALL_HEIGHT ? noto_sans_regular_8pt_7b() : minogram_6x10();
     status_line.shown = -1;
     fps_line.shown = -1;
 
@@ -662,7 +662,7 @@ void app_event(const app_event_t* event)
 #include "sr_3d.h"
 #define MINOGRAM_6X10_IMPLEMENTATION
 #include "minogram_6x10.h"
-#define NOTO_SANS_REGULAR_9PT_7B_IMPLEMENTATION
-#include "noto_sans_regular_9pt_7b.h"
+#define NOTO_SANS_REGULAR_8PT_7B_IMPLEMENTATION
+#include "noto_sans_regular_8pt_7b.h"
 #define CUBE_IMPLEMENTATION
 #include "cube.h"

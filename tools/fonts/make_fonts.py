@@ -9,15 +9,13 @@
   each built against FreeType:
       cc -o metrics metrics.c $(pkg-config --cflags --libs freetype2)
   DIR holds
-  NotoSansMono.ttf, NotoSerif.ttf and OFL.txt from github.com/google/fonts (ofl/notosansmono,
-  ofl/notoserif: the upright [wdth,wght] files, renamed). Each header ends with the OFL, which
-  has to go with every copy.
+  NotoSans.ttf, NotoSansMono.ttf, NotoSerif.ttf and OFL.txt from github.com/google/fonts
+  (ofl/notosans, ofl/notosansmono, ofl/notoserif: the upright [wdth,wght] files, renamed; the
+  three OFL.txt are the same). Each header ends with the OFL, which has to go with every copy.
 - font8x8_basic: font8x8_basic.h from github.com/dhepper/font8x8 (public domain), drawn in the
   colours of ROW_COLORS into a pixmap font.
 - --debug-font prints sr_3d_debug_font's tables (font8x8's ' ' to '9', each glyph cropped) to
   paste into sr_3d.h.
-
-noto_sans_regular_9pt_7b.h came from an older Noto Sans and isn't remade: today's differs.
 """
 
 import argparse
@@ -29,10 +27,16 @@ import sys
 FONTS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "apps", "content", "fonts")
 
 # (file in --noto, size in points, our name, its name in the credit, its folder in google/fonts)
+# The sizes are those where FreeType's autohinter, which these unhinted fonts get, gives every
+# stem and bar one width: 1 pixel to 8pt (7pt for Serif), 2 at 12 and 13pt. Between them stems
+# take 2 pixels and bars 1, and the strokes look uneven.
 NOTO_FONTS = [
-    ("NotoSansMono.ttf", 9, "noto_sans_mono_regular_9pt_7b", "Noto Sans Mono Regular", "notosansmono"),
-    ("NotoSansMono.ttf", 12, "noto_sans_mono_regular_12pt_7b", "Noto Sans Mono Regular", "notosansmono"),
-    ("NotoSerif.ttf", 9, "noto_serif_regular_9pt_7b", "Noto Serif Regular", "notoserif"),
+    ("NotoSans.ttf", 8, "noto_sans_regular_8pt_7b", "Noto Sans Regular", "notosans"),
+    ("NotoSans.ttf", 13, "noto_sans_regular_13pt_7b", "Noto Sans Regular", "notosans"),
+    ("NotoSansMono.ttf", 8, "noto_sans_mono_regular_8pt_7b", "Noto Sans Mono Regular", "notosansmono"),
+    ("NotoSansMono.ttf", 13, "noto_sans_mono_regular_13pt_7b", "Noto Sans Mono Regular", "notosansmono"),
+    ("NotoSerif.ttf", 7, "noto_serif_regular_7pt_7b", "Noto Serif Regular", "notoserif"),
+    ("NotoSerif.ttf", 12, "noto_serif_regular_12pt_7b", "Noto Serif Regular", "notoserif"),
 ]
 
 # font8x8_basic's colour for each of its 8 rows, top to bottom: none may be black, which as

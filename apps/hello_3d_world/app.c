@@ -10,7 +10,7 @@
 
 #include "sr_backbuffer.h"
 #include "sr_3d.h"
-#include "noto_sans_regular_9pt_7b.h"
+#include "noto_sans_regular_8pt_7b.h"
 #include "app.h"
 #include "platform.h"
 
@@ -112,7 +112,7 @@ void app_configure(app_config_t* config)
 void app_init(sr_display_t* app_display)
 {
     display = app_display;
-    font = noto_sans_regular_9pt_7b();
+    font = noto_sans_regular_8pt_7b();
     sr_font_text_size(font, TEXT_LENGTH, text, &text_width, &text_height);
 
     // The camera 7 units back from the cube, which is 2 across: far enough that the cube fits
@@ -191,5 +191,5 @@ void app_event(const app_event_t* event)
 #include "sr_backbuffer.h"
 #define SR_3D_IMPLEMENTATION
 #include "sr_3d.h"
-#define NOTO_SANS_REGULAR_9PT_7B_IMPLEMENTATION
-#include "noto_sans_regular_9pt_7b.h"
+#define NOTO_SANS_REGULAR_8PT_7B_IMPLEMENTATION
+#include "noto_sans_regular_8pt_7b.h"

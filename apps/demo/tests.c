@@ -1,8 +1,8 @@
 #include "sr_backbuffer.h"
 #include "tests.h"
 #include "proggy_clean_8pt_7b.h"
-#include "noto_serif_regular_9pt_7b.h"
-#include "noto_sans_regular_9pt_7b.h"
+#include "noto_serif_regular_7pt_7b.h"
+#include "noto_sans_regular_8pt_7b.h"
 #include <stdarg.h>
 #include <stdint.h>
 #include <string.h>
@@ -846,15 +846,15 @@ void test_text_overhang(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t o
     const int32_t scissor_y1 = backbuffer->scissor_y1;
 
     // Glyphs whose pixels reach outside their layout box:
-    // noto 'j' starts 1 pixel left of the cursor and 'f' ends 1 pixel past its
-    // advance; serif 'g' ends 2 pixels past its advance.
+    // sans 'J' starts 2 pixels left of the cursor; serif 'j' starts 1 pixel left of it and 'f'
+    // ends 1 pixel past its advance.
     const struct
     {
         const sr_font_t* font;
         const char* text;
     } cases[2] = {
-        { noto_sans_regular_9pt_7b(), "jaf" },
-        { noto_serif_regular_9pt_7b(), "fig" },
+        { noto_sans_regular_8pt_7b(), "Jaj" },
+        { noto_serif_regular_7pt_7b(), "jif" },
     };
 
     const int32_t gap = 6;

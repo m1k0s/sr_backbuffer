@@ -1,7 +1,7 @@
 frame shapes a1d4023af9631597
 frame bitmap f791c8f91dc5de5b
 frame pixmap 14f0f71aae40e4ca
-frame text 226c81c0f68d762d
+frame text b7eaecc71621a92d
 frame tris 5cc9be180844204a
 frame arcs 81b036db7124708b
 frame interpolation 4256cd0e86979299
@@ -13,7 +13,7 @@ frame 3d_materials 448bf1f0d8ae14a6
 frame image_scaling 5f03be1de34cbcc5
 frame aa_lines 1bc619e3aeadbbf5
 frame scissor_overhang 883e1cf22b5f9735
-frame text_overhang 34590025495598d5
+frame text_overhang f336f1a4de9308e5
 frame large_gradients 5b7818eb4da36325
 frame polygons f2f089ad803aac9e
 frame edge_cases 55e4580b1292f957
@@ -31,7 +31,7 @@ frame 3d_scene_bands8 0313187103682b66
 scissors shapes d92f2f929ffe0d91
 scissors bitmap a47563f523059448
 scissors pixmap b96e5fd6fe60880f
-scissors text 5cb49fcc9347f15f
+scissors text 1786335ed61010a9
 scissors tris b1ec4d9e059e92e8
 scissors arcs df3e245649d7a7dc
 scissors interpolation 0ad5316e40aef207
@@ -61,7 +61,7 @@ scissors 3d_scene_bands8 015ed9c04e1eb570
 banded32 shapes 773262609268ce20
 banded32 bitmap 5725e5fe74263fb2
 banded32 pixmap 2e43dc35d8f52e7d
-banded32 text 2c11cf92a76d33e4
+banded32 text e8f9333ff3016678
 banded32 tris 938a0d80dc277b2c
 banded32 arcs f46be41fe431dabe
 banded32 interpolation 52eeb24d158a2ead
@@ -73,7 +73,7 @@ banded32 3d_materials 6d57d341f564383d
 banded32 image_scaling 74d870a025470e55
 banded32 aa_lines 61bf4c8971aa1f45
 banded32 scissor_overhang c61bcedbc70300a5
-banded32 text_overhang 176470676ade7435
+banded32 text_overhang 8be29cbab1fc2b55
 banded32 large_gradients ef686309c3c002f5
 banded32 polygons 076e5ab8816d4b1b
 banded32 edge_cases 1ab12d8c1d40a7d6
@@ -86,7 +86,7 @@ banded32 3d_scene_threads 4fd834487109b73b
 banded7 shapes 772bc202a4391ffb
 banded7 bitmap 379592b9715f3143
 banded7 pixmap 43f615b7c981bb40
-banded7 text b0b8ba8e8a2c5af6
+banded7 text 2a5dc9b2c345b292
 banded7 tris 16e6018e816f61b1
 banded7 arcs a4ec89d9d90b4d70
 banded7 interpolation fcf01e5416d9f53e
@@ -98,7 +98,7 @@ banded7 3d_materials ebc42c7772585536
 banded7 image_scaling 04bb6288e391e345
 banded7 aa_lines b5489cfd2b0450a5
 banded7 scissor_overhang bd4fac6f65ed6df5
-banded7 text_overhang ec9a4939a34c7ef5
+banded7 text_overhang eef8005b44898655
 banded7 large_gradients fc07ba47d9f3eb15
 banded7 polygons 5a93bbc3304fe0c7
 banded7 edge_cases 8008270914d253d7
@@ -111,7 +111,7 @@ banded7 3d_scene_threads 26b587c8427d2187
 resized shapes 395eb2ec81877035
 resized bitmap abacff3e57259e4d
 resized pixmap abacff3e57259e4d
-resized text fd7145752b1a9d3a
+resized text 79725b67c645f8e3
 resized tris 070777c4292da1c0
 resized arcs 0ac98849d9972574
 resized interpolation 1e5a9d6de328c16d
@@ -123,7 +123,7 @@ resized 3d_materials 1e80090f2de18a31
 resized image_scaling d90805616c351255
 resized aa_lines 9b5070e3ad94b39d
 resized scissor_overhang 0e6a61c91a74ffbd
-resized text_overhang c4a1488d9d23a875
+resized text_overhang e6069544f03a5625
 resized large_gradients ff0eb9dcd2f3ffbd
 resized polygons 3739ca1935c1f2c0
 resized edge_cases d2ecbcd6c74f0560
@@ -141,7 +141,7 @@ resized 3d_scene_bands8 86a7d4519e691760
 resized_banded32 shapes 78ec1bb82246e263
 resized_banded32 bitmap 62eb240f89eccf75
 resized_banded32 pixmap 62eb240f89eccf75
-resized_banded32 text 0a58f8b0c1e6e1e1
+resized_banded32 text c185f32113004ef7
 resized_banded32 tris c2b3e3185e32ac06
 resized_banded32 arcs 5a65f1a9a1213792
 resized_banded32 interpolation 8dea4472af43f218
@@ -153,7 +153,7 @@ resized_banded32 3d_materials bbefbfc5a7a32696
 resized_banded32 image_scaling 4644b4f8c89ba16d
 resized_banded32 aa_lines 5ad00a055fabacdd
 resized_banded32 scissor_overhang 89093c79be0a183d
-resized_banded32 text_overhang 93128edb4f4ef63d
+resized_banded32 text_overhang 19cd309272985895
 resized_banded32 large_gradients d918189a24a51985
 resized_banded32 polygons a8550fa7088cb501
 resized_banded32 edge_cases dabb8fcfe119207c

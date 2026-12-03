@@ -20,13 +20,15 @@
 #include <string.h>
 #include "platform.h"
 #include "sr_backbuffer.h"
-#include "noto_sans_mono_regular_9pt_7b.h"
-#include "noto_sans_mono_regular_12pt_7b.h"
-#include "noto_serif_regular_9pt_7b.h"
+#include "noto_sans_mono_regular_8pt_7b.h"
+#include "noto_sans_mono_regular_13pt_7b.h"
+#include "noto_serif_regular_7pt_7b.h"
 #include "font8x8_basic.h"
 #include "minogram_6x10.h"
 #include "cube.h"
-#include "noto_sans_regular_9pt_7b.h"
+#include "noto_sans_regular_8pt_7b.h"
+#include "noto_sans_regular_13pt_7b.h"
+#include "noto_serif_regular_12pt_7b.h"
 #include "proggy_clean_8pt_7b.h"
 #include "gear.xbm"
 #include "tests.h"
@@ -62,7 +64,7 @@ typedef struct
     bool whole_frame_only;  // draws its 3D list more than once a frame, which a banded display can't
 } scene_t;
 
-static const sr_font_t* (*const fonts[])(void) = { noto_sans_mono_regular_9pt_7b, noto_sans_mono_regular_12pt_7b, noto_serif_regular_9pt_7b, font8x8_basic, minogram_6x10, noto_sans_regular_9pt_7b, proggy_clean_8pt_7b };
+static const sr_font_t* (*const fonts[])(void) = { noto_sans_mono_regular_8pt_7b, noto_sans_mono_regular_13pt_7b, noto_serif_regular_7pt_7b, font8x8_basic, minogram_6x10, noto_sans_regular_8pt_7b, proggy_clean_8pt_7b, noto_sans_regular_13pt_7b, noto_serif_regular_12pt_7b };
 
 static void draw_text(const frame_t* f)
 {
