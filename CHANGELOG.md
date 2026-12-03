@@ -65,6 +65,11 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- An untextured material's diffuse and specular colours times the light's must stay under 128 a
+  channel, as a textured material's diffuse already had to (asserted). Its lighting is worked out
+  in 32 bits, as a textured material's is, and rounds the same way: up to 0.3% of a lit frame's
+  pixels are one step of their colour darker.
+
 - The licence is zlib in place of MIT: a product built with the library no longer has to carry its
   notice. `sr_backbuffer.h`, `sr_3d.h` and `nuklear_backbuffer.h` and `.c` carry the licence text
   and an SPDX line themselves. 0.9.0 and earlier stay MIT.

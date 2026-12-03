@@ -410,8 +410,8 @@ typedef struct
 typedef struct
 {
     sr_3d_color_t ambient;              ///< The ambient colour: lit whatever the light and modulated by the vertex colour and texel as diffuse is.
-    sr_3d_color_t diffuse;              ///< The diffuse colour, for untextured materials.
-    sr_3d_color_t specular;             ///< The specular colour, or { 0, 0, 0 } for none, which costs nothing.
+    sr_3d_color_t diffuse;              ///< The diffuse colour, for untextured materials. Times the light's colour, each channel under 128.
+    sr_3d_color_t specular;             ///< The specular colour, or { 0, 0, 0 } for none, which costs nothing. Times the light's colour, each channel under 128 (capped at 4 for a textured material).
     sr_fixed_t shininess;               ///< The specular exponent, rounded to a whole number from 0 to 128 (M3G's range): the larger, the smaller and sharper the highlight.
     sr_fixed_t alpha;                   ///< Opacity: reserved, not used yet.
     const sr_backbuffer_t* diffuse_map; ///< The diffuse texture, a pixmap, or NULL for none. Sampled from the nearest texel, clamped or repeated (texture_wrap).
@@ -584,7 +584,7 @@ typedef struct
 typedef struct
 {
     sr_3d_transform_t transform;    ///< Its placement: only its +z axis is used, as the direction towards the light.
-    sr_3d_color_t color;            ///< Its colour, which multiplies the diffuse and specular terms but not the ambient. Channels over 1 make a brighter light, up to 128.
+    sr_3d_color_t color;            ///< Its colour, which multiplies the diffuse and specular terms but not the ambient. Channels over 1 make a brighter light. Times the material's diffuse and specular colours (white for a textured material's diffuse), each channel under 128.
 } sr_3d_light_t;
 
 /**
@@ -3270,7 +3270,7 @@ typedef struct
     sr_fixed_t half[3];             // Halfway between L and the viewer (view space's +z): H.
     sr_3d_color_t ambient;                // The material's ambient.
     sr_3d_color_t diffuse;                // The material's diffuse (white for a textured material) times the light's colour.
-    sr_3d_color_t specular;               // The material's specular times the light's colour, times 255 (the vertex colour's range); an untextured material's only (a textured one's is the scanline's: sr_3d_interpolation_context_t::specular).
+    sr_3d_color_t specular;               // The material's specular times the light's colour; an untextured material's only (a textured one's is the scanline's: sr_3d_interpolation_context_t::specular).
     uint32_t shininess;             // The material's, as a whole number.
     sr_fixed_t specular_cutoff;     // The least N.H that adds any specular: below it (N.H)^shininess rounds to 0. At least 1; INT32_MAX without specular.
     uint32_t texcoord;              // Where a vertex's texture coordinate goes: SR_3D_VERTEX_TEXCOORD, or after s (SR_3D_VERTEX_TEXCOORD_SPECULAR).
@@ -3333,15 +3333,16 @@ static void sr_3d_lighting_of(sr_3d_lighting_t* lighting, const sr_3d_material_t
     }
     lighting->ambient = material->ambient;
     lighting->textured = material->diffuse_map != NULL;
-    // shade multiplies a textured material's in 32 bits.
-    assert(!lighting->textured || (color->r < SR_INT32_TO_FIXED(128) && color->g < SR_INT32_TO_FIXED(128) && color->b < SR_INT32_TO_FIXED(128)));
     const sr_3d_color_t diffuse = material->diffuse_map != NULL ? (sr_3d_color_t){ SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } : material->diffuse;
     lighting->diffuse.r = SR_FIXED_MUL(diffuse.r, color->r);
     lighting->diffuse.g = SR_FIXED_MUL(diffuse.g, color->g);
     lighting->diffuse.b = SR_FIXED_MUL(diffuse.b, color->b);
-    lighting->specular.r = SR_FIXED_MUL(material->specular.r, color->r) * 255;
-    lighting->specular.g = SR_FIXED_MUL(material->specular.g, color->g) * 255;
-    lighting->specular.b = SR_FIXED_MUL(material->specular.b, color->b) * 255;
+    lighting->specular.r = SR_FIXED_MUL(material->specular.r, color->r);
+    lighting->specular.g = SR_FIXED_MUL(material->specular.g, color->g);
+    lighting->specular.b = SR_FIXED_MUL(material->specular.b, color->b);
+    // shade multiplies them by N.L and (N.H)^shininess, each at most 1, in 32 bits.
+    assert(lighting->diffuse.r < SR_INT32_TO_FIXED(128) && lighting->diffuse.g < SR_INT32_TO_FIXED(128) && lighting->diffuse.b < SR_INT32_TO_FIXED(128));
+    assert(lighting->textured || (lighting->specular.r < SR_INT32_TO_FIXED(128) && lighting->specular.g < SR_INT32_TO_FIXED(128) && lighting->specular.b < SR_INT32_TO_FIXED(128)));
     lighting->specular_on = material->specular.r != 0 || material->specular.g != 0 || material->specular.b != 0;
     lighting->texcoord = lighting->textured && lighting->specular_on ? SR_3D_VERTEX_TEXCOORD_SPECULAR : SR_3D_VERTEX_TEXCOORD;
     sr_fixed_t shininess = (material->shininess + SR_FIXED_1 / 2) >> SR_FIXED_SHIFT;
@@ -3384,25 +3385,16 @@ static SR_ALWAYS_INLINE void sr_3d_shade(sr_fixed_t *color, const sr_3d_lighting
     if (NdotL > SR_FIXED_1) NdotL = SR_FIXED_1;
 
     // Ambient and diffuse are modulated by the vertex colour (as with OpenGL's
-    // GL_COLOR_MATERIAL in its default GL_AMBIENT_AND_DIFFUSE mode, and the PS1's GTE).
+    // GL_COLOR_MATERIAL in its default GL_AMBIENT_AND_DIFFUSE mode, and the PS1's GTE). A
+    // textured material's diffuse is the light's colour alone: the whole of it, ambient
+    // included, is modulated by the texel per pixel. N.L is at most 1 and the diffuse under 128
+    // (sr_3d_lighting_of), so their product fits in 32 bits.
     sr_fixed_t r = lighting->ambient.r * rgba[0];
     sr_fixed_t g = lighting->ambient.g * rgba[1];
     sr_fixed_t b = lighting->ambient.b * rgba[2];
-    if (lighting->textured)
-    {
-        // Diffuse is coming from a texture: light the vertex colour here, and the whole of it
-        // (ambient included) is modulated by the texel per pixel. N.L is at most 1 and the
-        // light's colour is under 128 (sr_3d_lighting_of), so their product fits in 32 bits.
-        r += ((NdotL * lighting->diffuse.r) >> SR_FIXED_SHIFT) * (sr_fixed_t)rgba[0];
-        g += ((NdotL * lighting->diffuse.g) >> SR_FIXED_SHIFT) * (sr_fixed_t)rgba[1];
-        b += ((NdotL * lighting->diffuse.b) >> SR_FIXED_SHIFT) * (sr_fixed_t)rgba[2];
-    }
-    else
-    {
-        r += SR_FIXED_MUL(NdotL, lighting->diffuse.r * rgba[0]);
-        g += SR_FIXED_MUL(NdotL, lighting->diffuse.g * rgba[1]);
-        b += SR_FIXED_MUL(NdotL, lighting->diffuse.b * rgba[2]);
-    }
+    r += ((NdotL * lighting->diffuse.r) >> SR_FIXED_SHIFT) * (sr_fixed_t)rgba[0];
+    g += ((NdotL * lighting->diffuse.g) >> SR_FIXED_SHIFT) * (sr_fixed_t)rgba[1];
+    b += ((NdotL * lighting->diffuse.b) >> SR_FIXED_SHIFT) * (sr_fixed_t)rgba[2];
 
     // Blinn-Phong's specular term, only on the side facing the light, and not modulated by
     // the vertex colour.
@@ -3419,9 +3411,10 @@ static SR_ALWAYS_INLINE void sr_3d_shade(sr_fixed_t *color, const sr_3d_lighting
             }
             else
             {
-                r += SR_FIXED_MUL(factor, lighting->specular.r);
-                g += SR_FIXED_MUL(factor, lighting->specular.g);
-                b += SR_FIXED_MUL(factor, lighting->specular.b);
+                // At most 1 times under 128 (sr_3d_lighting_of): 32 bits, then 0 to 255.
+                r += ((factor * lighting->specular.r) >> SR_FIXED_SHIFT) * 255;
+                g += ((factor * lighting->specular.g) >> SR_FIXED_SHIFT) * 255;
+                b += ((factor * lighting->specular.b) >> SR_FIXED_SHIFT) * 255;
             }
         }
     }
