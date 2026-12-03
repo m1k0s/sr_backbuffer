@@ -45,6 +45,7 @@ same shared code behind a thin platform layer:
   run; `codegen.py` checks the ESP32 build's pixel loops against `codegen.txt`.
 - `tools/ci.py`: runs the local CI (`tools/ci/`) on the working tree.
 - `tools/board.py`: builds, flashes and reads an ESP32 board (`tools/ci.py --board` on debian's).
+- `tools/land.py`: lands a worktree's branch on master, pushes it to `local` and cleans up.
 - `tools/issues.py`: the open work, as issues on the local Gitea (see Issues and designs).
 - `tools/loc.py`: lines of code, and Claude's share.
 - `tools/retro.py`: digests of agent sessions; `.claude/` has the hooks logging each and the
@@ -78,16 +79,18 @@ platforms\windows\build.bat [debug|release] [app] [flags]  # on Windows (CC=cl f
   uncommitted work: before the first edit or build, `git worktree add -b <task>
   ../sr_backbuffer_<task>`, copy the gitignored `platformio_local.ini` into it, and work there.
   Reading the main checkout is fine; Linux and Windows machines are shared alike (see their
-  notes). An isolated session's guard refuses heredocs, multi-line `sed` and git
-  in compound commands: edit with the Edit tool or a script file, run git alone.
-- **Verify on every platform, with `tools/ci.py`.** Shared code must build with Xcode Debug
-  (-O0) and Release (-O3), every `pio run` env (and pass `codegen.py`), Linux and Windows
-  (clang-cl and cl) debug and release, and pass the regression tests. `tools/ci.py` runs all of
-  it on the working tree, uncommitted, on the local CI (`tools/ci/`, ~7 minutes): run it before
-  asking to commit, and report what it printed (a failed job's line gives its first
-  error). Without the local CI, `tools/verify.sh --remote` does the same. Both run
-  `.github/workflows/build.yml` (GitHub runs only its Linux job on a push): a new build or
-  configuration goes there.
+  notes). "Land it" means `ExitWorktree`, then `tools/land.py <task>` in the main checkout: it
+  merges into master, pushes to `local` and cleans up.
+- **The isolation guard refuses** what it can't confine to the worktree: variables and `$(...)`
+  (write paths out, `$CLAUDE_JOB_DIR` too), heredocs, multi-line `sed`, git in compound
+  commands, `git -C` or `cd` out of it, `.git/` paths and relative `worktree add` paths. Edit
+  with the Edit tool or a script; run git alone.
+- **Verify on every platform, with `tools/ci.py`.** It runs `.github/workflows/build.yml` on
+  the working tree, uncommitted, on the local CI (`tools/ci/`, ~7 minutes): Xcode Debug (-O0)
+  and Release (-O3), every `pio run` env and `codegen.py`, Linux and Windows (clang-cl and cl)
+  debug and release, and the regression tests. Run it before asking to commit and report what
+  it printed. Without the local CI, `tools/verify.sh --remote` does the same. GitHub runs only
+  the Linux job on a push; a new build or configuration goes in `build.yml`.
 - **Warnings are errors** everywhere, and some only show in one configuration (plain `inline`
   in C gives no linkable symbol at -O0: use `static inline`). Xcode adds `-Wdocumentation`,
   strict prototypes, 64-to-32 and enum conversion and uninitialised variables; GCC wants full
@@ -108,10 +111,9 @@ platforms\windows\build.bat [debug|release] [app] [flags]  # on Windows (CC=cl f
   paths and `-Wno-*` list), Xcode (a synchronised folder and its header
   search path), `platformio.ini` and `compile_flags.txt`. A new app is a folder in `apps/`
   (its `sources.txt` names what it builds from elsewhere) and an Xcode target of its name.
-- `compile_flags.txt` and `.clangd` (root only: a second `compile_flags.txt` confuses editors)
-  are for clangd in Zed and vim, set up for shared and Mac code. `.clangd` adds a single
-  header's `*_IMPLEMENTATION` while that header is edited; defining it for every file breaks
-  the files that include the header.
+- `compile_flags.txt` and `.clangd` (root only: a second confuses editors) set up clangd for
+  shared and Mac code. `.clangd` defines a single header's `*_IMPLEMENTATION` only while that
+  header is edited: for every file, it breaks the files that include it.
 
 ## Platform differences
 
@@ -178,9 +180,7 @@ Shared code never includes platform headers (`<Cocoa/Cocoa.h>`, `<X11/Xlib.h>`, 
 - `if (false) { ... }` blocks are deliberately disabled alternatives, kept compiling: don't
   remove them.
 - Mesh and font data are generated: don't reformat or hand-edit them where they can be
-  regenerated. A change to the mesh layout is applied by script to every generated file and to
-  `MeshExporter.cs` too (tell the user, who re-exports), and the files carry hand edits, so diff
-  a re-export against the file it replaces.
+  regenerated. A change to the mesh layout: see `mesh_3d_unity_exporter/AGENTS.md`.
 
 ## API and code style
 

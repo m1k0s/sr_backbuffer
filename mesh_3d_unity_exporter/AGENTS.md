@@ -9,5 +9,6 @@ so each pair of names is one file.
   into it, as do editors that save through a new file, and either breaks the link so the copies
   drift apart. After such an operation check the link count (`stat -f %l`, 2 while linked) and
   relink with `ln -f`.
-- A change to the mesh data's layout is made here too, and the user re-exports (see the root
-  `AGENTS.md`).
+- A change to the mesh data's layout is made here too, and applied by script to every generated
+  file in `apps/content/meshes/`; tell the user, who re-exports. Those files carry hand edits, so
+  diff a re-export against the file it replaces.
