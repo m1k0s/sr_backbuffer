@@ -47,8 +47,9 @@ same shared code behind a thin platform layer:
 - `tools/board.py`: builds, flashes and reads an ESP32 board (`tools/ci.py --board` on debian's).
 - `tools/issues.py`: the open work, as issues on the local Gitea (see Issues and designs).
 - `tools/loc.py`: lines of code, and Claude's share.
-- `tools/verify.sh`: everything a commit has to pass, at the same time; `--remote` adds Linux on
-  debian and Windows in its VM.
+- `tools/retro.py`: digests of agent sessions; `.claude/` has the hooks logging each and the
+  `/retro` skill.
+- `tools/verify.sh`: every check a commit needs, at once; `--remote` adds Linux and Windows.
 - `tools/ci/`: the local origin and CI server (Gitea on debian). Notes: `tools/ci/AGENTS.md`.
 - `tools/icons/make_icons.py`: makes the Linux and Windows icons from the Mac's; rerun it when
   that changes.
@@ -103,8 +104,8 @@ platforms\windows\build.bat [debug|release] [app] [flags]  # on Windows (CC=cl f
 - Performance is measured on the ESP32 (host timings vary by ~10% and don't reflect the Xtensa
   core): `tools/ci.py --perf <env>` on a board on debian, or see `platforms/esp32/AGENTS.md`.
 - Every build takes whole folders, so a new source file in an existing folder needs no edit. A
-  new folder goes into `platforms/desktop/build_flags.txt` (the include paths and `-Wno-*` list
-  of `build.sh`, `build.bat` and `coverage.sh`), Xcode (a synchronised folder and its header
+  new folder goes into `platforms/desktop/build_flags.txt` (the desktop builds' include
+  paths and `-Wno-*` list), Xcode (a synchronised folder and its header
   search path), `platformio.ini` and `compile_flags.txt`. A new app is a folder in `apps/`
   (its `sources.txt` names what it builds from elsewhere) and an Xcode target of its name.
 - `compile_flags.txt` and `.clangd` (root only: a second `compile_flags.txt` confuses editors)
@@ -133,9 +134,9 @@ Shared code never includes platform headers (`<Cocoa/Cocoa.h>`, `<X11/Xlib.h>`, 
   options) before it: Xcode's `-Wc++20-designator` catches them. Public headers wrap
   declarations in `extern "C"`. Nuklear's demo isn't C++: `demo.c` is C and `tests_nuklear.h`
   only declares `demo()`.
-- 4-space indent, LF, UTF-8, trailing newline (`.editorconfig`; batch files are CRLF). Allman
-  braces. `snake_case`; library symbols `sr_`/`SR_`, types end in `_t`. Names are US English
-  (`color`, `center`), comments UK (`colour`, `centre`).
+- Formatting: `.editorconfig` (batch files are CRLF). Allman braces. `snake_case`; library
+  symbols `sr_`/`SR_`, types end in `_t`. Names are US English (`color`, `center`), comments UK
+  (`colour`, `centre`).
 - Single headers: `#define X_IMPLEMENTATION` in **exactly one** file (`sr_backbuffer_implementation.c`,
   `sr_3d_implementation.c`, `fonts.c`, `meshes.c`). A second definition is a recurring bug.
 - Fixed-width types and `bool`, never plain `short`, `int`, `long` or `unsigned` (`long` is 32
@@ -204,13 +205,13 @@ the smallest step towards it.
 
 ## Keeping these notes short
 
-Every agent session reads this file, and a folder's notes whenever it works there, so each word
-costs tokens on every task. Keep them to what can't be learnt faster from the code.
+Every session reads this file, and a folder's notes when it works there: each word costs tokens
+on every task. Keep them to what can't be learnt faster from the code.
 
 - **What goes in:** rules, invariants that the code doesn't enforce, traps that have caused real
   bugs or wasted real time, and where to look. **What doesn't:** how code works (its comments and
-  Doxygen), what a change did or why (the commit message), history and narratives (`was`, `once`,
-  `used to`, `now`, `before the switch`), plans (issues), and measurements, except one number
+  Doxygen), what a change did or why (the commit message), history and narratives (`was`,
+  `used to`, `now`), plans (issues), and measurements, except one number
   that justifies a choice someone might otherwise undo.
 - **Where:** a note goes in the `AGENTS.md` of the folder it concerns; this file only takes what
   applies everywhere. A new folder that needs notes gets an `AGENTS.md` and a `CLAUDE.md` holding
@@ -219,26 +220,27 @@ costs tokens on every task. Keep them to what can't be learnt faster from the co
   needs more than about 80 words belongs in the code's comments, or is several bullets. Point to
   a file rather than restating it.
 - **Budget:** this file stays under 2,500 words and each folder's under 1,000
-  (`wc -w AGENTS.md */AGENTS.md */*/AGENTS.md`). A change that takes one over trims it in the
-  same change.
+  (`wc -w AGENTS.md */AGENTS.md */*/AGENTS.md`). A change that goes over trims in the same
+  change.
 
 ## Issues and designs
 
 - Open work, follow-ups found along the way and decisions not to do something are issues on the
-  local Gitea, through `tools/issues.py` (`list`, `show`, `new`, `comment`, `close`, `label`,
-  `retitle`, `edit`; `-h` has examples). Search before filing. Labels are lower_snake_case
+  local Gitea, through `tools/issues.py` (`-h` has examples). Search before filing. Labels
   (`tools/issues.py labels`): an issue takes every one that fits, its area, platforms and kind
   (`performance`, `optional` for nice-to-haves). Milestones (`-m`), not labels: 1.0, `post-1.0`
   for planned later work, none for optional.
 - An open issue's status is one exclusive label: `status/backlog`, `ready`, `in_progress` or
   `blocked` (say on what in a comment); closed means done. Mark an issue `in_progress` when you
-  start on it. `tools/issues.py -h` shows each step; use it rather than Gitea's pages, whose
-  changes reach the Roadmap board only at `sync` (every 10 minutes).
+  start on it. Use `tools/issues.py`, not Gitea's pages, whose changes reach the Roadmap board
+  only at `sync`.
 - Close an issue with a comment naming the commit that did it; one decided against gets the
   `wontdo` label and the reason. Don't write `#N` in commit messages: the numbers change if the
   issues move to GitHub.
 - A design longer than an issue goes in `TODO_<topic>.md` at the root, linked from its issue,
   and is dropped once built.
+- A final report names, in a `friction:` line, what cost over about 3 turns that a tool or note
+  would have saved.
 
 ## History and commits
 

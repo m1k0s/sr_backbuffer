@@ -1,0 +1,27 @@
+{
+  "hooks": {
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"$CLAUDE_PROJECT_DIR/tools/retro.py\"; [ ! -f \"$f\" ] || python3 \"$f\" record",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "startup",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"$CLAUDE_PROJECT_DIR/tools/retro.py\"; [ ! -f \"$f\" ] || python3 \"$f\" pending",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

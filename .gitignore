@@ -23,3 +23,7 @@ xcshareddata/
 
 # Board serial numbers (see platformio.ini)
 platformio_local.ini
+
+# Claude Code: worktrees and personal settings
+.claude/worktrees/
+.claude/settings.local.json
