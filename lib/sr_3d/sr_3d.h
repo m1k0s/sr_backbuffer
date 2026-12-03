@@ -949,7 +949,8 @@ typedef struct
     uint16_t clips_count;                   ///< How many clips there are.
     uint16_t clip;                          ///< The clip playing, an index into clips.
     uint16_t blend_frame;                   ///< The key frame the blend holds, from before the clip changed.
-    uint8_t flags;                          ///< How the clip was played: SR_3D_PLAY_FROM_START, SR_3D_PLAY_IN_STEP and SR_3D_PLAY_ONCE.
+    uint16_t step_fraction;                 ///< What steps left below sr_fixed_t's 1/4096 s, in 1/4096ths of that, for the next. The library's.
+    uint8_t flags;                         ///< How the clip was played: SR_3D_PLAY_FROM_START, SR_3D_PLAY_IN_STEP and SR_3D_PLAY_ONCE.
     uint8_t events;                         ///< What the last sr_3d_animator_advance() returned, or 0 after play or seek.
     bool paused;                            ///< Whether time stands still. The caller's to set.
 } sr_3d_animator_t;
@@ -978,7 +979,8 @@ void sr_3d_animator_play(sr_3d_animator_t* animator, uint32_t clip, sr_fixed_t b
 /**
  *  Moves an animator on: its blend, then its clip's time, by seconds times its speed, unless it
  *  is paused. A looping clip wraps round. One that doesn't, or is played once, holds its end.
- *  What happened is returned for the caller to act on in the same frame, such as playing the
+ *  Steps too small for sr_fixed_t, such as short frames at a low speed, add up over calls
+ *  rather than being lost. What happened is returned for the caller to act on in the same frame, such as playing the
  *  next clip when one finishes.
  *  @param animator the animator.
  *  @param seconds  the time since the last call, such as a frame's.
@@ -3020,6 +3022,7 @@ void sr_3d_animator_init(sr_3d_animator_t* animator, const sr_3d_animation_clip_
     animator->blend_duration = 0;
     animator->clip = (uint16_t)clip;
     animator->blend_frame = 0;
+    animator->step_fraction = 0;
     animator->flags = SR_3D_PLAY_FROM_START;
     animator->events = 0;
     animator->paused = false;
@@ -3056,6 +3059,7 @@ void sr_3d_animator_play(sr_3d_animator_t* animator, uint32_t clip, sr_fixed_t b
     animator->previous_time = animator->time;
     animator->events = 0;
     animator->blend_frame = (uint16_t)held;
+    animator->step_fraction = 0;
     animator->blend_time = 0;
     animator->blend_duration = blend_seconds;
 }
@@ -3067,7 +3071,12 @@ uint32_t sr_3d_animator_advance(sr_3d_animator_t* animator, sr_fixed_t seconds)
     animator->events = 0;
     if (animator->paused) { return 0; }
     uint32_t events = 0;
-    sr_fixed_t step = SR_FIXED_MUL(seconds, animator->speed);
+    // Seconds times speed, with what earlier steps left below 1/4096 s: a sub-millisecond frame
+    // at a quarter speed is under one unit, and truncating it each frame stopped the clip. The
+    // shift floors, so what is left is never negative, whichever way the clip runs.
+    const int64_t product = (int64_t)seconds * animator->speed + animator->step_fraction;
+    sr_fixed_t step = (sr_fixed_t)(product >> SR_FIXED_SHIFT);
+    animator->step_fraction = (uint16_t)(product - (int64_t)step * SR_FIXED_1);
     if (animator->blend_duration > 0)
     {
         // A blend goes forwards whichever way the clip runs. The clip's time waits until it
@@ -3093,6 +3102,7 @@ void sr_3d_animator_seek(sr_3d_animator_t* animator, sr_fixed_t time)
 {
     assert(animator != NULL && animator->clips != NULL);
     animator->time = time;
+    animator->step_fraction = 0;
     animator->blend_time = 0;
     animator->blend_duration = 0;
     sr_3d_animator_wrap(animator);

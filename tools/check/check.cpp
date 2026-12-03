@@ -425,6 +425,25 @@ static void animator_checks(void)
     a.speed = half;
     sr_3d_animator_advance(&a, eighth);
     expect_pose("half speed", &a, 8, 9, half);
+    // Steps under 1/4096 s add up. A second at 8000 frames a second, 125 us each, turned into
+    // seconds as the apps do (0 or 1 unit a frame, the rest carried), is a quarter second at a
+    // quarter speed: to 1.375 s, and as long backwards comes back to 1.125 s.
+    const auto second_at_8000_fps = [&a]()
+    {
+        uint32_t left = 0;
+        for (uint32_t frame = 0; frame < 8000; ++frame)
+        {
+            const uint32_t steps = 125u * (uint32_t)SR_FIXED_1 + left;
+            left = steps % 1000000u;
+            sr_3d_animator_advance(&a, (sr_fixed_t)(steps / 1000000u));
+        }
+    };
+    a.speed = quarter;
+    second_at_8000_fps();
+    expect_pose("8000 fps at a quarter speed", &a, 9, 10, half);
+    a.speed = -quarter;
+    second_at_8000_fps();
+    expect_pose("8000 fps backwards at a quarter speed", &a, 8, 9, half);
     a.speed = SR_FIXED_1;
 
     // Once, from the start: jump plays to its last frame and holds it.

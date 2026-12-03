@@ -155,6 +155,10 @@ to the pixels drawn is listed under Changed.
   list's memory as it was, as running out of memory does. Such a size used to allocate too small a
   block. A segment holds at most 4 GiB of triangles, as its offsets are 32-bit.
 
+- `sr_3d_animator_advance` no longer loses steps shorter than 1/4096 s: what each step leaves
+  below that carries into the next. A speed under 1 with fast frames, such as the animation
+  viewer's 1/4 speed with vsync off, all but stopped the clip.
+
 ## [0.9.0] - 2026-11-30
 
 The first versioned release. Earlier history is in git.
