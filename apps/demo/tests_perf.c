@@ -371,10 +371,11 @@ static void perf_op_interpolation(sr_backbuffer_t* backbuffer, uint16_t i) { SR_
 static void perf_op_rect_multi_color(sr_backbuffer_t* backbuffer, uint16_t i) { SR_UNUSED(i); test_rect_multi_color(backbuffer, 0, 0); }
 static void perf_op_lines(sr_backbuffer_t* backbuffer, uint16_t i) { SR_UNUSED(i); test_lines(backbuffer, perf_sina, perf_cosa, 0, 0); }
 static void perf_op_3d(sr_backbuffer_t* backbuffer, uint16_t i) { SR_UNUSED(i); test_3d(backbuffer, perf_sina, perf_cosa, 0, 0); }
-static void perf_op_3d_clipped(sr_backbuffer_t* backbuffer, uint16_t i)
+static void perf_op_3d_scissored(sr_backbuffer_t* backbuffer, uint16_t i)
 {
     SR_UNUSED(i);
-    // Pushed against the scissor's corner, so most triangles are clipped.
+    // Pushed against the scissor's corner, so that the scissor cuts most triangles (none
+    // reaches a plane the 3D pipeline clips against).
     sr_fixed_t ox = SR_INT32_TO_FIXED((backbuffer->scissor_x1 - backbuffer->scissor_x0) / 3);
     sr_fixed_t oy = SR_INT32_TO_FIXED((backbuffer->scissor_y1 - backbuffer->scissor_y0) / 3);
     test_3d(backbuffer, perf_sina, perf_cosa, ox, oy);
@@ -391,17 +392,24 @@ static sr_3d_z_buffer_t* perf_z_buffer;
 // at the origin from 4 units away and filling about half the screen's height: every triangle
 // is front-facing, or none when it is turned round. One normal per position, a uniformly
 // scaled model (so lit in model space, as most of test_3d_scene's meshes are).
+//
+// Clipping: the same grid corrugated, its columns alternately 0.1 in front of and behind its
+// plane, scaled by 0.1 and placed on the near plane. Every triangle spans two columns, so has a
+// vertex on each side of the near plane and is clipped, and the corrugation is shallow enough
+// that every triangle still faces the camera.
 #define PERF_GRID 16
 #define PERF_GRID_POSITIONS ((PERF_GRID + 1) * (PERF_GRID + 1))
 #define PERF_GRID_STRIP_VERTICES (PERF_GRID * (PERF_GRID + 1) * 2)
 #define PERF_GRID_TRIANGLES (PERF_GRID * PERF_GRID * 2)
 #define PERF_GRID_RANGE_LOG2 1  // positions from -2 to 2
+#define PERF_GRID_NEAR SR_FLOAT_TO_FIXED(0.3f)
 
-// The grid's arrays, about 12 KB, are allocated (in PSRAM on the ESP32): as statics they
+// The grid's arrays, about 10 KB, are allocated (in PSRAM on the ESP32): as statics they
 // would come out of the internal RAM the frame buffer needs, which has only a few KB to spare.
 typedef struct
 {
     int16_t positions[PERF_GRID_POSITIONS * 3];
+    int16_t corrugated_positions[PERF_GRID_POSITIONS * 3];
     int8_t normals[PERF_GRID_POSITIONS * 3];
     uint16_t texcoords[PERF_GRID_POSITIONS * 2];
     sr_3d_vertex_t strips[PERF_GRID_STRIP_VERTICES];
@@ -412,6 +420,8 @@ static perf_grid_t* perf_grid;
 static const uint8_t perf_grid_colors[4] = { 200, 180, 160, 255 };
 static sr_3d_submesh_t perf_grid_submesh;
 static sr_3d_mesh_t perf_grid_mesh;
+static sr_3d_mesh_t perf_corrugated_mesh;
+static const sr_3d_mesh_t* perf_geometry_mesh; // The mesh perf_op_geometry prepares.
 static sr_3d_material_t perf_grid_material;
 static sr_backbuffer_t* perf_grid_texture;
 static sr_3d_triangle_list_t* perf_grid_triangles;
@@ -441,6 +451,9 @@ static bool perf_grid_initialize(sr_backbuffer_t* backbuffer)
             perf_grid_positions[i * 3 + 0] = SR_3D_FIXED_TO_POSITION(SR_FLOAT_TO_FIXED(-1.5f) + column * SR_FLOAT_TO_FIXED(3.0f) / PERF_GRID, PERF_GRID_RANGE_LOG2);
             perf_grid_positions[i * 3 + 1] = SR_3D_FIXED_TO_POSITION(SR_FLOAT_TO_FIXED(1.0f) - row * SR_FLOAT_TO_FIXED(2.0f) / PERF_GRID, PERF_GRID_RANGE_LOG2);
             perf_grid_positions[i * 3 + 2] = 0;
+            perf_grid->corrugated_positions[i * 3 + 0] = perf_grid_positions[i * 3 + 0];
+            perf_grid->corrugated_positions[i * 3 + 1] = perf_grid_positions[i * 3 + 1];
+            perf_grid->corrugated_positions[i * 3 + 2] = SR_3D_FIXED_TO_POSITION((column & 1) != 0 ? SR_FLOAT_TO_FIXED(-0.1f) : SR_FLOAT_TO_FIXED(0.1f), PERF_GRID_RANGE_LOG2);
             perf_grid_normals[i * 3 + 0] = 0;
             perf_grid_normals[i * 3 + 1] = 0;
             perf_grid_normals[i * 3 + 2] = 127;
@@ -484,6 +497,9 @@ static bool perf_grid_initialize(sr_backbuffer_t* backbuffer)
     perf_grid_mesh.submeshes = &perf_grid_submesh;
     perf_grid_mesh.submeshes_count = 1;
     sr_3d_mesh_compute_extents(&perf_grid_mesh);
+    perf_corrugated_mesh = perf_grid_mesh;
+    perf_corrugated_mesh.positions = perf_grid->corrugated_positions;
+    sr_3d_mesh_compute_extents(&perf_corrugated_mesh);
 
     perf_grid_texture = sr_pixmap_create(16, 16, NULL, backbuffer->allocator, backbuffer->allocator);
     if (perf_grid_texture == NULL) { return false; }
@@ -492,7 +508,7 @@ static bool perf_grid_initialize(sr_backbuffer_t* backbuffer)
     sr_3d_transform_identity(&perf_grid_camera.transform);
     perf_grid_camera.half_width = SR_INT32_TO_FIXED(backbuffer->width) >> 1;
     perf_grid_camera.half_height = SR_INT32_TO_FIXED(backbuffer->height) >> 1;
-    sr_3d_perspective_init(&perf_grid_camera.projection, SR_FLOAT_TO_FIXED(50.0f), SR_FIXED_DIV(perf_grid_camera.half_width, perf_grid_camera.half_height), SR_FLOAT_TO_FIXED(0.3f), SR_FLOAT_TO_FIXED(30.0f));
+    sr_3d_perspective_init(&perf_grid_camera.projection, SR_FLOAT_TO_FIXED(50.0f), SR_FIXED_DIV(perf_grid_camera.half_width, perf_grid_camera.half_height), PERF_GRID_NEAR, SR_FLOAT_TO_FIXED(30.0f));
 
     // test_3d_scene's sunlight: turned 48.5 degrees to the left of +z, then 53 up.
     perf_grid_light.color.r = SR_FIXED_1;
@@ -513,13 +529,13 @@ static void perf_op_geometry(sr_backbuffer_t* backbuffer, uint16_t i)
 {
     SR_UNUSED(i);
     sr_3d_triangle_list_clear(perf_grid_triangles);
-    sr_3d_prepare_mesh(perf_grid_triangles, backbuffer, perf_z_buffer, &perf_grid_camera, &perf_grid_light, &perf_grid_mesh, NULL, &perf_grid_model);
+    sr_3d_prepare_mesh(perf_grid_triangles, backbuffer, perf_z_buffer, &perf_grid_camera, &perf_grid_light, perf_geometry_mesh, NULL, &perf_grid_model);
 }
 
-// Times preparing the grid with a material: lit (untextured), lit and textured, or unlit
-// (SR_3D_TEXTURE_REPLACE), with a specular term or not, smooth or flat; and facing the
-// camera or turned away from it.
-static void perf_geometry(sr_backbuffer_t* backbuffer, const char* name, bool textured, bool lit, bool specular, bool flat, bool facing)
+// Times preparing the grid, flat or corrugated, with a material: lit (untextured), lit and
+// textured, or unlit (SR_3D_TEXTURE_REPLACE), with a specular term or not, smooth or flat,
+// affine or perspective-correct; and facing the camera or turned away from it.
+static void perf_geometry(sr_backbuffer_t* backbuffer, const char* name, bool corrugated, bool textured, bool lit, bool specular, bool flat, uint8_t perspective, bool facing)
 {
     const sr_fixed_t ambient = SR_FLOAT_TO_FIXED(0.4f);
     const sr_fixed_t shine = specular ? SR_FLOAT_TO_FIXED(0.5f) : 0;
@@ -533,15 +549,27 @@ static void perf_geometry(sr_backbuffer_t* backbuffer, const char* name, bool te
         .texture_blend = lit ? SR_3D_TEXTURE_MODULATE : SR_3D_TEXTURE_REPLACE,
         .shading = flat ? SR_3D_SHADE_FLAT : SR_3D_SHADE_SMOOTH,
         .culling = SR_3D_CULL_BACK,
-        .perspective = SR_3D_PERSPECTIVE_AFFINE,
+        .perspective = perspective,
     };
     perf_grid_material = material;
 
-    sr_3d_placement_t place = { { 0, 0, SR_FLOAT_TO_FIXED(-4.0f) }, { 0, 0, 0, 0 }, { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } };
+    const sr_fixed_t scale = corrugated ? SR_FLOAT_TO_FIXED(0.1f) : SR_FIXED_1;
+    sr_3d_placement_t place = { { 0, 0, corrugated ? -PERF_GRID_NEAR : SR_FLOAT_TO_FIXED(-4.0f) }, { 0, 0, 0, 0 }, { scale, scale, scale } };
     sr_3d_quaternion_rotation(&place.rotation, facing ? 0 : SR_INT32_TO_FIXED(180), 0, SR_FIXED_1, 0);
     sr_3d_transform_from_placement(&perf_grid_model, &place);
+    perf_geometry_mesh = corrugated ? &perf_corrugated_mesh : &perf_grid_mesh;
 
     const uint64_t ns = perf_run(backbuffer, name, &perf_op_geometry, 1);
+    if (corrugated)
+    {
+        perf_log("perf:   %u triangles, each clipped: %u ns a triangle\n", (unsigned)PERF_GRID_TRIANGLES, (unsigned)(ns / PERF_GRID_TRIANGLES));
+#if SR_3D_PROFILE_COUNTERS
+        sr_3d_profile_counters_reset();
+        perf_op_geometry(backbuffer, 0);
+        perf_log("perf:   counted: %d triangles, %d facing, %d clipped\n", (int)sr_3d_profile_counters.triangles, (int)sr_3d_profile_counters.facing, (int)sr_3d_profile_counters.clipped);
+#endif
+        return;
+    }
     // Strip vertices are assembled (once per strip they are in) only for triangles that are
     // drawn, so a grid facing away assembles none.
     const uint64_t vertices = facing ? PERF_GRID_STRIP_VERTICES : 0;
@@ -583,13 +611,20 @@ static void perf_z_buffer_clear(sr_backbuffer_t* backbuffer)
 static void perf_geometries(sr_backbuffer_t* backbuffer)
 {
     if (perf_z_buffer == NULL || !perf_grid_initialize(backbuffer)) { return; }
-    perf_geometry(backbuffer, "3d geometry lit", false, true, false, false, true);
-    perf_geometry(backbuffer, "3d geometry lit specular", false, true, true, false, true);
-    perf_geometry(backbuffer, "3d geometry lit textured", true, true, false, false, true);
-    perf_geometry(backbuffer, "3d geometry flat", false, true, false, true, true);
-    perf_geometry(backbuffer, "3d geometry flat specular", false, true, true, true, true);
-    perf_geometry(backbuffer, "3d geometry unlit textured", true, false, false, false, true);
-    perf_geometry(backbuffer, "3d geometry facing away", false, true, false, false, false);
+    const uint8_t affine = SR_3D_PERSPECTIVE_AFFINE;
+    const uint8_t correct = SR_3D_PERSPECTIVE_CORRECT;
+    perf_geometry(backbuffer, "3d geometry lit", false, false, true, false, false, affine, true);
+    perf_geometry(backbuffer, "3d geometry lit specular", false, false, true, true, false, affine, true);
+    perf_geometry(backbuffer, "3d geometry lit textured", false, true, true, false, false, affine, true);
+    perf_geometry(backbuffer, "3d geometry flat", false, false, true, false, true, affine, true);
+    perf_geometry(backbuffer, "3d geometry flat specular", false, false, true, true, true, affine, true);
+    perf_geometry(backbuffer, "3d geometry unlit textured", false, true, false, false, false, affine, true);
+    perf_geometry(backbuffer, "3d geometry facing away", false, false, true, false, false, affine, false);
+    perf_geometry(backbuffer, "3d clip near lit", true, false, true, false, false, affine, true);
+    perf_geometry(backbuffer, "3d clip near lit textured", true, true, true, false, false, affine, true);
+    perf_geometry(backbuffer, "3d clip near lit textured perspective", true, true, true, false, false, correct, true);
+    perf_geometry(backbuffer, "3d clip near flat specular", true, false, true, true, true, affine, true);
+    perf_geometry(backbuffer, "3d clip near unlit textured perspective", true, true, false, false, false, correct, true);
 }
 
 // Smooth spans, as a floor in four corner colours draws them: a quad facing the camera,
@@ -1392,7 +1427,7 @@ void test_perf(sr_display_t* display, sr_backbuffer_t* bitmap, sr_backbuffer_t* 
     perf_run(backbuffer, "scene test_rect_multi", &perf_op_rect_multi_color, 1);
     perf_run(backbuffer, "scene test_lines", &perf_op_lines, 1);
     perf_run(backbuffer, "scene test_3d", &perf_op_3d, 1);
-    perf_run(backbuffer, "scene test_3d clipped", &perf_op_3d_clipped, 1);
+    perf_run(backbuffer, "scene test_3d scissored", &perf_op_3d_scissored, 1);
     perf_z_buffer_clear(backbuffer);
     perf_geometries(backbuffer);
     perf_fills(backbuffer);
