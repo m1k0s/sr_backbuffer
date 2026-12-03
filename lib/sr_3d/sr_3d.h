@@ -4330,12 +4330,16 @@ static SR_ALWAYS_INLINE void sr_3d_emit_triangle(const sr_3d_emit_t* emit, const
 }
 
 // The planes triangles are clipped against, in view space (see sr_3d_draw_mesh()), as bits of a
-// vertex's outcode: the near plane, then the guard band's sides.
-#define SR_3D_CLIP_NEAR 0x01
-#define SR_3D_CLIP_LEFT 0x02
+// vertex's outcode: the guard band's sides, in the order of the SR_CLIP_CHECKED_* sides, then
+// the near plane. The same bits, not the same meaning: a bit set here is a side the vertex is
+// outside of, there one the caller promises the drawing is inside, and the guard band's sides
+// lie far beyond the scissor's. Never pass one for the other. The near plane's bit is the
+// highest: sr_3d_clip_triangle counts down from it to clip against it first.
+#define SR_3D_CLIP_LEFT 0x01
+#define SR_3D_CLIP_TOP 0x02
 #define SR_3D_CLIP_RIGHT 0x04
-#define SR_3D_CLIP_TOP 0x08
-#define SR_3D_CLIP_BOTTOM 0x10
+#define SR_3D_CLIP_BOTTOM 0x08
+#define SR_3D_CLIP_NEAR 0x10
 #define SR_3D_CLIP_PLANES 5
 // A triangle clipped against every plane has at most this many vertices.
 #define SR_3D_CLIP_VERTICES (3 + SR_3D_CLIP_PLANES)
@@ -4385,21 +4389,22 @@ typedef struct
     const sr_fixed_t* assembled;
 } sr_3d_clip_vertex_t;
 
-// How far inside a plane a view-space point is (negative outside), in units that only mean
-// something against the same plane's. The guard band's sides are only measured once the
-// near plane has been clipped against, so w = -z is positive: x_screen = scale_x x / w +
-// half_width, so x_screen <= G is (G - half_width) w - scale_x x >= 0 (the others likewise).
-static int64_t sr_3d_clip_distance(const sr_3d_clip_t* clip, int32_t plane, const sr_fixed_t* P)
+// How far inside a plane (its SR_3D_CLIP_* bit) a view-space point is (negative outside), in
+// units that only mean something against the same plane's. The guard band's sides are only
+// measured once the near plane has been clipped against, so w = -z is positive: x_screen =
+// scale_x x / w + half_width, so x_screen <= G is (G - half_width) w - scale_x x >= 0 (the
+// others likewise).
+static int64_t sr_3d_clip_distance(const sr_3d_clip_t* clip, uint32_t plane, const sr_fixed_t* P)
 {
     const sr_3d_camera_t* camera = clip->camera;
     const int64_t w = -(int64_t)P[2];
     switch (plane)
     {
-    case 0: return (int64_t)clip->near_z - P[2];
-    case 1: return (int64_t)clip->scale_x * P[0] + (int64_t)(SR_3D_GUARD_BAND + camera->half_width) * w;
-    case 2: return (int64_t)(SR_3D_GUARD_BAND - camera->half_width) * w - (int64_t)clip->scale_x * P[0];
-    case 3: return (int64_t)(SR_3D_GUARD_BAND + camera->half_height) * w - (int64_t)clip->scale_y * P[1];
-    default: return (int64_t)(SR_3D_GUARD_BAND - camera->half_height) * w + (int64_t)clip->scale_y * P[1];
+    case SR_3D_CLIP_NEAR: return (int64_t)clip->near_z - P[2];
+    case SR_3D_CLIP_LEFT: return (int64_t)clip->scale_x * P[0] + (int64_t)(SR_3D_GUARD_BAND + camera->half_width) * w;
+    case SR_3D_CLIP_RIGHT: return (int64_t)(SR_3D_GUARD_BAND - camera->half_width) * w - (int64_t)clip->scale_x * P[0];
+    case SR_3D_CLIP_TOP: return (int64_t)(SR_3D_GUARD_BAND + camera->half_height) * w - (int64_t)clip->scale_y * P[1];
+    default: assert(plane == SR_3D_CLIP_BOTTOM); return (int64_t)(SR_3D_GUARD_BAND - camera->half_height) * w + (int64_t)clip->scale_y * P[1];
     }
 }
 
@@ -4427,8 +4432,8 @@ static void sr_3d_clip_near_bounds(sr_3d_clip_t* clip)
     clip->near_y_min = -sr_3d_clip_bound((int64_t)(SR_3D_GUARD_BAND - camera->half_height) * w, clip->scale_y);
 }
 
-// The guard band's sides a view-space point on the near plane is outside of: plane p's bit is
-// 1 << p, as in sr_3d_clip_outcode.
+// The guard band's sides a view-space point on the near plane is outside of, as
+// sr_3d_clip_outcode's bits.
 static SR_ALWAYS_INLINE uint32_t sr_3d_clip_near_outcode(const sr_3d_clip_t* clip, const sr_fixed_t* P)
 {
     uint32_t outcode = 0;
@@ -4518,9 +4523,11 @@ static SR_NOINLINE void sr_3d_clip_triangle(const sr_3d_emit_t* emit, const sr_3
     for (int32_t i = 0; i < 3; ++i) { in[i] = triangle[i]; }
     int32_t count = 3;
 
-    for (int32_t plane = 0; plane < SR_3D_CLIP_PLANES; ++plane)
+    // The near plane first, its bit the highest, then the sides down to SR_3D_CLIP_LEFT: the
+    // sides' distances need w > 0 (sr_3d_clip_distance).
+    for (uint32_t plane = SR_3D_CLIP_NEAR; plane != 0; plane >>= 1)
     {
-        if ((planes & (1u << plane)) == 0) { continue; }
+        if ((planes & plane) == 0) { continue; }
         int64_t distance[SR_3D_CLIP_VERTICES];
         int32_t inside = 0;
         for (int32_t i = 0; i < count; ++i)
@@ -4546,7 +4553,7 @@ static SR_NOINLINE void sr_3d_clip_triangle(const sr_3d_emit_t* emit, const sr_3
                 const uint32_t t = distance[i] >= 0 ? sr_3d_clip_fraction(distance[i], distance[j]) : sr_3d_clip_fraction(distance[j], distance[i]);
                 sr_3d_clip_vertex_t* v = &out[clipped++];
                 for (int32_t k = 0; k < 3; ++k) { v->position[k] = sr_3d_clip_lerp(a->position[k], b->position[k], t); }
-                if (plane == 0)
+                if (plane == SR_3D_CLIP_NEAR)
                 {
                     v->position[2] = clip->near_z;
                     planes |= sr_3d_clip_near_outcode(clip, v->position);
