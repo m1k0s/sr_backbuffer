@@ -39,7 +39,7 @@
 #include "sr_backbuffer.h"
 #include "sr_3d.h"
 #include "minogram_6x10.h"
-#include "free_sans_9pt_7b.h"
+#include "noto_sans_regular_9pt_7b.h"
 #include "app.h"
 #include "platform.h"
 #include <stdarg.h>
@@ -375,7 +375,7 @@ static void resize(const sr_backbuffer_t* backbuffer)
     camera.half_height = SR_INT32_TO_FIXED(backbuffer->height) / 2;
     sr_3d_perspective_init(&camera.projection, SR_INT32_TO_FIXED(40), SR_FIXED_DIV(camera.half_width, camera.half_height), SR_FIXED_1 / 16, SR_INT32_TO_FIXED(20));
 
-    font = backbuffer->height >= SMALL_HEIGHT ? free_sans_9pt_7b() : minogram_6x10();
+    font = backbuffer->height >= SMALL_HEIGHT ? noto_sans_regular_9pt_7b() : minogram_6x10();
 
     // The names side by side, two spaces' width apart.
     int16_t space_width, height;
@@ -836,7 +836,7 @@ void app_event(const app_event_t* event)
 #include "sr_3d.h"
 #define MINOGRAM_6X10_IMPLEMENTATION
 #include "minogram_6x10.h"
-#define FREE_SANS_9PT_7B_IMPLEMENTATION
-#include "free_sans_9pt_7b.h"
+#define NOTO_SANS_REGULAR_9PT_7B_IMPLEMENTATION
+#include "noto_sans_regular_9pt_7b.h"
 #define CHARACTER_MALE_G_IMPLEMENTATION
 #include "character_male_g.h"

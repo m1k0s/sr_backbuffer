@@ -1,3 +1,7 @@
+// Minogram 6x10 from frostyfreeze's Pixel bitmap fonts
+// (frostyfreeze.itch.io/pixel-bitmap-fonts-png-xml), based on datagoblin's Monogram
+// (datagoblin.itch.io/monogram): both CC0 1.0, public domain.
+
 #ifndef MINOGRAM_6X10_H_
 #define MINOGRAM_6X10_H_
 

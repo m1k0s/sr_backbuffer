@@ -1,7 +1,7 @@
 #include "sr_backbuffer.h"
 #include "tests.h"
 #include "proggy_clean_8pt_7b.h"
-#include "free_serif_9pt_7b.h"
+#include "noto_serif_regular_9pt_7b.h"
 #include "noto_sans_regular_9pt_7b.h"
 #include <stdarg.h>
 #include <stdint.h>
@@ -823,7 +823,7 @@ void test_text_overhang(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t o
         const char* text;
     } cases[2] = {
         { noto_sans_regular_9pt_7b(), "jaf" },
-        { free_serif_9pt_7b(), "fig" },
+        { noto_serif_regular_9pt_7b(), "fig" },
     };
 
     const int32_t gap = 6;

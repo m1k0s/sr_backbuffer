@@ -5,15 +5,12 @@
 #include "app.h"
 #include "platform.h"
 #include "sr_backbuffer.h"
-#include "free_mono_9pt_7b.h"
-#include "free_mono_12pt_7b.h"
-#include "free_sans_9pt_7b.h"
-#include "free_serif_9pt_7b.h"
-#include "geebeeyay_8x8.h"
+#include "noto_sans_mono_regular_9pt_7b.h"
+#include "noto_sans_mono_regular_12pt_7b.h"
+#include "noto_serif_regular_9pt_7b.h"
+#include "font8x8_basic.h"
 #include "minogram_6x10.h"
 #include "noto_sans_regular_9pt_7b.h"
-#include "org_01.h"
-#include "pico_pixel.h"
 #include "proggy_clean_8pt_7b.h"
 #include "gear.xbm"
 #include "tests.h"
@@ -666,7 +663,7 @@ static void render(const state_t* state, uint32_t delta_ms)
     // test_bitmap(backbuffer, sina, cosa, ox, oy, bitmap);
     // test_pixmap(backbuffer, sina, cosa, ox, oy, pixmap);
     // test_text(backbuffer, sina, cosa, ox, oy, font);
-    // test_text(backbuffer, -sina, cosa, ox, oy, free_mono_9pt_7b());
+    // test_text(backbuffer, -sina, cosa, ox, oy, noto_sans_mono_regular_9pt_7b());
     // test_text(backbuffer, sina, -cosa, ox, oy, minogram_6x10());
     // test_tris(backbuffer, sina, cosa, ox, oy);
     // test_arcs(backbuffer, angle, ox, oy);

@@ -3,7 +3,7 @@
 Its Doxygen describes the pipeline. What a change can break:
 
 - It includes `sr_backbuffer.h` and nothing else of ours: its debug overlays draw with a private
-  font, Proggy's glyphs from space to `9`, not one from `apps/content/fonts`.
+  font, font8x8's glyphs from space to `9`, not one from `apps/content/fonts`.
 - View space is right-handed, y up, counter-clockwise front faces, and mesh data follows it.
   Submeshes are true triangle strips: alternate triangles swap their first two vertices. Strips
   turn with degenerate triangles, which no culling mode draws.

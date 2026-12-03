@@ -65,6 +65,12 @@ to the pixels drawn is listed under Changed.
   notice. `sr_backbuffer.h`, `sr_3d.h` and `nuklear_backbuffer.h` and `.c` carry the licence text
   and an SPDX line themselves. 0.9.0 and earlier stay MIT.
 
+- The fonts in `apps/content/fonts` are all under licences that let a product include them, each
+  credited in its file: Noto Sans Mono (9 and 12pt) and Noto Serif (9pt) in place of GNU
+  FreeFont's FreeMono and FreeSerif (GPLv3), Noto Sans for FreeSans, and `font8x8_basic` (public
+  domain) for the GeeBeeYay pixmap font. Org_01 and Picopixel are gone. `sr_3d.h`'s debug overlays
+  draw with font8x8's glyphs in place of ProggyClean's. `tools/fonts/make_fonts.py` makes them.
+
 - Linux and Windows present a frame on a thread of their own, from the other of two frame
   buffers, while the app draws the next: with vsync off, Windows frames take 7% less time (GDI's
   scaling), Linux's 1.5% (MIT-SHM's server already read the frame on its own time).

@@ -3,7 +3,7 @@
 #include "sr_3d.h"
 #include "cube.h"
 #include "proggy_clean_8pt_7b.h"
-#include "free_mono_9pt_7b.h"
+#include "noto_sans_mono_regular_9pt_7b.h"
 #include "minogram_6x10.h"
 #include "nuklear_backbuffer.h"
 #include <stdarg.h>
@@ -362,7 +362,7 @@ static void perf_op_text(sr_backbuffer_t* backbuffer, uint16_t i)
 {
     SR_UNUSED(i);
     test_text(backbuffer, perf_sina, perf_cosa, 0, 0, proggy_clean_8pt_7b());
-    test_text(backbuffer, -perf_sina, perf_cosa, 0, 0, free_mono_9pt_7b());
+    test_text(backbuffer, -perf_sina, perf_cosa, 0, 0, noto_sans_mono_regular_9pt_7b());
     test_text(backbuffer, perf_sina, -perf_cosa, 0, 0, minogram_6x10());
 }
 static void perf_op_tris(sr_backbuffer_t* backbuffer, uint16_t i) { SR_UNUSED(i); test_tris(backbuffer, perf_sina, perf_cosa, 0, 0); }
