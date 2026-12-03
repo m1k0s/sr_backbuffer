@@ -10,6 +10,10 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- `THIRD_PARTY_NOTICES.md`: the work of others in the repository (Nuklear, the fonts, two meshes,
+  LilyGO's and SensorLib's code in the ESP32 platform layer, the board definitions), each with its
+  licence and what a product that includes it has to carry. The library itself needs nothing.
+
 - The desktops report as the ESP32 does, every 2 seconds to the log, with `-DREPORT_FPS=1`
   (`fps:`), `-DREPORT_MEMORY=1` (`memory:`, the app's and the system's, from
   `platform_memory`) and `-DREPORT_STACK=1` (`stack:`, from `platform_stack`, which no desktop

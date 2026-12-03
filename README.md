@@ -235,29 +235,12 @@ what changed.
 
 ## Licence and credits
 
-The zlib licence ([LICENSE](LICENSE)), except for the files below that say otherwise. Each library
-file carries it at its end, for copies that travel alone. A product built with the library needn't
-credit it, though a mention is appreciated.
+The zlib licence ([LICENSE](LICENSE)). Each library file carries it at its end, for copies that
+travel alone. A product built with the library needn't credit it, though a mention is appreciated.
 
-- `platforms/esp32/lib/lcd/lcd_st7789.cpp`, `lcd_rm67162.cpp` and
-  `platforms/esp32/lib/touch/touch_cst816.cpp`: based on LilyGO's examples and SensorLib, MIT
-  (their notices are in the files).
-- [Nuklear](https://github.com/Immediate-Mode-UI/Nuklear) 4.13.4 (`external/`): by Micha Mettke
-  and its contributors, MIT or public domain.
-- `apps/content/fonts/`, each file with its credit and, where its licence asks, the licence text,
-  which a product that includes the font has to carry:
-  - `noto_*`: [Noto](https://github.com/notofonts/latin-greek-cyrillic) Sans, Sans Mono and
-    Serif by the Noto Project Authors, SIL Open Font License 1.1.
-  - `proggy_clean_8pt_7b.h`: [ProggyClean](https://github.com/bluescan/proggyfonts) by Tristan
-    Grimmer, MIT.
-  - `minogram_6x10.h`: Minogram 6x10 from frostyfreeze's
-    [Pixel bitmap fonts](https://frostyfreeze.itch.io/pixel-bitmap-fonts-png-xml), based on
-    datagoblin's [Monogram](https://datagoblin.itch.io/monogram), CC0 1.0.
-  - `font8x8_basic.h`, and `sr_3d.h`'s debug font:
-    [font8x8](https://github.com/dhepper/font8x8) by Daniel Hepper, public domain.
-- `apps/content/meshes/character_male_g.h`: character-male-g from
-  [Mini Characters](https://kenney.nl/assets/mini-characters) 2.0 by Kenney
-  ([www.kenney.nl](https://www.kenney.nl)), CC0 1.0
-  ([licence](apps/content/meshes/kenney_mini_characters_license.txt)).
-- `SR_ARGS` (`sr_backbuffer.h`), optional arguments by name through a variadic macro: the idea
-  of Vjekoslav Krajačić ([@vkrajacic](https://x.com/vkrajacic) on X).
+The fonts, some meshes, Nuklear and parts of the ESP32 platform layer are other people's work, under
+their own licences: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) lists them and what a product
+that includes them has to carry.
+
+`SR_ARGS` (`sr_backbuffer.h`), optional arguments by name through a variadic macro, is the idea of
+Vjekoslav Krajačić ([@vkrajacic](https://x.com/vkrajacic) on X).
