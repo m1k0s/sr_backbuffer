@@ -20,7 +20,8 @@
 # panicked, or a build failed. The normal build goes back after a build with flags, an app or a
 # revision, however the read ended, unless --keep: the test app, from the working tree. Progress
 # goes to stderr, with what the read missed: nothing from the board, no line matching --from or
-# --grep, or a last line with no newline (which --grep never sees).
+# --grep, or a last line with no newline (which --grep never sees). PlatformIO's output shows only
+# when a build or upload fails (its last 40 lines), or all of it as it comes with -v.
 #
 # --snap FILE asks the board for a frame ("snap" on its serial port, every few seconds until it
 # begins one; see snapshot in main_esp32.cpp) and writes it to FILE as a PNG, ending the read
@@ -87,6 +88,7 @@ parser.add_argument('--grep', metavar='REGEX', help='output only the lines match
 parser.add_argument('--seconds', type=float, help='read for at most this long (30; 600 with --perf)')
 parser.add_argument('--output', metavar='FILE', help='write the output to FILE too')
 parser.add_argument('--snap', metavar='FILE', help='write the next frame the board shows to FILE, a PNG')
+parser.add_argument('-v', '--verbose', action='store_true', help="PlatformIO's output as it builds and flashes, on stderr")
 parser.add_argument('--args-from-head', action='store_true', help="add the HEAD commit's Board-Args trailer (tools/ci.py)")
 repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 argv = glued(sys.argv[1:])
@@ -150,9 +152,15 @@ def flash(flags, app=None, tree=repo):
         env['PLATFORMIO_BUILD_FLAGS'] = flags
     if app:
         env['SR_APP'] = app
-    done = subprocess.run([pio, 'run', '-e', args.env, '-t', 'upload'], cwd=tree, env=env, capture_output=True, text=True)
+    command = [pio, 'run', '-e', args.env, '-t', 'upload']
+    if args.verbose:
+        # PlatformIO's output as it comes, on stderr: stdout is the board's alone.
+        done = subprocess.run(command, cwd=tree, env=env, stdout=sys.stderr)
+    else:
+        done = subprocess.run(command, cwd=tree, env=env, capture_output=True, text=True)
+        if done.returncode != 0:
+            print('\n'.join((done.stdout + done.stderr).splitlines()[-40:]), file=sys.stderr)
     if done.returncode != 0:
-        print('\n'.join((done.stdout + done.stderr).splitlines()[-40:]), file=sys.stderr)
         sys.exit(f'board.py: the build or upload failed for {args.env}')
 
 

@@ -14,7 +14,7 @@
 # remote as wip/<checkout> (board/<env>/<checkout> for --board and --perf), leaving the branch,
 # index and stash alone, then follows the run that push starts: a line per job as it ends (a
 # failed one's with its failed step and first error), a failed job's last lines, board.py's
-# output, and exit status 1 if any failed, was cancelled or had no runner. board.py's
+# output (with -v, PlatformIO's from its flash too), and exit status 1 if any failed, was cancelled or had no runner. board.py's
 # arguments go in the commit's message as a Board-Args trailer. A job no online runner has the
 # labels for is reported, not waited for. Reads the run through Gitea's API with
 # the user's token: the macOS keychain's item gitea-local, or GITEA_TOKEN. CI_URL is Gitea's
@@ -159,11 +159,12 @@ for job in failed:
     lines, end, step, _ = job_log(job)
     print(f"\n== {job['name']}: {step}")
     print('\n'.join(lines[max(0, end - log_lines):end]))
-# board.py's output, from its job's log.
+# board.py's output, from its job's log: with -v, from its first flash, PlatformIO's output too.
 if board and not failed:
+    first = 'board.py: flashing' if '-v' in board_args or '--verbose' in board_args else 'board.py: begin'
     for job in jobs:
         lines = [re.sub(r'^\d{4}-\d\d-\d\dT[\d:.]+Z ', '', line) for line in get(f"actions/jobs/{job['id']}/logs", raw=True).splitlines()]
-        begin = next((i for i, line in enumerate(lines) if line.startswith('board.py: begin')), None)
+        begin = next((i for i, line in enumerate(lines) if line.startswith(first)), None)
         end = next((i for i, line in enumerate(lines) if line.startswith('board.py: end') and begin is not None and i > begin), None)
         if begin is not None and end is not None:
             print('\n' + '\n'.join(lines[begin:end + 1]))
