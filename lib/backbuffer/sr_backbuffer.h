@@ -5471,15 +5471,13 @@ static void sr_interpolate_edge_pair_clip(sr_backbuffer_t* backbuffer, const sr_
 // a fraction leaves one rounded product each, for the fractions; the rest is exact,
 // modulo 2^32 like the edge attributes of a clipped triangle. A span starting at x then
 // starts at row[i] + x * da_dx[i], and the next scanline's row adds da_dy[i].
-static SR_HOT void sr_attribute_plane_row(sr_fixed_t* row, uint16_t attributes, const sr_gradients_t* gradients, const sr_fixed_t* v, int32_t y)
+static SR_HOT void sr_attribute_plane_row(sr_fixed_t* row, uint16_t attributes, const sr_fixed_t* da_dx, const sr_fixed_t* da_dy, const sr_fixed_t* v, int32_t y)
 {
     assert(row != NULL);
     assert(attributes > 0 && attributes < SR_ATTRIBUTES_MAX_SIZE);
-    assert(gradients != NULL);
+    assert(da_dx != NULL && da_dy != NULL);
     assert(v != NULL);
 
-    const sr_fixed_t* da_dx = gradients->da_dx;
-    const sr_fixed_t* da_dy = gradients->da_dy;
     const sr_fixed_t snap = ~((((sr_fixed_t)1) << (SR_FIXED_SHIFT - SR_SUBPIXEL_BITS)) - 1);
     sr_fixed_t x_v = v[0] & snap;
     sr_fixed_t y_v = v[1] & snap;
@@ -5490,22 +5488,29 @@ static SR_HOT void sr_attribute_plane_row(sr_fixed_t* row, uint16_t attributes, 
     uint32_t dy = (uint32_t)(y - y_vi);
     uint32_t dx = (uint32_t)-x_vi;
     v += 2;
+    // A pass for each axis: in one, the two gradient pointers, v, row and both axes' values
+    // need more registers than the Xtensa has, and spill.
     for (uint32_t i = 0; i < attributes; ++i)
     {
-        row[i] = (sr_fixed_t)((uint32_t)v[i]
-            + (uint32_t)SR_FIXED_MUL(-y_vf, da_dy[i]) + (uint32_t)SR_FIXED_MUL(-x_vf, da_dx[i])
-            + dy * (uint32_t)da_dy[i] + dx * (uint32_t)da_dx[i]);
+        row[i] = (sr_fixed_t)((uint32_t)v[i] + (uint32_t)SR_FIXED_MUL(-y_vf, da_dy[i]) + dy * (uint32_t)da_dy[i]);
+    }
+    for (uint32_t i = 0; i < attributes; ++i)
+    {
+        row[i] = (sr_fixed_t)((uint32_t)row[i] + (uint32_t)SR_FIXED_MUL(-x_vf, da_dx[i]) + dx * (uint32_t)da_dx[i]);
     }
 }
 
 // Rasterizes the scanlines [y, y + height) between two DDAs, with the attributes on a
-// plane (see sr_attribute_plane_row; row is at y and is left at y + height). With clip,
-// spans are cut down to the scissor's columns (the caller keeps to its rows). Without
+// plane (see sr_attribute_plane_row; row is at y and is left at y + height). row holds
+// 2 * SR_ATTRIBUTES_MAX_SIZE values: the plane's row, then room for a span's start values.
+// Kept in one buffer, both are reached from one register (the gradients take two). With
+// clip, spans are cut down to the scissor's columns (the caller keeps to its rows). Without
 // sort, left is never right of right; with it, either can be (edges that cross).
-static SR_HOT void sr_interpolate_dda_pair(sr_backbuffer_t* backbuffer, bool clip, bool sort, int32_t y, int32_t height, sr_dda_t* left, sr_dda_t* right, uint16_t attributes, sr_fixed_t* row, const sr_gradients_t* gradients, sr_interpolate_scanline_t interpolate_scanline, sr_handle_t data)
+static SR_HOT void sr_interpolate_dda_pair(sr_backbuffer_t* backbuffer, bool clip, bool sort, int32_t y, int32_t height, sr_dda_t* left, sr_dda_t* right, uint16_t attributes, sr_fixed_t* row, const sr_fixed_t* da_dx, const sr_fixed_t* da_dy, sr_interpolate_scanline_t interpolate_scanline, sr_handle_t data)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
     assert(height > 0);
+    assert(attributes == 0 || (da_dx != NULL && da_dy != NULL));
     assert(left != NULL);
     assert(right != NULL);
 
@@ -5532,9 +5537,7 @@ static SR_HOT void sr_interpolate_dda_pair(sr_backbuffer_t* backbuffer, bool cli
 
     if (attributes > 0)
     {
-        const sr_fixed_t* da_dx = gradients->da_dx;
-        const sr_fixed_t* da_dy = gradients->da_dy;
-        sr_fixed_t a[SR_ATTRIBUTES_MAX_SIZE];
+        sr_fixed_t* a = row + SR_ATTRIBUTES_MAX_SIZE;
         for (; height--; ++y)
         {
             int32_t x0 = lx;
@@ -5716,8 +5719,9 @@ static SR_HOT bool sr_triangle_clip(const sr_backbuffer_t* backbuffer, uint16_t 
 }
 
 // Rasterizes a triangle (its vertices sorted by y; only the top one's attributes are used)
-// on its attribute plane: SR_TRIANGLE_RASTERIZER 1.
-static SR_HOT void sr_interpolate_triangle_plane(sr_backbuffer_t* backbuffer, bool clip, uint16_t n, const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2, int16_t handedness, const sr_gradients_t* gradients, sr_interpolate_scanline_t interpolate_scanline, sr_handle_t data)
+// on its attribute plane: SR_TRIANGLE_RASTERIZER 1. The gradients are read where they are,
+// which for a set-up triangle is the caller's buffer (see sr_interpolate_set_up_triangle).
+static SR_HOT void sr_interpolate_triangle_plane(sr_backbuffer_t* backbuffer, bool clip, uint16_t n, const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2, int16_t handedness, const sr_fixed_t* da_dx, const sr_fixed_t* da_dy, sr_interpolate_scanline_t interpolate_scanline, sr_handle_t data)
 {
     sr_dda_t top_to_bottom;
     sr_dda_t top_to_middle;
@@ -5750,10 +5754,10 @@ static SR_HOT void sr_interpolate_triangle_plane(sr_backbuffer_t* backbuffer, bo
     }
 
     uint32_t attributes = n - 2;
-    sr_fixed_t row[SR_ATTRIBUTES_MAX_SIZE];
+    sr_fixed_t row[2 * SR_ATTRIBUTES_MAX_SIZE];
     if (attributes > 0)
     {
-        sr_attribute_plane_row(row, attributes, gradients, v0, y_min);
+        sr_attribute_plane_row(row, attributes, da_dx, da_dy, v0, y_min);
     }
 
     if (y_min > y_top)
@@ -5765,7 +5769,7 @@ static SR_HOT void sr_interpolate_triangle_plane(sr_backbuffer_t* backbuffer, bo
     if (y_min < y_end)
     {
         if (y_min > y_top) { sr_dda_skip(&top_to_middle, y_min - y_top); }
-        sr_interpolate_dda_pair(backbuffer, clip, false, y_min, y_end - y_min, long_left, long_right, attributes, row, gradients, interpolate_scanline, data);
+        sr_interpolate_dda_pair(backbuffer, clip, false, y_min, y_end - y_min, long_left, long_right, attributes, row, da_dx, da_dy, interpolate_scanline, data);
     }
 
     int32_t y_start = y_middle > y_min ? y_middle : y_min;
@@ -5774,7 +5778,7 @@ static SR_HOT void sr_interpolate_triangle_plane(sr_backbuffer_t* backbuffer, bo
         if (y_start > y_middle) { sr_dda_skip(&middle_to_bottom, y_start - y_middle); }
         sr_dda_t* left = handedness > 0 ? &middle_to_bottom : &top_to_bottom;
         sr_dda_t* right = handedness > 0 ? &top_to_bottom : &middle_to_bottom;
-        sr_interpolate_dda_pair(backbuffer, clip, false, y_start, y_max - y_start, left, right, attributes, row, gradients, interpolate_scanline, data);
+        sr_interpolate_dda_pair(backbuffer, clip, false, y_start, y_max - y_start, left, right, attributes, row, da_dx, da_dy, interpolate_scanline, data);
     }
 }
 
@@ -5817,7 +5821,7 @@ SR_HOT void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t checke
 
     if (SR_TRIANGLE_RASTERIZER == 1)
     {
-        sr_interpolate_triangle_plane(backbuffer, clip, n, v0, v1, v2, handedness, &gradients, interpolate_scanline, data);
+        sr_interpolate_triangle_plane(backbuffer, clip, n, v0, v1, v2, handedness, gradients.da_dx, gradients.da_dy, interpolate_scanline, data);
         return;
     }
 
@@ -5968,12 +5972,9 @@ SR_HOT void sr_interpolate_set_up_triangle(sr_backbuffer_t* backbuffer, uint16_t
     const sr_fixed_t y1_y2 = (v1[1] & snap) - (v2[1] & snap);
     const int32_t handedness = (int64_t)x1_x2 * y0_y2 > (int64_t)x0_x2 * y1_y2 ? 1 : -1;
 
-    sr_gradients_t gradients;
-    const uint32_t attributes = n - 2;
     const sr_fixed_t* da_dx = triangle + n + 4;
-    const sr_fixed_t* da_dy = da_dx + attributes;
-    for (uint32_t i = 0; i < attributes; ++i) { gradients.da_dx[i] = da_dx[i]; gradients.da_dy[i] = da_dy[i]; }
-    sr_interpolate_triangle_plane(backbuffer, clip, n, v0, v1, v2, handedness, &gradients, interpolate_scanline, data);
+    const sr_fixed_t* da_dy = da_dx + (n - 2);
+    sr_interpolate_triangle_plane(backbuffer, clip, n, v0, v1, v2, handedness, da_dx, da_dy, interpolate_scanline, data);
 }
 
 // For asserting sr_interpolate_polygon's precondition: true if every vertex's attributes
@@ -6109,11 +6110,11 @@ static SR_NOINLINE void sr_edge_table_scan(sr_backbuffer_t* backbuffer, bool cli
 
     const sr_fixed_t* da_dx = attributes > 0 ? gradients->da_dx : NULL;
     const sr_fixed_t* da_dy = attributes > 0 ? gradients->da_dy : NULL;
-    sr_fixed_t row[SR_ATTRIBUTES_MAX_SIZE];
+    sr_fixed_t row[2 * SR_ATTRIBUTES_MAX_SIZE];
     sr_fixed_t a[SR_ATTRIBUTES_MAX_SIZE];
     if (attributes > 0)
     {
-        sr_attribute_plane_row(row, attributes, gradients, anchor, y);
+        sr_attribute_plane_row(row, attributes, da_dx, da_dy, anchor, y);
     }
 
     int32_t x_min = backbuffer->scissor_x0;
@@ -6154,7 +6155,7 @@ static SR_NOINLINE void sr_edge_table_scan(sr_backbuffer_t* backbuffer, bool cli
 
         if (active_count == 2)
         {
-            sr_interpolate_dda_pair(backbuffer, clip, true, y, y_event - y, &edges[active[0]], &edges[active[1]], attributes, row, gradients, interpolate_scanline, data);
+            sr_interpolate_dda_pair(backbuffer, clip, true, y, y_event - y, &edges[active[0]], &edges[active[1]], attributes, row, da_dx, da_dy, interpolate_scanline, data);
             y = y_event;
 
             // The pair loop takes whichever edge is left on each scanline, but the list
