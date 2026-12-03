@@ -10,6 +10,14 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- A banded display skips the bands whose calls are the same as the last frame's: it neither
+  draws nor sends them, as the screen shows them already, so a UI that stands still costs only
+  its recording. `sr_display_invalidate()` makes the next frame send every band, for a screen
+  that lost what it showed. What calls reach through a pointer counts only as it changes what is
+  recorded: `sr_backbuffer_t::version`, which every draw into a backbuffer changes (and code
+  writing its pixels any other way adds 1 to), for images; the data copied for
+  `sr_draw_callback()`, which sr_3d.h's meshes stamp so that their bands draw every frame.
+
 - `sr_3d_profile_counters_t::clipped_by_plane`: the triangles each guard band side and the near
   plane cut. `tools/check/regression.sh --counters [scene ...]` prints the 3D counters per scene.
 - `THIRD_PARTY_NOTICES.md`: the work of others in the repository (Nuklear, the fonts, two meshes,

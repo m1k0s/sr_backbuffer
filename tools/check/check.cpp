@@ -180,7 +180,8 @@ static struct
     char** dump_ids;
     int dump_count;
 
-    uint64_t frame_hash;        // the frame being sent
+    uint64_t frame_hash;        // the frame on the screen
+    uint32_t sends;             // how many rects have been sent
     uint8_t* capture;           // its RGB pixels, when it's to be dumped
     uint16_t capture_width;
     uint16_t capture_height;
@@ -229,20 +230,34 @@ static void print_scene_counters(void)
 }
 #endif
 
+// The screen the displays send to (their largest size), which keeps what it was sent until
+// it's sent something else, as a panel does: a banded display sends only the bands that changed.
 enum { CAPTURE_MAX_WIDTH = 900, CAPTURE_MAX_HEIGHT = 500 };
+static sr_pixel_t screen[CAPTURE_MAX_WIDTH * CAPTURE_MAX_HEIGHT];
 
 static void send(sr_display_t* display, const sr_pixel_t* pixels, int32_t pitch, int16_t x, int16_t y, uint16_t w, uint16_t h)
 {
     SR_UNUSED(display);
+    assert(x >= 0 && y >= 0 && x + w <= CAPTURE_MAX_WIDTH && y + h <= CAPTURE_MAX_HEIGHT);
+    ++check.sends;
+    for (int32_t row = 0; row < h; ++row)
+    {
+        memcpy(&screen[(y + row) * CAPTURE_MAX_WIDTH + x], (const uint8_t*)pixels + row * pitch, w * sizeof(sr_pixel_t));
+    }
+}
+
+// Hashes a rect of the screen, as sending it did before displays skipped bands.
+static void hash_screen(int32_t x, int32_t y, int32_t w, int32_t h)
+{
     const int32_t rect[4] = { x, y, w, h };
     check.frame_hash = fnv(check.frame_hash, rect, sizeof(rect));
     for (int32_t row = 0; row < h; ++row)
     {
-        const sr_pixel_t* line = (const sr_pixel_t*)((const uint8_t*)pixels + row * pitch);
+        const sr_pixel_t* line = &screen[(y + row) * CAPTURE_MAX_WIDTH + x];
         check.frame_hash = fnv_words(check.frame_hash, line, w * sizeof(sr_pixel_t));
-        if (check.capture != NULL && y + row < CAPTURE_MAX_HEIGHT)
+        if (check.capture != NULL)
         {
-            for (int32_t col = 0; col < w && x + col < CAPTURE_MAX_WIDTH; ++col)
+            for (int32_t col = 0; col < w; ++col)
             {
                 uint8_t* rgb = &check.capture[((y + row) * CAPTURE_MAX_WIDTH + x + col) * 3];
                 sr_unpack_pixel(line[col], &rgb[0], &rgb[1], &rgb[2]);
@@ -277,6 +292,45 @@ static void dump(const char* id, uint16_t width, uint16_t height)
     fclose(file);
 }
 
+// A banded display sends only the bands whose calls changed: none for a frame the same as the
+// last, all of them after sr_display_invalidate, and where an image whose version changed is.
+static void check_band_skipping(sr_allocator_t a)
+{
+    sr_display_t* display = sr_display_create(64, 48, 16, a, NULL, &send, NULL, a);
+    sr_backbuffer_t* image = sr_pixmap_create(8, 8, NULL, a, a);
+    sr_clear(image, SR_PIXEL_RED);
+    // A rect in band 0 and the image in band 1 of 3: how many bands sending it took.
+    const auto frame = [&](int16_t rect_y) {
+        sr_backbuffer_t* bb = display->backbuffer;
+        sr_clear(bb, SR_PIXEL_BLACK);
+        sr_fill_rect(bb, SR_CLIP_CHECKED_NONE, 4, rect_y, 8, 4, SR_PIXEL_WHITE);
+        sr_draw_image(bb, SR_CLIP_CHECKED_NONE, 20, 20, 8, 8, image, SR_PIXEL_WHITE);
+        const uint32_t sends = check.sends;
+        sr_display_present(display);
+        return check.sends - sends;
+    };
+    const auto expect = [](const char* what, uint32_t sends, uint32_t expected) {
+        if (sends == expected) { return; }
+        fprintf(stderr, "band skipping, %s: %u bands sent, expected %u\n", what, (unsigned)sends, (unsigned)expected);
+        check.failed = true;
+    };
+    expect("the first frame", frame(2), 3);
+    expect("the same frame", frame(2), 0);
+    expect("the rect moved", frame(3), 1);
+    sr_display_invalidate(display);
+    expect("after sr_display_invalidate", frame(3), 3);
+    sr_fill_rect(image, SR_CLIP_CHECKED_NONE, 0, 0, 4, 4, SR_PIXEL_GREEN);
+    expect("the image drawn into", frame(3), 1);
+    sr_backbuffer_row(image, 7)[0] ^= 1;
+    ++image->version;
+    expect("the image's pixels changed and its version with them", frame(3), 1);
+    expect("the same frame again", frame(3), 0);
+    sr_display_resize(display, 64, 40);
+    expect("after sr_display_resize", frame(3), 3);
+    sr_backbuffer_destroy(image);
+    sr_display_destroy(display);
+}
+
 // Presents the frame drawn for a setting's scene and adds its hash to theirs.
 static uint64_t present(sr_display_t* display, uint32_t setting, uint32_t scene)
 {
@@ -294,8 +348,16 @@ static uint64_t present(sr_display_t* display, uint32_t setting, uint32_t scene)
     }
     uint8_t* const capture_buffer = check.capture;
     check.capture = capture ? capture_buffer : NULL;
-    check.frame_hash = fnv_offset;
     sr_display_present(display);
+    // The whole screen, in the rects of a display that sends every band.
+    check.frame_hash = fnv_offset;
+    const int32_t width = display->backbuffer->width;
+    const int32_t height = display->backbuffer->height;
+    const int32_t rows = display->band_rows == 0 ? height : display->band_rows;
+    for (int32_t y = 0; y < height; y += rows)
+    {
+        hash_screen(0, y, width, y + rows <= height ? rows : height - y);
+    }
     check.capture = capture_buffer;
 
     if (capture)
@@ -881,6 +943,7 @@ int main(int argc, char** argv)
     }
 
     sr_allocator_t a = { { NULL }, &allocate, &deallocate };
+    check_band_skipping(a);
     sr_display_t* display = sr_display_create(536, 240, 0, a, NULL, &send, NULL, a);
 
     // The app's test images.

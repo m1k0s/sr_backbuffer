@@ -1134,10 +1134,13 @@ static void perf_op_nuklear_strokes(sr_backbuffer_t* backbuffer, uint16_t i)
 
 // The same, recorded into a banded display's backbuffer and presented: recorded, then
 // replayed a band at a time (perf_banded's send does nothing, so nothing waits on a panel).
+// Every band, as though each had changed: each frame is the same as the last, which would
+// otherwise draw none.
 static void perf_op_banded_present(sr_backbuffer_t* backbuffer, uint16_t i)
 {
     SR_UNUSED(backbuffer);
     SR_UNUSED(i);
+    sr_display_invalidate(perf_banded);
     sr_display_present(perf_banded);
     sr_display_wait(perf_banded);
 }
@@ -1146,6 +1149,16 @@ static void perf_op_nuklear_banded(sr_backbuffer_t* backbuffer, uint16_t i)
 {
     perf_op_nuklear(perf_banded->backbuffer, i);
     perf_op_banded_present(backbuffer, i);
+}
+
+// The demo the same as the last frame, so recorded and its bands hashed but none drawn or sent:
+// what a UI that stands still costs.
+static void perf_op_nuklear_banded_unchanged(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    SR_UNUSED(backbuffer);
+    perf_op_nuklear(perf_banded->backbuffer, i);
+    sr_display_present(perf_banded);
+    sr_display_wait(perf_banded);
 }
 
 static void perf_op_nuklear_strokes_banded(sr_backbuffer_t* backbuffer, uint16_t i)
@@ -1277,6 +1290,7 @@ static void perf_nuklear_suite(sr_backbuffer_t* backbuffer)
         perf_banded = perf_display;
         perf_run(backbuffer, "sr_display_present banded, nothing drawn", &perf_op_banded_present, 1);
         perf_run(backbuffer, "nuklear demo, banded, presented", &perf_op_nuklear_banded, 1);
+        perf_run(backbuffer, "nuklear demo, banded, presented, unchanged", &perf_op_nuklear_banded_unchanged, 1);
         perf_run(backbuffer, "test_nuklear_strokes, banded, presented", &perf_op_nuklear_strokes_banded, 1);
         perf_banded = NULL;
         return;
@@ -1298,6 +1312,8 @@ static void perf_nuklear_suite(sr_backbuffer_t* backbuffer)
     perf_run(backbuffer, name, &perf_op_banded_present, 1);
     snprintf(name, sizeof(name), "nuklear demo, %d-row bands", PERF_NUKLEAR_BAND_ROWS);
     perf_run(backbuffer, name, &perf_op_nuklear_banded, 1);
+    snprintf(name, sizeof(name), "nuklear demo, %d-row bands, unchanged", PERF_NUKLEAR_BAND_ROWS);
+    perf_run(backbuffer, name, &perf_op_nuklear_banded_unchanged, 1);
     snprintf(name, sizeof(name), "test_nuklear_strokes, %d-row bands", PERF_NUKLEAR_BAND_ROWS);
     perf_run(backbuffer, name, &perf_op_nuklear_strokes_banded, 1);
     sr_display_destroy(perf_banded);

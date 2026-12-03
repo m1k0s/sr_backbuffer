@@ -4232,6 +4232,7 @@ typedef struct
     sr_3d_triangle_list_t* list;
     sr_run_parallel_t run;
     int16_t last_row;                   // The last row it draws in.
+    uint32_t version;                   // The recording's, which only grows, so that the bands it reaches are drawn every frame: nothing recorded tells whether the triangles changed.
 } sr_3d_triangle_list_recorded_t;
 
 // Draws a recorded list in a band (an sr_draw_callback_t), emptying it after its last row:
@@ -4261,6 +4262,8 @@ void sr_3d_draw_triangle_list_with_args(sr_3d_triangle_list_t* list, sr_3d_draw_
     assert(list != NULL);
     assert(backbuffer != NULL);
     assert(!list->recorded);
+    // Its threads draw into copies of the backbuffer, which leave its version as it was.
+    ++backbuffer->version;
     const sr_run_parallel_t run = sr_3d_run(backbuffer, args.run);
 
     if (sr_backbuffer_is_recording(backbuffer))
@@ -4272,7 +4275,7 @@ void sr_3d_draw_triangle_list_with_args(sr_3d_triangle_list_t* list, sr_3d_draw_
         if (bottom > backbuffer->scissor_y1) { bottom = backbuffer->scissor_y1; }
         if (list->segment_count > 0 && top <= bottom)
         {
-            const sr_3d_triangle_list_recorded_t recorded = { list, run, (int16_t)bottom };
+            const sr_3d_triangle_list_recorded_t recorded = { list, run, (int16_t)bottom, backbuffer->version };
             list->recorded = sr_draw_callback(backbuffer, (int16_t)top, (int16_t)bottom, &sr_3d_triangle_list_draw_recorded, &recorded, sizeof(recorded));
         }
         if (!list->recorded) { sr_3d_triangle_list_clear(list); }
@@ -5764,6 +5767,7 @@ typedef struct
     const sr_3d_mesh_t* mesh;
     sr_3d_pose_t pose;
     sr_3d_transform_t model;
+    uint32_t version;                   // The recording's, which only grows, so that the bands it reaches are drawn every frame: nothing recorded tells whether the triangles changed.
 } sr_3d_draw_mesh_recorded_t;
 
 // Renders a recorded mesh in a band (an sr_draw_callback_t).
@@ -5791,6 +5795,7 @@ typedef struct
     uint32_t end_segment;
     sr_run_parallel_t run;              // The threads to draw its bands on, or NULL.
     int16_t last_row;                   // The last row it draws in.
+    uint32_t version;                   // The recording's, which only grows, so that the bands it reaches are drawn every frame: nothing recorded tells whether the triangles changed.
 } sr_3d_draw_mesh_prepared_t;
 
 // Draws a mesh's segment of sr_3d_draw_mesh_list in a band (an sr_draw_callback_t), emptying the
@@ -5880,7 +5885,7 @@ static bool sr_3d_draw_mesh_prepare(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_
         if (sr_3d_draw_mesh_pending == 0) { sr_3d_triangle_list_clear(list); }
         return true;
     }
-    const sr_3d_draw_mesh_prepared_t prepared = { first_segment, end_segment, run, (int16_t)bottom };
+    const sr_3d_draw_mesh_prepared_t prepared = { first_segment, end_segment, run, (int16_t)bottom, backbuffer->version };
     if (sr_draw_callback(backbuffer, (int16_t)top, (int16_t)bottom, &sr_3d_draw_mesh_prepared, &prepared, sizeof(prepared))) { ++sr_3d_draw_mesh_pending; }
     return true;
 }
@@ -5905,6 +5910,8 @@ void sr_3d_draw_mesh_with_args(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_
 {
     assert(backbuffer != NULL);
     assert(args.model != NULL);
+    // Its threads draw into copies of the backbuffer, which leave its version as it was.
+    ++backbuffer->version;
     const sr_3d_transform_t* model = args.model;
     sr_run_parallel_t run = sr_3d_run(backbuffer, args.run);
 #if SR_3D_PROFILE || SR_3D_PROFILE_COUNTERS
@@ -5934,6 +5941,7 @@ void sr_3d_draw_mesh_with_args(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_
         memset(&recorded.pose, 0, sizeof(recorded.pose));
         if (pose != NULL) { recorded.pose = *pose; }
         recorded.model = *model;
+        recorded.version = backbuffer->version;
         // Only into the bands of the rows its bounding box can reach, if any.
         int32_t first_row;
         int32_t last_row;

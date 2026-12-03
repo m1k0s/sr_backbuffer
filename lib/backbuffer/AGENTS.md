@@ -13,12 +13,17 @@ What it doesn't make obvious:
 - Band pixmaps keep nothing from one frame to the next, so a frame on a banded display draws
   every pixel (the app's `draw_border` included), and nothing can read pixels back from a
   recording.
-- Every public draw function starts with `if (backbuffer->recorder != NULL)` and records itself;
-  a new one must too, with what it points to copied or recorded by pointer as its neighbours
-  do, and its rows (a conservative box) for filing it under bands. Replay into a band must give
-  the same pixels as drawing the whole frame.
+- Every public draw function adds 1 to `backbuffer->version`, then starts with `if
+  (backbuffer->recorder != NULL)` and records itself; a new one must too, with what it points
+  to copied or recorded by pointer as its neighbours do, and its rows (a conservative box) for
+  filing it under bands. Replay into a band must give the same pixels as drawing the whole
+  frame.
+- A banded display skips a band whose recorded bytes hash as the last frame's
+  (`sr_recorder_band_hash`), so the same call must record the same bytes: write records through
+  `sr_record_call`, which zeroes them, copy structs with `memcpy`, and hash an offset into the
+  recording (as `aa_line`'s colour) as what it points to.
 - The recording functions and band pixmaps are internal: only displays use them.
-- The band fields (`band_first_row`, `band_row_count`), `recorder` and `run` stay last in
-  `sr_backbuffer_t`, all zero for an ordinary backbuffer: the generated fonts initialise it
-  positionally (up to `recorder`), and every create function sets each field.
+- The band fields (`band_first_row`, `band_row_count`), `recorder`, `run` and `version` stay
+  last in `sr_backbuffer_t`, all zero for an ordinary backbuffer: the generated fonts
+  initialise it positionally (up to `recorder`), and every create function sets each field.
 - Display buffers only grow, doubling, and a failed allocation leaves the display as it was.
