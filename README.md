@@ -235,8 +235,13 @@ what changed.
 
 ## Licence and credits
 
-See [LICENSE](LICENSE).
+The zlib licence ([LICENSE](LICENSE)), except for the files below that say otherwise. Each library
+file carries it at its end, for copies that travel alone. A product built with the library needn't
+credit it, though a mention is appreciated.
 
+- `platforms/esp32/lib/lcd/lcd_st7789.cpp`, `lcd_rm67162.cpp` and
+  `platforms/esp32/lib/touch/touch_cst816.cpp`: based on LilyGO's examples and SensorLib, MIT
+  (their notices are in the files).
 - [Nuklear](https://github.com/Immediate-Mode-UI/Nuklear) 4.13.4 (`external/`): by Micha Mettke
   and its contributors, MIT or public domain.
 - `apps/content/meshes/character_male_g.h`: character-male-g from

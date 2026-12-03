@@ -61,6 +61,10 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- The licence is zlib in place of MIT: a product built with the library no longer has to carry its
+  notice. `sr_backbuffer.h`, `sr_3d.h` and `nuklear_backbuffer.h` and `.c` carry the licence text
+  and an SPDX line themselves. 0.9.0 and earlier stay MIT.
+
 - Linux and Windows present a frame on a thread of their own, from the other of two frame
   buffers, while the app draws the next: with vsync off, Windows frames take 7% less time (GDI's
   scaling), Linux's 1.5% (MIT-SHM's server already read the frame on its own time).
