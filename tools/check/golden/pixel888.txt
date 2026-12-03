@@ -17,7 +17,7 @@ frame text_overhang 8f3467a2be63ae25
 frame large_gradients 55091a2200cb2125
 frame polygons 43c2e3263c9f46bc
 frame edge_cases cbedb7d7fdd58aff
-frame 3d_edge_cases 4fd5343219bfc783
+frame 3d_edge_cases 85c48c8ae09e367d
 frame 3d_animation e975f92c90ff121d
 frame nuklear_strokes 2e8f8779683dc765
 frame nuklear_scissor ae08c42fb83ecbf5
@@ -47,7 +47,7 @@ scissors text_overhang 7b972ff6197a18e5
 scissors large_gradients 7b972ff6197a18e5
 scissors polygons ae12256fc409c398
 scissors edge_cases 55434329b8bb1390
-scissors 3d_edge_cases 06c094219a739817
+scissors 3d_edge_cases 07248854c4e4ba10
 scissors 3d_animation e94196e21d62c987
 scissors nuklear_strokes 6c84b03660f43575
 scissors nuklear_scissor f4308ce288144f35
@@ -77,7 +77,7 @@ banded32 text_overhang 967755de3f8a7595
 banded32 large_gradients fa6ca23898c45775
 banded32 polygons b54b1b446092f2de
 banded32 edge_cases ad6daf005c891623
-banded32 3d_edge_cases bc322e8d198efeda
+banded32 3d_edge_cases dbdeb9abe22a2dc9
 banded32 3d_animation 0375342531640fe3
 banded32 nuklear_strokes a73e80ff2437d4e5
 banded32 nuklear_scissor 60d69af1a528aab5
@@ -102,7 +102,7 @@ banded7 text_overhang 5b027ac865fb3125
 banded7 large_gradients e9c75b1d1103a385
 banded7 polygons 1de48415460aaf44
 banded7 edge_cases 13acd8046d17841a
-banded7 3d_edge_cases c652f7fc9bf9af94
+banded7 3d_edge_cases 34ab5de405c8455a
 banded7 3d_animation 2ad891eb5a31c3cc
 banded7 nuklear_strokes aac90cb3a3277e05
 banded7 nuklear_scissor 99d280ef78aac1b5
@@ -127,7 +127,7 @@ resized text_overhang 658b6ce9896f2605
 resized large_gradients 3df82b1dd93f849d
 resized polygons 98b09fb27c3ac599
 resized edge_cases 15af33d7de22b9ac
-resized 3d_edge_cases 627b7cf5014fc682
+resized 3d_edge_cases 19a44cd22cf3bbc6
 resized 3d_animation f16b40f5410416fe
 resized nuklear_strokes 4b523cd893abe095
 resized nuklear_scissor 7e363836c4a05fc5
@@ -157,7 +157,7 @@ resized_banded32 text_overhang 9e21c2843cb40015
 resized_banded32 large_gradients bd26662ea42fcf6d
 resized_banded32 polygons 885fb69f8c78096c
 resized_banded32 edge_cases 3473409e86a763cd
-resized_banded32 3d_edge_cases 16707b78012ca0a8
+resized_banded32 3d_edge_cases d8480a347e46ea9e
 resized_banded32 3d_animation b83f5061f3b772ab
 resized_banded32 nuklear_strokes 24ca1288a45cb5ad
 resized_banded32 nuklear_scissor 91af8c62c7778165

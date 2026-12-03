@@ -96,8 +96,8 @@ void test_3d_shading_draw(sr_backbuffer_t* backbuffer, sr_run_parallel_t run);
 // cutting their corners.
 void test_3d_materials(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy);
 // Meshes the other 3D scenes don't draw (tests_3d_edge_cases.c): a repeated texture, cubes
-// flattened by their transforms, a row of cubes through a triangle list, and a cube far off
-// to the side.
+// flattened by their transforms, a row of cubes through a triangle list, a cube far off to the
+// side, and a floor clipped against the guard band.
 void test_3d_edge_cases(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy);
 // A hand-built animated mesh (tests_3d_animation.c): a column swaying, squashing and blended
 // from one clip into the other, with the angle.

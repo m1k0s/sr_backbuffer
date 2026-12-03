@@ -16,6 +16,11 @@
  *   (more segments than its first block holds), then drawn.
  * - A big cube far off to the right, beyond where the projection's multiply fits (it divides
  *   instead), which draws nothing.
+ * - A floor 2000 units across, its checkerboard repeated 16 times along each side, 2 units
+ *   from the eye, turned 20 degrees and rolling about the view's axis with the angle (a
+ *   ceiling half the time). The near plane cuts it beside the eye, where the vertices it makes
+ *   project far beyond the guard band, so its triangles are clipped against the guard band's
+ *   sides too, each of them leading at some angle.
  *
  * Laid out from the backbuffer's size; panning moves the eye. Its z-buffer and triangle list
  * are made on first use, through the backbuffer's allocator, and the z-buffer again when the
@@ -34,6 +39,7 @@ void test_3d_edge_cases(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
     static sr_3d_material_t repeated_material;
     static sr_3d_submesh_t repeated_submesh;
     static sr_3d_mesh_t repeated_cube;
+    static sr_3d_mesh_t floor_slab;
 
     const sr_3d_mesh_t* cube = cube_mesh();
     if (list == NULL)
@@ -49,6 +55,8 @@ void test_3d_edge_cases(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
         repeated_cube = *cube;
         repeated_cube.submeshes = &repeated_submesh;
         repeated_cube.texcoords0_scale = SR_INT32_TO_FIXED(3);
+        floor_slab = repeated_cube;
+        floor_slab.texcoords0_scale = SR_INT32_TO_FIXED(16);
     }
     if (z_buffer == NULL || z_buffer->width != backbuffer->width || z_buffer->height != backbuffer->height)
     {
@@ -116,6 +124,20 @@ void test_3d_edge_cases(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
     sr_3d_transform_rotate_y(&model, sina, cosa);
     sr_3d_transform_scale(&model, SR_INT32_TO_FIXED(100), SR_INT32_TO_FIXED(100), SR_INT32_TO_FIXED(100));
     sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, cube, NULL, &model);
+
+    // The floor: a slab 2 units thick, its top 2 units below the eye (whatever the panning)
+    // before the roll, centred under it. At the near plane, half a unit out, it reaches about
+    // 1000 units either side, which projects to some 2000 times the focal length (the guard
+    // band is 2^16 pixels).
+    sr_fixed_t turn_s, turn_c;
+    sr_maths_trig(SR_INT32_TO_FIXED(20), &turn_s, &turn_c);
+    sr_3d_transform_identity(&model);
+    sr_3d_transform_translate(&model, camera.transform.t[0], camera.transform.t[1], EDGE_3D_EYE_Z);
+    sr_3d_transform_rotate_z(&model, sina, cosa);
+    sr_3d_transform_rotate_y(&model, turn_s, turn_c);
+    sr_3d_transform_translate(&model, 0, SR_INT32_TO_FIXED(-3), 0);
+    sr_3d_transform_scale(&model, SR_INT32_TO_FIXED(1000), SR_FIXED_1, SR_INT32_TO_FIXED(1000));
+    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, &floor_slab, NULL, &model);
 
     // The row, through the triangle list.
     sr_3d_triangle_list_clear(list);
