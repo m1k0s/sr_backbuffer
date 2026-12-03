@@ -1330,8 +1330,18 @@ void sr_3d_profile_counters_reset(void);
 
 #include <string.h>
 
-// The dot product of two fixed-point 3-vectors (arrays of 3 sr_fixed_t).
-#define SR_3D_DOT3(a, b) (SR_FIXED_MUL((a)[0], (b)[0]) + SR_FIXED_MUL((a)[1], (b)[1]) + SR_FIXED_MUL((a)[2], (b)[2]))
+// The dot product of two fixed-point 3-vectors whose products fit 32 bits, as SR_FIXED_MUL
+// would give it but multiplied in 32 bits rather than 64. Lighting's are well inside: a stored
+// normal (-128 to 127) with the light or half vector scaled for normals (sr_3d_scale_for_normals,
+// at most about 32 times SR_FIXED_1), or a unit normal with a unit vector, under 2^25 each.
+static SR_ALWAYS_INLINE sr_fixed_t sr_3d_dot3(const sr_fixed_t* a, const sr_fixed_t* b)
+{
+    for (int32_t i = 0; i < 3; ++i)
+    {
+        assert((int64_t)a[i] * b[i] >= INT32_MIN && (int64_t)a[i] * b[i] <= INT32_MAX);
+    }
+    return ((a[0] * b[0]) >> SR_FIXED_SHIFT) + ((a[1] * b[1]) >> SR_FIXED_SHIFT) + ((a[2] * b[2]) >> SR_FIXED_SHIFT);
+}
 
 // 1/z, u/z and v/z are small (1/z <= 1/near, u, v <= 1), so at SR_FIXED_SHIFT precision
 // their per-pixel gradients are only tens of units. Each triangle rounds its gradients
@@ -3366,7 +3376,7 @@ static SR_NOINLINE void sr_3d_specular_color_of(int32_t* specular, const sr_3d_m
 // z likewise, and the scanline adds s times the specular colour.
 static SR_ALWAYS_INLINE void sr_3d_shade(sr_fixed_t *color, const sr_3d_lighting_t* lighting, const sr_fixed_t* N, const uint8_t* rgba, sr_fixed_t one_over_z, bool perspective, bool specular)
 {
-    sr_fixed_t NdotL = SR_3D_DOT3(N, lighting->direction);
+    sr_fixed_t NdotL = sr_3d_dot3(N, lighting->direction);
     if (NdotL < 0) NdotL = 0;
 
     // Ambient and diffuse are modulated by the vertex colour (as with OpenGL's
@@ -3395,7 +3405,7 @@ static SR_ALWAYS_INLINE void sr_3d_shade(sr_fixed_t *color, const sr_3d_lighting
     sr_fixed_t s = 0;
     if (specular && NdotL > 0)
     {
-        const sr_fixed_t NdotH = SR_3D_DOT3(N, lighting->half);
+        const sr_fixed_t NdotH = sr_3d_dot3(N, lighting->half);
         if (NdotH >= lighting->specular_cutoff)
         {
             const sr_fixed_t factor = sr_3d_power_of_unit(NdotH, lighting->shininess);
@@ -4976,7 +4986,7 @@ static SR_ALWAYS_INLINE sr_fixed_t sr_3d_decode_normal(int32_t n)
 }
 
 // A component of the light or the half vector, times SR_FIXED_1 / 127 and rounded to nearest,
-// so that its dot product (SR_3D_DOT3) with a stored normal, -127 to 127, is the one with the
+// so that its dot product (sr_3d_dot3) with a stored normal, -127 to 127, is the one with the
 // unit normal that stands for.
 static inline sr_fixed_t sr_3d_scale_for_normals(sr_fixed_t v)
 {
