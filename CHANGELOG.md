@@ -67,6 +67,9 @@ to the pixels drawn is listed under Changed.
 - Linux with vsync shows each frame at the display's vblank through the X Present extension,
   at the display's own rate, where it was paced by a 60 Hz timer; the timer stays for servers
   without Present, or a build with `-DLINUX_PRESENT=0`.
+- The desktops convert a frame's 565 pixels to 32-bit ones on the platform's threads, where it
+  was done on the app's alone: at 720x1280 with vsync off, the conversion takes 70 µs a frame in
+  place of 235 on an M3 Pro, and 88 in place of 392 on Linux with 16 threads.
 - `sr_3d_prepare_meshes()` and `sr_3d_draw_triangle_list()` no longer take `run`: they use the
   backbuffer's threads, or `.run = ...` by name; `.run = &sr_run_serial` for the calling thread,
   where `NULL` was passed. In C++, calling them needs C++20.

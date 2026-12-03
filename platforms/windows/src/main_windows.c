@@ -11,8 +11,8 @@
 // a timer draws frames meanwhile.
 //
 // The display (sr_display_create) sends each frame, or each band of it, into one of two
-// buffers of 32-bit pixels (0x00RRGGBB, a top-down DIB; converted from 565 ones unless the
-// build is SR_PIXEL_XRGB8888). Once its last row is in, the presenter, a thread of its own,
+// buffers of 32-bit pixels (0x00RRGGBB, a top-down DIB; converted from 565 ones on the
+// platform's threads, desktop_convert, unless the build is SR_PIXEL_XRGB8888). Once its last row is in, the presenter, a thread of its own,
 // has GDI stretch it into the window (StretchDIBits: nearest at a whole number of pixels,
 // HALFTONE when smaller) while the app draws the next frame into the other buffer; the next
 // frame's present waits for it: in the Windows VM, that took a scaled present's 0.8 ms off an
@@ -272,11 +272,8 @@ static void display_send(sr_display_t* display, const sr_pixel_t* pixels, int32_
 {
     SR_UNUSED(display);
     // Not the buffer the presenter may be showing.
-    uint32_t* frame = w.frames[w.frame_next];
-    for (int32_t row = 0; row < height; ++row)
-    {
-        desktop_convert_row(frame + (size_t)w.frame_width * (uint32_t)(y0 + row) + x0, (const sr_pixel_t*)((const uint8_t*)pixels + (size_t)pitch * (uint32_t)row), width, 0);
-    }
+    uint32_t* frame = w.frames[w.frame_next] + (size_t)w.frame_width * (uint32_t)y0 + x0;
+    desktop_convert((uint8_t*)frame, 4 * (size_t)w.frame_width, pixels, pitch, width, height, 0, false);
     if (y0 + height < (int32_t)w.height)
     {
         return;

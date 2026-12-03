@@ -9,11 +9,11 @@
 // ESP32's loop() does: it takes the events AppKit has queued (with the config's vsync,
 // waiting until the view's display link has fired since the last frame), then has the app
 // draw a frame (app_frame). The display (sr_display_create) sends each frame,
-// or each band of it, into an IOSurface of 32-bit pixels (converted from 565 ones unless the
-// build is SR_PIXEL_XRGB8888), and once its last row is in, a layer in the view shows that surface.
-// The surface goes to the window server as it is: a CGImage was copied when the layer was
-// given it, which took 2.6 ms of a frame on an M3 Pro (1280x720), against 0.45 ms to convert
-// it from 565.
+// or each band of it, into an IOSurface of 32-bit pixels (converted from 565 ones on the
+// platform's threads, desktop_convert, unless the build is SR_PIXEL_XRGB8888), and once its last
+// row is in, a layer in the view shows that surface. The surface goes to the window server as it
+// is: a CGImage was copied when the layer was given it, which took 2.6 ms of a frame on an M3
+// Pro (1280x720), against 0.45 ms to convert it from 565 on one thread.
 //
 // The pixel size (the config's, then the View menu's Command-1 to 4) is how many screen
 // pixels across each backbuffer pixel takes. The config's resize picks what resizing the window
@@ -412,10 +412,7 @@ static void set_suspended(bool hidden)
     IOSurfaceLock(s, 0, NULL);
     uint8_t* base = (uint8_t*)IOSurfaceGetBaseAddress(s);
     const size_t stride = IOSurfaceGetBytesPerRow(s);
-    for (int32_t row = 0; row < h; ++row)
-    {
-        desktop_convert_row((uint32_t*)(base + stride * (uint32_t)(y + row)) + x, (const sr_pixel_t*)((const uint8_t*)pixels + (size_t)pitch * (uint32_t)row), w, 0xff);
-    }
+    desktop_convert(base + stride * (uint32_t)y + 4 * (uint32_t)x, stride, pixels, pitch, w, h, 0xff, false);
     IOSurfaceUnlock(s, 0, NULL);
     if (y + h < (int32_t)height)
     {

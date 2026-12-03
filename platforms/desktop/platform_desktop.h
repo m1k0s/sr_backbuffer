@@ -61,9 +61,13 @@ void desktop_layout_point(const desktop_layout_t* layout, double window_x, doubl
 // dragging a window's edge only makes a new one now and then.
 uint32_t desktop_grow(uint32_t size, uint32_t capacity);
 
-// Converts a row of the backbuffer's pixels to 0xAARRGGBB, its alpha the one given (0 or
-// 0xff). 565 channels are widened by repeating their top bits, so that white stays white.
-void desktop_convert_row(uint32_t* out, const sr_pixel_t* in, uint32_t width, uint32_t alpha);
+// Converts what a display's send is given (height rows of width pixels, pitch bytes apart) to
+// 0xAARRGGBB, its alpha the one given (0 or 0xff), into a frame of 32-bit pixels whose rows are
+// stride bytes apart, from out on. 565 channels are widened by repeating their top bits, so
+// that white stays white. swap reverses each pixel's bytes, for a server of the other byte
+// order. The rows are shared among the platform's threads (platform_run_parallel), so call it
+// from the app's thread.
+void desktop_convert(uint8_t* out, size_t stride, const sr_pixel_t* in, int32_t pitch, uint32_t width, uint32_t height, uint32_t alpha, bool swap);
 
 // Click counts, for a windowing system that doesn't count them (X), or only to two (Windows).
 typedef struct

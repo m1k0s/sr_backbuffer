@@ -14,8 +14,8 @@
 // next tick of a LINUX_REFRESH_HZ timer before each frame, still waking for events.
 //
 // The display (sr_display_create) sends each frame, or each band of it, into an XImage of
-// 32-bit pixels at the backbuffer's size (converted from 565 ones unless the build is
-// SR_PIXEL_XRGB8888), in memory shared with the X server where it can be (MIT-SHM). Once its
+// 32-bit pixels at the backbuffer's size (converted from 565 ones on the platform's threads,
+// desktop_convert, unless the build is SR_PIXEL_XRGB8888), in memory shared with the X server where it can be (MIT-SHM). Once its
 // last row is in, the presenter, a thread with a connection to the server of its own, puts it
 // in the window and waits until the server has read it, while the app draws the next frame
 // into the other of two images. The next frame's present waits for the presenter. Only the
@@ -692,16 +692,8 @@ static void display_send(sr_display_t* display, const sr_pixel_t* pixels, int32_
     const XImage* image = x.frames[x.frame_next].image;
     uint8_t* base = (uint8_t*)image->data;
     const size_t stride = (size_t)image->bytes_per_line;
-    for (int32_t row = 0; row < h; ++row)
-    {
-        uint32_t* out = (uint32_t*)(base + stride * (uint32_t)(y0 + row)) + x0;
-        desktop_convert_row(out, (const sr_pixel_t*)((const uint8_t*)pixels + (size_t)pitch * (uint32_t)row), w, 0);
-        if (x.swap)
-        {
-            // The server's byte order isn't this machine's.
-            for (uint32_t i = 0; i < w; ++i) { out[i] = __builtin_bswap32(out[i]); }
-        }
-    }
+    // x.swap: the server's byte order isn't this machine's.
+    desktop_convert(base + stride * (uint32_t)y0 + 4 * (uint32_t)x0, stride, pixels, pitch, w, h, 0, x.swap);
     if (y0 + h < (int32_t)x.height)
     {
         return;
