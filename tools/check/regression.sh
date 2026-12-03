@@ -10,12 +10,13 @@
 # All configurations by default (configurations.txt). After an intended change, --update and
 # commit the golden files' diff with it. --compare shows what changed against REV, by default
 # the last commit that changed golden/ (whose pixels the golden hashes are): it builds REV's
-# library and scenes (lib/, apps/; or its library alone, with a note, if its scenes no longer
-# build with this driver) beside the working tree's, finds the frames that differ, and writes
-# up to 3 of each changed scene as PNGs (before, after, the pixels that changed in red) with
-# an index.html, in build/regression/compare, beside REV's lib/ and apps/ (rev-<hash>, to
-# diff against the working tree). Built with CC and CXX (cc and c++ by default) at -O2 without
-# fused multiply-adds, so that every compiler draws the same pixels.
+# library and scenes (lib/, apps/; with a note, its library alone if its scenes no longer build
+# with this driver, or REV's own driver if this one needs API REV lacks) beside the working
+# tree's, finds the frames that differ (matched by id; frames only one side draws are listed by
+# scene), and writes up to 3 of each changed scene as PNGs (before, after, the pixels that
+# changed in red) with an index.html, in build/regression/compare, beside REV's source
+# (rev-<hash>, to diff against the working tree). Built with CC and CXX (cc and c++ by
+# default) at -O2 without fused multiply-adds, so that every compiler draws the same pixels.
 set -e
 . "$(dirname "$0")/common.sh"
 build=$here/build/regression
@@ -73,13 +74,32 @@ if [ $mode = compare ]; then
     echo "building $rev \"$(git -C "$repo" log -1 --format=%s "$rev")\"$why: its library and scenes"
     first=${configurations%% *}
     oldbuild=$build/compare/build
+    # REV's library and scenes with this driver; else its library with today's scenes; else,
+    # when this driver uses API REV's library lacks, REV's own driver and everything it builds
+    # from (repo set to REV's tree for check_build alone). Frames are matched by id, so the two
+    # drivers may draw different frames.
     if ! check_build "$oldbuild" "$old" "$cc" "$cxx" "$first" $flags 2>/dev/null; then
-        echo "$rev's scenes don't build with this driver: comparing its library with today's scenes"
         rm -rf "$old/apps" "$oldbuild"
         ln -s "$repo/apps" "$old/apps"
-        check_build "$oldbuild" "$old" "$cc" "$cxx" "$first" $flags
+        if check_build "$oldbuild" "$old" "$cc" "$cxx" "$first" $flags 2>/dev/null; then
+            echo "$rev's scenes don't build with this driver: comparing its library with today's scenes"
+        else
+            echo "$rev's library doesn't build with this driver: building $rev's own driver"
+            rm -rf "$old" "$oldbuild"
+            mkdir -p "$old"
+            git -C "$repo" archive "$rev" lib apps platforms external tools/check | tar -x -C "$old"
+            if ! (repo=$old; check_build "$oldbuild" "$old" "$cc" "$cxx" "$first" $flags); then
+                echo "$rev can't be compared: its own driver doesn't build either (see above)."
+                echo "--compare HEAD shows what the working tree's changes did."
+                exit 1
+            fi
+        fi
     fi
-    check_build "$oldbuild" "$old" "$cc" "$cxx" "$configurations" $flags
+    if [ -f "$old/tools/check/check.cpp" ]; then
+        (repo=$old; check_build "$oldbuild" "$old" "$cc" "$cxx" "$configurations" $flags)
+    else
+        check_build "$oldbuild" "$old" "$cc" "$cxx" "$configurations" $flags
+    fi
     total=0
     for configuration in $configurations; do
         out=$build/compare/$configuration
@@ -92,10 +112,23 @@ if [ $mode = compare ]; then
             echo "$configuration: the working tree fails the check driver (see above)"
             exit 1
         fi
-        ids=$(paste -d ' ' "$out/old.txt" "$out/new.txt" | awk '$2 != $4 { print $1 }')
+        ids=$(awk 'NR == FNR { old[$1] = $2; next } ($1 in old) && old[$1] != $2 { print $1 }' "$out/old.txt" "$out/new.txt")
         count=$(echo "$ids" | grep -c . || true)
         total=$((total + count))
         echo "$configuration: $count frames differ from $rev"
+        # Frames one driver draws and the other doesn't, when the drivers differ.
+        for side in new old; do
+            if [ $side = new ]; then
+                only=$(awk 'NR == FNR { seen[$1]; next } !($1 in seen) { print $1 }' "$out/old.txt" "$out/new.txt")
+                who="the working tree"
+            else
+                only=$(awk 'NR == FNR { seen[$1]; next } !($1 in seen) { print $1 }' "$out/new.txt" "$out/old.txt")
+                who=$rev
+            fi
+            [ -n "$only" ] || continue
+            echo "  $(echo "$only" | grep -c .) frames only $who draws, in:"
+            echo "$only" | awk -F/ '!seen[$1 "/" $2]++ { print "    " $1 " " $2 }'
+        done
         [ "$count" -gt 0 ] || continue
         # Up to 3 frames of each changed setting and scene.
         shown=$(echo "$ids" | awk -F/ 'seen[$1 "/" $2]++ < 3')
@@ -107,7 +140,7 @@ if [ $mode = compare ]; then
     python3 -I "$here/compare.py" "$build/compare" $configurations
     rm -rf "$build/compare"/*/old "$build/compare"/*/new
     echo "see $(relative "$build/compare/index.html")"
-    echo "$rev's lib/ and apps/ (to diff against the working tree): $(relative "$old")"
+    echo "$rev's source (to diff against the working tree): $(relative "$old")"
     exit 0
 fi
 

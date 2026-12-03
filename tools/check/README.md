@@ -58,7 +58,7 @@ working tree's, finds every frame that differs, and prints:
 building 3502624 "Regression tests: ..." (the last commit to change golden/): its library and scenes
 macos: 2801 frames differ from 3502624
 see tools/check/build/regression/compare/index.html
-3502624's lib/ and apps/ (to diff against the working tree): tools/check/build/regression/compare/rev-3502624
+3502624's source (to diff against the working tree): tools/check/build/regression/compare/rev-3502624
 ```
 
 Open the page:
@@ -71,14 +71,16 @@ It shows up to three frames of each changed scene, each as three panels: before,
 the pixels that changed in red over a dimmed copy of the frame.
 
 To find the code that did it, diff that revision's source against the working tree (it holds
-only `lib/` and `apps/`), with any diff tool:
+`lib/` and `apps/`), with any diff tool:
 
 ```bash
 bcomp tools/check/build/regression/compare/rev-3502624 .
 ```
 
 `--compare REV` compares against another revision instead, such as `HEAD` to see only what
-the working tree's uncommitted changes did.
+the working tree's uncommitted changes did. When the driver uses API REV's library lacks, REV
+is drawn by its own driver: frames are matched by id, and those only one side draws are listed
+by scene.
 
 ### Then, one of two things
 
