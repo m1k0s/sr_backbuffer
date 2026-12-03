@@ -73,7 +73,8 @@
 #define DISPLAY_BORDER 4
 #endif
 // How many screen pixels across each backbuffer pixel takes on a desktop, at the start: 2 is
-// one per point on a Retina screen (macOS's View menu, Command-1 to 4, changes it).
+// one per point on a Retina screen. Command-1 to 4 on macOS and Ctrl-1 to 4 elsewhere change
+// it, down to the largest that fits the screen.
 #ifndef DISPLAY_PIXEL_SIZE
 #define DISPLAY_PIXEL_SIZE 2
 #endif
