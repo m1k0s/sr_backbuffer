@@ -3268,16 +3268,28 @@ typedef struct
     bool specular_on;               // Whether specular isn't { 0, 0, 0 }.
 } sr_3d_lighting_t;
 
-// x^n, for x from 0 to 1, by squaring: at most 15 multiplies for n up to 128.
+// x^n, for x above 0 (1 for any x from 1 up), by squaring: at most 12 multiplies for n up to 128.
+// The result starts at the first power of x it takes (x^(2^k) for n's k low zero bits) rather
+// than at 1, which saves multiplying by 1. It doesn't stop early where the squares reach 0:
+// sr_3d_shade takes it only for N.H at least the cutoff, where they never do. Past the first
+// test every value is under SR_FIXED_1, so their products fit 32 bits (2 * SR_FIXED_SHIFT
+// bits) and it multiplies in 32 bits rather than SR_FIXED_MUL's 64.
 static inline sr_fixed_t sr_3d_power_of_unit(sr_fixed_t x, uint32_t n)
 {
-    if (x > SR_FIXED_1) { x = SR_FIXED_1; }
-    sr_fixed_t result = SR_FIXED_1;
+    assert(x > 0);
+    if (n == 0 || x >= SR_FIXED_1) { return SR_FIXED_1; }
+    while ((n & 1u) == 0)
+    {
+        x = (x * x) >> SR_FIXED_SHIFT;
+        n >>= 1;
+    }
+    sr_fixed_t result = x;
+    n >>= 1;
     while (n != 0)
     {
-        if ((n & 1u) != 0) { result = SR_FIXED_MUL(result, x); }
+        x = (x * x) >> SR_FIXED_SHIFT;
+        if ((n & 1u) != 0) { result = (result * x) >> SR_FIXED_SHIFT; }
         n >>= 1;
-        if (n != 0) { x = SR_FIXED_MUL(x, x); }
     }
     return result;
 }
