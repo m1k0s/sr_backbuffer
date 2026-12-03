@@ -8,8 +8,8 @@ and `lib/lcd_display`. A panel's pins are in its driver, written for one board's
 
 - `T-Display-S3-AMOLED-touch` is the board every T-Display-S3-AMOLED test and timing was made
   on; `-V1` is tried and works; `-V2` is untried (the user doesn't have one).
-- `Waveshare-S3-Touch-AMOLED-V1` (SH8601) works; `-V2` (CO5300, same driver at a 16-column
-  offset) is untried. Don't pulse the TCA9554 expander's pins as Waveshare's Arduino examples
+- `Waveshare-S3-Touch-AMOLED-V1` (SH8601) and `-V2` (CO5300, same driver at a 16-column
+  offset) work. Don't pulse the TCA9554 expander's pins as Waveshare's Arduino examples
   do: on V1 it kept the panel dark (as does an X offset of 16). Upload resets the board.
   Waveshare's examples and notes are in `~/Personal/ESP32-S3-Touch-AMOLED-1.8`, LilyGO's
   T-Display-S3 ones in `~/Personal/T-Display-S3`.

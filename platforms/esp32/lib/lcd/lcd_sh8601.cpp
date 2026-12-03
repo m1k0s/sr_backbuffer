@@ -14,10 +14,10 @@
 #include "lcd.h"
 
 // The ESP32-S3-Touch-AMOLED-1.8's QSPI AMOLED controllers: the SH8601 on the original board
-// (FT3168 touch), which this driver has been seen working on, and the CO5300 on the V2 board
-// (CST820 touch), not yet tried. The two take the same commands: Waveshare's ESP-IDF colour bar
-// example (examples/esp-idf/13_display_colorbar) sends both this initialisation, through its
-// CO5300 driver, and only sets the V2 panel's X gap.
+// (FT3168 touch) and the CO5300 on the V2 board (CST820 touch). The two take the same
+// commands but for their flips (lcd_set_rotation): Waveshare's ESP-IDF colour bar example
+// (examples/esp-idf/13_display_colorbar) sends both this initialisation, through its CO5300
+// driver, and only sets the V2 panel's X gap.
 
 // The panel's first visible column in the controller's memory: 0 on the original board, 16
 // on the V2 board (as Waveshare's V2 examples set it). An X offset of 16 keeps the original
@@ -157,14 +157,21 @@ void lcd_init(void)
     lcd_set_rotation(LCD_ROTATION_0, NULL, NULL);
 }
 
-// The panel can't exchange rows and columns: MADCTL only flips them (0x02 x, 0x05 y), so 90
-// and 270 degrees give 0 and 180 and the screen stays portrait. Tried: the usual exchange bit
-// (0x20) is ignored, and the controller's memory is wider than the panel, so a landscape
-// frame comes out untransposed with its right-hand columns cut off. Landscape needs rotating
-// in software.
+// The panel can't exchange rows and columns: MADCTL only flips them, so 90 and 270 degrees
+// give 0 and 180 and the screen stays portrait. Tried: the usual exchange bit (0x20) is
+// ignored, and the controller's memory is wider than the panel, so a landscape frame comes
+// out untransposed with its right-hand columns cut off. Landscape needs rotating in software.
+// Both flip x with 0x02. The SH8601 flips y with 0x05, the CO5300 with 0x80: at 0x07 (or
+// 0x06) it flips only x, mirroring the picture.
+#if defined(LCD_CO5300)
+#define LCD_MADCTL_FLIP_XY 0x82
+#else
+#define LCD_MADCTL_FLIP_XY 0x07
+#endif
+
 lcd_rotation_t lcd_set_rotation(lcd_rotation_t r, uint16_t *width, uint16_t *height)
 {
-    static const uint8_t madctl[] = {0x00, 0x00, 0x07, 0x07};
+    static const uint8_t madctl[] = {0x00, 0x00, LCD_MADCTL_FLIP_XY, LCD_MADCTL_FLIP_XY};
     const uint32_t rotation = r & 3;
     lcd_write_register(0x36, madctl[rotation]);
     s_window_next_row = UINT32_MAX;

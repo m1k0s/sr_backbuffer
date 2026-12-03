@@ -131,6 +131,9 @@ to the pixels drawn is listed under Changed.
   and lifts between two frames is no longer lost: it arrives as `APP_EVENT_TOUCH_DOWN` and
   `APP_EVENT_TOUCH_UP` in the same frame, where the controller reported it as a tap.
 
+- `Waveshare-S3-Touch-AMOLED-V2` works: its CO5300 panel turned 180 degrees (the test app's
+  default there) no longer shows the picture mirrored, with touch flipped top to bottom.
+
 - A textured material lit by a light brighter than about 127 no longer overflows. N.L is held to
   1: a normal stored in 8 bits can be a little longer than 1, and N.L with it, up to 0.6% past 1.
   A few pixels lit almost head on change by one step of their colour.
