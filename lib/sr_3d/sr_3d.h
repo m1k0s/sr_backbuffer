@@ -5413,10 +5413,12 @@ static SR_ALWAYS_INLINE bool sr_3d_geometry(sr_3d_geometry_t* geometry, const sr
     return true;
 }
 
-// Emits a mesh's triangles from strip cursor from up to cursor to (drawn, or with a list into
-// a segment's batches, one for each submesh they cover), or returns false if the segment's
-// block can't grow to hold them.
-static SR_ALWAYS_INLINE bool sr_3d_emit(const sr_3d_geometry_t* geometry, const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, sr_3d_strip_cursor_t from, sr_3d_strip_cursor_t to)
+// Emits the triangles of a mesh's strips from the one at start up to the one before end, so
+// that slices split at the same place meet exactly: culls, lights, clips and sets up each one,
+// then draws it at once or, with a list, appends it to the list's segment. In a segment, each
+// submesh's triangles follow a batch that holds what drawing them takes (its scanline function
+// and material). Returns false if the segment's block has to grow and can't.
+static SR_ALWAYS_INLINE bool sr_3d_emit(const sr_3d_geometry_t* geometry, const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, sr_3d_strip_cursor_t start, sr_3d_strip_cursor_t end)
 {
     const sr_3d_mesh_t* mesh = geometry->mesh;
     sr_3d_interpolation_context_t context = { 0 };
@@ -5438,7 +5440,7 @@ static SR_ALWAYS_INLINE bool sr_3d_emit(const sr_3d_geometry_t* geometry, const 
     clip_context.outcodes = geometry->outcodes;
     const uint32_t checked = geometry->checked;
 
-    for (uint32_t submesh_index = from.submesh; submesh_index < mesh->submeshes_count && (submesh_index < to.submesh || (submesh_index == to.submesh && to.strip != 0)); ++submesh_index)
+    for (uint32_t submesh_index = start.submesh; submesh_index < mesh->submeshes_count && (submesh_index < end.submesh || (submesh_index == end.submesh && end.strip != 0)); ++submesh_index)
     {
         const sr_3d_submesh_t* whole = &mesh->submeshes[submesh_index];
         const sr_3d_material_t* material = whole->material;
@@ -5446,10 +5448,10 @@ static SR_ALWAYS_INLINE bool sr_3d_emit(const sr_3d_geometry_t* geometry, const 
 
         // The submesh's strips from the cursors. A copy of the submesh field by field: copying
         // the struct can call memcpy (ESP-IDF builds with -fno-builtin-memcpy).
-        const uint32_t first_strip = submesh_index == from.submesh ? from.strip : 0;
-        const uint32_t first_vertex = submesh_index == from.submesh ? from.vertex : 0;
-        const uint32_t end_strip = submesh_index == to.submesh ? to.strip : whole->strip_lengths_count;
-        const uint32_t end_vertex = submesh_index == to.submesh ? to.vertex : whole->strips_count;
+        const uint32_t first_strip = submesh_index == start.submesh ? start.strip : 0;
+        const uint32_t first_vertex = submesh_index == start.submesh ? start.vertex : 0;
+        const uint32_t end_strip = submesh_index == end.submesh ? end.strip : whole->strip_lengths_count;
+        const uint32_t end_vertex = submesh_index == end.submesh ? end.vertex : whole->strips_count;
         if (first_strip >= end_strip) { continue; }
         sr_3d_submesh_t part;
         part.strips = whole->strips + first_vertex;
@@ -5921,12 +5923,12 @@ void sr_3d_draw_mesh_with_args(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_
 }
 
 
-// Emits a mesh's triangles from one strip cursor to another into a segment: one copy of the
-// triangle loop for every way of preparing a mesh, whole or a part at a time, so that a
-// scene that does both doesn't run two of them through the instruction cache.
-static SR_NOINLINE void sr_3d_prepare_mesh_emit(const sr_3d_geometry_t* geometry, const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, sr_3d_strip_cursor_t from, sr_3d_strip_cursor_t to)
+// Emits a mesh's strips from start up to the one before end into a segment (sr_3d_emit): one
+// copy of the triangle loop for every way of preparing a mesh, whole or a part at a time, so
+// that a scene that does both doesn't run two of them through the instruction cache.
+static SR_NOINLINE void sr_3d_prepare_mesh_emit(const sr_3d_geometry_t* geometry, const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, sr_3d_strip_cursor_t start, sr_3d_strip_cursor_t end)
 {
-    sr_3d_emit(geometry, list, segment, backbuffer, z_buffer, camera, from, to);
+    sr_3d_emit(geometry, list, segment, backbuffer, z_buffer, camera, start, end);
 }
 
 // Prepares a whole mesh into a segment, as sr_3d_draw_mesh would draw it.
