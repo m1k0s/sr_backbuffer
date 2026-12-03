@@ -11,8 +11,16 @@
 #define LINUX_DEFAULT_PIXEL_SIZE    0
 #endif
 
-// How often frames are drawn with vsync: X has no vsync for an image put into a window, so the
-// platform paces them on a timer at this rate. Can be set from the build flags.
+// 1 to show frames at the display's vblank with the Present extension when vsync is on, where
+// the server has it (XWayland and Xorg do); 0 to pace them on the timer below, as on a server
+// without it. Can be set from the build flags.
+#ifndef LINUX_PRESENT
+#define LINUX_PRESENT               1
+#endif
+
+// How often frames are drawn with vsync where they aren't shown with Present (LINUX_PRESENT):
+// an image put into a window has no vsync, so the platform paces them on a timer at this rate.
+// Can be set from the build flags.
 #ifndef LINUX_REFRESH_HZ
 #define LINUX_REFRESH_HZ            60
 #endif

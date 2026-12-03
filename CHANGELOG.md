@@ -64,6 +64,9 @@ to the pixels drawn is listed under Changed.
 - Linux and Windows present a frame on a thread of their own, from the other of two frame
   buffers, while the app draws the next: with vsync off, Windows frames take 7% less time (GDI's
   scaling), Linux's 1.5% (MIT-SHM's server already read the frame on its own time).
+- Linux with vsync shows each frame at the display's vblank through the X Present extension,
+  at the display's own rate, where it was paced by a 60 Hz timer; the timer stays for servers
+  without Present, or a build with `-DLINUX_PRESENT=0`.
 - `sr_3d_prepare_meshes()` and `sr_3d_draw_triangle_list()` no longer take `run`: they use the
   backbuffer's threads, or `.run = ...` by name; `.run = &sr_run_serial` for the calling thread,
   where `NULL` was passed. In C++, calling them needs C++20.

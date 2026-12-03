@@ -7,9 +7,11 @@
 //
 // main() asks the app how it wants its display (app_configure), makes the window and the
 // display from that and gives it to the app (app_init), then runs the loop: it hands the app
-// the events X has queued, waits (with vsync, until the next tick of a LINUX_REFRESH_HZ timer,
-// as X has no vsync for an image put into a window; still waking for events), then has the app
-// draw a frame (app_frame).
+// the events X has queued, then has the app draw a frame (app_frame). With vsync, where the
+// server has the Present extension (LINUX_PRESENT), the presenter shows each frame at the
+// display's next vblank and the next frame's present waits for it, which paces the app to the
+// display. Without Present, an image put into a window has no vsync, so the loop waits for the
+// next tick of a LINUX_REFRESH_HZ timer before each frame, still waking for events.
 //
 // The display (sr_display_create) sends each frame, or each band of it, into an XImage of
 // 32-bit pixels at the backbuffer's size (converted from 565 ones unless the build is
@@ -58,6 +60,12 @@
 #if LINUX_XRENDER
 #include <X11/extensions/Xrender.h>
 #endif
+#if LINUX_PRESENT
+// Present's protocol and Xlib's macros for an extension's requests: the few requests and the
+// event this needs are sent and read here (present_*), so it needs no library beyond Xlib.
+#include <X11/Xlibint.h>
+#include <X11/extensions/presentproto.h>
+#endif
 
 // An XImage of 32-bit pixels, in memory shared with the server where it can be.
 typedef struct
@@ -70,14 +78,17 @@ typedef struct
     uint32_t height;
 } x_image_t;
 
-// What the presenter shows: a frame image's first width by height pixels, where layout says.
+// What the presenter shows: a frame image's first width by height pixels, where layout says,
+// in a window of this size.
 typedef struct
 {
     x_image_t* frame;
     desktop_layout_t layout;
     uint32_t width;
     uint32_t height;
-    bool clear;                         // paint the window black first
+    uint32_t window_width;
+    uint32_t window_height;
+    bool clear;                         // paint the bars around the frame black first
 } present_job_t;
 
 static struct
@@ -138,6 +149,21 @@ static struct
     double frame_picture_scale;         // the transform frame_picture has (0: none set yet)
 #endif
     x_image_t scaled;                   // without RENDER: the frame as it is shown
+
+#if LINUX_PRESENT
+    // Vsync with Present: the frame is drawn as it is shown into a pixmap, which PresentPixmap
+    // copies into the window at the next vblank.
+    int present_opcode;                 // the extension's major opcode
+    bool present_vsync;                 // vsync, and the server has Present: frames are shown with it
+    Pixmap shown_pixmap;                // the frame as it is shown, its size exactly
+    uint32_t shown_width;
+    uint32_t shown_height;
+#if LINUX_XRENDER
+    Picture shown_picture;
+#endif
+    uint32_t present_serial;            // the last PresentPixmap's
+    uint32_t shown_serial;              // the last PresentPixmap's that completed
+#endif
 
     // Input.
     bool keys_down[256];                // by keycode, to tell an auto-repeat
@@ -297,49 +323,183 @@ static void layout(void)
     x.clear = true;
 }
 
-// The presenter
-
-// Shows a frame in the window, scaled and centred (see layout), then waits until the server
-// has read its image, so that it can be written again.
-static void present(const present_job_t* job)
+#if LINUX_PRESENT
+// Present, on the presenter's connection. Its events are generic events, which Xlib keeps only
+// for an extension that has a handler: this one keeps their type, and notes the serial of each
+// PresentPixmap that completes.
+static Bool present_wire_to_cookie(Display* dpy, XGenericEventCookie* cookie, xEvent* wire)
 {
-    x_image_t* frame = job->frame;
-    const desktop_layout_t* l = &job->layout;
-    if (job->clear)
+    const xGenericEvent* event = (const xGenericEvent*)wire;
+    cookie->type = event->type & 0x7f;
+    cookie->serial = _XSetLastRequestRead(dpy, (xGenericReply*)wire);
+    cookie->send_event = (event->type & 0x80) != 0;
+    cookie->display = dpy;
+    cookie->extension = event->extension;
+    cookie->evtype = event->evtype;
+    cookie->data = NULL;
+    if (event->evtype == PresentCompleteNotify)
     {
-        XClearWindow(x.present_display, x.window);
+        x.shown_serial = ((const xPresentCompleteNotify*)wire)->serial;
     }
+    return True;
+}
+
+// Whether the server has Present, asking for its version as a client must before using it.
+static bool present_init(void)
+{
+    Display* dpy = x.present_display;
+    int opcode, event_base, error_base;
+    if (!XQueryExtension(dpy, PRESENT_NAME, &opcode, &event_base, &error_base))
+    {
+        return false;
+    }
+    LockDisplay(dpy);
+    xPresentQueryVersionReq* request;
+    GetReq(PresentQueryVersion, request);
+    request->reqType = (CARD8)opcode;
+    request->presentReqType = X_PresentQueryVersion;
+    request->majorVersion = PRESENT_MAJOR;
+    request->minorVersion = PRESENT_MINOR;
+    xPresentQueryVersionReply reply;
+    const Status replied = _XReply(dpy, (xReply*)&reply, 0, xTrue);
+    UnlockDisplay(dpy);
+    SyncHandle();
+    if (!replied)
+    {
+        return false;
+    }
+    XESetWireToEventCookie(dpy, opcode, &present_wire_to_cookie);
+    x.present_opcode = opcode;
+    return true;
+}
+
+// Asks for the window's PresentCompleteNotify events, on the presenter's connection.
+static void present_select_input(void)
+{
+    Display* dpy = x.present_display;
+    const XID eid = XAllocID(dpy);
+    LockDisplay(dpy);
+    xPresentSelectInputReq* request;
+    GetReq(PresentSelectInput, request);
+    request->reqType = (CARD8)x.present_opcode;
+    request->presentReqType = X_PresentSelectInput;
+    request->eid = (CARD32)eid;
+    request->window = (CARD32)x.window;
+    request->eventMask = PresentCompleteNotifyMask;
+    UnlockDisplay(dpy);
+    SyncHandle();
+}
+
+// Makes the pixmap the frame is drawn into as it is shown this size, if it isn't.
+static void shown_pixmap_reserve(uint32_t width, uint32_t height)
+{
+    if (x.shown_pixmap != None && width == x.shown_width && height == x.shown_height)
+    {
+        return;
+    }
+#if LINUX_XRENDER
+    if (x.shown_picture != None) { XRenderFreePicture(x.present_display, x.shown_picture); }
+    x.shown_picture = None;
+#endif
+    if (x.shown_pixmap != None) { XFreePixmap(x.present_display, x.shown_pixmap); }
+    x.shown_pixmap = XCreatePixmap(x.present_display, x.window, width, height, (unsigned)x.depth);
+    x.shown_width = width;
+    x.shown_height = height;
 #if LINUX_XRENDER
     if (x.render)
     {
-        x_image_put(frame, x.frame_pixmap, 0, 0, job->width, job->height);
-        if (x.frame_picture_scale != l->scale)
-        {
-            // The transform maps the window's pixels to the frame's.
-            XTransform transform = { {
-                { XDoubleToFixed(1.0 / l->scale), 0, 0 },
-                { 0, XDoubleToFixed(1.0 / l->scale), 0 },
-                { 0, 0, XDoubleToFixed(1.0) },
-            } };
-            XRenderSetPictureTransform(x.present_display, x.frame_picture, &transform);
-            XRenderSetPictureFilter(x.present_display, x.frame_picture, l->scale >= 1.0 ? FilterNearest : FilterBilinear, NULL, 0);
-            x.frame_picture_scale = l->scale;
-        }
-        XRenderComposite(x.present_display, PictOpSrc, x.frame_picture, None, x.window_picture, 0, 0, 0, 0, l->shown_x, l->shown_y, l->shown_width, l->shown_height);
-        XFlush(x.present_display);
-        x_image_wait(frame);
-        return;
+        x.shown_picture = XRenderCreatePicture(x.present_display, x.shown_pixmap, x.format, 0, NULL);
     }
 #endif
-    if (l->scale == 1.0)
-    {
-        x_image_put(frame, x.window, l->shown_x, l->shown_y, job->width, job->height);
-        XFlush(x.present_display);
-        x_image_wait(frame);
-        return;
-    }
+}
 
-    // Scaled on the CPU, nearest, into an image the size it is shown at.
+static Bool present_completed(Display* display, XEvent* event, XPointer arg)
+{
+    SR_UNUSED(display);
+    SR_UNUSED(arg);
+    return event->type == GenericEvent && event->xcookie.extension == x.present_opcode && event->xcookie.evtype == PresentCompleteNotify;
+}
+
+// Copies the shown pixmap into the window at the next vblank, with its top-left corner here,
+// and waits until it has been: a tenth of a second at most, as a window the compositor isn't
+// showing may not be given vblanks. A copy, not a flip, so the pixmap can be drawn into once it
+// completes. Completions of earlier presents that timed out are passed over.
+static void present_shown_pixmap(int32_t window_x, int32_t window_y)
+{
+    Display* dpy = x.present_display;
+    LockDisplay(dpy);
+    xPresentPixmapReq* request;
+    GetReq(PresentPixmap, request);
+    request->reqType = (CARD8)x.present_opcode;
+    request->presentReqType = X_PresentPixmap;
+    request->window = (CARD32)x.window;
+    request->pixmap = (CARD32)x.shown_pixmap;
+    request->serial = ++x.present_serial;
+    request->valid = None;
+    request->update = None;
+    request->x_off = (INT16)window_x;
+    request->y_off = (INT16)window_y;
+    request->target_crtc = None;
+    request->wait_fence = None;
+    request->idle_fence = None;
+    request->options = PresentOptionCopy;
+    request->target_msc = 0;            // the next vblank
+    request->divisor = 0;
+    request->remainder = 0;
+    UnlockDisplay(dpy);
+    SyncHandle();
+    XFlush(dpy);
+
+    const uint64_t until = platform_micros64() + 100000u;
+    for (;;)
+    {
+        // Reading the events notes the serials that completed (present_wire_to_cookie).
+        XEvent event;
+        while (XCheckIfEvent(dpy, &event, &present_completed, NULL))
+        {
+        }
+        if (x.shown_serial == x.present_serial)
+        {
+            return;
+        }
+        const uint64_t now = platform_micros64();
+        if (now >= until)
+        {
+            return;
+        }
+        const int fd = ConnectionNumber(dpy);
+        fd_set fds;
+        FD_ZERO(&fds);
+        FD_SET(fd, &fds);
+        struct timeval timeout = { 0, (suseconds_t)(until - now) };
+        select(fd + 1, &fds, NULL, NULL, &timeout);
+    }
+}
+#endif
+
+// The presenter
+
+// Paints the window's bars around the frame black, leaving the frame as it is: with Present,
+// the new frame only replaces it at the vblank.
+static void clear_bars(const present_job_t* job)
+{
+    // XClearArea takes a width or height of 0 as reaching the window's edge, so a bar with
+    // none is skipped.
+    Display* dpy = x.present_display;
+    const desktop_layout_t* l = &job->layout;
+    const int32_t below = l->shown_y + (int32_t)l->shown_height;
+    const int32_t right = l->shown_x + (int32_t)l->shown_width;
+    if (l->shown_y > 0) { XClearArea(dpy, x.window, 0, 0, job->window_width, (unsigned)l->shown_y, False); }
+    if (below < (int32_t)job->window_height) { XClearArea(dpy, x.window, 0, below, job->window_width, job->window_height - (uint32_t)below, False); }
+    if (l->shown_x > 0) { XClearArea(dpy, x.window, 0, l->shown_y, (unsigned)l->shown_x, l->shown_height, False); }
+    if (right < (int32_t)job->window_width) { XClearArea(dpy, x.window, right, l->shown_y, job->window_width - (uint32_t)right, l->shown_height, False); }
+}
+
+// Scales a frame on the CPU, nearest, into an image the size it is shown at, and puts that into
+// the target.
+static void present_scaled(const x_image_t* frame, const present_job_t* job, Drawable target, int32_t target_x, int32_t target_y)
+{
+    const desktop_layout_t* l = &job->layout;
     if (x.scaled.image == NULL || l->shown_width > x.scaled.width || l->shown_height > x.scaled.height)
     {
         x_image_destroy(&x.scaled);
@@ -367,8 +527,74 @@ static void present(const present_job_t* job)
             d[dx] = s[sx < job->width ? sx : job->width - 1];
         }
     }
-    x_image_put(&x.scaled, x.window, l->shown_x, l->shown_y, l->shown_width, l->shown_height);
+    x_image_put(&x.scaled, target, target_x, target_y, l->shown_width, l->shown_height);
+}
+
+// Shows a frame in the window, scaled and centred (see layout), then waits until the server
+// has read its image, so that it can be written again. With Present (vsync), it is drawn as it
+// is shown into the shown pixmap, which is copied into the window at the next vblank;
+// otherwise it is drawn into the window.
+static void present(const present_job_t* job)
+{
+    x_image_t* frame = job->frame;
+    const desktop_layout_t* l = &job->layout;
+    if (job->clear)
+    {
+        clear_bars(job);
+    }
+    Drawable target = x.window;
+    int32_t target_x = l->shown_x;
+    int32_t target_y = l->shown_y;
+#if LINUX_PRESENT
+    if (x.present_vsync)
+    {
+        shown_pixmap_reserve(l->shown_width, l->shown_height);
+        target = x.shown_pixmap;
+        target_x = 0;
+        target_y = 0;
+    }
+#endif
+#if LINUX_XRENDER
+    if (x.render)
+    {
+#if LINUX_PRESENT
+        const Picture target_picture = x.present_vsync ? x.shown_picture : x.window_picture;
+#else
+        const Picture target_picture = x.window_picture;
+#endif
+        x_image_put(frame, x.frame_pixmap, 0, 0, job->width, job->height);
+        if (x.frame_picture_scale != l->scale)
+        {
+            // The transform maps the window's pixels to the frame's.
+            XTransform transform = { {
+                { XDoubleToFixed(1.0 / l->scale), 0, 0 },
+                { 0, XDoubleToFixed(1.0 / l->scale), 0 },
+                { 0, 0, XDoubleToFixed(1.0) },
+            } };
+            XRenderSetPictureTransform(x.present_display, x.frame_picture, &transform);
+            XRenderSetPictureFilter(x.present_display, x.frame_picture, l->scale >= 1.0 ? FilterNearest : FilterBilinear, NULL, 0);
+            x.frame_picture_scale = l->scale;
+        }
+        XRenderComposite(x.present_display, PictOpSrc, x.frame_picture, None, target_picture, 0, 0, 0, 0, target_x, target_y, l->shown_width, l->shown_height);
+    }
+    else
+#endif
+    if (l->scale == 1.0)
+    {
+        x_image_put(frame, target, target_x, target_y, job->width, job->height);
+    }
+    else
+    {
+        present_scaled(frame, job, target, target_x, target_y);
+    }
+#if LINUX_PRESENT
+    if (x.present_vsync)
+    {
+        present_shown_pixmap(l->shown_x, l->shown_y);
+    }
+#endif
     XFlush(x.present_display);
+    x_image_wait(frame);
 }
 
 // The presenter's thread runs until the process exits: nothing needs it stopped before then.
@@ -406,6 +632,8 @@ static void present_start(void)
     x.present_job.layout = x.layout;
     x.present_job.width = x.width;
     x.present_job.height = x.height;
+    x.present_job.window_width = x.window_width;
+    x.present_job.window_height = x.window_height;
     x.present_job.clear = x.clear;
     x.clear = false;
     x.presenting = true;
@@ -492,6 +720,12 @@ static void display_destroy(sr_display_t* display)
         XRenderFreePicture(x.present_display, x.window_picture);
     }
 #endif
+#if LINUX_PRESENT
+#if LINUX_XRENDER
+    if (x.shown_picture != None) { XRenderFreePicture(x.present_display, x.shown_picture); }
+#endif
+    if (x.shown_pixmap != None) { XFreePixmap(x.present_display, x.shown_pixmap); }
+#endif
     x_image_destroy(&x.scaled);
     x_image_destroy(&x.frames[0]);
     x_image_destroy(&x.frames[1]);
@@ -563,6 +797,14 @@ static sr_display_t* create_display(const app_config_t* config)
     {
         x.window_picture = XRenderCreatePicture(x.present_display, x.window, x.format, 0, NULL);
         render_frame_create();
+    }
+#endif
+#if LINUX_PRESENT
+    // Vsync from the display's vblank, where the server has Present.
+    x.present_vsync = x.vsync && present_init();
+    if (x.present_vsync)
+    {
+        present_select_input();
     }
 #endif
     layout();
@@ -1003,14 +1245,20 @@ int main(int argc, char* argv[])
         return 1;
     }
     {
-        char line[160];
-        snprintf(line, sizeof(line), "X: MIT-SHM %s, RENDER %s, presenter thread %s, desktop scale %u, pixel size %u\n", x.shm ? "yes" : "no",
+        char line[224];
+        snprintf(line, sizeof(line), "X: MIT-SHM %s, RENDER %s, presenter thread %s, vsync %s, desktop scale %u, pixel size %u\n", x.shm ? "yes" : "no",
 #if LINUX_XRENDER
                  x.render ? "yes" : "no (not on the server)"
 #else
                  "no (built without it)"
 #endif
-                 , x.present_threaded ? "yes" : "no", (unsigned)desktop_scale(), (unsigned)x.pixel_size);
+                 , x.present_threaded ? "yes" : "no",
+#if LINUX_PRESENT
+                 !x.vsync ? "off" : x.present_vsync ? "Present" : "timer (no Present on the server)",
+#else
+                 !x.vsync ? "off" : "timer (built without Present)",
+#endif
+                 (unsigned)desktop_scale(), (unsigned)x.pixel_size);
         platform_log(line);
     }
     desktop_snapshot(display, argc, (const char* const*)argv);
@@ -1031,7 +1279,13 @@ int main(int argc, char* argv[])
             next = platform_micros64();
             continue;
         }
+#if LINUX_PRESENT
+        // With Present, the presenter paces frames to the vblank: the next frame's present
+        // waits for the last to be shown.
+        if (x.vsync && !x.present_vsync)
+#else
         if (x.vsync)
+#endif
         {
             // Until the next tick, handing the app events as they come.
             while (!x.quitting && platform_micros64() < next)

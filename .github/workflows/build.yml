@@ -68,6 +68,7 @@ jobs:
       - run: platforms/linux/build.sh debug animated_crate
       - run: platforms/linux/build.sh release animated_crate
       - run: platforms/linux/build.sh release demo -DREPORT_SNAPSHOT=1 -DREPORT_FPS=1 -DREPORT_MEMORY=1 -DREPORT_STACK=1
+      - run: platforms/linux/build.sh debug demo -DLINUX_PRESENT=0
       - run: tools/check/regression.sh
       - run: tools/check/coverage.sh
 
