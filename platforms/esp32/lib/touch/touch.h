@@ -21,6 +21,7 @@ typedef struct
     uint8_t id;         // the controller's number for the finger, below TOUCH_MAX_POINTS, kept while it's down
     uint16_t x;
     uint16_t y;
+    bool lifted;        // it touched at x, y and lifted between two reads: a tap no read saw down
 } touch_point_t;
 
 // Starts the I2C bus on sda and scl and checks the controller answers: false if it doesn't.
@@ -32,9 +33,10 @@ bool touch_init(int32_t sda, int32_t scl);
 
 // Reads the fingers on the screen now into points (TOUCH_MAX_POINTS of them) and returns how
 // many there are, -1 if the controller didn't answer (a CST816 asleep, say), or
-// TOUCH_TOO_MANY. key is set to whether the controller's touch key is held (the CST816 on the
-// T-Display-S3-AMOLED reports the circle below its screen as a point of its own); always
-// false for controllers without one.
+// TOUCH_TOO_MANY. A point can be one already lifted, a tap between this read and the last
+// (from a controller that recognises taps: the CST816). key is set to whether the
+// controller's touch key is held (the CST816 on the T-Display-S3-AMOLED reports the circle
+// below its screen as a point of its own); always false for controllers without one.
 int32_t touch_read(touch_point_t* points, bool* key);
 
 #ifdef __cplusplus

@@ -127,6 +127,10 @@ to the pixels drawn is listed under Changed.
 
 ### Fixed
 
+- On the ESP32 boards with a CST816 (the T-Display-S3-AMOLED's touch version), a tap that touches
+  and lifts between two frames is no longer lost: it arrives as `APP_EVENT_TOUCH_DOWN` and
+  `APP_EVENT_TOUCH_UP` in the same frame, where the controller reported it as a tap.
+
 - A textured material lit by a light brighter than about 127 no longer overflows. N.L is held to
   1: a normal stored in 8 bits can be a little longer than 1, and N.L with it, up to 0.6% past 1.
   A few pixels lit almost head on change by one step of their colour.

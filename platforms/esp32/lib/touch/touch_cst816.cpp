@@ -13,6 +13,13 @@
 // finger is left or touches again. Two fingers held still for longer than that and then
 // moved can still be reported as one.
 //
+// It's read once a frame, so a tap can touch and lift between two reads. Register 0x01 holds
+// the gesture it last recognised (0x05 a single tap), and 0x03 to 0x06 where the finger last
+// was: a read that finds no finger and the tap there reports a lifted point, unless the last
+// read found that gesture too or a read found a finger in the last TOUCH_TAP_STALE_MS (the tap
+// was seen, and the register still holds it). The second of two missed taps in a row is still
+// lost if the controller keeps the gesture until the next one.
+//
 // It sleeps after a few seconds without a touch, and doesn't answer on I2C until a touch
 // wakes it (and pulls its interrupt low), so read it only after an interrupt or while a
 // finger is down.
@@ -24,10 +31,11 @@
 #define TOUCH_ADDRESS       0x15
 #define TOUCH_I2C_HZ        400000
 
-// From register 0x00: 0x02 the number of fingers (low 4 bits), 0x03 and 0x04 x (12 bits,
-// the event in the top 2), 0x05 and 0x06 y (12 bits, the finger in the top 4).
+// From register 0x00: 0x01 the gesture, 0x02 the number of fingers (low 4 bits), 0x03 and
+// 0x04 x (12 bits, the event in the top 2), 0x05 and 0x06 y (12 bits, the finger in the top 4).
 #define TOUCH_REG_STATUS    0x00
 #define TOUCH_READ_LENGTH   7
+#define TOUCH_GESTURE_TAP   0x05
 
 // Where the T-Display-S3-AMOLED's touch version reports the circle printed below its screen
 // (LilyGO_AMOLED.cpp's setCenterButtonCoordinate), past the edge of the panel.
@@ -35,10 +43,13 @@
 #define TOUCH_KEY_Y         120
 
 #define TOUCH_QUIET_MS      500
+#define TOUCH_TAP_STALE_MS  200
 
 // Since a report of two fingers, until TOUCH_QUIET_MS without one of any.
 static bool s_too_many = false;
 static uint32_t s_last_touched_ms = 0;
+// The gesture the last read found.
+static uint8_t s_last_gesture = 0;
 
 bool touch_init(int32_t sda, int32_t scl)
 {
@@ -69,6 +80,9 @@ int32_t touch_read(touch_point_t* points, bool* key)
     // Some CST816Ts read all 0xFF while they wake.
     const uint32_t count = data[2] == 0xFF ? 0 : data[2] & 0x0F;
     const uint32_t now = millis();
+    const bool touched_lately = s_last_touched_ms != 0 && now - s_last_touched_ms < TOUCH_TAP_STALE_MS;
+    const bool gesture_seen = data[1] == s_last_gesture;
+    s_last_gesture = data[1];
     if (s_too_many && now - s_last_touched_ms >= TOUCH_QUIET_MS)
     {
         s_too_many = false;
@@ -85,7 +99,8 @@ int32_t touch_read(touch_point_t* points, bool* key)
     {
         return TOUCH_TOO_MANY;
     }
-    if (count == 0)
+    const bool missed_tap = count == 0 && data[2] != 0xFF && data[1] == TOUCH_GESTURE_TAP && !gesture_seen && !touched_lately;
+    if (count == 0 && !missed_tap)
     {
         return 0;
     }
@@ -93,12 +108,14 @@ int32_t touch_read(touch_point_t* points, bool* key)
     const uint16_t y = (uint16_t)(((data[5] & 0x0F) << 8) | data[6]);
     if (x == TOUCH_KEY_X && y == TOUCH_KEY_Y)
     {
-        *key = true;
+        // A missed tap on the key is left out: key says only whether it's held.
+        *key = !missed_tap;
         return 0;
     }
     points[0].id = 0;
     points[0].x = x;
     points[0].y = y;
+    points[0].lifted = missed_tap;
     return 1;
 }
 

@@ -70,6 +70,7 @@ int32_t touch_read(touch_point_t* points, bool* key)
         points[count].id = (uint8_t)id;
         points[count].x = (uint16_t)(((point[0] & 0x0F) << 8) | point[1]);
         points[count].y = (uint16_t)(((point[2] & 0x0F) << 8) | point[3]);
+        points[count].lifted = false;
         ++count;
     }
     return count;

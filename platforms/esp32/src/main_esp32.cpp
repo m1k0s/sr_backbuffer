@@ -363,6 +363,13 @@ static void poll_touch(void)
             touched->y = y;
             touch_event(APP_EVENT_TOUCH_MOVE, touched->finger, x, y);
         }
+        if (points[i].lifted)
+        {
+            // A tap between two reads: down above and up here, in the same frame.
+            touched->down = false;
+            touch_fingers_used &= ~(1u << touched->finger);
+            touch_event(APP_EVENT_TOUCH_UP, touched->finger, x, y);
+        }
     }
 }
 #endif
