@@ -3262,10 +3262,43 @@ typedef struct
     sr_3d_color_t diffuse;                // The material's diffuse (white for a textured material) times the light's colour.
     sr_3d_color_t specular;               // The material's specular times the light's colour, times 255 (the vertex colour's range); an untextured material's only (a textured one's is the scanline's: sr_3d_interpolation_context_t::specular).
     uint32_t shininess;             // The material's, as a whole number.
+    sr_fixed_t specular_cutoff;     // The least N.H that adds any specular: below it (N.H)^shininess rounds to 0. At least 1; INT32_MAX without specular.
     uint32_t texcoord;              // Where a vertex's texture coordinate goes: SR_3D_VERTEX_TEXCOORD, or after s (SR_3D_VERTEX_TEXCOORD_SPECULAR).
     bool textured;                  // Whether the material has a diffuse map, which diffuse is then the light's colour for.
     bool specular_on;               // Whether specular isn't { 0, 0, 0 }.
 } sr_3d_lighting_t;
+
+// x^n, for x from 0 to 1, by squaring: at most 15 multiplies for n up to 128.
+static inline sr_fixed_t sr_3d_power_of_unit(sr_fixed_t x, uint32_t n)
+{
+    if (x > SR_FIXED_1) { x = SR_FIXED_1; }
+    sr_fixed_t result = SR_FIXED_1;
+    while (n != 0)
+    {
+        if ((n & 1u) != 0) { result = SR_FIXED_MUL(result, x); }
+        n >>= 1;
+        if (n != 0) { x = SR_FIXED_MUL(x, x); }
+    }
+    return result;
+}
+
+// The least N.H whose power sr_3d_shade doesn't round to 0, so that it can skip the power below
+// it: the least x from 1 with x^shininess above 0. The multiplies truncate values from 0 to 1, so
+// x^n doesn't fall as x grows, and a binary search over x finds it exactly: up to 12 powers, once
+// per submesh. Below it the specular term adds nothing whatever its colour, so it holds for any
+// material and light.
+static sr_fixed_t sr_3d_specular_cutoff_of(uint32_t shininess)
+{
+    sr_fixed_t low = 1;               // The cutoff is at least low (sr_3d_shade wants N.H > 0)...
+    sr_fixed_t high = SR_FIXED_1;     // ...and at most high, as 1^n is 1.
+    while (low < high)
+    {
+        const sr_fixed_t middle = low + (high - low) / 2;
+        if (sr_3d_power_of_unit(middle, shininess) > 0) { high = middle; }
+        else { low = middle + 1; }
+    }
+    return low;
+}
 
 // The submesh's lighting for a material, from the light's direction and half vector (as the
 // material's normals are lit) and colour.
@@ -3291,6 +3324,7 @@ static void sr_3d_lighting_of(sr_3d_lighting_t* lighting, const sr_3d_material_t
     lighting->texcoord = lighting->textured && lighting->specular_on ? SR_3D_VERTEX_TEXCOORD_SPECULAR : SR_3D_VERTEX_TEXCOORD;
     sr_fixed_t shininess = (material->shininess + SR_FIXED_1 / 2) >> SR_FIXED_SHIFT;
     lighting->shininess = shininess < 0 ? 0u : shininess > 128 ? 128u : (uint32_t)shininess;
+    lighting->specular_cutoff = lighting->specular_on ? sr_3d_specular_cutoff_of(lighting->shininess) : INT32_MAX;
 }
 
 // The specular colour a textured material's scanlines add s times
@@ -3308,20 +3342,6 @@ static SR_NOINLINE void sr_3d_specular_color_of(int32_t* specular, const sr_3d_m
         const int32_t value = products[i] >> (SR_FIXED_SHIFT - SR_3D_SPECULAR_SHIFT);
         specular[i] = value < 0 ? 0 : value > SR_3D_SPECULAR_MAX ? SR_3D_SPECULAR_MAX : value;
     }
-}
-
-// x^n, for x from 0 to 1, by squaring: at most 15 multiplies for n up to 128.
-static inline sr_fixed_t sr_3d_power_of_unit(sr_fixed_t x, uint32_t n)
-{
-    if (x > SR_FIXED_1) { x = SR_FIXED_1; }
-    sr_fixed_t result = SR_FIXED_1;
-    while (n != 0)
-    {
-        if ((n & 1u) != 0) { result = SR_FIXED_MUL(result, x); }
-        n >>= 1;
-        if (n != 0) { x = SR_FIXED_MUL(x, x); }
-    }
-    return result;
 }
 
 // A vertex's (or a flat triangle's) lit colour, 0 to 255 (more where the lighting
@@ -3364,7 +3384,7 @@ static SR_ALWAYS_INLINE void sr_3d_shade(sr_fixed_t *color, const sr_3d_lighting
     if (specular && NdotL > 0)
     {
         const sr_fixed_t NdotH = SR_3D_DOT3(N, lighting->half);
-        if (NdotH > 0)
+        if (NdotH >= lighting->specular_cutoff)
         {
             const sr_fixed_t factor = sr_3d_power_of_unit(NdotH, lighting->shininess);
             if (lighting->textured)
