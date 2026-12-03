@@ -4330,12 +4330,16 @@ static SR_ALWAYS_INLINE void sr_3d_emit_triangle(const sr_3d_emit_t* emit, const
 }
 
 // The planes triangles are clipped against, in view space (see sr_3d_draw_mesh()), as bits of a
-// vertex's outcode: the near plane, then the guard band's sides.
-#define SR_3D_CLIP_NEAR 0x01
-#define SR_3D_CLIP_LEFT 0x02
+// vertex's outcode: the guard band's sides, in the order of the SR_CLIP_CHECKED_* sides, then
+// the near plane. The same bits, not the same meaning: a bit set here is a side the vertex is
+// outside of, there one the caller promises the drawing is inside, and the guard band's sides
+// lie far beyond the scissor's. Never pass one for the other. The near plane's bit is the
+// highest: sr_3d_clip_triangle counts down from it to clip against it first.
+#define SR_3D_CLIP_LEFT 0x01
+#define SR_3D_CLIP_TOP 0x02
 #define SR_3D_CLIP_RIGHT 0x04
-#define SR_3D_CLIP_TOP 0x08
-#define SR_3D_CLIP_BOTTOM 0x10
+#define SR_3D_CLIP_BOTTOM 0x08
+#define SR_3D_CLIP_NEAR 0x10
 #define SR_3D_CLIP_PLANES 5
 // A triangle clipped against every plane has at most this many vertices.
 #define SR_3D_CLIP_VERTICES (3 + SR_3D_CLIP_PLANES)
@@ -4349,6 +4353,12 @@ typedef struct
     sr_fixed_t near_z;              // The near plane's z (-near): a vertex above it is behind the plane.
     sr_fixed_t scale_x;             // Viewport pixels per unit of x / w (sr_3d_camera_scale_x).
     sr_fixed_t scale_y;
+    // The x and y a point on the near plane is inside the guard band's sides between, inclusive
+    // (sr_3d_clip_near_bounds): set only for a mesh with a position behind the near plane.
+    sr_fixed_t near_x_min;
+    sr_fixed_t near_x_max;
+    sr_fixed_t near_y_min;
+    sr_fixed_t near_y_max;
 } sr_3d_clip_t;
 
 // The planes a vertex is outside of: the near plane alone if it is behind that (its
@@ -4379,22 +4389,57 @@ typedef struct
     const sr_fixed_t* assembled;
 } sr_3d_clip_vertex_t;
 
-// How far inside a plane a view-space point is (negative outside), in units that only mean
-// something against the same plane's. The guard band's sides are only measured once the
-// near plane has been clipped against, so w = -z is positive: x_screen = scale_x x / w +
-// half_width, so x_screen <= G is (G - half_width) w - scale_x x >= 0 (the others likewise).
-static int64_t sr_3d_clip_distance(const sr_3d_clip_t* clip, int32_t plane, const sr_fixed_t* P)
+// How far inside a plane (its SR_3D_CLIP_* bit) a view-space point is (negative outside), in
+// units that only mean something against the same plane's. The guard band's sides are only
+// measured once the near plane has been clipped against, so w = -z is positive: x_screen =
+// scale_x x / w + half_width, so x_screen <= G is (G - half_width) w - scale_x x >= 0 (the
+// others likewise).
+static int64_t sr_3d_clip_distance(const sr_3d_clip_t* clip, uint32_t plane, const sr_fixed_t* P)
 {
     const sr_3d_camera_t* camera = clip->camera;
     const int64_t w = -(int64_t)P[2];
     switch (plane)
     {
-    case 0: return (int64_t)clip->near_z - P[2];
-    case 1: return (int64_t)clip->scale_x * P[0] + (int64_t)(SR_3D_GUARD_BAND + camera->half_width) * w;
-    case 2: return (int64_t)(SR_3D_GUARD_BAND - camera->half_width) * w - (int64_t)clip->scale_x * P[0];
-    case 3: return (int64_t)(SR_3D_GUARD_BAND + camera->half_height) * w - (int64_t)clip->scale_y * P[1];
-    default: return (int64_t)(SR_3D_GUARD_BAND - camera->half_height) * w + (int64_t)clip->scale_y * P[1];
+    case SR_3D_CLIP_NEAR: return (int64_t)clip->near_z - P[2];
+    case SR_3D_CLIP_LEFT: return (int64_t)clip->scale_x * P[0] + (int64_t)(SR_3D_GUARD_BAND + camera->half_width) * w;
+    case SR_3D_CLIP_RIGHT: return (int64_t)(SR_3D_GUARD_BAND - camera->half_width) * w - (int64_t)clip->scale_x * P[0];
+    case SR_3D_CLIP_TOP: return (int64_t)(SR_3D_GUARD_BAND + camera->half_height) * w - (int64_t)clip->scale_y * P[1];
+    default: assert(plane == SR_3D_CLIP_BOTTOM); return (int64_t)(SR_3D_GUARD_BAND - camera->half_height) * w + (int64_t)clip->scale_y * P[1];
     }
+}
+
+// a / b rounded down, for a >= 0 and b > 0, at most INT32_MAX.
+static sr_fixed_t sr_3d_clip_bound(int64_t a, int64_t b)
+{
+    const int64_t q = a / b;
+    return q > INT32_MAX ? INT32_MAX : (sr_fixed_t)q;
+}
+
+// Sets the clip's near_* bounds. On the near plane w is near, so each side's distance (see
+// sr_3d_clip_distance) is one product against a constant: left, scale_x x + (G + half_width)
+// near >= 0, is x >= -(G + half_width) near / scale_x, and as x is whole, x >= the ceiling of
+// that, which is minus the floor of its negation. The bounds so rounded give exactly the
+// distances' outcome. Four 64-bit divisions: once for a mesh that crosses the near plane.
+static void sr_3d_clip_near_bounds(sr_3d_clip_t* clip)
+{
+    const sr_3d_camera_t* camera = clip->camera;
+    const int64_t w = -(int64_t)clip->near_z;
+    assert(w > 0 && clip->scale_x > 0 && clip->scale_y > 0);
+    assert(camera->half_width < SR_3D_GUARD_BAND && camera->half_height < SR_3D_GUARD_BAND);
+    clip->near_x_min = -sr_3d_clip_bound((int64_t)(SR_3D_GUARD_BAND + camera->half_width) * w, clip->scale_x);
+    clip->near_x_max = sr_3d_clip_bound((int64_t)(SR_3D_GUARD_BAND - camera->half_width) * w, clip->scale_x);
+    clip->near_y_max = sr_3d_clip_bound((int64_t)(SR_3D_GUARD_BAND + camera->half_height) * w, clip->scale_y);
+    clip->near_y_min = -sr_3d_clip_bound((int64_t)(SR_3D_GUARD_BAND - camera->half_height) * w, clip->scale_y);
+}
+
+// The guard band's sides a view-space point on the near plane is outside of, as
+// sr_3d_clip_outcode's bits.
+static SR_ALWAYS_INLINE uint32_t sr_3d_clip_near_outcode(const sr_3d_clip_t* clip, const sr_fixed_t* P)
+{
+    uint32_t outcode = 0;
+    if (P[0] < clip->near_x_min) { outcode |= SR_3D_CLIP_LEFT; } else if (P[0] > clip->near_x_max) { outcode |= SR_3D_CLIP_RIGHT; }
+    if (P[1] > clip->near_y_max) { outcode |= SR_3D_CLIP_TOP; } else if (P[1] < clip->near_y_min) { outcode |= SR_3D_CLIP_BOTTOM; }
+    return outcode;
 }
 
 // How far along an edge the plane cuts it: d_a / (d_a - d_b), from the distances of its
@@ -4464,9 +4509,12 @@ static inline sr_fixed_t sr_3d_clip_lerp(sr_fixed_t a, sr_fixed_t b, uint32_t t)
 
 // Clips a triangle (its three vertices, in order) against the planes, one after the other
 // (Sutherland-Hodgman, as libximage's clip_bound_3d), then emits what is left as a fan of
-// triangles. Not inlined: few triangles are clipped and its vertices take most of a
-// kilobyte of stack.
-static SR_NOINLINE void sr_3d_clip_triangle(const sr_3d_emit_t* emit, const sr_3d_clip_t* clip, const sr_3d_clip_vertex_t* triangle)
+// triangles. planes has the bits (sr_3d_clip_outcode's) of the planes some vertex is outside
+// of, the guard band's sides only for those in front of the near plane: only those planes are
+// clipped against. The vertices clipping the near plane makes add their sides to them. One
+// made on a side can't be outside another plane that neither end of its edge was. Not inlined:
+// few triangles are clipped and its vertices take most of a kilobyte of stack.
+static SR_NOINLINE void sr_3d_clip_triangle(const sr_3d_emit_t* emit, const sr_3d_clip_t* clip, const sr_3d_clip_vertex_t* triangle, uint32_t planes)
 {
     const uint32_t attributes = (uint32_t)(emit->vertex_size - SR_3D_VERTEX_Z - 1);
     sr_3d_clip_vertex_t buffers[2][SR_3D_CLIP_VERTICES];
@@ -4475,8 +4523,11 @@ static SR_NOINLINE void sr_3d_clip_triangle(const sr_3d_emit_t* emit, const sr_3
     for (int32_t i = 0; i < 3; ++i) { in[i] = triangle[i]; }
     int32_t count = 3;
 
-    for (int32_t plane = 0; plane < SR_3D_CLIP_PLANES; ++plane)
+    // The near plane first, its bit the highest, then the sides down to SR_3D_CLIP_LEFT: the
+    // sides' distances need w > 0 (sr_3d_clip_distance).
+    for (uint32_t plane = SR_3D_CLIP_NEAR; plane != 0; plane >>= 1)
     {
+        if ((planes & plane) == 0) { continue; }
         int64_t distance[SR_3D_CLIP_VERTICES];
         int32_t inside = 0;
         for (int32_t i = 0; i < count; ++i)
@@ -4502,7 +4553,11 @@ static SR_NOINLINE void sr_3d_clip_triangle(const sr_3d_emit_t* emit, const sr_3
                 const uint32_t t = distance[i] >= 0 ? sr_3d_clip_fraction(distance[i], distance[j]) : sr_3d_clip_fraction(distance[j], distance[i]);
                 sr_3d_clip_vertex_t* v = &out[clipped++];
                 for (int32_t k = 0; k < 3; ++k) { v->position[k] = sr_3d_clip_lerp(a->position[k], b->position[k], t); }
-                if (plane == 0) { v->position[2] = clip->near_z; }
+                if (plane == SR_3D_CLIP_NEAR)
+                {
+                    v->position[2] = clip->near_z;
+                    planes |= sr_3d_clip_near_outcode(clip, v->position);
+                }
                 for (uint32_t k = 0; k < attributes; ++k) { v->attributes[k] = sr_3d_clip_lerp(a->attributes[k], b->attributes[k], t); }
                 v->assembled = NULL;
             }
@@ -4599,7 +4654,7 @@ static SR_NOINLINE uint8_t sr_3d_clip_mesh_triangle(const sr_3d_clip_context_t* 
         for (int32_t c = 0; c < emit->vertex_size - SR_3D_VERTEX_Z - 1; ++c) { triangle[k].attributes[c] = raw[SR_3D_VERTEX_Z + 1 + c]; }
         triangle[k].assembled = outcode[k] == 0 ? slot[k] : NULL;
     }
-    sr_3d_clip_triangle(emit, &context->clip, triangle);
+    sr_3d_clip_triangle(emit, &context->clip, triangle, (uint32_t)(outcode[0] | outcode[1] | outcode[2]));
     return assembled;
 }
 
@@ -5365,10 +5420,12 @@ static SR_ALWAYS_INLINE bool sr_3d_geometry(sr_3d_geometry_t* geometry, const sr
     return true;
 }
 
-// Emits a mesh's triangles from strip cursor from up to cursor to (drawn, or with a list into
-// a segment's batches, one for each submesh they cover), or returns false if the segment's
-// block can't grow to hold them.
-static SR_ALWAYS_INLINE bool sr_3d_emit(const sr_3d_geometry_t* geometry, const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, sr_3d_strip_cursor_t from, sr_3d_strip_cursor_t to)
+// Emits the triangles of a mesh's strips from the one at start up to the one before end, so
+// that slices split at the same place meet exactly: culls, lights, clips and sets up each one,
+// then draws it at once or, with a list, appends it to the list's segment. In a segment, each
+// submesh's triangles follow a batch that holds what drawing them takes (its scanline function
+// and material). Returns false if the segment's block has to grow and can't.
+static SR_ALWAYS_INLINE bool sr_3d_emit(const sr_3d_geometry_t* geometry, const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, sr_3d_strip_cursor_t start, sr_3d_strip_cursor_t end)
 {
     const sr_3d_mesh_t* mesh = geometry->mesh;
     sr_3d_interpolation_context_t context = { 0 };
@@ -5379,6 +5436,7 @@ static SR_ALWAYS_INLINE bool sr_3d_emit(const sr_3d_geometry_t* geometry, const 
     clip_context.clip.near_z = geometry->near_z;
     clip_context.clip.scale_x = geometry->scale_x;
     clip_context.clip.scale_y = geometry->scale_y;
+    if ((geometry->outcodes & SR_3D_CLIP_NEAR) != 0) { sr_3d_clip_near_bounds(&clip_context.clip); }
     clip_context.mesh = mesh;
     clip_context.projected_positions = geometry->projected_positions;
     clip_context.normals = geometry->lit_normals;
@@ -5389,7 +5447,7 @@ static SR_ALWAYS_INLINE bool sr_3d_emit(const sr_3d_geometry_t* geometry, const 
     clip_context.outcodes = geometry->outcodes;
     const uint32_t checked = geometry->checked;
 
-    for (uint32_t submesh_index = from.submesh; submesh_index < mesh->submeshes_count && (submesh_index < to.submesh || (submesh_index == to.submesh && to.strip != 0)); ++submesh_index)
+    for (uint32_t submesh_index = start.submesh; submesh_index < mesh->submeshes_count && (submesh_index < end.submesh || (submesh_index == end.submesh && end.strip != 0)); ++submesh_index)
     {
         const sr_3d_submesh_t* whole = &mesh->submeshes[submesh_index];
         const sr_3d_material_t* material = whole->material;
@@ -5397,10 +5455,10 @@ static SR_ALWAYS_INLINE bool sr_3d_emit(const sr_3d_geometry_t* geometry, const 
 
         // The submesh's strips from the cursors. A copy of the submesh field by field: copying
         // the struct can call memcpy (ESP-IDF builds with -fno-builtin-memcpy).
-        const uint32_t first_strip = submesh_index == from.submesh ? from.strip : 0;
-        const uint32_t first_vertex = submesh_index == from.submesh ? from.vertex : 0;
-        const uint32_t end_strip = submesh_index == to.submesh ? to.strip : whole->strip_lengths_count;
-        const uint32_t end_vertex = submesh_index == to.submesh ? to.vertex : whole->strips_count;
+        const uint32_t first_strip = submesh_index == start.submesh ? start.strip : 0;
+        const uint32_t first_vertex = submesh_index == start.submesh ? start.vertex : 0;
+        const uint32_t end_strip = submesh_index == end.submesh ? end.strip : whole->strip_lengths_count;
+        const uint32_t end_vertex = submesh_index == end.submesh ? end.vertex : whole->strips_count;
         if (first_strip >= end_strip) { continue; }
         sr_3d_submesh_t part;
         part.strips = whole->strips + first_vertex;
@@ -5872,12 +5930,12 @@ void sr_3d_draw_mesh_with_args(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_
 }
 
 
-// Emits a mesh's triangles from one strip cursor to another into a segment: one copy of the
-// triangle loop for every way of preparing a mesh, whole or a part at a time, so that a
-// scene that does both doesn't run two of them through the instruction cache.
-static SR_NOINLINE void sr_3d_prepare_mesh_emit(const sr_3d_geometry_t* geometry, const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, sr_3d_strip_cursor_t from, sr_3d_strip_cursor_t to)
+// Emits a mesh's strips from start up to the one before end into a segment (sr_3d_emit): one
+// copy of the triangle loop for every way of preparing a mesh, whole or a part at a time, so
+// that a scene that does both doesn't run two of them through the instruction cache.
+static SR_NOINLINE void sr_3d_prepare_mesh_emit(const sr_3d_geometry_t* geometry, const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, sr_3d_strip_cursor_t start, sr_3d_strip_cursor_t end)
 {
-    sr_3d_emit(geometry, list, segment, backbuffer, z_buffer, camera, from, to);
+    sr_3d_emit(geometry, list, segment, backbuffer, z_buffer, camera, start, end);
 }
 
 // Prepares a whole mesh into a segment, as sr_3d_draw_mesh would draw it.
