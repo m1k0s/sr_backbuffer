@@ -7,6 +7,9 @@
 #                                 (.github/workflows/board.yml)
 #   tools/ci.py --perf ENV ARGS   the same with --perf: the perf suite
 #
+# A --rev in ARGS that this checkout knows (a short SHA, a local branch) goes as its full SHA,
+# which debian's shallow clone can fetch; the commit must be on `local` for it to.
+#
 # e.g. tools/ci.py --perf T-Display-S3-AMOLED-touch --flags "-DINCLUDE_MAIN -DINCLUDE_CANVAS"
 #      tools/ci.py --board T-Display-S3 --flags "-DREPORT_STACK=1" --grep '^stack:' --seconds 20
 #
@@ -87,7 +90,18 @@ if any('\n' in arg for arg in board_args):
     parser.error("board.py's arguments are one line each")
 repo = subprocess.run(['git', 'rev-parse', '--show-toplevel'], check=True, capture_output=True, text=True).stdout.strip()
 checkout = os.path.basename(repo)
-path = re.sub(r'\.git$', '', re.sub(r'^[a-z]+://[^/]+/', '', git('remote', 'get-url', 'local')))
+# board.py on debian can fetch a full SHA, a branch or a tag from origin, but not a short SHA or
+# a name only this checkout has: a --rev this checkout knows goes as its full SHA.
+for i, arg in enumerate(board_args):
+    given = arg[len('--rev='):] if arg.startswith('--rev=') else \
+        board_args[i + 1] if arg == '--rev' and i + 1 < len(board_args) else None
+    if given is not None:
+        full = subprocess.run(['git', '-C', repo, 'rev-parse', '--verify', '-q', given + '^{commit}'],
+                              capture_output=True, text=True).stdout.strip()
+        if full:
+            board_args[i:i + (1 if arg.startswith('--rev=') else 2)] = ['--rev', full]
+        break
+path =re.sub(r'\.git$', '', re.sub(r'^[a-z]+://[^/]+/', '', git('remote', 'get-url', 'local')))
 api = f'{web}/api/v1/repos/{path}'
 secret = token()
 
