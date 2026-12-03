@@ -1043,6 +1043,19 @@ int main(int argc, char** argv)
         test_nuklear_render(bb);
         present(display, SETTING_NUKLEAR, 0);
     }
+    // nk_backbuffer_changed: the same input frame after frame soon draws the same, which it
+    // tells, and a context compared with nothing has changed.
+    for (int32_t frame = 0; frame < 4; ++frame)
+    {
+        nk_input_begin(&nk_ctx);
+        nk_input_motion(&nk_ctx, 1, 1);
+        nk_input_end(&nk_ctx);
+        test_nuklear_update();
+        const bool changed = test_nuklear_changed();
+        nk_clear(&nk_ctx);
+        if (frame == 0 && !changed) { fprintf(stderr, "nk_backbuffer_changed: a frame after another input didn't change\n"); check.failed = true; }
+        if (frame == 3 && changed) { fprintf(stderr, "nk_backbuffer_changed: the same input changed what was drawn\n"); check.failed = true; }
+    }
     test_nuklear_teardown();
 
     // The perf suite, for coverage alone: what it draws isn't checked.

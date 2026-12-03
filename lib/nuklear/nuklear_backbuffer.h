@@ -17,6 +17,8 @@
  *  // Each frame: input, the UI, then
  *  nk_backbuffer_render(&context, backbuffer);
  *  @endcode
+ *  nk_backbuffer_changed() tells whether a frame's UI draws anything other than the last one's,
+ *  so that an app can skip a frame that would draw the same.
  */
 
 #include "sr_backbuffer.h"
@@ -48,6 +50,9 @@
 #endif
 #define NK_INCLUDE_DEFAULT_ALLOCATOR
 #define NK_INCLUDE_STANDARD_VARARGS
+// Commands' padding is zeroed, so that a frame's commands can be compared with the last's
+// (nk_backbuffer_changed).
+#define NK_ZERO_COMMAND_MEMORY
 #include "nuklear.h"
 
 #ifdef  __cplusplus
@@ -66,6 +71,38 @@ extern "C" {
  *  @param backbuffer   the backbuffer.
  */
 NK_API void nk_backbuffer_render(struct nk_context* context, sr_backbuffer_t* backbuffer);
+
+/**
+ *  Tells whether a context's commands draw anything other than they did when last given to it,
+ *  and keeps a copy of them in last if so. Call it once the UI is built, before
+ *  nk_backbuffer_render(). When it returns false and nothing else the frame draws has changed,
+ *  the frame can be skipped: call nk_clear() instead of drawing, and don't present it. The
+ *  screen then keeps showing the last frame.
+ *  @code
+ *  struct nk_buffer last;
+ *  nk_buffer_init_default(&last);
+ *
+ *  // Each frame: input, the UI, then
+ *  if (nk_backbuffer_changed(&context, &last) || other_content_changed)
+ *  {
+ *      // Draw the frame, nk_backbuffer_render() included, and present it.
+ *  }
+ *  else
+ *  {
+ *      nk_clear(&context);
+ *  }
+ *
+ *  nk_buffer_free(&last);
+ *  @endcode
+ *  Images are compared by their pointer and version (sr_backbuffer_t::version), not their pixels.
+ *  last grows as the commands need and keeps its memory. If it can't grow, every frame counts as
+ *  changed until it can.
+ *  @param context  the context, its UI built.
+ *  @param last     the commands of the frame it was last given, which it replaces if they
+ *                  differ: empty before the first frame. Each context needs its own.
+ *  @return true if the commands draw anything other than last's.
+ */
+NK_API bool nk_backbuffer_changed(struct nk_context* context, struct nk_buffer* last);
 
 /**
  *  Sets a Nuklear font up to draw text in an sr_font_t: Nuklear measures text with it and

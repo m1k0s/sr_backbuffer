@@ -138,6 +138,7 @@ static struct
     uint32_t height;
     x_image_t frames[2];                // the frames, at the backbuffer's size (or more): one sent into while the other is shown
     uint32_t frame_next;                // the one the next frame is sent into
+    bool shown;                         // the other holds a frame presented (present_again)
 
     // Where the frame is shown in the window.
     uint32_t window_width;
@@ -628,14 +629,12 @@ static void present_wait(void)
     x.presenting = false;
 }
 
-// Starts presenting the frame just sent, as it is laid out now, once the last has been: on
-// the presenter's thread, or without one, before returning. The next frame goes into the
-// other image.
-static void present_start(void)
+// Starts presenting a frame, as it is laid out now, once the last has been: on the
+// presenter's thread, or without one, before returning.
+static void present_frame(x_image_t* frame)
 {
     present_wait();
-    x.present_job.frame = &x.frames[x.frame_next];
-    x.frame_next ^= 1;
+    x.present_job.frame = frame;
     x.present_job.layout = x.layout;
     x.present_job.width = x.width;
     x.present_job.height = x.height;
@@ -652,6 +651,23 @@ static void present_start(void)
     {
         present(&x.present_job);
     }
+}
+
+// Presents the frame just sent. The next frame goes into the other image.
+static void present_start(void)
+{
+    x_image_t* frame = &x.frames[x.frame_next];
+    x.frame_next ^= 1;
+    x.shown = true;
+    present_frame(frame);
+}
+
+// Presents the last frame again, for a window exposed or laid out anew while the app sends
+// nothing new, as an app that skips frames showing the same does: a window shows a frame only
+// as it is presented.
+static void present_again(void)
+{
+    present_frame(&x.frames[x.frame_next ^ 1]);
 }
 
 // APP_RESIZE_FOLLOW: gives the display the size layout worked out, if it has changed, between
@@ -679,6 +695,7 @@ static void apply_size(void)
             x_image_destroy(&x.frames[i]);
             x_image_create(&x.frames[i], w, h);
         }
+        x.shown = false;
 #if LINUX_XRENDER
         if (x.render)
         {
@@ -1377,6 +1394,8 @@ int main(int argc, char* argv[])
             apply_size();
         }
         app_frame();
+        // Still to clear: the app sent no frame, which would have.
+        if (x.clear && x.shown) { present_again(); }
         desktop_report();
     }
 

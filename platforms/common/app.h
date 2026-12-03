@@ -57,7 +57,9 @@ void app_configure(app_config_t* config);
 void app_init(sr_display_t* display);
 
 /**
- *  Draw a frame and present it.
+ *  Draw a frame and present it, or present nothing when the frame would show what the screen
+ *  shows already: the screen then keeps showing the last frame presented, through a window
+ *  being exposed or laid out anew. Draw a frame after the backbuffer's size changes.
  */
 void app_frame(void);
 

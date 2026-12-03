@@ -12,17 +12,20 @@ void demo(struct nk_context *ctx, struct nk_colorf *bg);
 
 static nk_context nk_ctx;
 static nk_user_font nk_font;
+static nk_buffer nk_last;                   // the last frame's commands (test_nuklear_changed)
 
 void test_nuklear_setup(const sr_font_t* const font)
 {
     nk_backbuffer_font(&nk_font, font);
     nk_init_default(&nk_ctx, &nk_font);
+    nk_buffer_init_default(&nk_last);
 
     test_nuklear_style(&nk_ctx);
 }
 
 void test_nuklear_teardown(void)
 {
+    nk_buffer_free(&nk_last);
     nk_free(&nk_ctx);
 }
 
@@ -38,4 +41,11 @@ sr_pixel_t test_nuklear_update(void)
 void test_nuklear_render(sr_backbuffer_t* backbuffer)
 {
     nk_backbuffer_render(&nk_ctx, backbuffer);
+}
+
+// Whether the demo, once updated, draws anything other than it did the last time this was
+// called (nk_backbuffer_changed).
+bool test_nuklear_changed(void)
+{
+    return nk_backbuffer_changed(&nk_ctx, &nk_last);
 }

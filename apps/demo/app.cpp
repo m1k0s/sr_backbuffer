@@ -18,10 +18,23 @@
 #include "tests.h"
 #include "sr_3d.h"
 
-// 1 to show the Nuklear demo over the scene (tests_nuklear.h). It can also be set from the
-// build flags (e.g. -DTEST_NUKLEAR=1).
+// 1 to show the Nuklear demo alone, over its background colour, and to neither draw nor
+// present a frame that would show what the screen shows already: the same UI
+// (nk_backbuffer_changed), overlay and touches, at the same size. SHOW_FPS is then 0 unless
+// set: skipped frames count, so the rate changes almost every frame (REPORT_FPS measures it).
+// It can also be set from the build flags (e.g. -DTEST_NUKLEAR_ALONE=1).
+#ifndef TEST_NUKLEAR_ALONE
+#define TEST_NUKLEAR_ALONE 0
+#endif
+
+// 1 to show the Nuklear demo (tests_nuklear.h): over the scene, or alone with
+// TEST_NUKLEAR_ALONE, which sets it. It can also be set from the build flags (e.g.
+// -DTEST_NUKLEAR=1).
 #ifndef TEST_NUKLEAR
-#define TEST_NUKLEAR 0
+#define TEST_NUKLEAR TEST_NUKLEAR_ALONE
+#endif
+#if TEST_NUKLEAR_ALONE && !TEST_NUKLEAR
+#error "TEST_NUKLEAR_ALONE shows the Nuklear demo: leave TEST_NUKLEAR unset or 1"
 #endif
 
 // 1 to run the performance suite (tests_perf.c) over and over instead of the scene; the
@@ -100,7 +113,7 @@
 // 1: show the frame rate in the top right corner, after A while it auto-rotates and M while it
 // is turned by hand.
 #ifndef SHOW_FPS
-#define SHOW_FPS 1
+#define SHOW_FPS !TEST_NUKLEAR_ALONE
 #endif
 // 1: show the app's resident memory and the most it has been in the top right corner, under
 // the frame rate, as "resident/peak" in KiB (K) or, from 10 MiB, in MiB (M).
@@ -251,14 +264,19 @@ typedef struct
     int16_t h;
 } overlay_line_t;
 
-static void overlay_line_format(overlay_line_t* line, const char* format, ...)
+// Returns whether the line's text changed.
+static bool overlay_line_format(overlay_line_t* line, const char* format, ...)
 {
+    char text[sizeof(line->text)];
     va_list args;
     va_start(args, format);
-    const int length = vsnprintf(line->text, sizeof(line->text), format, args);
+    const int length = vsnprintf(text, sizeof(text), format, args);
     va_end(args);
+    if (strcmp(text, line->text) == 0) { return false; }
+    memcpy(line->text, text, sizeof(text));
     line->length = length < 0 ? 0 : (uint32_t)length < sizeof(line->text) ? (uint32_t)length : (uint32_t)sizeof(line->text) - 1;
     sr_font_text_size(font, line->length, line->text, &line->w, &line->h);
+    return true;
 }
 const sr_display_rotation_t display_rotation = (sr_display_rotation_t)DISPLAY_ROTATION;
 // The colour around the scissor (see set_frame_scissor).
@@ -601,6 +619,67 @@ static void draw_border(sr_backbuffer_t* backbuffer)
     sr_scissor(backbuffer, x0, y0, (int16_t)(x1 - x0 + 1), (int16_t)(y1 - y0 + 1));
 }
 
+// The lines SHOW_FPS and SHOW_MEMORY show, each formatted again when what it shows changes:
+// puts them in lines and returns how many. Sets changed if they show anything other than the
+// last time.
+static uint32_t overlay_update(const state_t* state, const overlay_line_t** lines, bool* changed)
+{
+    static overlay_line_t fps_line;
+    static int32_t fps_shown = -1;
+    static char rotation_shown = 0;
+    static overlay_line_t memory_line;
+    static uint32_t memory_shown_ms = UINT32_MAX;
+    static uint32_t line_count_shown = 0;
+    uint32_t line_count = 0;
+    if (SHOW_FPS)
+    {
+        const int32_t fps = (int32_t)(state->fps + 0.5f);
+        const char rotation = state->rotation == rotation_state_auto ? 'A' : state->rotation == rotation_state_manual ? 'M' : ' ';
+        if (fps != fps_shown || rotation != rotation_shown)
+        {
+            if (overlay_line_format(&fps_line, "%c %4d", rotation, (int)fps)) { *changed = true; }
+            fps_shown = fps;
+            rotation_shown = rotation;
+        }
+        lines[line_count++] = &fps_line;
+    }
+    if (SHOW_MEMORY && state->resident > 0)
+    {
+        if (state->memory_ms != memory_shown_ms)
+        {
+            const bool megabytes = state->resident_peak >= 10u * 1024u * 1024u;
+            const uint32_t shift = megabytes ? 20 : 10;
+            if (overlay_line_format(&memory_line, "%u/%u%c", (unsigned)(state->resident >> shift), (unsigned)(state->resident_peak >> shift), megabytes ? 'M' : 'K')) { *changed = true; }
+            memory_shown_ms = state->memory_ms;
+        }
+        lines[line_count++] = &memory_line;
+    }
+    if (line_count != line_count_shown) { *changed = true; }
+    line_count_shown = line_count;
+    return line_count;
+}
+
+// Draws the overlay's lines in the scissor's top right corner, each right aligned, on a black
+// box so that they can be read over the scene (as the 3D counters are).
+static void overlay_draw(sr_backbuffer_t* backbuffer, const overlay_line_t* const* lines, uint32_t line_count)
+{
+    if (line_count == 0) { return; }
+    int32_t w = 0;
+    for (uint32_t i = 0; i < line_count; ++i)
+    {
+        if (lines[i]->w > w) { w = lines[i]->w; }
+    }
+    const int32_t h = lines[0]->h;
+    const int32_t x = backbuffer->scissor_x1 + 1 - w - 4;
+    const int32_t y = backbuffer->scissor_y0;
+    sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, (int16_t)x, (int16_t)y, (int16_t)(w + 4), (int16_t)(h * (int32_t)line_count + 2), SR_PIXEL_BLACK);
+    for (uint32_t i = 0; i < line_count; ++i)
+    {
+        const overlay_line_t* line = lines[i];
+        sr_draw_text(backbuffer, SR_CLIP_CHECKED_NONE, line->length, line->text, (int16_t)(x + 2 + w - line->w), (int16_t)(y + 1 + h * (int32_t)i + font->baseline), line->w, line->h, font, SR_PIXEL_YELLOW);
+    }
+}
+
 static void render(const state_t* state, uint32_t delta_ms)
 {
     sr_fixed_t angle = state->a % SR_FIXED_360;
@@ -617,11 +696,39 @@ static void render(const state_t* state, uint32_t delta_ms)
     sr_backbuffer_t* backbuffer = display->backbuffer;
     set_frame_scissor(backbuffer);
 
+    const overlay_line_t* overlay_lines[2];
+    bool overlay_changed = false;
+    const uint32_t overlay_line_count = overlay_update(state, overlay_lines, &overlay_changed);
+
 #if TEST_NUKLEAR
     // The input since the last frame (see app_event) goes into this frame's demo.
     nk_input_end(&nk_ctx);
     sr_pixel_t bg = test_nuklear_update();
     input_begin();
+#if TEST_NUKLEAR_ALONE
+    {
+        // What the last frame drawn showed, besides the demo.
+        static uint16_t drawn_width = 0;
+        static uint16_t drawn_height = 0;
+        static sr_pixel_t drawn_bg = 0;
+        static decltype(touches) drawn_touches;
+        const bool demo_changed = test_nuklear_changed();
+        if (!demo_changed && !overlay_changed && backbuffer->width == drawn_width && backbuffer->height == drawn_height && bg == drawn_bg && memcmp(touches, drawn_touches, sizeof(touches)) == 0)
+        {
+            nk_clear(&nk_ctx);
+            return;
+        }
+        drawn_width = backbuffer->width;
+        drawn_height = backbuffer->height;
+        drawn_bg = bg;
+        memcpy(drawn_touches, touches, sizeof(touches));
+    }
+    // For the scenes, which it leaves out.
+    SR_UNUSED(sina);
+    SR_UNUSED(cosa);
+    SR_UNUSED(ox);
+    SR_UNUSED(oy);
+#endif
 #else
     static sr_pixel_t bg = sr_pack_pixel(50, 60, 60);
 #endif
@@ -662,6 +769,7 @@ static void render(const state_t* state, uint32_t delta_ms)
 #else
     // The background the 2D tests draw over (Nuklear's background colour with TEST_NUKLEAR).
     sr_clear(backbuffer, bg);
+#if !TEST_NUKLEAR_ALONE
     // test_shapes(backbuffer, sina, cosa, ox, oy);
     // test_bitmap(backbuffer, sina, cosa, ox, oy, bitmap);
     // test_pixmap(backbuffer, sina, cosa, ox, oy, pixmap);
@@ -689,6 +797,7 @@ static void render(const state_t* state, uint32_t delta_ms)
     // test_3d_edge_cases(backbuffer, sina, cosa, ox, oy); // meshes no other scene draws
     test_3d_animation(backbuffer, sina, cosa, ox, oy); // a hand-built animated mesh
 #endif
+#endif
 
 #if TEST_NUKLEAR
     test_nuklear_render(backbuffer);
@@ -708,58 +817,7 @@ static void render(const state_t* state, uint32_t delta_ms)
         }
     }
 
-    {
-        // What SHOW_FPS and SHOW_MEMORY show, a line each, formatted again when it changes.
-        static overlay_line_t fps_line;
-        static int32_t fps_shown = -1;
-        static char rotation_shown = 0;
-        static overlay_line_t memory_line;
-        static uint32_t memory_shown_ms = UINT32_MAX;
-        const overlay_line_t* lines[2];
-        uint32_t line_count = 0;
-        if (SHOW_FPS)
-        {
-            const int32_t fps = (int32_t)(state->fps + 0.5f);
-            const char rotation = state->rotation == rotation_state_auto ? 'A' : state->rotation == rotation_state_manual ? 'M' : ' ';
-            if (fps != fps_shown || rotation != rotation_shown)
-            {
-                overlay_line_format(&fps_line, "%c %4d", rotation, (int)fps);
-                fps_shown = fps;
-                rotation_shown = rotation;
-            }
-            lines[line_count++] = &fps_line;
-        }
-        if (SHOW_MEMORY && state->resident > 0)
-        {
-            if (state->memory_ms != memory_shown_ms)
-            {
-                const bool megabytes = state->resident_peak >= 10u * 1024u * 1024u;
-                const uint32_t shift = megabytes ? 20 : 10;
-                overlay_line_format(&memory_line, "%u/%u%c", (unsigned)(state->resident >> shift), (unsigned)(state->resident_peak >> shift), megabytes ? 'M' : 'K');
-                memory_shown_ms = state->memory_ms;
-            }
-            lines[line_count++] = &memory_line;
-        }
-        if (line_count > 0)
-        {
-            int32_t w = 0;
-            for (uint32_t i = 0; i < line_count; ++i)
-            {
-                if (lines[i]->w > w) { w = lines[i]->w; }
-            }
-            const int32_t h = lines[0]->h;
-            // In the scissor's top right corner, each line right aligned, on a black box so that
-            // they can be read over the scene (as the 3D counters are).
-            const int32_t x = backbuffer->scissor_x1 + 1 - w - 4;
-            const int32_t y = backbuffer->scissor_y0;
-            sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, (int16_t)x, (int16_t)y, (int16_t)(w + 4), (int16_t)(h * (int32_t)line_count + 2), SR_PIXEL_BLACK);
-            for (uint32_t i = 0; i < line_count; ++i)
-            {
-                const overlay_line_t* line = lines[i];
-                sr_draw_text(backbuffer, SR_CLIP_CHECKED_NONE, line->length, line->text, (int16_t)(x + 2 + w - line->w), (int16_t)(y + 1 + h * (int32_t)i + font->baseline), line->w, line->h, font, SR_PIXEL_YELLOW);
-            }
-        }
-    }
+    overlay_draw(backbuffer, overlay_lines, overlay_line_count);
 
     sr_display_present(display);
 }

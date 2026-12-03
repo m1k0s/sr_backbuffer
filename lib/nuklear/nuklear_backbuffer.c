@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Zlib
 // Copyright (c) 2023-2026 Michael Steliaros. The licence is at the end of this file.
 
+#include <string.h>
 #include "nuklear_backbuffer.h"
 
 #define NK_INV_SQRT maths_reciprocal_sqrt_float
@@ -674,6 +675,64 @@ NK_API void nk_backbuffer_render(struct nk_context* context, sr_backbuffer_t* ba
     backbuffer->scissor_y1 = scissor_y1;
 
     nk_clear(context);
+}
+
+/* nk_backbuffer_changed keeps a frame as how many bytes of commands it has, the commands
+ * themselves, then the version of each image they draw, in the order they're drawn. */
+
+/* Appends size bytes to a buffer. Returns false if it couldn't grow. */
+static bool nk_backbuffer_push(struct nk_buffer* buffer, const void* data, nk_size size)
+{
+    const nk_size allocated = buffer->allocated;
+    nk_buffer_push(buffer, NK_BUFFER_FRONT, data, size, 1);
+    return buffer->allocated == allocated + size;
+}
+
+static uint32_t nk_backbuffer_image_version(const struct nk_command* cmd)
+{
+    const sr_backbuffer_t* image = (const sr_backbuffer_t*)((const struct nk_command_image*)cmd)->img.handle.ptr;
+    return image != NULL ? image->version : 0;
+}
+
+NK_API bool nk_backbuffer_changed(struct nk_context* context, struct nk_buffer* last)
+{
+    /* nk__begin links each window's commands to the next window's, in the order they're drawn
+     * (nk_build), and adds the cursor's: the commands' bytes then give the windows' order too.
+     * nk_backbuffer_render finds them linked. */
+    const struct nk_command* first = nk__begin(context);
+    const nk_byte* commands = (const nk_byte*)context->memory.memory.ptr;
+    const nk_size size = context->memory.allocated;
+    const nk_byte* previous = (const nk_byte*)last->memory.ptr;
+    const nk_size previous_size = last->allocated;
+
+    bool same = previous_size >= sizeof(size) + size && memcmp(previous, &size, sizeof(size)) == 0 &&
+        (size == 0 || memcmp(previous + sizeof(size), commands, size) == 0);
+    nk_size offset = sizeof(size) + size;
+    for (const struct nk_command* cmd = first; cmd != NULL && same; cmd = nk__next(context, cmd))
+    {
+        if (cmd->type != NK_COMMAND_IMAGE) { continue; }
+        const uint32_t version = nk_backbuffer_image_version(cmd);
+        same = previous_size >= offset + sizeof(version) && memcmp(previous + offset, &version, sizeof(version)) == 0;
+        offset += sizeof(version);
+    }
+    if (same && offset == previous_size) { return false; }
+
+    nk_buffer_clear(last);
+    bool kept = nk_backbuffer_push(last, &size, sizeof(size)) && (size == 0 || nk_backbuffer_push(last, commands, size));
+    for (const struct nk_command* cmd = first; cmd != NULL && kept; cmd = nk__next(context, cmd))
+    {
+        if (cmd->type != NK_COMMAND_IMAGE) { continue; }
+        const uint32_t version = nk_backbuffer_image_version(cmd);
+        kept = nk_backbuffer_push(last, &version, sizeof(version));
+    }
+    /* Part of a frame matches no frame: the next is compared with nothing. A buffer that
+     * couldn't grow has lost its memory but not its size, which then has to go too. */
+    if (!kept)
+    {
+        if (last->memory.ptr == NULL) { last->memory.size = 0; }
+        nk_buffer_clear(last);
+    }
+    return true;
 }
 
 static float nk_text_width(nk_handle font_handle, float height, const char* text, int len)

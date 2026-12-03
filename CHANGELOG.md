@@ -17,6 +17,11 @@ to the pixels drawn is listed under Changed.
   recorded: `sr_backbuffer_t::version`, which every draw into a backbuffer changes (and code
   writing its pixels any other way adds 1 to), for images; the data copied for
   `sr_draw_callback()`, which sr_3d.h's meshes stamp so that their bands draw every frame.
+- `nk_backbuffer_changed()` tells whether a Nuklear frame draws anything other than the last
+  (its commands, zeroed with `NK_ZERO_COMMAND_MEMORY`, and its images' versions), so that an app
+  can skip drawing and presenting it. The test app does with `-DTEST_NUKLEAR_ALONE=1`: the
+  Nuklear demo with no scene behind it. An app may present nothing in `app_frame`: Linux shows
+  the last frame again when its window is exposed or laid out anew, as the other platforms do.
 
 - `sr_3d_profile_counters_t::clipped_by_plane`: the triangles each guard band side and the near
   plane cut. `tools/check/regression.sh --counters [scene ...]` prints the 3D counters per scene.
