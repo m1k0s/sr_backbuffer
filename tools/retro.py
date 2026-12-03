@@ -16,7 +16,8 @@
 SESSION is a session id or its first characters, or a transcript's path. Transcripts are found in
 $CLAUDE_CONFIG_DIR/projects (every ~/.claude*/projects when it is unset), in the folders of this
 checkout and of every worktree beside it. The log is retro.jsonl in the git common directory:
-every worktree shares it and it is never committed.
+every worktree shares it and it is never committed. A session forked from another counts only
+what it added.
 
   tools/retro.py digest --issue 311           the sessions that worked on #311
   tools/retro.py digest d40bf420              one session
@@ -172,6 +173,10 @@ def parse(path):
         try:
             record = json.loads(line)
         except ValueError:
+            continue
+        # A session forked from another (a branch of a conversation) starts with a copy of the
+        # other's records, under the other's sessionId: they are counted there.
+        if record.get('sessionId', s['id']) != s['id']:
             continue
         kind = record.get('type')
         stamp = record.get('timestamp')
