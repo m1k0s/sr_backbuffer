@@ -374,6 +374,30 @@ void test_shapes(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, 
     sr_draw_line(backbuffer, SR_CLIP_CHECKED_NONE, cx - dx, cy - dy, cx + dx, cy + dy, SR_PIXEL_YELLOW);
 }
 
+// How far a font's glyphs reach past the layout box of its text (sr_font_text_size) on each
+// side, at most: a glyph may start left of its cursor, end past its advance, or rise above
+// the line's top or drop below its bottom.
+static void font_overhang(const sr_font_t* font, int32_t* left, int32_t* right, int32_t* top, int32_t* bottom)
+{
+    *left = 0;
+    *right = 0;
+    *top = 0;
+    *bottom = 0;
+    for (int32_t i = 0; i <= (int32_t)font->last - (int32_t)font->first; ++i)
+    {
+        const sr_glyph_t* glyph = &font->glyphs[i];
+        if (glyph->width == 0 || glyph->height == 0) { continue; }
+        const int32_t l = -glyph->x_offset;
+        const int32_t r = glyph->x_offset + glyph->width - glyph->x_advance;
+        const int32_t t = -glyph->y_offset - font->baseline;
+        const int32_t b = glyph->y_offset + glyph->height - (font->y_advance - font->baseline);
+        if (l > *left) { *left = l; }
+        if (r > *right) { *right = r; }
+        if (t > *top) { *top = t; }
+        if (b > *bottom) { *bottom = b; }
+    }
+}
+
 void test_text(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy, const sr_font_t* const font)
 {
     static const char* s = "Hello World!\nSphinx of\nblack quartz\njudge my vow";
@@ -421,8 +445,15 @@ void test_text(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr
     int32_t h = height + 2;
     uint32_t checked = sr_scissor_check_rect(backbuffer, x, y, w, h);
     sr_draw_rect(backbuffer, checked, x, y, w, h, SR_PIXEL_GREEN);
+    // The text is checked against its glyphs' pixels, which can reach past the frame.
+    int32_t left;
+    int32_t right;
+    int32_t top;
+    int32_t bottom;
+    font_overhang(font, &left, &right, &top, &bottom);
+    uint32_t text_checked = sr_scissor_check_rect(backbuffer, x + 1 - left, y + 1 - top, width + left + right, height + top + bottom);
     y += font->baseline;
-    sr_draw_text(backbuffer, checked, s_length, s, x + 1, y + 1, 0, 0, font, SR_PIXEL_MAGENTA);
+    sr_draw_text(backbuffer, text_checked, s_length, s, x + 1, y + 1, 0, 0, font, SR_PIXEL_MAGENTA);
 }
 
 void test_bitmap(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy, sr_backbuffer_t* bitmap)
