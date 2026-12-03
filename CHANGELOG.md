@@ -112,6 +112,9 @@ to the pixels drawn is listed under Changed.
 
 ### Fixed
 
+- `sr_3d.h` compiles with `SR_3D_DEBUG_STRIPS`, `SR_3D_DEBUG_VERTICES` or `SR_3D_DEBUG_CLIP`,
+  which warned of an unused variable.
+
 - Triangle lists check the sizes of the blocks they allocate. A size that would wrap leaves a
   list's memory as it was, as running out of memory does. Such a size used to allocate too small a
   block. A segment holds at most 4 GiB of triangles, as its offsets are 32-bit.

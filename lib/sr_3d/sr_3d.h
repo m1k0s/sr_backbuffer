@@ -5848,6 +5848,8 @@ void sr_3d_draw_mesh_with_args(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_
         if (sr_scissor_is_empty(backbuffer)) { return; }
         if (sr_3d_draw_mesh_prepare(backbuffer, z_buffer, camera, light, mesh, pose, model, run)) { return; }
     }
+#else
+    SR_UNUSED(run);
 #endif
     if (sr_backbuffer_is_recording(backbuffer))
     {
