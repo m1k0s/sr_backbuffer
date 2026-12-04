@@ -331,6 +331,13 @@ extern "C" {
  *  @param x    the value (uint16_t).
  *  @return the value with its bytes swapped.
  */
+/**
+ *  @def SR_ATOMIC_INCREMENT32(p)
+ *  Adds 1 to a 32-bit counter that several threads may add to at once, so that each gets a
+ *  value of its own: __atomic_add_fetch, relaxed, or MSVC's _InterlockedIncrement.
+ *  @param p    the counter (uint32_t*).
+ *  @return the counter's value after the addition (uint32_t).
+ */
 #if defined(_MSC_VER) && !defined(__clang__)
 #include <intrin.h>
 static SR_ALWAYS_INLINE int32_t sr_clz32(uint32_t x) { unsigned long i; _BitScanReverse(&i, x); return 31 - (int32_t)i; }
@@ -347,12 +354,14 @@ static SR_ALWAYS_INLINE int32_t sr_popcount32(uint32_t x)
 #define SR_CTZ32(x) sr_ctz32(x)
 #define SR_POPCOUNT32(x) sr_popcount32(x)
 #define SR_BSWAP16(x) ((uint16_t)(((uint16_t)(x) << 8) | ((uint16_t)(x) >> 8)))
+#define SR_ATOMIC_INCREMENT32(p) ((uint32_t)_InterlockedIncrement((volatile long*)(p)))
 #else
 #define SR_CLZ32(x) __builtin_clz(x)
 #define SR_CLZ64(x) __builtin_clzll(x)
 #define SR_CTZ32(x) __builtin_ctz(x)
 #define SR_POPCOUNT32(x) __builtin_popcount(x)
 #define SR_BSWAP16(x) __builtin_bswap16(x)
+#define SR_ATOMIC_INCREMENT32(p) __atomic_add_fetch((p), 1u, __ATOMIC_RELAXED)
 #endif
 
 /**
@@ -3005,7 +3014,8 @@ bool sr_allocator_usage(const sr_allocator_t* allocator, sr_allocator_usage_t* u
 
 // The versions created backbuffers start at, one after another, so that one created where
 // another was freed is unlikely to have a version that one had. Drawing into a backbuffer adds 1
-// to its own.
+// to its own. Atomic, as threads may create backbuffers at once: two given the same version
+// would let banded replay take one image for the other and skip a band it should redraw.
 static uint32_t sr_backbuffer_versions = 0;
 
 sr_backbuffer_t* sr_bitmap_create(uint16_t w, uint16_t h, uint8_t* bitmap_data, sr_allocator_t allocator, sr_allocator_t backbuffer_allocator)
@@ -3024,7 +3034,7 @@ sr_backbuffer_t* sr_bitmap_create(uint16_t w, uint16_t h, uint8_t* bitmap_data, 
     bitmap->recorder = NULL;
     bitmap->type = sr_backbuffer_type_bitmap;
     bitmap->run = NULL;
-    bitmap->version = ++sr_backbuffer_versions;
+    bitmap->version = SR_ATOMIC_INCREMENT32(&sr_backbuffer_versions);
     bitmap->allocator = allocator;
     bitmap->backbuffer_allocator = backbuffer_allocator;
 
@@ -3076,7 +3086,7 @@ static sr_backbuffer_t* sr_pixmap_create_band(uint16_t w, uint16_t h, uint16_t r
     pixmap->type = sr_backbuffer_type_pixmap;
     pixmap->transparent = SR_PIXEL_MAGENTA; // default chroma key
     pixmap->run = NULL;
-    pixmap->version = ++sr_backbuffer_versions;
+    pixmap->version = SR_ATOMIC_INCREMENT32(&sr_backbuffer_versions);
     pixmap->allocator = allocator;
     pixmap->backbuffer_allocator = backbuffer_allocator;
 
@@ -3799,7 +3809,7 @@ static sr_backbuffer_t* sr_recording_create(uint16_t w, uint16_t h, uint16_t ban
     recording->type = (sr_backbuffer_type_t)((uint32_t)sr_backbuffer_type_pixmap | (uint32_t)sr_backbuffer_type_external);
     recording->transparent = SR_PIXEL_MAGENTA;
     recording->run = NULL;
-    recording->version = ++sr_backbuffer_versions;
+    recording->version = SR_ATOMIC_INCREMENT32(&sr_backbuffer_versions);
     recording->allocator = allocator;
     recording->backbuffer_allocator = allocator;
     sr_scissor_reset(recording);

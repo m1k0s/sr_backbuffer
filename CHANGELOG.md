@@ -202,6 +202,10 @@ to the pixels drawn is listed under Changed.
   open: Nuklear left the tab title's text background uninitialised (fixed in the vendored
   `nuklear.h`). Nothing drawn changes.
 
+- Threads can create backbuffers at once: each still gets a version of its own, where two could
+  share one and a banded display then skip a band it should redraw. `SR_ATOMIC_INCREMENT32`
+  joins the compiler shims.
+
 - The Waveshare boards in landscape no longer hang once an app has taken all their internal
   RAM. The SPI driver needs a little of it for each transfer, and now takes it from a small heap
   of its own that `malloc` can't use. A transfer that still can't be sent is logged and dropped.
