@@ -10,6 +10,11 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- `apps/alien_march`: a fixed shooter in the manner of the arcade classics, a formation that
+  marches down on a cannon behind four shields. Its sprites are 1-bit bitmaps made from ASCII
+  art, and the shields bitmaps whose bits wear away. The field is scaled to fill the screen's
+  safe area, keeping its shape, on any board. Arrow keys and space, a board's two buttons or a
+  touch screen play it.
 - A banded display skips the bands whose calls are the same as the last frame's: it neither
   draws nor sends them, as the screen shows them already, so a UI that stands still costs only
   its recording. `sr_display_invalidate()` makes the next frame send every band, for a screen

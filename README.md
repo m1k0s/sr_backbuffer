@@ -65,6 +65,7 @@ Start with the hello worlds: each is one short file that shows the least an app 
 | `orbit_camera` | A camera turned round a mesh by dragging, scrolling, pinching and keys. |
 | `animation_viewer` | An animated character's clips, played, blended, slowed, paused and stepped. |
 | `animated_crate` | The animator on placements and a light: a crate that squashes, hops and spins when tapped. |
+| `alien_march` | A fixed shooter in the arcade classics' manner: 1-bit sprites, shields that wear away, buttons or touch. |
 | `demo` | The test app: every 2D and 3D scene, and Nuklear's demo with `-DTEST_NUKLEAR=1`. |
 
 ### ESP32 boards
