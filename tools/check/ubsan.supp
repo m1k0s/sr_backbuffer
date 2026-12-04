@@ -1,10 +1,2 @@
 # UndefinedBehaviorSanitizer suppressions for regression.sh --sanitize: known undefined
 # behaviour that has an issue of its own. Remove its lines with the fix.
-
-# The lit colour times a texel overflows int32_t where lighting saturates past 8x white
-# (issue: "sr_3d_modulate_channel overflows int32 when lighting saturates past 8x").
-# sr_3d_modulate_channel is always inlined: a symbolizer that names inlined frames (GCC's)
-# matches the first line; without one (macOS) the report names the textured scanline that
-# inlines it, which the second matches.
-signed-integer-overflow:sr_3d_modulate_channel
-signed-integer-overflow:sr_3d_interpolate_scanline_*uv*

@@ -12,6 +12,9 @@
  *   normal points along z: the cube's outline, lit evenly), in the middle, and onto a line along x
  *   (its last two rows zeroed, so the whole normal matrix is), which
  *   draws nothing.
+ * - Two small affine cubes under a light 20 times white, the right one with a white specular,
+ *   below the top row's ends: their lit colour is held where modulating a texel by it wouldn't
+ *   fit in 32 bits.
  * - A row of twenty small cubes along the top, prepared one at a time into a triangle list
  *   (more segments than its first block holds), then drawn.
  * - A big cube far off to the right, beyond where the projection's multiply fits (it divides
@@ -40,6 +43,9 @@ void test_3d_edge_cases(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
     static sr_3d_submesh_t repeated_submesh;
     static sr_3d_mesh_t repeated_cube;
     static sr_3d_mesh_t floor_slab;
+    static sr_3d_material_t bright_materials[2];
+    static sr_3d_submesh_t bright_submeshes[2];
+    static sr_3d_mesh_t bright_cubes[2];
 
     const sr_3d_mesh_t* cube = cube_mesh();
     if (list == NULL)
@@ -57,6 +63,17 @@ void test_3d_edge_cases(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
         repeated_cube.texcoords0_scale = SR_INT32_TO_FIXED(3);
         floor_slab = repeated_cube;
         floor_slab.texcoords0_scale = SR_INT32_TO_FIXED(16);
+        for (int32_t i = 0; i < 2; ++i)
+        {
+            bright_materials[i] = *cube->submeshes[0].material;
+            bright_materials[i].perspective = SR_3D_PERSPECTIVE_AFFINE;
+            const sr_fixed_t specular = i == 0 ? 0 : SR_FIXED_1;
+            bright_materials[i].specular = (sr_3d_color_t){ specular, specular, specular };
+            bright_submeshes[i] = cube->submeshes[0];
+            bright_submeshes[i].material = &bright_materials[i];
+            bright_cubes[i] = *cube;
+            bright_cubes[i].submeshes = &bright_submeshes[i];
+        }
     }
     if (z_buffer == NULL || z_buffer->width != backbuffer->width || z_buffer->height != backbuffer->height)
     {
@@ -138,6 +155,23 @@ void test_3d_edge_cases(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
     sr_3d_transform_translate(&model, 0, SR_INT32_TO_FIXED(-3), 0);
     sr_3d_transform_scale(&model, SR_INT32_TO_FIXED(1000), SR_FIXED_1, SR_INT32_TO_FIXED(1000));
     sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, &floor_slab, NULL, &model);
+
+    // The over-lit cubes, affine, without specular and with: a light 20 times white takes their
+    // lit colour past what modulating a texel fits in 32 bits (SR_3D_LIT_MAX and
+    // SR_3D_LIT_MAX_SPECULAR), where it is held.
+    sr_3d_light_t bright = light;
+    bright.color.r = SR_INT32_TO_FIXED(20);
+    bright.color.g = SR_INT32_TO_FIXED(20);
+    bright.color.b = SR_INT32_TO_FIXED(20);
+    for (int32_t i = 0; i < 2; ++i)
+    {
+        sr_3d_transform_identity(&model);
+        sr_3d_transform_translate(&model, SR_INT32_TO_FIXED(i == 0 ? -5 : 5), SR_FLOAT_TO_FIXED(2.2f), 0);
+        sr_3d_transform_rotate_y(&model, sina, cosa);
+        sr_3d_transform_rotate_x(&model, tilt_s, tilt_c);
+        sr_3d_transform_scale(&model, SR_FIXED_1 / 2, SR_FIXED_1 / 2, SR_FIXED_1 / 2);
+        sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &bright, &bright_cubes[i], NULL, &model);
+    }
 
     // The row, through the triangle list.
     sr_3d_triangle_list_clear(list);

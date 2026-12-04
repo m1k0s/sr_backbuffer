@@ -194,6 +194,13 @@ to the pixels drawn is listed under Changed.
 
 ### Fixed
 
+- A textured material's lit colour no longer overflows when modulating a texel by it. It
+  wrapped where the lighting passed about 8 times white (4 with specular), which drew streaks
+  of the wrong colour, often near where the near plane cuts a perspective-correct surface. The
+  lit colour is now held at that bound at the ends of each span. A light several times white
+  still saturates every texel bright enough, but a very dark texel may come out darker than
+  the light alone would make it. `test_3d_edge_cases` draws two over-lit cubes.
+
 - A triangle list whose allocator has run out no longer asks it again for every triangle: once
   a mesh's triangles or band entries fail to grow, the prepare of that mesh keeps what fits and
   drops the rest without calling the allocator for more.
