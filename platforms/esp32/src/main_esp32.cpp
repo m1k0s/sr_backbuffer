@@ -71,7 +71,7 @@ static const uint32_t pool_stack_size = 8192;
 
 // The worker platform_run_parallel runs jobs on besides the calling thread: a task on the
 // other core, started in setup right after the display (pool_start), so that its stack comes
-// out of internal RAM after the frame buffer has, and before anything else can take what is
+// out of internal RAM after the display's pixels have, and before anything else can take what is
 // left: allocations of up to 4 KB go to internal RAM (CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL),
 // the library's small blocks among them, and once a test had made them first, there was no
 // room for the stack and every job ran on one core. Without the worker, jobs run on the
@@ -589,7 +589,7 @@ void setup()
     memory_after_display_free = heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     memory_after_display_largest = heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
 #endif
-    // Straight after the frame buffer (see pool).
+    // Straight after the display's pixels (see pool).
     if (portNUM_PROCESSORS > 1 && !pool_start())
     {
         platform_log("platform_run_parallel: couldn't start the worker task, so jobs run on one core\n");
@@ -597,7 +597,7 @@ void setup()
     // 3D drawn into the display shares its work between the cores.
     display->backbuffer->run = &platform_run_parallel;
 #if HAS_TOUCH
-    // After the display, whose frame buffer needs the largest block of internal RAM there
+    // After the display, whose pixels need the largest block of internal RAM there
     // is, and before a CST816 has been left untouched long enough to fall asleep.
     touch_setup();
 #endif
