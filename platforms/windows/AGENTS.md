@@ -18,7 +18,9 @@ itself (`vswhere`, `vcvars64.bat`); `CC=cl` builds with MSVC's cl instead of cla
   debian's `~/vm` (the VM's `Z:`), never one another session may be using, and never
   `rsync --delete` into a folder you didn't create; build over ssh (`ssh -J debian.local
   <user>@192.168.122.60`, PowerShell, elevated) with `BUILD_DIR` on `C:`, a folder of your own
-  too: objects and PDBs are slow on the share.
+  too: objects and PDBs are slow on the share. Reach the VM from the Mac through that jump,
+  never from a shell on debian, which fails host key verification: a script that also needs
+  debian's `virsh` runs on the Mac and calls each over ssh.
 - A window can't be shown from the ssh session: run the app as a scheduled task on the desktop
   (`schtasks /create /f /it /tn <name> /tr "cmd /c <exe> > C:\build\run.log 2>&1" /sc once /st
   23:59`, then `/run`), read its log from that file, and delete the task after: the app outlives
