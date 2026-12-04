@@ -4191,14 +4191,18 @@ static bool sr_scissor_clip_line(sr_backbuffer_t* backbuffer, uint16_t checked, 
 // Clipping narrows the range of steps to those whose pixels are inside the scissor
 // (given per axis as [lo, hi]) instead of moving the end points, so the pixels that
 // remain are exactly the ones the unclipped line would have drawn.
+//
+// The major axis needs no division. The minor axis needs one at each side of its range
+// that cuts the line (n_end is n(d_major), where the line ends): a band cutting across a
+// line whose major axis is y needs none.
 // Returns false if no step is visible.
 static bool sr_line_clip_steps(
     int32_t major0, int32_t s_major, int32_t major_lo, int32_t major_hi,
     int32_t minor0, int32_t s_minor, int32_t minor_lo, int32_t minor_hi,
-    int32_t d_major, int64_t num, int64_t off, int64_t den,
+    int32_t d_major, int32_t n_end, int32_t num, int32_t off, int32_t den,
     int32_t* k0, int32_t* k1)
 {
-    assert(num > 0 && den > off);
+    assert(num > 0 && den > off && off >= 0 && n_end >= 0);
     assert(k0 != NULL);
     assert(k1 != NULL);
 
@@ -4211,19 +4215,31 @@ static bool sr_line_clip_steps(
     if (first > lo) { lo = first; }
     if (last < hi) { hi = last; }
 
-    // Minor axis: the pixel at step k is minor0 + s_minor * n(k), and n(k) never decreases.
+    // Minor axis: the pixel at step k is minor0 + s_minor * n(k), and n(k) never decreases
+    // from n(0) = 0 to n_end.
     int64_t n_lo = s_minor > 0 ? (int64_t)minor_lo - minor0 : (int64_t)minor0 - minor_hi;
     int64_t n_hi = s_minor > 0 ? (int64_t)minor_hi - minor0 : (int64_t)minor0 - minor_lo;
-    if (n_hi < 0) { return false; }
+    if (n_hi < 0 || n_lo > n_end) { return false; }
+
+    // The first k with n(k) >= n, for n in [1, n_end + 1], is a rounded-up division. A line
+    // that fits the screen divides in 32 bits, which the ESP32 does in hardware, where 64
+    // bits is a library call.
+    bool narrow = (int64_t)(n_end + 1) * den + num <= INT32_MAX;
     if (n_lo > 0)
     {
-        // The first k with n(k) >= n_lo.
-        first = (n_lo * den - off + num - 1) / num;
+        first = narrow
+            ? ((int32_t)n_lo * den - off + num - 1) / num
+            : (n_lo * den - off + num - 1) / num;
         if (first > lo) { lo = first; }
     }
-    // The last k with n(k) <= n_hi: one before the first k with n(k) >= n_hi + 1.
-    last = ((n_hi + 1) * den - off + num - 1) / num - 1;
-    if (last < hi) { hi = last; }
+    if (n_hi < n_end)
+    {
+        // The last k with n(k) <= n_hi: one before the first k with n(k) >= n_hi + 1.
+        last = (narrow
+            ? ((int32_t)(n_hi + 1) * den - off + num - 1) / num
+            : ((n_hi + 1) * den - off + num - 1) / num) - 1;
+        if (last < hi) { hi = last; }
+    }
 
     if (lo > hi) { return false; }
 
@@ -4258,8 +4274,8 @@ static void sr_draw_line_steps(sr_backbuffer_t* backbuffer, bool clip, int32_t x
     if (clip)
     {
         bool visible = x_major
-            ? sr_line_clip_steps(x0, sx, backbuffer->scissor_x0, backbuffer->scissor_x1, y0, sy, backbuffer->scissor_y0, backbuffer->scissor_y1, d_major, d_minor2, d_major, d_major2, &k0, &k1)
-            : sr_line_clip_steps(y0, sy, backbuffer->scissor_y0, backbuffer->scissor_y1, x0, sx, backbuffer->scissor_x0, backbuffer->scissor_x1, d_major, d_minor2, d_major, d_major2, &k0, &k1);
+            ? sr_line_clip_steps(x0, sx, backbuffer->scissor_x0, backbuffer->scissor_x1, y0, sy, backbuffer->scissor_y0, backbuffer->scissor_y1, d_major, d_minor, d_minor2, d_major, d_major2, &k0, &k1)
+            : sr_line_clip_steps(y0, sy, backbuffer->scissor_y0, backbuffer->scissor_y1, x0, sx, backbuffer->scissor_x0, backbuffer->scissor_x1, d_major, d_minor, d_minor2, d_major, d_major2, &k0, &k1);
         if (!visible) { return; }
     }
 
@@ -4268,8 +4284,18 @@ static void sr_draw_line_steps(sr_backbuffer_t* backbuffer, bool clip, int32_t x
     int32_t fraction = d_minor2 - d_major;
     if (k0 != 0)
     {
-        n0 = (int32_t)(((int64_t)k0 * d_minor2 + d_major) / d_major2);
-        fraction = (int32_t)((int64_t)(k0 + 1) * d_minor2 - d_major - (int64_t)n0 * d_major2);
+        if (d_major < (1 << 15))
+        {
+            // Shorter than 32768 pixels: (k0 + 1) * d_minor2 + d_major fits 32 bits, and the
+            // ESP32 divides those in hardware (see sr_line_clip_steps).
+            n0 = (k0 * d_minor2 + d_major) / d_major2;
+            fraction = (k0 + 1) * d_minor2 - d_major - n0 * d_major2;
+        }
+        else
+        {
+            n0 = (int32_t)(((int64_t)k0 * d_minor2 + d_major) / d_major2);
+            fraction = (int32_t)((int64_t)(k0 + 1) * d_minor2 - d_major - (int64_t)n0 * d_major2);
+        }
     }
 
     int32_t x = x0 + sx * (x_major ? k0 : n0);
@@ -4376,14 +4402,24 @@ static void sr_draw_aa_line_steps(sr_backbuffer_t* backbuffer, bool clip, int32_
 
     int32_t k0 = 0;
     int32_t k1 = d_major;
+    // Whether the scissor cuts the line on its minor axis, so each pixel needs checking.
+    bool clip_minor = false;
     if (clip)
     {
+        // The stepping stays on the line only while it is this short (see adjust above), so
+        // it ends d_minor pixels along the minor axis; longer lines have their end points
+        // clipped instead (see sr_draw_aa_line).
+        assert(d_major < SR_FIXED_1);
+
         // Each step also blends a neighbour pixel one minor-axis step further on, so a
         // step is needed when either pixel is inside the scissor: widen the minor range
         // by one pixel on the side the neighbours come from.
         int32_t lo = s_minor > 0 ? minor_lo - 1 : minor_lo;
         int32_t hi = s_minor > 0 ? minor_hi : minor_hi + 1;
-        if (!sr_line_clip_steps(major0, s_major, major_lo, major_hi, minor0, s_minor, lo, hi, d_major, adjust, 0, SR_FIXED_1, &k0, &k1)) { return; }
+        if (!sr_line_clip_steps(major0, s_major, major_lo, major_hi, minor0, s_minor, lo, hi, d_major, d_minor, adjust, 0, SR_FIXED_1, &k0, &k1)) { return; }
+
+        int32_t minor1 = minor0 + s_minor * d_minor;
+        clip_minor = minor0 < minor_lo || minor0 > minor_hi || minor1 < minor_lo || minor1 > minor_hi;
     }
 
     int32_t pixel = (int32_t)sizeof(sr_pixel_t) * sx;
@@ -4417,11 +4453,11 @@ static void sr_draw_aa_line_steps(sr_backbuffer_t* backbuffer, bool clip, int32_
     // outside the buffer too.
     int32_t offset = (int32_t)backbuffer->pitch * ((x_major ? minor : major) - band_first_row) + (int32_t)sizeof(sr_pixel_t) * (x_major ? major : minor);
 
-    if (!clip && d_major < SR_FIXED_1)
+    if (!clip_minor && d_major < SR_FIXED_1)
     {
-        // Unclipped and short enough for the stepping to stay between the end points (see
-        // adjust above): every pixel is inside the scissor, and only a neighbour past the
-        // scissor's far edge on the minor axis can be outside it.
+        // Not cut on the minor axis and short enough for the stepping to stay between the
+        // end points (see adjust above): every pixel from step k on is inside the scissor,
+        // and only a neighbour past the scissor's far edge on the minor axis can be outside it.
         int32_t minor_out = s_minor > 0 ? minor_hi + 1 : minor_lo - 1;
         uint8_t* buffer = base + offset;
         for (int32_t count = k1 - k; ; --count)
