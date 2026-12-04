@@ -277,13 +277,19 @@ static void set_suspended(bool hidden)
     return NSMakeSize(width * pixel_size / backing, height * pixel_size / backing);
 }
 
-// Sizes the window for the pixel size, keeping its top left corner where it is, within the
-// screen (which can leave it smaller, at a smaller scale).
+// Sizes the window for the pixel size, or the largest that fits on its screen
+// (desktop_window_size), keeping its top left corner where it is, within the screen.
 - (void)fitWindow
 {
     NSWindow* window = self.window;
+    NSScreen* screen = window.screen != nil ? window.screen : [NSScreen mainScreen];
+    const CGFloat backing = [self backingScale];
+    const NSSize frame = [window frameRectForContentRect:NSZeroRect].size;
+    const NSSize visible = screen.visibleFrame.size;
+    uint32_t content_width, content_height;
+    desktop_window_size(width, height, pixel_size, (uint32_t)((visible.width - frame.width) * backing), (uint32_t)((visible.height - frame.height) * backing), &content_width, &content_height);
     NSRect content = [window contentRectForFrameRect:window.frame];
-    const NSSize size = [self contentSize];
+    const NSSize size = NSMakeSize(content_width / backing, content_height / backing);
     content.origin.y += content.size.height - size.height;
     content.size = size;
     [window setFrame:[window constrainFrameRect:[window frameRectForContentRect:content] toScreen:window.screen] display:YES];

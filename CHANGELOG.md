@@ -158,6 +158,9 @@ to the pixels drawn is listed under Changed.
 
 ### Fixed
 
+- On macOS, a pixel size that doesn't fit the screen sizes the window for the largest that
+  does, as on Linux and Windows, rather than overflowing it.
+
 - On the ESP32 boards with a CST816 (the T-Display-S3-AMOLED's touch version), a tap that touches
   and lifts between two frames is no longer lost: it arrives as `APP_EVENT_TOUCH_DOWN` and
   `APP_EVENT_TOUCH_UP` in the same frame, where the controller reported it as a tap.
