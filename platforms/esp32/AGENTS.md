@@ -51,6 +51,10 @@ nearly fills the T-Display-S3-AMOLED's internal RAM (257,280 bytes, 13 KB left).
 banding frees doesn't speed the scanline loops: neither more hot code in IRAM nor the scene's
 data in internal RAM did.
 
+- The SPI driver allocates internal RAM on each segmented transfer (the Waveshare boards'
+  landscape): with none left, frames stop reaching the panel and nothing is printed. The
+  platform's allocator (`default_allocate`) leaves `INTERNAL_RAM_RESERVE` free; apps use it rather
+  than `malloc`.
 - Allocate anything sizeable through an allocator (PSRAM), never as static data: a perf build
   with 12 KB of static arrays, and one with a scene's 2.5 KB array, no longer booted.
 - `SR_HOT` code goes to IRAM (`SR_HOT_SECTION`), which comes out of the same block byte for

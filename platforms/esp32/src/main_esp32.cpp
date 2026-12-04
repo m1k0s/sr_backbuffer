@@ -222,11 +222,22 @@ const char* platform_clipboard_get(uint32_t* length)
     return NULL;
 }
 
-// The display's allocator unless the app gives one.
+// The internal RAM the app's allocations leave free for the drivers': the SPI driver allocates
+// some on each segmented transfer (the Waveshare boards' landscape), and with none left frames
+// stop reaching the panel, as they did once the full-screen 3D scene's blocks had taken it all.
+#define INTERNAL_RAM_RESERVE (16 * 1024)
+
+// The display's allocator unless the app gives one. Small blocks go to internal RAM, as malloc
+// gives them (CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL), while that leaves INTERNAL_RAM_RESERVE free:
+// the full-screen 3D scene ran 4% slower with its small blocks in PSRAM. The rest go to PSRAM.
 static void* default_allocate(sr_handle_t data, size_t size)
 {
     SR_UNUSED(data);
-    return malloc(size);
+    if (size <= CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL && heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL) >= size + INTERNAL_RAM_RESERVE)
+    {
+        return malloc(size);
+    }
+    return heap_caps_malloc_prefer(size, 2, MALLOC_CAP_SPIRAM, MALLOC_CAP_DEFAULT);
 }
 
 static void default_free(sr_handle_t data, void* p)

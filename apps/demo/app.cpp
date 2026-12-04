@@ -297,18 +297,6 @@ static sr_display_t* display = nullptr;
 static sr_backbuffer_t* bitmap = nullptr;
 static sr_backbuffer_t* pixmap = nullptr;
 
-static void* allocator_allocate(sr_handle_t data, size_t size)
-{
-    return malloc(size);
-}
-
-static void allocator_free(sr_handle_t data, void* ptr)
-{
-    return free(ptr);
-}
-
-static sr_allocator_t allocator = { { NULL }, &allocator_allocate, &allocator_free };
-
 enum button_state_t {
     button_state_none,
     button_state_pressed,
@@ -407,7 +395,6 @@ void app_configure(app_config_t* config)
     config->pixel_size = DISPLAY_PIXEL_SIZE;
     config->resize = DISPLAY_RESIZE ? APP_RESIZE_FOLLOW : APP_RESIZE_FIXED;
     config->vsync = DISPLAY_VSYNC != 0;
-    config->allocator = allocator;
 }
 
 void app_init(sr_display_t* app_display)
@@ -418,6 +405,8 @@ void app_init(sr_display_t* app_display)
 
     set_frame_scissor(backbuffer);
 
+    // The platform's allocator, which knows where its memory is best spent.
+    const sr_allocator_t allocator = backbuffer->allocator;
     bitmap = sr_bitmap_create(gear_width, gear_height, (uint8_t*)gear_bits, allocator, allocator);
     assert(bitmap != NULL);
 
