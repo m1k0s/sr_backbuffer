@@ -15,6 +15,14 @@ to the pixels drawn is listed under Changed.
   art, and the shields bitmaps whose bits wear away. The field is scaled to fill the screen's
   safe area, keeping its shape, on any board. Arrow keys and space, a board's two buttons or a
   touch screen play it.
+- `apps/alien_march_3d`: the same game in 3D, its rules shared with the 2D app through
+  `apps/alien_march/game.h`. Its figures are low-poly meshes of cones and boxes, flat lit and
+  made as it starts, and animate through key frames: the aliens move their limbs at each step
+  of the formation, and each shield's three chunks crumble in stages as their bits wear away.
+  The camera picks its pitch and distance to fit the field to any screen, panning with the
+  cannon where showing the whole width would make everything small, and the floor reaches past
+  the screen's edges so that the frame needs no clear. It runs at 32 fps and up on a Waveshare
+  S3 Touch AMOLED V2.
 - A banded display skips the bands whose calls are the same as the last frame's: it neither
   draws nor sends them, as the screen shows them already, so a UI that stands still costs only
   its recording. `sr_display_invalidate()` makes the next frame send every band, for a screen
