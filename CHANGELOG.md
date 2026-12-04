@@ -190,6 +190,10 @@ to the pixels drawn is listed under Changed.
 
 ### Fixed
 
+- A triangle list whose allocator has run out no longer asks it again for every triangle: once
+  a mesh's triangles or band entries fail to grow, the prepare of that mesh keeps what fits and
+  drops the rest without calling the allocator for more.
+
 - `nk_backbuffer_changed` no longer finds a change between identical frames with a tree tab
   open: Nuklear left the tab title's text background uninitialised (fixed in the vendored
   `nuklear.h`). Nothing drawn changes.

@@ -3747,9 +3747,11 @@ typedef struct
     uint8_t* data;                      // Batches, back to back: a sr_3d_triangle_list_batch_t, then its triangles.
     size_t size;                        // Bytes used.
     size_t capacity;                    // Bytes allocated.
+    size_t refused;                     // The fewest bytes data failed to grow to in this prepare, or 0: more aren't asked for again.
     sr_3d_triangle_list_entry_t* entries;     // With bands > 1, each triangle's bands, in order.
     size_t entry_count;
     size_t entry_capacity;              // In bytes.
+    size_t entries_refused;             // The fewest bytes entries failed to grow to in this prepare, or 0, as refused.
     uint32_t* band_start;               // band_count + 1 of them: where each band's triangles start in band_index.
     uint32_t* band_cursor;              // band_count of them, for filling band_index.
     uint32_t band_start_bands;          // How many bands band_start and band_cursor have room for.
@@ -3818,15 +3820,22 @@ static inline bool sr_3d_size_align(size_t n, size_t* result)
 #define SR_3D_TRIANGLE_LIST_TRIANGLE_BYTES(vertex_size) (sizeof(sr_fixed_t) * 3 * (size_t)(vertex_size))
 
 // block grown to hold needed bytes, keeping the used ones (or NULL, leaving block as it is,
-// if it can't be): doubling, from at least minimum bytes.
-static void* sr_3d_triangle_list_grow(sr_allocator_t allocator, void* block, size_t used, size_t* capacity, size_t needed, size_t minimum)
+// if it can't be): doubling, from at least minimum bytes. With refused, a block that has
+// failed to grow to as many bytes as needed isn't tried again, and a failure is noted
+// there: an allocator that has run out would otherwise be asked again for every triangle.
+static void* sr_3d_triangle_list_grow_once(sr_allocator_t allocator, void* block, size_t used, size_t* capacity, size_t needed, size_t minimum, size_t* refused)
 {
     if (needed <= *capacity) { return block; }
+    if (refused != NULL && *refused != 0 && needed >= *refused) { return NULL; }
     size_t grown = *capacity <= SIZE_MAX / 2 ? *capacity * 2 : needed;
     if (grown < needed) { grown = needed; }
     if (grown < minimum) { grown = minimum; }
     void* bigger = allocator.allocate(allocator.data, grown);
-    if (bigger == NULL) { return NULL; }
+    if (bigger == NULL)
+    {
+        if (refused != NULL) { *refused = needed; }
+        return NULL;
+    }
     if (block != NULL)
     {
         memcpy(bigger, block, used);
@@ -3834,6 +3843,12 @@ static void* sr_3d_triangle_list_grow(sr_allocator_t allocator, void* block, siz
     }
     *capacity = grown;
     return bigger;
+}
+
+// sr_3d_triangle_list_grow_once for a block grown once a frame at most, which tries every time.
+static void* sr_3d_triangle_list_grow(sr_allocator_t allocator, void* block, size_t used, size_t* capacity, size_t needed, size_t minimum)
+{
+    return sr_3d_triangle_list_grow_once(allocator, block, used, capacity, needed, minimum, NULL);
 }
 
 sr_3d_triangle_list_t* sr_3d_triangle_list_create(sr_allocator_t allocator, uint16_t bands)
@@ -3955,7 +3970,9 @@ static sr_3d_triangle_list_segment_t* sr_3d_triangle_list_add_segments(sr_3d_tri
     for (uint32_t i = 0; i < count; ++i)
     {
         first[i].size = 0;
+        first[i].refused = 0;
         first[i].entry_count = 0;
+        first[i].entries_refused = 0;
     }
     list->segment_count = needed;
     return first;
@@ -3968,7 +3985,7 @@ static uint8_t* sr_3d_triangle_list_reserve(const sr_3d_triangle_list_t* list, s
 {
     // The size is never past the most, so neither this nor the sum below can wrap.
     if (bytes > SR_3D_TRIANGLE_LIST_MOST_BYTES - segment->size) { return NULL; }
-    uint8_t* data = (uint8_t*)sr_3d_triangle_list_grow(list->allocator, segment->data, segment->size, &segment->capacity, segment->size + bytes, 4096);
+    uint8_t* data = (uint8_t*)sr_3d_triangle_list_grow_once(list->allocator, segment->data, segment->size, &segment->capacity, segment->size + bytes, 4096, &segment->refused);
     if (data == NULL) { return NULL; }
     segment->data = data;
     return segment->data + segment->size;
@@ -4025,8 +4042,8 @@ static bool sr_3d_triangle_list_add_bands(const sr_3d_triangle_list_t* list, sr_
     const size_t used = sizeof(sr_3d_triangle_list_entry_t) * segment->entry_count;
     size_t needed;
     if (!sr_3d_size_add(used, sizeof(sr_3d_triangle_list_entry_t), &needed)) { return false; }
-    sr_3d_triangle_list_entry_t* entries = (sr_3d_triangle_list_entry_t*)sr_3d_triangle_list_grow(list->allocator, segment->entries, used, &segment->entry_capacity, needed,
-        sizeof(sr_3d_triangle_list_entry_t) * 256);
+    sr_3d_triangle_list_entry_t* entries = (sr_3d_triangle_list_entry_t*)sr_3d_triangle_list_grow_once(list->allocator, segment->entries, used, &segment->entry_capacity, needed,
+        sizeof(sr_3d_triangle_list_entry_t) * 256, &segment->entries_refused);
     if (entries == NULL) { return false; }
     segment->entries = entries;
     sr_3d_triangle_list_entry_t* entry = &segment->entries[segment->entry_count++];
