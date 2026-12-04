@@ -33,4 +33,7 @@
 One line per result to `platform_log`. With `-DSR_3D_PROFILE=1` it also times each stage of
 `test_3d` and `test_3d_scene`; each stage's line is cumulative, so a stage's own cost is the
 difference from the line before. `-DSR_3D_PROFILE_COUNTERS=1` counts work but slows a frame,
-so time with `SR_3D_PROFILE` alone. On a banded display it runs only the Nuklear part.
+so time with `SR_3D_PROFILE` alone. On a banded display (every ESP32 board) a result is recording
+plus replaying into every band, sending nothing, with each part in brackets; only ops that present
+send to the panel. An op that draws a triangle list replays after each call (`perf_replay_each`):
+a frame can record a list only once.

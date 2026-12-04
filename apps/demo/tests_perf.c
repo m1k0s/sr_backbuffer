@@ -23,6 +23,11 @@
  * Every workload is generated from a fixed seed, so two builds draw exactly the same
  * shapes. Each benchmark draws its shapes over and over for PERF_TARGET_US, PERF_RUNS
  * times, and reports the best run's time per shape (per call, for the scenes).
+ *
+ * A banded display's backbuffer records what is drawn, and draws it a band at a time as the
+ * display presents it. There each benchmark's time is recording it and replaying it into every
+ * band, sending nothing, reported apart (perf_replay). Ops that present what they draw send it
+ * to the screen, as they do on any display.
  */
 
 #define PERF_SHAPES     64
@@ -39,6 +44,35 @@ static sr_backbuffer_t* perf_bitmap;
 static sr_backbuffer_t* perf_pixmap;
 static sr_fixed_t perf_sina;
 static sr_fixed_t perf_cosa;
+
+// How perf_run times an op on a banded display.
+typedef enum
+{
+    perf_replay_batch,      // What a batch of calls (its shapes) recorded is replayed after it.
+    perf_replay_each,       // After every call: for one that draws a triangle list, which a frame can record only once.
+    perf_replay_none,       // The op presents what it draws, sent to the screen.
+} perf_replay_t;
+static perf_replay_t perf_replay = perf_replay_batch;
+
+static void perf_send_nothing(sr_display_t* display, const sr_pixel_t* pixels, int32_t pitch, int16_t x, int16_t y, uint16_t w, uint16_t h)
+{
+    SR_UNUSED(display); SR_UNUSED(pixels); SR_UNUSED(pitch); SR_UNUSED(x); SR_UNUSED(y); SR_UNUSED(w); SR_UNUSED(h);
+}
+
+// On a banded display, draws what has been recorded into every band, changed or not, sending
+// nothing, and returns how long that took in microseconds. Elsewhere it does nothing.
+static uint32_t perf_replay_bands(void)
+{
+    if (!sr_backbuffer_is_recording(perf_display->backbuffer)) { return 0; }
+    const sr_display_send_t send = perf_display->send;
+    perf_display->send = &perf_send_nothing;
+    const uint32_t start = platform_micros();
+    sr_display_invalidate(perf_display);
+    sr_display_present(perf_display);
+    const uint32_t elapsed = platform_micros() - start;
+    perf_display->send = send;
+    return elapsed;
+}
 
 // The workload: one of these is filled in per benchmark.
 static int16_t perf_rect[PERF_SHAPES][4];                    // x, y, w, h (or cx, cy, r for arcs)
@@ -158,10 +192,24 @@ static void perf_raster_triangle(const sr_backbuffer_t* backbuffer, uint16_t n, 
 static uint32_t perf_pass;
 
 // Shows progress on the screen, untimed: the frame the last op drew, with the pass and the
-// result's name in its top left corner, presented and sent before the next op is timed.
-static void perf_show(sr_backbuffer_t* backbuffer, const char* name)
+// result's name in its top left corner, presented and sent before the next op is timed. A
+// banded display keeps no frame, so there the op draws once more on black, unless it presents
+// what it draws itself.
+static void perf_show(sr_backbuffer_t* backbuffer, const char* name, perf_op_t op)
 {
     sr_display_wait(perf_display);
+    if (sr_backbuffer_is_recording(backbuffer))
+    {
+        const int16_t x0 = backbuffer->scissor_x0;
+        const int16_t y0 = backbuffer->scissor_y0;
+        const int16_t x1 = backbuffer->scissor_x1;
+        const int16_t y1 = backbuffer->scissor_y1;
+        sr_scissor_reset(backbuffer);
+        sr_clear(backbuffer, SR_PIXEL_BLACK);
+        sr_scissor(backbuffer, x0, y0, (int16_t)(x1 - x0 + 1), (int16_t)(y1 - y0 + 1));
+        if (perf_replay != perf_replay_none) { op(backbuffer, 0); }
+        sr_display_invalidate(perf_display);
+    }
     char text[96];
     snprintf(text, sizeof(text), "pass %d: %s", (int)perf_pass, name);
     const sr_font_t* font = proggy_clean_8pt_7b();
@@ -177,31 +225,68 @@ static void perf_show(sr_backbuffer_t* backbuffer, const char* name)
 }
 
 // Logs the best time per call (per shape) of op and returns it, in nanoseconds, then shows
-// the name on the screen (perf_show).
+// the name on the screen (perf_show). On a banded display, unless the op presents what it draws
+// (perf_replay_none), the time is recording and replaying what was recorded (perf_replay_bands),
+// and the line gives each part if anything was recorded.
 static uint64_t perf_run(sr_backbuffer_t* backbuffer, const char* name, perf_op_t op, uint16_t shapes)
 {
+    const bool replay = sr_backbuffer_is_recording(backbuffer) && perf_replay != perf_replay_none;
+    bool replayed = false;
     uint64_t best_ns = UINT64_MAX;
+    uint64_t best_replay_ns = 0;
     for (int32_t run = 0; run < PERF_RUNS; ++run)
     {
         uint32_t ops = 0;
+        uint32_t replay_us = 0;
         uint32_t start = platform_micros();
         uint32_t elapsed;
         do
         {
+            // Calls that record nothing, such as a 3D prepare alone, have nothing to replay.
+            uint32_t version = backbuffer->version;
             for (uint32_t i = 0; i < shapes; ++i)
             {
                 op(backbuffer, i);
+                if (replay && backbuffer->version != version && (perf_replay == perf_replay_each || i + 1 == shapes))
+                {
+                    replay_us += perf_replay_bands();
+                    replayed = true;
+                    version = backbuffer->version;
+                }
             }
             ops += shapes;
             elapsed = platform_micros() - start;
         } while (elapsed < PERF_TARGET_US);
 
         uint64_t ns = (uint64_t)elapsed * 1000u / ops;
-        if (ns < best_ns) { best_ns = ns; }
+        if (ns < best_ns)
+        {
+            best_ns = ns;
+            best_replay_ns = (uint64_t)replay_us * 1000u / ops;
+        }
     }
-    perf_log("perf: %-24s %8d.%02d us\n", name, (int)(best_ns / 1000u), (int)(best_ns % 1000u / 10u));
-    perf_show(backbuffer, name);
+    if (replayed)
+    {
+        const uint64_t record_ns = best_ns - best_replay_ns;
+        perf_log("perf: %-24s %8d.%02d us (record %d.%02d, replay %d.%02d)\n", name, (int)(best_ns / 1000u), (int)(best_ns % 1000u / 10u),
+            (int)(record_ns / 1000u), (int)(record_ns % 1000u / 10u), (int)(best_replay_ns / 1000u), (int)(best_replay_ns % 1000u / 10u));
+    }
+    else
+    {
+        perf_log("perf: %-24s %8d.%02d us\n", name, (int)(best_ns / 1000u), (int)(best_ns % 1000u / 10u));
+    }
+    perf_show(backbuffer, name, op);
     return best_ns;
+}
+
+// perf_run for an op that presents what it draws, sent to the screen.
+static uint64_t perf_run_presented(sr_backbuffer_t* backbuffer, const char* name, perf_op_t op, uint16_t shapes)
+{
+    const perf_replay_t replay = perf_replay;
+    perf_replay = perf_replay_none;
+    const uint64_t ns = perf_run(backbuffer, name, op, shapes);
+    perf_replay = replay;
+    return ns;
 }
 
 // Workloads.
@@ -750,6 +835,7 @@ static void perf_3d_breakdown(sr_backbuffer_t* backbuffer, const char* name, voi
     sr_3d_profile_written = 0;
     sr_3d_profile_stage = sr_3d_profile_depth;
     op(backbuffer, 0);
+    perf_replay_bands();
     sr_3d_profile_stage = sr_3d_profile_full;
     perf_log("perf: %s written: %d pixels (passed depth, or had no depth test)\n", name, (int)sr_3d_profile_written);
 #endif
@@ -757,6 +843,7 @@ static void perf_3d_breakdown(sr_backbuffer_t* backbuffer, const char* name, voi
 #if SR_3D_PROFILE_COUNTERS
     sr_3d_profile_counters_reset();
     op(backbuffer, 0);
+    perf_replay_bands();
     const sr_3d_profile_counters_t* c = &sr_3d_profile_counters;
     perf_log("perf: %s counts: %d meshes (%d culled by their boxes, %d in view), %d triangles (%d facing, %d clipped, %d flat; %d drawn small, %d big), %d vertices (%d lit, %d specular)\n",
         name, (int)c->meshes, (int)c->meshes_culled, (int)c->meshes_in_view, (int)c->triangles, (int)c->facing, (int)c->clipped, (int)c->flat_triangles, (int)c->small_triangles, (int)c->big_triangles,
@@ -858,18 +945,6 @@ static void perf_op_frame_3d_scene(sr_backbuffer_t* backbuffer, uint16_t i)
     sr_display_present(perf_display);
 }
 
-// A presented frame of test_3d_scene drawn as the app draws it (two bands per thread, on all
-// threads), which a banded display times too: it draws what was recorded as it presents it.
-static void perf_3d_scene_frames(sr_backbuffer_t* backbuffer)
-{
-    perf_bands = (uint16_t)(platform_thread_count() * 2);
-    perf_run_parallel = &platform_run_parallel;
-    perf_run(backbuffer, "frame test_3d_scene, presented, on all threads", &perf_op_frame_3d_scene, 1);
-    sr_display_wait(perf_display);
-    perf_bands = 1;
-    perf_run_parallel = &sr_run_serial;
-}
-
 // test_3d_scene drawn in bands on all the platform's threads, with a few band counts, then
 // its prepare with the app's bands (two per thread) and a presented frame of it drawn as the
 // app draws it.
@@ -887,8 +962,11 @@ static void perf_3d_scene_threads(sr_backbuffer_t* backbuffer)
     }
     perf_bands = (uint16_t)(threads * 2);
     perf_run(backbuffer, "scene test_3d_scene prepare, on all threads", &perf_op_3d_scene_prepare_banded, 1);
-    perf_run(backbuffer, "sr_display_present + 3d scene prepare, on all threads", &perf_op_present_overlapped_threads, 1);
-    perf_3d_scene_frames(backbuffer);
+    perf_run_presented(backbuffer, "sr_display_present + 3d scene prepare, on all threads", &perf_op_present_overlapped_threads, 1);
+    perf_run_presented(backbuffer, "frame test_3d_scene, presented, on all threads", &perf_op_frame_3d_scene, 1);
+    sr_display_wait(perf_display);
+    perf_bands = 1;
+    perf_run_parallel = &sr_run_serial;
 }
 
 // Many instances, most of them out of view: PERF_CRATES x PERF_CRATES cubes on a grid around
@@ -991,6 +1069,7 @@ static void perf_teapot(sr_backbuffer_t* backbuffer)
     const uint32_t threads = platform_thread_count();
     static const uint16_t per_thread[] = { 1, 2, 4, 8 };
     char name[80];
+    perf_replay = perf_replay_each;
     for (int32_t half = 1; half >= 0; --half)
     {
         perf_teapot_half = half != 0;
@@ -1016,11 +1095,12 @@ static void perf_teapot(sr_backbuffer_t* backbuffer)
         snprintf(name, sizeof(name), "scene test_3d_teapot %s prepare, on all threads", size);
         perf_run(backbuffer, name, &perf_op_teapot_prepare, PERF_TEAPOT_POSES);
         snprintf(name, sizeof(name), "frame test_3d_teapot %s, presented, on all threads", size);
-        perf_run(backbuffer, name, &perf_op_frame_teapot, PERF_TEAPOT_POSES);
+        perf_run_presented(backbuffer, name, &perf_op_frame_teapot, PERF_TEAPOT_POSES);
         sr_display_wait(perf_display);
     }
     perf_teapot_bands = 1;
     perf_teapot_run = &sr_run_serial;
+    perf_replay = perf_replay_batch;
 }
 
 // test_3d_shading: all three teapots, then each alone (centred, on the same geometry), so
@@ -1069,6 +1149,7 @@ static void perf_shading(sr_backbuffer_t* backbuffer)
     char name[80];
     perf_shading_bands = 1;
     perf_shading_run = &sr_run_serial;
+    perf_replay = perf_replay_each;
     for (size_t k = 0; k < sizeof(sets) / sizeof(sets[0]); ++k)
     {
         perf_shading_teapots = sets[k].teapots;
@@ -1086,10 +1167,11 @@ static void perf_shading(sr_backbuffer_t* backbuffer)
     perf_shading_bands = (uint16_t)(platform_thread_count() * 2);
     perf_run(backbuffer, "scene test_3d_shading all, on all threads", &perf_op_shading, PERF_SHADING_ANGLES);
     perf_run(backbuffer, "scene test_3d_shading all prepare, on all threads", &perf_op_shading_prepare, PERF_SHADING_ANGLES);
-    perf_run(backbuffer, "frame test_3d_shading all, presented, on all threads", &perf_op_frame_shading, PERF_SHADING_ANGLES);
+    perf_run_presented(backbuffer, "frame test_3d_shading all, presented, on all threads", &perf_op_frame_shading, PERF_SHADING_ANGLES);
     sr_display_wait(perf_display);
     perf_shading_bands = 1;
     perf_shading_run = &sr_run_serial;
+    perf_replay = perf_replay_batch;
 }
 
 // Nuklear: the demo (the examples demo.c is built with on this platform) in the app's colours,
@@ -1133,7 +1215,7 @@ static void perf_op_nuklear_strokes(sr_backbuffer_t* backbuffer, uint16_t i)
 }
 
 // The same, recorded into a banded display's backbuffer and presented: recorded, then
-// replayed a band at a time (perf_banded's send does nothing, so nothing waits on a panel).
+// replayed a band at a time and sent (perf_banded's own, made for the purpose, sends nothing).
 // Every band, as though each had changed: each frame is the same as the last, which would
 // otherwise draw none.
 static void perf_op_banded_present(sr_backbuffer_t* backbuffer, uint16_t i)
@@ -1165,11 +1247,6 @@ static void perf_op_nuklear_strokes_banded(sr_backbuffer_t* backbuffer, uint16_t
 {
     perf_op_nuklear_strokes(perf_banded->backbuffer, i);
     perf_op_banded_present(backbuffer, i);
-}
-
-static void perf_send_nothing(sr_display_t* display, const sr_pixel_t* pixels, int32_t pitch, int16_t x, int16_t y, uint16_t w, uint16_t h)
-{
-    SR_UNUSED(display); SR_UNUSED(pixels); SR_UNUSED(pitch); SR_UNUSED(x); SR_UNUSED(y); SR_UNUSED(w); SR_UNUSED(h);
 }
 
 // Logs what a frame of the demo asks the renderer to draw: commands by kind, how many have
@@ -1247,11 +1324,11 @@ static void perf_nuklear_counts(void)
     nk_clear(perf_nuklear);
 }
 
-// On a whole-frame display: the demo and test_nuklear_strokes drawn straight into the
-// backbuffer, then into a banded display of the same size made for the purpose (bands of
-// PERF_NUKLEAR_BAND_ROWS rows, its band pixmaps from the display's general allocator, so in
-// PSRAM on the ESP32, unlike a real banded display's). On a banded display (backbuffer
-// recording): the demo recorded and presented on it, sent to the panel.
+// The demo and test_nuklear_strokes drawn into the backbuffer (on a banded display, recorded and
+// replayed), then presented on a banded display: on a whole-frame display, one of the same size
+// made for the purpose (bands of PERF_NUKLEAR_BAND_ROWS rows, its band pixmaps from the display's
+// general allocator, so in PSRAM on the ESP32, unlike a real banded display's), sending nothing;
+// on a banded display, itself, sent to the screen.
 #define PERF_NUKLEAR_BAND_ROWS 64
 
 static void perf_nuklear_suite(sr_backbuffer_t* backbuffer)
@@ -1284,20 +1361,19 @@ static void perf_nuklear_suite(sr_backbuffer_t* backbuffer)
     perf_log("perf: nuklear renderer %d, blend %d\n", (int)NK_BACKBUFFER_RENDERER, (int)NK_BACKBUFFER_BLEND);
     perf_nuklear_counts();
     perf_run(backbuffer, "nuklear demo build", &perf_op_nuklear_build, 1);
+    perf_run(backbuffer, "nuklear demo", &perf_op_nuklear, 1);
+    perf_run(backbuffer, "scene test_nuklear_strokes", &perf_op_nuklear_strokes, 1);
 
     if (sr_backbuffer_is_recording(backbuffer))
     {
         perf_banded = perf_display;
-        perf_run(backbuffer, "sr_display_present banded, nothing drawn", &perf_op_banded_present, 1);
-        perf_run(backbuffer, "nuklear demo, banded, presented", &perf_op_nuklear_banded, 1);
-        perf_run(backbuffer, "nuklear demo, banded, presented, unchanged", &perf_op_nuklear_banded_unchanged, 1);
-        perf_run(backbuffer, "test_nuklear_strokes, banded, presented", &perf_op_nuklear_strokes_banded, 1);
+        perf_run_presented(backbuffer, "sr_display_present banded, nothing drawn", &perf_op_banded_present, 1);
+        perf_run_presented(backbuffer, "nuklear demo, banded, presented", &perf_op_nuklear_banded, 1);
+        perf_run_presented(backbuffer, "nuklear demo, banded, presented, unchanged", &perf_op_nuklear_banded_unchanged, 1);
+        perf_run_presented(backbuffer, "test_nuklear_strokes, banded, presented", &perf_op_nuklear_strokes_banded, 1);
         perf_banded = NULL;
         return;
     }
-
-    perf_run(backbuffer, "nuklear demo", &perf_op_nuklear, 1);
-    perf_run(backbuffer, "scene test_nuklear_strokes", &perf_op_nuklear_strokes, 1);
 
     perf_banded = sr_display_create(backbuffer->width, backbuffer->height, PERF_NUKLEAR_BAND_ROWS, perf_display->allocator, NULL, &perf_send_nothing, NULL, perf_display->allocator);
     if (perf_banded == NULL)
@@ -1309,13 +1385,13 @@ static void perf_nuklear_suite(sr_backbuffer_t* backbuffer)
         (int16_t)(backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1), (int16_t)(backbuffer->scissor_y1 - backbuffer->scissor_y0 + 1));
     char name[80];
     snprintf(name, sizeof(name), "sr_display_present %d-row bands, nothing drawn", PERF_NUKLEAR_BAND_ROWS);
-    perf_run(backbuffer, name, &perf_op_banded_present, 1);
+    perf_run_presented(backbuffer, name, &perf_op_banded_present, 1);
     snprintf(name, sizeof(name), "nuklear demo, %d-row bands", PERF_NUKLEAR_BAND_ROWS);
-    perf_run(backbuffer, name, &perf_op_nuklear_banded, 1);
+    perf_run_presented(backbuffer, name, &perf_op_nuklear_banded, 1);
     snprintf(name, sizeof(name), "nuklear demo, %d-row bands, unchanged", PERF_NUKLEAR_BAND_ROWS);
-    perf_run(backbuffer, name, &perf_op_nuklear_banded_unchanged, 1);
+    perf_run_presented(backbuffer, name, &perf_op_nuklear_banded_unchanged, 1);
     snprintf(name, sizeof(name), "test_nuklear_strokes, %d-row bands", PERF_NUKLEAR_BAND_ROWS);
-    perf_run(backbuffer, name, &perf_op_nuklear_strokes_banded, 1);
+    perf_run_presented(backbuffer, name, &perf_op_nuklear_strokes_banded, 1);
     sr_display_destroy(perf_banded);
     perf_banded = NULL;
 }
@@ -1329,19 +1405,6 @@ void test_perf(sr_display_t* display, sr_backbuffer_t* bitmap, sr_backbuffer_t* 
     sr_backbuffer_t* backbuffer = display->backbuffer;
     perf_display = display;
     ++perf_pass;
-    if (sr_backbuffer_is_recording(backbuffer))
-    {
-        // A banded display records what is drawn and draws it when it presents it, so the
-        // ops below would time recording. Only those that present what they draw run: a frame
-        // of test_3d_scene and the Nuklear ops.
-        perf_log("perf: begin %dx%d banded, %d-row bands: 3D scene frame and Nuklear only\n", (int)backbuffer->width, (int)backbuffer->height, (int)display->band_rows);
-        sr_maths_trig(SR_INT32_TO_FIXED(30), &perf_sina, &perf_cosa);
-        perf_3d_scene_frames(backbuffer);
-        perf_nuklear_suite(backbuffer);
-        perf_log_memory();
-        perf_log("perf: end\n");
-        return;
-    }
     perf_bitmap = bitmap;
     perf_pixmap = pixmap;
     sr_maths_trig(SR_INT32_TO_FIXED(30), &perf_sina, &perf_cosa);
@@ -1350,8 +1413,10 @@ void test_perf(sr_display_t* display, sr_backbuffer_t* bitmap, sr_backbuffer_t* 
     sr_scissor_reset(bitmap);
     sr_scissor_reset(pixmap);
 
-    perf_log("perf: begin %dx%d scissor %d,%d-%d,%d triangle rasterizer %s\n",
-        (int)backbuffer->width, (int)backbuffer->height,
+    char frame[32] = "whole frame";
+    if (display->band_rows != 0) { snprintf(frame, sizeof(frame), "%d-row bands", (int)display->band_rows); }
+    perf_log("perf: begin %dx%d %s, scissor %d,%d-%d,%d triangle rasterizer %s\n",
+        (int)backbuffer->width, (int)backbuffer->height, frame,
         (int)backbuffer->scissor_x0, (int)backbuffer->scissor_y0, (int)backbuffer->scissor_x1, (int)backbuffer->scissor_y1,
 #ifdef SR_TRIANGLE_RASTERIZER
         SR_TRIANGLE_RASTERIZER == 0 ? "edges" : SR_TRIANGLE_RASTERIZER == 1 ? "plane" : "polygon"
@@ -1453,9 +1518,9 @@ void test_perf(sr_display_t* display, sr_backbuffer_t* bitmap, sr_backbuffer_t* 
     perf_3d_breakdown(backbuffer, "3d scene", &perf_op_3d_scene);
     perf_crates_suite(backbuffer);
     perf_run(backbuffer, "frame (all scenes)", &perf_op_frame, 1);
-    perf_run(backbuffer, "sr_display_present", &perf_op_present, 1);
-    perf_run(backbuffer, "sr_display_present + 3d scene prepare", &perf_op_present_overlapped, 1);
-    perf_run(backbuffer, "frame test_3d_scene, presented", &perf_op_frame_3d_scene, 1);
+    perf_run_presented(backbuffer, "sr_display_present", &perf_op_present, 1);
+    perf_run_presented(backbuffer, "sr_display_present + 3d scene prepare", &perf_op_present_overlapped, 1);
+    perf_run_presented(backbuffer, "frame test_3d_scene, presented", &perf_op_frame_3d_scene, 1);
     sr_display_wait(perf_display);
     perf_3d_scene_threads(backbuffer);
     perf_teapot(backbuffer);

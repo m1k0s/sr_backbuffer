@@ -1058,10 +1058,15 @@ int main(int argc, char** argv)
     }
     test_nuklear_teardown();
 
-    // The perf suite, for coverage alone: what it draws isn't checked.
+    // The perf suite, for coverage alone: what it draws isn't checked. Then on a banded display,
+    // as the ESP32's are, in the app's scissor.
     if (coverage)
     {
         test_perf(display, bitmap, pixmap);
+        sr_display_t* banded = sr_display_create(536, 240, 64, a, NULL, &send, NULL, a);
+        sr_scissor(banded->backbuffer, app_scissor[0], app_scissor[1], app_scissor[2], app_scissor[3]);
+        test_perf(banded, bitmap, pixmap);
+        sr_display_destroy(banded);
     }
 
     if (print_hashes)

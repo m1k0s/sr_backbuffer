@@ -101,6 +101,8 @@ to the pixels drawn is listed under Changed.
   scene runs at 113 fps rather than 85, the Nuklear demo alone at 412 rather than 125 while only
   its frame rate changes, and the full-screen 3D scene at 28 rather than 30. `-DLCD_BAND_ROWS=0`
   gives a whole frame again.
+- The perf suite runs whole on a banded display, as every ESP32 board's is: each result is
+  recording and replaying into every band, sending nothing, with each part in brackets.
 - The Noto fonts come in sizes whose strokes all have one width: Sans and Sans Mono at 8pt (1
   pixel) and 13pt (2 pixels), Serif at 7pt (1 pixel) and 12pt (2 pixels), all made by
   `tools/fonts/make_fonts.py` from today's Noto. They replace Sans 9pt, Sans Mono 9pt and 12pt
