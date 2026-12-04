@@ -102,6 +102,19 @@ where `--compare` shows it. A failure on Windows alone means cl or clang-cl comp
 differently (a conversion, a shift, an intrinsic): build the app there with the same
 configuration's defines and compare by eye.
 
+### Memory errors and undefined behaviour
+
+```bash
+tools/check/regression.sh --sanitize [configuration ...]
+```
+
+runs the same check built with AddressSanitizer and UndefinedBehaviorSanitizer (macOS and
+Linux, into `build/sanitize`), and fails at the first error with its stack: a stale pointer or
+an overrun that happens to draw the right pixels still fails. Run it after changing how the
+library allocates or frees, or what a failed allocation leaves behind; the CI's Linux job runs
+it. Undefined behaviour already filed as an issue is suppressed in `ubsan.supp` until it is
+fixed.
+
 ## Adding a scene
 
 A new scene goes into `scene_list` in `check.cpp` as well as into the app, then:

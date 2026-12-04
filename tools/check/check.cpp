@@ -29,6 +29,7 @@
 #include "font8x8_basic.h"
 #include "minogram_6x10.h"
 #include "cube.h"
+#include "utah_teapot.h"
 #include "noto_sans_regular_8pt_7b.h"
 #include "noto_sans_regular_13pt_7b.h"
 #include "noto_serif_regular_12pt_7b.h"
@@ -377,19 +378,25 @@ static uint64_t present(sr_display_t* display, uint32_t setting, uint32_t scene)
     return check.frame_hash;
 }
 
-// An allocator that fails its countdown'th allocation (0: the first) and no other, and counts
-// the blocks it has handed out and not had back. Atomic: meshes are prepared on threads.
+// An allocator that fails its countdown'th allocation (0: the first) and no other, or with
+// exhausted every one from then on, as a heap that has run out; it counts the blocks it has
+// handed out and not had back, and the allocations it refused. Atomic: meshes are prepared on
+// threads.
 static struct
 {
     std::atomic<int32_t> countdown;
     std::atomic<int32_t> live;
+    std::atomic<bool> exhausted;
+    std::atomic<int32_t> refused;
 } failing;
 
 static void* failing_allocate(sr_handle_t data, size_t size)
 {
     SR_UNUSED(data);
-    if (failing.countdown.fetch_sub(1) == 0)
+    const int32_t left = failing.countdown.fetch_sub(1);
+    if (left == 0 || (left < 0 && failing.exhausted))
     {
+        ++failing.refused;
         return NULL;
     }
     ++failing.live;
@@ -912,6 +919,70 @@ static void library_checks(void)
         if (failing.live != 0) { fail("sr_3d_prepare_meshes", allocation); }
         if (!failed) { break; }
     }
+
+    // A list running out, as a heap does: every allocation fails from the allocation'th on,
+    // with two teapots big enough that the list's blocks grow while they are prepared, each
+    // split across the threads. The prepare draws what fits without asking the allocator
+    // again for every triangle, and the next frame, with memory again, draws what a new list
+    // does: nothing a failed grow left behind is used.
+    sr_3d_mesh_instance_t teapots[2];
+    for (int32_t i = 0; i < 2; ++i)
+    {
+        teapots[i].mesh = utah_teapot_mesh();
+        memset(&teapots[i].pose, 0, sizeof(teapots[i].pose));
+        sr_3d_placement_t place = { { SR_INT32_TO_FIXED(i * 2 - 1) * 6 / 5, -SR_FIXED_1 * 4 / 5, 0 }, { 0, 0, 0, 0 }, { SR_FIXED_1 / 2, SR_FIXED_1 / 2, SR_FIXED_1 / 2 } };
+        sr_3d_quaternion_rotation(&place.rotation, SR_INT32_TO_FIXED(40 + 50 * i), 0, SR_FIXED_1, 0);
+        sr_3d_transform_from_placement(&teapots[i].model, &place);
+    }
+    const size_t target_bytes = (size_t)target->pitch * target->height;
+    uint8_t* expected = (uint8_t*)malloc(target_bytes);
+    auto draw_teapots = [&](sr_3d_triangle_list_t* list)
+    {
+        sr_clear(target, SR_PIXEL_BLACK);
+        sr_3d_z_buffer_clear(z_buffer);
+        sr_3d_prepare_meshes(list, target, z_buffer, &camera, &light, teapots, 2);
+        sr_3d_draw_triangle_list(list, target);
+    };
+    failing.countdown = INT32_MAX;
+    failing.exhausted = false;
+    failing.live = 0;
+    sr_3d_triangle_list_t* reference = sr_3d_triangle_list_create(f, 2);
+    draw_teapots(reference);
+    sr_3d_triangle_list_destroy(reference);
+    memcpy(expected, target->buffer, target_bytes);
+    // What a prepare and draw may ask for after a refusal: the bands' rows, the segments, the
+    // jobs, and once for each block of each segment (a teapot's parts each take one).
+    const int32_t most_refused = 3 + 5 * 2 * SR_3D_SPLIT_PARTS;
+    for (int32_t allocation = 0;; ++allocation)
+    {
+        failing.countdown = INT32_MAX;
+        failing.exhausted = false;
+        failing.live = 0;
+        sr_3d_triangle_list_t* list = sr_3d_triangle_list_create(f, 2);
+        failing.countdown = allocation;
+        failing.exhausted = true;
+        failing.refused = 0;
+        draw_teapots(list);
+        const bool failed = allocation_failed();
+        const int32_t refused = failing.refused;
+        failing.countdown = INT32_MAX;
+        failing.exhausted = false;
+        if (refused > most_refused)
+        {
+            fprintf(stderr, "sr_3d_prepare_meshes, out of memory from allocation %d: %d allocations refused, more than the %d a frame can ask for\n", (int)allocation, (int)refused, (int)most_refused);
+            check.failed = true;
+        }
+        draw_teapots(list);
+        if (memcmp(target->buffer, expected, target_bytes) != 0)
+        {
+            fprintf(stderr, "sr_3d_prepare_meshes, out of memory from allocation %d: the next frame draws other pixels than a new list\n", (int)allocation);
+            check.failed = true;
+        }
+        sr_3d_triangle_list_destroy(list);
+        if (failing.live != 0) { fail("sr_3d_prepare_meshes, out of memory", allocation); }
+        if (!failed) { break; }
+    }
+    free(expected);
     sr_3d_z_buffer_destroy(z_buffer);
     sr_backbuffer_destroy(target);
 }

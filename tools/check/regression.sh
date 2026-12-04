@@ -7,6 +7,7 @@
 #   tools/check/regression.sh --update [configuration ...]    rewrites the golden files
 #   tools/check/regression.sh --compare [REV] [configuration ...]
 #   tools/check/regression.sh --counters [scene ...]          what sr_3d.h counts, per scene
+#   tools/check/regression.sh --sanitize [configuration ...]  the check, under ASan and UBSan
 #
 # All configurations by default (configurations.txt). After an intended change, --update and
 # commit the golden files' diff with it. --compare shows what changed against REV, by default
@@ -20,6 +21,10 @@
 # and prints, a line per setting and scene that draws meshes, its frames and sr_3d.h's profile
 # counters summed over them (clip_left to clip_near: the triangles each plane cut). Built with CC and CXX (cc and c++ by
 # default) at -O2 without fused multiply-adds, so that every compiler draws the same pixels.
+# --sanitize builds into build/sanitize with AddressSanitizer and UndefinedBehaviorSanitizer,
+# stopping at the first error: a stale pointer, an overrun or a leak (where the platform finds
+# leaks) fails it even when the pixels come out the same. ubsan.supp lists the undefined
+# behaviour known and filed.
 set -e
 . "$(dirname "$0")/common.sh"
 build=$here/build/regression
@@ -41,6 +46,15 @@ rev=
 why=
 case $1 in
     --update) mode=update; shift ;;
+    --sanitize)
+        shift
+        build=$here/build/sanitize
+        # GCC's -Wstringop-overflow misfires on ASan's instrumentation (in Nuklear's charts);
+        # clang has no such warning, so it's told to ignore the name.
+        flags="$flags -fsanitize=address,undefined -fno-omit-frame-pointer -Wno-unknown-warning-option -Wno-stringop-overflow"
+        # Recoverable checks, so that the suppressions apply, halting at the first other one.
+        export UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1:suppressions=$here/ubsan.supp"
+        ;;
     --compare)
         mode=compare
         shift

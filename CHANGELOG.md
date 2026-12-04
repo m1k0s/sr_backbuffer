@@ -111,6 +111,10 @@ to the pixels drawn is listed under Changed.
   `sr_display_t::pixel_allocator` is the allocator a display's pixels come from, whole-frame or
   banded. Every platform's default allocator and the ESP32's DMA one give their usage, and the
   perf suite and the ESP32's `-DREPORT_MEMORY=1` print it.
+- `tools/check/regression.sh --sanitize` runs the regression check built with AddressSanitizer
+  and UndefinedBehaviorSanitizer (macOS and Linux; the CI's Linux job runs it), and the check
+  covers a triangle list running out of memory: every allocation failing from one on, then the
+  next frame drawing what a new list does.
 
 ### Changed
 
