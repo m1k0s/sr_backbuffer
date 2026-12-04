@@ -2,8 +2,8 @@
 // gives them on the POSIX desktops: the clock (platform_millis, platform_micros,
 // platform_micros64), on the performance counter, and the thread pool (platform_thread_count,
 // platform_run_parallel, platform_stack), a worker per logical processor after the first,
-// started on first use, and the memory (platform_memory). main_windows.c provides the rest of
-// platform.h.
+// started on first use, and the memory (platform_memory); and the default allocator
+// (desktop_allocator). main_windows.c provides the rest of platform.h.
 //
 // Each worker waits on start, takes job indices from next until none are left, then releases
 // done. The semaphores order the job's fields before the workers read them and the workers'
@@ -13,7 +13,10 @@
 #include <windows.h>
 #include <psapi.h>
 #include <assert.h>
+#include <malloc.h>
+#include <stdlib.h>
 #include "platform.h"
+#include "platform_desktop.h"
 
 // The performance counter's ticks per second, read once (it is fixed at boot).
 static uint64_t counter_frequency(void)
@@ -130,6 +133,54 @@ bool platform_stack(uint32_t thread, platform_stack_t* stack)
     SR_UNUSED(thread);
     SR_UNUSED(stack);
     return false;
+}
+
+// The default allocator's blocks, in bytes, as malloc sizes them (_msize): those not yet freed
+// and the most there have been. Interlocked: the pool's workers allocate too.
+static volatile LONG64 allocator_used;
+static volatile LONG64 allocator_peak;
+
+static void* allocator_allocate(sr_handle_t data, size_t size)
+{
+    SR_UNUSED(data);
+    void* block = malloc(size);
+    if (block != NULL)
+    {
+        const LONG64 bytes = (LONG64)_msize(block);
+        const LONG64 used = InterlockedExchangeAdd64(&allocator_used, bytes) + bytes;
+        LONG64 peak = allocator_peak;
+        while (used > peak)
+        {
+            const LONG64 seen = InterlockedCompareExchange64(&allocator_peak, used, peak);
+            if (seen == peak) { break; }
+            peak = seen;
+        }
+    }
+    return block;
+}
+
+static void allocator_free(sr_handle_t data, void* block)
+{
+    SR_UNUSED(data);
+    if (block == NULL) { return; }
+    InterlockedExchangeAdd64(&allocator_used, -(LONG64)_msize(block));
+    free(block);
+}
+
+// malloc gets more from the system as it needs to: it has no size or largest block to tell.
+static bool allocator_usage(sr_handle_t data, sr_allocator_usage_t* usage)
+{
+    SR_UNUSED(data);
+    usage->size = 0;
+    usage->used = (size_t)InterlockedCompareExchange64(&allocator_used, 0, 0);
+    usage->largest = 0;
+    usage->peak = (size_t)InterlockedCompareExchange64(&allocator_peak, 0, 0);
+    return true;
+}
+
+sr_allocator_t desktop_allocator(void)
+{
+    return (sr_allocator_t){ .data = { .ptr = NULL }, .allocate = &allocator_allocate, .free = &allocator_free, .usage = &allocator_usage };
 }
 
 // Windows' heap keeps no total of what is allocated from it, so used is the committed memory

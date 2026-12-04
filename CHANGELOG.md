@@ -105,6 +105,12 @@ to the pixels drawn is listed under Changed.
   needs from the start (20 KB more on a Waveshare board). The test app's
   `-DTEST_ROTATION_BUTTON=1` turns it by 90 degrees at each press of the first button (the left
   arrow on a desktop).
+- `sr_allocator_usage()` tells what an allocator holds: its blocks in use and the most they
+  have been, and the size and largest free block of the memory it allocates from. An allocator
+  gives it through `sr_allocator_t::usage`, which is NULL in existing initialisers.
+  `sr_display_t::pixel_allocator` is the allocator a display's pixels come from, whole-frame or
+  banded. Every platform's default allocator and the ESP32's DMA one give their usage, and the
+  perf suite and the ESP32's `-DREPORT_MEMORY=1` print it.
 
 ### Changed
 

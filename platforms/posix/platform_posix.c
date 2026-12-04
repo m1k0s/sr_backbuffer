@@ -1,8 +1,9 @@
 // The parts of platform.h that every POSIX desktop shares: the clock (platform_millis,
 // platform_micros, platform_micros64), the thread pool (platform_thread_count,
 // platform_run_parallel, platform_stack), a worker per CPU core after the first on pthreads,
-// started on first use, and the memory (platform_memory). The macOS and Linux apps and the
-// check driver (tools/check) build it; each provides the rest of platform.h.
+// started on first use, and the memory (platform_memory); and the default allocator
+// (desktop_allocator). The macOS and Linux apps and the check driver (tools/check) build it;
+// each provides the rest of platform.h.
 //
 // Each worker waits on start, takes job indices from next until none are left, then posts
 // done. The semaphores order the job's fields before the workers read them and the workers'
@@ -12,9 +13,11 @@
 #include <inttypes.h>
 #include <pthread.h>
 #include <stdatomic.h>
+#include <stdlib.h>
 #include <time.h>
 #include <unistd.h>
 #include "platform.h"
+#include "platform_desktop.h"
 
 #if defined(__APPLE__)
 #include <dispatch/dispatch.h>
@@ -29,7 +32,6 @@ static void pool_semaphore_wait(pool_semaphore_t* semaphore) { dispatch_semaphor
 #include <malloc.h>
 #include <semaphore.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 typedef sem_t pool_semaphore_t;
 static void pool_semaphore_init(pool_semaphore_t* semaphore) { sem_init(semaphore, 0, 0); }
@@ -133,6 +135,55 @@ bool platform_stack(uint32_t thread, platform_stack_t* stack)
     SR_UNUSED(thread);
     SR_UNUSED(stack);
     return false;
+}
+
+// The default allocator's blocks, in bytes, as malloc sizes them: those not yet freed and the
+// most there have been. Atomic: the pool's workers allocate too.
+static atomic_size_t allocator_used;
+static atomic_size_t allocator_peak;
+
+#if defined(__APPLE__)
+#define ALLOCATOR_BLOCK_SIZE(block) malloc_size(block)
+#else
+#define ALLOCATOR_BLOCK_SIZE(block) malloc_usable_size(block)
+#endif
+
+static void* allocator_allocate(sr_handle_t data, size_t size)
+{
+    SR_UNUSED(data);
+    void* block = malloc(size);
+    if (block != NULL)
+    {
+        const size_t bytes = ALLOCATOR_BLOCK_SIZE(block);
+        const size_t used = atomic_fetch_add(&allocator_used, bytes) + bytes;
+        size_t peak = atomic_load(&allocator_peak);
+        while (used > peak && !atomic_compare_exchange_weak(&allocator_peak, &peak, used)) {}
+    }
+    return block;
+}
+
+static void allocator_free(sr_handle_t data, void* block)
+{
+    SR_UNUSED(data);
+    if (block == NULL) { return; }
+    atomic_fetch_sub(&allocator_used, ALLOCATOR_BLOCK_SIZE(block));
+    free(block);
+}
+
+// malloc gets more from the system as it needs to: it has no size or largest block to tell.
+static bool allocator_usage(sr_handle_t data, sr_allocator_usage_t* usage)
+{
+    SR_UNUSED(data);
+    usage->size = 0;
+    usage->used = atomic_load(&allocator_used);
+    usage->largest = 0;
+    usage->peak = atomic_load(&allocator_peak);
+    return true;
+}
+
+sr_allocator_t desktop_allocator(void)
+{
+    return (sr_allocator_t){ .data = { .ptr = NULL }, .allocate = &allocator_allocate, .free = &allocator_free, .usage = &allocator_usage };
 }
 
 #if defined(__APPLE__)

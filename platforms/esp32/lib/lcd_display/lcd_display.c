@@ -21,18 +21,43 @@
 // columns: each lcd_column_window_width rows of a frame go to the panel as a column window.
 static bool lcd_display_by_columns = false;
 
+// The pixels' allocator, from internal DMA-capable RAM. Its blocks, in bytes, as the heap sizes
+// them: those not yet freed and the most there have been. Only the display allocates from it,
+// on one thread.
+static size_t dma_used = 0;
+static size_t dma_peak = 0;
+
 static void* dma_allocate(sr_handle_t data, size_t size)
 {
-    return heap_caps_malloc(size, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    SR_UNUSED(data);
+    void* block = heap_caps_malloc(size, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    if (block != NULL)
+    {
+        dma_used += heap_caps_get_allocated_size(block);
+        if (dma_used > dma_peak) { dma_peak = dma_used; }
+    }
+    return block;
 }
 
 static void dma_free(sr_handle_t data, void* ptr)
 {
+    SR_UNUSED(data);
     assert(ptr != NULL);
+    dma_used -= heap_caps_get_allocated_size(ptr);
     heap_caps_free(ptr);
 }
 
-static sr_allocator_t dma_allocator = { .allocate = &dma_allocate, .free = &dma_free };
+static bool dma_usage(sr_handle_t data, sr_allocator_usage_t* usage)
+{
+    SR_UNUSED(data);
+    usage->size = heap_caps_get_total_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    usage->used = dma_used;
+    usage->largest = heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    usage->peak = dma_peak;
+    return true;
+}
+
+static sr_allocator_t dma_allocator = { .allocate = &dma_allocate, .free = &dma_free, .usage = &dma_usage };
 
 static void lcd_display_destroy(sr_display_t* display)
 {

@@ -435,6 +435,39 @@ template <typename Create, typename Destroy> static void check_allocation_failur
     }
 }
 
+// An allocator that counts its blocks, for its usage: used is the blocks not yet freed, peak
+// every block it has allocated.
+typedef struct
+{
+    int32_t allocations;
+    int32_t live;
+} counted_t;
+
+static void* counted_allocate(sr_handle_t data, size_t size)
+{
+    counted_t* counted = (counted_t*)data.ptr;
+    ++counted->allocations;
+    ++counted->live;
+    return malloc(size);
+}
+
+static void counted_free(sr_handle_t data, void* p)
+{
+    if (p == NULL) { return; }
+    --((counted_t*)data.ptr)->live;
+    free(p);
+}
+
+static bool counted_usage(sr_handle_t data, sr_allocator_usage_t* usage)
+{
+    const counted_t* counted = (const counted_t*)data.ptr;
+    usage->size = 0;
+    usage->used = (size_t)counted->live;
+    usage->largest = 0;
+    usage->peak = (size_t)counted->allocations;
+    return true;
+}
+
 static int32_t waits;
 
 static void count_wait(sr_display_t* display)
@@ -802,6 +835,30 @@ static void library_checks(void)
         if (waits != (band_rows == 0 ? 3 : 1))
         {
             fprintf(stderr, "sr_display_wait, %s: %d waits for a present, a wait and a destroy\n", band_rows != 0 ? "banded" : "whole-frame", (int)waits);
+            check.failed = true;
+        }
+    }
+
+    // A display keeps the pixel allocator it was given, whose usage tells what it holds, and
+    // grows its pixels through it; an allocator without a usage function can't tell.
+    for (uint16_t band_rows = 0; band_rows <= 16; band_rows = (uint16_t)(band_rows + 16))
+    {
+        counted_t counted = { 0, 0 };
+        const sr_allocator_t c = { { &counted }, &counted_allocate, &counted_free, &counted_usage };
+        sr_display_t* display = sr_display_create(64, 48, band_rows, c, NULL, &ignore_send, NULL, a);
+        const size_t pixmaps = band_rows != 0 ? 2 : 1;
+        sr_allocator_usage_t created = { 0, 0, 0, 0 };
+        sr_allocator_usage_t resized = { 0, 0, 0, 0 };
+        sr_allocator_usage_t other = { 1, 2, 3, 4 };
+        const bool told = sr_allocator_usage(&display->pixel_allocator, &created);
+        const bool grew = sr_display_resize(display, 200, 150);
+        const bool told_resized = sr_allocator_usage(&display->pixel_allocator, &resized);
+        const bool other_told = sr_allocator_usage(&display->allocator, &other);
+        sr_display_destroy(display);
+        if (!told || created.used != pixmaps || created.peak != pixmaps || !grew || !told_resized || resized.used != pixmaps || resized.peak != 2 * pixmaps ||
+            other_told || other.size != 1 || other.peak != 4 || counted.live != 0)
+        {
+            fprintf(stderr, "sr_allocator_usage, %s: the display's pixel allocator isn't the one it was given, or usage is wrong\n", band_rows != 0 ? "banded" : "whole-frame");
             check.failed = true;
         }
     }

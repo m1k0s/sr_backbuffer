@@ -14,8 +14,8 @@
 /*
  * Performance suite: times the rasterizer's functions one at a time on fixed workloads,
  * then each scene of the app's frame, a whole frame, and presenting it, and ends with each
- * thread's stack use and the memory, where the platform can tell (platform_stack,
- * platform_memory). The results go to
+ * thread's stack use and the memory, where the platform and the display's allocators can tell
+ * (platform_stack, platform_memory, sr_allocator_usage). The results go to
  * platform_log() as one line each, between "perf: begin" and "perf: end", so the same
  * build can be compared before and after a change (on the ESP32, read them off the serial
  * port).
@@ -129,8 +129,8 @@ static void perf_log(const char* format, ...)
     platform_log(buffer);
 }
 
-// Each thread's stack use so far and the memory, where the platform can tell (platform_stack,
-// platform_memory).
+// Each thread's stack use so far and the memory, where the platform and the display's
+// allocators can tell (platform_stack, platform_memory, sr_allocator_usage).
 static void perf_log_memory(void)
 {
     for (uint32_t thread = 0; thread < platform_thread_count(); ++thread)
@@ -147,6 +147,22 @@ static void perf_log_memory(void)
         perf_log("perf: memory system %u of %u KiB free, resident %u KiB, used %u KiB\n",
             (unsigned)(memory.system_free / 1024u), (unsigned)(memory.system_total / 1024u),
             (unsigned)(memory.resident / 1024u), (unsigned)(memory.used / 1024u));
+    }
+    // What the display's allocators hold, where they can tell: its pixels' only if they come from
+    // another allocator.
+    const sr_allocator_t* allocators[2] = { &perf_display->allocator, &perf_display->pixel_allocator };
+    const char* names[2] = { "allocator", "pixel allocator" };
+    const bool shared = allocators[1]->usage == allocators[0]->usage && allocators[1]->data.ptr == allocators[0]->data.ptr;
+    for (uint32_t i = 0; i < (shared ? 1u : 2u); ++i)
+    {
+        sr_allocator_usage_t usage;
+        if (!sr_allocator_usage(allocators[i], &usage)) { continue; }
+        char pool[64] = "";
+        if (usage.size != 0)
+        {
+            snprintf(pool, sizeof(pool), ", of %u KiB, largest free %u KiB", (unsigned)(usage.size / 1024u), (unsigned)(usage.largest / 1024u));
+        }
+        perf_log("perf: memory %s used %u KiB, peak %u KiB%s\n", names[i], (unsigned)(usage.used / 1024u), (unsigned)(usage.peak / 1024u), pool);
     }
 }
 

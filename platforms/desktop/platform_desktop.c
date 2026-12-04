@@ -14,18 +14,6 @@ void platform_log(const char* text)
     fflush(stdout);
 }
 
-static void* default_allocate(sr_handle_t data, size_t size)
-{
-    SR_UNUSED(data);
-    return malloc(size);
-}
-
-static void default_free(sr_handle_t data, void* p)
-{
-    SR_UNUSED(data);
-    free(p);
-}
-
 void desktop_app_name(const char* path, char* name, uint32_t size)
 {
     const char* start = path;
@@ -66,7 +54,7 @@ void desktop_config_init(app_config_t* config, const char* title, uint16_t width
     config->pixel_size = pixel_size;
     config->resize = APP_RESIZE_FIXED;
     config->vsync = true;
-    config->allocator = (sr_allocator_t){ .data = { .ptr = NULL }, .allocate = &default_allocate, .free = &default_free };
+    config->allocator = desktop_allocator();
 }
 
 void desktop_config_size(const app_config_t* config, uint32_t* width, uint32_t* height)

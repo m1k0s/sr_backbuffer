@@ -227,23 +227,52 @@ const char* platform_clipboard_get(uint32_t* length)
 // guess with margin; the scene ran as fast with it as without.
 #define INTERNAL_RAM_RESERVE (16 * 1024)
 
+// The default allocator's blocks, in bytes, as the heap sizes them: those not yet freed and the
+// most there have been. Atomic: the worker task allocates too.
+static size_t default_used = 0;
+static size_t default_peak = 0;
+
 // The display's allocator unless the app gives one. Small blocks go to internal RAM, as malloc
 // gives them (CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL), while that leaves INTERNAL_RAM_RESERVE free:
 // the full-screen 3D scene ran 4% slower with its small blocks in PSRAM. The rest go to PSRAM.
 static void* default_allocate(sr_handle_t data, size_t size)
 {
     SR_UNUSED(data);
+    void* block;
     if (size <= CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL && heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL) >= size + INTERNAL_RAM_RESERVE)
     {
-        return malloc(size);
+        block = malloc(size);
     }
-    return heap_caps_malloc_prefer(size, 2, MALLOC_CAP_SPIRAM, MALLOC_CAP_DEFAULT);
+    else
+    {
+        block = heap_caps_malloc_prefer(size, 2, MALLOC_CAP_SPIRAM, MALLOC_CAP_DEFAULT);
+    }
+    if (block != NULL)
+    {
+        const size_t used = __atomic_add_fetch(&default_used, heap_caps_get_allocated_size(block), __ATOMIC_RELAXED);
+        size_t peak = __atomic_load_n(&default_peak, __ATOMIC_RELAXED);
+        while (used > peak && !__atomic_compare_exchange_n(&default_peak, &peak, used, true, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
+    }
+    return block;
 }
 
 static void default_free(sr_handle_t data, void* p)
 {
     SR_UNUSED(data);
+    if (p == NULL) { return; }
+    __atomic_sub_fetch(&default_used, heap_caps_get_allocated_size(p), __ATOMIC_RELAXED);
     free(p);
+}
+
+// The heap it allocates from is the default one, internal RAM and PSRAM together.
+static bool default_usage(sr_handle_t data, sr_allocator_usage_t* usage)
+{
+    SR_UNUSED(data);
+    usage->size = heap_caps_get_total_size(MALLOC_CAP_DEFAULT);
+    usage->used = __atomic_load_n(&default_used, __ATOMIC_RELAXED);
+    usage->largest = heap_caps_get_largest_free_block(MALLOC_CAP_DEFAULT);
+    usage->peak = __atomic_load_n(&default_peak, __ATOMIC_RELAXED);
+    return true;
 }
 
 #if HAS_TOUCH
@@ -412,8 +441,8 @@ static size_t memory_before_display_largest = 0;
 static size_t memory_after_display_free = 0;
 static size_t memory_after_display_largest = 0;
 
-// Internal DMA capable RAM, before and after the display and now, every 2 seconds
-// (REPORT_MEMORY).
+// Internal DMA capable RAM, before and after the display and now, and what the display's
+// allocators hold, every 2 seconds (REPORT_MEMORY).
 static void report_memory(void)
 {
     static uint32_t last = 0;
@@ -426,6 +455,14 @@ static void report_memory(void)
         (unsigned)memory_after_display_free, (unsigned)memory_after_display_largest,
         (unsigned)heap_caps_get_free_size(caps), (unsigned)heap_caps_get_largest_free_block(caps));
     platform_log(line);
+    sr_allocator_usage_t pixels;
+    sr_allocator_usage_t other;
+    if (sr_allocator_usage(&panel_display->pixel_allocator, &pixels) && sr_allocator_usage(&panel_display->allocator, &other))
+    {
+        snprintf(line, sizeof(line), "memory: pixel allocator used %u peak %u, allocator used %u peak %u of %u largest free %u\n",
+            (unsigned)pixels.used, (unsigned)pixels.peak, (unsigned)other.used, (unsigned)other.peak, (unsigned)other.size, (unsigned)other.largest);
+        platform_log(line);
+    }
 }
 #endif
 
@@ -603,7 +640,7 @@ void setup()
     config.pixel_size = 1;
     config.resize = APP_RESIZE_FIXED;
     config.vsync = true;
-    config.allocator = { { NULL }, &default_allocate, &default_free };
+    config.allocator = { { NULL }, &default_allocate, &default_free, &default_usage };
     app_configure(&config);
 
 #if REPORT_MEMORY

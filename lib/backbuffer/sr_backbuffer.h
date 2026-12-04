@@ -46,6 +46,7 @@
  *
  *  **Memory** comes from the sr_allocator_t passed to each creation function. Nothing is
  *  allocated as a frame is drawn, except as a banded display's recording grows.
+ *  sr_allocator_usage() tells what an allocator holds, where the allocator can tell.
  *
  *  **Without a screen.** A display is only for sending frames to a screen. To draw into an
  *  image, a texture or a test instead, make a pixmap of your own pixels with sr_pixmap_create()
@@ -365,15 +366,46 @@ typedef union
 } sr_handle_t;
 
 /**
- *  An allocator of the caller's. The library allocates everything through one, never with
- *  malloc, so memory can come from wherever suits it: internal RAM, PSRAM or DMA-capable RAM.
+ *  What an allocator holds, in bytes, as sr_allocator_usage() reads it. used and peak count only
+ *  the allocator's own blocks. size and largest are those of the memory it allocates from: for
+ *  an allocator over a heap that others allocate from too, the whole heap's.
  */
 typedef struct
 {
-    sr_handle_t data;                       ///< Passed to allocate and free: the allocator's own state, if it has any.
-    void* (*allocate)(sr_handle_t, size_t); ///< Returns a block of at least the size given, aligned as malloc's are, or NULL if it can't.
-    void (*free)(sr_handle_t, void*);       ///< Frees a block that allocate returned.
+    size_t size;    ///< All the memory it allocates from, used and free; 0 if it can't tell.
+    size_t used;    ///< Its blocks not yet freed, each at least the size asked for.
+    size_t largest; ///< The largest block it could allocate now; 0 if it can't tell.
+    size_t peak;    ///< The most used has been; 0 if it can't tell.
+} sr_allocator_usage_t;
+
+/**
+ *  An allocator of the caller's. The library allocates everything through one, never with
+ *  malloc, so memory can come from wherever suits it: internal RAM, PSRAM or DMA-capable RAM.
+ *  The library calls allocate and free from the threads it runs jobs on too (sr_run_parallel_t).
+ */
+typedef struct
+{
+    sr_handle_t data;                                   ///< Passed to allocate, free and usage: the allocator's own state, if it has any.
+    void* (*allocate)(sr_handle_t, size_t);             ///< Returns a block of at least the size given, aligned as malloc's are, or NULL if it can't.
+    void (*free)(sr_handle_t, void*);                   ///< Frees a block that allocate returned.
+    bool (*usage)(sr_handle_t, sr_allocator_usage_t*);  ///< Fills in what the allocator holds and returns true, or returns false if it can't tell. NULL if it never can.
 } sr_allocator_t;
+
+/**
+ *  Reads what an allocator holds, for an app to show or log. The library never calls it.
+ *  @code
+ *  sr_allocator_usage_t pixels;
+ *  if (sr_allocator_usage(&display->pixel_allocator, &pixels))
+ *  {
+ *      // pixels.used of pixels.size bytes, the largest free block pixels.largest
+ *  }
+ *  @endcode
+ *  @param allocator the allocator.
+ *  @param usage     filled in with what it holds.
+ *  @return false, leaving usage as it was, if the allocator has no usage function or it can't
+ *  tell.
+ */
+bool sr_allocator_usage(const sr_allocator_t* allocator, sr_allocator_usage_t* usage);
 
 /**
  *  A fixed-point number: signed 20.12, with SR_FIXED_SHIFT fraction bits. Convert to and from
@@ -1951,6 +1983,7 @@ struct sr_display_t
     uint16_t band_rows;             ///< 0 for a display whose backbuffer holds the whole frame; for a banded display, how many rows a band has.
 
     sr_allocator_t allocator;       ///< The allocator for the display and a banded display's recording.
+    sr_allocator_t pixel_allocator; ///< The allocator for the backbuffer's pixels or the band pixmaps'.
 
     sr_display_destroy_t destroy;   ///< Frees the display's own data, or NULL.
     sr_display_send_t send;         ///< Starts sending pixels to the screen.
@@ -2961,6 +2994,13 @@ void sr_interpolate_scanline_color(sr_backbuffer_t* backbuffer, int32_t x, int32
     buffer += sizeof(sr_pixel_t) * x;
 
     sr_fill_span((sr_pixel_t*)buffer, (uint32_t)width, color);
+}
+
+bool sr_allocator_usage(const sr_allocator_t* allocator, sr_allocator_usage_t* usage)
+{
+    assert(allocator != NULL);
+    assert(usage != NULL);
+    return allocator->usage != NULL && allocator->usage(allocator->data, usage);
 }
 
 // The versions created backbuffers start at, one after another, so that one created where
@@ -7554,6 +7594,7 @@ sr_display_t* sr_display_create(uint16_t width, uint16_t height, uint16_t band_r
     display->rotation = sr_display_rotation_0;
     display->band_rows = band_rows;
     display->allocator = allocator;
+    display->pixel_allocator = pixel_allocator;
     display->destroy = destroy;
     display->send = send;
     display->wait = wait;
@@ -7620,7 +7661,7 @@ bool sr_display_resize(sr_display_t* display, uint16_t width, uint16_t height)
     const uint16_t rows = !banded || display->band_rows > height ? height : display->band_rows;
     sr_backbuffer_t* pixmaps[2] = { banded ? display->bands[0] : backbuffer, banded ? display->bands[1] : NULL };
     const uint32_t pixmap_count = banded ? 2 : 1;
-    sr_allocator_t pixel_allocator = pixmaps[0]->backbuffer_allocator;
+    const sr_allocator_t pixel_allocator = display->pixel_allocator;
     const uint32_t needed = (uint32_t)(sizeof(sr_pixel_t) * width * rows);
     uint32_t capacity = display->pixel_capacity;
     uint8_t* buffers[2] = { NULL, NULL };
