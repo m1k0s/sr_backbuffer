@@ -40,9 +40,12 @@ try:
     import serial
 except ImportError:
     pio_python = os.path.expanduser('~/.platformio/penv/bin/python')
-    if os.path.exists(pio_python) and sys.executable != pio_python:
+    if '--check-args' in sys.argv:
+        serial = None
+    elif os.path.exists(pio_python) and sys.executable != pio_python:
         os.execv(pio_python, [pio_python] + sys.argv)
-    sys.exit('board.py: needs pyserial (PlatformIO\'s Python has it)')
+    else:
+        sys.exit('board.py: needs pyserial (PlatformIO\'s Python has it)')
 
 # What ESP-IDF prints when the board panics or a task overflows its stack.
 panic = re.compile(r'Guru Meditation|Backtrace:|abort\(\) was called|stack overflow|Stack canary')
@@ -90,6 +93,7 @@ parser.add_argument('--output', metavar='FILE', help='write the output to FILE t
 parser.add_argument('--snap', metavar='FILE', help='write the next frame the board shows to FILE, a PNG')
 parser.add_argument('-v', '--verbose', action='store_true', help="PlatformIO's output as it builds and flashes, on stderr")
 parser.add_argument('--args-from-head', action='store_true', help="add the HEAD commit's Board-Args trailer (tools/ci.py)")
+parser.add_argument('--check-args', action='store_true', help='check the arguments and exit, without pyserial (tools/ci.py)')
 repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 argv = glued(sys.argv[1:])
 args = parser.parse_args(argv)
@@ -102,6 +106,8 @@ if args.perf:
 seconds = args.seconds or (600 if args.perf else 30)
 if args.read and (args.flags or args.app or args.rev):
     parser.error('--read flashes nothing, so takes no --flags, --perf, --app or --rev')
+if args.check_args:
+    sys.exit(0)
 if args.snap and not args.read:
     args.flags = f'-DREPORT_SNAPSHOT=1 {args.flags}'.strip()
 

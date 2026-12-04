@@ -82,15 +82,16 @@ platforms\windows\build.bat [debug|release] [app] [flags]  # on Windows (CC=cl f
   notes). "Land it" means `ExitWorktree`, then `tools/land.py <task>` in the main checkout. A
   session drops work it doesn't land (`--drop`) or says it kept it.
 - **The isolation guard refuses** what it can't confine to the worktree: variables and `$(...)`
-  (write paths out, `$CLAUDE_JOB_DIR` too), heredocs, multi-line `sed`, git in compound
-  commands, `git -C` or `cd` out of it, `.git/` paths and relative `worktree add` paths. Edit
-  with the Edit tool or a script; run git alone.
-- **Verify on every platform, with `tools/ci.py`.** It runs `.github/workflows/build.yml` on
-  the working tree, uncommitted, on the local CI (`tools/ci/`, ~7 minutes): Xcode Debug (-O0)
-  and Release (-O3), every `pio run` env and `codegen.py`, Linux and Windows (clang-cl and cl)
-  debug and release, and the regression tests. Run it before asking to commit and report what
-  it printed. Without the local CI, `tools/verify.sh --remote` does the same. GitHub runs only
-  the Linux job on a push; a new build or configuration goes in `build.yml`.
+  (write paths out, `$CLAUDE_JOB_DIR` too), heredocs (`python3 -` too), multi-line `sed`,
+  the word `hash` (grep `ha[s]h`), git in compound commands, `git -C` or `cd` out of it, `.git/`
+  paths and relative `worktree add` paths. Edit with the Edit tool or a script file; run git
+  alone.
+- **Verify on every platform with `tools/ci.py`** before asking to commit, and report what it
+  printed. It runs `.github/workflows/build.yml` on the working tree, uncommitted, on the local
+  CI (`tools/ci/`, 7-12 minutes: run it in the background): Xcode Debug and Release, every
+  `pio run` env and `codegen.py`, Linux and Windows (clang-cl and cl) debug and release, and the
+  regression tests. Without the local CI, `tools/verify.sh --remote`. GitHub runs only the
+  Linux job on a push; a new build or configuration goes in `build.yml`.
 - **Warnings are errors** everywhere, and some only show in one configuration (plain `inline`
   in C gives no linkable symbol at -O0: use `static inline`). Xcode adds `-Wdocumentation`,
   strict prototypes, 64-to-32 and enum conversion and uninitialised variables; GCC wants full
@@ -98,12 +99,11 @@ platforms\windows\build.bat [debug|release] [app] [flags]  # on Windows (CC=cl f
   library's shims (`SR_ALWAYS_INLINE`, `SR_NOINLINE`, `SR_CLZ32`, `SR_CLZ64`, `SR_CTZ32`,
   `SR_POPCOUNT32`, `SR_BSWAP16`) and add one beside them for anything new.
 - **Regression tests:** `tools/check/regression.sh` after any change that could alter pixels. While
-  iterating, `regression.sh macos esp32` (it compiles only what changed) and the build the change
-  affects; all of `regression.sh` before `tools/ci.py`. A change meant to alter them runs
-  `regression.sh --update` and commits the golden files' diff with it, after looking at what
-  changed with `regression.sh --compare` (`tools/check/README.md` has the flow). The hashes are the
-  same on clang, gcc, clang-cl and cl only without fused multiply-adds (`-ffp-contract=off`):
-  Nuklear lays out in floats. Run the app too when a change affects rendering.
+  iterating, `regression.sh macos esp32` and the build the change affects; all of `regression.sh`
+  before `tools/ci.py`. A change meant to alter them runs `regression.sh --update` and commits
+  the golden files' diff with it, after looking at what changed with `regression.sh --compare`
+  (`tools/check/README.md` has the flow). The hashes are the same on clang, gcc, clang-cl and cl
+  only without fused multiply-adds (`-ffp-contract=off`): Nuklear lays out in floats. Run the app too when a change affects rendering.
 - Performance is measured on the ESP32 (host timings vary by ~10% and don't reflect the Xtensa
   core): `tools/ci.py --perf <env>` on a board on debian, or see `platforms/esp32/AGENTS.md`.
 - Every build takes whole folders, so a new source file in an existing folder needs no edit. A

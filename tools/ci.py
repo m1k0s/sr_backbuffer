@@ -18,8 +18,9 @@
 # remote as wip/<checkout> (board/<env>/<checkout> for --board and --perf), leaving the branch,
 # index and stash alone, then follows the run that push starts: a line per job as it ends (a
 # failed one's with its failed step and first error), a failed job's last lines, board.py's
-# output (with -v, PlatformIO's from its flash too), and exit status 1 if any failed, was cancelled or had no runner. board.py's
-# arguments go in the commit's message as a Board-Args trailer. A job no online runner has the
+# output, a failed run's too (with -v, PlatformIO's from its flash too), and exit status 1 if
+# any failed, was cancelled or had no runner. board.py's arguments are checked here by its own
+# parser, then go in the commit's message as a Board-Args trailer. A job no online runner has the
 # labels for is reported, not waited for. Reads the run through Gitea's API with
 # the user's token: the macOS keychain's item gitea-local, or GITEA_TOKEN. CI_URL is Gitea's
 # web, http://debian.local:3000 by default.
@@ -98,6 +99,11 @@ for i, arg in enumerate(board_args):
         break
 repo = subprocess.run(['git', 'rev-parse', '--show-toplevel'], check=True, capture_output=True, text=True).stdout.strip()
 checkout = os.path.basename(repo)
+# board.py's own parser checks its arguments here, before the push and the wait for a runner.
+if board:
+    checked = subprocess.run([sys.executable, os.path.join(repo, 'tools', 'board.py'), board, '--check-args'] + board_args)
+    if checked.returncode != 0:
+        sys.exit(checked.returncode)
 # board.py on debian can fetch a full SHA, a branch or a tag from origin, but not a short SHA or
 # a name only this checkout has: a --rev this checkout knows goes as its full SHA.
 for i, arg in enumerate(board_args):
@@ -182,17 +188,22 @@ for job in failed:
     print(f"\n== {job['name']}: {step}")
     print('\n'.join(lines[max(0, end - log_lines):end]))
 # board.py's output, from its job's log: with -v, from its first flash, PlatformIO's output too.
-if board and not failed:
+# A run that failed, as when the board panicked, shows it too, to the end of the log if
+# board.py's end line never came: what the board printed before a panic.
+if board:
     first = 'board.py: flashing' if '-v' in board_args or '--verbose' in board_args else 'board.py: begin'
     for job in jobs:
         lines = [re.sub(r'^\d{4}-\d\d-\d\dT[\d:.]+Z ', '', line) for line in get(f"actions/jobs/{job['id']}/logs", raw=True).splitlines()]
         begin = next((i for i, line in enumerate(lines) if line.startswith(first)), None)
         end = next((i for i, line in enumerate(lines) if line.startswith('board.py: end') and begin is not None and i > begin), None)
+        if begin is not None and end is None and job in failed:
+            end = len(lines) - 1
         if begin is not None and end is not None:
             print('\n' + '\n'.join(lines[begin:end + 1]))
-            if output:
-                # What board.py --output writes: the board's lines, without board.py's own.
-                start = next(i for i in range(begin, end) if lines[i].startswith('board.py: begin'))
+            # What board.py --output writes: the board's lines, without board.py's own; none if
+            # the board never began, as when a build or flash failed.
+            start = next((i for i in range(begin, end) if lines[i].startswith('board.py: begin')), None)
+            if output and start is not None:
                 with open(output, 'w') as f:
                     f.write('\n'.join(line for line in lines[start + 1:end] if line != 'board.py: it panicked:') + '\n')
                 print(f'wrote {output}')
