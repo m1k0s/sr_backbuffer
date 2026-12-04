@@ -184,10 +184,12 @@ to the pixels drawn is listed under Changed.
 
 ### Fixed
 
-- The Waveshare boards in landscape no longer stop sending frames once the full-screen 3D scene
-  has taken all their internal RAM, which the SPI driver needs a little of for each transfer: the
-  ESP32's allocator puts small blocks in internal RAM only while 16 KB stay free, and the rest in
-  PSRAM. The test app uses the platform's allocator, as the other apps do, rather than its own.
+- The Waveshare boards in landscape no longer hang once an app has taken all their internal
+  RAM. The SPI driver needs a little of it for each transfer, and now takes it from a small heap
+  of its own that `malloc` can't use. A transfer that still can't be sent is logged and dropped.
+  The ESP32's allocator also puts small blocks in internal RAM only while 16 KB stay free, and
+  the rest in PSRAM. The test app uses the platform's allocator, as the other apps do, rather
+  than its own.
 
 - On macOS, a pixel size that doesn't fit the screen sizes the window for the largest that
   does, as on Linux and Windows, rather than overflowing it.

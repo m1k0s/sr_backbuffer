@@ -8,9 +8,12 @@
 #include <driver/spi_master.h>
 #include <esp_private/spi_master_internal.h>
 #include <esp_heap_caps.h>
+#include <esp_heap_caps_init.h>
+#include <heap_memory_layout.h>
 #include <driver/gpio.h>
 #include <esp_attr.h>
 #include <esp_err.h>
+#include <esp_log.h>
 #include <esp_rom_sys.h>
 
 #include "lcd.h"
@@ -79,7 +82,16 @@
 // columns and its pixels.
 #define LCD_COLUMN_WINDOW_PIXELS (LCD_COLUMN_WINDOW_WIDTH * LCD_HEIGHT)
 #define LCD_SCT_DESCRIPTORS (LCD_SCT_WINDOWS * (3 + (LCD_COLUMN_WINDOW_PIXELS * 2 + 4091) / 4092))
+// spi_device_queue_multi_trans mallocs a configuration buffer of SOC_SPI_SCT_BUFFER_NUM_MAX
+// words a segment (480 bytes a batch) with MALLOC_CAP_DMA, which is internal RAM, and the SPI
+// interrupt frees it once the transfer has been sent: with none to be had the transfer isn't
+// queued. lcd_columns_begin makes a block this size a heap of its own, which only allocations
+// asking for MALLOC_CAP_DMA alone can use, and only once the other heaps can't give it: malloc
+// never takes it, so both batches' buffers fit however full the app has made internal RAM.
+// The heap's own bookkeeping takes some of it: 1,676 bytes are left, room for three.
+#define LCD_SCT_HEAP_BYTES 2048
 
+static const char *const LCD_TAG = "lcd";
 static spi_device_handle_t s_spi;
 static bool s_initialized;
 
@@ -96,6 +108,8 @@ typedef struct {
 static spi_device_handle_t s_sct_spi;
 static lcd_sct_batch_t s_sct_batches[2];
 static uint32_t s_sct_filling = 0;
+// The last batch couldn't be queued: logged once until one is.
+static bool s_sct_failing = false;
 static spi_transaction_ext_t s_transfers[LCD_MAX_TRANSFERS];
 static uint32_t s_transfers_pending = 0;
 // The window lcd_address_set last sent, and the row after the last one it was asked for:
@@ -312,7 +326,7 @@ void lcd_push_colors(uint16_t *data, uint32_t len)
 // Waits for the oldest batch queued to have been sent. Batches are sent in the order queued.
 static void lcd_sct_collect(void)
 {
-    spi_multi_transaction_t *done;
+    spi_multi_transaction_t *done = NULL;
     ESP_ERROR_CHECK(spi_device_get_multi_trans_result(s_sct_spi, &done, portMAX_DELAY));
     for (uint32_t i = 0; i < 2; ++i)
     {
@@ -323,7 +337,9 @@ static void lcd_sct_collect(void)
     }
 }
 
-// Queues the windows of the batch being filled, if any, and starts filling the other.
+// Queues the windows of the batch being filled, if any, and starts filling the other. A batch
+// that can't be queued is dropped, and the panel keeps what its windows had: the builds' NDEBUG
+// makes ESP_ERROR_CHECK do nothing, and lcd_sct_collect would wait for it for ever.
 static void lcd_sct_flush(void)
 {
     lcd_sct_batch_t *batch = &s_sct_batches[s_sct_filling];
@@ -331,9 +347,28 @@ static void lcd_sct_flush(void)
     {
         return;
     }
-    ESP_ERROR_CHECK(spi_device_queue_multi_trans(s_sct_spi, batch->segments, 2 * batch->count, portMAX_DELAY));
-    batch->queued = true;
+    esp_err_t result = spi_device_queue_multi_trans(s_sct_spi, batch->segments, 2 * batch->count, portMAX_DELAY);
+    if (result == ESP_ERR_NO_MEM && s_sct_batches[s_sct_filling ^ 1].queued)
+    {
+        // The other batch's buffer is freed once it has been sent.
+        lcd_sct_collect();
+        result = spi_device_queue_multi_trans(s_sct_spi, batch->segments, 2 * batch->count, portMAX_DELAY);
+    }
     batch->count = 0;
+    if (result != ESP_OK)
+    {
+        if (!s_sct_failing)
+        {
+            ESP_LOGE(LCD_TAG, "column windows not sent (%s): DMA capable RAM free %u, largest block %u",
+                     esp_err_to_name(result),
+                     (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA),
+                     (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA));
+        }
+        s_sct_failing = true;
+        return;
+    }
+    s_sct_failing = false;
+    batch->queued = true;
     s_sct_filling ^= 1;
 }
 
@@ -343,8 +378,8 @@ uint16_t lcd_column_window_width(void)
 }
 
 // The buffers are allocated the first time and kept: 2 x LCD_SCT_WINDOWS windows' pixels
-// (28 KB) in internal RAM. ESP-IDF's SCT API is private (esp_private): it allocates a small
-// configuration buffer each transfer, and polling commands can't go while it is on.
+// (28 KB) and LCD_SCT_HEAP_BYTES in internal RAM. ESP-IDF's SCT API is private
+// (esp_private), and polling commands can't go while it is on.
 void lcd_columns_begin(void)
 {
     assert(s_sct_spi == NULL);
@@ -364,6 +399,17 @@ void lcd_columns_begin(void)
     ESP_ERROR_CHECK(spi_bus_add_device(LCD_SPI_HOST, &device_config, &s_sct_spi));
     ESP_ERROR_CHECK(spi_bus_multi_trans_mode_enable(s_sct_spi, true));
 
+    if (s_sct_batches[0].columns == NULL)
+    {
+        // At the lowest priority: the driver's buffers come from here only when the other
+        // heaps can't give them.
+        static const uint32_t caps[SOC_MEMORY_TYPE_NO_PRIOS] = {0, 0, MALLOC_CAP_DMA};
+        void *heap = heap_caps_malloc(LCD_SCT_HEAP_BYTES, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+        if (heap == NULL || heap_caps_add_region_with_caps(caps, (intptr_t)heap, (intptr_t)heap + LCD_SCT_HEAP_BYTES) != ESP_OK)
+        {
+            ESP_LOGE(LCD_TAG, "no heap for the column windows' configuration buffers");
+        }
+    }
     for (uint32_t b = 0; b < 2; ++b)
     {
         lcd_sct_batch_t *batch = &s_sct_batches[b];

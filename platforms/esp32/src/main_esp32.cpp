@@ -222,9 +222,9 @@ const char* platform_clipboard_get(uint32_t* length)
     return NULL;
 }
 
-// The internal RAM the app's allocations leave free for the drivers': the SPI driver allocates
-// some on each segmented transfer (the Waveshare boards' landscape), and with none left frames
-// stop reaching the panel, as they did once the full-screen 3D scene's blocks had taken it all.
+// The internal RAM the app's allocations leave free for ESP-IDF and the drivers, which allocate
+// some as they run: the full-screen 3D scene's blocks took all but 500 bytes without it. A
+// guess with margin; the scene ran as fast with it as without.
 #define INTERNAL_RAM_RESERVE (16 * 1024)
 
 // The display's allocator unless the app gives one. Small blocks go to internal RAM, as malloc
