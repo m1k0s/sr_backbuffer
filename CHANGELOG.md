@@ -190,6 +190,10 @@ to the pixels drawn is listed under Changed.
 
 ### Fixed
 
+- `nk_backbuffer_changed` no longer finds a change between identical frames with a tree tab
+  open: Nuklear left the tab title's text background uninitialised (fixed in the vendored
+  `nuklear.h`). Nothing drawn changes.
+
 - The Waveshare boards in landscape no longer hang once an app has taken all their internal
   RAM. The SPI driver needs a little of it for each transfer, and now takes it from a small heap
   of its own that `malloc` can't use. A transfer that still can't be sent is logged and dropped.
