@@ -33,7 +33,8 @@ typedef struct
     const char* title;              ///< The window's title (desktop: the executable's name by default).
     uint16_t width;                 ///< The backbuffer's width before the rotation (desktop; with APP_RESIZE_FOLLOW, at the start).
     uint16_t height;                ///< Its height.
-    sr_display_rotation_t rotation; ///< The display's rotation: 90 and 270 exchange the width and height.
+    sr_display_rotation_t rotation; ///< The display's rotation at the start: 90 and 270 exchange the width and height.
+    bool rotatable;                 ///< true if the app turns the display while it runs (platform_set_rotation): a board's display then takes the memory its largest shape needs from the start. false by default.
     uint16_t band_rows;             ///< 0 for a whole-frame display; otherwise banded, with bands of this many rows (desktop: a board's driver picks its own).
     uint32_t pixel_size;            ///< How many screen pixels across each backbuffer pixel takes (desktop).
     app_resize_t resize;            ///< What resizing the window does (desktop).

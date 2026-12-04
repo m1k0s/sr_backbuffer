@@ -25,9 +25,27 @@ void lcd_push_colors(uint16_t *data, uint32_t len);
 // must not change until lcd_wait returns. A driver that can't send in the background sends
 // them before it returns.
 void lcd_push_colors_async(uint16_t *data, uint32_t len);
-// Waits until the pixels of the last lcd_push_colors_async have been sent.
+// Waits until the pixels of the last lcd_push_colors_async (or lcd_columns_push) have been
+// sent.
 void lcd_wait(void);
 void lcd_sleep(void);
+
+// Column windows, for a panel that can't exchange rows and columns (lcd_set_rotation gives 0
+// or 180 for 90 or 270): a picture turned by 90 degrees goes to the panel a few columns at a
+// time, each window filled top to bottom. Between lcd_columns_begin and lcd_columns_end, send
+// pixels only with lcd_columns_buffer and lcd_columns_push, and don't call lcd_set_rotation.
+// How many columns a window takes, or 0 for a driver without column windows, which must not
+// be asked for them.
+uint16_t lcd_column_window_width(void);
+void lcd_columns_begin(void);
+void lcd_columns_end(void);
+// A buffer for the next window's pixels: lcd_column_window_width of them a row, for every row
+// of the panel, top to bottom. It is free once the window that last used it has been sent,
+// which this waits for.
+uint16_t *lcd_columns_buffer(void);
+// Sends the buffer lcd_columns_buffer last gave to the window of lcd_column_window_width
+// columns from x, every row. It goes a few windows at a time: lcd_wait sends what is left.
+void lcd_columns_push(uint16_t x);
 
 #ifdef __cplusplus
 }

@@ -81,6 +81,17 @@ to the pixels drawn is listed under Changed.
   clips, to play, blend between, slow, pause and step through with two buttons or touch.
 - `apps/orbit_camera` shows its frames a second at the top right, as `animation_viewer` does,
   and no longer waits for the screen's refresh on a desktop.
+- The Waveshare S3 Touch AMOLED boards turn to landscape (90 and 270 degrees, 448x368), which
+  their panels can't do themselves: each four rows of a frame go to the panel as a column
+  window, several windows at a time in one segmented SPI transfer. Landscape runs the test app
+  at 68 fps on the V2 and 49 on the V1, whose panel needs 40 MHz for it, against 83 in
+  portrait.
+- `platform_set_rotation` turns the display while an app runs, on every platform, with an
+  `APP_EVENT_RESIZED` when its size changes; a desktop turns its window. An app that will
+  sets `app_config_t::rotatable`, so that a board's display takes the memory its largest shape
+  needs from the start (20 KB more on a Waveshare board). The test app's
+  `-DTEST_ROTATION_BUTTON=1` turns it by 90 degrees at each press of the first button (the left
+  arrow on a desktop).
 
 ### Changed
 

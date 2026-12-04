@@ -67,6 +67,7 @@ static char app_name[256];              // desktop_app_name
 }
 @property (nonatomic, strong) CADisplayLink* display_link;
 - (void)applySize:(sr_display_t*)display;
+- (bool)turn:(sr_display_t*)display;
 - (void)layoutImage;
 - (void)setPixelSize:(uint32_t)size;
 - (float)shownScale;
@@ -385,6 +386,36 @@ static void set_suspended(bool hidden)
     app_event(&(app_event_t){ .resize = { APP_EVENT_RESIZED, (uint16_t)width, (uint16_t)height } });
 }
 
+// platform_set_rotation by 90 or 270 degrees: exchanges the backbuffer's width and height and
+// sizes the window for them, unless it fills the screen. With APP_RESIZE_FOLLOW the backbuffer
+// then follows the window as ever.
+- (bool)turn:(sr_display_t*)display
+{
+    if (!sr_display_resize(display, (uint16_t)height, (uint16_t)width)) { return false; }
+    const uint32_t turned_width = height;
+    height = width;
+    width = turned_width;
+    if (width > surface_width || height > surface_height)
+    {
+        [self createSurfacesWidth:desktop_grow(width, surface_width) height:desktop_grow(height, surface_height)];
+    }
+    if (!follow)
+    {
+        const CGFloat backing = [self backingScale];
+        self.window.contentMinSize = NSMakeSize(width * 0.5 / backing, height * 0.5 / backing);
+    }
+    if ([self fillsScreen])
+    {
+        [self layoutImage];
+    }
+    else
+    {
+        [self fitWindow];
+    }
+    app_event(&(app_event_t){ .resize = { APP_EVENT_RESIZED, (uint16_t)width, (uint16_t)height } });
+    return true;
+}
+
 // The layer's contents are set as frames are sent, not drawn.
 - (BOOL)wantsUpdateLayer
 {
@@ -689,6 +720,20 @@ void platform_screen(platform_screen_t* screen)
     screen->inset_right = 0;
     screen->inset_bottom = 0;
     screen->rotation = app_display != NULL ? app_display->rotation : sr_display_rotation_0;
+}
+
+bool platform_set_rotation(sr_display_rotation_t rotation)
+{
+    assert(app_display != NULL);
+    const sr_display_rotation_t previous = app_display->rotation;
+    // Before the resize event, which may ask platform_screen.
+    app_display->rotation = rotation;
+    if (desktop_rotation_exchanges(previous, rotation) && ![app_view turn:app_display])
+    {
+        app_display->rotation = previous;
+        return false;
+    }
+    return true;
 }
 
 void platform_quit(void)

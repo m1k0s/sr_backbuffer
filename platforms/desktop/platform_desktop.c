@@ -61,6 +61,7 @@ void desktop_config_init(app_config_t* config, const char* title, uint16_t width
     config->width = width;
     config->height = height;
     config->rotation = sr_display_rotation_0;
+    config->rotatable = false;
     config->band_rows = 0;
     config->pixel_size = pixel_size;
     config->resize = APP_RESIZE_FIXED;
@@ -73,6 +74,11 @@ void desktop_config_size(const app_config_t* config, uint32_t* width, uint32_t* 
     const bool exchanged = config->rotation == sr_display_rotation_90 || config->rotation == sr_display_rotation_270;
     *width = exchanged ? config->height : config->width;
     *height = exchanged ? config->width : config->height;
+}
+
+bool desktop_rotation_exchanges(sr_display_rotation_t from, sr_display_rotation_t to)
+{
+    return ((((uint32_t)from / 90) ^ ((uint32_t)to / 90)) & 1) != 0;
 }
 
 void desktop_window_size(uint32_t width, uint32_t height, uint32_t pixel_size, uint32_t screen_width, uint32_t screen_height, uint32_t* window_width, uint32_t* window_height)

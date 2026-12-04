@@ -1,4 +1,5 @@
 #include <assert.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <esp_heap_caps.h>
 #include "lcd_display.h"
@@ -10,10 +11,15 @@
 // drawn while the other is sent, which is all the internal RAM it takes (the recording
 // goes through the app's allocator). Faster than a whole frame even where one fits (see
 // platformio.ini, which sets it for every board). Keep it even: some panels (the SH8601 and
-// CO5300) take windows on even rows only.
+// CO5300) take windows on even rows only. Where the panel takes column windows, keep it a
+// multiple of their width (lcd_column_window_width): each window takes that many rows.
 #ifndef LCD_BAND_ROWS
 #define LCD_BAND_ROWS 0
 #endif
+
+// Whether the display is turned by 90 or 270 degrees on a panel that can't exchange rows and
+// columns: each lcd_column_window_width rows of a frame go to the panel as a column window.
+static bool lcd_display_by_columns = false;
 
 static void* dma_allocate(sr_handle_t data, size_t size)
 {
@@ -33,6 +39,7 @@ static void lcd_display_destroy(sr_display_t* display)
     assert(display != NULL);
     SR_UNUSED(display);
     lcd_sleep();
+    lcd_display_by_columns = false;
 }
 
 // Sends whole rows (the frame, or a band of it). Returns while they are still being sent,
@@ -40,10 +47,31 @@ static void lcd_display_destroy(sr_display_t* display)
 static void lcd_display_send(sr_display_t* display, const sr_pixel_t* pixels, int32_t pitch, int16_t x, int16_t y, uint16_t w, uint16_t h)
 {
     assert(display != NULL);
-    SR_UNUSED(display);
     // Rows back to back, as one transfer.
     assert(pitch == (int32_t)(sizeof(sr_pixel_t) * w));
     SR_UNUSED(pitch);
+    if (lcd_display_by_columns)
+    {
+        // Row r of the frame is the panel's column height - 1 - r, top to bottom: turned 90
+        // degrees clockwise, and for 270, 180 more by the panel's flips. A window's columns
+        // take its rows interleaved, its first column the last row.
+        const int32_t n = lcd_column_window_width();
+        const int32_t height = display->backbuffer->height;
+        assert(x == 0 && w == display->backbuffer->width);
+        assert(y % n == 0 && h % n == 0);
+        for (int32_t i = 0; i < h; i += n)
+        {
+            const sr_pixel_t* rows = pixels + i * w;
+            sr_pixel_t* window = (sr_pixel_t*)lcd_columns_buffer();
+            for (int32_t k = 0; k < n; ++k)
+            {
+                const sr_pixel_t* row = rows + (n - 1 - k) * w;
+                for (int32_t j = 0; j < w; ++j) { window[n * j + k] = row[j]; }
+            }
+            lcd_columns_push((uint16_t)(height - n - (y + i)));
+        }
+        return;
+    }
     lcd_wait();
     lcd_address_set(x, y, x + w - 1, y + h - 1);
     lcd_push_colors_async((sr_pixel_t*)pixels, (uint32_t)w * h);
@@ -56,22 +84,79 @@ static void lcd_display_wait(sr_display_t* display)
     lcd_wait();
 }
 
-sr_display_t* lcd_display_create(sr_display_rotation_t rotation, sr_allocator_t allocator)
+// Turns the panel by rotation, or the nearest it can, and gives the rotation the display has,
+// the frame's size and whether its rows go as column windows: a panel that can't exchange
+// rows and columns (the SH8601's turns 90 and 270 degrees into 0 and 180) takes 90 and 270
+// that way where its driver has column windows.
+static sr_display_rotation_t lcd_display_turn(sr_display_rotation_t rotation, uint16_t* width, uint16_t* height, bool* by_columns)
+{
+    static const sr_display_rotation_t rotations[] = { sr_display_rotation_0, sr_display_rotation_90, sr_display_rotation_180, sr_display_rotation_270 };
+    const lcd_rotation_t asked = (lcd_rotation_t)(((uint32_t)rotation / 90) & 3);
+    const lcd_rotation_t given = lcd_set_rotation(asked, width, height);
+    *by_columns = given != asked && lcd_column_window_width() != 0;
+    if (*by_columns)
+    {
+        const uint16_t panel_width = *width;
+        *width = *height;
+        *height = panel_width;
+    }
+    return rotations[*by_columns ? asked : given];
+}
+
+static void lcd_display_columns(bool by_columns)
+{
+    lcd_display_by_columns = by_columns;
+    if (by_columns) { lcd_columns_begin(); }
+}
+
+sr_display_t* lcd_display_create(sr_display_rotation_t rotation, bool rotatable, sr_allocator_t allocator)
 {
     lcd_init();
-
-    // The rotation the panel gives, which can differ from the one asked for (the
-    // SH8601's turns 90 and 270 degrees into 0 and 180).
-    static const sr_display_rotation_t rotations[] = { sr_display_rotation_0, sr_display_rotation_90, sr_display_rotation_180, sr_display_rotation_270 };
+    const uint16_t column_window_width = lcd_column_window_width();
+    assert(column_window_width == 0 || LCD_BAND_ROWS % column_window_width == 0);
+    SR_UNUSED(column_window_width);
     uint16_t width;
     uint16_t height;
-    const lcd_rotation_t given = lcd_set_rotation((lcd_rotation_t)(((uint32_t)rotation / 90) & 3), &width, &height);
+    bool by_columns;
+    const sr_display_rotation_t given = lcd_display_turn(rotation, &width, &height, &by_columns);
 
-    sr_display_t* display = sr_display_create(width, height, LCD_BAND_ROWS, dma_allocator, &lcd_display_destroy, &lcd_display_send, &lcd_display_wait, allocator);
+    // A display that turns is made at its largest, then resized: buffers only grow, to twice
+    // what they had, and on a Waveshare board two band pixmaps of twice a portrait band's don't
+    // fit beside the two they replace.
+    const uint16_t largest = width > height ? width : height;
+    sr_display_t* display = sr_display_create(rotatable ? largest : width, rotatable ? largest : height, LCD_BAND_ROWS, dma_allocator, &lcd_display_destroy, &lcd_display_send, &lcd_display_wait, allocator);
     if (display == NULL)
     {
         return NULL;
     }
-    display->rotation = rotations[given];
+    if (rotatable && !sr_display_resize(display, width, height))
+    {
+        sr_display_destroy(display);
+        return NULL;
+    }
+    display->rotation = given;
+    lcd_display_columns(by_columns);
     return display;
+}
+
+bool lcd_display_set_rotation(sr_display_t* display, sr_display_rotation_t rotation)
+{
+    assert(display != NULL);
+    lcd_wait();
+    if (lcd_display_by_columns) { lcd_columns_end(); }
+    uint16_t width;
+    uint16_t height;
+    bool by_columns;
+    sr_display_rotation_t given = lcd_display_turn(rotation, &width, &height, &by_columns);
+    const bool resized = sr_display_resize(display, width, height);
+    if (!resized)
+    {
+        // Back as it was, at the size it still has.
+        given = lcd_display_turn(display->rotation, &width, &height, &by_columns);
+    }
+    display->rotation = given;
+    lcd_display_columns(by_columns);
+    // The screen shows the last frame turned: send all of the next.
+    sr_display_invalidate(display);
+    return resized;
 }

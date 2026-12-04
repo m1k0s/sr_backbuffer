@@ -52,7 +52,7 @@ typedef struct
     int16_t inset_top;              ///< From its top edge.
     int16_t inset_right;            ///< From its right edge.
     int16_t inset_bottom;           ///< From its bottom edge.
-    sr_display_rotation_t rotation; ///< The display's rotation now: the configuration's, or on a phone, which way it is held.
+    sr_display_rotation_t rotation; ///< The display's rotation now: the configuration's, platform_set_rotation's, or on a phone, which way it is held.
 } platform_screen_t;
 
 /**
@@ -61,6 +61,17 @@ typedef struct
  *  @param[out] screen  the screen.
  */
 void platform_screen(platform_screen_t* screen);
+
+/**
+ *  Turn the display: 90 and 270 exchange its backbuffer's width and height, and on a desktop
+ *  the window's. Call it from app_event or in app_frame before drawing, not between drawing
+ *  and presenting. When the size changes, the app gets an APP_EVENT_RESIZED before this
+ *  returns, with platform_screen giving the new rotation.
+ *  @param rotation  the rotation, or the nearest the screen gives (platform_screen says which).
+ *  @return false if the display couldn't take it, which leaves it as it was: a board's display
+ *  can run out of memory for a larger shape unless app_config_t::rotatable is set.
+ */
+bool platform_set_rotation(sr_display_rotation_t rotation);
 
 /**
  *  Put text on the system clipboard, for an app's copy and cut.

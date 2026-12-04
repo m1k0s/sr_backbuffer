@@ -10,7 +10,7 @@
 
 /* Arduino entry points and ESP32 platform layer for an app (app.h; src/app.cpp is the test
  * app). The display is the board's panel (lcd_display_create), which takes only the app's
- * rotation and allocator from its configuration. Input is the board's buttons and, with a
+ * rotation, whether it turns and its allocator from its configuration. Input is the board's buttons and, with a
  * TOUCH_* driver (lib/touch), its touch screen. */
 
 // 1 to print the loop task's and the worker's stack use (their high-water marks) on the USB
@@ -182,6 +182,26 @@ void platform_screen(platform_screen_t* screen)
     screen->inset_right = PANEL_SAFE_INSET;
     screen->inset_bottom = PANEL_SAFE_INSET;
     screen->rotation = panel_display != NULL ? panel_display->rotation : sr_display_rotation_0;
+}
+
+bool platform_set_rotation(sr_display_rotation_t rotation)
+{
+    assert(panel_display != NULL);
+    const uint16_t width = panel_display->backbuffer->width;
+    const uint16_t height = panel_display->backbuffer->height;
+    if (!lcd_display_set_rotation(panel_display, rotation))
+    {
+        return false;
+    }
+    if (panel_display->backbuffer->width != width || panel_display->backbuffer->height != height)
+    {
+        app_event_t event;
+        event.resize.type = APP_EVENT_RESIZED;
+        event.resize.width = panel_display->backbuffer->width;
+        event.resize.height = panel_display->backbuffer->height;
+        app_event(&event);
+    }
+    return true;
 }
 
 // A board can't end itself.
@@ -567,6 +587,7 @@ void setup()
     config.width = 0;                   // the panel's
     config.height = 0;
     config.rotation = sr_display_rotation_0;
+    config.rotatable = false;
     config.band_rows = 0;               // LCD_BAND_ROWS
     config.pixel_size = 1;
     config.resize = APP_RESIZE_FIXED;
@@ -578,7 +599,7 @@ void setup()
     memory_before_display_free = heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     memory_before_display_largest = heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
 #endif
-    sr_display_t* display = lcd_display_create(config.rotation, config.allocator);
+    sr_display_t* display = lcd_display_create(config.rotation, config.rotatable, config.allocator);
     assert(display != NULL);
     panel_display = display;
 #if REPORT_SNAPSHOT

@@ -751,6 +751,18 @@ static void display_destroy(sr_display_t* display)
     x.display_sr = NULL;
 }
 
+// How small the window can be: half a screen pixel per backbuffer pixel, or with
+// APP_RESIZE_FOLLOW, 160x120.
+static void set_min_size(void)
+{
+    XSizeHints* hints = XAllocSizeHints();
+    hints->flags = PMinSize;
+    hints->min_width = x.follow ? 160 : (int)((x.width + 1) / 2);
+    hints->min_height = x.follow ? 120 : (int)((x.height + 1) / 2);
+    XSetWMNormalHints(x.display, x.window, hints);
+    XFree(hints);
+}
+
 // Makes the window and the display, from the app's config.
 static sr_display_t* create_display(const app_config_t* config)
 {
@@ -768,17 +780,11 @@ static sr_display_t* create_display(const app_config_t* config)
     attributes.event_mask = ExposureMask | KeyPressMask | KeyReleaseMask | ButtonPressMask | ButtonReleaseMask | PointerMotionMask | StructureNotifyMask | FocusChangeMask | PropertyChangeMask;
     x.window = XCreateWindow(x.display, RootWindow(x.display, x.screen), 0, 0, x.window_width, x.window_height, 0, x.depth, InputOutput, x.visual, CWBackPixel | CWBitGravity | CWEventMask, &attributes);
 
-    // Its title, its close button, and how small it can be: half a screen pixel per backbuffer
-    // pixel, or with APP_RESIZE_FOLLOW, 160x120.
+    // Its title, its close button, and how small it can be.
     XStoreName(x.display, x.window, config->title);
     XChangeProperty(x.display, x.window, XInternAtom(x.display, "_NET_WM_NAME", False), x.utf8_string, 8, PropModeReplace, (const unsigned char*)config->title, (int)strlen(config->title));
     XSetWMProtocols(x.display, x.window, &x.wm_delete_window, 1);
-    XSizeHints* hints = XAllocSizeHints();
-    hints->flags = PMinSize;
-    hints->min_width = x.follow ? 160 : (int)((width + 1) / 2);
-    hints->min_height = x.follow ? 120 : (int)((height + 1) / 2);
-    XSetWMNormalHints(x.display, x.window, hints);
-    XFree(hints);
+    set_min_size();
     // What the window manager knows it by, whatever its title.
     XClassHint* class_hint = XAllocClassHint();
     class_hint->res_name = x.name;
@@ -973,6 +979,20 @@ static bool window_fills_screen(void)
     return fullscreen || (horizontal && vertical);
 }
 
+// Sizes the window for the backbuffer at the pixel size, or the largest that fits on the
+// screen, unless it fills the screen. It lays out for the size asked for straight away: with
+// APP_RESIZE_FOLLOW, the size it had would turn the backbuffer back until the server answers.
+static void fit_window(void)
+{
+    if (x.fills_screen)
+    {
+        return;
+    }
+    desktop_window_size(x.width, x.height, x.pixel_size, (uint32_t)DisplayWidth(x.display, x.screen), (uint32_t)DisplayHeight(x.display, x.screen), &x.window_width, &x.window_height);
+    XResizeWindow(x.display, x.window, x.window_width, x.window_height);
+    layout();
+}
+
 // Ctrl-1 to 4 (the number row's, wherever the layout puts the digits): the pixel size. With
 // APP_RESIZE_FIXED this sizes the window for it, unless the window fills the screen: that it
 // keeps, and shows the frame at the pixel size (or less, if that doesn't fit), centred. With
@@ -981,11 +1001,9 @@ static void set_pixel_size(uint32_t size)
 {
     x.pixel_size = size;
     layout();
-    if (!x.follow && !x.fills_screen)
+    if (!x.follow)
     {
-        uint32_t window_width, window_height;
-        desktop_window_size(x.width, x.height, size, (uint32_t)DisplayWidth(x.display, x.screen), (uint32_t)DisplayHeight(x.display, x.screen), &window_width, &window_height);
-        XResizeWindow(x.display, x.window, window_width, window_height);
+        fit_window();
     }
 }
 
@@ -1166,6 +1184,36 @@ void platform_screen(platform_screen_t* screen)
     screen->inset_right = 0;
     screen->inset_bottom = 0;
     screen->rotation = x.display_sr != NULL ? x.display_sr->rotation : sr_display_rotation_0;
+}
+
+// By 90 or 270 degrees, exchanges the backbuffer's width and height (as apply_size changes
+// them) and sizes the window for them. With APP_RESIZE_FOLLOW the backbuffer then follows the
+// window as ever.
+bool platform_set_rotation(sr_display_rotation_t rotation)
+{
+    assert(x.display_sr != NULL);
+    const sr_display_rotation_t previous = x.display_sr->rotation;
+    // Before the resize event, which may ask platform_screen.
+    x.display_sr->rotation = rotation;
+    if (!desktop_rotation_exchanges(previous, rotation))
+    {
+        return true;
+    }
+    const uint32_t width = x.height;
+    const uint32_t height = x.width;
+    x.layout.target_width = width;
+    x.layout.target_height = height;
+    apply_size();
+    if (x.width != width || x.height != height)
+    {
+        x.display_sr->rotation = previous;
+        layout();
+        return false;
+    }
+    layout();
+    set_min_size();
+    fit_window();
+    return true;
 }
 
 void platform_quit(void)

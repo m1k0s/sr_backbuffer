@@ -4,6 +4,7 @@
 // https://github.com/Xinyuan-LilyGO/T-Display-S3-AMOLED), MIT License,
 // Copyright (c) 2023 Xinyuan-LilyGO.
 
+#include <assert.h>
 #include <Arduino.h>
 #include <driver/spi_master.h>
 #include "lcd.h"
@@ -260,6 +261,34 @@ void lcd_push_colors(uint16_t *data, uint32_t len)
 void lcd_sleep(void)
 {
     lcd_send_cmd(0x10, NULL, 0);
+}
+
+// The panel exchanges rows and columns (lcd_set_rotation gives every rotation): no column
+// windows.
+uint16_t lcd_column_window_width(void)
+{
+    return 0;
+}
+
+void lcd_columns_begin(void)
+{
+    assert(false);
+}
+
+void lcd_columns_end(void)
+{
+    assert(false);
+}
+
+uint16_t *lcd_columns_buffer(void)
+{
+    assert(false);
+    return NULL;
+}
+
+void lcd_columns_push(uint16_t)
+{
+    assert(false);
 }
 
 #endif

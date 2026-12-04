@@ -510,16 +510,12 @@ static void mouse_button(app_mouse_button_t button, bool down, LPARAM lparam)
     app_event(&(app_event_t){ .mouse_button = { down ? APP_EVENT_MOUSE_DOWN : APP_EVENT_MOUSE_UP, bx, by, button, w.clicks.count } });
 }
 
-// Ctrl-1 to 4 (the number row's, wherever the layout puts the digits): the pixel size. With
-// APP_RESIZE_FIXED this sizes the window for it, keeping its top left corner where it is within
-// its monitor's work area, unless the window is maximised: that it keeps, and shows the frame
-// at the pixel size (or less, if that doesn't fit), centred. With APP_RESIZE_FOLLOW it changes
-// the backbuffer's size, not the window's.
-static void set_pixel_size(uint32_t size)
+// Sizes the window for the backbuffer at the pixel size, or the largest that fits in its
+// monitor's work area, keeping its top left corner where it is within that, unless it is
+// maximised.
+static void fit_window(void)
 {
-    w.pixel_size = size;
-    layout();
-    if (w.follow || w.zoomed)
+    if (w.zoomed)
     {
         return;
     }
@@ -538,6 +534,20 @@ static void set_pixel_size(uint32_t size)
     if (left < monitor.rcWork.left) { left = monitor.rcWork.left; }
     if (top < monitor.rcWork.top) { top = monitor.rcWork.top; }
     SetWindowPos(w.window, NULL, left, top, outer.cx, outer.cy, SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+// Ctrl-1 to 4 (the number row's, wherever the layout puts the digits): the pixel size. With
+// APP_RESIZE_FIXED this sizes the window for it (fit_window), unless the window is maximised:
+// that it keeps, and shows the frame at the pixel size (or less, if that doesn't fit),
+// centred. With APP_RESIZE_FOLLOW it changes the backbuffer's size, not the window's.
+static void set_pixel_size(uint32_t size)
+{
+    w.pixel_size = size;
+    layout();
+    if (!w.follow)
+    {
+        fit_window();
+    }
 }
 
 // The pixel size a key message chooses (see set_pixel_size), or 0 if it isn't one of those
@@ -768,6 +778,35 @@ void platform_screen(platform_screen_t* screen)
     screen->inset_right = 0;
     screen->inset_bottom = 0;
     screen->rotation = w.display_sr != NULL ? w.display_sr->rotation : sr_display_rotation_0;
+}
+
+// By 90 or 270 degrees, exchanges the backbuffer's width and height (as apply_size changes
+// them) and sizes the window for them. With APP_RESIZE_FOLLOW the backbuffer then follows the
+// window as ever.
+bool platform_set_rotation(sr_display_rotation_t rotation)
+{
+    assert(w.display_sr != NULL);
+    const sr_display_rotation_t previous = w.display_sr->rotation;
+    // Before the resize event, which may ask platform_screen.
+    w.display_sr->rotation = rotation;
+    if (!desktop_rotation_exchanges(previous, rotation))
+    {
+        return true;
+    }
+    const uint32_t width = w.height;
+    const uint32_t height = w.width;
+    w.layout.target_width = width;
+    w.layout.target_height = height;
+    apply_size();
+    if (w.width != width || w.height != height)
+    {
+        w.display_sr->rotation = previous;
+        layout();
+        return false;
+    }
+    layout();
+    fit_window();
+    return true;
 }
 
 void platform_quit(void)

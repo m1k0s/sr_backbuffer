@@ -37,6 +37,13 @@
 #error "TEST_NUKLEAR_ALONE shows the Nuklear demo: leave TEST_NUKLEAR unset or 1"
 #endif
 
+// 1 to turn the display by 90 degrees (platform_set_rotation) at each press of the first button
+// (the left arrow on a desktop), which then does nothing else, to try every rotation. It can
+// also be set from the build flags (e.g. -DTEST_ROTATION_BUTTON=1).
+#ifndef TEST_ROTATION_BUTTON
+#define TEST_ROTATION_BUTTON 0
+#endif
+
 // 1 to run the performance suite (tests_perf.c) over and over instead of the scene; the
 // results go to platform_log (stdout, or the ESP32's USB serial port). It can also be set
 // from the build flags (e.g. PLATFORMIO_BUILD_FLAGS=-DTEST_PERF=1).
@@ -66,8 +73,8 @@
 
 // The display's rotation in degrees (0, 90, 180 or 270; see sr_display_rotation_t). 270 is
 // landscape on the T-Display-S3-AMOLED; 0 or 180 turn it to portrait (240x536), e.g. to give
-// the Nuklear demo's windows more height (-DDISPLAY_ROTATION=0). The Waveshare panels can't
-// exchange rows and columns, so they stay portrait whatever it is.
+// the Nuklear demo's windows more height (-DDISPLAY_ROTATION=0). On the Waveshare boards 270
+// is landscape (448x368) too, slower than portrait (lib/lcd_display).
 #ifndef DISPLAY_ROTATION
 #define DISPLAY_ROTATION 270
 #endif
@@ -395,6 +402,7 @@ void app_configure(app_config_t* config)
     config->width = DISPLAY_WIDTH;
     config->height = DISPLAY_HEIGHT;
     config->rotation = display_rotation;
+    config->rotatable = TEST_ROTATION_BUTTON != 0;
     config->band_rows = DISPLAY_BAND_ROWS;
     config->pixel_size = DISPLAY_PIXEL_SIZE;
     config->resize = DISPLAY_RESIZE ? APP_RESIZE_FOLLOW : APP_RESIZE_FIXED;
@@ -1090,6 +1098,21 @@ void app_event(const app_event_t* event)
     case APP_EVENT_KEY_UP:
     {
         const bool down = event->type == APP_EVENT_KEY_DOWN;
+#if TEST_ROTATION_BUTTON
+        if (event->key.key == APP_KEY_BUTTON_1 || event->key.key == APP_KEY_LEFT)
+        {
+            if (down && !event->key.repeat)
+            {
+                platform_screen_t screen;
+                platform_screen(&screen);
+                const sr_display_rotation_t next = (sr_display_rotation_t)(((uint32_t)screen.rotation + 90u) % 360u);
+                char line[64];
+                snprintf(line, sizeof(line), platform_set_rotation(next) ? "rotation: %u\n" : "rotation: %u failed\n", (unsigned)next);
+                platform_log(line);
+            }
+            break;
+        }
+#endif
         keys[event->key.key] = down;
         if (event->key.key == APP_KEY_CONTROL && !down)
         {

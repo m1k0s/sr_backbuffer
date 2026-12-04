@@ -1,5 +1,6 @@
 #pragma once
 
+#include <stdbool.h>
 #include "sr_backbuffer.h"
 
 #ifdef  __cplusplus
@@ -8,13 +9,27 @@ extern "C" {
 
 /**
  *  Create an LCD backed display container.
- *  @param rotation  the display rotation, or the nearest the panel gives, which the
- *                   display's rotation says.
- *  @param allocator    the allocator to use.
+ *  @param rotation   the display rotation, or the nearest the panel gives, which the
+ *                    display's rotation says.
+ *  @param rotatable  whether lcd_display_set_rotation will turn it (app_config_t::rotatable):
+ *                    the display then takes the memory its largest shape needs from the start.
+ *  @param allocator  the allocator to use.
  *  @return the newly allocated display container, or NULL if there is not enough memory
  *  for it or for its (DMA capable) backbuffer or band pixmaps (LCD_BAND_ROWS).
  */
-sr_display_t* lcd_display_create(sr_display_rotation_t rotation, sr_allocator_t allocator);
+sr_display_t* lcd_display_create(sr_display_rotation_t rotation, bool rotatable, sr_allocator_t allocator);
+
+/**
+ *  Turns a display between frames, as lcd_display_create does: the backbuffer takes the new
+ *  shape (sr_display_resize) and the next frame is sent whole. A display not made rotatable
+ *  grows its buffers to twice what they were for a shape wider than any it had, in DMA capable
+ *  internal RAM, which may not have the room.
+ *  @param display   the display.
+ *  @param rotation  the rotation, or the nearest the panel gives, which the display's rotation
+ *                   says.
+ *  @return false if the display couldn't take the new size, which leaves it as it was.
+ */
+bool lcd_display_set_rotation(sr_display_t* display, sr_display_rotation_t rotation);
 
 #ifdef  __cplusplus
 }

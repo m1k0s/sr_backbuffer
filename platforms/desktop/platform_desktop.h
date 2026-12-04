@@ -26,6 +26,10 @@ void desktop_config_init(app_config_t* config, const char* title, uint16_t width
 // The backbuffer's size for a config: its size, exchanged by a rotation of 90 or 270.
 void desktop_config_size(const app_config_t* config, uint32_t* width, uint32_t* height);
 
+// Whether turning from one rotation to another exchanges the backbuffer's width and height
+// (platform_set_rotation): by 90 or 270 degrees.
+bool desktop_rotation_exchanges(sr_display_rotation_t from, sr_display_rotation_t to);
+
 // The largest pixel size the keys choose (Command-1 to 4 on macOS, Ctrl-1 to 4 elsewhere).
 #define DESKTOP_PIXEL_SIZE_MAX 4
 
