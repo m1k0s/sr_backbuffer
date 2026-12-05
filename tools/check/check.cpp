@@ -982,6 +982,37 @@ static void library_checks(void)
         if (failing.live != 0) { fail("sr_3d_prepare_meshes, out of memory", allocation); }
         if (!failed) { break; }
     }
+
+    // sr_3d_draw_mesh into a display's backbuffer on threads defers its meshes: with 2D drawn
+    // between them and the z-buffer cleared, it draws what a pixmap, which draws them at once,
+    // does. Meshes still deferred when the display is resized or destroyed are dropped.
+    auto draw_deferred = [&](sr_backbuffer_t* backbuffer)
+    {
+        sr_clear(backbuffer, SR_PIXEL_BLACK);
+        sr_3d_z_buffer_clear(z_buffer);
+        sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, teapots[0].mesh, &teapots[0].pose, &teapots[0].model);
+        sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, 20, 10, 24, 12, SR_PIXEL_RED);
+        sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, teapots[1].mesh, &teapots[1].pose, &teapots[1].model);
+        sr_3d_z_buffer_clear(z_buffer);
+        sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, instances[1].mesh, NULL, &instances[1].model);
+    };
+    draw_deferred(target);
+    memcpy(expected, target->buffer, target_bytes);
+    sr_display_t* deferring = sr_display_create(64, 48, 0, a, NULL, &ignore_send, NULL, a);
+    deferring->backbuffer->run = &platform_run_parallel;
+    draw_deferred(deferring->backbuffer);
+    sr_display_present(deferring);
+    if (memcmp(deferring->backbuffer->buffer, expected, target_bytes) != 0)
+    {
+        fprintf(stderr, "sr_3d_draw_mesh into a display: the meshes it defers draw other pixels than a pixmap's\n");
+        check.failed = true;
+    }
+    sr_3d_draw_mesh(deferring->backbuffer, z_buffer, &camera, &light, instances[0].mesh, NULL, &instances[0].model);
+    sr_display_resize(deferring, 80, 60);
+    sr_display_resize(deferring, 64, 48);
+    sr_3d_draw_mesh(deferring->backbuffer, z_buffer, &camera, &light, instances[0].mesh, NULL, &instances[0].model);
+    sr_display_destroy(deferring);
+    draw_deferred(target);
     free(expected);
     sr_3d_z_buffer_destroy(z_buffer);
     sr_backbuffer_destroy(target);

@@ -1084,6 +1084,7 @@ typedef enum
 {
     sr_backbuffer_type_pixmap = 1 << 0,     ///< One sr_pixel_t per pixel. Only pixmaps are drawn into.
     sr_backbuffer_type_bitmap = 1 << 1,     ///< One bit per pixel, its set bits drawn in one colour. Rows are padded to whole bytes, bit 0 leftmost.
+    sr_backbuffer_type_display = 1 << 2,    ///< Internal: a display's backbuffer, which drawing can be deferred into (sr_backbuffer_defer()).
     sr_backbuffer_type_bitmap_msb = 1 << 6, ///< With sr_backbuffer_type_bitmap, Adafruit GFX's layout: bits from the most significant, rows back to back without padding and the pitch in bits.
     sr_backbuffer_type_external = 1 << 7    ///< The pixels are the caller's and sr_backbuffer_destroy() doesn't free them.
 } sr_backbuffer_type_t;
@@ -1093,6 +1094,17 @@ typedef enum
  */
 typedef struct sr_recorder_t sr_recorder_t;
 
+struct sr_backbuffer_t;
+
+/**
+ *  A library's function that draws what it deferred into a display's backbuffer, or with discard
+ *  forgets it (see sr_backbuffer_defer()).
+ *  @param backbuffer   the backbuffer.
+ *  @param discard      true to forget what was deferred without drawing it, as the frame is
+ *                      being discarded.
+ */
+typedef void (*sr_deferred_draw_t)(struct sr_backbuffer_t* backbuffer, bool discard);
+
 /**
  *  A pixmap or bitmap and the scissor rect that clips what is drawn into it. Create one with
  *  sr_pixmap_create() or sr_bitmap_create(). It can also be an sr_backbuffer_t of your own, such
@@ -1100,7 +1112,7 @@ typedef struct sr_recorder_t sr_recorder_t;
  *  buffer to transparent and leave the rest zero. Set the scissor of one drawn into with
  *  sr_scissor_reset(), and don't destroy it.
  */
-typedef struct
+typedef struct sr_backbuffer_t
 {
     uint8_t* buffer;                        ///< The pixels, row by row. A banded display's backbuffer has none: it records.
 
@@ -1127,6 +1139,7 @@ typedef struct
 
     sr_run_parallel_t run;                  ///< The threads that work drawn into it can share, such as sr_3d.h's meshes: set it once, as the platform makes its display. NULL, the default, for the calling thread alone. After the fields backbuffers initialised by position (the generated fonts') set, so that they leave it NULL.
     uint32_t version;                       ///< Changes whenever its pixels do through this library: when it is created and each time something is drawn into it. Add 1 after changing its pixels any other way: a banded display redraws where an image is drawn only when its version or how it is drawn has changed, as does nk_backbuffer_changed(). 0 for a backbuffer of your own.
+    sr_deferred_draw_t deferred;            ///< Internal: what a library deferred into a display's backbuffer (sr_backbuffer_defer()), or NULL.
 } sr_backbuffer_t;
 
 /**
@@ -1232,6 +1245,23 @@ static inline bool sr_backbuffer_is_recording(const sr_backbuffer_t* backbuffer)
 {
     return backbuffer->recorder != NULL;
 }
+
+/**
+ *  For a library that batches its drawing, as sr_3d.h's sr_3d_draw_mesh() does: has a display's
+ *  backbuffer call draw before anything else is drawn into it or drawn from it as an image, and
+ *  before the display presents. sr_display_resize() and destroying the backbuffer call it with
+ *  discard instead. It is called once, then forgotten: defer again for more. Until then the
+ *  library keeps what it needs, and draws or forgets it itself when it must sooner, having
+ *  cleared sr_backbuffer_t::deferred.
+ *
+ *  Apps don't call it. Their pixels come out as if nothing were deferred, so long as they write
+ *  pixels only through draw calls, sr_draw_callback() included, as a banded display requires.
+ *  @param backbuffer   the backbuffer.
+ *  @param draw         the library's function.
+ *  @return false, deferring nothing, for a backbuffer that isn't a display's or one with another
+ *  function deferred: draw at once instead.
+ */
+bool sr_backbuffer_defer(sr_backbuffer_t* backbuffer, sr_deferred_draw_t draw);
 
 /**
  *  Destroys a backbuffer and its pixels unless they are external.
@@ -2053,8 +2083,8 @@ sr_display_t* sr_display_create(uint16_t width, uint16_t height, uint16_t band_r
  *  Changes the size of a display's frames between frames, as a desktop window does. It waits for
  *  what the display is sending, then resizes its backbuffer and a banded display's band pixmaps
  *  and recording. display->backbuffer stays the same backbuffer, with its pixels undefined, a
- *  banded display's recording discarded and its scissor reset to the whole frame. A banded
- *  display stays banded at any size.
+ *  banded display's recording and what was deferred into it discarded and its scissor reset to
+ *  the whole frame. A banded display stays banded at any size.
  *
  *  Buffers only grow, to the larger of what the new size needs and twice what they had. They keep
  *  their memory when the display shrinks, so a window being resized allocates now and then rather
@@ -2078,7 +2108,8 @@ void sr_display_destroy(sr_display_t* display);
  *  Sends the frame drawn into a display's backbuffer to the screen, once the last frame presented
  *  has been sent. A display with a wait function can return while the frame is still being sent,
  *  so that work that doesn't draw, such as preparing the next frame's meshes, overlaps sending
- *  it. Call sr_display_wait() before drawing into the backbuffer again.
+ *  it. Call sr_display_wait() before drawing into the backbuffer again. What a library deferred
+ *  into the backbuffer, such as sr_3d.h's meshes, is drawn first (sr_backbuffer_defer()).
  *
  *  A banded display draws its recording a band at a time from the top, sending each band while it
  *  draws the next, then discards the recording for the next frame. It skips each band whose calls
@@ -3018,6 +3049,32 @@ bool sr_allocator_usage(const sr_allocator_t* allocator, sr_allocator_usage_t* u
 // would let banded replay take one image for the other and skip a band it should redraw.
 static uint32_t sr_backbuffer_versions = 0;
 
+// Runs what a library deferred into a backbuffer, forgetting it first so that its drawing doesn't
+// run it again. Kept out of line: the draw functions only test for it.
+static SR_NOINLINE void sr_backbuffer_run_deferred(sr_backbuffer_t* backbuffer, bool discard)
+{
+    const sr_deferred_draw_t draw = backbuffer->deferred;
+    backbuffer->deferred = NULL;
+    draw(backbuffer, discard);
+}
+
+// What every public draw function starts with: the backbuffer's pixels change, after what was
+// deferred into it.
+static SR_ALWAYS_INLINE void sr_backbuffer_drawing(sr_backbuffer_t* backbuffer)
+{
+    ++backbuffer->version;
+    if (backbuffer->deferred != NULL) { sr_backbuffer_run_deferred(backbuffer, false); }
+}
+
+bool sr_backbuffer_defer(sr_backbuffer_t* backbuffer, sr_deferred_draw_t draw)
+{
+    assert(backbuffer != NULL && draw != NULL);
+    if ((backbuffer->type & sr_backbuffer_type_display) == 0) { return false; }
+    if (backbuffer->deferred != NULL && backbuffer->deferred != draw) { return false; }
+    backbuffer->deferred = draw;
+    return true;
+}
+
 sr_backbuffer_t* sr_bitmap_create(uint16_t w, uint16_t h, uint8_t* bitmap_data, sr_allocator_t allocator, sr_allocator_t backbuffer_allocator)
 {
     if (w == 0 || h == 0) { return NULL; }
@@ -3035,6 +3092,7 @@ sr_backbuffer_t* sr_bitmap_create(uint16_t w, uint16_t h, uint8_t* bitmap_data, 
     bitmap->type = sr_backbuffer_type_bitmap;
     bitmap->run = NULL;
     bitmap->version = SR_ATOMIC_INCREMENT32(&sr_backbuffer_versions);
+    bitmap->deferred = NULL;
     bitmap->allocator = allocator;
     bitmap->backbuffer_allocator = backbuffer_allocator;
 
@@ -3087,6 +3145,7 @@ static sr_backbuffer_t* sr_pixmap_create_band(uint16_t w, uint16_t h, uint16_t r
     pixmap->transparent = SR_PIXEL_MAGENTA; // default chroma key
     pixmap->run = NULL;
     pixmap->version = SR_ATOMIC_INCREMENT32(&sr_backbuffer_versions);
+    pixmap->deferred = NULL;
     pixmap->allocator = allocator;
     pixmap->backbuffer_allocator = backbuffer_allocator;
 
@@ -3731,7 +3790,7 @@ bool sr_draw_callback(sr_backbuffer_t* backbuffer, int16_t y0, int16_t y1, sr_dr
     assert(draw != NULL);
     assert(data != NULL || size == 0);
 
-    ++backbuffer->version;
+    sr_backbuffer_drawing(backbuffer);
     if (backbuffer->recorder == NULL)
     {
         draw(backbuffer, data);
@@ -3810,6 +3869,7 @@ static sr_backbuffer_t* sr_recording_create(uint16_t w, uint16_t h, uint16_t ban
     recording->transparent = SR_PIXEL_MAGENTA;
     recording->run = NULL;
     recording->version = SR_ATOMIC_INCREMENT32(&sr_backbuffer_versions);
+    recording->deferred = NULL;
     recording->allocator = allocator;
     recording->backbuffer_allocator = allocator;
     sr_scissor_reset(recording);
@@ -3838,6 +3898,7 @@ void sr_backbuffer_destroy(sr_backbuffer_t* backbuffer)
 {
     assert(backbuffer != NULL);
 
+    if (backbuffer->deferred != NULL) { sr_backbuffer_run_deferred(backbuffer, true); }
     if (backbuffer->recorder != NULL)
     {
         sr_recorder_destroy(backbuffer->recorder);
@@ -3929,7 +3990,7 @@ void sr_draw_pixel(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
-    ++backbuffer->version;
+    sr_backbuffer_drawing(backbuffer);
     if (backbuffer->recorder != NULL)
     {
         const int16_t v[2] = { x, y };
@@ -3959,7 +4020,7 @@ void sr_clear(sr_backbuffer_t* backbuffer, sr_pixel_t color)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
-    ++backbuffer->version;
+    sr_backbuffer_drawing(backbuffer);
     if (backbuffer->recorder != NULL)
     {
         sr_record_shape(backbuffer, sr_record_type_clear, SR_CLIP_CHECKED_ALL, backbuffer->scissor_x0, backbuffer->scissor_y0, backbuffer->scissor_x1, backbuffer->scissor_y1, color, 0, NULL);
@@ -4075,7 +4136,7 @@ void sr_draw_line_horizontal(sr_backbuffer_t* backbuffer, uint16_t checked, int1
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
-    ++backbuffer->version;
+    sr_backbuffer_drawing(backbuffer);
     if (backbuffer->recorder != NULL)
     {
         const int16_t v[3] = { x0, y0, x1 };
@@ -4124,7 +4185,7 @@ void sr_draw_line_vertical(sr_backbuffer_t* backbuffer, uint16_t checked, int16_
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
-    ++backbuffer->version;
+    sr_backbuffer_drawing(backbuffer);
     if (backbuffer->recorder != NULL)
     {
         const int16_t v[3] = { x0, y0, y1 };
@@ -4603,7 +4664,7 @@ void sr_draw_line(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
-    ++backbuffer->version;
+    sr_backbuffer_drawing(backbuffer);
     if (backbuffer->recorder != NULL)
     {
         const int16_t v[4] = { x0, y0, x1, y1 };
@@ -4619,7 +4680,7 @@ void sr_draw_aa_line(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, 
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
     assert(aa_color != NULL);
 
-    ++backbuffer->version;
+    sr_backbuffer_drawing(backbuffer);
     if (backbuffer->recorder != NULL)
     {
         sr_record_aa_line(backbuffer, checked, x0, y0, x1, y1, aa_color);
@@ -4671,7 +4732,7 @@ void sr_draw_rect(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int1
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
-    ++backbuffer->version;
+    sr_backbuffer_drawing(backbuffer);
     if (backbuffer->recorder != NULL)
     {
         sr_record_rect(backbuffer, sr_record_type_rect, checked, x, y, w, h, 0, color);
@@ -4718,7 +4779,7 @@ void sr_fill_rect(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int1
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
-    ++backbuffer->version;
+    sr_backbuffer_drawing(backbuffer);
     if (backbuffer->recorder != NULL)
     {
         sr_record_rect(backbuffer, sr_record_type_fill_rect, checked, x, y, w, h, 0, color);
@@ -4746,7 +4807,7 @@ void sr_draw_circle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, in
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
-    ++backbuffer->version;
+    sr_backbuffer_drawing(backbuffer);
     if (backbuffer->recorder != NULL)
     {
         sr_record_rect(backbuffer, sr_record_type_circle, checked, x, y, w, h, 0, color);
@@ -4919,6 +4980,7 @@ void sr_fill_circle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, in
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
+    if (backbuffer->deferred != NULL) { sr_backbuffer_run_deferred(backbuffer, false); }
     if (backbuffer->recorder != NULL)
     {
         ++backbuffer->version;
@@ -5012,14 +5074,14 @@ void sr_fill_circle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, in
     }
     // Here rather than first, where it cost the loops above registers (codegen.py). Smaller
     // circles add it in sr_fill_rect, and rejected ones draw nothing.
-    ++backbuffer->version;
+    sr_backbuffer_drawing(backbuffer);
 }
 
 void sr_draw_rect_rounded(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, int16_t w, int16_t h, int16_t radius, sr_pixel_t color)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
-    ++backbuffer->version;
+    sr_backbuffer_drawing(backbuffer);
     if (backbuffer->recorder != NULL)
     {
         sr_record_rect(backbuffer, sr_record_type_rect_rounded, checked, x, y, w, h, radius, color);
@@ -5112,7 +5174,7 @@ void sr_fill_rect_rounded(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
-    ++backbuffer->version;
+    sr_backbuffer_drawing(backbuffer);
     if (backbuffer->recorder != NULL)
     {
         sr_record_rect(backbuffer, sr_record_type_fill_rect_rounded, checked, x, y, w, h, radius, color);
@@ -5312,7 +5374,7 @@ void sr_draw_arc(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t cx, int1
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
-    ++backbuffer->version;
+    sr_backbuffer_drawing(backbuffer);
     if (backbuffer->recorder != NULL)
     {
         sr_record_arc(backbuffer, sr_record_type_arc, checked, cx, cy, radius, a_min, a_max, color);
@@ -5331,7 +5393,7 @@ void sr_draw_arc_closed(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t c
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
-    ++backbuffer->version;
+    sr_backbuffer_drawing(backbuffer);
     if (backbuffer->recorder != NULL)
     {
         sr_record_arc(backbuffer, sr_record_type_arc_closed, checked, cx, cy, radius, a_min, a_max, color);
@@ -5354,7 +5416,7 @@ void sr_draw_triangle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0,
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
-    ++backbuffer->version;
+    sr_backbuffer_drawing(backbuffer);
     if (backbuffer->recorder != NULL)
     {
         const int16_t v[6] = { x0, y0, x1, y1, x2, y2 };
@@ -5404,7 +5466,7 @@ void sr_draw_curve(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, in
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
-    ++backbuffer->version;
+    sr_backbuffer_drawing(backbuffer);
     if (backbuffer->recorder != NULL)
     {
         // A curve stays inside the box of its control points (allowing a pixel for rounding).
@@ -5458,7 +5520,7 @@ void sr_draw_polyline(sr_backbuffer_t* backbuffer, uint16_t checked, const int16
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
-    ++backbuffer->version;
+    sr_backbuffer_drawing(backbuffer);
     if (backbuffer->recorder != NULL)
     {
         sr_record_poly(backbuffer, sr_record_type_polyline, checked, coords, count, color);
@@ -5472,7 +5534,7 @@ void sr_draw_polygon(sr_backbuffer_t* backbuffer, uint16_t checked, const int16_
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
-    ++backbuffer->version;
+    sr_backbuffer_drawing(backbuffer);
     if (backbuffer->recorder != NULL)
     {
         sr_record_poly(backbuffer, sr_record_type_polygon, checked, coords, count, color);
@@ -5486,7 +5548,7 @@ void sr_fill_arc(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t cx, int1
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
-    ++backbuffer->version;
+    sr_backbuffer_drawing(backbuffer);
     if (backbuffer->recorder != NULL)
     {
         sr_record_arc(backbuffer, sr_record_type_fill_arc, checked, cx, cy, radius, a_min, a_max, color);
@@ -5505,7 +5567,7 @@ void sr_fill_triangle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0,
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
-    ++backbuffer->version;
+    sr_backbuffer_drawing(backbuffer);
     if (backbuffer->recorder != NULL)
     {
         const int16_t v[6] = { x0, y0, x1, y1, x2, y2 };
@@ -5746,7 +5808,7 @@ void sr_fill_rect_multi_color(sr_backbuffer_t* backbuffer, uint16_t checked, int
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
-    ++backbuffer->version;
+    sr_backbuffer_drawing(backbuffer);
     if (backbuffer->recorder != NULL)
     {
         sr_record_multi_color(backbuffer, checked, x, y, w, h, tl, tr, bl, br);
@@ -5938,7 +6000,7 @@ SR_HOT void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t checke
     assert(v1 != NULL);
     assert(v2 != NULL);
 
-    ++backbuffer->version;
+    sr_backbuffer_drawing(backbuffer);
     if (backbuffer->recorder != NULL)
     {
         const sr_fixed_t* const vertices[3] = { v0, v1, v2 };
@@ -6101,7 +6163,7 @@ SR_HOT void sr_interpolate_set_up_triangle(sr_backbuffer_t* backbuffer, uint16_t
     assert(n >= 2);
     assert(triangle != NULL);
 
-    ++backbuffer->version;
+    sr_backbuffer_drawing(backbuffer);
     if (backbuffer->recorder != NULL)
     {
         sr_record_interpolate(backbuffer, sr_record_type_interpolate_set_up_triangle, checked, n, 3, NULL, triangle, interpolate_scanline, data);
@@ -6421,7 +6483,7 @@ void sr_interpolate_polygon(sr_backbuffer_t* backbuffer, uint16_t checked, uint1
     assert(count <= SR_MAX_POLY_CORNERS);
     if (count > SR_MAX_POLY_CORNERS) { count = SR_MAX_POLY_CORNERS; }
 
-    ++backbuffer->version;
+    sr_backbuffer_drawing(backbuffer);
     if (backbuffer->recorder != NULL)
     {
         sr_record_interpolate(backbuffer, sr_record_type_interpolate_polygon, checked, n, count, vertices, NULL, interpolate_scanline, data);
@@ -6491,7 +6553,7 @@ void sr_fill_polygon(sr_backbuffer_t* backbuffer, uint16_t checked, const int16_
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
     assert(coords != NULL);
 
-    ++backbuffer->version;
+    sr_backbuffer_drawing(backbuffer);
     if (backbuffer->recorder != NULL)
     {
         sr_record_poly(backbuffer, sr_record_type_fill_polygon, checked, coords, count, color);
@@ -7001,7 +7063,9 @@ void sr_draw_image(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
-    ++backbuffer->version;
+    sr_backbuffer_drawing(backbuffer);
+    // An image drawn from is drawn into first, by whatever was deferred into it.
+    if (image != NULL && image->deferred != NULL) { sr_backbuffer_run_deferred(image, false); }
     if (backbuffer->recorder != NULL)
     {
         sr_record_image(backbuffer, checked, x, y, w, h, image, color);
@@ -7249,7 +7313,7 @@ void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint32_t length
     // All fonts must define the space character
     assert(font->first <= ' ' && ' ' <= font->last);
 
-    ++backbuffer->version;
+    sr_backbuffer_drawing(backbuffer);
     if (backbuffer->recorder != NULL)
     {
         sr_record_text(backbuffer, checked, length, text, x, y, w, h, font, color);
@@ -7632,6 +7696,7 @@ sr_display_t* sr_display_create(uint16_t width, uint16_t height, uint16_t band_r
         sr_display_free(display);
         return NULL;
     }
+    display->backbuffer->type = (sr_backbuffer_type_t)((uint32_t)display->backbuffer->type | (uint32_t)sr_backbuffer_type_display);
     return display;
 }
 
@@ -7707,6 +7772,8 @@ bool sr_display_resize(sr_display_t* display, uint16_t width, uint16_t height)
         }
     }
 
+    // What was deferred into the frame goes with it.
+    if (backbuffer->deferred != NULL) { sr_backbuffer_run_deferred(backbuffer, true); }
     for (uint32_t i = 0; i < pixmap_count; ++i)
     {
         sr_display_resize_pixmap(pixmaps[i], width, height, rows, buffers[i]);
@@ -7815,6 +7882,8 @@ void sr_display_present(sr_display_t* display)
     assert(display->send != NULL);
     sr_backbuffer_t* backbuffer = display->backbuffer;
     assert(backbuffer != NULL);
+    // Drawn into the frame, or for a banded display recorded, before it goes.
+    if (backbuffer->deferred != NULL) { sr_backbuffer_run_deferred(backbuffer, false); }
 
     if (display->band_rows == 0)
     {

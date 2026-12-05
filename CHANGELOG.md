@@ -118,6 +118,16 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- `sr_3d_draw_mesh()` into a display's backbuffer, banded or on threads, defers the mesh: meshes
+  drawn one after another with the same z-buffer, camera, light, scissor and threads are prepared
+  together in one `sr_3d_prepare_meshes()` run and drawn once, when anything else is drawn into
+  the backbuffer, the z-buffer is cleared or the frame is presented. The mesh must stay as it is
+  until then, as its materials and the z-buffer already must on a banded display. The pixels are
+  the same. On the T-Display-S3-AMOLED, test_3d_scene drawn a mesh at a time on both cores takes
+  37.0 ms a frame rather than 45.7 banded, and 39.1 rather than 48.6 on a whole frame, against
+  35 for the triangle list the app prepares while the last frame is sent. Apps change nothing;
+  `sr_backbuffer_defer()` is for libraries that batch their drawing, and every draw call runs
+  what was deferred into its backbuffer first.
 - Every ESP32 board's display is banded, in 64 rows (`LCD_BAND_ROWS`), the T-Display-S3 and
   T-Display-S3-AMOLED's too, though their whole frame fits in internal RAM: each band is sent
   while the next is drawn, and unchanged bands are skipped. On the T-Display-S3-AMOLED the test

@@ -705,7 +705,9 @@ static sr_3d_triangle_list_t* scene_triangles = NULL;
 // The bands they are drawn in.
 static uint16_t scene_bands = 0;
 
-void test_3d_scene_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy, uint16_t band_count, sr_run_parallel_t run)
+// test_3d_scene_prepare, or with each_mesh test_3d_scene_meshes: the scene's instances prepared
+// into its triangle list, or each drawn with sr_3d_draw_mesh.
+static void scene_frame(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy, uint16_t band_count, sr_run_parallel_t run, bool each_mesh)
 {
     assert(backbuffer != NULL);
     assert(band_count >= 1);
@@ -824,14 +826,14 @@ void test_3d_scene_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixe
     sr_3d_z_buffer_clear(z_buffer);
 
     // A new list for a new number of bands; a list that wasn't drawn starts again.
-    if (scene_triangles == NULL || band_count != scene_bands)
+    if (!each_mesh && (scene_triangles == NULL || band_count != scene_bands))
     {
         sr_3d_triangle_list_destroy(scene_triangles);
         scene_triangles = sr_3d_triangle_list_create(backbuffer->allocator, band_count);
         assert(scene_triangles != NULL);
         scene_bands = band_count;
     }
-    sr_3d_triangle_list_clear(scene_triangles);
+    if (scene_triangles != NULL) { sr_3d_triangle_list_clear(scene_triangles); }
 
     // The scene covers the whole screen, so it needs no clear: the sky, floor and walls
     // first, with no depth. Then everything else, near to far, roughly, so that most hidden
@@ -854,7 +856,26 @@ void test_3d_scene_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixe
     scene_add_placed(&metal_crate, scene_metal_crates, sizeof(scene_metal_crates) / sizeof(*scene_metal_crates));
     scene_add_placed(&bush, scene_bushes, sizeof(scene_bushes) / sizeof(*scene_bushes));
     scene_add_placed(&pillar, scene_pillars, sizeof(scene_pillars) / sizeof(*scene_pillars));
+    if (each_mesh)
+    {
+        for (uint32_t i = 0; i < scene_instance_count; ++i)
+        {
+            const sr_3d_mesh_instance_t* instance = &scene_instances[i];
+            sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, instance->mesh, &instance->pose, &instance->model, .run = run);
+        }
+        return;
+    }
     sr_3d_prepare_meshes(scene_triangles, backbuffer, z_buffer, &camera, &light, scene_instances, scene_instance_count, .run = run);
+}
+
+void test_3d_scene_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy, uint16_t band_count, sr_run_parallel_t run)
+{
+    scene_frame(backbuffer, sina, cosa, ox, oy, band_count, run, false);
+}
+
+void test_3d_scene_meshes(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy, sr_run_parallel_t run)
+{
+    scene_frame(backbuffer, sina, cosa, ox, oy, 1, run, true);
 }
 
 void test_3d_scene_draw(sr_backbuffer_t* backbuffer, sr_run_parallel_t run)

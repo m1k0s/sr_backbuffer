@@ -961,6 +961,16 @@ static void perf_op_frame_3d_scene(sr_backbuffer_t* backbuffer, uint16_t i)
     sr_display_present(perf_display);
 }
 
+// A whole frame of test_3d_scene drawn a mesh at a time with sr_3d_draw_mesh, as an app that
+// builds no triangle list draws it, then presented.
+static void perf_op_frame_3d_scene_meshes(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    SR_UNUSED(i);
+    sr_display_wait(perf_display);
+    test_3d_scene_meshes(backbuffer, perf_sina, perf_cosa, 0, 0, perf_run_parallel);
+    sr_display_present(perf_display);
+}
+
 // test_3d_scene drawn in bands on all the platform's threads, with a few band counts, then
 // its prepare with the app's bands (two per thread) and a presented frame of it drawn as the
 // app draws it.
@@ -980,6 +990,7 @@ static void perf_3d_scene_threads(sr_backbuffer_t* backbuffer)
     perf_run(backbuffer, "scene test_3d_scene prepare, on all threads", &perf_op_3d_scene_prepare_banded, 1);
     perf_run_presented(backbuffer, "sr_display_present + 3d scene prepare, on all threads", &perf_op_present_overlapped_threads, 1);
     perf_run_presented(backbuffer, "frame test_3d_scene, presented, on all threads", &perf_op_frame_3d_scene, 1);
+    perf_run_presented(backbuffer, "frame test_3d_scene a mesh at a time, presented, on all threads", &perf_op_frame_3d_scene_meshes, 1);
     sr_display_wait(perf_display);
     perf_bands = 1;
     perf_run_parallel = &sr_run_serial;

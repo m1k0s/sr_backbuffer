@@ -11,10 +11,13 @@ Its Doxygen describes the pipeline. What a change can break:
   list order, and a split mesh keeps strip order. Keep it so (`tools/check/check.cpp` checks
   it: `3d_scene_bands1`, `3` and `8` must match).
 - A list prepared into a recording backbuffer is drawn as bands are replayed and can't be
-  prepared into again until the last band (asserted). `sr_3d_draw_mesh` into a recording prepares
-  into a list of its own and records drawing each mesh's segment; the list empties when the last
-  recorded segment has drawn its last row (`sr_3d_draw_mesh_pending`), so a recording discarded
-  without replay must hold no meshes (`sr_display_resize` is between frames).
+  prepared into again until the last band (asserted). `sr_3d_draw_mesh` into a display's
+  backbuffer, banded or on threads, queues the mesh (`sr_3d_draw_mesh_queue`, through
+  `sr_backbuffer_defer`); the backbuffer's next draw call, present, a z-buffer clear or a triangle
+  list prepares the batch into a list of its own, every segment in scratch of its own as they
+  are prepared at once, and draws it, or records drawing it; the list empties when the last
+  recorded batch has drawn its last row (`sr_3d_draw_mesh_pending`), so a recording discarded
+  without replay must hold no meshes (`sr_display_resize` discards the queue).
 - The bounding-box cull (`sr_3d_culled`) and the rows recorded for it (`sr_3d_rows`) only
   reject what would draw nothing: any change to them must leave `regression.sh` unchanged.
 - Profiling builds prepare and draw on one thread: their counters aren't thread-safe.
