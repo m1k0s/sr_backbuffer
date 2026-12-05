@@ -27,10 +27,9 @@
 // same point of its cycle, so the feet carry on where they were, and it slows and pauses. The app
 // keeps only what the viewer adds: the key frames alone, stepping, scrubbing, and the one-off.
 //
-// Each frame prepares its meshes into a triangle list before it waits for the display, so the work
-// overlaps the last frame's send, then draws the list in bands on all the platform's threads. On
-// a banded display that also files each triangle under only the bands it reaches, where drawing a
-// mesh straight away goes through all of it in every band its box reaches.
+// Each frame clears and draws its meshes (sr_3d_clear, sr_3d_draw_mesh) before it waits for the
+// display, which prepares them while the last frame is sent; they are drawn in bands on all the
+// platform's threads before the overlay.
 //
 // Everything is laid out from the backbuffer's size, inside the screen's safe area (a board's
 // rounded corners), so it works at any size and on a banded display: the text is Free Sans from
@@ -133,10 +132,6 @@ static const sr_3d_mesh_t* character;
 static sr_3d_light_t light;
 static sr_3d_z_buffer_t* z_buffer;
 static sr_3d_camera_t camera;
-// The floor and the character, prepared into a triangle list each frame before the display is
-// waited for, then drawn in two bands per thread (see apps/animated_crate).
-static sr_3d_triangle_list_t* triangles;
-static sr_3d_mesh_instance_t instances[2];
 
 // The camera: degrees round and up, and how far away. It starts in front of the character,
 // which faces -z.
@@ -428,8 +423,6 @@ void app_init(sr_display_t* app_display)
     display = app_display;
     character = character_male_g_mesh();
     sr_3d_animator_init(&animator, character->clips, character->clips_count, FIRST_CLIP);
-    triangles = sr_3d_triangle_list_create(display->backbuffer->allocator, (uint16_t)(platform_thread_count() * 2));
-    assert(triangles != NULL);
     assert(character->clips_count == CHARACTER_MALE_G_CLIP_COUNT);
 
     // From in front of the character, which faces -z, high and to one side.
@@ -714,33 +707,22 @@ void app_frame(void)
     sr_3d_pose_t pose;
     current_pose(&pose);
 
-    // The floor and the character into the list, the floor first as it has no depth, while the
-    // last frame may still be being sent. An instance carries its pose.
+    // The floor first, as it has no depth, then the character. Neither writes pixels until the
+    // overlay is drawn, so they go before the wait, which prepares them while the last frame may
+    // still be being sent.
     sr_3d_transform_t model;
     sr_3d_transform_identity(&model);
-    instances[0].mesh = &floor_mesh;
-    instances[0].model = model;
-    memset(&instances[0].pose, 0, sizeof(instances[0].pose));
-    instances[1].mesh = character;
-    instances[1].model = model;
-    instances[1].pose = pose;
     sr_backbuffer_t* backbuffer = display->backbuffer;
-    sr_3d_z_buffer_clear(z_buffer);
-    sr_3d_triangle_list_clear(triangles);
-    sr_3d_prepare_meshes(triangles, backbuffer, z_buffer, &camera, &light, instances, 2);
-
+    sr_3d_clear(backbuffer, z_buffer, sr_pack_pixel(30, 34, 46));
+    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, &floor_mesh, NULL, &model);
+    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, character, &pose, &model);
     sr_display_wait(display);
-    backbuffer = display->backbuffer;
-    sr_clear(backbuffer, sr_pack_pixel(30, 34, 46));
-    sr_3d_draw_triangle_list(triangles, backbuffer);
     draw_overlay(backbuffer, &pose);
     sr_display_present(display);
 }
 
 void app_cleanup(void)
 {
-    sr_3d_triangle_list_destroy(triangles);
-    triangles = NULL;
     sr_3d_z_buffer_destroy(z_buffer);
     z_buffer = NULL;
 }

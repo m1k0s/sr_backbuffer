@@ -19,9 +19,9 @@
 // width where that costs little; otherwise most of it, and pans to follow the cannon, so the
 // figures stay large on any panel either way round.
 //
-// Each frame prepares every mesh into a triangle list before it waits for the display, so the
-// work overlaps the last frame's send, then draws the list in bands on all the platform's
-// threads, as animated_crate does. Text is drawn over it in 2D.
+// Each frame draws every mesh (sr_3d_draw_mesh) before it waits for the display, which prepares
+// them while the last frame is sent; they are drawn in bands on all the platform's threads before
+// the text, which is drawn over them in 2D.
 
 #include "sr_backbuffer.h"
 #include "sr_3d.h"
@@ -643,14 +643,14 @@ static void shield_count(int32_t shield, int32_t* counts)
     }
 }
 
-#define MAX_INSTANCES 80
-static sr_3d_mesh_instance_t instances[MAX_INSTANCES];
-static sr_3d_mesh_t instance_meshes[MAX_INSTANCES];     // each instance's mesh, in its colour
-static uint32_t instance_count;
+// The meshes drawn this frame, each a model's in its colour: they stay as they are until the
+// frame is presented, as sr_3d_draw_mesh needs.
+#define MAX_MESHES 80
+static sr_3d_mesh_t frame_meshes[MAX_MESHES];
+static uint32_t frame_mesh_count;
 
 static sr_display_t* display;
 static sr_3d_z_buffer_t* z_buffer;
-static sr_3d_triangle_list_t* triangles;
 static sr_3d_camera_t camera;
 static sr_3d_light_t light;
 static const sr_font_t* font;
@@ -679,28 +679,26 @@ typedef struct
 
 static const placing_t placed_as_made = { { 0, 0, 0 }, 0, 0, SR_FIXED_1 };
 
-// Adds a model, in a palette colour (-1 for its own), its box's left column, front row (the
+// Draws a model, in a palette colour (-1 for its own), its box's left column, front row (the
 // field's y it reaches down to, towards the camera) and lowest pixel above the floor given in the
 // field's pixels.
-static void add_model(const model_t* model, int32_t color, int32_t left, int32_t front, int32_t rise, const placing_t* placing)
+static void draw_model(const model_t* model, int32_t color, int32_t left, int32_t front, int32_t rise, const placing_t* placing)
 {
-    if (instance_count >= MAX_INSTANCES || model->mesh.positions_count == 0)
+    if (frame_mesh_count >= MAX_MESHES || model->mesh.positions_count == 0)
     {
         return;
     }
-    sr_3d_mesh_t* mesh = &instance_meshes[instance_count];
+    sr_3d_mesh_t* mesh = &frame_meshes[frame_mesh_count++];
     *mesh = model->mesh;
     if (color >= 0)
     {
         mesh->colors = palette_colors[color];
     }
-    sr_3d_mesh_instance_t* instance = &instances[instance_count++];
-    instance->mesh = mesh;
-    instance->pose = placing->pose;
     // The box's centre, in half pixels, then the turns, then scaled from the field's pixels to
     // world units.
-    sr_3d_transform_identity(&instance->model);
-    sr_3d_transform_translate(&instance->model,
+    sr_3d_transform_t transform;
+    sr_3d_transform_identity(&transform);
+    sr_3d_transform_translate(&transform,
                               world(2 * left + model->width - FIELD_WIDTH) / 2,
                               world(2 * rise + model->height) / 2,
                               world(2 * (front - CANNON_Y) - model->depth) / 2);
@@ -709,21 +707,22 @@ static void add_model(const model_t* model, int32_t color, int32_t left, int32_t
     if (placing->turn_y != 0)
     {
         sr_maths_trig(SR_INT32_TO_FIXED(((placing->turn_y % 360) + 360) % 360), &sina, &cosa);
-        sr_3d_transform_rotate_y(&instance->model, sina, cosa);
+        sr_3d_transform_rotate_y(&transform, sina, cosa);
     }
     if (placing->turn_z != 0)
     {
         sr_maths_trig(SR_INT32_TO_FIXED(((placing->turn_z % 360) + 360) % 360), &sina, &cosa);
-        sr_3d_transform_rotate_z(&instance->model, sina, cosa);
+        sr_3d_transform_rotate_z(&transform, sina, cosa);
     }
     const sr_fixed_t scale = SR_FIXED_MUL(world(1), placing->scale);
-    sr_3d_transform_scale(&instance->model, scale, scale, scale);
+    sr_3d_transform_scale(&transform, scale, scale, scale);
+    sr_3d_draw_mesh(display->backbuffer, z_buffer, &camera, &light, mesh, &placing->pose, &transform);
 }
 
 // A figure in place of a sprite: its box's front is the sprite's bottom row.
-static void add_figure(int32_t figure, int32_t color, int32_t x, int32_t y, int32_t sprite_rows, int32_t rise, const placing_t* placing)
+static void draw_figure(int32_t figure, int32_t color, int32_t x, int32_t y, int32_t sprite_rows, int32_t rise, const placing_t* placing)
 {
-    add_model(&figures[figure].model, color, x, y + sprite_rows, rise, placing);
+    draw_model(&figures[figure].model, color, x, y + sprite_rows, rise, placing);
 }
 
 // An alien's figure for its sprite, and its pose: blending to the key frame of the sprite's
@@ -742,18 +741,18 @@ static sr_3d_pose_t alien_pose(int32_t frame, int32_t ticks_since, int32_t inter
 }
 
 // A burst: a star that spins, and shrinks away over its last ticks.
-static void add_star(const blast_t* blast, int32_t rise, sr_fixed_t size)
+static void draw_star(const blast_t* blast, int32_t rise, sr_fixed_t size)
 {
     placing_t placing = placed_as_made;
     placing.turn_y = (int32_t)(game.tick * 17 % 360);
     placing.turn_z = (int32_t)(game.tick * 11 % 360);
     const int32_t ticks = blast->ticks < 8 ? blast->ticks : 8;
     placing.scale = SR_FIXED_MUL(size, SR_FIXED_1 / 3 + SR_INT32_TO_FIXED(ticks) * 2 / 3 / 8);
-    add_figure(FIGURE_STAR, blast->color, blast->x, blast->y, 8, rise, &placing);
+    draw_figure(FIGURE_STAR, blast->color, blast->x, blast->y, 8, rise, &placing);
 }
 
 // A shield's chunks, each blended through its stages by how much of its third has worn away.
-static void add_shield(int32_t shield)
+static void draw_shield(int32_t shield)
 {
     static const int32_t chunks[3] = { FIGURE_PILLAR_LEFT, FIGURE_LINTEL, FIGURE_PILLAR_RIGHT };
     for (int32_t third = 0; third < 3; ++third)
@@ -770,13 +769,13 @@ static void add_shield(int32_t shield)
         placing.pose.frame = (uint16_t)SR_FIXED_TO_INT32(stage);
         placing.pose.next_frame = (uint16_t)(placing.pose.frame + 1 < SHIELD_STAGES ? placing.pose.frame + 1 : placing.pose.frame);
         placing.pose.blend = stage - SR_INT32_TO_FIXED(placing.pose.frame);
-        add_model(&figures[chunks[third]].model, PALETTE_SHIELD, shield_x[shield] + shield_third_left(third), SHIELD_Y + SHIELD_DEPTH, third == 1 ? LINTEL_RISE : 0, &placing);
+        draw_model(&figures[chunks[third]].model, PALETTE_SHIELD, shield_x[shield] + shield_third_left(third), SHIELD_Y + SHIELD_DEPTH, third == 1 ? LINTEL_RISE : 0, &placing);
     }
 }
 
-static void add_play(void)
+static void draw_play(void)
 {
-    add_model(&floor_model, -1, floor_left, floor_front, 0, &placed_as_made);
+    draw_model(&floor_model, -1, floor_left, floor_front, 0, &placed_as_made);
     placing_t placing = placed_as_made;
     placing.pose = alien_pose(game.march_frame, game.march_interval - game.march_ticks, game.march_interval);
     placing.scale = ALIEN_SCALE;
@@ -787,19 +786,19 @@ static void add_play(void)
         {
             if (game.alive[row] & (1u << column))
             {
-                add_figure(figure, row_palette[row], alien_x(column), alien_y(row), sprite_height(SPRITE_DRONE_0), ALIEN_RISE, &placing);
+                draw_figure(figure, row_palette[row], alien_x(column), alien_y(row), sprite_height(SPRITE_DRONE_0), ALIEN_RISE, &placing);
             }
         }
     }
     for (int32_t i = 0; i < SHIELD_COUNT; ++i)
     {
-        add_shield(i);
+        draw_shield(i);
     }
     if (game.saucer_active)
     {
         placing = placed_as_made;
         placing.turn_y = (int32_t)(game.tick * 6 % 360);
-        add_figure(FIGURE_SAUCER, PALETTE_SAUCER, game.saucer_x, SAUCER_Y, sprite_height(SPRITE_SAUCER), SAUCER_RISE, &placing);
+        draw_figure(FIGURE_SAUCER, PALETTE_SAUCER, game.saucer_x, SAUCER_Y, sprite_height(SPRITE_SAUCER), SAUCER_RISE, &placing);
     }
     for (int32_t i = 0; i < BLAST_COUNT; ++i)
     {
@@ -808,12 +807,12 @@ static void add_play(void)
         {
             // Up where the saucer flies if it's there; on the floor otherwise. A spark is smaller.
             const int32_t rise = blast->y < SAUCER_Y + 4 ? SAUCER_RISE : 0;
-            add_star(blast, rise, blast->sprite == SPRITE_SPARK ? SR_FIXED_1 / 2 : SR_FIXED_1);
+            draw_star(blast, rise, blast->sprite == SPRITE_SPARK ? SR_FIXED_1 / 2 : SR_FIXED_1);
         }
     }
     if (game.shot.active)
     {
-        add_figure(FIGURE_SHOT, PALETTE_SHOT, game.shot.x, game.shot.y, SHOT_HEIGHT, MISSILE_RISE, &placed_as_made);
+        draw_figure(FIGURE_SHOT, PALETTE_SHOT, game.shot.x, game.shot.y, SHOT_HEIGHT, MISSILE_RISE, &placed_as_made);
     }
     placing = placed_as_made;
     placing.turn_y = (int32_t)(game.tick * 20 % 360);
@@ -822,18 +821,18 @@ static void add_play(void)
         const missile_t* bomb = &game.bombs[i];
         if (bomb->active)
         {
-            add_figure(FIGURE_BOMB, PALETTE_BOMB, bomb->x, bomb->y, sprite_height(SPRITE_BOMB_0), MISSILE_RISE, &placing);
+            draw_figure(FIGURE_BOMB, PALETTE_BOMB, bomb->x, bomb->y, sprite_height(SPRITE_BOMB_0), MISSILE_RISE, &placing);
         }
     }
     if (game.state == STATE_CANNON_HIT)
     {
         // The cannon bursts, over and over until the next life.
         const blast_t burst = { 8 - (int32_t)(game.tick % 8), game.cannon_x, CANNON_Y, SPRITE_BURST, PALETTE_CANNON };
-        add_star(&burst, 0, SR_FIXED_1 * 3 / 2);
+        draw_star(&burst, 0, SR_FIXED_1 * 3 / 2);
     }
     else if (game.state != STATE_GAME_OVER)
     {
-        add_figure(FIGURE_CANNON, PALETTE_CANNON, game.cannon_x, CANNON_Y, sprite_height(SPRITE_CANNON), 0, &placed_as_made);
+        draw_figure(FIGURE_CANNON, PALETTE_CANNON, game.cannon_x, CANNON_Y, sprite_height(SPRITE_CANNON), 0, &placed_as_made);
     }
 }
 
@@ -847,9 +846,9 @@ static const int32_t table_colors[] = { PALETTE_SAUCER, PALETTE_DRONE, PALETTE_B
 static const char* const table_points[] = { "= ? MYSTERY", "= 30 POINTS", "= 20 POINTS", "= 10 POINTS" };
 #define TABLE_COUNT 4
 
-static void add_title(void)
+static void draw_title(void)
 {
-    add_model(&floor_model, -1, floor_left, floor_front, 0, &placed_as_made);
+    draw_model(&floor_model, -1, floor_left, floor_front, 0, &placed_as_made);
     sr_fixed_t sina;
     sr_fixed_t cosa;
     sr_maths_trig(SR_INT32_TO_FIXED((int32_t)(game.tick * 3 % 360)), &sina, &cosa);
@@ -860,7 +859,7 @@ static void add_title(void)
     for (int32_t i = 0; i < TABLE_COUNT; ++i)
     {
         const model_t* model = &figures[table_figures[i]].model;
-        add_model(model, table_colors[i], TABLE_X - model->width / 2, TABLE_Y + i * TABLE_SPACING + 8, model->height / 2, &placing);
+        draw_model(model, table_colors[i], TABLE_X - model->width / 2, TABLE_Y + i * TABLE_SPACING + 8, model->height / 2, &placing);
     }
 }
 
@@ -1219,8 +1218,6 @@ void app_init(sr_display_t* app_display)
     const sr_fixed_t up[3] = { 0, SR_FIXED_1, 0 };
     sr_3d_transform_look_at(&light.transform, light_position, origin, up);
 
-    triangles = sr_3d_triangle_list_create(allocator, (uint16_t)(platform_thread_count() * 2));
-    assert(triangles != NULL);
     title_font = font8x8_basic();
     resize(display->backbuffer);
 }
@@ -1238,25 +1235,20 @@ void app_frame(void)
         }
     }
 
-    // Every mesh into the list, while the last frame may still be being sent.
-    instance_count = 0;
+    // Every mesh, which writes no pixels until the text is drawn, so before the wait for the last
+    // frame to be sent, which prepares them meanwhile.
+    frame_mesh_count = 0;
+    sr_3d_z_buffer_clear(z_buffer);
     if (game.state == STATE_TITLE)
     {
-        add_title();
+        draw_title();
     }
     else
     {
-        add_play();
+        draw_play();
     }
-    sr_backbuffer_t* backbuffer = display->backbuffer;
-    sr_3d_z_buffer_clear(z_buffer);
-    sr_3d_triangle_list_clear(triangles);
-    sr_3d_prepare_meshes(triangles, backbuffer, z_buffer, &camera, &light, instances, instance_count);
-
     sr_display_wait(display);
-    backbuffer = display->backbuffer;
-    sr_3d_draw_triangle_list(triangles, backbuffer);
-    draw_overlay(backbuffer);
+    draw_overlay(display->backbuffer);
     sr_display_present(display);
 }
 
@@ -1267,8 +1259,6 @@ void app_cleanup(void)
     {
         figure_destroy(&figures[i], allocator);
     }
-    sr_3d_triangle_list_destroy(triangles);
-    triangles = NULL;
     sr_3d_z_buffer_destroy(z_buffer);
     z_buffer = NULL;
 }

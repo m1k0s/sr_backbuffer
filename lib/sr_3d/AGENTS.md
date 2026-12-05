@@ -11,13 +11,15 @@ Its Doxygen describes the pipeline. What a change can break:
   list order, and a split mesh keeps strip order. Keep it so (`tools/check/check.cpp` checks
   it: `3d_scene_bands1`, `3` and `8` must match).
 - A list prepared into a recording backbuffer is drawn as bands are replayed and can't be
-  prepared into again until the last band (asserted). `sr_3d_draw_mesh` into a display's
-  backbuffer, banded or on threads, queues the mesh (`sr_3d_draw_mesh_queue`, through
-  `sr_backbuffer_defer`); the backbuffer's next draw call, present, a z-buffer clear or a triangle
-  list prepares the batch into a list of its own, every segment in scratch of its own as they
-  are prepared at once, and draws it, or records drawing it; the list empties when the last
-  recorded batch has drawn its last row (`sr_3d_draw_mesh_pending`), so a recording discarded
-  without replay must hold no meshes (`sr_display_resize` discards the queue).
+  prepared into again until the last band (asserted). `sr_3d_clear` and `sr_3d_draw_mesh` into
+  a display's backbuffer queue (`sr_3d_draw_mesh_queue`, through `sr_backbuffer_defer`);
+  `sr_display_wait` prepares the meshes into a list of their own, every segment in scratch of its
+  own, and the backbuffer's next draw call, present, a z-buffer clear or a triangle list draws the
+  clear, those segments and the meshes queued since, or records drawing them. Prepared meshes
+  and each recorded batch count in `sr_3d_draw_mesh_pending`; the list empties when it is 0, so a
+  recording discarded without replay must hold no meshes (`sr_display_resize` discards the
+  queue). Whole-frame meshes go through the list too, so they draw set-up triangles
+  (`SR_TRIANGLE_RASTERIZER` 1) in every configuration.
 - The bounding-box cull (`sr_3d_culled`) and the rows recorded for it (`sr_3d_rows`) only
   reject what would draw nothing: any change to them must leave `regression.sh` unchanged.
 - Profiling builds prepare and draw on one thread: their counters aren't thread-safe.

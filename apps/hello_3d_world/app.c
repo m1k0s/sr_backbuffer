@@ -139,8 +139,6 @@ void app_init(sr_display_t* app_display)
 
 void app_frame(void)
 {
-    // Wait until the last frame has been sent, then draw this one.
-    sr_display_wait(display);
     sr_backbuffer_t* backbuffer = display->backbuffer;
 
     // The cube tipped towards the camera, turning about its vertical.
@@ -153,9 +151,11 @@ void app_frame(void)
     sr_3d_transform_rotate_x(&model, tilt_sin, tilt_cos);
     sr_3d_transform_rotate_y(&model, sina, cosa);
 
-    sr_clear(backbuffer, sr_pack_pixel(30, 34, 46));
-    sr_3d_z_buffer_clear(z_buffer);
+    // The clear and the cube write no pixels until the text is drawn, so they go before the wait
+    // for the last frame to be sent, which prepares the cube meanwhile.
+    sr_3d_clear(backbuffer, z_buffer, sr_pack_pixel(30, 34, 46));
     sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, &cube, NULL, &model);
+    sr_display_wait(display);
     sr_draw_text(backbuffer, SR_CLIP_CHECKED_NONE, TEXT_LENGTH, text, (int16_t)text_x, (int16_t)text_y, 0, 0, font, SR_PIXEL_WHITE);
 
     // Send it to the screen: it can still be being sent when this returns.

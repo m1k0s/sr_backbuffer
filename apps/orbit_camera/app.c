@@ -13,10 +13,10 @@
 //   trackpad's pinch isn't an app event), so it waits for iOS and Android.
 // - The arrow keys (a board's buttons: left and right) turn it; Page Up and Page Down move it.
 //
-// Everything is drawn again every frame over a clear, so the camera can go anywhere. The floor
-// and the teapot are prepared into a triangle list before the frame waits for the display, so the
-// work overlaps the last frame's send, then the list is drawn in bands on all the platform's
-// threads; on a banded display, each triangle only in the bands it reaches.
+// Everything is drawn again every frame over a clear, so the camera can go anywhere. The clear,
+// the floor and the teapot are drawn before the frame waits for the display (sr_3d_clear,
+// sr_3d_draw_mesh), which prepares them while the last frame is sent; they are drawn in bands on
+// all the platform's threads before the text.
 //
 // The frame rate shows at the top right. Frames aren't held to the screen's refresh on a
 // desktop, so it shows what a frame costs.
@@ -86,8 +86,6 @@ static sr_3d_light_t light;
 // What depends on the backbuffer's size.
 static sr_3d_z_buffer_t* z_buffer;
 static sr_3d_camera_t camera;
-static sr_3d_triangle_list_t* triangles;
-static sr_3d_mesh_instance_t instances[2];  // the floor first, then the teapot
 static int32_t text_x;
 static int32_t text_y;
 
@@ -206,10 +204,6 @@ void app_init(sr_display_t* app_display)
     const sr_fixed_t up[3] = { 0, SR_FIXED_1, 0 };
     sr_3d_transform_look_at(&light.transform, light_position, origin, up);
 
-    // Two bands for each of the platform's threads: enough to even out the load.
-    triangles = sr_3d_triangle_list_create(display->backbuffer->allocator, (uint16_t)(platform_thread_count() * 2));
-    assert(triangles != NULL);
-
     resize(display->backbuffer);
     last_ms = platform_millis();
     last_us = platform_micros();
@@ -291,23 +285,15 @@ void app_frame(void)
     const sr_fixed_t up[3] = { 0, SR_FIXED_1, 0 };
     sr_3d_transform_look_at(&camera.transform, eye, target, up);
 
-    // Wait until the last frame has been sent, then draw this one.
-    // The meshes into the list while the last frame may still be being sent, then the wait.
+    // The clear, then the floor, then the teapot. They write no pixels until the text is drawn,
+    // so they go before the wait for the last frame to be sent, which prepares them meanwhile.
+    sr_backbuffer_t* target_backbuffer = display->backbuffer;
     sr_3d_transform_t model;
     sr_3d_transform_identity(&model);
-    memset(instances, 0, sizeof(instances));
-    instances[0].mesh = &floor_mesh;
-    instances[0].model = model;
-    instances[1].mesh = utah_teapot_mesh();
-    instances[1].model = model;
-    sr_3d_z_buffer_clear(z_buffer);
-    sr_3d_triangle_list_clear(triangles);
-    sr_3d_prepare_meshes(triangles, display->backbuffer, z_buffer, &camera, &light, instances, 2);
-
+    sr_3d_clear(target_backbuffer, z_buffer, sr_pack_pixel(30, 34, 46));
+    sr_3d_draw_mesh(target_backbuffer, z_buffer, &camera, &light, &floor_mesh, NULL, &model);
+    sr_3d_draw_mesh(target_backbuffer, z_buffer, &camera, &light, utah_teapot_mesh(), NULL, &model);
     sr_display_wait(display);
-    sr_backbuffer_t* target_backbuffer = display->backbuffer;
-    sr_clear(target_backbuffer, sr_pack_pixel(30, 34, 46));
-    sr_3d_draw_triangle_list(triangles, target_backbuffer);
     sr_draw_text(target_backbuffer, SR_CLIP_CHECKED_NONE, TEXT_LENGTH, text, (int16_t)text_x, (int16_t)text_y, 0, 0, font, SR_PIXEL_WHITE);
     sr_draw_text(target_backbuffer, SR_CLIP_CHECKED_NONE, fps_length, fps_text, (int16_t)(fps_right - fps_width), (int16_t)fps_y, 0, 0, font, SR_PIXEL_WHITE);
 
@@ -317,8 +303,6 @@ void app_frame(void)
 
 void app_cleanup(void)
 {
-    sr_3d_triangle_list_destroy(triangles);
-    triangles = NULL;
     sr_3d_z_buffer_destroy(z_buffer);
     z_buffer = NULL;
 }

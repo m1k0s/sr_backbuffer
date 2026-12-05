@@ -1013,6 +1013,57 @@ static void library_checks(void)
     sr_3d_draw_mesh(deferring->backbuffer, z_buffer, &camera, &light, instances[0].mesh, NULL, &instances[0].model);
     sr_display_destroy(deferring);
     draw_deferred(target);
+
+    // sr_3d_clear and sr_3d_draw_mesh into a display's backbuffer write no pixels until they are
+    // drawn, so they can come before sr_display_wait, which prepares the meshes: a mesh drawn
+    // after the wait and 2D over them all come out as a pixmap draws them, whole-frame on one
+    // thread and on several, and banded.
+    auto draw_cleared = [&](sr_backbuffer_t* backbuffer, sr_display_t* display)
+    {
+        sr_3d_clear(backbuffer, z_buffer, sr_pack_pixel(30, 34, 46));
+        sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, teapots[0].mesh, &teapots[0].pose, &teapots[0].model);
+        sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, instances[1].mesh, NULL, &instances[1].model);
+        if (display != NULL) { sr_display_wait(display); }
+        sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, teapots[1].mesh, &teapots[1].pose, &teapots[1].model);
+        sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, 20, 10, 24, 12, SR_PIXEL_RED);
+    };
+    draw_cleared(target, NULL);
+    memcpy(expected, target->buffer, target_bytes);
+    const uint16_t cleared_band_rows[3] = { 0, 0, 16 };
+    for (int32_t i = 0; i < 3; ++i)
+    {
+        sr_display_t* display = sr_display_create(64, 48, cleared_band_rows[i], a, NULL, &send, &count_wait, a);
+        sr_backbuffer_t* bb = display->backbuffer;
+        if (i == 1) { bb->run = &platform_run_parallel; }
+        const char* what = i == 0 ? "on one thread" : i == 1 ? "on threads" : "banded";
+        if (bb->buffer != NULL)
+        {
+            memset(bb->buffer, 0x5a, target_bytes);
+            sr_3d_clear(bb, z_buffer, SR_PIXEL_BLACK);
+            sr_3d_draw_mesh(bb, z_buffer, &camera, &light, teapots[0].mesh, &teapots[0].pose, &teapots[0].model);
+            bool untouched = true;
+            for (size_t b = 0; b < target_bytes; ++b) { untouched = untouched && bb->buffer[b] == 0x5a; }
+            if (!untouched)
+            {
+                fprintf(stderr, "sr_3d_clear and sr_3d_draw_mesh into a display, %s: pixels written before sr_display_wait\n", what);
+                check.failed = true;
+            }
+            sr_display_wait(display);
+        }
+        draw_cleared(bb, display);
+        sr_display_present(display);
+        bool same = true;
+        for (int32_t row = 0; row < 48; ++row)
+        {
+            same = same && memcmp(&screen[row * CAPTURE_MAX_WIDTH], expected + (size_t)row * target->pitch, 64 * sizeof(sr_pixel_t)) == 0;
+        }
+        if (!same)
+        {
+            fprintf(stderr, "sr_3d_clear and sr_3d_draw_mesh into a display, %s: other pixels than a pixmap's\n", what);
+            check.failed = true;
+        }
+        sr_display_destroy(display);
+    }
     free(expected);
     sr_3d_z_buffer_destroy(z_buffer);
     sr_backbuffer_destroy(target);

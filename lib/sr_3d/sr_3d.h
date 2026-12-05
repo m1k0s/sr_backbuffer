@@ -40,10 +40,12 @@ extern "C" {
  *    (sr_3d_quaternion_t) hold rotations to combine and blend, as for animation, and placements
  *    (sr_3d_placement_t) a position, rotation and scale to make a transform from.
  *  - **Depth:** a z-buffer of 1/z (sr_3d_z_buffer_t), cleared lazily.
- *  - **Drawing:** sr_3d_draw_mesh() draws a mesh, into a display's backbuffer batched with the
- *    meshes drawn after it until something else is drawn. Triangle lists split the work in two:
- *    prepare meshes while the backbuffer is busy and on several threads, then draw the triangles
- *    in bands of rows on several threads.
+ *  - **Drawing:** sr_3d_clear() clears the backbuffer and the z-buffer, and sr_3d_draw_mesh()
+ *    draws a mesh. Into a display's backbuffer both are deferred and batched with the meshes
+ *    drawn after them, so they can be called before sr_display_wait(), which prepares the batch
+ *    while the last frame is sent. Triangle lists split the work in two explicitly: prepare
+ *    meshes while the backbuffer is busy and on several threads, then draw the triangles in
+ *    bands of rows on several threads.
  *  - **Profiling and debugging:** builds that count what is drawn, stop after a stage, or draw
  *    strips, vertices and bounds over the picture (see the configuration below).
  *
@@ -78,8 +80,11 @@ extern "C" {
  *  sr_3d_transform_t model;
  *  sr_3d_transform_identity(&model);
  *  sr_3d_transform_rotate_y(&model, sina, cosa);
- *  sr_3d_z_buffer_clear(z_buffer);
+ *  sr_3d_clear(backbuffer, z_buffer, SR_PIXEL_BLACK);
  *  sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, cube_mesh(), NULL, &model);
+ *  sr_display_wait(display);       // prepares the cube while the last frame is sent
+ *  // 2D drawn here goes over the cube.
+ *  sr_display_present(display);
  *  @endcode
  */
 
@@ -826,8 +831,9 @@ void sr_3d_z_buffer_destroy(sr_3d_z_buffer_t* z_buffer);
 
 /**
  *  Clears a z-buffer to the far value, lazily: it only resets which parts of it have been
- *  cleared. Call it once a frame, before drawing. A frame whose materials neither test nor write
- *  depth can skip it.
+ *  cleared. Call it once a frame, before drawing, or call sr_3d_clear(), which clears the
+ *  backbuffer too. A frame whose materials neither test nor write depth can skip it. The
+ *  meshes deferred into a display's backbuffer with this z-buffer are drawn first.
  *  @param z_buffer the z-buffer.
  */
 void sr_3d_z_buffer_clear(sr_3d_z_buffer_t* z_buffer);
@@ -1027,6 +1033,26 @@ bool sr_3d_animator_passed(const sr_3d_animator_t* animator, sr_fixed_t time);
 bool sr_3d_animator_finished(const sr_3d_animator_t* animator);
 
 /**
+ *  Starts a frame of 3D: clears the backbuffer within its scissor to a colour, as sr_clear()
+ *  does, and the z-buffer, as sr_3d_z_buffer_clear() does. Into a display's backbuffer it is
+ *  deferred with the meshes drawn after it with the same z-buffer and scissor
+ *  (sr_3d_draw_mesh()), and like them it can be called before sr_display_wait(): it writes no
+ *  pixels until they are drawn. The meshes already deferred are drawn first.
+ *  @code
+ *  sr_3d_clear(backbuffer, z_buffer, sr_pack_pixel(30, 34, 46));
+ *  sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, floor_mesh, NULL, &floor_model);
+ *  sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, character, &pose, &model);
+ *  sr_display_wait(display);       // prepares both meshes while the last frame is sent
+ *  draw_overlay(backbuffer);       // the clear and the meshes are drawn first
+ *  sr_display_present(display);
+ *  @endcode
+ *  @param backbuffer   the backbuffer: a pixmap, or a display's backbuffer.
+ *  @param z_buffer     the z-buffer (sr_3d_z_buffer_t).
+ *  @param color        the colour to clear to.
+ */
+void sr_3d_clear(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, sr_pixel_t color);
+
+/**
  *  sr_3d_draw_mesh()'s last argument and the optional ones after it, given by name. Those left out
  *  are zero, which means their defaults.
  */
@@ -1050,22 +1076,27 @@ typedef struct
   *  - It isn't re-entrant: it keeps scratch memory for transformed positions and normals,
  *    allocated through the backbuffer's allocator, grown to the largest mesh drawn and never
  *    freed. If it can't grow, nothing is drawn.
- *  - Into a display's backbuffer, banded or with threads, it defers the mesh: meshes drawn one
- *    after another with the same z-buffer, camera, light, scissor and threads are prepared
- *    together, as sr_3d_prepare_meshes() prepares them, when anything else is drawn into the
- *    backbuffer, when the z-buffer is cleared or when the frame is presented. So drawing 2D
- *    between meshes costs more than drawing it after them. The pixels are the same as drawing
- *    each mesh at once. The mesh, the z-buffer, the materials and their textures must stay as
- *    they are until the frame is presented.
+ *  - Into a display's backbuffer, it defers the mesh: meshes drawn one after another with the
+ *    same z-buffer, camera, light, scissor and threads, after an sr_3d_clear() with that
+ *    z-buffer and scissor or not, are prepared together, as sr_3d_prepare_meshes() prepares
+ *    them. sr_display_wait() prepares them before it waits. They are drawn when anything else is
+ *    drawn into the backbuffer, when the z-buffer is cleared or when the frame is presented.
+ *    So it can be called before sr_display_wait(), as it writes no pixels until then, and
+ *    preparing overlaps the last frame being sent. Drawing 2D between meshes costs more than
+ *    drawing it after them. The pixels are the same as drawing each mesh at once. The mesh, the
+ *    z-buffer, the materials and their textures must stay as they are until the frame is
+ *    presented.
  *  - Into a banded display's backbuffer, drawing the triangles is recorded and happens when the
- *    frame is presented: each band draws only the triangles in its rows. The triangles are kept
- *    in memory of its own, allocated through the first such backbuffer's allocator, grown to
- *    the most a frame has drawn and never freed, as are the meshes deferred. If it can't grow,
- *    the mesh is recorded as it is and transformed again in each band its bounding box reaches.
+ *    frame is presented: each band draws only the triangles in its rows.
+ *  - Into a display's backbuffer, or with threads, the triangles are kept in memory of its own,
+ *    allocated through the first such backbuffer's allocator, grown to the most a frame has
+ *    drawn and never freed, as are the meshes deferred. If it can't grow, the meshes are drawn
+ *    as they are, into a banded display's backbuffer recorded and transformed again in each band
+ *    their bounding boxes reach.
  *  - With threads (sr_3d_draw_mesh_args_t::run, or the backbuffer's), it prepares the meshes as
  *    sr_3d_prepare_meshes() does, splitting a big one between them, and draws their rows on
  *    them, a share of each band each. The pixels are the same with any threads.
- *  @param backbuffer   the target: a pixmap, or a banded display's backbuffer.
+ *  @param backbuffer   the target: a pixmap, or a display's backbuffer.
  *  @param z_buffer     the z-buffer (sr_3d_z_buffer_t), the backbuffer's size.
  *  @param camera       the camera (sr_3d_camera_t), placed in the world by its transform.
  *  @param light        the light (sr_3d_light_t), placed in the world by its transform.
@@ -3740,24 +3771,31 @@ static SR_NOINLINE void sr_3d_flat_color(sr_fixed_t* color, sr_fixed_t* normal, 
 }
 
 // The meshes sr_3d_draw_mesh has deferred into a display's backbuffer (sr_backbuffer_defer), to
-// prepare together in one sr_3d_prepare_meshes run when they are drawn: consecutive calls with
-// the same backbuffer, z-buffer, camera, light, scissor and threads. A call that differs in any
-// of them draws those queued first. Like the scratch, it is shared by every call, its
-// instances allocated through the first backbuffer's allocator, grown and kept.
+// prepare together in one sr_3d_prepare_meshes run: consecutive calls with the same backbuffer,
+// z-buffer, camera, light, scissor and threads, led or not by an sr_3d_clear with that z-buffer
+// and scissor. A call that differs in any of them draws those queued first. sr_display_wait
+// prepares them (sr_deferred_mode_prepare); meshes queued after that are prepared as they are
+// drawn. Like the scratch, it is shared by every call, its instances allocated through the first
+// backbuffer's allocator, grown and kept.
 typedef struct
 {
     sr_backbuffer_t* backbuffer;        // The backbuffer they are deferred into, or NULL if none are.
     sr_3d_z_buffer_t* z_buffer;
-    sr_3d_camera_t camera;
-    sr_3d_light_t light;
     int16_t scissor_x0;                 // The backbuffer's scissor when they were drawn.
     int16_t scissor_y0;
     int16_t scissor_x1;
     int16_t scissor_y1;
+    bool clear;                         // Led by sr_3d_clear: drawing them clears the backbuffer within the scissor to clear_color, and the z-buffer, first.
+    sr_pixel_t clear_color;
+    sr_3d_camera_t camera;              // The camera, light and threads, once a mesh is queued.
+    sr_3d_light_t light;
     sr_run_parallel_t run;
     sr_3d_mesh_instance_t* instances;
     uint32_t count;
     size_t capacity;                    // In bytes.
+    uint32_t prepared_count;            // How many of the instances are prepared into sr_3d_draw_mesh_list, in its segments from prepared_first_segment to before prepared_end_segment. While any are, they hold the list as a recorded batch does (sr_3d_draw_mesh_pending).
+    uint32_t prepared_first_segment;
+    uint32_t prepared_end_segment;
     sr_allocator_t allocator;
 } sr_3d_draw_mesh_queue_t;
 
@@ -5960,11 +5998,14 @@ static void sr_3d_draw_mesh_prepared(sr_backbuffer_t* backbuffer, const void* da
     }
 }
 
+// Whether sr_3d_draw_mesh prepares meshes into its list: not in the builds whose debug overlays
+// sr_3d_draw_mesh_to draws, which draw each mesh as it is.
+#define SR_3D_DRAW_MESH_LISTS (!(SR_3D_DEBUG_STRIPS || SR_3D_DEBUG_VERTICES || SR_3D_DEBUG_CLIP))
+
 // Prepares meshes into sr_3d_draw_mesh_list on run's threads (or the calling one, run NULL), in
-// one sr_3d_prepare_meshes run, then draws their triangles on them, or into a backbuffer that
-// records, records drawing them in the rows they reach. Returns false, having drawn and
-// recorded nothing, if the list has no room for them: the meshes are then drawn as they are.
-static bool sr_3d_draw_mesh_prepare(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_instance_t* instances, uint32_t count, sr_run_parallel_t run)
+// one sr_3d_prepare_meshes run, after what it holds: from segment *first_segment on. Returns
+// false, having prepared nothing, if the list has no room for them.
+static bool sr_3d_draw_mesh_add(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_instance_t* instances, uint32_t count, sr_run_parallel_t run, uint32_t* first_segment)
 {
     if (sr_3d_draw_mesh_list == NULL)
     {
@@ -5985,10 +6026,18 @@ static bool sr_3d_draw_mesh_prepare(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_
     if (list->segment_count > 0 && (list->band_rows != (int16_t)backbuffer->height || list->region_rows != (int16_t)sr_backbuffer_band_rows(backbuffer))) { return false; }
     // A segment for each instance, which a big mesh on threads splits into parts, each a segment
     // of its own.
-    const uint32_t first_segment = list->segment_count;
+    *first_segment = list->segment_count;
     sr_3d_prepare_meshes_run(list, backbuffer, z_buffer, camera, light, instances, count, run);
-    const uint32_t end_segment = list->segment_count;
-    if (end_segment == first_segment) { return false; }
+    return list->segment_count != *first_segment;
+}
+
+// Draws the segments of sr_3d_draw_mesh_list from first_segment to before end_segment on run's
+// threads (or the calling one, run NULL), or into a backbuffer that records, records drawing
+// them in the rows they reach.
+static void sr_3d_draw_mesh_segments(sr_backbuffer_t* backbuffer, uint32_t first_segment, uint32_t end_segment, sr_run_parallel_t run)
+{
+    sr_3d_triangle_list_t* list = sr_3d_draw_mesh_list;
+    assert(list != NULL && end_segment <= list->segment_count);
 
     // The rows of the bands its triangles are in, within the scissor: none if it has none, every
     // one if a segment's aren't filed under bands (a list of one band).
@@ -6008,7 +6057,7 @@ static bool sr_3d_draw_mesh_prepare(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_
             if (segment->entries[i].last > last) { last = segment->entries[i].last; }
         }
     }
-    if (!drawn) { return true; }
+    if (!drawn) { return; }
     int32_t top = backbuffer->scissor_y0;
     int32_t bottom = backbuffer->scissor_y1;
     if (!every)
@@ -6018,17 +6067,28 @@ static bool sr_3d_draw_mesh_prepare(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_
         if (band_top > top) { top = band_top; }
         if (band_bottom < bottom) { bottom = band_bottom; }
     }
-    if (top > bottom) { return true; }
+    if (top > bottom) { return; }
 
     if (!sr_backbuffer_is_recording(backbuffer))
     {
-        // Drawn now, then let go of unless a recording still has some of the list to draw.
+        // Drawn now, then let go of unless a recording, or the queue, still has some of the list
+        // to draw.
         sr_3d_triangle_list_draw_rows(list, backbuffer, first_segment, end_segment, run);
         if (sr_3d_draw_mesh_pending == 0) { sr_3d_triangle_list_clear(list); }
-        return true;
+        return;
     }
     const sr_3d_draw_mesh_prepared_t prepared = { first_segment, end_segment, run, (int16_t)bottom, backbuffer->version };
     if (sr_draw_callback(backbuffer, (int16_t)top, (int16_t)bottom, &sr_3d_draw_mesh_prepared, &prepared, sizeof(prepared))) { ++sr_3d_draw_mesh_pending; }
+}
+
+// Prepares meshes into sr_3d_draw_mesh_list, then draws them, or records drawing them. Returns
+// false, having drawn and recorded nothing, if the list has no room for them: the meshes are
+// then drawn as they are.
+static bool sr_3d_draw_mesh_prepare(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_instance_t* instances, uint32_t count, sr_run_parallel_t run)
+{
+    uint32_t first_segment;
+    if (!sr_3d_draw_mesh_add(backbuffer, z_buffer, camera, light, instances, count, run, &first_segment)) { return false; }
+    sr_3d_draw_mesh_segments(backbuffer, first_segment, sr_3d_draw_mesh_list->segment_count, run);
     return true;
 }
 
@@ -6058,62 +6118,134 @@ static void sr_3d_draw_mesh_as_is(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t*
     sr_3d_draw_mesh_to(backbuffer, z_buffer, camera, light, mesh, pose, model);
 }
 
-// Draws the meshes deferred into sr_3d_draw_mesh_queue's backbuffer, with the scissor they were
-// drawn with, or with discard forgets them. The backbuffer calls it (an sr_deferred_draw_t),
-// having forgotten it, as does sr_3d_draw_mesh_queued when they must be drawn sooner.
-static void sr_3d_draw_mesh_deferred(sr_backbuffer_t* backbuffer, bool discard)
+// Swaps the backbuffer's scissor with the one the queue's meshes were drawn with: a second call
+// swaps them back.
+static void sr_3d_draw_mesh_swap_scissor(sr_backbuffer_t* backbuffer, sr_3d_draw_mesh_queue_t* queue)
 {
-    sr_3d_draw_mesh_queue_t* queue = &sr_3d_draw_mesh_queue;
-    assert(backbuffer == queue->backbuffer);
-    const uint32_t count = queue->count;
-    queue->backbuffer = NULL;
-    queue->count = 0;
-    if (discard || count == 0) { return; }
-
-    const int16_t scissor_x0 = backbuffer->scissor_x0;
-    const int16_t scissor_y0 = backbuffer->scissor_y0;
-    const int16_t scissor_x1 = backbuffer->scissor_x1;
-    const int16_t scissor_y1 = backbuffer->scissor_y1;
+    const int16_t x0 = backbuffer->scissor_x0;
+    const int16_t y0 = backbuffer->scissor_y0;
+    const int16_t x1 = backbuffer->scissor_x1;
+    const int16_t y1 = backbuffer->scissor_y1;
     backbuffer->scissor_x0 = queue->scissor_x0;
     backbuffer->scissor_y0 = queue->scissor_y0;
     backbuffer->scissor_x1 = queue->scissor_x1;
     backbuffer->scissor_y1 = queue->scissor_y1;
-    if (!sr_3d_draw_mesh_prepare(backbuffer, queue->z_buffer, &queue->camera, &queue->light, queue->instances, count, queue->run))
-    {
-        for (uint32_t i = 0; i < count; ++i)
-        {
-            const sr_3d_mesh_instance_t* instance = &queue->instances[i];
-            sr_3d_draw_mesh_as_is(backbuffer, queue->z_buffer, &queue->camera, &queue->light, instance->mesh, &instance->pose, &instance->model);
-        }
-    }
-    backbuffer->scissor_x0 = scissor_x0;
-    backbuffer->scissor_y0 = scissor_y0;
-    backbuffer->scissor_x1 = scissor_x1;
-    backbuffer->scissor_y1 = scissor_y1;
+    queue->scissor_x0 = x0;
+    queue->scissor_y0 = y0;
+    queue->scissor_x1 = x1;
+    queue->scissor_y1 = y1;
 }
 
-// Draws the meshes deferred, or with discard forgets them, before the backbuffer would.
+// Draws what is deferred into sr_3d_draw_mesh_queue's backbuffer, with the scissor it was drawn
+// with: the clear leading it, then the meshes, those prepared already and then the rest. Or
+// forgets it, or prepares the meshes and keeps them. The backbuffer calls it (an
+// sr_deferred_draw_t), having forgotten it to draw or discard, as does sr_3d_draw_mesh_queued
+// when they must be drawn sooner.
+static void sr_3d_draw_mesh_deferred(sr_backbuffer_t* backbuffer, sr_deferred_mode_t mode)
+{
+    sr_3d_draw_mesh_queue_t* queue = &sr_3d_draw_mesh_queue;
+    assert(backbuffer == queue->backbuffer);
+    if (mode == sr_deferred_mode_prepare)
+    {
+        // Once: meshes queued after it are prepared as they are drawn.
+        if (SR_3D_DRAW_MESH_LISTS && queue->prepared_count == 0 && queue->count > 0)
+        {
+            sr_3d_draw_mesh_swap_scissor(backbuffer, queue);
+            uint32_t first_segment;
+            if (sr_3d_draw_mesh_add(backbuffer, queue->z_buffer, &queue->camera, &queue->light, queue->instances, queue->count, queue->run, &first_segment))
+            {
+                queue->prepared_count = queue->count;
+                queue->prepared_first_segment = first_segment;
+                queue->prepared_end_segment = sr_3d_draw_mesh_list->segment_count;
+                // Kept until they are drawn or discarded.
+                ++sr_3d_draw_mesh_pending;
+            }
+            sr_3d_draw_mesh_swap_scissor(backbuffer, queue);
+        }
+        return;
+    }
+
+    const uint32_t count = queue->count;
+    const uint32_t prepared_count = queue->prepared_count;
+    const bool clear = queue->clear;
+    queue->backbuffer = NULL;
+    queue->count = 0;
+    queue->prepared_count = 0;
+    queue->clear = false;
+    if (mode == sr_deferred_mode_draw)
+    {
+        sr_3d_draw_mesh_swap_scissor(backbuffer, queue);
+        if (clear)
+        {
+            sr_clear(backbuffer, queue->clear_color);
+            sr_3d_z_buffer_clear(queue->z_buffer);
+        }
+        if (prepared_count > 0) { sr_3d_draw_mesh_segments(backbuffer, queue->prepared_first_segment, queue->prepared_end_segment, queue->run); }
+        if (count > prepared_count)
+        {
+            const sr_3d_mesh_instance_t* rest = &queue->instances[prepared_count];
+            const uint32_t rest_count = count - prepared_count;
+            uint32_t first_segment;
+            if (SR_3D_DRAW_MESH_LISTS && sr_3d_draw_mesh_add(backbuffer, queue->z_buffer, &queue->camera, &queue->light, rest, rest_count, queue->run, &first_segment))
+            {
+                sr_3d_draw_mesh_segments(backbuffer, first_segment, sr_3d_draw_mesh_list->segment_count, queue->run);
+            }
+            else
+            {
+                for (uint32_t i = 0; i < rest_count; ++i)
+                {
+                    sr_3d_draw_mesh_as_is(backbuffer, queue->z_buffer, &queue->camera, &queue->light, rest[i].mesh, &rest[i].pose, &rest[i].model);
+                }
+            }
+        }
+        sr_3d_draw_mesh_swap_scissor(backbuffer, queue);
+    }
+    // The meshes prepared let go of the list, which empties unless a recording still has some
+    // of it to draw.
+    if (prepared_count > 0 && --sr_3d_draw_mesh_pending == 0) { sr_3d_triangle_list_clear(sr_3d_draw_mesh_list); }
+}
+
+// Draws what is deferred, or with discard forgets it, before the backbuffer would.
 static void sr_3d_draw_mesh_queued(bool discard)
 {
     sr_backbuffer_t* backbuffer = sr_3d_draw_mesh_queue.backbuffer;
     if (backbuffer == NULL) { return; }
     if (backbuffer->deferred == &sr_3d_draw_mesh_deferred) { backbuffer->deferred = NULL; }
-    sr_3d_draw_mesh_deferred(backbuffer, discard);
+    sr_3d_draw_mesh_deferred(backbuffer, discard ? sr_deferred_mode_discard : sr_deferred_mode_draw);
 }
 
-#if !(SR_3D_PROFILE || SR_3D_PROFILE_COUNTERS || SR_3D_DEBUG_STRIPS || SR_3D_DEBUG_VERTICES || SR_3D_DEBUG_CLIP)
-// Defers a mesh into a display's backbuffer, in sr_3d_draw_mesh_queue, drawing the meshes queued
-// first if they were drawn differently. Returns false if it can't, into a backbuffer that isn't a
-// display's or with no room for it, having drawn any meshes queued: draw it at once.
+// Starts deferring into a display's backbuffer in sr_3d_draw_mesh_queue, which must hold nothing,
+// with its z-buffer and scissor. Returns false if the backbuffer has another library's drawing
+// deferred.
+static bool sr_3d_draw_mesh_start(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer)
+{
+    sr_3d_draw_mesh_queue_t* queue = &sr_3d_draw_mesh_queue;
+    assert(queue->backbuffer == NULL && queue->count == 0);
+    if (!sr_backbuffer_defer(backbuffer, &sr_3d_draw_mesh_deferred)) { return false; }
+    queue->backbuffer = backbuffer;
+    queue->z_buffer = z_buffer;
+    queue->scissor_x0 = backbuffer->scissor_x0;
+    queue->scissor_y0 = backbuffer->scissor_y0;
+    queue->scissor_x1 = backbuffer->scissor_x1;
+    queue->scissor_y1 = backbuffer->scissor_y1;
+    queue->clear = false;
+    return true;
+}
+
+// Defers a mesh into a display's backbuffer, in sr_3d_draw_mesh_queue, drawing what is queued
+// first if it was drawn differently. Returns false if it can't, into a backbuffer that isn't a
+// display's or with no room for it, having drawn what was queued: draw it at once.
 static bool sr_3d_draw_mesh_defer(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, sr_run_parallel_t run)
 {
     if ((backbuffer->type & sr_backbuffer_type_display) == 0) { return false; }
+    // Drawing nothing, it leaves what is queued as it is.
+    if (sr_scissor_is_empty(backbuffer)) { return true; }
     sr_3d_draw_mesh_queue_t* queue = &sr_3d_draw_mesh_queue;
     if (queue->backbuffer != NULL &&
-        (queue->backbuffer != backbuffer || queue->z_buffer != z_buffer || queue->run != run ||
+        (queue->backbuffer != backbuffer || queue->z_buffer != z_buffer ||
          queue->scissor_x0 != backbuffer->scissor_x0 || queue->scissor_y0 != backbuffer->scissor_y0 ||
          queue->scissor_x1 != backbuffer->scissor_x1 || queue->scissor_y1 != backbuffer->scissor_y1 ||
-         memcmp(&queue->camera, camera, sizeof(*camera)) != 0 || memcmp(&queue->light, light, sizeof(*light)) != 0))
+         (queue->count > 0 && (queue->run != run || memcmp(&queue->camera, camera, sizeof(*camera)) != 0 || memcmp(&queue->light, light, sizeof(*light)) != 0))))
     {
         sr_3d_draw_mesh_queued(false);
     }
@@ -6133,17 +6265,11 @@ static bool sr_3d_draw_mesh_defer(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t*
     }
     queue->instances = instances;
 
-    if (queue->backbuffer == NULL)
+    if (queue->backbuffer == NULL && !sr_3d_draw_mesh_start(backbuffer, z_buffer)) { return false; }
+    if (queue->count == 0)
     {
-        if (!sr_backbuffer_defer(backbuffer, &sr_3d_draw_mesh_deferred)) { return false; }
-        queue->backbuffer = backbuffer;
-        queue->z_buffer = z_buffer;
         queue->camera = *camera;
         queue->light = *light;
-        queue->scissor_x0 = backbuffer->scissor_x0;
-        queue->scissor_y0 = backbuffer->scissor_y0;
-        queue->scissor_x1 = backbuffer->scissor_x1;
-        queue->scissor_y1 = backbuffer->scissor_y1;
         queue->run = run;
     }
     sr_3d_mesh_instance_t* instance = &queue->instances[queue->count++];
@@ -6154,7 +6280,25 @@ static bool sr_3d_draw_mesh_defer(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t*
     if (pose != NULL) { instance->pose = *pose; }
     return true;
 }
-#endif
+
+void sr_3d_clear(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, sr_pixel_t color)
+{
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+    assert(z_buffer != NULL);
+    // Into a display's backbuffer, it leads the meshes drawn after it.
+    if ((backbuffer->type & sr_backbuffer_type_display) != 0)
+    {
+        sr_3d_draw_mesh_queued(false);
+        if (sr_3d_draw_mesh_start(backbuffer, z_buffer))
+        {
+            sr_3d_draw_mesh_queue.clear = true;
+            sr_3d_draw_mesh_queue.clear_color = color;
+            return;
+        }
+    }
+    sr_clear(backbuffer, color);
+    sr_3d_z_buffer_clear(z_buffer);
+}
 
 // How a mesh is drawn. It goes to view space by the camera's view, the inverse of its transform (a
 // transpose), times the model transform: the modelview, worked out on each call. That is a few dozen
@@ -6181,20 +6325,16 @@ void sr_3d_draw_mesh_with_args(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_
     const sr_3d_transform_t* model = args.model;
     sr_run_parallel_t run = sr_3d_run(backbuffer, args.run);
 #if SR_3D_PROFILE || SR_3D_PROFILE_COUNTERS
-    // The profiler's counts aren't safe to update from several threads, and its stages time
-    // drawing straight away.
+    // The profiler's counts aren't safe to update from several threads.
     run = NULL;
 #endif
-#if !(SR_3D_DEBUG_STRIPS || SR_3D_DEBUG_VERTICES || SR_3D_DEBUG_CLIP)
+    // Into a display's backbuffer, prepared with the meshes drawn after it, all at once.
+    if (sr_3d_draw_mesh_defer(backbuffer, z_buffer, camera, light, mesh, pose, model, run)) { return; }
     // Prepared once for every band, or for several threads, unless the list has no room. The
     // debug overlays are drawn by sr_3d_draw_mesh_to, so their builds draw the mesh as it is.
-    if (sr_backbuffer_is_recording(backbuffer) || run != NULL)
+    if (SR_3D_DRAW_MESH_LISTS && (sr_backbuffer_is_recording(backbuffer) || run != NULL))
     {
         if (sr_scissor_is_empty(backbuffer)) { return; }
-#if !(SR_3D_PROFILE || SR_3D_PROFILE_COUNTERS)
-        // Into a display's backbuffer, prepared with the meshes drawn after it, all at once.
-        if (sr_3d_draw_mesh_defer(backbuffer, z_buffer, camera, light, mesh, pose, model, run)) { return; }
-#endif
         sr_3d_mesh_instance_t instance;
         instance.mesh = mesh;
         instance.model = *model;
@@ -6203,9 +6343,6 @@ void sr_3d_draw_mesh_with_args(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_
         if (pose != NULL) { instance.pose = *pose; }
         if (sr_3d_draw_mesh_prepare(backbuffer, z_buffer, camera, light, &instance, 1, run)) { return; }
     }
-#else
-    SR_UNUSED(run);
-#endif
     sr_3d_draw_mesh_as_is(backbuffer, z_buffer, camera, light, mesh, pose, model);
 }
 

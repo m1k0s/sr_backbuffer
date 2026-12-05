@@ -1097,13 +1097,22 @@ typedef struct sr_recorder_t sr_recorder_t;
 struct sr_backbuffer_t;
 
 /**
- *  A library's function that draws what it deferred into a display's backbuffer, or with discard
- *  forgets it (see sr_backbuffer_defer()).
- *  @param backbuffer   the backbuffer.
- *  @param discard      true to forget what was deferred without drawing it, as the frame is
- *                      being discarded.
+ *  What a display's backbuffer asks of what a library deferred into it (sr_deferred_draw_t).
  */
-typedef void (*sr_deferred_draw_t)(struct sr_backbuffer_t* backbuffer, bool discard);
+typedef enum
+{
+    sr_deferred_mode_draw,                  ///< Draw it, then forget it.
+    sr_deferred_mode_discard,               ///< Forget it without drawing it, as the frame is being discarded.
+    sr_deferred_mode_prepare                ///< Do the work that writes no pixels, and keep it deferred: sr_display_wait() asks this before it waits, so that the work overlaps the last frame being sent.
+} sr_deferred_mode_t;
+
+/**
+ *  A library's function that draws, discards or prepares what it deferred into a display's
+ *  backbuffer (see sr_backbuffer_defer()).
+ *  @param backbuffer   the backbuffer.
+ *  @param mode         what to do (sr_deferred_mode_t).
+ */
+typedef void (*sr_deferred_draw_t)(struct sr_backbuffer_t* backbuffer, sr_deferred_mode_t mode);
 
 /**
  *  A pixmap or bitmap and the scissor rect that clips what is drawn into it. Create one with
@@ -1249,10 +1258,11 @@ static inline bool sr_backbuffer_is_recording(const sr_backbuffer_t* backbuffer)
 /**
  *  For a library that batches its drawing, as sr_3d.h's sr_3d_draw_mesh() does: has a display's
  *  backbuffer call draw before anything else is drawn into it or drawn from it as an image, and
- *  before the display presents. sr_display_resize() and destroying the backbuffer call it with
- *  discard instead. It is called once, then forgotten: defer again for more. Until then the
- *  library keeps what it needs, and draws or forgets it itself when it must sooner, having
- *  cleared sr_backbuffer_t::deferred.
+ *  before the display presents. sr_display_resize() and destroying the backbuffer call it to
+ *  discard instead. It is called once to draw or discard, then forgotten: defer again for more.
+ *  sr_display_wait() calls it to prepare first, and keeps it. Until then the library keeps what
+ *  it needs, and draws or forgets it itself when it must sooner, having cleared
+ *  sr_backbuffer_t::deferred.
  *
  *  Apps don't call it. Their pixels come out as if nothing were deferred, so long as they write
  *  pixels only through draw calls, sr_draw_callback() included, as a banded display requires.
@@ -2131,7 +2141,9 @@ void sr_display_invalidate(sr_display_t* display);
 /**
  *  Waits until the frame last presented has been sent, so that the backbuffer can be drawn into
  *  again. It returns at once for a display without a wait function, one sending nothing, or a
- *  banded display, whose backbuffer only records and can always be drawn into.
+ *  banded display, whose backbuffer only records and can always be drawn into. First it does the
+ *  work that writes no pixels for what a library deferred into the backbuffer, such as preparing
+ *  sr_3d.h's meshes, so that the work overlaps the last frame being sent.
  *  @param display  the display.
  */
 void sr_display_wait(sr_display_t* display);
@@ -3049,13 +3061,14 @@ bool sr_allocator_usage(const sr_allocator_t* allocator, sr_allocator_usage_t* u
 // would let banded replay take one image for the other and skip a band it should redraw.
 static uint32_t sr_backbuffer_versions = 0;
 
-// Runs what a library deferred into a backbuffer, forgetting it first so that its drawing doesn't
-// run it again. Kept out of line: the draw functions only test for it.
-static SR_NOINLINE void sr_backbuffer_run_deferred(sr_backbuffer_t* backbuffer, bool discard)
+// Runs what a library deferred into a backbuffer. To draw or discard, it forgets it first, so that
+// its drawing doesn't run it again; to prepare, it keeps it. Kept out of line: the draw functions
+// only test for it.
+static SR_NOINLINE void sr_backbuffer_run_deferred(sr_backbuffer_t* backbuffer, sr_deferred_mode_t mode)
 {
     const sr_deferred_draw_t draw = backbuffer->deferred;
-    backbuffer->deferred = NULL;
-    draw(backbuffer, discard);
+    if (mode != sr_deferred_mode_prepare) { backbuffer->deferred = NULL; }
+    draw(backbuffer, mode);
 }
 
 // What every public draw function starts with: the backbuffer's pixels change, after what was
@@ -3063,7 +3076,7 @@ static SR_NOINLINE void sr_backbuffer_run_deferred(sr_backbuffer_t* backbuffer, 
 static SR_ALWAYS_INLINE void sr_backbuffer_drawing(sr_backbuffer_t* backbuffer)
 {
     ++backbuffer->version;
-    if (backbuffer->deferred != NULL) { sr_backbuffer_run_deferred(backbuffer, false); }
+    if (backbuffer->deferred != NULL) { sr_backbuffer_run_deferred(backbuffer, sr_deferred_mode_draw); }
 }
 
 bool sr_backbuffer_defer(sr_backbuffer_t* backbuffer, sr_deferred_draw_t draw)
@@ -3898,7 +3911,7 @@ void sr_backbuffer_destroy(sr_backbuffer_t* backbuffer)
 {
     assert(backbuffer != NULL);
 
-    if (backbuffer->deferred != NULL) { sr_backbuffer_run_deferred(backbuffer, true); }
+    if (backbuffer->deferred != NULL) { sr_backbuffer_run_deferred(backbuffer, sr_deferred_mode_discard); }
     if (backbuffer->recorder != NULL)
     {
         sr_recorder_destroy(backbuffer->recorder);
@@ -4980,7 +4993,7 @@ void sr_fill_circle(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, in
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
-    if (backbuffer->deferred != NULL) { sr_backbuffer_run_deferred(backbuffer, false); }
+    if (backbuffer->deferred != NULL) { sr_backbuffer_run_deferred(backbuffer, sr_deferred_mode_draw); }
     if (backbuffer->recorder != NULL)
     {
         ++backbuffer->version;
@@ -7065,7 +7078,7 @@ void sr_draw_image(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int
 
     sr_backbuffer_drawing(backbuffer);
     // An image drawn from is drawn into first, by whatever was deferred into it.
-    if (image != NULL && image->deferred != NULL) { sr_backbuffer_run_deferred(image, false); }
+    if (image != NULL && image->deferred != NULL) { sr_backbuffer_run_deferred(image, sr_deferred_mode_draw); }
     if (backbuffer->recorder != NULL)
     {
         sr_record_image(backbuffer, checked, x, y, w, h, image, color);
@@ -7773,7 +7786,7 @@ bool sr_display_resize(sr_display_t* display, uint16_t width, uint16_t height)
     }
 
     // What was deferred into the frame goes with it.
-    if (backbuffer->deferred != NULL) { sr_backbuffer_run_deferred(backbuffer, true); }
+    if (backbuffer->deferred != NULL) { sr_backbuffer_run_deferred(backbuffer, sr_deferred_mode_discard); }
     for (uint32_t i = 0; i < pixmap_count; ++i)
     {
         sr_display_resize_pixmap(pixmaps[i], width, height, rows, buffers[i]);
@@ -7883,7 +7896,7 @@ void sr_display_present(sr_display_t* display)
     sr_backbuffer_t* backbuffer = display->backbuffer;
     assert(backbuffer != NULL);
     // Drawn into the frame, or for a banded display recorded, before it goes.
-    if (backbuffer->deferred != NULL) { sr_backbuffer_run_deferred(backbuffer, false); }
+    if (backbuffer->deferred != NULL) { sr_backbuffer_run_deferred(backbuffer, sr_deferred_mode_draw); }
 
     if (display->band_rows == 0)
     {
@@ -7924,6 +7937,9 @@ void sr_display_present(sr_display_t* display)
 void sr_display_wait(sr_display_t* display)
 {
     assert(display != NULL);
+    // What was deferred gets ready while the last frame is still being sent.
+    sr_backbuffer_t* backbuffer = display->backbuffer;
+    if (backbuffer->deferred != NULL) { sr_backbuffer_run_deferred(backbuffer, sr_deferred_mode_prepare); }
     if (display->wait != NULL && display->band_rows == 0)
     {
         display->wait(display);

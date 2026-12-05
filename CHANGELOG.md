@@ -115,19 +115,33 @@ to the pixels drawn is listed under Changed.
   and UndefinedBehaviorSanitizer (macOS and Linux; the CI's Linux job runs it), and the check
   covers a triangle list running out of memory: every allocation failing from one on, then the
   next frame drawing what a new list does.
+- `sr_3d_clear()` starts a frame of 3D: it clears the backbuffer within its scissor to a colour
+  and clears the z-buffer. Into a display's backbuffer it is deferred with the meshes drawn after
+  it, so an app can clear and draw its meshes before `sr_display_wait()` and draw 2D over them
+  after it. hello_3d_world, animation_viewer, orbit_camera and alien_march_3d draw their frames
+  this way, the last three with no triangle list, and lose nothing on the T-Display-S3-AMOLED
+  against the same app before the change on the same library (animation_viewer 40-44 fps rather
+  than 38-42, orbit_camera 38.5 rather than 36.2); animated_crate keeps the two-step
+  triangle-list API to show it.
 
 ### Changed
 
-- `sr_3d_draw_mesh()` into a display's backbuffer, banded or on threads, defers the mesh: meshes
-  drawn one after another with the same z-buffer, camera, light, scissor and threads are prepared
-  together in one `sr_3d_prepare_meshes()` run and drawn once, when anything else is drawn into
-  the backbuffer, the z-buffer is cleared or the frame is presented. The mesh must stay as it is
-  until then, as its materials and the z-buffer already must on a banded display. The pixels are
-  the same. On the T-Display-S3-AMOLED, test_3d_scene drawn a mesh at a time on both cores takes
-  37.0 ms a frame rather than 45.7 banded, and 39.1 rather than 48.6 on a whole frame, against
-  35 for the triangle list the app prepares while the last frame is sent. Apps change nothing;
-  `sr_backbuffer_defer()` is for libraries that batch their drawing, and every draw call runs
-  what was deferred into its backbuffer first.
+- `sr_3d_draw_mesh()` into a display's backbuffer defers the mesh: meshes drawn one after another
+  with the same z-buffer, camera, light, scissor and threads are prepared together in one
+  `sr_3d_prepare_meshes()` run, by `sr_display_wait()` before it waits, and drawn when anything
+  else is drawn into the backbuffer, the z-buffer is cleared or the frame is presented. So it can
+  be called before `sr_display_wait()`: it writes no pixels until then, and the preparing
+  overlaps the last frame being sent. The mesh must stay as it is until the frame is presented,
+  as its materials and the z-buffer already must on a banded display. Whole-frame displays on
+  one thread defer too, and so take triangle-list memory, and so do the profiling builds,
+  preparing on one thread. The pixels are the same, but with `SR_TRIANGLE_RASTERIZER` 0 or 2,
+  whose attributes can differ in the last bit: meshes drawn into a display now draw set-up
+  triangles, as rasterizer 1 does. On the T-Display-S3-AMOLED, test_3d_scene drawn a mesh at a
+  time on both cores takes 36.7 ms a frame rather than 45.7 banded, against 35 for the triangle
+  list the app prepares while the last frame is sent. On a whole frame it takes 34.5 ms drawn
+  before `sr_display_wait()`, as the list does, rather than 38.9 after it and 48.6 at once. `sr_backbuffer_defer()` is for libraries
+  that batch their drawing: every draw call runs what was deferred into its backbuffer first,
+  and `sr_display_wait()` asks it to prepare (`sr_deferred_mode_t`).
 - Every ESP32 board's display is banded, in 64 rows (`LCD_BAND_ROWS`), the T-Display-S3 and
   T-Display-S3-AMOLED's too, though their whole frame fits in internal RAM: each band is sent
   while the next is drawn, and unchanged bands are skipped. On the T-Display-S3-AMOLED the test

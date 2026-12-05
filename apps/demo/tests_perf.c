@@ -60,12 +60,18 @@ static void perf_send_nothing(sr_display_t* display, const sr_pixel_t* pixels, i
 }
 
 // On a banded display, draws what has been recorded into every band, changed or not, sending
-// nothing, and returns how long that took in microseconds. Elsewhere it does nothing.
+// nothing, and returns how long that took in microseconds. Elsewhere it draws what is deferred
+// into the backbuffer, such as sr_3d_draw_mesh's meshes, sending nothing, and returns 0.
 static uint32_t perf_replay_bands(void)
 {
-    if (!sr_backbuffer_is_recording(perf_display->backbuffer)) { return 0; }
     const sr_display_send_t send = perf_display->send;
     perf_display->send = &perf_send_nothing;
+    if (!sr_backbuffer_is_recording(perf_display->backbuffer))
+    {
+        sr_display_present(perf_display);
+        perf_display->send = send;
+        return 0;
+    }
     const uint32_t start = platform_micros();
     sr_display_invalidate(perf_display);
     sr_display_present(perf_display);
@@ -971,6 +977,16 @@ static void perf_op_frame_3d_scene_meshes(sr_backbuffer_t* backbuffer, uint16_t 
     sr_display_present(perf_display);
 }
 
+// The same with the meshes drawn before sr_display_wait, which prepares them while the last
+// frame is sent, as an app that clears with sr_3d_clear draws them.
+static void perf_op_frame_3d_scene_meshes_waited(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    SR_UNUSED(i);
+    test_3d_scene_meshes(backbuffer, perf_sina, perf_cosa, 0, 0, perf_run_parallel);
+    sr_display_wait(perf_display);
+    sr_display_present(perf_display);
+}
+
 // test_3d_scene drawn in bands on all the platform's threads, with a few band counts, then
 // its prepare with the app's bands (two per thread) and a presented frame of it drawn as the
 // app draws it.
@@ -991,6 +1007,7 @@ static void perf_3d_scene_threads(sr_backbuffer_t* backbuffer)
     perf_run_presented(backbuffer, "sr_display_present + 3d scene prepare, on all threads", &perf_op_present_overlapped_threads, 1);
     perf_run_presented(backbuffer, "frame test_3d_scene, presented, on all threads", &perf_op_frame_3d_scene, 1);
     perf_run_presented(backbuffer, "frame test_3d_scene a mesh at a time, presented, on all threads", &perf_op_frame_3d_scene_meshes, 1);
+    perf_run_presented(backbuffer, "frame test_3d_scene a mesh at a time before the wait, presented, on all threads", &perf_op_frame_3d_scene_meshes_waited, 1);
     sr_display_wait(perf_display);
     perf_bands = 1;
     perf_run_parallel = &sr_run_serial;
