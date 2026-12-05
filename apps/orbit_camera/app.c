@@ -8,9 +8,9 @@
 // those numbers:
 // - Dragging (the left mouse button or one finger) turns it round and up, once round for the
 //   screen's width; let go mid-drag and it carries on, slowing.
-// - Scrolling, or pinching with two fingers, moves it nearer and further. Pinching is untried:
-//   no platform reports two fingers yet (the boards' touch controllers report one, and a Mac
-//   trackpad's pinch isn't an app event), so it waits for iOS and Android.
+// - Scrolling, or pinching on a trackpad or with two fingers, moves it nearer and further.
+//   Pinching with fingers is untried: no platform reports two yet (the boards' touch
+//   controllers report one), so it waits for iOS and Android.
 // - The arrow keys (a board's buttons: left and right) turn it; Page Up and Page Down move it.
 //
 // Everything is drawn again every frame over a clear, so the camera can go anywhere. The clear,
@@ -339,10 +339,17 @@ void app_event(const app_event_t* event)
         if (event->mouse_button.button == APP_MOUSE_LEFT) { dragging = false; }
         break;
     case APP_EVENT_SCROLL:
-        // A line nearer or further is a tenth of the distance. The platform reports lines as
-        // a float: this is the one place the app takes one.
+        // A line nearer or further is a tenth of the distance. The platform reports lines, and
+        // a zoom's scale, as a float: these are the places the app takes one.
         zoom(SR_FIXED_1 - SR_FLOAT_TO_FIXED(event->scroll.dy) / 10);
         break;
+    case APP_EVENT_ZOOM:
+    {
+        // What is shown grows by the scale, so the camera comes nearer by as much.
+        const sr_fixed_t scale = SR_FLOAT_TO_FIXED(event->zoom.scale);
+        if (scale > 0) { zoom(SR_FIXED_DIV(SR_FIXED_1, scale)); }
+        break;
+    }
     case APP_EVENT_TOUCH_DOWN:
     case APP_EVENT_TOUCH_MOVE:
     {

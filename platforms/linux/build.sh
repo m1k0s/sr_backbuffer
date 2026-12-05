@@ -9,7 +9,7 @@
 # environment; anything else is an error. Needs a C and C++ compiler and the
 # X11 headers (libx11-dev, libxext-dev for MIT-SHM); with libxrender-dev the frame is scaled on
 # the X server (LINUX_XRENDER), without it (or with LINUX_XRENDER=0 in the environment) on
-# the CPU. Every build compiles every source, so a build with other flags replaces the last.
+# the CPU; with libxi-dev a trackpad's pinch is a zoom (LINUX_XINPUT). Every build compiles every source, so a build with other flags replaces the last.
 set -e
 
 usage="usage: $0 [debug|release] [app] [compiler flags, e.g. -DTEST_NUKLEAR=1 ...]"
@@ -50,6 +50,12 @@ if [ "${LINUX_XRENDER:-1}" != 0 ] && [ -f /usr/include/X11/extensions/Xrender.h 
     render=1
     libs="$libs -lXrender"
 fi
+# XInput2, for a trackpad's pinch (2.4's gestures), where its header is installed.
+xinput=0
+if [ -f /usr/include/X11/extensions/XInput2.h ]; then
+    xinput=1
+    libs="$libs -lXi"
+fi
 
 # The pixel format the backbuffer is in, unless CFLAGS picks one: 565, as on the boards.
 case " $CFLAGS " in
@@ -58,7 +64,7 @@ case " $CFLAGS " in
 esac
 
 shared=$(sed -e '/^#/d' -e '/^$/d' -e "s|^-I|-I$repo/|" "$repo/platforms/desktop/build_flags.txt")
-common="$optimise $pixel -DLINUX_XRENDER=$render -Wall -Wextra -Werror -I$repo/apps/$app $shared -I$here/src $CFLAGS"
+common="$optimise $pixel -DLINUX_XRENDER=$render -DLINUX_XINPUT=$xinput -Wall -Wextra -Werror -I$repo/apps/$app $shared -I$here/src $CFLAGS"
 # On one line, as each compile is a line of the job list below.
 common=$(echo $common)
 
@@ -86,4 +92,4 @@ rm -rf "$out/${executable}_resources"
 if [ -d "$repo/apps/$app/resources" ]; then
     cp -R "$repo/apps/$app/resources" "$out/${executable}_resources"
 fi
-echo "built $out/$executable (RENDER: $([ $render = 1 ] && echo yes || echo no, install libxrender-dev))"
+echo "built $out/$executable (RENDER: $([ $render = 1 ] && echo yes || echo no, install libxrender-dev), pinch: $([ $xinput = 1 ] && echo yes || echo no, install libxi-dev))"

@@ -635,9 +635,21 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LP
         return 0;
     }
     case WM_MOUSEWHEEL:
+    {
         // A notch is WHEEL_DELTA, positive turned away from the user; finer wheels send less.
-        app_event(&(app_event_t){ .scroll = { APP_EVENT_SCROLL, 0.0f, (float)GET_WHEEL_DELTA_WPARAM(wparam) / WHEEL_DELTA } });
+        const float notches = (float)GET_WHEEL_DELTA_WPARAM(wparam) / WHEEL_DELTA;
+        if ((GET_KEYSTATE_WPARAM(wparam) & MK_CONTROL) != 0)
+        {
+            // A precision touchpad's pinch arrives as this, Ctrl with the wheel, so it is a
+            // zoom, with spreading as turning away: a tenth larger a notch, and smaller by as
+            // much the other way, so that a notch each way cancels.
+            const float scale = notches >= 0.0f ? 1.0f + notches / 10 : 1.0f / (1.0f - notches / 10);
+            app_event(&(app_event_t){ .zoom = { APP_EVENT_ZOOM, scale } });
+            return 0;
+        }
+        app_event(&(app_event_t){ .scroll = { APP_EVENT_SCROLL, 0.0f, notches } });
         return 0;
+    }
     case WM_MOUSEHWHEEL:
         // Positive tilted to the right.
         app_event(&(app_event_t){ .scroll = { APP_EVENT_SCROLL, (float)GET_WHEEL_DELTA_WPARAM(wparam) / WHEEL_DELTA, 0.0f } });

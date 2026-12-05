@@ -652,6 +652,14 @@ static int32_t key_digit(unsigned short code)
     app_event(&(app_event_t){ .scroll = { APP_EVENT_SCROLL, (float)(-event.scrollingDeltaX * scale), (float)(event.scrollingDeltaY * scale) } });
 }
 
+- (void)magnifyWithEvent:(NSEvent*)event
+{
+    // A trackpad's pinch: magnification is the change, a fraction to add to 1. Clamp it, as a
+    // fast pinch in can pass -1 and the scale must stay above 0.
+    const CGFloat scale = 1.0 + event.magnification;
+    app_event(&(app_event_t){ .zoom = { APP_EVENT_ZOOM, (float)(scale > 0.01 ? scale : 0.01) } });
+}
+
 @end
 
 // The display

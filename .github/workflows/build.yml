@@ -59,8 +59,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The local CI's job image has these already (tools/ci/job-ubuntu.Dockerfile, the same list).
       - run: |
-          dpkg -s libx11-dev libxext-dev libxrender-dev clang llvm >/dev/null 2>&1 ||
-            (sudo apt-get update && sudo apt-get install -y libx11-dev libxext-dev libxrender-dev clang llvm)
+          dpkg -s libx11-dev libxext-dev libxrender-dev libxi-dev clang llvm >/dev/null 2>&1 ||
+            (sudo apt-get update && sudo apt-get install -y libx11-dev libxext-dev libxrender-dev libxi-dev clang llvm)
       - run: platforms/linux/build.sh debug
       - run: platforms/linux/build.sh release
       - run: platforms/linux/build.sh debug hello_2d_world

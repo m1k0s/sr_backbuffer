@@ -1,6 +1,6 @@
 # platforms/linux
 
-`src/main_linux.c` (Xlib alone) describes itself at its top. `build.sh [debug|release] [flags]`
+`src/main_linux.c` (Xlib and its extensions) describes itself at its top. `build.sh [debug|release] [flags]`
 builds every source (flags after the configuration go into `CFLAGS`; `LINUX_XRENDER=0` forces
 CPU scaling); `run.sh` takes the same arguments and always builds first.
 

@@ -122,6 +122,7 @@ typedef enum
     APP_EVENT_MOUSE_DOWN,       ///< mouse_button: a mouse button went down.
     APP_EVENT_MOUSE_UP,         ///< mouse_button: a mouse button went up.
     APP_EVENT_SCROLL,           ///< scroll: the mouse wheel or trackpad scrolled.
+    APP_EVENT_ZOOM,             ///< zoom: the user pinched on a trackpad, or turned the wheel with Ctrl held on Windows, to enlarge or shrink what they see.
     APP_EVENT_TOUCH_DOWN,       ///< touch: a finger touched the screen.
     APP_EVENT_TOUCH_MOVE,       ///< touch: a finger on the screen moved.
     APP_EVENT_TOUCH_UP,         ///< touch: a finger left the screen.
@@ -175,6 +176,13 @@ typedef struct
     float dy;   ///< How far down the page, in lines: positive to move the content down, as a wheel turned away from the user does.
 } app_scroll_event_t;
 
+/** APP_EVENT_ZOOM. A pinch arrives as many events, whose scales multiply together. */
+typedef struct
+{
+    app_event_type_t type;
+    float scale;    ///< Multiply the size of what is shown by this: above 1 to enlarge (fingers spreading), below 1 to shrink. Always above 0.
+} app_zoom_event_t;
+
 /** The most fingers on the screen an app is told about at once: app_touch_event_t's finger is below it. */
 #define APP_TOUCH_COUNT 10
 
@@ -208,6 +216,7 @@ typedef union
     app_mouse_move_event_t mouse_move;
     app_mouse_button_event_t mouse_button;
     app_scroll_event_t scroll;
+    app_zoom_event_t zoom;
     app_touch_event_t touch;
     app_resize_event_t resize;
 } app_event_t;
@@ -217,6 +226,8 @@ typedef union
  *  Called between frames, in the order things happened, on the thread that calls app_frame.
  *  A platform without a keyboard, mouse, touch screen or lifecycle sends none of those. A
  *  platform turns nothing into another, such as a touch into a mouse click: that's the app's.
+ *  The one exception is Windows' Ctrl with the wheel, a zoom: a trackpad's pinch reaches the
+ *  platform as just that.
  *  @param event    the event, valid until this returns.
  */
 void app_event(const app_event_t* event);

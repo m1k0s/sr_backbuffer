@@ -1307,6 +1307,7 @@ void app_event(const app_event_t* event)
         break;
     case APP_EVENT_QUIT_REQUESTED: platform_quit(); break;
     case APP_EVENT_RESIZED:     // render() lays out from the backbuffer every frame
+    case APP_EVENT_ZOOM:        // nothing here zooms
     case APP_EVENT_SUSPENDED:
     case APP_EVENT_FOCUSED:
         break;

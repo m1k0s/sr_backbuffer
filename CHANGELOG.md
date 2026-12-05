@@ -10,6 +10,11 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- `APP_EVENT_ZOOM` (`app_zoom_event_t`): a trackpad's pinch, as a scale to multiply what is shown
+  by. macOS takes it from `magnifyWithEvent:`, Linux from XInput 2.4's gestures where the server
+  has them (`build.sh` links `libXi` where `libxi-dev` is installed), and Windows from Ctrl with
+  the wheel, which is what a precision touchpad's pinch sends, so it is no longer a scroll.
+  `orbit_camera` and `animation_viewer` zoom on it, and `hello_platform` logs it.
 - `platform_filesystem` gives the size of the file system one of the app's folders is on: its
   total, what is free and what the app may write, so that an app can tell whether a write will
   fit. The desktops ask the system (`statvfs`, `GetDiskFreeSpaceExW`), from the nearest folder

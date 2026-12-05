@@ -175,11 +175,11 @@ static void refresh_status(void)
     redraw = true;
 }
 
-// Adds a line to the log. Moves and scrolls replace the line before when it was the same kind
+// Adds a line to the log. Moves, scrolls and zooms replace the line before when it was the same kind
 // of event, so that a moving mouse doesn't push everything else out.
 static char* log_line(app_event_type_t type)
 {
-    const bool repeats = type == APP_EVENT_MOUSE_MOVE || type == APP_EVENT_TOUCH_MOVE || type == APP_EVENT_SCROLL;
+    const bool repeats = type == APP_EVENT_MOUSE_MOVE || type == APP_EVENT_TOUCH_MOVE || type == APP_EVENT_SCROLL || type == APP_EVENT_ZOOM;
     if (!(repeats && log_count > 0 && type == log_last_type))
     {
         log_next = (log_next + 1) % LOG_LINES;
@@ -437,6 +437,13 @@ void app_event(const app_event_t* event)
         format_fixed(dx, sizeof(dx), SR_FLOAT_TO_FIXED(event->scroll.dx));
         format_fixed(dy, sizeof(dy), SR_FLOAT_TO_FIXED(event->scroll.dy));
         LOG(event->type, "scroll %s, %s lines", dx, dy);
+        break;
+    }
+    case APP_EVENT_ZOOM:
+    {
+        char scale[16];
+        format_fixed(scale, sizeof(scale), SR_FLOAT_TO_FIXED(event->zoom.scale));
+        LOG(event->type, "zoom x%s", scale);
         break;
     }
     case APP_EVENT_TOUCH_DOWN:

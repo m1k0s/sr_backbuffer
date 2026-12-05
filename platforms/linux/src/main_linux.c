@@ -1,9 +1,9 @@
 // The Linux platform layer for an app (app.h; src/app.cpp is the test app), on Xlib alone
-// (and its MIT-SHM and RENDER extensions where the server has them): the entry point and its
-// loop, a window that shows the display's frames, and events (app_event): keyboard and mouse
-// input, the clipboard, and the window's lifecycle (resized, unmapped, focus, closed). Wayland
-// desktops run it through XWayland. The clock and the thread pool are
-// platforms/posix/platform_posix.c's.
+// (and its MIT-SHM, RENDER and XInput extensions where the server has them): the entry point
+// and its loop, a window that shows the display's frames, and events (app_event): keyboard and
+// mouse input, a trackpad's pinch (XInput 2.4's gestures, LINUX_XINPUT), the clipboard, and
+// the window's lifecycle (resized, unmapped, focus, closed). Wayland desktops run it through
+// XWayland. The clock and the thread pool are platforms/posix/platform_posix.c's.
 //
 // main() asks the app how it wants its display (app_configure), makes the window and the
 // display from that and gives it to the app (app_init), then runs the loop: it hands the app
@@ -61,6 +61,14 @@
 #include "app_icon.h"
 #if LINUX_XRENDER
 #include <X11/extensions/Xrender.h>
+#endif
+#if LINUX_XINPUT
+#include <X11/extensions/XInput2.h>
+#ifndef XI_GesturePinchBegin
+// Headers from before XInput 2.4 (libxi-dev before 1.8) have no gestures.
+#undef LINUX_XINPUT
+#define LINUX_XINPUT 0
+#endif
 #endif
 #if LINUX_PRESENT
 // Present's protocol and Xlib's macros for an extension's requests: the few requests and the
@@ -176,6 +184,10 @@ static struct
     // Input.
     bool keys_down[256];                // by keycode, to tell an auto-repeat
     desktop_clicks_t clicks;            // X has no click counts
+#if LINUX_XINPUT
+    int xinput_opcode;                  // XInput's major opcode, 0 if the server has no gestures
+    double pinch_scale;                 // the pinch's scale at its last event, from 1 at its start
+#endif
 
     // The clipboard: the text this app owns, and the text last got from another.
     char* clipboard_text;
@@ -764,6 +776,30 @@ static void set_min_size(void)
     XFree(hints);
 }
 
+#if LINUX_XINPUT
+// Asks for the window's trackpad pinches, where the server has XInput 2.4's gestures.
+static void xinput_init(void)
+{
+    int opcode, event_base, error_base;
+    if (!XQueryExtension(x.display, "XInputExtension", &opcode, &event_base, &error_base))
+    {
+        return;
+    }
+    int major = 2;
+    int minor = 4;
+    if (XIQueryVersion(x.display, &major, &minor) != Success || major < 2 || (major == 2 && minor < 4))
+    {
+        return;
+    }
+    unsigned char bits[XIMaskLen(XI_LASTEVENT)] = { 0 };
+    XISetMask(bits, XI_GesturePinchBegin);
+    XISetMask(bits, XI_GesturePinchUpdate);
+    XIEventMask mask = { .deviceid = XIAllMasterDevices, .mask_len = (int)sizeof(bits), .mask = bits };
+    XISelectEvents(x.display, x.window, &mask, 1);
+    x.xinput_opcode = opcode;
+}
+#endif
+
 // Makes the window and the display, from the app's config.
 static sr_display_t* create_display(const app_config_t* config)
 {
@@ -786,6 +822,9 @@ static sr_display_t* create_display(const app_config_t* config)
     XChangeProperty(x.display, x.window, XInternAtom(x.display, "_NET_WM_NAME", False), x.utf8_string, 8, PropModeReplace, (const unsigned char*)config->title, (int)strlen(config->title));
     XSetWMProtocols(x.display, x.window, &x.wm_delete_window, 1);
     set_min_size();
+#if LINUX_XINPUT
+    xinput_init();
+#endif
     // What the window manager knows it by, whatever its title.
     XClassHint* class_hint = XAllocClassHint();
     class_hint->res_name = x.name;
@@ -1018,6 +1057,28 @@ static uint32_t key_pixel_size(const XKeyEvent* event)
     return event->keycode - 9;
 }
 
+#if LINUX_XINPUT
+// Hands the app a pinch's change of scale: X gives each update's scale since the pinch began.
+static void xinput_event(XGenericEventCookie* cookie)
+{
+    if (cookie->extension != x.xinput_opcode || !XGetEventData(x.display, cookie))
+    {
+        return;
+    }
+    const XIGesturePinchEvent* pinch = (const XIGesturePinchEvent*)cookie->data;
+    if (cookie->evtype == XI_GesturePinchBegin)
+    {
+        x.pinch_scale = pinch->scale;
+    }
+    else if (cookie->evtype == XI_GesturePinchUpdate && pinch->scale > 0.0 && x.pinch_scale > 0.0)
+    {
+        app_event(&(app_event_t){ .zoom = { APP_EVENT_ZOOM, (float)(pinch->scale / x.pinch_scale) } });
+        x.pinch_scale = pinch->scale;
+    }
+    XFreeEventData(x.display, cookie);
+}
+#endif
+
 // Hands the app one X event.
 static void handle_event(XEvent* event)
 {
@@ -1133,6 +1194,11 @@ static void handle_event(XEvent* event)
         x.clipboard_text = NULL;
         x.clipboard_length = 0;
         break;
+#if LINUX_XINPUT
+    case GenericEvent:
+        xinput_event(&event->xcookie);
+        break;
+#endif
     default:
         break;
     }

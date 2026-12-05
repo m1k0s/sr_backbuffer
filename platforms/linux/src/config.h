@@ -30,3 +30,9 @@
 #ifndef LINUX_XRENDER
 #define LINUX_XRENDER               0
 #endif
+
+// 1 to take a trackpad's pinch as APP_EVENT_ZOOM through XInput2 2.4's gestures, where the
+// server has them (build.sh sets it where its header is installed: libxi-dev); 0 for none.
+#ifndef LINUX_XINPUT
+#define LINUX_XINPUT                0
+#endif

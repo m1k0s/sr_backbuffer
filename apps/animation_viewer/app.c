@@ -754,10 +754,17 @@ void app_event(const app_event_t* event)
         if (event->mouse_button.button == APP_MOUSE_LEFT) { pointer_up(); }
         break;
     case APP_EVENT_SCROLL:
-        // A line nearer or further is a tenth of the distance. The platform reports lines as
-        // a float: this is the one place the app takes one.
+        // A line nearer or further is a tenth of the distance. The platform reports lines, and
+        // a zoom's scale, as a float: these are the places the app takes one.
         zoom(SR_FIXED_1 - SR_FLOAT_TO_FIXED(event->scroll.dy) / 10);
         break;
+    case APP_EVENT_ZOOM:
+    {
+        // What is shown grows by the scale, so the camera comes nearer by as much.
+        const sr_fixed_t scale = SR_FLOAT_TO_FIXED(event->zoom.scale);
+        if (scale > 0) { zoom(SR_FIXED_DIV(SR_FIXED_1, scale)); }
+        break;
+    }
     case APP_EVENT_TOUCH_DOWN:
         if (event->touch.finger == 0) { pointer_down(event->touch.x, event->touch.y); }
         else if (event->touch.finger == 1)
