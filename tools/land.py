@@ -28,6 +28,7 @@
 # two branches' Unreleased lines don't conflict. Conflicts anywhere else are left marked in the
 # files, and `git stash apply refs/sync/<branch>` brings the work back as it was.
 import argparse, os, subprocess, sys
+import debian
 
 
 def git(*args, cwd=None, check=True):
@@ -114,6 +115,7 @@ if git('branch', '--show-current', cwd=repo) != 'master':
     sys.exit('land.py: the main checkout is not on master')
 if git('rev-parse', '--verify', '-q', f'refs/heads/{args.branch}', cwd=repo, check=False).returncode != 0:
     sys.exit(f'land.py: no branch {args.branch}')
+debian.reach('land.py')  # before anything changes, as it pushes to `local`
 
 # The branch's worktree, if it has one, with nothing uncommitted (ignored files aside).
 worktree = None

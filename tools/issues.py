@@ -51,7 +51,8 @@ Other examples:
 
 Text from stdin is required and must start arriving within a second. Label names ignore case.
 An edit keeps the old body in a comment; each OLD must appear in the body exactly once.
-The token is GITEA_TOKEN or the keychain item gitea-local-issues; CI_URL overrides Gitea's address.
+The token is GITEA_TOKEN or the keychain item gitea-local-issues; CI_URL overrides Gitea's address;
+without it, a tunnel on localhost is used when only that reaches debian (tools/debian.py).
 """
 # Details behind the help above:
 # - Stdin must start within a second because an agent's shell gives a pipe that never closes,
@@ -72,12 +73,12 @@ The token is GITEA_TOKEN or the keychain item gitea-local-issues; CI_URL overrid
 #   timelines (label and board moves) aren't kept: the nightly gitea dump has those
 #   (tools/ci/debian/gitea_dump.sh).
 # - The repository is the `local` remote's, or GITHUB_REPOSITORY's in a workflow. CI_URL
-#   defaults to http://debian.local:3000.
+#   defaults to http://debian.local:3000, or the tunnel's (debian.py).
 # - On a terminal, issue numbers, labels and milestones are OSC 8 links to their pages; a
 #   label's lists the issues that have it (link).
 import argparse, json, os, re, select, subprocess, sys, urllib.error, urllib.parse, urllib.request
+import debian
 
-web = os.environ.get('CI_URL', 'http://debian.local:3000')
 
 
 def token():
@@ -240,6 +241,7 @@ if not repository:
     remote = subprocess.run(['git', 'remote', 'get-url', 'local'], check=True,
                             capture_output=True, text=True).stdout.strip()
     repository = re.sub(r'\.git$', '', re.sub(r'^[a-z]+://[^/]+/', '', remote))
+web = debian.reach('issues.py')
 api = f'{web}/api/v1/repos/{repository}'
 site = f'{web}/{repository}'
 secret = token()
