@@ -45,11 +45,10 @@ same shared code behind a thin platform layer:
   run; `codegen.py` checks the ESP32 build's pixel loops against `codegen.txt`.
 - `tools/ci.py`: runs the local CI (`tools/ci/`) on the working tree.
 - `tools/board.py`: builds, flashes and reads an ESP32 board (`tools/ci.py --board` on debian's).
-- `tools/land.py`: lands or drops a worktree's branch.
+- `tools/land.py`: lands, drops or updates a worktree's branch.
 - `tools/issues.py`: the open work, as issues on the local Gitea (see Issues and designs).
 - `tools/loc.py`: lines of code, and Claude's share.
-- `tools/retro.py`: digests of agent sessions; `.claude/` has the hooks logging each and the
-  `/retro` skill.
+- `tools/retro.py`: digests of agent sessions, which hooks in `.claude/` log, for `/retro`.
 - `tools/verify.sh`: every check a commit needs, at once; `--remote` adds Linux and Windows.
 - `tools/ci/`: the local origin and CI server (Gitea on debian). Notes: `tools/ci/AGENTS.md`.
 - `tools/icons/make_icons.py`: makes the Linux and Windows icons from the Mac's; rerun it when
@@ -78,9 +77,10 @@ platforms\windows\build.bat [debug|release] [app] [flags]  # on Windows (CC=cl f
 - **Work in a worktree of your own, always.** The main checkout may hold another agent's
   uncommitted work: before the first edit or build, `git worktree add -b <task>
   ../sr_backbuffer_<task>`, copy the gitignored `platformio_local.ini` into it, and work there.
-  Reading the main checkout is fine; Linux and Windows machines are shared alike (see their
-  notes). "Land it" means `ExitWorktree`, then `tools/land.py <task>` in the main checkout. A
-  session drops work it doesn't land (`--drop`) or says it kept it.
+  Reading the main checkout is fine; Linux and Windows machines are shared (see their notes).
+  "Bring master in" means `tools/land.py --sync`; "land it", `ExitWorktree`, then
+  `tools/land.py <task>` in the main checkout. A session drops work it doesn't land (`--drop`)
+  or says it kept it.
 - **The isolation guard refuses** what it can't confine to the worktree: variables and `$(...)`
   (write paths out, `$CLAUDE_JOB_DIR` too), heredocs (`python3 -` too), multi-line `sed`,
   the word `hash` (grep `ha[s]h`), git in compound commands, `git -C` or `cd` out of it, `.git/`

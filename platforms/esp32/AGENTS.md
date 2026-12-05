@@ -49,7 +49,7 @@ saves a frame as a PNG from a build with `-DREPORT_SNAPSHOT=1`, which it adds.
 Every board is banded (`LCD_BAND_ROWS` in `platformio.ini`, which says why), and `malloc`s
 up to 4 KB go to internal RAM first, so whatever is left fills up whatever the build: compare
 the largest block before the display (`-DREPORT_MEMORY=1`). A whole frame (`LCD_BAND_ROWS=0`
-in `platformio.ini`: `--flags` can't redefine it) nearly fills the T-Display-S3-AMOLED's
+through `--flags`, which override the env's own) nearly fills the T-Display-S3-AMOLED's
 internal RAM (257,280 bytes, 13 KB left). The room banding frees doesn't speed the scanline
 loops: neither more hot code in IRAM nor the scene's data in internal RAM did.
 

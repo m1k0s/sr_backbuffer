@@ -41,7 +41,7 @@ FLAG_RULES = (
     ('ci_runs', lambda s: s['ci_runs'] >= 5),
     ('guard', lambda s: s['guard'] >= 3),
     ('errors', lambda s: s['errors'] >= 10),
-    ('denied', lambda s: s['denied'] + s['interrupts'] > 0),
+    ('denied', lambda s: s['denied'] > 0),
     ('context', lambda s: s['peak'] > 300_000),
     ('compacted', lambda s: s['compactions'] > 0),
     ('repeats', lambda s: bool(s['repeats'])),
@@ -53,7 +53,8 @@ MIN_TURNS = 5          # below this a session is a question, not work: never fla
 REPEAT_MIN = 4          # the same command this many times is a loop worth a look
 
 GUARD = ('Refusing to run', 'too complex to verify')
-DENIED = ("doesn't want to proceed", 'was rejected', 'user denied', 'Permission to use')
+DENIED = ("doesn't want to proceed", 'was rejected', 'user denied', 'Permission to use',
+          'was denied by')   # the user, a permission rule or auto mode's classifier
 INTERRUPTED = '[Request interrupted by user'
 CI_BUILD = r'(^|python3\s+|[;&|]\s*)tools/ci\.py(?!\s+(-h|--board|--perf))'
 FINAL_LINE = r'\s*\**(friction|result|failed):\**\s*(.*)'
@@ -79,10 +80,11 @@ def transcripts():
     """Every transcript of this checkout and the worktrees beside or inside it, oldest first."""
     root = os.path.dirname(common_dir())
     slug = re.sub(r'[^A-Za-z0-9]', '-', root)
-    # Claude Code's hooks and tools pass CLAUDE_CONFIG_DIR on. From a plain shell it is usually
-    # unset, so look in every ~/.claude* (an alias may give each account its own).
-    config = os.environ.get('CLAUDE_CONFIG_DIR')
-    configs = [config] if config else glob.glob(os.path.expanduser('~/.claude*/'))
+    # Each account has its own config folder (~/.claude-personal, ~/.claude-rif, ...), but the
+    # log is shared, so look in all of them as well as CLAUDE_CONFIG_DIR, which may be elsewhere.
+    configs = {os.path.realpath(c) for c in glob.glob(os.path.expanduser('~/.claude*/'))}
+    if os.environ.get('CLAUDE_CONFIG_DIR'):
+        configs.add(os.path.realpath(os.environ['CLAUDE_CONFIG_DIR']))
     paths = [p for c in configs
              for p in glob.glob(os.path.join(c, 'projects', slug + '*', '*.jsonl'))]
     return sorted(paths, key=os.path.getmtime)

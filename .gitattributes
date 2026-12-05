@@ -1,2 +1,4 @@
 # cmd mislocates labels in batch files with LF line ends.
 *.bat text eol=crlf
+# Unreleased lines from every branch are kept when branches merge.
+CHANGELOG.md merge=union

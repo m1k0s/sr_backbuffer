@@ -9,9 +9,10 @@
 #   tools/board.py ENV --app animation_viewer --flags -DREPORT_FPS=1 --grep '^fps:' --rev master
 #   tools/board.py ENV --snap shot.png --flags -DTEST_3D_SCENE=1   a frame of a build, as a PNG
 #
-# --flags are the build's extra flags (PLATFORMIO_BUILD_FLAGS), --app the app in apps/ (SR_APP),
-# and --rev a revision to build instead of the working tree (from git archive, in a temporary
-# folder; fetched first if this clone doesn't have it, as on the local CI's shallow checkout,
+# --flags are the build's extra flags (PLATFORMIO_BUILD_FLAGS), which replace (-D) or remove (-U)
+# the env's own definitions of the macros they name (platforms/esp32/flags.py), --app the app in
+# apps/ (SR_APP), and --rev a revision to build instead of the working tree (from git archive,
+# in a temporary folder; fetched first if this clone doesn't have it, as on the local CI's shallow checkout,
 # which needs a branch, a tag or a full SHA). The output is the lines from the last one matching
 # --from (or from the start) to the first matching --until (or for --seconds, 30 by default), of
 # them those matching --grep, between "board.py: begin" and "board.py: end" lines; a panic's

@@ -8,6 +8,8 @@
 #   tools/land.py BRANCH --keep                keep BRANCH's worktree, its branch and its CI
 #                                              branches, for more work
 #   tools/land.py BRANCH --drop                clean up without landing: a prototype not kept
+#   tools/land.py --sync                       in a worktree: bring master in, keeping what is
+#                                              uncommitted, so that its diff shows only this work
 #
 # Runs in the main checkout, on master: a session isolated in a worktree leaves it first
 # (ExitWorktree). It checks before it changes anything: BRANCH's worktree has nothing
@@ -18,6 +20,13 @@
 # --drop merges and pushes nothing: it cleans up the same way, and prints the commit BRANCH was
 # at, which `git branch BRANCH <commit>` brings back until git collects it. Commit what is worth
 # keeping first: it refuses a worktree with changes, as landing does.
+#
+# --sync runs in the worktree, on its branch. It sets what is uncommitted aside (untracked files
+# too) as a stash commit kept under refs/sync/<branch>, not in the stash every worktree shares,
+# fast-forwards the branch to master (or merges master in, a signed commit, if the branch has
+# commits of its own), then puts the work back. CHANGELOG.md merges by union (.gitattributes), so
+# two branches' Unreleased lines don't conflict. Conflicts anywhere else are left marked in the
+# files, and `git stash apply refs/sync/<branch>` brings the work back as it was.
 import argparse, os, subprocess, sys
 
 
@@ -33,12 +42,66 @@ def step(text):
 
 
 parser = argparse.ArgumentParser(allow_abbrev=False)
-parser.add_argument('branch')
+parser.add_argument('branch', nargs='?')
 parser.add_argument('-m', dest='message', help='the merge commit\'s message, if it takes one')
 parser.add_argument('-F', dest='file', help='a file holding the merge commit\'s message')
 parser.add_argument('--keep', action='store_true', help='keep the worktree, the branch and its CI branches')
 parser.add_argument('--drop', action='store_true', help='clean up without merging or pushing')
+parser.add_argument('--sync', action='store_true', help='in a worktree: bring master in, keeping uncommitted work')
 args = parser.parse_args()
+if args.sync and (args.drop or args.keep or args.message or args.file):
+    parser.error('--sync takes no --drop, --keep, -m or -F')
+if not args.sync and not args.branch:
+    parser.error('give the branch to land')
+
+
+def sync():
+    here = git('rev-parse', '--show-toplevel')
+    branch = git('branch', '--show-current', cwd=here)
+    if args.branch and args.branch != branch:
+        sys.exit(f'land.py: --sync runs in {args.branch}\'s worktree, not on {branch or "a detached HEAD"}')
+    if git('rev-parse', '--path-format=absolute', '--git-dir', cwd=here) == \
+            git('rev-parse', '--path-format=absolute', '--git-common-dir', cwd=here):
+        sys.exit('land.py: --sync runs in a worktree, not the main checkout')
+    if git('merge-base', '--is-ancestor', 'master', 'HEAD', cwd=here, check=False).returncode == 0:
+        step(f'{branch} already has everything on master')
+        return
+    saved = None
+    if git('status', '--porcelain', cwd=here):
+        # Staging everything first puts untracked files in the stash commit too.
+        git('add', '-A', cwd=here)
+        saved = git('stash', 'create', 'land.py --sync', cwd=here)
+        git('update-ref', '-m', 'land.py --sync', f'refs/sync/{branch}', saved, cwd=here)
+        git('reset', '--hard', '-q', cwd=here)
+        step(f'uncommitted work set aside as refs/sync/{branch}')
+    ahead = git('rev-list', '--count', 'master..HEAD', cwd=here)
+    failed = False
+    if ahead == '0':
+        git('merge', '--ff-only', '-q', 'master', cwd=here)
+        step(f'{branch} fast-forwarded to master: {git("log", "--oneline", "-1", cwd=here)}')
+    else:
+        step(f'{branch} has {ahead} commits of its own, so master comes in as a merge commit (Touch ID)')
+        merged = git('merge', '--no-ff', '-q', '-m', f'Merge master into {branch}', 'master', cwd=here, check=False)
+        if merged.returncode != 0:
+            git('merge', '--abort', cwd=here, check=False)
+            step(f'merging master failed, and was aborted:\n{(merged.stdout + merged.stderr).strip()}')
+            failed = True
+    if saved:
+        applied = git('stash', 'apply', '-q', saved, cwd=here, check=False)
+        conflicts = git('diff', '--name-only', '--diff-filter=U', cwd=here)
+        git('reset', '-q', cwd=here, check=False)   # unstaged, as it was
+        if applied.returncode != 0:
+            sys.exit(f'land.py: putting the work back left conflicts to resolve in:\n'
+                     f'{conflicts or applied.stderr.strip()}\n'
+                     f'(git stash apply refs/sync/{branch} on a clean tree brings it back as it was)')
+        step('uncommitted work put back')
+    if failed:
+        sys.exit(1)
+
+
+if args.sync:
+    sync()
+    sys.exit(0)
 if args.drop and (args.keep or args.message or args.file):
     parser.error('--drop lands nothing: it takes no --keep, -m or -F')
 
