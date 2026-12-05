@@ -57,6 +57,8 @@ working tree's, finds every frame that differs, and prints:
 ```
 building 3502624 "Regression tests: ..." (the last commit to change golden/): its library and scenes
 macos: 2801 frames differ from 3502624
+  macos scissors 3d: 1, 7, 3 pixels changed in frames 0, 2, 6, within 34x31 at (257,72); most in tools/check/build/regression/compare/macos/scissors-3d-2-zoom.png
+  ...
 see tools/check/build/regression/compare/index.html
 3502624's source (to diff against the working tree): tools/check/build/regression/compare/rev-3502624
 ```
@@ -69,7 +71,10 @@ open tools/check/build/regression/compare/index.html
 
 It shows up to three frames of each changed scene, each as three panels: before, after, and
 the pixels that changed in red over a dimmed copy of the frame, and up to three of each scene
-only the working tree draws, alone: `--compare` is also how to see a new scene.
+only the working tree draws, alone: `--compare` is also how to see a new scene. Above each
+changed frame is its zoom, the box around its changed pixels enlarged in the same three panels.
+A line per scene says how many pixels changed and where: when few did, look at the zoom it
+names rather than the whole frame.
 
 To find the code that did it, diff that revision's source against the working tree (it holds
 `lib/` and `apps/`), with any diff tool:
