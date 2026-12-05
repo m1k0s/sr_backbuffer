@@ -56,11 +56,11 @@ app()
     case $(uname) in
         Darwin) platforms/macos/build.sh debug && platforms/macos/build.sh release &&
             platforms/macos/build.sh debug hello_2d_world && platforms/macos/build.sh release hello_2d_world &&
-            platforms/macos/build.sh debug hello_3d_world && platforms/macos/build.sh release hello_3d_world &&
+            platforms/macos/build.sh debug hello_3d_world && platforms/macos/build.sh release hello_3d_world && platforms/macos/build.sh debug hello_platform && platforms/macos/build.sh release hello_platform &&
             platforms/macos/build.sh debug orbit_camera && platforms/macos/build.sh release orbit_camera && platforms/macos/build.sh debug animation_viewer && platforms/macos/build.sh release animation_viewer && platforms/macos/build.sh debug animated_crate && platforms/macos/build.sh release animated_crate && platforms/macos/build.sh debug alien_march && platforms/macos/build.sh release alien_march && platforms/macos/build.sh debug alien_march_3d && platforms/macos/build.sh release alien_march_3d ;;
         Linux) platforms/linux/build.sh debug && platforms/linux/build.sh release &&
             platforms/linux/build.sh debug hello_2d_world && platforms/linux/build.sh release hello_2d_world &&
-            platforms/linux/build.sh debug hello_3d_world && platforms/linux/build.sh release hello_3d_world &&
+            platforms/linux/build.sh debug hello_3d_world && platforms/linux/build.sh release hello_3d_world && platforms/linux/build.sh debug hello_platform && platforms/linux/build.sh release hello_platform &&
             platforms/linux/build.sh debug orbit_camera && platforms/linux/build.sh release orbit_camera && platforms/linux/build.sh debug animation_viewer && platforms/linux/build.sh release animation_viewer && platforms/linux/build.sh debug animated_crate && platforms/linux/build.sh release animated_crate && platforms/linux/build.sh debug alien_march && platforms/linux/build.sh release alien_march && platforms/linux/build.sh debug alien_march_3d && platforms/linux/build.sh release alien_march_3d ;;
     esac
 }
@@ -72,6 +72,7 @@ esp32()
     "$pio" run && python3 -I tools/check/codegen.py &&
         SR_APP=hello_2d_world "$pio" run -e T-Display-S3-AMOLED-touch &&
         SR_APP=hello_3d_world "$pio" run -e T-Display-S3-AMOLED-touch &&
+        SR_APP=hello_platform "$pio" run -e T-Display-S3-AMOLED-touch &&
         SR_APP=orbit_camera "$pio" run -e T-Display-S3-AMOLED-touch &&
         SR_APP=animation_viewer "$pio" run -e T-Display-S3-AMOLED-touch &&
         SR_APP=animated_crate "$pio" run -e T-Display-S3-AMOLED-touch &&
@@ -81,13 +82,13 @@ esp32()
 
 on_linux()
 {
-    ssh -o BatchMode=yes "$linux" "cd verify/$checkout && platforms/linux/build.sh debug && platforms/linux/build.sh release && platforms/linux/build.sh debug hello_2d_world && platforms/linux/build.sh release hello_2d_world && platforms/linux/build.sh debug hello_3d_world && platforms/linux/build.sh release hello_3d_world && platforms/linux/build.sh debug orbit_camera && platforms/linux/build.sh release orbit_camera && platforms/linux/build.sh debug animation_viewer && platforms/linux/build.sh release animation_viewer && platforms/linux/build.sh debug animated_crate && platforms/linux/build.sh release animated_crate && platforms/linux/build.sh debug alien_march && platforms/linux/build.sh release alien_march && platforms/linux/build.sh debug alien_march_3d && platforms/linux/build.sh release alien_march_3d && tools/check/regression.sh"
+    ssh -o BatchMode=yes "$linux" "cd verify/$checkout && platforms/linux/build.sh debug && platforms/linux/build.sh release && platforms/linux/build.sh debug hello_2d_world && platforms/linux/build.sh release hello_2d_world && platforms/linux/build.sh debug hello_3d_world && platforms/linux/build.sh release hello_3d_world && platforms/linux/build.sh debug hello_platform && platforms/linux/build.sh release hello_platform && platforms/linux/build.sh debug orbit_camera && platforms/linux/build.sh release orbit_camera && platforms/linux/build.sh debug animation_viewer && platforms/linux/build.sh release animation_viewer && platforms/linux/build.sh debug animated_crate && platforms/linux/build.sh release animated_crate && platforms/linux/build.sh debug alien_march && platforms/linux/build.sh release alien_march && platforms/linux/build.sh debug alien_march_3d && platforms/linux/build.sh release alien_march_3d && tools/check/regression.sh"
 }
 
 # on_windows COMPILER
 on_windows()
 {
-    ssh -o BatchMode=yes -J "$linux" "$windows" "cmd /c \"set CC=$1&& set BUILD_DIR=C:\\build\\verify-$checkout-$1&& cd /d C:\\verify\\$checkout&& platforms\\windows\\build.bat debug&& platforms\\windows\\build.bat release&& platforms\\windows\\build.bat debug hello_2d_world&& platforms\\windows\\build.bat release hello_2d_world&& platforms\\windows\\build.bat debug hello_3d_world&& platforms\\windows\\build.bat release hello_3d_world&& platforms\\windows\\build.bat debug orbit_camera&& platforms\\windows\\build.bat release orbit_camera&& platforms\\windows\\build.bat debug animation_viewer&& platforms\\windows\\build.bat release animation_viewer&& platforms\\windows\\build.bat debug animated_crate&& platforms\\windows\\build.bat release animated_crate&& platforms\\windows\\build.bat debug alien_march&& platforms\\windows\\build.bat release alien_march&& platforms\\windows\\build.bat debug alien_march_3d&& platforms\\windows\\build.bat release alien_march_3d&& tools\\check\\regression.bat\""
+    ssh -o BatchMode=yes -J "$linux" "$windows" "cmd /c \"set CC=$1&& set BUILD_DIR=C:\\build\\verify-$checkout-$1&& cd /d C:\\verify\\$checkout&& platforms\\windows\\build.bat debug&& platforms\\windows\\build.bat release&& platforms\\windows\\build.bat debug hello_2d_world&& platforms\\windows\\build.bat release hello_2d_world&& platforms\\windows\\build.bat debug hello_3d_world&& platforms\\windows\\build.bat release hello_3d_world&& platforms\\windows\\build.bat debug hello_platform&& platforms\\windows\\build.bat release hello_platform&& platforms\\windows\\build.bat debug orbit_camera&& platforms\\windows\\build.bat release orbit_camera&& platforms\\windows\\build.bat debug animation_viewer&& platforms\\windows\\build.bat release animation_viewer&& platforms\\windows\\build.bat debug animated_crate&& platforms\\windows\\build.bat release animated_crate&& platforms\\windows\\build.bat debug alien_march&& platforms\\windows\\build.bat release alien_march&& platforms\\windows\\build.bat debug alien_march_3d&& platforms\\windows\\build.bat release alien_march_3d&& tools\\check\\regression.bat\""
 }
 
 if $remote; then

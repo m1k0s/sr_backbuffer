@@ -10,6 +10,7 @@
 		F7988C9B2C7B28940009E0CA /* demo.c in Sources */ = {isa = PBXBuildFile; fileRef = F7988C9A2C7B28940009E0CA /* demo.c */; };
 		F7AEF5C12C8E097400500B41 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F73DC0C52C8E011D0019A104 /* Assets.xcassets */; };
 		F7C0A6000000000000000019 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F73DC0C52C8E011D0019A104 /* Assets.xcassets */; };
+		F7C0A600000000000000006E /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F73DC0C52C8E011D0019A104 /* Assets.xcassets */; };
 		F7C0A6000000000000000024 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F73DC0C52C8E011D0019A104 /* Assets.xcassets */; };
 		F7C0A6000000000000000031 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F73DC0C52C8E011D0019A104 /* Assets.xcassets */; };
 		F7C0A600000000000000003C /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F73DC0C52C8E011D0019A104 /* Assets.xcassets */; };
@@ -22,6 +23,7 @@
 		F73DC0C52C8E011D0019A104 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = platforms/macos/Assets.xcassets; sourceTree = "<group>"; };
 		F79849402B1290F0009123FE /* backbuffer.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = backbuffer.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F7C0A6000000000000000015 /* hello_2d_world.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = hello_2d_world.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		F7C0A600000000000000006A /* hello_platform.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = hello_platform.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F7C0A6000000000000000020 /* hello_3d_world.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = hello_3d_world.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F7C0A600000000000000002D /* orbit_camera.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = orbit_camera.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F7C0A6000000000000000038 /* animation_viewer.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = animation_viewer.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -99,6 +101,13 @@
 			);
 			target = F7C0A6000000000000000014 /* hello_2d_world */;
 		};
+		F7C0A6000000000000000072 /* Exceptions for "platforms/desktop" folder in "hello_platform" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				build_flags.txt,
+			);
+			target = F7C0A6000000000000000069 /* hello_platform */;
+		};
 		F7C0A6000000000000000044 /* Exceptions for "platforms/desktop" folder in "hello_3d_world" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
@@ -155,6 +164,11 @@
 		F7C0A6000000000000000013 /* apps/hello_2d_world */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = apps/hello_2d_world;
+			sourceTree = "<group>";
+		};
+		F7C0A6000000000000000068 /* apps/hello_platform */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = apps/hello_platform;
 			sourceTree = "<group>";
 		};
 		F7C0A600000000000000001D /* apps/hello_3d_world */ = {
@@ -237,6 +251,7 @@
 			exceptions = (
 				F7C0A6000000000000000042 /* Exceptions for "platforms/desktop" folder in "backbuffer" target */,
 				F7C0A6000000000000000043 /* Exceptions for "platforms/desktop" folder in "hello_2d_world" target */,
+				F7C0A6000000000000000072 /* Exceptions for "platforms/desktop" folder in "hello_platform" target */,
 				F7C0A6000000000000000044 /* Exceptions for "platforms/desktop" folder in "hello_3d_world" target */,
 				F7C0A6000000000000000045 /* Exceptions for "platforms/desktop" folder in "orbit_camera" target */,
 				F7C0A6000000000000000046 /* Exceptions for "platforms/desktop" folder in "animation_viewer" target */,
@@ -268,6 +283,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		F7C0A6000000000000000017 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F7C0A600000000000000006C /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -328,6 +350,7 @@
 				F7988C8B2C7B27DA0009E0CA /* external */,
 				F7C0A6000000000000000001 /* apps/demo */,
 				F7C0A6000000000000000013 /* apps/hello_2d_world */,
+				F7C0A6000000000000000068 /* apps/hello_platform */,
 				F7C0A600000000000000001D /* apps/hello_3d_world */,
 				F7C0A600000000000000002B /* apps/orbit_camera */,
 				F7C0A6000000000000000036 /* apps/animation_viewer */,
@@ -352,6 +375,7 @@
 			children = (
 				F79849402B1290F0009123FE /* backbuffer.app */,
 				F7C0A6000000000000000015 /* hello_2d_world.app */,
+				F7C0A600000000000000006A /* hello_platform.app */,
 				F7C0A6000000000000000020 /* hello_3d_world.app */,
 				F7C0A600000000000000002D /* orbit_camera.app */,
 				F7C0A6000000000000000038 /* animation_viewer.app */,
@@ -440,6 +464,29 @@
 			name = hello_2d_world;
 			productName = hello_2d_world;
 			productReference = F7C0A6000000000000000015 /* hello_2d_world.app */;
+			productType = "com.apple.product-type.application";
+		};
+		F7C0A6000000000000000069 /* hello_platform */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F7C0A600000000000000006F /* Build configuration list for PBXNativeTarget hello_platform */;
+			buildPhases = (
+				F7C0A600000000000000006B /* Sources */,
+				F7C0A600000000000000006C /* Frameworks */,
+				F7C0A600000000000000006D /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				F7C0A6000000000000000068 /* apps/hello_platform */,
+				F7C0A600000000000000000D /* platforms/desktop */,
+				F7C0A600000000000000000F /* platforms/posix */,
+				F7C0A6000000000000000011 /* platforms/macos/src */,
+			);
+			name = hello_platform;
+			productName = hello_platform;
+			productReference = F7C0A600000000000000006A /* hello_platform.app */;
 			productType = "com.apple.product-type.application";
 		};
 		F7C0A600000000000000001F /* hello_3d_world */ = {
@@ -609,6 +656,7 @@
 			targets = (
 				F798493F2B1290F0009123FE /* backbuffer */,
 				F7C0A6000000000000000014 /* hello_2d_world */,
+				F7C0A6000000000000000069 /* hello_platform */,
 				F7C0A600000000000000001F /* hello_3d_world */,
 				F7C0A600000000000000002C /* orbit_camera */,
 				F7C0A6000000000000000037 /* animation_viewer */,
@@ -633,6 +681,14 @@
 			buildActionMask = 2147483647;
 			files = (
 				F7C0A6000000000000000019 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F7C0A600000000000000006D /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F7C0A600000000000000006E /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -696,6 +752,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		F7C0A6000000000000000016 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F7C0A600000000000000006B /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -951,6 +1014,17 @@
 			};
 			name = Debug;
 		};
+		F7C0A6000000000000000070 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				HEADER_SEARCH_PATHS = (
+					"$(PROJECT_DIR)/../../apps/hello_platform",
+					"$(inherited)",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "com.steliaros.hello-platform";
+			};
+			name = Debug;
+		};
 		F7C0A600000000000000001C /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -959,6 +1033,17 @@
 					"$(inherited)",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = "com.steliaros.hello-2d-world";
+			};
+			name = Release;
+		};
+		F7C0A6000000000000000071 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				HEADER_SEARCH_PATHS = (
+					"$(PROJECT_DIR)/../../apps/hello_platform",
+					"$(inherited)",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "com.steliaros.hello-platform";
 			};
 			name = Release;
 		};
@@ -1120,6 +1205,15 @@
 			buildConfigurations = (
 				F7C0A600000000000000001B /* Debug */,
 				F7C0A600000000000000001C /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		F7C0A600000000000000006F /* Build configuration list for PBXNativeTarget hello_platform */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F7C0A6000000000000000070 /* Debug */,
+				F7C0A6000000000000000071 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

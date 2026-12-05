@@ -62,6 +62,7 @@ Start with the hello worlds: each is one short file that shows the least an app 
 |---|---|
 | `hello_2d_world` | A dial and a line of text: drawing with `sr_backbuffer.h`. |
 | `hello_3d_world` | A lit, turning mesh: drawing with `sr_3d.h`. |
+| `hello_platform` | What a platform gives an app and tells it, as text: events, the clock, the screen, threads, memory and the clipboard. |
 | `orbit_camera` | A camera turned round a mesh by dragging, scrolling, pinching and keys. |
 | `animation_viewer` | An animated character's clips, played, blended, slowed, paused and stepped. |
 | `animated_crate` | The animator on placements and a light: a crate that squashes, hops and spins when tapped. |

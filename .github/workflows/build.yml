@@ -1,5 +1,5 @@
 # Builds what AGENTS.md's "Verify on every platform" asks for: each desktop's apps (the test
-# app, hello_2d_world, hello_3d_world, orbit_camera, animation_viewer, animated_crate, alien_march and alien_march_3d) in debug and release (Windows with
+# app, hello_2d_world, hello_3d_world, hello_platform, orbit_camera, animation_viewer, animated_crate, alien_march and alien_march_3d) in debug and release (Windows with
 # clang-cl and with cl), every ESP32 env and the other apps on one, the test app with every
 # REPORT_* switch (snapshots and reports, off otherwise) once on each platform, the regression
 # tests (every scene's frames against the golden hashes, asserts on: on Linux and with both Windows
@@ -39,6 +39,8 @@ jobs:
       - run: platforms/macos/build.sh release hello_2d_world
       - run: platforms/macos/build.sh debug hello_3d_world
       - run: platforms/macos/build.sh release hello_3d_world
+      - run: platforms/macos/build.sh debug hello_platform
+      - run: platforms/macos/build.sh release hello_platform
       - run: platforms/macos/build.sh debug orbit_camera
       - run: platforms/macos/build.sh release orbit_camera
       - run: platforms/macos/build.sh debug animation_viewer
@@ -65,6 +67,8 @@ jobs:
       - run: platforms/linux/build.sh release hello_2d_world
       - run: platforms/linux/build.sh debug hello_3d_world
       - run: platforms/linux/build.sh release hello_3d_world
+      - run: platforms/linux/build.sh debug hello_platform
+      - run: platforms/linux/build.sh release hello_platform
       - run: platforms/linux/build.sh debug orbit_camera
       - run: platforms/linux/build.sh release orbit_camera
       - run: platforms/linux/build.sh debug animation_viewer
@@ -103,6 +107,10 @@ jobs:
       - run: platforms\windows\build.bat debug hello_3d_world
         shell: cmd
       - run: platforms\windows\build.bat release hello_3d_world
+        shell: cmd
+      - run: platforms\windows\build.bat debug hello_platform
+        shell: cmd
+      - run: platforms\windows\build.bat release hello_platform
         shell: cmd
       - run: platforms\windows\build.bat debug orbit_camera
         shell: cmd
@@ -149,6 +157,7 @@ jobs:
       # After codegen.py, which reads the demo's build.
       - run: SR_APP=hello_2d_world pio run -e T-Display-S3-AMOLED-touch
       - run: SR_APP=hello_3d_world pio run -e T-Display-S3-AMOLED-touch
+      - run: SR_APP=hello_platform pio run -e T-Display-S3-AMOLED-touch
       - run: SR_APP=orbit_camera pio run -e T-Display-S3-AMOLED-touch
       - run: SR_APP=animation_viewer pio run -e T-Display-S3-AMOLED-touch
       - run: SR_APP=animated_crate pio run -e T-Display-S3-AMOLED-touch

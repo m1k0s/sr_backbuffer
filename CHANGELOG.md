@@ -10,6 +10,11 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- `apps/hello_platform`: the platform services (`platform.h` and `app_event`) shown as text, the
+  same on every platform. It lists the last few events and, once a second, the clock, the
+  screen's scale, safe area and rotation, the thread count, memory and a job run on every thread
+  with `platform_run_parallel`. R or a board's first button turns the display, C copies a line to
+  the clipboard, V pastes it and Esc quits. A frame draws only when something has changed.
 - `sr_3d` can draw without a z-buffer, saving its 2 bytes a pixel: `sr_3d_draw_mesh`,
   `sr_3d_prepare_mesh`, `sr_3d_prepare_meshes` and `sr_3d_clear` take NULL for it. Every material
   then draws as if its `depth_mode` turned depth testing and writing off, so meshes drawn later
