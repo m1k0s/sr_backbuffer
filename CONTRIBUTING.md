@@ -76,9 +76,8 @@ and the boards before merging.
 ## Style
 
 The conventions are in [AGENTS.md](AGENTS.md), with notes for each area in the `AGENTS.md` of
-its folder. They are written for people and AI coding agents alike. Its sections on worktrees,
-`tools/ci.py`, `tools/land.py` and the issues on the local Gitea describe the maintainer's own
-setup: skip them. What reviews catch most often:
+its folder. They are written for people and AI coding agents alike. Its last section,
+Maintainer's setup, describes the maintainer's local CI: skip it. What reviews catch most often:
 
 - Allman braces; `.editorconfig` for the rest.
 - `snake_case`, with `sr_` and `SR_` on library symbols and `_t` on types. Names in US English

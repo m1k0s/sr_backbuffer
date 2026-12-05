@@ -2,7 +2,8 @@
 
 Guidance for AI coding agents working in this repository. This file holds what applies
 everywhere; each area's own traps are in an `AGENTS.md` in its folder (listed under Layout).
-How the code works is in its comments and Doxygen.
+How the code works is in its comments and Doxygen. **Maintainer's setup**, at the end, applies
+only with access to the local CI; there it overrides the rest.
 
 ## What this is
 
@@ -43,14 +44,11 @@ same shared code behind a thin platform layer:
   `regression.sh` (`.bat` on Windows) compares them with `golden/` in each of
   `configurations.txt`; `coverage.sh` measures what they and the perf suite
   run; `codegen.py` checks the ESP32 build's pixel loops against `codegen.txt`.
-- `tools/ci.py`: runs the local CI (`tools/ci/`) on the working tree.
-- `tools/board.py`: builds, flashes and reads an ESP32 board (`tools/ci.py --board` on debian's).
-- `tools/land.py`: lands, drops or updates a worktree's branch.
-- `tools/issues.py`: the open work, as issues on the local Gitea (see Issues and designs).
+- `tools/board.py`: builds, flashes and reads an ESP32 board.
 - `tools/loc.py`: lines of code, and Claude's share.
 - `tools/retro.py`: digests of agent sessions, which hooks in `.claude/` log, for `/retro`.
-- `tools/verify.sh`: every check a commit needs, at once; `--remote` adds Linux and Windows.
-- `tools/ci/`: the local origin and CI server (Gitea on debian). Notes: `tools/ci/AGENTS.md`.
+- `tools/verify.sh`: every check a commit needs on this machine, at once.
+- `tools/ci/`, `tools/ci.py`, `tools/land.py`, `tools/issues.py`: the maintainer's (see the end).
 - `tools/icons/make_icons.py`: makes the Linux and Windows icons from the Mac's; rerun it when
   that changes.
 - `mesh_3d_unity_exporter/`: the Unity scripts that generated the meshes. Read its notes before
@@ -74,24 +72,10 @@ platforms\windows\build.bat [debug|release] [app] [flags]  # on Windows (CC=cl f
 ~/.platformio/penv/bin/pio run -e T-Display-S3-AMOLED-touch   # one env (-t upload to flash)
 ```
 
-- **Work in a worktree of your own, always.** The main checkout may hold another agent's
-  uncommitted work: before the first edit or build, `git worktree add -b <task>
-  ../sr_backbuffer_<task>`, copy the gitignored `platformio_local.ini` into it, and work there.
-  Reading the main checkout is fine; Linux and Windows machines are shared (see their notes).
-  "Bring master in" means `tools/land.py --sync`; "land it", `ExitWorktree`, then
-  `tools/land.py <task>` in the main checkout. A session drops work it doesn't land (`--drop`)
-  or says it kept it.
-- **The isolation guard refuses** what it can't confine to the worktree: variables and `$(...)`
-  (write paths out, `$CLAUDE_JOB_DIR` too), heredocs (`python3 -` too), multi-line `sed`,
-  the word `hash` (grep `ha[s]h`), git in compound commands, `git -C` or `cd` out of it, `.git/`
-  paths and relative `worktree add` paths. Edit with the Edit tool or a script file; run git
-  alone.
-- **Verify on every platform with `tools/ci.py`** before asking to commit, and report what it
-  printed. It runs `.github/workflows/build.yml` on the working tree, uncommitted, on the local
-  CI (`tools/ci/`, 7-12 minutes: run it in the background): Xcode Debug and Release, every
-  `pio run` env and `codegen.py`, Linux and Windows (clang-cl and cl) debug and release, and the
-  regression tests. Without the local CI, `tools/verify.sh --remote`. GitHub runs only the
-  Linux job on a push; a new build or configuration goes in `build.yml`.
+- **Verify with `tools/verify.sh`** (Windows: `build.bat debug` and `release`, then
+  `tools\check\regression.bat`) before asking to commit, and report what it printed. GitHub
+  runs only the Linux job on a push; a new build or configuration goes in
+  `.github/workflows/build.yml`.
 - **Warnings are errors** everywhere, and some only show in one configuration (plain `inline`
   in C gives no linkable symbol at -O0: use `static inline`). Xcode adds `-Wdocumentation`,
   strict prototypes, 64-to-32 and enum conversion and uninitialised variables; GCC wants full
@@ -100,7 +84,7 @@ platforms\windows\build.bat [debug|release] [app] [flags]  # on Windows (CC=cl f
   `SR_POPCOUNT32`, `SR_BSWAP16`) and add one beside them for anything new.
 - **Regression tests:** `tools/check/regression.sh` after any change that could alter pixels. While
   iterating, `regression.sh macos esp32` and the build the change affects; all of `regression.sh`
-  before `tools/ci.py`. A change meant to alter them runs `regression.sh --update` and commits
+  before verifying. A change meant to alter them runs `regression.sh --update` and commits
   the golden files' diff with it, after looking at what changed with `regression.sh --compare`
   (`tools/check/README.md` has the flow). The hashes are the same on clang, gcc, clang-cl and cl
   only without fused multiply-adds (`-ffp-contract=off`): Nuklear lays out in floats. Run the app too when a change affects rendering, and see its
@@ -224,20 +208,8 @@ on every task. Keep them to what can't be learnt faster from the code.
   (`wc -w AGENTS.md */AGENTS.md */*/AGENTS.md`). A change that goes over trims in the same
   change.
 
-## Issues and designs
+## Designs and reports
 
-- Open work, follow-ups found along the way and decisions not to do something are issues on the
-  local Gitea, through `tools/issues.py` (`-h` has examples). Search before filing. Labels
-  (`tools/issues.py labels`): an issue takes every one that fits, its area, platforms and kind
-  (`performance`, `optional` for nice-to-haves). Milestones (`-m`), not labels: 1.0, `post-1.0`
-  for planned later work, none for optional.
-- An open issue's status is one exclusive label: `status/backlog`, `ready`, `in_progress` or
-  `blocked` (say on what in a comment); closed means done. Mark an issue `in_progress` when you
-  start on it. Use `tools/issues.py`, not Gitea's pages, whose changes reach the Roadmap board
-  only at `sync`.
-- Close an issue with a comment naming the commit that did it; one decided against gets the
-  `wontdo` label and the reason. Don't write `#N` in commit messages: the numbers change if the
-  issues move to GitHub.
 - A design longer than an issue goes in `TODO_<topic>.md` at the root, linked from its issue,
   and is dropped once built.
 - A final report names, in a `friction:` line, what cost over about 3 turns that a tool or note
@@ -251,4 +223,36 @@ shared file's SDL side.
 
 Commit subjects say what changed and often why (see `git log`). A change callers can see (the
 API, its behaviour or the pixels) adds a line under Unreleased in `CHANGELOG.md`. Commit only
-when asked; `tools/ci.py` pushing the working tree to `local` (`wip/<checkout>`) needs no asking.
+when asked.
+
+## Maintainer's setup
+
+The local CI (`tools/ci/`, notes in `tools/ci/AGENTS.md`) is Gitea on debian, with runners on
+debian, a Windows VM, the Mac and ESP32 boards. Debian and the VM are shared (see their notes).
+
+- **Work in a worktree of your own, always.** The main checkout may hold another agent's
+  uncommitted work: before the first edit or build, `git worktree add -b <task>
+  ../sr_backbuffer_<task>`, copy the gitignored `platformio_local.ini` into it, and work there.
+  Reading the main checkout is fine. "Bring master in" means `tools/land.py --sync`; "land it",
+  `ExitWorktree`, then `tools/land.py <task>` in the main checkout. A session drops work it
+  doesn't land (`--drop`) or says it kept it.
+- **The isolation guard refuses** what it can't confine to the worktree: variables and `$(...)`
+  (write paths out, `$CLAUDE_JOB_DIR` too), heredocs (`python3 -` too), multi-line `sed`,
+  the word `hash` (grep `ha[s]h`), git in compound commands, `git -C` or `cd` out of it, `.git/`
+  paths and relative `worktree add` paths. Edit with the Edit tool or a script file; run git
+  alone.
+- **Verify on every platform with `tools/ci.py`** before asking to commit, and report what it
+  printed. It runs `build.yml` on the working tree, uncommitted, on the local CI (7-12 minutes:
+  run it in the background): Xcode Debug and Release, every `pio run` env and `codegen.py`,
+  Linux and Windows (clang-cl and cl) debug and release, and the regression tests. With the
+  local CI down, `tools/verify.sh --remote`. Its push of the working tree to `local`
+  (`wip/<checkout>`) needs no asking.
+- **Issues** are on the local CI, through `tools/issues.py` (`-h` has examples), not Gitea's
+  pages, whose changes reach the Roadmap board only at `sync`. Open work, follow-ups and
+  decisions not to do something are issues. Search before filing. An issue takes every label
+  that fits (`tools/issues.py labels`): area, platforms, kind (`performance`, `optional` for
+  nice-to-haves). Milestones (`-m`): 1.0, `post-1.0` for planned later work, none for optional.
+- An open issue's status is one exclusive label: `status/backlog`, `ready`, `in_progress` or
+  `blocked` (say on what in a comment). Mark it `in_progress` when you start. Close it with a
+  comment naming the commit; one decided against gets `wontdo` and the reason. Don't write `#N`
+  in commit messages: the numbers change when the issues move to GitHub.
