@@ -16,7 +16,8 @@
 # with this driver, or REV's own driver if this one needs API REV lacks) beside the working
 # tree's, finds the frames that differ (matched by id; frames only one side draws are listed by
 # scene), and writes up to 3 of each changed scene as PNGs (before, after, the pixels that
-# changed in red) with an index.html, in build/regression/compare, beside REV's source
+# changed in red), and up to 3 of each scene only the working tree draws, alone, with an
+# index.html, in build/regression/compare, beside REV's source
 # (rev-<hash>, to diff against the working tree). --counters builds the profile configuration
 # and prints, a line per setting and scene that draws meshes, its frames and sr_3d.h's profile
 # counters summed over them (clip_left to clip_near: the triangles each plane cut). Built with CC and CXX (cc and c++ by
@@ -141,9 +142,11 @@ if [ $mode = compare ]; then
         total=$((total + count))
         echo "$configuration: $count frames differ from $rev"
         # Frames one driver draws and the other doesn't, when the drivers differ.
+        added=
         for side in new old; do
             if [ $side = new ]; then
                 only=$(awk 'NR == FNR { seen[$1]; next } !($1 in seen) { print $1 }' "$out/old.txt" "$out/new.txt")
+                added=$only
                 who="the working tree"
             else
                 only=$(awk 'NR == FNR { seen[$1]; next } !($1 in seen) { print $1 }' "$out/new.txt" "$out/old.txt")
@@ -153,12 +156,14 @@ if [ $mode = compare ]; then
             echo "  $(echo "$only" | grep -c .) frames only $who draws, in:"
             echo "$only" | awk -F/ '!seen[$1 "/" $2]++ { print "    " $1 " " $2 }'
         done
-        [ "$count" -gt 0 ] || continue
-        # Up to 3 frames of each changed setting and scene.
+        # Up to 3 frames of each changed setting and scene, and of each the working tree adds
+        # (in new alone: the page shows them without a before).
         shown=$(echo "$ids" | awk -F/ 'seen[$1 "/" $2]++ < 3')
+        shown_added=$(echo "$added" | awk -F/ 'seen[$1 "/" $2]++ < 3')
+        total=$((total + $(echo "$shown_added" | grep -c . || true)))
         mkdir -p "$out/old" "$out/new"
-        "$oldbuild/$configuration/check" --dump "$out/old" $shown >/dev/null
-        "$build/$configuration/check" --dump "$out/new" $shown >/dev/null
+        [ -z "$shown" ] || "$oldbuild/$configuration/check" --dump "$out/old" $shown >/dev/null
+        [ -z "$shown$shown_added" ] || "$build/$configuration/check" --dump "$out/new" $shown $shown_added >/dev/null
     done
     [ $total -gt 0 ] || exit 0
     python3 -I "$here/compare.py" "$build/compare" $configurations

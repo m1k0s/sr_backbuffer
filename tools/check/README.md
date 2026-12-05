@@ -68,7 +68,8 @@ open tools/check/build/regression/compare/index.html
 ```
 
 It shows up to three frames of each changed scene, each as three panels: before, after, and
-the pixels that changed in red over a dimmed copy of the frame.
+the pixels that changed in red over a dimmed copy of the frame, and up to three of each scene
+only the working tree draws, alone: `--compare` is also how to see a new scene.
 
 To find the code that did it, diff that revision's source against the working tree (it holds
 `lib/` and `apps/`), with any diff tool:

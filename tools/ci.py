@@ -23,10 +23,10 @@
 # parser, then go in the commit's message as a Board-Args trailer. A job no online runner has the
 # labels for is reported, not waited for. Reads the run through Gitea's API with
 # the user's token: the macOS keychain's item gitea-local, or GITEA_TOKEN. CI_URL is Gitea's
-# web, http://debian.local:3000 by default.
+# web, http://debian.local:3000 by default, or a tunnel's when only that reaches it (debian.py).
 import argparse, json, os, re, shlex, subprocess, sys, tempfile, time, urllib.request
+import debian
 
-web = os.environ.get('CI_URL', 'http://debian.local:3000')
 poll = 10          # seconds between looks at the run
 log_lines = 30     # of a failed job's log, up to its failed step
 
@@ -116,6 +116,7 @@ for i, arg in enumerate(board_args):
             board_args[i:i + (1 if arg.startswith('--rev=') else 2)] = ['--rev', full]
         break
 path =re.sub(r'\.git$', '', re.sub(r'^[a-z]+://[^/]+/', '', git('remote', 'get-url', 'local')))
+web = debian.reach('ci.py')
 api = f'{web}/api/v1/repos/{path}'
 secret = token()
 

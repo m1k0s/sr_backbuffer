@@ -6,8 +6,8 @@
 For each configuration, reads the PPM frames the check driver wrote to OUT/<configuration>/old
 and OUT/<configuration>/new (the same names in each), and writes OUT/<configuration>/<name>.png:
 before, after, and the difference, the pixels that changed in red over a dimmed copy of the
-after. Then writes OUT/index.html, the images by configuration, setting and scene. Python's
-standard library alone.
+after. A frame in new alone, one only the working tree draws, is shown alone. Then writes
+OUT/index.html, the images by configuration, setting and scene. Python's standard library alone.
 """
 import html
 import os
@@ -76,19 +76,23 @@ def main():
     page = ["<!doctype html><meta charset=utf-8><title>regression: what changed</title>",
             "<style>body{font:14px sans-serif;background:#222;color:#ddd}img{image-rendering:pixelated;max-width:100%}"
             "h3{margin:18px 0 4px}p{margin:2px 0 10px;color:#999}</style>",
-            "<h1>Frames that changed</h1><p>Each image: before, after, and the pixels that changed in red.</p>"]
+            "<h1>Frames that changed or are new</h1><p>Each image: before, after, and the pixels that changed in red.</p>"]
     for configuration in configurations:
         folder = os.path.join(out, configuration)
         old_folder, new_folder = os.path.join(folder, "old"), os.path.join(folder, "new")
-        if not os.path.isdir(old_folder):
+        if not os.path.isdir(new_folder):
             continue
-        names = sorted(os.listdir(old_folder), key=lambda n: (n.rsplit("-", 1)[0], int(n.rsplit("-", 1)[1].split(".")[0])))
+        names = sorted(os.listdir(new_folder), key=lambda n: (n.rsplit("-", 1)[0], int(n.rsplit("-", 1)[1].split(".")[0])))
         page.append("<h2>%s</h2>" % html.escape(configuration))
         heading = None
         for name in names:
-            old, new = read_ppm(os.path.join(old_folder, name)), read_ppm(os.path.join(new_folder, name))
+            new = read_ppm(os.path.join(new_folder, name))
+            old_path = os.path.join(old_folder, name)
+            old = read_ppm(old_path) if os.path.exists(old_path) else None
             stem = name[:-len(".ppm")]
-            if old[:2] == new[:2]:
+            if old is None:
+                write_png(os.path.join(folder, stem + "-new.png"), *new)
+            elif old[:2] == new[:2]:
                 write_png(os.path.join(folder, stem + ".png"), *side_by_side(old, new))
             else:  # resized between the versions: before and after only
                 write_png(os.path.join(folder, stem + "-old.png"), *old)
@@ -97,7 +101,10 @@ def main():
             if setting_scene != heading:
                 heading = setting_scene
                 page.append("<h3>%s</h3>" % html.escape(setting_scene.replace("-", " ", 1)))
-            if old[:2] == new[:2]:
+            if old is None:
+                page.append('<p>frame %s (new: the old revision doesn\'t draw it)</p><img src="%s/%s-new.png">'
+                            % (index, html.escape(configuration), html.escape(stem)))
+            elif old[:2] == new[:2]:
                 page.append('<p>frame %s</p><img src="%s/%s.png">' % (index, html.escape(configuration), html.escape(stem)))
             else:
                 page.append('<p>frame %s (its size changed)</p><img src="%s/%s-old.png"> <img src="%s/%s-new.png">'

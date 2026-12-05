@@ -233,7 +233,8 @@ static void render_counters_3d(sr_backbuffer_t* backbuffer, const sr_font_t* fon
 
     // Pixels by scanline function, the ones used only; depth modes as a suffix:
     // test off (-t), write off (-w), both (-d).
-    static const char* const kinds[SR_3D_SCANLINE_KINDS] = { "zrgb", "zrgbuv", "zuv", "zrgb_flat", "zrgbuv_flat", "zrgbsuv", "zrgbsuv_flat", "z" };
+    static const char* const kinds[] = { "zrgb", "zrgbuv", "zuv", "zrgb_flat", "zrgbuv_flat", "zrgbsuv", "zrgbsuv_flat", "z" };
+    static_assert(sizeof(kinds) / sizeof(kinds[0]) == SR_3D_SCANLINE_KINDS, "a name for every scanline kind");
     static const char* const modes[4] = { "", "-t", "-w", "-d" };
     for (int32_t kind = 0; kind < SR_3D_SCANLINE_KINDS; ++kind)
     {
