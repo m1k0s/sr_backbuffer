@@ -14,6 +14,14 @@ void platform_log(const char* text)
     fflush(stdout);
 }
 
+// A desktop has no motion sensors an app can read.
+bool platform_motion(platform_motion_t* motion)
+{
+    assert(motion != NULL);
+    SR_UNUSED(motion);
+    return false;
+}
+
 void desktop_app_name(const char* path, char* name, uint32_t size)
 {
     const char* start = path;
@@ -54,6 +62,7 @@ void desktop_config_init(app_config_t* config, const char* title, uint16_t width
     config->pixel_size = pixel_size;
     config->resize = APP_RESIZE_FIXED;
     config->vsync = true;
+    config->motion_rate = 0;
     config->allocator = desktop_allocator();
 }
 

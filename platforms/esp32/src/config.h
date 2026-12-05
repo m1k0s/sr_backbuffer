@@ -42,6 +42,13 @@
 #define BOARD_TOUCH_SCL           14
 #define BOARD_TOUCH_IRQ           21
 #define BOARD_TOUCH_ROTATION      0
+// Its QMI8658 is on the same bus, its z axis into the screen. Its axes, as the panel shows
+// them at 0 degrees (see IMU_X), were checked by holding the board on each edge.
+#define BOARD_IMU_SDA             15
+#define BOARD_IMU_SCL             14
+#define BOARD_IMU_X               2
+#define BOARD_IMU_Y               -1
+#define BOARD_IMU_Z               3
 #else
 #error "Name the board in the build_flags of the env (-DBOARD_T_DISPLAY_S3, ...)"
 #endif
@@ -80,4 +87,29 @@
 #endif
 #else
 #define HAS_TOUCH                 0
+#endif
+
+// The motion sensor's wiring, for an env with an IMU_* driver: its I2C bus (which can be the
+// touch controller's), and how it is mounted. IMU_X, IMU_Y and IMU_Z are the chip's axes
+// along the backbuffer's x (right), y (down) and z (into the screen) at 0 degrees: 1, 2 or 3
+// for the chip's x, y or z, negative for its opposite.
+#if defined(IMU_QMI8658)
+#define HAS_IMU                   1
+#ifndef IMU_SDA
+#define IMU_SDA                   BOARD_IMU_SDA
+#endif
+#ifndef IMU_SCL
+#define IMU_SCL                   BOARD_IMU_SCL
+#endif
+#ifndef IMU_X
+#define IMU_X                     BOARD_IMU_X
+#endif
+#ifndef IMU_Y
+#define IMU_Y                     BOARD_IMU_Y
+#endif
+#ifndef IMU_Z
+#define IMU_Z                     BOARD_IMU_Z
+#endif
+#else
+#define HAS_IMU                   0
 #endif

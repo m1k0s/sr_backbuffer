@@ -73,6 +73,57 @@ void platform_screen(platform_screen_t* screen);
  */
 bool platform_set_rotation(sr_display_rotation_t rotation);
 
+/** The motion sensors a platform has: bits of platform_motion_t::sensors. */
+typedef enum
+{
+    PLATFORM_MOTION_ACCELEROMETER = 1 << 0,    ///< platform_motion_t::acceleration holds readings.
+    PLATFORM_MOTION_GYROSCOPE     = 1 << 1     ///< platform_motion_t::rotation_rate holds readings.
+} platform_motion_sensor_t;
+
+/**
+ *  A vector along the backbuffer's axes, as the screen shows it now: x to its right, y down it
+ *  and z into the screen, away from the viewer.
+ *  @code
+ *      +--------> x
+ *      |  screen
+ *      |  (z goes into it)
+ *      v
+ *      y
+ *  @endcode
+ */
+typedef struct
+{
+    sr_fixed_t x;   ///< Along the backbuffer's rows, positive to the right.
+    sr_fixed_t y;   ///< Along its columns, positive down.
+    sr_fixed_t z;   ///< Through the screen, positive away from the viewer.
+} platform_axes_t;
+
+/** The motion sensors' readings, as platform_motion reports them. */
+typedef struct
+{
+    uint32_t sensors;               ///< Which readings below there are: platform_motion_sensor_t bits.
+    platform_axes_t acceleration;   ///< In g. At rest it points down and is 1 long: a screen held upright reads 0, 1, 0, and one lying face up 0, 0, 1. Moving adds the opposite of the movement's acceleration.
+    platform_axes_t rotation_rate;  ///< In degrees per second about each axis, positive clockwise looking along it: positive z turns the picture clockwise as the viewer sees it.
+    uint64_t micros;                ///< When the newest sample was taken, on platform_micros64's clock.
+    uint32_t sample_count;          ///< How many samples the readings are the mean of: those taken since the last call. 0 if none were, and the readings are the last call's again.
+} platform_motion_t;
+
+/**
+ *  Get the motion sensors' readings: the mean of the samples taken since the last call, along
+ *  the backbuffer's axes as the display's rotation turns them. Call it once a frame: a
+ *  platform can keep only the latest samples, a fraction of a second's, between calls further
+ *  apart. The mean rotation rate times the time from the last call's micros to this one's is
+ *  the angle turned between them, so integrating it loses no samples. The rotation rate has
+ *  the gyroscope's bias at rest taken out, which a platform can need the sensor kept still for
+ *  a second to learn. The sensors run only while app_config_t::motion_rate isn't 0, and the
+ *  first samples can take a few frames to come: until then the readings are 0, with a
+ *  sample_count of 0.
+ *  @param[out] motion  the readings.
+ *  @return false if the platform has no motion sensors or motion_rate is 0, and motion is left
+ *          alone.
+ */
+bool platform_motion(platform_motion_t* motion);
+
 /**
  *  Put text on the system clipboard, for an app's copy and cut.
  *  A platform without a clipboard ignores it.

@@ -7,11 +7,15 @@
 #if HAS_TOUCH
 #include "touch.h"
 #endif
+#if HAS_IMU
+#include "imu.h"
+#endif
 
 /* Arduino entry points and ESP32 platform layer for an app (app.h; src/app.cpp is the test
  * app). The display is the board's panel (lcd_display_create), which takes only the app's
- * rotation, whether it turns and its allocator from its configuration. Input is the board's buttons and, with a
- * TOUCH_* driver (lib/touch), its touch screen. */
+ * rotation, whether it turns and its allocator from its configuration. Input is the board's
+ * buttons and, with a TOUCH_* driver (lib/touch), its touch screen; with an IMU_* driver
+ * (lib/imu), its motion sensor is read in platform_motion. */
 
 // 1 to print the loop task's and the worker's stack use (their high-water marks) on the USB
 // serial port every 2 seconds, as "stack: loop used N of N bytes, worker used N of N bytes". It
@@ -434,6 +438,147 @@ static void poll_touch(void)
 }
 #endif
 
+#if HAS_IMU
+// The motion sensor, read in platform_motion: started in setup if the app asks for a rate.
+static bool imu_ready = false;
+static platform_motion_t imu_last;     // the last readings, which a call with no new samples gives again
+
+// The gyroscope's bias, which it reads at rest (12 degrees a second on one board), learnt while
+// the board keeps still and taken out of every reading: in IMU_PER_DPS units, 0 until learnt.
+// Still is a second in which no call's mean rotation rate on any axis moves more than
+// IMU_STILL_DPS and no mean acceleration more than IMU_STILL_MG; the second's mean rate is
+// then the bias, which each still second after moves a quarter of the way.
+#define IMU_STILL_US        1000000
+#define IMU_STILL_DPS       3
+#define IMU_STILL_MG        30
+static struct
+{
+    int32_t bias[3];
+    bool learnt;
+    uint64_t start_us;              // when the second began
+    int64_t sum[3];                 // its samples' rotation rates
+    int32_t count;                  // and how many
+    int32_t low[6], high[6];        // the least and most of each call's mean: rotation rate x, y, z, then acceleration
+} imu_still;
+
+// Adds a call's samples to the second (sums of count samples, along the chip's axes) and
+// learns the bias when it was still.
+static void imu_learn_bias(const int32_t acceleration[3], const int32_t rotation_rate[3], int32_t count, uint64_t now_us)
+{
+    int32_t mean[6];
+    for (uint32_t axis = 0; axis < 3; ++axis)
+    {
+        mean[axis] = rotation_rate[axis] / count;
+        mean[3 + axis] = acceleration[axis] / count;
+    }
+    bool still = imu_still.count > 0;
+    for (uint32_t i = 0; i < 6 && still; ++i)
+    {
+        if (mean[i] < imu_still.low[i]) { imu_still.low[i] = mean[i]; }
+        if (mean[i] > imu_still.high[i]) { imu_still.high[i] = mean[i]; }
+        const int32_t limit = i < 3 ? IMU_STILL_DPS * IMU_PER_DPS : IMU_STILL_MG * IMU_PER_G / 1000;
+        still = imu_still.high[i] - imu_still.low[i] <= limit;
+    }
+    if (still && now_us - imu_still.start_us >= IMU_STILL_US)
+    {
+        for (uint32_t axis = 0; axis < 3; ++axis)
+        {
+            const int32_t second = (int32_t)(imu_still.sum[axis] / imu_still.count);
+            imu_still.bias[axis] = imu_still.learnt ? imu_still.bias[axis] + (second - imu_still.bias[axis]) / 4 : second;
+        }
+        imu_still.learnt = true;
+        still = false;
+    }
+    if (!still)
+    {
+        // A new second, from this call.
+        imu_still.start_us = now_us;
+        imu_still.count = 0;
+        for (uint32_t i = 0; i < 6; ++i)
+        {
+            imu_still.low[i] = mean[i];
+            imu_still.high[i] = mean[i];
+        }
+        for (uint32_t axis = 0; axis < 3; ++axis) { imu_still.sum[axis] = 0; }
+    }
+    for (uint32_t axis = 0; axis < 3; ++axis) { imu_still.sum[axis] += rotation_rate[axis]; }
+    imu_still.count += count;
+}
+
+// A chip axis (IMU_X and the like: 1 to 3, negative for its opposite) of a reading.
+static int32_t imu_axis(const int32_t reading[3], int32_t axis)
+{
+    return axis < 0 ? -reading[-axis - 1] : reading[axis - 1];
+}
+
+// A sum of count readings along the chip's axes, in units per a unit (IMU_PER_G or
+// IMU_PER_DPS), as the mean along the backbuffer's, as the display is turned now. negate
+// gives the opposite.
+static void imu_axes(const int32_t sum[3], int32_t count, int32_t per, bool negate, platform_axes_t* axes)
+{
+    // Along the backbuffer's axes at 0 degrees, then turned as touch_position turns points.
+    int32_t v[3] = { imu_axis(sum, IMU_X), imu_axis(sum, IMU_Y), imu_axis(sum, IMU_Z) };
+    int32_t x = v[0];
+    int32_t y = v[1];
+    switch (panel_display->rotation)
+    {
+    case sr_display_rotation_90: x = v[1]; y = -v[0]; break;
+    case sr_display_rotation_180: x = -v[0]; y = -v[1]; break;
+    case sr_display_rotation_270: x = -v[1]; y = v[0]; break;
+    default: break;
+    }
+    const int64_t scale = (int64_t)count * per * (negate ? -1 : 1);
+    axes->x = (sr_fixed_t)((int64_t)x * SR_FIXED_1 / scale);
+    axes->y = (sr_fixed_t)((int64_t)y * SR_FIXED_1 / scale);
+    axes->z = (sr_fixed_t)((int64_t)v[2] * SR_FIXED_1 / scale);
+}
+
+static void imu_setup(uint32_t rate)
+{
+    if (rate == 0) { return; }
+    uint32_t actual;
+    imu_ready = imu_init(IMU_SDA, IMU_SCL, rate, &actual);
+    if (!imu_ready)
+    {
+        platform_log("motion: the sensor didn't answer\n");
+        return;
+    }
+    imu_last.sensors = PLATFORM_MOTION_ACCELEROMETER | PLATFORM_MOTION_GYROSCOPE;
+    char line[48];
+    snprintf(line, sizeof(line), "motion: %u samples a second\n", (unsigned)actual);
+    platform_log(line);
+}
+
+bool platform_motion(platform_motion_t* motion)
+{
+    assert(motion != NULL);
+    if (!imu_ready) { return false; }
+    int32_t acceleration[3] = { 0, 0, 0 };
+    int32_t rotation_rate[3] = { 0, 0, 0 };
+    const int32_t count = imu_read(acceleration, rotation_rate);
+    imu_last.sample_count = count > 0 ? (uint32_t)count : 0;
+    if (count > 0)
+    {
+        const uint64_t now_us = platform_micros64();
+        imu_learn_bias(acceleration, rotation_rate, count, now_us);
+        for (uint32_t axis = 0; axis < 3; ++axis) { rotation_rate[axis] -= imu_still.bias[axis] * count; }
+        // The chip measures the opposite of gravity: acceleration points down at rest.
+        imu_axes(acceleration, count, IMU_PER_G, true, &imu_last.acceleration);
+        imu_axes(rotation_rate, count, IMU_PER_DPS, false, &imu_last.rotation_rate);
+        imu_last.micros = now_us;
+    }
+    *motion = imu_last;
+    return true;
+}
+#else
+bool platform_motion(platform_motion_t* motion)
+{
+    assert(motion != NULL);
+    SR_UNUSED(motion);
+    return false;
+}
+#endif
+
 #if REPORT_MEMORY
 // Internal DMA capable RAM before the display took any, and after it (setup).
 static size_t memory_before_display_free = 0;
@@ -646,6 +791,7 @@ void setup()
     config.pixel_size = 1;
     config.resize = APP_RESIZE_FIXED;
     config.vsync = true;
+    config.motion_rate = 0;
     config.allocator = { { NULL }, &default_allocate, &default_free, &default_usage };
     app_configure(&config);
 
@@ -675,6 +821,9 @@ void setup()
     // After the display, whose pixels need the largest block of internal RAM there
     // is, and before a CST816 has been left untouched long enough to fall asleep.
     touch_setup();
+#endif
+#if HAS_IMU
+    imu_setup(config.motion_rate);
 #endif
     app_init(display);
 }
