@@ -25,7 +25,7 @@ env = args[0] if args else 'T-Display-S3-AMOLED-touch'
 build = os.path.join(repo, '.pio', 'build', env, 'src')
 # The compiler's own toolchain (an older one's objdump doesn't decode all of this code).
 tools = os.path.join(os.path.expanduser(os.environ.get('PLATFORMIO_CORE_DIR', '~/.platformio')), 'packages', 'toolchain-xtensa-esp-elf', 'bin')
-objdump = os.path.join(tools, 'xtensa-esp32s3-elf-objdump')
+objdump = os.path.join(tools, 'xtensa-esp32s3-elf-objdump' + ('.exe' if os.name == 'nt' else ''))
 for path in (build, objdump):
     if not os.path.exists(path):
         sys.exit(f'codegen: no {path} (build {env} with pio run first)')
