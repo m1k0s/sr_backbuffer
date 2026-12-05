@@ -519,12 +519,12 @@ typedef struct
     int16_t corrugated_positions[PERF_GRID_POSITIONS * 3];
     int8_t normals[PERF_GRID_POSITIONS * 3];
     uint16_t texcoords[PERF_GRID_POSITIONS * 2];
-    sr_3d_vertex_t strips[PERF_GRID_STRIP_VERTICES];
+    uint16_t strips[PERF_GRID_STRIP_VERTICES];
     uint16_t strip_lengths[PERF_GRID];
 } perf_grid_t;
 
 static perf_grid_t* perf_grid;
-static const uint8_t perf_grid_colors[4] = { 200, 180, 160, 255 };
+static const uint8_t perf_grid_color[4] = { 200, 180, 160, 255 };
 static sr_3d_submesh_t perf_grid_submesh;
 static sr_3d_mesh_t perf_grid_mesh;
 static sr_3d_mesh_t perf_corrugated_mesh;
@@ -546,7 +546,7 @@ static bool perf_grid_initialize(sr_backbuffer_t* backbuffer)
     int16_t* perf_grid_positions = perf_grid->positions;
     int8_t* perf_grid_normals = perf_grid->normals;
     uint16_t* perf_grid_texcoords = perf_grid->texcoords;
-    sr_3d_vertex_t* perf_grid_strips = perf_grid->strips;
+    uint16_t* perf_grid_strips = perf_grid->strips;
     uint16_t* perf_grid_strip_lengths = perf_grid->strip_lengths;
 
     for (int32_t row = 0; row <= PERF_GRID; ++row)
@@ -570,19 +570,14 @@ static bool perf_grid_initialize(sr_backbuffer_t* backbuffer)
     }
     // Each row's strip goes top, bottom, top, bottom across the columns: the first triangle
     // (top left, bottom left, top right) winds counter-clockwise seen from +z.
-    sr_3d_vertex_t* v = perf_grid_strips;
+    uint16_t* v = perf_grid_strips;
     for (int32_t row = 0; row < PERF_GRID; ++row)
     {
         for (int32_t column = 0; column <= PERF_GRID; ++column)
         {
             for (int32_t k = 0; k < 2; ++k)
             {
-                const uint32_t i = (uint32_t)((row + k) * (PERF_GRID + 1) + column);
-                v->position = i;
-                v->normal = i;
-                v->texcoord0 = i;
-                v->color = 0;
-                ++v;
+                *v++ = (uint16_t)((row + k) * (PERF_GRID + 1) + column);
             }
         }
         perf_grid_strip_lengths[row] = (PERF_GRID + 1) * 2;
@@ -593,14 +588,11 @@ static bool perf_grid_initialize(sr_backbuffer_t* backbuffer)
     perf_grid_submesh.strip_lengths_count = PERF_GRID;
     perf_grid_submesh.material = &perf_grid_material;
     perf_grid_mesh.positions = perf_grid_positions;
-    perf_grid_mesh.positions_count = PERF_GRID_POSITIONS * 3;
+    perf_grid_mesh.vertices_count = PERF_GRID_POSITIONS;
     perf_grid_mesh.positions_range_log2 = PERF_GRID_RANGE_LOG2;
     perf_grid_mesh.normals = perf_grid_normals;
-    perf_grid_mesh.normals_count = PERF_GRID_POSITIONS * 3;
     perf_grid_mesh.texcoords0 = perf_grid_texcoords;
-    perf_grid_mesh.texcoords0_count = PERF_GRID_POSITIONS * 2;
-    perf_grid_mesh.colors = perf_grid_colors;
-    perf_grid_mesh.colors_count = sizeof(perf_grid_colors) / sizeof(*perf_grid_colors);
+    for (uint32_t c = 0; c < 4; ++c) { perf_grid_mesh.color[c] = perf_grid_color[c]; }
     perf_grid_mesh.submeshes = &perf_grid_submesh;
     perf_grid_mesh.submeshes_count = 1;
     sr_3d_mesh_compute_extents(&perf_grid_mesh);
@@ -746,9 +738,10 @@ static const int16_t perf_quad_positions[12] = {
 };
 static const int8_t perf_quad_normals[12] = { 0, 0, 127, 0, 0, 127, 0, 0, 127, 0, 0, 127 };
 static const uint8_t perf_quad_colors[16] = { 200, 120, 60, 255, 90, 160, 70, 255, 70, 110, 190, 255, 180, 170, 150, 255 };
+static const uint8_t perf_quad_vertex_colors[4] = { 0, 1, 2, 3 };
 static const uint16_t perf_quad_texcoords[8] = { 0, 0, 0, 65535, 65535, 0, 65535, 65535 };
 // Top left, bottom left, top right, bottom right: counter-clockwise seen from +z.
-static const sr_3d_vertex_t perf_quad_strip[4] = { { 0, 0, 0, 0 }, { 1, 1, 1, 1 }, { 2, 2, 2, 2 }, { 3, 3, 3, 3 } };
+static const uint16_t perf_quad_strip[4] = { 0, 1, 2, 3 };
 static const uint16_t perf_quad_strip_lengths[1] = { 4 };
 static sr_3d_submesh_t perf_quad_submesh;
 static sr_3d_mesh_t perf_quad_mesh;
@@ -809,14 +802,13 @@ static void perf_fills(sr_backbuffer_t* backbuffer)
     perf_quad_submesh.strip_lengths_count = 1;
     perf_quad_submesh.material = &perf_quad_material;
     perf_quad_mesh.positions = perf_quad_positions;
-    perf_quad_mesh.positions_count = 12;
+    perf_quad_mesh.vertices_count = 4;
     perf_quad_mesh.positions_range_log2 = 1;
     perf_quad_mesh.normals = perf_quad_normals;
-    perf_quad_mesh.normals_count = 12;
     perf_quad_mesh.colors = perf_quad_colors;
-    perf_quad_mesh.colors_count = 16;
+    perf_quad_mesh.colors_count = 4;
+    perf_quad_mesh.vertex_colors = perf_quad_vertex_colors;
     perf_quad_mesh.texcoords0 = perf_quad_texcoords;
-    perf_quad_mesh.texcoords0_count = 8;
     perf_quad_mesh.submeshes = &perf_quad_submesh;
     perf_quad_mesh.submeshes_count = 1;
     sr_3d_mesh_compute_extents(&perf_quad_mesh);

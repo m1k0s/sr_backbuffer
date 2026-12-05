@@ -118,10 +118,28 @@ namespace Editor
 			internal readonly Dictionary<Vector2, int> TexCoordPool = new ();
 			internal readonly Dictionary<Color32, int> ColorPool = new ();
 
-			public IReadOnlyCollection<Track> Vertices => VertexPool.Keys;
-			public IReadOnlyCollection<Track> Normals => NormalPool.Keys;
-			public IReadOnlyCollection<Vector2> TexCoords => TexCoordPool.Keys;
-			public IReadOnlyCollection<Color32> Colors => ColorPool.Keys;
+			// Each pool's values by index.
+			public static T[] ByIndex<T>(Dictionary<T, int> pool)
+			{
+				var values = new T[pool.Count];
+				foreach (var pair in pool) values[pair.Value] = pair.Key;
+				return values;
+			}
+			public Track[] PositionTracks => ByIndex(VertexPool);
+			public Track[] NormalTracks => ByIndex(NormalPool);
+			public Vector2[] TexCoords => ByIndex(TexCoordPool);
+			public Color32[] Colors => ByIndex(ColorPool);
+
+			// Lockstep vertices (BuildStrips), which the strips index: each a position, a
+			// normal, a texture coordinate and, if HasVertexColors, a colour, as indices into
+			// the pools. A colour of -1 is none.
+			public readonly List<Submesh.Vertex> LockstepVertices = new ();
+			// Whether the texture coordinates are exported: only if they differ.
+			public bool HasTexCoords;
+			// Whether a submesh takes its colours from its vertices (sr_3d_mesh_t::vertex_colors).
+			public bool HasVertexColors;
+			// The colour of the whole mesh if it has one (sr_3d_mesh_t::color), or -1.
+			public int MeshColor = -1;
 		
 			public class Submesh
 			{
@@ -139,8 +157,11 @@ namespace Editor
 
 				// Front faces counter-clockwise; turned into Strips once the whole mesh is in.
 				internal readonly List<(Vertex, Vertex, Vertex)> Triangles = new ();
-				public readonly List<Vertex> Strips = new ();
+				// Indices into LockstepVertices.
+				public readonly List<int> Strips = new ();
 				public readonly List<int> StripLengths = new ();
+				// A colour pool index for each triangle the strips make, or null.
+				public List<int> TriangleColors;
 				public SimpleMaterial Material;
 			}
 	
@@ -465,28 +486,100 @@ namespace Editor
 			}
 		}
 
+		// A wound triangle rotated so that its smallest index is first.
+		private static (int, int, int) Canonical((int a, int b, int c) t)
+		{
+			if (t.a <= t.b && t.a <= t.c) return t;
+			if (t.b <= t.a && t.b <= t.c) return (t.b, t.c, t.a);
+			return (t.c, t.a, t.b);
+		}
+
+		// Welds the submeshes' corners into lockstep vertices and strips them. A colour per
+		// triangle where every triangle of a submesh has one, as palette-coloured meshes do, so
+		// that colour seams don't split vertices or strips; else a colour per vertex; one colour
+		// across the whole mesh is the mesh's.
 		private static void BuildStrips(SimpleMesh mesh)
 		{
+			var used = new HashSet<int>();
 			foreach (var s in mesh.Submeshes)
 			{
-				var strips = TriangleStripper.Strip(s.Triangles);
-				var error = TriangleStripper.Verify(s.Triangles, strips);
+				foreach (var t in s.Triangles) { used.Add(t.Item1.color); used.Add(t.Item2.color); used.Add(t.Item3.color); }
+			}
+			mesh.MeshColor = -1;
+			if (used.Count == 1) { foreach (var c in used) mesh.MeshColor = c; }
+			mesh.HasTexCoords = mesh.TexCoordPool.Count > 1;
+			mesh.HasVertexColors = false;
+			mesh.LockstepVertices.Clear();
+			var lockstep = new Dictionary<SimpleMesh.Submesh.Vertex, int>();
+
+			foreach (var s in mesh.Submeshes)
+			{
+				bool perTriangle = mesh.MeshColor < 0;
+				foreach (var t in s.Triangles)
+				{
+					if (t.Item1.color != t.Item2.color || t.Item1.color != t.Item3.color) { perTriangle = false; break; }
+				}
+				bool perVertex = mesh.MeshColor < 0 && !perTriangle;
+				mesh.HasVertexColors |= perVertex;
+
+				int Id(SimpleMesh.Submesh.Vertex v)
+				{
+					var key = new SimpleMesh.Submesh.Vertex
+					{
+						vertex = v.vertex,
+						normal = v.normal,
+						texCoord = mesh.HasTexCoords ? v.texCoord : 0,
+						color = perVertex ? v.color : -1
+					};
+					int id = Intern(lockstep, key);
+					if (id == mesh.LockstepVertices.Count) mesh.LockstepVertices.Add(key);
+					return id;
+				}
+
+				var triangles = new List<(int a, int b, int c)>(s.Triangles.Count);
+				var colorOf = new Dictionary<(int, int, int), int>();
+				foreach (var t in s.Triangles)
+				{
+					var triangle = (Id(t.Item1), Id(t.Item2), Id(t.Item3));
+					triangles.Add(triangle);
+					if (perTriangle) colorOf[Canonical(triangle)] = t.Item1.color;
+				}
+
+				var strips = TriangleStripper.Strip(triangles, null, perTriangle ? 1 : 0);
+				var error = TriangleStripper.Verify(triangles, strips);
 				if (error != null)
 				{
 					Debug.LogError($"Stripping submesh '{s.Material.Name}' went wrong ({error}); exporting its triangles unstripped.");
-					strips = s.Triangles.ConvertAll(t => new List<SimpleMesh.Submesh.Vertex> { t.Item1, t.Item2, t.Item3 });
+					strips = triangles.ConvertAll(t => new List<int> { t.a, t.b, t.c });
 				}
 
 				s.Strips.Clear();
 				s.StripLengths.Clear();
+				s.TriangleColors = perTriangle ? new List<int>() : null;
 				foreach (var strip in strips)
 				{
 					s.Strips.AddRange(strip);
 					s.StripLengths.Add(strip.Count);
+					if (!perTriangle) continue;
+					// Triangle k is s[k] s[k+1] s[k+2], the first two swapped for odd k. A
+					// degenerate one, which is never drawn, takes the colour of the next one
+					// drawn (or the last), so that a run of one colour stays one.
+					int pending = 0;
+					int last = 0;
+					for (int k = 0; k + 2 < strip.Count; ++k)
+					{
+						var t = (k & 1) == 0 ? (strip[k], strip[k + 1], strip[k + 2]) : (strip[k + 1], strip[k], strip[k + 2]);
+						if (t.Item1 == t.Item2 || t.Item2 == t.Item3 || t.Item1 == t.Item3) { ++pending; continue; }
+						last = colorOf[Canonical(t)];
+						for (; pending > 0; --pending) s.TriangleColors.Add(last);
+						s.TriangleColors.Add(last);
+					}
+					for (; pending > 0; --pending) s.TriangleColors.Add(last);
 				}
 
-				Debug.Log($"Submesh '{s.Material.Name}': {s.Triangles.Count} triangles in {strips.Count} strips of {s.Strips.Count} vertices (was {s.Triangles.Count * 3}).");
+				Debug.Log($"Submesh '{s.Material.Name}': {s.Triangles.Count} triangles in {strips.Count} strips of {s.Strips.Count} vertices (was {s.Triangles.Count * 3}), colour per {(perTriangle ? "triangle" : perVertex ? "vertex" : "mesh")}.");
 			}
+			Debug.Log($"'{mesh.Name}': {mesh.LockstepVertices.Count} vertices from {mesh.VertexPool.Count} positions.");
 		}
 
 		// Every mesh under t, t's own first: each MeshFilter and SkinnedMeshRenderer.
@@ -660,8 +753,8 @@ namespace Editor
 
 			if (mesh.FramesCount > 1)
 			{
-				var bytes = mesh.FramesCount * (mesh.Vertices.Count * 6 + mesh.Normals.Count * 3);
-				Debug.Log($"'{t.name}': {mesh.Vertices.Count} positions and {mesh.Normals.Count} normals in {mesh.FramesCount} key frames, {bytes / 1024} KB of them.");
+				var bytes = mesh.FramesCount * mesh.LockstepVertices.Count * 9;
+				Debug.Log($"'{t.name}': {mesh.LockstepVertices.Count} vertices' positions and normals in {mesh.FramesCount} key frames, {bytes / 1024} KB of them.");
 			}
 
 			return mesh;
@@ -870,17 +963,21 @@ namespace Editor
 			sb.Append($"const sr_3d_mesh_t* {functionName}(void)\n");
 			sb.Append("{\n");
 		
-			// An animated mesh's key frames one after another, each a whole set of positions and
-			// of normals, on one range and centre that hold them all.
+			// A position, normal and texture coordinate for each lockstep vertex. An animated
+			// mesh's key frames one after another, each a whole set of positions and of normals,
+			// on one range and centre that hold them all.
+			var vertices = mesh.LockstepVertices;
+			var positionTracks = mesh.PositionTracks;
+			var normalTracks = mesh.NormalTracks;
 			var framePositions = new List<Vector3>();
 			for (int f = 0; f < mesh.FramesCount; ++f)
 			{
-				foreach (var v in mesh.Vertices) { framePositions.Add(v.Frames[f]); }
+				foreach (var v in vertices) { framePositions.Add(positionTracks[v.vertex].Frames[f]); }
 			}
 			var stored = StorePositions(framePositions);
-			if (mesh.Vertices.Count * 3 > ushort.MaxValue || mesh.Normals.Count * 3 > ushort.MaxValue)
+			if (vertices.Count > ushort.MaxValue)
 			{
-				Debug.LogError($"'{mesh.Name}' has more positions or normals than sr_3d_mesh_t's 16-bit counts hold.");
+				Debug.LogError($"'{mesh.Name}' has more vertices than sr_3d_mesh_t's 16-bit indices reach.");
 			}
 			sb.Append("    static const int16_t positions[] PROGMEM = {\n");
 			for (int i = 0; i < stored.Values.Count; i += 3)
@@ -893,7 +990,7 @@ namespace Editor
 			var frameNormals = new List<Vector3>();
 			for (int f = 0; f < mesh.FramesCount; ++f)
 			{
-				foreach (var v in mesh.Normals) { frameNormals.Add(v.Frames[f]); }
+				foreach (var v in vertices) { frameNormals.Add(normalTracks[v.normal].Frames[f]); }
 			}
 			foreach (var v in frameNormals)
 			{
@@ -901,19 +998,45 @@ namespace Editor
 			}
 			sb.Append("    };\n");
 		
-			sb.Append("    static const uint16_t texcoords[] PROGMEM = {\n");
-			foreach (var v in mesh.TexCoords)
+			if (mesh.HasTexCoords)
 			{
-				sb.Append($"        SR_3D_FLOAT_TO_TEXCOORD({v.x}), SR_3D_FLOAT_TO_TEXCOORD({v.y}),\n");
+				var texCoords = mesh.TexCoords;
+				sb.Append("    static const uint16_t texcoords[] PROGMEM = {\n");
+				foreach (var v in vertices)
+				{
+					var t = texCoords[v.texCoord];
+					sb.Append($"        SR_3D_FLOAT_TO_TEXCOORD({t.x}), SR_3D_FLOAT_TO_TEXCOORD({t.y}),\n");
+				}
+				sb.Append("    };\n");
 			}
-			sb.Append("    };\n");
-		
-			sb.Append("    static const uint8_t colors[] PROGMEM = {\n");
-			foreach (var c in mesh.Colors)
+
+			// A palette, unless the mesh has one colour, and an index into it for each vertex if
+			// a submesh takes its colours from its vertices.
+			var colors = mesh.Colors;
+			if (mesh.MeshColor < 0)
 			{
-				sb.Append($"        {c.r}, {c.g}, {c.b}, {c.a},\n");
+				if (colors.Length > 256)
+				{
+					Debug.LogError($"'{mesh.Name}' has more colours than sr_3d_mesh_t's 8-bit colour indices reach.");
+				}
+				sb.Append("    static const uint8_t colors[] PROGMEM = {\n");
+				foreach (var c in colors)
+				{
+					sb.Append($"        {c.r}, {c.g}, {c.b}, {c.a},\n");
+				}
+				sb.Append("    };\n");
+				if (mesh.HasVertexColors)
+				{
+					sb.Append("    static const uint8_t vertex_colors[] PROGMEM = {\n");
+					for (int i = 0; i < vertices.Count; i += 16)
+					{
+						sb.Append("       ");
+						for (int k = i; k < i + 16 && k < vertices.Count; ++k) sb.Append($" {System.Math.Max(vertices[k].color, 0)},");
+						sb.Append("\n");
+					}
+					sb.Append("    };\n");
+				}
 			}
-			sb.Append("    };\n");
 		
 			var seenTextures = new HashSet<MeshExporter.SimpleTexture>();
 			var seenMaterials = new HashSet<MeshExporter.SimpleMaterial>();
@@ -931,29 +1054,40 @@ namespace Editor
 			
 				var name = submesh.Material.Name;
 			
-				sb.Append($"    static const sr_3d_vertex_t {name}_strips[] PROGMEM = {{\n");
+				sb.Append($"    static const uint16_t {name}_strips[] PROGMEM = {{\n");
 				for (int i = 0, j = 0; i < submesh.Strips.Count;)
 				{
-					// One strip per line, wrapped every 8 vertices
+					// One strip per line, wrapped every 16 vertices
 					var length = submesh.StripLengths[j];
 					for (int k = 0; k < length; ++k)
 					{
-						if (k % 8 == 0) sb.Append(k == 0 ? "       " : "\n       ");
-						var v = submesh.Strips[i + k];
-						sb.Append($" {{ {v.vertex}, {v.normal}, {v.texCoord}, {v.color} }},");
+						if (k % 16 == 0) sb.Append(k == 0 ? "       " : "\n       ");
+						sb.Append($" {submesh.Strips[i + k]},");
 					}
 					sb.Append("\n");
 					i += length;
 					++j;
 				}
 				sb.Append("    };\n");
-			
+
 				sb.Append($"    static const uint16_t {name}_strip_lengths[] PROGMEM = {{\n");
 				foreach (var length in submesh.StripLengths)
 				{
 					sb.Append($"        {length},\n");
 				}
 				sb.Append("    };\n");
+
+				if (submesh.TriangleColors != null)
+				{
+					sb.Append($"    static const uint8_t {name}_triangle_colors[] PROGMEM = {{\n");
+					for (int i = 0; i < submesh.TriangleColors.Count; i += 16)
+					{
+						sb.Append("       ");
+						for (int k = i; k < i + 16 && k < submesh.TriangleColors.Count; ++k) sb.Append($" {submesh.TriangleColors[k]},");
+						sb.Append("\n");
+					}
+					sb.Append("    };\n");
+				}
 			}
 		
 			foreach (var texture in seenTextures)
@@ -1034,6 +1168,7 @@ namespace Editor
 				sb.Append("        {\n");
 				sb.Append($"            .strips = {name}_strips, .strips_count = sizeof({name}_strips) / sizeof(*{name}_strips),\n");
 				sb.Append($"            .strip_lengths = {name}_strip_lengths, .strip_lengths_count = sizeof({name}_strip_lengths) / sizeof(*{name}_strip_lengths),\n");
+				if (submesh.TriangleColors != null) sb.Append($"            .triangle_colors = {name}_triangle_colors,\n");
 				sb.Append($"            .material = &{name},\n");
 				sb.Append("        },\n");
 			}
@@ -1066,24 +1201,36 @@ namespace Editor
 
 			sb.Append($"    static const sr_3d_mesh_t {mesh.Name} PROGMEM = {{\n");
 			sb.Append(animated
-				? $"        .positions = positions, .positions_count = sizeof(positions) / sizeof(*positions) / {mesh.FramesCount},\n"
-				: "        .positions = positions, .positions_count = sizeof(positions) / sizeof(*positions),\n");
+				? $"        .positions = positions, .vertices_count = sizeof(positions) / sizeof(*positions) / 3 / {mesh.FramesCount},\n"
+				: "        .positions = positions, .vertices_count = sizeof(positions) / sizeof(*positions) / 3,\n");
 			sb.Append($"        .positions_range_log2 = {stored.RangeLog2}, .positions_center = {{ {FixedText(stored.Center[0])}, {FixedText(stored.Center[1])}, {FixedText(stored.Center[2])} }},\n");
 			sb.Append(ExtentsText(stored));
 			if (animated)
 			{
-				sb.Append($"        .normals = normals, .normals_count = sizeof(normals) / sizeof(*normals) / {mesh.FramesCount},\n");
+				sb.Append("        .normals = normals,\n");
 				sb.Append($"        .frames_count = {mesh.FramesCount},\n");
 				sb.Append("        .clips = clips, .clips_count = sizeof(clips) / sizeof(*clips),\n");
 			}
 			else
 			{
-				sb.Append("        .normals = normals, .normals_count = sizeof(normals) / sizeof(*normals),\n");
+				sb.Append("        .normals = normals,\n");
 			}
-			sb.Append("        .texcoords0 = texcoords, .texcoords0_count = sizeof(texcoords) / sizeof(*texcoords),\n");
-			// The texture coordinates span 0 to 1
-			sb.Append("        .texcoords0_scale = SR_FIXED_1,\n");
-			sb.Append("        .colors = colors, .colors_count = sizeof(colors) / sizeof(*colors),\n");
+			if (mesh.HasTexCoords)
+			{
+				sb.Append("        .texcoords0 = texcoords,\n");
+				// The texture coordinates span 0 to 1
+				sb.Append("        .texcoords0_scale = SR_FIXED_1,\n");
+			}
+			if (mesh.MeshColor >= 0)
+			{
+				var c = colors[mesh.MeshColor];
+				sb.Append($"        .color = {{ {c.r}, {c.g}, {c.b}, {c.a} }},\n");
+			}
+			else
+			{
+				sb.Append("        .colors = colors, .colors_count = sizeof(colors) / sizeof(*colors) / 4,\n");
+				if (mesh.HasVertexColors) sb.Append("        .vertex_colors = vertex_colors,\n");
+			}
 			sb.Append("        .submeshes = submeshes, .submeshes_count = sizeof(submeshes) / sizeof(*submeshes),\n");
 			sb.Append("    };\n");
 			sb.Append($"    return &{mesh.Name};\n");

@@ -209,10 +209,9 @@ static sr_3d_material_t scene_material(sr_fixed_t ambient, sr_fixed_t diffuse, c
 #define BOX_RANGE_LOG2 1    // positions from -2 to 2, so that 1 fits
 
 static int16_t box_positions[6 * 4 * 3];
-static int8_t box_normals[6 * 3];
-static const uint16_t box_texcoords[4 * 2] = { 0, 65535, 65535, 65535, 0, 0, 65535, 0 };
-static const uint8_t box_colors[4] = { 255, 255, 255, 255 };
-static sr_3d_vertex_t box_strips[6 * 4];
+static int8_t box_normals[6 * 4 * 3];       // A face's normal at each of its corners.
+static uint16_t box_texcoords[6 * 4 * 2];   // Each face's corners.
+static uint16_t box_strips[6 * 4];
 static uint16_t box_strip_lengths[6];
 
 static void box_initialize(void)
@@ -226,25 +225,22 @@ static void box_initialize(void)
         { {  0,  1,  0 }, {  1,  0,  0 }, { 0, 0, -1 } },
         { {  0, -1,  0 }, {  1,  0,  0 }, { 0, 0,  1 } },
     };
+    static const uint16_t corner_texcoords[4 * 2] = { 0, 65535, 65535, 65535, 0, 0, 65535, 0 };
     for (uint32_t f = 0; f < 6; ++f)
     {
-        for (int32_t k = 0; k < 3; ++k)
-        {
-            box_normals[f * 3 + k] = SR_3D_FIXED_TO_NORMAL(SR_INT32_TO_FIXED(faces[f][0][k]));
-        }
         for (uint32_t corner = 0; corner < 4; ++corner)
         {
+            const uint32_t v = f * 4 + corner;
             const int32_t su = (corner & 1) ? 1 : -1;
             const int32_t sv = (corner & 2) ? 1 : -1;
             for (int32_t k = 0; k < 3; ++k)
             {
-                box_positions[(f * 4 + corner) * 3 + k] = SR_3D_FIXED_TO_POSITION(SR_INT32_TO_FIXED(faces[f][0][k] + su * faces[f][1][k] + sv * faces[f][2][k]), BOX_RANGE_LOG2);
+                box_positions[v * 3 + k] = SR_3D_FIXED_TO_POSITION(SR_INT32_TO_FIXED(faces[f][0][k] + su * faces[f][1][k] + sv * faces[f][2][k]), BOX_RANGE_LOG2);
+                box_normals[v * 3 + k] = SR_3D_FIXED_TO_NORMAL(SR_INT32_TO_FIXED(faces[f][0][k]));
             }
-            sr_3d_vertex_t* v = &box_strips[f * 4 + corner];
-            v->position = (uint16_t)(f * 4 + corner);
-            v->normal = f;
-            v->texcoord0 = corner;
-            v->color = 0;
+            box_texcoords[v * 2] = corner_texcoords[corner * 2];
+            box_texcoords[v * 2 + 1] = corner_texcoords[corner * 2 + 1];
+            box_strips[v] = (uint16_t)v;
         }
         box_strip_lengths[f] = 4;
     }
@@ -258,14 +254,11 @@ static void box_mesh(sr_3d_mesh_t* mesh, sr_3d_submesh_t* submesh, const sr_3d_m
     submesh->strip_lengths_count = sizeof(box_strip_lengths) / sizeof(*box_strip_lengths);
     submesh->material = material;
     mesh->positions = box_positions;
-    mesh->positions_count = sizeof(box_positions) / sizeof(*box_positions);
+    mesh->vertices_count = 6 * 4;
     mesh->positions_range_log2 = BOX_RANGE_LOG2;
     mesh->normals = box_normals;
-    mesh->normals_count = sizeof(box_normals) / sizeof(*box_normals);
     mesh->texcoords0 = box_texcoords;
-    mesh->texcoords0_count = sizeof(box_texcoords) / sizeof(*box_texcoords);
-    mesh->colors = box_colors;
-    mesh->colors_count = sizeof(box_colors) / sizeof(*box_colors);
+    for (uint32_t c = 0; c < 4; ++c) { mesh->color[c] = 255; }
     mesh->submeshes = submesh;
     mesh->submeshes_count = 1;
     sr_3d_mesh_compute_extents(mesh);
@@ -305,16 +298,16 @@ static void box_mesh(sr_3d_mesh_t* mesh, sr_3d_submesh_t* submesh, const sr_3d_m
 // from above) and its warm tint applied when the textures are made.
 static const int32_t floor_band_brightness[FLOOR_BANDS] = { 90, 140, 195, 250 };
 
-// The positions, strips and strip lengths are allocated (in PSRAM, on the ESP32): as static
-// arrays they took over 5 KB of the internal RAM the frame buffer needs.
-#define FLOOR_POSITION_ENTRIES ((FLOOR_COLUMNS + 1) * (FLOOR_ROWS + 1) * 3)
+// The vertices, strips and strip lengths are allocated (in PSRAM, on the ESP32): as static
+// arrays they took over 5 KB of the internal RAM the frame buffer needs. A vertex at each
+// corner of the grid: its texture coordinate is the corner's too. No normals: the floor isn't lit.
+#define FLOOR_VERTICES ((FLOOR_COLUMNS + 1) * (FLOOR_ROWS + 1))
 #define FLOOR_STRIP_VERTICES (FLOOR_ROWS * FLOOR_COLUMNS * 4)
 #define FLOOR_STRIPS (FLOOR_ROWS * FLOOR_COLUMNS)
 static int16_t* floor_positions;
-static const int8_t floor_normals[3] = { 0, 127, 0 };
 #define FLOOR_TEXCOORDS_SCALE 16 // above FLOOR_COLUMNS, and a power of two, so that each column's u is exact
-static uint16_t floor_texcoords[(FLOOR_COLUMNS + 1) * 2 * 2];  // { u, v } for each column, v 0 then 1
-static sr_3d_vertex_t* floor_strips;
+static uint16_t* floor_texcoords;
+static uint16_t* floor_strips;
 static uint16_t* floor_strip_lengths;
 static sr_3d_submesh_t floor_submeshes[FLOOR_BANDS];
 
@@ -332,10 +325,11 @@ static int32_t floor_brightness(int32_t column, int32_t row)
 
 static void floor_initialize(sr_allocator_t allocator)
 {
-    floor_positions = (int16_t*)allocator.allocate(allocator.data, sizeof(*floor_positions) * FLOOR_POSITION_ENTRIES);
-    floor_strips = (sr_3d_vertex_t*)allocator.allocate(allocator.data, sizeof(*floor_strips) * FLOOR_STRIP_VERTICES);
+    floor_positions = (int16_t*)allocator.allocate(allocator.data, sizeof(*floor_positions) * FLOOR_VERTICES * 3);
+    floor_texcoords = (uint16_t*)allocator.allocate(allocator.data, sizeof(*floor_texcoords) * FLOOR_VERTICES * 2);
+    floor_strips = (uint16_t*)allocator.allocate(allocator.data, sizeof(*floor_strips) * FLOOR_STRIP_VERTICES);
     floor_strip_lengths = (uint16_t*)allocator.allocate(allocator.data, sizeof(*floor_strip_lengths) * FLOOR_STRIPS);
-    assert(floor_positions != NULL && floor_strips != NULL && floor_strip_lengths != NULL);
+    assert(floor_positions != NULL && floor_texcoords != NULL && floor_strips != NULL && floor_strip_lengths != NULL);
 
     for (int32_t row = 0; row <= FLOOR_ROWS; ++row)
     {
@@ -349,6 +343,9 @@ static void floor_initialize(sr_allocator_t allocator)
             floor_positions[i * 3 + 0] = SR_3D_FIXED_TO_POSITION(x, FLOOR_RANGE_LOG2);
             floor_positions[i * 3 + 1] = 0;
             floor_positions[i * 3 + 2] = SR_3D_FIXED_TO_POSITION(z, FLOOR_RANGE_LOG2);
+            // u is the column, v flips each row (counted from z = 3, as the bands are below).
+            floor_texcoords[i * 2] = (uint16_t)(column * (65536 / FLOOR_TEXCOORDS_SCALE));
+            floor_texcoords[i * 2 + 1] = (uint16_t)(((row + FLOOR_ROWS_BEHIND) & 1) * (65536 / FLOOR_TEXCOORDS_SCALE));
         }
     }
 
@@ -375,17 +372,8 @@ static void floor_initialize(sr_allocator_t allocator)
         }
     }
 
-    for (int32_t column = 0; column <= FLOOR_COLUMNS; ++column)
-    {
-        for (int32_t k = 0; k < 2; ++k)
-        {
-            floor_texcoords[(column * 2 + k) * 2] = (uint16_t)(column * (65536 / FLOOR_TEXCOORDS_SCALE));
-            floor_texcoords[(column * 2 + k) * 2 + 1] = (uint16_t)(k * (65536 / FLOOR_TEXCOORDS_SCALE));
-        }
-    }
-
     // The runs band by band, each band's strips back to back.
-    sr_3d_vertex_t* v = floor_strips;
+    uint16_t* v = floor_strips;
     uint16_t* length = floor_strip_lengths;
     for (uint32_t b = 0; b < FLOOR_BANDS; ++b)
     {
@@ -404,13 +392,7 @@ static void floor_initialize(sr_allocator_t allocator)
                     // The far vertex first: (near - far) x (next far - far) points up.
                     for (int32_t k = 1; k >= 0; --k)
                     {
-                        const int32_t r = row + k;
-                        v->position = (uint16_t)(r * (FLOOR_COLUMNS + 1) + c);
-                        v->normal = 0;
-                        // u is the column, v flips each row (counted from z = 3 too).
-                        v->texcoord0 = (uint16_t)(c * 2 + ((r + FLOOR_ROWS_BEHIND) & 1));
-                        v->color = 0;
-                        ++v;
+                        *v++ = (uint16_t)((row + k) * (FLOOR_COLUMNS + 1) + c);
                     }
                 }
                 *length++ = (uint16_t)(end - column + 2);
@@ -429,15 +411,15 @@ static void floor_mesh(sr_3d_mesh_t* mesh, const sr_3d_material_t* materials)
         floor_submeshes[b].material = &materials[b];
     }
     mesh->positions = floor_positions;
-    mesh->positions_count = FLOOR_POSITION_ENTRIES;
+    mesh->vertices_count = FLOOR_VERTICES;
     mesh->positions_range_log2 = FLOOR_RANGE_LOG2;
-    mesh->normals = floor_normals;
-    mesh->normals_count = sizeof(floor_normals) / sizeof(*floor_normals);
+    mesh->normals = NULL;
     mesh->texcoords0 = floor_texcoords;
-    mesh->texcoords0_count = sizeof(floor_texcoords) / sizeof(*floor_texcoords);
     mesh->texcoords0_scale = SR_INT32_TO_FIXED(FLOOR_TEXCOORDS_SCALE);
     mesh->colors = NULL;
     mesh->colors_count = 0;
+    mesh->vertex_colors = NULL;
+    for (uint32_t c = 0; c < 4; ++c) { mesh->color[c] = 255; }
     mesh->submeshes = floor_submeshes;
     mesh->submeshes_count = FLOOR_BANDS;
     sr_3d_mesh_compute_extents(mesh);
@@ -453,9 +435,10 @@ static void floor_mesh(sr_3d_mesh_t* mesh, const sr_3d_material_t* materials)
 #define BUSH_RANGE_LOG2 1   // positions from -2 to 2: a leaf reaches 1.4 from the root
 
 static int16_t bush_positions[BUSH_LEAVES * 4 * 3];
-static int8_t bush_normals[BUSH_LEAVES * 3];
+static int8_t bush_normals[BUSH_LEAVES * 4 * 3];
 static const uint8_t bush_colors[3 * 4] = { 66, 110, 82, 255, 96, 146, 92, 255, 134, 180, 106, 255 };
-static sr_3d_vertex_t bush_strips[BUSH_LEAVES * 4];
+static uint8_t bush_vertex_colors[BUSH_LEAVES * 4];
+static uint16_t bush_strips[BUSH_LEAVES * 4];
 static uint16_t bush_strip_lengths[BUSH_LEAVES];
 
 static void scene_normalize(sr_fixed_t* v)
@@ -492,17 +475,17 @@ static void bush_initialize(void)
         n[1] = SR_FIXED_MUL(a[2], b[0]) - SR_FIXED_MUL(a[0], b[2]);
         n[2] = SR_FIXED_MUL(a[0], b[1]) - SR_FIXED_MUL(a[1], b[0]);
         scene_normalize(n);
-        for (int32_t k = 0; k < 12; ++k) { bush_positions[leaf * 12 + k] = SR_3D_FIXED_TO_POSITION(p[k], BUSH_RANGE_LOG2); }
-        for (int32_t k = 0; k < 3; ++k) { bush_normals[leaf * 3 + k] = SR_3D_FIXED_TO_NORMAL(n[k]); }
-
-        static const uint16_t colors[4] = { 0, 1, 1, 2 };
-        for (int32_t k = 0; k < 4; ++k)
+        for (int32_t k = 0; k < 12; ++k)
         {
-            sr_3d_vertex_t* v = &bush_strips[leaf * 4 + k];
-            v->position = (uint16_t)(leaf * 4 + k);
-            v->normal = (uint16_t)leaf;
-            v->texcoord0 = 0;
-            v->color = colors[k];
+            bush_positions[leaf * 12 + k] = SR_3D_FIXED_TO_POSITION(p[k], BUSH_RANGE_LOG2);
+            bush_normals[leaf * 12 + k] = SR_3D_FIXED_TO_NORMAL(n[k % 3]);
+        }
+
+        static const uint8_t colors[4] = { 0, 1, 1, 2 };
+        for (uint32_t k = 0; k < 4; ++k)
+        {
+            bush_vertex_colors[leaf * 4 + k] = colors[k];
+            bush_strips[leaf * 4 + k] = (uint16_t)(leaf * 4 + k);
         }
         bush_strip_lengths[leaf] = 4;
     }
@@ -516,14 +499,13 @@ static void bush_mesh(sr_3d_mesh_t* mesh, sr_3d_submesh_t* submesh, const sr_3d_
     submesh->strip_lengths_count = sizeof(bush_strip_lengths) / sizeof(*bush_strip_lengths);
     submesh->material = material;
     mesh->positions = bush_positions;
-    mesh->positions_count = sizeof(bush_positions) / sizeof(*bush_positions);
+    mesh->vertices_count = BUSH_LEAVES * 4;
     mesh->positions_range_log2 = BUSH_RANGE_LOG2;
     mesh->normals = bush_normals;
-    mesh->normals_count = sizeof(bush_normals) / sizeof(*bush_normals);
     mesh->texcoords0 = NULL;
-    mesh->texcoords0_count = 0;
     mesh->colors = bush_colors;
-    mesh->colors_count = sizeof(bush_colors) / sizeof(*bush_colors);
+    mesh->colors_count = sizeof(bush_colors) / 4;
+    mesh->vertex_colors = bush_vertex_colors;
     mesh->submeshes = submesh;
     mesh->submeshes_count = 1;
     sr_3d_mesh_compute_extents(mesh);
@@ -558,23 +540,20 @@ static const int16_t sky_positions[SKY_QUADS * 4 * 3] = {
     SKY( 10.0f), SKY_BOTTOM, SKY(-13.0f),   SKY( 10.0f), SKY_BOTTOM, SKY(  0.0f),
     SKY( 10.0f), SKY_TOP,    SKY(-13.0f),   SKY( 10.0f), SKY_TOP,    SKY(  0.0f),
 };
-static const int8_t sky_normals[SKY_QUADS * 3] = {
-    0, 0, 127,
-    127, 0, 0,
-    -127, 0, 0,
+static const int8_t sky_normals[SKY_QUADS * 4 * 3] = {
+    0, 0, 127,      0, 0, 127,      0, 0, 127,      0, 0, 127,
+    127, 0, 0,      127, 0, 0,      127, 0, 0,      127, 0, 0,
+    -127, 0, 0,     -127, 0, 0,     -127, 0, 0,     -127, 0, 0,
 };
-static const uint8_t sky_colors[4] = { 42, 40, 52, 255 };
-static sr_3d_vertex_t sky_strips[SKY_QUADS * 4];
+static const uint8_t sky_color[4] = { 42, 40, 52, 255 };
+static uint16_t sky_strips[SKY_QUADS * 4];
 static uint16_t sky_strip_lengths[SKY_QUADS];
 
 static void sky_mesh(sr_3d_mesh_t* mesh, sr_3d_submesh_t* submesh, const sr_3d_material_t* material)
 {
     for (uint32_t i = 0; i < SKY_QUADS * 4; ++i)
     {
-        sky_strips[i].position = i;
-        sky_strips[i].normal = (uint16_t)(i / 4);
-        sky_strips[i].texcoord0 = 0;
-        sky_strips[i].color = 0;
+        sky_strips[i] = (uint16_t)i;
     }
     for (uint32_t i = 0; i < SKY_QUADS; ++i)
     {
@@ -586,14 +565,11 @@ static void sky_mesh(sr_3d_mesh_t* mesh, sr_3d_submesh_t* submesh, const sr_3d_m
     submesh->strip_lengths_count = sizeof(sky_strip_lengths) / sizeof(*sky_strip_lengths);
     submesh->material = material;
     mesh->positions = sky_positions;
-    mesh->positions_count = sizeof(sky_positions) / sizeof(*sky_positions);
+    mesh->vertices_count = SKY_QUADS * 4;
     mesh->positions_range_log2 = SKY_RANGE_LOG2;
     mesh->normals = sky_normals;
-    mesh->normals_count = sizeof(sky_normals) / sizeof(*sky_normals);
     mesh->texcoords0 = NULL;
-    mesh->texcoords0_count = 0;
-    mesh->colors = sky_colors;
-    mesh->colors_count = sizeof(sky_colors) / sizeof(*sky_colors);
+    for (uint32_t c = 0; c < 4; ++c) { mesh->color[c] = sky_color[c]; }
     mesh->submeshes = submesh;
     mesh->submeshes_count = 1;
     sr_3d_mesh_compute_extents(mesh);

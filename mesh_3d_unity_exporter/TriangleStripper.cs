@@ -22,12 +22,18 @@ namespace Editor
 	/// </summary>
 	public static class TriangleStripper
 	{
-		// Bytes in the exported C: an sr_3d_vertex_t is 4 uint16_t, and each strip has a uint16_t length.
-		private const int VertexBytes = 8;
+		// Bytes in the exported C: a vertex index is a uint16_t, and each strip has a uint16_t
+		// length. A submesh with a colour per triangle has a uint8_t for each triangle a strip
+		// makes, degenerate ones included.
+		private const int VertexBytes = 2;
 		private const int StripBytes = 2;
 
-		/// <summary>Strips the triangles; each one's vertices are in front-face order.</summary>
-		public static List<List<T>> Strip<T>(IReadOnlyList<(T a, T b, T c)> triangles, IEqualityComparer<T> comparer = null)
+		/// <summary>
+		/// Strips the triangles; each one's vertices are in front-face order. triangleBytes is
+		/// what each triangle a strip makes costs besides its vertex: 1 for a submesh with a
+		/// colour per triangle, else 0.
+		/// </summary>
+		public static List<List<T>> Strip<T>(IReadOnlyList<(T a, T b, T c)> triangles, IEqualityComparer<T> comparer = null, int triangleBytes = 0)
 		{
 			// Work on vertex ids
 			var ids = new Dictionary<T, int>(comparer ?? EqualityComparer<T>.Default);
@@ -57,7 +63,7 @@ namespace Editor
 				foreach (bool preferLowValence in new[] { false, true })
 				{
 					var strips = stripper.Run(allStarts, preferLowValence);
-					int bytes = Bytes(strips);
+					int bytes = Bytes(strips, triangleBytes);
 					if (bytes < bestBytes)
 					{
 						best = strips;
@@ -74,10 +80,10 @@ namespace Editor
 			return result;
 		}
 
-		private static int Bytes(List<List<int>> strips)
+		private static int Bytes(List<List<int>> strips, int triangleBytes)
 		{
 			int bytes = 0;
-			foreach (var strip in strips) bytes += strip.Count * VertexBytes + StripBytes;
+			foreach (var strip in strips) bytes += strip.Count * VertexBytes + (strip.Count - 2) * triangleBytes + StripBytes;
 			return bytes;
 		}
 

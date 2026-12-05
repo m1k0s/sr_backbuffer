@@ -172,21 +172,19 @@ static const sr_3d_material_t crate_material = {
     .perspective = SR_3D_PERSPECTIVE_CORRECT,
 };
 // White, so that the texture isn't tinted: one for each of the cube's four colours.
-static const uint8_t crate_colors[] = {
-    255, 255, 255, 255,    255, 255, 255, 255,    255, 255, 255, 255,    255, 255, 255, 255,
-};
 static sr_3d_submesh_t crate_submesh;
 static sr_3d_mesh_t crate_mesh;
 
-// The cube with the crate's material and colours.
+// The cube with the crate's material, white in place of its vertex colours.
 static void crate_create(void)
 {
     const sr_3d_mesh_t* cube = cube_mesh();
-    assert(cube->submeshes_count == 1 && cube->colors_count == sizeof(crate_colors));
+    assert(cube->submeshes_count == 1 && cube->submeshes[0].triangle_colors == NULL);
     crate_submesh = cube->submeshes[0];
     crate_submesh.material = &crate_material;
     crate_mesh = *cube;
-    crate_mesh.colors = crate_colors;
+    crate_mesh.vertex_colors = NULL;
+    for (uint32_t c = 0; c < 4; ++c) { crate_mesh.color[c] = 255; }
     crate_mesh.submeshes = &crate_submesh;
 }
 
@@ -199,13 +197,12 @@ static const int16_t floor_positions[] = {
     -FLOOR_EDGE, 0, -FLOOR_EDGE,    -FLOOR_EDGE, 0, FLOOR_EDGE,
      FLOOR_EDGE, 0, -FLOOR_EDGE,     FLOOR_EDGE, 0, FLOOR_EDGE,
 };
-static const int8_t floor_normals[] = { 0, 127, 0 };
+static const int8_t floor_normals[] = { 0, 127, 0,    0, 127, 0,    0, 127, 0,    0, 127, 0 };
 static const uint8_t floor_colors[] = {
     80, 70, 60, 255,    120, 105, 90, 255,    100, 88, 75, 255,    150, 132, 112, 255,
 };
-static const sr_3d_vertex_t floor_strip[] = {
-    { 0, 0, 0, 0 }, { 1, 0, 0, 1 }, { 2, 0, 0, 2 }, { 3, 0, 0, 3 },
-};
+static const uint8_t floor_vertex_colors[] = { 0, 1, 2, 3 };
+static const uint16_t floor_strip[] = { 0, 1, 2, 3 };
 static const uint16_t floor_strip_lengths[] = { 4 };
 static const sr_3d_material_t floor_material = {
     .ambient = { SR_FIXED_1 / 3, SR_FIXED_1 / 3, SR_FIXED_1 / 3 },
@@ -218,11 +215,12 @@ static const sr_3d_submesh_t floor_submesh = {
     .material = &floor_material,
 };
 static const sr_3d_mesh_t floor_mesh = {
-    .positions = floor_positions, .positions_count = sizeof(floor_positions) / sizeof(floor_positions[0]),
+    .positions = floor_positions, .vertices_count = 4,
     .positions_range_log2 = FLOOR_RANGE_LOG2,
     .positions_extents = { SR_FLOAT_TO_FIXED(3.0f), 0, SR_FLOAT_TO_FIXED(3.0f) },
-    .normals = floor_normals, .normals_count = 3,
-    .colors = floor_colors, .colors_count = sizeof(floor_colors) / sizeof(floor_colors[0]),
+    .normals = floor_normals,
+    .colors = floor_colors, .colors_count = sizeof(floor_colors) / sizeof(floor_colors[0]) / 4,
+    .vertex_colors = floor_vertex_colors,
     .submeshes = &floor_submesh, .submeshes_count = 1,
 };
 
@@ -233,10 +231,7 @@ static const int16_t dust_positions[] = {
     -DUST_EDGE, 0, -DUST_EDGE,    -DUST_EDGE, 0, DUST_EDGE,
      DUST_EDGE, 0, -DUST_EDGE,     DUST_EDGE, 0, DUST_EDGE,
 };
-static const uint8_t dust_colors[] = { 210, 196, 172, 255 };
-static const sr_3d_vertex_t dust_strip[] = {
-    { 0, 0, 0, 0 }, { 1, 0, 0, 0 }, { 2, 0, 0, 0 }, { 3, 0, 0, 0 },
-};
+static const uint16_t dust_strip[] = { 0, 1, 2, 3 };
 static const sr_3d_material_t dust_material = {
     .ambient = { SR_FIXED_1 / 2, SR_FIXED_1 / 2, SR_FIXED_1 / 2 },
     .diffuse = { SR_FIXED_1 / 2, SR_FIXED_1 / 2, SR_FIXED_1 / 2 },
@@ -248,11 +243,11 @@ static const sr_3d_submesh_t dust_submesh = {
     .material = &dust_material,
 };
 static const sr_3d_mesh_t dust_mesh = {
-    .positions = dust_positions, .positions_count = sizeof(dust_positions) / sizeof(dust_positions[0]),
+    .positions = dust_positions, .vertices_count = 4,
     .positions_range_log2 = DUST_RANGE_LOG2,
     .positions_extents = { SR_FIXED_1, 0, SR_FIXED_1 },
-    .normals = floor_normals, .normals_count = 3,
-    .colors = dust_colors, .colors_count = sizeof(dust_colors) / sizeof(dust_colors[0]),
+    .normals = floor_normals,
+    .color = { 210, 196, 172, 255 },
     .submeshes = &dust_submesh, .submeshes_count = 1,
 };
 

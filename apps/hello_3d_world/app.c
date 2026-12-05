@@ -14,37 +14,41 @@
 #include "app.h"
 #include "platform.h"
 
-// A cube 2 units across with a colour per face. Each face is a triangle strip of 4 vertices,
-// counter-clockwise from outside, and each vertex indexes the arrays above it. Positions take
-// 16 bits, 32768 standing for 2 to the power of the mesh's positions_range_log2: with 1, the
-// cube's corners at 1 are 16384. Normals take 8 bits, 127 standing for 1.
+// A cube 2 units across with a colour per face. A vertex is a position and a normal, each at
+// the same index in its array: each face has 4 vertices of its own, as its corners' normals
+// differ from the next face's. Positions take 16 bits, 32768 standing for 2 to the power of the
+// mesh's positions_range_log2: with 1, the cube's corners at 1 are 16384. Normals take 8 bits,
+// 127 standing for 1. Each face is a triangle strip of its 4 vertices, counter-clockwise from
+// outside, and each of its 2 triangles takes the face's colour.
 #define ONE 16384
 static const int16_t cube_positions[] = {
-    -ONE,  ONE, -ONE,   -ONE, -ONE, -ONE,
-     ONE, -ONE, -ONE,    ONE,  ONE, -ONE,
-    -ONE,  ONE,  ONE,   -ONE, -ONE,  ONE,
-     ONE, -ONE,  ONE,    ONE,  ONE,  ONE,
+    -ONE, -ONE, -ONE,   -ONE,  ONE, -ONE,    ONE, -ONE, -ONE,    ONE,  ONE, -ONE,   // back
+     ONE, -ONE,  ONE,    ONE,  ONE,  ONE,   -ONE, -ONE,  ONE,   -ONE,  ONE,  ONE,   // front
+     ONE,  ONE, -ONE,   -ONE,  ONE, -ONE,    ONE,  ONE,  ONE,   -ONE,  ONE,  ONE,   // top
+    -ONE, -ONE, -ONE,    ONE, -ONE, -ONE,   -ONE, -ONE,  ONE,    ONE, -ONE,  ONE,   // bottom
+    -ONE, -ONE,  ONE,   -ONE,  ONE,  ONE,   -ONE, -ONE, -ONE,   -ONE,  ONE, -ONE,   // left
+     ONE, -ONE, -ONE,    ONE,  ONE, -ONE,    ONE, -ONE,  ONE,    ONE,  ONE,  ONE,   // right
 };
 static const int8_t cube_normals[] = {
-    0, 0, -127,    0, 0, 127,    0, 127, 0,
-    0, -127, 0,    -127, 0, 0,   127, 0, 0,
+       0,    0, -127,      0,    0, -127,      0,    0, -127,      0,    0, -127,
+       0,    0,  127,      0,    0,  127,      0,    0,  127,      0,    0,  127,
+       0,  127,    0,      0,  127,    0,      0,  127,    0,      0,  127,    0,
+       0, -127,    0,      0, -127,    0,      0, -127,    0,      0, -127,    0,
+    -127,    0,    0,   -127,    0,    0,   -127,    0,    0,   -127,    0,    0,
+     127,    0,    0,    127,    0,    0,    127,    0,    0,    127,    0,    0,
 };
+static const uint16_t cube_strips[] = {
+    0, 1, 2, 3,     4, 5, 6, 7,     8, 9, 10, 11,   12, 13, 14, 15,     16, 17, 18, 19,     20, 21, 22, 23,
+};
+static const uint16_t cube_strip_lengths[] = { 4, 4, 4, 4, 4, 4 };
+// A palette, red, green, blue and alpha each, and an index into it for each triangle.
 static const uint8_t cube_colors[] = {
     255, 80, 80, 255,    80, 255, 80, 255,    80, 80, 255, 255,
     255, 255, 80, 255,   80, 255, 255, 255,   255, 80, 255, 255,
 };
-static const sr_3d_vertex_t cube_strips[] = {
-    // { position, normal, texture coordinate (none), colour }
-    { 1, 0, 0, 0 }, { 0, 0, 0, 0 }, { 2, 0, 0, 0 }, { 3, 0, 0, 0 },   // back
-    { 6, 1, 0, 1 }, { 7, 1, 0, 1 }, { 5, 1, 0, 1 }, { 4, 1, 0, 1 },   // front
-    { 3, 2, 0, 2 }, { 0, 2, 0, 2 }, { 7, 2, 0, 2 }, { 4, 2, 0, 2 },   // top
-    { 1, 3, 0, 3 }, { 2, 3, 0, 3 }, { 5, 3, 0, 3 }, { 6, 3, 0, 3 },   // bottom
-    { 5, 4, 0, 4 }, { 4, 4, 0, 4 }, { 1, 4, 0, 4 }, { 0, 4, 0, 4 },   // left
-    { 2, 5, 0, 5 }, { 3, 5, 0, 5 }, { 6, 5, 0, 5 }, { 7, 5, 0, 5 },   // right
-};
-static const uint16_t cube_strip_lengths[] = { 4, 4, 4, 4, 4, 4 };
-// Lit from the vertex colours: zeros elsewhere are the defaults (back faces culled, smooth
-// shading, depth tested and written).
+static const uint8_t cube_triangle_colors[] = { 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5 };
+// Lit from the colours: zeros elsewhere are the defaults (back faces culled, smooth shading,
+// depth tested and written).
 static const sr_3d_material_t cube_material = {
     .ambient = { SR_FIXED_1 / 5, SR_FIXED_1 / 5, SR_FIXED_1 / 5 },
     .diffuse = { SR_FIXED_1 * 4 / 5, SR_FIXED_1 * 4 / 5, SR_FIXED_1 * 4 / 5 },
@@ -53,13 +57,14 @@ static const sr_3d_material_t cube_material = {
 static const sr_3d_submesh_t cube_submesh = {
     .strips = cube_strips, .strips_count = sizeof(cube_strips) / sizeof(cube_strips[0]),
     .strip_lengths = cube_strip_lengths, .strip_lengths_count = sizeof(cube_strip_lengths) / sizeof(cube_strip_lengths[0]),
+    .triangle_colors = cube_triangle_colors,
     .material = &cube_material,
 };
 static const sr_3d_mesh_t cube = {
-    .positions = cube_positions, .positions_count = sizeof(cube_positions) / sizeof(cube_positions[0]),
+    .positions = cube_positions, .vertices_count = sizeof(cube_positions) / sizeof(cube_positions[0]) / 3,
     .positions_range_log2 = 1,
-    .normals = cube_normals, .normals_count = sizeof(cube_normals) / sizeof(cube_normals[0]),
-    .colors = cube_colors, .colors_count = sizeof(cube_colors) / sizeof(cube_colors[0]),
+    .normals = cube_normals,
+    .colors = cube_colors, .colors_count = sizeof(cube_colors) / sizeof(cube_colors[0]) / 4,
     .submeshes = &cube_submesh, .submeshes_count = 1,
     .positions_extents = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 },
 };

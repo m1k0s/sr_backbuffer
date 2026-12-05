@@ -126,7 +126,8 @@ typedef struct
 {
     model_t model;
     int16_t* positions;         // a key frame's positions after another
-    sr_3d_vertex_t* strips;     // 3 a triangle
+    uint16_t* strips;           // 3 a triangle
+    uint8_t* triangle_colors;   // an index into the palette a triangle
 } figure_t;
 
 // A primitive: vertices about its middle, and triangles of them in either winding.
@@ -329,8 +330,9 @@ static void builder_end(figure_t* figure, int32_t width, int32_t height, int32_t
     }
     const int8_t range = positions_range(largest);
     figure->positions = (int16_t*)allocator.allocate(allocator.data, (size_t)(builder.frames * builder.vertex_count * 3) * sizeof(int16_t));
-    figure->strips = (sr_3d_vertex_t*)allocator.allocate(allocator.data, (size_t)(builder.triangle_count * 3) * sizeof(sr_3d_vertex_t));
-    assert(figure->positions != NULL && figure->strips != NULL);
+    figure->strips = (uint16_t*)allocator.allocate(allocator.data, (size_t)(builder.triangle_count * 3) * sizeof(uint16_t));
+    figure->triangle_colors = (uint8_t*)allocator.allocate(allocator.data, (size_t)builder.triangle_count);
+    assert(figure->positions != NULL && figure->strips != NULL && figure->triangle_colors != NULL);
     for (int32_t f = 0; f < builder.frames; ++f)
     {
         for (int32_t i = 0; i < builder.vertex_count; ++i)
@@ -345,12 +347,9 @@ static void builder_end(figure_t* figure, int32_t width, int32_t height, int32_t
     {
         for (int32_t k = 0; k < 3; ++k)
         {
-            sr_3d_vertex_t* vertex = &figure->strips[t * 3 + k];
-            vertex->position = builder.triangles[t][k];
-            vertex->normal = 0;
-            vertex->texcoord0 = 0;
-            vertex->color = builder.colors[t];
+            figure->strips[t * 3 + k] = builder.triangles[t][k];
         }
+        figure->triangle_colors[t] = (uint8_t)builder.colors[t];
     }
     model_t* model = &figure->model;
     model->width = width;
@@ -360,13 +359,14 @@ static void builder_end(figure_t* figure, int32_t width, int32_t height, int32_t
     model->submesh.strips_count = (uint16_t)(builder.triangle_count * 3);
     model->submesh.strip_lengths = triangle_strip_lengths;
     model->submesh.strip_lengths_count = (uint16_t)builder.triangle_count;
+    model->submesh.triangle_colors = figure->triangle_colors;
     model->submesh.material = &material;
     model->mesh.positions = figure->positions;
-    model->mesh.positions_count = (uint16_t)(builder.vertex_count * 3);
+    model->mesh.vertices_count = (uint16_t)builder.vertex_count;
     model->mesh.positions_range_log2 = range;
     model->mesh.frames_count = (uint16_t)builder.frames;
     model->mesh.colors = palette_colors[PALETTE_TEXT];
-    model->mesh.colors_count = 8;
+    model->mesh.colors_count = 2;
     model->mesh.submeshes = &model->submesh;
     model->mesh.submeshes_count = 1;
     sr_3d_mesh_compute_extents(&model->mesh);
@@ -376,6 +376,7 @@ static void figure_destroy(figure_t* figure, sr_allocator_t allocator)
 {
     allocator.free(allocator.data, figure->positions);
     allocator.free(allocator.data, figure->strips);
+    allocator.free(allocator.data, figure->triangle_colors);
 }
 
 // The figures, in the field's pixels about their middles. F() is a constant in fixed point.
@@ -545,8 +546,9 @@ static void figures_create(sr_allocator_t allocator)
 // The squares' two colours, then the ground's round them.
 static const uint8_t floor_colors[] = { 16, 22, 44, 255, 24, 32, 60, 255, 9, 11, 24, 255 };
 static int16_t floor_positions[FLOOR_QUADS * 4 * 3];
-static sr_3d_vertex_t floor_strips[FLOOR_QUADS * 4];
+static uint16_t floor_strips[FLOOR_QUADS * 4];
 static uint16_t floor_strip_lengths[FLOOR_QUADS];
+static uint8_t floor_triangle_colors[FLOOR_QUADS * 2];  // a quad's two triangles
 static model_t floor_model;
 static int32_t floor_left;          // the field's x of the floor's left edge
 static int32_t floor_front;         // and its y of the floor's nearest
@@ -591,21 +593,22 @@ static void floor_create(int32_t left, int32_t right, int32_t far, int32_t near)
             floor_positions[vertex * 3 + 0] = position_stored(SR_INT32_TO_FIXED(2 * x - m->width) / 2, range);
             floor_positions[vertex * 3 + 1] = 0;
             floor_positions[vertex * 3 + 2] = position_stored(SR_INT32_TO_FIXED(2 * z - m->depth) / 2, range);
-            floor_strips[vertex].position = (uint16_t)vertex;
-            floor_strips[vertex].color = (uint16_t)(ground ? 2 : (row + column) & 1);
+            floor_strips[vertex] = (uint16_t)vertex;
         }
+        floor_triangle_colors[quad * 2] = floor_triangle_colors[quad * 2 + 1] = (uint8_t)(ground ? 2 : (row + column) & 1);
         floor_strip_lengths[quad] = 4;
     }
     m->submesh.strips = floor_strips;
     m->submesh.strips_count = FLOOR_QUADS * 4;
     m->submesh.strip_lengths = floor_strip_lengths;
     m->submesh.strip_lengths_count = FLOOR_QUADS;
+    m->submesh.triangle_colors = floor_triangle_colors;
     m->submesh.material = &floor_material;
     m->mesh.positions = floor_positions;
-    m->mesh.positions_count = FLOOR_QUADS * 4 * 3;
+    m->mesh.vertices_count = FLOOR_QUADS * 4;
     m->mesh.positions_range_log2 = range;
     m->mesh.colors = floor_colors;
-    m->mesh.colors_count = sizeof(floor_colors);
+    m->mesh.colors_count = sizeof(floor_colors) / 4;
     m->mesh.submeshes = &m->submesh;
     m->mesh.submeshes_count = 1;
     sr_3d_mesh_compute_extents(&m->mesh);
@@ -684,7 +687,7 @@ static const placing_t placed_as_made = { { 0, 0, 0 }, 0, 0, SR_FIXED_1 };
 // field's pixels.
 static void draw_model(const model_t* model, int32_t color, int32_t left, int32_t front, int32_t rise, const placing_t* placing)
 {
-    if (frame_mesh_count >= MAX_MESHES || model->mesh.positions_count == 0)
+    if (frame_mesh_count >= MAX_MESHES || model->mesh.vertices_count == 0)
     {
         return;
     }

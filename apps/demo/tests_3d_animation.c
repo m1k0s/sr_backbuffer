@@ -24,14 +24,28 @@
 #define ANIMATION_HALF_WIDTH (SR_FIXED_1 / 2)   // and the column's half-width and half-depth.
 #define ANIMATION_RANGE_LOG2 2      // Positions within 4 units of the centre, halfway up.
 #define ANIMATION_FRAMES 7
-#define ANIMATION_POSITIONS (ANIMATION_RINGS * 4 * 3)
-#define ANIMATION_NORMALS ((ANIMATION_RINGS * 4 + 1) * 3)   // A normal for each side at each ring, and the top's.
+// Each side's two corners at each ring, then the top's four corners.
+#define ANIMATION_VERTICES (4 * ANIMATION_RINGS * 2 + 4)
+#define ANIMATION_TOP (4 * ANIMATION_RINGS * 2)             // The top's first vertex.
 #define ANIMATION_EYE_Z SR_INT32_TO_FIXED(12)
 
 enum { ANIMATION_CLIP_SWAY, ANIMATION_CLIP_SQUASH, ANIMATION_CLIP_COUNT };
 
-static int16_t animation_positions[ANIMATION_FRAMES * ANIMATION_POSITIONS];
-static int8_t animation_normals[ANIMATION_FRAMES * ANIMATION_NORMALS];
+static int16_t animation_positions[ANIMATION_FRAMES * ANIMATION_VERTICES * 3];
+static int8_t animation_normals[ANIMATION_FRAMES * ANIMATION_VERTICES * 3];
+
+// Stores vertex v's position and normal in one key frame's.
+static void animation_set_vertex(int16_t* positions, int8_t* normals, uint32_t v, const sr_fixed_t* position, sr_fixed_t center_y, const sr_fixed_t* normal)
+{
+    int16_t* p = &positions[v * 3];
+    p[0] = SR_3D_FIXED_TO_POSITION(position[0], ANIMATION_RANGE_LOG2);
+    p[1] = SR_3D_FIXED_TO_POSITION(position[1] - center_y, ANIMATION_RANGE_LOG2);
+    p[2] = SR_3D_FIXED_TO_POSITION(position[2], ANIMATION_RANGE_LOG2);
+    int8_t* n = &normals[v * 3];
+    n[0] = SR_3D_FIXED_TO_NORMAL(normal[0]);
+    n[1] = SR_3D_FIXED_TO_NORMAL(normal[1]);
+    n[2] = SR_3D_FIXED_TO_NORMAL(normal[2]);
+}
 
 // The sine and cosine of an angle in degrees, of either sign.
 static void animation_trig(sr_fixed_t degrees, sr_fixed_t* s, sr_fixed_t* c)
@@ -43,8 +57,8 @@ static void animation_trig(sr_fixed_t degrees, sr_fixed_t* s, sr_fixed_t* c)
 // scaled by squash and its width and depth spread to match.
 static void animation_build_frame(uint32_t frame, sr_fixed_t bend, sr_fixed_t squash)
 {
-    int16_t* positions = &animation_positions[frame * ANIMATION_POSITIONS];
-    int8_t* normals = &animation_normals[frame * ANIMATION_NORMALS];
+    int16_t* positions = &animation_positions[frame * ANIMATION_VERTICES * 3];
+    int8_t* normals = &animation_normals[frame * ANIMATION_VERTICES * 3];
     const sr_fixed_t segment = SR_FIXED_MUL(ANIMATION_SEGMENT, squash);
     const sr_fixed_t half_width = SR_FIXED_DIV(ANIMATION_HALF_WIDTH, squash);
     // The centre, halfway up the straight column.
@@ -53,6 +67,7 @@ static void animation_build_frame(uint32_t frame, sr_fixed_t bend, sr_fixed_t sq
     sr_fixed_t y = 0;
     sr_fixed_t s = 0;
     sr_fixed_t c = SR_FIXED_1;
+    sr_fixed_t corners[4][3];
     for (int32_t ring = 0; ring < ANIMATION_RINGS; ++ring)
     {
         if (ring > 0)
@@ -68,34 +83,29 @@ static void animation_build_frame(uint32_t frame, sr_fixed_t bend, sr_fixed_t sq
         // lies across the column's axis, (s, c) in x and y.
         const sr_fixed_t across_x = SR_FIXED_MUL(half_width, c);
         const sr_fixed_t across_y = SR_FIXED_MUL(half_width, -s);
-        const sr_fixed_t corners[4][3] = {
+        const sr_fixed_t ring_corners[4][3] = {
             { x - across_x, y - across_y, half_width },
             { x + across_x, y + across_y, half_width },
             { x + across_x, y + across_y, -half_width },
             { x - across_x, y - across_y, -half_width },
         };
-        for (int32_t k = 0; k < 4; ++k)
-        {
-            int16_t* p = &positions[(ring * 4 + k) * 3];
-            p[0] = SR_3D_FIXED_TO_POSITION(corners[k][0], ANIMATION_RANGE_LOG2);
-            p[1] = SR_3D_FIXED_TO_POSITION(corners[k][1] - center_y, ANIMATION_RANGE_LOG2);
-            p[2] = SR_3D_FIXED_TO_POSITION(corners[k][2], ANIMATION_RANGE_LOG2);
-        }
-        // The sides' normals: front, right, back, left.
+        // The sides' normals: front, right, back, left. Side k runs from corner k to the next.
         const sr_fixed_t sides[4][3] = { { 0, 0, SR_FIXED_1 }, { c, -s, 0 }, { 0, 0, -SR_FIXED_1 }, { -c, s, 0 } };
-        for (int32_t k = 0; k < 4; ++k)
+        for (uint32_t k = 0; k < 4; ++k)
         {
-            int8_t* n = &normals[(ring * 4 + k) * 3];
-            n[0] = SR_3D_FIXED_TO_NORMAL(sides[k][0]);
-            n[1] = SR_3D_FIXED_TO_NORMAL(sides[k][1]);
-            n[2] = SR_3D_FIXED_TO_NORMAL(sides[k][2]);
+            const uint32_t v = (k * ANIMATION_RINGS + (uint32_t)ring) * 2;
+            animation_set_vertex(positions, normals, v, ring_corners[k], center_y, sides[k]);
+            animation_set_vertex(positions, normals, v + 1, ring_corners[(k + 1) % 4], center_y, sides[k]);
+            for (uint32_t i = 0; i < 3; ++i) { corners[k][i] = ring_corners[k][i]; }
         }
     }
-    // The top's, along the axis.
-    int8_t* n = &normals[ANIMATION_RINGS * 4 * 3];
-    n[0] = SR_3D_FIXED_TO_NORMAL(s);
-    n[1] = SR_3D_FIXED_TO_NORMAL(c);
-    n[2] = 0;
+    // The top's, the last ring's corners with a normal along the axis, in strip order.
+    const sr_fixed_t top_normal[3] = { s, c, 0 };
+    static const uint8_t top_corners[4] = { 0, 1, 3, 2 };
+    for (uint32_t k = 0; k < 4; ++k)
+    {
+        animation_set_vertex(positions, normals, ANIMATION_TOP + k, corners[top_corners[k]], center_y, top_normal);
+    }
 }
 
 static const sr_3d_mesh_t* animation_mesh(void)
@@ -109,10 +119,9 @@ static const sr_3d_mesh_t* animation_mesh(void)
         .shading = SR_3D_SHADE_SMOOTH,
         .culling = SR_3D_CULL_BACK,
     };
-    static const uint8_t colors[] = { 255, 255, 255, 255 };
     // Each side a strip up the column, from its left corner to its right at each ring as seen
     // from outside; then the top, seen from above.
-    static sr_3d_vertex_t strips[4 * ANIMATION_RINGS * 2 + 4];
+    static uint16_t strips[ANIMATION_VERTICES];
     static uint16_t strip_lengths[5];
     static const sr_fixed_t squash_times[] = { 0, SR_FLOAT_TO_FIXED(0.3f), SR_FIXED_1 };
     static const sr_3d_animation_clip_t clips[ANIMATION_CLIP_COUNT] = {
@@ -133,41 +142,25 @@ static const sr_3d_mesh_t* animation_mesh(void)
     animation_build_frame(5, 0, SR_FLOAT_TO_FIXED(0.6f));
     animation_build_frame(6, 0, SR_FIXED_1);
 
-    uint32_t j = 0;
-    for (uint16_t k = 0; k < 4; ++k)
-    {
-        for (uint16_t ring = 0; ring < ANIMATION_RINGS; ++ring)
-        {
-            const uint16_t normal = (uint16_t)(ring * 4 + k);
-            strips[j++] = (sr_3d_vertex_t){ (uint16_t)(ring * 4 + k), normal, 0, 0 };
-            strips[j++] = (sr_3d_vertex_t){ (uint16_t)(ring * 4 + (k + 1) % 4), normal, 0, 0 };
-        }
-        strip_lengths[k] = ANIMATION_RINGS * 2;
-    }
-    const uint16_t top = (ANIMATION_RINGS - 1) * 4;
-    const uint16_t top_normal = ANIMATION_RINGS * 4;
-    strips[j++] = (sr_3d_vertex_t){ top, top_normal, 0, 0 };
-    strips[j++] = (sr_3d_vertex_t){ (uint16_t)(top + 1), top_normal, 0, 0 };
-    strips[j++] = (sr_3d_vertex_t){ (uint16_t)(top + 3), top_normal, 0, 0 };
-    strips[j++] = (sr_3d_vertex_t){ (uint16_t)(top + 2), top_normal, 0, 0 };
+    // The vertices are laid out in strip order.
+    for (uint32_t j = 0; j < ANIMATION_VERTICES; ++j) { strips[j] = (uint16_t)j; }
+    for (uint32_t k = 0; k < 4; ++k) { strip_lengths[k] = ANIMATION_RINGS * 2; }
     strip_lengths[4] = 4;
 
     submesh.strips = strips;
-    submesh.strips_count = (uint16_t)j;
+    submesh.strips_count = ANIMATION_VERTICES;
     submesh.strip_lengths = strip_lengths;
     submesh.strip_lengths_count = 5;
     submesh.material = &material;
     mesh.positions = animation_positions;
-    mesh.positions_count = ANIMATION_POSITIONS;
+    mesh.vertices_count = ANIMATION_VERTICES;
     mesh.positions_range_log2 = ANIMATION_RANGE_LOG2;
     mesh.positions_center[1] = ANIMATION_SEGMENT * (ANIMATION_RINGS - 1) / 2;
     mesh.normals = animation_normals;
-    mesh.normals_count = ANIMATION_NORMALS;
     mesh.frames_count = ANIMATION_FRAMES;
     mesh.clips = clips;
     mesh.clips_count = ANIMATION_CLIP_COUNT;
-    mesh.colors = colors;
-    mesh.colors_count = (uint16_t)sizeof(colors);
+    for (uint32_t c = 0; c < 4; ++c) { mesh.color[c] = 255; }
     mesh.submeshes = &submesh;
     mesh.submeshes_count = 1;
     sr_3d_mesh_compute_extents(&mesh);

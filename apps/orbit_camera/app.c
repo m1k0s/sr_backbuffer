@@ -39,14 +39,12 @@ static const int16_t floor_positions[] = {
     -FLOOR_EDGE, 0, -FLOOR_EDGE,    -FLOOR_EDGE, 0, FLOOR_EDGE,
      FLOOR_EDGE, 0, -FLOOR_EDGE,     FLOOR_EDGE, 0, FLOOR_EDGE,
 };
-static const int8_t floor_normals[] = { 0, 127, 0 };
+static const int8_t floor_normals[] = { 0, 127, 0,    0, 127, 0,    0, 127, 0,    0, 127, 0 };
 static const uint8_t floor_colors[] = {
     70, 90, 120, 255,    110, 140, 170, 255,    90, 110, 140, 255,    140, 170, 200, 255,
 };
-static const sr_3d_vertex_t floor_strip[] = {
-    // { position, normal, texture coordinate (none), colour }
-    { 0, 0, 0, 0 }, { 1, 0, 0, 1 }, { 2, 0, 0, 2 }, { 3, 0, 0, 3 },
-};
+static const uint8_t floor_vertex_colors[] = { 0, 1, 2, 3 };
+static const uint16_t floor_strip[] = { 0, 1, 2, 3 };
 static const uint16_t floor_strip_lengths[] = { 4 };
 static const sr_3d_material_t floor_material = {
     .ambient = { SR_FIXED_1 / 3, SR_FIXED_1 / 3, SR_FIXED_1 / 3 },
@@ -59,10 +57,11 @@ static const sr_3d_submesh_t floor_submesh = {
     .material = &floor_material,
 };
 static const sr_3d_mesh_t floor_mesh = {
-    .positions = floor_positions, .positions_count = sizeof(floor_positions) / sizeof(floor_positions[0]),
+    .positions = floor_positions, .vertices_count = 4,
     .positions_range_log2 = FLOOR_RANGE_LOG2,
-    .normals = floor_normals, .normals_count = 3,
-    .colors = floor_colors, .colors_count = sizeof(floor_colors) / sizeof(floor_colors[0]),
+    .normals = floor_normals,
+    .colors = floor_colors, .colors_count = sizeof(floor_colors) / sizeof(floor_colors[0]) / 4,
+    .vertex_colors = floor_vertex_colors,
     .submeshes = &floor_submesh, .submeshes_count = 1,
     .positions_extents = { 6 * SR_FIXED_1, 0, 6 * SR_FIXED_1 },
 };

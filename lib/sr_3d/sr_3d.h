@@ -24,8 +24,9 @@ extern "C" {
  *  A fixed-point 3D renderer for meshes, drawn into sr_backbuffer.h's backbuffers, in a single
  *  header.
  *
- *  - **Meshes** (sr_3d_mesh_t): triangle strips indexing shared positions (16 bits a coordinate),
- *    normals (8 bits), texture coordinates and vertex colours, in submeshes of one material each.
+ *  - **Meshes** (sr_3d_mesh_t): triangle strips of vertex indices into positions (16 bits a
+ *    coordinate), normals (8 bits) and texture coordinates read together, with a colour per
+ *    triangle, per vertex or for the whole mesh, in submeshes of one material each.
  *    They can stay in program memory. mesh_3d_unity_exporter writes them from Unity.
  *  - **Animation:** a mesh can hold key frames of its positions and normals, and clips of them
  *    (sr_3d_animation_clip_t). A pose (sr_3d_pose_t, sr_3d_animation_pose()) blends two frames as
@@ -358,8 +359,8 @@ typedef uint16_t sr_3d_depth_t;
 
 /**
  *  sr_3d_material_t::shading: light each triangle once and draw it in one colour (M3G's
- *  PolygonMode.SHADE_FLAT). It is lit with its face normal and the colour of its last vertex,
- *  the one a strip adds, so the mesh's normals aren't used. M3G and OpenGL light the last vertex
+ *  PolygonMode.SHADE_FLAT). It is lit with its face normal and its colour: its triangle colour,
+ *  or else that of its last vertex, the one a strip adds. The mesh's normals aren't used. M3G and OpenGL light the last vertex
  *  with its own normal instead, which is the same for a mesh with a normal per face. For flat
  *  lighting with interpolated vertex colours, give the mesh a normal per face and shade it
  *  smooth. Flat pixels interpolate only depth and the texture coordinate of a textured material,
@@ -427,19 +428,20 @@ typedef struct
  *  How a surface is lit, textured, culled and depth tested. All zeros but the colours is the
  *  default for every option, at full quality:
  *  @code
- *  untextured:  colour = (ambient + N.L * diffuse * light) * vertex colour + specular
- *  textured:    colour = (ambient + N.L * light) * vertex colour * texel + specular
+ *  untextured:  colour = (ambient + N.L * diffuse * light) * mesh colour + specular
+ *  textured:    colour = (ambient + N.L * light) * mesh colour * texel + specular
  *  specular:    (N.H)^shininess * specular colour * light, or 0 where N.L <= 0
  *  @endcode
- *  light is sr_3d_light_t::color. N is the normal, L the direction to the light and H halfway
- *  between L and +z, as for a viewer far away (OpenGL's default). Specular is added after the
- *  texel, as OpenGL's GL_SEPARATE_SPECULAR_COLOR does, so that a dark texel doesn't darken the
- *  highlight; a textured material with specular costs more per pixel than one without. The
- *  specular colour times the light's is capped at 4. A SR_3D_TEXTURE_REPLACE material isn't lit.
+ *  light is sr_3d_light_t::color. The mesh colour is the triangle's or the vertex's (see
+ *  sr_3d_mesh_t). N is the normal, L the direction to the light and H halfway between L and +z,
+ *  as for a viewer far away (OpenGL's default). Specular is added after the texel, as OpenGL's
+ *  GL_SEPARATE_SPECULAR_COLOR does, so that a dark texel doesn't darken the highlight; a textured
+ *  material with specular costs more per pixel than one without. The specular colour times the
+ *  light's is capped at 4. A SR_3D_TEXTURE_REPLACE material isn't lit.
  */
 typedef struct
 {
-    sr_3d_color_t ambient;              ///< The ambient colour: lit whatever the light and modulated by the vertex colour and texel as diffuse is.
+    sr_3d_color_t ambient;              ///< The ambient colour: lit whatever the light and modulated by the mesh colour and texel as diffuse is.
     sr_3d_color_t diffuse;              ///< The diffuse colour, for untextured materials. Times the light's colour, each channel under 128.
     sr_3d_color_t specular;             ///< The specular colour, or { 0, 0, 0 } for none, which costs nothing. Times the light's colour, each channel under 128 (capped at 4 for a textured material).
     sr_fixed_t shininess;               ///< The specular exponent, rounded to a whole number from 0 to 128 (M3G's range): the larger, the smaller and sharper the highlight.
@@ -454,21 +456,10 @@ typedef struct
 } sr_3d_material_t;
 
 /**
- *  A vertex of a mesh: an index into each of its arrays. Each counts whole elements (a position,
- *  normal, texture coordinate or colour), not array entries.
- */
-typedef struct
-{
-    uint16_t position;  ///< Index into sr_3d_mesh_t::positions, 3 entries each.
-    uint16_t normal;    ///< Index into sr_3d_mesh_t::normals, 3 entries each.
-    uint16_t texcoord0; ///< Index into sr_3d_mesh_t::texcoords0, 2 entries each.
-    uint16_t color;     ///< Index into sr_3d_mesh_t::colors, 4 entries each.
-} sr_3d_vertex_t;
-
-/**
- *  Triangle strips of one material. strips holds the vertices of every strip one after another.
- *  strip_lengths holds how many vertices each has, at least 3. Each vertex after a strip's second
- *  makes a triangle with the two before it. Every other triangle has its first two vertices
+ *  Triangle strips of one material. strips holds the vertex indices of every strip one after
+ *  another: each indexes the mesh's positions, normals, texture coordinates and vertex colours
+ *  alike. strip_lengths holds how many vertices each strip has, at least 3. Each vertex after a
+ *  strip's second makes a triangle with the two before it. Every other triangle has its first two vertices
  *  swapped, so that the whole strip keeps the first triangle's winding:
  *  @code
  *   s0---s2---s4
@@ -480,13 +471,18 @@ typedef struct
  *  s0 s1 s2 is above. Under a mirrored model transform, one with a negative scale, they are
  *  clockwise on the screen and still the front faces. The material's culling picks which faces
  *  are drawn.
+ *
+ *  triangle_colors gives each triangle a colour of its own. A strip of n vertices makes n - 2
+ *  triangles, degenerate ones included, and the entries follow the triangles in order, strip by
+ *  strip: strips_count - 2 * strip_lengths_count of them.
  */
 typedef struct
 {
-    const sr_3d_vertex_t* strips;       ///< The vertices of every strip, one strip after another.
-    uint16_t strips_count;              ///< How many vertices strips has.
+    const uint16_t* strips;             ///< The vertex indices of every strip, one strip after another, each under sr_3d_mesh_t::vertices_count.
+    uint16_t strips_count;              ///< How many vertex indices strips has.
     const uint16_t* strip_lengths;      ///< How many vertices each strip has.
     uint16_t strip_lengths_count;       ///< How many strips there are.
+    const uint8_t* triangle_colors;     ///< An index into the mesh's colors for each triangle, or NULL to colour by the mesh's vertex_colors or its color.
     const sr_3d_material_t* material;   ///< The material, or NULL to skip the submesh.
 } sr_3d_submesh_t;
 
@@ -512,9 +508,13 @@ typedef struct
 } sr_3d_animation_clip_t;
 
 /**
- *  A mesh: arrays of positions, normals, texture coordinates and colours that its submeshes'
- *  vertices index. Every array can be in PROGMEM. Each count is the number of entries in its
- *  array, not of elements.
+ *  A mesh: vertices, which its submeshes' strips index, and a palette of colours. A vertex is a
+ *  position, a normal, a texture coordinate and a vertex colour, each at the same index in its own
+ *  array: each array has vertices_count of them. Every array can be in PROGMEM.
+ *
+ *  A triangle's colour is its submesh's triangle_colors entry if it has them; else its vertices'
+ *  vertex_colors entries, blended across it if they differ; else color. Each entry is an index
+ *  into colors. A flat material lights a triangle with its triangle colour, or its last vertex's.
  *
  *  Positions take 16 bits a coordinate and normals 8. A position in model space is
  *  @code
@@ -537,27 +537,27 @@ typedef struct
  *  frames, and clips (sr_3d_animation_clip_t) say which frames play when. The first frame is
  *  what an unanimated draw shows, and the range, centre and bounding box hold every frame.
  *  @code
- *  positions:  | frame 0: positions_count entries | frame 1 | ... | frame frames_count - 1 |
- *  normals:    | frame 0: normals_count entries   | frame 1 | ... | frame frames_count - 1 |
+ *  positions:  | frame 0: 3 * vertices_count entries | frame 1 | ... | frame frames_count - 1 |
+ *  normals:    | frame 0: 3 * vertices_count entries | frame 1 | ... | frame frames_count - 1 |
  *  @endcode
  */
 typedef struct
 {
     const int16_t* positions;               ///< Positions, x, y and z each: model space less positions_center, where 32768 stands for 2 to the power of positions_range_log2 (SR_3D_FLOAT_TO_POSITION()). An animated mesh's key frames one after another.
-    uint16_t positions_count;               ///< How many entries positions has in each key frame: 3 per position.
+    uint16_t vertices_count;                ///< How many vertices there are: every per-vertex array has this many in each key frame.
     int8_t positions_range_log2;            ///< From -16 to 15: the positions reach from -2^n to just under 2^n either side of positions_center. The smallest that holds them is the most precise.
     sr_fixed_t positions_center[3];         ///< What every position is added to, in model space: the middle of the positions, on the range's steps. Also the bounding box's centre.
     sr_fixed_t positions_extents[3];        ///< The bounding box's half-sizes along x, y and z from positions_center, holding every position of every key frame (sr_3d_mesh_compute_extents()), or all 0 for no box, which is never rejected.
-    const int8_t* normals;                  ///< Unit-length normals, x, y and z each, from -127 to 127 for -1 to 1 (SR_3D_FLOAT_TO_NORMAL()). An animated mesh's key frames one after another.
-    uint16_t normals_count;                 ///< How many entries normals has in each key frame: 3 per normal.
+    const int8_t* normals;                  ///< Unit-length normals, x, y and z each, from -127 to 127 for -1 to 1 (SR_3D_FLOAT_TO_NORMAL()), or NULL if no material is lit smooth. An animated mesh's key frames one after another.
     uint16_t frames_count;                  ///< How many key frames positions and normals hold: 0 or 1 for a mesh that isn't animated.
     const sr_3d_animation_clip_t* clips;    ///< The animations of its key frames, or NULL. The library doesn't read them: they are for the caller, with sr_3d_animation_pose().
     uint16_t clips_count;                   ///< How many clips there are.
     const uint16_t* texcoords0;             ///< Texture coordinates, u and v each, from 0 to 65535 (SR_3D_FLOAT_TO_TEXCOORD()), or NULL if no material has a texture.
-    uint16_t texcoords0_count;              ///< How many entries texcoords0 has: 2 per coordinate.
     sr_fixed_t texcoords0_scale;            ///< What 65536 in texcoords0 stands for, or 0 for 1. Above 1, repeat the texture (texture_wrap) and with perspective correction keep each coordinate times 1/z under 512.
-    const uint8_t* colors;                  ///< Vertex colours, red, green, blue and alpha each, from 0 to 255. Alpha isn't used.
-    uint16_t colors_count;                  ///< How many entries colors has: 4 per colour.
+    const uint8_t* colors;                  ///< The palette triangle_colors and vertex_colors index: red, green, blue and alpha each, from 0 to 255, at most 256 colours. Alpha isn't used. NULL if neither is used.
+    uint16_t colors_count;                  ///< How many colours colors has.
+    const uint8_t* vertex_colors;           ///< An index into colors for each vertex, or NULL. Used by the submeshes without triangle_colors.
+    uint8_t color[4];                       ///< The colour of triangles that have neither triangle_colors nor vertex_colors: red, green, blue and alpha (M3G's default colour).
     const sr_3d_submesh_t* submeshes;       ///< The submeshes.
     uint16_t submeshes_count;               ///< How many submeshes there are.
 } sr_3d_mesh_t;
@@ -3293,7 +3293,7 @@ void sr_3d_mesh_compute_extents(sr_3d_mesh_t* mesh)
 {
     assert(mesh != NULL);
     assert(mesh->positions_range_log2 >= -16 && mesh->positions_range_log2 <= 15);
-    const uint32_t entries = (uint32_t)(mesh->positions_count / SR_3D_POSITION_SIZE) * SR_3D_POSITION_SIZE;
+    const uint32_t entries = (uint32_t)mesh->vertices_count * SR_3D_POSITION_SIZE;
     const uint32_t frames = mesh->frames_count > 1 ? mesh->frames_count : 1;
     // One pass over each key frame's positions, x y z together as they are stored, from the
     // first (none: an empty box). Written out per axis, as GCC keeps a loop over the axes, with
@@ -3308,7 +3308,7 @@ void sr_3d_mesh_compute_extents(sr_3d_mesh_t* mesh)
     }
     for (uint32_t frame = 0; frame < frames; ++frame)
     {
-        const int16_t* positions = &mesh->positions[frame * mesh->positions_count];
+        const int16_t* positions = &mesh->positions[frame * entries];
         for (uint32_t i = 0; i < entries; i += SR_3D_POSITION_SIZE)
         {
             const int32_t x = positions[i];
@@ -4027,10 +4027,21 @@ static inline bool sr_3d_corrects_perspective(const sr_3d_material_t* material)
 // Fills in a vertex for sr_interpolate_triangle: the projected position, the lit colour
 // (except for a flat material, whose triangles are lit one at a time: see sr_3d_flat_color) and,
 // for a textured material, the texture coordinate. The normals are in the light's space:
-// view space, or model space (see sr_3d_draw_mesh).
-static SR_ALWAYS_INLINE void sr_3d_assemble_attributes(sr_fixed_t* vertex, const sr_3d_vertex_t* v, const sr_3d_mesh_t* mesh, const int8_t* normals, const sr_3d_lighting_t* lighting, const sr_3d_material_t* material, sr_fixed_t one_over_z);
+// view space, or model space (see sr_3d_draw_mesh). v is the vertex's index, and color the
+// triangle's colour, or NULL for the vertex's own (sr_3d_vertex_color).
+static SR_ALWAYS_INLINE void sr_3d_assemble_attributes(sr_fixed_t* vertex, uint32_t v, const uint8_t* color, const sr_3d_mesh_t* mesh, const int8_t* normals, const sr_3d_lighting_t* lighting, const sr_3d_material_t* material, sr_fixed_t one_over_z);
 
-static SR_NOINLINE void sr_3d_assemble_vertex(sr_fixed_t* vertex, const sr_3d_vertex_t* v, const sr_3d_mesh_t* mesh, const sr_fixed_t* projected_positions, const int8_t* normals, const sr_3d_lighting_t* lighting, const sr_3d_material_t* material)
+// A vertex's colour: the triangle's (color, its triangle colour or the mesh's color), or NULL for
+// the vertex's own from vertex_colors.
+static SR_ALWAYS_INLINE const uint8_t* sr_3d_vertex_color(const sr_3d_mesh_t* mesh, const uint8_t* color, uint32_t v)
+{
+    if (color != NULL) { return color; }
+    assert(mesh->vertex_colors != NULL && mesh->colors != NULL);
+    assert(mesh->vertex_colors[v] < mesh->colors_count);
+    return &mesh->colors[mesh->vertex_colors[v] * SR_3D_COLOR_SIZE];
+}
+
+static SR_NOINLINE void sr_3d_assemble_vertex(sr_fixed_t* vertex, uint32_t v, const uint8_t* color, const sr_3d_mesh_t* mesh, const sr_fixed_t* projected_positions, const int8_t* normals, const sr_3d_lighting_t* lighting, const sr_3d_material_t* material)
 {
 #if SR_3D_PROFILE_COUNTERS
     ++sr_3d_profile_counters.vertices;
@@ -4040,65 +4051,58 @@ static SR_NOINLINE void sr_3d_assemble_vertex(sr_fixed_t* vertex, const sr_3d_ve
         if (lighting->specular_on) { ++sr_3d_profile_counters.specular_vertices; }
     }
 #endif
-    assert(v->position * SR_3D_POSITION_SIZE < mesh->positions_count);
-    const sr_fixed_t* V = &projected_positions[v->position * SR_3D_POSITION_SIZE];
+    assert(v < mesh->vertices_count);
+    const sr_fixed_t* V = &projected_positions[v * SR_3D_POSITION_SIZE];
     sr_fixed_t one_over_z = V[SR_3D_VERTEX_Z];
     vertex[0] = V[0];
     vertex[1] = V[1];
     vertex[SR_3D_VERTEX_Z] = one_over_z;
-    sr_3d_assemble_attributes(vertex, v, mesh, normals, lighting, material, one_over_z);
+    sr_3d_assemble_attributes(vertex, v, color, mesh, normals, lighting, material, one_over_z);
 }
 
 // A vertex's attributes (vertex[SR_3D_VERTEX_Z + 1] on), divided by z as one_over_z (scaled
 // by SR_3D_ONE_OVER_Z_SHIFT) has it if the material corrects perspective: with
 // SR_3D_ONE_OVER_Z_UNIT, not divided at all.
-static SR_ALWAYS_INLINE void sr_3d_assemble_attributes(sr_fixed_t* vertex, const sr_3d_vertex_t* v, const sr_3d_mesh_t* mesh, const int8_t* normals, const sr_3d_lighting_t* lighting, const sr_3d_material_t* material, sr_fixed_t one_over_z)
+static SR_ALWAYS_INLINE void sr_3d_assemble_attributes(sr_fixed_t* vertex, uint32_t v, const uint8_t* color, const sr_3d_mesh_t* mesh, const int8_t* normals, const sr_3d_lighting_t* lighting, const sr_3d_material_t* material, sr_fixed_t one_over_z)
 {
+    assert(v < mesh->vertices_count);
     if (!sr_3d_writes_color(material)) { return; }
     const bool perspective = sr_3d_corrects_perspective(material);
     if (material->diffuse_map != NULL && material->texture_blend == SR_3D_TEXTURE_REPLACE)
     {
         // The texel as it is: no lighting, so no normal or colour either.
         assert(mesh->texcoords0 != NULL);
-        assert(v->texcoord0 * SR_3D_TEXCOORD_SIZE < mesh->texcoords0_count);
-        sr_3d_uv(&vertex[SR_3D_VERTEX_TEXCOORD_REPLACE], &mesh->texcoords0[v->texcoord0 * SR_3D_TEXCOORD_SIZE], mesh->texcoords0_scale != 0 ? mesh->texcoords0_scale : SR_FIXED_1, one_over_z, perspective);
+        sr_3d_uv(&vertex[SR_3D_VERTEX_TEXCOORD_REPLACE], &mesh->texcoords0[v * SR_3D_TEXCOORD_SIZE], mesh->texcoords0_scale != 0 ? mesh->texcoords0_scale : SR_FIXED_1, one_over_z, perspective);
         return;
     }
 
     if (material->shading != SR_3D_SHADE_FLAT)
     {
-        assert(v->normal * SR_3D_NORMAL_SIZE < mesh->normals_count);
+        assert(normals != NULL);
         // As stored, 127 for 1: the lighting's light is scaled to match (sr_3d_scale_for_normals).
-        const int8_t* n = &normals[v->normal * SR_3D_NORMAL_SIZE];
+        const int8_t* n = &normals[v * SR_3D_NORMAL_SIZE];
         const sr_fixed_t N[3] = { n[0], n[1], n[2] };
-        assert(mesh->colors != NULL);
-        assert(v->color * SR_3D_COLOR_SIZE < mesh->colors_count);
-        const uint8_t* C = &mesh->colors[v->color * SR_3D_COLOR_SIZE];
-
-        sr_3d_shade_vertex(&vertex[SR_3D_VERTEX_COLOR], lighting, N, C, one_over_z, perspective);
+        sr_3d_shade_vertex(&vertex[SR_3D_VERTEX_COLOR], lighting, N, sr_3d_vertex_color(mesh, color, v), one_over_z, perspective);
     }
 
     if (material->diffuse_map != NULL)
     {
         assert(mesh->texcoords0 != NULL);
-        assert(v->texcoord0 * SR_3D_TEXCOORD_SIZE < mesh->texcoords0_count);
-        sr_3d_uv(&vertex[lighting->texcoord], &mesh->texcoords0[v->texcoord0 * SR_3D_TEXCOORD_SIZE], mesh->texcoords0_scale != 0 ? mesh->texcoords0_scale : SR_FIXED_1, one_over_z, perspective);
+        sr_3d_uv(&vertex[lighting->texcoord], &mesh->texcoords0[v * SR_3D_TEXCOORD_SIZE], mesh->texcoords0_scale != 0 ? mesh->texcoords0_scale : SR_FIXED_1, one_over_z, perspective);
     }
 }
 
 // A flat triangle's lit colour, from its face normal (sr_3d_facing_normal's, in view space,
-// where the lighting is for a flat material) and its last vertex's colour, not divided by z:
-// the same at every pixel. A textured material with specular has s too (see shade): color
-// has room for 4.
-static SR_NOINLINE void sr_3d_flat_color(sr_fixed_t* color, sr_fixed_t* normal, const sr_3d_vertex_t* v, const sr_3d_mesh_t* mesh, const sr_3d_lighting_t* lighting)
+// where the lighting is for a flat material) and its colour (sr_3d_vertex_color's, of its last
+// vertex), not divided by z: the same at every pixel. A textured material with specular has s
+// too (see shade): lit has room for 4.
+static SR_NOINLINE void sr_3d_flat_color(sr_fixed_t* lit, sr_fixed_t* normal, const uint8_t* color, const sr_3d_lighting_t* lighting)
 {
 #if SR_3D_PROFILE_COUNTERS
     ++sr_3d_profile_counters.flat_triangles;
 #endif
     sr_3d_normalize3(normal);
-    assert(mesh->colors != NULL);
-    assert(v->color * SR_3D_COLOR_SIZE < mesh->colors_count);
-    sr_3d_shade_vertex(color, lighting, normal, &mesh->colors[v->color * SR_3D_COLOR_SIZE], 0, false);
+    sr_3d_shade_vertex(lit, lighting, normal, color, 0, false);
 }
 
 // A run of what is queued: meshes, prepared together in one sr_3d_prepare_meshes run, or the
@@ -5181,9 +5185,10 @@ typedef struct
 // clipping; one behind the near plane can't be projected), then clipped, lit by lighting
 // (the triangle's side's). assembled has a bit for each slot that holds its vertex, as lit
 // for that side, already; the function returns it updated. A flat triangle's colour (and s)
-// is flat (NULL for a smooth one), which its vertices are given. Not inlined, so that the
+// is flat (NULL for a smooth one), which its vertices are given; a smooth triangle's vertices
+// are lit with color, the triangle's colour, or NULL for their own. Not inlined, so that the
 // triangle loop stays small.
-static SR_NOINLINE uint8_t sr_3d_clip_mesh_triangle(const sr_3d_clip_context_t* context, const sr_3d_lighting_t* lighting, const sr_3d_vertex_t* const v[3], const sr_fixed_t* const T[3], sr_fixed_t* const slot[3], uint8_t assembled, const uint8_t outcode[3], const sr_fixed_t* flat)
+static SR_NOINLINE uint8_t sr_3d_clip_mesh_triangle(const sr_3d_clip_context_t* context, const sr_3d_lighting_t* lighting, const uint32_t v[3], const uint8_t* color, const sr_fixed_t* const T[3], sr_fixed_t* const slot[3], uint8_t assembled, const uint8_t outcode[3], const sr_fixed_t* flat)
 {
 #if SR_3D_PROFILE_COUNTERS
     ++sr_3d_profile_counters.clipped;
@@ -5197,11 +5202,11 @@ static SR_NOINLINE uint8_t sr_3d_clip_mesh_triangle(const sr_3d_clip_context_t* 
     {
         if (outcode[k] == 0 && (assembled & (1u << k)) == 0)
         {
-            sr_3d_assemble_vertex(slot[k], v[k], mesh, context->projected_positions, normals, lighting, material);
+            sr_3d_assemble_vertex(slot[k], v[k], color, mesh, context->projected_positions, normals, lighting, material);
             assembled |= (uint8_t)(1u << k);
         }
         sr_fixed_t raw[SR_3D_VERTEX_SIZE_MAX];
-        sr_3d_assemble_attributes(raw, v[k], mesh, normals, lighting, material, SR_3D_ONE_OVER_Z_UNIT);
+        sr_3d_assemble_attributes(raw, v[k], color, mesh, normals, lighting, material, SR_3D_ONE_OVER_Z_UNIT);
         if (flat != NULL)
         {
             for (uint32_t c = 0; c < emit->flat_values; ++c)
@@ -5252,25 +5257,33 @@ static SR_ALWAYS_INLINE void sr_3d_emit_submesh(const sr_3d_clip_context_t* cont
     // A flat material that is lit (not SR_3D_TEXTURE_REPLACE) has its triangles lit one at
     // a time, from their face normals.
     assert(flat == emit->flat);
-    SR_UNUSED(mesh);
+    // Each triangle's colour: its own, the mesh's one colour, or NULL for its vertices' own.
+    const uint8_t* triangle_colors = submesh->triangle_colors;
+    const uint8_t* mesh_color = mesh->vertex_colors != NULL ? NULL : mesh->color;
+    assert(triangle_colors == NULL || mesh->colors != NULL);
+    // Whether a slot's vertex lit for one triangle colour needs lighting again for another:
+    // only if it is lit smooth, with a colour.
+    const bool colored_slots = triangle_colors != NULL && !flat && sr_3d_writes_color(material) &&
+        !(material->diffuse_map != NULL && material->texture_blend == SR_3D_TEXTURE_REPLACE);
 
-    for (uint32_t i = 0, j = 0; i < submesh->strip_lengths_count; ++i)
+    for (uint32_t i = 0, j = 0, t = 0; i < submesh->strip_lengths_count; ++i)
     {
         int32_t strip_length = submesh->strip_lengths[i];
         assert(strip_length >= 3);
 
-        assert(j < submesh->strips_count); const sr_3d_vertex_t* v0 = &submesh->strips[j++];
-        assert(j < submesh->strips_count); const sr_3d_vertex_t* v1 = &submesh->strips[j++];
-        assert(j < submesh->strips_count); const sr_3d_vertex_t* v2 = &submesh->strips[j];
+        assert(j < submesh->strips_count); uint32_t v0 = submesh->strips[j++];
+        assert(j < submesh->strips_count); uint32_t v1 = submesh->strips[j++];
+        assert(j < submesh->strips_count); uint32_t v2 = submesh->strips[j];
         bool odd = false;
 
         // A triangle shares two vertices with the one before it in the strip. Each
         // vertex keeps its assembled (lit) form in one of three slots for as long as
         // it is part of the current triangle, so it is assembled once, and only if a
-        // triangle it belongs to gets drawn. Each slot's assembled is the side it was lit
-        // for (SR_3D_SIDE_CCW or _CW), or 0: where a strip drawn on both sides turns
-        // from one to the other, the vertices it shares are lit again. A flat material's
-        // slots hold nothing lit, so they are good for either side.
+        // triangle it belongs to gets drawn. Each slot's assembled is what it was lit
+        // for, or 0: the side (SR_3D_SIDE_CCW or _CW) and, with triangle colours, the
+        // colour above it. Where a strip drawn on both sides turns from one to the other,
+        // or turns to a triangle of another colour, the vertices it shares are lit again.
+        // A flat material's slots hold nothing lit, so they are good for either.
         sr_fixed_t slots[3][SR_3D_VERTEX_SIZE_MAX];
         sr_fixed_t* s0 = slots[0];
         sr_fixed_t* s1 = slots[1];
@@ -5279,14 +5292,14 @@ static SR_ALWAYS_INLINE void sr_3d_emit_submesh(const sr_3d_clip_context_t* cont
         uint32_t assembled1 = 0;
         uint32_t assembled2 = 0;
 
-        for (strip_length -= 3; strip_length >= 0; --strip_length)
+        for (strip_length -= 3; strip_length >= 0; --strip_length, ++t)
         {
-            assert(v0->position * SR_3D_POSITION_SIZE < mesh->positions_count);
-            const sr_fixed_t* V0 = &transformed_positions[v0->position * SR_3D_POSITION_SIZE];
-            assert(v1->position * SR_3D_POSITION_SIZE < mesh->positions_count);
-            const sr_fixed_t* V1 = &transformed_positions[v1->position * SR_3D_POSITION_SIZE];
-            assert(v2->position * SR_3D_POSITION_SIZE < mesh->positions_count);
-            const sr_fixed_t* V2 = &transformed_positions[v2->position * SR_3D_POSITION_SIZE];
+            assert(v0 < mesh->vertices_count);
+            const sr_fixed_t* V0 = &transformed_positions[v0 * SR_3D_POSITION_SIZE];
+            assert(v1 < mesh->vertices_count);
+            const sr_fixed_t* V1 = &transformed_positions[v1 * SR_3D_POSITION_SIZE];
+            assert(v2 < mesh->vertices_count);
+            const sr_fixed_t* V2 = &transformed_positions[v2 * SR_3D_POSITION_SIZE];
 
 #if SR_3D_PROFILE_COUNTERS
             ++sr_3d_profile_counters.triangles;
@@ -5301,25 +5314,33 @@ static SR_ALWAYS_INLINE void sr_3d_emit_submesh(const sr_3d_clip_context_t* cont
                 ++sr_3d_profile_counters.facing;
 #endif
                 const sr_3d_lighting_t* lighting = side == SR_3D_SIDE_CCW ? context->lighting : context->lighting_cw;
-                // The side the slots' vertices are lit for: always the same, but for a smooth
-                // submesh drawn on both sides.
-                const uint32_t lit = flat ? SR_3D_SIDE_CCW : side;
+                // The triangle's colour, and what the slots' vertices are lit for: always the
+                // same, but for a smooth submesh drawn on both sides or with triangle colours.
+                const uint8_t* triangle_color = mesh_color;
+                uint32_t lit = flat ? SR_3D_SIDE_CCW : side;
+                if (triangle_colors != NULL)
+                {
+                    const uint32_t index = triangle_colors[t];
+                    assert(index < mesh->colors_count);
+                    triangle_color = &mesh->colors[index * SR_3D_COLOR_SIZE];
+                    if (colored_slots) { lit |= index << 2; }
+                }
                 sr_fixed_t color[4];
-                if (flat) { sr_3d_flat_color(color, N, v2, mesh, lighting); }
+                if (flat) { sr_3d_flat_color(color, N, sr_3d_vertex_color(mesh, triangle_color, v2), lighting); }
 
                 // The planes the triangle's vertices are outside of, if the mesh has any
                 // outside one: inside all of them, the triangle is drawn as it is.
                 uint32_t outcodes = 0;
                 if (clipping)
                 {
-                    outcodes = sr_3d_clip_outcodes(V0, V1, V2, &projected_positions[v0->position * SR_3D_POSITION_SIZE], &projected_positions[v1->position * SR_3D_POSITION_SIZE],
-                        &projected_positions[v2->position * SR_3D_POSITION_SIZE], context->clip.near_z);
+                    outcodes = sr_3d_clip_outcodes(V0, V1, V2, &projected_positions[v0 * SR_3D_POSITION_SIZE], &projected_positions[v1 * SR_3D_POSITION_SIZE],
+                        &projected_positions[v2 * SR_3D_POSITION_SIZE], context->clip.near_z);
                 }
                 if (outcodes == 0)
                 {
-                    if (assembled0 != lit) { sr_3d_assemble_vertex(s0, v0, mesh, projected_positions, normals, lighting, material); assembled0 = lit; }
-                    if (assembled1 != lit) { sr_3d_assemble_vertex(s1, v1, mesh, projected_positions, normals, lighting, material); assembled1 = lit; }
-                    if (assembled2 != lit) { sr_3d_assemble_vertex(s2, v2, mesh, projected_positions, normals, lighting, material); assembled2 = lit; }
+                    if (assembled0 != lit) { sr_3d_assemble_vertex(s0, v0, triangle_color, mesh, projected_positions, normals, lighting, material); assembled0 = lit; }
+                    if (assembled1 != lit) { sr_3d_assemble_vertex(s1, v1, triangle_color, mesh, projected_positions, normals, lighting, material); assembled1 = lit; }
+                    if (assembled2 != lit) { sr_3d_assemble_vertex(s2, v2, triangle_color, mesh, projected_positions, normals, lighting, material); assembled2 = lit; }
                     if (flat)
                     {
                         // The triangle's colour at each of its vertices, over the last
@@ -5342,11 +5363,11 @@ static SR_ALWAYS_INLINE void sr_3d_emit_submesh(const sr_3d_clip_context_t* cont
                 }
                 else if ((outcodes & (outcodes >> 5) & (outcodes >> 10) & 0x1fu) == 0 && draw)
                 {
-                    const sr_3d_vertex_t* const v[3] = { v0, v1, v2 };
+                    const uint32_t v[3] = { v0, v1, v2 };
                     const sr_fixed_t* const T[3] = { V0, V1, V2 };
                     sr_fixed_t* const slot[3] = { s0, s1, s2 };
                     const uint8_t outcode[3] = { (uint8_t)(outcodes & 0x1fu), (uint8_t)((outcodes >> 5) & 0x1fu), (uint8_t)(outcodes >> 10) };
-                    const uint32_t assembled = sr_3d_clip_mesh_triangle(context, lighting, v, T, slot,
+                    const uint32_t assembled = sr_3d_clip_mesh_triangle(context, lighting, v, triangle_color, T, slot,
                         (uint8_t)((assembled0 == lit ? 1u : 0u) | (assembled1 == lit ? 2u : 0u) | (assembled2 == lit ? 4u : 0u)), outcode, flat ? color : NULL);
                     // A slot clipping didn't assemble keeps what it held.
                     if ((assembled & 1u) != 0) { assembled0 = lit; }
@@ -5374,7 +5395,7 @@ static SR_ALWAYS_INLINE void sr_3d_emit_submesh(const sr_3d_clip_context_t* cont
             }
             assembled2 = 0;
             odd = !odd;
-            v2 = &submesh->strips[j];
+            v2 = submesh->strips[j];
         }
     }
 }
@@ -5631,10 +5652,11 @@ static SR_ALWAYS_INLINE bool sr_3d_begin(sr_3d_geometry_t* geometry, const sr_3d
         if (blend >= 256) { frame = next_frame; }
         if (blend >= 256 || frame == next_frame) { blend = 0; }
     }
-    geometry->positions = &mesh->positions[frame * mesh->positions_count];
-    geometry->normals = mesh->normals != NULL ? &mesh->normals[frame * mesh->normals_count] : NULL;
-    geometry->next_positions = blend != 0 ? &mesh->positions[next_frame * mesh->positions_count] : NULL;
-    geometry->next_normals = blend != 0 && mesh->normals != NULL ? &mesh->normals[next_frame * mesh->normals_count] : NULL;
+    const uint32_t entries = (uint32_t)mesh->vertices_count * SR_3D_POSITION_SIZE;
+    geometry->positions = &mesh->positions[frame * entries];
+    geometry->normals = mesh->normals != NULL ? &mesh->normals[frame * entries] : NULL;
+    geometry->next_positions = blend != 0 ? &mesh->positions[next_frame * entries] : NULL;
+    geometry->next_normals = blend != 0 && mesh->normals != NULL ? &mesh->normals[next_frame * entries] : NULL;
     geometry->blend = blend;
 
     // Model space to view space, first, to reject a mesh from its bounding box before anything
@@ -5693,8 +5715,8 @@ static SR_ALWAYS_INLINE bool sr_3d_begin(sr_3d_geometry_t* geometry, const sr_3d
         geometry->light_half[i] = H[i];
     }
 
-    geometry->position_entries = (uint32_t)(mesh->positions_count / SR_3D_POSITION_SIZE) * SR_3D_POSITION_SIZE;
-    geometry->normal_entries = (uint32_t)(mesh->normals_count / SR_3D_NORMAL_SIZE) * SR_3D_NORMAL_SIZE;
+    geometry->position_entries = entries;
+    geometry->normal_entries = mesh->normals != NULL ? (uint32_t)mesh->vertices_count * SR_3D_NORMAL_SIZE : 0;
     if (geometry->position_entries == 0) { return false; }
 
     // Trading off memory for speed: every triangle that shares a position or a normal reuses
@@ -6028,6 +6050,8 @@ static SR_ALWAYS_INLINE bool sr_3d_emit(const sr_3d_geometry_t* geometry, const 
         part.strips_count = (uint16_t)(end_vertex - first_vertex);
         part.strip_lengths = whole->strip_lengths + first_strip;
         part.strip_lengths_count = (uint16_t)(end_strip - first_strip);
+        // The strips before the first make 2 triangles fewer than they have vertices.
+        part.triangle_colors = whole->triangle_colors != NULL ? whole->triangle_colors + (first_vertex - 2 * first_strip) : NULL;
         part.material = material;
         const sr_3d_submesh_t* submesh = &part;
         context.material = material;
@@ -6223,26 +6247,25 @@ static void sr_3d_draw_mesh_debug(const sr_3d_geometry_t* geometry, sr_backbuffe
             int32_t strip_length = submesh->strip_lengths[i];
             assert(strip_length >= 3);
 
-            assert(j < submesh->strips_count); const sr_3d_vertex_t* v0 = &submesh->strips[j++];
-            assert(j < submesh->strips_count); const sr_3d_vertex_t* v1 = &submesh->strips[j++];
-            assert(j < submesh->strips_count); const sr_3d_vertex_t* v2 = &submesh->strips[j];
+            assert(j < submesh->strips_count); uint32_t v0 = submesh->strips[j++];
+            assert(j < submesh->strips_count); uint32_t v1 = submesh->strips[j++];
+            assert(j < submesh->strips_count); uint32_t v2 = submesh->strips[j];
             bool odd = false;
 
             for (strip_length -= 3; strip_length >= 0; --strip_length)
             {
-                assert(v0->position * SR_3D_POSITION_SIZE < mesh->positions_count);
-                const sr_fixed_t* V0 = &transformed_positions[v0->position * SR_3D_POSITION_SIZE];
-                assert(v1->position * SR_3D_POSITION_SIZE < mesh->positions_count);
-                const sr_fixed_t* V1 = &transformed_positions[v1->position * SR_3D_POSITION_SIZE];
-                assert(v2->position * SR_3D_POSITION_SIZE < mesh->positions_count);
-                const sr_fixed_t* V2 = &transformed_positions[v2->position * SR_3D_POSITION_SIZE];
+                assert(v0 < mesh->vertices_count);
+                const sr_fixed_t* V0 = &transformed_positions[v0 * SR_3D_POSITION_SIZE];
+                assert(v1 < mesh->vertices_count);
+                const sr_fixed_t* V1 = &transformed_positions[v1 * SR_3D_POSITION_SIZE];
+                assert(v2 < mesh->vertices_count);
+                const sr_fixed_t* V2 = &transformed_positions[v2 * SR_3D_POSITION_SIZE];
 
                 // Culling
                 sr_fixed_t N[3];
                 if ((sr_3d_facing_side(sr_3d_facing_normal(V0, V1, V2, N)) & sr_3d_culling_sides(submesh->material, geometry->mirrored)) != 0)
                 {
-                    assert(v0->normal * SR_3D_NORMAL_SIZE < mesh->normals_count);
-                    const int8_t* n0 = &transformed_normals[v0->normal * SR_3D_NORMAL_SIZE];
+                    const int8_t* n0 = &transformed_normals[v0 * SR_3D_NORMAL_SIZE];
                     const sr_fixed_t N0[3] = { sr_3d_decode_normal(n0[0]), sr_3d_decode_normal(n0[1]), sr_3d_decode_normal(n0[2]) };
 
                     sr_fixed_t V[3] = {
@@ -6272,7 +6295,7 @@ static void sr_3d_draw_mesh_debug(const sr_3d_geometry_t* geometry, sr_backbuffe
                 // s0 s1 s2, s2 s1 s3, s2 s3 s4, s4 s3 s5, ...
                 if (odd) { v1 = v2; } else { v0 = v2; }
                 odd = !odd;
-                v2 = &submesh->strips[j];
+                v2 = submesh->strips[j];
             }
         }
     }
@@ -7147,10 +7170,10 @@ typedef struct
     sr_3d_prepare_meshes_split_t* splits;
 } sr_3d_prepare_meshes_t;
 
-// Roughly how long a mesh takes to prepare: its positions and its strips' vertices.
+// Roughly how long a mesh takes to prepare: its vertices and its strips' vertices.
 static uint32_t sr_3d_prepare_meshes_cost(const sr_3d_mesh_t* mesh)
 {
-    uint32_t cost = mesh->positions_count / SR_3D_POSITION_SIZE;
+    uint32_t cost = mesh->vertices_count;
     for (uint32_t i = 0; i < mesh->submeshes_count; ++i) { cost += mesh->submeshes[i].strips_count; }
     return cost;
 }

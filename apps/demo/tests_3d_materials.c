@@ -63,14 +63,13 @@ typedef struct
     sr_3d_material_t materials[MATERIALS_CELLS + 2];
     sr_3d_submesh_t submeshes[MATERIALS_CELLS + 2];
     sr_3d_mesh_t meshes[MATERIALS_CELLS + 2];
-    sr_3d_vertex_t open_strips[MATERIALS_OPEN_STRIPS * 4];
+    uint16_t open_strips[MATERIALS_OPEN_STRIPS * 4];
     uint16_t open_strip_lengths[MATERIALS_OPEN_STRIPS];
 } materials_scene_t;
 
 static materials_scene_t* materials_scene;
 static sr_3d_z_buffer_t* materials_z_buffer;
 
-// White vertex colours for the slab and the small cube, in place of the cube's own.
 // Each column's kind.
 #define MATERIALS_TEXTURED      0x1
 #define MATERIALS_REPLACE       0x2
@@ -108,12 +107,6 @@ static const materials_culling_t materials_culling[MATERIALS_KINDS] = {
     { MATERIALS_DEPTH_ONLY | MATERIALS_GLOSSY, SR_3D_CULL_NONE, false, true },
 };
 
-static const uint8_t materials_white[16] = {
-    255, 255, 255, 255,
-    255, 255, 255, 255,
-    255, 255, 255, 255,
-    255, 255, 255, 255,
-};
 
 static void materials_scene_create(const sr_allocator_t* allocator)
 {
@@ -121,7 +114,7 @@ static void materials_scene_create(const sr_allocator_t* allocator)
     assert(scene != NULL);
     const sr_3d_mesh_t* cube = cube_mesh();
     assert(cube->submeshes_count == 1);
-    assert(cube->colors_count == sizeof(materials_white));
+    assert(cube->submeshes[0].triangle_colors == NULL);
     const sr_backbuffer_t* checkerboard = cube->submeshes[0].material->diffuse_map;
     const sr_3d_submesh_t* whole = &cube->submeshes[0];
     assert(whole->strip_lengths_count == MATERIALS_OPEN_STRIPS + 1);
@@ -196,7 +189,9 @@ static void materials_scene_create(const sr_allocator_t* allocator)
         scene->meshes[i].submeshes = &scene->submeshes[i];
         if (i >= MATERIALS_CELLS)
         {
-            scene->meshes[i].colors = materials_white;
+            // The slab and the small cube are white, in place of the cube's vertex colours.
+            scene->meshes[i].vertex_colors = NULL;
+            for (uint32_t c = 0; c < 4; ++c) { scene->meshes[i].color[c] = 255; }
         }
     }
     materials_scene = scene;

@@ -173,6 +173,16 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- Meshes have lockstep vertices: a strip is `uint16_t` vertex indices, and each vertex is a
+  position, a normal and a texture coordinate at the same index in their arrays, which all have
+  `sr_3d_mesh_t::vertices_count` entries (in each key frame). `sr_3d_vertex_t`, `positions_count`,
+  `normals_count` and `texcoords0_count` are gone. `colors` is a palette of at most 256 colours,
+  `colors_count` counts colours, and a triangle's colour is its submesh's `triangle_colors` entry,
+  else its vertices' `vertex_colors` entries, else the mesh's one `color`. A colour per triangle
+  keeps palette-coloured meshes from splitting their vertices and strips at colour seams: the
+  character has 104 strips of 1241 vertices in place of 684 of 2264. The generated meshes are
+  converted and `MeshExporter.cs` writes the new layout. The character's new strips move a few
+  edge pixels in the scenes that draw it.
 - `sr_3d_material_t::depth_mode` is `compositing`, as it holds `SR_3D_COLOR_WRITE_OFF` beside the
   depth flags. `sr_3d_mesh_instance_t` has a `material` field, which callers that set its fields
   one by one must set, NULL for each submesh's own. `SR_3D_SCANLINE_KINDS` is 8.
