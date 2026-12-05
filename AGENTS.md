@@ -47,7 +47,7 @@ same shared code behind a thin platform layer:
 - `tools/board.py`: builds, flashes and reads an ESP32 board.
 - `tools/loc.py`: lines of code, and Claude's share.
 - `tools/retro.py`: digests of agent sessions, which hooks in `.claude/` log, for `/retro`.
-- `tools/verify.sh`: every check a commit needs on this machine, at once.
+- `tools/verify.sh` (`.bat` on Windows): every check a commit needs on this machine.
 - `tools/ci/`, `tools/ci.py`, `tools/land.py`, `tools/issues.py`: the maintainer's (see the end).
 - `tools/icons/make_icons.py`: makes the Linux and Windows icons from the Mac's; rerun it when
   that changes.
@@ -72,10 +72,9 @@ platforms\windows\build.bat [debug|release] [app] [flags]  # on Windows (CC=cl f
 ~/.platformio/penv/bin/pio run -e T-Display-S3-AMOLED-touch   # one env (-t upload to flash)
 ```
 
-- **Verify with `tools/verify.sh`** (Windows: `build.bat debug` and `release`, then
-  `tools\check\regression.bat`) before asking to commit, and report what it printed. GitHub
-  runs only the Linux job on a push; a new build or configuration goes in
-  `.github/workflows/build.yml`.
+- **Verify with `tools/verify.sh`** (`tools\verify.bat` on Windows) before asking to commit,
+  and report what it printed. GitHub runs only the Linux job on a push; a new build or
+  configuration goes in `.github/workflows/build.yml`.
 - **Warnings are errors** everywhere, and some only show in one configuration (plain `inline`
   in C gives no linkable symbol at -O0: use `static inline`). Xcode adds `-Wdocumentation`,
   strict prototypes, 64-to-32 and enum conversion and uninitialised variables; GCC wants full

@@ -218,9 +218,10 @@ tools/check/regression.sh
 
 The hashes are the same with clang, gcc, clang-cl and cl. When a change alters the pixels,
 `regression.sh --compare` shows what changed, and [tools/check/README.md](tools/check/README.md)
-says what to do next. `tools/verify.sh` runs everything a commit has to pass on this machine:
-every build in debug and release, with warnings as errors, and the tests. GitHub runs the Linux
-build and tests on every push (`.github/workflows/build.yml`).
+says what to do next. `tools/verify.sh` (`tools\verify.bat` on Windows) runs everything a
+commit has to pass on this machine: every build in debug and release, with warnings as errors,
+and the tests. GitHub runs the Linux build and tests on every push
+(`.github/workflows/build.yml`).
 
 ## Contributing
 

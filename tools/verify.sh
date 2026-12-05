@@ -7,6 +7,8 @@
 #                              (when PlatformIO is installed)
 #   tools/verify.sh --remote   and Linux on debian, and Windows (clang-cl and cl) in its VM
 #
+# On Windows, tools\verify.bat does the same on that machine.
+#
 # Each step's output goes to build/verify/<step>.log; a failed step's last lines are printed at
 # the end, and the exit status is 1 if any failed. --remote copies the working tree into folders
 # of this checkout's own, replacing what an earlier run left: ~/verify/<checkout> on debian,

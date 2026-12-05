@@ -54,8 +54,8 @@ builds, flashes and times it (`-h` lists what else it does).
 
 - **Everything, on your machine.** On macOS or Linux, `tools/verify.sh` builds every app in
   debug and release with warnings as errors, runs the regression tests in every configuration,
-  and builds every ESP32 env when PlatformIO is installed. On Windows, `platforms\windows\build.bat
-  debug` and `release`, and `tools\check\regression.bat`.
+  and builds every ESP32 env when PlatformIO is installed. On Windows, `tools\verify.bat` does
+  the same with clang-cl and with cl.
 - **The same pixels**, unless the change means to alter them. The regression tests compare a
   hash of every frame of every scene with `tools/check/golden/`. If a change alters pixels on
   purpose, look at what changed with `tools/check/regression.sh --compare`, update the hashes
