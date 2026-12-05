@@ -454,6 +454,7 @@ static void add_instance(const sr_3d_mesh_t* mesh, const sr_3d_transform_t* mode
     instance->mesh = mesh;
     instance->model = *model;
     memset(&instance->pose, 0, sizeof(instance->pose));
+    instance->material = NULL;
 }
 
 static void draw_overlay(sr_backbuffer_t* backbuffer)

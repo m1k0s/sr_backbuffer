@@ -130,8 +130,10 @@ static const scene_t scene_list[] =
     { "3d_scene_bands1", [](const frame_t* f) { draw_3d_scene_bands(f, 1); }, true },
     { "3d_scene_bands3", [](const frame_t* f) { draw_3d_scene_bands(f, 3); }, true },
     { "3d_scene_bands8", [](const frame_t* f) { draw_3d_scene_bands(f, 8); }, true },
+    // A depth pre-pass (SR_3D_COLOR_WRITE_OFF through sr_3d_draw_mesh's material) changes no pixel.
+    { "3d_scene_prepass", [](const frame_t* f) { test_3d_scene_meshes(f->bb, f->s, f->c, f->ox, f->oy, &sr_run_serial, false, true); }, true },
 };
-enum { SCENE_COUNT = sizeof(scene_list) / sizeof(*scene_list), SCENE_BANDS1 = SCENE_COUNT - 3 };
+enum { SCENE_COUNT = sizeof(scene_list) / sizeof(*scene_list), SCENE_BANDS1 = SCENE_COUNT - 4 };
 
 // The settings frames are drawn in, each a line of hashes per scene.
 static const char* const setting_names[] = { "frame", "scissors", "banded32", "banded7", "resized", "resized_banded32", "nuklear" };
@@ -900,6 +902,7 @@ static void library_checks(void)
     for (int32_t i = 0; i < 3; ++i)
     {
         instances[i].mesh = cube_mesh();
+        instances[i].material = NULL;
         sr_3d_placement_t place = { { SR_INT32_TO_FIXED(i - 1), 0, 0 }, { 0, 0, 0, 0 }, { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } };
         sr_3d_quaternion_rotation(&place.rotation, SR_INT32_TO_FIXED(30), 0, SR_FIXED_1, 0);
         sr_3d_transform_from_placement(&instances[i].model, &place);
@@ -930,6 +933,7 @@ static void library_checks(void)
     for (int32_t i = 0; i < 2; ++i)
     {
         teapots[i].mesh = utah_teapot_mesh();
+        teapots[i].material = NULL;
         memset(&teapots[i].pose, 0, sizeof(teapots[i].pose));
         sr_3d_placement_t place = { { SR_INT32_TO_FIXED(i * 2 - 1) * 6 / 5, -SR_FIXED_1 * 4 / 5, 0 }, { 0, 0, 0, 0 }, { SR_FIXED_1 / 2, SR_FIXED_1 / 2, SR_FIXED_1 / 2 } };
         sr_3d_quaternion_rotation(&place.rotation, SR_INT32_TO_FIXED(40 + 50 * i), 0, SR_FIXED_1, 0);
@@ -1085,7 +1089,7 @@ static void library_checks(void)
         {
             if (mesh->submeshes[i].material == NULL) { continue; }
             copy->materials[i] = *mesh->submeshes[i].material;
-            copy->materials[i].depth_mode = SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF;
+            copy->materials[i].compositing = SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF;
             copy->submeshes[i].material = &copy->materials[i];
         }
         copy->mesh.submeshes = copy->submeshes.data();

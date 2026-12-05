@@ -141,6 +141,7 @@ void test_3d_shading_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fi
         sr_fixed_t s, c;
         sr_3d_transform_t* model = &instances[count].model;
         instances[count].mesh = &shading_meshes[i];
+        instances[count].material = NULL;
         ++count;
         sr_3d_transform_identity(model);
         sr_3d_transform_translate(model, alone ? 0 : (i - 1) * SHADING_SPACING, 0, 0);

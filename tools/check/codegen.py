@@ -298,6 +298,10 @@ failed = False
 better = False
 for name in sorted(set(budget) | set(found)):
     was, now = budget.get(name), found.get(name)
+    # A function with no loop, such as a scanline that neither shades nor touches depth, writes
+    # no line: there is nothing in it to check.
+    if was is None and now == []:
+        continue
     if was is None or now is None:
         print(f'{name}: {"new" if was is None else "gone"}')
         failed = True

@@ -5,17 +5,19 @@
 /*
  * test_3d_materials: every scanline function a material can pick, a cube for each, in a grid:
  * a column per kind (smooth glossy, smooth textured, smooth textured glossy, textured
- * SR_3D_TEXTURE_REPLACE, flat glossy, flat textured, flat textured glossy) and a row per
- * depth mode (testing and writing, not testing, not writing, neither), top to bottom. A
- * glossy textured cube's highlight is added after the texel, so it shows on the
- * checkerboard's black squares too.
+ * SR_3D_TEXTURE_REPLACE, flat glossy, flat textured, flat textured glossy, depth only) and a
+ * row per depth mode (testing and writing, not testing, not writing, neither), top to bottom.
+ * A glossy textured cube's highlight is added after the texel, so it shows on the
+ * checkerboard's black squares too. A depth-only cube (SR_3D_COLOR_WRITE_OFF) isn't seen: where
+ * it writes depth, it hides the small cube drawn after it and leaves the slab drawn before it.
  *
  * A last row culls: cubes with their top open (the cube without its top face's strip),
  * tilted so that the opening faces the eye, drawn with SR_3D_CULL_BACK (only the outside),
  * SR_3D_CULL_FRONT (only the inside) and SR_3D_CULL_NONE (both, the inside lit from its
  * own side), then mirrored (a negative scale along x), which must look the same, mirrored:
  * SR_3D_CULL_NONE smooth, flat textured and smooth textured (glossy, so that the reversed
- * half vector is used too), and a closed cube mirrored. That row has no slab or small cube.
+ * half vector is used too), a closed cube mirrored, and a depth-only open cube drawn on both
+ * sides, which shows nothing. That row has no slab or small cube.
  *
  * The row after it has the kinds again, testing and writing, drawn SR_3D_PERSPECTIVE_AFFINE:
  * the checkerboard bends where the cubes' sides turn away from the eye, most where the near
@@ -40,7 +42,7 @@
  * on first use, not static, as on the ESP32 static data takes internal RAM.
  */
 
-#define MATERIALS_KINDS         7
+#define MATERIALS_KINDS         8
 #define MATERIALS_DEPTH_MODES   4
 #define MATERIALS_CULLING_ROW   MATERIALS_DEPTH_MODES
 #define MATERIALS_AFFINE_ROW    (MATERIALS_DEPTH_MODES + 1)
@@ -74,6 +76,7 @@ static sr_3d_z_buffer_t* materials_z_buffer;
 #define MATERIALS_REPLACE       0x2
 #define MATERIALS_FLAT          0x4
 #define MATERIALS_GLOSSY        0x8
+#define MATERIALS_DEPTH_ONLY    0x10
 static const uint8_t materials_kinds[MATERIALS_KINDS] = {
     MATERIALS_GLOSSY,
     MATERIALS_TEXTURED,
@@ -82,6 +85,7 @@ static const uint8_t materials_kinds[MATERIALS_KINDS] = {
     MATERIALS_FLAT | MATERIALS_GLOSSY,
     MATERIALS_FLAT | MATERIALS_TEXTURED,
     MATERIALS_FLAT | MATERIALS_TEXTURED | MATERIALS_GLOSSY,
+    MATERIALS_DEPTH_ONLY | MATERIALS_TEXTURED | MATERIALS_GLOSSY,
 };
 
 // The culling row's cells.
@@ -101,6 +105,7 @@ static const materials_culling_t materials_culling[MATERIALS_KINDS] = {
     { MATERIALS_FLAT | MATERIALS_TEXTURED | MATERIALS_GLOSSY, SR_3D_CULL_NONE, false, true },
     { MATERIALS_TEXTURED | MATERIALS_GLOSSY, SR_3D_CULL_NONE, true, true },
     { MATERIALS_GLOSSY, SR_3D_CULL_BACK, true, false },
+    { MATERIALS_DEPTH_ONLY | MATERIALS_GLOSSY, SR_3D_CULL_NONE, false, true },
 };
 
 static const uint8_t materials_white[16] = {
@@ -160,7 +165,7 @@ static void materials_scene_create(const sr_allocator_t* allocator)
         {
             const uint32_t kind = culling ? materials_culling[i % MATERIALS_KINDS].kind : materials_kinds[i % MATERIALS_KINDS];
             *material = lit;
-            material->depth_mode = row < MATERIALS_DEPTH_MODES ? (uint8_t)row : 0;
+            material->compositing = (uint8_t)((row < MATERIALS_DEPTH_MODES ? row : 0) | ((kind & MATERIALS_DEPTH_ONLY) != 0 ? SR_3D_COLOR_WRITE_OFF : 0));
             material->culling = culling ? materials_culling[i % MATERIALS_KINDS].culling : SR_3D_CULL_BACK;
             material->diffuse_map = (kind & MATERIALS_TEXTURED) != 0 ? checkerboard : NULL;
             material->texture_blend = (kind & MATERIALS_REPLACE) != 0 ? SR_3D_TEXTURE_REPLACE : SR_3D_TEXTURE_MODULATE;
@@ -213,7 +218,7 @@ void test_3d_materials(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t 
         assert(materials_z_buffer != NULL);
     }
 
-    // Centred in the backbuffer, panned by ox, oy, with the grid (21 by 18 units, and a unit
+    // Centred in the backbuffer, panned by ox, oy, with the grid (24 by 18 units, and a unit
     // more each way for the corners that turn towards the eye) as large as fits in the cubes'
     // plane.
     sr_3d_camera_t camera;
@@ -259,7 +264,7 @@ void test_3d_materials(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t 
     {
         const int32_t column = i % MATERIALS_KINDS;
         const int32_t row = i / MATERIALS_KINDS;
-        const sr_fixed_t x = (column - MATERIALS_KINDS / 2) * MATERIALS_SPACING;
+        const sr_fixed_t x = (2 * column - (MATERIALS_KINDS - 1)) * MATERIALS_SPACING / 2;
         const sr_fixed_t y = (MATERIALS_ROWS - 1 - 2 * row) * MATERIALS_SPACING / 2;
         const bool culling = row == MATERIALS_CULLING_ROW;
         sr_3d_transform_t model;

@@ -10,6 +10,12 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- `sr_3d` can draw depth alone: a material with `SR_3D_COLOR_WRITE_OFF` tests and writes the
+  z-buffer and leaves the backbuffer as it is, unlit and untextured, with the cheapest pixels.
+  Drawn first, it makes a depth pre-pass, so that each pixel of what follows is shaded once;
+  drawn alone, an occluder. `sr_3d_draw_mesh`'s `.material` and `sr_3d_mesh_instance_t::material`
+  draw every submesh of a mesh with one material in place of its own, so a mesh needs no copy
+  to be drawn depth only.
 - `apps/hello_platform`: the platform services (`platform.h` and `app_event`) shown as text, the
   same on every platform. It lists the last few events and, once a second, the clock, the
   screen's scale, safe area and rotation, the thread count, memory and a job run on every thread
@@ -17,7 +23,7 @@ to the pixels drawn is listed under Changed.
   the clipboard, V pastes it and Esc quits. A frame draws only when something has changed.
 - `sr_3d` can draw without a z-buffer, saving its 2 bytes a pixel: `sr_3d_draw_mesh`,
   `sr_3d_prepare_mesh`, `sr_3d_prepare_meshes` and `sr_3d_clear` take NULL for it. Every material
-  then draws as if its `depth_mode` turned depth testing and writing off, so meshes drawn later
+  then draws as if its `compositing` turned depth testing and writing off, so meshes drawn later
   cover those drawn before: draw back to front, or a single convex mesh.
 - `apps/alien_march`: a fixed shooter in the manner of the arcade classics, a formation that
   marches down on a cannon behind four shields. Its sprites are 1-bit bitmaps made from ASCII
@@ -137,6 +143,9 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- `sr_3d_material_t::depth_mode` is `compositing`, as it holds `SR_3D_COLOR_WRITE_OFF` beside the
+  depth flags. `sr_3d_mesh_instance_t` has a `material` field, which callers that set its fields
+  one by one must set, NULL for each submesh's own. `SR_3D_SCANLINE_KINDS` is 8.
 - `sr_3d_draw_mesh()` into a display's backbuffer defers the mesh: meshes drawn one after another
   with the same z-buffer, camera, light, scissor and threads are prepared together in one
   `sr_3d_prepare_meshes()` run, by `sr_display_wait()` before it waits, and drawn when anything

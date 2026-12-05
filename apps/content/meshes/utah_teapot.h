@@ -2836,7 +2836,7 @@ const sr_3d_mesh_t* utah_teapot_mesh(void)
         .shininess = SR_FLOAT_TO_FIXED(36.224),
         .alpha = SR_FLOAT_TO_FIXED(1),
         .diffuse_map = NULL,
-        .depth_mode = 0,
+        .compositing = 0,
         .texture_blend = SR_3D_TEXTURE_MODULATE,
         .texture_wrap = 0,
         .shading = SR_3D_SHADE_SMOOTH,
