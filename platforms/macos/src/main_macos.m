@@ -41,6 +41,8 @@ static bool follow = false;             // the config's resize is APP_RESIZE_FOL
 static bool quitting = false;           // the app called platform_quit
 static bool suspended = false;          // the window is minimised or the app hidden: no frames
 static bool frame_due = false;          // the display link has fired since the last frame
+static bool started = false;            // app_init has returned: focus changes reach the app
+static bool focused = false;            // the window is key, which it becomes before app_init
 static char app_name[256];              // desktop_app_name
 
 // How many surfaces a view cycles through. The window server holds on to a surface for a
@@ -177,14 +179,22 @@ static void set_suspended(bool hidden)
 - (void)windowDidBecomeKey:(NSNotification*)notification
 {
     SR_UNUSED(notification);
-    app_event(&(app_event_t){ .type = APP_EVENT_FOCUSED });
+    focused = true;
+    if (started)
+    {
+        app_event(&(app_event_t){ .type = APP_EVENT_FOCUSED });
+    }
 }
 
 // Keys that go up in another window never reach this one: the app lets go of them.
 - (void)windowDidResignKey:(NSNotification*)notification
 {
     SR_UNUSED(notification);
-    app_event(&(app_event_t){ .type = APP_EVENT_UNFOCUSED });
+    focused = false;
+    if (started)
+    {
+        app_event(&(app_event_t){ .type = APP_EVENT_UNFOCUSED });
+    }
 }
 
 - (void)tick:(CADisplayLink*)link
@@ -842,6 +852,12 @@ int main(int argc, const char* argv[])
         sr_display_t* display = create_display(&config);
         desktop_snapshot(display, argc, argv);
         app_init(display);
+        // The window became key as it was made: the app hears of it now.
+        started = true;
+        if (focused)
+        {
+            app_event(&(app_event_t){ .type = APP_EVENT_FOCUSED });
+        }
         [NSApp activate];
 
         while (!quitting)

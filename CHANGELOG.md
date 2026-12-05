@@ -222,6 +222,8 @@ to the pixels drawn is listed under Changed.
 
 ### Fixed
 
+- macOS and Windows no longer send `APP_EVENT_FOCUSED` before `app_init`: the window takes the
+  focus as it is made, and the app now hears of it once `app_init` has returned, as on Linux.
 - A textured material's lit colour no longer overflows when modulating a texel by it. It
   wrapped where the lighting passed about 8 times white (4 with specular), which drew streaks
   of the wrong colour, often near where the near plane cuts a perspective-correct surface. The

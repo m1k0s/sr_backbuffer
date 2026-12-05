@@ -105,6 +105,8 @@ static struct
     bool suspended;                     // minimised: no frames
     bool quitting;                      // the app called platform_quit
     bool closed;                        // the display is being destroyed: no more events
+    bool started;                       // app_init has returned: focus changes reach the app
+    bool focused;                       // the window has the keyboard focus, which it gets before app_init
 } w;
 
 static void present_wait(void);
@@ -696,11 +698,19 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LP
         return 0;
     }
     case WM_SETFOCUS:
-        app_event(&(app_event_t){ .type = APP_EVENT_FOCUSED });
+        w.focused = true;
+        if (w.started)
+        {
+            app_event(&(app_event_t){ .type = APP_EVENT_FOCUSED });
+        }
         return 0;
     case WM_KILLFOCUS:
         w.high_surrogate = 0;
-        app_event(&(app_event_t){ .type = APP_EVENT_UNFOCUSED });
+        w.focused = false;
+        if (w.started)
+        {
+            app_event(&(app_event_t){ .type = APP_EVENT_UNFOCUSED });
+        }
         return 0;
     case WM_CLOSE:
         app_event(&(app_event_t){ .type = APP_EVENT_QUIT_REQUESTED });
@@ -940,6 +950,12 @@ int main(int argc, char* argv[])
     // argv is in the ANSI code page, as fopen takes its paths.
     desktop_snapshot(display, argc, (const char* const*)argv);
     app_init(display);
+    // The window got the focus as it was shown: the app hears of it now.
+    w.started = true;
+    if (w.focused)
+    {
+        app_event(&(app_event_t){ .type = APP_EVENT_FOCUSED });
+    }
 
     while (!w.quitting)
     {
