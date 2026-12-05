@@ -20,6 +20,14 @@
 // work overlaps the last frame's send, then draws the list in bands on all the platform's threads,
 // as the test app's 3D scenes do. Nothing is allocated after a resize.
 //
+// It is also the example of drawing without a z-buffer: NULL in its place, which saves 2 bytes a
+// pixel and the depth test. Each pixel then covers what was drawn before it, so the meshes go
+// back to front. That works here because the scene is simple: the camera stays above the floor,
+// the crate is a cube, which hides nothing of itself with its back faces culled, and the dust
+// lies flat on the floor. So the floor goes first, then the dust, then the crate, which nothing
+// on the floor can be in front of. A scene where meshes overlap in depth, or a mesh hides parts of
+// itself (a teapot's spout, a character's limbs), needs a z-buffer (see apps/orbit_camera).
+//
 // Controls (a desktop's left and right arrow keys are the buttons):
 // - Button 1, or a tap on the crate: the next reaction. Held: pause everything, or play again.
 // - Button 2, or a tap anywhere else: pause the light, or turn it again.
@@ -183,7 +191,7 @@ static void crate_create(void)
 }
 
 // ---------------------------------------------------------------------------------------------
-// A floor under the crate, drawn first with no depth (see apps/animation_viewer).
+// A floor under the crate, drawn first.
 
 #define FLOOR_RANGE_LOG2 2
 #define FLOOR_EDGE SR_3D_FIXED_TO_POSITION(SR_FLOAT_TO_FIXED(3.0f), FLOOR_RANGE_LOG2)
@@ -203,7 +211,6 @@ static const sr_3d_material_t floor_material = {
     .ambient = { SR_FIXED_1 / 3, SR_FIXED_1 / 3, SR_FIXED_1 / 3 },
     .diffuse = { SR_FIXED_1 * 2 / 3, SR_FIXED_1 * 2 / 3, SR_FIXED_1 * 2 / 3 },
     .alpha = SR_FIXED_1,
-    .depth_mode = SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF,
 };
 static const sr_3d_submesh_t floor_submesh = {
     .strips = floor_strip, .strips_count = 4,
@@ -219,13 +226,12 @@ static const sr_3d_mesh_t floor_mesh = {
     .submeshes = &floor_submesh, .submeshes_count = 1,
 };
 
-// A speck of dust: a flat square lying just above the floor, 2 across, untextured and pale.
+// A speck of dust: a flat square lying on the floor, 2 across, untextured and pale.
 #define DUST_RANGE_LOG2 1
 #define DUST_EDGE SR_3D_FIXED_TO_POSITION(SR_FIXED_1, DUST_RANGE_LOG2)
-#define DUST_LIFT SR_3D_FIXED_TO_POSITION(SR_FIXED_1 / 64, DUST_RANGE_LOG2)
 static const int16_t dust_positions[] = {
-    -DUST_EDGE, DUST_LIFT, -DUST_EDGE,    -DUST_EDGE, DUST_LIFT, DUST_EDGE,
-     DUST_EDGE, DUST_LIFT, -DUST_EDGE,     DUST_EDGE, DUST_LIFT, DUST_EDGE,
+    -DUST_EDGE, 0, -DUST_EDGE,    -DUST_EDGE, 0, DUST_EDGE,
+     DUST_EDGE, 0, -DUST_EDGE,     DUST_EDGE, 0, DUST_EDGE,
 };
 static const uint8_t dust_colors[] = { 210, 196, 172, 255 };
 static const sr_3d_vertex_t dust_strip[] = {
@@ -244,7 +250,7 @@ static const sr_3d_submesh_t dust_submesh = {
 static const sr_3d_mesh_t dust_mesh = {
     .positions = dust_positions, .positions_count = sizeof(dust_positions) / sizeof(dust_positions[0]),
     .positions_range_log2 = DUST_RANGE_LOG2,
-    .positions_extents = { SR_FIXED_1, SR_FIXED_1 / 64, SR_FIXED_1 },
+    .positions_extents = { SR_FIXED_1, 0, SR_FIXED_1 },
     .normals = floor_normals, .normals_count = 3,
     .colors = dust_colors, .colors_count = sizeof(dust_colors) / sizeof(dust_colors[0]),
     .submeshes = &dust_submesh, .submeshes_count = 1,
@@ -255,11 +261,10 @@ static const sr_3d_mesh_t dust_mesh = {
 
 static sr_display_t* display;
 static const sr_font_t* font;
-static sr_3d_z_buffer_t* z_buffer;
 static sr_3d_camera_t camera;
 
-// The meshes each frame draws, prepared into a triangle list drawn in two bands per thread: the
-// floor first, as it has no depth, then the crate and the dust.
+// The meshes each frame draws, back to front, prepared into a triangle list drawn in two bands per
+// thread: the floor, the dust, then the crate.
 #define MAX_INSTANCES (2 + DUST_SPECKS)
 static sr_3d_triangle_list_t* triangles;
 static sr_3d_mesh_instance_t instances[MAX_INSTANCES];
@@ -345,13 +350,6 @@ static void upright_rotation(sr_3d_quaternion_t* q, int32_t degrees)
 
 static void resize(const sr_backbuffer_t* backbuffer)
 {
-    if (z_buffer != NULL)
-    {
-        sr_3d_z_buffer_destroy(z_buffer);
-    }
-    z_buffer = sr_3d_z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->allocator);
-    assert(z_buffer != NULL);
-
     camera.half_width = SR_INT32_TO_FIXED(backbuffer->width) / 2;
     camera.half_height = SR_INT32_TO_FIXED(backbuffer->height) / 2;
     sr_3d_perspective_init(&camera.projection, SR_INT32_TO_FIXED(40), SR_FIXED_DIV(camera.half_width, camera.half_height), SR_FIXED_1 / 16, SR_INT32_TO_FIXED(20));
@@ -563,16 +561,11 @@ void app_frame(void)
     light.color.g = color[1];
     light.color.b = color[2];
 
-    // Every mesh into the list, the floor first, while the last frame may still be being sent.
+    // Every mesh into the list, back to front, while the last frame may still be being sent.
     instance_count = 0;
     sr_3d_transform_t model;
     sr_3d_transform_identity(&model);
     add_instance(&floor_mesh, &model);
-    // The cube at half size, its base at the crate's position.
-    sr_3d_transform_from_placement(&model, &crate);
-    sr_3d_transform_scale(&model, SR_FIXED_1 / 2, SR_FIXED_1 / 2, SR_FIXED_1 / 2);
-    sr_3d_transform_translate(&model, 0, SR_FIXED_1, 0);
-    add_instance(&crate_mesh, &model);
     // The dust: its specks out round the crate's base, shrinking as they go.
     if (dust_rising)
     {
@@ -587,10 +580,14 @@ void app_frame(void)
             add_instance(&dust_mesh, &model);
         }
     }
+    // The cube at half size, its base at the crate's position.
+    sr_3d_transform_from_placement(&model, &crate);
+    sr_3d_transform_scale(&model, SR_FIXED_1 / 2, SR_FIXED_1 / 2, SR_FIXED_1 / 2);
+    sr_3d_transform_translate(&model, 0, SR_FIXED_1, 0);
+    add_instance(&crate_mesh, &model);
     sr_backbuffer_t* backbuffer = display->backbuffer;
-    sr_3d_z_buffer_clear(z_buffer);
     sr_3d_triangle_list_clear(triangles);
-    sr_3d_prepare_meshes(triangles, backbuffer, z_buffer, &camera, &light, instances, instance_count);
+    sr_3d_prepare_meshes(triangles, backbuffer, NULL, &camera, &light, instances, instance_count);
 
     sr_display_wait(display);
     backbuffer = display->backbuffer;
@@ -604,8 +601,6 @@ void app_cleanup(void)
 {
     sr_3d_triangle_list_destroy(triangles);
     triangles = NULL;
-    sr_3d_z_buffer_destroy(z_buffer);
-    z_buffer = NULL;
 }
 
 // A tap: on the crate, the next reaction; elsewhere, the light still or turning.
