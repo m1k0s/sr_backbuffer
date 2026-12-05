@@ -103,9 +103,9 @@ platforms\windows\build.bat [debug|release] [app] [flags]  # on Windows (CC=cl f
   before `tools/ci.py`. A change meant to alter them runs `regression.sh --update` and commits
   the golden files' diff with it, after looking at what changed with `regression.sh --compare`
   (`tools/check/README.md` has the flow). The hashes are the same on clang, gcc, clang-cl and cl
-  only without fused multiply-adds (`-ffp-contract=off`): Nuklear lays out in floats. Run the app too when a change affects rendering.
-- Performance is measured on the ESP32 (host timings vary by ~10% and don't reflect the Xtensa
-  core): `tools/ci.py --perf <env>` on a board on debian, or see `platforms/esp32/AGENTS.md`.
+  only without fused multiply-adds (`-ffp-contract=off`): Nuklear lays out in floats. Run the app too when a change affects rendering, and see its
+  frames with `--snap FILE.png` (each platform's notes), never a screen capture.
+- Performance is measured on the ESP32, not the hosts (`platforms/esp32/AGENTS.md`).
 - Every build takes whole folders, so a new source file in an existing folder needs no edit. A
   new folder goes into `platforms/desktop/build_flags.txt` (the desktop builds' include
   paths and `-Wno-*` list), Xcode (a synchronised folder and its header

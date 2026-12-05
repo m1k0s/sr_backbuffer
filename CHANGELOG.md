@@ -10,6 +10,14 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- `platform_motion` reads a board's or phone's motion sensors: acceleration in g (pointing down
+  at rest) and rotation rate in degrees a second, in fixed point along the backbuffer's axes as
+  the display is turned, the mean of the samples since the last call with when the newest was
+  taken and how many there were. `app_config_t::motion_rate` turns the sensors on (0, the
+  default, leaves them off). The Waveshare ESP32-S3-Touch-AMOLED-1.8 reads its QMI8658 (the
+  `IMU_QMI8658` driver), learning the gyroscope's bias while it keeps still; the desktops have
+  no sensors. The test app's `TEST_MOTION` rolls a ball with them, and `hello_platform` shows
+  them.
 - `sr_3d` can draw depth alone: a material with `SR_3D_COLOR_WRITE_OFF` tests and writes the
   z-buffer and leaves the backbuffer as it is, unlit and untextured, with the cheapest pixels.
   Drawn first, it makes a depth pre-pass, so that each pixel of what follows is shaded once;

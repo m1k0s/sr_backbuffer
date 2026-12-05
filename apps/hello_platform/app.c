@@ -1,6 +1,6 @@
 // What a platform gives an app (platform.h) and tells it (app_event), the same on every
-// platform, shown as text: the last few events, the clock, the screen, the threads and memory
-// once a second, and keys that call the platform. Build it with an app name after the
+// platform, shown as text: the last few events, the clock, the screen, the motion sensors, the
+// threads and memory once a second, and keys that call the platform. Build it with an app name after the
 // configuration, such as platforms/macos/run.sh release hello_platform (see AGENTS.md).
 //
 // R (or a board's first button) turns the display, C copies a line to the clipboard, V pastes
@@ -19,7 +19,7 @@ static const sr_font_t* font;
 static bool redraw;                 // Something shown has changed since the last frame drawn.
 
 // The platform's state, read about once a second.
-#define STATUS_LINES 7
+#define STATUS_LINES 9
 #define LINE_SIZE 64
 static char status[STATUS_LINES][LINE_SIZE];
 static uint32_t status_millis;
@@ -130,7 +130,30 @@ static void refresh_status(void)
         sum += job.sums[row];
     }
     snprintf(status[5], LINE_SIZE, "parallel: %u rows in %u us, sum %08x", (unsigned)JOB_ROWS, (unsigned)micros, (unsigned)sum);
-    snprintf(status[6], LINE_SIZE, "R rotate, C copy, V paste, Esc quit");
+    // The mean of the motion sensors' samples since the last second, or as many of them as the
+    // platform keeps.
+    platform_motion_t motion;
+    if (platform_motion(&motion))
+    {
+        // Up to "-524287.99", the most a fixed-point value holds.
+        char x[12];
+        char y[12];
+        char z[12];
+        format_fixed(x, sizeof(x), motion.acceleration.x);
+        format_fixed(y, sizeof(y), motion.acceleration.y);
+        format_fixed(z, sizeof(z), motion.acceleration.z);
+        snprintf(status[6], LINE_SIZE, "acceleration: %s %s %s g", x, y, z);
+        format_fixed(x, sizeof(x), motion.rotation_rate.x);
+        format_fixed(y, sizeof(y), motion.rotation_rate.y);
+        format_fixed(z, sizeof(z), motion.rotation_rate.z);
+        snprintf(status[7], LINE_SIZE, "rotation rate: %s %s %s deg/s", x, y, z);
+    }
+    else
+    {
+        snprintf(status[6], LINE_SIZE, "motion: no sensors");
+        status[7][0] = '\0';
+    }
+    snprintf(status[8], LINE_SIZE, "R rotate, C copy, V paste, Esc quit");
     redraw = true;
 }
 
@@ -238,6 +261,8 @@ void app_configure(app_config_t* config)
     config->resize = APP_RESIZE_FOLLOW;
     // R turns the display: a board then keeps memory for both shapes.
     config->rotatable = true;
+    // Its motion sensors, where it has them.
+    config->motion_rate = 50;
 }
 
 void app_init(sr_display_t* app_display)

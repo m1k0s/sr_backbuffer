@@ -1,3 +1,5 @@
+#pragma once
+
 #include "sr_backbuffer.h"
 #include "sr_3d.h"
 
@@ -108,6 +110,22 @@ void test_3d_edge_cases(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
 // A hand-built animated mesh (tests_3d_animation.c): a column swaying, squashing and blended
 // from one clip into the other, with the angle.
 void test_3d_animation(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy);
+// What test_motion shows: a ball, where it is, and the motion sensors' readings
+// (platform_motion_t's, along the backbuffer's axes).
+typedef struct
+{
+    sr_fixed_t ball_x;              // -1 to 1: from the box's left wall to its right
+    sr_fixed_t ball_y;              // -1 to 1: from its top to its bottom
+    sr_fixed_t acceleration[3];     // x, y and z, in g
+    sr_fixed_t rotation_rate[3];    // x, y and z, in degrees a second
+    sr_fixed_t spin;                // the rotation rate about z, added up, in degrees: 0 to under 360
+} test_motion_t;
+// A ball in a box filling the scissor (tests_motion.c), with down as an arrow from the centre
+// (green while the screen faces up, red while it faces down), a needle round a dial turned back
+// by the spin, which keeps pointing one way as the screen turns, and a bar for each reading
+// along the bottom: the acceleration's in cyan (2 g full), the rotation rate's in magenta (360
+// degrees a second full).
+void test_motion(sr_backbuffer_t* backbuffer, const test_motion_t* motion, sr_fixed_t ox, sr_fixed_t oy);
 
 #ifdef  __cplusplus
 }

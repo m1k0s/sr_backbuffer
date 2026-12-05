@@ -71,6 +71,17 @@
 #define TEST_3D_SHADING 0
 #endif
 
+// 1 to draw test_motion (tests_motion.c), a ball that rolls as the board or phone tilts, with
+// what its motion sensors read (platform_motion), instead of the 2D tests and test_3d. The
+// first button (space on a desktop) takes the tilt now as level and starts the ball and the
+// needle again; the arrow keys tilt it where there are no sensors (a desktop). Every second it
+// logs the readings as "motion: acceleration X Y Z mg, rotation rate X Y Z mdps, N samples
+// since the last line" (tools/board.py ENV --flags "-DTEST_MOTION=1" --grep '^motion:'). It
+// can also be set from the build flags (e.g. -DTEST_MOTION=1).
+#ifndef TEST_MOTION
+#define TEST_MOTION 0
+#endif
+
 // The display's rotation in degrees (0, 90, 180 or 270; see sr_display_rotation_t). 270 is
 // landscape on the T-Display-S3-AMOLED; 0 or 180 turn it to portrait (240x536), e.g. to give
 // the Nuklear demo's windows more height (-DDISPLAY_ROTATION=0). On the Waveshare boards 270
@@ -395,6 +406,7 @@ void app_configure(app_config_t* config)
     config->pixel_size = DISPLAY_PIXEL_SIZE;
     config->resize = DISPLAY_RESIZE ? APP_RESIZE_FOLLOW : APP_RESIZE_FIXED;
     config->vsync = DISPLAY_VSYNC != 0;
+    config->motion_rate = TEST_MOTION ? 100 : 0;
 }
 
 void app_init(sr_display_t* app_display)
@@ -471,6 +483,9 @@ static bool frame_restart = true;
 
 static void update(state_t* state, uint32_t delta_ms)
 {
+    // It moves its ball itself, every frame (motion_update).
+    if (TEST_MOTION) { return; }
+
     static button_state_t button1 = button_state_none;
     static button_state_t button2 = button_state_none;
     static button_state_t button3 = button_state_none;
@@ -589,6 +604,119 @@ static void update(state_t* state, uint32_t delta_ms)
         sr_3d_quaternion_multiply(&state->turn, &step, &state->turn);
     }
 }
+
+#if TEST_MOTION
+// What test_motion shows, and the ball's velocity, in box half-widths a second across and
+// half-heights down (motion_update).
+static test_motion_t motion;
+static sr_fixed_t motion_velocity_x = 0;
+static sr_fixed_t motion_velocity_y = 0;
+// The micros of the readings the spin was last added up to, or 0 before the first.
+static uint64_t motion_micros = 0;
+// The acceleration across and down taken as level (the first button), which motion_update
+// takes out of the readings, and whether that button was down at the last update.
+static sr_fixed_t motion_level_x = 0;
+static sr_fixed_t motion_level_y = 0;
+static bool motion_reset_down = false;
+
+// The ball and the readings, a frame of frame_ms on: the ball rolls down the tilt, 1 g
+// speeding it by 3 half-widths a second each second, and bounces off the walls. Like a marble,
+// a still ball stays still on a tilt under MOTION_STATIC_TILT (static friction): without that,
+// the few mg a sensor reads off level would keep it creeping across the box.
+#define MOTION_STATIC_TILT      (SR_FIXED_1 / 50)
+// How slow, in half-widths a second, a ball counts as still.
+#define MOTION_STILL_SPEED      (SR_FIXED_1 / 20)
+static void motion_update(uint32_t frame_ms)
+{
+    if (frame_ms > 100) { frame_ms = 100; }
+    const bool reset_down = keys[APP_KEY_BUTTON_1] || keys[APP_KEY_SPACE];
+    const bool reset = reset_down && !motion_reset_down;
+    motion_reset_down = reset_down;
+    platform_motion_t readings;
+    if (platform_motion(&readings))
+    {
+        motion.acceleration[0] = readings.acceleration.x;
+        motion.acceleration[1] = readings.acceleration.y;
+        motion.acceleration[2] = readings.acceleration.z;
+        motion.rotation_rate[0] = readings.rotation_rate.x;
+        motion.rotation_rate[1] = readings.rotation_rate.y;
+        motion.rotation_rate[2] = readings.rotation_rate.z;
+        // The mean rate times the time since the last readings is the angle turned between.
+        if (readings.sample_count > 0)
+        {
+            if (motion_micros != 0)
+            {
+                const int64_t turned = (int64_t)readings.rotation_rate.z * (int64_t)(readings.micros - motion_micros) / 1000000;
+                motion.spin = (sr_fixed_t)((motion.spin + turned) % SR_FIXED_360);
+                if (motion.spin < 0) { motion.spin += SR_FIXED_360; }
+            }
+            motion_micros = readings.micros;
+        }
+        static uint32_t logged_ms = 0;
+        static uint32_t logged_samples = 0;
+        logged_samples += readings.sample_count;
+        const uint32_t now_ms = platform_millis();
+        if (now_ms - logged_ms >= 1000)
+        {
+            logged_ms = now_ms;
+            char line[160];
+            snprintf(line, sizeof(line), "motion: acceleration %d %d %d mg, rotation rate %d %d %d mdps, %u samples since the last line\n",
+                (int)((int64_t)readings.acceleration.x * 1000 / SR_FIXED_1), (int)((int64_t)readings.acceleration.y * 1000 / SR_FIXED_1), (int)((int64_t)readings.acceleration.z * 1000 / SR_FIXED_1),
+                (int)((int64_t)readings.rotation_rate.x * 1000 / SR_FIXED_1), (int)((int64_t)readings.rotation_rate.y * 1000 / SR_FIXED_1), (int)((int64_t)readings.rotation_rate.z * 1000 / SR_FIXED_1),
+                (unsigned)logged_samples);
+            platform_log(line);
+            logged_samples = 0;
+        }
+    }
+    else
+    {
+        // No sensors: the arrow keys tilt it by half a g.
+        const sr_fixed_t half = SR_FIXED_1 / 2;
+        motion.acceleration[0] = (keys[APP_KEY_RIGHT] ? half : 0) - (keys[APP_KEY_LEFT] ? half : 0);
+        motion.acceleration[1] = (keys[APP_KEY_DOWN] ? half : 0) - (keys[APP_KEY_UP] ? half : 0);
+        motion.acceleration[2] = SR_FIXED_1;
+    }
+
+    // The tilt now becomes level, the needle points right again and the ball starts from the
+    // centre, still.
+    if (reset)
+    {
+        motion_level_x = motion.acceleration[0];
+        motion_level_y = motion.acceleration[1];
+        motion.spin = 0;
+        motion.ball_x = 0;
+        motion.ball_y = 0;
+        motion_velocity_x = 0;
+        motion_velocity_y = 0;
+    }
+    motion.acceleration[0] -= motion_level_x;
+    motion.acceleration[1] -= motion_level_y;
+
+    const sr_fixed_t tilt = (motion.acceleration[0] < 0 ? -motion.acceleration[0] : motion.acceleration[0]) + (motion.acceleration[1] < 0 ? -motion.acceleration[1] : motion.acceleration[1]);
+    const sr_fixed_t speed = (motion_velocity_x < 0 ? -motion_velocity_x : motion_velocity_x) + (motion_velocity_y < 0 ? -motion_velocity_y : motion_velocity_y);
+    if (tilt < MOTION_STATIC_TILT && speed < MOTION_STILL_SPEED)
+    {
+        motion_velocity_x = 0;
+        motion_velocity_y = 0;
+        return;
+    }
+    sr_fixed_t* position[2] = { &motion.ball_x, &motion.ball_y };
+    sr_fixed_t* velocity[2] = { &motion_velocity_x, &motion_velocity_y };
+    for (uint32_t axis = 0; axis < 2; ++axis)
+    {
+        sr_fixed_t v = *velocity[axis] + motion.acceleration[axis] * 3 * (sr_fixed_t)frame_ms / 1000;
+        v -= v * (sr_fixed_t)frame_ms / 2000;   // rolling friction
+        sr_fixed_t p = *position[axis] + v * (sr_fixed_t)frame_ms / 1000;
+        if (p > SR_FIXED_1 || p < -SR_FIXED_1)
+        {
+            p = p > 0 ? SR_FIXED_1 : -SR_FIXED_1;
+            v = -v * 3 / 5;
+        }
+        *position[axis] = p;
+        *velocity[axis] = v;
+    }
+}
+#endif
 
 // Fills the part of the backbuffer outside its scissor (the border, which the frame doesn't
 // draw). It is drawn every frame, as a banded display keeps no pixels from one frame to
@@ -763,6 +891,9 @@ static void render(const state_t* state, uint32_t delta_ms)
 #elif TEST_3D_SHADING
     // It draws every pixel in the scissor itself.
     test_3d_shading_draw(backbuffer, &platform_run_parallel);
+#elif TEST_MOTION
+    sr_clear(backbuffer, bg);
+    test_motion(backbuffer, &motion, ox, oy);
 #else
     // The background the 2D tests draw over (Nuklear's background colour with TEST_NUKLEAR).
     sr_clear(backbuffer, bg);
@@ -863,6 +994,10 @@ void app_frame(void)
         current_state.resident = platform_memory(&memory) ? memory.resident : 0;
         if (current_state.resident > current_state.resident_peak) { current_state.resident_peak = current_state.resident; }
     }
+
+#if TEST_MOTION
+    motion_update(frame_ms);
+#endif
 
     accumulate_ms += frame_ms;
     while (accumulate_ms >= UPDATE_TIME_MILLIS)

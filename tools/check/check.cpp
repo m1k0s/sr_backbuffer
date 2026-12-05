@@ -71,6 +71,24 @@ typedef struct
 
 static const sr_font_t* (*const fonts[])(void) = { noto_sans_mono_regular_8pt_7b, noto_sans_mono_regular_13pt_7b, noto_serif_regular_7pt_7b, font8x8_basic, minogram_6x10, noto_sans_regular_8pt_7b, proggy_clean_8pt_7b, noto_sans_regular_13pt_7b, noto_serif_regular_12pt_7b };
 
+// test_motion with readings that turn with the frame's angle: down going round, the screen
+// facing up and down by turns, and the ball round the walls.
+static void draw_motion(const frame_t* f)
+{
+    test_motion_t motion;
+    motion.ball_x = f->c;
+    motion.ball_y = f->s;
+    motion.acceleration[0] = f->s;
+    motion.acceleration[1] = f->c * 3 / 2;
+    motion.acceleration[2] = -f->s / 2;
+    motion.rotation_rate[0] = f->c * 400;
+    motion.rotation_rate[1] = -f->s * 200;
+    motion.rotation_rate[2] = f->s * 90;
+    motion.spin = SR_INT32_TO_FIXED(f->degrees % 360);
+    if (motion.spin < 0) { motion.spin += SR_FIXED_360; }
+    test_motion(f->bb, &motion, f->ox, f->oy);
+}
+
 static void draw_text(const frame_t* f)
 {
     for (size_t i = 0; i < sizeof(fonts) / sizeof(*fonts); ++i)
@@ -108,6 +126,7 @@ static const scene_t scene_list[] =
     { "edge_cases", [](const frame_t* f) { test_edge_cases(f->bb, f->s, f->c, f->ox, f->oy, f->pixmap); }, false },
     { "3d_edge_cases", [](const frame_t* f) { test_3d_edge_cases(f->bb, f->s, f->c, f->ox, f->oy); }, false },
     { "3d_animation", [](const frame_t* f) { test_3d_animation(f->bb, f->s, f->c, f->ox, f->oy); }, false },
+    { "motion", draw_motion, false },
     { "nuklear_strokes", [](const frame_t* f) { test_nuklear_strokes(f->bb, f->ox, f->oy); }, false },
     { "nuklear_scissor", [](const frame_t* f) { test_nuklear_scissor(f->bb, f->ox, f->oy); }, false },
     // The teapot on threads, which splits its prepare (see sr_3d_prepare_meshes), at either size.
