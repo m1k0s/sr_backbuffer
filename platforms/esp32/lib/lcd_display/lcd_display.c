@@ -17,6 +17,29 @@
 #define LCD_BAND_ROWS 0
 #endif
 
+// Bytes of never-run code placed before the app's in flash, to move every flash function of
+// the app and the libraries it compiles by that much (this object links before the app's):
+// timing a build at several pads shows how much of a difference is where the code landed
+// (tools/board.py ENV --flags "-DPLACEMENT_PAD=256"). A multiple of 4; the instruction
+// cache's sets repeat every 2048.
+#ifndef PLACEMENT_PAD
+#define PLACEMENT_PAD 0
+#endif
+
+#if PLACEMENT_PAD
+#define PLACEMENT_PAD_STRING_(x) #x
+#define PLACEMENT_PAD_STRING(x) PLACEMENT_PAD_STRING_(x)
+static volatile bool placement_pad_run = false;
+// It reads the flag for a relocation: the linker puts code without one after the rest.
+static SR_NOINLINE void placement_pad(void)
+{
+    if (placement_pad_run)
+    {
+        __asm__ volatile(".fill " PLACEMENT_PAD_STRING(PLACEMENT_PAD) ", 1, 0");
+    }
+}
+#endif
+
 // Whether the display is turned by 90 or 270 degrees on a panel that can't exchange rows and
 // columns: each lcd_column_window_width rows of a frame go to the panel as a column window.
 static bool lcd_display_by_columns = false;
@@ -136,6 +159,12 @@ static void lcd_display_columns(bool by_columns)
 
 sr_display_t* lcd_display_create(sr_display_rotation_t rotation, bool rotatable, sr_allocator_t allocator)
 {
+#if PLACEMENT_PAD
+    if (placement_pad_run)
+    {
+        placement_pad();
+    }
+#endif
     lcd_init();
     const uint16_t column_window_width = lcd_column_window_width();
     assert(column_window_width == 0 || LCD_BAND_ROWS % column_window_width == 0);
