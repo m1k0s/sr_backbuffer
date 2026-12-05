@@ -9,7 +9,7 @@ frame rect_multi_color 6a509512a6d43965
 frame lines 29baad8bc2d29349
 frame 3d 393317a3fbe59f9b
 frame 3d_shading a17cae7c23bb5de3
-frame 3d_materials 448bf1f0d8ae14a6
+frame 3d_materials 92585693ad23d916
 frame image_scaling 5f03be1de34cbcc5
 frame aa_lines 1bc619e3aeadbbf5
 frame scissor_overhang 883e1cf22b5f9735
@@ -28,6 +28,7 @@ frame 3d_scene 0313187103682b66
 frame 3d_scene_bands1 0313187103682b66
 frame 3d_scene_bands3 0313187103682b66
 frame 3d_scene_bands8 0313187103682b66
+frame 3d_scene_prepass 0313187103682b66
 scissors shapes d92f2f929ffe0d91
 scissors bitmap a47563f523059448
 scissors pixmap b96e5fd6fe60880f
@@ -39,7 +40,7 @@ scissors rect_multi_color a8cbc09d439b8635
 scissors lines 98ae082e269be0d5
 scissors 3d acc6b9ba2fb2e60f
 scissors 3d_shading 5fd6fd5cd8abb58c
-scissors 3d_materials 0a2d6d61a3db257c
+scissors 3d_materials 930c2431b77b288e
 scissors image_scaling 944034934ebb6705
 scissors aa_lines 944034934ebb6705
 scissors scissor_overhang 944034934ebb6705
@@ -58,6 +59,7 @@ scissors 3d_scene 015ed9c04e1eb570
 scissors 3d_scene_bands1 015ed9c04e1eb570
 scissors 3d_scene_bands3 015ed9c04e1eb570
 scissors 3d_scene_bands8 015ed9c04e1eb570
+scissors 3d_scene_prepass 015ed9c04e1eb570
 banded32 shapes 773262609268ce20
 banded32 bitmap 5725e5fe74263fb2
 banded32 pixmap 2e43dc35d8f52e7d
@@ -69,7 +71,7 @@ banded32 rect_multi_color 4e4fecb772d36305
 banded32 lines d467dca5864b8205
 banded32 3d 372745130bde1a29
 banded32 3d_shading 4920d725866be84a
-banded32 3d_materials 6d57d341f564383d
+banded32 3d_materials 8e893b487a87893b
 banded32 image_scaling 74d870a025470e55
 banded32 aa_lines 61bf4c8971aa1f45
 banded32 scissor_overhang c61bcedbc70300a5
@@ -94,7 +96,7 @@ banded7 rect_multi_color e6eb22c42fc4a5a5
 banded7 lines 01bf29e717573c95
 banded7 3d 75c0991bd9488511
 banded7 3d_shading af0c254207a2924d
-banded7 3d_materials ebc42c7772585536
+banded7 3d_materials 3ee38fae2881caf7
 banded7 image_scaling 04bb6288e391e345
 banded7 aa_lines b5489cfd2b0450a5
 banded7 scissor_overhang bd4fac6f65ed6df5
@@ -119,7 +121,7 @@ resized rect_multi_color bf44bcc182f8ff9d
 resized lines 42d27ac3e097fb91
 resized 3d 6a93459fa2d831f4
 resized 3d_shading 070b943b3175e822
-resized 3d_materials 1e80090f2de18a31
+resized 3d_materials d8a8955ede0871ca
 resized image_scaling d90805616c351255
 resized aa_lines 9b5070e3ad94b39d
 resized scissor_overhang 0e6a61c91a74ffbd
@@ -138,6 +140,7 @@ resized 3d_scene 86a7d4519e691760
 resized 3d_scene_bands1 86a7d4519e691760
 resized 3d_scene_bands3 86a7d4519e691760
 resized 3d_scene_bands8 86a7d4519e691760
+resized 3d_scene_prepass 86a7d4519e691760
 resized_banded32 shapes 78ec1bb82246e263
 resized_banded32 bitmap 62eb240f89eccf75
 resized_banded32 pixmap 62eb240f89eccf75
@@ -149,7 +152,7 @@ resized_banded32 rect_multi_color 480c3e10a53e021d
 resized_banded32 lines 6883419a7c0aff15
 resized_banded32 3d 145913de340870da
 resized_banded32 3d_shading 222a3880b76fb35c
-resized_banded32 3d_materials bbefbfc5a7a32696
+resized_banded32 3d_materials 85fd0caa7e4e002e
 resized_banded32 image_scaling 4644b4f8c89ba16d
 resized_banded32 aa_lines 5ad00a055fabacdd
 resized_banded32 scissor_overhang 89093c79be0a183d

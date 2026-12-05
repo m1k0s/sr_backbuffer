@@ -1009,8 +1009,8 @@ namespace Editor
 				sb.Append($"        .shininess = SR_FLOAT_TO_FIXED({material.Shininess}),\n");
 				sb.Append($"        .alpha = SR_FLOAT_TO_FIXED({material.Alpha}),\n");
 				sb.Append($"        .diffuse_map = {textureName},\n");
-				// Depth test and write (SR_3D_DEPTH_TEST_OFF / SR_3D_DEPTH_WRITE_OFF to change it by hand)
-				sb.Append("        .depth_mode = 0,\n");
+				// Depth test and write, colour write (SR_3D_DEPTH_TEST_OFF / SR_3D_DEPTH_WRITE_OFF / SR_3D_COLOR_WRITE_OFF to change it by hand)
+				sb.Append("        .compositing = 0,\n");
 				// SR_3D_TEXTURE_REPLACE to change it by hand
 				sb.Append("        .texture_blend = SR_3D_TEXTURE_MODULATE,\n");
 				// Clamp both axes (SR_3D_TEXTURE_REPEAT_U / SR_3D_TEXTURE_REPEAT_V to change it by hand)

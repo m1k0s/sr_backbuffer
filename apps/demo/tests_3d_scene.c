@@ -622,6 +622,7 @@ static void scene_add(const sr_3d_mesh_t* mesh, const sr_3d_transform_t* model)
     sr_3d_mesh_instance_t* instance = &scene_instances[scene_instance_count++];
     instance->mesh = mesh;
     instance->model = *model;
+    instance->material = NULL;
     // The first key frame of an animated mesh (the character's idle), ignored by the others.
     instance->pose.frame = 0;
     instance->pose.next_frame = 0;
@@ -707,7 +708,7 @@ static uint16_t scene_bands = 0;
 
 // test_3d_scene_prepare, or with each_mesh test_3d_scene_meshes: the scene's instances prepared
 // into its triangle list, or each drawn with sr_3d_draw_mesh, led with clear by sr_3d_clear.
-static void scene_frame(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy, uint16_t band_count, sr_run_parallel_t run, bool each_mesh, bool clear)
+static void scene_frame(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy, uint16_t band_count, sr_run_parallel_t run, bool each_mesh, bool clear, bool prepass)
 {
     assert(backbuffer != NULL);
     assert(band_count >= 1);
@@ -758,7 +759,7 @@ static void scene_frame(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
         for (size_t i = 0; i < sizeof(unlit) / sizeof(*unlit); ++i)
         {
             unlit[i]->texture_blend = SR_3D_TEXTURE_REPLACE;
-            unlit[i]->depth_mode = SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF;
+            unlit[i]->compositing = SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF;
         }
         pillar_stone = scene_material(SCENE_FIXED(0.4f), SR_FIXED_1, scene_texture(allocator, 16, 32, &scene_texel_pillar));
         wood = scene_material(SCENE_FIXED(0.4f), SR_FIXED_1, scene_texture(allocator, 32, 32, &scene_texel_wood));
@@ -767,7 +768,7 @@ static void scene_frame(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
         leaves.culling = SR_3D_CULL_NONE;
         // The sky: its vertex colour as it is (all ambient, no diffuse), with no depth.
         sky = scene_material(SR_FIXED_1, 0, NULL);
-        sky.depth_mode = SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF;
+        sky.compositing = SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF;
         // Only the floor and walls, whose triangles reach from under the camera to far away,
         // are corrected for perspective; the rest are small enough to draw affine.
         sr_3d_material_t* affine[] = { &pillar_stone, &wood, &metal, &leaves, &sky };
@@ -847,6 +848,7 @@ static void scene_frame(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
     scene_add_placed(&back_wall, scene_back_wall, sizeof(scene_back_wall) / sizeof(*scene_back_wall));
     scene_add_placed(&left_wall, scene_left_wall, sizeof(scene_left_wall) / sizeof(*scene_left_wall));
     scene_add_placed(&right_wall, scene_right_wall, sizeof(scene_right_wall) / sizeof(*scene_right_wall));
+    const uint32_t background_count = scene_instance_count;
     // The player spins, starting with their back to the camera (the character faces -z), scaled
     // from 0.67 tall to 1.7. A zeroed pose is its first key frame, idle's first.
     sr_3d_transform_identity(&model);
@@ -859,8 +861,20 @@ static void scene_frame(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
     scene_add_placed(&pillar, scene_pillars, sizeof(scene_pillars) / sizeof(*scene_pillars));
     if (each_mesh)
     {
+        // With a pre-pass, the meshes with depth write it alone first, after the background,
+        // so that each of their pixels is shaded once: the pixels are the same, as a pixel level
+        // with the z-buffer passes.
+        static const sr_3d_material_t depth_only = { .compositing = SR_3D_COLOR_WRITE_OFF };
         for (uint32_t i = 0; i < scene_instance_count; ++i)
         {
+            if (prepass && i == background_count)
+            {
+                for (uint32_t j = background_count; j < scene_instance_count; ++j)
+                {
+                    const sr_3d_mesh_instance_t* instance = &scene_instances[j];
+                    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, instance->mesh, &instance->pose, &instance->model, .run = run, .material = &depth_only);
+                }
+            }
             const sr_3d_mesh_instance_t* instance = &scene_instances[i];
             sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, instance->mesh, &instance->pose, &instance->model, .run = run);
         }
@@ -871,12 +885,12 @@ static void scene_frame(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
 
 void test_3d_scene_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy, uint16_t band_count, sr_run_parallel_t run)
 {
-    scene_frame(backbuffer, sina, cosa, ox, oy, band_count, run, false, false);
+    scene_frame(backbuffer, sina, cosa, ox, oy, band_count, run, false, false, false);
 }
 
-void test_3d_scene_meshes(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy, sr_run_parallel_t run, bool clear)
+void test_3d_scene_meshes(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy, sr_run_parallel_t run, bool clear, bool prepass)
 {
-    scene_frame(backbuffer, sina, cosa, ox, oy, 1, run, true, clear);
+    scene_frame(backbuffer, sina, cosa, ox, oy, 1, run, true, clear, prepass);
 }
 
 void test_3d_scene_draw(sr_backbuffer_t* backbuffer, sr_run_parallel_t run)

@@ -773,7 +773,7 @@ static void perf_fill(sr_backbuffer_t* backbuffer, const char* name, uint8_t dep
         .shading = SR_3D_SHADE_SMOOTH,
         .culling = SR_3D_CULL_BACK,
         .perspective = SR_3D_PERSPECTIVE_AFFINE,
-        .depth_mode = depth_mode,
+        .compositing = depth_mode,
     };
     perf_quad_material = material;
     perf_run(backbuffer, name, &perf_op_fill, 1);
@@ -874,7 +874,7 @@ static void perf_3d_breakdown(sr_backbuffer_t* backbuffer, const char* name, voi
         name, (int)c->spans, (int)c->pixels, (int)c->textured, (int)c->untested, (int)c->untouched, (int)c->segments_cleared);
 
     // Pixels by scanline function, the ones used only.
-    static const char* const kinds[SR_3D_SCANLINE_KINDS] = { "zrgb", "zrgbuv", "zuv", "zrgb_flat", "zrgbuv_flat", "zrgbsuv", "zrgbsuv_flat" };
+    static const char* const kinds[SR_3D_SCANLINE_KINDS] = { "zrgb", "zrgbuv", "zuv", "zrgb_flat", "zrgbuv_flat", "zrgbsuv", "zrgbsuv_flat", "z" };
     static const char* const modes[4] = { "", " no_test", " no_write", " no_depth" };
     char line[256];
     int length = snprintf(line, sizeof(line), "perf: %s pixels by scanline:", name);
@@ -973,7 +973,7 @@ static void perf_op_frame_3d_scene_meshes(sr_backbuffer_t* backbuffer, uint16_t 
 {
     SR_UNUSED(i);
     sr_display_wait(perf_display);
-    test_3d_scene_meshes(backbuffer, perf_sina, perf_cosa, 0, 0, perf_run_parallel, false);
+    test_3d_scene_meshes(backbuffer, perf_sina, perf_cosa, 0, 0, perf_run_parallel, false, false);
     sr_display_present(perf_display);
 }
 
@@ -982,7 +982,16 @@ static void perf_op_frame_3d_scene_meshes(sr_backbuffer_t* backbuffer, uint16_t 
 static void perf_op_frame_3d_scene_meshes_waited(sr_backbuffer_t* backbuffer, uint16_t i)
 {
     SR_UNUSED(i);
-    test_3d_scene_meshes(backbuffer, perf_sina, perf_cosa, 0, 0, perf_run_parallel, false);
+    test_3d_scene_meshes(backbuffer, perf_sina, perf_cosa, 0, 0, perf_run_parallel, false, false);
+    sr_display_wait(perf_display);
+    sr_display_present(perf_display);
+}
+
+// The same with a depth pre-pass (SR_3D_COLOR_WRITE_OFF) of the meshes that write depth.
+static void perf_op_frame_3d_scene_meshes_prepass(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    SR_UNUSED(i);
+    test_3d_scene_meshes(backbuffer, perf_sina, perf_cosa, 0, 0, perf_run_parallel, false, true);
     sr_display_wait(perf_display);
     sr_display_present(perf_display);
 }
@@ -991,7 +1000,7 @@ static void perf_op_frame_3d_scene_meshes_waited(sr_backbuffer_t* backbuffer, ui
 static void perf_op_frame_3d_scene_meshes_cleared(sr_backbuffer_t* backbuffer, uint16_t i)
 {
     SR_UNUSED(i);
-    test_3d_scene_meshes(backbuffer, perf_sina, perf_cosa, 0, 0, perf_run_parallel, true);
+    test_3d_scene_meshes(backbuffer, perf_sina, perf_cosa, 0, 0, perf_run_parallel, true, false);
     sr_display_wait(perf_display);
     sr_display_present(perf_display);
 }
@@ -1018,6 +1027,7 @@ static void perf_3d_scene_threads(sr_backbuffer_t* backbuffer)
     perf_run_presented(backbuffer, "frame test_3d_scene a mesh at a time, presented, on all threads", &perf_op_frame_3d_scene_meshes, 1);
     perf_run_presented(backbuffer, "frame test_3d_scene a mesh at a time before the wait, presented, on all threads", &perf_op_frame_3d_scene_meshes_waited, 1);
     perf_run_presented(backbuffer, "frame sr_3d_clear + test_3d_scene a mesh at a time before the wait, presented, on all threads", &perf_op_frame_3d_scene_meshes_cleared, 1);
+    perf_run_presented(backbuffer, "frame test_3d_scene a mesh at a time with a depth pre-pass before the wait, presented, on all threads", &perf_op_frame_3d_scene_meshes_prepass, 1);
     sr_display_wait(perf_display);
     perf_bands = 1;
     perf_run_parallel = &sr_run_serial;
@@ -1048,6 +1058,7 @@ static bool perf_crates_initialize(sr_backbuffer_t* backbuffer)
         {
             sr_3d_mesh_instance_t* instance = &perf_crates[row * PERF_CRATES + column];
             instance->mesh = cube_mesh();
+            instance->material = NULL;
             sr_3d_transform_identity(&instance->model);
             sr_3d_transform_translate(&instance->model, (column * 2 - (PERF_CRATES - 1)) * (PERF_CRATE_SPACING / 2), SR_FLOAT_TO_FIXED(-1.5f),
                 (row * 2 - (PERF_CRATES - 1)) * (PERF_CRATE_SPACING / 2));

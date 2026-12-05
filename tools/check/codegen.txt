@@ -2,6 +2,9 @@
 # the ESP32 build, then one line per innermost loop: zero-overhead (loop) or counted by a
 # branch, its instructions, its stack accesses and its calls. codegen.py fails when one
 # gets worse.
+sr_3d_interpolate_scanline_z loop 8 0 0
+sr_3d_interpolate_scanline_z_no_test loop 5 0 0
+sr_3d_interpolate_scanline_z_no_write branch 10 0 0
 sr_3d_interpolate_scanline_zrgb loop 37 5 0
 sr_3d_interpolate_scanline_zrgb branch 46 7 0
 sr_3d_interpolate_scanline_zrgb loop 32 3 0

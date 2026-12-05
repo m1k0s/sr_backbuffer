@@ -243,6 +243,7 @@ void test_3d_animation(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t 
     // From over to the right into squashed, through a list.
     sr_3d_mesh_instance_t instance;
     instance.mesh = mesh;
+    instance.material = NULL;
     instance.pose.frame = 1;
     instance.pose.next_frame = 5;
     instance.pose.blend = (sina + SR_FIXED_1) / 2;
