@@ -209,6 +209,26 @@ void platform_file_close(platform_file_t* file);
  */
 bool platform_file_write(platform_files_t where, const char* name, const void* data, uint32_t size);
 
+/** The file system a folder of files is on, as platform_filesystem gives it: in bytes. */
+typedef struct
+{
+    uint64_t total;             ///< Its size.
+    uint64_t free;              ///< Of it, what no file holds.
+    uint64_t available;         ///< Of that, what the app may write: less than free where the system keeps some for itself, and 0 for PLATFORM_FILES_RESOURCES.
+} platform_filesystem_t;
+
+/**
+ *  Get the size of the file system a folder of files is on, so that an app can tell whether a
+ *  write will fit and show it. A file takes whole blocks, and others' files change what is free
+ *  at any time, so a write that fits can still fail. A desktop asks the system each time: ask
+ *  when about to write or about once a second to show it, not every frame. Call it from the
+ *  app's thread, from app_init until app_cleanup returns.
+ *  @param where            the folder.
+ *  @param[out] filesystem  its file system.
+ *  @return false if the platform can't tell or has no files, and filesystem is left alone.
+ */
+bool platform_filesystem(platform_files_t where, platform_filesystem_t* filesystem);
+
 /**
  *  Get how many threads platform_run_parallel() runs jobs on, the calling one included.
  *  @return the number of threads: 1 on a platform without them.

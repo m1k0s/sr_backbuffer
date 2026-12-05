@@ -1,4 +1,5 @@
-// platform_file_open, platform_file_close and platform_file_write on a desktop: see platform.h.
+// platform_file_open, platform_file_close, platform_file_write and platform_filesystem on a
+// desktop: see platform.h.
 // A file of DESKTOP_FILE_MAP_MIN bytes or more is mapped, a smaller one (or one that won't map)
 // read into a block. Each platform gives the folders (desktop_files_init) and its operating
 // system the calls on them (platforms/posix, platform_windows.c). Separate from
@@ -192,4 +193,49 @@ bool platform_file_write(platform_files_t where, const char* name, const void* d
     }
     written = fclose(file) == 0 && written;
     return written && desktop_file_replace(temporary, path);
+}
+
+bool platform_filesystem(platform_files_t where, platform_filesystem_t* filesystem)
+{
+    assert((uint32_t)where < FILES_COUNT);
+    assert(filesystem != NULL);
+    char path[DESKTOP_PATH_SIZE];
+    memcpy(path, files_folders[where], sizeof(path));
+    if (path[0] == '\0')
+    {
+        return false;
+    }
+    // The data and cache folders are made by the first write, so until then the file system is
+    // that of the nearest folder above that exists. A root keeps its separator ("/", "C:\"), and
+    // a relative path ends at the current folder.
+    platform_filesystem_t found;
+    while (!desktop_filesystem(path, &found))
+    {
+        char* separator = strrchr(path, '/');
+        char* backslash = strrchr(path, '\\');
+        separator = backslash > separator ? backslash : separator;
+        if (separator == NULL)
+        {
+            if (strcmp(path, ".") == 0)
+            {
+                return false;
+            }
+            memcpy(path, ".", sizeof("."));
+        }
+        else if (separator[1] == '\0')
+        {
+            return false;
+        }
+        else
+        {
+            const bool root = separator == path || (separator == path + 2 && path[1] == ':');
+            separator[root ? 1 : 0] = '\0';
+        }
+    }
+    if (where == PLATFORM_FILES_RESOURCES)
+    {
+        found.available = 0;
+    }
+    *filesystem = found;
+    return true;
 }

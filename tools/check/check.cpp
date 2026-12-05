@@ -1263,7 +1263,7 @@ static void expect_no_file(const char* what, platform_files_t where, const char*
     platform_file_close(&file);
 }
 
-// platform_file_open, platform_file_close and platform_file_write
+// platform_file_open, platform_file_close, platform_file_write and platform_filesystem
 // (platforms/desktop/platform_files.c), in folders beside the driver: <driver>.files/resources,
 // data and cache.
 static void file_checks(const char* driver, sr_allocator_t a)
@@ -1319,8 +1319,26 @@ static void file_checks(const char* driver, sr_allocator_t a)
         expect_no_file("a missing file", where, "never/written.bin", a);
     }
 
-    // Without folders, nothing is opened or written.
+    // Each folder's file system: the resources' from the folder above, as nothing makes it.
+    for (uint32_t i = 0; i < 3; ++i)
+    {
+        platform_filesystem_t filesystem;
+        const bool told = platform_filesystem((platform_files_t)i, &filesystem);
+        if (!told || filesystem.total == 0 || filesystem.free > filesystem.total || filesystem.available > filesystem.free || (i == PLATFORM_FILES_RESOURCES && filesystem.available != 0))
+        {
+            fprintf(stderr, "platform_filesystem: %s wrongly (%s)\n", kinds[i], told ? "sizes" : "false");
+            check.failed = true;
+        }
+    }
+
+    // Without folders, nothing is opened, written or measured.
     desktop_files_init(NULL, NULL, NULL);
+    platform_filesystem_t filesystem;
+    if (platform_filesystem(PLATFORM_FILES_DATA, &filesystem))
+    {
+        fprintf(stderr, "platform_filesystem measured without folders\n");
+        check.failed = true;
+    }
     expect_no_file("a file without folders", PLATFORM_FILES_DATA, "empty.bin", a);
     if (platform_file_write(PLATFORM_FILES_DATA, "empty.bin", NULL, 0))
     {

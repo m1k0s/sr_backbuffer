@@ -19,6 +19,7 @@
 #include <stdlib.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <time.h>
 #include <unistd.h>
 #include "platform.h"
@@ -311,4 +312,20 @@ bool desktop_file_replace(const char* from, const char* to)
 bool desktop_folder_make(const char* path)
 {
     return mkdir(path, 0755) == 0 || errno == EEXIST;
+}
+
+// f_bavail leaves out the blocks the file system keeps for root. The counts are in f_frsize
+// units, which macOS scales up for a large volume so that they fit its 32-bit counts.
+bool desktop_filesystem(const char* path, platform_filesystem_t* filesystem)
+{
+    struct statvfs status;
+    if (statvfs(path, &status) != 0)
+    {
+        return false;
+    }
+    const uint64_t block = status.f_frsize != 0 ? (uint64_t)status.f_frsize : (uint64_t)status.f_bsize;
+    filesystem->total = (uint64_t)status.f_blocks * block;
+    filesystem->free = (uint64_t)status.f_bfree * block;
+    filesystem->available = (uint64_t)status.f_bavail * block;
+    return true;
 }

@@ -255,6 +255,13 @@ bool platform_file_write(platform_files_t where, const char* name, const void* d
     return false;
 }
 
+bool platform_filesystem(platform_files_t where, platform_filesystem_t* filesystem)
+{
+    assert(filesystem != NULL);
+    SR_UNUSED(where);
+    return false;
+}
+
 // The internal RAM the app's allocations leave free for ESP-IDF and the drivers, which allocate
 // some as they run: the full-screen 3D scene's blocks took all but 500 bytes without it. A
 // guess with margin; the scene ran as fast with it as without.

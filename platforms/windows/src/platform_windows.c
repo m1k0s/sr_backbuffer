@@ -265,3 +265,20 @@ bool desktop_folder_make(const char* path)
     wchar_t wide[DESKTOP_PATH_SIZE];
     return wide_path(path, wide, DESKTOP_PATH_SIZE) && (CreateDirectoryW(wide, NULL) != 0 || GetLastError() == ERROR_ALREADY_EXISTS);
 }
+
+// Total and available are what the user's disk quota allows, where there is one.
+bool desktop_filesystem(const char* path, platform_filesystem_t* filesystem)
+{
+    wchar_t wide[DESKTOP_PATH_SIZE];
+    ULARGE_INTEGER available_bytes;
+    ULARGE_INTEGER total_bytes;
+    ULARGE_INTEGER free_bytes;
+    if (!wide_path(path, wide, DESKTOP_PATH_SIZE) || GetDiskFreeSpaceExW(wide, &available_bytes, &total_bytes, &free_bytes) == 0)
+    {
+        return false;
+    }
+    filesystem->total = total_bytes.QuadPart;
+    filesystem->free = free_bytes.QuadPart;
+    filesystem->available = available_bytes.QuadPart;
+    return true;
+}

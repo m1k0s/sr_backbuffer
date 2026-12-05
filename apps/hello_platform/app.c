@@ -1,8 +1,8 @@
 // What a platform gives an app (platform.h) and tells it (app_event), the same on every
 // platform, shown as text: the last few events, the clock, the screen, the motion sensors, the
-// threads and memory once a second, a resource file and a count of launches kept in a data
-// file, and keys that call the platform. Build it with an app name after the
-// configuration, such as platforms/macos/run.sh release hello_platform (see AGENTS.md).
+// threads, memory and the data's file system once a second, a resource file and a count of
+// launches kept in a data file, and keys that call the platform. Build it with an app name after
+// the configuration, such as platforms/macos/run.sh release hello_platform (see AGENTS.md).
 //
 // R (or a board's first button) turns the display, C copies a line to the clipboard, V pastes
 // what it holds and Esc quits. A frame draws only when something has changed: otherwise it
@@ -22,7 +22,7 @@ static bool redraw;                 // Something shown has changed since the las
 static sr_allocator_t allocator;    // The platform's default, for the files read.
 
 // The platform's state, read about once a second, but for the files' line, read once.
-#define STATUS_LINES 10
+#define STATUS_LINES 11
 #define STATUS_FILES 8
 #define LINE_SIZE 64
 static char status[STATUS_LINES][LINE_SIZE];
@@ -157,7 +157,21 @@ static void refresh_status(void)
         snprintf(status[6], LINE_SIZE, "motion: no sensors");
         status[7][0] = '\0';
     }
-    snprintf(status[9], LINE_SIZE, "R rotate, C copy, V paste, Esc quit");
+    // The file system the app's data is on.
+    platform_filesystem_t filesystem;
+    if (platform_filesystem(PLATFORM_FILES_DATA, &filesystem))
+    {
+        char available[16];
+        char total[16];
+        format_size(available, sizeof(available), filesystem.available);
+        format_size(total, sizeof(total), filesystem.total);
+        snprintf(status[9], LINE_SIZE, "data disk: %s available of %s", available, total);
+    }
+    else
+    {
+        snprintf(status[9], LINE_SIZE, "data disk: unknown");
+    }
+    snprintf(status[STATUS_LINES - 1], LINE_SIZE, "R rotate, C copy, V paste, Esc quit");
     redraw = true;
 }
 

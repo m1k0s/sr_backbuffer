@@ -2,9 +2,9 @@
 // system: the app's default configuration, the size of the window to open, where the frame is
 // shown in the window as it is resized, the frame's pixels as 32-bit ones, click counts, and
 // the REPORT_* switches' snapshots and reports. platform_desktop.c also gives them platform_log,
-// and platform_files.c platform_file_open, platform_file_close and platform_file_write. The
-// clock, thread pool and file system calls aren't here: they are an operating system's
-// (platforms/posix, platforms/windows/src/platform_windows.c).
+// and platform_files.c platform_file_open, platform_file_close, platform_file_write and
+// platform_filesystem. The clock, thread pool and file system calls aren't here: they are an
+// operating system's (platforms/posix, platforms/windows/src/platform_windows.c).
 #ifndef PLATFORM_DESKTOP_H
 #define PLATFORM_DESKTOP_H
 
@@ -56,6 +56,9 @@ void desktop_file_sync(FILE* file);
 bool desktop_file_replace(const char* from, const char* to);
 // Makes a folder; true if it exists already.
 bool desktop_folder_make(const char* path);
+// The file system an existing file or folder is on, with available what the user may write:
+// false if it can't tell.
+bool desktop_filesystem(const char* path, platform_filesystem_t* filesystem);
 
 // Fills in a config with a desktop's defaults: whole-frame, unrotated, APP_RESIZE_FIXED,
 // vsync, desktop_allocator, and the title (the app's name), size and pixel size given.

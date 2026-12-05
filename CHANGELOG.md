@@ -10,6 +10,12 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- `platform_filesystem` gives the size of the file system one of the app's folders is on: its
+  total, what is free and what the app may write, so that an app can tell whether a write will
+  fit. The desktops ask the system (`statvfs`, `GetDiskFreeSpaceExW`), from the nearest folder
+  that exists until the first write makes the data and cache folders. The resources report
+  nothing the app may write, and the boards return false until they have files.
+  `hello_platform` shows its data's file system.
 - `platform_file_open`, `platform_file_close` and `platform_file_write` read and write whole
   files, in one of three folders (`platform_files_t`): the app's read-only resources, from
   `apps/<app>/resources/`; its data, kept and backed up; and its cache, which the system may
