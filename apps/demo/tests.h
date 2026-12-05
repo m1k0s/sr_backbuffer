@@ -71,8 +71,9 @@ void test_3d_scene(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa
 void test_3d_scene_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy, uint16_t band_count, sr_run_parallel_t run);
 void test_3d_scene_draw(sr_backbuffer_t* backbuffer, sr_run_parallel_t run);
 // test_3d_scene drawn a mesh at a time with sr_3d_draw_mesh on run's threads (NULL: the
-// backbuffer's), as an app that builds no triangle list draws it.
-void test_3d_scene_meshes(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy, sr_run_parallel_t run);
+// backbuffer's), as an app that builds no triangle list draws it. With clear, it starts with
+// sr_3d_clear to black, which the scene covers, rather than clearing only the z-buffer.
+void test_3d_scene_meshes(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy, sr_run_parallel_t run, bool clear);
 // The Utah teapot, lit, over a gradient, rocking and turning at time ms, then turned by turn
 // (a rotation in view space, or NULL for none), in a 480x320 viewport (or 240x160 with half)
 // centred in the backbuffer (the gradient over the whole scissor with TEST_3D_TEAPOT_FILL): one
