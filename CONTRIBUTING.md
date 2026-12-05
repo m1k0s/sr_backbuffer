@@ -112,6 +112,14 @@ Welcome. `AGENTS.md` is written so that a coding agent can follow it. You are re
 the change as if you had written every line: you have read it, you understand it, and you have
 run the checks above yourself.
 
+Claude Code runs the hooks in `.claude/settings.json` once you trust the folder. They run
+`tools/retro.py` as each session starts and ends. It writes a line about the session to
+`retro.jsonl` in the git common directory: its id, transcript path, times, branch and title,
+its turn and token counts, and anything it reported as friction. The file stays on your machine
+and is never committed. At startup the hook may say that sessions are waiting for a retro. To
+turn the hooks off, put `{"disableAllHooks": true}` in `.claude/settings.local.json`, which git
+ignores.
+
 ## Licence
 
 sr_backbuffer is under the zlib licence ([LICENSE](LICENSE)). By contributing you agree that
