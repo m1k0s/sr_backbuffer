@@ -224,10 +224,9 @@ build and tests on every push (`.github/workflows/build.yml`).
 
 ## Contributing
 
-The conventions (code style, naming, fixed-point rules, what a change has to pass) are in
-[AGENTS.md](AGENTS.md), with notes for each area in the `AGENTS.md` of its folder. They are
-written for AI coding agents and people alike. A change callers can see adds a line under
-Unreleased in [CHANGELOG.md](CHANGELOG.md).
+For now, pull requests come from collaborators, and anyone can open an issue.
+[CONTRIBUTING.md](CONTRIBUTING.md) says how to report a problem, how to suggest a change and
+what a change has to pass.
 
 ## Versions
 
