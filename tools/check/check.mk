@@ -15,7 +15,8 @@
 HERE := $(REPO)/tools/check
 SOURCES := $(wildcard $(ROOT)/apps/demo/*.c) \
     $(ROOT)/lib/nuklear/nuklear_backbuffer.c \
-    $(REPO)/external/Nuklear-4.13.4/demo/demo.c $(HERE)/platform_host.c $(REPO)/platforms/posix/platform_posix.c
+    $(REPO)/external/Nuklear-4.13.4/demo/demo.c $(HERE)/platform_host.c $(REPO)/platforms/posix/platform_posix.c \
+    $(REPO)/platforms/desktop/platform_files.c
 OBJECTS := $(notdir $(SOURCES:.c=.o)) check.o
 # The scenes' headers, ahead of the shared include paths, as the desktops' builds put an app's.
 # Not added to SHARED, which the command line sets and so overrides.

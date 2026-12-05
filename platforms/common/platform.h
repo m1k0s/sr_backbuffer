@@ -141,6 +141,75 @@ void platform_clipboard_set(const char* text, uint32_t length);
 const char* platform_clipboard_get(uint32_t* length);
 
 /**
+ *  Where a file is: the folder platform_file_open and platform_file_write find it in. Each
+ *  platform puts them where its own rules say.
+ *  @code
+ *                  macOS                       Linux                   Windows
+ *  RESOURCES       Contents/Resources/         <app>_resources/        <app>_resources\
+ *                  resources/ in the app       beside the executable   beside the executable
+ *  DATA            ~/Library/Application       $XDG_DATA_HOME/<app>    %APPDATA%\<app>
+ *                  Support/<bundle id>
+ *  CACHE           ~/Library/Caches/           $XDG_CACHE_HOME/<app>   %LOCALAPPDATA%\<app>
+ *                  <bundle id>
+ *  @endcode
+ *  A board has none yet. A sandboxed Mac app's Library is in its container.
+ */
+typedef enum
+{
+    PLATFORM_FILES_RESOURCES,   ///< Read only: the files that ship with the app, from apps/<app>/resources/.
+    PLATFORM_FILES_DATA,        ///< The app's own files, which it can't make again, such as settings and saves: kept between runs and backed up where the platform backs up, so keep them small.
+    PLATFORM_FILES_CACHE        ///< Files the app can make or download again: never backed up, and the system may delete them while the app isn't running.
+} platform_files_t;
+
+/** An open file, as platform_file_open gives it: its bytes, read only, until platform_file_close. */
+typedef struct
+{
+    const void* data;           ///< The file's bytes, read only: not NULL while it is open, even when size is 0. Nothing follows them, so parse text by size, not to a 0 byte.
+    uint32_t size;              ///< How many bytes.
+    uint32_t kind;              ///< The platform's own: how it got the bytes.
+    sr_allocator_t allocator;   ///< The platform's own: the allocator a block it read into came from.
+} platform_file_t;
+
+/**
+ *  Open a whole file, to read its bytes in place until platform_file_close. A platform maps a
+ *  file where it can. Its bytes then cost the app no heap, and the system can drop them when
+ *  memory is short and read them again when they are next touched. That can wait on the disk,
+ *  so touch what a frame needs when it is loaded, not while drawing. A platform reads a small
+ *  file, and one it can't map, into a block from the allocator. Call it from the app's thread,
+ *  from app_init until app_cleanup returns.
+ *  @param where        the folder the file is in.
+ *  @param name         the file's name in it: UTF-8, with / between folders, not starting with
+ *                      / and without .. or \ in it.
+ *  @param allocator    the allocator a block it reads the file into comes from.
+ *  @param[out] file    the open file. On failure its data is NULL and its size 0, and closing
+ *                      it does nothing.
+ *  @return false if there is no such file, it can't be read, its block can't be allocated or
+ *          the platform has no files. In PLATFORM_FILES_CACHE a missing file is normal.
+ */
+bool platform_file_open(platform_files_t where, const char* name, sr_allocator_t allocator, platform_file_t* file);
+
+/**
+ *  Close a file platform_file_open opened, after which its bytes can't be read. It sets its data
+ *  to NULL and its size to 0, so closing it again does nothing.
+ *  @param file the file.
+ */
+void platform_file_close(platform_file_t* file);
+
+/**
+ *  Write a whole file, making it or replacing what it held, and the folders its name has. The
+ *  file changes all at once: a crash or a failure leaves it as it was or as written, never in
+ *  between. Close the file first if it is open: some platforms can't replace an open file.
+ *  Call it from the app's thread, from app_init until app_cleanup returns.
+ *  @param where    PLATFORM_FILES_DATA or PLATFORM_FILES_CACHE.
+ *  @param name     the file's name in it, as platform_file_open takes.
+ *  @param data     the bytes to write. It can be NULL when size is 0.
+ *  @param size     how many bytes.
+ *  @return false if it wasn't written: where is PLATFORM_FILES_RESOURCES, the disk is full, or
+ *          the platform has no files.
+ */
+bool platform_file_write(platform_files_t where, const char* name, const void* data, uint32_t size);
+
+/**
  *  Get how many threads platform_run_parallel() runs jobs on, the calling one included.
  *  @return the number of threads: 1 on a platform without them.
  */

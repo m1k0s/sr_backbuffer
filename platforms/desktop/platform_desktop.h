@@ -1,12 +1,16 @@
 // What the desktop platforms (macOS, Linux, Windows) share, none of it tied to a windowing
 // system: the app's default configuration, the size of the window to open, where the frame is
 // shown in the window as it is resized, the frame's pixels as 32-bit ones, click counts, and
-// the REPORT_* switches' snapshots and reports. platform_desktop.c also gives them platform_log. The clock and thread pool aren't here: they
-// are an operating system's (platforms/posix, platforms/windows/src/platform_windows.c).
+// the REPORT_* switches' snapshots and reports. platform_desktop.c also gives them platform_log,
+// and platform_files.c platform_file_open, platform_file_close and platform_file_write. The
+// clock, thread pool and file system calls aren't here: they are an operating system's
+// (platforms/posix, platforms/windows/src/platform_windows.c).
 #ifndef PLATFORM_DESKTOP_H
 #define PLATFORM_DESKTOP_H
 
+#include <stdio.h>
 #include "app.h"
+#include "platform.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -23,6 +27,35 @@ void desktop_app_name(const char* path, char* name, uint32_t size);
 // to). The operating system's file gives it (platforms/posix, platform_windows.c), where malloc
 // can tell a block's size.
 sr_allocator_t desktop_allocator(void);
+
+// The folders platform_file_open and platform_file_write use (platform_files.c), set before
+// app_init: each a path in UTF-8 without a separator after it, or NULL for none (the calls then
+// fail). The paths are copied; a folder that doesn't exist yet is made when a file is written.
+// A path that doesn't fit DESKTOP_PATH_SIZE with a file's name is taken as none.
+void desktop_files_init(const char* resources, const char* data, const char* cache);
+
+// The longest path a file can have, in bytes with its nul.
+#define DESKTOP_PATH_SIZE 1024
+
+// The smallest file platform_file_open maps: smaller ones it reads, as a read costs less than
+// making a mapping, taking its page faults and removing it.
+#define DESKTOP_FILE_MAP_MIN (64 * 1024)
+
+// What platform_files.c needs of the operating system (platforms/posix, platform_windows.c):
+// paths are UTF-8, with / or the system's separator between folders.
+// Opens a file as fopen does.
+FILE* desktop_file_open(const char* path, const char* mode);
+// Maps the first size bytes of a file open for reading, read only: NULL if it can't. The
+// mapping outlives the FILE, until desktop_file_unmap.
+const void* desktop_file_map(FILE* file, uint32_t size);
+// Unmaps what desktop_file_map mapped.
+void desktop_file_unmap(const void* data, uint32_t size);
+// Writes a file's buffers through to the disk, after fflush.
+void desktop_file_sync(FILE* file);
+// Replaces to with from, in one step where the file system can, as rename does on POSIX.
+bool desktop_file_replace(const char* from, const char* to);
+// Makes a folder; true if it exists already.
+bool desktop_folder_make(const char* path);
 
 // Fills in a config with a desktop's defaults: whole-frame, unrotated, APP_RESIZE_FIXED,
 // vsync, desktop_allocator, and the title (the app's name), size and pixel size given.
