@@ -132,6 +132,8 @@ to the pixels drawn is listed under Changed.
   against the same app before the change on the same library (animation_viewer 40-44 fps rather
   than 38-42, orbit_camera 38.5 rather than 36.2); animated_crate keeps the two-step
   triangle-list API to show it.
+  On a whole-frame display on threads, each band of the meshes clears its own rows as it draws
+  them: the clear cost a frame on the T-Display-S3-AMOLED's two cores 138 us rather than 387.
 
 ### Changed
 

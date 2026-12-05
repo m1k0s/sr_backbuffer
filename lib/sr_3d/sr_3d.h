@@ -4314,11 +4314,14 @@ typedef struct
     uint32_t first_band;                // The band job 0 draws.
     uint32_t first_segment;             // The segments it draws: first_segment to before end_segment.
     uint32_t end_segment;
+    bool clear;                         // Each band clears its rows of the scissor to clear_color before drawing them.
+    sr_pixel_t clear_color;
 } sr_3d_triangle_list_draw_t;
 
 // Draws one band of a list (an sr_job_t: band first_band + index): its segments' triangles,
-// segment by segment, with the scissor cut down to its rows. Bands write disjoint rows of the
-// backbuffer and the z-buffer, so they can be drawn at the same time.
+// segment by segment, with the scissor cut down to its rows, first clearing those rows if asked.
+// Bands write disjoint rows of the backbuffer and the z-buffer, so they can be drawn at the same
+// time, and a band's rows are still in the cache when its triangles are drawn into them.
 static void sr_3d_triangle_list_draw_band(void* data, uint32_t index)
 {
     const sr_3d_triangle_list_draw_t* draw = (const sr_3d_triangle_list_draw_t*)data;
@@ -4330,6 +4333,8 @@ static void sr_3d_triangle_list_draw_band(void* data, uint32_t index)
     if (top > backbuffer.scissor_y0) { backbuffer.scissor_y0 = (int16_t)top; }
     if (bottom < backbuffer.scissor_y1) { backbuffer.scissor_y1 = (int16_t)bottom; }
     if (sr_scissor_is_empty(&backbuffer)) { return; }
+    // Into the band's copy, whose version it alone bumps: nothing is deferred into it by now.
+    if (draw->clear) { sr_clear(&backbuffer, draw->clear_color); }
     // The batches' clip masks were worked out against the whole scissor, so a triangle is
     // no longer known to be within the band's top and bottom.
     const uint32_t mask = (uint16_t)~(SR_CLIP_CHECKED_TOP | SR_CLIP_CHECKED_BOTTOM);
@@ -4380,8 +4385,9 @@ static bool sr_3d_triangle_list_sort(sr_3d_triangle_list_t* list)
 }
 
 // Draws segments first_segment to before end_segment of the list, in its bands from first to
-// last (or, unbanded, whole) into the backbuffer, within its scissor.
-static void sr_3d_triangle_list_draw_bands(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer, uint32_t first, uint32_t last, uint32_t first_segment, uint32_t end_segment, sr_run_parallel_t run)
+// last (or, unbanded, whole) into the backbuffer, within its scissor. With a clear colour, the
+// list must be sorted into bands (sr_3d_triangle_list_sort): each band clears its rows first.
+static void sr_3d_triangle_list_draw_bands(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer, uint32_t first, uint32_t last, uint32_t first_segment, uint32_t end_segment, sr_run_parallel_t run, const sr_pixel_t* clear)
 {
 #if SR_3D_PROFILE || SR_3D_PROFILE_COUNTERS
     // The profiler's counts aren't safe to update from several threads.
@@ -4390,7 +4396,7 @@ static void sr_3d_triangle_list_draw_bands(sr_3d_triangle_list_t* list, sr_backb
 
     if (sr_3d_triangle_list_sort(list))
     {
-        sr_3d_triangle_list_draw_t draw = { list, backbuffer, first, first_segment, end_segment };
+        sr_3d_triangle_list_draw_t draw = { list, backbuffer, first, first_segment, end_segment, clear != NULL, (sr_pixel_t)(clear != NULL ? *clear : 0u) };
         const uint32_t count = last - first + 1;
         if (run != NULL)
         {
@@ -4403,6 +4409,7 @@ static void sr_3d_triangle_list_draw_bands(sr_3d_triangle_list_t* list, sr_backb
     }
     else
     {
+        assert(clear == NULL);
         // The batches' clip masks were worked out against the scissor when the list was
         // prepared, which a band backbuffer's can be shorter than.
         const bool same = backbuffer->scissor_y0 == list->band_y0 && backbuffer->scissor_y1 == list->band_y0 + list->band_rows - 1;
@@ -4422,7 +4429,7 @@ static void sr_3d_triangle_list_draw_rows(sr_3d_triangle_list_t* list, sr_backbu
     if (top < list->band_y0) { top = list->band_y0; }
     if (bottom > last_row) { bottom = last_row; }
     if (top > bottom) { return; }
-    sr_3d_triangle_list_draw_bands(list, backbuffer, sr_3d_triangle_list_band_of(list, top), sr_3d_triangle_list_band_of(list, bottom), first_segment, end_segment, run);
+    sr_3d_triangle_list_draw_bands(list, backbuffer, sr_3d_triangle_list_band_of(list, top), sr_3d_triangle_list_band_of(list, bottom), first_segment, end_segment, run, NULL);
 }
 
 // sr_3d_draw_triangle_list into a backbuffer that records: what it records.
@@ -4485,7 +4492,7 @@ void sr_3d_draw_triangle_list_with_args(sr_3d_triangle_list_t* list, sr_3d_draw_
 
     if (list->segment_count > 0)
     {
-        sr_3d_triangle_list_draw_bands(list, backbuffer, 0, list->band_count - 1u, 0, list->segment_count, run);
+        sr_3d_triangle_list_draw_bands(list, backbuffer, 0, list->band_count - 1u, 0, list->segment_count, run, NULL);
     }
     sr_3d_triangle_list_clear(list);
 }
@@ -6050,11 +6057,29 @@ static bool sr_3d_draw_mesh_add(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z
 
 // Draws the segments of sr_3d_draw_mesh_list from first_segment to before end_segment on run's
 // threads (or the calling one, run NULL), or into a backbuffer that records, records drawing
-// them in the rows they reach.
-static void sr_3d_draw_mesh_segments(sr_backbuffer_t* backbuffer, uint32_t first_segment, uint32_t end_segment, sr_run_parallel_t run)
+// them in the rows they reach. With a clear colour, clears the backbuffer within its scissor
+// first: drawn now in bands that cover the scissor, each band clears its rows on its thread.
+static void sr_3d_draw_mesh_segments(sr_backbuffer_t* backbuffer, uint32_t first_segment, uint32_t end_segment, sr_run_parallel_t run, const sr_pixel_t* clear)
 {
     sr_3d_triangle_list_t* list = sr_3d_draw_mesh_list;
     assert(list != NULL && end_segment <= list->segment_count);
+
+    if (clear != NULL)
+    {
+        // Shared between the threads, and each band's rows still in the cache as its triangles
+        // are drawn: on the T-Display-S3-AMOLED's two cores, sr_3d_clear added 138 us to a
+        // whole frame of test_3d_scene rather than 387. A recording replays its clear band by
+        // band already.
+        const int32_t list_last_row = list->band_y0 + list->band_rows - 1;
+        if (!sr_backbuffer_is_recording(backbuffer) && !sr_scissor_is_empty(backbuffer) &&
+            list->band_y0 <= backbuffer->scissor_y0 && list_last_row >= backbuffer->scissor_y1 && sr_3d_triangle_list_sort(list))
+        {
+            sr_3d_triangle_list_draw_bands(list, backbuffer, sr_3d_triangle_list_band_of(list, backbuffer->scissor_y0), sr_3d_triangle_list_band_of(list, backbuffer->scissor_y1), first_segment, end_segment, run, clear);
+            if (sr_3d_draw_mesh_pending == 0) { sr_3d_triangle_list_clear(list); }
+            return;
+        }
+        sr_clear(backbuffer, *clear);
+    }
 
     // The rows of the bands its triangles are in, within the scissor: none if it has none, every
     // one if a segment's aren't filed under bands (a list of one band).
@@ -6105,7 +6130,7 @@ static bool sr_3d_draw_mesh_prepare(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_
 {
     uint32_t first_segment;
     if (!sr_3d_draw_mesh_add(backbuffer, z_buffer, camera, light, instances, count, run, &first_segment)) { return false; }
-    sr_3d_draw_mesh_segments(backbuffer, first_segment, sr_3d_draw_mesh_list->segment_count, run);
+    sr_3d_draw_mesh_segments(backbuffer, first_segment, sr_3d_draw_mesh_list->segment_count, run, NULL);
     return true;
 }
 
@@ -6192,12 +6217,20 @@ static void sr_3d_draw_mesh_deferred(sr_backbuffer_t* backbuffer, sr_deferred_mo
     if (mode == sr_deferred_mode_draw)
     {
         sr_3d_draw_mesh_swap_scissor(backbuffer, queue);
+        // The clear goes with the first segments drawn, whose bands each clear their own rows,
+        // or before the meshes drawn as they are. The z-buffer's clear is lazy, so it can go
+        // first.
+        const sr_pixel_t* clear_color = NULL;
         if (clear)
         {
-            sr_clear(backbuffer, queue->clear_color);
+            clear_color = &queue->clear_color;
             if (queue->z_buffer != NULL) { sr_3d_z_buffer_clear(queue->z_buffer); }
         }
-        if (prepared_count > 0) { sr_3d_draw_mesh_segments(backbuffer, queue->prepared_first_segment, queue->prepared_end_segment, queue->run); }
+        if (prepared_count > 0)
+        {
+            sr_3d_draw_mesh_segments(backbuffer, queue->prepared_first_segment, queue->prepared_end_segment, queue->run, clear_color);
+            clear_color = NULL;
+        }
         if (count > prepared_count)
         {
             const sr_3d_mesh_instance_t* rest = &queue->instances[prepared_count];
@@ -6205,16 +6238,21 @@ static void sr_3d_draw_mesh_deferred(sr_backbuffer_t* backbuffer, sr_deferred_mo
             uint32_t first_segment;
             if (SR_3D_DRAW_MESH_LISTS && sr_3d_draw_mesh_add(backbuffer, queue->z_buffer, &queue->camera, &queue->light, rest, rest_count, queue->run, &first_segment))
             {
-                sr_3d_draw_mesh_segments(backbuffer, first_segment, sr_3d_draw_mesh_list->segment_count, queue->run);
+                sr_3d_draw_mesh_segments(backbuffer, first_segment, sr_3d_draw_mesh_list->segment_count, queue->run, clear_color);
+                clear_color = NULL;
             }
             else
             {
+                if (clear_color != NULL) { sr_clear(backbuffer, *clear_color); }
+                clear_color = NULL;
                 for (uint32_t i = 0; i < rest_count; ++i)
                 {
                     sr_3d_draw_mesh_as_is(backbuffer, queue->z_buffer, &queue->camera, &queue->light, rest[i].mesh, &rest[i].pose, &rest[i].model);
                 }
             }
         }
+        // No meshes.
+        if (clear_color != NULL) { sr_clear(backbuffer, *clear_color); }
         sr_3d_draw_mesh_swap_scissor(backbuffer, queue);
     }
     // The meshes prepared let go of the list, which empties unless a recording still has some

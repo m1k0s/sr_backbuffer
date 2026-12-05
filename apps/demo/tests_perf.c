@@ -973,7 +973,7 @@ static void perf_op_frame_3d_scene_meshes(sr_backbuffer_t* backbuffer, uint16_t 
 {
     SR_UNUSED(i);
     sr_display_wait(perf_display);
-    test_3d_scene_meshes(backbuffer, perf_sina, perf_cosa, 0, 0, perf_run_parallel);
+    test_3d_scene_meshes(backbuffer, perf_sina, perf_cosa, 0, 0, perf_run_parallel, false);
     sr_display_present(perf_display);
 }
 
@@ -982,7 +982,16 @@ static void perf_op_frame_3d_scene_meshes(sr_backbuffer_t* backbuffer, uint16_t 
 static void perf_op_frame_3d_scene_meshes_waited(sr_backbuffer_t* backbuffer, uint16_t i)
 {
     SR_UNUSED(i);
-    test_3d_scene_meshes(backbuffer, perf_sina, perf_cosa, 0, 0, perf_run_parallel);
+    test_3d_scene_meshes(backbuffer, perf_sina, perf_cosa, 0, 0, perf_run_parallel, false);
+    sr_display_wait(perf_display);
+    sr_display_present(perf_display);
+}
+
+// The same led by sr_3d_clear, as such an app draws them: the clear is drawn with the meshes.
+static void perf_op_frame_3d_scene_meshes_cleared(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    SR_UNUSED(i);
+    test_3d_scene_meshes(backbuffer, perf_sina, perf_cosa, 0, 0, perf_run_parallel, true);
     sr_display_wait(perf_display);
     sr_display_present(perf_display);
 }
@@ -1008,6 +1017,7 @@ static void perf_3d_scene_threads(sr_backbuffer_t* backbuffer)
     perf_run_presented(backbuffer, "frame test_3d_scene, presented, on all threads", &perf_op_frame_3d_scene, 1);
     perf_run_presented(backbuffer, "frame test_3d_scene a mesh at a time, presented, on all threads", &perf_op_frame_3d_scene_meshes, 1);
     perf_run_presented(backbuffer, "frame test_3d_scene a mesh at a time before the wait, presented, on all threads", &perf_op_frame_3d_scene_meshes_waited, 1);
+    perf_run_presented(backbuffer, "frame sr_3d_clear + test_3d_scene a mesh at a time before the wait, presented, on all threads", &perf_op_frame_3d_scene_meshes_cleared, 1);
     sr_display_wait(perf_display);
     perf_bands = 1;
     perf_run_parallel = &sr_run_serial;

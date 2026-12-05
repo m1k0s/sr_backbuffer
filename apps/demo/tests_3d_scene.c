@@ -706,8 +706,8 @@ static sr_3d_triangle_list_t* scene_triangles = NULL;
 static uint16_t scene_bands = 0;
 
 // test_3d_scene_prepare, or with each_mesh test_3d_scene_meshes: the scene's instances prepared
-// into its triangle list, or each drawn with sr_3d_draw_mesh.
-static void scene_frame(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy, uint16_t band_count, sr_run_parallel_t run, bool each_mesh)
+// into its triangle list, or each drawn with sr_3d_draw_mesh, led with clear by sr_3d_clear.
+static void scene_frame(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy, uint16_t band_count, sr_run_parallel_t run, bool each_mesh, bool clear)
 {
     assert(backbuffer != NULL);
     assert(band_count >= 1);
@@ -822,8 +822,9 @@ static void scene_frame(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
     sr_maths_trig(SR_INT32_TO_FIXED(53), &s, &c);
     sr_3d_transform_rotate_x(&light.transform, -s, c);
 
-    // Only the z-buffer's segment masks: test_3d_scene_draw does the rest of the clearing.
-    sr_3d_z_buffer_clear(z_buffer);
+    // Only the z-buffer's segment masks, the scene covering the screen, unless asked to clear
+    // as an app would.
+    if (clear) { sr_3d_clear(backbuffer, z_buffer, SR_PIXEL_BLACK); } else { sr_3d_z_buffer_clear(z_buffer); }
 
     // A new list for a new number of bands; a list that wasn't drawn starts again.
     if (!each_mesh && (scene_triangles == NULL || band_count != scene_bands))
@@ -870,12 +871,12 @@ static void scene_frame(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
 
 void test_3d_scene_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy, uint16_t band_count, sr_run_parallel_t run)
 {
-    scene_frame(backbuffer, sina, cosa, ox, oy, band_count, run, false);
+    scene_frame(backbuffer, sina, cosa, ox, oy, band_count, run, false, false);
 }
 
-void test_3d_scene_meshes(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy, sr_run_parallel_t run)
+void test_3d_scene_meshes(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy, sr_run_parallel_t run, bool clear)
 {
-    scene_frame(backbuffer, sina, cosa, ox, oy, 1, run, true);
+    scene_frame(backbuffer, sina, cosa, ox, oy, 1, run, true, clear);
 }
 
 void test_3d_scene_draw(sr_backbuffer_t* backbuffer, sr_run_parallel_t run)
