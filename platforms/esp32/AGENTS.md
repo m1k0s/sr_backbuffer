@@ -27,22 +27,21 @@ env in `platformio.ini`, each board's block in `src/config.h`, each driver in `l
 
 ## Measuring performance
 
-`tools/ci.py --perf <env>` on a board plugged into debian (the AMOLED touch and the T-Display;
-`tools/ci/6_hardware.md`), or `tools/board.py <env> --perf` on one plugged into the Mac: either
-flashes a perf build, prints one run's timings, each thread's stack use (`perf: stack`) and the
-heap (`perf: memory`), and flashes the normal build back. Add `--flags "-DINCLUDE_MAIN
--DINCLUDE_CANVAS -DINCLUDE_OVERVIEW"` for a heavier Nuklear UI. Compare builds of the same suite:
+`tools/board.py <env> --perf`, on a board on this machine, flashes a perf build, prints one
+run's timings, each thread's stack use (`perf: stack`) and the heap (`perf: memory`), and
+flashes the normal build back. Add `--flags "-DINCLUDE_MAIN -DINCLUDE_CANVAS -DINCLUDE_OVERVIEW"`
+for a heavier Nuklear UI. Compare builds of the same suite:
 `--rev <old revision>` builds that instead of the working tree, but its perf suite may differ.
 One build's timings repeat to a fraction of a percent, but code run from flash (3D prepare,
 Nuklear's build) moves by up to 50% (`crates 64 prepare`) when any code change moves where it
 lands: judge it by code it doesn't touch moving too, or time it at several
 `-DPLACEMENT_PAD=N` (`lib/lcd_display`): alien_march_3d moves 2.5% across 0 to 2048.
 
-Anything else a build prints goes the same way (`tools/ci.py --board <env>` or `tools/board.py
-<env>`, with `--app`, `--rev`, `--flags`, `--grep` and `--seconds`), with no edit to the app:
-`-DREPORT_FPS=1` prints any app's frame rate, `-DREPORT_STACK=1` the loop task's and the worker's
-stack use, every 2 seconds. Read for 20 seconds or more: the 3D scene's worker reached its peak
-after 14. A line `platform_log` gets without a newline never reaches `--grep`. `--snap shot.png`
+Anything else a build prints goes the same way (`tools/board.py <env>`, with `--app`, `--rev`,
+`--flags`, `--grep` and `--seconds`), with no edit to the app: `-DREPORT_FPS=1` prints any app's
+frame rate, `-DREPORT_STACK=1` the loop task's and the worker's stack use, every 2 seconds.
+Read for 20 seconds or more: the 3D scene's worker reached its peak after 14. A line
+`platform_log` gets without a newline never reaches `--grep`. `--snap shot.png`
 saves a frame as a PNG from a build with `-DREPORT_SNAPSHOT=1`, which it adds.
 
 ## Memory
@@ -75,7 +74,7 @@ loops: neither more hot code in IRAM nor the scene's data in internal RAM did.
 - The framework's flags come after `build_flags` and turn eight warnings back from errors;
   `werror.py` makes them errors again in our sources, but for `unused-function`. A `-Werror=`
   in `build_flags` loses.
-- `tools/check/codegen.py` (after `pio run`; the local CI runs it) fails when a pixel loop
+- `tools/check/codegen.py` (after `pio run`; `tools/verify.sh` runs both) fails when a pixel loop
   (`CHECKED` in it) in the timed env gets worse: no longer zero-overhead, or more instructions,
   stack accesses or calls. Time such a change on the device; `--update` records it once it is
   meant.
@@ -90,3 +89,9 @@ loops: neither more hot code in IRAM nor the scene's data in internal RAM did.
   locals; check that the other builds' object code is unchanged (`objdump -d`, then `cmp`).
 - ESP-IDF compiles with `-fno-builtin-memcpy`, so a struct copy can become a call: copy fields
   one by one in hot code.
+
+## Maintainer's setup
+
+With the local CI: `tools/ci.py --perf <env>` and `--board <env>` run `tools/board.py` on the
+boards plugged into debian (the AMOLED touch and the T-Display; `tools/ci/6_hardware.md`),
+with its arguments.

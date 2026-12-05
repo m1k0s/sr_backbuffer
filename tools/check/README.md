@@ -18,8 +18,9 @@ and use those hashes:
 Each builds the driver in several configurations (`configurations.txt`): the pixel formats,
 the ESP32's settings, `sr_3d.h` without perspective correction, the triangle rasterisers. The
 golden hashes in `golden/` are the same on clang, gcc, clang-cl and cl, so a test that passes on
-one passes on every one. The local CI (`tools/ci.py`) runs the regression tests on Linux and
-with both Windows compilers; GitHub, on Linux, on every push.
+one passes on every one. `tools/verify.sh` (`tools\verify.bat` on Windows) runs them on this
+machine, and GitHub on Linux on every push. With the local CI (the maintainer's setup in the
+root `AGENTS.md`), `tools/ci.py` runs them on Linux and with both Windows compilers.
 
 ## When the regression test fails
 
@@ -165,4 +166,5 @@ the device (`platforms/esp32/AGENTS.md`), then record the loops:
 tools/check/codegen.py --update
 ```
 
-and commit `codegen.txt` with the change. The local CI runs it after building every env.
+and commit `codegen.txt` with the change. `tools/verify.sh` runs it after building every env,
+as does the local CI.

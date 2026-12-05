@@ -13,8 +13,15 @@ itself (`vswhere`, `vcvars64.bat`); `CC=cl` builds with MSVC's cl instead of cla
   `-Wall -Wextra`; its `/Wall` is `-Weverything`.
 - Windows is LLP64: `long` is 32 bits. MSVC's intrinsics aren't constant expressions: a
   shim used in static data (`SR_BSWAP16`, through `sr_pixel`) can't be one.
-- It is built and tested in a Windows 11 VM (`win11`, libvirt) on `debian.local`, by the local
-  CI (`tools/ci.py`), whose jobs keep no executables. To run the app there, rsync the tree into a folder of your own under
+- `<exe> --snap FILE.png [--snap-frame N]`, built with `-DREPORT_SNAPSHOT=1`, writes a frame and
+  quits (`platform_desktop.h`).
+
+## Maintainer's setup
+
+With the local CI: `tools/ci.py` builds and tests it in a Windows 11 VM (`win11`, libvirt) on
+`debian.local`, whose jobs keep no executables.
+
+- To run the app there, rsync the tree into a folder of your own under
   debian's `~/vm` (the VM's `Z:`), never one another session may be using, and never
   `rsync --delete` into a folder you didn't create; build over ssh (`ssh -J debian.local
   <user>@192.168.122.60`, PowerShell, elevated) with `BUILD_DIR` on `C:`, a folder of your own
@@ -24,8 +31,6 @@ itself (`vswhere`, `vcvars64.bat`); `CC=cl` builds with MSVC's cl instead of cla
 - A window can't be shown from the ssh session: run the app as a scheduled task on the desktop
   (`schtasks /create /f /it /tn <name> /tr "cmd /c <exe> > C:\build\run.log 2>&1" /sc once /st
   23:59`, then `/run`), read its log from that file, and delete the task after: the app outlives
-  the task, so `taskkill /f /im <exe>` it too, or it locks the next link. `<exe> --snap
-  FILE.png [--snap-frame N]`, built with `-DREPORT_SNAPSHOT=1`, writes a frame and quits
-  (`platform_desktop.h`); the screen itself
-  is `virsh -c qemu:///system screenshot win11` on debian. A Remote
-  Desktop session locks the VM's own screen, so screenshots then show the lock screen.
+  the task, so `taskkill /f /im <exe>` it too, or it locks the next link. The screen itself is
+  `virsh -c qemu:///system screenshot win11` on debian. A Remote Desktop session locks the
+  VM's own screen, so screenshots then show the lock screen.
