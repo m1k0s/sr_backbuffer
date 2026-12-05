@@ -2,7 +2,7 @@
 
 Animated meshes are key frames of whole-mesh positions and normals, blended between two frames
 per vertex: Unity skins offline and the exporter bakes the result. It was chosen over skinning for
-speed. Two things change that. Lockstep vertices (`TODO_mesh_format.md`, which this builds on)
+speed. Two things change that. Lockstep vertices (one index a vertex, which this builds on)
 put a frame's every vertex in it, 1.64 times the character's positions, so the character's 47
 frames grow from 243 KB to about 386 KB, and all its 32 clips would pass 1.3 MB. And skinning
 measures cheaper than feared (below).
