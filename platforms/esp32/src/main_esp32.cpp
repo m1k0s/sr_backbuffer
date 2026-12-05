@@ -611,7 +611,13 @@ static void poll_commands(void)
         }
         line[length] = '\0';
         length = 0;
-        if (strcmp(line, "snap") == 0) { snapshot.requested = true; }
+        if (strcmp(line, "snap") == 0)
+        {
+            snapshot.requested = true;
+            // Every band, or those the frame doesn't change (sr_recorder_band_hash) would be
+            // missing from it.
+            sr_display_invalidate(panel_display);
+        }
     }
 }
 #endif
