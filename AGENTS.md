@@ -110,7 +110,8 @@ platforms\windows\build.bat [debug|release] [app] [flags]  # on Windows (CC=cl f
   new folder goes into `platforms/desktop/build_flags.txt` (the desktop builds' include
   paths and `-Wno-*` list), Xcode (a synchronised folder and its header
   search path), `platformio.ini` and `compile_flags.txt`. A new app is a folder in `apps/`
-  (its `sources.txt` names what it builds from elsewhere) and an Xcode target of its name.
+  (`sources.txt` names what it builds from elsewhere; `resources/` holds files it ships) and
+  an Xcode target of its name.
 - `compile_flags.txt` and `.clangd` (root only: a second confuses editors) set up clangd for
   shared and Mac code. `.clangd` defines a single header's `*_IMPLEMENTATION` only while that
   header is edited: for every file, it breaks the files that include it.

@@ -887,9 +887,47 @@ const char* platform_clipboard_get(uint32_t* length)
 
 // Entry point
 
+// A folder in an environment variable that holds one (APPDATA, LOCALAPPDATA), as UTF-8, then
+// the app's name, into path: NULL if the variable isn't set or the path doesn't fit.
+static const char* files_folder(char* path, const wchar_t* variable, const char* name)
+{
+    const wchar_t* base = _wgetenv(variable);
+    if (base == NULL || base[0] == L'\0')
+    {
+        return NULL;
+    }
+    const int converted = WideCharToMultiByte(CP_UTF8, 0, base, -1, path, DESKTOP_PATH_SIZE, NULL, NULL);
+    if (converted <= 0)
+    {
+        return NULL;
+    }
+    const size_t length = strlen(path);
+    const int added = snprintf(path + length, DESKTOP_PATH_SIZE - length, "\\%s", name);
+    return added > 0 && (size_t)added < DESKTOP_PATH_SIZE - length ? path : NULL;
+}
+
+// The app's folders (desktop_files_init): <name>_resources\ beside the executable, whose path
+// is given as UTF-8 (as build.bat puts every app in one folder), data in the roaming APPDATA,
+// the cache in LOCALAPPDATA.
+static void files_init(const char* executable, const char* name)
+{
+    char resources[DESKTOP_PATH_SIZE];
+    char data[DESKTOP_PATH_SIZE];
+    char cache[DESKTOP_PATH_SIZE];
+    const char* resources_path = NULL;
+    const char* slash = strrchr(executable, '\\');
+    if (slash != NULL)
+    {
+        const int length = snprintf(resources, DESKTOP_PATH_SIZE, "%.*s\\%s_resources", (int)(slash - executable), executable, name);
+        resources_path = length > 0 && length < DESKTOP_PATH_SIZE ? resources : NULL;
+    }
+    desktop_files_init(resources_path, files_folder(data, L"APPDATA", name), files_folder(cache, L"LOCALAPPDATA", name));
+}
+
 int main(int argc, char* argv[])
 {
-    // The app's name, from its executable's path, as UTF-8 (argv[0] is in the ANSI code page).
+    // The app's name and folders, from its executable's path, as UTF-8 (argv[0] is in the ANSI
+    // code page).
     {
         WCHAR path[MAX_PATH];
         char path_utf8[MAX_PATH * 3];
@@ -897,6 +935,7 @@ int main(int argc, char* argv[])
         const int converted = length > 0 && length < MAX_PATH ? WideCharToMultiByte(CP_UTF8, 0, path, (int)length, path_utf8, (int)sizeof(path_utf8) - 1, NULL, NULL) : 0;
         path_utf8[converted > 0 ? converted : 0] = '\0';
         desktop_app_name(path_utf8, w.name, sizeof(w.name));
+        files_init(path_utf8, w.name);
     }
 
     // The app is a windowed program (build.bat links it so), as a console program's console

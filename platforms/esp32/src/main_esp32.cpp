@@ -226,6 +226,35 @@ const char* platform_clipboard_get(uint32_t* length)
     return NULL;
 }
 
+// A board has no file system yet.
+bool platform_file_open(platform_files_t where, const char* name, sr_allocator_t allocator, platform_file_t* file)
+{
+    assert(file != NULL);
+    SR_UNUSED(where);
+    SR_UNUSED(name);
+    file->data = NULL;
+    file->size = 0;
+    file->kind = 0;
+    file->allocator = allocator;
+    return false;
+}
+
+void platform_file_close(platform_file_t* file)
+{
+    assert(file != NULL);
+    file->data = NULL;
+    file->size = 0;
+}
+
+bool platform_file_write(platform_files_t where, const char* name, const void* data, uint32_t size)
+{
+    SR_UNUSED(where);
+    SR_UNUSED(name);
+    SR_UNUSED(data);
+    SR_UNUSED(size);
+    return false;
+}
+
 // The internal RAM the app's allocations leave free for ESP-IDF and the drivers, which allocate
 // some as they run: the full-screen 3D scene's blocks took all but 500 bytes without it. A
 // guess with margin; the scene ran as fast with it as without.

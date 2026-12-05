@@ -23,6 +23,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "platform.h"
+#include "platform_desktop.h"
 #include "sr_backbuffer.h"
 #include "noto_sans_mono_regular_8pt_7b.h"
 #include "noto_sans_mono_regular_13pt_7b.h"
@@ -1228,6 +1229,106 @@ static void scenes(sr_display_t* display, uint32_t setting, sr_backbuffer_t* bit
     }
 }
 
+// A file opened as written: its size and bytes, from as many blocks of the allocator as given
+// (1 for one read, 0 for one mapped), which closing frees.
+static void expect_file(const char* what, platform_files_t where, const char* name, const uint8_t* expected, uint32_t expected_size, int32_t expected_blocks)
+{
+    counted_t counted = { 0, 0 };
+    const sr_allocator_t c = { { &counted }, &counted_allocate, &counted_free, &counted_usage };
+    platform_file_t file;
+    const bool opened = platform_file_open(where, name, c, &file);
+    if (!opened || file.data == NULL || file.size != expected_size || memcmp(file.data, expected, expected_size) != 0 || counted.allocations != expected_blocks)
+    {
+        fprintf(stderr, "platform_file_open: %s opens wrongly (%u bytes, %d blocks)\n", what, (unsigned)file.size, (int)counted.allocations);
+        check.failed = true;
+    }
+    platform_file_close(&file);
+    if (file.data != NULL || file.size != 0 || counted.live != 0)
+    {
+        fprintf(stderr, "platform_file_close: %s closes wrongly (%d blocks not freed)\n", what, (int)counted.live);
+        check.failed = true;
+    }
+    platform_file_close(&file);
+}
+
+// A file that can't be opened: false, with no data, and nothing for closing to do.
+static void expect_no_file(const char* what, platform_files_t where, const char* name, sr_allocator_t a)
+{
+    platform_file_t file;
+    if (platform_file_open(where, name, a, &file) || file.data != NULL || file.size != 0)
+    {
+        fprintf(stderr, "platform_file_open opened %s\n", what);
+        check.failed = true;
+    }
+    platform_file_close(&file);
+}
+
+// platform_file_open, platform_file_close and platform_file_write
+// (platforms/desktop/platform_files.c), in folders beside the driver: <driver>.files/resources,
+// data and cache.
+static void file_checks(const char* driver, sr_allocator_t a)
+{
+    char folders[3][DESKTOP_PATH_SIZE];
+    const char* const kinds[3] = { "resources", "data", "cache" };
+    for (uint32_t i = 0; i < 3; ++i)
+    {
+        snprintf(folders[i], DESKTOP_PATH_SIZE, "%s.files/%s", driver, kinds[i]);
+    }
+    desktop_files_init(folders[0], folders[1], folders[2]);
+
+    // Large enough to be mapped, and not a whole number of pages.
+    std::vector<uint8_t> bytes(DESKTOP_FILE_MAP_MIN + 4099);
+    for (size_t i = 0; i < bytes.size(); ++i) { bytes[i] = (uint8_t)(i * 7 + (i >> 9)); }
+    const uint32_t large = (uint32_t)bytes.size();
+    if (platform_file_write(PLATFORM_FILES_RESOURCES, "written.bin", bytes.data(), 300))
+    {
+        fprintf(stderr, "platform_file_write wrote a resource\n");
+        check.failed = true;
+    }
+    expect_no_file("a missing resource", PLATFORM_FILES_RESOURCES, "missing.bin", a);
+    const platform_files_t writable[2] = { PLATFORM_FILES_DATA, PLATFORM_FILES_CACHE };
+    for (uint32_t i = 0; i < 2; ++i)
+    {
+        const platform_files_t where = writable[i];
+        // Read, in folders the first write makes; replaced by a mapped one, then a read one
+        // again; and an empty one.
+        if (!platform_file_write(where, "nested/folders/file.bin", bytes.data(), 300))
+        {
+            fprintf(stderr, "platform_file_write failed in %s\n", kinds[where]);
+            check.failed = true;
+        }
+        expect_file("a file in new folders", where, "nested/folders/file.bin", bytes.data(), 300, 1);
+        if (!platform_file_write(where, "nested/folders/file.bin", bytes.data(), large))
+        {
+            fprintf(stderr, "platform_file_write failed to write a large file in %s\n", kinds[where]);
+            check.failed = true;
+        }
+        expect_file("a large file", where, "nested/folders/file.bin", bytes.data(), large, 0);
+        if (!platform_file_write(where, "nested/folders/file.bin", bytes.data() + 100, 10))
+        {
+            fprintf(stderr, "platform_file_write failed to replace a file in %s\n", kinds[where]);
+            check.failed = true;
+        }
+        expect_file("a replaced file", where, "nested/folders/file.bin", bytes.data() + 100, 10, 1);
+        if (!platform_file_write(where, "empty.bin", NULL, 0))
+        {
+            fprintf(stderr, "platform_file_write failed to write an empty file in %s\n", kinds[where]);
+            check.failed = true;
+        }
+        expect_file("an empty file", where, "empty.bin", bytes.data(), 0, 0);
+        expect_no_file("a missing file", where, "never/written.bin", a);
+    }
+
+    // Without folders, nothing is opened or written.
+    desktop_files_init(NULL, NULL, NULL);
+    expect_no_file("a file without folders", PLATFORM_FILES_DATA, "empty.bin", a);
+    if (platform_file_write(PLATFORM_FILES_DATA, "empty.bin", NULL, 0))
+    {
+        fprintf(stderr, "platform_file_write wrote without folders\n");
+        check.failed = true;
+    }
+}
+
 int main(int argc, char** argv)
 {
     bool print_hashes = false;
@@ -1291,6 +1392,7 @@ int main(int argc, char** argv)
     library_checks();
     animator_checks();
     blend_checks();
+    file_checks(argv[0], a);
 
     // Every scene, at angles all the way round and pans near and far, in the app's scissor.
     static const int16_t app_scissor[4] = { 16, 16, 536 - 32, 240 - 32 };

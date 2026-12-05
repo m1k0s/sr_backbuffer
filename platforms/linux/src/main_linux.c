@@ -53,6 +53,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 #include "app.h"
 #include "platform.h"
 #include "platform_desktop.h"
@@ -1310,9 +1311,46 @@ static uint32_t desktop_scale(void)
     return scale;
 }
 
+// A folder by the XDG Base Directory rules into path: the variable's, if it is an absolute
+// path, or else fallback under $HOME; then the app's name. NULL if neither is set.
+static const char* xdg_folder(char* path, const char* variable, const char* fallback, const char* name)
+{
+    const char* base = getenv(variable);
+    const char* home = getenv("HOME");
+    int length = -1;
+    if (base != NULL && base[0] == '/')
+    {
+        length = snprintf(path, DESKTOP_PATH_SIZE, "%s/%s", base, name);
+    }
+    else if (home != NULL && home[0] == '/')
+    {
+        length = snprintf(path, DESKTOP_PATH_SIZE, "%s/%s/%s", home, fallback, name);
+    }
+    return length > 0 && length < DESKTOP_PATH_SIZE ? path : NULL;
+}
+
+// The app's folders (desktop_files_init): <executable>_resources/ beside the executable (as
+// build.sh puts every app in one folder), the rest by XDG.
+static void files_init(const char* name)
+{
+    char resources[DESKTOP_PATH_SIZE];
+    char data[DESKTOP_PATH_SIZE];
+    char cache[DESKTOP_PATH_SIZE];
+    const char* resources_path = NULL;
+    const ssize_t room = (ssize_t)(DESKTOP_PATH_SIZE - sizeof("_resources"));
+    const ssize_t length = readlink("/proc/self/exe", resources, (size_t)room);
+    if (length > 0 && length < room)
+    {
+        memcpy(resources + length, "_resources", sizeof("_resources"));
+        resources_path = resources;
+    }
+    desktop_files_init(resources_path, xdg_folder(data, "XDG_DATA_HOME", ".local/share", name), xdg_folder(cache, "XDG_CACHE_HOME", ".cache", name));
+}
+
 int main(int argc, char* argv[])
 {
     desktop_app_name(argv[0], x.name, sizeof(x.name));
+    files_init(x.name);
 
     // For the input method's UTF-8.
     setlocale(LC_CTYPE, "");

@@ -3,7 +3,8 @@
 #   platforms/linux/build.sh [debug|release] [app] [compiler flags...]
 # (release by default) makes platforms/linux/build/<configuration>/<app>. The app is a folder in
 # apps/, the test app (demo, whose executable is backbuffer) by default; it builds from its
-# own .c and .cpp files and those its sources.txt names. Flags after them (defines, say:
+# own .c and .cpp files and those its sources.txt names, and its resources/ folder, if it has
+# one, is copied to <app>_resources beside it. Flags after them (defines, say:
 # -DTEST_NUKLEAR=1 -DSR_PIXEL_XRGB8888) are added to CFLAGS, which can also be set in the
 # environment; anything else is an error. Needs a C and C++ compiler and the
 # X11 headers (libx11-dev, libxext-dev for MIT-SHM); with libxrender-dev the frame is scaled on
@@ -61,8 +62,8 @@ common="$optimise $pixel -DLINUX_XRENDER=$render -Wall -Wextra -Werror -I$repo/a
 # On one line, as each compile is a line of the job list below.
 common=$(echo $common)
 
-sources="$repo/platforms/posix/platform_posix.c $repo/platforms/desktop/platform_desktop.c $here/src/main_linux.c"
-for source in "$repo/apps/$app"/*.c "$repo/apps/$app"/*.cpp; do
+sources="$repo/platforms/posix/platform_posix.c $here/src/main_linux.c"
+for source in "$repo/platforms/desktop"/*.c "$repo/apps/$app"/*.c "$repo/apps/$app"/*.cpp; do
     [ -f "$source" ] && sources="$sources $source"
 done
 if [ -f "$repo/apps/$app/sources.txt" ]; then
@@ -80,4 +81,9 @@ jobs=$(nproc 2>/dev/null || echo 4)
     done
 } | tr '\n' '\0' | xargs -0 -P "$jobs" -I{} sh -c '{}'
 $cxx -o "$out/$executable" "$objects"/*.o $libs
+# The app's resources (PLATFORM_FILES_RESOURCES) beside it, named by it: every app is built here.
+rm -rf "$out/${executable}_resources"
+if [ -d "$repo/apps/$app/resources" ]; then
+    cp -R "$repo/apps/$app/resources" "$out/${executable}_resources"
+fi
 echo "built $out/$executable (RENDER: $([ $render = 1 ] && echo yes || echo no, install libxrender-dev))"

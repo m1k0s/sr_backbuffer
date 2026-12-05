@@ -1,8 +1,9 @@
 // The parts of platform.h that every POSIX desktop shares: the clock (platform_millis,
 // platform_micros, platform_micros64), the thread pool (platform_thread_count,
 // platform_run_parallel, platform_stack), a worker per CPU core after the first on pthreads,
-// started on first use, and the memory (platform_memory); and the default allocator
-// (desktop_allocator). The macOS and Linux apps and the check driver (tools/check) build it;
+// started on first use, and the memory (platform_memory); the default allocator
+// (desktop_allocator); and the file system calls platform_files.c makes (desktop_file_open
+// and the rest). The macOS and Linux apps and the check driver (tools/check) build it;
 // each provides the rest of platform.h.
 //
 // Each worker waits on start, takes job indices from next until none are left, then posts
@@ -10,10 +11,14 @@
 // writes before platform_run_parallel returns. macOS has no unnamed POSIX semaphores
 // (sem_init fails), so it uses dispatch semaphores.
 #include <assert.h>
+#include <errno.h>
 #include <inttypes.h>
 #include <pthread.h>
 #include <stdatomic.h>
+#include <stdio.h>
 #include <stdlib.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 #include "platform.h"
@@ -272,3 +277,38 @@ bool platform_memory(platform_memory_t* memory)
 }
 
 #endif
+
+FILE* desktop_file_open(const char* path, const char* mode)
+{
+    return fopen(path, mode);
+}
+
+// MAP_PRIVATE and read only: the pages stay clean, backed by the file. A file renamed over it
+// (platform_file_write) leaves the mapping on the old one.
+const void* desktop_file_map(FILE* file, uint32_t size)
+{
+    void* data = mmap(NULL, size, PROT_READ, MAP_PRIVATE, fileno(file), 0);
+    return data != MAP_FAILED ? data : NULL;
+}
+
+void desktop_file_unmap(const void* data, uint32_t size)
+{
+    munmap((void*)data, size);
+}
+
+// fsync, not macOS's F_FULLFSYNC, which flushes the whole drive's cache and takes far longer:
+// the rename after it is what keeps a file whole through a crash.
+void desktop_file_sync(FILE* file)
+{
+    fsync(fileno(file));
+}
+
+bool desktop_file_replace(const char* from, const char* to)
+{
+    return rename(from, to) == 0;
+}
+
+bool desktop_folder_make(const char* path)
+{
+    return mkdir(path, 0755) == 0 || errno == EEXIST;
+}

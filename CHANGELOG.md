@@ -10,6 +10,14 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- `platform_file_open`, `platform_file_close` and `platform_file_write` read and write whole
+  files, in one of three folders (`platform_files_t`): the app's read-only resources, from
+  `apps/<app>/resources/`; its data, kept and backed up; and its cache, which the system may
+  delete. An open file's bytes are read in place until it is closed: a platform maps a file
+  where it can, so it costs no heap and the system can drop its pages when memory is short,
+  and reads a small one into a block from the caller's allocator. A write replaces a file all
+  at once. The desktops map files of 64 KB and more, and put the folders where each system's
+  rules say; the boards have none yet. `hello_platform` counts its launches in a data file.
 - `platform_motion` reads a board's or phone's motion sensors: acceleration in g (pointing down
   at rest) and rotation rate in degrees a second, in fixed point along the backbuffer's axes as
   the display is turned, the mean of the samples since the last call with when the newest was

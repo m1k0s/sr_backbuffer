@@ -158,46 +158,73 @@
 			exceptions = (
 				F7C0A6000000000000000002 /* Exceptions for "apps/demo" folder in "backbuffer" target */,
 			);
+			explicitFolders = (
+				resources,
+			);
 			path = apps/demo;
 			sourceTree = "<group>";
 		};
 		F7C0A6000000000000000013 /* apps/hello_2d_world */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
+			explicitFolders = (
+				resources,
+			);
 			path = apps/hello_2d_world;
 			sourceTree = "<group>";
 		};
 		F7C0A6000000000000000068 /* apps/hello_platform */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
+			explicitFolders = (
+				resources,
+			);
 			path = apps/hello_platform;
 			sourceTree = "<group>";
 		};
 		F7C0A600000000000000001D /* apps/hello_3d_world */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
+			explicitFolders = (
+				resources,
+			);
 			path = apps/hello_3d_world;
 			sourceTree = "<group>";
 		};
 		F7C0A600000000000000002B /* apps/orbit_camera */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
+			explicitFolders = (
+				resources,
+			);
 			path = apps/orbit_camera;
 			sourceTree = "<group>";
 		};
 		F7C0A6000000000000000036 /* apps/animation_viewer */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
+			explicitFolders = (
+				resources,
+			);
 			path = apps/animation_viewer;
 			sourceTree = "<group>";
 		};
 		F7C0A6000000000000000047 /* apps/animated_crate */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
+			explicitFolders = (
+				resources,
+			);
 			path = apps/animated_crate;
 			sourceTree = "<group>";
 		};
 		F7C0A600000000000000005D /* apps/alien_march_3d */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
+			explicitFolders = (
+				resources,
+			);
 			path = apps/alien_march_3d;
 			sourceTree = "<group>";
 		};
 		F7C0A6000000000000000052 /* apps/alien_march */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
+			explicitFolders = (
+				resources,
+			);
 			path = apps/alien_march;
 			sourceTree = "<group>";
 		};

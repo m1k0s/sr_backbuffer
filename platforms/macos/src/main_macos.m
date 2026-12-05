@@ -828,12 +828,29 @@ static void create_menu(const char* name)
     NSApp.mainMenu = bar;
 }
 
+// The app's folders (desktop_files_init): resources/ in the bundle's Resources, and Application
+// Support and Caches each with a folder named by the bundle's identifier (or the app's name,
+// outside a bundle), which a sandbox puts in the app's container.
+static void files_init(void)
+{
+    NSBundle* bundle = NSBundle.mainBundle;
+    NSString* folder = bundle.bundleIdentifier != nil ? bundle.bundleIdentifier : @(app_name);
+    NSFileManager* manager = NSFileManager.defaultManager;
+    NSURL* data = [manager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
+    NSURL* cache = [manager URLsForDirectory:NSCachesDirectory inDomains:NSUserDomainMask].firstObject;
+    NSString* resources = bundle.resourcePath;
+    desktop_files_init(resources != nil ? [resources stringByAppendingPathComponent:@"resources"].fileSystemRepresentation : NULL,
+                       data != nil ? [data URLByAppendingPathComponent:folder isDirectory:YES].path.fileSystemRepresentation : NULL,
+                       cache != nil ? [cache URLByAppendingPathComponent:folder isDirectory:YES].path.fileSystemRepresentation : NULL);
+}
+
 int main(int argc, const char* argv[])
 {
     desktop_app_name(argv[0], app_name, sizeof(app_name));
 
     @autoreleasepool
     {
+        files_init();
         [NSApplication sharedApplication];
         app_delegate = [[AppDelegate alloc] init];
         NSApp.delegate = app_delegate;

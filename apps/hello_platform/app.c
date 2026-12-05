@@ -1,6 +1,7 @@
 // What a platform gives an app (platform.h) and tells it (app_event), the same on every
 // platform, shown as text: the last few events, the clock, the screen, the motion sensors, the
-// threads and memory once a second, and keys that call the platform. Build it with an app name after the
+// threads and memory once a second, a resource file and a count of launches kept in a data
+// file, and keys that call the platform. Build it with an app name after the
 // configuration, such as platforms/macos/run.sh release hello_platform (see AGENTS.md).
 //
 // R (or a board's first button) turns the display, C copies a line to the clipboard, V pastes
@@ -18,8 +19,11 @@ static sr_display_t* display;
 static const sr_font_t* font;
 static bool redraw;                 // Something shown has changed since the last frame drawn.
 
-// The platform's state, read about once a second.
-#define STATUS_LINES 9
+static sr_allocator_t allocator;    // The platform's default, for the files read.
+
+// The platform's state, read about once a second, but for the files' line, read once.
+#define STATUS_LINES 10
+#define STATUS_FILES 8
 #define LINE_SIZE 64
 static char status[STATUS_LINES][LINE_SIZE];
 static uint32_t status_millis;
@@ -153,7 +157,7 @@ static void refresh_status(void)
         snprintf(status[6], LINE_SIZE, "motion: no sensors");
         status[7][0] = '\0';
     }
-    snprintf(status[8], LINE_SIZE, "R rotate, C copy, V paste, Esc quit");
+    snprintf(status[9], LINE_SIZE, "R rotate, C copy, V paste, Esc quit");
     redraw = true;
 }
 
@@ -263,6 +267,45 @@ void app_configure(app_config_t* config)
     config->rotatable = true;
     // Its motion sensors, where it has them.
     config->motion_rate = 50;
+    allocator = config->allocator;
+}
+
+// The files' line: the first line of a resource, and how many times the app has started, which
+// it keeps as text in its data.
+static void read_files(void)
+{
+    // A file's bytes have no 0 after them: text is read up to its size.
+    char resource[24] = "none";
+    platform_file_t file;
+    if (platform_file_open(PLATFORM_FILES_RESOURCES, "hello.txt", allocator, &file))
+    {
+        const char* text = (const char*)file.data;
+        const char* newline = (const char*)memchr(text, '\n', file.size);
+        copy_printable(resource, sizeof(resource), text, newline != NULL ? (uint32_t)(newline - text) : file.size);
+        platform_file_close(&file);
+    }
+    // Closed before it is written again, as some platforms can't replace an open file.
+    uint32_t launches = 0;
+    if (platform_file_open(PLATFORM_FILES_DATA, "launches.txt", allocator, &file))
+    {
+        const char* text = (const char*)file.data;
+        for (uint32_t i = 0; i < file.size && text[i] >= '0' && text[i] <= '9'; ++i)
+        {
+            launches = launches * 10 + (uint32_t)(text[i] - '0');
+        }
+        platform_file_close(&file);
+    }
+    ++launches;
+    char count[12];
+    const int length = snprintf(count, sizeof(count), "%u", (unsigned)launches);
+    if (platform_file_write(PLATFORM_FILES_DATA, "launches.txt", count, (uint32_t)length))
+    {
+        snprintf(status[STATUS_FILES], LINE_SIZE, "files: launch %u, resource \"%s\"", (unsigned)launches, resource);
+    }
+    else
+    {
+        snprintf(status[STATUS_FILES], LINE_SIZE, "files: launch not saved, resource \"%s\"", resource);
+    }
 }
 
 void app_init(sr_display_t* app_display)
@@ -270,6 +313,7 @@ void app_init(sr_display_t* app_display)
     display = app_display;
     font = noto_sans_regular_8pt_7b();
     start_millis = platform_millis();
+    read_files();
     refresh_status();
 }
 

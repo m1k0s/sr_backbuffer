@@ -2,8 +2,9 @@
 // gives them on the POSIX desktops: the clock (platform_millis, platform_micros,
 // platform_micros64), on the performance counter, and the thread pool (platform_thread_count,
 // platform_run_parallel, platform_stack), a worker per logical processor after the first,
-// started on first use, and the memory (platform_memory); and the default allocator
-// (desktop_allocator). main_windows.c provides the rest of platform.h.
+// started on first use, and the memory (platform_memory); the default allocator
+// (desktop_allocator); and the file system calls platform_files.c makes (desktop_file_open
+// and the rest), on wide paths. main_windows.c provides the rest of platform.h.
 //
 // Each worker waits on start, takes job indices from next until none are left, then releases
 // done. The semaphores order the job's fields before the workers read them and the workers'
@@ -13,7 +14,9 @@
 #include <windows.h>
 #include <psapi.h>
 #include <assert.h>
+#include <io.h>
 #include <malloc.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include "platform.h"
 #include "platform_desktop.h"
@@ -200,4 +203,65 @@ bool platform_memory(platform_memory_t* memory)
     memory->resident = process_known ? process.WorkingSetSize : 0;
     memory->used = process_known ? process.PrivateUsage : 0;
     return true;
+}
+
+// A UTF-8 path as the wide one Windows' calls take, which reach every name (the narrow ones
+// reach only the ANSI code page's): false if it isn't UTF-8 or doesn't fit.
+static bool wide_path(const char* path, wchar_t* wide, int size)
+{
+    return MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, size) > 0;
+}
+
+FILE* desktop_file_open(const char* path, const char* mode)
+{
+    wchar_t wide[DESKTOP_PATH_SIZE];
+    wchar_t wide_mode[8];
+    if (!wide_path(path, wide, DESKTOP_PATH_SIZE) || !wide_path(mode, wide_mode, 8))
+    {
+        return NULL;
+    }
+    return _wfopen(wide, wide_mode);
+}
+
+// A read-only view of the file's mapping, which keeps the file open until it is unmapped: until
+// then the file can't be replaced (platform_file_write fails).
+const void* desktop_file_map(FILE* file, uint32_t size)
+{
+    const HANDLE handle = (HANDLE)_get_osfhandle(_fileno(file));
+    if (handle == INVALID_HANDLE_VALUE)
+    {
+        return NULL;
+    }
+    const HANDLE mapping = CreateFileMappingW(handle, NULL, PAGE_READONLY, 0, size, NULL);
+    if (mapping == NULL)
+    {
+        return NULL;
+    }
+    const void* data = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, size);
+    CloseHandle(mapping);
+    return data;
+}
+
+void desktop_file_unmap(const void* data, uint32_t size)
+{
+    SR_UNUSED(size);
+    UnmapViewOfFile(data);
+}
+
+void desktop_file_sync(FILE* file)
+{
+    _commit(_fileno(file));
+}
+
+bool desktop_file_replace(const char* from, const char* to)
+{
+    wchar_t wide_from[DESKTOP_PATH_SIZE];
+    wchar_t wide_to[DESKTOP_PATH_SIZE];
+    return wide_path(from, wide_from, DESKTOP_PATH_SIZE) && wide_path(to, wide_to, DESKTOP_PATH_SIZE) && MoveFileExW(wide_from, wide_to, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+}
+
+bool desktop_folder_make(const char* path)
+{
+    wchar_t wide[DESKTOP_PATH_SIZE];
+    return wide_path(path, wide, DESKTOP_PATH_SIZE) && (CreateDirectoryW(wide, NULL) != 0 || GetLastError() == ERROR_ALREADY_EXISTS);
 }

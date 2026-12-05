@@ -8,7 +8,9 @@ team and signing; the build scripts call `xcodebuild`.
   (`project.pbxproj`, repo-relative from the main group): everything in them is built or copied
   into the app unless excepted, so a file in them that isn't code (notes, `.xbm`, `.dox`,
   generated `docs/`) goes in that folder's exceptions, which are per target. Settings are the
-  project's; a target sets only its app's header path and bundle identifier.
+  project's; a target sets only its app's header path and bundle identifier. An app's group
+  lists `resources` in `explicitFolders`, which copies that folder whole, subfolders kept, to
+  `Contents/Resources/resources`.
 - The pixel format is the target's `SR_PIXEL` setting, which `build.sh` empties when its flags
   name another.
 - Launch the app with `open` (`run.sh` does): a process started from a shell isn't brought

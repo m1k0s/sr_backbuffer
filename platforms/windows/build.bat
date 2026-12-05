@@ -5,7 +5,8 @@ rem (release by default) makes platforms\windows\build\<configuration>\<app>.exe
 rem %BUILD_DIR%\<configuration>\<app>.exe if BUILD_DIR is set (a folder on a local disk when the
 rem repository is on a network or shared drive). The app is a folder in apps\, the test app
 rem (demo, whose executable is backbuffer.exe) by default; it builds from its own .c and .cpp
-rem files and those its sources.txt names. Flags after them (defines, say: -DTEST_NUKLEAR=1
+rem files and those its sources.txt names, and its resources\ folder, if it has one, is copied
+rem to <app>_resources beside it. Flags after them (defines, say: -DTEST_NUKLEAR=1
 rem -DSR_PIXEL_XRGB8888) are added to CFLAGS, which can also be set in the environment; anything
 rem else is an error. CC picks the compiler: clang-cl (the default) or cl, MSVC's own. Needs
 rem Visual Studio's C++ build tools (its Build Tools will do) with the Windows SDK and, for
@@ -80,7 +81,7 @@ del /q "!objects!\*.obj" 2>nul
 
 set "common=/nologo /utf-8 !optimise! !pixel! !warnings! /D_CRT_SECURE_NO_WARNINGS /I"!repo!\apps\!app!" !shared! /I"%here%\src" !CFLAGS!"
 set "sources="
-for %%s in ("!repo!\apps\!app!\*.c" "%repo%\platforms\desktop\platform_desktop.c" "%here%\src\*.c") do set "sources=!sources! "%%~s""
+for %%s in ("!repo!\apps\!app!\*.c" "%repo%\platforms\desktop\*.c" "%here%\src\*.c") do set "sources=!sources! "%%~s""
 set "cxx_sources="
 for %%s in ("!repo!\apps\!app!\*.cpp") do set "cxx_sources=!cxx_sources! "%%~s""
 if exist "!repo!\apps\!app!\sources.txt" for /f "usebackq eol=# delims=" %%f in ("!repo!\apps\!app!\sources.txt") do (
@@ -96,4 +97,7 @@ rem The icon (assets\backbuffer.rc), by the Windows SDK's resource compiler.
 rc /nologo /fo "!objects!\backbuffer.res" "%here%\assets\backbuffer.rc" || exit /b 1
 rem A windowed program that still starts at main() (see main_windows.c).
 %CC% /nologo /Fe"!out!\!executable!.exe" "!objects!\*.obj" "!objects!\backbuffer.res" user32.lib gdi32.lib dwmapi.lib /link /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup !link_flags! || exit /b 1
+rem The app's resources (PLATFORM_FILES_RESOURCES) beside it, named by it: every app is built here.
+if exist "!out!\!executable!_resources\" rmdir /s /q "!out!\!executable!_resources" || exit /b 1
+if exist "!repo!\apps\!app!\resources\" xcopy /e /i /q /y "!repo!\apps\!app!\resources" "!out!\!executable!_resources" >nul || exit /b 1
 echo built !out!\!executable!.exe (%CC%)
