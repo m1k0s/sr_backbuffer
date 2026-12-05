@@ -110,6 +110,14 @@ void test_3d_edge_cases(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
 // A hand-built animated mesh (tests_3d_animation.c): a column swaying, squashing and blended
 // from one clip into the other, with the angle.
 void test_3d_animation(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy);
+// Sprites (tests_3d_sprites.c): a forest of keyed trees on a floor around a cube, an explosion
+// animated by frame and labels at their own size, the camera circling with the angle; and a
+// sprite sheet in 2D over the top left corner. Comes in the same two halves as test_3d_scene,
+// the draw taking the pan again for the 2D; test_3d_sprites draws it whole, by sr_3d_draw_mesh and
+// sr_3d_draw_sprites, which a display queues.
+void test_3d_sprites(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, uint32_t frame, sr_fixed_t ox, sr_fixed_t oy);
+void test_3d_sprites_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, uint32_t frame, sr_fixed_t ox, sr_fixed_t oy, uint16_t band_count, sr_run_parallel_t run);
+void test_3d_sprites_draw(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t oy, sr_run_parallel_t run);
 // What test_motion shows: a ball, where it is, and the motion sensors' readings
 // (platform_motion_t's, along the backbuffer's axes).
 typedef struct

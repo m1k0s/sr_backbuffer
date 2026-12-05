@@ -830,6 +830,78 @@ static void perf_fills(sr_backbuffer_t* backbuffer)
     perf_fill_textured(backbuffer, "3d fill lit textured specular perspective", true, SR_3D_PERSPECTIVE_CORRECT);
 }
 
+// Sprites against the mesh they stand in for: a square of PERF_SPRITE_PIXELS a side, prepared
+// and drawn on this thread after a z-buffer clear, as a sprite at its image's size, as one
+// scaled up 2x from a quarter of the image, and as perf_fills' quad textured with the same
+// image (unlit, affine). The image has a key no pixel of it matches, so every pixel is drawn.
+#define PERF_SPRITE_PIXELS 128
+static sr_3d_sprite_t perf_sprite;
+static sr_sprite_sheet_t perf_sprite_sheet;
+static sr_3d_sprite_instance_t perf_sprite_instance;
+static const sr_fixed_t perf_sprite_z = SR_FLOAT_TO_FIXED(-2.2f);
+
+static void perf_op_sprite(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    SR_UNUSED(i);
+    sr_3d_z_buffer_clear(perf_z_buffer);
+    sr_3d_triangle_list_clear(perf_grid_triangles);
+    sr_3d_prepare_sprites(perf_grid_triangles, backbuffer, perf_z_buffer, &perf_grid_camera, &perf_sprite_instance, 1);
+    sr_3d_draw_triangle_list(perf_grid_triangles, backbuffer, .run = &sr_run_serial);
+}
+
+static void perf_sprites(sr_backbuffer_t* backbuffer)
+{
+    // perf_fills set up the quad and the camera.
+    if (perf_z_buffer == NULL || perf_quad_mesh.positions == NULL) { return; }
+    sr_backbuffer_t* image = sr_pixmap_create(PERF_SPRITE_PIXELS, PERF_SPRITE_PIXELS, NULL, backbuffer->allocator, backbuffer->allocator);
+    if (image == NULL) { return; }
+    for (int32_t y = 0; y < PERF_SPRITE_PIXELS; y += 8)
+    {
+        for (int32_t x = 0; x < PERF_SPRITE_PIXELS; x += 8)
+        {
+            sr_fill_rect(image, SR_CLIP_CHECKED_NONE, (int16_t)x, (int16_t)y, 8, 8, ((x ^ y) & 8) != 0 ? sr_pack_pixel(200, 160, 90) : sr_pack_pixel(60, 90, 140));
+        }
+    }
+    image->transparent = sr_pack_pixel(255, 0, 255);
+
+    // World units for PERF_SPRITE_PIXELS at the quad's distance.
+    const sr_fixed_t side = SR_FIXED_DIV(SR_FIXED_MUL(SR_INT32_TO_FIXED(PERF_SPRITE_PIXELS), -perf_sprite_z), SR_FIXED_MUL(perf_grid_camera.projection.y_scale, perf_grid_camera.half_height));
+    perf_sprite_instance.sprite = &perf_sprite;
+    perf_sprite_instance.position[2] = perf_sprite_z;
+    perf_sprite_instance.position[1] = -side / 2;
+    perf_sprite.sheet = &perf_sprite_sheet;
+    perf_sprite.anchor = SR_3D_SPRITE_BOTTOM;
+
+    memset(&perf_sprite_sheet, 0, sizeof(perf_sprite_sheet));
+    perf_sprite_sheet.image = image;
+    perf_sprite.size[0] = 0;
+    perf_sprite.size[1] = 0;
+    perf_run(backbuffer, "3d sprite", &perf_op_sprite, 1);
+
+    perf_sprite_sheet.w = PERF_SPRITE_PIXELS / 2;
+    perf_sprite_sheet.h = PERF_SPRITE_PIXELS / 2;
+    perf_sprite.size[0] = side;
+    perf_sprite.size[1] = side;
+    perf_run(backbuffer, "3d sprite scaled 2x", &perf_op_sprite, 1);
+
+    // The quad is 3 by 2 units.
+    sr_3d_material_t material = {
+        .alpha = SR_FIXED_1,
+        .diffuse_map = image,
+        .texture_blend = SR_3D_TEXTURE_REPLACE,
+        .shading = SR_3D_SHADE_SMOOTH,
+        .culling = SR_3D_CULL_BACK,
+        .perspective = SR_3D_PERSPECTIVE_AFFINE,
+    };
+    perf_quad_material = material;
+    sr_3d_placement_t place = { { 0, 0, perf_sprite_z }, { 0, 0, 0, 0 }, { side / 3, side / 2, SR_FIXED_1 } };
+    sr_3d_quaternion_rotation(&place.rotation, 0, 0, SR_FIXED_1, 0);
+    sr_3d_transform_from_placement(&perf_quad_model, &place);
+    perf_run(backbuffer, "3d sprite as a textured quad", &perf_op_fill, 1);
+
+    sr_backbuffer_destroy(image);
+}
+
 // Where a 3D scene's time goes (SR_3D_PROFILE builds): each stage of sr_3d_draw_mesh in
 // turn, the scene's z-buffer clear and 2D drawing included in every one, and the pixels
 // the depth stage passes. And what one frame of it draws (SR_3D_PROFILE_COUNTERS builds).
@@ -1577,6 +1649,7 @@ void test_perf(sr_display_t* display, sr_backbuffer_t* bitmap, sr_backbuffer_t* 
     perf_z_buffer_clear(backbuffer);
     perf_geometries(backbuffer);
     perf_fills(backbuffer);
+    perf_sprites(backbuffer);
     perf_3d_breakdown(backbuffer, "3d", &perf_op_3d);
     perf_run(backbuffer, "scene test_3d_scene", &perf_op_3d_scene, 1);
     perf_run(backbuffer, "scene test_3d_scene prepare", &perf_op_3d_scene_prepare, 1);

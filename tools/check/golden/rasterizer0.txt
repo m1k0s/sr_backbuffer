@@ -30,6 +30,10 @@ frame 3d_scene_bands1 0313187103682b66
 frame 3d_scene_bands3 0313187103682b66
 frame 3d_scene_bands8 0313187103682b66
 frame 3d_scene_prepass 0313187103682b66
+frame 3d_sprites ad67e328a8b15506
+frame 3d_sprites_bands1 ad67e328a8b15506
+frame 3d_sprites_bands3 ad67e328a8b15506
+frame 3d_sprites_bands8 ad67e328a8b15506
 scissors shapes d92f2f929ffe0d91
 scissors bitmap a47563f523059448
 scissors pixmap b96e5fd6fe60880f
@@ -62,6 +66,10 @@ scissors 3d_scene_bands1 015ed9c04e1eb570
 scissors 3d_scene_bands3 015ed9c04e1eb570
 scissors 3d_scene_bands8 015ed9c04e1eb570
 scissors 3d_scene_prepass 015ed9c04e1eb570
+scissors 3d_sprites 575669b08a8510a4
+scissors 3d_sprites_bands1 575669b08a8510a4
+scissors 3d_sprites_bands3 575669b08a8510a4
+scissors 3d_sprites_bands8 575669b08a8510a4
 banded32 shapes 773262609268ce20
 banded32 bitmap 5725e5fe74263fb2
 banded32 pixmap 2e43dc35d8f52e7d
@@ -88,6 +96,7 @@ banded32 nuklear_strokes b6b03769a7ae3de5
 banded32 nuklear_scissor 23b4b8400c86bc35
 banded32 3d_teapot_threads c63984efea9b6e5f
 banded32 3d_scene_threads 4fd834487109b73b
+banded32 3d_sprites 52a7b602cde7a05e
 banded7 shapes 772bc202a4391ffb
 banded7 bitmap 379592b9715f3143
 banded7 pixmap 43f615b7c981bb40
@@ -114,6 +123,7 @@ banded7 nuklear_strokes 2db6507ab7801b95
 banded7 nuklear_scissor 3bf5ca1a87814d95
 banded7 3d_teapot_threads 564f13d952cc39e7
 banded7 3d_scene_threads 26b587c8427d2187
+banded7 3d_sprites ad370a1292dc2c01
 resized shapes 395eb2ec81877035
 resized bitmap abacff3e57259e4d
 resized pixmap abacff3e57259e4d
@@ -146,6 +156,10 @@ resized 3d_scene_bands1 86a7d4519e691760
 resized 3d_scene_bands3 86a7d4519e691760
 resized 3d_scene_bands8 86a7d4519e691760
 resized 3d_scene_prepass 86a7d4519e691760
+resized 3d_sprites 31ce8087c267bb6d
+resized 3d_sprites_bands1 31ce8087c267bb6d
+resized 3d_sprites_bands3 31ce8087c267bb6d
+resized 3d_sprites_bands8 31ce8087c267bb6d
 resized_banded32 shapes 78ec1bb82246e263
 resized_banded32 bitmap 62eb240f89eccf75
 resized_banded32 pixmap 62eb240f89eccf75
@@ -172,4 +186,5 @@ resized_banded32 nuklear_strokes 64150f7f1b060a55
 resized_banded32 nuklear_scissor 731fa9f82b2b2765
 resized_banded32 3d_teapot_threads 4f683b8d90e65476
 resized_banded32 3d_scene_threads 1d89bc96bc7fd7b9
+resized_banded32 3d_sprites 25dcd61167303cba
 nuklear demo 59be172015e53911

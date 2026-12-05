@@ -16,6 +16,14 @@ to the pixels drawn is listed under Changed.
   that exists until the first write makes the data and cache folders. The resources report
   nothing the app may write, and the boards return false until they have files.
   `hello_platform` shows its data's file system.
+- Sprites. `sr_sprite_sheet_t` lays an image's frames out as a grid (by default the image is one
+  frame), and `sr_draw_sprite` draws a frame at its own size or scaled, flipped with
+  `SR_SPRITE_FLIP_X` and `SR_SPRITE_FLIP_Y`, keyed by a pixmap's transparent colour or in a
+  bitmap's colour. In `sr_3d.h`, `sr_3d_draw_sprites` and `sr_3d_prepare_sprites` draw billboards
+  from the same sheets: each instance of an `sr_3d_sprite_t` stands at a point in the world, faces
+  the camera at a size in world units or at its frame's own size, and is depth-tested with the
+  meshes, anchored at its centre or its bottom. Into a display's backbuffer they queue with the
+  meshes, in order. The test app's `test_3d_sprites` draws a forest, an explosion and labels.
 - `platform_file_open`, `platform_file_close` and `platform_file_write` read and write whole
   files, in one of three folders (`platform_files_t`): the app's read-only resources, from
   `apps/<app>/resources/`; its data, kept and backed up; and its cache, which the system may

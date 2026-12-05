@@ -68,6 +68,7 @@ typedef struct
     const char* name;
     void (*draw)(const frame_t* f);
     bool whole_frame_only;  // draws its 3D list more than once a frame, which a banded display can't
+    const char* same_as;    // a scene before it that must draw the same pixels, or NULL
 } scene_t;
 
 static const sr_font_t* (*const fonts[])(void) = { noto_sans_mono_regular_8pt_7b, noto_sans_mono_regular_13pt_7b, noto_serif_regular_7pt_7b, font8x8_basic, minogram_6x10, noto_sans_regular_8pt_7b, proggy_clean_8pt_7b, noto_sans_regular_13pt_7b, noto_serif_regular_12pt_7b };
@@ -104,39 +105,45 @@ static void draw_3d_scene_bands(const frame_t* f, uint16_t bands)
     test_3d_scene_draw(f->bb, bands == 1 ? &sr_run_serial : &platform_run_parallel);
 }
 
+static void draw_3d_sprites_bands(const frame_t* f, uint16_t bands)
+{
+    test_3d_sprites_prepare(f->bb, f->s, f->c, (uint32_t)f->degrees / 10u, f->ox, f->oy, bands, bands == 1 ? &sr_run_serial : &platform_run_parallel);
+    test_3d_sprites_draw(f->bb, f->ox, f->oy, bands == 1 ? &sr_run_serial : &platform_run_parallel);
+}
+
 static const scene_t scene_list[] =
 {
-    { "shapes", [](const frame_t* f) { test_shapes(f->bb, f->s, f->c, f->ox, f->oy); }, false },
-    { "bitmap", [](const frame_t* f) { test_bitmap(f->bb, f->s, f->c, f->ox, f->oy, f->bitmap); }, false },
-    { "pixmap", [](const frame_t* f) { test_pixmap(f->bb, f->s, f->c, f->ox, f->oy, f->pixmap); }, false },
-    { "text", draw_text, false },
-    { "tris", [](const frame_t* f) { test_tris(f->bb, f->s, f->c, f->ox, f->oy); }, false },
-    { "arcs", [](const frame_t* f) { test_arcs(f->bb, SR_INT32_TO_FIXED(f->degrees), f->ox, f->oy); }, false },
-    { "interpolation", [](const frame_t* f) { test_interpolation(f->bb, f->s, f->c, f->ox, f->oy, ((f->degrees / 15) & 1) != 0); }, false },
-    { "rect_multi_color", [](const frame_t* f) { test_rect_multi_color(f->bb, f->ox, f->oy); }, false },
-    { "lines", [](const frame_t* f) { test_lines(f->bb, f->s, f->c, f->ox, f->oy); }, false },
-    { "3d", [](const frame_t* f) { test_3d(f->bb, f->s, f->c, f->ox, f->oy); }, false },
-    { "3d_shading", [](const frame_t* f) { test_3d_shading(f->bb, f->s, f->c, f->ox, f->oy); }, false },
-    { "3d_materials", [](const frame_t* f) { test_3d_materials(f->bb, f->s, f->c, f->ox, f->oy); }, false },
-    { "image_scaling", [](const frame_t* f) { test_image_scaling(f->bb, f->ox, f->oy); }, false },
-    { "aa_lines", [](const frame_t* f) { test_aa_lines(f->bb, f->ox, f->oy); }, false },
-    { "scissor_overhang", [](const frame_t* f) { test_scissor_overhang(f->bb, f->ox, f->oy); }, false },
-    { "text_overhang", [](const frame_t* f) { test_text_overhang(f->bb, f->ox, f->oy); }, false },
-    { "large_gradients", [](const frame_t* f) { test_large_gradients(f->bb, f->ox, f->oy); }, false },
-    { "polygons", [](const frame_t* f) { test_polygons(f->bb, f->s, f->c, f->ox, f->oy); }, false },
-    { "edge_cases", [](const frame_t* f) { test_edge_cases(f->bb, f->s, f->c, f->ox, f->oy, f->pixmap); }, false },
-    { "3d_edge_cases", [](const frame_t* f) { test_3d_edge_cases(f->bb, f->s, f->c, f->ox, f->oy); }, false },
-    { "3d_animation", [](const frame_t* f) { test_3d_animation(f->bb, f->s, f->c, f->ox, f->oy); }, false },
-    { "motion", draw_motion, false },
-    { "nuklear_strokes", [](const frame_t* f) { test_nuklear_strokes(f->bb, f->ox, f->oy); }, false },
-    { "nuklear_scissor", [](const frame_t* f) { test_nuklear_scissor(f->bb, f->ox, f->oy); }, false },
+    { "shapes", [](const frame_t* f) { test_shapes(f->bb, f->s, f->c, f->ox, f->oy); }, false, NULL },
+    { "bitmap", [](const frame_t* f) { test_bitmap(f->bb, f->s, f->c, f->ox, f->oy, f->bitmap); }, false, NULL },
+    { "pixmap", [](const frame_t* f) { test_pixmap(f->bb, f->s, f->c, f->ox, f->oy, f->pixmap); }, false, NULL },
+    { "text", draw_text, false, NULL },
+    { "tris", [](const frame_t* f) { test_tris(f->bb, f->s, f->c, f->ox, f->oy); }, false, NULL },
+    { "arcs", [](const frame_t* f) { test_arcs(f->bb, SR_INT32_TO_FIXED(f->degrees), f->ox, f->oy); }, false, NULL },
+    { "interpolation", [](const frame_t* f) { test_interpolation(f->bb, f->s, f->c, f->ox, f->oy, ((f->degrees / 15) & 1) != 0); }, false, NULL },
+    { "rect_multi_color", [](const frame_t* f) { test_rect_multi_color(f->bb, f->ox, f->oy); }, false, NULL },
+    { "lines", [](const frame_t* f) { test_lines(f->bb, f->s, f->c, f->ox, f->oy); }, false, NULL },
+    { "3d", [](const frame_t* f) { test_3d(f->bb, f->s, f->c, f->ox, f->oy); }, false, NULL },
+    { "3d_shading", [](const frame_t* f) { test_3d_shading(f->bb, f->s, f->c, f->ox, f->oy); }, false, NULL },
+    { "3d_materials", [](const frame_t* f) { test_3d_materials(f->bb, f->s, f->c, f->ox, f->oy); }, false, NULL },
+    { "image_scaling", [](const frame_t* f) { test_image_scaling(f->bb, f->ox, f->oy); }, false, NULL },
+    { "aa_lines", [](const frame_t* f) { test_aa_lines(f->bb, f->ox, f->oy); }, false, NULL },
+    { "scissor_overhang", [](const frame_t* f) { test_scissor_overhang(f->bb, f->ox, f->oy); }, false, NULL },
+    { "text_overhang", [](const frame_t* f) { test_text_overhang(f->bb, f->ox, f->oy); }, false, NULL },
+    { "large_gradients", [](const frame_t* f) { test_large_gradients(f->bb, f->ox, f->oy); }, false, NULL },
+    { "polygons", [](const frame_t* f) { test_polygons(f->bb, f->s, f->c, f->ox, f->oy); }, false, NULL },
+    { "edge_cases", [](const frame_t* f) { test_edge_cases(f->bb, f->s, f->c, f->ox, f->oy, f->pixmap); }, false, NULL },
+    { "3d_edge_cases", [](const frame_t* f) { test_3d_edge_cases(f->bb, f->s, f->c, f->ox, f->oy); }, false, NULL },
+    { "3d_animation", [](const frame_t* f) { test_3d_animation(f->bb, f->s, f->c, f->ox, f->oy); }, false, NULL },
+    { "motion", draw_motion, false, NULL },
+    { "nuklear_strokes", [](const frame_t* f) { test_nuklear_strokes(f->bb, f->ox, f->oy); }, false, NULL },
+    { "nuklear_scissor", [](const frame_t* f) { test_nuklear_scissor(f->bb, f->ox, f->oy); }, false, NULL },
     // The teapot on threads, which splits its prepare (see sr_3d_prepare_meshes), at either size.
     { "3d_teapot_threads", [](const frame_t* f)
         {
             test_3d_teapot_prepare(f->bb, (uint32_t)f->degrees * 100u, NULL, ((f->degrees / 15) & 1) != 0, f->ox, f->oy, 2, &platform_run_parallel);
             test_3d_teapot_draw(f->bb, &platform_run_parallel);
-        }, false },
-    { "3d_scene_threads", [](const frame_t* f) { draw_3d_scene_bands(f, 2); }, false },
+        }, false, NULL },
+    { "3d_scene_threads", [](const frame_t* f) { draw_3d_scene_bands(f, 2); }, false, NULL },
     // Turned on top of its animation (as the app turns it by dragging): by the frame's angle
     // about the view's vertical.
     { "3d_teapot_turned", [](const frame_t* f)
@@ -144,16 +151,21 @@ static const scene_t scene_list[] =
             sr_3d_quaternion_t turn;
             sr_3d_quaternion_rotation(&turn, SR_INT32_TO_FIXED(f->degrees), 0, SR_FIXED_1, 0);
             test_3d_teapot(f->bb, (uint32_t)f->degrees * 100u, &turn, false, f->ox, f->oy);
-        }, true },
-    { "3d_scene", [](const frame_t* f) { test_3d_scene(f->bb, f->s, f->c, f->ox, f->oy); }, true },
-    // Must draw the same pixels as each other (checked below), whatever the golden hashes say.
-    { "3d_scene_bands1", [](const frame_t* f) { draw_3d_scene_bands(f, 1); }, true },
-    { "3d_scene_bands3", [](const frame_t* f) { draw_3d_scene_bands(f, 3); }, true },
-    { "3d_scene_bands8", [](const frame_t* f) { draw_3d_scene_bands(f, 8); }, true },
+        }, true, NULL },
+    { "3d_scene", [](const frame_t* f) { test_3d_scene(f->bb, f->s, f->c, f->ox, f->oy); }, true, NULL },
+    // Same_as: must draw the same pixels (checked below), whatever the golden hashes say.
+    { "3d_scene_bands1", [](const frame_t* f) { draw_3d_scene_bands(f, 1); }, true, NULL },
+    { "3d_scene_bands3", [](const frame_t* f) { draw_3d_scene_bands(f, 3); }, true, "3d_scene_bands1" },
+    { "3d_scene_bands8", [](const frame_t* f) { draw_3d_scene_bands(f, 8); }, true, "3d_scene_bands1" },
     // A depth pre-pass (SR_3D_COLOR_WRITE_OFF through sr_3d_draw_mesh's material) changes no pixel.
-    { "3d_scene_prepass", [](const frame_t* f) { test_3d_scene_meshes(f->bb, f->s, f->c, f->ox, f->oy, &sr_run_serial, false, true); }, true },
+    { "3d_scene_prepass", [](const frame_t* f) { test_3d_scene_meshes(f->bb, f->s, f->c, f->ox, f->oy, &sr_run_serial, false, true); }, true, "3d_scene_bands1" },
+    // Sprites queued by a display with the meshes, and through a list of 1, 3 and 8 bands.
+    { "3d_sprites", [](const frame_t* f) { test_3d_sprites(f->bb, f->s, f->c, (uint32_t)f->degrees / 10u, f->ox, f->oy); }, false, NULL },
+    { "3d_sprites_bands1", [](const frame_t* f) { draw_3d_sprites_bands(f, 1); }, true, "3d_sprites" },
+    { "3d_sprites_bands3", [](const frame_t* f) { draw_3d_sprites_bands(f, 3); }, true, "3d_sprites_bands1" },
+    { "3d_sprites_bands8", [](const frame_t* f) { draw_3d_sprites_bands(f, 8); }, true, "3d_sprites_bands1" },
 };
-enum { SCENE_COUNT = sizeof(scene_list) / sizeof(*scene_list), SCENE_BANDS1 = SCENE_COUNT - 4 };
+enum { SCENE_COUNT = sizeof(scene_list) / sizeof(*scene_list) };
 
 // The settings frames are drawn in, each a line of hashes per scene.
 static const char* const setting_names[] = { "frame", "scissors", "banded32", "banded7", "resized", "resized_banded32", "nuklear" };
@@ -1197,7 +1209,7 @@ static void scenes(sr_display_t* display, uint32_t setting, sr_backbuffer_t* bit
     sr_backbuffer_t* bb = display->backbuffer;
     frame_t f = { bb, bitmap, pixmap, degrees, 0, 0, ox, oy };
     sr_maths_trig(SR_INT32_TO_FIXED(degrees), &f.s, &f.c);
-    uint64_t bands_hash = 0;
+    uint64_t hashes[SCENE_COUNT] = {};
     for (uint32_t scene = 0; scene < SCENE_COUNT; ++scene)
     {
         if (banded && scene_list[scene].whole_frame_only)
@@ -1217,14 +1229,21 @@ static void scenes(sr_display_t* display, uint32_t setting, sr_backbuffer_t* bit
         // After present: a banded display draws its meshes as it replays the bands.
         add_counters(&check.counters[setting][scene]);
 #endif
-        if (scene == SCENE_BANDS1)
+        hashes[scene] = hash;
+        const char* same_as = scene_list[scene].same_as;
+        if (same_as != NULL)
         {
-            bands_hash = hash;
-        }
-        else if (scene > SCENE_BANDS1 && hash != bands_hash)
-        {
-            fprintf(stderr, "%s: %s at %d degrees, pan (%d, %d), differs from %s\n", setting_names[setting], scene_list[scene].name, (int)degrees, (int)SR_FIXED_TO_INT32(ox), (int)SR_FIXED_TO_INT32(oy), scene_list[SCENE_BANDS1].name);
-            check.failed = true;
+            uint32_t other = 0;
+            while (strcmp(scene_list[other].name, same_as) != 0)
+            {
+                ++other;
+            }
+            assert(other < scene);
+            if (hash != hashes[other])
+            {
+                fprintf(stderr, "%s: %s at %d degrees, pan (%d, %d), differs from %s\n", setting_names[setting], scene_list[scene].name, (int)degrees, (int)SR_FIXED_TO_INT32(ox), (int)SR_FIXED_TO_INT32(oy), same_as);
+                check.failed = true;
+            }
         }
     }
 }

@@ -41,11 +41,14 @@ extern "C" {
  *    the world. The camera (sr_3d_camera_t) has a perspective projection. Quaternions
  *    (sr_3d_quaternion_t) hold rotations to combine and blend, as for animation, and placements
  *    (sr_3d_placement_t) a position, rotation and scale to make a transform from.
+ *  - **Sprites** (sr_3d_sprite_t): billboards that face the camera, a frame of a sprite sheet each,
+ *    at a size in world units or at their image's own size, depth-tested with the meshes and
+ *    keyed by their image's transparent colour (sr_3d_draw_sprites(), sr_3d_prepare_sprites()).
  *  - **Depth:** a z-buffer of 1/z (sr_3d_z_buffer_t), cleared lazily. Or none, to draw meshes
  *    back to front and save its memory.
- *  - **Drawing:** sr_3d_clear() clears the backbuffer and the z-buffer, and sr_3d_draw_mesh()
- *    draws a mesh. Into a display's backbuffer both are deferred and batched with the meshes
- *    drawn after them, so they can be called before sr_display_wait(), which prepares the batch
+ *  - **Drawing:** sr_3d_clear() clears the backbuffer and the z-buffer, sr_3d_draw_mesh() draws a
+ *    mesh and sr_3d_draw_sprites() sprites. Into a display's backbuffer they are deferred and
+ *    batched with the meshes and sprites drawn after them, so they can be called before sr_display_wait(), which prepares the batch
  *    while the last frame is sent. Triangle lists split the work in two explicitly: prepare
  *    meshes while the backbuffer is busy and on several threads, then draw the triangles in
  *    bands of rows on several threads.
@@ -1146,6 +1149,85 @@ void sr_3d_draw_mesh_with_args(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_
 #define sr_3d_draw_mesh(backbuffer, z_buffer, camera, light, mesh, pose, ...) \
     sr_3d_draw_mesh_with_args(backbuffer, z_buffer, camera, light, mesh, pose, SR_ARGS(sr_3d_draw_mesh_args_t){ .model = __VA_ARGS__ })
 
+/// sr_3d_sprite_t::anchor: the sprite's centre is at its position, as M3G's.
+#define SR_3D_SPRITE_CENTER 0
+/// sr_3d_sprite_t::anchor: the middle of its bottom edge is at its position, for trees, characters
+/// and signs that stand on the ground.
+#define SR_3D_SPRITE_BOTTOM 1
+
+/**
+ *  A sprite: an image, or a frame of a sprite sheet, drawn at a point in the world as a rect
+ *  facing the screen, as M3G's Sprite3D. It is depth tested against meshes at that point's depth
+ *  and not lit. A pixmap's chroma key and a bitmap's clear bits aren't drawn, so it can be cut out.
+ *  @code
+ *  static const sr_3d_sprite_t tree = { .sheet = &tree_sheet,
+ *      .size = { SR_FLOAT_TO_FIXED(2.0f), SR_FLOAT_TO_FIXED(3.0f) }, .anchor = SR_3D_SPRITE_BOTTOM };
+ *  @endcode
+ */
+typedef struct
+{
+    const sr_sprite_sheet_t* sheet; ///< Its image or sprite sheet.
+    sr_fixed_t size[2];             ///< Its width and height in world units, scaled by perspective; or { 0, 0 } for unscaled: the frame's size in pixels at any distance, as for a label.
+    uint8_t anchor;                 ///< Which point of it is at its position: SR_3D_SPRITE_CENTER (0) or SR_3D_SPRITE_BOTTOM.
+    uint8_t compositing;            ///< SR_3D_DEPTH_TEST_OFF and SR_3D_DEPTH_WRITE_OFF flags, as sr_3d_material_t::compositing, or 0 to test and write depth. Drawn without a z-buffer, both are on.
+    sr_pixel_t color;               ///< The colour of a bitmap's set bits.
+} sr_3d_sprite_t;
+
+/**
+ *  A sprite placed in the world, for sr_3d_draw_sprites() and sr_3d_prepare_sprites().
+ */
+typedef struct
+{
+    const sr_3d_sprite_t* sprite;   ///< The sprite.
+    sr_fixed_t position[3];         ///< Where its anchor is, in world space.
+    uint16_t frame;                 ///< The frame of its sheet.
+    uint8_t flags;                  ///< SR_SPRITE_FLIP_X and SR_SPRITE_FLIP_Y, or 0.
+} sr_3d_sprite_instance_t;
+
+/**
+ *  sr_3d_draw_sprites()'s last argument and the optional ones after it, given by name. Those left
+ *  out are zero, which means their defaults.
+ */
+typedef struct
+{
+    uint32_t count;                 ///< How many sprites there are: sr_3d_draw_sprites()'s last positional argument.
+    sr_run_parallel_t run;          ///< The threads to draw them on: 0 for the backbuffer's (sr_backbuffer_t::run), or sr_run_serial for the calling thread alone.
+} sr_3d_draw_sprites_args_t;
+
+/**
+ *  Draws sprites as the camera sees them, in the order given, each depth tested at its
+ *  position's depth as its sprite's compositing says.
+ *  - A scaled sprite's width in pixels is its width in world units times the camera's
+ *    x_scale * half_width / -z, M3G's formula, and its height likewise. An unscaled sprite is
+ *    drawn at its frame's size, its corner on a whole pixel, so that its columns don't come and
+ *    go as it moves. Scaling picks the nearest pixel.
+ *  - A sprite whose position is nearer than the near plane, or whose rect misses the scissor, is
+ *    dropped. It isn't turned within the screen.
+ *  - Like sr_3d_draw_mesh(), into a display's backbuffer it defers the sprites with the meshes
+ *    drawn before and after it, in the order called, and prepares them at sr_display_wait().
+ *    The sprites are copied, but their sheets, images and the z-buffer must stay as they are
+ *    until the frame is presented. Its memory is sr_3d_draw_mesh()'s: if that can't grow, the
+ *    sprites are drawn as they are.
+ *  @param backbuffer   the target: a pixmap, or a display's backbuffer.
+ *  @param z_buffer     the z-buffer (sr_3d_z_buffer_t), the backbuffer's size, or NULL for none.
+ *  @param camera       the camera (sr_3d_camera_t), placed in the world by its transform.
+ *  @param sprites      the sprites and their positions, in the order to draw them.
+ *  @param args         how many sprites there are and the optional arguments
+ *                      (sr_3d_draw_sprites_args_t).
+ */
+void sr_3d_draw_sprites_with_args(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_sprite_instance_t* sprites, sr_3d_draw_sprites_args_t args);
+
+/**
+ *  Draws sprites: sr_3d_draw_sprites_with_args() with the count last, then any optional
+ *  arguments by name (sr_3d_draw_sprites_args_t).
+ *  @code
+ *  sr_3d_draw_sprites(backbuffer, z_buffer, &camera, sprites, count);
+ *  sr_3d_draw_sprites(backbuffer, z_buffer, &camera, sprites, count, .run = &sr_run_serial);
+ *  @endcode
+ */
+#define sr_3d_draw_sprites(backbuffer, z_buffer, camera, sprites, ...) \
+    sr_3d_draw_sprites_with_args(backbuffer, z_buffer, camera, sprites, SR_ARGS(sr_3d_draw_sprites_args_t){ .count = __VA_ARGS__ })
+
 /**
  *  Triangles ready to draw, for doing sr_3d_draw_mesh()'s work in two steps, as a GPU splits its
  *  pipeline:
@@ -1273,6 +1355,40 @@ void sr_3d_prepare_meshes_with_args(sr_3d_triangle_list_t* list, sr_backbuffer_t
  */
 #define sr_3d_prepare_meshes(list, backbuffer, z_buffer, camera, light, instances, ...) \
     sr_3d_prepare_meshes_with_args(list, backbuffer, z_buffer, camera, light, instances, SR_ARGS(sr_3d_prepare_meshes_args_t){ .count = __VA_ARGS__ })
+
+/**
+ *  sr_3d_prepare_sprites()'s last argument and the optional ones after it, given by name. Those
+ *  left out are zero, which means their defaults.
+ */
+typedef struct
+{
+    uint32_t count;                 ///< How many sprites there are: sr_3d_prepare_sprites()'s last positional argument.
+} sr_3d_prepare_sprites_args_t;
+
+/**
+ *  Prepares sprites as sr_3d_draw_sprites() would draw them, into one segment of the list, in the
+ *  order given: each as two triangles covering its rect, drawn after what the list holds already.
+ *  The sheets, their images and the z-buffer must stay as they are until the list is drawn.
+ *  @param list         the list to add to.
+ *  @param backbuffer   the target: only its scissor and allocator are used here.
+ *  @param z_buffer     the z-buffer (sr_3d_z_buffer_t) the sprites will be depth tested against,
+ *                      or NULL for none.
+ *  @param camera       the camera (sr_3d_camera_t), placed in the world by its transform.
+ *  @param sprites      the sprites and their positions, in the order to draw them.
+ *  @param args         how many sprites there are and the optional arguments
+ *                      (sr_3d_prepare_sprites_args_t).
+ */
+void sr_3d_prepare_sprites_with_args(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_sprite_instance_t* sprites, sr_3d_prepare_sprites_args_t args);
+
+/**
+ *  Prepares sprites: sr_3d_prepare_sprites_with_args() with the count last, then any optional
+ *  arguments by name (sr_3d_prepare_sprites_args_t).
+ *  @code
+ *  sr_3d_prepare_sprites(list, backbuffer, z_buffer, &camera, sprites, count);
+ *  @endcode
+ */
+#define sr_3d_prepare_sprites(list, backbuffer, z_buffer, camera, sprites, ...) \
+    sr_3d_prepare_sprites_with_args(list, backbuffer, z_buffer, camera, sprites, SR_ARGS(sr_3d_prepare_sprites_args_t){ .count = __VA_ARGS__ })
 
 /**
  *  sr_3d_draw_triangle_list()'s last argument and the optional ones after it, given by name. Those
@@ -2524,6 +2640,173 @@ static const sr_interpolate_scanline_t sr_3d_interpolate_scanlines[1 + SR_3D_PER
         { &sr_3d_interpolate_scanline_z, &sr_3d_interpolate_scanline_z_no_test, &sr_3d_interpolate_scanline_z_no_write, &sr_3d_interpolate_scanline_z_no_depth },
     },
 #endif
+};
+
+// A sprite's frame and depth, for its scanline function.
+typedef struct
+{
+    sr_3d_z_buffer_t* z_buffer;         // Or NULL, for none.
+    const uint8_t* buffer;              // Its image's pixels.
+    int32_t pitch;                      // Its image's pitch: bytes from a row to the next, or bits for an MSB bitmap.
+    int16_t x0;                         // The frame in the image, inclusive: samples are kept inside it.
+    int16_t y0;
+    int16_t x1;
+    int16_t y1;
+    sr_pixel_t color;                   // A pixmap's chroma key, or the colour of a bitmap's set bits.
+    sr_3d_depth_t depth;                // The sprite's depth, at every pixel.
+} sr_3d_sprite_context_t;
+
+// What a sprite's image is, for its scanline function: a pixmap, or a bitmap with the first
+// pixel of each byte in its lowest or highest bit.
+#define SR_3D_SPRITE_PIXMAP 0
+#define SR_3D_SPRITE_BITMAP_LSB 1
+#define SR_3D_SPRITE_BITMAP_MSB 2
+#define SR_3D_SPRITE_FORMATS 3
+
+// Draws count pixels of a sprite's span, sampling the image row at row (an MSB bitmap's: the
+// image, and the row's first bit row_bit) from U on, depth testing and writing as test and write
+// say. The loop of sr_backbuffer.h's image scanlines and blits, which can't take a depth test: a
+// pixmap's chroma key and a bitmap's clear bits aren't drawn.
+static SR_ALWAYS_INLINE void sr_3d_sprite_pixels(sr_pixel_t* color_buffer, sr_3d_depth_t* depth_buffer, int32_t count, const uint8_t* row, uint32_t row_bit, sr_fixed_t u, sr_fixed_t u_step, sr_pixel_t color, sr_3d_depth_t depth, uint32_t format, bool test, bool write)
+{
+    for (int32_t i = 0; i < count; ++i, u += u_step)
+    {
+        const int32_t texel = SR_FIXED_TO_INT32(u);
+        sr_pixel_t pixel = color;
+        if (format == SR_3D_SPRITE_PIXMAP)
+        {
+            pixel = ((const sr_pixel_t*)row)[texel];
+            if (pixel == color) { continue; }
+        }
+        else if (format == SR_3D_SPRITE_BITMAP_LSB)
+        {
+            if (((row[texel >> 3] >> (texel & 7)) & 1u) == 0) { continue; }
+        }
+        else
+        {
+            const uint32_t bit = row_bit + (uint32_t)texel;
+            if ((((uint32_t)row[bit >> 3] << (bit & 7)) & 0x80u) == 0) { continue; }
+        }
+        if (test && depth < depth_buffer[i]) { continue; }
+        if (write) { depth_buffer[i] = depth; }
+        color_buffer[i] = pixel;
+    }
+}
+
+// Draws a span of a sprite (whose vertices are x, y, u, v): its frame sampled along a row, U
+// kept inside the frame whatever rounding did to it (as sr_backbuffer.h's image scanlines keep
+// it), depth tested and written in runs of z-buffer segments as
+// sr_3d_interpolate_scanline_material does.
+static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_scanline_sprite(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data, uint32_t format, bool test, bool write)
+{
+    assert(backbuffer != NULL);
+    assert(x >= backbuffer->scissor_x0 && x + width <= backbuffer->scissor_x1 + 1);
+    assert(y >= backbuffer->scissor_y0 && y <= backbuffer->scissor_y1);
+    assert(width > 0);
+    assert(n == 2);
+    SR_UNUSED(n);
+    const sr_3d_sprite_context_t* context = (const sr_3d_sprite_context_t*)data.ptr;
+    assert(context != NULL);
+#if SR_3D_PROFILE_COUNTERS
+    ++sr_3d_profile_counters.spans;
+    sr_3d_profile_counters.pixels += (uint32_t)width;
+    sr_3d_profile_counters.textured += (uint32_t)width;
+    if (!test) { sr_3d_profile_counters.untested += (uint32_t)width; }
+#endif
+
+    int32_t v = SR_FIXED_TO_INT32(a[1]);
+    if (v < context->y0) { v = context->y0; } else if (v > context->y1) { v = context->y1; }
+    sr_fixed_t u = a[0];
+    sr_fixed_t u_step = a_step[0];
+    const int64_t u_min = SR_INT32_TO_FIXED(context->x0);
+    const int64_t u_max = (int64_t)SR_INT32_TO_FIXED(context->x1 + 1) - 1;
+    int64_t first = u;
+    int64_t last = first + (int64_t)(width - 1) * u_step;
+    if (first < u_min || first > u_max || last < u_min || last > u_max)
+    {
+        if (first < u_min) { first = u_min; } else if (first > u_max) { first = u_max; }
+        if (last < u_min) { last = u_min; } else if (last > u_max) { last = u_max; }
+        u = (sr_fixed_t)first;
+        u_step = width > 1 ? (sr_fixed_t)((last - first) / (width - 1)) : 0;
+    }
+    const uint8_t* row = context->buffer;
+    uint32_t row_bit = 0;
+    if (format == SR_3D_SPRITE_BITMAP_MSB) { row_bit = (uint32_t)context->pitch * (uint32_t)v; }
+    else { row += context->pitch * v; }
+    const sr_pixel_t color = context->color;
+    const sr_3d_depth_t depth = context->depth;
+
+    sr_pixel_t* color_buffer = (sr_pixel_t*)(sr_backbuffer_row(backbuffer, y) + sizeof(sr_pixel_t) * (size_t)x);
+    if (!test && !write)
+    {
+        // As in sr_3d_interpolate_scanline_material, the depth pointer is never used.
+        sr_3d_sprite_pixels(color_buffer, (sr_3d_depth_t*)color_buffer, width, row, row_bit, u, u_step, color, depth, format, false, false);
+        return;
+    }
+
+    sr_3d_z_buffer_t* z_buffer = context->z_buffer;
+    assert(z_buffer != NULL);
+    sr_3d_depth_t* depth_buffer = z_buffer->depth + (size_t)z_buffer->width * (size_t)y + (size_t)x;
+    const int32_t x1 = x + width;
+    const uint32_t cleared = z_buffer->cleared[y];
+    const uint32_t touched = sr_3d_z_buffer_segments(z_buffer, x, x1);
+    const uint32_t untouched = touched & ~cleared;
+    if (write)
+    {
+        if (untouched != 0) { sr_3d_z_buffer_clear_segments(z_buffer, y, untouched); }
+        sr_3d_sprite_pixels(color_buffer, depth_buffer, width, row, row_bit, u, u_step, color, depth, format, test, true);
+    }
+    else if (untouched == 0)
+    {
+        sr_3d_sprite_pixels(color_buffer, depth_buffer, width, row, row_bit, u, u_step, color, depth, format, true, false);
+    }
+    else if (untouched == touched)
+    {
+        // Nothing in front: every pixel passes.
+        sr_3d_sprite_pixels(color_buffer, depth_buffer, width, row, row_bit, u, u_step, color, depth, format, false, false);
+    }
+    else
+    {
+        // In runs of segments that have, or haven't, been cleared, tested or not.
+        const int32_t shift = z_buffer->segment_shift;
+        int32_t from = x;
+        while (from < x1)
+        {
+            const bool in_cleared = ((cleared >> (from >> shift)) & 1u) != 0;
+            int32_t end = from;
+            do
+            {
+                end = ((end >> shift) + 1) << shift;
+            } while (end < x1 && (((cleared >> (end >> shift)) & 1u) != 0) == in_cleared);
+            if (end > x1) { end = x1; }
+            const int32_t skip = from - x;
+            sr_3d_sprite_pixels(color_buffer + skip, depth_buffer + skip, end - from, row, row_bit, u + skip * u_step, u_step, color, depth, format, in_cleared, false);
+            from = end;
+        }
+    }
+}
+
+#define SR_3D_SPRITE_SCANLINE(name, format, test, write) \
+    static void name(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data) { sr_3d_interpolate_scanline_sprite(backbuffer, x, y, width, n, a, a_step, data, format, test, write); }
+SR_3D_SPRITE_SCANLINE(sr_3d_interpolate_scanline_sprite_pixmap, SR_3D_SPRITE_PIXMAP, true, true)
+SR_3D_SPRITE_SCANLINE(sr_3d_interpolate_scanline_sprite_pixmap_no_test, SR_3D_SPRITE_PIXMAP, false, true)
+SR_3D_SPRITE_SCANLINE(sr_3d_interpolate_scanline_sprite_pixmap_no_write, SR_3D_SPRITE_PIXMAP, true, false)
+SR_3D_SPRITE_SCANLINE(sr_3d_interpolate_scanline_sprite_pixmap_no_depth, SR_3D_SPRITE_PIXMAP, false, false)
+SR_3D_SPRITE_SCANLINE(sr_3d_interpolate_scanline_sprite_lsb, SR_3D_SPRITE_BITMAP_LSB, true, true)
+SR_3D_SPRITE_SCANLINE(sr_3d_interpolate_scanline_sprite_lsb_no_test, SR_3D_SPRITE_BITMAP_LSB, false, true)
+SR_3D_SPRITE_SCANLINE(sr_3d_interpolate_scanline_sprite_lsb_no_write, SR_3D_SPRITE_BITMAP_LSB, true, false)
+SR_3D_SPRITE_SCANLINE(sr_3d_interpolate_scanline_sprite_lsb_no_depth, SR_3D_SPRITE_BITMAP_LSB, false, false)
+SR_3D_SPRITE_SCANLINE(sr_3d_interpolate_scanline_sprite_msb, SR_3D_SPRITE_BITMAP_MSB, true, true)
+SR_3D_SPRITE_SCANLINE(sr_3d_interpolate_scanline_sprite_msb_no_test, SR_3D_SPRITE_BITMAP_MSB, false, true)
+SR_3D_SPRITE_SCANLINE(sr_3d_interpolate_scanline_sprite_msb_no_write, SR_3D_SPRITE_BITMAP_MSB, true, false)
+SR_3D_SPRITE_SCANLINE(sr_3d_interpolate_scanline_sprite_msb_no_depth, SR_3D_SPRITE_BITMAP_MSB, false, false)
+#undef SR_3D_SPRITE_SCANLINE
+
+// The sprite scanline functions by [format][depth_mode], as sr_3d_interpolate_scanlines.
+static const sr_interpolate_scanline_t sr_3d_sprite_scanlines[SR_3D_SPRITE_FORMATS][4] = {
+    { &sr_3d_interpolate_scanline_sprite_pixmap, &sr_3d_interpolate_scanline_sprite_pixmap_no_test, &sr_3d_interpolate_scanline_sprite_pixmap_no_write, &sr_3d_interpolate_scanline_sprite_pixmap_no_depth },
+    { &sr_3d_interpolate_scanline_sprite_lsb, &sr_3d_interpolate_scanline_sprite_lsb_no_test, &sr_3d_interpolate_scanline_sprite_lsb_no_write, &sr_3d_interpolate_scanline_sprite_lsb_no_depth },
+    { &sr_3d_interpolate_scanline_sprite_msb, &sr_3d_interpolate_scanline_sprite_msb_no_test, &sr_3d_interpolate_scanline_sprite_msb_no_write, &sr_3d_interpolate_scanline_sprite_msb_no_depth },
 };
 
 #if SR_3D_PROFILE_COUNTERS
@@ -3818,13 +4101,22 @@ static SR_NOINLINE void sr_3d_flat_color(sr_fixed_t* color, sr_fixed_t* normal, 
     sr_3d_shade_vertex(color, lighting, normal, &mesh->colors[v->color * SR_3D_COLOR_SIZE], 0, false);
 }
 
-// The meshes sr_3d_draw_mesh has deferred into a display's backbuffer (sr_backbuffer_defer), to
-// prepare together in one sr_3d_prepare_meshes run: consecutive calls with the same backbuffer,
-// z-buffer, camera, light, scissor and threads, led or not by an sr_3d_clear with that z-buffer
-// and scissor. A call that differs in any of them draws those queued first. sr_display_wait
-// prepares them (sr_deferred_mode_prepare); meshes queued after that are prepared as they are
-// drawn. Like the scratch, it is shared by every call, its instances allocated through the first
-// backbuffer's allocator, grown and kept.
+// A run of what is queued: meshes, prepared together in one sr_3d_prepare_meshes run, or the
+// sprites of one or more sr_3d_draw_sprites calls, in one segment.
+typedef struct
+{
+    bool sprites;                       // Sprites, or meshes.
+    uint32_t first;                     // Its first in the queue's sprites or instances.
+    uint32_t count;
+} sr_3d_draw_mesh_group_t;
+
+// The meshes sr_3d_draw_mesh and the sprites sr_3d_draw_sprites have deferred into a display's
+// backbuffer (sr_backbuffer_defer), in groups drawn in the order called: consecutive calls with
+// the same backbuffer, z-buffer, camera, light (for meshes), scissor and threads, led or not by
+// an sr_3d_clear with that z-buffer and scissor. A call that differs in any of them draws those
+// queued first. sr_display_wait prepares them (sr_deferred_mode_prepare); those queued after that
+// are prepared as they are drawn. Like the scratch, it is shared by every call, its arrays
+// allocated through the first backbuffer's allocator, grown and kept.
 typedef struct
 {
     sr_backbuffer_t* backbuffer;        // The backbuffer they are deferred into, or NULL if none are.
@@ -3835,13 +4127,19 @@ typedef struct
     int16_t scissor_y1;
     bool clear;                         // Led by sr_3d_clear: drawing them clears the backbuffer within the scissor to clear_color, and the z-buffer, first.
     sr_pixel_t clear_color;
-    sr_3d_camera_t camera;              // The camera, light and threads, once a mesh is queued.
-    sr_3d_light_t light;
+    sr_3d_camera_t camera;              // The camera and threads, once anything is queued.
     sr_run_parallel_t run;
-    sr_3d_mesh_instance_t* instances;
+    sr_3d_light_t light;                // The light, once a mesh is queued.
+    sr_3d_mesh_instance_t* instances;   // The meshes queued.
     uint32_t count;
     size_t capacity;                    // In bytes.
-    uint32_t prepared_count;            // How many of the instances are prepared into sr_3d_draw_mesh_list, in its segments from prepared_first_segment to before prepared_end_segment. While any are, they hold the list as a recorded batch does (sr_3d_draw_mesh_pending).
+    sr_3d_sprite_instance_t* sprites;   // The sprites queued.
+    uint32_t sprite_count;
+    size_t sprite_capacity;             // In bytes.
+    sr_3d_draw_mesh_group_t* groups;    // What is queued, in order.
+    uint32_t group_count;
+    size_t group_capacity;              // In bytes.
+    uint32_t prepared_groups;           // How many of the groups are prepared into sr_3d_draw_mesh_list, in its segments from prepared_first_segment to before prepared_end_segment. While any are, they hold the list as a recorded batch does (sr_3d_draw_mesh_pending).
     uint32_t prepared_first_segment;
     uint32_t prepared_end_segment;
     sr_allocator_t allocator;
@@ -4005,7 +4303,11 @@ struct sr_3d_triangle_list_t
 // for each, then the triangles' vertices (3 * vertex_size sr_fixed_t each).
 typedef struct
 {
-    sr_3d_interpolation_context_t context;
+    union
+    {
+        sr_3d_interpolation_context_t mesh;
+        sr_3d_sprite_context_t sprite;
+    } context;                          // What its scanline function is given: a submesh's or a sprite's.
     sr_interpolate_scanline_t interpolate_scanline;
     sr_interpolate_scanline_t flat_scanline;    // For a smooth material that can, the flat one, which a triangle whose colour gradients are all 0 is drawn with; otherwise NULL.
     uint32_t triangles;
@@ -4538,7 +4840,7 @@ typedef struct
     const sr_3d_triangle_list_t* list;
     sr_3d_triangle_list_segment_t* segment;
     sr_backbuffer_t* backbuffer;
-    sr_3d_interpolation_context_t* context;
+    const void* context;            // What the scanline function is given: an sr_3d_interpolation_context_t, or a sprite's sr_3d_sprite_context_t.
     sr_interpolate_scanline_t interpolate_scanline;
     size_t batch_offset;
     uint16_t checked;
@@ -5793,7 +6095,7 @@ static SR_ALWAYS_INLINE bool sr_3d_emit(const sr_3d_geometry_t* geometry, const 
             uint8_t* room = sr_3d_triangle_list_reserve(list, segment, SR_3D_TRIANGLE_LIST_ALIGN(sizeof(sr_3d_triangle_list_batch_t)));
             if (room == NULL) { return false; }
             sr_3d_triangle_list_batch_t* batch = (sr_3d_triangle_list_batch_t*)room;
-            batch->context = context;
+            batch->context.mesh = context;
             batch->interpolate_scanline = interpolate_scanline;
             batch->flat_scanline = flat_scanline;
             batch->triangles = 0;
@@ -6007,6 +6309,213 @@ static void sr_3d_draw_mesh_to(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_
 #endif
 }
 
+// A sprite placed on the screen: its rect's corners, as x, y, u and v, top left, top right,
+// bottom right then bottom left; what its scanline function is given; and the rows it can reach.
+typedef struct
+{
+    sr_fixed_t corners[4][4];
+    sr_3d_sprite_context_t context;
+    sr_interpolate_scanline_t interpolate_scanline;
+    uint16_t checked;
+    int16_t first_row;                  // The rows of the scissor it can reach.
+    int16_t last_row;
+} sr_3d_sprite_placed_t;
+
+// Places a sprite (see sr_3d_draw_sprites()), given the camera's view and its scales
+// (sr_3d_camera_view, sr_3d_camera_scale_x, sr_3d_camera_scale_y). Returns false if it is dropped:
+// nearer than the near plane, too big or small to draw, or off the scissor.
+static bool sr_3d_sprite_place(sr_3d_sprite_placed_t* placed, const sr_3d_sprite_instance_t* instance, const sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_transform_t* view, sr_fixed_t scale_x, sr_fixed_t scale_y)
+{
+    const sr_3d_sprite_t* sprite = instance->sprite;
+    assert(sprite != NULL && sprite->sheet != NULL && sprite->sheet->image != NULL);
+    const sr_backbuffer_t* image = sprite->sheet->image;
+    int16_t frame_x;
+    int16_t frame_y;
+    int16_t frame_w;
+    int16_t frame_h;
+    sr_sprite_sheet_frame(sprite->sheet, instance->frame, &frame_x, &frame_y, &frame_w, &frame_h);
+    if (frame_w <= 0 || frame_h <= 0) { return false; }
+
+    sr_fixed_t position[3];
+    sr_3d_transform_point(position, view, instance->position);
+    if (position[2] > -camera->projection.near) { return false; }
+    sr_fixed_t projected[3];
+    sr_3d_camera_project_point(projected, camera, scale_x, scale_y, position);
+    const sr_fixed_t one_over_z = projected[2];
+
+    // Its size in pixels: in world units times scale / -z, by the scaled 1/z.
+    int64_t w = SR_INT32_TO_FIXED(frame_w);
+    int64_t h = SR_INT32_TO_FIXED(frame_h);
+    const bool scaled = sprite->size[0] != 0 || sprite->size[1] != 0;
+    if (scaled)
+    {
+        const int32_t shift = SR_FIXED_SHIFT + SR_3D_ONE_OVER_Z_SHIFT;
+        w = ((((int64_t)sprite->size[0] * scale_x) >> SR_FIXED_SHIFT) * one_over_z) >> shift;
+        h = ((((int64_t)sprite->size[1] * scale_y) >> SR_FIXED_SHIFT) * one_over_z) >> shift;
+    }
+    // Within the guard band, its corners fit sr_fixed_t, as the projected position does.
+    if (w <= 0 || h <= 0 || w > SR_3D_GUARD_BAND || h > SR_3D_GUARD_BAND) { return false; }
+    sr_fixed_t left = projected[0] - (sr_fixed_t)(w / 2);
+    sr_fixed_t top = projected[1] - (sr_fixed_t)(sprite->anchor == SR_3D_SPRITE_BOTTOM ? h : h / 2);
+    if (!scaled)
+    {
+        // On a whole pixel, so that its columns don't come and go as it moves.
+        left = (left + SR_FIXED_HALF) & ~SR_FIXED_FRAC_MASK;
+        top = (top + SR_FIXED_HALF) & ~SR_FIXED_FRAC_MASK;
+    }
+    const sr_fixed_t right = left + (sr_fixed_t)w;
+    const sr_fixed_t bottom = top + (sr_fixed_t)h;
+
+    // The columns and rows it can reach (it covers those from ceil(left) to before ceil(right)),
+    // against the scissor.
+    const int32_t first_column = SR_FIXED_TO_INT32(left);
+    const int32_t last_column = SR_FIXED_TO_INT32(right);
+    int32_t first_row = SR_FIXED_TO_INT32(top);
+    int32_t last_row = SR_FIXED_TO_INT32(bottom);
+    if (last_column < backbuffer->scissor_x0 || first_column > backbuffer->scissor_x1 || last_row < backbuffer->scissor_y0 || first_row > backbuffer->scissor_y1) { return false; }
+    placed->checked = (uint16_t)((first_column >= backbuffer->scissor_x0 ? SR_CLIP_CHECKED_LEFT : 0) | (last_column <= backbuffer->scissor_x1 ? SR_CLIP_CHECKED_RIGHT : 0) |
+        (first_row >= backbuffer->scissor_y0 ? SR_CLIP_CHECKED_TOP : 0) | (last_row <= backbuffer->scissor_y1 ? SR_CLIP_CHECKED_BOTTOM : 0));
+    if (first_row < backbuffer->scissor_y0) { first_row = backbuffer->scissor_y0; }
+    if (last_row > backbuffer->scissor_y1) { last_row = backbuffer->scissor_y1; }
+    placed->first_row = (int16_t)first_row;
+    placed->last_row = (int16_t)last_row;
+
+    // Texels a pixel, sampled at pixel centres as sr_draw_image samples them: from half a pixel's
+    // worth in from the near edge, which a flip makes the far one. A sprite so narrow that this
+    // doesn't fit is less than a pixel across.
+    const int64_t du = ((int64_t)SR_INT32_TO_FIXED(frame_w) << SR_FIXED_SHIFT) / w;
+    const int64_t dv = ((int64_t)SR_INT32_TO_FIXED(frame_h) << SR_FIXED_SHIFT) / h;
+    if (du > SR_3D_GUARD_BAND || dv > SR_3D_GUARD_BAND) { return false; }
+    const sr_fixed_t half_u = (sr_fixed_t)(du / 2);
+    const sr_fixed_t half_v = (sr_fixed_t)(dv / 2);
+    sr_fixed_t u0 = SR_INT32_TO_FIXED(frame_x) + half_u;
+    sr_fixed_t u1 = SR_INT32_TO_FIXED(frame_x + frame_w) + half_u;
+    sr_fixed_t v0 = SR_INT32_TO_FIXED(frame_y) + half_v;
+    sr_fixed_t v1 = SR_INT32_TO_FIXED(frame_y + frame_h) + half_v;
+    if ((instance->flags & SR_SPRITE_FLIP_X) != 0)
+    {
+        u0 = SR_INT32_TO_FIXED(frame_x + frame_w) - half_u;
+        u1 = SR_INT32_TO_FIXED(frame_x) - half_u;
+    }
+    if ((instance->flags & SR_SPRITE_FLIP_Y) != 0)
+    {
+        v0 = SR_INT32_TO_FIXED(frame_y + frame_h) - half_v;
+        v1 = SR_INT32_TO_FIXED(frame_y) - half_v;
+    }
+    const sr_fixed_t corners[4][4] = { { left, top, u0, v0 }, { right, top, u1, v0 }, { right, bottom, u1, v1 }, { left, bottom, u0, v1 } };
+    memcpy(placed->corners, corners, sizeof(corners));
+
+    const bool pixmap = (image->type & sr_backbuffer_type_pixmap) != 0;
+    const uint32_t format = pixmap ? SR_3D_SPRITE_PIXMAP : (image->type & sr_backbuffer_type_bitmap_msb) != 0 ? SR_3D_SPRITE_BITMAP_MSB : SR_3D_SPRITE_BITMAP_LSB;
+    const uint32_t depth_mode = z_buffer == NULL ? (SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF) : (sprite->compositing & (SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF));
+    sr_3d_sprite_context_t* context = &placed->context;
+    memset(context, 0, sizeof(*context));
+    context->z_buffer = z_buffer;
+    context->buffer = image->buffer;
+    context->pitch = image->pitch;
+    context->x0 = frame_x;
+    context->y0 = frame_y;
+    context->x1 = (int16_t)(frame_x + frame_w - 1);
+    context->y1 = (int16_t)(frame_y + frame_h - 1);
+    context->color = pixmap ? image->transparent : sprite->color;
+    context->depth = sr_3d_depth_from_one_over_z(one_over_z);
+    placed->interpolate_scanline = sr_3d_sprite_scanlines[format][depth_mode];
+    return true;
+}
+
+// Draws a placed sprite's two triangles, or with a list adds them to a segment in a batch of
+// their own.
+static void sr_3d_emit_sprite(const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, const sr_3d_sprite_placed_t* placed)
+{
+    size_t batch_offset = 0;
+    const uint32_t vertex_size = 4;
+    if (list != NULL)
+    {
+        uint8_t* room = sr_3d_triangle_list_reserve(list, segment, SR_3D_TRIANGLE_LIST_ALIGN(sizeof(sr_3d_triangle_list_batch_t)));
+        if (room == NULL) { return; }
+        sr_3d_triangle_list_batch_t* batch = (sr_3d_triangle_list_batch_t*)room;
+        batch->context.sprite = placed->context;
+        batch->interpolate_scanline = placed->interpolate_scanline;
+        batch->flat_scanline = NULL;
+        batch->triangles = 0;
+        batch->checked = placed->checked;
+        batch->vertex_size = (uint16_t)vertex_size;
+        batch_offset = segment->size;
+        segment->size += SR_3D_TRIANGLE_LIST_ALIGN(sizeof(sr_3d_triangle_list_batch_t));
+    }
+    const sr_3d_emit_t emit = { list, segment, backbuffer, &placed->context, placed->interpolate_scanline, batch_offset, placed->checked, (uint16_t)vertex_size, false, 0, false };
+    sr_3d_emit_triangle(&emit, placed->corners[0], placed->corners[1], placed->corners[2]);
+    sr_3d_emit_triangle(&emit, placed->corners[0], placed->corners[2], placed->corners[3]);
+    if (list != NULL)
+    {
+        // A batch with no triangles is dropped; otherwise the next one starts aligned.
+        const sr_3d_triangle_list_batch_t* batch = (const sr_3d_triangle_list_batch_t*)(segment->data + batch_offset);
+        segment->size = batch->triangles == 0 ? batch_offset : SR_3D_TRIANGLE_LIST_ALIGN(segment->size);
+    }
+}
+
+// Draws sprites (list NULL), or adds them to a segment of a list, in order.
+static void sr_3d_emit_sprites(const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_sprite_instance_t* sprites, uint32_t count)
+{
+    sr_3d_transform_t view;
+    sr_3d_camera_view(&view, camera);
+    const sr_fixed_t scale_x = sr_3d_camera_scale_x(camera);
+    const sr_fixed_t scale_y = sr_3d_camera_scale_y(camera);
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        sr_3d_sprite_placed_t placed;
+        if (sr_3d_sprite_place(&placed, &sprites[i], backbuffer, z_buffer, camera, &view, scale_x, scale_y))
+        {
+            sr_3d_emit_sprite(list, segment, backbuffer, &placed);
+        }
+    }
+}
+
+// sr_3d_draw_sprites into a backbuffer that records, without a list: what it records for each
+// sprite.
+typedef struct
+{
+    sr_3d_z_buffer_t* z_buffer;
+    sr_3d_camera_t camera;
+    sr_3d_sprite_instance_t sprite;
+    uint32_t version;                   // The recording's, which only grows, so that the bands it reaches are drawn every frame.
+} sr_3d_draw_sprite_recorded_t;
+
+// Draws a recorded sprite in a band (an sr_draw_callback_t).
+static void sr_3d_draw_sprite_recorded(sr_backbuffer_t* backbuffer, const void* data)
+{
+    const sr_3d_draw_sprite_recorded_t* recorded = (const sr_3d_draw_sprite_recorded_t*)data;
+    sr_3d_emit_sprites(NULL, NULL, backbuffer, recorded->z_buffer, &recorded->camera, &recorded->sprite, 1);
+}
+
+// Draws sprites without sr_3d_draw_mesh_list: at once, or into a backbuffer that records, each
+// recorded and placed again in each band its rows reach.
+static void sr_3d_draw_sprites_as_is(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_sprite_instance_t* sprites, uint32_t count)
+{
+    if (!sr_backbuffer_is_recording(backbuffer))
+    {
+        sr_3d_emit_sprites(NULL, NULL, backbuffer, z_buffer, camera, sprites, count);
+        return;
+    }
+    if (sr_scissor_is_empty(backbuffer)) { return; }
+    sr_3d_transform_t view;
+    sr_3d_camera_view(&view, camera);
+    const sr_fixed_t scale_x = sr_3d_camera_scale_x(camera);
+    const sr_fixed_t scale_y = sr_3d_camera_scale_y(camera);
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        sr_3d_sprite_placed_t placed;
+        if (!sr_3d_sprite_place(&placed, &sprites[i], backbuffer, z_buffer, camera, &view, scale_x, scale_y)) { continue; }
+        sr_3d_draw_sprite_recorded_t recorded;
+        memset(&recorded, 0, sizeof(recorded));
+        recorded.z_buffer = z_buffer;
+        memcpy(&recorded.camera, camera, sizeof(*camera));
+        memcpy(&recorded.sprite, &sprites[i], sizeof(sprites[i]));
+        recorded.version = backbuffer->version;
+        sr_draw_callback(backbuffer, placed.first_row, placed.last_row, &sr_3d_draw_sprite_recorded, &recorded, sizeof(recorded));
+    }
+}
+
 // sr_3d_draw_mesh into a backbuffer that records: what it records.
 typedef struct
 {
@@ -6067,15 +6576,15 @@ static void sr_3d_draw_mesh_prepared(sr_backbuffer_t* backbuffer, const void* da
 // sr_3d_draw_mesh_to draws, which draw each mesh as it is.
 #define SR_3D_DRAW_MESH_LISTS (!(SR_3D_DEBUG_STRIPS || SR_3D_DEBUG_VERTICES || SR_3D_DEBUG_CLIP))
 
-// Prepares meshes into sr_3d_draw_mesh_list on run's threads (or the calling one, run NULL), in
-// one sr_3d_prepare_meshes run, after what it holds: from segment *first_segment on. Returns
-// false, having prepared nothing, if the list has no room for them.
-static bool sr_3d_draw_mesh_add(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_instance_t* instances, uint32_t count, sr_run_parallel_t run, uint32_t* first_segment)
+// sr_3d_draw_mesh_list, ready to add to for drawing into the backbuffer on run's threads (or the
+// calling one, run NULL): made, or emptied if nothing still to be drawn holds it. NULL if it
+// can't be made, or holds what another banded display of another size has still to draw.
+static sr_3d_triangle_list_t* sr_3d_draw_mesh_list_ready(sr_backbuffer_t* backbuffer, sr_run_parallel_t run)
 {
     if (sr_3d_draw_mesh_list == NULL)
     {
         sr_3d_draw_mesh_list = sr_3d_triangle_list_create(backbuffer->allocator, 1);
-        if (sr_3d_draw_mesh_list == NULL) { return false; }
+        if (sr_3d_draw_mesh_list == NULL) { return NULL; }
         sr_3d_draw_mesh_list->draw_mesh = true;
     }
     sr_3d_triangle_list_t* list = sr_3d_draw_mesh_list;
@@ -6088,7 +6597,17 @@ static bool sr_3d_draw_mesh_add(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z
     // The list is banded over the rows of the backbuffer it was started with. Another banded
     // display's of another size, while this one's are still to be drawn, records its meshes
     // as they are.
-    if (list->segment_count > 0 && (list->band_rows != (int16_t)backbuffer->height || list->region_rows != (int16_t)sr_backbuffer_band_rows(backbuffer))) { return false; }
+    if (list->segment_count > 0 && (list->band_rows != (int16_t)backbuffer->height || list->region_rows != (int16_t)sr_backbuffer_band_rows(backbuffer))) { return NULL; }
+    return list;
+}
+
+// Prepares meshes into sr_3d_draw_mesh_list on run's threads (or the calling one, run NULL), in
+// one sr_3d_prepare_meshes run, after what it holds: from segment *first_segment on. Returns
+// false, having prepared nothing, if the list has no room for them.
+static bool sr_3d_draw_mesh_add(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_instance_t* instances, uint32_t count, sr_run_parallel_t run, uint32_t* first_segment)
+{
+    sr_3d_triangle_list_t* list = sr_3d_draw_mesh_list_ready(backbuffer, run);
+    if (list == NULL) { return false; }
     // A segment for each instance, which a big mesh on threads splits into parts, each a segment
     // of its own.
     *first_segment = list->segment_count;
@@ -6175,6 +6694,20 @@ static bool sr_3d_draw_mesh_prepare(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_
     return true;
 }
 
+// Prepares sprites into a segment of sr_3d_draw_mesh_list of their own, after what it holds:
+// segment *first_segment. Returns false, having prepared nothing, if the list has no room for
+// them.
+static bool sr_3d_draw_sprites_add(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_sprite_instance_t* sprites, uint32_t count, sr_run_parallel_t run, uint32_t* first_segment)
+{
+    sr_3d_triangle_list_t* list = sr_3d_draw_mesh_list_ready(backbuffer, run);
+    if (list == NULL) { return false; }
+    *first_segment = list->segment_count;
+    sr_3d_triangle_list_segment_t* segment = sr_3d_triangle_list_add_segments(list, backbuffer, 1);
+    if (segment == NULL) { return false; }
+    sr_3d_emit_sprites(list, segment, backbuffer, z_buffer, camera, sprites, count);
+    return true;
+}
+
 // Draws a mesh as it is, without sr_3d_draw_mesh_list: at once, or into a backbuffer that
 // records, recorded and transformed again in each band its bounding box reaches.
 static void sr_3d_draw_mesh_as_is(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material)
@@ -6183,7 +6716,7 @@ static void sr_3d_draw_mesh_as_is(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t*
     {
         sr_3d_draw_mesh_recorded_t recorded;
         recorded.z_buffer = z_buffer;
-        recorded.camera = *camera;
+        memcpy(&recorded.camera, camera, sizeof(*camera));
         recorded.light = *light;
         recorded.mesh = mesh;
         recorded.material = material;
@@ -6220,9 +6753,20 @@ static void sr_3d_draw_mesh_swap_scissor(sr_backbuffer_t* backbuffer, sr_3d_draw
     queue->scissor_y1 = y1;
 }
 
+// Prepares a group of what is queued into sr_3d_draw_mesh_list (sr_3d_draw_mesh_add or
+// sr_3d_draw_sprites_add), from segment *first_segment on.
+static bool sr_3d_draw_mesh_add_group(sr_backbuffer_t* backbuffer, const sr_3d_draw_mesh_queue_t* queue, const sr_3d_draw_mesh_group_t* group, uint32_t* first_segment)
+{
+    if (group->sprites)
+    {
+        return sr_3d_draw_sprites_add(backbuffer, queue->z_buffer, &queue->camera, &queue->sprites[group->first], group->count, queue->run, first_segment);
+    }
+    return sr_3d_draw_mesh_add(backbuffer, queue->z_buffer, &queue->camera, &queue->light, &queue->instances[group->first], group->count, queue->run, first_segment);
+}
+
 // Draws what is deferred into sr_3d_draw_mesh_queue's backbuffer, with the scissor it was drawn
-// with: the clear leading it, then the meshes, those prepared already and then the rest. Or
-// forgets it, or prepares the meshes and keeps them. The backbuffer calls it (an
+// with: the clear leading it, then the groups, those prepared already and then the rest, in
+// order. Or forgets it, or prepares the groups and keeps them. The backbuffer calls it (an
 // sr_deferred_draw_t), having forgotten it to draw or discard, as does sr_3d_draw_mesh_queued
 // when they must be drawn sooner.
 static void sr_3d_draw_mesh_deferred(sr_backbuffer_t* backbuffer, sr_deferred_mode_t mode)
@@ -6231,36 +6775,46 @@ static void sr_3d_draw_mesh_deferred(sr_backbuffer_t* backbuffer, sr_deferred_mo
     assert(backbuffer == queue->backbuffer);
     if (mode == sr_deferred_mode_prepare)
     {
-        // Once: meshes queued after it are prepared as they are drawn.
-        if (SR_3D_DRAW_MESH_LISTS && queue->prepared_count == 0 && queue->count > 0)
+        // Once: groups queued after it are prepared as they are drawn. In order, as far as the
+        // list has room.
+        if (SR_3D_DRAW_MESH_LISTS && queue->prepared_groups == 0 && queue->group_count > 0)
         {
             sr_3d_draw_mesh_swap_scissor(backbuffer, queue);
-            uint32_t first_segment;
-            if (sr_3d_draw_mesh_add(backbuffer, queue->z_buffer, &queue->camera, &queue->light, queue->instances, queue->count, queue->run, &first_segment))
+            uint32_t prepared = 0;
+            for (uint32_t g = 0; g < queue->group_count; ++g)
             {
-                queue->prepared_count = queue->count;
-                queue->prepared_first_segment = first_segment;
-                queue->prepared_end_segment = sr_3d_draw_mesh_list->segment_count;
-                // Kept until they are drawn or discarded.
-                ++sr_3d_draw_mesh_pending;
+                uint32_t first_segment;
+                if (!sr_3d_draw_mesh_add_group(backbuffer, queue, &queue->groups[g], &first_segment)) { break; }
+                if (prepared++ == 0)
+                {
+                    queue->prepared_first_segment = first_segment;
+                    // Kept until they are drawn or discarded, which also keeps the next group's
+                    // add from emptying the list.
+                    ++sr_3d_draw_mesh_pending;
+                }
             }
+            queue->prepared_groups = prepared;
+            if (prepared > 0) { queue->prepared_end_segment = sr_3d_draw_mesh_list->segment_count; }
             sr_3d_draw_mesh_swap_scissor(backbuffer, queue);
         }
         return;
     }
 
-    const uint32_t count = queue->count;
-    const uint32_t prepared_count = queue->prepared_count;
+    // The arrays stay as they are while they are drawn: nothing is queued meanwhile.
+    const uint32_t group_count = queue->group_count;
+    const uint32_t prepared_groups = queue->prepared_groups;
     const bool clear = queue->clear;
     queue->backbuffer = NULL;
     queue->count = 0;
-    queue->prepared_count = 0;
+    queue->sprite_count = 0;
+    queue->group_count = 0;
+    queue->prepared_groups = 0;
     queue->clear = false;
     if (mode == sr_deferred_mode_draw)
     {
         sr_3d_draw_mesh_swap_scissor(backbuffer, queue);
         // The clear goes with the first segments drawn, whose bands each clear their own rows,
-        // or before the meshes drawn as they are. The z-buffer's clear is lazy, so it can go
+        // or before the groups drawn as they are. The z-buffer's clear is lazy, so it can go
         // first.
         const sr_pixel_t* clear_color = NULL;
         if (clear)
@@ -6268,38 +6822,41 @@ static void sr_3d_draw_mesh_deferred(sr_backbuffer_t* backbuffer, sr_deferred_mo
             clear_color = &queue->clear_color;
             if (queue->z_buffer != NULL) { sr_3d_z_buffer_clear(queue->z_buffer); }
         }
-        if (prepared_count > 0)
+        if (prepared_groups > 0)
         {
             sr_3d_draw_mesh_segments(backbuffer, queue->prepared_first_segment, queue->prepared_end_segment, queue->run, clear_color);
             clear_color = NULL;
         }
-        if (count > prepared_count)
+        for (uint32_t g = prepared_groups; g < group_count; ++g)
         {
-            const sr_3d_mesh_instance_t* rest = &queue->instances[prepared_count];
-            const uint32_t rest_count = count - prepared_count;
+            const sr_3d_draw_mesh_group_t* group = &queue->groups[g];
             uint32_t first_segment;
-            if (SR_3D_DRAW_MESH_LISTS && sr_3d_draw_mesh_add(backbuffer, queue->z_buffer, &queue->camera, &queue->light, rest, rest_count, queue->run, &first_segment))
+            if (SR_3D_DRAW_MESH_LISTS && sr_3d_draw_mesh_add_group(backbuffer, queue, group, &first_segment))
             {
                 sr_3d_draw_mesh_segments(backbuffer, first_segment, sr_3d_draw_mesh_list->segment_count, queue->run, clear_color);
                 clear_color = NULL;
+                continue;
             }
-            else
+            if (clear_color != NULL) { sr_clear(backbuffer, *clear_color); }
+            clear_color = NULL;
+            if (group->sprites)
             {
-                if (clear_color != NULL) { sr_clear(backbuffer, *clear_color); }
-                clear_color = NULL;
-                for (uint32_t i = 0; i < rest_count; ++i)
-                {
-                    sr_3d_draw_mesh_as_is(backbuffer, queue->z_buffer, &queue->camera, &queue->light, rest[i].mesh, &rest[i].pose, &rest[i].model, rest[i].material);
-                }
+                sr_3d_draw_sprites_as_is(backbuffer, queue->z_buffer, &queue->camera, &queue->sprites[group->first], group->count);
+                continue;
+            }
+            for (uint32_t i = group->first; i < group->first + group->count; ++i)
+            {
+                const sr_3d_mesh_instance_t* instance = &queue->instances[i];
+                sr_3d_draw_mesh_as_is(backbuffer, queue->z_buffer, &queue->camera, &queue->light, instance->mesh, &instance->pose, &instance->model, instance->material);
             }
         }
-        // No meshes.
+        // Nothing queued.
         if (clear_color != NULL) { sr_clear(backbuffer, *clear_color); }
         sr_3d_draw_mesh_swap_scissor(backbuffer, queue);
     }
-    // The meshes prepared let go of the list, which empties unless a recording still has some
-    // of it to draw.
-    if (prepared_count > 0 && --sr_3d_draw_mesh_pending == 0) { sr_3d_triangle_list_clear(sr_3d_draw_mesh_list); }
+    // The groups prepared let go of the list, which empties unless a recording still has some of
+    // it to draw.
+    if (prepared_groups > 0 && --sr_3d_draw_mesh_pending == 0) { sr_3d_triangle_list_clear(sr_3d_draw_mesh_list); }
 }
 
 // Draws what is deferred, or with discard forgets it, before the backbuffer would.
@@ -6317,7 +6874,7 @@ static void sr_3d_draw_mesh_queued(bool discard)
 static bool sr_3d_draw_mesh_start(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer)
 {
     sr_3d_draw_mesh_queue_t* queue = &sr_3d_draw_mesh_queue;
-    assert(queue->backbuffer == NULL && queue->count == 0);
+    assert(queue->backbuffer == NULL && queue->group_count == 0);
     if (!sr_backbuffer_defer(backbuffer, &sr_3d_draw_mesh_deferred)) { return false; }
     queue->backbuffer = backbuffer;
     queue->z_buffer = z_buffer;
@@ -6329,46 +6886,85 @@ static bool sr_3d_draw_mesh_start(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t*
     return true;
 }
 
-// Defers a mesh into a display's backbuffer, in sr_3d_draw_mesh_queue, drawing what is queued
-// first if it was drawn differently. Returns false if it can't, into a backbuffer that isn't a
-// display's or with no room for it, having drawn what was queued: draw it at once.
+// Grows one of the queue's arrays to hold count more items of size bytes after used of them, as
+// sr_3d_triangle_list_grow does: NULL, keeping the array, if it can't.
+static void* sr_3d_draw_mesh_queue_grow(void* items, size_t* capacity, size_t size, uint32_t used, uint32_t count)
+{
+    size_t total;
+    size_t needed;
+    if (!sr_3d_size_add(used, count, &total) || !sr_3d_size_mul(size, total, &needed)) { return NULL; }
+    return sr_3d_triangle_list_grow(sr_3d_draw_mesh_queue.allocator, items, size * used, capacity, needed, size * 32);
+}
+
+// Readies sr_3d_draw_mesh_queue for count meshes (light given) or sprites (light NULL) deferred
+// into a display's backbuffer, drawing what is queued first if it was drawn differently, and adds
+// them to its last group, or a new one: the caller then writes them to the queue's instances or
+// sprites from their count on. Returns false if it can't, into a backbuffer that isn't a
+// display's or with no room for them, having drawn what was queued: draw them at once.
+static bool sr_3d_draw_mesh_queue_add(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, sr_run_parallel_t run, uint32_t count)
+{
+    if ((backbuffer->type & sr_backbuffer_type_display) == 0) { return false; }
+    sr_3d_draw_mesh_queue_t* queue = &sr_3d_draw_mesh_queue;
+    const bool sprites = light == NULL;
+    if (queue->backbuffer != NULL &&
+        (queue->backbuffer != backbuffer || queue->z_buffer != z_buffer ||
+         queue->scissor_x0 != backbuffer->scissor_x0 || queue->scissor_y0 != backbuffer->scissor_y0 ||
+         queue->scissor_x1 != backbuffer->scissor_x1 || queue->scissor_y1 != backbuffer->scissor_y1 ||
+         (queue->group_count > 0 && (queue->run != run || memcmp(&queue->camera, camera, sizeof(*camera)) != 0)) ||
+         (!sprites && queue->count > 0 && memcmp(&queue->light, light, sizeof(*light)) != 0)))
+    {
+        sr_3d_draw_mesh_queued(false);
+    }
+
+    if (queue->allocator.allocate == NULL) { queue->allocator = backbuffer->allocator; }
+    void* items = sprites ?
+        sr_3d_draw_mesh_queue_grow(queue->sprites, &queue->sprite_capacity, sizeof(sr_3d_sprite_instance_t), queue->sprite_count, count) :
+        sr_3d_draw_mesh_queue_grow(queue->instances, &queue->capacity, sizeof(sr_3d_mesh_instance_t), queue->count, count);
+    if (items != NULL)
+    {
+        if (sprites) { queue->sprites = (sr_3d_sprite_instance_t*)items; }
+        else { queue->instances = (sr_3d_mesh_instance_t*)items; }
+    }
+    sr_3d_draw_mesh_group_t* groups = (sr_3d_draw_mesh_group_t*)sr_3d_draw_mesh_queue_grow(queue->groups, &queue->group_capacity, sizeof(sr_3d_draw_mesh_group_t), queue->group_count, 1);
+    if (groups != NULL) { queue->groups = groups; }
+    if (items == NULL || groups == NULL)
+    {
+        sr_3d_draw_mesh_queued(false);
+        return false;
+    }
+
+    if (queue->backbuffer == NULL && !sr_3d_draw_mesh_start(backbuffer, z_buffer)) { return false; }
+    if (queue->group_count == 0)
+    {
+        queue->camera = *camera;
+        queue->run = run;
+    }
+    if (!sprites && queue->count == 0) { queue->light = *light; }
+    // The last group grows unless it is prepared already.
+    sr_3d_draw_mesh_group_t* last = queue->group_count > queue->prepared_groups ? &queue->groups[queue->group_count - 1] : NULL;
+    if (last != NULL && last->sprites == sprites)
+    {
+        last->count += count;
+    }
+    else
+    {
+        sr_3d_draw_mesh_group_t* group = &queue->groups[queue->group_count++];
+        group->sprites = sprites;
+        group->first = sprites ? queue->sprite_count : queue->count;
+        group->count = count;
+    }
+    return true;
+}
+
+// Defers a mesh into a display's backbuffer, in sr_3d_draw_mesh_queue. Returns false if it can't,
+// as sr_3d_draw_mesh_queue_add: draw it at once.
 static bool sr_3d_draw_mesh_defer(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, sr_run_parallel_t run)
 {
     if ((backbuffer->type & sr_backbuffer_type_display) == 0) { return false; }
     // Drawing nothing, it leaves what is queued as it is.
     if (sr_scissor_is_empty(backbuffer)) { return true; }
+    if (!sr_3d_draw_mesh_queue_add(backbuffer, z_buffer, camera, light, run, 1)) { return false; }
     sr_3d_draw_mesh_queue_t* queue = &sr_3d_draw_mesh_queue;
-    if (queue->backbuffer != NULL &&
-        (queue->backbuffer != backbuffer || queue->z_buffer != z_buffer ||
-         queue->scissor_x0 != backbuffer->scissor_x0 || queue->scissor_y0 != backbuffer->scissor_y0 ||
-         queue->scissor_x1 != backbuffer->scissor_x1 || queue->scissor_y1 != backbuffer->scissor_y1 ||
-         (queue->count > 0 && (queue->run != run || memcmp(&queue->camera, camera, sizeof(*camera)) != 0 || memcmp(&queue->light, light, sizeof(*light)) != 0))))
-    {
-        sr_3d_draw_mesh_queued(false);
-    }
-
-    if (queue->instances == NULL) { queue->allocator = backbuffer->allocator; }
-    size_t needed;
-    sr_3d_mesh_instance_t* instances = NULL;
-    if (sr_3d_size_mul(sizeof(sr_3d_mesh_instance_t), (size_t)queue->count + 1u, &needed))
-    {
-        const size_t used = sizeof(sr_3d_mesh_instance_t) * queue->count;
-        instances = (sr_3d_mesh_instance_t*)sr_3d_triangle_list_grow(queue->allocator, queue->instances, used, &queue->capacity, needed, sizeof(sr_3d_mesh_instance_t) * 32);
-    }
-    if (instances == NULL)
-    {
-        sr_3d_draw_mesh_queued(false);
-        return false;
-    }
-    queue->instances = instances;
-
-    if (queue->backbuffer == NULL && !sr_3d_draw_mesh_start(backbuffer, z_buffer)) { return false; }
-    if (queue->count == 0)
-    {
-        queue->camera = *camera;
-        queue->light = *light;
-        queue->run = run;
-    }
     sr_3d_mesh_instance_t* instance = &queue->instances[queue->count++];
     instance->mesh = mesh;
     instance->model = *model;
@@ -6376,6 +6972,20 @@ static bool sr_3d_draw_mesh_defer(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t*
     // A NULL pose is the first frame, as a zeroed one is.
     memset(&instance->pose, 0, sizeof(instance->pose));
     if (pose != NULL) { instance->pose = *pose; }
+    return true;
+}
+
+// Defers sprites into a display's backbuffer, in sr_3d_draw_mesh_queue. Returns false if it
+// can't, as sr_3d_draw_mesh_queue_add: draw them at once.
+static bool sr_3d_draw_sprites_defer(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_sprite_instance_t* sprites, uint32_t count, sr_run_parallel_t run)
+{
+    if ((backbuffer->type & sr_backbuffer_type_display) == 0) { return false; }
+    // Drawing nothing, it leaves what is queued as it is.
+    if (sr_scissor_is_empty(backbuffer)) { return true; }
+    if (!sr_3d_draw_mesh_queue_add(backbuffer, z_buffer, camera, NULL, run, count)) { return false; }
+    sr_3d_draw_mesh_queue_t* queue = &sr_3d_draw_mesh_queue;
+    memcpy(&queue->sprites[queue->sprite_count], sprites, sizeof(sr_3d_sprite_instance_t) * count);
+    queue->sprite_count += count;
     return true;
 }
 
@@ -6443,6 +7053,37 @@ void sr_3d_draw_mesh_with_args(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_
         if (sr_3d_draw_mesh_prepare(backbuffer, z_buffer, camera, light, &instance, 1, run)) { return; }
     }
     sr_3d_draw_mesh_as_is(backbuffer, z_buffer, camera, light, mesh, pose, model, material);
+}
+
+// Sprites are drawn as sr_3d_draw_mesh draws meshes: deferred into a display's backbuffer, and
+// prepared into sr_3d_draw_mesh_list for a backbuffer that records or for threads. Each is placed
+// (sr_3d_sprite_place) as two triangles whose vertices are x, y, u and v, in a batch of its own
+// whose context is its frame and depth (sr_3d_sprite_context_t).
+void sr_3d_draw_sprites_with_args(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_sprite_instance_t* sprites, sr_3d_draw_sprites_args_t args)
+{
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+    assert(camera != NULL);
+    assert(sprites != NULL || args.count == 0);
+    if (args.count == 0) { return; }
+    // Its threads draw into copies of the backbuffer, which leave its version as it was.
+    ++backbuffer->version;
+    sr_run_parallel_t run = sr_3d_run(backbuffer, args.run);
+#if SR_3D_PROFILE || SR_3D_PROFILE_COUNTERS
+    // The profiler's counts aren't safe to update from several threads.
+    run = NULL;
+#endif
+    if (sr_3d_draw_sprites_defer(backbuffer, z_buffer, camera, sprites, args.count, run)) { return; }
+    if (SR_3D_DRAW_MESH_LISTS && (sr_backbuffer_is_recording(backbuffer) || run != NULL))
+    {
+        if (sr_scissor_is_empty(backbuffer)) { return; }
+        uint32_t first_segment;
+        if (sr_3d_draw_sprites_add(backbuffer, z_buffer, camera, sprites, args.count, run, &first_segment))
+        {
+            sr_3d_draw_mesh_segments(backbuffer, first_segment, sr_3d_draw_mesh_list->segment_count, run, NULL);
+            return;
+        }
+    }
+    sr_3d_draw_sprites_as_is(backbuffer, z_buffer, camera, sprites, args.count);
 }
 
 
@@ -6768,6 +7409,16 @@ void sr_3d_prepare_meshes_with_args(sr_3d_triangle_list_t* list, sr_backbuffer_t
 {
     assert(backbuffer != NULL);
     sr_3d_prepare_meshes_run(list, backbuffer, z_buffer, camera, light, instances, args.count, sr_3d_run(backbuffer, args.run));
+}
+
+void sr_3d_prepare_sprites_with_args(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_sprite_instance_t* sprites, sr_3d_prepare_sprites_args_t args)
+{
+    assert(list != NULL && backbuffer != NULL && camera != NULL);
+    assert(sprites != NULL || args.count == 0);
+    if (args.count == 0 || sr_scissor_is_empty(backbuffer)) { return; }
+    sr_3d_triangle_list_segment_t* segment = sr_3d_triangle_list_add_segments(list, backbuffer, 1);
+    if (segment == NULL) { return; }
+    sr_3d_emit_sprites(list, segment, backbuffer, z_buffer, camera, sprites, args.count);
 }
 
 #if defined(_MSC_VER) && !defined(__clang__)

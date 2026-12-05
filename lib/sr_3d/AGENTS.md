@@ -11,9 +11,10 @@ Its Doxygen describes the pipeline. What a change can break:
   list order, and a split mesh keeps strip order. Keep it so (`tools/check/check.cpp` checks
   it: `3d_scene_bands1`, `3` and `8` must match).
 - A list prepared into a recording backbuffer is drawn as bands are replayed and can't be
-  prepared into again until the last band (asserted). `sr_3d_clear` and `sr_3d_draw_mesh` into
-  a display's backbuffer queue (`sr_3d_draw_mesh_queue`, through `sr_backbuffer_defer`);
-  `sr_display_wait` prepares the meshes into a list of their own, every segment in scratch of its
+  prepared into again until the last band (asserted). `sr_3d_clear`, `sr_3d_draw_mesh` and
+  `sr_3d_draw_sprites` into a display's backbuffer queue (`sr_3d_draw_mesh_queue`, in groups of
+  meshes and of sprites kept in call order, through `sr_backbuffer_defer`); `sr_display_wait`
+  prepares the groups into a list of their own, every segment in scratch of its
   own, and the backbuffer's next draw call, present, a z-buffer clear or a triangle list draws the
   clear, those segments and the meshes queued since, or records drawing them. Prepared meshes
   and each recorded batch count in `sr_3d_draw_mesh_pending`; the list empties when it is 0, so a
