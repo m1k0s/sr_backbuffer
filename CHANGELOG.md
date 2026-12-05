@@ -10,6 +10,10 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- `sr_3d` can draw without a z-buffer, saving its 2 bytes a pixel: `sr_3d_draw_mesh`,
+  `sr_3d_prepare_mesh`, `sr_3d_prepare_meshes` and `sr_3d_clear` take NULL for it. Every material
+  then draws as if its `depth_mode` turned depth testing and writing off, so meshes drawn later
+  cover those drawn before: draw back to front, or a single convex mesh.
 - `apps/alien_march`: a fixed shooter in the manner of the arcade classics, a formation that
   marches down on a cannon behind four shields. Its sprites are 1-bit bitmaps made from ASCII
   art, and the shields bitmaps whose bits wear away. The field is scaled to fill the screen's

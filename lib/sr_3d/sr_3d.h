@@ -39,7 +39,8 @@ extern "C" {
  *    the world. The camera (sr_3d_camera_t) has a perspective projection. Quaternions
  *    (sr_3d_quaternion_t) hold rotations to combine and blend, as for animation, and placements
  *    (sr_3d_placement_t) a position, rotation and scale to make a transform from.
- *  - **Depth:** a z-buffer of 1/z (sr_3d_z_buffer_t), cleared lazily.
+ *  - **Depth:** a z-buffer of 1/z (sr_3d_z_buffer_t), cleared lazily. Or none, to draw meshes
+ *    back to front and save its memory.
  *  - **Drawing:** sr_3d_clear() clears the backbuffer and the z-buffer, and sr_3d_draw_mesh()
  *    draws a mesh. Into a display's backbuffer both are deferred and batched with the meshes
  *    drawn after them, so they can be called before sr_display_wait(), which prepares the batch
@@ -387,7 +388,9 @@ typedef uint16_t sr_3d_depth_t;
  *  A z-buffer, with a depth for each pixel of the backbuffer it is used with. Create it with
  *  sr_3d_z_buffer_create() and clear it each frame with sr_3d_z_buffer_clear(). Clearing is lazy,
  *  so it costs in proportion to the area depth is written to rather than the whole buffer. The
- *  fields are internal.
+ *  fields are internal. It takes 2 bytes a pixel. Meshes can be drawn without one, NULL in its
+ *  place: each pixel then covers what was drawn before it, as if every material turned depth
+ *  testing and writing off. That suits meshes drawn back to front, or a single convex mesh.
  */
 typedef struct
 {
@@ -421,7 +424,7 @@ typedef struct
     sr_fixed_t shininess;               ///< The specular exponent, rounded to a whole number from 0 to 128 (M3G's range): the larger, the smaller and sharper the highlight.
     sr_fixed_t alpha;                   ///< Opacity: reserved, not used yet.
     const sr_backbuffer_t* diffuse_map; ///< The diffuse texture, a pixmap, or NULL for none. Sampled from the nearest texel, clamped or repeated (texture_wrap).
-    uint8_t depth_mode;                 ///< SR_3D_DEPTH_TEST_OFF and SR_3D_DEPTH_WRITE_OFF flags, or 0 to test and write (M3G's defaults).
+    uint8_t depth_mode;                 ///< SR_3D_DEPTH_TEST_OFF and SR_3D_DEPTH_WRITE_OFF flags, or 0 to test and write (M3G's defaults). Drawn without a z-buffer, both are on.
     uint8_t texture_blend;              ///< How the texture combines with the lit colour: SR_3D_TEXTURE_MODULATE (0) or SR_3D_TEXTURE_REPLACE.
     uint8_t texture_wrap;               ///< SR_3D_TEXTURE_REPEAT_U and SR_3D_TEXTURE_REPEAT_V flags, or 0 to clamp both ways (M3G repeats by default).
     uint8_t shading;                    ///< SR_3D_SHADE_SMOOTH (0) or SR_3D_SHADE_FLAT.
@@ -1034,8 +1037,8 @@ bool sr_3d_animator_finished(const sr_3d_animator_t* animator);
 
 /**
  *  Starts a frame of 3D: clears the backbuffer within its scissor to a colour, as sr_clear()
- *  does, and the z-buffer, as sr_3d_z_buffer_clear() does. Into a display's backbuffer it is
- *  deferred with the meshes drawn after it with the same z-buffer and scissor
+ *  does, and the z-buffer, if there is one, as sr_3d_z_buffer_clear() does. Into a display's
+ *  backbuffer it is deferred with the meshes drawn after it with the same z-buffer and scissor
  *  (sr_3d_draw_mesh()), and like them it can be called before sr_display_wait(): it writes no
  *  pixels until they are drawn. The meshes already deferred are drawn first.
  *  @code
@@ -1047,7 +1050,7 @@ bool sr_3d_animator_finished(const sr_3d_animator_t* animator);
  *  sr_display_present(display);
  *  @endcode
  *  @param backbuffer   the backbuffer: a pixmap, or a display's backbuffer.
- *  @param z_buffer     the z-buffer (sr_3d_z_buffer_t).
+ *  @param z_buffer     the z-buffer (sr_3d_z_buffer_t), or NULL for none.
  *  @param color        the colour to clear to.
  */
 void sr_3d_clear(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, sr_pixel_t color);
@@ -1071,6 +1074,7 @@ typedef struct
  *    triangle costs much more than one that isn't: about 50 us on the ESP32, against a few.
  *  - Meshes drawn into the same z-buffer between clears are depth tested against each other,
  *    except where a material turns depth testing or writing off (sr_3d_material_t::depth_mode).
+ *    Without a z-buffer, nothing is depth tested: draw what is further away first.
  *  - Normals are lit correctly under any scale, uniform or not. A mesh whose materials are all
  *    SR_3D_TEXTURE_REPLACE or SR_3D_SHADE_FLAT needs no normals.
   *  - It isn't re-entrant: it keeps scratch memory for transformed positions and normals,
@@ -1097,7 +1101,7 @@ typedef struct
  *    sr_3d_prepare_meshes() does, splitting a big one between them, and draws their rows on
  *    them, a share of each band each. The pixels are the same with any threads.
  *  @param backbuffer   the target: a pixmap, or a display's backbuffer.
- *  @param z_buffer     the z-buffer (sr_3d_z_buffer_t), the backbuffer's size.
+ *  @param z_buffer     the z-buffer (sr_3d_z_buffer_t), the backbuffer's size, or NULL for none.
  *  @param camera       the camera (sr_3d_camera_t), placed in the world by its transform.
  *  @param light        the light (sr_3d_light_t), placed in the world by its transform.
  *  @param mesh         the mesh (sr_3d_mesh_t).
@@ -1186,7 +1190,8 @@ void sr_3d_triangle_list_clear(sr_3d_triangle_list_t* list);
  *  be prepared into again until the frame has been presented.
  *  @param list         the list to add to.
  *  @param backbuffer   the target: only its scissor and allocator are used here.
- *  @param z_buffer     the z-buffer (sr_3d_z_buffer_t) the triangles will be depth tested against.
+ *  @param z_buffer     the z-buffer (sr_3d_z_buffer_t) the triangles will be depth tested against,
+ *                      or NULL for none.
  *  @param camera       the camera (sr_3d_camera_t), placed in the world by its transform.
  *  @param light        the light (sr_3d_light_t), placed in the world by its transform.
  *  @param mesh         the mesh (sr_3d_mesh_t).
@@ -1225,7 +1230,8 @@ typedef struct
  *  the calling thread.
  *  @param list         the list to add to.
  *  @param backbuffer   the target: only its scissor, allocator and threads are used here.
- *  @param z_buffer     the z-buffer (sr_3d_z_buffer_t) the triangles will be depth tested against.
+ *  @param z_buffer     the z-buffer (sr_3d_z_buffer_t) the triangles will be depth tested against,
+ *                      or NULL for none.
  *  @param camera       the camera (sr_3d_camera_t), placed in the world by its transform.
  *  @param light        the light (sr_3d_light_t), placed in the world by its transform.
  *  @param instances    the meshes, their model transforms and poses, in the order to draw them.
@@ -2297,8 +2303,6 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_scanline_material(sr_backbu
     assert(context != NULL);
     const sr_3d_material_t* material = context->material;
     assert(material != NULL);
-    sr_3d_z_buffer_t* z_buffer = context->z_buffer;
-    assert(z_buffer != NULL);
 
     const int32_t dx = x1 - x0;
     assert(dx > 0);
@@ -2313,15 +2317,27 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_scanline_material(sr_backbu
 #endif
 
     sr_pixel_t* color_buffer = (sr_pixel_t*)(sr_backbuffer_row(backbuffer, y) + sizeof(sr_pixel_t) * x0);
-    sr_3d_depth_t* depth = z_buffer->depth + (size_t)z_buffer->width * (size_t)y + (size_t)x0;
     const sr_fixed_t* dither_row = SR_DITHERING ? sr_dither_offsets[y & 3] : NULL;
 
     if (!test && !write)
     {
-        sr_3d_interpolate_pixels(color_buffer, depth, x0, dx, 0, n, a, a_step, dither_row, material, context->specular, textured, replace, flat, specular, perspective, false, false, shade);
+        // Nothing here tests or writes depth, so there may be no z-buffer: without one,
+        // sr_3d_emit picks these functions for every material. The pixel loops, shared with the
+        // depth modes, still step a depth pointer beside the colour one, though they never read
+        // or write through it, so it needs a valid address. Not NULL: adding an offset to NULL
+        // is undefined behaviour, which UBSan reports. Not a single dummy depth either: stepping
+        // a pointer past the end of one object is undefined too. The span's own pixels serve.
+        // A pixel is at least as big as a depth, so the depth pointer never gets ahead of the
+        // colour pointer and stays inside the row, and both are aligned to 2 bytes. Nothing is
+        // accessed through the cast, so it aliases nothing. In these functions the pointer is
+        // dead and the compiler drops its arithmetic: the cast costs nothing.
+        sr_3d_interpolate_pixels(color_buffer, (sr_3d_depth_t*)color_buffer, x0, dx, 0, n, a, a_step, dither_row, material, context->specular, textured, replace, flat, specular, perspective, false, false, shade);
         return;
     }
 
+    sr_3d_z_buffer_t* z_buffer = context->z_buffer;
+    assert(z_buffer != NULL);
+    sr_3d_depth_t* depth = z_buffer->depth + (size_t)z_buffer->width * (size_t)y + (size_t)x0;
     const uint32_t cleared = z_buffer->cleared[y];
     const uint32_t touched = sr_3d_z_buffer_segments(z_buffer, x0, x1);
     const uint32_t untouched = touched & ~cleared;
@@ -3780,7 +3796,7 @@ static SR_NOINLINE void sr_3d_flat_color(sr_fixed_t* color, sr_fixed_t* normal, 
 typedef struct
 {
     sr_backbuffer_t* backbuffer;        // The backbuffer they are deferred into, or NULL if none are.
-    sr_3d_z_buffer_t* z_buffer;
+    sr_3d_z_buffer_t* z_buffer;         // Or NULL, for none.
     int16_t scissor_x0;                 // The backbuffer's scissor when they were drawn.
     int16_t scissor_y0;
     int16_t scissor_x1;
@@ -5598,8 +5614,7 @@ static SR_ALWAYS_INLINE bool sr_3d_bound(sr_3d_geometry_t* geometry, sr_backbuff
 static SR_ALWAYS_INLINE bool sr_3d_geometry(sr_3d_geometry_t* geometry, const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, const sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model)
 {
     assert(backbuffer != NULL);
-    assert(z_buffer != NULL);
-    assert(z_buffer->width == backbuffer->width && z_buffer->height == backbuffer->height);
+    assert(z_buffer == NULL || (z_buffer->width == backbuffer->width && z_buffer->height == backbuffer->height));
     assert(camera != NULL);
     assert(light != NULL);
     assert(mesh != NULL);
@@ -5687,16 +5702,18 @@ static SR_ALWAYS_INLINE bool sr_3d_emit(const sr_3d_geometry_t* geometry, const 
             textured ? (flat ? SR_3D_SCANLINE_ZRGBUV_FLAT : SR_3D_SCANLINE_ZRGBUV) :
             (flat ? SR_3D_SCANLINE_ZRGB_FLAT : SR_3D_SCANLINE_ZRGB);
         const bool perspective = sr_3d_corrects_perspective(material);
-        sr_interpolate_scanline_t interpolate_scanline = sr_3d_interpolate_scanlines[perspective ? 1 : 0][kind][material->depth_mode & (SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF)];
+        // Without a z-buffer, every material draws as if it turned depth testing and writing off.
+        const uint32_t depth_mode = z_buffer == NULL ? (SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF) : (material->depth_mode & (SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF));
+        sr_interpolate_scanline_t interpolate_scanline = sr_3d_interpolate_scanlines[perspective ? 1 : 0][kind][depth_mode];
         // With a list, an affine smooth material's triangles of one colour are drawn flat
         // (see sr_3d_triangle_list_draw_triangle): with the same vertices, the colour the same at
         // all three. A perspective-correct one's colour is divided by z, so isn't.
         sr_interpolate_scanline_t flat_scanline = perspective || (kind != SR_3D_SCANLINE_ZRGB && kind != SR_3D_SCANLINE_ZRGBUV) ? NULL :
-            sr_3d_interpolate_scanlines[0][kind == SR_3D_SCANLINE_ZRGB ? SR_3D_SCANLINE_ZRGB_FLAT : SR_3D_SCANLINE_ZRGBUV_FLAT][material->depth_mode & (SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF)];
+            sr_3d_interpolate_scanlines[0][kind == SR_3D_SCANLINE_ZRGB ? SR_3D_SCANLINE_ZRGB_FLAT : SR_3D_SCANLINE_ZRGBUV_FLAT][depth_mode];
         const uint32_t vertex_size = replace ? SR_3D_VERTEX_SIZE_ZUV : specular ? SR_3D_VERTEX_SIZE_ZRGBSUV : textured ? SR_3D_VERTEX_SIZE_ZRGBUV : SR_3D_VERTEX_SIZE_ZRGB;
         if (specular) { sr_3d_specular_color_of(context.specular, material, &geometry->light_color); }
 #if SR_3D_PROFILE_COUNTERS
-        context.scanline_pixels = &sr_3d_profile_counters.scanline_pixels[kind][material->depth_mode & (SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF)];
+        context.scanline_pixels = &sr_3d_profile_counters.scanline_pixels[kind][depth_mode];
 #endif
         // The light as the submesh's normals are lit, and its colours; reversed for the
         // triangles drawn clockwise, if there are any (see sr_3d_emit_submesh).
@@ -5717,7 +5734,7 @@ static SR_ALWAYS_INLINE bool sr_3d_emit(const sr_3d_geometry_t* geometry, const 
 #if SR_3D_PROFILE
         draw = sr_3d_profile_stage != sr_3d_profile_assemble;
         if (sr_3d_profile_stage == sr_3d_profile_rasterize) { interpolate_scanline = &sr_3d_interpolate_scanline_none; }
-        if (sr_3d_profile_stage == sr_3d_profile_depth) { interpolate_scanline = sr_3d_interpolate_scanlines_depth[material->depth_mode & (SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF)]; }
+        if (sr_3d_profile_stage == sr_3d_profile_depth) { interpolate_scanline = sr_3d_interpolate_scanlines_depth[depth_mode]; }
         if (sr_3d_profile_stage == sr_3d_profile_rasterize || sr_3d_profile_stage == sr_3d_profile_depth) { flat_scanline = NULL; }
 #endif
 
@@ -6178,7 +6195,7 @@ static void sr_3d_draw_mesh_deferred(sr_backbuffer_t* backbuffer, sr_deferred_mo
         if (clear)
         {
             sr_clear(backbuffer, queue->clear_color);
-            sr_3d_z_buffer_clear(queue->z_buffer);
+            if (queue->z_buffer != NULL) { sr_3d_z_buffer_clear(queue->z_buffer); }
         }
         if (prepared_count > 0) { sr_3d_draw_mesh_segments(backbuffer, queue->prepared_first_segment, queue->prepared_end_segment, queue->run); }
         if (count > prepared_count)
@@ -6284,7 +6301,6 @@ static bool sr_3d_draw_mesh_defer(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t*
 void sr_3d_clear(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, sr_pixel_t color)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
-    assert(z_buffer != NULL);
     // Into a display's backbuffer, it leads the meshes drawn after it.
     if ((backbuffer->type & sr_backbuffer_type_display) != 0)
     {
@@ -6297,7 +6313,7 @@ void sr_3d_clear(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, sr_pix
         }
     }
     sr_clear(backbuffer, color);
-    sr_3d_z_buffer_clear(z_buffer);
+    if (z_buffer != NULL) { sr_3d_z_buffer_clear(z_buffer); }
 }
 
 // How a mesh is drawn. It goes to view space by the camera's view, the inverse of its transform (a

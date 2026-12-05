@@ -18,6 +18,7 @@
 // the creation functions free what they took when an allocation fails, and so on). A run
 // that finds otherwise exits with 1.
 #include <atomic>
+#include <vector>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1060,6 +1061,100 @@ static void library_checks(void)
         if (!same)
         {
             fprintf(stderr, "sr_3d_clear and sr_3d_draw_mesh into a display, %s: other pixels than a pixmap's\n", what);
+            check.failed = true;
+        }
+        sr_display_destroy(display);
+    }
+
+    // Without a z-buffer, meshes draw as if every material turned depth testing and writing off:
+    // as copies of them that do, drawn with one. On a pixmap at once, on threads and through a
+    // triangle list, and into a display whole-frame, on threads and banded, after sr_3d_clear.
+    // The cubes overlap the teapot, so the order they are drawn in shows.
+    struct undepthed_t
+    {
+        sr_3d_mesh_t mesh;
+        std::vector<sr_3d_submesh_t> submeshes;
+        std::vector<sr_3d_material_t> materials;
+    };
+    auto undepth = [](undepthed_t* copy, const sr_3d_mesh_t* mesh)
+    {
+        copy->mesh = *mesh;
+        copy->submeshes.assign(mesh->submeshes, mesh->submeshes + mesh->submeshes_count);
+        copy->materials.resize(mesh->submeshes_count);
+        for (uint32_t i = 0; i < mesh->submeshes_count; ++i)
+        {
+            if (mesh->submeshes[i].material == NULL) { continue; }
+            copy->materials[i] = *mesh->submeshes[i].material;
+            copy->materials[i].depth_mode = SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF;
+            copy->submeshes[i].material = &copy->materials[i];
+        }
+        copy->mesh.submeshes = copy->submeshes.data();
+    };
+    undepthed_t undepthed_teapot;
+    undepthed_t undepthed_cube;
+    undepth(&undepthed_teapot, teapots[0].mesh);
+    undepth(&undepthed_cube, instances[0].mesh);
+    sr_3d_mesh_instance_t unbuffered[4] = { teapots[0], instances[0], instances[1], instances[2] };
+    for (int32_t i = 1; i < 4; ++i) { memset(&unbuffered[i].pose, 0, sizeof(unbuffered[i].pose)); }
+    auto draw_unbuffered = [&](sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* depth, bool undepthed)
+    {
+        sr_3d_clear(backbuffer, depth, sr_pack_pixel(30, 34, 46));
+        for (int32_t i = 0; i < 4; ++i)
+        {
+            const sr_3d_mesh_t* mesh = !undepthed ? unbuffered[i].mesh : i == 0 ? &undepthed_teapot.mesh : &undepthed_cube.mesh;
+            sr_3d_draw_mesh(backbuffer, depth, &camera, &light, mesh, &unbuffered[i].pose, &unbuffered[i].model);
+        }
+    };
+    // Drawn at once, a mesh may take another rasteriser than one drawn through a list, which the
+    // rest are: each is compared with the copies drawn the same way.
+    for (int32_t i = 0; i < 3; ++i)
+    {
+        target->run = i == 0 ? NULL : &platform_run_parallel;
+        if (i < 2)
+        {
+            draw_unbuffered(target, z_buffer, false);
+            memcpy(expected, target->buffer, target_bytes);
+            draw_unbuffered(target, z_buffer, true);
+            if (memcmp(target->buffer, expected, target_bytes) == 0)
+            {
+                fprintf(stderr, "sr_3d_draw_mesh without a z-buffer: the meshes checked don't overlap\n");
+                check.failed = true;
+            }
+            memcpy(expected, target->buffer, target_bytes);
+        }
+        if (i < 2)
+        {
+            draw_unbuffered(target, NULL, false);
+        }
+        else
+        {
+            sr_3d_triangle_list_t* list = sr_3d_triangle_list_create(a, 2);
+            sr_clear(target, sr_pack_pixel(30, 34, 46));
+            sr_3d_prepare_meshes(list, target, NULL, &camera, &light, unbuffered, 4);
+            sr_3d_draw_triangle_list(list, target);
+            sr_3d_triangle_list_destroy(list);
+        }
+        if (memcmp(target->buffer, expected, target_bytes) != 0)
+        {
+            fprintf(stderr, "%s without a z-buffer: other pixels than materials without depth\n", i == 0 ? "sr_3d_draw_mesh" : i == 1 ? "sr_3d_draw_mesh on threads" : "sr_3d_prepare_meshes");
+            check.failed = true;
+        }
+    }
+    for (int32_t i = 0; i < 3; ++i)
+    {
+        sr_display_t* display = sr_display_create(64, 48, cleared_band_rows[i], a, NULL, &send, NULL, a);
+        sr_backbuffer_t* bb = display->backbuffer;
+        if (i == 1) { bb->run = &platform_run_parallel; }
+        draw_unbuffered(bb, NULL, false);
+        sr_display_present(display);
+        bool same = true;
+        for (int32_t row = 0; row < 48; ++row)
+        {
+            same = same && memcmp(&screen[row * CAPTURE_MAX_WIDTH], expected + (size_t)row * target->pitch, 64 * sizeof(sr_pixel_t)) == 0;
+        }
+        if (!same)
+        {
+            fprintf(stderr, "sr_3d_draw_mesh without a z-buffer into a display, %s: other pixels than materials without depth\n", i == 0 ? "on one thread" : i == 1 ? "on threads" : "banded");
             check.failed = true;
         }
         sr_display_destroy(display);
