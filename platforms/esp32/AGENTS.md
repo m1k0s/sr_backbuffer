@@ -7,7 +7,7 @@ env in `platformio.ini`, each board's block in `src/config.h`, each driver in `l
 ## Boards
 
 - `T-Display-S3-AMOLED-touch` is the board every T-Display-S3-AMOLED test and timing was made
-  on; `-V1` is tried and works; `-V2` is untried (the user doesn't have one).
+  on; `-V1` is tried and works; `-V2` is untried.
 - `Waveshare-S3-Touch-AMOLED-V1` (SH8601) and `-V2` (CO5300, same driver at a 16-column
   offset) work. Don't pulse the TCA9554 expander's pins as Waveshare's Arduino examples
   do: on V1 it kept the panel dark (as does an X offset of 16). Upload resets the board.
@@ -21,7 +21,7 @@ env in `platformio.ini`, each board's block in `src/config.h`, each driver in `l
 - Ports: `platformio_local.ini` (gitignored) sets each env's `upload_port`/`monitor_port` as
   `hwgrep://SER=<USB serial>`, so upload with `pio run -e <env> -t upload` and no
   `--upload-port`. Never commit serial numbers.
-- Two `pio run`s at once on one machine can fail each other (`pioarduino-build.py.esp32s3: No
+- Two `pio run`s at once can fail each other (`pioarduino-build.py.esp32s3: No
   such file or directory`): the platform edits and restores a file in the shared framework
   package on every build. Build envs in one `pio run`.
 
@@ -34,13 +34,15 @@ for a heavier Nuklear UI. Compare builds of the same suite:
 `--rev <old revision>` builds that instead of the working tree, but its perf suite may differ.
 One build's timings repeat to a fraction of a percent, but code run from flash (3D prepare,
 Nuklear's build) moves by up to 50% (`crates 64 prepare`) when any code change moves where it
-lands: before bisecting a slowdown, time both revisions with `--pads 0,1024,2048`
-(`-DPLACEMENT_PAD`): a change within an entry's spread is placement.
+lands: before bisecting a slowdown, time both revisions with `--pads 0,688,1376`
+(`-DPLACEMENT_PAD`): a change within an entry's spread is placement. Pads never move code
+against other code, as a function changing size does (`crates 64 prepare` +18%): pad it back
+with never-run `.fill` and time again.
 
 Anything else a build prints goes the same way (`tools/board.py <env>`, with `--app`, `--rev`,
 `--flags`, `--grep` and `--seconds`), with no edit to the app: `-DREPORT_FPS=1` prints any app's
 frame rate, `-DREPORT_STACK=1` the loop task's and the worker's stack use, every 2 seconds.
-Read for 20 seconds or more: the 3D scene's worker reached its peak after 14. A line
+Read for 20 seconds or more (the 3D scene's worker peaked after 14). A line
 `platform_log` gets without a newline never reaches `--grep`. `--snap shot.png`
 saves a frame as a PNG from a build with `-DREPORT_SNAPSHOT=1`, which it adds.
 
@@ -50,27 +52,26 @@ Every board is banded (`LCD_BAND_ROWS` in `platformio.ini`, which says why), and
 up to 4 KB go to internal RAM first, so whatever is left fills up whatever the build: compare
 the largest block before the display (`-DREPORT_MEMORY=1`). A whole frame (`LCD_BAND_ROWS=0`
 through `--flags`, which override the env's own) nearly fills the T-Display-S3-AMOLED's
-internal RAM (257,280 bytes, 13 KB left). The room banding frees doesn't speed the scanline
-loops: neither more hot code in IRAM nor the scene's data in internal RAM did.
+internal RAM (257,280 bytes, 13 KB left). The room banding frees doesn't speed scanlines:
+neither more hot code in IRAM nor the scene's data in internal RAM did.
 
 - The platform's allocator (`default_allocate`) leaves `INTERNAL_RAM_RESERVE` free for ESP-IDF
   and the drivers; apps use it rather than `malloc`.
 - `NDEBUG` (`platformio.ini`) makes `assert` and `ESP_ERROR_CHECK` do nothing: handle an error
-  that can happen at run time, or it goes unseen (an SPI transfer that failed to queue, then
-  waited on, hung the board without a word).
+  that can happen at run time, or it goes unseen (an SPI transfer that failed to queue hung
+  the board silently).
 - Allocate anything sizeable through an allocator (PSRAM), never as static data: a perf build
   with 12 KB of static arrays, and one with a scene's 2.5 KB array, no longer booted.
 - `SR_HOT` code goes to IRAM (`SR_HOT_SECTION`), which comes out of the same block byte for
   byte: keep the set to about 5 KB and check `.iram0.text` (`xtensa-esp32s3-elf-size -A` on
-  `firmware.elf`) before flashing. With 13 KB more the board crashed before USB came up and could
-  only be reflashed by holding BOOT while pressing RST.
+  `firmware.elf`) before flashing. 13 KB more crashed the board before USB came up (to
+  reflash, hold BOOT and press RST).
 - The thread pool's stack is taken in `setup()` straight after the display, before anything
   else can take the room (see `main_esp32.cpp`).
 
 ## Compiler
 
-- The Arduino framework adds `-Os` after the build flags; `platformio.ini` removes it with
-  `build_unflags`.
+- `build_unflags` removes the `-Os` the Arduino framework adds after the build flags.
 - The framework's flags come after `build_flags` and turn eight warnings back from errors;
   `werror.py` makes them errors again in our sources, but for `unused-function`. A `-Werror=`
   in `build_flags` loses.

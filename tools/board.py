@@ -4,7 +4,7 @@
 # debian's through the local CI (tools/ci.py --board, .github/workflows/board.yml).
 #
 #   tools/board.py ENV --perf [--flags FLAGS]    one run of the perf suite (apps/demo/tests_perf.c)
-#   tools/board.py ENV --perf --pads 0,1024,2048 [--rev REV]   a run at each code placement
+#   tools/board.py ENV --perf --pads 0,688,1376 [--rev REV]   a run at each code placement
 #   tools/board.py ENV --flags "-DREPORT_STACK=1 -DTEST_3D_SCENE=1" --grep '^stack:' --seconds 20
 #   tools/board.py ENV --read --seconds 10       the board as it is, without flashing
 #   tools/board.py ENV --app animation_viewer --flags -DREPORT_FPS=1 --grep '^fps:' --rev master
@@ -88,7 +88,7 @@ parser.add_argument('--flags', default='', help='extra build flags, e.g. "-DREPO
 parser.add_argument('--app', help='the app in apps/ to build (SR_APP; the test app by default)')
 parser.add_argument('--rev', help='build this git revision instead of the working tree')
 parser.add_argument('--perf', action='store_true', help='the perf suite: -DTEST_PERF=1, from "perf: begin" to "perf: end"')
-parser.add_argument('--pads', metavar='N,N,...', help='with --perf, a run at each PLACEMENT_PAD, e.g. 0,1024,2048: each '
+parser.add_argument('--pads', metavar='N,N,...', help='with --perf, a run at each PLACEMENT_PAD, e.g. 0,688,1376: each '
                     'entry\'s median, range and every run\'s time')
 parser.add_argument('--read', action='store_true', help="don't flash: read the board as it is")
 parser.add_argument('--keep', action='store_true', help="leave the build on the board")
