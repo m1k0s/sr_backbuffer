@@ -134,6 +134,7 @@ static const scene_t scene_list[] =
     { "edge_cases", [](const frame_t* f) { test_edge_cases(f->bb, f->s, f->c, f->ox, f->oy, f->pixmap); }, false, NULL },
     { "3d_edge_cases", [](const frame_t* f) { test_3d_edge_cases(f->bb, f->s, f->c, f->ox, f->oy); }, false, NULL },
     { "3d_animation", [](const frame_t* f) { test_3d_animation(f->bb, f->s, f->c, f->ox, f->oy); }, false, NULL },
+    { "3d_skinning", [](const frame_t* f) { test_3d_skinning(f->bb, f->s, f->c, f->ox, f->oy); }, false, NULL },
     { "motion", draw_motion, false, NULL },
     { "nuklear_strokes", [](const frame_t* f) { test_nuklear_strokes(f->bb, f->ox, f->oy); }, false, NULL },
     { "nuklear_scissor", [](const frame_t* f) { test_nuklear_scissor(f->bb, f->ox, f->oy); }, false, NULL },

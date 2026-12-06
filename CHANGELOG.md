@@ -10,6 +10,15 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- Skinning in `sr_3d.h`. A mesh's `skin` (`sr_3d_skin_t`) puts each vertex on one bone or two
+  blended by a weight (`sr_3d_skin_vertex_t`, those on one bone first), with key frames of each
+  bone's transform from the mesh at rest to the pose in model space: a uniform scale, a rotation
+  and a translation, 16 bytes a bone (`SR_3D_SKIN_BONE_SIZE`, `SR_3D_SKIN_SCALE_SHIFT`,
+  `SR_3D_SKIN_ROTATION_SHIFT`). A pose and clips play it
+  as they play key frames of positions, and `sr_3d_skin_bone_transform` gives a bone's transform
+  in a pose, to attach something to the bone. `sr_3d_mesh_compute_extents` poses a skin's
+  vertices in every frame. A draw takes 84 bytes of scratch a bone. `test_3d_skinning` draws a
+  column on three bones.
 - `APP_EVENT_ZOOM` (`app_zoom_event_t`): a trackpad's pinch, as a scale to multiply what is shown
   by. macOS takes it from `magnifyWithEvent:`, Linux from XInput 2.4's gestures where the server
   has them (`build.sh` links `libXi` where `libxi-dev` is installed), and Windows from Ctrl with

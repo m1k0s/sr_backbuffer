@@ -56,8 +56,12 @@ typedef struct
 
 - A key frame holds each bone's transform from the mesh at rest to the pose, in model space: the
   exporter folds the bind pose and the hierarchy in, so the library walks no skeleton. A rotation
-  is a unit quaternion in `int16_t` (14 fraction bits), a translation on the positions' steps.
-  14 bytes a bone a frame.
+  is a unit quaternion in `int16_t` (14 fraction bits), a translation on the positions' steps,
+  and a uniform scale (12 fraction bits), which applies first: 16 bytes a bone a frame. The scale
+  goes into the bone's matrix, so it costs nothing a vertex, and normals turn by the rotation
+  alone. A scale per axis was turned down: a Unity bone's scale is along the bone's own axes,
+  which model space turns, so only a full matrix holds it, and normals would need renormalising
+  on every scaled bone.
 - Per draw, each bone's two key frames are blended (quaternions as `sr_3d_quaternion_interpolate`
   does, translations straight), made a matrix and multiplied by the modelview: bones_count
   matrices into the scratch, 48 bytes each. Nothing allocated per frame.
@@ -91,8 +95,8 @@ Bone counts are guesses until the character is re-exported: 20 bones assumed.
 
 | | morph, lockstep | skinned |
 |---|---|---|
-| character, 5 clips (47 frames) | about 386 KB | about 28 KB: 903 vertices of 12 bytes, 13 KB of bone frames |
-| character, all 32 clips (181 frames) | about 1.3 MB | about 66 KB: 51 KB of bone frames |
+| character, 5 clips (47 frames) | about 386 KB | about 30 KB: 903 vertices of 12 bytes, 15 KB of bone frames |
+| character, all 32 clips (181 frames) | about 1.3 MB | about 73 KB: 58 KB of bone frames |
 
 ## The exporter
 
@@ -111,12 +115,14 @@ Bone counts are guesses until the character is re-exported: 20 bones assumed.
 - `character_male_g.h` needs re-exporting from Unity: the skin isn't in the C file. Its pixels
   change: compare with `regression.sh --compare`.
 - Content built with morph frames is redone with skins: alien_march_3d's builder (an alien's
-  limbs, a shield chunk's rubble, a bone a piece) and the animation test's column (two bones,
-  bending; its squash needs a bone's scale, see Open questions, or becomes a bend).
+  limbs, a shield chunk's rubble, a bone a piece, squashes and flattening made uniform). The
+  animation test's column has a skinned twin, `test_3d_skinning` (three bones, bending, twisting
+  and growing), which replaces it when morph frames go.
 - CHANGELOG lines for the skin and the removed morph frames.
 
-Public changes: `sr_3d_skin_t`, `sr_3d_skin_vertex_t`, `sr_3d_skin_bone_transform`,
-`sr_3d_mesh_t::skin`. Removed: `sr_3d_mesh_t::frames_count`.
+Public changes: `sr_3d_skin_t` (with a `frames_count` of its own), `sr_3d_skin_vertex_t`,
+`sr_3d_skin_bone_transform`, `sr_3d_mesh_t::skin`, `SR_3D_SKIN_BONE_SIZE`,
+`SR_3D_SKIN_ROTATION_SHIFT`, `SR_3D_SKIN_SCALE_SHIFT`. Removed: `sr_3d_mesh_t::frames_count`.
 
 ## Steps
 
@@ -130,8 +136,5 @@ Public changes: `sr_3d_skin_t`, `sr_3d_skin_vertex_t`, `sr_3d_skin_bone_transfor
 
 ## Open questions
 
-- A bone's scale: Kenney's rigs have none, but rubble shrinking away or the column squashing
-  want one. A uniform scale is a fourth number a bone a frame (16 bytes) and folds into the
-  bone's matrix at no cost a vertex: decide when redoing that content.
 - Runtime bone control (a head turned towards a target, IK): the frames are model-space, so it
   would need the hierarchy. Not planned.
