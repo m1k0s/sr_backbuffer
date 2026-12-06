@@ -111,9 +111,12 @@ static int16_t position_stored(sr_fixed_t coordinate, int8_t range)
 
 // ---------------------------------------------------------------------------------------------
 // Figures: meshes made of parts, each a convex primitive placed by a transform per key frame.
-// Every triangle is a strip of its own, so a part's faces can share its vertices.
+// Every triangle is a strip of its own, so a part's faces can share its vertices. An animated
+// figure's parts are each a bone of its skin, which a part's placements move it by: from its
+// first, at rest, to each key frame's, which may grow or shrink it uniformly.
 
 #define FIGURE_MAX_FRAMES 4
+#define FIGURE_MAX_PARTS 8
 #define FIGURE_FRAMES 2             // an alien's
 #define SHIELD_STAGES 4             // a shield chunk's key frames, whole to rubble
 #define SHIELD_THIRD 7              // a pillar's width: a third of the shield's bits each
@@ -125,9 +128,12 @@ static int16_t position_stored(sr_fixed_t coordinate, int8_t range)
 typedef struct
 {
     model_t model;
-    int16_t* positions;         // a key frame's positions after another
-    uint16_t* strips;           // 3 a triangle
-    uint8_t* triangle_colors;   // an index into the palette a triangle
+    int16_t* positions;                 // at rest
+    uint16_t* strips;                   // 3 a triangle
+    uint8_t* triangle_colors;           // an index into the palette a triangle
+    sr_3d_skin_t skin;                  // an animated figure's: a bone a part
+    sr_3d_skin_vertex_t* skin_vertices; // or NULL for a figure that stands still
+    int16_t* skin_frames;
 } figure_t;
 
 // A primitive: vertices about its middle, and triangles of them in either winding.
@@ -140,7 +146,9 @@ typedef struct
 } primitive_t;
 
 // A part's placement in a key frame: where its middle is, its size along each axis before it
-// turns, and how far it turns about z in degrees (counter-clockwise as the camera sees it).
+// turns, and how far it turns about z in degrees (counter-clockwise as the camera sees it). From
+// one key frame to another a part's size changes in proportion along every axis, as a bone's
+// scale is uniform.
 typedef struct
 {
     sr_fixed_t position[3];
@@ -148,14 +156,18 @@ typedef struct
     int32_t turn;
 } part_t;
 
-// What a figure is being made of, before it is copied into memory of its own.
+// What a figure is being made of, before it is copied into memory of its own: its vertices at
+// rest, as its parts are placed in the first key frame, each on its part.
 static struct
 {
-    sr_fixed_t points[FIGURE_MAX_FRAMES][FIGURE_MAX_VERTICES][3];
+    sr_fixed_t points[FIGURE_MAX_VERTICES][3];
+    uint8_t vertex_parts[FIGURE_MAX_VERTICES];
+    part_t parts[FIGURE_MAX_PARTS][FIGURE_MAX_FRAMES];
     uint8_t triangles[FIGURE_MAX_TRIANGLES][3];
     uint16_t colors[FIGURE_MAX_TRIANGLES];
     int32_t vertex_count;
     int32_t triangle_count;
+    int32_t part_count;
     int32_t frames;
 } builder;
 
@@ -248,21 +260,25 @@ static void builder_part(const primitive_t* p, uint16_t color, const part_t* fra
 {
     const int32_t first = builder.vertex_count;
     assert(first + p->vertex_count <= FIGURE_MAX_VERTICES && builder.triangle_count + p->triangle_count <= FIGURE_MAX_TRIANGLES);
+    assert(builder.part_count < FIGURE_MAX_PARTS);
+    const int32_t index = builder.part_count++;
     for (int32_t f = 0; f < builder.frames; ++f)
     {
-        const part_t* part = &frames[f];
-        sr_fixed_t sina;
-        sr_fixed_t cosa;
-        sr_maths_trig(SR_INT32_TO_FIXED((part->turn + 360) % 360), &sina, &cosa);
-        sr_3d_transform_t transform;
-        sr_3d_transform_identity(&transform);
-        sr_3d_transform_translate(&transform, part->position[0], part->position[1], part->position[2]);
-        sr_3d_transform_rotate_z(&transform, sina, cosa);
-        sr_3d_transform_scale(&transform, part->size[0], part->size[1], part->size[2]);
-        for (int32_t i = 0; i < p->vertex_count; ++i)
-        {
-            sr_3d_transform_point(builder.points[f][first + i], &transform, p->vertices[i]);
-        }
+        builder.parts[index][f] = frames[f];
+    }
+    const part_t* part = &frames[0];
+    sr_fixed_t sina;
+    sr_fixed_t cosa;
+    sr_maths_trig(SR_INT32_TO_FIXED((part->turn + 360) % 360), &sina, &cosa);
+    sr_3d_transform_t transform;
+    sr_3d_transform_identity(&transform);
+    sr_3d_transform_translate(&transform, part->position[0], part->position[1], part->position[2]);
+    sr_3d_transform_rotate_z(&transform, sina, cosa);
+    sr_3d_transform_scale(&transform, part->size[0], part->size[1], part->size[2]);
+    for (int32_t i = 0; i < p->vertex_count; ++i)
+    {
+        sr_3d_transform_point(builder.points[first + i], &transform, p->vertices[i]);
+        builder.vertex_parts[first + i] = (uint8_t)index;
     }
     builder.vertex_count += p->vertex_count;
 
@@ -273,7 +289,7 @@ static void builder_part(const primitive_t* p, uint16_t color, const part_t* fra
     {
         for (int32_t axis = 0; axis < 3; ++axis)
         {
-            middle[axis] += builder.points[0][first + i][axis] / p->vertex_count;
+            middle[axis] += builder.points[first + i][axis] / p->vertex_count;
         }
     }
     for (int32_t t = 0; t < p->triangle_count; ++t)
@@ -282,9 +298,9 @@ static void builder_part(const primitive_t* p, uint16_t color, const part_t* fra
         triangle[0] = (uint8_t)(first + p->triangles[t][0]);
         triangle[1] = (uint8_t)(first + p->triangles[t][1]);
         triangle[2] = (uint8_t)(first + p->triangles[t][2]);
-        const sr_fixed_t* a = builder.points[0][triangle[0]];
-        const sr_fixed_t* b = builder.points[0][triangle[1]];
-        const sr_fixed_t* c = builder.points[0][triangle[2]];
+        const sr_fixed_t* a = builder.points[triangle[0]];
+        const sr_fixed_t* b = builder.points[triangle[1]];
+        const sr_fixed_t* c = builder.points[triangle[2]];
         const sr_fixed_t ab[3] = { b[0] - a[0], b[1] - a[1], b[2] - a[2] };
         const sr_fixed_t ac[3] = { c[0] - a[0], c[1] - a[1], c[2] - a[2] };
         const sr_fixed_t normal[3] = {
@@ -309,39 +325,114 @@ static void builder_begin(int32_t frames)
     assert(frames <= FIGURE_MAX_FRAMES);
     builder.vertex_count = 0;
     builder.triangle_count = 0;
+    builder.part_count = 0;
     builder.frames = frames;
+}
+
+// A part's bone in a key frame: from its placement at rest to the pose's, a point x moves to
+// pose.position + scale * turn * (x - rest.position), the turn about z by the difference of the
+// two turns: a uniform scale, the turn, then the translation returned.
+static sr_fixed_t part_bone(const part_t* rest, const part_t* pose, sr_3d_quaternion_t* turn, sr_fixed_t* translation)
+{
+    const sr_fixed_t scale = SR_FIXED_DIV(pose->size[0], rest->size[0]);
+    for (int32_t axis = 1; axis < 3; ++axis)
+    {
+        const sr_fixed_t axis_scale = SR_FIXED_DIV(pose->size[axis], rest->size[axis]);
+        assert(axis_scale - scale < SR_FIXED_1 / 64 && scale - axis_scale < SR_FIXED_1 / 64);
+        SR_UNUSED(axis_scale);
+    }
+    sr_3d_quaternion_rotation(turn, SR_INT32_TO_FIXED(pose->turn - rest->turn), 0, 0, SR_FIXED_1);
+    sr_3d_transform_t turning;
+    sr_3d_transform_identity(&turning);
+    sr_3d_transform_rotate(&turning, turn);
+    sr_fixed_t turned[3];
+    sr_3d_transform_point(turned, &turning, rest->position);
+    for (int32_t axis = 0; axis < 3; ++axis)
+    {
+        translation[axis] = pose->position[axis] - SR_FIXED_MUL(scale, turned[axis]);
+    }
+    return scale;
 }
 
 // Copies what the builder holds into a figure of its own, placed by a box of this size.
 static void builder_end(figure_t* figure, int32_t width, int32_t height, int32_t depth, sr_allocator_t allocator)
 {
     memset(figure, 0, sizeof(*figure));
+    // An animated figure's bones, worked out first: the range holds their translations as well
+    // as the positions, as a skin's translations take the positions' steps.
+    const bool animated = builder.frames > 1;
+    sr_3d_quaternion_t turns[FIGURE_MAX_FRAMES][FIGURE_MAX_PARTS];
+    sr_fixed_t translations[FIGURE_MAX_FRAMES][FIGURE_MAX_PARTS][3];
+    sr_fixed_t scales[FIGURE_MAX_FRAMES][FIGURE_MAX_PARTS];
     sr_fixed_t largest = 0;
-    for (int32_t f = 0; f < builder.frames; ++f)
+    for (int32_t f = 0; animated && f < builder.frames; ++f)
     {
-        for (int32_t i = 0; i < builder.vertex_count; ++i)
+        for (int32_t part = 0; part < builder.part_count; ++part)
         {
+            scales[f][part] = part_bone(&builder.parts[part][0], &builder.parts[part][f], &turns[f][part], translations[f][part]);
             for (int32_t axis = 0; axis < 3; ++axis)
             {
-                const sr_fixed_t c = builder.points[f][i][axis];
+                const sr_fixed_t c = translations[f][part][axis];
                 largest = c > largest ? c : -c > largest ? -c : largest;
             }
         }
     }
+    for (int32_t i = 0; i < builder.vertex_count; ++i)
+    {
+        for (int32_t axis = 0; axis < 3; ++axis)
+        {
+            const sr_fixed_t c = builder.points[i][axis];
+            largest = c > largest ? c : -c > largest ? -c : largest;
+        }
+    }
     const int8_t range = positions_range(largest);
-    figure->positions = (int16_t*)allocator.allocate(allocator.data, (size_t)(builder.frames * builder.vertex_count * 3) * sizeof(int16_t));
+    figure->positions = (int16_t*)allocator.allocate(allocator.data, (size_t)(builder.vertex_count * 3) * sizeof(int16_t));
     figure->strips = (uint16_t*)allocator.allocate(allocator.data, (size_t)(builder.triangle_count * 3) * sizeof(uint16_t));
     figure->triangle_colors = (uint8_t*)allocator.allocate(allocator.data, (size_t)builder.triangle_count);
     assert(figure->positions != NULL && figure->strips != NULL && figure->triangle_colors != NULL);
-    for (int32_t f = 0; f < builder.frames; ++f)
+    for (int32_t i = 0; i < builder.vertex_count; ++i)
     {
+        for (int32_t axis = 0; axis < 3; ++axis)
+        {
+            figure->positions[i * 3 + axis] = position_stored(builder.points[i][axis], range);
+        }
+    }
+    if (animated)
+    {
+        // Every vertex on its part's bone alone.
+        figure->skin_vertices = (sr_3d_skin_vertex_t*)allocator.allocate(allocator.data, (size_t)builder.vertex_count * sizeof(sr_3d_skin_vertex_t));
+        figure->skin_frames = (int16_t*)allocator.allocate(allocator.data, (size_t)(builder.frames * builder.part_count * SR_3D_SKIN_BONE_SIZE) * sizeof(int16_t));
+        assert(figure->skin_vertices != NULL && figure->skin_frames != NULL);
         for (int32_t i = 0; i < builder.vertex_count; ++i)
         {
-            for (int32_t axis = 0; axis < 3; ++axis)
+            figure->skin_vertices[i].bones[0] = builder.vertex_parts[i];
+            figure->skin_vertices[i].bones[1] = builder.vertex_parts[i];
+            figure->skin_vertices[i].weight = 0;
+        }
+        const int32_t shift = SR_3D_QUATERNION_SHIFT - SR_3D_SKIN_ROTATION_SHIFT;
+        const int32_t half = 1 << (shift - 1);
+        for (int32_t f = 0; f < builder.frames; ++f)
+        {
+            for (int32_t part = 0; part < builder.part_count; ++part)
             {
-                figure->positions[(f * builder.vertex_count + i) * 3 + axis] = position_stored(builder.points[f][i][axis], range);
+                int16_t* key = &figure->skin_frames[(f * builder.part_count + part) * SR_3D_SKIN_BONE_SIZE];
+                const sr_3d_quaternion_t* q = &turns[f][part];
+                key[0] = (int16_t)((q->x + half) >> shift);
+                key[1] = (int16_t)((q->y + half) >> shift);
+                key[2] = (int16_t)((q->z + half) >> shift);
+                key[3] = (int16_t)((q->w + half) >> shift);
+                for (int32_t axis = 0; axis < 3; ++axis)
+                {
+                    key[4 + axis] = position_stored(translations[f][part][axis], range);
+                }
+                key[7] = (int16_t)(((int64_t)scales[f][part] * (1 << SR_3D_SKIN_SCALE_SHIFT) + SR_FIXED_1 / 2) / SR_FIXED_1);
             }
         }
+        figure->skin.vertices = figure->skin_vertices;
+        figure->skin.rigid_count = (uint16_t)builder.vertex_count;
+        figure->skin.frames = figure->skin_frames;
+        figure->skin.frames_count = (uint16_t)builder.frames;
+        figure->skin.bones_count = (uint8_t)builder.part_count;
     }
     for (int32_t t = 0; t < builder.triangle_count; ++t)
     {
@@ -364,7 +455,7 @@ static void builder_end(figure_t* figure, int32_t width, int32_t height, int32_t
     model->mesh.positions = figure->positions;
     model->mesh.vertices_count = (uint16_t)builder.vertex_count;
     model->mesh.positions_range_log2 = range;
-    model->mesh.frames_count = (uint16_t)builder.frames;
+    model->mesh.skin = animated ? &figure->skin : NULL;
     model->mesh.colors = palette_colors[PALETTE_TEXT];
     model->mesh.colors_count = 2;
     model->mesh.submeshes = &model->submesh;
@@ -377,6 +468,11 @@ static void figure_destroy(figure_t* figure, sr_allocator_t allocator)
     allocator.free(allocator.data, figure->positions);
     allocator.free(allocator.data, figure->strips);
     allocator.free(allocator.data, figure->triangle_colors);
+    if (figure->skin_vertices != NULL)
+    {
+        allocator.free(allocator.data, figure->skin_vertices);
+        allocator.free(allocator.data, figure->skin_frames);
+    }
 }
 
 // The figures, in the field's pixels about their middles. F() is a constant in fixed point.
@@ -447,9 +543,10 @@ static void figures_create(sr_allocator_t allocator)
     builder_end(&figures[FIGURE_BEETLE], 12, 8, 6, allocator);
 
     builder_begin(FIGURE_FRAMES);
+    // The dome pulses: smaller in the second frame, its rim where it was.
     const part_t jelly_dome[] = {
         { { 0, F(-0.5f), 0 }, { F(4.5f), F(4), F(3.5f) }, 0 },
-        { { 0, F(-0.5f), 0 }, { F(5), F(3.2f), F(3.8f) }, 0 },
+        { { 0, F(-0.5f), 0 }, { F(4.5f * 0.88f), F(4 * 0.88f), F(3.5f * 0.88f) }, 0 },
     };
     const part_t jelly_left[] = MOVING(-2.6f, -0.5f, 0, 0.8f, 3.2f, 0.8f, 165, 195);
     const part_t jelly_middle[] = MOVING(0, -0.5f, 0.6f, 0.8f, 3.2f, 0.8f, 195, 165);
@@ -494,15 +591,12 @@ static void figures_create(sr_allocator_t allocator)
     builder_part(&diamond, 0, bomb);
     builder_end(&figures[FIGURE_BOMB], 3, 6, 3, allocator);
 
-    // A shield's chunks: whole, chipped and tipped, broken, and fallen to rubble. The right
-    // pillar is the left's mirror.
+    // A shield's chunks: whole, chipped and tipped, broken, and fallen to rubble, each smaller
+    // with its foot where it was. The right pillar is the left's mirror.
+#define PILLAR(scale, turn) { { 0, F(-5 + 5 * (scale)), 0 }, { F(3.5f * (scale)), F(5 * (scale)), F(6 * (scale)) }, turn }
     builder_begin(SHIELD_STAGES);
-    const part_t pillar_left[SHIELD_STAGES] = {
-        { { 0, 0, 0 }, { F(3.5f), F(5), F(6) }, 0 },
-        { { 0, F(-1), 0 }, { F(3.3f), F(4), F(5.6f) }, 6 },
-        { { 0, F(-2.6f), 0 }, { F(3), F(2.4f), F(5) }, -10 },
-        { { 0, F(-4.3f), 0 }, { F(3.6f), F(0.7f), F(5.5f) }, 3 },
-    };
+    const part_t pillar_left[SHIELD_STAGES] = { PILLAR(1, 0), PILLAR(0.8f, 6), PILLAR(0.5f, -10), PILLAR(0.25f, 3) };
+#undef PILLAR
     builder_part(&box, 0, pillar_left);
     builder_end(&figures[FIGURE_PILLAR_LEFT], SHIELD_THIRD, SHIELD_RISE, SHIELD_DEPTH, allocator);
 
@@ -517,12 +611,9 @@ static void figures_create(sr_allocator_t allocator)
     builder_end(&figures[FIGURE_PILLAR_RIGHT], SHIELD_THIRD, SHIELD_RISE, SHIELD_DEPTH, allocator);
 
     builder_begin(SHIELD_STAGES);
-    const part_t lintel[SHIELD_STAGES] = {
-        { { 0, 0, 0 }, { F(4), F(2), F(6) }, 0 },
-        { { 0, F(-0.5f), 0 }, { F(3.8f), F(1.6f), F(5.6f) }, -5 },
-        { { 0, F(-2), 0 }, { F(3.4f), F(1.2f), F(5) }, 8 },
-        { { 0, F(-5.4f), 0 }, { F(3.5f), F(0.6f), F(5) }, 0 },
-    };
+#define LINTEL(y, scale, turn) { { 0, F(y), 0 }, { F(4 * (scale)), F(2 * (scale)), F(6 * (scale)) }, turn }
+    const part_t lintel[SHIELD_STAGES] = { LINTEL(0, 1, 0), LINTEL(-0.5f, 0.85f, -5), LINTEL(-2, 0.6f, 8), LINTEL(-5.4f, 0.3f, 0) };
+#undef LINTEL
     builder_part(&box, 0, lintel);
     builder_end(&figures[FIGURE_LINTEL], SHIELD_WIDTH - 2 * SHIELD_THIRD, SHIELD_RISE - LINTEL_RISE, SHIELD_DEPTH, allocator);
 }
