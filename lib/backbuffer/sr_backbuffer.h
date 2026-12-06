@@ -3490,11 +3490,11 @@ static inline int16_t sr_record_clamp16(int32_t value)
 static inline int32_t sr_record_min3(int32_t a, int32_t b, int32_t c) { return a < b ? (a < c ? a : c) : (b < c ? b : c); }
 static inline int32_t sr_record_max3(int32_t a, int32_t b, int32_t c) { return a > b ? (a > c ? a : c) : (b > c ? b : c); }
 
-// Makes sure there is room for size more bytes of calls, doubling the room (4 KB at first,
-// kept for the next recording) until they fit.
-static bool sr_recorder_reserve(sr_recorder_t* recorder, uint32_t size)
+// Makes room for size more bytes of calls where there isn't, doubling the room (4 KB at first,
+// kept for the next recording) until they fit. Apart from the check, which every call makes, so
+// that recording calls nothing until it fills.
+static SR_NOINLINE bool sr_recorder_grow(sr_recorder_t* recorder, uint32_t size)
 {
-    if (recorder->capacity - recorder->size >= size) { return true; }
     uint32_t capacity = recorder->capacity != 0 ? recorder->capacity : 4096;
     while (capacity - recorder->size < size)
     {
@@ -3513,11 +3513,9 @@ static bool sr_recorder_reserve(sr_recorder_t* recorder, uint32_t size)
     return true;
 }
 
-// Makes sure a band has room for at least one more call, doubling its room (64 calls at
-// first, kept for the next recording) when it is full.
-static bool sr_recorder_band_reserve(sr_recorder_t* recorder, sr_recorder_band_t* band)
+// Doubles the room of a band that is full (64 calls at first, kept for the next recording).
+static SR_NOINLINE bool sr_recorder_band_grow(sr_recorder_t* recorder, sr_recorder_band_t* band)
 {
-    if (band->count < band->capacity) { return true; }
     // Doubled, its bytes still fit a uint32_t, and so a size_t.
     if (band->capacity > UINT32_MAX / sizeof(uint32_t) / 2) { return false; }
     const uint32_t capacity = band->capacity != 0 ? band->capacity * 2 : 64;
@@ -3556,10 +3554,11 @@ static void* sr_record_call_scissor(
     assert(last < recorder->band_count);
 
     const uint32_t bytes = SR_RECORD_HEADER_SIZE + SR_RECORD_ALIGN(size);
-    bool room = sr_recorder_reserve(recorder, bytes);
+    bool room = recorder->capacity - recorder->size >= bytes || sr_recorder_grow(recorder, bytes);
     for (uint32_t band = first; band <= last && room; ++band)
     {
-        room = sr_recorder_band_reserve(recorder, &recorder->bands[band]);
+        sr_recorder_band_t* b = &recorder->bands[band];
+        room = b->count < b->capacity || sr_recorder_band_grow(recorder, b);
     }
     if (!room)
     {
@@ -3568,9 +3567,21 @@ static void* sr_record_call_scissor(
     }
 
     // Zeroed, padding and all, so that the same call records the same bytes each frame
-    // (sr_recorder_band_hash).
+    // (sr_recorder_band_hash). A word at a time, as bytes is a multiple of 8, through a type
+    // whose stores the call's own fields' can't be reordered before. Not memset, a call, which
+    // GCC makes of the loop unless the value stored is hidden from it.
     sr_record_t* call = (sr_record_t*)(recorder->data + recorder->size);
-    memset(call, 0, bytes);
+    typedef uint32_t SR_MAY_ALIAS sr_record_word_t;
+    sr_record_word_t* words = (sr_record_word_t*)call;
+    uint32_t zero = 0;
+#if defined(__GNUC__) || defined(__clang__)
+    __asm__("" : "+r"(zero));
+#endif
+    for (uint32_t i = 0; i < bytes / sizeof(sr_record_word_t); i += 2)
+    {
+        words[i] = zero;
+        words[i + 1] = zero;
+    }
     call->size = bytes;
     call->type = (uint8_t)type;
     call->checked = checked;
@@ -3597,20 +3608,24 @@ static inline void* sr_record_call(sr_backbuffer_t* backbuffer, sr_record_type_t
 }
 
 // Records a call that takes count coordinates (in v) and a colour, and draws within the box
-// from (x0, y0) to (x1, y1), corners in any order.
-static void sr_record_shape(sr_backbuffer_t* backbuffer, sr_record_type_t type, uint16_t checked, int32_t x0, int32_t y0, int32_t x1, int32_t y1, sr_pixel_t color, uint16_t count, const int16_t* v)
+// from (x0, y0) to (x1, y1), corners in any order. Inlined, so that each caller's count
+// unrolls the copy.
+static SR_ALWAYS_INLINE void sr_record_shape(sr_backbuffer_t* backbuffer, sr_record_type_t type, uint16_t checked, int32_t x0, int32_t y0, int32_t x1, int32_t y1, sr_pixel_t color, uint16_t count, const int16_t* v)
 {
     assert(count <= 8);
     if (x0 > x1) { int32_t t = x0; x0 = x1; x1 = t; }
     if (y0 > y1) { int32_t t = y0; y0 = y1; y1 = t; }
     sr_record_shape_t* shape = (sr_record_shape_t*)sr_record_call(backbuffer, type, checked, x0, y0, x1, y1, sizeof(sr_record_shape_t));
     if (shape == NULL) { return; }
-    for (uint32_t i = 0; i < 8; ++i) { shape->v[i] = i < count ? v[i] : 0; }
+    // The record is zeroed, the coordinates past count with it.
+    for (uint32_t i = 0; i < count; ++i) { shape->v[i] = v[i]; }
     shape->color = color;
 }
 
-// Records a call that takes a rect (and a radius, for the rounded ones) and a colour.
-static void sr_record_rect(sr_backbuffer_t* backbuffer, sr_record_type_t type, uint16_t checked, int16_t x, int16_t y, int16_t w, int16_t h, int16_t radius, sr_pixel_t color)
+// Records a call that takes a rect (and a radius, for the rounded ones) and a colour. Out of
+// line, so that the six draw functions calling it keep their size: inlined into them, their
+// replay in scene test_shapes took 3% longer on the ESP32.
+static SR_NOINLINE void sr_record_rect(sr_backbuffer_t* backbuffer, sr_record_type_t type, uint16_t checked, int16_t x, int16_t y, int16_t w, int16_t h, int16_t radius, sr_pixel_t color)
 {
     const int16_t v[5] = { x, y, w, h, radius };
     sr_record_shape(backbuffer, type, checked, x, y, (int32_t)x + w - 1, (int32_t)y + h - 1, color, 5, v);
@@ -3644,7 +3659,7 @@ static void sr_record_aa_line(sr_backbuffer_t* backbuffer, uint16_t checked, int
     if (recorder->aa_color == SR_RECORD_NONE || memcmp(recorder->data + recorder->aa_color, aa_color, sizeof(sr_aa_pixel_t)) != 0)
     {
         const uint32_t bytes = SR_RECORD_HEADER_SIZE + SR_RECORD_ALIGN(sizeof(sr_aa_pixel_t));
-        if (!sr_recorder_reserve(recorder, bytes))
+        if (recorder->capacity - recorder->size < bytes && !sr_recorder_grow(recorder, bytes))
         {
             recorder->overflowed = true;
             return;
@@ -3781,9 +3796,64 @@ static void sr_record_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint32
     if (length == 0) { return; }
     assert(text != NULL);
 
-    int16_t w_actual;
-    int16_t h_actual;
-    sr_font_text_size(font, length, text, &w_actual, &h_actual);
+    // Laid out once, with sr_draw_text's arithmetic, for its size (as sr_font_text_size gives
+    // it), where its glyphs draw, how many glyphs and lines it has, and the first
+    // SR_RECORD_TEXT_GLYPHS glyphs. The font's fields are read once, as stores to the glyphs
+    // could otherwise change them.
+    const sr_glyph_t* const font_glyphs = font->glyphs;
+    const uint32_t first = font->first;
+    const uint32_t last = font->last;
+    const int32_t y_advance = font->y_advance;
+    sr_record_glyph_t placed[SR_RECORD_TEXT_GLYPHS];
+    uint32_t glyph_count = 0;
+    uint32_t line_count = 0;
+    int32_t width = 0;
+    int32_t box_x0 = INT32_MAX, box_y0 = INT32_MAX, box_x1 = INT32_MIN, box_y1 = INT32_MIN;
+    int32_t cursor_x = x;
+    int32_t cursor_y = y;
+    int32_t line_y0 = INT32_MAX, line_y1 = INT32_MIN;
+    for (uint32_t i = 0; i <= length; ++i)
+    {
+        uint32_t c = i < length ? (uint8_t)text[i] : '\n';
+        if (c == '\n')
+        {
+            if (cursor_x - x > width) { width = cursor_x - x; }
+            if (line_y0 <= line_y1) { ++line_count; }
+            cursor_y += y_advance;
+            cursor_x = x;
+            line_y0 = INT32_MAX;
+            line_y1 = INT32_MIN;
+            continue;
+        }
+        if (c == '\r') { continue; }
+        if (c < first || c > last) { c = ' '; }
+        const sr_glyph_t* glyph = &font_glyphs[c - first];
+        if (c != ' ' && glyph->width != 0 && glyph->height != 0)
+        {
+            const int32_t gx0 = cursor_x + glyph->x_offset;
+            const int32_t gy0 = cursor_y + glyph->y_offset;
+            const int32_t gx1 = (int32_t)(glyph->width - 1) + gx0;
+            const int32_t gy1 = (int32_t)(glyph->height - 1) + gy0;
+            if (gx0 < box_x0) { box_x0 = gx0; }
+            if (gy0 < box_y0) { box_y0 = gy0; }
+            if (gx1 > box_x1) { box_x1 = gx1; }
+            if (gy1 > box_y1) { box_y1 = gy1; }
+            if (gy0 < line_y0) { line_y0 = gy0; }
+            if (gy1 > line_y1) { line_y1 = gy1; }
+            if (glyph_count < SR_RECORD_TEXT_GLYPHS)
+            {
+                sr_record_glyph_t* g = &placed[glyph_count];
+                g->glyph = (uint16_t)(glyph - font_glyphs);
+                g->x = cursor_x;
+                g->y = cursor_y;
+            }
+            ++glyph_count;
+        }
+        cursor_x += glyph->x_advance;
+    }
+    // Every line, the last included, moved the cursor down a line.
+    const int16_t w_actual = (int16_t)width;
+    const int16_t h_actual = (int16_t)(cursor_y - y);
     if (w == 0) { w = w_actual; }
     if (h == 0) { h = h_actual; }
 
@@ -3806,108 +3876,74 @@ static void sr_record_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint32
         if (y1 < scissor_y1) { scissor_y1 = y1; }
         checked = SR_CLIP_CHECKED_NONE;
     }
+    if (glyph_count == 0) { return; }
 
-    // Lay it out once to count its glyphs and lines and find where they draw, then again to
-    // record them, with the same arithmetic as sr_draw_text.
-    uint32_t glyph_count = 0;
-    uint32_t line_count = 0;
-    int32_t box_x0 = INT32_MAX, box_y0 = INT32_MAX, box_x1 = INT32_MIN, box_y1 = INT32_MIN;
-    for (int32_t pass = 0; pass < 2; ++pass)
+    if (glyph_count <= SR_RECORD_TEXT_GLYPHS)
     {
-        uint8_t* p = NULL;
-        sr_record_glyph_t* glyphs = NULL;
-        sr_record_text_line_t* lines = NULL;
-        const bool as_glyphs = glyph_count <= SR_RECORD_TEXT_GLYPHS;
-        if (pass == 1)
-        {
-            if (glyph_count == 0) { return; }
-            if (as_glyphs)
-            {
-                p = (uint8_t*)sr_record_call_scissor(backbuffer, sr_record_type_text_glyphs, checked, box_x0, box_y0, box_x1, box_y1,
-                    SR_RECORD_ALIGN(sizeof(sr_record_text_glyphs_t)) + sizeof(sr_record_glyph_t) * glyph_count,
-                    scissor_x0, scissor_y0, scissor_x1, scissor_y1);
-                if (p == NULL) { return; }
-                sr_record_text_glyphs_t* call = (sr_record_text_glyphs_t*)p;
-                call->font = font;
-                call->count = (uint16_t)glyph_count;
-                call->color = color;
-                glyphs = (sr_record_glyph_t*)(p + SR_RECORD_ALIGN(sizeof(sr_record_text_glyphs_t)));
-            }
-            else
-            {
-                const uint32_t lines_offset = SR_RECORD_ALIGN(sizeof(sr_record_text_lines_t));
-                const uint32_t text_offset = lines_offset + SR_RECORD_ALIGN(sizeof(sr_record_text_line_t) * line_count);
-                p = (uint8_t*)sr_record_call_scissor(backbuffer, sr_record_type_text_lines, checked, box_x0, box_y0, box_x1, box_y1,
-                    text_offset + length, scissor_x0, scissor_y0, scissor_x1, scissor_y1);
-                if (p == NULL) { return; }
-                sr_record_text_lines_t* call = (sr_record_text_lines_t*)p;
-                call->font = font;
-                call->length = length;
-                call->line_count = (uint16_t)line_count;
-                call->x = x;
-                call->color = color;
-                lines = (sr_record_text_line_t*)(p + lines_offset);
-                memcpy(p + text_offset, text, length);
-            }
-            glyph_count = 0;
-            line_count = 0;
-        }
+        uint8_t* p = (uint8_t*)sr_record_call_scissor(backbuffer, sr_record_type_text_glyphs, checked, box_x0, box_y0, box_x1, box_y1,
+            SR_RECORD_ALIGN(sizeof(sr_record_text_glyphs_t)) + sizeof(sr_record_glyph_t) * glyph_count,
+            scissor_x0, scissor_y0, scissor_x1, scissor_y1);
+        if (p == NULL) { return; }
+        sr_record_text_glyphs_t* call = (sr_record_text_glyphs_t*)p;
+        call->font = font;
+        call->count = (uint16_t)glyph_count;
+        call->color = color;
+        memcpy(p + SR_RECORD_ALIGN(sizeof(sr_record_text_glyphs_t)), placed, sizeof(sr_record_glyph_t) * glyph_count);
+        return;
+    }
 
-        int32_t cursor_x = x;
-        int32_t cursor_y = y;
-        uint32_t line_start = 0;
-        int32_t line_y0 = INT32_MAX, line_y1 = INT32_MIN;
-        for (uint32_t i = 0; i <= length; ++i)
+    const uint32_t lines_offset = SR_RECORD_ALIGN(sizeof(sr_record_text_lines_t));
+    const uint32_t text_offset = lines_offset + SR_RECORD_ALIGN(sizeof(sr_record_text_line_t) * line_count);
+    uint8_t* p = (uint8_t*)sr_record_call_scissor(backbuffer, sr_record_type_text_lines, checked, box_x0, box_y0, box_x1, box_y1,
+        text_offset + length, scissor_x0, scissor_y0, scissor_x1, scissor_y1);
+    if (p == NULL) { return; }
+    sr_record_text_lines_t* call = (sr_record_text_lines_t*)p;
+    call->font = font;
+    call->length = length;
+    call->line_count = (uint16_t)line_count;
+    call->x = x;
+    call->color = color;
+    sr_record_text_line_t* lines = (sr_record_text_line_t*)(p + lines_offset);
+    memcpy(p + text_offset, text, length);
+
+    // Laid out again for the lines with glyphs, and the rows each one's glyphs draw in.
+    uint32_t line = 0;
+    uint32_t line_start = 0;
+    cursor_y = y;
+    line_y0 = INT32_MAX;
+    line_y1 = INT32_MIN;
+    for (uint32_t i = 0; i <= length; ++i)
+    {
+        uint32_t c = i < length ? (uint8_t)text[i] : '\n';
+        if (c == '\n')
         {
-            uint8_t c = i < length ? (uint8_t)text[i] : '\n';
-            if (c == '\n')
+            if (line_y0 <= line_y1)
             {
-                if (line_y0 <= line_y1)
-                {
-                    if (lines != NULL)
-                    {
-                        sr_record_text_line_t* line = &lines[line_count];
-                        line->start = line_start;
-                        line->length = i - line_start;
-                        line->y = cursor_y;
-                        line->y0 = sr_record_clamp16(line_y0);
-                        line->y1 = sr_record_clamp16(line_y1);
-                    }
-                    ++line_count;
-                }
-                cursor_y += font->y_advance;
-                cursor_x = x;
-                line_start = i + 1;
-                line_y0 = INT32_MAX;
-                line_y1 = INT32_MIN;
-                continue;
+                sr_record_text_line_t* l = &lines[line++];
+                l->start = line_start;
+                l->length = i - line_start;
+                l->y = cursor_y;
+                l->y0 = sr_record_clamp16(line_y0);
+                l->y1 = sr_record_clamp16(line_y1);
             }
-            if (c == '\r') { continue; }
-            const sr_glyph_t* glyph = sr_font_glyph(font, &c);
-            if (c != ' ' && glyph->width != 0 && glyph->height != 0)
-            {
-                const int32_t gx0 = cursor_x + glyph->x_offset;
-                const int32_t gy0 = cursor_y + glyph->y_offset;
-                const int32_t gx1 = (int32_t)(glyph->width - 1) + gx0;
-                const int32_t gy1 = (int32_t)(glyph->height - 1) + gy0;
-                if (gx0 < box_x0) { box_x0 = gx0; }
-                if (gy0 < box_y0) { box_y0 = gy0; }
-                if (gx1 > box_x1) { box_x1 = gx1; }
-                if (gy1 > box_y1) { box_y1 = gy1; }
-                if (gy0 < line_y0) { line_y0 = gy0; }
-                if (gy1 > line_y1) { line_y1 = gy1; }
-                if (glyphs != NULL)
-                {
-                    sr_record_glyph_t* g = &glyphs[glyph_count];
-                    g->glyph = (uint16_t)(glyph - font->glyphs);
-                    g->x = cursor_x;
-                    g->y = cursor_y;
-                }
-                ++glyph_count;
-            }
-            cursor_x += glyph->x_advance;
+            cursor_y += y_advance;
+            line_start = i + 1;
+            line_y0 = INT32_MAX;
+            line_y1 = INT32_MIN;
+            continue;
+        }
+        if (c == '\r') { continue; }
+        if (c < first || c > last) { c = ' '; }
+        const sr_glyph_t* glyph = &font_glyphs[c - first];
+        if (c != ' ' && glyph->width != 0 && glyph->height != 0)
+        {
+            const int32_t gy0 = cursor_y + glyph->y_offset;
+            const int32_t gy1 = (int32_t)(glyph->height - 1) + gy0;
+            if (gy0 < line_y0) { line_y0 = gy0; }
+            if (gy1 > line_y1) { line_y1 = gy1; }
         }
     }
+    assert(line == line_count);
 }
 
 void sr_run_serial(sr_job_t job, void* data, uint32_t count)
