@@ -51,8 +51,8 @@ same shared code behind a thin platform layer:
 - `tools/ci/`, `tools/ci.py`, `tools/land.py`, `tools/issues.py`: the maintainer's (see the end).
 - `tools/icons/make_icons.py`: makes the Linux and Windows icons from the Mac's; rerun it when
   that changes.
-- `mesh_3d_unity_exporter/`: the Unity scripts that generated the meshes. Read its notes before
-  editing (hard links).
+- `mesh_3d_unity_exporter/`: the Unity scripts that generated the meshes, and a Unity menu
+  syncing them from a worktree.
 - `external/Nuklear-4.13.4`: vendored, with deliberate local edits (`nuklear.h`,
   `demo/common/canvas.c`, `overview.c`, `style_configurator.c`, `calculator.c`); `demo/demo.c`
   is ours. Keep edits small, and carry them over when upgrading (diff against the upstream tag).

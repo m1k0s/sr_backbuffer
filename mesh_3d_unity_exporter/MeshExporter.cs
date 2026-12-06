@@ -1273,7 +1273,16 @@ namespace Editor
 			}
  
 			var meshName = Selection.gameObjects[0].name.ToLower().Replace(" ", "_").Replace("-", "_");
-			var fileName = EditorUtility.SaveFilePanel("Export .h file", "", meshName, "h");
+			// The dialog starts in the meshes of the checkout the exporter was synced from
+			// (File > Export > Sync Exporter From..., sync/ExporterSync.cs), so a worktree's
+			// exporter exports into the same worktree.
+			var source = EditorPrefs.GetString("ExporterSync.Source", "");
+			var folder = source.Length > 0 ? Path.Combine(source, "apps", "content", "meshes") : "";
+			if (!Directory.Exists(folder))
+			{
+				folder = "";
+			}
+			var fileName = EditorUtility.SaveFilePanel("Export .h file", folder, meshName, "h");
 			if (string.IsNullOrEmpty(fileName)) return;
  
 			var mesh = MeshExporter.CreateSimpleMesh(Selection.gameObjects[0].transform);
@@ -1579,7 +1588,10 @@ namespace Editor
 				sw.Write(sb);
 			}
 		
-			Debug.Log($"Exported Mesh: {mesh.Name}");
+			var code = source.Length > 0
+				? $"the exporter synced from {source}, {EditorPrefs.GetString("ExporterSync.Description", "")}"
+				: "an exporter not synced from a checkout";
+			Debug.Log($"Exported Mesh: {mesh.Name}, with {code}");
 		}
 	}
 }

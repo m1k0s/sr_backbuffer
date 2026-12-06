@@ -1,6 +1,7 @@
 #!/bin/bash
-# Type-checks MeshExporter.cs and TriangleStripper.cs without opening Unity: compiles them with
-# Mono's csc against the assemblies of the Unity editor the exporting project uses (its
+# Type-checks MeshExporter.cs and TriangleStripper.cs, and apart from them sync/ExporterSync.cs (an
+# assembly of its own in Unity), without opening Unity: compiles them with Mono's csc against the
+# assemblies of the Unity editor the exporting project uses (its
 # ProjectSettings/ProjectVersion.txt), else of the newest editor Unity Hub installed. Prints the
 # compiler's errors and warnings, and exits with its status.
 #
@@ -38,8 +39,15 @@ echo "compiling against Unity $version"
 # Unity's assemblies stand in for Mono's own (-nostdlib -noconfig); CS1701 and CS1702 are the
 # version mismatches between them, which don't matter for a type check.
 status=0
-csc -nologo -nostdlib -noconfig -langversion:9 -t:library -nowarn:1701,1702 -out:"$out/exporter.dll" \
-    $references "$here/MeshExporter.cs" "$here/TriangleStripper.cs" > "$out/log.txt" 2>&1 || status=$?
-grep -v '^$' "$out/log.txt" || true
-[ $status -eq 0 ] && echo "the exporter compiles"
+compile() # NAME SOURCES...
+{
+    local name=$1 result=0
+    shift
+    csc -nologo -nostdlib -noconfig -langversion:9 -t:library -nowarn:1701,1702 -out:"$out/$name.dll" \
+        $references "$@" > "$out/log.txt" 2>&1 || result=$?
+    grep -v '^$' "$out/log.txt" || true
+    if [ $result -eq 0 ]; then echo "$name compiles"; else status=$result; fi
+}
+compile exporter "$here/MeshExporter.cs" "$here/TriangleStripper.cs"
+compile ExporterSync "$here/sync/ExporterSync.cs"
 exit $status

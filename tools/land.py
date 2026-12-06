@@ -17,8 +17,6 @@
 # to `local`, deletes the checkout's CI branches there that exist (wip/<checkout> and
 # board/<env>/<checkout>, as tools/ci.py names them), removes the worktree and deletes the branch.
 # A merge commit is signed, so it waits for Touch ID. Pushing to GitHub stays with the user.
-# After merging it relinks the Unity exporter's sources into the Unity project, as the merge
-# breaks the hard links (mesh_3d_unity_exporter/AGENTS.md).
 # --drop merges and pushes nothing: it cleans up the same way, and prints the commit BRANCH was
 # at, which `git branch BRANCH <commit>` brings back until git collects it. Commit what is worth
 # keeping first: it refuses a worktree with changes, as landing does.
@@ -42,36 +40,6 @@ def git(*args, cwd=None, check=True):
 
 def step(text):
     print(text, flush=True)
-
-
-# The Unity exporter's sources are hard links into the Unity project that exports the meshes
-# (mesh_3d_unity_exporter/AGENTS.md). A merge replaces the files it changes, which breaks them.
-UNITY_EDITOR = os.path.expanduser('~/Personal-Unity/Crash/Assets/Editor')
-EXPORTER = ['MeshExporter.cs', 'TriangleStripper.cs']
-
-
-def relink_exporter(repo, before):
-    """Relinks each exporter source the merge unlinked from the Unity project's copy, when that
-    copy holds master's version from before the merge or after it; else says to compare them."""
-    for name in EXPORTER:
-        ours = os.path.join(repo, 'mesh_3d_unity_exporter', name)
-        unity = os.path.join(UNITY_EDITOR, name)
-        if not os.path.exists(unity) or not os.path.exists(ours) or os.path.samefile(ours, unity):
-            continue
-        old = subprocess.run(['git', 'show', f'{before}:mesh_3d_unity_exporter/{name}'], cwd=repo,
-                             capture_output=True).stdout
-        with open(ours, 'rb') as f:
-            new = f.read()
-        with open(unity, 'rb') as f:
-            theirs = f.read()
-        if theirs in (old, new):
-            temporary = unity + '.land'
-            os.link(ours, temporary)
-            os.replace(temporary, unity)
-            step(f'relinked {unity} to the checkout\'s {name}')
-        else:
-            step(f'{unity} is no longer linked to the checkout\'s {name} and has changes master lacks: '
-                 f'compare them, then ln -f one over the other')
 
 
 parser = argparse.ArgumentParser(allow_abbrev=False)
@@ -166,7 +134,6 @@ if worktree and git('status', '--porcelain', cwd=worktree):
 ahead = git('rev-list', '--count', f'master..{args.branch}', cwd=repo)
 fast = git('merge-base', '--is-ancestor', 'master', args.branch, cwd=repo, check=False).returncode == 0
 tip = git('rev-parse', args.branch, cwd=repo)
-before = git('rev-parse', 'master', cwd=repo)
 if args.drop:
     step(f'dropping {args.branch} at {tip[:12]}, with {ahead} commits master lacks')
     ahead = '0'
@@ -188,7 +155,6 @@ else:
     step(f'{args.branch} merged into master: {git("log", "--oneline", "-1", cwd=repo)}')
 
 if ahead != '0':
-    relink_exporter(repo, before)
     git('push', '-q', 'local', 'master', cwd=repo)
     step(f'master pushed to local at {git("rev-parse", "--short", "master", cwd=repo)}')
 
