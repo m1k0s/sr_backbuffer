@@ -13,6 +13,15 @@
 //   check --dump DIR ID   writes frames, named setting/scene/index (as --frames prints them),
 //                         to DIR as PPM files
 //
+// To debug a frame, temporary code in the library can test check_frame_selected, true while a
+// frame --dump names draws, from its first draw call to the end of its present (a banded
+// display draws inside present), and print check_frame_id, which names the frame then drawing:
+//
+//   extern bool check_frame_selected;
+//   if (check_frame_selected) fprintf(stderr, ...);
+//
+// Only check defines them: such code builds into regression.sh's configurations, not the apps.
+//
 // It also checks what must hold whatever the golden hashes say: the 3D scene draws the same
 // pixels with its list split into 1, 3 or 8 bands, and what draws no pixels (library_checks:
 // the creation functions free what they took when an allocation fails, and so on). A run
@@ -231,6 +240,27 @@ static struct
 #endif
 } check;
 
+extern "C"
+{
+bool check_frame_selected;          // the frame drawing is one --dump names
+const char* check_frame_id = "";    // setting/scene/index of the frame drawing
+}
+
+// Names the next frame a setting's scene draws, for check_frame_id, and says whether --dump
+// names it; present() ends it.
+static char frame_id[128];
+
+static void begin_frame(uint32_t setting, uint32_t scene)
+{
+    snprintf(frame_id, sizeof(frame_id), "%s/%s/%u", setting_names[setting], setting == SETTING_NUKLEAR ? "demo" : scene_list[scene].name, (unsigned)check.frames[setting][scene]);
+    check_frame_id = frame_id;
+    check_frame_selected = false;
+    for (int i = 0; i < check.dump_count; ++i)
+    {
+        check_frame_selected = check_frame_selected || strcmp(check.dump_ids[i], frame_id) == 0;
+    }
+}
+
 #if SR_3D_PROFILE_COUNTERS
 // Adds sr_3d.h's counters, all uint32_t, to a scene's.
 static void add_counters(sr_3d_profile_counters_t* sum)
@@ -367,17 +397,13 @@ static void check_band_skipping(sr_allocator_t a)
     sr_display_destroy(display);
 }
 
-// Presents the frame drawn for a setting's scene and adds its hash to theirs.
+// Presents the frame begin_frame began for a setting's scene and adds its hash to theirs.
 static uint64_t present(sr_display_t* display, uint32_t setting, uint32_t scene)
 {
-    const uint32_t index = check.frames[setting][scene]++;
+    check.frames[setting][scene]++;
     char id[128];
-    snprintf(id, sizeof(id), "%s/%s/%u", setting_names[setting], setting == SETTING_NUKLEAR ? "demo" : scene_list[scene].name, (unsigned)index);
-    bool capture = false;
-    for (int i = 0; i < check.dump_count; ++i)
-    {
-        capture = capture || strcmp(check.dump_ids[i], id) == 0;
-    }
+    snprintf(id, sizeof(id), "%s", frame_id);
+    const bool capture = check_frame_selected;
     if (capture)
     {
         memset(check.capture, 0, CAPTURE_MAX_WIDTH * CAPTURE_MAX_HEIGHT * 3);
@@ -385,6 +411,8 @@ static uint64_t present(sr_display_t* display, uint32_t setting, uint32_t scene)
     uint8_t* const capture_buffer = check.capture;
     check.capture = capture ? capture_buffer : NULL;
     sr_display_present(display);
+    check_frame_selected = false;
+    check_frame_id = "";
     // The whole screen, in the rects of a display that sends every band.
     check.frame_hash = fnv_offset;
     const int32_t width = display->backbuffer->width;
@@ -1216,6 +1244,7 @@ static void scenes(sr_display_t* display, uint32_t setting, sr_backbuffer_t* bit
         {
             continue;
         }
+        begin_frame(setting, scene);
         sr_scissor_reset(bb);
         sr_clear(bb, background);
         sr_scissor(bb, scissor[0], scissor[1], scissor[2], scissor[3]);
@@ -1505,6 +1534,7 @@ int main(int argc, char** argv)
             nk_input_scroll(&nk_ctx, nk_vec2(0, -1));
         }
         nk_input_end(&nk_ctx);
+        begin_frame(SETTING_NUKLEAR, 0);
         const sr_pixel_t bg = test_nuklear_update();
         sr_clear(bb, bg);
         test_nuklear_render(bb);

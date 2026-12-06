@@ -34,8 +34,8 @@ for a heavier Nuklear UI. Compare builds of the same suite:
 `--rev <old revision>` builds that instead of the working tree, but its perf suite may differ.
 One build's timings repeat to a fraction of a percent, but code run from flash (3D prepare,
 Nuklear's build) moves by up to 50% (`crates 64 prepare`) when any code change moves where it
-lands: judge it by code it doesn't touch moving too, or time it at several
-`-DPLACEMENT_PAD=N` (`lib/lcd_display`): alien_march_3d moves 2.5% across 0 to 2048.
+lands: before bisecting a slowdown, time both revisions with `--pads 0,1024,2048`
+(`-DPLACEMENT_PAD`): a change within an entry's spread is placement.
 
 Anything else a build prints goes the same way (`tools/board.py <env>`, with `--app`, `--rev`,
 `--flags`, `--grep` and `--seconds`), with no edit to the app: `-DREPORT_FPS=1` prints any app's

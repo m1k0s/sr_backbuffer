@@ -6,6 +6,12 @@
 #   tools/ci.py --board ENV ARGS  tools/board.py ENV ARGS on ENV's board on debian
 #                                 (.github/workflows/board.yml)
 #   tools/ci.py --perf ENV ARGS   the same with --perf: the perf suite
+#   tools/ci.py --run N           follows run N, already started, as if this had started it:
+#                                 nothing is pushed (--output FILE and -v still apply)
+#
+# A dropped connection is retried for up to 10 minutes (through the tunnel when debian.py finds
+# only that); past that, ci.py gives up saying how to resume with --run N. Never rerun the whole
+# CI to get a result: a new push to the same branch cancels the run already on it.
 #
 # A --rev in ARGS that this checkout knows (a short SHA, a local branch) goes as its full SHA,
 # which debian's shallow clone can fetch; the commit must be on `local` for it to. --output FILE
@@ -24,11 +30,12 @@
 # labels for is reported, not waited for. Reads the run through Gitea's API with
 # the user's token: the macOS keychain's item gitea-local, or GITEA_TOKEN. CI_URL is Gitea's
 # web, http://debian.local:3000 by default, or a tunnel's when only that reaches it (debian.py).
-import argparse, json, os, re, shlex, subprocess, sys, tempfile, time, urllib.request
+import argparse, json, os, re, shlex, subprocess, sys, tempfile, time, urllib.error, urllib.request
 import debian
 
 poll = 10          # seconds between looks at the run
 log_lines = 30     # of a failed job's log, up to its failed step
+patience = 600     # seconds a dropped connection is retried before giving up
 
 
 def git(*args, env=None):
@@ -46,10 +53,38 @@ def token():
 
 
 def get(path, raw=False):
-    request = urllib.request.Request(f'{api}/{path}', headers={'Authorization': f'token {secret}'})
-    with urllib.request.urlopen(request, timeout=30) as response:
-        body = response.read().decode('utf-8', 'replace')
-    return body if raw else json.loads(body)
+    # Retries a dropped connection or a server error (Gitea restarting) for `patience` seconds,
+    # looking for the tunnel again in between; a client error (4xx) is raised at once. Giving up
+    # once the run has started says how to follow it again.
+    global api
+    deadline = time.time() + patience
+    while True:
+        request = urllib.request.Request(f'{api}/{path}', headers={'Authorization': f'token {secret}'})
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                body = response.read().decode('utf-8', 'replace')
+            return body if raw else json.loads(body)
+        except urllib.error.HTTPError as e:
+            if e.code < 500:
+                raise
+            problem = f'HTTP {e.code}'
+        except (OSError, ValueError) as e:    # URLError, timeouts, a body cut short
+            problem = str(e)
+        if time.time() > deadline:
+            resume = ''
+            if run is not None:
+                again = ['--output', output] if output else []
+                again += ['-v'] if '-v' in board_args or '--verbose' in board_args else []
+                resume = (f"; run {run['id']} goes on without it: follow it with\n"
+                          f"  tools/ci.py --run {run['id']}{' ' + shlex.join(again) if again else ''}\n"
+                          f"rather than running the CI again, which would cancel it")
+            sys.exit(f'ci.py: debian out of reach for {patience // 60} minutes ({problem}){resume}')
+        print(f'ci.py: {problem}; retrying', file=sys.stderr, flush=True)
+        time.sleep(15)
+        try:
+            api = f"{debian.reach('ci.py')}/api/v1/repos/{path_in_gitea}"
+        except SystemExit:
+            pass
 
 
 # A line that says why a step failed: a compiler's error, a killed or crashed process.
@@ -80,13 +115,22 @@ def duration(job):
 parser = argparse.ArgumentParser(allow_abbrev=False, epilog="Other arguments go to tools/board.py, with --board or --perf.")
 parser.add_argument('--board', metavar='ENV', help="run tools/board.py on ENV's board on debian")
 parser.add_argument('--perf', metavar='ENV', help='the same with --perf: time the perf suite')
+parser.add_argument('--run', metavar='N', type=int, help='follow run N, already started, pushing nothing')
 args, board_args = parser.parse_known_args()
+run = None
 if args.board and args.perf:
     parser.error('--board or --perf, not both')
 board = args.board or args.perf
 if args.perf:
     board_args = ['--perf'] + board_args
-if board_args and not board:
+if args.run:
+    if board:
+        parser.error('--run follows a run as it was started: no --board or --perf')
+    shown = [arg for i, arg in enumerate(board_args) if arg not in ('-v', '--verbose', '--output')
+             and not arg.startswith('--output=') and (i == 0 or board_args[i - 1] != '--output')]
+    if shown:
+        parser.error(f'with --run, only --output FILE and -v: not {" ".join(shown)}')
+elif board_args and not board:
     parser.error(f'unrecognised arguments: {" ".join(board_args)}')
 if any('\n' in arg for arg in board_args):
     parser.error("board.py's arguments are one line each")
@@ -100,7 +144,7 @@ for i, arg in enumerate(board_args):
 repo = subprocess.run(['git', 'rev-parse', '--show-toplevel'], check=True, capture_output=True, text=True).stdout.strip()
 checkout = os.path.basename(repo)
 # board.py's own parser checks its arguments here, before the push and the wait for a runner.
-if board:
+if board and not args.run:
     checked = subprocess.run([sys.executable, os.path.join(repo, 'tools', 'board.py'), board, '--check-args'] + board_args)
     if checked.returncode != 0:
         sys.exit(checked.returncode)
@@ -115,38 +159,44 @@ for i, arg in enumerate(board_args):
         if full:
             board_args[i:i + (1 if arg.startswith('--rev=') else 2)] = ['--rev', full]
         break
-path =re.sub(r'\.git$', '', re.sub(r'^[a-z]+://[^/]+/', '', git('remote', 'get-url', 'local')))
+path_in_gitea = re.sub(r'\.git$', '', re.sub(r'^[a-z]+://[^/]+/', '', git('remote', 'get-url', 'local')))
 web = debian.reach('ci.py')
-api = f'{web}/api/v1/repos/{path}'
+api = f'{web}/api/v1/repos/{path_in_gitea}'
 secret = token()
 
-# The working tree as a commit on HEAD, staged through an index of its own.
-with tempfile.TemporaryDirectory() as scratch:
-    env = dict(os.environ, GIT_INDEX_FILE=os.path.join(scratch, 'index'))
-    git('read-tree', 'HEAD', env=env)
-    git('add', '-A', env=env)
-    tree = git('write-tree', env=env)
-commit = git('rev-parse', 'HEAD')
-if tree != git('rev-parse', 'HEAD^{tree}') or board_args:
-    message = f"wip: {checkout}'s working tree"
-    if board_args:
-        message += f'\n\nBoard-Args: {shlex.join(board_args)}'
-    commit = git('commit-tree', tree, '-p', 'HEAD', '-m', message)
-branch = f'board/{board}/{checkout}' if board else f'wip/{checkout}'
-git('push', '-q', '-f', 'local', f'{commit}:refs/heads/{branch}')
-print(f'pushed {commit[:7]} to {branch}' + (f' for board.py {shlex.join(board_args)}' if board_args else ''))
+if args.run:
+    # A run already started: its branch says whether it is a board's.
+    run = get(f'actions/runs/{args.run}')
+    branch = run.get('head_branch') or ''
+    if branch.startswith('board/'):
+        board = branch.split('/')[1]
+else:
+    # The working tree as a commit on HEAD, staged through an index of its own.
+    with tempfile.TemporaryDirectory() as scratch:
+        env = dict(os.environ, GIT_INDEX_FILE=os.path.join(scratch, 'index'))
+        git('read-tree', 'HEAD', env=env)
+        git('add', '-A', env=env)
+        tree = git('write-tree', env=env)
+    commit = git('rev-parse', 'HEAD')
+    if tree != git('rev-parse', 'HEAD^{tree}') or board_args:
+        message = f"wip: {checkout}'s working tree"
+        if board_args:
+            message += f'\n\nBoard-Args: {shlex.join(board_args)}'
+        commit = git('commit-tree', tree, '-p', 'HEAD', '-m', message)
+    branch = f'board/{board}/{checkout}' if board else f'wip/{checkout}'
+    git('push', '-q', '-f', 'local', f'{commit}:refs/heads/{branch}')
+    print(f'pushed {commit[:7]} to {branch}' + (f' for board.py {shlex.join(board_args)}' if board_args else ''))
 
-# The run the push started.
-run = None
-for _ in range(12):
-    runs = [r for r in get(f'actions/runs?head_sha={commit}').get('workflow_runs') or [] if r.get('head_branch') == branch]
-    if runs:
-        run = max(runs, key=lambda r: r['id'])
-        break
-    time.sleep(5)
-if run is None:
-    sys.exit(f'ci.py: no run started for {commit[:7]} (does a workflow run on pushes to {branch}?)')
-print(f"run {run['id']}: {run.get('html_url', '')}")
+    # The run the push started.
+    for _ in range(12):
+        runs = [r for r in get(f'actions/runs?head_sha={commit}').get('workflow_runs') or [] if r.get('head_branch') == branch]
+        if runs:
+            run = max(runs, key=lambda r: r['id'])
+            break
+        time.sleep(5)
+    if run is None:
+        sys.exit(f'ci.py: no run started for {commit[:7]} (does a workflow run on pushes to {branch}?)')
+print(f"run {run['id']} on {branch}: {run.get('html_url', '')}")
 
 # Its jobs, until each has ended or has no runner to take it.
 reported = set()

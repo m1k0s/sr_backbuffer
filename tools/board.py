@@ -4,6 +4,7 @@
 # debian's through the local CI (tools/ci.py --board, .github/workflows/board.yml).
 #
 #   tools/board.py ENV --perf [--flags FLAGS]    one run of the perf suite (apps/demo/tests_perf.c)
+#   tools/board.py ENV --perf --pads 0,1024,2048 [--rev REV]   a run at each code placement
 #   tools/board.py ENV --flags "-DREPORT_STACK=1 -DTEST_3D_SCENE=1" --grep '^stack:' --seconds 20
 #   tools/board.py ENV --read --seconds 10       the board as it is, without flashing
 #   tools/board.py ENV --app animation_viewer --flags -DREPORT_FPS=1 --grep '^fps:' --rev master
@@ -17,7 +18,10 @@
 # --from (or from the start) to the first matching --until (or for --seconds, 30 by default), of
 # them those matching --grep, between "board.py: begin" and "board.py: end" lines; a panic's
 # lines are always printed. --perf builds with -DTEST_PERF=1 and reads from "perf: begin" to
-# "perf: end", for 600 s at most. Exit status 1 if --until didn't come in time, the board
+# "perf: end", for 600 s at most. --pads builds the perf suite with each -DPLACEMENT_PAD=N
+# (lib/lcd_display), which moves the code in flash, and gives a line an entry: its median, range,
+# spread and the time at each placement. A change that moves an entry by less than its spread
+# is placement, not the change: compare a branch and --rev master this way. Exit status 1 if --until didn't come in time, the board
 # panicked, or a build failed. The normal build goes back after a build with flags, an app or a
 # revision, however the read ended, unless --keep: the test app, from the working tree. Progress
 # goes to stderr, with what the read missed: nothing from the board, no line matching --from or
@@ -84,6 +88,8 @@ parser.add_argument('--flags', default='', help='extra build flags, e.g. "-DREPO
 parser.add_argument('--app', help='the app in apps/ to build (SR_APP; the test app by default)')
 parser.add_argument('--rev', help='build this git revision instead of the working tree')
 parser.add_argument('--perf', action='store_true', help='the perf suite: -DTEST_PERF=1, from "perf: begin" to "perf: end"')
+parser.add_argument('--pads', metavar='N,N,...', help='with --perf, a run at each PLACEMENT_PAD, e.g. 0,1024,2048: each '
+                    'entry\'s median, range and every run\'s time')
 parser.add_argument('--read', action='store_true', help="don't flash: read the board as it is")
 parser.add_argument('--keep', action='store_true', help="leave the build on the board")
 parser.add_argument('--from', dest='start', metavar='REGEX', help='output from the last line matching this')
@@ -107,6 +113,18 @@ if args.perf:
 seconds = args.seconds or (600 if args.perf else 30)
 if args.read and (args.flags or args.app or args.rev):
     parser.error('--read flashes nothing, so takes no --flags, --perf, --app or --rev')
+pads = []
+if args.pads:
+    if not args.perf or args.snap:
+        parser.error('--pads goes with --perf, without --snap')
+    if 'PLACEMENT_PAD' in args.flags:
+        parser.error('--pads sets PLACEMENT_PAD: not in --flags too')
+    try:
+        pads = [int(pad) for pad in args.pads.split(',')]
+    except ValueError:
+        parser.error(f'--pads takes byte counts separated by commas, not {args.pads}')
+    if any(pad < 0 or pad % 4 for pad in pads) or len(set(pads)) != len(pads):
+        parser.error('--pads are distinct multiples of 4 (lib/lcd_display)')
 if args.check_args:
     sys.exit(0)
 if args.snap and not args.read:
@@ -312,15 +330,51 @@ def report_missed(lines):
             print(f'  {line}', file=sys.stderr)
 
 
-missed = {'bytes': 0, 'started': True, 'pending': '', 'recent': collections.deque(maxlen=5)}
+timed = re.compile(r'^(perf: .*?)\s+([\d.]+) us\b')
+
+
+def across_placements(runs):
+    # One line an entry timed in every run: the median, the range and each run's time. The
+    # other lines (begin, memory, stack) are the first run's.
+    times = collections.defaultdict(dict)
+    for pad, lines in runs:
+        for line in lines:
+            match = timed.match(line)
+            if match:
+                times[match.group(1)][pad] = float(match.group(2))
+    out = []
+    for line in runs[0][1]:
+        match = timed.match(line)
+        if not match:
+            out.append(line)
+            continue
+        each = times[match.group(1)]
+        if len(each) != len(runs):
+            continue
+        values = sorted(each.values())
+        middle = len(values) // 2
+        median = values[middle] if len(values) % 2 else (values[middle - 1] + values[middle]) / 2
+        spread = (values[-1] - values[0]) / median * 100 if median else 0
+        out.append(f"{match.group(1):<34} {median:9.2f} us (min {values[0]:.2f}, max {values[-1]:.2f}, "
+                   f"spread {spread:.1f}%; " + ', '.join(f'{pad}: {each[pad]:.2f}' for pad, _ in runs) + ')')
+    return out
+
+
+missed = {}
 flags = '' if args.read else args.flags
 flashed = not args.read and bool(flags or args.app or args.rev)
 tree = checkout(args.rev) if args.rev else repo
+runs = []
 try:
-    if not args.read:
-        flash(flags, args.app, tree)
     try:
-        lines, ended, panics = read()
+        for pad in pads or [None]:
+            missed.update({'bytes': 0, 'started': True, 'pending': '', 'recent': collections.deque(maxlen=5)})
+            if not args.read:
+                flash(f'{flags} -DPLACEMENT_PAD={pad}' if pad is not None else flags, args.app, tree)
+            lines, ended, panics = read()
+            runs.append((pad, lines))
+            if panics or ended != 'done':
+                break
     finally:
         if flashed and not args.keep:
             flash('')
@@ -328,6 +382,11 @@ finally:
     if tree != repo:
         shutil.rmtree(tree, ignore_errors=True)
 report_missed(lines)
+if pads and not panics and ended == 'done':
+    lines = across_placements(runs)
+    flags += f' at PLACEMENT_PAD {",".join(map(str, pads))}'
+elif pads:
+    progress(f'stopped at PLACEMENT_PAD={runs[-1][0]}: its output alone follows')
 if args.snap and ended != 'done':
     progress('no frame came' + (': --read needs a board running a build with -DREPORT_SNAPSHOT=1 (--snap --keep '
                                 'leaves one)' if args.read else ''))
