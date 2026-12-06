@@ -187,6 +187,10 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- `mesh_3d_unity_exporter` exports an animated mesh with a skin in place of key frames of its
+  positions: each vertex on its two heaviest bones, renormalised, and the bones' names as an enum.
+  A vertex on no bone stays with its renderer, as in M3G's `SkinnedMesh`. Each clip logs how far
+  two bones a vertex put it from Unity's own skinning.
 - Meshes have lockstep vertices: a strip is `uint16_t` vertex indices, and each vertex is a
   position, a normal and a texture coordinate at the same index in their arrays, which all have
   `sr_3d_mesh_t::vertices_count` entries (in each key frame). `sr_3d_vertex_t`, `positions_count`,

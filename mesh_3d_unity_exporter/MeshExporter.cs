@@ -8,16 +8,19 @@ namespace Editor
 {
 	public static class MeshExporter
 	{
-		// Animated meshes: the selection's clips are sampled at this many frames a second (the
-		// library's blend fills between them), and those that blending their neighbours
-		// reproduces are dropped. The clips are those of an Animation component or Animator on
-		// the selection, in its order, so an app's export can hold only the clips it plays, or
-		// else every clip of the model the selection was instantiated from.
+		// Animated meshes export a skin (sr_3d_skin_t): each vertex on its two heaviest bones,
+		// and key frames of the bones' transforms. The selection's clips are sampled at this
+		// many frames a second (the library's blend fills between them), and those that blending
+		// their neighbours' bones reproduces are dropped. The clips are those of an Animation
+		// component or Animator on the selection, in its order, so an app's export can hold only
+		// the clips it plays, or else every clip of the model the selection was instantiated
+		// from.
 		private const float SampleRate = 15.0f;
 
-		// A key frame is dropped when blending the frames kept either side of it puts every
-		// position within this fraction of the mesh's size of where it is, and every normal
-		// within NormalTolerance (normals run from -1 to 1).
+		// A key frame is dropped when blending the bones of the frames kept either side of it
+		// puts every skinned position within this fraction of the mesh's size of where the
+		// frame's own bones put it, and every normal within NormalTolerance (normals run from -1
+		// to 1).
 		private const float PositionTolerance = 1.0f / 256.0f;
 		private const float NormalTolerance = 0.02f;
 
@@ -112,6 +115,15 @@ namespace Editor
 			public string Name;
 			public int FramesCount = 1;
 			public readonly List<SimpleClip> Clips = new ();
+
+			// An animated mesh's skin. Its position pool's tracks are then each a position at
+			// rest and its skin (SkinOf), and its normal pool's a normal at rest.
+			public bool Skinned;
+			public readonly List<string> BoneNames = new ();
+			// Each key frame's bones from the mesh at rest to the pose, right-handed.
+			public readonly List<Quaternion[]> BoneRotations = new ();
+			public readonly List<Vector3[]> BoneTranslations = new ();
+			public readonly List<float[]> BoneScales = new ();
 
 			internal readonly Dictionary<Track, int> VertexPool = new ();
 			internal readonly Dictionary<Track, int> NormalPool = new ();
@@ -314,22 +326,114 @@ namespace Editor
 			public Renderer Renderer;
 			public Mesh Mesh;
 			public SkinnedMeshRenderer Skin;
+			// For a skin: each vertex at rest in model space, right-handed, and its two heaviest
+			// bones (indices into the skin's bones) with how much of the second, 0 to 1.
+			public Vector3[] RestPositions;
+			public Vector3[] RestNormals;
+			public int[] Bones0;
+			public int[] Bones1;
+			public float[] Weights;
 		}
 
-		// One sampled frame: each source's positions and normals in it, right-handed.
+		// A bone of an animated mesh's skin: one of a SkinnedMeshRenderer's bones, or an object
+		// with a MeshFilter, which moves with the clips as a whole. Its transform from the mesh
+		// at rest to a pose is Transform.localToWorldMatrix * FromRest.
+		private sealed class Bone
+		{
+			public string Name;
+			public Transform Transform;
+			public Matrix4x4 FromRest;
+		}
+
+		// One sampled frame: each source's positions and normals in it, and for a skin each
+		// bone's transform from the mesh at rest, right-handed.
 		private sealed class Frame
 		{
 			public Vector3[][] Positions;
 			public Vector3[][] Normals;
+			public Quaternion[] BoneRotations;
+			public Vector3[] BoneTranslations;
+			public float[] BoneScales;
+		}
+
+		// Unity's z mirrored, as ToRightHanded mirrors a point: S m S, with S the mirror.
+		private static Matrix4x4 ToRightHanded(Matrix4x4 m)
+		{
+			var mirror = Matrix4x4.Scale(new Vector3(1.0f, 1.0f, -1.0f));
+			return mirror * m * mirror;
+		}
+
+		// A vertex at rest posed by a frame's bones as the library poses it: by its first bone,
+		// blended with its second by weight. A bone scales, then turns, then moves.
+		private static Vector3 Posed(Frame frame, Vector3 rest, int bone0, int bone1, float weight)
+		{
+			return Posed(frame.BoneRotations, frame.BoneTranslations, frame.BoneScales, rest, bone0, bone1, weight);
+		}
+
+		internal static Vector3 Posed(Quaternion[] rotations, Vector3[] translations, float[] scales, Vector3 rest, int bone0, int bone1, float weight)
+		{
+			var p = rotations[bone0] * (scales[bone0] * rest) + translations[bone0];
+			if (weight <= 0.0f) return p;
+			return Vector3.LerpUnclamped(p, rotations[bone1] * (scales[bone1] * rest) + translations[bone1], weight);
+		}
+
+		private static Vector3 PosedNormal(Frame frame, Vector3 rest, int bone0, int bone1, float weight)
+		{
+			var n = frame.BoneRotations[bone0] * rest;
+			if (weight <= 0.0f) return n;
+			return Vector3.LerpUnclamped(n, frame.BoneRotations[bone1] * rest, weight);
+		}
+
+		// Two frames' bones blended by weight as the library blends them: rotations the short
+		// way round, brought back to unit length, and translations straight.
+		private static Frame BlendBones(Frame a, Frame b, float weight)
+		{
+			int count = a.BoneRotations.Length;
+			var frame = new Frame { BoneRotations = new Quaternion[count], BoneTranslations = new Vector3[count], BoneScales = new float[count] };
+			for (int i = 0; i < count; ++i)
+			{
+				var qa = a.BoneRotations[i];
+				var qb = b.BoneRotations[i];
+				if (Quaternion.Dot(qa, qb) < 0.0f) { qb = new Quaternion(-qb.x, -qb.y, -qb.z, -qb.w); }
+				var q = new Quaternion(
+					Mathf.LerpUnclamped(qa.x, qb.x, weight), Mathf.LerpUnclamped(qa.y, qb.y, weight),
+					Mathf.LerpUnclamped(qa.z, qb.z, weight), Mathf.LerpUnclamped(qa.w, qb.w, weight));
+				frame.BoneRotations[i] = q.normalized;
+				frame.BoneTranslations[i] = Vector3.LerpUnclamped(a.BoneTranslations[i], b.BoneTranslations[i], weight);
+				frame.BoneScales[i] = Mathf.LerpUnclamped(a.BoneScales[i], b.BoneScales[i], weight);
+			}
+			return frame;
 		}
 
 		// Unity is left-handed (it mirrors z when it imports a right-handed model) and its front
 		// faces are clockwise. sr_backbuffer's mesh_3d is right-handed and y-up, as in OpenGL,
 		// with counter-clockwise front faces, so mirror z back (positions and normals) here and
 		// reverse each triangle (see the triangle loop in AddSimpleMesh).
-		private static Frame SampleFrame(List<Source> sources, Mesh baked)
+		private static Frame SampleFrame(List<Source> sources, Mesh baked, List<Bone> bones)
 		{
 			var frame = new Frame { Positions = new Vector3[sources.Count][], Normals = new Vector3[sources.Count][] };
+			if (bones != null)
+			{
+				frame.BoneRotations = new Quaternion[bones.Count];
+				frame.BoneTranslations = new Vector3[bones.Count];
+				frame.BoneScales = new float[bones.Count];
+				for (int b = 0; b < bones.Count; ++b)
+				{
+					// The scale is the axes' mean length: a skin's bones scale uniformly, so any
+					// difference between them (or a shear from a parent's) is lost.
+					var m = ToRightHanded(bones[b].Transform.localToWorldMatrix * bones[b].FromRest);
+					Vector3 x = m.GetColumn(0), y = m.GetColumn(1), z = m.GetColumn(2);
+					var scale = (x.magnitude + y.magnitude + z.magnitude) / 3.0f;
+					var spread = Mathf.Max(x.magnitude, y.magnitude, z.magnitude) - Mathf.Min(x.magnitude, y.magnitude, z.magnitude);
+					if (spread > 0.001f * scale)
+					{
+						Debug.LogWarning($"Bone '{bones[b].Name}' is scaled by {x.magnitude:0.###}, {y.magnitude:0.###}, {z.magnitude:0.###}: a skin's bones scale uniformly, by {scale:0.###}.");
+					}
+					frame.BoneRotations[b] = Quaternion.LookRotation(z / scale, y / scale);
+					frame.BoneTranslations[b] = m.GetColumn(3);
+					frame.BoneScales[b] = scale;
+				}
+			}
 			for (int s = 0; s < sources.Count; ++s)
 			{
 				var source = sources[s];
@@ -371,9 +475,27 @@ namespace Editor
 		}
 
 		// Whether blending a and b by weight puts every position of middle within tolerance of
-		// where it is, and every normal within NormalTolerance, as the library's blend would.
-		private static bool Reproduces(Frame a, Frame b, float weight, Frame middle, float tolerance)
+		// where it is, and every normal within NormalTolerance, as the library's blend would: for
+		// a skin, each vertex posed by the blended bones against posed by middle's.
+		private static bool Reproduces(Frame a, Frame b, float weight, Frame middle, float tolerance, List<Source> sources)
 		{
+			if (middle.BoneRotations != null)
+			{
+				var blended = BlendBones(a, b, weight);
+				foreach (var source in sources)
+				{
+					for (int i = 0; i < source.RestPositions.Length; ++i)
+					{
+						var rest = source.RestPositions[i];
+						int b0 = source.Bones0[i], b1 = source.Bones1[i];
+						var w = source.Weights[i];
+						if ((Posed(blended, rest, b0, b1, w) - Posed(middle, rest, b0, b1, w)).magnitude > tolerance) return false;
+						var n = source.RestNormals[i];
+						if ((PosedNormal(blended, n, b0, b1, w) - PosedNormal(middle, n, b0, b1, w)).magnitude > NormalTolerance) return false;
+					}
+				}
+				return true;
+			}
 			for (int s = 0; s < middle.Positions.Length; ++s)
 			{
 				var pa = a.Positions[s]; var pb = b.Positions[s]; var pm = middle.Positions[s];
@@ -397,6 +519,14 @@ namespace Editor
 			var normalLookup = new int[vertexCount];
 			for (int index = 0; index < vertexCount; ++index)
 			{
+				if (mesh.Skinned)
+				{
+					// At rest with its skin, so that vertices on different bones stay apart.
+					var skin = new Vector3(source.Bones0[index], source.Bones1[index], source.Weights[index]);
+					vertexLookup[index] = Intern(mesh.VertexPool, new Track(new[] { source.RestPositions[index], skin }));
+					normalLookup[index] = Intern(mesh.NormalPool, new Track(new[] { source.RestNormals[index] }));
+					continue;
+				}
 				var positions = new Vector3[frames.Count];
 				var normals = new Vector3[frames.Count];
 				for (int f = 0; f < frames.Count; ++f)
@@ -629,7 +759,7 @@ namespace Editor
 		// Samples clip at SampleRate and keeps the frames that blending can't reproduce: always the
 		// first, and the last unless the clip loops, when the library blends its last kept frame
 		// into its first instead. A clip loops when it is set to or ends where it starts.
-		private static SimpleClip BakeClip(GameObject root, AnimationClip clip, List<Source> sources, Mesh baked, float tolerance, List<Frame> frames)
+		private static SimpleClip BakeClip(GameObject root, AnimationClip clip, List<Source> sources, List<Bone> bones, Mesh baked, float tolerance, List<Frame> frames)
 		{
 			var length = clip.length;
 			int intervals = length > 0.0f ? Mathf.Max(1, Mathf.RoundToInt(length * SampleRate)) : 0;
@@ -641,12 +771,12 @@ namespace Editor
 				AnimationMode.BeginSampling();
 				AnimationMode.SampleAnimationClip(root, clip, time);
 				AnimationMode.EndSampling();
-				samples.Add(SampleFrame(sources, baked));
+				samples.Add(SampleFrame(sources, baked, bones));
 				times.Add(time);
 			}
 
 			int last = intervals;
-			bool loops = intervals > 0 && (clip.isLooping || Reproduces(samples[0], samples[0], 0.0f, samples[last], tolerance));
+			bool loops = intervals > 0 && (clip.isLooping || Reproduces(samples[0], samples[0], 0.0f, samples[last], tolerance, sources));
 			if (loops) { samples[last] = samples[0]; }
 
 			// From each kept frame, reach as far as blending to it reproduces every frame between.
@@ -660,7 +790,7 @@ namespace Editor
 					for (int j = from + 1; j <= to && spans; ++j)
 					{
 						var weight = (times[j] - times[from]) / (times[to + 1] - times[from]);
-						spans = Reproduces(samples[from], samples[to + 1], weight, samples[j], tolerance);
+						spans = Reproduces(samples[from], samples[to + 1], weight, samples[j], tolerance, sources);
 					}
 					if (!spans) break;
 					++to;
@@ -689,9 +819,102 @@ namespace Editor
 			return simpleClip;
 		}
 
+		// Whether two matrices are the same to within rounding.
+		private static bool SameMatrix(Matrix4x4 a, Matrix4x4 b)
+		{
+			for (int i = 0; i < 16; ++i)
+			{
+				if (Mathf.Abs(a[i] - b[i]) > 1e-5f) return false;
+			}
+			return true;
+		}
+
+		// The skin's bones, and each source's vertices at rest on them, as the sources are posed
+		// now: a SkinnedMeshRenderer's in its bind pose, on its two heaviest bones of Unity's up
+		// to four, renormalised; a MeshFilter's on a bone of its own, as it is placed now.
+		private static List<Bone> CreateSkin(List<Source> sources)
+		{
+			var bones = new List<Bone>();
+			foreach (var source in sources)
+			{
+				var m = source.Mesh;
+				var vertices = m.vertices;
+				var normals = m.normals;
+				bool hasNormals = normals != null && normals.Length == vertices.Length;
+				int count = vertices.Length;
+				source.RestPositions = new Vector3[count];
+				source.RestNormals = new Vector3[count];
+				source.Bones0 = new int[count];
+				source.Bones1 = new int[count];
+				source.Weights = new float[count];
+				var placement = source.Transform.localToWorldMatrix;
+				int first = bones.Count;
+				if (source.Skin != null)
+				{
+					// Renderers that share a skeleton share its bones: one bone for each transform
+					// and bind pose.
+					var bindposes = m.bindposes;
+					var skinBones = source.Skin.bones;
+					var fromRest = placement.inverse;
+					var boneIndices = new int[skinBones.Length];
+					for (int i = 0; i < skinBones.Length; ++i)
+					{
+						var bone = new Bone { Name = skinBones[i].name, Transform = skinBones[i], FromRest = bindposes[i] * fromRest };
+						boneIndices[i] = bones.FindIndex(b => b.Transform == bone.Transform && SameMatrix(b.FromRest, bone.FromRest));
+						if (boneIndices[i] < 0)
+						{
+							boneIndices[i] = bones.Count;
+							bones.Add(bone);
+						}
+					}
+					// A vertex on no bone stays with the renderer, as M3G's SkinnedMesh keeps it in
+					// the mesh's own space: on a bone of the renderer's own, made if one needs it.
+					var weights = m.boneWeights;
+					int rendererBone = -1;
+					int unweighted = 0;
+					for (int i = 0; i < count; ++i)
+					{
+						var w = weights[i];
+						if (w.weight0 <= 0.0f)
+						{
+							if (rendererBone < 0)
+							{
+								rendererBone = bones.Count;
+								bones.Add(new Bone { Name = source.Transform.name, Transform = source.Transform, FromRest = source.Transform.worldToLocalMatrix });
+							}
+							source.Bones0[i] = source.Bones1[i] = rendererBone;
+							source.Weights[i] = 0.0f;
+							++unweighted;
+							continue;
+						}
+						var total = w.weight0 + w.weight1;
+						source.Bones0[i] = boneIndices[w.boneIndex0];
+						source.Bones1[i] = boneIndices[w.weight1 > 0.0f ? w.boneIndex1 : w.boneIndex0];
+						source.Weights[i] = total > 0.0f ? w.weight1 / total : 0.0f;
+					}
+					if (unweighted > 0)
+					{
+						Debug.LogWarning($"'{source.Transform.name}': {unweighted} vertices on no bone stay with the renderer, on a bone of its own.");
+					}
+				}
+				else
+				{
+					bones.Add(new Bone { Name = source.Transform.name, Transform = source.Transform, FromRest = source.Transform.worldToLocalMatrix });
+					for (int i = 0; i < count; ++i) { source.Bones0[i] = source.Bones1[i] = first; }
+				}
+				var forward = ToRightHanded(placement.MultiplyVector(Vector3.forward).normalized);
+				for (int i = 0; i < count; ++i)
+				{
+					source.RestPositions[i] = ToRightHanded(placement.MultiplyPoint3x4(vertices[i]));
+					source.RestNormals[i] = hasNormals ? ToRightHanded(placement.MultiplyVector(normals[i]).normalized) : forward;
+				}
+			}
+			return bones;
+		}
+
 		// The mesh under t, every MeshFilter and SkinnedMeshRenderer in it, in model space. With
-		// clips (FindClips) and a SkinnedMeshRenderer or a mesh that moves with them, key frames
-		// baked from every clip; otherwise one frame, as the meshes are posed.
+		// clips (FindClips) and a SkinnedMeshRenderer or a mesh that moves with them, a skin with
+		// key frames baked from every clip; otherwise one frame, as the meshes are posed.
 		public static SimpleMesh CreateSimpleMesh(Transform t)
 		{
 			SimpleMesh mesh = new SimpleMesh
@@ -702,12 +925,20 @@ namespace Editor
 			var sources = new List<Source>();
 			FindSources(t, sources);
 			var baked = new Mesh();
-			var frames = new List<Frame> { SampleFrame(sources, baked) };
+			var frames = new List<Frame> { SampleFrame(sources, baked, null) };
 
 			bool skinned = sources.Exists(s => s.Skin != null);
 			var clips = FindClips(t.gameObject, skinned);
 			if (clips.Count > 0)
 			{
+				var bones = CreateSkin(sources);
+				if (bones.Count > 255)
+				{
+					Debug.LogError($"'{t.name}' has {bones.Count} bones: sr_3d_skin_t's bone indices reach 255.");
+				}
+				mesh.Skinned = true;
+				foreach (var bone in bones) { mesh.BoneNames.Add(bone.Name); }
+
 				// The tolerance is a fraction of the mesh's size as it's posed.
 				var bounds = new Bounds();
 				bool first = true;
@@ -728,7 +959,24 @@ namespace Editor
 				{
 					foreach (var clip in clips)
 					{
-						mesh.Clips.Add(BakeClip(t.gameObject, clip, sources, baked, tolerance, frames));
+						int firstFrame = frames.Count;
+						mesh.Clips.Add(BakeClip(t.gameObject, clip, sources, bones, baked, tolerance, frames));
+						// How far the library's two bones a vertex put it from Unity's own skinning
+						// (up to four), in the clip's key frames: large at a joint that twists.
+						float worst = 0.0f;
+						for (int f = firstFrame; f < frames.Count; ++f)
+						{
+							for (int s = 0; s < sources.Count; ++s)
+							{
+								var source = sources[s];
+								for (int i = 0; i < source.RestPositions.Length; ++i)
+								{
+									var posed = Posed(frames[f], source.RestPositions[i], source.Bones0[i], source.Bones1[i], source.Weights[i]);
+									worst = Mathf.Max(worst, (posed - frames[f].Positions[s][i]).magnitude);
+								}
+							}
+						}
+						Debug.Log($"Clip '{clip.name}': two bones a vertex are at most {worst:0.####} from Unity's skinning ({worst / tolerance:0.#} times the key frame tolerance).");
 					}
 				}
 				finally
@@ -736,6 +984,12 @@ namespace Editor
 					if (!wasSampling) { AnimationMode.StopAnimationMode(); }
 				}
 				mesh.FramesCount = frames.Count;
+				foreach (var frame in frames)
+				{
+					mesh.BoneRotations.Add(frame.BoneRotations);
+					mesh.BoneTranslations.Add(frame.BoneTranslations);
+					mesh.BoneScales.Add(frame.BoneScales);
+				}
 			}
 			else if (skinned)
 			{
@@ -751,10 +1005,10 @@ namespace Editor
 			Reset();
 			BuildStrips(mesh);
 
-			if (mesh.FramesCount > 1)
+			if (mesh.Skinned)
 			{
-				var bytes = mesh.FramesCount * mesh.LockstepVertices.Count * 9;
-				Debug.Log($"'{t.name}': {mesh.LockstepVertices.Count} vertices' positions and normals in {mesh.FramesCount} key frames, {bytes / 1024} KB of them.");
+				var bytes = mesh.LockstepVertices.Count * 12 + mesh.FramesCount * mesh.BoneNames.Count * 16;
+				Debug.Log($"'{t.name}': {mesh.LockstepVertices.Count} vertices on {mesh.BoneNames.Count} bones, {mesh.FramesCount} key frames, {bytes / 1024} KB of them.");
 			}
 
 			return mesh;
@@ -794,7 +1048,9 @@ namespace Editor
 			public readonly List<short> Values = new ();
 		}
 
-		private static StoredPositions StorePositions(IReadOnlyCollection<Vector3> vertices)
+		// reach: the farthest a skin's bone translations reach along an axis, which are in the
+		// same steps without the centre: the range grows until they fit.
+		private static StoredPositions StorePositions(IReadOnlyCollection<Vector3> vertices, double reach = 0.0)
 		{
 			var min = new double[3];
 			var max = new double[3];
@@ -820,6 +1076,7 @@ namespace Editor
 					center[axis] = System.Math.Round((min[axis] + max[axis]) / 2.0 / grid) * grid;
 					fits &= max[axis] - center[axis] <= 32767 * step && center[axis] - min[axis] <= 32768 * step;
 				}
+				fits &= reach <= 32767 * step;
 				if (!fits) { continue; }
 				var stored = new StoredPositions { RangeLog2 = n };
 				for (int axis = 0; axis < 3; ++axis) { stored.Center[axis] = (long)System.Math.Round(center[axis] * 4096.0); }
@@ -858,6 +1115,75 @@ namespace Editor
 			return $"        .positions_extents = {{ {FixedText(extents[0])}, {FixedText(extents[1])}, {FixedText(extents[2])} }},\n";
 		}
 
+		// A skin's bounding box: as ExtentsText, over every vertex posed in every key frame as
+		// the library poses it (the weights as stored), and a step and four units of fixed point
+		// more for the library's rounding.
+		private static string SkinExtentsText(MeshExporter.SimpleMesh mesh, StoredPositions stored, List<MeshExporter.SimpleMesh.Submesh.Vertex> vertices, MeshExporter.Track[] positionTracks)
+		{
+			var step = System.Math.Pow(2.0, stored.RangeLog2 - 15);
+			var extents = new long[3];
+			for (int f = 0; f < mesh.FramesCount; ++f)
+			{
+				foreach (var v in vertices)
+				{
+					var track = positionTracks[v.vertex].Frames;
+					var weight = Mathf.RoundToInt(track[1].z * 255.0f) / 255.0f;
+					var p = MeshExporter.Posed(mesh.BoneRotations[f], mesh.BoneTranslations[f], mesh.BoneScales[f], track[0], (int)track[1].x, (int)track[1].y, weight);
+					double[] posed = { p.x, p.y, p.z };
+					for (int axis = 0; axis < 3; ++axis)
+					{
+						var reach = (long)System.Math.Ceiling((System.Math.Abs(posed[axis] - stored.Center[axis] / 4096.0) + step) * 4096.0) + 4;
+						if (reach > extents[axis]) { extents[axis] = reach; }
+					}
+				}
+			}
+			return $"        .positions_extents = {{ {FixedText(extents[0])}, {FixedText(extents[1])}, {FixedText(extents[2])} }},\n";
+		}
+
+		// A skin's arrays and its sr_3d_skin_t: each vertex's bones and weight, then each key
+		// frame's bones, a rotation in 14 bits, a translation in the positions' steps and a scale
+		// in 12 bits.
+		private static string SkinText(MeshExporter.SimpleMesh mesh, StoredPositions stored, List<MeshExporter.SimpleMesh.Submesh.Vertex> vertices, List<int> weights, int rigidCount)
+		{
+			var sb = new StringBuilder();
+			var positionTracks = mesh.PositionTracks;
+			sb.Append("    static const sr_3d_skin_vertex_t skin_vertices[] PROGMEM = {\n");
+			for (int i = 0; i < vertices.Count; ++i)
+			{
+				var skin = positionTracks[vertices[i].vertex].Frames[1];
+				int b0 = (int)skin.x;
+				int b1 = weights[i] != 0 ? (int)skin.y : b0;
+				sb.Append($"        {{ {{ {b0}, {b1} }}, {weights[i]} }},\n");
+			}
+			sb.Append("    };\n");
+			var step = System.Math.Pow(2.0, stored.RangeLog2 - 15);
+			sb.Append("    static const int16_t skin_frames[] PROGMEM = {\n");
+			for (int f = 0; f < mesh.FramesCount; ++f)
+			{
+				sb.Append($"        // key frame {f}\n");
+				for (int b = 0; b < mesh.BoneNames.Count; ++b)
+				{
+					var q = mesh.BoneRotations[f][b];
+					var t = mesh.BoneTranslations[f][b];
+					var scale = Mathf.RoundToInt(mesh.BoneScales[f][b] * 4096.0f);
+					if (scale < 1 || scale > 32767)
+					{
+						Debug.LogError($"Bone '{mesh.BoneNames[b]}' is scaled by {mesh.BoneScales[f][b]} in key frame {f}: a skin's scales are more than 0 and under 8.");
+						scale = Mathf.Clamp(scale, 1, 32767);
+					}
+					int Rotation(float value) => Mathf.Clamp(Mathf.RoundToInt(value * 16384.0f), -16384, 16384);
+					int Translation(float value) => (int)System.Math.Max(-32768.0, System.Math.Min(32767.0, System.Math.Floor(value / step + 0.5)));
+					sb.Append($"        {Rotation(q.x),6}, {Rotation(q.y),6}, {Rotation(q.z),6}, {Rotation(q.w),6}, {Translation(t.x),6}, {Translation(t.y),6}, {Translation(t.z),6}, {scale,5},\n");
+				}
+			}
+			sb.Append("    };\n");
+			sb.Append("    static const sr_3d_skin_t skin PROGMEM = {\n");
+			sb.Append($"        .vertices = skin_vertices, .rigid_count = {rigidCount},\n");
+			sb.Append($"        .frames = skin_frames, .frames_count = {mesh.FramesCount}, .bones_count = {mesh.BoneNames.Count},\n");
+			sb.Append("    };\n");
+			return sb.ToString();
+		}
+
 		// A value in fixed point, rounded.
 		private static long FixedFromFloat(float seconds)
 		{
@@ -867,10 +1193,16 @@ namespace Editor
 		// Each clip's name as a C identifier, unique among them.
 		private static List<string> ClipNames(MeshExporter.SimpleMesh mesh)
 		{
+			return UniqueIdentifiers(mesh.Clips.ConvertAll(clip => clip.Name));
+		}
+
+		// Names as C identifiers, unique among them.
+		private static List<string> UniqueIdentifiers(List<string> sourceNames)
+		{
 			var names = new List<string>();
-			foreach (var clip in mesh.Clips)
+			foreach (var sourceName in sourceNames)
 			{
-				var name = CIdentifier(clip.Name);
+				var name = CIdentifier(sourceName);
 				var unique = name;
 				for (int n = 2; names.Contains(unique); ++n) { unique = $"{name}_{n}"; }
 				names.Add(unique);
@@ -881,7 +1213,7 @@ namespace Editor
 		// The header's declarations, in the fonts' single-header pattern (apps/content/fonts): for an
 		// animated mesh, an enum of its clips' indices in sr_3d_mesh_t::clips and their names; and
 		// the function that returns the mesh, which <NAME>_IMPLEMENTATION defines (DefinitionHead).
-		private static string DeclarationsText(string prefix, string functionName, MeshExporter.SimpleMesh mesh, List<string> clipNames)
+		private static string DeclarationsText(string prefix, string functionName, MeshExporter.SimpleMesh mesh, List<string> clipNames, List<string> boneNames)
 		{
 			var baseName = prefix.ToLower();
 			var sb = new StringBuilder();
@@ -915,6 +1247,17 @@ namespace Editor
 					var name = mesh.Clips[c].Name.Replace("\\", "\\\\").Replace("\"", "\\\"");
 					sb.Append(c + 1 < mesh.Clips.Count ? $"    \"{name}\", \\\n" : $"    \"{name}\"\n");
 				}
+				sb.Append("\n");
+			}
+			if (mesh.Skinned)
+			{
+				sb.Append($"// The bones of {functionName}()'s skin, as exported by mesh_3d_unity_exporter/MeshExporter.cs:\n");
+				sb.Append("// for sr_3d_skin_bone_transform().\n");
+				sb.Append("typedef enum\n");
+				sb.Append("{\n");
+				foreach (var name in boneNames) { sb.Append($"    {prefix}_BONE_{name.ToUpper()},\n"); }
+				sb.Append($"    {prefix}_BONE_COUNT\n");
+				sb.Append($"}} {baseName}_bone_t;\n");
 				sb.Append("\n");
 			}
 			sb.Append("// The mesh, as exported by mesh_3d_unity_exporter/MeshExporter.cs.\n");
@@ -957,24 +1300,42 @@ namespace Editor
 			var prefix = baseName.ToUpper();
 			var functionName = baseName + "_mesh";
 			var clipNames = ClipNames(mesh);
+			var boneNames = UniqueIdentifiers(mesh.BoneNames);
 
 			var sb = new StringBuilder();
-			sb.Append(DeclarationsText(prefix, functionName, mesh, clipNames));
+			sb.Append(DeclarationsText(prefix, functionName, mesh, clipNames, boneNames));
 			sb.Append($"const sr_3d_mesh_t* {functionName}(void)\n");
 			sb.Append("{\n");
 		
-			// A position, normal and texture coordinate for each lockstep vertex. An animated
-			// mesh's key frames one after another, each a whole set of positions and of normals,
-			// on one range and centre that hold them all.
-			var vertices = mesh.LockstepVertices;
+			// A position, normal and texture coordinate for each lockstep vertex: an animated
+			// mesh's at rest, with its skin. A skin's vertices on one bone go first, so the strips'
+			// indices are remapped (remap, from a lockstep vertex to where it is written).
 			var positionTracks = mesh.PositionTracks;
 			var normalTracks = mesh.NormalTracks;
-			var framePositions = new List<Vector3>();
-			for (int f = 0; f < mesh.FramesCount; ++f)
+			var vertices = new List<MeshExporter.SimpleMesh.Submesh.Vertex>();
+			var remap = new int[mesh.LockstepVertices.Count];
+			var skinWeights = new List<int>();
+			for (int pass = 0; pass < (mesh.Skinned ? 2 : 1); ++pass)
 			{
-				foreach (var v in vertices) { framePositions.Add(positionTracks[v.vertex].Frames[f]); }
+				for (int i = 0; i < mesh.LockstepVertices.Count; ++i)
+				{
+					var v = mesh.LockstepVertices[i];
+					int weight = mesh.Skinned ? Mathf.RoundToInt(positionTracks[v.vertex].Frames[1].z * 255.0f) : 0;
+					if (mesh.Skinned && (weight == 0) != (pass == 0)) continue;
+					remap[i] = vertices.Count;
+					vertices.Add(v);
+					skinWeights.Add(weight);
+				}
 			}
-			var stored = StorePositions(framePositions);
+			int rigidCount = skinWeights.FindAll(w => w == 0).Count;
+			var restPositions = new List<Vector3>();
+			foreach (var v in vertices) { restPositions.Add(positionTracks[v.vertex].Frames[0]); }
+			double reach = 0.0;
+			foreach (var translations in mesh.BoneTranslations)
+			{
+				foreach (var tr in translations) { reach = System.Math.Max(reach, System.Math.Max(System.Math.Abs(tr.x), System.Math.Max(System.Math.Abs(tr.y), System.Math.Abs(tr.z)))); }
+			}
+			var stored = StorePositions(restPositions, reach);
 			if (vertices.Count > ushort.MaxValue)
 			{
 				Debug.LogError($"'{mesh.Name}' has more vertices than sr_3d_mesh_t's 16-bit indices reach.");
@@ -987,12 +1348,9 @@ namespace Editor
 			sb.Append("    };\n");
 
 			sb.Append("    static const int8_t normals[] PROGMEM = {\n");
-			var frameNormals = new List<Vector3>();
-			for (int f = 0; f < mesh.FramesCount; ++f)
-			{
-				foreach (var v in vertices) { frameNormals.Add(normalTracks[v.normal].Frames[f]); }
-			}
-			foreach (var v in frameNormals)
+			var restNormals = new List<Vector3>();
+			foreach (var v in vertices) { restNormals.Add(normalTracks[v.normal].Frames[0]); }
+			foreach (var v in restNormals)
 			{
 				sb.Append($"        {StoredNormal(v.x),4}, {StoredNormal(v.y),4}, {StoredNormal(v.z),4},\n");
 			}
@@ -1062,7 +1420,7 @@ namespace Editor
 					for (int k = 0; k < length; ++k)
 					{
 						if (k % 16 == 0) sb.Append(k == 0 ? "       " : "\n       ");
-						sb.Append($" {submesh.Strips[i + k]},");
+						sb.Append($" {remap[submesh.Strips[i + k]]},");
 					}
 					sb.Append("\n");
 					i += length;
@@ -1187,6 +1545,7 @@ namespace Editor
 					sb.Append("\n    };\n");
 				}
 
+				sb.Append(SkinText(mesh, stored, vertices, skinWeights, rigidCount));
 				sb.Append("    static const sr_3d_animation_clip_t clips[] PROGMEM = {\n");
 				for (int c = 0; c < mesh.Clips.Count; ++c)
 				{
@@ -1200,21 +1559,12 @@ namespace Editor
 			}
 
 			sb.Append($"    static const sr_3d_mesh_t {mesh.Name} PROGMEM = {{\n");
-			sb.Append(animated
-				? $"        .positions = positions, .vertices_count = sizeof(positions) / sizeof(*positions) / 3 / {mesh.FramesCount},\n"
-				: "        .positions = positions, .vertices_count = sizeof(positions) / sizeof(*positions) / 3,\n");
+			sb.Append("        .positions = positions, .vertices_count = sizeof(positions) / sizeof(*positions) / 3,\n");
 			sb.Append($"        .positions_range_log2 = {stored.RangeLog2}, .positions_center = {{ {FixedText(stored.Center[0])}, {FixedText(stored.Center[1])}, {FixedText(stored.Center[2])} }},\n");
-			sb.Append(ExtentsText(stored));
-			if (animated)
-			{
-				sb.Append("        .normals = normals,\n");
-				sb.Append($"        .frames_count = {mesh.FramesCount},\n");
-				sb.Append("        .clips = clips, .clips_count = sizeof(clips) / sizeof(*clips),\n");
-			}
-			else
-			{
-				sb.Append("        .normals = normals,\n");
-			}
+			sb.Append(mesh.Skinned ? SkinExtentsText(mesh, stored, vertices, positionTracks) : ExtentsText(stored));
+			sb.Append("        .normals = normals,\n");
+			if (mesh.Skinned) { sb.Append("        .skin = &skin,\n"); }
+			if (animated) { sb.Append("        .clips = clips, .clips_count = sizeof(clips) / sizeof(*clips),\n"); }
 			if (mesh.HasTexCoords)
 			{
 				sb.Append("        .texcoords0 = texcoords,\n");
