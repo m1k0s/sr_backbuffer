@@ -3976,22 +3976,52 @@ static bool sr_3d_normal_matrix(sr_fixed_t n[3][3], const sr_3d_transform_t* tra
     return !uniform;
 }
 
+// A skin's bone in a pose, as its vertices are transformed: stored positions to view space as
+// sr_3d_geometry_t's modelview and positions_translation take them, and its normals as they are
+// lit (sr_3d_begin): either the light and half vector turned into the bone's space at rest,
+// scaled for normals, so that the mesh's own normals are lit as they are stored, or what turns
+// the normals into transformed_normals (into model space, the bone's rotation alone, or into
+// view space by the normal matrix).
+typedef struct
+{
+    sr_fixed_t m[3][3];
+    sr_fixed_t t[3];
+    sr_fixed_t n[3][3];
+    sr_fixed_t light[3];
+    sr_fixed_t half[3];
+} sr_3d_bone_t;
+
+// How a skin's mesh is lit per bone (sr_3d_lighting_t::per_bone): each vertex with its bone's
+// light and half vector, or two bones' blended by its weight, which lights the blended normal
+// as turning it would, specular included.
+typedef struct
+{
+    const sr_3d_skin_vertex_t* vertices; // The skin's vertices,
+    const sr_3d_bone_t* bones;          // its bones in the pose, with their light and half vector,
+    uint32_t rigid_count;               // and how many vertices are on one bone.
+    bool reversed;                      // Whether to reverse the bones' light and half vector, for the triangles drawn clockwise.
+} sr_3d_bone_lighting_t;
+
 // A submesh's lighting: the light as its normals are lit (in view space for a flat
 // material, whose face normals are in view space; otherwise in the mesh's lit space, see
 // sr_3d_begin) with the material's colours multiplied by the light's, worked out once per
-// submesh rather than per vertex.
+// submesh rather than per vertex. A skin's mesh may be lit per bone instead. It stays the size
+// it was without that: sr_3d_emit keeps two on its stack, and a larger frame took a register
+// from the triangle loop that is inlined into it.
 typedef struct
 {
     sr_fixed_t direction[3];        // Towards the light: L.
     sr_fixed_t half[3];             // Halfway between L and the viewer (view space's +z): H.
+    const sr_3d_bone_lighting_t* per_bone; // If lit per bone, how; otherwise NULL.
     sr_3d_color_t ambient;                // The material's ambient.
     sr_3d_color_t diffuse;                // The material's diffuse (white for a textured material) times the light's colour.
     sr_3d_color_t specular;               // The material's specular times the light's colour; an untextured material's only (a textured one's is the scanline's: sr_3d_interpolation_context_t::specular).
     uint32_t shininess;             // The material's, as a whole number.
     sr_fixed_t specular_cutoff;     // The least N.H that adds any specular: below it (N.H)^shininess rounds to 0. At least 1; INT32_MAX without specular.
-    uint32_t texcoord;              // Where a vertex's texture coordinate goes: SR_3D_VERTEX_TEXCOORD, or after s (SR_3D_VERTEX_TEXCOORD_SPECULAR).
+    uint8_t texcoord;               // Where a vertex's texture coordinate goes: SR_3D_VERTEX_TEXCOORD, or after s (SR_3D_VERTEX_TEXCOORD_SPECULAR).
     bool textured;                  // Whether the material has a diffuse map, which diffuse is then the light's colour for.
     bool specular_on;               // Whether specular isn't { 0, 0, 0 }.
+    bool shade_apart;               // Whether every vertex is shaded by sr_3d_shade_apart, not inline: with specular, or per bone reversed. Per bone, a vertex on two bones is too.
 } sr_3d_lighting_t;
 
 // x^n, for x above 0 (1 for any x from 1 up), by squaring: at most 12 multiplies for n up to 128.
@@ -4039,7 +4069,7 @@ static sr_fixed_t sr_3d_specular_cutoff_of(uint32_t shininess)
 }
 
 // The submesh's lighting for a material, from the light's direction and half vector (as the
-// material's normals are lit) and colour.
+// material's normals are lit) and colour: not per bone (sr_3d_lighting_per_bone).
 static void sr_3d_lighting_of(sr_3d_lighting_t* lighting, const sr_3d_material_t* material, const sr_fixed_t* direction, const sr_fixed_t* half, const sr_3d_color_t* color)
 {
     for (int32_t i = 0; i < 3; ++i)
@@ -4047,6 +4077,7 @@ static void sr_3d_lighting_of(sr_3d_lighting_t* lighting, const sr_3d_material_t
         lighting->direction[i] = direction[i];
         lighting->half[i] = half[i];
     }
+    lighting->per_bone = NULL;
     lighting->ambient = material->ambient;
     lighting->textured = material->diffuse_map != NULL;
     const sr_3d_color_t diffuse = material->diffuse_map != NULL ? (sr_3d_color_t){ SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } : material->diffuse;
@@ -4060,10 +4091,25 @@ static void sr_3d_lighting_of(sr_3d_lighting_t* lighting, const sr_3d_material_t
     assert(lighting->diffuse.r < SR_INT32_TO_FIXED(128) && lighting->diffuse.g < SR_INT32_TO_FIXED(128) && lighting->diffuse.b < SR_INT32_TO_FIXED(128));
     assert(lighting->textured || (lighting->specular.r < SR_INT32_TO_FIXED(128) && lighting->specular.g < SR_INT32_TO_FIXED(128) && lighting->specular.b < SR_INT32_TO_FIXED(128)));
     lighting->specular_on = material->specular.r != 0 || material->specular.g != 0 || material->specular.b != 0;
-    lighting->texcoord = lighting->textured && lighting->specular_on ? SR_3D_VERTEX_TEXCOORD_SPECULAR : SR_3D_VERTEX_TEXCOORD;
+    lighting->texcoord = (uint8_t)(lighting->textured && lighting->specular_on ? SR_3D_VERTEX_TEXCOORD_SPECULAR : SR_3D_VERTEX_TEXCOORD);
     sr_fixed_t shininess = (material->shininess + SR_FIXED_1 / 2) >> SR_FIXED_SHIFT;
     lighting->shininess = shininess < 0 ? 0u : shininess > 128 ? 128u : (uint32_t)shininess;
     lighting->specular_cutoff = lighting->specular_on ? sr_3d_specular_cutoff_of(lighting->shininess) : INT32_MAX;
+    lighting->shade_apart = lighting->specular_on;
+}
+
+// Makes a submesh's lighting (sr_3d_lighting_of's), and lighting_cw if it draws clockwise
+// triangles, per bone: bones[0] as it is, bones[1] reversed. Not inlined, so that sr_3d_emit,
+// which the triangle loop is inlined into, changes as little as it can.
+static SR_NOINLINE void sr_3d_lighting_per_bone(sr_3d_lighting_t* lighting, sr_3d_lighting_t* lighting_cw, bool clockwise, const sr_3d_bone_lighting_t* bones)
+{
+    assert(!bones[0].reversed && bones[1].reversed);
+    lighting->per_bone = &bones[0];
+    if (clockwise)
+    {
+        lighting_cw->per_bone = &bones[1];
+        lighting_cw->shade_apart = true;
+    }
 }
 
 // The specular colour a textured material's scanlines add s times
@@ -4084,19 +4130,19 @@ static SR_NOINLINE void sr_3d_specular_color_of(int32_t* specular, const sr_3d_m
 }
 
 // A vertex's (or a flat triangle's) lit colour, 0 to 255 (more where the lighting
-// saturates), divided by z as one_over_z has it if perspective (see sr_3d_corrects_perspective):
-// one_over_z is scaled by SR_3D_ONE_OVER_Z_SHIFT; colour/z is not, so the scale is
-// removed here. specular is a
-// constant where it is inlined: the lighting's specular_on (see sr_3d_shade_vertex). A textured
+// saturates), from the light and half vector L and H (the lighting's, or its bones'), divided
+// by z as one_over_z has it if perspective (see sr_3d_corrects_perspective): one_over_z is
+// scaled by SR_3D_ONE_OVER_Z_SHIFT; colour/z is not, so the scale is removed here. specular is
+// a constant where it is inlined: the lighting's specular_on (see sr_3d_shade_vertex). A textured
 // material's specular term is added after the texel, per pixel, so it isn't added here: the
 // highlight's strength s ((N.H)^shininess, 0 to 255) goes into color[3] instead, divided by
 // z likewise, and the scanline adds s times the specular colour.
-static SR_ALWAYS_INLINE void sr_3d_shade(sr_fixed_t *color, const sr_3d_lighting_t* lighting, const sr_fixed_t* N, const uint8_t* rgba, sr_fixed_t one_over_z, bool perspective, bool specular)
+static SR_ALWAYS_INLINE void sr_3d_shade(sr_fixed_t *color, const sr_3d_lighting_t* lighting, const sr_fixed_t* L, const sr_fixed_t* H, const sr_fixed_t* N, const uint8_t* rgba, sr_fixed_t one_over_z, bool perspective, bool specular)
 {
     // N.L from 0 to 1. A stored normal is rounded to 8 bits, so it can be a little longer than 1
     // (up to 0.7%), and N.L with it; past 1 is only that error, and would overflow the 32 bits
     // that N.L times the light's colour has below.
-    sr_fixed_t NdotL = sr_3d_dot3(N, lighting->direction);
+    sr_fixed_t NdotL = sr_3d_dot3(N, L);
     if (NdotL < 0) NdotL = 0;
     if (NdotL > SR_FIXED_1) NdotL = SR_FIXED_1;
 
@@ -4117,7 +4163,7 @@ static SR_ALWAYS_INLINE void sr_3d_shade(sr_fixed_t *color, const sr_3d_lighting
     sr_fixed_t s = 0;
     if (specular && NdotL > 0)
     {
-        const sr_fixed_t NdotH = sr_3d_dot3(N, lighting->half);
+        const sr_fixed_t NdotH = sr_3d_dot3(N, H);
         if (NdotH >= lighting->specular_cutoff)
         {
             const sr_fixed_t factor = sr_3d_power_of_unit(NdotH, lighting->shininess);
@@ -4151,23 +4197,82 @@ static SR_ALWAYS_INLINE void sr_3d_shade(sr_fixed_t *color, const sr_3d_lighting
     }
 }
 
-// shade with a specular term. Not inlined: few materials have one, and with it in the
-// vertex assembly every vertex was slower (its colour no longer fitted in registers).
-static SR_NOINLINE void sr_3d_shade_specular(sr_fixed_t *color, const sr_3d_lighting_t* lighting, const sr_fixed_t* N, const uint8_t* rgba, sr_fixed_t one_over_z, bool perspective)
+// shade for vertex v with a specular term, or lit per bone (see sr_3d_lighting_t), or both. Not
+// inlined: few materials have specular, and with it in the vertex assembly every vertex was
+// slower (its colour no longer fitted in registers); likewise blending two bones' light. A vertex
+// on two bones is lit with their light and half vector blended by its weight, which N.L and N.H
+// are linear in.
+static SR_NOINLINE void sr_3d_shade_apart(sr_fixed_t *color, const sr_3d_lighting_t* lighting, const sr_fixed_t* N, const uint8_t* rgba, sr_fixed_t one_over_z, bool perspective, uint32_t v)
 {
-    sr_3d_shade(color, lighting, N, rgba, one_over_z, perspective, true);
+    const sr_fixed_t* L = lighting->direction;
+    const sr_fixed_t* H = lighting->half;
+    sr_fixed_t bone_L[3];
+    sr_fixed_t bone_H[3];
+    const sr_3d_bone_lighting_t* bones = lighting->per_bone;
+    if (bones != NULL)
+    {
+        const sr_3d_skin_vertex_t* skin_vertex = &bones->vertices[v];
+        const sr_3d_bone_t* first = &bones->bones[skin_vertex->bones[0]];
+        L = first->light;
+        H = first->half;
+        if (v >= bones->rigid_count)
+        {
+            // Scaled for normals, each is at most about 2^17 (sr_3d_dot3), so a difference
+            // times a weight up to 256 fits 32 bits.
+            const sr_3d_bone_t* second = &bones->bones[skin_vertex->bones[1]];
+            const int32_t weight = sr_3d_skin_weight(skin_vertex->weight);
+            for (int32_t i = 0; i < 3; ++i)
+            {
+                bone_L[i] = first->light[i] + (((second->light[i] - first->light[i]) * weight + 128) >> 8);
+                bone_H[i] = first->half[i] + (((second->half[i] - first->half[i]) * weight + 128) >> 8);
+            }
+            L = bone_L;
+            H = bone_H;
+        }
+        if (bones->reversed)
+        {
+            for (int32_t i = 0; i < 3; ++i)
+            {
+                bone_L[i] = -L[i];
+                bone_H[i] = -H[i];
+            }
+            L = bone_L;
+            H = bone_H;
+        }
+    }
+    if (lighting->specular_on) { sr_3d_shade(color, lighting, L, H, N, rgba, one_over_z, perspective, true); }
+    else { sr_3d_shade(color, lighting, L, H, N, rgba, one_over_z, perspective, false); }
 }
 
-// shade, with a specular term if the lighting has one.
-static SR_ALWAYS_INLINE void sr_3d_shade_vertex(sr_fixed_t *color, const sr_3d_lighting_t* lighting, const sr_fixed_t* N, const uint8_t* rgba, sr_fixed_t one_over_z, bool perspective)
+// shade for vertex v, with a specular term if the lighting has one, and per bone if it is,
+// which only a skin's mesh (skinned) can be. A vertex on one bone, lit from the front without
+// specular, is shaded here with its bone's light: through sr_3d_shade_apart, a skin's diffuse
+// vertices were each slower than turning their normals had been. Without skinned, the meshes
+// without a skin don't test for bones: it took them registers (sr_3d_assemble_vertex).
+static SR_ALWAYS_INLINE void sr_3d_shade_vertex(sr_fixed_t *color, const sr_3d_lighting_t* lighting, const sr_fixed_t* N, const uint8_t* rgba, sr_fixed_t one_over_z, bool perspective, uint32_t v, bool skinned)
 {
-    if (lighting->specular_on)
+    assert(skinned || lighting->per_bone == NULL);
+    const sr_fixed_t* L = lighting->direction;
+    const sr_fixed_t* H = lighting->half;
+    const sr_3d_bone_lighting_t* bones = lighting->per_bone;
+    if (skinned && bones != NULL && !lighting->shade_apart)
     {
-        sr_3d_shade_specular(color, lighting, N, rgba, one_over_z, perspective);
+        if (v >= bones->rigid_count)
+        {
+            sr_3d_shade_apart(color, lighting, N, rgba, one_over_z, perspective, v);
+            return;
+        }
+        const sr_3d_bone_t* bone = &bones->bones[bones->vertices[v].bones[0]];
+        L = bone->light;
+        H = bone->half;
+    }
+    if (lighting->shade_apart)
+    {
+        sr_3d_shade_apart(color, lighting, N, rgba, one_over_z, perspective, v);
     }
     else
     {
-        sr_3d_shade(color, lighting, N, rgba, one_over_z, perspective, false);
+        sr_3d_shade(color, lighting, L, H, N, rgba, one_over_z, perspective, false);
     }
 }
 
@@ -4280,8 +4385,9 @@ static inline bool sr_3d_corrects_perspective(const sr_3d_material_t* material)
 // (except for a flat material, whose triangles are lit one at a time: see sr_3d_flat_color) and,
 // for a textured material, the texture coordinate. The normals are in the light's space:
 // view space, or model space (see sr_3d_draw_mesh). v is the vertex's index, and color the
-// triangle's colour, or NULL for the vertex's own (sr_3d_vertex_color).
-static SR_ALWAYS_INLINE void sr_3d_assemble_attributes(sr_fixed_t* vertex, uint32_t v, const uint8_t* color, const sr_3d_mesh_t* mesh, const int8_t* normals, const sr_3d_lighting_t* lighting, const sr_3d_material_t* material, sr_fixed_t one_over_z);
+// triangle's colour, or NULL for the vertex's own (sr_3d_vertex_color). skinned is whether the
+// lighting is per bone (see sr_3d_shade_vertex).
+static SR_ALWAYS_INLINE void sr_3d_assemble_attributes(sr_fixed_t* vertex, uint32_t v, const uint8_t* color, const sr_3d_mesh_t* mesh, const int8_t* normals, const sr_3d_lighting_t* lighting, const sr_3d_material_t* material, sr_fixed_t one_over_z, bool skinned);
 
 // A vertex's colour: the triangle's (color, its triangle colour or the mesh's color), or NULL for
 // the vertex's own from vertex_colors.
@@ -4293,7 +4399,8 @@ static SR_ALWAYS_INLINE const uint8_t* sr_3d_vertex_color(const sr_3d_mesh_t* me
     return &mesh->colors[mesh->vertex_colors[v] * SR_3D_COLOR_SIZE];
 }
 
-static SR_NOINLINE void sr_3d_assemble_vertex(sr_fixed_t* vertex, uint32_t v, const uint8_t* color, const sr_3d_mesh_t* mesh, const sr_fixed_t* projected_positions, const int8_t* normals, const sr_3d_lighting_t* lighting, const sr_3d_material_t* material)
+// A vertex for sr_interpolate_triangle: its projected position, then sr_3d_assemble_attributes.
+static SR_ALWAYS_INLINE void sr_3d_assemble_vertex_as(sr_fixed_t* vertex, uint32_t v, const uint8_t* color, const sr_3d_mesh_t* mesh, const sr_fixed_t* projected_positions, const int8_t* normals, const sr_3d_lighting_t* lighting, const sr_3d_material_t* material, bool skinned)
 {
 #if SR_3D_PROFILE_COUNTERS
     ++sr_3d_profile_counters.vertices;
@@ -4309,13 +4416,31 @@ static SR_NOINLINE void sr_3d_assemble_vertex(sr_fixed_t* vertex, uint32_t v, co
     vertex[0] = V[0];
     vertex[1] = V[1];
     vertex[SR_3D_VERTEX_Z] = one_over_z;
-    sr_3d_assemble_attributes(vertex, v, color, mesh, normals, lighting, material, one_over_z);
+    sr_3d_assemble_attributes(vertex, v, color, mesh, normals, lighting, material, one_over_z, skinned);
+}
+
+static SR_NOINLINE void sr_3d_assemble_vertex_skinned(sr_fixed_t* vertex, uint32_t v, const uint8_t* color, const sr_3d_mesh_t* mesh, const sr_fixed_t* projected_positions, const int8_t* normals, const sr_3d_lighting_t* lighting, const sr_3d_material_t* material)
+{
+    sr_3d_assemble_vertex_as(vertex, v, color, mesh, projected_positions, normals, lighting, material, true);
+}
+
+// sr_3d_assemble_vertex_as, through sr_3d_assemble_vertex_skinned for a skin's mesh, which may
+// be lit per bone: a test on the way in, so that the meshes without a skin keep the registers
+// testing the lighting takes (an unlit submesh's is unset).
+static SR_NOINLINE void sr_3d_assemble_vertex(sr_fixed_t* vertex, uint32_t v, const uint8_t* color, const sr_3d_mesh_t* mesh, const sr_fixed_t* projected_positions, const int8_t* normals, const sr_3d_lighting_t* lighting, const sr_3d_material_t* material)
+{
+    if (mesh->skin != NULL)
+    {
+        sr_3d_assemble_vertex_skinned(vertex, v, color, mesh, projected_positions, normals, lighting, material);
+        return;
+    }
+    sr_3d_assemble_vertex_as(vertex, v, color, mesh, projected_positions, normals, lighting, material, false);
 }
 
 // A vertex's attributes (vertex[SR_3D_VERTEX_Z + 1] on), divided by z as one_over_z (scaled
 // by SR_3D_ONE_OVER_Z_SHIFT) has it if the material corrects perspective: with
 // SR_3D_ONE_OVER_Z_UNIT, not divided at all.
-static SR_ALWAYS_INLINE void sr_3d_assemble_attributes(sr_fixed_t* vertex, uint32_t v, const uint8_t* color, const sr_3d_mesh_t* mesh, const int8_t* normals, const sr_3d_lighting_t* lighting, const sr_3d_material_t* material, sr_fixed_t one_over_z)
+static SR_ALWAYS_INLINE void sr_3d_assemble_attributes(sr_fixed_t* vertex, uint32_t v, const uint8_t* color, const sr_3d_mesh_t* mesh, const int8_t* normals, const sr_3d_lighting_t* lighting, const sr_3d_material_t* material, sr_fixed_t one_over_z, bool skinned)
 {
     assert(v < mesh->vertices_count);
     if (!sr_3d_writes_color(material)) { return; }
@@ -4334,7 +4459,7 @@ static SR_ALWAYS_INLINE void sr_3d_assemble_attributes(sr_fixed_t* vertex, uint3
         // As stored, 127 for 1: the lighting's light is scaled to match (sr_3d_scale_for_normals).
         const int8_t* n = &normals[v * SR_3D_NORMAL_SIZE];
         const sr_fixed_t N[3] = { n[0], n[1], n[2] };
-        sr_3d_shade_vertex(&vertex[SR_3D_VERTEX_COLOR], lighting, N, sr_3d_vertex_color(mesh, color, v), one_over_z, perspective);
+        sr_3d_shade_vertex(&vertex[SR_3D_VERTEX_COLOR], lighting, N, sr_3d_vertex_color(mesh, color, v), one_over_z, perspective, v, skinned);
     }
 
     if (material->diffuse_map != NULL)
@@ -4353,8 +4478,9 @@ static SR_NOINLINE void sr_3d_flat_color(sr_fixed_t* lit, sr_fixed_t* normal, co
 #if SR_3D_PROFILE_COUNTERS
     ++sr_3d_profile_counters.flat_triangles;
 #endif
+    assert(lighting->per_bone == NULL);
     sr_3d_normalize3(normal);
-    sr_3d_shade_vertex(lit, lighting, normal, color, 0, false);
+    sr_3d_shade_vertex(lit, lighting, normal, color, 0, false, 0, false);
 }
 
 // A run of what is queued: meshes, prepared together in one sr_3d_prepare_meshes run, or the
@@ -5458,7 +5584,7 @@ static SR_NOINLINE uint8_t sr_3d_clip_mesh_triangle(const sr_3d_clip_context_t* 
             assembled |= (uint8_t)(1u << k);
         }
         sr_fixed_t raw[SR_3D_VERTEX_SIZE_MAX];
-        sr_3d_assemble_attributes(raw, v[k], color, mesh, normals, lighting, material, SR_3D_ONE_OVER_Z_UNIT);
+        sr_3d_assemble_attributes(raw, v[k], color, mesh, normals, lighting, material, SR_3D_ONE_OVER_Z_UNIT, mesh->skin != NULL);
         if (flat != NULL)
         {
             for (uint32_t c = 0; c < emit->flat_values; ++c)
@@ -5681,16 +5807,6 @@ static SR_NOINLINE void sr_3d_emit_submesh_both_flat(const sr_3d_clip_context_t*
 // mesh's transforms and light (sr_3d_begin), then its positions
 // (sr_3d_transform_positions), the bounds they give (sr_3d_bound) and its normals
 // (sr_3d_transform_normals), which its strips' triangles then use (sr_3d_emit).
-// A skin's bone in a pose, as its vertices are transformed: stored positions to view space as
-// sr_3d_geometry_t's modelview and positions_translation take them, and its normals as they are
-// lit (into model space, the bone's rotation alone, or into view space by the normal matrix).
-typedef struct
-{
-    sr_fixed_t m[3][3];
-    sr_fixed_t t[3];
-    sr_fixed_t n[3][3];
-} sr_3d_bone_t;
-
 typedef struct
 {
     const sr_3d_mesh_t* mesh;
@@ -5725,9 +5841,13 @@ typedef struct
     bool transform_normals;             // Whether the normals are transformed into transformed_normals,
     bool renormalize;                   // and renormalised there.
     bool mirrored;                      // Whether the modelview's determinant is negative: its front faces are clockwise on the screen.
-    bool skin_normals;                  // Whether a skin's normals are turned by their bones into transformed_normals, as they are lit.
+    bool skin_normals;                  // Whether a skin's normals are turned by their bones into transformed_normals, as they are lit,
+    bool light_bones;                   // or lit as they are stored, with each bone's light and half vector, as bone_lighting has it.
     uint8_t outcodes;                   // The planes some position is outside of (see sr_3d_clip_outcode).
     uint16_t checked;                   // The scissor's sides the mesh's bounds cross.
+    // Last, so that the fields before it keep the offsets that the ESP32's byte loads reach
+    // without another register.
+    sr_3d_bone_lighting_t bone_lighting[2]; // If light_bones: the bones as they light, and reversed (sr_3d_lighting_per_bone).
 } sr_3d_geometry_t;
 
 // Some of a mesh's projected positions' bounds, and how many of them are behind the near
@@ -5905,10 +6025,16 @@ static inline sr_fixed_t sr_3d_scale_for_normals(sr_fixed_t v)
 // rest, then the modelview, with the positions' centre in the translation as for an unskinned
 // mesh. Its normals turn by the bone's rotation, into model space where the light was taken, or
 // by the normal matrix after it into view space. The scale doesn't turn them, and they keep
-// their length if the modelview's normals do. Not inlined: sr_3d_begin is, into each of its
-// three callers, and this runs once a skinned mesh, so a copy in each was 1.4 KB of flash.
-static SR_NOINLINE void sr_3d_pose_bones(sr_3d_geometry_t* geometry, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, sr_3d_bone_t* bones)
+// their length if the modelview's normals do. With light_bones, the light and half vector (in
+// model space, not yet scaled for normals) turn the other way instead, into the bone's space
+// at rest, as (R n).L = n.(R^T L), scaled for normals (the half vector normalised only if
+// specular, as sr_3d_begin's), and the geometry's bone_lighting points at them. Not inlined:
+// sr_3d_begin is, into each of its three callers, and this runs once a skinned mesh, so a copy
+// in each was 1.4 KB of flash.
+static SR_NOINLINE void sr_3d_pose_bones(sr_3d_geometry_t* geometry, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, sr_3d_bone_t* bones, bool light_bones, bool specular)
 {
+    const sr_fixed_t* L = geometry->light_direction;
+    const sr_fixed_t* H = geometry->light_half;
     for (uint32_t b = 0; b < geometry->skin->bones_count; ++b)
     {
         // The normals turn by the rotation alone: the scale is uniform.
@@ -5925,12 +6051,36 @@ static SR_NOINLINE void sr_3d_pose_bones(sr_3d_geometry_t* geometry, const sr_3d
             for (int32_t column = 0; column < 3; ++column)
             {
                 bone->m[row][column] = posed.m[row][column];
-                bone->n[row][column] = geometry->transform_normals ? sr_3d_transform_row(geometry->normal_matrix[row], r[0][column], r[1][column], r[2][column]) : r[row][column];
+                if (!light_bones) { bone->n[row][column] = geometry->transform_normals ? sr_3d_transform_row(geometry->normal_matrix[row], r[0][column], r[1][column], r[2][column]) : r[row][column]; }
             }
         }
         sr_3d_transform_point(bone->t, &posed, mesh->positions_center);
+        if (light_bones)
+        {
+            // The columns of R are the rows of R^T.
+            for (int32_t column = 0; column < 3; ++column)
+            {
+                const sr_fixed_t row[3] = { r[0][column], r[1][column], r[2][column] };
+                bone->light[column] = sr_3d_transform_row(row, L[0], L[1], L[2]);
+                bone->half[column] = sr_3d_transform_row(row, H[0], H[1], H[2]);
+            }
+            sr_3d_normalize3(bone->light);
+            if (specular) { sr_3d_normalize3(bone->half); }
+            for (int32_t i = 0; i < 3; ++i)
+            {
+                bone->light[i] = sr_3d_scale_for_normals(bone->light[i]);
+                bone->half[i] = sr_3d_scale_for_normals(bone->half[i]);
+            }
+        }
     }
     geometry->bones = bones;
+    for (int32_t i = 0; i < 2 && light_bones; ++i)
+    {
+        geometry->bone_lighting[i].vertices = geometry->skin->vertices;
+        geometry->bone_lighting[i].bones = bones;
+        geometry->bone_lighting[i].rigid_count = geometry->skin->rigid_count;
+        geometry->bone_lighting[i].reversed = i == 1;
+    }
 }
 
 // Starts a mesh's geometry: its modelview transform, the light as its normals will be lit and
@@ -5945,6 +6095,7 @@ static SR_ALWAYS_INLINE bool sr_3d_begin(sr_3d_geometry_t* geometry, const sr_3d
     geometry->skin = skin;
     geometry->bones = NULL;
     geometry->skin_normals = false;
+    geometry->light_bones = false;
     geometry->positions = mesh->positions;
     geometry->normals = mesh->normals;
 
@@ -6073,22 +6224,30 @@ static SR_ALWAYS_INLINE bool sr_3d_begin(sr_3d_geometry_t* geometry, const sr_3d
             geometry->transform_normals = true;
             geometry->renormalize = renormalize;
         }
-        // The normals are lit as they are stored, 127 for 1: the light and half vector take the
-        // 1/127 instead, once for the mesh, rather than every normal being decoded.
+    }
+
+    // A skin's normals turn with their bones. Where the mesh's own would be lit as they are, so
+    // are the skin's, with the light and half vector turned by each bone instead, rather than
+    // each normal being turned into the scratch.
+    if (skin != NULL)
+    {
+        geometry->light_bones = lit && geometry->normals != NULL && !geometry->transform_normals;
+        sr_3d_pose_bones(geometry, mesh, pose, bones, geometry->light_bones, specular);
+        if (lit && geometry->normals != NULL && !geometry->light_bones)
+        {
+            geometry->skin_normals = true;
+            geometry->lit_normals = geometry->transformed_normals;
+        }
+    }
+
+    // The normals are lit as they are stored, 127 for 1: the light and half vector take the
+    // 1/127 instead, once for the mesh, rather than every normal being decoded.
+    if (lit)
+    {
         for (int32_t i = 0; i < 3; ++i)
         {
             geometry->light_direction[i] = sr_3d_scale_for_normals(geometry->light_direction[i]);
             geometry->light_half[i] = sr_3d_scale_for_normals(geometry->light_half[i]);
-        }
-    }
-
-    if (skin != NULL)
-    {
-        sr_3d_pose_bones(geometry, mesh, pose, bones);
-        if (lit && geometry->normals != NULL)
-        {
-            geometry->skin_normals = true;
-            geometry->lit_normals = geometry->transformed_normals;
         }
     }
     return true;
@@ -6224,8 +6383,9 @@ static SR_ALWAYS_INLINE void sr_3d_transform_positions(const sr_3d_geometry_t* g
 }
 
 // Turns a skin's normals from entry first up to end by their bones into transformed_normals,
-// in 8 bits as the mesh's: by one bone each (mode SR_3D_VERTICES_RIGID) or two blended by
-// weight (SR_3D_VERTICES_BLENDED).
+// where they are lit in view space (renormalised, or drawn by SR_3D_DEBUG_STRIPS; otherwise
+// they are lit per bone, see sr_3d_begin), in 8 bits as the mesh's: by one bone each (mode
+// SR_3D_VERTICES_RIGID) or two blended by weight (SR_3D_VERTICES_BLENDED).
 static SR_ALWAYS_INLINE void sr_3d_transform_normals_skinned_run(const sr_3d_geometry_t* geometry, uint32_t first, uint32_t end, uint32_t mode)
 {
     const int8_t* normals = geometry->normals;
@@ -6493,6 +6653,7 @@ static SR_ALWAYS_INLINE bool sr_3d_emit(const sr_3d_geometry_t* geometry, const 
                 const sr_fixed_t reversed_half[3] = { -half[0], -half[1], -half[2] };
                 sr_3d_lighting_of(&lighting_cw, material, reversed_direction, reversed_half, &geometry->light_color);
             }
+            if (geometry->light_bones && !flat) { sr_3d_lighting_per_bone(&lighting, &lighting_cw, (sides & SR_3D_SIDE_CW) != 0, geometry->bone_lighting); }
         }
         bool draw = true;
 #if SR_3D_PROFILE
