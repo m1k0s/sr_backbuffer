@@ -29,11 +29,11 @@ extern "C" {
  *    triangle, per vertex or for the whole mesh, in submeshes of one material each.
  *    They can stay in program memory. mesh_3d_unity_exporter writes them from Unity.
  *  - **Animation:** a mesh can have a skin (sr_3d_skin_t), each vertex on one or two bones with
- *    key frames of the bones' transforms, or key frames of its positions and normals, and clips
- *    of the key frames (sr_3d_animation_clip_t). A pose (sr_3d_pose_t, sr_3d_animation_pose())
- *    blends two frames as the mesh is drawn, and sr_3d_skin_bone_transform() gives a bone's
- *    transform in it, to attach something to the bone. An animator (sr_3d_animator_t) plays clips, pauses, changes speed and
- *    blends from one clip into another. Its clips can animate any values as well, such as a
+ *    key frames of the bones' transforms, and clips of the key frames (sr_3d_animation_clip_t).
+ *    A pose (sr_3d_pose_t, sr_3d_animation_pose()) blends two frames as the mesh is drawn, and
+ *    sr_3d_skin_bone_transform() gives a bone's transform in it, to attach something to the
+ *    bone. An animator (sr_3d_animator_t) plays clips, pauses, changes speed and blends from one
+ *    clip into another. Its clips can animate any values as well, such as a
  *    placement's parts, blended by sr_3d_linear_interpolate() and sr_3d_quaternion_interpolate().
  *  - **Materials** (sr_3d_material_t): Blinn-Phong lighting from one coloured directional light,
  *    per vertex or per triangle, an optional diffuse texture, perspective-correct or affine, a
@@ -492,8 +492,7 @@ typedef struct
 
 /**
  *  An animation: a run of key frames, played in order. The key frames are a mesh's skin's
- *  (sr_3d_skin_t::frames_count) or its own (sr_3d_mesh_t::frames_count), or a caller's own
- *  blended by the pose. sr_3d_animation_pose()
+ *  (sr_3d_skin_t::frames_count), or a caller's own blended by the pose. sr_3d_animation_pose()
  *  finds the pose at a time in it. Key frames are evenly spaced at frames_per_second, or each has
  *  its own time in frame_times, so that frames a blend of their neighbours reproduces can be left
  *  out. A looping clip blends its last frame into its first, which it doesn't repeat:
@@ -593,29 +592,20 @@ typedef struct
  *  meshes have one; sr_3d_mesh_compute_extents() works one out for a mesh built as the program
  *  runs.
  *
- *  An animated mesh has a skin (sr_3d_skin_t), its vertices on bones with key frames of the
- *  bones' transforms, or key frames of its own: a whole set of positions and normals for each,
- *  one frame after another in positions and normals. Strips, texture coordinates, colours and
- *  materials are the same in every frame. The draw calls take a pose (sr_3d_pose_t), which blends
- *  two frames, and clips (sr_3d_animation_clip_t) say which frames play when. The first frame is
- *  what an unanimated draw shows. The bounding box holds every frame, and for key frames of
- *  positions so do the range and centre.
- *  @code
- *  positions:  | frame 0: 3 * vertices_count entries | frame 1 | ... | frame frames_count - 1 |
- *  normals:    | frame 0: 3 * vertices_count entries | frame 1 | ... | frame frames_count - 1 |
- *  @endcode
+ *  An animated mesh has a skin (sr_3d_skin_t): its vertices on bones, with key frames of the
+ *  bones' transforms. The draw calls take a pose (sr_3d_pose_t), which blends two frames, and
+ *  clips (sr_3d_animation_clip_t) say which frames play when. The bounding box holds every frame.
  */
 typedef struct
 {
-    const int16_t* positions;               ///< Positions, x, y and z each: model space less positions_center, where 32768 stands for 2 to the power of positions_range_log2 (SR_3D_FLOAT_TO_POSITION()). An animated mesh's key frames one after another.
-    uint16_t vertices_count;                ///< How many vertices there are: every per-vertex array has this many in each key frame.
+    const int16_t* positions;               ///< Positions, x, y and z each: model space less positions_center, where 32768 stands for 2 to the power of positions_range_log2 (SR_3D_FLOAT_TO_POSITION()). An animated mesh's at rest.
+    uint16_t vertices_count;                ///< How many vertices there are: every per-vertex array has this many.
     int8_t positions_range_log2;            ///< From -16 to 15: the positions reach from -2^n to just under 2^n either side of positions_center. The smallest that holds them is the most precise.
     sr_fixed_t positions_center[3];         ///< What every position is added to, in model space: the middle of the positions, on the range's steps. Also the bounding box's centre.
-    sr_fixed_t positions_extents[3];        ///< The bounding box's half-sizes along x, y and z from positions_center, holding every position of every key frame (sr_3d_mesh_compute_extents()), or all 0 for no box, which is never rejected.
-    const int8_t* normals;                  ///< Unit-length normals, x, y and z each, from -127 to 127 for -1 to 1 (SR_3D_FLOAT_TO_NORMAL()), or NULL if no material is lit smooth. An animated mesh's key frames one after another.
-    uint16_t frames_count;                  ///< How many key frames positions and normals hold: 0 or 1 for a mesh that isn't animated or has a skin.
+    sr_fixed_t positions_extents[3];        ///< The bounding box's half-sizes along x, y and z from positions_center, holding every position in every key frame (sr_3d_mesh_compute_extents()), or all 0 for no box, which is never rejected.
+    const int8_t* normals;                  ///< Unit-length normals, x, y and z each, from -127 to 127 for -1 to 1 (SR_3D_FLOAT_TO_NORMAL()), or NULL if no material is lit smooth. An animated mesh's at rest.
     const sr_3d_skin_t* skin;               ///< Its skin, or NULL for a mesh without one.
-    const sr_3d_animation_clip_t* clips;    ///< The animations of its key frames, or NULL. The library doesn't read them: they are for the caller, with sr_3d_animation_pose().
+    const sr_3d_animation_clip_t* clips;    ///< The animations of its skin's key frames, or NULL. The library doesn't read them: they are for the caller, with sr_3d_animation_pose().
     uint16_t clips_count;                   ///< How many clips there are.
     const uint16_t* texcoords0;             ///< Texture coordinates, u and v each, from 0 to 65535 (SR_3D_FLOAT_TO_TEXCOORD()), or NULL if no material has a texture.
     sr_fixed_t texcoords0_scale;            ///< What 65536 in texcoords0 stands for, or 0 for 1. Above 1, repeat the texture (texture_wrap) and with perspective correction keep each coordinate times 1/z under 512.
@@ -940,7 +930,7 @@ void sr_3d_mesh_compute_extents(sr_3d_mesh_t* mesh);
 
 /**
  *  Where an animation is: a blend between two of its key frames. The key frames are whatever the
- *  clips animate: an animated mesh's (sr_3d_mesh_t), which sr_3d_draw_mesh() blends by the pose,
+ *  clips animate: an animated mesh's skin's (sr_3d_skin_t), which sr_3d_draw_mesh() blends by the pose,
  *  or a caller's own, such as placements or colours, which it blends itself. A zeroed pose is the
  *  first frame, and a mesh that isn't animated ignores its pose. An animator (sr_3d_animator_t)
  *  plays clips and gives the pose. sr_3d_animation_pose() works one out from a clip and its time,
@@ -952,9 +942,9 @@ void sr_3d_mesh_compute_extents(sr_3d_mesh_t* mesh);
  */
 typedef struct
 {
-    uint16_t frame;         ///< The key frame to blend from: for a mesh, less than its or its skin's frames_count.
-    uint16_t next_frame;    ///< The key frame to blend to: for a mesh, less than its or its skin's frames_count.
-    sr_fixed_t blend;       ///< How far from frame to next_frame, from 0 to SR_FIXED_1. sr_3d_draw_mesh() blends a skin's bones by it as it is, and key frames of positions to 1/256.
+    uint16_t frame;         ///< The key frame to blend from: for a mesh, less than its skin's frames_count.
+    uint16_t next_frame;    ///< The key frame to blend to: for a mesh, less than its skin's frames_count.
+    sr_fixed_t blend;       ///< How far from frame to next_frame, from 0 to SR_FIXED_1. sr_3d_draw_mesh() blends a skin's bones by it.
 } sr_3d_pose_t;
 
 /**
@@ -1050,7 +1040,7 @@ void sr_3d_skin_bone_transform(const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pos
  *  sr_3d_animator_pose(&hero, &pose);
  *  sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, mesh, &pose, &model);
  *  @endcode
- *  A blend holds the frame it was nearest while it morphs into the new clip, whose time waits
+ *  A blend holds the frame it was nearest while it blends into the new clip, whose time waits
  *  until the blend ends. Over about 0.2 s the eye takes that for a step.
  */
 typedef struct
@@ -3560,9 +3550,8 @@ void sr_3d_mesh_compute_extents(sr_3d_mesh_t* mesh)
         return;
     }
     const uint32_t entries = (uint32_t)mesh->vertices_count * SR_3D_POSITION_SIZE;
-    const uint32_t frames = mesh->frames_count > 1 ? mesh->frames_count : 1;
-    // One pass over each key frame's positions, x y z together as they are stored, from the
-    // first (none: an empty box). Written out per axis, as GCC keeps a loop over the axes, with
+    // One pass over the positions, x y z together as they are stored, from the first (none: an
+    // empty box). Written out per axis, as GCC keeps a loop over the axes, with
     // the minima and maxima in memory.
     int32_t min_x = 0, min_y = 0, min_z = 0;
     int32_t max_x = 0, max_y = 0, max_z = 0;
@@ -3572,21 +3561,18 @@ void sr_3d_mesh_compute_extents(sr_3d_mesh_t* mesh)
         min_y = max_y = mesh->positions[1];
         min_z = max_z = mesh->positions[2];
     }
-    for (uint32_t frame = 0; frame < frames; ++frame)
+    const int16_t* positions = mesh->positions;
+    for (uint32_t i = 0; i < entries; i += SR_3D_POSITION_SIZE)
     {
-        const int16_t* positions = &mesh->positions[frame * entries];
-        for (uint32_t i = 0; i < entries; i += SR_3D_POSITION_SIZE)
-        {
-            const int32_t x = positions[i];
-            const int32_t y = positions[i + 1];
-            const int32_t z = positions[i + 2];
-            if (x < min_x) { min_x = x; }
-            if (x > max_x) { max_x = x; }
-            if (y < min_y) { min_y = y; }
-            if (y > max_y) { max_y = y; }
-            if (z < min_z) { min_z = z; }
-            if (z > max_z) { max_z = z; }
-        }
+        const int32_t x = positions[i];
+        const int32_t y = positions[i + 1];
+        const int32_t z = positions[i + 2];
+        if (x < min_x) { min_x = x; }
+        if (x > max_x) { max_x = x; }
+        if (y < min_y) { min_y = y; }
+        if (y > max_y) { max_y = y; }
+        if (z < min_z) { min_z = z; }
+        if (z > max_z) { max_z = z; }
     }
     // The farther of each axis's minimum and maximum from the centre, in fixed point, rounded
     // outwards, so that the box holds every position.
@@ -5711,11 +5697,8 @@ typedef struct
     const sr_3d_material_t* material;         // The material every submesh with one is drawn with, or NULL for their own.
     const sr_3d_skin_t* skin;                 // The mesh's skin, or NULL,
     const sr_3d_bone_t* bones;                // and its bones in the pose, in the scratch.
-    const int16_t* positions;                 // The pose's key frame's positions and normals,
+    const int16_t* positions;                 // The mesh's positions and normals.
     const int8_t* normals;
-    const int16_t* next_positions;            // and its next frame's to blend them with, or NULL when the pose is a frame
-    const int8_t* next_normals;               // as it is (or its normals aren't lit),
-    int32_t blend;                            // by this much of the next, from 1 to 255 in 256ths.
     sr_3d_transform_t modelview;              // Model space to view space.
     sr_fixed_t positions_translation[3];      // Stored positions to view space: each coordinate times positions_up and shifted right by positions_down,
     int32_t positions_up;                     // to SR_3D_POSITION_SHIFT fraction bits, then modelview's linear part and this, its
@@ -5740,7 +5723,7 @@ typedef struct
     int32_t right;
     int32_t bottom;
     bool transform_normals;             // Whether the normals are transformed into transformed_normals,
-    bool renormalize;                   // and renormalised there. Blended normals go there too, transformed or not.
+    bool renormalize;                   // and renormalised there.
     bool mirrored;                      // Whether the modelview's determinant is negative: its front faces are clockwise on the screen.
     bool skin_normals;                  // Whether a skin's normals are turned by their bones into transformed_normals, as they are lit.
     uint8_t outcodes;                   // The planes some position is outside of (see sr_3d_clip_outcode).
@@ -5946,34 +5929,12 @@ static SR_ALWAYS_INLINE bool sr_3d_begin(sr_3d_geometry_t* geometry, const sr_3d
     geometry->mesh = mesh;
     geometry->material = material;
     const sr_3d_skin_t* skin = mesh->skin;
-    assert(skin == NULL || (mesh->frames_count <= 1 && skin->bones_count >= 1));
+    assert(skin == NULL || skin->bones_count >= 1);
     geometry->skin = skin;
     geometry->bones = NULL;
     geometry->skin_normals = false;
-
-    // The pose's key frames, and how much of the next to blend in, in 8 bits: enough for 16-bit
-    // positions, and the products stay in 32. A blend that rounds to either frame draws that
-    // frame as it is, as an unanimated mesh does.
-    uint32_t frame = 0;
-    uint32_t next_frame = 0;
-    int32_t blend = 0;
-    if (pose != NULL && mesh->frames_count > 1)
-    {
-        assert(pose->frame < mesh->frames_count);
-        assert(pose->next_frame < mesh->frames_count);
-        assert(pose->blend >= 0 && pose->blend <= SR_FIXED_1);
-        frame = pose->frame;
-        next_frame = pose->next_frame;
-        blend = (pose->blend + (1 << (SR_FIXED_SHIFT - 9))) >> (SR_FIXED_SHIFT - 8);
-        if (blend >= 256) { frame = next_frame; }
-        if (blend >= 256 || frame == next_frame) { blend = 0; }
-    }
-    const uint32_t entries = (uint32_t)mesh->vertices_count * SR_3D_POSITION_SIZE;
-    geometry->positions = &mesh->positions[frame * entries];
-    geometry->normals = mesh->normals != NULL ? &mesh->normals[frame * entries] : NULL;
-    geometry->next_positions = blend != 0 ? &mesh->positions[next_frame * entries] : NULL;
-    geometry->next_normals = blend != 0 && mesh->normals != NULL ? &mesh->normals[next_frame * entries] : NULL;
-    geometry->blend = blend;
+    geometry->positions = mesh->positions;
+    geometry->normals = mesh->normals;
 
     // Model space to view space, first, to reject a mesh from its bounding box before anything
     // else.
@@ -6031,7 +5992,7 @@ static SR_ALWAYS_INLINE bool sr_3d_begin(sr_3d_geometry_t* geometry, const sr_3d
         geometry->light_half[i] = H[i];
     }
 
-    geometry->position_entries = entries;
+    geometry->position_entries = (uint32_t)mesh->vertices_count * SR_3D_POSITION_SIZE;
     geometry->normal_entries = mesh->normals != NULL ? (uint32_t)mesh->vertices_count * SR_3D_NORMAL_SIZE : 0;
     if (geometry->position_entries == 0) { return false; }
 
@@ -6100,9 +6061,6 @@ static SR_ALWAYS_INLINE bool sr_3d_begin(sr_3d_geometry_t* geometry, const sr_3d
             geometry->transform_normals = true;
             geometry->renormalize = renormalize;
         }
-        // Blended normals are lit from the scratch, transformed or not. They aren't
-        // renormalised: neighbouring key frames are close enough for diffuse lighting.
-        if (geometry->next_normals != NULL) { geometry->lit_normals = geometry->transformed_normals; }
         // The normals are lit as they are stored, 127 for 1: the light and half vector take the
         // 1/127 instead, once for the mesh, rather than every normal being decoded.
         for (int32_t i = 0; i < 3; ++i)
@@ -6110,11 +6068,6 @@ static SR_ALWAYS_INLINE bool sr_3d_begin(sr_3d_geometry_t* geometry, const sr_3d
             geometry->light_direction[i] = sr_3d_scale_for_normals(geometry->light_direction[i]);
             geometry->light_half[i] = sr_3d_scale_for_normals(geometry->light_half[i]);
         }
-    }
-    else
-    {
-        // Nothing lights the normals: nothing to blend.
-        geometry->next_normals = NULL;
     }
 
     if (skin != NULL)
@@ -6135,12 +6088,11 @@ static SR_ALWAYS_INLINE bool sr_3d_begin(sr_3d_geometry_t* geometry, const sr_3d
 #define SR_3D_POSITION_SHIFT 15
 
 // How sr_3d_transform_positions_blended and sr_3d_transform_normals_skinned_run move a run of
-// vertices: by the modelview alone (the pose's key frame as stored), blended with the next key
-// frame first, by a skin's one bone each, or by its two bones each blended by weight.
-#define SR_3D_VERTICES_FRAME 0
-#define SR_3D_VERTICES_MORPH 1
-#define SR_3D_VERTICES_RIGID 2
-#define SR_3D_VERTICES_BLENDED 3
+// vertices: by the modelview alone (a mesh without a skin), by a skin's one bone each, or by its
+// two bones each blended by weight.
+#define SR_3D_VERTICES_UNSKINNED 0
+#define SR_3D_VERTICES_RIGID 1
+#define SR_3D_VERTICES_BLENDED 2
 
 // Two bones' position transforms blended by a weight from 0 to 256.
 static SR_ALWAYS_INLINE void sr_3d_bone_blend_positions(sr_3d_bone_t* result, const sr_3d_bone_t* a, const sr_3d_bone_t* b, int32_t weight)
@@ -6160,8 +6112,6 @@ static SR_ALWAYS_INLINE void sr_3d_bone_blend_positions(sr_3d_bone_t* result, co
 static SR_ALWAYS_INLINE void sr_3d_transform_positions_blended(const sr_3d_geometry_t* geometry, const sr_3d_camera_t* camera, uint32_t first, uint32_t end, sr_3d_bounds_t* bounds, uint32_t mode)
 {
     const int16_t* positions = geometry->positions;
-    const int16_t* next_positions = geometry->next_positions;
-    const int32_t weight = geometry->blend;
     sr_fixed_t* transformed_positions = geometry->transformed_positions;
     sr_fixed_t* projected_positions = geometry->projected_positions;
     const sr_fixed_t (*modelview)[3] = geometry->modelview.m;
@@ -6202,18 +6152,9 @@ static SR_ALWAYS_INLINE void sr_3d_transform_positions_blended(const sr_3d_geome
             t = blended.t;
         }
         sr_fixed_t* T = &transformed_positions[i];
-        int32_t px = positions[i];
-        int32_t py = positions[i + 1];
-        int32_t pz = positions[i + 2];
-        if (mode == SR_3D_VERTICES_MORPH)
-        {
-            px += ((next_positions[i] - px) * weight + 128) >> 8;
-            py += ((next_positions[i + 1] - py) * weight + 128) >> 8;
-            pz += ((next_positions[i + 2] - pz) * weight + 128) >> 8;
-        }
-        const int32_t x = (px * up) >> down;
-        const int32_t y = (py * up) >> down;
-        const int32_t z = (pz * up) >> down;
+        const int32_t x = (positions[i] * up) >> down;
+        const int32_t y = (positions[i + 1] * up) >> down;
+        const int32_t z = (positions[i + 2] * up) >> down;
         T[0] = (sr_fixed_t)(((int64_t)m[0][0] * x + (int64_t)m[0][1] * y + (int64_t)m[0][2] * z + round) >> SR_3D_POSITION_SHIFT) + t[0];
         T[1] = (sr_fixed_t)(((int64_t)m[1][0] * x + (int64_t)m[1][1] * y + (int64_t)m[1][2] * z + round) >> SR_3D_POSITION_SHIFT) + t[1];
         T[2] = (sr_fixed_t)(((int64_t)m[2][0] * x + (int64_t)m[2][1] * y + (int64_t)m[2][2] * z + round) >> SR_3D_POSITION_SHIFT) + t[2];
@@ -6267,8 +6208,7 @@ static void sr_3d_transform_positions_skinned(const sr_3d_geometry_t* geometry, 
 static SR_ALWAYS_INLINE void sr_3d_transform_positions(const sr_3d_geometry_t* geometry, const sr_3d_camera_t* camera, uint32_t first, uint32_t end, sr_3d_bounds_t* bounds)
 {
     if (geometry->bones != NULL) { sr_3d_transform_positions_skinned(geometry, camera, first, end, bounds); }
-    else if (geometry->next_positions != NULL) { sr_3d_transform_positions_blended(geometry, camera, first, end, bounds, SR_3D_VERTICES_MORPH); }
-    else { sr_3d_transform_positions_blended(geometry, camera, first, end, bounds, SR_3D_VERTICES_FRAME); }
+    else { sr_3d_transform_positions_blended(geometry, camera, first, end, bounds, SR_3D_VERTICES_UNSKINNED); }
 }
 
 // Turns a skin's normals from entry first up to end by their bones into transformed_normals,
@@ -6333,20 +6273,9 @@ static SR_ALWAYS_INLINE void sr_3d_transform_normals(const sr_3d_geometry_t* geo
         sr_3d_transform_normals_skinned(geometry, first, end);
         return;
     }
-    const int8_t* normals = geometry->normals;
-    const int8_t* next_normals = geometry->next_normals;
-    int8_t* transformed_normals = geometry->transformed_normals;
-    if (next_normals != NULL)
-    {
-        const int32_t weight = geometry->blend;
-        for (uint32_t i = first; i < end; ++i)
-        {
-            const int32_t n = normals[i];
-            transformed_normals[i] = (int8_t)(n + (((next_normals[i] - n) * weight + 128) >> 8));
-        }
-        normals = transformed_normals;
-    }
     if (!geometry->transform_normals) { return; }
+    const int8_t* normals = geometry->normals;
+    int8_t* transformed_normals = geometry->transformed_normals;
     const sr_fixed_t (*matrix)[3] = geometry->normal_matrix;
     const bool renormalize = geometry->renormalize;
     for (uint32_t i = first; i < end; i += SR_3D_NORMAL_SIZE)

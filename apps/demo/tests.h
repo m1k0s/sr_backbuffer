@@ -107,9 +107,6 @@ void test_3d_materials(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t 
 // flattened by their transforms, a row of cubes through a triangle list, a cube far off to the
 // side, and a floor clipped against the guard band.
 void test_3d_edge_cases(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy);
-// A hand-built animated mesh (tests_3d_animation.c): a column swaying, squashing and blended
-// from one clip into the other, with the angle.
-void test_3d_animation(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy);
 // A hand-built skinned mesh (tests_3d_skinning.c): the column on three bones, swaying with a
 // cube on its top bone, twisting stretched, and blended from one clip into the other.
 void test_3d_skinning(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy);

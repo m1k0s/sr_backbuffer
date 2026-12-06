@@ -18,7 +18,6 @@ frame large_gradients 5b7818eb4da36325
 frame polygons f2f089ad803aac9e
 frame edge_cases 55e4580b1292f957
 frame 3d_edge_cases f8cfd08591a73289
-frame 3d_animation c2595876ceab9eab
 frame 3d_skinning 031d3d95cdbabf35
 frame motion 7ab9db2efdbc9add
 frame nuklear_strokes 84f23a2afe514f55
@@ -55,7 +54,6 @@ scissors large_gradients 944034934ebb6705
 scissors polygons fb4f165e6fb79877
 scissors edge_cases 941ead27a16af7c8
 scissors 3d_edge_cases 8ad383d99903fbc6
-scissors 3d_animation 59ed5f64d5a04baa
 scissors 3d_skinning 8bbaee281364e64d
 scissors motion d31b1ff192748771
 scissors nuklear_strokes 26904eca033c1855
@@ -92,7 +90,6 @@ banded32 large_gradients ef686309c3c002f5
 banded32 polygons 076e5ab8816d4b1b
 banded32 edge_cases 1ab12d8c1d40a7d6
 banded32 3d_edge_cases 4337269fe4e97366
-banded32 3d_animation 28e27f768268a944
 banded32 3d_skinning 2a7a84e86eb14946
 banded32 motion b807c86af369dd70
 banded32 nuklear_strokes 4e1b67e55d301cf5
@@ -120,7 +117,6 @@ banded7 large_gradients fc07ba47d9f3eb15
 banded7 polygons 5a93bbc3304fe0c7
 banded7 edge_cases 8008270914d253d7
 banded7 3d_edge_cases 89c11bb3b1c568e8
-banded7 3d_animation 3f5183a7f202aba7
 banded7 3d_skinning 2f6d41f5914e9cc7
 banded7 motion 134779bcdee3da27
 banded7 nuklear_strokes 441bb06d520cd8d5
@@ -148,7 +144,6 @@ resized large_gradients ff0eb9dcd2f3ffbd
 resized polygons 3739ca1935c1f2c0
 resized edge_cases d2ecbcd6c74f0560
 resized 3d_edge_cases 63303aa1888b6633
-resized 3d_animation 3770b4df89b93a79
 resized 3d_skinning e12613560e220fc6
 resized motion 9198ded7f47ca5fa
 resized nuklear_strokes 45e70e0d3891dc7d
@@ -185,7 +180,6 @@ resized_banded32 large_gradients d918189a24a51985
 resized_banded32 polygons a8550fa7088cb501
 resized_banded32 edge_cases dabb8fcfe119207c
 resized_banded32 3d_edge_cases 062e7f229f981ff5
-resized_banded32 3d_animation 479fd33ddf0e9154
 resized_banded32 3d_skinning 1c0476285634f14d
 resized_banded32 motion 96a74f5bc19cac12
 resized_banded32 nuklear_strokes 36debaeb2e28275d

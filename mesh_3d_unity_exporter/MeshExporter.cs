@@ -474,36 +474,22 @@ namespace Editor
 			return frame;
 		}
 
-		// Whether blending a and b by weight puts every position of middle within tolerance of
-		// where it is, and every normal within NormalTolerance, as the library's blend would: for
-		// a skin, each vertex posed by the blended bones against posed by middle's.
+		// Whether blending a's and b's bones by weight, as the library's blend would, poses every
+		// vertex within tolerance of where middle's bones pose it, and every normal within
+		// NormalTolerance.
 		private static bool Reproduces(Frame a, Frame b, float weight, Frame middle, float tolerance, List<Source> sources)
 		{
-			if (middle.BoneRotations != null)
+			var blended = BlendBones(a, b, weight);
+			foreach (var source in sources)
 			{
-				var blended = BlendBones(a, b, weight);
-				foreach (var source in sources)
+				for (int i = 0; i < source.RestPositions.Length; ++i)
 				{
-					for (int i = 0; i < source.RestPositions.Length; ++i)
-					{
-						var rest = source.RestPositions[i];
-						int b0 = source.Bones0[i], b1 = source.Bones1[i];
-						var w = source.Weights[i];
-						if ((Posed(blended, rest, b0, b1, w) - Posed(middle, rest, b0, b1, w)).magnitude > tolerance) return false;
-						var n = source.RestNormals[i];
-						if ((PosedNormal(blended, n, b0, b1, w) - PosedNormal(middle, n, b0, b1, w)).magnitude > NormalTolerance) return false;
-					}
-				}
-				return true;
-			}
-			for (int s = 0; s < middle.Positions.Length; ++s)
-			{
-				var pa = a.Positions[s]; var pb = b.Positions[s]; var pm = middle.Positions[s];
-				var na = a.Normals[s]; var nb = b.Normals[s]; var nm = middle.Normals[s];
-				for (int i = 0; i < pm.Length; ++i)
-				{
-					if ((Vector3.LerpUnclamped(pa[i], pb[i], weight) - pm[i]).magnitude > tolerance) return false;
-					if ((Vector3.LerpUnclamped(na[i], nb[i], weight) - nm[i]).magnitude > NormalTolerance) return false;
+					var rest = source.RestPositions[i];
+					int b0 = source.Bones0[i], b1 = source.Bones1[i];
+					var w = source.Weights[i];
+					if ((Posed(blended, rest, b0, b1, w) - Posed(middle, rest, b0, b1, w)).magnitude > tolerance) return false;
+					var n = source.RestNormals[i];
+					if ((PosedNormal(blended, n, b0, b1, w) - PosedNormal(middle, n, b0, b1, w)).magnitude > NormalTolerance) return false;
 				}
 			}
 			return true;

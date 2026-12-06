@@ -3,8 +3,8 @@
 #include "cube.h"
 
 /*
- * test_3d_skinning: a hand-built skinned mesh, test_3d_animation's square column of four
- * segments on three bones, posed three ways side by side:
+ * test_3d_skinning: a hand-built skinned mesh, a square column of four segments on three
+ * bones, posed three ways side by side:
  *
  * - On the left, swaying (a looping clip of evenly spaced frames), at a time that swings back
  *   and forth through negative times with the angle, drawn with sr_3d_draw_mesh(), with a cube
@@ -249,7 +249,7 @@ void test_3d_skinning(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t c
         assert(z_buffer != NULL);
     }
 
-    // As test_3d_animation: the columns' plane, 12 units away, is 12 units high.
+    // The columns' plane, 12 units away, is 12 units high.
     sr_3d_camera_t camera;
     camera.half_width = SR_INT32_TO_FIXED(backbuffer->width) / 2;
     camera.half_height = SR_INT32_TO_FIXED(backbuffer->height) / 2;

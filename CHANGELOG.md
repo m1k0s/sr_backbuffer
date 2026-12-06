@@ -14,9 +14,8 @@ to the pixels drawn is listed under Changed.
   blended by a weight (`sr_3d_skin_vertex_t`, those on one bone first), with key frames of each
   bone's transform from the mesh at rest to the pose in model space: a uniform scale, a rotation
   and a translation, 16 bytes a bone (`SR_3D_SKIN_BONE_SIZE`, `SR_3D_SKIN_SCALE_SHIFT`,
-  `SR_3D_SKIN_ROTATION_SHIFT`). A pose and clips play it
-  as they play key frames of positions, and `sr_3d_skin_bone_transform` gives a bone's transform
-  in a pose, to attach something to the bone. `sr_3d_mesh_compute_extents` poses a skin's
+  `SR_3D_SKIN_ROTATION_SHIFT`). A pose and clips play it, and `sr_3d_skin_bone_transform` gives
+  a bone's transform in a pose, to attach something to the bone. `sr_3d_mesh_compute_extents` poses a skin's
   vertices in every frame. A draw takes 84 bytes of scratch a bone. `test_3d_skinning` draws a
   column on three bones.
 - `APP_EVENT_ZOOM` (`app_zoom_event_t`): a trackpad's pinch, as a scale to multiply what is shown
@@ -305,6 +304,12 @@ to the pixels drawn is listed under Changed.
   of the map, and steps it so between corrections: a step rounded to 1/4096 of the map bent texel
   edges on a near surface by up to 14 pixels every `SR_3D_PERSPECTIVE_STEP` pixels. Texel edges
   in the 3D scenes move by a pixel here and there.
+
+### Removed
+
+- Key frames of a mesh's positions and normals (`sr_3d_mesh_t::frames_count`): an animated mesh
+  has a skin, and its positions and normals are the mesh at rest. `test_3d_animation` goes with
+  them; `test_3d_skinning` draws its column on bones.
 
 ### Fixed
 
