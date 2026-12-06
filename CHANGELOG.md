@@ -187,6 +187,9 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- `character_male_g.h` is skinned: 7 bones, every vertex on one, and 47 key frames of the bones
+  in place of the vertices' (2.5 MB of source to 150 KB). Its arms' pixels round a little
+  differently: a few hundred a frame in `test_3d` and `test_3d_scene`.
 - `mesh_3d_unity_exporter` exports an animated mesh with a skin in place of key frames of its
   positions: each vertex on its two heaviest bones, renormalised, and the bones' names as an enum.
   A vertex on no bone stays with its renderer, as in M3G's `SkinnedMesh`. Each clip logs how far
