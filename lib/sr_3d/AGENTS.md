@@ -34,9 +34,14 @@ Its Doxygen describes the pipeline. What a change can break:
   `SR_ALWAYS_INLINE`; `sr_3d_interpolate_scanline_material` takes `int16_t` span bounds (GCC then
   makes zero-overhead loops; 32-bit was 1-2% slower); unclipped meshes take a copy of the triangle
   loop without clip checks (7%); submeshes drawn on both sides (`SR_3D_CULL_NONE`) have loops of
-  their own (a side test in the one-sided loop was 1-2.6%); `sr_3d_shade_specular` isn't inlined and
-  flat triangles have loops of their own (inlining either slowed smooth geometry 2-3%). Smooth
-  triangles of one colour are found at draw time (`sr_3d_triangle_list_draw_triangle`), not in the
-  triangle loop (3-11% on smooth meshes' prepare). GCC's loop choices swing with small changes
-  anywhere in a scanline function (`tools/check/codegen.py` names the loop that moved): time a
-  hot-loop change on the device.
+  their own (a side test in the one-sided loop was 1-2.6%); `sr_3d_shade_apart` (specular, per
+  bone) isn't inlined and flat triangles have loops of their own (inlining either slowed smooth
+  geometry 2-3%). Smooth triangles of one colour are found at draw time
+  (`sr_3d_triangle_list_draw_triangle`), not in the triangle loop (3-11% on smooth meshes'
+  prepare). GCC's loop choices swing with small changes anywhere in a scanline function
+  (`tools/check/codegen.py` names the loop that moved): time a hot-loop change on the device.
+- The triangle loop is inlined into `sr_3d_emit`, whose frame holds two `sr_3d_lighting_t` and
+  whose loop reads `sr_3d_geometry_t`. Growing either, or the code around the loop, changed
+  the loop's registers and cost meshes that ran none of the new code 1-3% on the ESP32. Add
+  fields at a struct's end or out of line, and compare `sr_3d_prepare_mesh_emit`'s `entry`
+  and loop with the parent's (`xtensa-esp32s3-elf-objdump -d` on the `.o`).

@@ -40,11 +40,11 @@ against other code, as a function changing size does (`crates 64 prepare` +18%):
 with never-run `.fill` and time again.
 
 Anything else a build prints goes the same way (`tools/board.py <env>`, with `--app`, `--rev`,
-`--flags`, `--grep` and `--seconds`), with no edit to the app: `-DREPORT_FPS=1` prints any app's
+`--flags`, `--grep` and `--seconds`): `-DREPORT_FPS=1` prints any app's
 frame rate, `-DREPORT_STACK=1` the loop task's and the worker's stack use, every 2 seconds.
-Read for 20 seconds or more (the 3D scene's worker peaked after 14). A line
-`platform_log` gets without a newline never reaches `--grep`. `--snap shot.png`
-saves a frame as a PNG from a build with `-DREPORT_SNAPSHOT=1`, which it adds.
+Read for 20 seconds or more (the 3D scene's worker peaked after 14). `--snap shot.png` saves a
+frame as a PNG from a build with `-DREPORT_SNAPSHOT=1`, which it adds. A run waits while another
+has the board, saying who (`--no-wait`: exit 2), so flash only through `board.py`.
 
 ## Memory
 
