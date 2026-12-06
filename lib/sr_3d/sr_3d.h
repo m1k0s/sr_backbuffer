@@ -5881,6 +5881,18 @@ static SR_ALWAYS_INLINE sr_fixed_t sr_3d_decode_normal(int32_t n)
     return (n * SR_3D_NORMAL_DECODE + (1 << (SR_3D_NORMAL_DECODE_SHIFT - 1))) >> SR_3D_NORMAL_DECODE_SHIFT;
 }
 
+// sr_3d_transform_row for a decoded normal, in 32 bits: a normal's matrix has rows no longer
+// than 1 (sr_3d_normal_matrix, and a skin's bones turn by a rotation after it), and a decoded
+// normal is no longer than 1, so the sum is at most SR_FIXED_1 squared, give or take rounding.
+// The same result as in 64 bits, which on the ESP32 took over a third of a skin's normal pass.
+#if SR_FIXED_SHIFT > 14
+#error "sr_3d_transform_normal_row's 32-bit sum needs SR_FIXED_SHIFT at most 14"
+#endif
+static SR_ALWAYS_INLINE sr_fixed_t sr_3d_transform_normal_row(const sr_fixed_t* row, sr_fixed_t x, sr_fixed_t y, sr_fixed_t z)
+{
+    return (row[0] * x + row[1] * y + row[2] * z + (SR_FIXED_1 >> 1)) >> SR_FIXED_SHIFT;
+}
+
 // A component of the light or the half vector, times SR_FIXED_1 / 127 and rounded to nearest,
 // so that its dot product (sr_3d_dot3) with a stored normal, -127 to 127, is the one with the
 // unit normal that stands for.
@@ -6244,9 +6256,9 @@ static SR_ALWAYS_INLINE void sr_3d_transform_normals_skinned_run(const sr_3d_geo
         const sr_fixed_t y = sr_3d_decode_normal(normals[i + 1]);
         const sr_fixed_t z = sr_3d_decode_normal(normals[i + 2]);
         sr_fixed_t N[3] = {
-            sr_3d_transform_row(matrix[0], x, y, z),
-            sr_3d_transform_row(matrix[1], x, y, z),
-            sr_3d_transform_row(matrix[2], x, y, z),
+            sr_3d_transform_normal_row(matrix[0], x, y, z),
+            sr_3d_transform_normal_row(matrix[1], x, y, z),
+            sr_3d_transform_normal_row(matrix[2], x, y, z),
         };
         if (renormalize) { sr_3d_normalize3(N); }
         transformed_normals[i] = SR_3D_FIXED_TO_NORMAL(N[0]);
@@ -6284,9 +6296,9 @@ static SR_ALWAYS_INLINE void sr_3d_transform_normals(const sr_3d_geometry_t* geo
         const sr_fixed_t y = sr_3d_decode_normal(normals[i + 1]);
         const sr_fixed_t z = sr_3d_decode_normal(normals[i + 2]);
         sr_fixed_t N[3] = {
-            sr_3d_transform_row(matrix[0], x, y, z),
-            sr_3d_transform_row(matrix[1], x, y, z),
-            sr_3d_transform_row(matrix[2], x, y, z),
+            sr_3d_transform_normal_row(matrix[0], x, y, z),
+            sr_3d_transform_normal_row(matrix[1], x, y, z),
+            sr_3d_transform_normal_row(matrix[2], x, y, z),
         };
         if (renormalize) { sr_3d_normalize3(N); }
         transformed_normals[i] = SR_3D_FIXED_TO_NORMAL(N[0]);
