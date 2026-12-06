@@ -282,6 +282,10 @@ to the pixels drawn is listed under Changed.
   of its idle, in place of the previous character model.
 - A span's last perspective run is corrected at its own last pixel, not the one after the span,
   which could be past the horizon and threw the run's texture far off.
+- Perspective correction gives a texture coordinate in texels, to 1/4096 of a texel rather than
+  of the map, and steps it so between corrections: a step rounded to 1/4096 of the map bent texel
+  edges on a near surface by up to 14 pixels every `SR_3D_PERSPECTIVE_STEP` pixels. Texel edges
+  in the 3D scenes move by a pixel here and there.
 
 ### Fixed
 

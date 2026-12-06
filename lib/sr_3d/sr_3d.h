@@ -113,9 +113,11 @@ extern "C" {
 /**
  *  How many pixels apart perspective correction divides along a span, 32 by default: colours and
  *  texture coordinates are corrected every this many pixels from the span's start and stepped
- *  linearly in between, as Quake did. In between, a texel edge can land a pixel away from where
- *  correcting every pixel puts it, which doesn't show at 32. A power of two; 1 corrects every
- *  pixel. Depth is exact either way.
+ *  linearly in between, as Quake did. In between, a texel edge lands within about a pixel of
+ *  where correcting every pixel puts it while 1/z changes by less than 4 / SR_3D_PERSPECTIVE_STEP
+ *  of itself across those pixels, an eighth at 32. It changes more only across a big triangle
+ *  seen nearly edge on, towards its far end, where an edge can bend by several pixels: a smaller
+ *  step bends it less. A power of two; 1 corrects every pixel. Depth is exact either way.
  */
 #ifndef SR_3D_PERSPECTIVE_STEP
 #define SR_3D_PERSPECTIVE_STEP 32
@@ -1931,14 +1933,20 @@ static SR_ALWAYS_INLINE uint32_t sr_3d_modulate_pixel(sr_fixed_t r, sr_fixed_t g
 // SR_DITHERING, pixel i of the span takes the dither offset dither[i & 3] (see
 // sr_dither_offsets); dither is unused without.
 // A textured span's lit colour is held within plus or minus SR_3D_LIT_MAX (_SPECULAR) (see
-// SR_3D_HOLD_COLOR) in the loops that clamp it, unless held says it is already: a
-// perspective run's ends are (sr_3d_hold_corrected).
-static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* color_buffer, sr_3d_depth_t* z_buffer, int32_t count, int32_t skip, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, const sr_fixed_t* dither, const sr_3d_material_t* material, const int32_t* specular_color, bool textured, bool replace, bool flat, bool specular, bool test, bool write, bool shade, bool held)
+// SR_3D_HOLD_COLOR) in the loops that clamp it, unless run says the attributes are a
+// perspective run's, whose ends are held already (sr_3d_hold_corrected). A run's texture
+// coordinate and its step are also in texels (times the map's width and height), finer than
+// a step in the map's units can be where texels are wide.
+static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* color_buffer, sr_3d_depth_t* z_buffer, int32_t count, int32_t skip, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, const sr_fixed_t* dither, const sr_3d_material_t* material, const int32_t* specular_color, bool textured, bool replace, bool flat, bool specular, bool test, bool write, bool shade, bool run)
 {
     assert(count > 0);
     assert(skip >= 0);
     // An attribute at the first pixel. skip is a constant 0 except in a split span.
     #define SR_3D_START(i) (sr_fixed_t)((uint32_t)a[i] + (uint32_t)skip * (uint32_t)a_step[i])
+    // A texture coordinate at the first pixel and its step in texels, size being the map's
+    // width or height.
+    #define SR_3D_TEXEL_START(i, size) (run ? (uint32_t)SR_3D_START(i) : (uint32_t)SR_3D_START(i) * (uint32_t)(size))
+    #define SR_3D_TEXEL_STEP(i, size) (run ? (uint32_t)a_step[i] : (uint32_t)a_step[i] * (uint32_t)(size))
     // Whether the texel coordinates x and y, stepping by x_step and y_step, stay inside the
     // map over the span; and the lit colour r, g, b within 0 to SR_3D_COLOR_MAX_R, _G and
     // _B, so that neither it nor its dithered value needs clamping.
@@ -1961,7 +1969,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
             g = g > (lit_max) ? (lit_max) : g < -(lit_max) ? -(lit_max) : g; \
             b = b > (lit_max) ? (lit_max) : b < -(lit_max) ? -(lit_max) : b; \
         } \
-        else if (!held && \
+        else if (!run && \
             !(sr_3d_span_within((sr_fixed_t)((uint32_t)r + (uint32_t)(lit_max)), (sr_fixed_t)r_step, count, 2u * (uint32_t)(lit_max)) && \
               sr_3d_span_within((sr_fixed_t)((uint32_t)g + (uint32_t)(lit_max)), (sr_fixed_t)g_step, count, 2u * (uint32_t)(lit_max)) && \
               sr_3d_span_within((sr_fixed_t)((uint32_t)b + (uint32_t)(lit_max)), (sr_fixed_t)b_step, count, 2u * (uint32_t)(lit_max)))) \
@@ -2012,11 +2020,11 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
         // test or write; with neither, the compiler drops it.
         SR_UNUSED(n);
         sr_fixed_t one_over_z = SR_3D_START(0);
-        uint32_t x = (uint32_t)SR_3D_START(1) * (uint32_t)map.width;
-        uint32_t y = (uint32_t)SR_3D_START(2) * (uint32_t)map.height;
+        uint32_t x = SR_3D_TEXEL_START(1, map.width);
+        uint32_t y = SR_3D_TEXEL_START(2, map.height);
         const uint32_t one_over_z_step = (uint32_t)a_step[0];
-        const uint32_t x_step = (uint32_t)a_step[1] * (uint32_t)map.width;
-        const uint32_t y_step = (uint32_t)a_step[2] * (uint32_t)map.height;
+        const uint32_t x_step = SR_3D_TEXEL_STEP(1, map.width);
+        const uint32_t y_step = SR_3D_TEXEL_STEP(2, map.height);
         // A repeated axis starts in its first tile (the same texels, its size being a power
         // of two), so that a span inside one tile needs no wrapping either.
         if (map.wrap_x != 0) { x &= map.wrap_x; }
@@ -2085,15 +2093,15 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
         sr_fixed_t g = flat ? a[2] : SR_3D_START(2);
         sr_fixed_t b = flat ? a[3] : SR_3D_START(3);
         sr_fixed_t s = flat ? a[4] : SR_3D_START(4);
-        uint32_t x = (uint32_t)SR_3D_START(5) * (uint32_t)map.width;
-        uint32_t y = (uint32_t)SR_3D_START(6) * (uint32_t)map.height;
+        uint32_t x = SR_3D_TEXEL_START(5, map.width);
+        uint32_t y = SR_3D_TEXEL_START(6, map.height);
         const uint32_t one_over_z_step = (uint32_t)a_step[0];
         uint32_t r_step = flat ? 0 : (uint32_t)a_step[1];
         uint32_t g_step = flat ? 0 : (uint32_t)a_step[2];
         uint32_t b_step = flat ? 0 : (uint32_t)a_step[3];
         const uint32_t s_step = flat ? 0 : (uint32_t)a_step[4];
-        const uint32_t x_step = (uint32_t)a_step[5] * (uint32_t)map.width;
-        const uint32_t y_step = (uint32_t)a_step[6] * (uint32_t)map.height;
+        const uint32_t x_step = SR_3D_TEXEL_STEP(5, map.width);
+        const uint32_t y_step = SR_3D_TEXEL_STEP(6, map.height);
         if (map.wrap_x != 0) { x &= map.wrap_x; }
         if (map.wrap_y != 0) { y &= map.wrap_y; }
         SR_3D_HOLD_COLOR(SR_3D_LIT_MAX_SPECULAR)
@@ -2145,14 +2153,14 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
         sr_fixed_t r = flat ? a[1] : SR_3D_START(1);
         sr_fixed_t g = flat ? a[2] : SR_3D_START(2);
         sr_fixed_t b = flat ? a[3] : SR_3D_START(3);
-        uint32_t x = (uint32_t)SR_3D_START(4) * (uint32_t)map.width;
-        uint32_t y = (uint32_t)SR_3D_START(5) * (uint32_t)map.height;
+        uint32_t x = SR_3D_TEXEL_START(4, map.width);
+        uint32_t y = SR_3D_TEXEL_START(5, map.height);
         const uint32_t one_over_z_step = (uint32_t)a_step[0];
         uint32_t r_step = flat ? 0 : (uint32_t)a_step[1];
         uint32_t g_step = flat ? 0 : (uint32_t)a_step[2];
         uint32_t b_step = flat ? 0 : (uint32_t)a_step[3];
-        const uint32_t x_step = (uint32_t)a_step[4] * (uint32_t)map.width;
-        const uint32_t y_step = (uint32_t)a_step[5] * (uint32_t)map.height;
+        const uint32_t x_step = SR_3D_TEXEL_STEP(4, map.width);
+        const uint32_t y_step = SR_3D_TEXEL_STEP(5, map.height);
         // As for the unlit spans.
         if (map.wrap_x != 0) { x &= map.wrap_x; }
         if (map.wrap_y != 0) { y &= map.wrap_y; }
@@ -2293,6 +2301,8 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
         #undef SR_3D_STEP
     }
     #undef SR_3D_START
+    #undef SR_3D_TEXEL_START
+    #undef SR_3D_TEXEL_STEP
     #undef SR_3D_TEXELS_WITHIN
     #undef SR_3D_COLOR_WITHIN
     #undef SR_3D_HOLD_COLOR
@@ -2308,8 +2318,13 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
 
 // The perspective-correct values from values interpolated divided by z (values[0] is 1/z,
 // scaled by SR_3D_ONE_OVER_Z_SHIFT): from first, each times z; from first_texcoord, u/z and
-// v/z, scaled like 1/z, have the scale removed too.
-static SR_ALWAYS_INLINE void sr_3d_correct_perspective(sr_fixed_t* corrected, const sr_fixed_t* values, uint32_t first, uint32_t first_texcoord, uint32_t count)
+// v/z, scaled like 1/z, come out in texels, times material's map's width and height. They are
+// scaled before the scale is removed, which keeps a texel coordinate to 1/4096 of a texel
+// rather than of the map: stepped between corrections, a step rounded to 1/4096 of the map put
+// a run's end up to half the run's length of those from where it belongs, a quarter of a texel
+// at 32 on a map 64 wide, and on a near surface whose texels are tens of pixels wide, edges bent
+// by up to 14 pixels.
+static SR_ALWAYS_INLINE void sr_3d_correct_perspective(sr_fixed_t* corrected, const sr_fixed_t* values, uint32_t first, uint32_t first_texcoord, uint32_t count, const sr_3d_material_t* material)
 {
     // z = 2^(SR_FIXED_SHIFT * 2 + SR_3D_ONE_OVER_Z_SHIFT) / (1/z), with a 32-bit division
     // (the ESP32's is an instruction; a 64-bit one is a library call several times as long):
@@ -2326,7 +2341,15 @@ static SR_ALWAYS_INLINE void sr_3d_correct_perspective(sr_fixed_t* corrected, co
     for (uint32_t i = first; i < count; ++i)
     {
         const sr_fixed_t value = SR_FIXED_MUL(values[i], z);
-        corrected[i] = i < first_texcoord ? value : value >> SR_3D_ONE_OVER_Z_SHIFT;
+        if (i < first_texcoord)
+        {
+            corrected[i] = value;
+        }
+        else
+        {
+            const int32_t size = i == first_texcoord ? material->diffuse_map->width : material->diffuse_map->height;
+            corrected[i] = (sr_fixed_t)(((int64_t)value * size) >> SR_3D_ONE_OVER_Z_SHIFT);
+        }
     }
 }
 
@@ -2392,7 +2415,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels(sr_pixel_t* color_bu
         run_step[i] = 0;
     }
     run_step[0] = a_step[0];
-    sr_3d_correct_perspective(corrected, start, first_divided, first_texcoord, values);
+    sr_3d_correct_perspective(corrected, start, first_divided, first_texcoord, values, material);
     sr_3d_hold_corrected(corrected, textured && !replace && !flat, specular);
 
     int32_t done = 0;
@@ -2407,7 +2430,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels(sr_pixel_t* color_bu
         {
             end[i] = (sr_fixed_t)((uint32_t)start[i] + (uint32_t)reach * (uint32_t)a_step[i]);
         }
-        sr_3d_correct_perspective(end_corrected, end, first_divided, first_texcoord, values);
+        sr_3d_correct_perspective(end_corrected, end, first_divided, first_texcoord, values, material);
         sr_3d_hold_corrected(end_corrected, textured && !replace && !flat, specular);
         run[0] = start[0];
         for (uint32_t i = first_divided; i < values; ++i)
@@ -2415,8 +2438,8 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels(sr_pixel_t* color_bu
             const sr_fixed_t difference = end_corrected[i] - corrected[i];
             run[i] = corrected[i];
             // A whole run's divides by a constant power of two, rounded to nearest: rounded
-            // towards 0, the end of a run fell up to SR_3D_PERSPECTIVE_STEP / 4096 of a texel
-            // short, which moves a texel edge a pixel where texels are wide.
+            // towards 0, a run's end fell short by up to a step, which moves a texel edge a pixel
+            // where texels are wide.
             run_step[i] = reach == SR_3D_PERSPECTIVE_STEP ? (difference + SR_3D_PERSPECTIVE_STEP / 2) >> SR_CTZ32(SR_3D_PERSPECTIVE_STEP) : reach > 0 ? difference / reach : 0;
         }
         sr_3d_interpolate_pixels_affine(color_buffer + done, z_buffer + done, length, 0, n, run, run_step, SR_3D_DITHER_FROM(x + done), material, specular_color, textured, replace, flat, specular, test, write, true, true);
