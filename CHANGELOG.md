@@ -280,6 +280,8 @@ to the pixels drawn is listed under Changed.
   normals.
 - The test app's 3D scenes draw Kenney's character-male-g (CC0), standing in the first key frame
   of its idle, in place of the previous character model.
+- A span's last perspective run is corrected at its own last pixel, not the one after the span,
+  which could be past the horizon and threw the run's texture far off.
 
 ### Fixed
 

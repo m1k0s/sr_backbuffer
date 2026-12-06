@@ -2357,8 +2357,11 @@ static SR_ALWAYS_INLINE void sr_3d_hold_corrected(sr_fixed_t* corrected, bool li
 // attributes in a are the span's start's). With perspective, a's colour and texture coordinate
 // are divided by z: they are corrected at the ends of runs of SR_3D_PERSPECTIVE_STEP pixels
 // from the span's start (so a span split by the z-buffer has the same runs as a whole one), and
-// each run drawn by the affine loops, stepping linearly between its ends. 1/z steps as it does
-// across the span, so depth is exact. A flat untextured triangle has nothing to correct.
+// each run drawn by the affine loops, stepping linearly between its ends. A run ends at the
+// pixel after it, but the last at its own last pixel: the pixel after the span can be past the
+// triangle's far edge, beyond the horizon where 1/z is 0 or less, and correcting there
+// (saturating z) took the whole run's texture coordinate far off. 1/z steps as it
+// does across the span, so depth is exact. A flat untextured triangle has nothing to correct.
 // With SR_DITHERING, dither_row is the scanline's row of sr_dither_offsets, and x the first
 // pixel's column.
 static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels(sr_pixel_t* color_buffer, sr_3d_depth_t* z_buffer, int32_t x, int32_t count, int32_t skip, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, const sr_fixed_t* dither_row, const sr_3d_material_t* material, const int32_t* specular_color, bool textured, bool replace, bool flat, bool specular, bool perspective, bool test, bool write, bool shade)
@@ -2378,7 +2381,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels(sr_pixel_t* color_bu
     assert(n >= values);
     sr_fixed_t start[SR_3D_VERTEX_SIZE_MAX - 2];      // At the run's first pixel, divided by z.
     sr_fixed_t corrected[SR_3D_VERTEX_SIZE_MAX - 2];  // The same, corrected.
-    sr_fixed_t end[SR_3D_VERTEX_SIZE_MAX - 2];        // At the pixel after the run, divided by z,
+    sr_fixed_t end[SR_3D_VERTEX_SIZE_MAX - 2];        // At the run's end, divided by z,
     sr_fixed_t end_corrected[SR_3D_VERTEX_SIZE_MAX - 2]; // and corrected.
     sr_fixed_t run[SR_3D_VERTEX_SIZE_MAX - 2];        // The run's attributes for the affine loops,
     sr_fixed_t run_step[SR_3D_VERTEX_SIZE_MAX - 2];   // and their steps.
@@ -2397,9 +2400,12 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels(sr_pixel_t* color_bu
     {
         int32_t length = SR_3D_PERSPECTIVE_STEP - ((skip + done) & (SR_3D_PERSPECTIVE_STEP - 1));
         if (length > count - done) { length = count - done; }
+        // How many pixels the run's end is past its first: the pixel after it, or the last run's
+        // own last pixel.
+        const int32_t reach = done + length == count ? length - 1 : length;
         for (uint32_t i = 0; i < values; ++i)
         {
-            end[i] = (sr_fixed_t)((uint32_t)start[i] + (uint32_t)length * (uint32_t)a_step[i]);
+            end[i] = (sr_fixed_t)((uint32_t)start[i] + (uint32_t)reach * (uint32_t)a_step[i]);
         }
         sr_3d_correct_perspective(end_corrected, end, first_divided, first_texcoord, values);
         sr_3d_hold_corrected(end_corrected, textured && !replace && !flat, specular);
@@ -2411,7 +2417,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels(sr_pixel_t* color_bu
             // A whole run's divides by a constant power of two, rounded to nearest: rounded
             // towards 0, the end of a run fell up to SR_3D_PERSPECTIVE_STEP / 4096 of a texel
             // short, which moves a texel edge a pixel where texels are wide.
-            run_step[i] = length == SR_3D_PERSPECTIVE_STEP ? (difference + SR_3D_PERSPECTIVE_STEP / 2) >> SR_CTZ32(SR_3D_PERSPECTIVE_STEP) : difference / length;
+            run_step[i] = reach == SR_3D_PERSPECTIVE_STEP ? (difference + SR_3D_PERSPECTIVE_STEP / 2) >> SR_CTZ32(SR_3D_PERSPECTIVE_STEP) : reach > 0 ? difference / reach : 0;
         }
         sr_3d_interpolate_pixels_affine(color_buffer + done, z_buffer + done, length, 0, n, run, run_step, SR_3D_DITHER_FROM(x + done), material, specular_color, textured, replace, flat, specular, test, write, true, true);
         for (uint32_t i = 0; i < values; ++i)
