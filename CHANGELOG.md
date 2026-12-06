@@ -186,6 +186,9 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- `sr_set_up_triangle` returns false for a triangle between two columns or two rows of pixel
+  centres, which draws nothing, as for one with no area, so `sr_3d` no longer records it in a
+  triangle list. The pixels are unchanged.
 - `character_male_g.h` is skinned: 7 bones, every vertex on one, and 47 key frames of the bones
   in place of the vertices' (2.5 MB of source to 150 KB). Its arms' pixels round a little
   differently: a few hundred a frame in `test_3d` and `test_3d_scene`.

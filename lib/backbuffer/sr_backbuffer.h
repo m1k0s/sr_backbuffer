@@ -2055,8 +2055,9 @@ void sr_interpolate_triangle(sr_backbuffer_t* backbuffer, uint16_t checked, uint
  *  @param v0       the first vertex.
  *  @param v1       the second vertex.
  *  @param v2       the third vertex.
- *  @return false if the triangle draws nothing anywhere: it has no area, or a gradient doesn't fit
- *  in sr_fixed_t. triangle is then undefined.
+ *  @return false if the triangle draws nothing anywhere: it has no area, it lies between two
+ *  columns or two rows of pixel centres, or a gradient doesn't fit in sr_fixed_t. triangle is
+ *  then undefined.
  */
 bool sr_set_up_triangle(sr_fixed_t* triangle, uint16_t n, const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2);
 
@@ -6021,6 +6022,13 @@ void sr_fill_rect_multi_color(sr_backbuffer_t* backbuffer, uint16_t checked, int
     sr_interpolate_triangle(backbuffer, checked, n, r0, r1, l1, interpolate_scanline, (sr_handle_t){ .ptr = NULL });
 }
 
+// The pixel-centre row or column at or after a coordinate snapped to the subpixel grid the edges
+// are walked on (sr_edge_initialize).
+static SR_ALWAYS_INLINE int32_t sr_centre_at_or_after(sr_fixed_t v)
+{
+    return ((v >> (SR_FIXED_SHIFT - SR_SUBPIXEL_BITS)) + (1 << SR_SUBPIXEL_BITS) - 1) >> SR_SUBPIXEL_BITS;
+}
+
 // Returns false for a triangle (its vertices sorted by y) entirely to one side of the
 // scissor (a trivial reject), and otherwise sets *clip_out unless it is entirely inside.
 static SR_HOT bool sr_triangle_clip(const sr_backbuffer_t* backbuffer, uint16_t checked, const sr_fixed_t* v0, const sr_fixed_t* v1, const sr_fixed_t* v2, bool* clip_out)
@@ -6270,6 +6278,18 @@ bool sr_set_up_triangle(sr_fixed_t* triangle, uint16_t n, const sr_fixed_t* v0, 
     if (v2[1] < v0[1]) { const sr_fixed_t* t = v0; v0 = v2; v2 = t; }
     if (v2[1] < v1[1]) { const sr_fixed_t* t = v1; v1 = v2; v2 = t; }
 
+    // A sliver whose bounding box holds no pixel centre, its x range no whole column or its y range
+    // no whole row, has only empty spans. It is dropped before its gradients are worked out, as
+    // one with no area is, so that it isn't recorded, filed under bands and walked in each. Rounding
+    // up is monotonic, so a range holds none exactly when its ends round up to the same one, and
+    // in x, with the vertices unsorted, when all three do. Drawn directly (sr_interpolate_triangle)
+    // a sliver costs too little to repay the test on every other triangle.
+    const int32_t column = sr_centre_at_or_after(v0[0]);
+    if ((column == sr_centre_at_or_after(v1[0]) && column == sr_centre_at_or_after(v2[0])) ||
+        sr_centre_at_or_after(v0[1]) == sr_centre_at_or_after(v2[1]))
+    {
+        return false;
+    }
     sr_gradients_t gradients;
     if (sr_gradients_initialize(&gradients, n, v0, v1, v2) == 0)
     {

@@ -13,8 +13,9 @@
  *   that sr_scissor_check_rect says is inside the scissor.
  * - Shapes at their limits: rounded rects of radius 0 and less, ellipses one to three pixels
  *   across (outlined and filled, upright and flat), triangles and a polygon too thin to fill,
- *   a triangle whose gradient doesn't fit, and triangles from far above the backbuffer (their
- *   edges skip the rows above the scissor in one go), one from far to its left too.
+ *   a triangle whose gradient doesn't fit, one between two columns of pixel centres, and
+ *   triangles from far above the backbuffer (their edges skip the rows above the scissor in one
+ *   go), one from far to its left too.
  * - Anti-aliased lines from the centre to 5000 pixels out, which the scissor clips.
  * - Text with characters the font lacks and a carriage return, and text wholly outside the
  *   scissor, whole and cut to a box.
@@ -188,6 +189,17 @@ void test_edge_cases(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t co
         sr_fixed_t v1[5] = { SR_INT32_TO_FIXED(cx) + SR_FIXED_1 / 16, SR_INT32_TO_FIXED(cy + 20), SR_INT32_TO_FIXED(100000), 0, 0 };
         sr_fixed_t v2[5] = { SR_INT32_TO_FIXED(cx), SR_INT32_TO_FIXED(cy + 20), 0, SR_FIXED_255, 0 };
         sr_interpolate_triangle(backbuffer, SR_CLIP_CHECKED_NONE, 5, v0, v1, v2, &sr_interpolate_scanline_RGB, (sr_handle_t){ .ptr = NULL });
+
+        // A sliver between two columns of pixel centres, half a pixel wide: dropped at set-up,
+        // and drawn directly it draws nothing.
+        sr_fixed_t s0[5] = { SR_INT32_TO_FIXED(cx + 40) + SR_FIXED_1 / 4, SR_INT32_TO_FIXED(cy - 20), SR_FIXED_255, 0, 0 };
+        sr_fixed_t s1[5] = { SR_INT32_TO_FIXED(cx + 40) + 3 * SR_FIXED_1 / 4, SR_INT32_TO_FIXED(cy), 0, SR_FIXED_255, 0 };
+        sr_fixed_t s2[5] = { SR_INT32_TO_FIXED(cx + 40) + SR_FIXED_1 / 2, SR_INT32_TO_FIXED(cy + 20), 0, 0, SR_FIXED_255 };
+        sr_fixed_t triangle[15];
+        const bool set_up = sr_set_up_triangle(triangle, 5, s0, s1, s2);
+        assert(!set_up);
+        SR_UNUSED(set_up);
+        sr_interpolate_triangle(backbuffer, SR_CLIP_CHECKED_NONE, 5, s0, s1, s2, &sr_interpolate_scanline_RGB, (sr_handle_t){ .ptr = NULL });
     }
 
     // Text with characters the font lacks (drawn as spaces) and a carriage return (skipped),
