@@ -39,7 +39,17 @@
 # port, and one whose port matches no USB device is refused before building. The port is opened
 # as pyserial opens it by default, DTR and RTS raised, which leaves a running board alone. Needs
 # pyserial: without it, runs itself again with PlatformIO's Python.
+#
+# One run has a board at a time, whatever checkout it runs from: from before it first flashes or
+# reads until the normal build is back, it holds an flock on a file named for the board's port in
+# /tmp/sr_backbuffer_boards/, where it writes its pid, checkout, arguments and start time. Another
+# run waits for the board, saying who has it, or with --no-wait exits with status 2. The lock goes
+# when its process ends, however it ends.
 import argparse, base64, collections, configparser, os, re, shlex, shutil, struct, subprocess, sys, tempfile, time, zlib
+try:
+    import fcntl
+except ImportError:
+    fcntl = None   # Windows: no lock
 
 try:
     import serial
@@ -92,6 +102,8 @@ parser.add_argument('--pads', metavar='N,N,...', help='with --perf, a run at eac
                     'entry\'s median, range and every run\'s time')
 parser.add_argument('--read', action='store_true', help="don't flash: read the board as it is")
 parser.add_argument('--keep', action='store_true', help="leave the build on the board")
+parser.add_argument('--no-wait', action='store_true', help='if another run has the board, exit with status 2 rather '
+                    'than wait for it')
 parser.add_argument('--from', dest='start', metavar='REGEX', help='output from the last line matching this')
 parser.add_argument('--until', metavar='REGEX', help='stop after a line matching this')
 parser.add_argument('--grep', metavar='REGEX', help='output only the lines matching this')
@@ -147,6 +159,47 @@ if port.startswith('hwgrep://'):
     if not any(True for _ in list_ports.grep(port[len('hwgrep://'):])):
         sys.exit(f'board.py: no USB device matches {port[len("hwgrep://"):]}: {args.env} isn\'t plugged into this '
                  'machine (or a sandbox hides its serial ports)')
+
+
+def claim_board():
+    # Held until this process exits: the file stays open, and isn't inherited by PlatformIO.
+    if fcntl is None:
+        return None
+    folder = '/tmp/sr_backbuffer_boards'
+    os.makedirs(folder, mode=0o777, exist_ok=True)
+    name = re.sub(r'[^A-Za-z0-9_.-]', '_', port.split('SER=')[-1])
+    path = os.path.join(folder, name)
+    lock = open(path, 'a+')
+    try:
+        os.chmod(path, 0o666)
+    except OSError:
+        pass   # another user's file: it can still be locked
+    holder = None
+    while True:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            lock.seek(0)
+            now = lock.read().strip() or 'a run that hasn\'t said who it is yet'
+            if args.no_wait:
+                progress(f'{args.env} is in use by {now}')
+                sys.exit(2)
+            if now != holder:
+                progress(f'waiting for {args.env}, in use by {now}')
+                holder = now
+            time.sleep(1)
+    lock.seek(0)
+    lock.truncate()
+    lock.write(f'pid {os.getpid()} in {repo}, since {time.strftime("%H:%M:%S")}: '
+               f'board.py {shlex.join(sys.argv[1:])}\n')
+    lock.flush()
+    if holder:
+        progress(f'{args.env} is free')
+    return lock
+
+
+board_lock = claim_board()
 
 
 def checkout(rev):
