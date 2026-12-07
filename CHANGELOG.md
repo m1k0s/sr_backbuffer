@@ -370,9 +370,11 @@ to the pixels drawn is listed under Changed.
 - On macOS, a pixel size that doesn't fit the screen sizes the window for the largest that
   does, as on Linux and Windows, rather than overflowing it.
 
-- On the ESP32 boards with a CST816 (the T-Display-S3-AMOLED's touch version), a tap that touches
-  and lifts between two frames is no longer lost: it arrives as `APP_EVENT_TOUCH_DOWN` and
-  `APP_EVENT_TOUCH_UP` in the same frame, where the controller reported it as a tap.
+- On the ESP32 boards with a CST816 (the T-Display-S3-AMOLED's touch version, the Waveshare V2's
+  CST820), a tap that touches and lifts between two frames is no longer lost: it arrives as
+  `APP_EVENT_TOUCH_DOWN` and `APP_EVENT_TOUCH_UP` in the same frame, where the controller reported
+  it as a tap. A tap the controller recognises after a frame has seen the finger lift is not
+  taken for another.
 
 - `Waveshare-S3-Touch-AMOLED-V2` works: its CO5300 panel turned 180 degrees (the test app's
   default there) no longer shows the picture mirrored, with touch flipped top to bottom.

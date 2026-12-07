@@ -16,9 +16,13 @@
 // It's read once a frame, so a tap can touch and lift between two reads. Register 0x01 holds
 // the gesture it last recognised (0x05 a single tap), and 0x03 to 0x06 where the finger last
 // was: a read that finds no finger and the tap there reports a lifted point, unless the last
-// read found that gesture too or a read found a finger in the last TOUCH_TAP_STALE_MS (the tap
-// was seen, and the register still holds it). The second of two missed taps in a row is still
-// lost if the controller keeps the gesture until the next one.
+// read found that gesture too (the register still holds it) or a read has found a finger since
+// the last new gesture (0 is none) found with none: the tap is that finger's, seen down. The
+// tap can come after a read has found the finger gone, at the interrupt that follows, hundreds
+// of milliseconds later: taken for a missed tap, every tap was two. A finger found claims the
+// next gesture for TOUCH_GESTURE_LATE_MS, so that a long press (its gesture found while held)
+// hides a missed tap for no longer. The second of two missed taps in a row is still lost if
+// the controller keeps the gesture until the next one.
 //
 // It sleeps after a few seconds without a touch, and doesn't answer on I2C until a touch
 // wakes it (and pulls its interrupt low), so read it only after an interrupt or while a
@@ -43,13 +47,15 @@
 #define TOUCH_KEY_Y         120
 
 #define TOUCH_QUIET_MS      500
-#define TOUCH_TAP_STALE_MS  200
+#define TOUCH_GESTURE_LATE_MS 1000
 
 // Since a report of two fingers, until TOUCH_QUIET_MS without one of any.
 static bool s_too_many = false;
 static uint32_t s_last_touched_ms = 0;
 // The gesture the last read found.
 static uint8_t s_last_gesture = 0;
+// A read has found a finger since the last new gesture (not 0, none) found with none.
+static bool s_gesture_claimed = false;
 
 bool touch_init(int32_t sda, int32_t scl)
 {
@@ -80,9 +86,13 @@ int32_t touch_read(touch_point_t* points, bool* key)
     // Some CST816Ts read all 0xFF while they wake.
     const uint32_t count = data[2] == 0xFF ? 0 : data[2] & 0x0F;
     const uint32_t now = millis();
-    const bool touched_lately = s_last_touched_ms != 0 && now - s_last_touched_ms < TOUCH_TAP_STALE_MS;
     const bool gesture_seen = data[1] == s_last_gesture;
     s_last_gesture = data[1];
+    const bool claimed = s_gesture_claimed && now - s_last_touched_ms < TOUCH_GESTURE_LATE_MS;
+    if (count == 0 && !gesture_seen && data[1] != 0)
+    {
+        s_gesture_claimed = false;
+    }
     if (s_too_many && now - s_last_touched_ms >= TOUCH_QUIET_MS)
     {
         s_too_many = false;
@@ -90,6 +100,7 @@ int32_t touch_read(touch_point_t* points, bool* key)
     if (count > 0)
     {
         s_last_touched_ms = now;
+        s_gesture_claimed = true;
     }
     if (count > 1)
     {
@@ -99,7 +110,7 @@ int32_t touch_read(touch_point_t* points, bool* key)
     {
         return TOUCH_TOO_MANY;
     }
-    const bool missed_tap = count == 0 && data[2] != 0xFF && data[1] == TOUCH_GESTURE_TAP && !gesture_seen && !touched_lately;
+    const bool missed_tap = count == 0 && data[2] != 0xFF && data[1] == TOUCH_GESTURE_TAP && !gesture_seen && !claimed;
     if (count == 0 && !missed_tap)
     {
         return 0;
