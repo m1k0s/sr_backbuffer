@@ -440,7 +440,7 @@ const sr_3d_mesh_t* patch_grass_mesh(void)
         .positions_range_log2 = 0, .positions_center = { SR_FLOAT_TO_FIXED(0), SR_FLOAT_TO_FIXED(0.08544921875), SR_FLOAT_TO_FIXED(0) },
         .positions_extents = { SR_FLOAT_TO_FIXED(0.5), SR_FLOAT_TO_FIXED(0.085693359375), SR_FLOAT_TO_FIXED(0.5) },
         .normals = normals,
-        .color = { 255, 255, 255, 255 },
+        .color = { 119, 188, 136, 255 },
         .submeshes = submeshes, .submeshes_count = sizeof(submeshes) / sizeof(*submeshes),
     };
     return &patch_grass;
