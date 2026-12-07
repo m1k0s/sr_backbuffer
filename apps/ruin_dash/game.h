@@ -1,7 +1,7 @@
 // The game ruin_dash plays: the rules, the state and the input, with nothing drawn. The app
 // (app.c) shows the state and passes it the time and the events. See TODO_ruin_dash.md.
 //
-// The runner runs by itself along a straight track. One button is the whole game: a press does
+// The runner runs by itself along a track that winds. One button is the whole game: a press does
 // what the next obstacle needs, if it is in reach, and jumps otherwise:
 //
 //   obstacle    press    missed
@@ -16,7 +16,8 @@
 // the further it goes, and the first mistake ends it.
 //
 // Lengths are in steps, STEPS_PER_UNIT to a world unit; positions along the track count from
-// the start of the run, which is where the runner is at distance 0. The game moves at
+// the start of the run, which is where the runner is at distance 0. The rules see the track as a
+// line: its bends (game_heading) only say which way it heads at each position, for the app. The game moves at
 // TICKS_PER_SECOND ticks a second whatever the frame rate, with whole numbers only, and a run
 // is the same for the same seed and presses at the same ticks.
 //
@@ -72,6 +73,8 @@
 
 #define OBSTACLE_COUNT 24           // the obstacles kept: those just passed and those ahead
 #define RELIC_COUNT 64
+#define BEND_COUNT 8                // the bends kept, as the obstacles
+#define HEADING_ONE 256             // a degree, in game_heading's units
 #define LOOKAHEAD (STEPS_PER_UNIT * 30) // how far ahead of the runner the track is laid
 
 typedef enum
@@ -117,6 +120,17 @@ typedef struct
     int32_t taken_tick;     // the tick it was picked up, or -1
 } relic_t;
 
+// A bend: an arc of one radius from at for length steps, turning turn degrees, to the left when
+// positive, from heading degrees left of the run's first heading. Between bends the track is
+// straight.
+typedef struct
+{
+    int32_t at;
+    int32_t length;
+    int32_t heading;
+    int32_t turn;
+} bend_t;
+
 typedef struct
 {
     game_state_t state;
@@ -145,6 +159,11 @@ typedef struct
     uint32_t relic_first;
     uint32_t relic_count;
     int32_t laid_to;            // how far the track is laid
+    bend_t bends[BEND_COUNT];
+    uint32_t bend_first;
+    uint32_t bend_count;
+    int32_t bent_to;            // how far the bends are laid
+    int32_t bent_heading;       // the heading there, in degrees
 } game_t;
 
 extern game_t game;
@@ -164,6 +183,10 @@ static inline uint32_t game_units(void)
 {
     return (uint32_t)(game.distance / STEPS_PER_UNIT);
 }
+
+// Which way the track heads at a position, in 1/HEADING_ONE degrees left of the run's first
+// heading: from -90 to 90 degrees, so the track never turns back on itself.
+int32_t game_heading(int32_t at);
 
 // Starts the game at its title.
 void game_init(void);
@@ -381,6 +404,60 @@ static void track_lay(void)
     game.laid_to = start + length + recover_ticks * speed / TICKS_PER_SECOND;
 }
 
+// Bends: a straight stretch, then an arc of 30 to 90 degrees with a radius of BEND_RADIUS_LEAST
+// units and up to BEND_RADIUS_MORE more, turning whichever way keeps the heading within 90
+// degrees of the first. The straights shorten after BEND_CLOSER_UNITS.
+#define BEND_FIRST_UNITS 20
+#define BEND_RADIUS_LEAST 18
+#define BEND_RADIUS_MORE 12
+#define BEND_CLOSER_UNITS 300
+
+static void bend_lay(void)
+{
+    const int32_t units = game.bent_to / STEPS_PER_UNIT;
+    const int32_t straight = STEPS_PER_UNIT * (units < BEND_CLOSER_UNITS ? 8 + random_below(24) : 2 + random_below(14));
+    int32_t turn = 30 + 15 * random_below(5);
+    if (game.bent_heading + turn > 90 || (game.bent_heading - turn >= -90 && random_below(2) == 0))
+    {
+        turn = -turn;
+    }
+    const int32_t radius = STEPS_PER_UNIT * (BEND_RADIUS_LEAST + random_below(BEND_RADIUS_MORE + 1));
+    // The arc's length, radius * turn * pi / 180, pi / 180 as 71 / 4068.
+    const int32_t length = radius * (turn < 0 ? -turn : turn) * 71 / 4068;
+    if (game.bend_count == BEND_COUNT)
+    {
+        game.bend_first = (game.bend_first + 1) % BEND_COUNT;
+        --game.bend_count;
+    }
+    bend_t* bend = &game.bends[(game.bend_first + game.bend_count) % BEND_COUNT];
+    bend->at = game.bent_to + straight;
+    bend->length = length;
+    bend->heading = game.bent_heading;
+    bend->turn = turn;
+    ++game.bend_count;
+    game.bent_to = bend->at + length;
+    game.bent_heading += turn;
+}
+
+int32_t game_heading(int32_t at)
+{
+    int32_t heading = 0;
+    for (uint32_t i = 0; i < game.bend_count; ++i)
+    {
+        const bend_t* bend = &game.bends[(game.bend_first + i) % BEND_COUNT];
+        if (at < bend->at)
+        {
+            return bend->heading * HEADING_ONE;
+        }
+        if (at < bend->at + bend->length)
+        {
+            return bend->heading * HEADING_ONE + bend->turn * HEADING_ONE * (at - bend->at) / bend->length;
+        }
+        heading = bend->heading + bend->turn;
+    }
+    return heading * HEADING_ONE;
+}
+
 static void run_start(void)
 {
     game.seed = game.random;
@@ -394,6 +471,9 @@ static void run_start(void)
     game.relic_first = game.relic_count = 0;
     // Nothing for the first few units, while the runner gets going.
     game.laid_to = STEPS_PER_UNIT * 12;
+    game.bend_first = game.bend_count = 0;
+    game.bent_to = STEPS_PER_UNIT * BEND_FIRST_UNITS;
+    game.bent_heading = 0;
     action_set(ACTION_RUN);
     state_set(STATE_RUN);
 }
@@ -443,6 +523,10 @@ static void run_tick(void)
     while (game.laid_to < game.distance + LOOKAHEAD)
     {
         track_lay();
+    }
+    while (game.bent_to < game.distance + LOOKAHEAD)
+    {
+        bend_lay();
     }
 
     // The action: each ends after its ticks, a slide when let go after its least.

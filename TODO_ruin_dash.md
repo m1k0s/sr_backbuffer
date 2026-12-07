@@ -137,8 +137,14 @@ over screens are the scene itself with the character idling and text over it.
 - **The jump:** the exported `jump` doesn't lift the root bone, so the game owns the arc
   (`JUMP_TICKS`, `JUMP_HEIGHT`) and the clip plays at the speed that spans it. A hold only
   stretches a slide; it doesn't raise a jump.
-- **Straight track first:** pieces placed along a straight path, the scenery off to the sides
-  from a hash of each stretch. Bends are still step 7.
+- **Bends** are arcs, not corners: a straight of 8 to 32 units (2 to 16 from 300), then 30 to
+  90 degrees at a radius of 18 to 30 units, turning whichever way keeps the heading within 90
+  degrees of the start, so the path never doubles back. The rules see a line; `game_heading`
+  gives only the way it heads. The app lays the track out from the runner each frame, a sample
+  a row, and places the floor's vertices, obstacles, relics and scenery from it. The camera
+  heads as the track does 3 units ahead, along the chord to 6, so a bend stays in view on the
+  narrowest panel. Inside a bend the grass reaches only to the bend's centre, so it can't
+  fold. An impostor's frame is its turn plus the track's, less the camera's.
 - **The floor** is a generated grid recoloured each frame, water across a gap, not the
   `patch_*` meshes: those are 130 to 170 vertices a tile. Ten columns (grass in bands, a mossy
   verge, two stone slabs laid as bricks), each row one strip, so quads share their vertices.
@@ -281,8 +287,9 @@ screen with the path, it is off the screen's side. Mean fps over 80 s (T-Display
 
 - The frame rate: 20 on the Waveshare V2, short of 30. The AMOLED boards not yet measured
   with the new look.
-- Bends; the dungeon and arena themes. Bends turn the camera against the scenery, so the
-  impostors' frames will need picking by the angle seen from, not the piece's turn alone.
+- The dungeon and arena themes.
+- Bends cost nothing measurable: on the Waveshare V2, 80 s of autoplay, 19.3 (12.7 to 24.5)
+  with them and 18.2 (12.6 to 25.3) without, within a run's spread.
 
 ## Steps
 
@@ -296,5 +303,5 @@ screen with the path, it is off the screen's side. Mean fps over 80 s (T-Display
 6. ~~Measured on the boards (Frame rate). Portrait, with the camera placed from the shadow
    and the farthest distance.~~
 7. ~~A shallow camera, fog and fuller scenery (issue 361), the scenery as impostors.~~
-8. Bends, then the dungeon and arena themes (issue 358 first, so their bake can't fail
+8. ~~Bends.~~ Then the dungeon and arena themes (issue 358, done, so their bake can't fail
    silently).

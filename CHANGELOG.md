@@ -83,8 +83,9 @@ to the pixels drawn is listed under Changed.
   a slide under a beam or a high arrow while held, a kick through a target; archers shoot
   across the path from 180 m. The animator blends between its
   clips; relics are sprites, the last one held in the hand through `sr_3d_skin_bone_transform`;
-  obstacles and scenery are Kenney's Mini Forest. It plays upright on every screen, its camera
-  low behind the runner, looking 20 degrees down the path, the floor meeting the bottom edge just
+  obstacles and scenery are Kenney's Mini Forest. The path winds through bends of 30 to 90
+  degrees. It plays upright on every screen, its camera low behind the runner, turning with
+  the bends and looking 20 degrees down the path, the floor meeting the bottom edge just
   behind the runner and the world fading into fog 20 units ahead. The path is lined with plants
   and rocks, trees and camps behind them, drawn as impostors: sprites of their meshes, drawn
   once at start-up at 8 turns. The best distance is kept in the app's data folder on a desktop.
