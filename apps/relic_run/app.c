@@ -373,15 +373,22 @@ static void hand_find(const sr_3d_mesh_t* mesh, uint32_t arm, sr_fixed_t* point)
 // ---------------------------------------------------------------------------------------------
 // Drawing the world.
 
+// A step is a whole number of fixed-point units, so steps convert to world units in 32 bits for
+// |steps| < 2^27 (the view reaches about 46 thousand).
+#if (1 << SR_FIXED_SHIFT) % STEPS_PER_UNIT != 0
+#error STEPS_PER_UNIT must divide SR_FIXED_1
+#endif
+#define FIXED_PER_STEP (SR_FIXED_1 / STEPS_PER_UNIT)
+
 // A place along the track, relative to the runner, in world units: its z.
 static sr_fixed_t track_z(int32_t at)
 {
-    return -(sr_fixed_t)(((int64_t)(at - game.distance) * SR_FIXED_1) / STEPS_PER_UNIT);
+    return -(at - game.distance) * FIXED_PER_STEP;
 }
 
 static sr_fixed_t steps_to_units(int32_t steps)
 {
-    return (sr_fixed_t)(((int64_t)steps * SR_FIXED_1) / STEPS_PER_UNIT);
+    return steps * FIXED_PER_STEP;
 }
 
 // Draws a mesh at a place, turned about its upright, then x, then z, in degrees, and scaled
