@@ -46,6 +46,9 @@
 #include "rocks_low.h"
 #include "tent.h"
 #include "flag.h"
+#include "character_archer.h"
+#include "weapon_bow.h"
+#include "weapon_arrow.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -89,6 +92,17 @@ static const sr_fixed_t camera_target[3] = { 0, F(0.2f), F(-2.5f) };
 // How long things show, in ticks.
 #define BURST_TICKS 18              // a relic picked up
 #define KICKED_TICKS 45             // a target kicked away
+
+// An archer: how far out from the middle of the track it stands, its rock's height when it
+// shoots high, and its arrows: how high they fly, one every ARROW_TICKS, ARROW_SPEED units a
+// second, as many as fly at once.
+#define ARCHER_OUT F(2.0f)
+#define ARCHER_ROCK F(0.3f)
+#define ARROW_HIGH_Y F(0.62f)
+#define ARROW_LOW_Y F(0.2f)
+#define ARROW_TICKS 9
+#define ARROW_SPEED 10
+#define ARROWS_IN_FLIGHT 4
 #define HINT_TICKS 240              // the controls at the start of a run
 
 // The colours: the sky, and the floor's: grass, the path and water, each in two shades.
@@ -144,6 +158,12 @@ static const sr_3d_mesh_t* runner;
 static sr_3d_animator_t animator;
 static sr_fixed_t hand[3];          // the runner's right hand at rest, in model space
 
+// The archers, all in step: one animator, and what it plays.
+static const sr_3d_mesh_t* archer;
+static sr_3d_animator_t archer_animator;
+static sr_fixed_t archer_hand[3];
+static int32_t archer_clip = -1;
+
 // What the animator was last told to play: the clip and the tick its state or action began.
 static int32_t played_clip = -1;
 static uint32_t played_since;
@@ -168,9 +188,7 @@ static sr_3d_sprite_t splash_sprite;
 #define MAX_SPRITES (RELIC_COUNT + 2)
 static sr_3d_sprite_instance_t sprites[MAX_SPRITES];
 
-// The world's meshes, and a colour for each: Mini Forest's colour map is a texture, which an
-// export bakes into triangle colours only when its material is tagged to (MeshExporter.cs). A
-// mesh exported without colours is drawn from a copy in its colour, so that it reads.
+// The world's meshes, found once.
 typedef enum
 {
     PIECE_FENCE,
@@ -184,41 +202,28 @@ typedef enum
     PIECE_ROCKS_LOW,
     PIECE_TENT,
     PIECE_FLAG,
+    PIECE_BOW,
+    PIECE_ARROW,
     PIECE_COUNT
 } piece_t;
 
-static const struct
-{
-    const sr_3d_mesh_t* (*mesh)(void);
-    uint8_t color[4];
-} piece_sources[PIECE_COUNT] = {
-    { fence_mesh, { 150, 100, 60, 255 } },
-    { ladder_mesh, { 160, 110, 64, 255 } },
-    { target_mesh, { 210, 70, 60, 255 } },
-    { rocks_high_mesh, { 140, 140, 150, 255 } },
-    { tree_mesh, { 70, 150, 80, 255 } },
-    { tree_high_mesh, { 50, 120, 70, 255 } },
-    { plant_mesh, { 90, 170, 70, 255 } },
-    { stones_mesh, { 150, 150, 150, 255 } },
-    { rocks_low_mesh, { 130, 130, 140, 255 } },
-    { tent_mesh, { 230, 140, 60, 255 } },
-    { flag_mesh, { 220, 60, 60, 255 } },
-};
-static sr_3d_mesh_t piece_copies[PIECE_COUNT];
 static const sr_3d_mesh_t* pieces[PIECE_COUNT];
 
 static void pieces_find(void)
 {
-    for (int32_t i = 0; i < PIECE_COUNT; ++i)
-    {
-        pieces[i] = piece_sources[i].mesh();
-        if (pieces[i]->colors == NULL)
-        {
-            piece_copies[i] = *pieces[i];
-            memcpy(piece_copies[i].color, piece_sources[i].color, 4);
-            pieces[i] = &piece_copies[i];
-        }
-    }
+    pieces[PIECE_FENCE] = fence_mesh();
+    pieces[PIECE_LADDER] = ladder_mesh();
+    pieces[PIECE_TARGET] = target_mesh();
+    pieces[PIECE_ROCKS_HIGH] = rocks_high_mesh();
+    pieces[PIECE_TREE] = tree_mesh();
+    pieces[PIECE_TREE_HIGH] = tree_high_mesh();
+    pieces[PIECE_PLANT] = plant_mesh();
+    pieces[PIECE_STONES] = stones_mesh();
+    pieces[PIECE_ROCKS_LOW] = rocks_low_mesh();
+    pieces[PIECE_TENT] = tent_mesh();
+    pieces[PIECE_FLAG] = flag_mesh();
+    pieces[PIECE_BOW] = weapon_bow_mesh();
+    pieces[PIECE_ARROW] = weapon_arrow_mesh();
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -319,22 +324,26 @@ static void relic_create(sr_allocator_t allocator)
     splash_sprite = (sr_3d_sprite_t){ .sheet = &relic_sheet, .size = { F(1.2f), F(1.2f) }, .compositing = SR_3D_DEPTH_WRITE_OFF };
 }
 
-// The runner's right hand at rest: the lowest point of its right arm.
-static void hand_find(void)
+// A character's hand at rest: the lowest point of its arm's bone, in model space.
+static void hand_find(const sr_3d_mesh_t* mesh, uint32_t arm, sr_fixed_t* point)
 {
-    const sr_3d_skin_t* skin = runner->skin;
+    const sr_3d_skin_t* skin = mesh->skin;
     int16_t lowest[3] = { 0, 32767, 0 };
-    for (uint32_t i = 0; i < runner->vertices_count; ++i)
+    for (uint32_t i = 0; i < mesh->vertices_count; ++i)
     {
-        const int16_t* p = &runner->positions[i * 3];
-        if (skin->vertices[i].bones[0] == CHARACTER_MALE_G_BONE_ARM_RIGHT && p[1] < lowest[1])
+        const int16_t* p = &mesh->positions[i * 3];
+        if (skin->vertices[i].bones[0] == arm && p[1] < lowest[1])
         {
             memcpy(lowest, p, sizeof(lowest));
         }
     }
+    // 32768 stands for 2^positions_range_log2: in fixed point, a shift that is at most 12, so a
+    // coordinate below 2^15 stays below 2^27.
+    const int32_t shift = mesh->positions_range_log2 + SR_FIXED_SHIFT - 15;
     for (int32_t axis = 0; axis < 3; ++axis)
     {
-        hand[axis] = runner->positions_center[axis] + (sr_fixed_t)(((int64_t)lowest[axis] << runner->positions_range_log2) * SR_FIXED_1 / 32768);
+        const int32_t scaled = shift >= 0 ? lowest[axis] * (1 << shift) : lowest[axis] / (1 << -shift);
+        point[axis] = mesh->positions_center[axis] + scaled;
     }
 }
 
@@ -380,13 +389,13 @@ static void draw_placed(const sr_3d_mesh_t* mesh, sr_fixed_t x, sr_fixed_t y, sr
     sr_3d_draw_mesh(display->backbuffer, z_buffer, &camera, &light, mesh, NULL, &model);
 }
 
-// Whether a stretch of track is over a gap.
-static bool over_gap(int32_t first, int32_t last)
+// Whether a stretch of track meets an obstacle of the kinds given, a bit each.
+static bool track_has(int32_t first, int32_t last, uint32_t kinds)
 {
     for (uint32_t i = 0; i < game.obstacle_count; ++i)
     {
         const obstacle_t* obstacle = game_obstacle(i);
-        if (obstacle->kind == OBSTACLE_GAP && first < obstacle->at + obstacle->length && last >= obstacle->at)
+        if ((kinds & (1u << obstacle->kind)) != 0 && first < obstacle->at + obstacle->length && last >= obstacle->at)
         {
             return true;
         }
@@ -403,7 +412,7 @@ static void draw_floor(void)
     {
         const int32_t at = (first_row + row) * ROW_LENGTH;
         const int32_t shade = (first_row + row) & 1;
-        const bool water = over_gap(at, at);
+        const bool water = track_has(at, at, 1u << OBSTACLE_GAP);
         for (int32_t column = 0; column < 3; ++column)
         {
             const int32_t color = water ? FLOOR_WATER : column == 1 ? FLOOR_PATH : FLOOR_GRASS;
@@ -425,6 +434,78 @@ static void draw_shadow(void)
     // Smaller as the runner rises.
     const sr_fixed_t size = F(0.28f) - steps_to_units(game.height) / 6;
     draw_placed(&shadow_mesh, 0, F(0.01f), F(0.02f), 0, 0, 0, size, SR_FIXED_1, size);
+}
+
+// An archer beside the track, on a rock when it shoots high, facing across it with its bow in
+// its right hand, and the arrows it has loosed flying across, while the run lasts.
+static void draw_archer(const obstacle_t* obstacle, sr_fixed_t z)
+{
+    // Which side it stands, from where it is: -1 left, 1 right.
+    const int32_t side = ((obstacle->at / ROW_LENGTH) & 1) != 0 ? 1 : -1;
+    const bool high = obstacle->kind == OBSTACLE_ARROWS_HIGH;
+    const sr_fixed_t x = side * ARCHER_OUT;
+    if (high)
+    {
+        draw_placed(pieces[PIECE_ROCKS_LOW], x, 0, z, 0, 0, 0, F(0.7f), SR_FIXED_DIV(ARCHER_ROCK, F(0.52f)), F(0.7f));
+    }
+    sr_3d_pose_t pose;
+    sr_3d_animator_pose(&archer_animator, &pose);
+    sr_3d_transform_t model;
+    sr_3d_transform_identity(&model);
+    sr_3d_transform_translate(&model, x, high ? ARCHER_ROCK : 0, z);
+    // Turned a quarter from facing -z to face the track: -z turns towards -x.
+    sr_3d_transform_rotate_y(&model, side > 0 ? SR_FIXED_1 : -SR_FIXED_1, 0);
+    sr_3d_draw_mesh(display->backbuffer, z_buffer, &camera, &light, archer, &pose, &model);
+
+    // The bow, its grip in the hand: modelled upright from its grip.
+    sr_3d_transform_t bone;
+    sr_3d_skin_bone_transform(archer, &pose, CHARACTER_ARCHER_BONE_ARM_RIGHT, &bone);
+    sr_3d_transform_t bow;
+    sr_3d_transform_multiply(&bow, &model, &bone);
+    sr_3d_transform_translate(&bow, archer_hand[0], archer_hand[1], archer_hand[2]);
+    sr_3d_transform_translate(&bow, 0, -pieces[PIECE_BOW]->positions_center[1], 0);
+    sr_3d_draw_mesh(display->backbuffer, z_buffer, &camera, &light, pieces[PIECE_BOW], NULL, &bow);
+
+    // An archer the runner has passed stops: its arrows would fly across the camera.
+    if (game.state != STATE_RUN || z > F(0.5f))
+    {
+        return;
+    }
+    for (int32_t k = 0; k < ARROWS_IN_FLIGHT; ++k)
+    {
+        const int32_t age = (int32_t)(game.tick % ARROW_TICKS) + k * ARROW_TICKS;
+        const sr_fixed_t across = F(0.35f) + SR_INT32_TO_FIXED(age * ARROW_SPEED) / TICKS_PER_SECOND;
+        if (across > 2 * ARCHER_OUT)
+        {
+            break;
+        }
+        // Along x, its tip first.
+        draw_placed(pieces[PIECE_ARROW], x - side * across, high ? ARROW_HIGH_Y : ARROW_LOW_Y, z, side > 0 ? 270 : 90, 0, 0, SR_FIXED_1, SR_FIXED_1, SR_FIXED_1);
+    }
+}
+
+// What the archers play: shooting while the run lasts, cheering when it ends, holding their bows
+// otherwise. The shot's recoil loops once an arrow.
+static void archers_animate(sr_fixed_t seconds)
+{
+    int32_t clip = CHARACTER_ARCHER_CLIP_HOLDING_RIGHT;
+    sr_fixed_t speed = SR_FIXED_1;
+    if (game.state == STATE_RUN)
+    {
+        clip = CHARACTER_ARCHER_CLIP_HOLDING_RIGHT_SHOOT;
+        speed = SR_FLOAT_TO_FIXED(0.2f) * TICKS_PER_SECOND / ARROW_TICKS;
+    }
+    else if (game.state != STATE_TITLE)
+    {
+        clip = CHARACTER_ARCHER_CLIP_EMOTE_YES;
+    }
+    if (clip != archer_clip)
+    {
+        sr_3d_animator_play(&archer_animator, (uint32_t)clip, F(0.2f), SR_3D_PLAY_FROM_START);
+        archer_clip = clip;
+    }
+    archer_animator.speed = speed;
+    sr_3d_animator_advance(&archer_animator, seconds);
 }
 
 static void draw_obstacles(void)
@@ -465,6 +546,10 @@ static void draw_obstacles(void)
                     draw_placed(pieces[PIECE_TARGET], F(0.01f) * t, y, z - F(0.09f) * t, 0, -t * 14, 0, F(1.3f), F(1.3f), F(1.3f));
                 }
             }
+            break;
+        case OBSTACLE_ARROWS_HIGH:
+        case OBSTACLE_ARROWS_LOW:
+            draw_archer(obstacle, z);
             break;
         default:
             break;
@@ -511,7 +596,8 @@ static void draw_scenery(void)
     for (int32_t stretch = first < 0 ? 0 : first; stretch <= last; ++stretch)
     {
         const int32_t at = stretch * SCENERY_STEPS;
-        if (over_gap(at - STEPS_PER_UNIT / 2, at + SCENERY_STEPS))
+        // None in water, nor where an archer stands.
+        if (track_has(at - STEPS_PER_UNIT / 2, at + SCENERY_STEPS, (1u << OBSTACLE_GAP) | (1u << OBSTACLE_ARROWS_HIGH) | (1u << OBSTACLE_ARROWS_LOW)))
         {
             continue;
         }
@@ -846,7 +932,10 @@ void app_init(sr_display_t* app_display)
     runner = character_male_g_mesh();
     assert(runner->clips_count == CHARACTER_MALE_G_CLIP_COUNT);
     sr_3d_animator_init(&animator, runner->clips, runner->clips_count, CHARACTER_MALE_G_CLIP_IDLE);
-    hand_find();
+    hand_find(runner, CHARACTER_MALE_G_BONE_ARM_RIGHT, hand);
+    archer = character_archer_mesh();
+    sr_3d_animator_init(&archer_animator, archer->clips, archer->clips_count, CHARACTER_ARCHER_CLIP_HOLDING_RIGHT);
+    hand_find(archer, CHARACTER_ARCHER_BONE_ARM_RIGHT, archer_hand);
     pieces_find();
     floor_create();
     shadow_create();
@@ -886,6 +975,7 @@ void app_frame(void)
         best_save();
     }
     runner_animate(seconds);
+    archers_animate(seconds);
 
     // Every mesh and sprite, which write no pixels until the text is drawn, so before the wait
     // for the last frame to be sent, which prepares them meanwhile.
@@ -969,3 +1059,9 @@ void app_event(const app_event_t* event)
 #include "tent.h"
 #define FLAG_IMPLEMENTATION
 #include "flag.h"
+#define CHARACTER_ARCHER_IMPLEMENTATION
+#include "character_archer.h"
+#define WEAPON_BOW_IMPLEMENTATION
+#include "weapon_bow.h"
+#define WEAPON_ARROW_IMPLEMENTATION
+#include "weapon_arrow.h"

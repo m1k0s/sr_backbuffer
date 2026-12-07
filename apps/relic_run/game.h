@@ -9,6 +9,8 @@
 //   gap         jump     fall
 //   beam        slide    crash      (the slide lasts while the button is held)
 //   target      kick     crash
+//   arrows high slide    crash      (an archer beside the track shoots across it)
+//   arrows low  jump     crash
 //
 // Relics along the track are picked up by running or jumping through them. The run gets faster
 // the further it goes, and the first mistake ends it.
@@ -65,6 +67,8 @@
 #define ROW_LENGTH (STEPS_PER_UNIT / 2)   // a gap starts at a multiple of this, for the app's floor
 #define BEAM_LENGTH (STEPS_PER_UNIT / 5)
 #define TARGET_LENGTH (STEPS_PER_UNIT * 2 / 5)
+#define ARROWS_LENGTH (STEPS_PER_UNIT / 4)
+#define ARROWS_LOW_HEIGHT (STEPS_PER_UNIT * 3 / 10) // a jump clears low arrows above this
 
 #define OBSTACLE_COUNT 24           // the obstacles kept: those just passed and those ahead
 #define RELIC_COUNT 64
@@ -93,6 +97,8 @@ typedef enum
     OBSTACLE_GAP,
     OBSTACLE_BEAM,
     OBSTACLE_TARGET,
+    OBSTACLE_ARROWS_HIGH,
+    OBSTACLE_ARROWS_LOW,
     OBSTACLE_KINDS
 } obstacle_kind_t;
 
@@ -257,13 +263,23 @@ static int32_t react_ticks(int32_t distance)
     return units >= REACT_UNITS ? REACT_LEAST : REACT_MOST - (REACT_MOST - REACT_LEAST) * units / REACT_UNITS;
 }
 
-// How long an obstacle's action takes, in ticks.
-static int32_t action_ticks_for(int32_t kind)
+// What gets past an obstacle, and how long it takes, in ticks.
+static game_action_t obstacle_action(int32_t kind)
 {
     switch (kind)
     {
-    case OBSTACLE_BEAM: return SLIDE_LEAST_TICKS;
-    case OBSTACLE_TARGET: return KICK_TICKS;
+    case OBSTACLE_BEAM: case OBSTACLE_ARROWS_HIGH: return ACTION_SLIDE;
+    case OBSTACLE_TARGET: return ACTION_KICK;
+    default: return ACTION_JUMP;
+    }
+}
+
+static int32_t action_ticks_for(int32_t kind)
+{
+    switch (obstacle_action(kind))
+    {
+    case ACTION_SLIDE: return SLIDE_LEAST_TICKS;
+    case ACTION_KICK: return KICK_TICKS;
     default: return JUMP_TICKS;
     }
 }
@@ -314,8 +330,8 @@ static void track_lay(void)
     const int32_t at = game.laid_to;
     const int32_t units = at / STEPS_PER_UNIT;
     const int32_t speed = speed_at(at);
-    // The kinds unlocked so far: fences and gaps first, then beams, then targets.
-    const int32_t kinds = units < 60 ? 2 : units < 120 ? 3 : OBSTACLE_KINDS;
+    // The kinds unlocked so far: fences and gaps first, then beams, then targets, then archers.
+    const int32_t kinds = units < 60 ? 2 : units < 120 ? 3 : units < 180 ? 4 : OBSTACLE_KINDS;
     // Room before it, as ticks of running: empty track at first, less later.
     const int32_t spare_ticks = units < 200 ? 30 + random_below(60) : units < 500 ? 10 + random_below(40) : random_below(30);
     int32_t start = at + spare_ticks * speed / TICKS_PER_SECOND;
@@ -337,7 +353,7 @@ static void track_lay(void)
     {
         start = (start + ROW_LENGTH - 1) / ROW_LENGTH * ROW_LENGTH;
     }
-    static const int32_t lengths[OBSTACLE_KINDS] = { FENCE_LENGTH, GAP_LENGTH, BEAM_LENGTH, TARGET_LENGTH };
+    static const int32_t lengths[OBSTACLE_KINDS] = { FENCE_LENGTH, GAP_LENGTH, BEAM_LENGTH, TARGET_LENGTH, ARROWS_LENGTH, ARROWS_LENGTH };
     const int32_t length = lengths[kind];
     obstacle_add(kind, start, length);
 
@@ -346,7 +362,7 @@ static void track_lay(void)
     if (random_below(2) == 0)
     {
         const int32_t middle = start + length / 2;
-        if (kind == OBSTACLE_FENCE || kind == OBSTACLE_GAP)
+        if (obstacle_action(kind) == ACTION_JUMP)
         {
             for (int32_t i = -1; i <= 1; ++i)
             {
@@ -354,7 +370,7 @@ static void track_lay(void)
                 relic_add(middle + i * (JUMP_TICKS / 4) * speed / TICKS_PER_SECOND, BODY_MIDDLE + jump_height(ticks));
             }
         }
-        else if (kind == OBSTACLE_BEAM)
+        else if (obstacle_action(kind) == ACTION_SLIDE)
         {
             relic_add(middle, BODY_MIDDLE / 2);
         }
@@ -401,12 +417,7 @@ static void press_act(void)
 {
     const obstacle_t* next = obstacle_next();
     const int32_t reach = REACH_TICKS * game.speed / TICKS_PER_SECOND;
-    int32_t kind = OBSTACLE_FENCE;
-    if (next != NULL && next->at - game.distance <= reach)
-    {
-        kind = next->kind;
-    }
-    action_set(kind == OBSTACLE_BEAM ? ACTION_SLIDE : kind == OBSTACLE_TARGET ? ACTION_KICK : ACTION_JUMP);
+    action_set(next != NULL && next->at - game.distance <= reach ? obstacle_action(next->kind) : ACTION_JUMP);
 }
 
 static void run_end(game_state_t state)
@@ -496,8 +507,9 @@ static void run_tick(void)
             continue;
         }
         const bool crash = obstacle->kind == OBSTACLE_FENCE ? game.height < FENCE_HEIGHT :
-                           obstacle->kind == OBSTACLE_BEAM ? game.action != ACTION_SLIDE :
-                           obstacle->broken_tick < 0;
+                           obstacle->kind == OBSTACLE_ARROWS_LOW ? game.height < ARROWS_LOW_HEIGHT :
+                           obstacle->kind == OBSTACLE_TARGET ? obstacle->broken_tick < 0 :
+                           game.action != ACTION_SLIDE;
         if (crash)
         {
             run_end(STATE_CRASHED);
@@ -537,7 +549,7 @@ static void autoplay(void)
         return;
     }
     const obstacle_t* next = obstacle_next();
-    if (input.autoplay_held && (next == NULL || next->kind != OBSTACLE_BEAM || next->at - game.distance > STEPS_PER_UNIT))
+    if (input.autoplay_held && (next == NULL || obstacle_action(next->kind) != ACTION_SLIDE || next->at - game.distance > STEPS_PER_UNIT))
     {
         input.autoplay_held = false;
     }
@@ -547,17 +559,17 @@ static void autoplay(void)
     }
     const int32_t ahead = next->at - game.distance;
     int32_t lead;
-    switch (next->kind)
+    switch (obstacle_action(next->kind))
     {
-    case OBSTACLE_BEAM: lead = BODY_HALF + STEPS_PER_UNIT / 8; break;
-    case OBSTACLE_TARGET: lead = KICK_REACH + (KICK_FIRST_TICK + 2) * game.speed / TICKS_PER_SECOND; break;
+    case ACTION_SLIDE: lead = BODY_HALF + STEPS_PER_UNIT / 8; break;
+    case ACTION_KICK: lead = KICK_REACH + (KICK_FIRST_TICK + 2) * game.speed / TICKS_PER_SECOND; break;
     default: lead = (JUMP_TICKS / 2) * game.speed / TICKS_PER_SECOND - next->length / 2; break;
     }
     if (ahead <= lead && ahead > lead - game.speed / TICKS_PER_SECOND - 1)
     {
         input.pressed = true;
         input.press_tick = game.tick;
-        input.autoplay_held = next->kind == OBSTACLE_BEAM;
+        input.autoplay_held = obstacle_action(next->kind) == ACTION_SLIDE;
     }
 }
 

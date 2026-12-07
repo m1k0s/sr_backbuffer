@@ -75,7 +75,8 @@ to the pixels drawn is listed under Changed.
   touch screen play it.
 - `apps/relic_run`: a one-button 3D runner on the skinned character (issue 306,
   `TODO_relic_run.md`). A press does what the next obstacle needs: a jump over a fence or a gap,
-  a slide under a beam while held, a kick through a target. The animator blends between its
+  a slide under a beam or a high arrow while held, a kick through a target; archers shoot
+  across the path from 180 m. The animator blends between its
   clips; relics are sprites, the last one held in the hand through `sr_3d_skin_bone_transform`;
   obstacles and scenery are Kenney's Mini Forest. The best distance is kept in the app's data
   folder on a desktop.

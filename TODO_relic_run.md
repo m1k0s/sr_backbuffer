@@ -154,7 +154,8 @@ over screens are the scene itself with the character idling and text over it.
 - **The floor** is a generated grid (grass, path, grass) recoloured each frame, water across a
   gap, not the `patch_*` meshes: those are 130 to 170 vertices a tile.
 - **Obstacles from Mini Forest:** a fence (jump), water a unit long (jump), a ladder laid across
-  at head height on two rocks (slide), an archery target (kick). Relics are sprites.
+  at head height on two rocks (slide), an archery target (kick), and from 180 m an archer beside
+  the path, shooting high from a rock (slide) or low (jump). Relics are sprites.
 - **Best distance:** kept in `PLATFORM_FILES_DATA` on the desktops; a board keeps it until
   reset.
 - **The camera** is fixed, as its view keeps the runner the same share of the height on any
@@ -163,9 +164,6 @@ over screens are the scene itself with the character idling and text over it.
 
 ## Open
 
-- Mini Forest's colour map: its material isn't tagged `(Bake Vertex Colors)`, so its meshes
-  are exported with texture coordinates and no texture. The app draws each in one colour until
-  they are re-exported baked.
 - Frame rate on the boards (step 7); scenery density (`SCENERY_STEPS`) is the first lever.
 - Bends; the dungeon and arena themes.
 - Fog in sr_3d, as above.
