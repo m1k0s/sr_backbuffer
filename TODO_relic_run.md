@@ -144,24 +144,40 @@ over screens are the scene itself with the character idling and text over it.
 - `apps/content/meshes/`: the re-exported character and a header for each theme's pieces.
 - An Xcode target, `platformio.ini` through `SR_APP=relic_run`, as the other apps.
 
+## Settled while building
+
+- **The jump:** the exported `jump` doesn't lift the root bone, so the game owns the arc
+  (`JUMP_TICKS`, `JUMP_HEIGHT`) and the clip plays at the speed that spans it. A hold only
+  stretches a slide; it doesn't raise a jump.
+- **Straight track first:** pieces placed along a straight path, the scenery off to the sides
+  from a hash of each stretch. Bends are still step 6.
+- **The floor** is a generated grid (grass, path, grass) recoloured each frame, water across a
+  gap, not the `patch_*` meshes: those are 130 to 170 vertices a tile.
+- **Obstacles from Mini Forest:** a fence (jump), water a unit long (jump), a ladder laid across
+  at head height on two rocks (slide), an archery target (kick). Relics are sprites.
+- **Best distance:** kept in `PLATFORM_FILES_DATA` on the desktops; a board keeps it until
+  reset.
+- **The camera** is fixed, as its view keeps the runner the same share of the height on any
+  panel; a screen narrower than 1.2 to 1 moves it back so the runner keeps its share of the
+  width.
+
 ## Open
 
-- Whether a hold raises a jump, or only stretches a slide.
-- Jump air time against the `jump` clip's length as the speed rises.
-- Which pieces of each pack make the track, and how many triangles a screen of them is. The
-  target is 30 fps on the Waveshare at 368x448; alien_march_3d's 60 figures and floor are the
-  nearest measure.
-- Real turns of the path, or straight with the scenery bending. Real turns need the camera and
-  the pieces placed along a curve.
-- Whether the best distance is kept between runs: there is no storage in `platform.h`.
+- Mini Forest's colour map: its material isn't tagged `(Bake Vertex Colors)`, so its meshes
+  are exported with texture coordinates and no texture. The app draws each in one colour until
+  they are re-exported baked.
+- Frame rate on the boards (step 7); scenery density (`SCENERY_STEPS`) is the first lever.
+- Bends; the dungeon and arena themes.
 - Fog in sr_3d, as above.
 
 ## Steps
 
-1. Re-export `character_male_g` with the clips above; check them in `apps/animation_viewer`.
-2. Pick and export a first theme's pieces (forest), with one obstacle of each kind.
-3. `game.h` with a straight path, the controls and the obstacles; a run on the desktop.
-4. The 3D front end: chase camera, track pieces moving, the character and its clips.
-5. Relics, the held relic, sprites, the shadow, the HUD.
+1. ~~Re-export `character_male_g` with the clips above.~~
+2. ~~A first theme's pieces (forest), with one obstacle of each kind.~~ Re-export with baked
+   colours.
+3. ~~`game.h` with a straight path, the controls and the obstacles.~~ `-DRELIC_RUN_AUTOPLAY=1`
+   plays it for snapshots (`2` never presses).
+4. ~~The 3D front end: chase camera, track pieces moving, the character and its clips.~~
+5. ~~Relics, the held relic, sprites, the shadow, the HUD.~~
 6. Bends, then the dungeon and arena themes.
 7. Measured on the boards; then fog, if it earns its cost.

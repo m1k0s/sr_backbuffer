@@ -15,7 +15,7 @@ set "here=%here:~0,-1%"
 for %%i in ("%here%\..") do set "repo=%%~fi"
 set "logs=%repo%\build\verify"
 if defined BUILD_DIR (set "builds=%BUILD_DIR%\verify-") else (set "builds=%repo%\build\verify-")
-set "apps=demo hello_2d_world hello_3d_world hello_platform orbit_camera animation_viewer animated_crate alien_march alien_march_3d"
+set "apps=demo hello_2d_world hello_3d_world hello_platform orbit_camera animation_viewer animated_crate alien_march alien_march_3d relic_run"
 
 set "compilers=%*"
 if not defined compilers set "compilers=clang-cl cl"

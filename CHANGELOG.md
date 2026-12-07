@@ -73,6 +73,12 @@ to the pixels drawn is listed under Changed.
   art, and the shields bitmaps whose bits wear away. The field is scaled to fill the screen's
   safe area, keeping its shape, on any board. Arrow keys and space, a board's two buttons or a
   touch screen play it.
+- `apps/relic_run`: a one-button 3D runner on the skinned character (issue 306,
+  `TODO_relic_run.md`). A press does what the next obstacle needs: a jump over a fence or a gap,
+  a slide under a beam while held, a kick through a target. The animator blends between its
+  clips; relics are sprites, the last one held in the hand through `sr_3d_skin_bone_transform`;
+  obstacles and scenery are Kenney's Mini Forest. The best distance is kept in the app's data
+  folder on a desktop.
 - `apps/alien_march_3d`: the same game in 3D, its rules shared with the 2D app through
   `apps/alien_march/game.h`. Its figures are low-poly meshes of cones and boxes, flat lit and
   made as it starts, and animate through key frames: the aliens move their limbs at each step

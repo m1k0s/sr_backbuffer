@@ -68,6 +68,7 @@ Start with the hello worlds: each is one short file that shows the least an app 
 | `animated_crate` | The animator on placements and a light: a crate that squashes, hops and spins when tapped. |
 | `alien_march` | A fixed shooter in the arcade classics' manner: 1-bit sprites, shields that wear away, buttons or touch. |
 | `alien_march_3d` | The same game in 3D: low-poly figures animated by key frames, shields that crumble in stages, on a floor seen from behind the cannon. |
+| `relic_run` | A one-button runner: the animated character jumps, slides and kicks through a Kenney forest, picking up relics. |
 | `demo` | The test app: every 2D and 3D scene, and Nuklear's demo with `-DTEST_NUKLEAR=1`. |
 
 ### ESP32 boards
