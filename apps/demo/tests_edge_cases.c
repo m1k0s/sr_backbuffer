@@ -13,7 +13,7 @@
  *   that sr_scissor_check_rect says is inside the scissor.
  * - Shapes at their limits: rounded rects of radius 0 and less, ellipses one to three pixels
  *   across (outlined and filled, upright and flat), polygons with more corners than
- *   SR_MAX_POLY_CORNERS (a shaded cog and a disc), triangles and a polygon too thin to fill,
+ *   SR_MAX_POLY_EDGES_PER_ROW (a shaded cog and a disc), triangles and a polygon too thin to fill,
  *   a triangle whose gradient doesn't fit, one between two columns of pixel centres, and
  *   triangles from far above the backbuffer (their edges skip the rows above the scissor in one
  *   go), one from far to its left too.
@@ -141,9 +141,9 @@ void test_edge_cases(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t co
         sr_draw_polygon(backbuffer, SR_CLIP_CHECKED_NONE, star, 20, SR_PIXEL_WHITE);
     }
 
-    // Polygons with more corners than SR_MAX_POLY_CORNERS, below the lines left of the centre:
-    // a cog of 72 corners (12 teeth), shaded in grey along a plane, and a disc of 96 corners
-    // filled over its hub.
+    // Polygons with more corners than SR_MAX_POLY_EDGES_PER_ROW, below the lines left of the
+    // centre: a cog of 72 corners (12 teeth), shaded in grey along a plane, and a disc of 96
+    // corners filled over its hub.
     {
         const int32_t gx = cx - 120;
         const int32_t gy = cy + 80;

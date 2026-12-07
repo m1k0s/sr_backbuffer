@@ -155,12 +155,11 @@
  *  The most edges of a polygon that can cross any one row in sr_fill_polygon() and
  *  sr_interpolate_polygon(), 64 by default. A convex polygon has 2 on every row, so any number
  *  of points fits. A polygon with up to this many points is drawn fastest; one with more costs
- *  a pass over its points for each row that an edge starts on. Arcs are drawn as polygons with
- *  fewer points than this. A polygon or arc keeps arrays of this size on the stack: about
- *  32 bytes per edge.
+ *  a pass over its points for each row that an edge starts on. A polygon keeps arrays of this
+ *  size on the stack: about 32 bytes per edge.
  */
-#ifndef SR_MAX_POLY_CORNERS
-#define SR_MAX_POLY_CORNERS 64
+#ifndef SR_MAX_POLY_EDGES_PER_ROW
+#define SR_MAX_POLY_EDGES_PER_ROW 64
 #endif
 
 /**
@@ -1495,10 +1494,9 @@ void sr_draw_rect_rounded(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t
 void sr_fill_rect_rounded(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, int16_t w, int16_t h, int16_t radius, sr_pixel_t color);
 
 /**
- *  Draws an arc of a circle, as a polyline of fewer than SR_MAX_POLY_CORNERS points. Angles are
- *  in degrees, 0 pointing right and rising clockwise on the screen, as y points down. The arc
- *  runs clockwise from a_min to a_max, taken modulo 360, so it can cross 0; equal angles draw
- *  the whole circle.
+ *  Draws an arc of a circle, as a polyline. Angles are in degrees, 0 pointing right and rising
+ *  clockwise on the screen, as y points down. The arc runs clockwise from a_min to a_max, taken
+ *  modulo 360, so it can cross 0; equal angles draw the whole circle.
  *  @code
  *            270
  *             |
@@ -1622,8 +1620,8 @@ void sr_draw_polygon(sr_backbuffer_t* backbuffer, uint16_t checked, const int16_
  *  @param checked      the clip mask: SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect().
  *  @param coords       the points, as x0, y0, x1, y1 and so on.
  *  @param count        how many values coords has: twice the number of points. At most
- *                      SR_MAX_POLY_CORNERS edges can cross any row (asserted; without asserts,
- *                      the rest are left out).
+ *                      SR_MAX_POLY_EDGES_PER_ROW edges can cross any row (asserted; without
+ *                      asserts, the rest are left out).
  *  @param color        the colour.
  */
 void sr_fill_polygon(sr_backbuffer_t* backbuffer, uint16_t checked, const int16_t* coords, uint16_t count, sr_pixel_t color);
@@ -2090,7 +2088,7 @@ void sr_interpolate_set_up_triangle(sr_backbuffer_t* backbuffer, uint16_t checke
  *  @param backbuffer           the backbuffer.
  *  @param checked              the clip mask: SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect().
  *  @param n                    the vertex size, as for sr_interpolate_triangle().
- *  @param count                how many vertices. At most SR_MAX_POLY_CORNERS edges can cross
+ *  @param count                how many vertices. At most SR_MAX_POLY_EDGES_PER_ROW edges can cross
  *                              any row (asserted; without asserts, the rest are left out).
  *  @param vertices             the vertices, in order around the polygon.
  *  @param interpolate_scanline the scanline function.
@@ -5429,7 +5427,11 @@ void sr_fill_rect_rounded(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t
     }
 }
 
-static uint16_t sr_compute_arc_polygon(int16_t coords[SR_MAX_POLY_CORNERS << 1], int32_t cx, int32_t cy, int32_t radius, sr_fixed_t a_min, sr_fixed_t a_max, bool close)
+// The most points of an arc's polygon, closed: an arc takes a step every 3 pixels, up to
+// SR_ARC_MAX_POINTS - 4 steps.
+#define SR_ARC_MAX_POINTS 64
+
+static uint16_t sr_compute_arc_polygon(int16_t coords[SR_ARC_MAX_POINTS << 1], int32_t cx, int32_t cy, int32_t radius, sr_fixed_t a_min, sr_fixed_t a_max, bool close)
 {
     assert(radius > 0);
     // sr_maths_trig() returns at most 1, so every point lies in the circle's box.
@@ -5446,12 +5448,12 @@ static uint16_t sr_compute_arc_polygon(int16_t coords[SR_MAX_POLY_CORNERS << 1],
     sr_fixed_t arc_length_pixels = arc_rad * radius;
 
     const int32_t min_arc_length_pixels = 3;
-    int32_t pixels_per_step = SR_FIXED_TO_INT32(arc_length_pixels / (SR_MAX_POLY_CORNERS - 2));
+    int32_t pixels_per_step = SR_FIXED_TO_INT32(arc_length_pixels / (SR_ARC_MAX_POINTS - 2));
     if (pixels_per_step < min_arc_length_pixels) { pixels_per_step = min_arc_length_pixels; }
     int32_t steps = SR_FIXED_TO_INT32(arc_length_pixels / pixels_per_step);
     // An arc shorter than one step is still drawn, as the line between its end points.
     if (steps < 1) { steps = 1; }
-    if (steps > SR_MAX_POLY_CORNERS - 4) { steps = SR_MAX_POLY_CORNERS - 4; }
+    if (steps > SR_ARC_MAX_POINTS - 4) { steps = SR_ARC_MAX_POINTS - 4; }
 
     uint32_t count = 0;
     int16_t* c = coords;
@@ -5562,7 +5564,7 @@ void sr_draw_arc(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t cx, int1
 
     if (radius <= 0) { return; }
 
-    int16_t coords[SR_MAX_POLY_CORNERS << 1];
+    int16_t coords[SR_ARC_MAX_POINTS << 1];
     uint32_t count = sr_compute_arc_polygon(coords, cx, cy, radius, a_min, a_max, false);
 
     sr_draw_path(backbuffer, checked, coords, count << 1, color, false);
@@ -5581,7 +5583,7 @@ void sr_draw_arc_closed(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t c
 
     if (radius <= 0) { return; }
 
-    int16_t coords[SR_MAX_POLY_CORNERS << 1];
+    int16_t coords[SR_ARC_MAX_POINTS << 1];
     uint32_t count = sr_compute_arc_polygon(coords, cx, cy, radius, a_min, a_max, false);
 
     count <<= 1;
@@ -5736,7 +5738,7 @@ void sr_fill_arc(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t cx, int1
 
     if (radius <= 0) { return; }
 
-    int16_t coords[SR_MAX_POLY_CORNERS << 1];
+    int16_t coords[SR_ARC_MAX_POINTS << 1];
     uint32_t count = sr_compute_arc_polygon(coords, cx, cy, radius, a_min, a_max, true);
 
     sr_fill_polygon(backbuffer, checked, coords, count << 1, color);
@@ -6468,7 +6470,7 @@ static inline bool sr_attributes_planar(uint16_t attributes, uint32_t count, con
 // any one scanline: 2 for a convex polygon.
 
 // Indices into an edge table; a polygon has no more edges than corners.
-#if SR_MAX_POLY_CORNERS <= 256
+#if SR_MAX_POLY_EDGES_PER_ROW <= 256
 typedef uint8_t sr_edge_index_t;
 #else
 typedef uint16_t sr_edge_index_t;
@@ -6821,10 +6823,10 @@ static SR_NOINLINE void sr_interpolate_polygon_small(sr_backbuffer_t* backbuffer
 
 static SR_NOINLINE void sr_interpolate_polygon_large(sr_backbuffer_t* backbuffer, bool clip, uint16_t count, const sr_fixed_t* const* vertices, uint16_t attributes, const sr_gradients_t* gradients, sr_interpolate_scanline_t interpolate_scanline, sr_handle_t data)
 {
-    assert(count <= SR_MAX_POLY_CORNERS);
-    sr_dda_t edges[SR_MAX_POLY_CORNERS];
-    sr_edge_index_t order[SR_MAX_POLY_CORNERS];
-    sr_edge_index_t active[SR_MAX_POLY_CORNERS];
+    assert(count <= SR_MAX_POLY_EDGES_PER_ROW);
+    sr_dda_t edges[SR_MAX_POLY_EDGES_PER_ROW];
+    sr_edge_index_t order[SR_MAX_POLY_EDGES_PER_ROW];
+    sr_edge_index_t active[SR_MAX_POLY_EDGES_PER_ROW];
     sr_interpolate_polygon_edges(backbuffer, clip, count, vertices, attributes, gradients, interpolate_scanline, data, edges, order, active);
 }
 
@@ -6863,7 +6865,7 @@ static bool sr_polygon_gradients(sr_gradients_t* gradients, uint16_t n, uint32_t
     return true;
 }
 
-// Draws a polygon with more corners than SR_MAX_POLY_CORNERS, streaming its edges, as
+// Draws a polygon with more corners than SR_MAX_POLY_EDGES_PER_ROW, streaming its edges, as
 // sr_interpolate_polygon and sr_fill_polygon do once they have recorded it if recording.
 static SR_NOINLINE void sr_interpolate_polygon_streamed(sr_backbuffer_t* backbuffer, uint16_t checked, uint16_t n, uint32_t count, const sr_polygon_corners_t* corners, sr_interpolate_scanline_t interpolate_scanline, sr_handle_t data)
 {
@@ -6892,12 +6894,12 @@ static SR_NOINLINE void sr_interpolate_polygon_streamed(sr_backbuffer_t* backbuf
 
     sr_fixed_t scratch0[2];
     const sr_fixed_t* anchor = sr_polygon_corner(corners, 0, scratch0);
-    sr_dda_t edges[SR_MAX_POLY_CORNERS];
-    sr_edge_index_t order[SR_MAX_POLY_CORNERS];
-    sr_edge_index_t active[SR_MAX_POLY_CORNERS];
+    sr_dda_t edges[SR_MAX_POLY_EDGES_PER_ROW];
+    sr_edge_index_t order[SR_MAX_POLY_EDGES_PER_ROW];
+    sr_edge_index_t active[SR_MAX_POLY_EDGES_PER_ROW];
     sr_edge_table_t table;
     sr_edge_table_initialize(&table, edges, order, active);
-    uint32_t edge_count = sr_edge_table_stream(&table, corners, count, SR_MAX_POLY_CORNERS);
+    uint32_t edge_count = sr_edge_table_stream(&table, corners, count, SR_MAX_POLY_EDGES_PER_ROW);
     sr_edge_table_scan(backbuffer, clip, &table, edge_count, (uint16_t)attributes, &gradients, anchor, interpolate_scanline, data);
 }
 
@@ -6917,7 +6919,7 @@ void sr_interpolate_polygon(sr_backbuffer_t* backbuffer, uint16_t checked, uint1
     if (count < 3) { return; }
 
     const sr_polygon_corners_t corners = { vertices, NULL, NULL, 0 };
-    if (count > SR_MAX_POLY_CORNERS)
+    if (count > SR_MAX_POLY_EDGES_PER_ROW)
     {
         sr_interpolate_polygon_streamed(backbuffer, checked, n, count, &corners, interpolate_scanline, data);
         return;
@@ -6970,7 +6972,7 @@ void sr_fill_polygon(sr_backbuffer_t* backbuffer, uint16_t checked, const int16_
 
     if (count < 6) { return; }
     uint32_t corners = count >> 1;
-    if (corners > SR_MAX_POLY_CORNERS)
+    if (corners > SR_MAX_POLY_EDGES_PER_ROW)
     {
         const sr_polygon_corners_t source = { NULL, NULL, coords, 0 };
         sr_interpolate_polygon_streamed(backbuffer, checked, 2, corners, &source, &sr_interpolate_scanline_color, (sr_handle_t){ .id = (size_t)color });
@@ -7006,9 +7008,9 @@ void sr_fill_polygon(sr_backbuffer_t* backbuffer, uint16_t checked, const int16_
         if (sr_gradients_initialize(&gradients, 2, v0, v1, v2) == 0) { return; }
     }
 
-    sr_dda_t edges[SR_MAX_POLY_CORNERS];
-    sr_edge_index_t order[SR_MAX_POLY_CORNERS];
-    sr_edge_index_t active[SR_MAX_POLY_CORNERS];
+    sr_dda_t edges[SR_MAX_POLY_EDGES_PER_ROW];
+    sr_edge_index_t order[SR_MAX_POLY_EDGES_PER_ROW];
+    sr_edge_index_t active[SR_MAX_POLY_EDGES_PER_ROW];
     sr_edge_table_t table;
     sr_edge_table_initialize(&table, edges, order, active);
     for (uint32_t i = 0, j = corners - 1; i < corners; j = i++)
@@ -8044,7 +8046,7 @@ static void sr_record_play(sr_backbuffer_t* target, const sr_recorder_t* recorde
             else
             {
                 const uint32_t count = interpolate->count;
-                if (count > SR_MAX_POLY_CORNERS)
+                if (count > SR_MAX_POLY_EDGES_PER_ROW)
                 {
                     // Streamed straight from the packed vertices, without a pointer to each.
                     const sr_polygon_corners_t corners = { NULL, v, NULL, n };
@@ -8053,7 +8055,7 @@ static void sr_record_play(sr_backbuffer_t* target, const sr_recorder_t* recorde
                 }
                 else
                 {
-                    const sr_fixed_t* vertices[SR_MAX_POLY_CORNERS];
+                    const sr_fixed_t* vertices[SR_MAX_POLY_EDGES_PER_ROW];
                     for (uint32_t i = 0; i < count; ++i) { vertices[i] = v + (size_t)i * n; }
                     sr_interpolate_polygon(target, checked, (uint16_t)n, (uint16_t)count, vertices, interpolate->scanline, interpolate->data);
                 }
