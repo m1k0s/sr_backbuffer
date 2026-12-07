@@ -138,9 +138,12 @@ static const uint8_t floor_colors[] = {
 enum { FLOOR_GRASS = 0, FLOOR_VERGE = 4, FLOOR_STONE = 6, FLOOR_WATER = 10 };
 static const uint8_t floor_shades[] = { 4, 2, 4, 2 };   // grass, verge, stone, water
 
+// The floor is level, so the light falls on all of it alike: lit as ambient alone, it needs no
+// normals. An ambient of 2/5 and a diffuse of 7/10 at N.L = 6 / sqrt(61), from the light at
+// (-3, 6, 4), make 0.938.
+#define FLOOR_LIGHT F(0.938f)
 static const sr_3d_material_t floor_material = {
-    .ambient = { SR_FIXED_1 * 2 / 5, SR_FIXED_1 * 2 / 5, SR_FIXED_1 * 2 / 5 },
-    .diffuse = { SR_FIXED_1 * 7 / 10, SR_FIXED_1 * 7 / 10, SR_FIXED_1 * 7 / 10 },
+    .ambient = { FLOOR_LIGHT, FLOOR_LIGHT, FLOOR_LIGHT },
     .alpha = SR_FIXED_1,
     .compositing = SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF,
     .shading = SR_3D_SHADE_FLAT,

@@ -4561,6 +4561,14 @@ static SR_NOINLINE void sr_3d_flat_color(sr_fixed_t* lit, sr_fixed_t* normal, co
     ++sr_3d_profile_counters.flat_triangles;
 #endif
     assert(lighting->per_bone == NULL);
+    if (!lighting->specular_on && (lighting->diffuse.r | lighting->diffuse.g | lighting->diffuse.b) == 0)
+    {
+        // Ambient alone, as sr_3d_shade works it out with N.L times no diffuse: no normal needed.
+        lit[0] = lighting->ambient.r * color[0];
+        lit[1] = lighting->ambient.g * color[1];
+        lit[2] = lighting->ambient.b * color[2];
+        return;
+    }
     sr_3d_normalize3(normal);
     sr_3d_shade_vertex(lit, lighting, normal, color, 0, false, 0, false);
 }

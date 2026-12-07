@@ -218,6 +218,9 @@ to the pixels drawn is listed under Changed.
   missing or on a mesh with no UVs. These exported before as untextured or white meshes, with
   only a warning. Export Meshes lists the meshes it couldn't export in a dialog at the end. A
   material's texture is read from `_BaseMap` (URP) as well as `_MainTex`.
+- `sr_3d` lights a flat material with no diffuse and no specular by its ambient alone, without
+  working out each triangle's normal. The pixels are unchanged. Ruin Dash's floor is lit so,
+  its light worked out once for the level floor.
 - `sr_set_up_triangle` returns false for a triangle between two columns or two rows of pixel
   centres, which draws nothing, as for one with no area, so `sr_3d` no longer records it in a
   triangle list. The pixels are unchanged.
