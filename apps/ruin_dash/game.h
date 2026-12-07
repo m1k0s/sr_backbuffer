@@ -1,5 +1,5 @@
-// The game relic_run plays: the rules, the state and the input, with nothing drawn. The app
-// (app.c) shows the state and passes it the time and the events. See TODO_relic_run.md.
+// The game ruin_dash plays: the rules, the state and the input, with nothing drawn. The app
+// (app.c) shows the state and passes it the time and the events. See TODO_ruin_dash.md.
 //
 // The runner runs by itself along a straight track. One button is the whole game: a press does
 // what the next obstacle needs, if it is in reach, and jumps otherwise:
@@ -20,22 +20,22 @@
 // TICKS_PER_SECOND ticks a second whatever the frame rate, with whole numbers only, and a run
 // is the same for the same seed and presses at the same ticks.
 //
-// Include it with "game.h" and, in exactly one file, define RELIC_RUN_GAME_IMPLEMENTATION first.
+// Include it with "game.h" and, in exactly one file, define RUIN_DASH_GAME_IMPLEMENTATION first.
 //
 // Controls (game_event): space, Enter, the up and down arrow keys and a board's buttons; a touch
-// anywhere or a mouse click. Any of them starts a run. Built with -DRELIC_RUN_AUTOPLAY=1 it plays
+// anywhere or a mouse click. Any of them starts a run. Built with -DRUIN_DASH_AUTOPLAY=1 it plays
 // itself, pressing when each obstacle is best met, for looking at a run without playing it; with
 // 2 it starts runs and never presses, to see them end.
 
-#ifndef RELIC_RUN_GAME_H_
-#define RELIC_RUN_GAME_H_
+#ifndef RUIN_DASH_GAME_H_
+#define RUIN_DASH_GAME_H_
 
 #include "app.h"
 #include <stdbool.h>
 #include <stdint.h>
 
-#ifndef RELIC_RUN_AUTOPLAY
-#define RELIC_RUN_AUTOPLAY 0
+#ifndef RUIN_DASH_AUTOPLAY
+#define RUIN_DASH_AUTOPLAY 0
 #endif
 
 #define TICKS_PER_SECOND 60
@@ -174,13 +174,13 @@ void game_advance(void);
 // Passes an event on: presses and releases of the button, from any control.
 void game_event(const app_event_t* event);
 
-#endif // RELIC_RUN_GAME_H_
+#endif // RUIN_DASH_GAME_H_
 
 // ---------------------------------------------------------------------------------------------
 // The implementation.
 
-#if defined(RELIC_RUN_GAME_IMPLEMENTATION) && !defined(RELIC_RUN_GAME_IMPLEMENTED_)
-#define RELIC_RUN_GAME_IMPLEMENTED_
+#if defined(RUIN_DASH_GAME_IMPLEMENTATION) && !defined(RUIN_DASH_GAME_IMPLEMENTED_)
+#define RUIN_DASH_GAME_IMPLEMENTED_
 
 #include "platform.h"
 #include <assert.h>
@@ -544,7 +544,7 @@ static void autoplay(void)
         }
         return;
     }
-    if (RELIC_RUN_AUTOPLAY == 2)
+    if (RUIN_DASH_AUTOPLAY == 2)
     {
         return;
     }
@@ -577,7 +577,7 @@ static void game_tick(void)
 {
     ++game.tick;
     ++game.state_ticks;
-    if (RELIC_RUN_AUTOPLAY)
+    if (RUIN_DASH_AUTOPLAY)
     {
         autoplay();
     }
@@ -720,4 +720,4 @@ void game_event(const app_event_t* event)
     }
 }
 
-#endif // RELIC_RUN_GAME_IMPLEMENTATION
+#endif // RUIN_DASH_GAME_IMPLEMENTATION

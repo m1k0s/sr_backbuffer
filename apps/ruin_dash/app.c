@@ -1,8 +1,8 @@
-// Relic Run: a one-button 3D runner, the same on every platform (TODO_relic_run.md). The runner
+// Ruin Dash: a one-button 3D runner, the same on every platform (TODO_ruin_dash.md). The runner
 // is character-male-g from Mini Characters 2.0 by Kenney, the track's obstacles and scenery Mini
 // Forest's (www.kenney.nl, CC0: apps/content/meshes/kenney_mini_characters_license.txt), baked by
 // mesh_3d_unity_exporter. The rules are game.h's; this file shows them. Build it with an app
-// name after the configuration, such as platforms/macos/run.sh release relic_run (see AGENTS.md).
+// name after the configuration, such as platforms/macos/run.sh release ruin_dash (see AGENTS.md).
 //
 // The runner stays at the origin, facing -z, and the world moves past it: a track position p is
 // at z = -(p - distance) in world units, as 20.12 fixed point couldn't hold a position that
@@ -1028,7 +1028,7 @@ static void draw_overlay(sr_backbuffer_t* backbuffer)
 
     if (game.state == STATE_TITLE)
     {
-        draw_text(backbuffer, title_font, "RELIC RUN", middle, centre_y, ALIGN_CENTER, GOLD_COLOR);
+        draw_text(backbuffer, title_font, "RUIN DASH", middle, centre_y, ALIGN_CENTER, GOLD_COLOR);
         if (game.best_distance > 0)
         {
             snprintf(best_text, sizeof(best_text), "BEST %u m", (unsigned)game.best_distance);
@@ -1249,7 +1249,7 @@ void app_event(const app_event_t* event)
 
 // The single headers' code: compiled once, in this file, after the app so that its own code
 // can't lean on what the implementations include.
-#define RELIC_RUN_GAME_IMPLEMENTATION
+#define RUIN_DASH_GAME_IMPLEMENTATION
 #include "game.h"
 #define SR_BACKBUFFER_IMPLEMENTATION
 #include "sr_backbuffer.h"

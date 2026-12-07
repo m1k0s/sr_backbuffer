@@ -78,8 +78,8 @@ to the pixels drawn is listed under Changed.
   `sr_3d_draw_mesh`, `sr_3d_draw_sprites`, `sr_3d_prepare_sprites` and a mesh instance. A mesh is
   fogged at each vertex, a flat material's triangle at its middle and a sprite at its position;
   textured materials aren't fogged.
-- `apps/relic_run`: a one-button 3D runner on the skinned character (issue 306,
-  `TODO_relic_run.md`). A press does what the next obstacle needs: a jump over a fence or a gap,
+- `apps/ruin_dash`: a one-button 3D runner on the skinned character (issue 306,
+  `TODO_ruin_dash.md`). A press does what the next obstacle needs: a jump over a fence or a gap,
   a slide under a beam or a high arrow while held, a kick through a target; archers shoot
   across the path from 180 m. The animator blends between its
   clips; relics are sprites, the last one held in the hand through `sr_3d_skin_bone_transform`;

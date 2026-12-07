@@ -1,4 +1,4 @@
-# Relic Run: a one-button 3D runner
+# Ruin Dash: a one-button 3D runner
 
 The design for issue 306: a small 3D game in `apps/` built on the skinned, animated character.
 The name is a working title.
@@ -113,7 +113,7 @@ sprite on the floor: where it lands and how far it is from an obstacle read from
 
 Built (`sr_3d_fog_t`, the optional `.fog` of the mesh and sprite draw calls): it hides pieces
 appearing at the far plane and gives each theme its colour. A mesh is fogged at each vertex, a
-flat triangle at its middle, a sprite at its position; textured materials aren't. relic_run
+flat triangle at its middle, a sprite at its position; textured materials aren't. ruin_dash
 fogs from 9 units to 19 and clears to the fog's colour, so the world fades into the sky. Long
 triangles fog wrongly, so the floor is in rows half a unit long.
 
@@ -125,12 +125,12 @@ over screens are the scene itself with the character idling and text over it.
 
 ## Structure
 
-- `apps/relic_run/game.h`: the rules, drawing nothing, as `apps/alien_march/game.h` does: the
+- `apps/ruin_dash/game.h`: the rules, drawing nothing, as `apps/alien_march/game.h` does: the
   pieces, the obstacles, the reach windows, the speed, the score. A fixed tick and a seeded
   random number generator, so a run replays exactly from its seed and its presses.
-- `apps/relic_run/app.c`: the 3D front end: the camera, the meshes, the animator, sprites, HUD.
+- `apps/ruin_dash/app.c`: the 3D front end: the camera, the meshes, the animator, sprites, HUD.
 - `apps/content/meshes/`: the re-exported character and a header for each theme's pieces.
-- An Xcode target, `platformio.ini` through `SR_APP=relic_run`, as the other apps.
+- An Xcode target, `platformio.ini` through `SR_APP=ruin_dash`, as the other apps.
 
 ## Settled while building
 
@@ -157,8 +157,8 @@ over screens are the scene itself with the character idling and text over it.
 
 ## Frame rate
 
-Measured at beebda2 with `-DRELIC_RUN_AUTOPLAY=1 -DREPORT_FPS=1`, 60 to 90 seconds of a run
-from the start (`tools/board.py <env> --app relic_run --flags "..." --grep '^fps:'`; debian's
+Measured at beebda2 with `-DRUIN_DASH_AUTOPLAY=1 -DREPORT_FPS=1`, 60 to 90 seconds of a run
+from the start (`tools/board.py <env> --app ruin_dash --flags "..." --grep '^fps:'`; debian's
 boards through `tools/ci.py --board <env>` with the same arguments). Frames a second, every 2 s:
 
 | Board                       | Panel   | Range     | Mostly   |
@@ -283,14 +283,13 @@ screen with the path, it is off the screen's side. Mean fps over 80 s (T-Display
   with the new look.
 - Bends; the dungeon and arena themes. Bends turn the camera against the scenery, so the
   impostors' frames will need picking by the angle seen from, not the piece's turn alone.
-- A new name (issue 360).
 
 ## Steps
 
 1. ~~Re-export `character_male_g` with the clips above.~~
 2. ~~A first theme's pieces (forest), with one obstacle of each kind.~~ Re-exported with baked
    colours (8e1c160).
-3. ~~`game.h` with a straight path, the controls and the obstacles.~~ `-DRELIC_RUN_AUTOPLAY=1`
+3. ~~`game.h` with a straight path, the controls and the obstacles.~~ `-DRUIN_DASH_AUTOPLAY=1`
    plays it for snapshots (`2` never presses).
 4. ~~The 3D front end: chase camera, track pieces moving, the character and its clips.~~
 5. ~~Relics, the held relic, sprites, the shadow, the HUD.~~

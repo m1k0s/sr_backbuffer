@@ -30,7 +30,7 @@
 		F7C0A6000000000000000038 /* animation_viewer.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = animation_viewer.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F7C0A6000000000000000049 /* animated_crate.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = animated_crate.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F7C0A600000000000000005F /* alien_march_3d.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = alien_march_3d.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		F7C0A6000000000000000075 /* relic_run.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = relic_run.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		F7C0A6000000000000000075 /* ruin_dash.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ruin_dash.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F7C0A6000000000000000054 /* alien_march.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = alien_march.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F7988C8D2C7B28090009E0CA /* nuklear.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = nuklear.h; path = "external/Nuklear-4.13.4/nuklear.h"; sourceTree = "<group>"; };
 		F7988C9A2C7B28940009E0CA /* demo.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = demo.c; path = "external/Nuklear-4.13.4/demo/demo.c"; sourceTree = "<group>"; };
@@ -145,12 +145,12 @@
 			);
 			target = F7C0A600000000000000005E /* alien_march_3d */;
 		};
-		F7C0A600000000000000007D /* Exceptions for "platforms/desktop" folder in "relic_run" target */ = {
+		F7C0A600000000000000007D /* Exceptions for "platforms/desktop" folder in "ruin_dash" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				build_flags.txt,
 			);
-			target = F7C0A6000000000000000074 /* relic_run */;
+			target = F7C0A6000000000000000074 /* ruin_dash */;
 		};
 		F7C0A600000000000000005C /* Exceptions for "platforms/desktop" folder in "alien_march" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
@@ -229,12 +229,12 @@
 			path = apps/alien_march_3d;
 			sourceTree = "<group>";
 		};
-		F7C0A6000000000000000073 /* apps/relic_run */ = {
+		F7C0A6000000000000000073 /* apps/ruin_dash */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			explicitFolders = (
 				resources,
 			);
-			path = apps/relic_run;
+			path = apps/ruin_dash;
 			sourceTree = "<group>";
 		};
 		F7C0A6000000000000000052 /* apps/alien_march */ = {
@@ -301,7 +301,7 @@
 				F7C0A6000000000000000046 /* Exceptions for "platforms/desktop" folder in "animation_viewer" target */,
 				F7C0A6000000000000000051 /* Exceptions for "platforms/desktop" folder in "animated_crate" target */,
 				F7C0A6000000000000000067 /* Exceptions for "platforms/desktop" folder in "alien_march_3d" target */,
-				F7C0A600000000000000007D /* Exceptions for "platforms/desktop" folder in "relic_run" target */,
+				F7C0A600000000000000007D /* Exceptions for "platforms/desktop" folder in "ruin_dash" target */,
 				F7C0A600000000000000005C /* Exceptions for "platforms/desktop" folder in "alien_march" target */,
 			);
 			path = platforms/desktop;
@@ -408,7 +408,7 @@
 				F7C0A6000000000000000036 /* apps/animation_viewer */,
 				F7C0A6000000000000000047 /* apps/animated_crate */,
 				F7C0A600000000000000005D /* apps/alien_march_3d */,
-				F7C0A6000000000000000073 /* apps/relic_run */,
+				F7C0A6000000000000000073 /* apps/ruin_dash */,
 				F7C0A6000000000000000052 /* apps/alien_march */,
 				F7C0A600000000000000002A /* apps/content/meshes */,
 				F7C0A6000000000000000003 /* lib/backbuffer */,
@@ -434,7 +434,7 @@
 				F7C0A6000000000000000038 /* animation_viewer.app */,
 				F7C0A6000000000000000049 /* animated_crate.app */,
 				F7C0A600000000000000005F /* alien_march_3d.app */,
-				F7C0A6000000000000000075 /* relic_run.app */,
+				F7C0A6000000000000000075 /* ruin_dash.app */,
 				F7C0A6000000000000000054 /* alien_march.app */,
 			);
 			name = Products;
@@ -658,9 +658,9 @@
 			productReference = F7C0A600000000000000005F /* alien_march_3d.app */;
 			productType = "com.apple.product-type.application";
 		};
-		F7C0A6000000000000000074 /* relic_run */ = {
+		F7C0A6000000000000000074 /* ruin_dash */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = F7C0A600000000000000007A /* Build configuration list for PBXNativeTarget relic_run */;
+			buildConfigurationList = F7C0A600000000000000007A /* Build configuration list for PBXNativeTarget ruin_dash */;
 			buildPhases = (
 				F7C0A6000000000000000076 /* Sources */,
 				F7C0A6000000000000000077 /* Frameworks */,
@@ -671,14 +671,14 @@
 			dependencies = (
 			);
 			fileSystemSynchronizedGroups = (
-				F7C0A6000000000000000073 /* apps/relic_run */,
+				F7C0A6000000000000000073 /* apps/ruin_dash */,
 				F7C0A600000000000000000D /* platforms/desktop */,
 				F7C0A600000000000000000F /* platforms/posix */,
 				F7C0A6000000000000000011 /* platforms/macos/src */,
 			);
-			name = relic_run;
-			productName = relic_run;
-			productReference = F7C0A6000000000000000075 /* relic_run.app */;
+			name = ruin_dash;
+			productName = ruin_dash;
+			productReference = F7C0A6000000000000000075 /* ruin_dash.app */;
 			productType = "com.apple.product-type.application";
 		};
 		F7C0A6000000000000000053 /* alien_march */ = {
@@ -739,7 +739,7 @@
 				F7C0A6000000000000000037 /* animation_viewer */,
 				F7C0A6000000000000000048 /* animated_crate */,
 				F7C0A600000000000000005E /* alien_march_3d */,
-				F7C0A6000000000000000074 /* relic_run */,
+				F7C0A6000000000000000074 /* ruin_dash */,
 				F7C0A6000000000000000053 /* alien_march */,
 			);
 		};
@@ -1221,10 +1221,10 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				HEADER_SEARCH_PATHS = (
-					"$(PROJECT_DIR)/../../apps/relic_run",
+					"$(PROJECT_DIR)/../../apps/ruin_dash",
 					"$(inherited)",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = "com.steliaros.relic-run";
+				PRODUCT_BUNDLE_IDENTIFIER = "com.steliaros.ruin-dash";
 			};
 			name = Debug;
 		};
@@ -1276,10 +1276,10 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				HEADER_SEARCH_PATHS = (
-					"$(PROJECT_DIR)/../../apps/relic_run",
+					"$(PROJECT_DIR)/../../apps/ruin_dash",
 					"$(inherited)",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = "com.steliaros.relic-run";
+				PRODUCT_BUNDLE_IDENTIFIER = "com.steliaros.ruin-dash";
 			};
 			name = Release;
 		};
@@ -1378,7 +1378,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		F7C0A600000000000000007A /* Build configuration list for PBXNativeTarget relic_run */ = {
+		F7C0A600000000000000007A /* Build configuration list for PBXNativeTarget ruin_dash */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				F7C0A600000000000000007B /* Debug */,
