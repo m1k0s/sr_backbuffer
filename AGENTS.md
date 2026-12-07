@@ -83,16 +83,15 @@ platforms\windows\build.bat [debug|release] [app] [flags]  # on Windows (CC=cl f
   `SR_POPCOUNT32`, `SR_BSWAP16`) and add one beside them for anything new.
 - **Regression tests:** `tools/check/regression.sh` after any change that could alter pixels. While
   iterating, `regression.sh macos esp32` and the build the change affects; all of `regression.sh`
-  before verifying. A change meant to alter them runs `regression.sh --update` and commits
-  the golden files' diff with it, after looking at what changed with `regression.sh --compare`
-  (`tools/check/README.md` has the flow). The hashes are the same on clang, gcc, clang-cl and cl
-  only without fused multiply-adds (`-ffp-contract=off`): Nuklear lays out in floats. Run the app too when a change affects rendering, and see its
-  frames with `--snap FILE.png` (each platform's notes), never a screen capture.
+  before verifying. A change meant to alter them looks with `--compare`, then runs `--update`
+  and commits the golden files' diff with it (`tools/check/README.md`). The hashes are the same
+  on clang, gcc, clang-cl and cl only without fused multiply-adds (`-ffp-contract=off`): Nuklear
+  lays out in floats. Run the app too when a change affects rendering, and see its frames with
+  `--snap FILE.png` (each platform's notes), never a screen capture.
 - Performance is measured on the ESP32, not the hosts (`platforms/esp32/AGENTS.md`).
-- Every build takes whole folders, so a new source file in an existing folder needs no edit. A
-  new folder goes into `platforms/desktop/build_flags.txt` (the desktop builds' include
-  paths and `-Wno-*` list), Xcode (a synchronised folder and its header
-  search path), `platformio.ini` and `compile_flags.txt`. A new app is a folder in `apps/`
+- Builds take whole folders: a new file in an existing folder needs no edit. A new folder goes
+  into `platforms/desktop/build_flags.txt`, Xcode (a synchronised folder and its header search
+  path), `platformio.ini` and `compile_flags.txt`. A new app is a folder in `apps/`
   (`sources.txt` names what it builds from elsewhere; `resources/` holds files it ships) and
   an Xcode target of its name.
 - `compile_flags.txt` and `.clangd` (root only: a second confuses editors) set up clangd for
@@ -139,10 +138,11 @@ Shared code never includes platform headers (`<Cocoa/Cocoa.h>`, `<X11/Xlib.h>`, 
   `SR_FIXED_TO_*` macros, never raw `*` and `/`. No floats in hot paths and no libm anywhere in
   our code (`sr_maths_trig`, `sr_maths_reciprocal_sqrt`; a value that needs more precision takes
   its own fixed point); `SR_FLOAT_TO_FIXED` constants are fine. Derive constants from
-  `SR_FIXED_SHIFT`, never hard-code it. Traps that have caused bugs: keep intermediate products
-  in `int64_t` and scale down at the end; never left-shift a negative value (multiply by
-  `1 << n`); scale small interpolated values (1/z, u/z) up before interpolating, or adjacent
-  triangles disagree and leave seams.
+  `SR_FIXED_SHIFT`, never hard-code it. 64-bit arithmetic is slow on the ESP32: stay in 32 bits
+  where the range is known to fit. Traps that have caused bugs: a product that may overflow
+  goes through `int64_t` and scales down at the end; never left-shift a negative value
+  (multiply by `1 << n`); scale small interpolated values (1/z, u/z) up before interpolating, or
+  adjacent triangles disagree and leave seams.
 - Library memory goes through the caller's `sr_allocator_t`, never malloc/free. `assert` for
   preconditions; `snprintf`, not `sprintf`.
 - Build switches (`#ifndef X` / `#define X default`) go in the configuration block at the top of
