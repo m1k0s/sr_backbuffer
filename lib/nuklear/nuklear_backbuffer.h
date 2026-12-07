@@ -66,7 +66,6 @@ extern "C" {
  *    0 draw nothing. With NK_BACKBUFFER_BLEND as well, partly transparent filled rects with
  *    square corners are blended.
  *  - Rects with a colour at each corner are blended. Every other command is drawn opaque.
- *  - A filled polygon with more than SR_MAX_POLY_CORNERS points is drawn as its outline.
  *  @param context      the context.
  *  @param backbuffer   the backbuffer.
  */

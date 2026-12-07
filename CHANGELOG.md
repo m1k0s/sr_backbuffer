@@ -205,6 +205,12 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- `sr_fill_polygon` and `sr_interpolate_polygon` take any number of points. `SR_MAX_POLY_CORNERS`
+  now limits the edges that cross any one row, 2 for a convex polygon. A polygon with more
+  points than that costs a pass over its points for each row an edge starts on. Nuklear's
+  filled polygons with more points are filled, no longer drawn as their outline. With more
+  than 8 points, `sr_interpolate_polygon` takes its attribute plane from points a third of the
+  way round apart, as neighbouring ones gave gradients too far off.
 - `MeshExporter.cs` stops with an error, and writes no file, when a material's texture can't be
   exported: not readable or not a `Texture2D`, or, for a material tagged `(Bake Vertex Colors)`,
   missing or on a mesh with no UVs. These exported before as untextured or white meshes, with
