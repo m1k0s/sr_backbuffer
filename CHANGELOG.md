@@ -186,6 +186,11 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- `MeshExporter.cs` stops with an error, and writes no file, when a material's texture can't be
+  exported: not readable or not a `Texture2D`, or, for a material tagged `(Bake Vertex Colors)`,
+  missing or on a mesh with no UVs. These exported before as untextured or white meshes, with
+  only a warning. Export Meshes lists the meshes it couldn't export in a dialog at the end. A
+  material's texture is read from `_BaseMap` (URP) as well as `_MainTex`.
 - `sr_set_up_triangle` returns false for a triangle between two columns or two rows of pixel
   centres, which draws nothing, as for one with no area, so `sr_3d` no longer records it in a
   triangle list. The pixels are unchanged.

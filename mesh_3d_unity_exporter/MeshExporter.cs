@@ -187,38 +187,45 @@ namespace Editor
 			TexturePool.Clear();
 		}
 
-		public static SimpleTexture CreateSimpleTexture(Texture texture)
+		// The material's diffuse map: URP's _BaseMap, else the built-in pipeline's _MainTex. Null if
+		// it has neither.
+		private static Texture DiffuseTexture(Material material)
 		{
-			if (texture)
+			foreach (var prop in new[] { "_BaseMap", "_MainTex" })
 			{
-				if (texture.isReadable)
-				{
-					var map = texture as Texture2D;
+				if (material.HasTexture(prop) && material.GetTexture(prop) != null) return material.GetTexture(prop);
+			}
+			return null;
+		}
 
-					if (map != null)
-					{
-						if (!TexturePool.TryGetValue(map, out var simpleTexture))
-						{
-							simpleTexture = new SimpleTexture
-							{
-								Name = map.name.ToLower().Replace(" ", "_").Replace("-", "_"),
-								Width = map.width,
-								Height = map.height,
-								Pixels = map.GetPixels32()
-							};
-							TexturePool.Add(map, simpleTexture);
-						}
-					
-						return simpleTexture;
-					}
-			
-					Debug.LogWarning($"Texture '{texture.name}' is not Texture2D.");
-				}
-			
-				Debug.LogWarning($"Texture '{texture.name}' is not readable.");
+		// The texture's pixels, or null for no texture. Throws if a texture can't be exported, as
+		// the mesh would otherwise draw without it and nothing in its header would say why.
+		private static SimpleTexture CreateSimpleTexture(Texture texture, Material material)
+		{
+			if (!texture) return null;
+
+			var map = texture as Texture2D;
+			if (map == null)
+			{
+				throw new System.InvalidOperationException($"Material '{material.name}': texture '{texture.name}' is not a Texture2D.");
+			}
+			if (!map.isReadable)
+			{
+				throw new System.InvalidOperationException($"Material '{material.name}': texture '{texture.name}' is not readable: turn on Read/Write in its import settings.");
 			}
 
-			return null;
+			if (!TexturePool.TryGetValue(map, out var simpleTexture))
+			{
+				simpleTexture = new SimpleTexture
+				{
+					Name = map.name.ToLower().Replace(" ", "_").Replace("-", "_"),
+					Width = map.width,
+					Height = map.height,
+					Pixels = map.GetPixels32()
+				};
+				TexturePool.Add(map, simpleTexture);
+			}
+			return simpleTexture;
 		}
 	
 		public static SimpleMaterial CreateSimpleMaterial(Material material)
@@ -268,13 +275,7 @@ namespace Editor
 						}
 					}
 				
-					foreach (var prop in material.GetPropertyNames(MaterialPropertyType.Texture))
-					{
-						if (prop == "_MainTex")
-						{
-							simpleMaterial.DiffuseMap = CreateSimpleTexture(material.GetTexture(prop));
-						}
-					}
+					simpleMaterial.DiffuseMap = CreateSimpleTexture(DiffuseTexture(material), material);
 
 					if (bakeVertexColors)
 					{
@@ -283,7 +284,7 @@ namespace Editor
 						simpleMaterial.DiffuseMap = null;
 						if (simpleMaterial.VertexColorSource == null)
 						{
-							Debug.LogWarning($"Material '{material.name}' has no readable diffuse map to bake into vertex colours.");
+							throw new System.InvalidOperationException($"Material '{material.name}' has no texture on _BaseMap or _MainTex to bake into vertex colours.");
 						}
 					}
 				}
@@ -563,10 +564,10 @@ namespace Editor
 				}
 
 				var bakeSource = simpleMaterial.VertexColorSource;
-				bool bake = bakeSource != null && hasTexCoords;
-				if (bakeSource != null && !bake)
+				bool bake = bakeSource != null;
+				if (bake && !hasTexCoords)
 				{
-					Debug.LogWarning($"Mesh '{m.name}' has no UVs to bake material '{materials[index].name}' into vertex colours.");
+					throw new System.InvalidOperationException($"Mesh '{m.name}' has no UVs to bake material '{materials[index].name}' into vertex colours.");
 				}
 				// Baked triangles have no map to sample, so they all share one placeholder texcoord.
 				int bakedTexCoord = bake ? Intern(mesh.TexCoordPool, Vector2.zero) : 0;
@@ -1293,7 +1294,15 @@ namespace Editor
 			var meshName = MeshFileName(Selection.gameObjects[0].name);
 			var fileName = EditorUtility.SaveFilePanel("Export .h file", SyncedMeshesFolder(), meshName, "h");
 			if (string.IsNullOrEmpty(fileName)) return;
-			WriteMesh(Selection.gameObjects[0].transform, fileName);
+			try
+			{
+				WriteMesh(Selection.gameObjects[0].transform, fileName);
+			}
+			catch (System.Exception e)
+			{
+				Debug.LogError($"'{Selection.gameObjects[0].name}' wasn't exported: {e}");
+				EditorUtility.DisplayDialog("Export Mesh", $"'{Selection.gameObjects[0].name}' wasn't exported:\n\n{e.Message}", "OK");
+			}
 		}
 
 		// Where Export Meshes last exported to.
@@ -1352,6 +1361,7 @@ namespace Editor
 
 			var scene = EditorSceneManager.NewPreviewScene();
 			int exported = 0;
+			var failures = new List<string>();
 			try
 			{
 				for (int i = 0; i < assets.Count; ++i)
@@ -1373,6 +1383,7 @@ namespace Editor
 					{
 						// One asset that fails doesn't stop the rest.
 						Debug.LogError($"'{asset.name}' wasn't exported: {e}");
+						failures.Add($"{asset.name}: {e.Message}");
 					}
 					finally
 					{
@@ -1386,6 +1397,13 @@ namespace Editor
 				EditorSceneManager.ClosePreviewScene(scene);
 			}
 			Debug.Log($"Export Meshes: {exported} of {assets.Count} exported into {folder}.");
+			if (failures.Count > 0)
+			{
+				// Listed in a dialog as well as the console, where a warning in a batch goes unseen.
+				var list = string.Join("\n\n", failures.GetRange(0, Mathf.Min(failures.Count, 10)));
+				if (failures.Count > 10) { list += $"\n\n... and {failures.Count - 10} more in the console"; }
+				EditorUtility.DisplayDialog("Export Meshes", $"{failures.Count} of {assets.Count} weren't exported, and their files are unchanged:\n\n{list}", "OK");
+			}
 		}
 
 		// Exports the mesh under root to fileName, a single header named after the file.
