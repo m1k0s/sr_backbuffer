@@ -26,7 +26,8 @@
 // Controls (game_event): space, Enter, the up and down arrow keys and a board's buttons; a touch
 // anywhere or a mouse click. Any of them starts a run. Built with -DRUIN_DASH_AUTOPLAY=1 it plays
 // itself, pressing when each obstacle is best met, for looking at a run without playing it; with
-// 2 it starts runs and never presses, to see them end.
+// 2 it starts runs and never presses, to see them end. Built with -DRUIN_DASH_SEED=N (not 0) every
+// run starts from seed N, so that runs timed on a board meet the same track.
 
 #ifndef RUIN_DASH_GAME_H_
 #define RUIN_DASH_GAME_H_
@@ -37,6 +38,9 @@
 
 #ifndef RUIN_DASH_AUTOPLAY
 #define RUIN_DASH_AUTOPLAY 0
+#endif
+#ifndef RUIN_DASH_SEED
+#define RUIN_DASH_SEED 0
 #endif
 
 #define TICKS_PER_SECOND 60
@@ -460,6 +464,10 @@ int32_t game_heading(int32_t at)
 
 static void run_start(void)
 {
+    if (RUIN_DASH_SEED != 0)
+    {
+        game.random = RUIN_DASH_SEED;
+    }
     game.seed = game.random;
     game.distance = 0;
     game.speed = SPEED_LEAST;

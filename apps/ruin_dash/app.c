@@ -83,8 +83,12 @@
 // runner, where the bottom of the screen meets the floor, and the rest ahead. Each row is
 // FLOOR_COLUMNS quads across: grass in bands, a mossy verge, the path's two stone slabs, whose
 // joint is to one side or the other of the middle by turns, as bricks are laid, then the verge
-// and grass again. The floor moves two rows at a time, so the slabs keep their places.
-#define FLOOR_ROWS (2 * (DRAW_UNITS + 2))
+// and grass again. The floor moves two rows at a time, so the slabs keep their places. Past
+// FLOOR_NEAR_ROWS a floor row is two of the track's, in the fog where the difference doesn't
+// show: the floor costs by its triangles, not its pixels (2.8 ms a frame on the AMOLED boards).
+#define FLOOR_SPAN_ROWS (2 * (DRAW_UNITS + 2))  // the track's rows the floor covers
+#define FLOOR_NEAR_ROWS 20                      // from FLOOR_BEHIND behind the runner to 8 units ahead
+#define FLOOR_ROWS (FLOOR_NEAR_ROWS + (FLOOR_SPAN_ROWS - FLOOR_NEAR_ROWS) / 2)
 #define FLOOR_BEHIND 4
 #define FLOOR_COLUMNS 10
 #define FLOOR_QUADS (FLOOR_ROWS * FLOOR_COLUMNS)
@@ -552,6 +556,13 @@ static bool track_has(int32_t first, int32_t last, uint32_t kinds)
     return false;
 }
 
+// The track row a floor edge is on, counted from the floor's first: one row each to
+// FLOOR_NEAR_ROWS, then two.
+static int32_t floor_edge_row(int32_t edge)
+{
+    return edge <= FLOOR_NEAR_ROWS ? edge : FLOOR_NEAR_ROWS + 2 * (edge - FLOOR_NEAR_ROWS);
+}
+
 // Lays the floor's rows along the track from a row on, each edge across the track at its
 // sample. Inside a bend the grass reaches at most to the bend's centre, where its edges meet,
 // so that it never folds over itself.
@@ -561,7 +572,7 @@ static void floor_lay(int32_t first_row)
     const sr_fixed_t turn_at_unit = SR_FLOAT_TO_FIXED(57.29578f) * ROW_LENGTH / STEPS_PER_UNIT;
     for (int32_t edge = 0; edge <= FLOOR_ROWS; ++edge)
     {
-        const int32_t i = first_row + edge - path_first_row;
+        const int32_t i = first_row + floor_edge_row(edge) - path_first_row;
         assert(i >= 1 && i < PATH_SAMPLES - 1);
         const path_sample_t* sample = &path[i];
         // The tighter of the bends either side, and its inside.
@@ -593,8 +604,11 @@ static void floor_lay(int32_t first_row)
             {
                 continue;
             }
-            // The columns' edges, the slabs' joint to the left in even rows and the right in odd.
-            const sr_fixed_t joint = ((first_row + row) & 1) != 0 ? SLAB_JOINT : -SLAB_JOINT;
+            // The columns' edges, the slabs' joint to the left in even rows and the right in odd,
+            // counting a far row of two as one.
+            const uint32_t track_row = (uint32_t)(first_row + floor_edge_row(row));
+            const uint32_t course = row < FLOOR_NEAR_ROWS ? track_row : track_row >> 1;
+            const sr_fixed_t joint = (course & 1) != 0 ? SLAB_JOINT : -SLAB_JOINT;
             const sr_fixed_t xs[FLOOR_COLUMNS + 1] = {
                 -left, SR_INT32_TO_FIXED(-4), SR_INT32_TO_FIXED(-2), -VERGE_HALF, -PATH_HALF, joint,
                 PATH_HALF, VERGE_HALF, SR_INT32_TO_FIXED(2), SR_INT32_TO_FIXED(4), right,
@@ -618,14 +632,17 @@ static void draw_floor(void)
     const int32_t first_row = (game.distance / ROW_LENGTH - FLOOR_BEHIND) & ~1;
     for (int32_t row = 0; row < FLOOR_ROWS; ++row)
     {
-        const int32_t at = (first_row + row) * ROW_LENGTH;
-        const bool water = track_has(at, at, 1u << OBSTACLE_GAP);
+        // Water if it meets either of a far row's two.
+        const int32_t track_row = first_row + floor_edge_row(row);
+        const int32_t at = track_row * ROW_LENGTH;
+        const int32_t rows = floor_edge_row(row + 1) - floor_edge_row(row);
+        const bool water = track_has(at, at + (rows - 1) * ROW_LENGTH, 1u << OBSTACLE_GAP);
         for (int32_t column = 0; column < FLOOR_COLUMNS; ++column)
         {
             // Which of grass, verge, stone and water, and a shade of it from a hash of the quad.
             const int32_t kind = water ? 3 : column == 3 || column == 6 ? 1 : column == 4 || column == 5 ? 2 : 0;
             static const uint8_t firsts[] = { FLOOR_GRASS, FLOOR_VERGE, FLOOR_STONE, FLOOR_WATER };
-            const uint32_t h = hash((uint32_t)(first_row + row) * FLOOR_COLUMNS + (uint32_t)column);
+            const uint32_t h = hash((uint32_t)track_row * FLOOR_COLUMNS + (uint32_t)column);
             const uint8_t color = (uint8_t)(firsts[kind] + (h >> 8) % floor_shades[kind]);
             floor_triangle_colors[(row * FLOOR_COLUMNS + column) * 2] = floor_triangle_colors[(row * FLOOR_COLUMNS + column) * 2 + 1] = color;
         }
@@ -1199,7 +1216,7 @@ static char best_text[32];
 // 1 to show the frames a second at the top right, small, under the relics, counted over
 // FPS_PERIOD_US.
 #ifndef RUIN_DASH_SHOW_FPS
-#define RUIN_DASH_SHOW_FPS 1
+#define RUIN_DASH_SHOW_FPS 0
 #endif
 #define FPS_PERIOD_US 500000u
 static uint32_t fps_frames;

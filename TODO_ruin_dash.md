@@ -287,7 +287,8 @@ screen with the path, it is off the screen's side. Mean fps over 80 s (T-Display
 
 - The frame rate: 20 on the Waveshare V2, short of 30. The AMOLED boards not yet measured
   with the new look.
-- The dungeon and arena themes.
+- The dungeon and arena themes: issues 363 and 364, after meshes ship as binary files (issue
+  362). Shadows under obstacles and relics, so the player can judge when to press: issue 365.
 - Bends cost nothing measurable: on the Waveshare V2, 80 s of autoplay, 19.3 (12.7 to 24.5)
   with them and 18.2 (12.6 to 25.3) without, within a run's spread.
 
@@ -303,5 +304,5 @@ screen with the path, it is off the screen's side. Mean fps over 80 s (T-Display
 6. ~~Measured on the boards (Frame rate). Portrait, with the camera placed from the shadow
    and the farthest distance.~~
 7. ~~A shallow camera, fog and fuller scenery (issue 361), the scenery as impostors.~~
-8. ~~Bends.~~ Then the dungeon and arena themes (issue 358, done, so their bake can't fail
-   silently).
+8. ~~Bends.~~
+9. The Waveshare V2 at 30 fps. The themes follow in issues of their own.
