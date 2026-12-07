@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
 
 namespace Editor
@@ -1263,6 +1264,23 @@ namespace Editor
 			return sb.ToString();
 		}
 
+		// A file name for an object's export: its name in lower case, spaces and dashes made
+		// underscores.
+		private static string MeshFileName(string objectName)
+		{
+			return objectName.ToLower().Replace(" ", "_").Replace("-", "_");
+		}
+
+		// The meshes of the checkout the exporter was synced from (File > Export > Sync Exporter
+		// From..., sync/ExporterSync.cs), so a worktree's exporter exports into the same
+		// worktree, or "" if there's none.
+		private static string SyncedMeshesFolder()
+		{
+			var source = EditorPrefs.GetString("ExporterSync.Source", "");
+			var folder = source.Length > 0 ? Path.Combine(source, "apps", "content", "meshes") : "";
+			return Directory.Exists(folder) ? folder : "";
+		}
+
 		[MenuItem ("File/Export/Export Mesh")]
 		static void Export()
 		{
@@ -1271,21 +1289,110 @@ namespace Editor
 				Debug.LogWarning("Nothing selected.");
 				return;
 			}
- 
-			var meshName = Selection.gameObjects[0].name.ToLower().Replace(" ", "_").Replace("-", "_");
-			// The dialog starts in the meshes of the checkout the exporter was synced from
-			// (File > Export > Sync Exporter From..., sync/ExporterSync.cs), so a worktree's
-			// exporter exports into the same worktree.
-			var source = EditorPrefs.GetString("ExporterSync.Source", "");
-			var folder = source.Length > 0 ? Path.Combine(source, "apps", "content", "meshes") : "";
-			if (!Directory.Exists(folder))
-			{
-				folder = "";
-			}
-			var fileName = EditorUtility.SaveFilePanel("Export .h file", folder, meshName, "h");
+
+			var meshName = MeshFileName(Selection.gameObjects[0].name);
+			var fileName = EditorUtility.SaveFilePanel("Export .h file", SyncedMeshesFolder(), meshName, "h");
 			if (string.IsNullOrEmpty(fileName)) return;
- 
-			var mesh = MeshExporter.CreateSimpleMesh(Selection.gameObjects[0].transform);
+			WriteMesh(Selection.gameObjects[0].transform, fileName);
+		}
+
+		// Where Export Meshes last exported to.
+		private const string BatchFolderPref = "MeshExporter.BatchFolder";
+
+		// The prefabs and models selected in the Project window.
+		private static List<GameObject> SelectedMeshAssets()
+		{
+			var assets = new List<GameObject>();
+			foreach (var go in Selection.GetFiltered<GameObject>(SelectionMode.Assets))
+			{
+				if (EditorUtility.IsPersistent(go)) { assets.Add(go); }
+			}
+			return assets;
+		}
+
+		[MenuItem ("Assets/Export Meshes...", true)]
+		static bool ExportSelectedAssetsValidate() => SelectedMeshAssets().Count > 0;
+
+		// Exports every prefab and model selected in the Project window into one folder, each to
+		// <its name>.h (MeshFileName). Each is exported as Export Mesh exports it placed in a
+		// scene: an instance at the origin, keeping the root's rotation and scale, made in a
+		// preview scene so that the open scenes don't change.
+		[MenuItem ("Assets/Export Meshes...", false, 30)]
+		static void ExportSelectedAssets()
+		{
+			var assets = SelectedMeshAssets();
+			if (assets.Count == 0) return;
+
+			var start = EditorPrefs.GetString(BatchFolderPref, "");
+			if (!Directory.Exists(start)) { start = SyncedMeshesFolder(); }
+			var folder = EditorUtility.OpenFolderPanel($"Export {assets.Count} meshes into", start, "");
+			if (string.IsNullOrEmpty(folder)) return;
+			EditorPrefs.SetString(BatchFolderPref, folder);
+
+			var fileNames = new List<string>();
+			var existing = new List<string>();
+			var seen = new HashSet<string>();
+			foreach (var asset in assets)
+			{
+				var fileName = Path.Combine(folder, MeshFileName(asset.name) + ".h");
+				if (!seen.Add(fileName))
+				{
+					EditorUtility.DisplayDialog("Export Meshes", $"Two selected assets export to {Path.GetFileName(fileName)}: rename one.", "OK");
+					return;
+				}
+				fileNames.Add(fileName);
+				if (File.Exists(fileName)) { existing.Add(Path.GetFileName(fileName)); }
+			}
+			if (existing.Count > 0)
+			{
+				var list = string.Join("\n", existing.GetRange(0, Mathf.Min(existing.Count, 20)));
+				if (existing.Count > 20) { list += $"\n... and {existing.Count - 20} more"; }
+				if (!EditorUtility.DisplayDialog("Export Meshes", $"Replace {existing.Count} files in {folder}? Hand edits in them are lost.\n\n{list}", "Replace", "Cancel")) return;
+			}
+
+			var scene = EditorSceneManager.NewPreviewScene();
+			int exported = 0;
+			try
+			{
+				for (int i = 0; i < assets.Count; ++i)
+				{
+					var asset = assets[i];
+					if (EditorUtility.DisplayCancelableProgressBar("Export Meshes", $"{asset.name} ({i + 1} of {assets.Count})", (float)i / assets.Count))
+					{
+						Debug.LogWarning($"Export Meshes cancelled after {exported} of {assets.Count}.");
+						break;
+					}
+					var instance = (GameObject)PrefabUtility.InstantiatePrefab(asset, scene);
+					try
+					{
+						instance.transform.localPosition = Vector3.zero;
+						WriteMesh(instance.transform, fileNames[i]);
+						++exported;
+					}
+					catch (System.Exception e)
+					{
+						// One asset that fails doesn't stop the rest.
+						Debug.LogError($"'{asset.name}' wasn't exported: {e}");
+					}
+					finally
+					{
+						Object.DestroyImmediate(instance);
+					}
+				}
+			}
+			finally
+			{
+				EditorUtility.ClearProgressBar();
+				EditorSceneManager.ClosePreviewScene(scene);
+			}
+			Debug.Log($"Export Meshes: {exported} of {assets.Count} exported into {folder}.");
+		}
+
+		// Exports the mesh under root to fileName, a single header named after the file.
+		private static void WriteMesh(Transform root, string fileName)
+		{
+			var source = EditorPrefs.GetString("ExporterSync.Source", "");
+			var mesh = MeshExporter.CreateSimpleMesh(root);
 
 			// The whole file: a single header, as the fonts are. It declares one function,
 			// <file name>_mesh(), which returns the mesh, with all of its data static inside it,

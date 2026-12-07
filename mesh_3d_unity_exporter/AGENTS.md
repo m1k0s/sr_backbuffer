@@ -1,8 +1,8 @@
 # mesh_3d_unity_exporter
 
-`MeshExporter.cs` (File > Export > Export Mesh) and `TriangleStripper.cs` (no Unity
-dependencies, so it can be compiled and tested outside Unity) aren't built here: they run in the
-Unity project that exports the meshes (`~/Personal-Unity/Crash/`), whose `Assets/Editor/` holds
+`MeshExporter.cs` (File > Export > Export Mesh; Assets > Export Meshes... for a Project
+selection) and `TriangleStripper.cs` (no Unity dependencies, so it can be compiled and tested
+outside Unity) aren't built here: they run in the Unity project that exports the meshes (`~/Personal-Unity/Crash/`), whose `Assets/Editor/` holds
 copies. The user takes a checkout's or worktree's copies there with File > Export > Sync Exporter
 From... (`sync/`), so a change here reaches Unity only when synced: say so when handing one over.
 
