@@ -64,7 +64,8 @@ bool desktop_filesystem(const char* path, platform_filesystem_t* filesystem);
 // vsync, desktop_allocator, and the title (the app's name), size and pixel size given.
 void desktop_config_init(app_config_t* config, const char* title, uint16_t width, uint16_t height, uint32_t pixel_size);
 
-// The backbuffer's size for a config: its size, exchanged by a rotation of 90 or 270.
+// The backbuffer's size for a config: its size, exchanged by a rotation of 90 or 270, and
+// exchanged again if that isn't the orientation's shape.
 void desktop_config_size(const app_config_t* config, uint32_t* width, uint32_t* height);
 
 // Whether turning from one rotation to another exchanges the backbuffer's width and height

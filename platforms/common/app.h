@@ -23,11 +23,19 @@ typedef enum
     APP_RESIZE_FOLLOW   ///< It takes the window's size divided by the pixel size (sr_display_resize, between frames).
 } app_resize_t;
 
+/** The shape an app wants its display, whatever the screen's own: app_config_t::orientation. */
+typedef enum
+{
+    APP_ORIENTATION_ANY,        ///< The shape the rotation gives.
+    APP_ORIENTATION_PORTRAIT,   ///< Taller than wide, or square.
+    APP_ORIENTATION_LANDSCAPE   ///< Wider than tall, or square.
+} app_orientation_t;
+
 /**
  *  How the app wants its display and motion sensors, which app_configure fills in. The
  *  platform sets every field to its default first and uses what it can: a board's display is
- *  its panel, so of the display's fields it takes only the rotation, rotatable and the
- *  allocator.
+ *  its panel, so of the display's fields it takes only the rotation, orientation, rotatable
+ *  and the allocator.
  */
 typedef struct
 {
@@ -35,6 +43,7 @@ typedef struct
     uint16_t width;                 ///< The backbuffer's width before the rotation (desktop; with APP_RESIZE_FOLLOW, at the start).
     uint16_t height;                ///< Its height.
     sr_display_rotation_t rotation; ///< The display's rotation at the start: 90 and 270 exchange the width and height.
+    app_orientation_t orientation;  ///< The shape at the start: where the rotation gives the other, a board turns its display 90 degrees further and a desktop exchanges its width and height. APP_ORIENTATION_ANY by default.
     bool rotatable;                 ///< true if the app turns the display while it runs (platform_set_rotation): a board's display then takes the memory its largest shape needs from the start. false by default.
     uint16_t band_rows;             ///< 0 for a whole-frame display; otherwise banded, with bands of this many rows (desktop: a board's driver picks its own).
     uint32_t pixel_size;            ///< How many screen pixels across each backbuffer pixel takes (desktop).

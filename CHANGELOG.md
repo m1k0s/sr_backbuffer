@@ -80,6 +80,9 @@ to the pixels drawn is listed under Changed.
   clips; relics are sprites, the last one held in the hand through `sr_3d_skin_bone_transform`;
   obstacles and scenery are Kenney's Mini Forest. The best distance is kept in the app's data
   folder on a desktop.
+- `app_config_t::orientation`: an app asks for a portrait or landscape display whatever the
+  screen's own shape. A board turns its display 90 degrees further than the rotation where
+  that gives the other shape, and a desktop exchanges its window's width and height.
 - `apps/alien_march_3d`: the same game in 3D, its rules shared with the 2D app through
   `apps/alien_march/game.h`. Its figures are low-poly meshes of cones and boxes, flat lit and
   made as it starts, and animate through key frames: the aliens move their limbs at each step

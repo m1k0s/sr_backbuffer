@@ -822,6 +822,7 @@ void setup()
     config.width = 0;                   // the panel's
     config.height = 0;
     config.rotation = sr_display_rotation_0;
+    config.orientation = APP_ORIENTATION_ANY;
     config.rotatable = false;
     config.band_rows = 0;               // LCD_BAND_ROWS
     config.pixel_size = 1;
@@ -835,7 +836,7 @@ void setup()
     memory_before_display_free = heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     memory_before_display_largest = heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
 #endif
-    sr_display_t* display = lcd_display_create(config.rotation, config.rotatable, config.allocator);
+    sr_display_t* display = lcd_display_create(config.rotation, config.orientation, config.rotatable, config.allocator);
     assert(display != NULL);
     panel_display = display;
 #if REPORT_SNAPSHOT
