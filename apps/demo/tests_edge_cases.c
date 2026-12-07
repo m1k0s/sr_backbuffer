@@ -12,7 +12,8 @@
  *   sr_interpolate_set_up_triangle, and lines drawn with all four sides checked, inside a box
  *   that sr_scissor_check_rect says is inside the scissor.
  * - Shapes at their limits: rounded rects of radius 0 and less, ellipses one to three pixels
- *   across (outlined and filled, upright and flat), triangles and a polygon too thin to fill,
+ *   across (outlined and filled, upright and flat), polygons with more corners than
+ *   SR_MAX_POLY_CORNERS (a shaded cog and a disc), triangles and a polygon too thin to fill,
  *   a triangle whose gradient doesn't fit, one between two columns of pixel centres, and
  *   triangles from far above the backbuffer (their edges skip the rows above the scissor in one
  *   go), one from far to its left too.
@@ -30,6 +31,22 @@ static void edge_turn(int32_t* x, int32_t* y, int32_t cx, int32_t cy, sr_fixed_t
     const int32_t dy = *y - cy;
     *x = cx + SR_FIXED_TO_INT32(dx * cosa - dy * sina);
     *y = cy + SR_FIXED_TO_INT32(dx * sina + dy * cosa);
+}
+
+// A span shaded in grey by its one attribute, from 0 (black) to 255 (white).
+static void edge_scanline_grey(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
+{
+    SR_UNUSED(n);
+    SR_UNUSED(data);
+    sr_pixel_t* row = (sr_pixel_t*)sr_backbuffer_row(backbuffer, y) + x;
+    sr_fixed_t grey = a[0];
+    for (int32_t i = 0; i < width; ++i)
+    {
+        int32_t v = SR_FIXED_TO_INT32(grey);
+        if (v < 0) { v = 0; } else if (v > 255) { v = 255; }
+        row[i] = sr_pack_pixel((uint8_t)v, (uint8_t)v, (uint8_t)v);
+        grey += a_step[0];
+    }
 }
 
 // A framed box, through sr_draw_callback: data is its rect.
@@ -122,6 +139,39 @@ void test_edge_cases(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t co
         }
         sr_fill_polygon(backbuffer, SR_CLIP_CHECKED_NONE, star, 20, sr_pack_pixel(120, 30, 90));
         sr_draw_polygon(backbuffer, SR_CLIP_CHECKED_NONE, star, 20, SR_PIXEL_WHITE);
+    }
+
+    // Polygons with more corners than SR_MAX_POLY_CORNERS, below the lines left of the centre:
+    // a cog of 72 corners (12 teeth), shaded in grey along a plane, and a disc of 96 corners
+    // filled over its hub.
+    {
+        const int32_t gx = cx - 120;
+        const int32_t gy = cy + 80;
+        sr_fixed_t cog[72][3];
+        const sr_fixed_t* cog_corners[72];
+        for (int32_t i = 0; i < 72; ++i)
+        {
+            sr_fixed_t s, c;
+            sr_maths_trig(SR_INT32_TO_FIXED(i * 5), &s, &c);
+            const int32_t r = (i % 6) < 3 ? 30 : 22;
+            const sr_fixed_t dx = r * c;
+            const sr_fixed_t dy = r * s;
+            cog[i][0] = SR_INT32_TO_FIXED(gx) + SR_FIXED_MUL(dx, cosa) - SR_FIXED_MUL(dy, sina);
+            cog[i][1] = SR_INT32_TO_FIXED(gy) + SR_FIXED_MUL(dx, sina) + SR_FIXED_MUL(dy, cosa);
+            cog[i][2] = SR_INT32_TO_FIXED(128) + 2 * (cog[i][0] - SR_INT32_TO_FIXED(gx)) + (cog[i][1] - SR_INT32_TO_FIXED(gy));
+            cog_corners[i] = cog[i];
+        }
+        sr_interpolate_polygon(backbuffer, SR_CLIP_CHECKED_NONE, 3, 72, cog_corners, &edge_scanline_grey, (sr_handle_t){ .ptr = NULL });
+
+        int16_t disc[96 * 2];
+        for (int32_t i = 0; i < 96; ++i)
+        {
+            sr_fixed_t s, c;
+            sr_maths_trig(SR_INT32_TO_FIXED(i * 15) / 4, &s, &c);
+            disc[i * 2] = (int16_t)(gx + SR_FIXED_TO_INT32(10 * c));
+            disc[i * 2 + 1] = (int16_t)(gy + SR_FIXED_TO_INT32(10 * s));
+        }
+        sr_fill_polygon(backbuffer, SR_CLIP_CHECKED_NONE, disc, 96 * 2, sr_pack_pixel(40, 90, 160));
     }
 
     // A box through a draw callback, above and right of the centre.

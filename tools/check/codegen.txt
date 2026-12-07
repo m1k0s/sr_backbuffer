@@ -444,12 +444,13 @@ sr_draw_line_noclip loop 2 0 0
 sr_draw_line_steps loop 6 0 0
 sr_draw_line_steps loop 2 0 0
 sr_draw_line_vertical_noclip loop 2 0 0
-sr_edge_table_scan loop 8 0 0
 sr_edge_table_scan loop 6 0 0
 sr_edge_table_scan loop 6 0 0
 sr_edge_table_scan loop 8 0 0
 sr_edge_table_scan loop 8 0 0
 sr_edge_table_scan loop 10 0 0
+sr_edge_table_scan loop 8 0 0
+sr_edge_table_scan branch 3 0 0
 sr_fill_circle branch 49 21 2
 sr_fill_circle branch 51 21 2
 sr_fill_circle branch 27 13 2
