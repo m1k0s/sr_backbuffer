@@ -9,13 +9,14 @@
 // grows with the distance run. The camera is behind and above, looking down the track; its view
 // is fixed, so the runner is the same share of the screen's height on any panel.
 //
-// The floor is a grid made once, three columns (grass, the path, grass) by ROW_LENGTH rows,
-// moved by what is left of a row and recoloured each frame from the rows the track has there:
-// water across a gap. It is drawn first, with no depth, after a clear to the sky's colour. Then
-// the runner's shadow (a disc on the floor), the runner, the obstacles and the scenery, which
-// is picked from a hash of each stretch of track, then the relics as sprites: those ahead, a
-// burst where one was picked up, and the last one picked up in the runner's hand, placed by its
-// arm's bone (sr_3d_skin_bone_transform).
+// The floor is a grid made once, a strip a row across grass, verge and the path's slabs, moved
+// by what is left of a row and recoloured each frame from the rows the track has there: water
+// across a gap. It is drawn first, with no depth, after a clear to the sky's colour. Then the
+// scenery, picked from a hash of each stretch of track: impostors, sprites of its meshes drawn
+// once at start-up, painted back to front with no depth. Then the runner's shadow (a disc on
+// the floor), the runner and the obstacles, then the relics as sprites: those ahead, a burst
+// where one was picked up, and the last one picked up in the runner's hand, placed by its arm's
+// bone (sr_3d_skin_bone_transform). Everything is in fog, which the sky's colour is.
 //
 // The animator plays the clip the game's state calls for, blending into each: walk into sprint
 // in step as the run speeds up, a jump, a kick and a fall once, the crouch for a slide. The
@@ -64,31 +65,34 @@
 
 #define LARGE_SIDE 300              // with both sides this long the text is in the larger font
 
-// The camera: behind and above the runner, looking down the track at CAMERA_PITCH degrees below
-// level, with a view of CAMERA_FOVY degrees top to bottom. It is placed so that the floor meets
-// the bottom edge VIEW_BEHIND units behind the runner, just past its shadow, and the top edge
-// VIEW_AHEAD units ahead: no sky, and nothing on the floor beyond the top edge can be seen. The
-// same on every panel; left and right are what the panel gives. The floor, obstacles, scenery
-// and relics reach DRAW_UNITS ahead: past the top edge by the most a piece reaches towards the
-// runner from where it stands, as only its nearer part can come into view.
+// The camera: behind and above the runner, CAMERA_HEIGHT units up, looking down the track at
+// CAMERA_PITCH degrees below level, with a view of CAMERA_FOVY degrees top to bottom. It is
+// placed so that the floor meets the bottom edge VIEW_BEHIND units behind the runner, just past
+// its shadow. The same on every panel; left and right are what the panel gives. The floor,
+// obstacles, scenery and relics reach DRAW_UNITS ahead.
 #define F(x) SR_FLOAT_TO_FIXED(x)
-#define CAMERA_PITCH 40
+#define CAMERA_PITCH 20
+#define CAMERA_HEIGHT F(2.8f)
 #define CAMERA_FOVY 45
 #define VIEW_BEHIND F(0.6f)
-#define VIEW_AHEAD 11
-#define DRAW_UNITS (VIEW_AHEAD + 2)
+#define DRAW_UNITS 20
 
 // The floor, in rows of ROW_LENGTH (game.h) along the track: FLOOR_BEHIND of them behind the
-// runner, where the bottom of the screen meets the floor, and the rest ahead.
+// runner, where the bottom of the screen meets the floor, and the rest ahead. Each row is
+// FLOOR_COLUMNS quads across: grass in bands, a mossy verge, the path's two stone slabs, whose
+// joint is to one side or the other of the middle by turns, as bricks are laid, then the verge
+// and grass again. The floor moves two rows at a time, so the slabs keep their places.
 #define FLOOR_ROWS (2 * (DRAW_UNITS + 2))
 #define FLOOR_BEHIND 4
-#define FLOOR_QUADS (FLOOR_ROWS * 3)
+#define FLOOR_COLUMNS 10
+#define FLOOR_QUADS (FLOOR_ROWS * FLOOR_COLUMNS)
 #define FLOOR_SIDE 40               // how far the grass reaches either side, in units
 #define FLOOR_RANGE_LOG2 6
 #define PATH_HALF F(0.75f)
+#define VERGE_HALF F(1.0f)          // the verge, from the path's edge to here
+#define SLAB_JOINT F(0.2f)          // how far either side of the middle the slabs meet
 
-// Scenery: a stretch of track SCENERY_STEPS long has a piece on each side, or none.
-#define SCENERY_STEPS (STEPS_PER_UNIT * 2)
+// Scenery, in layers (scenery_layers): each stretch of a layer has a piece on each side, or none.
 
 // The beam's underside, and how far across it reaches.
 #define BEAM_BOTTOM F(0.5f)
@@ -110,14 +114,23 @@
 #define ARROWS_IN_FLIGHT 4
 #define HINT_TICKS 240              // the controls at the start of a run
 
-// The colours: the sky, and the floor's: grass, the path and water, each in two shades.
+// The fog everything is drawn in, from FOG_NEAR units along the view to all fog by FOG_FAR,
+// just short of how far things are drawn: the sky is its colour, so the world fades into it.
+#define FOG_NEAR 9
+#define FOG_FAR (DRAW_UNITS - 1)
+static const sr_3d_fog_t fog = { { 150, 200, 235 }, SR_INT32_TO_FIXED(FOG_NEAR), SR_INT32_TO_FIXED(FOG_FAR) };
+
+// The colours: the sky (the fog's), and the floor's: grass, the verge, stone and water, each in
+// a few shades that a hash of each quad picks from.
 #define SKY_COLOR sr_pack_pixel(150, 200, 235)
 static const uint8_t floor_colors[] = {
-    96, 160, 72, 255,    88, 150, 66, 255,      // grass
-    196, 160, 110, 255,  184, 148, 100, 255,    // path
-    60, 120, 200, 255,   52, 108, 186, 255,     // water
+    96, 160, 72, 255,    88, 150, 66, 255,    104, 168, 78, 255,   82, 140, 62, 255,     // grass
+    92, 112, 58, 255,    80, 100, 52, 255,                                               // verge
+    178, 170, 150, 255,  164, 156, 138, 255,  190, 182, 160, 255,  150, 144, 128, 255,   // stone
+    60, 120, 200, 255,   52, 108, 186, 255,                                              // water
 };
-enum { FLOOR_GRASS = 0, FLOOR_PATH = 2, FLOOR_WATER = 4 };
+enum { FLOOR_GRASS = 0, FLOOR_VERGE = 4, FLOOR_STONE = 6, FLOOR_WATER = 10 };
+static const uint8_t floor_shades[] = { 4, 2, 4, 2 };   // grass, verge, stone, water
 
 static const sr_3d_material_t floor_material = {
     .ambient = { SR_FIXED_1 * 2 / 5, SR_FIXED_1 * 2 / 5, SR_FIXED_1 * 2 / 5 },
@@ -127,9 +140,10 @@ static const sr_3d_material_t floor_material = {
     .shading = SR_3D_SHADE_FLAT,
 };
 
-static int16_t floor_positions[FLOOR_QUADS * 4 * 3];
-static uint16_t floor_strips[FLOOR_QUADS * 4];
-static uint16_t floor_strip_lengths[FLOOR_QUADS];
+#define FLOOR_ROW_VERTICES (2 * (FLOOR_COLUMNS + 1))
+static int16_t floor_positions[FLOOR_ROWS * FLOOR_ROW_VERTICES * 3];
+static uint16_t floor_strips[FLOOR_ROWS * FLOOR_ROW_VERTICES];
+static uint16_t floor_strip_lengths[FLOOR_ROWS];
 static uint8_t floor_triangle_colors[FLOOR_QUADS * 2];
 static sr_3d_submesh_t floor_submesh;
 static sr_3d_mesh_t floor_mesh;
@@ -236,32 +250,36 @@ static void pieces_find(void)
 
 static void floor_create(void)
 {
-    const sr_fixed_t xs[4] = { SR_INT32_TO_FIXED(-FLOOR_SIDE), -PATH_HALF, PATH_HALF, SR_INT32_TO_FIXED(FLOOR_SIDE) };
-    for (int32_t quad = 0; quad < FLOOR_QUADS; ++quad)
+    // A strip a row, left to right: each column's far left, near left, far right, near right,
+    // counter-clockwise from above, its right edge the next column's left. Row 0 is nearest, its
+    // near edge at z = 0. The quads' triangles are in the order floor_triangle_colors has them.
+    for (int32_t row = 0; row < FLOOR_ROWS; ++row)
     {
-        const int32_t row = quad / 3;
-        const int32_t column = quad % 3;
-        // Far left, near left, far right, near right: counter-clockwise from above. Row 0 is
-        // nearest, its near edge at z = 0.
-        for (int32_t i = 0; i < 4; ++i)
+        // The columns' edges, the slabs' joint to the left in even rows and the right in odd.
+        const sr_fixed_t joint = (row & 1) != 0 ? SLAB_JOINT : -SLAB_JOINT;
+        const sr_fixed_t xs[FLOOR_COLUMNS + 1] = {
+            SR_INT32_TO_FIXED(-FLOOR_SIDE), SR_INT32_TO_FIXED(-4), SR_INT32_TO_FIXED(-2), -VERGE_HALF, -PATH_HALF, joint,
+            PATH_HALF, VERGE_HALF, SR_INT32_TO_FIXED(2), SR_INT32_TO_FIXED(4), SR_INT32_TO_FIXED(FLOOR_SIDE),
+        };
+        for (int32_t i = 0; i < FLOOR_ROW_VERTICES; ++i)
         {
-            const int32_t vertex = quad * 4 + i;
+            const int32_t vertex = row * FLOOR_ROW_VERTICES + i;
             const int32_t edge = row + (i % 2 == 0 ? 1 : 0);
-            floor_positions[vertex * 3 + 0] = SR_3D_FIXED_TO_POSITION(xs[column + i / 2], FLOOR_RANGE_LOG2);
+            floor_positions[vertex * 3 + 0] = SR_3D_FIXED_TO_POSITION(xs[i / 2], FLOOR_RANGE_LOG2);
             floor_positions[vertex * 3 + 1] = 0;
             floor_positions[vertex * 3 + 2] = SR_3D_FIXED_TO_POSITION(-SR_INT32_TO_FIXED(edge) * ROW_LENGTH / STEPS_PER_UNIT, FLOOR_RANGE_LOG2);
             floor_strips[vertex] = (uint16_t)vertex;
         }
-        floor_strip_lengths[quad] = 4;
+        floor_strip_lengths[row] = FLOOR_ROW_VERTICES;
     }
     floor_submesh.strips = floor_strips;
-    floor_submesh.strips_count = FLOOR_QUADS * 4;
+    floor_submesh.strips_count = FLOOR_ROWS * FLOOR_ROW_VERTICES;
     floor_submesh.strip_lengths = floor_strip_lengths;
-    floor_submesh.strip_lengths_count = FLOOR_QUADS;
+    floor_submesh.strip_lengths_count = FLOOR_ROWS;
     floor_submesh.triangle_colors = floor_triangle_colors;
     floor_submesh.material = &floor_material;
     floor_mesh.positions = floor_positions;
-    floor_mesh.vertices_count = FLOOR_QUADS * 4;
+    floor_mesh.vertices_count = FLOOR_ROWS * FLOOR_ROW_VERTICES;
     floor_mesh.positions_range_log2 = FLOOR_RANGE_LOG2;
     floor_mesh.colors = floor_colors;
     floor_mesh.colors_count = sizeof(floor_colors) / 4;
@@ -391,7 +409,18 @@ static void draw_placed(const sr_3d_mesh_t* mesh, sr_fixed_t x, sr_fixed_t y, sr
         sr_3d_transform_rotate_z(&model, sina, cosa);
     }
     sr_3d_transform_scale(&model, sx, sy, sz);
-    sr_3d_draw_mesh(display->backbuffer, z_buffer, &camera, &light, mesh, NULL, &model);
+    sr_3d_draw_mesh(display->backbuffer, z_buffer, &camera, &light, mesh, NULL, &model, .fog = &fog);
+}
+
+// Bits mixed from a number, for whatever is picked at random from where it is on the track.
+static uint32_t hash(uint32_t x)
+{
+    x ^= x >> 16;
+    x *= 0x7feb352du;
+    x ^= x >> 15;
+    x *= 0x846ca68bu;
+    x ^= x >> 16;
+    return x;
 }
 
 // Whether a stretch of track meets an obstacle of the kinds given, a bit each.
@@ -410,24 +439,27 @@ static bool track_has(int32_t first, int32_t last, uint32_t kinds)
 
 static void draw_floor(void)
 {
-    // The first row's track position, on a row's edge, and how far the floor moves to put it
-    // there.
-    const int32_t first_row = game.distance / ROW_LENGTH - FLOOR_BEHIND;
+    // The first row's track position, on an even row's edge, so that the slabs' joints keep
+    // their places, and how far the floor moves to put it there.
+    const int32_t first_row = (game.distance / ROW_LENGTH - FLOOR_BEHIND) & ~1;
     for (int32_t row = 0; row < FLOOR_ROWS; ++row)
     {
         const int32_t at = (first_row + row) * ROW_LENGTH;
-        const int32_t shade = (first_row + row) & 1;
         const bool water = track_has(at, at, 1u << OBSTACLE_GAP);
-        for (int32_t column = 0; column < 3; ++column)
+        for (int32_t column = 0; column < FLOOR_COLUMNS; ++column)
         {
-            const int32_t color = water ? FLOOR_WATER : column == 1 ? FLOOR_PATH : FLOOR_GRASS;
-            floor_triangle_colors[(row * 3 + column) * 2] = floor_triangle_colors[(row * 3 + column) * 2 + 1] = (uint8_t)(color + shade);
+            // Which of grass, verge, stone and water, and a shade of it from a hash of the quad.
+            const int32_t kind = water ? 3 : column == 3 || column == 6 ? 1 : column == 4 || column == 5 ? 2 : 0;
+            static const uint8_t firsts[] = { FLOOR_GRASS, FLOOR_VERGE, FLOOR_STONE, FLOOR_WATER };
+            const uint32_t h = hash((uint32_t)(first_row + row) * FLOOR_COLUMNS + (uint32_t)column);
+            const uint8_t color = (uint8_t)(firsts[kind] + (h >> 8) % floor_shades[kind]);
+            floor_triangle_colors[(row * FLOOR_COLUMNS + column) * 2] = floor_triangle_colors[(row * FLOOR_COLUMNS + column) * 2 + 1] = color;
         }
     }
     sr_3d_transform_t model;
     sr_3d_transform_identity(&model);
     sr_3d_transform_translate(&model, 0, 0, track_z(first_row * ROW_LENGTH));
-    sr_3d_draw_mesh(display->backbuffer, z_buffer, &camera, &light, &floor_mesh, NULL, &model);
+    sr_3d_draw_mesh(display->backbuffer, z_buffer, &camera, &light, &floor_mesh, NULL, &model, .fog = &fog);
 }
 
 static void draw_shadow(void)
@@ -460,7 +492,7 @@ static void draw_archer(const obstacle_t* obstacle, sr_fixed_t z)
     sr_3d_transform_translate(&model, x, high ? ARCHER_ROCK : 0, z);
     // Turned a quarter from facing -z to face the track: -z turns towards -x.
     sr_3d_transform_rotate_y(&model, side > 0 ? SR_FIXED_1 : -SR_FIXED_1, 0);
-    sr_3d_draw_mesh(display->backbuffer, z_buffer, &camera, &light, archer, &pose, &model);
+    sr_3d_draw_mesh(display->backbuffer, z_buffer, &camera, &light, archer, &pose, &model, .fog = &fog);
 
     // The bow, its grip in the hand: modelled upright from its grip.
     sr_3d_transform_t bone;
@@ -469,7 +501,7 @@ static void draw_archer(const obstacle_t* obstacle, sr_fixed_t z)
     sr_3d_transform_multiply(&bow, &model, &bone);
     sr_3d_transform_translate(&bow, archer_hand[0], archer_hand[1], archer_hand[2]);
     sr_3d_transform_translate(&bow, 0, -pieces[PIECE_BOW]->positions_center[1], 0);
-    sr_3d_draw_mesh(display->backbuffer, z_buffer, &camera, &light, pieces[PIECE_BOW], NULL, &bow);
+    sr_3d_draw_mesh(display->backbuffer, z_buffer, &camera, &light, pieces[PIECE_BOW], NULL, &bow, .fog = &fog);
 
     // An archer the runner has passed stops: its arrows would fly across the camera.
     if (game.state != STATE_RUN || z > F(0.5f))
@@ -570,57 +602,214 @@ typedef struct
     sr_fixed_t clearance;
 } scenery_t;
 
-static const scenery_t scenery[] = {
+// The edge: small pieces close along the verge, so the path is always lined.
+static const scenery_t scenery_edge[] = {
+    { PIECE_PLANT, F(1.1f), F(0.2f) },
+    { PIECE_PLANT, F(0.9f), F(0.15f) },
+    { PIECE_STONES, F(0.6f), F(0.25f) },
+    { PIECE_ROCKS_LOW, F(0.55f), F(0.3f) },
+};
+
+// Behind it: trees and the odd camp, far enough out to stand clear of the path.
+static const scenery_t scenery_back[] = {
     { PIECE_TREE, F(1.2f), F(0.7f) },
     { PIECE_TREE, F(1.2f), F(0.7f) },
     { PIECE_TREE_HIGH, F(1.2f), F(0.7f) },
     { PIECE_TREE_HIGH, F(1.2f), F(0.7f) },
-    { PIECE_PLANT, F(1.4f), F(0.3f) },
-    { PIECE_PLANT, F(1.4f), F(0.3f) },
-    { PIECE_STONES, F(0.8f), F(0.5f) },
-    { PIECE_ROCKS_LOW, F(0.8f), F(0.6f) },
     { PIECE_TENT, F(1.2f), F(1.0f) },
     { PIECE_FLAG, F(1.0f), F(0.3f) },
 };
-#define SCENERY_KINDS (int32_t)(sizeof(scenery) / sizeof(scenery[0]))
 
-static uint32_t hash(uint32_t x)
+// A layer of scenery: its pieces, a stretch of track each, from how far out of the middle (past
+// a piece's clearance) to how much further, how often a stretch is left bare, 1 in skip, and
+// the size of its impostors' frames in pixels, or 0 to draw its meshes.
+typedef struct
 {
-    x ^= x >> 16;
-    x *= 0x7feb352du;
-    x ^= x >> 15;
-    x *= 0x846ca68bu;
-    x ^= x >> 16;
-    return x;
+    const scenery_t* kinds;
+    uint32_t kinds_count;
+    int32_t steps;
+    sr_fixed_t out;
+    sr_fixed_t spread;
+    uint32_t skip;
+    int32_t impostor_size;
+} scenery_layer_t;
+
+static const scenery_layer_t scenery_layers[] = {
+    { scenery_edge, sizeof(scenery_edge) / sizeof(scenery_edge[0]), STEPS_PER_UNIT, F(1.0f), F(0.3f), 6, 64 },
+    { scenery_back, sizeof(scenery_back) / sizeof(scenery_back[0]), STEPS_PER_UNIT * 2, F(1.6f), F(2.5f), 8, 128 },
+};
+#define SCENERY_LAYERS (sizeof(scenery_layers) / sizeof(scenery_layers[0]))
+#define SCENERY_KINDS 6             // the most kinds a layer has
+
+// Impostors: sprites of a layer's pieces, each drawn once at IMPOSTOR_TURNS turns, through the
+// camera's pitch, into a sheet of a frame a turn.
+#define IMPOSTOR_TURNS 8
+#define IMPOSTOR_FOVY 10            // degrees: narrow, from far off, so nearly parallel
+#define MAX_SCENERY_SPRITES 96
+
+typedef struct
+{
+    sr_backbuffer_t* image;
+    sr_sprite_sheet_t sheet;
+    sr_fixed_t radius;              // round the piece's axis at the height of its middle, unscaled
+} impostor_t;
+
+static impostor_t impostors[PIECE_COUNT];
+static sr_3d_sprite_t scenery_sprites[SCENERY_LAYERS][SCENERY_KINDS];
+static sr_3d_sprite_instance_t scenery_instances[MAX_SCENERY_SPRITES];
+static uint32_t scenery_count;
+
+// A rough hypotenuse, never short: the longer side and half the shorter.
+static sr_fixed_t hypot_over(sr_fixed_t a, sr_fixed_t b)
+{
+    return a > b ? a + b / 2 : b + a / 2;
+}
+
+static void impostor_create(piece_t piece, int32_t size, sr_allocator_t allocator)
+{
+    impostor_t* impostor = &impostors[piece];
+    if (impostor->image != NULL)
+    {
+        return;
+    }
+    const sr_3d_mesh_t* mesh = pieces[piece];
+    const sr_fixed_t* center = mesh->positions_center;
+    const sr_fixed_t* extents = mesh->positions_extents;
+    // Turned about its origin's axis, as draw_placed turns it, so round that axis.
+    const sr_fixed_t across = hypot_over((center[0] < 0 ? -center[0] : center[0]) + extents[0], (center[2] < 0 ? -center[2] : center[2]) + extents[2]);
+    const sr_fixed_t radius = hypot_over(across, extents[1]);
+    impostor->radius = radius;
+    impostor->image = sr_pixmap_create((uint16_t)size, (uint16_t)(size * IMPOSTOR_TURNS), NULL, allocator, allocator);
+    assert(impostor->image != NULL);
+    sr_3d_z_buffer_t* frame_z_buffer = sr_3d_z_buffer_create((uint16_t)size, (uint16_t)size, allocator);
+    assert(frame_z_buffer != NULL);
+
+    sr_3d_camera_t view;
+    view.half_width = SR_INT32_TO_FIXED(size) / 2;
+    view.half_height = view.half_width;
+    sr_fixed_t sin_half;
+    sr_fixed_t cos_half;
+    sr_maths_trig(SR_INT32_TO_FIXED(IMPOSTOR_FOVY) / 2, &sin_half, &cos_half);
+    const sr_fixed_t distance = SR_FIXED_DIV(radius, sin_half);
+    sr_3d_perspective_init(&view.projection, SR_INT32_TO_FIXED(IMPOSTOR_FOVY), SR_FIXED_1, distance - radius * 2, distance + radius * 2);
+    sr_fixed_t sin_pitch;
+    sr_fixed_t cos_pitch;
+    sr_maths_trig(SR_INT32_TO_FIXED(CAMERA_PITCH), &sin_pitch, &cos_pitch);
+    const sr_fixed_t eye[3] = { 0, SR_FIXED_MUL(distance, sin_pitch), SR_FIXED_MUL(distance, cos_pitch) };
+    const sr_fixed_t target[3] = { 0, 0, 0 };
+    const sr_fixed_t up[3] = { 0, SR_FIXED_1, 0 };
+    sr_3d_transform_look_at(&view.transform, eye, target, up);
+
+    for (int32_t turn = 0; turn < IMPOSTOR_TURNS; ++turn)
+    {
+        sr_backbuffer_t* frame = sr_pixmap_create((uint16_t)size, (uint16_t)size, impostor->image->buffer + turn * size * impostor->image->pitch, allocator, allocator);
+        assert(frame != NULL);
+        sr_3d_clear(frame, frame_z_buffer, impostor->image->transparent);
+        sr_3d_transform_t model;
+        sr_3d_transform_identity(&model);
+        sr_3d_transform_translate(&model, 0, -center[1], 0);
+        if (turn != 0)
+        {
+            sr_fixed_t sina;
+            sr_fixed_t cosa;
+            sr_maths_trig(SR_INT32_TO_FIXED(turn * 360 / IMPOSTOR_TURNS), &sina, &cosa);
+            sr_3d_transform_rotate_y(&model, sina, cosa);
+        }
+        sr_3d_draw_mesh(frame, frame_z_buffer, &view, &light, mesh, NULL, &model);
+        sr_backbuffer_destroy(frame);
+    }
+    sr_3d_z_buffer_destroy(frame_z_buffer);
+    impostor->sheet = (sr_sprite_sheet_t){ .image = impostor->image, .w = (int16_t)size, .h = (int16_t)size, .columns = 1, .count = IMPOSTOR_TURNS };
+}
+
+static void impostors_create(sr_allocator_t allocator)
+{
+    for (uint32_t l = 0; l < SCENERY_LAYERS; ++l)
+    {
+        const scenery_layer_t* layer = &scenery_layers[l];
+        if (layer->impostor_size == 0)
+        {
+            continue;
+        }
+        assert(layer->kinds_count <= SCENERY_KINDS);
+        for (uint32_t kind = 0; kind < layer->kinds_count; ++kind)
+        {
+            const scenery_t* scenery = &layer->kinds[kind];
+            impostor_create(scenery->piece, layer->impostor_size, allocator);
+            const impostor_t* impostor = &impostors[scenery->piece];
+            const sr_fixed_t size = SR_FIXED_MUL(impostor->radius * 2, scenery->scale);
+            // A sprite has one depth, its middle's, so tested against each other a big one could
+            // wrongly hide a small one beside it. They are painted back to front instead, straight
+            // after the floor, without depth (testing or writing it cost 4-6 ms a frame on the
+            // Waveshare V2), and the meshes drawn over them: scenery stands far enough out that,
+            // as far ahead as it shares the screen with the path, it is off the screen's side.
+            scenery_sprites[l][kind] = (sr_3d_sprite_t){ .sheet = &impostor->sheet, .size = { size, size }, .compositing = SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF };
+        }
+    }
 }
 
 static void draw_scenery(void)
 {
-    const int32_t first = (game.distance - STEPS_PER_UNIT * 2) / SCENERY_STEPS;
-    const int32_t last = (game.distance + STEPS_PER_UNIT * DRAW_UNITS) / SCENERY_STEPS;
-    for (int32_t stretch = first < 0 ? 0 : first; stretch <= last; ++stretch)
+    scenery_count = 0;
+    for (uint32_t l = 0; l < SCENERY_LAYERS; ++l)
     {
-        const int32_t at = stretch * SCENERY_STEPS;
-        // None in water, nor where an archer stands.
-        if (track_has(at - STEPS_PER_UNIT / 2, at + SCENERY_STEPS, (1u << OBSTACLE_GAP) | (1u << OBSTACLE_ARROWS_HIGH) | (1u << OBSTACLE_ARROWS_LOW)))
+        const scenery_layer_t* layer = &scenery_layers[l];
+        const int32_t first = (game.distance - STEPS_PER_UNIT * 2) / layer->steps;
+        const int32_t last = (game.distance + STEPS_PER_UNIT * DRAW_UNITS) / layer->steps;
+        for (int32_t stretch = first < 0 ? 0 : first; stretch <= last; ++stretch)
         {
-            continue;
-        }
-        for (int32_t side = 0; side < 2; ++side)
-        {
-            const uint32_t h = hash((uint32_t)stretch * 2u + (uint32_t)side + game.seed);
-            if ((h & 7) == 0)
+            const int32_t at = stretch * layer->steps;
+            // None in water, nor where an archer stands or a beam's rocks are.
+            if (track_has(at - STEPS_PER_UNIT / 2, at + layer->steps, (1u << OBSTACLE_GAP) | (1u << OBSTACLE_ARROWS_HIGH) | (1u << OBSTACLE_ARROWS_LOW) | (1u << OBSTACLE_BEAM)))
             {
                 continue;
             }
-            const scenery_t* piece = &scenery[(h >> 3) % (uint32_t)SCENERY_KINDS];
-            // Out from the path by its clearance and up to 2.5 units more, anywhere along its
-            // stretch, turned any way.
-            const sr_fixed_t out = PATH_HALF + piece->clearance + (sr_fixed_t)((h >> 8) & 0xff) * F(2.5f) / 255;
-            const int32_t along = (int32_t)((h >> 16) % (uint32_t)SCENERY_STEPS);
-            draw_placed(pieces[piece->piece], side == 0 ? -out : out, 0, track_z(at + along), (int32_t)((h >> 24) * 360 / 256), 0, 0,
-                        piece->scale, piece->scale, piece->scale);
+            for (int32_t side = 0; side < 2; ++side)
+            {
+                const uint32_t h = hash(((uint32_t)stretch * 2u + (uint32_t)side) * 8u + l + game.seed);
+                if ((h & 0xff) % layer->skip == 0)
+                {
+                    continue;
+                }
+                const uint32_t kind = (h >> 8) % layer->kinds_count;
+                const scenery_t* piece = &layer->kinds[kind];
+                // Out by the layer's and its clearance and some of the spread, anywhere along its
+                // stretch, turned any way.
+                const sr_fixed_t out = layer->out + piece->clearance + (sr_fixed_t)((h >> 12) & 0xff) * layer->spread / 255;
+                const int32_t along = (int32_t)((h >> 20) % (uint32_t)layer->steps);
+                if (layer->impostor_size != 0)
+                {
+                    if (scenery_count < MAX_SCENERY_SPRITES)
+                    {
+                        sr_3d_sprite_instance_t* sprite = &scenery_instances[scenery_count++];
+                        sprite->sprite = &scenery_sprites[l][kind];
+                        sprite->position[0] = side == 0 ? -out : out;
+                        sprite->position[1] = SR_FIXED_MUL(pieces[piece->piece]->positions_center[1], piece->scale);
+                        sprite->position[2] = track_z(at + along);
+                        sprite->frame = (uint16_t)((h >> 24) * IMPOSTOR_TURNS / 256);
+                        sprite->flags = 0;
+                    }
+                    continue;
+                }
+                draw_placed(pieces[piece->piece], side == 0 ? -out : out, 0, track_z(at + along), (int32_t)((h >> 24) * 360 / 256), 0, 0,
+                            piece->scale, piece->scale, piece->scale);
+            }
         }
+    }
+    if (scenery_count != 0)
+    {
+        // Back to front: the farthest, the most negative z, first.
+        for (uint32_t i = 1; i < scenery_count; ++i)
+        {
+            const sr_3d_sprite_instance_t sprite = scenery_instances[i];
+            uint32_t j = i;
+            for (; j > 0 && scenery_instances[j - 1].position[2] > sprite.position[2]; --j)
+            {
+                scenery_instances[j] = scenery_instances[j - 1];
+            }
+            scenery_instances[j] = sprite;
+        }
+        sr_3d_draw_sprites(display->backbuffer, z_buffer, &camera, scenery_instances, scenery_count, .fog = &fog);
     }
 }
 
@@ -718,7 +907,7 @@ static void draw_runner(sr_3d_pose_t* pose)
         // Facing the camera.
         sr_3d_transform_rotate_y(&model, 0, -SR_FIXED_1);
     }
-    sr_3d_draw_mesh(display->backbuffer, z_buffer, &camera, &light, runner, pose, &model);
+    sr_3d_draw_mesh(display->backbuffer, z_buffer, &camera, &light, runner, pose, &model, .fog = &fog);
 }
 
 static void draw_sprites(const sr_3d_pose_t* pose)
@@ -785,7 +974,7 @@ static void draw_sprites(const sr_3d_pose_t* pose)
     }
     if (count > 0)
     {
-        sr_3d_draw_sprites(display->backbuffer, z_buffer, &camera, sprites, count);
+        sr_3d_draw_sprites(display->backbuffer, z_buffer, &camera, sprites, count, .fog = &fog);
     }
 }
 
@@ -918,23 +1107,18 @@ static void resize(const sr_backbuffer_t* backbuffer)
     sr_3d_perspective_init(&camera.projection, SR_INT32_TO_FIXED(CAMERA_FOVY), aspect, SR_FIXED_1 / 4, SR_INT32_TO_FIXED(DRAW_UNITS + 6));
 }
 
-// The camera's place, from where its view's edges meet the floor. From a height h, a ray a
-// degrees below level meets the floor h cot(a) ahead, so the bottom and top edges, at the
-// pitch plus and minus half the view, are h (cot(top) - cot(bottom)) apart along the floor.
+// The camera's place: from a height h, the bottom edge's ray, the pitch plus half the view below
+// level, meets the floor h cot(pitch + half the view) ahead.
 static void camera_place(void)
 {
     sr_fixed_t sin_bottom;
     sr_fixed_t cos_bottom;
-    sr_fixed_t sin_top;
-    sr_fixed_t cos_top;
     sr_fixed_t sin_pitch;
     sr_fixed_t cos_pitch;
     sr_maths_trig(SR_INT32_TO_FIXED(CAMERA_PITCH) + SR_INT32_TO_FIXED(CAMERA_FOVY) / 2, &sin_bottom, &cos_bottom);
-    sr_maths_trig(SR_INT32_TO_FIXED(CAMERA_PITCH) - SR_INT32_TO_FIXED(CAMERA_FOVY) / 2, &sin_top, &cos_top);
     sr_maths_trig(SR_INT32_TO_FIXED(CAMERA_PITCH), &sin_pitch, &cos_pitch);
     const sr_fixed_t cot_bottom = SR_FIXED_DIV(cos_bottom, sin_bottom);
-    const sr_fixed_t cot_top = SR_FIXED_DIV(cos_top, sin_top);
-    const sr_fixed_t height = SR_FIXED_DIV(VIEW_BEHIND + SR_INT32_TO_FIXED(VIEW_AHEAD), cot_top - cot_bottom);
+    const sr_fixed_t height = CAMERA_HEIGHT;
     const sr_fixed_t eye[3] = { 0, height, VIEW_BEHIND + SR_FIXED_MUL(height, cot_bottom) };
     const sr_fixed_t target[3] = { 0, eye[1] - sin_pitch, eye[2] - cos_pitch };
     const sr_fixed_t up[3] = { 0, SR_FIXED_1, 0 };
@@ -974,6 +1158,7 @@ void app_init(sr_display_t* app_display)
     const sr_fixed_t origin[3] = { 0, 0, 0 };
     const sr_fixed_t up[3] = { 0, SR_FIXED_1, 0 };
     sr_3d_transform_look_at(&light.transform, light_position, origin, up);
+    impostors_create(display->backbuffer->allocator);
 
     title_font = font8x8_basic();
     game_init();
@@ -1008,11 +1193,11 @@ void app_frame(void)
     sr_backbuffer_t* backbuffer = display->backbuffer;
     sr_3d_clear(backbuffer, z_buffer, SKY_COLOR);
     draw_floor();
+    draw_scenery();
     draw_shadow();
     sr_3d_pose_t pose;
     draw_runner(&pose);
     draw_obstacles();
-    draw_scenery();
     draw_sprites(&pose);
     sr_display_wait(display);
     draw_overlay(backbuffer);
@@ -1025,6 +1210,14 @@ void app_cleanup(void)
     z_buffer = NULL;
     sr_backbuffer_destroy(relic_image);
     relic_image = NULL;
+    for (int32_t piece = 0; piece < PIECE_COUNT; ++piece)
+    {
+        if (impostors[piece].image != NULL)
+        {
+            sr_backbuffer_destroy(impostors[piece].image);
+            impostors[piece].image = NULL;
+        }
+    }
 }
 
 void app_event(const app_event_t* event)

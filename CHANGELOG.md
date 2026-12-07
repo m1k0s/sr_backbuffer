@@ -84,8 +84,10 @@ to the pixels drawn is listed under Changed.
   across the path from 180 m. The animator blends between its
   clips; relics are sprites, the last one held in the hand through `sr_3d_skin_bone_transform`;
   obstacles and scenery are Kenney's Mini Forest. It plays upright on every screen, its camera
-  placed so the floor meets the bottom edge just behind the runner and the top edge 11 units
-  ahead. The best distance is kept in the app's data folder on a desktop.
+  low behind the runner, looking 20 degrees down the path, the floor meeting the bottom edge just
+  behind the runner and the world fading into fog 20 units ahead. The path is lined with plants
+  and rocks, trees and camps behind them, drawn as impostors: sprites of their meshes, drawn
+  once at start-up at 8 turns. The best distance is kept in the app's data folder on a desktop.
 - `app_config_t::orientation`: an app asks for a portrait or landscape display whatever the
   screen's own shape. A board turns its display 90 degrees further than the rotation where
   that gives the other shape, and a desktop exchanges its window's width and height.

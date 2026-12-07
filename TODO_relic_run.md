@@ -111,23 +111,11 @@ sprite on the floor: where it lands and how far it is from an obstacle read from
 
 ## Fog
 
-Not needed for the game, but it would hide pieces appearing at the far plane and give each theme
-its colour. sr_3d lights each vertex (or each triangle, for flat shading), so fog can be a blend
-of the lit colour towards the fog colour by the vertex's depth, done where it is lit:
-
-- **Cost:** a few multiplies a vertex, nothing a pixel. With the frame cleared to the fog colour
-  (or a floor and sky in it), the far plane can't be seen.
-- **Untextured meshes only.** A textured material multiplies the vertex colour by the texel, so
-  fogging towards a colour would need an add per pixel; towards black it would work. The Kenney
-  meshes are vertex-coloured, so this doesn't touch the game.
-- **Long triangles:** the blend is interpolated straight across a triangle, so a floor quad
-  spanning much of the depth fogs wrongly. Floors are split into tiles of a piece's width.
-- **Flat shading** fogs a triangle in one step.
-- **Sprites** don't go through the lighting, so they need a tint by depth of their own, or they
-  pop in unfogged.
-
-It is a change to sr_3d's API (where the fog's colour and range are set), so it gets a design and
-an issue of its own before it is built. The game is written without it first.
+Built (`sr_3d_fog_t`, the optional `.fog` of the mesh and sprite draw calls): it hides pieces
+appearing at the far plane and gives each theme its colour. A mesh is fogged at each vertex, a
+flat triangle at its middle, a sprite at its position; textured materials aren't. relic_run
+fogs from 9 units to 19 and clears to the fog's colour, so the world fades into the sky. Long
+triangles fog wrongly, so the floor is in rows half a unit long.
 
 ## HUD
 
@@ -151,19 +139,21 @@ over screens are the scene itself with the character idling and text over it.
   stretches a slide; it doesn't raise a jump.
 - **Straight track first:** pieces placed along a straight path, the scenery off to the sides
   from a hash of each stretch. Bends are still step 7.
-- **The floor** is a generated grid (grass, path, grass) recoloured each frame, water across a
-  gap, not the `patch_*` meshes: those are 130 to 170 vertices a tile.
+- **The floor** is a generated grid recoloured each frame, water across a gap, not the
+  `patch_*` meshes: those are 130 to 170 vertices a tile. Ten columns (grass in bands, a mossy
+  verge, two stone slabs laid as bricks), each row one strip, so quads share their vertices.
+- **Scenery** in two layers from a hash of each stretch: plants and rocks lining the verge every
+  unit, trees, tents and flags behind every two. All of it is impostors (Frame rate).
 - **Obstacles from Mini Forest:** a fence (jump), water a unit long (jump), a ladder laid across
   at head height on two rocks (slide), an archery target (kick), and from 180 m an archer beside
   the path, shooting high from a rock (slide) or low (jump). Relics are sprites.
 - **Best distance:** kept in `PLATFORM_FILES_DATA` on the desktops; a board keeps it until
   reset.
 - **Portrait** on every screen (`app_config_t::orientation`), as one path fits a tall screen.
-- **The camera** is fixed, the same on every panel: 40 degrees down, placed so the floor meets
-  the bottom edge 0.6 units behind the runner and the top edge 11 ahead (`camera_place`), so
-  no sky shows and nothing beyond the top edge can. Obstacles, scenery and relics reach 2
-  units further, as a piece's nearer part comes into view before its middle. Left and right
-  are what the panel gives. The text keeps above the runner, which is at the bottom.
+- **The camera** is fixed, the same on every panel: 2.8 units up, 20 degrees down, as Temple
+  Run's shallow view, placed so the floor meets the bottom edge 0.6 units behind the runner
+  (`camera_place`). Everything is drawn to 20 units and fogged into the sky before then. Left
+  and right are what the panel gives. The text keeps above the runner, which is at the bottom.
 
 ## Frame rate
 
@@ -257,34 +247,43 @@ The view to 9 units gets the V2 only to 27.6 (19.3 to 40.0) and the player 1.1 s
 speed rather than 1.4, so it stays at 11. The V2, the widest view, is the one short of 30:
 lighter near scenery or impostors next.
 
+### The shallow camera, fog and fuller scenery
+
+The look then changed (Settled while building): a shallow camera, fog, a fuller floor and the
+path lined with scenery, about 15 thousand triangles a frame. The Waveshare V2 fell to 7.4.
+`SR_3D_PROFILE`'s stages put it in setting up and walking triangles (about 86 ms), not pixels
+(about 17). Lighting flat, taller bands and a shorter reach for the small pieces each gained
+under 1 fps; the edge layer alone, about 35 small meshes, cost 68 ms.
+
 ### Scenery as sprite impostors
 
-Only if portrait and the camera fall short. Each scenery kind is drawn once at start-up with `sr_3d_draw_mesh` into
-a keyed pixmap (a target `sr_3d_draw_mesh` takes), lit by the game's light and seen from the
-chase camera, into a sprite sheet. A piece beyond a switch distance is drawn as a sprite
-(`SR_3D_SPRITE_BOTTOM`, its size in world units) rather than a mesh.
+Built: each scenery mesh is drawn once at start-up into a keyed pixmap, seen through the
+camera's pitch from far off with a narrow view, at 8 turns, lit by the game's light: a sprite
+sheet of a frame a turn, 64 pixels for the edge's pieces and 128 for trees and tents (about
+1.2 MB of PSRAM). A piece is a sprite centred on it at the frame of its turn. Sprites have one
+depth, so they are painted back to front straight after the floor, with no depth, and the
+meshes drawn over them: scenery stands far enough out that, as far ahead as it shares the
+screen with the path, it is off the screen's side. Mean fps over 80 s (T-Display-S3 60 s):
 
-- **Frames:** the pieces are turned at random about y, so each kind has 4 to 8 frames at
-  different turns, the nearest picked; `SR_SPRITE_FLIP_X` gives the mirror images. Bends will
-  need them anyway, as the camera then turns against the scenery. The camera looks down at near
-  pieces more steeply than at far ones, so impostors nearer than about 10 units may need frames
-  at a second elevation too.
-- **Memory:** 10 kinds at 8 frames of 64x64 is about 650 KB in PSRAM; frames sized to each
-  kind's bounds cut it. Made once at start-up, nothing per frame.
-- **Seen:** a pop where a piece switches, to hide where pieces are already small; nearest-pixel
-  scaling shimmers a little; depth is tested at the sprite's position alone, which suits pieces
-  beside the path.
-- **If impostors from about 13 units aren't enough:** move the switch nearer, draw fewer near
-  pieces (`SCENERY_STEPS`), drop or rarely place the tent, or export lighter meshes.
+| Step                                   | Waveshare V2 | T-Display-S3 |
+|----------------------------------------|--------------|--------------|
+| meshes                                 | 7.4          | 10.9         |
+| the edge as impostors                  | 12.9         | 19.8         |
+| all scenery as impostors               | 15.7         | 27.4         |
+| the floor a strip a row                | 18.2         |              |
+| the sprites without depth              | 20.4         | 29.9         |
 
-To try a reach without editing code, a temporary `#ifndef SCENERY_UNITS` around the reach in
-`draw_scenery` and `--flags "-DSCENERY_UNITS=13"` is enough: these were measured that way.
+- Drawn to 15 units, fogged from 6, gains nothing (18.2 either way): what is far is cheap now.
+- Fog on the sprites costs about 2 ms; testing or writing their depth 4 to 6.
+- With no scenery the V2 is at 29: the floor, the runner, the obstacles and sending the frame.
 
 ## Open
 
-- The frame rate on the Waveshare V2 (Portrait): lighter near scenery, or impostors.
-- Bends; the dungeon and arena themes.
-- Fog in sr_3d, as above. It would have to tint the impostors as well, as sprites are not lit.
+- The frame rate: 20 on the Waveshare V2, short of 30. The AMOLED boards not yet measured
+  with the new look.
+- Bends; the dungeon and arena themes. Bends turn the camera against the scenery, so the
+  impostors' frames will need picking by the angle seen from, not the piece's turn alone.
+- A new name (issue 360).
 
 ## Steps
 
@@ -296,7 +295,7 @@ To try a reach without editing code, a temporary `#ifndef SCENERY_UNITS` around 
 4. ~~The 3D front end: chase camera, track pieces moving, the character and its clips.~~
 5. ~~Relics, the held relic, sprites, the shadow, the HUD.~~
 6. ~~Measured on the boards (Frame rate). Portrait, with the camera placed from the shadow
-   and the farthest distance.~~ Less near scenery or impostors if still short.
-7. Bends, then the dungeon and arena themes (issue 358 first, so their bake can't fail
+   and the farthest distance.~~
+7. ~~A shallow camera, fog and fuller scenery (issue 361), the scenery as impostors.~~
+8. Bends, then the dungeon and arena themes (issue 358 first, so their bake can't fail
    silently).
-8. Fog, if it earns its cost.
