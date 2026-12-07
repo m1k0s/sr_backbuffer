@@ -73,6 +73,11 @@ to the pixels drawn is listed under Changed.
   art, and the shields bitmaps whose bits wear away. The field is scaled to fill the screen's
   safe area, keeping its shape, on any board. Arrow keys and space, a board's two buttons or a
   touch screen play it.
+- Fog in `sr_3d.h` (`sr_3d_fog_t`): what is drawn fades into the fog's colour from
+  `near_distance` along the view to `far_distance`, given as the optional `.fog` of
+  `sr_3d_draw_mesh`, `sr_3d_draw_sprites`, `sr_3d_prepare_sprites` and a mesh instance. A mesh is
+  fogged at each vertex, a flat material's triangle at its middle and a sprite at its position;
+  textured materials aren't fogged.
 - `apps/relic_run`: a one-button 3D runner on the skinned character (issue 306,
   `TODO_relic_run.md`). A press does what the next obstacle needs: a jump over a fence or a gap,
   a slide under a beam or a high arrow while held, a kick through a target; archers shoot
