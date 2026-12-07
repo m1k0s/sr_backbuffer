@@ -7,7 +7,7 @@ env in `platformio.ini`, each board's block in `src/config.h`, each driver in `l
 ## Boards
 
 - `T-Display-S3-AMOLED-touch` is the board every T-Display-S3-AMOLED test and timing was made
-  on; `-V1` is tried and works; `-V2` is untried.
+  on; `-V1` works; `-V2` is untried.
 - `Waveshare-S3-Touch-AMOLED-V1` (SH8601) and `-V2` (CO5300, same driver at a 16-column
   offset) work. Don't pulse the TCA9554 expander's pins as Waveshare's Arduino examples
   do: on V1 it kept the panel dark (as does an X offset of 16). Upload resets the board.
@@ -19,8 +19,8 @@ env in `platformio.ini`, each board's block in `src/config.h`, each driver in `l
   Waveshare's examples and notes are in `~/Personal/ESP32-S3-Touch-AMOLED-1.8`, LilyGO's
   T-Display-S3 ones in `~/Personal/T-Display-S3`.
 - Ports: `platformio_local.ini` (gitignored) sets each env's `upload_port`/`monitor_port` as
-  `hwgrep://SER=<USB serial>`, so upload with `pio run -e <env> -t upload` and no
-  `--upload-port`. Never commit serial numbers.
+  `hwgrep://SER=<USB serial>`, so `pio run -e <env> -t upload` needs no `--upload-port`.
+  Never commit serial numbers. `tools/boards.py` lists each board's machine, port and user.
 - Two `pio run`s at once can fail each other (`pioarduino-build.py.esp32s3: No
   such file or directory`): the platform edits and restores a file in the shared framework
   package on every build. Build envs in one `pio run`.
@@ -31,7 +31,7 @@ env in `platformio.ini`, each board's block in `src/config.h`, each driver in `l
 run's timings, each thread's stack use (`perf: stack`) and the heap (`perf: memory`), and
 flashes the normal build back. Add `--flags "-DINCLUDE_MAIN -DINCLUDE_CANVAS -DINCLUDE_OVERVIEW"`
 for a heavier Nuklear UI. Compare builds of the same suite:
-`--rev <old revision>` builds that instead of the working tree, but its perf suite may differ.
+`--rev <old revision>` builds that, though its perf suite may differ.
 One build's timings repeat to a fraction of a percent, but code run from flash (3D prepare,
 Nuklear's build) moves by up to 50% (`crates 64 prepare`) when any code change moves where it
 lands: before bisecting a slowdown, time both revisions with `--pads 0,688,1376`
@@ -44,7 +44,7 @@ Anything else a build prints goes the same way (`tools/board.py <env>`, with `--
 frame rate, `-DREPORT_STACK=1` the loop task's and the worker's stack use, every 2 seconds.
 Read for 20 seconds or more (the 3D scene's worker peaked after 14). `--snap shot.png` saves a
 frame as a PNG from a build with `-DREPORT_SNAPSHOT=1`, which it adds. A run waits while another
-has the board, saying who (`--no-wait`: exit 2), so flash only through `board.py`.
+has the board (`--no-wait`: exit 2), so flash only through `board.py`.
 
 ## Memory
 
