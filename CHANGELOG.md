@@ -73,6 +73,24 @@ to the pixels drawn is listed under Changed.
   art, and the shields bitmaps whose bits wear away. The field is scaled to fill the screen's
   safe area, keeping its shape, on any board. Arrow keys and space, a board's two buttons or a
   touch screen play it.
+- Fog in `sr_3d.h` (`sr_3d_fog_t`): what is drawn fades into the fog's colour from
+  `near_distance` along the view to `far_distance`, given as the optional `.fog` of
+  `sr_3d_draw_mesh`, `sr_3d_draw_sprites`, `sr_3d_prepare_sprites` and a mesh instance. A mesh is
+  fogged at each vertex, a flat material's triangle at its middle and a sprite at its position;
+  textured materials aren't fogged.
+- `apps/ruin_dash`: a one-button 3D runner on the skinned character (issue 306,
+  `TODO_ruin_dash.md`). A press does what the next obstacle needs: a jump over a fence or a gap,
+  a slide under a beam or a high arrow while held, a kick through a target; archers shoot
+  across the path from 180 m. The animator blends between its
+  clips; relics are sprites, the last one held in the hand through `sr_3d_skin_bone_transform`;
+  obstacles and scenery are Kenney's Mini Forest. It plays upright on every screen, its camera
+  low behind the runner, looking 20 degrees down the path, the floor meeting the bottom edge just
+  behind the runner and the world fading into fog 20 units ahead. The path is lined with plants
+  and rocks, trees and camps behind them, drawn as impostors: sprites of their meshes, drawn
+  once at start-up at 8 turns. The best distance is kept in the app's data folder on a desktop.
+- `app_config_t::orientation`: an app asks for a portrait or landscape display whatever the
+  screen's own shape. A board turns its display 90 degrees further than the rotation where
+  that gives the other shape, and a desktop exchanges its window's width and height.
 - `apps/alien_march_3d`: the same game in 3D, its rules shared with the 2D app through
   `apps/alien_march/game.h`. Its figures are low-poly meshes of cones and boxes, flat lit and
   made as it starts, and animate through key frames: the aliens move their limbs at each step

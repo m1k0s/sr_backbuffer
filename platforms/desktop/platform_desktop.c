@@ -57,6 +57,7 @@ void desktop_config_init(app_config_t* config, const char* title, uint16_t width
     config->width = width;
     config->height = height;
     config->rotation = sr_display_rotation_0;
+    config->orientation = APP_ORIENTATION_ANY;
     config->rotatable = false;
     config->band_rows = 0;
     config->pixel_size = pixel_size;
@@ -68,7 +69,15 @@ void desktop_config_init(app_config_t* config, const char* title, uint16_t width
 
 void desktop_config_size(const app_config_t* config, uint32_t* width, uint32_t* height)
 {
-    const bool exchanged = config->rotation == sr_display_rotation_90 || config->rotation == sr_display_rotation_270;
+    bool exchanged = config->rotation == sr_display_rotation_90 || config->rotation == sr_display_rotation_270;
+    const uint32_t turned_width = exchanged ? config->height : config->width;
+    const uint32_t turned_height = exchanged ? config->width : config->height;
+    // A window has no shape of its own, so the other orientation exchanges the size alone.
+    if ((config->orientation == APP_ORIENTATION_PORTRAIT && turned_width > turned_height) ||
+        (config->orientation == APP_ORIENTATION_LANDSCAPE && turned_height > turned_width))
+    {
+        exchanged = !exchanged;
+    }
     *width = exchanged ? config->height : config->width;
     *height = exchanged ? config->width : config->height;
 }

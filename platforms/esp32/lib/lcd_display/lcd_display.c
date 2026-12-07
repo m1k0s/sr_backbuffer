@@ -157,7 +157,7 @@ static void lcd_display_columns(bool by_columns)
     if (by_columns) { lcd_columns_begin(); }
 }
 
-sr_display_t* lcd_display_create(sr_display_rotation_t rotation, bool rotatable, sr_allocator_t allocator)
+sr_display_t* lcd_display_create(sr_display_rotation_t rotation, app_orientation_t orientation, bool rotatable, sr_allocator_t allocator)
 {
 #if PLACEMENT_PAD
     if (placement_pad_run)
@@ -172,7 +172,11 @@ sr_display_t* lcd_display_create(sr_display_rotation_t rotation, bool rotatable,
     uint16_t width;
     uint16_t height;
     bool by_columns;
-    const sr_display_rotation_t given = lcd_display_turn(rotation, &width, &height, &by_columns);
+    sr_display_rotation_t given = lcd_display_turn(rotation, &width, &height, &by_columns);
+    if ((orientation == APP_ORIENTATION_PORTRAIT && width > height) || (orientation == APP_ORIENTATION_LANDSCAPE && height > width))
+    {
+        given = lcd_display_turn((sr_display_rotation_t)(((uint32_t)rotation + 90) % 360), &width, &height, &by_columns);
+    }
 
     // A display that turns is made at its largest, then resized: buffers only grow, to twice
     // what they had, and on a Waveshare board two band pixmaps of twice a portrait band's don't

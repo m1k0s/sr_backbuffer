@@ -2,6 +2,7 @@
 
 #include <stdbool.h>
 #include "sr_backbuffer.h"
+#include "app.h"
 
 #ifdef  __cplusplus
 extern "C" {
@@ -9,15 +10,17 @@ extern "C" {
 
 /**
  *  Create an LCD backed display container.
- *  @param rotation   the display rotation, or the nearest the panel gives, which the
- *                    display's rotation says.
- *  @param rotatable  whether lcd_display_set_rotation will turn it (app_config_t::rotatable):
- *                    the display then takes the memory its largest shape needs from the start.
- *  @param allocator  the allocator to use.
+ *  @param rotation     the display rotation, or the nearest the panel gives, which the
+ *                      display's rotation says.
+ *  @param orientation  the shape it takes (app_config_t::orientation): 90 degrees further than
+ *                      rotation where rotation gives the other.
+ *  @param rotatable    whether lcd_display_set_rotation will turn it (app_config_t::rotatable):
+ *                      the display then takes the memory its largest shape needs from the start.
+ *  @param allocator    the allocator to use.
  *  @return the newly allocated display container, or NULL if there is not enough memory
  *  for it or for its (DMA capable) backbuffer or band pixmaps (LCD_BAND_ROWS).
  */
-sr_display_t* lcd_display_create(sr_display_rotation_t rotation, bool rotatable, sr_allocator_t allocator);
+sr_display_t* lcd_display_create(sr_display_rotation_t rotation, app_orientation_t orientation, bool rotatable, sr_allocator_t allocator);
 
 /**
  *  Turns a display between frames, as lcd_display_create does: the backbuffer takes the new

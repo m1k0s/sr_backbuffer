@@ -1124,6 +1124,7 @@ static bool perf_crates_initialize(sr_backbuffer_t* backbuffer)
             sr_3d_mesh_instance_t* instance = &perf_crates[row * PERF_CRATES + column];
             instance->mesh = cube_mesh();
             instance->material = NULL;
+            instance->fog = NULL;
             sr_3d_transform_identity(&instance->model);
             sr_3d_transform_translate(&instance->model, (column * 2 - (PERF_CRATES - 1)) * (PERF_CRATE_SPACING / 2), SR_FLOAT_TO_FIXED(-1.5f),
                 (row * 2 - (PERF_CRATES - 1)) * (PERF_CRATE_SPACING / 2));

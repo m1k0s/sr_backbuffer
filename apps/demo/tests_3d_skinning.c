@@ -301,6 +301,7 @@ void test_3d_skinning(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t c
     sr_3d_mesh_instance_t instance;
     instance.mesh = mesh;
     instance.material = NULL;
+    instance.fog = NULL;
     instance.pose.frame = 1;
     instance.pose.next_frame = 5;
     instance.pose.blend = (sina + SR_FIXED_1) / 2;

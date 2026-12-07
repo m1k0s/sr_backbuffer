@@ -599,6 +599,7 @@ static void scene_add(const sr_3d_mesh_t* mesh, const sr_3d_transform_t* model)
     instance->mesh = mesh;
     instance->model = *model;
     instance->material = NULL;
+    instance->fog = NULL;
     // The first key frame of an animated mesh (the character's idle), ignored by the others.
     instance->pose.frame = 0;
     instance->pose.next_frame = 0;

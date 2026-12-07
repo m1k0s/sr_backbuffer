@@ -963,6 +963,7 @@ static void library_checks(void)
     {
         instances[i].mesh = cube_mesh();
         instances[i].material = NULL;
+        instances[i].fog = NULL;
         sr_3d_placement_t place = { { SR_INT32_TO_FIXED(i - 1), 0, 0 }, { 0, 0, 0, 0 }, { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } };
         sr_3d_quaternion_rotation(&place.rotation, SR_INT32_TO_FIXED(30), 0, SR_FIXED_1, 0);
         sr_3d_transform_from_placement(&instances[i].model, &place);
@@ -994,6 +995,7 @@ static void library_checks(void)
     {
         teapots[i].mesh = utah_teapot_mesh();
         teapots[i].material = NULL;
+        teapots[i].fog = NULL;
         memset(&teapots[i].pose, 0, sizeof(teapots[i].pose));
         sr_3d_placement_t place = { { SR_INT32_TO_FIXED(i * 2 - 1) * 6 / 5, -SR_FIXED_1 * 4 / 5, 0 }, { 0, 0, 0, 0 }, { SR_FIXED_1 / 2, SR_FIXED_1 / 2, SR_FIXED_1 / 2 } };
         sr_3d_quaternion_rotation(&place.rotation, SR_INT32_TO_FIXED(40 + 50 * i), 0, SR_FIXED_1, 0);

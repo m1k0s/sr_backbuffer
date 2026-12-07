@@ -11,6 +11,11 @@ From... (`sync/`), so a change here reaches Unity only when synced: say so when 
   copies it there again (its header has the command).
 - `check.sh` type-checks the exporter, and `sync/` apart from it, against the Unity project's
   editor, without opening Unity: run it after every change here.
+- A mesh's header is named after its prefab and every app finds it by bare name, so one named
+  like another header (Mini Forest's `platform` as `platform.h`) hides it from every build,
+  Xcode's header map first: rename the export (`platform_tile.h`).
+- A material's texture is baked into triangle colours only when its name has
+  `(Bake Vertex Colors)`; untagged, an untextured export draws white.
 - A change to the mesh data's layout is made here too, and applied by script to every generated
   file in `apps/content/meshes/`; tell the user, who re-exports. Those files carry hand edits, so
   diff a re-export against the file it replaces.

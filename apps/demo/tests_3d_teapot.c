@@ -206,6 +206,7 @@ void test_3d_teapot_prepare(sr_backbuffer_t* backbuffer, uint32_t ms, const sr_3
     sr_3d_mesh_instance_t instance;
     instance.mesh = teapot_glazed_mesh();
     instance.material = NULL;
+    instance.fog = NULL;
     teapot_pose(ms, turn, &instance.model);
 
     teapot_save_scissor(backbuffer);
