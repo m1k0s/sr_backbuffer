@@ -150,7 +150,7 @@ over screens are the scene itself with the character idling and text over it.
   (`JUMP_TICKS`, `JUMP_HEIGHT`) and the clip plays at the speed that spans it. A hold only
   stretches a slide; it doesn't raise a jump.
 - **Straight track first:** pieces placed along a straight path, the scenery off to the sides
-  from a hash of each stretch. Bends are still step 6.
+  from a hash of each stretch. Bends are still step 7.
 - **The floor** is a generated grid (grass, path, grass) recoloured each frame, water across a
   gap, not the `patch_*` meshes: those are 130 to 170 vertices a tile.
 - **Obstacles from Mini Forest:** a fence (jump), water a unit long (jump), a ladder laid across
@@ -162,20 +162,129 @@ over screens are the scene itself with the character idling and text over it.
   panel; a screen narrower than 1.2 to 1 moves it back so the runner keeps its share of the
   width.
 
+## Frame rate
+
+Measured at beebda2 with `-DRELIC_RUN_AUTOPLAY=1 -DREPORT_FPS=1`, 60 to 90 seconds of a run
+from the start (`tools/board.py <env> --app relic_run --flags "..." --grep '^fps:'`; debian's
+boards through `tools/ci.py --board <env>` with the same arguments). Frames a second, every 2 s:
+
+| Board                       | Panel   | Range     | Mostly   |
+|-----------------------------|---------|-----------|----------|
+| Waveshare V2                | 368x448 | 10 to 21  | 11 to 14 |
+| T-Display-S3-AMOLED V1      | 536x240 | 11 to 22  | 14 to 17 |
+| T-Display-S3-AMOLED touch   | 536x240 | 10 to 26  | 12 to 20 |
+| T-Display-S3                | 320x170 | 15 to 22  | 16 to 19 |
+
+The goal is 30 on every board.
+
+**Where it goes**, on the Waveshare V2, timed around each part of `app_frame` with
+`platform_micros` and with `SR_3D_PROFILE_COUNTERS`, averaged over 2 s:
+
+- Recording the frame (game, floor, runner, obstacles, scenery, sprites) costs under 1 ms.
+  Nearly all of it is the banded draw: `sr_display_wait` about 55 ms, `sr_display_present`
+  about 50 ms.
+- A frame draws 24 to 29 meshes in view: 9 to 11 thousand triangles, 4 thousand of them
+  facing, 9 to 11 thousand lit vertices, 1,000 to 1,900 triangles of at most 4 pixels each way,
+  and 150 to 210 thousand pixels, about one layer of the screen. It is bound by geometry, not
+  pixels: the T-Display's third of the pixels is only 30% faster.
+- Triangles a mesh: tent 1,001, runner 1,033, archer 658, fence 387, rocks_low 359, rocks_high
+  355, tree_high 327, stones 265, ladder 244, tree 236, target 211, flag 182, plant 179.
+  Scenery, about 20 pieces in view, is most of a frame.
+
+Scenery's reach, on the Waveshare V2, mean (least to most):
+
+| Scenery drawn to | fps                |
+|------------------|--------------------|
+| 26 units (now)   | 13.9 (10.9 to 21.2)|
+| 18 units         | 16.4 (11.9 to 27.8)|
+| 13 units         | 19.0 (13.4 to 34.4)|
+| none             | 35.9 (20.2 to 50.9)|
+
+So scenery within 13 units costs about 25 ms a frame and from 13 to 26 about 19 ms. Cutting
+only the far pieces gets the V2 to about 19; the near ones have to cost less too.
+
+### A closer, higher camera first
+
+Tried before settling on impostors: a camera that looks down steeply enough that the top of the
+screen meets the floor, not the sky, so the draw distance ends where the view does and nothing
+can be seen appearing. On the Waveshare V2, eye and target as (y, z), mean fps (least to most):
+
+| Camera                         | Draws to | fps                 |
+|--------------------------------|----------|---------------------|
+| eye 1.5, 2.4; target 0.2, -2.5 | 26       | 13.9 (10.9 to 21.2) |
+| A: eye 2.4, 1.6; target 0, -2.5 | 18      | 17.5 (13.1 to 27.5) |
+| C: eye 2.2, 1.4; target 0.1, -2.2 | 16    | 19.1 (14.1 to 29.8) |
+| D: eye 2.6, 1.4; target 0, -2.0 | 12      | 24.7 (17.0 to 37.9) |
+
+- The game still reads: at 8 units a second, the top speed, 12 units ahead is 1.5 s.
+- Tall scenery just past the draw distance pops in at the top edge: scenery should reach a few
+  units further than the floor.
+- On 536x240 these cameras cut the runner off at the bottom: each panel's target needs placing
+  so the runner keeps its place, as `resize` does for narrow screens.
+- The camera alone gets the V2 to about 25. Fewer near pieces, a lighter tent, and fog where the
+  view does reach the far plane are the next levers; impostors only if those aren't enough.
+
+### Portrait
+
+Portrait on every board (`app_config_t::rotation` 90 on the landscape panels: 240x536, 170x320;
+the Waveshare's 368x448 already is) fits a runner on one path: the runner can't be cut off at
+the sides, and the side scenery mostly drops out of view. The camera is then set by what must
+be seen top to bottom: the runner's shadow just above the bottom edge and the farthest
+distance at the top edge. Left and right are what the panel gives, so `resize` no longer moves
+the camera back on narrow screens (`CAMERA_ASPECT`), which on the V2 had pushed it 1.46 times
+further back. Camera D, mean fps (least to most):
+
+| Board        | Shape                              | fps                 |
+|--------------|------------------------------------|---------------------|
+| AMOLED V1    | landscape 536x240                  | 25.2 (16.1 to 35.0) |
+| AMOLED V1    | portrait 240x536, no moving back   | 28.2 (19.4 to 39.0) |
+| Waveshare V2 | 368x448, no moving back            | 30.7 (21.0 to 38.5) |
+
+So portrait with a steep camera is about 30 without impostors. Still to do: place the camera
+from the two edges as above rather than by hand, measure the T-Display-S3 and the AMOLED touch
+in portrait, and draw the scenery a little past the floor so tall pieces don't pop at the top.
+
+### Scenery as sprite impostors
+
+Only if portrait and the camera fall short. Each scenery kind is drawn once at start-up with `sr_3d_draw_mesh` into
+a keyed pixmap (a target `sr_3d_draw_mesh` takes), lit by the game's light and seen from the
+chase camera, into a sprite sheet. A piece beyond a switch distance is drawn as a sprite
+(`SR_3D_SPRITE_BOTTOM`, its size in world units) rather than a mesh.
+
+- **Frames:** the pieces are turned at random about y, so each kind has 4 to 8 frames at
+  different turns, the nearest picked; `SR_SPRITE_FLIP_X` gives the mirror images. Bends will
+  need them anyway, as the camera then turns against the scenery. The camera looks down at near
+  pieces more steeply than at far ones, so impostors nearer than about 10 units may need frames
+  at a second elevation too.
+- **Memory:** 10 kinds at 8 frames of 64x64 is about 650 KB in PSRAM; frames sized to each
+  kind's bounds cut it. Made once at start-up, nothing per frame.
+- **Seen:** a pop where a piece switches, to hide where pieces are already small; nearest-pixel
+  scaling shimmers a little; depth is tested at the sprite's position alone, which suits pieces
+  beside the path.
+- **If impostors from about 13 units aren't enough:** move the switch nearer, draw fewer near
+  pieces (`SCENERY_STEPS`), drop or rarely place the tent, or export lighter meshes.
+
+To try a reach without editing code, a temporary `#ifndef SCENERY_UNITS` around the reach in
+`draw_scenery` and `--flags "-DSCENERY_UNITS=13"` is enough: these were measured that way.
+
 ## Open
 
-- Frame rate on the boards (step 7); scenery density (`SCENERY_STEPS`) is the first lever.
+- The frame rate: portrait and the camera, then scenery as impostors if needed (above).
 - Bends; the dungeon and arena themes.
-- Fog in sr_3d, as above.
+- Fog in sr_3d, as above. It would have to tint the impostors as well, as sprites are not lit.
 
 ## Steps
 
 1. ~~Re-export `character_male_g` with the clips above.~~
-2. ~~A first theme's pieces (forest), with one obstacle of each kind.~~ Re-export with baked
-   colours.
+2. ~~A first theme's pieces (forest), with one obstacle of each kind.~~ Re-exported with baked
+   colours (8e1c160).
 3. ~~`game.h` with a straight path, the controls and the obstacles.~~ `-DRELIC_RUN_AUTOPLAY=1`
    plays it for snapshots (`2` never presses).
 4. ~~The 3D front end: chase camera, track pieces moving, the character and its clips.~~
 5. ~~Relics, the held relic, sprites, the shadow, the HUD.~~
-6. Bends, then the dungeon and arena themes.
-7. Measured on the boards; then fog, if it earns its cost.
+6. ~~Measured on the boards (Frame rate).~~ Portrait, with the camera placed from the shadow
+   and the farthest distance; less near scenery or impostors if still short; measured again on
+   every board.
+7. Bends, then the dungeon and arena themes (issue 358 first, so their bake can't fail
+   silently).
+8. Fog, if it earns its cost.
