@@ -78,8 +78,9 @@ to the pixels drawn is listed under Changed.
   a slide under a beam or a high arrow while held, a kick through a target; archers shoot
   across the path from 180 m. The animator blends between its
   clips; relics are sprites, the last one held in the hand through `sr_3d_skin_bone_transform`;
-  obstacles and scenery are Kenney's Mini Forest. The best distance is kept in the app's data
-  folder on a desktop.
+  obstacles and scenery are Kenney's Mini Forest. It plays upright on every screen, its camera
+  placed so the floor meets the bottom edge just behind the runner and the top edge 11 units
+  ahead. The best distance is kept in the app's data folder on a desktop.
 - `app_config_t::orientation`: an app asks for a portrait or landscape display whatever the
   screen's own shape. A board turns its display 90 degrees further than the rotation where
   that gives the other shape, and a desktop exchanges its window's width and height.

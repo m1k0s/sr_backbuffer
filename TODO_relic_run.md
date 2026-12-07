@@ -158,9 +158,12 @@ over screens are the scene itself with the character idling and text over it.
   the path, shooting high from a rock (slide) or low (jump). Relics are sprites.
 - **Best distance:** kept in `PLATFORM_FILES_DATA` on the desktops; a board keeps it until
   reset.
-- **The camera** is fixed, as its view keeps the runner the same share of the height on any
-  panel; a screen narrower than 1.2 to 1 moves it back so the runner keeps its share of the
-  width.
+- **Portrait** on every screen (`app_config_t::orientation`), as one path fits a tall screen.
+- **The camera** is fixed, the same on every panel: 40 degrees down, placed so the floor meets
+  the bottom edge 0.6 units behind the runner and the top edge 11 ahead (`camera_place`), so
+  no sky shows and nothing beyond the top edge can. Obstacles, scenery and relics reach 2
+  units further, as a piece's nearer part comes into view before its middle. Left and right
+  are what the panel gives. The text keeps above the runner, which is at the bottom.
 
 ## Frame rate
 
@@ -240,9 +243,19 @@ further back. Camera D, mean fps (least to most):
 | AMOLED V1    | portrait 240x536, no moving back   | 28.2 (19.4 to 39.0) |
 | Waveshare V2 | 368x448, no moving back            | 30.7 (21.0 to 38.5) |
 
-So portrait with a steep camera is about 30 without impostors. Still to do: place the camera
-from the two edges as above rather than by hand, measure the T-Display-S3 and the AMOLED touch
-in portrait, and draw the scenery a little past the floor so tall pieces don't pop at the top.
+So portrait with a steep camera is about 30 without impostors. Built as Settled while building
+says (the view to 11 units, drawn to 13), mean fps (least to most), 80 s of autoplay:
+
+| Board                     | Panel, upright | fps                 |
+|---------------------------|----------------|---------------------|
+| T-Display-S3              | 170x320        | 36.6 (25.1 to 49.2) |
+| T-Display-S3-AMOLED V1    | 240x536        | 32.3 (21.0 to 40.7) |
+| T-Display-S3-AMOLED touch | 240x536        | 32.2 (20.5 to 43.8) |
+| Waveshare V2              | 368x448        | 23.8 (17.0 to 37.7) |
+
+The view to 9 units gets the V2 only to 27.6 (19.3 to 40.0) and the player 1.1 s at the top
+speed rather than 1.4, so it stays at 11. The V2, the widest view, is the one short of 30:
+lighter near scenery or impostors next.
 
 ### Scenery as sprite impostors
 
@@ -269,7 +282,7 @@ To try a reach without editing code, a temporary `#ifndef SCENERY_UNITS` around 
 
 ## Open
 
-- The frame rate: portrait and the camera, then scenery as impostors if needed (above).
+- The frame rate on the Waveshare V2 (Portrait): lighter near scenery, or impostors.
 - Bends; the dungeon and arena themes.
 - Fog in sr_3d, as above. It would have to tint the impostors as well, as sprites are not lit.
 
@@ -282,9 +295,8 @@ To try a reach without editing code, a temporary `#ifndef SCENERY_UNITS` around 
    plays it for snapshots (`2` never presses).
 4. ~~The 3D front end: chase camera, track pieces moving, the character and its clips.~~
 5. ~~Relics, the held relic, sprites, the shadow, the HUD.~~
-6. ~~Measured on the boards (Frame rate).~~ Portrait, with the camera placed from the shadow
-   and the farthest distance; less near scenery or impostors if still short; measured again on
-   every board.
+6. ~~Measured on the boards (Frame rate). Portrait, with the camera placed from the shadow
+   and the farthest distance.~~ Less near scenery or impostors if still short.
 7. Bends, then the dungeon and arena themes (issue 358 first, so their bake can't fail
    silently).
 8. Fog, if it earns its cost.

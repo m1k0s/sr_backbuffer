@@ -52,26 +52,31 @@
 #include <stdio.h>
 #include <string.h>
 
-// A desktop's window, which a board's panel replaces; each can be set from the build flags, such
-// as -DDISPLAY_WIDTH=368 -DDISPLAY_HEIGHT=448 for a Waveshare S3 Touch AMOLED's panel.
+// A desktop's window, which a board's panel replaces: upright, as the game is, and a Waveshare S3
+// Touch AMOLED's panel. Each can be set from the build flags, such as -DDISPLAY_WIDTH=240
+// -DDISPLAY_HEIGHT=536 for a T-Display-S3-AMOLED's turned upright.
 #ifndef DISPLAY_WIDTH
-#define DISPLAY_WIDTH 640
+#define DISPLAY_WIDTH 368
 #endif
 #ifndef DISPLAY_HEIGHT
-#define DISPLAY_HEIGHT 480
+#define DISPLAY_HEIGHT 448
 #endif
 
-#define LARGE_HEIGHT 360            // from this many rows the text is in the larger font
+#define LARGE_SIDE 300              // with both sides this long the text is in the larger font
 
-// The camera: where it stands and looks, relative to the runner, its view top to bottom and how
-// far it sees. A screen narrower than CAMERA_ASPECT moves it back along its line by as much, so
-// that the runner keeps its share of the width. The floor and scenery reach DRAW_UNITS ahead.
+// The camera: behind and above the runner, looking down the track at CAMERA_PITCH degrees below
+// level, with a view of CAMERA_FOVY degrees top to bottom. It is placed so that the floor meets
+// the bottom edge VIEW_BEHIND units behind the runner, just past its shadow, and the top edge
+// VIEW_AHEAD units ahead: no sky, and nothing on the floor beyond the top edge can be seen. The
+// same on every panel; left and right are what the panel gives. The floor, obstacles, scenery
+// and relics reach DRAW_UNITS ahead: past the top edge by the most a piece reaches towards the
+// runner from where it stands, as only its nearer part can come into view.
 #define F(x) SR_FLOAT_TO_FIXED(x)
-static const sr_fixed_t camera_eye[3] = { 0, F(1.5f), F(2.4f) };
-static const sr_fixed_t camera_target[3] = { 0, F(0.2f), F(-2.5f) };
+#define CAMERA_PITCH 40
 #define CAMERA_FOVY 45
-#define CAMERA_ASPECT F(1.2f)
-#define DRAW_UNITS 26
+#define VIEW_BEHIND F(0.6f)
+#define VIEW_AHEAD 11
+#define DRAW_UNITS (VIEW_AHEAD + 2)
 
 // The floor, in rows of ROW_LENGTH (game.h) along the track: FLOOR_BEHIND of them behind the
 // runner, where the bottom of the screen meets the floor, and the rest ahead.
@@ -817,9 +822,12 @@ static void draw_overlay(sr_backbuffer_t* backbuffer)
     const int32_t left = screen.inset_left + 2;
     const int32_t right = backbuffer->width - screen.inset_right - 2;
     const int32_t middle = (left + right) / 2;
+    // The runner stands at the bottom, so the text keeps above it: the title, the best distance
+    // and what to press a third of the way down, the hint under the distance and relics.
     const int32_t top = screen.inset_top + 2;
-    const int32_t bottom = backbuffer->height - screen.inset_bottom - font->y_advance - 2;
     const int32_t centre_y = backbuffer->height / 3;
+    const int32_t best_y = centre_y + title_font->y_advance + 4;
+    const int32_t press_y = best_y + font->y_advance * 2;
     const bool blink = (game.tick / 30) % 3 != 0;
 
     if (game.state == STATE_TITLE)
@@ -828,11 +836,11 @@ static void draw_overlay(sr_backbuffer_t* backbuffer)
         if (game.best_distance > 0)
         {
             snprintf(best_text, sizeof(best_text), "BEST %u m", (unsigned)game.best_distance);
-            draw_text(backbuffer, font, best_text, middle, centre_y + title_font->y_advance + 4, ALIGN_CENTER, TEXT_COLOR);
+            draw_text(backbuffer, font, best_text, middle, best_y, ALIGN_CENTER, TEXT_COLOR);
         }
         if (blink)
         {
-            draw_text(backbuffer, font, "PRESS TO RUN", middle, bottom, ALIGN_CENTER, TEXT_COLOR);
+            draw_text(backbuffer, font, "PRESS TO RUN", middle, press_y, ALIGN_CENTER, TEXT_COLOR);
         }
         return;
     }
@@ -843,16 +851,16 @@ static void draw_overlay(sr_backbuffer_t* backbuffer)
     draw_text(backbuffer, font, relics_text, right, top, ALIGN_RIGHT, GOLD_COLOR);
     if (game.state == STATE_RUN && game.state_ticks < HINT_TICKS && blink)
     {
-        draw_text(backbuffer, font, "PRESS: JUMP, SLIDE, KICK", middle, bottom, ALIGN_CENTER, TEXT_COLOR);
+        draw_text(backbuffer, font, "PRESS: JUMP, SLIDE, KICK", middle, top + font->y_advance * 2, ALIGN_CENTER, TEXT_COLOR);
     }
     if (game.state == STATE_OVER)
     {
         draw_text(backbuffer, title_font, game.new_best ? "NEW BEST!" : "GAME OVER", middle, centre_y, ALIGN_CENTER, game.new_best ? GOLD_COLOR : TEXT_COLOR);
         snprintf(best_text, sizeof(best_text), "BEST %u m", (unsigned)game.best_distance);
-        draw_text(backbuffer, font, best_text, middle, centre_y + title_font->y_advance + 4, ALIGN_CENTER, TEXT_COLOR);
+        draw_text(backbuffer, font, best_text, middle, best_y, ALIGN_CENTER, TEXT_COLOR);
         if (game.state_ticks >= TICKS_PER_SECOND / 2 && blink)
         {
-            draw_text(backbuffer, font, "PRESS TO RUN", middle, bottom, ALIGN_CENTER, TEXT_COLOR);
+            draw_text(backbuffer, font, "PRESS TO RUN", middle, press_y, ALIGN_CENTER, TEXT_COLOR);
         }
     }
 }
@@ -903,26 +911,43 @@ static void resize(const sr_backbuffer_t* backbuffer)
     z_buffer = sr_3d_z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->allocator);
     assert(z_buffer != NULL);
     platform_screen(&screen);
-    font = backbuffer->height >= LARGE_HEIGHT ? noto_sans_mono_regular_13pt_7b() : minogram_6x10();
+    font = backbuffer->width >= LARGE_SIDE && backbuffer->height >= LARGE_SIDE ? noto_sans_mono_regular_13pt_7b() : minogram_6x10();
     camera.half_width = SR_INT32_TO_FIXED(backbuffer->width) / 2;
     camera.half_height = SR_INT32_TO_FIXED(backbuffer->height) / 2;
     const sr_fixed_t aspect = SR_FIXED_DIV(camera.half_width, camera.half_height);
     sr_3d_perspective_init(&camera.projection, SR_INT32_TO_FIXED(CAMERA_FOVY), aspect, SR_FIXED_1 / 4, SR_INT32_TO_FIXED(DRAW_UNITS + 6));
-    const sr_fixed_t back = aspect < CAMERA_ASPECT ? SR_FIXED_DIV(CAMERA_ASPECT, aspect) : SR_FIXED_1;
-    sr_fixed_t eye[3];
-    for (int32_t axis = 0; axis < 3; ++axis)
-    {
-        eye[axis] = camera_target[axis] + SR_FIXED_MUL(camera_eye[axis] - camera_target[axis], back);
-    }
+}
+
+// The camera's place, from where its view's edges meet the floor. From a height h, a ray a
+// degrees below level meets the floor h cot(a) ahead, so the bottom and top edges, at the
+// pitch plus and minus half the view, are h (cot(top) - cot(bottom)) apart along the floor.
+static void camera_place(void)
+{
+    sr_fixed_t sin_bottom;
+    sr_fixed_t cos_bottom;
+    sr_fixed_t sin_top;
+    sr_fixed_t cos_top;
+    sr_fixed_t sin_pitch;
+    sr_fixed_t cos_pitch;
+    sr_maths_trig(SR_INT32_TO_FIXED(CAMERA_PITCH) + SR_INT32_TO_FIXED(CAMERA_FOVY) / 2, &sin_bottom, &cos_bottom);
+    sr_maths_trig(SR_INT32_TO_FIXED(CAMERA_PITCH) - SR_INT32_TO_FIXED(CAMERA_FOVY) / 2, &sin_top, &cos_top);
+    sr_maths_trig(SR_INT32_TO_FIXED(CAMERA_PITCH), &sin_pitch, &cos_pitch);
+    const sr_fixed_t cot_bottom = SR_FIXED_DIV(cos_bottom, sin_bottom);
+    const sr_fixed_t cot_top = SR_FIXED_DIV(cos_top, sin_top);
+    const sr_fixed_t height = SR_FIXED_DIV(VIEW_BEHIND + SR_INT32_TO_FIXED(VIEW_AHEAD), cot_top - cot_bottom);
+    const sr_fixed_t eye[3] = { 0, height, VIEW_BEHIND + SR_FIXED_MUL(height, cot_bottom) };
+    const sr_fixed_t target[3] = { 0, eye[1] - sin_pitch, eye[2] - cos_pitch };
     const sr_fixed_t up[3] = { 0, SR_FIXED_1, 0 };
-    sr_3d_transform_look_at(&camera.transform, eye, camera_target, up);
+    sr_3d_transform_look_at(&camera.transform, eye, target, up);
 }
 
 void app_configure(app_config_t* config)
 {
-    // A desktop's window. A board's display is its panel.
+    // A desktop's window. A board's display is its panel. Upright on either, as one path ahead
+    // fits a tall screen: the runner can't be cut off at the sides.
     config->width = DISPLAY_WIDTH;
     config->height = DISPLAY_HEIGHT;
+    config->orientation = APP_ORIENTATION_PORTRAIT;
     config->resize = APP_RESIZE_FOLLOW;
 }
 
@@ -953,6 +978,7 @@ void app_init(sr_display_t* app_display)
     title_font = font8x8_basic();
     game_init();
     best_load();
+    camera_place();
     resize(display->backbuffer);
     last_us = platform_micros();
 }
