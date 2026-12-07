@@ -86,8 +86,9 @@ platforms\windows\build.bat [debug|release] [app] [flags]  # on Windows (CC=cl f
   before verifying. A change meant to alter them looks with `--compare`, then runs `--update`
   and commits the golden files' diff with it (`tools/check/README.md`). The hashes are the same
   on clang, gcc, clang-cl and cl only without fused multiply-adds (`-ffp-contract=off`): Nuklear
-  lays out in floats. Run the app too when a change affects rendering, and see its frames with
-  `--snap FILE.png` (each platform's notes), never a screen capture.
+  lays out in floats. Run the app too when a change affects rendering, and see it with
+  `--snap FILE.png`, or motion with `--record FILE` (each platform's notes), never a screen
+  capture.
 - Performance is measured on the ESP32, not the hosts (`platforms/esp32/AGENTS.md`).
 - Builds take whole folders: a new file in an existing folder needs no edit. A new folder goes
   into `platforms/desktop/build_flags.txt`, Xcode (a synchronised folder and its header search
@@ -185,7 +186,7 @@ the smallest step towards it.
 - No helper with one caller unless it names a real concept.
 - Comments describe what the code does, checked against it.
 - Formats that store or replay data allow for planned changes: text is Latin-1 now and UTF-8 is
-  planned, so recorded text indexes bytes and counts glyphs, never assuming a byte per character.
+  planned, so recorded text indexes bytes and counts glyphs.
 
 ## Keeping these notes short
 

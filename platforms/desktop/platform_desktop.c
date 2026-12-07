@@ -259,6 +259,24 @@ static struct
     bool failed;                        // a write failed
 } snapshot;
 
+// A row's pixels as 24-bit RGB, 3 bytes a pixel.
+static void rgb_row(uint8_t* out, const sr_pixel_t* in, uint32_t count)
+{
+    // A piece of the row at a time.
+    for (uint32_t first = 0; first < count; first += 256)
+    {
+        uint32_t argb[256];
+        const uint32_t length = count - first < 256 ? count - first : 256;
+        convert_row(argb, in + first, length, 0);
+        for (uint32_t i = 0; i < length; ++i)
+        {
+            out[3 * (first + i) + 0] = (uint8_t)(argb[i] >> 16);
+            out[3 * (first + i) + 1] = (uint8_t)(argb[i] >> 8);
+            out[3 * (first + i) + 2] = (uint8_t)argb[i];
+        }
+    }
+}
+
 static uint32_t snapshot_crc(uint32_t crc, const uint8_t* bytes, size_t count)
 {
     crc = ~crc;
@@ -372,20 +390,7 @@ static void snapshot_send(sr_display_t* display, const sr_pixel_t* pixels, int32
     for (uint32_t row = 0; row < h; ++row)
     {
         const sr_pixel_t* in = (const sr_pixel_t*)((const uint8_t*)pixels + (int32_t)row * pitch);
-        uint8_t* out = snapshot.scanlines + ((size_t)y + row) * (1 + (size_t)snapshot.width * 3) + 1;
-        // A piece of the row at a time.
-        for (uint32_t first = 0; first < w; first += 256)
-        {
-            uint32_t argb[256];
-            const uint32_t count = w - first < 256 ? w - first : 256;
-            convert_row(argb, in + first, count, 0);
-            for (uint32_t i = 0; i < count; ++i)
-            {
-                out[3 * (first + i) + 0] = (uint8_t)(argb[i] >> 16);
-                out[3 * (first + i) + 1] = (uint8_t)(argb[i] >> 8);
-                out[3 * (first + i) + 2] = (uint8_t)argb[i];
-            }
-        }
+        rgb_row(snapshot.scanlines + ((size_t)y + row) * (1 + (size_t)snapshot.width * 3) + 1, in, w);
     }
     if ((uint32_t)y + h < snapshot.height)
     {
@@ -405,7 +410,96 @@ static void snapshot_send(sr_display_t* display, const sr_pixel_t* pixels, int32
     snapshot.scanlines = NULL;
     platform_quit();
 }
+
+// Recordings (desktop_snapshot's --record): each row is converted to RGB and written as it is
+// sent, and the app's clock moves on as each frame's last row is in.
+#define RECORD_FPS 60
+static struct
+{
+    sr_display_send_t send;             // the display's own
+    const char* path;
+    FILE* file;                         // NULL once the recording ends
+    uint32_t frames;                    // to write
+    uint32_t written;                   // frames written whole
+    uint32_t width;                     // the first frame's
+    uint32_t height;
+    bool failed;                        // a write failed
+} record;
+
+// Closes the file, says how the recording went and quits. why is what stopped it early, or NULL.
+static void record_end(const char* why)
+{
+    const bool closed = fclose(record.file) == 0;
+    record.file = NULL;
+    char line[2 * DESKTOP_PATH_SIZE + 256];
+    if (record.failed || !closed)
+    {
+        snprintf(line, sizeof(line), "record: couldn't write %s\n", record.path);
+    }
+    else
+    {
+        snprintf(line, sizeof(line), "record: wrote %u frames%s%s, %ux%u at %u fps, to %s; make a video with: ffmpeg -f rawvideo -pix_fmt rgb24 -s %ux%u -r %u -i %s -pix_fmt yuv420p video.mp4\n",
+                 (unsigned)record.written, why != NULL ? ", stopped as " : "", why != NULL ? why : "", (unsigned)record.width, (unsigned)record.height, (unsigned)RECORD_FPS, record.path,
+                 (unsigned)record.width, (unsigned)record.height, (unsigned)RECORD_FPS, record.path);
+    }
+    platform_log(line);
+    platform_quit();
+}
+
+static void record_send(sr_display_t* display, const sr_pixel_t* pixels, int32_t pitch, int16_t x, int16_t y, uint16_t w, uint16_t h)
+{
+    record.send(display, pixels, pitch, x, y, w, h);
+    if (record.file == NULL)
+    {
+        return;
+    }
+    const sr_backbuffer_t* backbuffer = display->backbuffer;
+    if (y == 0 && record.written == 0)
+    {
+        record.width = (uint32_t)backbuffer->width;
+        record.height = (uint32_t)backbuffer->height;
+    }
+    else if (y == 0 && ((uint32_t)backbuffer->width != record.width || (uint32_t)backbuffer->height != record.height))
+    {
+        record_end("the frame's size changed");
+        return;
+    }
+    // Whole rows, in order, as sr_display_present sends them.
+    assert(x == 0 && w == record.width && (uint32_t)y + h <= record.height);
+    for (uint32_t row = 0; row < h; ++row)
+    {
+        uint8_t out[3 * 256];
+        const sr_pixel_t* in = (const sr_pixel_t*)((const uint8_t*)pixels + (int32_t)row * pitch);
+        for (uint32_t first = 0; first < w; first += 256)
+        {
+            const uint32_t count = w - first < 256 ? w - first : 256u;
+            rgb_row(out, in + first, count);
+            record.failed = record.failed || fwrite(out, 3, count, record.file) != count;
+        }
+    }
+    if ((uint32_t)y + h < record.height)
+    {
+        return;
+    }
+    ++record.written;
+    desktop_clock_fix((uint64_t)record.written * 1000000u / RECORD_FPS);
+    if (record.written == record.frames || record.failed)
+    {
+        record_end(NULL);
+    }
+}
 #endif
+
+// A count from the command line: digits only, up to a million; anything else is fallback.
+static uint32_t option_count(const char* text, uint32_t fallback)
+{
+    uint32_t n = 0;
+    for (const char* c = text; *c >= '0' && *c <= '9' && n < 1000000; ++c)
+    {
+        n = n * 10 + (uint32_t)(*c - '0');
+    }
+    return n >= 1 ? n : fallback;
+}
 
 // The options are read whatever the build, so that one built without REPORT_SNAPSHOT says so
 // and quits rather than run on for a script waiting for its file.
@@ -414,6 +508,8 @@ void desktop_snapshot(sr_display_t* display, int argc, const char* const argv[])
     assert(display != NULL);
     const char* path = NULL;
     uint32_t frame = 1;
+    const char* record_path = NULL;
+    uint32_t record_seconds = 10;
     for (int32_t i = 1; i < (int32_t)argc; ++i)
     {
         const bool has_value = i + 1 < (int32_t)argc;
@@ -423,20 +519,44 @@ void desktop_snapshot(sr_display_t* display, int argc, const char* const argv[])
         }
         else if (strcmp(argv[i], "--snap-frame") == 0 && has_value)
         {
-            // Digits only, up to a million frames; anything else is frame 1.
-            uint32_t n = 0;
-            for (const char* c = argv[++i]; *c >= '0' && *c <= '9' && n < 1000000; ++c)
-            {
-                n = n * 10 + (uint32_t)(*c - '0');
-            }
-            frame = n >= 1 ? n : 1;
+            frame = option_count(argv[++i], 1);
+        }
+        else if (strcmp(argv[i], "--record") == 0)
+        {
+            record_path = has_value ? argv[++i] : "";
+        }
+        else if (strcmp(argv[i], "--record-seconds") == 0 && has_value)
+        {
+            record_seconds = option_count(argv[++i], 10);
         }
     }
-    if (path == NULL)
+    if (path == NULL && record_path == NULL)
     {
         return;
     }
 #if REPORT_SNAPSHOT
+    if (path != NULL && record_path != NULL)
+    {
+        platform_log("snapshot: --snap and --record can't be used together\n");
+        platform_quit();
+        return;
+    }
+    if (record_path != NULL)
+    {
+        record.file = record_path[0] != '\0' ? fopen(record_path, "wb") : NULL;
+        if (record.file == NULL)
+        {
+            platform_log(record_path[0] == '\0' ? "record: --record needs a file name\n" : "record: couldn't open the file\n");
+            platform_quit();
+            return;
+        }
+        record.path = record_path;
+        record.frames = record_seconds * RECORD_FPS;
+        record.send = display->send;
+        display->send = &record_send;
+        desktop_clock_fix(0);
+        return;
+    }
     if (path[0] == '\0')
     {
         platform_log("snapshot: --snap needs a file name\n");
@@ -450,7 +570,8 @@ void desktop_snapshot(sr_display_t* display, int argc, const char* const argv[])
 #else
     SR_UNUSED(display);
     SR_UNUSED(frame);
-    platform_log("snapshot: --snap needs a build with -DREPORT_SNAPSHOT=1\n");
+    SR_UNUSED(record_seconds);
+    platform_log(path != NULL ? "snapshot: --snap needs a build with -DREPORT_SNAPSHOT=1\n" : "record: --record needs a build with -DREPORT_SNAPSHOT=1\n");
     platform_quit();
 #endif
 }
@@ -517,7 +638,7 @@ static void report_stack(void)
 void desktop_report(void)
 {
 #if REPORT_FPS || REPORT_MEMORY || REPORT_STACK
-    const uint64_t now_us = platform_micros64();
+    const uint64_t now_us = desktop_clock_us();
 #endif
 #if REPORT_FPS
     report_fps(now_us);

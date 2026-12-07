@@ -22,6 +22,18 @@ extern "C" {
 // app by (X's WM_CLASS, a Win32 window class, the Mac's Quit menu item), whatever its title.
 void desktop_app_name(const char* path, char* name, uint32_t size);
 
+// The clock a platform paces itself by, in microseconds: the monotonic clock, which
+// desktop_clock_fix doesn't stop. The operating system's file gives it, with platform.h's clock.
+uint64_t desktop_clock_us(void);
+
+// Stops the app's clock (platform_millis, platform_micros, platform_micros64) at us
+// microseconds until the next call, for a recording (desktop_snapshot); DESKTOP_CLOCK_FREE lets
+// it run with desktop_clock_us again. Call it on the app's thread.
+void desktop_clock_fix(uint64_t us);
+
+// desktop_clock_fix's value for a clock that runs.
+#define DESKTOP_CLOCK_FREE UINT64_MAX
+
 // The desktops' default allocator: malloc and free, counting the bytes of its blocks for its
 // usage (used and peak; size and largest are 0, as malloc gets more from the system as it needs
 // to). The operating system's file gives it (platforms/posix, platform_windows.c), where malloc
@@ -138,17 +150,26 @@ uint32_t desktop_click(desktop_clicks_t* clicks, uint32_t button, uint32_t time,
 #define REPORT_SNAPSHOT 0
 #endif
 
-// Snapshots from the command line, for a script or an agent to see the app without the window
-// server's screenshots and their permissions: the backbuffer's pixels as they were sent.
+// Snapshots and recordings from the command line, for a script or an agent to see the app
+// without the window server's screenshots and their permissions: the backbuffer's pixels as
+// they were sent.
 //
 //     --snap FILE         write a frame to FILE as a PNG, then quit (platform_quit)
 //     --snap-frame N      the frame: the Nth the display sends, from 1 (1 by default)
+//     --record FILE       write every frame to FILE as raw 24-bit RGB, top row first, then quit
+//     --record-seconds N  how long a recording is, at 60 frames a second (10 by default)
 //
-// Call once the display is made, before the first frame. Without --snap it changes nothing;
-// with it, it takes over the display's send, passing every frame on. Other arguments are left
-// for the platform. A path is relative to the working directory, which for a Mac app started
-// with open is /. What went wrong (no file name, a file it can't write, a build without
-// REPORT_SNAPSHOT) goes to platform_log, and the app quits all the same.
+// A recording fixes the app's clock (desktop_clock_fix) at 0 and moves it on a 60th of a second
+// with each frame sent, so that the video plays at the app's speed however long the frames took,
+// and an app that seeds from the clock makes the same frames every run. Once written, it logs
+// the ffmpeg command line that makes a video of it. The frame's size must stay the same: a
+// recording stops at a frame of another size.
+//
+// Call once the display is made, before the first frame. Without --snap or --record it changes
+// nothing; with one, it takes over the display's send, passing every frame on. Other arguments
+// are left for the platform. A path is relative to the working directory, which for a Mac app
+// started with open is /. What went wrong (no file name, a file it can't write, both options, a
+// build without REPORT_SNAPSHOT) goes to platform_log, and the app quits all the same.
 void desktop_snapshot(sr_display_t* display, int argc, const char* const argv[]);
 
 // Reports to platform_log every 2 seconds, as on the ESP32 (main_esp32.cpp), each built in with

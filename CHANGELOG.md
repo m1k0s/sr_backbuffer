@@ -10,6 +10,13 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- A desktop app built with `-DREPORT_SNAPSHOT=1` records itself with `--record FILE
+  [--record-seconds N]` (10 by default): every frame it sends, as raw RGB, at 60 frames a second
+  of its own clock, which the recording moves on a frame at a time, so that the video plays at
+  the app's speed however long the frames took and a run seeded from the clock is the same each
+  time. It logs the ffmpeg command line that makes a video of it. `desktop_clock_us` and
+  `desktop_clock_fix` (`platform_desktop.h`) keep the platform's own waits on the real clock.
+  The README shows Ruin Dash playing itself (`-DRUIN_DASH_AUTOPLAY=1`), recorded so.
 - Skinning in `sr_3d.h`. A mesh's `skin` (`sr_3d_skin_t`) puts each vertex on one bone or two
   blended by a weight (`sr_3d_skin_vertex_t`, those on one bone first), with key frames of each
   bone's transform from the mesh at rest to the pose in model space: a uniform scale, a rotation

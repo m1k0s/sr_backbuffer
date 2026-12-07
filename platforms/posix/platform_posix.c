@@ -1,10 +1,10 @@
 // The parts of platform.h that every POSIX desktop shares: the clock (platform_millis,
-// platform_micros, platform_micros64), the thread pool (platform_thread_count,
-// platform_run_parallel, platform_stack), a worker per CPU core after the first on pthreads,
-// started on first use, and the memory (platform_memory); the default allocator
-// (desktop_allocator); and the file system calls platform_files.c makes (desktop_file_open
-// and the rest). The macOS and Linux apps and the check driver (tools/check) build it;
-// each provides the rest of platform.h.
+// platform_micros, platform_micros64, and desktop_clock_us and desktop_clock_fix), the thread
+// pool (platform_thread_count, platform_run_parallel, platform_stack), a worker per CPU core
+// after the first on pthreads, started on first use, and the memory (platform_memory); the
+// default allocator (desktop_allocator); and the file system calls platform_files.c makes
+// (desktop_file_open and the rest). The macOS and Linux apps and the check driver (tools/check)
+// build it; each provides the rest of platform.h.
 //
 // Each worker waits on start, takes job indices from next until none are left, then posts
 // done. The semaphores order the job's fields before the workers read them and the workers'
@@ -45,11 +45,23 @@ static void pool_semaphore_post(pool_semaphore_t* semaphore) { sem_post(semaphor
 static void pool_semaphore_wait(pool_semaphore_t* semaphore) { while (sem_wait(semaphore) != 0) {} }
 #endif
 
-uint64_t platform_micros64(void)
+static uint64_t clock_fixed_us = DESKTOP_CLOCK_FREE;
+
+uint64_t desktop_clock_us(void)
 {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (uint64_t)t.tv_sec * 1000000u + (uint64_t)t.tv_nsec / 1000u;
+}
+
+void desktop_clock_fix(uint64_t us)
+{
+    clock_fixed_us = us;
+}
+
+uint64_t platform_micros64(void)
+{
+    return clock_fixed_us != DESKTOP_CLOCK_FREE ? clock_fixed_us : desktop_clock_us();
 }
 
 uint32_t platform_micros(void)
@@ -59,9 +71,7 @@ uint32_t platform_micros(void)
 
 uint32_t platform_millis(void)
 {
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return (uint32_t)((uint64_t)t.tv_sec * 1000u + (uint64_t)t.tv_nsec / 1000000u);
+    return (uint32_t)(platform_micros64() / 1000u);
 }
 
 #define POOL_MAX_WORKERS 63

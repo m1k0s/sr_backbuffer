@@ -5,9 +5,10 @@ builds every source (flags after the configuration go into `CFLAGS`; `LINUX_XREN
 CPU scaling); `run.sh` takes the same arguments and always builds first.
 
 - See a frame with `--snap FILE.png [--snap-frame N]` from a build with `-DREPORT_SNAPSHOT=1`
-  (`platform_desktop.h`; the app quits after). Capture the window itself with `xwd -id` of the
-  app's own window (`xwininfo -root -tree`, the child with class `("<name>" "<name>")`), not its
-  window manager frame, whose pixels come out garbled. Send it keys and clicks with `xdotool`
+  (`platform_desktop.h`; the app quits after), or a video's with `--record FILE`. The loop's
+  waits read `desktop_clock_us`: a recording stops the app's clock. Capture the window itself
+  with `xwd -id` of the app's own window (`xwininfo -root -tree`, the child with class
+  `("<name>" "<name>")`), not its window manager frame, whose pixels come out garbled. Send it keys and clicks with `xdotool`
   (`xdotool search --name <name> windowactivate --sync key ctrl+2`).
 - Check the fallbacks in Xephyr: `Xephyr :6 -ac -screen 1024x768 -extension MIT-SHM` (and/or
   `-extension RENDER`) for a server without them, and `-listen tcp` with `DISPLAY=127.0.0.1:9`

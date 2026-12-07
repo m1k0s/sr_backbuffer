@@ -1,10 +1,11 @@
 // The parts of platform.h that don't need the window, as platforms/posix/platform_posix.c
 // gives them on the POSIX desktops: the clock (platform_millis, platform_micros,
-// platform_micros64), on the performance counter, and the thread pool (platform_thread_count,
-// platform_run_parallel, platform_stack), a worker per logical processor after the first,
-// started on first use, and the memory (platform_memory); the default allocator
-// (desktop_allocator); and the file system calls platform_files.c makes (desktop_file_open
-// and the rest), on wide paths. main_windows.c provides the rest of platform.h.
+// platform_micros64, and desktop_clock_us and desktop_clock_fix), on the performance counter,
+// and the thread pool (platform_thread_count, platform_run_parallel, platform_stack), a worker
+// per logical processor after the first, started on first use, and the memory
+// (platform_memory); the default allocator (desktop_allocator); and the file system calls
+// platform_files.c makes (desktop_file_open and the rest), on wide paths. main_windows.c
+// provides the rest of platform.h.
 //
 // Each worker waits on start, takes job indices from next until none are left, then releases
 // done. The semaphores order the job's fields before the workers read them and the workers'
@@ -44,9 +45,21 @@ static uint64_t counter_time(uint64_t scale)
     return ticks / frequency * scale + ticks % frequency * scale / frequency;
 }
 
-uint64_t platform_micros64(void)
+static uint64_t clock_fixed_us = DESKTOP_CLOCK_FREE;
+
+uint64_t desktop_clock_us(void)
 {
     return counter_time(1000000u);
+}
+
+void desktop_clock_fix(uint64_t us)
+{
+    clock_fixed_us = us;
+}
+
+uint64_t platform_micros64(void)
+{
+    return clock_fixed_us != DESKTOP_CLOCK_FREE ? clock_fixed_us : desktop_clock_us();
 }
 
 uint32_t platform_micros(void)
@@ -56,7 +69,7 @@ uint32_t platform_micros(void)
 
 uint32_t platform_millis(void)
 {
-    return (uint32_t)counter_time(1000u);
+    return (uint32_t)(platform_micros64() / 1000u);
 }
 
 #define POOL_MAX_WORKERS 63

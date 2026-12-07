@@ -71,6 +71,14 @@ Start with the hello worlds: each is one short file that shows the least an app 
 | `ruin_dash` | A one-button runner: the animated character jumps, slides and kicks through a Kenney forest past archers, picking up relics. |
 | `demo` | The test app: every 2D and 3D scene, and Nuklear's demo with `-DTEST_NUKLEAR=1`. |
 
+![Ruin Dash playing itself at the Waveshare ESP32-S3-Touch-AMOLED-1.8's 368x448: a jump over
+water, a slide under a beam and relics picked up on a winding path](docs/ruin_dash.webp)
+
+An app built with `-DREPORT_SNAPSHOT=1` records itself on a desktop with `--record FILE
+[--record-seconds N]`, at 60 frames a second of its own time, and says how to make a video of it
+with ffmpeg (`platforms/desktop/platform_desktop.h`). That clip is Ruin Dash's, built with
+`-DRUIN_DASH_AUTOPLAY=1 -DRUIN_DASH_SHOW_FPS=0`.
+
 ### ESP32 boards
 
 `platformio.ini`, at the root, has an env per board. Open the root folder in VS Code with

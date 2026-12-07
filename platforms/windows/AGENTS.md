@@ -14,7 +14,7 @@ itself (`vswhere`, `vcvars64.bat`); `CC=cl` builds with MSVC's cl instead of cla
 - Windows is LLP64: `long` is 32 bits. MSVC's intrinsics aren't constant expressions: a
   shim used in static data (`SR_BSWAP16`, through `sr_pixel`) can't be one.
 - `<exe> --snap FILE.png [--snap-frame N]`, built with `-DREPORT_SNAPSHOT=1`, writes a frame and
-  quits (`platform_desktop.h`).
+  quits (`platform_desktop.h`); `--record FILE [--record-seconds N]` a video's frames.
 
 ## Maintainer's setup
 

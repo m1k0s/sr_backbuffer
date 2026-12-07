@@ -471,7 +471,7 @@ static void present_shown_pixmap(int32_t window_x, int32_t window_y)
     SyncHandle();
     XFlush(dpy);
 
-    const uint64_t until = platform_micros64() + 100000u;
+    const uint64_t until = desktop_clock_us() + 100000u;
     for (;;)
     {
         // Reading the events notes the serials that completed (present_wire_to_cookie).
@@ -483,7 +483,7 @@ static void present_shown_pixmap(int32_t window_x, int32_t window_y)
         {
             return;
         }
-        const uint64_t now = platform_micros64();
+        const uint64_t now = desktop_clock_us();
         if (now >= until)
         {
             return;
@@ -1232,7 +1232,7 @@ static void wait_for_events(uint64_t until)
         select(fd + 1, &fds, NULL, NULL, NULL);
         return;
     }
-    const uint64_t now = platform_micros64();
+    const uint64_t now = desktop_clock_us();
     if (now >= until)
     {
         return;
@@ -1320,9 +1320,9 @@ const char* platform_clipboard_get(uint32_t* length)
     XConvertSelection(x.display, x.clipboard, x.utf8_string, x.selection_property, x.window, CurrentTime);
     XFlush(x.display);
     XEvent event;
-    const uint64_t until = platform_micros64() + 250000u;
+    const uint64_t until = desktop_clock_us() + 250000u;
     bool answered = false;
-    while (!(answered = XCheckIfEvent(x.display, &event, &selection_notified, NULL)) && platform_micros64() < until)
+    while (!(answered = XCheckIfEvent(x.display, &event, &selection_notified, NULL)) && desktop_clock_us() < until)
     {
         wait_for_events(until);
     }
@@ -1508,7 +1508,7 @@ int main(int argc, char* argv[])
     app_init(display);
 
     const uint64_t period = 1000000u / LINUX_REFRESH_HZ;
-    uint64_t next = platform_micros64();
+    uint64_t next = desktop_clock_us();
     while (!x.quitting)
     {
         pump_events();
@@ -1519,7 +1519,7 @@ int main(int argc, char* argv[])
         if (x.suspended)
         {
             wait_for_events(0);
-            next = platform_micros64();
+            next = desktop_clock_us();
             continue;
         }
 #if LINUX_PRESENT
@@ -1531,13 +1531,13 @@ int main(int argc, char* argv[])
 #endif
         {
             // Until the next tick, handing the app events as they come.
-            while (!x.quitting && platform_micros64() < next)
+            while (!x.quitting && desktop_clock_us() < next)
             {
                 wait_for_events(next);
                 pump_events();
             }
             next += period;
-            const uint64_t now = platform_micros64();
+            const uint64_t now = desktop_clock_us();
             if (next < now) { next = now + period; }
             if (x.quitting || x.suspended) { continue; }
         }
