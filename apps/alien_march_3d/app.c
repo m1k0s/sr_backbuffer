@@ -1162,7 +1162,7 @@ static void resize(const sr_backbuffer_t* backbuffer)
     {
         sr_3d_z_buffer_destroy(z_buffer);
     }
-    z_buffer = sr_3d_z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->allocator);
+    z_buffer = sr_3d_z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->display->allocator);
     assert(z_buffer != NULL);
     platform_screen(&screen);
     font = backbuffer->height >= LARGE_HEIGHT ? noto_sans_mono_regular_13pt_7b() : minogram_6x10();
@@ -1279,7 +1279,7 @@ void app_configure(app_config_t* config)
 void app_init(sr_display_t* app_display)
 {
     display = app_display;
-    const sr_allocator_t allocator = display->backbuffer->allocator;
+    const sr_allocator_t allocator = display->allocator;
     for (int32_t i = 0; i < PALETTE_COUNT; ++i)
     {
         // The colour, then a darker shade for limbs.
@@ -1348,7 +1348,7 @@ void app_frame(void)
 
 void app_cleanup(void)
 {
-    const sr_allocator_t allocator = display->backbuffer->allocator;
+    const sr_allocator_t allocator = display->allocator;
     for (int32_t i = 0; i < FIGURE_COUNT; ++i)
     {
         figure_destroy(&figures[i], allocator);

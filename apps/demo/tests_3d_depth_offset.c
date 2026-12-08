@@ -88,13 +88,13 @@ void test_3d_depth_offset(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed
 
     if (depth_offset_scene == NULL)
     {
-        depth_offset_scene_create(&backbuffer->allocator);
+        depth_offset_scene_create(&backbuffer->display->allocator);
     }
     // Sized to the backbuffer: again whenever its size changes (a desktop window's can).
     if (depth_offset_z_buffer == NULL || depth_offset_z_buffer->width != backbuffer->width || depth_offset_z_buffer->height != backbuffer->height)
     {
         if (depth_offset_z_buffer != NULL) { sr_3d_z_buffer_destroy(depth_offset_z_buffer); }
-        depth_offset_z_buffer = sr_3d_z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->allocator);
+        depth_offset_z_buffer = sr_3d_z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->display->allocator);
         assert(depth_offset_z_buffer != NULL);
     }
 

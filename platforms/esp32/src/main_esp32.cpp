@@ -910,7 +910,7 @@ void setup()
         platform_log("platform_run_parallel: couldn't start the worker task, so jobs run on one core\n");
     }
     // 3D drawn into the display shares its work between the cores.
-    display->backbuffer->run = &platform_run_parallel;
+    display->run = &platform_run_parallel;
 #if HAS_TOUCH
     // After the display, whose pixels need the largest block of internal RAM there
     // is, and before a CST816 has been left untouched long enough to fall asleep.

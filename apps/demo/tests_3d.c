@@ -22,7 +22,7 @@ void test_3d(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_f
     {
         // One z-buffer shared by every mesh in the scene, sized to the backbuffer
         if (z_buffer != NULL) { sr_3d_z_buffer_destroy(z_buffer); }
-        z_buffer = sr_3d_z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->allocator);
+        z_buffer = sr_3d_z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->display->allocator);
         assert(z_buffer != NULL);
 
         // Prepare the camera details

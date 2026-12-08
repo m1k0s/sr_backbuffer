@@ -46,7 +46,7 @@ static uint8_t sprites_star_msb[8];
 
 static sr_backbuffer_t* sprites_pixmap(sr_backbuffer_t* backbuffer, uint16_t w, uint16_t h)
 {
-    sr_backbuffer_t* image = sr_pixmap_create(w, h, NULL, backbuffer->allocator, backbuffer->allocator);
+    sr_backbuffer_t* image = sr_pixmap_create(w, h, NULL, backbuffer->display->allocator, backbuffer->display->allocator);
     assert(image != NULL);
     sr_clear(image, image->transparent);
     return image;
@@ -83,8 +83,8 @@ static void sprites_images(sr_backbuffer_t* backbuffer)
         for (int32_t bit = 0; bit < 8; ++bit) { reversed |= ((sprites_star_lsb[row] >> bit) & 1u) << (7 - bit); }
         sprites_star_msb[row] = (uint8_t)reversed;
     }
-    sprites_label_lsb = sr_bitmap_create(8, 8, sprites_star_lsb, backbuffer->allocator, backbuffer->allocator);
-    sprites_label_msb = sr_bitmap_create(8, 8, sprites_star_msb, backbuffer->allocator, backbuffer->allocator);
+    sprites_label_lsb = sr_bitmap_create(8, 8, sprites_star_lsb, backbuffer->display->allocator, backbuffer->display->allocator);
+    sprites_label_msb = sr_bitmap_create(8, 8, sprites_star_msb, backbuffer->display->allocator, backbuffer->display->allocator);
     assert(sprites_label_lsb != NULL && sprites_label_msb != NULL);
     sprites_label_msb->type = (sr_backbuffer_type_t)(sprites_label_msb->type | sr_backbuffer_type_bitmap_msb);
     sprites_label_msb->pitch = 8;
@@ -216,7 +216,7 @@ static void sprites_z_buffer_for(sr_backbuffer_t* backbuffer)
     if (sprites_z_buffer == NULL || sprites_z_buffer->width != backbuffer->width || sprites_z_buffer->height != backbuffer->height)
     {
         if (sprites_z_buffer != NULL) { sr_3d_z_buffer_destroy(sprites_z_buffer); }
-        sprites_z_buffer = sr_3d_z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->allocator);
+        sprites_z_buffer = sr_3d_z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->display->allocator);
         assert(sprites_z_buffer != NULL);
     }
 }
@@ -244,7 +244,7 @@ void test_3d_sprites_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fi
     if (sprites_list == NULL || band_count != sprites_bands)
     {
         sr_3d_triangle_list_destroy(sprites_list);
-        sprites_list = sr_3d_triangle_list_create(backbuffer->allocator, band_count);
+        sprites_list = sr_3d_triangle_list_create(backbuffer->display->allocator, band_count);
         assert(sprites_list != NULL);
         sprites_bands = band_count;
     }

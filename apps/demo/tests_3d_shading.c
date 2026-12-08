@@ -105,14 +105,14 @@ void test_3d_shading_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fi
     if (shading_z_buffer == NULL || shading_z_buffer->width != backbuffer->width || shading_z_buffer->height != backbuffer->height)
     {
         if (shading_z_buffer != NULL) { sr_3d_z_buffer_destroy(shading_z_buffer); }
-        shading_z_buffer = sr_3d_z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->allocator);
+        shading_z_buffer = sr_3d_z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->display->allocator);
         assert(shading_z_buffer != NULL);
     }
     // A new list for a new number of bands; a list that wasn't drawn starts again.
     if (shading_triangles == NULL || band_count != shading_bands)
     {
         sr_3d_triangle_list_destroy(shading_triangles);
-        shading_triangles = sr_3d_triangle_list_create(backbuffer->allocator, band_count);
+        shading_triangles = sr_3d_triangle_list_create(backbuffer->display->allocator, band_count);
         assert(shading_triangles != NULL);
         shading_bands = band_count;
     }

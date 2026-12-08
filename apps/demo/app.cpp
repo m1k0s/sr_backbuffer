@@ -419,7 +419,7 @@ void app_init(sr_display_t* app_display)
     set_frame_scissor(backbuffer);
 
     // The platform's allocator, which knows where its memory is best spent.
-    const sr_allocator_t allocator = backbuffer->allocator;
+    const sr_allocator_t allocator = display->allocator;
     bitmap = sr_bitmap_create(gear_width, gear_height, (uint8_t*)gear_bits, allocator, allocator);
     assert(bitmap != NULL);
 

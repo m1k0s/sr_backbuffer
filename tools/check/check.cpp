@@ -1070,8 +1070,9 @@ static void library_checks(void)
         sr_3d_quaternion_rotation(&place.rotation, SR_INT32_TO_FIXED(30), 0, SR_FIXED_1, 0);
         sr_3d_transform_from_placement(&instances[i].model, &place);
     }
-    // On threads: C++ before C++20 can't name .run, so the target carries them.
-    target->run = &platform_run_parallel;
+    // On threads, which the calls into the target name: a pixmap that isn't a display's has none.
+    sr_run_parallel_t target_run = &platform_run_parallel;
+    auto run_for = [&](const sr_backbuffer_t* backbuffer) { return backbuffer == target ? target_run : (sr_run_parallel_t)NULL; };
     for (int32_t allocation = 0;; ++allocation)
     {
         failing.countdown = INT32_MAX;
@@ -1079,8 +1080,8 @@ static void library_checks(void)
         sr_3d_triangle_list_t* list = sr_3d_triangle_list_create(f, 2);
         failing.countdown = allocation;
         sr_3d_z_buffer_clear(z_buffer);
-        sr_3d_prepare_meshes(list, target, z_buffer, &camera, &light, instances, 3);
-        sr_3d_draw_triangle_list(list, target);
+        sr_3d_prepare_meshes(list, target, z_buffer, &camera, &light, instances, 3, .run = target_run);
+        sr_3d_draw_triangle_list(list, target, .run = target_run);
         const bool failed = allocation_failed();
         sr_3d_triangle_list_destroy(list);
         if (failing.live != 0) { fail("sr_3d_prepare_meshes", allocation); }
@@ -1109,8 +1110,8 @@ static void library_checks(void)
     {
         sr_clear(target, SR_PIXEL_BLACK);
         sr_3d_z_buffer_clear(z_buffer);
-        sr_3d_prepare_meshes(list, target, z_buffer, &camera, &light, teapots, 2);
-        sr_3d_draw_triangle_list(list, target);
+        sr_3d_prepare_meshes(list, target, z_buffer, &camera, &light, teapots, 2, .run = target_run);
+        sr_3d_draw_triangle_list(list, target, .run = target_run);
     };
     failing.countdown = INT32_MAX;
     failing.exhausted = false;
@@ -1159,16 +1160,16 @@ static void library_checks(void)
     {
         sr_clear(backbuffer, SR_PIXEL_BLACK);
         sr_3d_z_buffer_clear(z_buffer);
-        sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, teapots[0].mesh, &teapots[0].pose, &teapots[0].model);
+        sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, teapots[0].mesh, &teapots[0].pose, &teapots[0].model, .run = run_for(backbuffer));
         sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, 20, 10, 24, 12, SR_PIXEL_RED);
-        sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, teapots[1].mesh, &teapots[1].pose, &teapots[1].model);
+        sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, teapots[1].mesh, &teapots[1].pose, &teapots[1].model, .run = run_for(backbuffer));
         sr_3d_z_buffer_clear(z_buffer);
-        sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, instances[1].mesh, NULL, &instances[1].model);
+        sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, instances[1].mesh, NULL, &instances[1].model, .run = run_for(backbuffer));
     };
     draw_deferred(target);
     memcpy(expected, target->buffer, target_bytes);
     sr_display_t* deferring = sr_display_create(64, 48, 0, a, NULL, &ignore_send, NULL, a);
-    deferring->backbuffer->run = &platform_run_parallel;
+    deferring->run = &platform_run_parallel;
     draw_deferred(deferring->backbuffer);
     sr_display_present(deferring);
     if (memcmp(deferring->backbuffer->buffer, expected, target_bytes) != 0)
@@ -1190,10 +1191,10 @@ static void library_checks(void)
     auto draw_cleared = [&](sr_backbuffer_t* backbuffer, sr_display_t* display)
     {
         sr_3d_clear(backbuffer, z_buffer, sr_pack_pixel(30, 34, 46));
-        sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, teapots[0].mesh, &teapots[0].pose, &teapots[0].model);
-        sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, instances[1].mesh, NULL, &instances[1].model);
+        sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, teapots[0].mesh, &teapots[0].pose, &teapots[0].model, .run = run_for(backbuffer));
+        sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, instances[1].mesh, NULL, &instances[1].model, .run = run_for(backbuffer));
         if (display != NULL) { sr_display_wait(display); }
-        sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, teapots[1].mesh, &teapots[1].pose, &teapots[1].model);
+        sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, teapots[1].mesh, &teapots[1].pose, &teapots[1].model, .run = run_for(backbuffer));
         sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, 20, 10, 24, 12, SR_PIXEL_RED);
     };
     draw_cleared(target, NULL);
@@ -1203,7 +1204,7 @@ static void library_checks(void)
     {
         sr_display_t* display = sr_display_create(64, 48, cleared_band_rows[i], a, NULL, &send, &count_wait, a);
         sr_backbuffer_t* bb = display->backbuffer;
-        if (i == 1) { bb->run = &platform_run_parallel; }
+        if (i == 1) { display->run = &platform_run_parallel; }
         const char* what = i == 0 ? "on one thread" : i == 1 ? "on threads" : "banded";
         if (bb->buffer != NULL)
         {
@@ -1270,14 +1271,14 @@ static void library_checks(void)
         for (int32_t i = 0; i < 4; ++i)
         {
             const sr_3d_mesh_t* mesh = !undepthed ? unbuffered[i].mesh : i == 0 ? &undepthed_teapot.mesh : &undepthed_cube.mesh;
-            sr_3d_draw_mesh(backbuffer, depth, &camera, &light, mesh, &unbuffered[i].pose, &unbuffered[i].model);
+            sr_3d_draw_mesh(backbuffer, depth, &camera, &light, mesh, &unbuffered[i].pose, &unbuffered[i].model, .run = run_for(backbuffer));
         }
     };
     // Drawn at once, a mesh may take another rasteriser than one drawn through a list, which the
     // rest are: each is compared with the copies drawn the same way.
     for (int32_t i = 0; i < 3; ++i)
     {
-        target->run = i == 0 ? NULL : &platform_run_parallel;
+        target_run = i == 0 ? NULL : &platform_run_parallel;
         if (i < 2)
         {
             draw_unbuffered(target, z_buffer, false);
@@ -1292,14 +1293,16 @@ static void library_checks(void)
         }
         if (i < 2)
         {
+            // Without a z-buffer or a display, sr_3d has no allocator: the draws above grew the
+            // memory it shares to what these need.
             draw_unbuffered(target, NULL, false);
         }
         else
         {
             sr_3d_triangle_list_t* list = sr_3d_triangle_list_create(a, 2);
             sr_clear(target, sr_pack_pixel(30, 34, 46));
-            sr_3d_prepare_meshes(list, target, NULL, &camera, &light, unbuffered, 4);
-            sr_3d_draw_triangle_list(list, target);
+            sr_3d_prepare_meshes(list, target, NULL, &camera, &light, unbuffered, 4, .run = target_run);
+            sr_3d_draw_triangle_list(list, target, .run = target_run);
             sr_3d_triangle_list_destroy(list);
         }
         if (memcmp(target->buffer, expected, target_bytes) != 0)
@@ -1312,7 +1315,7 @@ static void library_checks(void)
     {
         sr_display_t* display = sr_display_create(64, 48, cleared_band_rows[i], a, NULL, &send, NULL, a);
         sr_backbuffer_t* bb = display->backbuffer;
-        if (i == 1) { bb->run = &platform_run_parallel; }
+        if (i == 1) { display->run = &platform_run_parallel; }
         draw_unbuffered(bb, NULL, false);
         sr_display_present(display);
         bool same = true;
@@ -1591,7 +1594,7 @@ int main(int argc, char** argv)
     {
         sr_display_t* banded = sr_display_create(536, 240, band_rows[r], a, NULL, &send, NULL, a);
         // On threads: a mesh's pixels are the same on any (see sr_3d_draw_mesh_args_t::run).
-        banded->backbuffer->run = &platform_run_parallel;
+        banded->run = &platform_run_parallel;
         for (int32_t degrees = 0; degrees < 360; degrees += 45)
         {
             for (size_t p = 0; p < 3; ++p)
@@ -1609,7 +1612,7 @@ int main(int argc, char** argv)
     {
         sr_display_t* resized = sr_display_create(536, 240, r == 0 ? 0 : 32, a, NULL, &send, NULL, a);
         // The whole-frame one on threads, drawing its meshes straight away.
-        if (r == 0) { resized->backbuffer->run = &platform_run_parallel; }
+        if (r == 0) { resized->run = &platform_run_parallel; }
         for (size_t k = 0; k < sizeof(sizes) / sizeof(*sizes); ++k)
         {
             sr_display_resize(resized, sizes[k][0], sizes[k][1]);

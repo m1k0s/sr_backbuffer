@@ -156,13 +156,13 @@ void test_3d_teapot_prepare(sr_backbuffer_t* backbuffer, uint32_t ms, const sr_3
     if (teapot_z_buffer == NULL || teapot_z_buffer->width != backbuffer->width || teapot_z_buffer->height != backbuffer->height)
     {
         if (teapot_z_buffer != NULL) { sr_3d_z_buffer_destroy(teapot_z_buffer); }
-        teapot_z_buffer = sr_3d_z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->allocator);
+        teapot_z_buffer = sr_3d_z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->display->allocator);
         assert(teapot_z_buffer != NULL);
     }
     if (teapot_triangles == NULL || band_count != teapot_bands)
     {
         sr_3d_triangle_list_destroy(teapot_triangles);
-        teapot_triangles = sr_3d_triangle_list_create(backbuffer->allocator, band_count);
+        teapot_triangles = sr_3d_triangle_list_create(backbuffer->display->allocator, band_count);
         assert(teapot_triangles != NULL);
         teapot_bands = band_count;
     }

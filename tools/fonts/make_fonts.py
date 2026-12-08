@@ -198,12 +198,7 @@ def make_font8x8_pixmap(font8x8):
     {name}_pixmap_width - 1,
     {name}_pixmap_height - 1,
     (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_external),
-    {{ {{ 0 }}, NULL, NULL }},
-    {{ {{ 0 }}, NULL, NULL }},
     0,
-    0,
-    0,
-    NULL,
 }};
 
 """)

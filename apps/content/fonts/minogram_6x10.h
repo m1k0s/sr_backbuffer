@@ -36,12 +36,7 @@ static const sr_backbuffer_t minogram_6x10_backbuffer PROGMEM = {
     minogram_6x10_width - 1,
     minogram_6x10_height - 1,
     (sr_backbuffer_type_t)(sr_backbuffer_type_bitmap | sr_backbuffer_type_external),
-    { { 0 }, NULL, NULL },
-    { { 0 }, NULL, NULL },
     0,
-    0,
-    0,
-    NULL,
 };
 
 static const sr_glyph_t minogram_6x10_glyphs[] PROGMEM = {

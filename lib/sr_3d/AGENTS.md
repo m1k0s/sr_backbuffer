@@ -20,7 +20,7 @@ Its Doxygen describes the pipeline. What a change can break:
   and each recorded batch count in `sr_3d_draw_mesh_pending`; the list empties when it is 0, so a
   recording discarded without replay must hold no meshes (`sr_display_resize` discards the
   queue). A batch whose bands were all skipped never replays: it stops counting once its
-  backbuffer presents again (`sr_backbuffer_t::presents`), or its recording is discarded: sr_3d
+  display presents again (`sr_display_t::presents`), or its recording is discarded: sr_3d
   stays deferred into it while it holds batches (`sr_3d_draw_mesh_hold`), so a destroyed display
   is never read after. Whole-frame meshes go through the list too, so they draw set-up
   triangles (`SR_TRIANGLE_RASTERIZER` 1) in every configuration.
@@ -31,9 +31,9 @@ Its Doxygen describes the pipeline. What a change can break:
 - The bounding-box cull (`sr_3d_culled`) and the rows recorded for it (`sr_3d_rows`) only
   reject what would draw nothing: any change to them must leave `regression.sh` unchanged.
 - Profiling builds prepare and draw on one thread: their counters aren't thread-safe.
-- A zero `.run` means the backbuffer's threads, not one thread: code that must stay on the
-  calling thread (the perf suite's serial timings, `check.cpp`'s `bands1` reference) passes
-  `sr_run_serial`.
+- A zero `.run` means the display's threads (none for other pixmaps), not one thread: code
+  that must stay on the calling thread (the perf suite's serial timings, `check.cpp`'s `bands1`
+  reference) passes `sr_run_serial`.
 - The scanline layers that the variants call with constant flags are `SR_ALWAYS_INLINE_LARGE`,
   which cl doesn't force (its comment has the trade-off): a large function specialised by its
   callers takes it, not `SR_ALWAYS_INLINE`.

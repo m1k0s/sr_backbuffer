@@ -413,7 +413,7 @@ void app_configure(app_config_t* config)
 void app_init(sr_display_t* app_display)
 {
     display = app_display;
-    const sr_allocator_t allocator = display->backbuffer->allocator;
+    const sr_allocator_t allocator = display->allocator;
     for (int32_t i = 0; i < SPRITE_COUNT; ++i)
     {
         sprites[i] = sprite_create(i, sprite_bits[i], allocator);

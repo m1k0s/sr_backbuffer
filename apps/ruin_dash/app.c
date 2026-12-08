@@ -1283,7 +1283,7 @@ static void draw_overlay(sr_backbuffer_t* backbuffer)
 static void best_load(void)
 {
     platform_file_t file;
-    if (!platform_file_open(PLATFORM_FILES_DATA, BEST_FILE, display->backbuffer->allocator, &file))
+    if (!platform_file_open(PLATFORM_FILES_DATA, BEST_FILE, display->allocator, &file))
     {
         return;
     }
@@ -1318,7 +1318,7 @@ static void resize(const sr_backbuffer_t* backbuffer)
     {
         sr_3d_z_buffer_destroy(z_buffer);
     }
-    z_buffer = sr_3d_z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->allocator);
+    z_buffer = sr_3d_z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->display->allocator);
     assert(z_buffer != NULL);
     platform_screen(&screen);
     font = backbuffer->width >= LARGE_SIDE && backbuffer->height >= LARGE_SIDE ? noto_sans_mono_regular_13pt_7b() : minogram_6x10();
@@ -1375,7 +1375,7 @@ void app_init(sr_display_t* app_display)
     pieces_find();
     floor_create();
     shadow_create();
-    relic_create(display->backbuffer->allocator);
+    relic_create(display->allocator);
 
     // A white light from above, behind the camera and to the left.
     light.color.r = SR_FIXED_1;
@@ -1385,7 +1385,7 @@ void app_init(sr_display_t* app_display)
     const sr_fixed_t origin[3] = { 0, 0, 0 };
     const sr_fixed_t up[3] = { 0, SR_FIXED_1, 0 };
     sr_3d_transform_look_at(&light.transform, light_position, origin, up);
-    impostors_create(display->backbuffer->allocator);
+    impostors_create(display->allocator);
 
     title_font = font8x8_basic();
     game_init();

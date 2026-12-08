@@ -701,7 +701,7 @@ static void scene_frame(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
     if (z_buffer == NULL || z_buffer->width != backbuffer->width || z_buffer->height != backbuffer->height)
     {
         if (z_buffer != NULL) { sr_3d_z_buffer_destroy(z_buffer); }
-        z_buffer = sr_3d_z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->allocator);
+        z_buffer = sr_3d_z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->display->allocator);
         assert(z_buffer != NULL);
         camera.half_width = SR_INT32_TO_FIXED(backbuffer->width) >> 1;
         camera.half_height = SR_INT32_TO_FIXED(backbuffer->height) >> 1;
@@ -711,10 +711,10 @@ static void scene_frame(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
     // One-off prep
     if (scene_instances == NULL)
     {
-        scene_instances = (sr_3d_mesh_instance_t*)backbuffer->allocator.allocate(backbuffer->allocator.data, sizeof(sr_3d_mesh_instance_t) * SCENE_MAX_INSTANCES);
+        scene_instances = (sr_3d_mesh_instance_t*)backbuffer->display->allocator.allocate(backbuffer->display->allocator.data, sizeof(sr_3d_mesh_instance_t) * SCENE_MAX_INSTANCES);
         assert(scene_instances != NULL);
 
-        sr_allocator_t allocator = backbuffer->allocator;
+        sr_allocator_t allocator = backbuffer->display->allocator;
         // The floor and walls: unlit (their light is baked into their textures), with no depth.
         for (uint32_t b = 0; b < FLOOR_BANDS; ++b)
         {
@@ -808,7 +808,7 @@ static void scene_frame(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
     if (!each_mesh && (scene_triangles == NULL || band_count != scene_bands))
     {
         sr_3d_triangle_list_destroy(scene_triangles);
-        scene_triangles = sr_3d_triangle_list_create(backbuffer->allocator, band_count);
+        scene_triangles = sr_3d_triangle_list_create(backbuffer->display->allocator, band_count);
         assert(scene_triangles != NULL);
         scene_bands = band_count;
     }

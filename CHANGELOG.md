@@ -232,6 +232,15 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- `sr_backbuffer_t` holds only what drawing into and from an image needs, and `display`, the
+  display whose backbuffer it is or NULL: 40 bytes on the ESP32 rather than 84, 48 on 64-bit
+  hosts rather than 144. Its `allocator` and `backbuffer_allocator` go: created backbuffers keep
+  them out of sight for `sr_backbuffer_destroy()`, and apps take `display->allocator`. `run`
+  moves to `sr_display_t::run` (`display->run = &platform_run_parallel;`), as do the internal
+  `recorder`, `deferred` and `presents`; `sr_backbuffer_type_display` goes. An image
+  initialised by position, such as a generated font, ends at `transparent`. sr_3d's memory
+  comes from the display's allocator, or else the z-buffer's: a mesh drawn without a z-buffer
+  into a pixmap that isn't a display's backbuffer draws only once that memory has grown.
 - `sr_fill_polygon` and `sr_interpolate_polygon` take any number of points. `SR_MAX_POLY_CORNERS`
   becomes `SR_MAX_POLY_EDGES_PER_ROW`, the most edges that cross any one row, 2 for a convex
   polygon; arcs no longer depend on it. A polygon with more points than that costs a pass over

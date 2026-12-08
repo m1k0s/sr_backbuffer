@@ -363,7 +363,7 @@ static void resize(const sr_backbuffer_t* backbuffer)
     {
         sr_3d_z_buffer_destroy(z_buffer);
     }
-    z_buffer = sr_3d_z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->allocator);
+    z_buffer = sr_3d_z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->display->allocator);
     assert(z_buffer != NULL);
 
     camera.half_width = SR_INT32_TO_FIXED(backbuffer->width) / 2;

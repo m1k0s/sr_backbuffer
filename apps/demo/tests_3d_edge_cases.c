@@ -50,7 +50,7 @@ void test_3d_edge_cases(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
     const sr_3d_mesh_t* cube = cube_mesh();
     if (list == NULL)
     {
-        list = sr_3d_triangle_list_create(backbuffer->allocator, 1);
+        list = sr_3d_triangle_list_create(backbuffer->display->allocator, 1);
         assert(list != NULL);
         assert(cube->submeshes_count == 1);
         repeated_material = *cube->submeshes[0].material;
@@ -78,7 +78,7 @@ void test_3d_edge_cases(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
     if (z_buffer == NULL || z_buffer->width != backbuffer->width || z_buffer->height != backbuffer->height)
     {
         if (z_buffer != NULL) { sr_3d_z_buffer_destroy(z_buffer); }
-        z_buffer = sr_3d_z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->allocator);
+        z_buffer = sr_3d_z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->display->allocator);
         assert(z_buffer != NULL);
     }
 

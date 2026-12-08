@@ -829,12 +829,7 @@ static const sr_backbuffer_t font8x8_basic_backbuffer PROGMEM = {
     font8x8_basic_pixmap_width - 1,
     font8x8_basic_pixmap_height - 1,
     (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_external),
-    { { 0 }, NULL, NULL },
-    { { 0 }, NULL, NULL },
     0,
-    0,
-    0,
-    NULL,
 };
 
 static const sr_glyph_t font8x8_basic_glyphs[] PROGMEM = {

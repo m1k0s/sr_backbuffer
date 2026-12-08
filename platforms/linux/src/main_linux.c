@@ -882,7 +882,7 @@ static sr_display_t* create_display(const app_config_t* config)
         return NULL;
     }
     // 3D drawn into the display shares its work between the pool's threads.
-    display->backbuffer->run = &platform_run_parallel;
+    display->run = &platform_run_parallel;
     display->rotation = config->rotation;
     x.display_sr = display;
     return display;

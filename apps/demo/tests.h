@@ -69,7 +69,7 @@ void test_3d_scene(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa
 // test_3d_scene in two halves: everything up to the pixels (it writes nothing to the
 // backbuffer, so it can run while the last frame is still being sent), a mesh at a time, then
 // the pixels, in bands of rows. run runs the meshes' and then the bands' jobs at the same
-// time (NULL: the backbuffer's threads; sr_run_serial: in turn). test_3d_scene does both in one band on the calling thread.
+// time (NULL: the display's threads; sr_run_serial: in turn). test_3d_scene does both in one band on the calling thread.
 void test_3d_scene_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy, uint16_t band_count, sr_run_parallel_t run);
 void test_3d_scene_draw(sr_backbuffer_t* backbuffer, sr_run_parallel_t run);
 // test_3d_scene drawn a mesh at a time with sr_3d_draw_mesh on run's threads (NULL: the

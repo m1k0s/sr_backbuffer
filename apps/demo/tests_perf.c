@@ -541,7 +541,7 @@ static bool perf_grid_initialize(sr_backbuffer_t* backbuffer)
 {
     if (perf_grid_triangles != NULL) { return true; }
 
-    perf_grid = (perf_grid_t*)backbuffer->allocator.allocate(backbuffer->allocator.data, sizeof(perf_grid_t));
+    perf_grid = (perf_grid_t*)backbuffer->display->allocator.allocate(backbuffer->display->allocator.data, sizeof(perf_grid_t));
     if (perf_grid == NULL) { return false; }
     int16_t* perf_grid_positions = perf_grid->positions;
     int8_t* perf_grid_normals = perf_grid->normals;
@@ -600,7 +600,7 @@ static bool perf_grid_initialize(sr_backbuffer_t* backbuffer)
     perf_corrugated_mesh.positions = perf_grid->corrugated_positions;
     sr_3d_mesh_compute_extents(&perf_corrugated_mesh);
 
-    perf_grid_texture = sr_pixmap_create(16, 16, NULL, backbuffer->allocator, backbuffer->allocator);
+    perf_grid_texture = sr_pixmap_create(16, 16, NULL, backbuffer->display->allocator, backbuffer->display->allocator);
     if (perf_grid_texture == NULL) { return false; }
     sr_clear(perf_grid_texture, sr_pack_pixel(180, 140, 90));
 
@@ -620,7 +620,7 @@ static bool perf_grid_initialize(sr_backbuffer_t* backbuffer)
     sr_maths_trig(SR_INT32_TO_FIXED(53), &s, &c);
     sr_3d_transform_rotate_x(&perf_grid_light.transform, -s, c);
 
-    perf_grid_triangles = sr_3d_triangle_list_create(backbuffer->allocator, 1);
+    perf_grid_triangles = sr_3d_triangle_list_create(backbuffer->display->allocator, 1);
     return perf_grid_triangles != NULL;
 }
 
@@ -698,7 +698,7 @@ static void perf_z_buffer_clear(sr_backbuffer_t* backbuffer)
 {
     if (perf_z_buffer == NULL)
     {
-        perf_z_buffer = sr_3d_z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->allocator);
+        perf_z_buffer = sr_3d_z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->display->allocator);
     }
     if (perf_z_buffer != NULL)
     {
@@ -845,7 +845,7 @@ static void perf_sprites(sr_backbuffer_t* backbuffer)
 {
     // perf_fills set up the quad and the camera.
     if (perf_z_buffer == NULL || perf_quad_mesh.positions == NULL) { return; }
-    sr_backbuffer_t* image = sr_pixmap_create(PERF_SPRITE_PIXELS, PERF_SPRITE_PIXELS, NULL, backbuffer->allocator, backbuffer->allocator);
+    sr_backbuffer_t* image = sr_pixmap_create(PERF_SPRITE_PIXELS, PERF_SPRITE_PIXELS, NULL, backbuffer->display->allocator, backbuffer->display->allocator);
     if (image == NULL) { return; }
     for (int32_t y = 0; y < PERF_SPRITE_PIXELS; y += 8)
     {
@@ -1111,7 +1111,7 @@ static sr_run_parallel_t perf_crates_run = &sr_run_serial;
 static bool perf_crates_initialize(sr_backbuffer_t* backbuffer)
 {
     if (perf_crates != NULL) { return true; }
-    sr_allocator_t allocator = backbuffer->allocator;
+    sr_allocator_t allocator = backbuffer->display->allocator;
     perf_crates_triangles = sr_3d_triangle_list_create(allocator, 1);
     perf_crates_triangles_threads = sr_3d_triangle_list_create(allocator, (uint16_t)(platform_thread_count() * 2));
     if (perf_crates_triangles == NULL || perf_crates_triangles_threads == NULL) { return false; }

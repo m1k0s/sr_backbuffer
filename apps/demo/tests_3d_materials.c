@@ -203,13 +203,13 @@ void test_3d_materials(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t 
 
     if (materials_scene == NULL)
     {
-        materials_scene_create(&backbuffer->allocator);
+        materials_scene_create(&backbuffer->display->allocator);
     }
     // Sized to the backbuffer: again whenever its size changes (a desktop window's can).
     if (materials_z_buffer == NULL || materials_z_buffer->width != backbuffer->width || materials_z_buffer->height != backbuffer->height)
     {
         if (materials_z_buffer != NULL) { sr_3d_z_buffer_destroy(materials_z_buffer); }
-        materials_z_buffer = sr_3d_z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->allocator);
+        materials_z_buffer = sr_3d_z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->display->allocator);
         assert(materials_z_buffer != NULL);
     }
 

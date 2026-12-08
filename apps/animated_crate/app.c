@@ -396,7 +396,7 @@ void app_init(sr_display_t* app_display)
     }
 
     crate_create();
-    triangles = sr_3d_triangle_list_create(display->backbuffer->allocator, (uint16_t)(platform_thread_count() * 2));
+    triangles = sr_3d_triangle_list_create(display->allocator, (uint16_t)(platform_thread_count() * 2));
     assert(triangles != NULL);
 
     sr_3d_animator_init(&crate_animator, crate_clips, CRATE_CLIP_COUNT, CRATE_REST);
