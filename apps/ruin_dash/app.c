@@ -81,7 +81,7 @@
 
 // The floor, in rows of ROW_LENGTH (game.h) along the track: FLOOR_BEHIND of them behind the
 // runner, where the bottom of the screen meets the floor, and the rest ahead. Each row is
-// FLOOR_COLUMNS quads across: grass in bands, a mossy verge, the path's two stone slabs, whose
+// FLOOR_COLUMNS quads across: grass, a mossy verge, the path's two stone slabs, whose
 // joint is to one side or the other of the middle by turns, as bricks are laid, then the verge
 // and grass again. The floor moves two rows at a time, so the slabs keep their places. Past
 // FLOOR_NEAR_ROWS a floor row is two of the track's, in the fog where the difference doesn't
@@ -90,7 +90,7 @@
 #define FLOOR_NEAR_ROWS 20                      // from FLOOR_BEHIND behind the runner to 8 units ahead
 #define FLOOR_ROWS (FLOOR_NEAR_ROWS + (FLOOR_SPAN_ROWS - FLOOR_NEAR_ROWS) / 2)
 #define FLOOR_BEHIND 4
-#define FLOOR_COLUMNS 10
+#define FLOOR_COLUMNS 6
 #define FLOOR_QUADS (FLOOR_ROWS * FLOOR_COLUMNS)
 #define FLOOR_SIDE 40               // how far the grass reaches either side, in units
 #define FLOOR_RANGE_LOG2 6
@@ -122,7 +122,7 @@
 
 // The fog everything is drawn in, from FOG_NEAR units along the view to all fog by FOG_FAR,
 // just short of how far things are drawn: the sky is its colour, so the world fades into it.
-#define FOG_NEAR 9
+#define FOG_NEAR 7
 #define FOG_FAR (DRAW_UNITS - 1)
 static const sr_3d_fog_t fog = { { 150, 200, 235 }, SR_INT32_TO_FIXED(FOG_NEAR), SR_INT32_TO_FIXED(FOG_FAR) };
 
@@ -612,10 +612,7 @@ static void floor_lay(int32_t first_row)
             const uint32_t track_row = (uint32_t)(first_row + floor_edge_row(row));
             const uint32_t course = row < FLOOR_NEAR_ROWS ? track_row : track_row >> 1;
             const sr_fixed_t joint = (course & 1) != 0 ? SLAB_JOINT : -SLAB_JOINT;
-            const sr_fixed_t xs[FLOOR_COLUMNS + 1] = {
-                -left, SR_INT32_TO_FIXED(-4), SR_INT32_TO_FIXED(-2), -VERGE_HALF, -PATH_HALF, joint,
-                PATH_HALF, VERGE_HALF, SR_INT32_TO_FIXED(2), SR_INT32_TO_FIXED(4), right,
-            };
+            const sr_fixed_t xs[FLOOR_COLUMNS + 1] = { -left, -VERGE_HALF, -PATH_HALF, joint, PATH_HALF, VERGE_HALF, right };
             for (int32_t column = 0; column <= FLOOR_COLUMNS; ++column)
             {
                 // Far edges are the even vertices of a row, near ones the odd.
@@ -643,7 +640,7 @@ static void draw_floor(void)
         for (int32_t column = 0; column < FLOOR_COLUMNS; ++column)
         {
             // Which of grass, verge, stone and water, and a shade of it from a hash of the quad.
-            const int32_t kind = water ? 3 : column == 3 || column == 6 ? 1 : column == 4 || column == 5 ? 2 : 0;
+            const int32_t kind = water ? 3 : column == 1 || column == 4 ? 1 : column == 2 || column == 3 ? 2 : 0;
             static const uint8_t firsts[] = { FLOOR_GRASS, FLOOR_VERGE, FLOOR_STONE, FLOOR_WATER };
             const uint32_t h = hash((uint32_t)track_row * FLOOR_COLUMNS + (uint32_t)column);
             const uint8_t color = (uint8_t)(firsts[kind] + (h >> 8) % floor_shades[kind]);

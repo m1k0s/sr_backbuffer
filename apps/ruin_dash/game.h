@@ -69,7 +69,7 @@
 #define FENCE_LENGTH (STEPS_PER_UNIT / 4)
 #define FENCE_HEIGHT (STEPS_PER_UNIT * 9 / 20)
 #define GAP_LENGTH STEPS_PER_UNIT
-#define ROW_LENGTH (STEPS_PER_UNIT / 2)   // a gap starts at a multiple of this, for the app's floor
+#define ROW_LENGTH (STEPS_PER_UNIT / 2)   // a gap starts at a multiple of two of these, for the app's floor
 #define BEAM_LENGTH (STEPS_PER_UNIT / 5)
 #define TARGET_LENGTH (STEPS_PER_UNIT * 2 / 5)
 #define ARROWS_LENGTH (STEPS_PER_UNIT / 4)
@@ -378,7 +378,7 @@ static void track_lay(void)
     const int32_t kind = random_below(kinds);
     if (kind == OBSTACLE_GAP)
     {
-        start = (start + ROW_LENGTH - 1) / ROW_LENGTH * ROW_LENGTH;
+        start = (start + 2 * ROW_LENGTH - 1) / (2 * ROW_LENGTH) * (2 * ROW_LENGTH);
     }
     static const int32_t lengths[OBSTACLE_KINDS] = { FENCE_LENGTH, GAP_LENGTH, BEAM_LENGTH, TARGET_LENGTH, ARROWS_LENGTH, ARROWS_LENGTH };
     const int32_t length = lengths[kind];
