@@ -19,8 +19,15 @@ Its Doxygen describes the pipeline. What a change can break:
   clear, those segments and the meshes queued since, or records drawing them. Prepared meshes
   and each recorded batch count in `sr_3d_draw_mesh_pending`; the list empties when it is 0, so a
   recording discarded without replay must hold no meshes (`sr_display_resize` discards the
-  queue). Whole-frame meshes go through the list too, so they draw set-up triangles
-  (`SR_TRIANGLE_RASTERIZER` 1) in every configuration.
+  queue). A batch whose bands were all skipped never replays: it stops counting once its
+  backbuffer presents again (`sr_backbuffer_t::presents`), or its recording is discarded: sr_3d
+  stays deferred into it while it holds batches (`sr_3d_draw_mesh_hold`), so a destroyed display
+  is never read after. Whole-frame meshes go through the list too, so they draw set-up
+  triangles (`SR_TRIANGLE_RASTERIZER` 1) in every configuration.
+- A banded display skips a batch's bands by its record, which hashes its triangles once its
+  inputs are the last frame's, with what drawing reaches by pointer (materials, textures' and
+  sprite images' versions). Anything new a batch reads by pointer as it draws goes into those
+  hashes (`sr_3d_draw_mesh_add`, `sr_3d_draw_sprites_add`), or a changed band is skipped.
 - The bounding-box cull (`sr_3d_culled`) and the rows recorded for it (`sr_3d_rows`) only
   reject what would draw nothing: any change to them must leave `regression.sh` unchanged.
 - Profiling builds prepare and draw on one thread: their counters aren't thread-safe.

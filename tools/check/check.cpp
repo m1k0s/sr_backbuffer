@@ -396,6 +396,107 @@ static void check_band_skipping(sr_allocator_t a)
     expect("after sr_display_resize", frame(3), 3);
     sr_backbuffer_destroy(image);
     sr_display_destroy(display);
+
+    // A mesh that stands still: its bands are skipped once its triangles are the last frame's.
+    display = sr_display_create(64, 48, 16, a, NULL, &send, NULL, a);
+    sr_3d_z_buffer_t* z_buffer = sr_3d_z_buffer_create(64, 48, a);
+    sr_3d_camera_t camera;
+    camera.half_width = SR_INT32_TO_FIXED(32);
+    camera.half_height = SR_INT32_TO_FIXED(24);
+    sr_3d_perspective_init(&camera.projection, SR_INT32_TO_FIXED(60), SR_FIXED_DIV(camera.half_width, camera.half_height), SR_FIXED_1 / 2, SR_INT32_TO_FIXED(100));
+    sr_3d_transform_identity(&camera.transform);
+    sr_3d_transform_translate(&camera.transform, 0, 0, SR_INT32_TO_FIXED(5));
+    sr_3d_light_t light;
+    light.color.r = light.color.g = light.color.b = SR_FIXED_1;
+    sr_3d_transform_identity(&light.transform);
+    // A cube in the top band, or with angle nonzero, turned (rows 4 to 12 or so either way).
+    const auto mesh_frame = [&](int32_t angle) {
+        sr_backbuffer_t* bb = display->backbuffer;
+        sr_3d_placement_t place = { { 0, SR_FLOAT_TO_FIXED(1.6f), 0 }, { 0, 0, 0, 0 }, { SR_FIXED_1 / 4, SR_FIXED_1 / 4, SR_FIXED_1 / 4 } };
+        sr_3d_quaternion_rotation(&place.rotation, SR_INT32_TO_FIXED(30 + angle), 0, SR_FIXED_1, 0);
+        sr_3d_transform_t model;
+        sr_3d_transform_from_placement(&model, &place);
+        sr_3d_clear(bb, z_buffer, SR_PIXEL_BLACK);
+        sr_3d_draw_mesh(bb, z_buffer, &camera, &light, cube_mesh(), NULL, &model);
+        sr_display_wait(display);
+        const uint32_t sends = check.sends;
+        sr_display_present(display);
+        return check.sends - sends;
+    };
+    // Its triangles are hashed once what it was drawn from is the last frame's, so a mesh that
+    // stops is skipped from its third frame: the second hashes, the first was stamped.
+    expect("a mesh, the first frame", mesh_frame(0), 3);
+    mesh_frame(0);
+    expect("a mesh, the same frame", mesh_frame(0), 0);
+    const uint32_t turned = mesh_frame(10);
+    if (turned == 0)
+    {
+        fprintf(stderr, "band skipping, a mesh turned: no bands sent\n");
+        check.failed = true;
+    }
+    mesh_frame(10);
+    expect("a mesh, the same frame again", mesh_frame(10), 0);
+
+    // A still mesh whose texture is drawn into: its bands are drawn again, as an image's are.
+    sr_backbuffer_t* texture = sr_pixmap_create(8, 8, NULL, a, a);
+    sr_clear(texture, SR_PIXEL_RED);
+    sr_3d_material_t textured = {};
+    textured.ambient.r = textured.ambient.g = textured.ambient.b = SR_FIXED_1;
+    textured.diffuse_map = texture;
+    const auto textured_frame = [&]() {
+        sr_backbuffer_t* bb = display->backbuffer;
+        sr_3d_placement_t place = { { 0, SR_FLOAT_TO_FIXED(1.6f), 0 }, { 0, 0, 0, 0 }, { SR_FIXED_1 / 4, SR_FIXED_1 / 4, SR_FIXED_1 / 4 } };
+        sr_3d_quaternion_rotation(&place.rotation, SR_INT32_TO_FIXED(30), 0, SR_FIXED_1, 0);
+        sr_3d_transform_t model;
+        sr_3d_transform_from_placement(&model, &place);
+        sr_3d_clear(bb, z_buffer, SR_PIXEL_BLACK);
+        sr_3d_draw_mesh(bb, z_buffer, &camera, &light, cube_mesh(), NULL, &model, .material = &textured);
+        sr_display_wait(display);
+        const uint32_t sends = check.sends;
+        sr_display_present(display);
+        return check.sends - sends;
+    };
+    textured_frame();
+    textured_frame();
+    expect("a textured mesh, the same frame", textured_frame(), 0);
+    sr_fill_rect(texture, SR_CLIP_CHECKED_NONE, 0, 0, 8, 8, SR_PIXEL_GREEN);
+    if (textured_frame() == 0)
+    {
+        fprintf(stderr, "band skipping, a still mesh's texture drawn into: no bands sent\n");
+        check.failed = true;
+    }
+    sr_backbuffer_destroy(texture);
+
+    // Meshes and a sprite, three groups prepared at the wait, frame after frame: the list's
+    // segments must outlive neither the frames whose bands were skipped nor those drawn whole.
+    sr_backbuffer_t* sprite_image = sr_pixmap_create(4, 4, NULL, a, a);
+    sr_clear(sprite_image, SR_PIXEL_WHITE);
+    const sr_sprite_sheet_t sheet = { .image = sprite_image };
+    const sr_3d_sprite_t sprite = { .sheet = &sheet };
+    const auto groups_frame = [&](int32_t angle) {
+        sr_backbuffer_t* bb = display->backbuffer;
+        sr_3d_transform_t model;
+        sr_3d_placement_t place = { { 0, SR_FLOAT_TO_FIXED(1.6f), 0 }, { 0, 0, 0, 0 }, { SR_FIXED_1 / 4, SR_FIXED_1 / 4, SR_FIXED_1 / 4 } };
+        sr_3d_quaternion_rotation(&place.rotation, SR_INT32_TO_FIXED(30 + angle), 0, SR_FIXED_1, 0);
+        sr_3d_transform_from_placement(&model, &place);
+        sr_3d_clear(bb, z_buffer, SR_PIXEL_BLACK);
+        sr_3d_draw_mesh(bb, z_buffer, &camera, &light, cube_mesh(), NULL, &model);
+        const sr_3d_sprite_instance_t instance = { &sprite, { 0, 0, 0 }, 0, 0 };
+        sr_3d_draw_sprites(bb, z_buffer, &camera, &instance, 1);
+        place.position[1] = -SR_FLOAT_TO_FIXED(1.6f);
+        sr_3d_transform_from_placement(&model, &place);
+        sr_3d_draw_mesh(bb, z_buffer, &camera, &light, cube_mesh(), NULL, &model);
+        sr_display_wait(display);
+        const uint32_t sends = check.sends;
+        sr_display_present(display);
+        return check.sends - sends;
+    };
+    const int32_t angles[] = { 0, 0, 0, 20, 20, 40, 40, 40 };
+    for (int32_t angle : angles) { groups_frame(angle); }
+    expect("meshes and a sprite, the same frame again", groups_frame(40), 0);
+    sr_backbuffer_destroy(sprite_image);
+    sr_3d_z_buffer_destroy(z_buffer);
+    sr_display_destroy(display);
 }
 
 // Presents the frame begin_frame began for a setting's scene and adds its hash to theirs.

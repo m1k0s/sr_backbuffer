@@ -1152,6 +1152,7 @@ typedef struct sr_backbuffer_t
     sr_run_parallel_t run;                  ///< The threads that work drawn into it can share, such as sr_3d.h's meshes: set it once, as the platform makes its display. NULL, the default, for the calling thread alone. After the fields backbuffers initialised by position (the generated fonts') set, so that they leave it NULL.
     uint32_t version;                       ///< Changes whenever its pixels do through this library: when it is created and each time something is drawn into it. Add 1 after changing its pixels any other way: a banded display redraws where an image is drawn only when its version or how it is drawn has changed, as does nk_backbuffer_changed(). 0 for a backbuffer of your own.
     sr_deferred_draw_t deferred;            ///< Internal: what a library deferred into a display's backbuffer (sr_backbuffer_defer()), or NULL.
+    uint32_t presents;                      ///< Internal: how many frames a banded display has presented from it, each discarding its recording, so that a library that recorded calls knows their data is done with even where their bands were skipped.
 } sr_backbuffer_t;
 
 /**
@@ -8454,6 +8455,7 @@ void sr_display_present(sr_display_t* display)
     // A frame missing calls hashed what it had: the next draws every band.
     display->redraw = recorder->overflowed;
     sr_recording_reset(backbuffer);
+    ++backbuffer->presents;
 }
 
 void sr_display_wait(sr_display_t* display)

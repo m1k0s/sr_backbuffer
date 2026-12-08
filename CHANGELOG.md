@@ -128,7 +128,12 @@ to the pixels drawn is listed under Changed.
   that lost what it showed. What calls reach through a pointer counts only as it changes what is
   recorded: `sr_backbuffer_t::version`, which every draw into a backbuffer changes (and code
   writing its pixels any other way adds 1 to), for images; the data copied for
-  `sr_draw_callback()`, which sr_3d.h's meshes stamp so that their bands draw every frame.
+  `sr_draw_callback()`. Meshes and sprites that `sr_3d_draw_mesh()` and `sr_3d_draw_sprites()`
+  draw into a display skip their bands too once they stand still: from the third frame drawn
+  from the same camera, light, meshes, poses and placements, which compares their triangles,
+  materials and textures' versions with the last frame's. A scene that moves compares nothing.
+  On the T-Display-S3-AMOLED touch, `orbit_camera` at rest takes 7.9 ms a frame rather than
+  26.2. Triangle lists an app prepares itself still draw every frame.
 - `nk_backbuffer_changed()` tells whether a Nuklear frame draws anything other than the last
   (its commands, zeroed with `NK_ZERO_COMMAND_MEMORY`, and its images' versions), so that an app
   can skip drawing and presenting it. The test app does with `-DTEST_NUKLEAR_ALONE=1`: the
