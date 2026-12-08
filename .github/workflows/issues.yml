@@ -1,9 +1,10 @@
 # Keeps the local Gitea's Roadmap board and status labels in step (tools/issues.py sync), for
 # what was changed in Gitea's pages: a card dragged to another column, a label changed, an issue
-# closed or its milestone changed. On the local Gitea only (tools/ci), every 10 minutes from
-# master, or by hand (Actions, issues, "Run workflow"); it writes with the job's own token. Then
-# it backs the issues up in git: tools/issues.py export, committed to the branch backup/issues
-# when anything changed (fetch it; GitHub gets it when you push it).
+# closed or its milestone changed; an issue opened there takes the to_github label. On the local
+# Gitea only (tools/ci), every 10 minutes from master, or by hand (Actions, issues, "Run
+# workflow"); it writes with the job's own token. Then it backs the issues up in git:
+# tools/issues.py export, committed to the branch backup/issues when anything changed (fetch it;
+# GitHub gets it when you push it).
 name: issues
 
 on:

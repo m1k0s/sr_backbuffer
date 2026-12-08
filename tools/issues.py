@@ -72,6 +72,9 @@ without it, a tunnel on localhost is used when only that reaches debian (tools/d
 #   or URLs, which would change), sorted, so an unchanged issue writes the same file. The issues'
 #   timelines (label and board moves) aren't kept: the nightly gitea dump has those
 #   (tools/ci/debian/gitea_dump.sh).
+# - Until the issues move to GitHub, every open issue carries MIGRATION_LABEL, which the
+#   migration reads: new adds it and sync gives it to issues opened in Gitea's pages. To keep an
+#   issue from moving, take the label off once it is closed; sync puts it back on an open one.
 # - The repository is the `local` remote's, or GITHUB_REPOSITORY's in a workflow. CI_URL
 #   defaults to http://debian.local:3000, or the tunnel's (debian.py).
 # - On a terminal, issue numbers, labels and milestones are OSC 8 links to their pages; a
@@ -79,6 +82,7 @@ without it, a tunnel on localhost is used when only that reaches debian (tools/d
 import argparse, json, os, re, select, subprocess, sys, urllib.error, urllib.parse, urllib.request
 import debian
 
+MIGRATION_LABEL = 'to_github'
 
 
 def token():
@@ -274,6 +278,7 @@ elif args.command == 'show':
 elif args.command == 'new':
     # Every open issue has a status: a new one starts in the backlog unless it is given one.
     labels = args.label + ([] if any(is_status(l) for l in args.label) else ['status/backlog'])
+    labels += [] if MIGRATION_LABEL in (l.lower() for l in labels) else [MIGRATION_LABEL]
     fields = {'title': args.title, 'body': stdin_text(), 'labels': label_ids(labels)}
     if args.milestone:
         fields['milestone'] = known_milestone(args.milestone, 'id')
@@ -361,6 +366,11 @@ elif args.command == 'sync':
         for issue in pages('issues?' + query):
             call('DELETE', f'issues/{issue["number"]}/labels/{label["id"]}')
             print(f'{line(issue)}: closed, drops {name}')
+    [migration] = label_ids([MIGRATION_LABEL])
+    for issue in pages('issues?type=issues&state=open'):
+        if MIGRATION_LABEL not in (l['name'].lower() for l in issue['labels']):
+            call('POST', f'issues/{issue["number"]}/labels', {'labels': [migration]})
+            print(f'{line(issue)}: open, takes {MIGRATION_LABEL}')
     project = roadmap()
     if project:
         board = link(project['title'], project['html_url'])
