@@ -1,4 +1,4 @@
-// The Linux platform layer for an app (app.h; src/app.cpp is the test app), on Xlib alone
+// The Linux platform layer for an app (app.h; apps/demo/app.c is the test app), on Xlib alone
 // (and its MIT-SHM, RENDER and XInput extensions where the server has them): the entry point
 // and its loop, a window that shows the display's frames, and events (app_event): keyboard and
 // mouse input, a trackpad's pinch (XInput 2.4's gestures, LINUX_XINPUT), the clipboard, the

@@ -1313,7 +1313,7 @@ static struct nk_context* perf_nuklear;
 static struct nk_user_font perf_nuklear_font;
 static sr_display_t* perf_banded;
 
-// demo.c's entry point (tests_nuklear.h declares it too, but is C++ only).
+// demo.c's entry point (tests_nuklear.h declares it too, but defines the app's Nuklear state).
 void demo(struct nk_context* ctx, struct nk_colorf* bg);
 
 static void perf_nuklear_build(void)

@@ -13,7 +13,8 @@
 # file holding them, rewritten only when they change. GNU Make 3.81 (macOS's) and later.
 
 HERE := $(REPO)/tools/check
-SOURCES := $(wildcard $(ROOT)/apps/demo/*.c) \
+# The demo's scenes and what they need, without the app around them (app.c): check.cpp is the app.
+SOURCES := $(filter-out $(ROOT)/apps/demo/app.c,$(wildcard $(ROOT)/apps/demo/*.c)) \
     $(ROOT)/lib/nuklear/nuklear_backbuffer.c \
     $(REPO)/external/Nuklear-4.13.4/demo/demo.c $(HERE)/platform_host.c $(REPO)/platforms/posix/platform_posix.c \
     $(REPO)/platforms/desktop/platform_files.c

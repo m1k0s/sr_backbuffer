@@ -28,7 +28,7 @@ same shared code behind a thin platform layer:
 - `apps/content/`: generated content the apps share. `fonts/` (`tools/fonts/make_fonts.py`) and
   `meshes/`, single headers included by bare name: an app defines the `*_IMPLEMENTATION`s it
   uses in one file.
-- `apps/demo/`: the test app every platform builds: `app.cpp`, the scenes (`tests*.c`), the perf
+- `apps/demo/`: the test app every platform builds: `app.c`, the scenes (`tests*.c`), the perf
   suite (`tests_perf.c`). Notes: `apps/demo/AGENTS.md`.
 - `apps/hello_2d_world/`, `hello_3d_world/`, `orbit_camera/`, `animation_viewer/`,
   `animated_crate/`: one-file examples.
@@ -107,7 +107,7 @@ Deliberate, and set per platform, never in shared code:
 |---|---|---|
 | Pixel format | `SR_PIXEL_RGB565` (Xcode, `build.sh`, `build.bat`, unless the flags pick one) | per env |
 | Nuklear examples in `demo()` | all (`INCLUDE_ALL`) | `INCLUDE_CALCULATOR`, `INCLUDE_CALCULATOR_COMPACT` |
-| Display size, border | `DISPLAY_*` in `app.cpp` or the build flags | the panel's; border widened to `PANEL_SAFE_INSET` (16) |
+| Display size, border | `DISPLAY_*` in `app.c` or the build flags | the panel's; border widened to `PANEL_SAFE_INSET` (16) |
 | Buttons, touch | arrow keys and space; no touch | per board in `platforms/esp32/src/config.h` |
 
 Shared code never includes platform headers (`<Cocoa/Cocoa.h>`, `<X11/Xlib.h>`, `<windows.h>`,
@@ -115,11 +115,11 @@ Shared code never includes platform headers (`<Cocoa/Cocoa.h>`, `<X11/Xlib.h>`, 
 
 ## Conventions
 
-- C99 for the library and tests; `app.cpp` and `main_esp32.cpp` are C++ (C++14 in Xcode),
-  `main_macos.m` Objective-C; `check.cpp` C++20, as cl rejects designated initialisers (`SR_ARGS`
-  options) before it: Xcode's `-Wc++20-designator` catches them. Public headers wrap
-  declarations in `extern "C"`. Nuklear's demo isn't C++: `demo.c` is C and `tests_nuklear.h`
-  only declares `demo()`.
+- C99 for the library, the apps and the tests; `main_esp32.cpp` is C++, `main_macos.m`
+  Objective-C; `check.cpp` C++20, as cl rejects designated initialisers (`SR_ARGS` options)
+  before it: Xcode's `-Wc++20-designator` catches them. Public headers wrap declarations in
+  `extern "C"`. Nuklear's demo isn't C++: `demo.c` is C and `tests_nuklear.h`, which
+  `check.cpp` includes, only declares `demo()`.
 - Formatting: `.editorconfig` (batch files are CRLF). Allman braces. `snake_case`; library
   symbols `sr_`/`SR_`, types end in `_t`. Names are US English (`color`, `center`), comments UK
   (`colour`, `centre`).

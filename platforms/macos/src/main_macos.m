@@ -1,4 +1,4 @@
-// The macOS platform layer for an app (app.h; src/app.cpp is the test app), on AppKit alone
+// The macOS platform layer for an app (app.h; apps/demo/app.c is the test app), on AppKit alone
 // but for IOKit's power sources (platform_power): the entry point and its loop, a window whose
 // view shows the display's frames, and events (app_event): keyboard and mouse input, and the
 // window's and app's lifecycle (resized, minimised or hidden, focus, quit requested). The clock

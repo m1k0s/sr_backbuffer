@@ -14,7 +14,7 @@
 #include "power.h"
 #endif
 
-/* Arduino entry points and ESP32 platform layer for an app (app.h; src/app.cpp is the test
+/* Arduino entry points and ESP32 platform layer for an app (app.h; apps/demo/app.c is the test
  * app). The display is the board's panel (lcd_display_create), which takes only the app's
  * rotation, whether it turns and its allocator from its configuration. Input is the board's
  * buttons and, with a TOUCH_* driver (lib/touch), its touch screen; with an IMU_* driver

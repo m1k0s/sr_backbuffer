@@ -152,7 +152,7 @@ static struct
     int32_t x, y;                           // where it went up
 } input_buttons[NK_BUTTON_MAX];
 
-static void input_button(nk_buttons button, int32_t x, int32_t y, bool down)
+static void input_button(enum nk_buttons button, int32_t x, int32_t y, bool down)
 {
     if (down)
     {
@@ -176,7 +176,7 @@ static void clipboard_copy(nk_handle handle, const char* text, int length)
     platform_clipboard_set(text, (uint32_t)length);
 }
 
-static void clipboard_paste(nk_handle handle, nk_text_edit* edit)
+static void clipboard_paste(nk_handle handle, struct nk_text_edit* edit)
 {
     SR_UNUSED(handle);
     uint32_t length;
@@ -197,7 +197,7 @@ static void input_begin(void)
         if (input_buttons[b].release)
         {
             input_buttons[b].release = false;
-            nk_input_button(&nk_ctx, (nk_buttons)b, (int)input_buttons[b].x, (int)input_buttons[b].y, false);
+            nk_input_button(&nk_ctx, (enum nk_buttons)b, (int)input_buttons[b].x, (int)input_buttons[b].y, false);
         }
     }
 }
@@ -234,7 +234,8 @@ static void render_counters_3d(sr_backbuffer_t* backbuffer, const sr_font_t* fon
     // Pixels by scanline function, the ones used only; depth modes as a suffix:
     // test off (-t), write off (-w), both (-d).
     static const char* const kinds[] = { "zrgb", "zrgbuv", "zuv", "zrgb_flat", "zrgbuv_flat", "zrgbsuv", "zrgbsuv_flat", "z" };
-    static_assert(sizeof(kinds) / sizeof(kinds[0]) == SR_3D_SCANLINE_KINDS, "a name for every scanline kind");
+    // C11, an extension in C99 that every compiler here accepts (only -pedantic warns).
+    _Static_assert(sizeof(kinds) / sizeof(kinds[0]) == SR_3D_SCANLINE_KINDS, "a name for every scanline kind");
     static const char* const modes[4] = { "", "-t", "-w", "-d" };
     for (int32_t kind = 0; kind < SR_3D_SCANLINE_KINDS; ++kind)
     {
@@ -271,7 +272,8 @@ static void render_counters_3d(sr_backbuffer_t* backbuffer, const sr_font_t* fon
 }
 #endif
 
-const sr_font_t* font = proggy_clean_8pt_7b();
+// The font of the overlay, the counters and the Nuklear demo (set by app_init).
+static const sr_font_t* font;
 
 // A line of the overlay in the top right corner (SHOW_FPS, SHOW_MEMORY), formatted and measured
 // only when what it shows changes, not every frame.
@@ -305,17 +307,18 @@ static const sr_pixel_t border_color = sr_pack_pixel(20, 24, 24);
 // triangles when it presents it, after the frame has drawn its counts.
 static sr_3d_profile_counters_t counters_3d;
 #endif
-static sr_display_t* display = nullptr;
-static sr_backbuffer_t* bitmap = nullptr;
-static sr_backbuffer_t* pixmap = nullptr;
+static sr_display_t* display = NULL;
+static sr_backbuffer_t* bitmap = NULL;
+static sr_backbuffer_t* pixmap = NULL;
 
-enum button_state_t {
+typedef enum
+{
     button_state_none,
     button_state_pressed,
     button_state_released
-};
+} button_state_t;
 
-void update_button_state(button_state_t* state, bool pressed)
+static void update_button_state(button_state_t* state, bool pressed)
 {
     assert(state);
 
@@ -343,14 +346,15 @@ void update_button_state(button_state_t* state, bool pressed)
     }
 }
 
-enum rotation_state_t {
+typedef enum
+{
     rotation_state_none,
     rotation_state_auto_transition,
     rotation_state_auto,
     rotation_state_manual_transition,
     rotation_state_manual,
     rotation_state_none_transition,
-};
+} rotation_state_t;
 
 typedef struct
 {
@@ -366,7 +370,7 @@ typedef struct
     bool toggle;
 } state_t;
 
-void state_interpolate(state_t* interpolated, const state_t* previous, const state_t* current, sr_fixed_t f)
+static void state_interpolate(state_t* interpolated, const state_t* previous, const state_t* current, sr_fixed_t f)
 {
     sr_fixed_t f1 = SR_FIXED_1 - f;
     interpolated->a = SR_FIXED_MUL(current->a, f) + SR_FIXED_MUL(previous->a, f1);
@@ -414,6 +418,7 @@ void app_init(sr_display_t* app_display)
 {
     display = app_display;
     assert(display != NULL);
+    font = proggy_clean_8pt_7b();
     sr_backbuffer_t* backbuffer = display->backbuffer;
 
     set_frame_scissor(backbuffer);
@@ -456,7 +461,7 @@ void app_cleanup(void)
 
     sr_backbuffer_destroy(pixmap);
     sr_backbuffer_destroy(bitmap);
-    display = nullptr;
+    display = NULL;
 }
 
 // Which keys are down (app_event).
@@ -953,6 +958,9 @@ static void render(const state_t* state, uint32_t delta_ms)
     sr_display_present(display);
 }
 
+// The time update() steps the state by, in milliseconds; frames interpolate between steps.
+#define UPDATE_TIME_MILLIS 33u
+
 void app_frame(void)
 {
     if (TEST_PERF)
@@ -965,8 +973,6 @@ void app_frame(void)
         return;
     }
 
-    const uint32_t UPDATE_TIME_MILLIS = 33;
-
     static uint32_t previous_ms = 0;
     static uint32_t accumulate_ms = UPDATE_TIME_MILLIS;
     if (frame_restart)
@@ -975,8 +981,10 @@ void app_frame(void)
         frame_restart = false;
     }
 
-    static state_t current_state = { 0, { 0, 0, 0, SR_3D_QUATERNION_ONE }, 0, 0, rotation_state_none, 0.0f, 0, 0, 0, false };
-    static state_t previous_state = current_state;
+#define STATE_START { 0, { 0, 0, 0, SR_3D_QUATERNION_ONE }, 0, 0, rotation_state_none, 0.0f, 0, 0, 0, false }
+    static state_t current_state = STATE_START;
+    static state_t previous_state = STATE_START;
+#undef STATE_START
 
     uint32_t current_ms = platform_millis();
     uint32_t frame_ms = current_ms - previous_ms;
@@ -1044,7 +1052,7 @@ static bool input_double = false;           // NK_BUTTON_DOUBLE is down
 static void nuklear_key(app_key_t key, bool down)
 {
 #if TEST_NUKLEAR
-    nk_context* ctx = &nk_ctx;
+    struct nk_context* ctx = &nk_ctx;
     switch (key)
     {
     case APP_KEY_SHIFT: nk_input_key(ctx, NK_KEY_SHIFT, down); break;
@@ -1082,7 +1090,7 @@ static void nuklear_key(app_key_t key, bool down)
         // Shortcuts: a letter with the control key down.
         if (key >= APP_KEY_A && key <= APP_KEY_Z)
         {
-            static const struct { char letter; nk_keys key; } shortcuts[] =
+            static const struct { char letter; enum nk_keys key; } shortcuts[] =
             {
                 { 'a', NK_KEY_TEXT_SELECT_ALL },
                 { 'b', NK_KEY_TEXT_LINE_START },

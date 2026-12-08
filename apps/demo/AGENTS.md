@@ -1,9 +1,9 @@
 # apps/demo
 
-## The test app (`app.cpp`)
+## The test app (`app.c`)
 
 - Its build switches (`TEST_*` for what it draws, `DISPLAY_*` for the display it asks for) are
-  at the top of `app.cpp`, each settable from the build flags.
+  at the top of `app.c`, each settable from the build flags.
 - `render()` does the work that draws nothing first (preparing 3D), then `sr_display_wait`, then
   draws and presents, so the work overlaps the last frame's send where the display sends
   asynchronously. Keep that order.
