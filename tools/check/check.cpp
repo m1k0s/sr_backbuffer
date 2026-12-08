@@ -134,6 +134,7 @@ static const scene_t scene_list[] =
     { "3d", [](const frame_t* f) { test_3d(f->bb, f->s, f->c, f->ox, f->oy); }, false, NULL },
     { "3d_shading", [](const frame_t* f) { test_3d_shading(f->bb, f->s, f->c, f->ox, f->oy); }, false, NULL },
     { "3d_materials", [](const frame_t* f) { test_3d_materials(f->bb, f->s, f->c, f->ox, f->oy); }, false, NULL },
+    { "3d_depth_offset", [](const frame_t* f) { test_3d_depth_offset(f->bb, f->s, f->c, f->ox, f->oy); }, false, NULL },
     { "image_scaling", [](const frame_t* f) { test_image_scaling(f->bb, f->ox, f->oy); }, false, NULL },
     { "aa_lines", [](const frame_t* f) { test_aa_lines(f->bb, f->ox, f->oy); }, false, NULL },
     { "scissor_overhang", [](const frame_t* f) { test_scissor_overhang(f->bb, f->ox, f->oy); }, false, NULL },

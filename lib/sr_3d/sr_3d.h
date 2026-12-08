@@ -37,9 +37,9 @@ extern "C" {
  *    placement's parts, blended by sr_3d_linear_interpolate() and sr_3d_quaternion_interpolate().
  *  - **Materials** (sr_3d_material_t): Blinn-Phong lighting from one coloured directional light,
  *    per vertex or per triangle, an optional diffuse texture, perspective-correct or affine, a
- *    choice of which faces are drawn and how depth is tested, or depth alone with no colour, for
- *    a depth pre-pass or an occluder. A draw call can give every submesh one material in place
- *    of their own.
+ *    choice of which faces are drawn and how depth is tested, an offset in depth for decals, or
+ *    depth alone with no colour, for a depth pre-pass or an occluder. A draw call can give every
+ *    submesh one material in place of their own.
  *  - **Placement:** affine transforms (sr_3d_transform_t) put meshes, the camera and the light in
  *    the world. The camera (sr_3d_camera_t) has a perspective projection. Quaternions
  *    (sr_3d_quaternion_t) hold rotations to combine and blend, as for animation, and placements
@@ -444,6 +444,13 @@ typedef struct
  *  GL_SEPARATE_SPECULAR_COLOR does, so that a dark texel doesn't darken the highlight; a textured
  *  material with specular costs more per pixel than one without. The specular colour times the
  *  light's is capped at 4. A SR_3D_TEXTURE_REPLACE material isn't lit.
+ *
+ *  A decal drawn on the surface it lies on has the same depths, so the two fight over its pixels.
+ *  Its material's depth offset pulls it in front, however far away and however slanted it is:
+ *  @code
+ *  static const sr_3d_material_t poster = { .ambient = ..., .diffuse_map = &poster_texture,
+ *      .depth_offset_factor = SR_FLOAT_TO_FIXED(-1.0f), .depth_offset_units = SR_FLOAT_TO_FIXED(-1.0f) };
+ *  @endcode
  */
 typedef struct
 {
@@ -459,6 +466,8 @@ typedef struct
     uint8_t shading;                    ///< SR_3D_SHADE_SMOOTH (0) or SR_3D_SHADE_FLAT.
     uint8_t culling;                    ///< Which faces are drawn: SR_3D_CULL_BACK (0, front faces only), SR_3D_CULL_FRONT or SR_3D_CULL_NONE.
     uint8_t perspective;                ///< SR_3D_PERSPECTIVE_CORRECT (0) or SR_3D_PERSPECTIVE_AFFINE.
+    sr_fixed_t depth_offset_factor;     ///< Moves each triangle in depth by this times its depth's steepest change from one pixel to the next, as M3G's CompositingMode.setDepthOffset(factor, units) does: negative towards the camera. With depth_offset_units, 0 for none. See depth_offset_units.
+    sr_fixed_t depth_offset_units;      ///< Moves each triangle in depth by this many of the smallest steps the z-buffer tells apart, added to depth_offset_factor's: negative towards the camera. With both 0, the default, nothing moves. Only depth tests and writes see the offset, and it does nothing without a z-buffer or in builds with a debug overlay (SR_3D_DEBUG_STRIPS, SR_3D_DEBUG_VERTICES, SR_3D_DEBUG_CLIP). A triangle pushed beyond the farthest depth stays there.
 } sr_3d_material_t;
 
 /**
@@ -6787,6 +6796,66 @@ static SR_ALWAYS_INLINE bool sr_3d_geometry(sr_3d_geometry_t* geometry, const sr
     return true;
 }
 
+// Moves count set-up triangles of the given vertex size in depth by material's offset
+// (sr_3d_material_t::depth_offset_factor and depth_offset_units). Adding it to a triangle's 1/z
+// at its top vertex moves the whole triangle, as its gradients stay.
+//
+// A 1/z, and so each of a triangle's three, is within 0 and SR_3D_PROJECTED_MAX (2^29), so an
+// offset clamped to within that of 0 keeps their sums in 32 bits. Only the products take 64,
+// scaled down at the end as SR_FIXED_MUL does: the factor (31 bits) times a gradient (31), the
+// units times 2^SR_3D_DEPTH_SHIFT, and a gradient times a vertex's distance from the top one
+// (30 bits along each axis, as coordinates are within SR_3D_PROJECTED_MAX of the origin).
+static void sr_3d_offset_depth(sr_fixed_t* triangles, uint32_t count, uint16_t vertex_size, const sr_3d_material_t* material)
+{
+    const int32_t most = (int32_t)SR_3D_PROJECTED_MAX;
+    // Towards the camera is a larger 1/z, so the offsets are subtracted. One unit is one
+    // z-buffer step; the slope is the scaled 1/z's change per pixel, as the gradients hold it.
+    const int64_t scaled_units = ((int64_t)material->depth_offset_units * ((int64_t)1 << SR_3D_DEPTH_SHIFT)) >> SR_FIXED_SHIFT;
+    const int32_t units = (int32_t)(scaled_units < -most ? -most : (scaled_units > most ? most : scaled_units));
+    const uint32_t n = vertex_size;
+    for (uint32_t i = 0; i < count; ++i, triangles += 3 * n)
+    {
+        const sr_fixed_t dz_dx = triangles[n + 4];
+        const sr_fixed_t dz_dy = triangles[n + 4 + (n - 2)];
+        const uint32_t slope_x = dz_dx < 0 ? 0u - (uint32_t)dz_dx : (uint32_t)dz_dx;
+        const uint32_t slope_y = dz_dy < 0 ? 0u - (uint32_t)dz_dy : (uint32_t)dz_dy;
+        const int64_t scaled_slope = ((int64_t)material->depth_offset_factor * (slope_x > slope_y ? slope_x : slope_y)) >> SR_FIXED_SHIFT;
+        int32_t offset = -units - (int32_t)(scaled_slope < -most ? -most : (scaled_slope > most ? most : scaled_slope));
+        if (offset == 0) { continue; }
+
+        // The 1/z at the three vertices (the top one, then the two whose x and y follow it), to
+        // keep the triangle's within what a pixel's can be: pushed away, its farthest vertex stays
+        // a z-buffer step and the error the gradients build up across it (a unit a pixel) above
+        // 0, where 1/z would wrap round to the nearest depth; pulled in, its nearest stays within
+        // SR_3D_PROJECTED_MAX, where it saturates to the nearest depth anyway.
+        const sr_fixed_t x0 = triangles[0];
+        const sr_fixed_t y0 = triangles[1];
+        const int32_t z0 = triangles[SR_3D_VERTEX_Z];
+        int32_t lowest = z0;
+        int32_t highest = z0;
+        int32_t extent = 0;
+        for (uint32_t v = 0; v < 2; ++v)
+        {
+            const sr_fixed_t dx = triangles[n + 2 * v] - x0;
+            const sr_fixed_t dy = triangles[n + 2 * v + 1] - y0;
+            const int32_t z = z0 + (int32_t)(((int64_t)dz_dx * dx + (int64_t)dz_dy * dy) >> SR_FIXED_SHIFT);
+            if (z < lowest) { lowest = z; }
+            if (z > highest) { highest = z; }
+            extent += SR_FIXED_TO_INT32(dx < 0 ? -dx : dx) + SR_FIXED_TO_INT32(dy < 0 ? -dy : dy);
+        }
+        if (offset < 0)
+        {
+            const int32_t farthest = (1 << SR_3D_DEPTH_SHIFT) + extent + 2;
+            if (lowest + offset < farthest) { offset = farthest - lowest < 0 ? farthest - lowest : 0; }
+        }
+        else if (highest + offset > most)
+        {
+            offset = most - highest > 0 ? most - highest : 0;
+        }
+        triangles[SR_3D_VERTEX_Z] = z0 + offset;
+    }
+}
+
 // Emits the triangles of a mesh's strips from the one at start up to the one before end, so
 // that slices split at the same place meet exactly: culls, lights, clips and sets up each one,
 // then draws it at once or, with a list, appends it to the list's segment. In a segment, each
@@ -7106,6 +7175,19 @@ static void sr_3d_draw_mesh_debug(const sr_3d_geometry_t* geometry, sr_backbuffe
     #endif
 }
 #endif
+
+// True if a mesh drawn with material (or with its own, if NULL) into z_buffer has a depth offset
+// (sr_3d_material_t::depth_offset_factor and depth_offset_units) to apply.
+static bool sr_3d_offsets_depth(const sr_3d_z_buffer_t* z_buffer, const sr_3d_mesh_t* mesh, const sr_3d_material_t* material)
+{
+    if (z_buffer == NULL) { return false; }
+    for (uint32_t i = 0; i < mesh->submeshes_count; ++i)
+    {
+        const sr_3d_material_t* m = material != NULL ? material : mesh->submeshes[i].material;
+        if (m != NULL && (m->depth_offset_factor | m->depth_offset_units) != 0) { return true; }
+    }
+    return false;
+}
 
 // Renders a mesh straight into a backbuffer that doesn't record (or into a band of one that
 // does, as it is replayed).
@@ -7870,9 +7952,10 @@ void sr_3d_draw_mesh_with_args(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_
 #endif
     // Into a display's backbuffer, prepared with the meshes drawn after it, all at once.
     if (sr_3d_draw_mesh_defer(backbuffer, z_buffer, camera, light, mesh, pose, model, material, fog, run)) { return; }
-    // Prepared once for every band, or for several threads, unless the list has no room. The
-    // debug overlays are drawn by sr_3d_draw_mesh_to, so their builds draw the mesh as it is.
-    if (SR_3D_DRAW_MESH_LISTS && (sr_backbuffer_is_recording(backbuffer) || run != NULL))
+    // Prepared once for every band, for several threads or for a depth offset (which only
+    // prepared triangles take), unless the list has no room. The debug overlays are drawn by
+    // sr_3d_draw_mesh_to, so their builds draw the mesh as it is, without an offset.
+    if (SR_3D_DRAW_MESH_LISTS && (sr_backbuffer_is_recording(backbuffer) || run != NULL || sr_3d_offsets_depth(z_buffer, mesh, material)))
     {
         if (sr_scissor_is_empty(backbuffer)) { return; }
         sr_3d_mesh_instance_t instance;
@@ -7928,12 +8011,34 @@ static SR_NOINLINE void sr_3d_prepare_mesh_emit(const sr_3d_geometry_t* geometry
     sr_3d_emit(geometry, list, segment, backbuffer, z_buffer, camera, start, end);
 }
 
+// Moves the triangles of a segment's batches from the one at offset first on in depth, where
+// their materials say (sr_3d_offset_depth). Run on what sr_3d_prepare_mesh_emit added, rather
+// than in its triangle loop or after it in the same function, either of which changed the
+// loop's registers on the ESP32 (see sr_3d_emit), and only for a mesh that sr_3d_offsets_depth
+// finds has an offset, so that others don't read their batches back.
+static void sr_3d_prepare_mesh_offset_depth(const sr_3d_triangle_list_segment_t* segment, size_t first)
+{
+    for (size_t offset = first; offset < segment->size; )
+    {
+        const sr_3d_triangle_list_batch_t* batch = (const sr_3d_triangle_list_batch_t*)(segment->data + offset);
+        const size_t triangles = offset + SR_3D_TRIANGLE_LIST_ALIGN(sizeof(sr_3d_triangle_list_batch_t));
+        const sr_3d_material_t* material = batch->context.mesh.material;
+        if (batch->context.mesh.z_buffer != NULL && (material->depth_offset_factor | material->depth_offset_units) != 0)
+        {
+            sr_3d_offset_depth((sr_fixed_t*)(segment->data + triangles), batch->triangles, batch->vertex_size, material);
+        }
+        offset = SR_3D_TRIANGLE_LIST_ALIGN(triangles + SR_3D_TRIANGLE_LIST_TRIANGLE_BYTES(batch->vertex_size) * batch->triangles);
+    }
+}
+
 // Prepares a whole mesh into a segment, as sr_3d_draw_mesh would draw it.
 static void sr_3d_prepare_mesh_to(const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog)
 {
     sr_3d_geometry_t geometry;
     if (!sr_3d_geometry(&geometry, list, segment, backbuffer, z_buffer, camera, light, mesh, pose, model, material, fog)) { return; }
+    const size_t first = segment->size;
     sr_3d_prepare_mesh_emit(&geometry, list, segment, backbuffer, z_buffer, camera, sr_3d_strips_start, sr_3d_strips_end(mesh));
+    if (sr_3d_offsets_depth(z_buffer, mesh, material)) { sr_3d_prepare_mesh_offset_depth(segment, first); }
 }
 
 void sr_3d_prepare_mesh(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model)
@@ -8066,8 +8171,11 @@ static void sr_3d_prepare_meshes_job(void* data, uint32_t job)
         const sr_3d_prepare_meshes_split_t* split = &prepare->splits[(code - prepare->count) / SR_3D_SPLIT_PARTS];
         const uint32_t part = (code - prepare->count) % SR_3D_SPLIT_PARTS;
         if (!split->visible) { return; }
-        sr_3d_prepare_mesh_emit(&split->geometry, prepare->list, &prepare->segments[split->segment + part], prepare->backbuffer, prepare->z_buffer, prepare->camera,
+        sr_3d_triangle_list_segment_t* segment = &prepare->segments[split->segment + part];
+        const size_t first = segment->size;
+        sr_3d_prepare_mesh_emit(&split->geometry, prepare->list, segment, prepare->backbuffer, prepare->z_buffer, prepare->camera,
             split->cuts[part], split->cuts[part + 1]);
+        if (sr_3d_offsets_depth(prepare->z_buffer, split->geometry.mesh, split->geometry.material)) { sr_3d_prepare_mesh_offset_depth(segment, first); }
     }
 }
 

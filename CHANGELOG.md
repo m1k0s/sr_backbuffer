@@ -10,6 +10,12 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- A depth offset in `sr_3d.h`'s materials, as M3G's `CompositingMode.setDepthOffset(factor,
+  units)`: `sr_3d_material_t::depth_offset_factor` times a triangle's steepest depth change a
+  pixel, plus `depth_offset_units` z-buffer steps, negative towards the camera, so that a decal
+  drawn on a surface it lies on doesn't fight it for its pixels. Both 0, the default, is none.
+  It is added once a triangle as a mesh is prepared, so pixels cost the same with it or without.
+  The demo's `test_3d_depth_offset` shows it.
 - A desktop app built with `-DREPORT_SNAPSHOT=1` records itself with `--record FILE
   [--record-seconds N]` (10 by default): every frame it sends, as raw RGB, at 60 frames a second
   of its own clock, which the recording moves on a frame at a time, so that the video plays at

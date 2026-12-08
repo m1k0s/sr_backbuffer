@@ -103,6 +103,9 @@ void test_3d_shading_draw(sr_backbuffer_t* backbuffer, sr_run_parallel_t run);
 // pieces that show what its depth mode does, turning with the angle with the near plane
 // cutting their corners.
 void test_3d_materials(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy);
+// Decals on turning walls (tests_3d_depth_offset.c): a column per depth offset, from none to one
+// that hides the decal, in a near row and a far one.
+void test_3d_depth_offset(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy);
 // Meshes the other 3D scenes don't draw (tests_3d_edge_cases.c): a repeated texture, cubes
 // flattened by their transforms, a row of cubes through a triangle list, a cube far off to the
 // side, and a floor clipped against the guard band.
