@@ -285,6 +285,33 @@ typedef struct
  */
 bool platform_memory(platform_memory_t* memory);
 
+/** Where the device's power comes from, as platform_power reports it. */
+typedef enum
+{
+    PLATFORM_POWER_UNKNOWN,     ///< The platform can't tell: a board that reads only its battery's voltage, with no sign of external power.
+    PLATFORM_POWER_BATTERY,     ///< Its battery, which is discharging.
+    PLATFORM_POWER_CHARGING,    ///< External power, which is charging the battery.
+    PLATFORM_POWER_EXTERNAL     ///< External power, with the battery full or not charging, or with no battery at all.
+} platform_power_source_t;
+
+/** The device's power, as platform_power reports it. */
+typedef struct
+{
+    platform_power_source_t source; ///< Where its power comes from.
+    int8_t battery_percent;         ///< The battery's charge, 0 to 100, or -1 if there is no battery or the platform can't tell. A board that reads only the battery's voltage gives a rough charge, which drops while the board works hard.
+    uint16_t battery_millivolts;    ///< The battery's voltage, or 0 if the platform doesn't read it.
+} platform_power_t;
+
+/**
+ *  Get the device's power: where it comes from and the battery's charge. A platform asks the
+ *  system or reads a sensor, and a board reads at most once a second, so ask about once a
+ *  second to show it. A desktop with no battery gives PLATFORM_POWER_EXTERNAL and a charge of
+ *  -1.
+ *  @param[out] power   the power.
+ *  @return false if the platform can't tell any of it, and power is left alone.
+ */
+bool platform_power(platform_power_t* power);
+
 #ifdef  __cplusplus
 }
 #endif

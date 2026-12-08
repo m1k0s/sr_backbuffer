@@ -1,8 +1,9 @@
 # platforms/esp32
 
-Boards, panels, touch controllers and motion sensors are described where they're set up: each
-env in `platformio.ini`, each board's block in `src/config.h`, each driver in `lib/lcd`,
-`lib/touch`, `lib/imu` and `lib/lcd_display`. A panel's pins are in its driver, written for one board's wiring.
+Boards, panels, touch controllers, motion sensors and battery readers are described where
+they're set up: each env in `platformio.ini`, each board's block in `src/config.h`, each driver
+in `lib/lcd`, `lib/touch`, `lib/imu`, `lib/power` and `lib/lcd_display`. A panel's pins are in
+its driver, written for one board's wiring.
 
 ## Boards
 

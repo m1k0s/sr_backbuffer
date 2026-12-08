@@ -1,22 +1,26 @@
 #pragma once
 
 // The board an env builds for, which platformio.ini names in its build_flags
-// (-DBOARD_T_DISPLAY_S3, ...): its buttons, safe area and touch controller's wiring. An env can
-// override any of them in its build_flags (-DPIN_BUTTON_2=..., -DPANEL_SAFE_INSET=...). The
-// panel's own pins (its bus, reset, power, backlight) are in its driver (lib/lcd), which is
-// written for one board's wiring, and the touch controller is picked by the env's TOUCH_*
-// (lib/touch).
+// (-DBOARD_T_DISPLAY_S3, ...): its buttons, safe area, and the wiring of its touch controller,
+// motion sensor and battery. An env can override any of them in its build_flags
+// (-DPIN_BUTTON_2=..., -DPANEL_SAFE_INSET=...). The panel's own pins (its bus, reset, power,
+// backlight) are in its driver (lib/lcd), which is written for one board's wiring, and the
+// touch controller is picked by the env's TOUCH_* (lib/touch), the motion sensor by IMU_*
+// (lib/imu) and the battery's reading by POWER_* (lib/power).
 #if defined(BOARD_T_DISPLAY_S3)
 // LilyGO T-Display-S3: BOOT, and the key beside it.
 #define BOARD_PIN_BUTTON_1        0
 #define BOARD_PIN_BUTTON_2        14
 // Its IPS panel's corners are rounded too, if less than the AMOLED panels'.
 #define BOARD_PANEL_SAFE_INSET    16
+// The battery, through a 1:2 divider.
+#define BOARD_POWER_ADC_PIN       4
 #elif defined(BOARD_T_DISPLAY_S3_AMOLED)
 // LilyGO T-Display-S3-AMOLED without touch: BOOT, and the key beside it.
 #define BOARD_PIN_BUTTON_1        0
 #define BOARD_PIN_BUTTON_2        21
 #define BOARD_PANEL_SAFE_INSET    16
+#define BOARD_POWER_ADC_PIN       4
 #elif defined(BOARD_T_DISPLAY_S3_AMOLED_TOUCH)
 // LilyGO T-Display-S3-AMOLED's touch version: BOOT. GPIO 21 is the CST816T's interrupt, and
 // the circle printed below the screen is a key the CST816T reports (main_esp32.cpp sends it
@@ -29,6 +33,7 @@
 #define BOARD_TOUCH_SCL           2
 #define BOARD_TOUCH_IRQ           21
 #define BOARD_TOUCH_ROTATION      90
+#define BOARD_POWER_ADC_PIN       4
 #elif defined(BOARD_WAVESHARE_S3_TOUCH_AMOLED)
 // Waveshare ESP32-S3-Touch-AMOLED-1.8 (both revisions): BOOT. GPIO 21 is the touch
 // controller's interrupt, and the board's PWR button goes to its AXP2101 rather than to a
@@ -49,6 +54,9 @@
 #define BOARD_IMU_X               2
 #define BOARD_IMU_Y               -1
 #define BOARD_IMU_Z               3
+// Its AXP2101 is on the same bus.
+#define BOARD_POWER_SDA           15
+#define BOARD_POWER_SCL           14
 #else
 #error "Name the board in the build_flags of the env (-DBOARD_T_DISPLAY_S3, ...)"
 #endif
@@ -112,4 +120,23 @@
 #endif
 #else
 #define HAS_IMU                   0
+#endif
+
+// The power's wiring, for an env with a POWER_* driver (lib/power): POWER_ADC's ADC pin, or
+// POWER_AXP2101's I2C bus (which can be the touch controller's).
+#if defined(POWER_ADC)
+#define HAS_POWER                 1
+#ifndef POWER_ADC_PIN
+#define POWER_ADC_PIN             BOARD_POWER_ADC_PIN
+#endif
+#elif defined(POWER_AXP2101)
+#define HAS_POWER                 1
+#ifndef POWER_SDA
+#define POWER_SDA                 BOARD_POWER_SDA
+#endif
+#ifndef POWER_SCL
+#define POWER_SCL                 BOARD_POWER_SCL
+#endif
+#else
+#define HAS_POWER                 0
 #endif

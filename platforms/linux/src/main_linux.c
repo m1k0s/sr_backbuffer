@@ -1,9 +1,10 @@
 // The Linux platform layer for an app (app.h; src/app.cpp is the test app), on Xlib alone
 // (and its MIT-SHM, RENDER and XInput extensions where the server has them): the entry point
 // and its loop, a window that shows the display's frames, and events (app_event): keyboard and
-// mouse input, a trackpad's pinch (XInput 2.4's gestures, LINUX_XINPUT), the clipboard, and
-// the window's lifecycle (resized, unmapped, focus, closed). Wayland desktops run it through
-// XWayland. The clock and the thread pool are platforms/posix/platform_posix.c's.
+// mouse input, a trackpad's pinch (XInput 2.4's gestures, LINUX_XINPUT), the clipboard, the
+// power (sysfs's power supplies) and the window's lifecycle (resized, unmapped, focus, closed).
+// Wayland desktops run it through XWayland. The clock and the thread pool are
+// platforms/posix/platform_posix.c's.
 //
 // main() asks the app how it wants its display (app_configure), makes the window and the
 // display from that and gives it to the app (app_init), then runs the loop: it hands the app
@@ -46,6 +47,7 @@
 #include <sys/ipc.h>
 #include <sys/shm.h>
 #include <sys/select.h>
+#include <dirent.h>
 #include <locale.h>
 #include <pthread.h>
 #include <semaphore.h>
@@ -1286,6 +1288,103 @@ bool platform_set_rotation(sr_display_rotation_t rotation)
 void platform_quit(void)
 {
     x.quitting = true;
+}
+
+// A power supply's file (/sys/class/power_supply/<supply>/<name>), its first line without
+// the newline: false if it can't be read.
+static bool power_supply_read(const char* supply, const char* name, char* text, uint32_t size)
+{
+    char path[320];
+    snprintf(path, sizeof(path), "/sys/class/power_supply/%s/%s", supply, name);
+    FILE* file = fopen(path, "r");
+    if (file == NULL)
+    {
+        return false;
+    }
+    const bool read = fgets(text, (int)size, file) != NULL;
+    fclose(file);
+    if (!read)
+    {
+        return false;
+    }
+    text[strcspn(text, "\n")] = 0;
+    return true;
+}
+
+// The system's battery is the first of type Battery that isn't a device's (a mouse's, whose
+// scope is Device); external power is any mains, USB or wireless supply that is online. With no
+// battery, the power is external.
+bool platform_power(platform_power_t* power)
+{
+    assert(power != NULL);
+    DIR* supplies = opendir("/sys/class/power_supply");
+    if (supplies == NULL)
+    {
+        return false;
+    }
+    bool external = false;
+    bool battery = false;
+    int32_t percent = -1;
+    int32_t millivolts = 0;
+    char status[32] = "";
+    char text[32];
+    for (struct dirent* entry = readdir(supplies); entry != NULL; entry = readdir(supplies))
+    {
+        const char* supply = entry->d_name;
+        if (supply[0] == '.' || !power_supply_read(supply, "type", text, sizeof(text)))
+        {
+            continue;
+        }
+        if (strcmp(text, "Battery") == 0)
+        {
+            if (battery || (power_supply_read(supply, "scope", text, sizeof(text)) && strcmp(text, "Device") == 0)
+                || (power_supply_read(supply, "present", text, sizeof(text)) && strcmp(text, "0") == 0))
+            {
+                continue;
+            }
+            battery = true;
+            if (power_supply_read(supply, "capacity", text, sizeof(text)))
+            {
+                const int64_t value = strtoll(text, NULL, 10);
+                percent = value < 0 ? 0 : (value > 100 ? 100 : (int32_t)value);
+            }
+            // In microvolts.
+            if (power_supply_read(supply, "voltage_now", text, sizeof(text)))
+            {
+                const int64_t value = strtoll(text, NULL, 10) / 1000;
+                millivolts = value > 0 && value <= UINT16_MAX ? (int32_t)value : 0;
+            }
+            if (!power_supply_read(supply, "status", status, sizeof(status)))
+            {
+                status[0] = 0;
+            }
+        }
+        else if (strcmp(text, "Mains") == 0 || strncmp(text, "USB", 3) == 0 || strcmp(text, "Wireless") == 0)
+        {
+            external = external || (power_supply_read(supply, "online", text, sizeof(text)) && strcmp(text, "1") == 0);
+        }
+    }
+    closedir(supplies);
+    platform_power_source_t source = PLATFORM_POWER_EXTERNAL;
+    if (battery)
+    {
+        if (strcmp(status, "Charging") == 0)
+        {
+            source = PLATFORM_POWER_CHARGING;
+        }
+        else if (strcmp(status, "Discharging") == 0)
+        {
+            source = PLATFORM_POWER_BATTERY;
+        }
+        else if (strcmp(status, "Full") != 0 && strcmp(status, "Not charging") != 0 && !external)
+        {
+            source = PLATFORM_POWER_UNKNOWN;
+        }
+    }
+    power->source = source;
+    power->battery_percent = (int8_t)percent;
+    power->battery_millivolts = (uint16_t)millivolts;
+    return true;
 }
 
 void platform_clipboard_set(const char* text, uint32_t length)

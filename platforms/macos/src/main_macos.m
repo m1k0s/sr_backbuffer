@@ -1,8 +1,8 @@
-// The macOS platform layer for an app (app.h; src/app.cpp is the test app), on AppKit alone:
-// the entry point and its loop, a window whose view shows the display's frames, and events
-// (app_event): keyboard and mouse input, and the window's and app's lifecycle (resized,
-// minimised or hidden, focus, quit requested). The clock and the thread pool are
-// platforms/posix/platform_posix.c's.
+// The macOS platform layer for an app (app.h; src/app.cpp is the test app), on AppKit alone
+// but for IOKit's power sources (platform_power): the entry point and its loop, a window whose
+// view shows the display's frames, and events (app_event): keyboard and mouse input, and the
+// window's and app's lifecycle (resized, minimised or hidden, focus, quit requested). The clock
+// and the thread pool are platforms/posix/platform_posix.c's.
 //
 // main() asks the app how it wants its display (app_configure), makes the window and the
 // display from that and gives it to the app (app_init), then runs the loop itself, as the
@@ -26,6 +26,8 @@
 //   (sr_display_resize, between frames), shown at the pixel size; the pixel size changes the
 //   backbuffer's size, not the window's.
 #import <Cocoa/Cocoa.h>
+#import <IOKit/ps/IOPowerSources.h>
+#import <IOKit/ps/IOPSKeys.h>
 #import <IOSurface/IOSurface.h>
 #import <QuartzCore/QuartzCore.h>
 #include <stdio.h>
@@ -786,6 +788,63 @@ const char* platform_clipboard_get(uint32_t* length)
     }
     *length = (uint32_t)strlen(text);
     return text;
+}
+
+// A number in a power source's description: fallback if it isn't there.
+static int32_t power_number(CFDictionaryRef description, CFStringRef key, int32_t fallback)
+{
+    CFNumberRef number = (CFNumberRef)CFDictionaryGetValue(description, key);
+    int32_t value = fallback;
+    if (number == NULL || CFGetTypeID(number) != CFNumberGetTypeID() || !CFNumberGetValue(number, kCFNumberSInt32Type, &value))
+    {
+        return fallback;
+    }
+    return value;
+}
+
+// The providing source says AC or battery (or a UPS, taken as a battery); the internal battery,
+// if there is one, gives its charge and voltage, and whether it is charging.
+bool platform_power(platform_power_t* power)
+{
+    assert(power != NULL);
+    CFTypeRef info = IOPSCopyPowerSourcesInfo();
+    if (info == NULL)
+    {
+        return false;
+    }
+    CFStringRef providing = IOPSGetProvidingPowerSourceType(info);
+    const bool external = providing != NULL && CFStringCompare(providing, CFSTR(kIOPMACPowerKey), 0) == kCFCompareEqualTo;
+    int32_t percent = -1;
+    int32_t millivolts = 0;
+    bool charging = false;
+    CFArrayRef sources = IOPSCopyPowerSourcesList(info);
+    const CFIndex count = sources != NULL ? CFArrayGetCount(sources) : 0;
+    for (CFIndex i = 0; i < count; ++i)
+    {
+        CFDictionaryRef description = IOPSGetPowerSourceDescription(info, CFArrayGetValueAtIndex(sources, i));
+        if (description == NULL) { continue; }
+        CFStringRef type = (CFStringRef)CFDictionaryGetValue(description, CFSTR(kIOPSTypeKey));
+        if (type == NULL || CFStringCompare(type, CFSTR(kIOPSInternalBatteryType), 0) != kCFCompareEqualTo) { continue; }
+        CFBooleanRef present = (CFBooleanRef)CFDictionaryGetValue(description, CFSTR(kIOPSIsPresentKey));
+        if (present != NULL && !CFBooleanGetValue(present)) { continue; }
+        const int32_t current = power_number(description, CFSTR(kIOPSCurrentCapacityKey), -1);
+        const int32_t maximum = power_number(description, CFSTR(kIOPSMaxCapacityKey), 0);
+        if (current >= 0 && maximum > 0)
+        {
+            percent = (current * 100 + maximum / 2) / maximum;
+            percent = percent > 100 ? 100 : percent;
+        }
+        millivolts = power_number(description, CFSTR(kIOPSVoltageKey), 0);
+        CFBooleanRef is_charging = (CFBooleanRef)CFDictionaryGetValue(description, CFSTR(kIOPSIsChargingKey));
+        charging = is_charging != NULL && CFBooleanGetValue(is_charging);
+        break;
+    }
+    if (sources != NULL) { CFRelease(sources); }
+    CFRelease(info);
+    power->source = !external ? PLATFORM_POWER_BATTERY : (charging ? PLATFORM_POWER_CHARGING : PLATFORM_POWER_EXTERNAL);
+    power->battery_percent = (int8_t)percent;
+    power->battery_millivolts = (uint16_t)(millivolts > 0 && millivolts <= UINT16_MAX ? millivolts : 0);
+    return true;
 }
 
 // Entry point

@@ -1,7 +1,8 @@
 // The Windows platform layer for an app (app.h; src/app.cpp is the test app), on Win32 and
 // GDI alone: the entry point and its loop, a window that shows the display's frames, and
-// events (app_event): keyboard and mouse input, the clipboard, and the window's lifecycle
-// (resized, minimised, focus, closed). The clock and the thread pool are platform_windows.c's.
+// events (app_event): keyboard and mouse input, the clipboard, the power (GetSystemPowerStatus)
+// and the window's lifecycle (resized, minimised, focus, closed). The clock and the thread pool
+// are platform_windows.c's.
 //
 // main() asks the app how it wants its display (app_configure), makes the window and the
 // display from that and gives it to the app (app_init), then runs the loop: it hands the app
@@ -834,6 +835,37 @@ bool platform_set_rotation(sr_display_rotation_t rotation)
 void platform_quit(void)
 {
     w.quitting = true;
+}
+
+// Windows says whether AC is online, whether there is a battery and whether it is charging, and
+// its charge, each of which it can say it doesn't know (255); not its voltage.
+bool platform_power(platform_power_t* power)
+{
+    assert(power != NULL);
+    SYSTEM_POWER_STATUS status;
+    if (!GetSystemPowerStatus(&status))
+    {
+        return false;
+    }
+    const bool known = status.BatteryFlag != 255;
+    const bool battery = known && (status.BatteryFlag & 128) == 0;
+    platform_power_source_t source = PLATFORM_POWER_UNKNOWN;
+    if (battery && (status.BatteryFlag & 8) != 0)
+    {
+        source = PLATFORM_POWER_CHARGING;
+    }
+    else if (status.ACLineStatus == 1 || (known && !battery))
+    {
+        source = PLATFORM_POWER_EXTERNAL;
+    }
+    else if (status.ACLineStatus == 0 && battery)
+    {
+        source = PLATFORM_POWER_BATTERY;
+    }
+    power->source = source;
+    power->battery_percent = (int8_t)(battery && status.BatteryLifePercent <= 100 ? status.BatteryLifePercent : -1);
+    power->battery_millivolts = 0;
+    return true;
 }
 
 void platform_clipboard_set(const char* text, uint32_t length)

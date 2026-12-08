@@ -10,12 +10,16 @@
 #if HAS_IMU
 #include "imu.h"
 #endif
+#if HAS_POWER
+#include "power.h"
+#endif
 
 /* Arduino entry points and ESP32 platform layer for an app (app.h; src/app.cpp is the test
  * app). The display is the board's panel (lcd_display_create), which takes only the app's
  * rotation, whether it turns and its allocator from its configuration. Input is the board's
  * buttons and, with a TOUCH_* driver (lib/touch), its touch screen; with an IMU_* driver
- * (lib/imu), its motion sensor is read in platform_motion. */
+ * (lib/imu), its motion sensor is read in platform_motion, and with a POWER_* driver
+ * (lib/power), its battery in platform_power. */
 
 // 1 to print the loop task's and the worker's stack use (their high-water marks) on the USB
 // serial port every 2 seconds, as "stack: loop used N of N bytes, worker used N of N bytes". It
@@ -615,6 +619,59 @@ bool platform_motion(platform_motion_t* motion)
 }
 #endif
 
+#if HAS_POWER
+// The battery, read in platform_power at most every POWER_READ_MS, on the loop task, which
+// reads the touch controller on the same I2C bus.
+#define POWER_READ_MS       1000
+static bool power_ready = false;
+static bool power_read_once = false;    // power_last holds a reading
+static uint32_t power_read_ms = 0;      // when it was last read, even if that failed
+static power_reading_t power_last;
+
+static void power_setup(void)
+{
+#if defined(POWER_ADC)
+    power_ready = power_init(POWER_ADC_PIN);
+#else
+    power_ready = power_init(POWER_SDA, POWER_SCL);
+#endif
+    if (!power_ready)
+    {
+        platform_log("power: the battery can't be read\n");
+    }
+}
+
+bool platform_power(platform_power_t* power)
+{
+    assert(power != NULL);
+    if (!power_ready) { return false; }
+    if (!power_read_once || millis() - power_read_ms >= POWER_READ_MS)
+    {
+        power_read_ms = millis();
+        power_read_once = power_read(&power_last) || power_read_once;
+    }
+    if (!power_read_once) { return false; }
+    static const platform_power_source_t sources[] =
+    {
+        PLATFORM_POWER_UNKNOWN,     // POWER_SOURCE_UNKNOWN
+        PLATFORM_POWER_BATTERY,     // POWER_SOURCE_BATTERY
+        PLATFORM_POWER_CHARGING,    // POWER_SOURCE_CHARGING
+        PLATFORM_POWER_EXTERNAL     // POWER_SOURCE_EXTERNAL
+    };
+    power->source = sources[power_last.source];
+    power->battery_percent = (int8_t)power_last.percent;
+    power->battery_millivolts = (uint16_t)(power_last.millivolts <= UINT16_MAX ? power_last.millivolts : 0);
+    return true;
+}
+#else
+bool platform_power(platform_power_t* power)
+{
+    assert(power != NULL);
+    SR_UNUSED(power);
+    return false;
+}
+#endif
+
 #if REPORT_MEMORY
 // Internal DMA capable RAM before the display took any, and after it (setup).
 static size_t memory_before_display_free = 0;
@@ -861,6 +918,9 @@ void setup()
 #endif
 #if HAS_IMU
     imu_setup(config.motion_rate);
+#endif
+#if HAS_POWER
+    power_setup();
 #endif
     app_init(display);
 }

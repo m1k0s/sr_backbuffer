@@ -60,6 +60,14 @@ to the pixels drawn is listed under Changed.
   `IMU_QMI8658` driver), learning the gyroscope's bias while it keeps still; the desktops have
   no sensors. The test app's `TEST_MOTION` rolls a ball with them, and `hello_platform` shows
   them.
+- `platform_power` says where the device's power comes from (`platform_power_source_t`: its
+  battery, external power charging it, external power alone, or unknown) and the battery's
+  charge in percent and voltage in mV, where the platform knows them. macOS asks IOKit's power
+  sources, Linux `/sys/class/power_supply`, Windows `GetSystemPowerStatus`; a desktop with no
+  battery is on external power. The LilyGO T-Display-S3 and T-Display-S3-AMOLED boards read
+  their battery's voltage on GPIO 4 (`POWER_ADC`), with no charger status, and the Waveshare
+  ESP32-S3-Touch-AMOLED-1.8 asks its AXP2101 (`POWER_AXP2101`); a board reads at most once a
+  second. `hello_platform` shows it as a line and a battery in its top right corner.
 - `sr_3d` can draw depth alone: a material with `SR_3D_COLOR_WRITE_OFF` tests and writes the
   z-buffer and leaves the backbuffer as it is, unlit and untextured, with the cheapest pixels.
   Drawn first, it makes a depth pre-pass, so that each pixel of what follows is shaded once;

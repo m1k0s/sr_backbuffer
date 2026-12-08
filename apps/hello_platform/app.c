@@ -1,7 +1,8 @@
 // What a platform gives an app (platform.h) and tells it (app_event), the same on every
 // platform, shown as text: the last few events, the clock, the screen, the motion sensors, the
-// threads, memory and the data's file system once a second, a resource file and a count of
-// launches kept in a data file, and keys that call the platform. Build it with an app name after
+// threads, memory, the data's file system and the power once a second, a resource file and a
+// count of launches kept in a data file, and keys that call the platform. A battery in the top
+// right corner shows the power too. Build it with an app name after
 // the configuration, such as platforms/macos/run.sh release hello_platform (see AGENTS.md).
 //
 // R (or a board's first button) turns the display, C copies a line to the clipboard, V pastes
@@ -22,12 +23,14 @@ static bool redraw;                 // Something shown has changed since the las
 static sr_allocator_t allocator;    // The platform's default, for the files read.
 
 // The platform's state, read about once a second, but for the files' line, read once.
-#define STATUS_LINES 11
+#define STATUS_LINES 12
 #define STATUS_FILES 8
 #define LINE_SIZE 64
 static char status[STATUS_LINES][LINE_SIZE];
 static uint32_t status_millis;
 static platform_screen_t screen;
+static bool power_known;            // power holds what platform_power said
+static platform_power_t power;
 
 // The last few events, newest last, in a ring, timed from app_init.
 #define LOG_LINES 16
@@ -171,8 +174,73 @@ static void refresh_status(void)
     {
         snprintf(status[9], LINE_SIZE, "data disk: unknown");
     }
+    // Where the power comes from, then what the platform knows of the battery.
+    power_known = platform_power(&power);
+    if (power_known)
+    {
+        static const char* const sources[] = { "unknown", "battery", "charging", "external" };
+        const int used = snprintf(status[10], LINE_SIZE, "power: %s", sources[power.source]);
+        if (power.battery_percent >= 0)
+        {
+            const uint32_t hundredths = ((uint32_t)power.battery_millivolts + 5) / 10;
+            if (power.battery_millivolts > 0)
+            {
+                snprintf(status[10] + used, LINE_SIZE - (uint32_t)used, ", %d%%, %u.%02u V", (int)power.battery_percent, (unsigned)(hundredths / 100), (unsigned)(hundredths % 100));
+            }
+            else
+            {
+                snprintf(status[10] + used, LINE_SIZE - (uint32_t)used, ", %d%%", (int)power.battery_percent);
+            }
+        }
+        else
+        {
+            snprintf(status[10] + used, LINE_SIZE - (uint32_t)used, ", no battery known");
+        }
+    }
+    else
+    {
+        snprintf(status[10], LINE_SIZE, "power: unknown");
+    }
     snprintf(status[STATUS_LINES - 1], LINE_SIZE, "R rotate, C copy, V paste, Esc quit");
     redraw = true;
+}
+
+// The power at x, y (its top left), 30 by 12 pixels: a battery filled to its charge, green, yellow
+// under 50% and red under 20%, with a bolt to its left while charging; a plug on external power
+// with no battery known. Unclipped: it must fit, with 7 pixels to its left for the bolt.
+static void draw_power(sr_backbuffer_t* backbuffer, int32_t x, int32_t y)
+{
+    const sr_pixel_t white = SR_PIXEL_WHITE;
+    if (power.battery_percent < 0)
+    {
+        if (power.source == PLATFORM_POWER_EXTERNAL)
+        {
+            // Two prongs, the plug, its cord.
+            const int32_t px = x + 23;
+            sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, (int16_t)(px + 1), (int16_t)y, 1, 3, white);
+            sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, (int16_t)(px + 5), (int16_t)y, 1, 3, white);
+            sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, (int16_t)px, (int16_t)(y + 3), 7, 5, white);
+            sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, (int16_t)(px + 3), (int16_t)(y + 8), 1, 4, white);
+        }
+        return;
+    }
+    // The body, 24 by 12, its nub on the right, and the charge inside, up to 20 by 8.
+    const int32_t bx = x + 4;
+    sr_draw_rect(backbuffer, SR_CLIP_CHECKED_NONE, (int16_t)bx, (int16_t)y, 24, 12, white);
+    sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, (int16_t)(bx + 24), (int16_t)(y + 3), 2, 6, white);
+    const int32_t percent = power.battery_percent;
+    const sr_pixel_t color = percent < 20 ? sr_pack_pixel(230, 60, 50) : (percent < 50 ? sr_pack_pixel(240, 200, 40) : sr_pack_pixel(70, 200, 90));
+    const int32_t filled = (20 * percent + 50) / 100;
+    if (filled > 0)
+    {
+        sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, (int16_t)(bx + 2), (int16_t)(y + 2), (int16_t)filled, 8, color);
+    }
+    if (power.source == PLATFORM_POWER_CHARGING)
+    {
+        // A bolt, as two triangles, top right to bottom left.
+        sr_fill_triangle(backbuffer, SR_CLIP_CHECKED_NONE, (int16_t)(x - 2), (int16_t)y, (int16_t)(x - 7), (int16_t)(y + 7), (int16_t)(x - 3), (int16_t)(y + 7), SR_PIXEL_YELLOW);
+        sr_fill_triangle(backbuffer, SR_CLIP_CHECKED_NONE, (int16_t)(x - 5), (int16_t)(y + 5), (int16_t)(x - 1), (int16_t)(y + 5), (int16_t)(x - 6), (int16_t)(y + 12), SR_PIXEL_YELLOW);
+    }
 }
 
 // Adds a line to the log. Moves, scrolls and zooms replace the line before when it was the same kind
@@ -346,7 +414,8 @@ void app_frame(void)
     // Wait until the last frame has been sent, then draw this one.
     sr_display_wait(display);
     sr_backbuffer_t* backbuffer = display->backbuffer;
-    sr_clear(backbuffer, sr_pack_pixel(30, 34, 46));
+    const sr_pixel_t background = sr_pack_pixel(30, 34, 46);
+    sr_clear(backbuffer, background);
 
     // Inside the safe area, a line at a time.
     const int32_t x = screen.inset_left + 4;
@@ -368,6 +437,17 @@ void app_frame(void)
         const char* line = log_lines[(log_next + LOG_LINES - (shown - 1 - i)) % LOG_LINES];
         sr_draw_text(backbuffer, SR_CLIP_CHECKED_NONE, (uint32_t)strlen(line), line, (int16_t)x, (int16_t)y, 0, 0, font, sr_pack_pixel(160, 210, 255));
         y += font->y_advance;
+    }
+
+    // The power over the safe area's top right corner, on the background, as the first line
+    // can reach under it.
+    const int32_t power_x = backbuffer->width - screen.inset_right - 4 - 30;
+    const int32_t power_y = screen.inset_top + 4;
+    // Drawn unclipped: only where it fits.
+    if (power_known && power_x >= 10 && power_y + 14 <= backbuffer->height)
+    {
+        sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, (int16_t)(power_x - 10), (int16_t)(power_y - 2), 42, 16, background);
+        draw_power(backbuffer, power_x, power_y);
     }
 
     // Send it to the screen: it can still be being sent when this returns.
