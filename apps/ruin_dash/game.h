@@ -26,7 +26,8 @@
 // Controls (game_event): space, Enter, the up and down arrow keys and a board's buttons; a touch
 // anywhere or a mouse click. Any of them starts a run. Built with -DRUIN_DASH_AUTOPLAY=1 it plays
 // itself, pressing when each obstacle is best met, for looking at a run without playing it; with
-// 2 it starts runs and never presses, to see them end.
+// 2 it starts runs and never presses, to see them end. Built with -DRUIN_DASH_SEED=N (not 0) every
+// run starts from seed N, so that runs timed on a board meet the same track.
 
 #ifndef RUIN_DASH_GAME_H_
 #define RUIN_DASH_GAME_H_
@@ -37,6 +38,9 @@
 
 #ifndef RUIN_DASH_AUTOPLAY
 #define RUIN_DASH_AUTOPLAY 0
+#endif
+#ifndef RUIN_DASH_SEED
+#define RUIN_DASH_SEED 0
 #endif
 
 #define TICKS_PER_SECOND 60
@@ -65,7 +69,7 @@
 #define FENCE_LENGTH (STEPS_PER_UNIT / 4)
 #define FENCE_HEIGHT (STEPS_PER_UNIT * 9 / 20)
 #define GAP_LENGTH STEPS_PER_UNIT
-#define ROW_LENGTH (STEPS_PER_UNIT / 2)   // a gap starts at a multiple of this, for the app's floor
+#define ROW_LENGTH (STEPS_PER_UNIT / 2)   // a gap starts at a multiple of two of these, for the app's floor
 #define BEAM_LENGTH (STEPS_PER_UNIT / 5)
 #define TARGET_LENGTH (STEPS_PER_UNIT * 2 / 5)
 #define ARROWS_LENGTH (STEPS_PER_UNIT / 4)
@@ -374,7 +378,7 @@ static void track_lay(void)
     const int32_t kind = random_below(kinds);
     if (kind == OBSTACLE_GAP)
     {
-        start = (start + ROW_LENGTH - 1) / ROW_LENGTH * ROW_LENGTH;
+        start = (start + 2 * ROW_LENGTH - 1) / (2 * ROW_LENGTH) * (2 * ROW_LENGTH);
     }
     static const int32_t lengths[OBSTACLE_KINDS] = { FENCE_LENGTH, GAP_LENGTH, BEAM_LENGTH, TARGET_LENGTH, ARROWS_LENGTH, ARROWS_LENGTH };
     const int32_t length = lengths[kind];
@@ -460,6 +464,10 @@ int32_t game_heading(int32_t at)
 
 static void run_start(void)
 {
+    if (RUIN_DASH_SEED != 0)
+    {
+        game.random = RUIN_DASH_SEED;
+    }
     game.seed = game.random;
     game.distance = 0;
     game.speed = SPEED_LEAST;

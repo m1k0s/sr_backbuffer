@@ -96,6 +96,7 @@ to the pixels drawn is listed under Changed.
   behind the runner and the world fading into fog 20 units ahead. The path is lined with plants
   and rocks, trees and camps behind them, drawn as impostors: sprites of their meshes, drawn
   once at start-up at 8 turns. The best distance is kept in the app's data folder on a desktop.
+  Built with `-DRUIN_DASH_SEED=N` every run meets the same track, for timing it on a board.
 - `app_config_t::orientation`: an app asks for a portrait or landscape display whatever the
   screen's own shape. A board turns its display 90 degrees further than the rotation where
   that gives the other shape, and a desktop exchanges its window's width and height.
@@ -223,6 +224,9 @@ to the pixels drawn is listed under Changed.
   missing or on a mesh with no UVs. These exported before as untextured or white meshes, with
   only a warning. Export Meshes lists the meshes it couldn't export in a dialog at the end. A
   material's texture is read from `_BaseMap` (URP) as well as `_MainTex`.
+- `sr_3d` lights a flat material with no diffuse and no specular by its ambient alone, without
+  working out each triangle's normal. The pixels are unchanged. Ruin Dash's floor is lit so,
+  its light worked out once for the level floor.
 - `sr_set_up_triangle` returns false for a triangle between two columns or two rows of pixel
   centres, which draws nothing, as for one with no area, so `sr_3d` no longer records it in a
   triangle list. The pixels are unchanged.
