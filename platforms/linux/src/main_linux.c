@@ -1548,7 +1548,7 @@ int main(int argc, char* argv[])
         app_frame();
         // Still to clear: the app sent no frame, which would have.
         if (x.clear && x.shown) { present_again(); }
-        desktop_report();
+        desktop_frame_end();
     }
 
     app_cleanup();

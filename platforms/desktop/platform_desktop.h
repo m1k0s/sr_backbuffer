@@ -189,9 +189,11 @@ void desktop_snapshot(sr_display_t* display, int argc, const char* const argv[])
 #define REPORT_STACK 0
 #endif
 
-// Makes the reports built in (REPORT_FPS, REPORT_MEMORY, REPORT_STACK) that are due: call after
-// every app_frame. Without any built in, it does nothing.
-void desktop_report(void);
+// Call after every app_frame. Makes the reports built in (REPORT_FPS, REPORT_MEMORY,
+// REPORT_STACK) that are due. With --snap or --record (desktop_snapshot) it makes a banded
+// display's next frame send every band, as one that skips the bands it leaves unchanged
+// (sr_display_present) would leave them out of the file.
+void desktop_frame_end(void);
 
 #ifdef __cplusplus
 }

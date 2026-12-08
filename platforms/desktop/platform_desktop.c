@@ -243,6 +243,11 @@ uint32_t desktop_click(desktop_clicks_t* clicks, uint32_t button, uint32_t time,
 }
 
 #if REPORT_SNAPSHOT
+// The display a snapshot or a recording is taken from, invalidated after every frame
+// (desktop_frame_end): each frame then sends every band, so that a frame begins with row 0 and
+// the file gets all of its rows. NULL without --snap or --record.
+static sr_display_t* whole_frames;
+
 // Snapshots (desktop_snapshot): the requested frame's rows are converted to RGB as they are
 // sent, into PNG scanlines (a filter byte, 0, then the pixels), and written once the last row
 // is in, uncompressed (stored deflate blocks), which needs no zlib.
@@ -554,6 +559,7 @@ void desktop_snapshot(sr_display_t* display, int argc, const char* const argv[])
         record.frames = record_seconds * RECORD_FPS;
         record.send = display->send;
         display->send = &record_send;
+        whole_frames = display;
         desktop_clock_fix(0);
         return;
     }
@@ -567,6 +573,7 @@ void desktop_snapshot(sr_display_t* display, int argc, const char* const argv[])
     snapshot.frame = frame;
     snapshot.send = display->send;
     display->send = &snapshot_send;
+    whole_frames = display;
 #else
     SR_UNUSED(display);
     SR_UNUSED(frame);
@@ -635,8 +642,11 @@ static void report_stack(void)
 }
 #endif
 
-void desktop_report(void)
+void desktop_frame_end(void)
 {
+#if REPORT_SNAPSHOT
+    if (whole_frames != NULL) { sr_display_invalidate(whole_frames); }
+#endif
 #if REPORT_FPS || REPORT_MEMORY || REPORT_STACK
     const uint64_t now_us = desktop_clock_us();
 #endif

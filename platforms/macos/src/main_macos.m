@@ -97,7 +97,7 @@ static void run_frame(void)
         [app_view applySize:app_display];
     }
     app_frame();
-    desktop_report();
+    desktop_frame_end();
 }
 
 // Ends main()'s wait for events (see pump_events) with an event that only does that.
