@@ -497,15 +497,8 @@ void app_event(const app_event_t* event)
     }
 }
 
-// The single headers' code: compiled once, in this file, after the app so that its own code
-// can't lean on what the implementations include.
+// The game's code, after the app so that the app can't lean on what it includes. The
+// libraries, fonts and meshes are compiled in files of their own, so that an edit here
+// doesn't recompile them.
 #define ALIEN_MARCH_GAME_IMPLEMENTATION
 #include "game.h"
-#define SR_BACKBUFFER_IMPLEMENTATION
-#include "sr_backbuffer.h"
-#define MINOGRAM_6X10_IMPLEMENTATION
-#include "minogram_6x10.h"
-#define NOTO_SANS_MONO_REGULAR_13PT_7B_IMPLEMENTATION
-#include "noto_sans_mono_regular_13pt_7b.h"
-#define FONT8X8_BASIC_IMPLEMENTATION
-#include "font8x8_basic.h"

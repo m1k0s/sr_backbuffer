@@ -1607,47 +1607,8 @@ void app_event(const app_event_t* event)
 
 #undef F
 
-// The single headers' code: compiled once, in this file, after the app so that its own code
-// can't lean on what the implementations include.
+// The game's code, after the app so that the app can't lean on what it includes. The
+// libraries, fonts and meshes are compiled in files of their own, so that an edit here
+// doesn't recompile them.
 #define RUIN_DASH_GAME_IMPLEMENTATION
 #include "game.h"
-#define SR_BACKBUFFER_IMPLEMENTATION
-#include "sr_backbuffer.h"
-#define SR_3D_IMPLEMENTATION
-#include "sr_3d.h"
-#define MINOGRAM_6X10_IMPLEMENTATION
-#include "minogram_6x10.h"
-#define NOTO_SANS_MONO_REGULAR_13PT_7B_IMPLEMENTATION
-#include "noto_sans_mono_regular_13pt_7b.h"
-#define FONT8X8_BASIC_IMPLEMENTATION
-#include "font8x8_basic.h"
-#define CHARACTER_MALE_G_IMPLEMENTATION
-#include "character_male_g.h"
-#define FENCE_IMPLEMENTATION
-#include "fence.h"
-#define LADDER_IMPLEMENTATION
-#include "ladder.h"
-#define TARGET_IMPLEMENTATION
-#include "target.h"
-#define ROCKS_HIGH_IMPLEMENTATION
-#include "rocks_high.h"
-#define TREE_IMPLEMENTATION
-#include "tree.h"
-#define TREE_HIGH_IMPLEMENTATION
-#include "tree_high.h"
-#define PLANT_IMPLEMENTATION
-#include "plant.h"
-#define STONES_IMPLEMENTATION
-#include "stones.h"
-#define ROCKS_LOW_IMPLEMENTATION
-#include "rocks_low.h"
-#define TENT_IMPLEMENTATION
-#include "tent.h"
-#define FLAG_IMPLEMENTATION
-#include "flag.h"
-#define CHARACTER_ARCHER_IMPLEMENTATION
-#include "character_archer.h"
-#define WEAPON_BOW_IMPLEMENTATION
-#include "weapon_bow.h"
-#define WEAPON_ARROW_IMPLEMENTATION
-#include "weapon_arrow.h"
