@@ -269,12 +269,6 @@ void test_rect_multi_color(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_
 
 void test_lines(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy)
 {
-    static sr_aa_pixel_t aa_color = { 0 };
-    if (aa_color.color == 0)
-    {
-        sr_aa_pixel_initialize(&aa_color, SR_PIXEL_RED);
-    }
-
     int32_t w = backbuffer->width / 3;
     int32_t h = backbuffer->height / 3;
 
@@ -294,7 +288,7 @@ void test_lines(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, s
     int32_t x1 = SR_FIXED_TO_INT32(v1[0]);
     int32_t y1 = SR_FIXED_TO_INT32(v1[1]);
 
-    sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, x0, y0, x1, y1, &aa_color);
+    sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, x0, y0, x1, y1, SR_PIXEL_RED);
 }
 
 void test_shapes(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy)
@@ -657,14 +651,6 @@ void test_image_scaling(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t o
  */
 void test_aa_lines(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t oy)
 {
-    static sr_aa_pixel_t aa_color;
-    static bool aa_color_initialized = false;
-    if (!aa_color_initialized)
-    {
-        sr_aa_pixel_initialize(&aa_color, SR_PIXEL_WHITE);
-        aa_color_initialized = true;
-    }
-
     // Each box sets its own scissor; restore the caller's afterwards.
     const int32_t scissor_x0 = backbuffer->scissor_x0;
     const int32_t scissor_y0 = backbuffer->scissor_y0;
@@ -718,27 +704,27 @@ void test_aa_lines(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t oy)
         {
             int32_t ex = l + i * (r - l) / (size - 1);
             int32_t ey = t + i * (b - t) / (size - 1);
-            sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, cx, cy, ex, t, &aa_color);
-            sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, cx, cy, ex, b, &aa_color);
-            sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, cx, cy, l, ey, &aa_color);
-            sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, cx, cy, r, ey, &aa_color);
+            sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, cx, cy, ex, t, SR_PIXEL_WHITE);
+            sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, cx, cy, ex, b, SR_PIXEL_WHITE);
+            sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, cx, cy, l, ey, SR_PIXEL_WHITE);
+            sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, cx, cy, r, ey, SR_PIXEL_WHITE);
         }
 
         // Lines hugging each edge, drifting onto it.
-        sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, l, by0 + 2, r, t, &aa_color);
-        sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, l, by1 - 2, r, b, &aa_color);
-        sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, bx0 + 2, t, l, b, &aa_color);
-        sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, bx1 - 2, t, r, b, &aa_color);
+        sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, l, by0 + 2, r, t, SR_PIXEL_WHITE);
+        sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, l, by1 - 2, r, b, SR_PIXEL_WHITE);
+        sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, bx0 + 2, t, l, b, SR_PIXEL_WHITE);
+        sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, bx1 - 2, t, r, b, SR_PIXEL_WHITE);
 
         // Exact-slope lines (32 long, rising 16, 8 or 4) ending on each edge: the
         // error term lands exactly on 0 at the endpoint.
         for (int32_t k = 16; k >= 4; k >>= 1)
         {
             int32_t o = 2 + (16 - k);
-            sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, bx0 + o, t + k, bx0 + o + 32, t, &aa_color);
-            sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, bx0 + o, b - k, bx0 + o + 32, b, &aa_color);
-            sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, l + k, by0 + o, l, by0 + o + 32, &aa_color);
-            sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, r - k, by0 + o, r, by0 + o + 32, &aa_color);
+            sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, bx0 + o, t + k, bx0 + o + 32, t, SR_PIXEL_WHITE);
+            sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, bx0 + o, b - k, bx0 + o + 32, b, SR_PIXEL_WHITE);
+            sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, l + k, by0 + o, l, by0 + o + 32, SR_PIXEL_WHITE);
+            sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, r - k, by0 + o, r, by0 + o + 32, SR_PIXEL_WHITE);
         }
 
         // Read the guard frame back (where it lies inside the caller's scissor).

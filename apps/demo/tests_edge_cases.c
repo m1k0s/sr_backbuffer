@@ -67,13 +67,7 @@ void test_edge_cases(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t co
     // Anti-aliased lines between the centre and 5000 pixels out, every 30 degrees, every other
     // one drawn inwards: longer than 4096, so that they are clipped to the scissor before they
     // are drawn.
-    static sr_aa_pixel_t aa_color;
-    static bool aa_color_initialized = false;
-    if (!aa_color_initialized)
-    {
-        sr_aa_pixel_initialize(&aa_color, sr_pack_pixel(90, 90, 120));
-        aa_color_initialized = true;
-    }
+    const sr_pixel_t aa_color = sr_pack_pixel(90, 90, 120);
     for (int32_t degrees = 5; degrees < 360; degrees += 30)
     {
         sr_fixed_t s, c;
@@ -83,11 +77,11 @@ void test_edge_cases(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t co
         edge_turn(&x, &y, cx, cy, SR_FIXED_MUL(s, cosa) + SR_FIXED_MUL(c, sina), SR_FIXED_MUL(c, cosa) - SR_FIXED_MUL(s, sina));
         if (degrees % 60 == 5)
         {
-            sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, (int16_t)cx, (int16_t)cy, (int16_t)x, (int16_t)y, &aa_color);
+            sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, (int16_t)cx, (int16_t)cy, (int16_t)x, (int16_t)y, aa_color);
         }
         else
         {
-            sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, (int16_t)x, (int16_t)y, (int16_t)cx, (int16_t)cy, &aa_color);
+            sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, (int16_t)x, (int16_t)y, (int16_t)cx, (int16_t)cy, aa_color);
         }
     }
 
