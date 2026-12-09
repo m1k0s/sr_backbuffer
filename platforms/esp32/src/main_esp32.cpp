@@ -18,7 +18,7 @@
 /* Arduino entry points and ESP32 platform layer for an app (app.h; apps/demo/app.c is the test
  * app). The display is the board's panel (lcd_display_create), which takes only the app's
  * rotation, whether it turns and its allocator from its configuration. With the app's vsync, each
- * frame waits for the panel's refresh (refresh_wait). Input is the board's
+ * frame waits for its time, VSYNC_FPS a second (refresh_wait). Input is the board's
  * buttons and, with a TOUCH_* driver (lib/touch), its touch screen; with an IMU_* driver
  * (lib/imu), its motion sensor is read in platform_motion, and with a POWER_* driver
  * (lib/power), its battery in platform_power. */
@@ -70,13 +70,25 @@
 // How often the board looks for a press while idle, in milliseconds: the core sleeps between.
 #define IDLE_POLL_MS 50
 
-// With the app's vsync, how many frames a second a board draws at most where its panel's TE
-// signal isn't wired (lcd_te_pin): its panel's refresh rate. Where it is, TE paces the frames.
+// With the app's vsync, how many frames a second a board draws at most, from 1 to
+// PANEL_REFRESH_HZ: 30 halves the core's work at the panel's full rate. Where the panel's TE
+// signal is wired (lcd_te_pin), a frame starts on every PANEL_REFRESH_HZ / VSYNC_FPS'th
+// refresh, so at the panel's own rate divided; elsewhere a timer gives VSYNC_FPS. It can also
+// be set from the build flags (-DVSYNC_FPS=60).
+#ifndef VSYNC_FPS
+#define VSYNC_FPS 30
+#endif
+
+// The panels' refresh rate, near enough: their own clocks run a little slow or fast.
 #define PANEL_REFRESH_HZ 60
 
-// With the app's vsync, how long the loop waits for a refresh before drawing anyway, in
-// milliseconds, should TE stop: it then says so once on the serial port.
-#define REFRESH_TIMEOUT_MS 100
+#if VSYNC_FPS < 1 || VSYNC_FPS > PANEL_REFRESH_HZ
+#error "VSYNC_FPS goes from 1 to PANEL_REFRESH_HZ"
+#endif
+
+// With the app's vsync, how long the loop waits for a frame's refresh before drawing anyway,
+// in milliseconds, should TE stop (two frames' time): it then says so once on the serial port.
+#define REFRESH_TIMEOUT_MS (2000 / VSYNC_FPS)
 #include <esp_heap_caps.h>
 
 uint32_t platform_millis(void)
@@ -921,14 +933,18 @@ static void poll_commands(void)
 }
 #endif
 
-// With the app's vsync, given at each refresh of the panel: by its TE signal's interrupt where
-// the board wires it (lcd_te_pin), otherwise by a timer at PANEL_REFRESH_HZ. NULL without
-// vsync. A binary semaphore holds one refresh at most, so a frame that took longer than a
-// refresh starts the next at once, as the desktops do, rather than waiting for another.
+// With the app's vsync, given when a frame is due (VSYNC_FPS): by the panel's TE signal's
+// interrupt where the board wires it (lcd_te_pin), otherwise by a timer. NULL without vsync. A
+// binary semaphore holds one frame at most, so a frame that took longer than its time starts
+// the next at once, as the desktops do, rather than waiting for another.
 static SemaphoreHandle_t refresh_semaphore = NULL;
 
 static void IRAM_ATTR refresh_interrupt(void)
 {
+    // Every PANEL_REFRESH_HZ / VSYNC_FPS'th refresh.
+    static uint32_t refreshes = 0;
+    if (++refreshes < PANEL_REFRESH_HZ / VSYNC_FPS) { return; }
+    refreshes = 0;
     BaseType_t woken = pdFALSE;
     xSemaphoreGiveFromISR(refresh_semaphore, &woken);
     if (woken == pdTRUE) { portYIELD_FROM_ISR(); }
@@ -962,7 +978,7 @@ static void refresh_start(void)
     timer_args.name = "refresh";
     timer_args.skip_unhandled_events = true;
     esp_timer_handle_t timer = NULL;
-    if (esp_timer_create(&timer_args, &timer) != ESP_OK || esp_timer_start_periodic(timer, 1000000 / PANEL_REFRESH_HZ) != ESP_OK)
+    if (esp_timer_create(&timer_args, &timer) != ESP_OK || esp_timer_start_periodic(timer, 1000000 / VSYNC_FPS) != ESP_OK)
     {
         platform_log("vsync: no timer, so frames are drawn as fast as they can be\n");
         vSemaphoreDelete(refresh_semaphore);
@@ -970,7 +986,7 @@ static void refresh_start(void)
     }
 }
 
-// With the app's vsync, blocks until the panel's next refresh, or returns at once if one came
+// With the app's vsync, blocks until the next frame is due, or returns at once if it fell due
 // while the last frame was drawn. The core idles meanwhile.
 static void refresh_wait(void)
 {
