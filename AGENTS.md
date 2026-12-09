@@ -47,7 +47,7 @@ same shared code behind a thin platform layer:
 - `tools/board.py`: builds, flashes and reads an ESP32 board.
 - `tools/loc.py`: lines of code, and Claude's share.
 - `tools/retro.py`: digests of agent sessions, which hooks in `.claude/` log, for `/retro`.
-- `tools/verify.sh` (`.bat` on Windows): every check a commit needs on this machine.
+- `tools/precommit.sh`: the check before a commit; `tools/verify.sh` (`.bat`): CI's, locally.
 - `tools/ci/`, `tools/ci.py`, `tools/land.py`, `tools/issues.py`: the maintainer's (see the end).
 - `tools/icons/make_icons.py`: makes the Linux and Windows icons from the Mac's; rerun it when
   that changes.
@@ -72,9 +72,10 @@ platforms\windows\build.bat [debug|release] [app] [flags]  # on Windows (CC=cl f
 ~/.platformio/penv/bin/pio run -e T-Display-S3-AMOLED-touch   # one env (-t upload to flash)
 ```
 
-- **Verify with `tools/verify.sh`** (`tools\verify.bat` on Windows) before asking to commit,
-  and report what it printed. GitHub runs only the Linux job on a push; a new build or
-  configuration goes in `.github/workflows/build.yml`.
+- **Two gates.** *Commit* on your task's branch freely, without asking, once `tools/precommit.sh`
+  passes (a minute). *Land* on master with every platform passing (`tools/verify.sh`; with the
+  local CI, `tools/ci.py`) and the user's OK. A new build or configuration goes in
+  `.github/workflows/build.yml` and the verify scripts.
 - **Warnings are errors** everywhere, and some only show in one configuration (plain `inline`
   in C gives no linkable symbol at -O0: use `static inline`). Xcode adds `-Wdocumentation`,
   strict prototypes, 64-to-32 and enum conversion and uninitialised variables; GCC wants full
@@ -82,12 +83,11 @@ platforms\windows\build.bat [debug|release] [app] [flags]  # on Windows (CC=cl f
   clang and gcc accept; MSVC has no `__builtin_*` or `__attribute__`, so use the
   library's shims (`SR_ALWAYS_INLINE`, `SR_NOINLINE`, `SR_CLZ32`, `SR_CLZ64`, `SR_CTZ32`,
   `SR_POPCOUNT32`, `SR_BSWAP16`, `SR_NEVER_TAKEN`) and add one beside them for anything new.
-- **Regression tests:** `tools/check/regression.sh` after any change that could alter pixels. While
-  iterating, `regression.sh macos esp32` and the build the change affects; all of `regression.sh`
-  before verifying. A change meant to alter them looks with `--compare`, then runs `--update`
-  and commits the golden files' diff with it (`tools/check/README.md`). The hashes are the same
-  on clang, gcc, clang-cl and cl only without fused multiply-adds (`-ffp-contract=off`): Nuklear
-  lays out in floats. Run the app too when a change affects rendering, and see it with
+- **Regression tests:** `tools/check/regression.sh` after any change that could alter
+  pixels. A change meant to alter them looks with `--compare`, then runs `--update` and commits
+  the golden files' diff with it (`tools/check/README.md`). The hashes are the same on clang,
+  gcc, clang-cl and cl only without fused multiply-adds (`-ffp-contract=off`): Nuklear lays out
+  in floats. Run the app too when a change affects rendering, and see it with
   `--snap FILE.png`, or motion with `--record FILE` (each platform's notes), never a screen
   capture.
 - Performance is measured on the ESP32, not the hosts (`platforms/esp32/AGENTS.md`).
@@ -221,8 +221,8 @@ twice): `git log --follow` follows the moves into `platforms/`, and `--full-hist
 shared file's SDL side.
 
 Commit subjects say what changed and often why (see `git log`). A change callers can see (the
-API, its behaviour or the pixels) adds a line under Unreleased in `CHANGELOG.md`. Commit only
-when asked.
+API, its behaviour or the pixels) adds a line under Unreleased in `CHANGELOG.md`. A fix found
+along the way is a commit of its own.
 
 ## Maintainer's setup
 
@@ -230,22 +230,21 @@ The local CI (`tools/ci/`, notes in `tools/ci/AGENTS.md`) is Gitea on debian, wi
 debian, a Windows VM, the Mac and ESP32 boards. Debian and the VM are shared (see their notes).
 
 - **Work in a worktree of your own, always.** The main checkout may hold another agent's
-  uncommitted work: before the first edit or build, `git worktree add -b <task>
-  ../sr_backbuffer_<task>`, copy the gitignored `platformio_local.ini` into it, and work there.
-  Reading the main checkout is fine. "Bring master in" means `tools/land.py --sync`; "land it",
-  `ExitWorktree`, then `tools/land.py <task>` in the main checkout. A session drops work it
-  doesn't land (`--drop`) or says it kept it.
+  uncommitted work: before the first edit or build, `tools/land.py --start <task>` (it makes
+  `../sr_backbuffer_<task>`, its commits unsigned), then `EnterWorktree` with that path. Reading
+  the main checkout is fine. "Bring master in" means `tools/land.py --sync`. A session drops
+  work it doesn't land (`--drop`) or says it kept it.
+- **Land** finished work: commit it, run `tools/ci.py` and report what it printed, then show
+  the user `tools/land.py <task>` with a merge message. On their OK, `ExitWorktree`, then
+  `tools/land.py <task> -F FILE` in the main checkout (a signed merge: Touch ID). `--no-ci` only
+  when the user says so.
 - **The isolation guard refuses** what it can't confine to the worktree: variables and `$(...)`
   (write paths out, `$CLAUDE_JOB_DIR` too), heredocs (`python3 -` too), multi-line `sed`,
   the word `hash` (grep `ha[s]h`), git in compound commands, `git -C` or `cd` out of it, `.git/`
-  paths and relative `worktree add` paths. Edit with the Edit tool or a script file; run git
-  alone.
-- **Verify on every platform with `tools/ci.py`** before asking to commit, and report what it
-  printed. It runs `build.yml` on the working tree, uncommitted, on the local CI (7-12 minutes:
-  run it in the background): Xcode Debug and Release, every `pio run` env and `codegen.py`,
-  Linux and Windows (clang-cl and cl) debug and release, and the regression tests. With the
-  local CI down, `tools/verify.sh --remote`. Its push of the working tree to `local`
-  (`wip/<checkout>`) needs no asking.
+  paths and relative `worktree add` paths. Use the Edit tool or a script file; git alone.
+- **`tools/ci.py`** runs `build.yml` on the working tree on the local CI (8 minutes, in the
+  background) and records a tree that passes; the same tree again returns at once. With the
+  local CI down, `tools/verify.sh --remote` does the same. Its push to `local` needs no asking.
 - **Issues** are on the local CI, through `tools/issues.py` (`-h` has examples), not Gitea's
   pages, whose changes reach the Roadmap board only at `sync`. Open work, follow-ups and
   decisions not to do something are issues. Search before filing. An issue takes every label

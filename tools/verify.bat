@@ -1,8 +1,8 @@
 @echo off
-rem Everything a commit has to pass on Windows, as tools/verify.sh does elsewhere, one step after
+rem What tools/ci.py runs, on Windows, as tools/verify.sh does elsewhere, one step after
 rem another, with a line for each as it ends:
 rem   tools\verify.bat [clang-cl^|cl ...]
-rem For each compiler (both by default): every app in debug and release (build.bat), then the
+rem For each compiler (both by default): the apps as build.yml builds them (build.bat), then the
 rem regression tests in every configuration (regression.bat). Then, when PlatformIO is installed,
 rem every ESP32 env, codegen.py and the other apps on one env. Each compiler builds into its own
 rem folder, as their objects don't link together: %BUILD_DIR%\verify-<compiler> if BUILD_DIR is
@@ -75,14 +75,18 @@ rem now VARIABLE: the seconds since 1970 (%%time%% depends on the locale).
 for /f %%t in ('powershell -NoProfile -Command "[DateTimeOffset]::Now.ToUnixTimeSeconds()"') do set "%~1=%%t"
 exit /b 0
 
-rem apps COMPILER: every app in debug and release.
+rem apps COMPILER: the test app in debug and release, the other apps as build.yml builds them
+rem with COMPILER: in release with clang-cl, in debug with cl.
 :apps
 setlocal
 set "CC=%~1"
 set "BUILD_DIR=%builds%%~1"
-for %%a in (%apps%) do (
-    call "%repo%\platforms\windows\build.bat" debug %%a || exit /b 1
-    call "%repo%\platforms\windows\build.bat" release %%a || exit /b 1
+set "examples=release"
+if /i "%~1"=="cl" set "examples=debug"
+call "%repo%\platforms\windows\build.bat" debug demo || exit /b 1
+call "%repo%\platforms\windows\build.bat" release demo || exit /b 1
+for %%a in (%apps%) do if not "%%a"=="demo" (
+    call "%repo%\platforms\windows\build.bat" %examples% %%a || exit /b 1
 )
 exit /b 0
 
