@@ -106,8 +106,10 @@ alien_march_3d does, it picks its pitch and distance from the panel, so the char
 same size near the bottom of the screen on 320x170 and on 368x448 alike. It may bob a little with
 the run and follow a jump part of the way up.
 
-On the T-Display's 170 rows depth is hard to judge, so the character casts a round shadow
-sprite on the floor: where it lands and how far it is from an obstacle read from that.
+On the T-Display's 170 rows depth is hard to judge, so the runner, the obstacles, the arrows and
+the relics cast a shadow straight down, an oval on the floor: where the runner lands and how far
+ahead each thing is read from that, things in the air above all. Those standing on the floor
+hide all of theirs but a band at their feet.
 
 ## Fog
 
@@ -288,7 +290,7 @@ screen with the path, it is off the screen's side. Mean fps over 80 s (T-Display
 - The frame rate: 20 on the Waveshare V2, short of 30. The AMOLED boards not yet measured
   with the new look.
 - The dungeon and arena themes: issues 363 and 364, after meshes ship as binary files (issue
-  362). Shadows under obstacles and relics, so the player can judge when to press: issue 365.
+  362).
 - Bends cost nothing measurable: on the Waveshare V2, 80 s of autoplay, 19.3 (12.7 to 24.5)
   with them and 18.2 (12.6 to 25.3) without, within a run's spread.
 

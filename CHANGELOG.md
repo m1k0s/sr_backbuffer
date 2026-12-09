@@ -120,7 +120,9 @@ to the pixels drawn is listed under Changed.
   the bends and looking 20 degrees down the path, the floor meeting the bottom edge just
   behind the runner and the world fading into fog 20 units ahead. The path is lined with plants
   and rocks, trees and camps behind them, drawn as impostors: sprites of their meshes, drawn
-  once at start-up at 8 turns. The best distance is kept in the app's data folder on a desktop.
+  once at start-up at 8 turns. The runner, the obstacles, the arrows and the relics cast a
+  shadow straight down, so how far ahead each is reads from where it meets the floor. The best
+  distance is kept in the app's data folder on a desktop.
   Built with `-DRUIN_DASH_SEED=N` every run meets the same track, for timing it on a board.
 - `app_config_t::orientation`: an app asks for a portrait or landscape display whatever the
   screen's own shape. A board turns its display 90 degrees further than the rotation where

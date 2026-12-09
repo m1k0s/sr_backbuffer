@@ -13,12 +13,13 @@
 //
 // The floor is a grid, a strip a row across grass, verge and the path's slabs, its vertices laid
 // along the track each frame and recoloured from the rows the track has there: water across a
-// gap. It is drawn first, with no depth, after a clear to the sky's colour. Then the
-// scenery, picked from a hash of each stretch of track: impostors, sprites of its meshes drawn
-// once at start-up, painted back to front with no depth. Then the runner's shadow (a disc on
-// the floor), the runner and the obstacles, then the relics as sprites: those ahead, a burst
-// where one was picked up, and the last one picked up in the runner's hand, placed by its arm's
-// bone (sr_3d_skin_bone_transform). Everything is in fog, which the sky's colour is.
+// gap. It is drawn first, with no depth, after a clear to the sky's colour, then the shadows on
+// it, an oval under the runner and under each obstacle, arrow and relic. Then the scenery,
+// picked from a hash of each stretch of track: impostors, sprites of its meshes drawn once at
+// start-up, painted back to front with no depth. Then the runner and the obstacles, then the
+// relics as sprites: those ahead, a burst where one was picked up, and the last one picked up in
+// the runner's hand, placed by its arm's bone (sr_3d_skin_bone_transform). Everything is in fog,
+// which the sky's colour is.
 //
 // The animator plays the clip the game's state calls for, blending into each: walk into sprint
 // in step as the run speeds up, a jump, a kick and a fall once, the crouch for a slide. The
@@ -157,9 +158,12 @@ static uint8_t floor_triangle_colors[FLOOR_QUADS * 2];
 static sr_3d_submesh_t floor_submesh;
 static sr_3d_mesh_t floor_mesh;
 
-// The shadow: a disc of SHADOW_SIDES, drawn on the floor with no depth before anything stands on
-// it, from either side.
+// The shadows: an octagon, stretched to an oval, on the floor under the runner and under each
+// obstacle, arrow and relic in reach, so that how far ahead each is reads from where it meets the
+// floor. Drawn with no depth before anything stands on them, from either side. Laid each frame
+// as one mesh, as the floor is: a shadow costs its 6 triangles, not a draw call of its own.
 #define SHADOW_SIDES 8
+#define MAX_SHADOWS 48
 static const uint8_t shadow_color[] = { 50, 70, 40, 255 };
 static const sr_3d_material_t shadow_material = {
     .ambient = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 },
@@ -168,9 +172,11 @@ static const sr_3d_material_t shadow_material = {
     .shading = SR_3D_SHADE_FLAT,
     .culling = SR_3D_CULL_NONE,
 };
-static int16_t shadow_positions[(SHADOW_SIDES + 1) * 3];
-static uint16_t shadow_strips[SHADOW_SIDES * 3];
-static uint16_t shadow_strip_lengths[SHADOW_SIDES];
+static sr_fixed_t shadow_corners[SHADOW_SIDES * 2];    // x and z of each corner, radius 1, in strip order
+static int16_t shadow_positions[MAX_SHADOWS * SHADOW_SIDES * 3];
+static uint16_t shadow_strips[MAX_SHADOWS * SHADOW_SIDES];
+static uint16_t shadow_strip_lengths[MAX_SHADOWS];
+static uint32_t shadow_count;
 static sr_3d_submesh_t shadow_submesh;
 static sr_3d_mesh_t shadow_mesh;
 
@@ -287,36 +293,36 @@ static void floor_create(void)
     floor_mesh.submeshes_count = 1;
 }
 
-// A disc of radius 1 on y = 0: a triangle a side, each a strip of its own.
+// A strip a shadow: the octagon's corners zigzagging from one side to the other, 0, 1, 7, 2, 6,
+// 3, 5, 4, which makes it 6 triangles. draw_shadows places the vertices each frame, and says how
+// many shadows there are.
 static void shadow_create(void)
 {
-    shadow_positions[0] = shadow_positions[1] = shadow_positions[2] = 0;
     for (int32_t i = 0; i < SHADOW_SIDES; ++i)
     {
+        const int32_t corner = (i & 1) != 0 ? (i + 1) / 2 : (SHADOW_SIDES - i / 2) % SHADOW_SIDES;
         sr_fixed_t sina;
         sr_fixed_t cosa;
-        sr_maths_trig(SR_INT32_TO_FIXED(360 * i / SHADOW_SIDES), &sina, &cosa);
-        // Just under 1, so that the range of 2^0 holds it.
-        shadow_positions[(i + 1) * 3 + 0] = SR_3D_FIXED_TO_POSITION(cosa * 15 / 16, 0);
-        shadow_positions[(i + 1) * 3 + 1] = 0;
-        shadow_positions[(i + 1) * 3 + 2] = SR_3D_FIXED_TO_POSITION(sina * 15 / 16, 0);
-        shadow_strips[i * 3 + 0] = 0;
-        shadow_strips[i * 3 + 1] = (uint16_t)(i + 1);
-        shadow_strips[i * 3 + 2] = (uint16_t)((i + 1) % SHADOW_SIDES + 1);
-        shadow_strip_lengths[i] = 3;
+        sr_maths_trig(SR_INT32_TO_FIXED(360 * corner / SHADOW_SIDES), &sina, &cosa);
+        shadow_corners[i * 2 + 0] = cosa;
+        shadow_corners[i * 2 + 1] = sina;
+    }
+    for (int32_t i = 0; i < MAX_SHADOWS * SHADOW_SIDES; ++i)
+    {
+        shadow_strips[i] = (uint16_t)i;
+    }
+    for (int32_t i = 0; i < MAX_SHADOWS; ++i)
+    {
+        shadow_strip_lengths[i] = SHADOW_SIDES;
     }
     shadow_submesh.strips = shadow_strips;
-    shadow_submesh.strips_count = SHADOW_SIDES * 3;
     shadow_submesh.strip_lengths = shadow_strip_lengths;
-    shadow_submesh.strip_lengths_count = SHADOW_SIDES;
     shadow_submesh.material = &shadow_material;
     shadow_mesh.positions = shadow_positions;
-    shadow_mesh.vertices_count = SHADOW_SIDES + 1;
-    shadow_mesh.positions_range_log2 = 0;
+    shadow_mesh.positions_range_log2 = FLOOR_RANGE_LOG2;
     memcpy(shadow_mesh.color, shadow_color, 4);
     shadow_mesh.submeshes = &shadow_submesh;
     shadow_mesh.submeshes_count = 1;
-    sr_3d_mesh_compute_extents(&shadow_mesh);
 }
 
 // The relic, a gold coin with a glint, then its burst: a ring of sparks growing and fading.
@@ -653,15 +659,147 @@ static void draw_floor(void)
     sr_3d_draw_mesh(display->backbuffer, z_buffer, &camera, &light, &floor_mesh, NULL, &model, .fog = &fog);
 }
 
-static void draw_shadow(void)
+// Which side of the track an archer stands, from where it is: -1 left, 1 right.
+static int32_t archer_side(const obstacle_t* obstacle)
 {
-    if (game.height < 0)
+    return ((obstacle->at / ROW_LENGTH) & 1) != 0 ? 1 : -1;
+}
+
+// How far an archer's kth arrow in flight has flown from it across the track, or -1 if there is
+// no kth arrow: an archer shoots while the run lasts, and stops once the runner has passed it, as
+// its arrows would fly across the camera. The archer is ahead of the runner by ahead steps.
+static sr_fixed_t arrow_across(int32_t k, int32_t ahead)
+{
+    if (game.state != STATE_RUN || ahead < -STEPS_PER_UNIT / 2)
+    {
+        return -1;
+    }
+    const int32_t age = (int32_t)(game.tick % ARROW_TICKS) + k * ARROW_TICKS;
+    const sr_fixed_t across = F(0.35f) + SR_INT32_TO_FIXED(age * ARROW_SPEED) / TICKS_PER_SECOND;
+    return across > 2 * ARCHER_OUT ? -1 : across;
+}
+
+// A shadow on the floor in the runner's frame, its middle at x and z, turned as a heading whose
+// sine and cosine are given: an oval reaching half_across either side across that heading and
+// half_along along it. Dropped if there are MAX_SHADOWS already.
+static void shadow_add(sr_fixed_t x, sr_fixed_t z, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t half_across, sr_fixed_t half_along)
+{
+    if (shadow_count == MAX_SHADOWS)
     {
         return;
     }
-    // Smaller as the runner rises.
-    const sr_fixed_t size = F(0.28f) - steps_to_units(game.height) / 6;
-    draw_placed(&shadow_mesh, NULL, 0, F(0.01f), F(0.02f), 0, 0, 0, size, SR_FIXED_1, size);
+    int16_t* position = &shadow_positions[shadow_count * SHADOW_SIDES * 3];
+    const int16_t y = SR_3D_FIXED_TO_POSITION(F(0.01f), FLOOR_RANGE_LOG2);
+    for (int32_t i = 0; i < SHADOW_SIDES; ++i, position += 3)
+    {
+        // Across is the heading's right, (cos, -sin); along, behind it, (sin, cos).
+        const sr_fixed_t across = SR_FIXED_MUL(shadow_corners[i * 2 + 0], half_across);
+        const sr_fixed_t along = SR_FIXED_MUL(shadow_corners[i * 2 + 1], half_along);
+        position[0] = SR_3D_FIXED_TO_POSITION(x + SR_FIXED_MUL(across, cosa) + SR_FIXED_MUL(along, sina), FLOOR_RANGE_LOG2);
+        position[1] = y;
+        position[2] = SR_3D_FIXED_TO_POSITION(z - SR_FIXED_MUL(across, sina) + SR_FIXED_MUL(along, cosa), FLOOR_RANGE_LOG2);
+    }
+    ++shadow_count;
+}
+
+// A shadow on the track's floor at a position along it, out to the right of its middle (to the
+// left when negative) and back along it by z, as track_frame's frame places it.
+static void shadow_add_on_track(int32_t at, sr_fixed_t out, sr_fixed_t z, sr_fixed_t half_across, sr_fixed_t half_along)
+{
+    sr_fixed_t x0;
+    sr_fixed_t z0;
+    sr_fixed_t heading;
+    track_point(at, &x0, &z0, &heading);
+    sr_fixed_t sina;
+    sr_fixed_t cosa;
+    turn_trig(heading, &sina, &cosa);
+    shadow_add(x0 + SR_FIXED_MUL(out, cosa) + SR_FIXED_MUL(z, sina), z0 - SR_FIXED_MUL(out, sina) + SR_FIXED_MUL(z, cosa), sina, cosa, half_across, half_along);
+}
+
+// The shadows of the runner and of the obstacles, arrows and relics in reach, placed as they are
+// drawn, with a mesh's or a sprite's footprint.
+static void draw_shadows(void)
+{
+    shadow_count = 0;
+    if (game.height >= 0)
+    {
+        // Smaller as the runner rises.
+        const sr_fixed_t radius = F(0.26f) - steps_to_units(game.height) / 6;
+        shadow_add(0, F(0.02f), 0, SR_FIXED_1, radius, radius);
+    }
+    for (uint32_t i = 0; i < game.obstacle_count; ++i)
+    {
+        const obstacle_t* obstacle = game_obstacle(i);
+        const int32_t at = obstacle->at + obstacle->length / 2;
+        const int32_t ahead = at - game.distance;
+        if (ahead < -STEPS_PER_UNIT * 3 || ahead > STEPS_PER_UNIT * DRAW_UNITS)
+        {
+            continue;
+        }
+        switch (obstacle->kind)
+        {
+        // Those on the floor hide all of their shadow but a band in front of their feet.
+        case OBSTACLE_FENCE:
+            shadow_add_on_track(at, 0, 0, F(0.8f), F(0.3f));
+            break;
+        case OBSTACLE_BEAM:
+            // The ladder between its rocks.
+            shadow_add_on_track(at, 0, 0, F(1.0f), F(0.2f));
+            break;
+        case OBSTACLE_TARGET:
+            if (obstacle->broken_tick < 0)
+            {
+                shadow_add_on_track(at, 0, 0, F(0.4f), F(0.3f));
+            }
+            else
+            {
+                // Following it as it flies, smaller.
+                const int32_t t = (int32_t)game.tick - obstacle->broken_tick;
+                if (t < KICKED_TICKS)
+                {
+                    shadow_add_on_track(at, F(0.01f) * t, -F(0.09f) * t, F(0.3f), F(0.2f));
+                }
+            }
+            break;
+        case OBSTACLE_ARROWS_HIGH:
+        case OBSTACLE_ARROWS_LOW:
+        {
+            const int32_t side = archer_side(obstacle);
+            for (int32_t k = 0; k < ARROWS_IN_FLIGHT; ++k)
+            {
+                const sr_fixed_t across = arrow_across(k, ahead);
+                if (across < 0)
+                {
+                    break;
+                }
+                shadow_add_on_track(at, side * (ARCHER_OUT - across), 0, F(0.24f), F(0.08f));
+            }
+            break;
+        }
+        default:
+            break;
+        }
+    }
+    for (uint32_t i = 0; i < game.relic_count; ++i)
+    {
+        const relic_t* relic = game_relic(i);
+        const int32_t ahead = relic->at - game.distance;
+        if (relic->taken_tick < 0 && ahead >= -STEPS_PER_UNIT * 2 && ahead <= STEPS_PER_UNIT * DRAW_UNITS)
+        {
+            shadow_add_on_track(relic->at, 0, 0, F(0.15f), F(0.15f));
+        }
+    }
+    if (shadow_count == 0)
+    {
+        return;
+    }
+    shadow_mesh.vertices_count = shadow_count * SHADOW_SIDES;
+    shadow_submesh.strips_count = shadow_count * SHADOW_SIDES;
+    shadow_submesh.strip_lengths_count = shadow_count;
+    sr_3d_mesh_compute_extents(&shadow_mesh);
+    sr_3d_transform_t model;
+    sr_3d_transform_identity(&model);
+    sr_3d_draw_mesh(display->backbuffer, z_buffer, &camera, &light, &shadow_mesh, NULL, &model, .fog = &fog);
 }
 
 // An archer beside the track, on a rock when it shoots high, facing across it with its bow in
@@ -669,8 +807,7 @@ static void draw_shadow(void)
 // track's frame where it stands, ahead of the runner by ahead steps.
 static void draw_archer(const obstacle_t* obstacle, const sr_3d_transform_t* frame, int32_t ahead)
 {
-    // Which side it stands, from where it is: -1 left, 1 right.
-    const int32_t side = ((obstacle->at / ROW_LENGTH) & 1) != 0 ? 1 : -1;
+    const int32_t side = archer_side(obstacle);
     const bool high = obstacle->kind == OBSTACLE_ARROWS_HIGH;
     const sr_fixed_t x = side * ARCHER_OUT;
     if (high)
@@ -694,16 +831,10 @@ static void draw_archer(const obstacle_t* obstacle, const sr_3d_transform_t* fra
     sr_3d_transform_translate(&bow, 0, -pieces[PIECE_BOW]->positions_center[1], 0);
     sr_3d_draw_mesh(display->backbuffer, z_buffer, &camera, &light, pieces[PIECE_BOW], NULL, &bow, .fog = &fog);
 
-    // An archer the runner has passed stops: its arrows would fly across the camera.
-    if (game.state != STATE_RUN || ahead < -STEPS_PER_UNIT / 2)
-    {
-        return;
-    }
     for (int32_t k = 0; k < ARROWS_IN_FLIGHT; ++k)
     {
-        const int32_t age = (int32_t)(game.tick % ARROW_TICKS) + k * ARROW_TICKS;
-        const sr_fixed_t across = F(0.35f) + SR_INT32_TO_FIXED(age * ARROW_SPEED) / TICKS_PER_SECOND;
-        if (across > 2 * ARCHER_OUT)
+        const sr_fixed_t across = arrow_across(k, ahead);
+        if (across < 0)
         {
             break;
         }
@@ -1429,8 +1560,8 @@ void app_frame(void)
     camera_place();
     sr_3d_clear(backbuffer, z_buffer, SKY_COLOR);
     draw_floor();
+    draw_shadows();
     draw_scenery();
-    draw_shadow();
     sr_3d_pose_t pose;
     draw_runner(&pose);
     draw_obstacles();
