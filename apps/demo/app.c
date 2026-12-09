@@ -928,6 +928,7 @@ static void render(const state_t* state, uint32_t delta_ms)
     // test_3d_shading(backbuffer, sina, cosa, ox, oy); // matte, glossy and flat teapots
     // test_3d_materials(backbuffer, sina, cosa, ox, oy); // every material kind and depth mode
     test_3d_depth_offset(backbuffer, sina, cosa, ox, oy); // decals on walls, by depth offset
+    // test_3d_orthographic(backbuffer, sina, cosa, ox, oy); // an isometric view, orthographic
     // test_edge_cases(backbuffer, sina, cosa, ox, oy, pixmap); // what no other scene draws
     // test_3d_edge_cases(backbuffer, sina, cosa, ox, oy); // meshes no other scene draws
     // test_3d_sprites(backbuffer, sina, cosa, platform_millis() / 100, ox, oy); // trees, an explosion and labels as sprites

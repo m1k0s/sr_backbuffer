@@ -41,7 +41,8 @@ extern "C" {
  *    depth alone with no colour, for a depth pre-pass or an occluder. A draw call can give every
  *    submesh one material in place of their own.
  *  - **Placement:** affine transforms (sr_3d_transform_t) put meshes, the camera and the light in
- *    the world. The camera (sr_3d_camera_t) has a perspective projection. Quaternions
+ *    the world. The camera (sr_3d_camera_t) has a perspective or an orthographic projection
+ *    (sr_3d_projection_t), the latter for isometric views and a light's shadow map. Quaternions
  *    (sr_3d_quaternion_t) hold rotations to combine and blend, as for animation, and placements
  *    (sr_3d_placement_t) a position, rotation and scale to make a transform from.
  *  - **Sprites** (sr_3d_sprite_t): billboards that face the camera, a frame of a sprite sheet each,
@@ -49,7 +50,8 @@ extern "C" {
  *    keyed by their image's transparent colour (sr_3d_draw_sprites(), sr_3d_prepare_sprites()).
  *  - **Fog** (sr_3d_fog_t): what is drawn fades into a colour with its distance along the view,
  *    given to a mesh's or sprites' draw call (sr_3d_draw_mesh_args_t::fog).
- *  - **Depth:** a z-buffer of 1/z (sr_3d_z_buffer_t), cleared lazily. Or none, to draw meshes
+ *  - **Depth:** a z-buffer (sr_3d_z_buffer_t) of 1/z, or under an orthographic projection of
+ *    depth spread evenly from the far plane to the near one, cleared lazily. Or none, to draw meshes
  *    back to front and save its memory.
  *  - **Drawing:** sr_3d_clear() clears the backbuffer and the z-buffer, sr_3d_draw_mesh() draws a
  *    mesh and sr_3d_draw_sprites() sprites. Into a display's backbuffer they are deferred and
@@ -131,7 +133,8 @@ extern "C" {
  *  Fraction bits of the 1/z a z-buffer entry holds (sr_3d_depth_t), 14 by default. Depths
  *  nearer than 2^(SR_3D_DEPTH_BITS - 16) units, 0.25 at 14, are all stored as the nearest and
  *  depths about z units away are told apart down to about z^2 / 2^SR_3D_DEPTH_BITS units. Raise
- *  it for a scene whose near plane is further out. At most 22.
+ *  it for a scene whose near plane is further out. At most 22. An orthographic projection
+ *  spreads its depths over every entry whatever this is (sr_3d_orthographic_init()).
  */
 #ifndef SR_3D_DEPTH_BITS
 #define SR_3D_DEPTH_BITS 14
@@ -399,7 +402,8 @@ typedef uint16_t sr_3d_depth_t;
  *  sr_3d_material_t::perspective: interpolate the texture coordinate, and colours with it,
  *  correctly for perspective, the default (M3G's PolygonMode.setPerspectiveCorrectionEnable(true)).
  *  It costs a division every SR_3D_PERSPECTIVE_STEP pixels along a span. A material without a
- *  texture is drawn SR_3D_PERSPECTIVE_AFFINE whatever its setting: colours alone hardly bend. With
+ *  texture is drawn SR_3D_PERSPECTIVE_AFFINE whatever its setting: colours alone hardly bend. So is
+ *  every material under an orthographic projection, where affine is exact. With
  *  SR_3D_PERSPECTIVE_CORRECTION 0, every material is drawn SR_3D_PERSPECTIVE_AFFINE.
  */
 #define SR_3D_PERSPECTIVE_CORRECT 0
@@ -629,18 +633,46 @@ typedef struct
 } sr_3d_mesh_t;
 
 /**
- *  A perspective projection, as gluPerspective() sets one up: how x and y scale with distance
- *  from the camera, with the near and far planes. A point (x, y, z) in view space, in front of the
- *  camera at negative z, lands at x_scale * x / -z and y_scale * y / -z, from -1 at one edge of
- *  the viewport to 1 at the other. Set it up with sr_3d_perspective_init().
+ *  sr_3d_projection_t::type: a perspective projection, set up by sr_3d_perspective_init(). The
+ *  default, so a zeroed projection is one.
+ */
+#define SR_3D_PROJECTION_PERSPECTIVE 0
+
+/**
+ *  sr_3d_projection_t::type: an orthographic projection, set up by sr_3d_orthographic_init().
+ */
+#define SR_3D_PROJECTION_ORTHOGRAPHIC 1
+
+/**
+ *  A camera's projection: how view space lands on the viewport, from -1 at one edge to 1 at the
+ *  other, with the near and far planes. Set it up with sr_3d_perspective_init() or
+ *  sr_3d_orthographic_init().
+ *
+ *  A perspective projection, as gluPerspective() sets one up, makes things smaller with distance:
+ *  a point (x, y, z) in view space, in front of the camera at negative z, lands at
+ *  x_scale * x / -z and y_scale * y / -z. The z-buffer holds 1/z, finer near the camera.
+ *
+ *  An orthographic projection, as glOrtho() sets one up for a box centred on the view axis, keeps
+ *  their size: the point lands at x / x_scale and y / y_scale, whatever its distance. The z-buffer
+ *  holds its distance spread evenly from the far plane to the near one, as fine at every distance.
+ *  @code
+ *         perspective                 orthographic
+ *     near        far              near          far
+ *       |     ____/                  |____________|
+ *  eye <|____/                  eye  |            |   -z
+ *       |    \____                   |____________|
+ *       |         \                  |            |
+ *  @endcode
  */
 typedef struct
 {
-    sr_fixed_t x_scale; ///< cot(fovy / 2) / aspect: what x / -z is multiplied by.
-    sr_fixed_t y_scale; ///< cot(fovy / 2): what y / -z is multiplied by.
-    sr_fixed_t near;    ///< The distance to the near plane, which triangles are clipped against.
-    sr_fixed_t far;     ///< The distance to the far plane, which nothing is clipped against.
-} sr_3d_perspective_t;
+    sr_fixed_t x_scale;     ///< Perspective: cot(fovy / 2) / aspect, what x / -z is multiplied by. Orthographic: half the box's width in world units, what x is divided by.
+    sr_fixed_t y_scale;     ///< Perspective: cot(fovy / 2), what y / -z is multiplied by. Orthographic: half the box's height in world units, what y is divided by.
+    sr_fixed_t near;        ///< The distance to the near plane, which triangles are clipped against.
+    sr_fixed_t far;         ///< The distance to the far plane, which nothing is clipped against: beyond it, orthographic depths are all the farthest.
+    uint32_t type;          ///< SR_3D_PROJECTION_PERSPECTIVE (0) or SR_3D_PROJECTION_ORTHOGRAPHIC.
+    sr_fixed_t depth_scale; ///< Orthographic: internal, set by sr_3d_orthographic_init(). Perspective: 0.
+} sr_3d_projection_t;
 
 /**
  *  An affine transform: the top three rows of a 4x4 matrix, taking a point p to m * p + t. A
@@ -667,7 +699,7 @@ typedef struct
 typedef struct
 {
     sr_3d_transform_t transform;    ///< From view space to world space: a rotation and a translation, without scale.
-    sr_3d_perspective_t projection; ///< The projection: see sr_3d_perspective_init().
+    sr_3d_projection_t projection;  ///< The projection: see sr_3d_perspective_init() and sr_3d_orthographic_init().
     sr_fixed_t half_width;          ///< Half the viewport's width in pixels. It spans columns 0 to twice this.
     sr_fixed_t half_height;         ///< Half the viewport's height in pixels. It spans rows 0 to twice this.
 } sr_3d_camera_t;
@@ -900,7 +932,25 @@ void sr_3d_transform_look_at(sr_3d_transform_t* transform, const sr_fixed_t* eye
  *                      against it.
  *  @param far          the distance to the far plane, more than near.
  */
-void sr_3d_perspective_init(sr_3d_perspective_t* projection, sr_fixed_t fovy, sr_fixed_t aspect, sr_fixed_t near, sr_fixed_t far);
+void sr_3d_perspective_init(sr_3d_projection_t* projection, sr_fixed_t fovy, sr_fixed_t aspect, sr_fixed_t near, sr_fixed_t far);
+
+/**
+ *  Sets up an orthographic projection, as glOrtho(-width / 2, width / 2, -height / 2, height / 2,
+ *  near, far) does: the camera sees a box of width by height world units, centred on its view
+ *  axis, from near to far along it. Give width / height the viewport's aspect, or the picture
+ *  stretches. Every material is drawn affine (SR_3D_PERSPECTIVE_AFFINE), which is exact here.
+ *  Sprites with a size in world units keep it at every distance.
+ *
+ *  The z-buffer tells depths apart (far - near) / 65535 units apart at every distance. What lies
+ *  beyond the far plane is still drawn, all of it at the farthest depth.
+ *  @param projection   the projection to set up.
+ *  @param width        the box's width in world units, more than 0.
+ *  @param height       the box's height in world units, more than 0.
+ *  @param near         the distance to the near plane, at least 0. Triangles are clipped against
+ *                      it.
+ *  @param far          the distance to the far plane, at least 1/64 more than near.
+ */
+void sr_3d_orthographic_init(sr_3d_projection_t* projection, sr_fixed_t width, sr_fixed_t height, sr_fixed_t near, sr_fixed_t far);
 
 /**
  *  Creates a z-buffer, cleared.
@@ -1279,7 +1329,7 @@ void sr_3d_draw_mesh_with_args(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_
 typedef struct
 {
     const sr_sprite_sheet_t* sheet; ///< Its image or sprite sheet.
-    sr_fixed_t size[2];             ///< Its width and height in world units, scaled by perspective; or { 0, 0 } for unscaled: the frame's size in pixels at any distance, as for a label.
+    sr_fixed_t size[2];             ///< Its width and height in world units, smaller with distance under a perspective projection; or { 0, 0 } for unscaled: the frame's size in pixels at any distance, as for a label.
     uint8_t anchor;                 ///< Which point of it is at its position: SR_3D_SPRITE_CENTER (0) or SR_3D_SPRITE_BOTTOM.
     uint8_t compositing;            ///< SR_3D_DEPTH_TEST_OFF and SR_3D_DEPTH_WRITE_OFF flags, as sr_3d_material_t::compositing, or 0 to test and write depth. Drawn without a z-buffer, both are on.
     sr_pixel_t color;               ///< The colour of a bitmap's set bits.
@@ -1679,6 +1729,18 @@ static SR_ALWAYS_INLINE sr_fixed_t sr_3d_dot3(const sr_fixed_t* a, const sr_fixe
 #error "SR_3D_DEPTH_BITS is too large"
 #endif
 #define SR_3D_DEPTH_MAX 0xffffu
+
+// Fraction bits of an orthographic projection's depth_scale, the change in depth (as the third
+// projected value) for each fixed-point unit in from the far plane (sr_3d_orthographic_init):
+// as many as make the nearest depth with them SR_3D_DEPTH_MAX << 16, so that a distance in
+// (at most the range) times the scale fits a 32-bit multiply. 8 at SR_3D_DEPTH_BITS 14. The
+// scale then fits 31 bits down to the shortest range, 1/64, and its rounding down leaves the
+// near plane's depth short of the nearest by at most the range (in fixed-point units) / 2^16
+// z-buffer steps, with depth still linear.
+#define SR_3D_ORTHOGRAPHIC_DEPTH_SHIFT (16 - SR_3D_DEPTH_SHIFT)
+#if SR_3D_ORTHOGRAPHIC_DEPTH_SHIFT < 0
+#error "SR_3D_DEPTH_BITS is too small"
+#endif
 
 // Sizes of the elements of the mesh arrays, in array entries.
 #define SR_3D_POSITION_SIZE 3
@@ -3093,7 +3155,7 @@ static void sr_3d_interpolate_scanline_none(sr_backbuffer_t* backbuffer, int32_t
 
 #endif
 
-void sr_3d_perspective_init(sr_3d_perspective_t* projection, sr_fixed_t fovy, sr_fixed_t aspect, sr_fixed_t near, sr_fixed_t far)
+void sr_3d_perspective_init(sr_3d_projection_t* projection, sr_fixed_t fovy, sr_fixed_t aspect, sr_fixed_t near, sr_fixed_t far)
 {
     assert(projection != NULL);
     assert(near >= SR_FIXED_1 / 128);
@@ -3111,6 +3173,28 @@ void sr_3d_perspective_init(sr_3d_perspective_t* projection, sr_fixed_t fovy, sr
     projection->x_scale = SR_FIXED_DIV(projection->y_scale, aspect);
     projection->near = near;
     projection->far = far;
+    projection->type = SR_3D_PROJECTION_PERSPECTIVE;
+    projection->depth_scale = 0;
+}
+
+void sr_3d_orthographic_init(sr_3d_projection_t* projection, sr_fixed_t width, sr_fixed_t height, sr_fixed_t near, sr_fixed_t far)
+{
+    assert(projection != NULL);
+    assert(width > 0 && height > 0);
+    assert(near >= 0);
+    assert(far - near >= SR_FIXED_1 / 64);
+
+    projection->x_scale = width / 2;
+    projection->y_scale = height / 2;
+    assert(projection->x_scale > 0 && projection->y_scale > 0);
+    projection->near = near;
+    projection->far = far;
+    projection->type = SR_3D_PROJECTION_ORTHOGRAPHIC;
+    // The near plane's depth is the nearest the z-buffer holds, the far plane's 0 (see
+    // sr_3d_camera_project_point).
+    const uint32_t depth_scale = ((uint32_t)SR_3D_DEPTH_MAX << 16) / (uint32_t)(far - near);
+    assert(depth_scale > 0 && depth_scale <= (uint32_t)INT32_MAX);
+    projection->depth_scale = (sr_fixed_t)depth_scale;
 }
 
 static inline sr_fixed_t sr_3d_projected_clamp(int64_t n)
@@ -3145,13 +3229,43 @@ static inline sr_fixed_t sr_3d_project_coordinate(sr_fixed_t scale, sr_fixed_t c
 // rather than one each for x, y and 1/z.
 // result may be the same array as point. scale_x and scale_y are the viewport pixels per
 // unit of x / w and y / w (sr_3d_camera_scale_x, sr_3d_camera_scale_y), worked out once by the caller.
-static SR_ALWAYS_INLINE sr_fixed_t sr_3d_camera_scale_x(const sr_3d_camera_t* camera) { return SR_FIXED_MUL(camera->projection.x_scale, camera->half_width); }
-static SR_ALWAYS_INLINE sr_fixed_t sr_3d_camera_scale_y(const sr_3d_camera_t* camera) { return SR_FIXED_MUL(camera->projection.y_scale, camera->half_height); }
+//
+// Orthographic (a constant in the vertex loops, which have a copy each way), w is 1 and the
+// third value is the depth spread evenly from 0 at the far plane to SR_3D_DEPTH_MAX's at the near
+// one (projection.depth_scale), 0 beyond the far plane. It is linear in view space and on the
+// screen alike, so it is interpolated, tested and offset as 1/z is; attributes aren't divided by
+// it (sr_3d_emit_submesh_affine).
+static SR_ALWAYS_INLINE bool sr_3d_camera_orthographic(const sr_3d_camera_t* camera) { return camera->projection.type == SR_3D_PROJECTION_ORTHOGRAPHIC; }
+static SR_ALWAYS_INLINE sr_fixed_t sr_3d_camera_scale_x(const sr_3d_camera_t* camera, bool orthographic)
+{
+    return SR_NEVER_TAKEN(orthographic) ? SR_FIXED_DIV(camera->half_width, camera->projection.x_scale) : SR_FIXED_MUL(camera->projection.x_scale, camera->half_width);
+}
+static SR_ALWAYS_INLINE sr_fixed_t sr_3d_camera_scale_y(const sr_3d_camera_t* camera, bool orthographic)
+{
+    return SR_NEVER_TAKEN(orthographic) ? SR_FIXED_DIV(camera->half_height, camera->projection.y_scale) : SR_FIXED_MUL(camera->projection.y_scale, camera->half_height);
+}
 
-static SR_ALWAYS_INLINE void sr_3d_camera_project_point(sr_fixed_t* result, const sr_3d_camera_t* camera, sr_fixed_t scale_x, sr_fixed_t scale_y, const sr_fixed_t* point)
+static SR_ALWAYS_INLINE void sr_3d_camera_project_point(sr_fixed_t* result, const sr_3d_camera_t* camera, sr_fixed_t scale_x, sr_fixed_t scale_y, const sr_fixed_t* point, bool orthographic)
 {
     sr_fixed_t point_x = point[0];
     sr_fixed_t point_y = point[1];
+    if (SR_NEVER_TAKEN(orthographic))
+    {
+        const sr_3d_projection_t* projection = &camera->projection;
+        // From the far plane in, at most to the near plane: a vertex behind that is never
+        // projected and one clipped against it is on it. Both planes are at 0 or in front, so
+        // each sum and difference fits, and the product is at most SR_3D_DEPTH_MAX << 16
+        // (SR_3D_ORTHOGRAPHIC_DEPTH_SHIFT).
+        const sr_fixed_t far = projection->far;
+        const sr_fixed_t z = point[2];
+        const uint32_t in = z <= -far ? 0u : z >= -projection->near ? (uint32_t)(far - projection->near) : (uint32_t)(far + z);
+        const int64_t round = (int64_t)1 << (SR_FIXED_SHIFT - 1);
+        result[0] = sr_3d_projected_clamp((((int64_t)scale_x * point_x + round) >> SR_FIXED_SHIFT) + camera->half_width);
+        // View-space +y is up, and screen y grows downwards
+        result[1] = sr_3d_projected_clamp((((int64_t)-scale_y * point_y + round) >> SR_FIXED_SHIFT) + camera->half_height);
+        result[2] = (sr_fixed_t)((in * (uint32_t)projection->depth_scale) >> SR_3D_ORTHOGRAPHIC_DEPTH_SHIFT);
+        return;
+    }
     int64_t w = -(int64_t)point[2];
     assert(w != 0);
     if (w == 0) { w = 1; }
@@ -4465,15 +4579,16 @@ static inline void sr_3d_uv(sr_fixed_t *uv, const uint16_t* texcoord, sr_fixed_t
 }
 
 // Which way the triangle's (V1 - V0) x (V2 - V0) faces: negative towards the camera (the eye
-// is at the origin of view space), counter-clockwise on the screen; positive away from it,
-// clockwise; 0 for a degenerate triangle (a strip's turn) or one seen edge-on, which neither
-// side draws. The products are kept whole: rounding each one to sr_fixed_t first
+// is at the origin of view space; under an orthographic projection, orthographic, a constant,
+// every point is seen along -z, so only the normal's z counts), counter-clockwise on the
+// screen; positive away from it, clockwise; 0 for a degenerate triangle (a strip's turn) or one
+// seen edge-on, which neither side draws. The products are kept whole: rounding each one to sr_fixed_t first
 // leaves nothing but noise of the normal of a small triangle, which then gets culled or
 // kept at random. Edge vectors are assumed to fit in sr_fixed_t, so every product is a
 // 32x32 -> 64-bit multiply, which is much cheaper than a 64x64 one on the ESP32-S3.
 // normal gets that cross product, scaled down to fit in sr_fixed_t (not to unit length):
 // the face normal, which faces the camera for a counter-clockwise triangle.
-static inline int64_t sr_3d_facing_normal(const sr_fixed_t* V0, const sr_fixed_t* V1, const sr_fixed_t* V2, sr_fixed_t* normal)
+static inline int64_t sr_3d_facing_normal(const sr_fixed_t* V0, const sr_fixed_t* V1, const sr_fixed_t* V2, sr_fixed_t* normal, bool orthographic)
 {
     const sr_fixed_t V10[3] = { V1[0] - V0[0], V1[1] - V0[1], V1[2] - V0[2] };
     const sr_fixed_t V20[3] = { V2[0] - V0[0], V2[1] - V0[1], V2[2] - V0[2] };
@@ -4504,6 +4619,7 @@ static inline int64_t sr_3d_facing_normal(const sr_fixed_t* V0, const sr_fixed_t
     normal[0] = (sr_fixed_t)N[0];
     normal[1] = (sr_fixed_t)N[1];
     normal[2] = (sr_fixed_t)N[2];
+    if (SR_NEVER_TAKEN(orthographic)) { return -(int64_t)(int32_t)N[2]; }
     return (int64_t)(int32_t)N[0] * V0[0] + (int64_t)(int32_t)N[1] * V0[1] + (int64_t)(int32_t)N[2] * V0[2];
 }
 
@@ -5574,11 +5690,11 @@ typedef struct
 // units that only mean something against the same plane's. The guard band's sides are only
 // measured once the near plane has been clipped against, so w = -z is positive: x_screen =
 // scale_x x / w + half_width, so x_screen <= G is (G - half_width) w - scale_x x >= 0 (the
-// others likewise).
-static int64_t sr_3d_clip_distance(const sr_3d_clip_t* clip, uint32_t plane, const sr_fixed_t* P)
+// others likewise). Under an orthographic projection, w is 1.
+static SR_ALWAYS_INLINE int64_t sr_3d_clip_distance(const sr_3d_clip_t* clip, uint32_t plane, const sr_fixed_t* P, bool orthographic)
 {
     const sr_3d_camera_t* camera = clip->camera;
-    const int64_t w = -(int64_t)P[2];
+    const int64_t w = SR_NEVER_TAKEN(orthographic) ? SR_FIXED_1 : -(int64_t)P[2];
     switch (plane)
     {
     case SR_3D_CLIP_NEAR: return (int64_t)clip->near_z - P[2];
@@ -5596,15 +5712,16 @@ static sr_fixed_t sr_3d_clip_bound(int64_t a, int64_t b)
     return q > INT32_MAX ? INT32_MAX : (sr_fixed_t)q;
 }
 
-// Sets the clip's near_* bounds. On the near plane w is near, so each side's distance (see
-// sr_3d_clip_distance) is one product against a constant: left, scale_x x + (G + half_width)
-// near >= 0, is x >= -(G + half_width) near / scale_x, and as x is whole, x >= the ceiling of
-// that, which is minus the floor of its negation. The bounds so rounded give exactly the
-// distances' outcome. Four 64-bit divisions: once for a mesh that crosses the near plane.
+// Sets the clip's near_* bounds. On the near plane w is near, or 1 under an orthographic
+// projection, so each side's distance (see sr_3d_clip_distance) is one product against a
+// constant: left, scale_x x + (G + half_width) w >= 0, is x >= -(G + half_width) w / scale_x,
+// and as x is whole, x >= the ceiling of that, which is minus the floor of its negation. The
+// bounds so rounded give exactly the distances' outcome. Four 64-bit divisions: once for a
+// mesh that crosses the near plane.
 static void sr_3d_clip_near_bounds(sr_3d_clip_t* clip)
 {
     const sr_3d_camera_t* camera = clip->camera;
-    const int64_t w = -(int64_t)clip->near_z;
+    const int64_t w = sr_3d_camera_orthographic(camera) ? SR_FIXED_1 : -(int64_t)clip->near_z;
     assert(w > 0 && clip->scale_x > 0 && clip->scale_y > 0);
     assert(camera->half_width < SR_3D_GUARD_BAND && camera->half_height < SR_3D_GUARD_BAND);
     clip->near_x_min = -sr_3d_clip_bound((int64_t)(SR_3D_GUARD_BAND + camera->half_width) * w, clip->scale_x);
@@ -5693,9 +5810,10 @@ static inline sr_fixed_t sr_3d_clip_lerp(sr_fixed_t a, sr_fixed_t b, uint32_t t)
 // triangles. planes has the bits (sr_3d_clip_outcode's) of the planes some vertex is outside
 // of, the guard band's sides only for those in front of the near plane: only those planes are
 // clipped against. The vertices clipping the near plane makes add their sides to them. One
-// made on a side can't be outside another plane that neither end of its edge was. Not inlined:
-// few triangles are clipped and its vertices take most of a kilobyte of stack.
-static SR_NOINLINE void sr_3d_clip_triangle(const sr_3d_emit_t* emit, const sr_3d_clip_t* clip, const sr_3d_clip_vertex_t* triangle, uint32_t planes)
+// made on a side can't be outside another plane that neither end of its edge was. Not inlined
+// (sr_3d_clip_triangle and sr_3d_clip_triangle_orthographic): few triangles are clipped and its
+// vertices take most of a kilobyte of stack.
+static SR_ALWAYS_INLINE void sr_3d_clip_triangle_with(const sr_3d_emit_t* emit, const sr_3d_clip_t* clip, const sr_3d_clip_vertex_t* triangle, uint32_t planes, bool orthographic)
 {
     const uint32_t attributes = (uint32_t)(emit->vertex_size - SR_3D_VERTEX_Z - 1);
     sr_3d_clip_vertex_t buffers[2][SR_3D_CLIP_VERTICES];
@@ -5713,7 +5831,7 @@ static SR_NOINLINE void sr_3d_clip_triangle(const sr_3d_emit_t* emit, const sr_3
         int32_t inside = 0;
         for (int32_t i = 0; i < count; ++i)
         {
-            distance[i] = sr_3d_clip_distance(clip, plane, in[i].position);
+            distance[i] = sr_3d_clip_distance(clip, plane, in[i].position, orthographic);
             if (distance[i] >= 0) { ++inside; }
         }
 #if SR_3D_PROFILE_COUNTERS
@@ -5765,7 +5883,7 @@ static SR_NOINLINE void sr_3d_clip_triangle(const sr_3d_emit_t* emit, const sr_3
             continue;
         }
         sr_fixed_t* vertex = made[i];
-        sr_3d_camera_project_point(vertex, clip->camera, clip->scale_x, clip->scale_y, in[i].position);
+        sr_3d_camera_project_point(vertex, clip->camera, clip->scale_x, clip->scale_y, in[i].position, orthographic);
         // A flat triangle's colour (the same at all its vertices, so at the new ones too)
         // isn't divided by z.
         const uint32_t first_divided = emit->flat_values;
@@ -5782,6 +5900,14 @@ static SR_NOINLINE void sr_3d_clip_triangle(const sr_3d_emit_t* emit, const sr_3
     {
         sr_3d_emit_triangle(emit, vertices[0], vertices[i], vertices[i + 1]);
     }
+}
+static SR_NOINLINE void sr_3d_clip_triangle(const sr_3d_emit_t* emit, const sr_3d_clip_t* clip, const sr_3d_clip_vertex_t* triangle, uint32_t planes)
+{
+    sr_3d_clip_triangle_with(emit, clip, triangle, planes, false);
+}
+static SR_NOINLINE void sr_3d_clip_triangle_orthographic(const sr_3d_emit_t* emit, const sr_3d_clip_t* clip, const sr_3d_clip_vertex_t* triangle, uint32_t planes)
+{
+    sr_3d_clip_triangle_with(emit, clip, triangle, planes, true);
 }
 
 // Everything clipping a mesh's triangles takes besides the triangle: the mesh's, filled in
@@ -5873,7 +5999,9 @@ static SR_NOINLINE uint8_t sr_3d_clip_mesh_triangle(const sr_3d_clip_context_t* 
         for (int32_t c = 0; c < emit->vertex_size - SR_3D_VERTEX_Z - 1; ++c) { triangle[k].attributes[c] = raw[SR_3D_VERTEX_Z + 1 + c]; }
         triangle[k].assembled = outcode[k] == 0 ? slot[k] : NULL;
     }
-    sr_3d_clip_triangle(emit, &context->clip, triangle, (uint32_t)(outcode[0] | outcode[1] | outcode[2]));
+    const uint32_t planes = (uint32_t)(outcode[0] | outcode[1] | outcode[2]);
+    if (sr_3d_camera_orthographic(context->clip.camera)) { sr_3d_clip_triangle_orthographic(emit, &context->clip, triangle, planes); }
+    else { sr_3d_clip_triangle(emit, &context->clip, triangle, planes); }
     return assembled;
 }
 
@@ -5897,8 +6025,10 @@ static SR_NOINLINE uint8_t sr_3d_clip_mesh_triangle(const sr_3d_clip_context_t* 
 // clipping's checks in (an unclipped mesh goes through them unclipped; loops without them
 // made no difference to test_3d_scene's bushes): with it in the one-sided loop, the
 // geometry of every mesh was 1-1.5% slower on the ESP32, and that of a mesh facing away
-// 2.6%.
-static SR_ALWAYS_INLINE void sr_3d_emit_submesh(const sr_3d_clip_context_t* context, const sr_3d_submesh_t* submesh, const sr_fixed_t* transformed_positions, bool draw, bool clipping, bool flat, bool both)
+// 2.6%. orthographic is the camera's, a constant: sr_3d_emit_orthographic inlines its own copy
+// of the unclipped loop, and the other loops pass an orthographic camera's submeshes on to
+// sr_3d_emit_submesh_orthographic.
+static SR_ALWAYS_INLINE void sr_3d_emit_submesh(const sr_3d_clip_context_t* context, const sr_3d_submesh_t* submesh, const sr_fixed_t* transformed_positions, bool draw, bool clipping, bool flat, bool both, bool orthographic)
 {
     const sr_3d_emit_t* emit = &context->emit;
     const sr_3d_mesh_t* mesh = context->mesh;
@@ -5960,7 +6090,7 @@ static SR_ALWAYS_INLINE void sr_3d_emit_submesh(const sr_3d_clip_context_t* cont
 #endif
             // Culling
             sr_fixed_t N[3];
-            const int64_t facing = sr_3d_facing_normal(V0, V1, V2, N);
+            const int64_t facing = sr_3d_facing_normal(V0, V1, V2, N, orthographic);
             const uint32_t side = both ? sr_3d_facing_side(facing) : SR_3D_SIDE_CCW;
             if (both ? side != 0 : clockwise ? facing > 0 : facing < 0)
             {
@@ -6074,29 +6204,63 @@ static SR_ALWAYS_INLINE void sr_3d_emit_submesh(const sr_3d_clip_context_t* cont
     }
 }
 
+// Every orthographic submesh's triangles, flat and both as sr_3d_emit_submesh takes them, with
+// clipping's checks in for every mesh. One copy, not one for each combination as perspective
+// has, reached from the perspective loops' entry rather than from sr_3d_emit: calls to more
+// loops from sr_3d_emit moved the registers of the perspective loop inlined into it.
+static SR_NOINLINE void sr_3d_emit_submesh_orthographic(const sr_3d_clip_context_t* context, const sr_3d_submesh_t* submesh, const sr_fixed_t* transformed_positions, bool draw, bool flat, bool both)
+{
+    sr_3d_emit_submesh(context, submesh, transformed_positions, draw, true, flat, both, true);
+}
+
 static SR_NOINLINE void sr_3d_emit_submesh_clipped(const sr_3d_clip_context_t* context, const sr_3d_submesh_t* submesh, const sr_fixed_t* transformed_positions, bool draw)
 {
-    sr_3d_emit_submesh(context, submesh, transformed_positions, draw, true, false, false);
+    if (SR_NEVER_TAKEN(sr_3d_camera_orthographic(context->clip.camera)))
+    {
+        sr_3d_emit_submesh_orthographic(context, submesh, transformed_positions, draw, false, false);
+        return;
+    }
+    sr_3d_emit_submesh(context, submesh, transformed_positions, draw, true, false, false, false);
 }
 
 static SR_NOINLINE void sr_3d_emit_submesh_flat(const sr_3d_clip_context_t* context, const sr_3d_submesh_t* submesh, const sr_fixed_t* transformed_positions, bool draw)
 {
-    sr_3d_emit_submesh(context, submesh, transformed_positions, draw, false, true, false);
+    if (SR_NEVER_TAKEN(sr_3d_camera_orthographic(context->clip.camera)))
+    {
+        sr_3d_emit_submesh_orthographic(context, submesh, transformed_positions, draw, true, false);
+        return;
+    }
+    sr_3d_emit_submesh(context, submesh, transformed_positions, draw, false, true, false, false);
 }
 
 static SR_NOINLINE void sr_3d_emit_submesh_clipped_flat(const sr_3d_clip_context_t* context, const sr_3d_submesh_t* submesh, const sr_fixed_t* transformed_positions, bool draw)
 {
-    sr_3d_emit_submesh(context, submesh, transformed_positions, draw, true, true, false);
+    if (SR_NEVER_TAKEN(sr_3d_camera_orthographic(context->clip.camera)))
+    {
+        sr_3d_emit_submesh_orthographic(context, submesh, transformed_positions, draw, true, false);
+        return;
+    }
+    sr_3d_emit_submesh(context, submesh, transformed_positions, draw, true, true, false, false);
 }
 
 static SR_NOINLINE void sr_3d_emit_submesh_both(const sr_3d_clip_context_t* context, const sr_3d_submesh_t* submesh, const sr_fixed_t* transformed_positions, bool draw)
 {
-    sr_3d_emit_submesh(context, submesh, transformed_positions, draw, true, false, true);
+    if (SR_NEVER_TAKEN(sr_3d_camera_orthographic(context->clip.camera)))
+    {
+        sr_3d_emit_submesh_orthographic(context, submesh, transformed_positions, draw, false, true);
+        return;
+    }
+    sr_3d_emit_submesh(context, submesh, transformed_positions, draw, true, false, true, false);
 }
 
 static SR_NOINLINE void sr_3d_emit_submesh_both_flat(const sr_3d_clip_context_t* context, const sr_3d_submesh_t* submesh, const sr_fixed_t* transformed_positions, bool draw)
 {
-    sr_3d_emit_submesh(context, submesh, transformed_positions, draw, true, true, true);
+    if (SR_NEVER_TAKEN(sr_3d_camera_orthographic(context->clip.camera)))
+    {
+        sr_3d_emit_submesh_orthographic(context, submesh, transformed_positions, draw, true, true);
+        return;
+    }
+    sr_3d_emit_submesh(context, submesh, transformed_positions, draw, true, true, true, false);
 }
 
 // A mesh's geometry stage, in steps that sr_3d_prepare_meshes can also run a part at a time: the
@@ -6211,11 +6375,12 @@ static SR_ALWAYS_INLINE bool sr_3d_box_outside(const sr_3d_transform_t* modelvie
 
 // Whether a mesh's bounding box shows it can draw nothing into the scissor: the box wholly
 // behind the near plane, as sr_3d_bound would find every position, or wholly beyond a plane
-// through the eye and a pixel outside one of the scissor's sides, so that each of its
+// through the eye (along the view, orthographic) and a pixel outside one of the scissor's sides, so that each of its
 // triangles, clipped or not, projects outside that side, where sr_3d_bound would find them
 // all or the scissor would clip them away. False for a mesh with no box. scale_x and scale_y
-// are sr_3d_camera_scale_x and sr_3d_camera_scale_y.
-static bool sr_3d_culled(const sr_3d_mesh_t* mesh, const sr_3d_transform_t* modelview, const sr_3d_camera_t* camera, const sr_backbuffer_t* backbuffer, sr_fixed_t scale_x, sr_fixed_t scale_y)
+// are sr_3d_camera_scale_x and sr_3d_camera_scale_y. A copy for each projection
+// (sr_3d_culled, sr_3d_culled_orthographic).
+static SR_ALWAYS_INLINE bool sr_3d_culled_with(const sr_3d_mesh_t* mesh, const sr_3d_transform_t* modelview, const sr_3d_camera_t* camera, const sr_backbuffer_t* backbuffer, sr_fixed_t scale_x, sr_fixed_t scale_y, bool orthographic)
 {
     const sr_fixed_t* e = mesh->positions_extents;
     if (e[0] == 0 && e[1] == 0 && e[2] == 0) { return false; }
@@ -6227,13 +6392,25 @@ static bool sr_3d_culled(const sr_3d_mesh_t* mesh, const sr_3d_transform_t* mode
     bool culled = sr_3d_box_outside(modelview, e, c, 0, 0, -SR_FIXED_1, near_z);
     // Right of a vertical line at viewport x = left, where x = half_width + scale_x x / -z,
     // where scale_x x + (left - half_width) z >= 0, and likewise for the others (view-space
-    // +y is up, and screen y grows downwards).
+    // +y is up, and screen y grows downwards). Orthographic, x = half_width + scale_x x, where
+    // scale_x x + (half_width - left) >= 0: planes along the view.
     const sr_fixed_t half_width = camera->half_width;
     const sr_fixed_t half_height = camera->half_height;
     const sr_fixed_t left = SR_INT32_TO_FIXED(backbuffer->scissor_x0 - 1);
     const sr_fixed_t right = SR_INT32_TO_FIXED(backbuffer->scissor_x1 + 2);
     const sr_fixed_t top = SR_INT32_TO_FIXED(backbuffer->scissor_y0 - 1);
     const sr_fixed_t bottom = SR_INT32_TO_FIXED(backbuffer->scissor_y1 + 2);
+    if (SR_NEVER_TAKEN(orthographic))
+    {
+        culled = culled || sr_3d_box_outside(modelview, e, c, scale_x, 0, 0, half_width - left);
+        culled = culled || sr_3d_box_outside(modelview, e, c, -scale_x, 0, 0, right - half_width);
+        culled = culled || sr_3d_box_outside(modelview, e, c, 0, -scale_y, 0, half_height - top);
+        culled = culled || sr_3d_box_outside(modelview, e, c, 0, scale_y, 0, bottom - half_height);
+#if SR_3D_PROFILE_COUNTERS
+        if (culled) { ++sr_3d_profile_counters.meshes_culled; }
+#endif
+        return culled;
+    }
     culled = culled || sr_3d_box_outside(modelview, e, c, scale_x, 0, left - half_width, 0);
     culled = culled || sr_3d_box_outside(modelview, e, c, -scale_x, 0, half_width - right, 0);
     culled = culled || sr_3d_box_outside(modelview, e, c, 0, -scale_y, top - half_height, 0);
@@ -6242,6 +6419,14 @@ static bool sr_3d_culled(const sr_3d_mesh_t* mesh, const sr_3d_transform_t* mode
     if (culled) { ++sr_3d_profile_counters.meshes_culled; }
 #endif
     return culled;
+}
+static bool sr_3d_culled(const sr_3d_mesh_t* mesh, const sr_3d_transform_t* modelview, const sr_3d_camera_t* camera, const sr_backbuffer_t* backbuffer, sr_fixed_t scale_x, sr_fixed_t scale_y)
+{
+    return sr_3d_culled_with(mesh, modelview, camera, backbuffer, scale_x, scale_y, false);
+}
+static SR_NOINLINE bool sr_3d_culled_orthographic(const sr_3d_mesh_t* mesh, const sr_3d_transform_t* modelview, const sr_3d_camera_t* camera, const sr_backbuffer_t* backbuffer, sr_fixed_t scale_x, sr_fixed_t scale_y)
+{
+    return sr_3d_culled_with(mesh, modelview, camera, backbuffer, scale_x, scale_y, true);
 }
 
 // The rows of the scissor a mesh can draw in, from its bounding box: false if it can draw in
@@ -6262,8 +6447,10 @@ static bool sr_3d_rows(const sr_3d_mesh_t* mesh, const sr_3d_camera_t* camera, c
     sr_3d_transform_t modelview;
     sr_3d_camera_view(&view, camera);
     sr_3d_transform_multiply(&modelview, &view, model);
-    const sr_fixed_t scale_y = sr_3d_camera_scale_y(camera);
-    if (sr_3d_culled(mesh, &modelview, camera, backbuffer, sr_3d_camera_scale_x(camera), scale_y)) { return false; }
+    const bool orthographic = sr_3d_camera_orthographic(camera);
+    const sr_fixed_t scale_x = sr_3d_camera_scale_x(camera, orthographic);
+    const sr_fixed_t scale_y = sr_3d_camera_scale_y(camera, orthographic);
+    if (orthographic ? sr_3d_culled_orthographic(mesh, &modelview, camera, backbuffer, scale_x, scale_y) : sr_3d_culled(mesh, &modelview, camera, backbuffer, scale_x, scale_y)) { return false; }
 
     sr_fixed_t c[3];
     sr_3d_transform_point(c, &modelview, mesh->positions_center);
@@ -6275,9 +6462,10 @@ static bool sr_3d_rows(const sr_3d_mesh_t* mesh, const sr_3d_camera_t* camera, c
     const int64_t furthest = -(int64_t)c[2] + reach_z;
     const int64_t low = (int64_t)c[1] - reach_y;
     const int64_t high = (int64_t)c[1] + reach_y;
-    // The extreme slopes, times scale_y (at SR_FIXED_SHIFT fraction bits).
-    const int64_t lowest = (int64_t)scale_y * low / (low >= 0 ? furthest : nearest);
-    const int64_t highest = (int64_t)scale_y * high / (high >= 0 ? nearest : furthest);
+    // The extreme slopes, times scale_y (at SR_FIXED_SHIFT fraction bits); orthographic, the
+    // extreme ys, times scale_y, rounded outwards.
+    const int64_t lowest = orthographic ? ((int64_t)scale_y * low) >> SR_FIXED_SHIFT : (int64_t)scale_y * low / (low >= 0 ? furthest : nearest);
+    const int64_t highest = orthographic ? ((int64_t)scale_y * high + SR_FIXED_FRAC_MASK) >> SR_FIXED_SHIFT : (int64_t)scale_y * high / (high >= 0 ? nearest : furthest);
     // Screen y is half_height minus those, a row's margin either side.
     const int64_t first = ((int64_t)camera->half_height - highest) >> SR_FIXED_SHIFT;
     const int64_t last = ((int64_t)camera->half_height - lowest + SR_FIXED_FRAC_MASK) >> SR_FIXED_SHIFT;
@@ -6382,8 +6570,9 @@ static SR_NOINLINE void sr_3d_pose_bones(sr_3d_geometry_t* geometry, const sr_3d
 
 // Starts a mesh's geometry: its modelview transform, the light as its normals will be lit and
 // its scratch (a segment's, or sr_3d_draw_mesh's), or false if its bounding box shows it can't
-// reach the scissor, or it has no positions or no scratch.
-static SR_ALWAYS_INLINE bool sr_3d_begin(sr_3d_geometry_t* geometry, const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, const sr_backbuffer_t* backbuffer, const sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog)
+// reach the scissor, or it has no positions or no scratch. orthographic is the camera's
+// (sr_3d_camera_orthographic), a constant.
+static SR_ALWAYS_INLINE bool sr_3d_begin(sr_3d_geometry_t* geometry, const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, const sr_backbuffer_t* backbuffer, const sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, bool orthographic)
 {
     geometry->mesh = mesh;
     geometry->material = material;
@@ -6402,9 +6591,10 @@ static SR_ALWAYS_INLINE bool sr_3d_begin(sr_3d_geometry_t* geometry, const sr_3d
     sr_3d_transform_t view;
     sr_3d_camera_view(&view, camera);
     sr_3d_transform_multiply(&geometry->modelview, &view, model);
-    geometry->scale_x = sr_3d_camera_scale_x(camera);
-    geometry->scale_y = sr_3d_camera_scale_y(camera);
-    if (sr_3d_culled(mesh, &geometry->modelview, camera, backbuffer, geometry->scale_x, geometry->scale_y)) { return false; }
+    geometry->scale_x = sr_3d_camera_scale_x(camera, orthographic);
+    geometry->scale_y = sr_3d_camera_scale_y(camera, orthographic);
+    if (SR_NEVER_TAKEN(orthographic) ? sr_3d_culled_orthographic(mesh, &geometry->modelview, camera, backbuffer, geometry->scale_x, geometry->scale_y) :
+        sr_3d_culled(mesh, &geometry->modelview, camera, backbuffer, geometry->scale_x, geometry->scale_y)) { return false; }
 
     // Stored positions to view space. A stored coordinate q stands for q * 2^range_log2 with
     // SR_3D_POSITION_SHIFT fraction bits: up from a range of 1 by a 32-bit multiply, down from it
@@ -6472,7 +6662,7 @@ static SR_ALWAYS_INLINE bool sr_3d_begin(sr_3d_geometry_t* geometry, const sr_3d
     geometry->transformed_normals = (int8_t*)(geometry->projected_positions + geometry->position_entries + bone_entries);
 
     // A position behind the near plane is counted instead of projected.
-    assert(camera->projection.near > 0);
+    assert(camera->projection.near > 0 || (SR_NEVER_TAKEN(orthographic) && camera->projection.near == 0));
     geometry->near_z = -camera->projection.near;
 
     // The normals, as lighting needs them. A mesh whose materials are all unlit
@@ -6577,8 +6767,8 @@ static SR_ALWAYS_INLINE void sr_3d_bone_blend_positions(sr_3d_bone_t* result, co
 }
 
 // Transforms and projects the positions from entry first up to end, and gives their bounds:
-// moved as mode says (SR_3D_VERTICES_*).
-static SR_ALWAYS_INLINE void sr_3d_transform_positions_blended(const sr_3d_geometry_t* geometry, const sr_3d_camera_t* camera, uint32_t first, uint32_t end, sr_3d_bounds_t* bounds, uint32_t mode)
+// moved as mode says (SR_3D_VERTICES_*), projected as orthographic says.
+static SR_ALWAYS_INLINE void sr_3d_transform_positions_blended(const sr_3d_geometry_t* geometry, const sr_3d_camera_t* camera, uint32_t first, uint32_t end, sr_3d_bounds_t* bounds, uint32_t mode, bool orthographic)
 {
     const int16_t* positions = geometry->positions;
     sr_fixed_t* transformed_positions = geometry->transformed_positions;
@@ -6635,7 +6825,7 @@ static SR_ALWAYS_INLINE void sr_3d_transform_positions_blended(const sr_3d_geome
             ++behind;
             continue;
         }
-        sr_3d_camera_project_point(V, camera, scale_x, scale_y, T);
+        sr_3d_camera_project_point(V, camera, scale_x, scale_y, T, orthographic);
         // Update bounds (each test on its own: a vertex can lower the minimum and still be the maximum)
         if (V[0] < min_x) { min_x = V[0]; }
         if (V[0] > max_x) { max_x = V[0]; }
@@ -6657,27 +6847,54 @@ static inline uint32_t sr_3d_skin_split(const sr_3d_skin_t* skin, uint32_t first
     return rigid_end < first ? first : rigid_end > end ? end : rigid_end;
 }
 
+// sr_3d_transform_positions_blended under an orthographic projection: one copy for every mode,
+// out of the way of the perspective loops.
+static SR_NOINLINE void sr_3d_transform_positions_orthographic(const sr_3d_geometry_t* geometry, const sr_3d_camera_t* camera, uint32_t first, uint32_t end, sr_3d_bounds_t* bounds, uint32_t mode)
+{
+    sr_3d_transform_positions_blended(geometry, camera, first, end, bounds, mode, true);
+}
+
 // sr_3d_transform_positions_blended for a skin: its rigid vertices in the range, then its
-// blended ones, their bounds together.
-static void sr_3d_transform_positions_skinned(const sr_3d_geometry_t* geometry, const sr_3d_camera_t* camera, uint32_t first, uint32_t end, sr_3d_bounds_t* bounds)
+// blended ones, their bounds together. A copy for each projection
+// (sr_3d_transform_positions_skinned, sr_3d_transform_positions_skinned_orthographic).
+static SR_ALWAYS_INLINE void sr_3d_transform_positions_skinned_with(const sr_3d_geometry_t* geometry, const sr_3d_camera_t* camera, uint32_t first, uint32_t end, sr_3d_bounds_t* bounds, bool orthographic)
 {
     const uint32_t split = sr_3d_skin_split(geometry->skin, first, end, SR_3D_POSITION_SIZE);
     sr_3d_bounds_t blended;
-    sr_3d_transform_positions_blended(geometry, camera, first, split, bounds, SR_3D_VERTICES_RIGID);
-    sr_3d_transform_positions_blended(geometry, camera, split, end, &blended, SR_3D_VERTICES_BLENDED);
+    if (SR_NEVER_TAKEN(orthographic))
+    {
+        sr_3d_transform_positions_orthographic(geometry, camera, first, split, bounds, SR_3D_VERTICES_RIGID);
+        sr_3d_transform_positions_orthographic(geometry, camera, split, end, &blended, SR_3D_VERTICES_BLENDED);
+    }
+    else
+    {
+        sr_3d_transform_positions_blended(geometry, camera, first, split, bounds, SR_3D_VERTICES_RIGID, false);
+        sr_3d_transform_positions_blended(geometry, camera, split, end, &blended, SR_3D_VERTICES_BLENDED, false);
+    }
     if (blended.min_x < bounds->min_x) { bounds->min_x = blended.min_x; }
     if (blended.min_y < bounds->min_y) { bounds->min_y = blended.min_y; }
     if (blended.max_x > bounds->max_x) { bounds->max_x = blended.max_x; }
     if (blended.max_y > bounds->max_y) { bounds->max_y = blended.max_y; }
     bounds->behind += blended.behind;
 }
+static void sr_3d_transform_positions_skinned(const sr_3d_geometry_t* geometry, const sr_3d_camera_t* camera, uint32_t first, uint32_t end, sr_3d_bounds_t* bounds)
+{
+    sr_3d_transform_positions_skinned_with(geometry, camera, first, end, bounds, false);
+}
+static SR_NOINLINE void sr_3d_transform_positions_skinned_orthographic(const sr_3d_geometry_t* geometry, const sr_3d_camera_t* camera, uint32_t first, uint32_t end, sr_3d_bounds_t* bounds)
+{
+    sr_3d_transform_positions_skinned_with(geometry, camera, first, end, bounds, true);
+}
 
 // sr_3d_transform_positions_blended, with a loop of its own for a pose that blends and for a
-// skin, so that meshes without either lose nothing to them.
-static SR_ALWAYS_INLINE void sr_3d_transform_positions(const sr_3d_geometry_t* geometry, const sr_3d_camera_t* camera, uint32_t first, uint32_t end, sr_3d_bounds_t* bounds)
+// skin, so that meshes without either lose nothing to them. orthographic is the camera's, a
+// constant.
+static SR_ALWAYS_INLINE void sr_3d_transform_positions(const sr_3d_geometry_t* geometry, const sr_3d_camera_t* camera, uint32_t first, uint32_t end, sr_3d_bounds_t* bounds, bool orthographic)
 {
-    if (geometry->bones != NULL) { sr_3d_transform_positions_skinned(geometry, camera, first, end, bounds); }
-    else { sr_3d_transform_positions_blended(geometry, camera, first, end, bounds, SR_3D_VERTICES_UNSKINNED); }
+    if (geometry->bones != NULL && SR_NEVER_TAKEN(orthographic)) { sr_3d_transform_positions_skinned_orthographic(geometry, camera, first, end, bounds); }
+    else if (geometry->bones != NULL) { sr_3d_transform_positions_skinned(geometry, camera, first, end, bounds); }
+    else if (SR_NEVER_TAKEN(orthographic)) { sr_3d_transform_positions_orthographic(geometry, camera, first, end, bounds, SR_3D_VERTICES_UNSKINNED); }
+    else { sr_3d_transform_positions_blended(geometry, camera, first, end, bounds, SR_3D_VERTICES_UNSKINNED, false); }
 }
 
 // Turns a skin's normals from entry first up to end by their bones into transformed_normals,
@@ -6825,8 +7042,8 @@ static SR_ALWAYS_INLINE bool sr_3d_bound(sr_3d_geometry_t* geometry, sr_backbuff
 }
 
 // The whole geometry stage up to the triangles, as sr_3d_draw_mesh and sr_3d_prepare_mesh do it: false
-// if there is nothing to draw.
-static SR_ALWAYS_INLINE bool sr_3d_geometry(sr_3d_geometry_t* geometry, const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, const sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog)
+// if there is nothing to draw. orthographic is the camera's, a constant.
+static SR_ALWAYS_INLINE bool sr_3d_geometry(sr_3d_geometry_t* geometry, const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, const sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, bool orthographic)
 {
     assert(backbuffer != NULL);
     assert(z_buffer == NULL || (z_buffer->width == backbuffer->width && z_buffer->height == backbuffer->height));
@@ -6840,9 +7057,9 @@ static SR_ALWAYS_INLINE bool sr_3d_geometry(sr_3d_geometry_t* geometry, const sr
 #endif
 
     if (sr_scissor_is_empty(backbuffer)) { return false; }
-    if (!sr_3d_begin(geometry, list, segment, backbuffer, z_buffer, camera, light, mesh, pose, model, material, fog)) { return false; }
+    if (!sr_3d_begin(geometry, list, segment, backbuffer, z_buffer, camera, light, mesh, pose, model, material, fog, orthographic)) { return false; }
     sr_3d_bounds_t bounds;
-    sr_3d_transform_positions(geometry, camera, 0, geometry->position_entries, &bounds);
+    sr_3d_transform_positions(geometry, camera, 0, geometry->position_entries, &bounds, orthographic);
     if (!sr_3d_bound(geometry, backbuffer, &bounds)) { return false; }
     sr_3d_transform_normals(geometry, 0, geometry->normal_entries);
 
@@ -6854,7 +7071,8 @@ static SR_ALWAYS_INLINE bool sr_3d_geometry(sr_3d_geometry_t* geometry, const sr
 
 // Moves count set-up triangles of the given vertex size in depth by material's offset
 // (sr_3d_material_t::depth_offset_factor and depth_offset_units). Adding it to a triangle's 1/z
-// at its top vertex moves the whole triangle, as its gradients stay.
+// at its top vertex moves the whole triangle, as its gradients stay. An orthographic projection's
+// depth is in its place, within the same range and as linear on the screen, so the same holds.
 //
 // A 1/z, and so each of a triangle's three, is within 0 and SR_3D_PROJECTED_MAX (2^29), so an
 // offset clamped to within that of 0 keeps their sums in 32 bits. Only the products take 64,
@@ -6916,8 +7134,11 @@ static void sr_3d_offset_depth(sr_fixed_t* triangles, uint32_t count, uint16_t v
 // that slices split at the same place meet exactly: culls, lights, clips and sets up each one,
 // then draws it at once or, with a list, appends it to the list's segment. In a segment, each
 // submesh's triangles follow a batch that holds what drawing them takes (its scanline function
-// and material). Returns false if the segment's block has to grow and can't.
-static SR_ALWAYS_INLINE bool sr_3d_emit(const sr_3d_geometry_t* geometry, const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, sr_3d_strip_cursor_t start, sr_3d_strip_cursor_t end)
+// and material). Returns false if the segment's block has to grow and can't. orthographic is the
+// camera's (sr_3d_camera_orthographic), a constant: false compiles as if it were never there,
+// and sr_3d_emit_orthographic holds the one copy with it true. affine is room for a material's
+// affine copy when orthographic, otherwise NULL.
+static SR_ALWAYS_INLINE bool sr_3d_emit(const sr_3d_geometry_t* geometry, const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, sr_3d_strip_cursor_t start, sr_3d_strip_cursor_t end, bool orthographic, sr_3d_material_t* affine)
 {
     const sr_3d_mesh_t* mesh = geometry->mesh;
     sr_3d_interpolation_context_t context = { 0 };
@@ -6980,7 +7201,20 @@ static SR_ALWAYS_INLINE bool sr_3d_emit(const sr_3d_geometry_t* geometry, const 
             specular ? (flat ? SR_3D_SCANLINE_ZRGBSUV_FLAT : SR_3D_SCANLINE_ZRGBSUV) :
             textured ? (flat ? SR_3D_SCANLINE_ZRGBUV_FLAT : SR_3D_SCANLINE_ZRGBUV) :
             (flat ? SR_3D_SCANLINE_ZRGB_FLAT : SR_3D_SCANLINE_ZRGB);
-        const bool perspective = sr_3d_corrects_perspective(material);
+        // Under an orthographic projection, affine is exact: every material is drawn affine, its
+        // vertices assembled from an affine copy in affine (the batch keeps the material itself).
+        // The branch is never taken as far as GCC knows: it estimates this function's branches
+        // before inlining it, when orthographic isn't yet a constant, and any other test of
+        // orthographic here moved the perspective copy's blocks and registers, though it folds
+        // away there.
+        const sr_3d_material_t* assembled = material;
+        if (SR_NEVER_TAKEN(orthographic))
+        {
+            memcpy(affine, material, sizeof(*affine));
+            affine->perspective = SR_3D_PERSPECTIVE_AFFINE;
+            assembled = affine;
+        }
+        const bool perspective = sr_3d_corrects_perspective(assembled);
         // Without a z-buffer, every material draws as if it turned depth testing and writing off.
         const uint32_t depth_mode = z_buffer == NULL ? (SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF) : (material->compositing & (SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF));
         // Depth alone with no depth to test or write draws nothing.
@@ -7041,11 +7275,11 @@ static SR_ALWAYS_INLINE bool sr_3d_emit(const sr_3d_geometry_t* geometry, const 
         }
         const sr_3d_emit_t emit = { list, segment, backbuffer, &context, interpolate_scanline, batch_offset, checked, vertex_size, flat, (uint8_t)(flat ? (specular ? 4 : 3) : 0), perspective };
         clip_context.emit = emit;
-        clip_context.material = material;
+        clip_context.material = assembled;
         // Fog blends the lit colour, so not a textured material's (the texel multiplies it).
         clip_context.fog = geometry->fog != NULL && sr_3d_writes_color(material) && material->diffuse_map == NULL ? geometry->fog : NULL;
         clip_context.fog_scale = clip_context.fog != NULL ? sr_3d_fog_scale(clip_context.fog) : 0;
-        clip_context.fog_perspective = sr_3d_corrects_perspective(material);
+        clip_context.fog_perspective = sr_3d_corrects_perspective(assembled);
         clip_context.sides = (uint8_t)sides;
         clip_context.lighting = sides == SR_3D_SIDE_CW ? &lighting_cw : &lighting;
 
@@ -7067,7 +7301,7 @@ static SR_ALWAYS_INLINE bool sr_3d_emit(const sr_3d_geometry_t* geometry, const 
         {
             // A copy whose address isn't taken, so that it can live in registers.
             const sr_3d_clip_context_t context_copy = clip_context;
-            sr_3d_emit_submesh(&context_copy, submesh, geometry->transformed_positions, draw, false, false, false);
+            sr_3d_emit_submesh(&context_copy, submesh, geometry->transformed_positions, draw, false, false, false, orthographic);
         }
 
         if (list != NULL && draw)
@@ -7178,7 +7412,7 @@ static void sr_3d_draw_mesh_debug(const sr_3d_geometry_t* geometry, sr_backbuffe
 
                 // Culling
                 sr_fixed_t N[3];
-                if ((sr_3d_facing_side(sr_3d_facing_normal(V0, V1, V2, N)) & sr_3d_culling_sides(submesh->material, geometry->mirrored)) != 0)
+                if ((sr_3d_facing_side(sr_3d_facing_normal(V0, V1, V2, N, sr_3d_camera_orthographic(camera))) & sr_3d_culling_sides(submesh->material, geometry->mirrored)) != 0)
                 {
                     const int8_t* n0 = &transformed_normals[v0 * SR_3D_NORMAL_SIZE];
                     const sr_fixed_t N0[3] = { sr_3d_decode_normal(n0[0]), sr_3d_decode_normal(n0[1]), sr_3d_decode_normal(n0[2]) };
@@ -7189,8 +7423,8 @@ static void sr_3d_draw_mesh_debug(const sr_3d_geometry_t* geometry, sr_backbuffe
                         (V0[2] + V1[2] + V2[2]) / 3
                     };
                     sr_fixed_t VN[3] = { V[0] + N0[0], V[1] + N0[1], V[2] + N0[2] };
-                    sr_3d_camera_project_point(V, camera, geometry->scale_x, geometry->scale_y, V);
-                    sr_3d_camera_project_point(VN, camera, geometry->scale_x, geometry->scale_y, VN);
+                    sr_3d_camera_project_point(V, camera, geometry->scale_x, geometry->scale_y, V, sr_3d_camera_orthographic(camera));
+                    sr_3d_camera_project_point(VN, camera, geometry->scale_x, geometry->scale_y, VN, sr_3d_camera_orthographic(camera));
 
                     int32_t x0 = SR_FIXED_TO_INT32(V[0]);
                     int32_t y0 = SR_FIXED_TO_INT32(V[1]);
@@ -7247,17 +7481,43 @@ static bool sr_3d_offsets_depth(const sr_3d_z_buffer_t* z_buffer, const sr_3d_me
     return false;
 }
 
+// sr_3d_emit under an orthographic projection: a copy of its own, out of line, so that the
+// perspective one compiles as it would without it (see sr_3d_emit), and its frame alone holds
+// the affine material.
+static SR_NOINLINE bool sr_3d_emit_orthographic(const sr_3d_geometry_t* geometry, const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, sr_3d_strip_cursor_t start, sr_3d_strip_cursor_t end)
+{
+    sr_3d_material_t affine;
+    return sr_3d_emit(geometry, list, segment, backbuffer, z_buffer, camera, start, end, true, &affine);
+}
+
 // Renders a mesh straight into a backbuffer that doesn't record (or into a band of one that
-// does, as it is replayed).
-static void sr_3d_draw_mesh_to(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog)
+// does, as it is replayed). orthographic is the camera's, a constant: a copy for each
+// projection (sr_3d_draw_mesh_to), so that the perspective one compiles as it would without
+// the other.
+static SR_ALWAYS_INLINE void sr_3d_draw_mesh_with(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, bool orthographic)
 {
     sr_3d_geometry_t geometry;
-    if (!sr_3d_geometry(&geometry, NULL, NULL, backbuffer, z_buffer, camera, light, mesh, pose, model, material, fog)) { return; }
-    if (!sr_3d_emit(&geometry, NULL, NULL, backbuffer, z_buffer, camera, sr_3d_strips_start, sr_3d_strips_end(mesh))) { return; }
+    if (!sr_3d_geometry(&geometry, NULL, NULL, backbuffer, z_buffer, camera, light, mesh, pose, model, material, fog, orthographic)) { return; }
+    const bool emitted = SR_NEVER_TAKEN(orthographic) ? sr_3d_emit_orthographic(&geometry, NULL, NULL, backbuffer, z_buffer, camera, sr_3d_strips_start, sr_3d_strips_end(mesh)) :
+        sr_3d_emit(&geometry, NULL, NULL, backbuffer, z_buffer, camera, sr_3d_strips_start, sr_3d_strips_end(mesh), false, NULL);
+    if (!emitted) { return; }
 #if SR_3D_DEBUG_STRIPS || SR_3D_DEBUG_VERTICES || SR_3D_DEBUG_CLIP
     // Drawn straight away, so not when preparing.
     sr_3d_draw_mesh_debug(&geometry, backbuffer, camera);
 #endif
+}
+static SR_NOINLINE void sr_3d_draw_mesh_perspective(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog)
+{
+    sr_3d_draw_mesh_with(backbuffer, z_buffer, camera, light, mesh, pose, model, material, fog, false);
+}
+static SR_NOINLINE void sr_3d_draw_mesh_orthographic(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog)
+{
+    sr_3d_draw_mesh_with(backbuffer, z_buffer, camera, light, mesh, pose, model, material, fog, true);
+}
+static void sr_3d_draw_mesh_to(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog)
+{
+    if (sr_3d_camera_orthographic(camera)) { sr_3d_draw_mesh_orthographic(backbuffer, z_buffer, camera, light, mesh, pose, model, material, fog); }
+    else { sr_3d_draw_mesh_perspective(backbuffer, z_buffer, camera, light, mesh, pose, model, material, fog); }
 }
 
 // A sprite placed on the screen: its rect's corners, as x, y, u and v, top left, top right,
@@ -7274,8 +7534,9 @@ typedef struct
 
 // Places a sprite (see sr_3d_draw_sprites()), given the camera's view and its scales
 // (sr_3d_camera_view, sr_3d_camera_scale_x, sr_3d_camera_scale_y). Returns false if it is dropped:
-// nearer than the near plane, too big or small to draw, or off the scissor.
-static bool sr_3d_sprite_place(sr_3d_sprite_placed_t* placed, const sr_3d_sprite_instance_t* instance, const sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_transform_t* view, sr_fixed_t scale_x, sr_fixed_t scale_y, const sr_3d_fog_t* fog)
+// nearer than the near plane, too big or small to draw, or off the scissor. A copy for each
+// projection (sr_3d_sprite_place, sr_3d_sprite_place_orthographic).
+static SR_ALWAYS_INLINE bool sr_3d_sprite_place_with(sr_3d_sprite_placed_t* placed, const sr_3d_sprite_instance_t* instance, const sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_transform_t* view, sr_fixed_t scale_x, sr_fixed_t scale_y, const sr_3d_fog_t* fog, bool orthographic)
 {
     const sr_3d_sprite_t* sprite = instance->sprite;
     assert(sprite != NULL && sprite->sheet != NULL && sprite->sheet->image != NULL);
@@ -7291,14 +7552,20 @@ static bool sr_3d_sprite_place(sr_3d_sprite_placed_t* placed, const sr_3d_sprite
     sr_3d_transform_point(position, view, instance->position);
     if (position[2] > -camera->projection.near) { return false; }
     sr_fixed_t projected[3];
-    sr_3d_camera_project_point(projected, camera, scale_x, scale_y, position);
+    sr_3d_camera_project_point(projected, camera, scale_x, scale_y, position, orthographic);
     const sr_fixed_t one_over_z = projected[2];
 
-    // Its size in pixels: in world units times scale / -z, by the scaled 1/z.
+    // Its size in pixels: in world units times scale / -z, by the scaled 1/z; orthographic,
+    // times scale alone.
     int64_t w = SR_INT32_TO_FIXED(frame_w);
     int64_t h = SR_INT32_TO_FIXED(frame_h);
     const bool scaled = sprite->size[0] != 0 || sprite->size[1] != 0;
-    if (scaled)
+    if (scaled && SR_NEVER_TAKEN(orthographic))
+    {
+        w = ((int64_t)sprite->size[0] * scale_x) >> SR_FIXED_SHIFT;
+        h = ((int64_t)sprite->size[1] * scale_y) >> SR_FIXED_SHIFT;
+    }
+    else if (scaled)
     {
         const int32_t shift = SR_FIXED_SHIFT + SR_3D_ONE_OVER_Z_SHIFT;
         w = ((((int64_t)sprite->size[0] * scale_x) >> SR_FIXED_SHIFT) * one_over_z) >> shift;
@@ -7421,17 +7688,28 @@ static void sr_3d_emit_sprite(const sr_3d_triangle_list_t* list, sr_3d_triangle_
     }
 }
 
+static bool sr_3d_sprite_place(sr_3d_sprite_placed_t* placed, const sr_3d_sprite_instance_t* instance, const sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_transform_t* view, sr_fixed_t scale_x, sr_fixed_t scale_y, const sr_3d_fog_t* fog)
+{
+    return sr_3d_sprite_place_with(placed, instance, backbuffer, z_buffer, camera, view, scale_x, scale_y, fog, false);
+}
+static SR_NOINLINE bool sr_3d_sprite_place_orthographic(sr_3d_sprite_placed_t* placed, const sr_3d_sprite_instance_t* instance, const sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_transform_t* view, sr_fixed_t scale_x, sr_fixed_t scale_y, const sr_3d_fog_t* fog)
+{
+    return sr_3d_sprite_place_with(placed, instance, backbuffer, z_buffer, camera, view, scale_x, scale_y, fog, true);
+}
+
 // Draws sprites (list NULL), or adds them to a segment of a list, in order.
 static void sr_3d_emit_sprites(const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_sprite_instance_t* sprites, uint32_t count, const sr_3d_fog_t* fog)
 {
     sr_3d_transform_t view;
     sr_3d_camera_view(&view, camera);
-    const sr_fixed_t scale_x = sr_3d_camera_scale_x(camera);
-    const sr_fixed_t scale_y = sr_3d_camera_scale_y(camera);
+    const bool orthographic = sr_3d_camera_orthographic(camera);
+    const sr_fixed_t scale_x = sr_3d_camera_scale_x(camera, orthographic);
+    const sr_fixed_t scale_y = sr_3d_camera_scale_y(camera, orthographic);
     for (uint32_t i = 0; i < count; ++i)
     {
         sr_3d_sprite_placed_t placed;
-        if (sr_3d_sprite_place(&placed, &sprites[i], backbuffer, z_buffer, camera, &view, scale_x, scale_y, fog))
+        if (orthographic ? sr_3d_sprite_place_orthographic(&placed, &sprites[i], backbuffer, z_buffer, camera, &view, scale_x, scale_y, fog) :
+            sr_3d_sprite_place(&placed, &sprites[i], backbuffer, z_buffer, camera, &view, scale_x, scale_y, fog))
         {
             sr_3d_emit_sprite(list, segment, backbuffer, &placed);
         }
@@ -7468,12 +7746,14 @@ static void sr_3d_draw_sprites_as_is(sr_backbuffer_t* backbuffer, sr_3d_z_buffer
     if (sr_scissor_is_empty(backbuffer)) { return; }
     sr_3d_transform_t view;
     sr_3d_camera_view(&view, camera);
-    const sr_fixed_t scale_x = sr_3d_camera_scale_x(camera);
-    const sr_fixed_t scale_y = sr_3d_camera_scale_y(camera);
+    const bool orthographic = sr_3d_camera_orthographic(camera);
+    const sr_fixed_t scale_x = sr_3d_camera_scale_x(camera, orthographic);
+    const sr_fixed_t scale_y = sr_3d_camera_scale_y(camera, orthographic);
     for (uint32_t i = 0; i < count; ++i)
     {
         sr_3d_sprite_placed_t placed;
-        if (!sr_3d_sprite_place(&placed, &sprites[i], backbuffer, z_buffer, camera, &view, scale_x, scale_y, fog)) { continue; }
+        if (!(orthographic ? sr_3d_sprite_place_orthographic(&placed, &sprites[i], backbuffer, z_buffer, camera, &view, scale_x, scale_y, fog) :
+            sr_3d_sprite_place(&placed, &sprites[i], backbuffer, z_buffer, camera, &view, scale_x, scale_y, fog))) { continue; }
         sr_3d_draw_sprite_recorded_t recorded;
         memset(&recorded, 0, sizeof(recorded));
         recorded.z_buffer = z_buffer;
@@ -8246,10 +8526,11 @@ void sr_3d_draw_sprites_with_args(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t*
 
 // Emits a mesh's strips from start up to the one before end into a segment (sr_3d_emit): one
 // copy of the triangle loop for every way of preparing a mesh, whole or a part at a time, so
-// that a scene that does both doesn't run two of them through the instruction cache.
+// that a scene that does both doesn't run two of them through the instruction cache. A camera
+// with an orthographic projection takes sr_3d_emit_orthographic instead.
 static SR_NOINLINE void sr_3d_prepare_mesh_emit(const sr_3d_geometry_t* geometry, const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, sr_3d_strip_cursor_t start, sr_3d_strip_cursor_t end)
 {
-    sr_3d_emit(geometry, list, segment, backbuffer, z_buffer, camera, start, end);
+    sr_3d_emit(geometry, list, segment, backbuffer, z_buffer, camera, start, end, false, NULL);
 }
 
 // Moves the triangles of a segment's batches from the one at offset first on in depth, where
@@ -8272,14 +8553,30 @@ static void sr_3d_prepare_mesh_offset_depth(const sr_3d_triangle_list_segment_t*
     }
 }
 
-// Prepares a whole mesh into a segment, as sr_3d_draw_mesh would draw it.
-static void sr_3d_prepare_mesh_to(const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog)
+// Prepares a whole mesh into a segment, as sr_3d_draw_mesh would draw it. orthographic is the
+// camera's, a constant: a copy for each projection (sr_3d_prepare_mesh_to), as
+// sr_3d_draw_mesh_with.
+static SR_ALWAYS_INLINE void sr_3d_prepare_mesh_with(const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, bool orthographic)
 {
     sr_3d_geometry_t geometry;
-    if (!sr_3d_geometry(&geometry, list, segment, backbuffer, z_buffer, camera, light, mesh, pose, model, material, fog)) { return; }
+    if (!sr_3d_geometry(&geometry, list, segment, backbuffer, z_buffer, camera, light, mesh, pose, model, material, fog, orthographic)) { return; }
     const size_t first = segment->size;
-    sr_3d_prepare_mesh_emit(&geometry, list, segment, backbuffer, z_buffer, camera, sr_3d_strips_start, sr_3d_strips_end(mesh));
+    if (SR_NEVER_TAKEN(orthographic)) { sr_3d_emit_orthographic(&geometry, list, segment, backbuffer, z_buffer, camera, sr_3d_strips_start, sr_3d_strips_end(mesh)); }
+    else { sr_3d_prepare_mesh_emit(&geometry, list, segment, backbuffer, z_buffer, camera, sr_3d_strips_start, sr_3d_strips_end(mesh)); }
     if (sr_3d_offsets_depth(z_buffer, mesh, material)) { sr_3d_prepare_mesh_offset_depth(segment, first); }
+}
+static SR_NOINLINE void sr_3d_prepare_mesh_perspective(const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog)
+{
+    sr_3d_prepare_mesh_with(list, segment, backbuffer, z_buffer, camera, light, mesh, pose, model, material, fog, false);
+}
+static SR_NOINLINE void sr_3d_prepare_mesh_orthographic(const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog)
+{
+    sr_3d_prepare_mesh_with(list, segment, backbuffer, z_buffer, camera, light, mesh, pose, model, material, fog, true);
+}
+static void sr_3d_prepare_mesh_to(const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog)
+{
+    if (sr_3d_camera_orthographic(camera)) { sr_3d_prepare_mesh_orthographic(list, segment, backbuffer, z_buffer, camera, light, mesh, pose, model, material, fog); }
+    else { sr_3d_prepare_mesh_perspective(list, segment, backbuffer, z_buffer, camera, light, mesh, pose, model, material, fog); }
 }
 
 void sr_3d_prepare_mesh(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model)
@@ -8379,6 +8676,12 @@ static void sr_3d_prepare_meshes_cut(const sr_3d_mesh_t* mesh, uint32_t parts, s
     for (; part <= parts; ++part) { cuts[part] = sr_3d_strips_end(mesh); }
 }
 
+// sr_3d_begin under an orthographic projection, out of line, for a split mesh.
+static SR_NOINLINE bool sr_3d_begin_orthographic(sr_3d_geometry_t* geometry, const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, const sr_backbuffer_t* backbuffer, const sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog)
+{
+    return sr_3d_begin(geometry, list, segment, backbuffer, z_buffer, camera, light, mesh, pose, model, material, fog, true);
+}
+
 // Transforms one range of a split mesh's positions and normals (an sr_job_t, the first run).
 static void sr_3d_prepare_meshes_transform_job(void* data, uint32_t job)
 {
@@ -8389,8 +8692,10 @@ static void sr_3d_prepare_meshes_transform_job(void* data, uint32_t job)
     const sr_3d_geometry_t* geometry = &split->geometry;
     const uint32_t positions = geometry->position_entries / SR_3D_POSITION_SIZE;
     const uint32_t normals = geometry->normal_entries / SR_3D_NORMAL_SIZE;
-    sr_3d_transform_positions(geometry, prepare->camera, positions * part / split->parts * SR_3D_POSITION_SIZE,
-        positions * (part + 1) / split->parts * SR_3D_POSITION_SIZE, &split->bounds[part]);
+    const uint32_t first = positions * part / split->parts * SR_3D_POSITION_SIZE;
+    const uint32_t end = positions * (part + 1) / split->parts * SR_3D_POSITION_SIZE;
+    if (sr_3d_camera_orthographic(prepare->camera)) { sr_3d_transform_positions(geometry, prepare->camera, first, end, &split->bounds[part], true); }
+    else { sr_3d_transform_positions(geometry, prepare->camera, first, end, &split->bounds[part], false); }
     sr_3d_transform_normals(geometry, normals * part / split->parts * SR_3D_NORMAL_SIZE, normals * (part + 1) / split->parts * SR_3D_NORMAL_SIZE);
 }
 
@@ -8414,8 +8719,14 @@ static void sr_3d_prepare_meshes_job(void* data, uint32_t job)
         if (!split->visible) { return; }
         sr_3d_triangle_list_segment_t* segment = &prepare->segments[split->segment + part];
         const size_t first = segment->size;
-        sr_3d_prepare_mesh_emit(&split->geometry, prepare->list, segment, prepare->backbuffer, prepare->z_buffer, prepare->camera,
-            split->cuts[part], split->cuts[part + 1]);
+        if (sr_3d_camera_orthographic(prepare->camera))
+        {
+            sr_3d_emit_orthographic(&split->geometry, prepare->list, segment, prepare->backbuffer, prepare->z_buffer, prepare->camera, split->cuts[part], split->cuts[part + 1]);
+        }
+        else
+        {
+            sr_3d_prepare_mesh_emit(&split->geometry, prepare->list, segment, prepare->backbuffer, prepare->z_buffer, prepare->camera, split->cuts[part], split->cuts[part + 1]);
+        }
         if (sr_3d_offsets_depth(prepare->z_buffer, split->geometry.mesh, split->geometry.material)) { sr_3d_prepare_mesh_offset_depth(segment, first); }
     }
 }
@@ -8528,7 +8839,9 @@ static void sr_3d_prepare_meshes_run(sr_3d_triangle_list_t* list, sr_backbuffer_
             sr_3d_prepare_meshes_split_t* split = &splits[split_index];
             split->segment = segment;
             split->parts = parts;
-            split->visible = sr_3d_begin(&split->geometry, list, &segments[segment], backbuffer, z_buffer, camera, light, mesh, &instances[i].pose, &instances[i].model, instances[i].material, instances[i].fog);
+            split->visible = sr_3d_camera_orthographic(camera) ?
+                sr_3d_begin_orthographic(&split->geometry, list, &segments[segment], backbuffer, z_buffer, camera, light, mesh, &instances[i].pose, &instances[i].model, instances[i].material, instances[i].fog) :
+                sr_3d_begin(&split->geometry, list, &segments[segment], backbuffer, z_buffer, camera, light, mesh, &instances[i].pose, &instances[i].model, instances[i].material, instances[i].fog, false);
             sr_3d_prepare_meshes_cut(mesh, parts, split->cuts);
             for (uint32_t k = 0; k < parts; ++k)
             {

@@ -147,6 +147,7 @@ static void draw_3d(const frame_t* f) { test_3d(f->bb, f->s, f->c, f->ox, f->oy)
 static void draw_3d_shading(const frame_t* f) { test_3d_shading(f->bb, f->s, f->c, f->ox, f->oy); }
 static void draw_3d_materials(const frame_t* f) { test_3d_materials(f->bb, f->s, f->c, f->ox, f->oy); }
 static void draw_3d_depth_offset(const frame_t* f) { test_3d_depth_offset(f->bb, f->s, f->c, f->ox, f->oy); }
+static void draw_3d_orthographic(const frame_t* f) { test_3d_orthographic(f->bb, f->s, f->c, f->ox, f->oy); }
 static void draw_image_scaling(const frame_t* f) { test_image_scaling(f->bb, f->ox, f->oy); }
 static void draw_aa_lines(const frame_t* f) { test_aa_lines(f->bb, f->ox, f->oy); }
 static void draw_scissor_overhang(const frame_t* f) { test_scissor_overhang(f->bb, f->ox, f->oy); }
@@ -184,6 +185,7 @@ static const scene_t scene_list[] =
     { "3d_shading", draw_3d_shading, false, NULL },
     { "3d_materials", draw_3d_materials, false, NULL },
     { "3d_depth_offset", draw_3d_depth_offset, false, NULL },
+    { "3d_orthographic", draw_3d_orthographic, false, NULL },
     { "image_scaling", draw_image_scaling, false, NULL },
     { "aa_lines", draw_aa_lines, false, NULL },
     { "scissor_overhang", draw_scissor_overhang, false, NULL },

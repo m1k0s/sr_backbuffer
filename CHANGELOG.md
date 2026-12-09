@@ -10,6 +10,17 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- Orthographic cameras in `sr_3d.h`, for isometric views and, later, a directional light's shadow
+  map: `sr_3d_orthographic_init(projection, width, height, near, far)` sets up a camera that sees
+  a box of width by height world units, as `glOrtho()` does. Its z-buffer holds depth spread
+  evenly from the far plane to the near one, as fine at every distance, and what lies beyond the
+  far plane is drawn at the farthest depth. Every material is drawn affine under it, which is
+  exact there; fog, depth offsets and sprites work as under a perspective camera, sprites with a
+  world size keeping it at any distance. The demo's `test_3d_orthographic` shows it.
+- `SR_NEVER_TAKEN(condition)` in `sr_backbuffer.h`, beside the other compiler shims: GCC's and
+  clang's `__builtin_expect_with_probability` with probability 0, the condition as it is on
+  MSVC. Define it to spell it for another compiler.
+
 - A depth offset in `sr_3d.h`'s materials, as M3G's `CompositingMode.setDepthOffset(factor,
   units)`: `sr_3d_material_t::depth_offset_factor` times a triangle's steepest depth change a
   pixel, plus `depth_offset_units` z-buffer steps, negative towards the camera, so that a decal
@@ -237,6 +248,11 @@ to the pixels drawn is listed under Changed.
   pixels blend in 32 steps of coverage rather than 8, with one multiply a pixel on 565 and two on
   8888, and a banded display records it as it does any line rather than copying a 148-byte
   colour. Its partly covered pixels change.
+- `sr_3d_perspective_t` is now `sr_3d_projection_t`, which `sr_3d_perspective_init()` and
+  `sr_3d_orthographic_init()` both set up, with a `type` of `SR_3D_PROJECTION_PERSPECTIVE` (0) or
+  `SR_3D_PROJECTION_ORTHOGRAPHIC`. Code that sets up `sr_3d_camera_t::projection` through
+  `sr_3d_perspective_init()` is unchanged.
+
 - `sr_backbuffer_t` holds only what drawing into and from an image needs, and `display`, the
   display whose backbuffer it is or NULL: 40 bytes on the ESP32 rather than 84, 48 on 64-bit
   hosts rather than 144. Its `allocator` and `backbuffer_allocator` go: created backbuffers keep

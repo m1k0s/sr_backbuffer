@@ -288,6 +288,21 @@ extern "C" {
 #endif
 
 /**
+ *  @def SR_NEVER_TAKEN
+ *  A condition the compiler lays out code as if it were never true, for a branch that a caller
+ *  removes by passing a constant: GCC's and clang's __builtin_expect_with_probability with
+ *  probability 0, which leaves the other branches' estimates as they would be without it.
+ *  Elsewhere the condition as it is. Define it to spell it for another compiler.
+ */
+#ifndef SR_NEVER_TAKEN
+#if defined(__GNUC__) || defined(__clang__)
+#define SR_NEVER_TAKEN(condition) __builtin_expect_with_probability(!!(condition), 1, 0.0)
+#else
+#define SR_NEVER_TAKEN(condition) (condition)
+#endif
+#endif
+
+/**
  *  @def SR_MAY_ALIAS
  *  Lets a type's stores reach memory of any other type, as a char's do: may_alias. MSVC, which
  *  doesn't assume that types don't alias, needs nothing. Define it to spell it for another
