@@ -18,7 +18,9 @@ to the pixels drawn is listed under Changed.
   everything but the normal build with `-DIDLE_SECONDS=0`.
 - `platform_keep_screen_on(on)` in `platform.h`, for an app that needs the screen with no
   input, such as while a video plays: a board doesn't idle, the Mac and Windows don't sleep the
-  display and Linux resets X's screen saver, until it is set back. `platform_set_brightness(level)`,
+  display and Linux resets X's screen saver and inhibits the desktop's idle timer (GNOME's, KDE's)
+  through `org.freedesktop.ScreenSaver` on D-Bus, with libdbus loaded only where it is installed,
+  until it is set back. `platform_set_brightness(level)`,
   0 to 255 or `PLATFORM_BRIGHTNESS_SYSTEM`, sets a board's panel or backlight, and returns false
   on the desktops. `hello_platform` steps the brightness with B (a board's second button) and
   keeps the screen on with K.
