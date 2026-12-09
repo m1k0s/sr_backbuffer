@@ -17,6 +17,9 @@ to the pixels drawn is listed under Changed.
   to, and pixmaps are stored as `SR_PIXEL_RGB565_SWAPPED`, converted at load in other builds.
   `sr_assets_writer.h` writes packs from the library's structs. The test app's
   `test_3d_assets` draws the same from its structs and from a pack of them.
+- Ruin Dash loads its meshes from `resources/ruin_dash.srpack` (90 KB) rather than compiling
+  their headers' data in; `tools/assets/make_pack.py` makes a pack and its ids header from
+  generated mesh headers.
 - ESP32 boards turn their panel off after 5 minutes without a button press or a touch
   (`IDLE_SECONDS` in `main_esp32.cpp`, 0 for never), so that an AMOLED panel left on one
   picture doesn't burn in, and the board idles. The app gets `APP_EVENT_SUSPENDED`, as a

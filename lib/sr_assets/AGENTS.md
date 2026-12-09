@@ -2,6 +2,8 @@
 
 `sr_assets.h` loads asset packs; `sr_assets_writer.h` writes them. The format is the
 `sr_assets_file_*_t` structs (`TODO_asset_packs.md` has the design while it is being built).
+Arrays are read in place; the structs pointing to them are built at load, deliberately
+(layout-matched loading was decided against: the pack is read-only and pointer sizes differ).
 
 - Packs written are read by older and newer builds: a type is only ever added to
   `sr_assets_type_t`, a field only at a record's end (the section's `record_size` covers it).
@@ -14,3 +16,7 @@
   The two must round-trip exactly for 565-exact colours: `check.c`'s `3d_assets_pack` must
   match `3d_assets` in `pixel888` too.
 - `MeshExporter.cs` writes the same format: change it with the structs.
+- `tools/assets/make_pack.py` makes an app's pack and its ids header from generated mesh
+  headers, hand edits kept (Ruin Dash's: the command is in the script's docstring). The app no
+  longer compiles those headers' data, so a header changed without rerunning it changes
+  nothing: rerun it and commit both outputs.

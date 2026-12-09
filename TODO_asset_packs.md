@@ -70,6 +70,24 @@ The loader checks the header, that every array lies inside the pack and is align
 index the draw calls follow (strip indices, colour indices, bones, references): a pack that fails
 loads as NULL.
 
+## Decided against: layout-matched loading
+
+The arrays are read in place, with no copy (positions, normals, strips, colours, skins, key
+frames, clip times, and pixmaps on the boards). The structs that point to them are not: the
+loader makes them from the records, about a hundred bytes a mesh, once. A pack whose bytes
+are the structs themselves was decided against:
+
+- The structs hold pointers, which a pack would need fixed up where it is mapped. Packs are
+  read-only (flash on the boards, a read-only mapping on the desktops), so fixing up is a copy
+  anyway.
+- Pointers are 4 bytes on the ESP32 and 8 on the desktops, and padding is the compiler's: one
+  pack couldn't be the structs of every build.
+- Records of fixed fields, each section with its record size, let older builds read newer packs.
+  The library's structs change with the library.
+- Structs of offsets rather than pointers would make the pack the structs, but change
+  `sr_3d_mesh_t` and the others for every caller, generated headers included, and add an
+  offset to every array read, to save copying a few small structs at load.
+
 ## Writer: `lib/sr_assets/sr_assets_writer.h`
 
 Writes a pack from the library's structs in memory: the demo's round-trip scenes, and
