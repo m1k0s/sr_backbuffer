@@ -17,6 +17,7 @@ don't carry themselves are at the end.
 | [Minogram 6x10](#fonts) | `apps/content/fonts/minogram_6x10.h`, `.xbm` | CC0 1.0 | nothing |
 | [font8x8](#fonts) | `apps/content/fonts/font8x8_basic.h`, `lib/sr_3d/sr_3d.h` | public domain | nothing |
 | [Mini Characters](#meshes) | `apps/content/meshes/character_male_g.h`, `apps/demo/meshes/test_character.h` | CC0 1.0 | nothing |
+| [Mini Forest](#meshes), the archer among it | `apps/ruin_dash/meshes/*.h` | CC0 1.0 | nothing |
 | [Utah Teapot](#meshes) | `apps/content/meshes/utah_teapot.h` | the University of Utah's terms | its name and origin, in its credits |
 | [LilyGO's panel code](#esp32-drivers-and-boards) | `platforms/esp32/lib/lcd/lcd_st7789.cpp`, `lcd_rm67162.cpp` | MIT | LilyGO's notice, [below](#mit-licence) |
 | [SensorLib](#esp32-drivers-and-boards) | `platforms/esp32/lib/touch/touch_cst816.cpp` | MIT | its notice, [below](#mit-licence) |
@@ -60,6 +61,9 @@ ones that can be remade.
 - `character_male_g.h`, and its copy for the regression tests `test_character.h`: character-male-g from
   [Mini Characters](https://kenney.nl/assets/mini-characters) 2.0 by Kenney ([www.kenney.nl](https://www.kenney.nl)), CC0 1.0
   (`apps/content/meshes/kenney_mini_characters_license.txt`).
+- Every mesh in `apps/ruin_dash/meshes`, the archer (`character_archer.h`) with its bow and arrow
+  among them: [Mini Forest](https://kenney.nl/assets/mini-forest) 1.0 by Kenney, CC0 1.0
+  (`apps/ruin_dash/meshes/kenney_mini_forest_license.txt`).
 - `utah_teapot.h`: the Utah Teapot, from the
   [University of Utah](https://graphics.cs.utah.edu/teapot/) (version 1987, Frank Crow, triangle
   mesh resolution 5). Its files are free for any use, commercial use included. Utah asks that the

@@ -1,6 +1,7 @@
 // Ruin Dash: a one-button 3D runner, the same on every platform (TODO_ruin_dash.md). The runner
-// is character-male-g from Mini Characters 2.0 by Kenney, the track's obstacles and scenery Mini
-// Forest's (www.kenney.nl, CC0: apps/content/meshes/kenney_mini_characters_license.txt), baked by
+// is character-male-g from Mini Characters 2.0 by Kenney, the track's obstacles, archers and
+// scenery Mini Forest 1.0's (www.kenney.nl, CC0: kenney_mini_characters_license.txt in
+// apps/content/meshes, kenney_mini_forest_license.txt in meshes/), baked by
 // mesh_3d_unity_exporter. The rules are game.h's; this file shows them. Build it with an app
 // name after the configuration, such as platforms/macos/run.sh release ruin_dash (see AGENTS.md).
 //
