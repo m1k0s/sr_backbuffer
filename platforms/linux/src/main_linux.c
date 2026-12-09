@@ -2,7 +2,8 @@
 // (and its MIT-SHM, RENDER and XInput extensions where the server has them): the entry point
 // and its loop, a window that shows the display's frames, and events (app_event): keyboard and
 // mouse input, a trackpad's pinch (XInput 2.4's gestures, LINUX_XINPUT), the clipboard, the
-// power (sysfs's power supplies) and the window's lifecycle (resized, unmapped, focus, closed).
+// power (sysfs's power supplies) and the window's lifecycle (resized, unmapped, focus, closed);
+// keeping the screen on (X's screen saver, and the desktop's through D-Bus where libdbus is).
 // Wayland desktops run it through XWayland. The clock and the thread pool are
 // platforms/posix/platform_posix.c's.
 //
@@ -48,6 +49,7 @@
 #include <sys/shm.h>
 #include <sys/select.h>
 #include <dirent.h>
+#include <dlfcn.h>
 #include <locale.h>
 #include <pthread.h>
 #include <semaphore.h>
@@ -1292,13 +1294,134 @@ void platform_quit(void)
     x.quitting = true;
 }
 
-// The loop resets X's screen saver, which DPMS times from too, every so often. A desktop's own
-// idle timer (GNOME's, under Wayland) doesn't hear of it: that would take D-Bus. Every 30
+// The loop resets X's screen saver, which DPMS times from too, every so often. Every 30
 // seconds: the shortest timeout X's screen saver takes is a minute.
 #define LINUX_SCREEN_SAVER_RESET_US (30u * 1000000u)
+
+// A desktop's own idle timer (GNOME's, under Wayland) doesn't hear of X's screen saver, so the
+// screen is also inhibited through org.freedesktop.ScreenSaver on the session bus, which GNOME,
+// KDE and others provide. libdbus is loaded with dlopen, and its few functions declared here,
+// so the build needs neither its headers nor the library: without it, or without a session
+// bus, only X's screen saver is held off. The connection is private to this file, and the
+// service drops the inhibit when it closes, at exit or a crash.
+typedef struct dbus_connection_t dbus_connection_t;
+typedef struct dbus_message_t dbus_message_t;
+#define DBUS_BUS_SESSION 0
+#define DBUS_TYPE_INVALID 0
+#define DBUS_TYPE_STRING ((int)'s')
+#define DBUS_TYPE_UINT32 ((int)'u')
+#define DBUS_TIMEOUT_MS 1000            // for a reply: the service answers at once
+static struct
+{
+    bool loaded;                        // tried to load libdbus and connect
+    dbus_connection_t* connection;      // NULL if either failed
+    uint32_t cookie;                    // Inhibit's, 0 when not inhibited
+    dbus_connection_t* (*bus_get_private)(int type, void* error);
+    void (*connection_set_exit_on_disconnect)(dbus_connection_t* connection, uint32_t exit);
+    dbus_message_t* (*message_new_method_call)(const char* destination, const char* path, const char* interface, const char* method);
+    uint32_t (*message_append_args)(dbus_message_t* message, int first_type, ...);
+    dbus_message_t* (*connection_send_with_reply_and_block)(dbus_connection_t* connection, dbus_message_t* message, int timeout_ms, void* error);
+    uint32_t (*message_get_args)(dbus_message_t* message, void* error, int first_type, ...);
+    void (*message_unref)(dbus_message_t* message);
+} dbus;
+
+// Connects to the session bus the first time, false if there is none to reach. Only where the
+// session names its bus: libdbus would otherwise start one (dbus-launch).
+static bool dbus_connect(void)
+{
+    if (dbus.loaded)
+    {
+        return dbus.connection != NULL;
+    }
+    dbus.loaded = true;
+    if (getenv("DBUS_SESSION_BUS_ADDRESS") == NULL)
+    {
+        return false;
+    }
+    void* library = dlopen("libdbus-1.so.3", RTLD_NOW | RTLD_LOCAL);
+    if (library == NULL)
+    {
+        return false;
+    }
+    // Copied in: ISO C has no cast from dlsym's object pointer to a function pointer.
+    struct { const char* name; void* function; } symbols[] =
+    {
+        { "dbus_bus_get_private", &dbus.bus_get_private },
+        { "dbus_connection_set_exit_on_disconnect", &dbus.connection_set_exit_on_disconnect },
+        { "dbus_message_new_method_call", &dbus.message_new_method_call },
+        { "dbus_message_append_args", &dbus.message_append_args },
+        { "dbus_connection_send_with_reply_and_block", &dbus.connection_send_with_reply_and_block },
+        { "dbus_message_get_args", &dbus.message_get_args },
+        { "dbus_message_unref", &dbus.message_unref },
+    };
+    for (uint32_t i = 0; i < sizeof(symbols) / sizeof(symbols[0]); i++)
+    {
+        void* symbol = dlsym(library, symbols[i].name);
+        if (symbol == NULL)
+        {
+            dlclose(library);
+            return false;
+        }
+        memcpy(symbols[i].function, &symbol, sizeof(symbol));
+    }
+    // A NULL error is libdbus's way to ignore one.
+    dbus.connection = dbus.bus_get_private(DBUS_BUS_SESSION, NULL);
+    if (dbus.connection == NULL)
+    {
+        return false;
+    }
+    // libdbus's default is to exit the process when the bus goes.
+    dbus.connection_set_exit_on_disconnect(dbus.connection, 0);
+    return true;
+}
+
+// Calls org.freedesktop.ScreenSaver's Inhibit or UnInhibit, waiting for its reply: Inhibit's
+// cookie, 0 if the call failed (or for UnInhibit).
+static uint32_t dbus_screen_saver_call(bool inhibit)
+{
+    dbus_message_t* message = dbus.message_new_method_call("org.freedesktop.ScreenSaver", "/org/freedesktop/ScreenSaver", "org.freedesktop.ScreenSaver", inhibit ? "Inhibit" : "UnInhibit");
+    if (message == NULL)
+    {
+        return 0;
+    }
+    const char* name = x.name;
+    const char* reason = "Keeping the screen on";
+    const uint32_t appended = inhibit
+        ? dbus.message_append_args(message, DBUS_TYPE_STRING, &name, DBUS_TYPE_STRING, &reason, DBUS_TYPE_INVALID)
+        : dbus.message_append_args(message, DBUS_TYPE_UINT32, &dbus.cookie, DBUS_TYPE_INVALID);
+    uint32_t cookie = 0;
+    if (appended)
+    {
+        dbus_message_t* reply = dbus.connection_send_with_reply_and_block(dbus.connection, message, DBUS_TIMEOUT_MS, NULL);
+        if (reply != NULL)
+        {
+            if (inhibit && !dbus.message_get_args(reply, NULL, DBUS_TYPE_UINT32, &cookie, DBUS_TYPE_INVALID))
+            {
+                cookie = 0;
+            }
+            dbus.message_unref(reply);
+        }
+    }
+    dbus.message_unref(message);
+    return cookie;
+}
+
 void platform_keep_screen_on(bool on)
 {
     x.screen_kept_on = on;
+    if (on == (dbus.cookie != 0) || !dbus_connect())
+    {
+        return;
+    }
+    if (on)
+    {
+        dbus.cookie = dbus_screen_saver_call(true);
+    }
+    else
+    {
+        dbus_screen_saver_call(false);
+        dbus.cookie = 0;
+    }
 }
 
 // A power supply's file (/sys/class/power_supply/<supply>/<name>), its first line without
