@@ -108,6 +108,18 @@ def job_log(job):
     return lines, end, step, first
 
 
+# A failure that is the CI's, not the change's: a setup step, or a network, workspace or killed
+# process. ci.py says so, as running it again is the fix, not a change to the code.
+infra_step = re.compile(r'^(Set up job|Complete job|Main actions/(checkout|cache|setup-python)|Main pip install)')
+infra_line = re.compile(r'no route to host|could not resolve|connection (reset|refused|timed out)|'
+                        r'temporary failure|Working directory .*/workspace/|apt-get|signal: killed|'
+                        r'Killed: 9|no space left', re.IGNORECASE)
+
+
+def infrastructure(step, first):
+    return bool(infra_step.match(step) or infra_line.search(first or ''))
+
+
 def duration(job):
     # A job that never started (skipped, say) has 1970's.
     if not job.get('started_at') or not job.get('completed_at') or job['started_at'].startswith('1970'):
@@ -255,6 +267,8 @@ while True:
                 failed.append(job)
                 _, _, step, first = job_log(job)
                 why = f': {step}' + (f': {first[:200]}' if first else '')
+                if infrastructure(step, first):
+                    why += ' (the CI\'s, it seems: run it again before changing code)'
             elif word == 'cancelled':
                 unfinished.append(job['name'])
             print(f"  {word:<10}{job['name']}{duration(job)}{why}", flush=True)
