@@ -2,43 +2,43 @@
 #include "character_male_g.h"
 
 #define FENCE_IMPLEMENTATION
-#include "fence.h"
+#include "meshes/fence.h"
 
 #define LADDER_IMPLEMENTATION
-#include "ladder.h"
+#include "meshes/ladder.h"
 
 #define TARGET_IMPLEMENTATION
-#include "target.h"
+#include "meshes/target.h"
 
 #define ROCKS_HIGH_IMPLEMENTATION
-#include "rocks_high.h"
+#include "meshes/rocks_high.h"
 
 #define TREE_IMPLEMENTATION
-#include "tree.h"
+#include "meshes/tree.h"
 
 #define TREE_HIGH_IMPLEMENTATION
-#include "tree_high.h"
+#include "meshes/tree_high.h"
 
 #define PLANT_IMPLEMENTATION
-#include "plant.h"
+#include "meshes/plant.h"
 
 #define STONES_IMPLEMENTATION
-#include "stones.h"
+#include "meshes/stones.h"
 
 #define ROCKS_LOW_IMPLEMENTATION
-#include "rocks_low.h"
+#include "meshes/rocks_low.h"
 
 #define TENT_IMPLEMENTATION
-#include "tent.h"
+#include "meshes/tent.h"
 
 #define FLAG_IMPLEMENTATION
-#include "flag.h"
+#include "meshes/flag.h"
 
 #define CHARACTER_ARCHER_IMPLEMENTATION
-#include "character_archer.h"
+#include "meshes/character_archer.h"
 
 #define WEAPON_BOW_IMPLEMENTATION
-#include "weapon_bow.h"
+#include "meshes/weapon_bow.h"
 
 #define WEAPON_ARROW_IMPLEMENTATION
-#include "weapon_arrow.h"
+#include "meshes/weapon_arrow.h"

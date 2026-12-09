@@ -21,7 +21,7 @@ namespace Editor.ExporterSync
 	public sealed class ExporterSyncWindow : EditorWindow
 	{
 		// EditorPrefs keys (per machine, for every project). MeshExporter reads SourceKey, to
-		// suggest the source's apps/content/meshes/ for an export, and SourceKey and DescriptionKey,
+		// export into the source's mesh folders (apps/*/meshes/), and SourceKey and DescriptionKey,
 		// to log which code made it.
 		private const string RepositoryKey = "ExporterSync.Repository";
 		private const string SourceKey = "ExporterSync.Source";

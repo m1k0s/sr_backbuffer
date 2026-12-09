@@ -31,7 +31,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 SKIPPED = re.compile(r'^external/|\.(webp|png|ico|icns|jpg|bin|xbm|pbxproj|xcscheme|plist|'
                      r'entitlements|storyboard|xib)$')
-GENERATED = re.compile(r'^(apps/content/|tools/check/golden/)|^tools/check/codegen\.txt$|'
+GENERATED = re.compile(r'^(apps/content/|apps/[^/]+/meshes/|tools/check/golden/)|^tools/check/codegen\.txt$|'
                        r'^platforms/linux/src/app_icon\.h$|\.dox$')
 MESH_MARK = 'exported by mesh_3d_unity_exporter'
 
