@@ -16,6 +16,9 @@ The local origin and CI server: Gitea in Docker on debian.local (`compose.yaml`,
   `com.gitea.act_runner`. macOS's Local Network privacy blocks a background program from the LAN
   unless it is an app bundle the user allowed (`5_mac_runner.md`); `connect: no route to host`
   means it isn't allowed, or is listed but off.
+- The Mac's runner builds only Xcode; every `pio run` and board job is on debian. So the Mac's
+  own boards and PlatformIO builds (`tools/board.py`) are independent of a CI run: start them
+  while `tools/ci.py` runs.
 - debian's second runner, `debian-hw` (`~/act_runner_hw`, the systemd user service
   `act_runner_hw`), flashes and times the boards plugged into debian (`6_hardware.md`): don't
   flash them by hand while it may be running a job.
