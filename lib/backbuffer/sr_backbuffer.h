@@ -859,78 +859,6 @@ static inline sr_pixel_t sr_pack_pixel_fixed_blend_premult_alpha(sr_fixed_t r_a,
 }
 
 /**
- *  How many bits of coverage an antialiased pixel has.
- */
-#define SR_ANTIALIASED_PIXEL_INTENSITY_BITS 3
-
-/**
- *  How many coverage levels an antialiased pixel has, from none to full.
- */
-#define SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS ((1 << SR_ANTIALIASED_PIXEL_INTENSITY_BITS) + 1)
-
-/**
- *  A colour prepared for antialiased drawing with sr_draw_aa_line(): its channels times each
- *  level of coverage, worked out once by sr_aa_pixel_initialize().
- */
-typedef struct
-{
-    sr_pixel_t color;                                           ///< The colour.
-    sr_fixed_t r_a[SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS];      ///< Red times each level's coverage.
-    sr_fixed_t g_a[SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS];      ///< Green times each level's coverage.
-    sr_fixed_t b_a[SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS];      ///< Blue times each level's coverage.
-    sr_fixed_t inv_a[SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS];    ///< 1 - each level's coverage, from 256 to 0.
-} sr_aa_pixel_t;
-
-/**
- *  Prepares a colour for antialiased drawing.
- *  @param aa_color the prepared colour to fill in.
- *  @param color    the colour.
- */
-static inline void sr_aa_pixel_initialize(sr_aa_pixel_t* aa_color, sr_pixel_t color)
-{
-    assert(aa_color != NULL);
-    sr_fixed_t r, g, b;
-    sr_unpack_pixel_fixed(color, &r, &g, &b);
-    aa_color->color = color;
-    aa_color->r_a[0] = 0;
-    aa_color->g_a[0] = 0;
-    aa_color->b_a[0] = 0;
-    // Level 0 is no coverage: 256 (not 255) so the blend leaves the pixel untouched.
-    aa_color->inv_a[0] = SR_INT32_TO_FIXED(256);
-    for (uint32_t i = 1; i < SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS - 1; ++i)
-    {
-        sr_fixed_t a = (i * (1 << 8)) >> SR_ANTIALIASED_PIXEL_INTENSITY_BITS;
-        aa_color->r_a[i] = ((r + (1 << 8) - 1) >> 8) * a;
-        aa_color->g_a[i] = ((g + (1 << 8) - 1) >> 8) * a;
-        aa_color->b_a[i] = ((b + (1 << 8) - 1) >> 8) * a;
-        aa_color->inv_a[i] = SR_INT32_TO_FIXED(256 - a);
-    }
-    aa_color->r_a[SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS - 1] = r;
-    aa_color->g_a[SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS - 1] = g;
-    aa_color->b_a[SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS - 1] = b;
-    aa_color->inv_a[SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS - 1] = 0;
-}
-
-/**
- *  Blends a prepared colour over a pixel at a level of coverage.
- *  @param aa_color the prepared colour.
- *  @param level    the coverage, from 0 for none to SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS - 1
- *                  for full.
- *  @param src      the pixel to blend over.
- *  @return the blended pixel.
- */
-static inline sr_pixel_t sr_pack_aa_pixel_blend(const sr_aa_pixel_t* aa_color, uint32_t level, sr_pixel_t src)
-{
-    assert(aa_color != NULL);
-    assert(level < SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS);
-    sr_fixed_t r_a = aa_color->r_a[level];
-    sr_fixed_t g_a = aa_color->g_a[level];
-    sr_fixed_t b_a = aa_color->b_a[level];
-    sr_fixed_t inv_a = aa_color->inv_a[level];
-    return sr_pack_pixel_fixed_blend_premult_alpha(r_a, g_a, b_a, inv_a, src);
-}
-
-/**
  *  Black as a packed pixel.
  */
 #define SR_PIXEL_BLACK sr_pixel(0xff000000)
@@ -1348,16 +1276,16 @@ void sr_draw_line(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int
 
 /**
  *  Draws an antialiased line from (x0, y0) to (x1, y1): each pixel is blended with the colour
- *  by how much of it the line covers.
+ *  by how much of it the line covers, in 32 steps. The end points are drawn solid.
  *  @param backbuffer   the backbuffer.
  *  @param checked      the clip mask: SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect().
  *  @param x0           the start's column.
  *  @param y0           the start's row.
  *  @param x1           the end's column.
  *  @param y1           the end's row.
- *  @param aa_color     the colour, prepared by sr_aa_pixel_initialize().
+ *  @param color        the colour.
  */
-void sr_draw_aa_line(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, const sr_aa_pixel_t* aa_color);
+void sr_draw_aa_line(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, sr_pixel_t color);
 
 /**
  *  Draws a horizontal line, from column x0 to column x1, both included, in either order.
@@ -3339,11 +3267,9 @@ sr_backbuffer_t* sr_pixmap_create(uint16_t w, uint16_t h, uint8_t* pixmap_data, 
 
 #define SR_RECORD_ALIGNMENT 8
 #define SR_RECORD_ALIGN(n) (((uint32_t)(n) + (SR_RECORD_ALIGNMENT - 1)) & ~(uint32_t)(SR_RECORD_ALIGNMENT - 1))
-#define SR_RECORD_NONE UINT32_MAX
 
 typedef enum
 {
-    sr_record_type_data,                     // Not a call: data that calls refer to, filed under no band.
     sr_record_type_clear,
     sr_record_type_pixel,
     sr_record_type_line,
@@ -3399,12 +3325,6 @@ typedef struct
     int16_t v[8];
     sr_pixel_t color;
 } sr_record_shape_t;
-
-typedef struct
-{
-    int16_t v[4];
-    uint32_t aa_color;                  // The offset of its sr_aa_pixel_t (in an sr_record_type_data).
-} sr_record_aa_line_t;
 
 typedef struct
 {
@@ -3501,7 +3421,6 @@ struct sr_recorder_t
     uint16_t band_count;
     uint16_t band_capacity;             // How many bands has room for (sr_display_resize keeps them).
     uint16_t band_rows;
-    uint32_t aa_color;                  // The offset of the last sr_aa_pixel_t copied, or SR_RECORD_NONE.
     bool overflowed;                    // Whether a call didn't fit.
     sr_allocator_t allocator;
 };
@@ -3673,41 +3592,6 @@ static void sr_record_poly(sr_backbuffer_t* backbuffer, sr_record_type_t type, u
     poly->count = count;
     poly->color = color;
     memcpy(p + SR_RECORD_ALIGN(sizeof(sr_record_poly_t)), coords, sizeof(int16_t) * count);
-}
-
-static void sr_record_aa_line(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, const sr_aa_pixel_t* aa_color)
-{
-    sr_recorder_t* recorder = backbuffer->display->recorder;
-    assert(aa_color != NULL);
-    // Lines of the same colour share a copy of it: the last one copied.
-    if (recorder->aa_color == SR_RECORD_NONE || memcmp(recorder->data + recorder->aa_color, aa_color, sizeof(sr_aa_pixel_t)) != 0)
-    {
-        const uint32_t bytes = SR_RECORD_HEADER_SIZE + SR_RECORD_ALIGN(sizeof(sr_aa_pixel_t));
-        if (recorder->capacity - recorder->size < bytes && !sr_recorder_grow(recorder, bytes))
-        {
-            recorder->overflowed = true;
-            return;
-        }
-        sr_record_t* data = (sr_record_t*)(recorder->data + recorder->size);
-        memset(data, 0, sizeof(sr_record_t));
-        data->size = bytes;
-        data->type = (uint8_t)sr_record_type_data;
-        memcpy((uint8_t*)data + SR_RECORD_HEADER_SIZE, aa_color, sizeof(sr_aa_pixel_t));
-        recorder->aa_color = recorder->size + SR_RECORD_HEADER_SIZE;
-        recorder->size += bytes;
-    }
-    // Antialiased lines draw a pixel either side of the line.
-    const int32_t left = (x0 < x1 ? x0 : x1) - 1;
-    const int32_t right = (x0 < x1 ? x1 : x0) + 1;
-    const int32_t top = (y0 < y1 ? y0 : y1) - 1;
-    const int32_t bottom = (y0 < y1 ? y1 : y0) + 1;
-    sr_record_aa_line_t* line = (sr_record_aa_line_t*)sr_record_call(backbuffer, sr_record_type_aa_line, checked, left, top, right, bottom, sizeof(sr_record_aa_line_t));
-    if (line == NULL) { return; }
-    line->v[0] = x0;
-    line->v[1] = y0;
-    line->v[2] = x1;
-    line->v[3] = y1;
-    line->aa_color = recorder->aa_color;
 }
 
 static void sr_record_multi_color(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, int16_t w, int16_t h, sr_pixel_argb_t tl, sr_pixel_argb_t tr, sr_pixel_argb_t bl, sr_pixel_argb_t br)
@@ -4042,7 +3926,6 @@ static sr_recorder_t* sr_recorder_create(uint16_t h, uint16_t band_rows, sr_allo
     recorder->band_count = band_count;
     recorder->band_capacity = band_count;
     recorder->band_rows = band_rows;
-    recorder->aa_color = SR_RECORD_NONE;
     recorder->overflowed = false;
     recorder->allocator = allocator;
     return recorder;
@@ -4054,7 +3937,6 @@ static void sr_recorder_reset(sr_recorder_t* recorder)
     assert(recorder != NULL);
     recorder->size = 0;
     for (uint32_t band = 0; band < recorder->band_count; ++band) { recorder->bands[band].count = 0; }
-    recorder->aa_color = SR_RECORD_NONE;
     recorder->overflowed = false;
 }
 
@@ -4646,12 +4528,59 @@ static void sr_draw_line_noclip(sr_backbuffer_t* backbuffer, uint16_t checked, i
     sr_draw_line_steps(backbuffer, false, x0, y0, x1, y1, color);
 }
 
+// How much of a pixel a shape covers, from 0 for none to SR_COVERAGE_FULL for all of it.
+#define SR_COVERAGE_BITS 5
+#define SR_COVERAGE_FULL (1 << SR_COVERAGE_BITS)
+
+// The channels of a colour in sr_coverage_spread's layout: on 565, green moved up 16 bits,
+// clear of red and blue, with room above each channel for its product with a coverage.
+#if defined(SR_PIXEL_XRGB8888)
+#define SR_COVERAGE_MASK_RB ((uint32_t)sr_pixel_mask_r | (uint32_t)sr_pixel_mask_b)
+#define SR_COVERAGE_MASK_G ((uint32_t)sr_pixel_mask_g)
+#else
+#define SR_COVERAGE_MASK ((uint32_t)sr_pixel_mask_g << 16 | (uint32_t)sr_pixel_mask_r | (uint32_t)sr_pixel_mask_b)
+#endif
+
+// A colour laid out for sr_blend_coverage, worked out once for many pixels: on 565, in channel
+// order with green moved up 16 bits, so that one multiply blends all three channels.
+static SR_ALWAYS_INLINE uint32_t sr_coverage_spread(sr_pixel_t color)
+{
+#if defined(SR_PIXEL_XRGB8888)
+    return (uint32_t)color;
+#else
+    const uint32_t c = (uint32_t)SR_PIXEL_FIX_BYTE_ORDER(color);
+    return (c | (c << 16)) & SR_COVERAGE_MASK;
+#endif
+}
+
+// A colour from sr_coverage_spread blended over a pixel by coverage, from 0, which keeps the
+// pixel, to SR_COVERAGE_FULL, which replaces it. Each channel becomes
+// (color * coverage + pixel * (SR_COVERAGE_FULL - coverage)) >> SR_COVERAGE_BITS, worked out as
+// pixel + (color - pixel) * coverage >> SR_COVERAGE_BITS on the channels side by side: a negative
+// difference borrows from the spare bits above its channel, and the mask clears them again
+// (checked against the per-channel sum for every pair of channel values and coverage).
+static SR_ALWAYS_INLINE sr_pixel_t sr_blend_coverage(uint32_t color, sr_pixel_t pixel, uint32_t coverage)
+{
+    assert(coverage <= SR_COVERAGE_FULL);
+#if defined(SR_PIXEL_XRGB8888)
+    const uint32_t p_rb = (uint32_t)pixel & SR_COVERAGE_MASK_RB;
+    const uint32_t p_g = (uint32_t)pixel & SR_COVERAGE_MASK_G;
+    const uint32_t rb = ((((color & SR_COVERAGE_MASK_RB) - p_rb) * coverage >> SR_COVERAGE_BITS) + p_rb) & SR_COVERAGE_MASK_RB;
+    const uint32_t g = ((((color & SR_COVERAGE_MASK_G) - p_g) * coverage >> SR_COVERAGE_BITS) + p_g) & SR_COVERAGE_MASK_G;
+    return (sr_pixel_t)(rb | g);
+#else
+    const uint32_t p = (uint32_t)SR_PIXEL_FIX_BYTE_ORDER(pixel);
+    const uint32_t bg = (p | (p << 16)) & SR_COVERAGE_MASK;
+    const uint32_t c = (((color - bg) * coverage >> SR_COVERAGE_BITS) + bg) & SR_COVERAGE_MASK;
+    return SR_PIXEL_FIX_BYTE_ORDER((sr_pixel_t)(c | (c >> 16)));
+#endif
+}
+
 // Draw an antialiased line that is not horizontal, vertical or diagonal; with clip set,
 // only the part of it that is inside the scissor.
-static void sr_draw_aa_line_steps(sr_backbuffer_t* backbuffer, bool clip, int32_t x0, int32_t y0, int32_t x1, int32_t y1, const sr_aa_pixel_t* aa_color)
+static void sr_draw_aa_line_steps(sr_backbuffer_t* backbuffer, bool clip, int32_t x0, int32_t y0, int32_t x1, int32_t y1, sr_pixel_t color)
 {
     assert(backbuffer != NULL);
-    assert(aa_color != NULL);
 
     int32_t dx = (int32_t)x1 - x0;
     int32_t dy = (int32_t)y1 - y0;
@@ -4711,13 +4640,15 @@ static void sr_draw_aa_line_steps(sr_backbuffer_t* backbuffer, bool clip, int32_
     uint8_t* base = backbuffer->buffer;
     int32_t band_first_row = backbuffer->band_first_row;
 
+    const uint32_t spread = sr_coverage_spread(color);
+
     int32_t k = k0;
     if (k == 0)
     {
         // The start point is drawn solid.
         if (minor0 >= minor_lo && minor0 <= minor_hi)
         {
-            *(sr_pixel_t*)(base + (int32_t)backbuffer->pitch * (y0 - band_first_row) + (int32_t)sizeof(sr_pixel_t) * x0) = aa_color->color;
+            *(sr_pixel_t*)(base + (int32_t)backbuffer->pitch * (y0 - band_first_row) + (int32_t)sizeof(sr_pixel_t) * x0) = color;
         }
         if (++k > k1) { return; }
     }
@@ -4743,13 +4674,13 @@ static void sr_draw_aa_line_steps(sr_backbuffer_t* backbuffer, bool clip, int32_
         for (int32_t count = k1 - k; ; --count)
         {
             assert(error >= 0 && error < SR_FIXED_1);
-            uint32_t e1 = ((uint32_t)error * SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS) >> SR_FIXED_SHIFT;
-            uint32_t e0 = SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS - 1 - e1;
-            *(sr_pixel_t*)buffer = sr_pack_aa_pixel_blend(aa_color, e0, *(sr_pixel_t*)buffer);
+            uint32_t e1 = (uint32_t)error >> (SR_FIXED_SHIFT - SR_COVERAGE_BITS);
+            uint32_t e0 = SR_COVERAGE_FULL - e1;
+            *(sr_pixel_t*)buffer = sr_blend_coverage(spread, *(sr_pixel_t*)buffer, e0);
             if (e1 != 0 && minor + s_minor != minor_out)
             {
                 sr_pixel_t* p = (sr_pixel_t*)(buffer + minor_step);
-                *p = sr_pack_aa_pixel_blend(aa_color, e1, *p);
+                *p = sr_blend_coverage(spread, *p, e1);
             }
 
             if (count == 0) { break; }
@@ -4770,20 +4701,20 @@ static void sr_draw_aa_line_steps(sr_backbuffer_t* backbuffer, bool clip, int32_
     {
         // The pixel and its neighbour share the color by how far the line is between
         // them. Either is skipped when it is outside the scissor (or, for the neighbour,
-        // at intensity level 0).
+        // at no coverage).
         assert(error >= 0 && error < SR_FIXED_1);
-        uint32_t e1 = ((uint32_t)error * SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS) >> SR_FIXED_SHIFT;
-        uint32_t e0 = SR_ANTIALIASED_PIXEL_INTENSITY_LEVELS - 1 - e1;
+        uint32_t e1 = (uint32_t)error >> (SR_FIXED_SHIFT - SR_COVERAGE_BITS);
+        uint32_t e0 = SR_COVERAGE_FULL - e1;
         if (minor >= minor_lo && minor <= minor_hi)
         {
             sr_pixel_t* p = (sr_pixel_t*)(base + offset);
-            *p = sr_pack_aa_pixel_blend(aa_color, e0, *p);
+            *p = sr_blend_coverage(spread, *p, e0);
         }
         int32_t neighbour = minor + s_minor;
         if (e1 != 0 && neighbour >= minor_lo && neighbour <= minor_hi)
         {
             sr_pixel_t* p = (sr_pixel_t*)(base + offset + minor_step);
-            *p = sr_pack_aa_pixel_blend(aa_color, e1, *p);
+            *p = sr_blend_coverage(spread, *p, e1);
         }
 
         if (k == k1) { break; }
@@ -4844,17 +4775,10 @@ void sr_draw_line(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int
     sr_draw_line_clip(backbuffer, checked, x0, y0, x1, y1, color);
 }
 
-void sr_draw_aa_line(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, const sr_aa_pixel_t* aa_color)
+// sr_draw_aa_line, clipped and drawn (see sr_draw_pixel_clip).
+static void sr_draw_aa_line_clip(sr_backbuffer_t* backbuffer, uint16_t checked, int32_t x0, int32_t y0, int32_t x1, int32_t y1, sr_pixel_t color)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
-    assert(aa_color != NULL);
-
-    sr_backbuffer_drawing(backbuffer);
-    if (sr_backbuffer_is_recording(backbuffer))
-    {
-        sr_record_aa_line(backbuffer, checked, x0, y0, x1, y1, aa_color);
-        return;
-    }
 
     int32_t dx = (int32_t)x1 - x0; if (dx < 0) { dx = -dx; }
     int32_t dy = (int32_t)y1 - y0; if (dy < 0) { dy = -dy; }
@@ -4862,7 +4786,7 @@ void sr_draw_aa_line(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, 
     if (dx == 0 || dy == 0 || dx == dy)
     {
         // Horizontal, vertical and diagonal lines have no partially covered pixels.
-        sr_draw_line_clip(backbuffer, checked, x0, y0, x1, y1, aa_color->color);
+        sr_draw_line_clip(backbuffer, checked, x0, y0, x1, y1, color);
         return;
     }
 
@@ -4881,8 +4805,7 @@ void sr_draw_aa_line(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, 
             // can shift the visible pixels slightly, but keeps the line where it belongs.
             int32_t clipped[4] = { x0, y0, x1, y1 };
             if (sr_scissor_clip_line(backbuffer, checked, &clipped[0], &clipped[1], &clipped[2], &clipped[3])) { return; }
-            // Within the scissor now, so they fit the coordinates' 16 bits.
-            sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_ALL, (int16_t)clipped[0], (int16_t)clipped[1], (int16_t)clipped[2], (int16_t)clipped[3], aa_color);
+            sr_draw_aa_line_clip(backbuffer, SR_CLIP_CHECKED_ALL, clipped[0], clipped[1], clipped[2], clipped[3], color);
             return;
         }
     }
@@ -4894,7 +4817,24 @@ void sr_draw_aa_line(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, 
         assert(y1 >= backbuffer->scissor_y0 && y1 <= backbuffer->scissor_y1);
     }
 
-    sr_draw_aa_line_steps(backbuffer, clip, x0, y0, x1, y1, aa_color);
+    sr_draw_aa_line_steps(backbuffer, clip, x0, y0, x1, y1, color);
+}
+
+void sr_draw_aa_line(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, sr_pixel_t color)
+{
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+
+    sr_backbuffer_drawing(backbuffer);
+    if (sr_backbuffer_is_recording(backbuffer))
+    {
+        // Antialiased lines draw a pixel either side of the line.
+        const int16_t v[4] = { x0, y0, x1, y1 };
+        sr_record_shape(backbuffer, sr_record_type_aa_line, checked, (x0 < x1 ? x0 : x1) - 1, (y0 < y1 ? y0 : y1) - 1,
+                        (x0 < x1 ? x1 : x0) + 1, (y0 < y1 ? y1 : y0) + 1, color, 4, v);
+        return;
+    }
+
+    sr_draw_aa_line_clip(backbuffer, checked, x0, y0, x1, y1, color);
 }
 
 void sr_draw_rect(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, int16_t w, int16_t h, sr_pixel_t color)
@@ -7949,10 +7889,6 @@ static void sr_record_play(sr_backbuffer_t* target, const sr_recorder_t* recorde
 
     switch ((sr_record_type_t)call->type)
     {
-        case sr_record_type_data:
-            // Not a call: sr_recording_replay skips data records, and bands never list them.
-            assert(false);
-            break;
         case sr_record_type_clear:
         {
             const sr_record_shape_t* shape = (const sr_record_shape_t*)p;
@@ -7973,14 +7909,8 @@ static void sr_record_play(sr_backbuffer_t* target, const sr_recorder_t* recorde
         case sr_record_type_triangle: { SR_RECORD_SHAPE; sr_draw_triangle(target, checked, v[0], v[1], v[2], v[3], v[4], v[5], shape->color); break; }
         case sr_record_type_fill_triangle: { SR_RECORD_SHAPE; sr_fill_triangle(target, checked, v[0], v[1], v[2], v[3], v[4], v[5], shape->color); break; }
         case sr_record_type_curve: { SR_RECORD_SHAPE; sr_draw_curve(target, checked, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], shape->color); break; }
+        case sr_record_type_aa_line: { SR_RECORD_SHAPE; sr_draw_aa_line_clip(target, checked, v[0], v[1], v[2], v[3], shape->color); break; }
 #undef SR_RECORD_SHAPE
-        case sr_record_type_aa_line:
-        {
-            const sr_record_aa_line_t* line = (const sr_record_aa_line_t*)p;
-            const sr_aa_pixel_t* aa_color = (const sr_aa_pixel_t*)(recorder->data + line->aa_color);
-            sr_draw_aa_line(target, checked, line->v[0], line->v[1], line->v[2], line->v[3], aa_color);
-            break;
-        }
         case sr_record_type_fill_rect_multi_color:
         {
             const sr_record_multi_color_t* rect = (const sr_record_multi_color_t*)p;
@@ -8093,7 +8023,6 @@ static void sr_recording_replay(sr_backbuffer_t* recording, sr_backbuffer_t* tar
     {
         const sr_record_t* call = (const sr_record_t*)(recorder->data + (calls != NULL ? calls[i] : offset));
         offset += call->size;
-        if (call->type == sr_record_type_data) { continue; }
         if (scissor == NULL || call->scissor_x0 != scissor->scissor_x0 || call->scissor_y0 != scissor->scissor_y0 ||
             call->scissor_x1 != scissor->scissor_x1 || call->scissor_y1 != scissor->scissor_y1)
         {
@@ -8386,26 +8315,14 @@ static inline void sr_hash_words(uint32_t* hash, const uint32_t* words, uint32_t
 
 // A hash of the calls filed under a band, and how many there are. Two frames whose calls for a
 // band hash the same draw the same pixels in it, but for what the calls reach through a pointer
-// (see sr_display_create). An offset into the recording (an aa_line's colour) is hashed as what
-// it points to, which can be elsewhere in the next frame's. The recording is only read here: its
-// calls are aligned to SR_RECORD_ALIGNMENT and their sizes are whole words.
+// (see sr_display_create). The recording is only read here: its calls are aligned to SR_RECORD_ALIGNMENT and their sizes are whole words.
 static uint64_t sr_recorder_band_hash(const sr_recorder_t* recorder, const sr_recorder_band_t* band)
 {
     uint32_t hash[2] = { 0x811c9dc5u, 0x9e3779b9u };
     for (uint32_t i = 0; i < band->count; ++i)
     {
-        const uint8_t* p = recorder->data + band->calls[i];
-        const sr_record_t* call = (const sr_record_t*)p;
-        if (call->type == (uint8_t)sr_record_type_aa_line)
-        {
-            const sr_record_aa_line_t* line = (const sr_record_aa_line_t*)(p + SR_RECORD_HEADER_SIZE);
-            sr_hash_words(hash, (const uint32_t*)p, (uint32_t)(SR_RECORD_HEADER_SIZE + offsetof(sr_record_aa_line_t, aa_color)) / 4);
-            sr_hash_words(hash, (const uint32_t*)(recorder->data + line->aa_color), (uint32_t)sizeof(sr_aa_pixel_t) / 4);
-        }
-        else
-        {
-            sr_hash_words(hash, (const uint32_t*)p, call->size / 4);
-        }
+        const sr_record_t* call = (const sr_record_t*)(recorder->data + band->calls[i]);
+        sr_hash_words(hash, (const uint32_t*)call, call->size / 4);
     }
     sr_hash_words(hash, &band->count, 1);
     return ((uint64_t)hash[0] << 32) | hash[1];

@@ -36,7 +36,7 @@ for path in (build, objdump):
 CHECKED = re.compile(r'sr_3d_interpolate_scanline_\w+|sr_interpolate_scanline_\w+|'
                      r'sr_(clear|fill_rect|fill_rect_rounded|fill_rect_multi_color|fill_circle|'
                      r'draw_line_horizontal_noclip|draw_line_vertical_noclip|draw_line_noclip|'
-                     r'draw_line_steps|draw_aa_line|blit_pixmap|blit_bitmap_lsb|blit_bitmap_msb|'
+                     r'draw_line_steps|draw_aa_line_clip|blit_pixmap|blit_bitmap_lsb|blit_bitmap_msb|'
                      r'text_draw_run|edge_table_scan|interpolate_dda_pair|attribute_plane_row)')
 # With the object file, section, offset in it and size of each.
 functions = {}

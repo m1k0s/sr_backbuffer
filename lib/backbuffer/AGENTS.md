@@ -20,8 +20,7 @@ What it doesn't make obvious:
   frame.
 - A banded display skips a band whose recorded bytes hash as the last frame's
   (`sr_recorder_band_hash`), so the same call must record the same bytes: write records through
-  `sr_record_call`, which zeroes them, copy structs with `memcpy`, and hash an offset into the
-  recording (as `aa_line`'s colour) as what it points to.
+  `sr_record_call`, which zeroes them, and copy structs with `memcpy`.
 - The recording functions and band pixmaps are internal: only displays use them.
 - The fonts initialise `sr_backbuffer_t` positionally, up to `transparent`: fields after it
   are zero for an ordinary backbuffer, and new ones go there. State only a display's backbuffer

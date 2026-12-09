@@ -232,6 +232,11 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- `sr_draw_aa_line()` takes a plain `sr_pixel_t`: `sr_aa_pixel_t`, `sr_aa_pixel_initialize()`,
+  `sr_pack_aa_pixel_blend()` and `SR_ANTIALIASED_PIXEL_INTENSITY_BITS` and `_LEVELS` go. Its
+  pixels blend in 32 steps of coverage rather than 8, with one multiply a pixel on 565 and two on
+  8888, and a banded display records it as it does any line rather than copying a 148-byte
+  colour. Its partly covered pixels change.
 - `sr_backbuffer_t` holds only what drawing into and from an image needs, and `display`, the
   display whose backbuffer it is or NULL: 40 bytes on the ESP32 rather than 84, 48 on 64-bit
   hosts rather than 144. Its `allocator` and `backbuffer_allocator` go: created backbuffers keep
