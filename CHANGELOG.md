@@ -10,6 +10,13 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- Asset packs, `lib/sr_assets/`: textures, sprite sheets, sprites, materials, meshes and their
+  clips in one file, read in place. `sr_assets_load` checks a pack and makes the library's own
+  structs for it in one allocation; `sr_assets_get(assets, type, id)` finds one by the hash of
+  its name (`sr_assets_hash`), and `sr_assets_unload` frees them. Assets share what they point
+  to, and pixmaps are stored as `SR_PIXEL_RGB565_SWAPPED`, converted at load in other builds.
+  `sr_assets_writer.h` writes packs from the library's structs. The test app's
+  `test_3d_assets` draws the same from its structs and from a pack of them.
 - ESP32 boards turn their panel off after 5 minutes without a button press or a touch
   (`IDLE_SECONDS` in `main_esp32.cpp`, 0 for never), so that an AMOLED panel left on one
   picture doesn't burn in, and the board idles. The app gets `APP_EVENT_SUSPENDED`, as a

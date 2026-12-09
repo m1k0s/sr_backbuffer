@@ -23,7 +23,7 @@ else
     cov=llvm-cov
 fi
 configurations=${*:-$all_configurations}
-headers="$repo/lib/backbuffer/sr_backbuffer.h $repo/lib/sr_3d/sr_3d.h"
+headers="$repo/lib/backbuffer/sr_backbuffer.h $repo/lib/sr_3d/sr_3d.h $repo/lib/sr_assets/sr_assets.h"
 
 echo "building $configurations"
 # clang: on macOS, the /usr/bin shims, which add the SDK.

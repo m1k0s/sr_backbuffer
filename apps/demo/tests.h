@@ -116,6 +116,9 @@ void test_3d_edge_cases(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
 // A hand-built skinned mesh (tests_3d_skinning.c): the column on three bones, swaying with a
 // cube on its top bone, twisting stretched, and blended from one clip into the other.
 void test_3d_skinning(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy);
+// Assets (tests_3d_assets.c): meshes, a clip, materials sharing a texture, and sprites, drawn
+// from their structs, or from_pack from an asset pack written of them, which draws the same.
+void test_3d_assets(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy, bool from_pack);
 // Sprites (tests_3d_sprites.c): a forest of keyed trees on a floor around a cube, an explosion
 // animated by frame and labels at their own size, the camera circling with the angle; and a
 // sprite sheet in 2D over the top left corner. Comes in the same two halves as test_3d_scene,

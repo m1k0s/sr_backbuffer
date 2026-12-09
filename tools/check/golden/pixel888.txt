@@ -36,6 +36,8 @@ frame 3d_sprites 0e0aa09c671795be
 frame 3d_sprites_bands1 0e0aa09c671795be
 frame 3d_sprites_bands3 0e0aa09c671795be
 frame 3d_sprites_bands8 0e0aa09c671795be
+frame 3d_assets e08990af6549bdf3
+frame 3d_assets_pack e08990af6549bdf3
 scissors shapes 811cd1c8f845747e
 scissors bitmap d99122eb8d3109b8
 scissors pixmap 74e35f8fa1d8f370
@@ -74,6 +76,8 @@ scissors 3d_sprites b75588705d5ff669
 scissors 3d_sprites_bands1 b75588705d5ff669
 scissors 3d_sprites_bands3 b75588705d5ff669
 scissors 3d_sprites_bands8 b75588705d5ff669
+scissors 3d_assets 3027dc4411846b2b
+scissors 3d_assets_pack 3027dc4411846b2b
 banded32 shapes 7c721e787fc38f37
 banded32 bitmap 402f39f8fee00f67
 banded32 pixmap aaa993f8e54055bc
@@ -103,6 +107,8 @@ banded32 nuklear_scissor 60d69af1a528aab5
 banded32 3d_teapot_threads f1af018dc0815ce5
 banded32 3d_scene_threads 0e733cabc480d76b
 banded32 3d_sprites 6dce588edd53e2cd
+banded32 3d_assets b5c9dffdd6072ff8
+banded32 3d_assets_pack b5c9dffdd6072ff8
 banded7 shapes e8683c803c76f11c
 banded7 bitmap 4979fdbba2d288e9
 banded7 pixmap ccf86c019b0123a6
@@ -132,6 +138,8 @@ banded7 nuklear_scissor 99d280ef78aac1b5
 banded7 3d_teapot_threads 26aaae8a5e930c62
 banded7 3d_scene_threads 65415c2cbb6942f0
 banded7 3d_sprites 739e0c8058bc593a
+banded7 3d_assets a4a30dc3f564ad15
+banded7 3d_assets_pack a4a30dc3f564ad15
 resized shapes d4c8ac390da9594d
 resized bitmap f7928664f1320725
 resized pixmap f7928664f1320725
@@ -170,6 +178,8 @@ resized 3d_sprites de7f3cd2b975560c
 resized 3d_sprites_bands1 de7f3cd2b975560c
 resized 3d_sprites_bands3 de7f3cd2b975560c
 resized 3d_sprites_bands8 de7f3cd2b975560c
+resized 3d_assets 6f9ab08bc5edde6f
+resized 3d_assets_pack 6f9ab08bc5edde6f
 resized_banded32 shapes ac4c749de6b372f2
 resized_banded32 bitmap 8aa54d32030819d5
 resized_banded32 pixmap 8aa54d32030819d5
@@ -199,4 +209,6 @@ resized_banded32 nuklear_scissor 91af8c62c7778165
 resized_banded32 3d_teapot_threads 7e9e590bb77f9a3c
 resized_banded32 3d_scene_threads ef8e119db319554e
 resized_banded32 3d_sprites 85ee65089daf8859
+resized_banded32 3d_assets 16e5a92b48901006
+resized_banded32 3d_assets_pack 16e5a92b48901006
 nuklear demo 936d84e490568128

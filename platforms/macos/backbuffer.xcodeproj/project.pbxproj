@@ -74,6 +74,14 @@
 			);
 			target = F798493F2B1290F0009123FE /* backbuffer */;
 		};
+		F7C0A600000000000000007F /* Exceptions for "lib/sr_assets" folder in "backbuffer" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				AGENTS.md,
+				CLAUDE.md,
+			);
+			target = F798493F2B1290F0009123FE /* backbuffer */;
+		};
 		F7C0A600000000000000000A /* Exceptions for "apps/content/fonts" folder in "backbuffer" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
@@ -274,6 +282,14 @@
 			path = lib/sr_3d;
 			sourceTree = "<group>";
 		};
+		F7C0A600000000000000007E /* lib/sr_assets */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				F7C0A600000000000000007F /* Exceptions for "lib/sr_assets" folder in "backbuffer" target */,
+			);
+			path = lib/sr_assets;
+			sourceTree = "<group>";
+		};
 		F7C0A6000000000000000009 /* apps/content/fonts */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
@@ -414,6 +430,7 @@
 				F7C0A6000000000000000003 /* lib/backbuffer */,
 				F7C0A6000000000000000005 /* lib/nuklear */,
 				F7C0A6000000000000000007 /* lib/sr_3d */,
+				F7C0A600000000000000007E /* lib/sr_assets */,
 				F7C0A6000000000000000009 /* apps/content/fonts */,
 				F7C0A600000000000000000B /* platforms/common */,
 				F7C0A600000000000000000D /* platforms/desktop */,
@@ -486,6 +503,7 @@
 				F7C0A6000000000000000003 /* lib/backbuffer */,
 				F7C0A6000000000000000005 /* lib/nuklear */,
 				F7C0A6000000000000000007 /* lib/sr_3d */,
+				F7C0A600000000000000007E /* lib/sr_assets */,
 				F7C0A6000000000000000009 /* apps/content/fonts */,
 				F7C0A600000000000000000B /* platforms/common */,
 				F7C0A600000000000000000D /* platforms/desktop */,
@@ -974,6 +992,7 @@
 					"$(PROJECT_DIR)/../common",
 					"$(PROJECT_DIR)/../../lib/backbuffer",
 					"$(PROJECT_DIR)/../../lib/sr_3d",
+					"$(PROJECT_DIR)/../../lib/sr_assets",
 					"$(PROJECT_DIR)/../../apps/content/fonts",
 					"$(PROJECT_DIR)/../../apps/content/meshes",
 					"$(PROJECT_DIR)/../desktop",
@@ -1059,6 +1078,7 @@
 					"$(PROJECT_DIR)/../common",
 					"$(PROJECT_DIR)/../../lib/backbuffer",
 					"$(PROJECT_DIR)/../../lib/sr_3d",
+					"$(PROJECT_DIR)/../../lib/sr_assets",
 					"$(PROJECT_DIR)/../../apps/content/fonts",
 					"$(PROJECT_DIR)/../../apps/content/meshes",
 					"$(PROJECT_DIR)/../desktop",

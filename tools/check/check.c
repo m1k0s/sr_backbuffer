@@ -169,6 +169,8 @@ static void draw_3d_sprites(const frame_t* f) { test_3d_sprites(f->bb, f->s, f->
 static void draw_3d_sprites_bands1(const frame_t* f) { draw_3d_sprites_bands(f, 1); }
 static void draw_3d_sprites_bands3(const frame_t* f) { draw_3d_sprites_bands(f, 3); }
 static void draw_3d_sprites_bands8(const frame_t* f) { draw_3d_sprites_bands(f, 8); }
+static void draw_3d_assets(const frame_t* f) { test_3d_assets(f->bb, f->s, f->c, f->ox, f->oy, false); }
+static void draw_3d_assets_pack(const frame_t* f) { test_3d_assets(f->bb, f->s, f->c, f->ox, f->oy, true); }
 
 static const scene_t scene_list[] =
 {
@@ -213,6 +215,9 @@ static const scene_t scene_list[] =
     { "3d_sprites_bands1", draw_3d_sprites_bands1, true, "3d_sprites" },
     { "3d_sprites_bands3", draw_3d_sprites_bands3, true, "3d_sprites_bands1" },
     { "3d_sprites_bands8", draw_3d_sprites_bands8, true, "3d_sprites_bands1" },
+    // Assets from an asset pack draw as the structs it was written from do.
+    { "3d_assets", draw_3d_assets, false, NULL },
+    { "3d_assets_pack", draw_3d_assets_pack, false, "3d_assets" },
 };
 enum { SCENE_COUNT = sizeof(scene_list) / sizeof(*scene_list) };
 

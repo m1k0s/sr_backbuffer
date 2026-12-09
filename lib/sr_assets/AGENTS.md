@@ -1,0 +1,16 @@
+# lib/sr_assets
+
+`sr_assets.h` loads asset packs; `sr_assets_writer.h` writes them. The format is the
+`sr_assets_file_*_t` structs (`TODO_asset_packs.md` has the design while it is being built).
+
+- Packs written are read by older and newer builds: a type is only ever added to
+  `sr_assets_type_t`, a field only at a record's end (the section's `record_size` covers it).
+  Anything else raises `SR_ASSETS_FORMAT_VERSION`. The record sizes are checked at compile time.
+- A pack is untrusted input: whatever the draw calls follow (array extents, strip and colour
+  indices, bones, references between records) is checked at load, which returns NULL rather
+  than asserting. A new field the draw calls read gets a check.
+- Pixmaps are `SR_PIXEL_RGB565_SWAPPED` in the pack, read in place in builds of it; others
+  convert at load (`sr_assets_pixel`), and the writer converts back (`sr_assets_writer_565`).
+  The two must round-trip exactly for 565-exact colours: `check.c`'s `3d_assets_pack` must
+  match `3d_assets` in `pixel888` too.
+- `MeshExporter.cs` writes the same format: change it with the structs.
