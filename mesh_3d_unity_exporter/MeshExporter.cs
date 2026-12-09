@@ -1272,14 +1272,40 @@ namespace Editor
 			return objectName.ToLower().Replace(" ", "_").Replace("-", "_");
 		}
 
-		// The meshes of the checkout the exporter was synced from (File > Export > Sync Exporter
-		// From..., sync/ExporterSync.cs), so a worktree's exporter exports into the same
-		// worktree, or "" if there's none.
-		private static string SyncedMeshesFolder()
+		// The mesh folders of the checkout the exporter was synced from (File > Export > Sync
+		// Exporter From..., sync/ExporterSync.cs), so a worktree's exporter exports into the same
+		// worktree: apps/content/meshes first, for meshes two or more apps share, then each app's
+		// meshes/, for its own. Empty if there's no checkout.
+		private static List<string> SyncedMeshFolders()
 		{
+			var folders = new List<string>();
 			var source = EditorPrefs.GetString("ExporterSync.Source", "");
-			var folder = source.Length > 0 ? Path.Combine(source, "apps", "content", "meshes") : "";
-			return Directory.Exists(folder) ? folder : "";
+			var apps = source.Length > 0 ? Path.Combine(source, "apps") : "";
+			if (!Directory.Exists(apps)) return folders;
+			var shared = Path.Combine(apps, "content", "meshes");
+			if (Directory.Exists(shared)) { folders.Add(shared); }
+			var owned = new List<string>();
+			foreach (var app in Directory.GetDirectories(apps))
+			{
+				var folder = Path.Combine(app, "meshes");
+				if (folder != shared && Directory.Exists(folder)) { owned.Add(folder); }
+			}
+			owned.Sort(System.StringComparer.Ordinal);
+			folders.AddRange(owned);
+			return folders;
+		}
+
+		// Where a mesh's export goes in the synced checkout: the folder that holds its header, so
+		// that a re-export replaces it where its owner keeps it, else apps/content/meshes. "" if
+		// there's no checkout.
+		private static string SyncedMeshFolder(string meshName)
+		{
+			var folders = SyncedMeshFolders();
+			foreach (var folder in folders)
+			{
+				if (File.Exists(Path.Combine(folder, meshName + ".h"))) return folder;
+			}
+			return folders.Count > 0 ? folders[0] : "";
 		}
 
 		[MenuItem ("File/Export/Export Mesh")]
@@ -1292,7 +1318,7 @@ namespace Editor
 			}
 
 			var meshName = MeshFileName(Selection.gameObjects[0].name);
-			var fileName = EditorUtility.SaveFilePanel("Export .h file", SyncedMeshesFolder(), meshName, "h");
+			var fileName = EditorUtility.SaveFilePanel("Export .h file", SyncedMeshFolder(meshName), meshName, "h");
 			if (string.IsNullOrEmpty(fileName)) return;
 			try
 			{
@@ -1323,7 +1349,7 @@ namespace Editor
 		static bool ExportSelectedAssetsValidate() => SelectedMeshAssets().Count > 0;
 
 		// Exports every prefab and model selected in the Project window into one folder, each to
-		// <its name>.h (MeshFileName). Each is exported as Export Mesh exports it placed in a
+		// <its name>.h (MeshFileName), but one the checkout has to its own folder. Each is exported as Export Mesh exports it placed in a
 		// scene: an instance at the origin, keeping the root's rotation and scale, made in a
 		// preview scene so that the open scenes don't change.
 		[MenuItem ("Assets/Export Meshes...", false, 30)]
@@ -1332,31 +1358,42 @@ namespace Editor
 			var assets = SelectedMeshAssets();
 			if (assets.Count == 0) return;
 
+			var meshFolders = SyncedMeshFolders();
 			var start = EditorPrefs.GetString(BatchFolderPref, "");
-			if (!Directory.Exists(start)) { start = SyncedMeshesFolder(); }
+			if (!Directory.Exists(start)) { start = meshFolders.Count > 0 ? meshFolders[0] : ""; }
 			var folder = EditorUtility.OpenFolderPanel($"Export {assets.Count} meshes into", start, "");
 			if (string.IsNullOrEmpty(folder)) return;
 			EditorPrefs.SetString(BatchFolderPref, folder);
 
+			// Into one of the checkout's mesh folders, a mesh the checkout already has replaces its
+			// header in the folder that holds it, its owner's; only new meshes go into the folder
+			// chosen.
+			var intoCheckout = meshFolders.Exists(f => Path.GetFullPath(f) == Path.GetFullPath(folder));
 			var fileNames = new List<string>();
 			var existing = new List<string>();
 			var seen = new HashSet<string>();
 			foreach (var asset in assets)
 			{
-				var fileName = Path.Combine(folder, MeshFileName(asset.name) + ".h");
+				var meshName = MeshFileName(asset.name);
+				var fileName = Path.Combine(intoCheckout ? SyncedMeshFolder(meshName) : folder, meshName + ".h");
+				if (intoCheckout && !File.Exists(fileName)) { fileName = Path.Combine(folder, meshName + ".h"); }
 				if (!seen.Add(fileName))
 				{
 					EditorUtility.DisplayDialog("Export Meshes", $"Two selected assets export to {Path.GetFileName(fileName)}: rename one.", "OK");
 					return;
 				}
 				fileNames.Add(fileName);
-				if (File.Exists(fileName)) { existing.Add(Path.GetFileName(fileName)); }
+				if (File.Exists(fileName))
+				{
+					var where = Path.GetDirectoryName(fileName) == folder ? "" : $"  ({Path.GetDirectoryName(fileName)})";
+					existing.Add(Path.GetFileName(fileName) + where);
+				}
 			}
 			if (existing.Count > 0)
 			{
 				var list = string.Join("\n", existing.GetRange(0, Mathf.Min(existing.Count, 20)));
 				if (existing.Count > 20) { list += $"\n... and {existing.Count - 20} more"; }
-				if (!EditorUtility.DisplayDialog("Export Meshes", $"Replace {existing.Count} files in {folder}? Hand edits in them are lost.\n\n{list}", "Replace", "Cancel")) return;
+				if (!EditorUtility.DisplayDialog("Export Meshes", $"Replace {existing.Count} files in {folder}, or the folder named? Hand edits in them are lost.\n\n{list}", "Replace", "Cancel")) return;
 			}
 
 			var scene = EditorSceneManager.NewPreviewScene();

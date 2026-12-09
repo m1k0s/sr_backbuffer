@@ -25,9 +25,9 @@ same shared code behind a thin platform layer:
 - `lib/nuklear/`: the Nuklear renderer. Notes: `lib/nuklear/AGENTS.md`.
 - `lib/sr_3d/`: `sr_3d.h`, the 3D pipeline; it depends on `sr_backbuffer.h` alone. Notes:
   `lib/sr_3d/AGENTS.md`.
-- `apps/content/`: generated content the apps share. `fonts/` (`tools/fonts/make_fonts.py`) and
-  `meshes/`, single headers included by bare name: an app defines the `*_IMPLEMENTATION`s it
-  uses in one file.
+- `apps/content/`: generated fonts (`tools/fonts/make_fonts.py`) and meshes shared by apps; an
+  app's own meshes are in its `meshes/`. Single headers by bare name: an app defines the
+  `*_IMPLEMENTATION`s it uses in one file.
 - `apps/demo/`: the test app every platform builds: `app.c`, the scenes (`tests*.c`), the perf
   suite (`tests_perf.c`). Notes: `apps/demo/AGENTS.md`.
 - `apps/hello_2d_world/`, `hello_3d_world/`, `orbit_camera/`, `animation_viewer/`,
@@ -38,24 +38,24 @@ same shared code behind a thin platform layer:
   (`platforms/<name>/AGENTS.md`). `platforms/posix/` has the clock and thread pool macOS, Linux
   and the check driver share; `platforms/desktop/` what the three desktops share
   (`platform_desktop.h`): a new desktop starts from it; logic two desktops share goes in it.
-- `platformio.ini`: every ESP32 env (see `platforms/esp32/AGENTS.md`).
+- `platformio.ini`: every ESP32 env (`platforms/esp32/AGENTS.md`).
 - `docs/`: the README's images.
-- `tools/check/`: `check.c` hashes frames of every scene and the Nuklear demo;
+- `tools/check/`: `check.c` hashes every scene's frames and the Nuklear demo's;
   `regression.sh` (`.bat` on Windows) compares them with `golden/` in each of
   `configurations.txt`; `coverage.sh` measures what they and the perf suite
   run; `codegen.py` checks the ESP32 build's pixel loops against `codegen.txt`.
-- `tools/board.py`: builds, flashes and reads an ESP32 board.
+- `tools/board.py`: builds, flashes and reads a board.
 - `tools/loc.py`: lines of code, and Claude's share.
 - `tools/retro.py`: digests of agent sessions, which hooks in `.claude/` log, for `/retro`.
 - `tools/precommit.sh`: the check before a commit; `tools/verify.sh` (`.bat`): CI's, locally.
 - `tools/ci/`, `tools/ci.py`, `tools/land.py`, `tools/issues.py`: the maintainer's (see the end).
-- `tools/icons/make_icons.py`: makes the Linux and Windows icons from the Mac's; rerun it when
-  that changes.
-- `mesh_3d_unity_exporter/`: the Unity scripts that generated the meshes, and a Unity menu
-  syncing them from a worktree.
+- `tools/icons/make_icons.py`: the Linux and Windows icons, from the Mac's; rerun it when that
+  changes.
+- `mesh_3d_unity_exporter/`: the Unity scripts that export the meshes, and a menu syncing
+  them from a worktree.
 - `external/Nuklear-4.13.4`: vendored, with deliberate local edits (`nuklear.h`,
   `demo/common/canvas.c`, `overview.c`, `style_configurator.c`, `calculator.c`); `demo/demo.c`
-  is ours. Keep edits small, and carry them over when upgrading (diff against the upstream tag).
+  is ours. Keep edits small; carry them over when upgrading (diff against the upstream tag).
 
 ## Build and run
 

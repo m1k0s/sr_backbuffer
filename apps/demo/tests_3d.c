@@ -1,7 +1,7 @@
 #include "sr_3d.h"
-#include "buckyball.h"
+#include "meshes/buckyball.h"
 #include "cube.h"
-#include "character_male_g.h"
+#include "meshes/test_character.h"
 
 // Kenney's character is 0.67 tall: this makes it 1.7, a person's height in the scenes' units.
 #define CHARACTER_SCALE SR_FLOAT_TO_FIXED(2.5f)
@@ -81,5 +81,5 @@ void test_3d(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_f
     sr_3d_transform_translate(&model, 0, -SR_FIXED_1, SR_FIXED_1);
     sr_3d_transform_rotate_y(&model, sina, -cosa);
     sr_3d_transform_scale(&model, CHARACTER_SCALE, CHARACTER_SCALE, CHARACTER_SCALE);
-    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, character_male_g_mesh(), NULL, &model);
+    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, test_character_mesh(), NULL, &model);
 }

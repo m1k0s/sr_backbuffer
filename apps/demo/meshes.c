@@ -1,8 +1,8 @@
 #define BUCKYBALL_IMPLEMENTATION
-#include "buckyball.h"
+#include "meshes/buckyball.h"
 
-#define CHARACTER_MALE_G_IMPLEMENTATION
-#include "character_male_g.h"
+#define TEST_CHARACTER_IMPLEMENTATION
+#include "meshes/test_character.h"
 
 #define CUBE_IMPLEMENTATION
 #include "cube.h"
