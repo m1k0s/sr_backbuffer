@@ -70,6 +70,11 @@ CHECKED = re.compile(r'sr_3d_interpolate_scanline_\w+|sr_interpolate_scanline_\w
 functions = {}
 near = set()                            # With --disasm: functions whose names start with it.
 for directory, _, names in os.walk(build):
+    # codegen.txt is the demo's build: another app's objects, left by a build of it
+    # (SR_APP, tools/board.py --app), aren't checked.
+    parts = os.path.relpath(directory, build).split(os.sep)
+    if not options.disasm and len(parts) >= 2 and parts[0] == 'apps' and parts[1] != 'demo':
+        continue
     for name in names:
         if not name.endswith('.o'):
             continue
