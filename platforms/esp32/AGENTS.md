@@ -21,7 +21,8 @@ written for one board's wiring.
 - Ports: `platformio_local.ini` (gitignored) sets each env's `upload_port`/`monitor_port` as
   `hwgrep://SER=<USB serial>`, so `pio run -e <env> -t upload` needs no `--upload-port`.
   Never commit serial numbers. `tools/boards.py` lists each board's machine, port and user.
-- Idle (`IDLE_SECONDS`), a board prints nothing until pressed. Never deep or light sleep: both
+- Idle (`IDLE_SECONDS`), a board prints nothing until pressed: a read longer than that with no
+  input needs `--flags -DIDLE_SECONDS=0`. Never deep or light sleep: both
   stop the USB port, and only BOOT and RST can flash it then.
 - Two `pio run`s at once can fail each other (`pioarduino-build.py.esp32s3: No
   such file or directory`): every build edits a shared framework file. Build envs in one

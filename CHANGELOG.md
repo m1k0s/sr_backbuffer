@@ -14,8 +14,8 @@ to the pixels drawn is listed under Changed.
   (`IDLE_SECONDS` in `main_esp32.cpp`, 0 for never), so that an AMOLED panel left on one
   picture doesn't burn in, and the board idles. The app gets `APP_EVENT_SUSPENDED`, as a
   desktop's minimised window does. A press turns the panel on and sends
-  `APP_EVENT_RESUMED`; the press itself never reaches the app. `tools/board.py` builds
-  everything but the normal build with `-DIDLE_SECONDS=0`.
+  `APP_EVENT_RESUMED`; the press itself never reaches the app. The test app's perf
+  suite keeps the screen on.
 - `platform_keep_screen_on(on)` in `platform.h`, for an app that needs the screen with no
   input, such as while a video plays: a board doesn't idle, the Mac and Windows don't sleep the
   display and Linux resets X's screen saver and inhibits the desktop's idle timer (GNOME's, KDE's)

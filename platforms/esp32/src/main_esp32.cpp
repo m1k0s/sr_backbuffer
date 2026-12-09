@@ -60,8 +60,9 @@
 // panel doesn't burn in and the board idles; 0 never does, nor while the app keeps the screen
 // on (platform_keep_screen_on). Pressing a button or the screen turns
 // the panel on and resumes the app (APP_EVENT_RESUMED), which takes input again once
-// everything is let go: the press that woke the board doesn't reach it. tools/board.py builds every build but the normal one
-// with 0, so that a run doesn't go dark while it is read. Neither deep nor light sleep: both stop
+// everything is let go: the press that woke the board doesn't reach it. A run read for longer
+// than this with no input builds with 0 (tools/board.py --flags -DIDLE_SECONDS=0); the perf
+// suite keeps the screen on itself. Neither deep nor light sleep: both stop
 // the USB port, and the board can then be flashed only by hand.
 #ifndef IDLE_SECONDS
 #define IDLE_SECONDS 300

@@ -419,6 +419,9 @@ void app_init(sr_display_t* app_display)
     display = app_display;
     assert(display != NULL);
     font = proggy_clean_8pt_7b();
+
+    // The perf suite runs with no input, and a board would turn its panel off mid-run.
+    if (TEST_PERF) { platform_keep_screen_on(true); }
     sr_backbuffer_t* backbuffer = display->backbuffer;
 
     set_frame_scissor(backbuffer);
