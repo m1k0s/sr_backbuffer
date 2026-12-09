@@ -28,3 +28,5 @@ What it doesn't make obvious:
   bands) are drawn into, so its allocators live behind created backbuffers
   (`sr_backbuffer_created_t`), read only by destroy.
 - Display buffers only grow, doubling, and a failed allocation leaves the display as it was.
+- After changing a fill, line, blit, edge walk or scanline, run `tools/check/codegen.py --build`
+  (a minute) before `tools/ci.py`, which fails on a changed pixel loop ten minutes later.

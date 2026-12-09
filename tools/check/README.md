@@ -167,4 +167,7 @@ tools/check/codegen.py --update
 ```
 
 and commit `codegen.txt` with the change. `tools/verify.sh` runs it after building every env,
-as does the local CI.
+as does the local CI. `--build` runs the `pio run` first, the quick check before `tools/ci.py`.
+`--disasm FUNCTION` prints any function of the build, decoded as the check decodes it, with its
+innermost loops; `--build --flags "-DTEST_PERF=1"` builds those flags first, since
+`tools/board.py` puts the normal build back in `.pio` after flashing another.
