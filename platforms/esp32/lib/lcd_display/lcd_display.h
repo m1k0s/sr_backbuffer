@@ -34,6 +34,15 @@ sr_display_t* lcd_display_create(sr_display_rotation_t rotation, app_orientation
  */
 bool lcd_display_set_rotation(sr_display_t* display, sr_display_rotation_t rotation);
 
+/**
+ *  Turns the panel off or on again between frames. Off, it shows nothing and draws next to no
+ *  power, and an AMOLED panel's pixels don't wear: send no frames until it is on again. On, it
+ *  shows the last frame it was sent, and the next frame is sent whole.
+ *  @param display  the display.
+ *  @param on       true to turn it on, false to turn it off.
+ */
+void lcd_display_set_power(sr_display_t* display, bool on);
+
 #ifdef  __cplusplus
 }
 #endif

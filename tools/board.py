@@ -23,7 +23,9 @@
 # spread and the time at each placement. A change that moves an entry by less than its spread
 # is placement, not the change: compare a branch and --rev master this way. Exit status 1 if --until didn't come in time, the board
 # panicked, or a build failed. The normal build goes back after a build with flags, an app or a
-# revision, however the read ended, unless --keep: the test app, from the working tree. Progress
+# revision, however the read ended, unless --keep: the test app, from the working tree, which turns
+# its panel off after IDLE_SECONDS without input (main_esp32.cpp), and then prints nothing; every
+# other build is made with -DIDLE_SECONDS=0, unless --flags set it. Progress
 # goes to stderr, with what the read missed: nothing from the board, no line matching --from or
 # --grep, or a last line with no newline (which --grep never sees). PlatformIO's output shows only
 # when a build or upload fails (its last 40 lines), or all of it as it comes with -v.
@@ -226,6 +228,10 @@ def flash(flags, app=None, tree=repo):
     what = ', '.join(filter(None, [app, f'at {args.rev}' if tree != repo else '', flags]))
     progress(f'flashing {args.env}' + (f' with {what}' if what else ', the normal build'))
     env = {k: v for k, v in os.environ.items() if k not in ('PLATFORMIO_BUILD_FLAGS', 'SR_APP')}
+    # Any build but the normal one never goes idle (IDLE_SECONDS in main_esp32.cpp): a run
+    # read for longer would go dark and stop printing.
+    if (flags or app or tree != repo) and 'IDLE_SECONDS' not in flags:
+        flags = f'-DIDLE_SECONDS=0 {flags}'.strip()
     if flags:
         env['PLATFORMIO_BUILD_FLAGS'] = flags
     if app:

@@ -28,7 +28,12 @@ void lcd_push_colors_async(uint16_t *data, uint32_t len);
 // Waits until the pixels of the last lcd_push_colors_async (or lcd_columns_push) have been
 // sent.
 void lcd_wait(void);
+// Turns the panel's picture off and puts it to sleep, which keeps its settings: call
+// lcd_wait first, and in column windows, lcd_columns_end.
 void lcd_sleep(void);
+// Wakes the panel lcd_sleep put to sleep and turns its picture on: the last pixels it was
+// sent, until new ones come.
+void lcd_wake(void);
 
 // Column windows, for a panel that can't exchange rows and columns (lcd_set_rotation gives 0
 // or 180 for 90 or 270): a picture turned by 90 degrees goes to the panel a few columns at a

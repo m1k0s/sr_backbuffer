@@ -10,6 +10,12 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- ESP32 boards turn their panel off after 5 minutes without a button press or a touch
+  (`IDLE_SECONDS` in `main_esp32.cpp`, 0 for never), so that an AMOLED panel left on one
+  picture doesn't burn in, and the board idles. The app gets `APP_EVENT_SUSPENDED`, as a
+  desktop's minimised window does. A press turns the panel on and sends
+  `APP_EVENT_RESUMED`; the press itself never reaches the app. `tools/board.py` builds
+  everything but the normal build with `-DIDLE_SECONDS=0`.
 - Orthographic cameras in `sr_3d.h`, for isometric views and, later, a directional light's shadow
   map: `sr_3d_orthographic_init(projection, width, height, near, far)` sets up a camera that sees
   a box of width by height world units, as `glOrtho()` does. Its z-buffer holds depth spread

@@ -52,6 +52,20 @@
 #ifndef REPORT_SNAPSHOT
 #define REPORT_SNAPSHOT 0
 #endif
+
+// How many seconds the board waits with no input (its buttons, its touch screen) before it turns
+// its panel off and suspends the app (APP_EVENT_SUSPENDED), so that a picture left on an AMOLED
+// panel doesn't burn in and the board idles; 0 never does. Pressing a button or the screen turns
+// the panel on and resumes the app (APP_EVENT_RESUMED), which takes input again once
+// everything is let go: the press that woke the board doesn't reach it. tools/board.py builds every build but the normal one
+// with 0, so that a run doesn't go dark while it is read. Neither deep nor light sleep: both stop
+// the USB port, and the board can then be flashed only by hand.
+#ifndef IDLE_SECONDS
+#define IDLE_SECONDS 300
+#endif
+
+// How often the board looks for a press while idle, in milliseconds: the core sleeps between.
+#define IDLE_POLL_MS 50
 #include <esp_heap_caps.h>
 
 uint32_t platform_millis(void)
@@ -180,6 +194,20 @@ bool platform_memory(platform_memory_t* memory)
 
 // The panel's display (setup), for platform_screen.
 static sr_display_t* panel_display = NULL;
+
+#if IDLE_SECONDS > 0
+// When the last input event came (platform_millis), from which the board counts IDLE_SECONDS.
+static uint32_t idle_input_ms = 0;
+#endif
+
+// An event from the buttons or the touch screen, which the idle time counts from.
+static void input_event(const app_event_t* event)
+{
+#if IDLE_SECONDS > 0
+    idle_input_ms = millis();
+#endif
+    app_event(event);
+}
 
 void platform_screen(platform_screen_t* screen)
 {
@@ -381,7 +409,7 @@ static void touch_event(app_event_type_t type, uint32_t finger, int32_t x, int32
     event.touch.finger = finger;
     event.touch.x = x;
     event.touch.y = y;
-    app_event(&event);
+    input_event(&event);
 }
 
 // The touch screen, as touch events when fingers go down, move or go up, and its key as
@@ -427,7 +455,7 @@ static void poll_touch(void)
         event.key.type = key ? APP_EVENT_KEY_DOWN : APP_EVENT_KEY_UP;
         event.key.key = (app_key_t)(APP_KEY_BUTTON_1 + 1);
         event.key.repeat = false;
-        app_event(&event);
+        input_event(&event);
     }
 
     bool seen[TOUCH_MAX_POINTS] = { false };
@@ -925,26 +953,130 @@ void setup()
     app_init(display);
 }
 
-// The buttons, as key events when they change (APP_KEY_BUTTON_1 on): pressed is low.
+// The buttons' pins (APP_KEY_BUTTON_1 on), and which of them the app was last told are down.
+static const int8_t button_pins[] = { PIN_BUTTON_1, PIN_BUTTON_2 };
+static bool button_down[sizeof(button_pins)];
+
+// The buttons, as key events when they change: pressed is low.
 static void poll_buttons(void)
 {
-    static const int8_t pins[] = { PIN_BUTTON_1, PIN_BUTTON_2 };
-    static bool down[sizeof(pins)];
-    for (uint32_t i = 0; i < sizeof(pins); ++i)
+    for (uint32_t i = 0; i < sizeof(button_pins); ++i)
     {
-        if (pins[i] < 0) { continue; }
-        const bool now = digitalRead(pins[i]) == LOW;
-        if (now != down[i])
+        if (button_pins[i] < 0) { continue; }
+        const bool now = digitalRead(button_pins[i]) == LOW;
+        if (now != button_down[i])
         {
-            down[i] = now;
+            button_down[i] = now;
             app_event_t event;
             event.key.type = now ? APP_EVENT_KEY_DOWN : APP_EVENT_KEY_UP;
             event.key.key = (app_key_t)(APP_KEY_BUTTON_1 + i);
             event.key.repeat = false;
-            app_event(&event);
+            input_event(&event);
         }
     }
 }
+
+#if IDLE_SECONDS > 0
+// Awake, the app runs and takes input; dark, the panel is off and the app suspended; waking,
+// the app runs again, but takes no input until the press that woke it is let go.
+typedef enum
+{
+    idle_awake,
+    idle_dark,
+    idle_waking
+} idle_state_t;
+static idle_state_t idle_state = idle_awake;
+
+// Whether the app was last told a button, a finger or the touch key is down.
+static bool idle_input_down(void)
+{
+    for (uint32_t i = 0; i < sizeof(button_down); ++i)
+    {
+        if (button_down[i]) { return true; }
+    }
+#if HAS_TOUCH
+    if (touch_key || touch_fingers_used != 0) { return true; }
+#endif
+    return false;
+}
+
+// What is pressed now, a button or the touch screen, read without telling the app: its name,
+// for the log, or NULL if nothing is.
+static const char* idle_input_pressed(void)
+{
+    static const char* const button_names[] = { "button 1", "button 2" };
+    for (uint32_t i = 0; i < sizeof(button_pins); ++i)
+    {
+        if (button_pins[i] >= 0 && digitalRead(button_pins[i]) == LOW) { return button_names[i]; }
+    }
+#if HAS_TOUCH
+    // Read while it interrupts and while anything is held: a controller needn't interrupt when
+    // the last finger goes up.
+    static bool touch_held = false;
+    if (touch_ready && (touch_interrupt || touch_held))
+    {
+        touch_interrupt = false;
+        touch_point_t points[TOUCH_MAX_POINTS];
+        bool key;
+        const int32_t count = touch_read(points, &key);
+        // A failed read, or a CST816 asleep, has nothing held. A lifted point, a tap the
+        // controller saw, woke the board but isn't held.
+        touch_held = key || count == TOUCH_TOO_MANY;
+        for (int32_t i = 0; i < count; ++i)
+        {
+            if (!points[i].lifted) { touch_held = true; }
+        }
+        if (touch_held || count > 0) { return "the touch screen"; }
+    }
+#endif
+    return NULL;
+}
+
+// After a frame: turns the panel off and suspends the app once there has been no input for
+// IDLE_SECONDS, nothing being held.
+static void idle_check(void)
+{
+    if (idle_input_down())
+    {
+        idle_input_ms = millis();
+        return;
+    }
+    if (millis() - idle_input_ms < (uint32_t)IDLE_SECONDS * 1000u) { return; }
+    app_event_t event;
+    event.type = APP_EVENT_SUSPENDED;
+    app_event(&event);
+    lcd_display_set_power(panel_display, false);
+    idle_state = idle_dark;
+    platform_log("idle: the panel is off until a button or the screen is pressed\n");
+}
+
+// Before a frame, while not awake: dark, turns the panel on and resumes the app at a press;
+// waking, lets input reach the app again once the press is let go. Returns false while the
+// app stays suspended.
+static bool idle_wake(void)
+{
+    const char* const pressed = idle_input_pressed();
+    if (idle_state == idle_dark)
+    {
+        if (pressed == NULL) { return false; }
+        lcd_display_set_power(panel_display, true);
+        idle_state = idle_waking;
+        char line[64];
+        snprintf(line, sizeof(line), "idle: %s pressed, the panel is on\n", pressed);
+        platform_log(line);
+        app_event_t event;
+        event.type = APP_EVENT_RESUMED;
+        app_event(&event);
+    }
+    if (pressed == NULL)
+    {
+        platform_log("idle: let go\n");
+        idle_state = idle_awake;
+        idle_input_ms = millis();
+    }
+    return true;
+}
+#endif
 
 #if REPORT_STACK
 // The stacks' use so far, every 2 seconds (REPORT_STACK).
@@ -991,13 +1123,26 @@ static void report_fps(void)
 
 void loop()
 {
+#if IDLE_SECONDS > 0
+    if (idle_state != idle_awake && !idle_wake())
+    {
+        vTaskDelay(pdMS_TO_TICKS(IDLE_POLL_MS));
+        return;
+    }
+#endif
 #if REPORT_SNAPSHOT
     poll_commands();
 #endif
-    poll_buttons();
-#if HAS_TOUCH
-    poll_touch();
+#if IDLE_SECONDS > 0
+    // The press that woke the board doesn't reach the app.
+    if (idle_state == idle_awake)
 #endif
+    {
+        poll_buttons();
+#if HAS_TOUCH
+        poll_touch();
+#endif
+    }
     app_frame();
 #if REPORT_STACK
     report_stack();
@@ -1007,5 +1152,8 @@ void loop()
 #endif
 #if REPORT_FPS
     report_fps();
+#endif
+#if IDLE_SECONDS > 0
+    if (idle_state == idle_awake) { idle_check(); }
 #endif
 }

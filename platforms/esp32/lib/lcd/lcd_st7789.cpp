@@ -275,6 +275,19 @@ void lcd_sleep(void)
     ESP_ERROR_CHECK(gpio_set_level(LCD_BACKLIGHT_GPIO, 0));
 }
 
+void lcd_wake(void)
+{
+    if (!s_initialized)
+    {
+        return;
+    }
+
+    lcd_send_command(0x11, NULL, 0); // Sleep out
+    esp_rom_delay_us(120000);
+    lcd_send_command(0x29, NULL, 0); // Display on
+    ESP_ERROR_CHECK(gpio_set_level(LCD_BACKLIGHT_GPIO, 1));
+}
+
 // The panel exchanges rows and columns (lcd_set_rotation gives every rotation): no column
 // windows.
 uint16_t lcd_column_window_width(void)

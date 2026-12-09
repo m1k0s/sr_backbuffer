@@ -75,6 +75,53 @@ static void lcd_send_cmd(uint8_t cmd, const uint8_t *data, uint8_t len)
     digitalWrite(LCD_CS, HIGH);
 }
 
+// The MADCTL lcd_set_rotation last sent, which lcd_wake sends again.
+static uint8_t madctl = LCD_MAD_RGB;
+
+// Resets the panel and sends its settings: lcd_init's, and lcd_wake's, as the panel didn't
+// light again after Sleep Out and Display on alone (on a V1.0 board).
+static void lcd_reset(void)
+{
+    digitalWrite(LCD_RES, LOW);
+    delay(300);
+    digitalWrite(LCD_RES, HIGH);
+    delay(200);
+
+    // LilyGO's sequence since February 2024 (rm67162_cmd in LilyGo-AMOLED-Series'
+    // initSequence.cpp), which sets the panel's supply voltages on pages 5 and 1 (0xFE
+    // selects the page). Its MADCTL is lcd_set_rotation's, and its brightness is ours.
+    const static lcd_cmd_t rm67162_init[] = {
+        { 0xfe, { 0x00 }, 1 }, // Page 0
+        { 0x11, { 0 }, 0 },    // Sleep Out
+        { 0xfe, { 0x05 }, 1 }, // Page 5
+        { 0x05, { 0x05 }, 1 }, // ELVSS -3.95 V
+        { 0xfe, { 0x01 }, 1 }, // Page 1
+        { 0x73, { 0x25 }, 1 }, // OVSS -4.0 V
+        { 0xfe, { 0x00 }, 1 }, // Page 0
+        // { 0x44, { 0x01, 0x66 }, 2 }, // Set_Tear_Scanline
+        // { 0x35, { 0x00 }, 1 }, // TE ON
+        // { 0x34, { 0x00 }, 1 }, // TE OFF
+        { 0x3a, { 0x55 }, 1 }, // Interface Pixel Format 16bit/pixel
+        // { 0x3a, { 0x66 }, 1 }, // Interface Pixel Format 18bit/pixel
+        // { 0x3a, { 0x77 }, 1 }, // Interface Pixel Format 24bit/pixel
+        { LCD_MADCTL, { 0 }, 1 }, // madctl
+        { 0x51, { 0x00 }, 1 }, // Write Display Brightness MAX_VAL=0xff
+        { 0x29, { 0 }, 0 },    // Display on
+        { 0x51, { 0xd0 }, 1 }, // Write Display Brightness MAX_VAL=0xff
+    };
+
+    // 120 ms after Sleep Out and Display on, as LilyGO waits.
+    for (uint32_t i = 0; i < sizeof(rm67162_init) / sizeof(lcd_cmd_t); i++)
+    {
+        const lcd_cmd_t *command = &rm67162_init[i];
+        lcd_send_cmd(command->cmd, command->cmd == LCD_MADCTL ? &madctl : command->data, command->len);
+        if (command->cmd == 0x11 || command->cmd == 0x29)
+        {
+            delay(120);
+        }
+    }
+}
+
 void lcd_init(void)
 {
     pinMode(LCD_POWER, OUTPUT);
@@ -82,11 +129,6 @@ void lcd_init(void)
 
     pinMode(LCD_CS, OUTPUT);
     pinMode(LCD_RES, OUTPUT);
-
-    digitalWrite(LCD_RES, LOW);
-    delay(300);
-    digitalWrite(LCD_RES, HIGH);
-    delay(200);
 
     spi_bus_config_t buscfg = {
         .data0_io_num = LCD_QSPI_D0,
@@ -109,38 +151,7 @@ void lcd_init(void)
         .queue_size = 17,
     };
     ESP_ERROR_CHECK(spi_bus_add_device(LCD_SPI_HOST, &devcfg, &spi));
-
-    // LilyGO's sequence since February 2024 (rm67162_cmd in LilyGo-AMOLED-Series'
-    // initSequence.cpp), which sets the panel's supply voltages on pages 5 and 1 (0xFE
-    // selects the page). Its MADCTL is left to lcd_set_rotation, and its brightness is ours.
-    const static lcd_cmd_t rm67162_init[] = {
-        { 0xfe, { 0x00 }, 1 }, // Page 0
-        { 0x11, { 0 }, 0 },    // Sleep Out
-        { 0xfe, { 0x05 }, 1 }, // Page 5
-        { 0x05, { 0x05 }, 1 }, // ELVSS -3.95 V
-        { 0xfe, { 0x01 }, 1 }, // Page 1
-        { 0x73, { 0x25 }, 1 }, // OVSS -4.0 V
-        { 0xfe, { 0x00 }, 1 }, // Page 0
-        // { 0x44, { 0x01, 0x66 }, 2 }, // Set_Tear_Scanline
-        // { 0x35, { 0x00 }, 1 }, // TE ON
-        // { 0x34, { 0x00 }, 1 }, // TE OFF
-        { 0x3a, { 0x55 }, 1 }, // Interface Pixel Format 16bit/pixel
-        // { 0x3a, { 0x66 }, 1 }, // Interface Pixel Format 18bit/pixel
-        // { 0x3a, { 0x77 }, 1 }, // Interface Pixel Format 24bit/pixel
-        { 0x51, { 0x00 }, 1 }, // Write Display Brightness MAX_VAL=0xff
-        { 0x29, { 0 }, 0 },    // Display on
-        { 0x51, { 0xd0 }, 1 }, // Write Display Brightness MAX_VAL=0xff
-    };
-
-    // 120 ms after Sleep Out and Display on, as LilyGO waits.
-    for (uint32_t i = 0; i < sizeof(rm67162_init) / sizeof(lcd_cmd_t); i++)
-    {
-        lcd_send_cmd(rm67162_init[i].cmd, rm67162_init[i].data, rm67162_init[i].len);
-        if (rm67162_init[i].cmd == 0x11 || rm67162_init[i].cmd == 0x29)
-        {
-            delay(120);
-        }
-    }
+    lcd_reset();
 }
 
 lcd_rotation_t lcd_set_rotation(lcd_rotation_t r, uint16_t *width, uint16_t *height)
@@ -170,6 +181,7 @@ lcd_rotation_t lcd_set_rotation(lcd_rotation_t r, uint16_t *width, uint16_t *hei
         break;
     }
 
+    madctl = data;
     lcd_send_cmd(LCD_MADCTL, &data, 1);
     return (lcd_rotation_t)(r & 3);
 }
@@ -260,7 +272,13 @@ void lcd_push_colors(uint16_t *data, uint32_t len)
 
 void lcd_sleep(void)
 {
-    lcd_send_cmd(0x10, NULL, 0);
+    lcd_send_cmd(0x28, NULL, 0); // Display off
+    lcd_send_cmd(0x10, NULL, 0); // Sleep in
+}
+
+void lcd_wake(void)
+{
+    lcd_reset();
 }
 
 // The panel exchanges rows and columns (lcd_set_rotation gives every rotation): no column

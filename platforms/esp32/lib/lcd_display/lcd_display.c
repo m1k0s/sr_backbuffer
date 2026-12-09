@@ -218,3 +218,21 @@ bool lcd_display_set_rotation(sr_display_t* display, sr_display_rotation_t rotat
     sr_display_invalidate(display);
     return resized;
 }
+
+void lcd_display_set_power(sr_display_t* display, bool on)
+{
+    assert(display != NULL);
+    if (on)
+    {
+        lcd_wake();
+        if (lcd_display_by_columns) { lcd_columns_begin(); }
+        // A panel needn't keep its pixels while asleep: send all of the next frame.
+        sr_display_invalidate(display);
+    }
+    else
+    {
+        lcd_wait();
+        if (lcd_display_by_columns) { lcd_columns_end(); }
+        lcd_sleep();
+    }
+}

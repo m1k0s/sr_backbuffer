@@ -533,4 +533,17 @@ void lcd_sleep(void)
     esp_rom_delay_us(120000);
 }
 
+void lcd_wake(void)
+{
+    if (!s_initialized)
+    {
+        return;
+    }
+
+    // 120 ms after Sleep Out, as lcd_init waits.
+    lcd_send_command(0x11, NULL, 0);
+    esp_rom_delay_us(120000);
+    lcd_send_command(0x29, NULL, 0);
+}
+
 #endif

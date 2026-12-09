@@ -1,9 +1,8 @@
 # platforms/esp32
 
-Boards, panels, touch controllers, motion sensors and battery readers are described where
-they're set up: each env in `platformio.ini`, each board's block in `src/config.h`, each driver
-in `lib/lcd`, `lib/touch`, `lib/imu`, `lib/power` and `lib/lcd_display`. A panel's pins are in
-its driver, written for one board's wiring.
+Boards and their drivers are described where they're set up: each env in `platformio.ini`,
+each board's block in `src/config.h`, each driver in `lib/`. A panel's pins are in its driver,
+written for one board's wiring.
 
 ## Boards
 
@@ -22,9 +21,11 @@ its driver, written for one board's wiring.
 - Ports: `platformio_local.ini` (gitignored) sets each env's `upload_port`/`monitor_port` as
   `hwgrep://SER=<USB serial>`, so `pio run -e <env> -t upload` needs no `--upload-port`.
   Never commit serial numbers. `tools/boards.py` lists each board's machine, port and user.
+- Idle (`IDLE_SECONDS`), a board prints nothing until pressed. Never deep or light sleep: both
+  stop the USB port, and only BOOT and RST can flash it then.
 - Two `pio run`s at once can fail each other (`pioarduino-build.py.esp32s3: No
-  such file or directory`): the platform edits and restores a file in the shared framework
-  package on every build. Build envs in one `pio run`.
+  such file or directory`): every build edits a shared framework file. Build envs in one
+  `pio run`.
 
 ## Measuring performance
 
@@ -93,6 +94,5 @@ neither more hot code in IRAM nor the scene's data in internal RAM did.
 
 ## Maintainer's setup
 
-With the local CI: `tools/ci.py --perf <env>` and `--board <env>` run `tools/board.py` on the
-boards plugged into debian (the AMOLED touch and the T-Display; `tools/ci/6_hardware.md`),
-with its arguments.
+`tools/ci.py --perf <env>` and `--board <env>` run `tools/board.py`, with its arguments, on
+debian's boards (`tools/ci/6_hardware.md`).
