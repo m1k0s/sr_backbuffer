@@ -43,6 +43,15 @@ bool lcd_display_set_rotation(sr_display_t* display, sr_display_rotation_t rotat
  */
 void lcd_display_set_power(sr_display_t* display, bool on);
 
+/**
+ *  Sets the panel's brightness between frames, while it is on. It lasts across
+ *  lcd_display_set_power.
+ *  @param display  the display.
+ *  @param level    0 (the darkest: a backlight is off) to 255, or negative for the panel's
+ *                  default.
+ */
+void lcd_display_set_brightness(sr_display_t* display, int32_t level);
+
 #ifdef  __cplusplus
 }
 #endif

@@ -55,7 +55,8 @@
 
 // How many seconds the board waits with no input (its buttons, its touch screen) before it turns
 // its panel off and suspends the app (APP_EVENT_SUSPENDED), so that a picture left on an AMOLED
-// panel doesn't burn in and the board idles; 0 never does. Pressing a button or the screen turns
+// panel doesn't burn in and the board idles; 0 never does, nor while the app keeps the screen
+// on (platform_keep_screen_on). Pressing a button or the screen turns
 // the panel on and resumes the app (APP_EVENT_RESUMED), which takes input again once
 // everything is let go: the press that woke the board doesn't reach it. tools/board.py builds every build but the normal one
 // with 0, so that a run doesn't go dark while it is read. Neither deep nor light sleep: both stop
@@ -198,7 +199,13 @@ static sr_display_t* panel_display = NULL;
 #if IDLE_SECONDS > 0
 // When the last input event came (platform_millis), from which the board counts IDLE_SECONDS.
 static uint32_t idle_input_ms = 0;
+// platform_keep_screen_on's: while true, the board doesn't idle.
+static bool idle_kept_on = false;
 #endif
+
+// The brightness platform_set_brightness asked for, which the next frame sets.
+static int32_t brightness_level = PLATFORM_BRIGHTNESS_SYSTEM;
+static bool brightness_changed = false;
 
 // An event from the buttons or the touch screen, which the idle time counts from.
 static void input_event(const app_event_t* event)
@@ -237,6 +244,22 @@ bool platform_set_rotation(sr_display_rotation_t rotation)
         event.resize.height = panel_display->backbuffer->height;
         app_event(&event);
     }
+    return true;
+}
+
+void platform_keep_screen_on(bool on)
+{
+#if IDLE_SECONDS > 0
+    idle_kept_on = on;
+#else
+    SR_UNUSED(on);
+#endif
+}
+
+bool platform_set_brightness(int32_t level)
+{
+    brightness_level = level < 0 ? PLATFORM_BRIGHTNESS_SYSTEM : level > 255 ? 255 : level;
+    brightness_changed = true;
     return true;
 }
 
@@ -1033,10 +1056,10 @@ static const char* idle_input_pressed(void)
 }
 
 // After a frame: turns the panel off and suspends the app once there has been no input for
-// IDLE_SECONDS, nothing being held.
+// IDLE_SECONDS, nothing being held. Kept on, the time counts from the last frame.
 static void idle_check(void)
 {
-    if (idle_input_down())
+    if (idle_kept_on || idle_input_down())
     {
         idle_input_ms = millis();
         return;
@@ -1142,6 +1165,12 @@ void loop()
 #if HAS_TOUCH
         poll_touch();
 #endif
+    }
+    // The panel is on here.
+    if (brightness_changed)
+    {
+        lcd_display_set_brightness(panel_display, brightness_level);
+        brightness_changed = false;
     }
     app_frame();
 #if REPORT_STACK

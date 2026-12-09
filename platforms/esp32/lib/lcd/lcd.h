@@ -34,6 +34,11 @@ void lcd_sleep(void);
 // Wakes the panel lcd_sleep put to sleep and turns its picture on: the last pixels it was
 // sent, until new ones come.
 void lcd_wake(void);
+// Sets the panel's brightness, from 0 (the darkest: a backlight is off) to 255, or the panel's
+// own default for a negative level, which lcd_init sets. It lasts across lcd_sleep and
+// lcd_wake. Call it while the panel is awake, and in column windows, between lcd_columns_end
+// and lcd_columns_begin.
+void lcd_set_brightness(int32_t level);
 
 // Column windows, for a panel that can't exchange rows and columns (lcd_set_rotation gives 0
 // or 180 for 90 or 270): a picture turned by 90 degrees goes to the panel a few columns at a

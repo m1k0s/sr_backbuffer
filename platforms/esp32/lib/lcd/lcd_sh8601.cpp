@@ -91,6 +91,9 @@
 // The heap's own bookkeeping takes some of it: 1,676 bytes are left, room for three.
 #define LCD_SCT_HEAP_BYTES 2048
 
+// The panel's brightness by default (Write Display Brightness, 0x51): the brightest.
+#define LCD_DEFAULT_BRIGHTNESS 0xFF
+
 static const char *const LCD_TAG = "lcd";
 static spi_device_handle_t s_spi;
 static bool s_initialized;
@@ -211,7 +214,7 @@ void lcd_init(void)
     lcd_write_register(0x3A, 0x55);
     lcd_write_register(0x35, 0x00);
     lcd_write_register(0x53, 0x20);
-    lcd_write_register(0x51, 0xFF);
+    lcd_write_register(0x51, LCD_DEFAULT_BRIGHTNESS);
     lcd_write_register(0x63, 0xFF);
     lcd_send_address(0x2A, LCD_X_OFFSET, LCD_X_OFFSET + LCD_WIDTH - 1);
     lcd_send_address(0x2B, 0, LCD_HEIGHT - 1);
@@ -544,6 +547,18 @@ void lcd_wake(void)
     lcd_send_command(0x11, NULL, 0);
     esp_rom_delay_us(120000);
     lcd_send_command(0x29, NULL, 0);
+}
+
+// The panel keeps it while asleep.
+void lcd_set_brightness(int32_t level)
+{
+    assert(level <= 255);
+    assert(s_sct_spi == NULL);
+    if (!s_initialized)
+    {
+        return;
+    }
+    lcd_write_register(0x51, level < 0 ? LCD_DEFAULT_BRIGHTNESS : (uint8_t)level);
 }
 
 #endif

@@ -762,6 +762,23 @@ void platform_quit(void)
     wake_main_loop();
 }
 
+// An activity that keeps the display from sleeping, while platform_keep_screen_on holds it.
+static id<NSObject> screen_kept_on = nil;
+
+void platform_keep_screen_on(bool on)
+{
+    if (on && screen_kept_on == nil)
+    {
+        screen_kept_on = [[NSProcessInfo processInfo] beginActivityWithOptions:NSActivityIdleDisplaySleepDisabled
+                                                                        reason:@"The app keeps the screen on"];
+    }
+    else if (!on && screen_kept_on != nil)
+    {
+        [[NSProcessInfo processInfo] endActivity:screen_kept_on];
+        screen_kept_on = nil;
+    }
+}
+
 void platform_clipboard_set(const char* text, uint32_t length)
 {
     NSString* string = [[NSString alloc] initWithBytes:text length:length encoding:NSUTF8StringEncoding];

@@ -22,6 +22,13 @@ bool platform_motion(platform_motion_t* motion)
     return false;
 }
 
+// A desktop's brightness is the system's: a laptop's built-in screen at most.
+bool platform_set_brightness(int32_t level)
+{
+    SR_UNUSED(level);
+    return false;
+}
+
 void desktop_app_name(const char* path, char* name, uint32_t size)
 {
     const char* start = path;
