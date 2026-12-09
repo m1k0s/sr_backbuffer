@@ -236,3 +236,13 @@ void lcd_display_set_power(sr_display_t* display, bool on)
         lcd_sleep();
     }
 }
+
+void lcd_display_set_brightness(sr_display_t* display, int32_t level)
+{
+    assert(display != NULL);
+    SR_UNUSED(display);
+    lcd_wait();
+    if (lcd_display_by_columns) { lcd_columns_end(); }
+    lcd_set_brightness(level);
+    if (lcd_display_by_columns) { lcd_columns_begin(); }
+}

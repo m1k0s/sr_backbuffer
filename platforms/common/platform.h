@@ -73,6 +73,32 @@ void platform_screen(platform_screen_t* screen);
  */
 bool platform_set_rotation(sr_display_rotation_t rotation);
 
+/**
+ *  Keep the screen on while the app needs it with no input, such as while a video plays or a
+ *  benchmark runs. Each platform turns its screen off, or dims it, after a while without input:
+ *  the system's setting on a desktop or a phone, and on a board, five minutes, after which the
+ *  app gets APP_EVENT_SUSPENDED until a press. Keeping it on stops that until it is set back,
+ *  when the while starts again. Off at the start. A platform that can't ignores it.
+ *  @param on   true to keep the screen on; false to let it turn off again.
+ */
+void platform_keep_screen_on(bool on);
+
+/**
+ *  platform_set_brightness's level for the screen's own brightness: the system's setting, or
+ *  a board's panel's default.
+ */
+#define PLATFORM_BRIGHTNESS_SYSTEM (-1)
+
+/**
+ *  Set the screen's brightness while the app runs, such as from a settings screen. It lasts
+ *  until changed: across the screen turning off and on, but not after the app ends, when the
+ *  system's brightness comes back. On a board it takes effect before the next frame.
+ *  @param level    0, the darkest the screen goes (it may be off), to 255, the brightest; or
+ *                  PLATFORM_BRIGHTNESS_SYSTEM.
+ *  @return false if the platform can't set it (the desktops): the screen is left as it is.
+ */
+bool platform_set_brightness(int32_t level);
+
 /** The motion sensors a platform has: bits of platform_motion_t::sensors. */
 typedef enum
 {

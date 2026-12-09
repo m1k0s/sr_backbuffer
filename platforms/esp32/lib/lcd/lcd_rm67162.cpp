@@ -78,6 +78,11 @@ static void lcd_send_cmd(uint8_t cmd, const uint8_t *data, uint8_t len)
 // The MADCTL lcd_set_rotation last sent, which lcd_wake sends again.
 static uint8_t madctl = LCD_MAD_RGB;
 
+// The panel's brightness by default (Write Display Brightness, 0x51): LilyGO's.
+#define LCD_DEFAULT_BRIGHTNESS 0xd0
+// The brightness lcd_set_brightness last sent, which lcd_wake sends again.
+static uint8_t brightness = LCD_DEFAULT_BRIGHTNESS;
+
 // Resets the panel and sends its settings: lcd_init's, and lcd_wake's, as the panel didn't
 // light again after Sleep Out and Display on alone (on a V1.0 board).
 static void lcd_reset(void)
@@ -89,7 +94,8 @@ static void lcd_reset(void)
 
     // LilyGO's sequence since February 2024 (rm67162_cmd in LilyGo-AMOLED-Series'
     // initSequence.cpp), which sets the panel's supply voltages on pages 5 and 1 (0xFE
-    // selects the page). Its MADCTL is lcd_set_rotation's, and its brightness is ours.
+    // selects the page). Its MADCTL is lcd_set_rotation's, and its brightness
+    // lcd_set_brightness's, sent once the picture is on.
     const static lcd_cmd_t rm67162_init[] = {
         { 0xfe, { 0x00 }, 1 }, // Page 0
         { 0x11, { 0 }, 0 },    // Sleep Out
@@ -107,7 +113,6 @@ static void lcd_reset(void)
         { LCD_MADCTL, { 0 }, 1 }, // madctl
         { 0x51, { 0x00 }, 1 }, // Write Display Brightness MAX_VAL=0xff
         { 0x29, { 0 }, 0 },    // Display on
-        { 0x51, { 0xd0 }, 1 }, // Write Display Brightness MAX_VAL=0xff
     };
 
     // 120 ms after Sleep Out and Display on, as LilyGO waits.
@@ -120,6 +125,7 @@ static void lcd_reset(void)
             delay(120);
         }
     }
+    lcd_send_cmd(0x51, &brightness, 1); // Write Display Brightness
 }
 
 void lcd_init(void)
@@ -279,6 +285,13 @@ void lcd_sleep(void)
 void lcd_wake(void)
 {
     lcd_reset();
+}
+
+void lcd_set_brightness(int32_t level)
+{
+    assert(level <= 255);
+    brightness = level < 0 ? LCD_DEFAULT_BRIGHTNESS : (uint8_t)level;
+    lcd_send_cmd(0x51, &brightness, 1); // Write Display Brightness
 }
 
 // The panel exchanges rows and columns (lcd_set_rotation gives every rotation): no column

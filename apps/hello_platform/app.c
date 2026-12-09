@@ -5,8 +5,9 @@
 // right corner shows the power too. Build it with an app name after
 // the configuration, such as platforms/macos/run.sh release hello_platform (see AGENTS.md).
 //
-// R (or a board's first button) turns the display, C copies a line to the clipboard, V pastes
-// what it holds and Esc quits. A frame draws only when something has changed: otherwise it
+// R (or a board's first button) turns the display, B (or its second) steps the brightness, K
+// keeps the screen on or lets it go, C copies a line to the clipboard, V pastes what it holds
+// and Esc quits. A frame draws only when something has changed: otherwise it
 // presents nothing and the screen keeps the last frame.
 
 #include <stdio.h>
@@ -317,6 +318,23 @@ static void rotate(void)
     refresh_status();
 }
 
+static void step_brightness(void)
+{
+    static const int32_t levels[] = { PLATFORM_BRIGHTNESS_SYSTEM, 16, 128, 255 };
+    static uint32_t level = 0;
+    level = (level + 1) % (uint32_t)(sizeof(levels) / sizeof(levels[0]));
+    const bool set = platform_set_brightness(levels[level]);
+    LOG(APP_EVENT_KEY_DOWN, "brightness %d: %s", (int)levels[level], set ? "set" : "refused");
+}
+
+static void keep_screen_on(void)
+{
+    static bool on = false;
+    on = !on;
+    platform_keep_screen_on(on);
+    LOG(APP_EVENT_KEY_DOWN, "keep the screen on: %s", on ? "yes" : "no");
+}
+
 static void copy(void)
 {
     char text[LINE_SIZE];
@@ -474,6 +492,14 @@ void app_event(const app_event_t* event)
         if (event->key.key == APP_KEY_A + ('R' - 'A') || event->key.key == APP_KEY_BUTTON_1)
         {
             rotate();
+        }
+        else if (event->key.key == APP_KEY_A + ('B' - 'A') || event->key.key == APP_KEY_BUTTON_1 + 1)
+        {
+            step_brightness();
+        }
+        else if (event->key.key == APP_KEY_A + ('K' - 'A'))
+        {
+            keep_screen_on();
         }
         else if (event->key.key == APP_KEY_A + ('C' - 'A'))
         {

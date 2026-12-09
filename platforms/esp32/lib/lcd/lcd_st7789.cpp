@@ -11,6 +11,7 @@
 #include <esp_rom_sys.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
+#include <freertos/task.h>
 
 #include "lcd.h"
 
@@ -113,6 +114,46 @@ static void lcd_output(gpio_num_t gpio, uint32_t level)
     ESP_ERROR_CHECK(gpio_set_level(gpio, level));
 }
 
+// The backlight's driver (an AW9364) has 16 levels, which pulses on its pin step through: on,
+// it starts at the brightest (16), and each low pulse (0.5 to 500 us) steps it one dimmer, from
+// 1 back to 16. Low for over 2.5 ms turns it off. As LilyGO's factory example sets it.
+#define LCD_BACKLIGHT_LEVELS 16
+// The level lcd_set_brightness asked for, 0 for off, which lcd_wake turns the backlight on at.
+static uint32_t s_backlight_level = LCD_BACKLIGHT_LEVELS;
+// The level the backlight is at now, 0 while it is off.
+static uint32_t s_backlight_now = 0;
+
+// Turns the backlight to a level, 0 for off.
+static void lcd_backlight(uint32_t level)
+{
+    if (level == 0)
+    {
+        ESP_ERROR_CHECK(gpio_set_level(LCD_BACKLIGHT_GPIO, 0));
+        esp_rom_delay_us(3000);
+        s_backlight_now = 0;
+        return;
+    }
+    if (s_backlight_now == 0)
+    {
+        ESP_ERROR_CHECK(gpio_set_level(LCD_BACKLIGHT_GPIO, 1));
+        esp_rom_delay_us(30);
+        s_backlight_now = LCD_BACKLIGHT_LEVELS;
+    }
+    const uint32_t pulses = (s_backlight_now + LCD_BACKLIGHT_LEVELS - level) % LCD_BACKLIGHT_LEVELS;
+    // No interrupt between: a pulse held low too long turns the backlight off.
+    static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
+    taskENTER_CRITICAL(&mux);
+    for (uint32_t i = 0; i < pulses; ++i)
+    {
+        gpio_set_level(LCD_BACKLIGHT_GPIO, 0);
+        esp_rom_delay_us(1);
+        gpio_set_level(LCD_BACKLIGHT_GPIO, 1);
+        esp_rom_delay_us(1);
+    }
+    taskEXIT_CRITICAL(&mux);
+    s_backlight_now = level;
+}
+
 void lcd_init(void)
 {
     if (s_initialized)
@@ -191,7 +232,7 @@ void lcd_init(void)
     s_initialized = true;
     lcd_set_rotation(LCD_ROTATION_0, NULL, NULL);
     lcd_send_command(0x29, NULL, 0); // Display on
-    ESP_ERROR_CHECK(gpio_set_level(LCD_BACKLIGHT_GPIO, 1));
+    lcd_backlight(s_backlight_level);
 }
 
 lcd_rotation_t lcd_set_rotation(lcd_rotation_t r, uint16_t *width, uint16_t *height)
@@ -272,7 +313,7 @@ void lcd_sleep(void)
     lcd_send_command(0x28, NULL, 0); // Display off
     lcd_send_command(0x10, NULL, 0); // Sleep in
     esp_rom_delay_us(120000);
-    ESP_ERROR_CHECK(gpio_set_level(LCD_BACKLIGHT_GPIO, 0));
+    lcd_backlight(0);
 }
 
 void lcd_wake(void)
@@ -285,7 +326,20 @@ void lcd_wake(void)
     lcd_send_command(0x11, NULL, 0); // Sleep out
     esp_rom_delay_us(120000);
     lcd_send_command(0x29, NULL, 0); // Display on
-    ESP_ERROR_CHECK(gpio_set_level(LCD_BACKLIGHT_GPIO, 1));
+    lcd_backlight(s_backlight_level);
+}
+
+// 1 to 255 spread over the backlight's levels 1 to 16.
+void lcd_set_brightness(int32_t level)
+{
+    assert(level <= 255);
+    s_backlight_level = level < 0 ? LCD_BACKLIGHT_LEVELS
+        : level == 0 ? 0
+        : 1 + (uint32_t)(level - 1) * (LCD_BACKLIGHT_LEVELS - 1) / 254;
+    if (s_initialized)
+    {
+        lcd_backlight(s_backlight_level);
+    }
 }
 
 // The panel exchanges rows and columns (lcd_set_rotation gives every rotation): no column

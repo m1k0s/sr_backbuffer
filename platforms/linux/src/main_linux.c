@@ -198,6 +198,8 @@ static struct
 
     bool suspended;                     // unmapped (minimised): no frames
     bool quitting;                      // the app called platform_quit
+    bool screen_kept_on;                // platform_keep_screen_on's
+    uint64_t screen_saver_reset_us;     // when the loop last reset the screen saver (desktop_clock_us)
 } x;
 
 // X errors while trying shared memory (a server that can't reach this machine's, say) are
@@ -1290,6 +1292,15 @@ void platform_quit(void)
     x.quitting = true;
 }
 
+// The loop resets X's screen saver, which DPMS times from too, every so often. A desktop's own
+// idle timer (GNOME's, under Wayland) doesn't hear of it: that would take D-Bus. Every 30
+// seconds: the shortest timeout X's screen saver takes is a minute.
+#define LINUX_SCREEN_SAVER_RESET_US (30u * 1000000u)
+void platform_keep_screen_on(bool on)
+{
+    x.screen_kept_on = on;
+}
+
 // A power supply's file (/sys/class/power_supply/<supply>/<name>), its first line without
 // the newline: false if it can't be read.
 static bool power_supply_read(const char* supply, const char* name, char* text, uint32_t size)
@@ -1643,6 +1654,11 @@ int main(int argc, char* argv[])
         if (x.follow)
         {
             apply_size();
+        }
+        if (x.screen_kept_on && desktop_clock_us() - x.screen_saver_reset_us >= LINUX_SCREEN_SAVER_RESET_US)
+        {
+            XResetScreenSaver(x.display);
+            x.screen_saver_reset_us = desktop_clock_us();
         }
         app_frame();
         // Still to clear: the app sent no frame, which would have.

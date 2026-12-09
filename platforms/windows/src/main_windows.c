@@ -837,6 +837,12 @@ void platform_quit(void)
     w.quitting = true;
 }
 
+// For the app's thread, which the system asks while it runs.
+void platform_keep_screen_on(bool on)
+{
+    SetThreadExecutionState(on ? ES_CONTINUOUS | ES_DISPLAY_REQUIRED : ES_CONTINUOUS);
+}
+
 // Windows says whether AC is online, whether there is a battery and whether it is charging, and
 // its charge, each of which it can say it doesn't know (255); not its voltage.
 bool platform_power(platform_power_t* power)
