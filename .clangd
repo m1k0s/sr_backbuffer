@@ -13,9 +13,4 @@ CompileFlags:
 If:
   PathMatch: lib/sr_assets/sr_assets\.h
 CompileFlags:
-  Add: [-xc, -std=c99, -DSR_ASSETS_IMPLEMENTATION]
----
-If:
-  PathMatch: lib/sr_assets/sr_assets_writer\.h
-CompileFlags:
-  Add: [-xc, -std=c99, -DSR_ASSETS_WRITER_IMPLEMENTATION]
+  Add: [-xc, -std=c99, -DSR_ASSETS_IMPLEMENTATION, -DSR_ASSETS_WRITER=1]

@@ -1,4 +1,3 @@
 #define SR_ASSETS_IMPLEMENTATION
+#define SR_ASSETS_WRITER 1
 #include "sr_assets.h"
-#define SR_ASSETS_WRITER_IMPLEMENTATION
-#include "sr_assets_writer.h"

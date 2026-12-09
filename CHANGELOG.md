@@ -15,8 +15,8 @@ to the pixels drawn is listed under Changed.
   structs for it in one allocation; `sr_assets_get(assets, type, id)` finds one by the hash of
   its name (`sr_assets_hash`), and `sr_assets_unload` frees them. Assets share what they point
   to, and pixmaps are stored as `SR_PIXEL_RGB565_SWAPPED`, converted at load in other builds.
-  `sr_assets_writer.h` writes packs from the library's structs. The test app's
-  `test_3d_assets` draws the same from its structs and from a pack of them.
+  `sr_assets_write`, built with `SR_ASSETS_WRITER`, writes packs from the library's structs.
+  The test app's `test_3d_assets` draws the same from its structs and from a pack of them.
 - Ruin Dash loads its meshes from `resources/ruin_dash.srpack` (90 KB) rather than compiling
   their headers' data in; `tools/assets/make_pack.py` makes a pack and its ids header from
   generated mesh headers, and `--compare` checks a pack against headers.

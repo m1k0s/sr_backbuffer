@@ -88,11 +88,13 @@ are the structs themselves was decided against:
   `sr_3d_mesh_t` and the others for every caller, generated headers included, and add an
   offset to every array read, to save copying a few small structs at load.
 
-## Writer: `lib/sr_assets/sr_assets_writer.h`
+## Writer: `sr_assets_write()`, with `SR_ASSETS_WRITER`
 
-Writes a pack from the library's structs in memory: the demo's round-trip scenes, and
-`tools/assets/` turning the generated headers into packs. Entries name assets; what a named asset
-points at and no entry names (a submesh's material, a material's texture) is stored unnamed.
+In `sr_assets.h`, built only where `SR_ASSETS_WRITER` is 1, so that apps that only load leave it
+out. The format (`sr_assets_file_*_t`) is internal, in the implementation. It writes a pack from
+the library's structs in memory: the demo's round-trip scenes, and `tools/assets/` turning the
+generated headers into packs. Entries name assets; what a named asset points at and no entry
+names (a submesh's material, a material's texture) is stored unnamed.
 
 ## Tests
 

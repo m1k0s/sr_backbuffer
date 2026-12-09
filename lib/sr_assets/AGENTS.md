@@ -1,7 +1,8 @@
 # lib/sr_assets
 
-`sr_assets.h` loads asset packs; `sr_assets_writer.h` writes them. The format is the
-`sr_assets_file_*_t` structs (`TODO_asset_packs.md` has the design while it is being built).
+`sr_assets.h` loads asset packs, and writes them with `SR_ASSETS_WRITER` (tools and tests). The
+format is the `sr_assets_file_*_t` structs, in the implementation: internal, not API
+(`TODO_asset_packs.md` has the design while it is being built).
 Arrays are read in place; the structs pointing to them are built at load, deliberately
 (layout-matched loading was decided against: the pack is read-only and pointer sizes differ).
 

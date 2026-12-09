@@ -2336,7 +2336,8 @@ INCLUDE_FILE_PATTERNS  =
 
 PREDEFINED             = NK_API= \
                          SR_3D_PROFILE=1 \
-                         SR_3D_PROFILE_COUNTERS=1
+                         SR_3D_PROFILE_COUNTERS=1 \
+                         SR_ASSETS_WRITER=1
 
 # If the MACRO_EXPANSION and EXPAND_ONLY_PREDEF tags are set to YES then this
 # tag can be used to specify a list of macro names that should be expanded. The

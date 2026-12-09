@@ -1517,7 +1517,7 @@ namespace Editor
 		// Asset packs (lib/sr_assets/sr_assets.h, the sr_assets_file_*_t structs): the selected
 		// meshes, their clips, materials and textures in one file, each material and texture once
 		// however many meshes use it, with a header of their ids. The values are the ones the
-		// mesh's header would give the C compiler, and the layout is sr_assets_writer.h's.
+		// mesh's header would give the C compiler, and the layout is sr_assets_write()'s.
 
 		// A float as the C compiler reads the header's text of it, a double.
 		private static double CValue(float value)

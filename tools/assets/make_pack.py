@@ -10,9 +10,9 @@ Each HEADER is a mesh as MeshExporter.cs writes it, hand edits kept: <name>_mesh
 (<NAME>_CLIP_NAMES), in the clips' order, so that the header's clip and bone enums still index
 them. IDS gets a #define for each: <PREFIX>_MESH_<NAME> and <PREFIX>_CLIP_<NAME>_<CLIP>.
 
-It writes a C program that includes the headers and sr_assets_writer.h, builds it with the host's
-compiler (cc, or CC) in the boards' pixel format, SR_PIXEL_RGB565_SWAPPED, so that the textures'
-pixels go in unchanged, and runs it. Run it again when a header changes; commit both outputs.
+It writes a C program that includes the headers and sr_assets.h with its writer, builds it with
+the host's compiler (cc, or CC) in the boards' pixel format, SR_PIXEL_RGB565_SWAPPED, so that the
+textures' pixels go in unchanged, and runs it. Run it again when a header changes; commit both outputs.
 
     tools/assets/make_pack.py --compare PACK HEADER...
 
@@ -42,9 +42,8 @@ def prelude(headers):
         "#define SR_3D_IMPLEMENTATION",
         '#include "sr_3d.h"',
         "#define SR_ASSETS_IMPLEMENTATION",
+        "#define SR_ASSETS_WRITER 1",
         '#include "sr_assets.h"',
-        "#define SR_ASSETS_WRITER_IMPLEMENTATION",
-        '#include "sr_assets_writer.h"',
         "#include <stdio.h>",
         "#include <stdlib.h>",
         "#include <string.h>",

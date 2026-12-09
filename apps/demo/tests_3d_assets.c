@@ -1,7 +1,7 @@
 #include "tests.h"
 #include "sr_3d.h"
+#define SR_ASSETS_WRITER 1
 #include "sr_assets.h"
-#include "sr_assets_writer.h"
 #include "cube.h"
 #include "utah_teapot.h"
 #include "meshes/test_character.h"
