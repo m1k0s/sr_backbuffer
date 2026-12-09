@@ -1,5 +1,5 @@
 #include "sr_3d.h"
-#include "character_male_g.h"
+#include "meshes/test_character.h"
 #include "tests.h"
 
 // A third-person platformer-style scene that fills the screen: a tiled floor running into a
@@ -831,7 +831,7 @@ static void scene_frame(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
     sr_3d_transform_identity(&model);
     sr_3d_transform_rotate_y(&model, sina, cosa);
     sr_3d_transform_scale(&model, SCENE_FIXED(2.5f), SCENE_FIXED(2.5f), SCENE_FIXED(2.5f));
-    scene_add(character_male_g_mesh(), &model);
+    scene_add(test_character_mesh(), &model);
     scene_add_placed(&wooden_crate, scene_wooden_crates, sizeof(scene_wooden_crates) / sizeof(*scene_wooden_crates));
     scene_add_placed(&metal_crate, scene_metal_crates, sizeof(scene_metal_crates) / sizeof(*scene_metal_crates));
     scene_add_placed(&bush, scene_bushes, sizeof(scene_bushes) / sizeof(*scene_bushes));

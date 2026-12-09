@@ -24,6 +24,8 @@
   to `scene_list` in `tools/check/check.c` too, then `regression.sh --update` for its hashes.
 - `test_3d_scene` draws every pixel (no clear) and its floor and walls have no depth, so nothing
   may reach behind a wall: see the comment at the top of `tests_3d_scene.c`.
+- `meshes/test_character.h` is the scenes' own copy of `character_male_g.h`, renamed, so that
+  re-exporting the games' character doesn't move the golden hashes: don't re-export it.
 - The Utah teapot (`utah_teapot.h`) must be called the Utah Teapot and credited to the
   University of Utah (`tests_3d_teapot.c`).
 - `tests_3d_materials.c` is for checking and coverage, not timing.

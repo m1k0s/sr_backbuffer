@@ -46,7 +46,7 @@ Its Doxygen describes the pipeline. What a change can break:
   geometry 2-3%). Smooth triangles of one colour are found at draw time
   (`sr_3d_triangle_list_draw_triangle`), not in the triangle loop (3-11% on smooth meshes'
   prepare). GCC's loop choices swing with small changes anywhere in a scanline function
-  (`tools/check/codegen.py --build` names the loop that moved; run it before `tools/ci.py`):
+  (`tools/check/codegen.py --build`, which `tools/precommit.sh` runs, names the loop that moved):
   time a hot-loop change on the device.
 - The triangle loop is inlined into `sr_3d_emit`, whose frame holds two `sr_3d_lighting_t` and
   whose loop reads `sr_3d_geometry_t`. Growing either, or the code around the loop, changed

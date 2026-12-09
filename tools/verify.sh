@@ -1,8 +1,11 @@
 #!/bin/bash
-# Everything a commit has to pass, at the same time, with a line for each step as it ends:
+# What tools/ci.py runs (build.yml), on this machine and, with --remote, on debian and the
+# Windows VM: the gate before tools/land.py when the local CI is down. At the same time, with a
+# line for each step as it ends:
 #
 #   tools/verify.sh            this machine: the regression tests (every configuration), the
-#                              apps in debug and release (Xcode on macOS, build.sh on Linux),
+#                              test app in debug and release and the other apps in release
+#                              (Xcode on macOS, build.sh on Linux),
 #                              every ESP32 env, codegen.py and the hello apps on one env
 #                              (when PlatformIO is installed)
 #   tools/verify.sh --remote   and Linux on debian, and Windows (clang-cl and cl) in its VM
@@ -14,7 +17,8 @@
 # of this checkout's own, replacing what an earlier run left: ~/verify/<checkout> on debian,
 # ~/vm/verify/<checkout> (the VM's Z:\verify\<checkout>), and in the VM C:\verify\<checkout>
 # and C:\build\verify-<checkout>-<compiler>. VERIFY_LINUX and VERIFY_WINDOWS name the machines
-# (debian.local, and $USER@192.168.122.60 reached through it).
+# (debian.local, and $USER@192.168.122.60 reached through it). A --remote run that passes records
+# the working tree's git tree in ci_passed.txt, as tools/ci.py does, for tools/land.py.
 set -e
 repo=$(cd "$(dirname "$0")/.." && pwd)
 logs=$repo/build/verify
@@ -33,6 +37,12 @@ pio=$(command -v pio || true)
 rm -rf "$logs"
 mkdir -p "$logs"
 cd "$repo"
+
+# The working tree as a git tree, untracked files too, staged through an index of its own.
+GIT_INDEX_FILE=$logs/index git read-tree HEAD
+GIT_INDEX_FILE=$logs/index git add -A
+tree=$(GIT_INDEX_FILE=$logs/index git write-tree)
+rm -f "$logs/index"
 
 # step NAME COMMAND...: runs COMMAND in the background, logging to NAME's log, and prints
 # NAME's result when it ends.
@@ -57,13 +67,13 @@ app()
 {
     case $(uname) in
         Darwin) platforms/macos/build.sh debug && platforms/macos/build.sh release &&
-            platforms/macos/build.sh debug hello_2d_world && platforms/macos/build.sh release hello_2d_world &&
-            platforms/macos/build.sh debug hello_3d_world && platforms/macos/build.sh release hello_3d_world && platforms/macos/build.sh debug hello_platform && platforms/macos/build.sh release hello_platform &&
-            platforms/macos/build.sh debug orbit_camera && platforms/macos/build.sh release orbit_camera && platforms/macos/build.sh debug animation_viewer && platforms/macos/build.sh release animation_viewer && platforms/macos/build.sh debug animated_crate && platforms/macos/build.sh release animated_crate && platforms/macos/build.sh debug alien_march && platforms/macos/build.sh release alien_march && platforms/macos/build.sh debug alien_march_3d && platforms/macos/build.sh release alien_march_3d && platforms/macos/build.sh debug ruin_dash && platforms/macos/build.sh release ruin_dash ;;
+            platforms/macos/build.sh release hello_2d_world &&
+            platforms/macos/build.sh release hello_3d_world && platforms/macos/build.sh release hello_platform &&
+            platforms/macos/build.sh release orbit_camera && platforms/macos/build.sh release animation_viewer && platforms/macos/build.sh release animated_crate && platforms/macos/build.sh release alien_march && platforms/macos/build.sh release alien_march_3d && platforms/macos/build.sh release ruin_dash ;;
         Linux) platforms/linux/build.sh debug && platforms/linux/build.sh release &&
-            platforms/linux/build.sh debug hello_2d_world && platforms/linux/build.sh release hello_2d_world &&
-            platforms/linux/build.sh debug hello_3d_world && platforms/linux/build.sh release hello_3d_world && platforms/linux/build.sh debug hello_platform && platforms/linux/build.sh release hello_platform &&
-            platforms/linux/build.sh debug orbit_camera && platforms/linux/build.sh release orbit_camera && platforms/linux/build.sh debug animation_viewer && platforms/linux/build.sh release animation_viewer && platforms/linux/build.sh debug animated_crate && platforms/linux/build.sh release animated_crate && platforms/linux/build.sh debug alien_march && platforms/linux/build.sh release alien_march && platforms/linux/build.sh debug alien_march_3d && platforms/linux/build.sh release alien_march_3d && platforms/linux/build.sh debug ruin_dash && platforms/linux/build.sh release ruin_dash ;;
+            platforms/linux/build.sh release hello_2d_world &&
+            platforms/linux/build.sh release hello_3d_world && platforms/linux/build.sh release hello_platform &&
+            platforms/linux/build.sh release orbit_camera && platforms/linux/build.sh release animation_viewer && platforms/linux/build.sh release animated_crate && platforms/linux/build.sh release alien_march && platforms/linux/build.sh release alien_march_3d && platforms/linux/build.sh release ruin_dash ;;
     esac
 }
 
@@ -85,13 +95,14 @@ esp32()
 
 on_linux()
 {
-    ssh -o BatchMode=yes "$linux" "cd verify/$checkout && platforms/linux/build.sh debug && platforms/linux/build.sh release && platforms/linux/build.sh debug hello_2d_world && platforms/linux/build.sh release hello_2d_world && platforms/linux/build.sh debug hello_3d_world && platforms/linux/build.sh release hello_3d_world && platforms/linux/build.sh debug hello_platform && platforms/linux/build.sh release hello_platform && platforms/linux/build.sh debug orbit_camera && platforms/linux/build.sh release orbit_camera && platforms/linux/build.sh debug animation_viewer && platforms/linux/build.sh release animation_viewer && platforms/linux/build.sh debug animated_crate && platforms/linux/build.sh release animated_crate && platforms/linux/build.sh debug alien_march && platforms/linux/build.sh release alien_march && platforms/linux/build.sh debug alien_march_3d && platforms/linux/build.sh release alien_march_3d && platforms/linux/build.sh debug ruin_dash && platforms/linux/build.sh release ruin_dash && tools/check/regression.sh"
+    ssh -o BatchMode=yes "$linux" "cd verify/$checkout && platforms/linux/build.sh debug && platforms/linux/build.sh release && platforms/linux/build.sh release hello_2d_world && platforms/linux/build.sh release hello_3d_world && platforms/linux/build.sh release hello_platform && platforms/linux/build.sh release orbit_camera && platforms/linux/build.sh release animation_viewer && platforms/linux/build.sh release animated_crate && platforms/linux/build.sh release alien_march && platforms/linux/build.sh release alien_march_3d && platforms/linux/build.sh release ruin_dash && tools/check/regression.sh"
 }
 
-# on_windows COMPILER
+# on_windows COMPILER CONFIGURATION: the test app in debug and release, the other apps in
+# CONFIGURATION, as build.yml builds them with COMPILER.
 on_windows()
 {
-    ssh -o BatchMode=yes -J "$linux" "$windows" "cmd /c \"set CC=$1&& set BUILD_DIR=C:\\build\\verify-$checkout-$1&& cd /d C:\\verify\\$checkout&& platforms\\windows\\build.bat debug&& platforms\\windows\\build.bat release&& platforms\\windows\\build.bat debug hello_2d_world&& platforms\\windows\\build.bat release hello_2d_world&& platforms\\windows\\build.bat debug hello_3d_world&& platforms\\windows\\build.bat release hello_3d_world&& platforms\\windows\\build.bat debug hello_platform&& platforms\\windows\\build.bat release hello_platform&& platforms\\windows\\build.bat debug orbit_camera&& platforms\\windows\\build.bat release orbit_camera&& platforms\\windows\\build.bat debug animation_viewer&& platforms\\windows\\build.bat release animation_viewer&& platforms\\windows\\build.bat debug animated_crate&& platforms\\windows\\build.bat release animated_crate&& platforms\\windows\\build.bat debug alien_march&& platforms\\windows\\build.bat release alien_march&& platforms\\windows\\build.bat debug alien_march_3d&& platforms\\windows\\build.bat release alien_march_3d&& platforms\\windows\\build.bat debug ruin_dash&& platforms\\windows\\build.bat release ruin_dash&& tools\\check\\regression.bat\""
+    ssh -o BatchMode=yes -J "$linux" "$windows" "cmd /c \"set CC=$1&& set BUILD_DIR=C:\\build\\verify-$checkout-$1&& cd /d C:\\verify\\$checkout&& platforms\\windows\\build.bat debug&& platforms\\windows\\build.bat release&& platforms\\windows\\build.bat $2 hello_2d_world&& platforms\\windows\\build.bat $2 hello_3d_world&& platforms\\windows\\build.bat $2 hello_platform&& platforms\\windows\\build.bat $2 orbit_camera&& platforms\\windows\\build.bat $2 animation_viewer&& platforms\\windows\\build.bat $2 animated_crate&& platforms\\windows\\build.bat $2 alien_march&& platforms\\windows\\build.bat $2 alien_march_3d&& platforms\\windows\\build.bat $2 ruin_dash&& tools\\check\\regression.bat\""
 }
 
 if $remote; then
@@ -115,8 +126,8 @@ else
 fi
 if $remote; then
     step linux on_linux
-    step windows-clang-cl on_windows clang-cl
-    step windows-cl on_windows cl
+    step windows-clang-cl on_windows clang-cl release
+    step windows-cl on_windows cl debug
     steps="$steps linux windows-clang-cl windows-cl"
 fi
 echo "running $steps"
@@ -134,4 +145,8 @@ for name in $steps; do
     fi
 done
 [ $failed = 0 ] && echo "all passed" || echo "failed"
+if [ $failed = 0 ] && $remote; then
+    echo "$tree verify.sh $(date +%Y-%m-%dT%H:%M:%S) $checkout" >> "$(git rev-parse --path-format=absolute --git-common-dir)/ci_passed.txt"
+    echo "recorded: tree ${tree:0:12} passed (tools/land.py lands a branch whose tip has it)"
+fi
 exit $failed

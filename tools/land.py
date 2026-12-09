@@ -1,33 +1,44 @@
 #!/usr/bin/env python3
-# Lands a worktree's branch on master: merges it in the main checkout, pushes master to `local`,
-# and cleans up after it:
+# Starts a task's worktree, and lands its branch on master: merges it in the main checkout,
+# pushes master to `local`, and cleans up after it:
 #
-#   tools/land.py BRANCH                       fast-forward master to BRANCH
-#   tools/land.py BRANCH -F FILE               a merge commit, with FILE's message, when master
-#                                              has moved on (or -m MESSAGE)
-#   tools/land.py BRANCH --keep                keep BRANCH's worktree, its branch and its CI
-#                                              branches, for more work
+#   tools/land.py --start TASK                 a worktree for TASK: ../<checkout>_TASK on a new
+#                                              branch TASK from master, its commits unsigned
+#   tools/land.py BRANCH                       what landing BRANCH would merge, to review: its
+#                                              commits and messages, its files, its CI status
+#   tools/land.py BRANCH -F FILE               land it: a signed merge commit with FILE's
+#                                              message (or -m MESSAGE)
+#   tools/land.py BRANCH -F FILE --keep        land it, keeping its worktree, its branch and its
+#                                              CI branches, for more work
+#   tools/land.py BRANCH -F FILE --no-ci       land it without a passing CI run: only when the
+#                                              user says so
 #   tools/land.py BRANCH --drop                clean up without landing: a prototype not kept
 #   tools/land.py --sync                       in a worktree: bring master in, keeping what is
 #                                              uncommitted, so that its diff shows only this work
 #
-# Runs in the main checkout, on master: a session isolated in a worktree leaves it first
-# (ExitWorktree). It checks before it changes anything: BRANCH's worktree has nothing
-# uncommitted, and master can fast-forward or a message is given. Then it merges, pushes master
-# to `local`, deletes the checkout's CI branches there that exist (wip/<checkout> and
-# board/<env>/<checkout>, as tools/ci.py names them), removes the worktree and deletes the branch.
-# A merge commit is signed, so it waits for Touch ID. Pushing to GitHub stays with the user.
-# --drop merges and pushes nothing: it cleans up the same way, and prints the commit BRANCH was
-# at, which `git branch BRANCH <commit>` brings back until git collects it. Commit what is worth
-# keeping first: it refuses a worktree with changes, as landing does.
+# --start runs anywhere in the repository. It copies the main checkout's platformio_local.ini
+# (gitignored; it pins the boards) into the worktree, and turns commit signing off there alone
+# (extensions.worktreeConfig, then commit.gpgsign false in its config.worktree): a branch's
+# commits are a work in progress, and master's merge commit is the one signed.
+#
+# The preview runs anywhere. Landing runs in the main checkout, on master: a session isolated in
+# a worktree leaves it first (ExitWorktree). It checks before it changes anything: BRANCH's worktree has nothing
+# uncommitted, and BRANCH's tip passed tools/ci.py (its tree is in ci_passed.txt, which ci.py
+# writes), unless BRANCH changes only notes and docs (*.md, docs/, .claude/). Then it merges,
+# always as a merge commit, signed, so it waits for Touch ID; pushes master to `local`; deletes
+# the checkout's CI branches there that exist (wip/<checkout> and board/<env>/<checkout>, as
+# tools/ci.py names them); removes the worktree and deletes the branch. Pushing to GitHub stays
+# with the user. --drop merges and pushes nothing: it cleans up the same way, and prints the
+# commit BRANCH was at, which `git branch BRANCH <commit>` brings back until git collects it.
+# Commit what is worth keeping first: it refuses a worktree with changes, as landing does.
 #
 # --sync runs in the worktree, on its branch. It sets what is uncommitted aside (untracked files
 # too) as a stash commit kept under refs/sync/<branch>, not in the stash every worktree shares,
-# fast-forwards the branch to master (or merges master in, a signed commit, if the branch has
-# commits of its own), then puts the work back. CHANGELOG.md merges by union (.gitattributes), so
-# two branches' Unreleased lines don't conflict. Conflicts anywhere else are left marked in the
-# files, and `git stash apply refs/sync/<branch>` brings the work back as it was.
-import argparse, os, subprocess, sys
+# fast-forwards the branch to master (or merges master in, if the branch has commits of its own),
+# then puts the work back. CHANGELOG.md merges by union (.gitattributes), so two branches'
+# Unreleased lines don't conflict. Conflicts anywhere else are left marked in the files, and
+# `git stash apply refs/sync/<branch>` brings the work back as it was.
+import argparse, os, shutil, subprocess, sys
 import debian
 
 
@@ -44,16 +55,40 @@ def step(text):
 
 parser = argparse.ArgumentParser(allow_abbrev=False)
 parser.add_argument('branch', nargs='?')
-parser.add_argument('-m', dest='message', help='the merge commit\'s message, if it takes one')
+parser.add_argument('-m', dest='message', help='the merge commit\'s message')
 parser.add_argument('-F', dest='file', help='a file holding the merge commit\'s message')
 parser.add_argument('--keep', action='store_true', help='keep the worktree, the branch and its CI branches')
 parser.add_argument('--drop', action='store_true', help='clean up without merging or pushing')
+parser.add_argument('--no-ci', action='store_true', help='land without a passing CI run (only when the user says so)')
 parser.add_argument('--sync', action='store_true', help='in a worktree: bring master in, keeping uncommitted work')
+parser.add_argument('--start', metavar='TASK', help='a worktree of its own for TASK, on a new branch from master')
 args = parser.parse_args()
-if args.sync and (args.drop or args.keep or args.message or args.file):
-    parser.error('--sync takes no --drop, --keep, -m or -F')
-if not args.sync and not args.branch:
+if args.start and (args.branch or args.sync or args.drop or args.keep or args.message or args.file or args.no_ci):
+    parser.error('--start takes only the task\'s name')
+if args.sync and (args.drop or args.keep or args.message or args.file or args.no_ci):
+    parser.error('--sync takes no --drop, --keep, --no-ci, -m or -F')
+if not args.sync and not args.start and not args.branch:
     parser.error('give the branch to land')
+
+common = git('rev-parse', '--path-format=absolute', '--git-common-dir')
+main = os.path.dirname(common)    # the main checkout
+
+
+def start(task):
+    path = os.path.join(os.path.dirname(main), f'{os.path.basename(main)}_{task}')
+    if os.path.exists(path):
+        sys.exit(f'land.py: {path} exists already')
+    if git('rev-parse', '--verify', '-q', f'refs/heads/{task}', check=False).returncode == 0:
+        sys.exit(f'land.py: a branch {task} exists already')
+    git('worktree', 'add', '-q', '-b', task, path, 'master', cwd=main)
+    local = os.path.join(main, 'platformio_local.ini')
+    if os.path.exists(local):
+        shutil.copy2(local, path)
+    if git('config', '--get', 'extensions.worktreeConfig', cwd=main, check=False).stdout.strip() != 'true':
+        git('config', 'extensions.worktreeConfig', 'true', cwd=main)
+    git('config', '--worktree', 'commit.gpgsign', 'false', cwd=path)
+    step(f'{path}: branch {task} from master at {git("rev-parse", "--short", "master")}, commits unsigned'
+         + (', platformio_local.ini copied' if os.path.exists(local) else ''))
 
 
 def sync():
@@ -61,8 +96,7 @@ def sync():
     branch = git('branch', '--show-current', cwd=here)
     if args.branch and args.branch != branch:
         sys.exit(f'land.py: --sync runs in {args.branch}\'s worktree, not on {branch or "a detached HEAD"}')
-    if git('rev-parse', '--path-format=absolute', '--git-dir', cwd=here) == \
-            git('rev-parse', '--path-format=absolute', '--git-common-dir', cwd=here):
+    if git('rev-parse', '--path-format=absolute', '--git-dir', cwd=here) == common:
         sys.exit('land.py: --sync runs in a worktree, not the main checkout')
     if git('merge-base', '--is-ancestor', 'master', 'HEAD', cwd=here, check=False).returncode == 0:
         step(f'{branch} already has everything on master')
@@ -81,7 +115,9 @@ def sync():
         git('merge', '--ff-only', '-q', 'master', cwd=here)
         step(f'{branch} fast-forwarded to master: {git("log", "--oneline", "-1", cwd=here)}')
     else:
-        step(f'{branch} has {ahead} commits of its own, so master comes in as a merge commit (Touch ID)')
+        signed = git('config', '--get', 'commit.gpgsign', cwd=here, check=False).stdout.strip() == 'true'
+        step(f'{branch} has {ahead} commits of its own, so master comes in as a merge commit'
+             + (' (signed: Touch ID)' if signed else ''))
         merged = git('merge', '--no-ff', '-q', '-m', f'Merge master into {branch}', 'master', cwd=here, check=False)
         if merged.returncode != 0:
             git('merge', '--abort', cwd=here, check=False)
@@ -100,22 +136,41 @@ def sync():
         sys.exit(1)
 
 
+def ci_status(branch):
+    # Whether BRANCH may land as far as CI goes: (True or False, a line saying why).
+    files = git('diff', '--name-only', f'master...{branch}', cwd=main).splitlines()
+    if all(f.endswith('.md') or f.startswith(('docs/', '.claude/')) for f in files):
+        return True, 'CI: not needed, as it changes only notes and docs'
+    tree = git('rev-parse', f'{branch}^{{tree}}', cwd=main)
+    try:
+        with open(os.path.join(common, 'ci_passed.txt')) as f:
+            run = next((line.split()[1] for line in f if line.split()[:1] == [tree]), None)
+    except OSError:
+        run = None
+    if run:
+        return True, f"CI: its tip's tree passed in {'run ' + run if run.isdigit() else run}"
+    return False, (f'CI: its tip\'s tree ({tree[:12]}) has not passed: tools/ci.py in its worktree, '
+                   f'with everything committed, runs it')
+
+
+if args.start:
+    start(args.start)
+    sys.exit(0)
 if args.sync:
     sync()
     sys.exit(0)
-if args.drop and (args.keep or args.message or args.file):
-    parser.error('--drop lands nothing: it takes no --keep, -m or -F')
+if args.drop and (args.keep or args.message or args.file or args.no_ci):
+    parser.error('--drop lands nothing: it takes no --keep, --no-ci, -m or -F')
 
-# The main checkout, on master.
-repo = git('rev-parse', '--show-toplevel')
-if git('rev-parse', '--path-format=absolute', '--git-dir', cwd=repo) != \
-        git('rev-parse', '--path-format=absolute', '--git-common-dir', cwd=repo):
+# The main checkout, on master. The preview, without a message, runs anywhere.
+repo = main
+previewing = not args.drop and not (args.message or args.file)
+if not previewing and git('rev-parse', '--path-format=absolute', '--git-dir') != common:
     sys.exit('land.py: run it from the main checkout, not a worktree (ExitWorktree first)')
 if git('branch', '--show-current', cwd=repo) != 'master':
     sys.exit('land.py: the main checkout is not on master')
 if git('rev-parse', '--verify', '-q', f'refs/heads/{args.branch}', cwd=repo, check=False).returncode != 0:
     sys.exit(f'land.py: no branch {args.branch}')
-debian.reach('land.py')  # before anything changes, as it pushes to `local`
 
 # The branch's worktree, if it has one, with nothing uncommitted (ignored files aside).
 worktree = None
@@ -127,25 +182,43 @@ for line in git('worktree', 'list', '--porcelain', cwd=repo).splitlines() + ['']
         worktree = current
 if worktree and os.path.realpath(worktree) == os.path.realpath(repo):
     sys.exit(f'land.py: {args.branch} is the main checkout\'s branch')
-if worktree and git('status', '--porcelain', cwd=worktree):
-    sys.exit(f'land.py: {worktree} has uncommitted changes:\n{git("status", "--short", cwd=worktree)}')
+uncommitted = git('status', '--short', cwd=worktree) if worktree else ''
 
-# A fast-forward, or a merge commit with the message given.
 ahead = git('rev-list', '--count', f'master..{args.branch}', cwd=repo)
-fast = git('merge-base', '--is-ancestor', 'master', args.branch, cwd=repo, check=False).returncode == 0
+behind = git('rev-list', '--count', f'{args.branch}..master', cwd=repo)
 tip = git('rev-parse', args.branch, cwd=repo)
+
+# Without a message: what landing would merge, for the user to review.
+if previewing:
+    if ahead == '0':
+        step(f'{args.branch} has nothing master lacks')
+        sys.exit(0)
+    passed, why = ci_status(args.branch)
+    step(f'{args.branch}: {ahead} commits master lacks' +
+         (f'; master has {behind} it lacks, which the merge brings together' if behind != '0' else ''))
+    step(why)
+    if uncommitted:
+        step(f'uncommitted in {worktree}, which landing refuses:\n{uncommitted}')
+    step('\n' + git('log', '--reverse', '--format=--- %h %s%n%n%b', f'master..{args.branch}', cwd=repo))
+    step(git('diff', '--stat', f'master...{args.branch}', cwd=repo))
+    step(f'\nto land it, with a merge message the user has approved: tools/land.py {args.branch} -F FILE')
+    sys.exit(0)
+
+if uncommitted:
+    sys.exit(f'land.py: {worktree} has uncommitted changes:\n{uncommitted}')
+if not args.drop and ahead != '0':
+    passed, why = ci_status(args.branch)
+    if not passed and not args.no_ci:
+        sys.exit(f'land.py: {why} (or --no-ci, when the user says so)')
+    step(why if passed else 'CI: skipped (--no-ci)')
+debian.reach('land.py')  # before anything changes, as it pushes to `local`
+
+# A merge commit, signed, with the message given.
 if args.drop:
     step(f'dropping {args.branch} at {tip[:12]}, with {ahead} commits master lacks')
     ahead = '0'
 elif ahead == '0':
     step(f'{args.branch} has nothing master lacks')
-elif not fast and not (args.message or args.file):
-    behind = git('log', '--oneline', f'{args.branch}..master', cwd=repo)
-    sys.exit(f'land.py: master has moved on, so landing {args.branch} takes a merge commit: give its '
-             f'message with -F FILE or -m. master has:\n{behind}')
-elif fast:
-    git('merge', '--ff-only', '-q', args.branch, cwd=repo)
-    step(f'master fast-forwarded to {args.branch}: {git("log", "--oneline", "-1", cwd=repo)}')
 else:
     message = ['-F', os.path.abspath(args.file)] if args.file else ['-m', args.message]
     merged = git('merge', '--no-ff', '-q', args.branch, *message, cwd=repo, check=False)

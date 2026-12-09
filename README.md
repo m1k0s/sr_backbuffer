@@ -27,7 +27,7 @@ the apps run on.
 | **sr_3d.h** | `lib/sr_3d/` | Meshes, materials and lighting, a camera, a z-buffer, animated meshes and an animator, drawn on several threads. Needs `sr_backbuffer.h` alone. |
 | **nuklear_backbuffer.h** | `lib/nuklear/` | Draws a Nuklear context's commands with `sr_backbuffer.h`. |
 | **Apps** | `apps/` | The test app and small examples. Each runs unchanged on every platform. |
-| **Content** | `apps/content/` | Fonts and meshes in the libraries' formats, generated, shared by the apps. |
+| **Content** | `apps/content/` | Fonts and meshes in the libraries' formats, generated, shared by the apps. An app's own meshes are in its `meshes/`. |
 | **Platforms** | `platforms/` | The window or panel, input and threads behind each app, one folder per platform. |
 | **Tools** | `tools/` | Regression tests, coverage, CI and board scripts. |
 
@@ -212,7 +212,7 @@ tools/
   ci/                the maintainers' local CI server
 external/            Nuklear 4.13.4, with small local edits
 mesh_3d_unity_exporter/
-                     the Unity scripts that write the meshes in apps/content/meshes
+                     the Unity scripts that write the meshes in apps/*/meshes
 ```
 
 ## Testing
