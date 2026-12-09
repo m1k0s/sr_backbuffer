@@ -74,7 +74,7 @@ internal RAM (257,280 bytes, 13 KB left).
 ## Files
 
 `partitions_16MB.csv` is every board's: an upload writes `resources/` as a pack
-(`resources.py`) and keeps LittleFS's `files`. A write stalls both cores 13 to 83 ms.
+(`resources.py`) when it changed and keeps LittleFS's `files`. A write stalls both cores 13 to 83 ms.
 
 ## Compiler
 
