@@ -42,6 +42,9 @@ namespace Editor
 
 		public class SimpleTexture
 		{
+			// The texture it was made from: an asset pack stores a texture once however many
+			// meshes use it, though each mesh's export makes its own SimpleTexture.
+			public Object Source;
 			public string Name;
 			public int Width;
 			public int Height;
@@ -50,6 +53,8 @@ namespace Editor
 
 		public class SimpleMaterial
 		{
+			// The material it was made from, as SimpleTexture.Source.
+			public Object Source;
 			public string Name;
 			public Vector3 Ambient = new (0.0f, 0.0f, 0.0f);
 			public Vector3 Diffuse = new (1.0f, 1.0f, 1.0f);
@@ -218,6 +223,7 @@ namespace Editor
 			{
 				simpleTexture = new SimpleTexture
 				{
+					Source = map,
 					Name = map.name.ToLower().Replace(" ", "_").Replace("-", "_"),
 					Width = map.width,
 					Height = map.height,
@@ -241,6 +247,7 @@ namespace Editor
 
 					simpleMaterial = new SimpleMaterial()
 					{
+						Source = material,
 						Name = name.ToLower().Replace(" ", "_").Replace("-", "_"),
 						Ambient = new Vector3(ambientSkyColor.r, ambientSkyColor.g, ambientSkyColor.b),
 						AffineTextures = affineTextures
@@ -1090,7 +1097,7 @@ namespace Editor
 		// The mesh's bounding box's half-sizes (sr_3d_mesh_t::positions_extents) about its centre,
 		// as sr_3d_mesh_compute_extents() works them out from the stored positions: each axis's
 		// farther end from the centre, in fixed point, rounded outwards.
-		private static string ExtentsText(StoredPositions stored)
+		private static long[] Extents(StoredPositions stored)
 		{
 			var step = System.Math.Pow(2.0, stored.RangeLog2 - 15) * 4096.0;
 			var extents = new long[3];
@@ -1100,13 +1107,18 @@ namespace Editor
 				var reach = (long)System.Math.Ceiling(System.Math.Abs(stored.Values[i] * step));
 				if (reach > extents[axis]) { extents[axis] = reach; }
 			}
+			return extents;
+		}
+
+		private static string ExtentsText(long[] extents)
+		{
 			return $"        .positions_extents = {{ {FixedText(extents[0])}, {FixedText(extents[1])}, {FixedText(extents[2])} }},\n";
 		}
 
 		// A skin's bounding box: as ExtentsText, over every vertex posed in every key frame as
 		// the library poses it (the weights as stored), and a step and four units of fixed point
 		// more for the library's rounding.
-		private static string SkinExtentsText(MeshExporter.SimpleMesh mesh, StoredPositions stored, List<MeshExporter.SimpleMesh.Submesh.Vertex> vertices, MeshExporter.Track[] positionTracks)
+		private static long[] SkinExtents(MeshExporter.SimpleMesh mesh, StoredPositions stored, List<MeshExporter.SimpleMesh.Submesh.Vertex> vertices, MeshExporter.Track[] positionTracks)
 		{
 			var step = System.Math.Pow(2.0, stored.RangeLog2 - 15);
 			var extents = new long[3];
@@ -1125,7 +1137,33 @@ namespace Editor
 					}
 				}
 			}
-			return $"        .positions_extents = {{ {FixedText(extents[0])}, {FixedText(extents[1])}, {FixedText(extents[2])} }},\n";
+			return extents;
+		}
+
+		// A skin vertex as sr_3d_skin_vertex_t holds it: its bones and the second's weight.
+		private static (int, int, int) SkinVertex(MeshExporter.SimpleMesh mesh, MeshExporter.SimpleMesh.Submesh.Vertex vertex, int weight)
+		{
+			var skin = mesh.PositionTracks[vertex.vertex].Frames[1];
+			int b0 = (int)skin.x;
+			int b1 = weight != 0 ? (int)skin.y : b0;
+			return (b0, b1, weight);
+		}
+
+		// A key frame's bone as sr_3d_skin_t::frames holds it: SR_3D_SKIN_BONE_SIZE values.
+		private static int[] SkinBone(MeshExporter.SimpleMesh mesh, StoredPositions stored, int f, int b)
+		{
+			var step = System.Math.Pow(2.0, stored.RangeLog2 - 15);
+			var q = mesh.BoneRotations[f][b];
+			var t = mesh.BoneTranslations[f][b];
+			var scale = Mathf.RoundToInt(mesh.BoneScales[f][b] * 4096.0f);
+			if (scale < 1 || scale > 32767)
+			{
+				Debug.LogError($"Bone '{mesh.BoneNames[b]}' is scaled by {mesh.BoneScales[f][b]} in key frame {f}: a skin's scales are more than 0 and under 8.");
+				scale = Mathf.Clamp(scale, 1, 32767);
+			}
+			int Rotation(float value) => Mathf.Clamp(Mathf.RoundToInt(value * 16384.0f), -16384, 16384);
+			int Translation(float value) => (int)System.Math.Max(-32768.0, System.Math.Min(32767.0, System.Math.Floor(value / step + 0.5)));
+			return new[] { Rotation(q.x), Rotation(q.y), Rotation(q.z), Rotation(q.w), Translation(t.x), Translation(t.y), Translation(t.z), scale };
 		}
 
 		// A skin's arrays and its sr_3d_skin_t: each vertex's bones and weight, then each key
@@ -1134,34 +1172,21 @@ namespace Editor
 		private static string SkinText(MeshExporter.SimpleMesh mesh, StoredPositions stored, List<MeshExporter.SimpleMesh.Submesh.Vertex> vertices, List<int> weights, int rigidCount)
 		{
 			var sb = new StringBuilder();
-			var positionTracks = mesh.PositionTracks;
 			sb.Append("    static const sr_3d_skin_vertex_t skin_vertices[] PROGMEM = {\n");
 			for (int i = 0; i < vertices.Count; ++i)
 			{
-				var skin = positionTracks[vertices[i].vertex].Frames[1];
-				int b0 = (int)skin.x;
-				int b1 = weights[i] != 0 ? (int)skin.y : b0;
-				sb.Append($"        {{ {{ {b0}, {b1} }}, {weights[i]} }},\n");
+				var (b0, b1, weight) = SkinVertex(mesh, vertices[i], weights[i]);
+				sb.Append($"        {{ {{ {b0}, {b1} }}, {weight} }},\n");
 			}
 			sb.Append("    };\n");
-			var step = System.Math.Pow(2.0, stored.RangeLog2 - 15);
 			sb.Append("    static const int16_t skin_frames[] PROGMEM = {\n");
 			for (int f = 0; f < mesh.FramesCount; ++f)
 			{
 				sb.Append($"        // key frame {f}\n");
 				for (int b = 0; b < mesh.BoneNames.Count; ++b)
 				{
-					var q = mesh.BoneRotations[f][b];
-					var t = mesh.BoneTranslations[f][b];
-					var scale = Mathf.RoundToInt(mesh.BoneScales[f][b] * 4096.0f);
-					if (scale < 1 || scale > 32767)
-					{
-						Debug.LogError($"Bone '{mesh.BoneNames[b]}' is scaled by {mesh.BoneScales[f][b]} in key frame {f}: a skin's scales are more than 0 and under 8.");
-						scale = Mathf.Clamp(scale, 1, 32767);
-					}
-					int Rotation(float value) => Mathf.Clamp(Mathf.RoundToInt(value * 16384.0f), -16384, 16384);
-					int Translation(float value) => (int)System.Math.Max(-32768.0, System.Math.Min(32767.0, System.Math.Floor(value / step + 0.5)));
-					sb.Append($"        {Rotation(q.x),6}, {Rotation(q.y),6}, {Rotation(q.z),6}, {Rotation(q.w),6}, {Translation(t.x),6}, {Translation(t.y),6}, {Translation(t.z),6}, {scale,5},\n");
+					var k = SkinBone(mesh, stored, f, b);
+					sb.Append($"        {k[0],6}, {k[1],6}, {k[2],6}, {k[3],6}, {k[4],6}, {k[5],6}, {k[6],6}, {k[7],5},\n");
 				}
 			}
 			sb.Append("    };\n");
@@ -1170,6 +1195,51 @@ namespace Editor
 			sb.Append($"        .frames = skin_frames, .frames_count = {mesh.FramesCount}, .bones_count = {mesh.BoneNames.Count},\n");
 			sb.Append("    };\n");
 			return sb.ToString();
+		}
+
+		// The vertices in the order they are written, and their positions as stored: a position,
+		// normal and texture coordinate for each lockstep vertex, an animated mesh's at rest,
+		// with its skin. A skin's vertices on one bone go first, so the strips' indices are
+		// remapped (Remap, from a lockstep vertex to where it is written).
+		private sealed class VertexOrder
+		{
+			public readonly List<MeshExporter.SimpleMesh.Submesh.Vertex> Vertices = new ();
+			public int[] Remap;
+			public readonly List<int> SkinWeights = new ();
+			public int RigidCount;
+			public StoredPositions Stored;
+		}
+
+		private static VertexOrder OrderVertices(MeshExporter.SimpleMesh mesh)
+		{
+			var positionTracks = mesh.PositionTracks;
+			var order = new VertexOrder { Remap = new int[mesh.LockstepVertices.Count] };
+			for (int pass = 0; pass < (mesh.Skinned ? 2 : 1); ++pass)
+			{
+				for (int i = 0; i < mesh.LockstepVertices.Count; ++i)
+				{
+					var v = mesh.LockstepVertices[i];
+					int weight = mesh.Skinned ? Mathf.RoundToInt(positionTracks[v.vertex].Frames[1].z * 255.0f) : 0;
+					if (mesh.Skinned && (weight == 0) != (pass == 0)) continue;
+					order.Remap[i] = order.Vertices.Count;
+					order.Vertices.Add(v);
+					order.SkinWeights.Add(weight);
+				}
+			}
+			order.RigidCount = order.SkinWeights.FindAll(w => w == 0).Count;
+			var restPositions = new List<Vector3>();
+			foreach (var v in order.Vertices) { restPositions.Add(positionTracks[v.vertex].Frames[0]); }
+			double reach = 0.0;
+			foreach (var translations in mesh.BoneTranslations)
+			{
+				foreach (var tr in translations) { reach = System.Math.Max(reach, System.Math.Max(System.Math.Abs(tr.x), System.Math.Max(System.Math.Abs(tr.y), System.Math.Abs(tr.z)))); }
+			}
+			order.Stored = StorePositions(restPositions, reach);
+			if (order.Vertices.Count > ushort.MaxValue)
+			{
+				Debug.LogError($"'{mesh.Name}' has more vertices than sr_3d_mesh_t's 16-bit indices reach.");
+			}
+			return order;
 		}
 
 		// A value in fixed point, rounded.
@@ -1443,6 +1513,390 @@ namespace Editor
 			}
 		}
 
+		// ---------------------------------------------------------------------------------------
+		// Asset packs (lib/sr_assets/sr_assets.h, the sr_assets_file_*_t structs): the selected
+		// meshes, their clips, materials and textures in one file, each material and texture once
+		// however many meshes use it, with a header of their ids. The values are the ones the
+		// mesh's header would give the C compiler, and the layout is sr_assets_write()'s.
+
+		// A float as the C compiler reads the header's text of it, a double.
+		private static double CValue(float value)
+		{
+			var culture = System.Globalization.CultureInfo.InvariantCulture;
+			return double.Parse(value.ToString(culture), culture);
+		}
+
+		// SR_FLOAT_TO_FIXED of the header's text: truncated towards 0.
+		private static int FixedOfText(float value) => (int)(CValue(value) * 4096.0);
+
+		// SR_3D_FLOAT_TO_TEXCOORD of the header's text: in float, truncated.
+		private static ushort TexCoordOfText(float value) => (ushort)(float)((float)CValue(value) * 65535.0f);
+
+		// A texel as a 565 value, red in the top 5 bits: sr_pixel() of an opaque one, and
+		// SR_PIXEL_MAGENTA, the chroma key, for any other.
+		private static ushort Pixel565(Color32 c)
+		{
+			return c.a == 255 ? (ushort)(((c.r >> 3) << 11) | ((c.g >> 2) << 5) | (c.b >> 3)) : (ushort)0xf81f;
+		}
+
+		// sr_assets_hash(): 32-bit FNV-1a of the name's UTF-8 bytes.
+		private static uint AssetHash(string name)
+		{
+			uint hash = 0x811c9dc5u;
+			foreach (var b in Encoding.UTF8.GetBytes(name)) { unchecked { hash = (hash ^ b) * 0x01000193u; } }
+			return hash;
+		}
+
+		// An asset's #define in the ids header: its name in upper case, anything but letters and
+		// digits made an underscore.
+		private static string AssetMacro(string prefix, string kind, string name)
+		{
+			var sb = new StringBuilder($"{prefix}_{kind}_");
+			foreach (var c in name.ToUpperInvariant()) { sb.Append(c < 128 && char.IsLetterOrDigit(c) ? c : '_'); }
+			return sb.ToString();
+		}
+
+		private static byte[] Bytes(System.Action<BinaryWriter> write)
+		{
+			using var stream = new MemoryStream();
+			using (var writer = new BinaryWriter(stream)) { write(writer); }
+			return stream.ToArray();
+		}
+
+		// A pack as it is written: arrays and records each start on a 16-byte boundary.
+		private sealed class PackBuffer
+		{
+			private readonly List<byte> data = new ();
+			public int Size => data.Count;
+
+			public uint Reserve(int bytes)
+			{
+				while (data.Count % 16 != 0) { data.Add(0); }
+				var offset = (uint)data.Count;
+				data.AddRange(new byte[bytes]);
+				return offset;
+			}
+
+			// An array's offset, or 0 for none.
+			public uint Array(byte[] bytes)
+			{
+				if (bytes == null || bytes.Length == 0) return 0;
+				var offset = Reserve(bytes.Length);
+				Put(offset, bytes);
+				return offset;
+			}
+
+			public void Put(uint offset, byte[] bytes)
+			{
+				for (int i = 0; i < bytes.Length; ++i) { data[(int)offset + i] = bytes[i]; }
+			}
+
+			public byte[] ToArray() => data.ToArray();
+		}
+
+		// A mesh going into a pack, under its name.
+		private sealed class PackMesh
+		{
+			public string Name;
+			public MeshExporter.SimpleMesh Mesh;
+			public VertexOrder Order;
+			public uint FirstClip;
+		}
+
+		private const int PackTypes = 6;
+		private const int PackTypeTexture = 0, PackTypeMaterial = 3, PackTypeMesh = 4, PackTypeClip = 5;
+		private static readonly int[] PackRecordSizes = { 16, 20, 16, 64, 88, 16 };
+		private const uint PackNone = 0xffffffffu;
+
+		// The pack of meshes, and the ids header's text.
+		private static (byte[], string) BuildPack(List<PackMesh> meshes, string prefix, string packName)
+		{
+			// The materials the meshes' submeshes use, then their textures, each once.
+			var materials = new List<MeshExporter.SimpleMaterial>();
+			var textures = new List<MeshExporter.SimpleTexture>();
+			int MaterialIndex(MeshExporter.SimpleMaterial m) => materials.FindIndex(x => x == m || (x.Source != null && x.Source == m.Source));
+			int TextureIndex(MeshExporter.SimpleTexture t) => textures.FindIndex(x => x == t || (x.Source != null && x.Source == t.Source));
+			foreach (var pm in meshes)
+			{
+				foreach (var submesh in pm.Mesh.Submeshes)
+				{
+					if (submesh.Material != null && MaterialIndex(submesh.Material) < 0) { materials.Add(submesh.Material); }
+				}
+			}
+			foreach (var m in materials)
+			{
+				if (m.DiffuseMap != null && TextureIndex(m.DiffuseMap) < 0) { textures.Add(m.DiffuseMap); }
+			}
+			var clips = new List<MeshExporter.SimpleClip>();
+			foreach (var pm in meshes)
+			{
+				pm.FirstClip = (uint)clips.Count;
+				clips.AddRange(pm.Mesh.Clips);
+			}
+			var counts = new[] { textures.Count, 0, 0, materials.Count, meshes.Count, clips.Count };
+
+			// The names, each type's sorted by id; and the ids header.
+			var ids = new List<(uint, uint)>[PackTypes];
+			for (int t = 0; t < PackTypes; ++t) { ids[t] = new List<(uint, uint)>(); }
+			var header = new StringBuilder();
+			header.Append($"// The ids of the assets in {packName}, for sr_assets_get(): sr_assets_hash() of each\n");
+			header.Append("// asset's name, as mesh_3d_unity_exporter/MeshExporter.cs exported them. A mesh's clips and\n");
+			header.Append("// bones are also numbered as its sr_3d_mesh_t::clips and its skin's bones hold them.\n\n");
+			header.Append($"#ifndef {prefix}_ASSETS_H_\n#define {prefix}_ASSETS_H_\n\n");
+			void Name(int type, string kind, string name, int index)
+			{
+				var hash = AssetHash(name);
+				if (ids[type].Exists(id => id.Item1 == hash))
+				{
+					throw new System.InvalidOperationException($"Two {kind.ToLower()}s in the pack have the id of '{name}': rename one.");
+				}
+				ids[type].Add((hash, (uint)index));
+				header.Append($"#define {AssetMacro(prefix, kind, name)} 0x{hash:x8}u\n");
+			}
+			var textureNames = UniqueIdentifiers(textures.ConvertAll(t => t.Name));
+			for (int i = 0; i < textures.Count; ++i) { Name(PackTypeTexture, "TEXTURE", textureNames[i], i); }
+			var materialNames = UniqueIdentifiers(materials.ConvertAll(m => m.Name));
+			for (int i = 0; i < materials.Count; ++i) { Name(PackTypeMaterial, "MATERIAL", materialNames[i], i); }
+			for (int i = 0; i < meshes.Count; ++i)
+			{
+				var pm = meshes[i];
+				Name(PackTypeMesh, "MESH", pm.Name, i);
+				for (int c = 0; c < pm.Mesh.Clips.Count; ++c)
+				{
+					Name(PackTypeClip, "CLIP", $"{pm.Name}/{pm.Mesh.Clips[c].Name}", (int)pm.FirstClip + c);
+				}
+				var clipNames = ClipNames(pm.Mesh);
+				for (int c = 0; c < clipNames.Count; ++c) { header.Append($"#define {AssetMacro(prefix, "CLIP_INDEX", pm.Name + "_" + clipNames[c])} {c}\n"); }
+				var boneNames = UniqueIdentifiers(pm.Mesh.BoneNames);
+				for (int b = 0; b < boneNames.Count; ++b) { header.Append($"#define {AssetMacro(prefix, "BONE", pm.Name + "_" + boneNames[b])} {b}\n"); }
+			}
+			header.Append($"\n#endif // {prefix}_ASSETS_H_\n");
+			foreach (var list in ids) { list.Sort((a, b) => a.Item1.CompareTo(b.Item1)); }
+
+			// The header, the sections, each one's records and ids, then the arrays.
+			var pack = new PackBuffer();
+			pack.Reserve(32);
+			var sections = pack.Reserve(PackTypes * 20);
+			var records = new uint[PackTypes];
+			for (int t = 0; t < PackTypes; ++t)
+			{
+				records[t] = counts[t] == 0 ? 0 : pack.Reserve(counts[t] * PackRecordSizes[t]);
+				var idsOffset = pack.Array(Bytes(w => { foreach (var (hash, index) in ids[t]) { w.Write(hash); w.Write(index); } }));
+				pack.Put(sections + (uint)(t * 20), Bytes(w =>
+				{
+					w.Write((ushort)t); w.Write((ushort)PackRecordSizes[t]); w.Write((uint)counts[t]);
+					w.Write(records[t]); w.Write((uint)ids[t].Count); w.Write(idsOffset);
+				}));
+			}
+
+			for (int i = 0; i < textures.Count; ++i)
+			{
+				var texture = textures[i];
+				var pixels = pack.Array(Bytes(w =>
+				{
+					foreach (var c in texture.Pixels) { var v = Pixel565(c); w.Write((byte)(v >> 8)); w.Write((byte)v); }
+				}));
+				pack.Put(records[PackTypeTexture] + (uint)(i * 16), Bytes(w =>
+				{
+					w.Write((ushort)texture.Width); w.Write((ushort)texture.Height); w.Write((ushort)(texture.Width * 2));
+					w.Write((byte)0); w.Write((byte)0); w.Write((ushort)0xf81f); w.Write((ushort)0); w.Write(pixels);
+				}));
+			}
+
+			for (int i = 0; i < materials.Count; ++i)
+			{
+				var m = materials[i];
+				pack.Put(records[PackTypeMaterial] + (uint)(i * 64), Bytes(w =>
+				{
+					foreach (var v in new[] { m.Ambient, m.Diffuse, m.Specular }) { w.Write(FixedOfText(v.x)); w.Write(FixedOfText(v.y)); w.Write(FixedOfText(v.z)); }
+					w.Write(FixedOfText(m.Shininess)); w.Write(FixedOfText(m.Alpha));
+					w.Write(0); w.Write(0);
+					w.Write(m.DiffuseMap != null ? (uint)TextureIndex(m.DiffuseMap) : PackNone);
+					// Compositing, blend, wrap, shading and culling as the header writes them, all 0.
+					w.Write((byte)0); w.Write((byte)0); w.Write((byte)0); w.Write((byte)0); w.Write((byte)0);
+					w.Write((byte)(m.AffineTextures ? 1 : 0)); w.Write((byte)0); w.Write((byte)0);
+				}));
+			}
+
+			for (int i = 0; i < meshes.Count; ++i)
+			{
+				pack.Put(records[PackTypeMesh] + (uint)(i * 88), PackMeshRecord(pack, meshes[i], MaterialIndex));
+			}
+
+			for (int i = 0; i < clips.Count; ++i)
+			{
+				var clip = clips[i];
+				var times = clip.EvenlySpaced ? 0 : pack.Array(Bytes(w =>
+				{
+					foreach (var time in clip.FrameTimes) { w.Write((int)FixedFromFloat(time)); }
+					if (clip.Loops) { w.Write((int)FixedFromFloat(clip.Duration)); }
+				}));
+				pack.Put(records[PackTypeClip] + (uint)(i * 16), Bytes(w =>
+				{
+					w.Write(times); w.Write(clip.EvenlySpaced ? (int)FixedFromFloat(clip.FramesPerSecond) : 0);
+					w.Write((ushort)clip.FirstFrame); w.Write((ushort)clip.FrameTimes.Count);
+					w.Write((byte)(clip.Loops ? 1 : 0)); w.Write((byte)0); w.Write((byte)0); w.Write((byte)0);
+				}));
+			}
+
+			pack.Reserve(0);
+			var size = (uint)pack.Size;
+			pack.Put(0, Bytes(w =>
+			{
+				w.Write(Encoding.ASCII.GetBytes("SRPK")); w.Write((ushort)1); w.Write((ushort)12);
+				w.Write(size); w.Write((uint)PackTypes); w.Write(sections); w.Write(0); w.Write(0); w.Write(0);
+			}));
+			return (pack.ToArray(), header.ToString());
+		}
+
+		// A mesh's arrays, written into the pack, and its record, as its header holds them.
+		private static byte[] PackMeshRecord(PackBuffer pack, PackMesh pm, System.Func<MeshExporter.SimpleMaterial, int> materialIndex)
+		{
+			var mesh = pm.Mesh;
+			var order = pm.Order;
+			var vertices = order.Vertices;
+			var stored = order.Stored;
+			var positionTracks = mesh.PositionTracks;
+			var normalTracks = mesh.NormalTracks;
+
+			var positions = pack.Array(Bytes(w => { foreach (var v in stored.Values) { w.Write(v); } }));
+			var normals = pack.Array(Bytes(w =>
+			{
+				foreach (var v in vertices)
+				{
+					var n = normalTracks[v.normal].Frames[0];
+					w.Write((sbyte)StoredNormal(n.x)); w.Write((sbyte)StoredNormal(n.y)); w.Write((sbyte)StoredNormal(n.z));
+				}
+			}));
+			var texcoords = !mesh.HasTexCoords ? 0 : pack.Array(Bytes(w =>
+			{
+				var texCoords = mesh.TexCoords;
+				foreach (var v in vertices) { var t = texCoords[v.texCoord]; w.Write(TexCoordOfText(t.x)); w.Write(TexCoordOfText(t.y)); }
+			}));
+			var colors = mesh.Colors;
+			var palette = mesh.MeshColor >= 0 ? 0 : pack.Array(Bytes(w => { foreach (var c in colors) { w.Write(c.r); w.Write(c.g); w.Write(c.b); w.Write(c.a); } }));
+			var vertexColors = mesh.MeshColor >= 0 || !mesh.HasVertexColors ? 0 : pack.Array(Bytes(w => { foreach (var v in vertices) { w.Write((byte)System.Math.Max(v.color, 0)); } }));
+
+			// The submeshes with a material, as the header writes them: their records, then each
+			// one's arrays.
+			var submeshes = mesh.Submeshes.FindAll(s => s.Material != null);
+			var submeshRecords = submeshes.Count == 0 ? 0 : pack.Reserve(submeshes.Count * 20);
+			for (int i = 0; i < submeshes.Count; ++i)
+			{
+				var submesh = submeshes[i];
+				var strips = pack.Array(Bytes(w => { foreach (var s in submesh.Strips) { w.Write((ushort)order.Remap[s]); } }));
+				var lengths = pack.Array(Bytes(w => { foreach (var l in submesh.StripLengths) { w.Write((ushort)l); } }));
+				var triangleColors = submesh.TriangleColors == null ? 0 : pack.Array(Bytes(w => { foreach (var c in submesh.TriangleColors) { w.Write((byte)c); } }));
+				pack.Put(submeshRecords + (uint)(i * 20), Bytes(w =>
+				{
+					w.Write(strips); w.Write((ushort)submesh.Strips.Count); w.Write((ushort)submesh.StripLengths.Count);
+					w.Write(lengths); w.Write(triangleColors); w.Write((uint)materialIndex(submesh.Material));
+				}));
+			}
+
+			uint skinVertices = 0, skinFrames = 0;
+			if (mesh.Skinned)
+			{
+				skinVertices = pack.Array(Bytes(w =>
+				{
+					for (int i = 0; i < vertices.Count; ++i)
+					{
+						var (b0, b1, weight) = SkinVertex(mesh, vertices[i], order.SkinWeights[i]);
+						w.Write((byte)b0); w.Write((byte)b1); w.Write((byte)weight);
+					}
+				}));
+				skinFrames = pack.Array(Bytes(w =>
+				{
+					for (int f = 0; f < mesh.FramesCount; ++f)
+					{
+						for (int b = 0; b < mesh.BoneNames.Count; ++b) { foreach (var k in SkinBone(mesh, stored, f, b)) { w.Write((short)k); } }
+					}
+				}));
+			}
+
+			var extents = mesh.Skinned ? SkinExtents(mesh, stored, vertices, positionTracks) : Extents(stored);
+			var color = mesh.MeshColor >= 0 ? colors[mesh.MeshColor] : new Color32(0, 0, 0, 0);
+			return Bytes(w =>
+			{
+				w.Write(positions); w.Write((ushort)vertices.Count); w.Write((sbyte)stored.RangeLog2); w.Write((byte)0);
+				foreach (var c in stored.Center) { w.Write((int)c); }
+				foreach (var e in extents) { w.Write((int)e); }
+				w.Write(normals); w.Write(texcoords); w.Write(mesh.HasTexCoords ? 4096 : 0);
+				w.Write(palette); w.Write((ushort)(mesh.MeshColor >= 0 ? 0 : colors.Length)); w.Write((ushort)submeshes.Count);
+				w.Write(vertexColors); w.Write(color.r); w.Write(color.g); w.Write(color.b); w.Write(color.a);
+				w.Write(submeshRecords); w.Write(skinVertices); w.Write(skinFrames);
+				w.Write((ushort)(mesh.Skinned ? order.RigidCount : 0)); w.Write((ushort)(mesh.Skinned ? mesh.FramesCount : 0));
+				w.Write((byte)(mesh.Skinned ? mesh.BoneNames.Count : 0)); w.Write((byte)0); w.Write((byte)0); w.Write((byte)0);
+				w.Write(mesh.Clips.Count > 0 ? pm.FirstClip : 0u); w.Write((ushort)mesh.Clips.Count); w.Write((ushort)0);
+			});
+		}
+
+		// Where Export Asset Pack last wrote a pack.
+		private const string PackFilePref = "MeshExporter.PackFile";
+
+		[MenuItem ("Assets/Export Asset Pack...", true)]
+		static bool ExportAssetPackValidate() => SelectedMeshAssets().Count > 0;
+
+		// Exports the prefabs and models selected in the Project window into one asset pack, each
+		// as Export Meshes exports it (an instance at the origin in a preview scene), named as
+		// Export Meshes names its file. The ids header goes beside the app when the pack goes into
+		// an app's resources/ folder, else beside the pack: <pack>_assets.h.
+		[MenuItem ("Assets/Export Asset Pack...", false, 31)]
+		static void ExportAssetPack()
+		{
+			var assets = SelectedMeshAssets();
+			if (assets.Count == 0) return;
+			var last = EditorPrefs.GetString(PackFilePref, "");
+			var fileName = EditorUtility.SaveFilePanel($"Export {assets.Count} meshes as an asset pack", last.Length > 0 ? Path.GetDirectoryName(last) : "",
+				last.Length > 0 ? Path.GetFileNameWithoutExtension(last) : "assets", "srpack");
+			if (string.IsNullOrEmpty(fileName)) return;
+			EditorPrefs.SetString(PackFilePref, fileName);
+
+			var packName = CIdentifier(Path.GetFileNameWithoutExtension(fileName));
+			var folder = Path.GetDirectoryName(fileName);
+			var headerFolder = Path.GetFileName(folder) == "resources" ? Path.GetDirectoryName(folder) : folder;
+			var headerName = Path.Combine(headerFolder, packName + "_assets.h");
+
+			var meshes = new List<PackMesh>();
+			var scene = EditorSceneManager.NewPreviewScene();
+			try
+			{
+				for (int i = 0; i < assets.Count; ++i)
+				{
+					var asset = assets[i];
+					EditorUtility.DisplayProgressBar("Export Asset Pack", $"{asset.name} ({i + 1} of {assets.Count})", (float)i / assets.Count);
+					var instance = (GameObject)PrefabUtility.InstantiatePrefab(asset, scene);
+					try
+					{
+						instance.transform.localPosition = Vector3.zero;
+						var mesh = MeshExporter.CreateSimpleMesh(instance.transform);
+						var name = MeshFileName(asset.name);
+						if (meshes.Exists(m => m.Name == name)) { throw new System.InvalidOperationException($"two selected assets are named '{name}': rename one."); }
+						meshes.Add(new PackMesh { Name = name, Mesh = mesh, Order = OrderVertices(mesh) });
+					}
+					finally
+					{
+						Object.DestroyImmediate(instance);
+					}
+				}
+				var (pack, ids) = BuildPack(meshes, packName.ToUpper(), Path.GetFileName(fileName));
+				File.WriteAllBytes(fileName, pack);
+				File.WriteAllText(headerName, ids);
+				Debug.Log($"Export Asset Pack: {meshes.Count} meshes, {pack.Length} bytes, into {fileName}, ids in {headerName}.");
+			}
+			catch (System.Exception e)
+			{
+				// Nothing is written unless every mesh is.
+				Debug.LogError($"The asset pack wasn't exported: {e}");
+				EditorUtility.DisplayDialog("Export Asset Pack", $"The asset pack wasn't exported, and its files are unchanged:\n\n{e.Message}", "OK");
+			}
+			finally
+			{
+				EditorUtility.ClearProgressBar();
+				EditorSceneManager.ClosePreviewScene(scene);
+			}
+		}
+
 		// Exports the mesh under root to fileName, a single header named after the file.
 		private static void WriteMesh(Transform root, string fileName)
 		{
@@ -1464,39 +1918,14 @@ namespace Editor
 			sb.Append($"const sr_3d_mesh_t* {functionName}(void)\n");
 			sb.Append("{\n");
 		
-			// A position, normal and texture coordinate for each lockstep vertex: an animated
-			// mesh's at rest, with its skin. A skin's vertices on one bone go first, so the strips'
-			// indices are remapped (remap, from a lockstep vertex to where it is written).
 			var positionTracks = mesh.PositionTracks;
 			var normalTracks = mesh.NormalTracks;
-			var vertices = new List<MeshExporter.SimpleMesh.Submesh.Vertex>();
-			var remap = new int[mesh.LockstepVertices.Count];
-			var skinWeights = new List<int>();
-			for (int pass = 0; pass < (mesh.Skinned ? 2 : 1); ++pass)
-			{
-				for (int i = 0; i < mesh.LockstepVertices.Count; ++i)
-				{
-					var v = mesh.LockstepVertices[i];
-					int weight = mesh.Skinned ? Mathf.RoundToInt(positionTracks[v.vertex].Frames[1].z * 255.0f) : 0;
-					if (mesh.Skinned && (weight == 0) != (pass == 0)) continue;
-					remap[i] = vertices.Count;
-					vertices.Add(v);
-					skinWeights.Add(weight);
-				}
-			}
-			int rigidCount = skinWeights.FindAll(w => w == 0).Count;
-			var restPositions = new List<Vector3>();
-			foreach (var v in vertices) { restPositions.Add(positionTracks[v.vertex].Frames[0]); }
-			double reach = 0.0;
-			foreach (var translations in mesh.BoneTranslations)
-			{
-				foreach (var tr in translations) { reach = System.Math.Max(reach, System.Math.Max(System.Math.Abs(tr.x), System.Math.Max(System.Math.Abs(tr.y), System.Math.Abs(tr.z)))); }
-			}
-			var stored = StorePositions(restPositions, reach);
-			if (vertices.Count > ushort.MaxValue)
-			{
-				Debug.LogError($"'{mesh.Name}' has more vertices than sr_3d_mesh_t's 16-bit indices reach.");
-			}
+			var order = OrderVertices(mesh);
+			var vertices = order.Vertices;
+			var remap = order.Remap;
+			var skinWeights = order.SkinWeights;
+			var rigidCount = order.RigidCount;
+			var stored = order.Stored;
 			sb.Append("    static const int16_t positions[] PROGMEM = {\n");
 			for (int i = 0; i < stored.Values.Count; i += 3)
 			{
@@ -1718,7 +2147,7 @@ namespace Editor
 			sb.Append($"    static const sr_3d_mesh_t {mesh.Name} PROGMEM = {{\n");
 			sb.Append("        .positions = positions, .vertices_count = sizeof(positions) / sizeof(*positions) / 3,\n");
 			sb.Append($"        .positions_range_log2 = {stored.RangeLog2}, .positions_center = {{ {FixedText(stored.Center[0])}, {FixedText(stored.Center[1])}, {FixedText(stored.Center[2])} }},\n");
-			sb.Append(mesh.Skinned ? SkinExtentsText(mesh, stored, vertices, positionTracks) : ExtentsText(stored));
+			sb.Append(ExtentsText(mesh.Skinned ? SkinExtents(mesh, stored, vertices, positionTracks) : Extents(stored)));
 			sb.Append("        .normals = normals,\n");
 			if (mesh.Skinned) { sb.Append("        .skin = &skin,\n"); }
 			if (animated) { sb.Append("        .clips = clips, .clips_count = sizeof(clips) / sizeof(*clips),\n"); }

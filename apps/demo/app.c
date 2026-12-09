@@ -936,6 +936,7 @@ static void render(const state_t* state, uint32_t delta_ms)
     // test_3d_edge_cases(backbuffer, sina, cosa, ox, oy); // meshes no other scene draws
     // test_3d_sprites(backbuffer, sina, cosa, platform_millis() / 100, ox, oy); // trees, an explosion and labels as sprites
     // test_3d_skinning(backbuffer, sina, cosa, ox, oy); // a hand-built skinned mesh
+    // test_3d_assets(backbuffer, sina, cosa, ox, oy, true); // meshes and sprites from an asset pack
 #endif
 #endif
 

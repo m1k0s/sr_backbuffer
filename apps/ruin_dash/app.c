@@ -39,21 +39,13 @@
 #include "app.h"
 #include "platform.h"
 #include "game.h"
+#include "sr_assets.h"
+#include "ruin_dash_assets.h"
+// The meshes are in the pack (resources/ruin_dash.srpack, tools/assets/make_pack.py makes it from
+// their headers). Their headers, without their _IMPLEMENTATION, give the clips' and bones'
+// indices, in the pack's order.
 #include "character_male_g.h"
-#include "meshes/fence.h"
-#include "meshes/ladder.h"
-#include "meshes/target.h"
-#include "meshes/rocks_high.h"
-#include "meshes/tree.h"
-#include "meshes/tree_high.h"
-#include "meshes/plant.h"
-#include "meshes/stones.h"
-#include "meshes/rocks_low.h"
-#include "meshes/tent.h"
-#include "meshes/flag.h"
 #include "meshes/character_archer.h"
-#include "meshes/weapon_bow.h"
-#include "meshes/weapon_arrow.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -244,21 +236,43 @@ typedef enum
 
 static const sr_3d_mesh_t* pieces[PIECE_COUNT];
 
+// The pack every mesh comes from, open and loaded from app_init to app_cleanup.
+static platform_file_t assets_file;
+static sr_assets_t* assets;
+
+static void assets_load(void)
+{
+    if (!platform_file_open(PLATFORM_FILES_RESOURCES, "ruin_dash.srpack", display->allocator, &assets_file) ||
+        (assets = sr_assets_load(assets_file.data, assets_file.size, display->allocator)) == NULL)
+    {
+        platform_log("ruin_dash: resources/ruin_dash.srpack is missing or doesn't load\n");
+        assert(false);
+    }
+}
+
+// A mesh in the pack, which has every mesh the game asks for.
+static const sr_3d_mesh_t* mesh_find(uint32_t id)
+{
+    const sr_3d_mesh_t* mesh = (const sr_3d_mesh_t*)sr_assets_get(assets, SR_ASSETS_TYPE_MESH, id);
+    assert(mesh != NULL);
+    return mesh;
+}
+
 static void pieces_find(void)
 {
-    pieces[PIECE_FENCE] = fence_mesh();
-    pieces[PIECE_LADDER] = ladder_mesh();
-    pieces[PIECE_TARGET] = target_mesh();
-    pieces[PIECE_ROCKS_HIGH] = rocks_high_mesh();
-    pieces[PIECE_TREE] = tree_mesh();
-    pieces[PIECE_TREE_HIGH] = tree_high_mesh();
-    pieces[PIECE_PLANT] = plant_mesh();
-    pieces[PIECE_STONES] = stones_mesh();
-    pieces[PIECE_ROCKS_LOW] = rocks_low_mesh();
-    pieces[PIECE_TENT] = tent_mesh();
-    pieces[PIECE_FLAG] = flag_mesh();
-    pieces[PIECE_BOW] = weapon_bow_mesh();
-    pieces[PIECE_ARROW] = weapon_arrow_mesh();
+    pieces[PIECE_FENCE] = mesh_find(RUIN_DASH_MESH_FENCE);
+    pieces[PIECE_LADDER] = mesh_find(RUIN_DASH_MESH_LADDER);
+    pieces[PIECE_TARGET] = mesh_find(RUIN_DASH_MESH_TARGET);
+    pieces[PIECE_ROCKS_HIGH] = mesh_find(RUIN_DASH_MESH_ROCKS_HIGH);
+    pieces[PIECE_TREE] = mesh_find(RUIN_DASH_MESH_TREE);
+    pieces[PIECE_TREE_HIGH] = mesh_find(RUIN_DASH_MESH_TREE_HIGH);
+    pieces[PIECE_PLANT] = mesh_find(RUIN_DASH_MESH_PLANT);
+    pieces[PIECE_STONES] = mesh_find(RUIN_DASH_MESH_STONES);
+    pieces[PIECE_ROCKS_LOW] = mesh_find(RUIN_DASH_MESH_ROCKS_LOW);
+    pieces[PIECE_TENT] = mesh_find(RUIN_DASH_MESH_TENT);
+    pieces[PIECE_FLAG] = mesh_find(RUIN_DASH_MESH_FLAG);
+    pieces[PIECE_BOW] = mesh_find(RUIN_DASH_MESH_WEAPON_BOW);
+    pieces[PIECE_ARROW] = mesh_find(RUIN_DASH_MESH_WEAPON_ARROW);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1497,11 +1511,13 @@ void app_configure(app_config_t* config)
 void app_init(sr_display_t* app_display)
 {
     display = app_display;
-    runner = character_male_g_mesh();
+    assets_load();
+    runner = mesh_find(RUIN_DASH_MESH_CHARACTER_MALE_G);
     assert(runner->clips_count == CHARACTER_MALE_G_CLIP_COUNT);
     sr_3d_animator_init(&animator, runner->clips, runner->clips_count, CHARACTER_MALE_G_CLIP_IDLE);
     hand_find(runner, CHARACTER_MALE_G_BONE_ARM_RIGHT, hand);
-    archer = character_archer_mesh();
+    archer = mesh_find(RUIN_DASH_MESH_CHARACTER_ARCHER);
+    assert(archer->clips_count == CHARACTER_ARCHER_CLIP_COUNT);
     sr_3d_animator_init(&archer_animator, archer->clips, archer->clips_count, CHARACTER_ARCHER_CLIP_HOLDING_RIGHT);
     hand_find(archer, CHARACTER_ARCHER_BONE_ARM_RIGHT, archer_hand);
     pieces_find();
@@ -1586,6 +1602,9 @@ void app_cleanup(void)
             impostors[piece].image = NULL;
         }
     }
+    sr_assets_unload(assets);
+    assets = NULL;
+    platform_file_close(&assets_file);
 }
 
 void app_event(const app_event_t* event)

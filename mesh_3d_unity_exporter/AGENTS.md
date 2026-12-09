@@ -19,6 +19,11 @@ From... (`sync/`), so a change here reaches Unity only when synced: say so when 
   from every build: rename the export (`platform_tile.h`).
 - A material's texture is baked into triangle colours only when its name has
   `(Bake Vertex Colors)`; untagged, an untextured export draws white.
+- Assets > Export Asset Pack... writes the selected meshes, their clips, materials and textures
+  into one pack (`lib/sr_assets`) and its ids header. Its values must be the ones a mesh's
+  header gives the C compiler (`FixedOfText`, `TexCoordOfText`, `Pixel565`), and its records
+  the `sr_assets_file_*_t` structs: `tools/assets/make_pack.py --compare PACK HEADER...` checks
+  an export against the headers of the same meshes.
 - A change to the mesh data's layout is made here too, and applied by script to every generated
   file in `apps/*/meshes/`; tell the user, who re-exports. Those files carry hand edits, so
   diff a re-export against the file it replaces.

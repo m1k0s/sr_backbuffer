@@ -1,0 +1,23 @@
+# lib/sr_assets
+
+`sr_assets.h` loads asset packs, and writes them with `SR_ASSETS_WRITER` (tools and tests). The
+format is the `sr_assets_file_*_t` structs, in the implementation: internal, not API
+(`TODO_asset_packs.md` has the design while it is being built).
+Arrays are read in place; the structs pointing to them are built at load, deliberately
+(layout-matched loading was decided against: the pack is read-only and pointer sizes differ).
+
+- Packs written are read by older and newer builds: a type is only ever added to
+  `sr_assets_type_t`, a field only at a record's end (the section's `record_size` covers it).
+  Anything else raises `SR_ASSETS_FORMAT_VERSION`. The record sizes are checked at compile time.
+- A pack is untrusted input: whatever the draw calls follow (array extents, strip and colour
+  indices, bones, references between records) is checked at load, which returns NULL rather
+  than asserting. A new field the draw calls read gets a check.
+- Pixmaps are `SR_PIXEL_RGB565_SWAPPED` in the pack, read in place in builds of it; others
+  convert at load (`sr_assets_pixel`), and the writer converts back (`sr_assets_writer_565`).
+  The two must round-trip exactly for 565-exact colours: `check.c`'s `3d_assets_pack` must
+  match `3d_assets` in `pixel888` too.
+- `MeshExporter.cs` writes the same format: change it with the structs.
+- `tools/assets/make_pack.py` makes an app's pack and its ids header from generated mesh
+  headers, hand edits kept (Ruin Dash's: the command is in the script's docstring). The app no
+  longer compiles those headers' data, so a header changed without rerunning it changes
+  nothing: rerun it and commit both outputs.
