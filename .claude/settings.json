@@ -1,4 +1,11 @@
 {
+  "permissions": {
+    "allow": [
+      "Bash(tools/land.py:*)",
+      "Bash(tools/ci.py:*)",
+      "Bash(tools/precommit.sh:*)"
+    ]
+  },
   "hooks": {
     "SessionEnd": [
       {
