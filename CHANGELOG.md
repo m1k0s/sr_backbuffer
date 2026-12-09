@@ -245,6 +245,11 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- Affine textured triangles in `sr_3d.h` (`SR_3D_PERSPECTIVE_AFFINE`, and every material under
+  an orthographic camera) interpolate their texture coordinates in texels, as perspective-correct
+  ones do, not in fractions of the map. A large triangle with a repeated texture no longer
+  shows a seam along the edge it shares with its neighbour. Their textured pixels change.
+  `sr_3d_mesh_t::texcoords0_scale` times the map's width or height must stay under 2^19.
 - `sr_draw_aa_line()` takes a plain `sr_pixel_t`: `sr_aa_pixel_t`, `sr_aa_pixel_initialize()`,
   `sr_pack_aa_pixel_blend()` and `SR_ANTIALIASED_PIXEL_INTENSITY_BITS` and `_LEVELS` go. Its
   pixels blend in 32 steps of coverage rather than 8, with one multiply a pixel on 565 and two on

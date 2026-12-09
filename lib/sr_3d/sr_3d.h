@@ -623,7 +623,7 @@ typedef struct
     const sr_3d_animation_clip_t* clips;    ///< The animations of its skin's key frames, or NULL. The library doesn't read them: they are for the caller, with sr_3d_animation_pose().
     uint16_t clips_count;                   ///< How many clips there are.
     const uint16_t* texcoords0;             ///< Texture coordinates, u and v each, from 0 to 65535 (SR_3D_FLOAT_TO_TEXCOORD()), or NULL if no material has a texture.
-    sr_fixed_t texcoords0_scale;            ///< What 65536 in texcoords0 stands for, or 0 for 1. Above 1, repeat the texture (texture_wrap) and with perspective correction keep each coordinate times 1/z under 512.
+    sr_fixed_t texcoords0_scale;            ///< What 65536 in texcoords0 stands for, or 0 for 1. Above 1, repeat the texture (texture_wrap); keep each coordinate times the map's width or height under 2^19 texels, and with perspective correction each coordinate times 1/z under 512.
     const uint8_t* colors;                  ///< The palette triangle_colors and vertex_colors index: red, green, blue and alpha each, from 0 to 255, at most 256 colours. Alpha isn't used. NULL if neither is used.
     uint16_t colors_count;                  ///< How many colours colors has.
     const uint8_t* vertex_colors;           ///< An index into colors for each vertex, or NULL. Used by the submeshes without triangle_colors.
@@ -2136,19 +2136,15 @@ static SR_ALWAYS_INLINE void sr_3d_pack_flat(sr_pixel_t* pixels, const sr_fixed_
 // from flat_pixels[i & 3], packed already, unless it is NULL (see sr_3d_flat_triangle_t).
 // A textured span's lit colour is held within plus or minus SR_3D_LIT_MAX (_SPECULAR) (see
 // SR_3D_HOLD_COLOR) in the loops that clamp it, unless run says the attributes are a
-// perspective run's, whose ends are held already (sr_3d_hold_corrected). A run's texture
-// coordinate and its step are also in texels (times the map's width and height), finer than
-// a step in the map's units can be where texels are wide.
+// perspective run's, whose ends are held already (sr_3d_hold_corrected). The texture
+// coordinate and its step are in texels (times the map's width and height), an affine
+// triangle's from its vertices (sr_3d_uv) and a run's from its correction.
 static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* color_buffer, sr_3d_depth_t* z_buffer, int32_t count, int32_t skip, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, const sr_fixed_t* dither, const sr_pixel_t* flat_pixels, const sr_3d_material_t* material, const int32_t* specular_color, bool textured, bool replace, bool flat, bool specular, bool test, bool write, bool shade, bool run)
 {
     assert(count > 0);
     assert(skip >= 0);
     // An attribute at the first pixel. skip is a constant 0 except in a split span.
     #define SR_3D_START(i) (sr_fixed_t)((uint32_t)a[i] + (uint32_t)skip * (uint32_t)a_step[i])
-    // A texture coordinate at the first pixel and its step in texels, size being the map's
-    // width or height.
-    #define SR_3D_TEXEL_START(i, size) (run ? (uint32_t)SR_3D_START(i) : (uint32_t)SR_3D_START(i) * (uint32_t)(size))
-    #define SR_3D_TEXEL_STEP(i, size) (run ? (uint32_t)a_step[i] : (uint32_t)a_step[i] * (uint32_t)(size))
     // Whether the texel coordinates x and y, stepping by x_step and y_step, stay inside the
     // map over the span; and the lit colour r, g, b within 0 to SR_3D_COLOR_MAX_R, _G and
     // _B, so that neither it nor its dithered value needs clamping.
@@ -2216,17 +2212,15 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
         assert(material->diffuse_map != NULL);
         const sr_3d_texture_t map = sr_3d_texture_of(material);
 
-        // The cheapest pixels: u and v step linearly, so take them to texels once per
-        // span instead of at every pixel, which gives the same texels ((u + i du) w is
-        // u w + i du w), and step them in locals. 1/z is stepped only for the depth
-        // test or write; with neither, the compiler drops it.
+        // The cheapest pixels: u and v, in texels, step linearly in locals. 1/z is stepped
+        // only for the depth test or write; with neither, the compiler drops it.
         SR_UNUSED(n);
         sr_fixed_t one_over_z = SR_3D_START(0);
-        uint32_t x = SR_3D_TEXEL_START(1, map.width);
-        uint32_t y = SR_3D_TEXEL_START(2, map.height);
+        uint32_t x = (uint32_t)SR_3D_START(1);
+        uint32_t y = (uint32_t)SR_3D_START(2);
         const uint32_t one_over_z_step = (uint32_t)a_step[0];
-        const uint32_t x_step = SR_3D_TEXEL_STEP(1, map.width);
-        const uint32_t y_step = SR_3D_TEXEL_STEP(2, map.height);
+        const uint32_t x_step = (uint32_t)a_step[1];
+        const uint32_t y_step = (uint32_t)a_step[2];
         // A repeated axis starts in its first tile (the same texels, its size being a power
         // of two), so that a span inside one tile needs no wrapping either.
         if (map.wrap_x != 0) { x &= map.wrap_x; }
@@ -2295,15 +2289,15 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
         sr_fixed_t g = flat ? a[2] : SR_3D_START(2);
         sr_fixed_t b = flat ? a[3] : SR_3D_START(3);
         sr_fixed_t s = flat ? a[4] : SR_3D_START(4);
-        uint32_t x = SR_3D_TEXEL_START(5, map.width);
-        uint32_t y = SR_3D_TEXEL_START(6, map.height);
+        uint32_t x = (uint32_t)SR_3D_START(5);
+        uint32_t y = (uint32_t)SR_3D_START(6);
         const uint32_t one_over_z_step = (uint32_t)a_step[0];
         uint32_t r_step = flat ? 0 : (uint32_t)a_step[1];
         uint32_t g_step = flat ? 0 : (uint32_t)a_step[2];
         uint32_t b_step = flat ? 0 : (uint32_t)a_step[3];
         const uint32_t s_step = flat ? 0 : (uint32_t)a_step[4];
-        const uint32_t x_step = SR_3D_TEXEL_STEP(5, map.width);
-        const uint32_t y_step = SR_3D_TEXEL_STEP(6, map.height);
+        const uint32_t x_step = (uint32_t)a_step[5];
+        const uint32_t y_step = (uint32_t)a_step[6];
         if (map.wrap_x != 0) { x &= map.wrap_x; }
         if (map.wrap_y != 0) { y &= map.wrap_y; }
         SR_3D_HOLD_COLOR(SR_3D_LIT_MAX_SPECULAR)
@@ -2355,14 +2349,14 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
         sr_fixed_t r = flat ? a[1] : SR_3D_START(1);
         sr_fixed_t g = flat ? a[2] : SR_3D_START(2);
         sr_fixed_t b = flat ? a[3] : SR_3D_START(3);
-        uint32_t x = SR_3D_TEXEL_START(4, map.width);
-        uint32_t y = SR_3D_TEXEL_START(5, map.height);
+        uint32_t x = (uint32_t)SR_3D_START(4);
+        uint32_t y = (uint32_t)SR_3D_START(5);
         const uint32_t one_over_z_step = (uint32_t)a_step[0];
         uint32_t r_step = flat ? 0 : (uint32_t)a_step[1];
         uint32_t g_step = flat ? 0 : (uint32_t)a_step[2];
         uint32_t b_step = flat ? 0 : (uint32_t)a_step[3];
-        const uint32_t x_step = SR_3D_TEXEL_STEP(4, map.width);
-        const uint32_t y_step = SR_3D_TEXEL_STEP(5, map.height);
+        const uint32_t x_step = (uint32_t)a_step[4];
+        const uint32_t y_step = (uint32_t)a_step[5];
         // As for the unlit spans.
         if (map.wrap_x != 0) { x &= map.wrap_x; }
         if (map.wrap_y != 0) { y &= map.wrap_y; }
@@ -2510,8 +2504,6 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
         #undef SR_3D_STEP
     }
     #undef SR_3D_START
-    #undef SR_3D_TEXEL_START
-    #undef SR_3D_TEXEL_STEP
     #undef SR_3D_TEXELS_WITHIN
     #undef SR_3D_COLOR_WITHIN
     #undef SR_3D_HOLD_COLOR
@@ -4552,23 +4544,27 @@ static SR_ALWAYS_INLINE void sr_3d_shade_vertex(sr_fixed_t *color, const sr_3d_l
     }
 }
 
-// A texture coordinate, divided by z if perspective: one_over_z is scaled by
-// SR_3D_ONE_OVER_Z_SHIFT, so u/z and v/z come out scaled too. scale is
-// sr_3d_mesh_t::texcoords0_scale's (SR_FIXED_1 for 0).
-static inline void sr_3d_uv(sr_fixed_t *uv, const uint16_t* texcoord, sr_fixed_t scale, sr_fixed_t one_over_z, bool perspective)
+// A texture coordinate. scale is sr_3d_mesh_t::texcoords0_scale's (SR_FIXED_1 for 0). With
+// perspective, u and v in the map's units divided by z: one_over_z is scaled by
+// SR_3D_ONE_OVER_Z_SHIFT, so u/z and v/z come out scaled too, and are taken to texels as
+// they are corrected (sr_3d_correct_perspective). Affine, they are in texels already, times
+// map's width and height, as a perspective run's are: interpolated in the map's units, a step
+// across a large triangle rounded to 1/4096 of the map built up to more than a texel, and
+// differently on each side of an edge, which showed as a seam where the texture repeats.
+static inline void sr_3d_uv(sr_fixed_t *uv, const uint16_t* texcoord, sr_fixed_t scale, sr_fixed_t one_over_z, bool perspective, const sr_backbuffer_t* map)
 {
-    sr_fixed_t u;
-    sr_fixed_t v;
-    if (scale == SR_FIXED_1)
+    // One multiply for every case, kept small: sr_3d_assemble_vertex inlines it twice, and
+    // branches for each case grew it enough to slow untextured meshes too. Affine, scale times
+    // the map's size is under 2^31 (sr_3d_mesh_t::texcoords0_scale).
+    sr_fixed_t scale_u = scale;
+    sr_fixed_t scale_v = scale;
+    if (!perspective)
     {
-        u = (sr_fixed_t)(*texcoord++) >> (16 - SR_FIXED_SHIFT);
-        v = (sr_fixed_t)(*texcoord) >> (16 - SR_FIXED_SHIFT);
+        scale_u = scale * map->width;
+        scale_v = scale * map->height;
     }
-    else
-    {
-        u = (sr_fixed_t)(((int64_t)*texcoord++ * scale) >> 16);
-        v = (sr_fixed_t)(((int64_t)*texcoord * scale) >> 16);
-    }
+    sr_fixed_t u = (sr_fixed_t)(((int64_t)*texcoord++ * scale_u) >> 16);
+    sr_fixed_t v = (sr_fixed_t)(((int64_t)*texcoord * scale_v) >> 16);
     if (perspective)
     {
         u = SR_FIXED_MUL(u, one_over_z);
@@ -4723,15 +4719,10 @@ static SR_ALWAYS_INLINE void sr_3d_assemble_attributes(sr_fixed_t* vertex, uint3
     assert(v < mesh->vertices_count);
     if (!sr_3d_writes_color(material)) { return; }
     const bool perspective = sr_3d_corrects_perspective(material);
-    if (material->diffuse_map != NULL && material->texture_blend == SR_3D_TEXTURE_REPLACE)
-    {
-        // The texel as it is: no lighting, so no normal or colour either.
-        assert(mesh->texcoords0 != NULL);
-        sr_3d_uv(&vertex[SR_3D_VERTEX_TEXCOORD_REPLACE], &mesh->texcoords0[v * SR_3D_TEXCOORD_SIZE], mesh->texcoords0_scale != 0 ? mesh->texcoords0_scale : SR_FIXED_1, one_over_z, perspective);
-        return;
-    }
-
-    if (material->shading != SR_3D_SHADE_FLAT)
+    // The texel as it is (SR_3D_TEXTURE_REPLACE): no lighting, so no normal or colour either.
+    // One call of sr_3d_uv for both kinds, which keeps sr_3d_assemble_vertex small.
+    const bool replace = material->diffuse_map != NULL && material->texture_blend == SR_3D_TEXTURE_REPLACE;
+    if (!replace && material->shading != SR_3D_SHADE_FLAT)
     {
         assert(normals != NULL);
         // As stored, 127 for 1: the lighting's light is scaled to match (sr_3d_scale_for_normals).
@@ -4743,7 +4734,7 @@ static SR_ALWAYS_INLINE void sr_3d_assemble_attributes(sr_fixed_t* vertex, uint3
     if (material->diffuse_map != NULL)
     {
         assert(mesh->texcoords0 != NULL);
-        sr_3d_uv(&vertex[lighting->texcoord], &mesh->texcoords0[v * SR_3D_TEXCOORD_SIZE], mesh->texcoords0_scale != 0 ? mesh->texcoords0_scale : SR_FIXED_1, one_over_z, perspective);
+        sr_3d_uv(&vertex[replace ? SR_3D_VERTEX_TEXCOORD_REPLACE : lighting->texcoord], &mesh->texcoords0[v * SR_3D_TEXCOORD_SIZE], mesh->texcoords0_scale != 0 ? mesh->texcoords0_scale : SR_FIXED_1, one_over_z, perspective, material->diffuse_map);
     }
 }
 
