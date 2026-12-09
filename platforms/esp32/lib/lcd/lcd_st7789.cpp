@@ -295,6 +295,12 @@ void lcd_push_colors(uint16_t *data, uint32_t len)
     lcd_wait();
 }
 
+int32_t lcd_te_pin(void)
+{
+    // LilyGO's T-Display-S3 doesn't wire the panel's TE.
+    return -1;
+}
+
 void lcd_wait(void)
 {
     for (; s_transfers_pending > 0; --s_transfers_pending)

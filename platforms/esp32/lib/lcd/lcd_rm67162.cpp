@@ -29,6 +29,7 @@
 
 // The panel's power on V2.0 boards (the green LED on V1.0).
 #define LCD_POWER           38
+#define LCD_TE              9
 
 #define LCD_MADCTL          0x36
 #define LCD_MAD_RGB         0x00
@@ -105,7 +106,7 @@ static void lcd_reset(void)
         { 0x73, { 0x25 }, 1 }, // OVSS -4.0 V
         { 0xfe, { 0x00 }, 1 }, // Page 0
         // { 0x44, { 0x01, 0x66 }, 2 }, // Set_Tear_Scanline
-        // { 0x35, { 0x00 }, 1 }, // TE ON
+        { 0x35, { 0x00 }, 1 }, // TE ON, at the vertical blank alone (lcd_te_pin)
         // { 0x34, { 0x00 }, 1 }, // TE OFF
         { 0x3a, { 0x55 }, 1 }, // Interface Pixel Format 16bit/pixel
         // { 0x3a, { 0x66 }, 1 }, // Interface Pixel Format 18bit/pixel
@@ -254,6 +255,11 @@ void lcd_push_colors_async(uint16_t *data, uint32_t len)
     {
         digitalWrite(LCD_CS, HIGH);
     }
+}
+
+int32_t lcd_te_pin(void)
+{
+    return LCD_TE;
 }
 
 void lcd_wait(void)

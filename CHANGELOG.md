@@ -22,6 +22,12 @@ to the pixels drawn is listed under Changed.
   0 to 255 or `PLATFORM_BRIGHTNESS_SYSTEM`, sets a board's panel or backlight, and returns false
   on the desktops. `hello_platform` steps the brightness with B (a board's second button) and
   keeps the screen on with K.
+- `app_config_t::vsync` paces ESP32 boards too: a frame waits for the panel's next refresh,
+  so the core idles between frames rather than drawing flat out. The T-Display-S3-AMOLED
+  waits for its panel's TE signal; the other boards don't wire TE and wait on a 60 Hz timer.
+  Apps that set `vsync` to false (`orbit_camera`, `animation_viewer`, `animated_crate`) draw
+  flat out on boards as before; the test app caps at the panel's rate unless built with
+  `-DDISPLAY_VSYNC=0`.
 - Orthographic cameras in `sr_3d.h`, for isometric views and, later, a directional light's shadow
   map: `sr_3d_orthographic_init(projection, width, height, near, far)` sets up a camera that sees
   a box of width by height world units, as `glOrtho()` does. Its z-buffer holds depth spread

@@ -496,6 +496,12 @@ void lcd_columns_push(uint16_t x)
     }
 }
 
+int32_t lcd_te_pin(void)
+{
+    // Waveshare's boards don't wire the TE signal lcd_init turns on.
+    return -1;
+}
+
 void lcd_wait(void)
 {
     if (s_sct_spi != NULL)

@@ -183,7 +183,7 @@ void app_configure(app_config_t* config)
     config->width = 480;
     config->height = 320;
     config->resize = APP_RESIZE_FOLLOW;
-    // As fast as frames can be drawn, so the frame rate shows what a frame costs (desktop).
+    // As fast as frames can be drawn, so the frame rate shows what a frame costs.
     config->vsync = false;
 }
 

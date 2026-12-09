@@ -1,6 +1,7 @@
 #include <Arduino.h>
 #include <stdlib.h>
 #include "lcd_display.h"
+#include "lcd.h"
 #include "app.h"
 #include "platform.h"
 #include "config.h"
@@ -16,7 +17,8 @@
 
 /* Arduino entry points and ESP32 platform layer for an app (app.h; apps/demo/app.c is the test
  * app). The display is the board's panel (lcd_display_create), which takes only the app's
- * rotation, whether it turns and its allocator from its configuration. Input is the board's
+ * rotation, whether it turns and its allocator from its configuration. With the app's vsync, each
+ * frame waits for the panel's refresh (refresh_wait). Input is the board's
  * buttons and, with a TOUCH_* driver (lib/touch), its touch screen; with an IMU_* driver
  * (lib/imu), its motion sensor is read in platform_motion, and with a POWER_* driver
  * (lib/power), its battery in platform_power. */
@@ -67,6 +69,14 @@
 
 // How often the board looks for a press while idle, in milliseconds: the core sleeps between.
 #define IDLE_POLL_MS 50
+
+// With the app's vsync, how many frames a second a board draws at most where its panel's TE
+// signal isn't wired (lcd_te_pin): its panel's refresh rate. Where it is, TE paces the frames.
+#define PANEL_REFRESH_HZ 60
+
+// With the app's vsync, how long the loop waits for a refresh before drawing anyway, in
+// milliseconds, should TE stop: it then says so once on the serial port.
+#define REFRESH_TIMEOUT_MS 100
 #include <esp_heap_caps.h>
 
 uint32_t platform_millis(void)
@@ -911,6 +921,68 @@ static void poll_commands(void)
 }
 #endif
 
+// With the app's vsync, given at each refresh of the panel: by its TE signal's interrupt where
+// the board wires it (lcd_te_pin), otherwise by a timer at PANEL_REFRESH_HZ. NULL without
+// vsync. A binary semaphore holds one refresh at most, so a frame that took longer than a
+// refresh starts the next at once, as the desktops do, rather than waiting for another.
+static SemaphoreHandle_t refresh_semaphore = NULL;
+
+static void IRAM_ATTR refresh_interrupt(void)
+{
+    BaseType_t woken = pdFALSE;
+    xSemaphoreGiveFromISR(refresh_semaphore, &woken);
+    if (woken == pdTRUE) { portYIELD_FROM_ISR(); }
+}
+
+static void refresh_timer(void* argument)
+{
+    SR_UNUSED(argument);
+    xSemaphoreGive(refresh_semaphore);
+}
+
+// Starts giving refresh_semaphore, after the panel's lcd_init. Without it, frames go unpaced.
+static void refresh_start(void)
+{
+    refresh_semaphore = xSemaphoreCreateBinary();
+    if (refresh_semaphore == NULL)
+    {
+        platform_log("vsync: no semaphore, so frames are drawn as fast as they can be\n");
+        return;
+    }
+    const int32_t te_pin = lcd_te_pin();
+    if (te_pin >= 0)
+    {
+        pinMode((uint8_t)te_pin, INPUT);
+        attachInterrupt((uint8_t)te_pin, &refresh_interrupt, RISING);
+        return;
+    }
+    esp_timer_create_args_t timer_args = {};
+    timer_args.callback = &refresh_timer;
+    timer_args.dispatch_method = ESP_TIMER_TASK;
+    timer_args.name = "refresh";
+    timer_args.skip_unhandled_events = true;
+    esp_timer_handle_t timer = NULL;
+    if (esp_timer_create(&timer_args, &timer) != ESP_OK || esp_timer_start_periodic(timer, 1000000 / PANEL_REFRESH_HZ) != ESP_OK)
+    {
+        platform_log("vsync: no timer, so frames are drawn as fast as they can be\n");
+        vSemaphoreDelete(refresh_semaphore);
+        refresh_semaphore = NULL;
+    }
+}
+
+// With the app's vsync, blocks until the panel's next refresh, or returns at once if one came
+// while the last frame was drawn. The core idles meanwhile.
+static void refresh_wait(void)
+{
+    if (refresh_semaphore == NULL) { return; }
+    static bool timeout_reported = false;
+    if (xSemaphoreTake(refresh_semaphore, pdMS_TO_TICKS(REFRESH_TIMEOUT_MS)) != pdTRUE && !timeout_reported)
+    {
+        platform_log("vsync: no refresh from the panel in REFRESH_TIMEOUT_MS\n");
+        timeout_reported = true;
+    }
+}
+
 void setup()
 {
     loop_task = xTaskGetCurrentTaskHandle();
@@ -973,6 +1045,7 @@ void setup()
 #if HAS_POWER
     power_setup();
 #endif
+    if (config.vsync) { refresh_start(); }
     app_init(display);
 }
 
@@ -1153,6 +1226,8 @@ void loop()
         return;
     }
 #endif
+    // Before the input, so that the frame takes what came while it waited.
+    refresh_wait();
 #if REPORT_SNAPSHOT
     poll_commands();
 #endif
