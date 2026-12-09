@@ -101,8 +101,17 @@ submeshes whose materials share a texture with a sprite sheet, and sprites; once
 structs, once from a pack the writer made of them. `check.c`'s `3d_assets_pack` must match
 `3d_assets` in every configuration (its textures are exact in 565, for `pixel888`).
 
+## Exporting
+
+- `MeshExporter.cs`'s Assets > Export Asset Pack... writes the selected meshes, their clips,
+  materials and textures (each once, by the Unity object it came from) and `<pack>_assets.h`:
+  ids, and each mesh's clip and bone indices (`<PREFIX>_CLIP_INDEX_*`, `<PREFIX>_BONE_*`).
+- `tools/assets/make_pack.py` makes a pack of generated headers, hand edits kept; Ruin Dash's
+  pack is made so. `--compare` checks a pack against headers.
+
 ## Later
 
-- `MeshExporter.cs` writes packs (dedupe by Unity GUID) and `<pack>_assets.h`.
-- Ruin Dash loads a pack (needs issue 389 on the boards).
+- Sprites from Unity: Unity's texture rows run bottom to top, as the meshes' textures are
+  stored (v = 0 is the bottom row), but a sprite sheet's row 0 is its top. A texture shared by a
+  material and a sprite needs one order for both: flip v in the meshes or the rows for sprites.
 - A scene: instances of assets with model transforms, as a new section.

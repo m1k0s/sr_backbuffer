@@ -19,7 +19,10 @@ to the pixels drawn is listed under Changed.
   `test_3d_assets` draws the same from its structs and from a pack of them.
 - Ruin Dash loads its meshes from `resources/ruin_dash.srpack` (90 KB) rather than compiling
   their headers' data in; `tools/assets/make_pack.py` makes a pack and its ids header from
-  generated mesh headers.
+  generated mesh headers, and `--compare` checks a pack against headers.
+- `MeshExporter.cs`: Assets > Export Asset Pack... writes the selected meshes, their clips,
+  materials and textures into one asset pack, with a header of their ids and of each mesh's clip
+  and bone indices.
 - ESP32 boards turn their panel off after 5 minutes without a button press or a touch
   (`IDLE_SECONDS` in `main_esp32.cpp`, 0 for never), so that an AMOLED panel left on one
   picture doesn't burn in, and the board idles. The app gets `APP_EVENT_SUSPENDED`, as a
