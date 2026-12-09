@@ -76,12 +76,11 @@ neither more hot code in IRAM nor the scene's data in internal RAM did.
 - The framework's flags come after `build_flags` and turn eight warnings back from errors;
   `werror.py` makes them errors again in our sources, but for `unused-function`. A `-Werror=`
   in `build_flags` loses.
-- `tools/check/codegen.py` (after `pio run`; `tools/verify.sh` runs both) fails when a pixel loop
-  (`CHECKED` in it) in the timed env gets worse: no longer zero-overhead, or more instructions,
-  stack accesses or calls. Time such a change on the device; `--update` records it once it is
-  meant.
-  Disassemble with the compiler's own toolchain (`toolchain-xtensa-esp-elf`), not an older one
-  left in `~/.platformio/packages`.
+- `tools/check/codegen.py` (after `pio run`, or `--build`) fails when a pixel loop (`CHECKED` in
+  it) in the timed env gets worse: no longer zero-overhead, or more instructions, stack accesses
+  or calls. Time such a change on the device, then `--update`. `--disasm FUNCTION` prints a
+  function's code and loops, a perf build's with `--build --flags` (`board.py` puts the normal
+  build back in `.pio`).
 - Prefer plain counted loops in per-pixel code: GCC makes them zero-overhead loops, even with a
   conditional store inside, which a Duff's device, entered in the middle, never gets. Only the
   bitmap scanlines keep one: unrolled by four, they spilled more and measured slower.

@@ -4,31 +4,59 @@
 # zero-overhead loop, or takes more instructions, more stack accesses (values that didn't fit in
 # registers) or more calls, or when a function's loops change. GCC's register allocation and its
 # choice of loop swing with small changes anywhere in a function; this names the loop that did.
-# Run after pio run:
+# Run after pio run, or with --build:
 #
-#   tools/check/codegen.py [--update] [env]
+#   tools/check/codegen.py [--update] [--build] [env]
+#   tools/check/codegen.py --disasm FUNCTION [--build [--flags FLAGS]] [env]
 #
 # env is a platformio.ini env (T-Display-S3-AMOLED-touch, the one timed, by default). --update
 # rewrites codegen.txt from the build, after a change that makes a loop better, or worse on
-# purpose (time it on the device first). It reads the object file the scanlines are compiled
-# into, not the linked firmware: there, PC-relative operands (an l32r's literal) change with
-# the link layout, which changes how padding inside a function decodes, and with it the loops
-# found, when the code hasn't changed at all.
-import os, re, subprocess, sys
+# purpose (time it on the device first). --build runs pio run -e env first, on the demo app with
+# no extra flags, as CI does: the quick check before tools/ci.py after a change to a pixel loop.
+# --disasm prints the instructions and innermost loops of every function in the env's object
+# files whose name, up to GCC's suffixes (.constprop.0, $isra), is FUNCTION, and checks nothing.
+# With --flags (PLATFORMIO_BUILD_FLAGS, as tools/board.py's) it builds those flags first, such as
+# a perf build's: tools/board.py flashes the normal build back into .pio after one, so what .pio
+# holds after a board run is not what ran on the board.
+#
+# It reads the object file the scanlines are compiled into, not the linked firmware: there,
+# PC-relative operands (an l32r's literal) change with the link layout, which changes how padding
+# inside a function decodes, and with it the loops found, when the code hasn't changed at all.
+import argparse, os, re, shutil, subprocess, sys
 
 here = os.path.dirname(os.path.abspath(__file__))
 repo = os.path.dirname(os.path.dirname(here))
 budget_path = os.path.join(here, 'codegen.txt')
-update = '--update' in sys.argv[1:]
-args = [a for a in sys.argv[1:] if a != '--update']
-env = args[0] if args else 'T-Display-S3-AMOLED-touch'
-build = os.path.join(repo, '.pio', 'build', env, 'src')
+parser = argparse.ArgumentParser(description='Checks the ESP32 build\'s pixel loops against codegen.txt.')
+parser.add_argument('env', nargs='?', default='T-Display-S3-AMOLED-touch')
+parser.add_argument('--update', action='store_true', help='rewrite codegen.txt from the build')
+parser.add_argument('--build', action='store_true', help='pio run -e env first')
+parser.add_argument('--flags', help='with --build and --disasm: the build\'s PLATFORMIO_BUILD_FLAGS')
+parser.add_argument('--disasm', metavar='FUNCTION', help='print FUNCTION\'s instructions and loops')
+options = parser.parse_args()
+update = options.update
+env = options.env
+if options.flags is not None and not (options.build and options.disasm):
+    sys.exit('codegen: --flags needs --build and --disasm (codegen.txt is of the normal build)')
+if options.update and options.disasm:
+    sys.exit('codegen: --update and --disasm don\'t go together')
+if options.build:
+    pio = os.environ.get('PIO') or os.path.expanduser('~/.platformio/penv/bin/pio')
+    if not os.path.exists(pio):
+        pio = shutil.which('pio') or sys.exit('codegen: no PlatformIO (PIO, ~/.platformio or pio on the PATH)')
+    build_env = {k: v for k, v in os.environ.items() if k not in ('PLATFORMIO_BUILD_FLAGS', 'SR_APP')}
+    if options.flags:
+        build_env['PLATFORMIO_BUILD_FLAGS'] = options.flags
+    if subprocess.run([pio, 'run', '-e', env], cwd=repo, env=build_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
+        sys.exit(f'codegen: pio run -e {env} failed (run it alone to see why)')
+# The checked functions are in src; a disassembled one can be in a library's objects too.
+build = os.path.join(repo, '.pio', 'build', env, '' if options.disasm else 'src')
 # The compiler's own toolchain (an older one's objdump doesn't decode all of this code).
 tools = os.path.join(os.path.expanduser(os.environ.get('PLATFORMIO_CORE_DIR', '~/.platformio')), 'packages', 'toolchain-xtensa-esp-elf', 'bin')
 objdump = os.path.join(tools, 'xtensa-esp32s3-elf-objdump' + ('.exe' if os.name == 'nt' else ''))
 for path in (build, objdump):
     if not os.path.exists(path):
-        sys.exit(f'codegen: no {path} (build {env} with pio run first)')
+        sys.exit(f'codegen: no {path} (build {env} with pio run, or --build)')
 
 # The functions checked, the pixel loops' own or those they are inlined into: every scanline,
 # and sr_backbuffer.h's fills, lines, blits and edge walks that the perf suite times. A static
@@ -40,17 +68,26 @@ CHECKED = re.compile(r'sr_3d_interpolate_scanline_\w+|sr_interpolate_scanline_\w
                      r'text_draw_run|edge_table_scan|interpolate_dda_pair|attribute_plane_row)')
 # With the object file, section, offset in it and size of each.
 functions = {}
+near = set()                            # With --disasm: functions whose names start with it.
 for directory, _, names in os.walk(build):
     for name in names:
         if not name.endswith('.o'):
             continue
         obj = os.path.join(directory, name)
         for line in subprocess.run([objdump, '-t', obj], capture_output=True, text=True, check=True).stdout.splitlines():
-            m = re.match(r'([0-9a-f]+) .{7} (\S+)\t([0-9a-f]+) (sr_\S+)$', line)
-            if m and ' F ' in line and int(m.group(3), 16) > 0 and CHECKED.fullmatch(re.split(r'[$.]', m.group(4))[0]):
-                functions[m.group(4)] = (obj, m.group(2), int(m.group(1), 16), int(m.group(3), 16))
+            m = re.match(r'([0-9a-f]+) .{7} (\S+)\t([0-9a-f]+) (\S+)$', line)
+            if not m or ' F ' not in line or int(m.group(3), 16) == 0:
+                continue
+            base = re.split(r'[$.]', m.group(4))[0]
+            if options.disasm and base.startswith(options.disasm):
+                near.add(base)
+            if base == options.disasm if options.disasm else CHECKED.fullmatch(base):
+                # A static function of the same name in two objects gets both.
+                key = m.group(4) if m.group(4) not in functions else f'{m.group(4)} ({os.path.relpath(obj, build)})'
+                functions[key] = (obj, m.group(2), int(m.group(1), 16), int(m.group(3), 16))
 if not functions:
-    sys.exit(f'codegen: no pixel loop functions in {build}')
+    sys.exit(f'codegen: no function {options.disasm} in {build} (inlined everywhere?)'
+             + (f'; these start with it: {", ".join(sorted(near)[:20])}' if near else '') if options.disasm else f'codegen: no pixel loop functions in {build}')
 
 def disassemble(obj, section, start, stop):
     out = subprocess.run([objdump, '-d', '--no-show-raw-insn', '-j', section, f'--start-address={start:#x}', f'--stop-address={stop:#x}', obj], capture_output=True, text=True, check=True).stdout
@@ -271,10 +308,21 @@ def innermost_cycles(successors, predecessors, nodes):
             found.append(part)
     return found
 
-found = {re.split(r'[$.]', s)[0]: loops(instructions_of(s)) for s in sorted(functions)}
-
 def describe(loop):
     return ' '.join(str(x) for x in loop)
+
+if options.disasm:
+    for symbol in sorted(functions):
+        obj, section, start, size = functions[symbol]
+        instructions = instructions_of(symbol)
+        print(f'{symbol}: {size} bytes in {os.path.relpath(obj, repo)} {section}')
+        for a, op, ops in instructions:
+            print(f'  {a:8x}:  {op:<10} {ops}')
+        for loop in loops(instructions):
+            print(f'  innermost loop: {describe(loop)} (kind, instructions, stack accesses, calls)')
+    sys.exit(0)
+
+found = {re.split(r'[$.]', s)[0]: loops(instructions_of(s)) for s in sorted(functions)}
 
 if update:
     with open(budget_path, 'w') as f:
@@ -320,4 +368,6 @@ if failed:
     print('codegen: worse (time it on the device; --update if it is meant)')
 elif better:
     print('codegen: better (--update to keep it)')
+else:
+    print(f'codegen: {sum(len(v) for v in found.values())} loops in {len(found)} functions as codegen.txt')
 sys.exit(1 if failed else 0)
