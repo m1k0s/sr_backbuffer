@@ -178,7 +178,8 @@ const char* platform_clipboard_get(uint32_t* length);
  *  CACHE           ~/Library/Caches/           $XDG_CACHE_HOME/<app>   %LOCALAPPDATA%\<app>
  *                  <bundle id>
  *  @endcode
- *  A board has none yet. A sandboxed Mac app's Library is in its container.
+ *  A sandboxed Mac app's Library is in its container. A board's resources are in its flash, and
+ *  its data and cache are folders in a small file system there (384 KB), never backed up.
  */
 typedef enum
 {
@@ -224,7 +225,8 @@ void platform_file_close(platform_file_t* file);
 /**
  *  Write a whole file, making it or replacing what it held, and the folders its name has. The
  *  file changes all at once: a crash or a failure leaves it as it was or as written, never in
- *  between. Close the file first if it is open: some platforms can't replace an open file.
+ *  between. Close the file first if it is open: some platforms can't replace an open file. On a
+ *  board a write stops both cores for tens of milliseconds, so write between frames.
  *  Call it from the app's thread, from app_init until app_cleanup returns.
  *  @param where    PLATFORM_FILES_DATA or PLATFORM_FILES_CACHE.
  *  @param name     the file's name in it, as platform_file_open takes.

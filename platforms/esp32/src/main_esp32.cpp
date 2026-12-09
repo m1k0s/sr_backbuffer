@@ -5,6 +5,7 @@
 #include "app.h"
 #include "platform.h"
 #include "config.h"
+#include "files_esp32.h"
 #if HAS_TOUCH
 #include "touch.h"
 #endif
@@ -21,7 +22,7 @@
  * frame waits for its time, VSYNC_FPS a second (refresh_wait). Input is the board's
  * buttons and, with a TOUCH_* driver (lib/touch), its touch screen; with an IMU_* driver
  * (lib/imu), its motion sensor is read in platform_motion, and with a POWER_* driver
- * (lib/power), its battery in platform_power. */
+ * (lib/power), its battery in platform_power. Files are files_esp32.cpp's. */
 
 // 1 to print the loop task's and the worker's stack use (their high-water marks) on the USB
 // serial port every 2 seconds, as "stack: loop used N of N bytes, worker used N of N bytes". It
@@ -302,42 +303,6 @@ const char* platform_clipboard_get(uint32_t* length)
     assert(length != NULL);
     *length = 0;
     return NULL;
-}
-
-// A board has no file system yet.
-bool platform_file_open(platform_files_t where, const char* name, sr_allocator_t allocator, platform_file_t* file)
-{
-    assert(file != NULL);
-    SR_UNUSED(where);
-    SR_UNUSED(name);
-    file->data = NULL;
-    file->size = 0;
-    file->kind = 0;
-    file->allocator = allocator;
-    return false;
-}
-
-void platform_file_close(platform_file_t* file)
-{
-    assert(file != NULL);
-    file->data = NULL;
-    file->size = 0;
-}
-
-bool platform_file_write(platform_files_t where, const char* name, const void* data, uint32_t size)
-{
-    SR_UNUSED(where);
-    SR_UNUSED(name);
-    SR_UNUSED(data);
-    SR_UNUSED(size);
-    return false;
-}
-
-bool platform_filesystem(platform_files_t where, platform_filesystem_t* filesystem)
-{
-    assert(filesystem != NULL);
-    SR_UNUSED(where);
-    return false;
 }
 
 // The internal RAM the app's allocations leave free for ESP-IDF and the drivers, which allocate
@@ -1062,6 +1027,7 @@ void setup()
 #if HAS_POWER
     power_setup();
 #endif
+    files_setup();
     if (config.vsync) { refresh_start(); }
     app_init(display);
 }

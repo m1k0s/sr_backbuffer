@@ -55,8 +55,7 @@ Every board is banded (`LCD_BAND_ROWS` in `platformio.ini`, which says why), and
 up to 4 KB go to internal RAM first, so whatever is left fills up whatever the build: compare
 the largest block before the display (`-DREPORT_MEMORY=1`). A whole frame (`LCD_BAND_ROWS=0`
 through `--flags`, which override the env's own) nearly fills the T-Display-S3-AMOLED's
-internal RAM (257,280 bytes, 13 KB left). The room banding frees doesn't speed scanlines:
-neither more hot code in IRAM nor the scene's data in internal RAM did.
+internal RAM (257,280 bytes, 13 KB left).
 
 - The platform's allocator (`default_allocate`) leaves `INTERNAL_RAM_RESERVE` free for ESP-IDF
   and the drivers; apps use it rather than `malloc`.
@@ -72,6 +71,11 @@ neither more hot code in IRAM nor the scene's data in internal RAM did.
 - The thread pool's stack is taken in `setup()` straight after the display, before anything
   else can take the room (see `main_esp32.cpp`).
 
+## Files
+
+`partitions_16MB.csv` is every board's: an upload writes `resources/` as a pack
+(`resources.py`) and keeps LittleFS's `files`. A write stalls both cores 13 to 83 ms.
+
 ## Compiler
 
 - `build_unflags` removes the `-Os` the Arduino framework adds after the build flags.
@@ -84,8 +88,7 @@ neither more hot code in IRAM nor the scene's data in internal RAM did.
   function's code and loops, a perf build's with `--build --flags` (`board.py` puts the normal
   build back in `.pio`).
 - Prefer plain counted loops in per-pixel code: GCC makes them zero-overhead loops, even with a
-  conditional store inside, which a Duff's device, entered in the middle, never gets. Only the
-  bitmap scanlines keep one: unrolled by four, they spilled more and measured slower.
+  conditional store inside, which a Duff's device, entered in the middle, never gets.
 - A new loop in a scanline function can change how GCC compiles its other loops, even where
   the new one never runs in that build (a pixel format's dead branch): extra stack accesses cost
   1 to 2%. A rare path goes in an `SR_NOINLINE` function of its own, with its colours copied to
