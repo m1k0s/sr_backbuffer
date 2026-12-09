@@ -1,0 +1,124 @@
+#!/bin/bash
+# The quick check before a commit on a task's branch: builds and checks what the branch changes
+# since it left master (committed, uncommitted and untracked), nothing else, at the same time,
+# with a line for each step as it ends:
+#
+#   tools/precommit.sh
+#
+#   desktop     each app whose folder changed, in debug (build.sh on macOS or Linux); the test
+#               app in debug when lib/, platforms/, apps/content/ or external/ changed
+#   regression  regression.sh macos esp32, when lib/, apps/demo/, apps/content/, external/ or
+#               tools/check/ changed
+#   esp32       codegen.py --build (the timed env's build, and its pixel loops against
+#               codegen.txt) when lib/, apps/demo/, apps/content/, platforms/esp32/ or
+#               platformio.ini changed; each other app whose folder changed, on that env
+#               (when PlatformIO is installed)
+#
+# It is not the gate for master: tools/ci.py is, before tools/land.py, and catches what this
+# skips (release builds, other compilers, every configuration and env). Each step's output goes
+# to build/precommit/<step>.log; a failed step's last lines are printed at the end, and the exit
+# status is 1 if any failed. On Windows, tools\verify.bat.
+set -e
+repo=$(cd "$(dirname "$0")/.." && pwd)
+logs=$repo/build/precommit
+[ $# = 0 ] || { sed -n '2,/^set -e/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//' >&2; exit 2; }
+pio=$(command -v pio || true)
+[ -n "$pio" ] || [ ! -x ~/.platformio/penv/bin/pio ] || pio=~/.platformio/penv/bin/pio
+case $(uname) in
+    Darwin) build=platforms/macos/build.sh ;;
+    Linux) build=platforms/linux/build.sh ;;
+    *) echo "precommit.sh: macOS or Linux (tools\\verify.bat on Windows)" >&2; exit 2 ;;
+esac
+
+cd "$repo"
+base=$(git merge-base master HEAD)
+changed=$( (git diff --name-only "$base"; git ls-files --others --exclude-standard) | sort -u)
+touches()
+{
+    echo "$changed" | grep -q -E "$1"
+}
+
+# The apps to build: those whose own folder changed, and the test app when shared code did.
+apps=
+for app in $(echo "$changed" | sed -n 's#^apps/\([^/]*\)/.*#\1#p' | sort -u); do
+    [ "$app" = content ] || [ ! -d "apps/$app" ] || apps="$apps $app"
+done
+if touches '^(lib|platforms|apps/content|external)/'; then
+    case " $apps " in *" demo "*) ;; *) apps="demo$apps" ;; esac
+fi
+others=$(echo $apps | tr ' ' '\n' | grep -v -x demo || true)
+
+rm -rf "$logs"
+mkdir -p "$logs"
+
+# step NAME COMMAND...: runs COMMAND in the background, logging to NAME's log, and prints
+# NAME's result when it ends.
+pids=
+steps=
+step()
+{
+    local name=$1
+    shift
+    steps="$steps $name"
+    (
+        start=$SECONDS
+        if "$@" > "$logs/$name.log" 2>&1; then
+            echo "  ok      $name ($((SECONDS - start)) s)"
+        else
+            touch "$logs/$name.failed"
+            echo "  FAILED  $name ($((SECONDS - start)) s): build/precommit/$name.log"
+        fi
+    ) &
+    pids="$pids $!"
+}
+
+desktop()
+{
+    for app in $apps; do
+        "$build" debug "$app" || return 1
+    done
+}
+
+# One build after another: a build edits a file in the framework's package. codegen.py --build
+# first, as it reads the test app's build.
+esp32()
+{
+    if touches '^(lib|apps/demo|apps/content|platforms/esp32)/|^platformio\.ini$'; then
+        python3 -I tools/check/codegen.py --build || return 1
+    fi
+    for app in $others; do
+        SR_APP=$app "$pio" run -e T-Display-S3-AMOLED-touch || return 1
+    done
+}
+
+[ -z "$apps" ] || step desktop desktop
+if touches '^(lib|apps/demo|apps/content|external|tools/check)/'; then
+    step regression tools/check/regression.sh macos esp32
+fi
+if touches '^(lib|apps|platforms/esp32)/|^platformio\.ini$'; then
+    if [ -n "$pio" ]; then
+        step esp32 esp32
+    else
+        echo "  skipped esp32 (no PlatformIO)"
+    fi
+fi
+if [ -z "$steps" ]; then
+    echo "nothing to build or check in what changed since master"
+    exit 0
+fi
+echo "running$steps${apps:+ (apps:$apps)}"
+for pid in $pids; do
+    wait "$pid" || true
+done
+
+failed=0
+for name in $steps; do
+    if [ -f "$logs/$name.failed" ]; then
+        echo
+        echo "== $name: the end of build/precommit/$name.log"
+        tail -n 20 "$logs/$name.log"
+        failed=1
+    fi
+done
+[ $failed = 0 ] && echo "all passed" || echo "failed"
+exit $failed

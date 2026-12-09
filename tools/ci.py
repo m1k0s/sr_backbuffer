@@ -9,6 +9,11 @@
 #   tools/ci.py --run N           follows run N, already started, as if this had started it:
 #                                 nothing is pushed (--output FILE and -v still apply)
 #
+# A full run that passes records the tree it tested (the working tree's, as a git tree hash) in
+# ci_passed.txt in the git common directory, which every worktree shares: tools/land.py lands a
+# branch only if its tip's tree is there. A tree already recorded is not run again: ci.py says
+# which run passed it and exits 0 (--again runs it anyway).
+#
 # A dropped connection is retried for up to 10 minutes (through the tunnel when debian.py finds
 # only that); past that, ci.py gives up saying how to resume with --run N. Never rerun the whole
 # CI to get a result: a new push to the same branch cancels the run already on it.
@@ -116,6 +121,7 @@ parser = argparse.ArgumentParser(allow_abbrev=False, epilog="Other arguments go 
 parser.add_argument('--board', metavar='ENV', help="run tools/board.py on ENV's board on debian")
 parser.add_argument('--perf', metavar='ENV', help='the same with --perf: time the perf suite')
 parser.add_argument('--run', metavar='N', type=int, help='follow run N, already started, pushing nothing')
+parser.add_argument('--again', action='store_true', help='run even if this tree has passed before')
 args, board_args = parser.parse_known_args()
 run = None
 if args.board and args.perf:
@@ -143,6 +149,35 @@ for i, arg in enumerate(board_args):
         break
 repo = subprocess.run(['git', 'rev-parse', '--show-toplevel'], check=True, capture_output=True, text=True).stdout.strip()
 checkout = os.path.basename(repo)
+passed_file = os.path.join(git('rev-parse', '--path-format=absolute', '--git-common-dir'), 'ci_passed.txt')
+
+
+def passed_run(tree):
+    # The run that passed this tree, from ci_passed.txt's lines: tree, run, time, branch.
+    try:
+        with open(passed_file) as f:
+            return next((line.split()[1] for line in f if line.split()[:1] == [tree]), None)
+    except OSError:
+        return None
+
+
+def working_tree():
+    # The working tree as a git tree, untracked files too, staged through an index of its own.
+    with tempfile.TemporaryDirectory() as scratch:
+        env = dict(os.environ, GIT_INDEX_FILE=os.path.join(scratch, 'index'))
+        git('read-tree', 'HEAD', env=env)
+        git('add', '-A', env=env)
+        return git('write-tree', env=env)
+
+
+tree = None
+if not board and not args.run:
+    tree = working_tree()
+    before = passed_run(tree)
+    if before and not args.again:
+        print(f'this tree ({tree[:12]}) passed in run {before}: nothing to run (--again runs it anyway)')
+        print('all passed')
+        sys.exit(0)
 # board.py's own parser checks its arguments here, before the push and the wait for a runner.
 if board and not args.run:
     checked = subprocess.run([sys.executable, os.path.join(repo, 'tools', 'board.py'), board, '--check-args'] + board_args)
@@ -170,13 +205,15 @@ if args.run:
     branch = run.get('head_branch') or ''
     if branch.startswith('board/'):
         board = branch.split('/')[1]
+    else:
+        # Its tree, if this checkout has the commit, as when this checkout pushed it.
+        found = subprocess.run(['git', '-C', repo, 'rev-parse', '--verify', '-q', f"{run.get('head_sha', '')}^{{tree}}"],
+                               capture_output=True, text=True).stdout.strip()
+        tree = found or None
 else:
-    # The working tree as a commit on HEAD, staged through an index of its own.
-    with tempfile.TemporaryDirectory() as scratch:
-        env = dict(os.environ, GIT_INDEX_FILE=os.path.join(scratch, 'index'))
-        git('read-tree', 'HEAD', env=env)
-        git('add', '-A', env=env)
-        tree = git('write-tree', env=env)
+    # The working tree as a commit on HEAD.
+    if tree is None:
+        tree = working_tree()
     commit = git('rev-parse', 'HEAD')
     if tree != git('rev-parse', 'HEAD^{tree}') or board_args:
         message = f"wip: {checkout}'s working tree"
@@ -264,4 +301,8 @@ elif unfinished:
     print(f"not all passed: {', '.join(unfinished)} didn't run to the end")
 else:
     print('all passed')
+    if tree and not board:
+        with open(passed_file, 'a') as f:
+            f.write(f"{tree} {run['id']} {time.strftime('%Y-%m-%dT%H:%M:%S')} {branch}\n")
+        print(f'recorded: tree {tree[:12]} passed (tools/land.py lands a branch whose tip has it)')
 sys.exit(1 if failed or unfinished else 0)
