@@ -43,7 +43,8 @@ rm -f "$objects"/*.o
 
 cc=${CC:-cc}
 cxx=${CXX:-c++}
-libs="-lX11 -lXext -lpthread -lm"
+# -ldl for dlopen (libdbus, platform_keep_screen_on) where glibc is older than 2.34.
+libs="-lX11 -lXext -lpthread -lm -ldl"
 # RENDER where its header is installed, unless LINUX_XRENDER=0 (to time the CPU's scaling).
 render=0
 if [ "${LINUX_XRENDER:-1}" != 0 ] && [ -f /usr/include/X11/extensions/Xrender.h ]; then
