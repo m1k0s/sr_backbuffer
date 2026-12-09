@@ -39,13 +39,9 @@
 #include "app.h"
 #include "platform.h"
 #include "game.h"
+// The meshes are in the pack, resources/ruin_dash.srpack, exported from Unity with its ids header.
 #include "sr_assets.h"
 #include "ruin_dash_assets.h"
-// The meshes are in the pack (resources/ruin_dash.srpack, tools/assets/make_pack.py makes it from
-// their headers). Their headers, without their _IMPLEMENTATION, give the clips' and bones'
-// indices, in the pack's order.
-#include "character_male_g.h"
-#include "meshes/character_archer.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -839,7 +835,7 @@ static void draw_archer(const obstacle_t* obstacle, const sr_3d_transform_t* fra
 
     // The bow, its grip in the hand: modelled upright from its grip.
     sr_3d_transform_t bone;
-    sr_3d_skin_bone_transform(archer, &pose, CHARACTER_ARCHER_BONE_ARM_RIGHT, &bone);
+    sr_3d_skin_bone_transform(archer, &pose, RUIN_DASH_BONE_CHARACTER_ARCHER_ARM_RIGHT, &bone);
     sr_3d_transform_t bow;
     sr_3d_transform_multiply(&bow, &model, &bone);
     sr_3d_transform_translate(&bow, archer_hand[0], archer_hand[1], archer_hand[2]);
@@ -862,16 +858,16 @@ static void draw_archer(const obstacle_t* obstacle, const sr_3d_transform_t* fra
 // otherwise. The shot's recoil loops once an arrow.
 static void archers_animate(sr_fixed_t seconds)
 {
-    int32_t clip = CHARACTER_ARCHER_CLIP_HOLDING_RIGHT;
+    int32_t clip = RUIN_DASH_CLIP_INDEX_CHARACTER_ARCHER_HOLDING_RIGHT;
     sr_fixed_t speed = SR_FIXED_1;
     if (game.state == STATE_RUN)
     {
-        clip = CHARACTER_ARCHER_CLIP_HOLDING_RIGHT_SHOOT;
+        clip = RUIN_DASH_CLIP_INDEX_CHARACTER_ARCHER_HOLDING_RIGHT_SHOOT;
         speed = SR_FLOAT_TO_FIXED(0.2f) * TICKS_PER_SECOND / ARROW_TICKS;
     }
     else if (game.state != STATE_TITLE)
     {
-        clip = CHARACTER_ARCHER_CLIP_EMOTE_YES;
+        clip = RUIN_DASH_CLIP_INDEX_CHARACTER_ARCHER_EMOTE_YES;
     }
     if (clip != archer_clip)
     {
@@ -1171,7 +1167,7 @@ static void draw_scenery(void)
 // The animator's clip for the game's state, with how it plays: in step and looping, once.
 static void runner_animate(sr_fixed_t seconds)
 {
-    int32_t clip = CHARACTER_MALE_G_CLIP_IDLE;
+    int32_t clip = RUIN_DASH_CLIP_INDEX_CHARACTER_MALE_G_IDLE;
     uint32_t since = game.tick - game.state_ticks;
     uint32_t flags = SR_3D_PLAY_IN_STEP;
     sr_fixed_t blend = F(0.2f);
@@ -1188,17 +1184,17 @@ static void runner_animate(sr_fixed_t seconds)
             // The sprint's stride covers about 4.5 units a second, the walk's 2.
             if (game.speed < STEPS_PER_UNIT * 5 / 2)
             {
-                clip = CHARACTER_MALE_G_CLIP_WALK;
+                clip = RUIN_DASH_CLIP_INDEX_CHARACTER_MALE_G_WALK;
                 speed = SR_INT32_TO_FIXED(game.speed) / (STEPS_PER_UNIT * 2);
             }
             else
             {
-                clip = CHARACTER_MALE_G_CLIP_SPRINT;
+                clip = RUIN_DASH_CLIP_INDEX_CHARACTER_MALE_G_SPRINT;
                 speed = SR_INT32_TO_FIXED(game.speed) * 2 / (STEPS_PER_UNIT * 9);
             }
             break;
         case ACTION_JUMP:
-            clip = CHARACTER_MALE_G_CLIP_JUMP;
+            clip = RUIN_DASH_CLIP_INDEX_CHARACTER_MALE_G_JUMP;
             since = game.tick - game.action_ticks;
             flags = SR_3D_PLAY_ONCE;
             blend = F(0.05f);
@@ -1206,13 +1202,13 @@ static void runner_animate(sr_fixed_t seconds)
             speed = SR_INT32_TO_FIXED(TICKS_PER_SECOND) / 2 / JUMP_TICKS;
             break;
         case ACTION_SLIDE:
-            clip = CHARACTER_MALE_G_CLIP_CROUCH;
+            clip = RUIN_DASH_CLIP_INDEX_CHARACTER_MALE_G_CROUCH;
             since = game.tick - game.action_ticks;
             flags = SR_3D_PLAY_FROM_START;
             blend = F(0.08f);
             break;
         case ACTION_KICK:
-            clip = CHARACTER_MALE_G_CLIP_ATTACK_KICK_RIGHT;
+            clip = RUIN_DASH_CLIP_INDEX_CHARACTER_MALE_G_ATTACK_KICK_RIGHT;
             since = game.tick - game.action_ticks;
             flags = SR_3D_PLAY_ONCE;
             blend = F(0.05f);
@@ -1220,18 +1216,18 @@ static void runner_animate(sr_fixed_t seconds)
         }
         break;
     case STATE_CRASHED:
-        clip = CHARACTER_MALE_G_CLIP_DIE;
+        clip = RUIN_DASH_CLIP_INDEX_CHARACTER_MALE_G_DIE;
         flags = SR_3D_PLAY_ONCE;
         blend = F(0.05f);
         break;
     case STATE_FELL:
-        clip = CHARACTER_MALE_G_CLIP_FALL;
+        clip = RUIN_DASH_CLIP_INDEX_CHARACTER_MALE_G_FALL;
         flags = SR_3D_PLAY_FROM_START;
         blend = F(0.1f);
         break;
     case STATE_OVER:
         // Up again and pleased with a new best; still down otherwise.
-        clip = game.new_best ? CHARACTER_MALE_G_CLIP_EMOTE_YES : played_clip;
+        clip = game.new_best ? RUIN_DASH_CLIP_INDEX_CHARACTER_MALE_G_EMOTE_YES : played_clip;
         since = played_since;
         flags = SR_3D_PLAY_FROM_START;
         blend = F(0.3f);
@@ -1317,7 +1313,7 @@ static void draw_sprites(const sr_3d_pose_t* pose)
     if (game.relics > 0 && game.height >= 0 && game.state != STATE_TITLE)
     {
         sr_3d_transform_t bone;
-        sr_3d_skin_bone_transform(runner, pose, CHARACTER_MALE_G_BONE_ARM_RIGHT, &bone);
+        sr_3d_skin_bone_transform(runner, pose, RUIN_DASH_BONE_CHARACTER_MALE_G_ARM_RIGHT, &bone);
         sr_3d_sprite_instance_t* sprite = &sprites[count++];
         sr_3d_transform_point(sprite->position, &bone, hand);
         sprite->position[1] += steps_to_units(game.height);
@@ -1513,13 +1509,13 @@ void app_init(sr_display_t* app_display)
     display = app_display;
     assets_load();
     runner = mesh_find(RUIN_DASH_MESH_CHARACTER_MALE_G);
-    assert(runner->clips_count == CHARACTER_MALE_G_CLIP_COUNT);
-    sr_3d_animator_init(&animator, runner->clips, runner->clips_count, CHARACTER_MALE_G_CLIP_IDLE);
-    hand_find(runner, CHARACTER_MALE_G_BONE_ARM_RIGHT, hand);
+    assert(runner->clips_count > RUIN_DASH_CLIP_INDEX_CHARACTER_MALE_G_EMOTE_YES);
+    sr_3d_animator_init(&animator, runner->clips, runner->clips_count, RUIN_DASH_CLIP_INDEX_CHARACTER_MALE_G_IDLE);
+    hand_find(runner, RUIN_DASH_BONE_CHARACTER_MALE_G_ARM_RIGHT, hand);
     archer = mesh_find(RUIN_DASH_MESH_CHARACTER_ARCHER);
-    assert(archer->clips_count == CHARACTER_ARCHER_CLIP_COUNT);
-    sr_3d_animator_init(&archer_animator, archer->clips, archer->clips_count, CHARACTER_ARCHER_CLIP_HOLDING_RIGHT);
-    hand_find(archer, CHARACTER_ARCHER_BONE_ARM_RIGHT, archer_hand);
+    assert(archer->clips_count > RUIN_DASH_CLIP_INDEX_CHARACTER_ARCHER_EMOTE_YES);
+    sr_3d_animator_init(&archer_animator, archer->clips, archer->clips_count, RUIN_DASH_CLIP_INDEX_CHARACTER_ARCHER_HOLDING_RIGHT);
+    hand_find(archer, RUIN_DASH_BONE_CHARACTER_ARCHER_ARM_RIGHT, archer_hand);
     pieces_find();
     floor_create();
     shadow_create();
