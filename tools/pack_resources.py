@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+"""Packs an app's resources/ folder into one file, which a board maps from its resources
+partition and reads in place (platforms/esp32/src/files_esp32.cpp):
+
+    tools/pack_resources.py apps/hello_platform/resources resources.bin [--max BYTES]
+
+Every file under the folder, by its path from it with / between folders, but hidden ones (a
+name starting with ".", such as .DS_Store). Little-endian, offsets from the pack's start:
+
+    header      magic "SRPK", version, file count, the pack's size: 4 bytes each
+    entries     per file, sorted by name's UTF-8 bytes (for a binary search): its name's
+                offset, its bytes' offset, its size and 0 (reserved): 4 bytes each
+    names       each UTF-8 with a 0 after it
+    files       each starting at a multiple of ALIGN, so that a struct is read in place
+
+The version changes with the layout. The pack's file is written only when its bytes change.
+"""
+
+import argparse
+import os
+import struct
+import sys
+
+MAGIC = b"SRPK"
+VERSION = 1
+# Where every file starts: a multiple of this many bytes.
+ALIGN = 16
+
+
+def padded(length):
+    return (length + ALIGN - 1) // ALIGN * ALIGN
+
+
+def files(folder):
+    """The folder's files as (name, path), sorted by name's UTF-8 bytes; none without it."""
+    found = []
+    if os.path.isdir(folder):
+        for root, folders, names in os.walk(folder):
+            folders[:] = [f for f in folders if not f.startswith(".")]
+            for name in names:
+                if name.startswith("."):
+                    continue
+                path = os.path.join(root, name)
+                relative = os.path.relpath(path, folder).replace(os.sep, "/")
+                found.append((relative, path))
+    return sorted(found, key=lambda item: item[0].encode("utf-8"))
+
+
+def pack(folder):
+    """The pack of a folder's files, as bytes."""
+    listed = files(folder)
+    names = b""
+    name_offsets = []
+    start = 16 + 16 * len(listed)
+    for name, _ in listed:
+        name_offsets.append(start + len(names))
+        names += name.encode("utf-8") + b"\0"
+    data = bytearray(padded(start + len(names)))
+    data[start:start + len(names)] = names
+    entries = b""
+    for (name, path), name_offset in zip(listed, name_offsets):
+        with open(path, "rb") as f:
+            content = f.read()
+        offset = len(data)
+        data += content
+        data += bytes(padded(len(data)) - len(data))
+        entries += struct.pack("<IIII", name_offset, offset, len(content), 0)
+    data[0:16] = struct.pack("<4sIII", MAGIC, VERSION, len(listed), len(data))
+    data[16:start] = entries
+    return bytes(data)
+
+
+def write(folder, out, most=None):
+    """Packs folder into out, unless out holds the same bytes: its size, or exits if over most."""
+    data = pack(folder)
+    if most is not None and len(data) > most:
+        sys.exit("pack_resources.py: %s packs to %u bytes, more than the %u the partition holds"
+                 % (folder, len(data), most))
+    if os.path.isfile(out):
+        with open(out, "rb") as f:
+            if f.read() == data:
+                return len(data)
+    os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
+    with open(out, "wb") as f:
+        f.write(data)
+    return len(data)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0],
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("folder", help="the resources folder (missing: an empty pack)")
+    parser.add_argument("out", help="the pack's file")
+    parser.add_argument("--max", type=int, help="fail if the pack is bigger than this")
+    args = parser.parse_args()
+    size = write(args.folder, args.out, args.max)
+    print("%s: %u bytes" % (args.out, size))

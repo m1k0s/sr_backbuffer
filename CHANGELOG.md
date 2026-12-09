@@ -88,7 +88,9 @@ to the pixels drawn is listed under Changed.
   where it can, so it costs no heap and the system can drop its pages when memory is short,
   and reads a small one into a block from the caller's allocator. A write replaces a file all
   at once. The desktops map files of 64 KB and more, and put the folders where each system's
-  rules say; the boards have none yet. `hello_platform` counts its launches in a data file.
+  rules say. A board maps its resources, packed into a flash partition by every upload, and
+  keeps its data and cache in LittleFS; a write there stalls both cores for 15 to 80 ms.
+  `hello_platform` counts its launches in a data file.
 - `platform_motion` reads a board's or phone's motion sensors: acceleration in g (pointing down
   at rest) and rotation rate in degrees a second, in fixed point along the backbuffer's axes as
   the display is turned, the mean of the samples since the last call with when the newest was
