@@ -2,9 +2,9 @@
 #include "tests.h"
 
 /* demo.c is compiled in its own translation unit; declare its entry point rather
- * than #including it, as check.cpp includes this too and the demo sources don't
- * build as C++. Which examples demo() shows is chosen by demo.c's INCLUDE_XXX
- * defines in the platform's build flags. */
+ * than #including it, as app.c and check.c both include this. Which examples
+ * demo() shows is chosen by demo.c's INCLUDE_XXX defines in the platform's build
+ * flags. */
 #ifdef __cplusplus
 extern "C"
 #endif

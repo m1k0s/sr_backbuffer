@@ -26,8 +26,6 @@
 // pixels with its list split into 1, 3 or 8 bands, and what draws no pixels (library_checks:
 // the creation functions free what they took when an allocation fails, and so on). A run
 // that finds otherwise exits with 1.
-#include <atomic>
-#include <vector>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -120,60 +118,99 @@ static void draw_3d_sprites_bands(const frame_t* f, uint16_t bands)
     test_3d_sprites_draw(f->bb, f->ox, f->oy, bands == 1 ? &sr_run_serial : &platform_run_parallel);
 }
 
+// The teapot on threads, which splits its prepare (see sr_3d_prepare_meshes), at either size.
+static void draw_3d_teapot_threads(const frame_t* f)
+{
+    test_3d_teapot_prepare(f->bb, (uint32_t)f->degrees * 100u, NULL, ((f->degrees / 15) & 1) != 0, f->ox, f->oy, 2, &platform_run_parallel);
+    test_3d_teapot_draw(f->bb, &platform_run_parallel);
+}
+
+// Turned on top of its animation (as the app turns it by dragging): by the frame's angle
+// about the view's vertical.
+static void draw_3d_teapot_turned(const frame_t* f)
+{
+    sr_3d_quaternion_t turn;
+    sr_3d_quaternion_rotation(&turn, SR_INT32_TO_FIXED(f->degrees), 0, SR_FIXED_1, 0);
+    test_3d_teapot(f->bb, (uint32_t)f->degrees * 100u, &turn, false, f->ox, f->oy);
+}
+
+// The other scenes, each a call.
+static void draw_shapes(const frame_t* f) { test_shapes(f->bb, f->s, f->c, f->ox, f->oy); }
+static void draw_bitmap(const frame_t* f) { test_bitmap(f->bb, f->s, f->c, f->ox, f->oy, f->bitmap); }
+static void draw_pixmap(const frame_t* f) { test_pixmap(f->bb, f->s, f->c, f->ox, f->oy, f->pixmap); }
+static void draw_tris(const frame_t* f) { test_tris(f->bb, f->s, f->c, f->ox, f->oy); }
+static void draw_arcs(const frame_t* f) { test_arcs(f->bb, SR_INT32_TO_FIXED(f->degrees), f->ox, f->oy); }
+static void draw_interpolation(const frame_t* f) { test_interpolation(f->bb, f->s, f->c, f->ox, f->oy, ((f->degrees / 15) & 1) != 0); }
+static void draw_rect_multi_color(const frame_t* f) { test_rect_multi_color(f->bb, f->ox, f->oy); }
+static void draw_lines(const frame_t* f) { test_lines(f->bb, f->s, f->c, f->ox, f->oy); }
+static void draw_3d(const frame_t* f) { test_3d(f->bb, f->s, f->c, f->ox, f->oy); }
+static void draw_3d_shading(const frame_t* f) { test_3d_shading(f->bb, f->s, f->c, f->ox, f->oy); }
+static void draw_3d_materials(const frame_t* f) { test_3d_materials(f->bb, f->s, f->c, f->ox, f->oy); }
+static void draw_3d_depth_offset(const frame_t* f) { test_3d_depth_offset(f->bb, f->s, f->c, f->ox, f->oy); }
+static void draw_image_scaling(const frame_t* f) { test_image_scaling(f->bb, f->ox, f->oy); }
+static void draw_aa_lines(const frame_t* f) { test_aa_lines(f->bb, f->ox, f->oy); }
+static void draw_scissor_overhang(const frame_t* f) { test_scissor_overhang(f->bb, f->ox, f->oy); }
+static void draw_text_overhang(const frame_t* f) { test_text_overhang(f->bb, f->ox, f->oy); }
+static void draw_large_gradients(const frame_t* f) { test_large_gradients(f->bb, f->ox, f->oy); }
+static void draw_polygons(const frame_t* f) { test_polygons(f->bb, f->s, f->c, f->ox, f->oy); }
+static void draw_edge_cases(const frame_t* f) { test_edge_cases(f->bb, f->s, f->c, f->ox, f->oy, f->pixmap); }
+static void draw_3d_edge_cases(const frame_t* f) { test_3d_edge_cases(f->bb, f->s, f->c, f->ox, f->oy); }
+static void draw_3d_skinning(const frame_t* f) { test_3d_skinning(f->bb, f->s, f->c, f->ox, f->oy); }
+static void draw_nuklear_strokes(const frame_t* f) { test_nuklear_strokes(f->bb, f->ox, f->oy); }
+static void draw_nuklear_scissor(const frame_t* f) { test_nuklear_scissor(f->bb, f->ox, f->oy); }
+static void draw_3d_scene_threads(const frame_t* f) { draw_3d_scene_bands(f, 2); }
+static void draw_3d_scene(const frame_t* f) { test_3d_scene(f->bb, f->s, f->c, f->ox, f->oy); }
+static void draw_3d_scene_bands1(const frame_t* f) { draw_3d_scene_bands(f, 1); }
+static void draw_3d_scene_bands3(const frame_t* f) { draw_3d_scene_bands(f, 3); }
+static void draw_3d_scene_bands8(const frame_t* f) { draw_3d_scene_bands(f, 8); }
+static void draw_3d_scene_prepass(const frame_t* f) { test_3d_scene_meshes(f->bb, f->s, f->c, f->ox, f->oy, &sr_run_serial, false, true); }
+static void draw_3d_sprites(const frame_t* f) { test_3d_sprites(f->bb, f->s, f->c, (uint32_t)f->degrees / 10u, f->ox, f->oy); }
+static void draw_3d_sprites_bands1(const frame_t* f) { draw_3d_sprites_bands(f, 1); }
+static void draw_3d_sprites_bands3(const frame_t* f) { draw_3d_sprites_bands(f, 3); }
+static void draw_3d_sprites_bands8(const frame_t* f) { draw_3d_sprites_bands(f, 8); }
+
 static const scene_t scene_list[] =
 {
-    { "shapes", [](const frame_t* f) { test_shapes(f->bb, f->s, f->c, f->ox, f->oy); }, false, NULL },
-    { "bitmap", [](const frame_t* f) { test_bitmap(f->bb, f->s, f->c, f->ox, f->oy, f->bitmap); }, false, NULL },
-    { "pixmap", [](const frame_t* f) { test_pixmap(f->bb, f->s, f->c, f->ox, f->oy, f->pixmap); }, false, NULL },
+    { "shapes", draw_shapes, false, NULL },
+    { "bitmap", draw_bitmap, false, NULL },
+    { "pixmap", draw_pixmap, false, NULL },
     { "text", draw_text, false, NULL },
-    { "tris", [](const frame_t* f) { test_tris(f->bb, f->s, f->c, f->ox, f->oy); }, false, NULL },
-    { "arcs", [](const frame_t* f) { test_arcs(f->bb, SR_INT32_TO_FIXED(f->degrees), f->ox, f->oy); }, false, NULL },
-    { "interpolation", [](const frame_t* f) { test_interpolation(f->bb, f->s, f->c, f->ox, f->oy, ((f->degrees / 15) & 1) != 0); }, false, NULL },
-    { "rect_multi_color", [](const frame_t* f) { test_rect_multi_color(f->bb, f->ox, f->oy); }, false, NULL },
-    { "lines", [](const frame_t* f) { test_lines(f->bb, f->s, f->c, f->ox, f->oy); }, false, NULL },
-    { "3d", [](const frame_t* f) { test_3d(f->bb, f->s, f->c, f->ox, f->oy); }, false, NULL },
-    { "3d_shading", [](const frame_t* f) { test_3d_shading(f->bb, f->s, f->c, f->ox, f->oy); }, false, NULL },
-    { "3d_materials", [](const frame_t* f) { test_3d_materials(f->bb, f->s, f->c, f->ox, f->oy); }, false, NULL },
-    { "3d_depth_offset", [](const frame_t* f) { test_3d_depth_offset(f->bb, f->s, f->c, f->ox, f->oy); }, false, NULL },
-    { "image_scaling", [](const frame_t* f) { test_image_scaling(f->bb, f->ox, f->oy); }, false, NULL },
-    { "aa_lines", [](const frame_t* f) { test_aa_lines(f->bb, f->ox, f->oy); }, false, NULL },
-    { "scissor_overhang", [](const frame_t* f) { test_scissor_overhang(f->bb, f->ox, f->oy); }, false, NULL },
-    { "text_overhang", [](const frame_t* f) { test_text_overhang(f->bb, f->ox, f->oy); }, false, NULL },
-    { "large_gradients", [](const frame_t* f) { test_large_gradients(f->bb, f->ox, f->oy); }, false, NULL },
-    { "polygons", [](const frame_t* f) { test_polygons(f->bb, f->s, f->c, f->ox, f->oy); }, false, NULL },
-    { "edge_cases", [](const frame_t* f) { test_edge_cases(f->bb, f->s, f->c, f->ox, f->oy, f->pixmap); }, false, NULL },
-    { "3d_edge_cases", [](const frame_t* f) { test_3d_edge_cases(f->bb, f->s, f->c, f->ox, f->oy); }, false, NULL },
-    { "3d_skinning", [](const frame_t* f) { test_3d_skinning(f->bb, f->s, f->c, f->ox, f->oy); }, false, NULL },
+    { "tris", draw_tris, false, NULL },
+    { "arcs", draw_arcs, false, NULL },
+    { "interpolation", draw_interpolation, false, NULL },
+    { "rect_multi_color", draw_rect_multi_color, false, NULL },
+    { "lines", draw_lines, false, NULL },
+    { "3d", draw_3d, false, NULL },
+    { "3d_shading", draw_3d_shading, false, NULL },
+    { "3d_materials", draw_3d_materials, false, NULL },
+    { "3d_depth_offset", draw_3d_depth_offset, false, NULL },
+    { "image_scaling", draw_image_scaling, false, NULL },
+    { "aa_lines", draw_aa_lines, false, NULL },
+    { "scissor_overhang", draw_scissor_overhang, false, NULL },
+    { "text_overhang", draw_text_overhang, false, NULL },
+    { "large_gradients", draw_large_gradients, false, NULL },
+    { "polygons", draw_polygons, false, NULL },
+    { "edge_cases", draw_edge_cases, false, NULL },
+    { "3d_edge_cases", draw_3d_edge_cases, false, NULL },
+    { "3d_skinning", draw_3d_skinning, false, NULL },
     { "motion", draw_motion, false, NULL },
-    { "nuklear_strokes", [](const frame_t* f) { test_nuklear_strokes(f->bb, f->ox, f->oy); }, false, NULL },
-    { "nuklear_scissor", [](const frame_t* f) { test_nuklear_scissor(f->bb, f->ox, f->oy); }, false, NULL },
-    // The teapot on threads, which splits its prepare (see sr_3d_prepare_meshes), at either size.
-    { "3d_teapot_threads", [](const frame_t* f)
-        {
-            test_3d_teapot_prepare(f->bb, (uint32_t)f->degrees * 100u, NULL, ((f->degrees / 15) & 1) != 0, f->ox, f->oy, 2, &platform_run_parallel);
-            test_3d_teapot_draw(f->bb, &platform_run_parallel);
-        }, false, NULL },
-    { "3d_scene_threads", [](const frame_t* f) { draw_3d_scene_bands(f, 2); }, false, NULL },
-    // Turned on top of its animation (as the app turns it by dragging): by the frame's angle
-    // about the view's vertical.
-    { "3d_teapot_turned", [](const frame_t* f)
-        {
-            sr_3d_quaternion_t turn;
-            sr_3d_quaternion_rotation(&turn, SR_INT32_TO_FIXED(f->degrees), 0, SR_FIXED_1, 0);
-            test_3d_teapot(f->bb, (uint32_t)f->degrees * 100u, &turn, false, f->ox, f->oy);
-        }, true, NULL },
-    { "3d_scene", [](const frame_t* f) { test_3d_scene(f->bb, f->s, f->c, f->ox, f->oy); }, true, NULL },
+    { "nuklear_strokes", draw_nuklear_strokes, false, NULL },
+    { "nuklear_scissor", draw_nuklear_scissor, false, NULL },
+    { "3d_teapot_threads", draw_3d_teapot_threads, false, NULL },
+    { "3d_scene_threads", draw_3d_scene_threads, false, NULL },
+    { "3d_teapot_turned", draw_3d_teapot_turned, true, NULL },
+    { "3d_scene", draw_3d_scene, true, NULL },
     // Same_as: must draw the same pixels (checked below), whatever the golden hashes say.
-    { "3d_scene_bands1", [](const frame_t* f) { draw_3d_scene_bands(f, 1); }, true, NULL },
-    { "3d_scene_bands3", [](const frame_t* f) { draw_3d_scene_bands(f, 3); }, true, "3d_scene_bands1" },
-    { "3d_scene_bands8", [](const frame_t* f) { draw_3d_scene_bands(f, 8); }, true, "3d_scene_bands1" },
+    { "3d_scene_bands1", draw_3d_scene_bands1, true, NULL },
+    { "3d_scene_bands3", draw_3d_scene_bands3, true, "3d_scene_bands1" },
+    { "3d_scene_bands8", draw_3d_scene_bands8, true, "3d_scene_bands1" },
     // A depth pre-pass (SR_3D_COLOR_WRITE_OFF through sr_3d_draw_mesh's material) changes no pixel.
-    { "3d_scene_prepass", [](const frame_t* f) { test_3d_scene_meshes(f->bb, f->s, f->c, f->ox, f->oy, &sr_run_serial, false, true); }, true, "3d_scene_bands1" },
+    { "3d_scene_prepass", draw_3d_scene_prepass, true, "3d_scene_bands1" },
     // Sprites queued by a display with the meshes, and through a list of 1, 3 and 8 bands.
-    { "3d_sprites", [](const frame_t* f) { test_3d_sprites(f->bb, f->s, f->c, (uint32_t)f->degrees / 10u, f->ox, f->oy); }, false, NULL },
-    { "3d_sprites_bands1", [](const frame_t* f) { draw_3d_sprites_bands(f, 1); }, true, "3d_sprites" },
-    { "3d_sprites_bands3", [](const frame_t* f) { draw_3d_sprites_bands(f, 3); }, true, "3d_sprites_bands1" },
-    { "3d_sprites_bands8", [](const frame_t* f) { draw_3d_sprites_bands(f, 8); }, true, "3d_sprites_bands1" },
+    { "3d_sprites", draw_3d_sprites, false, NULL },
+    { "3d_sprites_bands1", draw_3d_sprites_bands1, true, "3d_sprites" },
+    { "3d_sprites_bands3", draw_3d_sprites_bands3, true, "3d_sprites_bands1" },
+    { "3d_sprites_bands8", draw_3d_sprites_bands8, true, "3d_sprites_bands1" },
 };
 enum { SCENE_COUNT = sizeof(scene_list) / sizeof(*scene_list) };
 
@@ -241,11 +278,8 @@ static struct
 #endif
 } check;
 
-extern "C"
-{
 bool check_frame_selected;          // the frame drawing is one --dump names
 const char* check_frame_id = "";    // setting/scene/index of the frame drawing
-}
 
 // Names the next frame a setting's scene draws, for check_frame_id, and says whether --dump
 // names it; present() ends it.
@@ -263,10 +297,12 @@ static void begin_frame(uint32_t setting, uint32_t scene)
 }
 
 #if SR_3D_PROFILE_COUNTERS
+// The counters are all uint32_t: an array of size -1, which doesn't compile, if not.
+typedef char counters_are_uint32_t[sizeof(sr_3d_profile_counters_t) % sizeof(uint32_t) == 0 ? 1 : -1];
+
 // Adds sr_3d.h's counters, all uint32_t, to a scene's.
 static void add_counters(sr_3d_profile_counters_t* sum)
 {
-    static_assert(sizeof(sr_3d_profile_counters_t) % sizeof(uint32_t) == 0, "the counters are all uint32_t");
     uint32_t* to = (uint32_t*)sum;
     const uint32_t* from = (const uint32_t*)&sr_3d_profile_counters;
     for (size_t i = 0; i < sizeof(sr_3d_profile_counters_t) / sizeof(uint32_t); ++i)
@@ -359,6 +395,64 @@ static void dump(const char* id, uint16_t width, uint16_t height)
     fclose(file);
 }
 
+// Presents a display: how many bands sending it took.
+static uint32_t present_counting_sends(sr_display_t* display)
+{
+    const uint32_t sends = check.sends;
+    sr_display_present(display);
+    return check.sends - sends;
+}
+
+static void expect_sends(const char* what, uint32_t sends, uint32_t expected)
+{
+    if (sends == expected) { return; }
+    fprintf(stderr, "band skipping, %s: %u bands sent, expected %u\n", what, (unsigned)sends, (unsigned)expected);
+    check.failed = true;
+}
+
+// A rect in band 0 and an image in band 1 of 3: how many bands sending it took.
+static uint32_t rect_and_image_frame(sr_display_t* display, sr_backbuffer_t* image, int16_t rect_y)
+{
+    sr_backbuffer_t* bb = display->backbuffer;
+    sr_clear(bb, SR_PIXEL_BLACK);
+    sr_fill_rect(bb, SR_CLIP_CHECKED_NONE, 4, rect_y, 8, 4, SR_PIXEL_WHITE);
+    sr_draw_image(bb, SR_CLIP_CHECKED_NONE, 20, 20, 8, 8, image, SR_PIXEL_WHITE);
+    return present_counting_sends(display);
+}
+
+// What check_band_skipping's meshes are drawn into and seen with.
+typedef struct
+{
+    sr_display_t* display;
+    sr_3d_z_buffer_t* z_buffer;
+    sr_3d_camera_t camera;
+    sr_3d_light_t light;
+} band_meshes_t;
+
+// A cube in the top band, or with angle nonzero, turned (rows 4 to 12 or so either way), with
+// the material given or its own; with a sprite, then the sprite and a second cube below, three
+// groups prepared at the wait. How many bands sending it took.
+static uint32_t mesh_frame(const band_meshes_t* m, int32_t angle, const sr_3d_material_t* material, const sr_3d_sprite_t* sprite)
+{
+    sr_backbuffer_t* bb = m->display->backbuffer;
+    sr_3d_placement_t place = { { 0, SR_FLOAT_TO_FIXED(1.6f), 0 }, { 0, 0, 0, 0 }, { SR_FIXED_1 / 4, SR_FIXED_1 / 4, SR_FIXED_1 / 4 } };
+    sr_3d_quaternion_rotation(&place.rotation, SR_INT32_TO_FIXED(30 + angle), 0, SR_FIXED_1, 0);
+    sr_3d_transform_t model;
+    sr_3d_transform_from_placement(&model, &place);
+    sr_3d_clear(bb, m->z_buffer, SR_PIXEL_BLACK);
+    sr_3d_draw_mesh(bb, m->z_buffer, &m->camera, &m->light, cube_mesh(), NULL, &model, .material = material);
+    if (sprite != NULL)
+    {
+        const sr_3d_sprite_instance_t instance = { sprite, { 0, 0, 0 }, 0, 0 };
+        sr_3d_draw_sprites(bb, m->z_buffer, &m->camera, &instance, 1);
+        place.position[1] = -SR_FLOAT_TO_FIXED(1.6f);
+        sr_3d_transform_from_placement(&model, &place);
+        sr_3d_draw_mesh(bb, m->z_buffer, &m->camera, &m->light, cube_mesh(), NULL, &model);
+    }
+    sr_display_wait(m->display);
+    return present_counting_sends(m->display);
+}
+
 // A banded display sends only the bands whose calls changed: none for a frame the same as the
 // last, all of them after sr_display_invalidate, and where an image whose version changed is.
 static void check_band_skipping(sr_allocator_t a)
@@ -366,101 +460,59 @@ static void check_band_skipping(sr_allocator_t a)
     sr_display_t* display = sr_display_create(64, 48, 16, a, NULL, &send, NULL, a);
     sr_backbuffer_t* image = sr_pixmap_create(8, 8, NULL, a, a);
     sr_clear(image, SR_PIXEL_RED);
-    // A rect in band 0 and the image in band 1 of 3: how many bands sending it took.
-    const auto frame = [&](int16_t rect_y) {
-        sr_backbuffer_t* bb = display->backbuffer;
-        sr_clear(bb, SR_PIXEL_BLACK);
-        sr_fill_rect(bb, SR_CLIP_CHECKED_NONE, 4, rect_y, 8, 4, SR_PIXEL_WHITE);
-        sr_draw_image(bb, SR_CLIP_CHECKED_NONE, 20, 20, 8, 8, image, SR_PIXEL_WHITE);
-        const uint32_t sends = check.sends;
-        sr_display_present(display);
-        return check.sends - sends;
-    };
-    const auto expect = [](const char* what, uint32_t sends, uint32_t expected) {
-        if (sends == expected) { return; }
-        fprintf(stderr, "band skipping, %s: %u bands sent, expected %u\n", what, (unsigned)sends, (unsigned)expected);
-        check.failed = true;
-    };
-    expect("the first frame", frame(2), 3);
-    expect("the same frame", frame(2), 0);
-    expect("the rect moved", frame(3), 1);
+    expect_sends("the first frame", rect_and_image_frame(display, image, 2), 3);
+    expect_sends("the same frame", rect_and_image_frame(display, image, 2), 0);
+    expect_sends("the rect moved", rect_and_image_frame(display, image, 3), 1);
     sr_display_invalidate(display);
-    expect("after sr_display_invalidate", frame(3), 3);
+    expect_sends("after sr_display_invalidate", rect_and_image_frame(display, image, 3), 3);
     sr_fill_rect(image, SR_CLIP_CHECKED_NONE, 0, 0, 4, 4, SR_PIXEL_GREEN);
-    expect("the image drawn into", frame(3), 1);
+    expect_sends("the image drawn into", rect_and_image_frame(display, image, 3), 1);
     sr_backbuffer_row(image, 7)[0] ^= 1;
     ++image->version;
-    expect("the image's pixels changed and its version with them", frame(3), 1);
-    expect("the same frame again", frame(3), 0);
+    expect_sends("the image's pixels changed and its version with them", rect_and_image_frame(display, image, 3), 1);
+    expect_sends("the same frame again", rect_and_image_frame(display, image, 3), 0);
     sr_display_resize(display, 64, 40);
-    expect("after sr_display_resize", frame(3), 3);
+    expect_sends("after sr_display_resize", rect_and_image_frame(display, image, 3), 3);
     sr_backbuffer_destroy(image);
     sr_display_destroy(display);
 
     // A mesh that stands still: its bands are skipped once its triangles are the last frame's.
-    display = sr_display_create(64, 48, 16, a, NULL, &send, NULL, a);
-    sr_3d_z_buffer_t* z_buffer = sr_3d_z_buffer_create(64, 48, a);
-    sr_3d_camera_t camera;
-    camera.half_width = SR_INT32_TO_FIXED(32);
-    camera.half_height = SR_INT32_TO_FIXED(24);
-    sr_3d_perspective_init(&camera.projection, SR_INT32_TO_FIXED(60), SR_FIXED_DIV(camera.half_width, camera.half_height), SR_FIXED_1 / 2, SR_INT32_TO_FIXED(100));
-    sr_3d_transform_identity(&camera.transform);
-    sr_3d_transform_translate(&camera.transform, 0, 0, SR_INT32_TO_FIXED(5));
-    sr_3d_light_t light;
-    light.color.r = light.color.g = light.color.b = SR_FIXED_1;
-    sr_3d_transform_identity(&light.transform);
-    // A cube in the top band, or with angle nonzero, turned (rows 4 to 12 or so either way).
-    const auto mesh_frame = [&](int32_t angle) {
-        sr_backbuffer_t* bb = display->backbuffer;
-        sr_3d_placement_t place = { { 0, SR_FLOAT_TO_FIXED(1.6f), 0 }, { 0, 0, 0, 0 }, { SR_FIXED_1 / 4, SR_FIXED_1 / 4, SR_FIXED_1 / 4 } };
-        sr_3d_quaternion_rotation(&place.rotation, SR_INT32_TO_FIXED(30 + angle), 0, SR_FIXED_1, 0);
-        sr_3d_transform_t model;
-        sr_3d_transform_from_placement(&model, &place);
-        sr_3d_clear(bb, z_buffer, SR_PIXEL_BLACK);
-        sr_3d_draw_mesh(bb, z_buffer, &camera, &light, cube_mesh(), NULL, &model);
-        sr_display_wait(display);
-        const uint32_t sends = check.sends;
-        sr_display_present(display);
-        return check.sends - sends;
-    };
+    band_meshes_t m;
+    m.display = sr_display_create(64, 48, 16, a, NULL, &send, NULL, a);
+    m.z_buffer = sr_3d_z_buffer_create(64, 48, a);
+    m.camera.half_width = SR_INT32_TO_FIXED(32);
+    m.camera.half_height = SR_INT32_TO_FIXED(24);
+    sr_3d_perspective_init(&m.camera.projection, SR_INT32_TO_FIXED(60), SR_FIXED_DIV(m.camera.half_width, m.camera.half_height), SR_FIXED_1 / 2, SR_INT32_TO_FIXED(100));
+    sr_3d_transform_identity(&m.camera.transform);
+    sr_3d_transform_translate(&m.camera.transform, 0, 0, SR_INT32_TO_FIXED(5));
+    m.light.color.r = m.light.color.g = m.light.color.b = SR_FIXED_1;
+    sr_3d_transform_identity(&m.light.transform);
     // Its triangles are hashed once what it was drawn from is the last frame's, so a mesh that
     // stops is skipped from its third frame: the second hashes, the first was stamped.
-    expect("a mesh, the first frame", mesh_frame(0), 3);
-    mesh_frame(0);
-    expect("a mesh, the same frame", mesh_frame(0), 0);
-    const uint32_t turned = mesh_frame(10);
+    expect_sends("a mesh, the first frame", mesh_frame(&m, 0, NULL, NULL), 3);
+    mesh_frame(&m, 0, NULL, NULL);
+    expect_sends("a mesh, the same frame", mesh_frame(&m, 0, NULL, NULL), 0);
+    const uint32_t turned = mesh_frame(&m, 10, NULL, NULL);
     if (turned == 0)
     {
         fprintf(stderr, "band skipping, a mesh turned: no bands sent\n");
         check.failed = true;
     }
-    mesh_frame(10);
-    expect("a mesh, the same frame again", mesh_frame(10), 0);
+    mesh_frame(&m, 10, NULL, NULL);
+    expect_sends("a mesh, the same frame again", mesh_frame(&m, 10, NULL, NULL), 0);
 
     // A still mesh whose texture is drawn into: its bands are drawn again, as an image's are.
     sr_backbuffer_t* texture = sr_pixmap_create(8, 8, NULL, a, a);
     sr_clear(texture, SR_PIXEL_RED);
-    sr_3d_material_t textured = {};
+    sr_3d_material_t textured;
+    memset(&textured, 0, sizeof(textured));
     textured.ambient.r = textured.ambient.g = textured.ambient.b = SR_FIXED_1;
     textured.diffuse_map = texture;
-    const auto textured_frame = [&]() {
-        sr_backbuffer_t* bb = display->backbuffer;
-        sr_3d_placement_t place = { { 0, SR_FLOAT_TO_FIXED(1.6f), 0 }, { 0, 0, 0, 0 }, { SR_FIXED_1 / 4, SR_FIXED_1 / 4, SR_FIXED_1 / 4 } };
-        sr_3d_quaternion_rotation(&place.rotation, SR_INT32_TO_FIXED(30), 0, SR_FIXED_1, 0);
-        sr_3d_transform_t model;
-        sr_3d_transform_from_placement(&model, &place);
-        sr_3d_clear(bb, z_buffer, SR_PIXEL_BLACK);
-        sr_3d_draw_mesh(bb, z_buffer, &camera, &light, cube_mesh(), NULL, &model, .material = &textured);
-        sr_display_wait(display);
-        const uint32_t sends = check.sends;
-        sr_display_present(display);
-        return check.sends - sends;
-    };
-    textured_frame();
-    textured_frame();
-    expect("a textured mesh, the same frame", textured_frame(), 0);
+    mesh_frame(&m, 0, &textured, NULL);
+    mesh_frame(&m, 0, &textured, NULL);
+    expect_sends("a textured mesh, the same frame", mesh_frame(&m, 0, &textured, NULL), 0);
     sr_fill_rect(texture, SR_CLIP_CHECKED_NONE, 0, 0, 8, 8, SR_PIXEL_GREEN);
-    if (textured_frame() == 0)
+    if (mesh_frame(&m, 0, &textured, NULL) == 0)
     {
         fprintf(stderr, "band skipping, a still mesh's texture drawn into: no bands sent\n");
         check.failed = true;
@@ -473,30 +525,12 @@ static void check_band_skipping(sr_allocator_t a)
     sr_clear(sprite_image, SR_PIXEL_WHITE);
     const sr_sprite_sheet_t sheet = { .image = sprite_image };
     const sr_3d_sprite_t sprite = { .sheet = &sheet };
-    const auto groups_frame = [&](int32_t angle) {
-        sr_backbuffer_t* bb = display->backbuffer;
-        sr_3d_transform_t model;
-        sr_3d_placement_t place = { { 0, SR_FLOAT_TO_FIXED(1.6f), 0 }, { 0, 0, 0, 0 }, { SR_FIXED_1 / 4, SR_FIXED_1 / 4, SR_FIXED_1 / 4 } };
-        sr_3d_quaternion_rotation(&place.rotation, SR_INT32_TO_FIXED(30 + angle), 0, SR_FIXED_1, 0);
-        sr_3d_transform_from_placement(&model, &place);
-        sr_3d_clear(bb, z_buffer, SR_PIXEL_BLACK);
-        sr_3d_draw_mesh(bb, z_buffer, &camera, &light, cube_mesh(), NULL, &model);
-        const sr_3d_sprite_instance_t instance = { &sprite, { 0, 0, 0 }, 0, 0 };
-        sr_3d_draw_sprites(bb, z_buffer, &camera, &instance, 1);
-        place.position[1] = -SR_FLOAT_TO_FIXED(1.6f);
-        sr_3d_transform_from_placement(&model, &place);
-        sr_3d_draw_mesh(bb, z_buffer, &camera, &light, cube_mesh(), NULL, &model);
-        sr_display_wait(display);
-        const uint32_t sends = check.sends;
-        sr_display_present(display);
-        return check.sends - sends;
-    };
     const int32_t angles[] = { 0, 0, 0, 20, 20, 40, 40, 40 };
-    for (int32_t angle : angles) { groups_frame(angle); }
-    expect("meshes and a sprite, the same frame again", groups_frame(40), 0);
+    for (size_t i = 0; i < sizeof(angles) / sizeof(*angles); ++i) { mesh_frame(&m, angles[i], NULL, &sprite); }
+    expect_sends("meshes and a sprite, the same frame again", mesh_frame(&m, 40, NULL, &sprite), 0);
     sr_backbuffer_destroy(sprite_image);
-    sr_3d_z_buffer_destroy(z_buffer);
-    sr_display_destroy(display);
+    sr_3d_z_buffer_destroy(m.z_buffer);
+    sr_display_destroy(m.display);
 }
 
 // Presents the frame begin_frame began for a setting's scene and adds its hash to theirs.
@@ -545,26 +579,34 @@ static uint64_t present(sr_display_t* display, uint32_t setting, uint32_t scene)
 
 // An allocator that fails its countdown'th allocation (0: the first) and no other, or with
 // exhausted every one from then on, as a heap that has run out; it counts the blocks it has
-// handed out and not had back, and the allocations it refused. Atomic: meshes are prepared on
-// threads.
+// handed out and not had back, and the allocations it refused. Meshes are prepared on threads,
+// which allocate and free at once: they change the counts through CHECK_ATOMIC_ADD32. The rest
+// reads and sets them between platform_run_parallel's calls, which wait for their workers.
 static struct
 {
-    std::atomic<int32_t> countdown;
-    std::atomic<int32_t> live;
-    std::atomic<bool> exhausted;
-    std::atomic<int32_t> refused;
+    int32_t countdown;
+    int32_t live;
+    bool exhausted;
+    int32_t refused;
 } failing;
+
+// Adds value to an int32_t that threads change at once: what it held before.
+#if defined(_MSC_VER) && !defined(__clang__)
+#define CHECK_ATOMIC_ADD32(p, value) ((int32_t)_InterlockedExchangeAdd((volatile long*)(p), (long)(value)))
+#else
+#define CHECK_ATOMIC_ADD32(p, value) __atomic_fetch_add((p), (value), __ATOMIC_RELAXED)
+#endif
 
 static void* failing_allocate(sr_handle_t data, size_t size)
 {
     SR_UNUSED(data);
-    const int32_t left = failing.countdown.fetch_sub(1);
+    const int32_t left = CHECK_ATOMIC_ADD32(&failing.countdown, -1);
     if (left == 0 || (left < 0 && failing.exhausted))
     {
-        ++failing.refused;
+        CHECK_ATOMIC_ADD32(&failing.refused, 1);
         return NULL;
     }
-    ++failing.live;
+    CHECK_ATOMIC_ADD32(&failing.live, 1);
     return malloc(size);
 }
 
@@ -573,14 +615,16 @@ static void failing_free(sr_handle_t data, void* p)
     SR_UNUSED(data);
     if (p != NULL)
     {
-        --failing.live;
+        CHECK_ATOMIC_ADD32(&failing.live, -1);
         free(p);
     }
 }
 
+static const sr_allocator_t failing_allocator = { { NULL }, &failing_allocate, &failing_free };
+
 static void fail(const char* what, int32_t allocation)
 {
-    fprintf(stderr, "%s, failing allocation %d: %d blocks not freed\n", what, (int)allocation, (int)failing.live.load());
+    fprintf(stderr, "%s, failing allocation %d: %d blocks not freed\n", what, (int)allocation, (int)failing.live);
     check.failed = true;
 }
 
@@ -592,14 +636,14 @@ static bool allocation_failed(void)
 
 // Makes an object with each of its allocations failing in turn, until one is made with none
 // failing: it comes back NULL having freed what it took, or made, and destroying it frees the
-// rest.
-template <typename Create, typename Destroy> static void check_allocation_failures(const char* what, Create create, Destroy destroy)
+// rest. Create makes it from failing_allocator.
+static void check_allocation_failures(const char* what, void* (*create)(void), void (*destroy)(void* object))
 {
     for (int32_t allocation = 0;; ++allocation)
     {
         failing.countdown = allocation;
         failing.live = 0;
-        auto* object = create();
+        void* object = create();
         const bool failed = allocation_failed();
         if (object != NULL) { destroy(object); }
         if (failing.live != 0) { fail(what, allocation); }
@@ -659,6 +703,18 @@ static void ignore_send(sr_display_t* display, const sr_pixel_t* pixels, int32_t
     SR_UNUSED(h);
 }
 
+// What check_allocation_failures makes and destroys.
+static void* create_bitmap(void) { return sr_bitmap_create(40, 30, NULL, failing_allocator, failing_allocator); }
+static void* create_pixmap(void) { return sr_pixmap_create(40, 30, NULL, failing_allocator, failing_allocator); }
+static void* create_display(void) { return sr_display_create(64, 48, 0, failing_allocator, NULL, &ignore_send, NULL, failing_allocator); }
+static void* create_banded_display(void) { return sr_display_create(64, 48, 16, failing_allocator, NULL, &ignore_send, NULL, failing_allocator); }
+static void* create_z_buffer(void) { return sr_3d_z_buffer_create(64, 48, failing_allocator); }
+static void* create_triangle_list(void) { return sr_3d_triangle_list_create(failing_allocator, 2); }
+static void destroy_backbuffer(void* backbuffer) { sr_backbuffer_destroy((sr_backbuffer_t*)backbuffer); }
+static void destroy_display(void* display) { sr_display_destroy((sr_display_t*)display); }
+static void destroy_z_buffer(void* z_buffer) { sr_3d_z_buffer_destroy((sr_3d_z_buffer_t*)z_buffer); }
+static void destroy_triangle_list(void* list) { sr_3d_triangle_list_destroy((sr_3d_triangle_list_t*)list); }
+
 // Whether an animator's pose is the one expected, as frames and a blend in 1/4096ths.
 static void expect_pose(const char* what, const sr_3d_animator_t* animator, uint32_t frame, uint32_t next_frame, sr_fixed_t blend)
 {
@@ -692,6 +748,19 @@ static void expect_passed(const char* what, const sr_3d_animator_t* animator, co
             fprintf(stderr, "sr_3d_animator_passed, %s: time %d, expected %c\n", what, (int)times[i], expected[i]);
             check.failed = true;
         }
+    }
+}
+
+// Advances an animator a second, in steps of 125 us turned into its units as the apps turn
+// them: 0 or 1 a step, the rest carried.
+static void second_at_8000_fps(sr_3d_animator_t* animator)
+{
+    uint32_t left = 0;
+    for (uint32_t frame = 0; frame < 8000; ++frame)
+    {
+        const uint32_t steps = 125u * (uint32_t)SR_FIXED_1 + left;
+        left = steps % 1000000u;
+        sr_3d_animator_advance(animator, (sr_fixed_t)(steps / 1000000u));
     }
 }
 
@@ -736,21 +805,11 @@ static void animator_checks(void)
     // Steps under 1/4096 s add up. A second at 8000 frames a second, 125 us each, turned into
     // seconds as the apps do (0 or 1 unit a frame, the rest carried), is a quarter second at a
     // quarter speed: to 1.375 s, and as long backwards comes back to 1.125 s.
-    const auto second_at_8000_fps = [&a]()
-    {
-        uint32_t left = 0;
-        for (uint32_t frame = 0; frame < 8000; ++frame)
-        {
-            const uint32_t steps = 125u * (uint32_t)SR_FIXED_1 + left;
-            left = steps % 1000000u;
-            sr_3d_animator_advance(&a, (sr_fixed_t)(steps / 1000000u));
-        }
-    };
     a.speed = quarter;
-    second_at_8000_fps();
+    second_at_8000_fps(&a);
     expect_pose("8000 fps at a quarter speed", &a, 9, 10, half);
     a.speed = -quarter;
-    second_at_8000_fps();
+    second_at_8000_fps(&a);
     expect_pose("8000 fps backwards at a quarter speed", &a, 8, 9, half);
     a.speed = SR_FIXED_1;
 
@@ -877,9 +936,335 @@ static void blend_checks(void)
     expect_values("none", &untouched, &one_a, 1);
 }
 
+// Copies of a mesh's submeshes and materials, the materials turning depth testing and writing
+// off, and the mesh drawing them.
+enum { UNDEPTHED_MAX_SUBMESHES = 4 };
+typedef struct
+{
+    sr_3d_mesh_t mesh;
+    sr_3d_submesh_t submeshes[UNDEPTHED_MAX_SUBMESHES];
+    sr_3d_material_t materials[UNDEPTHED_MAX_SUBMESHES];
+} undepthed_t;
+
+static void undepth(undepthed_t* copy, const sr_3d_mesh_t* mesh)
+{
+    assert(mesh->submeshes_count <= UNDEPTHED_MAX_SUBMESHES);
+    copy->mesh = *mesh;
+    memcpy(copy->submeshes, mesh->submeshes, mesh->submeshes_count * sizeof(*copy->submeshes));
+    for (uint32_t i = 0; i < mesh->submeshes_count; ++i)
+    {
+        if (mesh->submeshes[i].material == NULL) { continue; }
+        copy->materials[i] = *mesh->submeshes[i].material;
+        copy->materials[i].compositing = SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF;
+        copy->submeshes[i].material = &copy->materials[i];
+    }
+    copy->mesh.submeshes = copy->submeshes;
+}
+
+// What mesh_checks draws, with what, and into what.
+typedef struct
+{
+    sr_backbuffer_t* target;                // a pixmap
+    sr_run_parallel_t target_run;           // what the calls into target run on
+    sr_3d_z_buffer_t* z_buffer;
+    sr_3d_camera_t camera;
+    sr_3d_light_t light;
+    sr_3d_mesh_instance_t instances[3];     // cubes in a row
+    sr_3d_mesh_instance_t teapots[2];
+    sr_3d_mesh_instance_t unbuffered[4];    // the first teapot, then the cubes
+    undepthed_t undepthed_teapot;
+    undepthed_t undepthed_cube;
+} meshes_t;
+
+// What the calls into a backbuffer run on: target's, or none for a display's, which has its own.
+static sr_run_parallel_t run_for(const meshes_t* m, const sr_backbuffer_t* backbuffer)
+{
+    return backbuffer == m->target ? m->target_run : (sr_run_parallel_t)NULL;
+}
+
+// The two teapots, into target through a list.
+static void draw_teapots(const meshes_t* m, sr_3d_triangle_list_t* list)
+{
+    sr_clear(m->target, SR_PIXEL_BLACK);
+    sr_3d_z_buffer_clear(m->z_buffer);
+    sr_3d_prepare_meshes(list, m->target, m->z_buffer, &m->camera, &m->light, m->teapots, 2, .run = m->target_run);
+    sr_3d_draw_triangle_list(list, m->target, .run = m->target_run);
+}
+
+// The teapots with 2D between them, then a cube after the z-buffer is cleared.
+static void draw_deferred(const meshes_t* m, sr_backbuffer_t* backbuffer)
+{
+    sr_clear(backbuffer, SR_PIXEL_BLACK);
+    sr_3d_z_buffer_clear(m->z_buffer);
+    sr_3d_draw_mesh(backbuffer, m->z_buffer, &m->camera, &m->light, m->teapots[0].mesh, &m->teapots[0].pose, &m->teapots[0].model, .run = run_for(m, backbuffer));
+    sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, 20, 10, 24, 12, SR_PIXEL_RED);
+    sr_3d_draw_mesh(backbuffer, m->z_buffer, &m->camera, &m->light, m->teapots[1].mesh, &m->teapots[1].pose, &m->teapots[1].model, .run = run_for(m, backbuffer));
+    sr_3d_z_buffer_clear(m->z_buffer);
+    sr_3d_draw_mesh(backbuffer, m->z_buffer, &m->camera, &m->light, m->instances[1].mesh, NULL, &m->instances[1].model, .run = run_for(m, backbuffer));
+}
+
+// sr_3d_clear, a teapot and a cube, a display's wait, the other teapot and 2D over them.
+static void draw_cleared(const meshes_t* m, sr_backbuffer_t* backbuffer, sr_display_t* display)
+{
+    sr_3d_clear(backbuffer, m->z_buffer, sr_pack_pixel(30, 34, 46));
+    sr_3d_draw_mesh(backbuffer, m->z_buffer, &m->camera, &m->light, m->teapots[0].mesh, &m->teapots[0].pose, &m->teapots[0].model, .run = run_for(m, backbuffer));
+    sr_3d_draw_mesh(backbuffer, m->z_buffer, &m->camera, &m->light, m->instances[1].mesh, NULL, &m->instances[1].model, .run = run_for(m, backbuffer));
+    if (display != NULL) { sr_display_wait(display); }
+    sr_3d_draw_mesh(backbuffer, m->z_buffer, &m->camera, &m->light, m->teapots[1].mesh, &m->teapots[1].pose, &m->teapots[1].model, .run = run_for(m, backbuffer));
+    sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, 20, 10, 24, 12, SR_PIXEL_RED);
+}
+
+// The unbuffered meshes, or their undepthed copies, with the z-buffer given or none.
+static void draw_unbuffered(const meshes_t* m, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* depth, bool undepthed)
+{
+    sr_3d_clear(backbuffer, depth, sr_pack_pixel(30, 34, 46));
+    for (int32_t i = 0; i < 4; ++i)
+    {
+        const sr_3d_mesh_t* mesh = !undepthed ? m->unbuffered[i].mesh : i == 0 ? &m->undepthed_teapot.mesh : &m->undepthed_cube.mesh;
+        sr_3d_draw_mesh(backbuffer, depth, &m->camera, &m->light, mesh, &m->unbuffered[i].pose, &m->unbuffered[i].model, .run = run_for(m, backbuffer));
+    }
+}
+
+// Preparing and drawing meshes when allocations fail, a display deferring them, sr_3d_clear
+// before a display's wait, and meshes drawn without a z-buffer.
+static void mesh_checks(sr_allocator_t a)
+{
+    const sr_allocator_t f = failing_allocator;
+    meshes_t m;
+    // sr_3d_prepare_meshes and drawing the list with each of their allocations failing in turn:
+    // they draw what fits, and destroying the list frees everything.
+    m.target = sr_pixmap_create(64, 48, NULL, a, a);
+    m.z_buffer = sr_3d_z_buffer_create(64, 48, a);
+    m.camera.half_width = SR_INT32_TO_FIXED(32);
+    m.camera.half_height = SR_INT32_TO_FIXED(24);
+    sr_3d_perspective_init(&m.camera.projection, SR_INT32_TO_FIXED(60), SR_FIXED_DIV(m.camera.half_width, m.camera.half_height), SR_FIXED_1 / 2, SR_INT32_TO_FIXED(100));
+    sr_3d_transform_identity(&m.camera.transform);
+    sr_3d_transform_translate(&m.camera.transform, 0, 0, SR_INT32_TO_FIXED(5));
+    m.light.color.r = m.light.color.g = m.light.color.b = SR_FIXED_1;
+    sr_3d_transform_identity(&m.light.transform);
+    for (int32_t i = 0; i < 3; ++i)
+    {
+        m.instances[i].mesh = cube_mesh();
+        m.instances[i].material = NULL;
+        m.instances[i].fog = NULL;
+        sr_3d_placement_t place = { { SR_INT32_TO_FIXED(i - 1), 0, 0 }, { 0, 0, 0, 0 }, { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } };
+        sr_3d_quaternion_rotation(&place.rotation, SR_INT32_TO_FIXED(30), 0, SR_FIXED_1, 0);
+        sr_3d_transform_from_placement(&m.instances[i].model, &place);
+    }
+    // On threads, which the calls into the target name: a pixmap that isn't a display's has none.
+    m.target_run = &platform_run_parallel;
+    for (int32_t allocation = 0;; ++allocation)
+    {
+        failing.countdown = INT32_MAX;
+        failing.live = 0;
+        sr_3d_triangle_list_t* list = sr_3d_triangle_list_create(f, 2);
+        failing.countdown = allocation;
+        sr_3d_z_buffer_clear(m.z_buffer);
+        sr_3d_prepare_meshes(list, m.target, m.z_buffer, &m.camera, &m.light, m.instances, 3, .run = m.target_run);
+        sr_3d_draw_triangle_list(list, m.target, .run = m.target_run);
+        const bool failed = allocation_failed();
+        sr_3d_triangle_list_destroy(list);
+        if (failing.live != 0) { fail("sr_3d_prepare_meshes", allocation); }
+        if (!failed) { break; }
+    }
+
+    // A list running out, as a heap does: every allocation fails from the allocation'th on,
+    // with two teapots big enough that the list's blocks grow while they are prepared, each
+    // split across the threads. The prepare draws what fits without asking the allocator
+    // again for every triangle, and the next frame, with memory again, draws what a new list
+    // does: nothing a failed grow left behind is used.
+    for (int32_t i = 0; i < 2; ++i)
+    {
+        m.teapots[i].mesh = utah_teapot_mesh();
+        m.teapots[i].material = NULL;
+        m.teapots[i].fog = NULL;
+        memset(&m.teapots[i].pose, 0, sizeof(m.teapots[i].pose));
+        sr_3d_placement_t place = { { SR_INT32_TO_FIXED(i * 2 - 1) * 6 / 5, -SR_FIXED_1 * 4 / 5, 0 }, { 0, 0, 0, 0 }, { SR_FIXED_1 / 2, SR_FIXED_1 / 2, SR_FIXED_1 / 2 } };
+        sr_3d_quaternion_rotation(&place.rotation, SR_INT32_TO_FIXED(40 + 50 * i), 0, SR_FIXED_1, 0);
+        sr_3d_transform_from_placement(&m.teapots[i].model, &place);
+    }
+    sr_backbuffer_t* target = m.target;
+    const size_t target_bytes = (size_t)target->pitch * target->height;
+    uint8_t* expected = (uint8_t*)malloc(target_bytes);
+    failing.countdown = INT32_MAX;
+    failing.exhausted = false;
+    failing.live = 0;
+    sr_3d_triangle_list_t* reference = sr_3d_triangle_list_create(f, 2);
+    draw_teapots(&m, reference);
+    sr_3d_triangle_list_destroy(reference);
+    memcpy(expected, target->buffer, target_bytes);
+    // What a prepare and draw may ask for after a refusal: the bands' rows, the segments, the
+    // jobs, and once for each block of each segment (a teapot's parts each take one).
+    const int32_t most_refused = 3 + 5 * 2 * SR_3D_SPLIT_PARTS;
+    for (int32_t allocation = 0;; ++allocation)
+    {
+        failing.countdown = INT32_MAX;
+        failing.exhausted = false;
+        failing.live = 0;
+        sr_3d_triangle_list_t* list = sr_3d_triangle_list_create(f, 2);
+        failing.countdown = allocation;
+        failing.exhausted = true;
+        failing.refused = 0;
+        draw_teapots(&m, list);
+        const bool failed = allocation_failed();
+        const int32_t refused = failing.refused;
+        failing.countdown = INT32_MAX;
+        failing.exhausted = false;
+        if (refused > most_refused)
+        {
+            fprintf(stderr, "sr_3d_prepare_meshes, out of memory from allocation %d: %d allocations refused, more than the %d a frame can ask for\n", (int)allocation, (int)refused, (int)most_refused);
+            check.failed = true;
+        }
+        draw_teapots(&m, list);
+        if (memcmp(target->buffer, expected, target_bytes) != 0)
+        {
+            fprintf(stderr, "sr_3d_prepare_meshes, out of memory from allocation %d: the next frame draws other pixels than a new list\n", (int)allocation);
+            check.failed = true;
+        }
+        sr_3d_triangle_list_destroy(list);
+        if (failing.live != 0) { fail("sr_3d_prepare_meshes, out of memory", allocation); }
+        if (!failed) { break; }
+    }
+
+    // sr_3d_draw_mesh into a display's backbuffer on threads defers its meshes: with 2D drawn
+    // between them and the z-buffer cleared, it draws what a pixmap, which draws them at once,
+    // does. Meshes still deferred when the display is resized or destroyed are dropped.
+    draw_deferred(&m, target);
+    memcpy(expected, target->buffer, target_bytes);
+    sr_display_t* deferring = sr_display_create(64, 48, 0, a, NULL, &ignore_send, NULL, a);
+    deferring->run = &platform_run_parallel;
+    draw_deferred(&m, deferring->backbuffer);
+    sr_display_present(deferring);
+    if (memcmp(deferring->backbuffer->buffer, expected, target_bytes) != 0)
+    {
+        fprintf(stderr, "sr_3d_draw_mesh into a display: the meshes it defers draw other pixels than a pixmap's\n");
+        check.failed = true;
+    }
+    sr_3d_draw_mesh(deferring->backbuffer, m.z_buffer, &m.camera, &m.light, m.instances[0].mesh, NULL, &m.instances[0].model);
+    sr_display_resize(deferring, 80, 60);
+    sr_display_resize(deferring, 64, 48);
+    sr_3d_draw_mesh(deferring->backbuffer, m.z_buffer, &m.camera, &m.light, m.instances[0].mesh, NULL, &m.instances[0].model);
+    sr_display_destroy(deferring);
+    draw_deferred(&m, target);
+
+    // sr_3d_clear and sr_3d_draw_mesh into a display's backbuffer write no pixels until they are
+    // drawn, so they can come before sr_display_wait, which prepares the meshes: a mesh drawn
+    // after the wait and 2D over them all come out as a pixmap draws them, whole-frame on one
+    // thread and on several, and banded.
+    draw_cleared(&m, target, NULL);
+    memcpy(expected, target->buffer, target_bytes);
+    const uint16_t cleared_band_rows[3] = { 0, 0, 16 };
+    for (int32_t i = 0; i < 3; ++i)
+    {
+        sr_display_t* display = sr_display_create(64, 48, cleared_band_rows[i], a, NULL, &send, &count_wait, a);
+        sr_backbuffer_t* bb = display->backbuffer;
+        if (i == 1) { display->run = &platform_run_parallel; }
+        const char* what = i == 0 ? "on one thread" : i == 1 ? "on threads" : "banded";
+        if (bb->buffer != NULL)
+        {
+            memset(bb->buffer, 0x5a, target_bytes);
+            sr_3d_clear(bb, m.z_buffer, SR_PIXEL_BLACK);
+            sr_3d_draw_mesh(bb, m.z_buffer, &m.camera, &m.light, m.teapots[0].mesh, &m.teapots[0].pose, &m.teapots[0].model);
+            bool untouched = true;
+            for (size_t b = 0; b < target_bytes; ++b) { untouched = untouched && bb->buffer[b] == 0x5a; }
+            if (!untouched)
+            {
+                fprintf(stderr, "sr_3d_clear and sr_3d_draw_mesh into a display, %s: pixels written before sr_display_wait\n", what);
+                check.failed = true;
+            }
+            sr_display_wait(display);
+        }
+        draw_cleared(&m, bb, display);
+        sr_display_present(display);
+        bool same = true;
+        for (int32_t row = 0; row < 48; ++row)
+        {
+            same = same && memcmp(&screen[row * CAPTURE_MAX_WIDTH], expected + (size_t)row * target->pitch, 64 * sizeof(sr_pixel_t)) == 0;
+        }
+        if (!same)
+        {
+            fprintf(stderr, "sr_3d_clear and sr_3d_draw_mesh into a display, %s: other pixels than a pixmap's\n", what);
+            check.failed = true;
+        }
+        sr_display_destroy(display);
+    }
+
+    // Without a z-buffer, meshes draw as if every material turned depth testing and writing off:
+    // as copies of them that do, drawn with one. On a pixmap at once, on threads and through a
+    // triangle list, and into a display whole-frame, on threads and banded, after sr_3d_clear.
+    // The cubes overlap the teapot, so the order they are drawn in shows.
+    undepth(&m.undepthed_teapot, m.teapots[0].mesh);
+    undepth(&m.undepthed_cube, m.instances[0].mesh);
+    m.unbuffered[0] = m.teapots[0];
+    for (int32_t i = 1; i < 4; ++i)
+    {
+        m.unbuffered[i] = m.instances[i - 1];
+        memset(&m.unbuffered[i].pose, 0, sizeof(m.unbuffered[i].pose));
+    }
+    // Drawn at once, a mesh may take another rasteriser than one drawn through a list, which the
+    // rest are: each is compared with the copies drawn the same way.
+    for (int32_t i = 0; i < 3; ++i)
+    {
+        m.target_run = i == 0 ? NULL : &platform_run_parallel;
+        if (i < 2)
+        {
+            draw_unbuffered(&m, target, m.z_buffer, false);
+            memcpy(expected, target->buffer, target_bytes);
+            draw_unbuffered(&m, target, m.z_buffer, true);
+            if (memcmp(target->buffer, expected, target_bytes) == 0)
+            {
+                fprintf(stderr, "sr_3d_draw_mesh without a z-buffer: the meshes checked don't overlap\n");
+                check.failed = true;
+            }
+            memcpy(expected, target->buffer, target_bytes);
+        }
+        if (i < 2)
+        {
+            // Without a z-buffer or a display, sr_3d has no allocator: the draws above grew the
+            // memory it shares to what these need.
+            draw_unbuffered(&m, target, NULL, false);
+        }
+        else
+        {
+            sr_3d_triangle_list_t* list = sr_3d_triangle_list_create(a, 2);
+            sr_clear(target, sr_pack_pixel(30, 34, 46));
+            sr_3d_prepare_meshes(list, target, NULL, &m.camera, &m.light, m.unbuffered, 4, .run = m.target_run);
+            sr_3d_draw_triangle_list(list, target, .run = m.target_run);
+            sr_3d_triangle_list_destroy(list);
+        }
+        if (memcmp(target->buffer, expected, target_bytes) != 0)
+        {
+            fprintf(stderr, "%s without a z-buffer: other pixels than materials without depth\n", i == 0 ? "sr_3d_draw_mesh" : i == 1 ? "sr_3d_draw_mesh on threads" : "sr_3d_prepare_meshes");
+            check.failed = true;
+        }
+    }
+    for (int32_t i = 0; i < 3; ++i)
+    {
+        sr_display_t* display = sr_display_create(64, 48, cleared_band_rows[i], a, NULL, &send, NULL, a);
+        sr_backbuffer_t* bb = display->backbuffer;
+        if (i == 1) { display->run = &platform_run_parallel; }
+        draw_unbuffered(&m, bb, NULL, false);
+        sr_display_present(display);
+        bool same = true;
+        for (int32_t row = 0; row < 48; ++row)
+        {
+            same = same && memcmp(&screen[row * CAPTURE_MAX_WIDTH], expected + (size_t)row * target->pitch, 64 * sizeof(sr_pixel_t)) == 0;
+        }
+        if (!same)
+        {
+            fprintf(stderr, "sr_3d_draw_mesh without a z-buffer into a display, %s: other pixels than materials without depth\n", i == 0 ? "on one thread" : i == 1 ? "on threads" : "banded");
+            check.failed = true;
+        }
+        sr_display_destroy(display);
+    }
+    free(expected);
+    sr_3d_z_buffer_destroy(m.z_buffer);
+    sr_backbuffer_destroy(target);
+}
+
 // What draws no pixels: the attribute steppers, packing ARGB, the creation functions when
-// allocations fail, a display resized when they do, the display's wait, a pixmap on the
-// caller's pixels, and preparing and drawing meshes when allocations fail.
+// allocations fail, a display resized when they do, the display's wait and a pixmap on the
+// caller's pixels; then mesh_checks.
 static void library_checks(void)
 {
     // Each stepper against stepping one value at a time.
@@ -925,15 +1310,13 @@ static void library_checks(void)
         check.failed = true;
     }
 
-    const sr_allocator_t f = { { NULL }, &failing_allocate, &failing_free };
-    auto destroy_backbuffer = [](sr_backbuffer_t* backbuffer) { sr_backbuffer_destroy(backbuffer); };
-    auto destroy_display = [](sr_display_t* display) { sr_display_destroy(display); };
-    check_allocation_failures("sr_bitmap_create", [&] { return sr_bitmap_create(40, 30, NULL, f, f); }, destroy_backbuffer);
-    check_allocation_failures("sr_pixmap_create", [&] { return sr_pixmap_create(40, 30, NULL, f, f); }, destroy_backbuffer);
-    check_allocation_failures("sr_display_create", [&] { return sr_display_create(64, 48, 0, f, NULL, &ignore_send, NULL, f); }, destroy_display);
-    check_allocation_failures("sr_display_create, banded", [&] { return sr_display_create(64, 48, 16, f, NULL, &ignore_send, NULL, f); }, destroy_display);
-    check_allocation_failures("sr_3d_z_buffer_create", [&] { return sr_3d_z_buffer_create(64, 48, f); }, [](sr_3d_z_buffer_t* z_buffer) { sr_3d_z_buffer_destroy(z_buffer); });
-    check_allocation_failures("sr_3d_triangle_list_create", [&] { return sr_3d_triangle_list_create(f, 2); }, [](sr_3d_triangle_list_t* list) { sr_3d_triangle_list_destroy(list); });
+    const sr_allocator_t f = failing_allocator;
+    check_allocation_failures("sr_bitmap_create", &create_bitmap, &destroy_backbuffer);
+    check_allocation_failures("sr_pixmap_create", &create_pixmap, &destroy_backbuffer);
+    check_allocation_failures("sr_display_create", &create_display, &destroy_display);
+    check_allocation_failures("sr_display_create, banded", &create_banded_display, &destroy_display);
+    check_allocation_failures("sr_3d_z_buffer_create", &create_z_buffer, &destroy_z_buffer);
+    check_allocation_failures("sr_3d_triangle_list_create", &create_triangle_list, &destroy_triangle_list);
 
     // Sizes the library can't hold: a pixmap or display too wide for its pitch comes back NULL
     // (or isn't resized) with nothing left allocated, and the widest it can hold is made.
@@ -1047,292 +1430,7 @@ static void library_checks(void)
         check.failed = true;
     }
 
-    // sr_3d_prepare_meshes and drawing the list with each of their allocations failing in turn:
-    // they draw what fits, and destroying the list frees everything.
-    sr_backbuffer_t* target = sr_pixmap_create(64, 48, NULL, a, a);
-    sr_3d_z_buffer_t* z_buffer = sr_3d_z_buffer_create(64, 48, a);
-    sr_3d_camera_t camera;
-    camera.half_width = SR_INT32_TO_FIXED(32);
-    camera.half_height = SR_INT32_TO_FIXED(24);
-    sr_3d_perspective_init(&camera.projection, SR_INT32_TO_FIXED(60), SR_FIXED_DIV(camera.half_width, camera.half_height), SR_FIXED_1 / 2, SR_INT32_TO_FIXED(100));
-    sr_3d_transform_identity(&camera.transform);
-    sr_3d_transform_translate(&camera.transform, 0, 0, SR_INT32_TO_FIXED(5));
-    sr_3d_light_t light;
-    light.color.r = light.color.g = light.color.b = SR_FIXED_1;
-    sr_3d_transform_identity(&light.transform);
-    sr_3d_mesh_instance_t instances[3];
-    for (int32_t i = 0; i < 3; ++i)
-    {
-        instances[i].mesh = cube_mesh();
-        instances[i].material = NULL;
-        instances[i].fog = NULL;
-        sr_3d_placement_t place = { { SR_INT32_TO_FIXED(i - 1), 0, 0 }, { 0, 0, 0, 0 }, { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } };
-        sr_3d_quaternion_rotation(&place.rotation, SR_INT32_TO_FIXED(30), 0, SR_FIXED_1, 0);
-        sr_3d_transform_from_placement(&instances[i].model, &place);
-    }
-    // On threads, which the calls into the target name: a pixmap that isn't a display's has none.
-    sr_run_parallel_t target_run = &platform_run_parallel;
-    auto run_for = [&](const sr_backbuffer_t* backbuffer) { return backbuffer == target ? target_run : (sr_run_parallel_t)NULL; };
-    for (int32_t allocation = 0;; ++allocation)
-    {
-        failing.countdown = INT32_MAX;
-        failing.live = 0;
-        sr_3d_triangle_list_t* list = sr_3d_triangle_list_create(f, 2);
-        failing.countdown = allocation;
-        sr_3d_z_buffer_clear(z_buffer);
-        sr_3d_prepare_meshes(list, target, z_buffer, &camera, &light, instances, 3, .run = target_run);
-        sr_3d_draw_triangle_list(list, target, .run = target_run);
-        const bool failed = allocation_failed();
-        sr_3d_triangle_list_destroy(list);
-        if (failing.live != 0) { fail("sr_3d_prepare_meshes", allocation); }
-        if (!failed) { break; }
-    }
-
-    // A list running out, as a heap does: every allocation fails from the allocation'th on,
-    // with two teapots big enough that the list's blocks grow while they are prepared, each
-    // split across the threads. The prepare draws what fits without asking the allocator
-    // again for every triangle, and the next frame, with memory again, draws what a new list
-    // does: nothing a failed grow left behind is used.
-    sr_3d_mesh_instance_t teapots[2];
-    for (int32_t i = 0; i < 2; ++i)
-    {
-        teapots[i].mesh = utah_teapot_mesh();
-        teapots[i].material = NULL;
-        teapots[i].fog = NULL;
-        memset(&teapots[i].pose, 0, sizeof(teapots[i].pose));
-        sr_3d_placement_t place = { { SR_INT32_TO_FIXED(i * 2 - 1) * 6 / 5, -SR_FIXED_1 * 4 / 5, 0 }, { 0, 0, 0, 0 }, { SR_FIXED_1 / 2, SR_FIXED_1 / 2, SR_FIXED_1 / 2 } };
-        sr_3d_quaternion_rotation(&place.rotation, SR_INT32_TO_FIXED(40 + 50 * i), 0, SR_FIXED_1, 0);
-        sr_3d_transform_from_placement(&teapots[i].model, &place);
-    }
-    const size_t target_bytes = (size_t)target->pitch * target->height;
-    uint8_t* expected = (uint8_t*)malloc(target_bytes);
-    auto draw_teapots = [&](sr_3d_triangle_list_t* list)
-    {
-        sr_clear(target, SR_PIXEL_BLACK);
-        sr_3d_z_buffer_clear(z_buffer);
-        sr_3d_prepare_meshes(list, target, z_buffer, &camera, &light, teapots, 2, .run = target_run);
-        sr_3d_draw_triangle_list(list, target, .run = target_run);
-    };
-    failing.countdown = INT32_MAX;
-    failing.exhausted = false;
-    failing.live = 0;
-    sr_3d_triangle_list_t* reference = sr_3d_triangle_list_create(f, 2);
-    draw_teapots(reference);
-    sr_3d_triangle_list_destroy(reference);
-    memcpy(expected, target->buffer, target_bytes);
-    // What a prepare and draw may ask for after a refusal: the bands' rows, the segments, the
-    // jobs, and once for each block of each segment (a teapot's parts each take one).
-    const int32_t most_refused = 3 + 5 * 2 * SR_3D_SPLIT_PARTS;
-    for (int32_t allocation = 0;; ++allocation)
-    {
-        failing.countdown = INT32_MAX;
-        failing.exhausted = false;
-        failing.live = 0;
-        sr_3d_triangle_list_t* list = sr_3d_triangle_list_create(f, 2);
-        failing.countdown = allocation;
-        failing.exhausted = true;
-        failing.refused = 0;
-        draw_teapots(list);
-        const bool failed = allocation_failed();
-        const int32_t refused = failing.refused;
-        failing.countdown = INT32_MAX;
-        failing.exhausted = false;
-        if (refused > most_refused)
-        {
-            fprintf(stderr, "sr_3d_prepare_meshes, out of memory from allocation %d: %d allocations refused, more than the %d a frame can ask for\n", (int)allocation, (int)refused, (int)most_refused);
-            check.failed = true;
-        }
-        draw_teapots(list);
-        if (memcmp(target->buffer, expected, target_bytes) != 0)
-        {
-            fprintf(stderr, "sr_3d_prepare_meshes, out of memory from allocation %d: the next frame draws other pixels than a new list\n", (int)allocation);
-            check.failed = true;
-        }
-        sr_3d_triangle_list_destroy(list);
-        if (failing.live != 0) { fail("sr_3d_prepare_meshes, out of memory", allocation); }
-        if (!failed) { break; }
-    }
-
-    // sr_3d_draw_mesh into a display's backbuffer on threads defers its meshes: with 2D drawn
-    // between them and the z-buffer cleared, it draws what a pixmap, which draws them at once,
-    // does. Meshes still deferred when the display is resized or destroyed are dropped.
-    auto draw_deferred = [&](sr_backbuffer_t* backbuffer)
-    {
-        sr_clear(backbuffer, SR_PIXEL_BLACK);
-        sr_3d_z_buffer_clear(z_buffer);
-        sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, teapots[0].mesh, &teapots[0].pose, &teapots[0].model, .run = run_for(backbuffer));
-        sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, 20, 10, 24, 12, SR_PIXEL_RED);
-        sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, teapots[1].mesh, &teapots[1].pose, &teapots[1].model, .run = run_for(backbuffer));
-        sr_3d_z_buffer_clear(z_buffer);
-        sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, instances[1].mesh, NULL, &instances[1].model, .run = run_for(backbuffer));
-    };
-    draw_deferred(target);
-    memcpy(expected, target->buffer, target_bytes);
-    sr_display_t* deferring = sr_display_create(64, 48, 0, a, NULL, &ignore_send, NULL, a);
-    deferring->run = &platform_run_parallel;
-    draw_deferred(deferring->backbuffer);
-    sr_display_present(deferring);
-    if (memcmp(deferring->backbuffer->buffer, expected, target_bytes) != 0)
-    {
-        fprintf(stderr, "sr_3d_draw_mesh into a display: the meshes it defers draw other pixels than a pixmap's\n");
-        check.failed = true;
-    }
-    sr_3d_draw_mesh(deferring->backbuffer, z_buffer, &camera, &light, instances[0].mesh, NULL, &instances[0].model);
-    sr_display_resize(deferring, 80, 60);
-    sr_display_resize(deferring, 64, 48);
-    sr_3d_draw_mesh(deferring->backbuffer, z_buffer, &camera, &light, instances[0].mesh, NULL, &instances[0].model);
-    sr_display_destroy(deferring);
-    draw_deferred(target);
-
-    // sr_3d_clear and sr_3d_draw_mesh into a display's backbuffer write no pixels until they are
-    // drawn, so they can come before sr_display_wait, which prepares the meshes: a mesh drawn
-    // after the wait and 2D over them all come out as a pixmap draws them, whole-frame on one
-    // thread and on several, and banded.
-    auto draw_cleared = [&](sr_backbuffer_t* backbuffer, sr_display_t* display)
-    {
-        sr_3d_clear(backbuffer, z_buffer, sr_pack_pixel(30, 34, 46));
-        sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, teapots[0].mesh, &teapots[0].pose, &teapots[0].model, .run = run_for(backbuffer));
-        sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, instances[1].mesh, NULL, &instances[1].model, .run = run_for(backbuffer));
-        if (display != NULL) { sr_display_wait(display); }
-        sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, teapots[1].mesh, &teapots[1].pose, &teapots[1].model, .run = run_for(backbuffer));
-        sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, 20, 10, 24, 12, SR_PIXEL_RED);
-    };
-    draw_cleared(target, NULL);
-    memcpy(expected, target->buffer, target_bytes);
-    const uint16_t cleared_band_rows[3] = { 0, 0, 16 };
-    for (int32_t i = 0; i < 3; ++i)
-    {
-        sr_display_t* display = sr_display_create(64, 48, cleared_band_rows[i], a, NULL, &send, &count_wait, a);
-        sr_backbuffer_t* bb = display->backbuffer;
-        if (i == 1) { display->run = &platform_run_parallel; }
-        const char* what = i == 0 ? "on one thread" : i == 1 ? "on threads" : "banded";
-        if (bb->buffer != NULL)
-        {
-            memset(bb->buffer, 0x5a, target_bytes);
-            sr_3d_clear(bb, z_buffer, SR_PIXEL_BLACK);
-            sr_3d_draw_mesh(bb, z_buffer, &camera, &light, teapots[0].mesh, &teapots[0].pose, &teapots[0].model);
-            bool untouched = true;
-            for (size_t b = 0; b < target_bytes; ++b) { untouched = untouched && bb->buffer[b] == 0x5a; }
-            if (!untouched)
-            {
-                fprintf(stderr, "sr_3d_clear and sr_3d_draw_mesh into a display, %s: pixels written before sr_display_wait\n", what);
-                check.failed = true;
-            }
-            sr_display_wait(display);
-        }
-        draw_cleared(bb, display);
-        sr_display_present(display);
-        bool same = true;
-        for (int32_t row = 0; row < 48; ++row)
-        {
-            same = same && memcmp(&screen[row * CAPTURE_MAX_WIDTH], expected + (size_t)row * target->pitch, 64 * sizeof(sr_pixel_t)) == 0;
-        }
-        if (!same)
-        {
-            fprintf(stderr, "sr_3d_clear and sr_3d_draw_mesh into a display, %s: other pixels than a pixmap's\n", what);
-            check.failed = true;
-        }
-        sr_display_destroy(display);
-    }
-
-    // Without a z-buffer, meshes draw as if every material turned depth testing and writing off:
-    // as copies of them that do, drawn with one. On a pixmap at once, on threads and through a
-    // triangle list, and into a display whole-frame, on threads and banded, after sr_3d_clear.
-    // The cubes overlap the teapot, so the order they are drawn in shows.
-    struct undepthed_t
-    {
-        sr_3d_mesh_t mesh;
-        std::vector<sr_3d_submesh_t> submeshes;
-        std::vector<sr_3d_material_t> materials;
-    };
-    auto undepth = [](undepthed_t* copy, const sr_3d_mesh_t* mesh)
-    {
-        copy->mesh = *mesh;
-        copy->submeshes.assign(mesh->submeshes, mesh->submeshes + mesh->submeshes_count);
-        copy->materials.resize(mesh->submeshes_count);
-        for (uint32_t i = 0; i < mesh->submeshes_count; ++i)
-        {
-            if (mesh->submeshes[i].material == NULL) { continue; }
-            copy->materials[i] = *mesh->submeshes[i].material;
-            copy->materials[i].compositing = SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF;
-            copy->submeshes[i].material = &copy->materials[i];
-        }
-        copy->mesh.submeshes = copy->submeshes.data();
-    };
-    undepthed_t undepthed_teapot;
-    undepthed_t undepthed_cube;
-    undepth(&undepthed_teapot, teapots[0].mesh);
-    undepth(&undepthed_cube, instances[0].mesh);
-    sr_3d_mesh_instance_t unbuffered[4] = { teapots[0], instances[0], instances[1], instances[2] };
-    for (int32_t i = 1; i < 4; ++i) { memset(&unbuffered[i].pose, 0, sizeof(unbuffered[i].pose)); }
-    auto draw_unbuffered = [&](sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* depth, bool undepthed)
-    {
-        sr_3d_clear(backbuffer, depth, sr_pack_pixel(30, 34, 46));
-        for (int32_t i = 0; i < 4; ++i)
-        {
-            const sr_3d_mesh_t* mesh = !undepthed ? unbuffered[i].mesh : i == 0 ? &undepthed_teapot.mesh : &undepthed_cube.mesh;
-            sr_3d_draw_mesh(backbuffer, depth, &camera, &light, mesh, &unbuffered[i].pose, &unbuffered[i].model, .run = run_for(backbuffer));
-        }
-    };
-    // Drawn at once, a mesh may take another rasteriser than one drawn through a list, which the
-    // rest are: each is compared with the copies drawn the same way.
-    for (int32_t i = 0; i < 3; ++i)
-    {
-        target_run = i == 0 ? NULL : &platform_run_parallel;
-        if (i < 2)
-        {
-            draw_unbuffered(target, z_buffer, false);
-            memcpy(expected, target->buffer, target_bytes);
-            draw_unbuffered(target, z_buffer, true);
-            if (memcmp(target->buffer, expected, target_bytes) == 0)
-            {
-                fprintf(stderr, "sr_3d_draw_mesh without a z-buffer: the meshes checked don't overlap\n");
-                check.failed = true;
-            }
-            memcpy(expected, target->buffer, target_bytes);
-        }
-        if (i < 2)
-        {
-            // Without a z-buffer or a display, sr_3d has no allocator: the draws above grew the
-            // memory it shares to what these need.
-            draw_unbuffered(target, NULL, false);
-        }
-        else
-        {
-            sr_3d_triangle_list_t* list = sr_3d_triangle_list_create(a, 2);
-            sr_clear(target, sr_pack_pixel(30, 34, 46));
-            sr_3d_prepare_meshes(list, target, NULL, &camera, &light, unbuffered, 4, .run = target_run);
-            sr_3d_draw_triangle_list(list, target, .run = target_run);
-            sr_3d_triangle_list_destroy(list);
-        }
-        if (memcmp(target->buffer, expected, target_bytes) != 0)
-        {
-            fprintf(stderr, "%s without a z-buffer: other pixels than materials without depth\n", i == 0 ? "sr_3d_draw_mesh" : i == 1 ? "sr_3d_draw_mesh on threads" : "sr_3d_prepare_meshes");
-            check.failed = true;
-        }
-    }
-    for (int32_t i = 0; i < 3; ++i)
-    {
-        sr_display_t* display = sr_display_create(64, 48, cleared_band_rows[i], a, NULL, &send, NULL, a);
-        sr_backbuffer_t* bb = display->backbuffer;
-        if (i == 1) { display->run = &platform_run_parallel; }
-        draw_unbuffered(bb, NULL, false);
-        sr_display_present(display);
-        bool same = true;
-        for (int32_t row = 0; row < 48; ++row)
-        {
-            same = same && memcmp(&screen[row * CAPTURE_MAX_WIDTH], expected + (size_t)row * target->pitch, 64 * sizeof(sr_pixel_t)) == 0;
-        }
-        if (!same)
-        {
-            fprintf(stderr, "sr_3d_draw_mesh without a z-buffer into a display, %s: other pixels than materials without depth\n", i == 0 ? "on one thread" : i == 1 ? "on threads" : "banded");
-            check.failed = true;
-        }
-        sr_display_destroy(display);
-    }
-    free(expected);
-    sr_3d_z_buffer_destroy(z_buffer);
-    sr_backbuffer_destroy(target);
+    mesh_checks(a);
 }
 
 static const sr_pixel_t background = SR_PIXEL_BLACK;
@@ -1344,7 +1442,7 @@ static void scenes(sr_display_t* display, uint32_t setting, sr_backbuffer_t* bit
     sr_backbuffer_t* bb = display->backbuffer;
     frame_t f = { bb, bitmap, pixmap, degrees, 0, 0, ox, oy };
     sr_maths_trig(SR_INT32_TO_FIXED(degrees), &f.s, &f.c);
-    uint64_t hashes[SCENE_COUNT] = {};
+    uint64_t hashes[SCENE_COUNT] = { 0 };
     for (uint32_t scene = 0; scene < SCENE_COUNT; ++scene)
     {
         if (banded && scene_list[scene].whole_frame_only)
@@ -1432,10 +1530,10 @@ static void file_checks(const char* driver, sr_allocator_t a)
     desktop_files_init(folders[0], folders[1], folders[2]);
 
     // Large enough to be mapped, and not a whole number of pages.
-    std::vector<uint8_t> bytes(DESKTOP_FILE_MAP_MIN + 4099);
-    for (size_t i = 0; i < bytes.size(); ++i) { bytes[i] = (uint8_t)(i * 7 + (i >> 9)); }
-    const uint32_t large = (uint32_t)bytes.size();
-    if (platform_file_write(PLATFORM_FILES_RESOURCES, "written.bin", bytes.data(), 300))
+    const uint32_t large = DESKTOP_FILE_MAP_MIN + 4099;
+    uint8_t* bytes = (uint8_t*)malloc(large);
+    for (size_t i = 0; i < large; ++i) { bytes[i] = (uint8_t)(i * 7 + (i >> 9)); }
+    if (platform_file_write(PLATFORM_FILES_RESOURCES, "written.bin", bytes, 300))
     {
         fprintf(stderr, "platform_file_write wrote a resource\n");
         check.failed = true;
@@ -1447,30 +1545,30 @@ static void file_checks(const char* driver, sr_allocator_t a)
         const platform_files_t where = writable[i];
         // Read, in folders the first write makes; replaced by a mapped one, then a read one
         // again; and an empty one.
-        if (!platform_file_write(where, "nested/folders/file.bin", bytes.data(), 300))
+        if (!platform_file_write(where, "nested/folders/file.bin", bytes, 300))
         {
             fprintf(stderr, "platform_file_write failed in %s\n", kinds[where]);
             check.failed = true;
         }
-        expect_file("a file in new folders", where, "nested/folders/file.bin", bytes.data(), 300, 1);
-        if (!platform_file_write(where, "nested/folders/file.bin", bytes.data(), large))
+        expect_file("a file in new folders", where, "nested/folders/file.bin", bytes, 300, 1);
+        if (!platform_file_write(where, "nested/folders/file.bin", bytes, large))
         {
             fprintf(stderr, "platform_file_write failed to write a large file in %s\n", kinds[where]);
             check.failed = true;
         }
-        expect_file("a large file", where, "nested/folders/file.bin", bytes.data(), large, 0);
-        if (!platform_file_write(where, "nested/folders/file.bin", bytes.data() + 100, 10))
+        expect_file("a large file", where, "nested/folders/file.bin", bytes, large, 0);
+        if (!platform_file_write(where, "nested/folders/file.bin", bytes + 100, 10))
         {
             fprintf(stderr, "platform_file_write failed to replace a file in %s\n", kinds[where]);
             check.failed = true;
         }
-        expect_file("a replaced file", where, "nested/folders/file.bin", bytes.data() + 100, 10, 1);
+        expect_file("a replaced file", where, "nested/folders/file.bin", bytes + 100, 10, 1);
         if (!platform_file_write(where, "empty.bin", NULL, 0))
         {
             fprintf(stderr, "platform_file_write failed to write an empty file in %s\n", kinds[where]);
             check.failed = true;
         }
-        expect_file("an empty file", where, "empty.bin", bytes.data(), 0, 0);
+        expect_file("an empty file", where, "empty.bin", bytes, 0, 0);
         expect_no_file("a missing file", where, "never/written.bin", a);
     }
 
@@ -1500,6 +1598,7 @@ static void file_checks(const char* driver, sr_allocator_t a)
         fprintf(stderr, "platform_file_write wrote without folders\n");
         check.failed = true;
     }
+    free(bytes);
 }
 
 int main(int argc, char** argv)

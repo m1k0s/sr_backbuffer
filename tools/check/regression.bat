@@ -1,6 +1,6 @@
 @echo off
 rem Checks that the scenes draw what they did, on Windows, as tools/check/regression.sh does
-rem elsewhere: builds the check driver (check.cpp) in each configuration (configurations.txt;
+rem elsewhere: builds the check driver (check.c) in each configuration (configurations.txt;
 rem all of them by default) and compares its hashes with golden\<configuration>.txt; profile
 rem must hash as esp32 does. It only checks: regression.sh --update writes the golden files.
 rem   tools\check\regression.bat [configuration ...]
@@ -119,12 +119,10 @@ exit /b 0
 del /q "!out!\*.obj" 2>nul
 set "common=/nologo /utf-8 /O2 /MT !fp! !warnings! /D_CRT_SECURE_NO_WARNINGS /I"!repo!\apps\demo" !shared! !defines!"
 set "sources="
-rem The demo's scenes and what they need, without the app around them (app.c): check.cpp is the app
+rem The demo's scenes and what they need, without the app around them (app.c): check.c is the app
 for %%s in ("!repo!\apps\demo\*.c") do if /i not "%%~nxs"=="app.c" set "sources=!sources! "%%~s""
-for %%s in ("!repo!\lib\nuklear\nuklear_backbuffer.c" "!repo!\external\Nuklear-4.13.4\demo\demo.c" "!here!\platform_host.c" "!repo!\platforms\windows\src\platform_windows.c" "!repo!\platforms\desktop\platform_files.c") do set "sources=!sources! "%%~s""
+for %%s in ("!repo!\lib\nuklear\nuklear_backbuffer.c" "!repo!\external\Nuklear-4.13.4\demo\demo.c" "!here!\platform_host.c" "!repo!\platforms\windows\src\platform_windows.c" "!repo!\platforms\desktop\platform_files.c" "!here!\check.c") do set "sources=!sources! "%%~s""
 %CC% /c /std:c11 !common! /Fo"!out!\\" !sources! || exit /b 1
-rem C++20 for the designated initialisers sr_3d.h's calls expand to (SR_ARGS); /wd5054: nuklear.h ors enums of different types, which C++20 deprecates
-%CC% /c /std:c++20 /EHsc /wd5054 !common! /Fo"!out!\\" "!here!\check.cpp" || exit /b 1
 %CC% /nologo /Fe"!out!\check.exe" "!out!\*.obj" || exit /b 1
 "!out!\check.exe" --hashes >"!out!\hashes.txt" || exit /b 2
 exit /b 0

@@ -40,7 +40,7 @@ same shared code behind a thin platform layer:
   (`platform_desktop.h`): a new desktop starts from it; logic two desktops share goes in it.
 - `platformio.ini`: every ESP32 env (see `platforms/esp32/AGENTS.md`).
 - `docs/`: the README's images.
-- `tools/check/`: `check.cpp` hashes frames of every scene and the Nuklear demo;
+- `tools/check/`: `check.c` hashes frames of every scene and the Nuklear demo;
   `regression.sh` (`.bat` on Windows) compares them with `golden/` in each of
   `configurations.txt`; `coverage.sh` measures what they and the perf suite
   run; `codegen.py` checks the ESP32 build's pixel loops against `codegen.txt`.
@@ -115,11 +115,9 @@ Shared code never includes platform headers (`<Cocoa/Cocoa.h>`, `<X11/Xlib.h>`, 
 
 ## Conventions
 
-- C99 for the library, the apps and the tests; `main_esp32.cpp` is C++, `main_macos.m`
-  Objective-C; `check.cpp` C++20, as cl rejects designated initialisers (`SR_ARGS` options)
-  before it: Xcode's `-Wc++20-designator` catches them. Public headers wrap declarations in
-  `extern "C"`. Nuklear's demo isn't C++: `demo.c` is C and `tests_nuklear.h`, which
-  `check.cpp` includes, only declares `demo()`.
+- C99 for the library, the apps, the tests and the platforms; `main_esp32.cpp` is C++,
+  `main_macos.m` Objective-C. No C11 atomics: the compilers' (`__atomic_*`, `_Interlocked*`).
+  Public headers wrap declarations in `extern "C"`.
 - Formatting: `.editorconfig` (batch files are CRLF). Allman braces. `snake_case`; library
   symbols `sr_`/`SR_`, types end in `_t`. Names are US English (`color`, `center`), comments UK
   (`colour`, `centre`).

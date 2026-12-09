@@ -1,5 +1,5 @@
 #!/bin/bash
-# Measures how much of sr_backbuffer.h and sr_3d.h the check driver's frames (check.cpp: every
+# Measures how much of sr_backbuffer.h and sr_3d.h the check driver's frames (check.c: every
 # scene, the Nuklear demo) and the perf suite run, with clang's source-based coverage: clang,
 # llvm-profdata and llvm-cov, Xcode's on macOS (found with xcrun), the PATH's elsewhere (Debian
 # and Ubuntu: apt install clang llvm).

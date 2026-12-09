@@ -8,7 +8,7 @@ Its Doxygen describes the pipeline. What a change can break:
   Submeshes are true triangle strips: alternate triangles swap their first two vertices. Strips
   turn with degenerate triangles, which no culling mode draws.
 - Pixels are the same for any number of bands or threads: bands write disjoint rows, each in
-  list order, and a split mesh keeps strip order. Keep it so (`tools/check/check.cpp` checks
+  list order, and a split mesh keeps strip order. Keep it so (`tools/check/check.c` checks
   it: `3d_scene_bands1`, `3` and `8` must match).
 - A list prepared into a recording backbuffer is drawn as bands are replayed and can't be
   prepared into again until the last band (asserted). `sr_3d_clear`, `sr_3d_draw_mesh` and
@@ -32,7 +32,7 @@ Its Doxygen describes the pipeline. What a change can break:
   reject what would draw nothing: any change to them must leave `regression.sh` unchanged.
 - Profiling builds prepare and draw on one thread: their counters aren't thread-safe.
 - A zero `.run` means the display's threads (none for other pixmaps), not one thread: code
-  that must stay on the calling thread (the perf suite's serial timings, `check.cpp`'s `bands1`
+  that must stay on the calling thread (the perf suite's serial timings, `check.c`'s `bands1`
   reference) passes `sr_run_serial`.
 - The scanline layers that the variants call with constant flags are `SR_ALWAYS_INLINE_LARGE`,
   which cl doesn't force (its comment has the trade-off): a large function specialised by its

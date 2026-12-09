@@ -1,6 +1,6 @@
 # Regression tests and coverage
 
-`check.cpp` draws every scene the demo app can show, each in frames of its own: at angles all
+`check.c` draws every scene the demo app can show, each in frames of its own: at angles all
 the way round and pans near and far, in small scissors, on banded displays (drawn and sent a
 band of rows at a time) and on displays resized between frames, then the Nuklear demo with
 the mouse moved and clicked. It hashes what each frame sends to the display. It also checks
@@ -124,7 +124,7 @@ fixed.
 
 ## Adding a scene
 
-A new scene goes into `scene_list` in `check.cpp` as well as into the app, then:
+A new scene goes into `scene_list` in `check.c` as well as into the app, then:
 
 ```bash
 tools/check/regression.sh --update

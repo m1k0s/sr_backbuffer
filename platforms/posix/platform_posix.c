@@ -8,13 +8,13 @@
 //
 // Each worker waits on start, takes job indices from next until none are left, then posts
 // done. The semaphores order the job's fields before the workers read them and the workers'
-// writes before platform_run_parallel returns. macOS has no unnamed POSIX semaphores
-// (sem_init fails), so it uses dispatch semaphores.
+// writes before platform_run_parallel returns. macOS has no unnamed POSIX semaphores (sem_init
+// fails), so it uses dispatch semaphores. Atomics are gcc's and clang's __atomic builtins, which
+// C99 builds take: every compiler that builds this file has them.
 #include <assert.h>
 #include <errno.h>
 #include <inttypes.h>
 #include <pthread.h>
-#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/mman.h>
@@ -84,14 +84,14 @@ static struct
     sr_job_t job;
     void* data;
     uint32_t count;
-    atomic_uint next;
+    uint32_t next;                      // the next job's index, atomic
 } pool = { .workers = -1 };
 
 static void pool_work(void)
 {
     for (;;)
     {
-        const uint32_t index = atomic_fetch_add(&pool.next, 1);
+        const uint32_t index = __atomic_fetch_add(&pool.next, 1u, __ATOMIC_RELAXED);
         if (index >= pool.count) { break; }
         pool.job(pool.data, index);
     }
@@ -135,7 +135,7 @@ void platform_run_parallel(sr_job_t job, void* data, uint32_t count)
     pool.job = job;
     pool.data = data;
     pool.count = count;
-    atomic_store(&pool.next, 0);
+    __atomic_store_n(&pool.next, 0u, __ATOMIC_RELAXED);
     // Wake no more workers than there are jobs for, beside this thread's.
     const int32_t woken = count > 1 ? ((uint32_t)pool.workers < count - 1 ? pool.workers : (int32_t)(count - 1)) : 0;
     for (int32_t i = 0; i < woken; ++i) { pool_semaphore_post(&pool.start); }
@@ -155,8 +155,8 @@ bool platform_stack(uint32_t thread, platform_stack_t* stack)
 
 // The default allocator's blocks, in bytes, as malloc sizes them: those not yet freed and the
 // most there have been. Atomic: the pool's workers allocate too.
-static atomic_size_t allocator_used;
-static atomic_size_t allocator_peak;
+static size_t allocator_used;
+static size_t allocator_peak;
 
 #if defined(__APPLE__)
 #define ALLOCATOR_BLOCK_SIZE(block) malloc_size(block)
@@ -171,9 +171,9 @@ static void* allocator_allocate(sr_handle_t data, size_t size)
     if (block != NULL)
     {
         const size_t bytes = ALLOCATOR_BLOCK_SIZE(block);
-        const size_t used = atomic_fetch_add(&allocator_used, bytes) + bytes;
-        size_t peak = atomic_load(&allocator_peak);
-        while (used > peak && !atomic_compare_exchange_weak(&allocator_peak, &peak, used)) {}
+        const size_t used = __atomic_add_fetch(&allocator_used, bytes, __ATOMIC_RELAXED);
+        size_t peak = __atomic_load_n(&allocator_peak, __ATOMIC_RELAXED);
+        while (used > peak && !__atomic_compare_exchange_n(&allocator_peak, &peak, used, true, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
     }
     return block;
 }
@@ -182,7 +182,7 @@ static void allocator_free(sr_handle_t data, void* block)
 {
     SR_UNUSED(data);
     if (block == NULL) { return; }
-    atomic_fetch_sub(&allocator_used, ALLOCATOR_BLOCK_SIZE(block));
+    __atomic_sub_fetch(&allocator_used, ALLOCATOR_BLOCK_SIZE(block), __ATOMIC_RELAXED);
     free(block);
 }
 
@@ -191,9 +191,9 @@ static bool allocator_usage(sr_handle_t data, sr_allocator_usage_t* usage)
 {
     SR_UNUSED(data);
     usage->size = 0;
-    usage->used = atomic_load(&allocator_used);
+    usage->used = __atomic_load_n(&allocator_used, __ATOMIC_RELAXED);
     usage->largest = 0;
-    usage->peak = atomic_load(&allocator_peak);
+    usage->peak = __atomic_load_n(&allocator_peak, __ATOMIC_RELAXED);
     return true;
 }
 

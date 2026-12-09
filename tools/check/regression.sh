@@ -1,5 +1,5 @@
 #!/bin/bash
-# Checks that the scenes draw what they did: builds the check driver (check.cpp) in each
+# Checks that the scenes draw what they did: builds the check driver (check.c) in each
 # configuration and compares the hashes of its frames, a line per setting and scene, with
 # golden/<configuration>.txt. profile has no golden file: it must hash as esp32 does.
 #
@@ -120,7 +120,7 @@ if [ $mode = compare ]; then
             fi
         fi
     fi
-    if [ -f "$old/tools/check/check.cpp" ]; then
+    if [ -d "$old/tools/check" ]; then
         (repo=$old; check_build "$oldbuild" "$old" "$cc" "$cxx" "$configurations" $flags)
     else
         check_build "$oldbuild" "$old" "$cc" "$cxx" "$configurations" $flags

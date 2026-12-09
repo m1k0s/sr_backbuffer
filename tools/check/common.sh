@@ -1,5 +1,5 @@
 # Sourced by coverage.sh and regression.sh: the configurations and how to build the check
-# driver (check.cpp) in one.
+# driver (check.c) in one.
 
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
@@ -23,7 +23,8 @@ jobs=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
 # check_build BUILD ROOT CC CXX "CONFIGURATION..." [FLAGS...]: builds BUILD/<configuration>/check
 # in each configuration, with FLAGS, from the library and scenes (lib/, apps/) in ROOT: the
 # repo's, or another revision's. Compiles what changed since the last build in BUILD, the
-# configurations' files at the same time (check.mk).
+# configurations' files at the same time, through repo's check.mk: --compare sets repo to a
+# revision's tree to build its own driver, which its own makefile knows how to build.
 check_build()
 {
     local build=$1 root=$2 cc=$3 cxx=$4 configurations=$5 configuration shared defines
@@ -34,7 +35,7 @@ check_build()
         defines=$(flags_of "$configuration") || return 1
         variables+=("DEFINES_$configuration=$defines")
     done
-    make -s --no-print-directory -j "$jobs" -f "$here/check.mk" REPO="$repo" ROOT="$root" BUILD="$build" \
+    make -s --no-print-directory -j "$jobs" -f "$repo/tools/check/check.mk" REPO="$repo" ROOT="$root" BUILD="$build" \
         CC="$cc" CXX="$cxx" SHARED="$shared" CONFIGURATIONS="$configurations" "${variables[@]}"
 }
 

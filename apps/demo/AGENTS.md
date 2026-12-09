@@ -21,7 +21,7 @@
   in the repo: a `test_*` function declared in `tests.h`, its call in `render()` commented out
   beside the other optional scenes. Lay it out from the backbuffer's size, offset by `ox`/`oy`;
   a scene that sets its own scissor sets it within the caller's and restores it after. Add it
-  to `scene_list` in `tools/check/check.cpp` too, then `regression.sh --update` for its hashes.
+  to `scene_list` in `tools/check/check.c` too, then `regression.sh --update` for its hashes.
 - `test_3d_scene` draws every pixel (no clear) and its floor and walls have no depth, so nothing
   may reach behind a wall: see the comment at the top of `tests_3d_scene.c`.
 - The Utah teapot (`utah_teapot.h`) must be called the Utah Teapot and credited to the
