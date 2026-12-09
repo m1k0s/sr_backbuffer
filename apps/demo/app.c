@@ -117,7 +117,7 @@
 #define DISPLAY_RESIZE 0
 #endif
 // 1: draw a frame per refresh of the screen (120 fps on a ProMotion display); 0: draw frames
-// as fast as they can be drawn, to see the true frame rate (desktop).
+// as fast as they can be drawn, to see the true frame rate.
 #ifndef DISPLAY_VSYNC
 #define DISPLAY_VSYNC 1
 #endif

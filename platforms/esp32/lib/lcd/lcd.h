@@ -39,6 +39,9 @@ void lcd_wake(void);
 // lcd_wake. Call it while the panel is awake, and in column windows, between lcd_columns_end
 // and lcd_columns_begin.
 void lcd_set_brightness(int32_t level);
+// The GPIO the panel's TE (tearing effect) signal reaches, which rises at the start of each
+// refresh's vertical blank once lcd_init has run, or -1 where the board doesn't wire it.
+int32_t lcd_te_pin(void);
 
 // Column windows, for a panel that can't exchange rows and columns (lcd_set_rotation gives 0
 // or 180 for 90 or 270): a picture turned by 90 degrees goes to the panel a few columns at a

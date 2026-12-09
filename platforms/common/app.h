@@ -34,8 +34,8 @@ typedef enum
 /**
  *  How the app wants its display and motion sensors, which app_configure fills in. The
  *  platform sets every field to its default first and uses what it can: a board's display is
- *  its panel, so of the display's fields it takes only the rotation, orientation, rotatable
- *  and the allocator.
+ *  its panel, so of the display's fields it takes only the rotation, orientation, rotatable,
+ *  vsync and the allocator.
  */
 typedef struct
 {
@@ -48,7 +48,7 @@ typedef struct
     uint16_t band_rows;             ///< 0 for a whole-frame display; otherwise banded, with bands of this many rows (desktop: a board's driver picks its own).
     uint32_t pixel_size;            ///< How many screen pixels across each backbuffer pixel takes (desktop).
     app_resize_t resize;            ///< What resizing the window does (desktop).
-    bool vsync;                     ///< true to draw a frame per refresh of the screen; false to draw them as fast as they can be drawn (desktop).
+    bool vsync;                     ///< true to draw a frame per refresh of the screen at most (a board: 30 a second by default), the core idling between; false to draw them as fast as they can be drawn. true by default.
     uint16_t motion_rate;           ///< How many samples a second the motion sensors take (platform_motion), or the nearest rate they have: 0, the default, leaves them off.
     sr_allocator_t allocator;       ///< The allocator the display comes from.
 } app_config_t;
