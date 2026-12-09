@@ -2,8 +2,8 @@
 """Makes an asset pack (lib/sr_assets) of generated mesh headers, with the header of its ids.
 
     tools/assets/make_pack.py PREFIX PACK IDS HEADER...
-    tools/assets/make_pack.py RUIN_DASH apps/ruin_dash/resources/ruin_dash.srpack \\
-        apps/ruin_dash/ruin_dash_assets.h apps/content/meshes/character_male_g.h apps/ruin_dash/meshes/*.h
+    tools/assets/make_pack.py FOREST apps/forest/resources/forest.srpack \\
+        apps/forest/forest_assets.h apps/content/meshes/character_male_g.h apps/forest/meshes/*.h
 
 Each HEADER is a mesh as MeshExporter.cs writes it, hand edits kept: <name>_mesh() defined where
 <NAME>_IMPLEMENTATION is. The pack names each mesh <name> and each of its clips <name>/<clip>
