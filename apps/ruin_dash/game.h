@@ -624,6 +624,18 @@ static void run_tick(void)
 // Presses as a good player would: when the next obstacle is where its action meets it best, a
 // jump peaking over its middle and a kick reaching it early, and holds a slide until the beam is
 // passed. Starts each run half a second after it can.
+//
+// It records nothing and draws no random numbers: each tick, before the game moves, it reads the
+// next obstacle the track has placed (obstacle_next) and how far ahead it is, so it plays any
+// seed. Each action has a lead distance from the game's own constants and the current speed:
+//
+//   jump   (JUMP_TICKS / 2) ticks of travel - length / 2   peaks over the middle
+//   kick   KICK_REACH + (KICK_FIRST_TICK + 2) ticks        reaches it a little early
+//   slide  BODY_HALF + STEPS_PER_UNIT / 8                  held until the beam is passed
+//
+// It presses on the one tick whose distance ahead falls within a tick's travel of the lead. The
+// game moves in whole steps at a fixed TICKS_PER_SECOND, so that press always clears the
+// obstacle, and with RUIN_DASH_SEED set every run is the same.
 static void autoplay(void)
 {
     if (game.state != STATE_RUN)
