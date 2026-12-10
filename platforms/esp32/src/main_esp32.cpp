@@ -987,11 +987,12 @@ static bool command_key(const char* line)
 }
 
 // "touch down X Y", "touch move X Y" or "touch up", in backbuffer pixels, as one finger: the
-// last (APP_TOUCH_COUNT - 1), which the touch screen's own fingers reach only with every other
-// down. Returns false for a line that isn't one.
+// lowest free when it goes down, as the touch screen's are, which it keeps from them until it
+// goes up. Returns false for a line that isn't one.
 static bool command_touch(const char* line)
 {
     static bool down = false;
+    static uint32_t finger = 0;
     static int32_t x = 0;
     static int32_t y = 0;
     app_event_type_t type;
@@ -1009,9 +1010,26 @@ static bool command_touch(const char* line)
     // A finger that is up can't move or go up again, nor one that is down touch again.
     if ((type == APP_EVENT_TOUCH_DOWN) == down) { return true; }
     down = type != APP_EVENT_TOUCH_UP;
+#if HAS_TOUCH
+    uint32_t* used = &touch_fingers_used;
+#else
+    uint32_t none = 0;
+    uint32_t* used = &none;
+#endif
+    if (type == APP_EVENT_TOUCH_DOWN)
+    {
+        finger = 0;
+        while ((*used & (1u << finger)) != 0) { ++finger; }
+        if (finger >= APP_TOUCH_COUNT) { down = false; return true; }
+        *used |= 1u << finger;
+    }
+    else if (type == APP_EVENT_TOUCH_UP)
+    {
+        *used &= ~(1u << finger);
+    }
     app_event_t event;
     event.touch.type = type;
-    event.touch.finger = APP_TOUCH_COUNT - 1;
+    event.touch.finger = finger;
     event.touch.x = x;
     event.touch.y = y;
     input_event(&event);
