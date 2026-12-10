@@ -49,8 +49,7 @@ same shared code behind a thin platform layer:
 - `tools/retro.py`: digests of agent sessions, which hooks in `.claude/` log, for `/retro`.
 - `tools/precommit.sh`: the check before a commit; `tools/verify.sh` (`.bat`): CI's, locally.
 - `tools/ci/`, `tools/ci.py`, `tools/land.py`, `tools/issues.py`: the maintainer's (see the end).
-- `tools/icons/make_icons.py`: the Linux and Windows icons, from the Mac's; rerun it when that
-  changes.
+- `tools/icons/make_icons.py`: Linux and Windows icons from the Mac's; rerun when it changes.
 - `mesh_3d_unity_exporter/`: the Unity scripts that export the meshes, and a menu syncing
   them from a worktree.
 - `external/Nuklear-4.13.4`: vendored, with deliberate local edits (`nuklear.h`,
@@ -72,7 +71,7 @@ platforms\windows\build.bat [debug|release] [app] [flags]  # on Windows (CC=cl f
 ~/.platformio/penv/bin/pio run -e T-Display-S3-AMOLED-touch   # one env (-t upload to flash)
 ```
 
-- **Two gates.** *Commit* on your task's branch freely, without asking, once `tools/precommit.sh`
+- **Two gates.** *Commit* on your task's branch without asking, once `tools/precommit.sh`
   passes (a minute). *Land* on master with every platform passing (`tools/verify.sh`; with the
   local CI, `tools/ci.py`) and the user's OK. A new build or configuration goes in
   `.github/workflows/build.yml` and the verify scripts.
@@ -234,10 +233,10 @@ debian, a Windows VM, the Mac and ESP32 boards. Debian and the VM are shared (se
   `../sr_backbuffer_<task>`, its commits unsigned), then `EnterWorktree` with that path. Reading
   the main checkout is fine. "Bring master in" means `tools/land.py --sync`. A session drops
   work it doesn't land (`--drop`) or says it kept it.
-- **Land** finished work: commit it, run `tools/ci.py` and report what it printed, then show
-  the user `tools/land.py <task>` with a merge message. On their OK, `ExitWorktree`, then
-  `tools/land.py <task> -F FILE` in the main checkout (a signed merge: Touch ID). `--no-ci` only
-  when the user says so.
+- **Land** finished work: commit it, run `tools/ci.py` unless it changes only `*.md`, `docs/` or
+  `.claude/`, and report its output, then show the user `tools/land.py <task>` with a merge
+  message. On their OK, `ExitWorktree`, then `tools/land.py <task> -F FILE` in the main checkout
+  (signed: Touch ID). `--no-ci` only when the user says so.
 - **The isolation guard refuses** what it can't confine to the worktree: variables and `$(...)`
   (write paths out, `$CLAUDE_JOB_DIR` too), heredocs (`python3 -` too), multi-line `sed`,
   the word `hash` (grep `ha[s]h`), git in compound commands, `git -C` or `cd` out of it, `.git/`
