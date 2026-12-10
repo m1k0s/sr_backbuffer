@@ -131,8 +131,8 @@ over screens are the scene itself with the character idling and text over it.
   pieces, the obstacles, the reach windows, the speed, the score. A fixed tick and a seeded
   random number generator, so a run replays exactly from its seed and its presses.
 - `apps/ruin_dash/app.c`: the 3D front end: the camera, the meshes, the animator, sprites, HUD.
-- `apps/ruin_dash/meshes/`: a header for each theme's pieces; the character is shared, in
-  `apps/content/meshes/`.
+- `apps/ruin_dash/resources/ruin_dash.srpack`: the pieces, exported from Unity as an asset pack;
+  `make_pack_reference/` holds their headers, to check an export against.
 - An Xcode target, `platformio.ini` through `SR_APP=ruin_dash`, as the other apps.
 
 ## Settled while building
