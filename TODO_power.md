@@ -27,10 +27,9 @@ dark"), with a Plugable USBC-VAMETER3 USB-C meter in line with each board.
   phase's log line must end `power external, no battery`. The T-Displays read only a battery's
   voltage and log `unknown`; they have no battery attached. Their charger has nothing to
   charge, but its LED may flicker: that draw is constant and stays in the readings.
-- **Boards.** The Mac's three first (T-Display-S3-AMOLED-V1, Waveshare-S3-Touch-AMOLED-V1 and -V2)
-  with `tools/board.py`. Then debian's two (T-Display-S3-AMOLED-touch, T-Display-S3) with the meter
-  moved there and the same builds through `tools/ci.py --board <env>`. The T-Display-S3 is the
-  only LCD; the AMOLED-touch is a revision of the V1 and confirms it.
+- **Boards.** Power matters on a board that runs from its own battery in an enclosure: the
+  Waveshare-S3-Touch-AMOLED-V1 and -V2. The T-Displays are bare development boards: the
+  T-Display-S3-AMOLED-V1 was measured once for comparison, and debian's two are left out.
 
 ## The measurement build
 
@@ -56,7 +55,7 @@ the two passes mean something unsteady (charging, temperature): find it before g
 
 Drawing with real content is the test app (`tools/board.py <env> --flags -DIDLE_SECONDS=0`,
 its default scenes) and the 3D scene (`-DTEST_3D_SCENE=1`, both cores busy), each read for
-60 s at the default brightness.
+60 s at the default brightness, on a Waveshare board.
 
 For the before and after of the 80 MHz clock, `-DIDLE_CPU_MHZ=240` keeps the awake clock
 while dark (as before e8b4c84): read the dark phase in both builds on each board.
