@@ -449,7 +449,7 @@ sr_blit_pixmap branch 6 0 0
 sr_clear loop 2 0 0
 sr_draw_aa_line_clip branch 56 2 0
 sr_draw_aa_line_clip branch 89 14 0
-sr_draw_aa_line_clip branch 62 10 0
+sr_draw_aa_line_clip branch 60 7 0
 sr_draw_line_horizontal_noclip loop 2 0 0
 sr_draw_line_noclip loop 2 0 0
 sr_draw_line_noclip loop 2 0 0

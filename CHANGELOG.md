@@ -10,6 +10,9 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- Draw flags, given in the clip mask argument: `SR_DRAW_ANTIALIAS` antialiases a shape's edges,
+  taken by `sr_draw_line()` so far. `SR_ANTIALIAS 0` leaves antialiased drawing out of the
+  build, and the flag is then ignored.
 - Asset packs, `lib/sr_assets/`: textures, sprite sheets, sprites, materials, meshes and their
   clips in one file, read in place. `sr_assets_load` checks a pack and makes the library's own
   structs for it in one allocation; `sr_assets_get(assets, type, id)` finds one by the hash of
@@ -446,6 +449,7 @@ to the pixels drawn is listed under Changed.
 
 ### Removed
 
+- `sr_draw_aa_line()`: `sr_draw_line()` with `SR_DRAW_ANTIALIAS` draws the same pixels.
 - Key frames of a mesh's positions and normals (`sr_3d_mesh_t::frames_count`): an animated mesh
   has a skin, and its positions and normals are the mesh at rest. `test_3d_animation` goes with
   them; `test_3d_skinning` draws its column on bones.

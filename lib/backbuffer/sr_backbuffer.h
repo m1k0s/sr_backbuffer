@@ -39,6 +39,8 @@
  *  - What is drawn is clipped to the backbuffer's scissor (sr_scissor()).
  *  - The clip mask is normally SR_CLIP_CHECKED_NONE. To skip clipping tests for many calls
  *    inside one rect, test the rect once with sr_scissor_check_rect() and pass its mask.
+ *  - Draw flags go in the same argument: SR_DRAW_ANTIALIAS antialiases a shape's edges. Without
+ *    them nothing is spent on antialiasing, and SR_ANTIALIAS 0 leaves it out of the build.
  *  - The target is a pixmap. Bitmaps are only drawn from, by sr_draw_image() and as fonts.
  *  - A banded display's backbuffer records each call to draw it when the frame is presented.
  *    Whatever a call is given a pointer to must stay as it is until then (sr_display_create()).
@@ -204,6 +206,15 @@
  */
 #ifndef SR_DITHER
 #define SR_DITHER 1
+#endif
+
+/**
+ *  1 (the default) to build antialiased drawing, which draw calls given SR_DRAW_ANTIALIAS do. 0
+ *  leaves it out of the build: SR_DRAW_ANTIALIAS is then ignored and its shapes are drawn with
+ *  hard edges.
+ */
+#ifndef SR_ANTIALIAS
+#define SR_ANTIALIAS 1
 #endif
 
 /**
@@ -1141,6 +1152,14 @@ static inline uint8_t* sr_backbuffer_row(const sr_backbuffer_t* backbuffer, int3
 #define SR_CLIP_CHECKED_ALL     (SR_CLIP_CHECKED_LEFT | SR_CLIP_CHECKED_TOP | SR_CLIP_CHECKED_RIGHT | SR_CLIP_CHECKED_BOTTOM)
 
 /**
+ *  Draw flag, combined with the clip mask: antialias the shape's edges. Each pixel an edge
+ *  crosses is blended with the colour by how much of it the shape covers, in 32 steps. Shapes
+ *  without slanted or curved edges look the same with it. Only sr_draw_line() takes it so far;
+ *  other draw calls ignore it. Built only with SR_ANTIALIAS, and ignored without.
+ */
+#define SR_DRAW_ANTIALIAS       0x10
+
+/**
  *  Creates a bitmap, one bit per pixel, to draw from with sr_draw_image() or to use as a font.
  *  Nothing can draw into it. Its scissor is the whole bitmap.
  *  @param w                    the width in pixels.
@@ -1278,29 +1297,19 @@ void sr_clear(sr_backbuffer_t* backbuffer, sr_pixel_t color);
 void sr_draw_pixel(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, sr_pixel_t color);
 
 /**
- *  Draws a line one pixel wide, from (x0, y0) to (x1, y1), both ends included.
+ *  Draws a line one pixel wide, from (x0, y0) to (x1, y1), both ends included. With
+ *  SR_DRAW_ANTIALIAS, each pixel is blended with the colour by how much of it the line covers,
+ *  a pixel either side of the line can be blended too and the end points are drawn solid.
  *  @param backbuffer   the backbuffer.
- *  @param checked      the clip mask: SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect().
+ *  @param flags        the clip mask (SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect()),
+ *                      with SR_DRAW_ANTIALIAS to antialias the line.
  *  @param x0           the start's column.
  *  @param y0           the start's row.
  *  @param x1           the end's column.
  *  @param y1           the end's row.
  *  @param color        the colour.
  */
-void sr_draw_line(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, sr_pixel_t color);
-
-/**
- *  Draws an antialiased line from (x0, y0) to (x1, y1): each pixel is blended with the colour
- *  by how much of it the line covers, in 32 steps. The end points are drawn solid.
- *  @param backbuffer   the backbuffer.
- *  @param checked      the clip mask: SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect().
- *  @param x0           the start's column.
- *  @param y0           the start's row.
- *  @param x1           the end's column.
- *  @param y1           the end's row.
- *  @param color        the colour.
- */
-void sr_draw_aa_line(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, sr_pixel_t color);
+void sr_draw_line(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x0, int16_t y0, int16_t x1, int16_t y1, sr_pixel_t color);
 
 /**
  *  Draws a horizontal line, from column x0 to column x1, both included, in either order.
@@ -3288,7 +3297,6 @@ typedef enum
     sr_record_type_clear,
     sr_record_type_pixel,
     sr_record_type_line,
-    sr_record_type_aa_line,
     sr_record_type_line_horizontal,
     sr_record_type_line_vertical,
     sr_record_type_rect,
@@ -4622,6 +4630,7 @@ static SR_ALWAYS_INLINE sr_pixel_t sr_blend_coverage(uint32_t color, sr_pixel_t 
 #endif
 }
 
+#if SR_ANTIALIAS
 // Draw an antialiased line that is not horizontal, vertical or diagonal; with clip set,
 // only the part of it that is inside the scissor.
 static void sr_draw_aa_line_steps(sr_backbuffer_t* backbuffer, bool clip, int32_t x0, int32_t y0, int32_t x1, int32_t y1, sr_pixel_t color)
@@ -4663,7 +4672,7 @@ static void sr_draw_aa_line_steps(sr_backbuffer_t* backbuffer, bool clip, int32_
     {
         // The stepping stays on the line only while it is this short (see adjust above), so
         // it ends d_minor pixels along the minor axis; longer lines have their end points
-        // clipped instead (see sr_draw_aa_line).
+        // clipped instead (see sr_draw_aa_line_clip).
         assert(d_major < SR_FIXED_1);
 
         // Each step also blends a neighbour pixel one minor-axis step further on, so a
@@ -4777,10 +4786,21 @@ static void sr_draw_aa_line_steps(sr_backbuffer_t* backbuffer, bool clip, int32_
     }
 }
 
-// sr_draw_line, clipped and drawn (see sr_draw_pixel_clip).
+static void sr_draw_aa_line_clip(sr_backbuffer_t* backbuffer, uint16_t checked, int32_t x0, int32_t y0, int32_t x1, int32_t y1, sr_pixel_t color);
+#endif
+
+// sr_draw_line, clipped and drawn (see sr_draw_pixel_clip): antialiased with SR_DRAW_ANTIALIAS.
 static void sr_draw_line_clip(sr_backbuffer_t* backbuffer, uint16_t checked, int32_t x0, int32_t y0, int32_t x1, int32_t y1, sr_pixel_t color)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+
+#if SR_ANTIALIAS
+    if ((checked & SR_DRAW_ANTIALIAS) != 0)
+    {
+        sr_draw_aa_line_clip(backbuffer, checked, x0, y0, x1, y1, color);
+        return;
+    }
+#endif
 
     if ((checked & SR_CLIP_CHECKED_ALL) == SR_CLIP_CHECKED_ALL)
     {
@@ -4806,22 +4826,26 @@ static void sr_draw_line_clip(sr_backbuffer_t* backbuffer, uint16_t checked, int
     }
 }
 
-void sr_draw_line(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, sr_pixel_t color)
+void sr_draw_line(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x0, int16_t y0, int16_t x1, int16_t y1, sr_pixel_t color)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
 
     sr_backbuffer_drawing(backbuffer);
     if (sr_backbuffer_is_recording(backbuffer))
     {
+        // Antialiased lines can blend a pixel either side of the line.
+        const int32_t pad = (SR_ANTIALIAS && (flags & SR_DRAW_ANTIALIAS) != 0) ? 1 : 0;
         const int16_t v[4] = { x0, y0, x1, y1 };
-        sr_record_shape(backbuffer, sr_record_type_line, checked, x0, y0, x1, y1, color, 4, v);
+        sr_record_shape(backbuffer, sr_record_type_line, flags, (x0 < x1 ? x0 : x1) - pad, (y0 < y1 ? y0 : y1) - pad,
+                        (x0 < x1 ? x1 : x0) + pad, (y0 < y1 ? y1 : y0) + pad, color, 4, v);
         return;
     }
 
-    sr_draw_line_clip(backbuffer, checked, x0, y0, x1, y1, color);
+    sr_draw_line_clip(backbuffer, flags, x0, y0, x1, y1, color);
 }
 
-// sr_draw_aa_line, clipped and drawn (see sr_draw_pixel_clip).
+#if SR_ANTIALIAS
+// sr_draw_line with SR_DRAW_ANTIALIAS, clipped and drawn (see sr_draw_pixel_clip).
 static void sr_draw_aa_line_clip(sr_backbuffer_t* backbuffer, uint16_t checked, int32_t x0, int32_t y0, int32_t x1, int32_t y1, sr_pixel_t color)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
@@ -4832,7 +4856,7 @@ static void sr_draw_aa_line_clip(sr_backbuffer_t* backbuffer, uint16_t checked, 
     if (dx == 0 || dy == 0 || dx == dy)
     {
         // Horizontal, vertical and diagonal lines have no partially covered pixels.
-        sr_draw_line_clip(backbuffer, checked, x0, y0, x1, y1, color);
+        sr_draw_line_clip(backbuffer, (uint16_t)(checked & ~SR_DRAW_ANTIALIAS), x0, y0, x1, y1, color);
         return;
     }
 
@@ -4865,23 +4889,7 @@ static void sr_draw_aa_line_clip(sr_backbuffer_t* backbuffer, uint16_t checked, 
 
     sr_draw_aa_line_steps(backbuffer, clip, x0, y0, x1, y1, color);
 }
-
-void sr_draw_aa_line(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x0, int16_t y0, int16_t x1, int16_t y1, sr_pixel_t color)
-{
-    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
-
-    sr_backbuffer_drawing(backbuffer);
-    if (sr_backbuffer_is_recording(backbuffer))
-    {
-        // Antialiased lines draw a pixel either side of the line.
-        const int16_t v[4] = { x0, y0, x1, y1 };
-        sr_record_shape(backbuffer, sr_record_type_aa_line, checked, (x0 < x1 ? x0 : x1) - 1, (y0 < y1 ? y0 : y1) - 1,
-                        (x0 < x1 ? x1 : x0) + 1, (y0 < y1 ? y1 : y0) + 1, color, 4, v);
-        return;
-    }
-
-    sr_draw_aa_line_clip(backbuffer, checked, x0, y0, x1, y1, color);
-}
+#endif
 
 void sr_draw_rect(sr_backbuffer_t* backbuffer, uint16_t checked, int16_t x, int16_t y, int16_t w, int16_t h, sr_pixel_t color)
 {
@@ -7955,7 +7963,6 @@ static void sr_record_play(sr_backbuffer_t* target, const sr_recorder_t* recorde
         case sr_record_type_triangle: { SR_RECORD_SHAPE; sr_draw_triangle(target, checked, v[0], v[1], v[2], v[3], v[4], v[5], shape->color); break; }
         case sr_record_type_fill_triangle: { SR_RECORD_SHAPE; sr_fill_triangle(target, checked, v[0], v[1], v[2], v[3], v[4], v[5], shape->color); break; }
         case sr_record_type_curve: { SR_RECORD_SHAPE; sr_draw_curve(target, checked, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], shape->color); break; }
-        case sr_record_type_aa_line: { SR_RECORD_SHAPE; sr_draw_aa_line_clip(target, checked, v[0], v[1], v[2], v[3], shape->color); break; }
 #undef SR_RECORD_SHAPE
         case sr_record_type_fill_rect_multi_color:
         {
