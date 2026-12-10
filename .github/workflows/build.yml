@@ -122,6 +122,7 @@ jobs:
       - run: platforms\windows\build.bat ${{ matrix.examples }} alien_march_3d
         shell: cmd
       - run: platforms\windows\build.bat ${{ matrix.examples }} ruin_dash
+        shell: cmd
       - run: platforms\windows\build.bat ${{ matrix.examples }} power_test
         shell: cmd
       - run: platforms\windows\build.bat release demo -DREPORT_SNAPSHOT=1 -DREPORT_FPS=1 -DREPORT_MEMORY=1 -DREPORT_STACK=1
