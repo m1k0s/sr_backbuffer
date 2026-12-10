@@ -148,10 +148,11 @@ def parse(path):
     prompt = None       # [time, text, turns, cache read] of the prompt being answered
 
     def scan_ci(text):
-        # ci.py prints "pushed ... to wip/... (or board/...)", "run N: URL", a line per job and
-        # "== job: step" then the first error of each failed one. Its output can be read more
-        # than once (a background task's file), so each run counts once.
-        starts = [m for m in re.finditer(r'^run (\d+): \S+/actions/runs/\d+', text, re.M)]
+        # ci.py prints "pushed ... to wip/... (or board/...)", "run N on BRANCH: URL", a line per
+        # job and "== job: step" then the first error of each failed one. Its output can be read
+        # more than once (a background task's file), so each run counts once.
+        starts = [m for m in re.finditer(r'^run (\d+)(?: on \S+)?: \S+/actions/runs/\d+', text,
+                                         re.M)]
         for i, found in enumerate(starts):
             block = text[found.start():starts[i + 1].start() if i + 1 < len(starts) else None]
             before = text[max(0, found.start() - 400):found.start()]
@@ -163,9 +164,11 @@ def parse(path):
                 run[2] = one_line(error.group(1), 110)
             run[3] = run[3] or 'all passed' in block
         jobs = re.findall(r'^\s+(ok|FAILED)\s{2,}(.+)$', text, re.M)
-        if jobs and not starts:
+        ci_jobs = ('macos', 'linux', 'windows', 'coverage', 'board')
+        if jobs and not starts and any(job.startswith(ci_jobs) for _, job in jobs):
             # Output filtered through grep or tail, without its header: one run, keyed by its
-            # job lines (their timings differ from run to run).
+            # job lines (their timings differ from run to run). tools/precommit.sh prints job
+            # lines too, but only regression, desktop and esp32.
             board = all(job.startswith('board') for _, job in jobs)
             runs.setdefault('~' + str(hash(tuple(jobs))), ['board' if board else 'ci',
                             {one_line(j, 90) for s_, j in jobs if s_ == 'FAILED'}, '',
@@ -211,8 +214,9 @@ def parse(path):
             for block in content if isinstance(content, list) else []:
                 if block.get('type') == 'tool_use':
                     tool_input = block.get('input') or {}
+                    repeated = block['id'] in tools     # a record written again
                     tools[block['id']] = (block['name'], tool_input)
-                    if block['name'] == 'Bash':
+                    if block['name'] == 'Bash' and not repeated:
                         command = tool_input.get('command', '')
                         commands[' '.join(command.split())] += 1
                         if re.search(CI_BUILD, command):
