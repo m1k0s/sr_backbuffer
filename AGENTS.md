@@ -219,7 +219,9 @@ This repo merges the ESP32Backbuffer and SDLBackbuffer histories (cherry-picked 
 twice): `git log --follow` follows the moves into `platforms/`, and `--full-history` shows a
 shared file's SDL side.
 
-Commit subjects say what changed and often why (see `git log`). A change callers can see (the
+Commit subjects say what changed and often why (see `git log`). Commit and merge messages
+name no issue by number, in any form (`#12`, `issue 12`, `(issues 12, 34)`), though older ones
+do: the numbers change when the issues move to GitHub. `tools/land.py` refuses them. A change callers can see (the
 API, its behaviour or the pixels) adds a line under Unreleased in `CHANGELOG.md`. A fix found
 along the way is a commit of its own.
 
@@ -251,5 +253,4 @@ debian, a Windows VM, the Mac and ESP32 boards. Debian and the VM are shared (se
   nice-to-haves). Milestones (`-m`): 1.0, `post-1.0` for planned later work, none for optional.
 - An open issue's status is one exclusive label: `status/backlog`, `ready`, `in_progress` or
   `blocked` (say on what in a comment). Mark it `in_progress` when you start. Close it with a
-  comment naming the commit; one decided against gets `wontdo` and the reason. Don't write `#N`
-  in commit messages: the numbers change when the issues move to GitHub.
+  comment naming the commit; one decided against gets `wontdo` and the reason.
