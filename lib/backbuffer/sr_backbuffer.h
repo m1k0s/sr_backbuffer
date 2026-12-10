@@ -3436,9 +3436,26 @@ struct sr_recorder_t
     uint16_t band_count;
     uint16_t band_capacity;             // How many bands has room for (sr_display_resize keeps them).
     uint16_t band_rows;
+    uint8_t band_shift;                 // A row's band is (row * band_multiplier) >> band_shift
+    uint32_t band_multiplier;           // (sr_recorder_set_band_rows).
     bool overflowed;                    // Whether a call didn't fit.
     sr_allocator_t allocator;
 };
+
+// Sets the rows a band has, and the reciprocal that finds a row's band without dividing:
+// shift 15 + ceil(log2(band_rows)) and multiplier 2^shift / band_rows rounded up. The multiplier
+// overshoots by less than band_rows / 2^shift, which over a row below 2^15 adds less than
+// 1 / band_rows, so the quotient is exact for every row a scissor (int16_t) can reach, and the
+// product, under 2^15 * 2^16, stays in 32 bits.
+static void sr_recorder_set_band_rows(sr_recorder_t* recorder, uint16_t band_rows)
+{
+    assert(band_rows > 0);
+    const uint32_t log2_ceil = band_rows == 1 ? 0 : 32 - (uint32_t)SR_CLZ32((uint32_t)band_rows - 1);
+    const uint32_t shift = 15 + log2_ceil;
+    recorder->band_rows = band_rows;
+    recorder->band_shift = (uint8_t)shift;
+    recorder->band_multiplier = (((uint32_t)1 << shift) - 1) / band_rows + 1;
+}
 
 static inline int16_t sr_record_clamp16(int32_t value)
 {
@@ -3493,10 +3510,13 @@ static SR_NOINLINE bool sr_recorder_band_grow(sr_recorder_t* recorder, sr_record
 // with the given scissor, filing it under the bands its rows within the scissor cross:
 // returns where its arguments (size bytes) go, which stays valid until the next call is
 // recorded, or NULL if it draws nothing (it lies outside the scissor) or doesn't fit.
-static void* sr_record_call_scissor(
+// Inlined into sr_record_call, which reads the backbuffer's scissor itself, and
+// sr_record_call_scissor, which takes another: as one function its 12 arguments put 6 on
+// Xtensa's stack.
+static SR_ALWAYS_INLINE void* sr_record_call_in_scissor(
     sr_backbuffer_t* backbuffer, sr_record_type_t type, uint16_t checked,
     int32_t x0, int32_t y0, int32_t x1, int32_t y1, uint32_t size,
-    int16_t scissor_x0, int16_t scissor_y0, int16_t scissor_x1, int16_t scissor_y1)
+    int32_t scissor_x0, int32_t scissor_y0, int32_t scissor_x1, int32_t scissor_y1)
 {
     sr_recorder_t* recorder = backbuffer->display->recorder;
     assert(recorder != NULL);
@@ -3507,8 +3527,9 @@ static void* sr_record_call_scissor(
     const int32_t top = y0 < scissor_y0 ? scissor_y0 : y0;
     const int32_t bottom = y1 > scissor_y1 ? scissor_y1 : y1;
     assert(top >= 0 && bottom < backbuffer->height);
-    const uint32_t first = (uint32_t)top / recorder->band_rows;
-    const uint32_t last = (uint32_t)bottom / recorder->band_rows;
+    const uint32_t first = ((uint32_t)top * recorder->band_multiplier) >> recorder->band_shift;
+    const uint32_t last = ((uint32_t)bottom * recorder->band_multiplier) >> recorder->band_shift;
+    assert(first == (uint32_t)top / recorder->band_rows && last == (uint32_t)bottom / recorder->band_rows);
     assert(last < recorder->band_count);
 
     const uint32_t bytes = SR_RECORD_HEADER_SIZE + SR_RECORD_ALIGN(size);
@@ -3545,10 +3566,10 @@ static void* sr_record_call_scissor(
     call->checked = checked;
     call->y0 = sr_record_clamp16(y0);
     call->y1 = sr_record_clamp16(y1);
-    call->scissor_x0 = scissor_x0;
-    call->scissor_y0 = scissor_y0;
-    call->scissor_x1 = scissor_x1;
-    call->scissor_y1 = scissor_y1;
+    call->scissor_x0 = (int16_t)scissor_x0;
+    call->scissor_y0 = (int16_t)scissor_y0;
+    call->scissor_x1 = (int16_t)scissor_x1;
+    call->scissor_y1 = (int16_t)scissor_y1;
     for (uint32_t band = first; band <= last; ++band)
     {
         sr_recorder_band_t* b = &recorder->bands[band];
@@ -3558,11 +3579,21 @@ static void* sr_record_call_scissor(
     return (uint8_t*)call + SR_RECORD_HEADER_SIZE;
 }
 
-// sr_record_call_scissor with the backbuffer's scissor.
-static inline void* sr_record_call(sr_backbuffer_t* backbuffer, sr_record_type_t type, uint16_t checked, int32_t x0, int32_t y0, int32_t x1, int32_t y1, uint32_t size)
+// sr_record_call_in_scissor with the backbuffer's scissor.
+static void* sr_record_call(sr_backbuffer_t* backbuffer, sr_record_type_t type, uint16_t checked, int32_t x0, int32_t y0, int32_t x1, int32_t y1, uint32_t size)
 {
-    return sr_record_call_scissor(backbuffer, type, checked, x0, y0, x1, y1, size,
+    return sr_record_call_in_scissor(backbuffer, type, checked, x0, y0, x1, y1, size,
         backbuffer->scissor_x0, backbuffer->scissor_y0, backbuffer->scissor_x1, backbuffer->scissor_y1);
+}
+
+// sr_record_call_in_scissor with another scissor than the backbuffer's (a text's rect).
+static void* sr_record_call_scissor(
+    sr_backbuffer_t* backbuffer, sr_record_type_t type, uint16_t checked,
+    int32_t x0, int32_t y0, int32_t x1, int32_t y1, uint32_t size,
+    int32_t scissor_x0, int32_t scissor_y0, int32_t scissor_x1, int32_t scissor_y1)
+{
+    return sr_record_call_in_scissor(backbuffer, type, checked, x0, y0, x1, y1, size,
+        scissor_x0, scissor_y0, scissor_x1, scissor_y1);
 }
 
 // Records a call that takes count coordinates (in v) and a colour, and draws within the box
@@ -3940,7 +3971,7 @@ static sr_recorder_t* sr_recorder_create(uint16_t h, uint16_t band_rows, sr_allo
     recorder->bands = bands;
     recorder->band_count = band_count;
     recorder->band_capacity = band_count;
-    recorder->band_rows = band_rows;
+    sr_recorder_set_band_rows(recorder, band_rows);
     recorder->overflowed = false;
     recorder->allocator = allocator;
     return recorder;
@@ -8288,7 +8319,7 @@ bool sr_display_resize(sr_display_t* display, uint16_t width, uint16_t height)
             recorder->band_capacity = (uint16_t)band_capacity;
         }
         recorder->band_count = (uint16_t)band_count;
-        recorder->band_rows = rows;
+        sr_recorder_set_band_rows(recorder, rows);
         backbuffer->width = width;
         backbuffer->height = height;
         backbuffer->pitch = (uint16_t)(sizeof(sr_pixel_t) * width);
