@@ -74,7 +74,10 @@
 
 // The CPU's clock while the panel is dark, in MHz: the lowest that keeps the APB bus, and so
 // the USB Serial/JTAG port, the buttons' GPIO and the touch controller's I2C, at their rates.
+// 240, the awake clock, keeps it unchanged, to measure what the lower clock saves.
+#ifndef IDLE_CPU_MHZ
 #define IDLE_CPU_MHZ 80
+#endif
 
 // With the app's vsync, how many frames a second a board draws at most, from 1 to
 // PANEL_REFRESH_HZ: 30 halves the core's work at the panel's full rate. Where the panel's TE
