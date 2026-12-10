@@ -77,11 +77,11 @@ void test_edge_cases(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t co
         edge_turn(&x, &y, cx, cy, SR_FIXED_MUL(s, cosa) + SR_FIXED_MUL(c, sina), SR_FIXED_MUL(c, cosa) - SR_FIXED_MUL(s, sina));
         if (degrees % 60 == 5)
         {
-            sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, (int16_t)cx, (int16_t)cy, (int16_t)x, (int16_t)y, aa_color);
+            sr_draw_line(backbuffer, SR_DRAW_ANTIALIAS, (int16_t)cx, (int16_t)cy, (int16_t)x, (int16_t)y, aa_color);
         }
         else
         {
-            sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, (int16_t)x, (int16_t)y, (int16_t)cx, (int16_t)cy, aa_color);
+            sr_draw_line(backbuffer, SR_DRAW_ANTIALIAS, (int16_t)x, (int16_t)y, (int16_t)cx, (int16_t)cy, aa_color);
         }
     }
 

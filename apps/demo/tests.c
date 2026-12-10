@@ -288,7 +288,7 @@ void test_lines(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, s
     int32_t x1 = SR_FIXED_TO_INT32(v1[0]);
     int32_t y1 = SR_FIXED_TO_INT32(v1[1]);
 
-    sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, x0, y0, x1, y1, SR_PIXEL_RED);
+    sr_draw_line(backbuffer, SR_DRAW_ANTIALIAS, x0, y0, x1, y1, SR_PIXEL_RED);
 }
 
 void test_shapes(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy)
@@ -704,27 +704,27 @@ void test_aa_lines(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t oy)
         {
             int32_t ex = l + i * (r - l) / (size - 1);
             int32_t ey = t + i * (b - t) / (size - 1);
-            sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, cx, cy, ex, t, SR_PIXEL_WHITE);
-            sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, cx, cy, ex, b, SR_PIXEL_WHITE);
-            sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, cx, cy, l, ey, SR_PIXEL_WHITE);
-            sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, cx, cy, r, ey, SR_PIXEL_WHITE);
+            sr_draw_line(backbuffer, SR_DRAW_ANTIALIAS, cx, cy, ex, t, SR_PIXEL_WHITE);
+            sr_draw_line(backbuffer, SR_DRAW_ANTIALIAS, cx, cy, ex, b, SR_PIXEL_WHITE);
+            sr_draw_line(backbuffer, SR_DRAW_ANTIALIAS, cx, cy, l, ey, SR_PIXEL_WHITE);
+            sr_draw_line(backbuffer, SR_DRAW_ANTIALIAS, cx, cy, r, ey, SR_PIXEL_WHITE);
         }
 
         // Lines hugging each edge, drifting onto it.
-        sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, l, by0 + 2, r, t, SR_PIXEL_WHITE);
-        sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, l, by1 - 2, r, b, SR_PIXEL_WHITE);
-        sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, bx0 + 2, t, l, b, SR_PIXEL_WHITE);
-        sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, bx1 - 2, t, r, b, SR_PIXEL_WHITE);
+        sr_draw_line(backbuffer, SR_DRAW_ANTIALIAS, l, by0 + 2, r, t, SR_PIXEL_WHITE);
+        sr_draw_line(backbuffer, SR_DRAW_ANTIALIAS, l, by1 - 2, r, b, SR_PIXEL_WHITE);
+        sr_draw_line(backbuffer, SR_DRAW_ANTIALIAS, bx0 + 2, t, l, b, SR_PIXEL_WHITE);
+        sr_draw_line(backbuffer, SR_DRAW_ANTIALIAS, bx1 - 2, t, r, b, SR_PIXEL_WHITE);
 
         // Exact-slope lines (32 long, rising 16, 8 or 4) ending on each edge: the
         // error term lands exactly on 0 at the endpoint.
         for (int32_t k = 16; k >= 4; k >>= 1)
         {
             int32_t o = 2 + (16 - k);
-            sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, bx0 + o, t + k, bx0 + o + 32, t, SR_PIXEL_WHITE);
-            sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, bx0 + o, b - k, bx0 + o + 32, b, SR_PIXEL_WHITE);
-            sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, l + k, by0 + o, l, by0 + o + 32, SR_PIXEL_WHITE);
-            sr_draw_aa_line(backbuffer, SR_CLIP_CHECKED_NONE, r - k, by0 + o, r, by0 + o + 32, SR_PIXEL_WHITE);
+            sr_draw_line(backbuffer, SR_DRAW_ANTIALIAS, bx0 + o, t + k, bx0 + o + 32, t, SR_PIXEL_WHITE);
+            sr_draw_line(backbuffer, SR_DRAW_ANTIALIAS, bx0 + o, b - k, bx0 + o + 32, b, SR_PIXEL_WHITE);
+            sr_draw_line(backbuffer, SR_DRAW_ANTIALIAS, l + k, by0 + o, l, by0 + o + 32, SR_PIXEL_WHITE);
+            sr_draw_line(backbuffer, SR_DRAW_ANTIALIAS, r - k, by0 + o, r, by0 + o + 32, SR_PIXEL_WHITE);
         }
 
         // Read the guard frame back (where it lies inside the caller's scissor).
