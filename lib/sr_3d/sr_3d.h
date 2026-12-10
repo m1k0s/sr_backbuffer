@@ -6498,6 +6498,33 @@ static inline sr_fixed_t sr_3d_scale_for_normals(sr_fixed_t v)
     return (sr_fixed_t)(((int64_t)v * SR_FIXED_1 * 2 + (v < 0 ? -127 : 127)) / 254);
 }
 
+// The fraction bits stored positions are transformed with: the 15 of a range of 1. The 64-bit
+// sums are shifted by this constant, as the Xtensa's GCC calls a library function for a 64-bit
+// shift by a variable (3 a position made a scene of small meshes' prepare 20% slower).
+#define SR_3D_POSITION_SHIFT 15
+
+// Whether sr_3d_transform_positions_blended can sum a mesh's rows in 32 bits, with the same
+// result as in 64: true when each row of m has |m0| + |m1| + |m2| at most about 16 (in units,
+// about 5 an entry) for a range of 1 or less, half that for each doubling above it, as a stored
+// coordinate brought to SR_3D_POSITION_SHIFT fraction bits is at most 2^15 * positions_up. m is
+// the modelview, or for a skin each entry's largest magnitude over its bones
+// (sr_3d_pose_bones), which bounds a blend of any two, as that lies between them. Not inlined:
+// sr_3d_begin is, into each of its callers, and this runs once a mesh.
+static SR_NOINLINE bool sr_3d_positions_narrow(const sr_fixed_t (*m)[3], int32_t positions_up)
+{
+    // A row's sum of products, plus the rounding, must stay under 2^31.
+    const uint32_t round = 1u << (SR_3D_POSITION_SHIFT - 1);
+    const uint32_t coordinate = (1u << SR_3D_POSITION_SHIFT) * (uint32_t)positions_up;
+    const uint32_t limit = (0x7fffffffu - round) / coordinate;
+    for (int32_t row = 0; row < 3; ++row)
+    {
+        // Each magnitude is at most 2^31 and the limit under 2^31: sum in 64 bits, once a mesh.
+        const uint64_t sum = (uint64_t)sr_3d_magnitude(m[row][0]) + sr_3d_magnitude(m[row][1]) + sr_3d_magnitude(m[row][2]);
+        if (sum > limit) { return false; }
+    }
+    return true;
+}
+
 // A skin's bones in the pose, into bones in the scratch: each bone's transform from the mesh at
 // rest, then the modelview, with the positions' centre in the translation as for an unskinned
 // mesh. Its normals turn by the bone's rotation, into model space where the light was taken, or
@@ -6512,6 +6539,9 @@ static SR_NOINLINE void sr_3d_pose_bones(sr_3d_geometry_t* geometry, const sr_3d
 {
     const sr_fixed_t* L = geometry->light_direction;
     const sr_fixed_t* H = geometry->light_half;
+    // Each entry's largest magnitude over the bones, for sr_3d_positions_narrow. The most
+    // negative entry's, 2^31, is kept as that, which it reads back as 2^31.
+    uint32_t largest[3][3] = { { 0, 0, 0 }, { 0, 0, 0 }, { 0, 0, 0 } };
     for (uint32_t b = 0; b < geometry->skin->bones_count; ++b)
     {
         // The normals turn by the rotation alone: the scale is uniform.
@@ -6528,6 +6558,8 @@ static SR_NOINLINE void sr_3d_pose_bones(sr_3d_geometry_t* geometry, const sr_3d
             for (int32_t column = 0; column < 3; ++column)
             {
                 bone->m[row][column] = posed.m[row][column];
+                const uint32_t magnitude = sr_3d_magnitude(posed.m[row][column]);
+                if (magnitude > largest[row][column]) { largest[row][column] = magnitude; }
                 if (!light_bones) { bone->n[row][column] = geometry->transform_normals ? sr_3d_transform_row(geometry->normal_matrix[row], r[0][column], r[1][column], r[2][column]) : r[row][column]; }
             }
         }
@@ -6551,6 +6583,12 @@ static SR_NOINLINE void sr_3d_pose_bones(sr_3d_geometry_t* geometry, const sr_3d
         }
     }
     geometry->bones = bones;
+    const sr_fixed_t bound[3][3] = {
+        { (sr_fixed_t)largest[0][0], (sr_fixed_t)largest[0][1], (sr_fixed_t)largest[0][2] },
+        { (sr_fixed_t)largest[1][0], (sr_fixed_t)largest[1][1], (sr_fixed_t)largest[1][2] },
+        { (sr_fixed_t)largest[2][0], (sr_fixed_t)largest[2][1], (sr_fixed_t)largest[2][2] },
+    };
+    geometry->positions_narrow = sr_3d_positions_narrow(bound, geometry->positions_up);
     for (int32_t i = 0; i < 2 && light_bones; ++i)
     {
         geometry->bone_lighting[i].vertices = geometry->skin->vertices;
@@ -6558,48 +6596,6 @@ static SR_NOINLINE void sr_3d_pose_bones(sr_3d_geometry_t* geometry, const sr_3d
         geometry->bone_lighting[i].rigid_count = geometry->skin->rigid_count;
         geometry->bone_lighting[i].reversed = i == 1;
     }
-}
-
-// The fraction bits stored positions are transformed with: the 15 of a range of 1. The 64-bit
-// sums are shifted by this constant, as the Xtensa's GCC calls a library function for a 64-bit
-// shift by a variable (3 a position made a scene of small meshes' prepare 20% slower).
-#define SR_3D_POSITION_SHIFT 15
-
-// Whether sr_3d_transform_positions_blended can sum a mesh's rows in 32 bits, with the same
-// result as in 64: true when each row of the matrices its positions go through, the modelview
-// or each bone, has |m0| + |m1| + |m2| at most about 16 (in units, about 5 an entry) for a range
-// of 1 or less, half that for each doubling above it. A stored coordinate brought to
-// SR_3D_POSITION_SHIFT fraction bits is at most 2^15 * positions_up. The bound takes each
-// entry's largest magnitude over the bones, so it holds for a blend of any two, which lies
-// between them. Not inlined: sr_3d_begin is, into each of its callers, and this runs once a
-// mesh.
-static SR_NOINLINE bool sr_3d_positions_narrow(const sr_3d_geometry_t* geometry)
-{
-    uint32_t largest[3][3] = { { 0, 0, 0 }, { 0, 0, 0 }, { 0, 0, 0 } };
-    const uint32_t matrices = geometry->bones != NULL ? geometry->skin->bones_count : 1;
-    for (uint32_t b = 0; b < matrices; ++b)
-    {
-        const sr_fixed_t (*m)[3] = geometry->bones != NULL ? geometry->bones[b].m : geometry->modelview.m;
-        for (int32_t row = 0; row < 3; ++row)
-        {
-            for (int32_t column = 0; column < 3; ++column)
-            {
-                const uint32_t magnitude = m[row][column] < 0 ? 0u - (uint32_t)m[row][column] : (uint32_t)m[row][column];
-                if (magnitude > largest[row][column]) { largest[row][column] = magnitude; }
-            }
-        }
-    }
-    // A row's sum of products, plus the rounding, must stay under 2^31.
-    const uint32_t round = 1u << (SR_3D_POSITION_SHIFT - 1);
-    const uint32_t coordinate = (1u << SR_3D_POSITION_SHIFT) * (uint32_t)geometry->positions_up;
-    const uint32_t limit = (0x7fffffffu - round) / coordinate;
-    for (int32_t row = 0; row < 3; ++row)
-    {
-        // Each magnitude is under 2^32 and the limit under 2^31: sum in 64 bits, once a mesh.
-        const uint64_t sum = (uint64_t)largest[row][0] + largest[row][1] + largest[row][2];
-        if (sum > limit) { return false; }
-    }
-    return true;
 }
 
 // Starts a mesh's geometry: its modelview transform, the light as its normals will be lit and
@@ -6772,7 +6768,7 @@ static SR_ALWAYS_INLINE bool sr_3d_begin(sr_3d_geometry_t* geometry, const sr_3d
             geometry->light_half[i] = sr_3d_scale_for_normals(geometry->light_half[i]);
         }
     }
-    geometry->positions_narrow = sr_3d_positions_narrow(geometry);
+    if (skin == NULL) { geometry->positions_narrow = sr_3d_positions_narrow(geometry->modelview.m, geometry->positions_up); }
     return true;
 }
 
