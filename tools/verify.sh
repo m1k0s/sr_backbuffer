@@ -3,9 +3,9 @@
 # Windows VM: the gate before tools/land.py when the local CI is down. At the same time, with a
 # line for each step as it ends:
 #
-#   tools/verify.sh            this machine: the regression tests (every configuration), the
-#                              test app in debug and release and the other apps in release
-#                              (Xcode on macOS, build.sh on Linux),
+#   tools/verify.sh            this machine: arduino.sh, the regression tests (every
+#                              configuration), the test app in debug and release and the other
+#                              apps in release (Xcode on macOS, build.sh on Linux),
 #                              every ESP32 env, codegen.py and the hello apps on one env
 #                              (when PlatformIO is installed)
 #   tools/verify.sh --remote   and Linux on debian, and Windows (clang-cl and cl) in its VM
@@ -115,7 +115,8 @@ if $remote; then
     ssh -o BatchMode=yes -J "$linux" "$windows" "robocopy Z:\\verify\\$checkout C:\\verify\\$checkout /MIR /XD build .pio /NFL /NDL /NJH /NJS /NP; if (\$LASTEXITCODE -ge 8) { exit 1 } else { exit 0 }" > /dev/null
 fi
 
-steps="regression app"
+steps="arduino regression app"
+step arduino tools/check/arduino.sh
 step regression tools/check/regression.sh
 step app app
 if [ -n "$pio" ]; then

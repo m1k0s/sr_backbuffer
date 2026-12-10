@@ -1,5 +1,16 @@
-#include <Arduino.h>
+#include <assert.h>
+#include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <driver/gpio.h>
+#include <driver/usb_serial_jtag.h>
+#include <esp_attr.h>
+#include <esp_heap_caps.h>
+#include <esp_timer.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+#include <freertos/task.h>
+#include <soc/rtc.h>
 #include "lcd_display.h"
 #include "lcd.h"
 #include "app.h"
@@ -16,8 +27,9 @@
 #include "power.h"
 #endif
 
-/* Arduino entry points and ESP32 platform layer for an app (app.h; apps/demo/app.c is the test
- * app). The display is the board's panel (lcd_display_create), which takes only the app's
+/* The ESP32 platform layer for an app (app.h; apps/demo/app.c is the test app), on ESP-IDF's
+ * APIs alone: esp32_start starts it and esp32_frame runs a frame, called by Arduino's setup and
+ * loop under PlatformIO's Arduino framework, or by app_main on plain ESP-IDF. The display is the board's panel (lcd_display_create), which takes only the app's
  * rotation, whether it turns and its allocator from its configuration. With the app's vsync, each
  * frame waits for its time, VSYNC_FPS a second (refresh_wait). Input is the board's
  * buttons and, with a TOUCH_* driver (lib/touch), its touch screen; with an IMU_* driver
@@ -95,16 +107,28 @@
 // With the app's vsync, how long the loop waits for a frame's refresh before drawing anyway,
 // in milliseconds, should TE stop (two frames' time): it then says so once on the serial port.
 #define REFRESH_TIMEOUT_MS (2000 / VSYNC_FPS)
-#include <esp_heap_caps.h>
+
+// The USB Serial/JTAG port's buffers, in bytes: what platform_log can hold while the host is
+// slower to read than the app writes, and the host's commands (poll_commands).
+#define SERIAL_TX_BUFFER 1024
+#define SERIAL_RX_BUFFER 256
+
+// The stack of the task esp32_start and esp32_frame run on, in bytes: Arduino's loop task, or
+// plain ESP-IDF's main task.
+#if defined(ARDUINO)
+#define LOOP_STACK_SIZE CONFIG_ARDUINO_LOOP_STACK_SIZE
+#else
+#define LOOP_STACK_SIZE CONFIG_ESP_MAIN_TASK_STACK_SIZE
+#endif
 
 uint32_t platform_millis(void)
 {
-    return millis();
+    return (uint32_t)(esp_timer_get_time() / 1000);
 }
 
 uint32_t platform_micros(void)
 {
-    return micros();
+    return (uint32_t)esp_timer_get_time();
 }
 
 uint64_t platform_micros64(void)
@@ -112,16 +136,61 @@ uint64_t platform_micros64(void)
     return (uint64_t)esp_timer_get_time();
 }
 
+// Whether the USB Serial/JTAG driver is installed (serial_start).
+static bool serial_ready = false;
+
+// Installs the USB Serial/JTAG port's driver, for platform_log and the host's commands.
+static void serial_start(void)
+{
+    usb_serial_jtag_driver_config_t config = {};
+    config.tx_buffer_size = SERIAL_TX_BUFFER;
+    config.rx_buffer_size = SERIAL_RX_BUFFER;
+    serial_ready = usb_serial_jtag_driver_install(&config) == ESP_OK;
+}
+
+// Writes length bytes of text to the USB Serial/JTAG port, waiting up to wait for room, all or
+// none: false if they weren't written. Without the wait, nothing stalls while no host reads.
+static bool serial_write(const char* text, uint32_t length, TickType_t wait)
+{
+    if (!serial_ready || length == 0) { return serial_ready; }
+    return usb_serial_jtag_write_bytes(text, length, wait) == (int)length;
+}
+
+// Dropped rather than waited for when the port's buffer is full: a host that isn't reading
+// would stall every line.
 void platform_log(const char* text)
 {
-    Serial.print(text);
+    serial_write(text, (uint32_t)strlen(text), 0);
+}
+
+// Makes a pin an input, pulled up or not, interrupting at edge (GPIO_INTR_DISABLE for none):
+// false if it can't.
+static bool pin_input(int32_t pin, bool pull_up, gpio_int_type_t edge)
+{
+    gpio_config_t config = {};
+    config.pin_bit_mask = 1ull << pin;
+    config.mode = GPIO_MODE_INPUT;
+    config.pull_up_en = pull_up ? GPIO_PULLUP_ENABLE : GPIO_PULLUP_DISABLE;
+    config.intr_type = edge;
+    return gpio_config(&config) == ESP_OK;
+}
+
+// Calls handler at edge on pin, an input pulled up or not, from the GPIO driver's interrupt
+// service: false if it can't.
+static bool pin_interrupt(int32_t pin, bool pull_up, gpio_int_type_t edge, gpio_isr_t handler)
+{
+    if (!pin_input(pin, pull_up, edge)) { return false; }
+    // The service is installed once, by the first pin: later installs fail harmlessly.
+    const esp_err_t installed = gpio_install_isr_service(0);
+    if (installed != ESP_OK && installed != ESP_ERR_INVALID_STATE) { return false; }
+    return gpio_isr_handler_add((gpio_num_t)pin, handler, NULL) == ESP_OK;
 }
 
 // The worker's stack, in bytes.
 static const uint32_t pool_stack_size = 8192;
 
 // The worker platform_run_parallel runs jobs on besides the calling thread: a task on the
-// other core, started in setup right after the display (pool_start), so that its stack comes
+// other core, started in esp32_start right after the display (pool_start), so that its stack comes
 // out of internal RAM after the display's pixels have, and before anything else can take what is
 // left: allocations of up to 4 KB go to internal RAM (CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL),
 // the library's small blocks among them, and once a test had made them first, there was no
@@ -191,8 +260,8 @@ void platform_run_parallel(sr_job_t job, void* data, uint32_t count)
     if (woken) { xSemaphoreTake(pool.done, portMAX_DELAY); }
 }
 
-// The app's thread, the task setup and loop run on (setup), for platform_stack: asking for the
-// running task's mark would give the worker's on a job.
+// The app's thread, the task esp32_start and esp32_frame run on (esp32_start), for
+// platform_stack: asking for the running task's mark would give the worker's on a job.
 static TaskHandle_t loop_task = NULL;
 
 bool platform_stack(uint32_t thread, platform_stack_t* stack)
@@ -202,7 +271,7 @@ bool platform_stack(uint32_t thread, platform_stack_t* stack)
     const TaskHandle_t task = thread == 0 ? loop_task : pool.worker;
     if (task == NULL) { return false; }
     // A task's high-water mark is the least of its stack it has had left, in bytes on ESP-IDF.
-    stack->size = thread == 0 ? (uint32_t)getArduinoLoopTaskStackSize() : pool_stack_size;
+    stack->size = thread == 0 ? (uint32_t)LOOP_STACK_SIZE : pool_stack_size;
     stack->used = stack->size - (uint32_t)uxTaskGetStackHighWaterMark(task);
     return true;
 }
@@ -221,7 +290,7 @@ bool platform_memory(platform_memory_t* memory)
     return true;
 }
 
-// The panel's display (setup), for platform_screen.
+// The panel's display (esp32_start), for platform_screen.
 static sr_display_t* panel_display = NULL;
 
 #if IDLE_SECONDS > 0
@@ -239,7 +308,7 @@ static bool brightness_changed = false;
 static void input_event(const app_event_t* event)
 {
 #if IDLE_SECONDS > 0
-    idle_input_ms = millis();
+    idle_input_ms = platform_millis();
 #endif
     app_event(event);
 }
@@ -379,8 +448,9 @@ typedef struct
 } touch_finger_t;
 static touch_finger_t touch_fingers[TOUCH_MAX_POINTS];  // by the controller's number for the finger
 
-static void IRAM_ATTR touch_isr(void)
+static void IRAM_ATTR touch_isr(void* argument)
 {
+    SR_UNUSED(argument);
     touch_interrupt = true;
 }
 
@@ -392,8 +462,11 @@ static void touch_setup(void)
         platform_log("touch: the controller didn't answer\n");
         return;
     }
-    pinMode(TOUCH_IRQ, INPUT_PULLUP);
-    attachInterrupt(digitalPinToInterrupt(TOUCH_IRQ), &touch_isr, FALLING);
+    if (!pin_interrupt(TOUCH_IRQ, true, GPIO_INTR_NEGEDGE, &touch_isr))
+    {
+        // Read only while something is down, which nothing then is.
+        platform_log("touch: no interrupt from the controller, so no touches\n");
+    }
 }
 
 // A point in the controller's coordinates (the backbuffer's at TOUCH_ROTATION) in the
@@ -522,7 +595,7 @@ static void poll_touch(void)
 #endif
 
 #if HAS_IMU
-// The motion sensor, read in platform_motion: started in setup if the app asks for a rate.
+// The motion sensor, read in platform_motion: started in esp32_start if the app asks for a rate.
 static bool imu_ready = false;
 static platform_motion_t imu_last;     // the last readings, which a call with no new samples gives again
 
@@ -688,9 +761,9 @@ bool platform_power(platform_power_t* power)
 {
     assert(power != NULL);
     if (!power_ready) { return false; }
-    if (!power_read_once || millis() - power_read_ms >= POWER_READ_MS)
+    if (!power_read_once || platform_millis() - power_read_ms >= POWER_READ_MS)
     {
-        power_read_ms = millis();
+        power_read_ms = platform_millis();
         power_read_once = power_read(&power_last) || power_read_once;
     }
     if (!power_read_once) { return false; }
@@ -716,7 +789,7 @@ bool platform_power(platform_power_t* power)
 #endif
 
 #if REPORT_MEMORY
-// Internal DMA capable RAM before the display took any, and after it (setup).
+// Internal DMA capable RAM before the display took any, and after it (esp32_start).
 static size_t memory_before_display_free = 0;
 static size_t memory_before_display_largest = 0;
 static size_t memory_after_display_free = 0;
@@ -727,8 +800,8 @@ static size_t memory_after_display_largest = 0;
 static void report_memory(void)
 {
     static uint32_t last = 0;
-    if (last != 0 && millis() - last < 2000) { return; }
-    last = millis();
+    if (last != 0 && platform_millis() - last < 2000) { return; }
+    last = platform_millis();
     const uint32_t caps = MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL;
     char line[160];
     snprintf(line, sizeof(line), "memory: internal DMA before display free %u largest %u, after free %u largest %u, now free %u largest %u\n",
@@ -780,7 +853,7 @@ static struct
 static void snapshot_write(const char* text, uint32_t length)
 {
     if (snapshot.failed) { return; }
-    snapshot.failed = Serial.write((const uint8_t*)text, length) != length;
+    snapshot.failed = !serial_write(text, length, pdMS_TO_TICKS(snapshot_timeout_ms));
 }
 
 static void snapshot_digits(uint32_t group, uint32_t count)
@@ -848,7 +921,6 @@ static void snapshot_send(sr_display_t* display, const sr_pixel_t* pixels, int32
         snapshot.group = 0;
         snapshot.group_bytes = 0;
         snapshot.line_length = 0;
-        Serial.setTxTimeoutMs(snapshot_timeout_ms);
         char line[64];
         const int length = snprintf(line, sizeof(line), "\n@@snap begin %u %u %s\n", (unsigned)backbuffer->width, (unsigned)backbuffer->height, format);
         snapshot_write(line, (uint32_t)length);
@@ -870,8 +942,6 @@ static void snapshot_send(sr_display_t* display, const sr_pixel_t* pixels, int32
     const int length = snprintf(line, sizeof(line), "@@snap end %u %08x\n", (unsigned)snapshot.bytes, (unsigned)~snapshot.crc);
     snapshot_write(line, (uint32_t)length);
     snapshot.sending = false;
-    // As setup leaves it (see there).
-    Serial.setTxTimeoutMs(0);
 }
 
 // Commands from the host, a line at a time on the USB serial port: "snap" sends the next frame
@@ -880,10 +950,9 @@ static void poll_commands(void)
 {
     static char line[32];
     static uint32_t length = 0;
-    while (Serial.available() > 0)
+    uint8_t c;
+    while (serial_ready && usb_serial_jtag_read_bytes(&c, 1, 0) == 1)
     {
-        const int c = Serial.read();
-        if (c < 0) { break; }
         if (c != '\n' && c != '\r')
         {
             // A line too long for any command is let through, cut, to be ignored.
@@ -909,8 +978,9 @@ static void poll_commands(void)
 // the next at once, as the desktops do, rather than waiting for another.
 static SemaphoreHandle_t refresh_semaphore = NULL;
 
-static void IRAM_ATTR refresh_interrupt(void)
+static void IRAM_ATTR refresh_interrupt(void* argument)
 {
+    SR_UNUSED(argument);
     // Every PANEL_REFRESH_HZ / VSYNC_FPS'th refresh.
     static uint32_t refreshes = 0;
     if (++refreshes < PANEL_REFRESH_HZ / VSYNC_FPS) { return; }
@@ -936,10 +1006,8 @@ static void refresh_start(void)
         return;
     }
     const int32_t te_pin = lcd_te_pin();
-    if (te_pin >= 0)
+    if (te_pin >= 0 && pin_interrupt(te_pin, false, GPIO_INTR_POSEDGE, &refresh_interrupt))
     {
-        pinMode((uint8_t)te_pin, INPUT);
-        attachInterrupt((uint8_t)te_pin, &refresh_interrupt, RISING);
         return;
     }
     esp_timer_create_args_t timer_args = {};
@@ -969,19 +1037,15 @@ static void refresh_wait(void)
     }
 }
 
-void setup()
+static void esp32_start(void)
 {
     loop_task = xTaskGetCurrentTaskHandle();
-    if (PIN_BUTTON_1 >= 0) { pinMode(PIN_BUTTON_1, INPUT_PULLUP); }
-    if (PIN_BUTTON_2 >= 0) { pinMode(PIN_BUTTON_2, INPUT_PULLUP); }
+    if (PIN_BUTTON_1 >= 0) { pin_input(PIN_BUTTON_1, true, GPIO_INTR_DISABLE); }
+    if (PIN_BUTTON_2 >= 0) { pin_input(PIN_BUTTON_2, true, GPIO_INTR_DISABLE); }
 
-    // For platform_log (the USB serial port). Add a delay to catch the first lines.
-    Serial.begin(115200);
-    // Drop what doesn't fit rather than wait for a host that isn't reading: the USB port
-    // waits 100 ms a try, up to 20 tries a write, which stalled every frame of a touch (the
-    // core logs each I2C read at the verbose level).
-    Serial.setTxTimeoutMs(0);
-    // delay(3000);
+    // For platform_log. Add a delay to catch the first lines.
+    serial_start();
+    // vTaskDelay(pdMS_TO_TICKS(3000));
 
     app_config_t config;
     config.title = "";
@@ -1046,7 +1110,7 @@ static void poll_buttons(void)
     for (uint32_t i = 0; i < sizeof(button_pins); ++i)
     {
         if (button_pins[i] < 0) { continue; }
-        const bool now = digitalRead(button_pins[i]) == LOW;
+        const bool now = gpio_get_level((gpio_num_t)button_pins[i]) == 0;
         if (now != button_down[i])
         {
             button_down[i] = now;
@@ -1072,6 +1136,26 @@ static idle_state_t idle_state = idle_awake;
 // The CPU's clock while awake, in MHz, which waking sets back.
 static uint32_t idle_awake_cpu_mhz = 0;
 
+// The CPU's clock, in MHz.
+static uint32_t cpu_mhz(void)
+{
+    rtc_cpu_freq_config_t config;
+    rtc_clk_cpu_freq_get_config(&config);
+    return config.freq_mhz;
+}
+
+// Sets the CPU's clock to mhz (80, 160 or 240 on the S3), as ESP-IDF's power management would,
+// which these builds leave out (CONFIG_PM_ENABLE), and as the Arduino core did: false if it
+// can't. The APB clock stays at 80 MHz, so the peripherals keep their rates, and FreeRTOS's
+// tick and esp_timer count the S3's systimer, which the CPU's clock doesn't drive.
+static bool cpu_set_mhz(uint32_t mhz)
+{
+    rtc_cpu_freq_config_t config;
+    if (!rtc_clk_cpu_freq_mhz_to_config(mhz, &config)) { return false; }
+    rtc_clk_cpu_freq_set_config_fast(&config);
+    return true;
+}
+
 // Whether the app was last told a button, a finger or the touch key is down.
 static bool idle_input_down(void)
 {
@@ -1092,7 +1176,7 @@ static const char* idle_input_pressed(void)
     static const char* const button_names[] = { "button 1", "button 2" };
     for (uint32_t i = 0; i < sizeof(button_pins); ++i)
     {
-        if (button_pins[i] >= 0 && digitalRead(button_pins[i]) == LOW) { return button_names[i]; }
+        if (button_pins[i] >= 0 && gpio_get_level((gpio_num_t)button_pins[i]) == 0) { return button_names[i]; }
     }
 #if HAS_TOUCH
     // Read while it interrupts and while anything is held: a controller needn't interrupt when
@@ -1123,18 +1207,18 @@ static void idle_check(void)
 {
     if (idle_kept_on || idle_input_down())
     {
-        idle_input_ms = millis();
+        idle_input_ms = platform_millis();
         return;
     }
-    if (millis() - idle_input_ms < (uint32_t)IDLE_SECONDS * 1000u) { return; }
+    if (platform_millis() - idle_input_ms < (uint32_t)IDLE_SECONDS * 1000u) { return; }
     app_event_t event;
     event.type = APP_EVENT_SUSPENDED;
     app_event(&event);
     lcd_display_set_power(panel_display, false);
     idle_state = idle_dark;
     // After the panel's last transfer; waking sets it back before the panel's first.
-    idle_awake_cpu_mhz = getCpuFrequencyMhz();
-    const bool lowered = setCpuFrequencyMhz(IDLE_CPU_MHZ);
+    idle_awake_cpu_mhz = cpu_mhz();
+    const bool lowered = cpu_set_mhz(IDLE_CPU_MHZ);
     char line[96];
     snprintf(line, sizeof(line), "idle: the panel is off until a button or the screen is pressed, the CPU at %u MHz\n", (unsigned)(lowered ? IDLE_CPU_MHZ : idle_awake_cpu_mhz));
     platform_log(line);
@@ -1149,7 +1233,7 @@ static bool idle_wake(void)
     if (idle_state == idle_dark)
     {
         if (pressed == NULL) { return false; }
-        setCpuFrequencyMhz(idle_awake_cpu_mhz);
+        cpu_set_mhz(idle_awake_cpu_mhz);
         lcd_display_set_power(panel_display, true);
         idle_state = idle_waking;
         char line[64];
@@ -1163,7 +1247,7 @@ static bool idle_wake(void)
     {
         platform_log("idle: let go\n");
         idle_state = idle_awake;
-        idle_input_ms = millis();
+        idle_input_ms = platform_millis();
     }
     return true;
 }
@@ -1174,8 +1258,8 @@ static bool idle_wake(void)
 static void report_stack(void)
 {
     static uint32_t last = 0;
-    if (last != 0 && millis() - last < 2000) { return; }
-    last = millis();
+    if (last != 0 && platform_millis() - last < 2000) { return; }
+    last = platform_millis();
     platform_stack_t loop_stack;
     if (!platform_stack(0, &loop_stack)) { return; }
     char line[96];
@@ -1212,7 +1296,7 @@ static void report_fps(void)
 }
 #endif
 
-void loop()
+static void esp32_frame(void)
 {
 #if IDLE_SECONDS > 0
     if (idle_state != idle_awake && !idle_wake())
@@ -1256,3 +1340,28 @@ void loop()
     if (idle_state == idle_awake) { idle_check(); }
 #endif
 }
+
+#if defined(ARDUINO)
+// Arduino's entry points, under PlatformIO's Arduino framework, whose app_main starts the loop
+// task (on core 1, with LOOP_STACK_SIZE) that calls them.
+void setup()
+{
+    esp32_start();
+}
+
+void loop()
+{
+    esp32_frame();
+}
+#else
+// Plain ESP-IDF's entry point, on its main task: its stack (CONFIG_ESP_MAIN_TASK_STACK_SIZE)
+// wants to be as big as Arduino's loop task's (CONFIG_ARDUINO_LOOP_STACK_SIZE).
+extern "C" void app_main(void)
+{
+    esp32_start();
+    for (;;)
+    {
+        esp32_frame();
+    }
+}
+#endif

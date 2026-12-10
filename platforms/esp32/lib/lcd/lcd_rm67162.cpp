@@ -5,12 +5,14 @@
 // Copyright (c) 2023 Xinyuan-LilyGO.
 
 #include <assert.h>
-#include <Arduino.h>
+#include <driver/gpio.h>
 #include <driver/spi_master.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 #include "lcd.h"
 
 #define LCD_SPI_CLOCK_HZ       75000000
-#define LCD_SPI_MODE	    SPI_MODE0
+#define LCD_SPI_MODE        0
 #define LCD_SPI_HOST        SPI2_HOST
 
 #define LCD_WIDTH           240
@@ -56,7 +58,7 @@ static void lcd_send_cmd(uint8_t cmd, const uint8_t *data, uint8_t len)
 {
     // A polling transaction can't go while queued ones are still being sent.
     lcd_wait();
-    digitalWrite(LCD_CS, LOW);
+    gpio_set_level((gpio_num_t)LCD_CS, 0);
     spi_transaction_t t = {
         .flags = SPI_TRANS_MULTILINE_CMD | SPI_TRANS_MULTILINE_ADDR,
         .cmd = 0x02,
@@ -73,7 +75,7 @@ static void lcd_send_cmd(uint8_t cmd, const uint8_t *data, uint8_t len)
         t.length = 0;
     }
     spi_device_polling_transmit(spi, &t);
-    digitalWrite(LCD_CS, HIGH);
+    gpio_set_level((gpio_num_t)LCD_CS, 1);
 }
 
 // The MADCTL lcd_set_rotation last sent, which lcd_wake sends again.
@@ -88,10 +90,10 @@ static uint8_t brightness = LCD_DEFAULT_BRIGHTNESS;
 // light again after Sleep Out and Display on alone (on a V1.0 board).
 static void lcd_reset(void)
 {
-    digitalWrite(LCD_RES, LOW);
-    delay(300);
-    digitalWrite(LCD_RES, HIGH);
-    delay(200);
+    gpio_set_level((gpio_num_t)LCD_RES, 0);
+    vTaskDelay(pdMS_TO_TICKS(300));
+    gpio_set_level((gpio_num_t)LCD_RES, 1);
+    vTaskDelay(pdMS_TO_TICKS(200));
 
     // LilyGO's sequence since February 2024 (rm67162_cmd in LilyGo-AMOLED-Series'
     // initSequence.cpp), which sets the panel's supply voltages on pages 5 and 1 (0xFE
@@ -123,19 +125,28 @@ static void lcd_reset(void)
         lcd_send_cmd(command->cmd, command->cmd == LCD_MADCTL ? &madctl : command->data, command->len);
         if (command->cmd == 0x11 || command->cmd == 0x29)
         {
-            delay(120);
+            vTaskDelay(pdMS_TO_TICKS(120));
         }
     }
     lcd_send_cmd(0x51, &brightness, 1); // Write Display Brightness
 }
 
+// Makes a pin an output at level, as the panel's power, CS and reset are.
+static void lcd_output(int32_t pin, uint32_t level)
+{
+    gpio_config_t config = {};
+    config.pin_bit_mask = 1ull << pin;
+    config.mode = GPIO_MODE_OUTPUT;
+    gpio_config(&config);
+    gpio_set_level((gpio_num_t)pin, level);
+}
+
 void lcd_init(void)
 {
-    pinMode(LCD_POWER, OUTPUT);
-    digitalWrite(LCD_POWER, HIGH);
-
-    pinMode(LCD_CS, OUTPUT);
-    pinMode(LCD_RES, OUTPUT);
+    lcd_output(LCD_POWER, 1);
+    // CS high (idle) until a transfer; reset low until lcd_reset lets the panel out of it.
+    lcd_output(LCD_CS, 1);
+    lcd_output(LCD_RES, 0);
 
     spi_bus_config_t buscfg = {
         .data0_io_num = LCD_QSPI_D0,
@@ -210,7 +221,7 @@ void lcd_address_set(uint16_t x1, uint16_t y1, uint16_t x2, uint16_t y2)
 void lcd_push_colors_async(uint16_t *data, uint32_t len)
 {
     lcd_wait();
-    digitalWrite(LCD_CS, LOW);
+    gpio_set_level((gpio_num_t)LCD_CS, 0);
 
     // Queue every transaction at once: the SPI driver sends them one after another from
     // its interrupt, and CS stays low until lcd_wait has them all back.
@@ -253,7 +264,7 @@ void lcd_push_colors_async(uint16_t *data, uint32_t len)
 
     if (transfers_pending == 0)
     {
-        digitalWrite(LCD_CS, HIGH);
+        gpio_set_level((gpio_num_t)LCD_CS, 1);
     }
 }
 
@@ -273,7 +284,7 @@ void lcd_wait(void)
         spi_transaction_t *result;
         ESP_ERROR_CHECK(spi_device_get_trans_result(spi, &result, portMAX_DELAY));
     }
-    digitalWrite(LCD_CS, HIGH);
+    gpio_set_level((gpio_num_t)LCD_CS, 1);
 }
 
 void lcd_push_colors(uint16_t *data, uint32_t len)

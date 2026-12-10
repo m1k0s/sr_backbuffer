@@ -8,7 +8,9 @@
 // board could be on its battery or charging it, and the charge is the voltage's on a LiPo's
 // discharge curve.
 
-#include <Arduino.h>
+#include <esp_adc/adc_cali.h>
+#include <esp_adc/adc_cali_scheme.h>
+#include <esp_adc/adc_oneshot.h>
 #include "power.h"
 
 // Readings averaged a call, each about 20 us.
@@ -24,16 +26,44 @@ static const uint16_t power_curve_mv[] =
 };
 #define POWER_CURVE_STEPS   (sizeof(power_curve_mv) / sizeof(power_curve_mv[0]) - 1)
 
-static int32_t power_pin = -1;
+// The pin's ADC unit and channel, read at 12 dB (to about 3.1 V) and calibrated by curve
+// fitting, as the Arduino core's analogReadMilliVolts did: NULL until power_init.
+static adc_oneshot_unit_handle_t power_unit = NULL;
+static adc_channel_t power_channel;
+static adc_cali_handle_t power_calibration = NULL;
 // The battery's voltage, smoothed over calls: 0 until the first. It moves a quarter of the way
 // to each call's, as working hard drops it for a moment.
 static uint32_t power_smoothed_mv = 0;
 
 bool power_init(int32_t pin)
 {
-    if (pin < 0) { return false; }
-    power_pin = pin;
-    pinMode(pin, ANALOG);
+    adc_unit_t unit;
+    if (pin < 0 || adc_oneshot_io_to_channel((int)pin, &unit, &power_channel) != ESP_OK)
+    {
+        return false;
+    }
+    adc_oneshot_unit_init_cfg_t unit_config = {};
+    unit_config.unit_id = unit;
+    unit_config.ulp_mode = ADC_ULP_MODE_DISABLE;
+    adc_oneshot_chan_cfg_t channel_config = {};
+    channel_config.atten = ADC_ATTEN_DB_12;
+    channel_config.bitwidth = ADC_BITWIDTH_DEFAULT;
+    adc_cali_curve_fitting_config_t calibration_config = {};
+    calibration_config.unit_id = unit;
+    calibration_config.chan = power_channel;
+    calibration_config.atten = channel_config.atten;
+    calibration_config.bitwidth = channel_config.bitwidth;
+    if (adc_oneshot_new_unit(&unit_config, &power_unit) != ESP_OK)
+    {
+        power_unit = NULL;
+        return false;
+    }
+    if (adc_oneshot_config_channel(power_unit, power_channel, &channel_config) != ESP_OK || adc_cali_create_scheme_curve_fitting(&calibration_config, &power_calibration) != ESP_OK)
+    {
+        adc_oneshot_del_unit(power_unit);
+        power_unit = NULL;
+        return false;
+    }
     return true;
 }
 
@@ -55,11 +85,17 @@ static int32_t power_percent(uint32_t mv)
 
 bool power_read(power_reading_t* reading)
 {
-    if (power_pin < 0) { return false; }
+    if (power_unit == NULL) { return false; }
     uint32_t sum = 0;
     for (uint32_t i = 0; i < POWER_SAMPLES; ++i)
     {
-        sum += analogReadMilliVolts((uint8_t)power_pin);
+        int raw;
+        int mv;
+        if (adc_oneshot_read(power_unit, power_channel, &raw) != ESP_OK || adc_cali_raw_to_voltage(power_calibration, raw, &mv) != ESP_OK)
+        {
+            return false;
+        }
+        sum += (uint32_t)mv;
     }
     // The divider halves it.
     const uint32_t mv = (sum * 2 + POWER_SAMPLES / 2) / POWER_SAMPLES;

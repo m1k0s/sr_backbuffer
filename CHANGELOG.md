@@ -281,6 +281,12 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- The ESP32 platform uses ESP-IDF's APIs alone, no longer Arduino's (`Serial`, `Wire`,
+  `LittleFS`, `millis`, `pinMode` and the rest), so that it can build on plain ESP-IDF; it still
+  builds under PlatformIO's Arduino framework. Its I2C devices share one bus
+  (`platforms/esp32/lib/i2c_bus`), and boards start with about 12 KB more internal RAM free.
+  `tools/check/arduino.sh`, run by `tools/precommit.sh` and CI, fails on any Arduino API under
+  `platforms/`, `lib/` or `apps/`.
 - A desktop snapshot (`--snap FILE --snap-frame N`) runs on the app's clock as a recording does,
   moved on a 60th of a second a frame, so that an app animated by the clock gives the same frame
   N on every run.
