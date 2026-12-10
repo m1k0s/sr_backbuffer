@@ -678,6 +678,15 @@ static const scene_placement_t scene_bushes[] = {
 
 #undef S
 
+// The camera's height, and how far panning takes it: within these the room and the sky cover
+// the screen at every angle, on screens up to 536x240's shape. Further to the side, turned, it
+// would see past the side walls' near ends, and higher up over the sky. Low down, the floor runs
+// on under it and is clipped against the near plane.
+#define SCENE_EYE_HEIGHT SCENE_FIXED(2.3f)
+#define SCENE_PAN_SIDE SCENE_FIXED(1.5f)
+#define SCENE_PAN_LOWEST SCENE_FIXED(0.9f)
+#define SCENE_PAN_HIGHEST SCENE_FIXED(7.5f)
+
 // What picking needs of the scene as it was last prepared: its camera, the direction towards
 // its light, and where its kinds of instance are in scene_instances (the background first, up
 // to scene_background_count; the character; the crates from scene_crates_first to before
@@ -795,13 +804,9 @@ static void scene_frame(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
     // sideways and up and down, by about a pixel per pixel at the player.
     const sr_fixed_t units_per_pixel = SR_FIXED_DIV(SCENE_FIXED(2.0f), camera.half_height);
     sr_fixed_t pan_x = -SR_FIXED_MUL(ox, units_per_pixel);
-    sr_fixed_t pan_y = SCENE_FIXED(2.3f) + SR_FIXED_MUL(oy, units_per_pixel);
-    // Within these the room and the sky cover the screen at every angle, on screens up to
-    // 536x240's shape: further to the side, turned, it would see past the side walls' near
-    // ends, and higher up over the sky. Low down, the floor runs on under it and is clipped
-    // against the near plane.
-    if (pan_x < SCENE_FIXED(-1.5f)) { pan_x = SCENE_FIXED(-1.5f); } else if (pan_x > SCENE_FIXED(1.5f)) { pan_x = SCENE_FIXED(1.5f); }
-    if (pan_y < SCENE_FIXED(0.9f)) { pan_y = SCENE_FIXED(0.9f); } else if (pan_y > SCENE_FIXED(7.5f)) { pan_y = SCENE_FIXED(7.5f); }
+    sr_fixed_t pan_y = SCENE_EYE_HEIGHT + SR_FIXED_MUL(oy, units_per_pixel);
+    if (pan_x < -SCENE_PAN_SIDE) { pan_x = -SCENE_PAN_SIDE; } else if (pan_x > SCENE_PAN_SIDE) { pan_x = SCENE_PAN_SIDE; }
+    if (pan_y < SCENE_PAN_LOWEST) { pan_y = SCENE_PAN_LOWEST; } else if (pan_y > SCENE_PAN_HIGHEST) { pan_y = SCENE_PAN_HIGHEST; }
     const sr_fixed_t bob = SR_FIXED_MUL(SCENE_FIXED(0.4f), cosa);
     const sr_fixed_t eye[3] = { pan_x + sina, pan_y + bob, SCENE_FIXED(4.0f) };
     const sr_fixed_t target[3] = { pan_x, pan_y + bob - SCENE_FIXED(1.0718f), 0 };
@@ -888,6 +893,19 @@ static void scene_frame(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
         return;
     }
     sr_3d_prepare_meshes(scene_triangles, backbuffer, z_buffer, &camera, &light, scene_instances, scene_instance_count, .run = run);
+}
+
+void test_3d_scene_limit_offset(uint16_t height, sr_fixed_t* ox, sr_fixed_t* oy)
+{
+    assert(ox != NULL && oy != NULL);
+    // scene_frame pans by units_per_pixel, 2 units for half the height: the inverse of its
+    // limits, in pixels.
+    const int32_t half_height = height / 2;
+    const sr_fixed_t side = SCENE_PAN_SIDE * half_height / 2;
+    const sr_fixed_t lowest = (SCENE_PAN_LOWEST - SCENE_EYE_HEIGHT) * half_height / 2;
+    const sr_fixed_t highest = (SCENE_PAN_HIGHEST - SCENE_EYE_HEIGHT) * half_height / 2;
+    if (*ox < -side) { *ox = -side; } else if (*ox > side) { *ox = side; }
+    if (*oy < lowest) { *oy = lowest; } else if (*oy > highest) { *oy = highest; }
 }
 
 void test_3d_scene_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy, uint16_t band_count, sr_run_parallel_t run)

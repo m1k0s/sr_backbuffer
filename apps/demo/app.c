@@ -583,6 +583,10 @@ static void update(state_t* state, uint32_t delta_ms)
             }
             break;
     }
+#if TEST_3D_SCENE
+    // Held, a button would take the pan on past where the scene stops panning.
+    test_3d_scene_limit_offset(display->backbuffer->height, &state->ox, &state->oy);
+#endif
 
     if (button5 == button_state_released)
     {

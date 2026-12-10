@@ -71,6 +71,9 @@ void test_3d_scene(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa
 // the pixels, in bands of rows. run runs the meshes' and then the bands' jobs at the same
 // time (NULL: the display's threads; sr_run_serial: in turn). test_3d_scene does both in one band on the calling thread.
 void test_3d_scene_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy, uint16_t band_count, sr_run_parallel_t run);
+// Limits a pan (ox, oy, in pixels) to how far the scene pans its camera on a backbuffer this
+// tall, so that panning back moves the view at once rather than first undoing what went past.
+void test_3d_scene_limit_offset(uint16_t height, sr_fixed_t* ox, sr_fixed_t* oy);
 void test_3d_scene_draw(sr_backbuffer_t* backbuffer, sr_run_parallel_t run);
 // test_3d_scene drawn a mesh at a time with sr_3d_draw_mesh on run's threads (NULL: the
 // backbuffer's), as an app that builds no triangle list draws it. With clear, it starts with
