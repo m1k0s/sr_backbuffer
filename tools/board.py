@@ -9,6 +9,7 @@
 #   tools/board.py ENV --read --seconds 10       the board as it is, without flashing
 #   tools/board.py ENV --app animation_viewer --flags -DREPORT_FPS=1 --grep '^fps:' --rev master
 #   tools/board.py ENV --snap shot.png --flags -DTEST_3D_SCENE=1   a frame of a build, as a PNG
+#   tools/board.py ENV --flags "-DTEST_3D_SCENE=1 -DREPORT_FPS=1" --input "wait 3000; right 5000; left 300"
 #
 # --flags are the build's extra flags (PLATFORMIO_BUILD_FLAGS), which replace (-D) or remove (-U)
 # the env's own definitions of the macros they name (platforms/esp32/flags.py), --app the app in
@@ -16,11 +17,13 @@
 # in a temporary folder; fetched first if this clone doesn't have it, as on the local CI's shallow checkout,
 # which needs a branch, a tag or a full SHA). The output is the lines from the last one matching
 # --from (or from the start) to the first matching --until (or for --seconds, 30 by default), of
-# them those matching --grep, between "board.py: begin" and "board.py: end" lines; a panic's
-# lines are always printed. --perf builds with -DTEST_PERF=1 and reads from "perf: begin" to
+# them those matching --grep, between "board.py: begin" and "board.py: end" lines, each printed
+# as it comes (with --from or --pads, all at the end); a panic's lines are always printed, at
+# the end. --perf builds with -DTEST_PERF=1 and reads from "perf: begin" to
 # "perf: end", for 600 s at most. --pads builds the perf suite with each -DPLACEMENT_PAD=N
-# (lib/lcd_display), which moves the code in flash, and gives a line an entry: its median, range,
-# spread and the time at each placement. A change that moves an entry by less than its spread
+# (lib/lcd_display), which moves the code in flash, and gives a line an entry: its median (and
+# its record and replay parts'), range, spread and the time at each placement; other lines are
+# the first run's, then any of a later run's that differ, marked with its pad. A change that moves an entry by less than its spread
 # is placement, not the change: compare a branch and --rev master this way. Exit status 1 if --until didn't come in time, the board
 # panicked, or a build failed. The normal build goes back after a build with flags, an app or a
 # revision, however the read ended, unless --keep: the test app, from the working tree. Every build
@@ -35,6 +38,16 @@
 # (exit status 1 if none came in time, or each failed its crc). It flashes a build with
 # -DREPORT_SNAPSHOT=1 (and any --flags, --app or --rev) and snaps one of its first frames; with
 # --read, the board as it is, which must be running such a build (one left there by --keep).
+#
+# --input SCRIPT presses the board's keys and touches its screen, through the same build's
+# commands (command_key and command_touch in main_esp32.cpp), so that a session can reproduce
+# what a hand on the board does. Its steps, separated by semicolons, start once the board
+# prints its first line, which after a flash is its boot ROM's, so begin with "wait 2000" or so:
+# "wait MS"; "KEY MS", KEY held for MS milliseconds (button1 to button4,
+# space, enter, escape, left, right, up, down); "touch X Y MS", a finger held at X, Y in
+# backbuffer pixels; "drag X0 Y0 X1 Y1 MS", a finger moved from one to the other. Each command
+# sent is an output line, "board.py: input ...", among the board's, whatever --grep. The read
+# goes on after the script, for --seconds or to --until.
 #
 # The board is ENV's ports in platformio_local.ini (hwgrep://SER=<serial>: by serial number, as
 # the ports swap); an env without them is refused, as PlatformIO would guess another board's
@@ -112,6 +125,8 @@ parser.add_argument('--grep', metavar='REGEX', help='output only the lines match
 parser.add_argument('--seconds', type=float, help='read for at most this long (30; 600 with --perf)')
 parser.add_argument('--output', metavar='FILE', help='write the output to FILE too')
 parser.add_argument('--snap', metavar='FILE', help='write the next frame the board shows to FILE, a PNG')
+parser.add_argument('--input', metavar='SCRIPT', help='press keys and touch the screen once the board starts, e.g. '
+                    '"wait 2000; right 5000; touch 100 120 800" (see the top of this file)')
 parser.add_argument('-v', '--verbose', action='store_true', help="PlatformIO's output as it builds and flashes, on stderr")
 parser.add_argument('--args-from-head', action='store_true', help="add the HEAD commit's Board-Args trailer (tools/ci.py)")
 parser.add_argument('--check-args', action='store_true', help='check the arguments and exit, without pyserial (tools/ci.py)')
@@ -139,9 +154,45 @@ if args.pads:
         parser.error(f'--pads takes byte counts separated by commas, not {args.pads}')
     if any(pad < 0 or pad % 4 for pad in pads) or len(set(pads)) != len(pads):
         parser.error('--pads are distinct multiples of 4 (lib/lcd_display)')
+
+
+def input_schedule(script):
+    # The commands of an --input script, as (seconds from its start, command), in order.
+    keys = ('button1', 'button2', 'button3', 'button4', 'space', 'enter', 'escape', 'left', 'right', 'up', 'down')
+    at, schedule = 0.0, []
+    for step in filter(None, (step.strip() for step in script.split(';'))):
+        words = step.split()
+        try:
+            numbers = [int(word) for word in words[1:]]
+        except ValueError:
+            numbers = None
+        counts = {'wait': 1, 'touch': 3, 'drag': 5}
+        if numbers is None or len(numbers) != counts.get(words[0], 1) or words[0] not in list(counts) + list(keys) \
+                or numbers[-1] < 0:
+            parser.error(f'--input: no step "{step}": wait MS, KEY MS (KEY one of {", ".join(keys)}), '
+                         'touch X Y MS or drag X0 Y0 X1 Y1 MS')
+        seconds = numbers[-1] / 1000
+        if words[0] in keys:
+            schedule += [(at, f'key {words[0]} down'), (at + seconds, f'key {words[0]} up')]
+        elif words[0] == 'touch':
+            schedule += [(at, f'touch down {numbers[0]} {numbers[1]}'), (at + seconds, 'touch up')]
+        elif words[0] == 'drag':
+            x0, y0, x1, y1 = numbers[:4]
+            moves = max(1, round(seconds / 0.05))
+            schedule.append((at, f'touch down {x0} {y0}'))
+            schedule += [(at + seconds * i / moves, f'touch move {x0 + (x1 - x0) * i // moves} {y0 + (y1 - y0) * i // moves}')
+                         for i in range(1, moves + 1)]
+            schedule.append((at + seconds, 'touch up'))
+        at += seconds
+    return schedule
+
+
+inputs = input_schedule(args.input) if args.input else []
+if args.input and pads:
+    parser.error('--input goes without --pads')
 if args.check_args:
     sys.exit(0)
-if args.snap and not args.read:
+if (args.snap or args.input) and not args.read:
     args.flags = f'-DREPORT_SNAPSHOT=1 {args.flags}'.strip()
 
 ini = configparser.ConfigParser(inline_comment_prefixes=(';',), interpolation=None)
@@ -318,6 +369,20 @@ class Snapshot:
         return False
 
 
+def keep(lines, line):
+    # A line of the output, printed at once when nothing can take it back (live).
+    lines.append(line)
+    if live:
+        print(line, flush=True)
+
+
+def heading():
+    what = ', '.join(filter(None, [args.app or '', f'at {args.rev}' if args.rev else '',
+                                 f'built with {flags}' if flags else '', f'input {args.input}' if args.input else '',
+                                 f'lines matching {args.grep}' if args.grep else '']))
+    print(f'board.py: begin {args.env}' + (f', {what}' if what else ''), flush=True)
+
+
 def read():
     # Whole lines only: a read that times out mid-line keeps the part for the next.
     give_up = time.monotonic() + open_seconds
@@ -335,11 +400,20 @@ def read():
     panics = []
     pending = b''
     snapshot = Snapshot(board) if args.snap else None
+    schedule = collections.deque(inputs)
+    began = None    # when the board first printed, from which --input's script runs
     with board:
         while time.monotonic() < deadline:
             if snapshot:
                 snapshot.poll()
+            while schedule and began is not None and time.monotonic() - began >= schedule[0][0]:
+                command = schedule.popleft()[1]
+                board.write(command.encode() + b'\n')
+                if lines is not None:
+                    keep(lines, f'board.py: input {command}')
             data = board.read(board.in_waiting or 1)
+            if data and began is None:
+                began = time.monotonic()
             missed['bytes'] += len(data)
             pending += data
             *complete, pending = pending.split(b'\n')
@@ -360,7 +434,7 @@ def read():
                 if lines is None:
                     continue
                 if starts or ends or not args.grep or re.search(args.grep, line):
-                    lines.append(line)
+                    keep(lines, line)
                 if ends:
                     return lines, 'done', panics
     missed['started'] = lines is not None
@@ -385,18 +459,25 @@ def report_missed(lines):
             print(f'  {line}', file=sys.stderr)
 
 
-timed = re.compile(r'^(perf: .*?)\s+([\d.]+) us\b')
+timed = re.compile(r'^(perf: .*?)\s+([\d.]+) us\b(?: \(record ([\d.]+), replay ([\d.]+)\))?')
+
+
+def median(values):
+    values = sorted(values)
+    middle = len(values) // 2
+    return values[middle] if len(values) % 2 else (values[middle - 1] + values[middle]) / 2
 
 
 def across_placements(runs):
-    # One line an entry timed in every run: the median, the range and each run's time. The
-    # other lines (begin, memory, stack) are the first run's.
+    # One line an entry timed in every run: the median, with those of its record and replay
+    # parts on a banded display, the range and each run's time. The other lines (begin, memory,
+    # stack, counts) are the first run's, then those of later runs that differ, each with its pad.
     times = collections.defaultdict(dict)
     for pad, lines in runs:
         for line in lines:
             match = timed.match(line)
             if match:
-                times[match.group(1)][pad] = float(match.group(2))
+                times[match.group(1)][pad] = tuple(float(v) for v in match.groups()[1:] if v is not None)
     out = []
     for line in runs[0][1]:
         match = timed.match(line)
@@ -406,17 +487,28 @@ def across_placements(runs):
         each = times[match.group(1)]
         if len(each) != len(runs):
             continue
-        values = sorted(each.values())
-        middle = len(values) // 2
-        median = values[middle] if len(values) % 2 else (values[middle - 1] + values[middle]) / 2
-        spread = (values[-1] - values[0]) / median * 100 if median else 0
-        out.append(f"{match.group(1):<34} {median:9.2f} us (min {values[0]:.2f}, max {values[-1]:.2f}, "
-                   f"spread {spread:.1f}%; " + ', '.join(f'{pad}: {each[pad]:.2f}' for pad, _ in runs) + ')')
+        values = sorted(v[0] for v in each.values())
+        middle = median(values)
+        spread = (values[-1] - values[0]) / middle * 100 if middle else 0
+        parts = ''
+        if all(len(v) == 3 for v in each.values()):
+            parts = (f'record {median([v[1] for v in each.values()]):.2f}, '
+                     f'replay {median([v[2] for v in each.values()]):.2f}; ')
+        out.append(f"{match.group(1):<34} {middle:9.2f} us ({parts}min {values[0]:.2f}, max {values[-1]:.2f}, "
+                   f"spread {spread:.1f}%; " + ', '.join(f'{pad}: {each[pad][0]:.2f}' for pad, _ in runs) + ')')
+    first = {line for line in runs[0][1] if not timed.match(line)}
+    for pad, lines in runs[1:]:
+        out += [f'{line} (PLACEMENT_PAD {pad})' for line in lines if not timed.match(line) and line not in first]
     return out
 
 
 missed = {}
 flags = '' if args.read else args.flags
+# Lines print as they come, but with --from, which can start the output again, or --pads, which
+# sums the runs up: then at the end.
+live = args.start is None and not pads
+if live:
+    heading()
 flashed = not args.read and bool(flags or args.app or args.rev)
 tree = checkout(args.rev) if args.rev else repo
 runs = []
@@ -446,10 +538,9 @@ if args.snap and ended != 'done':
     progress('no frame came' + (': --read needs a board running a build with -DREPORT_SNAPSHOT=1 (--snap --keep '
                                 'leaves one)' if args.read else ''))
 
-what = ', '.join(filter(None, [args.app or '', f'at {args.rev}' if args.rev else '',
-                             f'built with {flags}' if flags else '', f'lines matching {args.grep}' if args.grep else '']))
-print(f'board.py: begin {args.env}' + (f', {what}' if what else ''))
-for line in lines + (['board.py: it panicked:'] + panics if panics else []):
+if not live:
+    heading()
+for line in ([] if live else lines) + (['board.py: it panicked:'] + panics if panics else []):
     print(line)
 print(f'board.py: end, {"panicked" if panics else ended}')
 if args.output:

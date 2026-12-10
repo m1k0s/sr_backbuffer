@@ -62,8 +62,8 @@
 #endif
 
 // 1 to send a frame to the host when it asks (see snapshot), with the polling for commands and
-// the wrapper around the display's send that takes: tools/board.py ENV --snap FILE builds with
-// it. Off in other builds: the code never runs while the perf suite times, but moving the rest
+// the wrapper around the display's send that takes, and to take input from the host
+// (poll_commands): tools/board.py ENV --snap FILE and --input build with it. Off in other builds: the code never runs while the perf suite times, but moving the rest
 // in flash moved some timings by up to 12%.
 #ifndef REPORT_SNAPSHOT
 #define REPORT_SNAPSHOT 0
@@ -948,8 +948,97 @@ static void snapshot_send(sr_display_t* display, const sr_pixel_t* pixels, int32
     snapshot.sending = false;
 }
 
+// The keys the host can press (command_key), by name.
+static const struct
+{
+    const char* name;
+    app_key_t key;
+} command_keys[] = {
+    { "button1", APP_KEY_BUTTON_1 }, { "button2", (app_key_t)(APP_KEY_BUTTON_1 + 1) },
+    { "button3", (app_key_t)(APP_KEY_BUTTON_1 + 2) }, { "button4", APP_KEY_BUTTON_4 },
+    { "space", APP_KEY_SPACE }, { "enter", APP_KEY_ENTER }, { "escape", APP_KEY_ESCAPE },
+    { "left", APP_KEY_LEFT }, { "right", APP_KEY_RIGHT }, { "up", APP_KEY_UP }, { "down", APP_KEY_DOWN },
+};
+
+// "key NAME down" or "key NAME up" (NAME from command_keys), as the board's buttons send them:
+// no auto-repeat. Returns false for a line that isn't one.
+static bool command_key(const char* line)
+{
+    if (strncmp(line, "key ", 4) != 0) { return false; }
+    const char* name = line + 4;
+    const char* state = strchr(name, ' ');
+    if (state == NULL) { return false; }
+    const bool down = strcmp(state + 1, "down") == 0;
+    if (!down && strcmp(state + 1, "up") != 0) { return false; }
+    for (uint32_t i = 0; i < sizeof(command_keys) / sizeof(command_keys[0]); ++i)
+    {
+        if (strlen(command_keys[i].name) == (size_t)(state - name) &&
+            strncmp(command_keys[i].name, name, (size_t)(state - name)) == 0)
+        {
+            app_event_t event;
+            event.key.type = down ? APP_EVENT_KEY_DOWN : APP_EVENT_KEY_UP;
+            event.key.key = command_keys[i].key;
+            event.key.repeat = false;
+            input_event(&event);
+            return true;
+        }
+    }
+    return false;
+}
+
+// "touch down X Y", "touch move X Y" or "touch up", in backbuffer pixels, as one finger: the
+// lowest free when it goes down, as the touch screen's are, which it keeps from them until it
+// goes up. Returns false for a line that isn't one.
+static bool command_touch(const char* line)
+{
+    static bool down = false;
+    static uint32_t finger = 0;
+    static int32_t x = 0;
+    static int32_t y = 0;
+    app_event_type_t type;
+    const char* rest;
+    if (strncmp(line, "touch down ", 11) == 0) { type = APP_EVENT_TOUCH_DOWN; rest = line + 11; }
+    else if (strncmp(line, "touch move ", 11) == 0) { type = APP_EVENT_TOUCH_MOVE; rest = line + 11; }
+    else if (strcmp(line, "touch up") == 0) { type = APP_EVENT_TOUCH_UP; rest = NULL; }
+    else { return false; }
+    if (rest != NULL)
+    {
+        char* end;
+        x = (int32_t)strtol(rest, &end, 10);
+        y = (int32_t)strtol(end, NULL, 10);
+    }
+    // A finger that is up can't move or go up again, nor one that is down touch again.
+    if ((type == APP_EVENT_TOUCH_DOWN) == down) { return true; }
+    down = type != APP_EVENT_TOUCH_UP;
+#if HAS_TOUCH
+    uint32_t* used = &touch_fingers_used;
+#else
+    uint32_t none = 0;
+    uint32_t* used = &none;
+#endif
+    if (type == APP_EVENT_TOUCH_DOWN)
+    {
+        finger = 0;
+        while ((*used & (1u << finger)) != 0) { ++finger; }
+        if (finger >= APP_TOUCH_COUNT) { down = false; return true; }
+        *used |= 1u << finger;
+    }
+    else if (type == APP_EVENT_TOUCH_UP)
+    {
+        *used &= ~(1u << finger);
+    }
+    app_event_t event;
+    event.touch.type = type;
+    event.touch.finger = finger;
+    event.touch.x = x;
+    event.touch.y = y;
+    input_event(&event);
+    return true;
+}
+
 // Commands from the host, a line at a time on the USB serial port: "snap" sends the next frame
-// to the host (snapshot). Others are ignored.
+// to the host (snapshot); "key ..." and "touch ..." are input, as if from the board's buttons
+// and touch screen (command_key, command_touch: tools/board.py --input). Others are ignored.
 static void poll_commands(void)
 {
     static char line[32];
@@ -971,6 +1060,10 @@ static void poll_commands(void)
             // Every band, or those the frame doesn't change (sr_recorder_band_hash) would be
             // missing from it.
             sr_display_invalidate(panel_display);
+        }
+        else if (!command_key(line))
+        {
+            command_touch(line);
         }
     }
 }

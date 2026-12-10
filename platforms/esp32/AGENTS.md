@@ -46,6 +46,9 @@ other code, which pads don't (`crates 64 prepare` +18%): pad it back with never-
 Any other output goes the same way (`tools/board.py <env>` with `--app`, `--rev`, `--flags`,
 `--grep`, `--seconds`): `-DREPORT_STACK=1` prints both threads' stack use every 2 seconds (read
 20 s or more: the 3D scene's worker peaked after 14). `--snap shot.png` saves a frame as a PNG.
+`--input "wait 2000; right 5000; touch 100 80 600"` presses keys and touches the screen
+(`board.py`'s header): reproduce an input bug with it, and check a fix the same way, before
+asking the user to press anything.
 A run waits while another has the board (`--no-wait`: exit 2), so flash only through `board.py`.
 
 ### An app's frame rate
