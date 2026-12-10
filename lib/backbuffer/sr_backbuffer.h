@@ -7231,31 +7231,58 @@ static void sr_interpolate_scanline_UV_pixmap(sr_backbuffer_t* backbuffer, int32
     }
 }
 
-// A column of the two texels sr_interpolate_scanline_UV_pixmap_bilinear blends between: each
-// texel's channels with red and blue in one word, red in the top half, each with room for 8
-// bits of weight so that one multiply weighs both; which of them are the chroma key (bit 0 the
-// top one, bit 1 the bottom); and, with neither the key, the two blended down, with 8 bits of
-// fraction.
-typedef struct
-{
-    uint32_t rb[2];
-    uint32_t g[2];
-    uint32_t keys;
-    uint32_t blend_rb;
-    uint32_t blend_g;
-} sr_bilinear_column_t;
-
-static SR_ALWAYS_INLINE void sr_bilinear_column(sr_bilinear_column_t* column, sr_pixel_t top, sr_pixel_t bottom, sr_pixel_t key, uint32_t fy)
+// A column of the two texels sr_interpolate_scanline_UV_pixmap_bilinear blends between, its
+// texels blended down by fy: red and blue in one word, red in the top half, and green alone,
+// each with 8 bits of fraction. keys says which texels are the chroma key, bit 0 the top one and
+// bit 1 the bottom.
+static SR_ALWAYS_INLINE void sr_bilinear_column(uint32_t* blend_rb, uint32_t* blend_g, uint32_t* keys, sr_pixel_t top, sr_pixel_t bottom, sr_pixel_t key, uint32_t fy)
 {
     const uint32_t c0 = (uint32_t)SR_PIXEL_FIX_BYTE_ORDER(top);
     const uint32_t c1 = (uint32_t)SR_PIXEL_FIX_BYTE_ORDER(bottom);
-    column->rb[0] = (((c0 & sr_pixel_mask_r) >> sr_pixel_shift_r) << 16) | ((c0 & sr_pixel_mask_b) >> sr_pixel_shift_b);
-    column->rb[1] = (((c1 & sr_pixel_mask_r) >> sr_pixel_shift_r) << 16) | ((c1 & sr_pixel_mask_b) >> sr_pixel_shift_b);
-    column->g[0] = (c0 & sr_pixel_mask_g) >> sr_pixel_shift_g;
-    column->g[1] = (c1 & sr_pixel_mask_g) >> sr_pixel_shift_g;
-    column->keys = (top == key ? 1u : 0u) | (bottom == key ? 2u : 0u);
-    column->blend_rb = column->rb[0] * (256u - fy) + column->rb[1] * fy;
-    column->blend_g = column->g[0] * (256u - fy) + column->g[1] * fy;
+    const uint32_t rb0 = (((c0 & sr_pixel_mask_r) >> sr_pixel_shift_r) << 16) | ((c0 & sr_pixel_mask_b) >> sr_pixel_shift_b);
+    const uint32_t rb1 = (((c1 & sr_pixel_mask_r) >> sr_pixel_shift_r) << 16) | ((c1 & sr_pixel_mask_b) >> sr_pixel_shift_b);
+    const uint32_t g0 = (c0 & sr_pixel_mask_g) >> sr_pixel_shift_g;
+    const uint32_t g1 = (c1 & sr_pixel_mask_g) >> sr_pixel_shift_g;
+    *keys = (top == key ? 1u : 0u) | (bottom == key ? 2u : 0u);
+    *blend_rb = rb0 * (256u - fy) + rb1 * fy;
+    *blend_g = g0 * (256u - fy) + g1 * fy;
+}
+
+// A pixel of sr_interpolate_scanline_UV_pixmap_bilinear whose texels are some, not all, the
+// chroma key. top is the top left texel and bottom the one below it; the right ones are
+// column_step, 0 or 1, further on. weights holds fx and fy in its low two bytes and the dither
+// offset above them. The key weighs nothing, the others' weights are scaled up to a whole, and
+// the pixel is drawn only if they carry at least half, which keeps a keyed image's outline where
+// nearest sampling puts it. Out of line: inline, it took registers the pixel loop needs.
+static SR_NOINLINE void sr_bilinear_keyed_pixel(sr_pixel_t* dst, const sr_pixel_t* top, const sr_pixel_t* bottom, int32_t column_step, sr_pixel_t key, uint32_t weights)
+{
+    const uint32_t fx = weights & 0xffu;
+    const uint32_t fy = (weights >> 8) & 0xffu;
+    const uint32_t offset = weights >> 16;
+    // Texel k is the top left, bottom left, top right then bottom right, as a column's keys
+    // count them. Each weight is at least 0: the top left's is the floor of
+    // 256 - fx - fy + fx * fy / 256, which is (256 - fx) * (256 - fy) / 256.
+    const uint32_t w11 = (fx * fy) >> 8;
+    const uint32_t w[4] = { 256u - fx - fy + w11, fy - w11, fx - w11, w11 };
+    const sr_pixel_t texels[4] = { top[0], bottom[0], top[column_step], bottom[column_step] };
+    uint32_t total = 0;
+    uint32_t rb_sum = 0;
+    uint32_t g_sum = 0;
+    for (uint32_t k = 0; k < 4; ++k)
+    {
+        if (texels[k] == key) { continue; }
+        const uint32_t c = (uint32_t)SR_PIXEL_FIX_BYTE_ORDER(texels[k]);
+        total += w[k];
+        rb_sum += ((((c & sr_pixel_mask_r) >> sr_pixel_shift_r) << 16) | ((c & sr_pixel_mask_b) >> sr_pixel_shift_b)) * w[k];
+        g_sum += ((c & sr_pixel_mask_g) >> sr_pixel_shift_g) * w[k];
+    }
+    if (total >= 128u)
+    {
+        const uint32_t R = (((rb_sum >> 16) << 8) / total + offset) >> 8;
+        const uint32_t G = ((g_sum << 8) / total + offset) >> 8;
+        const uint32_t B = (((rb_sum & 0xffffu) << 8) / total + offset) >> 8;
+        *dst = SR_PIXEL_FIX_BYTE_ORDER((sr_pixel_t)((R << sr_pixel_shift_r) | (G << sr_pixel_shift_g) | (B << sr_pixel_shift_b)));
+    }
 }
 
 // A pixmap's scanline for SR_DRAW_BILINEAR: each pixel blends the four texels around its
@@ -7269,12 +7296,10 @@ static SR_ALWAYS_INLINE void sr_bilinear_column(sr_bilinear_column_t* column, sr
 // offset under 256, so neither needs clamping.
 //
 // V is the same along a scanline, so each column is blended down once, when U reaches it, and
-// a pixel blends a pair of columns across, stepping each channel by a constant while U stays
-// in the pair: magnified, many pixels share a pair, and moving on a column takes the right one
-// as the next pair's left. A pair of the chroma key alone draws nothing. A pair with some
-// texels equal to it is blended a pixel at a time instead: the key weighs nothing, the others'
-// weights are scaled up to a whole, and the pixel is drawn only if they carry at least half,
-// which keeps a keyed image's outline where nearest sampling puts it.
+// a pixel blends a pair of columns across by U's fraction, in a loop that runs while U stays in
+// the pair: magnified, many pixels share a pair, and moving on a column takes the right one as
+// the next pair's left. A pair of the chroma key alone draws nothing. A pair with some texels
+// equal to it is blended a pixel at a time instead (sr_bilinear_keyed_pixel).
 static void sr_interpolate_scanline_UV_pixmap_bilinear(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
 {
     assert(backbuffer != NULL);
@@ -7287,7 +7312,9 @@ static void sr_interpolate_scanline_UV_pixmap_bilinear(sr_backbuffer_t* backbuff
     assert(a != NULL);
     assert(a_step != NULL);
 
-    sr_pixel_t* dst = (sr_pixel_t*)(sr_backbuffer_row(backbuffer, y) + sizeof(sr_pixel_t) * x);
+    sr_pixel_t* const row = (sr_pixel_t*)sr_backbuffer_row(backbuffer, y);
+    sr_pixel_t* dst = row + x;
+    sr_pixel_t* const dst_end = dst + width;
 
     const sr_image_interpolation_info_t* info = (const sr_image_interpolation_info_t*)data.ptr;
     const sr_backbuffer_t* pixmap = info->image;
@@ -7310,135 +7337,108 @@ static void sr_interpolate_scanline_UV_pixmap_bilinear(sr_backbuffer_t* backbuff
     const int32_t column_last = pixmap->scissor_x1;
     sr_fixed_t u = a[0] - SR_FIXED_HALF;
     const sr_fixed_t u_step = a_step[0];
+    // U clamped to the scissor: the texel it is in is the pair's left column.
+    sr_fixed_t uc = u < u_min ? u_min : u;
+    uc = uc > u_max ? u_max : uc;
 
-    // The pair U is in, by its left column.
+    // The pair U is in, by its left column, and both its columns (sr_bilinear_column).
     int32_t pair = INT32_MIN;
-    sr_bilinear_column_t left = { { 0, 0 }, { 0, 0 }, 0, 0, 0 };
-    sr_bilinear_column_t right = { { 0, 0 }, { 0, 0 }, 0, 0, 0 };
+    uint32_t left_rb = 0;
+    uint32_t left_g = 0;
+    uint32_t left_keys = 0;
+    uint32_t right_rb = 0;
+    uint32_t right_g = 0;
+    uint32_t right_keys = 0;
 
     // Added to each channel, with 8 bits of fraction, before the fraction is dropped: the dither
     // offsets as fractions of a step, by column mod 4, or a half to round without dithering.
-    uint32_t dither[4];
+    // Each is under 256, so the four go a byte each into a word, the next pixel's at bit
+    // SR_FIXED_SHIFT, the scale it is added at, and each after it 8 bits further round, which a
+    // pixel rotates on. dither holds that word for each address in pixels mod 4, which frees the
+    // loop of a column count.
+    const uint32_t row_phase = (uint32_t)((uintptr_t)row / sizeof(sr_pixel_t));
+    uint32_t dither[4] = { 0, 0, 0, 0 };
     for (uint32_t k = 0; k < 4; ++k)
     {
-        dither[k] = SR_DITHERING ? (uint32_t)(sr_dither_offsets[y & 3][k] >> (SR_FIXED_SHIFT - sr_pixel_size_r)) : 128u;
+        const uint32_t offset = SR_DITHERING ? (uint32_t)(sr_dither_offsets[y & 3][k] >> (SR_FIXED_SHIFT - sr_pixel_size_r)) : 128u;
+        assert(offset < 256u);
+        for (uint32_t phase = 0; phase < 4; ++phase)
+        {
+            const uint32_t shift = (SR_FIXED_SHIFT + 8u * ((k - phase) & 3u)) & 31u;
+            dither[(phase + row_phase) & 3u] |= (offset << shift) | (offset >> ((32u - shift) & 31u));
+        }
     }
 
-    int32_t i = 0;
-    while (i < width)
+    while (dst != dst_end)
     {
-        sr_fixed_t uc = u;
-        if (uc < u_min) { uc = u_min; } else if (uc > u_max) { uc = u_max; }
         const int32_t column0 = SR_FIXED_TO_INT32(uc);
+        const int32_t column1 = column0 < column_last ? column0 + 1 : column0;
 
         if (column0 != pair)
         {
-            const int32_t column1 = column0 < column_last ? column0 + 1 : column0;
             if (column0 == pair + 1 && column1 != column0)
             {
-                // Field by field: ESP-IDF's -fno-builtin-memcpy can make a struct copy a call.
-                left.rb[0] = right.rb[0];
-                left.rb[1] = right.rb[1];
-                left.g[0] = right.g[0];
-                left.g[1] = right.g[1];
-                left.keys = right.keys;
-                left.blend_rb = right.blend_rb;
-                left.blend_g = right.blend_g;
+                left_rb = right_rb;
+                left_g = right_g;
+                left_keys = right_keys;
             }
             else
             {
-                sr_bilinear_column(&left, p0[column0], p1[column0], key, fy);
+                sr_bilinear_column(&left_rb, &left_g, &left_keys, p0[column0], p1[column0], key, fy);
             }
-            sr_bilinear_column(&right, p0[column1], p1[column1], key, fy);
+            sr_bilinear_column(&right_rb, &right_g, &right_keys, p0[column1], p1[column1], key, fy);
             pair = column0;
         }
-        const uint32_t keys = left.keys | (right.keys << 2);
+        const uint32_t keys = left_keys | (right_keys << 2);
 
-        if (keys == 0)
+        if (keys != 0)
         {
-            // Each channel is linear in U across the pair: from left * (SR_FIXED_1 - f) + right
-            // * f, where f is U's fraction, it steps by (right - left) * u_step a pixel, with
-            // SR_FIXED_SHIFT + 8 bits of fraction. A channel is at most 255 * 256, and its
-            // difference across the pair as much either way, times f or a step under
-            // SR_FIXED_1: under 2^28.
-            const int32_t f = uc - SR_INT32_TO_FIXED(column0);
-            const int32_t left_r = (int32_t)(left.blend_rb >> 16);
-            const int32_t left_g = (int32_t)left.blend_g;
-            const int32_t left_b = (int32_t)(left.blend_rb & 0xffffu);
-            const int32_t d_r = (int32_t)(right.blend_rb >> 16) - left_r;
-            const int32_t d_g = (int32_t)right.blend_g - left_g;
-            const int32_t d_b = (int32_t)(right.blend_rb & 0xffffu) - left_b;
-            int32_t acc_r = left_r * SR_FIXED_1 + d_r * f;
-            int32_t acc_g = left_g * SR_FIXED_1 + d_g * f;
-            int32_t acc_b = left_b * SR_FIXED_1 + d_b * f;
-
-            // The pixels after this one whose U stays in the pair, unclamped: none if U is
-            // clamped, or at the last column (which it reaches only clamped), or steps by a
-            // column or more.
-            int32_t run = 0;
-            if (uc == u && column0 < column_last && u_step > -SR_FIXED_1 && u_step < SR_FIXED_1)
+            if (keys != 0xfu)
             {
-                if (u_step > 0)
-                {
-                    run = (SR_INT32_TO_FIXED(column0 + 1) - 1 - u) / u_step;
-                }
-                else if (u_step < 0)
-                {
-                    run = (u - SR_INT32_TO_FIXED(column0)) / -u_step;
-                }
-                else
-                {
-                    run = width;
-                }
-                if (run > width - 1 - i) { run = width - 1 - i; }
+                const uint32_t fx = (uint32_t)(uc >> (SR_FIXED_SHIFT - 8)) & 0xffu;
+                sr_bilinear_keyed_pixel(dst, p0 + column0, p1 + column0, column1 - column0, key, fx | (fy << 8) | (((dither[((uintptr_t)dst / sizeof(sr_pixel_t)) & 3u] >> SR_FIXED_SHIFT) & 0xffu) << 16));
             }
-            const int32_t step_r = d_r * u_step;
-            const int32_t step_g = d_g * u_step;
-            const int32_t step_b = d_b * u_step;
-
-            // This pixel and the run after it.
-            for (int32_t k = 0; k <= run; ++k, ++i, acc_r += step_r, acc_g += step_g, acc_b += step_b)
-            {
-                const uint32_t offset = dither[(x + i) & 3];
-                const uint32_t R = ((uint32_t)acc_r >> SR_FIXED_SHIFT) + offset;
-                const uint32_t G = ((uint32_t)acc_g >> SR_FIXED_SHIFT) + offset;
-                const uint32_t B = ((uint32_t)acc_b >> SR_FIXED_SHIFT) + offset;
-                dst[i] = SR_PIXEL_FIX_BYTE_ORDER((sr_pixel_t)(((R >> 8) << sr_pixel_shift_r) | ((G >> 8) << sr_pixel_shift_g) | ((B >> 8) << sr_pixel_shift_b)));
-            }
-            u += (run + 1) * u_step;
+            ++dst;
+            u += u_step;
+            uc = u < u_min ? u_min : u;
+            uc = uc > u_max ? u_max : uc;
             continue;
         }
 
-        if (keys != 0xfu)
+        // Each channel is linear in U across the pair: left * SR_FIXED_1 + (right - left) * f,
+        // where f is U's fraction, with SR_FIXED_SHIFT + 8 bits of fraction. A channel is at most
+        // 255 * 256, and its difference across the pair as much either way, times f under
+        // SR_FIXED_1: under 2^28. Written as base + d * U, with the pair's start taken off base,
+        // the products wrap in 32 bits but their sum, f's term, does not.
+        const uint32_t left_r = left_rb >> 16;
+        const uint32_t left_b = left_rb & 0xffffu;
+        const uint32_t d_r = (right_rb >> 16) - left_r;
+        const uint32_t d_g = right_g - left_g;
+        const uint32_t d_b = (right_rb & 0xffffu) - left_b;
+        const uint32_t pair_u = (uint32_t)SR_INT32_TO_FIXED(column0);
+        const uint32_t base_r = left_r * SR_FIXED_1 - d_r * pair_u;
+        const uint32_t base_g = left_g * SR_FIXED_1 - d_g * pair_u;
+        const uint32_t base_b = left_b * SR_FIXED_1 - d_b * pair_u;
+
+        // The pair's first pixel takes U clamped; the rest stay in the pair, where U is clamped
+        // only past the last column, whose pair has no difference to weigh.
+        // The offset goes in before the shift, at the sum's scale: the floor comes out the same.
+        uint32_t us = (uint32_t)uc;
+        uint32_t offsets = dither[((uintptr_t)dst / sizeof(sr_pixel_t)) & 3u];
+        for (;;)
         {
-            // Each is at least 0: the top left's is the floor of 256 - fx - fy + fx * fy / 256,
-            // which is (256 - fx) * (256 - fy) / 256.
-            const uint32_t fx = (uint32_t)(uc >> (SR_FIXED_SHIFT - 8)) & 0xffu;
-            const uint32_t w11 = (fx * fy) >> 8;
-            const uint32_t w[4] = { 256u - fx - fy + w11, fy - w11, fx - w11, w11 };
-            const sr_bilinear_column_t* columns[2] = { &left, &right };
-            uint32_t total = 0;
-            uint32_t rb_sum = 0;
-            uint32_t g_sum = 0;
-            // Texel k: column k >> 1, top or bottom by k & 1, as keys' bits.
-            for (uint32_t k = 0; k < 4; ++k)
-            {
-                if ((keys & (1u << k)) != 0) { continue; }
-                total += w[k];
-                rb_sum += columns[k >> 1]->rb[k & 1] * w[k];
-                g_sum += columns[k >> 1]->g[k & 1] * w[k];
-            }
-            if (total >= 128u)
-            {
-                const uint32_t offset = dither[(x + i) & 3];
-                const uint32_t R = (((rb_sum >> 16) << 8) / total + offset) >> 8;
-                const uint32_t G = ((g_sum << 8) / total + offset) >> 8;
-                const uint32_t B = (((rb_sum & 0xffffu) << 8) / total + offset) >> 8;
-                dst[i] = SR_PIXEL_FIX_BYTE_ORDER((sr_pixel_t)((R << sr_pixel_shift_r) | (G << sr_pixel_shift_g) | (B << sr_pixel_shift_b)));
-            }
+            const uint32_t offset = offsets & (0xffu << SR_FIXED_SHIFT);
+            offsets = (offsets >> 8) | (offsets << 24);
+            const uint32_t R = (base_r + d_r * us + offset) >> (SR_FIXED_SHIFT + 8);
+            const uint32_t G = (base_g + d_g * us + offset) >> (SR_FIXED_SHIFT + 8);
+            const uint32_t B = (base_b + d_b * us + offset) >> (SR_FIXED_SHIFT + 8);
+            *dst++ = SR_PIXEL_FIX_BYTE_ORDER((sr_pixel_t)((R << sr_pixel_shift_r) | (G << sr_pixel_shift_g) | (B << sr_pixel_shift_b)));
+            u += u_step;
+            if (dst == dst_end || SR_FIXED_TO_INT32(u) != column0) { break; }
+            us = (uint32_t)u;
         }
-        ++i;
-        u += u_step;
+        uc = u < u_min ? u_min : u;
+        uc = uc > u_max ? u_max : uc;
     }
 }
 
