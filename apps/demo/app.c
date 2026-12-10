@@ -53,9 +53,10 @@
 
 // 1 to draw test_3d_scene (tests_3d_scene.c), the full-screen 3D scene, instead of the 2D
 // tests and test_3d. A click or tap on a crate selects it, and dragging the character moves
-// it along the floor (picking, sr_3d_pick_mesh). Space starts and stops ray-tracing it by
-// picking, drawn over it a part a frame: TEST_3D_SCENE_TRACE_US microseconds of rays a frame.
-// It can also be set from the build flags (e.g. -DTEST_3D_SCENE=1).
+// it along the floor (picking, sr_3d_pick_mesh). Space, or a long press off the character (a
+// board's touch screen), starts and stops ray-tracing it by picking, drawn over it a part a
+// frame: TEST_3D_SCENE_TRACE_US microseconds of rays a frame. It can also be set from the build
+// flags (e.g. -DTEST_3D_SCENE=1).
 #ifndef TEST_3D_SCENE
 #define TEST_3D_SCENE 0
 #endif
@@ -493,6 +494,14 @@ static int32_t drag_dx = 0;
 static int32_t drag_dy = 0;
 static sr_fixed_t drag_velocity_x = 0;
 static sr_fixed_t drag_velocity_y = 0;
+// A long press: a drag held within LONG_PRESS_REACH pixels of where it went down for
+// LONG_PRESS_MS toggles as space does, once, for a board with a touch screen and no keyboard.
+#define LONG_PRESS_MS 600
+#define LONG_PRESS_REACH 8
+static bool long_press_down = false;
+static uint32_t long_press_ms = 0;
+static int32_t long_press_x = 0;
+static int32_t long_press_y = 0;
 // app_frame restarts its clock: at the first frame, and after the app was hidden.
 static bool frame_restart = true;
 
@@ -577,6 +586,11 @@ static void update(state_t* state, uint32_t delta_ms)
 
     if (button5 == button_state_released)
     {
+        state->toggle = !state->toggle;
+    }
+    if (long_press_down && platform_millis() - long_press_ms >= LONG_PRESS_MS)
+    {
+        long_press_down = false;
         state->toggle = !state->toggle;
     }
 
@@ -955,10 +969,10 @@ static void render(const state_t* state, uint32_t delta_ms)
     // test_3d_teapot(backbuffer, platform_millis(), NULL, false, ox, oy); // at 480x320 (true: 240x160), rocking and turning
     // test_3d_shading(backbuffer, sina, cosa, ox, oy); // matte, glossy and flat teapots
     // test_3d_materials(backbuffer, sina, cosa, ox, oy); // every material kind and depth mode
-    // test_3d_depth_offset(backbuffer, sina, cosa, ox, oy); // decals on walls, by depth offset
+    test_3d_depth_offset(backbuffer, sina, cosa, ox, oy); // decals on walls, by depth offset
     // test_3d_orthographic(backbuffer, sina, cosa, ox, oy); // an isometric view, orthographic
     // test_3d_orthographic_picking(backbuffer, sina, cosa, ox, oy); // the isometric view with a dot every 8 pixels, coloured by the mesh picked there
-    test_3d_scene_picking(backbuffer, sina, cosa, ox, oy); // test_3d_scene with a dot every 8 pixels, coloured by the mesh picked there
+    // test_3d_scene_picking(backbuffer, sina, cosa, ox, oy); // test_3d_scene with a dot every 8 pixels, coloured by the mesh picked there
     // test_edge_cases(backbuffer, sina, cosa, ox, oy, pixmap); // what no other scene draws
     // test_3d_edge_cases(backbuffer, sina, cosa, ox, oy); // meshes no other scene draws
     // test_3d_sprites(backbuffer, sina, cosa, platform_millis() / 100, ox, oy); // trees, an explosion and labels as sprites
@@ -1252,11 +1266,16 @@ static void drag_start(int32_t x, int32_t y)
 #endif
     drag_x = x;
     drag_y = y;
+    long_press_down = drag_down;
+    long_press_ms = platform_millis();
+    long_press_x = x;
+    long_press_y = y;
 }
 
 static void drag_end(void)
 {
     drag_down = false;
+    long_press_down = false;
     if (drag_scene)
     {
         drag_scene = false;
@@ -1267,6 +1286,9 @@ static void drag_end(void)
 static void drag_move(int32_t x, int32_t y)
 {
     if (drag_scene) { test_3d_scene_drag(x, y); }
+    const int32_t moved_x = x - long_press_x;
+    const int32_t moved_y = y - long_press_y;
+    if (moved_x > LONG_PRESS_REACH || moved_x < -LONG_PRESS_REACH || moved_y > LONG_PRESS_REACH || moved_y < -LONG_PRESS_REACH) { long_press_down = false; }
     if (drag_down)
     {
         drag_dx += x - drag_x;
