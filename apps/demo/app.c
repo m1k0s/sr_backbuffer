@@ -53,10 +53,14 @@
 
 // 1 to draw test_3d_scene (tests_3d_scene.c), the full-screen 3D scene, instead of the 2D
 // tests and test_3d. A click or tap on a crate selects it, and dragging the character moves
-// it along the floor (picking, sr_3d_pick_mesh). It can also be set from the build flags
-// (e.g. -DTEST_3D_SCENE=1).
+// it along the floor (picking, sr_3d_pick_mesh). Space starts and stops ray-tracing it by
+// picking, drawn over it a part a frame: TEST_3D_SCENE_TRACE_US microseconds of rays a frame.
+// It can also be set from the build flags (e.g. -DTEST_3D_SCENE=1).
 #ifndef TEST_3D_SCENE
 #define TEST_3D_SCENE 0
+#endif
+#ifndef TEST_3D_SCENE_TRACE_US
+#define TEST_3D_SCENE_TRACE_US 8000
 #endif
 
 // 1 to draw test_3d_teapot (tests_3d_teapot.c), the Utah teapot, still, turned by dragging
@@ -896,6 +900,25 @@ static void render(const state_t* state, uint32_t delta_ms)
 #if TEST_3D_SCENE
     // It draws every pixel itself.
     test_3d_scene_draw(backbuffer, &platform_run_parallel);
+    // Space ray-traces it by picking, over it, as many rays a frame as take about
+    // TEST_3D_SCENE_TRACE_US, so that it stays interactive.
+    {
+        static bool tracing = false;
+        static uint32_t trace_rays = 64;
+        if (state->toggle && !tracing) { test_3d_scene_trace_start(backbuffer); }
+        tracing = state->toggle;
+        if (tracing)
+        {
+            const uint32_t start = platform_micros();
+            test_3d_scene_trace_step(backbuffer, trace_rays);
+            const uint32_t elapsed = platform_micros() - start;
+            // Halfway to the count that would have taken the time, within reason.
+            const uint64_t ideal = (uint64_t)trace_rays * TEST_3D_SCENE_TRACE_US / (elapsed > 0 ? elapsed : 1);
+            uint64_t next = (trace_rays + ideal) / 2;
+            if (next < 16) { next = 16; } else if (next > 65536) { next = 65536; }
+            trace_rays = (uint32_t)next;
+        }
+    }
 #elif TEST_3D_TEAPOT
     // It draws every pixel of its viewport itself, or of the scissor with TEST_3D_TEAPOT_FILL.
     test_3d_teapot_draw(backbuffer, &platform_run_parallel);
@@ -932,10 +955,10 @@ static void render(const state_t* state, uint32_t delta_ms)
     // test_3d_teapot(backbuffer, platform_millis(), NULL, false, ox, oy); // at 480x320 (true: 240x160), rocking and turning
     // test_3d_shading(backbuffer, sina, cosa, ox, oy); // matte, glossy and flat teapots
     // test_3d_materials(backbuffer, sina, cosa, ox, oy); // every material kind and depth mode
-    test_3d_depth_offset(backbuffer, sina, cosa, ox, oy); // decals on walls, by depth offset
+    // test_3d_depth_offset(backbuffer, sina, cosa, ox, oy); // decals on walls, by depth offset
     // test_3d_orthographic(backbuffer, sina, cosa, ox, oy); // an isometric view, orthographic
     // test_3d_orthographic_picking(backbuffer, sina, cosa, ox, oy); // the isometric view with a dot every 8 pixels, coloured by the mesh picked there
-    // test_3d_scene_picking(backbuffer, sina, cosa, ox, oy); // test_3d_scene with a dot every 8 pixels, coloured by the mesh picked there
+    test_3d_scene_picking(backbuffer, sina, cosa, ox, oy); // test_3d_scene with a dot every 8 pixels, coloured by the mesh picked there
     // test_edge_cases(backbuffer, sina, cosa, ox, oy, pixmap); // what no other scene draws
     // test_3d_edge_cases(backbuffer, sina, cosa, ox, oy); // meshes no other scene draws
     // test_3d_sprites(backbuffer, sina, cosa, platform_millis() / 100, ox, oy); // trees, an explosion and labels as sprites

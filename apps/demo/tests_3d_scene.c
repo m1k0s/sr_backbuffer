@@ -986,22 +986,72 @@ void test_3d_scene_release(void)
     scene_grabbed = false;
 }
 
-void test_3d_pick_dot(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t size, int32_t picked, const sr_3d_hit_t* hit, const sr_fixed_t* towards_light)
+// A ray's colour: from a palette by the instance picked, shaded by the hit's normal towards the
+// light; black for none.
+static sr_pixel_t scene_pick_color(int32_t picked, const sr_3d_hit_t* hit, const sr_fixed_t* towards_light)
 {
     static const uint8_t palette[8][3] = {
         { 230, 80, 70 }, { 80, 200, 90 }, { 70, 120, 230 }, { 235, 200, 60 },
         { 200, 90, 220 }, { 60, 210, 210 }, { 240, 140, 50 }, { 220, 220, 220 },
     };
-    sr_pixel_t color = SR_PIXEL_BLACK;
-    if (picked >= 0)
+    if (picked < 0) { return SR_PIXEL_BLACK; }
+    const uint8_t* base = palette[picked % 8];
+    sr_fixed_t lit = SR_FIXED_MUL(hit->normal[0], towards_light[0]) + SR_FIXED_MUL(hit->normal[1], towards_light[1]) + SR_FIXED_MUL(hit->normal[2], towards_light[2]);
+    if (lit < 0) { lit = 0; }
+    const sr_fixed_t shade = SCENE_FIXED(0.35f) + SR_FIXED_MUL(SCENE_FIXED(0.65f), lit);
+    return sr_pack_pixel(scene_clamp8((base[0] * shade) >> SR_FIXED_SHIFT), scene_clamp8((base[1] * shade) >> SR_FIXED_SHIFT), scene_clamp8((base[2] * shade) >> SR_FIXED_SHIFT));
+}
+
+void test_3d_pick_dot(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t size, int32_t picked, const sr_3d_hit_t* hit, const sr_fixed_t* towards_light)
+{
+    sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, (int16_t)(x - size / 2), (int16_t)(y - size / 2), (int16_t)size, (int16_t)size, scene_pick_color(picked, hit, towards_light));
+}
+
+// The progressive trace: a ray for each pixel of an image a SCENE_TRACE_SCALE-th of the
+// backbuffer's size, through the middle of the block of pixels it is drawn over, and the next
+// pixel to trace, row by row.
+#define SCENE_TRACE_SCALE 2
+static sr_backbuffer_t* scene_trace_image = NULL;
+static uint32_t scene_trace_next = 0;
+
+void test_3d_scene_trace_start(sr_backbuffer_t* backbuffer)
+{
+    assert(backbuffer != NULL);
+    const uint16_t w = (uint16_t)((backbuffer->width + SCENE_TRACE_SCALE - 1) / SCENE_TRACE_SCALE);
+    const uint16_t h = (uint16_t)((backbuffer->height + SCENE_TRACE_SCALE - 1) / SCENE_TRACE_SCALE);
+    if (scene_trace_image == NULL || scene_trace_image->width != w || scene_trace_image->height != h)
     {
-        const uint8_t* base = palette[picked % 8];
-        sr_fixed_t lit = SR_FIXED_MUL(hit->normal[0], towards_light[0]) + SR_FIXED_MUL(hit->normal[1], towards_light[1]) + SR_FIXED_MUL(hit->normal[2], towards_light[2]);
-        if (lit < 0) { lit = 0; }
-        const sr_fixed_t shade = SCENE_FIXED(0.35f) + SR_FIXED_MUL(SCENE_FIXED(0.65f), lit);
-        color = sr_pack_pixel(scene_clamp8((base[0] * shade) >> SR_FIXED_SHIFT), scene_clamp8((base[1] * shade) >> SR_FIXED_SHIFT), scene_clamp8((base[2] * shade) >> SR_FIXED_SHIFT));
+        if (scene_trace_image != NULL) { sr_backbuffer_destroy(scene_trace_image); }
+        scene_trace_image = sr_pixmap_create(w, h, NULL, backbuffer->display->allocator, backbuffer->display->allocator);
+        assert(scene_trace_image != NULL);
     }
-    sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, (int16_t)(x - size / 2), (int16_t)(y - size / 2), (int16_t)size, (int16_t)size, color);
+    sr_clear(scene_trace_image, scene_trace_image->transparent);
+    scene_trace_next = 0;
+}
+
+void test_3d_scene_trace_step(sr_backbuffer_t* backbuffer, uint32_t rays)
+{
+    assert(backbuffer != NULL);
+    const uint16_t w = (uint16_t)((backbuffer->width + SCENE_TRACE_SCALE - 1) / SCENE_TRACE_SCALE);
+    const uint16_t h = (uint16_t)((backbuffer->height + SCENE_TRACE_SCALE - 1) / SCENE_TRACE_SCALE);
+    if (scene_trace_image == NULL || scene_trace_image->width != w || scene_trace_image->height != h) { test_3d_scene_trace_start(backbuffer); }
+    sr_backbuffer_t* image = scene_trace_image;
+    const uint32_t pixels = (uint32_t)w * h;
+    if (scene_instances != NULL && scene_instance_count > 0)
+    {
+        for (uint32_t r = 0; r < rays; ++r)
+        {
+            const int32_t px = (int32_t)(scene_trace_next % w);
+            const int32_t py = (int32_t)(scene_trace_next / w);
+            const sr_fixed_t middle = (SCENE_TRACE_SCALE - 1) * SR_FIXED_1 / 2;
+            sr_3d_ray_t ray;
+            sr_3d_hit_t hit;
+            const int32_t picked = scene_pick(SR_INT32_TO_FIXED(px * SCENE_TRACE_SCALE) + middle, SR_INT32_TO_FIXED(py * SCENE_TRACE_SCALE) + middle, 0, &ray, &hit);
+            sr_draw_pixel(image, SR_CLIP_CHECKED_NONE, (int16_t)px, (int16_t)py, scene_pick_color(picked, &hit, scene_towards_light));
+            scene_trace_next = scene_trace_next + 1 < pixels ? scene_trace_next + 1 : 0;
+        }
+    }
+    sr_draw_image(backbuffer, SR_CLIP_CHECKED_NONE, 0, 0, (int16_t)(w * SCENE_TRACE_SCALE), (int16_t)(h * SCENE_TRACE_SCALE), image, 0);
 }
 
 uint32_t test_3d_scene_trace(sr_backbuffer_t* backbuffer, int32_t y, int32_t spacing, int32_t size)
