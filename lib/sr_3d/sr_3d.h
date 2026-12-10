@@ -6300,6 +6300,7 @@ typedef struct
     // Last, so that the fields before it keep the offsets that the ESP32's byte loads reach
     // without another register.
     sr_3d_bone_lighting_t bone_lighting[2]; // If light_bones: the bones as they light, and reversed (sr_3d_lighting_per_bone).
+    bool positions_narrow;                  // Whether every position's row sums fit in 32 bits (sr_3d_positions_narrow).
 } sr_3d_geometry_t;
 
 // Some of a mesh's projected positions' bounds, and how many of them are behind the near
@@ -6497,6 +6498,33 @@ static inline sr_fixed_t sr_3d_scale_for_normals(sr_fixed_t v)
     return (sr_fixed_t)(((int64_t)v * SR_FIXED_1 * 2 + (v < 0 ? -127 : 127)) / 254);
 }
 
+// The fraction bits stored positions are transformed with: the 15 of a range of 1. The 64-bit
+// sums are shifted by this constant, as the Xtensa's GCC calls a library function for a 64-bit
+// shift by a variable (3 a position made a scene of small meshes' prepare 20% slower).
+#define SR_3D_POSITION_SHIFT 15
+
+// Whether sr_3d_transform_positions_blended can sum a mesh's rows in 32 bits, with the same
+// result as in 64: true when each row of m has |m0| + |m1| + |m2| at most about 16 (in units,
+// about 5 an entry) for a range of 1 or less, half that for each doubling above it, as a stored
+// coordinate brought to SR_3D_POSITION_SHIFT fraction bits is at most 2^15 * positions_up. m is
+// the modelview, or for a skin each entry's largest magnitude over its bones
+// (sr_3d_pose_bones), which bounds a blend of any two, as that lies between them. Not inlined:
+// sr_3d_begin is, into each of its callers, and this runs once a mesh.
+static SR_NOINLINE bool sr_3d_positions_narrow(const sr_fixed_t (*m)[3], int32_t positions_up)
+{
+    // A row's sum of products, plus the rounding, must stay under 2^31.
+    const uint32_t round = 1u << (SR_3D_POSITION_SHIFT - 1);
+    const uint32_t coordinate = (1u << SR_3D_POSITION_SHIFT) * (uint32_t)positions_up;
+    const uint32_t limit = (0x7fffffffu - round) / coordinate;
+    for (int32_t row = 0; row < 3; ++row)
+    {
+        // Each magnitude is at most 2^31 and the limit under 2^31: sum in 64 bits, once a mesh.
+        const uint64_t sum = (uint64_t)sr_3d_magnitude(m[row][0]) + sr_3d_magnitude(m[row][1]) + sr_3d_magnitude(m[row][2]);
+        if (sum > limit) { return false; }
+    }
+    return true;
+}
+
 // A skin's bones in the pose, into bones in the scratch: each bone's transform from the mesh at
 // rest, then the modelview, with the positions' centre in the translation as for an unskinned
 // mesh. Its normals turn by the bone's rotation, into model space where the light was taken, or
@@ -6511,6 +6539,9 @@ static SR_NOINLINE void sr_3d_pose_bones(sr_3d_geometry_t* geometry, const sr_3d
 {
     const sr_fixed_t* L = geometry->light_direction;
     const sr_fixed_t* H = geometry->light_half;
+    // Each entry's largest magnitude over the bones, for sr_3d_positions_narrow. The most
+    // negative entry's, 2^31, is kept as that, which it reads back as 2^31.
+    uint32_t largest[3][3] = { { 0, 0, 0 }, { 0, 0, 0 }, { 0, 0, 0 } };
     for (uint32_t b = 0; b < geometry->skin->bones_count; ++b)
     {
         // The normals turn by the rotation alone: the scale is uniform.
@@ -6527,6 +6558,8 @@ static SR_NOINLINE void sr_3d_pose_bones(sr_3d_geometry_t* geometry, const sr_3d
             for (int32_t column = 0; column < 3; ++column)
             {
                 bone->m[row][column] = posed.m[row][column];
+                const uint32_t magnitude = sr_3d_magnitude(posed.m[row][column]);
+                if (magnitude > largest[row][column]) { largest[row][column] = magnitude; }
                 if (!light_bones) { bone->n[row][column] = geometry->transform_normals ? sr_3d_transform_row(geometry->normal_matrix[row], r[0][column], r[1][column], r[2][column]) : r[row][column]; }
             }
         }
@@ -6550,6 +6583,12 @@ static SR_NOINLINE void sr_3d_pose_bones(sr_3d_geometry_t* geometry, const sr_3d
         }
     }
     geometry->bones = bones;
+    const sr_fixed_t bound[3][3] = {
+        { (sr_fixed_t)largest[0][0], (sr_fixed_t)largest[0][1], (sr_fixed_t)largest[0][2] },
+        { (sr_fixed_t)largest[1][0], (sr_fixed_t)largest[1][1], (sr_fixed_t)largest[1][2] },
+        { (sr_fixed_t)largest[2][0], (sr_fixed_t)largest[2][1], (sr_fixed_t)largest[2][2] },
+    };
+    geometry->positions_narrow = sr_3d_positions_narrow(bound, geometry->positions_up);
     for (int32_t i = 0; i < 2 && light_bones; ++i)
     {
         geometry->bone_lighting[i].vertices = geometry->skin->vertices;
@@ -6729,13 +6768,9 @@ static SR_ALWAYS_INLINE bool sr_3d_begin(sr_3d_geometry_t* geometry, const sr_3d
             geometry->light_half[i] = sr_3d_scale_for_normals(geometry->light_half[i]);
         }
     }
+    if (skin == NULL) { geometry->positions_narrow = sr_3d_positions_narrow(geometry->modelview.m, geometry->positions_up); }
     return true;
 }
-
-// The fraction bits stored positions are transformed with: the 15 of a range of 1. The 64-bit
-// sums are shifted by this constant, as the Xtensa's GCC calls a library function for a 64-bit
-// shift by a variable (3 a position made a scene of small meshes' prepare 20% slower).
-#define SR_3D_POSITION_SHIFT 15
 
 // How sr_3d_transform_positions_blended and sr_3d_transform_normals_skinned_run move a run of
 // vertices: by the modelview alone (a mesh without a skin), by a skin's one bone each, or by its
@@ -6744,22 +6779,26 @@ static SR_ALWAYS_INLINE bool sr_3d_begin(sr_3d_geometry_t* geometry, const sr_3d
 #define SR_3D_VERTICES_RIGID 1
 #define SR_3D_VERTICES_BLENDED 2
 
-// Two bones' position transforms blended by a weight from 0 to 256.
-static SR_ALWAYS_INLINE void sr_3d_bone_blend_positions(sr_3d_bone_t* result, const sr_3d_bone_t* a, const sr_3d_bone_t* b, int32_t weight)
+// Two bones' position transforms blended by a weight from 0 to 256, their matrices in 32 bits if
+// narrow (sr_3d_geometry_t::positions_narrow), a constant: each entry is then under 2^16, so a
+// difference times 256 is under 2^25.
+static SR_ALWAYS_INLINE void sr_3d_bone_blend_positions(sr_3d_bone_t* result, const sr_3d_bone_t* a, const sr_3d_bone_t* b, int32_t weight, bool narrow)
 {
     for (int32_t row = 0; row < 3; ++row)
     {
         for (int32_t column = 0; column < 3; ++column)
         {
-            result->m[row][column] = a->m[row][column] + (sr_fixed_t)(((int64_t)(b->m[row][column] - a->m[row][column]) * weight + 128) >> 8);
+            const sr_fixed_t difference = b->m[row][column] - a->m[row][column];
+            result->m[row][column] = a->m[row][column] + (narrow ? (difference * weight + 128) >> 8 : (sr_fixed_t)(((int64_t)difference * weight + 128) >> 8));
         }
         result->t[row] = a->t[row] + (sr_fixed_t)(((int64_t)(b->t[row] - a->t[row]) * weight + 128) >> 8);
     }
 }
 
 // Transforms and projects the positions from entry first up to end, and gives their bounds:
-// moved as mode says (SR_3D_VERTICES_*), projected as orthographic says.
-static SR_ALWAYS_INLINE void sr_3d_transform_positions_blended(const sr_3d_geometry_t* geometry, const sr_3d_camera_t* camera, uint32_t first, uint32_t end, sr_3d_bounds_t* bounds, uint32_t mode, bool orthographic)
+// moved as mode says (SR_3D_VERTICES_*), projected as orthographic says, its rows summed in 32
+// bits if narrow (sr_3d_geometry_t::positions_narrow), a constant, or else in 64.
+static SR_ALWAYS_INLINE void sr_3d_transform_positions_blended(const sr_3d_geometry_t* geometry, const sr_3d_camera_t* camera, uint32_t first, uint32_t end, sr_3d_bounds_t* bounds, uint32_t mode, bool orthographic, bool narrow)
 {
     const int16_t* positions = geometry->positions;
     sr_fixed_t* transformed_positions = geometry->transformed_positions;
@@ -6784,7 +6823,9 @@ static SR_ALWAYS_INLINE void sr_3d_transform_positions_blended(const sr_3d_geome
     for (uint32_t i = first; i < end; i += SR_3D_POSITION_SIZE, ++v)
     {
         // As sr_3d_transform_point, from coordinates with SR_3D_POSITION_SHIFT fraction bits:
-        // each row from 64-bit products, rounded to nearest.
+        // each row's sum of products rounded to nearest. In 32 bits when the matrices are small
+        // enough (sr_3d_positions_narrow): on the ESP32 each 64-bit product takes a second
+        // multiply and each sum the carries.
         const sr_fixed_t (*m)[3] = modelview;
         const sr_fixed_t* t = translation;
         sr_3d_bone_t blended;
@@ -6797,7 +6838,7 @@ static SR_ALWAYS_INLINE void sr_3d_transform_positions_blended(const sr_3d_geome
         else if (mode == SR_3D_VERTICES_BLENDED)
         {
             const sr_3d_skin_vertex_t* skin_vertex = &skin_vertices[v];
-            sr_3d_bone_blend_positions(&blended, &bones[skin_vertex->bones[0]], &bones[skin_vertex->bones[1]], sr_3d_skin_weight(skin_vertex->weight));
+            sr_3d_bone_blend_positions(&blended, &bones[skin_vertex->bones[0]], &bones[skin_vertex->bones[1]], sr_3d_skin_weight(skin_vertex->weight), narrow);
             m = blended.m;
             t = blended.t;
         }
@@ -6805,9 +6846,18 @@ static SR_ALWAYS_INLINE void sr_3d_transform_positions_blended(const sr_3d_geome
         const int32_t x = (positions[i] * up) >> down;
         const int32_t y = (positions[i + 1] * up) >> down;
         const int32_t z = (positions[i + 2] * up) >> down;
-        T[0] = (sr_fixed_t)(((int64_t)m[0][0] * x + (int64_t)m[0][1] * y + (int64_t)m[0][2] * z + round) >> SR_3D_POSITION_SHIFT) + t[0];
-        T[1] = (sr_fixed_t)(((int64_t)m[1][0] * x + (int64_t)m[1][1] * y + (int64_t)m[1][2] * z + round) >> SR_3D_POSITION_SHIFT) + t[1];
-        T[2] = (sr_fixed_t)(((int64_t)m[2][0] * x + (int64_t)m[2][1] * y + (int64_t)m[2][2] * z + round) >> SR_3D_POSITION_SHIFT) + t[2];
+        if (narrow)
+        {
+            T[0] = ((m[0][0] * x + m[0][1] * y + m[0][2] * z + (int32_t)round) >> SR_3D_POSITION_SHIFT) + t[0];
+            T[1] = ((m[1][0] * x + m[1][1] * y + m[1][2] * z + (int32_t)round) >> SR_3D_POSITION_SHIFT) + t[1];
+            T[2] = ((m[2][0] * x + m[2][1] * y + m[2][2] * z + (int32_t)round) >> SR_3D_POSITION_SHIFT) + t[2];
+        }
+        else
+        {
+            T[0] = (sr_fixed_t)(((int64_t)m[0][0] * x + (int64_t)m[0][1] * y + (int64_t)m[0][2] * z + round) >> SR_3D_POSITION_SHIFT) + t[0];
+            T[1] = (sr_fixed_t)(((int64_t)m[1][0] * x + (int64_t)m[1][1] * y + (int64_t)m[1][2] * z + round) >> SR_3D_POSITION_SHIFT) + t[1];
+            T[2] = (sr_fixed_t)(((int64_t)m[2][0] * x + (int64_t)m[2][1] * y + (int64_t)m[2][2] * z + round) >> SR_3D_POSITION_SHIFT) + t[2];
+        }
         sr_fixed_t* V = &projected_positions[i];
         if (T[2] > near_z)
         {
@@ -6839,16 +6889,24 @@ static inline uint32_t sr_3d_skin_split(const sr_3d_skin_t* skin, uint32_t first
 }
 
 // sr_3d_transform_positions_blended under an orthographic projection: one copy for every mode,
-// out of the way of the perspective loops.
+// in 64 bits, out of the way of the perspective loops.
 static SR_NOINLINE void sr_3d_transform_positions_orthographic(const sr_3d_geometry_t* geometry, const sr_3d_camera_t* camera, uint32_t first, uint32_t end, sr_3d_bounds_t* bounds, uint32_t mode)
 {
-    sr_3d_transform_positions_blended(geometry, camera, first, end, bounds, mode, true);
+    sr_3d_transform_positions_blended(geometry, camera, first, end, bounds, mode, true, false);
+}
+
+// sr_3d_transform_positions_blended under a perspective projection in 64 bits: one copy for
+// every mode, out of line, as the 32-bit loops take nearly every mesh.
+static SR_NOINLINE void sr_3d_transform_positions_wide(const sr_3d_geometry_t* geometry, const sr_3d_camera_t* camera, uint32_t first, uint32_t end, sr_3d_bounds_t* bounds, uint32_t mode)
+{
+    sr_3d_transform_positions_blended(geometry, camera, first, end, bounds, mode, false, false);
 }
 
 // sr_3d_transform_positions_blended for a skin: its rigid vertices in the range, then its
 // blended ones, their bounds together. A copy for each projection
-// (sr_3d_transform_positions_skinned, sr_3d_transform_positions_skinned_orthographic).
-static SR_ALWAYS_INLINE void sr_3d_transform_positions_skinned_with(const sr_3d_geometry_t* geometry, const sr_3d_camera_t* camera, uint32_t first, uint32_t end, sr_3d_bounds_t* bounds, bool orthographic)
+// (sr_3d_transform_positions_skinned, sr_3d_transform_positions_skinned_orthographic); under
+// perspective, inlined in 32 bits if narrow, a constant, or else sr_3d_transform_positions_wide.
+static SR_ALWAYS_INLINE void sr_3d_transform_positions_skinned_with(const sr_3d_geometry_t* geometry, const sr_3d_camera_t* camera, uint32_t first, uint32_t end, sr_3d_bounds_t* bounds, bool orthographic, bool narrow)
 {
     const uint32_t split = sr_3d_skin_split(geometry->skin, first, end, SR_3D_POSITION_SIZE);
     sr_3d_bounds_t blended;
@@ -6857,10 +6915,15 @@ static SR_ALWAYS_INLINE void sr_3d_transform_positions_skinned_with(const sr_3d_
         sr_3d_transform_positions_orthographic(geometry, camera, first, split, bounds, SR_3D_VERTICES_RIGID);
         sr_3d_transform_positions_orthographic(geometry, camera, split, end, &blended, SR_3D_VERTICES_BLENDED);
     }
+    else if (narrow)
+    {
+        sr_3d_transform_positions_blended(geometry, camera, first, split, bounds, SR_3D_VERTICES_RIGID, false, true);
+        sr_3d_transform_positions_blended(geometry, camera, split, end, &blended, SR_3D_VERTICES_BLENDED, false, true);
+    }
     else
     {
-        sr_3d_transform_positions_blended(geometry, camera, first, split, bounds, SR_3D_VERTICES_RIGID, false);
-        sr_3d_transform_positions_blended(geometry, camera, split, end, &blended, SR_3D_VERTICES_BLENDED, false);
+        sr_3d_transform_positions_wide(geometry, camera, first, split, bounds, SR_3D_VERTICES_RIGID);
+        sr_3d_transform_positions_wide(geometry, camera, split, end, &blended, SR_3D_VERTICES_BLENDED);
     }
     if (blended.min_x < bounds->min_x) { bounds->min_x = blended.min_x; }
     if (blended.min_y < bounds->min_y) { bounds->min_y = blended.min_y; }
@@ -6870,22 +6933,24 @@ static SR_ALWAYS_INLINE void sr_3d_transform_positions_skinned_with(const sr_3d_
 }
 static void sr_3d_transform_positions_skinned(const sr_3d_geometry_t* geometry, const sr_3d_camera_t* camera, uint32_t first, uint32_t end, sr_3d_bounds_t* bounds)
 {
-    sr_3d_transform_positions_skinned_with(geometry, camera, first, end, bounds, false);
+    if (geometry->positions_narrow) { sr_3d_transform_positions_skinned_with(geometry, camera, first, end, bounds, false, true); }
+    else { sr_3d_transform_positions_skinned_with(geometry, camera, first, end, bounds, false, false); }
 }
 static SR_NOINLINE void sr_3d_transform_positions_skinned_orthographic(const sr_3d_geometry_t* geometry, const sr_3d_camera_t* camera, uint32_t first, uint32_t end, sr_3d_bounds_t* bounds)
 {
-    sr_3d_transform_positions_skinned_with(geometry, camera, first, end, bounds, true);
+    sr_3d_transform_positions_skinned_with(geometry, camera, first, end, bounds, true, false);
 }
 
 // sr_3d_transform_positions_blended, with a loop of its own for a pose that blends and for a
-// skin, so that meshes without either lose nothing to them. orthographic is the camera's, a
-// constant.
+// skin, so that meshes without either lose nothing to them, and in 32 bits where the mesh's
+// matrices allow. orthographic is the camera's, a constant.
 static SR_ALWAYS_INLINE void sr_3d_transform_positions(const sr_3d_geometry_t* geometry, const sr_3d_camera_t* camera, uint32_t first, uint32_t end, sr_3d_bounds_t* bounds, bool orthographic)
 {
     if (geometry->bones != NULL && SR_NEVER_TAKEN(orthographic)) { sr_3d_transform_positions_skinned_orthographic(geometry, camera, first, end, bounds); }
     else if (geometry->bones != NULL) { sr_3d_transform_positions_skinned(geometry, camera, first, end, bounds); }
     else if (SR_NEVER_TAKEN(orthographic)) { sr_3d_transform_positions_orthographic(geometry, camera, first, end, bounds, SR_3D_VERTICES_UNSKINNED); }
-    else { sr_3d_transform_positions_blended(geometry, camera, first, end, bounds, SR_3D_VERTICES_UNSKINNED, false); }
+    else if (geometry->positions_narrow) { sr_3d_transform_positions_blended(geometry, camera, first, end, bounds, SR_3D_VERTICES_UNSKINNED, false, true); }
+    else { sr_3d_transform_positions_wide(geometry, camera, first, end, bounds, SR_3D_VERTICES_UNSKINNED); }
 }
 
 // Turns a skin's normals from entry first up to end by their bones into transformed_normals,
