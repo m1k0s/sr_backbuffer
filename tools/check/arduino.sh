@@ -13,12 +13,20 @@ set -e
 cd "$(dirname "$0")/../.."
 [ $# = 0 ] || { sed -n '2,/^set -e/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
-headers='Arduino|Wire|LittleFS|SPIFFS|FS|SD|SD_MMC|SPI|HardwareSerial|HWCDC|USBCDC|USB|Preferences|WiFi|Esp|pgmspace|esp32-hal[A-Za-z0-9_-]*'
-functions='millis|micros|delay|delayMicroseconds|yield|pinMode|digitalRead|digitalWrite|digitalPinToInterrupt|analogRead|analogReadMilliVolts|analogReadResolution|analogSetAttenuation|analogWrite|attachInterrupt|attachInterruptArg|detachInterrupt|ledcAttach|ledcWrite|tone|noTone|shiftIn|shiftOut|pulseIn|setCpuFrequencyMhz|getCpuFrequencyMhz|getApbFrequency|getArduinoLoopTaskStackSize|xTaskCreateUniversal|psramFound|ps_malloc|temperatureRead'
+headers='Arduino|Wire|LittleFS|SPIFFS|FS|SD|SD_MMC|SPI|HardwareSerial|HWCDC|USBCDC|USB'
+headers="$headers|Preferences|WiFi|Esp|pgmspace|esp32-hal[A-Za-z0-9_-]*"
+functions='millis|micros|delay|delayMicroseconds|yield|pinMode|digitalRead|digitalWrite'
+functions="$functions|digitalPinToInterrupt|analogRead|analogReadMilliVolts|analogReadResolution"
+functions="$functions|analogSetAttenuation|analogWrite|attachInterrupt|attachInterruptArg"
+functions="$functions|detachInterrupt|ledcAttach|ledcWrite|tone|noTone|shiftIn|shiftOut|pulseIn"
+functions="$functions|setCpuFrequencyMhz|getCpuFrequencyMhz|getApbFrequency"
+functions="$functions|getArduinoLoopTaskStackSize|xTaskCreateUniversal|psramFound|ps_malloc"
+functions="$functions|temperatureRead"
 objects='Serial[0-9]?|Wire[0-9]?|LittleFS|SPIFFS|SD|SPI|ESP|Preferences'
 # A name not part of a longer one (platform_millis, vTaskDelay).
 before='(^|[^A-Za-z0-9_])'
-pattern="#[[:space:]]*include[[:space:]]*[<\"]($headers)\.h[>\"]|$before($functions)[[:space:]]*\(|$before($objects)\.[A-Za-z_]"
+pattern="#[[:space:]]*include[[:space:]]*[<\"]($headers)\.h[>\"]"
+pattern="$pattern|$before($functions)[[:space:]]*\(|$before($objects)\.[A-Za-z_]"
 
 # Sources git has or would add, not build output.
 paths=

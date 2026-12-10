@@ -29,12 +29,13 @@
 
 /* The ESP32 platform layer for an app (app.h; apps/demo/app.c is the test app), on ESP-IDF's
  * APIs alone: esp32_start starts it and esp32_frame runs a frame, called by Arduino's setup and
- * loop under PlatformIO's Arduino framework, or by app_main on plain ESP-IDF. The display is the board's panel (lcd_display_create), which takes only the app's
- * rotation, whether it turns and its allocator from its configuration. With the app's vsync, each
- * frame waits for its time, VSYNC_FPS a second (refresh_wait). Input is the board's
- * buttons and, with a TOUCH_* driver (lib/touch), its touch screen; with an IMU_* driver
- * (lib/imu), its motion sensor is read in platform_motion, and with a POWER_* driver
- * (lib/power), its battery in platform_power. Files are files_esp32.cpp's. */
+ * loop under PlatformIO's Arduino framework, or by app_main on plain ESP-IDF. The display is the
+ * board's panel (lcd_display_create), which takes only the app's rotation, whether it turns and
+ * its allocator from its configuration. With the app's vsync, each frame waits for its time,
+ * VSYNC_FPS a second (refresh_wait). Input is the board's buttons and, with a TOUCH_* driver
+ * (lib/touch), its touch screen; with an IMU_* driver (lib/imu), its motion sensor is read in
+ * platform_motion, and with a POWER_* driver (lib/power), its battery in platform_power. Files
+ * are files_esp32.cpp's. */
 
 // 1 to print the loop task's and the worker's stack use (their high-water marks) on the USB
 // serial port every 2 seconds, as "stack: loop used N of N bytes, worker used N of N bytes". It
