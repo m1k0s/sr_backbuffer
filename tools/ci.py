@@ -29,8 +29,9 @@
 # remote as wip/<checkout> (board/<env>/<checkout> for --board and --perf), leaving the branch,
 # index and stash alone, then follows the run that push starts: a line per job as it ends (a
 # failed one's with its failed step and first error), a failed job's last lines, board.py's
-# output, a failed run's too (with -v, PlatformIO's from its flash too), and exit status 1 if
-# any failed, was cancelled or had no runner. board.py's arguments are checked here by its own
+# output, a failed run's too (with -v, PlatformIO's from its flash too), then the failed jobs'
+# lines again, so that its last lines say what failed, and exit status 1 if any failed, was
+# cancelled or had no runner. board.py's arguments are checked here by its own
 # parser, then go in the commit's message as a Board-Args trailer. A job no online runner has the
 # labels for is reported, not waited for. Reads the run through Gitea's API with
 # the user's token: the macOS keychain's item gitea-local, or GITEA_TOKEN. CI_URL is Gitea's
@@ -250,6 +251,7 @@ print(f"run {run['id']} on {branch}: {run.get('html_url', '')}")
 # Its jobs, until each has ended or has no runner to take it.
 reported = set()
 failed = []
+failed_lines = []  # their lines, again at the end: what `ci.py | tail` shows after the logs
 unfinished = []    # the names of jobs cancelled, or with no runner to take them
 while True:
     jobs = get(f"actions/runs/{run['id']}/jobs").get('jobs') or []
@@ -271,7 +273,10 @@ while True:
                     why += ' (the CI\'s, it seems: run it again before changing code)'
             elif word == 'cancelled':
                 unfinished.append(job['name'])
-            print(f"  {word:<10}{job['name']}{duration(job)}{why}", flush=True)
+            line = f"  {word:<10}{job['name']}{duration(job)}{why}"
+            print(line, flush=True)
+            if word == 'FAILED':
+                failed_lines.append(line)
             reported.add(job['id'])
         elif job['status'] in ('queued', 'waiting') and not any(set(job.get('labels', [])) <= labels for labels in online):
             print(f"  {'no runner':<10}{job['name']} ({', '.join(job.get('labels', []))})", flush=True)
@@ -310,7 +315,8 @@ if board:
                     f.write('\n'.join(line for line in lines[start + 1:end] if line != 'board.py: it panicked:') + '\n')
                 print(f'wrote {output}')
 if failed:
-    print('failed')
+    print(f"\nfailed in run {run['id']}:")
+    print('\n'.join(failed_lines))
 elif unfinished:
     print(f"not all passed: {', '.join(unfinished)} didn't run to the end")
 else:

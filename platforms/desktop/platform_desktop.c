@@ -255,6 +255,10 @@ uint32_t desktop_click(desktop_clicks_t* clicks, uint32_t button, uint32_t time,
 // the file gets all of its rows. NULL without --snap or --record.
 static sr_display_t* whole_frames;
 
+// The app's clock under a snapshot or a recording: it moves on by a 60th of a second as each
+// frame's last row is sent (desktop_clock_fix).
+#define RECORD_FPS 60
+
 // Snapshots (desktop_snapshot): the requested frame's rows are converted to RGB as they are
 // sent, into PNG scanlines (a filter byte, 0, then the pixels), and written once the last row
 // is in, uncompressed (stored deflate blocks), which needs no zlib.
@@ -393,6 +397,10 @@ static void snapshot_send(sr_display_t* display, const sr_pixel_t* pixels, int32
             return;
         }
     }
+    if ((uint32_t)y + h == (uint32_t)backbuffer->height)
+    {
+        desktop_clock_fix((uint64_t)snapshot.frames * 1000000u / RECORD_FPS);
+    }
     if (snapshot.scanlines == NULL)
     {
         return;
@@ -425,7 +433,6 @@ static void snapshot_send(sr_display_t* display, const sr_pixel_t* pixels, int32
 
 // Recordings (desktop_snapshot's --record): each row is converted to RGB and written as it is
 // sent, and the app's clock moves on as each frame's last row is in.
-#define RECORD_FPS 60
 static struct
 {
     sr_display_send_t send;             // the display's own
@@ -581,6 +588,7 @@ void desktop_snapshot(sr_display_t* display, int argc, const char* const argv[])
     snapshot.send = display->send;
     display->send = &snapshot_send;
     whole_frames = display;
+    desktop_clock_fix(0);
 #else
     SR_UNUSED(display);
     SR_UNUSED(frame);
