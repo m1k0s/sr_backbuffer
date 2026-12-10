@@ -276,7 +276,6 @@ static sr_fixed_t speck_sin[DUST_SPECKS], speck_cos[DUST_SPECKS];
 // What the camera looks at, the crate's middle, and from where.
 static const sr_fixed_t target[3] = { 0, SR_FIXED_1 / 2, 0 };
 static const sr_fixed_t eye[3] = { SR_FLOAT_TO_FIXED(2.6f), SR_FLOAT_TO_FIXED(2.2f), SR_FLOAT_TO_FIXED(3.4f) };
-#define CRATE_REACH SR_FLOAT_TO_FIXED(0.7f)  // the crate's half-size and then some, for a tap
 
 // The buttons: whether each is down, since when, and whether its hold has acted.
 typedef struct
@@ -471,18 +470,20 @@ static void draw_overlay(sr_backbuffer_t* backbuffer)
     sr_draw_text(backbuffer, SR_CLIP_CHECKED_NONE, fps_line.length, fps_line.text, (int16_t)fps_x, (int16_t)fps_baseline, 0, 0, font, SR_PIXEL_WHITE);
 }
 
-// Whether a point is on the crate: a box about the screen's centre, where the camera looks, sized
-// for the camera's distance.
+// Whether a point shows the crate, as the last frame placed it: the nearest of its meshes that
+// the ray through the point meets (picking), wherever it hops or spins.
 static bool on_crate(int32_t x, int32_t y)
 {
-    const sr_fixed_t dx_eye = eye[0] - target[0], dy_eye = eye[1] - target[1], dz_eye = eye[2] - target[2];
-    const sr_fixed_t squared = SR_FIXED_MUL(dx_eye, dx_eye) + SR_FIXED_MUL(dy_eye, dy_eye) + SR_FIXED_MUL(dz_eye, dz_eye);
-    const sr_fixed_t distance = SR_FIXED_MUL(squared, sr_maths_reciprocal_sqrt(squared));
-    const sr_fixed_t across = SR_FIXED_DIV(SR_FIXED_MUL(SR_FIXED_MUL(CRATE_REACH, camera.projection.x_scale), camera.half_width), distance);
-    const sr_fixed_t up = SR_FIXED_DIV(SR_FIXED_MUL(SR_FIXED_MUL(CRATE_REACH, camera.projection.y_scale), camera.half_height), distance);
-    const sr_fixed_t dx = SR_INT32_TO_FIXED(x) - camera.half_width;
-    const sr_fixed_t dy = SR_INT32_TO_FIXED(y) - camera.half_height;
-    return dx > -across && dx < across && dy > -up && dy < up;
+    sr_3d_ray_t ray;
+    sr_3d_camera_ray(&ray, &camera, SR_INT32_TO_FIXED(x), SR_INT32_TO_FIXED(y));
+    sr_3d_hit_t hit = { .t = SR_FIXED_MAX };
+    const sr_3d_mesh_t* picked = NULL;
+    for (uint32_t i = 0; i < instance_count; ++i)
+    {
+        const sr_3d_mesh_instance_t* instance = &instances[i];
+        if (sr_3d_pick_mesh(&ray, instance->mesh, &instance->pose, &instance->model, &hit)) { picked = instance->mesh; }
+    }
+    return picked == &crate_mesh;
 }
 
 static void hold_buttons(uint32_t now)
