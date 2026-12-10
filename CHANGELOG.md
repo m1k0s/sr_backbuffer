@@ -280,6 +280,9 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- A desktop snapshot (`--snap FILE --snap-frame N`) runs on the app's clock as a recording does,
+  moved on a 60th of a second a frame, so that an app animated by the clock gives the same frame
+  N on every run.
 - Affine textured triangles in `sr_3d.h` (`SR_3D_PERSPECTIVE_AFFINE`, and every material under
   an orthographic camera) interpolate their texture coordinates in texels, as perspective-correct
   ones do, not in fractions of the map. A large triangle with a repeated texture no longer

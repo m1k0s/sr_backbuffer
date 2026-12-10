@@ -159,11 +159,11 @@ uint32_t desktop_click(desktop_clicks_t* clicks, uint32_t button, uint32_t time,
 //     --record FILE       write every frame to FILE as raw 24-bit RGB, top row first, then quit
 //     --record-seconds N  how long a recording is, at 60 frames a second (10 by default)
 //
-// A recording fixes the app's clock (desktop_clock_fix) at 0 and moves it on a 60th of a second
-// with each frame sent, so that the video plays at the app's speed however long the frames took,
-// and an app that seeds from the clock makes the same frames every run. Once written, it logs
-// the ffmpeg command line that makes a video of it. The frame's size must stay the same: a
-// recording stops at a frame of another size.
+// A snapshot or a recording fixes the app's clock (desktop_clock_fix) at 0 and moves it on a 60th
+// of a second with each frame sent, so that a video plays at the app's speed however long the
+// frames took, and an app that animates by the clock or seeds from it makes the same frames every
+// run. Once written, a recording logs the ffmpeg command line that makes a video of it. The
+// frame's size must stay the same: a recording stops at a frame of another size.
 //
 // Call once the display is made, before the first frame. Without --snap or --record it changes
 // nothing; with one, it takes over the display's send, passing every frame on. Other arguments
