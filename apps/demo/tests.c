@@ -638,6 +638,85 @@ void test_image_scaling(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t o
 }
 
 /**
+ *  SR_DRAW_BILINEAR: a 4x4 pixmap magnified nearest and bilinear, a keyed sprite on a backing,
+ *  and two frames of a sheet, the first drawn plain and mirrored. Bilinear texels are smooth
+ *  ramps between texel centres, held flat for half a texel at the edges; the keyed sprite keeps
+ *  the outline nearest gives it, with no magenta fringe; no green from the second frame shows
+ *  at the edge of the first. The last copy runs off the right edge.
+ */
+void test_image_bilinear(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t oy)
+{
+    #define bilinear_m SR_PIXEL_MAGENTA
+    static const sr_pixel_t gradient_pixels[] PROGMEM = {
+        sr_pack_pixel(  0,   0, 255), sr_pack_pixel( 85,   0, 215), sr_pack_pixel(170,   0, 175), sr_pack_pixel(255,   0, 135),
+        sr_pack_pixel(  0,  85, 215), sr_pack_pixel( 85,  85, 175), sr_pack_pixel(170,  85, 135), sr_pack_pixel(255,  85,  95),
+        sr_pack_pixel(  0, 170, 175), sr_pack_pixel( 85, 170, 135), sr_pack_pixel(170, 170,  95), sr_pack_pixel(255, 170,  55),
+        sr_pack_pixel(  0, 255, 135), sr_pack_pixel( 85, 255,  95), sr_pack_pixel(170, 255,  55), sr_pack_pixel(255, 255,  15),
+    };
+    // A diamond in the chroma key.
+    static const sr_pixel_t keyed_pixels[] PROGMEM = {
+        bilinear_m, bilinear_m, SR_PIXEL_WHITE, SR_PIXEL_WHITE, bilinear_m, bilinear_m,
+        bilinear_m, SR_PIXEL_YELLOW, SR_PIXEL_RED, SR_PIXEL_RED, SR_PIXEL_YELLOW, bilinear_m,
+        SR_PIXEL_WHITE, SR_PIXEL_RED, SR_PIXEL_BLUE, SR_PIXEL_BLUE, SR_PIXEL_RED, SR_PIXEL_WHITE,
+        SR_PIXEL_WHITE, SR_PIXEL_RED, SR_PIXEL_BLUE, SR_PIXEL_BLUE, SR_PIXEL_RED, SR_PIXEL_WHITE,
+        bilinear_m, SR_PIXEL_YELLOW, SR_PIXEL_RED, SR_PIXEL_RED, SR_PIXEL_YELLOW, bilinear_m,
+        bilinear_m, bilinear_m, SR_PIXEL_WHITE, SR_PIXEL_WHITE, bilinear_m, bilinear_m,
+    };
+    // Two 4x4 frames side by side: a ramp, then solid green.
+    static const sr_pixel_t sheet_pixels[] PROGMEM = {
+        SR_PIXEL_BLACK, SR_PIXEL_RED, SR_PIXEL_WHITE, SR_PIXEL_BLUE, SR_PIXEL_GREEN, SR_PIXEL_GREEN, SR_PIXEL_GREEN, SR_PIXEL_GREEN,
+        SR_PIXEL_RED, SR_PIXEL_WHITE, SR_PIXEL_BLUE, SR_PIXEL_BLACK, SR_PIXEL_GREEN, SR_PIXEL_GREEN, SR_PIXEL_GREEN, SR_PIXEL_GREEN,
+        SR_PIXEL_WHITE, SR_PIXEL_BLUE, SR_PIXEL_BLACK, SR_PIXEL_RED, SR_PIXEL_GREEN, SR_PIXEL_GREEN, SR_PIXEL_GREEN, SR_PIXEL_GREEN,
+        SR_PIXEL_BLUE, SR_PIXEL_BLACK, SR_PIXEL_RED, SR_PIXEL_WHITE, SR_PIXEL_GREEN, SR_PIXEL_GREEN, SR_PIXEL_GREEN, SR_PIXEL_GREEN,
+    };
+    #undef bilinear_m
+    static const sr_backbuffer_t gradient PROGMEM = {
+        .buffer = (uint8_t*)gradient_pixels, .width = 4, .height = 4, .pitch = 4 * sizeof(sr_pixel_t),
+        .scissor_x0 = 0, .scissor_y0 = 0, .scissor_x1 = 3, .scissor_y1 = 3,
+        .type = (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_external),
+        .transparent = SR_PIXEL_MAGENTA,
+    };
+    static const sr_backbuffer_t keyed PROGMEM = {
+        .buffer = (uint8_t*)keyed_pixels, .width = 6, .height = 6, .pitch = 6 * sizeof(sr_pixel_t),
+        .scissor_x0 = 0, .scissor_y0 = 0, .scissor_x1 = 5, .scissor_y1 = 5,
+        .type = (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_external),
+        .transparent = SR_PIXEL_MAGENTA,
+    };
+    static const sr_backbuffer_t sheet_image PROGMEM = {
+        .buffer = (uint8_t*)sheet_pixels, .width = 8, .height = 4, .pitch = 8 * sizeof(sr_pixel_t),
+        .scissor_x0 = 0, .scissor_y0 = 0, .scissor_x1 = 7, .scissor_y1 = 3,
+        .type = (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_external),
+        .transparent = SR_PIXEL_MAGENTA,
+    };
+    static const sr_sprite_sheet_t sheet = { .image = &sheet_image, .w = 4, .h = 4, .count = 2 };
+
+    const int16_t gap = 6;
+    int16_t x = (int16_t)(gap + SR_FIXED_TO_INT32(ox));
+    int16_t y = (int16_t)(gap + SR_FIXED_TO_INT32(oy));
+    sr_backbuffer_t* image = (sr_backbuffer_t*)&gradient;
+
+    // Magnified 13 times each way: nearest, then bilinear, then bilinear stretched unevenly.
+    sr_draw_image(backbuffer, SR_CLIP_CHECKED_NONE, x, y, 52, 52, image, SR_PIXEL_WHITE);
+    sr_draw_image(backbuffer, SR_CLIP_CHECKED_NONE | SR_DRAW_BILINEAR, (int16_t)(x + 52 + gap), y, 52, 52, image, SR_PIXEL_WHITE);
+    sr_draw_image(backbuffer, SR_CLIP_CHECKED_NONE | SR_DRAW_BILINEAR, (int16_t)(x + 2 * (52 + gap)), y, 75, 23, image, SR_PIXEL_WHITE);
+    sr_draw_image(backbuffer, SR_DRAW_BILINEAR, (int16_t)(backbuffer->width - 30), y, 52, 52, image, SR_PIXEL_WHITE);
+    y = (int16_t)(y + 52 + gap);
+
+    // The keyed sprite on a grey backing, nearest then bilinear.
+    image = (sr_backbuffer_t*)&keyed;
+    sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, x, y, (int16_t)(2 * 60 + gap), 60, sr_pack_pixel(96, 96, 96));
+    sr_draw_image(backbuffer, SR_CLIP_CHECKED_NONE, x, y, 60, 60, image, SR_PIXEL_WHITE);
+    sr_draw_image(backbuffer, SR_CLIP_CHECKED_NONE | SR_DRAW_BILINEAR, (int16_t)(x + 60 + gap), y, 60, 60, image, SR_PIXEL_WHITE);
+    y = (int16_t)(y + 60 + gap);
+
+    // Frame 0 of the sheet: plain, mirrored each way, then frame 1 at its own size.
+    sr_draw_sprite(backbuffer, SR_CLIP_CHECKED_NONE | SR_DRAW_BILINEAR, x, y, &sheet, 0, .w = 40, .h = 40);
+    sr_draw_sprite(backbuffer, SR_CLIP_CHECKED_NONE | SR_DRAW_BILINEAR, (int16_t)(x + 40 + gap), y, &sheet, 0, .w = 40, .h = 40, .flags = SR_SPRITE_FLIP_X);
+    sr_draw_sprite(backbuffer, SR_CLIP_CHECKED_NONE | SR_DRAW_BILINEAR, (int16_t)(x + 2 * (40 + gap)), y, &sheet, 0, .w = 40, .h = 40, .flags = SR_SPRITE_FLIP_Y);
+    sr_draw_sprite(backbuffer, SR_CLIP_CHECKED_NONE | SR_DRAW_BILINEAR, (int16_t)(x + 3 * (40 + gap)), y, &sheet, 1);
+}
+
+/**
  *  Antialiased line endpoints & scissor clipping.
  *  Two scissor boxes, each ringed by a 1px green guard frame just outside the scissor.
  *  Left box: a fan of AA lines from the centre ending exactly on the scissor edge, plus

@@ -151,6 +151,7 @@ static void draw_3d_orthographic(const frame_t* f) { test_3d_orthographic(f->bb,
 static void draw_3d_orthographic_picking(const frame_t* f) { test_3d_orthographic_picking(f->bb, f->s, f->c, f->ox, f->oy); }
 static void draw_3d_scene_picking(const frame_t* f) { test_3d_scene_picking(f->bb, f->s, f->c, f->ox, f->oy); }
 static void draw_image_scaling(const frame_t* f) { test_image_scaling(f->bb, f->ox, f->oy); }
+static void draw_image_bilinear(const frame_t* f) { test_image_bilinear(f->bb, f->ox, f->oy); }
 static void draw_aa_lines(const frame_t* f) { test_aa_lines(f->bb, f->ox, f->oy); }
 static void draw_scissor_overhang(const frame_t* f) { test_scissor_overhang(f->bb, f->ox, f->oy); }
 static void draw_text_overhang(const frame_t* f) { test_text_overhang(f->bb, f->ox, f->oy); }
@@ -191,6 +192,7 @@ static const scene_t scene_list[] =
     { "3d_depth_offset", draw_3d_depth_offset, false, NULL },
     { "3d_orthographic", draw_3d_orthographic, false, NULL },
     { "image_scaling", draw_image_scaling, false, NULL },
+    { "image_bilinear", draw_image_bilinear, false, NULL },
     { "aa_lines", draw_aa_lines, false, NULL },
     { "scissor_overhang", draw_scissor_overhang, false, NULL },
     { "text_overhang", draw_text_overhang, false, NULL },
