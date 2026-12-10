@@ -78,6 +78,22 @@ void test_3d_scene_draw(sr_backbuffer_t* backbuffer, sr_run_parallel_t run);
 // prepass, the meshes that write depth are drawn first with a SR_3D_COLOR_WRITE_OFF material,
 // which draws the same pixels.
 void test_3d_scene_meshes(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy, sr_run_parallel_t run, bool clear, bool prepass);
+// Picking (sr_3d_pick_mesh) in test_3d_scene as it was last prepared. A press at a point of the
+// backbuffer selects the crate there, which is then drawn lit up, or grabs the character, and
+// returns whether it grabbed it: a drag then moves the character along the floor, keeping the
+// point grabbed under the point dragged to, until released. A press anywhere else deselects.
+bool test_3d_scene_press(int32_t x, int32_t y);
+void test_3d_scene_drag(int32_t x, int32_t y);
+void test_3d_scene_release(void);
+// test_3d_scene "ray-traced": a row of dots, size pixels square, spacing pixels apart from
+// spacing / 2 on, centred on row y, each coloured by the instance the ray through its centre
+// meets, shaded by the hit's normal; black where it meets none. Returns how many rays it cast.
+// test_3d_scene_picking draws the scene and dots over it, every 8 pixels, to show they match.
+uint32_t test_3d_scene_trace(sr_backbuffer_t* backbuffer, int32_t y, int32_t spacing, int32_t size);
+void test_3d_scene_picking(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy);
+// A dot for a ray traced as test_3d_scene_trace draws them: picked, an instance's index (-1 for
+// none), coloured from a palette by it and shaded by the hit's normal towards the light.
+void test_3d_pick_dot(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t size, int32_t picked, const sr_3d_hit_t* hit, const sr_fixed_t* towards_light);
 // The Utah teapot, lit, over a gradient, rocking and turning at time ms, then turned by turn
 // (a rotation in view space, or NULL for none), in a 480x320 viewport (or 240x160 with half)
 // centred in the backbuffer (the gradient over the whole scissor with TEST_3D_TEAPOT_FILL): one
@@ -109,6 +125,9 @@ void test_3d_depth_offset(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed
 // An isometric view through an orthographic camera (tests_3d_orthographic.c), turning: a
 // textured floor, cubes of each kind in fog, a pillar the near plane cuts, a decal and trees.
 void test_3d_orthographic(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy);
+// test_3d_orthographic with dots over it every 8 pixels, as test_3d_scene_picking draws them:
+// picking through an orthographic camera.
+void test_3d_orthographic_picking(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy);
 // Meshes the other 3D scenes don't draw (tests_3d_edge_cases.c): a repeated texture, cubes
 // flattened by their transforms, a row of cubes through a triangle list, a cube far off to the
 // side, and a floor clipped against the guard band.

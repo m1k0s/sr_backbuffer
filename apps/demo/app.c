@@ -52,7 +52,9 @@
 #endif
 
 // 1 to draw test_3d_scene (tests_3d_scene.c), the full-screen 3D scene, instead of the 2D
-// tests and test_3d. It can also be set from the build flags (e.g. -DTEST_3D_SCENE=1).
+// tests and test_3d. A click or tap on a crate selects it, and dragging the character moves
+// it along the floor (picking, sr_3d_pick_mesh). It can also be set from the build flags
+// (e.g. -DTEST_3D_SCENE=1).
 #ifndef TEST_3D_SCENE
 #define TEST_3D_SCENE 0
 #endif
@@ -1208,6 +1210,9 @@ static void nuklear_scroll(float dx, float dy)
 }
 
 // A drag starts with the left mouse button or finger 0 going down, except on a Nuklear window.
+// test_3d_scene's character, grabbed (test_3d_scene_press): the drag moves it, not the angle.
+static bool drag_scene = false;
+
 static void drag_start(int32_t x, int32_t y)
 {
 #if TEST_NUKLEAR
@@ -1215,12 +1220,28 @@ static void drag_start(int32_t x, int32_t y)
 #else
     drag_down = true;
 #endif
+#if TEST_3D_SCENE
+    // A press selects a crate, or grabs the character.
+    drag_scene = test_3d_scene_press(x, y);
+    if (drag_scene) { drag_down = false; }
+#endif
     drag_x = x;
     drag_y = y;
 }
 
+static void drag_end(void)
+{
+    drag_down = false;
+    if (drag_scene)
+    {
+        drag_scene = false;
+        test_3d_scene_release();
+    }
+}
+
 static void drag_move(int32_t x, int32_t y)
 {
+    if (drag_scene) { test_3d_scene_drag(x, y); }
     if (drag_down)
     {
         drag_dx += x - drag_x;
@@ -1276,7 +1297,7 @@ void app_event(const app_event_t* event)
         nuklear_mouse_button(mouse->button, mouse->x, mouse->y, down, down && mouse->clicks == 2);
         if (mouse->button == APP_MOUSE_LEFT)
         {
-            if (down) { drag_start(mouse->x, mouse->y); } else { drag_down = false; }
+            if (down) { drag_start(mouse->x, mouse->y); } else { drag_end(); }
         }
         break;
     }
@@ -1298,14 +1319,14 @@ void app_event(const app_event_t* event)
             {
             case APP_EVENT_TOUCH_DOWN: drag_start(touch->x, touch->y); break;
             case APP_EVENT_TOUCH_MOVE: drag_move(touch->x, touch->y); break;
-            default: drag_down = false; break;
+            default: drag_end(); break;
             }
         }
         break;
     }
     case APP_EVENT_UNFOCUSED:
         // Keys and buttons down now won't report going up: let go of them.
-        drag_down = false;
+        drag_end();
         for (int32_t key = 0; key < APP_KEY_COUNT; ++key)
         {
             if (keys[key])
