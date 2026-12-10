@@ -72,6 +72,10 @@
 // How often the board looks for a press while idle, in milliseconds: the core sleeps between.
 #define IDLE_POLL_MS 50
 
+// The CPU's clock while the panel is dark, in MHz: the lowest that keeps the APB bus, and so
+// the USB Serial/JTAG port, the buttons' GPIO and the touch controller's I2C, at their rates.
+#define IDLE_CPU_MHZ 80
+
 // With the app's vsync, how many frames a second a board draws at most, from 1 to
 // PANEL_REFRESH_HZ: 30 halves the core's work at the panel's full rate. Where the panel's TE
 // signal is wired (lcd_te_pin), a frame starts on every PANEL_REFRESH_HZ / VSYNC_FPS'th
@@ -1065,6 +1069,8 @@ typedef enum
     idle_waking
 } idle_state_t;
 static idle_state_t idle_state = idle_awake;
+// The CPU's clock while awake, in MHz, which waking sets back.
+static uint32_t idle_awake_cpu_mhz = 0;
 
 // Whether the app was last told a button, a finger or the touch key is down.
 static bool idle_input_down(void)
@@ -1126,7 +1132,12 @@ static void idle_check(void)
     app_event(&event);
     lcd_display_set_power(panel_display, false);
     idle_state = idle_dark;
-    platform_log("idle: the panel is off until a button or the screen is pressed\n");
+    // After the panel's last transfer; waking sets it back before the panel's first.
+    idle_awake_cpu_mhz = getCpuFrequencyMhz();
+    const bool lowered = setCpuFrequencyMhz(IDLE_CPU_MHZ);
+    char line[96];
+    snprintf(line, sizeof(line), "idle: the panel is off until a button or the screen is pressed, the CPU at %u MHz\n", (unsigned)(lowered ? IDLE_CPU_MHZ : idle_awake_cpu_mhz));
+    platform_log(line);
 }
 
 // Before a frame, while not awake: dark, turns the panel on and resumes the app at a press;
@@ -1138,6 +1149,7 @@ static bool idle_wake(void)
     if (idle_state == idle_dark)
     {
         if (pressed == NULL) { return false; }
+        setCpuFrequencyMhz(idle_awake_cpu_mhz);
         lcd_display_set_power(panel_display, true);
         idle_state = idle_waking;
         char line[64];

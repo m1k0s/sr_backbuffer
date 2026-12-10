@@ -25,7 +25,8 @@ to the pixels drawn is listed under Changed.
   and bone indices.
 - ESP32 boards turn their panel off after 5 minutes without a button press or a touch
   (`IDLE_SECONDS` in `main_esp32.cpp`, 0 for never), so that an AMOLED panel left on one
-  picture doesn't burn in, and the board idles. The app gets `APP_EVENT_SUSPENDED`, as a
+  picture doesn't burn in, and the board idles with its CPU at 80 MHz, its USB port still
+  up. The app gets `APP_EVENT_SUSPENDED`, as a
   desktop's minimised window does. A press turns the panel on and sends
   `APP_EVENT_RESUMED`; the press itself never reaches the app. The test app's perf
   suite keeps the screen on.
