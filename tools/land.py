@@ -23,7 +23,7 @@
 #
 # The preview runs anywhere. Landing runs in the main checkout, on master: a session isolated in
 # a worktree leaves it first (ExitWorktree). It checks before it changes anything: BRANCH's worktree has nothing
-# uncommitted, and BRANCH's tip passed tools/ci.py (its tree is in ci_passed.txt, which ci.py
+# uncommitted, no commit message (the merge's nor BRANCH's) names an issue number, and BRANCH's tip passed tools/ci.py (its tree is in ci_passed.txt, which ci.py
 # writes), unless BRANCH changes only notes and docs (*.md, docs/, .claude/). Then it merges,
 # always as a merge commit, signed, so it waits for Touch ID; pushes master to `local`; deletes
 # the checkout's CI branches there that exist (wip/<checkout> and board/<env>/<checkout>, as
@@ -38,8 +38,12 @@
 # then puts the work back. CHANGELOG.md merges by union (.gitattributes), so two branches'
 # Unreleased lines don't conflict. Conflicts anywhere else are left marked in the files, and
 # `git stash apply refs/sync/<branch>` brings the work back as it was.
-import argparse, os, shutil, subprocess, sys
+import argparse, os, re, shutil, subprocess, sys
 import debian
+
+# Issue numbers in a commit message: `#12`, `issue 12`, `issues 12, 34`. The issues get new
+# numbers when they move to GitHub, so a message names none.
+ISSUE_NUMBER = re.compile(r'#\d+|\bissues?\s+\d+(?:\s*(?:,|and)\s*\d+)*', re.IGNORECASE)
 
 
 def git(*args, cwd=None, check=True):
@@ -51,6 +55,16 @@ def git(*args, cwd=None, check=True):
 
 def step(text):
     print(text, flush=True)
+
+
+def issue_numbers(branch):
+    """The branch's commits whose messages name an issue number, one line each."""
+    found = []
+    for commit in git('log', '--format=%h%x00%B%x01', f'master..{branch}').split('\x01'):
+        if commit.strip():
+            short, body = commit.strip().split('\x00', 1)
+            found += [f'{short}: {match}' for match in ISSUE_NUMBER.findall(body)]
+    return found
 
 
 parser = argparse.ArgumentParser(allow_abbrev=False)
@@ -201,12 +215,22 @@ if previewing:
         step(f'uncommitted in {worktree}, which landing refuses:\n{uncommitted}')
     step('\n' + git('log', '--reverse', '--format=--- %h %s%n%n%b', f'master..{args.branch}', cwd=repo))
     step(git('diff', '--stat', f'master...{args.branch}', cwd=repo))
+    numbered = issue_numbers(args.branch)
+    if numbered:
+        step('\nissue numbers in its commit messages, which landing refuses:\n  ' + '\n  '.join(numbered))
     step(f'\nto land it, with a merge message the user has approved: tools/land.py {args.branch} -F FILE')
     sys.exit(0)
 
 if uncommitted:
     sys.exit(f'land.py: {worktree} has uncommitted changes:\n{uncommitted}')
 if not args.drop and ahead != '0':
+    if args.file:
+        with open(args.file, encoding='utf-8') as f:
+            args.message = f.read()
+    numbered = [f'merge message: {match}' for match in ISSUE_NUMBER.findall(args.message)] + issue_numbers(args.branch)
+    if numbered:
+        sys.exit('land.py: commit messages name issues by number, and the numbers change when the issues '
+                 'move to GitHub: say what changed instead\n  ' + '\n  '.join(numbered))
     passed, why = ci_status(args.branch)
     if not passed and not args.no_ci:
         sys.exit(f'land.py: {why} (or --no-ci, when the user says so)')
@@ -220,8 +244,7 @@ if args.drop:
 elif ahead == '0':
     step(f'{args.branch} has nothing master lacks')
 else:
-    message = ['-F', os.path.abspath(args.file)] if args.file else ['-m', args.message]
-    merged = git('merge', '--no-ff', '-q', args.branch, *message, cwd=repo, check=False)
+    merged = git('merge', '--no-ff', '-q', args.branch, '-m', args.message, cwd=repo, check=False)
     if merged.returncode != 0:
         git('merge', '--abort', cwd=repo, check=False)
         sys.exit(f'land.py: merging {args.branch} failed, and was aborted:\n{(merged.stdout + merged.stderr).strip()}')
