@@ -4,6 +4,12 @@ Boards and their drivers are described where they're set up: each env in `platfo
 each board's block in `src/config.h`, each driver in `lib/`. A panel's pins are in its driver,
 written for one board's wiring.
 
+## ESP-IDF, not Arduino
+
+- Code here uses ESP-IDF's APIs, never Arduino's (`Arduino.h`, `Serial`, `Wire`, `millis` and
+  the rest), so that it builds on plain ESP-IDF: `tools/check/arduino.sh` fails on them.
+- I2C devices share one bus through `lib/i2c_bus`: an image can't mix I2C drivers.
+
 ## Boards
 
 - `T-Display-S3-AMOLED-touch` is the timing reference; `-V1` works; `-V2` is untried.
@@ -74,16 +80,17 @@ override the env's own) nearly fills the T-Display-S3-AMOLED's internal RAM (257
   byte: keep the set to about 5 KB and check `.iram0.text` (`xtensa-esp32s3-elf-size -A` on
   `firmware.elf`) before flashing. 13 KB more crashed the board before USB came up (to
   reflash, hold BOOT and press RST).
-- The thread pool's stack is taken in `setup()` straight after the display (`main_esp32.cpp`).
+- The thread pool's stack is taken in `esp32_start()` straight after the display
+  (`main_esp32.cpp`).
 
 ## Files
 
 `partitions_16MB.csv` is every board's: an upload writes `resources/` as a pack
-(`resources.py`) when it changed and keeps LittleFS's `files`. A write stalls both cores 13 to 83 ms.
+(`resources.py`) when it changed and keeps LittleFS's `files`. A write stalls both cores 13 to
+83 ms.
 
 ## Compiler
 
-- `build_unflags` removes the `-Os` the Arduino framework adds after the build flags.
 - The framework's flags come after `build_flags` and turn eight warnings back from errors;
   `werror.py` makes them errors again in our sources, but for `unused-function`. A `-Werror=`
   in `build_flags` loses.

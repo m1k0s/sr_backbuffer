@@ -6,8 +6,10 @@
 // each a write and a wait for STATUSINT's bit 7, then an acknowledgement and a wait for it to
 // clear: a few register reads a frame, with no delay between them.
 
-#include <Arduino.h>
-#include <Wire.h>
+#include <esp_timer.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#include "i2c_bus.h"
 #include "imu.h"
 
 // 0x6B with SA0 low, 0x6A with it high: imu_init tries both.
@@ -46,36 +48,23 @@
 #define IMU_FIFO_SAMPLES    16
 // A sample: the accelerometer's x, y and z, then the gyroscope's, 16 bits each, low byte first.
 #define IMU_SAMPLE_BYTES    12
-// How many samples a read takes: the Wire library's buffer holds 128 bytes.
-#define IMU_READ_SAMPLES    10
 // The most register reads a CTRL9 command waits for: about 40 ms.
 #define IMU_COMMAND_POLLS   200
 
-static uint8_t imu_address = IMU_ADDRESS;
+static i2c_master_dev_handle_t imu_device = NULL;
 // How long the samples after the sensors start are dropped, as they settle (the gyroscope
 // takes up to 60 ms to turn on), and when they started.
 #define IMU_SETTLE_MS       100
-static uint32_t imu_started_ms = 0;
+static int64_t imu_started_us = 0;
 
 static bool imu_write(uint8_t reg, uint8_t value)
 {
-    Wire.beginTransmission(imu_address);
-    Wire.write(reg);
-    Wire.write(value);
-    return Wire.endTransmission() == 0;
+    return i2c_bus_write(imu_device, reg, value);
 }
 
 static bool imu_read_bytes(uint8_t reg, uint8_t* data, uint32_t length)
 {
-    Wire.beginTransmission(imu_address);
-    Wire.write(reg);
-    if (Wire.endTransmission(false) != 0) { return false; }
-    if (Wire.requestFrom(imu_address, (uint8_t)length) != length) { return false; }
-    for (uint32_t i = 0; i < length; ++i)
-    {
-        data[i] = (uint8_t)Wire.read();
-    }
-    return true;
+    return i2c_bus_read(imu_device, reg, data, length);
 }
 
 // Waits for STATUSINT's bit 7 to be done (or not): false if it never is.
@@ -95,7 +84,7 @@ static bool imu_command(uint8_t command)
     return imu_write(IMU_REG_CTRL9, command) && imu_wait_command(true) && imu_write(IMU_REG_CTRL9, IMU_CMD_ACK) && imu_wait_command(false);
 }
 
-// Resets the sensor at imu_address and checks it is a QMI8658: false if it doesn't answer.
+// Resets the sensor at imu_device and checks it is a QMI8658: false if it doesn't answer.
 // It is reset first, as an ESP32 reset leaves it as it was, which can be in the FIFO's read
 // mode (a reset between imu_read's command and its leaving it), where registers don't read.
 static bool imu_reset(void)
@@ -104,7 +93,7 @@ static bool imu_reset(void)
     // Up to 15 ms.
     for (uint32_t i = 0; i < 10; ++i)
     {
-        delay(5);
+        vTaskDelay(pdMS_TO_TICKS(5));
         uint8_t done;
         if (imu_read_bytes(IMU_REG_RESET_DONE, &done, 1) && done == IMU_RESET_DONE)
         {
@@ -117,13 +106,12 @@ static bool imu_reset(void)
 
 bool imu_init(int32_t sda, int32_t scl, uint32_t rate_hz, uint32_t* actual_hz)
 {
-    Wire.begin((int)sda, (int)scl, IMU_I2C_HZ);
-    imu_address = IMU_ADDRESS;
-    if (!imu_reset())
+    // At whichever address answers: SA0 is wired one way or the other.
+    if (!i2c_bus_add(sda, scl, IMU_ADDRESS, IMU_I2C_HZ, &imu_device) && !i2c_bus_add(sda, scl, IMU_ADDRESS_OTHER, IMU_I2C_HZ, &imu_device))
     {
-        imu_address = IMU_ADDRESS_OTHER;
-        if (!imu_reset()) { return false; }
+        return false;
     }
+    if (!imu_reset()) { return false; }
 
     // With both sensors on, they sample at the gyroscope's rate: 7174.4 / 2^code a second,
     // from 896.8 (code 3) to 28.0 (code 8). The nearest to rate_hz, halving while it's closer.
@@ -146,7 +134,7 @@ bool imu_init(int32_t sda, int32_t scl, uint32_t rate_hz, uint32_t* actual_hz)
         && imu_command(IMU_CMD_RESET_FIFO)
         && imu_write(IMU_REG_FIFO_CTRL, IMU_FIFO_CTRL)
         && imu_write(IMU_REG_CTRL7, 0x03);
-    imu_started_ms = millis();
+    imu_started_us = esp_timer_get_time();
     return started;
 }
 
@@ -164,25 +152,20 @@ int32_t imu_read(int32_t acceleration[3], int32_t rotation_rate[3])
 
     int32_t sum_acceleration[3] = { 0, 0, 0 };
     int32_t sum_rotation_rate[3] = { 0, 0, 0 };
-    bool read = true;
-    for (uint32_t first = 0; first < samples && read; first += IMU_READ_SAMPLES)
+    uint8_t data[IMU_FIFO_SAMPLES * IMU_SAMPLE_BYTES];
+    const bool read = imu_read_bytes(IMU_REG_FIFO_DATA, data, samples * IMU_SAMPLE_BYTES);
+    for (uint32_t i = 0; i < samples && read; ++i)
     {
-        const uint32_t n = samples - first < IMU_READ_SAMPLES ? samples - first : IMU_READ_SAMPLES;
-        uint8_t data[IMU_READ_SAMPLES * IMU_SAMPLE_BYTES];
-        read = imu_read_bytes(IMU_REG_FIFO_DATA, data, n * IMU_SAMPLE_BYTES);
-        for (uint32_t i = 0; i < n && read; ++i)
+        const uint8_t* sample = &data[i * IMU_SAMPLE_BYTES];
+        for (uint32_t axis = 0; axis < 3; ++axis)
         {
-            const uint8_t* sample = &data[i * IMU_SAMPLE_BYTES];
-            for (uint32_t axis = 0; axis < 3; ++axis)
-            {
-                sum_acceleration[axis] += (int16_t)((uint16_t)sample[axis * 2] | ((uint16_t)sample[axis * 2 + 1] << 8));
-                sum_rotation_rate[axis] += (int16_t)((uint16_t)sample[6 + axis * 2] | ((uint16_t)sample[6 + axis * 2 + 1] << 8));
-            }
+            sum_acceleration[axis] += (int16_t)((uint16_t)sample[axis * 2] | ((uint16_t)sample[axis * 2 + 1] << 8));
+            sum_rotation_rate[axis] += (int16_t)((uint16_t)sample[6 + axis * 2] | ((uint16_t)sample[6 + axis * 2 + 1] << 8));
         }
     }
     // Out of read mode, so that new samples go into the FIFO again.
     if (!imu_write(IMU_REG_FIFO_CTRL, IMU_FIFO_CTRL) || !read) { return -1; }
-    if (millis() - imu_started_ms < IMU_SETTLE_MS) { return 0; }
+    if (esp_timer_get_time() - imu_started_us < IMU_SETTLE_MS * 1000) { return 0; }
     for (uint32_t axis = 0; axis < 3; ++axis)
     {
         acceleration[axis] += sum_acceleration[axis];

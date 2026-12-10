@@ -5,12 +5,13 @@
 # touches in debug; the debug builds of every app took half of a run); every ESP32 env and the other
 # apps on one; the test app with every REPORT_* switch (snapshots and reports, off otherwise) once
 # on each platform; the regression tests (every scene's frames against the golden hashes, asserts
-# on: on Linux, under the sanitizers too, and with both Windows compilers); and the ESP32 build's
-# pixel loops (codegen.py). Coverage runs on master alone. It runs on the local Gitea (tools/ci),
-# whose runners take the same labels, every job on every push: that is what sessions verify with
-# (tools/ci.py). On GitHub, a push runs the Linux and coverage jobs alone; the macOS, Windows and
-# ESP32 jobs run only when started by hand (Actions, this workflow, "Run workflow"), as the local CI
-# has run them before anything reaches GitHub.
+# on: on Linux, under the sanitizers too, and with both Windows compilers); the ESP32 build's pixel
+# loops (codegen.py); and no Arduino API in the sources (arduino.sh, in the Linux job). Coverage
+# runs on master alone. It runs on the local Gitea (tools/ci), whose runners take the same labels,
+# every job on every push: that is what sessions verify with (tools/ci.py). On GitHub, a push runs
+# the Linux and coverage jobs alone; the macOS, Windows and ESP32 jobs run only when started by hand
+# (Actions, this workflow, "Run workflow"), as the local CI has run them before anything reaches
+# GitHub.
 #
 # Actions are pinned to a commit, with its release in a comment, and PlatformIO to a version
 # (PLATFORMIO_VERSION, which debian's and the Mac's own installs match: tools/ci/AGENTS.md). Bump
@@ -58,6 +59,7 @@ jobs:
       - run: |
           dpkg -s libx11-dev libxext-dev libxrender-dev libxi-dev clang llvm >/dev/null 2>&1 ||
             (sudo apt-get update && sudo apt-get install -y libx11-dev libxext-dev libxrender-dev libxi-dev clang llvm)
+      - run: tools/check/arduino.sh
       - run: platforms/linux/build.sh debug
       - run: platforms/linux/build.sh release
       - run: platforms/linux/build.sh release hello_2d_world

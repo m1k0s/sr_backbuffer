@@ -13,6 +13,8 @@
 #               codegen.txt) when lib/, apps/demo/, apps/content/, platforms/esp32/ or
 #               platformio.ini changed; each other app whose folder changed, on that env
 #               (when PlatformIO is installed)
+#   arduino     arduino.sh (no Arduino API in the sources) when lib/, apps/ or platforms/
+#               changed
 #
 # It is not the gate for master: tools/ci.py is, before tools/land.py, and catches what this
 # skips (release builds, other compilers, every configuration and env). Each step's output goes
@@ -92,6 +94,9 @@ esp32()
 }
 
 [ -z "$apps" ] || step desktop desktop
+if touches '^(lib|apps|platforms)/'; then
+    step arduino tools/check/arduino.sh
+fi
 if touches '^(lib|apps/demo|apps/content|external|tools/check)/'; then
     step regression tools/check/regression.sh macos esp32
 fi

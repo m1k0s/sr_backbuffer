@@ -28,8 +28,8 @@
 // wakes it (and pulls its interrupt low), so read it only after an interrupt or while a
 // finger is down.
 
-#include <Arduino.h>
-#include <Wire.h>
+#include <esp_timer.h>
+#include "i2c_bus.h"
 #include "touch.h"
 
 #define TOUCH_ADDRESS       0x15
@@ -57,35 +57,25 @@ static uint8_t s_last_gesture = 0;
 // A read has found a finger since the last new gesture (not 0, none) found with none.
 static bool s_gesture_claimed = false;
 
+static i2c_master_dev_handle_t touch_device = NULL;
+
 bool touch_init(int32_t sda, int32_t scl)
 {
-    Wire.begin((int)sda, (int)scl, TOUCH_I2C_HZ);
-    Wire.beginTransmission(TOUCH_ADDRESS);
-    return Wire.endTransmission() == 0;
+    return i2c_bus_add(sda, scl, TOUCH_ADDRESS, TOUCH_I2C_HZ, &touch_device);
 }
 
 int32_t touch_read(touch_point_t* points, bool* key)
 {
     *key = false;
-    Wire.beginTransmission(TOUCH_ADDRESS);
-    Wire.write(TOUCH_REG_STATUS);
-    if (Wire.endTransmission(false) != 0)
-    {
-        return -1;
-    }
     uint8_t data[TOUCH_READ_LENGTH];
-    if (Wire.requestFrom((uint8_t)TOUCH_ADDRESS, (uint8_t)sizeof(data)) != sizeof(data))
+    if (touch_device == NULL || !i2c_bus_read(touch_device, TOUCH_REG_STATUS, data, sizeof(data)))
     {
         return -1;
-    }
-    for (uint32_t i = 0; i < sizeof(data); ++i)
-    {
-        data[i] = (uint8_t)Wire.read();
     }
 
     // Some CST816Ts read all 0xFF while they wake.
     const uint32_t count = data[2] == 0xFF ? 0 : data[2] & 0x0F;
-    const uint32_t now = millis();
+    const uint32_t now = (uint32_t)(esp_timer_get_time() / 1000);
     const bool gesture_seen = data[1] == s_last_gesture;
     s_last_gesture = data[1];
     const bool claimed = s_gesture_claimed && now - s_last_touched_ms < TOUCH_GESTURE_LATE_MS;

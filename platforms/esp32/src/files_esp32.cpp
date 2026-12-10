@@ -12,8 +12,8 @@
 // Writing or erasing flash turns the flash cache off, so a write stalls both cores, and any
 // code or data read from flash (mapped resources too), for up to tens of milliseconds a 4 KB
 // sector erased: write between frames.
-#include <Arduino.h>
-#include <LittleFS.h>
+#include <assert.h>
+#include <esp_littlefs.h>
 #include <esp_partition.h>
 #include <stdio.h>
 #include <string.h>
@@ -134,7 +134,11 @@ void files_setup(void)
         }
     }
     // Formatted only if it won't mount: a new board, or another file system there before.
-    files_mounted = LittleFS.begin(true, FILES_ROOT, 4, FILES_LABEL);
+    esp_vfs_littlefs_conf_t config = {};
+    config.base_path = FILES_ROOT;
+    config.partition_label = FILES_LABEL;
+    config.format_if_mount_failed = true;
+    files_mounted = esp_vfs_littlefs_register(&config) == ESP_OK;
     if (!files_mounted)
     {
         platform_log("files: couldn't mount LittleFS\n");
@@ -332,8 +336,12 @@ bool platform_filesystem(platform_files_t where, platform_filesystem_t* filesyst
     {
         return false;
     }
-    const uint64_t total = LittleFS.totalBytes();
-    const uint64_t used = LittleFS.usedBytes();
+    size_t total = 0;
+    size_t used = 0;
+    if (esp_littlefs_info(FILES_LABEL, &total, &used) != ESP_OK)
+    {
+        return false;
+    }
     filesystem->total = total;
     filesystem->free = total > used ? total - used : 0;
     filesystem->available = filesystem->free;

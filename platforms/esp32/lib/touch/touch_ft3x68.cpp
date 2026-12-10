@@ -10,8 +10,7 @@
 // high, so it's out of reset without touching the expander (pulsing the expander's pins kept
 // the original board's panel dark).
 
-#include <Arduino.h>
-#include <Wire.h>
+#include "i2c_bus.h"
 #include "touch.h"
 
 #define TOUCH_ADDRESS       0x38
@@ -26,30 +25,20 @@
 #define TOUCH_EVENT_UP      1
 #define TOUCH_EVENT_NONE    3
 
+static i2c_master_dev_handle_t touch_device = NULL;
+
 bool touch_init(int32_t sda, int32_t scl)
 {
-    Wire.begin((int)sda, (int)scl, TOUCH_I2C_HZ);
-    Wire.beginTransmission(TOUCH_ADDRESS);
-    return Wire.endTransmission() == 0;
+    return i2c_bus_add(sda, scl, TOUCH_ADDRESS, TOUCH_I2C_HZ, &touch_device);
 }
 
 int32_t touch_read(touch_point_t* points, bool* key)
 {
     *key = false;
-    Wire.beginTransmission(TOUCH_ADDRESS);
-    Wire.write(TOUCH_REG_STATUS);
-    if (Wire.endTransmission(false) != 0)
-    {
-        return -1;
-    }
     uint8_t data[TOUCH_READ_LENGTH];
-    if (Wire.requestFrom((uint8_t)TOUCH_ADDRESS, (uint8_t)sizeof(data)) != sizeof(data))
+    if (touch_device == NULL || !i2c_bus_read(touch_device, TOUCH_REG_STATUS, data, sizeof(data)))
     {
         return -1;
-    }
-    for (uint32_t i = 0; i < sizeof(data); ++i)
-    {
-        data[i] = (uint8_t)Wire.read();
     }
 
     uint32_t reported = data[0] & 0x0F;
