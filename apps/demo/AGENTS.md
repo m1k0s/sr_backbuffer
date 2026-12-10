@@ -32,7 +32,8 @@
 
 ## The perf suite (`tests_perf.c`)
 
-One line per result to `platform_log`. With `-DSR_3D_PROFILE=1` it also times each stage of
+One line per result to `platform_log`. It times by the app's clock, which a desktop's `--snap`
+and `--record` stop (`platform_desktop.h`): a perf build under either never finishes. With `-DSR_3D_PROFILE=1` it also times each stage of
 `test_3d` and `test_3d_scene`; each stage's line is cumulative, so a stage's own cost is the
 difference from the line before. `-DSR_3D_PROFILE_COUNTERS=1` counts work but slows a frame,
 so time with `SR_3D_PROFILE` alone. On a banded display (every ESP32 board) a result is recording

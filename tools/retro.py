@@ -87,7 +87,9 @@ def transcripts():
         configs.add(os.path.realpath(os.environ['CLAUDE_CONFIG_DIR']))
     paths = [p for c in configs
              for p in glob.glob(os.path.join(c, 'projects', slug + '*', '*.jsonl'))]
-    return sorted(paths, key=os.path.getmtime)
+    # A session copied into another account's folder is one session: the copy changed last.
+    newest = {os.path.basename(p): p for p in sorted(paths, key=os.path.getmtime)}
+    return sorted(newest.values(), key=os.path.getmtime)
 
 
 def when(stamp):
@@ -350,16 +352,22 @@ def read_log():
         if 'mark' in entry:
             mark = entry['mark']
         else:
+            # first: when the session was first logged, which a later record keeps.
+            entry['first'] = entries[entry['session']]['first'] if entry['session'] in entries \
+                else entry['recorded']
             entries[entry['session']] = entry
     return list(entries.values()), mark
 
 
 def pending_entries():
-    """Flagged sessions since the last retro, within PENDING_DAYS: older ones have gone stale."""
+    """Flagged sessions since the last retro, within PENDING_DAYS: older ones have gone stale.
+    A session is new since the retro if it went on after it, or was first logged after it (one
+    that ended without SessionEnd and was caught up later); logging it again, as a catch-up does
+    when its transcript is touched, doesn't make it new."""
     entries, mark = read_log()
     recent = since(f'{PENDING_DAYS}d')
-    return [e for e in entries if e['flags'] and (not mark or e['recorded'] > mark)
-            and e['end'] and when(e['end']) >= recent]
+    return [e for e in entries if e['flags'] and e['end'] and when(e['end']) >= recent and
+            (not mark or when(e['end']) > when(mark) or e['first'] > mark)]
 
 
 def select(args):
@@ -396,11 +404,15 @@ def summary(s):
                 recorded=datetime.datetime.now().astimezone().isoformat())
 
 
-def record(paths, cwd='.', by='catch-up'):
-    """by: the SessionEnd hook's reason, or catch-up for a session recorded at a later start."""
+def record(paths, cwd='.', by='catch-up', logged=None):
+    """by: the SessionEnd hook's reason, or catch-up for a session recorded at a later start.
+    logged: the log's entries by session, of which those unchanged aren't recorded again."""
     with open(log_path(cwd), 'a') as log:
         for path in paths:
             s = parse(path)
+            before = (logged or {}).get(s['id'])
+            if before and (before['end'], before['turns']) == (s['end'], s['turns']):
+                continue
             if s['turns']:
                 log.write(json.dumps(dict(summary(s), by=by)) + '\n')
 
@@ -455,11 +467,14 @@ def main():
         # Catch up first with sessions that ended without SessionEnd (a closed terminal, a
         # killed process) or that have gone on since they were recorded.
         entries, _ = read_log()
-        logged = {e['session']: datetime.datetime.fromisoformat(e['recorded']).timestamp()
-                  for e in entries}
+        logged = {e['session']: e for e in entries}
         recent = since(f'{PENDING_DAYS}d').timestamp()
-        record([p for p in transcripts() if os.path.getmtime(p) >= recent and
-                os.path.getmtime(p) > logged.get(os.path.basename(p)[:-6], 0)])
+
+        def touched(path):
+            entry = logged.get(os.path.basename(path)[:-6])
+            return entry is None or \
+                os.path.getmtime(path) > datetime.datetime.fromisoformat(entry['recorded']).timestamp()
+        record([p for p in transcripts() if os.path.getmtime(p) >= recent and touched(p)], logged=logged)
         waiting = pending_entries()
         if waiting:
             flags = collections.Counter(f for e in waiting for f in e['flags'])
