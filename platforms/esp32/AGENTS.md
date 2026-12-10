@@ -80,16 +80,20 @@ override the env's own) nearly fills the T-Display-S3-AMOLED's internal RAM (257
   byte: keep the set to about 5 KB and check `.iram0.text` (`xtensa-esp32s3-elf-size -A` on
   `firmware.elf`) before flashing. 13 KB more crashed the board before USB came up (to
   reflash, hold BOOT and press RST).
+- The thread pool's stack is taken in `esp32_start()` straight after the display
+  (`main_esp32.cpp`).
 
 ## Files
 
 `partitions_16MB.csv` is every board's: an upload writes `resources/` as a pack
-(`resources.py`) when it changed and keeps LittleFS's `files`.
+(`resources.py`) when it changed and keeps LittleFS's `files`. A write stalls both cores 13 to
+83 ms.
 
 ## Compiler
 
-- The framework's flags come after `build_flags`, so a `-Werror=` there loses: `werror.py`
-  makes the warnings they downgrade errors again in our sources.
+- The framework's flags come after `build_flags` and turn eight warnings back from errors;
+  `werror.py` makes them errors again in our sources, but for `unused-function`. A `-Werror=`
+  in `build_flags` loses.
 - `tools/check/codegen.py` (after `pio run`, or `--build`) fails when a pixel loop (`CHECKED`)
   in the timed env gets worse (overhead, instructions, stack accesses or calls). Time such a
   change on the device, then `--update`. `--disasm FUNCTION` prints a function's code and
