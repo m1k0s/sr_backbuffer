@@ -148,6 +148,8 @@ static void draw_3d_shading(const frame_t* f) { test_3d_shading(f->bb, f->s, f->
 static void draw_3d_materials(const frame_t* f) { test_3d_materials(f->bb, f->s, f->c, f->ox, f->oy); }
 static void draw_3d_depth_offset(const frame_t* f) { test_3d_depth_offset(f->bb, f->s, f->c, f->ox, f->oy); }
 static void draw_3d_orthographic(const frame_t* f) { test_3d_orthographic(f->bb, f->s, f->c, f->ox, f->oy); }
+static void draw_3d_orthographic_picking(const frame_t* f) { test_3d_orthographic_picking(f->bb, f->s, f->c, f->ox, f->oy); }
+static void draw_3d_scene_picking(const frame_t* f) { test_3d_scene_picking(f->bb, f->s, f->c, f->ox, f->oy); }
 static void draw_image_scaling(const frame_t* f) { test_image_scaling(f->bb, f->ox, f->oy); }
 static void draw_aa_lines(const frame_t* f) { test_aa_lines(f->bb, f->ox, f->oy); }
 static void draw_scissor_overhang(const frame_t* f) { test_scissor_overhang(f->bb, f->ox, f->oy); }
@@ -204,6 +206,9 @@ static const scene_t scene_list[] =
     { "3d_scene_threads", draw_3d_scene_threads, false, NULL },
     { "3d_teapot_turned", draw_3d_teapot_turned, true, NULL },
     { "3d_scene", draw_3d_scene, true, NULL },
+    // Picking (sr_3d_pick_mesh): dots over the scenes, coloured by what each ray meets.
+    { "3d_scene_picking", draw_3d_scene_picking, true, NULL },
+    { "3d_orthographic_picking", draw_3d_orthographic_picking, false, NULL },
     // Same_as: must draw the same pixels (checked below), whatever the golden hashes say.
     { "3d_scene_bands1", draw_3d_scene_bands1, true, NULL },
     { "3d_scene_bands3", draw_3d_scene_bands3, true, "3d_scene_bands1" },

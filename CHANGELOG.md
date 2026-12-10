@@ -10,6 +10,15 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- Picking, in `sr_3d.h`: `sr_3d_camera_ray()` makes the ray through a point of a camera's
+  viewport, perspective or orthographic, along which `t` is the depth from the camera, and
+  `sr_3d_pick_mesh()` meets it with a mesh placed by its model transform, posed if animated,
+  where the mesh is drawn (its culling). The hit (`sr_3d_hit_t`) gives the submesh, triangle,
+  vertices and their weights, the point and normal in the world, and `t`, which also bounds
+  the search, so picking meshes in turn finds the nearest. No inverse transform, no allocation.
+  `test_3d_scene` selects a crate on a tap, drags the character along the floor and, on space
+  or a long press, ray-traces itself by picking, a few milliseconds of rays a frame;
+  `animated_crate` picks its crate; the perf suite ray-traces `test_3d_scene` (picks a second).
 - Draw flags, given in the clip mask argument: `SR_DRAW_ANTIALIAS` antialiases a shape's edges,
   taken by `sr_draw_line()` so far. `SR_ANTIALIAS 0` leaves antialiased drawing out of the
   build, and the flag is then ignored.

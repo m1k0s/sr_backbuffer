@@ -52,9 +52,16 @@
 #endif
 
 // 1 to draw test_3d_scene (tests_3d_scene.c), the full-screen 3D scene, instead of the 2D
-// tests and test_3d. It can also be set from the build flags (e.g. -DTEST_3D_SCENE=1).
+// tests and test_3d. A click or tap on a crate selects it, and dragging the character moves
+// it along the floor (picking, sr_3d_pick_mesh). Space, or a long press off the character (a
+// board's touch screen), starts and stops ray-tracing it by picking, drawn over it a part a
+// frame: TEST_3D_SCENE_TRACE_US microseconds of rays a frame. It can also be set from the build
+// flags (e.g. -DTEST_3D_SCENE=1).
 #ifndef TEST_3D_SCENE
 #define TEST_3D_SCENE 0
+#endif
+#ifndef TEST_3D_SCENE_TRACE_US
+#define TEST_3D_SCENE_TRACE_US 8000
 #endif
 
 // 1 to draw test_3d_teapot (tests_3d_teapot.c), the Utah teapot, still, turned by dragging
@@ -487,6 +494,14 @@ static int32_t drag_dx = 0;
 static int32_t drag_dy = 0;
 static sr_fixed_t drag_velocity_x = 0;
 static sr_fixed_t drag_velocity_y = 0;
+// A long press: a drag held within LONG_PRESS_REACH pixels of where it went down for
+// LONG_PRESS_MS toggles as space does, once, for a board with a touch screen and no keyboard.
+#define LONG_PRESS_MS 600
+#define LONG_PRESS_REACH 8
+static bool long_press_down = false;
+static uint32_t long_press_ms = 0;
+static int32_t long_press_x = 0;
+static int32_t long_press_y = 0;
 // app_frame restarts its clock: at the first frame, and after the app was hidden.
 static bool frame_restart = true;
 
@@ -568,9 +583,18 @@ static void update(state_t* state, uint32_t delta_ms)
             }
             break;
     }
+#if TEST_3D_SCENE
+    // Held, a button would take the pan on past where the scene stops panning.
+    test_3d_scene_limit_offset(display->backbuffer->height, &state->ox, &state->oy);
+#endif
 
     if (button5 == button_state_released)
     {
+        state->toggle = !state->toggle;
+    }
+    if (long_press_down && platform_millis() - long_press_ms >= LONG_PRESS_MS)
+    {
+        long_press_down = false;
         state->toggle = !state->toggle;
     }
 
@@ -894,6 +918,25 @@ static void render(const state_t* state, uint32_t delta_ms)
 #if TEST_3D_SCENE
     // It draws every pixel itself.
     test_3d_scene_draw(backbuffer, &platform_run_parallel);
+    // Space ray-traces it by picking, over it, as many rays a frame as take about
+    // TEST_3D_SCENE_TRACE_US, so that it stays interactive.
+    {
+        static bool tracing = false;
+        static uint32_t trace_rays = 64;
+        if (state->toggle && !tracing) { test_3d_scene_trace_start(backbuffer); }
+        tracing = state->toggle;
+        if (tracing)
+        {
+            const uint32_t start = platform_micros();
+            test_3d_scene_trace_step(backbuffer, trace_rays);
+            const uint32_t elapsed = platform_micros() - start;
+            // Halfway to the count that would have taken the time, within reason.
+            const uint64_t ideal = (uint64_t)trace_rays * TEST_3D_SCENE_TRACE_US / (elapsed > 0 ? elapsed : 1);
+            uint64_t next = (trace_rays + ideal) / 2;
+            if (next < 16) { next = 16; } else if (next > 65536) { next = 65536; }
+            trace_rays = (uint32_t)next;
+        }
+    }
 #elif TEST_3D_TEAPOT
     // It draws every pixel of its viewport itself, or of the scissor with TEST_3D_TEAPOT_FILL.
     test_3d_teapot_draw(backbuffer, &platform_run_parallel);
@@ -932,6 +975,8 @@ static void render(const state_t* state, uint32_t delta_ms)
     // test_3d_materials(backbuffer, sina, cosa, ox, oy); // every material kind and depth mode
     test_3d_depth_offset(backbuffer, sina, cosa, ox, oy); // decals on walls, by depth offset
     // test_3d_orthographic(backbuffer, sina, cosa, ox, oy); // an isometric view, orthographic
+    // test_3d_orthographic_picking(backbuffer, sina, cosa, ox, oy); // the isometric view with a dot every 8 pixels, coloured by the mesh picked there
+    // test_3d_scene_picking(backbuffer, sina, cosa, ox, oy); // test_3d_scene with a dot every 8 pixels, coloured by the mesh picked there
     // test_edge_cases(backbuffer, sina, cosa, ox, oy, pixmap); // what no other scene draws
     // test_3d_edge_cases(backbuffer, sina, cosa, ox, oy); // meshes no other scene draws
     // test_3d_sprites(backbuffer, sina, cosa, platform_millis() / 100, ox, oy); // trees, an explosion and labels as sprites
@@ -1208,6 +1253,9 @@ static void nuklear_scroll(float dx, float dy)
 }
 
 // A drag starts with the left mouse button or finger 0 going down, except on a Nuklear window.
+// test_3d_scene's character, grabbed (test_3d_scene_press): the drag moves it, not the angle.
+static bool drag_scene = false;
+
 static void drag_start(int32_t x, int32_t y)
 {
 #if TEST_NUKLEAR
@@ -1215,12 +1263,36 @@ static void drag_start(int32_t x, int32_t y)
 #else
     drag_down = true;
 #endif
+#if TEST_3D_SCENE
+    // A press selects a crate, or grabs the character.
+    drag_scene = test_3d_scene_press(x, y);
+    if (drag_scene) { drag_down = false; }
+#endif
     drag_x = x;
     drag_y = y;
+    long_press_down = drag_down;
+    long_press_ms = platform_millis();
+    long_press_x = x;
+    long_press_y = y;
+}
+
+static void drag_end(void)
+{
+    drag_down = false;
+    long_press_down = false;
+    if (drag_scene)
+    {
+        drag_scene = false;
+        test_3d_scene_release();
+    }
 }
 
 static void drag_move(int32_t x, int32_t y)
 {
+    if (drag_scene) { test_3d_scene_drag(x, y); }
+    const int32_t moved_x = x - long_press_x;
+    const int32_t moved_y = y - long_press_y;
+    if (moved_x > LONG_PRESS_REACH || moved_x < -LONG_PRESS_REACH || moved_y > LONG_PRESS_REACH || moved_y < -LONG_PRESS_REACH) { long_press_down = false; }
     if (drag_down)
     {
         drag_dx += x - drag_x;
@@ -1276,7 +1348,7 @@ void app_event(const app_event_t* event)
         nuklear_mouse_button(mouse->button, mouse->x, mouse->y, down, down && mouse->clicks == 2);
         if (mouse->button == APP_MOUSE_LEFT)
         {
-            if (down) { drag_start(mouse->x, mouse->y); } else { drag_down = false; }
+            if (down) { drag_start(mouse->x, mouse->y); } else { drag_end(); }
         }
         break;
     }
@@ -1298,14 +1370,14 @@ void app_event(const app_event_t* event)
             {
             case APP_EVENT_TOUCH_DOWN: drag_start(touch->x, touch->y); break;
             case APP_EVENT_TOUCH_MOVE: drag_move(touch->x, touch->y); break;
-            default: drag_down = false; break;
+            default: drag_end(); break;
             }
         }
         break;
     }
     case APP_EVENT_UNFOCUSED:
         // Keys and buttons down now won't report going up: let go of them.
-        drag_down = false;
+        drag_end();
         for (int32_t key = 0; key < APP_KEY_COUNT; ++key)
         {
             if (keys[key])

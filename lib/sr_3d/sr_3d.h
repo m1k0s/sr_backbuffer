@@ -59,6 +59,9 @@ extern "C" {
  *    while the last frame is sent. Triangle lists split the work in two explicitly: prepare
  *    meshes while the backbuffer is busy and on several threads, then draw the triangles in
  *    bands of rows on several threads.
+ *  - **Picking:** which mesh a point of the screen shows, and where on it: a ray through the
+ *    point (sr_3d_camera_ray()) met with meshes (sr_3d_pick_mesh()), giving the triangle, its
+ *    depth, the point and normal in the world and the blend of its vertices there.
  *  - **Profiling and debugging:** builds that count what is drawn, stop after a stage, or draw
  *    strips, vertices and bounds over the picture (see the configuration below).
  *
@@ -1591,6 +1594,101 @@ void sr_3d_draw_triangle_list_with_args(sr_3d_triangle_list_t* list, sr_3d_draw_
  */
 #define sr_3d_draw_triangle_list(list, ...) \
     sr_3d_draw_triangle_list_with_args(list, SR_ARGS(sr_3d_draw_triangle_list_args_t){ .backbuffer = __VA_ARGS__ })
+
+/**
+ *  A ray in world space, to pick meshes with (sr_3d_pick_mesh()): the points origin + t *
+ *  direction for t from near on. sr_3d_camera_ray() makes the one through a point of the
+ *  viewport, along which t is the depth from the camera, perspective or orthographic:
+ *  @code
+ *   perspective                  orthographic
+ *        t = near  t = 2              t = near  t = 2
+ *  eye --|---------|----> pixel   ----|---------|----> pixel
+ *  @endcode
+ *  A ray of one's own, such as a line of sight, can have any origin and direction.
+ */
+typedef struct
+{
+    sr_fixed_t origin[3];       ///< Where t is 0, in world space: the camera's eye, or under an orthographic projection the point on its plane.
+    sr_fixed_t direction[3];    ///< How far one unit of t goes, in world space: from a camera, one unit further from it along its view. Not all 0.
+    sr_fixed_t near;            ///< The least t a hit can have: from a camera, its near plane's, as nothing nearer is drawn.
+} sr_3d_ray_t;
+
+/**
+ *  Where a ray hit a mesh, as sr_3d_pick_mesh() finds it. Its t is both what the ray looks for
+ *  and what it found: set it to the farthest hit wanted before picking, SR_FIXED_MAX for any,
+ *  and each mesh hit nearer sets it to its own. So one hit picked against meshes in turn ends up
+ *  the nearest of them all.
+ *
+ *  The vertices and weights give what lies under the hit: a value v given at each vertex, such
+ *  as a texture coordinate or a colour, is there
+ *  @code
+ *  (v[vertices[0]] * weights[0] + v[vertices[1]] * weights[1] + v[vertices[2]] * weights[2]) >> SR_FIXED_SHIFT
+ *  @endcode
+ */
+typedef struct
+{
+    sr_fixed_t t;           ///< The farthest hit wanted, then the hit's: from a camera's ray, its depth from the camera.
+    sr_fixed_t point[3];    ///< Where it hit, in world space.
+    sr_fixed_t normal[3];   ///< The triangle's front face's normal in world space, of unit length. A hit on its back face, drawn by SR_3D_CULL_FRONT or SR_3D_CULL_NONE, has it point away from the ray.
+    uint16_t submesh;       ///< The submesh hit.
+    uint16_t triangle;      ///< The triangle hit, counted in its submesh as sr_3d_submesh_t::triangle_colors counts them: degenerate ones too.
+    uint16_t vertices[3];   ///< Its vertices, counter-clockwise seen from its front face.
+    sr_fixed_t weights[3];  ///< How much of each vertex is at the hit, each from 0 to SR_FIXED_1, summing to SR_FIXED_1.
+} sr_3d_hit_t;
+
+/**
+ *  Makes the ray through a point of a camera's viewport, to pick what the camera shows there
+ *  with sr_3d_pick_mesh(). Its t is the depth from the camera, so the ray's point at t is in the
+ *  same place on the screen at any t: what is grabbed at a hit's t can be dragged at that depth
+ *  by the rays through the points it is dragged to.
+ *  @code
+ *  sr_3d_ray_t ray;
+ *  sr_3d_camera_ray(&ray, &camera, SR_INT32_TO_FIXED(touch->x), SR_INT32_TO_FIXED(touch->y));
+ *  for (int32_t i = 0; i < 3; ++i) { grabbed[i] = ray.origin[i] + SR_FIXED_MUL(grab_t, ray.direction[i]); }
+ *  @endcode
+ *  @param ray      the ray, set.
+ *  @param camera   the camera (sr_3d_camera_t), perspective or orthographic.
+ *  @param x        the column in the viewport, in pixels, which spans 0 to twice the camera's
+ *                  half_width. A whole number is a pixel's centre, where drawing samples it.
+ *  @param y        the row in the viewport, in pixels, from 0 at the top to twice half_height.
+ */
+void sr_3d_camera_ray(sr_3d_ray_t* ray, const sr_3d_camera_t* camera, sr_fixed_t x, sr_fixed_t y);
+
+/**
+ *  Picks a mesh with a ray: finds the nearest of its triangles that the ray meets at a t from
+ *  the ray's near to under the hit's t, among those that are drawn, and if there is one, sets
+ *  the hit to it. To pick the nearest of several meshes, pick each in turn with one hit:
+ *  @code
+ *  sr_3d_hit_t hit = { .t = SR_FIXED_MAX };
+ *  int32_t picked = -1;
+ *  for (uint32_t i = 0; i < count; ++i)
+ *  {
+ *      if (sr_3d_pick_mesh(&ray, instances[i].mesh, &instances[i].pose, &instances[i].model, &hit)) { picked = (int32_t)i; }
+ *  }
+ *  @endcode
+ *  - A triangle is met where it is drawn: on the sides its submesh's material's culling draws,
+ *    under a mirrored model transform as well. Submeshes without a material and degenerate
+ *    triangles are never met. An animated mesh is met as it is posed.
+ *  - A ray that meets an edge two triangles share meets one of them at least: it never slips
+ *    between them. Where meshes meet, a ray close to their edge can meet the one drawing didn't
+ *    draw there, by under a pixel.
+ *  - A mesh whose bounding box (sr_3d_mesh_t::positions_extents) the ray misses, or meets only
+ *    beyond the hit's t, costs only that test. Otherwise each vertex of its strips is
+ *    transformed once a strip, as drawing transforms it.
+ *  - It allocates nothing and only reads the mesh, so it can be called while the mesh is
+ *    drawn, and on several threads at once. The meshes, their points and the ray are within
+ *    about 512 units of the ray's origin for full precision, or lose a bit of it for each
+ *    doubling beyond.
+ *  @param ray      the ray (sr_3d_ray_t), in world space.
+ *  @param mesh     the mesh (sr_3d_mesh_t).
+ *  @param pose     an animated mesh's pose (sr_3d_pose_t), or NULL for its first frame, as
+ *                  sr_3d_draw_mesh() takes it.
+ *  @param model    the mesh's model transform, from model space to world space.
+ *  @param hit      the hit: its t the farthest wanted, then if the mesh was met nearer, all of it
+ *                  set.
+ *  @return whether the mesh was met nearer than the hit's t, and the hit set.
+ */
+bool sr_3d_pick_mesh(const sr_3d_ray_t* ray, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, sr_3d_hit_t* hit);
 
 #if SR_3D_PROFILE
 /**
@@ -4242,6 +4340,372 @@ static bool sr_3d_normal_matrix(sr_fixed_t n[3][3], const sr_3d_transform_t* tra
     sr_3d_normal_matrix_row(n[1], c[1], uniform ? length2[1] : longest);
     sr_3d_normal_matrix_row(n[2], c[2], uniform ? length2[2] : longest);
     return !uniform;
+}
+
+// ---------------------------------------------------------------------------------------
+// Picking
+
+void sr_3d_camera_ray(sr_3d_ray_t* ray, const sr_3d_camera_t* camera, sr_fixed_t x, sr_fixed_t y)
+{
+    assert(ray != NULL);
+    assert(camera != NULL);
+    // Drawing puts view-space x at half_width + scale_x * x, divided by -z under perspective,
+    // with the same scale_x it uses, so the ray passes through what drawing put at the point.
+    const bool orthographic = sr_3d_camera_orthographic(camera);
+    const sr_fixed_t scale_x = sr_3d_camera_scale_x(camera, orthographic);
+    const sr_fixed_t scale_y = sr_3d_camera_scale_y(camera, orthographic);
+    assert(scale_x > 0 && scale_y > 0);
+    const sr_fixed_t across = (sr_fixed_t)(((int64_t)(x - camera->half_width) * SR_FIXED_1) / scale_x);
+    const sr_fixed_t up = (sr_fixed_t)(((int64_t)(camera->half_height - y) * SR_FIXED_1) / scale_y);
+    if (orthographic)
+    {
+        const sr_fixed_t on_plane[3] = { across, up, 0 };
+        const sr_fixed_t forwards[3] = { 0, 0, -SR_FIXED_1 };
+        sr_3d_transform_point(ray->origin, &camera->transform, on_plane);
+        sr_3d_transform_direction(ray->direction, &camera->transform, forwards);
+    }
+    else
+    {
+        const sr_fixed_t through[3] = { across, up, -SR_FIXED_1 };
+        ray->origin[0] = camera->transform.t[0];
+        ray->origin[1] = camera->transform.t[1];
+        ray->origin[2] = camera->transform.t[2];
+        sr_3d_transform_direction(ray->direction, &camera->transform, through);
+    }
+    ray->near = camera->projection.near;
+}
+
+// The bone transforms sr_3d_pick_mesh keeps, each with the model transform: a vertex's bones
+// are mostly its neighbours', so a few, by bone number, save working most of them out again.
+#define SR_3D_PICK_BONES 8
+
+// Which sides of a triangle a pick meets: the side its front face is on, or its back.
+#define SR_3D_PICK_FRONT 1u
+#define SR_3D_PICK_BACK 2u
+
+// sr_3d_pick_mesh's ray and mesh. Triangles are met in world space, relative to the ray's
+// origin and shifted down by shift so that every coordinate is under 2^22, with the direction
+// g scaled by 2^g_shift so that its largest entry is from 2^13 to 2^14. Then the triple
+// products of two vertices and g are exact in 64 bits, so two triangles that share an edge
+// find the same product for it, of opposite signs, and a ray never slips between them.
+typedef struct
+{
+    const sr_3d_mesh_t* mesh;
+    const sr_3d_pose_t* pose;
+    const sr_3d_transform_t* model;
+    int64_t origin[3];
+    int32_t g[3];
+    int32_t g_shift;
+    int64_t g2;                                         // g . g
+    int32_t shift;
+    bool mirrored;                                      // The model transform's determinant is negative: its front faces' normals point the other way.
+    int32_t bones[SR_3D_PICK_BONES];                    // The bone each of bone_models is, or -1.
+    sr_3d_transform_t bone_models[SR_3D_PICK_BONES];    // The model transform times the bone's.
+} sr_3d_pick_t;
+
+// A vertex as sr_3d_pick_mesh meets triangles with it.
+typedef struct
+{
+    sr_fixed_t world[3];    // In world space.
+    int32_t a[3];           // Relative to the ray's origin, shifted down by the pick's shift.
+    int64_t s;              // a . g, which gives t at a point blended from the vertices.
+    uint32_t index;         // The mesh vertex, or UINT32_MAX for none.
+} sr_3d_pick_vertex_t;
+
+// A bone's transform in the pick's pose, times the model transform.
+static const sr_3d_transform_t* sr_3d_pick_bone(sr_3d_pick_t* pick, uint32_t bone)
+{
+    const uint32_t slot = bone % SR_3D_PICK_BONES;
+    if (pick->bones[slot] != (int32_t)bone)
+    {
+        sr_3d_transform_t transform;
+        sr_3d_skin_bone_transform(pick->mesh, pick->pose, bone, &transform);
+        sr_3d_transform_multiply(&pick->bone_models[slot], pick->model, &transform);
+        pick->bones[slot] = (int32_t)bone;
+    }
+    return &pick->bone_models[slot];
+}
+
+// A mesh vertex in world space, posed as sr_3d_mesh_compute_extents poses it.
+static void sr_3d_pick_world(sr_3d_pick_t* pick, uint32_t v, sr_fixed_t* world)
+{
+    const sr_3d_mesh_t* mesh = pick->mesh;
+    const int32_t n = mesh->positions_range_log2;
+    const sr_fixed_t* c = mesh->positions_center;
+    const int16_t* q = &mesh->positions[v * SR_3D_POSITION_SIZE];
+    const sr_fixed_t at_rest[3] = {
+        c[0] + sr_3d_position_to_fixed(q[0], n, false),
+        c[1] + sr_3d_position_to_fixed(q[1], n, false),
+        c[2] + sr_3d_position_to_fixed(q[2], n, false),
+    };
+    const sr_3d_skin_t* skin = mesh->skin;
+    if (skin == NULL)
+    {
+        sr_3d_transform_point(world, pick->model, at_rest);
+        return;
+    }
+    const sr_3d_skin_vertex_t* skin_vertex = &skin->vertices[v];
+    sr_3d_transform_point(world, sr_3d_pick_bone(pick, skin_vertex->bones[0]), at_rest);
+    if (v >= skin->rigid_count && skin_vertex->weight != 0)
+    {
+        sr_fixed_t other[3];
+        sr_3d_transform_point(other, sr_3d_pick_bone(pick, skin_vertex->bones[1]), at_rest);
+        const int32_t weight = sr_3d_skin_weight(skin_vertex->weight);
+        for (int32_t i = 0; i < 3; ++i) { world[i] += (sr_fixed_t)(((int64_t)(other[i] - world[i]) * weight) >> 8); }
+    }
+}
+
+static void sr_3d_pick_vertex(const sr_3d_pick_t* pick, const sr_fixed_t* world, uint32_t index, sr_3d_pick_vertex_t* vertex)
+{
+    vertex->index = index;
+    for (int32_t i = 0; i < 3; ++i)
+    {
+        vertex->world[i] = world[i];
+        vertex->a[i] = (int32_t)(((int64_t)world[i] - pick->origin[i]) >> pick->shift);
+    }
+    vertex->s = (int64_t)vertex->a[0] * pick->g[0] + (int64_t)vertex->a[1] * pick->g[1] + (int64_t)vertex->a[2] * pick->g[2];
+}
+
+// g . (p x q), exact: each coordinate is under 2^22 and g's under 2^14, so each term is under
+// 2^59 and the sum under 2^61.
+static inline int64_t sr_3d_pick_triple(const int32_t* g, const int32_t* p, const int32_t* q)
+{
+    return (int64_t)g[0] * ((int64_t)p[1] * q[2] - (int64_t)p[2] * q[1]) +
+        (int64_t)g[1] * ((int64_t)p[2] * q[0] - (int64_t)p[0] * q[2]) +
+        (int64_t)g[2] * ((int64_t)p[0] * q[1] - (int64_t)p[1] * q[0]);
+}
+
+// Meets the ray with the triangle a b c, on the sides given (SR_3D_PICK_FRONT, _BACK; front is
+// where a b c is counter-clockwise, or clockwise under a mirrored model transform). If it
+// does, sets t and the weights of a, b and c and returns true. The triple products are each
+// vertex's weight times d = g . ((b - a) x (c - a)), whose sign says which side the ray meets:
+// inside, all three have d's sign or are 0.
+static bool sr_3d_pick_triangle(const sr_3d_pick_t* pick, const sr_3d_pick_vertex_t* a, const sr_3d_pick_vertex_t* b, const sr_3d_pick_vertex_t* c, uint32_t sides, int64_t* t, sr_fixed_t* weights)
+{
+    int64_t u = sr_3d_pick_triple(pick->g, b->a, c->a);
+    int64_t v = sr_3d_pick_triple(pick->g, c->a, a->a);
+    int64_t w = sr_3d_pick_triple(pick->g, a->a, b->a);
+    int64_t d = u + v + w;
+    if (d == 0) { return false; }
+    // The ray meets the front face where it goes against the front face's normal.
+    const bool front = (d < 0) != pick->mirrored;
+    if ((sides & (front ? SR_3D_PICK_FRONT : SR_3D_PICK_BACK)) == 0) { return false; }
+    if (d > 0 ? (u < 0 || v < 0 || w < 0) : (u > 0 || v > 0 || w > 0)) { return false; }
+
+    // The weights, with SR_FIXED_SHIFT fraction bits: u, v and w are each no further from 0
+    // than d, brought under 2^50 so that they can be shifted up by those bits.
+    const uint64_t magnitude = sr_3d_magnitude64(d);
+    const int32_t down = 64 - (int32_t)SR_CLZ64(magnitude) - 50;
+    if (down > 0) { u >>= down; v >>= down; w >>= down; d = u + v + w; }
+    if (d == 0) { return false; }
+    weights[1] = (sr_fixed_t)((v * SR_FIXED_1) / d);
+    weights[2] = (sr_fixed_t)((w * SR_FIXED_1) / d);
+    weights[0] = SR_FIXED_1 - weights[1] - weights[2];
+
+    // t at the point: its offset from the origin, the blend of the vertices', dotted with the
+    // direction and over the direction's length squared. In the pick's units, a coordinate of a
+    // is 2^shift / 2^SR_FIXED_SHIFT and of g 2^-g_shift / 2^SR_FIXED_SHIFT, so t, with
+    // SR_FIXED_SHIFT fraction bits, is the sum below times 2^(shift + g_shift) over g . g.
+    const int64_t sum = weights[0] * a->s + weights[1] * b->s + weights[2] * c->s;
+    const int32_t scale = pick->shift + pick->g_shift;
+    if (scale >= 0)
+    {
+        // Under 2^52 over g2, at least 2^26, then up by at most 2^25 (shift at most 12, g_shift
+        // at most 13): the quotient can overflow only for a t far beyond sr_fixed_t's.
+        const int64_t quotient = sum / pick->g2;
+        const int64_t remainder = sum % pick->g2;
+        const int64_t limit = (int64_t)1 << (62 - scale);
+        *t = quotient >= limit ? INT64_MAX : quotient <= -limit ? INT64_MIN :
+            quotient * ((int64_t)1 << scale) + (remainder * ((int64_t)1 << scale)) / pick->g2;
+    }
+    else
+    {
+        *t = sum / (pick->g2 * ((int64_t)1 << -scale));
+    }
+    return true;
+}
+
+// The corners of a bounding box, by which bits of their index are set (x 1, y 2, z 4), taken
+// two triangles a face.
+static const uint8_t sr_3d_pick_box_triangles[12][3] = {
+    { 0, 2, 6 }, { 0, 6, 4 }, { 1, 3, 7 }, { 1, 7, 5 },
+    { 0, 1, 5 }, { 0, 5, 4 }, { 2, 3, 7 }, { 2, 7, 6 },
+    { 0, 1, 3 }, { 0, 3, 2 }, { 4, 5, 7 }, { 4, 7, 6 },
+};
+
+bool sr_3d_pick_mesh(const sr_3d_ray_t* ray, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, sr_3d_hit_t* hit)
+{
+    assert(ray != NULL);
+    assert(mesh != NULL);
+    assert(model != NULL);
+    assert(hit != NULL);
+    assert(mesh->positions_range_log2 >= -16 && mesh->positions_range_log2 <= 15);
+
+    sr_3d_pick_t pick;
+    pick.mesh = mesh;
+    pick.pose = pose;
+    pick.model = model;
+    for (int32_t i = 0; i < SR_3D_PICK_BONES; ++i) { pick.bones[i] = -1; }
+
+    // The direction, its largest entry brought to [2^13, 2^14).
+    const uint32_t largest = sr_3d_magnitude(ray->direction[0]) | sr_3d_magnitude(ray->direction[1]) | sr_3d_magnitude(ray->direction[2]);
+    assert(largest != 0);
+    if (largest == 0) { return false; }
+    const int32_t top = 31 - (int32_t)SR_CLZ32(largest);
+    pick.g_shift = 13 - top;
+    for (int32_t i = 0; i < 3; ++i)
+    {
+        pick.origin[i] = ray->origin[i];
+        const int64_t d = ray->direction[i];
+        pick.g[i] = (int32_t)(pick.g_shift >= 0 ? d * ((int64_t)1 << pick.g_shift) : (d + ((int64_t)1 << (-pick.g_shift - 1))) >> -pick.g_shift);
+    }
+    pick.g2 = (int64_t)pick.g[0] * pick.g[0] + (int64_t)pick.g[1] * pick.g[1] + (int64_t)pick.g[2] * pick.g[2];
+
+    // Mirrored, as sr_3d_prepare_mesh finds it: the determinant's sign, from cofactors brought
+    // down to SR_FIXED_SHIFT fraction bits, so that the products fit in 64 bits.
+    const sr_fixed_t (*m)[3] = model->m;
+    const int64_t determinant =
+        (int64_t)m[0][0] * (sr_3d_cofactor(m, 1, 2, 1, 2) >> SR_FIXED_SHIFT) +
+        (int64_t)m[0][1] * (sr_3d_cofactor(m, 1, 2, 2, 0) >> SR_FIXED_SHIFT) +
+        (int64_t)m[0][2] * (sr_3d_cofactor(m, 1, 2, 0, 1) >> SR_FIXED_SHIFT);
+    pick.mirrored = determinant < 0;
+
+    // How far the mesh reaches from the ray's origin, which sets the shift: from its box's
+    // corners, or without a box from every vertex. A shift that brings the reach under 2^21
+    // leaves room for vertices that rounding puts a little outside the box.
+    const sr_fixed_t* c = mesh->positions_center;
+    const sr_fixed_t* e = mesh->positions_extents;
+    const bool boxed = e[0] != 0 || e[1] != 0 || e[2] != 0;
+    sr_fixed_t corners[8][3];
+    uint64_t reach = 0;
+    if (boxed)
+    {
+        for (uint32_t k = 0; k < 8; ++k)
+        {
+            const sr_fixed_t corner[3] = { (k & 1) ? c[0] + e[0] : c[0] - e[0], (k & 2) ? c[1] + e[1] : c[1] - e[1], (k & 4) ? c[2] + e[2] : c[2] - e[2] };
+            sr_3d_transform_point(corners[k], model, corner);
+            for (int32_t i = 0; i < 3; ++i) { reach |= sr_3d_magnitude64((int64_t)corners[k][i] - pick.origin[i]); }
+        }
+    }
+    else
+    {
+        for (uint32_t v = 0; v < mesh->vertices_count; ++v)
+        {
+            sr_fixed_t world[3];
+            sr_3d_pick_world(&pick, v, world);
+            for (int32_t i = 0; i < 3; ++i) { reach |= sr_3d_magnitude64((int64_t)world[i] - pick.origin[i]); }
+        }
+    }
+    pick.shift = 0;
+    while ((reach >> pick.shift) >= ((uint64_t)1 << 21)) { ++pick.shift; }
+
+    // The box: the ray's line goes through it from the nearest t its faces are met at to the
+    // farthest, so the mesh can be met only if that reaches from near to under the hit's t.
+    const int64_t near = ray->near;
+    int64_t best = hit->t;
+    if (boxed)
+    {
+        sr_3d_pick_vertex_t box[8];
+        for (uint32_t k = 0; k < 8; ++k) { sr_3d_pick_vertex(&pick, corners[k], UINT32_MAX, &box[k]); }
+        int64_t enter = INT64_MAX;
+        int64_t leave = INT64_MIN;
+        for (uint32_t f = 0; f < 12; ++f)
+        {
+            const uint8_t* corner = sr_3d_pick_box_triangles[f];
+            int64_t t;
+            sr_fixed_t weights[3];
+            if (sr_3d_pick_triangle(&pick, &box[corner[0]], &box[corner[1]], &box[corner[2]], SR_3D_PICK_FRONT | SR_3D_PICK_BACK, &t, weights))
+            {
+                if (t < enter) { enter = t; }
+                if (t > leave) { leave = t; }
+            }
+        }
+        if (enter == INT64_MAX || leave < near || enter >= best) { return false; }
+    }
+
+    // Each submesh's strips, a window of the last three vertices along each.
+    bool found = false;
+    sr_3d_pick_vertex_t met[3];
+    sr_fixed_t met_weights[3];
+    for (uint32_t s = 0; s < mesh->submeshes_count; ++s)
+    {
+        const sr_3d_submesh_t* submesh = &mesh->submeshes[s];
+        const sr_3d_material_t* material = submesh->material;
+        if (material == NULL) { continue; }
+        const uint32_t sides = material->culling == SR_3D_CULL_NONE ? (SR_3D_PICK_FRONT | SR_3D_PICK_BACK) :
+            material->culling == SR_3D_CULL_FRONT ? SR_3D_PICK_BACK : SR_3D_PICK_FRONT;
+        const uint16_t* strip = submesh->strips;
+        uint32_t triangle = 0;
+        for (uint32_t l = 0; l < submesh->strip_lengths_count; ++l)
+        {
+            const uint32_t length = submesh->strip_lengths[l];
+            assert(length >= 3);
+            sr_3d_pick_vertex_t window[3];
+            for (uint32_t k = 0; k < length; ++k)
+            {
+                const uint32_t index = strip[k];
+                assert(index < mesh->vertices_count);
+                sr_3d_pick_vertex_t* vertex = &window[k % 3];
+                // A strip turns by repeating a vertex: the one before is still in the window.
+                const sr_3d_pick_vertex_t* previous = k > 0 ? &window[(k + 2) % 3] : NULL;
+                if (previous != NULL && previous->index == index)
+                {
+                    *vertex = *previous;
+                }
+                else
+                {
+                    sr_fixed_t world[3];
+                    sr_3d_pick_world(&pick, index, world);
+                    sr_3d_pick_vertex(&pick, world, index, vertex);
+                }
+                if (k < 2) { continue; }
+                // Every other triangle swaps its first two vertices, keeping the strip's winding.
+                const bool odd = ((k - 2) & 1) != 0;
+                const sr_3d_pick_vertex_t* first = &window[(k + (odd ? 2 : 1)) % 3];
+                const sr_3d_pick_vertex_t* second = &window[(k + (odd ? 1 : 2)) % 3];
+                int64_t t;
+                sr_fixed_t weights[3];
+                if (sr_3d_pick_triangle(&pick, first, second, vertex, sides, &t, weights) && t >= near && t < best)
+                {
+                    best = t;
+                    found = true;
+                    met[0] = *first;
+                    met[1] = *second;
+                    met[2] = *vertex;
+                    met_weights[0] = weights[0];
+                    met_weights[1] = weights[1];
+                    met_weights[2] = weights[2];
+                    hit->submesh = (uint16_t)s;
+                    hit->triangle = (uint16_t)triangle;
+                }
+                ++triangle;
+            }
+            strip += length;
+        }
+    }
+    if (!found) { return false; }
+
+    hit->t = (sr_fixed_t)best;
+    int64_t normal[3] = {
+        ((int64_t)met[1].a[1] - met[0].a[1]) * ((int64_t)met[2].a[2] - met[0].a[2]) - ((int64_t)met[1].a[2] - met[0].a[2]) * ((int64_t)met[2].a[1] - met[0].a[1]),
+        ((int64_t)met[1].a[2] - met[0].a[2]) * ((int64_t)met[2].a[0] - met[0].a[0]) - ((int64_t)met[1].a[0] - met[0].a[0]) * ((int64_t)met[2].a[2] - met[0].a[2]),
+        ((int64_t)met[1].a[0] - met[0].a[0]) * ((int64_t)met[2].a[1] - met[0].a[1]) - ((int64_t)met[1].a[1] - met[0].a[1]) * ((int64_t)met[2].a[0] - met[0].a[0]),
+    };
+    // Brought under 2^29, so that sr_3d_normalize3's squared length fits in 64 bits.
+    const uint64_t bits = sr_3d_magnitude64(normal[0]) | sr_3d_magnitude64(normal[1]) | sr_3d_magnitude64(normal[2]);
+    int32_t down = 0;
+    while ((bits >> down) >= ((uint64_t)1 << 29)) { ++down; }
+    for (int32_t i = 0; i < 3; ++i)
+    {
+        hit->vertices[i] = (uint16_t)met[i].index;
+        hit->weights[i] = met_weights[i];
+        const int64_t point = (int64_t)met[0].world[i] * met_weights[0] + (int64_t)met[1].world[i] * met_weights[1] + (int64_t)met[2].world[i] * met_weights[2];
+        hit->point[i] = (sr_fixed_t)((point + (SR_FIXED_1 / 2)) >> SR_FIXED_SHIFT);
+        const sr_fixed_t n = (sr_fixed_t)(normal[i] >> down);
+        hit->normal[i] = pick.mirrored ? -n : n;
+    }
+    sr_3d_normalize3(hit->normal);
+    return true;
 }
 
 // A skin's bone in a pose, as its vertices are transformed: stored positions to view space as

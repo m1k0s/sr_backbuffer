@@ -63,6 +63,26 @@ typedef struct
 static orthographic_scene_t* orthographic_scene;
 static sr_3d_z_buffer_t* orthographic_z_buffer;
 
+// The meshes the last frame drew, its camera and the direction towards its light, for
+// test_3d_orthographic_picking.
+#define ORTHOGRAPHIC_MESHES 11
+static struct
+{
+    const sr_3d_mesh_t* mesh;
+    sr_3d_transform_t model;
+} orthographic_drawn[ORTHOGRAPHIC_MESHES];
+static uint32_t orthographic_drawn_count;
+static sr_3d_camera_t orthographic_camera;
+static sr_fixed_t orthographic_towards_light[3];
+
+static void orthographic_drawn_add(const sr_3d_mesh_t* mesh, const sr_3d_transform_t* model)
+{
+    assert(orthographic_drawn_count < ORTHOGRAPHIC_MESHES);
+    orthographic_drawn[orthographic_drawn_count].mesh = mesh;
+    orthographic_drawn[orthographic_drawn_count].model = *model;
+    ++orthographic_drawn_count;
+}
+
 static void orthographic_scene_create(sr_backbuffer_t* backbuffer)
 {
     const sr_allocator_t* allocator = &backbuffer->display->allocator;
@@ -179,6 +199,9 @@ void test_3d_orthographic(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed
     sr_3d_transform_rotate_y(&light.transform, s, c);
     sr_maths_trig(SR_INT32_TO_FIXED(50), &s, &c);
     sr_3d_transform_rotate_x(&light.transform, -s, c);
+    orthographic_camera = camera;
+    for (int32_t i = 0; i < 3; ++i) { orthographic_towards_light[i] = light.transform.m[i][2]; }
+    orthographic_drawn_count = 0;
 
     // The background, every pixel of the scissor (a banded display keeps none), in the fog's colour.
     const sr_3d_fog_t* fog = &scene->fog;
@@ -193,6 +216,7 @@ void test_3d_orthographic(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed
     sr_3d_transform_translate(&model, 0, -SR_FIXED_1 / 10, 0);
     sr_3d_transform_scale(&model, ORTHOGRAPHIC_FLOOR_SIZE, SR_FIXED_1 / 10, ORTHOGRAPHIC_FLOOR_SIZE);
     sr_3d_draw_mesh(backbuffer, orthographic_z_buffer, &camera, &light, &scene->floor, NULL, &model);
+    orthographic_drawn_add(&scene->floor, &model);
 
     for (int32_t row = 0; row < ORTHOGRAPHIC_GRID; ++row)
     {
@@ -212,6 +236,7 @@ void test_3d_orthographic(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed
             case 1: sr_3d_draw_mesh(backbuffer, orthographic_z_buffer, &camera, &light, &scene->plain, NULL, &model, .material = &scene->glossy, .fog = fog); break;
             default: sr_3d_draw_mesh(backbuffer, orthographic_z_buffer, &camera, &light, &scene->plain, NULL, &model, .material = &scene->flat, .fog = fog); break;
             }
+            orthographic_drawn_add(cell % 3 == 0 ? cube_mesh() : &scene->plain, &model);
         }
     }
 
@@ -221,6 +246,30 @@ void test_3d_orthographic(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed
     sr_3d_transform_translate(&model, 0, 2 * ORTHOGRAPHIC_CUBE_SIZE - ORTHOGRAPHIC_DECAL_DEPTH, 0);
     sr_3d_transform_scale(&model, ORTHOGRAPHIC_DECAL_SIZE, ORTHOGRAPHIC_DECAL_DEPTH, ORTHOGRAPHIC_DECAL_SIZE);
     sr_3d_draw_mesh(backbuffer, orthographic_z_buffer, &camera, &light, &scene->plain, NULL, &model, .material = &scene->decal, .fog = fog);
+    orthographic_drawn_add(&scene->plain, &model);
 
     sr_3d_draw_sprites(backbuffer, orthographic_z_buffer, &camera, scene->trees, ORTHOGRAPHIC_TREES);
+}
+
+void test_3d_orthographic_picking(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy)
+{
+    test_3d_orthographic(backbuffer, sina, cosa, ox, oy);
+    // The decal's top lies in the middle cube's top face: where both are met at the same depth,
+    // the one picked first, the cube, keeps the hit, and the decal only where rounding puts it
+    // nearer. Depth offsets are drawing's alone.
+    for (int32_t y = 4; y < backbuffer->height; y += 8)
+    {
+        for (int32_t x = 4; x < backbuffer->width; x += 8)
+        {
+            sr_3d_ray_t ray;
+            sr_3d_camera_ray(&ray, &orthographic_camera, SR_INT32_TO_FIXED(x), SR_INT32_TO_FIXED(y));
+            sr_3d_hit_t hit = { .t = SR_FIXED_MAX };
+            int32_t picked = -1;
+            for (uint32_t i = 0; i < orthographic_drawn_count; ++i)
+            {
+                if (sr_3d_pick_mesh(&ray, orthographic_drawn[i].mesh, NULL, &orthographic_drawn[i].model, &hit)) { picked = (int32_t)i; }
+            }
+            test_3d_pick_dot(backbuffer, x, y, 3, picked, &hit, orthographic_towards_light);
+        }
+    }
 }

@@ -488,6 +488,29 @@ static void perf_op_3d_scissored(sr_backbuffer_t* backbuffer, uint16_t i)
     test_3d(backbuffer, perf_sina, perf_cosa, ox, oy);
 }
 static void perf_op_3d_scene(sr_backbuffer_t* backbuffer, uint16_t i) { SR_UNUSED(i); test_3d_scene(backbuffer, perf_sina, perf_cosa, 0, 0); }
+// test_3d_scene ray-traced by picking (sr_3d_pick_mesh), a row of 4-pixel dots a call, the
+// rows in turn down the backbuffer: a call is short, so a long trace lets other work in between.
+#define PERF_TRACE_SPACING 4
+static int32_t perf_trace_row = 0;
+static uint32_t perf_trace_rays = 0;
+static void perf_op_3d_scene_trace(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    SR_UNUSED(i);
+    const int32_t y = PERF_TRACE_SPACING / 2 + perf_trace_row * PERF_TRACE_SPACING;
+    perf_trace_rays = test_3d_scene_trace(backbuffer, y, PERF_TRACE_SPACING, PERF_TRACE_SPACING);
+    perf_trace_row = y + PERF_TRACE_SPACING < backbuffer->height ? perf_trace_row + 1 : 0;
+}
+
+// Picks a second: test_3d_scene ray-traced, as perf_op_3d_scene_trace traces it.
+static void perf_picking(sr_backbuffer_t* backbuffer)
+{
+    test_3d_scene_prepare(backbuffer, perf_sina, perf_cosa, 0, 0, 1, &sr_run_serial);
+    perf_trace_row = 0;
+    const uint64_t ns = perf_run(backbuffer, "pick test_3d_scene, a row of rays", &perf_op_3d_scene_trace, 1);
+    const uint64_t picks = ns > 0 ? (uint64_t)perf_trace_rays * 1000000000u / ns : 0;
+    perf_log("perf: %-24s %8u picks/s (%u rays a row)\n", "pick test_3d_scene", (unsigned)picks, (unsigned)perf_trace_rays);
+}
+
 // The part of test_3d_scene that draws nothing, which can overlap the last frame being sent.
 static void perf_op_3d_scene_prepare(sr_backbuffer_t* backbuffer, uint16_t i) { SR_UNUSED(i); test_3d_scene_prepare(backbuffer, perf_sina, perf_cosa, 0, 0, 1, &sr_run_serial); }
 
@@ -1648,6 +1671,7 @@ void test_perf(sr_display_t* display, sr_backbuffer_t* bitmap, sr_backbuffer_t* 
     perf_run(backbuffer, "scene test_3d_scene", &perf_op_3d_scene, 1);
     perf_run(backbuffer, "scene test_3d_scene prepare", &perf_op_3d_scene_prepare, 1);
     perf_3d_breakdown(backbuffer, "3d scene", &perf_op_3d_scene);
+    perf_picking(backbuffer);
     perf_crates_suite(backbuffer);
     perf_run(backbuffer, "frame (all scenes)", &perf_op_frame, 1);
     perf_run_presented(backbuffer, "sr_display_present", &perf_op_present, 1);

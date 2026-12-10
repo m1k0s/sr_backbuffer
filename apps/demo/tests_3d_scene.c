@@ -678,6 +678,36 @@ static const scene_placement_t scene_bushes[] = {
 
 #undef S
 
+// The camera's height, and how far panning takes it: within these the room and the sky cover
+// the screen at every angle, on screens up to 536x240's shape. Further to the side, turned, it
+// would see past the side walls' near ends, and higher up over the sky. Low down, the floor runs
+// on under it and is clipped against the near plane.
+#define SCENE_EYE_HEIGHT SCENE_FIXED(2.3f)
+#define SCENE_PAN_SIDE SCENE_FIXED(1.5f)
+#define SCENE_PAN_LOWEST SCENE_FIXED(0.9f)
+#define SCENE_PAN_HIGHEST SCENE_FIXED(7.5f)
+
+// What picking needs of the scene as it was last prepared: its camera, the direction towards
+// its light, and where its kinds of instance are in scene_instances (the background first, up
+// to scene_background_count; the character; the crates from scene_crates_first to before
+// scene_crates_end).
+static sr_3d_camera_t scene_camera;
+static sr_fixed_t scene_towards_light[3];
+static uint32_t scene_background_count;
+static uint32_t scene_player_index;
+static uint32_t scene_crates_first;
+static uint32_t scene_crates_end;
+// The crate selected (test_3d_scene_press), as an index into scene_instances, or -1, drawn in
+// scene_selected_material: its own lit up.
+static int32_t scene_selected = -1;
+static sr_3d_material_t scene_selected_material;
+// How far the character has been dragged along the floor (x and z), and the drag: where on the
+// floor it was grabbed, and the offset then.
+static sr_fixed_t scene_player_offset[2];
+static bool scene_grabbed;
+static sr_fixed_t scene_grab_point[3];
+static sr_fixed_t scene_grab_offset[2];
+
 // The triangles test_3d_scene_prepare prepares for test_3d_scene_draw to draw.
 static sr_3d_triangle_list_t* scene_triangles = NULL;
 // The bands they are drawn in.
@@ -774,13 +804,9 @@ static void scene_frame(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
     // sideways and up and down, by about a pixel per pixel at the player.
     const sr_fixed_t units_per_pixel = SR_FIXED_DIV(SCENE_FIXED(2.0f), camera.half_height);
     sr_fixed_t pan_x = -SR_FIXED_MUL(ox, units_per_pixel);
-    sr_fixed_t pan_y = SCENE_FIXED(2.3f) + SR_FIXED_MUL(oy, units_per_pixel);
-    // Within these the room and the sky cover the screen at every angle, on screens up to
-    // 536x240's shape: further to the side, turned, it would see past the side walls' near
-    // ends, and higher up over the sky. Low down, the floor runs on under it and is clipped
-    // against the near plane.
-    if (pan_x < SCENE_FIXED(-1.5f)) { pan_x = SCENE_FIXED(-1.5f); } else if (pan_x > SCENE_FIXED(1.5f)) { pan_x = SCENE_FIXED(1.5f); }
-    if (pan_y < SCENE_FIXED(0.9f)) { pan_y = SCENE_FIXED(0.9f); } else if (pan_y > SCENE_FIXED(7.5f)) { pan_y = SCENE_FIXED(7.5f); }
+    sr_fixed_t pan_y = SCENE_EYE_HEIGHT + SR_FIXED_MUL(oy, units_per_pixel);
+    if (pan_x < -SCENE_PAN_SIDE) { pan_x = -SCENE_PAN_SIDE; } else if (pan_x > SCENE_PAN_SIDE) { pan_x = SCENE_PAN_SIDE; }
+    if (pan_y < SCENE_PAN_LOWEST) { pan_y = SCENE_PAN_LOWEST; } else if (pan_y > SCENE_PAN_HIGHEST) { pan_y = SCENE_PAN_HIGHEST; }
     const sr_fixed_t bob = SR_FIXED_MUL(SCENE_FIXED(0.4f), cosa);
     const sr_fixed_t eye[3] = { pan_x + sina, pan_y + bob, SCENE_FIXED(4.0f) };
     const sr_fixed_t target[3] = { pan_x, pan_y + bob - SCENE_FIXED(1.0718f), 0 };
@@ -799,6 +825,8 @@ static void scene_frame(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
     sr_3d_transform_rotate_y(&light.transform, -s, c);
     sr_maths_trig(SR_INT32_TO_FIXED(53), &s, &c);
     sr_3d_transform_rotate_x(&light.transform, -s, c);
+    scene_camera = camera;
+    for (int32_t i = 0; i < 3; ++i) { scene_towards_light[i] = light.transform.m[i][2]; }
 
     // Only the z-buffer's segment masks, the scene covering the screen, unless asked to clear
     // as an app would.
@@ -826,14 +854,21 @@ static void scene_frame(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
     scene_add_placed(&left_wall, scene_left_wall, sizeof(scene_left_wall) / sizeof(*scene_left_wall));
     scene_add_placed(&right_wall, scene_right_wall, sizeof(scene_right_wall) / sizeof(*scene_right_wall));
     const uint32_t background_count = scene_instance_count;
+    scene_background_count = background_count;
     // The player spins, starting with their back to the camera (the character faces -z), scaled
-    // from 0.67 tall to 1.7. A zeroed pose is its first key frame, idle's first.
+    // from 0.67 tall to 1.7, where it has been dragged to. A zeroed pose is its first key frame,
+    // idle's first.
     sr_3d_transform_identity(&model);
+    sr_3d_transform_translate(&model, scene_player_offset[0], 0, scene_player_offset[1]);
     sr_3d_transform_rotate_y(&model, sina, cosa);
     sr_3d_transform_scale(&model, SCENE_FIXED(2.5f), SCENE_FIXED(2.5f), SCENE_FIXED(2.5f));
+    scene_player_index = scene_instance_count;
     scene_add(test_character_mesh(), &model);
+    scene_crates_first = scene_instance_count;
     scene_add_placed(&wooden_crate, scene_wooden_crates, sizeof(scene_wooden_crates) / sizeof(*scene_wooden_crates));
     scene_add_placed(&metal_crate, scene_metal_crates, sizeof(scene_metal_crates) / sizeof(*scene_metal_crates));
+    scene_crates_end = scene_instance_count;
+    if (scene_selected >= 0) { scene_instances[scene_selected].material = &scene_selected_material; }
     scene_add_placed(&bush, scene_bushes, sizeof(scene_bushes) / sizeof(*scene_bushes));
     scene_add_placed(&pillar, scene_pillars, sizeof(scene_pillars) / sizeof(*scene_pillars));
     if (each_mesh)
@@ -860,6 +895,19 @@ static void scene_frame(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
     sr_3d_prepare_meshes(scene_triangles, backbuffer, z_buffer, &camera, &light, scene_instances, scene_instance_count, .run = run);
 }
 
+void test_3d_scene_limit_offset(uint16_t height, sr_fixed_t* ox, sr_fixed_t* oy)
+{
+    assert(ox != NULL && oy != NULL);
+    // scene_frame pans by units_per_pixel, 2 units for half the height: the inverse of its
+    // limits, in pixels.
+    const int32_t half_height = height / 2;
+    const sr_fixed_t side = SCENE_PAN_SIDE * half_height / 2;
+    const sr_fixed_t lowest = (SCENE_PAN_LOWEST - SCENE_EYE_HEIGHT) * half_height / 2;
+    const sr_fixed_t highest = (SCENE_PAN_HIGHEST - SCENE_EYE_HEIGHT) * half_height / 2;
+    if (*ox < -side) { *ox = -side; } else if (*ox > side) { *ox = side; }
+    if (*oy < lowest) { *oy = lowest; } else if (*oy > highest) { *oy = highest; }
+}
+
 void test_3d_scene_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy, uint16_t band_count, sr_run_parallel_t run)
 {
     scene_frame(backbuffer, sina, cosa, ox, oy, band_count, run, false, false, false);
@@ -883,4 +931,182 @@ void test_3d_scene(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa
 {
     test_3d_scene_prepare(backbuffer, sina, cosa, ox, oy, 1, &sr_run_serial);
     test_3d_scene_draw(backbuffer, &sr_run_serial);
+}
+
+// ---------------------------------------------------------------------------------------
+// Picking
+
+// The nearest instance from first on that the ray through a point of the backbuffer meets,
+// or -1, with the ray and the hit.
+static int32_t scene_pick(sr_fixed_t x, sr_fixed_t y, uint32_t first, sr_3d_ray_t* ray, sr_3d_hit_t* hit)
+{
+    sr_3d_camera_ray(ray, &scene_camera, x, y);
+    hit->t = SR_FIXED_MAX;
+    int32_t picked = -1;
+    for (uint32_t i = first; i < scene_instance_count; ++i)
+    {
+        const sr_3d_mesh_instance_t* instance = &scene_instances[i];
+        if (sr_3d_pick_mesh(ray, instance->mesh, &instance->pose, &instance->model, hit)) { picked = (int32_t)i; }
+    }
+    return picked;
+}
+
+bool test_3d_scene_press(int32_t x, int32_t y)
+{
+    scene_grabbed = false;
+    if (scene_instances == NULL || scene_instance_count == 0) { return false; }
+    sr_3d_ray_t ray;
+    sr_3d_hit_t hit;
+    const int32_t picked = scene_pick(SR_INT32_TO_FIXED(x), SR_INT32_TO_FIXED(y), scene_background_count, &ray, &hit);
+    if (picked == (int32_t)scene_player_index)
+    {
+        scene_grabbed = true;
+        for (int32_t i = 0; i < 3; ++i) { scene_grab_point[i] = hit.point[i]; }
+        scene_grab_offset[0] = scene_player_offset[0];
+        scene_grab_offset[1] = scene_player_offset[1];
+        return true;
+    }
+    scene_selected = -1;
+    if (picked >= (int32_t)scene_crates_first && picked < (int32_t)scene_crates_end)
+    {
+        // The crate's own material, lit up warm.
+        scene_selected = picked;
+        scene_selected_material = *scene_instances[picked].mesh->submeshes[0].material;
+        scene_selected_material.ambient.r = SCENE_FIXED(1.1f);
+        scene_selected_material.ambient.g = SCENE_FIXED(0.9f);
+        scene_selected_material.ambient.b = SCENE_FIXED(0.5f);
+    }
+    return false;
+}
+
+void test_3d_scene_drag(int32_t x, int32_t y)
+{
+    if (!scene_grabbed) { return; }
+    // Where the ray meets the level plane through the point grabbed; nowhere looking up.
+    sr_3d_ray_t ray;
+    sr_3d_camera_ray(&ray, &scene_camera, SR_INT32_TO_FIXED(x), SR_INT32_TO_FIXED(y));
+    if (ray.direction[1] >= 0) { return; }
+    const sr_fixed_t t = SR_FIXED_DIV(scene_grab_point[1] - ray.origin[1], ray.direction[1]);
+    if (t < ray.near) { return; }
+    const sr_fixed_t at_x = ray.origin[0] + SR_FIXED_MUL(t, ray.direction[0]);
+    const sr_fixed_t at_z = ray.origin[2] + SR_FIXED_MUL(t, ray.direction[2]);
+    // Kept inside the room, clear of the walls and the camera.
+    sr_fixed_t offset_x = scene_grab_offset[0] + at_x - scene_grab_point[0];
+    sr_fixed_t offset_z = scene_grab_offset[1] + at_z - scene_grab_point[2];
+    if (offset_x < SCENE_FIXED(-5.5f)) { offset_x = SCENE_FIXED(-5.5f); } else if (offset_x > SCENE_FIXED(5.5f)) { offset_x = SCENE_FIXED(5.5f); }
+    if (offset_z < SCENE_FIXED(-9.0f)) { offset_z = SCENE_FIXED(-9.0f); } else if (offset_z > SCENE_FIXED(1.5f)) { offset_z = SCENE_FIXED(1.5f); }
+    scene_player_offset[0] = offset_x;
+    scene_player_offset[1] = offset_z;
+}
+
+void test_3d_scene_release(void)
+{
+    scene_grabbed = false;
+}
+
+// A ray's colour: from a palette by the instance picked, shaded by the hit's normal towards the
+// light; black for none.
+static sr_pixel_t scene_pick_color(int32_t picked, const sr_3d_hit_t* hit, const sr_fixed_t* towards_light)
+{
+    static const uint8_t palette[8][3] = {
+        { 230, 80, 70 }, { 80, 200, 90 }, { 70, 120, 230 }, { 235, 200, 60 },
+        { 200, 90, 220 }, { 60, 210, 210 }, { 240, 140, 50 }, { 220, 220, 220 },
+    };
+    if (picked < 0) { return SR_PIXEL_BLACK; }
+    const uint8_t* base = palette[picked % 8];
+    sr_fixed_t lit = SR_FIXED_MUL(hit->normal[0], towards_light[0]) + SR_FIXED_MUL(hit->normal[1], towards_light[1]) + SR_FIXED_MUL(hit->normal[2], towards_light[2]);
+    if (lit < 0) { lit = 0; }
+    const sr_fixed_t shade = SCENE_FIXED(0.35f) + SR_FIXED_MUL(SCENE_FIXED(0.65f), lit);
+    return sr_pack_pixel(scene_clamp8((base[0] * shade) >> SR_FIXED_SHIFT), scene_clamp8((base[1] * shade) >> SR_FIXED_SHIFT), scene_clamp8((base[2] * shade) >> SR_FIXED_SHIFT));
+}
+
+void test_3d_pick_dot(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t size, int32_t picked, const sr_3d_hit_t* hit, const sr_fixed_t* towards_light)
+{
+    sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, (int16_t)(x - size / 2), (int16_t)(y - size / 2), (int16_t)size, (int16_t)size, scene_pick_color(picked, hit, towards_light));
+}
+
+// The progressive trace: a ray for each pixel of an image a SCENE_TRACE_SCALE-th of the
+// scissor's size, through the middle of the block of pixels it is drawn over within the
+// scissor, and the next pixel to trace, row by row. Nothing outside the scissor is traced: a
+// board's border would take long to trace and show nothing.
+#define SCENE_TRACE_SCALE 2
+static sr_backbuffer_t* scene_trace_image = NULL;
+static uint32_t scene_trace_next = 0;
+
+// The trace image's size for the backbuffer's scissor: its pixels cover the scissor, the last
+// row and column cut by it when its size is odd.
+static void scene_trace_size(const sr_backbuffer_t* backbuffer, uint16_t* w, uint16_t* h)
+{
+    const int32_t scissor_w = backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1;
+    const int32_t scissor_h = backbuffer->scissor_y1 - backbuffer->scissor_y0 + 1;
+    *w = (uint16_t)(scissor_w > 0 ? (scissor_w + SCENE_TRACE_SCALE - 1) / SCENE_TRACE_SCALE : 0);
+    *h = (uint16_t)(scissor_h > 0 ? (scissor_h + SCENE_TRACE_SCALE - 1) / SCENE_TRACE_SCALE : 0);
+}
+
+void test_3d_scene_trace_start(sr_backbuffer_t* backbuffer)
+{
+    assert(backbuffer != NULL);
+    uint16_t w, h;
+    scene_trace_size(backbuffer, &w, &h);
+    if (w == 0 || h == 0) { return; }
+    if (scene_trace_image == NULL || scene_trace_image->width != w || scene_trace_image->height != h)
+    {
+        if (scene_trace_image != NULL) { sr_backbuffer_destroy(scene_trace_image); }
+        scene_trace_image = sr_pixmap_create(w, h, NULL, backbuffer->display->allocator, backbuffer->display->allocator);
+        assert(scene_trace_image != NULL);
+    }
+    sr_clear(scene_trace_image, scene_trace_image->transparent);
+    scene_trace_next = 0;
+}
+
+void test_3d_scene_trace_step(sr_backbuffer_t* backbuffer, uint32_t rays)
+{
+    assert(backbuffer != NULL);
+    uint16_t w, h;
+    scene_trace_size(backbuffer, &w, &h);
+    if (w == 0 || h == 0) { return; }
+    if (scene_trace_image == NULL || scene_trace_image->width != w || scene_trace_image->height != h) { test_3d_scene_trace_start(backbuffer); }
+    sr_backbuffer_t* image = scene_trace_image;
+    const int32_t left = backbuffer->scissor_x0;
+    const int32_t top = backbuffer->scissor_y0;
+    const uint32_t pixels = (uint32_t)w * h;
+    if (scene_instances != NULL && scene_instance_count > 0)
+    {
+        for (uint32_t r = 0; r < rays; ++r)
+        {
+            const int32_t px = (int32_t)(scene_trace_next % w);
+            const int32_t py = (int32_t)(scene_trace_next / w);
+            const sr_fixed_t middle = (SCENE_TRACE_SCALE - 1) * SR_FIXED_1 / 2;
+            sr_3d_ray_t ray;
+            sr_3d_hit_t hit;
+            const int32_t picked = scene_pick(SR_INT32_TO_FIXED(left + px * SCENE_TRACE_SCALE) + middle, SR_INT32_TO_FIXED(top + py * SCENE_TRACE_SCALE) + middle, 0, &ray, &hit);
+            sr_draw_pixel(image, SR_CLIP_CHECKED_NONE, (int16_t)px, (int16_t)py, scene_pick_color(picked, &hit, scene_towards_light));
+            scene_trace_next = scene_trace_next + 1 < pixels ? scene_trace_next + 1 : 0;
+        }
+    }
+    const int16_t draw_w = (int16_t)(w * SCENE_TRACE_SCALE);
+    const int16_t draw_h = (int16_t)(h * SCENE_TRACE_SCALE);
+    sr_draw_image(backbuffer, sr_scissor_check_rect(backbuffer, (int16_t)left, (int16_t)top, draw_w, draw_h), (int16_t)left, (int16_t)top, draw_w, draw_h, image, 0);
+}
+
+uint32_t test_3d_scene_trace(sr_backbuffer_t* backbuffer, int32_t y, int32_t spacing, int32_t size)
+{
+    assert(backbuffer != NULL);
+    assert(spacing > 0 && size > 0);
+    uint32_t rays = 0;
+    for (int32_t x = spacing / 2; x < backbuffer->width; x += spacing)
+    {
+        sr_3d_ray_t ray;
+        sr_3d_hit_t hit;
+        const int32_t picked = scene_pick(SR_INT32_TO_FIXED(x), SR_INT32_TO_FIXED(y), 0, &ray, &hit);
+        test_3d_pick_dot(backbuffer, x, y, size, picked, &hit, scene_towards_light);
+        ++rays;
+    }
+    return rays;
+}
+
+void test_3d_scene_picking(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy)
+{
+    test_3d_scene(backbuffer, sina, cosa, ox, oy);
+    for (int32_t y = 4; y < backbuffer->height; y += 8) { test_3d_scene_trace(backbuffer, y, 8, 3); }
 }

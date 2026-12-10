@@ -71,6 +71,9 @@ void test_3d_scene(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa
 // the pixels, in bands of rows. run runs the meshes' and then the bands' jobs at the same
 // time (NULL: the display's threads; sr_run_serial: in turn). test_3d_scene does both in one band on the calling thread.
 void test_3d_scene_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy, uint16_t band_count, sr_run_parallel_t run);
+// Limits a pan (ox, oy, in pixels) to how far the scene pans its camera on a backbuffer this
+// tall, so that panning back moves the view at once rather than first undoing what went past.
+void test_3d_scene_limit_offset(uint16_t height, sr_fixed_t* ox, sr_fixed_t* oy);
 void test_3d_scene_draw(sr_backbuffer_t* backbuffer, sr_run_parallel_t run);
 // test_3d_scene drawn a mesh at a time with sr_3d_draw_mesh on run's threads (NULL: the
 // backbuffer's), as an app that builds no triangle list draws it. With clear, it starts with
@@ -78,6 +81,28 @@ void test_3d_scene_draw(sr_backbuffer_t* backbuffer, sr_run_parallel_t run);
 // prepass, the meshes that write depth are drawn first with a SR_3D_COLOR_WRITE_OFF material,
 // which draws the same pixels.
 void test_3d_scene_meshes(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy, sr_run_parallel_t run, bool clear, bool prepass);
+// Picking (sr_3d_pick_mesh) in test_3d_scene as it was last prepared. A press at a point of the
+// backbuffer selects the crate there, which is then drawn lit up, or grabs the character, and
+// returns whether it grabbed it: a drag then moves the character along the floor, keeping the
+// point grabbed under the point dragged to, until released. A press anywhere else deselects.
+bool test_3d_scene_press(int32_t x, int32_t y);
+void test_3d_scene_drag(int32_t x, int32_t y);
+void test_3d_scene_release(void);
+// test_3d_scene "ray-traced": a row of dots, size pixels square, spacing pixels apart from
+// spacing / 2 on, centred on row y, each coloured by the instance the ray through its centre
+// meets, shaded by the hit's normal; black where it meets none. Returns how many rays it cast.
+// test_3d_scene_picking draws the scene and dots over it, every 8 pixels, to show they match.
+uint32_t test_3d_scene_trace(sr_backbuffer_t* backbuffer, int32_t y, int32_t spacing, int32_t size);
+void test_3d_scene_picking(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy);
+// test_3d_scene ray-traced a few rays a frame, to show picking at interactive rates: an image
+// half the scissor's size, a ray a pixel, traced row by row and over again, each frame
+// rays more, then drawn scaled over the scissor. Pixels not yet traced since
+// test_3d_scene_trace_start show the scene through. Call after test_3d_scene_draw.
+void test_3d_scene_trace_start(sr_backbuffer_t* backbuffer);
+void test_3d_scene_trace_step(sr_backbuffer_t* backbuffer, uint32_t rays);
+// A dot for a ray traced as test_3d_scene_trace draws them: picked, an instance's index (-1 for
+// none), coloured from a palette by it and shaded by the hit's normal towards the light.
+void test_3d_pick_dot(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t size, int32_t picked, const sr_3d_hit_t* hit, const sr_fixed_t* towards_light);
 // The Utah teapot, lit, over a gradient, rocking and turning at time ms, then turned by turn
 // (a rotation in view space, or NULL for none), in a 480x320 viewport (or 240x160 with half)
 // centred in the backbuffer (the gradient over the whole scissor with TEST_3D_TEAPOT_FILL): one
@@ -109,6 +134,9 @@ void test_3d_depth_offset(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed
 // An isometric view through an orthographic camera (tests_3d_orthographic.c), turning: a
 // textured floor, cubes of each kind in fog, a pillar the near plane cuts, a decal and trees.
 void test_3d_orthographic(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy);
+// test_3d_orthographic with dots over it every 8 pixels, as test_3d_scene_picking draws them:
+// picking through an orthographic camera.
+void test_3d_orthographic_picking(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy);
 // Meshes the other 3D scenes don't draw (tests_3d_edge_cases.c): a repeated texture, cubes
 // flattened by their transforms, a row of cubes through a triangle list, a cube far off to the
 // side, and a floor clipped against the guard band.
