@@ -23,7 +23,8 @@ to the pixels drawn is listed under Changed.
   taken by `sr_draw_line()` so far. `SR_ANTIALIAS 0` leaves antialiased drawing out of the
   build, and the flag is then ignored.
 - `SR_DRAW_BILINEAR`, a draw flag for `sr_draw_image()` and `sr_draw_sprite()`: a scaled pixmap
-  blends its four nearest pixels, dithered under `SR_DITHER`. Its chroma key is left out of the
+  blends its four nearest pixels, dithered under `SR_DITHER`, in 32nds of a pixel on 565 (all
+  three channels in one multiply) and 256ths on XRGB8888. Its chroma key is left out of the
   blend, so a keyed image keeps the outline nearest sampling gives it, and a sprite never reads
   outside its frame. `test_image_bilinear` shows it; the perf suite times it.
 - Asset packs, `lib/sr_assets/`: textures, sprite sheets, sprites, materials, meshes and their

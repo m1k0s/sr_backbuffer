@@ -13,7 +13,7 @@ frame 3d_materials 8f8e1b57a4d73918
 frame 3d_depth_offset 5a87bd8fc4ff56aa
 frame 3d_orthographic e2a8a5e4019a90b6
 frame image_scaling d55f7b601edf07c5
-frame image_bilinear 43abb18df4d531e5
+frame image_bilinear 8028fa1e7b212f55
 frame aa_lines 1308eae53755b935
 frame scissor_overhang 3d16f6486172f8c5
 frame text_overhang 35abf0d4b1757155
@@ -56,7 +56,7 @@ scissors 3d_materials d75b3a4d16826cb2
 scissors 3d_depth_offset 2d7634a27b82f40d
 scissors 3d_orthographic 57d8d51e5cc11b6a
 scissors image_scaling 64f43346e42f8e65
-scissors image_bilinear cff496d8dde65d45
+scissors image_bilinear 27e20cd275fd9815
 scissors aa_lines 64f43346e42f8e65
 scissors scissor_overhang 64f43346e42f8e65
 scissors text_overhang 64f43346e42f8e65
@@ -99,7 +99,7 @@ banded32 3d_materials 4223686465168d3a
 banded32 3d_depth_offset b112c6e231dce5c3
 banded32 3d_orthographic 0ca3ce6b8ba53b7e
 banded32 image_scaling 14bd99640b356565
-banded32 image_bilinear 73532d3fcba82465
+banded32 image_bilinear f769e7a9d2cc5085
 banded32 aa_lines f7ca76c022830455
 banded32 scissor_overhang 46b484182fe7d275
 banded32 text_overhang 2956fe5a4006a805
@@ -132,7 +132,7 @@ banded7 3d_materials 717b155d612965c5
 banded7 3d_depth_offset fc18af3563cc5546
 banded7 3d_orthographic 8fbd26bd4b47a302
 banded7 image_scaling a956aff4f03d7ee5
-banded7 image_bilinear 9362b3ec5258fc75
+banded7 image_bilinear 8a2621d23b388c95
 banded7 aa_lines c149e2e9cf48bdc5
 banded7 scissor_overhang 4f17f1c7d2f02ea5
 banded7 text_overhang 304b16dd48d1f425
@@ -165,7 +165,7 @@ resized 3d_materials 1afb72aa7012fdec
 resized 3d_depth_offset 97d39c80eee1926f
 resized 3d_orthographic 362d213a69f31af0
 resized image_scaling 0254fd65395002dd
-resized image_bilinear 633fb6401eb9f8dd
+resized image_bilinear 394920d57e2c026d
 resized aa_lines 72b7e83801f9d75d
 resized scissor_overhang 03459377629e855d
 resized text_overhang 0d07d5507862065d
@@ -208,7 +208,7 @@ resized_banded32 3d_materials 1bef94e7e05eb956
 resized_banded32 3d_depth_offset 6947ba0854bafcb5
 resized_banded32 3d_orthographic 995b651160b0f2b0
 resized_banded32 image_scaling 1bec46164e1d101d
-resized_banded32 image_bilinear b14d14b52f0ecb65
+resized_banded32 image_bilinear 156d922e3feda9fd
 resized_banded32 aa_lines d6812a3cfe7385c5
 resized_banded32 scissor_overhang b48fc9471a1ed205
 resized_banded32 text_overhang 954d0575def98415
