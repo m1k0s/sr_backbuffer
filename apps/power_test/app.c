@@ -1,11 +1,16 @@
-// A board's current on a USB power meter (TODO_power.md): a fixed sequence of phases, each a
-// full-screen fill at one brightness held for POWER_TEST_PHASE_SECONDS, with nothing to press.
-// Each phase logs its start and end, and where the power comes from (a battery charging skews
-// the reading), and shows its number and name small in a corner to read beside the meter.
-// After the last phase the app lets the screen go, so a board turns its panel off after
-// IDLE_SECONDS (build with -DIDLE_SECONDS=10); a press wakes it and starts the next pass.
+// A board's current on a USB power meter in line with its USB-C port: a fixed sequence of
+// phases, each a full-screen fill at one brightness held for POWER_TEST_PHASE_SECONDS, with
+// nothing to press. Each phase logs its start and end, and where the power comes from, and
+// shows its pass, number and name small in a corner to read, or film, beside the meter. After
+// the last phase the app lets the screen go, so a board turns its panel off after IDLE_SECONDS;
+// a press wakes it and starts the next pass.
 //
-//   tools/board.py <env> --app power_test --flags -DIDLE_SECONDS=10 --seconds 900
+//   tools/board.py <env> --app power_test --flags -DIDLE_SECONDS=10 --keep
+//
+// - A Waveshare board charges its battery over USB: take it out, and check that each phase
+//   logs "power external, no battery".
+// - A meter can lag: read each phase from about 20 s in, in watts if the meter shows them
+//   more finely than amps. -DIDLE_CPU_MHZ=240 keeps the awake clock while dark, to compare.
 //
 // A desktop runs the same sequence, but can't set the brightness or turn its screen off.
 
