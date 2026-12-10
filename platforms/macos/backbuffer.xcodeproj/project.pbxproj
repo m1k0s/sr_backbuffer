@@ -17,6 +17,7 @@
 		F7C0A600000000000000004D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F73DC0C52C8E011D0019A104 /* Assets.xcassets */; };
 		F7C0A6000000000000000063 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F73DC0C52C8E011D0019A104 /* Assets.xcassets */; };
 		F7C0A6000000000000000079 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F73DC0C52C8E011D0019A104 /* Assets.xcassets */; };
+		F7C0A6000000000000000086 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F73DC0C52C8E011D0019A104 /* Assets.xcassets */; };
 		F7C0A6000000000000000058 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F73DC0C52C8E011D0019A104 /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
@@ -31,6 +32,7 @@
 		F7C0A6000000000000000049 /* animated_crate.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = animated_crate.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F7C0A600000000000000005F /* alien_march_3d.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = alien_march_3d.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F7C0A6000000000000000075 /* ruin_dash.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ruin_dash.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		F7C0A6000000000000000082 /* power_test.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = power_test.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F7C0A6000000000000000054 /* alien_march.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = alien_march.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F7988C8D2C7B28090009E0CA /* nuklear.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = nuklear.h; path = "external/Nuklear-4.13.4/nuklear.h"; sourceTree = "<group>"; };
 		F7988C9A2C7B28940009E0CA /* demo.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = demo.c; path = "external/Nuklear-4.13.4/demo/demo.c"; sourceTree = "<group>"; };
@@ -160,6 +162,13 @@
 			);
 			target = F7C0A6000000000000000074 /* ruin_dash */;
 		};
+		F7C0A600000000000000008A /* Exceptions for "platforms/desktop" folder in "power_test" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				build_flags.txt,
+			);
+			target = F7C0A6000000000000000081 /* power_test */;
+		};
 		F7C0A600000000000000005C /* Exceptions for "platforms/desktop" folder in "alien_march" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
@@ -245,6 +254,11 @@
 			path = apps/ruin_dash;
 			sourceTree = "<group>";
 		};
+		F7C0A6000000000000000080 /* apps/power_test */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = apps/power_test;
+			sourceTree = "<group>";
+		};
 		F7C0A6000000000000000052 /* apps/alien_march */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			explicitFolders = (
@@ -318,6 +332,7 @@
 				F7C0A6000000000000000051 /* Exceptions for "platforms/desktop" folder in "animated_crate" target */,
 				F7C0A6000000000000000067 /* Exceptions for "platforms/desktop" folder in "alien_march_3d" target */,
 				F7C0A600000000000000007D /* Exceptions for "platforms/desktop" folder in "ruin_dash" target */,
+				F7C0A600000000000000008A /* Exceptions for "platforms/desktop" folder in "power_test" target */,
 				F7C0A600000000000000005C /* Exceptions for "platforms/desktop" folder in "alien_march" target */,
 			);
 			path = platforms/desktop;
@@ -399,6 +414,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		F7C0A6000000000000000084 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		F7C0A6000000000000000056 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -425,6 +447,7 @@
 				F7C0A6000000000000000047 /* apps/animated_crate */,
 				F7C0A600000000000000005D /* apps/alien_march_3d */,
 				F7C0A6000000000000000073 /* apps/ruin_dash */,
+				F7C0A6000000000000000080 /* apps/power_test */,
 				F7C0A6000000000000000052 /* apps/alien_march */,
 				F7C0A600000000000000002A /* apps/content/meshes */,
 				F7C0A6000000000000000003 /* lib/backbuffer */,
@@ -452,6 +475,7 @@
 				F7C0A6000000000000000049 /* animated_crate.app */,
 				F7C0A600000000000000005F /* alien_march_3d.app */,
 				F7C0A6000000000000000075 /* ruin_dash.app */,
+				F7C0A6000000000000000082 /* power_test.app */,
 				F7C0A6000000000000000054 /* alien_march.app */,
 			);
 			name = Products;
@@ -699,6 +723,29 @@
 			productReference = F7C0A6000000000000000075 /* ruin_dash.app */;
 			productType = "com.apple.product-type.application";
 		};
+		F7C0A6000000000000000081 /* power_test */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F7C0A6000000000000000087 /* Build configuration list for PBXNativeTarget power_test */;
+			buildPhases = (
+				F7C0A6000000000000000083 /* Sources */,
+				F7C0A6000000000000000084 /* Frameworks */,
+				F7C0A6000000000000000085 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				F7C0A6000000000000000080 /* apps/power_test */,
+				F7C0A600000000000000000D /* platforms/desktop */,
+				F7C0A600000000000000000F /* platforms/posix */,
+				F7C0A6000000000000000011 /* platforms/macos/src */,
+			);
+			name = power_test;
+			productName = power_test;
+			productReference = F7C0A6000000000000000082 /* power_test.app */;
+			productType = "com.apple.product-type.application";
+		};
 		F7C0A6000000000000000053 /* alien_march */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = F7C0A6000000000000000059 /* Build configuration list for PBXNativeTarget alien_march */;
@@ -758,6 +805,7 @@
 				F7C0A6000000000000000048 /* animated_crate */,
 				F7C0A600000000000000005E /* alien_march_3d */,
 				F7C0A6000000000000000074 /* ruin_dash */,
+				F7C0A6000000000000000081 /* power_test */,
 				F7C0A6000000000000000053 /* alien_march */,
 			);
 		};
@@ -836,6 +884,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		F7C0A6000000000000000085 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F7C0A6000000000000000086 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		F7C0A6000000000000000057 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -905,6 +961,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		F7C0A6000000000000000076 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F7C0A6000000000000000083 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -1248,6 +1311,17 @@
 			};
 			name = Debug;
 		};
+		F7C0A6000000000000000088 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				HEADER_SEARCH_PATHS = (
+					"$(PROJECT_DIR)/../../apps/power_test",
+					"$(inherited)",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "com.steliaros.power-test";
+			};
+			name = Debug;
+		};
 		F7C0A600000000000000005A /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -1300,6 +1374,17 @@
 					"$(inherited)",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = "com.steliaros.ruin-dash";
+			};
+			name = Release;
+		};
+		F7C0A6000000000000000089 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				HEADER_SEARCH_PATHS = (
+					"$(PROJECT_DIR)/../../apps/power_test",
+					"$(inherited)",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "com.steliaros.power-test";
 			};
 			name = Release;
 		};
@@ -1403,6 +1488,15 @@
 			buildConfigurations = (
 				F7C0A600000000000000007B /* Debug */,
 				F7C0A600000000000000007C /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		F7C0A6000000000000000087 /* Build configuration list for PBXNativeTarget power_test */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F7C0A6000000000000000088 /* Debug */,
+				F7C0A6000000000000000089 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

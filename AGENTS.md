@@ -31,7 +31,7 @@ same shared code behind a thin platform layer:
 - `apps/demo/`: the test app every platform builds: `app.c`, the scenes (`tests*.c`), the perf
   suite (`tests_perf.c`). Notes: `apps/demo/AGENTS.md`.
 - `apps/hello_2d_world/`, `hello_3d_world/`, `orbit_camera/`, `animation_viewer/`,
-  `animated_crate/`: one-file examples.
+  `animated_crate/`: one-file examples. `power_test/`: a board's current on a USB meter.
 - `platforms/common/`: `app.h` and `platform.h`, the app/platform interface. Notes:
   `platforms/common/AGENTS.md`.
 - `platforms/<name>/`: each platform's entry point, `config.h`, build files and notes
