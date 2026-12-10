@@ -202,7 +202,7 @@ on every task. Keep them to what can't be learnt faster from the code.
 - **How:** edit the sentence that is wrong; don't append one that qualifies it. A bullet that
   needs more than about 80 words belongs in the code's comments, or is several bullets. Point to
   a file rather than restating it.
-- **Budget:** this file stays under 2,500 words and each folder's under 1,000
+- **Budget:** this file stays under 2,500 words and each folder's under 1,250
   (`wc -w AGENTS.md */AGENTS.md */*/AGENTS.md`). A change that goes over trims in the same
   change.
 
