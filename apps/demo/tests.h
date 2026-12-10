@@ -95,8 +95,8 @@ void test_3d_scene_release(void);
 uint32_t test_3d_scene_trace(sr_backbuffer_t* backbuffer, int32_t y, int32_t spacing, int32_t size);
 void test_3d_scene_picking(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy);
 // test_3d_scene ray-traced a few rays a frame, to show picking at interactive rates: an image
-// half the backbuffer's size, a ray a pixel, traced row by row and over again, each frame
-// rays more, then drawn scaled over the backbuffer. Pixels not yet traced since
+// half the scissor's size, a ray a pixel, traced row by row and over again, each frame
+// rays more, then drawn scaled over the scissor. Pixels not yet traced since
 // test_3d_scene_trace_start show the scene through. Call after test_3d_scene_draw.
 void test_3d_scene_trace_start(sr_backbuffer_t* backbuffer);
 void test_3d_scene_trace_step(sr_backbuffer_t* backbuffer, uint32_t rays);

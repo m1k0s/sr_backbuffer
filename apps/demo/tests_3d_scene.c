@@ -1026,17 +1026,29 @@ void test_3d_pick_dot(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t
 }
 
 // The progressive trace: a ray for each pixel of an image a SCENE_TRACE_SCALE-th of the
-// backbuffer's size, through the middle of the block of pixels it is drawn over, and the next
-// pixel to trace, row by row.
+// scissor's size, through the middle of the block of pixels it is drawn over within the
+// scissor, and the next pixel to trace, row by row. Nothing outside the scissor is traced: a
+// board's border would take long to trace and show nothing.
 #define SCENE_TRACE_SCALE 2
 static sr_backbuffer_t* scene_trace_image = NULL;
 static uint32_t scene_trace_next = 0;
 
+// The trace image's size for the backbuffer's scissor: its pixels cover the scissor, the last
+// row and column cut by it when its size is odd.
+static void scene_trace_size(const sr_backbuffer_t* backbuffer, uint16_t* w, uint16_t* h)
+{
+    const int32_t scissor_w = backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1;
+    const int32_t scissor_h = backbuffer->scissor_y1 - backbuffer->scissor_y0 + 1;
+    *w = (uint16_t)(scissor_w > 0 ? (scissor_w + SCENE_TRACE_SCALE - 1) / SCENE_TRACE_SCALE : 0);
+    *h = (uint16_t)(scissor_h > 0 ? (scissor_h + SCENE_TRACE_SCALE - 1) / SCENE_TRACE_SCALE : 0);
+}
+
 void test_3d_scene_trace_start(sr_backbuffer_t* backbuffer)
 {
     assert(backbuffer != NULL);
-    const uint16_t w = (uint16_t)((backbuffer->width + SCENE_TRACE_SCALE - 1) / SCENE_TRACE_SCALE);
-    const uint16_t h = (uint16_t)((backbuffer->height + SCENE_TRACE_SCALE - 1) / SCENE_TRACE_SCALE);
+    uint16_t w, h;
+    scene_trace_size(backbuffer, &w, &h);
+    if (w == 0 || h == 0) { return; }
     if (scene_trace_image == NULL || scene_trace_image->width != w || scene_trace_image->height != h)
     {
         if (scene_trace_image != NULL) { sr_backbuffer_destroy(scene_trace_image); }
@@ -1050,10 +1062,13 @@ void test_3d_scene_trace_start(sr_backbuffer_t* backbuffer)
 void test_3d_scene_trace_step(sr_backbuffer_t* backbuffer, uint32_t rays)
 {
     assert(backbuffer != NULL);
-    const uint16_t w = (uint16_t)((backbuffer->width + SCENE_TRACE_SCALE - 1) / SCENE_TRACE_SCALE);
-    const uint16_t h = (uint16_t)((backbuffer->height + SCENE_TRACE_SCALE - 1) / SCENE_TRACE_SCALE);
+    uint16_t w, h;
+    scene_trace_size(backbuffer, &w, &h);
+    if (w == 0 || h == 0) { return; }
     if (scene_trace_image == NULL || scene_trace_image->width != w || scene_trace_image->height != h) { test_3d_scene_trace_start(backbuffer); }
     sr_backbuffer_t* image = scene_trace_image;
+    const int32_t left = backbuffer->scissor_x0;
+    const int32_t top = backbuffer->scissor_y0;
     const uint32_t pixels = (uint32_t)w * h;
     if (scene_instances != NULL && scene_instance_count > 0)
     {
@@ -1064,12 +1079,14 @@ void test_3d_scene_trace_step(sr_backbuffer_t* backbuffer, uint32_t rays)
             const sr_fixed_t middle = (SCENE_TRACE_SCALE - 1) * SR_FIXED_1 / 2;
             sr_3d_ray_t ray;
             sr_3d_hit_t hit;
-            const int32_t picked = scene_pick(SR_INT32_TO_FIXED(px * SCENE_TRACE_SCALE) + middle, SR_INT32_TO_FIXED(py * SCENE_TRACE_SCALE) + middle, 0, &ray, &hit);
+            const int32_t picked = scene_pick(SR_INT32_TO_FIXED(left + px * SCENE_TRACE_SCALE) + middle, SR_INT32_TO_FIXED(top + py * SCENE_TRACE_SCALE) + middle, 0, &ray, &hit);
             sr_draw_pixel(image, SR_CLIP_CHECKED_NONE, (int16_t)px, (int16_t)py, scene_pick_color(picked, &hit, scene_towards_light));
             scene_trace_next = scene_trace_next + 1 < pixels ? scene_trace_next + 1 : 0;
         }
     }
-    sr_draw_image(backbuffer, SR_CLIP_CHECKED_NONE, 0, 0, (int16_t)(w * SCENE_TRACE_SCALE), (int16_t)(h * SCENE_TRACE_SCALE), image, 0);
+    const int16_t draw_w = (int16_t)(w * SCENE_TRACE_SCALE);
+    const int16_t draw_h = (int16_t)(h * SCENE_TRACE_SCALE);
+    sr_draw_image(backbuffer, sr_scissor_check_rect(backbuffer, (int16_t)left, (int16_t)top, draw_w, draw_h), (int16_t)left, (int16_t)top, draw_w, draw_h, image, 0);
 }
 
 uint32_t test_3d_scene_trace(sr_backbuffer_t* backbuffer, int32_t y, int32_t spacing, int32_t size)
