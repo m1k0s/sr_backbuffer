@@ -1156,8 +1156,12 @@ static inline uint8_t* sr_backbuffer_row(const sr_backbuffer_t* backbuffer, int3
  *  crosses is blended with the colour by how much of it the shape covers, in 32 steps. Shapes
  *  without slanted or curved edges look the same with it. Only sr_draw_line() takes it so far;
  *  other draw calls ignore it. Built only with SR_ANTIALIAS, and ignored without.
+ *
+ *  The argument's bits: the low byte is the clip mask's, whose values sr_3d.h's clip codes share
+ *  and extend (its near plane is 0x10); 0x0100 to 0x0800 are draw flags; the top four bits are
+ *  the library's own, never passed in.
  */
-#define SR_DRAW_ANTIALIAS       0x10
+#define SR_DRAW_ANTIALIAS       0x0800
 
 /**
  *  Creates a bitmap, one bit per pixel, to draw from with sr_draw_image() or to use as a font.
@@ -2238,7 +2242,8 @@ void sr_display_wait(sr_display_t* display);
 
 // What the scissor rect test returns for a rect wholly outside the scissor. It is apart from the
 // SR_CLIP_CHECKED_* bits, so that a rect that overhangs all four sides (SR_CLIP_CHECKED_ALL) is
-// not mistaken for a rejected one.
+// not mistaken for a rejected one. It is one of the top four bits, which callers never pass
+// (see SR_DRAW_ANTIALIAS).
 #define SR_CLIP_REJECTED 0x8000
 
 // The last row a backbuffer's buffer holds: its last row, or a band pixmap's band's.
