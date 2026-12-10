@@ -61,6 +61,15 @@
 #define REPORT_MEMORY 0
 #endif
 
+// 1 to print every event the app is given, as it is given it, on the USB serial port: buttons,
+// touches, resizes and the rest, as "input: key down button1", "input: touch down 0 120 80" and
+// so on (report_input.h), for any app. It can also be set from the build flags (tools/board.py
+// ENV --flags "-DREPORT_INPUT=1" --grep '^input:', with --input to press keys from the host).
+#ifndef REPORT_INPUT
+#define REPORT_INPUT 0
+#endif
+#include "report_input.h"
+
 // 1 to send a frame to the host when it asks (see snapshot), with the polling for commands and
 // the wrapper around the display's send that takes, and to take input from the host
 // (poll_commands): tools/board.py ENV --snap FILE and --input build with it. Off in other builds: the code never runs while the perf suite times, but moving the rest
@@ -308,13 +317,23 @@ static bool idle_kept_on = false;
 static int32_t brightness_level = PLATFORM_BRIGHTNESS_SYSTEM;
 static bool brightness_changed = false;
 
+// Gives the app an event (app_event): every event goes through it, so that REPORT_INPUT can
+// print it first.
+static void esp32_event(const app_event_t* event)
+{
+#if REPORT_INPUT
+    report_input(event);
+#endif
+    app_event(event);
+}
+
 // An event from the buttons or the touch screen, which the idle time counts from.
 static void input_event(const app_event_t* event)
 {
 #if IDLE_SECONDS > 0
     idle_input_ms = platform_millis();
 #endif
-    app_event(event);
+    esp32_event(event);
 }
 
 void platform_screen(platform_screen_t* screen)
@@ -343,7 +362,7 @@ bool platform_set_rotation(sr_display_rotation_t rotation)
         event.resize.type = APP_EVENT_RESIZED;
         event.resize.width = panel_display->backbuffer->width;
         event.resize.height = panel_display->backbuffer->height;
-        app_event(&event);
+        esp32_event(&event);
     }
     return true;
 }
@@ -1310,7 +1329,7 @@ static void idle_check(void)
     if (platform_millis() - idle_input_ms < (uint32_t)IDLE_SECONDS * 1000u) { return; }
     app_event_t event;
     event.type = APP_EVENT_SUSPENDED;
-    app_event(&event);
+    esp32_event(&event);
     lcd_display_set_power(panel_display, false);
     idle_state = idle_dark;
     // After the panel's last transfer; waking sets it back before the panel's first.
@@ -1338,7 +1357,7 @@ static bool idle_wake(void)
         platform_log(line);
         app_event_t event;
         event.type = APP_EVENT_RESUMED;
-        app_event(&event);
+        esp32_event(&event);
     }
     if (pressed == NULL)
     {

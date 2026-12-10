@@ -179,6 +179,8 @@ void desktop_snapshot(sr_display_t* display, int argc, const char* const argv[])
 //     REPORT_MEMORY   "memory: app resident N used N, system free N of N" (bytes, platform_memory)
 //     REPORT_STACK    "stack: thread T used N of N bytes, ..." (platform_stack), or once that the
 //                     platform can't tell, as no desktop can yet
+//     REPORT_INPUT    "input: ..." for every event the app is given, as it is given it
+//                     (desktop_event; the lines are in report_input.h)
 #ifndef REPORT_FPS
 #define REPORT_FPS 0
 #endif
@@ -188,6 +190,13 @@ void desktop_snapshot(sr_display_t* display, int argc, const char* const argv[])
 #ifndef REPORT_STACK
 #define REPORT_STACK 0
 #endif
+#ifndef REPORT_INPUT
+#define REPORT_INPUT 0
+#endif
+
+// Gives the app an event (app_event): every event a desktop sends goes through it, so that
+// REPORT_INPUT can print it first.
+void desktop_event(const app_event_t* event);
 
 // Call after every app_frame. Makes the reports built in (REPORT_FPS, REPORT_MEMORY,
 // REPORT_STACK) that are due. With --snap or --record (desktop_snapshot) it makes a banded

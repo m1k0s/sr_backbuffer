@@ -7,6 +7,7 @@
 #include <string.h>
 #include "platform.h"
 #include "platform_desktop.h"
+#include "report_input.h"
 
 void platform_log(const char* text)
 {
@@ -680,4 +681,12 @@ void desktop_frame_end(void)
 #if REPORT_STACK
     report_stack();
 #endif
+}
+
+void desktop_event(const app_event_t* event)
+{
+#if REPORT_INPUT
+    report_input(event);
+#endif
+    app_event(event);
 }
