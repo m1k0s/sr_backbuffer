@@ -221,9 +221,9 @@ shared file's SDL side.
 
 Commit subjects say what changed and often why (see `git log`). Commit and merge messages
 name no issue by number, in any form (`#12`, `issue 12`, `(issues 12, 34)`), though older ones
-do: the numbers change when the issues move to GitHub. `tools/land.py` refuses them. A change callers can see (the
-API, its behaviour or the pixels) adds a line under Unreleased in `CHANGELOG.md`. A fix found
-along the way is a commit of its own.
+do: the numbers change when the issues move to GitHub. `tools/land.py` refuses them. A change
+callers can see (the API, its behaviour or the pixels) adds a line under Unreleased in
+`CHANGELOG.md`. A fix found along the way is a commit of its own.
 
 ## Maintainer's setup
 
