@@ -446,6 +446,11 @@ static void perf_op_draw_image(sr_backbuffer_t* backbuffer, uint16_t i)
     sr_draw_image(backbuffer, SR_CLIP_CHECKED_NONE, perf_rect[i][0], perf_rect[i][1], perf_rect[i][2], perf_rect[i][3], perf_image, SR_PIXEL_WHITE);
 }
 
+static void perf_op_draw_image_bilinear(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    sr_draw_image(backbuffer, SR_CLIP_CHECKED_NONE | SR_DRAW_BILINEAR, perf_rect[i][0], perf_rect[i][1], perf_rect[i][2], perf_rect[i][3], perf_image, SR_PIXEL_WHITE);
+}
+
 static void perf_op_fill_rect_multi_color(sr_backbuffer_t* backbuffer, uint16_t i)
 {
     sr_fill_rect_multi_color(backbuffer, SR_CLIP_CHECKED_NONE, perf_rect[i][0], perf_rect[i][1], perf_rect[i][2], perf_rect[i][3], perf_argb[i][0], perf_argb[i][1], perf_argb[i][2], perf_argb[i][3]);
@@ -1619,10 +1624,26 @@ void test_perf(sr_display_t* display, sr_backbuffer_t* bitmap, sr_backbuffer_t* 
     perf_image = pixmap;
     perf_seed = 20; perf_rects(backbuffer, 32, 32, false);
     perf_run(backbuffer, "sr_draw_image pixmap 32", &perf_op_draw_image, PERF_SHAPES);
+    perf_run(backbuffer, "sr_draw_image pixmap 32 bilinear", &perf_op_draw_image_bilinear, PERF_SHAPES);
     perf_seed = 21; perf_rects(backbuffer, pixmap->width, pixmap->height, false);
     perf_run(backbuffer, "sr_draw_image pixmap 1x", &perf_op_draw_image, PERF_SHAPES);
     perf_seed = 22; perf_rects(backbuffer, (int16_t)(pixmap->width * 2), (int16_t)(pixmap->height * 2), true);
     perf_run(backbuffer, "sr_draw_image pixmap clip", &perf_op_draw_image, PERF_SHAPES);
+    perf_seed = 24; perf_rects(backbuffer, (int16_t)(pixmap->width * 2), (int16_t)(pixmap->height * 2), false);
+    perf_run(backbuffer, "sr_draw_image pixmap 2x", &perf_op_draw_image, PERF_SHAPES);
+    perf_run(backbuffer, "sr_draw_image pixmap 2x bilinear", &perf_op_draw_image_bilinear, PERF_SHAPES);
+    // The same with a chroma key the image doesn't have, so that every pixel is drawn.
+    const sr_pixel_t transparent = pixmap->transparent;
+    pixmap->transparent = sr_pack_pixel(40, 80, 120);
+    perf_run(backbuffer, "sr_draw_image pixmap 2x opaque", &perf_op_draw_image, PERF_SHAPES);
+    perf_run(backbuffer, "sr_draw_image pixmap 2x opaque bilinear", &perf_op_draw_image_bilinear, PERF_SHAPES);
+    // A quarter of it each way, at the same size: magnified 8 times.
+    const sr_backbuffer_t whole = *pixmap;
+    sr_scissor(pixmap, 39, 39, 26, 26);
+    perf_run(backbuffer, "sr_draw_image pixmap 8x opaque", &perf_op_draw_image, PERF_SHAPES);
+    perf_run(backbuffer, "sr_draw_image pixmap 8x opaque bilinear", &perf_op_draw_image_bilinear, PERF_SHAPES);
+    sr_scissor(pixmap, whole.scissor_x0, whole.scissor_y0, (int16_t)(whole.scissor_x1 - whole.scissor_x0 + 1), (int16_t)(whole.scissor_y1 - whole.scissor_y0 + 1));
+    pixmap->transparent = transparent;
     perf_image = bitmap;
     perf_seed = 23; perf_rects(backbuffer, bitmap->width, bitmap->height, false);
     perf_run(backbuffer, "sr_draw_image bitmap 1x", &perf_op_draw_image, PERF_SHAPES);
