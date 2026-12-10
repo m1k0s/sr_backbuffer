@@ -166,7 +166,7 @@ static void apply_size(void)
     w.width = width;
     w.height = height;
     w.frame_whole = false;
-    app_event(&(app_event_t){ .resize = { APP_EVENT_RESIZED, (uint16_t)w.width, (uint16_t)w.height } });
+    desktop_event(&(app_event_t){ .resize = { APP_EVENT_RESIZED, (uint16_t)w.width, (uint16_t)w.height } });
 }
 
 // Paints the window: the bars around the frame (if clear), and the frame, scaled and centred
@@ -486,7 +486,7 @@ static void key_text(WCHAR unit)
     w.high_surrogate = 0;
     if (c >= 0x20 && c != 0x7f)
     {
-        app_event(&(app_event_t){ .text = { APP_EVENT_TEXT, c } });
+        desktop_event(&(app_event_t){ .text = { APP_EVENT_TEXT, c } });
     }
 }
 
@@ -510,7 +510,7 @@ static void mouse_button(app_mouse_button_t button, bool down, LPARAM lparam)
     }
     int32_t bx, by;
     desktop_layout_point(&w.layout, x, y, &bx, &by);
-    app_event(&(app_event_t){ .mouse_button = { down ? APP_EVENT_MOUSE_DOWN : APP_EVENT_MOUSE_UP, bx, by, button, w.clicks.count } });
+    desktop_event(&(app_event_t){ .mouse_button = { down ? APP_EVENT_MOUSE_DOWN : APP_EVENT_MOUSE_UP, bx, by, button, w.clicks.count } });
 }
 
 // Sizes the window for the backbuffer at the pixel size, or the largest that fits in its
@@ -570,7 +570,7 @@ static void set_suspended(bool hidden)
 {
     if (hidden == w.suspended) { return; }
     w.suspended = hidden;
-    app_event(&(app_event_t){ .type = hidden ? APP_EVENT_SUSPENDED : APP_EVENT_RESUMED });
+    desktop_event(&(app_event_t){ .type = hidden ? APP_EVENT_SUSPENDED : APP_EVENT_RESUMED });
 }
 
 // The timer that draws frames while Windows runs its own loop to move or resize the window.
@@ -601,7 +601,7 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LP
         const int32_t key = key_app_key(wparam, lparam);
         if (key >= 0)
         {
-            app_event(&(app_event_t){ .key = { down ? APP_EVENT_KEY_DOWN : APP_EVENT_KEY_UP, (app_key_t)key, repeat } });
+            desktop_event(&(app_event_t){ .key = { down ? APP_EVENT_KEY_DOWN : APP_EVENT_KEY_UP, (app_key_t)key, repeat } });
         }
         // Alt's keys still go to Windows, for Alt-F4 (WM_CLOSE).
         if (message == WM_SYSKEYDOWN || message == WM_SYSKEYUP) { break; }
@@ -632,7 +632,7 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LP
     {
         int32_t x, y;
         desktop_layout_point(&w.layout, GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam), &x, &y);
-        app_event(&(app_event_t){ .mouse_move = { APP_EVENT_MOUSE_MOVE, x, y } });
+        desktop_event(&(app_event_t){ .mouse_move = { APP_EVENT_MOUSE_MOVE, x, y } });
         return 0;
     }
     case WM_MOUSEWHEEL:
@@ -645,15 +645,15 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LP
             // zoom, with spreading as turning away: a tenth larger a notch, and smaller by as
             // much the other way, so that a notch each way cancels.
             const float scale = notches >= 0.0f ? 1.0f + notches / 10 : 1.0f / (1.0f - notches / 10);
-            app_event(&(app_event_t){ .zoom = { APP_EVENT_ZOOM, scale } });
+            desktop_event(&(app_event_t){ .zoom = { APP_EVENT_ZOOM, scale } });
             return 0;
         }
-        app_event(&(app_event_t){ .scroll = { APP_EVENT_SCROLL, 0.0f, notches } });
+        desktop_event(&(app_event_t){ .scroll = { APP_EVENT_SCROLL, 0.0f, notches } });
         return 0;
     }
     case WM_MOUSEHWHEEL:
         // Positive tilted to the right.
-        app_event(&(app_event_t){ .scroll = { APP_EVENT_SCROLL, (float)GET_WHEEL_DELTA_WPARAM(wparam) / WHEEL_DELTA, 0.0f } });
+        desktop_event(&(app_event_t){ .scroll = { APP_EVENT_SCROLL, (float)GET_WHEEL_DELTA_WPARAM(wparam) / WHEEL_DELTA, 0.0f } });
         return 0;
     case WM_SIZE:
         if (wparam == SIZE_MINIMIZED)
@@ -714,7 +714,7 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LP
         w.focused = true;
         if (w.started)
         {
-            app_event(&(app_event_t){ .type = APP_EVENT_FOCUSED });
+            desktop_event(&(app_event_t){ .type = APP_EVENT_FOCUSED });
         }
         return 0;
     case WM_KILLFOCUS:
@@ -722,11 +722,11 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LP
         w.focused = false;
         if (w.started)
         {
-            app_event(&(app_event_t){ .type = APP_EVENT_UNFOCUSED });
+            desktop_event(&(app_event_t){ .type = APP_EVENT_UNFOCUSED });
         }
         return 0;
     case WM_CLOSE:
-        app_event(&(app_event_t){ .type = APP_EVENT_QUIT_REQUESTED });
+        desktop_event(&(app_event_t){ .type = APP_EVENT_QUIT_REQUESTED });
         return 0;
     default:
         break;
@@ -1043,7 +1043,7 @@ int main(int argc, char* argv[])
     w.started = true;
     if (w.focused)
     {
-        app_event(&(app_event_t){ .type = APP_EVENT_FOCUSED });
+        desktop_event(&(app_event_t){ .type = APP_EVENT_FOCUSED });
     }
 
     while (!w.quitting)

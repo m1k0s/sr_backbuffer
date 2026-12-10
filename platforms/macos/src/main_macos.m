@@ -115,14 +115,14 @@ static void wake_main_loop(void)
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication*)sender
 {
     SR_UNUSED(sender);
-    app_event(&(app_event_t){ .type = APP_EVENT_QUIT_REQUESTED });
+    desktop_event(&(app_event_t){ .type = APP_EVENT_QUIT_REQUESTED });
     return NSTerminateCancel;
 }
 
 - (BOOL)windowShouldClose:(NSWindow*)sender
 {
     SR_UNUSED(sender);
-    app_event(&(app_event_t){ .type = APP_EVENT_QUIT_REQUESTED });
+    desktop_event(&(app_event_t){ .type = APP_EVENT_QUIT_REQUESTED });
     return NO;
 }
 
@@ -131,7 +131,7 @@ static void set_suspended(bool hidden)
 {
     if (hidden == suspended) { return; }
     suspended = hidden;
-    app_event(&(app_event_t){ .type = hidden ? APP_EVENT_SUSPENDED : APP_EVENT_RESUMED });
+    desktop_event(&(app_event_t){ .type = hidden ? APP_EVENT_SUSPENDED : APP_EVENT_RESUMED });
     wake_main_loop();
 }
 
@@ -184,7 +184,7 @@ static void set_suspended(bool hidden)
     focused = true;
     if (started)
     {
-        app_event(&(app_event_t){ .type = APP_EVENT_FOCUSED });
+        desktop_event(&(app_event_t){ .type = APP_EVENT_FOCUSED });
     }
 }
 
@@ -195,7 +195,7 @@ static void set_suspended(bool hidden)
     focused = false;
     if (started)
     {
-        app_event(&(app_event_t){ .type = APP_EVENT_UNFOCUSED });
+        desktop_event(&(app_event_t){ .type = APP_EVENT_UNFOCUSED });
     }
 }
 
@@ -395,7 +395,7 @@ static void set_suspended(bool hidden)
     {
         [self createSurfacesWidth:desktop_grow(width, surface_width) height:desktop_grow(height, surface_height)];
     }
-    app_event(&(app_event_t){ .resize = { APP_EVENT_RESIZED, (uint16_t)width, (uint16_t)height } });
+    desktop_event(&(app_event_t){ .resize = { APP_EVENT_RESIZED, (uint16_t)width, (uint16_t)height } });
 }
 
 // platform_set_rotation by 90 or 270 degrees: exchanges the backbuffer's width and height and
@@ -424,7 +424,7 @@ static void set_suspended(bool hidden)
     {
         [self fitWindow];
     }
-    app_event(&(app_event_t){ .resize = { APP_EVENT_RESIZED, (uint16_t)width, (uint16_t)height } });
+    desktop_event(&(app_event_t){ .resize = { APP_EVENT_RESIZED, (uint16_t)width, (uint16_t)height } });
     return true;
 }
 
@@ -553,7 +553,7 @@ static int32_t key_digit(unsigned short code)
         const int32_t key = digit >= 0 ? APP_KEY_0 + digit : key_app_key([keys characterAtIndex:0]);
         if (key >= 0)
         {
-            app_event(&(app_event_t){ .key = { down ? APP_EVENT_KEY_DOWN : APP_EVENT_KEY_UP, (app_key_t)key, down && event.isARepeat } });
+            desktop_event(&(app_event_t){ .key = { down ? APP_EVENT_KEY_DOWN : APP_EVENT_KEY_UP, (app_key_t)key, down && event.isARepeat } });
         }
     }
 
@@ -573,7 +573,7 @@ static int32_t key_digit(unsigned short code)
         }
         if (c >= 0x20 && c != 0x7f && !(c >= 0xf700 && c <= 0xf8ff))
         {
-            app_event(&(app_event_t){ .text = { APP_EVENT_TEXT, c } });
+            desktop_event(&(app_event_t){ .text = { APP_EVENT_TEXT, c } });
         }
     }
 }
@@ -594,15 +594,15 @@ static int32_t key_digit(unsigned short code)
     modifiers = event.modifierFlags;
     if ((changed & NSEventModifierFlagShift) != 0)
     {
-        app_event(&(app_event_t){ .key = { (modifiers & NSEventModifierFlagShift) != 0 ? APP_EVENT_KEY_DOWN : APP_EVENT_KEY_UP, APP_KEY_SHIFT, false } });
+        desktop_event(&(app_event_t){ .key = { (modifiers & NSEventModifierFlagShift) != 0 ? APP_EVENT_KEY_DOWN : APP_EVENT_KEY_UP, APP_KEY_SHIFT, false } });
     }
     if ((changed & NSEventModifierFlagOption) != 0)
     {
-        app_event(&(app_event_t){ .key = { (modifiers & NSEventModifierFlagOption) != 0 ? APP_EVENT_KEY_DOWN : APP_EVENT_KEY_UP, APP_KEY_ALT, false } });
+        desktop_event(&(app_event_t){ .key = { (modifiers & NSEventModifierFlagOption) != 0 ? APP_EVENT_KEY_DOWN : APP_EVENT_KEY_UP, APP_KEY_ALT, false } });
     }
     if ((changed & NSEventModifierFlagCommand) != 0)
     {
-        app_event(&(app_event_t){ .key = { (modifiers & NSEventModifierFlagCommand) != 0 ? APP_EVENT_KEY_DOWN : APP_EVENT_KEY_UP, APP_KEY_CONTROL, false } });
+        desktop_event(&(app_event_t){ .key = { (modifiers & NSEventModifierFlagCommand) != 0 ? APP_EVENT_KEY_DOWN : APP_EVENT_KEY_UP, APP_KEY_CONTROL, false } });
     }
 }
 
@@ -612,14 +612,14 @@ static int32_t key_digit(unsigned short code)
 {
     int32_t x, y;
     [self eventPoint:event x:&x y:&y];
-    app_event(&(app_event_t){ .mouse_button = { down ? APP_EVENT_MOUSE_DOWN : APP_EVENT_MOUSE_UP, x, y, button, (uint32_t)event.clickCount } });
+    desktop_event(&(app_event_t){ .mouse_button = { down ? APP_EVENT_MOUSE_DOWN : APP_EVENT_MOUSE_UP, x, y, button, (uint32_t)event.clickCount } });
 }
 
 - (void)mouseMoved:(NSEvent*)event
 {
     int32_t x, y;
     [self eventPoint:event x:&x y:&y];
-    app_event(&(app_event_t){ .mouse_move = { APP_EVENT_MOUSE_MOVE, x, y } });
+    desktop_event(&(app_event_t){ .mouse_move = { APP_EVENT_MOUSE_MOVE, x, y } });
 }
 
 - (void)mouseDragged:(NSEvent*)event { [self mouseMoved:event]; }
@@ -651,7 +651,7 @@ static int32_t key_digit(unsigned short code)
     // In lines: a trackpad's precise deltas are in points, about a tenth of a line (as SDL
     // takes them). AppKit has already turned them for the user's scrolling direction.
     const CGFloat scale = event.hasPreciseScrollingDeltas ? 0.1 : 1.0;
-    app_event(&(app_event_t){ .scroll = { APP_EVENT_SCROLL, (float)(-event.scrollingDeltaX * scale), (float)(event.scrollingDeltaY * scale) } });
+    desktop_event(&(app_event_t){ .scroll = { APP_EVENT_SCROLL, (float)(-event.scrollingDeltaX * scale), (float)(event.scrollingDeltaY * scale) } });
 }
 
 - (void)magnifyWithEvent:(NSEvent*)event
@@ -659,7 +659,7 @@ static int32_t key_digit(unsigned short code)
     // A trackpad's pinch: magnification is the change, a fraction to add to 1. Clamp it, as a
     // fast pinch in can pass -1 and the scale must stay above 0.
     const CGFloat scale = 1.0 + event.magnification;
-    app_event(&(app_event_t){ .zoom = { APP_EVENT_ZOOM, (float)(scale > 0.01 ? scale : 0.01) } });
+    desktop_event(&(app_event_t){ .zoom = { APP_EVENT_ZOOM, (float)(scale > 0.01 ? scale : 0.01) } });
 }
 
 @end
@@ -957,7 +957,7 @@ int main(int argc, const char* argv[])
         started = true;
         if (focused)
         {
-            app_event(&(app_event_t){ .type = APP_EVENT_FOCUSED });
+            desktop_event(&(app_event_t){ .type = APP_EVENT_FOCUSED });
         }
         [NSApp activate];
 

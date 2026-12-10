@@ -723,7 +723,7 @@ static void apply_size(void)
         }
 #endif
     }
-    app_event(&(app_event_t){ .resize = { APP_EVENT_RESIZED, (uint16_t)x.width, (uint16_t)x.height } });
+    desktop_event(&(app_event_t){ .resize = { APP_EVENT_RESIZED, (uint16_t)x.width, (uint16_t)x.height } });
 }
 
 // The display
@@ -961,7 +961,7 @@ static void key_text(XKeyEvent* event)
         }
         if (c >= 0x20 && c != 0x7f)
         {
-            app_event(&(app_event_t){ .text = { APP_EVENT_TEXT, c } });
+            desktop_event(&(app_event_t){ .text = { APP_EVENT_TEXT, c } });
         }
     }
 }
@@ -995,7 +995,7 @@ static void set_suspended(bool hidden)
 {
     if (hidden == x.suspended) { return; }
     x.suspended = hidden;
-    app_event(&(app_event_t){ .type = hidden ? APP_EVENT_SUSPENDED : APP_EVENT_RESUMED });
+    desktop_event(&(app_event_t){ .type = hidden ? APP_EVENT_SUSPENDED : APP_EVENT_RESUMED });
 }
 
 // Whether the window manager has the window maximised (both ways) or full screen, from its
@@ -1078,7 +1078,7 @@ static void xinput_event(XGenericEventCookie* cookie)
     }
     else if (cookie->evtype == XI_GesturePinchUpdate && pinch->scale > 0.0 && x.pinch_scale > 0.0)
     {
-        app_event(&(app_event_t){ .zoom = { APP_EVENT_ZOOM, (float)(pinch->scale / x.pinch_scale) } });
+        desktop_event(&(app_event_t){ .zoom = { APP_EVENT_ZOOM, (float)(pinch->scale / x.pinch_scale) } });
         x.pinch_scale = pinch->scale;
     }
     XFreeEventData(x.display, cookie);
@@ -1111,7 +1111,7 @@ static void handle_event(XEvent* event)
         const int32_t key = key_app_key(&event->xkey);
         if (key >= 0)
         {
-            app_event(&(app_event_t){ .key = { down ? APP_EVENT_KEY_DOWN : APP_EVENT_KEY_UP, (app_key_t)key, repeat } });
+            desktop_event(&(app_event_t){ .key = { down ? APP_EVENT_KEY_DOWN : APP_EVENT_KEY_UP, (app_key_t)key, repeat } });
         }
         if (down)
         {
@@ -1131,7 +1131,7 @@ static void handle_event(XEvent* event)
             {
                 const float dx = b->button == 6 ? -1.0f : b->button == 7 ? 1.0f : 0.0f;
                 const float dy = b->button == 4 ? 1.0f : b->button == 5 ? -1.0f : 0.0f;
-                app_event(&(app_event_t){ .scroll = { APP_EVENT_SCROLL, dx, dy } });
+                desktop_event(&(app_event_t){ .scroll = { APP_EVENT_SCROLL, dx, dy } });
             }
             break;
         }
@@ -1144,14 +1144,14 @@ static void handle_event(XEvent* event)
         }
         int32_t bx, by;
         desktop_layout_point(&x.layout, b->x, b->y, &bx, &by);
-        app_event(&(app_event_t){ .mouse_button = { down ? APP_EVENT_MOUSE_DOWN : APP_EVENT_MOUSE_UP, bx, by, button, x.clicks.count } });
+        desktop_event(&(app_event_t){ .mouse_button = { down ? APP_EVENT_MOUSE_DOWN : APP_EVENT_MOUSE_UP, bx, by, button, x.clicks.count } });
         break;
     }
     case MotionNotify:
     {
         int32_t mx, my;
         desktop_layout_point(&x.layout, event->xmotion.x, event->xmotion.y, &mx, &my);
-        app_event(&(app_event_t){ .mouse_move = { APP_EVENT_MOUSE_MOVE, mx, my } });
+        desktop_event(&(app_event_t){ .mouse_move = { APP_EVENT_MOUSE_MOVE, mx, my } });
         break;
     }
     case ConfigureNotify:
@@ -1178,18 +1178,18 @@ static void handle_event(XEvent* event)
     case MapNotify: set_suspended(false); break;
     case FocusIn:
         if (x.input_context != NULL) { XSetICFocus(x.input_context); }
-        app_event(&(app_event_t){ .type = APP_EVENT_FOCUSED });
+        desktop_event(&(app_event_t){ .type = APP_EVENT_FOCUSED });
         break;
     case FocusOut:
         if (x.input_context != NULL) { XUnsetICFocus(x.input_context); }
         // Keys down now won't report going up here: the app lets go of them, and so does this.
         memset(x.keys_down, 0, sizeof(x.keys_down));
-        app_event(&(app_event_t){ .type = APP_EVENT_UNFOCUSED });
+        desktop_event(&(app_event_t){ .type = APP_EVENT_UNFOCUSED });
         break;
     case ClientMessage:
         if (event->xclient.message_type == x.wm_protocols && (Atom)event->xclient.data.l[0] == x.wm_delete_window)
         {
-            app_event(&(app_event_t){ .type = APP_EVENT_QUIT_REQUESTED });
+            desktop_event(&(app_event_t){ .type = APP_EVENT_QUIT_REQUESTED });
         }
         break;
     case SelectionRequest:

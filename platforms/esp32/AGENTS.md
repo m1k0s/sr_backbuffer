@@ -48,7 +48,8 @@ Any other output goes the same way (`tools/board.py <env>` with `--app`, `--rev`
 20 s or more: the 3D scene's worker peaked after 14). `--snap shot.png` saves a frame as a PNG.
 `--input "wait 2000; right 5000; touch 100 80 600"` presses keys and touches the screen
 (`board.py`'s header): reproduce an input bug with it, and check a fix the same way, before
-asking the user to press anything.
+asking the user to press anything. `-DREPORT_INPUT=1` prints every event the app is given
+(`input: ...`, `report_input.h`), on the desktops too.
 A run waits while another has the board (`--no-wait`: exit 2), so flash only through `board.py`.
 
 ### An app's frame rate

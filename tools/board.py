@@ -42,7 +42,8 @@
 # --input SCRIPT presses the board's keys and touches its screen, through the same build's
 # commands (command_key and command_touch in main_esp32.cpp), so that a session can reproduce
 # what a hand on the board does. Its steps, separated by semicolons, start once the board
-# prints its first line, which after a flash is its boot ROM's, so begin with "wait 2000" or so:
+# prints its first line or 3 s into the read, whichever is first (an app may print nothing), so
+# begin with "wait 2000" or so for the app to start:
 # "wait MS"; "KEY MS", KEY held for MS milliseconds (button1 to button4,
 # space, enter, escape, left, right, up, down); "touch X Y MS", a finger held at X, Y in
 # backbuffer pixels; "drag X0 Y0 X1 Y1 MS", a finger moved from one to the other. Each command
@@ -401,7 +402,8 @@ def read():
     pending = b''
     snapshot = Snapshot(board) if args.snap else None
     schedule = collections.deque(inputs)
-    began = None    # when the board first printed, from which --input's script runs
+    began = None    # when --input's script starts: the board's first line, or 3 s in
+    opened = time.monotonic()
     with board:
         while time.monotonic() < deadline:
             if snapshot:
@@ -412,7 +414,7 @@ def read():
                 if lines is not None:
                     keep(lines, f'board.py: input {command}')
             data = board.read(board.in_waiting or 1)
-            if data and began is None:
+            if began is None and (data or time.monotonic() - opened >= 3):
                 began = time.monotonic()
             missed['bytes'] += len(data)
             pending += data
