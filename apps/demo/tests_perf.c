@@ -1660,8 +1660,14 @@ void test_perf(sr_display_t* display, sr_backbuffer_t* bitmap, sr_backbuffer_t* 
     pixmap->transparent = sr_pack_pixel(40, 80, 120);
     perf_run(backbuffer, "sr_draw_image pixmap 2x opaque", &perf_op_draw_image, PERF_SHAPES);
     perf_run(backbuffer, "sr_draw_image pixmap 2x opaque bilinear", &perf_op_draw_image_bilinear, PERF_SHAPES);
-    // A quarter of it each way, at the same size: magnified 8 times.
+    // Half its columns at 2x, the same rows: with the line above, parts a row's cost from a
+    // pixel's and a new pair's.
     const sr_backbuffer_t whole = *pixmap;
+    for (uint32_t i = 0; i < PERF_SHAPES; ++i) { perf_rect[i][2] = (int16_t)(perf_rect[i][2] / 2); }
+    sr_scissor(pixmap, whole.scissor_x0, whole.scissor_y0, (int16_t)((whole.scissor_x1 - whole.scissor_x0 + 1) / 2), (int16_t)(whole.scissor_y1 - whole.scissor_y0 + 1));
+    perf_run(backbuffer, "sr_draw_image pixmap 2x half opaque bilinear", &perf_op_draw_image_bilinear, PERF_SHAPES);
+    for (uint32_t i = 0; i < PERF_SHAPES; ++i) { perf_rect[i][2] = (int16_t)(perf_rect[i][2] * 2); }
+    // A quarter of it each way, at the same size: magnified 8 times.
     sr_scissor(pixmap, 39, 39, 26, 26);
     perf_run(backbuffer, "sr_draw_image pixmap 8x opaque", &perf_op_draw_image, PERF_SHAPES);
     perf_run(backbuffer, "sr_draw_image pixmap 8x opaque bilinear", &perf_op_draw_image_bilinear, PERF_SHAPES);
