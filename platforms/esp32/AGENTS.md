@@ -13,9 +13,11 @@ written for one board's wiring.
 ## Boards
 
 - `T-Display-S3-AMOLED-touch` is the timing reference; `-V1` works; `-V2` is untried.
-- `Waveshare-S3-Touch-AMOLED-V1` (SH8601) and `-V2` (CO5300, same driver at a 16-column
-  offset) work. Don't pulse the TCA9554 expander's pins as Waveshare's Arduino examples
-  do: on V1 it kept the panel dark (as does an X offset of 16). Upload resets the board.
+- `Waveshare-S3-Touch-AMOLED` works on V1 (SH8601) and V2 (CO5300, same driver at a 16-column
+  offset), found at start-up; `platformio_local.ini` names each board in an env extending it
+  (`-V1`, `-V2`, as `.zed/tasks.json` does). Don't pulse the TCA9554 expander's pins as
+  Waveshare's Arduino examples do: on V1 it kept the panel dark (as does an X offset of 16).
+  Upload resets the board.
 - Their landscape is column windows (`lcd_columns_begin` in `lcd_sh8601.cpp`): the CO5300
   ignores a 1-column window and the SH8601 loses pixels of narrow windows at 80 MHz. A stale or
   partial picture there is the panel, not the drawing: check with a band of solid colours sent

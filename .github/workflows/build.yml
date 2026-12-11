@@ -162,4 +162,4 @@ jobs:
       - run: SR_APP=power_test pio run -e T-Display-S3-AMOLED-touch
       - run: PLATFORMIO_BUILD_FLAGS='-DREPORT_SNAPSHOT=1 -DREPORT_FPS=1 -DREPORT_MEMORY=1 -DREPORT_STACK=1' pio run -e T-Display-S3-AMOLED-touch
       # The test app's motion scene, on a board with a motion sensor.
-      - run: PLATFORMIO_BUILD_FLAGS='-DTEST_MOTION=1' pio run -e Waveshare-S3-Touch-AMOLED-V2
+      - run: PLATFORMIO_BUILD_FLAGS='-DTEST_MOTION=1' pio run -e Waveshare-S3-Touch-AMOLED

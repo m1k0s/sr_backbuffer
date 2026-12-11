@@ -6,7 +6,8 @@
 // (-DPIN_BUTTON_2=..., -DPANEL_SAFE_INSET=...). The panel's own pins (its bus, reset, power,
 // backlight) are in its driver (lib/lcd), which is written for one board's wiring, and the
 // touch controller is picked by the env's TOUCH_* (lib/touch), the motion sensor by IMU_*
-// (lib/imu) and the battery's reading by POWER_* (lib/power).
+// (lib/imu) and the battery's reading by POWER_* (lib/power). A board that comes with either
+// of two touch controllers takes both drivers (lib/touch).
 #if defined(BOARD_T_DISPLAY_S3)
 // LilyGO T-Display-S3: BOOT, and the key beside it.
 #define BOARD_PIN_BUTTON_1        0

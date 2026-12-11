@@ -11,7 +11,8 @@ static i2c_master_bus_handle_t i2c_bus = NULL;
 static int32_t i2c_bus_sda = -1;
 static int32_t i2c_bus_scl = -1;
 
-bool i2c_bus_add(int32_t sda, int32_t scl, uint8_t address, uint32_t hz, i2c_master_dev_handle_t* device)
+// Starts the bus on sda and scl if it isn't yet: false if it can't be, or is on other pins.
+static bool i2c_bus_start(int32_t sda, int32_t scl)
 {
     if (i2c_bus == NULL)
     {
@@ -33,11 +34,17 @@ bool i2c_bus_add(int32_t sda, int32_t scl, uint8_t address, uint32_t hz, i2c_mas
         // the caller sees the failure (and the Wire library turned these logs off too).
         esp_log_level_set("i2c.master", ESP_LOG_NONE);
     }
-    if (sda != i2c_bus_sda || scl != i2c_bus_scl)
-    {
-        return false;
-    }
-    if (i2c_master_probe(i2c_bus, address, I2C_BUS_TIMEOUT_MS) != ESP_OK)
+    return sda == i2c_bus_sda && scl == i2c_bus_scl;
+}
+
+bool i2c_bus_probe(int32_t sda, int32_t scl, uint8_t address)
+{
+    return i2c_bus_start(sda, scl) && i2c_master_probe(i2c_bus, address, I2C_BUS_TIMEOUT_MS) == ESP_OK;
+}
+
+bool i2c_bus_add(int32_t sda, int32_t scl, uint8_t address, uint32_t hz, i2c_master_dev_handle_t* device)
+{
+    if (!i2c_bus_probe(sda, scl, address))
     {
         return false;
     }
