@@ -32,7 +32,8 @@
 
 ## The perf suite (`tests_perf.c`)
 
-One line per result to `platform_log`. It times by the app's clock, which a desktop's `--snap`
+One line per result to `platform_log`. `-DPERF_ONLY=word` times only the benchmarks whose names
+contain the word (`tools/ci.py --perf ENV --flags -DPERF_ONLY=bilinear`). It times by the app's clock, which a desktop's `--snap`
 and `--record` stop (`platform_desktop.h`): a perf build under either never finishes. With `-DSR_3D_PROFILE=1` it also times each stage of
 `test_3d` and `test_3d_scene`; each stage's line is cumulative, so a stage's own cost is the
 difference from the line before. `-DSR_3D_PROFILE_COUNTERS=1` counts work but slows a frame,

@@ -28,7 +28,15 @@
  * display presents it. There each benchmark's time is recording it and replaying it into every
  * band, sending nothing, reported apart (perf_replay). Ops that present what they draw send it
  * to the screen, as they do on any display.
+ *
+ * -DPERF_ONLY=word runs only the benchmarks whose names contain the word (case matters), and
+ * skips the others' timing, though not their setup: -DPERF_ONLY=bilinear.
  */
+
+#ifdef PERF_ONLY
+#define PERF_STRING_(x) #x
+#define PERF_STRING(x)  PERF_STRING_(x)
+#endif
 
 #define PERF_SHAPES     64
 #define PERF_TARGET_US  100000u
@@ -250,8 +258,15 @@ static void perf_show(sr_backbuffer_t* backbuffer, const char* name, perf_op_t o
 // the name on the screen (perf_show). On a banded display, unless the op presents what it draws
 // (perf_replay_none), the time is recording and replaying what was recorded (perf_replay_bands),
 // and the line gives each part if anything was recorded.
+// Returns the best run's time per shape in nanoseconds, or 0 for a benchmark PERF_ONLY skips.
 static uint64_t perf_run(sr_backbuffer_t* backbuffer, const char* name, perf_op_t op, uint16_t shapes)
 {
+#ifdef PERF_ONLY
+    if (strstr(name, PERF_STRING(PERF_ONLY)) == NULL)
+    {
+        return 0;
+    }
+#endif
     const bool replay = sr_backbuffer_is_recording(backbuffer) && perf_replay != perf_replay_none;
     bool replayed = false;
     uint64_t best_ns = UINT64_MAX;
@@ -512,7 +527,11 @@ static void perf_picking(sr_backbuffer_t* backbuffer)
     test_3d_scene_prepare(backbuffer, perf_sina, perf_cosa, 0, 0, 1, &sr_run_serial);
     perf_trace_row = 0;
     const uint64_t ns = perf_run(backbuffer, "pick test_3d_scene, a row of rays", &perf_op_3d_scene_trace, 1);
-    const uint64_t picks = ns > 0 ? (uint64_t)perf_trace_rays * 1000000000u / ns : 0;
+    if (ns == 0)
+    {
+        return;
+    }
+    const uint64_t picks = (uint64_t)perf_trace_rays * 1000000000u / ns;
     perf_log("perf: %-24s %8u picks/s (%u rays a row)\n", "pick test_3d_scene", (unsigned)picks, (unsigned)perf_trace_rays);
 }
 
@@ -687,6 +706,10 @@ static void perf_geometry(sr_backbuffer_t* backbuffer, const char* name, bool co
     perf_geometry_mesh = corrugated ? &perf_corrugated_mesh : &perf_grid_mesh;
 
     const uint64_t ns = perf_run(backbuffer, name, &perf_op_geometry, 1);
+    if (ns == 0)
+    {
+        return;
+    }
     if (corrugated)
     {
         perf_log("perf:   %u triangles, each clipped: %u ns a triangle\n", (unsigned)PERF_GRID_TRIANGLES, (unsigned)(ns / PERF_GRID_TRIANGLES));
