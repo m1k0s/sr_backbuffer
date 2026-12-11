@@ -13,6 +13,10 @@ extern "C" {
 // The first device added starts the bus on its pins; every device is then on the same pins.
 // Transfers wait up to 50 ms for a device, and block the calling task until they end.
 
+// Whether a device answers at address on the bus on sda and scl, starting the bus if it isn't
+// yet: false also if the bus can't be started or is on other pins.
+bool i2c_bus_probe(int32_t sda, int32_t scl, uint8_t address);
+
 // Adds the device at address, clocked at hz, to the bus on sda and scl, starting the bus if it
 // isn't yet, into *device: false if the bus can't be started, is on other pins, or nothing
 // answers at address.

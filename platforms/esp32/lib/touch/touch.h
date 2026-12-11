@@ -7,9 +7,10 @@
 extern "C" {
 #endif
 
-// A touch controller on I2C, picked by its TOUCH_* define (TOUCH_CST816, TOUCH_FT3X68), as
-// lib/lcd's drivers are by LCD_*. The board's wiring (config.h) gives the pins; the caller
-// handles the controller's interrupt.
+// A touch controller on I2C, its driver picked by its TOUCH_* define (TOUCH_CST816,
+// TOUCH_FT3X68), as lib/lcd's drivers are by LCD_*. A build can take several, for a board that
+// comes with either controller: touch_init uses the first that answers. The board's wiring
+// (config.h) gives the pins; the caller handles the controller's interrupt.
 
 // The most fingers any of the controllers can report at once (the FT3x68's registers; the
 // boards' controllers report one).
@@ -24,7 +25,7 @@ typedef struct
     bool lifted;        // it touched at x, y and lifted between two reads: a tap no read saw down
 } touch_point_t;
 
-// Starts the I2C bus on sda and scl and checks the controller answers: false if it doesn't.
+// Starts the I2C bus on sda and scl and finds the controller: false if none answers.
 bool touch_init(int32_t sda, int32_t scl);
 
 // What touch_read returns when more fingers are down than the controller can place (a second
@@ -38,6 +39,12 @@ bool touch_init(int32_t sda, int32_t scl);
 // controller's touch key is held (the CST816 on the T-Display-S3-AMOLED reports the circle
 // below its screen as a point of its own); always false for controllers without one.
 int32_t touch_read(touch_point_t* points, bool* key);
+
+// Each driver's touch_init and touch_read, for touch.cpp.
+bool touch_cst816_init(int32_t sda, int32_t scl);
+int32_t touch_cst816_read(touch_point_t* points, bool* key);
+bool touch_ft3x68_init(int32_t sda, int32_t scl);
+int32_t touch_ft3x68_read(touch_point_t* points, bool* key);
 
 #ifdef __cplusplus
 }

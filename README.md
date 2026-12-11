@@ -91,8 +91,7 @@ with ffmpeg (`platforms/desktop/platform_desktop.h`). That clip is Ruin Dash's, 
 | `T-Display-S3-AMOLED-touch` | LILYGO T-Display-S3-AMOLED with touch (RM67162) | works; the reference for timings |
 | `T-Display-S3-AMOLED-V1` | LILYGO T-Display-S3-AMOLED V1 | works |
 | `T-Display-S3-AMOLED-V2` | LILYGO T-Display-S3-AMOLED V2 | not yet tried |
-| `Waveshare-S3-Touch-AMOLED-V1` | Waveshare ESP32-S3-Touch-AMOLED-1.8 (SH8601) | works |
-| `Waveshare-S3-Touch-AMOLED-V2` | Waveshare ESP32-S3-Touch-AMOLED-1.8 (CO5300) | not yet tried |
+| `Waveshare-S3-Touch-AMOLED` | Waveshare ESP32-S3-Touch-AMOLED-1.8, V1 (SH8601) and V2 (CO5300) | works |
 
 ![The test app's 2D scenes on a T-Display-S3-AMOLED](docs/backbuffer.webp)
 

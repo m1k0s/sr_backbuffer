@@ -1,4 +1,4 @@
-#if defined(LCD_SH8601) || defined(LCD_CO5300)
+#if defined(LCD_SH8601)
 
 #include <assert.h>
 #include <stdbool.h>
@@ -16,24 +16,31 @@
 #include <esp_log.h>
 #include <esp_rom_sys.h>
 
+#include "i2c_bus.h"
 #include "lcd.h"
 
 // The ESP32-S3-Touch-AMOLED-1.8's QSPI AMOLED controllers: the SH8601 on the original board
 // (FT3168 touch) and the CO5300 on the V2 board (CST820 touch). The two take the same
 // commands but for their flips (lcd_set_rotation): Waveshare's ESP-IDF colour bar example
 // (examples/esp-idf/13_display_colorbar) sends both this initialisation, through its CO5300
-// driver, and only sets the V2 panel's X gap.
+// driver, and only sets the V2 panel's X gap. lcd_init tells the boards apart by their touch
+// controllers on the I2C bus (lcd_find_co5300), so one build runs on both.
+
+// The board's I2C bus, which the touch controller is on, and the original board's FT3168.
+#define LCD_I2C_SDA 15
+#define LCD_I2C_SCL 14
+#define LCD_FT3168_ADDRESS 0x38
+#define LCD_CST820_ADDRESS 0x15
+// How long lcd_init waits for either controller to answer before taking the board for a V2,
+// whose CST820 may be asleep, and how often it asks meanwhile.
+#define LCD_PROBE_MS 300
+#define LCD_PROBE_INTERVAL_MS 20
 
 // The panel's first visible column in the controller's memory: 0 on the original board, 16
 // on the V2 board (as Waveshare's V2 examples set it). An X offset of 16 keeps the original
 // board's panel dark.
-#ifndef LCD_X_OFFSET
-#if defined(LCD_CO5300)
-#define LCD_X_OFFSET 16
-#else
-#define LCD_X_OFFSET 0
-#endif
-#endif
+#define LCD_SH8601_X_OFFSET 0
+#define LCD_CO5300_X_OFFSET 16
 
 // Waveshare's drivers use 40 MHz; the original board's panel is clean at 80, which halves
 // the time a frame takes to send (about 8 ms).
@@ -41,13 +48,12 @@
 #define LCD_SPI_CLOCK_HZ (80 * 1000 * 1000)
 #endif
 // The clock column windows (lcd_columns_begin) are sent at, commands and pixels alike: a
-// device of their own, so that it can differ from LCD_SPI_CLOCK_HZ. The original board's
-// panel loses pixels of narrow windows at 80 MHz, whatever the commands' clock and up to 8
-// columns at least, so its env sets 40 (platformio.ini). The S3's SPI clock divides 80 MHz:
-// nothing lies between.
-#ifndef LCD_COLUMNS_CLOCK_HZ
-#define LCD_COLUMNS_CLOCK_HZ LCD_SPI_CLOCK_HZ
-#endif
+// device of their own, so that it can differ from LCD_SPI_CLOCK_HZ. The SH8601 loses pixels
+// of narrow windows at 80 MHz, whatever the commands' clock and up to 8 columns at least:
+// landscape runs at 49 fps at 40 rather than the CO5300's 68 at 80. The S3's SPI clock
+// divides 80 MHz: nothing lies between.
+#define LCD_SH8601_COLUMNS_CLOCK_HZ (40 * 1000 * 1000)
+#define LCD_CO5300_COLUMNS_CLOCK_HZ LCD_SPI_CLOCK_HZ
 // Column windows go in segmented-configure transfers (SCT), two segments each (its columns,
 // then its pixels), so that the hardware sends their commands too: one at a time, each window
 // waited on, three commands a window took 40% of the frame rate. This many windows a
@@ -97,6 +103,9 @@
 static const char *const LCD_TAG = "lcd";
 static spi_device_handle_t s_spi;
 static bool s_initialized;
+// The board's panel is a CO5300 (the V2 board) rather than an SH8601: lcd_init finds out.
+static bool s_co5300;
+static uint32_t s_x_offset;
 
 // Column windows (lcd_columns_begin): a transfer's windows, filled while the other is sent.
 typedef struct {
@@ -174,12 +183,37 @@ static void lcd_send_address(uint8_t command, uint16_t start, uint16_t end)
     lcd_send_command(command, data, sizeof(data));
 }
 
+// Whether the board is the V2 (CO5300 panel, CST820 touch) rather than the original (SH8601,
+// FT3168), as Waveshare's ESP-IDF examples tell them apart: by which touch controller answers.
+// The CST820 doesn't answer while asleep, which it falls into a few seconds after its last
+// touch and may still be in after a reset of the S3 alone (an upload), so a board where
+// neither answers is taken for a V2. Either may still be starting after power-on: ask again
+// for up to LCD_PROBE_MS.
+static bool lcd_find_co5300(void)
+{
+    for (uint32_t waited_ms = 0; waited_ms < LCD_PROBE_MS; waited_ms += LCD_PROBE_INTERVAL_MS)
+    {
+        if (i2c_bus_probe(LCD_I2C_SDA, LCD_I2C_SCL, LCD_FT3168_ADDRESS))
+        {
+            return false;
+        }
+        if (i2c_bus_probe(LCD_I2C_SDA, LCD_I2C_SCL, LCD_CST820_ADDRESS))
+        {
+            return true;
+        }
+        esp_rom_delay_us(LCD_PROBE_INTERVAL_MS * 1000);
+    }
+    return true;
+}
+
 void lcd_init(void)
 {
     if (s_initialized)
     {
         return;
     }
+    s_co5300 = lcd_find_co5300();
+    s_x_offset = s_co5300 ? LCD_CO5300_X_OFFSET : LCD_SH8601_X_OFFSET;
 
     const spi_bus_config_t bus_config = {
         .mosi_io_num = LCD_DATA0_GPIO,
@@ -216,7 +250,7 @@ void lcd_init(void)
     lcd_write_register(0x53, 0x20);
     lcd_write_register(0x51, LCD_DEFAULT_BRIGHTNESS);
     lcd_write_register(0x63, 0xFF);
-    lcd_send_address(0x2A, LCD_X_OFFSET, LCD_X_OFFSET + LCD_WIDTH - 1);
+    lcd_send_address(0x2A, s_x_offset, s_x_offset + LCD_WIDTH - 1);
     lcd_send_address(0x2B, 0, LCD_HEIGHT - 1);
     lcd_send_command(0x29, NULL, 0);
 
@@ -228,20 +262,18 @@ void lcd_init(void)
 // give 0 and 180 and the screen stays portrait. Tried: the usual exchange bit (0x20) is
 // ignored, and the controller's memory is wider than the panel, so a landscape frame comes
 // out untransposed with its right-hand columns cut off. Landscape goes in column windows
-// (lcd_columns_begin), which the panel fills top to bottom. Both flip x with 0x02. The SH8601 flips y with 0x05, the CO5300 with 0x80: at 0x07 (or
-// 0x06) it flips only x, mirroring the picture.
-#if defined(LCD_CO5300)
-#define LCD_MADCTL_FLIP_XY 0x82
-#else
-#define LCD_MADCTL_FLIP_XY 0x07
-#endif
+// (lcd_columns_begin), which the panel fills top to bottom. Both flip x with 0x02. The SH8601
+// flips y with 0x05, the CO5300 with 0x80: at 0x07 (or 0x06) it flips only x, mirroring the
+// picture.
+#define LCD_SH8601_MADCTL_FLIP_XY 0x07
+#define LCD_CO5300_MADCTL_FLIP_XY 0x82
 
 lcd_rotation_t lcd_set_rotation(lcd_rotation_t r, uint16_t *width, uint16_t *height)
 {
-    static const uint8_t madctl[] = {0x00, 0x00, LCD_MADCTL_FLIP_XY, LCD_MADCTL_FLIP_XY};
     assert(s_sct_spi == NULL);
     const uint32_t rotation = r & 3;
-    lcd_write_register(0x36, madctl[rotation]);
+    const uint8_t flip_xy = s_co5300 ? LCD_CO5300_MADCTL_FLIP_XY : LCD_SH8601_MADCTL_FLIP_XY;
+    lcd_write_register(0x36, (rotation & 2) != 0 ? flip_xy : 0x00);
     s_window_next_row = UINT32_MAX;
 
     if (width != NULL)
@@ -266,7 +298,7 @@ void lcd_address_set(uint16_t x1, uint16_t y1, uint16_t x2, uint16_t y2)
         s_window_next_row = (uint32_t)y2 + 1;
         return;
     }
-    lcd_send_address(0x2A, x1 + LCD_X_OFFSET, x2 + LCD_X_OFFSET);
+    lcd_send_address(0x2A, x1 + s_x_offset, x2 + s_x_offset);
     lcd_send_address(0x2B, y1, LCD_HEIGHT - 1);
     lcd_send_command(0x2C, NULL, 0);
     s_window_first_column = x1;
@@ -395,7 +427,7 @@ void lcd_columns_begin(void)
     device_config.command_bits = 8;
     device_config.address_bits = 24;
     device_config.mode = 0;
-    device_config.clock_speed_hz = LCD_COLUMNS_CLOCK_HZ;
+    device_config.clock_speed_hz = s_co5300 ? LCD_CO5300_COLUMNS_CLOCK_HZ : LCD_SH8601_COLUMNS_CLOCK_HZ;
     device_config.spics_io_num = LCD_CS_GPIO;
     device_config.flags = SPI_DEVICE_HALFDUPLEX;
     device_config.queue_size = 2;
@@ -463,7 +495,7 @@ void lcd_columns_push(uint16_t x)
     lcd_sct_batch_t *batch = &s_sct_batches[s_sct_filling];
     assert(!batch->queued && batch->count < LCD_SCT_WINDOWS);
     const uint32_t i = batch->count;
-    const uint32_t first = x + LCD_X_OFFSET;
+    const uint32_t first = x + s_x_offset;
     const uint32_t last = first + LCD_COLUMN_WINDOW_WIDTH - 1;
     uint8_t *columns = batch->columns + 4 * i;
     columns[0] = (uint8_t)(first >> 8);

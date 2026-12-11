@@ -59,12 +59,12 @@ static bool s_gesture_claimed = false;
 
 static i2c_master_dev_handle_t touch_device = NULL;
 
-bool touch_init(int32_t sda, int32_t scl)
+bool touch_cst816_init(int32_t sda, int32_t scl)
 {
     return i2c_bus_add(sda, scl, TOUCH_ADDRESS, TOUCH_I2C_HZ, &touch_device);
 }
 
-int32_t touch_read(touch_point_t* points, bool* key)
+int32_t touch_cst816_read(touch_point_t* points, bool* key)
 {
     *key = false;
     uint8_t data[TOUCH_READ_LENGTH];
