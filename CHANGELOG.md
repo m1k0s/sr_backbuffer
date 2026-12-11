@@ -298,6 +298,8 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- One env, `T-Display-S3-AMOLED`, builds for both versions of the LilyGO T-Display-S3-AMOLED
+  without touch, replacing `-V1` and `-V2`, which built the same firmware.
 - One env, `Waveshare-S3-Touch-AMOLED`, builds for both revisions of the Waveshare
   ESP32-S3-Touch-AMOLED-1.8, replacing `-V1` and `-V2`: at start-up it finds which touch
   controller answers on I2C, the V1's FT3168 or the V2's CST820, and drives the panel to match
