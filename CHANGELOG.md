@@ -24,9 +24,9 @@ to the pixels drawn is listed under Changed.
   build, and the flag is then ignored.
 - `SR_DRAW_BILINEAR`, a draw flag for `sr_draw_image()` and `sr_draw_sprite()`: a scaled pixmap
   blends its four nearest pixels, dithered under `SR_DITHER`, in 32nds of a pixel on 565 (all
-  three channels in one multiply) and 256ths on XRGB8888. Its chroma key is left out of the
-  blend, so a keyed image keeps the outline nearest sampling gives it, and a sprite never reads
-  outside its frame. `test_image_bilinear` shows it; the perf suite times it.
+  three channels in one multiply) and 256ths on XRGB8888. Its chroma key blends as the pixels
+  behind the image, so a keyed image's outline is smooth, and a sprite never reads outside its
+  frame. `test_image_bilinear` shows it; the perf suite times it.
 - Asset packs, `lib/sr_assets/`: textures, sprite sheets, sprites, materials, meshes and their
   clips in one file, read in place. `sr_assets_load` checks a pack and makes the library's own
   structs for it in one allocation; `sr_assets_get(assets, type, id)` finds one by the hash of

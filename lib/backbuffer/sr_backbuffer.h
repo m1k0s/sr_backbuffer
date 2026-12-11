@@ -1600,9 +1600,9 @@ void sr_fill_polygon(sr_backbuffer_t* backbuffer, uint16_t flags, const int16_t*
 /**
  *  Draws an image, scaled to fill a rect: the part of it inside its own scissor. Scaling picks
  *  the nearest pixel, or with SR_DRAW_BILINEAR blends a pixmap's four nearest. A pixmap's pixels
- *  equal to its chroma key (sr_backbuffer_t::transparent) aren't drawn; blended, they are left
- *  out of the blend, and where they carry more than half of it the pixel isn't drawn, so the
- *  image keeps the outline nearest sampling gives it. The blend is dithered under SR_DITHER.
+ *  equal to its chroma key (sr_backbuffer_t::transparent) aren't drawn; blended, they take the
+ *  colour already in the backbuffer, so the image's outline blends smoothly onto what is behind
+ *  it. The blend is dithered under SR_DITHER.
  *  A bitmap's set bits are drawn in a colour and its clear bits aren't drawn.
  *  @param backbuffer   the backbuffer, not the image.
  *  @param flags        the clip mask (SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect())
@@ -7263,59 +7263,47 @@ typedef struct
     uint32_t dither[4];
 } sr_bilinear_scanline_t;
 
-// The dither offset of sr_bilinear_scanline_t::dither for the pixel at dst, as
-// sr_bilinear_keyed_pixel takes it.
-static SR_ALWAYS_INLINE uint32_t sr_bilinear_keyed_offset(const sr_bilinear_scanline_t* s, const sr_pixel_t* dst)
-{
-    const uint32_t d = s->dither[((uintptr_t)dst / sizeof(sr_pixel_t)) & 3u];
 #if defined(SR_PIXEL_XRGB8888)
-    return (d >> SR_FIXED_SHIFT) & 0xffu;
-#else
-    assert(sr_pixel_shift_b == 0);
-    return d & ((1u << SR_BILINEAR_BITS) - 1u);
-#endif
-}
-
 // A pixel of sr_interpolate_scanline_UV_pixmap_bilinear whose texels are some, not all, the
 // chroma key. top is the top left texel and bottom the one below it; the right ones are
 // column_step, 0 or 1, further on. weights holds fx and fy in its low two bytes and the dither
-// offset above them, each with SR_BILINEAR_BITS of fraction. The key weighs nothing, the others'
-// weights are scaled up to a whole, and the pixel is drawn only if they carry at least half,
-// which keeps a keyed image's outline where nearest sampling puts it. Out of line: inline, it
+// offset above them, each with 8 bits of fraction. A keyed texel's weight goes to the pixel
+// already at dst, so the image's edge blends onto what is behind it. Out of line: inline, it
 // took registers the pixel loop needs.
 static SR_NOINLINE void sr_bilinear_keyed_pixel(sr_pixel_t* dst, const sr_pixel_t* top, const sr_pixel_t* bottom, int32_t column_step, sr_pixel_t key, uint32_t weights)
 {
-    const uint32_t one = 1u << SR_BILINEAR_BITS;
     const uint32_t fx = weights & 0xffu;
     const uint32_t fy = (weights >> 8) & 0xffu;
     const uint32_t offset = weights >> 16;
-    // Texel k is the top left, bottom left, top right then bottom right. Each weight is at least
-    // 0: the top left's is the floor of one - fx - fy + fx * fy / one, which is
-    // (one - fx) * (one - fy) / one.
-    const uint32_t w11 = (fx * fy) >> SR_BILINEAR_BITS;
-    const uint32_t w[4] = { one - fx - fy + w11, fy - w11, fx - w11, w11 };
-    const sr_pixel_t texels[4] = { top[0], bottom[0], top[column_step], bottom[column_step] };
-    uint32_t total = 0;
-    uint32_t rb_sum = 0;
-    uint32_t g_sum = 0;
+    // Texel k is the top left, bottom left, top right then bottom right, then the pixel behind.
+    // Each weight is at least 0: the top left's is the floor of 256 - fx - fy + fx * fy / 256,
+    // which is (256 - fx) * (256 - fy) / 256. They sum to 256, so a channel's sum is at most
+    // 255 * 256 and red's never carries into blue's half.
+    const uint32_t w11 = (fx * fy) >> 8;
+    uint32_t w[5] = { 256u - fx - fy + w11, fy - w11, fx - w11, w11, 0 };
+    const sr_pixel_t texels[5] = { top[0], bottom[0], top[column_step], bottom[column_step], *dst };
     for (uint32_t k = 0; k < 4; ++k)
     {
-        if (texels[k] == key) { continue; }
-        const uint32_t c = (uint32_t)SR_PIXEL_FIX_BYTE_ORDER(texels[k]);
-        total += w[k];
+        if (texels[k] == key)
+        {
+            w[4] += w[k];
+            w[k] = 0;
+        }
+    }
+    uint32_t rb_sum = 0;
+    uint32_t g_sum = 0;
+    for (uint32_t k = 0; k < 5; ++k)
+    {
+        const uint32_t c = (uint32_t)texels[k];
         rb_sum += ((((c & sr_pixel_mask_r) >> sr_pixel_shift_r) << 16) | ((c & sr_pixel_mask_b) >> sr_pixel_shift_b)) * w[k];
         g_sum += ((c & sr_pixel_mask_g) >> sr_pixel_shift_g) * w[k];
     }
-    if (total >= one / 2u)
-    {
-        const uint32_t R = (((rb_sum >> 16) << SR_BILINEAR_BITS) / total + offset) >> SR_BILINEAR_BITS;
-        const uint32_t G = ((g_sum << SR_BILINEAR_BITS) / total + offset) >> SR_BILINEAR_BITS;
-        const uint32_t B = (((rb_sum & 0xffffu) << SR_BILINEAR_BITS) / total + offset) >> SR_BILINEAR_BITS;
-        *dst = SR_PIXEL_FIX_BYTE_ORDER((sr_pixel_t)((R << sr_pixel_shift_r) | (G << sr_pixel_shift_g) | (B << sr_pixel_shift_b)));
-    }
+    const uint32_t R = ((rb_sum >> 16) + offset) >> 8;
+    const uint32_t G = (g_sum + offset) >> 8;
+    const uint32_t B = ((rb_sum & 0xffffu) + offset) >> 8;
+    *dst = (sr_pixel_t)((R << sr_pixel_shift_r) | (G << sr_pixel_shift_g) | (B << sr_pixel_shift_b));
 }
 
-#if defined(SR_PIXEL_XRGB8888)
 // A column of the two texels sr_interpolate_scanline_UV_pixmap_bilinear blends between, its
 // texels blended down by fy: red and blue in one word, red in the top half, and green alone,
 // each with 8 bits of fraction. keys says which texels are the chroma key, bit 0 the top one and
@@ -7336,10 +7324,11 @@ static SR_ALWAYS_INLINE void sr_bilinear_column(uint32_t* blend_rb, uint32_t* bl
 // A pixel of sr_interpolate_scanline_UV_pixmap_bilinear on 565, from its pair of columns. top_left
 // and top_right are the top texels, spread (sr_coverage_spread); down_left and down_right the
 // bottom ones less the top ones, spread. The four texels' weights, w00 = 32 - fx - fy + w11,
-// w01 = fy - w11, w10 = fx - w11 and w11 = fx * fy >> 5, sum to 32 and each is at least 0
-// (sr_bilinear_keyed_pixel), so a channel's weighted sum is at most its top value times 32, and
-// an offset under 32 takes it at most to 1023 in red and blue and 2047 in green: the spread
-// layout's room. Gathered by texel, the sum is top_left * 32 + down_left * fy + fx * across +
+// w01 = fy - w11, w10 = fx - w11 and w11 = fx * fy >> 5, sum to 32 and each is at least 0 (w00
+// is the floor of (32 - fx) * (32 - fy) / 32), so a channel's weighted sum is at most its top
+// value times 32, and an offset under 32 takes it at most to 1023 in red and blue and 2047 in
+// green: the spread layout's room. A keyed texel counts as 0 and the pixel behind takes its
+// weight, in the offset, which keeps the sum in that room. Gathered by texel, the sum is top_left * 32 + down_left * fy + fx * across +
 // w11 * twist, where across is top_right - top_left and twist is down_right - down_left: those
 // differences borrow, but the arithmetic is exact modulo 2^32 and each channel's total fits its
 // own bits, so the borrows cancel. A pixel's part, from fx on, is written out where it is used:
@@ -7431,9 +7420,11 @@ static SR_NOINLINE sr_pixel_t* sr_bilinear_run_565(sr_bilinear_scanline_t* s, sr
 // V is the same along a scanline, so each column is blended down once, when U reaches it, and
 // a pixel blends a pair of columns across by U's fraction, in a loop that runs while U stays in
 // the pair: magnified, many pixels share a pair, and moving on a column takes the right one as
-// the next pair's left. A pair of the chroma key alone draws nothing. A pair with some texels
-// equal to it is blended a pixel at a time instead (sr_bilinear_keyed_pixel). On 565 the pairs
-// inside the scissor with no key are drawn by sr_bilinear_run_565, and the rest here.
+// the next pair's left. A texel equal to the chroma key weighs nothing, and the pixel already
+// drawn there takes its weight, so a keyed image's edge blends onto what is behind it. A pair
+// of the key alone draws nothing. On XRGB8888 a pair with some of the key is blended a pixel at
+// a time (sr_bilinear_keyed_pixel). On 565 the pairs inside the scissor with no key are drawn by
+// sr_bilinear_run_565, and the rest here.
 static void sr_interpolate_scanline_UV_pixmap_bilinear(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
 {
     assert(backbuffer != NULL);
@@ -7544,7 +7535,8 @@ static void sr_interpolate_scanline_UV_pixmap_bilinear(sr_backbuffer_t* backbuff
             if (keys != 0xfu)
             {
                 const uint32_t fx = (uint32_t)(uc >> (SR_FIXED_SHIFT - SR_BILINEAR_BITS)) & fraction_mask;
-                sr_bilinear_keyed_pixel(dst, p0 + column0, p1 + column0, column1 - column0, key, fx | (fy << 8) | (sr_bilinear_keyed_offset(&s, dst) << 16));
+                const uint32_t offset = (s.dither[((uintptr_t)dst / sizeof(sr_pixel_t)) & 3u] >> SR_FIXED_SHIFT) & 0xffu;
+                sr_bilinear_keyed_pixel(dst, p0 + column0, p1 + column0, column1 - column0, key, fx | (fy << 8) | (offset << 16));
             }
             ++dst;
             u += u_step;
@@ -7624,23 +7616,31 @@ static void sr_interpolate_scanline_UV_pixmap_bilinear(sr_backbuffer_t* backbuff
                 } while (dst != dst_end && SR_FIXED_TO_INT32(uc) == column0);
                 continue;
             }
-            const uint32_t top_left = sr_coverage_spread(texels[0]);
-            const uint32_t down_left = sr_coverage_spread(texels[1]) - top_left;
-            const uint32_t top_right = sr_coverage_spread(texels[2]);
+            // A keyed texel counts as 0. The key's weight, 1 for each keyed texel blended the
+            // same way, goes to the pixel behind.
+            const uint32_t top_left = (keys & 1u) != 0 ? 0 : sr_coverage_spread(texels[0]);
+            const uint32_t down_left = ((keys & 2u) != 0 ? 0 : sr_coverage_spread(texels[1])) - top_left;
+            const uint32_t top_right = (keys & 4u) != 0 ? 0 : sr_coverage_spread(texels[2]);
             const uint32_t across = top_right - top_left;
-            const uint32_t twist = sr_coverage_spread(texels[3]) - top_right - down_left;
+            const uint32_t twist = ((keys & 8u) != 0 ? 0 : sr_coverage_spread(texels[3])) - top_right - down_left;
             const uint32_t base = top_left * SR_COVERAGE_FULL + down_left * s.fy;
+            const int32_t key_top_left = (int32_t)(keys & 1u);
+            const int32_t key_down_left = (int32_t)((keys >> 1) & 1u) - key_top_left;
+            const int32_t key_across = (int32_t)((keys >> 2) & 1u) - key_top_left;
+            const int32_t key_twist = (int32_t)(keys >> 3) - (int32_t)((keys >> 2) & 1u) - key_down_left;
+            const int32_t key_base = key_top_left * SR_COVERAGE_FULL + key_down_left * (int32_t)s.fy;
             do
             {
                 const uint32_t fx = (uint32_t)(uc >> (SR_FIXED_SHIFT - SR_BILINEAR_BITS)) & fraction_mask;
-                if (keys == 0)
+                const int32_t w11 = (int32_t)((fx * s.fy) >> SR_BILINEAR_BITS);
+                const uint32_t key_weight = (uint32_t)(key_base + (int32_t)fx * key_across + w11 * key_twist);
+                assert(key_weight <= SR_COVERAGE_FULL);
+                uint32_t offset = s.dither[((uintptr_t)dst / sizeof(sr_pixel_t)) & 3u];
+                if (key_weight != 0)
                 {
-                    *dst = SR_BILINEAR_PIXEL_565(base, across, twist, fx, s.fy, s.dither[((uintptr_t)dst / sizeof(sr_pixel_t)) & 3u]);
+                    offset += sr_coverage_spread(*dst) * key_weight;
                 }
-                else
-                {
-                    sr_bilinear_keyed_pixel(dst, s.p0 + column0, s.p1 + column0, column1 - column0, s.key, fx | (s.fy << 8) | (sr_bilinear_keyed_offset(&s, dst) << 16));
-                }
+                *dst = SR_BILINEAR_PIXEL_565(base, across, twist, fx, s.fy, offset);
                 ++dst;
                 u += s.u_step;
                 uc = u < u_min ? u_min : u;

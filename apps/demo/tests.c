@@ -640,8 +640,8 @@ void test_image_scaling(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t o
 /**
  *  SR_DRAW_BILINEAR: a 4x4 pixmap magnified nearest and bilinear, a keyed sprite on a backing,
  *  and two frames of a sheet, the first drawn plain and mirrored. Bilinear texels are smooth
- *  ramps between texel centres, held flat for half a texel at the edges; the keyed sprite keeps
- *  the outline nearest gives it, with no magenta fringe; no green from the second frame shows
+ *  ramps between texel centres, held flat for half a texel at the edges; the keyed sprite's
+ *  outline fades into the grey backing, with no magenta fringe; no green from the second frame shows
  *  at the edge of the first. The last copy runs off the right edge.
  */
 void test_image_bilinear(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t oy)
