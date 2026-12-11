@@ -1744,6 +1744,12 @@ void test_perf(sr_display_t* display, sr_backbuffer_t* bitmap, sr_backbuffer_t* 
     perf_run(backbuffer, "sr_fill_arc aa 48 240deg", &perf_op_fill_arc_aa, PERF_SHAPES);
     perf_run(backbuffer, "sr_draw_arc 48 240deg", &perf_op_draw_arc, PERF_SHAPES);
     perf_run(backbuffer, "sr_draw_arc_closed 48 240deg", &perf_op_draw_arc_closed, PERF_SHAPES);
+    // Small arcs, as Nuklear's rounded corners and test_aa_shapes draw them.
+    perf_seed = 44; perf_arcs(backbuffer, 24, 200, false);
+    perf_run(backbuffer, "sr_draw_arc 24 200deg", &perf_op_draw_arc, PERF_SHAPES);
+    perf_seed = 45; perf_arcs(backbuffer, 8, 90, false);
+    perf_run(backbuffer, "sr_draw_arc 8 90deg", &perf_op_draw_arc, PERF_SHAPES);
+    perf_run(backbuffer, "sr_fill_arc 8 90deg", &perf_op_fill_arc, PERF_SHAPES);
 
     perf_run(backbuffer, "scene test_shapes", &perf_op_shapes, 1);
     perf_run(backbuffer, "scene test_bitmap", &perf_op_bitmap, 1);
