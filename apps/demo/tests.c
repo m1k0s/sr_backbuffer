@@ -198,6 +198,7 @@ void test_aa_shapes(sr_backbuffer_t* backbuffer, sr_fixed_t angle, sr_fixed_t ox
             case 5:
                 sr_draw_circle(backbuffer, flags, l + s / 4, t, s / 2, s, SR_PIXEL_MAGENTA);
                 sr_draw_circle(backbuffer, flags, l, t + s / 2 - 3, s, 7, SR_PIXEL_WHITE);
+                sr_draw_circle(backbuffer, flags, l + s / 2 - 3, t, 7, s, SR_PIXEL_WHITE);
                 break;
             case 6: sr_fill_rect_rounded(backbuffer, flags, l, t + s / 6, s, s * 2 / 3, 10, SR_PIXEL_BLUE); break;
             case 7:

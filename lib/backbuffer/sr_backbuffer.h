@@ -5064,6 +5064,12 @@ void sr_fill_rect(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x, int16_
 // crosses the row. Then the coverage, in steps of SR_COVERAGE_FULL, is
 // SR_COVERAGE_FULL / 2 + (E - X^2) * N, with N = SR_COVERAGE_FULL / 4 / sqrt(G) and
 // G = E + Y^2 rx^4 / ry^4. On a circle G = rx^2 at every row, and E = rx^2 - Y^2.
+//
+// That takes the edge to be straight across a pixel, which fails at the tips of a flat or narrow
+// ellipse, where it curves away within a fraction of a pixel: a tip's pixel, half a pixel in
+// from the edge, would be covered. On an ellipse's centre row (Y = 0, odd heights) and centre
+// column (X = 0, odd widths) the coverage is bounded by the shape's extent across the pixel
+// through its centre (sr_aa_tip), which binds only where that extent is under a pixel.
 
 // The fraction bits of N.
 #define SR_AA_SCALE_BITS 24
@@ -5162,6 +5168,21 @@ static SR_ALWAYS_INLINE int32_t sr_aa_coverage(sr_aa_edge_t edge, int32_t x)
     const int32_t bias = (SR_COVERAGE_FULL / 2 << SR_AA_SCALE_BITS) + (1 << (SR_AA_SCALE_BITS - 1));
     const int32_t c = (d * edge.n + bias) >> SR_AA_SCALE_BITS;
     return c < 0 ? 0 : c > SR_COVERAGE_FULL ? SR_COVERAGE_FULL : c;
+}
+
+// The coverage c of a pixel on an ellipse's axis, bounded by the ellipse's extent across the
+// pixel: a sqrt(1 - t^2 / b^2) half pixels either side of the axis, of the pixel's 1, where a is
+// the radius across the axis, b the one along it and t the pixel's place along it, all doubled.
+// On the corner's centre row (Y = 0) a = ry, b = rx and t = X; on its centre column, the other way.
+static int32_t sr_aa_tip(int32_t a, int32_t b, int32_t t, int32_t c)
+{
+    assert(t >= 0 && t < b);
+    // The extent's square is a^2 (b^2 - t^2) / b^2; a whole pixel's or more binds nothing.
+    const uint64_t b2 = (uint64_t)b * (uint32_t)b;
+    const uint64_t num = (uint64_t)a * (uint32_t)a * (b2 - (uint64_t)t * (uint32_t)t);
+    if (num >= b2) { return c; }
+    const int32_t bound = (int32_t)sr_aa_sqrt64((num << (2 * SR_COVERAGE_BITS)) / b2);
+    return bound < c ? bound : c;
 }
 
 // A sector's angles, as the two half-planes bounded by its sides: a pixel's distance into one is
@@ -5316,35 +5337,28 @@ static void sr_aa_span(const sr_aa_target_t* target, int32_t y, int32_t x0, int3
     }
 }
 
-// sr_aa_rounded_rect's corners, for a target that the scissor clips the columns of when clip_x
-// is set, masked by wedge if not NULL: each caller passes constants where it can, for a loop
-// without the tests it doesn't need.
-static SR_ALWAYS_INLINE void sr_aa_rounded_corners(const sr_aa_target_t* target, int32_t x, int32_t y, int32_t w, int32_t h, int32_t rx, int32_t ry, bool ring, bool clip_x, const sr_aa_wedge_t* wedge)
+// Corner rows j_first to j_end - 1 of sr_aa_rounded_rect, mirrored to the bottom and the right,
+// for sr_aa_rounded_corners, whose arguments these are: k_first is the first column with any
+// coverage on the row before (corner_columns before the first row), and the result is the same
+// for the row after. With tips set, the coverage is bounded at an ellipse's tips (sr_aa_tip).
+static SR_ALWAYS_INLINE int32_t sr_aa_corner_rows(const sr_aa_target_t* target, int32_t x, int32_t y, int32_t w, int32_t h, const sr_aa_corner_t* outer, const sr_aa_corner_t* inner, bool ring, bool inner_round, bool clip_x, const sr_aa_wedge_t* wedge, int32_t j_first, int32_t j_end, int32_t k_first, bool tips)
 {
+    const int32_t rx = outer->rx;
+    const int32_t ry = outer->ry;
     const int32_t right = x + w - 1;
     const int32_t bottom = y + h - 1;
-
-    // The corners' columns and rows, those with X or Y at least 0. On an odd-sized circle the
-    // last of them is the centre column or row, which both halves share.
     const int32_t corner_columns = (rx + 1) >> 1;
-    const int32_t corner_rows = (ry + 1) >> 1;
+    // The centre column's pixels are bounded when the corners make the whole width, rather than
+    // meeting a straight side there; a circle's never are.
+    const bool tip_columns = tips && rx == w && (rx & 1) != 0 && rx != ry;
 
-    sr_aa_corner_t outer;
-    sr_aa_corner_t inner = { 0, 0, { 0, 0, 0 } };
-    sr_aa_corner_init(&outer, rx, ry);
-    // The ring's inside has the same corner centres with radii a pixel smaller; with none left,
-    // its corners are square.
-    const bool inner_round = ring && rx > 2 && ry > 2;
-    if (inner_round) { sr_aa_corner_init(&inner, rx - 2, ry - 2); }
-
-    int32_t k_first = corner_columns;
-    for (int32_t j = 0; j < corner_rows; ++j)
+    for (int32_t j = j_first; j < j_end; ++j)
     {
         const int32_t y_corner = ry - 1 - 2 * j;
         sr_aa_edge_t edge;
         sr_aa_edge_t inner_edge = { 0, 0, 0 };
-        sr_aa_corner_row(&outer, y_corner, &edge);
-        if (inner_round && j >= 1) { sr_aa_corner_row(&inner, y_corner, &inner_edge); }
+        sr_aa_corner_row(outer, y_corner, &edge);
+        if (inner_round && j >= 1) { sr_aa_corner_row(inner, y_corner, &inner_edge); }
 
         // The first column with any coverage: never further in than the row above's.
         while (k_first > 0 && sr_aa_coverage(edge, rx + 1 - 2 * k_first) > 0) { --k_first; }
@@ -5357,12 +5371,28 @@ static SR_ALWAYS_INLINE void sr_aa_rounded_corners(const sr_aa_target_t* target,
         uint8_t* bottom_row = row_bottom != top ? sr_aa_row(target, row_bottom) : NULL;
         if (top_row == NULL && bottom_row == NULL) { continue; }
 
+        // The centre row's pixels are bounded when the corners make the whole height; the
+        // centre column's by the bounds of its outer and inner edges, the same along the row.
+        const bool tip_row = tips && y_corner == 0 && ry == h;
+        int32_t tip_column = SR_COVERAGE_FULL;
+        int32_t inner_tip_column = SR_COVERAGE_FULL;
+        if (tip_columns)
+        {
+            tip_column = sr_aa_tip(rx, ry, y_corner, SR_COVERAGE_FULL);
+            if (inner_round && j >= 1) { inner_tip_column = sr_aa_tip(rx - 2, ry - 2, y_corner, SR_COVERAGE_FULL); }
+        }
+
         int32_t k = k_first;
         bool inside_covered = false;
         for (; k < corner_columns; ++k)
         {
             const int32_t x_corner = rx - 1 - 2 * k;
             int32_t c = sr_aa_coverage(edge, x_corner);
+            if (tips)
+            {
+                if (tip_row) { c = sr_aa_tip(ry, rx, x_corner, c); }
+                if (x_corner == 0 && tip_column < c) { c = tip_column; }
+            }
             if (!ring)
             {
                 // Covered from here to the other side.
@@ -5371,7 +5401,12 @@ static SR_ALWAYS_INLINE void sr_aa_rounded_corners(const sr_aa_target_t* target,
             else if (j >= 1 && k >= 1)
             {
                 // Inside the ring's inside from here on.
-                const int32_t c_inner = inner_round ? sr_aa_coverage(inner_edge, x_corner) : SR_COVERAGE_FULL;
+                int32_t c_inner = inner_round ? sr_aa_coverage(inner_edge, x_corner) : SR_COVERAGE_FULL;
+                if (tips && inner_round)
+                {
+                    if (tip_row) { c_inner = sr_aa_tip(ry - 2, rx - 2, x_corner, c_inner); }
+                    if (x_corner == 0 && inner_tip_column < c_inner) { c_inner = inner_tip_column; }
+                }
                 if (c_inner == SR_COVERAGE_FULL) { inside_covered = true; break; }
                 c -= c_inner;
             }
@@ -5395,6 +5430,65 @@ static SR_ALWAYS_INLINE void sr_aa_rounded_corners(const sr_aa_target_t* target,
             if (top_row != NULL) { sr_aa_span(target, top, x + k, right - k); }
             if (bottom_row != NULL) { sr_aa_span(target, row_bottom, x + k, right - k); }
         }
+    }
+    return k_first;
+}
+
+// sr_aa_corner_rows bounded at the tips, out of line: the rows that reach a tip are few.
+static SR_NOINLINE int32_t sr_aa_corner_tip_rows(const sr_aa_target_t* target, int32_t x, int32_t y, int32_t w, int32_t h, const sr_aa_corner_t* outer, const sr_aa_corner_t* inner, bool ring, bool inner_round, bool clip_x, const sr_aa_wedge_t* wedge, int32_t j_first, int32_t j_end, int32_t k_first)
+{
+    return sr_aa_corner_rows(target, x, y, w, h, outer, inner, ring, inner_round, clip_x, wedge, j_first, j_end, k_first, true);
+}
+
+// How many corner rows from the first an ellipse of doubled radii rx and ry, rx odd, has whose
+// centre column's pixel is bounded (sr_aa_tip), of the outer edge or the ring's inner one.
+static SR_NOINLINE int32_t sr_aa_tip_rows(int32_t rx, int32_t ry, bool inner_round)
+{
+    int32_t rows = 0;
+    for (int32_t j = 0; j < (ry + 1) >> 1; ++j)
+    {
+        const int32_t y_corner = ry - 1 - 2 * j;
+        bool bound = sr_aa_tip(rx, ry, y_corner, SR_COVERAGE_FULL) < SR_COVERAGE_FULL;
+        if (inner_round && j >= 1) { bound = bound || sr_aa_tip(rx - 2, ry - 2, y_corner, SR_COVERAGE_FULL) < SR_COVERAGE_FULL; }
+        if (bound) { rows = j + 1; }
+    }
+    return rows;
+}
+
+// sr_aa_rounded_rect's corners, for a target that the scissor clips the columns of when clip_x
+// is set, masked by wedge if not NULL: each caller passes constants where it can, for a loop
+// without the tests it doesn't need.
+static SR_ALWAYS_INLINE void sr_aa_rounded_corners(const sr_aa_target_t* target, int32_t x, int32_t y, int32_t w, int32_t h, int32_t rx, int32_t ry, bool ring, bool clip_x, const sr_aa_wedge_t* wedge)
+{
+    // The corners' columns and rows, those with X or Y at least 0. On an odd-sized circle the
+    // last of them is the centre column or row, which both halves share.
+    const int32_t corner_columns = (rx + 1) >> 1;
+    const int32_t corner_rows = (ry + 1) >> 1;
+
+    sr_aa_corner_t outer;
+    sr_aa_corner_t inner = { 0, 0, { 0, 0, 0 } };
+    sr_aa_corner_init(&outer, rx, ry);
+    // The ring's inside has the same corner centres with radii a pixel smaller; with none left,
+    // its corners are square.
+    const bool inner_round = ring && rx > 2 && ry > 2;
+    if (inner_round) { sr_aa_corner_init(&inner, rx - 2, ry - 2); }
+
+    // An ellipse's tips are its centre row and column, when the corners make the whole height or
+    // width. The rows that reach one, the first few and the centre row, the last, take a loop of
+    // their own, so that the others' pays nothing for them.
+    const int32_t centre_row = ry == h && (ry & 1) != 0 ? corner_rows - 1 : corner_rows;
+    int32_t j = 0;
+    int32_t k_first = corner_columns;
+    if (SR_NEVER_TAKEN(rx == w && (rx & 1) != 0 && rx != ry))
+    {
+        j = sr_aa_tip_rows(rx, ry, inner_round);
+        if (j > centre_row) { j = centre_row; }
+        k_first = sr_aa_corner_tip_rows(target, x, y, w, h, &outer, &inner, ring, inner_round, clip_x, wedge, 0, j, k_first);
+    }
+    k_first = sr_aa_corner_rows(target, x, y, w, h, &outer, &inner, ring, inner_round, clip_x, wedge, j, centre_row, k_first, false);
+    if (SR_NEVER_TAKEN(centre_row < corner_rows))
+    {
+        sr_aa_corner_tip_rows(target, x, y, w, h, &outer, &inner, ring, inner_round, clip_x, wedge, centre_row, corner_rows, k_first);
     }
 }
 

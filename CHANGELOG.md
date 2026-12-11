@@ -22,7 +22,8 @@ to the pixels drawn is listed under Changed.
 - Draw flags, given in the clip mask argument: `SR_DRAW_ANTIALIAS` antialiases a shape's edges,
   taken by `sr_draw_line()`, the circles and ellipses, the rounded rects and the arcs, drawn and
   filled. Their antialiased edges lie on the pixels' outer edges, blended by each pixel's
-  distance from the edge; inside they are opaque spans, so the cost is in the edge. Scene
+  distance from the edge, and at a flat or narrow ellipse's tips by its width across the pixel;
+  inside they are opaque spans, so the cost is in the edge. Scene
   `aa_shapes` shows them. `SR_ANTIALIAS 0` leaves antialiased drawing out of the build, and the
   flag is then ignored.
 - `SR_DRAW_BILINEAR`, a draw flag for `sr_draw_image()` and `sr_draw_sprite()`: a scaled pixmap
