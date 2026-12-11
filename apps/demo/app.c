@@ -965,6 +965,7 @@ static void render(const state_t* state, uint32_t delta_ms)
     // test_image_scaling(backbuffer, ox, oy);
     // test_image_bilinear(backbuffer, ox, oy);
     // test_aa_lines(backbuffer, ox, oy);
+    // test_aa_shapes(backbuffer, angle, ox, oy);
     // test_scissor_overhang(backbuffer, ox, oy);
     // test_text_overhang(backbuffer, ox, oy);
     // test_large_gradients(backbuffer, ox, oy);

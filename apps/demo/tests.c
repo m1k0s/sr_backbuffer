@@ -157,6 +157,68 @@ void test_arcs(sr_backbuffer_t* backbuffer, sr_fixed_t angle, sr_fixed_t ox, sr_
     sr_draw_arc(backbuffer, checked, cx, cy, 90, angle - SR_INT32_TO_FIXED(15), angle + SR_INT32_TO_FIXED(30 + 15), SR_PIXEL_MAGENTA);
 }
 
+// Antialiased circles, ellipses, rounded rects and sectors (SR_DRAW_ANTIALIAS), filled and
+// outlined, in a grid of cells over two colours each so that the blends show; the sectors turn
+// with the angle.
+void test_aa_shapes(sr_backbuffer_t* backbuffer, sr_fixed_t angle, sr_fixed_t ox, sr_fixed_t oy)
+{
+    const int32_t cw = backbuffer->width / 4;
+    const int32_t ch = backbuffer->height / 3;
+    const int32_t s = (cw < ch ? cw : ch) - 4;
+    const sr_fixed_t a = angle;
+    const sr_fixed_t deg = SR_INT32_TO_FIXED(1);
+
+    for (int32_t cell = 0; cell < 12; ++cell)
+    {
+        const int32_t x = (cell & 3) * cw + SR_FIXED_TO_INT32(ox);
+        const int32_t y = (cell >> 2) * ch + SR_FIXED_TO_INT32(oy);
+        const uint16_t backdrop = sr_scissor_check_rect(backbuffer, x, y, cw, ch);
+        sr_fill_rect(backbuffer, backdrop, x, y, cw / 2, ch, sr_pack_pixel(16, 24, 64));
+        sr_fill_rect(backbuffer, backdrop, x + cw / 2, y, cw - cw / 2, ch, sr_pack_pixel(160, 160, 160));
+
+        const int32_t l = x + 2;
+        const int32_t t = y + 2;
+        const int32_t cx = l + s / 2;
+        const int32_t cy = t + s / 2;
+        // Every shape fits in s + 1 pixels square.
+        const uint16_t flags = (uint16_t)(sr_scissor_check_rect(backbuffer, l, t, s + 1, s + 1) | SR_DRAW_ANTIALIAS);
+        switch (cell)
+        {
+            case 0: sr_fill_circle(backbuffer, flags, l, t, s | 1, s | 1, SR_PIXEL_YELLOW); break;
+            case 1: sr_draw_circle(backbuffer, flags, l, t, s | 1, s | 1, SR_PIXEL_WHITE); break;
+            case 2: sr_fill_circle(backbuffer, flags, l, t, s & ~1, s & ~1, SR_PIXEL_RED); break;
+            case 3:
+                // Concentric outlines, every size from 1 pixel across to s.
+                for (int32_t d = 1; d <= s; d += 1 + d / 4)
+                {
+                    sr_draw_circle(backbuffer, flags, (int16_t)(l + (s - d) / 2), (int16_t)(t + (s - d) / 2), (int16_t)d, (int16_t)d, SR_PIXEL_GREEN);
+                }
+                break;
+            case 4: sr_fill_circle(backbuffer, flags, l, t + s / 4, s, s / 2 + 1, SR_PIXEL_CYAN); break;
+            case 5:
+                sr_draw_circle(backbuffer, flags, l + s / 4, t, s / 2, s, SR_PIXEL_MAGENTA);
+                sr_draw_circle(backbuffer, flags, l, t + s / 2 - 3, s, 7, SR_PIXEL_WHITE);
+                break;
+            case 6: sr_fill_rect_rounded(backbuffer, flags, l, t + s / 6, s, s * 2 / 3, 10, SR_PIXEL_BLUE); break;
+            case 7:
+                sr_draw_rect_rounded(backbuffer, flags, l, t, s, s, 12, SR_PIXEL_YELLOW);
+                sr_draw_rect_rounded(backbuffer, flags, l + 6, t + 6, s - 12, s - 12, 3, SR_PIXEL_WHITE);
+                sr_fill_rect_rounded(backbuffer, flags, l + 12, t + 12, s - 24, s - 24, 1, SR_PIXEL_RED);
+                break;
+            case 8: sr_fill_arc(backbuffer, flags, cx, cy, s / 2, a, a + 110 * deg, SR_PIXEL_GREEN); break;
+            case 9: sr_fill_arc(backbuffer, flags, cx, cy, s / 2, a, a + 250 * deg, SR_PIXEL_YELLOW); break;
+            case 10:
+                sr_draw_arc(backbuffer, flags, cx, cy, s / 2, a, a + 200 * deg, SR_PIXEL_WHITE);
+                sr_draw_arc(backbuffer, flags, cx, cy, s / 4, a + 90 * deg, a + 120 * deg, SR_PIXEL_CYAN);
+                break;
+            default:
+                sr_draw_arc_closed(backbuffer, flags, cx, cy, s / 2, a, a + 75 * deg, SR_PIXEL_WHITE);
+                sr_fill_arc(backbuffer, flags, cx, cy, s / 4, a + 180 * deg, a + 180 * deg, SR_PIXEL_MAGENTA);
+                break;
+        }
+    }
+}
+
 void test_tris(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy)
 {
     sr_fixed_t w = SR_INT32_TO_FIXED(backbuffer->width);

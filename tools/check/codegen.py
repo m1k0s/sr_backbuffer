@@ -62,7 +62,7 @@ for path in (build, objdump):
 # and sr_backbuffer.h's fills, lines, blits and edge walks that the perf suite times. A static
 # function GCC stops emitting on its own (it inlines every call) shows as gone.
 CHECKED = re.compile(r'sr_3d_interpolate_scanline_\w+|sr_interpolate_scanline_\w+|'
-                     r'sr_(clear|fill_rect|fill_rect_rounded|fill_rect_multi_color|fill_circle|'
+                     r'sr_(clear|fill_rect|fill_rect_rounded|fill_rect_multi_color|fill_circle|fill_circle_aliased|aa_rounded_rect|aa_span|'
                      r'draw_line_horizontal_noclip|draw_line_vertical_noclip|draw_line_noclip|'
                      r'draw_line_steps|draw_aa_line_clip|blit_pixmap|blit_bitmap_lsb|blit_bitmap_msb|'
                      r'text_draw_run|edge_table_scan|interpolate_dda_pair|attribute_plane_row|bilinear_run_565)')
