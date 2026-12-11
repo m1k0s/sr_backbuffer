@@ -32,6 +32,9 @@
 # goes to stderr, with what the read missed: nothing from the board, no line matching --from or
 # --grep, or a last line with no newline (which --grep never sees). PlatformIO's output shows only
 # when a build or upload fails (its last 40 lines), or all of it as it comes with -v.
+# Two failures that need a hand on the board say so and stop, without retrying: an upload that
+# can't reach the board's download mode, and a flash followed by nothing for the whole read when
+# --until, --from, --grep or --snap expected lines.
 #
 # --snap FILE asks the board for a frame ("snap" on its serial port, every few seconds until it
 # begins one; see snapshot in main_esp32.cpp) and writes it to FILE as a PNG, ending the read
@@ -285,15 +288,28 @@ def flash(flags, app=None, tree=repo):
     if app:
         env['SR_APP'] = app
     command = [pio, 'run', '-e', args.env, '-t', 'upload']
-    if args.verbose:
-        # PlatformIO's output as it comes, on stderr: stdout is the board's alone.
-        done = subprocess.run(command, cwd=tree, env=env, stdout=sys.stderr)
-    else:
-        done = subprocess.run(command, cwd=tree, env=env, capture_output=True, text=True)
-        if done.returncode != 0:
-            print('\n'.join((done.stdout + done.stderr).splitlines()[-40:]), file=sys.stderr)
-    if done.returncode != 0:
+    # PlatformIO's output, kept to look for esptool's errors; with -v, also printed as it comes on
+    # stderr, as stdout is the board's alone.
+    done = subprocess.Popen(command, cwd=tree, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            text=True, errors='replace')
+    output = []
+    for line in done.stdout:
+        output.append(line)
+        if args.verbose:
+            sys.stderr.write(line)
+            sys.stderr.flush()
+    if done.wait() != 0:
+        if not args.verbose:
+            print(''.join(output[-40:]), end='', file=sys.stderr)
+        if any(no_download_mode.search(line) for line in output):
+            progress(f'{args.env} did not enter download mode: hold BOOT, press and release RST, release BOOT, '
+                     'then run again; or see whether its USB port is the one platformio_local.ini names '
+                     '(tools/boards.py)')
         sys.exit(f'board.py: the build or upload failed for {args.env}')
+
+
+# esptool's errors when the board doesn't answer its bootloader's handshake.
+no_download_mode = re.compile(r'No serial data received|Failed to connect')
 
 
 snap_line = re.compile(r'@@snap (begin (\d+) (\d+) (\w+)|end (\d+) ([0-9a-f]{8}))$')
@@ -448,6 +464,10 @@ def report_missed(lines):
     # Why the output may be empty: a wrong filter, a line without a newline, a quiet board.
     if missed['bytes'] == 0:
         progress(f'nothing came from the board in {seconds:.0f} s')
+        # Only when the run expected lines: a build without a REPORT_ flag may print nothing.
+        if not args.read and (args.until or args.start or args.grep or args.snap):
+            progress(f'press RST on {args.env}: a board left in download mode after a flash doesn\'t run the new '
+                     'build; if it still sends nothing, read longer (--read --seconds 60) to see a panic at boot')
         return
     if not missed['started']:
         progress(f'no line matched --from {args.start}')
