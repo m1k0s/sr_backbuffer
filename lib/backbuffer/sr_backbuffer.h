@@ -4680,10 +4680,17 @@ static SR_ALWAYS_INLINE sr_pixel_t sr_blend_coverage(uint32_t color, sr_pixel_t 
     const uint32_t g = ((((color & SR_COVERAGE_MASK_G) - p_g) * coverage >> SR_COVERAGE_BITS) + p_g) & SR_COVERAGE_MASK_G;
     return (sr_pixel_t)(rb | g);
 #else
-    const uint32_t p = (uint32_t)SR_PIXEL_FIX_BYTE_ORDER(pixel);
-    const uint32_t bg = (p | (p << 16)) & SR_COVERAGE_MASK;
+    const uint32_t bg = sr_coverage_spread(pixel);
     const uint32_t c = (((color - bg) * coverage >> SR_COVERAGE_BITS) + bg) & SR_COVERAGE_MASK;
-    return SR_PIXEL_FIX_BYTE_ORDER((sr_pixel_t)(c | (c >> 16)));
+#if defined(SR_PIXEL_RGB565_SWAPPED)
+    // The fold and the byte swap in one, undoing sr_coverage_spread's rotate: rotated right a
+    // byte, the masked channels land where the swapped pixel's are, green's split across its
+    // halves, which the fold joins (checked for every pixel).
+    const uint32_t r = sr_rotate_right(c, 8);
+    return (sr_pixel_t)(r | (r >> 16));
+#else
+    return (sr_pixel_t)(c | (c >> 16));
+#endif
 #endif
 }
 
