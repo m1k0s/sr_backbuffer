@@ -8,6 +8,8 @@
 #   CC, FLAGS       the compiler and the flags it compiles and links with
 #   SHARED          the include paths and warnings (platforms/desktop/build_flags.txt)
 #   CONFIGURATIONS  the configurations' names, and DEFINES_<name> each one's defines
+#   EXAMPLES        the examples (apps/<example>) to build with examples.c, each into
+#                   $(BUILD)/examples/<example>/<example>, with EXAMPLE_DEFINES; none if unset
 #
 # An object depends on the headers it includes (-MMD) and on its configuration's flags: a
 # file holding them, rewritten only when they change. GNU Make 3.81 (macOS's) and later.
@@ -41,6 +43,42 @@ $(BUILD)/$(1)/flags: FORCE
 -include $(wildcard $(BUILD)/$(1)/*.d)
 endef
 $(foreach name,$(CONFIGURATIONS),$(eval $(call configuration,$(name))))
+
+# The examples: each one's sources (apps/<example>/*.c), linked with examples.c and the
+# platform files, which are compiled once for them all.
+EXAMPLE_PLATFORM := $(HERE)/examples.c $(REPO)/platforms/posix/platform_posix.c \
+    $(REPO)/platforms/desktop/platform_desktop.c $(REPO)/platforms/desktop/platform_files.c
+EXAMPLE_COMMON := $(addprefix $(BUILD)/examples/common/,$(notdir $(EXAMPLE_PLATFORM:.c=.o)))
+EXAMPLE_COMPILE = $(CC) -std=gnu99 -c $(FLAGS) -pthread $(SHARED) $(EXAMPLE_DEFINES) -MMD -MP
+
+all: $(foreach example,$(EXAMPLES),$(BUILD)/examples/$(example)/$(example))
+
+$(BUILD)/examples/common/%.o: $(HERE)/%.c $(BUILD)/examples/flags
+	$(EXAMPLE_COMPILE) -o $@ $<
+$(BUILD)/examples/common/%.o: $(REPO)/platforms/posix/%.c $(BUILD)/examples/flags
+	$(EXAMPLE_COMPILE) -o $@ $<
+$(BUILD)/examples/common/%.o: $(REPO)/platforms/desktop/%.c $(BUILD)/examples/flags
+	$(EXAMPLE_COMPILE) -o $@ $<
+
+$(BUILD)/examples/flags: FORCE
+	@mkdir -p $(@D)/common
+	@echo '$(CC) $(FLAGS) $(SHARED) $(EXAMPLE_DEFINES) $(ROOT)' | cmp -s - $@ || echo '$(CC) $(FLAGS) $(SHARED) $(EXAMPLE_DEFINES) $(ROOT)' > $@
+
+# The rules of example $(1).
+define example
+$(BUILD)/examples/$(1)/$(1): $(patsubst $(ROOT)/apps/$(1)/%.c,$(BUILD)/examples/$(1)/%.o,$(wildcard $(ROOT)/apps/$(1)/*.c)) $(EXAMPLE_COMMON)
+	$$(CC) $$(FLAGS) -pthread -o $$@ $$^ -lm
+
+$(BUILD)/examples/$(1)/%.o: $(ROOT)/apps/$(1)/%.c $(BUILD)/examples/flags
+	@mkdir -p $$(@D)
+	$$(EXAMPLE_COMPILE) -I$(ROOT)/apps/$(1) -o $$@ $$<
+
+-include $(wildcard $(BUILD)/examples/$(1)/*.d)
+endef
+$(foreach name,$(EXAMPLES),$(eval $(call example,$(name))))
+ifneq ($(EXAMPLES),)
+-include $(wildcard $(BUILD)/examples/common/*.d)
+endif
 
 .PHONY: all FORCE
 FORCE:

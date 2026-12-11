@@ -10,7 +10,7 @@ and use those hashes:
 
 | Script | What it does |
 |---|---|
-| `regression.sh` | Checks that every scene draws exactly what it did (macOS, Linux). |
+| `regression.sh` | Checks that every scene, and every example (`examples.c`), draws exactly what it did (macOS, Linux). |
 | `regression.bat` | The same check on Windows, with clang-cl or cl. |
 | `coverage.sh` | Measures how much of `sr_backbuffer.h` and `sr_3d.h` the frames, and the perf suite, run. |
 | `codegen.py` | Checks the ESP32 build's pixel loops against `codegen.txt` (any platform, after `pio run`). |
@@ -133,6 +133,26 @@ tools/check/regression.sh --update
 
 adds its hashes. `coverage.sh` then shows what of the library it reaches that nothing did
 before.
+
+## The examples
+
+`examples.c` is a platform without a window for the examples in `apps/` that `examples.txt`
+names. Each is built with it into an executable of its own, in the `esp32` configuration's
+defines, and run for 6 seconds of its clock: the clock starts at 0 and moves on a 60th of a
+second a frame, and the same keys are pressed in every run (space each second, then the
+arrows), so that the games start and play. Its frames are hashed, a line per example and
+second in `golden/examples.txt`. `regression.sh` and `regression.bat` check them by default,
+and take `examples` as a name beside the configurations:
+
+```bash
+tools/check/regression.sh examples
+tools/check/regression.sh --compare examples
+```
+
+`--compare` shows the first changed frame of each changed second, 3 an example at most. A new
+example that should be checked goes into `examples.txt`, then `--update examples` adds its
+hashes. Left out are the apps whose frames depend on the machine (`hello_platform`) or on a
+board (`power_test`).
 
 ## Coverage
 

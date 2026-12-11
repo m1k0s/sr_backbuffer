@@ -40,8 +40,8 @@ same shared code behind a thin platform layer:
   (`platform_desktop.h`): a new desktop starts from it; logic two desktops share goes in it.
 - `platformio.ini`: every ESP32 env (`platforms/esp32/AGENTS.md`).
 - `docs/`: the README's images.
-- `tools/check/`: `check.c` hashes every scene's frames and the Nuklear demo's;
-  `regression.sh` (`.bat` on Windows) compares them with `golden/` in each of
+- `tools/check/`: `check.c` hashes every scene's frames and the Nuklear demo's, `examples.c`
+  the examples'; `regression.sh` (`.bat` on Windows) compares them with `golden/` in each of
   `configurations.txt`; `coverage.sh` measures what they and the perf suite
   run; `codegen.py` checks the ESP32 build's pixel loops against `codegen.txt`.
 - `tools/board.py`: builds, flashes and reads a board.

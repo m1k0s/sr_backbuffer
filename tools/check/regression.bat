@@ -2,7 +2,10 @@
 rem Checks that the scenes draw what they did, on Windows, as tools/check/regression.sh does
 rem elsewhere: builds the check driver (check.c) in each configuration (configurations.txt;
 rem all of them by default) and compares its hashes with golden\<configuration>.txt; profile
-rem must hash as esp32 does. It only checks: regression.sh --update writes the golden files.
+rem must hash as esp32 does. The name examples stands for the examples in apps\ (examples.txt),
+rem each built with examples.c in the esp32 configuration's defines, their hashes compared with
+rem golden\examples.txt; checked by default too. It only checks: regression.sh --update writes
+rem the golden files.
 rem   tools\check\regression.bat [configuration ...]
 rem CC picks the compiler, clang-cl (the default) or cl, set up as build.bat does
 rem (platforms\windows\compiler.bat). The builds go to %BUILD_DIR%\check if BUILD_DIR is set (a
@@ -23,7 +26,7 @@ call "%repo%\platforms\windows\compiler.bat" || exit /b 1
 set "configurations=%*"
 if not defined configurations (
     for /f "usebackq eol=# tokens=1" %%a in ("%here%\configurations.txt") do set "configurations=!configurations! %%a"
-    set "configurations=!configurations:~1!"
+    set "configurations=!configurations:~1! examples"
 )
 
 rem Asserts on (no NDEBUG), and no fused multiply-adds, which would change the hashes: cl
@@ -34,6 +37,7 @@ if /i "%CC%"=="clang-cl" set "fp=/clang:-ffp-contract=off"
 set "count=0"
 for %%c in (!configurations!) do (
     set "known="
+    if "%%c"=="examples" set "known=1"
     for /f "usebackq eol=# tokens=1" %%a in ("%here%\configurations.txt") do if "%%a"=="%%c" set "known=1"
     if not defined known (
         echo regression.bat: unknown configuration: %%c 1>&2
@@ -78,7 +82,7 @@ for %%c in (!configurations!) do (
         ) else (
             powershell -NoProfile -Command "$d = Compare-Object (Get-Content '!expected!') (Get-Content '!out!\hashes.txt') | Where-Object SideIndicator -eq '=>' | ForEach-Object { '  ' + (($_.InputObject -split ' ')[0..1] -join ' ') }; if ($d) { $d; exit 1 }" >"!out!\changes.txt"
             if errorlevel 1 (
-                echo %%c: changed ^(setting, scene^):
+                if "%%c"=="examples" (echo examples: changed ^(example, second^):) else (echo %%c: changed ^(setting, scene^):)
                 type "!out!\changes.txt"
                 set "failed=1"
             ) else (
@@ -104,8 +108,10 @@ rem script that started it, and writes ok, build or run to its status.txt.
 set "c=%~2"
 set "out=!build!\!c!"
 set "defines="
-for /f "usebackq eol=# tokens=1,*" %%a in ("%here%\configurations.txt") do if "%%a"=="!c!" set "defines=%%b"
-call :build_and_run >"!out!\build.log" 2>&1
+set "named=!c!"
+if "!c!"=="examples" set "named=esp32"
+for /f "usebackq eol=# tokens=1,*" %%a in ("%here%\configurations.txt") do if "%%a"=="!named!" set "defines=%%b"
+if "!c!"=="examples" (call :build_and_run_examples >"!out!\build.log" 2>&1) else (call :build_and_run >"!out!\build.log" 2>&1)
 set "result=!errorlevel!"
 set "status=ok"
 if "!result!"=="1" set "status=build"
@@ -125,4 +131,24 @@ for %%s in ("!repo!\lib\nuklear\nuklear_backbuffer.c" "!repo!\external\Nuklear-4
 %CC% /c /std:c11 !common! /Fo"!out!\\" !sources! || exit /b 1
 %CC% /nologo /Fe"!out!\check.exe" "!out!\*.obj" || exit /b 1
 "!out!\check.exe" --hashes >"!out!\hashes.txt" || exit /b 2
+exit /b 0
+
+rem The examples: examples.c and the platform files once, then each example with them, run from
+rem the repository, where they find their resources.
+:build_and_run_examples
+set "common=/nologo /utf-8 /O2 /MT !fp! !warnings! /D_CRT_SECURE_NO_WARNINGS !shared! !defines!"
+if not exist "!out!\common" mkdir "!out!\common"
+del /q "!out!\common\*.obj" 2>nul
+%CC% /c /std:c11 !common! /Fo"!out!\common\\" "!here!\examples.c" "!repo!\platforms\windows\src\platform_windows.c" "!repo!\platforms\desktop\platform_desktop.c" "!repo!\platforms\desktop\platform_files.c" || exit /b 1
+del /q "!out!\hashes.txt" 2>nul
+cd /d "!repo!"
+for /f "usebackq eol=# tokens=1" %%e in ("!here!\examples.txt") do (
+    if not exist "!out!\%%e" mkdir "!out!\%%e"
+    del /q "!out!\%%e\*.obj" 2>nul
+    set "sources="
+    for %%s in ("!repo!\apps\%%e\*.c") do set "sources=!sources! "%%~s""
+    %CC% /c /std:c11 !common! /I"!repo!\apps\%%e" /Fo"!out!\%%e\\" !sources! || exit /b 1
+    %CC% /nologo /Fe"!out!\%%e\%%e.exe" "!out!\%%e\*.obj" "!out!\common\*.obj" || exit /b 1
+    "!out!\%%e\%%e.exe" --hashes >>"!out!\hashes.txt" || exit /b 2
+)
 exit /b 0
