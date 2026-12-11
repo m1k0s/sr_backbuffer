@@ -1505,10 +1505,11 @@ void sr_draw_arc(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t cx, int16_
 void sr_draw_arc_closed(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t cx, int16_t cy, int16_t radius, sr_fixed_t a_min, sr_fixed_t a_max, sr_pixel_t color);
 
 /**
- *  Fills a sector of a circle, with the angles of sr_draw_arc(). With SR_DRAW_ANTIALIAS it is the
- *  part of sr_fill_circle()'s circle, 2 * radius + 1 pixels across, between the angles: its sides
- *  run from the centre of the centre pixel, and every pixel an edge crosses is blended. A radius
- *  over 16383 is filled as a polygon, aliased.
+ *  Fills a sector of a circle, with the angles of sr_draw_arc(): the part of sr_fill_circle()'s
+ *  circle, 2 * radius + 1 pixels across, between the angles, with its sides from the centre of
+ *  the centre pixel. Equal angles fill the whole circle. Without SR_DRAW_ANTIALIAS, sectors that
+ *  share an angle fill each pixel once; with it, every pixel an edge crosses is blended. A
+ *  radius over 16383 is filled as a polygon, aliased.
  *  @param backbuffer   the backbuffer.
  *  @param flags        the clip mask (SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect())
  *                      with any draw flags (SR_DRAW_ANTIALIAS).
@@ -5661,6 +5662,150 @@ static inline void sr_fill_mirrored_rows(const sr_mirrored_rows_t* rows, int32_t
     if (dy != rows->skip_bottom) { rows->draw_line_horizontal(rows->backbuffer, rows->checked, x0, rows->y1 + dy, x1, rows->color); }
 }
 
+// The sides of an aliased sector: each a half-plane through the centre pixel's centre, as
+// sr_aa_wedge_t's. On a row dy from the centre, side i's edge is at slope[i] * dy (16 fraction
+// bits) from the centre column: inside are the columns at or right of it where right[i] is set,
+// left of it otherwise. A horizontal side has slope 0 and puts the rows at or below the centre
+// inside when below[i] is set, above it otherwise. Sectors sharing a side compute the same
+// slope with right flipped, so each pixel on the line goes to exactly one of them. Rows outside
+// first_row to last_row, the sector's box within the scissor, are skipped.
+typedef struct
+{
+    int32_t slope[2];
+    bool horizontal[2];
+    bool right[2];
+    bool below[2];
+    bool either;    // the sector is wider than half a turn: inside either half-plane
+    int32_t cx;
+    int32_t first_row;
+    int32_t last_row;
+} sr_arc_sides_t;
+
+// A column beyond any row's span, for a side that takes or leaves a whole row.
+#define SR_ARC_SIDE_FAR (1 << 20)
+// The fraction bits of sr_arc_sides_t's slopes.
+#define SR_ARC_SLOPE_SHIFT 16
+
+// The first column inside side i on the row dy from the centre, or for a side that keeps the
+// left, the first column past it.
+static SR_ALWAYS_INLINE int32_t sr_arc_side_edge(const sr_arc_sides_t* sides, uint32_t i, int32_t dy)
+{
+    if (sides->horizontal[i])
+    {
+        // A whole row in, or out, as a right-keeping edge far left or far right.
+        const bool in = sides->below[i] ? dy >= 0 : dy < 0;
+        return in == sides->right[i] ? -SR_ARC_SIDE_FAR : SR_ARC_SIDE_FAR;
+    }
+    const int64_t t = (int64_t)sides->slope[i] * dy;
+    // Rounded up: a right-keeping side takes the column on its line, a left-keeping one leaves it.
+    return sides->cx + (int32_t)((t + (1 << SR_ARC_SLOPE_SHIFT) - 1) >> SR_ARC_SLOPE_SHIFT);
+}
+
+// One row of a sector: the circle's span x0 to x1 on row y, dy from the centre, clipped by the
+// sides.
+static void sr_fill_arc_row(const sr_mirrored_rows_t* rows, const sr_arc_sides_t* sides, int32_t x0, int32_t x1, int32_t y, int32_t dy)
+{
+    const int32_t e0 = sr_arc_side_edge(sides, 0, dy);
+    const int32_t e1 = sr_arc_side_edge(sides, 1, dy);
+    // lo and hi bound what the sides keep in, or with either, what they both leave out.
+    int32_t lo = -SR_ARC_SIDE_FAR;
+    int32_t hi = SR_ARC_SIDE_FAR;
+    if (sides->right[0] != sides->either) { lo = e0; } else { hi = e0 - 1; }
+    if (sides->right[1] != sides->either)
+    {
+        if (e1 > lo) { lo = e1; }
+    }
+    else if (e1 - 1 < hi) { hi = e1 - 1; }
+
+    if (!sides->either)
+    {
+        if (lo < x0) { lo = x0; }
+        if (hi > x1) { hi = x1; }
+        if (lo <= hi) { rows->draw_line_horizontal(rows->backbuffer, rows->checked, lo, y, hi, rows->color); }
+        return;
+    }
+    if (lo > hi)
+    {
+        rows->draw_line_horizontal(rows->backbuffer, rows->checked, x0, y, x1, rows->color);
+        return;
+    }
+    if (lo > x0) { rows->draw_line_horizontal(rows->backbuffer, rows->checked, x0, y, lo - 1 < x1 ? lo - 1 : x1, rows->color); }
+    if (hi < x1) { rows->draw_line_horizontal(rows->backbuffer, rows->checked, hi + 1 > x0 ? hi + 1 : x0, y, x1, rows->color); }
+}
+
+// sr_fill_mirrored_rows, clipped by a sector's sides when there are any.
+static SR_ALWAYS_INLINE void sr_fill_mirrored_rows_arc(const sr_mirrored_rows_t* rows, const sr_arc_sides_t* sides, int32_t dx, int32_t dy)
+{
+    if (sides == NULL)
+    {
+        sr_fill_mirrored_rows(rows, dx, dy);
+        return;
+    }
+    int32_t x0 = rows->x0 - dx;
+    int32_t x1 = rows->x1 + dx;
+    if (x0 > x1) { int32_t tmp = x1; x1 = x0; x0 = tmp; }
+    const int32_t top = rows->y0 - dy;
+    const int32_t bottom = rows->y1 + dy;
+    if (dy != rows->skip_top && top >= sides->first_row && top <= sides->last_row) { sr_fill_arc_row(rows, sides, x0, x1, top, -dy); }
+    if (dy != rows->skip_bottom && bottom >= sides->first_row && bottom <= sides->last_row) { sr_fill_arc_row(rows, sides, x0, x1, bottom, dy); }
+}
+
+// The rows of an ellipse a and b from its centres to its edge, by the midpoint walk, each
+// clipped by a sector's sides when there are any.
+static SR_ALWAYS_INLINE void sr_fill_ellipse_rows(const sr_mirrored_rows_t* rows, int32_t a, int32_t b, const sr_arc_sides_t* sides)
+{
+    int32_t a2 = a * a;
+    int32_t b2 = b * b;
+    int32_t four_a2 = 4 * a2;
+    int32_t four_b2 = 4 * b2;
+
+    // First region: step x from the top/bottom of the ellipse, round to where its slope is -1.
+    int32_t s = 2 * b2 + a2 * (1 - 2 * b);
+    int32_t y_last = b;
+    int32_t x_1;
+    {
+        int32_t x, y;
+        for (x = 0, x_1 = x - 1, y = b; b2 * x <= a2 * y; ++x, ++x_1)
+        {
+            if (y < y_last)
+            {
+                // In this part of the circle (both upper & lower octants) it is
+                // very likely to have multiple steps in x before advancing y.
+                // Only draw the segment when y changes. Note x increments in
+                // every iteration so it is sufficient to just use x-1.
+                sr_fill_mirrored_rows_arc(rows, sides, x_1, y_last);
+                y_last = y;
+            }
+            if (s >= 0) { s += four_a2 * (1 - y); --y; }
+            s += b2 * (4 * x + 6);
+        }
+    }
+
+    // Second region: step y from the left/right of the ellipse, round to the same point.
+    s = 2 * a2 + b2 * (1 - 2 * a);
+    int32_t x_r2 = a;
+    int32_t y_r2 = 0;
+    for (; a2 * y_r2 <= b2 * x_r2; ++y_r2)
+    {
+        sr_fill_mirrored_rows_arc(rows, sides, x_r2, y_r2);
+        if (s >= 0) { s += four_b2 * (1 - x_r2); --x_r2; }
+        s += a2 * (4 * y_r2 + 6);
+    }
+
+    // The row the first region finished on, whether or not y advanced on the way out,
+    // unless the second region reached it (which it does with a span at least as wide).
+    if (y_last >= y_r2) { sr_fill_mirrored_rows_arc(rows, sides, x_1, y_last); }
+
+    // On a very narrow ellipse the second region runs out (it reaches the centre column)
+    // before it gets to the rows the first one drew, which would leave rows unfilled.
+    // Carry it on straight up/down until they meet. Keep this in step with sr_draw_circle.
+    if (x_r2 < 0) { x_r2 = 0; }
+    for (; y_r2 < y_last; ++y_r2)
+    {
+        sr_fill_mirrored_rows_arc(rows, sides, x_r2, y_r2);
+    }
+}
+
 // sr_fill_circle without SR_DRAW_ANTIALIAS, or recording, out of line so that the check for it
 // costs its loops no registers (codegen.py).
 static SR_NOINLINE void sr_fill_circle_aliased(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x, int16_t y, int16_t w, int16_t h, sr_pixel_t color)
@@ -5708,57 +5853,8 @@ static SR_NOINLINE void sr_fill_circle_aliased(sr_backbuffer_t* backbuffer, uint
     // right or bottom half's is the one left of or above the other's.
     sr_mirrored_rows_t rows;
     sr_mirrored_rows_init(&rows, backbuffer, draw_line_horizontal, flags, x0 + a, y0 + b, x1 - a, y1 - b, color);
+    sr_fill_ellipse_rows(&rows, a, b, NULL);
 
-    int32_t a2 = a * a;
-    int32_t b2 = b * b;
-    int32_t four_a2 = 4 * a2;
-    int32_t four_b2 = 4 * b2;
-
-    // First region: step x from the top/bottom of the ellipse, round to where its slope is -1.
-    int32_t s = 2 * b2 + a2 * (1 - 2 * b);
-    int32_t y_last = b;
-    int32_t x_1;
-    {
-        int32_t x, y;
-        for (x = 0, x_1 = x - 1, y = b; b2 * x <= a2 * y; ++x, ++x_1)
-        {
-            if (y < y_last)
-            {
-                // In this part of the circle (both upper & lower octants) it is
-                // very likely to have multiple steps in x before advancing y.
-                // Only draw the segment when y changes. Note x increments in
-                // every iteration so it is sufficient to just use x-1.
-                sr_fill_mirrored_rows(&rows, x_1, y_last);
-                y_last = y;
-            }
-            if (s >= 0) { s += four_a2 * (1 - y); --y; }
-            s += b2 * (4 * x + 6);
-        }
-    }
-
-    // Second region: step y from the left/right of the ellipse, round to the same point.
-    s = 2 * a2 + b2 * (1 - 2 * a);
-    int32_t x_r2 = a;
-    int32_t y_r2 = 0;
-    for (; a2 * y_r2 <= b2 * x_r2; ++y_r2)
-    {
-        sr_fill_mirrored_rows(&rows, x_r2, y_r2);
-        if (s >= 0) { s += four_b2 * (1 - x_r2); --x_r2; }
-        s += a2 * (4 * y_r2 + 6);
-    }
-
-    // The row the first region finished on, whether or not y advanced on the way out,
-    // unless the second region reached it (which it does with a span at least as wide).
-    if (y_last >= y_r2) { sr_fill_mirrored_rows(&rows, x_1, y_last); }
-
-    // On a very narrow ellipse the second region runs out (it reaches the centre column)
-    // before it gets to the rows the first one drew, which would leave rows unfilled.
-    // Carry it on straight up/down until they meet. Keep this in step with sr_draw_circle.
-    if (x_r2 < 0) { x_r2 = 0; }
-    for (; y_r2 < y_last; ++y_r2)
-    {
-        sr_fill_mirrored_rows(&rows, x_r2, y_r2);
-    }
     // Here rather than first, where it cost the loops above registers (codegen.py). Smaller
     // circles add it in sr_fill_rect, and rejected ones draw nothing.
     sr_backbuffer_drawing(backbuffer);
@@ -5778,6 +5874,95 @@ void sr_fill_circle(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x, int1
 #endif
 
     sr_fill_circle_aliased(backbuffer, flags, x, y, w, h, color);
+}
+
+// sr_fill_arc without SR_DRAW_ANTIALIAS: the rows of sr_fill_circle's circle 2 * radius + 1
+// across, clipped by the sector's sides, so that a whole turn is that circle.
+static SR_NOINLINE void sr_fill_arc_aliased(sr_backbuffer_t* backbuffer, uint16_t flags, int32_t cx, int32_t cy, int32_t radius, sr_fixed_t a_min, sr_fixed_t a_max, sr_pixel_t color)
+{
+    // The walk's 4 * radius^2 must fit in int32_t.
+    assert(radius > 0 && radius <= INT16_MAX / 2);
+
+    a_min %= SR_FIXED_360; if (a_min < 0) { a_min += SR_FIXED_360; }
+    a_max %= SR_FIXED_360; if (a_max < 0) { a_max += SR_FIXED_360; }
+    sr_fixed_t sweep = a_max - a_min;
+    if (sweep < 0) { sweep += SR_FIXED_360; }
+
+    const int32_t size = 2 * radius + 1;
+    if (sweep == 0)
+    {
+        sr_fill_circle_aliased(backbuffer, flags, (int16_t)(cx - radius), (int16_t)(cy - radius), (int16_t)size, (int16_t)size, color);
+        return;
+    }
+
+    sr_fixed_t sin_min, cos_min, sin_max, cos_max;
+    sr_maths_trig(a_min, &sin_min, &cos_min);
+    sr_maths_trig(a_max, &sin_max, &cos_max);
+
+    // The sector's box, from the centre: its ends, a pixel either side for the rounding of the
+    // circle and the sides, and the circle's edge where the sweep passes an axis.
+    const int32_t end_x[2] = { SR_FIXED_TO_INT32(radius * cos_min), SR_FIXED_TO_INT32(radius * cos_max) };
+    const int32_t end_y[2] = { SR_FIXED_TO_INT32(radius * sin_min), SR_FIXED_TO_INT32(radius * sin_max) };
+    int32_t left = 0, top = 0, right = 0, bottom = 0;
+    for (uint32_t i = 0; i < 2; ++i)
+    {
+        if (end_x[i] - 1 < left) { left = end_x[i] - 1; }
+        if (end_x[i] + 2 > right) { right = end_x[i] + 2; }
+        if (end_y[i] - 1 < top) { top = end_y[i] - 1; }
+        if (end_y[i] + 2 > bottom) { bottom = end_y[i] + 2; }
+    }
+    // An axis at angle a is in the sweep when a is less than sweep past a_min.
+    sr_fixed_t to_axis = -a_min;
+    if (to_axis < 0) { to_axis += SR_FIXED_360; }
+    if (to_axis < sweep) { right = radius; }
+    to_axis = SR_FIXED_360 / 4 - a_min;
+    if (to_axis < 0) { to_axis += SR_FIXED_360; }
+    if (to_axis < sweep) { bottom = radius; }
+    to_axis = SR_FIXED_360 / 2 - a_min;
+    if (to_axis < 0) { to_axis += SR_FIXED_360; }
+    if (to_axis < sweep) { left = -radius; }
+    to_axis = SR_FIXED_360 * 3 / 4 - a_min;
+    if (to_axis < 0) { to_axis += SR_FIXED_360; }
+    if (to_axis < sweep) { top = -radius; }
+    if (left < -radius) { left = -radius; }
+    if (top < -radius) { top = -radius; }
+    if (right > radius) { right = radius; }
+    if (bottom > radius) { bottom = radius; }
+
+    uint32_t clip = sr_scissor_test_rect(backbuffer, &flags, cx + left, cy + top, cx + right, cy + bottom);
+    if (clip == SR_CLIP_REJECTED) { return; }
+
+    // The half-planes of sr_aa_arc's wedge: a x + b y >= 0 from the centre, inside clockwise from
+    // the start and anticlockwise from the end, as y points down.
+    const sr_fixed_t a[2] = { -sin_min, sin_max };
+    const sr_fixed_t b[2] = { cos_min, -cos_max };
+    // A slope steeper than this puts the edge past the circle on every row but the centre's.
+    const int32_t slope_limit = (radius + 1) * (1 << SR_ARC_SLOPE_SHIFT);
+    sr_arc_sides_t sides;
+    for (uint32_t i = 0; i < 2; ++i)
+    {
+        sides.horizontal[i] = a[i] == 0;
+        sides.right[i] = a[i] >= 0;
+        sides.below[i] = b[i] > 0;
+        int32_t slope = 0;
+        if (a[i] != 0)
+        {
+            // |b| is at most 1, so the scaled numerator fits; (-n) / (-d) is n / d, so a sector
+            // sharing this side gets the same slope.
+            slope = -b[i] * (1 << SR_ARC_SLOPE_SHIFT) / a[i];
+            if (slope > slope_limit) { slope = slope_limit; }
+            if (slope < -slope_limit) { slope = -slope_limit; }
+        }
+        sides.slope[i] = slope;
+    }
+    sides.either = sweep > SR_FIXED_360 / 2;
+    sides.cx = cx;
+    sides.first_row = cy + top > backbuffer->scissor_y0 ? cy + top : backbuffer->scissor_y0;
+    sides.last_row = cy + bottom < backbuffer->scissor_y1 ? cy + bottom : backbuffer->scissor_y1;
+
+    sr_mirrored_rows_t rows;
+    sr_mirrored_rows_init(&rows, backbuffer, clip != SR_CLIP_CHECKED_NONE ? &sr_draw_line_horizontal_clip : &sr_draw_line_horizontal_noclip, flags, cx, cy, cx, cy, color);
+    sr_fill_ellipse_rows(&rows, radius, radius, &sides);
 }
 
 void sr_draw_rect_rounded(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x, int16_t y, int16_t w, int16_t h, int16_t radius, sr_pixel_t color)
@@ -6309,6 +6494,12 @@ void sr_fill_arc(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t cx, int16_
         return;
     }
 #endif
+
+    if (radius <= INT16_MAX / 2)
+    {
+        sr_fill_arc_aliased(backbuffer, flags, cx, cy, radius, a_min, a_max, color);
+        return;
+    }
 
     int16_t coords[SR_ARC_MAX_POINTS << 1];
     uint32_t count = sr_compute_arc_polygon(coords, cx, cy, radius, a_min, a_max, true);

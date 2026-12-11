@@ -301,6 +301,11 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- `sr_fill_arc()` without `SR_DRAW_ANTIALIAS` fills the rows of `sr_fill_circle()`'s circle,
+  2 * radius + 1 across, between the angles, rather than a polygon of points along the arc: a
+  whole turn is that circle, sectors sharing an angle cover each pixel once, and the edge no
+  longer falls short of the circle between points. On the ESP32 `sr_fill_arc 48 240deg` is 65%
+  faster (368.03 to 130.36 us). A radius over 16383 is still a polygon.
 - One env, `T-Display-S3-AMOLED`, builds for both versions of the LilyGO T-Display-S3-AMOLED
   without touch, replacing `-V1` and `-V2`, which built the same firmware.
 - One env, `Waveshare-S3-Touch-AMOLED`, builds for both revisions of the Waveshare
