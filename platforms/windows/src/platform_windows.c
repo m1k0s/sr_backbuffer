@@ -10,6 +10,10 @@
 // Each worker waits on start, takes job indices from next until none are left, then releases
 // done. The semaphores order the job's fields before the workers read them and the workers'
 // writes before platform_run_parallel returns.
+//
+// Each thread records its stack's bounds where it starts (thread_stack_record): the app's thread
+// in pool_start, which platform_thread_count and platform_run_parallel call first from it, and
+// each worker before pool_start returns. platform_stack reads them from any thread.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -85,6 +89,19 @@ static struct
     volatile LONG next;
 } pool = { .workers = -1 };
 
+// Each thread's stack, [low, high), as platform_stack numbers them: 0 the app's, then the
+// workers'. Each is written once, by its own thread, before pool_start returns.
+static struct
+{
+    ULONG_PTR low;
+    ULONG_PTR high;
+} thread_stacks[POOL_MAX_WORKERS + 1];
+
+static void thread_stack_record(uint32_t thread)
+{
+    GetCurrentThreadStackLimits(&thread_stacks[thread].low, &thread_stacks[thread].high);
+}
+
 static void pool_work(void)
 {
     for (;;)
@@ -98,7 +115,8 @@ static void pool_work(void)
 // Workers run until the process exits: nothing needs them stopped before then.
 static DWORD WINAPI pool_worker(LPVOID data)
 {
-    SR_UNUSED(data);
+    thread_stack_record((uint32_t)(uintptr_t)data);
+    ReleaseSemaphore(pool.done, 1, NULL);
     for (;;)
     {
         WaitForSingleObject(pool.start, INFINITE);
@@ -112,13 +130,17 @@ static void pool_start(void)
     if (pool.workers >= 0) { return; }
     pool.start = CreateSemaphoreW(NULL, 0, POOL_MAX_WORKERS, NULL);
     pool.done = CreateSemaphoreW(NULL, 0, POOL_MAX_WORKERS, NULL);
+    thread_stack_record(0);
     int32_t workers = (int32_t)GetActiveProcessorCount(ALL_PROCESSOR_GROUPS) - 1;
     if (workers > POOL_MAX_WORKERS) { workers = POOL_MAX_WORKERS; }
     for (pool.workers = 0; pool.workers < workers; ++pool.workers)
     {
-        pool.threads[pool.workers] = CreateThread(NULL, 0, &pool_worker, NULL, 0, NULL);
+        void* thread = (void*)(uintptr_t)(pool.workers + 1);
+        pool.threads[pool.workers] = CreateThread(NULL, 0, &pool_worker, thread, 0, NULL);
         if (pool.threads[pool.workers] == NULL) { break; }
     }
+    // Each worker releases done once its stack is recorded.
+    for (int32_t i = 0; i < pool.workers; ++i) { WaitForSingleObject(pool.done, INFINITE); }
 }
 
 uint32_t platform_thread_count(void)
@@ -141,14 +163,32 @@ void platform_run_parallel(sr_job_t job, void* data, uint32_t count)
     for (int32_t i = 0; i < woken; ++i) { WaitForSingleObject(pool.done, INFINITE); }
 }
 
-// No call tells how much of another thread's stack it has used, and stacks here are megabytes.
+// A stack is reserved whole and committed from its top down as the thread reaches each page,
+// through the guard page below what is committed, and never decommitted: the lowest committed
+// page that isn't the guard is the deepest the thread has reached. VirtualQuery walks the
+// reservation from its bottom, a run of pages with the same state at a time.
 bool platform_stack(uint32_t thread, platform_stack_t* stack)
 {
     assert(thread < platform_thread_count());
     assert(stack != NULL);
-    SR_UNUSED(thread);
-    SR_UNUSED(stack);
-    return false;
+    const ULONG_PTR low = thread_stacks[thread].low;
+    const ULONG_PTR high = thread_stacks[thread].high;
+    if (low >= high) { return false; }
+    ULONG_PTR deepest = high;
+    for (ULONG_PTR address = low; address < high;)
+    {
+        MEMORY_BASIC_INFORMATION region;
+        if (VirtualQuery((LPCVOID)address, &region, sizeof(region)) == 0) { return false; }
+        if (region.State == MEM_COMMIT && (region.Protect & PAGE_GUARD) == 0)
+        {
+            deepest = (ULONG_PTR)region.BaseAddress;
+            break;
+        }
+        address = (ULONG_PTR)region.BaseAddress + region.RegionSize;
+    }
+    stack->size = (uint32_t)(high - low);
+    stack->used = (uint32_t)(high - deepest);
+    return true;
 }
 
 // The default allocator's blocks, in bytes, as malloc sizes them (_msize): those not yet freed

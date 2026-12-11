@@ -218,8 +218,8 @@ to the pixels drawn is listed under Changed.
 
 - The desktops report as the ESP32 does, every 2 seconds to the log, with `-DREPORT_FPS=1`
   (`fps:`), `-DREPORT_MEMORY=1` (`memory:`, the app's and the system's, from
-  `platform_memory`) and `-DREPORT_STACK=1` (`stack:`, from `platform_stack`, which no desktop
-  can tell yet, as it says once).
+  `platform_memory`) and `-DREPORT_STACK=1` (`stack:`, from `platform_stack`, which the desktops
+  answer in whole pages: the deepest page each thread's stack has touched).
 
 - Threads for 3D on the backbuffer: `sr_backbuffer_t::run`, set once by the platform (all four
   set it), is what `sr_3d_draw_mesh()`, `sr_3d_prepare_meshes()` and `sr_3d_draw_triangle_list()`
