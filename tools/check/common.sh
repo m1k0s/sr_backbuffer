@@ -4,6 +4,7 @@
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
 all_configurations=$(sed -e '/^#/d' -e '/^$/d' -e 's/ .*//' "$here/configurations.txt" | tr '\n' ' ')
+all_examples=$(sed -e '/^#/d' -e '/^$/d' "$here/examples.txt" | tr '\n' ' ')
 
 # The defines of each configuration (configurations.txt).
 flags_of()
@@ -24,12 +25,17 @@ jobs=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
 # in each configuration, with FLAGS, from the library and scenes (lib/, apps/) in ROOT: the
 # repo's, or another revision's. Compiles what changed since the last build in BUILD, the
 # configurations' files at the same time, through repo's check.mk: --compare sets repo to a
-# revision's tree to build its own driver, which its own makefile knows how to build.
+# revision's tree to build its own driver, which its own makefile knows how to build. With
+# build_examples set (names from examples.txt), it also builds each of those examples with
+# examples.c into BUILD/examples/<example>/<example>, in the esp32 configuration's defines.
 check_build()
 {
     local build=$1 root=$2 cc=$3 cxx=$4 configurations=$5 configuration shared defines
     shift 5
     local variables=("FLAGS=$*")
+    if [ -n "$build_examples" ]; then
+        variables+=("EXAMPLES=$build_examples" "EXAMPLE_DEFINES=$(flags_of esp32)")
+    fi
     shared=$(sed -e '/^#/d' -e '/^$/d' -e "s|^-Ilib/|-I$root/lib/|" -e "s|^-Iapps/|-I$root/apps/|" -e "s|^-I\([^/]\)|-I$repo/\1|" "$repo/platforms/desktop/build_flags.txt" | tr '\n' ' ')
     for configuration in $configurations; do
         defines=$(flags_of "$configuration") || return 1

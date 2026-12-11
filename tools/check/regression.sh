@@ -1,7 +1,10 @@
 #!/bin/bash
 # Checks that the scenes draw what they did: builds the check driver (check.c) in each
 # configuration and compares the hashes of its frames, a line per setting and scene, with
-# golden/<configuration>.txt. profile has no golden file: it must hash as esp32 does.
+# golden/<configuration>.txt. profile has no golden file: it must hash as esp32 does. The name
+# examples stands for the examples in apps/ (examples.txt), each built with examples.c in the
+# esp32 configuration's defines and run for 6 seconds of its clock with keys pressed, its
+# frames hashed a line per example and second against golden/examples.txt.
 #
 #   tools/check/regression.sh [configuration ...]             fails, naming what changed
 #   tools/check/regression.sh --update [configuration ...]    rewrites the golden files
@@ -9,7 +12,7 @@
 #   tools/check/regression.sh --counters [scene ...]          what sr_3d.h counts, per scene
 #   tools/check/regression.sh --sanitize [configuration ...]  the check, under ASan and UBSan
 #
-# All configurations by default (configurations.txt). After an intended change, --update and
+# All configurations and examples by default (configurations.txt). After an intended change, --update and
 # commit the golden files' diff with it. --compare shows what changed against REV, by default
 # the last commit that changed golden/ (whose pixels the golden hashes are): it builds REV's
 # library and scenes (lib/, apps/; with a note, its library alone if its scenes no longer build
@@ -59,7 +62,7 @@ case $1 in
     --compare)
         mode=compare
         shift
-        if [ $# -gt 0 ] && ! flags_of "$1" >/dev/null 2>&1; then
+        if [ $# -gt 0 ] && [ "$1" != examples ] && ! flags_of "$1" >/dev/null 2>&1; then
             rev=$1
             shift
         fi
@@ -78,13 +81,42 @@ case $1 in
         ;;
     -*) sed -n '2,/^set -e/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
 esac
-configurations=${*:-$all_configurations}
-for configuration in $configurations; do
-    flags_of "$configuration" >/dev/null
+# The configurations named, and the examples if examples is among the names.
+configurations=
+examples=
+for name in ${*:-$all_configurations examples}; do
+    if [ "$name" = examples ]; then
+        examples=$all_examples
+    else
+        flags_of "$name" >/dev/null
+        configurations="$configurations $name"
+    fi
 done
+configurations=${configurations# }
+# What the golden files are checked for: the configurations, then examples.
+names="$configurations${examples:+ examples}"
+names=${names# }
 
-echo "building $configurations"
+# run_examples BUILD ROOT MODE OUT: runs each example built in BUILD/examples, from the tree
+# ROOT it was built from, with --MODE (hashes or frames), all at once, and writes what they
+# print to OUT, in examples.txt's order.
+run_examples()
+{
+    local dir=$1 root=$2 mode=$3 out=$4 example pids=()
+    for example in $examples; do
+        (cd "$root" && "$dir/examples/$example/$example" "--$mode") > "$dir/examples/$example/$mode.txt" &
+        pids+=($!)
+    done
+    wait_all "${pids[@]}" || return 1
+    for example in $examples; do
+        cat "$dir/examples/$example/$mode.txt"
+    done > "$out"
+}
+
+echo "building $names"
+build_examples=$examples
 check_build "$build" "$repo" "$cc" "$cxx" "$configurations" $flags
+build_examples=
 
 if [ $mode = compare ]; then
     if ! hash=$(git -C "$repo" rev-parse --short "$rev^{commit}" 2>/dev/null); then
@@ -165,24 +197,60 @@ if [ $mode = compare ]; then
         [ -z "$shown" ] || "$oldbuild/$configuration/check" --dump "$out/old" $shown >/dev/null
         [ -z "$shown$shown_added" ] || "$build/$configuration/check" --dump "$out/new" $shown $shown_added >/dev/null
     done
+    # The examples: REV's, with this driver (examples.c and today's platform files).
+    if [ -n "$examples" ]; then
+        out=$build/compare/examples
+        mkdir -p "$out/old" "$out/new"
+        build_examples=$examples
+        if ! check_build "$oldbuild" "$old" "$cc" "$cxx" "" $flags 2>/dev/null; then
+            echo "examples: $rev's examples don't build with examples.c: not compared"
+        else
+            if ! run_examples "$oldbuild" "$old" frames "$out/old.txt"; then
+                echo "examples: $rev's fail (see above)"
+                exit 1
+            fi
+            if ! run_examples "$build" "$repo" frames "$out/new.txt"; then
+                echo "examples: the working tree's fail (see above)"
+                exit 1
+            fi
+            ids=$(awk 'NR == FNR { old[$1] = $2; next } ($1 in old) && old[$1] != $2 { print $1 }' "$out/old.txt" "$out/new.txt")
+            count=$(echo "$ids" | grep -c . || true)
+            total=$((total + count))
+            echo "examples: $count frames differ from $rev"
+            # Of each example, the first changed frame of each second, 3 at most.
+            shown=$(echo "$ids" | awk -F/ '!seen[$1 "/" $2]++' | awk -F/ 'n[$1]++ < 3')
+            for example in $examples; do
+                frames=$(echo "$shown" | grep "^$example/" || true)
+                [ -n "$frames" ] || continue
+                (cd "$old" && "$oldbuild/examples/$example/$example" --dump "$out/old" $frames >/dev/null)
+                (cd "$repo" && "$build/examples/$example/$example" --dump "$out/new" $frames >/dev/null)
+            done
+        fi
+        build_examples=
+    fi
     [ $total -gt 0 ] || exit 0
-    python3 -I "$here/compare.py" "$build/compare" $configurations
+    python3 -I "$here/compare.py" "$build/compare" $names
     rm -rf "$build/compare"/*/old "$build/compare"/*/new
     echo "see $(relative "$build/compare/index.html")"
     echo "$rev's source (to diff against the working tree): $(relative "$old")"
     exit 0
 fi
 
-echo "running $configurations"
+echo "running $names"
 for configuration in $configurations; do
     rm -f "$build/$configuration/failed"
     { "$build/$configuration/check" --hashes > "$build/$configuration/hashes.txt" || touch "$build/$configuration/failed"; } &
 done
+if [ -n "$examples" ]; then
+    rm -f "$build/examples/failed"
+    { run_examples "$build" "$repo" hashes "$build/examples/hashes.txt" || touch "$build/examples/failed"; } &
+fi
 wait
 failed=0
 changed=
 
-for configuration in $configurations; do
+# examples' hashes and golden file are named as a configuration's.
+for configuration in $names; do
     hashes=$build/$configuration/hashes.txt
     if [ -f "$build/$configuration/failed" ]; then
         echo "$configuration: the check driver failed (see above)"
@@ -208,7 +276,11 @@ for configuration in $configurations; do
         echo "$configuration: no golden file (run with --update)"
         failed=1
     elif ! diff -q "$golden" "$hashes" >/dev/null; then
-        echo "$configuration: changed (setting, scene):"
+        if [ "$configuration" = examples ]; then
+            echo "examples: changed (example, second):"
+        else
+            echo "$configuration: changed (setting, scene):"
+        fi
         diff "$golden" "$hashes" | sed -n 's/^> \([^ ]*\) \([^ ]*\) .*/  \1 \2/p'
         changed="$changed $configuration"
         failed=1

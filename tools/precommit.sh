@@ -7,8 +7,8 @@
 #
 #   desktop     each app whose folder changed, in debug (build.sh on macOS or Linux); the test
 #               app in debug when lib/, platforms/, apps/content/ or external/ changed
-#   regression  regression.sh macos esp32, when lib/, apps/demo/, apps/content/, external/ or
-#               tools/check/ changed
+#   regression  regression.sh macos esp32 examples, when lib/, apps/, platforms/common/,
+#               platforms/desktop/, platforms/posix/, external/ or tools/check/ changed
 #   esp32       codegen.py --build (the timed env's build, and its pixel loops against
 #               codegen.txt) when lib/, apps/demo/, apps/content/, platforms/esp32/ or
 #               platformio.ini changed; each other app whose folder changed, on that env
@@ -97,8 +97,8 @@ esp32()
 if touches '^(lib|apps|platforms)/'; then
     step arduino tools/check/arduino.sh
 fi
-if touches '^(lib|apps/demo|apps/content|external|tools/check)/'; then
-    step regression tools/check/regression.sh macos esp32
+if touches '^(lib|apps|platforms/(common|desktop|posix)|external|tools/check)/'; then
+    step regression tools/check/regression.sh macos esp32 examples
 fi
 if touches '^(lib|apps|platforms/esp32)/|^platformio\.ini$'; then
     if [ -n "$pio" ]; then

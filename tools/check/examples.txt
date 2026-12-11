@@ -1,0 +1,12 @@
+# The examples (folders in apps/) regression.sh and regression.bat check with examples.c, one a
+# line, in the esp32 configuration's defines; their hashes are in golden/examples.txt. Left
+# out: demo (check.c draws its scenes), hello_platform (it shows the machine's memory, power
+# and files) and power_test (a board's current).
+hello_2d_world
+hello_3d_world
+orbit_camera
+animation_viewer
+animated_crate
+alien_march
+alien_march_3d
+ruin_dash
