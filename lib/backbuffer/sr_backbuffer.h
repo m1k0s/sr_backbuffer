@@ -4641,12 +4641,23 @@ static void sr_draw_line_noclip(sr_backbuffer_t* backbuffer, uint16_t checked, i
 #define SR_COVERAGE_MASK ((uint32_t)sr_pixel_mask_g << 16 | (uint32_t)sr_pixel_mask_r | (uint32_t)sr_pixel_mask_b)
 #endif
 
+// x rotated right by n bits, n from 1 to 31: on Xtensa an ssai and an src.
+static SR_ALWAYS_INLINE uint32_t sr_rotate_right(uint32_t x, uint32_t n)
+{
+    return (x >> n) | (x << (32u - n));
+}
+
 // A colour laid out for sr_blend_coverage, worked out once for many pixels: on 565, in channel
 // order with green moved up 16 bits, so that one multiply blends all three channels.
 static SR_ALWAYS_INLINE uint32_t sr_coverage_spread(sr_pixel_t color)
 {
 #if defined(SR_PIXEL_XRGB8888)
     return (uint32_t)color;
+#elif defined(SR_PIXEL_RGB565_SWAPPED)
+    // The byte swap and the spread in one: rotated left a byte, the pixel's two copies hold each
+    // channel where the unswapped pixel's spread does (checked for every pixel).
+    const uint32_t c = (uint32_t)color;
+    return sr_rotate_right(c | (c << 16), 24) & SR_COVERAGE_MASK;
 #else
     const uint32_t c = (uint32_t)SR_PIXEL_FIX_BYTE_ORDER(color);
     return (c | (c << 16)) & SR_COVERAGE_MASK;
@@ -7334,13 +7345,28 @@ static SR_ALWAYS_INLINE void sr_bilinear_column(uint32_t* blend_rb, uint32_t* bl
 // own bits, so the borrows cancel. A pixel's part, from fx on, is written out where it is used:
 // base is the pair's part, top_left * 32 + down_left * fy.
 #define SR_BILINEAR_PIXEL_565(base, across, twist, fx, fy, offset) \
-    (sr_pixel_t)SR_PIXEL_FIX_BYTE_ORDER((sr_pixel_t)sr_bilinear_fold_565(((base) + (fx) * (across) + (((fx) * (fy)) >> SR_BILINEAR_BITS) * (twist) + (offset)) >> SR_BILINEAR_BITS))
+    sr_bilinear_fold_565((base) + (fx) * (across) + (((fx) * (fy)) >> SR_BILINEAR_BITS) * (twist) + (offset))
 
-// A blend of SR_BILINEAR_PIXEL_565, its fraction dropped, folded back into a 565 pixel.
-static SR_ALWAYS_INLINE uint32_t sr_bilinear_fold_565(uint32_t sum)
+// A blend of SR_BILINEAR_PIXEL_565, its fraction dropped, folded back into a 565 pixel in
+// memory's byte order.
+static SR_ALWAYS_INLINE sr_pixel_t sr_bilinear_fold_565(uint32_t sum)
 {
-    const uint32_t c = sum & SR_COVERAGE_MASK;
-    return (c | (c >> 16)) & 0xffffu;
+#if defined(SR_PIXEL_RGB565_SWAPPED)
+    // The shift and the byte swap in one: rotated right a byte further, each channel's high
+    // bits land where the swapped pixel's are, green's split across its halves, which the fold
+    // joins (checked for every sum).
+    const uint32_t c = sr_rotate_right(sum, SR_BILINEAR_BITS + 8) & sr_rotate_right(SR_COVERAGE_MASK, 8);
+#else
+    const uint32_t c = (sum >> SR_BILINEAR_BITS) & SR_COVERAGE_MASK;
+#endif
+    return (sr_pixel_t)(c | (c >> 16));
+}
+
+// Whether either of two texels is the chroma key, in one test: each texel's xor with the key is
+// under 2^16, so their product never wraps and is 0 only when one of them is.
+static SR_ALWAYS_INLINE bool sr_bilinear_either_key(sr_pixel_t top, sr_pixel_t bottom, uint32_t key)
+{
+    return (((uint32_t)top ^ key) * ((uint32_t)bottom ^ key)) == 0;
 }
 
 // Draws the pixels of a 565 scanline from dst while U's pair of columns is inside the scissor
@@ -7351,16 +7377,19 @@ static SR_ALWAYS_INLINE uint32_t sr_bilinear_fold_565(uint32_t sum)
 // on a column.
 static SR_NOINLINE sr_pixel_t* sr_bilinear_run_565(sr_bilinear_scanline_t* s, sr_pixel_t* dst, sr_pixel_t* const dst_end)
 {
-    const sr_pixel_t* const p0 = s->p0;
-    const sr_pixel_t* const p1 = s->p1;
-    const uint32_t fy = s->fy;
-    const sr_pixel_t key = s->key;
-    const sr_fixed_t u_step = s->u_step;
+    // Columns count from the scissor's first, so one unsigned compare tests U's pair against both
+    // ends and the first column's offset takes no register. U, a texel's offset a step at most
+    // past the image, never comes near enough to the range's ends to wrap.
     const int32_t column_first = s->column_first;
+    const sr_pixel_t* const p0 = s->p0 + column_first;
+    const sr_pixel_t* const p1 = s->p1 + column_first;
+    const uint32_t fy = s->fy;
+    const uint32_t key = s->key;
+    const sr_fixed_t u_step = s->u_step;
     // Pairs from the first column up to the one before the last, which pairs with itself.
     const uint32_t pair_count = (uint32_t)(s->column_last - column_first);
     const uint32_t* const dither = s->dither;
-    sr_fixed_t u = s->u;
+    sr_fixed_t u = s->u - SR_INT32_TO_FIXED(column_first);
 
     // The right column of the last pair, which the next pair's left column is if it is next.
     int32_t right_column = INT32_MIN;
@@ -7369,7 +7398,7 @@ static SR_NOINLINE sr_pixel_t* sr_bilinear_run_565(sr_bilinear_scanline_t* s, sr
     while (dst != dst_end)
     {
         const int32_t column = SR_FIXED_TO_INT32(u);
-        if ((uint32_t)(column - column_first) >= pair_count) { break; }
+        if ((uint32_t)column >= pair_count) { break; }
         uint32_t top_left;
         uint32_t down_left;
         if (column == right_column)
@@ -7381,7 +7410,7 @@ static SR_NOINLINE sr_pixel_t* sr_bilinear_run_565(sr_bilinear_scanline_t* s, sr
         {
             const sr_pixel_t top = p0[column];
             const sr_pixel_t bottom = p1[column];
-            if (top == key || bottom == key)
+            if (sr_bilinear_either_key(top, bottom, key))
             {
                 // A pair of the key alone draws nothing. Its right column is not kept: a pair
                 // is only drawn from a left column with no key.
@@ -7399,7 +7428,7 @@ static SR_NOINLINE sr_pixel_t* sr_bilinear_run_565(sr_bilinear_scanline_t* s, sr
         }
         const sr_pixel_t top = p0[column + 1];
         const sr_pixel_t bottom = p1[column + 1];
-        if (top == key || bottom == key) { break; }
+        if (sr_bilinear_either_key(top, bottom, key)) { break; }
         right_top = sr_coverage_spread(top);
         right_down = sr_coverage_spread(bottom) - right_top;
         right_column = column + 1;
@@ -7415,7 +7444,7 @@ static SR_NOINLINE sr_pixel_t* sr_bilinear_run_565(sr_bilinear_scanline_t* s, sr
             u += u_step;
         } while (dst != dst_end && SR_FIXED_TO_INT32(u) == column);
     }
-    s->u = u;
+    s->u = u + SR_INT32_TO_FIXED(column_first);
     return dst;
 }
 #endif

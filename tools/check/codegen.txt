@@ -493,7 +493,7 @@ sr_interpolate_scanline_UV_pixmap branch 27 0 0
 sr_interpolate_scanline_UV_pixmap branch 8 0 0
 sr_interpolate_scanline_UV_pixmap_bilinear loop 12 0 0
 sr_interpolate_scanline_UV_pixmap_bilinear loop 11 1 0
-sr_interpolate_scanline_UV_pixmap_bilinear branch 49 7 0
+sr_interpolate_scanline_UV_pixmap_bilinear branch 45 6 0
 sr_interpolate_scanline_UV_pixmap_bilinear branch 7 0 0
 sr_interpolate_scanline_color loop 2 0 0
 sr_text_draw_run branch 92 20 1
