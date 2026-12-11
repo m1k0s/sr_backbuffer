@@ -5552,6 +5552,9 @@ static void sr_draw_path(sr_backbuffer_t* backbuffer, uint16_t checked, const in
     assert(coords != NULL);
     if (count < 4) { return; }
 
+    // Paths are drawn aliased: sr_draw_line_clip would otherwise antialias only the clipped ones.
+    checked = (uint16_t)(checked & ~SR_DRAW_ANTIALIAS);
+
     // Calculate bounding rect
     const int16_t *c = coords;
     int32_t left = *c++;
