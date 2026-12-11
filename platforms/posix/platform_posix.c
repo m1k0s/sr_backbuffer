@@ -25,6 +25,7 @@
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
@@ -46,7 +47,6 @@ static void pool_semaphore_wait(pool_semaphore_t* semaphore) { dispatch_semaphor
 #include <malloc.h>
 #include <semaphore.h>
 #include <stdio.h>
-#include <string.h>
 typedef sem_t pool_semaphore_t;
 static void pool_semaphore_init(pool_semaphore_t* semaphore) { sem_init(semaphore, 0, 0); }
 static void pool_semaphore_post(pool_semaphore_t* semaphore) { sem_post(semaphore); }
@@ -193,9 +193,10 @@ void platform_run_parallel(sr_job_t job, void* data, uint32_t count)
 
 // The deepest page touched, found as the lowest that mincore says is resident. Its vector is
 // unsigned char on Linux, char on macOS, where every byte of anonymous memory has
-// MINCORE_ANONYMOUS set and a page compressed or paged out counts as touched. On Linux, the main
-// thread's stack is mapped only as deep as it has grown, and mincore fails on the rest: a chunk
-// it fails on is asked page by page. A page swapped out reads there as untouched.
+// MINCORE_ANONYMOUS set and a page compressed or paged out counts as touched. The scan runs from
+// the top down, a chunk at a time, and stops at the first page not mapped: on Linux, the main
+// thread's stack is mapped only as deep as it has grown, and mincore fails on a chunk reaching
+// below that, so that one is asked page by page. A page swapped out reads there as untouched.
 #if defined(__APPLE__)
 typedef char mincore_vector_t;
 #define MINCORE_TOUCHED (MINCORE_INCORE | MINCORE_PAGED_OUT)
@@ -217,20 +218,28 @@ bool platform_stack(uint32_t thread, platform_stack_t* stack)
     const uintptr_t scan_high = (high + page - 1) & ~(page - 1);
     uintptr_t deepest = high;
     mincore_vector_t resident[STACK_SCAN_PAGES];
-    for (uintptr_t chunk = low; chunk < scan_high && deepest == high; chunk += STACK_SCAN_PAGES * page)
+    bool mapped = true;
+    for (uintptr_t chunk_high = scan_high; chunk_high > low && mapped;)
     {
-        const uintptr_t pages = (scan_high - chunk) / page < STACK_SCAN_PAGES ? (scan_high - chunk) / page : STACK_SCAN_PAGES;
+        const uintptr_t pages = (chunk_high - low) / page < STACK_SCAN_PAGES ? (chunk_high - low) / page : STACK_SCAN_PAGES;
+        const uintptr_t chunk = chunk_high - pages * page;
         if (mincore((void*)chunk, (size_t)(pages * page), resident) != 0)
         {
-            for (uintptr_t i = 0; i < pages; ++i)
+            for (uintptr_t i = pages; i-- > 0;)
             {
-                if (mincore((void*)(chunk + i * page), (size_t)page, &resident[i]) != 0) { resident[i] = 0; }
+                if (mincore((void*)(chunk + i * page), (size_t)page, &resident[i]) != 0)
+                {
+                    mapped = false;
+                    memset(resident, 0, (size_t)(i + 1) * sizeof(resident[0]));
+                    break;
+                }
             }
         }
         for (uintptr_t i = 0; i < pages; ++i)
         {
             if ((resident[i] & MINCORE_TOUCHED) != 0) { deepest = chunk + i * page; break; }
         }
+        chunk_high = chunk;
     }
     stack->size = (uint32_t)(high - low);
     stack->used = (uint32_t)(high - deepest);

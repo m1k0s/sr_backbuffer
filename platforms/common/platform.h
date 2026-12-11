@@ -289,6 +289,7 @@ typedef struct
  *  platform_thread_count() - 1 are the threads platform_run_parallel() runs jobs on. Any
  *  thread can ask about any thread. The desktops count down to the deepest page of memory the
  *  thread has touched, so they round up to a page and include what ran before the app did.
+ *  That scan takes up to about 0.2 ms a thread: call it for reports, not every frame.
  *  @param thread       the thread, less than platform_thread_count().
  *  @param[out] stack   its stack.
  *  @return false if the platform can't tell, and stack is left alone.
