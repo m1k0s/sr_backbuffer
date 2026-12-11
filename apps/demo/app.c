@@ -477,11 +477,12 @@ void app_cleanup(void)
 // Which keys are down (app_event).
 static bool keys[APP_KEY_COUNT];
 // The fingers on the screen (app_event), each drawn as a ring (render).
-static struct
+typedef struct
 {
     bool down;
     int32_t x, y;
-} touches[APP_TOUCH_COUNT];
+} touch_t;
+static touch_t touches[APP_TOUCH_COUNT];
 // A drag (the left mouse button, or finger 0) turns the angle the buttons turn, once round
 // for the backbuffer's width, and the turn (test_3d_teapot) about the view's vertical and
 // horizontal axes, once round for its width and height: where it is,
@@ -869,7 +870,7 @@ static void render(const state_t* state, uint32_t delta_ms)
         static uint16_t drawn_width = 0;
         static uint16_t drawn_height = 0;
         static sr_pixel_t drawn_bg = 0;
-        static decltype(touches) drawn_touches;
+        static touch_t drawn_touches[APP_TOUCH_COUNT];
         const bool demo_changed = test_nuklear_changed();
         if (!demo_changed && !overlay_changed && backbuffer->width == drawn_width && backbuffer->height == drawn_height && bg == drawn_bg && memcmp(touches, drawn_touches, sizeof(touches)) == 0)
         {
