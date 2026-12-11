@@ -506,6 +506,16 @@ static void perf_op_fill_arc_aa(sr_backbuffer_t* backbuffer, uint16_t i)
     sr_fill_arc(backbuffer, SR_CLIP_CHECKED_NONE | SR_DRAW_ANTIALIAS, perf_rect[i][0], perf_rect[i][1], perf_rect[i][2], perf_angle[i][0], perf_angle[i][1], perf_color[i]);
 }
 
+static void perf_op_draw_arc(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    sr_draw_arc(backbuffer, SR_CLIP_CHECKED_NONE, perf_rect[i][0], perf_rect[i][1], perf_rect[i][2], perf_angle[i][0], perf_angle[i][1], perf_color[i]);
+}
+
+static void perf_op_draw_arc_closed(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    sr_draw_arc_closed(backbuffer, SR_CLIP_CHECKED_NONE, perf_rect[i][0], perf_rect[i][1], perf_rect[i][2], perf_angle[i][0], perf_angle[i][1], perf_color[i]);
+}
+
 // The app's scenes, at a fixed angle and offset.
 static void perf_op_shapes(sr_backbuffer_t* backbuffer, uint16_t i) { SR_UNUSED(i); test_shapes(backbuffer, perf_sina, perf_cosa, 0, 0); }
 static void perf_op_bitmap(sr_backbuffer_t* backbuffer, uint16_t i) { SR_UNUSED(i); test_bitmap(backbuffer, perf_sina, perf_cosa, 0, 0, perf_bitmap); }
@@ -1732,6 +1742,14 @@ void test_perf(sr_display_t* display, sr_backbuffer_t* bitmap, sr_backbuffer_t* 
     perf_seed = 43; perf_arcs(backbuffer, 48, 240, false);
     perf_run(backbuffer, "sr_fill_arc 48 240deg", &perf_op_fill_arc, PERF_SHAPES);
     perf_run(backbuffer, "sr_fill_arc aa 48 240deg", &perf_op_fill_arc_aa, PERF_SHAPES);
+    perf_run(backbuffer, "sr_draw_arc 48 240deg", &perf_op_draw_arc, PERF_SHAPES);
+    perf_run(backbuffer, "sr_draw_arc_closed 48 240deg", &perf_op_draw_arc_closed, PERF_SHAPES);
+    // Small arcs, as test_aa_shapes draws them.
+    perf_seed = 44; perf_arcs(backbuffer, 24, 200, false);
+    perf_run(backbuffer, "sr_draw_arc 24 200deg", &perf_op_draw_arc, PERF_SHAPES);
+    perf_seed = 45; perf_arcs(backbuffer, 8, 90, false);
+    perf_run(backbuffer, "sr_draw_arc 8 90deg", &perf_op_draw_arc, PERF_SHAPES);
+    perf_run(backbuffer, "sr_fill_arc 8 90deg", &perf_op_fill_arc, PERF_SHAPES);
 
     perf_run(backbuffer, "scene test_shapes", &perf_op_shapes, 1);
     perf_run(backbuffer, "scene test_bitmap", &perf_op_bitmap, 1);

@@ -476,9 +476,10 @@ sr_edge_table_scan loop 8 0 0
 sr_edge_table_scan loop 10 0 0
 sr_edge_table_scan loop 8 0 0
 sr_edge_table_scan branch 3 0 0
-sr_fill_circle_aliased branch 49 21 2
+sr_fill_circle_aliased branch 50 23 2
 sr_fill_circle_aliased branch 51 21 2
-sr_fill_circle_aliased branch 27 13 2
+sr_fill_circle_aliased branch 29 13 2
+sr_fill_circle_aliased branch 17 8 1
 sr_fill_rect loop 2 0 0
 sr_fill_rect_multi_color loop 14 0 0
 sr_fill_rect_rounded branch 49 22 2
