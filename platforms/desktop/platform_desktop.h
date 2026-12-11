@@ -178,7 +178,7 @@ void desktop_snapshot(sr_display_t* display, int argc, const char* const argv[])
 //     REPORT_FPS      "fps: N.N", app_frame calls a second since the last report
 //     REPORT_MEMORY   "memory: app resident N used N, system free N of N" (bytes, platform_memory)
 //     REPORT_STACK    "stack: thread T used N of N bytes, ..." (platform_stack), or once that the
-//                     platform can't tell, as no desktop can yet
+//                     platform can't tell
 //     REPORT_INPUT    "input: ..." for every event the app is given, as it is given it
 //                     (desktop_event; the lines are in report_input.h)
 #ifndef REPORT_FPS

@@ -287,10 +287,11 @@ typedef struct
  *  Get how much of a thread's stack it has used: the most since the thread started, which
  *  never goes down. Thread 0 is the app's thread (the one app_frame() runs on); 1 to
  *  platform_thread_count() - 1 are the threads platform_run_parallel() runs jobs on. Any
- *  thread can ask about any thread.
+ *  thread can ask about any thread. The desktops count down to the deepest page of memory the
+ *  thread has touched, so they round up to a page and include what ran before the app did.
  *  @param thread       the thread, less than platform_thread_count().
  *  @param[out] stack   its stack.
- *  @return false if the platform can't tell (the desktops), and stack is left alone.
+ *  @return false if the platform can't tell, and stack is left alone.
  */
 bool platform_stack(uint32_t thread, platform_stack_t* stack);
 

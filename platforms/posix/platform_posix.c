@@ -11,6 +11,14 @@
 // writes before platform_run_parallel returns. macOS has no unnamed POSIX semaphores (sem_init
 // fails), so it uses dispatch semaphores. Atomics are gcc's and clang's __atomic builtins, which
 // C99 builds take: every compiler that builds this file has them.
+//
+// Each thread records its stack's bounds where it starts (thread_stack_record): the app's thread
+// in pool_start, which platform_thread_count and platform_run_parallel call first from it, and
+// each worker before pool_start returns. platform_stack scans them from any thread: the lowest
+// resident page is the deepest the thread has reached, as a stack's pages stay once touched.
+#if !defined(__APPLE__)
+#define _GNU_SOURCE                     // pthread_getattr_np
+#endif
 #include <assert.h>
 #include <errno.h>
 #include <inttypes.h>
@@ -87,6 +95,41 @@ static struct
     uint32_t next;                      // the next job's index, atomic
 } pool = { .workers = -1 };
 
+// Each thread's stack, [low, high), as platform_stack numbers them: 0 the app's, then the
+// workers'. Each is written once, by its own thread, before pool_start returns.
+static struct
+{
+    uintptr_t low;
+    uintptr_t high;
+} thread_stacks[POOL_MAX_WORKERS + 1];
+
+static void thread_stack_record(uint32_t thread)
+{
+    uintptr_t low = 0;
+    uintptr_t high = 0;
+#if defined(__APPLE__)
+    // The address is the stack's top, where it starts.
+    high = (uintptr_t)pthread_get_stackaddr_np(pthread_self());
+    low = high - (uintptr_t)pthread_get_stacksize_np(pthread_self());
+#else
+    // The main thread's size is its limit (ulimit -s), most of it not yet mapped.
+    pthread_attr_t attributes;
+    if (pthread_getattr_np(pthread_self(), &attributes) == 0)
+    {
+        void* address = NULL;
+        size_t size = 0;
+        if (pthread_attr_getstack(&attributes, &address, &size) == 0)
+        {
+            low = (uintptr_t)address;
+            high = low + (uintptr_t)size;
+        }
+        pthread_attr_destroy(&attributes);
+    }
+#endif
+    thread_stacks[thread].low = low;
+    thread_stacks[thread].high = high;
+}
+
 static void pool_work(void)
 {
     for (;;)
@@ -100,7 +143,8 @@ static void pool_work(void)
 // Workers run until the process exits: nothing needs them stopped before then.
 static void* pool_worker(void* data)
 {
-    SR_UNUSED(data);
+    thread_stack_record((uint32_t)(uintptr_t)data);
+    pool_semaphore_post(&pool.done);
     for (;;)
     {
         pool_semaphore_wait(&pool.start);
@@ -115,12 +159,16 @@ static void pool_start(void)
     if (pool.workers >= 0) { return; }
     pool_semaphore_init(&pool.start);
     pool_semaphore_init(&pool.done);
+    thread_stack_record(0);
     int32_t workers = (int32_t)sysconf(_SC_NPROCESSORS_ONLN) - 1;
     if (workers > POOL_MAX_WORKERS) { workers = POOL_MAX_WORKERS; }
     for (pool.workers = 0; pool.workers < workers; ++pool.workers)
     {
-        if (pthread_create(&pool.threads[pool.workers], NULL, &pool_worker, NULL) != 0) { break; }
+        void* thread = (void*)(uintptr_t)(pool.workers + 1);
+        if (pthread_create(&pool.threads[pool.workers], NULL, &pool_worker, thread) != 0) { break; }
     }
+    // Each worker posts done once its stack is recorded.
+    for (int32_t i = 0; i < pool.workers; ++i) { pool_semaphore_wait(&pool.done); }
 }
 
 uint32_t platform_thread_count(void)
@@ -143,14 +191,50 @@ void platform_run_parallel(sr_job_t job, void* data, uint32_t count)
     for (int32_t i = 0; i < woken; ++i) { pool_semaphore_wait(&pool.done); }
 }
 
-// No call tells how much of another thread's stack it has used, and stacks here are megabytes.
+// The deepest page touched, found as the lowest that mincore says is resident. Its vector is
+// unsigned char on Linux, char on macOS, where every byte of anonymous memory has
+// MINCORE_ANONYMOUS set and a page compressed or paged out counts as touched. On Linux, the main
+// thread's stack is mapped only as deep as it has grown, and mincore fails on the rest: a chunk
+// it fails on is asked page by page. A page swapped out reads there as untouched.
+#if defined(__APPLE__)
+typedef char mincore_vector_t;
+#define MINCORE_TOUCHED (MINCORE_INCORE | MINCORE_PAGED_OUT)
+#else
+typedef unsigned char mincore_vector_t;
+#define MINCORE_TOUCHED 1
+#endif
+#define STACK_SCAN_PAGES 256
+
 bool platform_stack(uint32_t thread, platform_stack_t* stack)
 {
     assert(thread < platform_thread_count());
     assert(stack != NULL);
-    SR_UNUSED(thread);
-    SR_UNUSED(stack);
-    return false;
+    const uintptr_t page = (uintptr_t)sysconf(_SC_PAGESIZE);
+    const uintptr_t low = (thread_stacks[thread].low + page - 1) & ~(page - 1);
+    const uintptr_t high = thread_stacks[thread].high;
+    if (low >= high) { return false; }
+    // macOS's workers' stacks don't end on a page: the scan takes in the page holding the top.
+    const uintptr_t scan_high = (high + page - 1) & ~(page - 1);
+    uintptr_t deepest = high;
+    mincore_vector_t resident[STACK_SCAN_PAGES];
+    for (uintptr_t chunk = low; chunk < scan_high && deepest == high; chunk += STACK_SCAN_PAGES * page)
+    {
+        const uintptr_t pages = (scan_high - chunk) / page < STACK_SCAN_PAGES ? (scan_high - chunk) / page : STACK_SCAN_PAGES;
+        if (mincore((void*)chunk, (size_t)(pages * page), resident) != 0)
+        {
+            for (uintptr_t i = 0; i < pages; ++i)
+            {
+                if (mincore((void*)(chunk + i * page), (size_t)page, &resident[i]) != 0) { resident[i] = 0; }
+            }
+        }
+        for (uintptr_t i = 0; i < pages; ++i)
+        {
+            if ((resident[i] & MINCORE_TOUCHED) != 0) { deepest = chunk + i * page; break; }
+        }
+    }
+    stack->size = (uint32_t)(high - low);
+    stack->used = (uint32_t)(high - deepest);
+    return true;
 }
 
 // The default allocator's blocks, in bytes, as malloc sizes them: those not yet freed and the
