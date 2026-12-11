@@ -5190,25 +5190,28 @@ static SR_ALWAYS_INLINE void sr_aa_blend(const sr_aa_target_t* target, int32_t x
     *p = coverage >= SR_COVERAGE_FULL ? target->color : sr_blend_coverage(target->spread, *p, (uint32_t)coverage);
 }
 
-// The pixels at columns left and right of rows top and bottom, each one once where they meet.
-static void sr_aa_pixels(const sr_aa_target_t* target, int32_t left, int32_t right, int32_t top, int32_t bottom, int32_t coverage)
+// The row's first pixel for sr_aa_pixel, or NULL when the scissor leaves the row out.
+static SR_ALWAYS_INLINE uint8_t* sr_aa_row(const sr_aa_target_t* target, int32_t y)
 {
-    const sr_aa_wedge_t* wedge = target->wedge;
-    const int32_t xs[2] = { left, right };
-    const int32_t ys[2] = { top, bottom };
-    for (uint32_t i = 0; i < (top == bottom ? 1u : 2u); ++i)
+    const sr_backbuffer_t* backbuffer = target->backbuffer;
+    if (target->clip && (y < backbuffer->scissor_y0 || y > backbuffer->scissor_y1)) { return NULL; }
+    return sr_backbuffer_row(backbuffer, y);
+}
+
+// A pixel of a row from sr_aa_row, blended by a coverage that the wedge, if any, then masks.
+static SR_ALWAYS_INLINE void sr_aa_pixel(const sr_aa_target_t* target, uint8_t* row, int32_t x, int32_t y, int32_t coverage)
+{
+    if (row == NULL) { return; }
+    const sr_backbuffer_t* backbuffer = target->backbuffer;
+    if (target->clip && (x < backbuffer->scissor_x0 || x > backbuffer->scissor_x1)) { return; }
+    if (target->wedge != NULL)
     {
-        for (uint32_t k = 0; k < (left == right ? 1u : 2u); ++k)
-        {
-            int32_t c = coverage;
-            if (wedge != NULL)
-            {
-                const int32_t cw = sr_aa_wedge_coverage(wedge, xs[k], ys[i]);
-                if (cw < c) { c = cw; }
-            }
-            sr_aa_blend(target, xs[k], ys[i], c);
-        }
+        const int32_t c = sr_aa_wedge_coverage(target->wedge, x, y);
+        if (c < coverage) { coverage = c; }
+        if (coverage <= 0) { return; }
     }
+    sr_pixel_t* p = (sr_pixel_t*)(row + sizeof(sr_pixel_t) * x);
+    *p = coverage >= SR_COVERAGE_FULL ? target->color : sr_blend_coverage(target->spread, *p, (uint32_t)coverage);
 }
 
 // How many pixels from here on a half-plane keeps a coverage of 0 or full: d is its distance
@@ -5333,6 +5336,12 @@ static SR_NOINLINE void sr_aa_rounded_rect(sr_backbuffer_t* backbuffer, uint16_t
 
         const int32_t top = y + j;
         const int32_t row_bottom = bottom - j;
+        // Rows the scissor leaves out are skipped: k_first only moves outwards, so the next row
+        // drawn carries on from where it is.
+        uint8_t* top_row = sr_aa_row(&target, top);
+        uint8_t* bottom_row = row_bottom != top ? sr_aa_row(&target, row_bottom) : NULL;
+        if (top_row == NULL && bottom_row == NULL) { continue; }
+
         int32_t k = k_first;
         bool inside_covered = false;
         for (; k < corner_columns; ++k)
@@ -5351,22 +5360,45 @@ static SR_NOINLINE void sr_aa_rounded_rect(sr_backbuffer_t* backbuffer, uint16_t
                 if (c_inner == SR_COVERAGE_FULL) { inside_covered = true; break; }
                 c -= c_inner;
             }
-            if (c > 0) { sr_aa_pixels(&target, x + k, right - k, top, row_bottom, c); }
+            if (c > 0)
+            {
+                const int32_t left = x + k;
+                const int32_t mirror = right - k;
+                sr_aa_pixel(&target, top_row, left, top, c);
+                sr_aa_pixel(&target, bottom_row, left, row_bottom, c);
+                if (mirror != left)
+                {
+                    sr_aa_pixel(&target, top_row, mirror, top, c);
+                    sr_aa_pixel(&target, bottom_row, mirror, row_bottom, c);
+                }
+            }
         }
 
         // Between the corners: covered, but for a ring only on its top and bottom rows.
         if (!ring || (!inside_covered && j == 0))
         {
-            sr_aa_span(&target, top, x + k, right - k);
-            if (row_bottom != top) { sr_aa_span(&target, row_bottom, x + k, right - k); }
+            if (top_row != NULL) { sr_aa_span(&target, top, x + k, right - k); }
+            if (bottom_row != NULL) { sr_aa_span(&target, row_bottom, x + k, right - k); }
         }
     }
 
-    // The rows between the corners, straight at both sides.
-    for (int32_t j = corner_rows; j < h - corner_rows; ++j)
+    // The rows between the corners, straight at both sides, those inside the scissor.
+    int32_t first = y + corner_rows;
+    int32_t last = bottom - corner_rows;
+    if (target.clip)
     {
-        if (ring) { sr_aa_pixels(&target, x, right, y + j, y + j, SR_COVERAGE_FULL); }
-        else { sr_aa_span(&target, y + j, x, right); }
+        if (first < backbuffer->scissor_y0) { first = backbuffer->scissor_y0; }
+        if (last > backbuffer->scissor_y1) { last = backbuffer->scissor_y1; }
+    }
+    for (int32_t row = first; row <= last; ++row)
+    {
+        if (ring)
+        {
+            uint8_t* p = sr_backbuffer_row(backbuffer, row);
+            sr_aa_pixel(&target, p, x, row, SR_COVERAGE_FULL);
+            sr_aa_pixel(&target, p, right, row, SR_COVERAGE_FULL);
+        }
+        else { sr_aa_span(&target, row, x, right); }
     }
 }
 
