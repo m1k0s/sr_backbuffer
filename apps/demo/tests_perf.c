@@ -445,6 +445,26 @@ static void perf_op_fill_circle(sr_backbuffer_t* backbuffer, uint16_t i)
     sr_fill_circle(backbuffer, SR_CLIP_CHECKED_NONE, perf_rect[i][0], perf_rect[i][1], perf_rect[i][2], perf_rect[i][3], perf_color[i]);
 }
 
+static void perf_op_fill_rect_rounded_aa(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    sr_fill_rect_rounded(backbuffer, SR_CLIP_CHECKED_NONE | SR_DRAW_ANTIALIAS, perf_rect[i][0], perf_rect[i][1], perf_rect[i][2], perf_rect[i][3], 12, perf_color[i]);
+}
+
+static void perf_op_fill_circle_aa(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    sr_fill_circle(backbuffer, SR_CLIP_CHECKED_NONE | SR_DRAW_ANTIALIAS, perf_rect[i][0], perf_rect[i][1], perf_rect[i][2], perf_rect[i][3], perf_color[i]);
+}
+
+static void perf_op_draw_circle(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    sr_draw_circle(backbuffer, SR_CLIP_CHECKED_NONE, perf_rect[i][0], perf_rect[i][1], perf_rect[i][2], perf_rect[i][3], perf_color[i]);
+}
+
+static void perf_op_draw_circle_aa(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    sr_draw_circle(backbuffer, SR_CLIP_CHECKED_NONE | SR_DRAW_ANTIALIAS, perf_rect[i][0], perf_rect[i][1], perf_rect[i][2], perf_rect[i][3], perf_color[i]);
+}
+
 static void perf_op_fill_triangle(sr_backbuffer_t* backbuffer, uint16_t i)
 {
     const int16_t* t = perf_tri[i];
@@ -481,6 +501,11 @@ static void perf_op_fill_arc(sr_backbuffer_t* backbuffer, uint16_t i)
     sr_fill_arc(backbuffer, SR_CLIP_CHECKED_NONE, perf_rect[i][0], perf_rect[i][1], perf_rect[i][2], perf_angle[i][0], perf_angle[i][1], perf_color[i]);
 }
 
+static void perf_op_fill_arc_aa(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    sr_fill_arc(backbuffer, SR_CLIP_CHECKED_NONE | SR_DRAW_ANTIALIAS, perf_rect[i][0], perf_rect[i][1], perf_rect[i][2], perf_angle[i][0], perf_angle[i][1], perf_color[i]);
+}
+
 // The app's scenes, at a fixed angle and offset.
 static void perf_op_shapes(sr_backbuffer_t* backbuffer, uint16_t i) { SR_UNUSED(i); test_shapes(backbuffer, perf_sina, perf_cosa, 0, 0); }
 static void perf_op_bitmap(sr_backbuffer_t* backbuffer, uint16_t i) { SR_UNUSED(i); test_bitmap(backbuffer, perf_sina, perf_cosa, 0, 0, perf_bitmap); }
@@ -494,6 +519,7 @@ static void perf_op_text(sr_backbuffer_t* backbuffer, uint16_t i)
 }
 static void perf_op_tris(sr_backbuffer_t* backbuffer, uint16_t i) { SR_UNUSED(i); test_tris(backbuffer, perf_sina, perf_cosa, 0, 0); }
 static void perf_op_arcs(sr_backbuffer_t* backbuffer, uint16_t i) { SR_UNUSED(i); test_arcs(backbuffer, SR_INT32_TO_FIXED(30), 0, 0); }
+static void perf_op_aa_shapes(sr_backbuffer_t* backbuffer, uint16_t i) { SR_UNUSED(i); test_aa_shapes(backbuffer, SR_INT32_TO_FIXED(30), 0, 0); }
 static void perf_op_interpolation(sr_backbuffer_t* backbuffer, uint16_t i) { SR_UNUSED(i); test_interpolation(backbuffer, perf_sina, perf_cosa, 0, 0, false); }
 static void perf_op_rect_multi_color(sr_backbuffer_t* backbuffer, uint16_t i) { SR_UNUSED(i); test_rect_multi_color(backbuffer, 0, 0); }
 static void perf_op_lines(sr_backbuffer_t* backbuffer, uint16_t i) { SR_UNUSED(i); test_lines(backbuffer, perf_sina, perf_cosa, 0, 0); }
@@ -1612,8 +1638,12 @@ void test_perf(sr_display_t* display, sr_backbuffer_t* bitmap, sr_backbuffer_t* 
     perf_seed = 1; perf_rects(backbuffer, 96, 64, false);
     perf_run(backbuffer, "sr_fill_rect 96x64", &perf_op_fill_rect, PERF_SHAPES);
     perf_run(backbuffer, "sr_fill_rect_rounded 96x64", &perf_op_fill_rect_rounded, PERF_SHAPES);
+    perf_run(backbuffer, "sr_fill_rect_rounded aa 96x64", &perf_op_fill_rect_rounded_aa, PERF_SHAPES);
     perf_seed = 2; perf_rects(backbuffer, 64, 64, false);
     perf_run(backbuffer, "sr_fill_circle 64", &perf_op_fill_circle, PERF_SHAPES);
+    perf_run(backbuffer, "sr_fill_circle aa 64", &perf_op_fill_circle_aa, PERF_SHAPES);
+    perf_run(backbuffer, "sr_draw_circle 64", &perf_op_draw_circle, PERF_SHAPES);
+    perf_run(backbuffer, "sr_draw_circle aa 64", &perf_op_draw_circle_aa, PERF_SHAPES);
 
     static const struct { const char* flat; const char* rgb; int16_t size; bool clipped; } triangles[] = {
         { "sr_fill_triangle 8", "sr_interp_triangle rgb 8", 8, false },
@@ -1701,6 +1731,7 @@ void test_perf(sr_display_t* display, sr_backbuffer_t* bitmap, sr_backbuffer_t* 
     perf_run(backbuffer, "sr_fill_polygon 16-gon clip", &perf_op_fill_polygon, PERF_SHAPES);
     perf_seed = 43; perf_arcs(backbuffer, 48, 240, false);
     perf_run(backbuffer, "sr_fill_arc 48 240deg", &perf_op_fill_arc, PERF_SHAPES);
+    perf_run(backbuffer, "sr_fill_arc aa 48 240deg", &perf_op_fill_arc_aa, PERF_SHAPES);
 
     perf_run(backbuffer, "scene test_shapes", &perf_op_shapes, 1);
     perf_run(backbuffer, "scene test_bitmap", &perf_op_bitmap, 1);
@@ -1708,6 +1739,7 @@ void test_perf(sr_display_t* display, sr_backbuffer_t* bitmap, sr_backbuffer_t* 
     perf_run(backbuffer, "scene test_text x3", &perf_op_text, 1);
     perf_run(backbuffer, "scene test_tris", &perf_op_tris, 1);
     perf_run(backbuffer, "scene test_arcs", &perf_op_arcs, 1);
+    perf_run(backbuffer, "scene test_aa_shapes", &perf_op_aa_shapes, 1);
     perf_run(backbuffer, "scene test_interpolation", &perf_op_interpolation, 1);
     perf_run(backbuffer, "scene test_rect_multi", &perf_op_rect_multi_color, 1);
     perf_run(backbuffer, "scene test_lines", &perf_op_lines, 1);
