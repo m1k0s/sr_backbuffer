@@ -7344,8 +7344,9 @@ static SR_ALWAYS_INLINE uint32_t sr_bilinear_fold_565(uint32_t sum)
 }
 
 // Draws the pixels of a 565 scanline from dst while U's pair of columns is inside the scissor
-// and none of its texels is the chroma key, up to dst_end; returns where it stopped, with s->u
-// U there. Out of line and calling nothing, so it has all the registers to itself: each new
+// and its texels are none or all of them the chroma key, up to dst_end; returns where it
+// stopped, with s->u U there. A pair of the key alone is skipped here, so only the image's
+// outline leaves the run: the key-only pairs around a keyed image were most of its pairs. Out of line and calling nothing, so it has all the registers to itself: each new
 // pair only spreads its right column, the left one being the last pair's right one when U moves
 // on a column.
 static SR_NOINLINE sr_pixel_t* sr_bilinear_run_565(sr_bilinear_scanline_t* s, sr_pixel_t* dst, sr_pixel_t* const dst_end)
@@ -7380,7 +7381,19 @@ static SR_NOINLINE sr_pixel_t* sr_bilinear_run_565(sr_bilinear_scanline_t* s, sr
         {
             const sr_pixel_t top = p0[column];
             const sr_pixel_t bottom = p1[column];
-            if (top == key || bottom == key) { break; }
+            if (top == key || bottom == key)
+            {
+                // A pair of the key alone draws nothing. Its right column is not kept: a pair
+                // is only drawn from a left column with no key.
+                if (top != key || bottom != key || p0[column + 1] != key || p1[column + 1] != key) { break; }
+                right_column = INT32_MIN;
+                do
+                {
+                    ++dst;
+                    u += u_step;
+                } while (dst != dst_end && SR_FIXED_TO_INT32(u) == column);
+                continue;
+            }
             top_left = sr_coverage_spread(top);
             down_left = sr_coverage_spread(bottom) - top_left;
         }
@@ -7423,8 +7436,8 @@ static SR_NOINLINE sr_pixel_t* sr_bilinear_run_565(sr_bilinear_scanline_t* s, sr
 // the next pair's left. A texel equal to the chroma key weighs nothing, and the pixel already
 // drawn there takes its weight, so a keyed image's edge blends onto what is behind it. A pair
 // of the key alone draws nothing. On XRGB8888 a pair with some of the key is blended a pixel at
-// a time (sr_bilinear_keyed_pixel). On 565 the pairs inside the scissor with no key are drawn by
-// sr_bilinear_run_565, and the rest here.
+// a time (sr_bilinear_keyed_pixel). On 565 the pairs inside the scissor with none or all of
+// the key are drawn by sr_bilinear_run_565, and the rest here.
 static void sr_interpolate_scanline_UV_pixmap_bilinear(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
 {
     assert(backbuffer != NULL);
@@ -7581,8 +7594,8 @@ static void sr_interpolate_scanline_UV_pixmap_bilinear(sr_backbuffer_t* backbuff
         uc = uc > u_max ? u_max : uc;
     }
 #else
-    // What sr_bilinear_run_565 leaves, a pair at a time: pairs with U clamped or with some of the
-    // key, until a pair it can draw.
+    // What sr_bilinear_run_565 leaves, a pair at a time: pairs with U clamped or with some, not
+    // all, of the key, until a pair it can draw.
     sr_fixed_t u = s.u;
     while (dst != dst_end)
     {
@@ -7602,7 +7615,7 @@ static void sr_interpolate_scanline_UV_pixmap_bilinear(sr_backbuffer_t* backbuff
             {
                 keys |= texels[k] == s.key ? 1u << k : 0u;
             }
-            if (!first && keys == 0 && u == uc && column0 != column1) { break; }
+            if (!first && (keys == 0 || keys == 0xfu) && u == uc && column0 != column1) { break; }
             first = false;
 
             if (keys == 0xfu)
