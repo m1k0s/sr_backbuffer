@@ -1589,7 +1589,7 @@ static void perf_nuklear_suite(sr_backbuffer_t* backbuffer)
         }
     }
 
-    perf_log("perf: nuklear renderer %d, blend %d\n", (int)NK_BACKBUFFER_RENDERER, (int)NK_BACKBUFFER_BLEND);
+    perf_log("perf: nuklear renderer %d, blend %d, antialias %d\n", (int)NK_BACKBUFFER_RENDERER, (int)NK_BACKBUFFER_BLEND, (int)NK_BACKBUFFER_ANTIALIAS);
     perf_nuklear_counts();
     perf_run(backbuffer, "nuklear demo build", &perf_op_nuklear_build, 1);
     perf_run(backbuffer, "nuklear demo", &perf_op_nuklear, 1);

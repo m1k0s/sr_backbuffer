@@ -1,10 +1,10 @@
 # lib/nuklear
 
 The renderer's modes are documented in `nuklear_backbuffer.h` (`NK_BACKBUFFER_RENDERER`,
-`NK_BACKBUFFER_BLEND`).
+`NK_BACKBUFFER_BLEND`, `NK_BACKBUFFER_ANTIALIAS`).
 
-- Renderer 0's frames must stay identical to what it drew before renderer 1 existed: check a
-  change to it with `tools/check/regression.sh`.
+- Renderer 0's frames, without `NK_BACKBUFFER_ANTIALIAS`, must stay identical to what it drew
+  before renderer 1 existed: check a change to it with `tools/check/regression.sh`.
 - Renderer 1 builds thick strokes from filled shapes that share vertices so the fill rule
   leaves no gaps: keep shared vertices shared when changing it, and its maths 32-bit fixed point
   with no new divisions.

@@ -48,6 +48,17 @@
 #ifndef NK_BACKBUFFER_BLEND
 #define NK_BACKBUFFER_BLEND 0
 #endif
+
+/**
+ *  1 to antialias the edges of filled circles, rounded rects and arcs, and of their outlines a
+ *  pixel thick, with either renderer. 0 by default: an antialiased shape costs about 2 to 3
+ *  times as much as an aliased one on the ESP32, all of it in its edge. Thicker outlines are
+ *  drawn aliased. Antialiased edges lie on the pixels' outer edges, so a shape can look up to
+ *  half a pixel larger. Needs the library built with SR_ANTIALIAS.
+ */
+#ifndef NK_BACKBUFFER_ANTIALIAS
+#define NK_BACKBUFFER_ANTIALIAS 0
+#endif
 #define NK_INCLUDE_DEFAULT_ALLOCATOR
 #define NK_INCLUDE_STANDARD_VARARGS
 // Commands' padding is zeroed, so that a frame's commands can be compared with the last's
@@ -65,7 +76,8 @@ extern "C" {
  *  - With NK_BACKBUFFER_RENDERER 1, outlines are as thick as Nuklear asks and colours with alpha
  *    0 draw nothing. With NK_BACKBUFFER_BLEND as well, partly transparent filled rects with
  *    square corners are blended.
- *  - Rects with a colour at each corner are blended. Every other command is drawn opaque.
+ *  - Rects with a colour at each corner are blended. Every other command is drawn opaque, but
+ *    with NK_BACKBUFFER_ANTIALIAS the edges of circles, rounded rects and arcs are blended.
  *  @param context      the context.
  *  @param backbuffer   the backbuffer.
  */
