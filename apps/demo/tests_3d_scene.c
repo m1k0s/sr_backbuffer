@@ -774,10 +774,11 @@ static sr_3d_triangle_list_t* scene_triangles = NULL;
 static uint16_t scene_bands = 0;
 
 // The scenes' meshes and materials, made on the first call: the textures into pixmaps, the
-// meshes into static arrays.
+// meshes into static arrays. Not floor: that is the C library's, which cl rejects a file-scope
+// variable of.
 static sr_3d_material_t tiles[FLOOR_BANDS], back_stone, left_stone, right_stone, pillar_stone, wood, metal, leaves, sky;
 static sr_3d_submesh_t sky_submesh, back_wall_submesh, left_wall_submesh, right_wall_submesh, pillar_submesh, wood_submesh, metal_submesh, bush_submesh;
-static sr_3d_mesh_t sky_quads, floor, back_wall, left_wall, right_wall, pillar, wooden_crate, metal_crate, bush;
+static sr_3d_mesh_t sky_quads, floor_quads, back_wall, left_wall, right_wall, pillar, wooden_crate, metal_crate, bush;
 
 static void scene_initialize(sr_allocator_t allocator)
 {
@@ -828,7 +829,7 @@ static void scene_initialize(sr_allocator_t allocator)
     floor_initialize(allocator);
     bush_initialize();
     sky_mesh(&sky_quads, &sky_submesh, &sky);
-    floor_mesh(&floor, tiles);
+    floor_mesh(&floor_quads, tiles);
     box_mesh(&back_wall, &back_wall_submesh, &back_stone);
     box_mesh(&left_wall, &left_wall_submesh, &left_stone);
     box_mesh(&right_wall, &right_wall_submesh, &right_stone);
@@ -877,7 +878,7 @@ static void scene_add_instances(sr_fixed_t sina, sr_fixed_t cosa, bool dense)
     sr_3d_transform_t model;
     sr_3d_transform_identity(&model);
     scene_add(&sky_quads, &model);
-    scene_add(&floor, &model);
+    scene_add(&floor_quads, &model);
     scene_add_placed(&back_wall, scene_back_wall, sizeof(scene_back_wall) / sizeof(*scene_back_wall));
     scene_add_placed(&left_wall, scene_left_wall, sizeof(scene_left_wall) / sizeof(*scene_left_wall));
     scene_add_placed(&right_wall, scene_right_wall, sizeof(scene_right_wall) / sizeof(*scene_right_wall));
