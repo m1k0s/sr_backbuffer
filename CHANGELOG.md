@@ -310,9 +310,9 @@ to the pixels drawn is listed under Changed.
 - `sr_draw_arc()` and `sr_draw_arc_closed()` without `SR_DRAW_ANTIALIAS` draw the pixels of
   `sr_draw_circle()`'s outline that `sr_fill_arc()` fills, rather than a polyline: a whole turn
   is that circle, arcs sharing an angle draw each pixel once, and a closed arc's lines meet its
-  ends. On the ESP32 `sr_draw_arc 48 240deg` is 46% faster (190.07 to 102.98 us) and
-  `sr_draw_arc 24 200deg` 26%, but a very small arc is slower: `sr_draw_arc 8 90deg` 8.55 to
-  14.12 us. A radius over 16383 is still a polyline.
+  ends. On the ESP32 `sr_draw_arc 48 240deg` is 67% faster (190.07 to 62.87 us), but a very
+  small arc is slower: `sr_draw_arc 8 90deg` 8.55 to 12.48 us. A radius over 16383 is still a
+  polyline.
 - One env, `T-Display-S3-AMOLED`, builds for both versions of the LilyGO T-Display-S3-AMOLED
   without touch, replacing `-V1` and `-V2`, which built the same firmware.
 - One env, `Waveshare-S3-Touch-AMOLED`, builds for both revisions of the Waveshare

@@ -5616,39 +5616,13 @@ static SR_ALWAYS_INLINE int32_t sr_arc_side_edge(const sr_arc_sides_t* sides, ui
     return sides->cx + (int32_t)((t + (1 << SR_ARC_SLOPE_SHIFT) - 1) >> SR_ARC_SLOPE_SHIFT);
 }
 
-// Whether column x of a row is inside a sector, given the row's edges e0 and e1 from
-// sr_arc_side_edge: as sr_fill_arc_row decides.
-static SR_ALWAYS_INLINE bool sr_arc_inside(const sr_arc_sides_t* sides, int32_t x, int32_t e0, int32_t e1)
-{
-    const bool in0 = sides->right[0] ? x >= e0 : x < e0;
-    const bool in1 = sides->right[1] ? x >= e1 : x < e1;
-    return sides->either ? in0 || in1 : in0 && in1;
-}
-
-// Pixels x0 and x1 of row y, dy from the centre, those inside a sector's sides.
-static void sr_draw_arc_points(sr_backbuffer_t* backbuffer, uint16_t flags, void (*draw_pixel)(sr_backbuffer_t*, uint16_t, int32_t, int32_t, sr_pixel_t), const sr_arc_sides_t* sides, int32_t x0, int32_t x1, int32_t y, int32_t dy, sr_pixel_t color)
-{
-    const int32_t e0 = sr_arc_side_edge(sides, 0, dy);
-    const int32_t e1 = sr_arc_side_edge(sides, 1, dy);
-    if (sr_arc_inside(sides, x0, e0, e1)) { draw_pixel(backbuffer, flags, x0, y, color); }
-    if (sr_arc_inside(sides, x1, e0, e1)) { draw_pixel(backbuffer, flags, x1, y, color); }
-}
-
-// The four pixels dx and dy out from an ellipse's centres, those inside a sector's sides when
-// there are any.
-static SR_ALWAYS_INLINE void sr_draw_ellipse_point4(sr_backbuffer_t* backbuffer, uint16_t flags, void (*draw_pixel)(sr_backbuffer_t*, uint16_t, int32_t, int32_t, sr_pixel_t), int32_t cx0, int32_t cy0, int32_t cx1, int32_t cy1, int32_t dx, int32_t dy, const sr_arc_sides_t* sides, sr_pixel_t color)
+// The four pixels dx and dy out from an ellipse's centres.
+static SR_ALWAYS_INLINE void sr_draw_ellipse_point4(sr_backbuffer_t* backbuffer, uint16_t flags, void (*draw_pixel)(sr_backbuffer_t*, uint16_t, int32_t, int32_t, sr_pixel_t), int32_t cx0, int32_t cy0, int32_t cx1, int32_t cy1, int32_t dx, int32_t dy, sr_pixel_t color)
 {
     const int32_t x0_ = cx0 - dx;
     const int32_t x1_ = cx1 + dx;
     const int32_t y0_ = cy0 - dy;
     const int32_t y1_ = cy1 + dy;
-    if (sides != NULL)
-    {
-        // Rows outside the sector's box or the scissor cost only these tests.
-        if (y0_ >= sides->first_row && y0_ <= sides->last_row) { sr_draw_arc_points(backbuffer, flags, draw_pixel, sides, x0_, x1_, y0_, -dy, color); }
-        if (y1_ >= sides->first_row && y1_ <= sides->last_row) { sr_draw_arc_points(backbuffer, flags, draw_pixel, sides, x0_, x1_, y1_, dy, color); }
-        return;
-    }
     draw_pixel(backbuffer, flags, x0_, y0_, color);
     draw_pixel(backbuffer, flags, x1_, y0_, color);
     draw_pixel(backbuffer, flags, x0_, y1_, color);
@@ -5656,9 +5630,10 @@ static SR_ALWAYS_INLINE void sr_draw_ellipse_point4(sr_backbuffer_t* backbuffer,
 }
 
 // The outline of an ellipse a and b from its centres (cx0 and cx1 its left and right halves'
-// columns, cy0 and cy1 its top and bottom halves' rows) by the midpoint walk, the pixels inside
-// a sector's sides when there are any.
-static SR_ALWAYS_INLINE void sr_draw_ellipse_points(sr_backbuffer_t* backbuffer, uint16_t flags, void (*draw_pixel)(sr_backbuffer_t*, uint16_t, int32_t, int32_t, sr_pixel_t), int32_t cx0, int32_t cy0, int32_t cx1, int32_t cy1, int32_t a, int32_t b, const sr_arc_sides_t* sides, sr_pixel_t color)
+// columns, cy0 and cy1 its top and bottom halves' rows) by the midpoint walk. For a circle
+// (a and b equal, cx0 and cx1, cy0 and cy1 too) these are sr_draw_arc_octant's octants: keep
+// the two in step.
+static SR_ALWAYS_INLINE void sr_draw_ellipse_points(sr_backbuffer_t* backbuffer, uint16_t flags, void (*draw_pixel)(sr_backbuffer_t*, uint16_t, int32_t, int32_t, sr_pixel_t), int32_t cx0, int32_t cy0, int32_t cx1, int32_t cy1, int32_t a, int32_t b, sr_pixel_t color)
 {
     int32_t a2 = a * a;
     int32_t b2 = b * b;
@@ -5673,7 +5648,7 @@ static SR_ALWAYS_INLINE void sr_draw_ellipse_points(sr_backbuffer_t* backbuffer,
     for (; b2 * x_r1 <= a2 * y_r1; ++x_r1)
     {
         y_tip = y_r1;
-        sr_draw_ellipse_point4(backbuffer, flags, draw_pixel, cx0, cy0, cx1, cy1, x_r1, y_r1, sides, color);
+        sr_draw_ellipse_point4(backbuffer, flags, draw_pixel, cx0, cy0, cx1, cy1, x_r1, y_r1, color);
         if (s >= 0) { s += four_a2 * (1 - y_r1); --y_r1; }
         s += b2 * (4 * x_r1 + 6);
     }
@@ -5686,7 +5661,7 @@ static SR_ALWAYS_INLINE void sr_draw_ellipse_points(sr_backbuffer_t* backbuffer,
     for (; a2 * y_r2 <= b2 * x_r2; ++y_r2)
     {
         x_tip = x_r2;
-        sr_draw_ellipse_point4(backbuffer, flags, draw_pixel, cx0, cy0, cx1, cy1, x_r2, y_r2, sides, color);
+        sr_draw_ellipse_point4(backbuffer, flags, draw_pixel, cx0, cy0, cx1, cy1, x_r2, y_r2, color);
         if (s >= 0) { s += four_b2 * (1 - x_r2); --x_r2; }
         s += a2 * (4 * y_r2 + 6);
     }
@@ -5698,12 +5673,12 @@ static SR_ALWAYS_INLINE void sr_draw_ellipse_points(sr_backbuffer_t* backbuffer,
     if (x_r2 < 0) { x_r2 = 0; }
     for (; y_r2 < y_tip; ++y_r2)
     {
-        sr_draw_ellipse_point4(backbuffer, flags, draw_pixel, cx0, cy0, cx1, cy1, x_r2, y_r2, sides, color);
+        sr_draw_ellipse_point4(backbuffer, flags, draw_pixel, cx0, cy0, cx1, cy1, x_r2, y_r2, color);
     }
     if (y_r1 < 0) { y_r1 = 0; }
     for (; x_r1 < x_tip; ++x_r1)
     {
-        sr_draw_ellipse_point4(backbuffer, flags, draw_pixel, cx0, cy0, cx1, cy1, x_r1, y_r1, sides, color);
+        sr_draw_ellipse_point4(backbuffer, flags, draw_pixel, cx0, cy0, cx1, cy1, x_r1, y_r1, color);
     }
 }
 
@@ -5760,7 +5735,7 @@ void sr_draw_circle(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x, int1
     int32_t cy0 = y0 + b;
     int32_t cy1 = y1 - b;
 
-    sr_draw_ellipse_points(backbuffer, flags, draw_pixel, cx0, cy0, cx1, cy1, a, b, NULL, color);
+    sr_draw_ellipse_points(backbuffer, flags, draw_pixel, cx0, cy0, cx1, cy1, a, b, color);
 }
 
 // The rows of a shape that is symmetric about a vertical and a horizontal line, such
@@ -6103,6 +6078,191 @@ static SR_NOINLINE void sr_fill_arc_aliased(sr_backbuffer_t* backbuffer, uint16_
     sr_fill_ellipse_rows(&rows, radius, radius, &sides);
 }
 
+// A side of an aliased sector as a half-plane through the centre: a pixel dx and dy from the
+// centre is inside when a * dx + b * dy >= 0, or > 0 when strict. These are the pixels
+// sr_arc_side_edge puts inside, as a whole x is at least ceil(q) exactly when it is at least q.
+typedef struct
+{
+    int32_t a;
+    int32_t b;
+    bool strict;
+} sr_arc_plane_t;
+
+static SR_ALWAYS_INLINE bool sr_arc_plane_inside(const sr_arc_plane_t* plane, int64_t v)
+{
+    return plane->strict ? v > 0 : v >= 0;
+}
+
+// The largest radius whose planes' values fit in int32_t: they reach (1 << SR_ARC_SLOPE_SHIFT) *
+// radius * (radius + 2), with sr_arc_sides_init's slopes at most radius + 1 across a pixel.
+#define SR_ARC_PLANE_RADIUS_32 179
+
+// One octant of the outline of sr_draw_circle's circle radius, by the midpoint walk: steps u and
+// v from the centre, 0 <= u <= v, turned into the octant. Each step of u moves the pixel, its
+// byte offset from first_row's start and the planes' values by u_*, each step of v down by v_*.
+// The planes' values are less 1 for a strict plane, so a pixel is inside one where its value
+// is not negative; for a sector wider than half a turn they are complemented, so a pixel is
+// outside one where its value is not negative.
+typedef struct
+{
+    int32_t x;
+    int32_t y;
+    int32_t offset;
+    int32_t u_x;
+    int32_t u_y;
+    int32_t u_offset;
+    int32_t v_x;
+    int32_t v_y;
+    int32_t v_offset;
+    int64_t plane[2];       // at the first pixel
+    int32_t u_plane[2];
+    int32_t v_plane[2];
+} sr_arc_octant_t;
+
+// Draws an octant's pixels on rows first_row to first_row + row_span (base is first_row's start),
+// with clip only those on columns x0 to x0 + column_span, with test only those inside the
+// planes, their values in int64_t with wide; either is -1 for a sector wider than half a turn,
+// 0 otherwise. The eight octants are sr_draw_ellipse_points' pixels for that circle, as its two
+// regions mirror each other and its carrying on never runs for a circle.
+static SR_ALWAYS_INLINE void sr_draw_arc_octant(uint8_t* base, const sr_arc_octant_t* octant, int32_t radius, int32_t either, bool test, bool wide, bool clip, int32_t first_row, uint32_t row_span, int32_t x0, uint32_t column_span, sr_pixel_t color)
+{
+    int32_t x = octant->x;
+    int32_t y = octant->y;
+    int32_t offset = octant->offset;
+    int64_t wide0 = octant->plane[0];
+    int64_t wide1 = octant->plane[1];
+    int32_t plane0 = (int32_t)octant->plane[0];
+    int32_t plane1 = (int32_t)octant->plane[1];
+    // sr_draw_ellipse_points' first region for a and b both radius, its terms divided by radius^2.
+    int32_t s = 3 - 2 * radius;
+    int32_t v = radius;
+    for (int32_t u = 0; u <= v; ++u)
+    {
+        bool draw = (uint32_t)(y - first_row) <= row_span;
+        if (clip) { draw = draw && (uint32_t)(x - x0) <= column_span; }
+        // Inside both planes, or with either not outside both.
+        if (test && wide) { draw = draw && ((wide0 | wide1) ^ either) >= 0; }
+        if (test && !wide) { draw = draw && ((plane0 | plane1) ^ either) >= 0; }
+        if (draw) { *(sr_pixel_t*)(base + offset) = color; }
+        if (s >= 0)
+        {
+            s += 4 * (1 - v);
+            --v;
+            if (clip) { x += octant->v_x; }
+            y += octant->v_y;
+            offset += octant->v_offset;
+            if (test && wide) { wide0 += octant->v_plane[0]; wide1 += octant->v_plane[1]; }
+            if (test && !wide) { plane0 += octant->v_plane[0]; plane1 += octant->v_plane[1]; }
+        }
+        s += 4 * u + 6;
+        if (clip) { x += octant->u_x; }
+        y += octant->u_y;
+        offset += octant->u_offset;
+        if (test && wide) { wide0 += octant->u_plane[0]; wide1 += octant->u_plane[1]; }
+        if (test && !wide) { plane0 += octant->u_plane[0]; plane1 += octant->u_plane[1]; }
+    }
+}
+
+// The octants of an aliased sector's outline, for sr_arc_angles' a_min, a_max and sweep, on rows
+// first_row to last_row: each drawn whole, drawn pixel by pixel within the planes, or skipped.
+static void sr_draw_arc_octants(sr_backbuffer_t* backbuffer, int32_t cx, int32_t cy, int32_t radius, sr_fixed_t a_min, sr_fixed_t a_max, sr_fixed_t sweep, const sr_arc_plane_t planes[2], bool either, int32_t first_row, int32_t last_row, sr_pixel_t color)
+{
+    uint8_t* base = sr_backbuffer_row(backbuffer, first_row);
+    const int32_t pitch = backbuffer->pitch;
+    const uint32_t row_span = (uint32_t)(last_row - first_row);
+    const int32_t x0 = backbuffer->scissor_x0;
+    const uint32_t column_span = (uint32_t)(backbuffer->scissor_x1 - x0);
+    const bool wide = radius > SR_ARC_PLANE_RADIUS_32;
+    // Bounds on an octant's pixels: u at most radius / sqrt(2), v at least radius / sqrt(2) - 1.
+    const int32_t u_max = (3 * radius) / 4 + 1;
+    const int32_t v_min = radius / 2 - 1;
+
+    // The octants the angles fall in, by angle: 0 from 0 to 45 degrees, clockwise as y points
+    // down; the planes decide which of their pixels are drawn. A side's direction is out by less
+    // than 0.05 degrees (sr_maths_trig's precision and the slope's), so it can put pixels across
+    // an octant's edge only when its angle is within margin of it: then one octant more.
+    const sr_fixed_t eighth = SR_FIXED_360 / 8;
+    const sr_fixed_t margin = SR_FIXED_360 / 256;
+    uint32_t first_octant = (uint32_t)(a_min / eighth);
+    const uint32_t last_octant = (uint32_t)(a_max / eighth);
+    uint32_t count = ((last_octant - first_octant) & 7) + 1;
+    if (a_min - (sr_fixed_t)first_octant * eighth < margin) { first_octant += 7; ++count; }
+    if ((sr_fixed_t)(last_octant + 1) * eighth - a_max < margin) { ++count; }
+    if (sweep >= SR_FIXED_360 * 3 / 4 || count > 8) { count = 8; }
+    const int32_t outside = either ? -1 : 0;
+    for (uint32_t n = 0; n < count; ++n)
+    {
+        const uint32_t k = (first_octant + n) & 7;
+        const int32_t sx = ((k + 2) & 4) != 0 ? -1 : 1;
+        const int32_t sy = (k & 4) != 0 ? -1 : 1;
+        const bool swap = ((k + 1) & 2) == 0;
+
+        // The octant's box from the centre, as the distances along each axis's sign.
+        const int32_t near_x = swap ? v_min : 0;
+        const int32_t far_x = swap ? radius : u_max;
+        const int32_t near_y = swap ? 0 : v_min;
+        const int32_t far_y = swap ? u_max : radius;
+        const int32_t left = sx > 0 ? cx + near_x : cx - far_x;
+        const int32_t right = sx > 0 ? cx + far_x : cx - near_x;
+        const int32_t top = sy > 0 ? cy + near_y : cy - far_y;
+        const int32_t bottom = sy > 0 ? cy + far_y : cy - near_y;
+        if (bottom < first_row || top > last_row || right < backbuffer->scissor_x0 || left > backbuffer->scissor_x1) { continue; }
+
+        // u steps along the octant's axis from (0, radius), turned; v steps back towards the
+        // centre. The planes' changes fit in int32_t: |a| + |b| is at most (radius + 2) << 16.
+        sr_arc_octant_t octant;
+        octant.u_x = swap ? 0 : sx;
+        octant.u_y = swap ? sy : 0;
+        octant.v_x = swap ? -sx : 0;
+        octant.v_y = swap ? 0 : -sy;
+        octant.x = cx - radius * octant.v_x;
+        octant.y = cy - radius * octant.v_y;
+        octant.offset = pitch * (octant.y - first_row) + (int32_t)sizeof(sr_pixel_t) * octant.x;
+        octant.u_offset = pitch * octant.u_y + (int32_t)sizeof(sr_pixel_t) * octant.u_x;
+        octant.v_offset = pitch * octant.v_y + (int32_t)sizeof(sr_pixel_t) * octant.v_x;
+
+        // Each pixel of the octant is a sum of its axis's direction (-v_*) and its diagonal's
+        // (u_* - v_*), neither weight negative, so a plane that holds for both holds for every
+        // pixel, and one that fails for both fails for every pixel.
+        bool all_in[2];
+        bool all_out[2];
+        for (uint32_t i = 0; i < 2; ++i)
+        {
+            const int32_t u_plane = planes[i].a * octant.u_x + planes[i].b * octant.u_y;
+            const int32_t v_plane = planes[i].a * octant.v_x + planes[i].b * octant.v_y;
+            const int64_t plane = -(int64_t)radius * v_plane - (planes[i].strict ? 1 : 0);
+            octant.u_plane[i] = either ? -u_plane : u_plane;
+            octant.v_plane[i] = either ? -v_plane : v_plane;
+            octant.plane[i] = either ? ~plane : plane;
+            const bool axis_in = sr_arc_plane_inside(&planes[i], -v_plane);
+            const bool diagonal_in = sr_arc_plane_inside(&planes[i], u_plane - v_plane);
+            all_in[i] = axis_in && diagonal_in;
+            all_out[i] = !axis_in && !diagonal_in;
+        }
+        const bool whole = either ? all_in[0] || all_in[1] : all_in[0] && all_in[1];
+        const bool none = either ? all_out[0] && all_out[1] : all_out[0] || all_out[1];
+        if (none) { continue; }
+
+        // Rows are kept to first_row to last_row, within the scissor; an octant whose columns are
+        // within it too needs no test of each column.
+        const bool clip = left < backbuffer->scissor_x0 || right > backbuffer->scissor_x1;
+        if (whole)
+        {
+            if (!clip) { sr_draw_arc_octant(base, &octant, radius, outside, false, false, false, first_row, row_span, x0, column_span, color); }
+            else { sr_draw_arc_octant(base, &octant, radius, outside, false, false, true, first_row, row_span, x0, column_span, color); }
+        }
+        else if (wide)
+        {
+            sr_draw_arc_octant(base, &octant, radius, outside, true, true, true, first_row, row_span, x0, column_span, color);
+        }
+        else
+        {
+            if (!clip) { sr_draw_arc_octant(base, &octant, radius, outside, true, false, false, first_row, row_span, x0, column_span, color); }
+            else { sr_draw_arc_octant(base, &octant, radius, outside, true, false, true, first_row, row_span, x0, column_span, color); }
+        }
+    }
+}
+
 // sr_draw_arc and, with closed set, sr_draw_arc_closed without SR_DRAW_ANTIALIAS: the pixels of
 // sr_draw_circle's outline, for the circle 2 * radius + 1 across, that sr_fill_arc fills, and
 // for closed, lines from the centre to the arc's ends.
@@ -6132,8 +6292,27 @@ static SR_NOINLINE void sr_draw_arc_aliased(sr_backbuffer_t* backbuffer, uint16_
     const uint32_t clip = sr_arc_sides_init(&sides, backbuffer, &flags, cx, cy, radius, a_min, a_max, sweep, ends);
     if (clip == SR_CLIP_REJECTED) { return; }
 
-    void (*draw_pixel)(sr_backbuffer_t*, uint16_t, int32_t, int32_t, sr_pixel_t) = clip != SR_CLIP_CHECKED_NONE ? &sr_draw_pixel_clip : &sr_draw_pixel_noclip;
-    sr_draw_ellipse_points(backbuffer, flags, draw_pixel, cx, cy, cx, cy, radius, radius, &sides, color);
+    // sr_arc_side_edge's sides as planes.
+    sr_arc_plane_t planes[2];
+    for (uint32_t i = 0; i < 2; ++i)
+    {
+        if (sides.horizontal[i])
+        {
+            // The rows at or below the centre, or those above it.
+            planes[i].a = 0;
+            planes[i].b = sides.below[i] ? 1 : -1;
+            planes[i].strict = !sides.below[i];
+        }
+        else
+        {
+            // Right-keeping: dx >= slope * dy; left-keeping: dx < slope * dy.
+            const int32_t sign = sides.right[i] ? 1 : -1;
+            planes[i].a = sign * (1 << SR_ARC_SLOPE_SHIFT);
+            planes[i].b = -sign * sides.slope[i];
+            planes[i].strict = !sides.right[i];
+        }
+    }
+    sr_draw_arc_octants(backbuffer, cx, cy, radius, a_min, a_max, sweep, planes, sides.either, sides.first_row, sides.last_row, color);
     if (closed)
     {
         // The ends lie in the box the scissor test took.
