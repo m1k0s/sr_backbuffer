@@ -506,7 +506,7 @@ static int32_t long_press_y = 0;
 // Scrolling (a trackpad's two fingers, or a mouse wheel) pans as the arrow keys do, the
 // content following the fingers, SCROLL_PIXELS_PER_LINE pixels a line: what it has scrolled
 // since the last update, in pixels.
-#define SCROLL_PIXELS_PER_LINE 10
+#define SCROLL_PIXELS_PER_LINE 7
 static sr_fixed_t scroll_pan_x = 0;
 static sr_fixed_t scroll_pan_y = 0;
 // app_frame restarts its clock: at the first frame, and after the app was hidden.
@@ -1380,8 +1380,8 @@ void app_event(const app_event_t* event)
         if (nk_window_is_any_hovered(&nk_ctx)) { break; }
 #endif
         // dx is the view moving right, so the content moves left; dy is the content moving down.
-        scroll_pan_x -= SR_FLOAT_TO_FIXED(event->scroll.dx * (float)SCROLL_PIXELS_PER_LINE);
-        scroll_pan_y += SR_FLOAT_TO_FIXED(event->scroll.dy * (float)SCROLL_PIXELS_PER_LINE);
+        scroll_pan_x += SR_FLOAT_TO_FIXED(event->scroll.dx * (float)SCROLL_PIXELS_PER_LINE);
+        scroll_pan_y -= SR_FLOAT_TO_FIXED(event->scroll.dy * (float)SCROLL_PIXELS_PER_LINE);
         break;
     case APP_EVENT_TOUCH_DOWN:
     case APP_EVENT_TOUCH_MOVE:
