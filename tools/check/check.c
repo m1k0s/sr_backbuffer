@@ -1016,6 +1016,194 @@ static void check_depth_only(sr_allocator_t a)
     sr_backbuffer_destroy(pixmap);
 }
 
+// What check_staged_clear draws: still meshes and sprites staged once, and what moves.
+typedef struct
+{
+    sr_3d_camera_t camera;
+    sr_3d_light_t light;
+    sr_3d_mesh_instance_t still[3];
+    sr_3d_sprite_instance_t still_sprites[2];
+    sr_3d_mesh_instance_t moving[2];        // A cube, and a teapot that tests depth without writing it.
+    sr_3d_sprite_instance_t moving_sprite;  // A sprite that tests depth without writing it.
+    sr_3d_mesh_instance_t hidden;           // A cube written into the staged depth alone, later on.
+} staged_scene_t;
+
+// Places a mesh at x, y, z, turned and height high.
+static void place_mesh(sr_3d_mesh_instance_t* instance, const sr_3d_mesh_t* mesh, const sr_3d_material_t* material, sr_fixed_t x, sr_fixed_t y, sr_fixed_t z, sr_fixed_t height)
+{
+    instance->mesh = mesh;
+    instance->material = material;
+    sr_3d_transform_identity(&instance->model);
+    sr_3d_transform_translate(&instance->model, x, y, z);
+    sr_3d_transform_rotate_y(&instance->model, SR_FLOAT_TO_FIXED(0.6f), SR_FLOAT_TO_FIXED(0.8f));
+    const sr_fixed_t scale = SR_FIXED_DIV(height, mesh->positions_extents[1]);
+    sr_3d_transform_scale(&instance->model, scale, scale, scale);
+}
+
+// The moving meshes and sprite of frame f, drawn after the still ones or the staged clear.
+static void draw_moving(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, staged_scene_t* s, int32_t f, sr_run_parallel_t run)
+{
+    // Still for frames 1 to 3 and 4 to 8, so that a banded display skips bands.
+    static const float xs[9] = { -1.6f, -0.4f, -0.4f, -0.4f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f };
+    const sr_fixed_t x = SR_FLOAT_TO_FIXED(xs[f]);
+    sr_3d_transform_t* model = &s->moving[0].model;
+    sr_3d_transform_identity(model);
+    sr_3d_transform_translate(model, x, SR_FLOAT_TO_FIXED(-0.3f), SR_FLOAT_TO_FIXED(0.4f));
+    const sr_fixed_t scale = SR_FIXED_DIV(SR_FLOAT_TO_FIXED(0.8f), s->moving[0].mesh->positions_extents[1]);
+    sr_3d_transform_scale(model, scale, scale, scale);
+    sr_3d_transform_identity(&s->moving[1].model);
+    sr_3d_transform_translate(&s->moving[1].model, -x, SR_FLOAT_TO_FIXED(0.1f), SR_FLOAT_TO_FIXED(-0.9f));
+    const sr_fixed_t teapot_scale = SR_FIXED_DIV(SR_FLOAT_TO_FIXED(1.3f), s->moving[1].mesh->positions_extents[1]);
+    sr_3d_transform_scale(&s->moving[1].model, teapot_scale, teapot_scale, teapot_scale);
+    s->moving_sprite.position[0] = x / 2;
+    for (int32_t i = 0; i < 2; ++i)
+    {
+        sr_3d_draw_mesh(backbuffer, z_buffer, &s->camera, &s->light, s->moving[i].mesh, NULL, &s->moving[i].model, .material = s->moving[i].material, .run = run);
+    }
+    sr_3d_draw_sprites(backbuffer, z_buffer, &s->camera, &s->moving_sprite, 1, .run = run);
+}
+
+// The still meshes and sprites, into a backbuffer or with NULL into the z-buffer alone; from
+// frame 7, with the hidden cube's depth.
+static void draw_still(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const staged_scene_t* s, int32_t f)
+{
+    for (int32_t i = 0; i < 3; ++i)
+    {
+        sr_3d_draw_mesh(backbuffer, z_buffer, &s->camera, &s->light, s->still[i].mesh, NULL, &s->still[i].model, .material = s->still[i].material, .run = &sr_run_serial);
+    }
+    sr_3d_draw_sprites(backbuffer, z_buffer, &s->camera, s->still_sprites, 2, .run = &sr_run_serial);
+    if (f >= 7) { sr_3d_draw_mesh(NULL, z_buffer, &s->camera, NULL, s->hidden.mesh, NULL, &s->hidden.model, .run = &sr_run_serial); }
+}
+
+// sr_3d_clear to a staged image and depth: a frame cleared to still meshes and sprites drawn
+// once, then the moving ones drawn over it, is the frame drawing all of them every time gives,
+// with a mesh and a sprite that only test depth, which take the staged depth too. On a pixmap,
+// and into a display whole-frame, on threads and banded, where bands are skipped while nothing
+// moves and drawn again when the staged depth changes alone.
+static void check_staged_clear(sr_allocator_t a)
+{
+    enum { WIDTH = 96, HEIGHT = 64, FRAMES = 9 };
+    const sr_pixel_t background_color = sr_pack_pixel(30, 34, 46);
+    sr_backbuffer_t* reference = sr_pixmap_create(WIDTH, HEIGHT, NULL, a, a);
+    sr_3d_z_buffer_t* reference_depth = sr_3d_z_buffer_create(WIDTH, HEIGHT, a);
+    sr_backbuffer_t* staged = sr_pixmap_create(WIDTH, HEIGHT, NULL, a, a);
+    sr_3d_z_buffer_t* staged_depth = sr_3d_z_buffer_create(WIDTH, HEIGHT, a);
+    sr_backbuffer_t* pixmap = sr_pixmap_create(WIDTH, HEIGHT, NULL, a, a);
+    sr_3d_z_buffer_t* z_buffer = sr_3d_z_buffer_create(WIDTH, HEIGHT, a);
+    sr_pixel_t* expected = (sr_pixel_t*)malloc(sizeof(sr_pixel_t) * WIDTH * HEIGHT * FRAMES);
+
+    staged_scene_t s;
+    memset(&s, 0, sizeof(s));
+    s.camera.half_width = SR_INT32_TO_FIXED(WIDTH / 2);
+    s.camera.half_height = SR_INT32_TO_FIXED(HEIGHT / 2);
+    sr_3d_perspective_init(&s.camera.projection, SR_INT32_TO_FIXED(55), SR_FIXED_DIV(s.camera.half_width, s.camera.half_height), SR_FIXED_1 / 2, SR_INT32_TO_FIXED(40));
+    const sr_fixed_t eye[3] = { SR_FLOAT_TO_FIXED(1.1f), SR_FLOAT_TO_FIXED(1.9f), SR_FLOAT_TO_FIXED(4.6f) };
+    const sr_fixed_t look[3] = { 0, 0, 0 };
+    const sr_fixed_t up[3] = { 0, SR_FIXED_1, 0 };
+    sr_3d_transform_look_at(&s.camera.transform, eye, look, up);
+    sr_3d_transform_identity(&s.light.transform);
+    s.light.color.r = s.light.color.g = s.light.color.b = SR_FIXED_1;
+
+    const sr_3d_material_t both = { .culling = SR_3D_CULL_NONE };
+    const sr_3d_material_t test_only = { .ambient = { SR_FIXED_1 / 2, SR_FIXED_1 / 4, 0 }, .compositing = SR_3D_DEPTH_WRITE_OFF };
+    place_mesh(&s.still[0], cube_mesh(), NULL, SR_FLOAT_TO_FIXED(-1.0f), SR_FLOAT_TO_FIXED(0.3f), 0, SR_FLOAT_TO_FIXED(1.2f));
+    place_mesh(&s.still[1], utah_teapot_mesh(), NULL, SR_FLOAT_TO_FIXED(0.6f), SR_FLOAT_TO_FIXED(-0.2f), SR_FLOAT_TO_FIXED(-0.5f), SR_FLOAT_TO_FIXED(1.6f));
+    place_mesh(&s.still[2], cube_mesh(), &both, SR_FLOAT_TO_FIXED(0.2f), SR_FLOAT_TO_FIXED(0.9f), SR_FLOAT_TO_FIXED(0.8f), SR_FLOAT_TO_FIXED(0.9f));
+    place_mesh(&s.hidden, cube_mesh(), NULL, SR_FLOAT_TO_FIXED(0.6f), SR_FLOAT_TO_FIXED(-0.4f), SR_FLOAT_TO_FIXED(1.4f), SR_FLOAT_TO_FIXED(0.5f));
+    s.moving[0].mesh = cube_mesh();
+    s.moving[1].mesh = utah_teapot_mesh();
+    s.moving[1].material = &test_only;
+
+    // A 9 by 7 sprite image, a third of its texels keyed out.
+    sr_backbuffer_t* image = sr_pixmap_create(9, 7, NULL, a, a);
+    for (int32_t y = 0; y < 7; ++y)
+    {
+        for (int32_t x = 0; x < 9; ++x)
+        {
+            ((sr_pixel_t*)sr_backbuffer_row(image, y))[x] = (x + 2 * y) % 3 == 0 ? image->transparent : sr_pack_pixel((uint8_t)(x * 28), (uint8_t)(y * 36), 90);
+        }
+    }
+    const sr_sprite_sheet_t sheet = { .image = image };
+    const sr_3d_sprite_t sprite = { .sheet = &sheet, .size = { SR_FLOAT_TO_FIXED(1.6f), SR_FLOAT_TO_FIXED(1.2f) } };
+    const sr_3d_sprite_t sprite_test_only = { .sheet = &sheet, .size = { SR_FLOAT_TO_FIXED(1.2f), SR_FLOAT_TO_FIXED(0.9f) }, .compositing = SR_3D_DEPTH_WRITE_OFF };
+    const sr_3d_sprite_instance_t still_sprites[2] = {
+        { &sprite, { SR_FLOAT_TO_FIXED(-0.4f), SR_FLOAT_TO_FIXED(0.2f), SR_FLOAT_TO_FIXED(0.6f) }, 0, 0 },
+        { &sprite, { SR_FLOAT_TO_FIXED(1.1f), SR_FLOAT_TO_FIXED(-0.5f), SR_FLOAT_TO_FIXED(-0.3f) }, 0, SR_SPRITE_FLIP_X },
+    };
+    memcpy(s.still_sprites, still_sprites, sizeof(still_sprites));
+    s.moving_sprite = (sr_3d_sprite_instance_t){ &sprite_test_only, { 0, SR_FLOAT_TO_FIXED(0.5f), SR_FLOAT_TO_FIXED(-0.2f) }, 0, 0 };
+
+    // The frames drawn whole, every mesh every time.
+    for (int32_t f = 0; f < FRAMES; ++f)
+    {
+        sr_3d_clear(reference, reference_depth, background_color);
+        draw_still(reference, reference_depth, &s, f);
+        draw_moving(reference, reference_depth, &s, f, &sr_run_serial);
+        for (int32_t row = 0; row < HEIGHT; ++row) { memcpy(expected + (f * HEIGHT + row) * WIDTH, sr_backbuffer_row(reference, row), sizeof(sr_pixel_t) * WIDTH); }
+    }
+    // The hidden cube, in the staged depth alone, must hide part of what moves.
+    if (memcmp(expected + 6 * HEIGHT * WIDTH, expected + 7 * HEIGHT * WIDTH, sizeof(sr_pixel_t) * WIDTH * HEIGHT) == 0)
+    {
+        fprintf(stderr, "staged clear: the hidden cube hides nothing\n");
+        check.failed = true;
+    }
+
+    const uint16_t band_rows[4] = { 0, 0, 0, 16 };
+    for (int32_t way = 0; way < 4; ++way)
+    {
+        const char* what = way == 0 ? "a pixmap" : way == 1 ? "a display on one thread" : way == 2 ? "a display on threads" : "a banded display";
+        sr_display_t* display = way == 0 ? NULL : sr_display_create(WIDTH, HEIGHT, band_rows[way], a, NULL, &send, NULL, a);
+        if (way == 2) { display->run = &platform_run_parallel; }
+        sr_backbuffer_t* backbuffer = way == 0 ? pixmap : display->backbuffer;
+        uint32_t still_sends[2] = { 0, 0 };
+        for (int32_t f = 0; f < FRAMES; ++f)
+        {
+            // Staged at the start; the hidden cube joins its depth alone, leaving its pixels as
+            // they are.
+            if (f == 0)
+            {
+                sr_3d_clear(staged, staged_depth, background_color);
+                draw_still(staged, staged_depth, &s, 0);
+            }
+            if (f == 7) { sr_3d_draw_mesh(NULL, staged_depth, &s.camera, NULL, s.hidden.mesh, NULL, &s.hidden.model, .run = &sr_run_serial); }
+            sr_3d_clear(backbuffer, z_buffer, background_color, .image = staged, .depth = staged_depth);
+            draw_moving(backbuffer, z_buffer, &s, f, way == 0 ? &sr_run_serial : 0);
+            bool same = true;
+            if (display == NULL)
+            {
+                for (int32_t row = 0; row < HEIGHT; ++row) { same = same && memcmp(sr_backbuffer_row(pixmap, row), expected + (f * HEIGHT + row) * WIDTH, sizeof(sr_pixel_t) * WIDTH) == 0; }
+            }
+            else
+            {
+                const uint32_t sends = present_counting_sends(display);
+                if (f == 3 || f == 6) { still_sends[f == 6] = sends; }
+                for (int32_t row = 0; row < HEIGHT; ++row) { same = same && memcmp(&screen[row * CAPTURE_MAX_WIDTH], expected + (f * HEIGHT + row) * WIDTH, sizeof(sr_pixel_t) * WIDTH) == 0; }
+            }
+            if (!same)
+            {
+                fprintf(stderr, "staged clear, %s, frame %d: other pixels than drawing every mesh\n", what, (int)f);
+                check.failed = true;
+            }
+        }
+        // Its triangles are hashed once they are the last frame's, so the third of frames 1 to 3
+        // and of 4 to 6 skip every band; the seventh is drawn again, as the staged depth changed.
+        if (way == 3)
+        {
+            expect_sends("staged clear, the same frame again", still_sends[0], 0);
+            expect_sends("staged clear, the same frame again before the depth changes", still_sends[1], 0);
+        }
+        if (display != NULL) { sr_display_destroy(display); }
+    }
+    free(expected);
+    sr_backbuffer_destroy(image);
+    sr_3d_z_buffer_destroy(z_buffer);
+    sr_backbuffer_destroy(pixmap);
+    sr_3d_z_buffer_destroy(staged_depth);
+    sr_backbuffer_destroy(staged);
+    sr_3d_z_buffer_destroy(reference_depth);
+    sr_backbuffer_destroy(reference);
+}
+
 // Makes an object with each of its allocations failing in turn, until one is made with none
 // failing: it comes back NULL having freed what it took, or made, and destroying it frees the
 // rest. Create makes it from failing_allocator.
@@ -2030,6 +2218,7 @@ int main(int argc, char** argv)
     check_sprite_picking(a);
     check_hit_texcoords();
     check_depth_only(a);
+    check_staged_clear(a);
     sr_display_t* display = sr_display_create(536, 240, 0, a, NULL, &send, NULL, a);
 
     // The app's test images.

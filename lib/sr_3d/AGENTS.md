@@ -53,6 +53,9 @@ Its Doxygen describes the pipeline. What a change can break:
   the loop's registers and cost meshes that ran none of the new code 1-3% on the ESP32. Add
   fields at a struct's end or out of line, and compare `sr_3d_prepare_mesh_emit`'s `entry`
   and loop with the parent's (`xtensa-esp32s3-elf-objdump -d` on the `.o`).
+- The test-only scanlines (`_no_write`) are reached through `_restoring` wrappers, which take a
+  staged depth (`sr_3d_clear`'s `.depth`) out of their loops, and are `SR_NOIPA`: a test inside
+  moved their loops, and called from one wrapper GCC specialised them.
 - A flag callers pass to an inlined function as a constant (`orthographic`) is tested as
   `SR_NEVER_TAKEN(flag)`, with nothing else on it, not even bitwise: GCC estimates a function's
   branches before inlining it, and a plain test moved the other copy's registers though it
