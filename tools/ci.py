@@ -224,15 +224,14 @@ if args.run:
                                capture_output=True, text=True).stdout.strip()
         tree = found or None
 else:
-    # The working tree as a commit on HEAD.
+    # The working tree as a new commit on HEAD, even when its tree is HEAD's: Gitea starts no run
+    # for a commit it has run before, so pushing HEAD itself would find that run again.
     if tree is None:
         tree = working_tree()
-    commit = git('rev-parse', 'HEAD')
-    if tree != git('rev-parse', 'HEAD^{tree}') or board_args:
-        message = f"wip: {checkout}'s working tree"
-        if board_args:
-            message += f'\n\nBoard-Args: {shlex.join(board_args)}'
-        commit = git('commit-tree', tree, '-p', 'HEAD', '-m', message)
+    message = f"wip: {checkout}'s working tree"
+    if board_args:
+        message += f'\n\nBoard-Args: {shlex.join(board_args)}'
+    commit = git('commit-tree', tree, '-p', 'HEAD', '-m', message)
     branch = f'board/{board}/{checkout}' if board else f'wip/{checkout}'
     git('push', '-q', '-f', 'local', f'{commit}:refs/heads/{branch}')
     print(f'pushed {commit[:7]} to {branch}' + (f' for board.py {shlex.join(board_args)}' if board_args else ''))
