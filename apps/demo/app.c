@@ -503,13 +503,24 @@ static bool long_press_down = false;
 static uint32_t long_press_ms = 0;
 static int32_t long_press_x = 0;
 static int32_t long_press_y = 0;
+// Scrolling (a trackpad's two fingers, or a mouse wheel) pans as the arrow keys do, the
+// content following the fingers, SCROLL_PIXELS_PER_LINE pixels a line: what it has scrolled
+// since the last update, in pixels.
+#define SCROLL_PIXELS_PER_LINE 10
+static sr_fixed_t scroll_pan_x = 0;
+static sr_fixed_t scroll_pan_y = 0;
 // app_frame restarts its clock: at the first frame, and after the app was hidden.
 static bool frame_restart = true;
 
 static void update(state_t* state, uint32_t delta_ms)
 {
     // It moves its ball itself, every frame (motion_update).
-    if (TEST_MOTION) { return; }
+    if (TEST_MOTION)
+    {
+        scroll_pan_x = 0;
+        scroll_pan_y = 0;
+        return;
+    }
 
     static button_state_t button1 = button_state_none;
     static button_state_t button2 = button_state_none;
@@ -584,8 +595,12 @@ static void update(state_t* state, uint32_t delta_ms)
             }
             break;
     }
+    state->ox += scroll_pan_x;
+    state->oy += scroll_pan_y;
+    scroll_pan_x = 0;
+    scroll_pan_y = 0;
 #if TEST_3D_SCENE
-    // Held, a button would take the pan on past where the scene stops panning.
+    // Held, a button or a scroll would take the pan on past where the scene stops panning.
     test_3d_scene_limit_offset(display->backbuffer->height, &state->ox, &state->oy);
 #endif
 
@@ -1358,7 +1373,16 @@ void app_event(const app_event_t* event)
         }
         break;
     }
-    case APP_EVENT_SCROLL: nuklear_scroll(event->scroll.dx, event->scroll.dy); break;
+    case APP_EVENT_SCROLL:
+        nuklear_scroll(event->scroll.dx, event->scroll.dy);
+#if TEST_NUKLEAR
+        // A Nuklear window under the pointer scrolls instead.
+        if (nk_window_is_any_hovered(&nk_ctx)) { break; }
+#endif
+        // dx is the view moving right, so the content moves left; dy is the content moving down.
+        scroll_pan_x -= SR_FLOAT_TO_FIXED(event->scroll.dx * (float)SCROLL_PIXELS_PER_LINE);
+        scroll_pan_y += SR_FLOAT_TO_FIXED(event->scroll.dy * (float)SCROLL_PIXELS_PER_LINE);
+        break;
     case APP_EVENT_TOUCH_DOWN:
     case APP_EVENT_TOUCH_MOVE:
     case APP_EVENT_TOUCH_UP:
