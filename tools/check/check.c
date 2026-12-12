@@ -182,6 +182,7 @@ static void draw_3d_scene_bands3(const frame_t* f) { draw_3d_scene_bands(f, 3); 
 static void draw_3d_scene_bands8(const frame_t* f) { draw_3d_scene_bands(f, 8); }
 static void draw_3d_scene_prepass(const frame_t* f) { test_3d_scene_meshes(f->bb, f->s, f->c, f->ox, f->oy, &sr_run_serial, false, true); }
 static void draw_3d_sprites(const frame_t* f) { test_3d_sprites(f->bb, f->s, f->c, (uint32_t)f->degrees / 10u, f->ox, f->oy); }
+static void draw_3d_sprites_picking(const frame_t* f) { test_3d_sprites_picking(f->bb, f->s, f->c, (uint32_t)f->degrees / 10u, f->ox, f->oy); }
 static void draw_3d_sprites_bands1(const frame_t* f) { draw_3d_sprites_bands(f, 1); }
 static void draw_3d_sprites_bands3(const frame_t* f) { draw_3d_sprites_bands(f, 3); }
 static void draw_3d_sprites_bands8(const frame_t* f) { draw_3d_sprites_bands(f, 8); }
@@ -239,6 +240,8 @@ static const scene_t scene_list[] =
     { "3d_sprites_bands1", draw_3d_sprites_bands1, true, "3d_sprites" },
     { "3d_sprites_bands3", draw_3d_sprites_bands3, true, "3d_sprites_bands1" },
     { "3d_sprites_bands8", draw_3d_sprites_bands8, true, "3d_sprites_bands1" },
+    // Picking sprites (sr_3d_pick_sprite) with the meshes: dots, as over the 3D scene.
+    { "3d_sprites_picking", draw_3d_sprites_picking, false, NULL },
     // Assets from an asset pack draw as the structs it was written from do.
     { "3d_assets", draw_3d_assets, false, NULL },
     { "3d_assets_pack", draw_3d_assets_pack, false, "3d_assets" },
@@ -664,6 +667,221 @@ static void fail(const char* what, int32_t allocation)
 static bool allocation_failed(void)
 {
     return failing.countdown < 0;
+}
+
+// sr_3d_hit_texcoords: at one vertex's weight alone, that vertex's coordinates as drawing
+// scales them (sr_3d_uv); over the cube, picked through a grid of pixels, between the hit
+// triangle's vertices'; and 0 without coordinates.
+static void check_hit_texcoords(void)
+{
+    sr_3d_mesh_t mesh = *cube_mesh();
+    mesh.texcoords0_scale = SR_FLOAT_TO_FIXED(2.5f);
+    bool right = true;
+    for (uint16_t v = 0; v < 3 && v < mesh.vertices_count; ++v)
+    {
+        sr_3d_hit_t hit;
+        memset(&hit, 0, sizeof(hit));
+        hit.vertices[0] = hit.vertices[1] = hit.vertices[2] = v;
+        hit.weights[1] = SR_FIXED_1;
+        sr_fixed_t uv[2];
+        sr_3d_hit_texcoords(&mesh, &hit, uv);
+        for (int32_t i = 0; i < 2; ++i)
+        {
+            right = right && uv[i] == (sr_fixed_t)(((int64_t)mesh.texcoords0[v * 2 + i] * mesh.texcoords0_scale) >> 16);
+        }
+    }
+
+    sr_3d_camera_t camera;
+    memset(&camera, 0, sizeof(camera));
+    camera.half_width = SR_INT32_TO_FIXED(32);
+    camera.half_height = SR_INT32_TO_FIXED(24);
+    sr_3d_perspective_init(&camera.projection, SR_INT32_TO_FIXED(60), SR_FIXED_DIV(camera.half_width, camera.half_height), SR_FIXED_1 / 2, SR_INT32_TO_FIXED(100));
+    const sr_fixed_t eye[3] = { SR_FLOAT_TO_FIXED(1.5f), SR_FLOAT_TO_FIXED(1.2f), SR_INT32_TO_FIXED(4) };
+    const sr_fixed_t look[3] = { 0, 0, 0 };
+    const sr_fixed_t up[3] = { 0, SR_FIXED_1, 0 };
+    sr_3d_transform_look_at(&camera.transform, eye, look, up);
+    sr_3d_transform_t model;
+    sr_3d_transform_identity(&model);
+    const sr_fixed_t scale = SR_FIXED_DIV(SR_FIXED_1, mesh.positions_extents[1]);
+    sr_3d_transform_scale(&model, scale, scale, scale);
+    uint32_t hits = 0;
+    for (int32_t y = 0; y < 48; y += 3)
+    {
+        for (int32_t x = 0; x < 64; x += 3)
+        {
+            sr_3d_ray_t ray;
+            sr_3d_camera_ray(&ray, &camera, SR_INT32_TO_FIXED(x), SR_INT32_TO_FIXED(y));
+            sr_3d_hit_t hit = { .t = SR_FIXED_MAX };
+            if (!sr_3d_pick_mesh(&ray, &mesh, NULL, &model, &hit)) { continue; }
+            ++hits;
+            sr_fixed_t uv[2];
+            sr_3d_hit_texcoords(&mesh, &hit, uv);
+            for (int32_t i = 0; i < 2; ++i)
+            {
+                sr_fixed_t least = SR_FIXED_MAX;
+                sr_fixed_t most = -SR_FIXED_MAX;
+                for (int32_t k = 0; k < 3; ++k)
+                {
+                    const sr_fixed_t c = (sr_fixed_t)(((int64_t)mesh.texcoords0[hit.vertices[k] * 2 + i] * mesh.texcoords0_scale) >> 16);
+                    if (c < least) { least = c; }
+                    if (c > most) { most = c; }
+                }
+                right = right && uv[i] >= least - 1 && uv[i] <= most + 1;
+            }
+        }
+    }
+    mesh.texcoords0 = NULL;
+    sr_3d_hit_t hit;
+    memset(&hit, 0, sizeof(hit));
+    sr_fixed_t none[2] = { 1, 1 };
+    sr_3d_hit_texcoords(&mesh, &hit, none);
+    right = right && none[0] == 0 && none[1] == 0;
+    if (!right || hits == 0)
+    {
+        fprintf(stderr, "sr_3d_hit_texcoords: texture coordinates other than the hit vertices' blended (%u hits)\n", (unsigned)hits);
+        check.failed = true;
+    }
+}
+
+// Draws one sprite alone through a triangle list, as a display does, onto a backbuffer cleared to
+// a colour.
+static void draw_sprite_alone(sr_backbuffer_t* target, sr_allocator_t a, const sr_3d_camera_t* camera, const sr_3d_sprite_instance_t* sprite, sr_pixel_t background)
+{
+    sr_3d_triangle_list_t* list = sr_3d_triangle_list_create(a, 1);
+    sr_clear(target, background);
+    sr_3d_prepare_sprites(list, target, NULL, camera, sprite, 1);
+    sr_3d_draw_triangle_list(list, target, .run = &sr_run_serial);
+    sr_3d_triangle_list_destroy(list);
+}
+
+// sr_3d_pick_sprite against drawing: through every pixel of the viewport, each sprite is hit
+// exactly where drawing it alone draws a pixel, and a pixmap's hit texel is the colour drawn
+// there, each of its texels a colour of its own. Scaled at sizes that aren't whole multiples of
+// its frame, unscaled, flipped, from a sheet, both anchors and image formats, under perspective
+// and orthographic cameras.
+static void check_sprite_picking(sr_allocator_t a)
+{
+    const int32_t width = 96;
+    const int32_t height = 72;
+    sr_backbuffer_t* target = sr_pixmap_create((uint16_t)width, (uint16_t)height, NULL, a, a);
+    sr_backbuffer_t* black = sr_pixmap_create((uint16_t)width, (uint16_t)height, NULL, a, a);
+
+    // A pixmap of 13 by 11 texels, a colour each but a fifth keyed out, which a sheet of 2 by 2
+    // frames of 6 by 5 shares; an 8 by 8 star as bitmaps with the first pixel in the lowest bit
+    // and the highest.
+    sr_backbuffer_t* pixmap = sr_pixmap_create(13, 11, NULL, a, a);
+    for (int32_t y = 0; y < 11; ++y)
+    {
+        for (int32_t x = 0; x < 13; ++x)
+        {
+            const sr_pixel_t texel = (x * 7 + y * 3) % 5 == 0 ? pixmap->transparent : sr_pack_pixel((uint8_t)(x * 19), (uint8_t)(y * 23), 128);
+            ((sr_pixel_t*)sr_backbuffer_row(pixmap, y))[x] = texel;
+        }
+    }
+    static uint8_t star_lsb[8] = { 0x18, 0x18, 0xff, 0x7e, 0x3c, 0x7e, 0xe7, 0xc3 };
+    static uint8_t star_msb[8];
+    for (int32_t row = 0; row < 8; ++row)
+    {
+        uint32_t reversed = 0;
+        for (int32_t bit = 0; bit < 8; ++bit) { reversed |= ((star_lsb[row] >> bit) & 1u) << (7 - bit); }
+        star_msb[row] = (uint8_t)reversed;
+    }
+    sr_backbuffer_t* lsb = sr_bitmap_create(8, 8, star_lsb, a, a);
+    sr_backbuffer_t* msb = sr_bitmap_create(8, 8, star_msb, a, a);
+    msb->type = (sr_backbuffer_type_t)(msb->type | sr_backbuffer_type_bitmap_msb);
+    msb->pitch = 8;
+
+    const sr_sprite_sheet_t sheets[4] = {
+        { .image = pixmap },
+        { .image = pixmap, .x = 1, .y = 0, .w = 6, .h = 5, .columns = 2, .count = 4 },
+        { .image = lsb },
+        { .image = msb },
+    };
+    const sr_3d_sprite_t sprites[5] = {
+        { .sheet = &sheets[0], .size = { SR_FLOAT_TO_FIXED(1.7f), SR_FLOAT_TO_FIXED(1.3f) } },
+        { .sheet = &sheets[0], .size = { SR_FLOAT_TO_FIXED(2.3f), SR_FLOAT_TO_FIXED(1.9f) }, .anchor = SR_3D_SPRITE_BOTTOM },
+        { .sheet = &sheets[1] },
+        { .sheet = &sheets[2], .color = SR_PIXEL_WHITE },
+        { .sheet = &sheets[3], .size = { SR_FLOAT_TO_FIXED(1.1f), SR_FLOAT_TO_FIXED(1.4f) }, .anchor = SR_3D_SPRITE_BOTTOM, .color = SR_PIXEL_YELLOW },
+    };
+    const sr_3d_sprite_instance_t instances[] = {
+        { &sprites[0], { SR_FLOAT_TO_FIXED(-0.7f), SR_FLOAT_TO_FIXED(0.4f), SR_FLOAT_TO_FIXED(0.3f) }, 0, 0 },
+        { &sprites[0], { SR_FLOAT_TO_FIXED(0.9f), SR_FLOAT_TO_FIXED(-0.3f), SR_FLOAT_TO_FIXED(-1.9f) }, 0, SR_SPRITE_FLIP_X | SR_SPRITE_FLIP_Y },
+        { &sprites[1], { SR_FLOAT_TO_FIXED(0.2f), SR_FLOAT_TO_FIXED(-1.1f), SR_FLOAT_TO_FIXED(1.2f) }, 0, SR_SPRITE_FLIP_X },
+        { &sprites[2], { SR_FLOAT_TO_FIXED(-1.3f), SR_FLOAT_TO_FIXED(-0.6f), SR_FLOAT_TO_FIXED(0.5f) }, 3, 0 },
+        { &sprites[2], { SR_FLOAT_TO_FIXED(1.37f), SR_FLOAT_TO_FIXED(0.83f), SR_FLOAT_TO_FIXED(-0.4f) }, 1, SR_SPRITE_FLIP_Y },
+        { &sprites[3], { SR_FLOAT_TO_FIXED(0.45f), SR_FLOAT_TO_FIXED(1.2f), 0 }, 0, SR_SPRITE_FLIP_X },
+        { &sprites[4], { SR_FLOAT_TO_FIXED(-0.2f), SR_FLOAT_TO_FIXED(-0.2f), SR_FLOAT_TO_FIXED(-0.8f) }, 0, 0 },
+        // Across the viewport's left edge.
+        { &sprites[0], { SR_FLOAT_TO_FIXED(-2.6f), SR_FLOAT_TO_FIXED(0.1f), 0 }, 0, 0 },
+    };
+    const uint32_t count = (uint32_t)(sizeof(instances) / sizeof(*instances));
+
+    for (int32_t projection = 0; projection < 2; ++projection)
+    {
+        sr_3d_camera_t camera;
+        memset(&camera, 0, sizeof(camera));
+        camera.half_width = SR_INT32_TO_FIXED(width / 2);
+        camera.half_height = SR_INT32_TO_FIXED(height / 2);
+        if (projection == 0) { sr_3d_perspective_init(&camera.projection, SR_INT32_TO_FIXED(53), SR_FIXED_DIV(camera.half_width, camera.half_height), SR_FIXED_1 / 2, SR_INT32_TO_FIXED(50)); }
+        else { sr_3d_orthographic_init(&camera.projection, SR_FLOAT_TO_FIXED(5.3f), SR_FLOAT_TO_FIXED(3.975f), 0, SR_INT32_TO_FIXED(50)); }
+        const sr_fixed_t eye[3] = { SR_FLOAT_TO_FIXED(1.3f), SR_FLOAT_TO_FIXED(1.7f), SR_FLOAT_TO_FIXED(5.1f) };
+        const sr_fixed_t look[3] = { SR_FLOAT_TO_FIXED(0.1f), SR_FLOAT_TO_FIXED(-0.2f), 0 };
+        const sr_fixed_t up[3] = { SR_FLOAT_TO_FIXED(0.1f), SR_FIXED_1, 0 };
+        sr_3d_transform_look_at(&camera.transform, eye, look, up);
+
+        for (uint32_t s = 0; s < count; ++s)
+        {
+            // A pixel is drawn if it differs from either background.
+            draw_sprite_alone(black, a, &camera, &instances[s], SR_PIXEL_BLACK);
+            draw_sprite_alone(target, a, &camera, &instances[s], SR_PIXEL_WHITE);
+            const sr_backbuffer_t* image = instances[s].sprite->sheet->image;
+            int16_t frame_x;
+            int16_t frame_y;
+            int16_t frame_w;
+            int16_t frame_h;
+            sr_sprite_sheet_frame(instances[s].sprite->sheet, instances[s].frame, &frame_x, &frame_y, &frame_w, &frame_h);
+            uint32_t drawn_count = 0;
+            uint32_t wrong = 0;
+            for (int32_t y = 0; y < height; ++y)
+            {
+                for (int32_t x = 0; x < width; ++x)
+                {
+                    const sr_pixel_t on_black = ((const sr_pixel_t*)sr_backbuffer_row(black, y))[x];
+                    const sr_pixel_t on_white = ((const sr_pixel_t*)sr_backbuffer_row(target, y))[x];
+                    const bool drawn = on_black != SR_PIXEL_BLACK || on_white != SR_PIXEL_WHITE;
+                    sr_3d_ray_t ray;
+                    sr_3d_camera_ray(&ray, &camera, SR_INT32_TO_FIXED(x), SR_INT32_TO_FIXED(y));
+                    sr_3d_hit_t hit = { .t = SR_FIXED_MAX };
+                    const bool picked = sr_3d_pick_sprite(&ray, &camera, &instances[s], &hit);
+                    bool right = picked == drawn;
+                    if (right && picked)
+                    {
+                        right = hit.texel[0] < frame_w && hit.texel[1] < frame_h;
+                        if (right && (image->type & sr_backbuffer_type_pixmap) != 0)
+                        {
+                            right = ((const sr_pixel_t*)sr_backbuffer_row(image, frame_y + hit.texel[1]))[frame_x + hit.texel[0]] == on_black;
+                        }
+                        // Nearer than its depth, it isn't hit again.
+                        sr_3d_hit_t nearer = { .t = hit.t };
+                        right = right && !sr_3d_pick_sprite(&ray, &camera, &instances[s], &nearer);
+                    }
+                    drawn_count += drawn ? 1u : 0u;
+                    wrong += right ? 0u : 1u;
+                }
+            }
+            if (wrong != 0 || drawn_count == 0)
+            {
+                fprintf(stderr, "sr_3d_pick_sprite, %s camera, sprite %u: %u of %u pixels picked otherwise than drawn\n", projection == 0 ? "perspective" : "orthographic", (unsigned)s, (unsigned)wrong, (unsigned)drawn_count);
+                check.failed = true;
+            }
+        }
+    }
+    sr_backbuffer_destroy(msb);
+    sr_backbuffer_destroy(lsb);
+    sr_backbuffer_destroy(pixmap);
+    sr_backbuffer_destroy(black);
+    sr_backbuffer_destroy(target);
 }
 
 // Makes an object with each of its allocations failing in turn, until one is made with none
@@ -1677,6 +1895,8 @@ int main(int argc, char** argv)
 
     sr_allocator_t a = { { NULL }, &allocate, &deallocate };
     check_band_skipping(a);
+    check_sprite_picking(a);
+    check_hit_texcoords();
     sr_display_t* display = sr_display_create(536, 240, 0, a, NULL, &send, NULL, a);
 
     // The app's test images.

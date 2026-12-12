@@ -10,6 +10,12 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- Picking sprites, in `sr_3d.h`: `sr_3d_pick_sprite` meets a sprite as a camera draws it,
+  scaled or unscaled under either projection, and only where it draws a pixel, so a ray through
+  a pixmap's chroma key or a bitmap's clear bits goes on to what is behind. Its hit's `t` is the
+  sprite's depth, so one `sr_3d_hit_t` picks meshes and sprites alike, and `sr_3d_hit_t::texel`
+  gives the frame's texel drawn there. `sr_3d_hit_texcoords` gives a mesh's texture coordinates
+  at a hit. The test app's sprites scene selects a sprite at a press.
 - Fonts in asset packs, in `sr_assets.h`: `SR_ASSETS_TYPE_FONT` gives an `sr_font_t`, its
   glyphs read in place and a pixmap or bitmap font's image a texture of the pack, and
   `sr_assets_write` writes fonts. `sr_glyph_t`'s layout is now part of the pack format.

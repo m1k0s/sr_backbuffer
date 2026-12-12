@@ -43,6 +43,7 @@ frame 3d_sprites 0aeeb3705e94cee0
 frame 3d_sprites_bands1 0aeeb3705e94cee0
 frame 3d_sprites_bands3 0aeeb3705e94cee0
 frame 3d_sprites_bands8 0aeeb3705e94cee0
+frame 3d_sprites_picking 68f566a66b5bb793
 frame 3d_assets c990263b50d2694e
 frame 3d_assets_pack c990263b50d2694e
 frame text_pack 49f3b273735b92e9
@@ -91,6 +92,7 @@ scissors 3d_sprites 3bcc8744ea6c440b
 scissors 3d_sprites_bands1 3bcc8744ea6c440b
 scissors 3d_sprites_bands3 3bcc8744ea6c440b
 scissors 3d_sprites_bands8 3bcc8744ea6c440b
+scissors 3d_sprites_picking 72b0d4b31a3e2441
 scissors 3d_assets f492b299c4850426
 scissors 3d_assets_pack f492b299c4850426
 scissors text_pack 181bfa23b420fb99
@@ -129,6 +131,7 @@ banded32 3d_teapot_threads 27270c7793d42d46
 banded32 3d_scene_threads 9d86a2c02cde1fcc
 banded32 3d_orthographic_picking aa7bef26d8c016da
 banded32 3d_sprites 0360360716f69124
+banded32 3d_sprites_picking 95261f57d7659203
 banded32 3d_assets 34eddac842287675
 banded32 3d_assets_pack 34eddac842287675
 banded32 text_pack 4c507bb1d883f9fb
@@ -167,6 +170,7 @@ banded7 3d_teapot_threads f0ffbed98d28cb3b
 banded7 3d_scene_threads c93070ee443e75f9
 banded7 3d_orthographic_picking 2b98edec96d794ac
 banded7 3d_sprites b7d312a0d3d4bc24
+banded7 3d_sprites_picking 4407c671542958e5
 banded7 3d_assets 85d58ec5cc52feaa
 banded7 3d_assets_pack 85d58ec5cc52feaa
 banded7 text_pack d9813dd13c9d855b
@@ -215,6 +219,7 @@ resized 3d_sprites a408f07465587d33
 resized 3d_sprites_bands1 a408f07465587d33
 resized 3d_sprites_bands3 a408f07465587d33
 resized 3d_sprites_bands8 a408f07465587d33
+resized 3d_sprites_picking 988aba11ba5c9d0b
 resized 3d_assets 88132369fdd93c2d
 resized 3d_assets_pack 88132369fdd93c2d
 resized text_pack e7583cd05e78ee3d
@@ -253,6 +258,7 @@ resized_banded32 3d_teapot_threads c32534245a0e8559
 resized_banded32 3d_scene_threads d2b6bed9789824a8
 resized_banded32 3d_orthographic_picking eaa24358b0d5f4d7
 resized_banded32 3d_sprites 4c121d0299d73334
+resized_banded32 3d_sprites_picking 4af9312227e8d19d
 resized_banded32 3d_assets 1b95ea6e3a248bee
 resized_banded32 3d_assets_pack 1b95ea6e3a248bee
 resized_banded32 text_pack aa8473e1f08e81c2

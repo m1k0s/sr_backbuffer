@@ -17,6 +17,9 @@
  *   first pixel in the highest bit, mirrored top to bottom, over a tree, depth tested.
  * - In 2D over the top left corner: the explosion's sheet at its frame's size, at twice it
  *   mirrored, a tree mirrored top to bottom and a label mirrored left to right.
+ * - Picking (sr_3d_pick_sprite with sr_3d_pick_mesh): a press selects the sprite drawn there,
+ *   which is then drawn a quarter bigger if scaled, red if a bitmap (test_3d_sprites_press);
+ *   test_3d_sprites_picking draws dots over the scene coloured by what each point shows.
  *
  * The meshes and sprites go to the backbuffer in four calls, meshes and sprites in turn, so
  * that a display queues them in four groups; the halves prepare the same four into a triangle
@@ -39,6 +42,8 @@ static sr_3d_z_buffer_t* sprites_z_buffer;
 static sr_3d_triangle_list_t* sprites_list;
 static uint16_t sprites_bands;
 static uint32_t sprites_frame;
+// The sprite selected (test_3d_sprites_press): an index into the trees, then the others; or -1.
+static int32_t sprites_selected = -1;
 
 // A star, 8 by 8, a byte a row: bit 0 leftmost (LSB), then bit 7 leftmost (MSB).
 static uint8_t sprites_star_lsb[8] = { 0x18, 0x18, 0xff, 0x7e, 0x3c, 0x7e, 0xe7, 0xc3 };
@@ -102,6 +107,10 @@ typedef struct
     sr_3d_sprite_instance_t others[3];
 } sprites_scene_t;
 
+// The scene as last drawn or prepared, for picking it.
+static sprites_scene_t sprites_last;
+static bool sprites_drawn = false;
+
 static void sprites_scene(sprites_scene_t* scene, sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, uint32_t frame, sr_fixed_t ox, sr_fixed_t oy)
 {
     static sr_3d_material_t floor_material;
@@ -109,6 +118,7 @@ static void sprites_scene(sprites_scene_t* scene, sr_backbuffer_t* backbuffer, s
     static sr_3d_mesh_t floor_mesh;
     static sr_sprite_sheet_t sheets[4];
     static sr_3d_sprite_t sprites[4];
+    static sr_3d_sprite_t selected[4];
     const sr_3d_mesh_t* cube = cube_mesh();
     if (floor_mesh.submeshes == NULL)
     {
@@ -129,6 +139,14 @@ static void sprites_scene(sprites_scene_t* scene, sr_backbuffer_t* backbuffer, s
         sprites[1] = (sr_3d_sprite_t){ .sheet = &sheets[1], .size = { SR_FLOAT_TO_FIXED(1.6f), SR_FLOAT_TO_FIXED(1.6f) }, .compositing = SR_3D_DEPTH_WRITE_OFF };
         sprites[2] = (sr_3d_sprite_t){ .sheet = &sheets[2], .compositing = SR_3D_DEPTH_TEST_OFF, .color = SR_PIXEL_WHITE };
         sprites[3] = (sr_3d_sprite_t){ .sheet = &sheets[3], .anchor = SR_3D_SPRITE_BOTTOM, .color = SR_PIXEL_YELLOW };
+        // Each as it is drawn selected: a quarter bigger if scaled, red if a bitmap.
+        for (int32_t i = 0; i < 4; ++i)
+        {
+            selected[i] = sprites[i];
+            selected[i].size[0] = sprites[i].size[0] + sprites[i].size[0] / 4;
+            selected[i].size[1] = sprites[i].size[1] + sprites[i].size[1] / 4;
+            selected[i].color = SR_PIXEL_RED;
+        }
     }
 
     // The backbuffer's height in pixels per unit at a unit's distance.
@@ -193,6 +211,40 @@ static void sprites_scene(sprites_scene_t* scene, sr_backbuffer_t* backbuffer, s
         { &sprites[3], { scene->trees[0].position[0], SR_FLOAT_TO_FIXED(2.2f), scene->trees[0].position[2] }, 0, SR_SPRITE_FLIP_Y },
     };
     memcpy(scene->others, others, sizeof(others));
+    if (sprites_selected >= 0)
+    {
+        sr_3d_sprite_instance_t* chosen = sprites_selected < SPRITES_TREES ? &scene->trees[sprites_selected] : &scene->others[sprites_selected - SPRITES_TREES];
+        chosen->sprite = &selected[chosen->sprite - sprites];
+    }
+}
+
+// What the ray through a point of the backbuffer shows, the nearest of the meshes and sprites: 0
+// for the floor, 1 for the cube, then from 2 the trees and the others; or -1 for nothing.
+static int32_t sprites_pick(const sprites_scene_t* scene, sr_fixed_t x, sr_fixed_t y, sr_3d_hit_t* hit)
+{
+    sr_3d_ray_t ray;
+    sr_3d_camera_ray(&ray, &scene->camera, x, y);
+    hit->t = SR_FIXED_MAX;
+    int32_t picked = -1;
+    if (sr_3d_pick_mesh(&ray, scene->floor.mesh, NULL, &scene->floor.model, hit)) { picked = 0; }
+    if (sr_3d_pick_mesh(&ray, scene->cube.mesh, NULL, &scene->cube.model, hit)) { picked = 1; }
+    for (int32_t i = 0; i < SPRITES_TREES; ++i)
+    {
+        if (sr_3d_pick_sprite(&ray, &scene->camera, &scene->trees[i], hit)) { picked = 2 + i; }
+    }
+    for (int32_t i = 0; i < 3; ++i)
+    {
+        if (sr_3d_pick_sprite(&ray, &scene->camera, &scene->others[i], hit)) { picked = 2 + SPRITES_TREES + i; }
+    }
+    return picked;
+}
+
+void test_3d_sprites_press(int32_t x, int32_t y)
+{
+    if (!sprites_drawn) { return; }
+    sr_3d_hit_t hit;
+    const int32_t picked = sprites_pick(&sprites_last, SR_INT32_TO_FIXED(x), SR_INT32_TO_FIXED(y), &hit);
+    sprites_selected = picked >= 2 ? picked - 2 : -1;
 }
 
 // The 2D sprites, over the top left corner of the backbuffer.
@@ -234,6 +286,25 @@ void test_3d_sprites(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t co
     sr_3d_draw_mesh(backbuffer, sprites_z_buffer, &scene.camera, &scene.light, scene.cube.mesh, NULL, &scene.cube.model);
     sr_3d_draw_sprites(backbuffer, sprites_z_buffer, &scene.camera, scene.others, 3);
     sprites_2d(backbuffer, frame, ox, oy);
+    sprites_last = scene;
+    sprites_drawn = true;
+}
+
+void test_3d_sprites_picking(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, uint32_t frame, sr_fixed_t ox, sr_fixed_t oy)
+{
+    test_3d_sprites(backbuffer, sina, cosa, frame, ox, oy);
+    // Shaded towards the camera: sprites face it.
+    const sr_fixed_t (*m)[3] = sprites_last.camera.transform.m;
+    const sr_fixed_t towards_camera[3] = { m[0][2], m[1][2], m[2][2] };
+    for (int32_t y = 4; y < backbuffer->height; y += 8)
+    {
+        for (int32_t x = 4; x < backbuffer->width; x += 8)
+        {
+            sr_3d_hit_t hit;
+            const int32_t picked = sprites_pick(&sprites_last, SR_INT32_TO_FIXED(x), SR_INT32_TO_FIXED(y), &hit);
+            test_3d_pick_dot(backbuffer, x, y, 3, picked, &hit, towards_camera);
+        }
+    }
 }
 
 void test_3d_sprites_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, uint32_t frame, sr_fixed_t ox, sr_fixed_t oy, uint16_t band_count, sr_run_parallel_t run)
@@ -257,6 +328,8 @@ void test_3d_sprites_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fi
     sr_3d_prepare_sprites(sprites_list, backbuffer, sprites_z_buffer, &scene.camera, scene.trees, SPRITES_TREES);
     sr_3d_prepare_meshes(sprites_list, backbuffer, sprites_z_buffer, &scene.camera, &scene.light, &scene.cube, 1, .run = run);
     sr_3d_prepare_sprites(sprites_list, backbuffer, sprites_z_buffer, &scene.camera, scene.others, 3);
+    sprites_last = scene;
+    sprites_drawn = true;
 }
 
 void test_3d_sprites_draw(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t oy, sr_run_parallel_t run)

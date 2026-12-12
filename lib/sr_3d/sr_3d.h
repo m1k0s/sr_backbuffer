@@ -59,9 +59,11 @@ extern "C" {
  *    while the last frame is sent. Triangle lists split the work in two explicitly: prepare
  *    meshes while the backbuffer is busy and on several threads, then draw the triangles in
  *    bands of rows on several threads.
- *  - **Picking:** which mesh a point of the screen shows, and where on it: a ray through the
- *    point (sr_3d_camera_ray()) met with meshes (sr_3d_pick_mesh()), giving the triangle, its
- *    depth, the point and normal in the world and the blend of its vertices there.
+ *  - **Picking:** which mesh or sprite a point of the screen shows, and where on it: a ray through
+ *    the point (sr_3d_camera_ray()) met with meshes (sr_3d_pick_mesh()), giving the triangle, its
+ *    depth, the point and normal in the world and the blend of its vertices there
+ *    (sr_3d_hit_texcoords() for its texture coordinates), and with sprites
+ *    (sr_3d_pick_sprite()) through their drawn pixels alone, giving the texel.
  *  - **Profiling and debugging:** builds that count what is drawn, stop after a stage, or draw
  *    strips, vertices and bounds over the picture (see the configuration below).
  *
@@ -1596,7 +1598,8 @@ void sr_3d_draw_triangle_list_with_args(sr_3d_triangle_list_t* list, sr_3d_draw_
     sr_3d_draw_triangle_list_with_args(list, SR_ARGS(sr_3d_draw_triangle_list_args_t){ .backbuffer = __VA_ARGS__ })
 
 /**
- *  A ray in world space, to pick meshes with (sr_3d_pick_mesh()): the points origin + t *
+ *  A ray in world space, to pick meshes (sr_3d_pick_mesh()) and sprites (sr_3d_pick_sprite())
+ *  with: the points origin + t *
  *  direction for t from near on. sr_3d_camera_ray() makes the one through a point of the
  *  viewport, along which t is the depth from the camera, perspective or orthographic:
  *  @code
@@ -1614,31 +1617,35 @@ typedef struct
 } sr_3d_ray_t;
 
 /**
- *  Where a ray hit a mesh, as sr_3d_pick_mesh() finds it. Its t is both what the ray looks for
- *  and what it found: set it to the farthest hit wanted before picking, SR_FIXED_MAX for any,
- *  and each mesh hit nearer sets it to its own. So one hit picked against meshes in turn ends up
- *  the nearest of them all.
+ *  Where a ray hit a mesh or a sprite, as sr_3d_pick_mesh() and sr_3d_pick_sprite() find it. Its
+ *  t is both what the ray looks for and what it found: set it to the farthest hit wanted before
+ *  picking, SR_FIXED_MAX for any, and each mesh or sprite hit nearer sets it to its own. So one
+ *  hit picked against meshes and sprites in turn ends up the nearest of them all.
  *
- *  The vertices and weights give what lies under the hit: a value v given at each vertex, such
- *  as a texture coordinate or a colour, is there
+ *  A mesh's vertices and weights give what lies under the hit: a value v given at each vertex,
+ *  such as a texture coordinate or a colour, is there
  *  @code
  *  (v[vertices[0]] * weights[0] + v[vertices[1]] * weights[1] + v[vertices[2]] * weights[2]) >> SR_FIXED_SHIFT
  *  @endcode
+ *  sr_3d_hit_texcoords() does so for the mesh's texture coordinates. A sprite has no submesh,
+ *  triangle or vertices: they and the weights are 0, and texel says which of its frame's pixels
+ *  is under the hit.
  */
 typedef struct
 {
     sr_fixed_t t;           ///< The farthest hit wanted, then the hit's: from a camera's ray, its depth from the camera.
     sr_fixed_t point[3];    ///< Where it hit, in world space.
-    sr_fixed_t normal[3];   ///< The triangle's front face's normal in world space, of unit length. A hit on its back face, drawn by SR_3D_CULL_FRONT or SR_3D_CULL_NONE, has it point away from the ray.
+    sr_fixed_t normal[3];   ///< The triangle's front face's normal in world space, of unit length. A hit on its back face, drawn by SR_3D_CULL_FRONT or SR_3D_CULL_NONE, has it point away from the ray. A sprite's points at the camera.
     uint16_t submesh;       ///< The submesh hit.
     uint16_t triangle;      ///< The triangle hit, counted in its submesh as sr_3d_submesh_t::triangle_colors counts them: degenerate ones too.
     uint16_t vertices[3];   ///< Its vertices, counter-clockwise seen from its front face.
     sr_fixed_t weights[3];  ///< How much of each vertex is at the hit, each from 0 to SR_FIXED_1, summing to SR_FIXED_1.
+    uint16_t texel[2];      ///< A sprite's: the column and row in its frame of the pixel drawn there, counted from the frame's top left corner in its image whatever the flips. A mesh's are 0.
 } sr_3d_hit_t;
 
 /**
  *  Makes the ray through a point of a camera's viewport, to pick what the camera shows there
- *  with sr_3d_pick_mesh(). Its t is the depth from the camera, so the ray's point at t is in the
+ *  with sr_3d_pick_mesh() and sr_3d_pick_sprite(). Its t is the depth from the camera, so the ray's point at t is in the
  *  same place on the screen at any t: what is grabbed at a hit's t can be dragged at that depth
  *  by the rays through the points it is dragged to.
  *  @code
@@ -1689,6 +1696,69 @@ void sr_3d_camera_ray(sr_3d_ray_t* ray, const sr_3d_camera_t* camera, sr_fixed_t
  *  @return whether the mesh was met nearer than the hit's t, and the hit set.
  */
 bool sr_3d_pick_mesh(const sr_3d_ray_t* ray, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, sr_3d_hit_t* hit);
+
+/**
+ *  Picks a sprite with a ray: finds whether the sprite, as the camera draws it, has a pixel where
+ *  the ray meets it at a t from the ray's near to under the hit's t, and if so sets the hit to
+ *  it. A pixmap's chroma key and a bitmap's clear bits aren't drawn, so a ray through them
+ *  misses the sprite and can meet what is behind it. Sprites and meshes are picked with one hit,
+ *  each in turn, and the nearest is the hit:
+ *  @code
+ *  sr_3d_hit_t hit = { .t = SR_FIXED_MAX };
+ *  int32_t picked_mesh = -1;
+ *  int32_t picked_sprite = -1;
+ *  for (uint32_t i = 0; i < mesh_count; ++i)
+ *  {
+ *      if (sr_3d_pick_mesh(&ray, meshes[i].mesh, NULL, &meshes[i].model, &hit)) { picked_mesh = (int32_t)i; }
+ *  }
+ *  for (uint32_t i = 0; i < sprite_count; ++i)
+ *  {
+ *      if (sr_3d_pick_sprite(&ray, &camera, &sprites[i], &hit)) { picked_mesh = -1; picked_sprite = (int32_t)i; }
+ *  }
+ *  @endcode
+ *  - The ray meets the sprite in the plane that faces the camera at its position's depth, so a
+ *    ray from sr_3d_camera_ray() meets it at its position's depth from the camera. That point is
+ *    projected into the camera's viewport, and the sprite is hit if drawing it into the viewport
+ *    draws the pixel there, whose centre is nearest the point. The texel is the one drawn there.
+ *  - Scaled and unscaled sprites alike, under either projection: an unscaled sprite is the size
+ *    the camera draws it at, whatever the distance. A ray of one's own, such as a line of sight,
+ *    meets the rect the camera shows at the sprite's depth.
+ *  - A sprite drawing drops is never hit: one nearer than the near plane, too big or small to
+ *    draw, or off the viewport. A ray parallel to its plane never meets it. Its compositing is
+ *    ignored: a sprite drawn over everything (SR_3D_DEPTH_TEST_OFF) is still hit at its depth.
+ *  - It samples as a display draws, through a triangle list. Drawn straight into a pixmap
+ *    built with SR_TRIANGLE_RASTERIZER 0, a texel's edge can lie a pixel apart.
+ *  - It allocates nothing and only reads the sprite, its sheet and image, so it can be called
+ *    while they are drawn, and on several threads at once.
+ *  @param ray      the ray (sr_3d_ray_t), in world space.
+ *  @param camera   the camera (sr_3d_camera_t) the sprite is drawn with, perspective or
+ *                  orthographic.
+ *  @param sprite   the sprite and its position (sr_3d_sprite_instance_t), as
+ *                  sr_3d_draw_sprites() takes them.
+ *  @param hit      the hit: its t the farthest wanted, then if the sprite was hit nearer, all of
+ *                  it set.
+ *  @return whether the sprite was hit nearer than the hit's t, and the hit set.
+ */
+bool sr_3d_pick_sprite(const sr_3d_ray_t* ray, const sr_3d_camera_t* camera, const sr_3d_sprite_instance_t* sprite, sr_3d_hit_t* hit);
+
+/**
+ *  Gives a mesh's texture coordinates where a ray hit it: its vertices' texcoords0 blended by
+ *  the hit's weights, scaled by texcoords0_scale. The texel under the hit is at u times the
+ *  diffuse map's width and v times its height, from its top left corner; coordinates past 1
+ *  repeat the map, as its material's texture_wrap says.
+ *  @code
+ *  if (sr_3d_pick_mesh(&ray, mesh, NULL, &model, &hit))
+ *  {
+ *      sr_fixed_t uv[2];
+ *      sr_3d_hit_texcoords(mesh, &hit, uv);
+ *  }
+ *  @endcode
+ *  @param mesh the mesh (sr_3d_mesh_t) the hit was picked on with sr_3d_pick_mesh().
+ *  @param hit  the hit.
+ *  @param uv   u and v, set: 0 to SR_FIXED_1 across the map once, or both 0 for a mesh without
+ *              texture coordinates.
+ */
+void sr_3d_hit_texcoords(const sr_3d_mesh_t* mesh, const sr_3d_hit_t* hit, sr_fixed_t* uv);
 
 #if SR_3D_PROFILE
 /**
@@ -3106,9 +3176,34 @@ static SR_ALWAYS_INLINE void sr_3d_sprite_pixels(sr_pixel_t* color_buffer, sr_3d
     }
 }
 
-// Draws a span of a sprite (whose vertices are x, y, u, v): its frame sampled along a row, U
-// kept inside the frame whatever rounding did to it (as sr_backbuffer.h's image scanlines keep
-// it), depth tested and written in runs of z-buffer segments as
+// The texels a span of width pixels of a sprite samples (its vertices are x, y, u, v): returns
+// the frame's row and sets the first pixel's u and the step to the next, kept inside the frame
+// whatever rounding did to them, as sr_backbuffer.h's image scanlines keep them. Drawing and
+// sr_3d_pick_sprite share it, so that a pick samples the texel drawing does.
+static SR_ALWAYS_INLINE int32_t sr_3d_sprite_span(const sr_3d_sprite_context_t* context, int32_t width, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_fixed_t* u_out, sr_fixed_t* u_step_out)
+{
+    int32_t v = SR_FIXED_TO_INT32(a[1]);
+    if (v < context->y0) { v = context->y0; } else if (v > context->y1) { v = context->y1; }
+    sr_fixed_t u = a[0];
+    sr_fixed_t u_step = a_step[0];
+    const int64_t u_min = SR_INT32_TO_FIXED(context->x0);
+    const int64_t u_max = (int64_t)SR_INT32_TO_FIXED(context->x1 + 1) - 1;
+    int64_t first = u;
+    int64_t last = first + (int64_t)(width - 1) * u_step;
+    if (first < u_min || first > u_max || last < u_min || last > u_max)
+    {
+        if (first < u_min) { first = u_min; } else if (first > u_max) { first = u_max; }
+        if (last < u_min) { last = u_min; } else if (last > u_max) { last = u_max; }
+        u = (sr_fixed_t)first;
+        u_step = width > 1 ? (sr_fixed_t)((last - first) / (width - 1)) : 0;
+    }
+    *u_out = u;
+    *u_step_out = u_step;
+    return v;
+}
+
+// Draws a span of a sprite (whose vertices are x, y, u, v): its frame sampled along a row
+// (sr_3d_sprite_span), depth tested and written in runs of z-buffer segments as
 // sr_3d_interpolate_scanline_material does.
 static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_scanline_sprite(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data, uint32_t format, bool test, bool write)
 {
@@ -3127,21 +3222,9 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_scanline_sprite(sr_backbuff
     if (!test) { sr_3d_profile_counters.untested += (uint32_t)width; }
 #endif
 
-    int32_t v = SR_FIXED_TO_INT32(a[1]);
-    if (v < context->y0) { v = context->y0; } else if (v > context->y1) { v = context->y1; }
-    sr_fixed_t u = a[0];
-    sr_fixed_t u_step = a_step[0];
-    const int64_t u_min = SR_INT32_TO_FIXED(context->x0);
-    const int64_t u_max = (int64_t)SR_INT32_TO_FIXED(context->x1 + 1) - 1;
-    int64_t first = u;
-    int64_t last = first + (int64_t)(width - 1) * u_step;
-    if (first < u_min || first > u_max || last < u_min || last > u_max)
-    {
-        if (first < u_min) { first = u_min; } else if (first > u_max) { first = u_max; }
-        if (last < u_min) { last = u_min; } else if (last > u_max) { last = u_max; }
-        u = (sr_fixed_t)first;
-        u_step = width > 1 ? (sr_fixed_t)((last - first) / (width - 1)) : 0;
-    }
+    sr_fixed_t u;
+    sr_fixed_t u_step;
+    const int32_t v = sr_3d_sprite_span(context, width, a, a_step, &u, &u_step);
     const uint8_t* row = context->buffer;
     uint32_t row_bit = 0;
     if (format == SR_3D_SPRITE_BITMAP_MSB) { row_bit = (uint32_t)context->pitch * (uint32_t)v; }
@@ -4705,7 +4788,33 @@ bool sr_3d_pick_mesh(const sr_3d_ray_t* ray, const sr_3d_mesh_t* mesh, const sr_
         hit->normal[i] = pick.mirrored ? -n : n;
     }
     sr_3d_normalize3(hit->normal);
+    hit->texel[0] = 0;
+    hit->texel[1] = 0;
     return true;
+}
+
+void sr_3d_hit_texcoords(const sr_3d_mesh_t* mesh, const sr_3d_hit_t* hit, sr_fixed_t* uv)
+{
+    assert(mesh != NULL);
+    assert(hit != NULL);
+    assert(uv != NULL);
+    uv[0] = 0;
+    uv[1] = 0;
+    if (mesh->texcoords0 == NULL) { return; }
+    // Blended before scaling, as drawing scales each vertex's (sr_3d_uv): coordinates under
+    // 2^16 and weights summing to SR_FIXED_1 make a sum under 2^28, and times a scale under
+    // 2^31 it fits 64 bits.
+    const int64_t scale = mesh->texcoords0_scale != 0 ? mesh->texcoords0_scale : SR_FIXED_1;
+    for (int32_t i = 0; i < 2; ++i)
+    {
+        int64_t sum = 0;
+        for (int32_t k = 0; k < 3; ++k)
+        {
+            assert(hit->vertices[k] < mesh->vertices_count);
+            sum += (int64_t)mesh->texcoords0[hit->vertices[k] * SR_3D_TEXCOORD_SIZE + i] * hit->weights[k];
+        }
+        uv[i] = (sr_fixed_t)((sum * scale) >> (16 + SR_FIXED_SHIFT));
+    }
 }
 
 // A skin's bone in a pose, as its vertices are transformed: stored positions to view space as
@@ -8234,6 +8343,147 @@ static void sr_3d_emit_sprites(const sr_3d_triangle_list_t* list, sr_3d_triangle
             sr_3d_emit_sprite(list, segment, backbuffer, &placed);
         }
     }
+}
+
+// What sr_3d_pick_sprite's scanline function is given, the placed sprite and the column picked,
+// and what it finds: whether drawing draws a pixel there, and the texel in the image.
+typedef struct
+{
+    const sr_3d_sprite_context_t* context;
+    uint32_t format;                    // SR_3D_SPRITE_PIXMAP, _BITMAP_LSB or _BITMAP_MSB.
+    int32_t column;
+    bool drawn;
+    int32_t texel_x;
+    int32_t texel_y;
+} sr_3d_sprite_pick_t;
+
+// Finds whether a span of a sprite draws its pick's column, sampling the image as
+// sr_3d_interpolate_scanline_sprite and sr_3d_sprite_pixels do (an sr_interpolate_scanline_t).
+static void sr_3d_pick_sprite_scanline(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
+{
+    SR_UNUSED(backbuffer);
+    SR_UNUSED(y);
+    SR_UNUSED(n);
+    sr_3d_sprite_pick_t* pick = (sr_3d_sprite_pick_t*)data.ptr;
+    if (pick->column < x || pick->column >= x + width) { return; }
+    const sr_3d_sprite_context_t* context = pick->context;
+    sr_fixed_t u;
+    sr_fixed_t u_step;
+    const int32_t v = sr_3d_sprite_span(context, width, a, a_step, &u, &u_step);
+    // Drawing adds the step a pixel at a time, in 32 bits: the same sum.
+    const int32_t texel = SR_FIXED_TO_INT32((sr_fixed_t)((uint32_t)u + (uint32_t)(pick->column - x) * (uint32_t)u_step));
+    const uint8_t* buffer = context->buffer;
+    bool drawn;
+    if (pick->format == SR_3D_SPRITE_PIXMAP)
+    {
+        drawn = ((const sr_pixel_t*)(buffer + context->pitch * v))[texel] != context->color;
+    }
+    else if (pick->format == SR_3D_SPRITE_BITMAP_LSB)
+    {
+        const uint8_t* row = buffer + context->pitch * v;
+        drawn = ((row[texel >> 3] >> (texel & 7)) & 1u) != 0;
+    }
+    else
+    {
+        const uint32_t bit = (uint32_t)context->pitch * (uint32_t)v + (uint32_t)texel;
+        drawn = (((uint32_t)buffer[bit >> 3] << (bit & 7)) & 0x80u) != 0;
+    }
+    pick->drawn = drawn;
+    pick->texel_x = texel;
+    pick->texel_y = v;
+}
+
+bool sr_3d_pick_sprite(const sr_3d_ray_t* ray, const sr_3d_camera_t* camera, const sr_3d_sprite_instance_t* sprite, sr_3d_hit_t* hit)
+{
+    assert(ray != NULL);
+    assert(camera != NULL);
+    assert(sprite != NULL && sprite->sprite != NULL);
+    assert(hit != NULL);
+    sr_3d_transform_t view;
+    sr_3d_camera_view(&view, camera);
+    const bool orthographic = sr_3d_camera_orthographic(camera);
+    const sr_fixed_t scale_x = sr_3d_camera_scale_x(camera, orthographic);
+    const sr_fixed_t scale_y = sr_3d_camera_scale_y(camera, orthographic);
+
+    // The sprite lies in the plane facing the camera at its position's depth: in view space,
+    // where the ray's z is the position's.
+    sr_fixed_t position[3];
+    sr_3d_transform_point(position, &view, sprite->position);
+    if (position[2] > -camera->projection.near) { return false; }
+    sr_fixed_t origin[3];
+    sr_fixed_t direction[3];
+    sr_3d_transform_point(origin, &view, ray->origin);
+    sr_3d_transform_direction(direction, &view, ray->direction);
+    if (direction[2] == 0) { return false; }
+    const int64_t t = (((int64_t)position[2] - origin[2]) * SR_FIXED_1) / direction[2];
+    if (t < ray->near || t >= hit->t) { return false; }
+    sr_fixed_t crossing[3] = { 0, 0, position[2] };
+    for (int32_t i = 0; i < 2; ++i)
+    {
+        const int64_t c = origin[i] + ((t * direction[i]) >> SR_FIXED_SHIFT);
+        if (c < INT32_MIN || c > INT32_MAX) { return false; }
+        crossing[i] = (sr_fixed_t)c;
+    }
+
+    // The pixel whose centre is nearest the crossing, in the viewport.
+    sr_fixed_t projected[3];
+    sr_3d_camera_project_point(projected, camera, scale_x, scale_y, crossing, orthographic);
+    const int32_t column = SR_FIXED_TO_INT32(projected[0] + SR_FIXED_HALF);
+    const int32_t row = SR_FIXED_TO_INT32(projected[1] + SR_FIXED_HALF);
+    int32_t columns = SR_FIXED_TO_INT32(2 * camera->half_width);
+    const int32_t rows = SR_FIXED_TO_INT32(2 * camera->half_height);
+    if (columns > INT16_MAX + 1) { columns = INT16_MAX + 1; }
+    if (column < 0 || column >= columns || row < 0 || row >= rows || row > INT16_MAX) { return false; }
+
+    // The sprite placed and drawn as a display draws it, through set-up triangles, into the
+    // viewport's row: the whole row, as a span's ends set how its texels are kept inside the
+    // frame (sr_3d_sprite_span). Nothing is written: the scanline function only samples.
+    sr_backbuffer_t target;
+    memset(&target, 0, sizeof(target));
+    target.type = sr_backbuffer_type_pixmap;
+    target.width = (uint16_t)columns;
+    target.height = (uint16_t)(row + 1);
+    target.scissor_x0 = 0;
+    target.scissor_y0 = (int16_t)row;
+    target.scissor_x1 = (int16_t)(columns - 1);
+    target.scissor_y1 = (int16_t)row;
+    sr_3d_sprite_placed_t placed;
+    if (!(orthographic ? sr_3d_sprite_place_orthographic(&placed, sprite, &target, NULL, camera, &view, scale_x, scale_y, NULL) :
+        sr_3d_sprite_place(&placed, sprite, &target, NULL, camera, &view, scale_x, scale_y, NULL))) { return false; }
+    const sr_backbuffer_t* image = sprite->sprite->sheet->image;
+    sr_3d_sprite_pick_t pick;
+    memset(&pick, 0, sizeof(pick));
+    pick.context = &placed.context;
+    pick.format = (image->type & sr_backbuffer_type_pixmap) != 0 ? SR_3D_SPRITE_PIXMAP : (image->type & sr_backbuffer_type_bitmap_msb) != 0 ? SR_3D_SPRITE_BITMAP_MSB : SR_3D_SPRITE_BITMAP_LSB;
+    pick.column = column;
+    // Its two triangles, as sr_3d_emit_sprite emits them: they share an edge, so one at most
+    // draws the pixel. A set-up triangle is its vertices and gradients: 4 + 4 + 2 * 2 values.
+    const sr_fixed_t (*corners)[4] = placed.corners;
+    const sr_fixed_t* triangles[2][3] = { { corners[0], corners[1], corners[2] }, { corners[0], corners[2], corners[3] } };
+    for (int32_t i = 0; i < 2; ++i)
+    {
+        sr_fixed_t triangle[12];
+        if (sr_set_up_triangle(triangle, 4, triangles[i][0], triangles[i][1], triangles[i][2]))
+        {
+            sr_interpolate_set_up_triangle(&target, placed.checked, 4, triangle, &sr_3d_pick_sprite_scanline, (sr_handle_t){ .ptr = &pick });
+        }
+    }
+    if (!pick.drawn) { return false; }
+
+    hit->t = (sr_fixed_t)t;
+    for (int32_t i = 0; i < 3; ++i)
+    {
+        hit->point[i] = (sr_fixed_t)(ray->origin[i] + ((t * ray->direction[i]) >> SR_FIXED_SHIFT));
+        // View space's z, towards the camera, in world space: the camera's transform is rigid.
+        hit->normal[i] = camera->transform.m[i][2];
+        hit->vertices[i] = 0;
+        hit->weights[i] = 0;
+    }
+    hit->submesh = 0;
+    hit->triangle = 0;
+    hit->texel[0] = (uint16_t)(pick.texel_x - placed.context.x0);
+    hit->texel[1] = (uint16_t)(pick.texel_y - placed.context.y0);
+    return true;
 }
 
 // sr_3d_draw_sprites into a backbuffer that records, without a list: what it records for each
