@@ -10,6 +10,16 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- Clearing to a staged frame, in `sr_3d.h`: `sr_3d_clear` takes an image and a z-buffer by name
+  (`.image`, `.depth`, in `sr_3d_clear_args_t`) and starts the frame from them instead of the
+  colour and far, so that a scene's still part is drawn once and only what moves each frame. The
+  depth is copied lazily, as the z-buffer is cleared, and a banded display redraws a band when
+  either changes (`sr_3d_z_buffer_t::version`). `sr_3d_clear` is now a macro over
+  `sr_3d_clear_with_args`.
+- Drawing depth alone, in `sr_3d.h`: `sr_3d_draw_mesh`, `sr_3d_draw_sprites`, the
+  `sr_3d_prepare_*` calls and `sr_3d_draw_triangle_list` take a NULL backbuffer with a z-buffer,
+  and write the depth that drawing into a backbuffer would, with no colour and no light needed:
+  depth kept to start later frames from.
 - Picking sprites, in `sr_3d.h`: `sr_3d_pick_sprite` meets a sprite as a camera draws it,
   scaled or unscaled under either projection, and only where it draws a pixel, so a ray through
   a pixmap's chroma key or a bitmap's clear bits goes on to what is behind. Its hit's `t` is the

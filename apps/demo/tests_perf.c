@@ -1222,6 +1222,32 @@ static void perf_op_frame_3d_scene_meshes_cleared(sr_backbuffer_t* backbuffer, u
     sr_display_present(perf_display);
 }
 
+// A frame of test_3d_scene_staged before the wait, presented: everything drawn every frame, or
+// staged (once, before the timing, in the first run) and the character alone drawn. The character
+// turns 7 degrees a frame, as frames that didn't change would skip a banded display's bands.
+static void perf_frame_3d_scene_staged(sr_backbuffer_t* backbuffer, bool staged)
+{
+    static uint32_t frame = 0;
+    frame = (frame + 7u) % 360u;
+    sr_fixed_t sina, cosa;
+    sr_maths_trig(SR_INT32_TO_FIXED((int32_t)frame), &sina, &cosa);
+    test_3d_scene_staged(backbuffer, sina, cosa, staged, perf_run_parallel);
+    sr_display_wait(perf_display);
+    sr_display_present(perf_display);
+}
+
+static void perf_op_frame_3d_scene_dense(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    SR_UNUSED(i);
+    perf_frame_3d_scene_staged(backbuffer, false);
+}
+
+static void perf_op_frame_3d_scene_staged(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    SR_UNUSED(i);
+    perf_frame_3d_scene_staged(backbuffer, true);
+}
+
 // test_3d_scene drawn in bands on all the platform's threads, with a few band counts, then
 // its prepare with the app's bands (two per thread) and a presented frame of it drawn as the
 // app draws it.
@@ -1245,6 +1271,10 @@ static void perf_3d_scene_threads(sr_backbuffer_t* backbuffer)
     perf_run_presented(backbuffer, "frame test_3d_scene a mesh at a time before the wait, presented, on all threads", &perf_op_frame_3d_scene_meshes_waited, 1);
     perf_run_presented(backbuffer, "frame sr_3d_clear + test_3d_scene a mesh at a time before the wait, presented, on all threads", &perf_op_frame_3d_scene_meshes_cleared, 1);
     perf_run_presented(backbuffer, "frame test_3d_scene a mesh at a time with a depth pre-pass before the wait, presented, on all threads", &perf_op_frame_3d_scene_meshes_prepass, 1);
+    perf_run_presented(backbuffer, "frame test_3d_scene_staged drawn whole, presented, on all threads", &perf_op_frame_3d_scene_dense, 1);
+    // Staged before the timing: its first frame stages, the ones timed don't.
+    perf_frame_3d_scene_staged(backbuffer, true);
+    perf_run_presented(backbuffer, "frame test_3d_scene_staged, presented, on all threads", &perf_op_frame_3d_scene_staged, 1);
     sr_display_wait(perf_display);
     perf_bands = 1;
     perf_run_parallel = &sr_run_serial;

@@ -587,7 +587,7 @@ typedef struct
 
 // The meshes test_3d_scene_prepare prepares, in the order they are drawn. Allocated (in
 // PSRAM on the ESP32): as a static array they would take internal RAM the frame buffer needs.
-#define SCENE_MAX_INSTANCES 48
+#define SCENE_MAX_INSTANCES 640
 static sr_3d_mesh_instance_t* scene_instances = NULL;
 static uint32_t scene_instance_count;
 
@@ -678,6 +678,137 @@ static const scene_placement_t scene_bushes[] = {
 
 #undef S
 
+// test_3d_scene_staged's jungle, made once (scene_dense_initialize): a jittered grid of cells
+// across the room, most holding a plant: a bush, a tall plant of bushes up a thin stem, each
+// smaller and turned, or a palm, two bushes' leaves drooping from the top of a trunk. Now and
+// then one holds a crate, and towards the back a pillar; small plants grow between the cells.
+// The middle near the camera stays clear, where the character starts.
+enum { SCENE_DENSE_WOODEN, SCENE_DENSE_METAL, SCENE_DENSE_BUSHES, SCENE_DENSE_PILLARS, SCENE_DENSE_TRUNKS, SCENE_DENSE_KINDS };
+#define SCENE_DENSE_BUSHES_MAX 320
+#define SCENE_DENSE_OTHERS_MAX 96
+static scene_placement_t scene_dense_wooden[SCENE_DENSE_OTHERS_MAX];
+static scene_placement_t scene_dense_metal[SCENE_DENSE_OTHERS_MAX];
+static scene_placement_t scene_dense_bushes[SCENE_DENSE_BUSHES_MAX];
+static scene_placement_t scene_dense_pillars[SCENE_DENSE_OTHERS_MAX];
+static scene_placement_t scene_dense_trunks[SCENE_DENSE_OTHERS_MAX];
+static uint32_t scene_dense_counts[SCENE_DENSE_KINDS];
+
+// The next placement of a kind, or NULL with none left.
+static scene_placement_t* scene_dense_next(uint32_t kind)
+{
+    static scene_placement_t* const kinds[SCENE_DENSE_KINDS] = { scene_dense_wooden, scene_dense_metal, scene_dense_bushes, scene_dense_pillars, scene_dense_trunks };
+    const uint32_t max = kind == SCENE_DENSE_BUSHES ? SCENE_DENSE_BUSHES_MAX : SCENE_DENSE_OTHERS_MAX;
+    if (scene_dense_counts[kind] == max) { return NULL; }
+    return &kinds[kind][scene_dense_counts[kind]++];
+}
+
+// A number from 0 to just under 1 for a cell, another for each seed.
+static sr_fixed_t scene_random(int32_t column, int32_t row, uint32_t seed)
+{
+    return (sr_fixed_t)(scene_hash((uint32_t)column, (uint32_t)row, seed) & (uint32_t)(SR_FIXED_1 - 1));
+}
+
+// A bush, its horizontal size kept down where its leaves, which reach 1.4 times it from its
+// root, would reach behind a wall: the walls don't write depth, and their inner faces are at x
+// -9 and 9 and z -12.
+static void scene_dense_bush(sr_fixed_t x, sr_fixed_t y, sr_fixed_t z, int32_t yaw, sr_fixed_t size, sr_fixed_t height)
+{
+    scene_placement_t* p = scene_dense_next(SCENE_DENSE_BUSHES);
+    if (p == NULL) { return; }
+    const sr_fixed_t room_x = SR_FIXED_DIV(SCENE_FIXED(9.0f) - (x < 0 ? -x : x), SCENE_FIXED(1.45f));
+    const sr_fixed_t room_z = SR_FIXED_DIV(z + SCENE_FIXED(12.0f), SCENE_FIXED(1.45f));
+    if (size > room_x) { size = room_x; }
+    if (size > room_z) { size = room_z; }
+    *p = (scene_placement_t){ x, y, z, (int16_t)(yaw % 360), size, height, size };
+}
+
+// Whether a point is in the middle, where the character stands and the camera looks.
+static bool scene_dense_clear(sr_fixed_t x, sr_fixed_t z)
+{
+    return x > SCENE_FIXED(-2.0f) && x < SCENE_FIXED(2.0f) && z > SCENE_FIXED(-2.5f);
+}
+
+static void scene_dense_initialize(void)
+{
+    if (scene_dense_counts[SCENE_DENSE_BUSHES] != 0) { return; }
+    // Cells 1.6 apart, x from -7.2 to 7.2 and z from -10.4 to 2.4, a quarter of a unit either
+    // way: a turned crate or pillar, which reaches 0.64 from its middle, stays inside the walls.
+    for (int32_t row = 0; row < 9; ++row)
+    {
+        for (int32_t column = 0; column < 10; ++column)
+        {
+            const uint32_t h = scene_hash((uint32_t)column, (uint32_t)row, 77u);
+            const sr_fixed_t x = SCENE_FIXED(-7.2f) + column * SCENE_FIXED(1.6f) + (sr_fixed_t)(h & 0x7ffu) - 0x400;
+            const sr_fixed_t z = SCENE_FIXED(-10.4f) + row * SCENE_FIXED(1.6f) + (sr_fixed_t)((h >> 11) & 0x7ffu) - 0x400;
+            const int32_t yaw = (int32_t)((h >> 22) % 90u);
+            const sr_fixed_t r = scene_random(column, row, 78u);
+            const sr_fixed_t r2 = scene_random(column, row, 79u);
+            if (scene_dense_clear(x, z)) { continue; }
+            const uint32_t pick = (h >> 8) % 16u;
+            if (pick < 2) { continue; }
+            if (pick < 4 && r2 < SR_FIXED_1 / 4)
+            {
+                // Now and then a crate, mostly wooden; the rest of these cells hold bushes.
+                scene_placement_t* p = scene_dense_next(r < SR_FIXED_1 / 4 ? SCENE_DENSE_METAL : SCENE_DENSE_WOODEN);
+                if (p == NULL) { continue; }
+                *p = (scene_placement_t){ x, SCENE_FIXED(0.45f), z, (int16_t)yaw, SCENE_FIXED(0.45f), SCENE_FIXED(0.45f), SCENE_FIXED(0.45f) };
+            }
+            else if (pick == 4 && z < SCENE_FIXED(-5.0f))
+            {
+                // Pillars only towards the back, where they hide less.
+                scene_placement_t* p = scene_dense_next(SCENE_DENSE_PILLARS);
+                if (p == NULL) { continue; }
+                *p = (scene_placement_t){ x, SCENE_FIXED(2.5f), z, 45, SCENE_FIXED(0.45f), SCENE_FIXED(2.5f), SCENE_FIXED(0.45f) };
+            }
+            else if (pick < 9)
+            {
+                // A bush, 0.7 to 1.3 wide and 0.7 to 1.5 tall.
+                scene_dense_bush(x, 0, z, yaw, SCENE_FIXED(0.7f) + SR_FIXED_MUL(r, SCENE_FIXED(0.6f)), SCENE_FIXED(0.7f) + SR_FIXED_MUL(r2, SCENE_FIXED(0.8f)));
+            }
+            else if (pick < 13)
+            {
+                // A tall plant: two to four bushes up a stem, each smaller and turned.
+                const int32_t levels = 2 + (int32_t)((h >> 28) % 3u);
+                const sr_fixed_t base = SCENE_FIXED(0.75f) + SR_FIXED_MUL(r, SCENE_FIXED(0.35f));
+                const sr_fixed_t step = SR_FIXED_MUL(base, SCENE_FIXED(1.0f));
+                for (int32_t level = 0; level < levels; ++level)
+                {
+                    const sr_fixed_t size = SR_FIXED_MUL(base, SR_FIXED_1 - level * SCENE_FIXED(0.15f));
+                    scene_dense_bush(x, level * step, z, yaw + level * 47, size, SR_FIXED_MUL(size, SCENE_FIXED(1.3f)));
+                }
+                scene_placement_t* stem = scene_dense_next(SCENE_DENSE_TRUNKS);
+                if (stem == NULL) { continue; }
+                const sr_fixed_t stem_height = (levels - 1) * step + SCENE_FIXED(0.15f);
+                *stem = (scene_placement_t){ x, stem_height / 2, z, (int16_t)yaw, SCENE_FIXED(0.035f), stem_height / 2, SCENE_FIXED(0.035f) };
+            }
+            else
+            {
+                // A palm: a crown of two bushes, drooping, on a trunk 2 to 3.4 tall: a wooden
+                // crate stretched thin, as a tall plant's stem is.
+                const sr_fixed_t height = SCENE_FIXED(2.0f) + SR_FIXED_MUL(r, SCENE_FIXED(1.4f));
+                scene_placement_t* trunk = scene_dense_next(SCENE_DENSE_TRUNKS);
+                if (trunk == NULL) { continue; }
+                *trunk = (scene_placement_t){ x, height / 2, z, (int16_t)yaw, SCENE_FIXED(0.08f), height / 2, SCENE_FIXED(0.08f) };
+                scene_dense_bush(x, height - SCENE_FIXED(0.15f), z, yaw, SCENE_FIXED(1.2f), SCENE_FIXED(0.8f));
+                scene_dense_bush(x, height - SCENE_FIXED(0.05f), z, yaw + 25, SCENE_FIXED(0.85f), SCENE_FIXED(1.0f));
+            }
+        }
+    }
+    // Small plants between the cells, at half of the corners.
+    for (int32_t row = 0; row < 8; ++row)
+    {
+        for (int32_t column = 0; column < 9; ++column)
+        {
+            const uint32_t h = scene_hash((uint32_t)column, (uint32_t)row, 80u);
+            if ((h & 1u) != 0) { continue; }
+            const sr_fixed_t x = SCENE_FIXED(-6.4f) + column * SCENE_FIXED(1.6f) + (sr_fixed_t)((h >> 1) & 0x7ffu) - 0x400;
+            const sr_fixed_t z = SCENE_FIXED(-9.6f) + row * SCENE_FIXED(1.6f) + (sr_fixed_t)((h >> 12) & 0x7ffu) - 0x400;
+            if (scene_dense_clear(x, z)) { continue; }
+            scene_dense_bush(x, 0, z, (int32_t)((h >> 23) % 360u), SCENE_FIXED(0.4f) + scene_random(column, row, 81u) / 3, SCENE_FIXED(0.4f) + scene_random(column, row, 82u) / 2);
+        }
+    }
+}
+
 // The camera's height, and how far panning takes it: within these the room and the sky cover
 // the screen at every angle, on screens up to 536x240's shape. Further to the side, turned, it
 // would see past the side walls' near ends, and higher up over the sky. Low down, the floor runs
@@ -689,8 +820,8 @@ static const scene_placement_t scene_bushes[] = {
 
 // What picking needs of the scene as it was last prepared: its camera, the direction towards
 // its light, and where its kinds of instance are in scene_instances (the background first, up
-// to scene_background_count; the character; the crates from scene_crates_first to before
-// scene_crates_end).
+// to scene_background_count; the character, at scene_player_index, next or, in the dense scene,
+// last; the crates from scene_crates_first to before scene_crates_end).
 static sr_3d_camera_t scene_camera;
 static sr_fixed_t scene_towards_light[3];
 static uint32_t scene_background_count;
@@ -713,6 +844,157 @@ static sr_3d_triangle_list_t* scene_triangles = NULL;
 // The bands they are drawn in.
 static uint16_t scene_bands = 0;
 
+// The scenes' meshes and materials, made on the first call: the textures into pixmaps, the
+// meshes into static arrays. Not floor: that is the C library's, which cl rejects a file-scope
+// variable of.
+static sr_3d_material_t tiles[FLOOR_BANDS], back_stone, left_stone, right_stone, pillar_stone, wood, metal, leaves, sky;
+static sr_3d_submesh_t sky_submesh, back_wall_submesh, left_wall_submesh, right_wall_submesh, pillar_submesh, wood_submesh, metal_submesh, bush_submesh;
+static sr_3d_mesh_t sky_quads, floor_quads, back_wall, left_wall, right_wall, pillar, wooden_crate, metal_crate, bush;
+
+static void scene_initialize(sr_allocator_t allocator)
+{
+    if (scene_instances != NULL) { return; }
+    scene_instances = (sr_3d_mesh_instance_t*)allocator.allocate(allocator.data, sizeof(sr_3d_mesh_instance_t) * SCENE_MAX_INSTANCES);
+    assert(scene_instances != NULL);
+
+    // The floor and walls: unlit (their light is baked into their textures), with no depth.
+    for (uint32_t b = 0; b < FLOOR_BANDS; ++b)
+    {
+        // A slightly warm light, as the sun's.
+        const int32_t level = floor_band_brightness[b];
+        const int32_t light[3] = { level, level * 248 / 256, level * 236 / 256 };
+        tiles[b] = scene_material(0, 0, scene_texture_lit(allocator, 32, 32, &scene_texel_floor, light));
+        tiles[b].texture_wrap = SR_3D_TEXTURE_REPEAT_U | SR_3D_TEXTURE_REPEAT_V;
+    }
+    // Ambient 0.4 plus the sun's N.L for the way each wall faces: the back wall +z, the
+    // left one +x (away from the sun), the right one -x.
+    static const int32_t back_light[3] = { 205, 205, 205 };
+    static const int32_t left_light[3] = { 102, 102, 102 };
+    static const int32_t right_light[3] = { 217, 217, 217 };
+    back_stone = scene_material(0, 0, scene_texture_lit(allocator, 32, 32, &scene_texel_stone, back_light));
+    left_stone = scene_material(0, 0, scene_texture_lit(allocator, 32, 32, &scene_texel_stone, left_light));
+    right_stone = scene_material(0, 0, scene_texture_lit(allocator, 32, 32, &scene_texel_stone, right_light));
+    sr_3d_material_t* unlit[] = { &tiles[0], &tiles[1], &tiles[2], &tiles[3], &back_stone, &left_stone, &right_stone };
+    for (size_t i = 0; i < sizeof(unlit) / sizeof(*unlit); ++i)
+    {
+        unlit[i]->texture_blend = SR_3D_TEXTURE_REPLACE;
+        unlit[i]->compositing = SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF;
+    }
+    pillar_stone = scene_material(SCENE_FIXED(0.4f), SR_FIXED_1, scene_texture(allocator, 16, 32, &scene_texel_pillar));
+    wood = scene_material(SCENE_FIXED(0.4f), SR_FIXED_1, scene_texture(allocator, 32, 32, &scene_texel_wood));
+    metal = scene_material(SCENE_FIXED(0.4f), SR_FIXED_1, scene_texture(allocator, 32, 32, &scene_texel_metal));
+    leaves = scene_material(SCENE_FIXED(0.35f), SCENE_FIXED(0.8f), NULL);
+    leaves.culling = SR_3D_CULL_NONE;
+    // The sky: its vertex colour as it is (all ambient, no diffuse), with no depth.
+    sky = scene_material(SR_FIXED_1, 0, NULL);
+    sky.compositing = SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF;
+    // Only the floor and walls, whose triangles reach from under the camera to far away,
+    // are corrected for perspective; the rest are small enough to draw affine.
+    sr_3d_material_t* affine[] = { &pillar_stone, &wood, &metal, &leaves, &sky };
+    for (size_t i = 0; i < sizeof(affine) / sizeof(*affine); ++i)
+    {
+        affine[i]->perspective = SR_3D_PERSPECTIVE_AFFINE;
+    }
+
+    box_initialize();
+    floor_initialize(allocator);
+    bush_initialize();
+    sky_mesh(&sky_quads, &sky_submesh, &sky);
+    floor_mesh(&floor_quads, tiles);
+    box_mesh(&back_wall, &back_wall_submesh, &back_stone);
+    box_mesh(&left_wall, &left_wall_submesh, &left_stone);
+    box_mesh(&right_wall, &right_wall_submesh, &right_stone);
+    box_mesh(&pillar, &pillar_submesh, &pillar_stone);
+    box_mesh(&wooden_crate, &wood_submesh, &wood);
+    box_mesh(&metal_crate, &metal_submesh, &metal);
+    bush_mesh(&bush, &bush_submesh, &leaves);
+}
+
+// A scene's z-buffer and its camera's projection, sized to the backbuffer: again whenever its
+// size changes (a desktop window's can).
+static void scene_size(const sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t** z_buffer, sr_3d_camera_t* camera)
+{
+    if (*z_buffer != NULL && (*z_buffer)->width == backbuffer->width && (*z_buffer)->height == backbuffer->height) { return; }
+    if (*z_buffer != NULL) { sr_3d_z_buffer_destroy(*z_buffer); }
+    *z_buffer = sr_3d_z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->display->allocator);
+    assert(*z_buffer != NULL);
+    camera->half_width = SR_INT32_TO_FIXED(backbuffer->width) >> 1;
+    camera->half_height = SR_INT32_TO_FIXED(backbuffer->height) >> 1;
+    sr_3d_perspective_init(&camera->projection, SCENE_FIXED(50.0f), SR_FIXED_DIV(camera->half_width, camera->half_height), SCENE_FIXED(0.3f), SCENE_FIXED(30.0f));
+}
+
+// Sunlight from above, to the left and in front: turned 48.5 degrees to the left of +z, then 53
+// up. Kept for picking (scene_towards_light).
+static void scene_light(sr_3d_light_t* light)
+{
+    light->color.r = SR_FIXED_1;
+    light->color.g = SR_FIXED_1;
+    light->color.b = SR_FIXED_1;
+    sr_3d_transform_identity(&light->transform);
+    sr_fixed_t s, c;
+    sr_maths_trig(SR_FLOAT_TO_FIXED(48.5f), &s, &c);
+    sr_3d_transform_rotate_y(&light->transform, -s, c);
+    sr_maths_trig(SR_INT32_TO_FIXED(53), &s, &c);
+    sr_3d_transform_rotate_x(&light->transform, -s, c);
+    for (int32_t i = 0; i < 3; ++i) { scene_towards_light[i] = light->transform.m[i][2]; }
+}
+
+// The instances, in the order they are drawn: the sky, floor and walls, with no depth, first.
+// Then test_3d_scene's character, its crates, bushes and pillars, near to far, roughly, so that
+// most hidden pixels fail the depth test before shading. With dense, test_3d_scene_staged's: its
+// jungle too, the palms' trunks after the crates, which picking can select, and the character last, as the staged scene draws it over the rest.
+static void scene_add_instances(sr_fixed_t sina, sr_fixed_t cosa, bool dense)
+{
+    scene_instance_count = 0;
+    sr_3d_transform_t model;
+    sr_3d_transform_identity(&model);
+    scene_add(&sky_quads, &model);
+    scene_add(&floor_quads, &model);
+    scene_add_placed(&back_wall, scene_back_wall, sizeof(scene_back_wall) / sizeof(*scene_back_wall));
+    scene_add_placed(&left_wall, scene_left_wall, sizeof(scene_left_wall) / sizeof(*scene_left_wall));
+    scene_add_placed(&right_wall, scene_right_wall, sizeof(scene_right_wall) / sizeof(*scene_right_wall));
+    scene_background_count = scene_instance_count;
+    // The player spins, starting with their back to the camera (the character faces -z), scaled
+    // from 0.67 tall to 1.7, where it has been dragged to. A zeroed pose is its first key frame,
+    // idle's first.
+    sr_3d_transform_identity(&model);
+    sr_3d_transform_translate(&model, scene_player_offset[0], 0, scene_player_offset[1]);
+    sr_3d_transform_rotate_y(&model, sina, cosa);
+    sr_3d_transform_scale(&model, SCENE_FIXED(2.5f), SCENE_FIXED(2.5f), SCENE_FIXED(2.5f));
+    if (!dense)
+    {
+        scene_player_index = scene_instance_count;
+        scene_add(test_character_mesh(), &model);
+    }
+    // The jungle has its own few crates, and its middle clear.
+    scene_crates_first = scene_instance_count;
+    if (dense)
+    {
+        scene_add_placed(&wooden_crate, scene_dense_wooden, scene_dense_counts[SCENE_DENSE_WOODEN]);
+        scene_add_placed(&metal_crate, scene_dense_metal, scene_dense_counts[SCENE_DENSE_METAL]);
+    }
+    else
+    {
+        scene_add_placed(&wooden_crate, scene_wooden_crates, sizeof(scene_wooden_crates) / sizeof(*scene_wooden_crates));
+        scene_add_placed(&metal_crate, scene_metal_crates, sizeof(scene_metal_crates) / sizeof(*scene_metal_crates));
+    }
+    scene_crates_end = scene_instance_count;
+    if (scene_selected >= (int32_t)scene_crates_first && scene_selected < (int32_t)scene_crates_end) { scene_instances[scene_selected].material = &scene_selected_material; }
+    scene_add_placed(&bush, scene_bushes, sizeof(scene_bushes) / sizeof(*scene_bushes));
+    if (dense)
+    {
+        scene_add_placed(&bush, scene_dense_bushes, scene_dense_counts[SCENE_DENSE_BUSHES]);
+        scene_add_placed(&wooden_crate, scene_dense_trunks, scene_dense_counts[SCENE_DENSE_TRUNKS]);
+    }
+    scene_add_placed(&pillar, scene_pillars, sizeof(scene_pillars) / sizeof(*scene_pillars));
+    if (dense)
+    {
+        scene_add_placed(&pillar, scene_dense_pillars, scene_dense_counts[SCENE_DENSE_PILLARS]);
+        scene_player_index = scene_instance_count;
+        scene_add(test_character_mesh(), &model);
+    }
+}
+
 // test_3d_scene_prepare, or with each_mesh test_3d_scene_meshes: the scene's instances prepared
 // into its triangle list, or each drawn with sr_3d_draw_mesh, led with clear by sr_3d_clear.
 static void scene_frame(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy, uint16_t band_count, sr_run_parallel_t run, bool each_mesh, bool clear, bool prepass)
@@ -722,81 +1004,8 @@ static void scene_frame(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
 
     static sr_3d_camera_t camera = { 0 };
     static sr_3d_z_buffer_t* z_buffer = NULL;
-    static sr_3d_material_t tiles[FLOOR_BANDS], back_stone, left_stone, right_stone, pillar_stone, wood, metal, leaves, sky;
-    static sr_3d_submesh_t sky_submesh, back_wall_submesh, left_wall_submesh, right_wall_submesh, pillar_submesh, wood_submesh, metal_submesh, bush_submesh;
-    static sr_3d_mesh_t sky_quads, floor, back_wall, left_wall, right_wall, pillar, wooden_crate, metal_crate, bush;
-
-    // The z-buffer and the camera's projection, sized to the backbuffer: again whenever its
-    // size changes (a desktop window's can).
-    if (z_buffer == NULL || z_buffer->width != backbuffer->width || z_buffer->height != backbuffer->height)
-    {
-        if (z_buffer != NULL) { sr_3d_z_buffer_destroy(z_buffer); }
-        z_buffer = sr_3d_z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->display->allocator);
-        assert(z_buffer != NULL);
-        camera.half_width = SR_INT32_TO_FIXED(backbuffer->width) >> 1;
-        camera.half_height = SR_INT32_TO_FIXED(backbuffer->height) >> 1;
-        sr_3d_perspective_init(&camera.projection, SCENE_FIXED(50.0f), SR_FIXED_DIV(camera.half_width, camera.half_height), SCENE_FIXED(0.3f), SCENE_FIXED(30.0f));
-    }
-
-    // One-off prep
-    if (scene_instances == NULL)
-    {
-        scene_instances = (sr_3d_mesh_instance_t*)backbuffer->display->allocator.allocate(backbuffer->display->allocator.data, sizeof(sr_3d_mesh_instance_t) * SCENE_MAX_INSTANCES);
-        assert(scene_instances != NULL);
-
-        sr_allocator_t allocator = backbuffer->display->allocator;
-        // The floor and walls: unlit (their light is baked into their textures), with no depth.
-        for (uint32_t b = 0; b < FLOOR_BANDS; ++b)
-        {
-            // A slightly warm light, as the sun's.
-            const int32_t level = floor_band_brightness[b];
-            const int32_t light[3] = { level, level * 248 / 256, level * 236 / 256 };
-            tiles[b] = scene_material(0, 0, scene_texture_lit(allocator, 32, 32, &scene_texel_floor, light));
-            tiles[b].texture_wrap = SR_3D_TEXTURE_REPEAT_U | SR_3D_TEXTURE_REPEAT_V;
-        }
-        // Ambient 0.4 plus the sun's N.L for the way each wall faces: the back wall +z, the
-        // left one +x (away from the sun), the right one -x.
-        static const int32_t back_light[3] = { 205, 205, 205 };
-        static const int32_t left_light[3] = { 102, 102, 102 };
-        static const int32_t right_light[3] = { 217, 217, 217 };
-        back_stone = scene_material(0, 0, scene_texture_lit(allocator, 32, 32, &scene_texel_stone, back_light));
-        left_stone = scene_material(0, 0, scene_texture_lit(allocator, 32, 32, &scene_texel_stone, left_light));
-        right_stone = scene_material(0, 0, scene_texture_lit(allocator, 32, 32, &scene_texel_stone, right_light));
-        sr_3d_material_t* unlit[] = { &tiles[0], &tiles[1], &tiles[2], &tiles[3], &back_stone, &left_stone, &right_stone };
-        for (size_t i = 0; i < sizeof(unlit) / sizeof(*unlit); ++i)
-        {
-            unlit[i]->texture_blend = SR_3D_TEXTURE_REPLACE;
-            unlit[i]->compositing = SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF;
-        }
-        pillar_stone = scene_material(SCENE_FIXED(0.4f), SR_FIXED_1, scene_texture(allocator, 16, 32, &scene_texel_pillar));
-        wood = scene_material(SCENE_FIXED(0.4f), SR_FIXED_1, scene_texture(allocator, 32, 32, &scene_texel_wood));
-        metal = scene_material(SCENE_FIXED(0.4f), SR_FIXED_1, scene_texture(allocator, 32, 32, &scene_texel_metal));
-        leaves = scene_material(SCENE_FIXED(0.35f), SCENE_FIXED(0.8f), NULL);
-        leaves.culling = SR_3D_CULL_NONE;
-        // The sky: its vertex colour as it is (all ambient, no diffuse), with no depth.
-        sky = scene_material(SR_FIXED_1, 0, NULL);
-        sky.compositing = SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF;
-        // Only the floor and walls, whose triangles reach from under the camera to far away,
-        // are corrected for perspective; the rest are small enough to draw affine.
-        sr_3d_material_t* affine[] = { &pillar_stone, &wood, &metal, &leaves, &sky };
-        for (size_t i = 0; i < sizeof(affine) / sizeof(*affine); ++i)
-        {
-            affine[i]->perspective = SR_3D_PERSPECTIVE_AFFINE;
-        }
-
-        box_initialize();
-        floor_initialize(allocator);
-        bush_initialize();
-        sky_mesh(&sky_quads, &sky_submesh, &sky);
-        floor_mesh(&floor, tiles);
-        box_mesh(&back_wall, &back_wall_submesh, &back_stone);
-        box_mesh(&left_wall, &left_wall_submesh, &left_stone);
-        box_mesh(&right_wall, &right_wall_submesh, &right_stone);
-        box_mesh(&pillar, &pillar_submesh, &pillar_stone);
-        box_mesh(&wooden_crate, &wood_submesh, &wood);
-        box_mesh(&metal_crate, &metal_submesh, &metal);
-        bush_mesh(&bush, &bush_submesh, &leaves);
-    }
+    scene_size(backbuffer, &z_buffer, &camera);
+    scene_initialize(backbuffer->display->allocator);
 
     // The camera: behind and above the player, 2.3 up and 4 back, looking down at 15 degrees
     // at a point 4 ahead. It drifts a unit to either side once per turn of the player, still
@@ -813,20 +1022,9 @@ static void scene_frame(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
     const sr_fixed_t up[3] = { 0, SR_FIXED_1, 0 };
     sr_3d_transform_look_at(&camera.transform, eye, target, up);
 
-    // Sunlight from above, to the left and in front: turned 48.5 degrees to the left of +z,
-    // then 53 up.
     sr_3d_light_t light;
-    light.color.r = SR_FIXED_1;
-    light.color.g = SR_FIXED_1;
-    light.color.b = SR_FIXED_1;
-    sr_3d_transform_identity(&light.transform);
-    sr_fixed_t s, c;
-    sr_maths_trig(SR_FLOAT_TO_FIXED(48.5f), &s, &c);
-    sr_3d_transform_rotate_y(&light.transform, -s, c);
-    sr_maths_trig(SR_INT32_TO_FIXED(53), &s, &c);
-    sr_3d_transform_rotate_x(&light.transform, -s, c);
+    scene_light(&light);
     scene_camera = camera;
-    for (int32_t i = 0; i < 3; ++i) { scene_towards_light[i] = light.transform.m[i][2]; }
 
     // Only the z-buffer's segment masks, the scene covering the screen, unless asked to clear
     // as an app would.
@@ -842,35 +1040,9 @@ static void scene_frame(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t
     }
     if (scene_triangles != NULL) { sr_3d_triangle_list_clear(scene_triangles); }
 
-    // The scene covers the whole screen, so it needs no clear: the sky, floor and walls
-    // first, with no depth. Then everything else, near to far, roughly, so that most hidden
-    // pixels fail the depth test before shading.
-    scene_instance_count = 0;
-    sr_3d_transform_t model;
-    sr_3d_transform_identity(&model);
-    scene_add(&sky_quads, &model);
-    scene_add(&floor, &model);
-    scene_add_placed(&back_wall, scene_back_wall, sizeof(scene_back_wall) / sizeof(*scene_back_wall));
-    scene_add_placed(&left_wall, scene_left_wall, sizeof(scene_left_wall) / sizeof(*scene_left_wall));
-    scene_add_placed(&right_wall, scene_right_wall, sizeof(scene_right_wall) / sizeof(*scene_right_wall));
-    const uint32_t background_count = scene_instance_count;
-    scene_background_count = background_count;
-    // The player spins, starting with their back to the camera (the character faces -z), scaled
-    // from 0.67 tall to 1.7, where it has been dragged to. A zeroed pose is its first key frame,
-    // idle's first.
-    sr_3d_transform_identity(&model);
-    sr_3d_transform_translate(&model, scene_player_offset[0], 0, scene_player_offset[1]);
-    sr_3d_transform_rotate_y(&model, sina, cosa);
-    sr_3d_transform_scale(&model, SCENE_FIXED(2.5f), SCENE_FIXED(2.5f), SCENE_FIXED(2.5f));
-    scene_player_index = scene_instance_count;
-    scene_add(test_character_mesh(), &model);
-    scene_crates_first = scene_instance_count;
-    scene_add_placed(&wooden_crate, scene_wooden_crates, sizeof(scene_wooden_crates) / sizeof(*scene_wooden_crates));
-    scene_add_placed(&metal_crate, scene_metal_crates, sizeof(scene_metal_crates) / sizeof(*scene_metal_crates));
-    scene_crates_end = scene_instance_count;
-    if (scene_selected >= 0) { scene_instances[scene_selected].material = &scene_selected_material; }
-    scene_add_placed(&bush, scene_bushes, sizeof(scene_bushes) / sizeof(*scene_bushes));
-    scene_add_placed(&pillar, scene_pillars, sizeof(scene_pillars) / sizeof(*scene_pillars));
+    // The scene covers the whole screen, so it needs no clear.
+    scene_add_instances(sina, cosa, false);
+    const uint32_t background_count = scene_background_count;
     if (each_mesh)
     {
         // With a pre-pass, the meshes with depth write it alone first, after the background,
@@ -931,6 +1103,84 @@ void test_3d_scene(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa
 {
     test_3d_scene_prepare(backbuffer, sina, cosa, ox, oy, 1, &sr_run_serial);
     test_3d_scene_draw(backbuffer, &sr_run_serial);
+}
+
+// ---------------------------------------------------------------------------------------
+// The staged scene: test_3d_scene seen from a fixed camera, overgrown with plants near and far.
+// What doesn't move is drawn once into a pixmap and its z-buffer (staged), and each frame starts
+// from them (sr_3d_clear's .image and .depth), so that only the character is drawn again. It
+// is staged again when the backbuffer's size or scissor changes, or a crate is selected.
+
+void test_3d_scene_staged(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, bool staged, sr_run_parallel_t run)
+{
+    assert(backbuffer != NULL && backbuffer->display != NULL);
+    static sr_3d_camera_t camera = { 0 };
+    static sr_3d_z_buffer_t* z_buffer = NULL;
+    static sr_backbuffer_t* background = NULL;
+    static sr_3d_z_buffer_t* background_depth = NULL;
+    static int32_t background_selected = -1;
+    static sr_3d_triangle_list_t* stage = NULL;
+    const sr_allocator_t allocator = backbuffer->display->allocator;
+    scene_size(backbuffer, &z_buffer, &camera);
+    scene_initialize(allocator);
+    scene_dense_initialize();
+
+    // test_3d_scene's camera where it starts (angle 0, unpanned), where the room and the sky
+    // cover the screen.
+    const sr_fixed_t eye[3] = { 0, SCENE_EYE_HEIGHT + SCENE_FIXED(0.4f), SCENE_FIXED(4.0f) };
+    const sr_fixed_t target[3] = { 0, SCENE_EYE_HEIGHT + SCENE_FIXED(0.4f) - SCENE_FIXED(1.0718f), 0 };
+    const sr_fixed_t up[3] = { 0, SR_FIXED_1, 0 };
+    sr_3d_transform_look_at(&camera.transform, eye, target, up);
+    sr_3d_light_t light;
+    scene_light(&light);
+    scene_camera = camera;
+    scene_add_instances(sina, cosa, true);
+
+    // Everything every frame, as test_3d_scene draws it: what staging must match.
+    if (!staged)
+    {
+        sr_3d_clear(backbuffer, z_buffer, SR_PIXEL_BLACK);
+        for (uint32_t i = 0; i < scene_instance_count; ++i)
+        {
+            const sr_3d_mesh_instance_t* instance = &scene_instances[i];
+            sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, instance->mesh, &instance->pose, &instance->model, .material = instance->material, .run = run);
+        }
+        return;
+    }
+
+    // Staged within the backbuffer's scissor, so that its triangles are clipped as they would be
+    // drawn into it, and through a triangle list, as a display draws meshes (sr_3d_draw_mesh
+    // into a pixmap draws them as SR_TRIANGLE_RASTERIZER says).
+    const bool resized = background != NULL && (background->width != backbuffer->width || background->height != backbuffer->height);
+    if (resized)
+    {
+        sr_backbuffer_destroy(background);
+        sr_3d_z_buffer_destroy(background_depth);
+        background = NULL;
+    }
+    if (background == NULL)
+    {
+        background = sr_pixmap_create(backbuffer->width, backbuffer->height, NULL, allocator, allocator);
+        background_depth = sr_3d_z_buffer_create(backbuffer->width, backbuffer->height, allocator);
+        assert(background != NULL && background_depth != NULL);
+        background->scissor_x1 = -1; // not yet staged
+    }
+    const bool scissored = background->scissor_x0 != backbuffer->scissor_x0 || background->scissor_y0 != backbuffer->scissor_y0 || background->scissor_x1 != backbuffer->scissor_x1 || background->scissor_y1 != backbuffer->scissor_y1;
+    if (scissored || background_selected != scene_selected)
+    {
+        sr_scissor(background, backbuffer->scissor_x0, backbuffer->scissor_y0, (int16_t)(backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1), (int16_t)(backbuffer->scissor_y1 - backbuffer->scissor_y0 + 1));
+        if (stage == NULL) { stage = sr_3d_triangle_list_create(allocator, 1); }
+        assert(stage != NULL);
+        sr_3d_clear(background, background_depth, SR_PIXEL_BLACK);
+        // Everything but the character, which is last.
+        assert(scene_player_index == scene_instance_count - 1);
+        sr_3d_prepare_meshes(stage, background, background_depth, &camera, &light, scene_instances, scene_player_index, .run = run);
+        sr_3d_draw_triangle_list(stage, background, .run = run);
+        background_selected = scene_selected;
+    }
+    const sr_3d_mesh_instance_t* player = &scene_instances[scene_player_index];
+    sr_3d_clear(backbuffer, z_buffer, SR_PIXEL_BLACK, .image = background, .depth = background_depth);
+    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, player->mesh, &player->pose, &player->model, .run = run);
 }
 
 // ---------------------------------------------------------------------------------------

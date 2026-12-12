@@ -309,6 +309,21 @@ extern "C" {
 #endif
 
 /**
+ *  @def SR_NOIPA
+ *  Keeps a function out of line and compiled as if its callers were unknown: GCC's noipa, so
+ *  that a function reached only through a wrapper compiles as it did when called through a
+ *  pointer, not specialised for its one caller. SR_NOINLINE elsewhere. Define it to spell it
+ *  for another compiler.
+ */
+#ifndef SR_NOIPA
+#if defined(__GNUC__) && !defined(__clang__)
+#define SR_NOIPA __attribute__((noipa))
+#else
+#define SR_NOIPA SR_NOINLINE
+#endif
+#endif
+
+/**
  *  @def SR_NEVER_TAKEN
  *  A condition the compiler lays out code as if it were never true, for a branch that a caller
  *  removes by passing a constant: GCC's and clang's __builtin_expect_with_probability with

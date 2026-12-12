@@ -55,10 +55,11 @@
 // tests and test_3d. A click or tap on a crate selects it, and dragging the character moves
 // it along the floor (picking, sr_3d_pick_mesh). Space, or a long press off the character (a
 // board's touch screen), starts and stops ray-tracing it by picking, drawn over it a part a
-// frame: TEST_3D_SCENE_TRACE_US microseconds of rays a frame. It can also be set from the build
-// flags (e.g. -DTEST_3D_SCENE=1).
+// frame: TEST_3D_SCENE_TRACE_US microseconds of rays a frame. 2 draws test_3d_scene_staged
+// instead: the scene from a fixed camera overgrown with plants, staged once, the character
+// alone drawn each frame. It can also be set from the build flags (e.g. -DTEST_3D_SCENE=1).
 #ifndef TEST_3D_SCENE
-#define TEST_3D_SCENE 0
+#define TEST_3D_SCENE 2
 #endif
 #ifndef TEST_3D_SCENE_TRACE_US
 #define TEST_3D_SCENE_TRACE_US 8000
@@ -919,7 +920,14 @@ static void render(const state_t* state, uint32_t delta_ms)
     // threads, two bands per thread (of the scissor, or of each band of a banded display):
     // enough to even out the load, while each triangle a band boundary crosses is set up
     // again.
-#if TEST_3D_SCENE
+#if TEST_3D_SCENE == 2
+    // Its frame starts from what it staged and draws through the display's queue: prepared at
+    // the wait, drawn with the border.
+    // Its camera is fixed: no pan.
+    test_3d_scene_staged(backbuffer, sina, cosa, true, &platform_run_parallel);
+    SR_UNUSED(ox);
+    SR_UNUSED(oy);
+#elif TEST_3D_SCENE
     test_3d_scene_prepare(backbuffer, sina, cosa, ox, oy, (uint16_t)(platform_thread_count() * 2), &platform_run_parallel);
 #elif TEST_3D_TEAPOT
     // At the start of its animation, turned by dragging.
@@ -933,7 +941,7 @@ static void render(const state_t* state, uint32_t delta_ms)
 
 #if TEST_3D_SCENE
     // It draws every pixel itself.
-    test_3d_scene_draw(backbuffer, &platform_run_parallel);
+    if (TEST_3D_SCENE != 2) { test_3d_scene_draw(backbuffer, &platform_run_parallel); }
     // Space ray-traces it by picking, over it, as many rays a frame as take about
     // TEST_3D_SCENE_TRACE_US, so that it stays interactive.
     {

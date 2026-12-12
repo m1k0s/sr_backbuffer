@@ -80,8 +80,9 @@ platforms\windows\build.bat [debug|release] [app] [flags]  # on Windows (CC=cl f
   strict prototypes, 64-to-32 and enum conversion and uninitialised variables; GCC wants full
   braces in nested initialisers; `cl` rejects a `const` local as a static initialiser, which
   clang and gcc accept; MSVC has no `__builtin_*` or `__attribute__`, so use the
-  library's shims (`SR_ALWAYS_INLINE`, `SR_NOINLINE`, `SR_CLZ32`, `SR_CLZ64`, `SR_CTZ32`,
-  `SR_POPCOUNT32`, `SR_BSWAP16`, `SR_NEVER_TAKEN`) and add one beside them for anything new.
+  library's shims (`SR_ALWAYS_INLINE`, `SR_NOINLINE`, `SR_NOIPA`, `SR_CLZ32`, `SR_CLZ64`,
+  `SR_CTZ32`, `SR_POPCOUNT32`, `SR_BSWAP16`, `SR_NEVER_TAKEN`) and add one beside them for
+  anything new.
 - **Regression tests:** `tools/check/regression.sh` after any change that could alter
   pixels. A change meant to alter them looks with `--compare`, then runs `--update` and commits
   the golden files' diff with it (`tools/check/README.md`). The hashes are the same on clang,
