@@ -29,6 +29,8 @@ void test_fixed(void);
 void test_interpolation(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy, bool toggle);
 void test_arcs(sr_backbuffer_t* backbuffer, sr_fixed_t angle, sr_fixed_t ox, sr_fixed_t oy);
 void test_aa_shapes(sr_backbuffer_t* backbuffer, sr_fixed_t angle, sr_fixed_t ox, sr_fixed_t oy);
+void test_aa_outlines(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy);
+void test_aa_polygons(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy);
 void test_tris(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy);
 void test_rect_multi_color(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t oy);
 void test_lines(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy);

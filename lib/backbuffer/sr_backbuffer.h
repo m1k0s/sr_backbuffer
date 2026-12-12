@@ -160,7 +160,7 @@
  *  sr_interpolate_polygon(), 64 by default. A convex polygon has 2 on every row, so any number
  *  of points fits. A polygon with up to this many points is drawn fastest; one with more costs
  *  a pass over its points for each row that an edge starts on. A polygon keeps arrays of this
- *  size on the stack: about 32 bytes per edge.
+ *  size on the stack: about 32 bytes per edge, 40 antialiased.
  */
 #ifndef SR_MAX_POLY_EDGES_PER_ROW
 #define SR_MAX_POLY_EDGES_PER_ROW 64
@@ -1272,9 +1272,10 @@ static inline uint8_t* sr_backbuffer_row(const sr_backbuffer_t* backbuffer, int3
 /**
  *  Draw flag, combined with the clip mask: antialias the shape's edges. Each pixel an edge
  *  crosses is blended with the colour by how much of it the shape covers, in 32 steps. Shapes
- *  without slanted or curved edges look the same with it. sr_draw_line(), the circles, the
- *  rounded rects and the arcs take it; other draw calls ignore it. Built only with SR_ANTIALIAS,
- *  and ignored without.
+ *  without slanted or curved edges look the same with it. sr_draw_line(), the outlines built from
+ *  lines (sr_draw_triangle(), sr_draw_polyline(), sr_draw_polygon(), sr_draw_curve()),
+ *  sr_fill_triangle(), sr_fill_polygon(), the circles, the rounded rects and the arcs take it;
+ *  other draw calls ignore it. Built only with SR_ANTIALIAS, and ignored without.
  *
  *  The argument's bits: the low byte is the clip mask's, whose values sr_3d.h's clip codes share
  *  and extend (its near plane is 0x10); 0x0100 to 0x0800 are draw flags; the top four bits are
@@ -1643,7 +1644,8 @@ void sr_draw_arc_closed(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t cx,
 void sr_fill_arc(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t cx, int16_t cy, int16_t radius, sr_fixed_t a_min, sr_fixed_t a_max, sr_pixel_t color);
 
 /**
- *  Draws a triangle's outline, one pixel wide.
+ *  Draws a triangle's outline, one pixel wide: three lines as sr_draw_line() draws them, so
+ *  antialiased with SR_DRAW_ANTIALIAS, the corners solid.
  *  @param backbuffer   the backbuffer.
  *  @param flags        the clip mask (SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect())
  *                      with any draw flags (SR_DRAW_ANTIALIAS).
@@ -1661,6 +1663,11 @@ void sr_draw_triangle(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x0, i
  *  Fills a triangle, in either winding. Pixel centres on its left and top edges are inside and
  *  those on its right and bottom edges outside, so triangles that share an edge fill each pixel
  *  once.
+ *
+ *  With SR_DRAW_ANTIALIAS a corner (x, y) is the top-left corner of pixel (x, y), and each pixel
+ *  is blended with the colour by how much of it the triangle covers. A rect's corners cover the
+ *  same pixels as without. Triangles that share an edge each blend the pixels along it, so the
+ *  background shows faintly through: fill a shape made of them as one polygon.
  *  @param backbuffer   the backbuffer.
  *  @param flags        the clip mask (SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect())
  *                      with any draw flags (SR_DRAW_ANTIALIAS).
@@ -1676,7 +1683,7 @@ void sr_fill_triangle(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x0, i
 
 /**
  *  Draws a cubic Bezier curve from (x0, y0) to (x3, y3), pulled towards (x1, y1) and (x2, y2),
- *  as a polyline of 25 points.
+ *  as a polyline of 25 points (sr_draw_polyline()).
  *  @param backbuffer   the backbuffer.
  *  @param flags        the clip mask (SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect())
  *                      with any draw flags (SR_DRAW_ANTIALIAS).
@@ -1693,7 +1700,8 @@ void sr_fill_triangle(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x0, i
 void sr_draw_curve(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, int16_t x3, int16_t y3, sr_pixel_t color);
 
 /**
- *  Draws lines joining points one after another.
+ *  Draws lines joining points one after another, as sr_draw_line() draws them, so antialiased
+ *  with SR_DRAW_ANTIALIAS, where they join solid.
  *  @param backbuffer   the backbuffer.
  *  @param flags        the clip mask (SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect())
  *                      with any draw flags (SR_DRAW_ANTIALIAS).
@@ -1718,6 +1726,8 @@ void sr_draw_polygon(sr_backbuffer_t* backbuffer, uint16_t flags, const int16_t*
 /**
  *  Fills a polygon, which can be concave or cross itself, by the even-odd rule. Its edges are
  *  filled as sr_fill_triangle() fills them: pixel centres on its left and top edges are inside.
+ *  With SR_DRAW_ANTIALIAS they are antialiased as sr_fill_triangle()'s are, exactly except in
+ *  the pixels where two edges cross.
  *  @param backbuffer   the backbuffer.
  *  @param flags        the clip mask (SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect())
  *                      with any draw flags (SR_DRAW_ANTIALIAS).
@@ -3818,7 +3828,9 @@ static void sr_record_poly(sr_backbuffer_t* backbuffer, sr_record_type_t type, u
         if (coords[i + 1] < y0) { y0 = coords[i + 1]; }
         if (coords[i + 1] > y1) { y1 = coords[i + 1]; }
     }
-    uint8_t* p = (uint8_t*)sr_record_call(backbuffer, type, checked, x0, y0, x1, y1, SR_RECORD_ALIGN(sizeof(sr_record_poly_t)) + sizeof(int16_t) * count);
+    // Antialiased outlines can blend a pixel either side of a segment.
+    const int32_t pad = (SR_ANTIALIAS && (checked & SR_DRAW_ANTIALIAS) != 0) ? 1 : 0;
+    uint8_t* p = (uint8_t*)sr_record_call(backbuffer, type, checked, x0 - pad, y0 - pad, x1 + pad, y1 + pad, SR_RECORD_ALIGN(sizeof(sr_record_poly_t)) + sizeof(int16_t) * count);
     if (p == NULL) { return; }
     sr_record_poly_t* poly = (sr_record_poly_t*)p;
     poly->count = count;
@@ -6852,9 +6864,6 @@ static void sr_draw_path(sr_backbuffer_t* backbuffer, uint16_t checked, const in
     assert(coords != NULL);
     if (count < 4) { return; }
 
-    // Paths are drawn aliased: sr_draw_line_clip would otherwise antialias only the clipped ones.
-    checked = (uint16_t)(checked & ~SR_DRAW_ANTIALIAS);
-
     // Calculate bounding rect
     const int16_t *c = coords;
     int32_t left = *c++;
@@ -6874,8 +6883,10 @@ static void sr_draw_path(sr_backbuffer_t* backbuffer, uint16_t checked, const in
     uint32_t clip = sr_scissor_test_rect(backbuffer, &checked, left, top, right, bottom);
     if (clip == SR_CLIP_REJECTED) { return; }
 
+    // sr_draw_line_clip antialiases with SR_DRAW_ANTIALIAS, which sr_draw_line_noclip ignores.
+    // Each segment draws its start pixel solid and its end nearly so, so a joint is solid.
     void (*draw_line)(sr_backbuffer_t*, uint16_t, int32_t, int32_t, int32_t, int32_t, sr_pixel_t);
-    if (clip != SR_CLIP_CHECKED_NONE)
+    if (clip != SR_CLIP_CHECKED_NONE || (SR_ANTIALIAS && (checked & SR_DRAW_ANTIALIAS) != 0))
     {
         draw_line = &sr_draw_line_clip;
     }
@@ -6935,7 +6946,7 @@ void sr_draw_arc(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t cx, int16_
     int16_t coords[SR_ARC_MAX_POINTS << 1];
     uint32_t count = sr_compute_arc_polygon(coords, cx, cy, radius, a_min, a_max, false);
 
-    sr_draw_path(backbuffer, flags, coords, count << 1, color, false);
+    sr_draw_path(backbuffer, (uint16_t)(flags & ~SR_DRAW_ANTIALIAS), coords, count << 1, color, false);
 }
 
 void sr_draw_arc_closed(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t cx, int16_t cy, int16_t radius, sr_fixed_t a_min, sr_fixed_t a_max, sr_pixel_t color)
@@ -6973,7 +6984,7 @@ void sr_draw_arc_closed(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t cx,
     coords[count++] = cx;
     coords[count++] = cy;
 
-    sr_draw_path(backbuffer, flags, coords, count, color, true);
+    sr_draw_path(backbuffer, (uint16_t)(flags & ~SR_DRAW_ANTIALIAS), coords, count, color, true);
 }
 
 void sr_draw_triangle(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, sr_pixel_t color)
@@ -6983,8 +6994,10 @@ void sr_draw_triangle(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x0, i
     sr_backbuffer_drawing(backbuffer);
     if (sr_backbuffer_is_recording(backbuffer))
     {
+        // Antialiased outlines can blend a pixel either side of a segment.
+        const int32_t pad = (SR_ANTIALIAS && (flags & SR_DRAW_ANTIALIAS) != 0) ? 1 : 0;
         const int16_t v[6] = { x0, y0, x1, y1, x2, y2 };
-        sr_record_shape(backbuffer, sr_record_type_triangle, flags, sr_record_min3(x0, x1, x2), sr_record_min3(y0, y1, y2), sr_record_max3(x0, x1, x2), sr_record_max3(y0, y1, y2), color, 6, v);
+        sr_record_shape(backbuffer, sr_record_type_triangle, flags, sr_record_min3(x0, x1, x2) - pad, sr_record_min3(y0, y1, y2) - pad, sr_record_max3(x0, x1, x2) + pad, sr_record_max3(y0, y1, y2) + pad, color, 6, v);
         return;
     }
 
@@ -7033,12 +7046,14 @@ void sr_draw_curve(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x0, int1
     sr_backbuffer_drawing(backbuffer);
     if (sr_backbuffer_is_recording(backbuffer))
     {
-        // A curve stays inside the box of its control points (allowing a pixel for rounding).
+        // A curve stays inside the box of its control points (allowing a pixel for rounding, and
+        // one more antialiased, which can blend a pixel either side of a segment).
+        const int32_t pad = (SR_ANTIALIAS && (flags & SR_DRAW_ANTIALIAS) != 0) ? 2 : 1;
         const int16_t v[8] = { x0, y0, x1, y1, x2, y2, x3, y3 };
-        const int32_t left = sr_record_min3(x0, x1, x2 < x3 ? x2 : x3) - 1;
-        const int32_t top = sr_record_min3(y0, y1, y2 < y3 ? y2 : y3) - 1;
-        const int32_t right = sr_record_max3(x0, x1, x2 > x3 ? x2 : x3) + 1;
-        const int32_t bottom = sr_record_max3(y0, y1, y2 > y3 ? y2 : y3) + 1;
+        const int32_t left = sr_record_min3(x0, x1, x2 < x3 ? x2 : x3) - pad;
+        const int32_t top = sr_record_min3(y0, y1, y2 < y3 ? y2 : y3) - pad;
+        const int32_t right = sr_record_max3(x0, x1, x2 > x3 ? x2 : x3) + pad;
+        const int32_t bottom = sr_record_max3(y0, y1, y2 > y3 ? y2 : y3) + pad;
         sr_record_shape(backbuffer, sr_record_type_curve, flags, left, top, right, bottom, color, 8, v);
         return;
     }
@@ -7142,6 +7157,10 @@ void sr_fill_arc(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t cx, int16_
     sr_fill_polygon(backbuffer, flags, coords, count << 1, color);
 }
 
+#if SR_ANTIALIAS
+static SR_NOINLINE void sr_aa_polygon(sr_backbuffer_t* backbuffer, const int16_t* coords, uint32_t corners, sr_pixel_t color);
+#endif
+
 void sr_fill_triangle(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, sr_pixel_t color)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
@@ -7153,6 +7172,15 @@ void sr_fill_triangle(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x0, i
         sr_record_shape(backbuffer, sr_record_type_fill_triangle, flags, sr_record_min3(x0, x1, x2), sr_record_min3(y0, y1, y2), sr_record_max3(x0, x1, x2), sr_record_max3(y0, y1, y2), color, 6, v);
         return;
     }
+
+#if SR_ANTIALIAS
+    if ((flags & SR_DRAW_ANTIALIAS) != 0)
+    {
+        const int16_t coords[6] = { x0, y0, x1, y1, x2, y2 };
+        sr_aa_polygon(backbuffer, coords, 3, color);
+        return;
+    }
+#endif
 
     sr_fixed_t v0[2] = { SR_INT32_TO_FIXED(x0), SR_INT32_TO_FIXED(y0) };
     sr_fixed_t v1[2] = { SR_INT32_TO_FIXED(x1), SR_INT32_TO_FIXED(y1) };
@@ -8356,6 +8384,371 @@ void sr_interpolate_polygon(sr_backbuffer_t* backbuffer, uint16_t flags, uint16_
     }
 }
 
+#if SR_ANTIALIAS
+// Antialiased triangles and polygons (SR_DRAW_ANTIALIAS).
+//
+// A corner (x, y) is the top-left corner of pixel (x, y), as an antialiased ellipse's rect is:
+// pixel (x, y) is the square from x to x + 1 and y to y + 1. With whole-pixel corners every edge
+// crosses each row it is on from top to bottom, as a straight segment from xa to xb, left to
+// right, w = xb - xa wide. The part of pixel column c left of the edge is
+//
+//     f(c) = (G(xb - c) - G(xa - c)) / w,  G(u) = 0 for u <= 0, u^2 / 2 up to 1, u - 1/2 beyond,
+//
+// the mean over the row of how much of the pixel is left of the edge. f is 1 for the columns
+// left of those the segment reaches and 0 right of them. In between:
+//
+//     one column (c = lo = hi)     (xa + xb) / 2 - c
+//     the first of several (lo)    1 - (lo + 1 - xa)^2 / 2w
+//     the last of several (hi)     (xb - hi)^2 / 2w
+//     those between                (xb - c - 1/2) / w
+//
+// By the even-odd rule a pixel's coverage is the sum over the row's edges, in order of x, of -f
+// for the first, third and so on and +f for the second, fourth and so on: exactly the area of
+// the pixel inside the polygon, while edges don't cross within the row, however thin the shape.
+// Where no edge reaches, the sum is a whole 0 or 1, drawn as spans. Where no two edges reach the
+// same column, as on every row of a convex polygon, a column takes one edge's f: 1 - f for an
+// edge with the polygon on its right, f for one with it on its left.
+//
+// Each edge keeps 2^32 / w, so a row's coverages take no division: the ends' squares times it,
+// and the columns between stepping down by it once a pixel.
+
+// The fraction bits of f.
+#define SR_AA_AREA_BITS (SR_FIXED_SHIFT + 4)
+// The shift that takes d^2 * 2^32 / w, d and w with SR_FIXED_SHIFT fraction bits, to d^2 / 2w
+// with SR_AA_AREA_BITS.
+#define SR_AA_AREA_SQUARE_SHIFT (32 + SR_FIXED_SHIFT + 1 - SR_AA_AREA_BITS)
+
+typedef struct
+{
+    int32_t x;              // x at the top of the next row, with SR_FIXED_SHIFT fraction bits, rounded down
+    int32_t x_step;         // what x adds each row, rounded down,
+    int32_t numerator;      // and the rest, in 1 / denominator
+    int32_t denominator;    // the edge's height in rows
+    int32_t error;          // x's rest, in 1 / denominator
+    int32_t y_end;          // one past the edge's last row
+    uint32_t inverse;       // 2^32 over the edge's width across a row with SR_FIXED_SHIFT fraction bits, at most 2^32 - 1
+    int32_t xa;             // on this row: the segment's left end
+    int32_t xb;             // and its right end
+} sr_aa_polygon_edge_t;
+
+// The first and last columns that an edge's segment reaches on its row (the last before the
+// first when the edge is a vertical line on a column's boundary).
+static SR_ALWAYS_INLINE int32_t sr_aa_polygon_lo(const sr_aa_polygon_edge_t* e) { return e->xa >> SR_FIXED_SHIFT; }
+static SR_ALWAYS_INLINE int32_t sr_aa_polygon_hi(const sr_aa_polygon_edge_t* e) { return ((e->xb + SR_FIXED_1 - 1) >> SR_FIXED_SHIFT) - 1; }
+
+// (xa + xb) / 2 - c, f on the one column an edge reaches.
+static SR_ALWAYS_INLINE int32_t sr_aa_polygon_one(const sr_aa_polygon_edge_t* e, int32_t c)
+{
+    return (e->xa + e->xb - 2 * c * SR_FIXED_1) * (1 << (SR_AA_AREA_BITS - SR_FIXED_SHIFT - 1));
+}
+
+// d^2 / 2w, for d at most a pixel: the inverse is taken over the edge rather than the row, which
+// moves it by less than half of 1 / SR_FIXED_1.
+static SR_ALWAYS_INLINE int32_t sr_aa_polygon_square(const sr_aa_polygon_edge_t* e, int32_t d)
+{
+    assert(d >= 0 && d <= SR_FIXED_1);
+    return (int32_t)(((uint64_t)((uint32_t)d * (uint32_t)d) * e->inverse) >> SR_AA_AREA_SQUARE_SHIFT);
+}
+
+// (xb - c - 1/2) * 2^32 / w, from which f on a column between an edge's first and last is the
+// top SR_AA_AREA_BITS bits. The next column's is SR_FIXED_1 * inverse less. Columns between exist
+// only for an edge more than a pixel wide, whose inverse is under 2^(32 - SR_FIXED_SHIFT), and
+// xb - c - 1/2 < w - 1/2 keeps the product under 2^32.
+static SR_ALWAYS_INLINE uint32_t sr_aa_polygon_ramp(const sr_aa_polygon_edge_t* e, int32_t c)
+{
+    return (uint32_t)(e->xb - c * SR_FIXED_1 - SR_FIXED_HALF) * e->inverse;
+}
+
+// f(c), for a column c the segment reaches.
+static int32_t sr_aa_polygon_left(const sr_aa_polygon_edge_t* e, int32_t c)
+{
+    const int32_t lo = sr_aa_polygon_lo(e);
+    const int32_t hi = sr_aa_polygon_hi(e);
+    assert(c >= lo && c <= hi);
+    if (lo == hi) { return sr_aa_polygon_one(e, c); }
+    if (c == lo) { return (1 << SR_AA_AREA_BITS) - sr_aa_polygon_square(e, (c + 1) * SR_FIXED_1 - e->xa); }
+    if (c == hi) { return sr_aa_polygon_square(e, e->xb - c * SR_FIXED_1); }
+    return (int32_t)(sr_aa_polygon_ramp(e, c) >> (32 - SR_AA_AREA_BITS));
+}
+
+// A pixel blended by a coverage with SR_AA_AREA_BITS fraction bits.
+static SR_ALWAYS_INLINE void sr_aa_polygon_put(sr_pixel_t* p, int32_t area, uint32_t spread, sr_pixel_t color)
+{
+    if (area <= 0) { return; }
+    const int32_t coverage = (area + (1 << (SR_AA_AREA_BITS - SR_COVERAGE_BITS - 1))) >> (SR_AA_AREA_BITS - SR_COVERAGE_BITS);
+    if (coverage >= SR_COVERAGE_FULL) { *p = color; }
+    else if (coverage > 0) { *p = sr_blend_coverage(spread, *p, (uint32_t)coverage); }
+}
+
+// Draws the columns from x_first to x_last that an edge reaches on its row and no other edge
+// does: covered by 1 - f with left set (the polygon is on its right), by f otherwise.
+static void sr_aa_polygon_run(sr_pixel_t* row, const sr_aa_polygon_edge_t* e, bool left, int32_t x_first, int32_t x_last, uint32_t spread, sr_pixel_t color)
+{
+    const int32_t lo = sr_aa_polygon_lo(e);
+    const int32_t hi = sr_aa_polygon_hi(e);
+    if (lo > hi || hi < x_first || lo > x_last) { return; }
+    const int32_t one = left ? 1 << SR_AA_AREA_BITS : 0;
+    const int32_t sign = left ? -1 : 1;
+    if (lo == hi)
+    {
+        sr_aa_polygon_put(row + lo, one + sign * sr_aa_polygon_one(e, lo), spread, color);
+        return;
+    }
+    if (lo >= x_first) { sr_aa_polygon_put(row + lo, one + sign * ((1 << SR_AA_AREA_BITS) - sr_aa_polygon_square(e, (lo + 1) * SR_FIXED_1 - e->xa)), spread, color); }
+    const int32_t from = lo + 1 > x_first ? lo + 1 : x_first;
+    const int32_t to = hi - 1 < x_last ? hi - 1 : x_last;
+    if (from <= to)
+    {
+        uint32_t ramp = sr_aa_polygon_ramp(e, from);
+        const uint32_t step = e->inverse << SR_FIXED_SHIFT;
+        for (int32_t c = from; c <= to; ++c)
+        {
+            sr_aa_polygon_put(row + c, one + sign * (int32_t)(ramp >> (32 - SR_AA_AREA_BITS)), spread, color);
+            ramp -= step;
+        }
+    }
+    if (hi <= x_last) { sr_aa_polygon_put(row + hi, one + sign * sr_aa_polygon_square(e, e->xb - hi * SR_FIXED_1), spread, color); }
+}
+
+// Sets up and adds the edges on row y that start on it, or above it but below row started, and
+// returns the first row below y that starts an edge, or INT32_MAX.
+static int32_t sr_aa_polygon_activate(sr_aa_polygon_edge_t* edges, uint32_t* count, const int16_t* coords, uint32_t corners, int32_t y, int32_t started)
+{
+    int32_t next = INT32_MAX;
+    int32_t ax = coords[2 * (corners - 1)];
+    int32_t ay = coords[2 * (corners - 1) + 1];
+    for (uint32_t i = 0; i < corners; ++i)
+    {
+        const int32_t bx = coords[2 * i];
+        const int32_t by = coords[2 * i + 1];
+        const bool down = ay < by;
+        const int32_t x_top = down ? ax : bx;
+        const int32_t y_top = down ? ay : by;
+        const int32_t x_bottom = down ? bx : ax;
+        const int32_t y_bottom = down ? by : ay;
+        ax = bx;
+        ay = by;
+
+        if (y_top == y_bottom) { continue; }
+        if (y_top > y)
+        {
+            if (y_top < next) { next = y_top; }
+            continue;
+        }
+        if (y_top <= started || y_bottom <= y) { continue; }
+
+        // More edges cross this row than there is room for: the rest are left out.
+        assert(*count < SR_MAX_POLY_EDGES_PER_ROW);
+        if (*count >= SR_MAX_POLY_EDGES_PER_ROW) { continue; }
+        sr_aa_polygon_edge_t* e = &edges[(*count)++];
+        const int32_t dx = x_bottom - x_top;
+        const int32_t dy = y_bottom - y_top;
+        sr_floor_div_mod(dx * SR_FIXED_1, dy, &e->x_step, &e->numerator);
+        int32_t rows_x = 0;
+        e->error = 0;
+        if (y > y_top)
+        {
+            const int64_t n = (int64_t)(y - y_top) * (dx * SR_FIXED_1);
+            if (n == (int32_t)n) { sr_floor_div_mod((int32_t)n, dy, &rows_x, &e->error); }
+            else { sr_floor_div_mod64(n, dy, &rows_x, &e->error); }
+        }
+        e->x = x_top * SR_FIXED_1 + rows_x;
+        e->denominator = dy;
+        e->y_end = y_bottom;
+
+        // 2^32 dy / (|dx| SR_FIXED_1): a vertical edge needs none, as it never reaches two columns.
+        const uint32_t adx = (uint32_t)(dx < 0 ? -dx : dx);
+        if (adx == 0) { e->inverse = 0; }
+        else if (dy < (1 << SR_FIXED_SHIFT)) { e->inverse = ((uint32_t)dy << (32 - SR_FIXED_SHIFT)) / adx; }
+        else
+        {
+            const uint64_t inverse = ((uint64_t)(uint32_t)dy << (32 - SR_FIXED_SHIFT)) / adx;
+            e->inverse = inverse > UINT32_MAX ? UINT32_MAX : (uint32_t)inverse;
+        }
+    }
+    return next;
+}
+
+// Draws row y of the polygon from its edges there, order giving them in order of x.
+static void sr_aa_polygon_row(sr_backbuffer_t* backbuffer, const sr_aa_polygon_edge_t* edges, const sr_edge_index_t* order, uint32_t count, int32_t y, uint32_t spread, sr_pixel_t color)
+{
+    assert(count >= 2 && (count & 1) == 0);
+    const int32_t x_first = backbuffer->scissor_x0;
+    const int32_t x_last = backbuffer->scissor_x1;
+    sr_pixel_t* row = (sr_pixel_t*)sr_backbuffer_row(backbuffer, y);
+
+    bool apart = true;
+    for (uint32_t k = 0; k + 1 < count; ++k)
+    {
+        if (sr_aa_polygon_hi(&edges[order[k]]) >= sr_aa_polygon_lo(&edges[order[k + 1]])) { apart = false; break; }
+    }
+    if (apart)
+    {
+        for (uint32_t k = 0; k < count; k += 2)
+        {
+            const sr_aa_polygon_edge_t* l = &edges[order[k]];
+            const sr_aa_polygon_edge_t* r = &edges[order[k + 1]];
+            sr_aa_polygon_run(row, l, true, x_first, x_last, spread, color);
+            const int32_t l_hi = sr_aa_polygon_hi(l);
+            const int32_t r_lo = sr_aa_polygon_lo(r);
+            const int32_t from = l_hi + 1 > x_first ? l_hi + 1 : x_first;
+            const int32_t to = r_lo - 1 < x_last ? r_lo - 1 : x_last;
+            if (from <= to) { sr_fill_span(row + from, (uint32_t)(to - from + 1), color); }
+            sr_aa_polygon_run(row, r, false, x_first, x_last, spread, color);
+        }
+        return;
+    }
+
+    // Edges share columns: walk the row, summing the f of the edges that reach each column.
+    // by_lo holds the edges' places in order of x, sorted by their first columns.
+    sr_edge_index_t by_lo[SR_MAX_POLY_EDGES_PER_ROW];
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        const int32_t lo = sr_aa_polygon_lo(&edges[order[i]]);
+        uint32_t k = i;
+        while (k > 0 && sr_aa_polygon_lo(&edges[order[by_lo[k - 1]]]) > lo) { by_lo[k] = by_lo[k - 1]; --k; }
+        by_lo[k] = (sr_edge_index_t)i;
+    }
+
+    // The places of the edges whose segments reach column c, and the whole coverage of the
+    // others: each one right of c adds its sign, as its f is 1 there.
+    sr_edge_index_t open[SR_MAX_POLY_EDGES_PER_ROW];
+    uint32_t open_count = 0;
+    uint32_t joined = 0;
+    int32_t base = 0;
+    int32_t c = sr_aa_polygon_lo(&edges[order[by_lo[0]]]);
+    while (c <= x_last)
+    {
+        while (joined < count && sr_aa_polygon_lo(&edges[order[by_lo[joined]]]) <= c)
+        {
+            const uint32_t k = by_lo[joined++];
+            base -= (k & 1) != 0 ? 1 : -1;
+            if (sr_aa_polygon_hi(&edges[order[k]]) >= c) { open[open_count++] = (sr_edge_index_t)k; }
+        }
+
+        // The columns from c to end - 1 have the same edges to sum.
+        int32_t end = joined < count ? sr_aa_polygon_lo(&edges[order[by_lo[joined]]]) : INT32_MAX;
+        uint32_t kept = 0;
+        for (uint32_t j = 0; j < open_count; ++j)
+        {
+            const int32_t hi = sr_aa_polygon_hi(&edges[order[open[j]]]);
+            if (hi < c) { continue; }
+            open[kept++] = open[j];
+            if (hi + 1 < end) { end = hi + 1; }
+        }
+        open_count = kept;
+        if (open_count == 0 && joined == count) { break; }
+
+        const int32_t from = c < x_first ? x_first : c;
+        const int32_t to = end - 1 > x_last ? x_last : end - 1;
+        if (open_count == 0)
+        {
+            if (base > 0 && from <= to) { sr_fill_span(row + from, (uint32_t)(to - from + 1), color); }
+        }
+        else
+        {
+            for (int32_t x = from; x <= to; ++x)
+            {
+                int32_t sum = base * (1 << SR_AA_AREA_BITS);
+                for (uint32_t j = 0; j < open_count; ++j)
+                {
+                    const uint32_t k = open[j];
+                    const int32_t f = sr_aa_polygon_left(&edges[order[k]], x);
+                    sum += (k & 1) != 0 ? f : -f;
+                }
+                sr_aa_polygon_put(row + x, sum, spread, color);
+            }
+        }
+        c = end;
+    }
+}
+
+// sr_fill_polygon and sr_fill_triangle with SR_DRAW_ANTIALIAS, once recorded if recording.
+static SR_NOINLINE void sr_aa_polygon(sr_backbuffer_t* backbuffer, const int16_t* coords, uint32_t corners, sr_pixel_t color)
+{
+    assert(corners >= 3);
+    if (sr_scissor_is_empty(backbuffer)) { return; }
+
+    // The polygon covers columns x_lo to x_hi - 1 and rows y_lo to y_hi - 1.
+    int32_t x_lo = coords[0];
+    int32_t x_hi = x_lo;
+    int32_t y_lo = coords[1];
+    int32_t y_hi = y_lo;
+    for (uint32_t i = 1; i < corners; ++i)
+    {
+        const int32_t x = coords[2 * i];
+        const int32_t y = coords[2 * i + 1];
+        if (x < x_lo) { x_lo = x; } else if (x > x_hi) { x_hi = x; }
+        if (y < y_lo) { y_lo = y; } else if (y > y_hi) { y_hi = y; }
+    }
+    if (x_hi <= backbuffer->scissor_x0 || x_lo > backbuffer->scissor_x1) { return; }
+    const int32_t y_last = y_hi - 1 < backbuffer->scissor_y1 ? y_hi - 1 : backbuffer->scissor_y1;
+    int32_t y = y_lo > backbuffer->scissor_y0 ? y_lo : backbuffer->scissor_y0;
+
+    const uint32_t spread = sr_coverage_spread(color);
+    sr_aa_polygon_edge_t edges[SR_MAX_POLY_EDGES_PER_ROW];
+    sr_edge_index_t order[SR_MAX_POLY_EDGES_PER_ROW];
+    uint32_t count = 0;
+    int32_t started = INT32_MIN;
+    int32_t next = y;           // the next row that starts an edge
+    int32_t drop = INT32_MAX;   // the first row past an edge's end
+    for (; y <= y_last; ++y)
+    {
+        if (y >= next || y >= drop)
+        {
+            uint32_t kept = 0;
+            for (uint32_t i = 0; i < count; ++i)
+            {
+                if (edges[i].y_end > y) { edges[kept++] = edges[i]; }
+            }
+            count = kept;
+            if (y >= next)
+            {
+                next = sr_aa_polygon_activate(edges, &count, coords, corners, y, started);
+                started = y;
+            }
+            drop = INT32_MAX;
+            for (uint32_t i = 0; i < count; ++i)
+            {
+                if (edges[i].y_end < drop) { drop = edges[i].y_end; }
+                order[i] = (sr_edge_index_t)i;
+            }
+        }
+
+        // Where each edge crosses this row, stepping it on to the next; then the edges in order
+        // of where they cross (then of their left ends), mostly the order they were in.
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            sr_aa_polygon_edge_t* e = &edges[i];
+            const bool carry = e->error + e->numerator >= e->denominator;
+            const int32_t x_next = e->x + e->x_step + (carry ? 1 : 0);
+            e->xa = e->x < x_next ? e->x : x_next;
+            e->xb = e->x < x_next ? x_next : e->x;
+            e->x = x_next;
+            e->error += e->numerator - (carry ? e->denominator : 0);
+        }
+        for (uint32_t i = 1; i < count; ++i)
+        {
+            const sr_edge_index_t index = order[i];
+            const int32_t key = edges[index].xa + edges[index].xb;
+            const int32_t xa = edges[index].xa;
+            uint32_t k = i;
+            while (k > 0)
+            {
+                const sr_aa_polygon_edge_t* p = &edges[order[k - 1]];
+                const int32_t p_key = p->xa + p->xb;
+                if (p_key < key || (p_key == key && p->xa <= xa)) { break; }
+                order[k] = order[k - 1];
+                --k;
+            }
+            order[k] = index;
+        }
+
+        if (count >= 2) { sr_aa_polygon_row(backbuffer, edges, order, count, y, spread, color); }
+    }
+}
+#endif
+
 void sr_fill_polygon(sr_backbuffer_t* backbuffer, uint16_t flags, const int16_t* coords, uint16_t count, sr_pixel_t color)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
@@ -8370,6 +8763,13 @@ void sr_fill_polygon(sr_backbuffer_t* backbuffer, uint16_t flags, const int16_t*
 
     if (count < 6) { return; }
     uint32_t corners = count >> 1;
+#if SR_ANTIALIAS
+    if ((flags & SR_DRAW_ANTIALIAS) != 0)
+    {
+        sr_aa_polygon(backbuffer, coords, corners, color);
+        return;
+    }
+#endif
     if (corners > SR_MAX_POLY_EDGES_PER_ROW)
     {
         const sr_polygon_corners_t source = { NULL, NULL, coords, 0 };

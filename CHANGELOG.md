@@ -29,12 +29,17 @@ to the pixels drawn is listed under Changed.
   or a long press, ray-traces itself by picking, a few milliseconds of rays a frame;
   `animated_crate` picks its crate; the perf suite ray-traces `test_3d_scene` (picks a second).
 - Draw flags, given in the clip mask argument: `SR_DRAW_ANTIALIAS` antialiases a shape's edges,
-  taken by `sr_draw_line()`, the circles and ellipses, the rounded rects and the arcs, drawn and
-  filled. Their antialiased edges lie on the pixels' outer edges, blended by each pixel's
+  taken by `sr_draw_line()` and the outlines made of lines (`sr_draw_triangle()`,
+  `sr_draw_polyline()`, `sr_draw_polygon()`, `sr_draw_curve()`, solid where segments join), the
+  circles and ellipses, the rounded rects and the arcs, drawn and filled. Their antialiased edges lie on the pixels' outer edges, blended by each pixel's
   distance from the edge, and at a flat or narrow ellipse's tips by its width across the pixel;
-  inside they are opaque spans, so the cost is in the edge. Scene
-  `aa_shapes` shows them. `SR_ANTIALIAS 0` leaves antialiased drawing out of the build, and the
-  flag is then ignored.
+  inside they are opaque spans, so the cost is in the edge. `sr_fill_triangle()` and
+  `sr_fill_polygon()` take it too: a corner (x, y) is pixel (x, y)'s top-left corner, and each
+  pixel is blended by the area of it inside, exactly except where edges cross, so a rect covers
+  the same pixels as aliased and a thin stroke keeps its weight. Triangles that share an edge
+  each blend it, so a shape built of them shows its seams. Scenes `aa_shapes`, `aa_polygons`
+  and `aa_outlines` show them. `SR_ANTIALIAS 0` leaves antialiased drawing out of the build, and the flag is then
+  ignored.
 - `SR_DRAW_BILINEAR`, a draw flag for `sr_draw_image()` and `sr_draw_sprite()`: a scaled pixmap
   blends its four nearest pixels, dithered under `SR_DITHER`, in 32nds of a pixel on 565 (all
   three channels in one multiply) and 256ths on XRGB8888. Its chroma key blends as the pixels
@@ -510,7 +515,7 @@ to the pixels drawn is listed under Changed.
   the right outline and rows at any size. From a radius of about 800, or an ellipse of similar
   size, their walk overflowed 32 bits and drew the wrong pixels.
 - Arcs, polylines and polygons given `SR_DRAW_ANTIALIAS` drew antialiased lines when the scissor
-  clipped them and aliased ones otherwise; they now take it as their docs say (arcs antialias).
+  clipped them and aliased ones otherwise; they now antialias every line.
 - macOS and Windows no longer send `APP_EVENT_FOCUSED` before `app_init`: the window takes the
   focus as it is made, and the app now hears of it once `app_init` has returned, as on Linux.
 - A textured material's lit colour no longer overflows when modulating a texel by it. It

@@ -16,6 +16,8 @@ frame image_scaling 5f03be1de34cbcc5
 frame image_bilinear 1255d028061bc125
 frame aa_lines 67f536bef51386b5
 frame aa_shapes cee4d587bf28277d
+frame aa_polygons d59523aa455fe6f0
+frame aa_outlines be212309b973326a
 frame scissor_overhang 883e1cf22b5f9735
 frame text_overhang f336f1a4de9308e5
 frame large_gradients 5b7818eb4da36325
@@ -60,6 +62,8 @@ scissors image_scaling 944034934ebb6705
 scissors image_bilinear 37502141e9059e05
 scissors aa_lines 944034934ebb6705
 scissors aa_shapes 8866b960399b9465
+scissors aa_polygons b2a4897632e33b1e
+scissors aa_outlines 3f2580fae826b2fb
 scissors scissor_overhang 944034934ebb6705
 scissors text_overhang 944034934ebb6705
 scissors large_gradients 944034934ebb6705
@@ -104,6 +108,8 @@ banded32 image_scaling 74d870a025470e55
 banded32 image_bilinear 55c364746fb52125
 banded32 aa_lines 7cf53c70feba19d5
 banded32 aa_shapes a1507acf08792d8d
+banded32 aa_polygons 9324fd7508d2a144
+banded32 aa_outlines 2519abc9d0aa49d2
 banded32 scissor_overhang c61bcedbc70300a5
 banded32 text_overhang 8be29cbab1fc2b55
 banded32 large_gradients ef686309c3c002f5
@@ -138,6 +144,8 @@ banded7 image_scaling 04bb6288e391e345
 banded7 image_bilinear a784e79e20262145
 banded7 aa_lines ffcc423c1a1d2ab5
 banded7 aa_shapes 3df60dc462dbad9f
+banded7 aa_polygons f678417bccfdecaa
+banded7 aa_outlines 419bfb8eb9616426
 banded7 scissor_overhang bd4fac6f65ed6df5
 banded7 text_overhang eef8005b44898655
 banded7 large_gradients fc07ba47d9f3eb15
@@ -172,6 +180,8 @@ resized image_scaling d90805616c351255
 resized image_bilinear 12c73f049a683eed
 resized aa_lines 27990ca0d469297d
 resized aa_shapes 70118d37ce7f92d2
+resized aa_polygons 015be2ee0947a3ba
+resized aa_outlines 284dc424ce3fc81b
 resized scissor_overhang 0e6a61c91a74ffbd
 resized text_overhang e6069544f03a5625
 resized large_gradients ff0eb9dcd2f3ffbd
@@ -216,6 +226,8 @@ resized_banded32 image_scaling 4644b4f8c89ba16d
 resized_banded32 image_bilinear 35c21efcffa07815
 resized_banded32 aa_lines bb92504496a548c5
 resized_banded32 aa_shapes e5bd787ef9b948d6
+resized_banded32 aa_polygons 5476f9c30bcf1829
+resized_banded32 aa_outlines e4b1a449faa04078
 resized_banded32 scissor_overhang 89093c79be0a183d
 resized_banded32 text_overhang 19cd309272985895
 resized_banded32 large_gradients d918189a24a51985
