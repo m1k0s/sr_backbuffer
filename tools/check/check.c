@@ -235,6 +235,8 @@ static const scene_t scene_list[] =
     { "3d_scene_bands8", draw_3d_scene_bands8, true, "3d_scene_bands1" },
     // A depth pre-pass (SR_3D_COLOR_WRITE_OFF through sr_3d_draw_mesh's material) changes no pixel.
     { "3d_scene_prepass", draw_3d_scene_prepass, true, "3d_scene_bands1" },
+    // The scene from a fixed camera with many more props: drawn whole every frame, and staged
+    // once (sr_3d_clear's .image and .depth) with the character alone drawn over it.
     // Sprites queued by a display with the meshes, and through a list of 1, 3 and 8 bands.
     { "3d_sprites", draw_3d_sprites, false, NULL },
     { "3d_sprites_bands1", draw_3d_sprites_bands1, true, "3d_sprites" },
@@ -909,13 +911,15 @@ static bool z_buffers_equal(const sr_3d_z_buffer_t* a, const sr_3d_z_buffer_t* b
 // Drawing into a z-buffer alone (a NULL backbuffer): the depth is what drawing the same meshes
 // and sprites into a pixmap with that z-buffer leaves, with no light, through sr_3d_draw_mesh and
 // through a triangle list in bands, with culling, a depth offset and keyed sprite texels,
-// under perspective and orthographic cameras.
+// under perspective and orthographic cameras. Each is compared with drawing the same way: a list
+// draws set-up triangles whatever SR_TRIANGLE_RASTERIZER says, and sr_3d_draw_mesh into a
+// pixmap as it says.
 static void check_depth_only(sr_allocator_t a)
 {
     const int32_t width = 120;
     const int32_t height = 90;
     sr_backbuffer_t* pixmap = sr_pixmap_create((uint16_t)width, (uint16_t)height, NULL, a, a);
-    sr_3d_z_buffer_t* reference = sr_3d_z_buffer_create((uint16_t)width, (uint16_t)height, a);
+    sr_3d_z_buffer_t* references[2] = { sr_3d_z_buffer_create((uint16_t)width, (uint16_t)height, a), sr_3d_z_buffer_create((uint16_t)width, (uint16_t)height, a) };
     sr_3d_z_buffer_t* depth = sr_3d_z_buffer_create((uint16_t)width, (uint16_t)height, a);
     sr_3d_triangle_list_t* list = sr_3d_triangle_list_create(a, 3);
 
@@ -977,12 +981,16 @@ static void check_depth_only(sr_allocator_t a)
         const sr_fixed_t up[3] = { 0, SR_FIXED_1, 0 };
         sr_3d_transform_look_at(&camera.transform, eye, look, up);
 
-        sr_3d_clear(pixmap, reference, SR_PIXEL_BLACK);
+        sr_3d_clear(pixmap, references[0], SR_PIXEL_BLACK);
         for (int32_t i = 0; i < 4; ++i)
         {
-            sr_3d_draw_mesh(pixmap, reference, &camera, &light, meshes[i].mesh, NULL, &meshes[i].model, .material = meshes[i].material, .run = &sr_run_serial);
+            sr_3d_draw_mesh(pixmap, references[0], &camera, &light, meshes[i].mesh, NULL, &meshes[i].model, .material = meshes[i].material, .run = &sr_run_serial);
         }
-        sr_3d_draw_sprites(pixmap, reference, &camera, sprites, 2, .run = &sr_run_serial);
+        sr_3d_draw_sprites(pixmap, references[0], &camera, sprites, 2, .run = &sr_run_serial);
+        sr_3d_clear(pixmap, references[1], SR_PIXEL_BLACK);
+        sr_3d_prepare_meshes(list, pixmap, references[1], &camera, &light, meshes, 4, .run = &sr_run_serial);
+        sr_3d_prepare_sprites(list, pixmap, references[1], &camera, sprites, 2);
+        sr_3d_draw_triangle_list(list, pixmap, .run = &sr_run_serial);
 
         for (int32_t way = 0; way < 2; ++way)
         {
@@ -1002,7 +1010,7 @@ static void check_depth_only(sr_allocator_t a)
                 sr_3d_draw_triangle_list(list, NULL, .run = &sr_run_serial);
             }
             uint32_t cleared = 0;
-            if (!z_buffers_equal(reference, depth, &cleared) || cleared == 0)
+            if (!z_buffers_equal(references[way], depth, &cleared) || cleared == 0)
             {
                 fprintf(stderr, "depth alone, %s camera, %s: not the depth drawing with a backbuffer leaves (%u segments)\n", projection == 0 ? "perspective" : "orthographic", way == 0 ? "sr_3d_draw_mesh" : "a triangle list", (unsigned)cleared);
                 check.failed = true;
@@ -1012,7 +1020,8 @@ static void check_depth_only(sr_allocator_t a)
     sr_backbuffer_destroy(image);
     sr_3d_triangle_list_destroy(list);
     sr_3d_z_buffer_destroy(depth);
-    sr_3d_z_buffer_destroy(reference);
+    sr_3d_z_buffer_destroy(references[1]);
+    sr_3d_z_buffer_destroy(references[0]);
     sr_backbuffer_destroy(pixmap);
 }
 
@@ -1040,8 +1049,26 @@ static void place_mesh(sr_3d_mesh_instance_t* instance, const sr_3d_mesh_t* mesh
     sr_3d_transform_scale(&instance->model, scale, scale, scale);
 }
 
+// Meshes and sprites, through a list if there is one, as a display draws them (set-up triangles
+// whatever SR_TRIANGLE_RASTERIZER says), or with sr_3d_draw_mesh and sr_3d_draw_sprites.
+static void draw_staged_part(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const staged_scene_t* s, const sr_3d_light_t* light, const sr_3d_mesh_instance_t* meshes, uint32_t mesh_count, const sr_3d_sprite_instance_t* sprites, uint32_t sprite_count, sr_run_parallel_t run)
+{
+    if (list != NULL)
+    {
+        sr_3d_prepare_meshes(list, backbuffer, z_buffer, &s->camera, light, meshes, mesh_count, .run = run);
+        sr_3d_prepare_sprites(list, backbuffer, z_buffer, &s->camera, sprites, sprite_count);
+        sr_3d_draw_triangle_list(list, backbuffer, .run = run);
+        return;
+    }
+    for (uint32_t i = 0; i < mesh_count; ++i)
+    {
+        sr_3d_draw_mesh(backbuffer, z_buffer, &s->camera, light, meshes[i].mesh, NULL, &meshes[i].model, .material = meshes[i].material, .run = run);
+    }
+    sr_3d_draw_sprites(backbuffer, z_buffer, &s->camera, sprites, sprite_count, .run = run);
+}
+
 // The moving meshes and sprite of frame f, drawn after the still ones or the staged clear.
-static void draw_moving(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, staged_scene_t* s, int32_t f, sr_run_parallel_t run)
+static void draw_moving(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, staged_scene_t* s, int32_t f, sr_run_parallel_t run)
 {
     // Still for frames 1 to 3 and 4 to 8, so that a banded display skips bands.
     static const float xs[9] = { -1.6f, -0.4f, -0.4f, -0.4f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f };
@@ -1056,33 +1083,27 @@ static void draw_moving(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer,
     const sr_fixed_t teapot_scale = SR_FIXED_DIV(SR_FLOAT_TO_FIXED(1.3f), s->moving[1].mesh->positions_extents[1]);
     sr_3d_transform_scale(&s->moving[1].model, teapot_scale, teapot_scale, teapot_scale);
     s->moving_sprite.position[0] = x / 2;
-    for (int32_t i = 0; i < 2; ++i)
-    {
-        sr_3d_draw_mesh(backbuffer, z_buffer, &s->camera, &s->light, s->moving[i].mesh, NULL, &s->moving[i].model, .material = s->moving[i].material, .run = run);
-    }
-    sr_3d_draw_sprites(backbuffer, z_buffer, &s->camera, &s->moving_sprite, 1, .run = run);
+    draw_staged_part(list, backbuffer, z_buffer, s, &s->light, s->moving, 2, &s->moving_sprite, 1, run);
 }
 
-// The still meshes and sprites, into a backbuffer or with NULL into the z-buffer alone; from
-// frame 7, with the hidden cube's depth.
-static void draw_still(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const staged_scene_t* s, int32_t f)
+// The still meshes and sprites, through a list; from frame 7, with the hidden cube's depth
+// alone.
+static void draw_still(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const staged_scene_t* s, int32_t f)
 {
-    for (int32_t i = 0; i < 3; ++i)
-    {
-        sr_3d_draw_mesh(backbuffer, z_buffer, &s->camera, &s->light, s->still[i].mesh, NULL, &s->still[i].model, .material = s->still[i].material, .run = &sr_run_serial);
-    }
-    sr_3d_draw_sprites(backbuffer, z_buffer, &s->camera, s->still_sprites, 2, .run = &sr_run_serial);
-    if (f >= 7) { sr_3d_draw_mesh(NULL, z_buffer, &s->camera, NULL, s->hidden.mesh, NULL, &s->hidden.model, .run = &sr_run_serial); }
+    draw_staged_part(list, backbuffer, z_buffer, s, &s->light, s->still, 3, s->still_sprites, 2, &sr_run_serial);
+    if (f >= 7) { draw_staged_part(list, NULL, z_buffer, s, NULL, &s->hidden, 1, NULL, 0, &sr_run_serial); }
 }
 
 // sr_3d_clear to a staged image and depth: a frame cleared to still meshes and sprites drawn
 // once, then the moving ones drawn over it, is the frame drawing all of them every time gives,
 // with a mesh and a sprite that only test depth, which take the staged depth too. On a pixmap,
 // and into a display whole-frame, on threads and banded, where bands are skipped while nothing
-// moves and drawn again when the staged depth changes alone.
+// moves and drawn again when the staged depth changes alone. Everything within a scissor inset
+// from the edges, as an app's border insets it, the stage's too. What isn't drawn into a display
+// goes through a list, as a display draws it.
 static void check_staged_clear(sr_allocator_t a)
 {
-    enum { WIDTH = 96, HEIGHT = 64, FRAMES = 9 };
+    enum { WIDTH = 96, HEIGHT = 64, FRAMES = 9, LEFT = 5, TOP = 4, SCISSOR_WIDTH = WIDTH - 11, SCISSOR_HEIGHT = HEIGHT - 9 };
     const sr_pixel_t background_color = sr_pack_pixel(30, 34, 46);
     sr_backbuffer_t* reference = sr_pixmap_create(WIDTH, HEIGHT, NULL, a, a);
     sr_3d_z_buffer_t* reference_depth = sr_3d_z_buffer_create(WIDTH, HEIGHT, a);
@@ -1090,7 +1111,11 @@ static void check_staged_clear(sr_allocator_t a)
     sr_3d_z_buffer_t* staged_depth = sr_3d_z_buffer_create(WIDTH, HEIGHT, a);
     sr_backbuffer_t* pixmap = sr_pixmap_create(WIDTH, HEIGHT, NULL, a, a);
     sr_3d_z_buffer_t* z_buffer = sr_3d_z_buffer_create(WIDTH, HEIGHT, a);
-    sr_pixel_t* expected = (sr_pixel_t*)malloc(sizeof(sr_pixel_t) * WIDTH * HEIGHT * FRAMES);
+    sr_3d_triangle_list_t* list = sr_3d_triangle_list_create(a, 3);
+    sr_pixel_t* expected = (sr_pixel_t*)calloc(WIDTH * HEIGHT * FRAMES, sizeof(sr_pixel_t));
+    sr_scissor(reference, LEFT, TOP, SCISSOR_WIDTH, SCISSOR_HEIGHT);
+    sr_scissor(staged, LEFT, TOP, SCISSOR_WIDTH, SCISSOR_HEIGHT);
+    sr_scissor(pixmap, LEFT, TOP, SCISSOR_WIDTH, SCISSOR_HEIGHT);
 
     staged_scene_t s;
     memset(&s, 0, sizeof(s));
@@ -1137,9 +1162,9 @@ static void check_staged_clear(sr_allocator_t a)
     for (int32_t f = 0; f < FRAMES; ++f)
     {
         sr_3d_clear(reference, reference_depth, background_color);
-        draw_still(reference, reference_depth, &s, f);
-        draw_moving(reference, reference_depth, &s, f, &sr_run_serial);
-        for (int32_t row = 0; row < HEIGHT; ++row) { memcpy(expected + (f * HEIGHT + row) * WIDTH, sr_backbuffer_row(reference, row), sizeof(sr_pixel_t) * WIDTH); }
+        draw_still(list, reference, reference_depth, &s, f);
+        draw_moving(list, reference, reference_depth, &s, f, &sr_run_serial);
+        for (int32_t row = TOP; row < TOP + SCISSOR_HEIGHT; ++row) { memcpy(expected + (f * HEIGHT + row) * WIDTH + LEFT, (const sr_pixel_t*)sr_backbuffer_row(reference, row) + LEFT, sizeof(sr_pixel_t) * SCISSOR_WIDTH); }
     }
     // The hidden cube, in the staged depth alone, must hide part of what moves.
     if (memcmp(expected + 6 * HEIGHT * WIDTH, expected + 7 * HEIGHT * WIDTH, sizeof(sr_pixel_t) * WIDTH * HEIGHT) == 0)
@@ -1155,6 +1180,7 @@ static void check_staged_clear(sr_allocator_t a)
         sr_display_t* display = way == 0 ? NULL : sr_display_create(WIDTH, HEIGHT, band_rows[way], a, NULL, &send, NULL, a);
         if (way == 2) { display->run = &platform_run_parallel; }
         sr_backbuffer_t* backbuffer = way == 0 ? pixmap : display->backbuffer;
+        sr_scissor(backbuffer, LEFT, TOP, SCISSOR_WIDTH, SCISSOR_HEIGHT);
         uint32_t still_sends[2] = { 0, 0 };
         for (int32_t f = 0; f < FRAMES; ++f)
         {
@@ -1163,21 +1189,21 @@ static void check_staged_clear(sr_allocator_t a)
             if (f == 0)
             {
                 sr_3d_clear(staged, staged_depth, background_color);
-                draw_still(staged, staged_depth, &s, 0);
+                draw_still(list, staged, staged_depth, &s, 0);
             }
-            if (f == 7) { sr_3d_draw_mesh(NULL, staged_depth, &s.camera, NULL, s.hidden.mesh, NULL, &s.hidden.model, .run = &sr_run_serial); }
+            if (f == 7) { draw_staged_part(list, NULL, staged_depth, &s, NULL, &s.hidden, 1, NULL, 0, &sr_run_serial); }
             sr_3d_clear(backbuffer, z_buffer, background_color, .image = staged, .depth = staged_depth);
-            draw_moving(backbuffer, z_buffer, &s, f, way == 0 ? &sr_run_serial : 0);
+            draw_moving(way == 0 ? list : NULL, backbuffer, z_buffer, &s, f, way == 0 ? &sr_run_serial : 0);
             bool same = true;
             if (display == NULL)
             {
-                for (int32_t row = 0; row < HEIGHT; ++row) { same = same && memcmp(sr_backbuffer_row(pixmap, row), expected + (f * HEIGHT + row) * WIDTH, sizeof(sr_pixel_t) * WIDTH) == 0; }
+                for (int32_t row = TOP; row < TOP + SCISSOR_HEIGHT; ++row) { same = same && memcmp((const sr_pixel_t*)sr_backbuffer_row(pixmap, row) + LEFT, expected + (f * HEIGHT + row) * WIDTH + LEFT, sizeof(sr_pixel_t) * SCISSOR_WIDTH) == 0; }
             }
             else
             {
                 const uint32_t sends = present_counting_sends(display);
                 if (f == 3 || f == 6) { still_sends[f == 6] = sends; }
-                for (int32_t row = 0; row < HEIGHT; ++row) { same = same && memcmp(&screen[row * CAPTURE_MAX_WIDTH], expected + (f * HEIGHT + row) * WIDTH, sizeof(sr_pixel_t) * WIDTH) == 0; }
+                for (int32_t row = TOP; row < TOP + SCISSOR_HEIGHT; ++row) { same = same && memcmp(&screen[row * CAPTURE_MAX_WIDTH + LEFT], expected + (f * HEIGHT + row) * WIDTH + LEFT, sizeof(sr_pixel_t) * SCISSOR_WIDTH) == 0; }
             }
             if (!same)
             {
@@ -1195,6 +1221,7 @@ static void check_staged_clear(sr_allocator_t a)
         if (display != NULL) { sr_display_destroy(display); }
     }
     free(expected);
+    sr_3d_triangle_list_destroy(list);
     sr_backbuffer_destroy(image);
     sr_3d_z_buffer_destroy(z_buffer);
     sr_backbuffer_destroy(pixmap);

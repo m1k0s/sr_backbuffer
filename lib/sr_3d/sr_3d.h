@@ -1221,7 +1221,7 @@ bool sr_3d_animator_finished(const sr_3d_animator_t* animator);
 typedef struct
 {
     sr_pixel_t color;                   ///< The colour to clear to, where there is no image or its chroma key leaves it.
-    sr_backbuffer_t* image;             ///< A pixmap of the backbuffer's size drawn over the colour as sr_draw_image() draws it, or NULL for none.
+    sr_backbuffer_t* image;             ///< A pixmap of the backbuffer's size, or NULL for none: its pixels within its own scissor are drawn over the colour, each over the same pixel, but those equal to its chroma key (sr_backbuffer_t::transparent).
     const sr_3d_z_buffer_t* depth;      ///< A z-buffer of the z-buffer's size, drawn with the same projection and itself cleared to far, whose depth the z-buffer starts from; or NULL for far.
 } sr_3d_clear_args_t;
 
@@ -6136,7 +6136,13 @@ typedef struct
 static void sr_3d_clear_backbuffer(sr_backbuffer_t* backbuffer, const sr_3d_clear_args_t* clear)
 {
     sr_clear(backbuffer, clear->color);
-    if (clear->image != NULL) { sr_draw_image(backbuffer, SR_CLIP_CHECKED_NONE, 0, 0, (int16_t)clear->image->width, (int16_t)clear->image->height, clear->image, 0); }
+    // The image's pixels within its own scissor, each over the same pixel: sr_draw_image scales
+    // that part of it to fill the rect.
+    const sr_backbuffer_t* image = clear->image;
+    if (image != NULL && !sr_scissor_is_empty(image))
+    {
+        sr_draw_image(backbuffer, SR_CLIP_CHECKED_NONE, image->scissor_x0, image->scissor_y0, (int16_t)(image->scissor_x1 - image->scissor_x0 + 1), (int16_t)(image->scissor_y1 - image->scissor_y0 + 1), clear->image, 0);
+    }
 }
 
 // Draws one band of a list (an sr_job_t: band first_band + index): its segments' triangles,
