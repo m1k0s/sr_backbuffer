@@ -12,10 +12,10 @@ don't carry themselves are at the end.
 | What | Where | Licence | A product that includes it carries |
 |---|---|---|---|
 | [Nuklear](#nuklear) 4.13.4 | `external/Nuklear-4.13.4/` | MIT or public domain | nothing, taken as public domain |
-| [Noto](#fonts) Sans, Sans Mono and Serif | `apps/content/fonts/noto_*.h` | OFL 1.1 | its notice and the OFL, at the end of each file |
+| [Noto](#fonts) Sans, Sans Mono and Serif | `apps/content/fonts/noto_*.h`, Sans Mono 13pt in `apps/ruin_dash/resources/ruin_dash_fonts.srpack` | OFL 1.1 | its notice and the OFL, at the end of each file and in `apps/ruin_dash/resources/OFL.txt` |
 | [ProggyClean](#fonts) | `apps/content/fonts/proggy_clean_8pt_7b.h` | MIT | its notice, at the end of the file |
-| [Minogram 6x10](#fonts) | `apps/content/fonts/minogram_6x10.h`, `.xbm` | CC0 1.0 | nothing |
-| [font8x8](#fonts) | `apps/content/fonts/font8x8_basic.h`, `lib/sr_3d/sr_3d.h` | public domain | nothing |
+| [Minogram 6x10](#fonts) | `apps/content/fonts/minogram_6x10.h`, `.xbm`, `apps/ruin_dash/resources/ruin_dash_fonts.srpack` | CC0 1.0 | nothing |
+| [font8x8](#fonts) | `apps/content/fonts/font8x8_basic.h`, `lib/sr_3d/sr_3d.h`, `apps/ruin_dash/resources/ruin_dash_fonts.srpack` | public domain | nothing |
 | [Mini Characters](#meshes) | `apps/content/meshes/character_male_g.h`, `apps/demo/meshes/test_character.h` | CC0 1.0 | nothing |
 | [Mini Forest](#meshes), the archer among it | `apps/ruin_dash/resources/ruin_dash.srpack`, `apps/ruin_dash/make_pack_reference/*.h` | CC0 1.0 | nothing |
 | [Utah Teapot](#meshes) | `apps/content/meshes/utah_teapot.h` | the University of Utah's terms | its name and origin, in its credits |
@@ -46,7 +46,8 @@ ones that can be remade.
   `noto_serif_regular_7pt_7b.h` and `noto_serif_regular_12pt_7b.h`:
   [Noto](https://github.com/notofonts/latin-greek-cyrillic) Sans, Sans Mono and Serif, Copyright
   2022 The Noto Project Authors, under the SIL Open Font License 1.1. Each file ends with the
-  licence, which has to go with every copy of the font, in source or compiled.
+  licence, which has to go with every copy of the font, in source or compiled: an asset pack
+  holding one ships it beside it, as Ruin Dash's `resources/OFL.txt` does.
 - `proggy_clean_8pt_7b.h`: [ProggyClean](https://github.com/bluescan/proggyfonts), Copyright (c)
   2004, 2005 Tristan Grimmer, under the MIT licence, which the file ends with.
 - `minogram_6x10.h` and `minogram_6x10.xbm`: Minogram 6x10 from frostyfreeze's

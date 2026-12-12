@@ -10,6 +10,12 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- Fonts in asset packs, in `sr_assets.h`: `SR_ASSETS_TYPE_FONT` gives an `sr_font_t`, its
+  glyphs read in place and a pixmap or bitmap font's image a texture of the pack, and
+  `sr_assets_write` writes fonts. `sr_glyph_t`'s layout is now part of the pack format.
+  `tools/assets/make_pack.py` packs font headers as well as mesh headers, with
+  `<PREFIX>_FONT_<NAME>` ids. Ruin Dash loads its fonts from `resources/ruin_dash_fonts.srpack`
+  (19 KB), with the OFL beside it, rather than compiling them in.
 - Thick outlines, in `sr_backbuffer.h`: `sr_draw_rect`, `sr_draw_circle`,
   `sr_draw_rect_rounded` and `sr_draw_arc` take an optional thickness by name after the colour
   (`sr_draw_circle(bb, flags, x, y, w, h, color, .thickness = 3)`), in from the shape's edge.

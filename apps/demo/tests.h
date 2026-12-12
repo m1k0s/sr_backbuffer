@@ -152,6 +152,10 @@ void test_3d_skinning(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t c
 // Assets (tests_3d_assets.c): meshes, a clip, materials sharing a texture, and sprites, drawn
 // from their structs, or from_pack from an asset pack written of them, which draws the same.
 void test_3d_assets(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy, bool from_pack);
+// A font as an asset pack gives it (tests_3d_assets.c), which draws as the font does: the
+// first call for each font writes a pack of it and loads it, through the backbuffer's
+// allocator, and later ones give the same font again. At most 16 fonts.
+const sr_font_t* test_assets_font(sr_backbuffer_t* backbuffer, const sr_font_t* font);
 // Sprites (tests_3d_sprites.c): a forest of keyed trees on a floor around a cube, an explosion
 // animated by frame and labels at their own size, the camera circling with the angle; and a
 // sprite sheet in 2D over the top left corner. Comes in the same two halves as test_3d_scene,

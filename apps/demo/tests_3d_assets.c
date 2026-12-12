@@ -17,6 +17,8 @@
  *   sheet of four frames, a bitmap star, and the cube's checkerboard, the texture the materials
  *   share.
  *
+ * test_assets_font gives a font through a pack of its own, for the check driver's text_pack.
+ *
  * Everything turns with the angle; panning moves the eye. The pack is written and loaded on
  * first use, through the backbuffer's allocator, as are the sheet's image and the z-buffer,
  * which is made again when the backbuffer's size changes. The sheet's colours are exact in 565,
@@ -130,6 +132,32 @@ static void assets_make(sr_backbuffer_t* backbuffer)
         .sheet_sprite = (const sr_3d_sprite_t*)sr_assets_get(assets, SR_ASSETS_TYPE_SPRITE, sr_assets_hash("squares")),
         .star_sprite = (const sr_3d_sprite_t*)sr_assets_get(assets, SR_ASSETS_TYPE_SPRITE, sr_assets_hash("star")),
         .checkerboard_sprite = (const sr_3d_sprite_t*)sr_assets_get(assets, SR_ASSETS_TYPE_SPRITE, sr_assets_hash("checkerboard")) };
+}
+
+const sr_font_t* test_assets_font(sr_backbuffer_t* backbuffer, const sr_font_t* font)
+{
+    assert(backbuffer != NULL && font != NULL);
+    static const sr_font_t* fonts[16];
+    static const sr_font_t* packed[16];
+    uint32_t i = 0;
+    while (i < 16 && fonts[i] != NULL && fonts[i] != font) { ++i; }
+    assert(i < 16);
+    if (fonts[i] == NULL)
+    {
+        const sr_allocator_t allocator = backbuffer->display->allocator;
+        const sr_assets_entry_t entry = { SR_ASSETS_TYPE_FONT, "font", font };
+        void* pack;
+        uint32_t size;
+        bool written = sr_assets_write(&entry, 1, allocator, &pack, &size);
+        assert(written);
+        SR_UNUSED(written);
+        const sr_assets_t* assets = sr_assets_load(pack, size, allocator);
+        assert(assets != NULL);
+        fonts[i] = font;
+        packed[i] = (const sr_font_t*)sr_assets_get(assets, SR_ASSETS_TYPE_FONT, sr_assets_hash("font"));
+        assert(packed[i] != NULL);
+    }
+    return packed[i];
 }
 
 // Draws a mesh at (x, y), scaled, turned by the angle about y after a tilt towards the eye.

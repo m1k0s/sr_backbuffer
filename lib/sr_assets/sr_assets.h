@@ -14,18 +14,19 @@ extern "C" {
 
 /**
  *  @file sr_assets.h
- *  Asset packs: textures, sprite sheets, sprites, materials, meshes and their animation clips in
- *  one file, read in place, in a single header.
+ *  Asset packs: textures, sprite sheets, sprites, materials, meshes, their animation clips and
+ *  fonts in one file, read in place, in a single header.
  *
  *  - **Loading:** sr_assets_load() takes a pack's bytes, typically a file mapped by the platform,
  *    and makes the library's own structs for everything in it (sr_backbuffer_t, sr_sprite_sheet_t,
- *    sr_3d_sprite_t, sr_3d_material_t, sr_3d_mesh_t, sr_3d_animation_clip_t) in one allocation.
- *    Their arrays (positions, strips, key frames, pixels) stay in the pack and are read in place.
+ *    sr_3d_sprite_t, sr_3d_material_t, sr_3d_mesh_t, sr_3d_animation_clip_t, sr_font_t) in one
+ *    allocation. Their arrays (positions, strips, key frames, pixels, glyphs) stay in the pack and
+ *    are read in place.
  *  - **Finding:** sr_assets_get() gives an asset by type and id. An id is a hash of the asset's
  *    name (sr_assets_hash()), so it can be a constant the exporter generates or a name hashed as
  *    the program runs.
  *  - **Sharing:** assets in a pack refer to each other, so submeshes share materials, and
- *    materials and sprite sheets share textures.
+ *    materials, sprite sheets and fonts share textures.
  *  - **Writing:** sr_assets_write() makes a pack from the library's structs, in builds with
  *    SR_ASSETS_WRITER: tools and tests. mesh_3d_unity_exporter writes packs from Unity. The
  *    format is internal: this file's implementation describes it.
@@ -65,7 +66,8 @@ typedef enum
     SR_ASSETS_TYPE_SPRITE = 2,      ///< A 3D sprite (sr_3d_sprite_t).
     SR_ASSETS_TYPE_MATERIAL = 3,    ///< A material (sr_3d_material_t).
     SR_ASSETS_TYPE_MESH = 4,        ///< A mesh (sr_3d_mesh_t), with its submeshes, skin and clips.
-    SR_ASSETS_TYPE_CLIP = 5         ///< An animation clip of a mesh (sr_3d_animation_clip_t), named "<mesh>/<clip>".
+    SR_ASSETS_TYPE_CLIP = 5,        ///< An animation clip of a mesh (sr_3d_animation_clip_t), named "<mesh>/<clip>".
+    SR_ASSETS_TYPE_FONT = 6         ///< A font (sr_font_t): its glyphs, and a pixmap or bitmap font's image a texture.
 } sr_assets_type_t;
 
 /** A loaded pack: see sr_assets_load(). Its fields are internal. */
@@ -133,7 +135,7 @@ typedef struct
 /**
  *  Writes a pack of assets. What they point to goes in too, once however many point to it: a
  *  mesh's submeshes, their materials and the materials' textures, a mesh's skin and clips, a
- *  sprite's sheet and its image. What no entry names is unnamed in the pack, reached only
+ *  sprite's sheet and its image, a font's glyphs and its image. What no entry names is unnamed in the pack, reached only
  *  through what points to it. A clip entry names one of a written mesh's clips, or is a clip of
  *  its own. Pixmaps are converted to SR_PIXEL_RGB565_SWAPPED: in an SR_PIXEL_XRGB8888 build,
  *  each channel loses its low bits.
@@ -324,6 +326,22 @@ typedef struct
     uint8_t reserved[3];            // 0.
 } sr_assets_file_clip_t;
 
+// A font: sr_font_t. Its glyphs are sr_glyph_t, read in place: seven 16-bit fields, as the
+// struct lays them out (checked below), so a change to sr_glyph_t is a new version.
+typedef struct
+{
+    uint32_t glyphs_offset;     // sr_font_t::glyphs: last - first + 1 sr_glyph_t.
+    uint32_t texture;           // sr_font_pixmap and sr_font_bitmap: its image's texture index, a pixmap or an SR_ASSETS_TEXTURE_BITMAP. SR_ASSETS_NONE otherwise.
+    uint32_t bits_offset;       // sr_font_concat_bitmaps: sr_font_t::data, bits_size bytes. 0 otherwise.
+    uint32_t bits_size;         // How many bytes of bits there are.
+    uint16_t first;             // sr_font_t::first, at most ' '.
+    uint16_t last;              // sr_font_t::last, from ' ' to 255.
+    uint16_t y_advance;         // sr_font_t::y_advance.
+    uint16_t baseline;          // sr_font_t::baseline.
+    uint8_t format;             // sr_font_t::format: an sr_font_data_format_t.
+    uint8_t reserved[3];        // 0.
+} sr_assets_file_font_t;
+
 
 // The records' sizes are the format's: a change to one is a new version.
 typedef char sr_assets_check_header_[sizeof(sr_assets_file_header_t) == 32 ? 1 : -1];
@@ -335,11 +353,16 @@ typedef char sr_assets_check_material_[sizeof(sr_assets_file_material_t) == 64 ?
 typedef char sr_assets_check_submesh_[sizeof(sr_assets_file_submesh_t) == 20 ? 1 : -1];
 typedef char sr_assets_check_mesh_[sizeof(sr_assets_file_mesh_t) == 88 ? 1 : -1];
 typedef char sr_assets_check_clip_[sizeof(sr_assets_file_clip_t) == 16 ? 1 : -1];
+typedef char sr_assets_check_font_[sizeof(sr_assets_file_font_t) == 28 ? 1 : -1];
+// A font's glyphs are read in place: sr_glyph_t's fields, 2 bytes each, in the order they're stored.
+typedef char sr_assets_check_glyph_[sizeof(sr_glyph_t) == 14 && offsetof(sr_glyph_t, x) == 0 && offsetof(sr_glyph_t, y) == 2 &&
+    offsetof(sr_glyph_t, width) == 4 && offsetof(sr_glyph_t, height) == 6 && offsetof(sr_glyph_t, x_advance) == 8 &&
+    offsetof(sr_glyph_t, x_offset) == 10 && offsetof(sr_glyph_t, y_offset) == 12 ? 1 : -1];
 // A skin's vertices are read in place, 3 bytes each.
 typedef char sr_assets_check_skin_vertex_[sizeof(sr_3d_skin_vertex_t) == 3 ? 1 : -1];
 
-// The types this build knows: SR_ASSETS_TYPE_CLIP is the last.
-#define SR_ASSETS_TYPES 6
+// The types this build knows: SR_ASSETS_TYPE_FONT is the last.
+#define SR_ASSETS_TYPES 7
 
 // A type's assets: its section's records and ids, and the structs made of them.
 typedef struct
@@ -363,14 +386,14 @@ struct sr_assets_t
 static const uint32_t sr_assets_object_sizes[SR_ASSETS_TYPES] =
 {
     sizeof(sr_backbuffer_t), sizeof(sr_sprite_sheet_t), sizeof(sr_3d_sprite_t),
-    sizeof(sr_3d_material_t), sizeof(sr_3d_mesh_t), sizeof(sr_3d_animation_clip_t)
+    sizeof(sr_3d_material_t), sizeof(sr_3d_mesh_t), sizeof(sr_3d_animation_clip_t), sizeof(sr_font_t)
 };
 
 // The smallest record each type's section can have.
 static const uint32_t sr_assets_record_sizes[SR_ASSETS_TYPES] =
 {
     sizeof(sr_assets_file_texture_t), sizeof(sr_assets_file_sheet_t), sizeof(sr_assets_file_sprite_t),
-    sizeof(sr_assets_file_material_t), sizeof(sr_assets_file_mesh_t), sizeof(sr_assets_file_clip_t)
+    sizeof(sr_assets_file_material_t), sizeof(sr_assets_file_mesh_t), sizeof(sr_assets_file_clip_t), sizeof(sr_assets_file_font_t)
 };
 
 uint32_t sr_assets_hash(const char* name)
@@ -503,6 +526,62 @@ static bool sr_assets_sheet_fits(const sr_sprite_sheet_t* sheet)
     const int32_t stride_y = sheet->stride_y == 0 ? sheet->h : sheet->stride_y;
     return sheet->x + (columns - 1) * stride_x + sheet->w <= image->width &&
         sheet->y + (rows - 1) * stride_y + sheet->h <= image->height;
+}
+
+// Makes a font, its image one of the textures. Every glyph that draws must lie in its image, as
+// sr_draw_text() reads it: a pixmap or bitmap glyph's rectangle in the texture, within the
+// 16-bit scissor it is drawn through, or a concat bitmap glyph's bytes in the bits.
+static bool sr_assets_load_font(const sr_assets_pack_t* pack, const sr_assets_t* assets, const sr_assets_file_font_t* record, sr_font_t* font)
+{
+    const uint32_t first = record->first;
+    const uint32_t last = record->last;
+    const void* glyphs;
+    if (first > ' ' || last < ' ' || last > 255 ||
+        !sr_assets_array(pack, record->glyphs_offset, last - first + 1u, sizeof(sr_glyph_t), 2, false, &glyphs))
+    {
+        return false;
+    }
+    const sr_assets_section_t* textures = &assets->sections[SR_ASSETS_TYPE_TEXTURE];
+    const sr_backbuffer_t* image = NULL;
+    const void* bits = NULL;
+    switch (record->format)
+    {
+    case sr_font_pixmap:
+    case sr_font_bitmap:
+    {
+        if (record->texture >= textures->count) { return false; }
+        image = (const sr_backbuffer_t*)textures->objects + record->texture;
+        const bool pixmap = (image->type & sr_backbuffer_type_pixmap) != 0;
+        const bool bitmap_lsb = (image->type & sr_backbuffer_type_bitmap) != 0 && (image->type & sr_backbuffer_type_bitmap_msb) == 0;
+        if (record->format == sr_font_pixmap ? !pixmap : !bitmap_lsb) { return false; }
+        break;
+    }
+    case sr_font_concat_bitmaps:
+        if (!sr_assets_array(pack, record->bits_offset, record->bits_size, 1, 1, false, &bits) || bits == NULL) { return false; }
+        break;
+    default:
+        return false;
+    }
+    const sr_glyph_t* glyph = (const sr_glyph_t*)glyphs;
+    for (uint32_t i = 0; i <= last - first; ++i)
+    {
+        const uint32_t x = glyph[i].x;
+        const uint32_t y = glyph[i].y;
+        const uint32_t width = glyph[i].width;
+        const uint32_t height = glyph[i].height;
+        if (width == 0 || height == 0) { continue; }
+        if (image != NULL)
+        {
+            if (x + width > image->width || y + height > image->height || x + width > (uint32_t)INT16_MAX + 1u || y + height > (uint32_t)INT16_MAX + 1u) { return false; }
+        }
+        else if (y != 0 || x + (width * height + 7u) / 8u > record->bits_size)
+        {
+            return false;
+        }
+    }
+    *font = (sr_font_t){ .data = image != NULL ? (void*)image : (void*)bits, .glyphs = (sr_glyph_t*)glyph, .first = (uint16_t)first,
+        .last = (uint16_t)last, .y_advance = record->y_advance, .baseline = record->baseline, .format = (sr_font_data_format_t)record->format };
+    return true;
 }
 
 static bool sr_assets_load_submesh(const sr_assets_pack_t* pack, const sr_assets_t* assets, const sr_assets_file_submesh_t* record, const sr_3d_mesh_t* mesh, sr_3d_submesh_t* submesh)
@@ -696,6 +775,12 @@ static bool sr_assets_make(const sr_assets_pack_t* pack, sr_assets_t* assets, sr
     for (uint32_t i = 0; i < meshes->count; ++i)
     {
         if (!sr_assets_load_mesh(pack, assets, (const sr_assets_file_mesh_t*)sr_assets_record(meshes, i), (sr_3d_mesh_t*)meshes->objects + i, &submeshes, &skins)) { return false; }
+    }
+
+    sr_assets_section_t* fonts = &sections[SR_ASSETS_TYPE_FONT];
+    for (uint32_t i = 0; i < fonts->count; ++i)
+    {
+        if (!sr_assets_load_font(pack, assets, (const sr_assets_file_font_t*)sr_assets_record(fonts, i), (sr_font_t*)fonts->objects + i)) { return false; }
     }
     return true;
 }
@@ -1019,6 +1104,37 @@ static void sr_assets_writer_mesh(sr_assets_writer_t* writer, const sr_3d_mesh_t
     record->clips_count = mesh->clips != NULL ? mesh->clips_count : 0;
 }
 
+static void sr_assets_writer_font(sr_assets_writer_t* writer, const sr_font_t* font, sr_assets_file_font_t* record)
+{
+    const uint32_t count = (uint32_t)font->last - font->first + 1u;
+    memset(record, 0, sizeof(*record));
+    record->glyphs_offset = sr_assets_writer_array(writer, font->glyphs, (size_t)count * sizeof(sr_glyph_t));
+    record->texture = SR_ASSETS_NONE;
+    if (font->format == sr_font_concat_bitmaps)
+    {
+        // sr_font_t doesn't say how many bytes of bits there are: as many as the glyphs reach.
+        uint32_t bytes = 0;
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            const sr_glyph_t* glyph = &font->glyphs[i];
+            if (glyph->width == 0 || glyph->height == 0) { continue; }
+            const uint32_t end = glyph->x + ((uint32_t)glyph->width * glyph->height + 7u) / 8u;
+            if (end > bytes) { bytes = end; }
+        }
+        record->bits_offset = sr_assets_writer_array(writer, font->data, bytes);
+        record->bits_size = bytes;
+    }
+    else
+    {
+        record->texture = sr_assets_writer_find(writer, SR_ASSETS_TYPE_TEXTURE, font->data);
+    }
+    record->first = font->first;
+    record->last = font->last;
+    record->y_advance = font->y_advance;
+    record->baseline = font->baseline;
+    record->format = (uint8_t)font->format;
+}
+
 static int sr_assets_writer_compare(const void* a, const void* b)
 {
     const uint32_t x = ((const sr_assets_file_id_t*)a)->hash;
@@ -1029,11 +1145,6 @@ static int sr_assets_writer_compare(const void* a, const void* b)
 // Writes the records of every section, and the arrays they point to, into the pack.
 static void sr_assets_writer_records(sr_assets_writer_t* writer, const uint32_t* records_offsets)
 {
-    static const uint32_t record_sizes[SR_ASSETS_TYPES] =
-    {
-        sizeof(sr_assets_file_texture_t), sizeof(sr_assets_file_sheet_t), sizeof(sr_assets_file_sprite_t),
-        sizeof(sr_assets_file_material_t), sizeof(sr_assets_file_mesh_t), sizeof(sr_assets_file_clip_t)
-    };
     for (uint32_t type = 0; type < SR_ASSETS_TYPES; ++type)
     {
         for (uint32_t i = 0; i < writer->objects[type].count && !writer->failed; ++i)
@@ -1047,6 +1158,7 @@ static void sr_assets_writer_records(sr_assets_writer_t* writer, const uint32_t*
                 sr_assets_file_material_t material;
                 sr_assets_file_mesh_t mesh;
                 sr_assets_file_clip_t clip;
+                sr_assets_file_font_t font;
             } record;
             memset(&record, 0, sizeof(record));
             switch (type)
@@ -1081,6 +1193,9 @@ static void sr_assets_writer_records(sr_assets_writer_t* writer, const uint32_t*
             case SR_ASSETS_TYPE_MESH:
                 sr_assets_writer_mesh(writer, (const sr_3d_mesh_t*)object, writer->first_clips[i], &record.mesh);
                 break;
+            case SR_ASSETS_TYPE_FONT:
+                sr_assets_writer_font(writer, (const sr_font_t*)object, &record.font);
+                break;
             default:
             {
                 const sr_3d_animation_clip_t* clip = (const sr_3d_animation_clip_t*)object;
@@ -1090,7 +1205,7 @@ static void sr_assets_writer_records(sr_assets_writer_t* writer, const uint32_t*
                 break;
             }
             }
-            if (!writer->failed) { memcpy(writer->data + records_offsets[type] + (size_t)i * record_sizes[type], &record, record_sizes[type]); }
+            if (!writer->failed) { memcpy(writer->data + records_offsets[type] + (size_t)i * sr_assets_record_sizes[type], &record, sr_assets_record_sizes[type]); }
         }
     }
 }
@@ -1098,11 +1213,6 @@ static void sr_assets_writer_records(sr_assets_writer_t* writer, const uint32_t*
 // Lays the pack out: the header, the sections, their records and ids, then the arrays.
 static void sr_assets_writer_layout(sr_assets_writer_t* writer)
 {
-    static const uint32_t record_sizes[SR_ASSETS_TYPES] =
-    {
-        sizeof(sr_assets_file_texture_t), sizeof(sr_assets_file_sheet_t), sizeof(sr_assets_file_sprite_t),
-        sizeof(sr_assets_file_material_t), sizeof(sr_assets_file_mesh_t), sizeof(sr_assets_file_clip_t)
-    };
     const uint32_t header = sr_assets_writer_reserve(writer, sizeof(sr_assets_file_header_t));
     SR_UNUSED(header);
     const uint32_t sections = sr_assets_writer_reserve(writer, SR_ASSETS_TYPES * sizeof(sr_assets_file_section_t));
@@ -1111,10 +1221,10 @@ static void sr_assets_writer_layout(sr_assets_writer_t* writer)
     {
         const uint32_t count = writer->objects[type].count;
         const uint32_t ids_count = writer->ids[type].count;
-        records_offsets[type] = count == 0 ? 0 : sr_assets_writer_reserve(writer, (size_t)count * record_sizes[type]);
+        records_offsets[type] = count == 0 ? 0 : sr_assets_writer_reserve(writer, (size_t)count * sr_assets_record_sizes[type]);
         const uint32_t ids = sr_assets_writer_array(writer, writer->ids[type].items, (size_t)ids_count * sizeof(sr_assets_file_id_t));
         if (writer->failed) { return; }
-        const sr_assets_file_section_t section = { (uint16_t)type, (uint16_t)record_sizes[type], count, records_offsets[type], ids_count, ids };
+        const sr_assets_file_section_t section = { (uint16_t)type, (uint16_t)sr_assets_record_sizes[type], count, records_offsets[type], ids_count, ids };
         memcpy(writer->data + sections + type * sizeof(section), &section, sizeof(section));
     }
     sr_assets_writer_records(writer, records_offsets);
@@ -1162,7 +1272,7 @@ bool sr_assets_write(const sr_assets_entry_t* entries, uint32_t count, sr_alloca
         }
     }
     // The other entries, then what they point to: a sprite's sheet before the sheets' images,
-    // and the meshes' materials before the materials' textures.
+    // the meshes' materials before the materials' textures, and the fonts' images.
     for (uint32_t i = 0; i < count; ++i)
     {
         if (entries[i].type != SR_ASSETS_TYPE_MESH) { sr_assets_writer_add(&writer, (uint32_t)entries[i].type, entries[i].asset); }
@@ -1183,6 +1293,11 @@ bool sr_assets_write(const sr_assets_entry_t* entries, uint32_t count, sr_alloca
     for (uint32_t i = 0; i < writer.objects[SR_ASSETS_TYPE_MATERIAL].count; ++i)
     {
         sr_assets_writer_add(&writer, SR_ASSETS_TYPE_TEXTURE, ((const sr_3d_material_t*)sr_assets_writer_object(&writer, SR_ASSETS_TYPE_MATERIAL, i))->diffuse_map);
+    }
+    for (uint32_t i = 0; i < writer.objects[SR_ASSETS_TYPE_FONT].count; ++i)
+    {
+        const sr_font_t* font = (const sr_font_t*)sr_assets_writer_object(&writer, SR_ASSETS_TYPE_FONT, i);
+        if (font->format != sr_font_concat_bitmaps) { sr_assets_writer_add(&writer, SR_ASSETS_TYPE_TEXTURE, font->data); }
     }
 
     // The ids, sorted, each once.

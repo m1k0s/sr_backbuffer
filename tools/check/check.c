@@ -106,6 +106,15 @@ static void draw_text(const frame_t* f)
     }
 }
 
+// draw_text with each font from an asset pack.
+static void draw_text_pack(const frame_t* f)
+{
+    for (size_t i = 0; i < sizeof(fonts) / sizeof(*fonts); ++i)
+    {
+        test_text(f->bb, (i & 1) ? -f->s : f->s, (i & 2) ? -f->c : f->c, f->ox, f->oy, test_assets_font(f->bb, fonts[i]()));
+    }
+}
+
 static void draw_3d_scene_bands(const frame_t* f, uint16_t bands)
 {
     test_3d_scene_prepare(f->bb, f->s, f->c, f->ox, f->oy, bands, bands == 1 ? &sr_run_serial : &platform_run_parallel);
@@ -233,6 +242,7 @@ static const scene_t scene_list[] =
     // Assets from an asset pack draw as the structs it was written from do.
     { "3d_assets", draw_3d_assets, false, NULL },
     { "3d_assets_pack", draw_3d_assets_pack, false, "3d_assets" },
+    { "text_pack", draw_text_pack, false, "text" },
 };
 enum { SCENE_COUNT = sizeof(scene_list) / sizeof(*scene_list) };
 

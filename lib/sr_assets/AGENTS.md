@@ -16,7 +16,8 @@ Arrays are read in place; the structs pointing to them are built at load, delibe
   The two must round-trip exactly for 565-exact colours: `check.c`'s `3d_assets_pack` must
   match `3d_assets` in `pixel888` too.
 - `MeshExporter.cs` writes the same format: change it with the structs.
-- `tools/assets/make_pack.py` makes an app's pack and its ids header from generated mesh
-  headers, hand edits kept (Ruin Dash's: the command is in the script's docstring). The app no
-  longer compiles those headers' data, so a header changed without rerunning it changes
-  nothing: rerun it and commit both outputs.
+- `tools/assets/make_pack.py` makes a pack and its ids header from generated mesh and font
+  headers, hand edits kept (Ruin Dash's fonts: the command is in the script's docstring; its
+  meshes' pack is MeshExporter.cs's, which `--compare` checks). An app doesn't compile those
+  headers' data, so a header changed without rerunning it changes nothing: rerun it and commit
+  both outputs. A pack holding an OFL font ships the OFL beside it.
