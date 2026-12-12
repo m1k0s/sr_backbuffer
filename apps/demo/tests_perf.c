@@ -478,6 +478,27 @@ static void perf_op_draw_circle_aa(sr_backbuffer_t* backbuffer, uint16_t i)
     sr_draw_circle(backbuffer, SR_CLIP_CHECKED_NONE | SR_DRAW_ANTIALIAS, perf_rect[i][0], perf_rect[i][1], perf_rect[i][2], perf_rect[i][3], perf_color[i]);
 }
 
+// Outlines 4 pixels thick, as Nuklear's renderer 1 draws its borders.
+static void perf_op_draw_circle_thick(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    sr_draw_circle(backbuffer, SR_CLIP_CHECKED_NONE, perf_rect[i][0], perf_rect[i][1], perf_rect[i][2], perf_rect[i][3], perf_color[i], .thickness = 4);
+}
+
+static void perf_op_draw_circle_thick_aa(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    sr_draw_circle(backbuffer, SR_CLIP_CHECKED_NONE | SR_DRAW_ANTIALIAS, perf_rect[i][0], perf_rect[i][1], perf_rect[i][2], perf_rect[i][3], perf_color[i], .thickness = 4);
+}
+
+static void perf_op_draw_rect_rounded_thick(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    sr_draw_rect_rounded(backbuffer, SR_CLIP_CHECKED_NONE, perf_rect[i][0], perf_rect[i][1], perf_rect[i][2], perf_rect[i][3], 12, perf_color[i], .thickness = 4);
+}
+
+static void perf_op_draw_rect_rounded_thick_aa(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    sr_draw_rect_rounded(backbuffer, SR_CLIP_CHECKED_NONE | SR_DRAW_ANTIALIAS, perf_rect[i][0], perf_rect[i][1], perf_rect[i][2], perf_rect[i][3], 12, perf_color[i], .thickness = 4);
+}
+
 static void perf_op_fill_triangle(sr_backbuffer_t* backbuffer, uint16_t i)
 {
     const int16_t* t = perf_tri[i];
@@ -543,6 +564,16 @@ static void perf_op_fill_arc_aa(sr_backbuffer_t* backbuffer, uint16_t i)
 static void perf_op_draw_arc(sr_backbuffer_t* backbuffer, uint16_t i)
 {
     sr_draw_arc(backbuffer, SR_CLIP_CHECKED_NONE, perf_rect[i][0], perf_rect[i][1], perf_rect[i][2], perf_angle[i][0], perf_angle[i][1], perf_color[i]);
+}
+
+static void perf_op_draw_arc_thick(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    sr_draw_arc(backbuffer, SR_CLIP_CHECKED_NONE, perf_rect[i][0], perf_rect[i][1], perf_rect[i][2], perf_angle[i][0], perf_angle[i][1], perf_color[i], .thickness = 4);
+}
+
+static void perf_op_draw_arc_thick_aa(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    sr_draw_arc(backbuffer, SR_CLIP_CHECKED_NONE | SR_DRAW_ANTIALIAS, perf_rect[i][0], perf_rect[i][1], perf_rect[i][2], perf_angle[i][0], perf_angle[i][1], perf_color[i], .thickness = 4);
 }
 
 static void perf_op_draw_arc_closed(sr_backbuffer_t* backbuffer, uint16_t i)
@@ -1683,11 +1714,15 @@ void test_perf(sr_display_t* display, sr_backbuffer_t* bitmap, sr_backbuffer_t* 
     perf_run(backbuffer, "sr_fill_rect 96x64", &perf_op_fill_rect, PERF_SHAPES);
     perf_run(backbuffer, "sr_fill_rect_rounded 96x64", &perf_op_fill_rect_rounded, PERF_SHAPES);
     perf_run(backbuffer, "sr_fill_rect_rounded aa 96x64", &perf_op_fill_rect_rounded_aa, PERF_SHAPES);
+    perf_run(backbuffer, "sr_draw_rect_rounded thick 4 96x64", &perf_op_draw_rect_rounded_thick, PERF_SHAPES);
+    perf_run(backbuffer, "sr_draw_rect_rounded aa thick 4 96x64", &perf_op_draw_rect_rounded_thick_aa, PERF_SHAPES);
     perf_seed = 2; perf_rects(backbuffer, 64, 64, false);
     perf_run(backbuffer, "sr_fill_circle 64", &perf_op_fill_circle, PERF_SHAPES);
     perf_run(backbuffer, "sr_fill_circle aa 64", &perf_op_fill_circle_aa, PERF_SHAPES);
     perf_run(backbuffer, "sr_draw_circle 64", &perf_op_draw_circle, PERF_SHAPES);
     perf_run(backbuffer, "sr_draw_circle aa 64", &perf_op_draw_circle_aa, PERF_SHAPES);
+    perf_run(backbuffer, "sr_draw_circle thick 4 64", &perf_op_draw_circle_thick, PERF_SHAPES);
+    perf_run(backbuffer, "sr_draw_circle aa thick 4 64", &perf_op_draw_circle_thick_aa, PERF_SHAPES);
 
     static const struct { const char* flat; const char* rgb; int16_t size; bool clipped; } triangles[] = {
         { "sr_fill_triangle 8", "sr_interp_triangle rgb 8", 8, false },
@@ -1790,6 +1825,8 @@ void test_perf(sr_display_t* display, sr_backbuffer_t* bitmap, sr_backbuffer_t* 
     perf_run(backbuffer, "sr_fill_arc 48 240deg", &perf_op_fill_arc, PERF_SHAPES);
     perf_run(backbuffer, "sr_fill_arc aa 48 240deg", &perf_op_fill_arc_aa, PERF_SHAPES);
     perf_run(backbuffer, "sr_draw_arc 48 240deg", &perf_op_draw_arc, PERF_SHAPES);
+    perf_run(backbuffer, "sr_draw_arc thick 4 48 240deg", &perf_op_draw_arc_thick, PERF_SHAPES);
+    perf_run(backbuffer, "sr_draw_arc aa thick 4 48 240deg", &perf_op_draw_arc_thick_aa, PERF_SHAPES);
     perf_run(backbuffer, "sr_draw_arc_closed 48 240deg", &perf_op_draw_arc_closed, PERF_SHAPES);
     // Small arcs, as test_aa_shapes draws them.
     perf_seed = 44; perf_arcs(backbuffer, 24, 200, false);

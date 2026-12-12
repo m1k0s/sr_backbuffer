@@ -10,10 +10,19 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- Thick outlines, in `sr_backbuffer.h`: `sr_draw_rect`, `sr_draw_circle`,
+  `sr_draw_rect_rounded` and `sr_draw_arc` take an optional thickness by name after the colour
+  (`sr_draw_circle(bb, flags, x, y, w, h, color, .thickness = 3)`), in from the shape's edge.
+  Each draws one shape, antialiased with `SR_DRAW_ANTIALIAS` without seams; without it, the
+  pixels whose centres are in the same band. The four are macros over `sr_draw_rect_with_args`,
+  `sr_draw_circle_with_args`, `sr_draw_rect_rounded_with_args` and `sr_draw_arc_with_args`,
+  which take `sr_draw_outline_args_t`: calls without a thickness are unchanged, but code that
+  takes one of the four's address calls the `_with_args` function instead.
 - `NK_BACKBUFFER_ANTIALIAS`, in `nuklear_backbuffer.h`: built as 1, the Nuklear renderer
-  antialiases the edges of filled circles, rounded rects and arcs, and of their outlines a pixel
-  thick (`SR_DRAW_ANTIALIAS`). 0 by default, which draws as before. Thicker outlines stay
-  aliased. The check driver's `nkantialias` configuration builds it.
+  antialiases the edges of circles, rounded rects and arcs, filled or outlined at any thickness
+  (`SR_DRAW_ANTIALIAS`). 0 by default, which draws as before. Thick lines, polygons, triangles
+  and curves, and a thick arc's radii, stay aliased. The check driver's `nkantialias`
+  configuration builds it.
 - Probes, in `sr_backbuffer.h`: `SR_PROBE_BEGIN(name)` and `SR_PROBE_END(name)` around a part of
   a function count the ticks between them (`SR_PROBE_TICKS()`: CCOUNT's cycles on the ESP32) in
   `-DSR_PROBES=1` builds and are nothing otherwise. `sr_probe(i)` lists the probes that have run
@@ -316,6 +325,9 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- The Nuklear renderer 1's thick circles, rounded rects, rects and arcs are one outline call
+  each with a thickness, rather than quads between two curves or nested rects: the same band,
+  a few pixels different along the curves.
 - `sr_fill_arc()` without `SR_DRAW_ANTIALIAS` fills the rows of `sr_fill_circle()`'s circle,
   2 * radius + 1 across, between the angles, rather than a polygon of points along the arc: a
   whole turn is that circle, sectors sharing an angle cover each pixel once, and the edge no
