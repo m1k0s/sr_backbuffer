@@ -155,6 +155,7 @@ static void draw_image_bilinear(const frame_t* f) { test_image_bilinear(f->bb, f
 static void draw_aa_lines(const frame_t* f) { test_aa_lines(f->bb, f->ox, f->oy); }
 static void draw_aa_shapes(const frame_t* f) { test_aa_shapes(f->bb, SR_INT32_TO_FIXED(f->degrees), f->ox, f->oy); }
 static void draw_aa_polygons(const frame_t* f) { test_aa_polygons(f->bb, f->s, f->c, f->ox, f->oy); }
+static void draw_aa_outlines(const frame_t* f) { test_aa_outlines(f->bb, f->s, f->c, f->ox, f->oy); }
 static void draw_scissor_overhang(const frame_t* f) { test_scissor_overhang(f->bb, f->ox, f->oy); }
 static void draw_text_overhang(const frame_t* f) { test_text_overhang(f->bb, f->ox, f->oy); }
 static void draw_large_gradients(const frame_t* f) { test_large_gradients(f->bb, f->ox, f->oy); }
@@ -198,6 +199,7 @@ static const scene_t scene_list[] =
     { "aa_lines", draw_aa_lines, false, NULL },
     { "aa_shapes", draw_aa_shapes, false, NULL },
     { "aa_polygons", draw_aa_polygons, false, NULL },
+    { "aa_outlines", draw_aa_outlines, false, NULL },
     { "scissor_overhang", draw_scissor_overhang, false, NULL },
     { "text_overhang", draw_text_overhang, false, NULL },
     { "large_gradients", draw_large_gradients, false, NULL },

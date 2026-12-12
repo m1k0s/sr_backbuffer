@@ -520,6 +520,16 @@ static void perf_op_fill_polygon_aa(sr_backbuffer_t* backbuffer, uint16_t i)
     sr_fill_polygon(backbuffer, SR_CLIP_CHECKED_NONE | SR_DRAW_ANTIALIAS, perf_poly[i], (uint16_t)(perf_poly_count * 2), perf_color[i]);
 }
 
+static void perf_op_draw_polygon(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    sr_draw_polygon(backbuffer, SR_CLIP_CHECKED_NONE, perf_poly[i], (uint16_t)(perf_poly_count * 2), perf_color[i]);
+}
+
+static void perf_op_draw_polygon_aa(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    sr_draw_polygon(backbuffer, SR_CLIP_CHECKED_NONE | SR_DRAW_ANTIALIAS, perf_poly[i], (uint16_t)(perf_poly_count * 2), perf_color[i]);
+}
+
 static void perf_op_fill_arc(sr_backbuffer_t* backbuffer, uint16_t i)
 {
     sr_fill_arc(backbuffer, SR_CLIP_CHECKED_NONE, perf_rect[i][0], perf_rect[i][1], perf_rect[i][2], perf_angle[i][0], perf_angle[i][1], perf_color[i]);
@@ -1772,6 +1782,8 @@ void test_perf(sr_display_t* display, sr_backbuffer_t* bitmap, sr_backbuffer_t* 
     perf_seed = 41; perf_polygons(backbuffer, 16, 1, 40, false);
     perf_run(backbuffer, "sr_fill_polygon 16-gon 40", &perf_op_fill_polygon, PERF_SHAPES);
     perf_run(backbuffer, "sr_fill_polygon aa 16-gon 40", &perf_op_fill_polygon_aa, PERF_SHAPES);
+    perf_run(backbuffer, "sr_draw_polygon 16-gon 40", &perf_op_draw_polygon, PERF_SHAPES);
+    perf_run(backbuffer, "sr_draw_polygon aa 16-gon 40", &perf_op_draw_polygon_aa, PERF_SHAPES);
     perf_seed = 42; perf_polygons(backbuffer, 16, 1, 80, true);
     perf_run(backbuffer, "sr_fill_polygon 16-gon clip", &perf_op_fill_polygon, PERF_SHAPES);
     perf_seed = 43; perf_arcs(backbuffer, 48, 240, false);

@@ -1272,9 +1272,10 @@ static inline uint8_t* sr_backbuffer_row(const sr_backbuffer_t* backbuffer, int3
 /**
  *  Draw flag, combined with the clip mask: antialias the shape's edges. Each pixel an edge
  *  crosses is blended with the colour by how much of it the shape covers, in 32 steps. Shapes
- *  without slanted or curved edges look the same with it. sr_draw_line(), sr_fill_triangle(),
- *  sr_fill_polygon(), the circles, the rounded rects and the arcs take it; other draw calls
- *  ignore it. Built only with SR_ANTIALIAS, and ignored without.
+ *  without slanted or curved edges look the same with it. sr_draw_line(), the outlines built from
+ *  lines (sr_draw_triangle(), sr_draw_polyline(), sr_draw_polygon(), sr_draw_curve()),
+ *  sr_fill_triangle(), sr_fill_polygon(), the circles, the rounded rects and the arcs take it;
+ *  other draw calls ignore it. Built only with SR_ANTIALIAS, and ignored without.
  *
  *  The argument's bits: the low byte is the clip mask's, whose values sr_3d.h's clip codes share
  *  and extend (its near plane is 0x10); 0x0100 to 0x0800 are draw flags; the top four bits are
@@ -1643,7 +1644,8 @@ void sr_draw_arc_closed(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t cx,
 void sr_fill_arc(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t cx, int16_t cy, int16_t radius, sr_fixed_t a_min, sr_fixed_t a_max, sr_pixel_t color);
 
 /**
- *  Draws a triangle's outline, one pixel wide.
+ *  Draws a triangle's outline, one pixel wide: three lines as sr_draw_line() draws them, so
+ *  antialiased with SR_DRAW_ANTIALIAS, the corners solid.
  *  @param backbuffer   the backbuffer.
  *  @param flags        the clip mask (SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect())
  *                      with any draw flags (SR_DRAW_ANTIALIAS).
@@ -1681,7 +1683,7 @@ void sr_fill_triangle(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x0, i
 
 /**
  *  Draws a cubic Bezier curve from (x0, y0) to (x3, y3), pulled towards (x1, y1) and (x2, y2),
- *  as a polyline of 25 points.
+ *  as a polyline of 25 points (sr_draw_polyline()).
  *  @param backbuffer   the backbuffer.
  *  @param flags        the clip mask (SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect())
  *                      with any draw flags (SR_DRAW_ANTIALIAS).
@@ -1698,7 +1700,8 @@ void sr_fill_triangle(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x0, i
 void sr_draw_curve(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, int16_t x3, int16_t y3, sr_pixel_t color);
 
 /**
- *  Draws lines joining points one after another.
+ *  Draws lines joining points one after another, as sr_draw_line() draws them, so antialiased
+ *  with SR_DRAW_ANTIALIAS, where they join solid.
  *  @param backbuffer   the backbuffer.
  *  @param flags        the clip mask (SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect())
  *                      with any draw flags (SR_DRAW_ANTIALIAS).
@@ -3825,7 +3828,9 @@ static void sr_record_poly(sr_backbuffer_t* backbuffer, sr_record_type_t type, u
         if (coords[i + 1] < y0) { y0 = coords[i + 1]; }
         if (coords[i + 1] > y1) { y1 = coords[i + 1]; }
     }
-    uint8_t* p = (uint8_t*)sr_record_call(backbuffer, type, checked, x0, y0, x1, y1, SR_RECORD_ALIGN(sizeof(sr_record_poly_t)) + sizeof(int16_t) * count);
+    // Antialiased outlines can blend a pixel either side of a segment.
+    const int32_t pad = (SR_ANTIALIAS && (checked & SR_DRAW_ANTIALIAS) != 0) ? 1 : 0;
+    uint8_t* p = (uint8_t*)sr_record_call(backbuffer, type, checked, x0 - pad, y0 - pad, x1 + pad, y1 + pad, SR_RECORD_ALIGN(sizeof(sr_record_poly_t)) + sizeof(int16_t) * count);
     if (p == NULL) { return; }
     sr_record_poly_t* poly = (sr_record_poly_t*)p;
     poly->count = count;
@@ -6859,9 +6864,6 @@ static void sr_draw_path(sr_backbuffer_t* backbuffer, uint16_t checked, const in
     assert(coords != NULL);
     if (count < 4) { return; }
 
-    // Paths are drawn aliased: sr_draw_line_clip would otherwise antialias only the clipped ones.
-    checked = (uint16_t)(checked & ~SR_DRAW_ANTIALIAS);
-
     // Calculate bounding rect
     const int16_t *c = coords;
     int32_t left = *c++;
@@ -6881,8 +6883,10 @@ static void sr_draw_path(sr_backbuffer_t* backbuffer, uint16_t checked, const in
     uint32_t clip = sr_scissor_test_rect(backbuffer, &checked, left, top, right, bottom);
     if (clip == SR_CLIP_REJECTED) { return; }
 
+    // sr_draw_line_clip antialiases with SR_DRAW_ANTIALIAS, which sr_draw_line_noclip ignores.
+    // Each segment draws its start pixel solid and its end nearly so, so a joint is solid.
     void (*draw_line)(sr_backbuffer_t*, uint16_t, int32_t, int32_t, int32_t, int32_t, sr_pixel_t);
-    if (clip != SR_CLIP_CHECKED_NONE)
+    if (clip != SR_CLIP_CHECKED_NONE || (SR_ANTIALIAS && (checked & SR_DRAW_ANTIALIAS) != 0))
     {
         draw_line = &sr_draw_line_clip;
     }
@@ -6942,7 +6946,7 @@ void sr_draw_arc(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t cx, int16_
     int16_t coords[SR_ARC_MAX_POINTS << 1];
     uint32_t count = sr_compute_arc_polygon(coords, cx, cy, radius, a_min, a_max, false);
 
-    sr_draw_path(backbuffer, flags, coords, count << 1, color, false);
+    sr_draw_path(backbuffer, (uint16_t)(flags & ~SR_DRAW_ANTIALIAS), coords, count << 1, color, false);
 }
 
 void sr_draw_arc_closed(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t cx, int16_t cy, int16_t radius, sr_fixed_t a_min, sr_fixed_t a_max, sr_pixel_t color)
@@ -6980,7 +6984,7 @@ void sr_draw_arc_closed(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t cx,
     coords[count++] = cx;
     coords[count++] = cy;
 
-    sr_draw_path(backbuffer, flags, coords, count, color, true);
+    sr_draw_path(backbuffer, (uint16_t)(flags & ~SR_DRAW_ANTIALIAS), coords, count, color, true);
 }
 
 void sr_draw_triangle(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, sr_pixel_t color)
@@ -6990,8 +6994,10 @@ void sr_draw_triangle(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x0, i
     sr_backbuffer_drawing(backbuffer);
     if (sr_backbuffer_is_recording(backbuffer))
     {
+        // Antialiased outlines can blend a pixel either side of a segment.
+        const int32_t pad = (SR_ANTIALIAS && (flags & SR_DRAW_ANTIALIAS) != 0) ? 1 : 0;
         const int16_t v[6] = { x0, y0, x1, y1, x2, y2 };
-        sr_record_shape(backbuffer, sr_record_type_triangle, flags, sr_record_min3(x0, x1, x2), sr_record_min3(y0, y1, y2), sr_record_max3(x0, x1, x2), sr_record_max3(y0, y1, y2), color, 6, v);
+        sr_record_shape(backbuffer, sr_record_type_triangle, flags, sr_record_min3(x0, x1, x2) - pad, sr_record_min3(y0, y1, y2) - pad, sr_record_max3(x0, x1, x2) + pad, sr_record_max3(y0, y1, y2) + pad, color, 6, v);
         return;
     }
 
@@ -7040,12 +7046,14 @@ void sr_draw_curve(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x0, int1
     sr_backbuffer_drawing(backbuffer);
     if (sr_backbuffer_is_recording(backbuffer))
     {
-        // A curve stays inside the box of its control points (allowing a pixel for rounding).
+        // A curve stays inside the box of its control points (allowing a pixel for rounding, and
+        // one more antialiased, which can blend a pixel either side of a segment).
+        const int32_t pad = (SR_ANTIALIAS && (flags & SR_DRAW_ANTIALIAS) != 0) ? 2 : 1;
         const int16_t v[8] = { x0, y0, x1, y1, x2, y2, x3, y3 };
-        const int32_t left = sr_record_min3(x0, x1, x2 < x3 ? x2 : x3) - 1;
-        const int32_t top = sr_record_min3(y0, y1, y2 < y3 ? y2 : y3) - 1;
-        const int32_t right = sr_record_max3(x0, x1, x2 > x3 ? x2 : x3) + 1;
-        const int32_t bottom = sr_record_max3(y0, y1, y2 > y3 ? y2 : y3) + 1;
+        const int32_t left = sr_record_min3(x0, x1, x2 < x3 ? x2 : x3) - pad;
+        const int32_t top = sr_record_min3(y0, y1, y2 < y3 ? y2 : y3) - pad;
+        const int32_t right = sr_record_max3(x0, x1, x2 > x3 ? x2 : x3) + pad;
+        const int32_t bottom = sr_record_max3(y0, y1, y2 > y3 ? y2 : y3) + pad;
         sr_record_shape(backbuffer, sr_record_type_curve, flags, left, top, right, bottom, color, 8, v);
         return;
     }

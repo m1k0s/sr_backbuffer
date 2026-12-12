@@ -17,6 +17,7 @@ frame image_bilinear 117bf7c17dc95605
 frame aa_lines ddb79b058a0280a5
 frame aa_shapes c0fc73b2ae07fbd8
 frame aa_polygons aafcf18b40c707bb
+frame aa_outlines 3bf9ce00d86b8aaf
 frame scissor_overhang 3b8a196b45fbab05
 frame text_overhang 7367b370a646fc55
 frame large_gradients 55091a2200cb2125
@@ -62,6 +63,7 @@ scissors image_bilinear 538687c7973bf0b5
 scissors aa_lines 7b972ff6197a18e5
 scissors aa_shapes 5b6060d67ba8bcf5
 scissors aa_polygons 5d4868a4cbeb97aa
+scissors aa_outlines d81345fddcda8a8e
 scissors scissor_overhang 7b972ff6197a18e5
 scissors text_overhang 7b972ff6197a18e5
 scissors large_gradients 7b972ff6197a18e5
@@ -107,6 +109,7 @@ banded32 image_bilinear 394421cae37c7a85
 banded32 aa_lines 44a88e5db41e9cf5
 banded32 aa_shapes 624a42a09ce246c6
 banded32 aa_polygons 60988a16484b80a0
+banded32 aa_outlines b00007ce2a610692
 banded32 scissor_overhang 67b97de64b05caf5
 banded32 text_overhang 82be97dde72f2615
 banded32 large_gradients fa6ca23898c45775
@@ -142,6 +145,7 @@ banded7 image_bilinear c3a0b2eefb8f6c45
 banded7 aa_lines 8984550d7c71a085
 banded7 aa_shapes 8ddc38096114d287
 banded7 aa_polygons 98ddf497f32078fe
+banded7 aa_outlines 3c603faa402fd924
 banded7 scissor_overhang 5472f080f376a4e5
 banded7 text_overhang ea3f9c703fa94295
 banded7 large_gradients e9c75b1d1103a385
@@ -177,6 +181,7 @@ resized image_bilinear bc5bcce3c46832dd
 resized aa_lines 9288b09b36d94fa5
 resized aa_shapes 636526eb5a5792c6
 resized aa_polygons 78f3870b775bda97
+resized aa_outlines f15ff5413470dd59
 resized scissor_overhang 74c4a254418987ed
 resized text_overhang 77c881d93e1907d5
 resized large_gradients 3df82b1dd93f849d
@@ -222,6 +227,7 @@ resized_banded32 image_bilinear bf0316169c1699e5
 resized_banded32 aa_lines f33e14ff89525c3d
 resized_banded32 aa_shapes 1553ab5895483deb
 resized_banded32 aa_polygons 2c084836dae3c05a
+resized_banded32 aa_outlines ce679e45bb30f5f1
 resized_banded32 scissor_overhang d8e508556e2fa29d
 resized_banded32 text_overhang bbcd2b377b076be5
 resized_banded32 large_gradients bd26662ea42fcf6d

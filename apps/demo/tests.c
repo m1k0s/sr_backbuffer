@@ -220,6 +220,54 @@ void test_aa_shapes(sr_backbuffer_t* backbuffer, sr_fixed_t angle, sr_fixed_t ox
     }
 }
 
+// Outlines built from lines (sr_draw_triangle, sr_draw_polygon, sr_draw_polyline, sr_draw_curve)
+// turning with the angle: antialiased on the top row, aliased below, over two colours each.
+void test_aa_outlines(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy)
+{
+    const int32_t cw = backbuffer->width / 4;
+    const int32_t ch = backbuffer->height / 2;
+    const int32_t r = ((cw < ch ? cw : ch) - 4) / 2;
+
+    // Points in 64ths of r from the cell's centre, turned by the angle.
+    static const int8_t triangle[3][2] = { { 0, -62 }, { 54, 31 }, { -54, 31 } };
+    static const int8_t star[5][2] = { { 0, -60 }, { 35, 48 }, { -57, -19 }, { 57, -19 }, { -35, 48 } };
+    static const int8_t zigzag[6][2] = { { -56, 40 }, { -34, -40 }, { -12, 40 }, { 10, -40 }, { 32, 40 }, { 56, -8 } };
+    static const int8_t curve[4][2] = { { -56, 40 }, { -40, -80 }, { 40, 80 }, { 56, -40 } };
+    static const int8_t (*const points[4])[2] = { triangle, star, zigzag, curve };
+    static const uint8_t counts[4] = { 3, 5, 6, 4 };
+    static const sr_pixel_t colors[4] = { SR_PIXEL_YELLOW, SR_PIXEL_RED, SR_PIXEL_CYAN, SR_PIXEL_WHITE };
+
+    for (int32_t cell = 0; cell < 8; ++cell)
+    {
+        const int32_t x = (cell & 3) * cw + SR_FIXED_TO_INT32(ox);
+        const int32_t y = (cell >> 2) * ch + SR_FIXED_TO_INT32(oy);
+        const uint16_t backdrop = sr_scissor_check_rect(backbuffer, x, y, cw, ch);
+        sr_fill_rect(backbuffer, backdrop, x, y, cw / 2, ch, sr_pack_pixel(16, 24, 64));
+        sr_fill_rect(backbuffer, backdrop, x + cw / 2, y, cw - cw / 2, ch, sr_pack_pixel(160, 160, 160));
+
+        const int32_t cx = x + cw / 2;
+        const int32_t cy = y + ch / 2;
+        const int32_t shape = cell & 3;
+        int16_t v[6][2];
+        for (int32_t i = 0; i < counts[shape]; ++i)
+        {
+            const sr_fixed_t px = SR_INT32_TO_FIXED(r) / 64 * points[shape][i][0];
+            const sr_fixed_t py = SR_INT32_TO_FIXED(r) / 64 * points[shape][i][1];
+            v[i][0] = (int16_t)(cx + SR_FIXED_TO_INT32(SR_FIXED_MUL(px, cosa) - SR_FIXED_MUL(py, sina) + SR_FIXED_HALF));
+            v[i][1] = (int16_t)(cy + SR_FIXED_TO_INT32(SR_FIXED_MUL(px, sina) + SR_FIXED_MUL(py, cosa) + SR_FIXED_HALF));
+        }
+
+        const uint16_t flags = cell < 4 ? SR_DRAW_ANTIALIAS : SR_CLIP_CHECKED_NONE;
+        switch (shape)
+        {
+            case 0: sr_draw_triangle(backbuffer, flags, v[0][0], v[0][1], v[1][0], v[1][1], v[2][0], v[2][1], colors[shape]); break;
+            case 1: sr_draw_polygon(backbuffer, flags, &v[0][0], 10, colors[shape]); break;
+            case 2: sr_draw_polyline(backbuffer, flags, &v[0][0], 12, colors[shape]); break;
+            default: sr_draw_curve(backbuffer, flags, v[0][0], v[0][1], v[1][0], v[1][1], v[2][0], v[2][1], v[3][0], v[3][1], colors[shape]); break;
+        }
+    }
+}
+
 // Antialiased triangles and polygons (SR_DRAW_ANTIALIAS) turning with the angle, in a grid of
 // cells over two colours each so that the blends show.
 void test_aa_polygons(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy)
