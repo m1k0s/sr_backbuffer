@@ -49,7 +49,7 @@ jobs:
       - run: platforms/macos/build.sh release alien_march_3d
       - run: platforms/macos/build.sh release ruin_dash
       - run: platforms/macos/build.sh release power_test
-      - run: platforms/macos/build.sh debug demo -DREPORT_SNAPSHOT=1 -DREPORT_FPS=1 -DREPORT_MEMORY=1 -DREPORT_STACK=1
+      - run: platforms/macos/build.sh debug demo -DREPORT_SNAPSHOT=1 -DREPORT_FPS=1 -DREPORT_MEMORY=1 -DREPORT_STACK=1 -DSR_PROBES=1
 
   linux:
     runs-on: ubuntu-latest
@@ -72,7 +72,7 @@ jobs:
       - run: platforms/linux/build.sh release alien_march_3d
       - run: platforms/linux/build.sh release ruin_dash
       - run: platforms/linux/build.sh release power_test
-      - run: platforms/linux/build.sh release demo -DREPORT_SNAPSHOT=1 -DREPORT_FPS=1 -DREPORT_MEMORY=1 -DREPORT_STACK=1
+      - run: platforms/linux/build.sh release demo -DREPORT_SNAPSHOT=1 -DREPORT_FPS=1 -DREPORT_MEMORY=1 -DREPORT_STACK=1 -DSR_PROBES=1
       - run: platforms/linux/build.sh debug demo -DLINUX_PRESENT=0
       - run: tools/check/regression.sh
       - run: tools/check/regression.sh --sanitize
@@ -127,7 +127,7 @@ jobs:
         shell: cmd
       - run: platforms\windows\build.bat ${{ matrix.examples }} power_test
         shell: cmd
-      - run: platforms\windows\build.bat release demo -DREPORT_SNAPSHOT=1 -DREPORT_FPS=1 -DREPORT_MEMORY=1 -DREPORT_STACK=1
+      - run: platforms\windows\build.bat release demo -DREPORT_SNAPSHOT=1 -DREPORT_FPS=1 -DREPORT_MEMORY=1 -DREPORT_STACK=1 -DSR_PROBES=1
         shell: cmd
       - run: tools\check\regression.bat
         shell: cmd
@@ -160,6 +160,6 @@ jobs:
       - run: SR_APP=alien_march_3d pio run -e T-Display-S3-AMOLED-touch
       - run: SR_APP=ruin_dash pio run -e T-Display-S3-AMOLED-touch
       - run: SR_APP=power_test pio run -e T-Display-S3-AMOLED-touch
-      - run: PLATFORMIO_BUILD_FLAGS='-DREPORT_SNAPSHOT=1 -DREPORT_FPS=1 -DREPORT_MEMORY=1 -DREPORT_STACK=1' pio run -e T-Display-S3-AMOLED-touch
+      - run: PLATFORMIO_BUILD_FLAGS='-DREPORT_SNAPSHOT=1 -DREPORT_FPS=1 -DREPORT_MEMORY=1 -DREPORT_STACK=1 -DSR_PROBES=1' pio run -e T-Display-S3-AMOLED-touch
       # The test app's motion scene, on a board with a motion sensor.
       - run: PLATFORMIO_BUILD_FLAGS='-DTEST_MOTION=1' pio run -e Waveshare-S3-Touch-AMOLED

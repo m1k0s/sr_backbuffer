@@ -22,7 +22,8 @@
  *    fit in RAM, sending only the bands that changed. Sending can overlap drawing the next
  *    frame.
  *  - **Utilities:** 20.12 fixed point, sine and cosine from tables, pixel packing for the
- *    build's pixel format and the allocator and job-runner types the library takes.
+ *    build's pixel format, the allocator and job-runner types the library takes and probes
+ *    that time parts of a function (SR_PROBE_BEGIN()).
  *
  *  Include it the same way everywhere, with the same configuration macros (see below). In
  *  exactly one C or C++ file, define SR_BACKBUFFER_IMPLEMENTATION first:
@@ -219,6 +220,14 @@
 #endif
 
 /**
+ *  1 to count the time between each SR_PROBE_BEGIN() and its SR_PROBE_END(), 0 (the default) to
+ *  build them as nothing. sr_probe() reads the counts.
+ */
+#ifndef SR_PROBES
+#define SR_PROBES 0
+#endif
+
+/**
  *  @def SR_HOT
  *  Places the rasterizer's per-triangle and per-span functions where code runs fastest. Empty
  *  by default. Where code runs from flash through a small cache, as on the ESP32, define
@@ -392,6 +401,32 @@ static SR_ALWAYS_INLINE int32_t sr_popcount32(uint32_t x)
 #define SR_POPCOUNT32(x) __builtin_popcount(x)
 #define SR_BSWAP16(x) __builtin_bswap16(x)
 #define SR_ATOMIC_INCREMENT32(p) __atomic_add_fetch((p), 1u, __ATOMIC_RELAXED)
+#endif
+
+/**
+ *  @def SR_PROBE_TICKS()
+ *  A counter that runs at a fixed rate and wraps, which probes read in SR_PROBES builds: the
+ *  core's cycle count on Xtensa (CCOUNT), the TSC on x86 and the virtual counter on 64-bit ARM,
+ *  at the rate CNTFRQ_EL0 gives. Define it for another core, which SR_PROBES builds need. On
+ *  one it doesn't know, it is 0 unless SR_PROBES is 1, which then fails to build.
+ *  @return the count (uint32_t).
+ */
+#ifndef SR_PROBE_TICKS
+#if defined(__XTENSA__)
+static SR_ALWAYS_INLINE uint32_t sr_probe_ticks(void) { uint32_t ticks; __asm__ volatile("rsr.ccount %0" : "=a"(ticks) : : "memory"); return ticks; }
+#define SR_PROBE_TICKS() sr_probe_ticks()
+#elif (defined(__GNUC__) || defined(__clang__)) && (defined(__x86_64__) || defined(__i386__))
+#define SR_PROBE_TICKS() ((uint32_t)__builtin_ia32_rdtsc())
+#elif defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
+#define SR_PROBE_TICKS() ((uint32_t)__rdtsc())
+#elif (defined(__GNUC__) || defined(__clang__)) && defined(__aarch64__)
+static SR_ALWAYS_INLINE uint32_t sr_probe_ticks(void) { uint64_t ticks; __asm__ volatile("mrs %0, cntvct_el0" : "=r"(ticks) : : "memory"); return (uint32_t)ticks; }
+#define SR_PROBE_TICKS() sr_probe_ticks()
+#elif SR_PROBES
+#error "SR_PROBES needs SR_PROBE_TICKS() defined for this core"
+#else
+#define SR_PROBE_TICKS() 0u
+#endif
 #endif
 
 /**
@@ -1000,6 +1035,88 @@ void sr_run_serial(sr_job_t job, void* data, uint32_t count);
  *  It takes the address, as some compilers generate code for a cast of the value to void.
  */
 #define SR_UNUSED(var) ((void)&(var))
+
+/**
+ *  The most probes sr_probe() lists. A probe that first runs after this many others still
+ *  counts, but isn't listed.
+ */
+#define SR_PROBES_MAX 64
+
+/**
+ *  What a probe has counted since the last sr_probes_reset(), in SR_PROBES builds. Each
+ *  SR_PROBE_END() has one of its own, made the first time it runs.
+ */
+typedef struct sr_probe_t
+{
+    const char* name;                                   ///< The name given to SR_PROBE_END().
+    uint64_t ticks;                                     ///< SR_PROBE_TICKS() counted between its SR_PROBE_BEGIN() and it.
+    uint32_t calls;                                     ///< How many times it has run.
+    uint32_t listed;                                    ///< Internal: not 0 once sr_probe() lists it.
+} sr_probe_t;
+
+/**
+ *  @def SR_PROBE_BEGIN(name)
+ *  Starts timing a part of a function, in SR_PROBES builds, up to the SR_PROBE_END() of the same
+ *  name. Both go in the same block, which a missing SR_PROBE_END() reports as an unused variable.
+ *  A return or a break between them skips the count. Without SR_PROBES both are nothing.
+ *  @code
+ *  SR_PROBE_BEGIN(text_measure);
+ *  ... // the part to time
+ *  SR_PROBE_END(text_measure);
+ *  @endcode
+ *  Each costs a read of SR_PROBE_TICKS(), and SR_PROBE_END() a call after it, outside the time
+ *  counted. The counts are plain additions: a probe that two threads run at once can lose some.
+ *  @param name     the probe's name, an identifier.
+ */
+/**
+ *  @def SR_PROBE_END(name)
+ *  Ends the SR_PROBE_BEGIN() of the same name and adds the time between them to the probe's
+ *  count (sr_probe_t). The same name in two places gives two probes.
+ *  @param name     the probe's name, an identifier.
+ */
+#if SR_PROBES
+#define SR_PROBE_BEGIN(name) const uint32_t sr_probe_begin_##name = SR_PROBE_TICKS()
+#define SR_PROBE_END(name)                                                                      \
+    do                                                                                          \
+    {                                                                                           \
+        const uint32_t sr_probe_end_ = SR_PROBE_TICKS();                                        \
+        static sr_probe_t sr_probe_##name = { #name, 0, 0, 0 };                                 \
+        sr_probe_add(&sr_probe_##name, sr_probe_end_ - sr_probe_begin_##name);                  \
+    } while (0)
+#else
+#define SR_PROBE_BEGIN(name) ((void)0)
+#define SR_PROBE_END(name) ((void)0)
+#endif
+
+/**
+ *  Adds a run of a probe to its count, for SR_PROBE_END(): call that instead.
+ *  @param probe    the probe.
+ *  @param ticks    SR_PROBE_TICKS() between its SR_PROBE_BEGIN() and SR_PROBE_END().
+ */
+void sr_probe_add(sr_probe_t* probe, uint32_t ticks);
+
+/**
+ *  Gets a probe that has run, in SR_PROBES builds, in the order they first ran. Read them while
+ *  no probe is running.
+ *  @code
+ *  const sr_probe_t* probe;
+ *  for (uint32_t i = 0; (probe = sr_probe(i)) != NULL; ++i)
+ *  {
+ *      if (probe->calls != 0) { printf("%s: %u calls, %u ticks each\n", probe->name,
+ *          (unsigned)probe->calls, (unsigned)(probe->ticks / probe->calls)); }
+ *  }
+ *  sr_probes_reset();
+ *  @endcode
+ *  @param index    0 for the first probe.
+ *  @return the probe, or NULL past the last one listed (SR_PROBES_MAX), and always without
+ *  SR_PROBES.
+ */
+const sr_probe_t* sr_probe(uint32_t index);
+
+/**
+ *  Sets every probe's count to 0. Call it while no probe is running. It keeps them listed.
+ */
+void sr_probes_reset(void);
 
 /**
  *  @def SR_ARGS
@@ -3972,6 +4089,36 @@ static void sr_record_text(sr_backbuffer_t* backbuffer, uint16_t checked, uint32
 void sr_run_serial(sr_job_t job, void* data, uint32_t count)
 {
     for (uint32_t index = 0; index < count; ++index) { job(data, index); }
+}
+
+// The probes that have run, each listed by the first thread to claim it through its listed
+// count. A slot is written after sr_probe_count claims it, so sr_probe() is read between runs.
+static sr_probe_t* sr_probe_list[SR_PROBES_MAX];
+static uint32_t sr_probe_count;
+
+void sr_probe_add(sr_probe_t* probe, uint32_t ticks)
+{
+    if (SR_NEVER_TAKEN(probe->listed == 0) && SR_ATOMIC_INCREMENT32(&probe->listed) == 1)
+    {
+        const uint32_t index = SR_ATOMIC_INCREMENT32(&sr_probe_count) - 1;
+        if (index < SR_PROBES_MAX) { sr_probe_list[index] = probe; }
+    }
+    probe->ticks += ticks;
+    ++probe->calls;
+}
+
+const sr_probe_t* sr_probe(uint32_t index)
+{
+    return index < sr_probe_count && index < SR_PROBES_MAX ? sr_probe_list[index] : NULL;
+}
+
+void sr_probes_reset(void)
+{
+    for (uint32_t i = 0; i < sr_probe_count && i < SR_PROBES_MAX; ++i)
+    {
+        sr_probe_list[i]->ticks = 0;
+        sr_probe_list[i]->calls = 0;
+    }
 }
 
 bool sr_draw_callback(sr_backbuffer_t* backbuffer, int16_t y0, int16_t y1, sr_draw_callback_t draw, const void* data, uint32_t size)

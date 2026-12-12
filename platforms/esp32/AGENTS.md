@@ -46,6 +46,10 @@ Nuklear's build) moves by up to 50% (`crates 64 prepare`) when any change moves 
 before bisecting a slowdown, time both revisions with `--pads 0,688,1376` (`-DPLACEMENT_PAD`);
 a change within an entry's spread is placement. A function changing size moves code against
 other code, which pads don't (`crates 64 prepare` +18%): pad it back with never-run `.fill`.
+To split one function's cost, put `SR_PROBE_BEGIN(x)`/`SR_PROBE_END(x)` around its parts and
+run `--perf --flags -DSR_PROBES=1`: each entry is followed by its probes' calls and mean cycles.
+Probes are per investigation: remove them with it, or keep one only with a comment naming the
+question it answers. Read timings from a run without probes.
 
 Any other output goes the same way (`tools/board.py <env>` with `--app`, `--rev`, `--flags`,
 `--grep`, `--seconds`): `-DREPORT_STACK=1` prints both threads' stack use every 2 seconds (read
