@@ -884,6 +884,138 @@ static void check_sprite_picking(sr_allocator_t a)
     sr_backbuffer_destroy(target);
 }
 
+// Whether two z-buffers of the same size hold the same depth: the same segments cleared, and the
+// same depths in them. Counts the segments cleared in *cleared.
+static bool z_buffers_equal(const sr_3d_z_buffer_t* a, const sr_3d_z_buffer_t* b, uint32_t* cleared)
+{
+    assert(a->width == b->width && a->height == b->height && a->segment_shift == b->segment_shift);
+    const int32_t segment = 1 << a->segment_shift;
+    for (int32_t y = 0; y < a->height; ++y)
+    {
+        if (a->cleared[y] != b->cleared[y]) { return false; }
+        for (int32_t s = 0; s < 32; ++s)
+        {
+            if ((a->cleared[y] & ((uint32_t)1 << s)) == 0) { continue; }
+            ++*cleared;
+            const int32_t x0 = s * segment;
+            const int32_t x1 = x0 + segment < a->width ? x0 + segment : a->width;
+            const size_t row = (size_t)a->width * (size_t)y;
+            if (memcmp(a->depth + row + x0, b->depth + row + x0, sizeof(sr_3d_depth_t) * (size_t)(x1 - x0)) != 0) { return false; }
+        }
+    }
+    return true;
+}
+
+// Drawing into a z-buffer alone (a NULL backbuffer): the depth is what drawing the same meshes
+// and sprites into a pixmap with that z-buffer leaves, with no light, through sr_3d_draw_mesh and
+// through a triangle list in bands, with culling, a depth offset and keyed sprite texels,
+// under perspective and orthographic cameras.
+static void check_depth_only(sr_allocator_t a)
+{
+    const int32_t width = 120;
+    const int32_t height = 90;
+    sr_backbuffer_t* pixmap = sr_pixmap_create((uint16_t)width, (uint16_t)height, NULL, a, a);
+    sr_3d_z_buffer_t* reference = sr_3d_z_buffer_create((uint16_t)width, (uint16_t)height, a);
+    sr_3d_z_buffer_t* depth = sr_3d_z_buffer_create((uint16_t)width, (uint16_t)height, a);
+    sr_3d_triangle_list_t* list = sr_3d_triangle_list_create(a, 3);
+
+    // A 9 by 7 sprite image, a third of its texels keyed out.
+    sr_backbuffer_t* image = sr_pixmap_create(9, 7, NULL, a, a);
+    for (int32_t y = 0; y < 7; ++y)
+    {
+        for (int32_t x = 0; x < 9; ++x)
+        {
+            ((sr_pixel_t*)sr_backbuffer_row(image, y))[x] = (x + 2 * y) % 3 == 0 ? image->transparent : sr_pack_pixel((uint8_t)(x * 28), (uint8_t)(y * 36), 90);
+        }
+    }
+    const sr_sprite_sheet_t sheet = { .image = image };
+    const sr_3d_sprite_t sprite = { .sheet = &sheet, .size = { SR_FLOAT_TO_FIXED(1.6f), SR_FLOAT_TO_FIXED(1.2f) } };
+    const sr_3d_sprite_instance_t sprites[2] = {
+        { &sprite, { SR_FLOAT_TO_FIXED(-0.4f), SR_FLOAT_TO_FIXED(0.2f), SR_FLOAT_TO_FIXED(0.6f) }, 0, 0 },
+        { &sprite, { SR_FLOAT_TO_FIXED(1.1f), SR_FLOAT_TO_FIXED(-0.5f), SR_FLOAT_TO_FIXED(-0.3f) }, 0, SR_SPRITE_FLIP_X },
+    };
+
+    // Drawn on both sides, and pulled in front by a depth offset.
+    sr_3d_material_t both = { .culling = SR_3D_CULL_NONE };
+    sr_3d_material_t pulled = { .depth_offset_factor = -SR_FIXED_1, .depth_offset_units = -SR_FIXED_1 };
+    sr_3d_mesh_instance_t meshes[4];
+    memset(meshes, 0, sizeof(meshes));
+    const sr_3d_mesh_t* sources[4] = { cube_mesh(), utah_teapot_mesh(), cube_mesh(), utah_teapot_mesh() };
+    const sr_3d_material_t* materials[4] = { NULL, NULL, &both, &pulled };
+    // Each mesh's place (x, y, z) and height.
+    const sr_fixed_t places[4][4] = {
+        { SR_FLOAT_TO_FIXED(-1.0f), SR_FLOAT_TO_FIXED(0.3f), 0, SR_FLOAT_TO_FIXED(1.2f) },
+        { SR_FLOAT_TO_FIXED(0.6f), SR_FLOAT_TO_FIXED(-0.2f), SR_FLOAT_TO_FIXED(-0.5f), SR_FLOAT_TO_FIXED(1.6f) },
+        { SR_FLOAT_TO_FIXED(0.2f), SR_FLOAT_TO_FIXED(0.9f), SR_FLOAT_TO_FIXED(0.8f), SR_FLOAT_TO_FIXED(0.9f) },
+        { SR_FLOAT_TO_FIXED(0.6f), SR_FLOAT_TO_FIXED(-0.2f), SR_FLOAT_TO_FIXED(-0.5f), SR_FLOAT_TO_FIXED(1.6f) },
+    };
+    for (int32_t i = 0; i < 4; ++i)
+    {
+        meshes[i].mesh = sources[i];
+        meshes[i].material = materials[i];
+        sr_3d_transform_identity(&meshes[i].model);
+        sr_3d_transform_translate(&meshes[i].model, places[i][0], places[i][1], places[i][2]);
+        sr_3d_transform_rotate_y(&meshes[i].model, SR_FLOAT_TO_FIXED(0.6f), SR_FLOAT_TO_FIXED(0.8f));
+        const sr_fixed_t scale = SR_FIXED_DIV(places[i][3], sources[i]->positions_extents[1]);
+        sr_3d_transform_scale(&meshes[i].model, scale, scale, scale);
+    }
+    sr_3d_light_t light;
+    memset(&light, 0, sizeof(light));
+    sr_3d_transform_identity(&light.transform);
+    light.color.r = light.color.g = light.color.b = SR_FIXED_1;
+
+    for (int32_t projection = 0; projection < 2; ++projection)
+    {
+        sr_3d_camera_t camera;
+        memset(&camera, 0, sizeof(camera));
+        camera.half_width = SR_INT32_TO_FIXED(width / 2);
+        camera.half_height = SR_INT32_TO_FIXED(height / 2);
+        if (projection == 0) { sr_3d_perspective_init(&camera.projection, SR_INT32_TO_FIXED(55), SR_FIXED_DIV(camera.half_width, camera.half_height), SR_FIXED_1 / 2, SR_INT32_TO_FIXED(40)); }
+        else { sr_3d_orthographic_init(&camera.projection, SR_FLOAT_TO_FIXED(5.0f), SR_FLOAT_TO_FIXED(3.75f), 0, SR_INT32_TO_FIXED(40)); }
+        const sr_fixed_t eye[3] = { SR_FLOAT_TO_FIXED(1.1f), SR_FLOAT_TO_FIXED(1.9f), SR_FLOAT_TO_FIXED(4.6f) };
+        const sr_fixed_t look[3] = { 0, 0, 0 };
+        const sr_fixed_t up[3] = { 0, SR_FIXED_1, 0 };
+        sr_3d_transform_look_at(&camera.transform, eye, look, up);
+
+        sr_3d_clear(pixmap, reference, SR_PIXEL_BLACK);
+        for (int32_t i = 0; i < 4; ++i)
+        {
+            sr_3d_draw_mesh(pixmap, reference, &camera, &light, meshes[i].mesh, NULL, &meshes[i].model, .material = meshes[i].material, .run = &sr_run_serial);
+        }
+        sr_3d_draw_sprites(pixmap, reference, &camera, sprites, 2, .run = &sr_run_serial);
+
+        for (int32_t way = 0; way < 2; ++way)
+        {
+            sr_3d_z_buffer_clear(depth);
+            if (way == 0)
+            {
+                for (int32_t i = 0; i < 4; ++i)
+                {
+                    sr_3d_draw_mesh(NULL, depth, &camera, NULL, meshes[i].mesh, NULL, &meshes[i].model, .material = meshes[i].material);
+                }
+                sr_3d_draw_sprites(NULL, depth, &camera, sprites, 2);
+            }
+            else
+            {
+                sr_3d_prepare_meshes(list, NULL, depth, &camera, NULL, meshes, 4, .run = &sr_run_serial);
+                sr_3d_prepare_sprites(list, NULL, depth, &camera, sprites, 2);
+                sr_3d_draw_triangle_list(list, NULL, .run = &sr_run_serial);
+            }
+            uint32_t cleared = 0;
+            if (!z_buffers_equal(reference, depth, &cleared) || cleared == 0)
+            {
+                fprintf(stderr, "depth alone, %s camera, %s: not the depth drawing with a backbuffer leaves (%u segments)\n", projection == 0 ? "perspective" : "orthographic", way == 0 ? "sr_3d_draw_mesh" : "a triangle list", (unsigned)cleared);
+                check.failed = true;
+            }
+        }
+    }
+    sr_backbuffer_destroy(image);
+    sr_3d_triangle_list_destroy(list);
+    sr_3d_z_buffer_destroy(depth);
+    sr_3d_z_buffer_destroy(reference);
+    sr_backbuffer_destroy(pixmap);
+}
+
 // Makes an object with each of its allocations failing in turn, until one is made with none
 // failing: it comes back NULL having freed what it took, or made, and destroying it frees the
 // rest. Create makes it from failing_allocator.
@@ -1897,6 +2029,7 @@ int main(int argc, char** argv)
     check_band_skipping(a);
     check_sprite_picking(a);
     check_hit_texcoords();
+    check_depth_only(a);
     sr_display_t* display = sr_display_create(536, 240, 0, a, NULL, &send, NULL, a);
 
     // The app's test images.
