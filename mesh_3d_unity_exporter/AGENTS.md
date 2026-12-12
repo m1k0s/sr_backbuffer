@@ -19,6 +19,8 @@ From... (`sync/`), so a change here reaches Unity only when synced: say so when 
   from every build: rename the export (`platform_tile.h`).
 - A material's texture is baked into triangle colours only when its name has
   `(Bake Vertex Colors)`; untagged, an untextured export draws white.
+- Textures are exported top row first, as the library's images are, and texcoords' v as
+  1 - v (`TopRowFirst`, `TopDownTexCoord`); Unity's own are bottom row first.
 - Assets > Export Asset Pack... writes the selected meshes, their clips, materials and textures
   into one pack (`lib/sr_assets`) and its ids header. Its values must be the ones a mesh's
   header gives the C compiler (`FixedOfText`, `TexCoordOfText`, `Pixel565`), and its records

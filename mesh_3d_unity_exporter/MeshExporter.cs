@@ -48,6 +48,7 @@ namespace Editor
 			public string Name;
 			public int Width;
 			public int Height;
+			// Top row first, as every image in the library: GetPixels32's rows reversed.
 			public Color32[] Pixels;
 		}
 
@@ -203,6 +204,14 @@ namespace Editor
 			return null;
 		}
 
+		// Pixels in Unity's order, bottom row first, in the library's: top row first.
+		internal static Color32[] TopRowFirst(Color32[] pixels, int width, int height)
+		{
+			var rows = new Color32[pixels.Length];
+			for (int y = 0; y < height; ++y) { System.Array.Copy(pixels, y * width, rows, (height - 1 - y) * width, width); }
+			return rows;
+		}
+
 		// The texture's pixels, or null for no texture. Throws if a texture can't be exported, as
 		// the mesh would otherwise draw without it and nothing in its header would say why.
 		private static SimpleTexture CreateSimpleTexture(Texture texture, Material material)
@@ -227,7 +236,7 @@ namespace Editor
 					Name = map.name.ToLower().Replace(" ", "_").Replace("-", "_"),
 					Width = map.width,
 					Height = map.height,
-					Pixels = map.GetPixels32()
+					Pixels = TopRowFirst(map.GetPixels32(), map.width, map.height)
 				};
 				TexturePool.Add(map, simpleTexture);
 			}
@@ -320,13 +329,16 @@ namespace Editor
 			return index;
 		}
 
-		// Point-samples the texel under uv (v = 0 is the bottom row, as in GetPixels32).
+		// Point-samples the texel under Unity's uv (v = 0 is the bottom row).
 		private static Color32 SampleTexel(SimpleTexture texture, Vector2 uv)
 		{
 			int x = Mathf.Clamp(Mathf.FloorToInt(uv.x * texture.Width), 0, texture.Width - 1);
 			int y = Mathf.Clamp(Mathf.FloorToInt(uv.y * texture.Height), 0, texture.Height - 1);
-			return texture.Pixels[y * texture.Width + x];
+			return texture.Pixels[(texture.Height - 1 - y) * texture.Width + x];
 		}
+
+		// Unity's uv as sr_3d takes it: textures are stored top row first, so v = 0 is the top row.
+		private static Vector2 TopDownTexCoord(Vector2 uv) => new (uv.x, 1.0f - uv.y);
 
 		// A mesh in the selection, and where its vertices are in each sampled frame.
 		private sealed class Source
@@ -602,7 +614,7 @@ namespace Editor
 						{
 							vertex = vertexLookup[local],
 							normal = normalLookup[local],
-							texCoord = bake ? bakedTexCoord : Intern(mesh.TexCoordPool, hasTexCoords ? texCoords[local] : Vector2.zero),
+							texCoord = bake ? bakedTexCoord : Intern(mesh.TexCoordPool, hasTexCoords ? TopDownTexCoord(texCoords[local]) : Vector2.zero),
 							color = bake ? bakedColor : Intern(mesh.ColorPool, hasColors ? colors[local] : white)
 						};
 					}

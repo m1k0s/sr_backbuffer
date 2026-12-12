@@ -333,6 +333,11 @@ to the pixels drawn is listed under Changed.
 
 - `font8x8_basic`'s row colours are exact in 565, so that it draws the same from an asset pack:
   XRGB8888 builds draw it a shade different; 565 builds are unchanged.
+- `MeshExporter.cs` stores textures top row first, as every image in the library is, and turns
+  each texture coordinate's v into 1 - v, so a mesh draws as before. `cube.h` and
+  `utah_teapot.h` are rewritten so: an image of the app's own on the cube or the teapot (the
+  test app's crate) now shows the right way up, and the cube's texels move by a pixel in places.
+
 - The Nuklear renderer 1's thick circles, rounded rects, rects and arcs are one outline call
   each with a thickness, rather than quads between two curves or nested rects: the same band,
   a few pixels different along the curves.
