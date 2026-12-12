@@ -325,6 +325,8 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- `font8x8_basic`'s row colours are exact in 565, so that it draws the same from an asset pack:
+  XRGB8888 builds draw it a shade different; 565 builds are unchanged.
 - The Nuklear renderer 1's thick circles, rounded rects, rects and arcs are one outline call
   each with a thickness, rather than quads between two curves or nested rects: the same band,
   a few pixels different along the curves.

@@ -40,8 +40,9 @@ NOTO_FONTS = [
 ]
 
 # font8x8_basic's colour for each of its 8 rows, top to bottom: none may be black, which as
-# 0 is the pixmap's chroma key.
-ROW_COLORS = [0xFFF4A0, 0xFFE070, 0xFFC840, 0xFFA830, 0xFF8828, 0xF06420, 0xD04418, 0xA83010]
+# 0 is the pixmap's chroma key. Each is exact in 565, so that the font draws the same from an
+# asset pack, whose pixmaps are 565, in an XRGB8888 build.
+ROW_COLORS = [0xFFF7A5, 0xFFE373, 0xFFCB42, 0xFFAA31, 0xFF8A29, 0xF76521, 0xD64518, 0xAD3010]
 
 
 def header_start(name, credit):
