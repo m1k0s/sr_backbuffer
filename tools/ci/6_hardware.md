@@ -25,7 +25,8 @@ with a branch, the board's env and extra build flags. The output is in the job's
 artifact (`board-<env>`), on the run's page.
 
 The boards on debian: `T-Display-S3-AMOLED-touch`, the one every timing in the notes was made
-on, and `T-Display-S3`; the AMOLED V1 and the Waveshare V1 are on the Mac, for running the app.
+on, `T-Display-S3`, `T-Display-S3-AMOLED-V1` and `Waveshare-S3-Touch-AMOLED-V2b` (a second
+Waveshare V2, whose env extends `Waveshare-S3-Touch-AMOLED` in `platformio_local.ini` alone).
 Any other env is refused before anything is flashed. Compare two runs of the same suite on the
 same board, as before: a board repeats to a fraction of a percent (the AMOLED V1's Nuklear
 demo: 1599.82 µs, then 1598.98), but two boards of one kind needn't agree (the touch's: 1554.10).
@@ -41,7 +42,7 @@ number in `platformio_local.ini` and opens the port without resetting it.
    ~/act_runner_hw/
      act_runner              0.6.1, copied out of the gitea/act_runner image
      config.yaml             from tools/ci/runner-esp32.yaml, HOME filled in
-     platformio_local.ini    the two boards' ports only (not committed)
+     platformio_local.ini    the ports of the boards plugged in (not committed)
      .runner                 its credentials
    ~/.config/systemd/user/act_runner_hw.service   from tools/ci/debian/
 ```
