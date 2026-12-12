@@ -19,11 +19,16 @@ From... (`sync/`), so a change here reaches Unity only when synced: say so when 
   from every build: rename the export (`platform_tile.h`).
 - A material's texture is baked into triangle colours only when its name has
   `(Bake Vertex Colors)`; untagged, an untextured export draws white.
-- Assets > Export Asset Pack... writes the selected meshes, their clips, materials and textures
-  into one pack (`lib/sr_assets`) and its ids header. Its values must be the ones a mesh's
-  header gives the C compiler (`FixedOfText`, `TexCoordOfText`, `Pixel565`), and its records
-  the `sr_assets_file_*_t` structs: `tools/assets/make_pack.py --compare PACK HEADER...` checks
-  an export against the headers of the same meshes.
+- Textures are exported top row first, as the library's images are, and texcoords' v as
+  1 - v (`TopRowFirst`, `TopDownTexCoord`); Unity's own are bottom row first. A sprite's rect
+  is converted the same way (`SingleSprite`).
+- Assets > Export Asset Pack... writes the selected meshes, their clips, materials and textures,
+  and the selected sprites, sprite textures and sprite atlases, into one pack (`lib/sr_assets`)
+  and its ids header. Its values must be the ones a mesh's header gives the C compiler
+  (`FixedOfText`, `TexCoordOfText`, `Pixel565`), and its records the `sr_assets_file_*_t`
+  structs: `tools/assets/make_pack.py --compare PACK HEADER...` checks an export against the
+  headers of the same meshes. Atlas export rests on Unity's editor packing (`AddAtlasSprites`):
+  test a change to it in Unity.
 - A change to the mesh data's layout is made here too, and applied by script to every generated
   file in `apps/*/meshes/` and `apps/*/make_pack_reference/` (headers kept only to check a
   pack against); tell the user, who re-exports. Those files carry hand edits, so
