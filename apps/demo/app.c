@@ -969,6 +969,7 @@ static void render(const state_t* state, uint32_t delta_ms)
     // test_aa_shapes(backbuffer, angle, ox, oy);
     // test_aa_polygons(backbuffer, sina, cosa, ox, oy);
     // test_aa_outlines(backbuffer, sina, cosa, ox, oy);
+    // test_thick_outlines(backbuffer, angle, ox, oy);
     // test_scissor_overhang(backbuffer, ox, oy);
     // test_text_overhang(backbuffer, ox, oy);
     // test_large_gradients(backbuffer, ox, oy);

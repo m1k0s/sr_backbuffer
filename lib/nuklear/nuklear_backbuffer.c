@@ -48,7 +48,7 @@ enum { nk_backbuffer_strokes_and_alpha = NK_BACKBUFFER_RENDERER >= 1 };
 enum { nk_backbuffer_blend = nk_backbuffer_strokes_and_alpha && NK_BACKBUFFER_BLEND };
 
 /* The flags for the shapes NK_BACKBUFFER_ANTIALIAS antialiases: circles, rounded rects and arcs,
- * filled or a pixel thick. */
+ * filled or outlined at any thickness. */
 enum { nk_backbuffer_curved_flags = SR_CLIP_CHECKED_NONE | (NK_BACKBUFFER_ANTIALIAS ? SR_DRAW_ANTIALIAS : 0) };
 
 /* A command's stroke thickness: 1 with renderer 0, which draws every outline 1 pixel wide. */
@@ -67,15 +67,16 @@ static inline bool nk_color_is_visible(const struct nk_color* c)
     return !nk_backbuffer_strokes_and_alpha || c->a != 0;
 }
 
-/* Strokes: sr_backbuffer's outlines are one pixel wide. A thicker stroke is built from
- * filled shapes at subpixel precision (sr_interpolate_polygon), which cover the pixel centres
- * within half the thickness of the outline's own pixel centres: straight segments are a quad
- * each (half a pixel longer at both ends, so that they cover their end pixels as a 1 pixel
- * line does), with a disc on each joint that turns too sharply for the segments' ends to
- * cover; circles, arcs and rounded corners are a band of quads between two concentric
- * curves. Neighbouring shapes share their vertices exactly, so the fill rule leaves no gaps
- * between them. Curves and bands are cut into as few pieces as keep them within a quarter of
- * a pixel of the true curve.
+/* Strokes: a thick rect, rounded rect, circle or arc is sr_backbuffer's outline call with a
+ * thickness, its shape grown by the part of the stroke outside it: one shape, which
+ * NK_BACKBUFFER_ANTIALIAS antialiases without seams. A thicker path (lines, polylines,
+ * polygons, triangles, curves and an arc's radii) is built from filled shapes at subpixel
+ * precision (sr_interpolate_polygon), which cover the pixel centres within half the thickness
+ * of the path's own pixel centres: a quad per segment (half a pixel longer at both ends, so
+ * that they cover their end pixels as a 1 pixel line does), with a disc on each joint that
+ * turns too sharply for the segments' ends to cover. Neighbouring shapes share their vertices
+ * exactly, so the fill rule leaves no gaps between them. Curves are cut into as few pieces as
+ * keep them within a quarter of a pixel of the true curve.
  * A stroke that is `thickness` pixels wide covers the 1 pixel outline, (thickness - 1) / 2
  * pixels outside it (for a path: above it, or to its left) and the rest inside. */
 
@@ -277,54 +278,6 @@ static void nk_backbuffer_stroke_path(sr_backbuffer_t* backbuffer, const nk_back
     }
 }
 
-/* Fills the band of a stroke along an elliptical arc through pixel centres: from `outside`
- * pixels outside the arc with radii rx and ry to `inside` pixels inside it, each including
- * the whole pixel. The centre and radii are fixed-point pixels, the angles degrees (0 is +x,
- * 90 is +y, i.e. down the screen), and the arc runs from a_min over a_sweep (> 0) degrees. */
-static void nk_backbuffer_stroke_band(sr_backbuffer_t* backbuffer, sr_fixed_t cx, sr_fixed_t cy, sr_fixed_t rx, sr_fixed_t ry, sr_fixed_t a_min, sr_fixed_t a_sweep, int32_t outside, int32_t inside, sr_pixel_t color)
-{
-    const sr_fixed_t outer_rx = rx + SR_INT32_TO_FIXED(outside) + SR_FIXED_HALF;
-    const sr_fixed_t outer_ry = ry + SR_INT32_TO_FIXED(outside) + SR_FIXED_HALF;
-    sr_fixed_t inner_rx = rx - SR_INT32_TO_FIXED(inside) - SR_FIXED_HALF;
-    sr_fixed_t inner_ry = ry - SR_INT32_TO_FIXED(inside) - SR_FIXED_HALF;
-    if (inner_rx < 0) { inner_rx = 0; }
-    if (inner_ry < 0) { inner_ry = 0; }
-
-    /* A chord across angle d of a circle of radius r strays r * d^2 / 8 inside it. Within a
-     * quarter of a pixel, d is at most sqrt(2 / r), so the sweep takes sweep * pi / 180 / d
-     * steps: sweep * pi / 180 * sqrt(r / 2), using the larger radius. */
-    const sr_fixed_t r = outer_rx > outer_ry ? outer_rx : outer_ry;
-    const sr_fixed_t q = r / 2;
-    const sr_fixed_t root = SR_FIXED_MUL(q, sr_maths_reciprocal_sqrt(q));
-    int32_t steps = nk_backbuffer_ceil(SR_FIXED_MUL(SR_FIXED_MUL(a_sweep, SR_FLOAT_TO_FIXED(3.14159265f / 180.0f)), root));
-    if (steps < 2) { steps = 2; }
-    if (steps > 180) { steps = 180; }
-
-    /* Each quad is { previous outer, outer, inner, previous inner }. */
-    sr_fixed_t quad[4][2] = { { 0, 0 }, { 0, 0 }, { 0, 0 }, { 0, 0 } };
-    for (int32_t i = 0; i <= steps; ++i)
-    {
-        /* a_sweep * i is at most 360 * 180 degrees, under 2^28 in fixed point. */
-        sr_fixed_t a = (a_min + a_sweep * i / steps) % SR_FIXED_360;
-        if (a < 0) { a += SR_FIXED_360; }
-        sr_fixed_t sina;
-        sr_fixed_t cosa;
-        sr_maths_trig(a, &sina, &cosa);
-        quad[1][0] = cx + SR_FIXED_MUL(outer_rx, cosa);
-        quad[1][1] = cy + SR_FIXED_MUL(outer_ry, sina);
-        quad[2][0] = cx + SR_FIXED_MUL(inner_rx, cosa);
-        quad[2][1] = cy + SR_FIXED_MUL(inner_ry, sina);
-        if (i > 0)
-        {
-            nk_backbuffer_fill(backbuffer, quad, 4, color);
-        }
-        quad[0][0] = quad[1][0];
-        quad[0][1] = quad[1][1];
-        quad[3][0] = quad[2][0];
-        quad[3][1] = quad[2][1];
-    }
-}
-
 static void nk_backbuffer_stroke_rect(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t w, int32_t h, int32_t rounding, int32_t thickness, sr_pixel_t color)
 {
     if (thickness <= 1)
@@ -342,40 +295,20 @@ static void nk_backbuffer_stroke_rect(sr_backbuffer_t* backbuffer, int32_t x, in
 
     if (w <= 0 || h <= 0) { return; }
 
+    /* The outline grown by the part of the stroke outside it, its corners' centres kept. */
     const int32_t outside = (thickness - 1) / 2;
-    const int32_t inside = thickness - 1 - outside;
-
+    const int16_t gx = (int16_t)(x - outside);
+    const int16_t gy = (int16_t)(y - outside);
+    const int16_t gw = (int16_t)(w + 2 * outside);
+    const int16_t gh = (int16_t)(h + 2 * outside);
     if (rounding == 0)
     {
-        /* Rects one inside the other. */
-        for (int32_t d = -outside; d <= inside; ++d)
-        {
-            if (w - 2 * d <= 0 || h - 2 * d <= 0) { break; }
-            sr_draw_rect(backbuffer, SR_CLIP_CHECKED_NONE, (int16_t)(x + d), (int16_t)(y + d), (int16_t)(w - 2 * d), (int16_t)(h - 2 * d), color);
-        }
-        return;
+        sr_draw_rect(backbuffer, SR_CLIP_CHECKED_NONE, gx, gy, gw, gh, color, .thickness = (int16_t)thickness);
     }
-
-    if (rounding > (w - 1) / 2) { rounding = (w - 1) / 2; }
-    if (rounding > (h - 1) / 2) { rounding = (h - 1) / 2; }
-
-    /* The four straight sides, between the corners... */
-    const int32_t x_left = x + rounding;
-    const int32_t y_top = y + rounding;
-    const int32_t x_right = x + w - 1 - rounding;
-    const int32_t y_bottom = y + h - 1 - rounding;
-    sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, (int16_t)x_left, (int16_t)(y - outside), (int16_t)(x_right - x_left + 1), (int16_t)thickness, color);
-    sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, (int16_t)x_left, (int16_t)(y + h - 1 - inside), (int16_t)(x_right - x_left + 1), (int16_t)thickness, color);
-    sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, (int16_t)(x - outside), (int16_t)y_top, (int16_t)thickness, (int16_t)(y_bottom - y_top + 1), color);
-    sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, (int16_t)(x + w - 1 - inside), (int16_t)y_top, (int16_t)thickness, (int16_t)(y_bottom - y_top + 1), color);
-
-    /* ...and a quarter circle per corner, clockwise from the top-left. */
-    const sr_fixed_t r = SR_INT32_TO_FIXED(rounding);
-    const sr_fixed_t quarter = SR_INT32_TO_FIXED(90);
-    nk_backbuffer_stroke_band(backbuffer, SR_INT32_TO_FIXED(x_left), SR_INT32_TO_FIXED(y_top), r, r, quarter * 2, quarter, outside, inside, color);
-    nk_backbuffer_stroke_band(backbuffer, SR_INT32_TO_FIXED(x_right), SR_INT32_TO_FIXED(y_top), r, r, quarter * 3, quarter, outside, inside, color);
-    nk_backbuffer_stroke_band(backbuffer, SR_INT32_TO_FIXED(x_right), SR_INT32_TO_FIXED(y_bottom), r, r, 0, quarter, outside, inside, color);
-    nk_backbuffer_stroke_band(backbuffer, SR_INT32_TO_FIXED(x_left), SR_INT32_TO_FIXED(y_bottom), r, r, quarter, quarter, outside, inside, color);
+    else
+    {
+        sr_draw_rect_rounded(backbuffer, nk_backbuffer_curved_flags, gx, gy, gw, gh, (int16_t)(rounding + outside), color, .thickness = (int16_t)thickness);
+    }
 }
 
 NK_API void nk_backbuffer_render(struct nk_context* context, sr_backbuffer_t* backbuffer)
@@ -469,11 +402,10 @@ NK_API void nk_backbuffer_render(struct nk_context* context, sr_backbuffer_t* ba
             }
             else if (c->w > 0 && c->h > 0)
             {
-                /* A band around the ellipse through the middle of the rect's edge pixels. */
-                const int32_t outside = (nk_backbuffer_thickness(c->line_thickness) - 1) / 2;
-                const sr_fixed_t rx = SR_INT32_TO_FIXED(c->w - 1) / 2;
-                const sr_fixed_t ry = SR_INT32_TO_FIXED(c->h - 1) / 2;
-                nk_backbuffer_stroke_band(backbuffer, SR_INT32_TO_FIXED(c->x) + rx, SR_INT32_TO_FIXED(c->y) + ry, rx, ry, 0, SR_FIXED_360, outside, nk_backbuffer_thickness(c->line_thickness) - 1 - outside, nk_color_to_pixel(&c->color));
+                /* The ellipse grown by the part of the stroke outside it. */
+                const int32_t thickness = nk_backbuffer_thickness(c->line_thickness);
+                const int32_t outside = (thickness - 1) / 2;
+                sr_draw_circle(backbuffer, nk_backbuffer_curved_flags, (int16_t)(c->x - outside), (int16_t)(c->y - outside), (int16_t)(c->w + 2 * outside), (int16_t)(c->h + 2 * outside), nk_color_to_pixel(&c->color), .thickness = (int16_t)thickness);
             }
             break; }
         case NK_COMMAND_CIRCLE_FILLED: {
@@ -548,14 +480,15 @@ NK_API void nk_backbuffer_render(struct nk_context* context, sr_backbuffer_t* ba
             }
             else if (a->r > 0)
             {
-                /* The same sector outline: the arc as a band, and the two radii as a path
-                 * from one end of the arc through the centre to the other. */
+                /* The same sector outline: the arc grown by the part of the stroke outside it,
+                 * and the two radii as a path from one end of the arc through the centre to the
+                 * other. */
                 const sr_pixel_t color = nk_color_to_pixel(&a->color);
-                const int32_t outside = (nk_backbuffer_thickness(a->line_thickness) - 1) / 2;
+                const int32_t thickness = nk_backbuffer_thickness(a->line_thickness);
+                const int32_t outside = (thickness - 1) / 2;
                 sr_fixed_t a_sweep = (a_max - a_min) % SR_FIXED_360;
                 if (a_sweep <= 0) { a_sweep += SR_FIXED_360; }
-                const sr_fixed_t r = SR_INT32_TO_FIXED(a->r);
-                nk_backbuffer_stroke_band(backbuffer, SR_INT32_TO_FIXED(a->cx), SR_INT32_TO_FIXED(a->cy), r, r, a_min, a_sweep, outside, nk_backbuffer_thickness(a->line_thickness) - 1 - outside, color);
+                sr_draw_arc(backbuffer, nk_backbuffer_curved_flags, a->cx, a->cy, (int16_t)(a->r + outside), a_min, a_max, color, .thickness = (int16_t)thickness);
 
                 sr_fixed_t coords[6];
                 sr_fixed_t sina;

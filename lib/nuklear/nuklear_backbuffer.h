@@ -50,11 +50,12 @@
 #endif
 
 /**
- *  1 to antialias the edges of filled circles, rounded rects and arcs, and of their outlines a
- *  pixel thick, with either renderer. 0 by default: an antialiased shape costs about 2 to 3
- *  times as much as an aliased one on the ESP32, all of it in its edge. Thicker outlines are
- *  drawn aliased. Antialiased edges lie on the pixels' outer edges, so a shape can look up to
- *  half a pixel larger. Needs the library built with SR_ANTIALIAS.
+ *  1 to antialias the edges of circles, rounded rects and arcs, filled or outlined at any
+ *  thickness, with either renderer. 0 by default: an antialiased shape costs about 2 to 3 times
+ *  as much as an aliased one on the ESP32, all of it in its edge. Lines, polygons, triangles and
+ *  curves, and a thick arc's radii, are drawn aliased. Antialiased edges lie on the pixels' outer
+ *  edges, so a shape can look up to half a pixel larger. Needs the library built with
+ *  SR_ANTIALIAS.
  */
 #ifndef NK_BACKBUFFER_ANTIALIAS
 #define NK_BACKBUFFER_ANTIALIAS 0

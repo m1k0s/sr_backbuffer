@@ -11,9 +11,9 @@
  *  - **Backbuffers:** pixmaps (one sr_pixel_t per pixel) and 1-bit bitmaps, in memory the
  *    library allocates or the caller's own. Each has a scissor rect that clips what is drawn.
  *  - **2D drawing:** pixels, lines and antialiased lines, rects (outlined, filled, rounded or
- *    with a gradient), circles and ellipses, arcs and sectors, triangles, polygons, polylines,
- *    Bezier curves, scaled images, sprites (frames of a sheet laid out as a grid, flipped or
- *    scaled) and text in bitmap fonts.
+ *    with a gradient), circles and ellipses, arcs and sectors, their outlines at any thickness,
+ *    triangles, polygons, polylines, Bezier curves, scaled images, sprites (frames of a sheet
+ *    laid out as a grid, flipped or scaled) and text in bitmap fonts.
  *  - **Interpolation:** triangles and polygons whose vertices carry attributes, drawn a span
  *    at a time by a scanline function. The library's do gradients; the caller's can do
  *    anything else (sr_3d.h's texturing and depth testing are built on it).
@@ -1472,8 +1472,21 @@ void sr_draw_line_horizontal(sr_backbuffer_t* backbuffer, uint16_t flags, int16_
 void sr_draw_line_vertical(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x0, int16_t y0, int16_t y1, sr_pixel_t color);
 
 /**
- *  Draws a rect's outline, one pixel wide, on the rect's outermost pixels. A rect with a width
- *  or height of 0 or less draws nothing.
+ *  The last argument of the outline calls, sr_draw_rect(), sr_draw_circle(),
+ *  sr_draw_rect_rounded() and sr_draw_arc(), and the optional ones after it, given by name. Those
+ *  left out are zero, which means their defaults.
+ */
+typedef struct
+{
+    sr_pixel_t color;               ///< The colour: the outline calls' last positional argument.
+    int16_t thickness;              ///< The outline's width in pixels, in from the shape's edge.
+                                    ///< 1 or less, 0 by default, is one pixel.
+} sr_draw_outline_args_t;
+
+/**
+ *  Draws a rect's outline on the rect's outermost pixels, args.thickness pixels wide: a
+ *  thickness of half the rect's shorter side or more fills it. A rect with a width or height of
+ *  0 or less draws nothing.
  *  @param backbuffer   the backbuffer.
  *  @param flags        the clip mask (SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect())
  *                      with any draw flags (SR_DRAW_ANTIALIAS).
@@ -1481,9 +1494,21 @@ void sr_draw_line_vertical(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t 
  *  @param y            the rect's top row.
  *  @param w            the rect's width.
  *  @param h            the rect's height.
- *  @param color        the colour.
+ *  @param args         the colour and the optional arguments (sr_draw_outline_args_t).
  */
-void sr_draw_rect(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x, int16_t y, int16_t w, int16_t h, sr_pixel_t color);
+void sr_draw_rect_with_args(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x, int16_t y, int16_t w, int16_t h, sr_draw_outline_args_t args);
+
+/**
+ *  Draws a rect's outline: sr_draw_rect_with_args() with the colour last, then any optional
+ *  arguments by name (sr_draw_outline_args_t). In C++, which needs C++20, they go in the order
+ *  they are declared.
+ *  @code
+ *  sr_draw_rect(backbuffer, SR_CLIP_CHECKED_NONE, x, y, w, h, color);
+ *  sr_draw_rect(backbuffer, SR_CLIP_CHECKED_NONE, x, y, w, h, color, .thickness = 3);
+ *  @endcode
+ */
+#define sr_draw_rect(backbuffer, flags, x, y, w, h, ...) \
+    sr_draw_rect_with_args(backbuffer, flags, x, y, w, h, SR_ARGS(sr_draw_outline_args_t){ .color = __VA_ARGS__ })
 
 /**
  *  Fills a rect with a colour: columns x to x + w - 1 and rows y to y + h - 1. A rect with a
@@ -1518,9 +1543,21 @@ void sr_fill_rect(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x, int16_
 void sr_fill_rect_multi_color(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x, int16_t y, int16_t w, int16_t h, sr_pixel_argb_t tl, sr_pixel_argb_t tr, sr_pixel_argb_t bl, sr_pixel_argb_t br);
 
 /**
- *  Draws the outline of the circle or ellipse that fits a rect, one pixel wide. A rect 2 pixels
- *  or less across is filled instead. With SR_DRAW_ANTIALIAS the outline is the band a pixel wide
- *  inside the edge sr_fill_circle() blends, blended at both its sides.
+ *  Draws the outline of the circle or ellipse that fits a rect, args.thickness pixels wide. One
+ *  pixel wide, a rect 2 pixels or less across is filled instead. With SR_DRAW_ANTIALIAS the
+ *  outline is the band inside the edge sr_fill_circle() blends, out to the ellipse that thickness
+ *  in from each side of the rect, blended at both its sides. A thicker outline without it is the
+ *  pixels whose centres are in that band. A thickness of half the rect's shorter side or more
+ *  fills the ellipse.
+ *  @code
+ *    11 x 7, thickness 2, aliased:   ...#####...
+ *                                    .#########.
+ *                                    ###.....###
+ *                                    ##.......##
+ *                                    ###.....###
+ *                                    .#########.
+ *                                    ...#####...
+ *  @endcode
  *  @param backbuffer   the backbuffer.
  *  @param flags        the clip mask (SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect())
  *                      with any draw flags (SR_DRAW_ANTIALIAS).
@@ -1528,9 +1565,21 @@ void sr_fill_rect_multi_color(sr_backbuffer_t* backbuffer, uint16_t flags, int16
  *  @param y            the rect's top row.
  *  @param w            the rect's width.
  *  @param h            the rect's height.
- *  @param color        the colour.
+ *  @param args         the colour and the optional arguments (sr_draw_outline_args_t).
  */
-void sr_draw_circle(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x, int16_t y, int16_t w, int16_t h, sr_pixel_t color);
+void sr_draw_circle_with_args(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x, int16_t y, int16_t w, int16_t h, sr_draw_outline_args_t args);
+
+/**
+ *  Draws the outline of a circle or ellipse: sr_draw_circle_with_args() with the colour last,
+ *  then any optional arguments by name (sr_draw_outline_args_t). In C++, which needs C++20, they
+ *  go in the order they are declared.
+ *  @code
+ *  sr_draw_circle(backbuffer, SR_CLIP_CHECKED_NONE, x, y, w, h, color);
+ *  sr_draw_circle(backbuffer, SR_CLIP_CHECKED_NONE, x, y, w, h, color, .thickness = 3);
+ *  @endcode
+ */
+#define sr_draw_circle(backbuffer, flags, x, y, w, h, ...) \
+    sr_draw_circle_with_args(backbuffer, flags, x, y, w, h, SR_ARGS(sr_draw_outline_args_t){ .color = __VA_ARGS__ })
 
 /**
  *  Fills the circle or ellipse that fits a rect. With SR_DRAW_ANTIALIAS its edge touches the
@@ -1548,9 +1597,13 @@ void sr_draw_circle(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x, int1
 void sr_fill_circle(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x, int16_t y, int16_t w, int16_t h, sr_pixel_t color);
 
 /**
- *  Draws a rect's outline with rounded corners, one pixel wide. The radius is limited to half the
- *  rect's shorter side and a radius of 0 or less draws square corners. With SR_DRAW_ANTIALIAS
- *  the corners are the band a pixel wide inside the edge sr_fill_rect_rounded() blends.
+ *  Draws a rect's outline with rounded corners, args.thickness pixels wide, in from the rect's
+ *  outermost pixels. The radius is limited to half the rect's shorter side and a radius of 0 or
+ *  less draws sr_draw_rect()'s square corners. The inside edge's corners have the same centres
+ *  as the outside's, so they are square where the thickness reaches the radius. With
+ *  SR_DRAW_ANTIALIAS the corners are the band inside the edge sr_fill_rect_rounded() blends,
+ *  blended at both its sides. A thicker outline without it is the pixels whose centres are in
+ *  that band. A thickness of half the rect's shorter side or more fills it.
  *  @param backbuffer   the backbuffer.
  *  @param flags        the clip mask (SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect())
  *                      with any draw flags (SR_DRAW_ANTIALIAS).
@@ -1558,10 +1611,22 @@ void sr_fill_circle(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x, int1
  *  @param y            the rect's top row.
  *  @param w            the rect's width.
  *  @param h            the rect's height.
- *  @param radius       the corners' radius.
- *  @param color        the colour.
+ *  @param radius       the corners' radius, at the outside edge.
+ *  @param args         the colour and the optional arguments (sr_draw_outline_args_t).
  */
-void sr_draw_rect_rounded(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x, int16_t y, int16_t w, int16_t h, int16_t radius, sr_pixel_t color);
+void sr_draw_rect_rounded_with_args(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x, int16_t y, int16_t w, int16_t h, int16_t radius, sr_draw_outline_args_t args);
+
+/**
+ *  Draws a rect's outline with rounded corners: sr_draw_rect_rounded_with_args() with the colour
+ *  last, then any optional arguments by name (sr_draw_outline_args_t). In C++, which needs C++20,
+ *  they go in the order they are declared.
+ *  @code
+ *  sr_draw_rect_rounded(backbuffer, SR_CLIP_CHECKED_NONE, x, y, w, h, 8, color);
+ *  sr_draw_rect_rounded(backbuffer, SR_CLIP_CHECKED_NONE, x, y, w, h, 8, color, .thickness = 3);
+ *  @endcode
+ */
+#define sr_draw_rect_rounded(backbuffer, flags, x, y, w, h, radius, ...) \
+    sr_draw_rect_rounded_with_args(backbuffer, flags, x, y, w, h, radius, SR_ARGS(sr_draw_outline_args_t){ .color = __VA_ARGS__ })
 
 /**
  *  Fills a rect with rounded corners. The radius is limited to half the rect's shorter side and
@@ -1581,12 +1646,15 @@ void sr_fill_rect_rounded(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x
 
 /**
  *  Draws an arc of a circle: the part of sr_draw_circle()'s outline, for the circle
- *  2 * radius + 1 pixels across, that lies between the angles. Angles are in degrees, 0 pointing
- *  right and rising clockwise on the screen, as y points down. The arc runs clockwise from a_min
- *  to a_max, taken modulo 360, so it can cross 0; equal angles draw the whole circle. Without
- *  SR_DRAW_ANTIALIAS its pixels are those of the outline that sr_fill_arc() fills, so arcs that
- *  share an angle draw each pixel once; with it, the arc is blended at its sides and cut square
- *  at its ends. A radius over 16383 is drawn as a polyline.
+ *  2 * radius + 1 pixels across and args.thickness pixels wide, that lies between the angles.
+ *  Angles are in degrees, 0 pointing right and rising clockwise on the screen, as y points down.
+ *  The arc runs clockwise from a_min to a_max, taken modulo 360, so it can cross 0; equal angles
+ *  draw the whole circle. Its ends are cut along the lines from the centre pixel's centre to the
+ *  angles, as sr_fill_arc()'s sides are. One pixel wide and without SR_DRAW_ANTIALIAS, its pixels
+ *  are those of the outline that sr_fill_arc() fills, so arcs that share an angle draw each pixel
+ *  once; with it, the arc is blended at its sides and ends. A thicker arc without it is the
+ *  pixels whose centres are in the band SR_DRAW_ANTIALIAS blends. A radius over 16383 is drawn as
+ *  a polyline, one pixel wide.
  *  @code
  *            270
  *             |
@@ -1603,9 +1671,21 @@ void sr_fill_rect_rounded(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x
  *                      plus and minus radius, must fit in int16_t.
  *  @param a_min        the start angle in degrees.
  *  @param a_max        the end angle in degrees.
- *  @param color        the colour.
+ *  @param args         the colour and the optional arguments (sr_draw_outline_args_t).
  */
-void sr_draw_arc(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t cx, int16_t cy, int16_t radius, sr_fixed_t a_min, sr_fixed_t a_max, sr_pixel_t color);
+void sr_draw_arc_with_args(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t cx, int16_t cy, int16_t radius, sr_fixed_t a_min, sr_fixed_t a_max, sr_draw_outline_args_t args);
+
+/**
+ *  Draws an arc of a circle: sr_draw_arc_with_args() with the colour last, then any optional
+ *  arguments by name (sr_draw_outline_args_t). In C++, which needs C++20, they go in the order
+ *  they are declared.
+ *  @code
+ *  sr_draw_arc(backbuffer, SR_CLIP_CHECKED_NONE, cx, cy, 40, SR_INT32_TO_FIXED(0), SR_INT32_TO_FIXED(90), color);
+ *  sr_draw_arc(backbuffer, SR_CLIP_CHECKED_NONE, cx, cy, 40, SR_INT32_TO_FIXED(0), SR_INT32_TO_FIXED(90), color, .thickness = 3);
+ *  @endcode
+ */
+#define sr_draw_arc(backbuffer, flags, cx, cy, radius, a_min, a_max, ...) \
+    sr_draw_arc_with_args(backbuffer, flags, cx, cy, radius, a_min, a_max, SR_ARGS(sr_draw_outline_args_t){ .color = __VA_ARGS__ })
 
 /**
  *  Draws the outline of a sector of a circle: the arc sr_draw_arc() draws, plus lines from the
@@ -3530,7 +3610,8 @@ typedef struct
 #define SR_RECORD_HEADER_SIZE SR_RECORD_ALIGN(sizeof(sr_record_t))
 
 // The arguments of the calls that take a few coordinates and a colour: pixels, lines, rects,
-// circles, rounded rects (radius last), triangles and curves, in the order they're given.
+// circles, rounded rects (radius after the rect), triangles and curves, in the order they're
+// given; then the outlines' thickness.
 typedef struct
 {
     int16_t v[8];
@@ -3547,6 +3628,7 @@ typedef struct
 {
     sr_fixed_t a_min, a_max;
     int16_t cx, cy, radius;
+    int16_t thickness;  // sr_draw_arc's; 0 for the others
     sr_pixel_t color;
 } sr_record_arc_t;
 
@@ -3807,13 +3889,13 @@ static SR_ALWAYS_INLINE void sr_record_shape(sr_backbuffer_t* backbuffer, sr_rec
     shape->color = color;
 }
 
-// Records a call that takes a rect (and a radius, for the rounded ones) and a colour. Out of
-// line, so that the six draw functions calling it keep their size: inlined into them, their
-// replay in scene test_shapes took 3% longer on the ESP32.
-static SR_NOINLINE void sr_record_rect(sr_backbuffer_t* backbuffer, sr_record_type_t type, uint16_t checked, int16_t x, int16_t y, int16_t w, int16_t h, int16_t radius, sr_pixel_t color)
+// Records a call that takes a rect (and a radius, for the rounded ones, and a thickness, for the
+// outlines) and a colour. Out of line, so that the six draw functions calling it keep their
+// size: inlined into them, their replay in scene test_shapes took 3% longer on the ESP32.
+static SR_NOINLINE void sr_record_rect(sr_backbuffer_t* backbuffer, sr_record_type_t type, uint16_t checked, int16_t x, int16_t y, int16_t w, int16_t h, int16_t radius, int16_t thickness, sr_pixel_t color)
 {
-    const int16_t v[5] = { x, y, w, h, radius };
-    sr_record_shape(backbuffer, type, checked, x, y, (int32_t)x + w - 1, (int32_t)y + h - 1, color, 5, v);
+    const int16_t v[6] = { x, y, w, h, radius, thickness };
+    sr_record_shape(backbuffer, type, checked, x, y, (int32_t)x + w - 1, (int32_t)y + h - 1, color, 6, v);
 }
 
 // Records a call that takes count coordinates (x, y pairs) and a colour.
@@ -3855,7 +3937,7 @@ static void sr_record_multi_color(sr_backbuffer_t* backbuffer, uint16_t checked,
     rect->br = br;
 }
 
-static void sr_record_arc(sr_backbuffer_t* backbuffer, sr_record_type_t type, uint16_t checked, int16_t cx, int16_t cy, int16_t radius, sr_fixed_t a_min, sr_fixed_t a_max, sr_pixel_t color)
+static void sr_record_arc(sr_backbuffer_t* backbuffer, sr_record_type_t type, uint16_t checked, int16_t cx, int16_t cy, int16_t radius, sr_fixed_t a_min, sr_fixed_t a_max, int16_t thickness, sr_pixel_t color)
 {
     const int32_t r = (radius < 0 ? -(int32_t)radius : radius) + 1;
     sr_record_arc_t* arc = (sr_record_arc_t*)sr_record_call(backbuffer, type, checked, cx - r, cy - r, cx + r, cy + r, sizeof(sr_record_arc_t));
@@ -3865,6 +3947,7 @@ static void sr_record_arc(sr_backbuffer_t* backbuffer, sr_record_type_t type, ui
     arc->cx = cx;
     arc->cy = cy;
     arc->radius = radius;
+    arc->thickness = thickness;
     arc->color = color;
 }
 
@@ -5129,18 +5212,38 @@ static void sr_draw_aa_line_clip(sr_backbuffer_t* backbuffer, uint16_t flags, in
 }
 #endif
 
-void sr_draw_rect(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x, int16_t y, int16_t w, int16_t h, sr_pixel_t color)
+void sr_draw_rect_with_args(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x, int16_t y, int16_t w, int16_t h, sr_draw_outline_args_t args)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+    const sr_pixel_t color = args.color;
 
     sr_backbuffer_drawing(backbuffer);
     if (sr_backbuffer_is_recording(backbuffer))
     {
-        sr_record_rect(backbuffer, sr_record_type_rect, flags, x, y, w, h, 0, color);
+        sr_record_rect(backbuffer, sr_record_type_rect, flags, x, y, w, h, 0, args.thickness, color);
         return;
     }
 
     if (w <= 0 || h <= 0) { return; }
+
+    const int32_t thickness = args.thickness;
+    if (thickness > 1)
+    {
+        if (2 * thickness >= w || 2 * thickness >= h)
+        {
+            sr_fill_rect(backbuffer, flags, x, y, w, h, color);
+            return;
+        }
+        // The top and bottom rows across the rect, and the sides between them. Each is inside the
+        // rect, so the clip mask holds for it.
+        const int16_t t = (int16_t)thickness;
+        const int16_t side_h = (int16_t)(h - 2 * thickness);
+        sr_fill_rect(backbuffer, flags, x, y, w, t, color);
+        sr_fill_rect(backbuffer, flags, x, (int16_t)(y + h - thickness), w, t, color);
+        sr_fill_rect(backbuffer, flags, x, (int16_t)(y + thickness), t, side_h, color);
+        sr_fill_rect(backbuffer, flags, (int16_t)(x + w - thickness), (int16_t)(y + thickness), t, side_h, color);
+        return;
+    }
 
     int32_t x0 = x;
     int32_t y0 = y;
@@ -5183,7 +5286,7 @@ void sr_fill_rect(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x, int16_
     sr_backbuffer_drawing(backbuffer);
     if (sr_backbuffer_is_recording(backbuffer))
     {
-        sr_record_rect(backbuffer, sr_record_type_fill_rect, flags, x, y, w, h, 0, color);
+        sr_record_rect(backbuffer, sr_record_type_fill_rect, flags, x, y, w, h, 0, 0, color);
         return;
     }
 
@@ -5500,7 +5603,7 @@ static void sr_aa_span(const sr_aa_target_t* target, int32_t y, int32_t x0, int3
 // for sr_aa_rounded_corners, whose arguments these are: k_first is the first column with any
 // coverage on the row before (corner_columns before the first row), and the result is the same
 // for the row after. With tips set, the coverage is bounded at an ellipse's tips (sr_aa_tip).
-static SR_ALWAYS_INLINE int32_t sr_aa_corner_rows(const sr_aa_target_t* target, int32_t x, int32_t y, int32_t w, int32_t h, const sr_aa_corner_t* outer, const sr_aa_corner_t* inner, bool ring, bool inner_round, bool clip_x, const sr_aa_wedge_t* wedge, int32_t j_first, int32_t j_end, int32_t k_first, bool tips)
+static SR_ALWAYS_INLINE int32_t sr_aa_corner_rows(const sr_aa_target_t* target, int32_t x, int32_t y, int32_t w, int32_t h, const sr_aa_corner_t* outer, const sr_aa_corner_t* inner, int32_t inset, bool inner_round, bool clip_x, const sr_aa_wedge_t* wedge, int32_t j_first, int32_t j_end, int32_t k_first, bool tips)
 {
     const int32_t rx = outer->rx;
     const int32_t ry = outer->ry;
@@ -5517,7 +5620,7 @@ static SR_ALWAYS_INLINE int32_t sr_aa_corner_rows(const sr_aa_target_t* target, 
         sr_aa_edge_t edge;
         sr_aa_edge_t inner_edge = { 0, 0, 0 };
         sr_aa_corner_row(outer, y_corner, &edge);
-        if (inner_round && j >= 1) { sr_aa_corner_row(inner, y_corner, &inner_edge); }
+        if (inner_round && j >= inset) { sr_aa_corner_row(inner, y_corner, &inner_edge); }
 
         // The first column with any coverage: never further in than the row above's.
         while (k_first > 0 && sr_aa_coverage(edge, rx + 1 - 2 * k_first) > 0) { --k_first; }
@@ -5538,7 +5641,7 @@ static SR_ALWAYS_INLINE int32_t sr_aa_corner_rows(const sr_aa_target_t* target, 
         if (tip_columns)
         {
             tip_column = sr_aa_tip(rx, ry, y_corner, SR_COVERAGE_FULL);
-            if (inner_round && j >= 1) { inner_tip_column = sr_aa_tip(rx - 2, ry - 2, y_corner, SR_COVERAGE_FULL); }
+            if (inner_round && j >= inset) { inner_tip_column = sr_aa_tip(inner->rx, inner->ry, y_corner, SR_COVERAGE_FULL); }
         }
 
         int32_t k = k_first;
@@ -5552,18 +5655,18 @@ static SR_ALWAYS_INLINE int32_t sr_aa_corner_rows(const sr_aa_target_t* target, 
                 if (tip_row) { c = sr_aa_tip(ry, rx, x_corner, c); }
                 if (x_corner == 0 && tip_column < c) { c = tip_column; }
             }
-            if (!ring)
+            if (inset == 0)
             {
                 // Covered from here to the other side.
                 if (c == SR_COVERAGE_FULL) { break; }
             }
-            else if (j >= 1 && k >= 1)
+            else if (j >= inset && k >= inset)
             {
                 // Inside the ring's inside from here on.
                 int32_t c_inner = inner_round ? sr_aa_coverage(inner_edge, x_corner) : SR_COVERAGE_FULL;
                 if (tips && inner_round)
                 {
-                    if (tip_row) { c_inner = sr_aa_tip(ry - 2, rx - 2, x_corner, c_inner); }
+                    if (tip_row) { c_inner = sr_aa_tip(inner->ry, inner->rx, x_corner, c_inner); }
                     if (x_corner == 0 && inner_tip_column < c_inner) { c_inner = inner_tip_column; }
                 }
                 if (c_inner == SR_COVERAGE_FULL) { inside_covered = true; break; }
@@ -5583,32 +5686,40 @@ static SR_ALWAYS_INLINE int32_t sr_aa_corner_rows(const sr_aa_target_t* target, 
             }
         }
 
-        // Between the corners: covered, but for a ring only on its top and bottom rows.
-        if (!ring || (!inside_covered && j == 0))
+        // Between the corners: covered, but for a ring only on its top and bottom inset rows.
+        if (inset == 0 || (!inside_covered && j < inset))
         {
             if (top_row != NULL) { sr_aa_span(target, top, x + k, right - k); }
             if (bottom_row != NULL) { sr_aa_span(target, row_bottom, x + k, right - k); }
+        }
+        else if (!inside_covered && k < inset)
+        {
+            // A ring thicker than its corners' radius: its straight sides reach past them.
+            const int32_t last = inset - 1;
+            if (top_row != NULL) { sr_aa_span(target, top, x + k, x + last); sr_aa_span(target, top, right - last, right - k); }
+            if (bottom_row != NULL) { sr_aa_span(target, row_bottom, x + k, x + last); sr_aa_span(target, row_bottom, right - last, right - k); }
         }
     }
     return k_first;
 }
 
 // sr_aa_corner_rows bounded at the tips, out of line: the rows that reach a tip are few.
-static SR_NOINLINE int32_t sr_aa_corner_tip_rows(const sr_aa_target_t* target, int32_t x, int32_t y, int32_t w, int32_t h, const sr_aa_corner_t* outer, const sr_aa_corner_t* inner, bool ring, bool inner_round, bool clip_x, const sr_aa_wedge_t* wedge, int32_t j_first, int32_t j_end, int32_t k_first)
+static SR_NOINLINE int32_t sr_aa_corner_tip_rows(const sr_aa_target_t* target, int32_t x, int32_t y, int32_t w, int32_t h, const sr_aa_corner_t* outer, const sr_aa_corner_t* inner, int32_t inset, bool inner_round, bool clip_x, const sr_aa_wedge_t* wedge, int32_t j_first, int32_t j_end, int32_t k_first)
 {
-    return sr_aa_corner_rows(target, x, y, w, h, outer, inner, ring, inner_round, clip_x, wedge, j_first, j_end, k_first, true);
+    return sr_aa_corner_rows(target, x, y, w, h, outer, inner, inset, inner_round, clip_x, wedge, j_first, j_end, k_first, true);
 }
 
 // How many corner rows from the first an ellipse of doubled radii rx and ry, rx odd, has whose
-// centre column's pixel is bounded (sr_aa_tip), of the outer edge or the ring's inner one.
-static SR_NOINLINE int32_t sr_aa_tip_rows(int32_t rx, int32_t ry, bool inner_round)
+// centre column's pixel is bounded (sr_aa_tip), of the outer edge or, with inner_round, the
+// inner one of a ring inset pixels thick.
+static SR_NOINLINE int32_t sr_aa_tip_rows(int32_t rx, int32_t ry, int32_t inset, bool inner_round)
 {
     int32_t rows = 0;
     for (int32_t j = 0; j < (ry + 1) >> 1; ++j)
     {
         const int32_t y_corner = ry - 1 - 2 * j;
         bool bound = sr_aa_tip(rx, ry, y_corner, SR_COVERAGE_FULL) < SR_COVERAGE_FULL;
-        if (inner_round && j >= 1) { bound = bound || sr_aa_tip(rx - 2, ry - 2, y_corner, SR_COVERAGE_FULL) < SR_COVERAGE_FULL; }
+        if (inner_round && j >= inset) { bound = bound || sr_aa_tip(rx - 2 * inset, ry - 2 * inset, y_corner, SR_COVERAGE_FULL) < SR_COVERAGE_FULL; }
         if (bound) { rows = j + 1; }
     }
     return rows;
@@ -5617,7 +5728,7 @@ static SR_NOINLINE int32_t sr_aa_tip_rows(int32_t rx, int32_t ry, bool inner_rou
 // sr_aa_rounded_rect's corners, for a target that the scissor clips the columns of when clip_x
 // is set, masked by wedge if not NULL: each caller passes constants where it can, for a loop
 // without the tests it doesn't need.
-static SR_ALWAYS_INLINE void sr_aa_rounded_corners(const sr_aa_target_t* target, int32_t x, int32_t y, int32_t w, int32_t h, int32_t rx, int32_t ry, bool ring, bool clip_x, const sr_aa_wedge_t* wedge)
+static SR_ALWAYS_INLINE void sr_aa_rounded_corners(const sr_aa_target_t* target, int32_t x, int32_t y, int32_t w, int32_t h, int32_t rx, int32_t ry, int32_t inset, bool clip_x, const sr_aa_wedge_t* wedge)
 {
     // The corners' columns and rows, those with X or Y at least 0. On an odd-sized circle the
     // last of them is the centre column or row, which both halves share.
@@ -5627,10 +5738,10 @@ static SR_ALWAYS_INLINE void sr_aa_rounded_corners(const sr_aa_target_t* target,
     sr_aa_corner_t outer;
     sr_aa_corner_t inner = { 0, 0, { 0, 0, 0 } };
     sr_aa_corner_init(&outer, rx, ry);
-    // The ring's inside has the same corner centres with radii a pixel smaller; with none left,
-    // its corners are square.
-    const bool inner_round = ring && rx > 2 && ry > 2;
-    if (inner_round) { sr_aa_corner_init(&inner, rx - 2, ry - 2); }
+    // The ring's inside has the same corner centres with radii inset pixels smaller; with none
+    // left, its corners are square.
+    const bool inner_round = inset > 0 && rx > 2 * inset && ry > 2 * inset;
+    if (inner_round) { sr_aa_corner_init(&inner, rx - 2 * inset, ry - 2 * inset); }
 
     // An ellipse's tips are its centre row and column, when the corners make the whole height or
     // width. The rows that reach one, the first few and the centre row, the last, take a loop of
@@ -5640,21 +5751,22 @@ static SR_ALWAYS_INLINE void sr_aa_rounded_corners(const sr_aa_target_t* target,
     int32_t k_first = corner_columns;
     if (SR_NEVER_TAKEN(rx == w && (rx & 1) != 0 && rx != ry))
     {
-        j = sr_aa_tip_rows(rx, ry, inner_round);
+        j = sr_aa_tip_rows(rx, ry, inset, inner_round);
         if (j > centre_row) { j = centre_row; }
-        k_first = sr_aa_corner_tip_rows(target, x, y, w, h, &outer, &inner, ring, inner_round, clip_x, wedge, 0, j, k_first);
+        k_first = sr_aa_corner_tip_rows(target, x, y, w, h, &outer, &inner, inset, inner_round, clip_x, wedge, 0, j, k_first);
     }
-    k_first = sr_aa_corner_rows(target, x, y, w, h, &outer, &inner, ring, inner_round, clip_x, wedge, j, centre_row, k_first, false);
+    k_first = sr_aa_corner_rows(target, x, y, w, h, &outer, &inner, inset, inner_round, clip_x, wedge, j, centre_row, k_first, false);
     if (SR_NEVER_TAKEN(centre_row < corner_rows))
     {
-        sr_aa_corner_tip_rows(target, x, y, w, h, &outer, &inner, ring, inner_round, clip_x, wedge, centre_row, corner_rows, k_first);
+        sr_aa_corner_tip_rows(target, x, y, w, h, &outer, &inner, inset, inner_round, clip_x, wedge, centre_row, corner_rows, k_first);
     }
 }
 
 // Fills the rect x, y, w, h (w and h at least 1) with corners of doubled radii rx and ry, from
-// 1 to w and h: a circle or ellipse when they are w and h. With ring set, draws only its
-// outline: the shape less the one inside it a pixel in from every side.
-static SR_NOINLINE void sr_aa_rounded_rect(sr_backbuffer_t* backbuffer, uint16_t flags, int32_t x, int32_t y, int32_t w, int32_t h, int32_t rx, int32_t ry, bool ring, const sr_aa_wedge_t* wedge, sr_pixel_t color)
+// 1 to w and h: a circle or ellipse when they are w and h. With inset over 0, draws only its
+// outline: the shape less the one inside it inset pixels in from every side, whose corners have
+// the same centres.
+static SR_NOINLINE void sr_aa_rounded_rect(sr_backbuffer_t* backbuffer, uint16_t flags, int32_t x, int32_t y, int32_t w, int32_t h, int32_t rx, int32_t ry, int32_t inset, const sr_aa_wedge_t* wedge, sr_pixel_t color)
 {
     assert(w >= 1 && h >= 1 && rx >= 1 && rx <= w && ry >= 1 && ry <= h);
     // rx * rx fits in 32 bits.
@@ -5668,13 +5780,13 @@ static SR_NOINLINE void sr_aa_rounded_rect(sr_backbuffer_t* backbuffer, uint16_t
     const sr_aa_target_t target = { backbuffer, wedge, clip != SR_CLIP_CHECKED_NONE, color, sr_coverage_spread(color) };
 
     // Too thin to have an inside: the outline is the whole shape.
-    if (w <= 2 || h <= 2) { ring = false; }
+    if (2 * inset >= w || 2 * inset >= h) { inset = 0; }
 
     // A band clips only rows, which sr_aa_row skips whole: most shapes need no test a pixel.
     const bool clip_x = target.clip && (x < backbuffer->scissor_x0 || right > backbuffer->scissor_x1);
-    if (wedge != NULL) { sr_aa_rounded_corners(&target, x, y, w, h, rx, ry, ring, clip_x, wedge); }
-    else if (clip_x) { sr_aa_rounded_corners(&target, x, y, w, h, rx, ry, ring, true, NULL); }
-    else { sr_aa_rounded_corners(&target, x, y, w, h, rx, ry, ring, false, NULL); }
+    if (wedge != NULL) { sr_aa_rounded_corners(&target, x, y, w, h, rx, ry, inset, clip_x, wedge); }
+    else if (clip_x) { sr_aa_rounded_corners(&target, x, y, w, h, rx, ry, inset, true, NULL); }
+    else { sr_aa_rounded_corners(&target, x, y, w, h, rx, ry, inset, false, NULL); }
 
     // The rows between the corners, straight at both sides, those inside the scissor.
     const int32_t corner_rows = (ry + 1) >> 1;
@@ -5687,20 +5799,26 @@ static SR_NOINLINE void sr_aa_rounded_rect(sr_backbuffer_t* backbuffer, uint16_t
     }
     for (int32_t row = first; row <= last; ++row)
     {
-        if (ring)
+        if (inset == 1)
         {
             uint8_t* p = sr_backbuffer_row(backbuffer, row);
             sr_aa_pixel(&target, p, x, row, SR_COVERAGE_FULL, target.clip, wedge);
             sr_aa_pixel(&target, p, right, row, SR_COVERAGE_FULL, target.clip, wedge);
         }
-        else { sr_aa_span(&target, row, x, right); }
+        else if (inset == 0 || row - y < inset || bottom - row < inset) { sr_aa_span(&target, row, x, right); }
+        else
+        {
+            // A side inset pixels wide, clipped by sr_aa_span.
+            sr_aa_span(&target, row, x, x + inset - 1);
+            sr_aa_span(&target, row, right - inset + 1, right);
+        }
     }
 }
 
-// Draws or fills, with ring set or not, the sector of sr_draw_arc's angles with an antialiased
-// edge: the circle's edge is half a pixel beyond radius, and its sides run through the centres
-// of the centre pixel and of the pixels at the arc's ends.
-static SR_NOINLINE void sr_aa_arc(sr_backbuffer_t* backbuffer, uint16_t flags, int32_t cx, int32_t cy, int32_t radius, sr_fixed_t a_min, sr_fixed_t a_max, bool ring, bool sides, sr_pixel_t color)
+// Fills, or with inset over 0 draws as a ring that thick, the sector of sr_draw_arc's angles with
+// an antialiased edge: the circle's edge is half a pixel beyond radius, and its sides run through
+// the centres of the centre pixel and of the pixels at the arc's ends.
+static SR_NOINLINE void sr_aa_arc(sr_backbuffer_t* backbuffer, uint16_t flags, int32_t cx, int32_t cy, int32_t radius, sr_fixed_t a_min, sr_fixed_t a_max, int32_t inset, bool sides, sr_pixel_t color)
 {
     assert(radius > 0);
 
@@ -5722,7 +5840,7 @@ static SR_NOINLINE void sr_aa_arc(sr_backbuffer_t* backbuffer, uint16_t flags, i
         sweep > SR_FIXED_360 / 2,
     };
     const int32_t size = 2 * radius + 1;
-    sr_aa_rounded_rect(backbuffer, flags, cx - radius, cy - radius, size, size, size, size, ring, sweep == 0 ? NULL : &wedge, color);
+    sr_aa_rounded_rect(backbuffer, flags, cx - radius, cy - radius, size, size, size, size, inset, sweep == 0 ? NULL : &wedge, color);
 
     if (sides)
     {
@@ -5877,24 +5995,36 @@ static SR_NOINLINE void sr_draw_ellipse_points_wide(sr_backbuffer_t* backbuffer,
     sr_draw_ellipse_points(backbuffer, flags, draw_pixel, cx0, cy0, cx1, cy1, a, b, a2, b2, true, color);
 }
 
-void sr_draw_circle(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x, int16_t y, int16_t w, int16_t h, sr_pixel_t color)
+static SR_NOINLINE void sr_draw_band_aliased(sr_backbuffer_t* backbuffer, uint16_t flags, int32_t x, int32_t y, int32_t w, int32_t h, int32_t rx, int32_t ry, int32_t inset, const sr_arc_sides_t* sides, uint32_t clip, sr_pixel_t color);
+
+void sr_draw_circle_with_args(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x, int16_t y, int16_t w, int16_t h, sr_draw_outline_args_t args)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+    const sr_pixel_t color = args.color;
+    const int32_t thickness = args.thickness > 1 ? args.thickness : 1;
 
     sr_backbuffer_drawing(backbuffer);
     if (sr_backbuffer_is_recording(backbuffer))
     {
-        sr_record_rect(backbuffer, sr_record_type_circle, flags, x, y, w, h, 0, color);
+        sr_record_rect(backbuffer, sr_record_type_circle, flags, x, y, w, h, 0, args.thickness, color);
         return;
     }
 
 #if SR_ANTIALIAS
     if ((flags & SR_DRAW_ANTIALIAS) != 0)
     {
-        if (w > 0 && h > 0) { sr_aa_rounded_rect(backbuffer, flags, x, y, w, h, w, h, true, NULL, color); }
+        if (w > 0 && h > 0) { sr_aa_rounded_rect(backbuffer, flags, x, y, w, h, w, h, thickness, NULL, color); }
         return;
     }
 #endif
+
+    if (thickness > 1)
+    {
+        if (w <= 0 || h <= 0) { return; }
+        const uint32_t clip = sr_scissor_test_rect(backbuffer, &flags, x, y, x + w - 1, y + h - 1);
+        if (clip != SR_CLIP_REJECTED) { sr_draw_band_aliased(backbuffer, flags, x, y, w, h, w, h, thickness, NULL, clip, color); }
+        return;
+    }
 
     if (w <= 2 || h <= 2)
     {
@@ -6119,7 +6249,7 @@ static SR_NOINLINE void sr_fill_circle_aliased(sr_backbuffer_t* backbuffer, uint
     if (sr_backbuffer_is_recording(backbuffer))
     {
         ++backbuffer->version;
-        sr_record_rect(backbuffer, sr_record_type_fill_circle, flags, x, y, w, h, 0, color);
+        sr_record_rect(backbuffer, sr_record_type_fill_circle, flags, x, y, w, h, 0, 0, color);
         return;
     }
 
@@ -6173,7 +6303,7 @@ void sr_fill_circle(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x, int1
     if ((flags & SR_DRAW_ANTIALIAS) != 0 && !sr_backbuffer_is_recording(backbuffer))
     {
         sr_backbuffer_drawing(backbuffer);
-        if (w > 0 && h > 0) { sr_aa_rounded_rect(backbuffer, flags, x, y, w, h, w, h, false, NULL, color); }
+        if (w > 0 && h > 0) { sr_aa_rounded_rect(backbuffer, flags, x, y, w, h, w, h, 0, NULL, color); }
         return;
     }
 #endif
@@ -6293,6 +6423,113 @@ static SR_NOINLINE void sr_fill_arc_aliased(sr_backbuffer_t* backbuffer, uint16_
     sr_mirrored_rows_init(&rows, backbuffer, clip != SR_CLIP_CHECKED_NONE ? &sr_draw_line_horizontal_clip : &sr_draw_line_horizontal_noclip, flags, cx, cy, cx, cy, color);
     // A circle's squares, as sr_ellipse_walk_squares gives them.
     sr_fill_ellipse_rows(&rows, radius, radius, 1, 1, false, &sides);
+}
+
+// A span of sr_draw_band_aliased's row y, dy from the centre row, clipped by the sides if any.
+static SR_ALWAYS_INLINE void sr_draw_band_span(const sr_mirrored_rows_t* rows, const sr_arc_sides_t* sides, int32_t x0, int32_t x1, int32_t y, int32_t dy)
+{
+    if (x0 > x1) { return; }
+    if (sides == NULL) { rows->draw_line_horizontal(rows->backbuffer, rows->checked, x0, y, x1, rows->color); }
+    else if (y >= sides->first_row && y <= sides->last_row) { sr_fill_arc_row(rows, sides, x0, x1, y, dy); }
+}
+
+// Draws, aliased, the outline inset pixels thick (0 for the whole shape) of sr_aa_rounded_rect's
+// shape with the same x, y, w, h, rx and ry: the pixels whose centres are inside that shape and
+// outside the one inset pixels in from every side, whose corners have the same centres. With
+// sides, each row is clipped by them as sr_fill_arc's are, about the rect's centre pixel. clip and
+// flags are sr_scissor_test_rect's for the rect, or for sides, sr_arc_sides_init's.
+static SR_NOINLINE void sr_draw_band_aliased(sr_backbuffer_t* backbuffer, uint16_t flags, int32_t x, int32_t y, int32_t w, int32_t h, int32_t rx, int32_t ry, int32_t inset, const sr_arc_sides_t* sides, uint32_t clip, sr_pixel_t color)
+{
+    assert(w >= 1 && h >= 1 && rx >= 1 && rx <= w && ry >= 1 && ry <= h && inset >= 0);
+    assert(rx <= INT16_MAX && ry <= INT16_MAX);
+    if (2 * inset >= w || 2 * inset >= h) { inset = 0; }
+
+    sr_mirrored_rows_t rows;
+    sr_mirrored_rows_init(&rows, backbuffer, clip != SR_CLIP_CHECKED_NONE ? &sr_draw_line_horizontal_clip : &sr_draw_line_horizontal_noclip, flags, x, y, x, y, color);
+    const int32_t right = x + w - 1;
+    const int32_t bottom = y + h - 1;
+    const int32_t centre_row = y + (h >> 1);
+
+    // As in sr_aa_rounded_rect, a pixel k columns in from the left or right side and j rows in
+    // from the top or bottom is X = rx - 1 - 2k and Y = ry - 1 - 2j half pixels from its corner's
+    // centre. It is inside the corner when X^2 ry^2 + Y^2 rx^2 <= rx^2 ry^2, and inside the shape
+    // where X or Y is negative, beside the corners. The squares fit in 30 bits, their products
+    // in 60.
+    const int32_t corner_columns = (rx + 1) >> 1;
+    // Columns between the corners, inside on every row.
+    const bool middle = rx < w;
+    const int64_t rx2 = (int64_t)rx * rx;
+    const int64_t ry2 = (int64_t)ry * ry;
+    const int32_t inner_rx = rx - 2 * inset;
+    const int32_t inner_ry = ry - 2 * inset;
+    // With no radius left, the inside's corners are square.
+    const bool inner_round = inset > 0 && inner_rx > 0 && inner_ry > 0;
+    const int64_t inner_rx2 = (int64_t)inner_rx * inner_rx;
+    const int64_t inner_ry2 = (int64_t)inner_ry * inner_ry;
+
+    // The first column inside each shape: towards the centre row they only move outwards.
+    int32_t k_outer = corner_columns;
+    int32_t k_inner = corner_columns;
+    for (int32_t j = 0; y + j <= bottom - j; ++j)
+    {
+        const int32_t y_corner = ry - 1 - 2 * j;
+        if (y_corner >= 0)
+        {
+            const int64_t limit = rx2 * (ry2 - (int64_t)y_corner * y_corner);
+            for (; k_outer > 0; --k_outer)
+            {
+                const int64_t x_corner = rx + 1 - 2 * k_outer;
+                if (x_corner * x_corner * ry2 > limit) { break; }
+            }
+        }
+        else { k_outer = 0; }
+
+        // The first column inside the inside, or -1 when the row has none.
+        int32_t k_in = -1;
+        if (inset > 0 && j >= inset)
+        {
+            if (!inner_round || y_corner < 0) { k_in = inset; }
+            else
+            {
+                const int64_t limit = inner_rx2 * (inner_ry2 - (int64_t)y_corner * y_corner);
+                for (; k_inner > inset; --k_inner)
+                {
+                    const int64_t x_corner = rx + 1 - 2 * k_inner;
+                    if (x_corner * x_corner * inner_ry2 > limit) { break; }
+                }
+                if (k_inner < corner_columns || middle) { k_in = k_inner; }
+            }
+        }
+
+        const int32_t top = y + j;
+        const int32_t row_bottom = bottom - j;
+        for (int32_t half = 0; half < 2; ++half)
+        {
+            const int32_t row = half == 0 ? top : row_bottom;
+            if (half == 1 && row_bottom == top) { break; }
+            if (k_in < 0) { sr_draw_band_span(&rows, sides, x + k_outer, right - k_outer, row, row - centre_row); }
+            else
+            {
+                sr_draw_band_span(&rows, sides, x + k_outer, x + k_in - 1, row, row - centre_row);
+                sr_draw_band_span(&rows, sides, right - k_in + 1, right - k_outer, row, row - centre_row);
+            }
+        }
+    }
+}
+
+// sr_draw_arc thicker than a pixel and without SR_DRAW_ANTIALIAS: sr_draw_band_aliased for the
+// circle 2 * radius + 1 across, clipped by the sector's sides.
+static void sr_draw_arc_band_aliased(sr_backbuffer_t* backbuffer, uint16_t flags, int32_t cx, int32_t cy, int32_t radius, sr_fixed_t a_min, sr_fixed_t a_max, int32_t thickness, sr_pixel_t color)
+{
+    assert(radius > 0 && radius <= INT16_MAX / 2);
+    const sr_fixed_t sweep = sr_arc_angles(&a_min, &a_max);
+    const int32_t size = 2 * radius + 1;
+    sr_arc_sides_t sides;
+    uint32_t clip;
+    if (sweep == 0) { clip = sr_scissor_test_rect(backbuffer, &flags, cx - radius, cy - radius, cx + radius, cy + radius); }
+    else { clip = sr_arc_sides_init(&sides, backbuffer, &flags, cx, cy, radius, a_min, a_max, sweep); }
+    if (clip == SR_CLIP_REJECTED) { return; }
+    sr_draw_band_aliased(backbuffer, flags, cx - radius, cy - radius, size, size, size, size, thickness, sweep == 0 ? NULL : &sides, clip, color);
 }
 
 // A side of an aliased sector as a half-plane through the centre: a pixel dx and dy from the
@@ -6600,14 +6837,16 @@ static SR_NOINLINE void sr_draw_arc_aliased(sr_backbuffer_t* backbuffer, uint16_
     }
 }
 
-void sr_draw_rect_rounded(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x, int16_t y, int16_t w, int16_t h, int16_t radius, sr_pixel_t color)
+void sr_draw_rect_rounded_with_args(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x, int16_t y, int16_t w, int16_t h, int16_t radius, sr_draw_outline_args_t args)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+    const sr_pixel_t color = args.color;
+    const int32_t thickness = args.thickness > 1 ? args.thickness : 1;
 
     sr_backbuffer_drawing(backbuffer);
     if (sr_backbuffer_is_recording(backbuffer))
     {
-        sr_record_rect(backbuffer, sr_record_type_rect_rounded, flags, x, y, w, h, radius, color);
+        sr_record_rect(backbuffer, sr_record_type_rect_rounded, flags, x, y, w, h, radius, args.thickness, color);
         return;
     }
 
@@ -6619,17 +6858,24 @@ void sr_draw_rect_rounded(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x
 
     if (radius <= 0)
     {
-        sr_draw_rect(backbuffer, flags, x, y, w, h, color);
+        sr_draw_rect_with_args(backbuffer, flags, x, y, w, h, args);
         return;
     }
 
 #if SR_ANTIALIAS
     if ((flags & SR_DRAW_ANTIALIAS) != 0)
     {
-        sr_aa_rounded_rect(backbuffer, flags, x, y, w, h, 2 * radius, 2 * radius, true, NULL, color);
+        sr_aa_rounded_rect(backbuffer, flags, x, y, w, h, 2 * radius, 2 * radius, thickness, NULL, color);
         return;
     }
 #endif
+
+    if (thickness > 1)
+    {
+        const uint32_t clip = sr_scissor_test_rect(backbuffer, &flags, x, y, x + w - 1, y + h - 1);
+        if (clip != SR_CLIP_REJECTED) { sr_draw_band_aliased(backbuffer, flags, x, y, w, h, 2 * radius, 2 * radius, thickness, NULL, clip, color); }
+        return;
+    }
 
     int32_t x0 = x;
     int32_t y0 = y;
@@ -6708,7 +6954,7 @@ void sr_fill_rect_rounded(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x
     sr_backbuffer_drawing(backbuffer);
     if (sr_backbuffer_is_recording(backbuffer))
     {
-        sr_record_rect(backbuffer, sr_record_type_fill_rect_rounded, flags, x, y, w, h, radius, color);
+        sr_record_rect(backbuffer, sr_record_type_fill_rect_rounded, flags, x, y, w, h, radius, 0, color);
         return;
     }
 
@@ -6727,7 +6973,7 @@ void sr_fill_rect_rounded(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x
 #if SR_ANTIALIAS
     if ((flags & SR_DRAW_ANTIALIAS) != 0)
     {
-        sr_aa_rounded_rect(backbuffer, flags, x, y, w, h, 2 * radius, 2 * radius, false, NULL, color);
+        sr_aa_rounded_rect(backbuffer, flags, x, y, w, h, 2 * radius, 2 * radius, 0, NULL, color);
         return;
     }
 #endif
@@ -6915,14 +7161,18 @@ static void sr_draw_path(sr_backbuffer_t* backbuffer, uint16_t checked, const in
     }
 }
 
-void sr_draw_arc(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t cx, int16_t cy, int16_t radius, sr_fixed_t a_min, sr_fixed_t a_max, sr_pixel_t color)
+static void sr_draw_arc_band_aliased(sr_backbuffer_t* backbuffer, uint16_t flags, int32_t cx, int32_t cy, int32_t radius, sr_fixed_t a_min, sr_fixed_t a_max, int32_t thickness, sr_pixel_t color);
+
+void sr_draw_arc_with_args(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t cx, int16_t cy, int16_t radius, sr_fixed_t a_min, sr_fixed_t a_max, sr_draw_outline_args_t args)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+    const sr_pixel_t color = args.color;
+    const int32_t thickness = args.thickness > 1 ? args.thickness : 1;
 
     sr_backbuffer_drawing(backbuffer);
     if (sr_backbuffer_is_recording(backbuffer))
     {
-        sr_record_arc(backbuffer, sr_record_type_arc, flags, cx, cy, radius, a_min, a_max, color);
+        sr_record_arc(backbuffer, sr_record_type_arc, flags, cx, cy, radius, a_min, a_max, args.thickness, color);
         return;
     }
 
@@ -6932,14 +7182,15 @@ void sr_draw_arc(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t cx, int16_
     // The circle's box doubled must fit in int16_t; larger ones are drawn aliased.
     if ((flags & SR_DRAW_ANTIALIAS) != 0 && radius <= INT16_MAX / 2)
     {
-        sr_aa_arc(backbuffer, flags, cx, cy, radius, a_min, a_max, true, false, color);
+        sr_aa_arc(backbuffer, flags, cx, cy, radius, a_min, a_max, thickness, false, color);
         return;
     }
 #endif
 
     if (radius <= INT16_MAX / 2)
     {
-        sr_draw_arc_aliased(backbuffer, flags, cx, cy, radius, a_min, a_max, false, color);
+        if (thickness > 1) { sr_draw_arc_band_aliased(backbuffer, flags, cx, cy, radius, a_min, a_max, thickness, color); }
+        else { sr_draw_arc_aliased(backbuffer, flags, cx, cy, radius, a_min, a_max, false, color); }
         return;
     }
 
@@ -6956,7 +7207,7 @@ void sr_draw_arc_closed(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t cx,
     sr_backbuffer_drawing(backbuffer);
     if (sr_backbuffer_is_recording(backbuffer))
     {
-        sr_record_arc(backbuffer, sr_record_type_arc_closed, flags, cx, cy, radius, a_min, a_max, color);
+        sr_record_arc(backbuffer, sr_record_type_arc_closed, flags, cx, cy, radius, a_min, a_max, 0, color);
         return;
     }
 
@@ -6966,7 +7217,7 @@ void sr_draw_arc_closed(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t cx,
     // The circle's box doubled must fit in int16_t; larger ones are drawn aliased.
     if ((flags & SR_DRAW_ANTIALIAS) != 0 && radius <= INT16_MAX / 2)
     {
-        sr_aa_arc(backbuffer, flags, cx, cy, radius, a_min, a_max, true, true, color);
+        sr_aa_arc(backbuffer, flags, cx, cy, radius, a_min, a_max, 1, true, color);
         return;
     }
 #endif
@@ -7130,7 +7381,7 @@ void sr_fill_arc(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t cx, int16_
     sr_backbuffer_drawing(backbuffer);
     if (sr_backbuffer_is_recording(backbuffer))
     {
-        sr_record_arc(backbuffer, sr_record_type_fill_arc, flags, cx, cy, radius, a_min, a_max, color);
+        sr_record_arc(backbuffer, sr_record_type_fill_arc, flags, cx, cy, radius, a_min, a_max, 0, color);
         return;
     }
 
@@ -7140,7 +7391,7 @@ void sr_fill_arc(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t cx, int16_
     // The circle's box doubled must fit in int16_t; larger ones are drawn aliased.
     if ((flags & SR_DRAW_ANTIALIAS) != 0 && radius <= INT16_MAX / 2)
     {
-        sr_aa_arc(backbuffer, flags, cx, cy, radius, a_min, a_max, false, false, color);
+        sr_aa_arc(backbuffer, flags, cx, cy, radius, a_min, a_max, 0, false, color);
         return;
     }
 #endif
@@ -10132,11 +10383,11 @@ static void sr_record_play(sr_backbuffer_t* target, const sr_recorder_t* recorde
         case sr_record_type_line: { SR_RECORD_SHAPE; sr_draw_line_clip(target, checked, v[0], v[1], v[2], v[3], shape->color); break; }
         case sr_record_type_line_horizontal: { SR_RECORD_SHAPE; sr_draw_line_horizontal_clip(target, checked, v[0], v[1], v[2], shape->color); break; }
         case sr_record_type_line_vertical: { SR_RECORD_SHAPE; sr_draw_line_vertical_clip(target, checked, v[0], v[1], v[2], shape->color); break; }
-        case sr_record_type_rect: { SR_RECORD_SHAPE; sr_draw_rect(target, checked, v[0], v[1], v[2], v[3], shape->color); break; }
+        case sr_record_type_rect: { SR_RECORD_SHAPE; sr_draw_rect(target, checked, v[0], v[1], v[2], v[3], shape->color, .thickness = v[5]); break; }
         case sr_record_type_fill_rect: { SR_RECORD_SHAPE; sr_fill_rect(target, checked, v[0], v[1], v[2], v[3], shape->color); break; }
-        case sr_record_type_circle: { SR_RECORD_SHAPE; sr_draw_circle(target, checked, v[0], v[1], v[2], v[3], shape->color); break; }
+        case sr_record_type_circle: { SR_RECORD_SHAPE; sr_draw_circle(target, checked, v[0], v[1], v[2], v[3], shape->color, .thickness = v[5]); break; }
         case sr_record_type_fill_circle: { SR_RECORD_SHAPE; sr_fill_circle(target, checked, v[0], v[1], v[2], v[3], shape->color); break; }
-        case sr_record_type_rect_rounded: { SR_RECORD_SHAPE; sr_draw_rect_rounded(target, checked, v[0], v[1], v[2], v[3], v[4], shape->color); break; }
+        case sr_record_type_rect_rounded: { SR_RECORD_SHAPE; sr_draw_rect_rounded(target, checked, v[0], v[1], v[2], v[3], v[4], shape->color, .thickness = v[5]); break; }
         case sr_record_type_fill_rect_rounded: { SR_RECORD_SHAPE; sr_fill_rect_rounded(target, checked, v[0], v[1], v[2], v[3], v[4], shape->color); break; }
         case sr_record_type_triangle: { SR_RECORD_SHAPE; sr_draw_triangle(target, checked, v[0], v[1], v[2], v[3], v[4], v[5], shape->color); break; }
         case sr_record_type_fill_triangle: { SR_RECORD_SHAPE; sr_fill_triangle(target, checked, v[0], v[1], v[2], v[3], v[4], v[5], shape->color); break; }
@@ -10153,8 +10404,13 @@ static void sr_record_play(sr_backbuffer_t* target, const sr_recorder_t* recorde
         case sr_record_type_fill_arc:
         {
             const sr_record_arc_t* arc = (const sr_record_arc_t*)p;
+            if (call->type == sr_record_type_arc)
+            {
+                sr_draw_arc(target, checked, arc->cx, arc->cy, arc->radius, arc->a_min, arc->a_max, arc->color, .thickness = arc->thickness);
+                break;
+            }
             void (*draw)(sr_backbuffer_t*, uint16_t, int16_t, int16_t, int16_t, sr_fixed_t, sr_fixed_t, sr_pixel_t) =
-                call->type == sr_record_type_arc ? &sr_draw_arc : call->type == sr_record_type_arc_closed ? &sr_draw_arc_closed : &sr_fill_arc;
+                call->type == sr_record_type_arc_closed ? &sr_draw_arc_closed : &sr_fill_arc;
             draw(target, checked, arc->cx, arc->cy, arc->radius, arc->a_min, arc->a_max, arc->color);
             break;
         }

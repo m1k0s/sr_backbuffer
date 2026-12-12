@@ -18,6 +18,7 @@ frame aa_lines ddb79b058a0280a5
 frame aa_shapes c0fc73b2ae07fbd8
 frame aa_polygons aafcf18b40c707bb
 frame aa_outlines 3bf9ce00d86b8aaf
+frame thick_outlines da813e1769d007cc
 frame scissor_overhang 3b8a196b45fbab05
 frame text_overhang 7367b370a646fc55
 frame large_gradients 55091a2200cb2125
@@ -26,7 +27,7 @@ frame edge_cases be6244ca9372938f
 frame 3d_edge_cases 75db9a8218e084b4
 frame 3d_skinning dbc9db29773004f7
 frame motion 8b128a7b84f9a383
-frame nuklear_strokes 0f414a232446adc5
+frame nuklear_strokes 0e44e9695a959f35
 frame nuklear_scissor ae08c42fb83ecbf5
 frame 3d_teapot_threads efd7002bc845796b
 frame 3d_scene_threads 15acbad863a0d1ab
@@ -64,6 +65,7 @@ scissors aa_lines 7b972ff6197a18e5
 scissors aa_shapes 5b6060d67ba8bcf5
 scissors aa_polygons 5d4868a4cbeb97aa
 scissors aa_outlines d81345fddcda8a8e
+scissors thick_outlines 8f908fc422e30af8
 scissors scissor_overhang 7b972ff6197a18e5
 scissors text_overhang 7b972ff6197a18e5
 scissors large_gradients 7b972ff6197a18e5
@@ -72,7 +74,7 @@ scissors edge_cases 53882db86ac36db9
 scissors 3d_edge_cases d5e9de99eb44456a
 scissors 3d_skinning 8788a0fde0cf583a
 scissors motion 8896417cbb485a5e
-scissors nuklear_strokes 6c84b03660f43575
+scissors nuklear_strokes 57ed0cf54aaeb4f5
 scissors nuklear_scissor f4308ce288144f35
 scissors 3d_teapot_threads 5f33e1f8f0a53a2a
 scissors 3d_scene_threads 1394d95027d1e318
@@ -110,6 +112,7 @@ banded32 aa_lines 44a88e5db41e9cf5
 banded32 aa_shapes 624a42a09ce246c6
 banded32 aa_polygons 60988a16484b80a0
 banded32 aa_outlines b00007ce2a610692
+banded32 thick_outlines 78342ce25ad22149
 banded32 scissor_overhang 67b97de64b05caf5
 banded32 text_overhang 82be97dde72f2615
 banded32 large_gradients fa6ca23898c45775
@@ -118,7 +121,7 @@ banded32 edge_cases 5e2709e4a8a5e0fb
 banded32 3d_edge_cases c73c495524c5515e
 banded32 3d_skinning c28d9136c4dfeeeb
 banded32 motion 76ce62f7f2739472
-banded32 nuklear_strokes 49bc268075479765
+banded32 nuklear_strokes fd81e7c4e2ec1c35
 banded32 nuklear_scissor 60d69af1a528aab5
 banded32 3d_teapot_threads f1af018dc0815ce5
 banded32 3d_scene_threads 0e733cabc480d76b
@@ -146,6 +149,7 @@ banded7 aa_lines 8984550d7c71a085
 banded7 aa_shapes 8ddc38096114d287
 banded7 aa_polygons 98ddf497f32078fe
 banded7 aa_outlines 3c603faa402fd924
+banded7 thick_outlines adfb4e0a8136cea4
 banded7 scissor_overhang 5472f080f376a4e5
 banded7 text_overhang ea3f9c703fa94295
 banded7 large_gradients e9c75b1d1103a385
@@ -154,7 +158,7 @@ banded7 edge_cases f35e1a6033dcc9b9
 banded7 3d_edge_cases 01fbd7850a63c12c
 banded7 3d_skinning 320f7bc9cd22afd7
 banded7 motion e890e6c240250f61
-banded7 nuklear_strokes 303e2c9b1c900d35
+banded7 nuklear_strokes 580c58cdbafd1445
 banded7 nuklear_scissor 99d280ef78aac1b5
 banded7 3d_teapot_threads 26aaae8a5e930c62
 banded7 3d_scene_threads 65415c2cbb6942f0
@@ -182,6 +186,7 @@ resized aa_lines 9288b09b36d94fa5
 resized aa_shapes 636526eb5a5792c6
 resized aa_polygons 78f3870b775bda97
 resized aa_outlines f15ff5413470dd59
+resized thick_outlines 33f6962f40da4bd5
 resized scissor_overhang 74c4a254418987ed
 resized text_overhang 77c881d93e1907d5
 resized large_gradients 3df82b1dd93f849d
@@ -190,7 +195,7 @@ resized edge_cases e3a28e2e0f424e3c
 resized 3d_edge_cases 9479575677ee8eee
 resized 3d_skinning f56d95c76e94b02c
 resized motion 2ff6570a59690b8a
-resized nuklear_strokes 2a7e88b3983b3655
+resized nuklear_strokes 35b96ae83575cc45
 resized nuklear_scissor 7e363836c4a05fc5
 resized 3d_teapot_threads 7d0a9b47ba4fe40d
 resized 3d_scene_threads 7a070807c5e92d98
@@ -228,6 +233,7 @@ resized_banded32 aa_lines f33e14ff89525c3d
 resized_banded32 aa_shapes 1553ab5895483deb
 resized_banded32 aa_polygons 2c084836dae3c05a
 resized_banded32 aa_outlines ce679e45bb30f5f1
+resized_banded32 thick_outlines 381e807cebc4f1d5
 resized_banded32 scissor_overhang d8e508556e2fa29d
 resized_banded32 text_overhang bbcd2b377b076be5
 resized_banded32 large_gradients bd26662ea42fcf6d
@@ -236,7 +242,7 @@ resized_banded32 edge_cases 2cf83ac1ed20fa9b
 resized_banded32 3d_edge_cases 3de1d5271bfe958f
 resized_banded32 3d_skinning 7e0cfb9559fe42a2
 resized_banded32 motion f6a50db7cb32b3d1
-resized_banded32 nuklear_strokes fde699333ce51965
+resized_banded32 nuklear_strokes f00709b38a011add
 resized_banded32 nuklear_scissor 91af8c62c7778165
 resized_banded32 3d_teapot_threads 7e9e590bb77f9a3c
 resized_banded32 3d_scene_threads ef8e119db319554e

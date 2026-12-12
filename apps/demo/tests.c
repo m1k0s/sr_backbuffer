@@ -220,6 +220,52 @@ void test_aa_shapes(sr_backbuffer_t* backbuffer, sr_fixed_t angle, sr_fixed_t ox
     }
 }
 
+// Thick outlines (sr_draw_circle, sr_draw_rect_rounded, sr_draw_arc, sr_draw_rect with a
+// thickness), antialiased on the top row and aliased below, over two colours each. The thickness
+// and the arc's angles change with the angle, from a pixel to more than a corner's radius.
+void test_thick_outlines(sr_backbuffer_t* backbuffer, sr_fixed_t angle, sr_fixed_t ox, sr_fixed_t oy)
+{
+    const int32_t cw = backbuffer->width / 4;
+    const int32_t ch = backbuffer->height / 2;
+    const int32_t s = (cw < ch ? cw : ch) - 4;
+    const int32_t degrees = SR_FIXED_TO_INT32(angle);
+    // 1 to 12 and back over a turn.
+    const int32_t turn = ((degrees % 360) + 360) % 360;
+    const int16_t thickness = (int16_t)(1 + (turn < 180 ? turn : 360 - turn) * 11 / 180);
+
+    for (int32_t cell = 0; cell < 8; ++cell)
+    {
+        const int32_t x = (cell & 3) * cw + SR_FIXED_TO_INT32(ox);
+        const int32_t y = (cell >> 2) * ch + SR_FIXED_TO_INT32(oy);
+        const uint16_t backdrop = sr_scissor_check_rect(backbuffer, x, y, cw, ch);
+        sr_fill_rect(backbuffer, backdrop, x, y, cw / 2, ch, sr_pack_pixel(16, 24, 64));
+        sr_fill_rect(backbuffer, backdrop, x + cw / 2, y, cw - cw / 2, ch, sr_pack_pixel(160, 160, 160));
+
+        const int32_t l = x + 2;
+        const int32_t t = y + 2;
+        const uint16_t flags = (uint16_t)((cell < 4 ? SR_DRAW_ANTIALIAS : 0) | sr_scissor_check_rect(backbuffer, l, t, s, s));
+        switch (cell & 3)
+        {
+            case 0:
+                sr_draw_circle(backbuffer, flags, l, t, s, s * 2 / 3, SR_PIXEL_YELLOW, .thickness = thickness);
+                sr_draw_circle(backbuffer, flags, l + s / 4, t + s * 2 / 3, s / 2 + 1, s / 3, SR_PIXEL_CYAN, .thickness = (int16_t)(thickness / 2));
+                break;
+            case 1:
+                sr_draw_rect_rounded(backbuffer, flags, l, t, s, s / 2, s / 6, SR_PIXEL_RED, .thickness = thickness);
+                sr_draw_rect_rounded(backbuffer, flags, l, t + s / 2 + 2, s, s / 2 - 2, 3, SR_PIXEL_WHITE, .thickness = thickness);
+                break;
+            case 2:
+                sr_draw_arc(backbuffer, flags, l + s / 2, t + s / 2, (s - 1) / 2, angle, angle + SR_INT32_TO_FIXED(250), SR_PIXEL_GREEN, .thickness = thickness);
+                sr_draw_arc(backbuffer, flags, l + s / 2, t + s / 2, s / 4, angle + SR_INT32_TO_FIXED(90), angle + SR_INT32_TO_FIXED(140), SR_PIXEL_MAGENTA, .thickness = thickness);
+                break;
+            default:
+                sr_draw_rect(backbuffer, flags, l, t, s, s / 2, SR_PIXEL_WHITE, .thickness = thickness);
+                sr_draw_circle(backbuffer, flags, l + s / 4, t + s / 2 + 2, s / 2, s / 2 - 2, SR_PIXEL_YELLOW, .thickness = (int16_t)(thickness + 3));
+                break;
+        }
+    }
+}
+
 // Outlines built from lines (sr_draw_triangle, sr_draw_polygon, sr_draw_polyline, sr_draw_curve)
 // turning with the angle: antialiased on the top row, aliased below, over two colours each.
 void test_aa_outlines(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy)
@@ -594,11 +640,13 @@ void test_shapes(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, 
             {
                 case 0:
                 case 1:
-                    ((index & 1) ? sr_fill_rect : sr_draw_rect)(backbuffer, checked, x, y, bw - 2, bh - 2, color);
+                    if (index & 1) { sr_fill_rect(backbuffer, checked, x, y, bw - 2, bh - 2, color); }
+                    else { sr_draw_rect(backbuffer, checked, x, y, bw - 2, bh - 2, color); }
                     break;
                 case 2:
                 case 3:
-                    ((index & 1) ? sr_fill_circle : sr_draw_circle)(backbuffer, checked, x, y, bw - 2, bh - 2, color);
+                    if (index & 1) { sr_fill_circle(backbuffer, checked, x, y, bw - 2, bh - 2, color); }
+                    else { sr_draw_circle(backbuffer, checked, x, y, bw - 2, bh - 2, color); }
                     break;
                 case 4:
                     sr_draw_arc(backbuffer, checked, x + rad, y + rad, rad - 2, SR_INT32_TO_FIXED(45), SR_INT32_TO_FIXED(45 + 110), color);
@@ -607,7 +655,8 @@ void test_shapes(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, 
                     break;
                 case 5:
                 case 6:
-                    ((index & 1) ? sr_fill_rect_rounded : sr_draw_rect_rounded)(backbuffer, checked, x, y, bw - 2, bh - 2, 10, color);
+                    if (index & 1) { sr_fill_rect_rounded(backbuffer, checked, x, y, bw - 2, bh - 2, 10, color); }
+                    else { sr_draw_rect_rounded(backbuffer, checked, x, y, bw - 2, bh - 2, 10, color); }
                     break;
                 case 7:
                 case 8:
