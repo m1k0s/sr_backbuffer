@@ -4,6 +4,8 @@ using System.Text;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.U2D;
+using UnityEditor.U2D;
 
 namespace Editor
 {
@@ -213,19 +215,20 @@ namespace Editor
 		}
 
 		// The texture's pixels, or null for no texture. Throws if a texture can't be exported, as
-		// the mesh would otherwise draw without it and nothing in its header would say why.
-		private static SimpleTexture CreateSimpleTexture(Texture texture, Material material)
+		// what uses it (user: "Material 'name'") would otherwise draw without it and nothing in its
+		// export would say why.
+		internal static SimpleTexture CreateSimpleTexture(Texture texture, string user)
 		{
 			if (!texture) return null;
 
 			var map = texture as Texture2D;
 			if (map == null)
 			{
-				throw new System.InvalidOperationException($"Material '{material.name}': texture '{texture.name}' is not a Texture2D.");
+				throw new System.InvalidOperationException($"{user}: texture '{texture.name}' is not a Texture2D.");
 			}
 			if (!map.isReadable)
 			{
-				throw new System.InvalidOperationException($"Material '{material.name}': texture '{texture.name}' is not readable: turn on Read/Write in its import settings.");
+				throw new System.InvalidOperationException($"{user}: texture '{texture.name}' is not readable: turn on Read/Write in its import settings.");
 			}
 
 			if (!TexturePool.TryGetValue(map, out var simpleTexture))
@@ -291,7 +294,7 @@ namespace Editor
 						}
 					}
 				
-					simpleMaterial.DiffuseMap = CreateSimpleTexture(DiffuseTexture(material), material);
+					simpleMaterial.DiffuseMap = CreateSimpleTexture(DiffuseTexture(material), $"Material '{material.name}'");
 
 					if (bakeVertexColors)
 					{
@@ -1615,13 +1618,181 @@ namespace Editor
 			public uint FirstClip;
 		}
 
+		// A sprite going into a pack: an sr_3d_sprite_t and its sheet, both under its name. Its
+		// sheet is in the texture's pixels top row first: y from the top.
+		private sealed class PackSprite
+		{
+			public string Name;
+			public MeshExporter.SimpleTexture Texture;
+			public int X, Y, W, H, StrideX, StrideY, Columns, Count;
+			// Its size in world units, and SR_3D_SPRITE_CENTER (0) or SR_3D_SPRITE_BOTTOM (1).
+			public float Width, Height;
+			public byte Anchor;
+		}
+
+		// The sprites, sprite textures and sprite atlases selected in the Project window.
+		private static List<Object> SelectedSpriteAssets()
+		{
+			var assets = new List<Object>();
+			foreach (var o in Selection.GetFiltered<Object>(SelectionMode.Assets))
+			{
+				if (o is SpriteAtlas || o is Sprite) { assets.Add(o); }
+				else if (o is Texture2D && AssetImporter.GetAtPath(AssetDatabase.GetAssetPath(o)) is TextureImporter { textureType: TextureImporterType.Sprite }) { assets.Add(o); }
+			}
+			return assets;
+		}
+
+		// SR_3D_SPRITE_CENTER or SR_3D_SPRITE_BOTTOM for the sprite's pivot; throws for another.
+		private static byte SpriteAnchor(Sprite sprite, string user)
+		{
+			var pivot = new Vector2(sprite.pivot.x / sprite.rect.width, sprite.pivot.y / sprite.rect.height);
+			if (Mathf.Abs(pivot.x - 0.5f) < 0.001f)
+			{
+				if (Mathf.Abs(pivot.y - 0.5f) < 0.001f) return 0;
+				if (Mathf.Abs(pivot.y) < 0.001f) return 1;
+			}
+			throw new System.InvalidOperationException($"{user}: its pivot ({pivot.x}, {pivot.y}) is neither Center nor Bottom, the only anchors sr_3d sprites have.");
+		}
+
+		// A rect in a texture's pixels, which an exported sprite's must be.
+		private static int WholePixels(float value, string user)
+		{
+			int pixels = Mathf.RoundToInt(value);
+			if (Mathf.Abs(value - pixels) > 0.001f) { throw new System.InvalidOperationException($"{user}: its rect isn't in whole pixels."); }
+			return pixels;
+		}
+
+		// A sprite as a sheet of one frame: rect is its place in texture, y from the bottom.
+		private static PackSprite SingleSprite(string name, MeshExporter.SimpleTexture texture, Sprite sprite, Rect rect, string user)
+		{
+			int w = WholePixels(rect.width, user), h = WholePixels(rect.height, user);
+			return new PackSprite
+			{
+				Name = name, Texture = texture,
+				X = WholePixels(rect.x, user), Y = texture.Height - WholePixels(rect.y, user) - h, W = w, H = h,
+				StrideX = w, StrideY = h, Columns = 1, Count = 1,
+				Width = sprite.rect.width / sprite.pixelsPerUnit, Height = sprite.rect.height / sprite.pixelsPerUnit,
+				Anchor = SpriteAnchor(sprite, user)
+			};
+		}
+
+		// A texture's selected sprites (GridSheet).
+		private static void AddTextureSprites(Texture2D map, List<Sprite> sprites, List<PackSprite> into)
+		{
+			var texture = MeshExporter.CreateSimpleTexture(map, $"Sprite '{sprites[0].name}'");
+			GridSheet(map.name, sprites.ConvertAll(sprite => SingleSprite(sprite.name, texture, sprite, sprite.rect, $"Sprite '{sprite.name}'")), into);
+		}
+
+		// Sprites of one texture, each a sheet of one frame: one sheet of frames under name, in
+		// rows from the top left, if they are as big as each other, anchored and scaled alike and
+		// laid out in a grid (as Sprite Editor's Grid slicing makes them); else a sheet each, in
+		// that order.
+		private static void GridSheet(string name, List<PackSprite> singles, List<PackSprite> into)
+		{
+			var order = new List<int>();
+			for (int i = 0; i < singles.Count; ++i) { order.Add(i); }
+			order.Sort((a, b) => singles[a].Y != singles[b].Y ? singles[a].Y.CompareTo(singles[b].Y) : singles[a].X.CompareTo(singles[b].X));
+			var first = singles[order[0]];
+			bool alike = singles.Count > 1 && singles.Count <= ushort.MaxValue && singles.TrueForAll(p =>
+				p.W == first.W && p.H == first.H && p.Anchor == first.Anchor && p.Width == first.Width && p.Height == first.Height);
+			if (alike)
+			{
+				int columns = singles.FindAll(p => p.Y == first.Y).Count;
+				int strideX = columns > 1 ? singles[order[1]].X - first.X : first.W;
+				int strideY = order.Count > columns ? singles[order[columns]].Y - first.Y : first.H;
+				bool grid = strideX >= first.W && strideY >= first.H;
+				for (int i = 0; grid && i < order.Count; ++i)
+				{
+					var p = singles[order[i]];
+					grid = p.X == first.X + i % columns * strideX && p.Y == first.Y + i / columns * strideY;
+				}
+				if (grid)
+				{
+					into.Add(new PackSprite
+					{
+						Name = name, Texture = first.Texture, X = first.X, Y = first.Y, W = first.W, H = first.H,
+						StrideX = strideX, StrideY = strideY, Columns = columns, Count = singles.Count,
+						Width = first.Width, Height = first.Height, Anchor = first.Anchor
+					});
+					return;
+				}
+			}
+			foreach (int i in order) { into.Add(singles[i]); }
+		}
+
+		// An atlas's sprites, each a sheet of one frame on the page Unity packed it on, which
+		// becomes a texture named after the atlas (and _2, _3 for the pages after its first). Its
+		// packing must keep each sprite an upright rect, and its pages readable.
+		private static void AddAtlasSprites(SpriteAtlas atlas, List<PackSprite> into)
+		{
+			SpriteAtlasUtility.PackAtlases(new[] { atlas }, EditorUserBuildSettings.activeBuildTarget, false);
+			var packed = new Sprite[atlas.spriteCount];
+			atlas.GetSprites(packed);
+			try
+			{
+				var pages = new Dictionary<Texture2D, MeshExporter.SimpleTexture>();
+				var sprites = new List<Sprite>(packed);
+				sprites.Sort((a, b) => string.CompareOrdinal(a.name, b.name));
+				foreach (var sprite in sprites)
+				{
+					var name = sprite.name.Replace("(Clone)", "");
+					var user = $"Sprite atlas '{atlas.name}', sprite '{name}'";
+					if (!sprite.packed) { throw new System.InvalidOperationException($"{user}: it isn't packed: set Sprite Packer Mode (Project Settings > Editor) to Sprite Atlas V1 - Always Enabled or Sprite Atlas V2 - Enabled."); }
+					if (sprite.packingMode != SpritePackingMode.Rectangle) { throw new System.InvalidOperationException($"{user}: it is tightly packed: turn off the atlas's Tight Packing."); }
+					if (sprite.packingRotation != SpritePackingRotation.None) { throw new System.InvalidOperationException($"{user}: it is packed rotated: turn off the atlas's Allow Rotation."); }
+					if (sprite.textureRect.size != sprite.rect.size) { throw new System.InvalidOperationException($"{user}: the atlas trimmed it, which an exported sprite can't be."); }
+					var page = sprite.texture;
+					if (!page.isReadable) { throw new System.InvalidOperationException($"{user}: the atlas isn't readable: turn on its Read/Write."); }
+					if (!pages.TryGetValue(page, out var texture))
+					{
+						texture = new MeshExporter.SimpleTexture
+						{
+							Source = page,
+							Name = (pages.Count == 0 ? atlas.name : $"{atlas.name}_{pages.Count + 1}").ToLower().Replace(" ", "_").Replace("-", "_"),
+							Width = page.width,
+							Height = page.height,
+							Pixels = MeshExporter.TopRowFirst(page.GetPixels32(), page.width, page.height)
+						};
+						pages.Add(page, texture);
+					}
+					into.Add(SingleSprite(name, texture, sprite, sprite.textureRect, user));
+				}
+			}
+			finally
+			{
+				foreach (var sprite in packed) { if (sprite != null) { Object.DestroyImmediate(sprite); } }
+			}
+		}
+
+		// The selected sprites as the pack holds them, in the selection's order: an atlas's by
+		// name, a texture's from its top left.
+		private static List<PackSprite> CollectSprites(List<Object> assets)
+		{
+			var sprites = new List<PackSprite>();
+			var seen = new HashSet<Sprite>();
+			foreach (var asset in assets)
+			{
+				if (asset is SpriteAtlas atlas) { AddAtlasSprites(atlas, sprites); continue; }
+				var texturePath = AssetDatabase.GetAssetPath(asset);
+				var map = AssetDatabase.LoadAssetAtPath<Texture2D>(texturePath);
+				var ofTexture = new List<Sprite>();
+				if (asset is Sprite one) { if (seen.Add(one)) { ofTexture.Add(one); } }
+				else
+				{
+					foreach (var o in AssetDatabase.LoadAllAssetsAtPath(texturePath)) { if (o is Sprite s && seen.Add(s)) { ofTexture.Add(s); } }
+				}
+				if (ofTexture.Count > 0) { AddTextureSprites(map, ofTexture, sprites); }
+			}
+			return sprites;
+		}
+
 		private const int PackTypes = 6;
-		private const int PackTypeTexture = 0, PackTypeMaterial = 3, PackTypeMesh = 4, PackTypeClip = 5;
+		private const int PackTypeTexture = 0, PackTypeSheet = 1, PackTypeSprite = 2, PackTypeMaterial = 3, PackTypeMesh = 4, PackTypeClip = 5;
 		private static readonly int[] PackRecordSizes = { 16, 20, 16, 64, 88, 16 };
 		private const uint PackNone = 0xffffffffu;
 
-		// The pack of meshes, and the ids header's text.
-		private static (byte[], string) BuildPack(List<PackMesh> meshes, string prefix, string packName)
+		// The pack of meshes and sprites, and the ids header's text.
+		private static (byte[], string) BuildPack(List<PackMesh> meshes, List<PackSprite> sprites, string prefix, string packName)
 		{
 			// The materials the meshes' submeshes use, then their textures, each once.
 			var materials = new List<MeshExporter.SimpleMaterial>();
@@ -1639,13 +1810,17 @@ namespace Editor
 			{
 				if (m.DiffuseMap != null && TextureIndex(m.DiffuseMap) < 0) { textures.Add(m.DiffuseMap); }
 			}
+			foreach (var sprite in sprites)
+			{
+				if (TextureIndex(sprite.Texture) < 0) { textures.Add(sprite.Texture); }
+			}
 			var clips = new List<MeshExporter.SimpleClip>();
 			foreach (var pm in meshes)
 			{
 				pm.FirstClip = (uint)clips.Count;
 				clips.AddRange(pm.Mesh.Clips);
 			}
-			var counts = new[] { textures.Count, 0, 0, materials.Count, meshes.Count, clips.Count };
+			var counts = new[] { textures.Count, sprites.Count, sprites.Count, materials.Count, meshes.Count, clips.Count };
 
 			// The names, each type's sorted by id; and the ids header.
 			var ids = new List<(uint, uint)>[PackTypes];
@@ -1653,7 +1828,8 @@ namespace Editor
 			var header = new StringBuilder();
 			header.Append($"// The ids of the assets in {packName}, for sr_assets_get(): sr_assets_hash() of each\n");
 			header.Append("// asset's name, as mesh_3d_unity_exporter/MeshExporter.cs exported them. A mesh's clips and\n");
-			header.Append("// bones are also numbered as its sr_3d_mesh_t::clips and its skin's bones hold them.\n\n");
+			header.Append("// bones are also numbered as its sr_3d_mesh_t::clips and its skin's bones hold them. A\n");
+			header.Append("// sprite's sheet has the sprite's name.\n\n");
 			header.Append($"#ifndef {prefix}_ASSETS_H_\n#define {prefix}_ASSETS_H_\n\n");
 			void Name(int type, string kind, string name, int index)
 			{
@@ -1667,6 +1843,9 @@ namespace Editor
 			}
 			var textureNames = UniqueIdentifiers(textures.ConvertAll(t => t.Name));
 			for (int i = 0; i < textures.Count; ++i) { Name(PackTypeTexture, "TEXTURE", textureNames[i], i); }
+			var spriteNames = UniqueIdentifiers(sprites.ConvertAll(p => p.Name));
+			for (int i = 0; i < sprites.Count; ++i) { Name(PackTypeSheet, "SHEET", spriteNames[i], i); }
+			for (int i = 0; i < sprites.Count; ++i) { Name(PackTypeSprite, "SPRITE", spriteNames[i], i); }
 			var materialNames = UniqueIdentifiers(materials.ConvertAll(m => m.Name));
 			for (int i = 0; i < materials.Count; ++i) { Name(PackTypeMaterial, "MATERIAL", materialNames[i], i); }
 			for (int i = 0; i < meshes.Count; ++i)
@@ -1712,6 +1891,23 @@ namespace Editor
 				{
 					w.Write((ushort)texture.Width); w.Write((ushort)texture.Height); w.Write((ushort)(texture.Width * 2));
 					w.Write((byte)0); w.Write((byte)0); w.Write((ushort)0xf81f); w.Write((ushort)0); w.Write(pixels);
+				}));
+			}
+
+			for (int i = 0; i < sprites.Count; ++i)
+			{
+				var p = sprites[i];
+				pack.Put(records[PackTypeSheet] + (uint)(i * 20), Bytes(w =>
+				{
+					w.Write((uint)TextureIndex(p.Texture));
+					foreach (var v in new[] { p.X, p.Y, p.W, p.H, p.StrideX, p.StrideY }) { w.Write((short)v); }
+					w.Write((ushort)p.Columns); w.Write((ushort)p.Count);
+				}));
+				pack.Put(records[PackTypeSprite] + (uint)(i * 16), Bytes(w =>
+				{
+					// Depth tested and written; the colour is a bitmap's, which a texture isn't.
+					w.Write((uint)i); w.Write(FixedOfText(p.Width)); w.Write(FixedOfText(p.Height));
+					w.Write(p.Anchor); w.Write((byte)0); w.Write((ushort)0);
 				}));
 			}
 
@@ -1847,19 +2043,21 @@ namespace Editor
 		private const string PackFilePref = "MeshExporter.PackFile";
 
 		[MenuItem ("Assets/Export Asset Pack...", true)]
-		static bool ExportAssetPackValidate() => SelectedMeshAssets().Count > 0;
+		static bool ExportAssetPackValidate() => SelectedMeshAssets().Count > 0 || SelectedSpriteAssets().Count > 0;
 
 		// Exports the prefabs and models selected in the Project window into one asset pack, each
 		// as Export Meshes exports it (an instance at the origin in a preview scene), named as
-		// Export Meshes names its file. The ids header goes beside the app when the pack goes into
-		// an app's resources/ folder, else beside the pack: <pack>_assets.h.
+		// Export Meshes names its file; and the sprites, sprite textures and sprite atlases selected
+		// (CollectSprites). The ids header goes beside the app when the pack goes into an app's
+		// resources/ folder, else beside the pack: <pack>_assets.h.
 		[MenuItem ("Assets/Export Asset Pack...", false, 31)]
 		static void ExportAssetPack()
 		{
 			var assets = SelectedMeshAssets();
-			if (assets.Count == 0) return;
+			var spriteAssets = SelectedSpriteAssets();
+			if (assets.Count == 0 && spriteAssets.Count == 0) return;
 			var last = EditorPrefs.GetString(PackFilePref, "");
-			var fileName = EditorUtility.SaveFilePanel($"Export {assets.Count} meshes as an asset pack", last.Length > 0 ? Path.GetDirectoryName(last) : "",
+			var fileName = EditorUtility.SaveFilePanel($"Export {assets.Count + spriteAssets.Count} assets as an asset pack", last.Length > 0 ? Path.GetDirectoryName(last) : "",
 				last.Length > 0 ? Path.GetFileNameWithoutExtension(last) : "assets", "srpack");
 			if (string.IsNullOrEmpty(fileName)) return;
 			EditorPrefs.SetString(PackFilePref, fileName);
@@ -1891,14 +2089,15 @@ namespace Editor
 						Object.DestroyImmediate(instance);
 					}
 				}
-				var (pack, ids) = BuildPack(meshes, packName.ToUpper(), Path.GetFileName(fileName));
+				var sprites = CollectSprites(spriteAssets);
+				var (pack, ids) = BuildPack(meshes, sprites, packName.ToUpper(), Path.GetFileName(fileName));
 				File.WriteAllBytes(fileName, pack);
 				File.WriteAllText(headerName, ids);
-				Debug.Log($"Export Asset Pack: {meshes.Count} meshes, {pack.Length} bytes, into {fileName}, ids in {headerName}.");
+				Debug.Log($"Export Asset Pack: {meshes.Count} meshes, {sprites.Count} sprites, {pack.Length} bytes, into {fileName}, ids in {headerName}.");
 			}
 			catch (System.Exception e)
 			{
-				// Nothing is written unless every mesh is.
+				// Nothing is written unless every asset is.
 				Debug.LogError($"The asset pack wasn't exported: {e}");
 				EditorUtility.DisplayDialog("Export Asset Pack", $"The asset pack wasn't exported, and its files are unchanged:\n\n{e.Message}", "OK");
 			}

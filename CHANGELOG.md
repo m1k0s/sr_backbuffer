@@ -72,7 +72,11 @@ to the pixels drawn is listed under Changed.
   its ids header from generated mesh headers, and `--compare` checks a pack against headers.
 - `MeshExporter.cs`: Assets > Export Asset Pack... writes the selected meshes, their clips,
   materials and textures into one asset pack, with a header of their ids and of each mesh's clip
-  and bone indices.
+  and bone indices. It also writes the selected sprites, sprite textures and sprite atlases as
+  sprite sheets and `sr_3d_sprite_t`s, sharing a texture with the materials that use it. A
+  texture's sprites laid out in a grid make one sheet of frames, and every other sprite a sheet of
+  its own; an atlas's pages are textures. Sprites must be anchored at their centre or bottom
+  centre, and an atlas packed without Tight Packing or Allow Rotation and readable.
 - ESP32 boards turn their panel off after 5 minutes without a button press or a touch
   (`IDLE_SECONDS` in `main_esp32.cpp`, 0 for never), so that an AMOLED panel left on one
   picture doesn't burn in, and the board idles with its CPU at 80 MHz, its USB port still
