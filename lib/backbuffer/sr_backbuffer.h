@@ -5776,41 +5776,70 @@ static SR_ALWAYS_INLINE void sr_draw_ellipse_point4(sr_backbuffer_t* backbuffer,
     draw_pixel(backbuffer, flags, x1_, y1_, color);
 }
 
-// The outline of an ellipse a and b from its centres (cx0 and cx1 its left and right halves'
-// columns, cy0 and cy1 its top and bottom halves' rows) by the midpoint walk. For a circle
-// (a and b equal, cx0 and cx1, cy0 and cy1 too) these are sr_draw_arc_octant's octants: keep
-// the two in step.
-static SR_ALWAYS_INLINE void sr_draw_ellipse_points(sr_backbuffer_t* backbuffer, uint16_t flags, void (*draw_pixel)(sr_backbuffer_t*, uint16_t, int32_t, int32_t, sr_pixel_t), int32_t cx0, int32_t cy0, int32_t cx1, int32_t cy1, int32_t a, int32_t b, sr_pixel_t color)
+// The largest a2 * b and b2 * a (sr_ellipse_walk_squares) for which the midpoint walk's terms fit
+// in int32_t: they stay below 8 times the larger, measured for half-axes up to 1600.
+#define SR_ELLIPSE_WALK_32 (1 << 28)
+
+// The squares the midpoint walk of an ellipse a and b takes: a^2 and b^2, or 1 and 1 for a
+// circle, as every term of the walk is a multiple of one of them and so a circle's stay below
+// 8 * radius. Returns whether the walk needs its terms in int64_t.
+static SR_ALWAYS_INLINE bool sr_ellipse_walk_squares(int32_t a, int32_t b, int32_t* a2, int32_t* b2)
 {
-    int32_t a2 = a * a;
-    int32_t b2 = b * b;
+    if (a == b)
+    {
+        *a2 = 1;
+        *b2 = 1;
+        return false;
+    }
+    *a2 = a * a;
+    *b2 = b * b;
+    return (int64_t)*a2 * b > SR_ELLIPSE_WALK_32 || (int64_t)*b2 * a > SR_ELLIPSE_WALK_32;
+}
+
+// The outline of an ellipse a and b from its centres (cx0 and cx1 its left and right halves'
+// columns, cy0 and cy1 its top and bottom halves' rows) by the midpoint walk, with
+// sr_ellipse_walk_squares' a2, b2 and wide. For a circle (a and b equal, cx0 and cx1, cy0 and
+// cy1 too) these are sr_draw_arc_octant's octants: keep the two in step.
+static SR_ALWAYS_INLINE void sr_draw_ellipse_points(sr_backbuffer_t* backbuffer, uint16_t flags, void (*draw_pixel)(sr_backbuffer_t*, uint16_t, int32_t, int32_t, sr_pixel_t), int32_t cx0, int32_t cy0, int32_t cx1, int32_t cy1, int32_t a, int32_t b, int32_t a2, int32_t b2, bool wide, sr_pixel_t color)
+{
     int32_t four_a2 = 4 * a2;
     int32_t four_b2 = 4 * b2;
 
     // First region: step x from the top/bottom of the ellipse, round to where its slope is -1.
-    int32_t s = 2 * b2 + a2 * (1 - 2 * b);
+    // The error term is s, or s_wide with wide.
+    int32_t s = 0;
+    int64_t s_wide = 0;
+    if (wide) { s_wide = 2 * (int64_t)b2 + (int64_t)a2 * (1 - 2 * b); } else { s = 2 * b2 + a2 * (1 - 2 * b); }
     int32_t x_r1 = 0;
     int32_t y_r1 = b;
     int32_t y_tip = b; // the row closest to the centre that this region reached
-    for (; b2 * x_r1 <= a2 * y_r1; ++x_r1)
+    for (; wide ? (int64_t)b2 * x_r1 <= (int64_t)a2 * y_r1 : b2 * x_r1 <= a2 * y_r1; ++x_r1)
     {
         y_tip = y_r1;
         sr_draw_ellipse_point4(backbuffer, flags, draw_pixel, cx0, cy0, cx1, cy1, x_r1, y_r1, color);
-        if (s >= 0) { s += four_a2 * (1 - y_r1); --y_r1; }
-        s += b2 * (4 * x_r1 + 6);
+        if (wide ? s_wide >= 0 : s >= 0)
+        {
+            if (wide) { s_wide += (int64_t)four_a2 * (1 - y_r1); } else { s += four_a2 * (1 - y_r1); }
+            --y_r1;
+        }
+        if (wide) { s_wide += (int64_t)b2 * (4 * x_r1 + 6); } else { s += b2 * (4 * x_r1 + 6); }
     }
 
     // Second region: step y from the left/right of the ellipse, round to the same point.
-    s = 2 * a2 + b2 * (1 - 2 * a);
+    if (wide) { s_wide = 2 * (int64_t)a2 + (int64_t)b2 * (1 - 2 * a); } else { s = 2 * a2 + b2 * (1 - 2 * a); }
     int32_t x_r2 = a;
     int32_t y_r2 = 0;
     int32_t x_tip = a; // the column closest to the centre that this region reached
-    for (; a2 * y_r2 <= b2 * x_r2; ++y_r2)
+    for (; wide ? (int64_t)a2 * y_r2 <= (int64_t)b2 * x_r2 : a2 * y_r2 <= b2 * x_r2; ++y_r2)
     {
         x_tip = x_r2;
         sr_draw_ellipse_point4(backbuffer, flags, draw_pixel, cx0, cy0, cx1, cy1, x_r2, y_r2, color);
-        if (s >= 0) { s += four_b2 * (1 - x_r2); --x_r2; }
-        s += a2 * (4 * y_r2 + 6);
+        if (wide ? s_wide >= 0 : s >= 0)
+        {
+            if (wide) { s_wide += (int64_t)four_b2 * (1 - x_r2); } else { s += four_b2 * (1 - x_r2); }
+            --x_r2;
+        }
+        if (wide) { s_wide += (int64_t)a2 * (4 * y_r2 + 6); } else { s += a2 * (4 * y_r2 + 6); }
     }
 
     // On a very narrow or very flat ellipse a region runs out (it reaches the centre
@@ -5827,6 +5856,13 @@ static SR_ALWAYS_INLINE void sr_draw_ellipse_points(sr_backbuffer_t* backbuffer,
     {
         sr_draw_ellipse_point4(backbuffer, flags, draw_pixel, cx0, cy0, cx1, cy1, x_r1, y_r1, color);
     }
+}
+
+// sr_draw_ellipse_points with its terms in int64_t, out of line so that the int32_t walk keeps
+// its registers.
+static SR_NOINLINE void sr_draw_ellipse_points_wide(sr_backbuffer_t* backbuffer, uint16_t flags, void (*draw_pixel)(sr_backbuffer_t*, uint16_t, int32_t, int32_t, sr_pixel_t), int32_t cx0, int32_t cy0, int32_t cx1, int32_t cy1, int32_t a, int32_t b, int32_t a2, int32_t b2, sr_pixel_t color)
+{
+    sr_draw_ellipse_points(backbuffer, flags, draw_pixel, cx0, cy0, cx1, cy1, a, b, a2, b2, true, color);
 }
 
 void sr_draw_circle(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x, int16_t y, int16_t w, int16_t h, sr_pixel_t color)
@@ -5882,7 +5918,9 @@ void sr_draw_circle(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x, int1
     int32_t cy0 = y0 + b;
     int32_t cy1 = y1 - b;
 
-    sr_draw_ellipse_points(backbuffer, flags, draw_pixel, cx0, cy0, cx1, cy1, a, b, color);
+    int32_t a2, b2;
+    if (sr_ellipse_walk_squares(a, b, &a2, &b2)) { sr_draw_ellipse_points_wide(backbuffer, flags, draw_pixel, cx0, cy0, cx1, cy1, a, b, a2, b2, color); }
+    else { sr_draw_ellipse_points(backbuffer, flags, draw_pixel, cx0, cy0, cx1, cy1, a, b, a2, b2, false, color); }
 }
 
 // The rows of a shape that is symmetric about a vertical and a horizontal line, such
@@ -5987,22 +6025,23 @@ static SR_ALWAYS_INLINE void sr_fill_mirrored_rows_arc(const sr_mirrored_rows_t*
     if (dy != rows->skip_bottom && bottom >= sides->first_row && bottom <= sides->last_row) { sr_fill_arc_row(rows, sides, x0, x1, bottom, dy); }
 }
 
-// The rows of an ellipse a and b from its centres to its edge, by the midpoint walk, each
-// clipped by a sector's sides when there are any.
-static SR_ALWAYS_INLINE void sr_fill_ellipse_rows(const sr_mirrored_rows_t* rows, int32_t a, int32_t b, const sr_arc_sides_t* sides)
+// The rows of an ellipse a and b from its centres to its edge, by the midpoint walk with
+// sr_ellipse_walk_squares' a2, b2 and wide, each clipped by a sector's sides when there are any.
+static SR_ALWAYS_INLINE void sr_fill_ellipse_rows(const sr_mirrored_rows_t* rows, int32_t a, int32_t b, int32_t a2, int32_t b2, bool wide, const sr_arc_sides_t* sides)
 {
-    int32_t a2 = a * a;
-    int32_t b2 = b * b;
     int32_t four_a2 = 4 * a2;
     int32_t four_b2 = 4 * b2;
 
     // First region: step x from the top/bottom of the ellipse, round to where its slope is -1.
-    int32_t s = 2 * b2 + a2 * (1 - 2 * b);
+    // The error term is s, or s_wide with wide.
+    int32_t s = 0;
+    int64_t s_wide = 0;
+    if (wide) { s_wide = 2 * (int64_t)b2 + (int64_t)a2 * (1 - 2 * b); } else { s = 2 * b2 + a2 * (1 - 2 * b); }
     int32_t y_last = b;
     int32_t x_1;
     {
         int32_t x, y;
-        for (x = 0, x_1 = x - 1, y = b; b2 * x <= a2 * y; ++x, ++x_1)
+        for (x = 0, x_1 = x - 1, y = b; wide ? (int64_t)b2 * x <= (int64_t)a2 * y : b2 * x <= a2 * y; ++x, ++x_1)
         {
             if (y < y_last)
             {
@@ -6013,20 +6052,28 @@ static SR_ALWAYS_INLINE void sr_fill_ellipse_rows(const sr_mirrored_rows_t* rows
                 sr_fill_mirrored_rows_arc(rows, sides, x_1, y_last);
                 y_last = y;
             }
-            if (s >= 0) { s += four_a2 * (1 - y); --y; }
-            s += b2 * (4 * x + 6);
+            if (wide ? s_wide >= 0 : s >= 0)
+            {
+                if (wide) { s_wide += (int64_t)four_a2 * (1 - y); } else { s += four_a2 * (1 - y); }
+                --y;
+            }
+            if (wide) { s_wide += (int64_t)b2 * (4 * x + 6); } else { s += b2 * (4 * x + 6); }
         }
     }
 
     // Second region: step y from the left/right of the ellipse, round to the same point.
-    s = 2 * a2 + b2 * (1 - 2 * a);
+    if (wide) { s_wide = 2 * (int64_t)a2 + (int64_t)b2 * (1 - 2 * a); } else { s = 2 * a2 + b2 * (1 - 2 * a); }
     int32_t x_r2 = a;
     int32_t y_r2 = 0;
-    for (; a2 * y_r2 <= b2 * x_r2; ++y_r2)
+    for (; wide ? (int64_t)a2 * y_r2 <= (int64_t)b2 * x_r2 : a2 * y_r2 <= b2 * x_r2; ++y_r2)
     {
         sr_fill_mirrored_rows_arc(rows, sides, x_r2, y_r2);
-        if (s >= 0) { s += four_b2 * (1 - x_r2); --x_r2; }
-        s += a2 * (4 * y_r2 + 6);
+        if (wide ? s_wide >= 0 : s >= 0)
+        {
+            if (wide) { s_wide += (int64_t)four_b2 * (1 - x_r2); } else { s += four_b2 * (1 - x_r2); }
+            --x_r2;
+        }
+        if (wide) { s_wide += (int64_t)a2 * (4 * y_r2 + 6); } else { s += a2 * (4 * y_r2 + 6); }
     }
 
     // The row the first region finished on, whether or not y advanced on the way out,
@@ -6041,6 +6088,13 @@ static SR_ALWAYS_INLINE void sr_fill_ellipse_rows(const sr_mirrored_rows_t* rows
     {
         sr_fill_mirrored_rows_arc(rows, sides, x_r2, y_r2);
     }
+}
+
+// sr_fill_ellipse_rows with its terms in int64_t and no sides, out of line so that the int32_t
+// walk keeps its registers.
+static SR_NOINLINE void sr_fill_ellipse_rows_wide(const sr_mirrored_rows_t* rows, int32_t a, int32_t b, int32_t a2, int32_t b2)
+{
+    sr_fill_ellipse_rows(rows, a, b, a2, b2, true, NULL);
 }
 
 // sr_fill_circle without SR_DRAW_ANTIALIAS, or recording, out of line so that the check for it
@@ -6090,7 +6144,9 @@ static SR_NOINLINE void sr_fill_circle_aliased(sr_backbuffer_t* backbuffer, uint
     // right or bottom half's is the one left of or above the other's.
     sr_mirrored_rows_t rows;
     sr_mirrored_rows_init(&rows, backbuffer, draw_line_horizontal, flags, x0 + a, y0 + b, x1 - a, y1 - b, color);
-    sr_fill_ellipse_rows(&rows, a, b, NULL);
+    int32_t a2, b2;
+    if (sr_ellipse_walk_squares(a, b, &a2, &b2)) { sr_fill_ellipse_rows_wide(&rows, a, b, a2, b2); }
+    else { sr_fill_ellipse_rows(&rows, a, b, a2, b2, false, NULL); }
 
     // Here rather than first, where it cost the loops above registers (codegen.py). Smaller
     // circles add it in sr_fill_rect, and rejected ones draw nothing.
@@ -6206,7 +6262,7 @@ static sr_fixed_t sr_arc_angles(sr_fixed_t* a_min, sr_fixed_t* a_max)
 // across, clipped by the sector's sides, so that a whole turn is that circle.
 static SR_NOINLINE void sr_fill_arc_aliased(sr_backbuffer_t* backbuffer, uint16_t flags, int32_t cx, int32_t cy, int32_t radius, sr_fixed_t a_min, sr_fixed_t a_max, sr_pixel_t color)
 {
-    // The walk's 4 * radius^2 must fit in int32_t.
+    // The whole circle, 2 * radius + 1 across, must fit in int16_t.
     assert(radius > 0 && radius <= INT16_MAX / 2);
 
     const sr_fixed_t sweep = sr_arc_angles(&a_min, &a_max);
@@ -6223,7 +6279,8 @@ static SR_NOINLINE void sr_fill_arc_aliased(sr_backbuffer_t* backbuffer, uint16_
 
     sr_mirrored_rows_t rows;
     sr_mirrored_rows_init(&rows, backbuffer, clip != SR_CLIP_CHECKED_NONE ? &sr_draw_line_horizontal_clip : &sr_draw_line_horizontal_noclip, flags, cx, cy, cx, cy, color);
-    sr_fill_ellipse_rows(&rows, radius, radius, &sides);
+    // A circle's squares, as sr_ellipse_walk_squares gives them.
+    sr_fill_ellipse_rows(&rows, radius, radius, 1, 1, false, &sides);
 }
 
 // A side of an aliased sector as a half-plane through the centre: a pixel dx and dy from the
@@ -6471,7 +6528,7 @@ static void sr_draw_arc_octants(sr_backbuffer_t* backbuffer, int32_t cx, int32_t
 // for closed, lines from the centre to the arc's ends.
 static SR_NOINLINE void sr_draw_arc_aliased(sr_backbuffer_t* backbuffer, uint16_t flags, int32_t cx, int32_t cy, int32_t radius, sr_fixed_t a_min, sr_fixed_t a_max, bool closed, sr_pixel_t color)
 {
-    // The walk's 4 * radius^2 must fit in int32_t.
+    // The whole circle, 2 * radius + 1 across, must fit in int16_t.
     assert(radius > 0 && radius <= INT16_MAX / 2);
 
     const sr_fixed_t sweep = sr_arc_angles(&a_min, &a_max);
