@@ -237,7 +237,7 @@ static const scene_t scene_list[] =
     { "3d_scene_bands8", draw_3d_scene_bands8, true, "3d_scene_bands1" },
     // A depth pre-pass (SR_3D_COLOR_WRITE_OFF through sr_3d_draw_mesh's material) changes no pixel.
     { "3d_scene_prepass", draw_3d_scene_prepass, true, "3d_scene_bands1" },
-    // The scene from a fixed camera with many more props: drawn whole every frame, and staged
+    // The scene from a fixed camera overgrown with plants: drawn whole every frame, and staged
     // once (sr_3d_clear's .image and .depth) with the character alone drawn over it.
     { "3d_scene_dense", draw_3d_scene_dense, false, NULL },
     { "3d_scene_staged", draw_3d_scene_staged, false, "3d_scene_dense" },

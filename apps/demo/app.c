@@ -56,7 +56,7 @@
 // it along the floor (picking, sr_3d_pick_mesh). Space, or a long press off the character (a
 // board's touch screen), starts and stops ray-tracing it by picking, drawn over it a part a
 // frame: TEST_3D_SCENE_TRACE_US microseconds of rays a frame. 2 draws test_3d_scene_staged
-// instead: the scene from a fixed camera with many more props, staged once, the character
+// instead: the scene from a fixed camera overgrown with plants, staged once, the character
 // alone drawn each frame. It can also be set from the build flags (e.g. -DTEST_3D_SCENE=1).
 #ifndef TEST_3D_SCENE
 #define TEST_3D_SCENE 2

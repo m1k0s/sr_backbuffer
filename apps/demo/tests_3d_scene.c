@@ -587,7 +587,7 @@ typedef struct
 
 // The meshes test_3d_scene_prepare prepares, in the order they are drawn. Allocated (in
 // PSRAM on the ESP32): as a static array they would take internal RAM the frame buffer needs.
-#define SCENE_MAX_INSTANCES 160
+#define SCENE_MAX_INSTANCES 640
 static sr_3d_mesh_instance_t* scene_instances = NULL;
 static uint32_t scene_instance_count;
 
@@ -678,24 +678,61 @@ static const scene_placement_t scene_bushes[] = {
 
 #undef S
 
-// test_3d_scene_staged's many more props, near and far, made once (scene_dense_initialize): a
-// jittered grid of cells across the room, each with a crate, a stack of two, a bush or a
-// pillar, or empty. The middle near the camera stays clear, where the character starts.
-#define SCENE_DENSE_MAX 128
-static scene_placement_t scene_dense_wooden[SCENE_DENSE_MAX];
-static scene_placement_t scene_dense_metal[SCENE_DENSE_MAX];
-static scene_placement_t scene_dense_bushes[SCENE_DENSE_MAX];
-static scene_placement_t scene_dense_pillars[SCENE_DENSE_MAX];
-static uint32_t scene_dense_counts[4];
+// test_3d_scene_staged's jungle, made once (scene_dense_initialize): a jittered grid of cells
+// across the room, most holding a plant: a bush, a tall plant of bushes up a thin stem, each
+// smaller and turned, or a palm, two bushes' leaves drooping from the top of a trunk. Now and
+// then one holds a crate, and towards the back a pillar; small plants grow between the cells.
+// The middle near the camera stays clear, where the character starts.
+enum { SCENE_DENSE_WOODEN, SCENE_DENSE_METAL, SCENE_DENSE_BUSHES, SCENE_DENSE_PILLARS, SCENE_DENSE_TRUNKS, SCENE_DENSE_KINDS };
+#define SCENE_DENSE_BUSHES_MAX 320
+#define SCENE_DENSE_OTHERS_MAX 96
+static scene_placement_t scene_dense_wooden[SCENE_DENSE_OTHERS_MAX];
+static scene_placement_t scene_dense_metal[SCENE_DENSE_OTHERS_MAX];
+static scene_placement_t scene_dense_bushes[SCENE_DENSE_BUSHES_MAX];
+static scene_placement_t scene_dense_pillars[SCENE_DENSE_OTHERS_MAX];
+static scene_placement_t scene_dense_trunks[SCENE_DENSE_OTHERS_MAX];
+static uint32_t scene_dense_counts[SCENE_DENSE_KINDS];
+
+// The next placement of a kind, or NULL with none left.
+static scene_placement_t* scene_dense_next(uint32_t kind)
+{
+    static scene_placement_t* const kinds[SCENE_DENSE_KINDS] = { scene_dense_wooden, scene_dense_metal, scene_dense_bushes, scene_dense_pillars, scene_dense_trunks };
+    const uint32_t max = kind == SCENE_DENSE_BUSHES ? SCENE_DENSE_BUSHES_MAX : SCENE_DENSE_OTHERS_MAX;
+    if (scene_dense_counts[kind] == max) { return NULL; }
+    return &kinds[kind][scene_dense_counts[kind]++];
+}
+
+// A number from 0 to just under 1 for a cell, another for each seed.
+static sr_fixed_t scene_random(int32_t column, int32_t row, uint32_t seed)
+{
+    return (sr_fixed_t)(scene_hash((uint32_t)column, (uint32_t)row, seed) & (uint32_t)(SR_FIXED_1 - 1));
+}
+
+// A bush, its horizontal size kept down where its leaves, which reach 1.4 times it from its
+// root, would reach behind a wall: the walls don't write depth, and their inner faces are at x
+// -9 and 9 and z -12.
+static void scene_dense_bush(sr_fixed_t x, sr_fixed_t y, sr_fixed_t z, int32_t yaw, sr_fixed_t size, sr_fixed_t height)
+{
+    scene_placement_t* p = scene_dense_next(SCENE_DENSE_BUSHES);
+    if (p == NULL) { return; }
+    const sr_fixed_t room_x = SR_FIXED_DIV(SCENE_FIXED(9.0f) - (x < 0 ? -x : x), SCENE_FIXED(1.45f));
+    const sr_fixed_t room_z = SR_FIXED_DIV(z + SCENE_FIXED(12.0f), SCENE_FIXED(1.45f));
+    if (size > room_x) { size = room_x; }
+    if (size > room_z) { size = room_z; }
+    *p = (scene_placement_t){ x, y, z, (int16_t)(yaw % 360), size, height, size };
+}
+
+// Whether a point is in the middle, where the character stands and the camera looks.
+static bool scene_dense_clear(sr_fixed_t x, sr_fixed_t z)
+{
+    return x > SCENE_FIXED(-2.0f) && x < SCENE_FIXED(2.0f) && z > SCENE_FIXED(-2.5f);
+}
 
 static void scene_dense_initialize(void)
 {
-    if (scene_dense_counts[0] + scene_dense_counts[1] + scene_dense_counts[2] + scene_dense_counts[3] != 0) { return; }
-    scene_placement_t* kinds[4] = { scene_dense_wooden, scene_dense_metal, scene_dense_bushes, scene_dense_pillars };
+    if (scene_dense_counts[SCENE_DENSE_BUSHES] != 0) { return; }
     // Cells 1.6 apart, x from -7.2 to 7.2 and z from -10.4 to 2.4, a quarter of a unit either
-    // way: everything stays inside the walls (their inner faces at x -9 and 9, z -12), as nothing
-    // may reach behind them. A turned crate or pillar reaches 0.64 from its middle; a bush's
-    // leaves 1.4 times its size, at most 1.2, so bushes keep to x within 6.8 and z past -9.8.
+    // way: a turned crate or pillar, which reaches 0.64 from its middle, stays inside the walls.
     for (int32_t row = 0; row < 9; ++row)
     {
         for (int32_t column = 0; column < 10; ++column)
@@ -703,37 +740,71 @@ static void scene_dense_initialize(void)
             const uint32_t h = scene_hash((uint32_t)column, (uint32_t)row, 77u);
             const sr_fixed_t x = SCENE_FIXED(-7.2f) + column * SCENE_FIXED(1.6f) + (sr_fixed_t)(h & 0x7ffu) - 0x400;
             const sr_fixed_t z = SCENE_FIXED(-10.4f) + row * SCENE_FIXED(1.6f) + (sr_fixed_t)((h >> 11) & 0x7ffu) - 0x400;
-            const int16_t yaw = (int16_t)((h >> 22) % 90u);
-            // The middle, where the character stands and the camera looks.
-            if (x > SCENE_FIXED(-2.0f) && x < SCENE_FIXED(2.0f) && z > SCENE_FIXED(-2.5f)) { continue; }
+            const int32_t yaw = (int32_t)((h >> 22) % 90u);
+            const sr_fixed_t r = scene_random(column, row, 78u);
+            const sr_fixed_t r2 = scene_random(column, row, 79u);
+            if (scene_dense_clear(x, z)) { continue; }
             const uint32_t pick = (h >> 8) % 16u;
-            if (pick < 4) { continue; }
-            // Pillars only towards the back, where they hide less.
-            uint32_t kind = pick < 9 ? 0 : pick < 11 ? 1 : pick < 14 || z > SCENE_FIXED(-5.0f) ? 2 : 3;
-            if (kind == 2 && (x < SCENE_FIXED(-6.8f) || x > SCENE_FIXED(6.8f) || z < SCENE_FIXED(-9.8f))) { kind = 0; }
-            if (scene_dense_counts[kind] + 2 > SCENE_DENSE_MAX) { continue; }
-            scene_placement_t* p = &kinds[kind][scene_dense_counts[kind]++];
-            if (kind == 2)
+            if (pick < 2) { continue; }
+            if (pick < 4 && r2 < SR_FIXED_1 / 4)
             {
-                const sr_fixed_t size = SCENE_FIXED(0.8f) + (sr_fixed_t)((h >> 4) & 0x3ffu) * 8 / 5;
-                *p = (scene_placement_t){ x, 0, z, yaw, size, size, size };
+                // Now and then a crate, mostly wooden; the rest of these cells hold bushes.
+                scene_placement_t* p = scene_dense_next(r < SR_FIXED_1 / 4 ? SCENE_DENSE_METAL : SCENE_DENSE_WOODEN);
+                if (p == NULL) { continue; }
+                *p = (scene_placement_t){ x, SCENE_FIXED(0.45f), z, (int16_t)yaw, SCENE_FIXED(0.45f), SCENE_FIXED(0.45f), SCENE_FIXED(0.45f) };
             }
-            else if (kind == 3)
+            else if (pick == 4 && z < SCENE_FIXED(-5.0f))
             {
+                // Pillars only towards the back, where they hide less.
+                scene_placement_t* p = scene_dense_next(SCENE_DENSE_PILLARS);
+                if (p == NULL) { continue; }
                 *p = (scene_placement_t){ x, SCENE_FIXED(2.5f), z, 45, SCENE_FIXED(0.45f), SCENE_FIXED(2.5f), SCENE_FIXED(0.45f) };
+            }
+            else if (pick < 9)
+            {
+                // A bush, 0.7 to 1.3 wide and 0.7 to 1.5 tall.
+                scene_dense_bush(x, 0, z, yaw, SCENE_FIXED(0.7f) + SR_FIXED_MUL(r, SCENE_FIXED(0.6f)), SCENE_FIXED(0.7f) + SR_FIXED_MUL(r2, SCENE_FIXED(0.8f)));
+            }
+            else if (pick < 13)
+            {
+                // A tall plant: two to four bushes up a stem, each smaller and turned.
+                const int32_t levels = 2 + (int32_t)((h >> 28) % 3u);
+                const sr_fixed_t base = SCENE_FIXED(0.75f) + SR_FIXED_MUL(r, SCENE_FIXED(0.35f));
+                const sr_fixed_t step = SR_FIXED_MUL(base, SCENE_FIXED(1.0f));
+                for (int32_t level = 0; level < levels; ++level)
+                {
+                    const sr_fixed_t size = SR_FIXED_MUL(base, SR_FIXED_1 - level * SCENE_FIXED(0.15f));
+                    scene_dense_bush(x, level * step, z, yaw + level * 47, size, SR_FIXED_MUL(size, SCENE_FIXED(1.3f)));
+                }
+                scene_placement_t* stem = scene_dense_next(SCENE_DENSE_TRUNKS);
+                if (stem == NULL) { continue; }
+                const sr_fixed_t stem_height = (levels - 1) * step + SCENE_FIXED(0.15f);
+                *stem = (scene_placement_t){ x, stem_height / 2, z, (int16_t)yaw, SCENE_FIXED(0.035f), stem_height / 2, SCENE_FIXED(0.035f) };
             }
             else
             {
-                *p = (scene_placement_t){ x, SCENE_FIXED(0.45f), z, yaw, SCENE_FIXED(0.45f), SCENE_FIXED(0.45f), SCENE_FIXED(0.45f) };
-                // Some crates carry a second, turned.
-                if (((h >> 16) & 3u) == 0)
-                {
-                    scene_placement_t* top = &kinds[kind][scene_dense_counts[kind]++];
-                    *top = *p;
-                    top->y = SCENE_FIXED(1.35f);
-                    top->yaw = (int16_t)(yaw + 25);
-                }
+                // A palm: a crown of two bushes, drooping, on a trunk 2 to 3.4 tall: a wooden
+                // crate stretched thin, as a tall plant's stem is.
+                const sr_fixed_t height = SCENE_FIXED(2.0f) + SR_FIXED_MUL(r, SCENE_FIXED(1.4f));
+                scene_placement_t* trunk = scene_dense_next(SCENE_DENSE_TRUNKS);
+                if (trunk == NULL) { continue; }
+                *trunk = (scene_placement_t){ x, height / 2, z, (int16_t)yaw, SCENE_FIXED(0.08f), height / 2, SCENE_FIXED(0.08f) };
+                scene_dense_bush(x, height - SCENE_FIXED(0.15f), z, yaw, SCENE_FIXED(1.2f), SCENE_FIXED(0.8f));
+                scene_dense_bush(x, height - SCENE_FIXED(0.05f), z, yaw + 25, SCENE_FIXED(0.85f), SCENE_FIXED(1.0f));
             }
+        }
+    }
+    // Small plants between the cells, at half of the corners.
+    for (int32_t row = 0; row < 8; ++row)
+    {
+        for (int32_t column = 0; column < 9; ++column)
+        {
+            const uint32_t h = scene_hash((uint32_t)column, (uint32_t)row, 80u);
+            if ((h & 1u) != 0) { continue; }
+            const sr_fixed_t x = SCENE_FIXED(-6.4f) + column * SCENE_FIXED(1.6f) + (sr_fixed_t)((h >> 1) & 0x7ffu) - 0x400;
+            const sr_fixed_t z = SCENE_FIXED(-9.6f) + row * SCENE_FIXED(1.6f) + (sr_fixed_t)((h >> 12) & 0x7ffu) - 0x400;
+            if (scene_dense_clear(x, z)) { continue; }
+            scene_dense_bush(x, 0, z, (int32_t)((h >> 23) % 360u), SCENE_FIXED(0.4f) + scene_random(column, row, 81u) / 3, SCENE_FIXED(0.4f) + scene_random(column, row, 82u) / 2);
         }
     }
 }
@@ -871,7 +942,7 @@ static void scene_light(sr_3d_light_t* light)
 // The instances, in the order they are drawn: the sky, floor and walls, with no depth, first.
 // Then test_3d_scene's character, its crates, bushes and pillars, near to far, roughly, so that
 // most hidden pixels fail the depth test before shading. With dense, test_3d_scene_staged's: its
-// many more props too, and the character last, as the staged scene draws it over the rest.
+// jungle too, the palms' trunks after the crates, which picking can select, and the character last, as the staged scene draws it over the rest.
 static void scene_add_instances(sr_fixed_t sina, sr_fixed_t cosa, bool dense)
 {
     scene_instance_count = 0;
@@ -895,19 +966,30 @@ static void scene_add_instances(sr_fixed_t sina, sr_fixed_t cosa, bool dense)
         scene_player_index = scene_instance_count;
         scene_add(test_character_mesh(), &model);
     }
+    // The jungle has its own few crates, and its middle clear.
     scene_crates_first = scene_instance_count;
-    scene_add_placed(&wooden_crate, scene_wooden_crates, sizeof(scene_wooden_crates) / sizeof(*scene_wooden_crates));
-    if (dense) { scene_add_placed(&wooden_crate, scene_dense_wooden, scene_dense_counts[0]); }
-    scene_add_placed(&metal_crate, scene_metal_crates, sizeof(scene_metal_crates) / sizeof(*scene_metal_crates));
-    if (dense) { scene_add_placed(&metal_crate, scene_dense_metal, scene_dense_counts[1]); }
+    if (dense)
+    {
+        scene_add_placed(&wooden_crate, scene_dense_wooden, scene_dense_counts[SCENE_DENSE_WOODEN]);
+        scene_add_placed(&metal_crate, scene_dense_metal, scene_dense_counts[SCENE_DENSE_METAL]);
+    }
+    else
+    {
+        scene_add_placed(&wooden_crate, scene_wooden_crates, sizeof(scene_wooden_crates) / sizeof(*scene_wooden_crates));
+        scene_add_placed(&metal_crate, scene_metal_crates, sizeof(scene_metal_crates) / sizeof(*scene_metal_crates));
+    }
     scene_crates_end = scene_instance_count;
     if (scene_selected >= (int32_t)scene_crates_first && scene_selected < (int32_t)scene_crates_end) { scene_instances[scene_selected].material = &scene_selected_material; }
     scene_add_placed(&bush, scene_bushes, sizeof(scene_bushes) / sizeof(*scene_bushes));
-    if (dense) { scene_add_placed(&bush, scene_dense_bushes, scene_dense_counts[2]); }
+    if (dense)
+    {
+        scene_add_placed(&bush, scene_dense_bushes, scene_dense_counts[SCENE_DENSE_BUSHES]);
+        scene_add_placed(&wooden_crate, scene_dense_trunks, scene_dense_counts[SCENE_DENSE_TRUNKS]);
+    }
     scene_add_placed(&pillar, scene_pillars, sizeof(scene_pillars) / sizeof(*scene_pillars));
     if (dense)
     {
-        scene_add_placed(&pillar, scene_dense_pillars, scene_dense_counts[3]);
+        scene_add_placed(&pillar, scene_dense_pillars, scene_dense_counts[SCENE_DENSE_PILLARS]);
         scene_player_index = scene_instance_count;
         scene_add(test_character_mesh(), &model);
     }
@@ -1024,7 +1106,7 @@ void test_3d_scene(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa
 }
 
 // ---------------------------------------------------------------------------------------
-// The staged scene: test_3d_scene seen from a fixed camera, with many more props near and far.
+// The staged scene: test_3d_scene seen from a fixed camera, overgrown with plants near and far.
 // What doesn't move is drawn once into a pixmap and its z-buffer (staged), and each frame starts
 // from them (sr_3d_clear's .image and .depth), so that only the character is drawn again. It
 // is staged again when the backbuffer's size or scissor changes, or a crate is selected.
