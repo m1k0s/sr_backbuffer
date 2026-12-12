@@ -45,6 +45,7 @@ frame 3d_sprites_bands3 bb4db2ec8f456149
 frame 3d_sprites_bands8 bb4db2ec8f456149
 frame 3d_assets 4116428452193f4d
 frame 3d_assets_pack 4116428452193f4d
+frame text_pack 49f3b273735b92e9
 scissors shapes f8a769a80517b3fe
 scissors bitmap ee849e1f10a143a4
 scissors pixmap 932f11225f3f6a14
@@ -92,6 +93,7 @@ scissors 3d_sprites_bands3 f846a74c7e26ca7a
 scissors 3d_sprites_bands8 f846a74c7e26ca7a
 scissors 3d_assets 78de43c78c4dc052
 scissors 3d_assets_pack 78de43c78c4dc052
+scissors text_pack 181bfa23b420fb99
 banded32 shapes f33dceee5c6e7041
 banded32 bitmap 8c7e9b41da0d4728
 banded32 pixmap 3a1943948e4130d6
@@ -129,6 +131,7 @@ banded32 3d_orthographic_picking 17ad398fee800b0b
 banded32 3d_sprites 85983fa7c792761b
 banded32 3d_assets b0b13e566d31760f
 banded32 3d_assets_pack b0b13e566d31760f
+banded32 text_pack 4c507bb1d883f9fb
 banded7 shapes 2ef97a98bd36ac1f
 banded7 bitmap 731bff32b562984c
 banded7 pixmap 4bd69bd1d79dbe37
@@ -166,6 +169,7 @@ banded7 3d_orthographic_picking 76cc491919d39e62
 banded7 3d_sprites 6cc1f8fefd9c5f82
 banded7 3d_assets 9b22f19020a027eb
 banded7 3d_assets_pack 9b22f19020a027eb
+banded7 text_pack d9813dd13c9d855b
 resized shapes 655d02ddec7d9f24
 resized bitmap 6dfc94e36d3fb33d
 resized pixmap 6dfc94e36d3fb33d
@@ -213,6 +217,7 @@ resized 3d_sprites_bands3 fe986903ecbe2173
 resized 3d_sprites_bands8 fe986903ecbe2173
 resized 3d_assets 02333d6c5555f20b
 resized 3d_assets_pack 02333d6c5555f20b
+resized text_pack e7583cd05e78ee3d
 resized_banded32 shapes f0718366718562c6
 resized_banded32 bitmap 6435b947ae8d257d
 resized_banded32 pixmap 6435b947ae8d257d
@@ -250,4 +255,5 @@ resized_banded32 3d_orthographic_picking 88274988215c0780
 resized_banded32 3d_sprites b45f010b67641fb3
 resized_banded32 3d_assets 88e34ec481657bfc
 resized_banded32 3d_assets_pack 88e34ec481657bfc
+resized_banded32 text_pack aa8473e1f08e81c2
 nuklear demo a9d68b4eecf98d96

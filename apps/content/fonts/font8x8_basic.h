@@ -28,14 +28,14 @@ const sr_font_t* font8x8_basic(void);
 #define font8x8_basic_pixmap_height 8
 
 // Each row's colour, and _ for the chroma key (0).
-#define C0 sr_pixel(0xffFFF4A0)
-#define C1 sr_pixel(0xffFFE070)
-#define C2 sr_pixel(0xffFFC840)
-#define C3 sr_pixel(0xffFFA830)
-#define C4 sr_pixel(0xffFF8828)
-#define C5 sr_pixel(0xffF06420)
-#define C6 sr_pixel(0xffD04418)
-#define C7 sr_pixel(0xffA83010)
+#define C0 sr_pixel(0xffFFF7A5)
+#define C1 sr_pixel(0xffFFE373)
+#define C2 sr_pixel(0xffFFCB42)
+#define C3 sr_pixel(0xffFFAA31)
+#define C4 sr_pixel(0xffFF8A29)
+#define C5 sr_pixel(0xffF76521)
+#define C6 sr_pixel(0xffD64518)
+#define C7 sr_pixel(0xffAD3010)
 #define _ 0
 
 static const sr_pixel_t font8x8_basic_pixmap[] PROGMEM = {

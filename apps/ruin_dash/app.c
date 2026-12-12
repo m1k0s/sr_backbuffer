@@ -33,15 +33,14 @@
 
 #include "sr_backbuffer.h"
 #include "sr_3d.h"
-#include "minogram_6x10.h"
-#include "noto_sans_mono_regular_13pt_7b.h"
-#include "font8x8_basic.h"
 #include "app.h"
 #include "platform.h"
 #include "game.h"
-// The meshes are in the pack, resources/ruin_dash.srpack, exported from Unity with its ids header.
+// The meshes are in the pack resources/ruin_dash.srpack, exported from Unity with its ids header;
+// the fonts in resources/ruin_dash_fonts.srpack, which tools/assets/make_pack.py makes with its.
 #include "sr_assets.h"
 #include "ruin_dash_assets.h"
+#include "ruin_dash_fonts.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -173,6 +172,8 @@ static sr_display_t* display;
 static sr_3d_z_buffer_t* z_buffer;
 static sr_3d_camera_t camera;
 static sr_3d_light_t light;
+static const sr_font_t* small_font;
+static const sr_font_t* large_font;
 static const sr_font_t* font;
 static const sr_font_t* title_font;
 static platform_screen_t screen;
@@ -232,18 +233,32 @@ typedef enum
 
 static const sr_3d_mesh_t* pieces[PIECE_COUNT];
 
-// The pack every mesh comes from, open and loaded from app_init to app_cleanup.
+// The packs every mesh and font come from, open and loaded from app_init to app_cleanup.
 static platform_file_t assets_file;
 static sr_assets_t* assets;
+static platform_file_t fonts_file;
+static sr_assets_t* fonts;
 
-static void assets_load(void)
+static sr_assets_t* pack_load(const char* name, platform_file_t* file)
 {
-    if (!platform_file_open(PLATFORM_FILES_RESOURCES, "ruin_dash.srpack", display->allocator, &assets_file) ||
-        (assets = sr_assets_load(assets_file.data, assets_file.size, display->allocator)) == NULL)
+    sr_assets_t* pack = NULL;
+    if (!platform_file_open(PLATFORM_FILES_RESOURCES, name, display->allocator, file) ||
+        (pack = sr_assets_load(file->data, file->size, display->allocator)) == NULL)
     {
-        platform_log("ruin_dash: resources/ruin_dash.srpack is missing or doesn't load\n");
+        char text[96];
+        snprintf(text, sizeof(text), "ruin_dash: resources/%s is missing or doesn't load\n", name);
+        platform_log(text);
         assert(false);
     }
+    return pack;
+}
+
+// A font in the fonts' pack, which has every font the game asks for.
+static const sr_font_t* font_find(uint32_t id)
+{
+    const sr_font_t* found = (const sr_font_t*)sr_assets_get(fonts, SR_ASSETS_TYPE_FONT, id);
+    assert(found != NULL);
+    return found;
 }
 
 // A mesh in the pack, which has every mesh the game asks for.
@@ -1379,7 +1394,7 @@ static void draw_overlay(sr_backbuffer_t* backbuffer)
     const bool blink = (game.tick / 30) % 3 != 0;
     if (RUIN_DASH_SHOW_FPS)
     {
-        draw_text(backbuffer, minogram_6x10(), fps_text, right, top + font->y_advance, ALIGN_RIGHT, TEXT_COLOR);
+        draw_text(backbuffer, small_font, fps_text, right, top + font->y_advance, ALIGN_RIGHT, TEXT_COLOR);
     }
 
     if (game.state == STATE_TITLE)
@@ -1463,7 +1478,7 @@ static void resize(const sr_backbuffer_t* backbuffer)
     z_buffer = sr_3d_z_buffer_create(backbuffer->width, backbuffer->height, backbuffer->display->allocator);
     assert(z_buffer != NULL);
     platform_screen(&screen);
-    font = backbuffer->width >= LARGE_SIDE && backbuffer->height >= LARGE_SIDE ? noto_sans_mono_regular_13pt_7b() : minogram_6x10();
+    font = backbuffer->width >= LARGE_SIDE && backbuffer->height >= LARGE_SIDE ? large_font : small_font;
     camera.half_width = SR_INT32_TO_FIXED(backbuffer->width) / 2;
     camera.half_height = SR_INT32_TO_FIXED(backbuffer->height) / 2;
     const sr_fixed_t aspect = SR_FIXED_DIV(camera.half_width, camera.half_height);
@@ -1507,7 +1522,11 @@ void app_configure(app_config_t* config)
 void app_init(sr_display_t* app_display)
 {
     display = app_display;
-    assets_load();
+    assets = pack_load("ruin_dash.srpack", &assets_file);
+    fonts = pack_load("ruin_dash_fonts.srpack", &fonts_file);
+    small_font = font_find(RUIN_DASH_FONT_MINOGRAM_6X10);
+    large_font = font_find(RUIN_DASH_FONT_NOTO_SANS_MONO_REGULAR_13PT_7B);
+    title_font = font_find(RUIN_DASH_FONT_FONT8X8_BASIC);
     runner = mesh_find(RUIN_DASH_MESH_CHARACTER_MALE_G);
     assert(runner->clips_count > RUIN_DASH_CLIP_INDEX_CHARACTER_MALE_G_EMOTE_YES);
     sr_3d_animator_init(&animator, runner->clips, runner->clips_count, RUIN_DASH_CLIP_INDEX_CHARACTER_MALE_G_IDLE);
@@ -1531,7 +1550,6 @@ void app_init(sr_display_t* app_display)
     sr_3d_transform_look_at(&light.transform, light_position, origin, up);
     impostors_create(display->allocator);
 
-    title_font = font8x8_basic();
     game_init();
     best_load();
     resize(display->backbuffer);
@@ -1601,6 +1619,9 @@ void app_cleanup(void)
     sr_assets_unload(assets);
     assets = NULL;
     platform_file_close(&assets_file);
+    sr_assets_unload(fonts);
+    fonts = NULL;
+    platform_file_close(&fonts_file);
 }
 
 void app_event(const app_event_t* event)
@@ -1624,7 +1645,6 @@ void app_event(const app_event_t* event)
 #undef F
 
 // The game's code, after the app so that the app can't lean on what it includes. The
-// libraries, fonts and meshes are compiled in files of their own, so that an edit here
-// doesn't recompile them.
+// libraries are compiled in files of their own, so that an edit here doesn't recompile them.
 #define RUIN_DASH_GAME_IMPLEMENTATION
 #include "game.h"
