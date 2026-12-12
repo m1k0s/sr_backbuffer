@@ -47,6 +47,10 @@ static inline sr_pixel_t nk_color_to_pixel(const struct nk_color* c)
 enum { nk_backbuffer_strokes_and_alpha = NK_BACKBUFFER_RENDERER >= 1 };
 enum { nk_backbuffer_blend = nk_backbuffer_strokes_and_alpha && NK_BACKBUFFER_BLEND };
 
+/* The flags for the shapes NK_BACKBUFFER_ANTIALIAS antialiases: circles, rounded rects and arcs,
+ * filled or a pixel thick. */
+enum { nk_backbuffer_curved_flags = SR_CLIP_CHECKED_NONE | (NK_BACKBUFFER_ANTIALIAS ? SR_DRAW_ANTIALIAS : 0) };
+
 /* A command's stroke thickness: 1 with renderer 0, which draws every outline 1 pixel wide. */
 static inline int32_t nk_backbuffer_thickness(int32_t line_thickness)
 {
@@ -331,7 +335,7 @@ static void nk_backbuffer_stroke_rect(sr_backbuffer_t* backbuffer, int32_t x, in
         }
         else
         {
-            sr_draw_rect_rounded(backbuffer, SR_CLIP_CHECKED_NONE, (int16_t)x, (int16_t)y, (int16_t)w, (int16_t)h, (int16_t)rounding, color);
+            sr_draw_rect_rounded(backbuffer, nk_backbuffer_curved_flags, (int16_t)x, (int16_t)y, (int16_t)w, (int16_t)h, (int16_t)rounding, color);
         }
         return;
     }
@@ -435,7 +439,7 @@ NK_API void nk_backbuffer_render(struct nk_context* context, sr_backbuffer_t* ba
             if (!nk_color_is_visible(&r->color)) { break; }
             if (r->rounding != 0)
             {
-                sr_fill_rect_rounded(backbuffer, SR_CLIP_CHECKED_NONE, r->x, r->y, r->w, r->h, r->rounding, nk_color_to_pixel(&r->color));
+                sr_fill_rect_rounded(backbuffer, nk_backbuffer_curved_flags, r->x, r->y, r->w, r->h, r->rounding, nk_color_to_pixel(&r->color));
             }
             else if (!nk_backbuffer_blend || r->color.a == 255)
             {
@@ -461,7 +465,7 @@ NK_API void nk_backbuffer_render(struct nk_context* context, sr_backbuffer_t* ba
             if (!nk_color_is_visible(&c->color)) { break; }
             if (nk_backbuffer_thickness(c->line_thickness) <= 1)
             {
-                sr_draw_circle(backbuffer, SR_CLIP_CHECKED_NONE, c->x, c->y, c->w, c->h, nk_color_to_pixel(&c->color));
+                sr_draw_circle(backbuffer, nk_backbuffer_curved_flags, c->x, c->y, c->w, c->h, nk_color_to_pixel(&c->color));
             }
             else if (c->w > 0 && c->h > 0)
             {
@@ -475,7 +479,7 @@ NK_API void nk_backbuffer_render(struct nk_context* context, sr_backbuffer_t* ba
         case NK_COMMAND_CIRCLE_FILLED: {
             const struct nk_command_circle_filled* c = (const struct nk_command_circle_filled *)cmd;
             if (!nk_color_is_visible(&c->color)) { break; }
-            sr_fill_circle(backbuffer, SR_CLIP_CHECKED_NONE, c->x, c->y, c->w, c->h, nk_color_to_pixel(&c->color));
+            sr_fill_circle(backbuffer, nk_backbuffer_curved_flags, c->x, c->y, c->w, c->h, nk_color_to_pixel(&c->color));
             break; }
         case NK_COMMAND_TRIANGLE: {
             const struct nk_command_triangle* t = (const struct nk_command_triangle*)cmd;
@@ -540,7 +544,7 @@ NK_API void nk_backbuffer_render(struct nk_context* context, sr_backbuffer_t* ba
             sr_fixed_t a_max = SR_FIXED_MUL(SR_FLOAT_TO_FIXED(a->a[1]), SR_FIXED_TO_DEG);
             if (nk_backbuffer_thickness(a->line_thickness) <= 1)
             {
-                sr_draw_arc_closed(backbuffer, SR_CLIP_CHECKED_NONE, a->cx, a->cy, a->r, a_min, a_max, nk_color_to_pixel(&a->color));
+                sr_draw_arc_closed(backbuffer, nk_backbuffer_curved_flags, a->cx, a->cy, a->r, a_min, a_max, nk_color_to_pixel(&a->color));
             }
             else if (a->r > 0)
             {
@@ -577,7 +581,7 @@ NK_API void nk_backbuffer_render(struct nk_context* context, sr_backbuffer_t* ba
             if (!nk_color_is_visible(&a->color)) { break; }
             sr_fixed_t a_min = SR_FIXED_MUL(SR_FLOAT_TO_FIXED(a->a[0]), SR_FIXED_TO_DEG);
             sr_fixed_t a_max = SR_FIXED_MUL(SR_FLOAT_TO_FIXED(a->a[1]), SR_FIXED_TO_DEG);
-            sr_fill_arc(backbuffer, SR_CLIP_CHECKED_NONE, a->cx, a->cy, a->r, a_min, a_max, nk_color_to_pixel(&a->color));
+            sr_fill_arc(backbuffer, nk_backbuffer_curved_flags, a->cx, a->cy, a->r, a_min, a_max, nk_color_to_pixel(&a->color));
             break; }
         case NK_COMMAND_CURVE: {
             const struct nk_command_curve* c = (const struct nk_command_curve *)cmd;

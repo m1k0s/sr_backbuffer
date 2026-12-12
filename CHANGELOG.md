@@ -10,6 +10,10 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- `NK_BACKBUFFER_ANTIALIAS`, in `nuklear_backbuffer.h`: built as 1, the Nuklear renderer
+  antialiases the edges of filled circles, rounded rects and arcs, and of their outlines a pixel
+  thick (`SR_DRAW_ANTIALIAS`). 0 by default, which draws as before. Thicker outlines stay
+  aliased. The check driver's `nkantialias` configuration builds it.
 - Probes, in `sr_backbuffer.h`: `SR_PROBE_BEGIN(name)` and `SR_PROBE_END(name)` around a part of
   a function count the ticks between them (`SR_PROBE_TICKS()`: CCOUNT's cycles on the ESP32) in
   `-DSR_PROBES=1` builds and are nothing otherwise. `sr_probe(i)` lists the probes that have run

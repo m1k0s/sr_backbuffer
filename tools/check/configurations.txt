@@ -3,7 +3,8 @@
 # and regression.bat check it; it has no golden file). affine is sr_3d.h built without
 # perspective correction, every material drawn affine; nodither is esp32 with dithering
 # off (SR_DITHER); noantialias is esp32 without antialiased drawing (SR_ANTIALIAS); blend is
-# macos with Nuklear's translucent fills blended (NK_BACKBUFFER_BLEND).
+# macos with Nuklear's translucent fills blended (NK_BACKBUFFER_BLEND); nkantialias is macos
+# with Nuklear's circles, rounded rects and arcs antialiased (NK_BACKBUFFER_ANTIALIAS).
 macos -DSR_PIXEL_RGB565 -DSR_3D_PERSPECTIVE_CORRECTION=1
 esp32 -DSR_PIXEL_RGB565_SWAPPED
 affine -DSR_PIXEL_RGB565_SWAPPED -DSR_3D_PERSPECTIVE_CORRECTION=0
@@ -11,6 +12,7 @@ pixel888 -DSR_PIXEL_XRGB8888
 nodither -DSR_PIXEL_RGB565_SWAPPED -DSR_DITHER=0
 noantialias -DSR_PIXEL_RGB565_SWAPPED -DSR_ANTIALIAS=0
 blend -DSR_PIXEL_RGB565 -DNK_BACKBUFFER_BLEND=1
+nkantialias -DSR_PIXEL_RGB565 -DNK_BACKBUFFER_ANTIALIAS=1
 rasterizer0 -DSR_PIXEL_RGB565 -DSR_TRIANGLE_RASTERIZER=0
 rasterizer2 -DSR_PIXEL_RGB565 -DSR_TRIANGLE_RASTERIZER=2
 profile -DSR_PIXEL_RGB565_SWAPPED -DSR_3D_PROFILE=1 -DSR_3D_PROFILE_COUNTERS=1
