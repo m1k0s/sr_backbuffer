@@ -164,6 +164,11 @@ const sr_font_t* test_assets_font(sr_backbuffer_t* backbuffer, const sr_font_t* 
 void test_3d_sprites(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, uint32_t frame, sr_fixed_t ox, sr_fixed_t oy);
 void test_3d_sprites_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, uint32_t frame, sr_fixed_t ox, sr_fixed_t oy, uint16_t band_count, sr_run_parallel_t run);
 void test_3d_sprites_draw(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t oy, sr_run_parallel_t run);
+// Picking test_3d_sprites as it was last drawn or prepared: a press at a point of the backbuffer
+// selects the sprite drawn there, or deselects. test_3d_sprites_picking draws it with dots over
+// it every 8 pixels, coloured by the mesh or sprite each point shows, as test_3d_scene_picking.
+void test_3d_sprites_press(int32_t x, int32_t y);
+void test_3d_sprites_picking(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, uint32_t frame, sr_fixed_t ox, sr_fixed_t oy);
 // What test_motion shows: a ball, where it is, and the motion sensors' readings
 // (platform_motion_t's, along the backbuffer's axes).
 typedef struct

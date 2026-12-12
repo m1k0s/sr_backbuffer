@@ -1001,6 +1001,7 @@ static void render(const state_t* state, uint32_t delta_ms)
     // test_edge_cases(backbuffer, sina, cosa, ox, oy, pixmap); // what no other scene draws
     // test_3d_edge_cases(backbuffer, sina, cosa, ox, oy); // meshes no other scene draws
     // test_3d_sprites(backbuffer, sina, cosa, platform_millis() / 100, ox, oy); // trees, an explosion and labels as sprites
+    // test_3d_sprites_picking(backbuffer, sina, cosa, platform_millis() / 100, ox, oy); // test_3d_sprites with a dot every 8 pixels, coloured by the mesh or sprite picked there
     // test_3d_skinning(backbuffer, sina, cosa, ox, oy); // a hand-built skinned mesh
     // test_3d_assets(backbuffer, sina, cosa, ox, oy, true); // meshes and sprites from an asset pack
 #endif
@@ -1289,6 +1290,8 @@ static void drag_start(int32_t x, int32_t y)
     drag_scene = test_3d_scene_press(x, y);
     if (drag_scene) { drag_down = false; }
 #endif
+    // A press selects the sprite there, if test_3d_sprites is drawn.
+    test_3d_sprites_press(x, y);
     drag_x = x;
     drag_y = y;
     long_press_down = drag_down;
