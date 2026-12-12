@@ -39,6 +39,8 @@ frame 3d_scene_bands1 dad58dbdddd2d586
 frame 3d_scene_bands3 dad58dbdddd2d586
 frame 3d_scene_bands8 dad58dbdddd2d586
 frame 3d_scene_prepass dad58dbdddd2d586
+frame 3d_scene_dense f8cd2b7aa716c0c7
+frame 3d_scene_staged f8cd2b7aa716c0c7
 frame 3d_sprites 783952a543151e0b
 frame 3d_sprites_bands1 783952a543151e0b
 frame 3d_sprites_bands3 783952a543151e0b
@@ -88,6 +90,8 @@ scissors 3d_scene_bands1 737da3ab4bad2776
 scissors 3d_scene_bands3 737da3ab4bad2776
 scissors 3d_scene_bands8 737da3ab4bad2776
 scissors 3d_scene_prepass 737da3ab4bad2776
+scissors 3d_scene_dense 149e0a7584e3e777
+scissors 3d_scene_staged 149e0a7584e3e777
 scissors 3d_sprites 8c6f120618545ec1
 scissors 3d_sprites_bands1 8c6f120618545ec1
 scissors 3d_sprites_bands3 8c6f120618545ec1
@@ -130,6 +134,8 @@ banded32 nuklear_scissor 03cde03157e566c5
 banded32 3d_teapot_threads c63984efea9b6e5f
 banded32 3d_scene_threads ef40ac2cd1bf6ffb
 banded32 3d_orthographic_picking e9614f47be558757
+banded32 3d_scene_dense d5343152b38a4072
+banded32 3d_scene_staged d5343152b38a4072
 banded32 3d_sprites 0b1901e74f4ee285
 banded32 3d_sprites_picking 2b094595bfed92ef
 banded32 3d_assets 4cdefa2851ec8e86
@@ -169,6 +175,8 @@ banded7 nuklear_scissor 36662fbaa8597f25
 banded7 3d_teapot_threads 564f13d952cc39e7
 banded7 3d_scene_threads 4858d1d3f150aa2b
 banded7 3d_orthographic_picking 8cc3b52b3909db5a
+banded7 3d_scene_dense fc502e7416370ea7
+banded7 3d_scene_staged fc502e7416370ea7
 banded7 3d_sprites f100a15d50d2894b
 banded7 3d_sprites_picking 58c25b225244083c
 banded7 3d_assets fa0583bbcb4ab22a
@@ -215,6 +223,8 @@ resized 3d_scene_bands1 a034ff2df07aa60e
 resized 3d_scene_bands3 a034ff2df07aa60e
 resized 3d_scene_bands8 a034ff2df07aa60e
 resized 3d_scene_prepass a034ff2df07aa60e
+resized 3d_scene_dense 6c4059eda6bff9ce
+resized 3d_scene_staged 6c4059eda6bff9ce
 resized 3d_sprites 3e41e9af1c8ab875
 resized 3d_sprites_bands1 3e41e9af1c8ab875
 resized 3d_sprites_bands3 3e41e9af1c8ab875
@@ -257,6 +267,8 @@ resized_banded32 nuklear_scissor e7858b63dfd430a5
 resized_banded32 3d_teapot_threads 4f683b8d90e65476
 resized_banded32 3d_scene_threads dd3bf2ad52bed2d1
 resized_banded32 3d_orthographic_picking 1e835e98797f6fa5
+resized_banded32 3d_scene_dense 0b52ccf29b85206b
+resized_banded32 3d_scene_staged 0b52ccf29b85206b
 resized_banded32 3d_sprites 205d21b2ee3d7dd7
 resized_banded32 3d_sprites_picking 09849284ff60c8ae
 resized_banded32 3d_assets 4819f80b6c7b2514

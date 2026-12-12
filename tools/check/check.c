@@ -181,6 +181,8 @@ static void draw_3d_scene_bands1(const frame_t* f) { draw_3d_scene_bands(f, 1); 
 static void draw_3d_scene_bands3(const frame_t* f) { draw_3d_scene_bands(f, 3); }
 static void draw_3d_scene_bands8(const frame_t* f) { draw_3d_scene_bands(f, 8); }
 static void draw_3d_scene_prepass(const frame_t* f) { test_3d_scene_meshes(f->bb, f->s, f->c, f->ox, f->oy, &sr_run_serial, false, true); }
+static void draw_3d_scene_dense(const frame_t* f) { test_3d_scene_staged(f->bb, f->s, f->c, false, &sr_run_serial); }
+static void draw_3d_scene_staged(const frame_t* f) { test_3d_scene_staged(f->bb, f->s, f->c, true, 0); }
 static void draw_3d_sprites(const frame_t* f) { test_3d_sprites(f->bb, f->s, f->c, (uint32_t)f->degrees / 10u, f->ox, f->oy); }
 static void draw_3d_sprites_picking(const frame_t* f) { test_3d_sprites_picking(f->bb, f->s, f->c, (uint32_t)f->degrees / 10u, f->ox, f->oy); }
 static void draw_3d_sprites_bands1(const frame_t* f) { draw_3d_sprites_bands(f, 1); }
@@ -237,6 +239,8 @@ static const scene_t scene_list[] =
     { "3d_scene_prepass", draw_3d_scene_prepass, true, "3d_scene_bands1" },
     // The scene from a fixed camera with many more props: drawn whole every frame, and staged
     // once (sr_3d_clear's .image and .depth) with the character alone drawn over it.
+    { "3d_scene_dense", draw_3d_scene_dense, false, NULL },
+    { "3d_scene_staged", draw_3d_scene_staged, false, "3d_scene_dense" },
     // Sprites queued by a display with the meshes, and through a list of 1, 3 and 8 bands.
     { "3d_sprites", draw_3d_sprites, false, NULL },
     { "3d_sprites_bands1", draw_3d_sprites_bands1, true, "3d_sprites" },

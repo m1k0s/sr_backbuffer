@@ -86,6 +86,13 @@ void test_3d_scene_draw(sr_backbuffer_t* backbuffer, sr_run_parallel_t run);
 // prepass, the meshes that write depth are drawn first with a SR_3D_COLOR_WRITE_OFF material,
 // which draws the same pixels.
 void test_3d_scene_meshes(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy, sr_run_parallel_t run, bool clear, bool prepass);
+// test_3d_scene from a fixed camera, with many more props near and far: what doesn't move is
+// drawn once (staged) into a pixmap and its z-buffer, and each frame is cleared to them
+// (sr_3d_clear's .image and .depth) and only the character drawn, which spins by sina and cosa
+// and can be dragged and crates selected as in test_3d_scene. Without staged, everything is
+// drawn every frame: the same pixels. Before sr_display_wait: it draws through the display's
+// queue, on run's threads (NULL: the display's).
+void test_3d_scene_staged(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, bool staged, sr_run_parallel_t run);
 // Picking (sr_3d_pick_mesh) in test_3d_scene as it was last prepared. A press at a point of the
 // backbuffer selects the crate there, which is then drawn lit up, or grabs the character, and
 // returns whether it grabbed it: a drag then moves the character along the floor, keeping the
