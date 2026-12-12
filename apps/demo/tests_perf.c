@@ -484,6 +484,12 @@ static void perf_op_fill_triangle(sr_backbuffer_t* backbuffer, uint16_t i)
     sr_fill_triangle(backbuffer, SR_CLIP_CHECKED_NONE, t[0], t[1], t[2], t[3], t[4], t[5], perf_color[i]);
 }
 
+static void perf_op_fill_triangle_aa(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    const int16_t* t = perf_tri[i];
+    sr_fill_triangle(backbuffer, SR_CLIP_CHECKED_NONE | SR_DRAW_ANTIALIAS, t[0], t[1], t[2], t[3], t[4], t[5], perf_color[i]);
+}
+
 static void perf_op_interpolate_triangle_rgb(sr_backbuffer_t* backbuffer, uint16_t i)
 {
     sr_interpolate_triangle(backbuffer, SR_CLIP_CHECKED_NONE, 5, perf_vertex[i][0], perf_vertex[i][1], perf_vertex[i][2], &sr_interpolate_scanline_RGB, (sr_handle_t){ .ptr = NULL });
@@ -507,6 +513,11 @@ static void perf_op_fill_rect_multi_color(sr_backbuffer_t* backbuffer, uint16_t 
 static void perf_op_fill_polygon(sr_backbuffer_t* backbuffer, uint16_t i)
 {
     sr_fill_polygon(backbuffer, SR_CLIP_CHECKED_NONE, perf_poly[i], (uint16_t)(perf_poly_count * 2), perf_color[i]);
+}
+
+static void perf_op_fill_polygon_aa(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    sr_fill_polygon(backbuffer, SR_CLIP_CHECKED_NONE | SR_DRAW_ANTIALIAS, perf_poly[i], (uint16_t)(perf_poly_count * 2), perf_color[i]);
 }
 
 static void perf_op_fill_arc(sr_backbuffer_t* backbuffer, uint16_t i)
@@ -1680,6 +1691,15 @@ void test_perf(sr_display_t* display, sr_backbuffer_t* bitmap, sr_backbuffer_t* 
         perf_run(backbuffer, triangles[t].flat, &perf_op_fill_triangle, PERF_SHAPES);
         perf_run(backbuffer, triangles[t].rgb, &perf_op_interpolate_triangle_rgb, PERF_SHAPES);
     }
+    // The same triangles as sr_fill_triangle 8, 32 and 96 (their seeds), antialiased.
+    static const struct { const char* name; int16_t size; } aa_triangles[] = {
+        { "sr_fill_triangle aa 8", 8 }, { "sr_fill_triangle aa 32", 32 }, { "sr_fill_triangle aa 96", 96 },
+    };
+    for (uint32_t t = 0; t < sizeof(aa_triangles) / sizeof(aa_triangles[0]); ++t)
+    {
+        perf_seed = 10u + t; perf_triangles(backbuffer, aa_triangles[t].size, false);
+        perf_run(backbuffer, aa_triangles[t].name, &perf_op_fill_triangle_aa, PERF_SHAPES);
+    }
 
     static const uint16_t raster_n[] = { 2, 5, 8 };
     static const int16_t raster_height[] = { 1, 16, 64 };
@@ -1748,8 +1768,10 @@ void test_perf(sr_display_t* display, sr_backbuffer_t* bitmap, sr_backbuffer_t* 
 
     perf_seed = 40; perf_polygons(backbuffer, 5, 2, 40, false);
     perf_run(backbuffer, "sr_fill_polygon star 40", &perf_op_fill_polygon, PERF_SHAPES);
+    perf_run(backbuffer, "sr_fill_polygon aa star 40", &perf_op_fill_polygon_aa, PERF_SHAPES);
     perf_seed = 41; perf_polygons(backbuffer, 16, 1, 40, false);
     perf_run(backbuffer, "sr_fill_polygon 16-gon 40", &perf_op_fill_polygon, PERF_SHAPES);
+    perf_run(backbuffer, "sr_fill_polygon aa 16-gon 40", &perf_op_fill_polygon_aa, PERF_SHAPES);
     perf_seed = 42; perf_polygons(backbuffer, 16, 1, 80, true);
     perf_run(backbuffer, "sr_fill_polygon 16-gon clip", &perf_op_fill_polygon, PERF_SHAPES);
     perf_seed = 43; perf_arcs(backbuffer, 48, 240, false);

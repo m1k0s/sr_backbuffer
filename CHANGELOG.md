@@ -28,9 +28,13 @@ to the pixels drawn is listed under Changed.
   taken by `sr_draw_line()`, the circles and ellipses, the rounded rects and the arcs, drawn and
   filled. Their antialiased edges lie on the pixels' outer edges, blended by each pixel's
   distance from the edge, and at a flat or narrow ellipse's tips by its width across the pixel;
-  inside they are opaque spans, so the cost is in the edge. Scene
-  `aa_shapes` shows them. `SR_ANTIALIAS 0` leaves antialiased drawing out of the build, and the
-  flag is then ignored.
+  inside they are opaque spans, so the cost is in the edge. `sr_fill_triangle()` and
+  `sr_fill_polygon()` take it too: a corner (x, y) is pixel (x, y)'s top-left corner, and each
+  pixel is blended by the area of it inside, exactly except where edges cross, so a rect covers
+  the same pixels as aliased and a thin stroke keeps its weight. Triangles that share an edge
+  each blend it, so a shape built of them shows its seams. Scenes `aa_shapes` and `aa_polygons`
+  show them. `SR_ANTIALIAS 0` leaves antialiased drawing out of the build, and the flag is then
+  ignored.
 - `SR_DRAW_BILINEAR`, a draw flag for `sr_draw_image()` and `sr_draw_sprite()`: a scaled pixmap
   blends its four nearest pixels, dithered under `SR_DITHER`, in 32nds of a pixel on 565 (all
   three channels in one multiply) and 256ths on XRGB8888. Its chroma key blends as the pixels

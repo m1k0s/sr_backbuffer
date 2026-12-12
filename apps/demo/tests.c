@@ -220,6 +220,164 @@ void test_aa_shapes(sr_backbuffer_t* backbuffer, sr_fixed_t angle, sr_fixed_t ox
     }
 }
 
+// Antialiased triangles and polygons (SR_DRAW_ANTIALIAS) turning with the angle, in a grid of
+// cells over two colours each so that the blends show.
+void test_aa_polygons(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy)
+{
+    const int32_t cw = backbuffer->width / 4;
+    const int32_t ch = backbuffer->height / 3;
+    const int32_t s = (cw < ch ? cw : ch) - 4;
+    const int32_t r = s / 2;
+
+    // A point fx, fy pixels from the centre (sr_fixed_t), turned by the angle and rounded to a
+    // pixel; TEST_AA_POINT takes px, py in 64ths of r.
+    #define TEST_AA_POINT_AT(out, fx, fy) \
+        do { \
+            const sr_fixed_t qx = (fx); \
+            const sr_fixed_t qy = (fy); \
+            (out)[0] = (int16_t)(cx + SR_FIXED_TO_INT32(SR_FIXED_MUL(qx, cosa) - SR_FIXED_MUL(qy, sina) + SR_FIXED_HALF)); \
+            (out)[1] = (int16_t)(cy + SR_FIXED_TO_INT32(SR_FIXED_MUL(qx, sina) + SR_FIXED_MUL(qy, cosa) + SR_FIXED_HALF)); \
+        } while (false)
+    #define TEST_AA_POINT(out, px, py) TEST_AA_POINT_AT(out, SR_INT32_TO_FIXED(r) / 64 * (px), SR_INT32_TO_FIXED(r) / 64 * (py))
+
+    static const int8_t star[5][2] = { { 0, -64 }, { 38, 52 }, { -61, -20 }, { 61, -20 }, { -38, 52 } };
+    static const int8_t arrow[4][2] = { { -44, -36 }, { 44, 0 }, { -44, 36 }, { -20, 0 } };
+    // A square with a square hole, joined by a bridge of no width, so even-odd leaves it empty.
+    static const int8_t hole[10][2] = { { -44, -44 }, { 44, -44 }, { 44, 44 }, { -44, 44 }, { -44, -44 }, { -20, -20 }, { -20, 20 }, { 20, 20 }, { 20, -20 }, { -20, -20 } };
+
+    for (int32_t cell = 0; cell < 12; ++cell)
+    {
+        const int32_t x = (cell & 3) * cw + SR_FIXED_TO_INT32(ox);
+        const int32_t y = (cell >> 2) * ch + SR_FIXED_TO_INT32(oy);
+        const uint16_t backdrop = sr_scissor_check_rect(backbuffer, x, y, cw, ch);
+        sr_fill_rect(backbuffer, backdrop, x, y, cw / 2, ch, sr_pack_pixel(16, 24, 64));
+        sr_fill_rect(backbuffer, backdrop, x + cw / 2, y, cw - cw / 2, ch, sr_pack_pixel(160, 160, 160));
+
+        const int32_t l = x + 2;
+        const int32_t t = y + 2;
+        const int32_t cx = l + r;
+        const int32_t cy = t + r;
+        // Every shape fits in s + 1 pixels square.
+        const uint16_t flags = (uint16_t)(sr_scissor_check_rect(backbuffer, l, t, s + 1, s + 1) | SR_DRAW_ANTIALIAS);
+        int16_t v[100][2];
+        switch (cell)
+        {
+            case 0:
+                TEST_AA_POINT(v[0], 0, -62);
+                TEST_AA_POINT(v[1], 54, 31);
+                TEST_AA_POINT(v[2], -54, 31);
+                sr_fill_triangle(backbuffer, flags, v[0][0], v[0][1], v[1][0], v[1][1], v[2][0], v[2][1], SR_PIXEL_YELLOW);
+                break;
+            case 1:
+                TEST_AA_POINT(v[0], -44, -44);
+                TEST_AA_POINT(v[1], 44, -44);
+                TEST_AA_POINT(v[2], 44, 44);
+                TEST_AA_POINT(v[3], -44, 44);
+                sr_fill_polygon(backbuffer, flags, &v[0][0], 8, SR_PIXEL_WHITE);
+                break;
+            case 2:
+                for (int32_t i = 0; i < 5; ++i) { TEST_AA_POINT(v[i], star[i][0], star[i][1]); }
+                sr_fill_polygon(backbuffer, flags, &v[0][0], 10, SR_PIXEL_RED);
+                break;
+            case 3:
+                for (int32_t i = 0; i < 4; ++i) { TEST_AA_POINT(v[i], arrow[i][0], arrow[i][1]); }
+                sr_fill_polygon(backbuffer, flags, &v[0][0], 8, SR_PIXEL_GREEN);
+                break;
+            case 4:
+                // Strokes as thin quads, as Nuklear's renderer builds them: half a pixel to 3
+                // pixels wide, fanned out.
+                for (int32_t i = 0; i < 6; ++i)
+                {
+                    const int32_t dy = -40 + i * 16;
+                    const int32_t half = 1 + i;
+                    TEST_AA_POINT(v[0], -44, dy - half / 2);
+                    TEST_AA_POINT(v[1], 44, -dy - half / 2);
+                    TEST_AA_POINT(v[2], 44, -dy + (half + 1) / 2);
+                    TEST_AA_POINT(v[3], -44, dy + (half + 1) / 2);
+                    sr_fill_polygon(backbuffer, flags, &v[0][0], 8, SR_PIXEL_CYAN);
+                }
+                break;
+            case 5:
+                // A fan of triangles that share edges: each blends a shared edge, so the
+                // backdrop shows faintly along it (see sr_fill_triangle).
+                TEST_AA_POINT(v[0], 0, 0);
+                for (int32_t i = 0; i < 6; ++i)
+                {
+                    sr_fixed_t a_sin;
+                    sr_fixed_t a_cos;
+                    sr_maths_trig(SR_INT32_TO_FIXED(i * 60), &a_sin, &a_cos);
+                    TEST_AA_POINT_AT(v[1 + i], SR_FIXED_MUL(a_cos, SR_INT32_TO_FIXED(r) * 60 / 64), SR_FIXED_MUL(a_sin, SR_INT32_TO_FIXED(r) * 60 / 64));
+                }
+                for (int32_t i = 0; i < 6; ++i)
+                {
+                    const int32_t j = 1 + (i + 1) % 6;
+                    sr_fill_triangle(backbuffer, flags, v[0][0], v[0][1], v[1 + i][0], v[1 + i][1], v[j][0], v[j][1], SR_PIXEL_MAGENTA);
+                }
+                break;
+            case 6:
+                for (int32_t i = 0; i < 10; ++i) { TEST_AA_POINT(v[i], hole[i][0], hole[i][1]); }
+                sr_fill_polygon(backbuffer, flags, &v[0][0], 20, SR_PIXEL_BLUE);
+                break;
+            case 7:
+                // More corners than SR_MAX_POLY_EDGES_PER_ROW: a circle of 100.
+                for (int32_t i = 0; i < 100; ++i)
+                {
+                    sr_fixed_t a_sin;
+                    sr_fixed_t a_cos;
+                    sr_maths_trig(SR_INT32_TO_FIXED(i * 360) / 100, &a_sin, &a_cos);
+                    TEST_AA_POINT_AT(v[i], SR_FIXED_MUL(a_cos, SR_INT32_TO_FIXED(r) * 62 / 64), SR_FIXED_MUL(a_sin, SR_INT32_TO_FIXED(r) * 62 / 64));
+                }
+                sr_fill_polygon(backbuffer, flags, &v[0][0], 200, SR_PIXEL_YELLOW);
+                break;
+            case 8:
+                // Slivers, near the angle's horizontal and vertical.
+                TEST_AA_POINT(v[0], -50, -36);
+                TEST_AA_POINT(v[1], 50, -26);
+                TEST_AA_POINT(v[2], 50, -22);
+                sr_fill_triangle(backbuffer, flags, v[0][0], v[0][1], v[1][0], v[1][1], v[2][0], v[2][1], SR_PIXEL_WHITE);
+                TEST_AA_POINT(v[0], -20, -10);
+                TEST_AA_POINT(v[1], -14, 58);
+                TEST_AA_POINT(v[2], -10, 58);
+                sr_fill_triangle(backbuffer, flags, v[0][0], v[0][1], v[1][0], v[1][1], v[2][0], v[2][1], SR_PIXEL_WHITE);
+                break;
+            case 9:
+                // Small triangles, from about a pixel across.
+                for (int32_t i = 0; i < 8; ++i)
+                {
+                    const int32_t size = 2 + i * 3;
+                    const int32_t px = -48 + (i & 3) * 24;
+                    const int32_t py = (i < 4) ? -36 : 12;
+                    TEST_AA_POINT(v[0], px, py);
+                    TEST_AA_POINT(v[1], px + size, py + size / 3);
+                    TEST_AA_POINT(v[2], px + size / 4, py + size);
+                    sr_fill_triangle(backbuffer, flags, v[0][0], v[0][1], v[1][0], v[1][1], v[2][0], v[2][1], SR_PIXEL_RED);
+                }
+                break;
+            case 10:
+            {
+                // Nothing to draw: a triangle of no area, and a polygon whose points are in a
+                // line, not turned so that they stay in one.
+                const int32_t k = s / 8;
+                const int16_t line[8] = { (int16_t)l, (int16_t)t, (int16_t)(l + 4 * k), (int16_t)(t + 2 * k), (int16_t)(l + 8 * k), (int16_t)(t + 4 * k), (int16_t)(l + 2 * k), (int16_t)(t + k) };
+                sr_fill_triangle(backbuffer, flags, line[0], line[1], line[2], line[3], line[4], line[5], SR_PIXEL_WHITE);
+                sr_fill_polygon(backbuffer, flags, line, 8, SR_PIXEL_WHITE);
+                break;
+            }
+            default:
+            {
+                // An axis-aligned rect, antialiased over the same one aliased: it covers it
+                // exactly, so no green shows.
+                const int16_t rect[8] = { (int16_t)(l + 8), (int16_t)(t + 8), (int16_t)(l + s - 8), (int16_t)(t + 8), (int16_t)(l + s - 8), (int16_t)(t + s - 8), (int16_t)(l + 8), (int16_t)(t + s - 8) };
+                sr_fill_rect(backbuffer, flags, l + 8, t + 8, s - 16, s - 16, SR_PIXEL_GREEN);
+                sr_fill_polygon(backbuffer, flags, rect, 8, SR_PIXEL_MAGENTA);
+                break;
+            }
+        }
+    }
+    #undef TEST_AA_POINT
+    #undef TEST_AA_POINT_AT
+}
+
 void test_tris(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, sr_fixed_t ox, sr_fixed_t oy)
 {
     sr_fixed_t w = SR_INT32_TO_FIXED(backbuffer->width);
