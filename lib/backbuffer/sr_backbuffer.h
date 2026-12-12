@@ -6113,20 +6113,44 @@ void sr_fill_circle(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x, int1
     sr_fill_circle_aliased(backbuffer, flags, x, y, w, h, color);
 }
 
+// Sets an aliased sector's sides but not its centre or rows, for the sines and cosines of its
+// angles a sweep apart, sweep not 0, on a circle radius.
+static void sr_arc_sides_set(sr_arc_sides_t* sides, int32_t radius, sr_fixed_t sin_min, sr_fixed_t cos_min, sr_fixed_t sin_max, sr_fixed_t cos_max, sr_fixed_t sweep)
+{
+    // The half-planes of sr_aa_arc's wedge: a x + b y >= 0 from the centre, inside clockwise from
+    // the start and anticlockwise from the end, as y points down.
+    const sr_fixed_t a[2] = { -sin_min, sin_max };
+    const sr_fixed_t b[2] = { cos_min, -cos_max };
+    // A slope steeper than this puts the edge past the circle on every row but the centre's.
+    const int32_t slope_limit = (radius + 1) * (1 << SR_ARC_SLOPE_SHIFT);
+    for (uint32_t i = 0; i < 2; ++i)
+    {
+        sides->horizontal[i] = a[i] == 0;
+        sides->right[i] = a[i] >= 0;
+        sides->below[i] = b[i] > 0;
+        int32_t slope = 0;
+        if (a[i] != 0)
+        {
+            // |b| is at most 1, so the scaled numerator fits; (-n) / (-d) is n / d, so a sector
+            // sharing this side gets the same slope.
+            slope = -b[i] * (1 << SR_ARC_SLOPE_SHIFT) / a[i];
+            if (slope > slope_limit) { slope = slope_limit; }
+            if (slope < -slope_limit) { slope = -slope_limit; }
+        }
+        sides->slope[i] = slope;
+    }
+    sides->either = sweep > SR_FIXED_360 / 2;
+}
+
 // Sets up an aliased sector's sides and rows, for angles taken modulo 360 a sweep apart, sweep
-// not 0, and tests its box against the scissor as sr_scissor_test_rect does. ends receives the
-// arc's ends from the centre, rounded: the start's column and row, then the end's.
-static uint32_t sr_arc_sides_init(sr_arc_sides_t* sides, sr_backbuffer_t* backbuffer, uint16_t* flags, int32_t cx, int32_t cy, int32_t radius, sr_fixed_t a_min, sr_fixed_t a_max, sr_fixed_t sweep, int32_t ends[4])
+// not 0, and tests its box against the scissor as sr_scissor_test_rect does.
+static uint32_t sr_arc_sides_init(sr_arc_sides_t* sides, sr_backbuffer_t* backbuffer, uint16_t* flags, int32_t cx, int32_t cy, int32_t radius, sr_fixed_t a_min, sr_fixed_t a_max, sr_fixed_t sweep)
 {
     assert(sweep > 0 && sweep < SR_FIXED_360);
 
     sr_fixed_t sin_min, cos_min, sin_max, cos_max;
     sr_maths_trig(a_min, &sin_min, &cos_min);
     sr_maths_trig(a_max, &sin_max, &cos_max);
-    ends[0] = SR_FIXED_TO_INT32(radius * cos_min + SR_FIXED_HALF);
-    ends[1] = SR_FIXED_TO_INT32(radius * sin_min + SR_FIXED_HALF);
-    ends[2] = SR_FIXED_TO_INT32(radius * cos_max + SR_FIXED_HALF);
-    ends[3] = SR_FIXED_TO_INT32(radius * sin_max + SR_FIXED_HALF);
 
     // The sector's box, from the centre: its ends, a pixel either side for the rounding of the
     // circle and the sides, and the circle's edge where the sweep passes an axis.
@@ -6161,29 +6185,7 @@ static uint32_t sr_arc_sides_init(sr_arc_sides_t* sides, sr_backbuffer_t* backbu
     uint32_t clip = sr_scissor_test_rect(backbuffer, flags, cx + left, cy + top, cx + right, cy + bottom);
     if (clip == SR_CLIP_REJECTED) { return clip; }
 
-    // The half-planes of sr_aa_arc's wedge: a x + b y >= 0 from the centre, inside clockwise from
-    // the start and anticlockwise from the end, as y points down.
-    const sr_fixed_t a[2] = { -sin_min, sin_max };
-    const sr_fixed_t b[2] = { cos_min, -cos_max };
-    // A slope steeper than this puts the edge past the circle on every row but the centre's.
-    const int32_t slope_limit = (radius + 1) * (1 << SR_ARC_SLOPE_SHIFT);
-    for (uint32_t i = 0; i < 2; ++i)
-    {
-        sides->horizontal[i] = a[i] == 0;
-        sides->right[i] = a[i] >= 0;
-        sides->below[i] = b[i] > 0;
-        int32_t slope = 0;
-        if (a[i] != 0)
-        {
-            // |b| is at most 1, so the scaled numerator fits; (-n) / (-d) is n / d, so a sector
-            // sharing this side gets the same slope.
-            slope = -b[i] * (1 << SR_ARC_SLOPE_SHIFT) / a[i];
-            if (slope > slope_limit) { slope = slope_limit; }
-            if (slope < -slope_limit) { slope = -slope_limit; }
-        }
-        sides->slope[i] = slope;
-    }
-    sides->either = sweep > SR_FIXED_360 / 2;
+    sr_arc_sides_set(sides, radius, sin_min, cos_min, sin_max, cos_max, sweep);
     sides->cx = cx;
     sides->first_row = cy + top > backbuffer->scissor_y0 ? cy + top : backbuffer->scissor_y0;
     sides->last_row = cy + bottom < backbuffer->scissor_y1 ? cy + bottom : backbuffer->scissor_y1;
@@ -6216,8 +6218,7 @@ static SR_NOINLINE void sr_fill_arc_aliased(sr_backbuffer_t* backbuffer, uint16_
     }
 
     sr_arc_sides_t sides;
-    int32_t ends[4];
-    const uint32_t clip = sr_arc_sides_init(&sides, backbuffer, &flags, cx, cy, radius, a_min, a_max, sweep, ends);
+    const uint32_t clip = sr_arc_sides_init(&sides, backbuffer, &flags, cx, cy, radius, a_min, a_max, sweep);
     if (clip == SR_CLIP_REJECTED) { return; }
 
     sr_mirrored_rows_t rows;
@@ -6235,9 +6236,22 @@ typedef struct
     bool strict;
 } sr_arc_plane_t;
 
-static SR_ALWAYS_INLINE bool sr_arc_plane_inside(const sr_arc_plane_t* plane, int64_t v)
+// A plane's changes along an octant's steps: u along its axis, v back towards the centre, for
+// the octant whose axis is x (y with swap) and whose pixels lie towards sx and sy. Each pixel of
+// the octant is a sum of its axis's direction (-v) and its diagonal's (u - v), neither weight
+// negative, so all_in is set when the plane holds for every pixel and all_out when it holds for
+// none. The changes fit in int32_t: |a| + |b| is at most (radius + 2) << 16.
+static SR_ALWAYS_INLINE void sr_arc_plane_steps(const sr_arc_plane_t* plane, int32_t sx, int32_t sy, bool swap, int32_t* u, int32_t* v, bool* all_in, bool* all_out)
 {
-    return plane->strict ? v > 0 : v >= 0;
+    const int32_t along_x = sx > 0 ? plane->a : -plane->a;
+    const int32_t along_y = sy > 0 ? plane->b : -plane->b;
+    *u = swap ? along_y : along_x;
+    *v = swap ? -along_x : -along_y;
+    const int32_t strict = plane->strict ? 1 : 0;
+    const bool axis_in = -*v - strict >= 0;
+    const bool diagonal_in = *u - *v - strict >= 0;
+    *all_in = axis_in && diagonal_in;
+    *all_out = !axis_in && !diagonal_in;
 }
 
 // The largest radius whose planes' values fit in int32_t: they reach (1 << SR_ARC_SLOPE_SHIFT) *
@@ -6266,59 +6280,101 @@ typedef struct
     int32_t v_plane[2];
 } sr_arc_octant_t;
 
-// Draws an octant's pixels on rows first_row to first_row + row_span (base is first_row's start),
-// with clip only those on columns x0 to x0 + column_span, with test only those inside the
-// planes, their values in int64_t with wide; either is -1 for a sector wider than half a turn,
-// 0 otherwise. The eight octants are sr_draw_ellipse_points' pixels for that circle, as its two
-// regions mirror each other and its carrying on never runs for a circle.
-static SR_ALWAYS_INLINE void sr_draw_arc_octant(uint8_t* base, const sr_arc_octant_t* octant, int32_t radius, int32_t either, bool test, bool wide, bool clip, int32_t first_row, uint32_t row_span, int32_t x0, uint32_t column_span, sr_pixel_t color)
+// What every octant of one outline shares: the scissor's rows first_row to first_row + row_span
+// (base is first_row's start) and its columns x0 to x0 + column_span; either is -1 for a sector
+// wider than half a turn, 0 otherwise.
+typedef struct
 {
+    uint8_t* base;
+    int32_t radius;
+    int32_t either;
+    int32_t first_row;
+    uint32_t row_span;
+    int32_t x0;
+    uint32_t column_span;
+    sr_pixel_t color;
+} sr_arc_walk_t;
+
+// Draws an octant's pixels, with rows only those within walk's rows, with columns only those
+// within its columns, with test only those inside the planes, their values in int64_t with
+// wide. The eight octants are sr_draw_ellipse_points' pixels for that circle, as its two regions
+// mirror each other and its carrying on never runs for a circle.
+static SR_ALWAYS_INLINE void sr_draw_arc_octant(const sr_arc_walk_t* walk, const sr_arc_octant_t* octant, bool test, bool wide, bool rows, bool columns)
+{
+    const int32_t radius = walk->radius;
+    const int32_t either = walk->either;
+    const int32_t first_row = walk->first_row;
+    const uint32_t row_span = walk->row_span;
+    const int32_t x0 = walk->x0;
+    const uint32_t column_span = walk->column_span;
+    const sr_pixel_t color = walk->color;
+    const int32_t u_offset = octant->u_offset;
+    const int32_t v_offset = octant->v_offset;
     int32_t x = octant->x;
     int32_t y = octant->y;
-    int32_t offset = octant->offset;
-    int64_t wide0 = octant->plane[0];
-    int64_t wide1 = octant->plane[1];
-    int32_t plane0 = (int32_t)octant->plane[0];
-    int32_t plane1 = (int32_t)octant->plane[1];
+    uint8_t* pixel = walk->base + octant->offset;
+    // A whole octant's planes are not set.
+    int64_t wide0 = test && wide ? octant->plane[0] : 0;
+    int64_t wide1 = test && wide ? octant->plane[1] : 0;
+    int32_t plane0 = test && !wide ? (int32_t)octant->plane[0] : 0;
+    int32_t plane1 = test && !wide ? (int32_t)octant->plane[1] : 0;
     // sr_draw_ellipse_points' first region for a and b both radius, its terms divided by radius^2.
     int32_t s = 3 - 2 * radius;
     int32_t v = radius;
     for (int32_t u = 0; u <= v; ++u)
     {
-        bool draw = (uint32_t)(y - first_row) <= row_span;
-        if (clip) { draw = draw && (uint32_t)(x - x0) <= column_span; }
+        bool draw = true;
+        if (rows) { draw = (uint32_t)(y - first_row) <= row_span; }
+        if (columns) { draw = draw && (uint32_t)(x - x0) <= column_span; }
         // Inside both planes, or with either not outside both.
         if (test && wide) { draw = draw && ((wide0 | wide1) ^ either) >= 0; }
         if (test && !wide) { draw = draw && ((plane0 | plane1) ^ either) >= 0; }
-        if (draw) { *(sr_pixel_t*)(base + offset) = color; }
+        if (draw) { *(sr_pixel_t*)pixel = color; }
         if (s >= 0)
         {
             s += 4 * (1 - v);
             --v;
-            if (clip) { x += octant->v_x; }
-            y += octant->v_y;
-            offset += octant->v_offset;
+            if (columns) { x += octant->v_x; }
+            if (rows) { y += octant->v_y; }
+            pixel += v_offset;
             if (test && wide) { wide0 += octant->v_plane[0]; wide1 += octant->v_plane[1]; }
             if (test && !wide) { plane0 += octant->v_plane[0]; plane1 += octant->v_plane[1]; }
         }
         s += 4 * u + 6;
-        if (clip) { x += octant->u_x; }
-        y += octant->u_y;
-        offset += octant->u_offset;
+        if (columns) { x += octant->u_x; }
+        if (rows) { y += octant->u_y; }
+        pixel += u_offset;
         if (test && wide) { wide0 += octant->u_plane[0]; wide1 += octant->u_plane[1]; }
         if (test && !wide) { plane0 += octant->u_plane[0]; plane1 += octant->u_plane[1]; }
     }
 }
 
+// sr_draw_arc_octant's cases, each a function of its own so that the octants' setup keeps its
+// registers: whole or tested, within the scissor, crossing its rows or crossing its columns too,
+// and tested in int64_t.
+static SR_NOINLINE void sr_draw_arc_octant_whole(const sr_arc_walk_t* walk, const sr_arc_octant_t* octant) { sr_draw_arc_octant(walk, octant, false, false, false, false); }
+static SR_NOINLINE void sr_draw_arc_octant_whole_rows(const sr_arc_walk_t* walk, const sr_arc_octant_t* octant) { sr_draw_arc_octant(walk, octant, false, false, true, false); }
+static SR_NOINLINE void sr_draw_arc_octant_whole_clip(const sr_arc_walk_t* walk, const sr_arc_octant_t* octant) { sr_draw_arc_octant(walk, octant, false, false, true, true); }
+static SR_NOINLINE void sr_draw_arc_octant_test(const sr_arc_walk_t* walk, const sr_arc_octant_t* octant) { sr_draw_arc_octant(walk, octant, true, false, false, false); }
+static SR_NOINLINE void sr_draw_arc_octant_test_rows(const sr_arc_walk_t* walk, const sr_arc_octant_t* octant) { sr_draw_arc_octant(walk, octant, true, false, true, false); }
+static SR_NOINLINE void sr_draw_arc_octant_test_clip(const sr_arc_walk_t* walk, const sr_arc_octant_t* octant) { sr_draw_arc_octant(walk, octant, true, false, true, true); }
+static SR_NOINLINE void sr_draw_arc_octant_test_wide(const sr_arc_walk_t* walk, const sr_arc_octant_t* octant) { sr_draw_arc_octant(walk, octant, true, true, true, true); }
+
 // The octants of an aliased sector's outline, for sr_arc_angles' a_min, a_max and sweep, on rows
 // first_row to last_row: each drawn whole, drawn pixel by pixel within the planes, or skipped.
 static void sr_draw_arc_octants(sr_backbuffer_t* backbuffer, int32_t cx, int32_t cy, int32_t radius, sr_fixed_t a_min, sr_fixed_t a_max, sr_fixed_t sweep, const sr_arc_plane_t planes[2], bool either, int32_t first_row, int32_t last_row, sr_pixel_t color)
 {
-    uint8_t* base = sr_backbuffer_row(backbuffer, first_row);
+    const sr_arc_walk_t walk = {
+        sr_backbuffer_row(backbuffer, first_row),
+        radius,
+        either ? -1 : 0,
+        first_row,
+        (uint32_t)(last_row - first_row),
+        backbuffer->scissor_x0,
+        (uint32_t)(backbuffer->scissor_x1 - backbuffer->scissor_x0),
+        color,
+    };
     const int32_t pitch = backbuffer->pitch;
-    const uint32_t row_span = (uint32_t)(last_row - first_row);
-    const int32_t x0 = backbuffer->scissor_x0;
-    const uint32_t column_span = (uint32_t)(backbuffer->scissor_x1 - x0);
     const bool wide = radius > SR_ARC_PLANE_RADIUS_32;
     // Bounds on an octant's pixels: u at most radius / sqrt(2), v at least radius / sqrt(2) - 1.
     const int32_t u_max = (3 * radius) / 4 + 1;
@@ -6336,7 +6392,6 @@ static void sr_draw_arc_octants(sr_backbuffer_t* backbuffer, int32_t cx, int32_t
     if (a_min - (sr_fixed_t)first_octant * eighth < margin) { first_octant += 7; ++count; }
     if ((sr_fixed_t)(last_octant + 1) * eighth - a_max < margin) { ++count; }
     if (sweep >= SR_FIXED_360 * 3 / 4 || count > 8) { count = 8; }
-    const int32_t outside = either ? -1 : 0;
     for (uint32_t n = 0; n < count; ++n)
     {
         const uint32_t k = (first_octant + n) & 7;
@@ -6356,56 +6411,57 @@ static void sr_draw_arc_octants(sr_backbuffer_t* backbuffer, int32_t cx, int32_t
         if (bottom < first_row || top > last_row || right < backbuffer->scissor_x0 || left > backbuffer->scissor_x1) { continue; }
 
         // u steps along the octant's axis from (0, radius), turned; v steps back towards the
-        // centre. The planes' changes fit in int32_t: |a| + |b| is at most (radius + 2) << 16.
+        // centre: each step is one axis's or none.
+        int32_t u_plane[2];
+        int32_t v_plane[2];
+        bool all_in[2];
+        bool all_out[2];
+        sr_arc_plane_steps(&planes[0], sx, sy, swap, &u_plane[0], &v_plane[0], &all_in[0], &all_out[0]);
+        sr_arc_plane_steps(&planes[1], sx, sy, swap, &u_plane[1], &v_plane[1], &all_in[1], &all_out[1]);
+        const bool whole = either ? all_in[0] || all_in[1] : all_in[0] && all_in[1];
+        const bool none = either ? all_out[0] && all_out[1] : all_out[0] || all_out[1];
+        if (none) { continue; }
+
+        const int32_t step_x = sx > 0 ? (int32_t)sizeof(sr_pixel_t) : -(int32_t)sizeof(sr_pixel_t);
+        const int32_t step_y = sy > 0 ? pitch : -pitch;
         sr_arc_octant_t octant;
         octant.u_x = swap ? 0 : sx;
         octant.u_y = swap ? sy : 0;
         octant.v_x = swap ? -sx : 0;
         octant.v_y = swap ? 0 : -sy;
-        octant.x = cx - radius * octant.v_x;
-        octant.y = cy - radius * octant.v_y;
+        octant.x = swap ? (sx > 0 ? cx + radius : cx - radius) : cx;
+        octant.y = swap ? cy : (sy > 0 ? cy + radius : cy - radius);
         octant.offset = pitch * (octant.y - first_row) + (int32_t)sizeof(sr_pixel_t) * octant.x;
-        octant.u_offset = pitch * octant.u_y + (int32_t)sizeof(sr_pixel_t) * octant.u_x;
-        octant.v_offset = pitch * octant.v_y + (int32_t)sizeof(sr_pixel_t) * octant.v_x;
-
-        // Each pixel of the octant is a sum of its axis's direction (-v_*) and its diagonal's
-        // (u_* - v_*), neither weight negative, so a plane that holds for both holds for every
-        // pixel, and one that fails for both fails for every pixel.
-        bool all_in[2];
-        bool all_out[2];
-        for (uint32_t i = 0; i < 2; ++i)
+        octant.u_offset = swap ? step_y : step_x;
+        octant.v_offset = swap ? -step_x : -step_y;
+        if (!whole)
         {
-            const int32_t u_plane = planes[i].a * octant.u_x + planes[i].b * octant.u_y;
-            const int32_t v_plane = planes[i].a * octant.v_x + planes[i].b * octant.v_y;
-            const int64_t plane = -(int64_t)radius * v_plane - (planes[i].strict ? 1 : 0);
-            octant.u_plane[i] = either ? -u_plane : u_plane;
-            octant.v_plane[i] = either ? -v_plane : v_plane;
-            octant.plane[i] = either ? ~plane : plane;
-            const bool axis_in = sr_arc_plane_inside(&planes[i], -v_plane);
-            const bool diagonal_in = sr_arc_plane_inside(&planes[i], u_plane - v_plane);
-            all_in[i] = axis_in && diagonal_in;
-            all_out[i] = !axis_in && !diagonal_in;
+            for (uint32_t i = 0; i < 2; ++i)
+            {
+                const int32_t strict = planes[i].strict ? 1 : 0;
+                const int64_t plane = wide ? -(int64_t)radius * v_plane[i] - strict : (int64_t)(-radius * v_plane[i] - strict);
+                octant.u_plane[i] = either ? -u_plane[i] : u_plane[i];
+                octant.v_plane[i] = either ? -v_plane[i] : v_plane[i];
+                octant.plane[i] = either ? ~plane : plane;
+            }
         }
-        const bool whole = either ? all_in[0] || all_in[1] : all_in[0] && all_in[1];
-        const bool none = either ? all_out[0] && all_out[1] : all_out[0] || all_out[1];
-        if (none) { continue; }
 
-        // Rows are kept to first_row to last_row, within the scissor; an octant whose columns are
-        // within it too needs no test of each column.
-        const bool clip = left < backbuffer->scissor_x0 || right > backbuffer->scissor_x1;
+        // An octant within the scissor needs no test of each pixel's row or column: one that
+        // crosses a band's edge, the usual case, tests rows alone.
+        const bool columns = left < backbuffer->scissor_x0 || right > backbuffer->scissor_x1;
+        const bool rows = columns || top < first_row || bottom > last_row;
         if (whole)
         {
-            if (!clip) { sr_draw_arc_octant(base, &octant, radius, outside, false, false, false, first_row, row_span, x0, column_span, color); }
-            else { sr_draw_arc_octant(base, &octant, radius, outside, false, false, true, first_row, row_span, x0, column_span, color); }
-        }
-        else if (wide)
-        {
-            sr_draw_arc_octant(base, &octant, radius, outside, true, true, true, first_row, row_span, x0, column_span, color);
+            if (columns) { sr_draw_arc_octant_whole_clip(&walk, &octant); }
+            else if (rows) { sr_draw_arc_octant_whole_rows(&walk, &octant); }
+            else { sr_draw_arc_octant_whole(&walk, &octant); }
         }
         else
         {
-            if (!clip) { sr_draw_arc_octant(base, &octant, radius, outside, true, false, false, first_row, row_span, x0, column_span, color); }
-            else { sr_draw_arc_octant(base, &octant, radius, outside, true, false, true, first_row, row_span, x0, column_span, color); }
+            if (wide) { sr_draw_arc_octant_test_wide(&walk, &octant); }
+            else if (columns) { sr_draw_arc_octant_test_clip(&walk, &octant); }
+            else if (rows) { sr_draw_arc_octant_test_rows(&walk, &octant); }
+            else { sr_draw_arc_octant_test(&walk, &octant); }
         }
     }
 }
@@ -6434,10 +6490,12 @@ static SR_NOINLINE void sr_draw_arc_aliased(sr_backbuffer_t* backbuffer, uint16_
         return;
     }
 
+    // sr_fill_arc's sides. Its box is not needed: each octant tests its own against the scissor.
+    sr_fixed_t sin_min, cos_min, sin_max, cos_max;
+    sr_maths_trig(a_min, &sin_min, &cos_min);
+    sr_maths_trig(a_max, &sin_max, &cos_max);
     sr_arc_sides_t sides;
-    int32_t ends[4];
-    const uint32_t clip = sr_arc_sides_init(&sides, backbuffer, &flags, cx, cy, radius, a_min, a_max, sweep, ends);
-    if (clip == SR_CLIP_REJECTED) { return; }
+    sr_arc_sides_set(&sides, radius, sin_min, cos_min, sin_max, cos_max, sweep);
 
     // sr_arc_side_edge's sides as planes.
     sr_arc_plane_t planes[2];
@@ -6459,14 +6517,17 @@ static SR_NOINLINE void sr_draw_arc_aliased(sr_backbuffer_t* backbuffer, uint16_
             planes[i].strict = !sides.right[i];
         }
     }
-    sr_draw_arc_octants(backbuffer, cx, cy, radius, a_min, a_max, sweep, planes, sides.either, sides.first_row, sides.last_row, color);
+    if (sr_scissor_is_empty(backbuffer)) { return; }
+    sr_draw_arc_octants(backbuffer, cx, cy, radius, a_min, a_max, sweep, planes, sides.either, backbuffer->scissor_y0, backbuffer->scissor_y1, color);
     if (closed)
     {
-        // The ends lie in the box the scissor test took.
+        // The lines lie in the circle's box.
+        const uint32_t clip = sr_scissor_test_rect(backbuffer, &flags, cx - radius, cy - radius, cx + radius, cy + radius);
+        if (clip == SR_CLIP_REJECTED) { return; }
         void (*draw_line)(sr_backbuffer_t*, uint16_t, int32_t, int32_t, int32_t, int32_t, sr_pixel_t) = clip != SR_CLIP_CHECKED_NONE ? &sr_draw_line_clip : &sr_draw_line_noclip;
         const uint16_t checked = (uint16_t)(flags & ~SR_DRAW_ANTIALIAS);
-        draw_line(backbuffer, checked, cx, cy, cx + ends[0], cy + ends[1], color);
-        draw_line(backbuffer, checked, cx, cy, cx + ends[2], cy + ends[3], color);
+        draw_line(backbuffer, checked, cx, cy, cx + SR_FIXED_TO_INT32(radius * cos_min + SR_FIXED_HALF), cy + SR_FIXED_TO_INT32(radius * sin_min + SR_FIXED_HALF), color);
+        draw_line(backbuffer, checked, cx, cy, cx + SR_FIXED_TO_INT32(radius * cos_max + SR_FIXED_HALF), cy + SR_FIXED_TO_INT32(radius * sin_max + SR_FIXED_HALF), color);
     }
 }
 
