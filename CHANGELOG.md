@@ -502,6 +502,9 @@ to the pixels drawn is listed under Changed.
 
 ### Fixed
 
+- `sr_draw_circle()`, `sr_fill_circle()` and `sr_fill_arc()` without `SR_DRAW_ANTIALIAS` draw
+  the right outline and rows at any size. From a radius of about 800, or an ellipse of similar
+  size, their walk overflowed 32 bits and drew the wrong pixels.
 - Arcs, polylines and polygons given `SR_DRAW_ANTIALIAS` drew antialiased lines when the scissor
   clipped them and aliased ones otherwise; they now take it as their docs say (arcs antialias).
 - macOS and Windows no longer send `APP_EVENT_FOCUSED` before `app_init`: the window takes the
