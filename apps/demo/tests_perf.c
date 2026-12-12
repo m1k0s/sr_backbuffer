@@ -255,7 +255,9 @@ static void perf_show(sr_backbuffer_t* backbuffer, const char* name, perf_op_t o
 }
 
 // Logs the best time per call (per shape) of op and returns it, in nanoseconds, then shows
-// the name on the screen (perf_show). On a banded display, unless the op presents what it draws
+// the name on the screen (perf_show). In SR_PROBES builds it then logs each probe that ran,
+// over every run: its calls and mean SR_PROBE_TICKS() (cycles on the ESP32). perf_op times
+// each call of op, which a probe within it can be read against. On a banded display, unless the op presents what it draws
 // (perf_replay_none), the time is recording and replaying what was recorded (perf_replay_bands),
 // and the line gives each part if anything was recorded.
 // Returns the best run's time per shape in nanoseconds, or 0 for a benchmark PERF_ONLY skips.
@@ -269,6 +271,7 @@ static uint64_t perf_run(sr_backbuffer_t* backbuffer, const char* name, perf_op_
 #endif
     const bool replay = sr_backbuffer_is_recording(backbuffer) && perf_replay != perf_replay_none;
     bool replayed = false;
+    sr_probes_reset();
     uint64_t best_ns = UINT64_MAX;
     uint64_t best_replay_ns = 0;
     for (int32_t run = 0; run < PERF_RUNS; ++run)
@@ -283,7 +286,9 @@ static uint64_t perf_run(sr_backbuffer_t* backbuffer, const char* name, perf_op_
             uint32_t version = backbuffer->version;
             for (uint32_t i = 0; i < shapes; ++i)
             {
+                SR_PROBE_BEGIN(perf_op);
                 op(backbuffer, i);
+                SR_PROBE_END(perf_op);
                 if (replay && backbuffer->version != version && (perf_replay == perf_replay_each || i + 1 == shapes))
                 {
                     replay_us += perf_replay_bands();
@@ -311,6 +316,14 @@ static uint64_t perf_run(sr_backbuffer_t* backbuffer, const char* name, perf_op_
     else
     {
         perf_log("perf: %-24s %8d.%02d us\n", name, (int)(best_ns / 1000u), (int)(best_ns % 1000u / 10u));
+    }
+    const sr_probe_t* probe;
+    for (uint32_t i = 0; (probe = sr_probe(i)) != NULL; ++i)
+    {
+        if (probe->calls != 0)
+        {
+            perf_log("perf: probe %s: %u calls, %u ticks each\n", probe->name, (unsigned)probe->calls, (unsigned)(probe->ticks / probe->calls));
+        }
     }
     perf_show(backbuffer, name, op);
     return best_ns;

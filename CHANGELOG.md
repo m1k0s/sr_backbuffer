@@ -10,6 +10,11 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- Probes, in `sr_backbuffer.h`: `SR_PROBE_BEGIN(name)` and `SR_PROBE_END(name)` around a part of
+  a function count the ticks between them (`SR_PROBE_TICKS()`: CCOUNT's cycles on the ESP32) in
+  `-DSR_PROBES=1` builds and are nothing otherwise. `sr_probe(i)` lists the probes that have run
+  and `sr_probes_reset()` zeroes them. The perf suite logs each probe that ran under each entry
+  (`perf: probe ...`), beside `perf_op`, its own probe around each call it times.
 - Picking, in `sr_3d.h`: `sr_3d_camera_ray()` makes the ray through a point of a camera's
   viewport, perspective or orthographic, along which `t` is the depth from the camera, and
   `sr_3d_pick_mesh()` meets it with a mesh placed by its model transform, posed if animated,
