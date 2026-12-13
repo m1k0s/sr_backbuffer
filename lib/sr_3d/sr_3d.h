@@ -2219,27 +2219,6 @@ static SR_ALWAYS_INLINE sr_pixel_t sr_3d_texel_at(const sr_3d_texture_t* map, ui
     return *(const sr_pixel_t*)(map->buffer + map->pitch * (int32_t)(y_texels >> SR_FIXED_SHIFT) + sizeof(sr_pixel_t) * (x_texels >> SR_FIXED_SHIFT));
 }
 
-// Whether a pixel that passed its depth test draws its texel: always for an opaque map; for a
-// keyed one (keyed), unless the texel is the key, and then with write it writes the pixel's
-// depth, which a keyed span's sr_3d_depth_pass only tests. So a key leaves both the colour
-// and the depth as they were.
-static SR_ALWAYS_INLINE bool sr_3d_texel_drawn(sr_3d_depth_t* z_buffer, sr_fixed_t one_over_z, sr_pixel_t texel, sr_pixel_t key, bool write, bool keyed)
-{
-    if (!keyed)
-    {
-        return true;
-    }
-    if (texel == key)
-    {
-        return false;
-    }
-    if (write)
-    {
-        *z_buffer = sr_3d_depth_from_one_over_z(one_over_z);
-    }
-    return true;
-}
-
 // A lit colour channel that starts at start and steps by step over count pixels, held within
 // plus or minus lit_max: an end past it is moved to it, and the step made to go between the
 // two, rounded towards 0 so that no pixel passes either. Being linear, the channel is within
@@ -2479,6 +2458,29 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
     #define SR_3D_DITHER_G(i) (SR_3D_DITHER_RB(i) >> SR_DITHER_GREEN_SHIFT)
     #define SR_3D_DITHER_RB_MODULATED(i) (SR_3D_DITHER_RB(i) * 256)
     #define SR_3D_DITHER_G_MODULATED(i) (SR_3D_DITHER_G(i) * 256)
+    // A textured pixel: its texel sample drawn by draw, a macro of the texel, where it passes
+    // the depth test. Keyed (keyed), a texel that is the key leaves the colour and the depth as
+    // they were: it is read and tested first, so that the depth test and write stay one, as
+    // opaque, and a key is taken as seldom met, which gave the affine loop a zero-overhead loop
+    // on the ESP32. The keyed branch is marked never taken so that the opaque one keeps the code
+    // it has without it: tested plainly, it moved the opaque functions' loops (see SR_NEVER_TAKEN).
+    #define SR_3D_TEXEL_PIXEL(sample, draw) \
+        if (SR_NEVER_TAKEN(keyed)) \
+        { \
+            const sr_pixel_t texel = sample; \
+            if (!SR_UNLIKELY(texel == map.key) && sr_3d_depth_pass(z_buffer, one_over_z, test, write)) \
+            { \
+                draw(texel); \
+            } \
+        } \
+        else if (sr_3d_depth_pass(z_buffer, one_over_z, test, write)) \
+        { \
+            draw(sample); \
+        }
+    #define SR_3D_DRAW_TEXEL(texel) *color_buffer = (texel)
+    #define SR_3D_DRAW_SPECULAR(texel) sr_3d_store_pixel(color_buffer, sr_3d_modulate_pixel(r, g, b, (texel), s * specular_r + SR_3D_DITHER_RB_MODULATED(i), s * specular_g + SR_3D_DITHER_G_MODULATED(i), s * specular_b + SR_3D_DITHER_RB_MODULATED(i), true))
+    #define SR_3D_DRAW_MODULATED(texel) sr_3d_store_pixel(color_buffer, sr_3d_modulate_pixel(r, g, b, (texel), SR_3D_DITHER_RB_MODULATED(i), SR_3D_DITHER_G_MODULATED(i), SR_3D_DITHER_RB_MODULATED(i), false))
+    #define SR_3D_DRAW_MODULATED_CLAMPED(texel) sr_3d_store_pixel(color_buffer, sr_3d_modulate_pixel(r, g, b, (texel), SR_3D_DITHER_RB_MODULATED(i), SR_3D_DITHER_G_MODULATED(i), SR_3D_DITHER_RB_MODULATED(i), true))
 
     // A plain counted loop rather than an unrolled one: the Xtensa runs it with no loop
     // overhead, and with one copy of the pixel code the compiler still inlines the
@@ -2524,14 +2526,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
         {
             for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
             {
-                if (sr_3d_depth_pass(z_buffer, one_over_z, test, write && !keyed))
-                {
-                    const sr_pixel_t texel = sr_3d_texel_at(&map, x, y);
-                    if (sr_3d_texel_drawn(z_buffer, one_over_z, texel, map.key, write, keyed))
-                    {
-                        *color_buffer = texel;
-                    }
-                }
+                SR_3D_TEXEL_PIXEL(sr_3d_texel_at(&map, x, y), SR_3D_DRAW_TEXEL)
                 one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step);
                 x += x_step;
                 y += y_step;
@@ -2543,14 +2538,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
             // repeats: a mask instead of clamping.
             for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
             {
-                if (sr_3d_depth_pass(z_buffer, one_over_z, test, write && !keyed))
-                {
-                    const sr_pixel_t texel = sr_3d_texel_at(&map, x & map.wrap_x, y);
-                    if (sr_3d_texel_drawn(z_buffer, one_over_z, texel, map.key, write, keyed))
-                    {
-                        *color_buffer = texel;
-                    }
-                }
+                SR_3D_TEXEL_PIXEL(sr_3d_texel_at(&map, x & map.wrap_x, y), SR_3D_DRAW_TEXEL)
                 one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step);
                 x += x_step;
                 y += y_step;
@@ -2560,14 +2548,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
         {
             for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
             {
-                if (sr_3d_depth_pass(z_buffer, one_over_z, test, write && !keyed))
-                {
-                    const sr_pixel_t texel = sr_3d_sample_texels(&map, (sr_fixed_t)x, (sr_fixed_t)y);
-                    if (sr_3d_texel_drawn(z_buffer, one_over_z, texel, map.key, write, keyed))
-                    {
-                        *color_buffer = texel;
-                    }
-                }
+                SR_3D_TEXEL_PIXEL(sr_3d_sample_texels(&map, (sr_fixed_t)x, (sr_fixed_t)y), SR_3D_DRAW_TEXEL)
                 one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step);
                 x += x_step;
                 y += y_step;
@@ -2617,14 +2598,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
         {
             for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
             {
-                if (sr_3d_depth_pass(z_buffer, one_over_z, test, write && !keyed))
-                {
-                    const sr_pixel_t texel = sr_3d_texel_at(&map, x, y);
-                    if (sr_3d_texel_drawn(z_buffer, one_over_z, texel, map.key, write, keyed))
-                    {
-                        sr_3d_store_pixel(color_buffer, sr_3d_modulate_pixel(r, g, b, texel, s * specular_r + SR_3D_DITHER_RB_MODULATED(i), s * specular_g + SR_3D_DITHER_G_MODULATED(i), s * specular_b + SR_3D_DITHER_RB_MODULATED(i), true));
-                    }
-                }
+                SR_3D_TEXEL_PIXEL(sr_3d_texel_at(&map, x, y), SR_3D_DRAW_SPECULAR)
                 SR_3D_STEP();
             }
         }
@@ -2632,14 +2606,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
         {
             for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
             {
-                if (sr_3d_depth_pass(z_buffer, one_over_z, test, write && !keyed))
-                {
-                    const sr_pixel_t texel = sr_3d_sample_texels(&map, (sr_fixed_t)x, (sr_fixed_t)y);
-                    if (sr_3d_texel_drawn(z_buffer, one_over_z, texel, map.key, write, keyed))
-                    {
-                        sr_3d_store_pixel(color_buffer, sr_3d_modulate_pixel(r, g, b, texel, s * specular_r + SR_3D_DITHER_RB_MODULATED(i), s * specular_g + SR_3D_DITHER_G_MODULATED(i), s * specular_b + SR_3D_DITHER_RB_MODULATED(i), true));
-                    }
-                }
+                SR_3D_TEXEL_PIXEL(sr_3d_sample_texels(&map, (sr_fixed_t)x, (sr_fixed_t)y), SR_3D_DRAW_SPECULAR)
                 SR_3D_STEP();
             }
         }
@@ -2683,14 +2650,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
         {
             for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
             {
-                if (sr_3d_depth_pass(z_buffer, one_over_z, test, write && !keyed))
-                {
-                    const sr_pixel_t texel = sr_3d_texel_at(&map, x, y);
-                    if (sr_3d_texel_drawn(z_buffer, one_over_z, texel, map.key, write, keyed))
-                    {
-                        sr_3d_store_pixel(color_buffer, sr_3d_modulate_pixel(r, g, b, texel, SR_3D_DITHER_RB_MODULATED(i), SR_3D_DITHER_G_MODULATED(i), SR_3D_DITHER_RB_MODULATED(i), false));
-                    }
-                }
+                SR_3D_TEXEL_PIXEL(sr_3d_texel_at(&map, x, y), SR_3D_DRAW_MODULATED)
                 SR_3D_STEP();
             }
         }
@@ -2699,14 +2659,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
             SR_3D_HOLD_COLOR(SR_3D_LIT_MAX)
             for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
             {
-                if (sr_3d_depth_pass(z_buffer, one_over_z, test, write && !keyed))
-                {
-                    const sr_pixel_t texel = sr_3d_sample_texels(&map, (sr_fixed_t)x, (sr_fixed_t)y);
-                    if (sr_3d_texel_drawn(z_buffer, one_over_z, texel, map.key, write, keyed))
-                    {
-                        sr_3d_store_pixel(color_buffer, sr_3d_modulate_pixel(r, g, b, texel, SR_3D_DITHER_RB_MODULATED(i), SR_3D_DITHER_G_MODULATED(i), SR_3D_DITHER_RB_MODULATED(i), true));
-                    }
-                }
+                SR_3D_TEXEL_PIXEL(sr_3d_sample_texels(&map, (sr_fixed_t)x, (sr_fixed_t)y), SR_3D_DRAW_MODULATED_CLAMPED)
                 SR_3D_STEP();
             }
         }
@@ -2831,6 +2784,11 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
     #undef SR_3D_DITHER_G
     #undef SR_3D_DITHER_RB_MODULATED
     #undef SR_3D_DITHER_G_MODULATED
+    #undef SR_3D_TEXEL_PIXEL
+    #undef SR_3D_DRAW_TEXEL
+    #undef SR_3D_DRAW_SPECULAR
+    #undef SR_3D_DRAW_MODULATED
+    #undef SR_3D_DRAW_MODULATED_CLAMPED
 }
 
 #if (SR_3D_PERSPECTIVE_STEP & (SR_3D_PERSPECTIVE_STEP - 1)) != 0 || SR_3D_PERSPECTIVE_STEP < 1
@@ -3293,6 +3251,26 @@ static const sr_interpolate_scanline_t sr_3d_interpolate_scanlines_keyed[1 + SR_
 #endif
 };
 #undef SR_3D_KEYED_ROW
+
+// The keyed scanline function (sr_3d_interpolate_scanlines_keyed) in the place of a textured one
+// of sr_3d_interpolate_scanlines; any other as it is.
+static SR_NOINLINE sr_interpolate_scanline_t sr_3d_keyed_scanline(sr_interpolate_scanline_t opaque)
+{
+    for (uint32_t p = 0; p < 1 + SR_3D_PERSPECTIVE_CORRECTION; ++p)
+    {
+        for (uint32_t kind = 0; kind < SR_3D_SCANLINE_KINDS; ++kind)
+        {
+            for (uint32_t depth_mode = 0; depth_mode < 4; ++depth_mode)
+            {
+                if (sr_3d_interpolate_scanlines[p][kind][depth_mode] == opaque && sr_3d_interpolate_scanlines_keyed[p][kind][depth_mode] != NULL)
+                {
+                    return sr_3d_interpolate_scanlines_keyed[p][kind][depth_mode];
+                }
+            }
+        }
+    }
+    return opaque;
+}
 
 // sr_3d_interpolate_scanlines' untextured flat ones by depth_mode, given an
 // sr_3d_flat_triangle_t.
@@ -8239,14 +8217,20 @@ static SR_ALWAYS_INLINE bool sr_3d_emit(const sr_3d_geometry_t* geometry, const 
         const uint32_t depth_mode = z_buffer == NULL ? (SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF) : (material->compositing & (SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF));
         // Depth alone with no depth to test or write draws nothing.
         if (!color && depth_mode == (SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF)) { continue; }
-        // A keyed map's texels equal to its key are cut out, by scanline functions of their own.
-        const sr_interpolate_scanline_t (*scanlines)[SR_3D_SCANLINE_KINDS][4] = textured && (material->diffuse_map->type & sr_backbuffer_type_keyed) != 0 ? sr_3d_interpolate_scanlines_keyed : sr_3d_interpolate_scanlines;
-        sr_interpolate_scanline_t interpolate_scanline = scanlines[perspective ? 1 : 0][kind][depth_mode];
+        sr_interpolate_scanline_t interpolate_scanline = sr_3d_interpolate_scanlines[perspective ? 1 : 0][kind][depth_mode];
         // With a list, an affine smooth material's triangles of one colour are drawn flat
         // (see sr_3d_triangle_list_draw_triangle): with the same vertices, the colour the same at
         // all three. A perspective-correct one's colour is divided by z, so isn't.
         sr_interpolate_scanline_t flat_scanline = perspective || (kind != SR_3D_SCANLINE_ZRGB && kind != SR_3D_SCANLINE_ZRGBUV) ? NULL :
-            scanlines[0][kind == SR_3D_SCANLINE_ZRGB ? SR_3D_SCANLINE_ZRGB_FLAT : SR_3D_SCANLINE_ZRGBUV_FLAT][depth_mode];
+            sr_3d_interpolate_scanlines[0][kind == SR_3D_SCANLINE_ZRGB ? SR_3D_SCANLINE_ZRGB_FLAT : SR_3D_SCANLINE_ZRGBUV_FLAT][depth_mode];
+        // A keyed map's texels equal to its key are cut out, by scanline functions of their own:
+        // swapped in out of line, in a branch marked never taken, as choosing from their table
+        // here moved the triangle loop's registers, which cost every mesh's prepare 2%.
+        if (SR_NEVER_TAKEN(textured && (material->diffuse_map->type & sr_backbuffer_type_keyed) != 0))
+        {
+            interpolate_scanline = sr_3d_keyed_scanline(interpolate_scanline);
+            if (flat_scanline != NULL) { flat_scanline = sr_3d_keyed_scanline(flat_scanline); }
+        }
         const uint32_t vertex_size = !color ? SR_3D_VERTEX_SIZE_Z : replace ? SR_3D_VERTEX_SIZE_ZUV : specular ? SR_3D_VERTEX_SIZE_ZRGBSUV : textured ? SR_3D_VERTEX_SIZE_ZRGBUV : SR_3D_VERTEX_SIZE_ZRGB;
         if (specular) { sr_3d_specular_color_of(context.specular, material, &geometry->light_color); }
 #if SR_3D_PROFILE_COUNTERS

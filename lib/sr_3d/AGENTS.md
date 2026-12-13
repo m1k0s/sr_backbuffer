@@ -52,7 +52,9 @@ Its Doxygen describes the pipeline. What a change can break:
   whose loop reads `sr_3d_geometry_t`. Growing either, or the code around the loop, changed
   the loop's registers and cost meshes that ran none of the new code 1-3% on the ESP32. Add
   fields at a struct's end or out of line, and compare `sr_3d_prepare_mesh_emit`'s `entry`
-  and loop with the parent's (`xtensa-esp32s3-elf-objdump -d` on the `.o`).
+  and loop with the parent's (`xtensa-esp32s3-elf-objdump -d` on the `.o`). Code that matches
+  can still time 2-5% apart: prepare runs from flash, past the 16 KB instruction cache, so new
+  code anywhere moves it. Time that again after the next change before chasing it.
 - The test-only scanlines (`_no_write`) are reached through `_restoring` wrappers, which take a
   staged depth (`sr_3d_clear`'s `.depth`) out of their loops, and are `SR_NOIPA`: a test inside
   moved their loops, and called from one wrapper GCC specialised them.
