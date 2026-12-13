@@ -376,7 +376,7 @@ static void view_mesh(sr_backbuffer_t* cell, sr_3d_z_buffer_t* z_buffer, const s
     sr_3d_transform_translate(&camera.transform, 0, 0, distance);
     sr_3d_light_t light;
     light.color.r = light.color.g = light.color.b = SR_FIXED_1;
-    const sr_fixed_t eye[3] = { SR_INT32_TO_FIXED(-3), SR_INT32_TO_FIXED(4), SR_INT32_TO_FIXED(2) };
+    const sr_fixed_t eye[3] = { SR_INT32_TO_FIXED(-1), SR_INT32_TO_FIXED(2), SR_INT32_TO_FIXED(4) };
     const sr_fixed_t target[3] = { 0, 0, 0 };
     const sr_fixed_t up[3] = { 0, SR_FIXED_1, 0 };
     sr_3d_transform_look_at(&light.transform, eye, target, up);
