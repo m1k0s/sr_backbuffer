@@ -297,7 +297,7 @@ def compare_program(pack, headers):
 
 VIEW = r"""
 #include "noto_sans_regular_8pt_7b.h"
-#define CELL 160
+#define CELL 192
 #define COLUMNS 5
 #define MARGIN 8
 static const sr_pixel_t background = sr_pack_pixel(40, 44, 52);
@@ -321,10 +321,10 @@ static const char* view_name(uint32_t hash)
     return "?";
 }
 // A cell's label: its name, its id and what it holds.
-static void view_label(sr_backbuffer_t* sheet, int32_t x, int32_t y, uint32_t hash, const char* holds)
+static void view_label(sr_backbuffer_t* sheet, int32_t x, int32_t y, uint32_t hash, const char* more, const char* holds)
 {
-    char id[16];
-    snprintf(id, sizeof(id), "0x%08x", (unsigned)hash);
+    char id[48];
+    snprintf(id, sizeof(id), "0x%08x%s", (unsigned)hash, more);
     view_text(sheet, label_font, view_name(hash), x, y, ink);
     view_text(sheet, label_font, id, x, y + label_font->y_advance, faint);
     view_text(sheet, label_font, holds, x, y + label_font->y_advance * 2, faint);
@@ -468,10 +468,14 @@ int main(int argc, char** argv)
         {
             triangles += (uint32_t)mesh->submeshes[s].strips_count - 2u * mesh->submeshes[s].strip_lengths_count;
         }
-        char clips[16] = "";
-        if (mesh->clips_count != 0) { snprintf(clips, sizeof(clips), " %uc", (unsigned)mesh->clips_count); }
-        snprintf(line, sizeof(line), "%uv %ut%s%s", (unsigned)mesh->vertices_count, (unsigned)triangles, mesh->skin != NULL ? " skin" : "", clips);
-        view_label(sheet, x, y + CELL + 1, meshes[i], line);
+        // The skin and clips after the id; then vertices, normals, texture coordinates if any, and
+        // triangles.
+        char more[32] = "";
+        if (mesh->skin != NULL) { snprintf(more, sizeof(more), "  skin, %u clips", (unsigned)mesh->clips_count); }
+        char uvs[16] = "";
+        if (mesh->texcoords0 != NULL) { snprintf(uvs, sizeof(uvs), " %uuv", (unsigned)mesh->vertices_count); }
+        snprintf(line, sizeof(line), "%uv %un%s %u tris", (unsigned)mesh->vertices_count, mesh->normals != NULL ? (unsigned)mesh->vertices_count : 0u, uvs, (unsigned)triangles);
+        view_label(sheet, x, y + CELL + 1, meshes[i], more, line);
     }
     top += (int32_t)view_rows(meshes_count) * (CELL + label + MARGIN);
 
@@ -486,7 +490,7 @@ int main(int argc, char** argv)
         sr_fill_rect(sheet, SR_CLIP_CHECKED_NONE, (int16_t)x, (int16_t)y, CELL, CELL, panel);
         sr_draw_image(sheet, SR_CLIP_CHECKED_NONE, (int16_t)(x + (CELL - w) / 2), (int16_t)(y + (CELL - h) / 2), (int16_t)(w > 0 ? w : 1), (int16_t)(h > 0 ? h : 1), texture, ink);
         snprintf(line, sizeof(line), "%u x %u%s", (unsigned)texture->width, (unsigned)texture->height, (texture->type & sr_backbuffer_type_keyed) != 0 ? ", keyed" : "");
-        view_label(sheet, x, y + CELL + 1, textures[i], line);
+        view_label(sheet, x, y + CELL + 1, textures[i], "", line);
     }
     top += (int32_t)view_rows(textures_count) * (CELL + label + MARGIN);
 
