@@ -909,6 +909,30 @@ static void perf_op_fill(sr_backbuffer_t* backbuffer, uint16_t i)
     sr_3d_draw_triangle_list(perf_grid_triangles, backbuffer, .run = &sr_run_serial);
 }
 
+// The quad's depth alone, then the quad testing depth without writing it: every pixel tested
+// against the depth there, as a material with SR_3D_DEPTH_WRITE_OFF draws over what came before.
+static sr_3d_submesh_t perf_quad_depth_submesh;
+static sr_3d_mesh_t perf_quad_depth_mesh;
+static sr_3d_material_t perf_quad_depth_material;
+
+static void perf_op_fill_tested(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    SR_UNUSED(i);
+    sr_3d_z_buffer_clear(perf_z_buffer);
+    sr_3d_triangle_list_clear(perf_grid_triangles);
+    sr_3d_prepare_mesh(perf_grid_triangles, backbuffer, perf_z_buffer, &perf_grid_camera, &perf_grid_light, &perf_quad_depth_mesh, NULL, &perf_quad_model);
+    sr_3d_prepare_mesh(perf_grid_triangles, backbuffer, perf_z_buffer, &perf_grid_camera, &perf_grid_light, &perf_quad_mesh, NULL, &perf_quad_model);
+    sr_3d_draw_triangle_list(perf_grid_triangles, backbuffer, .run = &sr_run_serial);
+}
+
+// Times the quad's material as perf_op_fill does, or testing without writing (tested), with
+// its depth written first (perf_op_fill_tested).
+static void perf_run_fill(sr_backbuffer_t* backbuffer, const char* name, bool tested)
+{
+    if (tested) { perf_quad_material.compositing = SR_3D_DEPTH_WRITE_OFF; }
+    perf_run(backbuffer, name, tested ? &perf_op_fill_tested : &perf_op_fill, 1);
+}
+
 static void perf_fill(sr_backbuffer_t* backbuffer, const char* name, uint8_t depth_mode)
 {
     // Ambient alone: each vertex in its own colour, as an unlit floor.
@@ -925,8 +949,10 @@ static void perf_fill(sr_backbuffer_t* backbuffer, const char* name, uint8_t dep
 }
 
 // The same quad lit and textured (the grid's texture, modulated), so that nearly all the time
-// is the lit-texture pixel loops: affine or perspective-correct, with a specular term or not.
-static void perf_fill_textured(sr_backbuffer_t* backbuffer, const char* name, bool specular, uint8_t perspective)
+// is the lit-texture pixel loops: affine or perspective-correct, with a specular term or not,
+// the texture opaque or keyed (by a key none of its texels match, so every pixel is drawn),
+// testing and writing depth or testing alone (perf_run_fill).
+static void perf_fill_textured(sr_backbuffer_t* backbuffer, const char* name, bool specular, uint8_t perspective, bool keyed, bool tested)
 {
     const sr_fixed_t shine = specular ? SR_FLOAT_TO_FIXED(0.5f) : 0;
     sr_3d_material_t material = {
@@ -942,7 +968,9 @@ static void perf_fill_textured(sr_backbuffer_t* backbuffer, const char* name, bo
         .perspective = perspective,
     };
     perf_quad_material = material;
-    perf_run(backbuffer, name, &perf_op_fill, 1);
+    if (keyed) { perf_grid_texture->type = (sr_backbuffer_type_t)(perf_grid_texture->type | sr_backbuffer_type_keyed); }
+    perf_run_fill(backbuffer, name, tested);
+    perf_grid_texture->type = (sr_backbuffer_type_t)(perf_grid_texture->type & ~sr_backbuffer_type_keyed);
 }
 
 static void perf_fills(sr_backbuffer_t* backbuffer)
@@ -964,21 +992,31 @@ static void perf_fills(sr_backbuffer_t* backbuffer)
     perf_quad_mesh.submeshes = &perf_quad_submesh;
     perf_quad_mesh.submeshes_count = 1;
     sr_3d_mesh_compute_extents(&perf_quad_mesh);
+    perf_quad_depth_material = (sr_3d_material_t){ .alpha = SR_FIXED_1, .compositing = SR_3D_COLOR_WRITE_OFF };
+    perf_quad_depth_submesh = perf_quad_submesh;
+    perf_quad_depth_submesh.material = &perf_quad_depth_material;
+    perf_quad_depth_mesh = perf_quad_mesh;
+    perf_quad_depth_mesh.submeshes = &perf_quad_depth_submesh;
     sr_3d_placement_t place = { { 0, 0, SR_FLOAT_TO_FIXED(-2.2f) }, { 0, 0, 0, 0 }, { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } };
     sr_3d_quaternion_rotation(&place.rotation, 0, 0, SR_FIXED_1, 0);
     sr_3d_transform_from_placement(&perf_quad_model, &place);
     perf_fill(backbuffer, "3d fill smooth", 0);
     perf_fill(backbuffer, "3d fill smooth no depth", SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF);
-    perf_fill_textured(backbuffer, "3d fill lit textured", false, SR_3D_PERSPECTIVE_AFFINE);
-    perf_fill_textured(backbuffer, "3d fill lit textured perspective", false, SR_3D_PERSPECTIVE_CORRECT);
-    perf_fill_textured(backbuffer, "3d fill lit textured specular perspective", true, SR_3D_PERSPECTIVE_CORRECT);
+    perf_fill_textured(backbuffer, "3d fill lit textured", false, SR_3D_PERSPECTIVE_AFFINE, false, false);
+    perf_fill_textured(backbuffer, "3d fill lit textured keyed", false, SR_3D_PERSPECTIVE_AFFINE, true, false);
+    perf_fill_textured(backbuffer, "3d fill lit textured perspective", false, SR_3D_PERSPECTIVE_CORRECT, false, false);
+    perf_fill_textured(backbuffer, "3d fill lit textured perspective keyed", false, SR_3D_PERSPECTIVE_CORRECT, true, false);
+    perf_fill_textured(backbuffer, "3d fill lit textured perspective tested", false, SR_3D_PERSPECTIVE_CORRECT, false, true);
+    perf_fill_textured(backbuffer, "3d fill lit textured perspective tested keyed", false, SR_3D_PERSPECTIVE_CORRECT, true, true);
+    perf_fill_textured(backbuffer, "3d fill lit textured specular perspective", true, SR_3D_PERSPECTIVE_CORRECT, false, false);
+    perf_fill_textured(backbuffer, "3d fill lit textured specular perspective keyed", true, SR_3D_PERSPECTIVE_CORRECT, true, false);
 }
 
 // Sprites against the mesh they stand in for: a square of PERF_SPRITE_PIXELS a side, prepared
 // and drawn on this thread after a z-buffer clear, as a sprite at its image's size, as one
 // scaled up 2x from a quarter of the image, and as perf_fills' quad textured with the same
 // image (unlit, affine). The image is keyed by a key no pixel of it matches, so every pixel is
-// drawn and tested; then the same sprite opaque.
+// drawn and tested; then the same sprite, and the same quad, opaque.
 #define PERF_SPRITE_PIXELS 128
 static sr_3d_sprite_t perf_sprite;
 static sr_sprite_sheet_t perf_sprite_sheet;
@@ -1047,6 +1085,11 @@ static void perf_sprites(sr_backbuffer_t* backbuffer)
     sr_3d_quaternion_rotation(&place.rotation, 0, 0, SR_FIXED_1, 0);
     sr_3d_transform_from_placement(&perf_quad_model, &place);
     perf_run(backbuffer, "3d sprite as a textured quad", &perf_op_fill, 1);
+    image->type = (sr_backbuffer_type_t)(image->type & ~sr_backbuffer_type_keyed);
+    perf_run(backbuffer, "3d sprite as a textured quad opaque", &perf_op_fill, 1);
+    perf_run_fill(backbuffer, "3d sprite as a textured quad opaque tested", true);
+    image->type = (sr_backbuffer_type_t)(image->type | sr_backbuffer_type_keyed);
+    perf_run_fill(backbuffer, "3d sprite as a textured quad tested keyed", true);
 
     sr_backbuffer_destroy(image);
 }

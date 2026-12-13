@@ -23,6 +23,11 @@
  * the checkerboard bends where the cubes' sides turn away from the eye, most where the near
  * plane cuts in, against the rows above, which are perspective-correct.
  *
+ * The last two rows have the kinds with the checkerboard keyed (sr_backbuffer_type_keyed, its
+ * first texel's colour the key), so that every other square is cut out: perspective-correct,
+ * testing and writing, then affine and not testing. A cut-out square writes no depth, so the
+ * slab and the small cube show through it; the depth-only cube still writes depth there.
+ *
  * In each cell the cube turns with the angle between two pieces that depth-test and write as
  * usual: a blue slab across its front half, drawn before it, and a small checkered cube in
  * its lower right corner, drawn after it. The small cube is unlit (SR_3D_TEXTURE_MODULATE,
@@ -46,7 +51,9 @@
 #define MATERIALS_DEPTH_MODES   4
 #define MATERIALS_CULLING_ROW   MATERIALS_DEPTH_MODES
 #define MATERIALS_AFFINE_ROW    (MATERIALS_DEPTH_MODES + 1)
-#define MATERIALS_ROWS          (MATERIALS_DEPTH_MODES + 2)
+#define MATERIALS_KEYED_ROW     (MATERIALS_DEPTH_MODES + 2)
+#define MATERIALS_KEYED_AFFINE_ROW (MATERIALS_DEPTH_MODES + 3)
+#define MATERIALS_ROWS          (MATERIALS_DEPTH_MODES + 4)
 #define MATERIALS_CELLS         (MATERIALS_KINDS * MATERIALS_ROWS)
 // The cube's strips without its top face's (the third of six, four vertices each).
 #define MATERIALS_TOP_STRIP     2
@@ -65,6 +72,7 @@ typedef struct
     sr_3d_mesh_t meshes[MATERIALS_CELLS + 2];
     uint16_t open_strips[MATERIALS_OPEN_STRIPS * 4];
     uint16_t open_strip_lengths[MATERIALS_OPEN_STRIPS];
+    sr_backbuffer_t keyed;          // The checkerboard's pixels, keyed.
 } materials_scene_t;
 
 static materials_scene_t* materials_scene;
@@ -116,6 +124,9 @@ static void materials_scene_create(const sr_allocator_t* allocator)
     assert(cube->submeshes_count == 1);
     assert(cube->submeshes[0].triangle_colors == NULL);
     const sr_backbuffer_t* checkerboard = cube->submeshes[0].material->diffuse_map;
+    scene->keyed = *checkerboard;
+    scene->keyed.type = (sr_backbuffer_type_t)(scene->keyed.type | sr_backbuffer_type_keyed);
+    scene->keyed.key = *(const sr_pixel_t*)checkerboard->buffer;
     const sr_3d_submesh_t* whole = &cube->submeshes[0];
     assert(whole->strip_lengths_count == MATERIALS_OPEN_STRIPS + 1);
     for (uint32_t strip = 0, open = 0; strip < whole->strip_lengths_count; ++strip)
@@ -154,16 +165,17 @@ static void materials_scene_create(const sr_allocator_t* allocator)
         sr_3d_material_t* material = &scene->materials[i];
         const uint32_t row = i / MATERIALS_KINDS;
         const bool culling = i < MATERIALS_CELLS && row == MATERIALS_CULLING_ROW;
+        const bool keyed = row == MATERIALS_KEYED_ROW || row == MATERIALS_KEYED_AFFINE_ROW;
         if (i < MATERIALS_CELLS)
         {
             const uint32_t kind = culling ? materials_culling[i % MATERIALS_KINDS].kind : materials_kinds[i % MATERIALS_KINDS];
             *material = lit;
-            material->compositing = (uint8_t)((row < MATERIALS_DEPTH_MODES ? row : 0) | ((kind & MATERIALS_DEPTH_ONLY) != 0 ? SR_3D_COLOR_WRITE_OFF : 0));
+            material->compositing = (uint8_t)((row < MATERIALS_DEPTH_MODES ? row : row == MATERIALS_KEYED_AFFINE_ROW ? SR_3D_DEPTH_TEST_OFF : 0) | ((kind & MATERIALS_DEPTH_ONLY) != 0 ? SR_3D_COLOR_WRITE_OFF : 0));
             material->culling = culling ? materials_culling[i % MATERIALS_KINDS].culling : SR_3D_CULL_BACK;
-            material->diffuse_map = (kind & MATERIALS_TEXTURED) != 0 ? checkerboard : NULL;
+            material->diffuse_map = (kind & MATERIALS_TEXTURED) == 0 ? NULL : keyed ? &scene->keyed : checkerboard;
             material->texture_blend = (kind & MATERIALS_REPLACE) != 0 ? SR_3D_TEXTURE_REPLACE : SR_3D_TEXTURE_MODULATE;
             material->shading = (kind & MATERIALS_FLAT) != 0 ? SR_3D_SHADE_FLAT : SR_3D_SHADE_SMOOTH;
-            material->perspective = row == MATERIALS_AFFINE_ROW ? SR_3D_PERSPECTIVE_AFFINE : SR_3D_PERSPECTIVE_CORRECT;
+            material->perspective = row == MATERIALS_AFFINE_ROW || row == MATERIALS_KEYED_AFFINE_ROW ? SR_3D_PERSPECTIVE_AFFINE : SR_3D_PERSPECTIVE_CORRECT;
             if ((kind & MATERIALS_GLOSSY) == 0)
             {
                 material->specular.r = 0;
@@ -213,7 +225,7 @@ void test_3d_materials(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t 
         assert(materials_z_buffer != NULL);
     }
 
-    // Centred in the backbuffer, panned by ox, oy, with the grid (24 by 18 units, and a unit
+    // Centred in the backbuffer, panned by ox, oy, with the grid (24 by 24 units, and a unit
     // more each way for the corners that turn towards the eye) as large as fits in the cubes'
     // plane.
     sr_3d_camera_t camera;

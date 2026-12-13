@@ -351,6 +351,11 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- A mesh's keyed diffuse map cuts out its key, in `sr_3d.h`: where a material's `diffuse_map`
+  has `sr_backbuffer_type_keyed`, a pixel whose texel is the key draws neither colour nor depth,
+  however it is lit or blended, so leaves, fences and railings draw with holes, where the key
+  showed. Opaque maps draw as before, by scanline functions of their own. Drawing depth alone
+  still writes the key's depth, and `sr_3d_pick_mesh` doesn't read textures.
 - Pixmaps are opaque unless keyed: a pixmap's pixels equal to its chroma key are left out only
   with `sr_backbuffer_type_keyed` in its type, and `sr_backbuffer_t::transparent` is renamed
   `key`. `sr_pixmap_create` makes an opaque pixmap, still with `SR_PIXEL_MAGENTA` as its key, so
