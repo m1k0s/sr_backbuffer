@@ -108,9 +108,9 @@ Maintainer's setup, describes the maintainer's local CI: skip it. What reviews c
 
 ## AI-assisted contributions
 
-Welcome. `AGENTS.md` is written so that a coding agent can follow it. You are responsible for
-the change as if you had written every line: you have read it, you understand it, and you have
-run the checks above yourself.
+Welcome, under the rules in [AI_POLICY.md](AI_POLICY.md): disclose the tool, understand every
+line and run the checks above yourself. No AI-generated media. `AGENTS.md` is written so that a
+coding agent can follow it.
 
 Claude Code runs the hooks in `.claude/settings.json` once you trust the folder. They run
 `tools/retro.py` as each session starts and ends. It writes a line about the session to
