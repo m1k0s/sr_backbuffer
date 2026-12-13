@@ -8,7 +8,7 @@ frame interpolation a70d5de6c60842e2
 frame rect_multi_color 4a0523e2f021c735
 frame lines fa44191ca93e1c16
 frame 3d 1d80bbc6547d9043
-frame 3d_shading ef9226f92a947993
+frame 3d_shading cfe519db27581404
 frame 3d_materials c2224c7d29f4eb18
 frame 3d_depth_offset 5a87bd8fc4ff56aa
 frame 3d_orthographic 9dd99a17b49ae5fa
