@@ -10,11 +10,12 @@
 
 Each HEADER is a mesh as MeshExporter.cs writes it, hand edits kept, <name>_mesh() defined where
 <NAME>_IMPLEMENTATION is; or several meshes, as tools/assets/m3g_to_header.py writes them, which
-<NAME>_MESHES(X) lists, X(<mesh>) each, the pack naming each <mesh> after its <mesh>_mesh(), clipless;
+<NAME>_MESHES(X) lists, X(<mesh>) each, the pack naming each <mesh> after its <mesh>_mesh();
 or a font as tools/fonts/make_fonts.py writes it, declaring
 const sr_font_t* <name>(void). The pack names each mesh and font <name>, and each of a mesh's
 clips <name>/<clip> (<NAME>_CLIP_NAMES), in the clips' order, so that the header's clip and bone
-enums still index them. IDS gets a #define for each: <PREFIX>_MESH_<NAME>, <PREFIX>_CLIP_<NAME>_<CLIP>
+enums still index them; the clips of a header of several meshes, which have no names, are
+<mesh>/0 and on. IDS gets a #define for each: <PREFIX>_MESH_<NAME>, <PREFIX>_CLIP_<NAME>_<CLIP>
 and <PREFIX>_FONT_<NAME>, inside a guard named after IDS's file.
 
 It writes a C program that includes the headers and sr_assets.h with its writer, builds it with
@@ -109,11 +110,15 @@ def program(prefix, pack, ids, headers):
         "{",
         "    entries[count++] = (sr_assets_entry_t){ SR_ASSETS_TYPE_MESH, name, mesh };",
         '    define("MESH", name);',
-        "    for (uint32_t i = 0; i < clips_count && i < mesh->clips_count; ++i)",
+        "    // Clips without names are named by their index.",
+        "    for (uint32_t i = 0; i < (clip_names != NULL ? clips_count : mesh->clips_count) && i < mesh->clips_count; ++i)",
         "    {",
-        "        const size_t length = strlen(name) + strlen(clip_names[i]) + 2;",
+        "        char index[12];",
+        '        snprintf(index, sizeof(index), "%u", (unsigned)i);',
+        "        const char* clip_name = clip_names != NULL ? clip_names[i] : index;",
+        "        const size_t length = strlen(name) + strlen(clip_name) + 2;",
         "        char* clip = (char*)malloc(length);",
-        '        snprintf(clip, length, "%s/%s", name, clip_names[i]);',
+        '        snprintf(clip, length, "%s/%s", name, clip_name);',
         "        entries[count++] = (sr_assets_entry_t){ SR_ASSETS_TYPE_CLIP, clip, &mesh->clips[i] };",
         '        define("CLIP", clip);',
         "    }",
