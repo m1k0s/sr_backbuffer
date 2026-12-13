@@ -82,7 +82,8 @@ static void assets_make(sr_backbuffer_t* backbuffer)
     // Four frames in a row, a pixel apart: squares of four colours, growing.
     sr_backbuffer_t* image = sr_pixmap_create(4 * (ASSETS_FRAME + 1) - 1, ASSETS_FRAME, NULL, allocator, allocator);
     assert(image != NULL);
-    sr_clear(image, image->transparent);
+    image->type = (sr_backbuffer_type_t)(image->type | sr_backbuffer_type_keyed);
+    sr_clear(image, image->key);
     static const sr_pixel_t colors[4] = { SR_PIXEL_RED, SR_PIXEL_GREEN, SR_PIXEL_YELLOW, SR_PIXEL_WHITE };
     for (int32_t frame = 0; frame < 4; ++frame)
     {

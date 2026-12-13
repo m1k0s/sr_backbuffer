@@ -760,6 +760,134 @@ static void draw_sprite_alone(sr_backbuffer_t* target, sr_allocator_t a, const s
     sr_3d_triangle_list_destroy(list);
 }
 
+// Whether two pixmaps of the same size hold the same pixels.
+static bool pixmaps_equal(sr_backbuffer_t* a, sr_backbuffer_t* b)
+{
+    assert(a->width == b->width && a->height == b->height);
+    for (int32_t y = 0; y < a->height; ++y)
+    {
+        if (memcmp(sr_backbuffer_row(a, y), sr_backbuffer_row(b, y), sizeof(sr_pixel_t) * a->width) != 0) { return false; }
+    }
+    return true;
+}
+
+// Opaque pixmaps against keyed ones whose key no pixel has: each draws the same pixels, as an
+// image or a sheet's frame drawn 1:1, clipped, mirrored, scaled to the nearest texel and blended,
+// as text in a pixmap font and as a 3D sprite.
+static void check_opaque_images(sr_allocator_t a)
+{
+    const int32_t width = 64;
+    const int32_t height = 48;
+    sr_backbuffer_t* targets[2] = { sr_pixmap_create((uint16_t)width, (uint16_t)height, NULL, a, a), sr_pixmap_create((uint16_t)width, (uint16_t)height, NULL, a, a) };
+    // Its red is never 255, so no pixel is the key, SR_PIXEL_MAGENTA.
+    sr_backbuffer_t* images[2] = { sr_pixmap_create(11, 7, NULL, a, a), sr_pixmap_create(11, 7, NULL, a, a) };
+    for (int32_t k = 0; k < 2; ++k)
+    {
+        for (int32_t y = 0; y < 7; ++y)
+        {
+            for (int32_t x = 0; x < 11; ++x)
+            {
+                ((sr_pixel_t*)sr_backbuffer_row(images[k], y))[x] = sr_pack_pixel((uint8_t)(x * 23), (uint8_t)(y * 36), (uint8_t)(200 - x * 9));
+            }
+        }
+    }
+    images[1]->type = (sr_backbuffer_type_t)(images[1]->type | sr_backbuffer_type_keyed);
+
+    typedef struct
+    {
+        int16_t x;
+        int16_t y;
+        int16_t w;
+        int16_t h;
+        uint16_t flags;
+        uint32_t flip;
+        bool frame;
+    } opaque_case_t;
+    static const opaque_case_t cases[] = {
+        { 3, 2, 0, 0, 0, 0, false },
+        { -4, -3, 0, 0, 0, 0, false },
+        { 58, 44, 0, 0, 0, 0, false },
+        { 3, 2, 0, 0, 0, SR_SPRITE_FLIP_X, false },
+        { 3, 2, 0, 0, 0, SR_SPRITE_FLIP_Y, false },
+        { -4, 44, 0, 0, 0, SR_SPRITE_FLIP_X | SR_SPRITE_FLIP_Y, false },
+        { 7, 5, 0, 0, 0, SR_SPRITE_FLIP_X, true },
+        { 5, 4, 25, 17, 0, 0, false },
+        { 5, 4, 25, 17, SR_DRAW_BILINEAR, 0, false },
+        { -6, 20, 30, 9, SR_DRAW_BILINEAR, SR_SPRITE_FLIP_X, false },
+        { 40, 30, 33, 21, SR_DRAW_BILINEAR, SR_SPRITE_FLIP_Y, true },
+        { 5, 4, 25, 17, 0, SR_SPRITE_FLIP_Y, false },
+    };
+    for (uint32_t c = 0; c < sizeof(cases) / sizeof(*cases); ++c)
+    {
+        for (int32_t k = 0; k < 2; ++k)
+        {
+            const sr_sprite_sheet_t whole = { .image = images[k] };
+            const sr_sprite_sheet_t sheet = { .image = images[k], .x = 1, .y = 1, .w = 4, .h = 3, .columns = 2, .count = 4 };
+            sr_clear(targets[k], SR_PIXEL_BLACK);
+            sr_draw_sprite(targets[k], SR_CLIP_CHECKED_NONE | cases[c].flags, cases[c].x, cases[c].y, cases[c].frame ? &sheet : &whole, cases[c].frame ? 3 : 0, .w = cases[c].w, .h = cases[c].h, .flags = cases[c].flip);
+        }
+        if (!pixmaps_equal(targets[0], targets[1]))
+        {
+            fprintf(stderr, "an opaque pixmap, case %u: drawn otherwise than keyed with a key it doesn't have\n", (unsigned)c);
+            check.failed = true;
+        }
+    }
+
+    // Text in a pixmap font: font8x8's, opaque and keyed by a colour it doesn't have.
+    const sr_font_t* font = font8x8_basic();
+    sr_backbuffer_t font_images[2];
+    sr_font_t font_copies[2];
+    for (int32_t k = 0; k < 2; ++k)
+    {
+        memcpy(&font_images[k], font->data, sizeof(font_images[k]));
+        memcpy(&font_copies[k], font, sizeof(font_copies[k]));
+        font_copies[k].data = &font_images[k];
+    }
+    font_images[0].type = (sr_backbuffer_type_t)(font_images[0].type & ~sr_backbuffer_type_keyed);
+    font_images[1].key = SR_PIXEL_MAGENTA;
+    for (int32_t k = 0; k < 2; ++k)
+    {
+        sr_clear(targets[k], SR_PIXEL_BLACK);
+        sr_draw_text(targets[k], SR_CLIP_CHECKED_NONE, 9, "Opaque 42", -3, 20, 0, 0, &font_copies[k], SR_PIXEL_WHITE);
+    }
+    if (!pixmaps_equal(targets[0], targets[1]))
+    {
+        fprintf(stderr, "an opaque pixmap font: drawn otherwise than keyed with a key it doesn't have\n");
+        check.failed = true;
+    }
+
+    // A 3D sprite, scaled and mirrored, under a perspective camera.
+    sr_3d_camera_t camera;
+    memset(&camera, 0, sizeof(camera));
+    camera.half_width = SR_INT32_TO_FIXED(width / 2);
+    camera.half_height = SR_INT32_TO_FIXED(height / 2);
+    sr_3d_perspective_init(&camera.projection, SR_INT32_TO_FIXED(53), SR_FIXED_DIV(camera.half_width, camera.half_height), SR_FIXED_1 / 2, SR_INT32_TO_FIXED(50));
+    const sr_fixed_t eye[3] = { SR_FLOAT_TO_FIXED(0.4f), SR_FLOAT_TO_FIXED(0.3f), SR_FLOAT_TO_FIXED(4.0f) };
+    const sr_fixed_t look[3] = { 0, 0, 0 };
+    const sr_fixed_t up[3] = { 0, SR_FIXED_1, 0 };
+    sr_3d_transform_look_at(&camera.transform, eye, look, up);
+    for (int32_t flip = 0; flip < 2; ++flip)
+    {
+        for (int32_t k = 0; k < 2; ++k)
+        {
+            const sr_sprite_sheet_t sheet = { .image = images[k] };
+            const sr_3d_sprite_t sprite = { .sheet = &sheet, .size = { SR_FLOAT_TO_FIXED(2.3f), SR_FLOAT_TO_FIXED(1.5f) } };
+            const sr_3d_sprite_instance_t instance = { &sprite, { 0, 0, 0 }, 0, (uint8_t)(flip != 0 ? SR_SPRITE_FLIP_X | SR_SPRITE_FLIP_Y : 0) };
+            draw_sprite_alone(targets[k], a, &camera, &instance, SR_PIXEL_BLACK);
+        }
+        if (!pixmaps_equal(targets[0], targets[1]))
+        {
+            fprintf(stderr, "an opaque 3D sprite%s: drawn otherwise than keyed with a key it doesn't have\n", flip != 0 ? ", mirrored" : "");
+            check.failed = true;
+        }
+    }
+    for (int32_t k = 0; k < 2; ++k)
+    {
+        sr_backbuffer_destroy(images[k]);
+        sr_backbuffer_destroy(targets[k]);
+    }
+}
+
 // sr_3d_pick_sprite against drawing: through every pixel of the viewport, each sprite is hit
 // exactly where drawing it alone draws a pixel, and a pixmap's hit texel is the colour drawn
 // there, each of its texels a colour of its own. Scaled at sizes that aren't whole multiples of
@@ -776,11 +904,12 @@ static void check_sprite_picking(sr_allocator_t a)
     // frames of 6 by 5 shares; an 8 by 8 star as bitmaps with the first pixel in the lowest bit
     // and the highest.
     sr_backbuffer_t* pixmap = sr_pixmap_create(13, 11, NULL, a, a);
+    pixmap->type = (sr_backbuffer_type_t)(pixmap->type | sr_backbuffer_type_keyed);
     for (int32_t y = 0; y < 11; ++y)
     {
         for (int32_t x = 0; x < 13; ++x)
         {
-            const sr_pixel_t texel = (x * 7 + y * 3) % 5 == 0 ? pixmap->transparent : sr_pack_pixel((uint8_t)(x * 19), (uint8_t)(y * 23), 128);
+            const sr_pixel_t texel = (x * 7 + y * 3) % 5 == 0 ? pixmap->key : sr_pack_pixel((uint8_t)(x * 19), (uint8_t)(y * 23), 128);
             ((sr_pixel_t*)sr_backbuffer_row(pixmap, y))[x] = texel;
         }
     }
@@ -797,18 +926,23 @@ static void check_sprite_picking(sr_allocator_t a)
     msb->type = (sr_backbuffer_type_t)(msb->type | sr_backbuffer_type_bitmap_msb);
     msb->pitch = 8;
 
-    const sr_sprite_sheet_t sheets[4] = {
+    // The same pixmap opaque, every texel drawn.
+    sr_backbuffer_t opaque = *pixmap;
+    opaque.type = (sr_backbuffer_type_t)(opaque.type & ~sr_backbuffer_type_keyed);
+    const sr_sprite_sheet_t sheets[5] = {
         { .image = pixmap },
         { .image = pixmap, .x = 1, .y = 0, .w = 6, .h = 5, .columns = 2, .count = 4 },
         { .image = lsb },
         { .image = msb },
+        { .image = &opaque, .x = 1, .y = 0, .w = 6, .h = 5, .columns = 2, .count = 4 },
     };
-    const sr_3d_sprite_t sprites[5] = {
+    const sr_3d_sprite_t sprites[6] = {
         { .sheet = &sheets[0], .size = { SR_FLOAT_TO_FIXED(1.7f), SR_FLOAT_TO_FIXED(1.3f) } },
         { .sheet = &sheets[0], .size = { SR_FLOAT_TO_FIXED(2.3f), SR_FLOAT_TO_FIXED(1.9f) }, .anchor = SR_3D_SPRITE_BOTTOM },
         { .sheet = &sheets[1] },
         { .sheet = &sheets[2], .color = SR_PIXEL_WHITE },
         { .sheet = &sheets[3], .size = { SR_FLOAT_TO_FIXED(1.1f), SR_FLOAT_TO_FIXED(1.4f) }, .anchor = SR_3D_SPRITE_BOTTOM, .color = SR_PIXEL_YELLOW },
+        { .sheet = &sheets[4], .size = { SR_FLOAT_TO_FIXED(1.9f), SR_FLOAT_TO_FIXED(1.3f) } },
     };
     const sr_3d_sprite_instance_t instances[] = {
         { &sprites[0], { SR_FLOAT_TO_FIXED(-0.7f), SR_FLOAT_TO_FIXED(0.4f), SR_FLOAT_TO_FIXED(0.3f) }, 0, 0 },
@@ -820,6 +954,7 @@ static void check_sprite_picking(sr_allocator_t a)
         { &sprites[4], { SR_FLOAT_TO_FIXED(-0.2f), SR_FLOAT_TO_FIXED(-0.2f), SR_FLOAT_TO_FIXED(-0.8f) }, 0, 0 },
         // Across the viewport's left edge.
         { &sprites[0], { SR_FLOAT_TO_FIXED(-2.6f), SR_FLOAT_TO_FIXED(0.1f), 0 }, 0, 0 },
+        { &sprites[5], { SR_FLOAT_TO_FIXED(0.6f), SR_FLOAT_TO_FIXED(-0.5f), SR_FLOAT_TO_FIXED(0.7f) }, 2, SR_SPRITE_FLIP_X },
     };
     const uint32_t count = (uint32_t)(sizeof(instances) / sizeof(*instances));
 
@@ -929,11 +1064,12 @@ static void check_depth_only(sr_allocator_t a)
 
     // A 9 by 7 sprite image, a third of its texels keyed out.
     sr_backbuffer_t* image = sr_pixmap_create(9, 7, NULL, a, a);
+    image->type = (sr_backbuffer_type_t)(image->type | sr_backbuffer_type_keyed);
     for (int32_t y = 0; y < 7; ++y)
     {
         for (int32_t x = 0; x < 9; ++x)
         {
-            ((sr_pixel_t*)sr_backbuffer_row(image, y))[x] = (x + 2 * y) % 3 == 0 ? image->transparent : sr_pack_pixel((uint8_t)(x * 28), (uint8_t)(y * 36), 90);
+            ((sr_pixel_t*)sr_backbuffer_row(image, y))[x] = (x + 2 * y) % 3 == 0 ? image->key : sr_pack_pixel((uint8_t)(x * 28), (uint8_t)(y * 36), 90);
         }
     }
     const sr_sprite_sheet_t sheet = { .image = image };
@@ -1145,11 +1281,12 @@ static void check_staged_clear(sr_allocator_t a)
 
     // A 9 by 7 sprite image, a third of its texels keyed out.
     sr_backbuffer_t* image = sr_pixmap_create(9, 7, NULL, a, a);
+    image->type = (sr_backbuffer_type_t)(image->type | sr_backbuffer_type_keyed);
     for (int32_t y = 0; y < 7; ++y)
     {
         for (int32_t x = 0; x < 9; ++x)
         {
-            ((sr_pixel_t*)sr_backbuffer_row(image, y))[x] = (x + 2 * y) % 3 == 0 ? image->transparent : sr_pack_pixel((uint8_t)(x * 28), (uint8_t)(y * 36), 90);
+            ((sr_pixel_t*)sr_backbuffer_row(image, y))[x] = (x + 2 * y) % 3 == 0 ? image->key : sr_pack_pixel((uint8_t)(x * 28), (uint8_t)(y * 36), 90);
         }
     }
     const sr_sprite_sheet_t sheet = { .image = image };
@@ -2247,6 +2384,7 @@ int main(int argc, char** argv)
     sr_allocator_t a = { { NULL }, &allocate, &deallocate };
     check_band_skipping(a);
     check_sprite_picking(a);
+    check_opaque_images(a);
     check_hit_texcoords();
     check_depth_only(a);
     check_staged_clear(a);
@@ -2255,8 +2393,8 @@ int main(int argc, char** argv)
     // The app's test images.
     sr_backbuffer_t* bitmap = sr_bitmap_create(gear_width, gear_height, (uint8_t*)gear_bits, a, a);
     sr_backbuffer_t* pixmap = sr_pixmap_create(gear_width + 4, gear_height + 4, NULL, a, a);
-    pixmap->transparent = SR_PIXEL_MAGENTA;
-    sr_clear(pixmap, pixmap->transparent);
+    pixmap->type = (sr_backbuffer_type_t)(pixmap->type | sr_backbuffer_type_keyed);
+    sr_clear(pixmap, pixmap->key);
     for (int32_t y = 1; y <= 3; ++y)
     {
         for (int32_t x = 1; x <= 3; ++x)

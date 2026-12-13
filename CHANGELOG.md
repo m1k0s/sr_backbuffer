@@ -351,6 +351,16 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- Pixmaps are opaque unless keyed: a pixmap's pixels equal to its chroma key are left out only
+  with `sr_backbuffer_type_keyed` in its type, and `sr_backbuffer_t::transparent` is renamed
+  `key`. `sr_pixmap_create` makes an opaque pixmap, still with `SR_PIXEL_MAGENTA` as its key, so
+  a keyed one adds the bit (`image->type |= sr_backbuffer_type_keyed`); an image of the caller's
+  that set `.transparent` for nothing drops it. An opaque pixmap drawn 1:1 copies its rows whole,
+  and scaled, bilinear or as a 3D sprite tests no key. Asset packs mark keyed textures
+  (`SR_ASSETS_FORMAT_VERSION` 2: packs written before load no more), and MeshExporter.cs keys a
+  texture with pixels that aren't opaque. The font8x8 pixmap font is keyed. An image drawn must
+  not share pixels with the backbuffer it is drawn into, which debug builds assert.
+
 - A mesh with no vertex past the guard band or behind the near plane is culled by its triangles'
   winding on the screen rather than in view space: its smooth triangles are prepared up to 11%
   faster on the ESP32. A triangle all but edge-on can fall on the other side, a pixel's

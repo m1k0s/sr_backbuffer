@@ -165,7 +165,7 @@ bool sr_assets_write(const sr_assets_entry_t* entries, uint32_t count, sr_alloca
 
 // The pack format's version this build reads and sr_assets_write() writes. A change that older
 // loaders can't read raises it; a new type, or fields at a record's end, doesn't.
-#define SR_ASSETS_FORMAT_VERSION 1
+#define SR_ASSETS_FORMAT_VERSION 2
 
 // sr_assets_file_header_t::magic: "SRPK".
 #define SR_ASSETS_MAGIC "SRPK"
@@ -180,6 +180,10 @@ bool sr_assets_write(const sr_assets_entry_t* entries, uint32_t count, sr_alloca
 #define SR_ASSETS_TEXTURE_BITMAP 1
 // sr_assets_file_texture_t::kind: a bitmap in Adafruit GFX's layout (sr_backbuffer_type_bitmap_msb).
 #define SR_ASSETS_TEXTURE_BITMAP_MSB 2
+
+// sr_assets_file_texture_t::flags: a keyed pixmap (sr_backbuffer_type_keyed). Without it, a pixmap
+// is opaque.
+#define SR_ASSETS_TEXTURE_KEYED 1u
 
 // A pack's header, at its start. A pack is a header, a directory of sections, one a type, and
 // the arrays they point to:
@@ -225,8 +229,8 @@ typedef struct
     uint16_t height;            // Its height in pixels, at least 1.
     uint16_t pitch;             // How far apart rows are: in bytes, at least width * 2 for a pixmap and (width + 7) / 8 for a bitmap; in bits for SR_ASSETS_TEXTURE_BITMAP_MSB, at least width.
     uint8_t kind;               // SR_ASSETS_TEXTURE_PIXMAP, SR_ASSETS_TEXTURE_BITMAP or SR_ASSETS_TEXTURE_BITMAP_MSB.
-    uint8_t reserved0;          // 0.
-    uint16_t transparent;       // A pixmap's chroma key, as a 565 value: red in the top 5 bits.
+    uint8_t flags;              // SR_ASSETS_TEXTURE_KEYED, or 0.
+    uint16_t key;               // A keyed pixmap's chroma key, as a 565 value: red in the top 5 bits.
     uint16_t reserved1;         // 0.
     uint32_t pixels_offset;     // Where its pixels are: pitch * height bytes, or (pitch * height + 7) / 8 for SR_ASSETS_TEXTURE_BITMAP_MSB.
 } sr_assets_file_texture_t;
@@ -470,6 +474,7 @@ static bool sr_assets_load_texture(const sr_assets_pack_t* pack, const sr_assets
     case SR_ASSETS_TEXTURE_PIXMAP:
         if (pitch < width * 2u || !sr_assets_array(pack, record->pixels_offset, (uint64_t)pitch * height, 1, 2, false, &pixels)) { return false; }
         type = (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_external);
+        if ((record->flags & SR_ASSETS_TEXTURE_KEYED) != 0) { type = (sr_backbuffer_type_t)(type | sr_backbuffer_type_keyed); }
         break;
     case SR_ASSETS_TEXTURE_BITMAP:
         if (pitch < (width + 7u) / 8u || !sr_assets_array(pack, record->pixels_offset, (uint64_t)pitch * height, 1, 1, false, &pixels)) { return false; }
@@ -489,7 +494,7 @@ static bool sr_assets_load_texture(const sr_assets_pack_t* pack, const sr_assets
     texture->scissor_x1 = (int16_t)(width - 1u);
     texture->scissor_y1 = (int16_t)(height - 1u);
     texture->type = type;
-    texture->transparent = sr_assets_pixel(record->transparent);
+    texture->key = sr_assets_pixel(record->key);
 #if !defined(SR_PIXEL_RGB565_SWAPPED)
     // Other builds read their own pixels, converted into the block.
     if (record->kind == SR_ASSETS_TEXTURE_PIXMAP)
@@ -1036,7 +1041,8 @@ static void sr_assets_writer_texture(sr_assets_writer_t* writer, const sr_backbu
     assert((image->type & sr_backbuffer_type_pixmap) != 0);
     record->kind = SR_ASSETS_TEXTURE_PIXMAP;
     record->pitch = (uint16_t)(width * 2u);
-    record->transparent = sr_assets_writer_565(image->transparent);
+    record->flags = (image->type & sr_backbuffer_type_keyed) != 0 ? (uint8_t)SR_ASSETS_TEXTURE_KEYED : 0u;
+    record->key = sr_assets_writer_565(image->key);
     const uint32_t offset = sr_assets_writer_reserve(writer, (size_t)width * 2u * height);
     if (offset == 0) { return; }
     for (uint32_t y = 0; y < height; ++y)

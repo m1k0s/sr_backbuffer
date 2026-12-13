@@ -41,7 +41,6 @@ const sr_3d_mesh_t* cube_mesh(void)
         .scissor_x1 = checkerboard_pixmap_width - 1,
         .scissor_y1 = checkerboard_pixmap_height - 1,
         .type = (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_external),
-        .transparent = SR_PIXEL_MAGENTA,
     };
     static sr_3d_material_t checkerboard_texture = {
         .ambient = { SR_FLOAT_TO_FIXED(0.2), SR_FLOAT_TO_FIXED(0.2), SR_FLOAT_TO_FIXED(0.2) },

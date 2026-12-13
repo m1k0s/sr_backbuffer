@@ -1554,6 +1554,13 @@ namespace Editor
 			return c.a == 255 ? (ushort)(((c.r >> 3) << 11) | ((c.g >> 2) << 5) | (c.b >> 3)) : (ushort)0xf81f;
 		}
 
+		// Whether a texture is keyed (sr_backbuffer_type_keyed): whether it has a pixel that isn't
+		// opaque, which Pixel565 and the header make the key.
+		private static bool Keyed(MeshExporter.SimpleTexture texture)
+		{
+			return System.Array.Exists(texture.Pixels, c => c.a != 255);
+		}
+
 		// sr_assets_hash(): 32-bit FNV-1a of the name's UTF-8 bytes.
 		private static uint AssetHash(string name)
 		{
@@ -1890,7 +1897,7 @@ namespace Editor
 				pack.Put(records[PackTypeTexture] + (uint)(i * 16), Bytes(w =>
 				{
 					w.Write((ushort)texture.Width); w.Write((ushort)texture.Height); w.Write((ushort)(texture.Width * 2));
-					w.Write((byte)0); w.Write((byte)0); w.Write((ushort)0xf81f); w.Write((ushort)0); w.Write(pixels);
+					w.Write((byte)0); w.Write((byte)(Keyed(texture) ? 1 : 0)); w.Write((ushort)0xf81f); w.Write((ushort)0); w.Write(pixels);
 				}));
 			}
 
@@ -1951,7 +1958,7 @@ namespace Editor
 			var size = (uint)pack.Size;
 			pack.Put(0, Bytes(w =>
 			{
-				w.Write(Encoding.ASCII.GetBytes("SRPK")); w.Write((ushort)1); w.Write((ushort)12);
+				w.Write(Encoding.ASCII.GetBytes("SRPK")); w.Write((ushort)2); w.Write((ushort)12);
 				w.Write(size); w.Write((uint)PackTypes); w.Write(sections); w.Write(0); w.Write(0); w.Write(0);
 			}));
 			return (pack.ToArray(), header.ToString());
@@ -2280,8 +2287,16 @@ namespace Editor
 				sb.Append("        .scissor_y0 = 0,\n");
 				sb.Append($"        .scissor_x1 = {name}_pixmap_width - 1,\n");
 				sb.Append($"        .scissor_y1 = {name}_pixmap_height - 1,\n");
-				sb.Append("        .type = (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_external),\n");
-				sb.Append("        .transparent = SR_PIXEL_MAGENTA,\n");
+				// Keyed only with pixels that aren't opaque, which are the key: as the pack's texture.
+				if (Keyed(texture))
+				{
+					sb.Append("        .type = (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_external | sr_backbuffer_type_keyed),\n");
+					sb.Append("        .key = SR_PIXEL_MAGENTA,\n");
+				}
+				else
+				{
+					sb.Append("        .type = (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_external),\n");
+				}
 				sb.Append("    };\n");
 			}
 

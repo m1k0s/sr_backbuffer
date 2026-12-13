@@ -79,8 +79,7 @@
  *  // A 64x64 thumbnail at column 0, row 0 of the frame.
  *  sr_backbuffer_t thumbnail = { .buffer = (uint8_t*)&frame[0][0], .width = 64, .height = 64,
  *                                .pitch = 1920 * sizeof(sr_pixel_t),
- *                                .type = sr_backbuffer_type_pixmap,
- *                                .transparent = SR_PIXEL_MAGENTA };
+ *                                .type = sr_backbuffer_type_pixmap };
  *  sr_scissor_reset(&thumbnail);   // the scissor: the whole pixmap
  *  sr_clear(&thumbnail, SR_PIXEL_BLACK);
  *  @endcode
@@ -1174,6 +1173,7 @@ typedef enum
 {
     sr_backbuffer_type_pixmap = 1 << 0,     ///< One sr_pixel_t per pixel. Only pixmaps are drawn into.
     sr_backbuffer_type_bitmap = 1 << 1,     ///< One bit per pixel, its set bits drawn in one colour. Rows are padded to whole bytes, bit 0 leftmost.
+    sr_backbuffer_type_keyed = 1 << 2,      ///< With sr_backbuffer_type_pixmap, a keyed pixmap: its pixels equal to its key (sr_backbuffer_t::key) aren't drawn when it is drawn from. Without it, a pixmap is opaque and all its pixels are drawn.
     sr_backbuffer_type_bitmap_msb = 1 << 6, ///< With sr_backbuffer_type_bitmap, Adafruit GFX's layout: bits from the most significant, rows back to back without padding and the pitch in bits.
     sr_backbuffer_type_external = 1 << 7    ///< The pixels are the caller's and sr_backbuffer_destroy() doesn't free them.
 } sr_backbuffer_type_t;
@@ -1209,7 +1209,7 @@ typedef void (*sr_deferred_draw_t)(struct sr_backbuffer_t* backbuffer, sr_deferr
  *  A pixmap or bitmap and the scissor rect that clips what is drawn into it. Create one with
  *  sr_pixmap_create() or sr_bitmap_create(). It can also be an sr_backbuffer_t of your own, such
  *  as an image in program memory or a pixmap on the stack over your pixels: set its fields from
- *  buffer to transparent and leave the rest zero. Set the scissor of one drawn into with
+ *  buffer to key and leave the rest zero. Set the scissor of one drawn into with
  *  sr_scissor_reset(), and don't destroy it.
  */
 typedef struct sr_backbuffer_t
@@ -1227,7 +1227,7 @@ typedef struct sr_backbuffer_t
 
     sr_backbuffer_type_t type;              ///< What it holds and whose its memory is.
 
-    sr_pixel_t transparent;                 ///< A pixmap's chroma key: its pixels of exactly this value aren't drawn when it is drawn from. SR_PIXEL_MAGENTA by default. The last field that images initialised by position (the generated fonts') set.
+    sr_pixel_t key;                         ///< A keyed pixmap's chroma key (sr_backbuffer_type_keyed): its pixels of exactly this value aren't drawn when it is drawn from. SR_PIXEL_MAGENTA by default. An opaque pixmap's is ignored. The last field that images initialised by position (the generated fonts') set.
 
     int16_t band_first_row;                 ///< Internal: a band pixmap's first row. 0 otherwise.
     uint16_t band_row_count;                ///< Internal: how many rows a band pixmap holds. 0 otherwise.
@@ -1325,7 +1325,8 @@ sr_backbuffer_t* sr_bitmap_create(uint16_t w, uint16_t h, uint8_t* bitmap_data, 
 
 /**
  *  Creates a pixmap, one sr_pixel_t per pixel, to draw into or draw from. Its scissor is the
- *  whole pixmap and its chroma key (sr_backbuffer_t::transparent) SR_PIXEL_MAGENTA.
+ *  whole pixmap. It is opaque: to leave out its pixels of one colour when it is drawn from, add
+ *  sr_backbuffer_type_keyed to its type. Its key (sr_backbuffer_t::key) is SR_PIXEL_MAGENTA.
  *
  *  Its rows are w * sizeof(sr_pixel_t) bytes apart. For the caller's pixels with wider rows, such
  *  as a region of a larger buffer, set its pitch to their stride before drawing into it or from
@@ -1836,8 +1837,8 @@ void sr_fill_polygon(sr_backbuffer_t* backbuffer, uint16_t flags, const int16_t*
 
 /**
  *  Draws an image, scaled to fill a rect: the part of it inside its own scissor. Scaling picks
- *  the nearest pixel, or with SR_DRAW_BILINEAR blends a pixmap's four nearest. A pixmap's pixels
- *  equal to its chroma key (sr_backbuffer_t::transparent) aren't drawn; blended, they take the
+ *  the nearest pixel, or with SR_DRAW_BILINEAR blends a pixmap's four nearest. A keyed pixmap's
+ *  pixels equal to its key (sr_backbuffer_type_keyed) aren't drawn; blended, they take the
  *  colour already in the backbuffer, so the image's outline blends smoothly onto what is behind
  *  it. The blend is dithered under SR_DITHER.
  *  A bitmap's set bits are drawn in a colour and its clear bits aren't drawn.
@@ -1848,7 +1849,8 @@ void sr_fill_polygon(sr_backbuffer_t* backbuffer, uint16_t flags, const int16_t*
  *  @param y            the rect's top row.
  *  @param w            the rect's width; 0 or less draws nothing.
  *  @param h            the rect's height; 0 or less draws nothing.
- *  @param image        the image: a pixmap or a bitmap.
+ *  @param image        the image: a pixmap or a bitmap. A pixmap must not share pixels with the
+ *                      backbuffer.
  *  @param color        the colour of a bitmap's set bits.
  */
 void sr_draw_image(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x, int16_t y, int16_t w, int16_t h, sr_backbuffer_t* image, sr_pixel_t color);
@@ -1942,7 +1944,7 @@ typedef struct
 
 /**
  *  Draws a frame of a sprite sheet with its top-left corner at (x, y), as sr_draw_image() draws
- *  an image cropped to the frame: a pixmap's chroma key and a bitmap's clear bits aren't drawn,
+ *  an image cropped to the frame: a keyed pixmap's key and a bitmap's clear bits aren't drawn,
  *  and scaling picks the nearest pixel, or blends with SR_DRAW_BILINEAR, never reading outside the
  *  frame. Mirrored by SR_SPRITE_FLIP_X and SR_SPRITE_FLIP_Y, which cost nothing more. The
  *  image's own scissor is ignored unless the sheet is a single frame.
@@ -1951,7 +1953,8 @@ typedef struct
  *                      with any draw flags (SR_DRAW_BILINEAR).
  *  @param x            the left column.
  *  @param y            the top row.
- *  @param sheet        the sprite sheet. Only read by this call: it can change after it.
+ *  @param sheet        the sprite sheet. Only read by this call: it can change after it. Its
+ *                      image, as sr_draw_image()'s, must not share pixels with the backbuffer.
  *  @param args         the frame and the optional arguments (sr_draw_sprite_args_t).
  */
 void sr_draw_sprite_with_args(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x, int16_t y, const sr_sprite_sheet_t* sheet, sr_draw_sprite_args_t args);
@@ -3479,7 +3482,7 @@ static sr_backbuffer_t* sr_backbuffer_allocate(uint16_t w, uint16_t h, sr_backbu
     backbuffer->width = w;
     backbuffer->height = h;
     backbuffer->type = type;
-    backbuffer->transparent = SR_PIXEL_MAGENTA; // default chroma key
+    backbuffer->key = SR_PIXEL_MAGENTA;
     backbuffer->band_first_row = 0;
     backbuffer->band_row_count = 0;
     backbuffer->version = SR_ATOMIC_INCREMENT32(&sr_backbuffer_versions);
@@ -9216,7 +9219,9 @@ static void sr_interpolate_scanline_UV_bitmap_msb(sr_backbuffer_t* backbuffer, i
     }
 }
 
-static void sr_interpolate_scanline_UV_pixmap(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
+// A pixmap's scanline scaled to the nearest texel. keyed, a constant, says whether texels equal to
+// the key are left out, or the pixmap is opaque.
+static SR_ALWAYS_INLINE void sr_interpolate_scanline_UV_pixmap_body(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data, const bool keyed)
 {
     assert(backbuffer != NULL);
 
@@ -9233,7 +9238,7 @@ static void sr_interpolate_scanline_UV_pixmap(sr_backbuffer_t* backbuffer, int32
     sr_image_interpolation_info_t* info = (sr_image_interpolation_info_t*)data.ptr;
     sr_backbuffer_t* pixmap = (sr_backbuffer_t*)info->image;
     // A copy: as far as the compiler knows, a pixel written could change info->color.
-    sr_pixel_t color = info->color;
+    sr_pixel_t color = keyed ? info->color : 0;
     int32_t src_pitch = pixmap->pitch;
     uint8_t* src = pixmap->buffer;
     assert(width > 0);
@@ -9254,15 +9259,25 @@ static void sr_interpolate_scanline_UV_pixmap(sr_backbuffer_t* backbuffer, int32
     // loop, which a Duff's device never gets.
     for (int32_t i = 0; i < width >> 2; ++i)
     {
-        src_pixel = p[SR_FIXED_TO_INT32(sx)]; if (color != src_pixel) { *dst = src_pixel; } ++dst; sx += sx_step;
-        src_pixel = p[SR_FIXED_TO_INT32(sx)]; if (color != src_pixel) { *dst = src_pixel; } ++dst; sx += sx_step;
-        src_pixel = p[SR_FIXED_TO_INT32(sx)]; if (color != src_pixel) { *dst = src_pixel; } ++dst; sx += sx_step;
-        src_pixel = p[SR_FIXED_TO_INT32(sx)]; if (color != src_pixel) { *dst = src_pixel; } ++dst; sx += sx_step;
+        src_pixel = p[SR_FIXED_TO_INT32(sx)]; if (!keyed || color != src_pixel) { *dst = src_pixel; } ++dst; sx += sx_step;
+        src_pixel = p[SR_FIXED_TO_INT32(sx)]; if (!keyed || color != src_pixel) { *dst = src_pixel; } ++dst; sx += sx_step;
+        src_pixel = p[SR_FIXED_TO_INT32(sx)]; if (!keyed || color != src_pixel) { *dst = src_pixel; } ++dst; sx += sx_step;
+        src_pixel = p[SR_FIXED_TO_INT32(sx)]; if (!keyed || color != src_pixel) { *dst = src_pixel; } ++dst; sx += sx_step;
     }
     for (int32_t i = 0; i < (width & 3); ++i)
     {
-        src_pixel = p[SR_FIXED_TO_INT32(sx)]; if (color != src_pixel) { *dst = src_pixel; } ++dst; sx += sx_step;
+        src_pixel = p[SR_FIXED_TO_INT32(sx)]; if (!keyed || color != src_pixel) { *dst = src_pixel; } ++dst; sx += sx_step;
     }
+}
+
+static void sr_interpolate_scanline_UV_pixmap_keyed(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
+{
+    sr_interpolate_scanline_UV_pixmap_body(backbuffer, x, y, width, n, a, a_step, data, true);
+}
+
+static void sr_interpolate_scanline_UV_pixmap(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
+{
+    sr_interpolate_scanline_UV_pixmap_body(backbuffer, x, y, width, n, a, a_step, data, false);
 }
 
 // The bits of fraction sr_interpolate_scanline_UV_pixmap_bilinear weighs texels with: 8 on
@@ -9296,7 +9311,7 @@ typedef struct
 } sr_bilinear_scanline_t;
 
 #if defined(SR_PIXEL_XRGB8888)
-// A pixel of sr_interpolate_scanline_UV_pixmap_bilinear whose texels are some, not all, the
+// A pixel of sr_interpolate_scanline_UV_pixmap_bilinear_keyed whose texels are some, not all, the
 // chroma key. top is the top left texel and bottom the one below it; the right ones are
 // column_step, 0 or 1, further on. weights holds fx and fy in its low two bytes and the dither
 // offset above them, each with 8 bits of fraction. A keyed texel's weight goes to the pixel
@@ -9339,8 +9354,8 @@ static SR_NOINLINE void sr_bilinear_keyed_pixel(sr_pixel_t* dst, const sr_pixel_
 // A column of the two texels sr_interpolate_scanline_UV_pixmap_bilinear blends between, its
 // texels blended down by fy: red and blue in one word, red in the top half, and green alone,
 // each with 8 bits of fraction. keys says which texels are the chroma key, bit 0 the top one and
-// bit 1 the bottom.
-static SR_ALWAYS_INLINE void sr_bilinear_column(uint32_t* blend_rb, uint32_t* blend_g, uint32_t* keys, sr_pixel_t top, sr_pixel_t bottom, sr_pixel_t key, uint32_t fy)
+// bit 1 the bottom: none unless keyed, a constant.
+static SR_ALWAYS_INLINE void sr_bilinear_column(uint32_t* blend_rb, uint32_t* blend_g, uint32_t* keys, sr_pixel_t top, sr_pixel_t bottom, sr_pixel_t key, uint32_t fy, const bool keyed)
 {
     const uint32_t c0 = (uint32_t)top;
     const uint32_t c1 = (uint32_t)bottom;
@@ -9348,7 +9363,7 @@ static SR_ALWAYS_INLINE void sr_bilinear_column(uint32_t* blend_rb, uint32_t* bl
     const uint32_t rb1 = (((c1 & sr_pixel_mask_r) >> sr_pixel_shift_r) << 16) | ((c1 & sr_pixel_mask_b) >> sr_pixel_shift_b);
     const uint32_t g0 = (c0 & sr_pixel_mask_g) >> sr_pixel_shift_g;
     const uint32_t g1 = (c1 & sr_pixel_mask_g) >> sr_pixel_shift_g;
-    *keys = (top == key ? 1u : 0u) | (bottom == key ? 2u : 0u);
+    *keys = keyed ? (top == key ? 1u : 0u) | (bottom == key ? 2u : 0u) : 0u;
     *blend_rb = rb0 * (256u - fy) + rb1 * fy;
     *blend_g = g0 * (256u - fy) + g1 * fy;
 }
@@ -9395,8 +9410,8 @@ static SR_ALWAYS_INLINE bool sr_bilinear_either_key(sr_pixel_t top, sr_pixel_t b
 // stopped, with s->u U there. A pair of the key alone is skipped here, so only the image's
 // outline leaves the run: the key-only pairs around a keyed image were most of its pairs. Out of line and calling nothing, so it has all the registers to itself: each new
 // pair only spreads its right column, the left one being the last pair's right one when U moves
-// on a column.
-static SR_NOINLINE sr_pixel_t* sr_bilinear_run_565(sr_bilinear_scanline_t* s, sr_pixel_t* dst, sr_pixel_t* const dst_end)
+// on a column. keyed, a constant, says whether there is a key to test.
+static SR_ALWAYS_INLINE sr_pixel_t* sr_bilinear_run_565_body(sr_bilinear_scanline_t* s, sr_pixel_t* dst, sr_pixel_t* const dst_end, const bool keyed)
 {
     // Columns count from the scissor's first, so one unsigned compare tests U's pair against both
     // ends and the first column's offset takes no register. U, a texel's offset a step at most
@@ -9431,7 +9446,7 @@ static SR_NOINLINE sr_pixel_t* sr_bilinear_run_565(sr_bilinear_scanline_t* s, sr
         {
             const sr_pixel_t top = p0[column];
             const sr_pixel_t bottom = p1[column];
-            if (sr_bilinear_either_key(top, bottom, key))
+            if (keyed && sr_bilinear_either_key(top, bottom, key))
             {
                 // A pair of the key alone draws nothing. Its right column is not kept: a pair
                 // is only drawn from a left column with no key.
@@ -9449,7 +9464,7 @@ static SR_NOINLINE sr_pixel_t* sr_bilinear_run_565(sr_bilinear_scanline_t* s, sr
         }
         const sr_pixel_t top = p0[column + 1];
         const sr_pixel_t bottom = p1[column + 1];
-        if (sr_bilinear_either_key(top, bottom, key)) { break; }
+        if (keyed && sr_bilinear_either_key(top, bottom, key)) { break; }
         right_top = sr_coverage_spread(top);
         right_down = sr_coverage_spread(bottom) - right_top;
         right_column = column + 1;
@@ -9467,6 +9482,16 @@ static SR_NOINLINE sr_pixel_t* sr_bilinear_run_565(sr_bilinear_scanline_t* s, sr
     }
     s->u = u + SR_INT32_TO_FIXED(column_first);
     return dst;
+}
+
+static SR_NOINLINE sr_pixel_t* sr_bilinear_run_565_keyed(sr_bilinear_scanline_t* s, sr_pixel_t* dst, sr_pixel_t* const dst_end)
+{
+    return sr_bilinear_run_565_body(s, dst, dst_end, true);
+}
+
+static SR_NOINLINE sr_pixel_t* sr_bilinear_run_565(sr_bilinear_scanline_t* s, sr_pixel_t* dst, sr_pixel_t* const dst_end)
+{
+    return sr_bilinear_run_565_body(s, dst, dst_end, false);
 }
 #endif
 
@@ -9487,8 +9512,9 @@ static SR_NOINLINE sr_pixel_t* sr_bilinear_run_565(sr_bilinear_scanline_t* s, sr
 // drawn there takes its weight, so a keyed image's edge blends onto what is behind it. A pair
 // of the key alone draws nothing. On XRGB8888 a pair with some of the key is blended a pixel at
 // a time (sr_bilinear_keyed_pixel). On 565 the pairs inside the scissor with none or all of
-// the key are drawn by sr_bilinear_run_565, and the rest here.
-static void sr_interpolate_scanline_UV_pixmap_bilinear(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
+// the key are drawn by sr_bilinear_run_565, and the rest here. keyed, a constant, says whether
+// there is a key, or the pixmap is opaque and none of this applies.
+static SR_ALWAYS_INLINE void sr_interpolate_scanline_UV_pixmap_bilinear_body(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data, const bool keyed)
 {
     assert(backbuffer != NULL);
 
@@ -9510,7 +9536,7 @@ static void sr_interpolate_scanline_UV_pixmap_bilinear(sr_backbuffer_t* backbuff
 
     sr_bilinear_scanline_t s;
     // A copy: as far as the compiler knows, a pixel written could change info->color.
-    s.key = info->color;
+    s.key = keyed ? info->color : 0;
 
     // The scissor is never negative, so neither is v.
     const sr_fixed_t v_min = SR_INT32_TO_FIXED(pixmap->scissor_y0);
@@ -9586,9 +9612,9 @@ static void sr_interpolate_scanline_UV_pixmap_bilinear(sr_backbuffer_t* backbuff
             }
             else
             {
-                sr_bilinear_column(&left_rb, &left_g, &left_keys, p0[column0], p1[column0], key, fy);
+                sr_bilinear_column(&left_rb, &left_g, &left_keys, p0[column0], p1[column0], key, fy, keyed);
             }
-            sr_bilinear_column(&right_rb, &right_g, &right_keys, p0[column1], p1[column1], key, fy);
+            sr_bilinear_column(&right_rb, &right_g, &right_keys, p0[column1], p1[column1], key, fy, keyed);
             pair = column0;
         }
         const uint32_t keys = left_keys | (right_keys << 2);
@@ -9650,7 +9676,7 @@ static void sr_interpolate_scanline_UV_pixmap_bilinear(sr_backbuffer_t* backbuff
     while (dst != dst_end)
     {
         s.u = u;
-        dst = sr_bilinear_run_565(&s, dst, dst_end);
+        dst = keyed ? sr_bilinear_run_565_keyed(&s, dst, dst_end) : sr_bilinear_run_565(&s, dst, dst_end);
         u = s.u;
         bool first = true;
         while (dst != dst_end)
@@ -9663,7 +9689,7 @@ static void sr_interpolate_scanline_UV_pixmap_bilinear(sr_backbuffer_t* backbuff
             uint32_t keys = 0;
             for (uint32_t k = 0; k < 4; ++k)
             {
-                keys |= texels[k] == s.key ? 1u << k : 0u;
+                keys |= keyed && texels[k] == s.key ? 1u << k : 0u;
             }
             if (!first && (keys == 0 || keys == 0xfu) && u == uc && column0 != column1) { break; }
             first = false;
@@ -9715,6 +9741,16 @@ static void sr_interpolate_scanline_UV_pixmap_bilinear(sr_backbuffer_t* backbuff
 #endif
 }
 
+static void sr_interpolate_scanline_UV_pixmap_bilinear_keyed(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
+{
+    sr_interpolate_scanline_UV_pixmap_bilinear_body(backbuffer, x, y, width, n, a, a_step, data, true);
+}
+
+static void sr_interpolate_scanline_UV_pixmap_bilinear(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
+{
+    sr_interpolate_scanline_UV_pixmap_bilinear_body(backbuffer, x, y, width, n, a, a_step, data, false);
+}
+
 static inline void sr_blit_line_noclip(sr_pixel_t* dst, int32_t dst_w, sr_pixel_t* src, sr_pixel_t color)
 {
     assert(dst != NULL);
@@ -9759,7 +9795,7 @@ static void sr_blit_pixmap_noclip(sr_backbuffer_t* backbuffer, uint16_t checked,
     }
 }
 
-static void sr_blit_pixmap(sr_backbuffer_t* backbuffer, uint16_t checked, int32_t x0, int32_t y0, int32_t x1, int32_t y1, sr_backbuffer_t* image, int32_t src_x0, int32_t src_y0, int32_t src_x1, int32_t src_y1, sr_pixel_t color)
+static void sr_blit_pixmap_keyed(sr_backbuffer_t* backbuffer, uint16_t checked, int32_t x0, int32_t y0, int32_t x1, int32_t y1, sr_backbuffer_t* image, int32_t src_x0, int32_t src_y0, int32_t src_x1, int32_t src_y1, sr_pixel_t color)
 {
     uint32_t clip = sr_scissor_test_rect(backbuffer, &checked, x0, y0, x1, y1);
     if (clip == SR_CLIP_REJECTED) { return; }
@@ -9769,6 +9805,33 @@ static void sr_blit_pixmap(sr_backbuffer_t* backbuffer, uint16_t checked, int32_
     }
 
     sr_blit_pixmap_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x0, y0, x1, y1, image, src_x0, src_y0, src_x1, src_y1, color);
+}
+
+// As sr_blit_pixmap_keyed, for an opaque pixmap: each row copied whole, as there is no key to
+// test, with memcpy, as the image never shares pixels with the backbuffer (sr_draw_image()).
+// color is unused; it takes the same arguments so that the text blitter can call either.
+
+static void sr_blit_pixmap(sr_backbuffer_t* backbuffer, uint16_t checked, int32_t x0, int32_t y0, int32_t x1, int32_t y1, sr_backbuffer_t* image, int32_t src_x0, int32_t src_y0, int32_t src_x1, int32_t src_y1, sr_pixel_t color)
+{
+    SR_UNUSED(color);
+    uint32_t clip = sr_scissor_test_rect(backbuffer, &checked, x0, y0, x1, y1);
+    if (clip == SR_CLIP_REJECTED) { return; }
+    if (clip != SR_CLIP_CHECKED_NONE)
+    {
+        sr_scissor_clip_rect_rect(backbuffer, clip, &x0, &y0, &x1, &y1, &src_x0, &src_y0, &src_x1, &src_y1);
+    }
+    assert(x0 >= backbuffer->scissor_x0 && x1 <= backbuffer->scissor_x1);
+    assert(y0 >= backbuffer->scissor_y0 && y1 <= backbuffer->scissor_y1);
+
+    const int32_t pitch = backbuffer->pitch;
+    uint8_t* buffer = sr_backbuffer_row(backbuffer, y0) + sizeof(sr_pixel_t) * (size_t)x0;
+    const int32_t src_pitch = image->pitch;
+    const uint8_t* src = image->buffer + (size_t)src_pitch * (size_t)src_y0 + sizeof(sr_pixel_t) * (size_t)src_x0;
+    const size_t row_bytes = sizeof(sr_pixel_t) * (size_t)(x1 - x0 + 1);
+    for (int32_t dst_y = y0; dst_y <= y1; ++dst_y, buffer += pitch, src += src_pitch)
+    {
+        memcpy(buffer, src, row_bytes);
+    }
 }
 
 // Draws the set bits of up to a byte of a bitmap: pixel i is set if bit i of bits is.
@@ -9910,10 +9973,12 @@ static void sr_blit_bitmap_msb(sr_backbuffer_t* backbuffer, uint16_t checked, in
     sr_blit_bitmap_msb_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x0, y0, x1, y1, image, src_x0, src_y0, src_x1, src_y1, color);
 }
 
-// Blits a pixmap's rect 1:1 as sr_blit_pixmap does, mirrored as flags say: each row read from
-// its right end for SR_SPRITE_FLIP_X, the rows read from the bottom up for SR_SPRITE_FLIP_Y.
+// Blits a pixmap's rect 1:1 as sr_blit_pixmap_keyed or sr_blit_pixmap does, mirrored as flags
+// say: each row read from its right end for SR_SPRITE_FLIP_X, the rows read from the bottom up
+// for SR_SPRITE_FLIP_Y. color is a keyed pixmap's key.
 static void sr_blit_pixmap_flipped(sr_backbuffer_t* backbuffer, uint16_t checked, int32_t x0, int32_t y0, int32_t x1, int32_t y1, sr_backbuffer_t* image, int32_t src_x0, int32_t src_y0, sr_pixel_t color, uint32_t flags)
 {
+    const bool keyed = (image->type & sr_backbuffer_type_keyed) != 0;
     int32_t clipped_x0 = x0;
     int32_t clipped_y0 = y0;
     int32_t clipped_x1 = x1;
@@ -9940,19 +10005,27 @@ static void sr_blit_pixmap_flipped(sr_backbuffer_t* backbuffer, uint16_t checked
     const int32_t dx = clipped_x1 - clipped_x0 + 1;
     for (int32_t dst_y = clipped_y0; dst_y <= clipped_y1; ++dst_y, buffer += pitch, src += src_pitch)
     {
-        if (flip_x)
+        sr_pixel_t* dst = (sr_pixel_t*)buffer;
+        const sr_pixel_t* from = (const sr_pixel_t*)src;
+        if (flip_x && keyed)
         {
-            sr_pixel_t* dst = (sr_pixel_t*)buffer;
-            const sr_pixel_t* from = (const sr_pixel_t*)src;
             for (int32_t i = 0; i < dx; ++i)
             {
                 const sr_pixel_t src_pixel = from[-i];
                 if (color != src_pixel) { dst[i] = src_pixel; }
             }
         }
+        else if (flip_x)
+        {
+            for (int32_t i = 0; i < dx; ++i) { dst[i] = from[-i]; }
+        }
+        else if (keyed)
+        {
+            sr_blit_line_noclip(dst, dx, (sr_pixel_t*)src, color);
+        }
         else
         {
-            sr_blit_line_noclip((sr_pixel_t*)buffer, dx, (sr_pixel_t*)src, color);
+            memcpy(dst, from, sizeof(sr_pixel_t) * (size_t)dx);
         }
     }
 }
@@ -9969,6 +10042,10 @@ static void sr_draw_image_flipped(sr_backbuffer_t* backbuffer, uint16_t checked,
     int32_t y1 = y + h - 1;
 
     assert(image != NULL);
+    // A pixmap's pixels and the backbuffer's (a band's rows, or all) don't overlap.
+    assert((image->type & sr_backbuffer_type_pixmap) == 0
+        || (uintptr_t)(image->buffer + (size_t)image->pitch * image->height) <= (uintptr_t)backbuffer->buffer
+        || (uintptr_t)(backbuffer->buffer + (size_t)backbuffer->pitch * (backbuffer->band_row_count != 0 ? backbuffer->band_row_count : backbuffer->height)) <= (uintptr_t)image->buffer);
     int32_t src_x0 = image->scissor_x0;
     int32_t src_y0 = image->scissor_y0;
     int32_t src_x1 = image->scissor_x1;
@@ -9985,11 +10062,15 @@ static void sr_draw_image_flipped(sr_backbuffer_t* backbuffer, uint16_t checked,
     {
         if (flags != 0)
         {
-            sr_blit_pixmap_flipped(backbuffer, checked, x0, y0, x1, y1, image, src_x0, src_y0, image->transparent, flags);
+            sr_blit_pixmap_flipped(backbuffer, checked, x0, y0, x1, y1, image, src_x0, src_y0, image->key, flags);
+        }
+        else if (pixmap && (image->type & sr_backbuffer_type_keyed) != 0)
+        {
+            sr_blit_pixmap_keyed(backbuffer, checked, x0, y0, x1, y1, image, src_x0, src_y0, src_x1, src_y1, image->key);
         }
         else if (pixmap)
         {
-            sr_blit_pixmap(backbuffer, checked, x0, y0, x1, y1, image, src_x0, src_y0, src_x1, src_y1, image->transparent);
+            sr_blit_pixmap(backbuffer, checked, x0, y0, x1, y1, image, src_x0, src_y0, src_x1, src_y1, 0);
         }
         else if ((image->type & sr_backbuffer_type_bitmap_msb) != 0)
         {
@@ -10040,9 +10121,13 @@ static void sr_draw_image_flipped(sr_backbuffer_t* backbuffer, uint16_t checked,
 
         sr_image_interpolation_info_t info = { .image = image };
         sr_interpolate_scanline_t interpolate_scanline;
-        if (pixmap)
+        if (pixmap && (image->type & sr_backbuffer_type_keyed) != 0)
         {
-            info.color = image->transparent;
+            info.color = image->key;
+            interpolate_scanline = (checked & SR_DRAW_BILINEAR) != 0 ? &sr_interpolate_scanline_UV_pixmap_bilinear_keyed : &sr_interpolate_scanline_UV_pixmap_keyed;
+        }
+        else if (pixmap)
+        {
             interpolate_scanline = (checked & SR_DRAW_BILINEAR) != 0 ? &sr_interpolate_scanline_UV_pixmap_bilinear : &sr_interpolate_scanline_UV_pixmap;
         }
         else if ((image->type & sr_backbuffer_type_bitmap_msb) != 0)
@@ -10151,7 +10236,7 @@ static void sr_text_blitter_init(sr_text_blitter_t* blitter, const sr_font_t* fo
     // x_advance), so the layout box can't be used to skip clipping.
     assert(font->format >= 0 && font->format < 3);
     static const sr_blit_image_t blit_image[3] = {
-        &sr_blit_pixmap,
+        &sr_blit_pixmap_keyed,
         &sr_blit_bitmap_lsb,
         &sr_blit_bitmap_msb,
     };
@@ -10173,7 +10258,8 @@ static void sr_text_blitter_init(sr_text_blitter_t* blitter, const sr_font_t* fo
             image->height = font_image->height;
             image->pitch = font_image->pitch;
             image->type = font_image->type;
-            blitter->color = font_image->transparent;
+            blitter->color = font_image->key;
+            if ((font_image->type & sr_backbuffer_type_keyed) == 0) { blitter->blit = &sr_blit_pixmap; }
             break;
         }
         case sr_font_bitmap:

@@ -357,7 +357,8 @@ static void relic_create(sr_allocator_t allocator)
     const int16_t stride = RELIC_SIZE + 1;
     relic_image = sr_pixmap_create(RELIC_FRAMES * stride - 1, RELIC_SIZE, NULL, allocator, allocator);
     assert(relic_image != NULL);
-    sr_clear(relic_image, relic_image->transparent);
+    relic_image->type = (sr_backbuffer_type_t)(relic_image->type | sr_backbuffer_type_keyed);
+    sr_clear(relic_image, relic_image->key);
     sr_fill_circle(relic_image, SR_CLIP_CHECKED_NONE, 1, 1, 14, 14, sr_pack_pixel(170, 110, 20));
     sr_fill_circle(relic_image, SR_CLIP_CHECKED_NONE, 2, 2, 12, 12, sr_pack_pixel(250, 200, 40));
     sr_fill_circle(relic_image, SR_CLIP_CHECKED_NONE, 5, 5, 6, 6, sr_pack_pixel(220, 160, 30));
@@ -1033,6 +1034,7 @@ static void impostor_create(piece_t piece, int32_t size, sr_allocator_t allocato
     impostor->radius = radius;
     impostor->image = sr_pixmap_create((uint16_t)size, (uint16_t)(size * IMPOSTOR_TURNS), NULL, allocator, allocator);
     assert(impostor->image != NULL);
+    impostor->image->type = (sr_backbuffer_type_t)(impostor->image->type | sr_backbuffer_type_keyed);
     sr_3d_z_buffer_t* frame_z_buffer = sr_3d_z_buffer_create((uint16_t)size, (uint16_t)size, allocator);
     assert(frame_z_buffer != NULL);
 
@@ -1056,7 +1058,7 @@ static void impostor_create(piece_t piece, int32_t size, sr_allocator_t allocato
     {
         sr_backbuffer_t* frame = sr_pixmap_create((uint16_t)size, (uint16_t)size, impostor->image->buffer + turn * size * impostor->image->pitch, allocator, allocator);
         assert(frame != NULL);
-        sr_3d_clear(frame, frame_z_buffer, impostor->image->transparent);
+        sr_3d_clear(frame, frame_z_buffer, impostor->image->key);
         sr_3d_transform_t model;
         sr_3d_transform_identity(&model);
         sr_3d_transform_translate(&model, 0, -center[1], 0);

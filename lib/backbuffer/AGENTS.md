@@ -22,7 +22,7 @@ What it doesn't make obvious:
   (`sr_recorder_band_hash`), so the same call must record the same bytes: write records through
   `sr_record_call`, which zeroes them, and copy structs with `memcpy`.
 - The recording functions and band pixmaps are internal: only displays use them.
-- The fonts initialise `sr_backbuffer_t` positionally, up to `transparent`: fields after it
+- The fonts initialise `sr_backbuffer_t` positionally, up to `key`: fields after it
   are zero for an ordinary backbuffer, and new ones go there. State only a display's backbuffer
   needs goes in `sr_display_t`, reached through `display`. Copies of a backbuffer (sr_3d's
   bands) are drawn into, so its allocators live behind created backbuffers
