@@ -59,7 +59,7 @@
 // instead: the scene from a fixed camera overgrown with plants, staged once, the character
 // alone drawn each frame. It can also be set from the build flags (e.g. -DTEST_3D_SCENE=1).
 #ifndef TEST_3D_SCENE
-#define TEST_3D_SCENE 2
+#define TEST_3D_SCENE 0
 #endif
 #ifndef TEST_3D_SCENE_TRACE_US
 #define TEST_3D_SCENE_TRACE_US 8000
@@ -974,17 +974,17 @@ static void render(const state_t* state, uint32_t delta_ms)
     // The background the 2D tests draw over (Nuklear's background colour with TEST_NUKLEAR).
     sr_clear(backbuffer, bg);
 #if !TEST_NUKLEAR_ALONE
-    // test_shapes(backbuffer, sina, cosa, ox, oy);
-    // test_bitmap(backbuffer, sina, cosa, ox, oy, bitmap);
-    // test_pixmap(backbuffer, sina, cosa, ox, oy, pixmap);
-    // test_text(backbuffer, sina, cosa, ox, oy, font);
-    // test_text(backbuffer, -sina, cosa, ox, oy, noto_sans_mono_regular_8pt_7b());
-    // test_text(backbuffer, sina, -cosa, ox, oy, minogram_6x10());
-    // test_tris(backbuffer, sina, cosa, ox, oy);
-    // test_arcs(backbuffer, angle, ox, oy);
-    // test_interpolation(backbuffer, sina, cosa, ox, oy, state->toggle);
-    // test_rect_multi_color(backbuffer, ox, oy);
-    // test_lines(backbuffer, sina, cosa, ox, oy);
+    test_shapes(backbuffer, sina, cosa, ox, oy);
+    test_bitmap(backbuffer, sina, cosa, ox, oy, bitmap);
+    test_pixmap(backbuffer, sina, cosa, ox, oy, pixmap);
+    test_text(backbuffer, sina, cosa, ox, oy, font);
+    test_text(backbuffer, -sina, cosa, ox, oy, noto_sans_mono_regular_8pt_7b());
+    test_text(backbuffer, sina, -cosa, ox, oy, minogram_6x10());
+    test_tris(backbuffer, sina, cosa, ox, oy);
+    test_arcs(backbuffer, angle, ox, oy);
+    test_interpolation(backbuffer, sina, cosa, ox, oy, state->toggle);
+    test_rect_multi_color(backbuffer, ox, oy);
+    test_lines(backbuffer, sina, cosa, ox, oy);
     // test_3d(backbuffer, sina, cosa, ox, oy);
     // test_image_scaling(backbuffer, ox, oy);
     // test_image_bilinear(backbuffer, ox, oy);
@@ -1002,7 +1002,7 @@ static void render(const state_t* state, uint32_t delta_ms)
     // test_3d_teapot(backbuffer, platform_millis(), NULL, false, ox, oy); // at 480x320 (true: 240x160), rocking and turning
     // test_3d_shading(backbuffer, sina, cosa, ox, oy); // matte, glossy and flat teapots
     // test_3d_materials(backbuffer, sina, cosa, ox, oy); // every material kind and depth mode
-    test_3d_depth_offset(backbuffer, sina, cosa, ox, oy); // decals on walls, by depth offset
+    // test_3d_depth_offset(backbuffer, sina, cosa, ox, oy); // decals on walls, by depth offset
     // test_3d_orthographic(backbuffer, sina, cosa, ox, oy); // an isometric view, orthographic
     // test_3d_orthographic_picking(backbuffer, sina, cosa, ox, oy); // the isometric view with a dot every 8 pixels, coloured by the mesh picked there
     // test_3d_scene_picking(backbuffer, sina, cosa, ox, oy); // test_3d_scene with a dot every 8 pixels, coloured by the mesh picked there
@@ -1010,7 +1010,7 @@ static void render(const state_t* state, uint32_t delta_ms)
     // test_3d_edge_cases(backbuffer, sina, cosa, ox, oy); // meshes no other scene draws
     // test_3d_sprites(backbuffer, sina, cosa, platform_millis() / 100, ox, oy); // trees, an explosion and labels as sprites
     // test_3d_sprites_picking(backbuffer, sina, cosa, platform_millis() / 100, ox, oy); // test_3d_sprites with a dot every 8 pixels, coloured by the mesh or sprite picked there
-    // test_3d_skinning(backbuffer, sina, cosa, ox, oy); // a hand-built skinned mesh
+    test_3d_skinning(backbuffer, sina, cosa, ox, oy); // a hand-built skinned mesh
     // test_3d_assets(backbuffer, sina, cosa, ox, oy, true); // meshes and sprites from an asset pack
 #endif
 #endif
