@@ -33,7 +33,8 @@ image. It prints what differs.
 draws a pack on a sheet, as a board's pixel format shows it: each mesh lit in a cell, its bounding
 box filling it, tipped towards the camera and turned to show its -z side (a Unity export's front)
 and its right; each named texture scaled to a cell; each font's characters from space to '~'.
-Labels are names from IDS, the ids header make_pack.py or MeshExporter.cs wrote, or else ids.
+Each is labelled with its name and id: names come from IDS, the ids header make_pack.py or
+MeshExporter.cs wrote, found beside the pack or in the folder above if not given.
 
 The programs build with the desktop builds' warnings as errors, so a header that an app would
 fail to compile fails here too.
@@ -304,21 +305,29 @@ static const sr_pixel_t panel = sr_pack_pixel(28, 31, 38);
 static const sr_pixel_t ink = sr_pack_pixel(200, 204, 212);
 static const sr_pixel_t faint = sr_pack_pixel(130, 136, 148);
 static const sr_font_t* label_font;
-static int32_t label;     // The height under a cell for its two lines of label.
+static int32_t label;     // The height under a cell for its three lines of label.
 
-// An asset's name in the ids header, or its id.
-static const char* view_name(uint32_t hash, char* buffer, size_t size)
+static void view_text(sr_backbuffer_t* sheet, const sr_font_t* font, const char* text, int32_t x, int32_t top, sr_pixel_t color)
+{
+    sr_draw_text(sheet, SR_CLIP_CHECKED_NONE, (uint32_t)strlen(text), text, (int16_t)x, (int16_t)(top + font->baseline), 0, 0, font, color);
+}
+// An asset's name in the ids header, or "?".
+static const char* view_name(uint32_t hash)
 {
     for (uint32_t i = 0; i < sizeof(names) / sizeof(*names); ++i)
     {
         if (names[i].hash == hash) { return names[i].name; }
     }
-    snprintf(buffer, size, "0x%08x", (unsigned)hash);
-    return buffer;
+    return "?";
 }
-static void view_text(sr_backbuffer_t* sheet, const sr_font_t* font, const char* text, int32_t x, int32_t top, sr_pixel_t color)
+// A cell's label: its name, its id and what it holds.
+static void view_label(sr_backbuffer_t* sheet, int32_t x, int32_t y, uint32_t hash, const char* holds)
 {
-    sr_draw_text(sheet, SR_CLIP_CHECKED_NONE, (uint32_t)strlen(text), text, (int16_t)x, (int16_t)(top + font->baseline), 0, 0, font, color);
+    char id[16];
+    snprintf(id, sizeof(id), "0x%08x", (unsigned)hash);
+    view_text(sheet, label_font, view_name(hash), x, y, ink);
+    view_text(sheet, label_font, id, x, y + label_font->y_advance, faint);
+    view_text(sheet, label_font, holds, x, y + label_font->y_advance * 2, faint);
 }
 // The named assets of a type: those in the ids header first, in its order, then the others.
 static uint32_t view_list(const sr_assets_t* assets, sr_assets_type_t type, uint32_t* hashes)
@@ -367,7 +376,7 @@ static void view_mesh(sr_backbuffer_t* cell, sr_3d_z_buffer_t* z_buffer, const s
     sr_3d_transform_translate(&camera.transform, 0, 0, distance);
     sr_3d_light_t light;
     light.color.r = light.color.g = light.color.b = SR_FIXED_1;
-    const sr_fixed_t eye[3] = { SR_INT32_TO_FIXED(-2), SR_INT32_TO_FIXED(3), SR_INT32_TO_FIXED(4) };
+    const sr_fixed_t eye[3] = { SR_INT32_TO_FIXED(-3), SR_INT32_TO_FIXED(4), SR_INT32_TO_FIXED(2) };
     const sr_fixed_t target[3] = { 0, 0, 0 };
     const sr_fixed_t up[3] = { 0, SR_FIXED_1, 0 };
     sr_3d_transform_look_at(&light.transform, eye, target, up);
@@ -409,7 +418,7 @@ int main(int argc, char** argv)
     sr_assets_t* assets = sr_assets_load(data, (uint32_t)size, allocator);
     if (assets == NULL) { fprintf(stderr, "make_pack: the pack doesn't load\n"); return 1; }
     label_font = noto_sans_regular_8pt_7b();
-    label = label_font->y_advance * 2 + 2;
+    label = label_font->y_advance * 3 + 2;
 
     uint32_t* meshes = (uint32_t*)malloc(sizeof(uint32_t) * (assets->sections[SR_ASSETS_TYPE_MESH].ids_count + 1u));
     uint32_t* textures = (uint32_t*)malloc(sizeof(uint32_t) * (assets->sections[SR_ASSETS_TYPE_TEXTURE].ids_count + 1u));
@@ -439,7 +448,6 @@ int main(int argc, char** argv)
     sr_clear(sheet, background);
 
     char line[256];
-    char hex[16];
     const char* slash = strrchr(argv[1], '/');
     snprintf(line, sizeof(line), "%s: %u bytes, %u meshes, %u textures, %u fonts", slash != NULL ? slash + 1 : argv[1], (unsigned)size,
              (unsigned)meshes_count, (unsigned)textures_count, (unsigned)fonts_count);
@@ -460,11 +468,10 @@ int main(int argc, char** argv)
         {
             triangles += (uint32_t)mesh->submeshes[s].strips_count - 2u * mesh->submeshes[s].strip_lengths_count;
         }
-        view_text(sheet, label_font, view_name(meshes[i], hex, sizeof(hex)), x, y + CELL + 1, ink);
         char clips[16] = "";
         if (mesh->clips_count != 0) { snprintf(clips, sizeof(clips), " %uc", (unsigned)mesh->clips_count); }
         snprintf(line, sizeof(line), "%uv %ut%s%s", (unsigned)mesh->vertices_count, (unsigned)triangles, mesh->skin != NULL ? " skin" : "", clips);
-        view_text(sheet, label_font, line, x, y + CELL + 1 + label_font->y_advance, faint);
+        view_label(sheet, x, y + CELL + 1, meshes[i], line);
     }
     top += (int32_t)view_rows(meshes_count) * (CELL + label + MARGIN);
 
@@ -478,16 +485,15 @@ int main(int argc, char** argv)
         if (texture->width > texture->height) { h = CELL * texture->height / texture->width; } else { w = CELL * texture->width / texture->height; }
         sr_fill_rect(sheet, SR_CLIP_CHECKED_NONE, (int16_t)x, (int16_t)y, CELL, CELL, panel);
         sr_draw_image(sheet, SR_CLIP_CHECKED_NONE, (int16_t)(x + (CELL - w) / 2), (int16_t)(y + (CELL - h) / 2), (int16_t)(w > 0 ? w : 1), (int16_t)(h > 0 ? h : 1), texture, ink);
-        view_text(sheet, label_font, view_name(textures[i], hex, sizeof(hex)), x, y + CELL + 1, ink);
         snprintf(line, sizeof(line), "%u x %u%s", (unsigned)texture->width, (unsigned)texture->height, (texture->type & sr_backbuffer_type_keyed) != 0 ? ", keyed" : "");
-        view_text(sheet, label_font, line, x, y + CELL + 1 + label_font->y_advance, faint);
+        view_label(sheet, x, y + CELL + 1, textures[i], line);
     }
     top += (int32_t)view_rows(textures_count) * (CELL + label + MARGIN);
 
     for (uint32_t i = 0; i < fonts_count; ++i)
     {
         const sr_font_t* font = (const sr_font_t*)sr_assets_get(assets, SR_ASSETS_TYPE_FONT, fonts[i]);
-        snprintf(line, sizeof(line), "%s: %u to %u, %u apart", view_name(fonts[i], hex, sizeof(hex)), (unsigned)font->first, (unsigned)font->last, (unsigned)font->y_advance);
+        snprintf(line, sizeof(line), "%s, 0x%08x: %u to %u, %u apart", view_name(fonts[i]), (unsigned)fonts[i], (unsigned)font->first, (unsigned)font->last, (unsigned)font->y_advance);
         view_text(sheet, label_font, line, MARGIN, top, faint);
         top += label_font->y_advance + MARGIN / 2;
         // Its characters, as many to a line as fit.
@@ -531,9 +537,27 @@ int main(int argc, char** argv)
 """
 
 
+def find_ids(pack):
+    """The ids header of a pack, in its folder or the one above: the header whose first line is the
+    one make_pack.py and MeshExporter.cs start it with, naming the pack."""
+    first = f"// The ids of the assets in {os.path.basename(pack)},"
+    folder = os.path.dirname(os.path.abspath(pack))
+    for where in (folder, os.path.dirname(folder)):
+        for name in sorted(os.listdir(where)):
+            if name.endswith(".h"):
+                with open(os.path.join(where, name), errors="replace") as f:
+                    if f.readline().startswith(first):
+                        return os.path.join(where, name)
+    return None
+
+
 def view(pack, png, ids):
     """Draws a pack's meshes, named textures and fonts on a sheet, written as a PNG. Names come from
     an ids header that make_pack.py or MeshExporter.cs wrote, if given; otherwise ids stand for them."""
+    if ids is None:
+        ids = find_ids(pack)
+        if ids is not None:
+            print(f"names from {os.path.relpath(ids)}", flush=True)
     names = []
     if ids is not None:
         with open(ids) as f:
