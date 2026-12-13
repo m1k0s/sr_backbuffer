@@ -9,7 +9,9 @@
         apps/content/fonts/noto_sans_mono_regular_13pt_7b.h apps/content/fonts/font8x8_basic.h
 
 Each HEADER is a mesh as MeshExporter.cs writes it, hand edits kept, <name>_mesh() defined where
-<NAME>_IMPLEMENTATION is; or a font as tools/fonts/make_fonts.py writes it, declaring
+<NAME>_IMPLEMENTATION is; or several meshes, as tools/assets/m3g_to_header.py writes them, which
+<NAME>_MESHES(X) lists, X(<mesh>) each, the pack naming each <mesh> after its <mesh>_mesh(), clipless;
+or a font as tools/fonts/make_fonts.py writes it, declaring
 const sr_font_t* <name>(void). The pack names each mesh and font <name>, and each of a mesh's
 clips <name>/<clip> (<NAME>_CLIP_NAMES), in the clips' order, so that the header's clip and bone
 enums still index them. IDS gets a #define for each: <PREFIX>_MESH_<NAME>, <PREFIX>_CLIP_<NAME>_<CLIP>
@@ -124,7 +126,11 @@ def program(prefix, pack, ids, headers):
             continue
         lines += [
             "    {",
-            f"#ifdef {upper}_CLIP_NAMES",
+            f"#if defined({upper}_MESHES)",
+            "#define MAKE_PACK_MESH(mesh) add_mesh(#mesh, mesh##_mesh(), NULL, 0);",
+            f"        {upper}_MESHES(MAKE_PACK_MESH)",
+            "#undef MAKE_PACK_MESH",
+            f"#elif defined({upper}_CLIP_NAMES)",
             f"        static const char* const clip_names[] = {{ {upper}_CLIP_NAMES }};",
             f'        add_mesh("{name}", {name}_mesh(), clip_names, sizeof(clip_names) / sizeof(*clip_names));',
             "#else",
@@ -240,6 +246,11 @@ static void compare(const char* name, const sr_3d_mesh_t* a, const sr_3d_mesh_t*
         }
     }
 }
+static void compare_named(const sr_assets_t* assets, const char* name, const sr_3d_mesh_t* mesh)
+{
+    const sr_3d_mesh_t* packed = (const sr_3d_mesh_t*)sr_assets_get(assets, SR_ASSETS_TYPE_MESH, sr_assets_hash(name));
+    if (packed == NULL) { differ(name, "presence"); } else { compare(name, mesh, packed); }
+}
 """
 
 
@@ -262,10 +273,12 @@ def compare_program(pack, headers):
             source += f'        if (packed == NULL) {{ differ("{name}", "presence"); }} else {{ compare_font("{name}", {name}(), packed); }}\n'
             source += "    }\n"
             continue
-        source += "    {\n"
-        source += f'        const sr_3d_mesh_t* packed = (const sr_3d_mesh_t*)sr_assets_get(assets, SR_ASSETS_TYPE_MESH, sr_assets_hash("{name}"));\n'
-        source += f'        if (packed == NULL) {{ differ("{name}", "presence"); }} else {{ compare("{name}", {name}_mesh(), packed); }}\n'
-        source += "    }\n"
+        source += f"#if defined({name.upper()}_MESHES)\n"
+        source += "#define MAKE_PACK_MESH(mesh) compare_named(assets, #mesh, mesh##_mesh());\n"
+        source += f"    {name.upper()}_MESHES(MAKE_PACK_MESH)\n"
+        source += "#undef MAKE_PACK_MESH\n#else\n"
+        source += f'    compare_named(assets, "{name}", {name}_mesh());\n'
+        source += "#endif\n"
     source += '    printf(differences == 0 ? "the pack matches the headers\\n" : "%u differences\\n", (unsigned)differences);\n'
     source += "    sr_assets_unload(assets);\n    return differences != 0;\n}\n"
     return source
