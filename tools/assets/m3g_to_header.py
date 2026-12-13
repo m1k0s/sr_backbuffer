@@ -1,29 +1,45 @@
 #!/usr/bin/env python3
 """Converts M3G (JSR 184) files to mesh headers, which tools/assets/make_pack.py packs.
 
-    tools/assets/m3g_to_header.py [--ambient R,G,B] [--scale S] [--out FOLDER] FILE.m3g...
+    tools/assets/m3g_to_header.py [--ambient R,G,B] [--scale S] [--tolerance T] [--out FOLDER] FILE.m3g...
     tools/assets/m3g_to_header.py --out build/m3g ~/content/sphere.m3g
     tools/assets/make_pack.py SPHERE build/m3g/sphere.srpack build/m3g/sphere_assets.h build/m3g/sphere.h
 
 Each FILE.m3g becomes <name>.h, <name> its file name as an identifier in lower case. The scene
-is flattened: every Mesh the file's root objects reach, rendering enabled, becomes an sr_3d mesh
-in the root's space, its nodes' transforms baked into its positions and normals. The header lists
-them in <NAME>_MESHES(X), X(<mesh>) each, and declares const sr_3d_mesh_t* <mesh>_mesh(void) for
-each, defined where <NAME>_IMPLEMENTATION is. A mesh is named <name>_id<userID> when its userID
-is non-zero and no other mesh's, else <name>_n<its object index>. Meshes share the file's
-textures and materials, so a pack holds each once.
+is flattened: every Mesh the file's root objects reach, rendering enabled or animated, becomes an
+sr_3d mesh in the root's space, its nodes' transforms baked into its positions and normals. The
+header lists them in <NAME>_MESHES(X), X(<mesh>) each, and declares const sr_3d_mesh_t*
+<mesh>_mesh(void) for each, defined where <NAME>_IMPLEMENTATION is. A mesh is named
+<name>_id<userID> when its userID is non-zero and no other mesh's, else <name>_n<its object
+index>. Meshes share the file's textures and materials, so a pack holds each once.
 
 Kept: positions, normals, the first texture unit's coordinates (with its texture transform),
 vertex and default colours, triangle strips, materials, culling, shading, perspective correction,
 depth test, depth write, colour write, depth offset and textures (repeat or clamp; modulate or
 replace). A Material's ambient term takes the scene's ambient lights (or --ambient) and its
-emissive colour, which a texture or vertex colours then multiply, as sr_3d lights them.
+emissive colour, which a texture or vertex colours then multiply, as sr_3d lights them. A
+MorphingMesh is its base with its targets blended in at their initial weights.
+
+Animation: a mesh that a node's animated translation, orientation, scale or visibility moves,
+or a SkinnedMesh whose bones move, gets a skin (sr_3d_skin_t) and one clip, the scene's world
+time from 0 as M3G's animate() plays it: every AnimationController, each track's weight, its
+KeyframeSequence's repeat mode and interpolation. A clip loops if every track does, over the
+period they share; else it plays until the last change and holds. A moved mesh is one bone; a
+SkinnedMesh has a bone for each node its transforms reference and one for its own node, which
+vertices on no bone follow, each vertex on its two heaviest. A SkinnedMesh's positions are its
+pose as stored, or a hidden node's first visible pose; a moved mesh's are its largest visible
+pose; a hidden node's bones shrink to nothing. The sequences are sampled every SAMPLE_MS and the
+frames kept are those a blend of their neighbours doesn't reproduce within --tolerance of the
+mesh's size (0.005). Each clip plays in step with the file's others at the same time. A bone's
+translations are in the positions' steps, so a mesh that travels far has coarser positions; one
+that 16-bit steps can't reach, or a bone scaled by 8 or more, leaves the mesh as stored.
 
 Approximated or dropped, each said once a file: alpha blending (drawn opaque; a texture's alpha
-under the threshold becomes the chroma key, which sr_3d doesn't yet test on meshes), the decal,
-blend and add texture functions (modulate), further texture units, skins and morph targets (the
-mesh at rest), animation, fog, cameras, lights other than ambient, backgrounds and sprites.
-A node scaled to nothing, as content hides one until an animation shows it, is skipped.
+under the threshold becomes the chroma key), the decal, blend and add texture functions
+(modulate), further texture units, squad interpolation (slerp), non-uniform scales in
+animation (uniform), animation of anything but nodes' transforms and visibility (morph weights,
+materials, cameras, lights, textures), fog, cameras, lights other than ambient, backgrounds and
+sprites. A node scaled to nothing however it is animated is skipped.
 
 --scale multiplies every position, for a scene too large for 16-bit positions (2^16 steps
 across each mesh). --ambient sets the ambient light in place of the file's ambient lights.
@@ -56,13 +72,28 @@ FUNC_ADD, FUNC_BLEND, FUNC_DECAL, FUNC_MODULATE, FUNC_REPLACE = 224, 225, 226, 2
 WRAP_REPEAT = 241
 IMAGE_ALPHA, IMAGE_LUMINANCE, IMAGE_LUMINANCE_ALPHA, IMAGE_RGB, IMAGE_RGBA = 96, 97, 98, 99, 100
 LIGHT_AMBIENT = 128
+INTERPOLATE_LINEAR, INTERPOLATE_SLERP, INTERPOLATE_SPLINE, INTERPOLATE_SQUAD, INTERPOLATE_STEP = 176, 177, 178, 179, 180
+REPEAT_LOOP = 193
+PROPERTY_MORPH_WEIGHTS, PROPERTY_ORIENTATION, PROPERTY_SCALE, PROPERTY_TRANSLATION, PROPERTY_VISIBILITY = 266, 268, 270, 275, 276
+PROPERTY_NAMES = {256: "alpha", 257: "ambient colour", 258: "colour", 259: "crop", 260: "density",
+                  261: "diffuse colour", 262: "emissive colour", 263: "far distance", 264: "field of view",
+                  265: "intensity", 266: "morph weights", 267: "near distance", 271: "shininess",
+                  272: "specular colour", 273: "spot angle", 274: "spot exponent"}
 
 FIXED_ONE = 4096  # 1 << SR_FIXED_SHIFT
+MAX_ANIMATION_MS = 300000.0  # How much of an animation is sampled.
+SAMPLE_MS = 16.0  # How often an animation is sampled, at most, before frames are picked.
+TOLERANCE = 0.005  # How far a vertex may stray from its sample, as a share of its mesh's size, as frames are picked.
 TEXCOORD_MAX_TEXELS = 1 << 19
 
 
 class M3GError(Exception):
     pass
+
+
+class ReachError(M3GError):
+    """A mesh's positions or its bones' translations that 16-bit steps can't reach, or a bone's
+    scale that a skin can't hold."""
 
 
 class Reader:
@@ -107,7 +138,13 @@ def identity():
 
 def multiply(a, b):
     """a * b, 4x4 row-major, for column vectors (M3G's Transform)."""
-    return [sum(a[r * 4 + k] * b[k * 4 + c] for k in range(4)) for r in range(4) for c in range(4)]
+    b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13, b14, b15 = b
+    out = []
+    for r in (0, 4, 8, 12):
+        x, y, z, w = a[r], a[r + 1], a[r + 2], a[r + 3]
+        out += [x * b0 + y * b4 + z * b8 + w * b12, x * b1 + y * b5 + z * b9 + w * b13,
+                x * b2 + y * b6 + z * b10 + w * b14, x * b3 + y * b7 + z * b11 + w * b15]
+    return out
 
 
 def rotation(angle, axis):
@@ -127,27 +164,32 @@ def rotation(angle, axis):
 
 def read_object3d(r, o):
     o["user_id"] = r.one("I")
-    o["refs"] = r.array("I")  # Animation tracks: only kept so that root objects can be found.
+    o["tracks"] = [i for i in r.array("I") if i]
+    o["refs"] = list(o["tracks"])
     for _ in range(r.one("I")):
         r.one("I")
         r.bytes(r.one("I"))
 
 
 def read_transformable(r, o):
+    """Its components, which animation replaces, and its transform from them: T R S M."""
     read_object3d(r, o)
+    o["translation"], o["scale"], o["orientation"], o["matrix"] = (0.0, 0.0, 0.0), (1.0, 1.0, 1.0), None, None
     m = identity()
     if r.one("B"):
-        t = r.floats(3)
-        s = r.floats(3)
+        o["translation"] = r.floats(3)
+        o["scale"] = r.floats(3)
         angle = r.one("f")
         axis = r.floats(3)
+        o["orientation"] = (angle, axis)
         translate = identity()
-        translate[3], translate[7], translate[11] = t
+        translate[3], translate[7], translate[11] = o["translation"]
         scale = identity()
-        scale[0], scale[5], scale[10] = s
+        scale[0], scale[5], scale[10] = o["scale"]
         m = multiply(multiply(translate, rotation(angle, axis)), scale)
     if r.one("B"):
-        m = multiply(m, r.floats(16))
+        o["matrix"] = list(r.floats(16))
+        m = multiply(m, o["matrix"])
     o["transform"] = m
 
 
@@ -195,12 +237,14 @@ def parse_object(kind, data):
         read_mesh(r, o)
         o["skeleton"] = r.one("I")
         o["refs"].append(o["skeleton"])
-        for _ in range(r.one("I")):
-            o["refs"].append(r.take("IIIi")[0])
+        # Each: the bone's node, its first vertex, how many and their weight.
+        o["bones"] = [r.take("IIIi") for _ in range(r.one("I"))]
+        o["refs"] += [b[0] for b in o["bones"]]
     elif kind == MORPHING_MESH:
         read_mesh(r, o)
-        for _ in range(r.one("I")):
-            o["refs"].append(r.take("If")[0])
+        # Each: the target's vertex buffer and its initial weight.
+        o["targets"] = [r.take("If") for _ in range(r.one("I"))]
+        o["refs"] += [t[0] for t in o["targets"]]
     elif kind == SPRITE3D:
         read_node(r, o)
         o["refs"] += list(r.take("II"))
@@ -279,8 +323,27 @@ def parse_object(kind, data):
         o["lengths"] = lengths
     elif kind == ANIMATION_TRACK:
         read_object3d(r, o)
-        o["refs"] += list(r.take("II"))
-    elif kind in (ANIMATION_CONTROLLER, KEYFRAME_SEQUENCE, FOG, BACKGROUND):
+        o["sequence"], o["controller"], o["property"] = r.take("III")
+        o["refs"] += [o["sequence"], o["controller"]]
+    elif kind == ANIMATION_CONTROLLER:
+        read_object3d(r, o)
+        o["speed"], o["weight"], o["active_start"], o["active_end"], o["reference_sequence_time"], o["reference_world_time"] = r.take("ffiifi")
+    elif kind == KEYFRAME_SEQUENCE:
+        read_object3d(r, o)
+        o["interpolation"], o["repeat"], encoding = r.take("BBB")
+        o["duration"], o["valid_first"], o["valid_last"], components, count = r.take("IIIII")
+        keys = []
+        if encoding == 0:
+            for _ in range(count):
+                keys.append((r.one("i"), r.floats(components)))
+        else:
+            bias, scale = r.floats(components), r.floats(components)
+            fmt, top = ("B", 255.0) if encoding == 1 else ("H", 65535.0)
+            for _ in range(count):
+                time = r.one("i")
+                keys.append((time, tuple(bias[c] + scale[c] * v / top for c, v in enumerate(r.take(f"{components}{fmt}")))))
+        o["keys"] = keys
+    elif kind in (FOG, BACKGROUND):
         read_object3d(r, o)
         if kind == BACKGROUND:
             r.take("BBBB")
@@ -418,8 +481,9 @@ def get(objects, index):
     return None if o is None or o.get("missing") else o
 
 
-def walk(objects, index, parent, out, warn, seen):
-    """Every Mesh reachable from objects[index] that renders: (mesh, its file's objects, root-space transform)."""
+def walk(objects, index, chain, out, warn, seen):
+    """Every Mesh reachable from objects[index] that renders, or that an animation may show:
+    (mesh, its file's objects, the nodes from the root down to it, each with its file's objects)."""
     o = get(objects, index)
     if o is None or id(o) in seen:
         return
@@ -427,21 +491,299 @@ def walk(objects, index, parent, out, warn, seen):
     if "external" in o:
         objects = o["external"]
     kind = o["kind"]
-    if kind not in (GROUP, WORLD, MESH, SKINNED_MESH, MORPHING_MESH, SPRITE3D) or not o["rendering"]:
+    if kind not in (GROUP, WORLD, MESH, SKINNED_MESH, MORPHING_MESH, SPRITE3D):
         return
-    world = multiply(parent, o["transform"])
+    if not o["rendering"] and not any(t["property"] == PROPERTY_VISIBILITY for t in node_tracks(o, objects)):
+        return
+    chain = chain + [(o, objects)]
     if kind in (GROUP, WORLD):
         for child in o["children"]:
-            walk(objects, child, world, out, warn, seen)
+            walk(objects, child, chain, out, warn, seen)
     elif kind in (MESH, SKINNED_MESH, MORPHING_MESH):
         if kind == SKINNED_MESH:
-            warn("skinned meshes are drawn at rest, without their skin")
-            walk(objects, o["skeleton"], world, out, warn, seen)
-        elif kind == MORPHING_MESH:
-            warn("morphing meshes are drawn as their base mesh")
-        out.append((o, objects, world))
+            walk(objects, o["skeleton"], chain, out, warn, seen)
+        out.append((o, objects, chain))
     else:
         warn("sprites skipped")
+
+
+# --- Animation ------------------------------------------------------------------------------
+
+def node_tracks(o, objects):
+    """An object's animation tracks that a controller drives: M3G ignores the others."""
+    tracks = []
+    for index in o.get("tracks", ()):
+        track = get(objects, index)
+        if track is None or track["kind"] != ANIMATION_TRACK:
+            continue
+        sequence, controller = get(objects, track["sequence"]), get(objects, track["controller"])
+        if sequence is None or controller is None or not sequence["keys"]:
+            continue
+        tracks.append({"property": track["property"], "sequence": sequence, "controller": controller})
+    return tracks
+
+
+def quaternion_from_angle_axis(angle, axis):
+    length = math.sqrt(sum(a * a for a in axis))
+    if angle == 0.0 or length == 0.0:
+        return (0.0, 0.0, 0.0, 1.0)
+    s = math.sin(math.radians(angle) / 2.0) / length
+    return (axis[0] * s, axis[1] * s, axis[2] * s, math.cos(math.radians(angle) / 2.0))
+
+
+def quaternion_matrix(q):
+    length = math.sqrt(sum(c * c for c in q))
+    if length == 0.0:
+        return identity()
+    x, y, z, w = (c / length for c in q)
+    return [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w), 0.0,
+            2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w), 0.0,
+            2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y), 0.0,
+            0.0, 0.0, 0.0, 1.0]
+
+
+def slerp(a, b, s):
+    dot = sum(a[k] * b[k] for k in range(4))
+    if dot < 0.0:
+        b, dot = tuple(-c for c in b), -dot
+    if dot > 0.9995:
+        q = [a[k] + (b[k] - a[k]) * s for k in range(4)]
+    else:
+        theta = math.acos(min(dot, 1.0))
+        wa, wb = math.sin((1.0 - s) * theta) / math.sin(theta), math.sin(s * theta) / math.sin(theta)
+        q = [a[k] * wa + b[k] * wb for k in range(4)]
+    length = math.sqrt(sum(c * c for c in q)) or 1.0
+    return tuple(c / length for c in q)
+
+
+def sequence_value(sequence, time):
+    """A KeyframeSequence's value at a time of its own, in milliseconds."""
+    keys = sequence["keys"]
+    first, last = sequence["valid_first"], sequence["valid_last"]
+    if first <= last < len(keys):
+        keys = keys[first:last + 1]
+    n = len(keys)
+    duration = sequence["duration"]
+    loops = sequence["repeat"] == REPEAT_LOOP and duration > 0
+    if loops:
+        time %= duration
+
+    def key(j):
+        # Key frame j, from -1 to n: a looping sequence's wrap round, a duration before or after.
+        if loops:
+            t, v = keys[j % n]
+            return t + duration * (j // n), v
+        return keys[min(max(j, 0), n - 1)]
+
+    if n == 1:
+        return keys[0][1]
+    if not loops and time < keys[0][0]:
+        return keys[0][1]
+    if not loops and time >= keys[-1][0]:
+        return keys[-1][1]
+    j = -1
+    while j + 1 < n and key(j + 1)[0] <= time:
+        j += 1
+    if not loops:
+        j = max(j, 0)
+    (t0, v0), (t1, v1) = key(j), key(j + 1)
+    s = (time - t0) / (t1 - t0) if t1 > t0 else 0.0
+    kind = sequence["interpolation"]
+    if kind == INTERPOLATE_STEP:
+        return v0
+    if kind in (INTERPOLATE_SLERP, INTERPOLATE_SQUAD) and len(v0) == 4:
+        return slerp(v0, v1, s)
+    if kind in (INTERPOLATE_SPLINE, INTERPOLATE_SQUAD):
+        # M3G's Catmull-Rom spline, each tangent scaled by the spans either side of its key frame;
+        # a sequence that doesn't loop has none at its ends.
+        def tangent(i, outgoing):
+            if not loops and (i <= 0 or i >= n - 1):
+                return [0.0] * len(v0)
+            (ta, va), (tb, _), (tc, vc) = key(i - 1), key(i), key(i + 1)
+            before, after = tb - ta, tc - tb
+            if before + after <= 0:
+                return [0.0] * len(v0)
+            factor = 2.0 * (after if outgoing else before) / (before + after)
+            return [(vc[c] - va[c]) / 2.0 * factor for c in range(len(v0))]
+        out_tangent, in_tangent = tangent(j, True), tangent(j + 1, False)
+        s2, s3 = s * s, s * s * s
+        h00, h10, h01, h11 = 2 * s3 - 3 * s2 + 1, s3 - 2 * s2 + s, -2 * s3 + 3 * s2, s3 - s2
+        return tuple(h00 * v0[c] + h10 * out_tangent[c] + h01 * v1[c] + h11 * in_tangent[c] for c in range(len(v0)))
+    return tuple(v0[c] + (v1[c] - v0[c]) * s for c in range(len(v0)))
+
+
+def track_weight(track, time):
+    """A track's weight at a world time, 0 where its controller is inactive, and its sequence's time."""
+    c = track["controller"]
+    if c["active_start"] != c["active_end"] and not c["active_start"] <= time < c["active_end"]:
+        return 0.0, 0.0
+    return c["weight"], c["reference_sequence_time"] + c["speed"] * (time - c["reference_world_time"])
+
+
+def animated(o, objects, time, warn):
+    """A node's components at a world time, as M3G's animate() leaves them: each property a track
+    drives is the weighted sum of its tracks' values, orientations renormalised; or None for each
+    no track drives, and for time None."""
+    values = {}
+    if time is None:
+        return values
+    for track in node_tracks(o, objects):
+        weight, sequence_time = track_weight(track, time)
+        if weight == 0.0:
+            continue
+        v = sequence_value(track["sequence"], sequence_time)
+        total = values.setdefault(track["property"], [0.0] * len(v))
+        if len(total) != len(v):
+            continue
+        for c in range(len(v)):
+            total[c] += weight * v[c]
+    return values
+
+
+LOCAL_TRANSFORMS = {}  # (id(node), time) -> local_transform(), as every mesh and bone below a node asks.
+
+
+def local_transform(o, objects, time, warn):
+    """A node's transform at a world time (None: as stored), T R S M, and whether it is visible."""
+    key = (id(o), time)
+    if key not in LOCAL_TRANSFORMS:
+        LOCAL_TRANSFORMS[key] = node_transform(o, objects, time, warn)
+    return LOCAL_TRANSFORMS[key]
+
+
+def node_transform(o, objects, time, warn):
+    values = animated(o, objects, time, warn)
+    visible = values[PROPERTY_VISIBILITY][0] >= 0.5 if PROPERTY_VISIBILITY in values else bool(o.get("rendering", 1))
+    if not values:
+        return o["transform"], visible
+    t = values.get(PROPERTY_TRANSLATION, o["translation"])
+    s = values.get(PROPERTY_SCALE, o["scale"])
+    if len(s) == 1:
+        s = (s[0], s[0], s[0])
+    if PROPERTY_ORIENTATION in values:
+        r = quaternion_matrix(values[PROPERTY_ORIENTATION])
+    elif o["orientation"] is not None:
+        r = rotation(*o["orientation"])
+    else:
+        r = identity()
+    m = identity()
+    m[3], m[7], m[11] = t[:3]
+    scale = identity()
+    scale[0], scale[5], scale[10] = s[:3]
+    m = multiply(multiply(m, r), scale)
+    if o["matrix"] is not None:
+        m = multiply(m, o["matrix"])
+    return m, visible
+
+
+def chain_transform(top, chain, time, warn):
+    """The transform from the last node of a chain to the root's space at a world time, and
+    whether every node of it is visible."""
+    m, visible = top, True
+    for o, objects in chain:
+        local, shown = local_transform(o, objects, time, warn)
+        m = multiply(m, local)
+        visible = visible and shown
+    return m, visible
+
+
+def chain_tracks(chain):
+    return [t for o, objects in chain for t in node_tracks(o, objects)]
+
+
+def timeline(tracks, warn):
+    """The world times to sample tracks at, in milliseconds, and whether they loop: from 0 to the
+    period every looping track repeats in, or for tracks that don't all loop, until the last one's
+    last change, held after."""
+    periods, ends, marks, steps = [], [0.0], set(), set()
+    loops = True
+    constant = set()
+    for track in tracks:
+        c, s = track["controller"], track["sequence"]
+        if s["interpolation"] == INTERPOLATE_SQUAD and len(s["keys"][0][1]) == 4:
+            warn("squad interpolation sampled as slerp")
+        if not s["valid_first"] <= s["valid_last"] < len(s["keys"]):
+            warn("keyframe sequences' valid ranges that wrap or overrun taken as every key frame")
+        if all(value == s["keys"][0][1] for _, value in s["keys"]) and c["active_start"] == c["active_end"]:
+            constant.add(id(track))  # The same value always.
+            continue
+        bounded = c["active_start"] != c["active_end"]
+        if bounded:
+            loops = False
+            ends.append(float(max(c["active_start"], c["active_end"])))
+            steps.update((float(c["active_start"]), float(c["active_end"])))
+        speed = c["speed"]
+        if s["repeat"] == REPEAT_LOOP and s["duration"] > 0 and speed != 0.0:
+            periods.append(s["duration"] / abs(speed))
+        else:
+            loops = loops and speed == 0.0
+            if speed != 0.0:
+                # When its sequence time passes its first and last key frames.
+                for t in (s["keys"][0][0], s["keys"][-1][0]):
+                    ends.append(c["reference_world_time"] + (t - c["reference_sequence_time"]) / speed)
+    if loops and periods:
+        period = periods[0]
+        for p in periods[1:]:
+            # The same period, as exporters round durations a millisecond either way; else the
+            # least common multiple, in whole milliseconds, if it is short enough.
+            if abs(p - period) <= 0.001 * max(p, period):
+                period = max(period, p)
+                continue
+            a, b = int(round(period)), int(round(p))
+            lcm = a * b // math.gcd(a, b) if a and b else max(a, b)
+            if lcm > 4 * max(period, p) or lcm > MAX_ANIMATION_MS:
+                warn("animations of different periods sampled over the longest, a seam where it loops")
+                period = max(period, p)
+            else:
+                period = float(lcm)
+        end = period
+    else:
+        end = max(ends + periods)
+        if periods:
+            warn("looping and holding animations together play once and hold")
+        loops = False
+    if end > MAX_ANIMATION_MS:
+        warn("animations sampled over their first five minutes")
+        end = MAX_ANIMATION_MS
+    if end <= 0.0:
+        return [0.0], False
+    # Dense samples, every key frame, and just before the steps of step-interpolated sequences
+    # and of active intervals: what the frames are picked from.
+    samples = int(math.ceil(end / SAMPLE_MS))
+    times = {k * end / samples for k in range(samples + 1)}
+    for track in tracks:
+        c, s = track["controller"], track["sequence"]
+        speed = c["speed"]
+        if speed == 0.0 or id(track) in constant:
+            continue
+        into = steps if s["interpolation"] == INTERPOLATE_STEP else marks
+
+        def world(sequence_time):
+            return c["reference_world_time"] + (sequence_time - c["reference_sequence_time"]) / speed
+
+        duration = s["duration"] if s["repeat"] == REPEAT_LOOP and s["duration"] > 0 else 0
+        for key_time, _ in s["keys"]:
+            if not duration:
+                into.add(world(key_time))
+                continue
+            # Its key frames' world times from 0 to end: key_time + cycle * duration.
+            bounds = sorted(c["reference_sequence_time"] + (t - c["reference_world_time"]) * speed for t in (0.0, end))
+            for cycle in range(int(math.floor((bounds[0] - key_time) / duration)), int(math.ceil((bounds[1] - key_time) / duration)) + 1):
+                into.add(world(key_time + cycle * duration))
+    for t in marks | steps:
+        if 0.0 <= t <= end:
+            times.add(t)
+    for t in steps:
+        if 0.5 <= t <= end:
+            times.add(t - 0.5)
+    # Frame times are kept in sr_fixed_t seconds: no two the same.
+    out, seen = [], set()
+    for t in sorted(times):
+        k = fixed(t / 1000.0)
+        if k not in seen:
+            seen.add(k)
+            out.append(k * 1000.0 / FIXED_ONE)
+    return out, loops
 
 
 def ambient_light(objects):
@@ -488,19 +830,123 @@ def normal_matrix(m):
     return [v / det for v in cof], det
 
 
-def store_positions(points):
-    """As MeshExporter.cs's StorePositions: the smallest power-of-two range, a centre on its steps."""
+def invert(m):
+    """The inverse of an affine 4x4 transform, or None if it's singular."""
+    cofactors, det = normal_matrix(m)
+    if cofactors is None:
+        return None
+    # normal_matrix gives the inverse's transpose.
+    linear = [cofactors[c * 3 + r] for r in range(3) for c in range(3)]
+    t = [-sum(linear[r * 3 + k] * m[k * 4 + 3] for k in range(3)) for r in range(3)]
+    return linear[0:3] + [t[0]] + linear[3:6] + [t[1]] + linear[6:9] + [t[2]] + [0.0, 0.0, 0.0, 1.0]
+
+
+def decompose(m):
+    """A bone's transform as sr_3d keeps it, a unit quaternion (x, y, z, w), a translation and a
+    uniform scale, the scale applying first; and how far m's linear part is from that, relative
+    to its scale, or -1 for a mirroring, which it can't keep."""
+    linear = [m[r * 4 + c] for r in range(3) for c in range(3)]
+    t = (m[3], m[7], m[11])
+    det = (linear[0] * (linear[4] * linear[8] - linear[5] * linear[7]) - linear[1] * (linear[3] * linear[8] - linear[5] * linear[6])
+           + linear[2] * (linear[3] * linear[7] - linear[4] * linear[6]))
+    if abs(det) < 1e-15:
+        return (0.0, 0.0, 0.0, 1.0), t, 0.0, 0.0
+    s = abs(det) ** (1.0 / 3.0)
+    r = [v / s * (1.0 if det > 0 else -1.0) for v in linear]
+    # The nearest rotation: the polar decomposition's, by averaging with the inverse transpose.
+    for _ in range(30):
+        previous = r
+        cof = [r[4] * r[8] - r[5] * r[7], -(r[3] * r[8] - r[5] * r[6]), r[3] * r[7] - r[4] * r[6],
+               -(r[1] * r[8] - r[2] * r[7]), r[0] * r[8] - r[2] * r[6], -(r[0] * r[7] - r[1] * r[6]),
+               r[1] * r[5] - r[2] * r[4], -(r[0] * r[5] - r[2] * r[3]), r[0] * r[4] - r[1] * r[3]]
+        d = r[0] * cof[0] + r[1] * cof[1] + r[2] * cof[2]
+        r = [(r[k] + cof[k] / d) / 2.0 for k in range(9)]
+        if max(abs(r[k] - previous[k]) for k in range(9)) < 1e-12:
+            break
+    trace = r[0] + r[4] + r[8]
+    if trace > 0:
+        k = math.sqrt(trace + 1.0) * 2
+        q = ((r[7] - r[5]) / k, (r[2] - r[6]) / k, (r[3] - r[1]) / k, k / 4)
+    elif r[0] > r[4] and r[0] > r[8]:
+        k = math.sqrt(1.0 + r[0] - r[4] - r[8]) * 2
+        q = (k / 4, (r[1] + r[3]) / k, (r[2] + r[6]) / k, (r[7] - r[5]) / k)
+    elif r[4] > r[8]:
+        k = math.sqrt(1.0 + r[4] - r[0] - r[8]) * 2
+        q = ((r[1] + r[3]) / k, k / 4, (r[5] + r[7]) / k, (r[2] - r[6]) / k)
+    else:
+        k = math.sqrt(1.0 + r[8] - r[0] - r[4]) * 2
+        q = ((r[2] + r[6]) / k, (r[5] + r[7]) / k, k / 4, (r[3] - r[1]) / k)
+    length = math.sqrt(sum(c * c for c in q))
+    q = tuple(c / length for c in q)
+    if det < 0:
+        return q, t, s, -1.0
+    error = max(abs(linear[k] - s * r[k]) for k in range(9)) / s
+    return q, t, s, error
+
+
+def bone_matrix(bone):
+    """A bone's (rotation, translation, scale) as a transform: rotation * (scale * p) + translation."""
+    q, t, s = bone
+    m = quaternion_matrix(q)
+    return [s * m[0], s * m[1], s * m[2], t[0], s * m[4], s * m[5], s * m[6], t[1], s * m[8], s * m[9], s * m[10], t[2]]
+
+
+def apply_matrix(m, p):
+    x, y, z = p
+    return (m[0] * x + m[1] * y + m[2] * z + m[3], m[4] * x + m[5] * y + m[6] * z + m[7], m[8] * x + m[9] * y + m[10] * z + m[11])
+
+
+def apply_bone(bone, p):
+    """A point posed by a bone's (rotation, translation, scale)."""
+    return apply_matrix(bone_matrix(bone), p)
+
+
+def blend_bone(a, b, f):
+    """Two bones' transforms blended as sr_3d blends key frames: the rotation the short way round,
+    the translation and scale linearly."""
+    qa, qb = a[0], b[0]
+    if sum(qa[k] * qb[k] for k in range(4)) < 0:
+        qb = tuple(-c for c in qb)
+    q = [qa[k] + (qb[k] - qa[k]) * f for k in range(4)]
+    length = math.sqrt(sum(c * c for c in q)) or 1.0
+    return (tuple(c / length for c in q), tuple(a[1][k] + (b[1][k] - a[1][k]) * f for k in range(3)), a[2] + (b[2] - a[2]) * f)
+
+
+def distance(p, q):
+    return math.sqrt(sum((p[a] - q[a]) ** 2 for a in range(3)))
+
+
+def quantise_bone(bone, step):
+    """A bone's transform as an sr_3d_skin_t key frame keeps it: the rotation's x, y, z, w in
+    1.14, the translation in the positions' steps and the scale in 3.12, at least the smallest."""
+    q, t, s = bone
+    if q[3] < 0:
+        q = tuple(-c for c in q)
+    rotation = [max(-16384, min(16384, int(round(c * 16384.0)))) for c in q]
+    translation = [max(-32768, min(32767, int(round(c / step)))) for c in t]
+    return rotation + translation + [max(1, min(32767, int(round(s * FIXED_ONE))))]
+
+
+def dequantise_bone(key, step):
+    return (tuple(c / 16384.0 for c in key[:4]), tuple(c * step for c in key[4:7]), key[7] / FIXED_ONE)
+
+
+def store_positions(points, reach=0.0):
+    """As MeshExporter.cs's StorePositions: the smallest power-of-two range, a centre on its steps.
+    reach is how far a skin's translations go, which the steps must reach in 16 bits too."""
     lo = [min(p[a] for p in points) for a in range(3)]
     hi = [max(p[a] for p in points) for a in range(3)]
     for n in range(-16, 16):
         step = 2.0 ** (n - 15)
         grid = max(step, 1.0 / FIXED_ONE)
         center = [round((lo[a] + hi[a]) / 2.0 / grid) * grid for a in range(3)]
+        if reach > 32767 * step:
+            continue
         if all(hi[a] - center[a] <= 32767 * step and center[a] - lo[a] <= 32768 * step for a in range(3)):
             values = [[int(math.floor((p[a] - center[a]) / step + 0.5)) for a in range(3)] for p in points]
             extents = [max(int(math.ceil(abs(v[a] * step * FIXED_ONE))) for v in values) for a in range(3)]
             return n, [int(round(c * FIXED_ONE)) for c in center], values, extents
-    raise M3GError("a mesh reaches too far for 16-bit positions: try --scale")
+    raise ReachError("a mesh reaches too far for 16-bit positions: try --scale")
 
 
 def quantise_colors(colors):
@@ -529,6 +975,7 @@ class Converter:
         self.name = identifier(os.path.splitext(os.path.basename(path))[0])
         self.warn = warn
         self.objects = read_m3g(path, warn)
+        LOCAL_TRANSFORMS.clear()
         self.ambient = ambient if ambient is not None else ambient_light(self.objects)
         self.textures = {}   # (id(image), keyed threshold, tint) -> (C name, width, height)
         self.texture_text = []
@@ -738,7 +1185,7 @@ class Converter:
             self.material_text.append(f"static const sr_3d_material_t {name} = {{\n" + "\n".join(fields) + "\n};")
         return self.materials[fields], mode, size
 
-    # Meshes.
+    # Vertex data.
 
     def vertex_array(self, objects, index):
         array = get(objects, index)
@@ -748,35 +1195,249 @@ class Converter:
         v = array["values"]
         return [v[i * n:(i + 1) * n] for i in range(array["vertices"])], array["component_size"]
 
-    def convert_mesh(self, mesh, objects, world, mesh_name):
+    def vertex_data(self, objects, vb):
+        """A vertex buffer's arrays, decoded: positions and the first texture unit's coordinates
+        (s, t, r) with their scale and bias, unit normals, unscaled, and (r, g, b, a) colours."""
+        data = {"positions": None, "normals": None, "colors": None, "texcoords": None}
+        positions = self.vertex_array(objects, vb["positions"])
+        if positions is not None:
+            scale, bias = vb["position_scale"], vb["position_bias"]
+            data["positions"] = [[scale * p[a] + bias[a] for a in range(3)] for p in positions[0]]
+        normals = self.vertex_array(objects, vb["normals"])
+        if normals is not None:
+            values, size = normals
+            half = 127.5 if size == 1 else 32767.5
+            data["normals"] = [[(2 * c + 1) / (2 * half) for c in n] for n in values]
+        colors = self.vertex_array(objects, vb["colors"])
+        if colors is not None:
+            data["colors"] = [tuple(v & 255 for v in tuple(c[:3]) + ((c[3],) if len(c) > 3 else (255,))) for c in colors[0]]
+        if vb["texcoords"]:
+            texcoords = self.vertex_array(objects, vb["texcoords"][0][0])
+            if texcoords is not None:
+                bias, scale = vb["texcoords"][0][1], vb["texcoords"][0][2]
+                data["texcoords"] = [(scale * t[0] + bias[0],
+                                      scale * t[1] + bias[1] if len(t) > 1 else 0.0,
+                                      scale * t[2] + bias[2] if len(t) > 2 else 0.0) for t in texcoords[0]]
+        return data
+
+    def morphed(self, objects, mesh, data):
+        """A MorphingMesh's base arrays with its targets blended in at their initial weights:
+        base + sum of weight * (target - base), each array a target has."""
+        for index, weight in mesh["targets"]:
+            target_vb = get(objects, index)
+            if target_vb is None or weight == 0.0:
+                continue
+            target = self.vertex_data(objects, target_vb)
+            for name in data:
+                base, other = data[name], target[name]
+                if base is None or other is None or len(other) < len(base):
+                    continue
+                data[name] = [tuple(b[c] + weight * (o[c] - b[c]) for c in range(len(b))) for b, o in zip(base, other)]
+        if data["colors"] is not None:
+            data["colors"] = [tuple(max(0, min(255, int(round(c)))) for c in color) for color in data["colors"]]
+        return data
+
+    # Animation.
+
+    def bones(self, mesh, objects, chain, rest):
+        """A skinned mesh's bones: each a function of a world time giving its transform in root
+        space from the mesh at rest to the pose, and each source vertex's bones with their weights.
+        A bone is a node its transform references name, the at-rest transform taken from the
+        scene as stored; vertices on no bone follow the mesh's node, bone 0."""
+        rest_inverse = invert(rest)
+        paths = {}
+
+        def find(index, path, objects_of):
+            o = get(objects_of, index)
+            if o is None or id(o) in paths or o["kind"] not in (GROUP, WORLD, MESH, SKINNED_MESH, MORPHING_MESH, SPRITE3D, CAMERA, LIGHT):
+                return
+            if "external" in o:
+                objects_of = o["external"]
+            path = path + [(o, objects_of)]
+            paths[id(o)] = path
+            for child in o.get("children", ()):
+                find(child, path, objects_of)
+
+        find(mesh["skeleton"], [], objects)
+        top = self.top
+        poses = {}
+
+        def pose_of(path, time):
+            """The transform from a path's last node to the skeleton's parent's space."""
+            key = (id(path[-1][0]), time)
+            if key not in poses:
+                local, _ = local_transform(path[-1][0], path[-1][1], time, self.warn)
+                poses[key] = local if len(path) == 1 else multiply(pose_of(path[:-1], time), local)
+            return poses[key]
+
+        mesh_poses = {}
+
+        def mesh_pose(time):
+            if time not in mesh_poses:
+                mesh_poses[time] = chain_transform(top, chain, time, self.warn)
+            return mesh_poses[time]
+
+        def mesh_bone(time):
+            world, visible = mesh_pose(time)
+            return multiply(world, rest_inverse), visible
+
+        functions = [mesh_bone]
+        tracks = chain_tracks(chain)
+        tracked = {id(o) for o, _ in chain}
+        bone_of = {}
+        weights = {}
+        for node_index, first, count, weight in mesh["bones"]:
+            node = get(objects, node_index)
+            if node is None or id(node) not in paths or weight <= 0:
+                if node is not None and id(node) not in paths:
+                    self.warn("bones outside their mesh's skeleton dropped")
+                continue
+            if id(node) not in bone_of:
+                path = paths[id(node)]
+                at_rest_inverse = invert(chain_transform(identity(), path, None, self.warn)[0])
+                if at_rest_inverse is None:
+                    self.warn("bones scaled to nothing at rest dropped")
+                    continue
+                bone_of[id(node)] = len(functions)
+                for o, objects_of in path:
+                    if id(o) not in tracked:
+                        tracked.add(id(o))
+                        tracks += node_tracks(o, objects_of)
+
+                def bone(time, path=path, at_rest_inverse=at_rest_inverse):
+                    world, visible = mesh_pose(time)
+                    return multiply(multiply(multiply(world, pose_of(path, time)), at_rest_inverse), rest_inverse), visible
+
+                functions.append(bone)
+            b = bone_of[id(node)]
+            for v in range(first, first + count):
+                on = weights.setdefault(v, {})
+                on[b] = on.get(b, 0) + weight
+        if len(functions) > 255:
+            raise M3GError("a skin of more than 255 bones")
+        return functions, weights, tracks
+
+    def animate(self, functions, times, sample_points, size):
+        """Each bone's key frames at times, picked down to those a blend of their neighbours
+        doesn't reproduce: (kept times, frames of (rotation, translation, scale) for each bone)."""
+        frames = []
+        for time in times:
+            frame = []
+            for function in functions:
+                matrix, visible = function(time)
+                q, t, s, error = decompose(matrix)
+                if error > 0.01:
+                    self.warn("non-uniform scales and shears in animation taken as uniform")
+                if error < 0:
+                    self.warn("mirroring in animation dropped")
+                if not visible:
+                    s = 0.0
+                frame.append((q, t, s))
+            frames.append(frame)
+        tolerance = TOLERANCE * size
+        tolerance_squared = tolerance * tolerance
+        # Each frame's sample points posed by each bone, which a blend must come within tolerance of.
+        posed = []
+        for frame in frames:
+            matrices = [bone_matrix(bone) for bone in frame]
+            posed.append([[apply_matrix(matrices[bone], p) for p in points] for bone, points in enumerate(sample_points)])
+
+        def reproduces(a, b, k):
+            f = (times[k] - times[a]) / (times[b] - times[a])
+            for bone, points in enumerate(sample_points):
+                if not points:
+                    continue
+                m = bone_matrix(blend_bone(frames[a][bone], frames[b][bone], f))
+                for (x, y, z), (tx, ty, tz) in zip(points, posed[k][bone]):
+                    dx = m[0] * x + m[1] * y + m[2] * z + m[3] - tx
+                    dy = m[4] * x + m[5] * y + m[6] * z + m[7] - ty
+                    dz = m[8] * x + m[9] * y + m[10] * z + m[11] - tz
+                    if dx * dx + dy * dy + dz * dz > tolerance_squared:
+                        return False
+            return True
+
+        def spans(a, b):
+            return all(reproduces(a, b, k) for k in range(a + 1, b))
+
+        # From each kept frame, the farthest a blend reaches: found by doubling the span, then
+        # halving the gap between the last that reached and the first that didn't.
+        last = len(times) - 1
+        kept = [0]
+        a = 0
+        while a < last:
+            good, step = a + 1, 1
+            bad = None
+            while good < last:
+                b = min(a + 2 * step, last)
+                if spans(a, b):
+                    good, step = b, step * 2
+                else:
+                    bad = b
+                    break
+            while bad is not None and bad - good > 1:
+                middle = (good + bad) // 2
+                if spans(a, middle):
+                    good = middle
+                else:
+                    bad = middle
+            kept.append(good)
+            a = good
+        if len(kept) == 2 and all(distance(p, q) <= tolerance for bone in range(len(sample_points))
+                                  for p, q in zip(posed[kept[0]][bone], posed[kept[1]][bone])):
+            kept = kept[:1]
+        return [times[k] for k in kept], [frames[k] for k in kept], tolerance
+
+    # Meshes.
+
+    def convert_mesh(self, mesh, objects, chain, mesh_name, animated=True):
         vb = get(objects, mesh["vertex_buffer"])
         if vb is None or get(objects, vb["positions"]) is None:
             self.warn("a mesh without positions skipped")
             return False
-        positions, _ = self.vertex_array(objects, vb["positions"])
-        normals_array = self.vertex_array(objects, vb["normals"])
-        colors_array = self.vertex_array(objects, vb["colors"])
-        texcoords = None
-        texcoord_bias = texcoord_scale = None
-        if vb["texcoords"]:
-            texcoords_array = self.vertex_array(objects, vb["texcoords"][0][0])
-            if texcoords_array is not None:
-                texcoords = texcoords_array[0]
-                texcoord_bias, texcoord_scale = vb["texcoords"][0][1], vb["texcoords"][0][2]
-
+        data = self.vertex_data(objects, vb)
+        if mesh["kind"] == MORPHING_MESH:
+            data = self.morphed(objects, mesh, data)
+        positions, normals_array, colors, texcoords = data["positions"], data["normals"], data["colors"], data["texcoords"]
         default_color = tuple(vb["default_color"])
-        if colors_array is not None:
-            colors = [tuple(c[:3]) + ((c[3],) if len(c) > 3 else (255,)) for c in colors_array[0]]
-            colors = [tuple(v & 255 for v in c) for c in colors]
-        else:
-            colors = None
 
+        # The pose the positions are stored in. A SkinnedMesh's is the scene as stored, or for a
+        # node scaled to nothing there, as content hides one until an animation shows it, the
+        # first time it is visible. A moved mesh's is its largest visible pose, so that its bone
+        # only shrinks from there, as content hides a node by scaling it nearly to nothing and
+        # back. Animated, each vertex is on bones whose key frames move it from there.
+        world, _ = chain_transform(self.top, chain, None, self.warn)
+        tracks = [t for t in chain_tracks(chain) if t["property"] in (PROPERTY_ORIENTATION, PROPERTY_SCALE, PROPERTY_TRANSLATION, PROPERTY_VISIBILITY)] if animated else []
+        times, loops = timeline(tracks, self.warn) if tracks else ([], False)
+        largest = abs(normal_matrix(world)[1])
+        for time in times:
+            if mesh["kind"] == SKINNED_MESH and largest > 0.0:
+                break
+            candidate, visible = chain_transform(self.top, chain, time, self.warn)
+            size = abs(normal_matrix(candidate)[1])
+            if visible and size > largest * 1.000001:
+                world, largest = candidate, size
         normals_m, det = normal_matrix(world)
         if normals_m is None:
-            # Scaled to nothing, as content hides a node until an animation shows it.
             self.warn("meshes scaled to nothing skipped")
             return False
         flip_all = det < 0
+        functions, weights = None, {}
+        if mesh["kind"] == SKINNED_MESH and animated:
+            functions, weights, skin_tracks = self.bones(mesh, objects, chain, world)
+            tracks = [t for t in skin_tracks if t["property"] in (PROPERTY_ORIENTATION, PROPERTY_SCALE, PROPERTY_TRANSLATION, PROPERTY_VISIBILITY)]
+            if tracks:
+                times, loops = timeline(tracks, self.warn)
+            else:
+                functions = None
+        elif tracks:
+            rest_inverse = invert(world)
+            top = self.top
+
+            def rigid(time):
+                pose, visible = chain_transform(top, chain, time, self.warn)
+                return multiply(pose, rest_inverse), visible
+
+            functions = [rigid]
 
         # Each submesh: its material and the strips it keeps, remapped onto the vertices used.
         # A vertex is (source index, texture transform), so that submeshes whose textures have
@@ -820,21 +1481,88 @@ class Converter:
         if len(vertices) > 65535:
             raise M3GError("a mesh with more than 65535 vertices")
 
-        scale, bias = vb["position_scale"], vb["position_bias"]
-        points = []
-        for i, _ in vertices:
-            p = positions[i]
-            points.append(transform_point(world, [scale * p[a] + bias[a] for a in range(3)]))
-        range_log2, center, stored, extents = store_positions(points)
+        # A skin's vertices: each on its two heaviest bones, those on one first.
+        skin_vertices = None
+        if functions is not None:
+            skin_vertices = []
+            for i, _ in vertices:
+                on = sorted(weights.get(i, {0: 1}).items(), key=lambda bw: (-bw[1], bw[0]))
+                if len(on) > 2:
+                    self.warn("vertices on more than two bones keep their heaviest two")
+                total = sum(w for _, w in on[:2])
+                second = int(round(255.0 * on[1][1] / total)) if len(on) > 1 else 0
+                skin_vertices.append((on[0][0], on[1][0] if second else on[0][0], second))
+            order = sorted(range(len(vertices)), key=lambda v: (skin_vertices[v][2] != 0, v))
+            new_index = {old: new for new, old in enumerate(order)}
+            vertices = [vertices[old] for old in order]
+            skin_vertices = [skin_vertices[old] for old in order]
+            submeshes = [(m, mode, s, [[new_index[v] for v in strip] for strip in strips]) for m, mode, s, strips in submeshes]
+
+        points = [transform_point(world, positions[i]) for i, _ in vertices]
+
+        skin = None
+        reach = 0.0
+        if functions is not None:
+            # Each bone's vertices' bounding box corners: where its frames are checked.
+            sample_points = []
+            for b in range(len(functions)):
+                mine = [points[v] for v, sv in enumerate(skin_vertices) if b in sv[:2]]
+                if not mine:
+                    sample_points.append([])
+                    continue
+                lo = [min(p[a] for p in mine) for a in range(3)]
+                hi = [max(p[a] for p in mine) for a in range(3)]
+                sample_points.append([[(lo, hi)[(k >> a) & 1][a] for a in range(3)] for k in range(8)])
+            size = max(max(p[a] for p in points) - min(p[a] for p in points) for a in range(3)) or 1.0
+            kept_times, frames, tolerance = self.animate(functions, times, sample_points, size)
+            rest_pose = ((0.0, 0.0, 0.0, 1.0), (0.0, 0.0, 0.0), 1.0)
+            if len(frames) == 1 and mesh["kind"] != SKINNED_MESH:
+                # Animated to one pose: stored in it, if it is visible and mirrors as the rest does.
+                pose, visible = chain_transform(self.top, chain, kept_times[0], self.warn)
+                pose_normals, pose_det = normal_matrix(pose)
+                if visible and pose_normals is not None and (pose_det < 0) == flip_all:
+                    world, normals_m = pose, pose_normals
+                    points = [transform_point(world, positions[i]) for i, _ in vertices]
+                    frames = [[rest_pose]]
+            if len(frames) == 1 and all(distance(apply_bone(frames[0][bone], p), p) <= tolerance
+                                        for bone, points_of in enumerate(sample_points) for p in points_of):
+                functions = None
+        if functions is not None:
+            if loops and len(kept_times) > 1:
+                duration = kept_times[-1]
+                kept_times, frames = kept_times[:-1], frames[:-1]
+            else:
+                duration = None
+                loops = False
+            for frame in frames:
+                for _, t, s in frame:
+                    if s > 32767.0 / FIXED_ONE:
+                        raise ReachError("a bone scaled by 8 or more")
+                    reach = max([reach] + [abs(c) for c in t])
+            skin = (frames, kept_times, duration)
+        range_log2, center, stored, extents = store_positions(points, reach)
+        if skin is not None:
+            step = 2.0 ** (range_log2 - 15)
+            if store_positions(points)[0] != range_log2:
+                self.warn("positions coarsened for the reach of their bones' translations")
+            # The bounding box holds every key frame: each bone's vertices' box, posed, holds its
+            # vertices, and a vertex on two bones lies between its places on each.
+            quantised = [[quantise_bone(bone, step) for bone in frame] for frame in skin[0]]
+            for frame in quantised:
+                for bone, corners in enumerate(sample_points):
+                    m = bone_matrix(dequantise_bone(frame[bone], step))
+                    for p in corners:
+                        q = apply_matrix(m, p)
+                        for a in range(3):
+                            extents[a] = max(extents[a], int(math.ceil(abs(q[a] - center[a] / FIXED_ONE) * FIXED_ONE)))
+            skin = (quantised, skin[1], skin[2])
 
         normals = None
         lit_smooth = True
         if normals_array is not None and normals_m is not None:
-            values, size = normals_array
-            half = 127.5 if size == 1 else 32767.5
             normals = []
             for i, _ in vertices:
-                n = [(2 * c + 1) / (2 * half) for c in values[i]]
+                n = normals_array[i]
                 n = [sum(normals_m[r * 3 + k] * n[k] for k in range(3)) for r in range(3)]
                 length = math.sqrt(sum(c * c for c in n)) or 1.0
                 normals.append([max(-127, min(127, int(math.floor(c / length * 127.0 + 0.5)))) for c in n])
@@ -846,11 +1574,8 @@ class Converter:
         if texcoords is not None and any(size is not None for _, _, size, _ in submeshes):
             raw = []
             for i, transform in vertices:
-                t = texcoords[i]
-                s = texcoord_scale * t[0] + texcoord_bias[0]
-                u = texcoord_scale * t[1] + texcoord_bias[1] if len(t) > 1 else 0.0
+                s, u, r = texcoords[i]
                 if transform is not None:
-                    r = texcoord_scale * t[2] + texcoord_bias[2] if len(t) > 2 else 0.0
                     v4 = [transform[k * 4] * s + transform[k * 4 + 1] * u + transform[k * 4 + 2] * r + transform[k * 4 + 3] for k in range(4)]
                     q = v4[3] if v4[3] != 0.0 else 1.0
                     s, u = v4[0] / q, v4[1] / q
@@ -954,12 +1679,38 @@ class Converter:
         lines.append("    static const sr_3d_submesh_t submeshes[] PROGMEM = {")
         lines += submesh_lines
         lines.append("    };")
+        if skin is not None:
+            frames, frame_times, duration = skin
+            bones_count = len(frames[0])
+            rigid = sum(1 for _, _, w in skin_vertices if w == 0)
+            lines.append("    static const sr_3d_skin_vertex_t skin_vertices[] PROGMEM = {")
+            lines += ["        " + " ".join(f"{{ {{ {b0}, {b1} }}, {w} }}," for b0, b1, w in skin_vertices[k:k + 8]) for k in range(0, len(skin_vertices), 8)]
+            lines.append("    };")
+            lines.append("    static const int16_t skin_frames[] PROGMEM = {")
+            for frame in frames:
+                lines.append("        " + " ".join(", ".join(str(v) for v in bone) + "," for bone in frame))
+            lines.append("    };")
+            lines.append("    static const sr_3d_skin_t skin PROGMEM = {")
+            lines.append(f"        .vertices = skin_vertices, .rigid_count = {rigid},")
+            lines.append(f"        .frames = skin_frames, .frames_count = {len(frames)}, .bones_count = {bones_count},")
+            lines.append("    };")
+            # One clip: the scene's world time from 0, which it plays in step with the file's other meshes.
+            entries = [fixed(t / 1000.0) for t in frame_times] + ([fixed(duration / 1000.0)] if duration is not None else [])
+            lines.append("    static const sr_fixed_t frame_times[] PROGMEM = {")
+            lines += ["        " + ", ".join(fixed_text(k) for k in entries[j:j + 4]) + "," for j in range(0, len(entries), 4)]
+            lines.append("    };")
+            lines.append("    static const sr_3d_animation_clip_t clips[] PROGMEM = {")
+            lines.append(f"        {{ .frame_times = frame_times, .frames_per_second = 0, .first_frame = 0, .frames_count = {len(frames)}, .loops = {'true' if duration is not None else 'false'} }},")
+            lines.append("    };")
         lines.append(f"    static const sr_3d_mesh_t mesh PROGMEM = {{")
         lines.append(f"        .positions = positions, .vertices_count = {len(vertices)},")
         lines.append(f"        .positions_range_log2 = {range_log2}, .positions_center = {{ {', '.join(fixed_text(c) for c in center)} }},")
         lines.append(f"        .positions_extents = {{ {', '.join(fixed_text(e) for e in extents)} }},")
         if normals is not None:
             lines.append("        .normals = normals,")
+        if skin is not None:
+            lines.append("        .skin = &skin,")
+            lines.append("        .clips = clips, .clips_count = 1,")
         if uvs is not None:
             lines.append("        .texcoords0 = texcoords0,")
             lines.append(f"        .texcoords0_scale = {fixed_text(uv_scale)},")
@@ -993,12 +1744,12 @@ class Converter:
         """Flattens the file's meshes, every position times scale."""
         meshes = []
         seen = set()
-        top = identity()
-        top[0] = top[5] = top[10] = scale
+        self.top = identity()
+        self.top[0] = self.top[5] = self.top[10] = scale
         for root in root_indices(self.objects):
-            walk(self.objects, root, top, meshes, self.warn, seen)
-        dropped = {CAMERA: "cameras dropped", BACKGROUND: "backgrounds dropped",
-                   ANIMATION_TRACK: "animation dropped: the scene is as stored"}
+            walk(self.objects, root, [], meshes, self.warn, seen)
+        dropped = {CAMERA: "cameras dropped", BACKGROUND: "backgrounds dropped"}
+        nodes = (GROUP, WORLD, MESH, SKINNED_MESH, MORPHING_MESH)
         for o in self.objects[1:]:
             if o is None:
                 continue
@@ -1006,16 +1757,25 @@ class Converter:
                 self.warn(dropped[o["kind"]])
             elif o["kind"] == LIGHT and o["mode"] != LIGHT_AMBIENT:
                 self.warn("lights other than ambient dropped")
+            for track in node_tracks(o, self.objects):
+                if track["property"] in PROPERTY_NAMES:
+                    self.warn(f"animation of {PROPERTY_NAMES[track['property']]} dropped")
+                elif o["kind"] not in nodes:
+                    self.warn("animation of cameras, lights, textures and sprites dropped")
         ids = {}
         for mesh, _, _ in meshes:
             ids[mesh["user_id"]] = ids.get(mesh["user_id"], 0) + 1
-        for mesh, objects, world in meshes:
+        for mesh, objects, chain in meshes:
             index = next((i for i, o in enumerate(objects) if o is mesh), 0)
             uid = mesh["user_id"]
             mesh_name = f"id{uid}" if uid and ids[uid] == 1 else f"n{index}"
             if objects is not self.objects:
                 mesh_name = f"x{len(self.mesh_names)}_{mesh_name}"
-            self.convert_mesh(mesh, objects, world, mesh_name)
+            try:
+                self.convert_mesh(mesh, objects, chain, mesh_name)
+            except ReachError:
+                self.warn("animations a skin can't hold (beyond 16-bit positions, or bones scaled by 8 or more) dropped: the mesh as stored")
+                self.convert_mesh(mesh, objects, chain, mesh_name, animated=False)
         if not self.mesh_names:
             raise M3GError("no meshes to draw")
 
@@ -1033,7 +1793,8 @@ extern "C" {{
 #endif
 
 // The meshes of {os.path.basename(self.path)}, as tools/assets/m3g_to_header.py converts it: each
-// X(<mesh>), whose <mesh>_mesh() returns it.
+// X(<mesh>), whose <mesh>_mesh() returns it. An animated mesh has a skin and one clip, which
+// plays the scene from its start: play every mesh's clip at the same time to keep them in step.
 #define {upper}_MESHES(X) {meshes}
 
 {declarations}
@@ -1073,6 +1834,9 @@ def main():
             scale = float(args.pop(0))
         elif a == "--ambient":
             ambient = [float(v) for v in args.pop(0).split(",")]
+        elif a == "--tolerance":
+            global TOLERANCE
+            TOLERANCE = float(args.pop(0))
         elif a in ("-h", "--help"):
             sys.exit(__doc__)
         else:
