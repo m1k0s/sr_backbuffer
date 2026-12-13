@@ -6564,6 +6564,23 @@ static inline sr_fixed_t sr_3d_clip_lerp(sr_fixed_t a, sr_fixed_t b, uint32_t t)
     return (sr_fixed_t)(a + ((((int64_t)b - a) * t) >> 30));
 }
 
+// A vertex's attributes (vertex[SR_3D_VERTEX_Z + 1] on) from those assembled with
+// SR_3D_ONE_OVER_Z_UNIT, divided by its 1/z (vertex[SR_3D_VERTEX_Z]) as sr_3d_assemble_vertex
+// divides them: the same values to the bit, as sr_3d_shade and sr_3d_uv round alike. A flat
+// triangle's colour (the same at all its vertices) isn't divided.
+static SR_ALWAYS_INLINE void sr_3d_clip_divide_attributes(sr_fixed_t* vertex, const sr_fixed_t* attributes, const sr_3d_emit_t* emit)
+{
+    const uint32_t count = (uint32_t)(emit->vertex_size - SR_3D_VERTEX_Z - 1);
+    const uint32_t first_divided = emit->flat_values;
+    for (uint32_t k = 0; k < first_divided; ++k) { vertex[SR_3D_VERTEX_Z + 1 + k] = attributes[k]; }
+    for (uint32_t k = first_divided; k < count; ++k)
+    {
+        vertex[SR_3D_VERTEX_Z + 1 + k] = SR_3D_PERSPECTIVE_CORRECTION && emit->perspective ?
+            (sr_fixed_t)(((int64_t)attributes[k] * vertex[SR_3D_VERTEX_Z]) >> (SR_FIXED_SHIFT + SR_3D_ONE_OVER_Z_SHIFT)) :
+            attributes[k];
+    }
+}
+
 // Clips a triangle (its three vertices, in order) against the planes, one after the other
 // (Sutherland-Hodgman, as libximage's clip_bound_3d), then emits what is left as a fan of
 // triangles. planes has the bits (sr_3d_clip_outcode's) of the planes some vertex is outside
@@ -6643,16 +6660,7 @@ static SR_ALWAYS_INLINE void sr_3d_clip_triangle_with(const sr_3d_emit_t* emit, 
         }
         sr_fixed_t* vertex = made[i];
         sr_3d_camera_project_point(vertex, clip->camera, clip->scale_x, clip->scale_y, in[i].position, orthographic);
-        // A flat triangle's colour (the same at all its vertices, so at the new ones too)
-        // isn't divided by z.
-        const uint32_t first_divided = emit->flat_values;
-        for (uint32_t k = 0; k < first_divided; ++k) { vertex[SR_3D_VERTEX_Z + 1 + k] = in[i].attributes[k]; }
-        for (uint32_t k = first_divided; k < attributes; ++k)
-        {
-            vertex[SR_3D_VERTEX_Z + 1 + k] = SR_3D_PERSPECTIVE_CORRECTION && emit->perspective ?
-                (sr_fixed_t)(((int64_t)in[i].attributes[k] * vertex[SR_3D_VERTEX_Z]) >> (SR_FIXED_SHIFT + SR_3D_ONE_OVER_Z_SHIFT)) :
-                in[i].attributes[k];
-        }
+        sr_3d_clip_divide_attributes(vertex, in[i].attributes, emit);
         vertices[i] = vertex;
     }
     for (int32_t i = 1; i + 1 < count; ++i)
@@ -6737,14 +6745,10 @@ static SR_NOINLINE uint8_t sr_3d_clip_mesh_triangle(const sr_3d_clip_context_t* 
     sr_3d_clip_vertex_t triangle[3];
     for (int32_t k = 0; k < 3; ++k)
     {
-        if (outcode[k] == 0 && (assembled & (1u << k)) == 0)
-        {
-            sr_3d_assemble_vertex(slot[k], v[k], color, mesh, context->projected_positions, normals, lighting, material);
-            if (context->fog != NULL && flat == NULL) { sr_3d_fog_vertex(slot[k], T[k], &context->projected_positions[v[k] * SR_3D_POSITION_SIZE], context); }
-            assembled |= (uint8_t)(1u << k);
-        }
         sr_fixed_t raw[SR_3D_VERTEX_SIZE_MAX];
         sr_3d_assemble_attributes(raw, v[k], color, mesh, normals, lighting, material, SR_3D_ONE_OVER_Z_UNIT, mesh->skin != NULL);
+        // A fogged material never corrects perspective (its fog is NULL with a texture), so
+        // fogging before or after the division by z makes no difference.
         if (context->fog != NULL && flat == NULL) { sr_3d_fog_color(&raw[SR_3D_VERTEX_COLOR], T[k][2], SR_3D_ONE_OVER_Z_UNIT, context); }
         if (flat != NULL)
         {
@@ -6753,6 +6757,15 @@ static SR_NOINLINE uint8_t sr_3d_clip_mesh_triangle(const sr_3d_clip_context_t* 
                 raw[SR_3D_VERTEX_COLOR + c] = flat[c];
                 if (outcode[k] == 0) { slot[k][SR_3D_VERTEX_COLOR + c] = flat[c]; }
             }
+        }
+        // A vertex inside every plane goes into its slot from raw, rather than being assembled
+        // again by sr_3d_assemble_vertex, which would give the same values.
+        if (outcode[k] == 0 && (assembled & (1u << k)) == 0)
+        {
+            const sr_fixed_t* P = &context->projected_positions[v[k] * SR_3D_POSITION_SIZE];
+            for (int32_t c = 0; c <= SR_3D_VERTEX_Z; ++c) { slot[k][c] = P[c]; }
+            sr_3d_clip_divide_attributes(slot[k], &raw[SR_3D_VERTEX_Z + 1], emit);
+            assembled |= (uint8_t)(1u << k);
         }
         for (int32_t c = 0; c < 3; ++c) { triangle[k].position[c] = T[k][c]; }
         for (int32_t c = 0; c < emit->vertex_size - SR_3D_VERTEX_Z - 1; ++c) { triangle[k].attributes[c] = raw[SR_3D_VERTEX_Z + 1 + c]; }
