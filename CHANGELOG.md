@@ -10,6 +10,13 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- `tools/assets/m3g_to_header.py` converts M3G (JSR 184) files to mesh headers, a header a file,
+  which `tools/assets/make_pack.py` packs. The scene is flattened: each mesh it renders is baked
+  into the root's space, with its materials, textures, vertex colours, culling, shading and
+  depth state; what sr_3d can't draw (blending, fog, skins, animation, sprites) is approximated
+  or dropped and listed. External PNG and M3G references are followed. `make_pack.py` takes a
+  header of several meshes, which `<NAME>_MESHES(X)` lists.
+
 - Clearing to a staged frame, in `sr_3d.h`: `sr_3d_clear` takes an image and a z-buffer by name
   (`.image`, `.depth`, in `sr_3d_clear_args_t`) and starts the frame from them instead of the
   colour and far, so that a scene's still part is drawn once and only what moves each frame. The

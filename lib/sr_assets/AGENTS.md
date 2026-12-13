@@ -21,3 +21,6 @@ Arrays are read in place; the structs pointing to them are built at load, delibe
   meshes' pack is MeshExporter.cs's, which `--compare` checks). An app doesn't compile those
   headers' data, so a header changed without rerunning it changes nothing: rerun it and commit
   both outputs. A pack holding an OFL font ships the OFL beside it.
+- `tools/assets/m3g_to_header.py` turns M3G files into headers of several meshes
+  (`<NAME>_MESHES`) that share their textures and materials, which make_pack.py packs: the
+  writer shares a texture or material only between meshes pointing at the same struct.
