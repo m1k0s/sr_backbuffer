@@ -36,10 +36,10 @@ that 16-bit steps can't reach, or a bone scaled by 8 or more, leaves the mesh as
 
 Approximated or dropped, each said once a file: alpha blending (drawn opaque; a texture's alpha
 under the threshold becomes the chroma key), the decal, blend and add texture functions
-(modulate), further texture units, squad interpolation (slerp), non-uniform scales in
-animation (uniform), animation of anything but nodes' transforms and visibility (morph weights,
-materials, cameras, lights, textures), fog, cameras, lights other than ambient, backgrounds and
-sprites. A node scaled to nothing however it is animated is skipped.
+(modulate), further texture units, non-uniform scales in animation (uniform), animation of
+anything but nodes' transforms and visibility (morph weights, materials, cameras, lights,
+textures), fog, cameras, lights other than ambient, backgrounds and sprites. A node scaled to
+nothing however it is animated is skipped.
 
 --scale multiplies every position, for a scene too large for 16-bit positions (2^16 steps
 across each mesh). --ambient sets the ambient light in place of the file's ambient lights.
@@ -542,14 +542,42 @@ def quaternion_matrix(q):
             0.0, 0.0, 0.0, 1.0]
 
 
-def slerp(a, b, s):
+def quaternion_multiply(a, b):
+    ax, ay, az, aw = a
+    bx, by, bz, bw = b
+    return (aw * bx + ax * bw + ay * bz - az * by,
+            aw * by + ay * bw + az * bx - ax * bz,
+            aw * bz + az * bw + ax * by - ay * bx,
+            aw * bw - ax * bx - ay * by - az * bz)
+
+
+def quaternion_log_difference(a, b):
+    """log(inverse(a) b), the turn from a to b as a vector of half its angle about its axis, which
+    goes the long way round where a and b point apart, as slerp(..., short=False) does."""
+    d = quaternion_multiply((-a[0], -a[1], -a[2], a[3]), b)
+    length = math.sqrt(sum(c * c for c in d)) or 1.0
+    x, y, z, w = (c / length for c in d)
+    sine = math.sqrt(x * x + y * y + z * z)
+    factor = math.atan2(sine, w) / sine if sine > 1e-12 else 1.0
+    return (x * factor, y * factor, z * factor)
+
+
+def quaternion_exp(v):
+    angle = math.sqrt(sum(c * c for c in v))
+    factor = math.sin(angle) / angle if angle > 1e-12 else 1.0
+    return (v[0] * factor, v[1] * factor, v[2] * factor, math.cos(angle))
+
+
+def slerp(a, b, s, short=True):
+    """From a to b by a share s of the arc between them: the short way round, or with short False
+    the long way where they point apart (cosine below 0), as M3G's squad takes its quaternions."""
     dot = sum(a[k] * b[k] for k in range(4))
-    if dot < 0.0:
+    if short and dot < 0.0:
         b, dot = tuple(-c for c in b), -dot
-    if dot > 0.9995:
+    if abs(dot) > 0.9995:
         q = [a[k] + (b[k] - a[k]) * s for k in range(4)]
     else:
-        theta = math.acos(min(dot, 1.0))
+        theta = math.acos(dot)
         wa, wb = math.sin((1.0 - s) * theta) / math.sin(theta), math.sin(s * theta) / math.sin(theta)
         q = [a[k] * wa + b[k] * wb for k in range(4)]
     length = math.sqrt(sum(c * c for c in q)) or 1.0
@@ -591,8 +619,27 @@ def sequence_value(sequence, time):
     kind = sequence["interpolation"]
     if kind == INTERPOLATE_STEP:
         return v0
-    if kind in (INTERPOLATE_SLERP, INTERPOLATE_SQUAD) and len(v0) == 4:
+    if kind == INTERPOLATE_SLERP and len(v0) == 4:
         return slerp(v0, v1, s)
+    if kind == INTERPOLATE_SQUAD and len(v0) == 4:
+        # M3G's squad: the spline's tangents, scaled by the spans either side of their key frame,
+        # as quaternions a_i = q_i exp((F+ T_i - L+) / 2) and b_i = q_i exp((L- - F- T_i) / 2),
+        # L- and L+ the turns into and out of q_i, T_i their mean. A sequence that doesn't loop
+        # has no tangents at its ends. Quaternions are taken as stored, never negated, as M3G does.
+        def intermediate(i, outgoing):
+            (ta, va), (tb, vb), (tc, vc) = key(i - 1), key(i), key(i + 1)
+            into, out = quaternion_log_difference(va, vb), quaternion_log_difference(vb, vc)
+            before, after = tb - ta, tc - tb
+            factor = 0.0
+            if (loops or 0 < i < n - 1) and before + after > 0:
+                factor = (after if outgoing else before) / (before + after)
+            if outgoing:
+                v = [(factor * (into[c] + out[c]) - out[c]) / 2.0 for c in range(3)]
+            else:
+                v = [(into[c] - factor * (into[c] + out[c])) / 2.0 for c in range(3)]
+            return quaternion_multiply(vb, quaternion_exp(v))
+        a, b = intermediate(j, True), intermediate(j + 1, False)
+        return slerp(slerp(v0, v1, s, False), slerp(a, b, s, False), 2.0 * s * (1.0 - s), False)
     if kind in (INTERPOLATE_SPLINE, INTERPOLATE_SQUAD):
         # M3G's Catmull-Rom spline, each tangent scaled by the spans either side of its key frame;
         # a sequence that doesn't loop has none at its ends.
@@ -700,8 +747,6 @@ def timeline(tracks, warn):
     constant = set()
     for track in tracks:
         c, s = track["controller"], track["sequence"]
-        if s["interpolation"] == INTERPOLATE_SQUAD and len(s["keys"][0][1]) == 4:
-            warn("squad interpolation sampled as slerp")
         if not s["valid_first"] <= s["valid_last"] < len(s["keys"]):
             warn("keyframe sequences' valid ranges that wrap or overrun taken as every key frame")
         if all(value == s["keys"][0][1] for _, value in s["keys"]) and c["active_start"] == c["active_end"]:
