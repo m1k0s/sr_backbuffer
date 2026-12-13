@@ -4457,9 +4457,13 @@ void sr_clear(sr_backbuffer_t* backbuffer, sr_pixel_t color)
     int32_t x1 = backbuffer->scissor_x1;
     int32_t y1 = backbuffer->scissor_y1;
 
-    for (; y0 <= y1; ++y0)
+    // Find the first row once, then step a pitch per row.
+    const int32_t pitch = backbuffer->pitch;
+    const uint32_t width = (uint32_t)(x1 - x0) + 1;
+    uint8_t* buffer = sr_backbuffer_row(backbuffer, y0) + sizeof(sr_pixel_t) * x0;
+    for (; y0 <= y1; ++y0, buffer += pitch)
     {
-        sr_draw_line_horizontal_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x0, y0, x1, color);
+        sr_fill_span((sr_pixel_t*)buffer, width, color);
     }
 }
 
@@ -5316,9 +5320,13 @@ void sr_fill_rect(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x, int16_
     if (clip == SR_CLIP_REJECTED) { return; }
     if (clip != SR_CLIP_CHECKED_NONE) { sr_scissor_clip_rect(backbuffer, clip, &x0, &y0, &x1, &y1); }
 
-    for (; y0 <= y1; ++y0)
+    // Find the first row once, then step a pitch per row.
+    const int32_t pitch = backbuffer->pitch;
+    const uint32_t width = (uint32_t)(x1 - x0) + 1;
+    uint8_t* buffer = sr_backbuffer_row(backbuffer, y0) + sizeof(sr_pixel_t) * x0;
+    for (; y0 <= y1; ++y0, buffer += pitch)
     {
-        sr_draw_line_horizontal_noclip(backbuffer, SR_CLIP_CHECKED_ALL, x0, y0, x1, color);
+        sr_fill_span((sr_pixel_t*)buffer, width, color);
     }
 }
 
