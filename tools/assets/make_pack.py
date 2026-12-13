@@ -27,6 +27,16 @@ checks a pack, such as one MeshExporter.cs's Export Asset Pack wrote, against th
 the same meshes and fonts: each, found by its name, must hold what its header does, a mesh's
 submeshes' materials, their textures' pixels and its clips included, and a font's glyphs and
 image. It prints what differs.
+
+    tools/assets/make_pack.py --view PACK PNG [IDS]
+
+draws a pack on a sheet, as a board's pixel format shows it: each mesh lit in a cell, its bounding
+box filling it, tipped towards the camera and turned to show its -z side (a Unity export's front)
+and its right; each named texture scaled to a cell; each font's characters from space to '~'.
+Labels are names from IDS, the ids header make_pack.py or MeshExporter.cs wrote, or else ids.
+
+The programs build with the desktop builds' warnings as errors, so a header that an app would
+fail to compile fails here too.
 """
 
 import os
@@ -284,20 +294,292 @@ def compare_program(pack, headers):
     return source
 
 
-def build_and_run(source_text, headers):
+VIEW = r"""
+#include "noto_sans_regular_8pt_7b.h"
+#define CELL 160
+#define COLUMNS 5
+#define MARGIN 8
+static const sr_pixel_t background = sr_pack_pixel(40, 44, 52);
+static const sr_pixel_t panel = sr_pack_pixel(28, 31, 38);
+static const sr_pixel_t ink = sr_pack_pixel(200, 204, 212);
+static const sr_pixel_t faint = sr_pack_pixel(130, 136, 148);
+static const sr_font_t* label_font;
+static int32_t label;     // The height under a cell for its two lines of label.
+
+// An asset's name in the ids header, or its id.
+static const char* view_name(uint32_t hash, char* buffer, size_t size)
+{
+    for (uint32_t i = 0; i < sizeof(names) / sizeof(*names); ++i)
+    {
+        if (names[i].hash == hash) { return names[i].name; }
+    }
+    snprintf(buffer, size, "0x%08x", (unsigned)hash);
+    return buffer;
+}
+static void view_text(sr_backbuffer_t* sheet, const sr_font_t* font, const char* text, int32_t x, int32_t top, sr_pixel_t color)
+{
+    sr_draw_text(sheet, SR_CLIP_CHECKED_NONE, (uint32_t)strlen(text), text, (int16_t)x, (int16_t)(top + font->baseline), 0, 0, font, color);
+}
+// The named assets of a type: those in the ids header first, in its order, then the others.
+static uint32_t view_list(const sr_assets_t* assets, sr_assets_type_t type, uint32_t* hashes)
+{
+    uint32_t count = 0;
+    for (uint32_t i = 0; i < sizeof(names) / sizeof(*names); ++i)
+    {
+        if (names[i].hash != 0 && sr_assets_get(assets, type, names[i].hash) != NULL) { hashes[count++] = names[i].hash; }
+    }
+    const sr_assets_section_t* section = &assets->sections[type];
+    for (uint32_t i = 0; i < section->ids_count; ++i)
+    {
+        const uint32_t hash = section->ids[i].hash;
+        bool listed = false;
+        for (uint32_t j = 0; j < count; ++j) { listed = listed || hashes[j] == hash; }
+        if (!listed) { hashes[count++] = hash; }
+    }
+    return count;
+}
+// A mesh in a cell, its bounding box filling the view, tipped towards the camera and turned to show
+// its front and its right.
+static void view_mesh(sr_backbuffer_t* cell, sr_3d_z_buffer_t* z_buffer, const sr_3d_mesh_t* packed)
+{
+    sr_3d_mesh_t mesh = *packed;
+    if (mesh.positions_extents[0] == 0 && mesh.positions_extents[1] == 0 && mesh.positions_extents[2] == 0) { sr_3d_mesh_compute_extents(&mesh); }
+    // The box's half-diagonal, worked out relative to its largest half-size so that the squares
+    // stay under 3.
+    sr_fixed_t largest = mesh.positions_extents[0];
+    largest = mesh.positions_extents[1] > largest ? mesh.positions_extents[1] : largest;
+    largest = mesh.positions_extents[2] > largest ? mesh.positions_extents[2] : largest;
+    largest = largest > SR_FIXED_1 / 64 ? largest : SR_FIXED_1 / 64;
+    sr_fixed_t squares = 0;
+    for (uint32_t i = 0; i < 3; ++i)
+    {
+        const sr_fixed_t ratio = SR_FIXED_DIV(mesh.positions_extents[i], largest);
+        squares += SR_FIXED_MUL(ratio, ratio);
+    }
+    const sr_fixed_t radius = SR_FIXED_MUL(largest, SR_FIXED_MUL(squares, sr_maths_reciprocal_sqrt(squares)));
+    sr_3d_camera_t camera;
+    camera.half_width = SR_INT32_TO_FIXED(cell->width) / 2;
+    camera.half_height = SR_INT32_TO_FIXED(cell->height) / 2;
+    // 40 degrees fits a sphere of the radius at 2.92 times it.
+    const sr_fixed_t distance = radius * 3;
+    sr_3d_perspective_init(&camera.projection, SR_INT32_TO_FIXED(40), SR_FIXED_DIV(camera.half_width, camera.half_height), distance - radius - radius / 8, distance + radius + radius / 8);
+    sr_3d_transform_identity(&camera.transform);
+    sr_3d_transform_translate(&camera.transform, 0, 0, distance);
+    sr_3d_light_t light;
+    light.color.r = light.color.g = light.color.b = SR_FIXED_1;
+    const sr_fixed_t eye[3] = { SR_INT32_TO_FIXED(-2), SR_INT32_TO_FIXED(3), SR_INT32_TO_FIXED(4) };
+    const sr_fixed_t target[3] = { 0, 0, 0 };
+    const sr_fixed_t up[3] = { 0, SR_FIXED_1, 0 };
+    sr_3d_transform_look_at(&light.transform, eye, target, up);
+    sr_fixed_t tilt_sin, tilt_cos, turn_sin, turn_cos;
+    sr_maths_trig(SR_INT32_TO_FIXED(20), &tilt_sin, &tilt_cos);
+    sr_maths_trig(SR_INT32_TO_FIXED(215), &turn_sin, &turn_cos);
+    sr_3d_transform_t model;
+    sr_3d_transform_identity(&model);
+    sr_3d_transform_rotate_x(&model, tilt_sin, tilt_cos);
+    sr_3d_transform_rotate_y(&model, turn_sin, turn_cos);
+    sr_3d_transform_translate(&model, -mesh.positions_center[0], -mesh.positions_center[1], -mesh.positions_center[2]);
+    sr_3d_clear(cell, z_buffer, panel);
+    sr_3d_draw_mesh(cell, z_buffer, &camera, &light, &mesh, NULL, &model);
+}
+static uint32_t view_rows(uint32_t count) { return (count + COLUMNS - 1u) / COLUMNS; }
+// The printable characters a font has, from space to '~'.
+static uint32_t view_characters(const sr_font_t* font, char* text)
+{
+    uint32_t length = 0;
+    for (uint32_t c = 32; c <= 126; ++c)
+    {
+        if (c >= font->first && c <= font->last) { text[length++] = (char)c; }
+    }
+    text[length] = 0;
+    return length;
+}
+int main(int argc, char** argv)
+{
+    if (argc != 3) { return 1; }
+    FILE* in = fopen(argv[1], "rb");
+    if (in == NULL) { fprintf(stderr, "make_pack: no pack\n"); return 1; }
+    fseek(in, 0, SEEK_END);
+    const long size = ftell(in);
+    fseek(in, 0, SEEK_SET);
+    uint8_t* data = (uint8_t*)malloc((size_t)size);
+    if (data == NULL || fread(data, 1, (size_t)size, in) != (size_t)size) { return 1; }
+    fclose(in);
+    const sr_allocator_t allocator = { .allocate = allocate, .free = deallocate };
+    sr_assets_t* assets = sr_assets_load(data, (uint32_t)size, allocator);
+    if (assets == NULL) { fprintf(stderr, "make_pack: the pack doesn't load\n"); return 1; }
+    label_font = noto_sans_regular_8pt_7b();
+    label = label_font->y_advance * 2 + 2;
+
+    uint32_t* meshes = (uint32_t*)malloc(sizeof(uint32_t) * (assets->sections[SR_ASSETS_TYPE_MESH].ids_count + 1u));
+    uint32_t* textures = (uint32_t*)malloc(sizeof(uint32_t) * (assets->sections[SR_ASSETS_TYPE_TEXTURE].ids_count + 1u));
+    uint32_t* fonts = (uint32_t*)malloc(sizeof(uint32_t) * (assets->sections[SR_ASSETS_TYPE_FONT].ids_count + 1u));
+    const uint32_t meshes_count = view_list(assets, SR_ASSETS_TYPE_MESH, meshes);
+    const uint32_t textures_count = view_list(assets, SR_ASSETS_TYPE_TEXTURE, textures);
+    const uint32_t fonts_count = view_list(assets, SR_ASSETS_TYPE_FONT, fonts);
+
+    // A heading, the meshes' and textures' cells, then a row for each font, tall enough for its
+    // characters wrapped to the sheet's width.
+    const int32_t width = MARGIN + COLUMNS * (CELL + MARGIN);
+    const int32_t heading = MARGIN + label_font->y_advance * 2;
+    int32_t height = heading + (int32_t)(view_rows(meshes_count) + view_rows(textures_count)) * (CELL + label + MARGIN);
+    char characters[128];
+    for (uint32_t i = 0; i < fonts_count; ++i)
+    {
+        const sr_font_t* font = (const sr_font_t*)sr_assets_get(assets, SR_ASSETS_TYPE_FONT, fonts[i]);
+        int16_t w, h;
+        sr_font_text_size(font, view_characters(font, characters), characters, &w, &h);
+        const int32_t lines = w / (width - 2 * MARGIN) + 1;
+        height += label_font->y_advance + lines * font->y_advance + MARGIN * 2;
+    }
+    sr_pixel_t* pixels = (sr_pixel_t*)calloc((size_t)width * (size_t)height, sizeof(sr_pixel_t));
+    sr_backbuffer_t* sheet = sr_pixmap_create((uint16_t)width, (uint16_t)height, (uint8_t*)pixels, allocator, allocator);
+    sr_3d_z_buffer_t* z_buffer = sr_3d_z_buffer_create(CELL, CELL, allocator);
+    if (pixels == NULL || sheet == NULL || z_buffer == NULL) { return 1; }
+    sr_clear(sheet, background);
+
+    char line[256];
+    char hex[16];
+    const char* slash = strrchr(argv[1], '/');
+    snprintf(line, sizeof(line), "%s: %u bytes, %u meshes, %u textures, %u fonts", slash != NULL ? slash + 1 : argv[1], (unsigned)size,
+             (unsigned)meshes_count, (unsigned)textures_count, (unsigned)fonts_count);
+    view_text(sheet, label_font, line, MARGIN, MARGIN / 2, ink);
+
+    int32_t top = heading;
+    for (uint32_t i = 0; i < meshes_count; ++i)
+    {
+        const sr_3d_mesh_t* mesh = (const sr_3d_mesh_t*)sr_assets_get(assets, SR_ASSETS_TYPE_MESH, meshes[i]);
+        const int32_t x = MARGIN + (int32_t)(i % COLUMNS) * (CELL + MARGIN);
+        const int32_t y = top + (int32_t)(i / COLUMNS) * (CELL + label + MARGIN);
+        sr_backbuffer_t* cell = sr_pixmap_create(CELL, CELL, (uint8_t*)&pixels[y * width + x], allocator, allocator);
+        cell->pitch = (uint16_t)(width * (int32_t)sizeof(sr_pixel_t));
+        view_mesh(cell, z_buffer, mesh);
+        sr_backbuffer_destroy(cell);
+        uint32_t triangles = 0;
+        for (uint32_t s = 0; s < mesh->submeshes_count; ++s)
+        {
+            triangles += (uint32_t)mesh->submeshes[s].strips_count - 2u * mesh->submeshes[s].strip_lengths_count;
+        }
+        view_text(sheet, label_font, view_name(meshes[i], hex, sizeof(hex)), x, y + CELL + 1, ink);
+        char clips[16] = "";
+        if (mesh->clips_count != 0) { snprintf(clips, sizeof(clips), " %uc", (unsigned)mesh->clips_count); }
+        snprintf(line, sizeof(line), "%uv %ut%s%s", (unsigned)mesh->vertices_count, (unsigned)triangles, mesh->skin != NULL ? " skin" : "", clips);
+        view_text(sheet, label_font, line, x, y + CELL + 1 + label_font->y_advance, faint);
+    }
+    top += (int32_t)view_rows(meshes_count) * (CELL + label + MARGIN);
+
+    for (uint32_t i = 0; i < textures_count; ++i)
+    {
+        sr_backbuffer_t* texture = (sr_backbuffer_t*)sr_assets_get(assets, SR_ASSETS_TYPE_TEXTURE, textures[i]);
+        const int32_t x = MARGIN + (int32_t)(i % COLUMNS) * (CELL + MARGIN);
+        const int32_t y = top + (int32_t)(i / COLUMNS) * (CELL + label + MARGIN);
+        // Scaled to fit, keeping its shape.
+        int32_t w = CELL, h = CELL;
+        if (texture->width > texture->height) { h = CELL * texture->height / texture->width; } else { w = CELL * texture->width / texture->height; }
+        sr_fill_rect(sheet, SR_CLIP_CHECKED_NONE, (int16_t)x, (int16_t)y, CELL, CELL, panel);
+        sr_draw_image(sheet, SR_CLIP_CHECKED_NONE, (int16_t)(x + (CELL - w) / 2), (int16_t)(y + (CELL - h) / 2), (int16_t)(w > 0 ? w : 1), (int16_t)(h > 0 ? h : 1), texture, ink);
+        view_text(sheet, label_font, view_name(textures[i], hex, sizeof(hex)), x, y + CELL + 1, ink);
+        snprintf(line, sizeof(line), "%u x %u%s", (unsigned)texture->width, (unsigned)texture->height, (texture->type & sr_backbuffer_type_keyed) != 0 ? ", keyed" : "");
+        view_text(sheet, label_font, line, x, y + CELL + 1 + label_font->y_advance, faint);
+    }
+    top += (int32_t)view_rows(textures_count) * (CELL + label + MARGIN);
+
+    for (uint32_t i = 0; i < fonts_count; ++i)
+    {
+        const sr_font_t* font = (const sr_font_t*)sr_assets_get(assets, SR_ASSETS_TYPE_FONT, fonts[i]);
+        snprintf(line, sizeof(line), "%s: %u to %u, %u apart", view_name(fonts[i], hex, sizeof(hex)), (unsigned)font->first, (unsigned)font->last, (unsigned)font->y_advance);
+        view_text(sheet, label_font, line, MARGIN, top, faint);
+        top += label_font->y_advance + MARGIN / 2;
+        // Its characters, as many to a line as fit.
+        const uint32_t length = view_characters(font, characters);
+        uint32_t first = 0;
+        while (first < length)
+        {
+            uint32_t count = 1;
+            int16_t w, h;
+            while (first + count < length)
+            {
+                sr_font_text_size(font, count + 1u, characters + first, &w, &h);
+                if (w > width - 2 * MARGIN) { break; }
+                ++count;
+            }
+            sr_draw_text(sheet, SR_CLIP_CHECKED_NONE, count, characters + first, MARGIN, (int16_t)(top + font->baseline), 0, 0, font, ink);
+            top += font->y_advance;
+            first += count;
+        }
+        top += MARGIN + MARGIN / 2;
+    }
+
+    FILE* out = fopen(argv[2], "wb");
+    if (out == NULL) { return 1; }
+    fprintf(out, "P6\n%d %d\n255\n", (int)width, (int)height);
+    for (int32_t p = 0; p < width * height; ++p)
+    {
+        uint8_t rgb[3];
+        sr_unpack_pixel(pixels[p], &rgb[0], &rgb[1], &rgb[2]);
+        fwrite(rgb, 1, 3, out);
+    }
+    fclose(out);
+    sr_3d_z_buffer_destroy(z_buffer);
+    sr_backbuffer_destroy(sheet);
+    sr_assets_unload(assets);
+    printf("%u meshes, %u textures, %u fonts\n", (unsigned)meshes_count, (unsigned)textures_count, (unsigned)fonts_count);
+    return 0;
+}
+#define NOTO_SANS_REGULAR_8PT_7B_IMPLEMENTATION
+#include "noto_sans_regular_8pt_7b.h"
+"""
+
+
+def view(pack, png, ids):
+    """Draws a pack's meshes, named textures and fonts on a sheet, written as a PNG. Names come from
+    an ids header that make_pack.py or MeshExporter.cs wrote, if given; otherwise ids stand for them."""
+    names = []
+    if ids is not None:
+        with open(ids) as f:
+            for define, value in re.findall(r"#define\s+(\w+)\s+0x([0-9a-fA-F]{8})u", f.read()):
+                names.append((int(value, 16), define))
+        # Without the prefix and the kind they all share, which is up to the first _MESH_ and so on.
+        kinds = re.compile(r"^.*?_(MESH|TEXTURE|FONT|MATERIAL|CLIP|SHEET|SPRITE)_")
+        names = [(value, kinds.sub("", define).lower()) for value, define in names]
+    table = ", ".join(f'{{ 0x{value:08x}u, "{name}" }}' for value, name in names) or '{ 0, "" }'
+    source = "\n".join(prelude([])) + "\ntypedef struct { uint32_t hash; const char* name; } view_name_t;\n"
+    source += f"static const view_name_t names[] = {{ {table} }};\n" + VIEW
+    sys.path.insert(0, os.path.join(REPO, "tools/check"))
+    from compare import read_ppm, write_png
+    with tempfile.TemporaryDirectory() as folder:
+        ppm = os.path.join(folder, "view.ppm")
+        result = build_and_run(source, [], [os.path.abspath(pack), ppm])
+        if result == 0:
+            write_png(png, *read_ppm(ppm))
+        return result
+
+
+def warnings():
+    """The desktop builds' warnings (platforms/desktop/build_flags.txt), as errors: the headers are
+    generated, and an app compiles them with these."""
+    with open(os.path.join(REPO, "platforms/desktop/build_flags.txt")) as f:
+        flags = [line.strip() for line in f if line.startswith("-W")]
+    return ["-Wall", "-Wextra", "-Werror", *flags]
+
+
+def build_and_run(source_text, headers, arguments=()):
     with tempfile.TemporaryDirectory() as folder:
         source = os.path.join(folder, "make_pack.c")
         with open(source, "w") as f:
             f.write(source_text)
-        includes = [f"-I{os.path.join(REPO, path)}" for path in ("lib/backbuffer", "lib/sr_3d", "lib/sr_assets")]
+        includes = [f"-I{os.path.join(REPO, path)}" for path in ("lib/backbuffer", "lib/sr_3d", "lib/sr_assets", "apps/content/fonts")]
         includes += sorted({f"-I{os.path.dirname(os.path.abspath(h))}" for h in headers})
         binary = os.path.join(folder, "make_pack")
         compiler = os.environ.get("CC", "cc")
-        subprocess.run([compiler, "-std=gnu99", "-O1", "-DSR_PIXEL_RGB565_SWAPPED", "-w", *includes, "-o", binary, source, "-lm"], check=True)
-        return subprocess.run([binary]).returncode
+        if subprocess.run([compiler, "-std=gnu99", "-O1", "-DSR_PIXEL_RGB565_SWAPPED", *warnings(), *includes, "-o", binary, source]).returncode != 0:
+            sys.exit("make_pack: the headers don't compile cleanly")
+        return subprocess.run([binary, *arguments]).returncode
 
 
 def main():
+    if len(sys.argv) in (4, 5) and sys.argv[1] == "--view":
+        sys.exit(view(sys.argv[2], sys.argv[3], sys.argv[4] if len(sys.argv) == 5 else None))
     if len(sys.argv) >= 4 and sys.argv[1] == "--compare":
         sys.exit(build_and_run(compare_program(os.path.abspath(sys.argv[2]), sys.argv[3:]), sys.argv[3:]))
     if len(sys.argv) < 5:
