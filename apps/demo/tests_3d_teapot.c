@@ -4,7 +4,7 @@
 
 /*
  * test_3d_teapot: the Utah teapot (utah_teapot.c), lit per vertex with a depth buffer, over a
- * vertical gradient, rocking and turning with time, as a benchmark of one big lit mesh; turned
+ * vertical gradient filling the scissor, rocking and turning with time, as a benchmark of one big lit mesh; turned
  * on top of that by a rotation of the caller's, to turn it by hand.
  *
  * It is laid out for a 480x320 viewport, with a 60 degree horizontal field of view. half draws
@@ -225,21 +225,13 @@ void test_3d_teapot_draw(sr_backbuffer_t* backbuffer, sr_run_parallel_t run)
     teapot_save_scissor(backbuffer);
     teapot_scissor(backbuffer);
 
-    // The background: a vertical gradient down the viewport, from (12, 28, 54) at its top to
-    // (36, 84, 126) at its bottom, dithered (see SR_DITHER); with TEST_3D_TEAPOT_FILL, down the
-    // caller's scissor instead, the same colours at its top and bottom.
+    // The background: a vertical gradient down the caller's scissor, filling the screen, from
+    // (12, 28, 54) at its top to (36, 84, 126) at its bottom, dithered (see SR_DITHER).
     const sr_pixel_argb_t top = 0xff0c1c36;
     const sr_pixel_argb_t bottom = 0xff24547e;
-    if (TEST_3D_TEAPOT_FILL)
-    {
-        teapot_restore_scissor(backbuffer);
-        sr_fill_rect_multi_color(backbuffer, SR_CLIP_CHECKED_NONE, backbuffer->scissor_x0, backbuffer->scissor_y0, (int16_t)(backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1), (int16_t)(backbuffer->scissor_y1 - backbuffer->scissor_y0 + 1), top, top, bottom, bottom);
-        teapot_scissor(backbuffer);
-    }
-    else
-    {
-        sr_fill_rect_multi_color(backbuffer, SR_CLIP_CHECKED_NONE, teapot_viewport[0], teapot_viewport[1], teapot_viewport[2], teapot_viewport[3], top, top, bottom, bottom);
-    }
+    teapot_restore_scissor(backbuffer);
+    sr_fill_rect_multi_color(backbuffer, SR_CLIP_CHECKED_NONE, backbuffer->scissor_x0, backbuffer->scissor_y0, (int16_t)(backbuffer->scissor_x1 - backbuffer->scissor_x0 + 1), (int16_t)(backbuffer->scissor_y1 - backbuffer->scissor_y0 + 1), top, top, bottom, bottom);
+    teapot_scissor(backbuffer);
 
     sr_3d_draw_triangle_list(teapot_triangles, backbuffer, .run = run);
     teapot_restore_scissor(backbuffer);

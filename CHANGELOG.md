@@ -351,6 +351,9 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- The test app's `test_3d_teapot` draws its gradient over the whole scissor, filling the
+  screen, not just its 480x320 viewport, which left the rest of the frame undrawn.
+  `TEST_3D_TEAPOT_FILL` is gone. Its frames and perf timings change; the teapot does not.
 - `font8x8_basic`'s row colours are exact in 565, so that it draws the same from an asset pack:
   XRGB8888 builds draw it a shade different; 565 builds are unchanged.
 - `MeshExporter.cs` stores textures top row first, as every image in the library is, and turns

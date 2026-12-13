@@ -29,9 +29,9 @@ frame 3d_skinning a07fb0dcfa7e2c3b
 frame motion f480108d9edc5af7
 frame nuklear_strokes 17c7be300de34885
 frame nuklear_scissor 9004bcd378dac7a5
-frame 3d_teapot_threads 19c1b41baf1b4761
+frame 3d_teapot_threads 717278dc729b1dba
 frame 3d_scene_threads 4dc5c3a4f6442169
-frame 3d_teapot_turned 9df566e7dff9822d
+frame 3d_teapot_turned db531299ba6676b2
 frame 3d_scene 4dc5c3a4f6442169
 frame 3d_scene_picking b27cf3d9b92de019
 frame 3d_orthographic_picking 6c48f38750bf1914
@@ -80,9 +80,9 @@ scissors 3d_skinning 4685bd7c1eabb8ce
 scissors motion 1a28351240891787
 scissors nuklear_strokes 093a66ae0416af65
 scissors nuklear_scissor 96b1c96e893de075
-scissors 3d_teapot_threads 4b7360faeec5001e
+scissors 3d_teapot_threads 65f16e892b8bbc12
 scissors 3d_scene_threads 1c6c73c5d86f269d
-scissors 3d_teapot_turned d45f788369754faf
+scissors 3d_teapot_turned 005ae4f08321ac1d
 scissors 3d_scene 1c6c73c5d86f269d
 scissors 3d_scene_picking d74fced6207d39d9
 scissors 3d_orthographic_picking 32f8c79eab2d747c
@@ -131,7 +131,7 @@ banded32 3d_skinning eb8f674627d35afd
 banded32 motion d7ca83e00d990f35
 banded32 nuklear_strokes c414b5906b9866f5
 banded32 nuklear_scissor be9d3269f081f685
-banded32 3d_teapot_threads 27270c7793d42d46
+banded32 3d_teapot_threads a27c1b3b0567d34f
 banded32 3d_scene_threads 9d86a2c02cde1fcc
 banded32 3d_orthographic_picking aa7bef26d8c016da
 banded32 3d_scene_dense 33fbf5e288ceb887
@@ -172,7 +172,7 @@ banded7 3d_skinning e62541298e41f60e
 banded7 motion 4d03b6ed0cb366b7
 banded7 nuklear_strokes 64f7d59fd5a3fac5
 banded7 nuklear_scissor cea66bd5ec452f05
-banded7 3d_teapot_threads f0ffbed98d28cb3b
+banded7 3d_teapot_threads cf9655e646d97e65
 banded7 3d_scene_threads c93070ee443e75f9
 banded7 3d_orthographic_picking 2b98edec96d794ac
 banded7 3d_scene_dense 9245a340dcc9bdbe
@@ -213,9 +213,9 @@ resized 3d_skinning 1bd33356ede528f2
 resized motion 42e1d71193b88273
 resized nuklear_strokes 5de179c2a548e945
 resized nuklear_scissor 418cfe9f753d9d2d
-resized 3d_teapot_threads 0ff7833db2d5547d
+resized 3d_teapot_threads 2b008ad9698954be
 resized 3d_scene_threads 03ae883f21471ac6
-resized 3d_teapot_turned 40640f390c631a6a
+resized 3d_teapot_turned 3ad68ff838f5349e
 resized 3d_scene 03ae883f21471ac6
 resized 3d_scene_picking 5e03430a2b880846
 resized 3d_orthographic_picking b469d1929fcc7112
@@ -264,7 +264,7 @@ resized_banded32 3d_skinning 1752e666ecd48723
 resized_banded32 motion 7ba77b1d120bd81c
 resized_banded32 nuklear_strokes 6414ca7e52085d05
 resized_banded32 nuklear_scissor 6c333543fcdfdd35
-resized_banded32 3d_teapot_threads c32534245a0e8559
+resized_banded32 3d_teapot_threads 63734fb3ce93bfc8
 resized_banded32 3d_scene_threads d2b6bed9789824a8
 resized_banded32 3d_orthographic_picking eaa24358b0d5f4d7
 resized_banded32 3d_scene_dense 2aaaf1cb628aa3d7
