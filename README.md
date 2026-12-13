@@ -234,7 +234,7 @@ and the tests. GitHub runs the Linux build and tests on every push
 
 For now, pull requests come from collaborators, and anyone can open an issue.
 [CONTRIBUTING.md](CONTRIBUTING.md) says how to report a problem, how to suggest a change and
-what a change has to pass.
+what a change has to pass, and [AI_POLICY.md](AI_POLICY.md) how AI tools may be used.
 
 ## Versions
 
