@@ -338,6 +338,20 @@ extern "C" {
 #endif
 
 /**
+ *  @def SR_UNLIKELY
+ *  A condition the compiler lays out code as if it were seldom true: GCC's and clang's
+ *  __builtin_expect. Elsewhere the condition as it is. Define it to spell it for another
+ *  compiler.
+ */
+#ifndef SR_UNLIKELY
+#if defined(__GNUC__) || defined(__clang__)
+#define SR_UNLIKELY(condition) __builtin_expect(!!(condition), 0)
+#else
+#define SR_UNLIKELY(condition) (condition)
+#endif
+#endif
+
+/**
  *  @def SR_MAY_ALIAS
  *  Lets a type's stores reach memory of any other type, as a char's do: may_alias. MSVC, which
  *  doesn't assume that types don't alias, needs nothing. Define it to spell it for another

@@ -47,7 +47,8 @@ extern "C" {
  *    (sr_3d_placement_t) a position, rotation and scale to make a transform from.
  *  - **Sprites** (sr_3d_sprite_t): billboards that face the camera, a frame of a sprite sheet each,
  *    at a size in world units or at their image's own size, depth-tested with the meshes and
- *    cut out by a keyed image's key (sr_3d_draw_sprites(), sr_3d_prepare_sprites()).
+ *    cut out by a keyed image's key (sr_3d_draw_sprites(), sr_3d_prepare_sprites()). A mesh's
+ *    keyed diffuse map cuts out its key too (sr_3d_material_t).
  *  - **Fog** (sr_3d_fog_t): what is drawn fades into a colour with its distance along the view,
  *    given to a mesh's or sprites' draw call (sr_3d_draw_mesh_args_t::fog).
  *  - **Depth:** a z-buffer (sr_3d_z_buffer_t) of 1/z, or under an orthographic projection of
@@ -464,6 +465,15 @@ struct sr_3d_z_buffer_t
  *  material with specular costs more per pixel than one without. The specular colour times the
  *  light's is capped at 4. A SR_3D_TEXTURE_REPLACE material isn't lit.
  *
+ *  A keyed diffuse map (sr_backbuffer_type_keyed) cuts out its key: a pixel whose texel is the
+ *  key is not drawn, so it writes neither colour nor depth and what is behind it shows. It is
+ *  cut out however the texel would be lit or blended, specular highlight included. Leaves,
+ *  fences and railings are drawn so. The key is tested on the texel as stored, before any
+ *  lighting; an opaque map costs nothing for it. Drawing depth alone (SR_3D_COLOR_WRITE_OFF)
+ *  reads no texture, so there the key is written as depth like any other texel. A banded
+ *  display sees a change to the map's key or to its keyed type only with its version: add 1
+ *  to sr_backbuffer_t::version after changing either.
+ *
  *  A decal drawn on the surface it lies on has the same depths, so the two fight over its pixels.
  *  Its material's depth offset pulls it in front, however far away and however slanted it is:
  *  @code
@@ -478,7 +488,7 @@ typedef struct
     sr_3d_color_t specular;             ///< The specular colour, or { 0, 0, 0 } for none, which costs nothing. Times the light's colour, each channel under 128 (capped at 4 for a textured material).
     sr_fixed_t shininess;               ///< The specular exponent, rounded to a whole number from 0 to 128 (M3G's range): the larger, the smaller and sharper the highlight.
     sr_fixed_t alpha;                   ///< Opacity: reserved, not used yet.
-    const sr_backbuffer_t* diffuse_map; ///< The diffuse texture, a pixmap, or NULL for none. Sampled from the nearest texel, clamped or repeated (texture_wrap).
+    const sr_backbuffer_t* diffuse_map; ///< The diffuse texture, a pixmap, or NULL for none. Sampled from the nearest texel, clamped or repeated (texture_wrap). A keyed pixmap's key is cut out (see above).
     uint8_t compositing;                ///< SR_3D_DEPTH_TEST_OFF, SR_3D_DEPTH_WRITE_OFF and SR_3D_COLOR_WRITE_OFF flags, or 0 to test and write depth and write colour (M3G's defaults). Drawn without a z-buffer, both depth flags are on.
     uint8_t texture_blend;              ///< How the texture combines with the lit colour: SR_3D_TEXTURE_MODULATE (0) or SR_3D_TEXTURE_REPLACE.
     uint8_t texture_wrap;               ///< SR_3D_TEXTURE_REPEAT_U and SR_3D_TEXTURE_REPEAT_V flags, or 0 to clamp both ways (M3G repeats by default).
@@ -1736,6 +1746,9 @@ void sr_3d_camera_ray(sr_3d_ray_t* ray, const sr_3d_camera_t* camera, sr_fixed_t
  *  - A triangle is met where it is drawn: on the sides its submesh's material's culling draws,
  *    under a mirrored model transform as well. Submeshes without a material and degenerate
  *    triangles are never met. An animated mesh is met as it is posed.
+ *  - Textures aren't read: a texel a keyed diffuse map cuts out is met like any other. To pick
+ *    through it, look the texel up at sr_3d_hit_texcoords() and, if it is the key, pick again
+ *    with the ray's near just past the hit's t and the hit's t reset.
  *  - A ray that meets an edge two triangles share meets one of them at least: it never slips
  *    between them. Where meshes meet, a ray close to their edge can meet the one drawing didn't
  *    draw there, by under a pixel.
@@ -2149,6 +2162,7 @@ typedef struct
     int32_t height;
     uint32_t wrap_x;                // For a repeated axis, its size in texels (a power of two) with SR_FIXED_SHIFT fraction bits, less 1: a mask that takes texels into the first tile. 0 for a clamped axis.
     uint32_t wrap_y;
+    sr_pixel_t key;                 // The map's key, read only by the keyed scanline functions.
 } sr_3d_texture_t;
 
 static SR_ALWAYS_INLINE sr_3d_texture_t sr_3d_texture_of(const sr_3d_material_t* material)
@@ -2164,7 +2178,8 @@ static SR_ALWAYS_INLINE sr_3d_texture_t sr_3d_texture_of(const sr_3d_material_t*
         .width = diffuse_map->width,
         .height = diffuse_map->height,
         .wrap_x = repeat_x ? ((uint32_t)diffuse_map->width << SR_FIXED_SHIFT) - 1 : 0,
-        .wrap_y = repeat_y ? ((uint32_t)diffuse_map->height << SR_FIXED_SHIFT) - 1 : 0
+        .wrap_y = repeat_y ? ((uint32_t)diffuse_map->height << SR_FIXED_SHIFT) - 1 : 0,
+        .key = diffuse_map->key
     };
     return map;
 }
@@ -2395,7 +2410,7 @@ static SR_ALWAYS_INLINE void sr_3d_pack_flat(sr_pixel_t* pixels, const sr_fixed_
 // perspective run's, whose ends are held already (sr_3d_hold_corrected). The texture
 // coordinate and its step are in texels (times the map's width and height), an affine
 // triangle's from its vertices (sr_3d_uv) and a run's from its correction.
-static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* color_buffer, sr_3d_depth_t* z_buffer, int32_t count, int32_t skip, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, const sr_fixed_t* dither, const sr_pixel_t* flat_pixels, const sr_3d_material_t* material, const int32_t* specular_color, bool textured, bool replace, bool flat, bool specular, bool test, bool write, bool shade, bool run)
+static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* color_buffer, sr_3d_depth_t* z_buffer, int32_t count, int32_t skip, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, const sr_fixed_t* dither, const sr_pixel_t* flat_pixels, const sr_3d_material_t* material, const int32_t* specular_color, bool textured, bool replace, bool flat, bool specular, bool test, bool write, bool shade, bool run, bool keyed)
 {
     assert(count > 0);
     assert(skip >= 0);
@@ -2443,6 +2458,29 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
     #define SR_3D_DITHER_G(i) (SR_3D_DITHER_RB(i) >> SR_DITHER_GREEN_SHIFT)
     #define SR_3D_DITHER_RB_MODULATED(i) (SR_3D_DITHER_RB(i) * 256)
     #define SR_3D_DITHER_G_MODULATED(i) (SR_3D_DITHER_G(i) * 256)
+    // A textured pixel: its texel sample drawn by draw, a macro of the texel, where it passes
+    // the depth test. Keyed (keyed), a texel that is the key leaves the colour and the depth as
+    // they were: it is read and tested first, so that the depth test and write stay one, as
+    // opaque, and a key is taken as seldom met, which gave the affine loop a zero-overhead loop
+    // on the ESP32. The keyed branch is marked never taken so that the opaque one keeps the code
+    // it has without it: tested plainly, it moved the opaque functions' loops (see SR_NEVER_TAKEN).
+    #define SR_3D_TEXEL_PIXEL(sample, draw) \
+        if (SR_NEVER_TAKEN(keyed)) \
+        { \
+            const sr_pixel_t texel = sample; \
+            if (!SR_UNLIKELY(texel == map.key) && sr_3d_depth_pass(z_buffer, one_over_z, test, write)) \
+            { \
+                draw(texel); \
+            } \
+        } \
+        else if (sr_3d_depth_pass(z_buffer, one_over_z, test, write)) \
+        { \
+            draw(sample); \
+        }
+    #define SR_3D_DRAW_TEXEL(texel) *color_buffer = (texel)
+    #define SR_3D_DRAW_SPECULAR(texel) sr_3d_store_pixel(color_buffer, sr_3d_modulate_pixel(r, g, b, (texel), s * specular_r + SR_3D_DITHER_RB_MODULATED(i), s * specular_g + SR_3D_DITHER_G_MODULATED(i), s * specular_b + SR_3D_DITHER_RB_MODULATED(i), true))
+    #define SR_3D_DRAW_MODULATED(texel) sr_3d_store_pixel(color_buffer, sr_3d_modulate_pixel(r, g, b, (texel), SR_3D_DITHER_RB_MODULATED(i), SR_3D_DITHER_G_MODULATED(i), SR_3D_DITHER_RB_MODULATED(i), false))
+    #define SR_3D_DRAW_MODULATED_CLAMPED(texel) sr_3d_store_pixel(color_buffer, sr_3d_modulate_pixel(r, g, b, (texel), SR_3D_DITHER_RB_MODULATED(i), SR_3D_DITHER_G_MODULATED(i), SR_3D_DITHER_RB_MODULATED(i), true))
 
     // A plain counted loop rather than an unrolled one: the Xtensa runs it with no loop
     // overhead, and with one copy of the pixel code the compiler still inlines the
@@ -2488,10 +2526,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
         {
             for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
             {
-                if (sr_3d_depth_pass(z_buffer, one_over_z, test, write))
-                {
-                    *color_buffer = sr_3d_texel_at(&map, x, y);
-                }
+                SR_3D_TEXEL_PIXEL(sr_3d_texel_at(&map, x, y), SR_3D_DRAW_TEXEL)
                 one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step);
                 x += x_step;
                 y += y_step;
@@ -2503,10 +2538,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
             // repeats: a mask instead of clamping.
             for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
             {
-                if (sr_3d_depth_pass(z_buffer, one_over_z, test, write))
-                {
-                    *color_buffer = sr_3d_texel_at(&map, x & map.wrap_x, y);
-                }
+                SR_3D_TEXEL_PIXEL(sr_3d_texel_at(&map, x & map.wrap_x, y), SR_3D_DRAW_TEXEL)
                 one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step);
                 x += x_step;
                 y += y_step;
@@ -2516,10 +2548,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
         {
             for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
             {
-                if (sr_3d_depth_pass(z_buffer, one_over_z, test, write))
-                {
-                    *color_buffer = sr_3d_sample_texels(&map, (sr_fixed_t)x, (sr_fixed_t)y);
-                }
+                SR_3D_TEXEL_PIXEL(sr_3d_sample_texels(&map, (sr_fixed_t)x, (sr_fixed_t)y), SR_3D_DRAW_TEXEL)
                 one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step);
                 x += x_step;
                 y += y_step;
@@ -2569,10 +2598,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
         {
             for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
             {
-                if (sr_3d_depth_pass(z_buffer, one_over_z, test, write))
-                {
-                    sr_3d_store_pixel(color_buffer, sr_3d_modulate_pixel(r, g, b, sr_3d_texel_at(&map, x, y), s * specular_r + SR_3D_DITHER_RB_MODULATED(i), s * specular_g + SR_3D_DITHER_G_MODULATED(i), s * specular_b + SR_3D_DITHER_RB_MODULATED(i), true));
-                }
+                SR_3D_TEXEL_PIXEL(sr_3d_texel_at(&map, x, y), SR_3D_DRAW_SPECULAR)
                 SR_3D_STEP();
             }
         }
@@ -2580,10 +2606,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
         {
             for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
             {
-                if (sr_3d_depth_pass(z_buffer, one_over_z, test, write))
-                {
-                    sr_3d_store_pixel(color_buffer, sr_3d_modulate_pixel(r, g, b, sr_3d_sample_texels(&map, (sr_fixed_t)x, (sr_fixed_t)y), s * specular_r + SR_3D_DITHER_RB_MODULATED(i), s * specular_g + SR_3D_DITHER_G_MODULATED(i), s * specular_b + SR_3D_DITHER_RB_MODULATED(i), true));
-                }
+                SR_3D_TEXEL_PIXEL(sr_3d_sample_texels(&map, (sr_fixed_t)x, (sr_fixed_t)y), SR_3D_DRAW_SPECULAR)
                 SR_3D_STEP();
             }
         }
@@ -2627,10 +2650,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
         {
             for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
             {
-                if (sr_3d_depth_pass(z_buffer, one_over_z, test, write))
-                {
-                    sr_3d_store_pixel(color_buffer, sr_3d_modulate_pixel(r, g, b, sr_3d_texel_at(&map, x, y), SR_3D_DITHER_RB_MODULATED(i), SR_3D_DITHER_G_MODULATED(i), SR_3D_DITHER_RB_MODULATED(i), false));
-                }
+                SR_3D_TEXEL_PIXEL(sr_3d_texel_at(&map, x, y), SR_3D_DRAW_MODULATED)
                 SR_3D_STEP();
             }
         }
@@ -2639,10 +2659,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
             SR_3D_HOLD_COLOR(SR_3D_LIT_MAX)
             for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
             {
-                if (sr_3d_depth_pass(z_buffer, one_over_z, test, write))
-                {
-                    sr_3d_store_pixel(color_buffer, sr_3d_modulate_pixel(r, g, b, sr_3d_sample_texels(&map, (sr_fixed_t)x, (sr_fixed_t)y), SR_3D_DITHER_RB_MODULATED(i), SR_3D_DITHER_G_MODULATED(i), SR_3D_DITHER_RB_MODULATED(i), true));
-                }
+                SR_3D_TEXEL_PIXEL(sr_3d_sample_texels(&map, (sr_fixed_t)x, (sr_fixed_t)y), SR_3D_DRAW_MODULATED_CLAMPED)
                 SR_3D_STEP();
             }
         }
@@ -2767,6 +2784,11 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
     #undef SR_3D_DITHER_G
     #undef SR_3D_DITHER_RB_MODULATED
     #undef SR_3D_DITHER_G_MODULATED
+    #undef SR_3D_TEXEL_PIXEL
+    #undef SR_3D_DRAW_TEXEL
+    #undef SR_3D_DRAW_SPECULAR
+    #undef SR_3D_DRAW_MODULATED
+    #undef SR_3D_DRAW_MODULATED_CLAMPED
 }
 
 #if (SR_3D_PERSPECTIVE_STEP & (SR_3D_PERSPECTIVE_STEP - 1)) != 0 || SR_3D_PERSPECTIVE_STEP < 1
@@ -2845,12 +2867,12 @@ static SR_ALWAYS_INLINE void sr_3d_hold_corrected(sr_fixed_t* corrected, bool li
 // With SR_DITHERING, dither_row is the scanline's row of sr_dither_offsets, and x the first
 // pixel's column; flat_row is NULL, or for a flat untextured span its row of
 // sr_3d_flat_triangle_t::pixels.
-static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels(sr_pixel_t* color_buffer, sr_3d_depth_t* z_buffer, int32_t x, int32_t count, int32_t skip, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, const sr_fixed_t* dither_row, const sr_pixel_t* flat_row, const sr_3d_material_t* material, const int32_t* specular_color, bool textured, bool replace, bool flat, bool specular, bool perspective, bool test, bool write, bool shade)
+static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels(sr_pixel_t* color_buffer, sr_3d_depth_t* z_buffer, int32_t x, int32_t count, int32_t skip, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, const sr_fixed_t* dither_row, const sr_pixel_t* flat_row, const sr_3d_material_t* material, const int32_t* specular_color, bool textured, bool replace, bool flat, bool specular, bool perspective, bool test, bool write, bool shade, bool keyed)
 {
     #define SR_3D_DITHER_FROM(column) (SR_DITHERING ? dither_row + ((column) & 3) : NULL)
     if (!perspective || !shade || (flat && !textured))
     {
-        sr_3d_interpolate_pixels_affine(color_buffer, z_buffer, count, skip, n, a, a_step, SR_3D_DITHER_FROM(x), flat_row != NULL ? flat_row + (x & 3) : NULL, material, specular_color, textured, replace, flat, specular, test, write, shade, false);
+        sr_3d_interpolate_pixels_affine(color_buffer, z_buffer, count, skip, n, a, a_step, SR_3D_DITHER_FROM(x), flat_row != NULL ? flat_row + (x & 3) : NULL, material, specular_color, textured, replace, flat, specular, test, write, shade, false, keyed);
         return;
     }
 
@@ -2900,7 +2922,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels(sr_pixel_t* color_bu
             // where texels are wide.
             run_step[i] = reach == SR_3D_PERSPECTIVE_STEP ? (difference + SR_3D_PERSPECTIVE_STEP / 2) >> SR_CTZ32(SR_3D_PERSPECTIVE_STEP) : reach > 0 ? difference / reach : 0;
         }
-        sr_3d_interpolate_pixels_affine(color_buffer + done, z_buffer + done, length, 0, n, run, run_step, SR_3D_DITHER_FROM(x + done), NULL, material, specular_color, textured, replace, flat, specular, test, write, true, true);
+        sr_3d_interpolate_pixels_affine(color_buffer + done, z_buffer + done, length, 0, n, run, run_step, SR_3D_DITHER_FROM(x + done), NULL, material, specular_color, textured, replace, flat, specular, test, write, true, true, keyed);
         for (uint32_t i = 0; i < values; ++i)
         {
             start[i] = end[i];
@@ -2925,7 +2947,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels(sr_pixel_t* color_bu
 // data is the sr_3d_interpolation_context_t, or with cached (for a flat untextured material
 // with SR_DITHERING) the triangle's sr_3d_flat_triangle_t, whose row of pixels for y it packs
 // the first time a span of that row needs it.
-static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_scanline_material(sr_backbuffer_t* backbuffer, int16_t x0, int32_t y, int16_t x1, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data, bool textured, bool replace, bool flat, bool specular, bool perspective, bool test, bool write, bool shade, bool cached)
+static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_scanline_material(sr_backbuffer_t* backbuffer, int16_t x0, int32_t y, int16_t x1, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data, bool textured, bool replace, bool flat, bool specular, bool perspective, bool test, bool write, bool shade, bool cached, bool keyed)
 {
     assert(backbuffer != NULL);
 
@@ -2989,7 +3011,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_scanline_material(sr_backbu
         // colour pointer and stays inside the row, and both are aligned to 2 bytes. Nothing is
         // accessed through the cast, so it aliases nothing. In these functions the pointer is
         // dead and the compiler drops its arithmetic: the cast costs nothing.
-        sr_3d_interpolate_pixels(color_buffer, (sr_3d_depth_t*)color_buffer, x0, dx, 0, n, a, a_step, dither_row, flat_row, material, context->specular, textured, replace, flat, specular, perspective, false, false, shade);
+        sr_3d_interpolate_pixels(color_buffer, (sr_3d_depth_t*)color_buffer, x0, dx, 0, n, a, a_step, dither_row, flat_row, material, context->specular, textured, replace, flat, specular, perspective, false, false, shade, keyed);
         return;
     }
 
@@ -3005,11 +3027,11 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_scanline_material(sr_backbu
         {
             sr_3d_z_buffer_clear_segments(z_buffer, y, untouched);
         }
-        sr_3d_interpolate_pixels(color_buffer, depth, x0, dx, 0, n, a, a_step, dither_row, flat_row, material, context->specular, textured, replace, flat, specular, perspective, test, true, shade);
+        sr_3d_interpolate_pixels(color_buffer, depth, x0, dx, 0, n, a, a_step, dither_row, flat_row, material, context->specular, textured, replace, flat, specular, perspective, test, true, shade, keyed);
     }
     else if (untouched == 0)
     {
-        sr_3d_interpolate_pixels(color_buffer, depth, x0, dx, 0, n, a, a_step, dither_row, flat_row, material, context->specular, textured, replace, flat, specular, perspective, true, false, shade);
+        sr_3d_interpolate_pixels(color_buffer, depth, x0, dx, 0, n, a, a_step, dither_row, flat_row, material, context->specular, textured, replace, flat, specular, perspective, true, false, shade, keyed);
     }
     else if (untouched == touched)
     {
@@ -3017,7 +3039,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_scanline_material(sr_backbu
 #if SR_3D_PROFILE_COUNTERS
         sr_3d_profile_counters.untouched += (uint32_t)dx;
 #endif
-        sr_3d_interpolate_pixels(color_buffer, depth, x0, dx, 0, n, a, a_step, dither_row, flat_row, material, context->specular, textured, replace, flat, specular, perspective, false, false, shade);
+        sr_3d_interpolate_pixels(color_buffer, depth, x0, dx, 0, n, a, a_step, dither_row, flat_row, material, context->specular, textured, replace, flat, specular, perspective, false, false, shade, keyed);
     }
     else
     {
@@ -3037,14 +3059,14 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_scanline_material(sr_backbu
             const int32_t skip = x - x0;
             if (in_cleared)
             {
-                sr_3d_interpolate_pixels(shade ? color_buffer + skip : NULL, depth + skip, x, end - x, skip, n, a, a_step, dither_row, flat_row, material, context->specular, textured, replace, flat, specular, perspective, true, false, shade);
+                sr_3d_interpolate_pixels(shade ? color_buffer + skip : NULL, depth + skip, x, end - x, skip, n, a, a_step, dither_row, flat_row, material, context->specular, textured, replace, flat, specular, perspective, true, false, shade, keyed);
             }
             else
             {
 #if SR_3D_PROFILE_COUNTERS
                 sr_3d_profile_counters.untouched += (uint32_t)(end - x);
 #endif
-                sr_3d_interpolate_pixels(shade ? color_buffer + skip : NULL, depth + skip, x, end - x, skip, n, a, a_step, dither_row, flat_row, material, context->specular, textured, replace, flat, specular, perspective, false, false, shade);
+                sr_3d_interpolate_pixels(shade ? color_buffer + skip : NULL, depth + skip, x, end - x, skip, n, a, a_step, dither_row, flat_row, material, context->specular, textured, replace, flat, specular, perspective, false, false, shade, keyed);
             }
             x = end;
         }
@@ -3053,90 +3075,113 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_scanline_material(sr_backbu
 
 #define SR_3D_SCANLINE_PARAMETERS sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data
 #define SR_3D_SCANLINE_ARGUMENTS backbuffer, (int16_t)x, y, (int16_t)(x + width), n, a, a_step, data
-static SR_3D_HOT void sr_3d_interpolate_scanline_zrgb(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, false, false, false, true, true, true, false); }
-static void sr_3d_interpolate_scanline_zrgb_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, false, false, false, false, true, true, false); }
-static SR_NOIPA void sr_3d_interpolate_scanline_zrgb_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, false, false, false, true, false, true, false); }
+static SR_3D_HOT void sr_3d_interpolate_scanline_zrgb(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, false, false, false, true, true, true, false, false); }
+static void sr_3d_interpolate_scanline_zrgb_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, false, false, false, false, true, true, false, false); }
+static SR_NOIPA void sr_3d_interpolate_scanline_zrgb_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, false, false, false, true, false, true, false, false); }
 static void sr_3d_interpolate_scanline_zrgb_no_write_restoring(SR_3D_SCANLINE_PARAMETERS) { sr_3d_z_buffer_restore_span(((const sr_3d_interpolation_context_t*)data.ptr)->z_buffer, y, x, x + width); sr_3d_interpolate_scanline_zrgb_no_write(backbuffer, x, y, width, n, a, a_step, data); }
-static void sr_3d_interpolate_scanline_zrgb_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, false, false, false, false, false, true, false); }
-static SR_3D_HOT void sr_3d_interpolate_scanline_zrgbuv(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, false, false, true, true, true, false); }
-static void sr_3d_interpolate_scanline_zrgbuv_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, false, false, false, true, true, false); }
-static SR_NOIPA void sr_3d_interpolate_scanline_zrgbuv_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, false, false, true, false, true, false); }
+static void sr_3d_interpolate_scanline_zrgb_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, false, false, false, false, false, true, false, false); }
+static SR_3D_HOT void sr_3d_interpolate_scanline_zrgbuv(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, false, false, true, true, true, false, false); }
+static void sr_3d_interpolate_scanline_zrgbuv_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, false, false, false, true, true, false, false); }
+static SR_NOIPA void sr_3d_interpolate_scanline_zrgbuv_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, false, false, true, false, true, false, false); }
 static void sr_3d_interpolate_scanline_zrgbuv_no_write_restoring(SR_3D_SCANLINE_PARAMETERS) { sr_3d_z_buffer_restore_span(((const sr_3d_interpolation_context_t*)data.ptr)->z_buffer, y, x, x + width); sr_3d_interpolate_scanline_zrgbuv_no_write(backbuffer, x, y, width, n, a, a_step, data); }
-static void sr_3d_interpolate_scanline_zrgbuv_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, false, false, false, false, true, false); }
-static void sr_3d_interpolate_scanline_zuv(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, true, false, false, false, true, true, true, false); }
-static void sr_3d_interpolate_scanline_zuv_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, true, false, false, false, false, true, true, false); }
-static SR_NOIPA void sr_3d_interpolate_scanline_zuv_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, true, false, false, false, true, false, true, false); }
+static void sr_3d_interpolate_scanline_zrgbuv_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, false, false, false, false, true, false, false); }
+static void sr_3d_interpolate_scanline_zuv(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, true, false, false, false, true, true, true, false, false); }
+static void sr_3d_interpolate_scanline_zuv_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, true, false, false, false, false, true, true, false, false); }
+static SR_NOIPA void sr_3d_interpolate_scanline_zuv_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, true, false, false, false, true, false, true, false, false); }
 static void sr_3d_interpolate_scanline_zuv_no_write_restoring(SR_3D_SCANLINE_PARAMETERS) { sr_3d_z_buffer_restore_span(((const sr_3d_interpolation_context_t*)data.ptr)->z_buffer, y, x, x + width); sr_3d_interpolate_scanline_zuv_no_write(backbuffer, x, y, width, n, a, a_step, data); }
-static void sr_3d_interpolate_scanline_zuv_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, true, false, false, false, false, false, true, false); }
-static void sr_3d_interpolate_scanline_zrgb_flat(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, true, false, false, true, true, true, false); }
-static void sr_3d_interpolate_scanline_zrgb_flat_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, true, false, false, false, true, true, false); }
-static SR_NOIPA void sr_3d_interpolate_scanline_zrgb_flat_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, true, false, false, true, false, true, false); }
+static void sr_3d_interpolate_scanline_zuv_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, true, false, false, false, false, false, true, false, false); }
+static void sr_3d_interpolate_scanline_zrgb_flat(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, true, false, false, true, true, true, false, false); }
+static void sr_3d_interpolate_scanline_zrgb_flat_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, true, false, false, false, true, true, false, false); }
+static SR_NOIPA void sr_3d_interpolate_scanline_zrgb_flat_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, true, false, false, true, false, true, false, false); }
 static void sr_3d_interpolate_scanline_zrgb_flat_no_write_restoring(SR_3D_SCANLINE_PARAMETERS) { sr_3d_z_buffer_restore_span(((const sr_3d_interpolation_context_t*)data.ptr)->z_buffer, y, x, x + width); sr_3d_interpolate_scanline_zrgb_flat_no_write(backbuffer, x, y, width, n, a, a_step, data); }
-static void sr_3d_interpolate_scanline_zrgb_flat_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, true, false, false, false, false, true, false); }
+static void sr_3d_interpolate_scanline_zrgb_flat_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, true, false, false, false, false, true, false, false); }
 // The same, given an sr_3d_flat_triangle_t: for a list's triangles with SR_DITHERING.
-static void sr_3d_interpolate_scanline_zrgb_flat_cached(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, true, false, false, true, true, true, true); }
-static void sr_3d_interpolate_scanline_zrgb_flat_cached_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, true, false, false, false, true, true, true); }
-static SR_NOIPA void sr_3d_interpolate_scanline_zrgb_flat_cached_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, true, false, false, true, false, true, true); }
+static void sr_3d_interpolate_scanline_zrgb_flat_cached(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, true, false, false, true, true, true, true, false); }
+static void sr_3d_interpolate_scanline_zrgb_flat_cached_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, true, false, false, false, true, true, true, false); }
+static SR_NOIPA void sr_3d_interpolate_scanline_zrgb_flat_cached_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, true, false, false, true, false, true, true, false); }
 static void sr_3d_interpolate_scanline_zrgb_flat_cached_no_write_restoring(SR_3D_SCANLINE_PARAMETERS) { sr_3d_z_buffer_restore_span(((const sr_3d_flat_triangle_t*)data.ptr)->context->z_buffer, y, x, x + width); sr_3d_interpolate_scanline_zrgb_flat_cached_no_write(backbuffer, x, y, width, n, a, a_step, data); }
-static void sr_3d_interpolate_scanline_zrgb_flat_cached_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, true, false, false, false, false, true, true); }
-static void sr_3d_interpolate_scanline_zrgbuv_flat(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, false, false, true, true, true, false); }
-static void sr_3d_interpolate_scanline_zrgbuv_flat_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, false, false, false, true, true, false); }
-static SR_NOIPA void sr_3d_interpolate_scanline_zrgbuv_flat_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, false, false, true, false, true, false); }
+static void sr_3d_interpolate_scanline_zrgb_flat_cached_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, true, false, false, false, false, true, true, false); }
+static void sr_3d_interpolate_scanline_zrgbuv_flat(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, false, false, true, true, true, false, false); }
+static void sr_3d_interpolate_scanline_zrgbuv_flat_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, false, false, false, true, true, false, false); }
+static SR_NOIPA void sr_3d_interpolate_scanline_zrgbuv_flat_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, false, false, true, false, true, false, false); }
 static void sr_3d_interpolate_scanline_zrgbuv_flat_no_write_restoring(SR_3D_SCANLINE_PARAMETERS) { sr_3d_z_buffer_restore_span(((const sr_3d_interpolation_context_t*)data.ptr)->z_buffer, y, x, x + width); sr_3d_interpolate_scanline_zrgbuv_flat_no_write(backbuffer, x, y, width, n, a, a_step, data); }
-static void sr_3d_interpolate_scanline_zrgbuv_flat_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, false, false, false, false, true, false); }
-static void sr_3d_interpolate_scanline_zrgbsuv(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, true, false, true, true, true, false); }
-static void sr_3d_interpolate_scanline_zrgbsuv_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, true, false, false, true, true, false); }
-static SR_NOIPA void sr_3d_interpolate_scanline_zrgbsuv_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, true, false, true, false, true, false); }
+static void sr_3d_interpolate_scanline_zrgbuv_flat_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, false, false, false, false, true, false, false); }
+static void sr_3d_interpolate_scanline_zrgbsuv(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, true, false, true, true, true, false, false); }
+static void sr_3d_interpolate_scanline_zrgbsuv_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, true, false, false, true, true, false, false); }
+static SR_NOIPA void sr_3d_interpolate_scanline_zrgbsuv_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, true, false, true, false, true, false, false); }
 static void sr_3d_interpolate_scanline_zrgbsuv_no_write_restoring(SR_3D_SCANLINE_PARAMETERS) { sr_3d_z_buffer_restore_span(((const sr_3d_interpolation_context_t*)data.ptr)->z_buffer, y, x, x + width); sr_3d_interpolate_scanline_zrgbsuv_no_write(backbuffer, x, y, width, n, a, a_step, data); }
-static void sr_3d_interpolate_scanline_zrgbsuv_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, true, false, false, false, true, false); }
-static void sr_3d_interpolate_scanline_zrgbsuv_flat(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, true, false, true, true, true, false); }
-static void sr_3d_interpolate_scanline_zrgbsuv_flat_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, true, false, false, true, true, false); }
-static SR_NOIPA void sr_3d_interpolate_scanline_zrgbsuv_flat_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, true, false, true, false, true, false); }
+static void sr_3d_interpolate_scanline_zrgbsuv_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, true, false, false, false, true, false, false); }
+static void sr_3d_interpolate_scanline_zrgbsuv_flat(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, true, false, true, true, true, false, false); }
+static void sr_3d_interpolate_scanline_zrgbsuv_flat_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, true, false, false, true, true, false, false); }
+static SR_NOIPA void sr_3d_interpolate_scanline_zrgbsuv_flat_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, true, false, true, false, true, false, false); }
 static void sr_3d_interpolate_scanline_zrgbsuv_flat_no_write_restoring(SR_3D_SCANLINE_PARAMETERS) { sr_3d_z_buffer_restore_span(((const sr_3d_interpolation_context_t*)data.ptr)->z_buffer, y, x, x + width); sr_3d_interpolate_scanline_zrgbsuv_flat_no_write(backbuffer, x, y, width, n, a, a_step, data); }
-static void sr_3d_interpolate_scanline_zrgbsuv_flat_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, true, false, false, false, true, false); }
+static void sr_3d_interpolate_scanline_zrgbsuv_flat_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, true, false, false, false, true, false, false); }
 // A SR_3D_COLOR_WRITE_OFF material's: depth alone, with no colour (shade false), the same affine
 // or not. The one that neither tests nor writes draws nothing, so sr_3d_emit skips its
 // submeshes; SR_3D_PROFILE's depth stage still uses it.
-static void sr_3d_interpolate_scanline_z(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, false, false, false, true, true, false, false); }
-static void sr_3d_interpolate_scanline_z_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, false, false, false, false, true, false, false); }
-static SR_NOIPA void sr_3d_interpolate_scanline_z_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, false, false, false, true, false, false, false); }
+static void sr_3d_interpolate_scanline_z(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, false, false, false, true, true, false, false, false); }
+static void sr_3d_interpolate_scanline_z_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, false, false, false, false, true, false, false, false); }
+static SR_NOIPA void sr_3d_interpolate_scanline_z_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, false, false, false, true, false, false, false, false); }
 static void sr_3d_interpolate_scanline_z_no_write_restoring(SR_3D_SCANLINE_PARAMETERS) { sr_3d_z_buffer_restore_span(((const sr_3d_interpolation_context_t*)data.ptr)->z_buffer, y, x, x + width); sr_3d_interpolate_scanline_z_no_write(backbuffer, x, y, width, n, a, a_step, data); }
-static void sr_3d_interpolate_scanline_z_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, false, false, false, false, false, false, false); }
+static void sr_3d_interpolate_scanline_z_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, false, false, false, false, false, false, false, false); }
 
 // The same, perspective-correct, for the kinds where that changes anything (a flat untextured
 // span has only 1/z, which is interpolated as it is either way).
 #if SR_3D_PERSPECTIVE_CORRECTION
-static void sr_3d_interpolate_scanline_zrgb_perspective(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, false, false, true, true, true, true, false); }
-static void sr_3d_interpolate_scanline_zrgb_perspective_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, false, false, true, false, true, true, false); }
-static SR_NOIPA void sr_3d_interpolate_scanline_zrgb_perspective_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, false, false, true, true, false, true, false); }
+static void sr_3d_interpolate_scanline_zrgb_perspective(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, false, false, true, true, true, true, false, false); }
+static void sr_3d_interpolate_scanline_zrgb_perspective_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, false, false, true, false, true, true, false, false); }
+static SR_NOIPA void sr_3d_interpolate_scanline_zrgb_perspective_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, false, false, true, true, false, true, false, false); }
 static void sr_3d_interpolate_scanline_zrgb_perspective_no_write_restoring(SR_3D_SCANLINE_PARAMETERS) { sr_3d_z_buffer_restore_span(((const sr_3d_interpolation_context_t*)data.ptr)->z_buffer, y, x, x + width); sr_3d_interpolate_scanline_zrgb_perspective_no_write(backbuffer, x, y, width, n, a, a_step, data); }
-static void sr_3d_interpolate_scanline_zrgb_perspective_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, false, false, true, false, false, true, false); }
-static void sr_3d_interpolate_scanline_zrgbuv_perspective(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, false, true, true, true, true, false); }
-static void sr_3d_interpolate_scanline_zrgbuv_perspective_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, false, true, false, true, true, false); }
-static SR_NOIPA void sr_3d_interpolate_scanline_zrgbuv_perspective_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, false, true, true, false, true, false); }
+static void sr_3d_interpolate_scanline_zrgb_perspective_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, false, false, true, false, false, true, false, false); }
+static void sr_3d_interpolate_scanline_zrgbuv_perspective(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, false, true, true, true, true, false, false); }
+static void sr_3d_interpolate_scanline_zrgbuv_perspective_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, false, true, false, true, true, false, false); }
+static SR_NOIPA void sr_3d_interpolate_scanline_zrgbuv_perspective_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, false, true, true, false, true, false, false); }
 static void sr_3d_interpolate_scanline_zrgbuv_perspective_no_write_restoring(SR_3D_SCANLINE_PARAMETERS) { sr_3d_z_buffer_restore_span(((const sr_3d_interpolation_context_t*)data.ptr)->z_buffer, y, x, x + width); sr_3d_interpolate_scanline_zrgbuv_perspective_no_write(backbuffer, x, y, width, n, a, a_step, data); }
-static void sr_3d_interpolate_scanline_zrgbuv_perspective_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, false, true, false, false, true, false); }
-static void sr_3d_interpolate_scanline_zuv_perspective(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, true, false, false, true, true, true, true, false); }
-static void sr_3d_interpolate_scanline_zuv_perspective_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, true, false, false, true, false, true, true, false); }
-static SR_NOIPA void sr_3d_interpolate_scanline_zuv_perspective_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, true, false, false, true, true, false, true, false); }
+static void sr_3d_interpolate_scanline_zrgbuv_perspective_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, false, true, false, false, true, false, false); }
+static void sr_3d_interpolate_scanline_zuv_perspective(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, true, false, false, true, true, true, true, false, false); }
+static void sr_3d_interpolate_scanline_zuv_perspective_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, true, false, false, true, false, true, true, false, false); }
+static SR_NOIPA void sr_3d_interpolate_scanline_zuv_perspective_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, true, false, false, true, true, false, true, false, false); }
 static void sr_3d_interpolate_scanline_zuv_perspective_no_write_restoring(SR_3D_SCANLINE_PARAMETERS) { sr_3d_z_buffer_restore_span(((const sr_3d_interpolation_context_t*)data.ptr)->z_buffer, y, x, x + width); sr_3d_interpolate_scanline_zuv_perspective_no_write(backbuffer, x, y, width, n, a, a_step, data); }
-static void sr_3d_interpolate_scanline_zuv_perspective_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, true, false, false, true, false, false, true, false); }
-static void sr_3d_interpolate_scanline_zrgbuv_flat_perspective(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, false, true, true, true, true, false); }
-static void sr_3d_interpolate_scanline_zrgbuv_flat_perspective_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, false, true, false, true, true, false); }
-static SR_NOIPA void sr_3d_interpolate_scanline_zrgbuv_flat_perspective_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, false, true, true, false, true, false); }
+static void sr_3d_interpolate_scanline_zuv_perspective_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, true, false, false, true, false, false, true, false, false); }
+static void sr_3d_interpolate_scanline_zrgbuv_flat_perspective(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, false, true, true, true, true, false, false); }
+static void sr_3d_interpolate_scanline_zrgbuv_flat_perspective_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, false, true, false, true, true, false, false); }
+static SR_NOIPA void sr_3d_interpolate_scanline_zrgbuv_flat_perspective_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, false, true, true, false, true, false, false); }
 static void sr_3d_interpolate_scanline_zrgbuv_flat_perspective_no_write_restoring(SR_3D_SCANLINE_PARAMETERS) { sr_3d_z_buffer_restore_span(((const sr_3d_interpolation_context_t*)data.ptr)->z_buffer, y, x, x + width); sr_3d_interpolate_scanline_zrgbuv_flat_perspective_no_write(backbuffer, x, y, width, n, a, a_step, data); }
-static void sr_3d_interpolate_scanline_zrgbuv_flat_perspective_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, false, true, false, false, true, false); }
-static void sr_3d_interpolate_scanline_zrgbsuv_perspective(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, true, true, true, true, true, false); }
-static void sr_3d_interpolate_scanline_zrgbsuv_perspective_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, true, true, false, true, true, false); }
-static SR_NOIPA void sr_3d_interpolate_scanline_zrgbsuv_perspective_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, true, true, true, false, true, false); }
+static void sr_3d_interpolate_scanline_zrgbuv_flat_perspective_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, false, true, false, false, true, false, false); }
+static void sr_3d_interpolate_scanline_zrgbsuv_perspective(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, true, true, true, true, true, false, false); }
+static void sr_3d_interpolate_scanline_zrgbsuv_perspective_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, true, true, false, true, true, false, false); }
+static SR_NOIPA void sr_3d_interpolate_scanline_zrgbsuv_perspective_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, true, true, true, false, true, false, false); }
 static void sr_3d_interpolate_scanline_zrgbsuv_perspective_no_write_restoring(SR_3D_SCANLINE_PARAMETERS) { sr_3d_z_buffer_restore_span(((const sr_3d_interpolation_context_t*)data.ptr)->z_buffer, y, x, x + width); sr_3d_interpolate_scanline_zrgbsuv_perspective_no_write(backbuffer, x, y, width, n, a, a_step, data); }
-static void sr_3d_interpolate_scanline_zrgbsuv_perspective_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, true, true, false, false, true, false); }
-static void sr_3d_interpolate_scanline_zrgbsuv_flat_perspective(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, true, true, true, true, true, false); }
-static void sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, true, true, false, true, true, false); }
-static SR_NOIPA void sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, true, true, true, false, true, false); }
+static void sr_3d_interpolate_scanline_zrgbsuv_perspective_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, true, true, false, false, true, false, false); }
+static void sr_3d_interpolate_scanline_zrgbsuv_flat_perspective(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, true, true, true, true, true, false, false); }
+static void sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, true, true, false, true, true, false, false); }
+static SR_NOIPA void sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, true, true, true, false, true, false, false); }
 static void sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_no_write_restoring(SR_3D_SCANLINE_PARAMETERS) { sr_3d_z_buffer_restore_span(((const sr_3d_interpolation_context_t*)data.ptr)->z_buffer, y, x, x + width); sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_no_write(backbuffer, x, y, width, n, a, a_step, data); }
-static void sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, true, true, false, false, true, false); }
+static void sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, true, true, false, false, true, false, false); }
 #endif
+// The keyed diffuse maps' (sr_backbuffer_type_keyed) textured scanline functions, as the ones
+// above with keyed: name, then name_no_test, _no_write (and its _restoring wrapper) and
+// _no_depth.
+#define SR_3D_KEYED_SCANLINES(name, replace, flat, specular, perspective) \
+    static void name(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, replace, flat, specular, perspective, true, true, true, false, true); } \
+    static void name##_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, replace, flat, specular, perspective, false, true, true, false, true); } \
+    static SR_NOIPA void name##_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, replace, flat, specular, perspective, true, false, true, false, true); } \
+    static void name##_no_write_restoring(SR_3D_SCANLINE_PARAMETERS) { sr_3d_z_buffer_restore_span(((const sr_3d_interpolation_context_t*)data.ptr)->z_buffer, y, x, x + width); name##_no_write(backbuffer, x, y, width, n, a, a_step, data); } \
+    static void name##_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, replace, flat, specular, perspective, false, false, true, false, true); }
+SR_3D_KEYED_SCANLINES(sr_3d_interpolate_scanline_zrgbuv_keyed, false, false, false, false)
+SR_3D_KEYED_SCANLINES(sr_3d_interpolate_scanline_zuv_keyed, true, false, false, false)
+SR_3D_KEYED_SCANLINES(sr_3d_interpolate_scanline_zrgbuv_flat_keyed, false, true, false, false)
+SR_3D_KEYED_SCANLINES(sr_3d_interpolate_scanline_zrgbsuv_keyed, false, false, true, false)
+SR_3D_KEYED_SCANLINES(sr_3d_interpolate_scanline_zrgbsuv_flat_keyed, false, true, true, false)
+#if SR_3D_PERSPECTIVE_CORRECTION
+SR_3D_KEYED_SCANLINES(sr_3d_interpolate_scanline_zrgbuv_perspective_keyed, false, false, false, true)
+SR_3D_KEYED_SCANLINES(sr_3d_interpolate_scanline_zuv_perspective_keyed, true, false, false, true)
+SR_3D_KEYED_SCANLINES(sr_3d_interpolate_scanline_zrgbuv_flat_perspective_keyed, false, true, false, true)
+SR_3D_KEYED_SCANLINES(sr_3d_interpolate_scanline_zrgbsuv_perspective_keyed, false, false, true, true)
+SR_3D_KEYED_SCANLINES(sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_keyed, false, true, true, true)
+#endif
+#undef SR_3D_KEYED_SCANLINES
+
 #undef SR_3D_SCANLINE_PARAMETERS
 #undef SR_3D_SCANLINE_ARGUMENTS
 
@@ -3177,6 +3222,55 @@ static const sr_interpolate_scanline_t sr_3d_interpolate_scanlines[1 + SR_3D_PER
     },
 #endif
 };
+
+// The keyed scanline functions, as sr_3d_interpolate_scanlines: NULL for the kinds without a
+// texture.
+#define SR_3D_KEYED_ROW(name) { &name, &name##_no_test, &name##_no_write_restoring, &name##_no_depth }
+static const sr_interpolate_scanline_t sr_3d_interpolate_scanlines_keyed[1 + SR_3D_PERSPECTIVE_CORRECTION][SR_3D_SCANLINE_KINDS][4] = {
+    {
+        { NULL, NULL, NULL, NULL },
+        SR_3D_KEYED_ROW(sr_3d_interpolate_scanline_zrgbuv_keyed),
+        SR_3D_KEYED_ROW(sr_3d_interpolate_scanline_zuv_keyed),
+        { NULL, NULL, NULL, NULL },
+        SR_3D_KEYED_ROW(sr_3d_interpolate_scanline_zrgbuv_flat_keyed),
+        SR_3D_KEYED_ROW(sr_3d_interpolate_scanline_zrgbsuv_keyed),
+        SR_3D_KEYED_ROW(sr_3d_interpolate_scanline_zrgbsuv_flat_keyed),
+        { NULL, NULL, NULL, NULL },
+    },
+#if SR_3D_PERSPECTIVE_CORRECTION
+    {
+        { NULL, NULL, NULL, NULL },
+        SR_3D_KEYED_ROW(sr_3d_interpolate_scanline_zrgbuv_perspective_keyed),
+        SR_3D_KEYED_ROW(sr_3d_interpolate_scanline_zuv_perspective_keyed),
+        { NULL, NULL, NULL, NULL },
+        SR_3D_KEYED_ROW(sr_3d_interpolate_scanline_zrgbuv_flat_perspective_keyed),
+        SR_3D_KEYED_ROW(sr_3d_interpolate_scanline_zrgbsuv_perspective_keyed),
+        SR_3D_KEYED_ROW(sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_keyed),
+        { NULL, NULL, NULL, NULL },
+    },
+#endif
+};
+#undef SR_3D_KEYED_ROW
+
+// The keyed scanline function (sr_3d_interpolate_scanlines_keyed) in the place of a textured one
+// of sr_3d_interpolate_scanlines; any other as it is.
+static SR_NOINLINE sr_interpolate_scanline_t sr_3d_keyed_scanline(sr_interpolate_scanline_t opaque)
+{
+    for (uint32_t p = 0; p < 1 + SR_3D_PERSPECTIVE_CORRECTION; ++p)
+    {
+        for (uint32_t kind = 0; kind < SR_3D_SCANLINE_KINDS; ++kind)
+        {
+            for (uint32_t depth_mode = 0; depth_mode < 4; ++depth_mode)
+            {
+                if (sr_3d_interpolate_scanlines[p][kind][depth_mode] == opaque && sr_3d_interpolate_scanlines_keyed[p][kind][depth_mode] != NULL)
+                {
+                    return sr_3d_interpolate_scanlines_keyed[p][kind][depth_mode];
+                }
+            }
+        }
+    }
+    return opaque;
+}
 
 // sr_3d_interpolate_scanlines' untextured flat ones by depth_mode, given an
 // sr_3d_flat_triangle_t.
@@ -8129,6 +8223,14 @@ static SR_ALWAYS_INLINE bool sr_3d_emit(const sr_3d_geometry_t* geometry, const 
         // all three. A perspective-correct one's colour is divided by z, so isn't.
         sr_interpolate_scanline_t flat_scanline = perspective || (kind != SR_3D_SCANLINE_ZRGB && kind != SR_3D_SCANLINE_ZRGBUV) ? NULL :
             sr_3d_interpolate_scanlines[0][kind == SR_3D_SCANLINE_ZRGB ? SR_3D_SCANLINE_ZRGB_FLAT : SR_3D_SCANLINE_ZRGBUV_FLAT][depth_mode];
+        // A keyed map's texels equal to its key are cut out, by scanline functions of their own:
+        // swapped in out of line, in a branch marked never taken, as choosing from their table
+        // here moved the triangle loop's registers, which cost every mesh's prepare 2%.
+        if (SR_NEVER_TAKEN(textured && (material->diffuse_map->type & sr_backbuffer_type_keyed) != 0))
+        {
+            interpolate_scanline = sr_3d_keyed_scanline(interpolate_scanline);
+            if (flat_scanline != NULL) { flat_scanline = sr_3d_keyed_scanline(flat_scanline); }
+        }
         const uint32_t vertex_size = !color ? SR_3D_VERTEX_SIZE_Z : replace ? SR_3D_VERTEX_SIZE_ZUV : specular ? SR_3D_VERTEX_SIZE_ZRGBSUV : textured ? SR_3D_VERTEX_SIZE_ZRGBUV : SR_3D_VERTEX_SIZE_ZRGB;
         if (specular) { sr_3d_specular_color_of(context.specular, material, &geometry->light_color); }
 #if SR_3D_PROFILE_COUNTERS
