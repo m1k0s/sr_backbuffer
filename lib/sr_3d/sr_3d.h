@@ -6847,9 +6847,24 @@ static SR_ALWAYS_INLINE void sr_3d_emit_submesh(const sr_3d_clip_context_t* cont
 #if SR_3D_PROFILE_COUNTERS
             ++sr_3d_profile_counters.triangles;
 #endif
-            // Culling
+            // Culling. Unclipped, every vertex is projected within the guard band, so the
+            // triangle's winding on the screen (y down: negative counter-clockwise, as
+            // sr_3d_facing_normal's) takes two products where the view-space test takes nine,
+            // and a flat triangle's face normal waits until it is drawn. Within the guard band
+            // each difference fits in 32 bits and each product in 2^58.
             sr_fixed_t N[3];
-            const int64_t facing = sr_3d_facing_normal(V0, V1, V2, N, orthographic);
+            int64_t facing;
+            if (clipping)
+            {
+                facing = sr_3d_facing_normal(V0, V1, V2, N, orthographic);
+            }
+            else
+            {
+                const sr_fixed_t* P0 = &projected_positions[v0 * SR_3D_POSITION_SIZE];
+                const sr_fixed_t* P1 = &projected_positions[v1 * SR_3D_POSITION_SIZE];
+                const sr_fixed_t* P2 = &projected_positions[v2 * SR_3D_POSITION_SIZE];
+                facing = (int64_t)(P1[0] - P0[0]) * (P2[1] - P0[1]) - (int64_t)(P1[1] - P0[1]) * (P2[0] - P0[0]);
+            }
             const uint32_t side = both ? sr_3d_facing_side(facing) : SR_3D_SIDE_CCW;
             if (both ? side != 0 : clockwise ? facing > 0 : facing < 0)
             {
@@ -6871,6 +6886,7 @@ static SR_ALWAYS_INLINE void sr_3d_emit_submesh(const sr_3d_clip_context_t* cont
                 sr_fixed_t color[4];
                 if (flat)
                 {
+                    if (!clipping) { sr_3d_facing_normal(V0, V1, V2, N, orthographic); }
                     sr_3d_flat_color(color, N, sr_3d_vertex_color(mesh, triangle_color, v2), lighting);
                     if (context->fog != NULL) { sr_3d_fog_color(color, (V0[2] + V1[2] + V2[2]) / 3, SR_3D_ONE_OVER_Z_UNIT, context); }
                 }

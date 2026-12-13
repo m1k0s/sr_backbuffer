@@ -351,6 +351,10 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- A mesh with no vertex past the guard band or behind the near plane is culled by its triangles'
+  winding on the screen rather than in view space: its smooth triangles are prepared up to 11%
+  faster on the ESP32. A triangle all but edge-on can fall on the other side, a pixel's
+  difference.
 - The test app's `test_3d_teapot` draws its gradient over the whole scissor, filling the
   screen, not just its 480x320 viewport, which left the rest of the frame undrawn.
   `TEST_3D_TEAPOT_FILL` is gone. Its frames and perf timings change; the teapot does not.
