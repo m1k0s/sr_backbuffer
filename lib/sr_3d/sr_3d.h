@@ -7395,11 +7395,48 @@ static SR_NOINLINE void sr_3d_pose_bones(sr_3d_geometry_t* geometry, const sr_3d
     }
 }
 
+// What sr_3d_begin takes from the camera and light alone, the same for every mesh drawn with
+// them, so that sr_3d_prepare_meshes works it out once for all of its instances (sr_3d_view_init).
+typedef struct
+{
+    sr_3d_transform_t view;             // The camera's view (sr_3d_camera_view).
+    sr_fixed_t scale_x;                 // sr_3d_camera_scale_x.
+    sr_fixed_t scale_y;                 // sr_3d_camera_scale_y.
+    sr_3d_color_t light_color;
+    sr_fixed_t light_direction[3];      // Towards the light, in view space, of unit length.
+    sr_fixed_t light_half[3];           // light_direction plus the direction to the viewer, far away along +z, not normalised.
+    sr_fixed_t light_half_unit[3];      // light_half normalised: the half vector, for a mesh with a specular material.
+} sr_3d_view_t;
+
+// The view for a camera and light: a few dozen multiplies and two normalisations, which a scene
+// of many small meshes noticed done once a mesh.
+static void sr_3d_view_init(sr_3d_view_t* view, const sr_3d_camera_t* camera, const sr_3d_light_t* light)
+{
+    assert(camera != NULL);
+    assert(light != NULL);
+    const bool orthographic = sr_3d_camera_orthographic(camera);
+    sr_3d_camera_view(&view->view, camera);
+    view->scale_x = sr_3d_camera_scale_x(camera, orthographic);
+    view->scale_y = sr_3d_camera_scale_y(camera, orthographic);
+    // The light shines down its own -z axis: towards it is its transform's +z axis.
+    view->light_color = light->color;
+    sr_fixed_t* L = view->light_direction;
+    const sr_fixed_t (*light_m)[3] = light->transform.m;
+    const sr_fixed_t towards_light[3] = { light_m[0][2], light_m[1][2], light_m[2][2] };
+    sr_3d_transform_direction(L, &view->view, towards_light);
+    sr_3d_normalize3(L);
+    view->light_half[0] = L[0];
+    view->light_half[1] = L[1];
+    view->light_half[2] = L[2] + SR_FIXED_1;
+    for (int32_t i = 0; i < 3; ++i) { view->light_half_unit[i] = view->light_half[i]; }
+    sr_3d_normalize3(view->light_half_unit);
+}
+
 // Starts a mesh's geometry: its modelview transform, the light as its normals will be lit and
 // its scratch (a segment's, or sr_3d_draw_mesh's), or false if its bounding box shows it can't
 // reach the scissor, or it has no positions or no scratch. orthographic is the camera's
 // (sr_3d_camera_orthographic), a constant.
-static SR_ALWAYS_INLINE bool sr_3d_begin(sr_3d_geometry_t* geometry, const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, const sr_backbuffer_t* backbuffer, const sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, bool orthographic)
+static SR_ALWAYS_INLINE bool sr_3d_begin(sr_3d_geometry_t* geometry, const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, const sr_backbuffer_t* backbuffer, const sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_view_t* view, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, bool orthographic)
 {
     geometry->mesh = mesh;
     geometry->material = material;
@@ -7415,11 +7452,9 @@ static SR_ALWAYS_INLINE bool sr_3d_begin(sr_3d_geometry_t* geometry, const sr_3d
 
     // Model space to view space, first, to reject a mesh from its bounding box before anything
     // else.
-    sr_3d_transform_t view;
-    sr_3d_camera_view(&view, camera);
-    sr_3d_transform_multiply(&geometry->modelview, &view, model);
-    geometry->scale_x = sr_3d_camera_scale_x(camera, orthographic);
-    geometry->scale_y = sr_3d_camera_scale_y(camera, orthographic);
+    sr_3d_transform_multiply(&geometry->modelview, &view->view, model);
+    geometry->scale_x = view->scale_x;
+    geometry->scale_y = view->scale_y;
     if (SR_NEVER_TAKEN(orthographic) ? sr_3d_culled_orthographic(mesh, &geometry->modelview, camera, backbuffer, geometry->scale_x, geometry->scale_y) :
         sr_3d_culled(mesh, &geometry->modelview, camera, backbuffer, geometry->scale_x, geometry->scale_y)) { return false; }
 
@@ -7434,8 +7469,7 @@ static SR_ALWAYS_INLINE bool sr_3d_begin(sr_3d_geometry_t* geometry, const sr_3d
     sr_3d_transform_point(geometry->positions_translation, &geometry->modelview, mesh->positions_center);
 
     // The light in view space, where the normals are lit, with the half vector between it and
-    // the viewer, who is far away along +z. The light shines down its own -z axis: towards it
-    // is its transform's +z axis.
+    // the viewer (sr_3d_view_t).
     // A mirrored modelview (the view is a rotation, so a mirrored model transform) turns its
     // front faces clockwise. The determinant's sign, from cofactors brought down to
     // SR_FIXED_SHIFT fraction bits, so that the products fit in 64 bits.
@@ -7445,27 +7479,20 @@ static SR_ALWAYS_INLINE bool sr_3d_begin(sr_3d_geometry_t* geometry, const sr_3d
         (int64_t)modelview[0][1] * (sr_3d_cofactor(modelview, 1, 2, 2, 0) >> SR_FIXED_SHIFT) +
         (int64_t)modelview[0][2] * (sr_3d_cofactor(modelview, 1, 2, 0, 1) >> SR_FIXED_SHIFT);
     geometry->mirrored = determinant < 0;
-    geometry->light_color = light->color;
+    geometry->light_color = view->light_color;
     sr_fixed_t* L = geometry->view_light_direction;
     sr_fixed_t* H = geometry->view_light_half;
-    const sr_fixed_t (*light_m)[3] = light->transform.m;
-    const sr_fixed_t towards_light[3] = { light_m[0][2], light_m[1][2], light_m[2][2] };
-    sr_3d_transform_direction(L, &view, towards_light);
-    sr_3d_normalize3(L);
-    // The half vector only for a mesh that has a specular material (a normalisation each,
-    // which a scene of many small meshes notices).
+    // The half vector normalised only for a mesh that has a specular material.
     bool specular = false;
     for (uint32_t i = 0; i < mesh->submeshes_count && !specular; ++i)
     {
         const sr_3d_material_t* material = mesh->submeshes[i].material;
         specular = material != NULL && (material->specular.r != 0 || material->specular.g != 0 || material->specular.b != 0);
     }
-    H[0] = L[0];
-    H[1] = L[1];
-    H[2] = L[2] + SR_FIXED_1;
-    if (specular) { sr_3d_normalize3(H); }
     for (int32_t i = 0; i < 3; ++i)
     {
+        L[i] = view->light_direction[i];
+        H[i] = specular ? view->light_half_unit[i] : view->light_half[i];
         geometry->light_direction[i] = L[i];
         geometry->light_half[i] = H[i];
     }
@@ -7896,12 +7923,12 @@ static SR_ALWAYS_INLINE bool sr_3d_bound(sr_3d_geometry_t* geometry, sr_backbuff
 
 // The whole geometry stage up to the triangles, as sr_3d_draw_mesh and sr_3d_prepare_mesh do it: false
 // if there is nothing to draw. orthographic is the camera's, a constant.
-static SR_ALWAYS_INLINE bool sr_3d_geometry(sr_3d_geometry_t* geometry, const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, const sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, bool orthographic)
+static SR_ALWAYS_INLINE bool sr_3d_geometry(sr_3d_geometry_t* geometry, const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, const sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_view_t* view, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, bool orthographic)
 {
     assert(backbuffer != NULL);
     assert(z_buffer == NULL || (z_buffer->width == backbuffer->width && z_buffer->height == backbuffer->height));
     assert(camera != NULL);
-    assert(light != NULL);
+    assert(view != NULL);
     assert(mesh != NULL);
     assert(model != NULL);
 
@@ -7910,7 +7937,7 @@ static SR_ALWAYS_INLINE bool sr_3d_geometry(sr_3d_geometry_t* geometry, const sr
 #endif
 
     if (sr_scissor_is_empty(backbuffer)) { return false; }
-    if (!sr_3d_begin(geometry, list, segment, backbuffer, z_buffer, camera, light, mesh, pose, model, material, fog, orthographic)) { return false; }
+    if (!sr_3d_begin(geometry, list, segment, backbuffer, z_buffer, camera, view, mesh, pose, model, material, fog, orthographic)) { return false; }
     sr_3d_bounds_t bounds;
     sr_3d_transform_positions(geometry, camera, 0, geometry->position_entries, &bounds, orthographic);
     if (!sr_3d_bound(geometry, backbuffer, &bounds)) { return false; }
@@ -8355,10 +8382,10 @@ static SR_NOINLINE bool sr_3d_emit_apart(const sr_3d_geometry_t* geometry, const
 // does, as it is replayed). orthographic is the camera's, a constant: a copy for each
 // projection (sr_3d_draw_mesh_to), so that the perspective one compiles as it would without
 // the other.
-static SR_ALWAYS_INLINE void sr_3d_draw_mesh_with(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, bool orthographic)
+static SR_ALWAYS_INLINE void sr_3d_draw_mesh_with(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_view_t* view, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, bool orthographic)
 {
     sr_3d_geometry_t geometry;
-    if (!sr_3d_geometry(&geometry, NULL, NULL, backbuffer, z_buffer, camera, light, mesh, pose, model, material, fog, orthographic)) { return; }
+    if (!sr_3d_geometry(&geometry, NULL, NULL, backbuffer, z_buffer, camera, view, mesh, pose, model, material, fog, orthographic)) { return; }
     // Each flag tested alone (see sr_3d_emit), though both take sr_3d_emit_apart.
     const bool depth_only = sr_3d_depth_only(backbuffer, z_buffer);
     const bool emitted = SR_NEVER_TAKEN(orthographic) ? sr_3d_emit_apart(&geometry, NULL, NULL, backbuffer, z_buffer, camera, sr_3d_strips_start, sr_3d_strips_end(mesh)) :
@@ -8370,18 +8397,20 @@ static SR_ALWAYS_INLINE void sr_3d_draw_mesh_with(sr_backbuffer_t* backbuffer, s
     sr_3d_draw_mesh_debug(&geometry, backbuffer, camera);
 #endif
 }
-static SR_NOINLINE void sr_3d_draw_mesh_perspective(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog)
+static SR_NOINLINE void sr_3d_draw_mesh_perspective(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_view_t* view, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog)
 {
-    sr_3d_draw_mesh_with(backbuffer, z_buffer, camera, light, mesh, pose, model, material, fog, false);
+    sr_3d_draw_mesh_with(backbuffer, z_buffer, camera, view, mesh, pose, model, material, fog, false);
 }
-static SR_NOINLINE void sr_3d_draw_mesh_orthographic(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog)
+static SR_NOINLINE void sr_3d_draw_mesh_orthographic(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_view_t* view, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog)
 {
-    sr_3d_draw_mesh_with(backbuffer, z_buffer, camera, light, mesh, pose, model, material, fog, true);
+    sr_3d_draw_mesh_with(backbuffer, z_buffer, camera, view, mesh, pose, model, material, fog, true);
 }
 static void sr_3d_draw_mesh_to(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog)
 {
-    if (sr_3d_camera_orthographic(camera)) { sr_3d_draw_mesh_orthographic(backbuffer, z_buffer, camera, light, mesh, pose, model, material, fog); }
-    else { sr_3d_draw_mesh_perspective(backbuffer, z_buffer, camera, light, mesh, pose, model, material, fog); }
+    sr_3d_view_t view;
+    sr_3d_view_init(&view, camera, light);
+    if (sr_3d_camera_orthographic(camera)) { sr_3d_draw_mesh_orthographic(backbuffer, z_buffer, camera, &view, mesh, pose, model, material, fog); }
+    else { sr_3d_draw_mesh_perspective(backbuffer, z_buffer, camera, &view, mesh, pose, model, material, fog); }
 }
 
 // A sprite placed on the screen: its rect's corners, as x, y, u and v, top left, top right,
@@ -9578,10 +9607,10 @@ static void sr_3d_prepare_mesh_offset_depth(const sr_3d_triangle_list_segment_t*
 // Prepares a whole mesh into a segment, as sr_3d_draw_mesh would draw it. orthographic is the
 // camera's, a constant: a copy for each projection (sr_3d_prepare_mesh_to), as
 // sr_3d_draw_mesh_with.
-static SR_ALWAYS_INLINE void sr_3d_prepare_mesh_with(const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, bool orthographic)
+static SR_ALWAYS_INLINE void sr_3d_prepare_mesh_with(const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_view_t* view, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, bool orthographic)
 {
     sr_3d_geometry_t geometry;
-    if (!sr_3d_geometry(&geometry, list, segment, backbuffer, z_buffer, camera, light, mesh, pose, model, material, fog, orthographic)) { return; }
+    if (!sr_3d_geometry(&geometry, list, segment, backbuffer, z_buffer, camera, view, mesh, pose, model, material, fog, orthographic)) { return; }
     const size_t first = segment->size;
     // Each flag tested alone (see sr_3d_emit), though both take sr_3d_emit_apart.
     const bool depth_only = sr_3d_depth_only(backbuffer, z_buffer);
@@ -9590,18 +9619,18 @@ static SR_ALWAYS_INLINE void sr_3d_prepare_mesh_with(const sr_3d_triangle_list_t
     else { sr_3d_prepare_mesh_emit(&geometry, list, segment, backbuffer, z_buffer, camera, sr_3d_strips_start, sr_3d_strips_end(mesh)); }
     if (sr_3d_offsets_depth(z_buffer, mesh, material)) { sr_3d_prepare_mesh_offset_depth(segment, first); }
 }
-static SR_NOINLINE void sr_3d_prepare_mesh_perspective(const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog)
+static SR_NOINLINE void sr_3d_prepare_mesh_perspective(const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_view_t* view, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog)
 {
-    sr_3d_prepare_mesh_with(list, segment, backbuffer, z_buffer, camera, light, mesh, pose, model, material, fog, false);
+    sr_3d_prepare_mesh_with(list, segment, backbuffer, z_buffer, camera, view, mesh, pose, model, material, fog, false);
 }
-static SR_NOINLINE void sr_3d_prepare_mesh_orthographic(const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog)
+static SR_NOINLINE void sr_3d_prepare_mesh_orthographic(const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_view_t* view, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog)
 {
-    sr_3d_prepare_mesh_with(list, segment, backbuffer, z_buffer, camera, light, mesh, pose, model, material, fog, true);
+    sr_3d_prepare_mesh_with(list, segment, backbuffer, z_buffer, camera, view, mesh, pose, model, material, fog, true);
 }
-static void sr_3d_prepare_mesh_to(const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog)
+static void sr_3d_prepare_mesh_to(const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_view_t* view, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog)
 {
-    if (sr_3d_camera_orthographic(camera)) { sr_3d_prepare_mesh_orthographic(list, segment, backbuffer, z_buffer, camera, light, mesh, pose, model, material, fog); }
-    else { sr_3d_prepare_mesh_perspective(list, segment, backbuffer, z_buffer, camera, light, mesh, pose, model, material, fog); }
+    if (sr_3d_camera_orthographic(camera)) { sr_3d_prepare_mesh_orthographic(list, segment, backbuffer, z_buffer, camera, view, mesh, pose, model, material, fog); }
+    else { sr_3d_prepare_mesh_perspective(list, segment, backbuffer, z_buffer, camera, view, mesh, pose, model, material, fog); }
 }
 
 // The backbuffer a list is prepared for: the one given, or for NULL the z-buffer's own
@@ -9630,7 +9659,9 @@ void sr_3d_prepare_mesh(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer
     if (sr_scissor_is_empty(backbuffer)) { return; }
     sr_3d_triangle_list_segment_t* segment = sr_3d_triangle_list_add_segments(list, backbuffer, 1);
     if (segment == NULL) { return; }
-    sr_3d_prepare_mesh_to(list, segment, backbuffer, z_buffer, camera, light, mesh, pose, model, NULL, NULL);
+    sr_3d_view_t view;
+    sr_3d_view_init(&view, camera, light);
+    sr_3d_prepare_mesh_to(list, segment, backbuffer, z_buffer, camera, &view, mesh, pose, model, NULL, NULL);
 }
 
 #if SR_3D_SPLIT_PARTS < 2
@@ -9659,7 +9690,7 @@ typedef struct
     sr_backbuffer_t* backbuffer;
     sr_3d_z_buffer_t* z_buffer;
     const sr_3d_camera_t* camera;
-    const sr_3d_light_t* light;
+    const sr_3d_view_t* view;           // The camera's and light's, shared by every instance.
     const sr_3d_mesh_instance_t* instances;
     uint32_t count;                     // How many instances there are.
     const uint32_t* order;              // What each job prepares (see sr_3d_prepare_meshes_job), or NULL for job i, instance i.
@@ -9722,9 +9753,9 @@ static void sr_3d_prepare_meshes_cut(const sr_3d_mesh_t* mesh, uint32_t parts, s
 }
 
 // sr_3d_begin under an orthographic projection, out of line, for a split mesh.
-static SR_NOINLINE bool sr_3d_begin_orthographic(sr_3d_geometry_t* geometry, const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, const sr_backbuffer_t* backbuffer, const sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog)
+static SR_NOINLINE bool sr_3d_begin_orthographic(sr_3d_geometry_t* geometry, const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, const sr_backbuffer_t* backbuffer, const sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_view_t* view, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog)
 {
-    return sr_3d_begin(geometry, list, segment, backbuffer, z_buffer, camera, light, mesh, pose, model, material, fog, true);
+    return sr_3d_begin(geometry, list, segment, backbuffer, z_buffer, camera, view, mesh, pose, model, material, fog, true);
 }
 
 // Transforms one range of a split mesh's positions and normals (an sr_job_t, the first run).
@@ -9755,7 +9786,7 @@ static void sr_3d_prepare_meshes_job(void* data, uint32_t job)
     {
         const sr_3d_mesh_instance_t* instance = &prepare->instances[code];
         sr_3d_triangle_list_segment_t* segment = &prepare->segments[prepare->segment_of != NULL ? prepare->segment_of[code] : code];
-        sr_3d_prepare_mesh_to(prepare->list, segment, prepare->backbuffer, prepare->z_buffer, prepare->camera, prepare->light, instance->mesh, &instance->pose, &instance->model, instance->material, instance->fog);
+        sr_3d_prepare_mesh_to(prepare->list, segment, prepare->backbuffer, prepare->z_buffer, prepare->camera, prepare->view, instance->mesh, &instance->pose, &instance->model, instance->material, instance->fog);
     }
     else
     {
@@ -9788,13 +9819,17 @@ static void sr_3d_prepare_meshes_run(sr_3d_triangle_list_t* list, sr_backbuffer_
     run = NULL;
 #endif
 
+    // What the camera and light give every instance, worked out once.
+    sr_3d_view_t view;
+    sr_3d_view_init(&view, camera, light);
+
     if (run == NULL)
     {
         // One after another, each into its own segment, added before any of them is prepared
         // (so that adding them can't move the others), in the instances' order.
         sr_3d_triangle_list_segment_t* segments = sr_3d_triangle_list_add_segments(list, backbuffer, count);
         if (segments == NULL) { return; }
-        for (uint32_t i = 0; i < count; ++i) { sr_3d_prepare_mesh_to(list, &segments[i], backbuffer, z_buffer, camera, light, instances[i].mesh, &instances[i].pose, &instances[i].model, instances[i].material, instances[i].fog); }
+        for (uint32_t i = 0; i < count; ++i) { sr_3d_prepare_mesh_to(list, &segments[i], backbuffer, z_buffer, camera, &view, instances[i].mesh, &instances[i].pose, &instances[i].model, instances[i].material, instances[i].fog); }
         return;
     }
 
@@ -9837,7 +9872,7 @@ static void sr_3d_prepare_meshes_run(sr_3d_triangle_list_t* list, sr_backbuffer_
     // no room to order or split them, the instances whole, in the order given.
     sr_3d_triangle_list_segment_t* segments = sr_3d_triangle_list_add_segments(list, backbuffer, memory != NULL ? jobs : count);
     if (segments == NULL) { return; }
-    sr_3d_prepare_meshes_t prepare = { list, segments, backbuffer, z_buffer, camera, light, instances, count, NULL, NULL, NULL, NULL };
+    sr_3d_prepare_meshes_t prepare = { list, segments, backbuffer, z_buffer, camera, &view, instances, count, NULL, NULL, NULL, NULL };
     if (memory == NULL)
     {
         run(&sr_3d_prepare_meshes_job, &prepare, count);
@@ -9885,8 +9920,8 @@ static void sr_3d_prepare_meshes_run(sr_3d_triangle_list_t* list, sr_backbuffer_
             split->segment = segment;
             split->parts = parts;
             split->visible = sr_3d_camera_orthographic(camera) ?
-                sr_3d_begin_orthographic(&split->geometry, list, &segments[segment], backbuffer, z_buffer, camera, light, mesh, &instances[i].pose, &instances[i].model, instances[i].material, instances[i].fog) :
-                sr_3d_begin(&split->geometry, list, &segments[segment], backbuffer, z_buffer, camera, light, mesh, &instances[i].pose, &instances[i].model, instances[i].material, instances[i].fog, false);
+                sr_3d_begin_orthographic(&split->geometry, list, &segments[segment], backbuffer, z_buffer, camera, &view, mesh, &instances[i].pose, &instances[i].model, instances[i].material, instances[i].fog) :
+                sr_3d_begin(&split->geometry, list, &segments[segment], backbuffer, z_buffer, camera, &view, mesh, &instances[i].pose, &instances[i].model, instances[i].material, instances[i].fog, false);
             sr_3d_prepare_meshes_cut(mesh, parts, split->cuts);
             for (uint32_t k = 0; k < parts; ++k)
             {
