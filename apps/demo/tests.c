@@ -866,7 +866,6 @@ void test_image_scaling(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t o
         .scissor_x1 = scaling_image_width - 1,
         .scissor_y1 = scaling_image_height - 1,
         .type = (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_external),
-        .transparent = SR_PIXEL_MAGENTA,
     };
     // Checkerboard; LSB rows are byte padded (bit 0 is x = 0).
     static const uint8_t checkerboard_lsb_bitmap[] PROGMEM = {
@@ -885,7 +884,6 @@ void test_image_scaling(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t o
         .scissor_x1 = scaling_image_width - 1,
         .scissor_y1 = scaling_image_height - 1,
         .type = (sr_backbuffer_type_t)(sr_backbuffer_type_bitmap | sr_backbuffer_type_external),
-        .transparent = SR_PIXEL_MAGENTA,
     };
     // Same checkerboard; MSB rows are packed back to back (pitch in bits).
     static const uint8_t checkerboard_msb_bitmap[] PROGMEM = {
@@ -902,7 +900,6 @@ void test_image_scaling(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t o
         .scissor_x1 = scaling_image_width - 1,
         .scissor_y1 = scaling_image_height - 1,
         .type = (sr_backbuffer_type_t)(sr_backbuffer_type_bitmap | sr_backbuffer_type_bitmap_msb | sr_backbuffer_type_external),
-        .transparent = SR_PIXEL_MAGENTA,
     };
 
     // 1:1 plus scaled copies. 3x and 5x are whole-number scales whose UV step
@@ -992,19 +989,17 @@ void test_image_bilinear(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t 
         .buffer = (uint8_t*)gradient_pixels, .width = 4, .height = 4, .pitch = 4 * sizeof(sr_pixel_t),
         .scissor_x0 = 0, .scissor_y0 = 0, .scissor_x1 = 3, .scissor_y1 = 3,
         .type = (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_external),
-        .transparent = SR_PIXEL_MAGENTA,
     };
     static const sr_backbuffer_t keyed PROGMEM = {
         .buffer = (uint8_t*)keyed_pixels, .width = 6, .height = 6, .pitch = 6 * sizeof(sr_pixel_t),
         .scissor_x0 = 0, .scissor_y0 = 0, .scissor_x1 = 5, .scissor_y1 = 5,
-        .type = (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_external),
-        .transparent = SR_PIXEL_MAGENTA,
+        .type = (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_keyed | sr_backbuffer_type_external),
+        .key = SR_PIXEL_MAGENTA,
     };
     static const sr_backbuffer_t sheet_image PROGMEM = {
         .buffer = (uint8_t*)sheet_pixels, .width = 8, .height = 4, .pitch = 8 * sizeof(sr_pixel_t),
         .scissor_x0 = 0, .scissor_y0 = 0, .scissor_x1 = 7, .scissor_y1 = 3,
         .type = (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_external),
-        .transparent = SR_PIXEL_MAGENTA,
     };
     static const sr_sprite_sheet_t sheet = { .image = &sheet_image, .w = 4, .h = 4, .count = 2 };
 

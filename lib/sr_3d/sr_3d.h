@@ -47,7 +47,7 @@ extern "C" {
  *    (sr_3d_placement_t) a position, rotation and scale to make a transform from.
  *  - **Sprites** (sr_3d_sprite_t): billboards that face the camera, a frame of a sprite sheet each,
  *    at a size in world units or at their image's own size, depth-tested with the meshes and
- *    keyed by their image's transparent colour (sr_3d_draw_sprites(), sr_3d_prepare_sprites()).
+ *    cut out by a keyed image's key (sr_3d_draw_sprites(), sr_3d_prepare_sprites()).
  *  - **Fog** (sr_3d_fog_t): what is drawn fades into a colour with its distance along the view,
  *    given to a mesh's or sprites' draw call (sr_3d_draw_mesh_args_t::fog).
  *  - **Depth:** a z-buffer (sr_3d_z_buffer_t) of 1/z, or under an orthographic projection of
@@ -1220,8 +1220,8 @@ bool sr_3d_animator_finished(const sr_3d_animator_t* animator);
  */
 typedef struct
 {
-    sr_pixel_t color;                   ///< The colour to clear to, where there is no image or its chroma key leaves it.
-    sr_backbuffer_t* image;             ///< A pixmap of the backbuffer's size, or NULL for none: its pixels within its own scissor are drawn over the colour, each over the same pixel, but those equal to its chroma key (sr_backbuffer_t::transparent).
+    sr_pixel_t color;                   ///< The colour to clear to, where there is no image or a keyed image's key leaves it.
+    sr_backbuffer_t* image;             ///< A pixmap of the backbuffer's size, or NULL for none: its pixels within its own scissor are drawn over the colour, each over the same pixel, but a keyed pixmap's pixels equal to its key (sr_backbuffer_type_keyed).
     const sr_3d_z_buffer_t* depth;      ///< A z-buffer of the z-buffer's size, drawn with the same projection and itself cleared to far, whose depth the z-buffer starts from; or NULL for far.
 } sr_3d_clear_args_t;
 
@@ -1374,7 +1374,7 @@ void sr_3d_draw_mesh_with_args(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_
 /**
  *  A sprite: an image, or a frame of a sprite sheet, drawn at a point in the world as a rect
  *  facing the screen, as M3G's Sprite3D. It is depth tested against meshes at that point's depth
- *  and not lit. A pixmap's chroma key and a bitmap's clear bits aren't drawn, so it can be cut out.
+ *  and not lit. A keyed pixmap's key and a bitmap's clear bits aren't drawn, so it can be cut out.
  *  @code
  *  static const sr_3d_sprite_t tree = { .sheet = &tree_sheet,
  *      .size = { SR_FLOAT_TO_FIXED(2.0f), SR_FLOAT_TO_FIXED(3.0f) }, .anchor = SR_3D_SPRITE_BOTTOM };
@@ -1760,7 +1760,7 @@ bool sr_3d_pick_mesh(const sr_3d_ray_t* ray, const sr_3d_mesh_t* mesh, const sr_
 /**
  *  Picks a sprite with a ray: finds whether the sprite, as the camera draws it, has a pixel where
  *  the ray meets it at a t from the ray's near to under the hit's t, and if so sets the hit to
- *  it. A pixmap's chroma key and a bitmap's clear bits aren't drawn, so a ray through them
+ *  it. A keyed pixmap's key and a bitmap's clear bits aren't drawn, so a ray through them
  *  misses the sprite and can meet what is behind it. Sprites and meshes are picked with one hit,
  *  each in turn, and the nearest is the hit:
  *  @code
@@ -3194,7 +3194,7 @@ typedef struct
     int16_t y0;
     int16_t x1;
     int16_t y1;
-    sr_pixel_t color;                   // A pixmap's chroma key, or the colour of a bitmap's set bits (fogged already).
+    sr_pixel_t color;                   // A keyed pixmap's key, or the colour of a bitmap's set bits (fogged already).
     sr_3d_depth_t depth;                // The sprite's depth, at every pixel.
     sr_pixel_t fog;                     // A pixmap's fog colour,
     uint8_t fog_share;                  // and its share of each pixel, 0 to 255 for all of it: 0 for none.
@@ -3233,28 +3233,36 @@ static SR_NOINLINE sr_pixel_t sr_3d_fog_pixel(sr_pixel_t pixel, sr_pixel_t fog, 
     return sr_pack_pixel((uint8_t)((r * keep + fog_r * share + 127) / 255), (uint8_t)((g * keep + fog_g * share + 127) / 255), (uint8_t)((b * keep + fog_b * share + 127) / 255));
 }
 
-// What a sprite's image is, for its scanline function: a pixmap, or a bitmap with the first
-// pixel of each byte in its lowest or highest bit.
-#define SR_3D_SPRITE_PIXMAP 0
+// What a sprite's image is, for its scanline function: a keyed pixmap, a bitmap with the first
+// pixel of each byte in its lowest or highest bit, or an opaque pixmap.
+#define SR_3D_SPRITE_KEYED 0
 #define SR_3D_SPRITE_BITMAP_LSB 1
 #define SR_3D_SPRITE_BITMAP_MSB 2
-#define SR_3D_SPRITE_FORMATS 3
+#define SR_3D_SPRITE_PIXMAP 3
+#define SR_3D_SPRITE_FORMATS 4
+
+// The format of a sprite's image (SR_3D_SPRITE_KEYED and the rest).
+static uint32_t sr_3d_sprite_format(const sr_backbuffer_t* image)
+{
+    if ((image->type & sr_backbuffer_type_pixmap) != 0) { return (image->type & sr_backbuffer_type_keyed) != 0 ? SR_3D_SPRITE_KEYED : SR_3D_SPRITE_PIXMAP; }
+    return (image->type & sr_backbuffer_type_bitmap_msb) != 0 ? SR_3D_SPRITE_BITMAP_MSB : SR_3D_SPRITE_BITMAP_LSB;
+}
 
 // Draws count pixels of a sprite's span, sampling the image row at row (an MSB bitmap's: the
 // image, and the row's first bit row_bit) from U on, depth testing and writing as test and write
 // say. The loop of sr_backbuffer.h's image scanlines and blits, which can't take a depth test: a
-// pixmap's chroma key and a bitmap's clear bits aren't drawn. A fogged pixmap (a bitmap's colour
+// keyed pixmap's key and a bitmap's clear bits aren't drawn. A fogged pixmap (a bitmap's colour
 // is fogged already) blends each pixel in a loop of its own, as the blend in the one loop cost
 // every sprite's its zero-overhead loop and registers on the ESP32. depth_alone, a constant as
 // test and write are, draws the depth of those pixels alone, unfogged: color_buffer isn't used.
 static SR_ALWAYS_INLINE void sr_3d_sprite_pixels(sr_pixel_t* color_buffer, sr_3d_depth_t* depth_buffer, int32_t count, const uint8_t* row, uint32_t row_bit, sr_fixed_t u, sr_fixed_t u_step, sr_pixel_t color, sr_3d_depth_t depth, sr_pixel_t fog, uint32_t fog_share, uint32_t format, bool test, bool write, bool depth_alone)
 {
-    if (format == SR_3D_SPRITE_PIXMAP && fog_share != 0)
+    if ((format == SR_3D_SPRITE_KEYED || format == SR_3D_SPRITE_PIXMAP) && fog_share != 0)
     {
         for (int32_t i = 0; i < count; ++i, u += u_step)
         {
             const sr_pixel_t pixel = ((const sr_pixel_t*)row)[SR_FIXED_TO_INT32(u)];
-            if (pixel == color) { continue; }
+            if (format == SR_3D_SPRITE_KEYED && pixel == color) { continue; }
             if (test && depth < depth_buffer[i]) { continue; }
             if (write) { depth_buffer[i] = depth; }
             color_buffer[i] = sr_3d_fog_pixel(pixel, fog, fog_share);
@@ -3265,10 +3273,14 @@ static SR_ALWAYS_INLINE void sr_3d_sprite_pixels(sr_pixel_t* color_buffer, sr_3d
     {
         const int32_t texel = SR_FIXED_TO_INT32(u);
         sr_pixel_t pixel = color;
-        if (format == SR_3D_SPRITE_PIXMAP)
+        if (format == SR_3D_SPRITE_KEYED)
         {
             pixel = ((const sr_pixel_t*)row)[texel];
             if (pixel == color) { continue; }
+        }
+        else if (format == SR_3D_SPRITE_PIXMAP)
+        {
+            pixel = ((const sr_pixel_t*)row)[texel];
         }
         else if (format == SR_3D_SPRITE_BITMAP_LSB)
         {
@@ -3396,10 +3408,10 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_scanline_sprite(sr_backbuff
 
 #define SR_3D_SPRITE_SCANLINE(name, format, test, write, depth_alone) \
     static void name(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data) { sr_3d_interpolate_scanline_sprite(backbuffer, x, y, width, n, a, a_step, data, format, test, write, depth_alone); }
-SR_3D_SPRITE_SCANLINE(sr_3d_interpolate_scanline_sprite_pixmap, SR_3D_SPRITE_PIXMAP, true, true, false)
-SR_3D_SPRITE_SCANLINE(sr_3d_interpolate_scanline_sprite_pixmap_no_test, SR_3D_SPRITE_PIXMAP, false, true, false)
-static SR_NOIPA void sr_3d_interpolate_scanline_sprite_pixmap_no_write(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data) { sr_3d_interpolate_scanline_sprite(backbuffer, x, y, width, n, a, a_step, data, SR_3D_SPRITE_PIXMAP, true, false, false); }
-SR_3D_SPRITE_SCANLINE(sr_3d_interpolate_scanline_sprite_pixmap_no_depth, SR_3D_SPRITE_PIXMAP, false, false, false)
+SR_3D_SPRITE_SCANLINE(sr_3d_interpolate_scanline_sprite_keyed, SR_3D_SPRITE_KEYED, true, true, false)
+SR_3D_SPRITE_SCANLINE(sr_3d_interpolate_scanline_sprite_keyed_no_test, SR_3D_SPRITE_KEYED, false, true, false)
+static SR_NOIPA void sr_3d_interpolate_scanline_sprite_keyed_no_write(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data) { sr_3d_interpolate_scanline_sprite(backbuffer, x, y, width, n, a, a_step, data, SR_3D_SPRITE_KEYED, true, false, false); }
+SR_3D_SPRITE_SCANLINE(sr_3d_interpolate_scanline_sprite_keyed_no_depth, SR_3D_SPRITE_KEYED, false, false, false)
 SR_3D_SPRITE_SCANLINE(sr_3d_interpolate_scanline_sprite_lsb, SR_3D_SPRITE_BITMAP_LSB, true, true, false)
 SR_3D_SPRITE_SCANLINE(sr_3d_interpolate_scanline_sprite_lsb_no_test, SR_3D_SPRITE_BITMAP_LSB, false, true, false)
 static SR_NOIPA void sr_3d_interpolate_scanline_sprite_lsb_no_write(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data) { sr_3d_interpolate_scanline_sprite(backbuffer, x, y, width, n, a, a_step, data, SR_3D_SPRITE_BITMAP_LSB, true, false, false); }
@@ -3408,19 +3420,26 @@ SR_3D_SPRITE_SCANLINE(sr_3d_interpolate_scanline_sprite_msb, SR_3D_SPRITE_BITMAP
 SR_3D_SPRITE_SCANLINE(sr_3d_interpolate_scanline_sprite_msb_no_test, SR_3D_SPRITE_BITMAP_MSB, false, true, false)
 static SR_NOIPA void sr_3d_interpolate_scanline_sprite_msb_no_write(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data) { sr_3d_interpolate_scanline_sprite(backbuffer, x, y, width, n, a, a_step, data, SR_3D_SPRITE_BITMAP_MSB, true, false, false); }
 SR_3D_SPRITE_SCANLINE(sr_3d_interpolate_scanline_sprite_msb_no_depth, SR_3D_SPRITE_BITMAP_MSB, false, false, false)
+SR_3D_SPRITE_SCANLINE(sr_3d_interpolate_scanline_sprite_pixmap, SR_3D_SPRITE_PIXMAP, true, true, false)
+SR_3D_SPRITE_SCANLINE(sr_3d_interpolate_scanline_sprite_pixmap_no_test, SR_3D_SPRITE_PIXMAP, false, true, false)
+static SR_NOIPA void sr_3d_interpolate_scanline_sprite_pixmap_no_write(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data) { sr_3d_interpolate_scanline_sprite(backbuffer, x, y, width, n, a, a_step, data, SR_3D_SPRITE_PIXMAP, true, false, false); }
+SR_3D_SPRITE_SCANLINE(sr_3d_interpolate_scanline_sprite_pixmap_no_depth, SR_3D_SPRITE_PIXMAP, false, false, false)
 // As the material ones, the test-only ones are reached through a wrapper that restores the span.
 #define SR_3D_SPRITE_SCANLINE_RESTORING(name) \
     static void name##_restoring(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data) { sr_3d_z_buffer_restore_span(((const sr_3d_sprite_context_t*)data.ptr)->z_buffer, y, x, x + width); name(backbuffer, x, y, width, n, a, a_step, data); }
-SR_3D_SPRITE_SCANLINE_RESTORING(sr_3d_interpolate_scanline_sprite_pixmap_no_write)
+SR_3D_SPRITE_SCANLINE_RESTORING(sr_3d_interpolate_scanline_sprite_keyed_no_write)
 SR_3D_SPRITE_SCANLINE_RESTORING(sr_3d_interpolate_scanline_sprite_lsb_no_write)
 SR_3D_SPRITE_SCANLINE_RESTORING(sr_3d_interpolate_scanline_sprite_msb_no_write)
+SR_3D_SPRITE_SCANLINE_RESTORING(sr_3d_interpolate_scanline_sprite_pixmap_no_write)
 #undef SR_3D_SPRITE_SCANLINE_RESTORING
-SR_3D_SPRITE_SCANLINE(sr_3d_interpolate_scanline_sprite_depth_pixmap, SR_3D_SPRITE_PIXMAP, true, true, true)
-SR_3D_SPRITE_SCANLINE(sr_3d_interpolate_scanline_sprite_depth_pixmap_no_test, SR_3D_SPRITE_PIXMAP, false, true, true)
+SR_3D_SPRITE_SCANLINE(sr_3d_interpolate_scanline_sprite_depth_keyed, SR_3D_SPRITE_KEYED, true, true, true)
+SR_3D_SPRITE_SCANLINE(sr_3d_interpolate_scanline_sprite_depth_keyed_no_test, SR_3D_SPRITE_KEYED, false, true, true)
 SR_3D_SPRITE_SCANLINE(sr_3d_interpolate_scanline_sprite_depth_lsb, SR_3D_SPRITE_BITMAP_LSB, true, true, true)
 SR_3D_SPRITE_SCANLINE(sr_3d_interpolate_scanline_sprite_depth_lsb_no_test, SR_3D_SPRITE_BITMAP_LSB, false, true, true)
 SR_3D_SPRITE_SCANLINE(sr_3d_interpolate_scanline_sprite_depth_msb, SR_3D_SPRITE_BITMAP_MSB, true, true, true)
 SR_3D_SPRITE_SCANLINE(sr_3d_interpolate_scanline_sprite_depth_msb_no_test, SR_3D_SPRITE_BITMAP_MSB, false, true, true)
+SR_3D_SPRITE_SCANLINE(sr_3d_interpolate_scanline_sprite_depth_pixmap, SR_3D_SPRITE_PIXMAP, true, true, true)
+SR_3D_SPRITE_SCANLINE(sr_3d_interpolate_scanline_sprite_depth_pixmap_no_test, SR_3D_SPRITE_PIXMAP, false, true, true)
 #undef SR_3D_SPRITE_SCANLINE
 
 // The sprite scanline functions by [depth alone][format][depth_mode], as
@@ -3428,14 +3447,16 @@ SR_3D_SPRITE_SCANLINE(sr_3d_interpolate_scanline_sprite_depth_msb_no_test, SR_3D
 // nothing (NULL).
 static const sr_interpolate_scanline_t sr_3d_sprite_scanlines[2][SR_3D_SPRITE_FORMATS][4] = {
     {
-        { &sr_3d_interpolate_scanline_sprite_pixmap, &sr_3d_interpolate_scanline_sprite_pixmap_no_test, &sr_3d_interpolate_scanline_sprite_pixmap_no_write_restoring, &sr_3d_interpolate_scanline_sprite_pixmap_no_depth },
+        { &sr_3d_interpolate_scanline_sprite_keyed, &sr_3d_interpolate_scanline_sprite_keyed_no_test, &sr_3d_interpolate_scanline_sprite_keyed_no_write_restoring, &sr_3d_interpolate_scanline_sprite_keyed_no_depth },
         { &sr_3d_interpolate_scanline_sprite_lsb, &sr_3d_interpolate_scanline_sprite_lsb_no_test, &sr_3d_interpolate_scanline_sprite_lsb_no_write_restoring, &sr_3d_interpolate_scanline_sprite_lsb_no_depth },
         { &sr_3d_interpolate_scanline_sprite_msb, &sr_3d_interpolate_scanline_sprite_msb_no_test, &sr_3d_interpolate_scanline_sprite_msb_no_write_restoring, &sr_3d_interpolate_scanline_sprite_msb_no_depth },
+        { &sr_3d_interpolate_scanline_sprite_pixmap, &sr_3d_interpolate_scanline_sprite_pixmap_no_test, &sr_3d_interpolate_scanline_sprite_pixmap_no_write_restoring, &sr_3d_interpolate_scanline_sprite_pixmap_no_depth },
     },
     {
-        { &sr_3d_interpolate_scanline_sprite_depth_pixmap, &sr_3d_interpolate_scanline_sprite_depth_pixmap_no_test, NULL, NULL },
+        { &sr_3d_interpolate_scanline_sprite_depth_keyed, &sr_3d_interpolate_scanline_sprite_depth_keyed_no_test, NULL, NULL },
         { &sr_3d_interpolate_scanline_sprite_depth_lsb, &sr_3d_interpolate_scanline_sprite_depth_lsb_no_test, NULL, NULL },
         { &sr_3d_interpolate_scanline_sprite_depth_msb, &sr_3d_interpolate_scanline_sprite_depth_msb_no_test, NULL, NULL },
+        { &sr_3d_interpolate_scanline_sprite_depth_pixmap, &sr_3d_interpolate_scanline_sprite_depth_pixmap_no_test, NULL, NULL },
     },
 };
 
@@ -8517,7 +8538,7 @@ static SR_ALWAYS_INLINE bool sr_3d_sprite_place_with(sr_3d_sprite_placed_t* plac
     memcpy(placed->corners, corners, sizeof(corners));
 
     const bool pixmap = (image->type & sr_backbuffer_type_pixmap) != 0;
-    const uint32_t format = pixmap ? SR_3D_SPRITE_PIXMAP : (image->type & sr_backbuffer_type_bitmap_msb) != 0 ? SR_3D_SPRITE_BITMAP_MSB : SR_3D_SPRITE_BITMAP_LSB;
+    const uint32_t format = sr_3d_sprite_format(image);
     const uint32_t depth_mode = z_buffer == NULL ? (SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF) : (sprite->compositing & (SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF));
     sr_3d_sprite_context_t* context = &placed->context;
     memset(context, 0, sizeof(*context));
@@ -8528,7 +8549,7 @@ static SR_ALWAYS_INLINE bool sr_3d_sprite_place_with(sr_3d_sprite_placed_t* plac
     context->y0 = frame_y;
     context->x1 = (int16_t)(frame_x + frame_w - 1);
     context->y1 = (int16_t)(frame_y + frame_h - 1);
-    context->color = pixmap ? image->transparent : sprite->color;
+    context->color = pixmap ? image->key : sprite->color;
     context->depth = sr_3d_depth_from_one_over_z(one_over_z);
     if (fog != NULL)
     {
@@ -8614,7 +8635,7 @@ static void sr_3d_emit_sprites(const sr_3d_triangle_list_t* list, sr_3d_triangle
 typedef struct
 {
     const sr_3d_sprite_context_t* context;
-    uint32_t format;                    // SR_3D_SPRITE_PIXMAP, _BITMAP_LSB or _BITMAP_MSB.
+    uint32_t format;                    // sr_3d_sprite_format's.
     int32_t column;
     bool drawn;
     int32_t texel_x;
@@ -8638,9 +8659,13 @@ static void sr_3d_pick_sprite_scanline(sr_backbuffer_t* backbuffer, int32_t x, i
     const int32_t texel = SR_FIXED_TO_INT32((sr_fixed_t)((uint32_t)u + (uint32_t)(pick->column - x) * (uint32_t)u_step));
     const uint8_t* buffer = context->buffer;
     bool drawn;
-    if (pick->format == SR_3D_SPRITE_PIXMAP)
+    if (pick->format == SR_3D_SPRITE_KEYED)
     {
         drawn = ((const sr_pixel_t*)(buffer + context->pitch * v))[texel] != context->color;
+    }
+    else if (pick->format == SR_3D_SPRITE_PIXMAP)
+    {
+        drawn = true;
     }
     else if (pick->format == SR_3D_SPRITE_BITMAP_LSB)
     {
@@ -8718,7 +8743,7 @@ bool sr_3d_pick_sprite(const sr_3d_ray_t* ray, const sr_3d_camera_t* camera, con
     sr_3d_sprite_pick_t pick;
     memset(&pick, 0, sizeof(pick));
     pick.context = &placed.context;
-    pick.format = (image->type & sr_backbuffer_type_pixmap) != 0 ? SR_3D_SPRITE_PIXMAP : (image->type & sr_backbuffer_type_bitmap_msb) != 0 ? SR_3D_SPRITE_BITMAP_MSB : SR_3D_SPRITE_BITMAP_LSB;
+    pick.format = sr_3d_sprite_format(image);
     pick.column = column;
     // Its two triangles, as sr_3d_emit_sprite emits them: they share an edge, so one at most
     // draws the pixel. A set-up triangle is its vertices and gradients: 4 + 4 + 2 * 2 values.

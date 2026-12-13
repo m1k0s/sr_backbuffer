@@ -132,7 +132,8 @@ static void orthographic_scene_create(sr_backbuffer_t* backbuffer)
     // A tree, 24 by 40: a trunk under a canopy of three circles.
     sr_backbuffer_t* tree = sr_pixmap_create(24, 40, NULL, backbuffer->display->allocator, backbuffer->display->allocator);
     assert(tree != NULL);
-    sr_clear(tree, tree->transparent);
+    tree->type = (sr_backbuffer_type_t)(tree->type | sr_backbuffer_type_keyed);
+    sr_clear(tree, tree->key);
     sr_fill_rect(tree, SR_CLIP_CHECKED_NONE, 10, 26, 4, 14, sr_pack_pixel(110, 70, 30));
     sr_fill_circle(tree, SR_CLIP_CHECKED_NONE, 2, 10, 20, 20, sr_pack_pixel(30, 120, 40));
     sr_fill_circle(tree, SR_CLIP_CHECKED_NONE, 5, 1, 14, 14, sr_pack_pixel(50, 160, 60));

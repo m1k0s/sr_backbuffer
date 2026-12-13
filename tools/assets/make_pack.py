@@ -166,7 +166,8 @@ static void compare_texture(const char* name, const sr_backbuffer_t* a, const sr
 {
     if ((a == NULL) != (b == NULL)) { differ(name, "a material's texture"); return; }
     if (a == NULL) { return; }
-    if (a->width != b->width || a->height != b->height || a->transparent != b->transparent) { differ(name, "a texture's size or key"); return; }
+    // An opaque pixmap's key isn't drawn with, so only a keyed one's is compared.
+    if (a->width != b->width || a->height != b->height || ((a->type & sr_backbuffer_type_keyed) != 0 && a->key != b->key)) { differ(name, "a texture's size or key"); return; }
     // A row's bytes: a pixmap's pixels, or an LSB bitmap's bits, a byte for each 8.
     const size_t row = (a->type & sr_backbuffer_type_bitmap) != 0 ? (a->width + 7u) / 8u : a->width * sizeof(sr_pixel_t);
     if (a->type != b->type) { differ(name, "a texture's kind"); return; }

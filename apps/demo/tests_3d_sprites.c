@@ -53,7 +53,8 @@ static sr_backbuffer_t* sprites_pixmap(sr_backbuffer_t* backbuffer, uint16_t w, 
 {
     sr_backbuffer_t* image = sr_pixmap_create(w, h, NULL, backbuffer->display->allocator, backbuffer->display->allocator);
     assert(image != NULL);
-    sr_clear(image, image->transparent);
+    image->type = (sr_backbuffer_type_t)(image->type | sr_backbuffer_type_keyed);
+    sr_clear(image, image->key);
     return image;
 }
 

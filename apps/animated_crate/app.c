@@ -159,7 +159,6 @@ static const sr_backbuffer_t crate_texture = {
     .scissor_x1 = CRATE_TEXTURE_SIZE - 1,
     .scissor_y1 = CRATE_TEXTURE_SIZE - 1,
     .type = (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_external),
-    .transparent = SR_PIXEL_MAGENTA,
 };
 static const sr_3d_material_t crate_material = {
     .ambient = { SR_FIXED_1 / 4, SR_FIXED_1 / 4, SR_FIXED_1 / 4 },

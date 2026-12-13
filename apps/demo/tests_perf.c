@@ -977,7 +977,8 @@ static void perf_fills(sr_backbuffer_t* backbuffer)
 // Sprites against the mesh they stand in for: a square of PERF_SPRITE_PIXELS a side, prepared
 // and drawn on this thread after a z-buffer clear, as a sprite at its image's size, as one
 // scaled up 2x from a quarter of the image, and as perf_fills' quad textured with the same
-// image (unlit, affine). The image has a key no pixel of it matches, so every pixel is drawn.
+// image (unlit, affine). The image is keyed by a key no pixel of it matches, so every pixel is
+// drawn and tested; then the same sprite opaque.
 #define PERF_SPRITE_PIXELS 128
 static sr_3d_sprite_t perf_sprite;
 static sr_sprite_sheet_t perf_sprite_sheet;
@@ -1006,7 +1007,8 @@ static void perf_sprites(sr_backbuffer_t* backbuffer)
             sr_fill_rect(image, SR_CLIP_CHECKED_NONE, (int16_t)x, (int16_t)y, 8, 8, ((x ^ y) & 8) != 0 ? sr_pack_pixel(200, 160, 90) : sr_pack_pixel(60, 90, 140));
         }
     }
-    image->transparent = sr_pack_pixel(255, 0, 255);
+    image->type = (sr_backbuffer_type_t)(image->type | sr_backbuffer_type_keyed);
+    image->key = sr_pack_pixel(255, 0, 255);
 
     // World units for PERF_SPRITE_PIXELS at the quad's distance.
     const sr_fixed_t side = SR_FIXED_DIV(SR_FIXED_MUL(SR_INT32_TO_FIXED(PERF_SPRITE_PIXELS), -perf_sprite_z), SR_FIXED_MUL(perf_grid_camera.projection.y_scale, perf_grid_camera.half_height));
@@ -1021,6 +1023,9 @@ static void perf_sprites(sr_backbuffer_t* backbuffer)
     perf_sprite.size[0] = 0;
     perf_sprite.size[1] = 0;
     perf_run(backbuffer, "3d sprite", &perf_op_sprite, 1);
+    image->type = (sr_backbuffer_type_t)(image->type & ~sr_backbuffer_type_keyed);
+    perf_run(backbuffer, "3d sprite opaque", &perf_op_sprite, 1);
+    image->type = (sr_backbuffer_type_t)(image->type | sr_backbuffer_type_keyed);
 
     perf_sprite_sheet.w = PERF_SPRITE_PIXELS / 2;
     perf_sprite_sheet.h = PERF_SPRITE_PIXELS / 2;
@@ -1803,9 +1808,12 @@ void test_perf(sr_display_t* display, sr_backbuffer_t* bitmap, sr_backbuffer_t* 
     perf_seed = 24; perf_rects(backbuffer, (int16_t)(pixmap->width * 2), (int16_t)(pixmap->height * 2), false);
     perf_run(backbuffer, "sr_draw_image pixmap 2x", &perf_op_draw_image, PERF_SHAPES);
     perf_run(backbuffer, "sr_draw_image pixmap 2x bilinear", &perf_op_draw_image_bilinear, PERF_SHAPES);
-    // The same with a chroma key the image doesn't have, so that every pixel is drawn.
-    const sr_pixel_t transparent = pixmap->transparent;
-    pixmap->transparent = sr_pack_pixel(40, 80, 120);
+    // The same with a key the image doesn't have, so that every pixel is drawn, still tested.
+    const sr_pixel_t key = pixmap->key;
+    pixmap->key = sr_pack_pixel(40, 80, 120);
+    perf_seed = 21; perf_rects(backbuffer, pixmap->width, pixmap->height, false);
+    perf_run(backbuffer, "sr_draw_image pixmap 1x opaque", &perf_op_draw_image, PERF_SHAPES);
+    perf_seed = 24; perf_rects(backbuffer, (int16_t)(pixmap->width * 2), (int16_t)(pixmap->height * 2), false);
     perf_run(backbuffer, "sr_draw_image pixmap 2x opaque", &perf_op_draw_image, PERF_SHAPES);
     perf_run(backbuffer, "sr_draw_image pixmap 2x opaque bilinear", &perf_op_draw_image_bilinear, PERF_SHAPES);
     // Half its columns at 2x, the same rows: with the line above, parts a row's cost from a
@@ -1820,7 +1828,15 @@ void test_perf(sr_display_t* display, sr_backbuffer_t* bitmap, sr_backbuffer_t* 
     perf_run(backbuffer, "sr_draw_image pixmap 8x opaque", &perf_op_draw_image, PERF_SHAPES);
     perf_run(backbuffer, "sr_draw_image pixmap 8x opaque bilinear", &perf_op_draw_image_bilinear, PERF_SHAPES);
     sr_scissor(pixmap, whole.scissor_x0, whole.scissor_y0, (int16_t)(whole.scissor_x1 - whole.scissor_x0 + 1), (int16_t)(whole.scissor_y1 - whole.scissor_y0 + 1));
-    pixmap->transparent = transparent;
+    pixmap->key = key;
+    // Opaque: at 1x each row copied whole, scaled with no key to test.
+    pixmap->type = (sr_backbuffer_type_t)(pixmap->type & ~sr_backbuffer_type_keyed);
+    perf_seed = 21; perf_rects(backbuffer, pixmap->width, pixmap->height, false);
+    perf_run(backbuffer, "sr_draw_image pixmap 1x unkeyed", &perf_op_draw_image, PERF_SHAPES);
+    perf_seed = 24; perf_rects(backbuffer, (int16_t)(pixmap->width * 2), (int16_t)(pixmap->height * 2), false);
+    perf_run(backbuffer, "sr_draw_image pixmap 2x unkeyed", &perf_op_draw_image, PERF_SHAPES);
+    perf_run(backbuffer, "sr_draw_image pixmap 2x unkeyed bilinear", &perf_op_draw_image_bilinear, PERF_SHAPES);
+    pixmap->type = (sr_backbuffer_type_t)(pixmap->type | sr_backbuffer_type_keyed);
     perf_image = bitmap;
     perf_seed = 23; perf_rects(backbuffer, bitmap->width, bitmap->height, false);
     perf_run(backbuffer, "sr_draw_image bitmap 1x", &perf_op_draw_image, PERF_SHAPES);

@@ -146,8 +146,7 @@ live on the stack, with nothing to destroy:
 // A 64x64 thumbnail at column 0, row 0 of the frame.
 sr_backbuffer_t thumbnail = { .buffer = (uint8_t*)&frame[0][0], .width = 64, .height = 64,
                               .pitch = 1920 * sizeof(sr_pixel_t),
-                              .type = sr_backbuffer_type_pixmap,
-                              .transparent = SR_PIXEL_MAGENTA };
+                              .type = sr_backbuffer_type_pixmap };
 sr_scissor_reset(&thumbnail);         // the scissor: the whole pixmap
 sr_clear(&thumbnail, SR_PIXEL_BLACK);
 ```

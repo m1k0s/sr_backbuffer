@@ -1304,8 +1304,9 @@ void test_3d_scene_trace_start(sr_backbuffer_t* backbuffer)
         if (scene_trace_image != NULL) { sr_backbuffer_destroy(scene_trace_image); }
         scene_trace_image = sr_pixmap_create(w, h, NULL, backbuffer->display->allocator, backbuffer->display->allocator);
         assert(scene_trace_image != NULL);
+        scene_trace_image->type = (sr_backbuffer_type_t)(scene_trace_image->type | sr_backbuffer_type_keyed);
     }
-    sr_clear(scene_trace_image, scene_trace_image->transparent);
+    sr_clear(scene_trace_image, scene_trace_image->key);
     scene_trace_next = 0;
 }
 

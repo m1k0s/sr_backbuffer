@@ -441,9 +441,8 @@ void app_init(sr_display_t* app_display)
 
     pixmap = sr_pixmap_create(gear_width + 4, gear_height + 4, NULL, allocator, allocator);
     assert(pixmap != NULL);
-    sr_pixel_t transparent = SR_PIXEL_MAGENTA;
-    pixmap->transparent = transparent;
-    sr_clear(pixmap, transparent);
+    pixmap->type = (sr_backbuffer_type_t)(pixmap->type | sr_backbuffer_type_keyed);
+    sr_clear(pixmap, pixmap->key);
     sr_draw_image(pixmap, SR_CLIP_CHECKED_ALL, 1, 1, bitmap->width, bitmap->height, bitmap, SR_PIXEL_BLACK);
     sr_draw_image(pixmap, SR_CLIP_CHECKED_ALL, 2, 1, bitmap->width, bitmap->height, bitmap, SR_PIXEL_BLACK);
     sr_draw_image(pixmap, SR_CLIP_CHECKED_ALL, 3, 1, bitmap->width, bitmap->height, bitmap, SR_PIXEL_BLACK);
