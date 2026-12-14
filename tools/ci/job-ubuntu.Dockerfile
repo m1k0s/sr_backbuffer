@@ -4,4 +4,5 @@
 FROM docker.gitea.com/runner-images:ubuntu-latest
 RUN apt-get update \
     && apt-get install -y libx11-dev libxext-dev libxrender-dev libxi-dev clang llvm \
+       libclang-rt-dev \
     && rm -rf /var/lib/apt/lists/*
