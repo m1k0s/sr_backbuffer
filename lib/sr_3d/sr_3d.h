@@ -1799,8 +1799,6 @@ bool sr_3d_pick_mesh(const sr_3d_ray_t* ray, const sr_3d_mesh_t* mesh, const sr_
  *  - A sprite drawing drops is never hit: one nearer than the near plane, too big or small to
  *    draw, or off the viewport. A ray parallel to its plane never meets it. Its compositing is
  *    ignored: a sprite drawn over everything (SR_3D_DEPTH_TEST_OFF) is still hit at its depth.
- *  - It samples as a display draws, through a triangle list. Drawn straight into a pixmap
- *    built with SR_TRIANGLE_RASTERIZER 0, a texel's edge can lie a pixel apart.
  *  - It allocates nothing and only reads the sprite, its sheet and image, so it can be called
  *    while they are drawn, and on several threads at once.
  *  @param ray      the ray (sr_3d_ray_t), in world space.

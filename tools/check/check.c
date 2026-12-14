@@ -771,6 +771,67 @@ static bool pixmaps_equal(sr_backbuffer_t* a, sr_backbuffer_t* b)
     return true;
 }
 
+// Fills its span in white whatever the attributes, so that drawing shows only the pixels covered.
+static void scanline_cover(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
+{
+    SR_UNUSED(n);
+    SR_UNUSED(a);
+    SR_UNUSED(a_step);
+    SR_UNUSED(data);
+    sr_pixel_t* row = (sr_pixel_t*)sr_backbuffer_row(backbuffer, y) + x;
+    for (int32_t i = 0; i < width; ++i) { row[i] = SR_PIXEL_WHITE; }
+}
+
+// A triangle drawn by sr_interpolate_polygon covers the pixels sr_interpolate_triangle does, with
+// and without attributes (which can differ in the last bit, so aren't compared), whole and
+// clipped: random triangles of either winding on the subpixel grid, many reaching off the pixmap.
+static void check_polygon_triangles(sr_allocator_t a)
+{
+    const int32_t width = 64;
+    const int32_t height = 48;
+    sr_backbuffer_t* targets[2] = { sr_pixmap_create((uint16_t)width, (uint16_t)height, NULL, a, a), sr_pixmap_create((uint16_t)width, (uint16_t)height, NULL, a, a) };
+    uint32_t seed = 12345;
+    for (uint32_t c = 0; c < 500; ++c)
+    {
+        // Three vertices of x, y and three attributes, x and y in sixteenths of a pixel.
+        sr_fixed_t v[3][5];
+        for (int32_t i = 0; i < 3; ++i)
+        {
+            for (int32_t j = 0; j < 5; ++j)
+            {
+                seed = seed * 1664525u + 1013904223u;
+                const int32_t r = (int32_t)(seed >> 8);
+                v[i][j] = j == 0 ? (r % ((width + 32) * 16) - 16 * 16) * (SR_FIXED_1 / 16)
+                        : j == 1 ? (r % ((height + 24) * 16) - 12 * 16) * (SR_FIXED_1 / 16)
+                        : SR_INT32_TO_FIXED(r % 256);
+            }
+        }
+        const sr_fixed_t* const vertices[3] = { v[0], v[1], v[2] };
+        for (uint16_t n = 2; n <= 5; n += 3)
+        {
+            for (int32_t clipped = 0; clipped < 2; ++clipped)
+            {
+                for (int32_t k = 0; k < 2; ++k)
+                {
+                    if (clipped != 0) { sr_scissor(targets[k], 5, 4, 50, 37); } else { sr_scissor_reset(targets[k]); }
+                    sr_clear(targets[k], SR_PIXEL_BLACK);
+                }
+                sr_interpolate_triangle(targets[0], SR_CLIP_CHECKED_NONE, n, v[0], v[1], v[2], &scanline_cover, (sr_handle_t){ .ptr = NULL });
+                sr_interpolate_polygon(targets[1], SR_CLIP_CHECKED_NONE, n, 3, vertices, &scanline_cover, (sr_handle_t){ .ptr = NULL });
+                if (!pixmaps_equal(targets[0], targets[1]))
+                {
+                    fprintf(stderr, "a triangle, case %u, %u attributes%s: sr_interpolate_polygon covers other pixels than sr_interpolate_triangle\n", (unsigned)c, (unsigned)(n - 2), clipped != 0 ? ", clipped" : "");
+                    check.failed = true;
+                }
+            }
+        }
+    }
+    for (int32_t k = 0; k < 2; ++k)
+    {
+        sr_backbuffer_destroy(targets[k]);
+    }
+}
+
 // Opaque pixmaps against keyed ones whose key no pixel has: each draws the same pixels, as an
 // image or a sheet's frame drawn 1:1, clipped, mirrored, scaled to the nearest texel and blended,
 // as text in a pixmap font and as a 3D sprite.
@@ -1050,9 +1111,7 @@ static bool z_buffers_equal(const sr_3d_z_buffer_t* a, const sr_3d_z_buffer_t* b
 // Drawing into a z-buffer alone (a NULL backbuffer): the depth is what drawing the same meshes
 // and sprites into a pixmap with that z-buffer leaves, with no light, through sr_3d_draw_mesh and
 // through a triangle list in bands, with culling, a depth offset and keyed sprite texels,
-// under perspective and orthographic cameras. Each is compared with drawing the same way: a list
-// draws set-up triangles whatever SR_TRIANGLE_RASTERIZER says, and sr_3d_draw_mesh into a
-// pixmap as it says.
+// under perspective and orthographic cameras. Each is compared with drawing the same way.
 static void check_depth_only(sr_allocator_t a)
 {
     const int32_t width = 120;
@@ -1189,8 +1248,8 @@ static void place_mesh(sr_3d_mesh_instance_t* instance, const sr_3d_mesh_t* mesh
     sr_3d_transform_scale(&instance->model, scale, scale, scale);
 }
 
-// Meshes and sprites, through a list if there is one, as a display draws them (set-up triangles
-// whatever SR_TRIANGLE_RASTERIZER says), or with sr_3d_draw_mesh and sr_3d_draw_sprites.
+// Meshes and sprites, through a list if there is one, as a display draws them, or with
+// sr_3d_draw_mesh and sr_3d_draw_sprites.
 static void draw_staged_part(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const staged_scene_t* s, const sr_3d_light_t* light, const sr_3d_mesh_instance_t* meshes, uint32_t mesh_count, const sr_3d_sprite_instance_t* sprites, uint32_t sprite_count, sr_run_parallel_t run)
 {
     if (list != NULL)
@@ -2383,6 +2442,7 @@ int main(int argc, char** argv)
 
     sr_allocator_t a = { { NULL }, &allocate, &deallocate };
     check_band_skipping(a);
+    check_polygon_triangles(a);
     check_sprite_picking(a);
     check_opaque_images(a);
     check_hit_texcoords();
