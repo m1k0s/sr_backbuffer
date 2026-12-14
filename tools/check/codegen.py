@@ -4,7 +4,9 @@
 # zero-overhead loop, or takes more instructions, more stack accesses (values that didn't fit in
 # registers) or more calls, or when a function's loops change. GCC's register allocation and its
 # choice of loop swing with small changes anywhere in a function; this names the loop that did.
-# Run after pio run, or with --build:
+# It also prints, without failing, each function whose size changed by 5% or more: code that
+# grows can slow a loop by where it places it, though the loop itself is the same.
+# Run after pio run, or with --build; it refuses a build older than the sources it is of:
 #
 #   tools/check/codegen.py [--update] [--build] [env]
 #   tools/check/codegen.py --disasm FUNCTION [--build [--flags FLAGS]] [env]
@@ -60,12 +62,14 @@ for path in (build, objdump):
 
 # The functions checked, the pixel loops' own or those they are inlined into: every scanline,
 # and sr_backbuffer.h's fills, lines, blits and edge walks that the perf suite times. A static
-# function GCC stops emitting on its own (it inlines every call) shows as gone.
+# function GCC stops emitting on its own (it inlines every call) shows as gone. Each name takes
+# its variants too (sr_blit_pixmap_keyed), so that a new one shows as new rather than going
+# unchecked.
 CHECKED = re.compile(r'sr_3d_interpolate_scanline_\w+|sr_interpolate_scanline_\w+|'
-                     r'sr_(clear|fill_rect|fill_rect_rounded|fill_rect_multi_color|fill_circle|fill_circle_aliased|aa_rounded_rect|aa_span|'
+                     r'sr_(clear|fill_rect|fill_circle|aa_rounded_rect|aa_span|'
                      r'draw_line_horizontal_noclip|draw_line_vertical_noclip|draw_line_noclip|'
-                     r'draw_line_steps|draw_aa_line_clip|blit_pixmap|blit_pixmap_keyed|blit_bitmap_lsb|blit_bitmap_msb|'
-                     r'text_draw_run|edge_table_scan|interpolate_dda_pair|attribute_plane_row|bilinear_run_565|bilinear_run_565_keyed)')
+                     r'draw_line_steps|draw_aa_line_clip|blit_pixmap|blit_bitmap|'
+                     r'text_draw_run|edge_table_scan|interpolate_dda_pair|attribute_plane_row|bilinear_run)(_\w+)?')
 # With the object file, section, offset in it and size of each.
 functions = {}
 near = set()                            # With --disasm: functions whose names start with it.
@@ -93,6 +97,24 @@ for directory, _, names in os.walk(build):
 if not functions:
     sys.exit(f'codegen: no function {options.disasm} in {build} (inlined everywhere?)'
              + (f'; these start with it: {", ".join(sorted(near)[:20])}' if near else '') if options.disasm else f'codegen: no pixel loop functions in {build}')
+
+# A build older than the sources it is of checks, or records, the code before the change. Only
+# the objects holding the checked functions count: another file's edit doesn't make them stale.
+if not options.build:
+    built = min(os.path.getmtime(obj) for obj, _, _, _ in functions.values())
+    newest, newest_path = 0, None
+    for top in ('lib', os.path.join('apps', 'demo'), os.path.join('apps', 'content'), os.path.join('platforms', 'esp32'), os.path.join('platforms', 'common')):
+        for directory, _, names in os.walk(os.path.join(repo, top)):
+            for name in names:
+                if name.endswith(('.h', '.c', '.cpp')):
+                    path = os.path.join(directory, name)
+                    if os.path.getmtime(path) > newest:
+                        newest, newest_path = os.path.getmtime(path), path
+    if newest > built:
+        message = f'codegen: the build in .pio is older than {os.path.relpath(newest_path, repo)}: run with --build'
+        if not options.disasm:
+            sys.exit(message)
+        print(message.replace(': run with', ', so this may not be the code it makes: run with'), file=sys.stderr)
 
 def disassemble(obj, section, start, stop):
     out = subprocess.run([objdump, '-d', '--no-show-raw-insn', '-j', section, f'--start-address={start:#x}', f'--stop-address={stop:#x}', obj], capture_output=True, text=True, check=True).stdout
@@ -328,27 +350,41 @@ if options.disasm:
     sys.exit(0)
 
 found = {re.split(r'[$.]', s)[0]: loops(instructions_of(s)) for s in sorted(functions)}
+sizes = {}
+for s in sorted(functions):
+    base = re.split(r'[$.]', s)[0]
+    sizes[base] = sizes.get(base, 0) + functions[s][3]
 
 if update:
     with open(budget_path, 'w') as f:
         f.write('# Written by codegen.py --update: each pixel loop function of sr_3d.h and sr_backbuffer.h in\n'
                 '# the ESP32 build, then one line per innermost loop: zero-overhead (loop) or counted by a\n'
                 '# branch, its instructions, its stack accesses and its calls. codegen.py fails when one\n'
-                '# gets worse.\n')
+                '# gets worse. Each function\'s size in bytes, its copies summed, is a line of its own.\n')
         for name in sorted(found):
+            f.write(f'{name} size {sizes[name]}\n')
             for loop in found[name]:
                 f.write(f'{name} {describe(loop)}\n')
     print(f'codegen: {sum(len(v) for v in found.values())} loops in {len(found)} functions written')
     sys.exit(0)
 
 budget = {}
+budget_sizes = {}
 for text in open(budget_path):
     if text.strip() and not text.startswith('#'):
-        name, kind, instructions, stack, calls = text.split()
+        fields = text.split()
+        if fields[1] == 'size':
+            budget_sizes[fields[0]] = int(fields[2])
+            continue
+        name, kind, instructions, stack, calls = fields
         budget.setdefault(name, []).append((kind, int(instructions), int(stack), int(calls)))
 
 failed = False
 better = False
+for name in sorted(set(budget_sizes) & set(sizes)):
+    if abs(sizes[name] - budget_sizes[name]) * 20 >= budget_sizes[name]:
+        print(f'{name}: {sizes[name]} bytes (was {budget_sizes[name]}, '
+              f'{(sizes[name] - budget_sizes[name]) * 100 / budget_sizes[name]:+.0f}%)')
 for name in sorted(set(budget) | set(found)):
     was, now = budget.get(name), found.get(name)
     # A function with no loop, such as a scanline that neither shades nor touches depth, writes

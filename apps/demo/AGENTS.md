@@ -22,6 +22,7 @@
   beside the other optional scenes. Lay it out from the backbuffer's size, offset by `ox`/`oy`;
   a scene that sets its own scissor sets it within the caller's and restores it after. Add it
   to `scene_list` in `tools/check/check.c` too, then `regression.sh --update` for its hashes.
+  `regression.sh --show SCENE` shows it at each angle as PNGs, without editing `render()`.
 - `test_3d_scene` draws every pixel (no clear) and its floor and walls have no depth, so nothing
   may reach behind a wall: see the comment at the top of `tests_3d_scene.c`.
 - `meshes/test_character.h` is the scenes' own copy of `character_male_g.h`, renamed, so that

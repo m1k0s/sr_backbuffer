@@ -40,10 +40,11 @@ written for one board's wiring.
 `tools/board.py <env> --perf` flashes a perf build to a board on this machine, prints one run's
 timings, stack use (`perf: stack`) and heap (`perf: memory`), and flashes the normal build
 back. `--flags "-DINCLUDE_MAIN -DINCLUDE_CANVAS -DINCLUDE_OVERVIEW"` gives a heavier Nuklear UI;
-`--rev <old revision>` builds that, though its perf suite may differ.
+`--against REV` times REV too, in the same run, and prints each entry's change: the baseline,
+not a second run and a script; `--against-lib REV` keeps today's perf suite on REV's `lib/`.
 One build's timings repeat to a fraction of a percent, but code run from flash (3D prepare,
 Nuklear's build) moves by up to 50% (`crates 64 prepare`) when any change moves where it lands:
-before bisecting a slowdown, time both revisions with `--pads 0,688,1376` (`-DPLACEMENT_PAD`);
+before bisecting a slowdown, time with `--against REV --pads 0,688,1376` (`-DPLACEMENT_PAD`);
 a change within an entry's spread is placement. A function changing size moves code against
 other code, which pads don't (`crates 64 prepare` +18%): pad it back with never-run `.fill`.
 To split one function's cost, put `SR_PROBE_BEGIN(x)`/`SR_PROBE_END(x)` around its parts and

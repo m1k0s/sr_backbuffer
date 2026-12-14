@@ -11,6 +11,7 @@
 #   tools/check/regression.sh --compare [REV] [configuration ...]
 #   tools/check/regression.sh --counters [scene ...]          what sr_3d.h counts, per scene
 #   tools/check/regression.sh --sanitize [configuration ...]  the check, under ASan and UBSan
+#   tools/check/regression.sh --show [configuration] FRAME...  frames as PNGs, to look at
 #
 # All configurations and examples by default (configurations.txt). After an intended change, --update and
 # commit the golden files' diff with it. --compare shows what changed against REV, by default
@@ -28,7 +29,10 @@
 # --sanitize builds into build/sanitize with AddressSanitizer and UndefinedBehaviorSanitizer,
 # stopping at the first error: a stale pointer, an overrun or a leak (where the platform finds
 # leaks) fails it even when the pixels come out the same. ubsan.supp lists the undefined
-# behaviour known and filed.
+# behaviour known and filed. --show draws the working tree's frames named, in one configuration
+# (macos by default), and writes them as PNGs to build/regression/show, listing each with its
+# angle and pan: a frame is setting/scene/index (frame/shapes/3), and setting/scene or a scene
+# alone (the setting frame) stands for all of its frames; check --frames lists them.
 set -e
 . "$(dirname "$0")/common.sh"
 build=$here/build/regression
@@ -78,6 +82,57 @@ case $1 in
         # Every scene's lines, or those of the scenes named (the second field).
         "$build/profile/check" --counters | awk -v names=" $* " 'names == "  " || index(names, " " $2 " ")'
         exit "${PIPESTATUS[0]}"
+        ;;
+    --show)
+        shift
+        configuration=macos
+        if [ $# -gt 0 ] && flags_of "$1" >/dev/null 2>&1; then
+            configuration=$1
+            shift
+        fi
+        if [ $# -eq 0 ]; then
+            echo "--show needs frames: setting/scene/index, setting/scene or scene" >&2
+            exit 2
+        fi
+        check_build "$build" "$repo" "$cc" "$cxx" "$configuration" $flags
+        check=$build/$configuration/check
+        out=$build/show
+        rm -rf "$out"
+        mkdir -p "$out"
+        # A scene, or a setting's scene, stands for each of its frames (the setting frame if none)
+        # that isn't panned: one at each angle.
+        ids=()
+        named=" "
+        for name in "$@"; do
+            case $name in
+                */*/*) ids+=("$name"); named="$named$name " ;;
+                *)
+                    case $name in */*) ;; *) name=frame/$name ;; esac
+                    [ -s "$out/frames.txt" ] || "$check" --frames > "$out/frames.txt"
+                    matched=$(awk -v prefix="$name/" 'index($1, prefix) == 1 { print $1 }' "$out/frames.txt")
+                    if [ -z "$matched" ]; then
+                        echo "--show: no frames of $name (check --frames lists them)" >&2
+                        exit 1
+                    fi
+                    ids+=($matched)
+                    ;;
+            esac
+        done
+        "$check" --dump "$out" "${ids[@]}" > "$out/all.txt"
+        # The file names have the ids' slashes as dashes; frames without a pose (nuklear) stay.
+        awk -v named="$named" -v out="$out/" '{
+            id = substr($1, length(out) + 1); sub(/\.ppm:?$/, "", id)
+            keep = $0 !~ /pan \(/ || $0 ~ /pan \(0, 0\)/
+            for (i = split(named, n, " "); i > 0; --i) { gsub("/", "-", n[i]); keep = keep || n[i] == id }
+            if (keep) { print } else { system("rm \"" out id ".ppm\"") }
+        }' "$out/all.txt" > "$out/dumped.txt"
+        if [ ! -s "$out/dumped.txt" ]; then
+            echo "--show: no frame has those ids (check --frames lists them)" >&2
+            exit 1
+        fi
+        python3 "$here/compare.py" --png $(sed 's/:.*//' "$out/dumped.txt")
+        sed 's/\.ppm/.png/' "$out/dumped.txt" | while read -r line; do relative "$line"; done
+        exit 0
         ;;
     -*) sed -n '2,/^set -e/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
 esac

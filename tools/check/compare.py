@@ -2,6 +2,8 @@
 """Turns the frames regression.sh --compare dumped into images to look at.
 
     python3 compare.py OUT CONFIGURATION...
+    python3 compare.py --png PPM...
+
 
 For each configuration, reads the PPM frames the check driver wrote to OUT/<configuration>/old
 and OUT/<configuration>/new (the same names in each), and writes OUT/<configuration>/<name>.png:
@@ -10,7 +12,8 @@ after. A frame that changed also gets OUT/<configuration>/<name>-zoom.png, the t
 cropped to the box around its changed pixels and enlarged, and a line on stdout giving how many
 pixels changed, where, and the zoom's path. A frame in new alone, one only the working tree
 draws, is shown alone. Then writes OUT/index.html, the images by configuration, setting and
-scene. Python's standard library alone.
+scene. With --png, writes each PPM as a PNG beside it, for regression.sh --show. Python's
+standard library alone.
 """
 import html
 import os
@@ -109,6 +112,11 @@ def zoom(panels, width, height, box):
 
 
 def main():
+    if sys.argv[1] == "--png":
+        for path in sys.argv[2:]:
+            write_png(os.path.splitext(path)[0] + ".png", *read_ppm(path))
+            os.remove(path)
+        return
     out, configurations = sys.argv[1], sys.argv[2:]
     page = ["<!doctype html><meta charset=utf-8><title>regression: what changed</title>",
             "<style>body{font:14px sans-serif;background:#222;color:#ddd}img{image-rendering:pixelated;max-width:100%}"

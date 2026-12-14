@@ -309,6 +309,7 @@ static struct
     uint8_t* capture;           // its RGB pixels, when it's to be dumped
     uint16_t capture_width;
     uint16_t capture_height;
+    const char* pose;           // the scene's angle and pan, for --dump to print; "" for none
 
     uint64_t folded[SETTING_COUNT][SCENE_COUNT];
     uint32_t frames[SETTING_COUNT][SCENE_COUNT];
@@ -434,6 +435,7 @@ static void dump(const char* id, uint16_t width, uint16_t height)
         fwrite(&check.capture[row * CAPTURE_MAX_WIDTH * 3], 3, width, file);
     }
     fclose(file);
+    printf("%s%s\n", path, check.pose);
 }
 
 // Presents a display: how many bands sending it took.
@@ -2239,6 +2241,9 @@ static void scenes(sr_display_t* display, uint32_t setting, sr_backbuffer_t* bit
     sr_backbuffer_t* bb = display->backbuffer;
     frame_t f = { bb, bitmap, pixmap, degrees, 0, 0, ox, oy };
     sr_maths_trig(SR_INT32_TO_FIXED(degrees), &f.s, &f.c);
+    char pose[64];
+    snprintf(pose, sizeof(pose), ": %d degrees, pan (%d, %d)", (int)degrees, (int)SR_FIXED_TO_INT32(ox), (int)SR_FIXED_TO_INT32(oy));
+    check.pose = pose;
     uint64_t hashes[SCENE_COUNT] = { 0 };
     for (uint32_t scene = 0; scene < SCENE_COUNT; ++scene)
     {
@@ -2277,6 +2282,7 @@ static void scenes(sr_display_t* display, uint32_t setting, sr_backbuffer_t* bit
             }
         }
     }
+    check.pose = "";
 }
 
 // A file opened as written: its size and bytes, from as many blocks of the allocator as given
@@ -2403,6 +2409,7 @@ int main(int argc, char** argv)
     bool print_hashes = false;
     bool print_counters = false;
     bool coverage = argc == 1;
+    check.pose = "";
     for (int i = 1; i < argc; ++i)
     {
         if (strcmp(argv[i], "--hashes") == 0)
