@@ -36,8 +36,9 @@
 # too) as a stash commit kept under refs/sync/<branch>, not in the stash every worktree shares,
 # fast-forwards the branch to master (or merges master in, if the branch has commits of its own),
 # then puts the work back. CHANGELOG.md merges by union (.gitattributes), so two branches'
-# Unreleased lines don't conflict. Conflicts anywhere else are left marked in the files, and
-# `git stash apply refs/sync/<branch>` brings the work back as it was.
+# Unreleased lines don't conflict. Conflicts anywhere else are listed and left marked in the
+# files, the merge in progress to finish; the uncommitted work then waits under refs/sync/<branch>
+# for `git stash apply refs/sync/<branch>` once the merge is committed.
 import argparse, os, re, shutil, subprocess, sys
 import debian
 
@@ -134,9 +135,18 @@ def sync():
              + (' (signed: Touch ID)' if signed else ''))
         merged = git('merge', '--no-ff', '-q', '-m', f'Merge master into {branch}', 'master', cwd=here, check=False)
         if merged.returncode != 0:
-            git('merge', '--abort', cwd=here, check=False)
-            step(f'merging master failed, and was aborted:\n{(merged.stdout + merged.stderr).strip()}')
-            failed = True
+            conflicts = git('diff', '--name-only', '--diff-filter=U', cwd=here)
+            if not conflicts:
+                git('merge', '--abort', cwd=here, check=False)
+                step(f'merging master failed, and was aborted:\n{(merged.stdout + merged.stderr).strip()}')
+                failed = True
+            else:
+                # The merge stays in progress with its conflicts marked, to finish rather than redo.
+                # The set-aside work can't go back onto a half-merged tree, so it waits.
+                back = f'; then git stash apply refs/sync/{branch} puts the uncommitted work back' if saved else ''
+                sys.exit(f'land.py: merging master left conflicts to resolve in:\n{conflicts}\n'
+                         f'Resolve them, git add them, then git commit --no-edit{back}. '
+                         f'git merge --abort backs out instead.')
     if saved:
         applied = git('stash', 'apply', '-q', saved, cwd=here, check=False)
         conflicts = git('diff', '--name-only', '--diff-filter=U', cwd=here)
