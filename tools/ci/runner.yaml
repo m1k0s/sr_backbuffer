@@ -6,8 +6,8 @@ log:
 runner:
   file: .runner
   # Jobs at once: each is a container, so ESP32 builds don't meet the shared-package race
-  # (platforms/esp32/AGENTS.md).
-  capacity: 2
+  # (platforms/esp32/AGENTS.md). Three, for a run's Linux, sanitize and ESP32 jobs together.
+  capacity: 3
   timeout: 3h
   labels:
     # Gitea's runner image with the Linux job's packages, built on debian by deploy.sh
