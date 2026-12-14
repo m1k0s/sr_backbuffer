@@ -171,10 +171,14 @@ def parse(path):
             # Output filtered through grep or tail, without its header: one run, keyed by its
             # job lines (their timings differ from run to run). tools/precommit.sh prints job
             # lines too, but only regression, desktop and esp32.
+            # ci.py's last lines name a failed run ("failed in run N:"): that run, so that it
+            # counts once with its header's output.
             board = all(job.startswith('board') for _, job in jobs)
-            runs.setdefault('~' + str(hash(tuple(jobs))), ['board' if board else 'ci',
-                            {one_line(j, 90) for s_, j in jobs if s_ == 'FAILED'}, '',
-                            'all passed' in text])
+            named = re.search(r'^failed in run (\d+):', text, re.M)
+            run = runs.setdefault(named.group(1) if named else '~' + str(hash(tuple(jobs))),
+                                  ['board' if board else 'ci', set(), '', False])
+            run[1].update(one_line(j, 90) for s_, j in jobs if s_ == 'FAILED')
+            run[3] = run[3] or 'all passed' in text
 
     for line in open(path, errors='replace'):
         try:
@@ -269,16 +273,17 @@ def parse(path):
                 prompt = [stamp, text, 0, 0]
                 s['prompts'].append(prompt)
 
+    # A run with failed jobs that then passed had them run again by ci.py (the CI's failure).
     for number, (kind, failed, error, passed) in runs.items():
-        status = 'ok' if passed and not failed else ('FAILED ' + '; '.join(sorted(failed))
-                                                     if failed else '?')
+        status = ('ok' if not failed else 'ok, rerun: ' + '; '.join(sorted(failed))) if passed else \
+            ('FAILED ' + '; '.join(sorted(failed)) if failed else '?')
         number = number if number.isdigit() else '-'
         s['ci_lines'].append(f'{number:>5} {kind:5} {status}' +
                              (f' | {error}' if failed and error else ''))
     builds = [run for run in runs.values() if run[0] == 'ci']
     s['ci_runs'] = max(len(builds), ci_calls)
     s['board_runs'] = len(runs) - len(builds)
-    s['ci_failed'] = sum(1 for run in builds if run[1])
+    s['ci_failed'] = sum(1 for run in builds if run[1] and not run[3])
     s['branch'] = next((b for b, _ in branches.most_common() if b not in ('HEAD',)), '')
     s['error_kinds'] = error_kinds.most_common()
     s['repeats'] = [(n, c) for c, n in commands.most_common(5) if n >= REPEAT_MIN]

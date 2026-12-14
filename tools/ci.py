@@ -6,8 +6,14 @@
 #   tools/ci.py --board ENV ARGS  tools/board.py ENV ARGS on ENV's board on debian
 #                                 (.github/workflows/board.yml)
 #   tools/ci.py --perf ENV ARGS   the same with --perf: the perf suite
-#   tools/ci.py --run N           follows run N, already started, as if this had started it:
-#                                 nothing is pushed (--output FILE and -v still apply)
+#   tools/ci.py --run N|URL       follows run N, already started, as if this had started it:
+#                                 nothing is pushed (--output FILE and -v still apply); N is the
+#                                 number in the run's URL, or the URL itself, a job's too
+#   --steps                       then lists each job's steps with their times
+#
+# A job that fails as the CI's (infrastructure(): a setup step, the network, a killed process
+# such as macOS's Killed: 9) is run again, once, if every failed job did, in a run seen going:
+# only those jobs, as the run's next attempt.
 #
 # A full run that passes records the tree it tested (the working tree's, as a git tree hash) in
 # ci_passed.txt in the git common directory, which every worktree shares: tools/land.py lands a
@@ -62,19 +68,22 @@ def token():
     return found.stdout.strip()
 
 
-def get(path, raw=False):
+def get(path, raw=False, method='GET'):
     # Retries a dropped connection or a server error (Gitea restarting) for `patience` seconds,
     # looking for the tunnel again in between; a client error (4xx) is raised at once. Giving up
     # once the run has started says how to follow it again.
     global api
     deadline = time.time() + patience
     while True:
-        request = urllib.request.Request(f'{api}/{path}', headers={'Authorization': f'token {secret}'})
+        request = urllib.request.Request(f'{api}/{path}', headers={'Authorization': f'token {secret}'}, method=method)
         try:
             with urllib.request.urlopen(request, timeout=30) as response:
                 body = response.read().decode('utf-8', 'replace')
             return body if raw else json.loads(body)
         except urllib.error.HTTPError as e:
+            if e.code == 401:
+                sys.exit("ci.py: Gitea refused the token (HTTP 401): the keychain's gitea-local, or GITEA_TOKEN, "
+                         "holds one deleted or mistyped; tools/ci/2_first_setup.md says how to replace it")
             if e.code < 500:
                 raise
             problem = f'HTTP {e.code}'
@@ -126,7 +135,7 @@ def infrastructure(step, first):
 
 
 def duration(job):
-    # A job that never started (skipped, say) has 1970's.
+    # A job or step that never started (skipped, say) has 1970's.
     if not job.get('started_at') or not job.get('completed_at') or job['started_at'].startswith('1970'):
         return ''
     stamp = lambda s: time.mktime(time.strptime(s[:19], '%Y-%m-%dT%H:%M:%S'))
@@ -134,11 +143,20 @@ def duration(job):
     return f' ({seconds // 60} min {seconds % 60} s)' if seconds >= 60 else f' ({seconds} s)'
 
 
+def run_id(given):
+    # --run's N, or a run's or a job's URL as Gitea and ci.py print it, whose number is the run's id.
+    found = re.fullmatch(r'(?:\S*/actions/runs/)?(\d+)(?:/jobs/\d+)?/?', given)
+    if not found:
+        raise argparse.ArgumentTypeError(f'not a run number or URL: {given}')
+    return int(found.group(1))
+
+
 parser = argparse.ArgumentParser(allow_abbrev=False, epilog="Other arguments go to tools/board.py, with --board or --perf.")
 parser.add_argument('--board', metavar='ENV', help="run tools/board.py on ENV's board on debian")
 parser.add_argument('--perf', metavar='ENV', help='the same with --perf: time the perf suite')
-parser.add_argument('--run', metavar='N', type=int, help='follow run N, already started, pushing nothing')
+parser.add_argument('--run', metavar='N|URL', type=run_id, help="follow run N (or a run's or a job's URL), already started, pushing nothing")
 parser.add_argument('--again', action='store_true', help='run even if this tree has passed before')
+parser.add_argument('--steps', action='store_true', help='at the end, each job\'s steps with their times')
 args, board_args = parser.parse_known_args()
 run = None
 if args.board and args.perf:
@@ -262,14 +280,21 @@ else:
         sys.exit(f'ci.py: no run started for {commit[:7]} (does a workflow run on pushes to {branch}?)')
 print(f"run {run['id']} on {branch}: {run.get('html_url', '')}")
 
-# Its jobs, until each has ended or has no runner to take it.
+# Its jobs, until each has ended or has no runner to take it. When every job that failed failed
+# as the CI's (infrastructure()), as when macOS kills xcodebuild, those jobs run again, once, as
+# the run's next attempt, and that attempt is followed: the jobs that passed are not run again.
+attempt = run.get('run_attempt') or 1
+retried = attempt > 1  # a run already run again, as by hand, is not run again here
+live = not args.run    # a run seen going: one that had ended when --run found it is only reported
 reported = set()
 failed = []
 failed_lines = []  # their lines, again at the end: what `ci.py | tail` shows after the logs
+infra = []         # whether each failed job failed as the CI's
 unfinished = []    # the names of jobs cancelled, or with no runner to take them
 unserved = {}      # job id: when it was first seen queued with no runner for its labels
 while True:
-    jobs = get(f"actions/runs/{run['id']}/jobs").get('jobs') or []
+    jobs = get(f"actions/runs/{run['id']}/attempts/{attempt}/jobs").get('jobs') or []
+    live = live or any(job['status'] != 'completed' for job in jobs)
     # A runner busy with a job is waited for, whatever its status says.
     runners = [r for r in (get('actions/runners').get('runners') or [])
                if r.get('status') == 'online' or r.get('busy')]
@@ -286,7 +311,8 @@ while True:
                 failed.append(job)
                 _, _, step, first = job_log(job)
                 why = f': {step}' + (f': {first[:200]}' if first else '')
-                if infrastructure(step, first):
+                infra.append(infrastructure(step, first))
+                if infra[-1]:
                     why += ' (the CI\'s, it seems: run it again before changing code)'
             elif word == 'cancelled':
                 unfinished.append(job['name'])
@@ -305,7 +331,30 @@ while True:
         else:
             waiting += 1
     if jobs and waiting == 0:
-        break
+        if not (failed and all(infra) and not unfinished and not retried and live):
+            break
+        retried = True
+        names = sorted({job['name'] for job in failed})
+        try:
+            get(f"actions/runs/{run['id']}/rerun-failed-jobs", raw=True, method='POST')
+        except urllib.error.HTTPError as e:
+            # A token that only reads (read:repository) can't: the run is reported as it is.
+            print(f"not rerunning {', '.join(names)}: Gitea refused (HTTP {e.code}; the token needs write:repository)", flush=True)
+            break
+        print(f"rerunning {', '.join(names)} in run {run['id']}: the CI's failure, it seems", flush=True)
+        for _ in range(30):
+            time.sleep(2)
+            if (get(f"actions/runs/{run['id']}").get('run_attempt') or 1) > attempt:
+                break
+        else:
+            sys.exit(f"ci.py: run {run['id']} started no new attempt; follow it with tools/ci.py --run {run['id']}")
+        attempt += 1
+        # The new attempt's jobs that have ended are those carried over from the last: not
+        # reported again.
+        reported = {job['id'] for job in get(f"actions/runs/{run['id']}/attempts/{attempt}/jobs").get('jobs') or []
+                    if job['status'] == 'completed' and job['name'] not in names}
+        failed, failed_lines, infra, unserved = [], [], [], {}
+        continue
     time.sleep(poll)
 
 # A failed job's output up to its first failed step (the runner's line naming it, and its exit
@@ -334,6 +383,13 @@ if board:
                 with open(output, 'w') as f:
                     f.write('\n'.join(line for line in lines[start + 1:end] if line != 'board.py: it panicked:') + '\n')
                 print(f'wrote {output}')
+# With --steps, each job's steps and their times, from the job's record rather than its log.
+if args.steps:
+    for job in jobs:
+        print(f"\n{job['name']}{duration(job)}:")
+        for step in job.get('steps') or []:
+            word = {'success': 'ok', 'skipped': 'skipped', 'failure': 'FAILED'}.get(step.get('conclusion'), step.get('conclusion') or step.get('status', ''))
+            print(f"  {word:<10}{step['name']}{duration(step)}")
 if failed:
     print(f"\nfailed in run {run['id']}:")
     print('\n'.join(failed_lines))

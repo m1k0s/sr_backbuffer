@@ -7,7 +7,8 @@ The local origin and CI server: Gitea in Docker on debian.local (`compose.yaml`,
 
 - The user owns its accounts and credentials: the admin account, SSH keys, API and runner
   tokens. Never create an account, or put a token in a file, a command line or a URL.
-  `tools/ci.py` reads the user's read-only token from the macOS keychain (item `gitea-local`).
+  `tools/ci.py` reads the user's token, `write:repository` so that it can rerun a job, from the
+  macOS keychain (item `gitea-local`).
 - The Windows VM's runner is `C:\act_runner` (act_runner.exe, `config.yaml` from
   `runner-windows.yaml`, `.runner`), started at boot as SYSTEM by the scheduled task `act_runner`:
   no one need be logged in. After changing its config, copy it there and restart the task.
@@ -16,8 +17,9 @@ The local origin and CI server: Gitea in Docker on debian.local (`compose.yaml`,
   unless it is an app bundle the user allowed (`5_mac_runner.md`); `connect: no route to host`
   means it isn't allowed, or is listed but off.
 - A `Killed: 9` in a Mac Xcode step's first second is macOS reusing a dead extension's PID
-  (filecoordinationd logs `Detected process suspension: <pid>`), not the change: run again; a
-  reboot clears it. Not ours to fix (issue `Mac runner: xcodebuild killed by PID reuse`).
+  (filecoordinationd logs `Detected process suspension: <pid>`), not the change: `tools/ci.py`
+  reruns the job itself, or says why it couldn't (then `--again`); a reboot clears it. Not ours
+  to fix (issue `Mac runner: xcodebuild killed by PID reuse`).
 - The Mac's runner builds only Xcode; every `pio run` and board job is on debian. So the Mac's
   own boards and PlatformIO builds (`tools/board.py`) are independent of a CI run: start them
   while `tools/ci.py` runs.
