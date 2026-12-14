@@ -3,14 +3,16 @@
 
   tools/issues.py export EXPORT
   tools/ci/issues_to_github.py EXPORT COMMIT_MAP OUT                  dry run: writes OUT, no network
-  tools/ci/issues_to_github.py EXPORT COMMIT_MAP OUT --run OWNER/REPO  imports, then writes OUT
+  tools/ci/issues_to_github.py EXPORT COMMIT_MAP OUT --run OWNER/REPO --project N
+                                                                      imports, then writes OUT
 
 EXPORT is tools/issues.py export's folder; COMMIT_MAP is git filter-repo's commit-map, from the
 history rewrite. The issues that carry to_github get the numbers 1 and on, in their old order,
 on a repository that has no issues or pull requests yet. Each body and comment opens with its
 author and date; a closed issue is closed, with its closing date in the body. Labels and
-milestones come across, created where missing; to_github does not, and the status/ labels go
-to OUT/status.json for the Project unless --keep-status-labels.
+milestones come across, created where missing; to_github and the status/ labels do not. An open
+issue goes on the owner's Project number N with its status/ label as the Status field
+(status/in_progress: "In progress"), whose options must exist.
 
 Text is rewritten: #N and "issue N" to the new number, or "old issue N" for an issue that stays
 behind; a commit hash written before the rewrite to its new hash, at the same length. Hashes in
@@ -21,11 +23,11 @@ OUT gets each issue as it will read (NNNN.md, the new number), numbers.json (old
 status.json and report.txt: every rewrite that wants a look (all-digit hashes, hashes that
 match no commit, ambiguous ones) and the request count. Read it before --run.
 
---run uses gh (signed in with the repo scope) and refuses a public repository. It paces the
-requests that create content (--interval seconds apart; GitHub allows about 500 an hour) and
-can be run again after a failure: it reads what each issue on GitHub already has and adds only
-what is missing. Nobody may open an issue or a pull request on the repository while it runs,
-or the numbers shift: it stops at the first number that is not the expected one.
+--run uses gh (signed in with the repo and project scopes) and refuses a public repository. It
+paces the requests that create content (--interval seconds apart; GitHub allows about 500 an
+hour) and can be run again after a failure: it reads what each issue on GitHub already has and
+adds only what is missing. Nobody may open an issue or a pull request on the repository while
+it runs, or the numbers shift: it stops at the first number that is not the expected one.
 """
 # Details behind the help above:
 # - Comments are compared with GitHub's by count: the import is the only writer, so the first n
@@ -51,7 +53,8 @@ ZERO = '0' * 40
 
 ISSUE_REF = re.compile(r'(?<![\w&/#])#(\d+)\b')
 # "issue 12", "Issues 12, 34 and 56", "issues 12 or 34".
-PLAIN_REF = re.compile(r'(?<![Oo]ld )\b([Ii]ssues?)(\d+(?:(?:, and |, | and | or )\d+)*)\b(?![.,]\d)')
+PLAIN_REF = re.compile(r'(?<![Oo]ld )\b([Ii]ssues?) '
+                       r'(\d+(?:(?:, and |, | and | or )\d+)*)\b(?![.,]\d)')
 HEX = re.compile(r'(?<![0-9A-Za-z/._#-])([0-9a-f]{7,40})(?![0-9A-Za-z_-])')
 
 
@@ -141,7 +144,7 @@ class Rewriter:
         return text
 
 
-def convert(issues, old_to_new, rewritten_at, keep_status_labels):
+def convert(issues, old_to_new, rewritten_at):
     moving = [i for i in issues if MIGRATION_LABEL in i['labels']]
     new_numbers = {i['number']: n for n, i in enumerate(moving, 1)}
     rewriter = Rewriter(new_numbers, old_to_new, rewritten_at)
@@ -159,10 +162,10 @@ def convert(issues, old_to_new, rewritten_at, keep_status_labels):
         for c in issue['comments']:
             text = rewriter.text(c['body'] or '', c['created'], where).strip()
             comments.append(f'*{c["author"]}, {show_time(c["created"])}.*\n\n{text}')
-        labels = [l for l in issue['labels'] if l != MIGRATION_LABEL and
-                  (keep_status_labels or not l.startswith(STATUS_PREFIX))]
-        status = next((l[len(STATUS_PREFIX):] for l in issue['labels']
-                       if l.startswith(STATUS_PREFIX)), None)
+        labels = [l for l in issue['labels']
+                  if l != MIGRATION_LABEL and not l.startswith(STATUS_PREFIX)]
+        status = next((l[len(STATUS_PREFIX):].replace('_', ' ').capitalize()
+                       for l in issue['labels'] if l.startswith(STATUS_PREFIX)), None)
         converted.append({
             'number': new,
             'old': issue['number'],
@@ -236,10 +239,50 @@ def gh_all(path):
         page += 1
 
 
+def graphql(query, **variables):
+    result = subprocess.run(['gh', 'api', 'graphql', '--input', '-'],
+                            input=json.dumps({'query': query, 'variables': variables}),
+                            capture_output=True, text=True)
+    error = result.stderr + result.stdout
+    if result.returncode or '"errors"' in result.stdout:
+        if any(s in error for s in ('rate limit', 'HTTP 403', 'HTTP 429', 'HTTP 5', 'timeout')):
+            raise Retry(error.strip())
+        sys.exit(f'GraphQL failed: {error.strip()}')
+    return json.loads(result.stdout)['data']
+
+
 class Importer:
-    def __init__(self, repo, interval):
+    def __init__(self, repo, project_number, interval):
         self.repo = repo
+        self.project_number = project_number
         self.interval = interval
+
+    def project(self, converted):
+        """Finds the Project, its Status field and an option for every status the issues use."""
+        data = graphql('query($login: String!, $n: Int!) { user(login: $login) { projectV2(number:'
+                       ' $n) { id field(name: "Status") { ... on ProjectV2SingleSelectField {'
+                       ' id options { id name } } } } } }',
+                       login=self.repo.split('/')[0], n=self.project_number)
+        project = data['user']['projectV2']
+        if not project or not project['field']:
+            sys.exit(f'Project {self.project_number} or its Status field is missing.')
+        self.project_id = project['id']
+        self.status_field = project['field']['id']
+        self.status_options = {o['name']: o['id'] for o in project['field']['options']}
+        missing = {i['status'] for i in converted if i['status']} - set(self.status_options)
+        if missing:
+            sys.exit(f'The Status field has no option {", ".join(sorted(missing))}.')
+
+    def set_status(self, node_id, status):
+        # Adding an item that is already on the Project returns it, so a rerun adds nothing.
+        item = graphql('mutation($p: ID!, $c: ID!) { addProjectV2ItemById(input: {projectId: $p,'
+                       ' contentId: $c}) { item { id } } }',
+                       p=self.project_id, c=node_id)['addProjectV2ItemById']['item']['id']
+        graphql('mutation($p: ID!, $i: ID!, $f: ID!, $o: String!) {'
+                ' updateProjectV2ItemFieldValue(input: {projectId: $p, itemId: $i, fieldId: $f,'
+                ' value: {singleSelectOptionId: $o}}) { projectV2Item { id } } }',
+                p=self.project_id, i=item, f=self.status_field, o=self.status_options[status])
+        time.sleep(self.interval)
 
     def create(self, method, path, payload):
         result = gh(method, f'repos/{self.repo}/{path}', payload)
@@ -296,9 +339,12 @@ class Importer:
             self.create('PATCH', f'issues/{n}', {'state': 'closed', 'state_reason': 'completed'
                                                  if 'wontdo' not in issue['labels']
                                                  else 'not_planned'})
+        if issue['status']:
+            self.set_status(on_github['node_id'], issue['status'])
 
     def run(self, converted, labels, milestones):
         self.preflight(converted)
+        self.project(converted)
         milestone_numbers = self.labels_and_milestones(labels, milestones, converted)
         for issue in converted:
             while True:
@@ -321,10 +367,13 @@ def main():
     parser.add_argument('--run', metavar='OWNER/REPO')
     parser.add_argument('--rewritten-at', metavar='ISO_TIME',
                         help='when the history was rewritten (default: the commit map\'s time)')
-    parser.add_argument('--keep-status-labels', action='store_true')
+    parser.add_argument('--project', type=int, metavar='N',
+                        help='the owner\'s Project for the open issues\' status (with --run)')
     parser.add_argument('--interval', type=float, default=8.0,
                         help='seconds between requests that create content (default 8)')
     args = parser.parse_args()
+    if args.run and not args.project:
+        parser.error('--run needs --project')
 
     issues, labels, milestones = load_export(args.export)
     old_to_new = load_commit_map(args.commit_map)
@@ -333,14 +382,14 @@ def main():
     else:
         rewritten_at = datetime.datetime.fromtimestamp(os.path.getmtime(args.commit_map),
                                                        datetime.timezone.utc)
-    converted, new_numbers, notes = convert(issues, old_to_new, rewritten_at,
-                                            args.keep_status_labels)
-    request_count = sum(1 + len(i['comments']) + i['closed'] for i in converted)
+    converted, new_numbers, notes = convert(issues, old_to_new, rewritten_at)
+    request_count = sum(1 + len(i['comments']) + i['closed'] + bool(i['status'])
+                        for i in converted)
     write_out(args.out, converted, new_numbers, notes, request_count)
     print(f'{len(converted)} issues, {request_count} requests; rewritten at '
           f'{rewritten_at:%Y-%m-%d %H:%M:%S} UTC; see {os.path.join(args.out, "report.txt")}')
     if args.run:
-        Importer(args.run, args.interval).run(converted, labels, milestones)
+        Importer(args.run, args.project, args.interval).run(converted, labels, milestones)
 
 
 if __name__ == '__main__':
