@@ -100,9 +100,8 @@ existed start at once, one after another.
 
 ## Running it
 
-- `tools/ci.py` now waits for the Windows jobs too: `clang-cl` takes about 1 min 40 s and `cl`
-  about 1 min 25 s, one
-  after the other.
+- `tools/ci.py` now waits for the Windows jobs too, `clang-cl` and `cl` at the same time
+  (capacity 2).
 - After changing `runner-windows.yaml`, copy it to `C:\act_runner\config.yaml` and restart the
   task: `Stop-ScheduledTask act_runner; Start-ScheduledTask act_runner`.
 - To upgrade, stop the task, replace `act_runner.exe` (downloaded and checked as above), start
