@@ -585,6 +585,10 @@ to the pixels drawn is listed under Changed.
 - Key frames of a mesh's positions and normals (`sr_3d_mesh_t::frames_count`): an animated mesh
   has a skin, and its positions and normals are the mesh at rest. `test_3d_animation` goes with
   them; `test_3d_skinning` draws its column on bones.
+- `SR_TRIANGLE_RASTERIZER`: triangles always take their attributes from the attribute plane, as
+  the default rasteriser 1 did and set-up triangles always have. Rasterisers 0 (edge stepping)
+  and 2 (through `sr_interpolate_polygon()`) are gone: 0 was slower and 2 slower for small
+  triangles. The pixels are the default's.
 
 ### Fixed
 

@@ -1776,15 +1776,9 @@ void test_perf(sr_display_t* display, sr_backbuffer_t* bitmap, sr_backbuffer_t* 
 
     char frame[32] = "whole frame";
     if (display->band_rows != 0) { snprintf(frame, sizeof(frame), "%d-row bands", (int)display->band_rows); }
-    perf_log("perf: begin %dx%d %s, scissor %d,%d-%d,%d triangle rasterizer %s\n",
+    perf_log("perf: begin %dx%d %s, scissor %d,%d-%d,%d\n",
         (int)backbuffer->width, (int)backbuffer->height, frame,
-        (int)backbuffer->scissor_x0, (int)backbuffer->scissor_y0, (int)backbuffer->scissor_x1, (int)backbuffer->scissor_y1,
-#ifdef SR_TRIANGLE_RASTERIZER
-        SR_TRIANGLE_RASTERIZER == 0 ? "edges" : SR_TRIANGLE_RASTERIZER == 1 ? "plane" : "polygon"
-#else
-        "original"
-#endif
-        );
+        (int)backbuffer->scissor_x0, (int)backbuffer->scissor_y0, (int)backbuffer->scissor_x1, (int)backbuffer->scissor_y1);
 
     perf_run(backbuffer, "sr_clear", &perf_op_clear, 1);
 

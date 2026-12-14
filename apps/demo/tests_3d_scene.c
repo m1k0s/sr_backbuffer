@@ -1149,8 +1149,7 @@ void test_3d_scene_staged(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed
     }
 
     // Staged within the backbuffer's scissor, so that its triangles are clipped as they would be
-    // drawn into it, and through a triangle list, as a display draws meshes (sr_3d_draw_mesh
-    // into a pixmap draws them as SR_TRIANGLE_RASTERIZER says).
+    // drawn into it, and through a triangle list, as a display draws meshes.
     const bool resized = background != NULL && (background->width != backbuffer->width || background->height != backbuffer->height);
     if (resized)
     {

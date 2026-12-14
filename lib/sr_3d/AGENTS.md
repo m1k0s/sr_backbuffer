@@ -22,8 +22,7 @@ Its Doxygen describes the pipeline. What a change can break:
   queue). A batch whose bands were all skipped never replays: it stops counting once its
   display presents again (`sr_display_t::presents`), or its recording is discarded: sr_3d
   stays deferred into it while it holds batches (`sr_3d_draw_mesh_hold`), so a destroyed display
-  is never read after. Whole-frame meshes go through the list too, so they draw set-up
-  triangles (`SR_TRIANGLE_RASTERIZER` 1) in every configuration.
+  is never read after. Whole-frame meshes go through the list too.
 - A banded display skips a batch's bands by its record, which hashes its triangles once its
   inputs are the last frame's, with what drawing reaches by pointer (materials, textures' and
   sprite images' versions). Anything new a batch reads by pointer as it draws goes into those
