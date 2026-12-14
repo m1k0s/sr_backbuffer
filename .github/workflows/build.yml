@@ -102,6 +102,19 @@ jobs:
       - run: platforms/linux/build.sh release demo -DREPORT_SNAPSHOT=1 -DREPORT_FPS=1 -DREPORT_MEMORY=1 -DREPORT_STACK=1 -DSR_PROBES=1
       - run: platforms/linux/build.sh debug demo -DLINUX_PRESENT=0
       - run: tools/check/regression.sh
+
+  # The regression tests under the sanitizers: half the Linux job's time when they were in it, so a
+  # job of their own beside it.
+  sanitize:
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.tested != 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The local CI's job image has these already (tools/ci/job-ubuntu.Dockerfile, the same list).
+      - run: |
+          dpkg -s libx11-dev libxext-dev libxrender-dev libxi-dev clang llvm >/dev/null 2>&1 ||
+            (sudo apt-get update && sudo apt-get install -y libx11-dev libxext-dev libxrender-dev libxi-dev clang llvm)
       - run: tools/check/regression.sh --sanitize
 
   # A measurement, not a check: on master (after tools/land.py) and by hand, not on wip/ branches.
