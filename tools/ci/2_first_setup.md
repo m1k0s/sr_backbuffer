@@ -83,14 +83,15 @@ git fetch origin && git push local origin/master:master
 ## 5. The API token for `tools/ci.py`
 
 `tools/ci.py` reads runs, jobs, runners and logs through Gitea's API, which a private repository
-only answers with a token.
+only answers with a token, and reruns a job that failed as the CI's, which takes write access.
 
 Avatar → **Settings → Applications → Generate New Token**:
 
 - Name: `ci.py`.
 - Repository and Organization Access: **All**.
-- Permissions: **repository: Read**, everything else **No Access**. Actions' routes come under
-  repository; there is no separate permission for them.
+- Permissions: **repository: Read and Write**, everything else **No Access**. Actions' routes
+  come under repository; there is no separate permission for them. Read alone works, but then
+  `ci.py` can't rerun a job.
 
 Copy the token and put it in the Mac's keychain. `security` prompts for it without showing it,
 and it doesn't go into your shell's history:

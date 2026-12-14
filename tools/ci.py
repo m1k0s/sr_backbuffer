@@ -81,6 +81,9 @@ def get(path, raw=False, method='GET'):
                 body = response.read().decode('utf-8', 'replace')
             return body if raw else json.loads(body)
         except urllib.error.HTTPError as e:
+            if e.code == 401:
+                sys.exit("ci.py: Gitea refused the token (HTTP 401): the keychain's gitea-local, or GITEA_TOKEN, "
+                         "holds one deleted or mistyped; tools/ci/2_first_setup.md says how to replace it")
             if e.code < 500:
                 raise
             problem = f'HTTP {e.code}'
