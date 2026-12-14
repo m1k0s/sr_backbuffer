@@ -18,7 +18,8 @@
 # only that); past that, ci.py gives up saying how to resume with --run N. Never rerun the whole
 # CI to get a result: a new push to the same branch cancels the run already on it.
 #
-# A --rev in ARGS that this checkout knows (a short SHA, a local branch) goes as its full SHA,
+# A --rev, --against or --against-lib in ARGS that this checkout knows (a short SHA, a local
+# branch) goes as its full SHA,
 # which debian's shallow clone can fetch; the commit must be on `local` for it to. --output FILE
 # is written here, from the job's log, not by board.py on debian.
 #
@@ -200,16 +201,27 @@ if board and not args.run:
     if checked.returncode != 0:
         sys.exit(checked.returncode)
 # board.py on debian can fetch a full SHA, a branch or a tag from origin, but not a short SHA or
-# a name only this checkout has: a --rev this checkout knows goes as its full SHA.
-for i, arg in enumerate(board_args):
-    given = arg[len('--rev='):] if arg.startswith('--rev=') else \
-        board_args[i + 1] if arg == '--rev' and i + 1 < len(board_args) else None
-    if given is not None:
-        full = subprocess.run(['git', '-C', repo, 'rev-parse', '--verify', '-q', given + '^{commit}'],
-                              capture_output=True, text=True).stdout.strip()
-        if full:
-            board_args[i:i + (1 if arg.startswith('--rev=') else 2)] = ['--rev', full]
-        break
+# a name only this checkout has: a --rev, --against or --against-lib this checkout knows goes as
+# its full SHA.
+i = 0
+while i < len(board_args):
+    arg, given = board_args[i], None
+    for option in ('--rev', '--against', '--against-lib'):
+        if arg.startswith(option + '='):
+            given, width = arg[len(option) + 1:], 1
+        elif arg == option and i + 1 < len(board_args):
+            given, width = board_args[i + 1], 2
+        if given is not None:
+            break
+    if given is None:
+        i += 1
+        continue
+    full = subprocess.run(['git', '-C', repo, 'rev-parse', '--verify', '-q', given + '^{commit}'],
+                          capture_output=True, text=True).stdout.strip()
+    if full:
+        board_args[i:i + width] = [option, full]
+        width = 2
+    i += width
 path_in_gitea = re.sub(r'\.git$', '', re.sub(r'^[a-z]+://[^/]+/', '', git('remote', 'get-url', 'local')))
 web = debian.reach('ci.py')
 api = f'{web}/api/v1/repos/{path_in_gitea}'

@@ -5,6 +5,8 @@
 #
 #   tools/board.py ENV --perf [--flags FLAGS]    one run of the perf suite (apps/demo/tests_perf.c)
 #   tools/board.py ENV --perf --pads 0,688,1376 [--rev REV]   a run at each code placement
+#   tools/board.py ENV --perf --against master [--pads 0,688,1376] [--flags -DPERF_ONLY=arc]
+#   tools/board.py ENV --perf --against-lib v1.2   today's perf suite on REV's libraries
 #   tools/board.py ENV --flags "-DREPORT_STACK=1 -DTEST_3D_SCENE=1" --grep '^stack:' --seconds 20
 #   tools/board.py ENV --read --seconds 10       the board as it is, without flashing
 #   tools/board.py ENV --app animation_viewer --flags -DREPORT_FPS=1 --grep '^fps:' --rev master
@@ -35,6 +37,13 @@
 # Two failures that need a hand on the board say so and stop, without retrying: an upload that
 # can't reach the board's download mode, and a flash followed by nothing for the whole read when
 # --until, --from, --grep or --snap expected lines.
+#
+# --against REV times REV's build first, then the working tree's (or --rev's), each at every pad
+# when --pads is given, and prints each entry once: REV's time, the other's and the change in %
+# (with --pads, the medians and each side's spread), an entry only one side times marked so;
+# the other lines are the second build's. --against-lib REV does the same with the working tree
+# whose lib/ (the libraries alone) is REV's, so that today's perf suite, with entries REV's lacks,
+# times the old library. Both need --perf.
 #
 # --snap FILE asks the board for a frame ("snap" on its serial port, every few seconds until it
 # begins one; see snapshot in main_esp32.cpp) and writes it to FILE as a PNG, ending the read
@@ -95,7 +104,7 @@ def glued(argv):
     out = []
     i = 0
     while i < len(argv):
-        if argv[i] in ('--flags', '--from', '--until', '--grep', '--rev') and i + 1 < len(argv):
+        if argv[i] in ('--flags', '--from', '--until', '--grep', '--rev', '--against', '--against-lib') and i + 1 < len(argv):
             out.append(f'{argv[i]}={argv[i + 1]}')
             i += 2
         else:
@@ -116,6 +125,10 @@ parser.add_argument('env')
 parser.add_argument('--flags', default='', help='extra build flags, e.g. "-DREPORT_STACK=1 -DTEST_3D_SCENE=1"')
 parser.add_argument('--app', help='the app in apps/ to build (SR_APP; the test app by default)')
 parser.add_argument('--rev', help='build this git revision instead of the working tree')
+parser.add_argument('--against', metavar='REV', help='with --perf, time REV\'s build too and print each entry\'s '
+                    'change from it')
+parser.add_argument('--against-lib', metavar='REV', help='as --against, with REV\'s lib/ in the working tree: today\'s '
+                    'perf suite on the old libraries')
 parser.add_argument('--perf', action='store_true', help='the perf suite: -DTEST_PERF=1, from "perf: begin" to "perf: end"')
 parser.add_argument('--pads', metavar='N,N,...', help='with --perf, a run at each PLACEMENT_PAD, e.g. 0,688,1376: each '
                     'entry\'s median, range and every run\'s time')
@@ -146,6 +159,11 @@ if args.perf:
 seconds = args.seconds or (600 if args.perf else 30)
 if args.read and (args.flags or args.app or args.rev):
     parser.error('--read flashes nothing, so takes no --flags, --perf, --app or --rev')
+against = args.against or args.against_lib
+if against and (not args.perf or args.snap or args.read):
+    parser.error('--against and --against-lib go with --perf, without --snap or --read')
+if args.against and args.against_lib:
+    parser.error('--against or --against-lib, not both')
 pads = []
 if args.pads:
     if not args.perf or args.snap:
@@ -192,18 +210,21 @@ def input_schedule(script):
 
 
 inputs = input_schedule(args.input) if args.input else []
-if args.input and pads:
-    parser.error('--input goes without --pads')
+if args.input and (pads or against):
+    parser.error('--input goes without --pads or --against')
 if args.check_args:
     sys.exit(0)
 if (args.snap or args.input) and not args.read:
     args.flags = f'-DREPORT_SNAPSHOT=1 {args.flags}'.strip()
 
+# What to run for a board on another machine: the local CI's boards are on debian.
+ELSEWHERE = (f'.\nA board on debian: tools/ci.py --{"perf" if args.perf else "board"} {args.env}, with the '
+             f'same arguments')
 ini = configparser.ConfigParser(inline_comment_prefixes=(';',), interpolation=None)
 ini.read(os.path.join(repo, 'platformio_local.ini'))
 port = ini.get(f'env:{args.env}', 'monitor_port', fallback=None)
 if not port or (not args.read and not ini.get(f'env:{args.env}', 'upload_port', fallback=None)):
-    sys.exit(f'board.py: no ports for {args.env} in platformio_local.ini')
+    sys.exit(f'board.py: no ports for {args.env} in platformio_local.ini{ELSEWHERE}')
 
 pio = os.environ.get('PIO') or os.path.expanduser('~/.platformio/penv/bin/pio')
 if not os.path.exists(pio):
@@ -215,7 +236,7 @@ if port.startswith('hwgrep://'):
     from serial.tools import list_ports
     if not any(True for _ in list_ports.grep(port[len('hwgrep://'):])):
         sys.exit(f'board.py: no USB device matches {port[len("hwgrep://"):]}: {args.env} isn\'t plugged into this '
-                 'machine (or a sandbox hides its serial ports)')
+                 f'machine (or a sandbox hides its serial ports){ELSEWHERE}')
 
 
 def claim_board():
@@ -278,9 +299,29 @@ def checkout(rev):
     return folder
 
 
-def flash(flags, app=None, tree=repo):
+def with_lib_of(rev):
+    # The working tree's files, tracked and untracked but not ignored, with REV's lib/ in place of
+    # its own, in a temporary folder.
+    folder = checkout(rev)
+    for name in os.listdir(folder):
+        if name != 'lib':
+            path = os.path.join(folder, name)
+            shutil.rmtree(path) if os.path.isdir(path) and not os.path.islink(path) else os.remove(path)
+    files = subprocess.run(['git', '-C', repo, 'ls-files', '-z', '-co', '--exclude-standard'], check=True,
+                           capture_output=True).stdout.decode().split('\0')
+    for name in filter(None, files):
+        source = os.path.join(repo, name)
+        if name.split('/')[0] == 'lib' or not os.path.exists(source):
+            continue
+        os.makedirs(os.path.dirname(os.path.join(folder, name)), exist_ok=True)
+        shutil.copy2(source, os.path.join(folder, name))
+    shutil.copy(os.path.join(repo, 'platformio_local.ini'), folder)
+    return folder
+
+
+def flash(flags, app=None, tree=repo, at=''):
     # Without flags or app, the normal build: the test app, from the working tree.
-    what = ', '.join(filter(None, [app, f'at {args.rev}' if tree != repo else '', flags]))
+    what = ', '.join(filter(None, [app, at, flags]))
     progress(f'flashing {args.env}' + (f' with {what}' if what else ', the normal build'))
     env = {k: v for k, v in os.environ.items() if k not in ('PLATFORMIO_BUILD_FLAGS', 'SR_APP')}
     if flags:
@@ -395,6 +436,8 @@ def keep(lines, line):
 
 def heading():
     what = ', '.join(filter(None, [args.app or '', f'at {args.rev}' if args.rev else '',
+                                 f'against {args.against}' if args.against else '',
+                                 f'against {args.against_lib}\'s lib/' if args.against_lib else '',
                                  f'built with {flags}' if flags else '', f'input {args.input}' if args.input else '',
                                  f'lines matching {args.grep}' if args.grep else '']))
     print(f'board.py: begin {args.env}' + (f', {what}' if what else ''), flush=True)
@@ -524,38 +567,96 @@ def across_placements(runs):
     return out
 
 
+def entry_times(runs):
+    # Each entry timed in every run: (median, spread in %).
+    times = collections.defaultdict(list)
+    for _, lines in runs:
+        for line in lines:
+            match = timed.match(line)
+            if match:
+                times[match.group(1)].append(float(match.group(2)))
+    out = {}
+    for entry, values in times.items():
+        if len(values) == len(runs):
+            values.sort()
+            middle = median(values)
+            out[entry] = (middle, (values[-1] - values[0]) / middle * 100 if middle else 0)
+    return out
+
+
+def against_lines(base_runs, new_runs):
+    # The second build's lines, each timed entry as REV's time, the new time and the change.
+    base, new = entry_times(base_runs), entry_times(new_runs)
+    spreads = len(new_runs) > 1
+    out, seen = [], set()
+    for line in new_runs[0][1]:
+        match = timed.match(line)
+        if not match:
+            out.append(line)
+            continue
+        entry = match.group(1)
+        if entry in seen or entry not in new:
+            continue
+        seen.add(entry)
+        n, n_spread = new[entry]
+        if entry not in base:
+            out.append(f'{entry:<34} {"":>9}    {n:9.2f} us (new: {against} doesn\'t time it)')
+            continue
+        b, b_spread = base[entry]
+        change = (n - b) / b * 100 if b else 0
+        out.append(f'{entry:<34} {b:9.2f} -> {n:9.2f} us {change:+6.1f}%'
+                   + (f' (spread {b_spread:.1f}% -> {n_spread:.1f}%)' if spreads else ''))
+    out += [f'{entry:<34} {base[entry][0]:9.2f} ->           (gone: only {against} times it)'
+            for entry in base if entry not in new]
+    return out
+
+
 missed = {}
 flags = '' if args.read else args.flags
 # Lines print as they come, but with --from, which can start the output again, or --pads, which
 # sums the runs up: then at the end.
-live = args.start is None and not pads
+live = args.start is None and not pads and not against
 if live:
     heading()
 flashed = not args.read and bool(flags or args.app or args.rev)
-tree = checkout(args.rev) if args.rev else repo
+trees = []      # (tree, what flash() says it is at, runs), REV's first with --against
 runs = []
 try:
     try:
-        for pad in pads or [None]:
-            missed.update({'bytes': 0, 'started': True, 'pending': '', 'recent': collections.deque(maxlen=5)})
-            if not args.read:
-                flash(f'{flags} -DPLACEMENT_PAD={pad}' if pad is not None else flags, args.app, tree)
-            lines, ended, panics = read()
-            runs.append((pad, lines))
+        if against:
+            at = f'at {args.against}' if args.against else f'with lib/ at {args.against_lib}'
+            trees.append([checkout(args.against) if args.against else with_lib_of(args.against_lib), at, []])
+        trees.append([checkout(args.rev) if args.rev else repo, f'at {args.rev}' if args.rev else '', []])
+        for tree, at, runs in trees:
+            running = at or 'the working tree'
+            for pad in pads or [None]:
+                missed.update({'bytes': 0, 'started': True, 'pending': '', 'recent': collections.deque(maxlen=5)})
+                if not args.read:
+                    flash(f'{flags} -DPLACEMENT_PAD={pad}' if pad is not None else flags, args.app, tree, at)
+                lines, ended, panics = read()
+                runs.append((pad, lines))
+                if panics or ended != 'done':
+                    break
             if panics or ended != 'done':
                 break
     finally:
         if flashed and not args.keep:
             flash('')
 finally:
-    if tree != repo:
-        shutil.rmtree(tree, ignore_errors=True)
+    for tree, _, _ in trees:
+        if tree != repo:
+            shutil.rmtree(tree, ignore_errors=True)
 report_missed(lines)
-if pads and not panics and ended == 'done':
+whole = not panics and ended == 'done'
+if against and whole:
+    lines = against_lines(trees[0][2], trees[1][2])
+    flags += f' at PLACEMENT_PAD {",".join(map(str, pads))}' if pads else ''
+elif pads and whole:
     lines = across_placements(runs)
     flags += f' at PLACEMENT_PAD {",".join(map(str, pads))}'
-elif pads:
-    progress(f'stopped at PLACEMENT_PAD={runs[-1][0]}: its output alone follows')
+elif pads or against:
+    progress(f'stopped in the build {running}' + (f', PLACEMENT_PAD={runs[-1][0]}' if pads else '')
+             + ': its output alone follows')
 if args.snap and ended != 'done':
     progress('no frame came' + (': --read needs a board running a build with -DREPORT_SNAPSHOT=1 (--snap --keep '
                                 'leaves one)' if args.read else ''))
