@@ -134,6 +134,15 @@ tools/check/regression.sh --update
 adds its hashes. `coverage.sh` then shows what of the library it reaches that nothing did
 before.
 
+To look at a scene, or any frame, without editing the app:
+
+```bash
+tools/check/regression.sh --show shapes                   # each angle, unpanned, as PNGs
+tools/check/regression.sh --show esp32 banded7/shapes/6   # one frame, in one configuration
+```
+
+It writes them to `build/regression/show` and lists each with its angle and pan.
+
 ## The examples
 
 `examples.c` is a platform without a window for the examples in `apps/` that `examples.txt`
