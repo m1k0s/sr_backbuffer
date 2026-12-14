@@ -148,25 +148,35 @@ jobs:
         shell: cmd
       - run: platforms\windows\build.bat release
         shell: cmd
-      - run: platforms\windows\build.bat ${{ matrix.examples }} hello_2d_world
+      - name: Run platforms\windows\build.bat hello_2d_world
+        run: platforms\windows\build.bat ${{ matrix.examples }} hello_2d_world
         shell: cmd
-      - run: platforms\windows\build.bat ${{ matrix.examples }} hello_3d_world
+      - name: Run platforms\windows\build.bat hello_3d_world
+        run: platforms\windows\build.bat ${{ matrix.examples }} hello_3d_world
         shell: cmd
-      - run: platforms\windows\build.bat ${{ matrix.examples }} hello_platform
+      - name: Run platforms\windows\build.bat hello_platform
+        run: platforms\windows\build.bat ${{ matrix.examples }} hello_platform
         shell: cmd
-      - run: platforms\windows\build.bat ${{ matrix.examples }} orbit_camera
+      - name: Run platforms\windows\build.bat orbit_camera
+        run: platforms\windows\build.bat ${{ matrix.examples }} orbit_camera
         shell: cmd
-      - run: platforms\windows\build.bat ${{ matrix.examples }} animation_viewer
+      - name: Run platforms\windows\build.bat animation_viewer
+        run: platforms\windows\build.bat ${{ matrix.examples }} animation_viewer
         shell: cmd
-      - run: platforms\windows\build.bat ${{ matrix.examples }} animated_crate
+      - name: Run platforms\windows\build.bat animated_crate
+        run: platforms\windows\build.bat ${{ matrix.examples }} animated_crate
         shell: cmd
-      - run: platforms\windows\build.bat ${{ matrix.examples }} alien_march
+      - name: Run platforms\windows\build.bat alien_march
+        run: platforms\windows\build.bat ${{ matrix.examples }} alien_march
         shell: cmd
-      - run: platforms\windows\build.bat ${{ matrix.examples }} alien_march_3d
+      - name: Run platforms\windows\build.bat alien_march_3d
+        run: platforms\windows\build.bat ${{ matrix.examples }} alien_march_3d
         shell: cmd
-      - run: platforms\windows\build.bat ${{ matrix.examples }} ruin_dash
+      - name: Run platforms\windows\build.bat ruin_dash
+        run: platforms\windows\build.bat ${{ matrix.examples }} ruin_dash
         shell: cmd
-      - run: platforms\windows\build.bat ${{ matrix.examples }} power_test
+      - name: Run platforms\windows\build.bat power_test
+        run: platforms\windows\build.bat ${{ matrix.examples }} power_test
         shell: cmd
       - run: platforms\windows\build.bat release demo -DREPORT_SNAPSHOT=1 -DREPORT_FPS=1 -DREPORT_MEMORY=1 -DREPORT_STACK=1 -DSR_PROBES=1
         shell: cmd
