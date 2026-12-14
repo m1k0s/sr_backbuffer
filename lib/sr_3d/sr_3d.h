@@ -7595,11 +7595,13 @@ static SR_ALWAYS_INLINE bool sr_3d_begin(sr_3d_geometry_t* geometry, const sr_3d
     geometry->light_color = view->light_color;
     sr_fixed_t* L = geometry->view_light_direction;
     sr_fixed_t* H = geometry->view_light_half;
-    // The half vector normalised only for a mesh that has a specular material.
+    // The half vector normalised only for a mesh drawn with a specular material: its submeshes'
+    // own, or the one given for all of them (as sr_3d_emit draws them).
     bool specular = false;
     for (uint32_t i = 0; i < mesh->submeshes_count && !specular; ++i)
     {
         const sr_3d_material_t* material = mesh->submeshes[i].material;
+        if (material != NULL && geometry->material != NULL) { material = geometry->material; }
         specular = material != NULL && (material->specular.r != 0 || material->specular.g != 0 || material->specular.b != 0);
     }
     for (int32_t i = 0; i < 3; ++i)

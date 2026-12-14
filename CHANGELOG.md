@@ -595,6 +595,9 @@ to the pixels drawn is listed under Changed.
 
 ### Fixed
 
+- A mesh drawn with a specular `.material` in place of its submeshes' materials, which have no
+  specular, is lit with a half vector of unit length. Its highlight was too large and too bright,
+  washing out most of the surface facing the light.
 - `sr_draw_circle()`, `sr_fill_circle()` and `sr_fill_arc()` without `SR_DRAW_ANTIALIAS` draw
   the right outline and rows at any size. From a radius of about 800, or an ellipse of similar
   size, their walk overflowed 32 bits and drew the wrong pixels.
