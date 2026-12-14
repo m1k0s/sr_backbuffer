@@ -32,8 +32,10 @@
 # output, a failed run's too (with -v, PlatformIO's from its flash too), then the failed jobs'
 # lines again, so that its last lines say what failed, and exit status 1 if any failed, was
 # cancelled or had no runner. board.py's arguments are checked here by its own
-# parser, then go in the commit's message as a Board-Args trailer. A job no online runner has the
-# labels for is reported, not waited for. Reads the run through Gitea's API with
+# parser, then go in the commit's message as a Board-Args trailer. A queued job that no online or
+# busy runner has the labels for is reported, not waited for, once that has lasted runner_patience
+# (a runner shows as offline for a moment, as while finishing another run's job). Reads the run
+# through Gitea's API with
 # the user's token: the macOS keychain's item gitea-local, or GITEA_TOKEN. CI_URL is Gitea's
 # web, http://debian.local:3000 by default, or a tunnel's when only that reaches it (debian.py).
 import argparse, json, os, re, shlex, subprocess, sys, tempfile, time, urllib.error, urllib.request
@@ -42,6 +44,7 @@ import debian
 poll = 10          # seconds between looks at the run
 log_lines = 30     # of a failed job's log, up to its failed step
 patience = 600     # seconds a dropped connection is retried before giving up
+runner_patience = 300  # seconds a queued job waits for a runner with its labels to come online
 
 
 def git(*args, env=None):
@@ -252,9 +255,12 @@ reported = set()
 failed = []
 failed_lines = []  # their lines, again at the end: what `ci.py | tail` shows after the logs
 unfinished = []    # the names of jobs cancelled, or with no runner to take them
+unserved = {}      # job id: when it was first seen queued with no runner for its labels
 while True:
     jobs = get(f"actions/runs/{run['id']}/jobs").get('jobs') or []
-    runners = [r for r in (get('actions/runners').get('runners') or []) if r.get('status') == 'online']
+    # A runner busy with a job is waited for, whatever its status says.
+    runners = [r for r in (get('actions/runners').get('runners') or [])
+               if r.get('status') == 'online' or r.get('busy')]
     online = [{label['name'] for label in r.get('labels', [])} for r in runners]
     waiting = 0
     for job in jobs:
@@ -277,7 +283,10 @@ while True:
             if word == 'FAILED':
                 failed_lines.append(line)
             reported.add(job['id'])
-        elif job['status'] in ('queued', 'waiting') and not any(set(job.get('labels', [])) <= labels for labels in online):
+        elif job['status'] not in ('queued', 'waiting') or any(set(job.get('labels', [])) <= labels for labels in online):
+            unserved.pop(job['id'], None)
+            waiting += 1
+        elif time.time() - unserved.setdefault(job['id'], time.time()) >= runner_patience:
             print(f"  {'no runner':<10}{job['name']} ({', '.join(job.get('labels', []))})", flush=True)
             unfinished.append(job['name'])
             reported.add(job['id'])
