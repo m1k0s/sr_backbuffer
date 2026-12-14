@@ -11,7 +11,7 @@ frame 3d 755c878df0c2954d
 frame 3d_shading 3ee605f186c0e083
 frame 3d_materials c16c07492fbdcadd
 frame 3d_depth_offset f7c89b031639bd22
-frame 3d_orthographic 396c97e948071ac7
+frame 3d_orthographic 99c5b7505e4e3c03
 frame image_scaling d55f7b601edf07c5
 frame image_bilinear c21d44718b6abe55
 frame aa_lines 1308eae53755b935
@@ -34,7 +34,7 @@ frame 3d_scene_threads 4dc5c3a4f6442169
 frame 3d_teapot_turned db531299ba6676b2
 frame 3d_scene 4dc5c3a4f6442169
 frame 3d_scene_picking b27cf3d9b92de019
-frame 3d_orthographic_picking 6c48f38750bf1914
+frame 3d_orthographic_picking 46d7c5c0be113c75
 frame 3d_scene_bands1 4dc5c3a4f6442169
 frame 3d_scene_bands3 4dc5c3a4f6442169
 frame 3d_scene_bands8 4dc5c3a4f6442169
@@ -62,7 +62,7 @@ scissors 3d e5d77b3bb9ebf49e
 scissors 3d_shading 62c6e89e0179e9fc
 scissors 3d_materials 521c2044631fb498
 scissors 3d_depth_offset 70fc21d6b9461dde
-scissors 3d_orthographic 14fe81aa12e700b9
+scissors 3d_orthographic 29cc71f0de61b7f9
 scissors image_scaling 64f43346e42f8e65
 scissors image_bilinear 49ce92c963dd9185
 scissors aa_lines 64f43346e42f8e65
@@ -85,7 +85,7 @@ scissors 3d_scene_threads 1c6c73c5d86f269d
 scissors 3d_teapot_turned 005ae4f08321ac1d
 scissors 3d_scene 1c6c73c5d86f269d
 scissors 3d_scene_picking d74fced6207d39d9
-scissors 3d_orthographic_picking 32f8c79eab2d747c
+scissors 3d_orthographic_picking 64680fce1577d22e
 scissors 3d_scene_bands1 1c6c73c5d86f269d
 scissors 3d_scene_bands3 1c6c73c5d86f269d
 scissors 3d_scene_bands8 1c6c73c5d86f269d
@@ -113,7 +113,7 @@ banded32 3d 53a403973fe9f206
 banded32 3d_shading cf20e2ae2b16c2f2
 banded32 3d_materials b736fb09203c32d9
 banded32 3d_depth_offset 0fbfeff199bf834e
-banded32 3d_orthographic 4b260c0ef8506923
+banded32 3d_orthographic 5b4d9f0187578096
 banded32 image_scaling 14bd99640b356565
 banded32 image_bilinear 437f54325fbdeaf5
 banded32 aa_lines f7ca76c022830455
@@ -133,7 +133,7 @@ banded32 nuklear_strokes c414b5906b9866f5
 banded32 nuklear_scissor be9d3269f081f685
 banded32 3d_teapot_threads a27c1b3b0567d34f
 banded32 3d_scene_threads 9d86a2c02cde1fcc
-banded32 3d_orthographic_picking aa7bef26d8c016da
+banded32 3d_orthographic_picking b4cb944c2b0be395
 banded32 3d_scene_dense 33fbf5e288ceb887
 banded32 3d_scene_staged 33fbf5e288ceb887
 banded32 3d_sprites 0360360716f69124
@@ -154,7 +154,7 @@ banded7 3d c106d89e5b508bb3
 banded7 3d_shading d1ded612a014f69f
 banded7 3d_materials 999d4739a7495f41
 banded7 3d_depth_offset 7697e5d5020f9a51
-banded7 3d_orthographic 41b017732407899e
+banded7 3d_orthographic e907d5d5f1d3ce6f
 banded7 image_scaling a956aff4f03d7ee5
 banded7 image_bilinear 9ffd80759d3105a5
 banded7 aa_lines c149e2e9cf48bdc5
@@ -174,7 +174,7 @@ banded7 nuklear_strokes 64f7d59fd5a3fac5
 banded7 nuklear_scissor cea66bd5ec452f05
 banded7 3d_teapot_threads cf9655e646d97e65
 banded7 3d_scene_threads c93070ee443e75f9
-banded7 3d_orthographic_picking 2b98edec96d794ac
+banded7 3d_orthographic_picking 1df33504d74cfa37
 banded7 3d_scene_dense 9245a340dcc9bdbe
 banded7 3d_scene_staged 9245a340dcc9bdbe
 banded7 3d_sprites b7d312a0d3d4bc24
@@ -195,7 +195,7 @@ resized 3d 03c423ddfbe97978
 resized 3d_shading 6043247c7e430779
 resized 3d_materials fca648368389ba44
 resized 3d_depth_offset a10633e50f395452
-resized 3d_orthographic b7aa7bc2fcf8b1df
+resized 3d_orthographic 34c581874c06ba70
 resized image_scaling 0254fd65395002dd
 resized image_bilinear 0af2abf8a0bbe1e5
 resized aa_lines 72b7e83801f9d75d
@@ -218,7 +218,7 @@ resized 3d_scene_threads 03ae883f21471ac6
 resized 3d_teapot_turned 3ad68ff838f5349e
 resized 3d_scene 03ae883f21471ac6
 resized 3d_scene_picking 5e03430a2b880846
-resized 3d_orthographic_picking b469d1929fcc7112
+resized 3d_orthographic_picking f68820019783385d
 resized 3d_scene_bands1 03ae883f21471ac6
 resized 3d_scene_bands3 03ae883f21471ac6
 resized 3d_scene_bands8 03ae883f21471ac6
@@ -246,7 +246,7 @@ resized_banded32 3d 8fb642909f2df2c9
 resized_banded32 3d_shading fb01e984d98bbd92
 resized_banded32 3d_materials f163403b4378b3bd
 resized_banded32 3d_depth_offset 15d2e2084f644d98
-resized_banded32 3d_orthographic 0ecd167b5506e148
+resized_banded32 3d_orthographic f85b80a6fa920140
 resized_banded32 image_scaling 1bec46164e1d101d
 resized_banded32 image_bilinear c98c0e4ed4f51bcd
 resized_banded32 aa_lines d6812a3cfe7385c5
@@ -266,7 +266,7 @@ resized_banded32 nuklear_strokes 6414ca7e52085d05
 resized_banded32 nuklear_scissor 6c333543fcdfdd35
 resized_banded32 3d_teapot_threads 63734fb3ce93bfc8
 resized_banded32 3d_scene_threads d2b6bed9789824a8
-resized_banded32 3d_orthographic_picking eaa24358b0d5f4d7
+resized_banded32 3d_orthographic_picking b912fa0060a96a47
 resized_banded32 3d_scene_dense 2aaaf1cb628aa3d7
 resized_banded32 3d_scene_staged 2aaaf1cb628aa3d7
 resized_banded32 3d_sprites 4c121d0299d73334
