@@ -9,23 +9,30 @@
   tools/issues.py label N [-a LABEL ...] [-r LABEL ...] [-m MILESTONE|none]
   tools/issues.py retitle N TITLE
   tools/issues.py edit N [-r OLD NEW ...]                     body from stdin, or OLD to NEW
+  tools/issues.py block N [--on M ...] [--off M ...]          N blocked by M, or no longer
+  tools/issues.py parent N M|none                             N a sub-issue of M, or of none
   tools/issues.py labels [--rename OLD NEW]                   lists labels, statuses, milestones
   tools/issues.py export DIR                                  writes every issue, label and
                                                               milestone to DIR as JSON
+
+Relationships: block links an issue to one it waits on, and parent makes an issue one part of a
+larger one. A mention (#88) in prose is for anything looser: related work, background.
 
 Status: every open issue has one, its Status on the Roadmap Project, which these commands take and
 show as a label. Adding one replaces the other.
   status/backlog       not yet ready (a new issue starts here)
   status/ready         can be picked up
   status/in_progress   being worked on
-  status/blocked       waiting on something: say what in a comment
+  status/blocked       waiting on something: block --on the issue, or say what in a comment
   closed               done (the Project's Status is then Done)
 
   tools/issues.py list -l status/ready -m 1.0                 what can be picked up for 1.0
   tools/issues.py list -l status/in_progress                  what is being worked on
   tools/issues.py label 263 -a status/in_progress             starting on it
-  echo 'Waiting on the banding rework.' | tools/issues.py comment 263
-  tools/issues.py label 263 -a status/blocked                 blocked, with the reason above
+  tools/issues.py block 263 --on 88                           blocked by #88 (status/blocked)
+  tools/issues.py block 263 --off 88                          not blocked by #88
+  echo 'Waiting on a board with PSRAM.' | tools/issues.py comment 263
+  tools/issues.py label 263 -a status/blocked                 blocked on something not an issue
   tools/issues.py label 263 -a status/ready                   unblocked
   echo 'Done in abc1234.' | tools/issues.py close 263         done
   echo 'Not worth the code.' | tools/issues.py close 263 -l wontdo
@@ -42,6 +49,7 @@ Other examples:
   tools/issues.py label 263 -a optional -r esp32
   tools/issues.py label 263 -m 1.0                            on the 1.0 milestone (none: off)
   tools/issues.py retitle 263 'Arcs: seams at multiples of 45 degrees'
+  tools/issues.py parent 263 88                               #263 one part of #88
   tools/issues.py edit 263 -r 'see the shading section' 'see #88'
   tools/issues.py edit 263 <<'EOF'                            the whole body rewritten
   What happens, and where, as it is now.
@@ -65,6 +73,10 @@ It runs gh, signed in with the repo and project scopes (gh auth refresh -s proje
 # - close -l wontdo closes the issue as not planned, any other close as completed.
 # - export is the issues' backup in git. It keeps what someone would read or need to recreate
 #   them (no ids or URLs, which would change), sorted, so an unchanged issue writes the same file.
+# - Relationships are GitHub's, set through GraphQL by node id. They don't set a status
+#   themselves: block --on sets status/blocked, and block --off and close name the issues they
+#   leave with nothing open blocking them but still status/blocked (some also wait on something
+#   that isn't an issue). A line names an open issue's open blockers.
 # - On a terminal, issue numbers, labels, statuses and milestones are OSC 8 links to their pages;
 #   a label's lists the issues that have it (link).
 import argparse, json, os, re, select, subprocess, sys, urllib.parse
@@ -72,7 +84,8 @@ import argparse, json, os, re, select, subprocess, sys, urllib.parse
 STATUS_PREFIX = 'status/'
 CLOSED_STATUS = 'status/done'
 ISSUE_FIELDS = ('number title state url id labels(first: 100) { nodes { name } }'
-                ' milestone { title } projectItems(first: 20) { nodes { id project { id }'
+                ' milestone { title } blockedBy(first: 50) { nodes { number state } }'
+                ' projectItems(first: 20) { nodes { id project { id }'
                 ' fieldValueByName(name: "Status") {'
                 ' ... on ProjectV2ItemFieldSingleSelectValue { name } } } }')
 
@@ -218,18 +231,40 @@ def issue_from(node):
             'labels': [l['name'] for l in node['labels']['nodes']],
             'milestone': node['milestone']['title'] if node['milestone'] else None,
             'item': items[0]['id'] if items else None,
-            'status': status_label(value['name']) if value else None}
+            'status': status_label(value['name']) if value else None,
+            'blocked_by': numbers(node['blockedBy'], 'OPEN'),
+            'blocking': [issue_from(n) for n in node.get('blocking', {}).get('nodes', [])],
+            'parent': node['parent']['number'] if node.get('parent') else None,
+            'sub_issues': numbers(node['subIssues']) if 'subIssues' in node else []}
+
+
+def numbers(nodes, state=None):
+    """The issue numbers in a connection, sorted; with state, only those in that state."""
+    return sorted(n['number'] for n in nodes['nodes'] if not state or n['state'] == state)
 
 
 def issue(number):
+    """The issue, with the relationships ISSUE_FIELDS leaves out: what it blocks (issues as
+    issue_from gives them), its parent and its sub-issues."""
     owner, name = repository.split('/')
     data = graphql('query($owner: String!, $name: String!, $number: Int!) {'
                    ' repository(owner: $owner, name: $name) {'
-                   f' issue(number: $number) {{ {ISSUE_FIELDS} body }} }} }}',
+                   f' issue(number: $number) {{ {ISSUE_FIELDS} body'
+                   f' blocking(first: 50) {{ nodes {{ {ISSUE_FIELDS} }} }} parent {{ number }}'
+                   ' subIssues(first: 100) { nodes { number state } } } } }',
                    missing_ok=True, owner=owner, name=name, number=number)
     if not data['repository']['issue']:
         sys.exit(f'issues.py: no issue #{number}')
     return issue_from(data['repository']['issue'])
+
+
+def unblocked(issues):
+    """Names the open issues still status/blocked with nothing open blocking them."""
+    for found in issues:
+        if (found['state'] == 'open' and found['status'] == 'status/blocked'
+                and not found['blocked_by']):
+            print(f'#{found["number"]} has nothing open blocking it but is still status/blocked:'
+                  f' tools/issues.py label {found["number"]} -a status/ready')
 
 
 def shown_status(issue):
@@ -242,7 +277,9 @@ def line(issue):
     labels = ', '.join(label_link(n) for n in names)
     closed = ' (closed)' if issue['state'] == 'closed' else ''
     number = link(f'#{issue["number"]}', issue['url'])
-    return f'{number}{closed} {issue["title"]}' + (f'  [{labels}]' if labels else '')
+    blockers = ', '.join(f'#{n}' for n in issue['blocked_by'])
+    blocked = f' (blocked by {blockers})' if blockers and issue['state'] == 'open' else ''
+    return f'{number}{closed}{blocked} {issue["title"]}' + (f'  [{labels}]' if labels else '')
 
 
 def set_status(issue, status):
@@ -301,6 +338,13 @@ retitling.add_argument('title')
 editing = commands.add_parser('edit')
 editing.add_argument('number', type=int)
 editing.add_argument('-r', '--replace', nargs=2, action='append', default=[], metavar=('OLD', 'NEW'))
+blocks = commands.add_parser('block')
+blocks.add_argument('number', type=int)
+blocks.add_argument('--on', type=int, action='append', default=[], metavar='M')
+blocks.add_argument('--off', type=int, action='append', default=[], metavar='M')
+parenting = commands.add_parser('parent')
+parenting.add_argument('number', type=int)
+parenting.add_argument('parent', metavar='M|none')
 commands.add_parser('labels').add_argument('--rename', nargs=2, metavar=('OLD', 'NEW'))
 commands.add_parser('export').add_argument('dir')
 args = parser.parse_args()
@@ -343,6 +387,13 @@ elif args.command == 'show':
     print(found['url'])
     if found['milestone']:
         print(f'Milestone: {found["milestone"]}')
+    # Closed blockers are left out, as line leaves them out.
+    for name, related in (('Blocked by', found['blocked_by']),
+                          ('Blocking', [b['number'] for b in found['blocking']]),
+                          ('Parent', [found['parent']] if found['parent'] else []),
+                          ('Sub-issues', found['sub_issues'])):
+        if related:
+            print(f'{name}: ' + ', '.join(link(f'#{n}', f'{site}/issues/{n}') for n in related))
     print(f'\n{found["body"]}')
     for comment in pages(f'issues/{args.number}/comments?'):
         print(f'\n--- {comment["created_at"][:10]}\n{comment["body"]}')
@@ -373,7 +424,44 @@ elif args.command == 'close':
         call('POST', f'issues/{args.number}/labels', {'labels': labels})
     reason = 'not_planned' if 'wontdo' in (l.lower() for l in labels) else 'completed'
     call('PATCH', f'issues/{args.number}', {'state': 'closed', 'state_reason': reason})
-    print(line(issue(args.number)))
+    found = issue(args.number)
+    print(line(found))
+    unblocked(found['blocking'])
+elif args.command == 'block':
+    if not args.on and not args.off:
+        sys.exit('issues.py: block takes --on M or --off M')
+    if args.number in args.on + args.off:
+        sys.exit(f'issues.py: #{args.number} can\'t block itself')
+    found = issue(args.number)
+    for number, adding in [(n, True) for n in args.on] + [(n, False) for n in args.off]:
+        mutation = 'addBlockedBy' if adding else 'removeBlockedBy'
+        graphql(f'mutation($issue: ID!, $blocker: ID!) {{ {mutation}(input: {{issueId: $issue,'
+                ' blockingIssueId: $blocker}) { issue { id } } }',
+                issue=found['id'], blocker=issue(number)['id'])
+    if args.on and found['state'] == 'open' and found['status'] != 'status/blocked':
+        set_status(found, 'status/blocked')
+    found = issue(args.number)
+    print(line(found))
+    if args.off:
+        unblocked([found])
+elif args.command == 'parent':
+    if args.parent.lower() != 'none' and not args.parent.isdigit():
+        sys.exit(f'issues.py: parent takes an issue number or none, not {args.parent}')
+    found = issue(args.number)
+    if args.parent.lower() == 'none':
+        if found['parent']:
+            graphql('mutation($parent: ID!, $child: ID!) { removeSubIssue(input: {issueId:'
+                    ' $parent, subIssueId: $child}) { issue { id } } }',
+                    parent=issue(found['parent'])['id'], child=found['id'])
+    elif int(args.parent) == args.number:
+        sys.exit(f'issues.py: #{args.number} can\'t be its own parent')
+    else:
+        # replaceParent moves an issue that has a parent already, as GitHub allows only one.
+        graphql('mutation($parent: ID!, $child: ID!) { addSubIssue(input: {issueId: $parent,'
+                ' subIssueId: $child, replaceParent: true}) { issue { id } } }',
+                parent=issue(int(args.parent))['id'], child=found['id'])
+    found = issue(args.number)
+    print(line(found) + (f'  (part of #{found["parent"]})' if found['parent'] else ''))
 elif args.command == 'label':
     if not args.add and not args.remove and args.milestone is None:
         sys.exit('issues.py: label takes -a LABEL, -r LABEL or -m MILESTONE')
@@ -460,6 +548,13 @@ elif args.command == 'export':
         content, value = item['content'] or {}, item['fieldValueByName']
         if content.get('repository', {}).get('nameWithOwner') == repository and value:
             statuses[content['number']] = status_label(value['name'])
+    # Sub-issues are kept as each one's parent, and blocking as each issue's blockers.
+    owner, name = repository.split('/')
+    relations = {node['number']: node for node in connection(
+        'query($owner: String!, $name: String!, $after: String) { repository(owner: $owner,'
+        ' name: $name) { issues(first: 100, after: $after) { pageInfo { hasNextPage endCursor }'
+        ' nodes { number parent { number } blockedBy(first: 50) { nodes { number state } } } } } }',
+        ['repository', 'issues'], owner=owner, name=name)}
     issues = [i for i in pages('issues?state=all') if 'pull_request' not in i]
     for found in issues:
         write(f'issues/{found["number"]:04}.json', {
@@ -470,6 +565,8 @@ elif args.command == 'export':
             'labels': sorted(l['name'] for l in found['labels']),
             'milestone': found['milestone']['title'] if found['milestone'] else None,
             'status': statuses.get(found['number']), 'body': found['body'],
+            'blocked_by': numbers(relations[found['number']]['blockedBy']),
+            'parent': (relations[found['number']]['parent'] or {}).get('number'),
             'comments': sorted(comments.get(found['number'], []), key=lambda c: c['created'])})
     write('labels.json', sorted(({'name': l['name'], 'color': l['color'],
                                   'description': l['description']} for l in pages('labels?')),

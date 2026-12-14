@@ -254,6 +254,8 @@ debian, a Windows VM, the Mac and ESP32 boards. Debian and the VM are shared (se
   `optional` for nice-to-haves). Milestones (`-m`): 1.0, `post-1.0` for planned later work, none
   for optional.
 - An open issue has one status, its Status on the Roadmap Project, which `tools/issues.py` takes
-  as a label: `status/backlog`, `ready`, `in_progress` or `blocked` (say on what in a comment).
+  as a label: `status/backlog`, `ready`, `in_progress` or `blocked` (`block N --on M` when it
+  waits on an issue, otherwise say on what in a comment). An issue that is one part of a larger
+  one is its sub-issue (`parent`); `#N` in prose is for anything looser.
   Mark it `in_progress` when you start. Close it with a comment naming the commit; one decided
   against gets `wontdo` and the reason.
