@@ -361,6 +361,9 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- Builds without optimisation (-O0) compile `sr_3d.h` in a fraction of a second rather than half
+  a minute: `SR_ALWAYS_INLINE_LARGE` is plain `inline` there, as on cl, so its scanline
+  functions test their flags as they draw rather than each taking a whole copy.
 - A mesh's keyed diffuse map cuts out its key, in `sr_3d.h`: where a material's `diffuse_map`
   has `sr_backbuffer_type_keyed`, a pixel whose texel is the key draws neither colour nor depth,
   however it is lit or blended, so leaves, fences and railings draw with holes, where the key
