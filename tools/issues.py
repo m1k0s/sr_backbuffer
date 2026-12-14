@@ -67,7 +67,8 @@ It runs gh, signed in with the repo and project scopes (gh auth refresh -s proje
 #   its single-select field Status has an option for each status (status/in_progress:
 #   "In progress"), and Done for closed issues, which a status shown never names.
 # - The Project's own workflows add a new issue (with no Status), set Done on a closed one and
-#   archive it. new sets the status itself, and a status set on an issue off the Project adds it.
+#   archive it. new sets the status itself, close sets Done itself (the workflow's comes seconds
+#   later), and a status set on an issue off the Project adds it.
 # - list goes through GitHub's search, whose index can lag a just-changed issue by seconds;
 #   show and the commands that change an issue read it directly.
 # - close -l wontdo closes the issue as not planned, any other close as completed.
@@ -425,6 +426,11 @@ elif args.command == 'close':
     reason = 'not_planned' if 'wontdo' in (l.lower() for l in labels) else 'completed'
     call('PATCH', f'issues/{args.number}', {'state': 'closed', 'state_reason': reason})
     found = issue(args.number)
+    if found['item'] and found['status'] != CLOSED_STATUS:
+        # The Project's workflow sets Done too, but a second or more after the close: without
+        # this, the line below (and list, for a while) shows the issue closed and in progress.
+        set_status(found, CLOSED_STATUS)
+        found['status'] = CLOSED_STATUS
     print(line(found))
     unblocked(found['blocking'])
 elif args.command == 'block':
