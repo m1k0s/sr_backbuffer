@@ -30,6 +30,9 @@ The local origin and CI server: Gitea in Docker on debian.local (`compose.yaml`,
   `~/.platformio` (the board jobs) and the Mac's. To bump it, change all three
   (`~/.platformio/penv/bin/pip install platformio==<version>`); `pio upgrade` takes the newest,
   whatever is pinned.
+- Gitea titles a step with its `name:`, or `Run ` and its `run:` line, as written: it expands
+  neither `${{ }}` nor a shell's variables there. A step shared by a matrix's jobs can't show
+  their values: give it a literal name; the job's title shows the matrix.
 - A job's log is on Gitea's page for its run, and on debian as
   `~/gitea/data/gitea/actions_log/<owner>/<repo>/<nn>/<task>.log.zst` (`zstd -dc`) once it ends.
 - Its data is `~/gitea/data` on debian, nowhere else: don't move it onto a network share
