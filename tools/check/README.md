@@ -180,7 +180,10 @@ scanlines of `sr_3d.h` and `sr_backbuffer.h`, and `sr_backbuffer.h`'s fills, lin
 edge walks) in the timed env's build, Duff's devices included, and compares it with
 `codegen.txt`: whether it is a zero-overhead loop, its instructions, its stack accesses (values
 that didn't fit in registers) and its calls. It fails when one gets worse,
-naming the function and the loop, and says when one got better. Either way, time the change on
+naming the function and the loop, and says when one got better. It also prints each function
+whose size changed by 5% or more, which can move a loop and slow it with the loop unchanged, and
+refuses a build older than the sources. A new variant of a checked function (its name and a
+suffix) fails as new until recorded. Either way, time the change on
 the device (`platforms/esp32/AGENTS.md`), then record the loops:
 
 ```bash
