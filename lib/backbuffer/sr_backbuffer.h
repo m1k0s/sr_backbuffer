@@ -266,15 +266,20 @@ extern "C" {
 /**
  *  @def SR_ALWAYS_INLINE_LARGE
  *  SR_ALWAYS_INLINE for a large function whose callers pass it constant flags, so that each
- *  caller gets a copy specialised to them. On MSVC's cl it is plain inline and the flags are
- *  tested as the code runs: cl's optimiser takes minutes over the copies, and its builds check
- *  the library rather than measure it. Define it to spell it for another compiler.
+ *  caller gets a copy specialised to them. On MSVC's cl, and in a build without optimisation, it
+ *  is plain inline and the flags are tested as the code runs: cl's optimiser takes minutes over
+ *  the copies, and unoptimised code keeps every copy whole. Neither build is one to measure.
+ *  Define it to spell it for another compiler.
  */
 #ifndef SR_ALWAYS_INLINE_LARGE
 #if defined(_MSC_VER) && !defined(__clang__)
 // Forced, as on the other compilers. The plain inline below draws 3D 10-40% slower, but cl
 // compiles sr_3d_implementation.c in 1.5 CPU-seconds rather than 125.
 // #define SR_ALWAYS_INLINE_LARGE SR_ALWAYS_INLINE
+#define SR_ALWAYS_INLINE_LARGE inline
+#elif !defined(__OPTIMIZE__)
+// At -O0 nothing prunes a forced copy's untaken flags: clang compiles sr_3d_implementation.c in
+// 29 seconds into 43 MB of code, rather than 0.3 seconds into 0.3 MB.
 #define SR_ALWAYS_INLINE_LARGE inline
 #else
 #define SR_ALWAYS_INLINE_LARGE SR_ALWAYS_INLINE
