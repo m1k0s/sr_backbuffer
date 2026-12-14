@@ -90,7 +90,7 @@ platforms\windows\build.bat [debug|release] [app] [flags]  # on Windows (CC=cl f
   gcc, clang-cl and cl only without fused multiply-adds (`-ffp-contract=off`): Nuklear lays out
   in floats. Run the app too when a change affects rendering, and see it with
   `--snap FILE.png`, or motion with `--record FILE` (each platform's notes), never a screen
-  capture.
+  capture. The Mac's Pythons have no PIL: Read shows a PNG, `sips` crops and scales it.
 - Performance is measured on the ESP32, not the hosts (`platforms/esp32/AGENTS.md`).
 - Builds take whole folders: a new file in an existing folder needs no edit. A new folder goes
   into `platforms/desktop/build_flags.txt`, Xcode (a synchronised folder and its header search
