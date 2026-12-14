@@ -247,11 +247,12 @@ debian, a Windows VM, the Mac and ESP32 boards. Debian and the VM are shared (se
 - **`tools/ci.py`** runs `build.yml` on the working tree on the local CI (8 minutes, in the
   background) and records a tree that passes; the same tree again returns at once. With the
   local CI down, `tools/verify.sh --remote` does the same. Its push to `local` needs no asking.
-- **Issues** are on the local CI, through `tools/issues.py` (`-h` has examples), not Gitea's
-  pages, whose changes reach the Roadmap board only at `sync`. Open work, follow-ups and
-  decisions not to do something are issues. Search before filing. An issue takes every label
-  that fits (`tools/issues.py labels`): area, platforms, kind (`performance`, `optional` for
-  nice-to-haves). Milestones (`-m`): 1.0, `post-1.0` for planned later work, none for optional.
-- An open issue's status is one exclusive label: `status/backlog`, `ready`, `in_progress` or
-  `blocked` (say on what in a comment). Mark it `in_progress` when you start. Close it with a
-  comment naming the commit; one decided against gets `wontdo` and the reason.
+- **Issues** are on GitHub, through `tools/issues.py` (`-h` has examples). Open work,
+  follow-ups and decisions not to do something are issues. Search before filing. An issue takes
+  every label that fits (`tools/issues.py labels`): area, platforms, kind (`performance`,
+  `optional` for nice-to-haves). Milestones (`-m`): 1.0, `post-1.0` for planned later work, none
+  for optional.
+- An open issue has one status, its Status on the Roadmap Project, which `tools/issues.py` takes
+  as a label: `status/backlog`, `ready`, `in_progress` or `blocked` (say on what in a comment).
+  Mark it `in_progress` when you start. Close it with a comment naming the commit; one decided
+  against gets `wontdo` and the reason.

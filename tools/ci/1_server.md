@@ -91,18 +91,14 @@ later, use `gitea dump` instead, which writes one archive its restore reads.
 
 ## Backups
 
-Two, both automatic once deployed:
+Automatic once deployed: a nightly `gitea dump` at 03:00 (`debian/gitea_dump.sh`, the systemd
+user timer `gitea_dump.timer` that `deploy.sh` installs) into `~/gitea_backups` on debian, kept
+14 days. The workflow `backup.yml` copies them to the Mac's `~/Backups/gitea` on the Mac runner
+every 3 hours from 09:00 to 21:00, when the laptop is usually awake, kept 90 days. A dump has
+everything: the database, repositories, CI logs, `app.ini`.
 
-- **A nightly `gitea dump`** at 03:00 (`debian/gitea_dump.sh`, the systemd user timer
-  `gitea_dump.timer` that `deploy.sh` installs) into `~/gitea_backups` on debian, kept 14 days.
-  The workflow `backup.yml` copies them to the Mac's `~/Backups/gitea` on the Mac runner every 3
-  hours from 09:00 to 21:00, when the laptop is usually awake, kept 90 days. A dump has everything: the database, repositories, CI logs, `app.ini`.
-- **The issues in git:** the workflow `issues.yml` runs `tools/issues.py export` every 10 minutes
-  and commits what changed to the branch `backup/issues`: issues and their comments, labels,
-  milestones and the boards, as JSON. Fetch it from `local`; push it to GitHub with the rest.
-
-Check them: `ssh debian.local 'ls -lh gitea_backups; journalctl --user -u gitea_dump -n 3'`,
-`ls -lh ~/Backups/gitea`, `git log -1 local/backup/issues`.
+Check it: `ssh debian.local 'ls -lh gitea_backups; journalctl --user -u gitea_dump -n 3'`,
+`ls -lh ~/Backups/gitea`.
 
 ### Restoring a dump
 

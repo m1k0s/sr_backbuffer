@@ -1,4 +1,4 @@
-# How ci.py, issues.py and land.py reach debian (Gitea's web and API, and git's `local` remote):
+# How ci.py and land.py reach debian (Gitea's web and API, and git's `local` remote):
 # a module they import, not a tool. Directly when this shell can; else through an SSH tunnel on
 # localhost, as macOS sometimes takes a session's Local Network access away mid-session ("No
 # route to host") while loopback still works. The user runs the tunnel in a terminal of their own:

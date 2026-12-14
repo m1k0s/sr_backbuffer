@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The repository's open work, as issues on the local Gitea (tools/ci/).
+"""The repository's open work, as issues on GitHub, with their status on its Roadmap Project.
 
   tools/issues.py list [-l LABEL ...] [-x LABEL ...] [-m MILESTONE|none] [-s TEXT] [--closed|--all]
   tools/issues.py show N
@@ -9,18 +9,17 @@
   tools/issues.py label N [-a LABEL ...] [-r LABEL ...] [-m MILESTONE|none]
   tools/issues.py retitle N TITLE
   tools/issues.py edit N [-r OLD NEW ...]                     body from stdin, or OLD to NEW
-  tools/issues.py labels [--rename OLD NEW]                   lists labels and milestones
-  tools/issues.py sync                                        catches up with changes made in
-                                                              Gitea's pages (runs every 10 min)
-  tools/issues.py export DIR                                  writes every issue, label,
-                                                              milestone and board to DIR as JSON
+  tools/issues.py labels [--rename OLD NEW]                   lists labels, statuses, milestones
+  tools/issues.py export DIR                                  writes every issue, label and
+                                                              milestone to DIR as JSON
 
-Status: every open issue has exactly one status/ label. Adding one replaces the other.
+Status: every open issue has one, its Status on the Roadmap Project, which these commands take and
+show as a label. Adding one replaces the other.
   status/backlog       not yet ready (a new issue starts here)
   status/ready         can be picked up
   status/in_progress   being worked on
   status/blocked       waiting on something: say what in a comment
-  closed               done (closing drops the status label)
+  closed               done (the Project's Status is then Done)
 
   tools/issues.py list -l status/ready -m 1.0                 what can be picked up for 1.0
   tools/issues.py list -l status/in_progress                  what is being worked on
@@ -51,74 +50,120 @@ Other examples:
 
 Text from stdin is required and must start arriving within a second. Label names ignore case.
 An edit keeps the old body in a comment; each OLD must appear in the body exactly once.
-The token is GITEA_TOKEN or the keychain item gitea-local-issues; CI_URL overrides Gitea's address;
-without it, a tunnel on localhost is used when only that reaches debian (tools/debian.py).
+It runs gh, signed in with the repo and project scopes (gh auth refresh -s project).
 """
 # Details behind the help above:
 # - Stdin must start within a second because an agent's shell gives a pipe that never closes,
 #   which would otherwise block forever (stdin_text).
-# - Status labels are exclusive in Gitea (scoped labels), so adding one drops the other.
-# - Boards follow the status: adding a status/* label moves the issue's card on each board it is
-#   on to the column of the same name (status/in_progress: "In progress"); an issue not on a board
-#   stays off it. Closing drops the status label and takes the card off every board.
-# - The board named Roadmap holds every open issue on a milestone (its page filters by
-#   milestone): new -m and label -m put the card on it, label -m none takes it off.
-# - sync does the same for changes made in Gitea's pages: it puts the open issues on a milestone
-#   on Roadmap and takes the rest off, drops closed issues' status labels, and where a card's
-#   column and its issue's status label differ, the one changed last wins (a dragged card sets
-#   the label). .github/workflows/issues.yml runs it on the local Gitea every 10 minutes.
-# - export is the issues' backup in git: issues.yml runs it after sync and commits what changed to
-#   the branch backup/issues. It keeps what someone would read or need to recreate them (no ids
-#   or URLs, which would change), sorted, so an unchanged issue writes the same file. The issues'
-#   timelines (label and board moves) aren't kept: the nightly gitea dump has those
-#   (tools/ci/debian/gitea_dump.sh).
-# - Until the issues move to GitHub, every open issue carries MIGRATION_LABEL, which the
-#   migration reads: new adds it and sync gives it to issues opened in Gitea's pages. To keep an
-#   issue from moving, take the label off once it is closed; sync puts it back on an open one.
-# - The repository is the `local` remote's, or GITHUB_REPOSITORY's in a workflow. CI_URL
-#   defaults to http://debian.local:3000, or the tunnel's (debian.py).
-# - On a terminal, issue numbers, labels and milestones are OSC 8 links to their pages; a
-#   label's lists the issues that have it (link).
-import argparse, json, os, re, select, subprocess, sys, urllib.error, urllib.parse, urllib.request
-import debian
+# - The repository is the origin remote's. The Project is the one titled Roadmap linked to it;
+#   its single-select field Status has an option for each status (status/in_progress:
+#   "In progress"), and Done for closed issues, which a status shown never names.
+# - The Project's own workflows add a new issue (with no Status), set Done on a closed one and
+#   archive it. new sets the status itself, and a status set on an issue off the Project adds it.
+# - list goes through GitHub's search, whose index can lag a just-changed issue by seconds;
+#   show and the commands that change an issue read it directly.
+# - close -l wontdo closes the issue as not planned, any other close as completed.
+# - export is the issues' backup in git. It keeps what someone would read or need to recreate
+#   them (no ids or URLs, which would change), sorted, so an unchanged issue writes the same file.
+# - On a terminal, issue numbers, labels, statuses and milestones are OSC 8 links to their pages;
+#   a label's lists the issues that have it (link).
+import argparse, json, os, re, select, subprocess, sys, urllib.parse
 
-MIGRATION_LABEL = 'to_github'
+STATUS_PREFIX = 'status/'
+CLOSED_STATUS = 'status/done'
+ISSUE_FIELDS = ('number title state url id labels(first: 100) { nodes { name } }'
+                ' milestone { title } projectItems(first: 20) { nodes { id project { id }'
+                ' fieldValueByName(name: "Status") {'
+                ' ... on ProjectV2ItemFieldSingleSelectValue { name } } } }')
 
 
-def token():
-    if os.environ.get('GITEA_TOKEN'):
-        return os.environ['GITEA_TOKEN']
-    found = subprocess.run(['security', 'find-generic-password', '-s', 'gitea-local-issues', '-w'],
-                           capture_output=True, text=True)
-    if found.returncode != 0 or not found.stdout.strip():
-        sys.exit('issues.py: no Gitea token (the keychain item gitea-local-issues, or GITEA_TOKEN)')
-    return found.stdout.strip()
+def gh(arguments, body=None):
+    piped = body is not None
+    result = subprocess.run(['gh', 'api', *arguments] + (['--input', '-'] if piped else []),
+                            input=json.dumps(body) if piped else None,
+                            capture_output=True, text=True)
+    # gh fails a GraphQL query that has errors, but still prints what it got: graphql decides.
+    if result.returncode != 0 and arguments == ['graphql'] and '"errors"' in result.stdout:
+        return json.loads(result.stdout)
+    if result.returncode != 0:
+        message = (result.stdout.strip() + ' ' + result.stderr.strip()).strip()
+        sys.exit(f'issues.py: gh api {" ".join(arguments)}: {message[:300]}')
+    return json.loads(result.stdout or 'null')
 
 
 def call(method, path, body=None):
-    request = urllib.request.Request(f'{api}/{path}', method=method,
-                                     data=json.dumps(body).encode() if body is not None else None,
-                                     headers={'Authorization': f'token {secret}',
-                                              'Content-Type': 'application/json'})
-    try:
-        with urllib.request.urlopen(request, timeout=30) as response:
-            return json.loads(response.read() or b'null')
-    except urllib.error.HTTPError as error:
-        sys.exit(f'issues.py: {method} {path}: {error.code} {error.read().decode()[:300]}')
+    return gh(['-X', method, f'repos/{repository}/{path}'], body)
 
 
 def pages(path):
     page = 1
     while True:
-        batch = call('GET', f'{path}&limit=50&page={page}')
+        batch = call('GET', f'{path}&per_page=100&page={page}')
         yield from batch
-        if len(batch) < 50:
+        if len(batch) < 100:
             return
         page += 1
 
 
-def known_labels(names, key):
-    known = {l['name'].lower(): l[key] for l in pages('labels?')}
+def graphql(query, missing_ok=False, **variables):
+    """The query's data; with missing_ok, an object not found is null rather than an error."""
+    result = gh(['graphql'], {'query': query, 'variables': variables})
+    errors = [e for e in result.get('errors') or []
+              if not (missing_ok and e.get('type') == 'NOT_FOUND')]
+    if errors:
+        sys.exit(f'issues.py: {"; ".join(e["message"] for e in errors)[:300]}')
+    return result['data']
+
+
+def connection(request, path, **variables):
+    """Every node of the connection at path (keys into the data) that request reads, a page at a
+    time: request takes $after and asks for pageInfo { hasNextPage endCursor } and nodes."""
+    after = None
+    while True:
+        found = graphql(request, after=after, **variables)
+        for key in path:
+            found = found[key]
+        yield from found['nodes']
+        if not found['pageInfo']['hasNextPage']:
+            return
+        after = found['pageInfo']['endCursor']
+
+
+def is_status(name):
+    return name.lower().startswith(STATUS_PREFIX)
+
+
+def status_label(option):
+    return STATUS_PREFIX + option.lower().replace(' ', '_')
+
+
+def roadmap():
+    """The repository's Project titled Roadmap, with its Status field and a statuses dictionary
+    from each status label to its option's id."""
+    if not cache.get('roadmap'):
+        owner, name = repository.split('/')
+        data = graphql('query($owner: String!, $name: String!) { repository(owner: $owner,'
+                       ' name: $name) { projectsV2(first: 20) { nodes { id title url'
+                       ' field(name: "Status") { ... on ProjectV2SingleSelectField {'
+                       ' id options { id name } } } } } } }', owner=owner, name=name)
+        found = [p for p in data['repository']['projectsV2']['nodes']
+                 if p['title'].lower() == 'roadmap' and p['field']]
+        if not found:
+            sys.exit(f'issues.py: {repository} has no Project Roadmap with a Status field')
+        project = found[0]
+        project['statuses'] = {status_label(o['name']): o['id']
+                               for o in project['field']['options']}
+        cache['roadmap'] = project
+    return cache['roadmap']
+
+
+def known_labels(names):
+    """The names as GitHub spells them, status labels included; exits naming any it hasn't."""
+    if not names:
+        return []
+    known = {l['name'].lower(): l['name'] for l in pages('labels?')}
+    if any(is_status(n) for n in names):
+        known.update({s: s for s in roadmap()['statuses'] if s != CLOSED_STATUS})
     missing = [n for n in names if n.lower() not in known]
     if missing:
         milestones = {m['title'].lower() for m in pages('milestones?state=all')}
@@ -129,15 +174,17 @@ def known_labels(names, key):
     return [known[n.lower()] for n in names]
 
 
-def label_ids(names):
-    return known_labels(names, 'id')
-
-
-def known_milestone(name, key):
-    found = [m[key] for m in pages('milestones?state=all') if m['title'].lower() == name.lower()]
+def known_milestone(name):
+    found = [m for m in pages('milestones?state=all') if m['title'].lower() == name.lower()]
     if not found:
         sys.exit(f'issues.py: no milestone {name} (tools/issues.py labels)')
     return found[0]
+
+
+def one_status(names):
+    if len(names) > 1:
+        sys.exit(f'issues.py: an issue has one status, not {", ".join(names)}')
+    return names[0] if names else None
 
 
 def stdin_text():
@@ -155,54 +202,73 @@ def link(text, url):
     return f'\033]8;;{url}\033\\\033[4m{text}\033[24m\033]8;;\033\\'
 
 
-def label_link(label):
-    return link(label['name'], f'{site}/issues?labels={label["id"]}')
+def label_link(name):
+    if is_status(name):
+        return link(name, roadmap()['url'])
+    return link(name, f'{site}/labels/{urllib.parse.quote(name)}')
+
+
+def issue_from(node):
+    """An issue as GraphQL gives it (ISSUE_FIELDS), with its Roadmap item and status label."""
+    project = roadmap()
+    items = [i for i in node['projectItems']['nodes'] if i['project']['id'] == project['id']]
+    value = items[0]['fieldValueByName'] if items else None
+    return {'number': node['number'], 'title': node['title'], 'state': node['state'].lower(),
+            'url': node['url'], 'id': node['id'], 'body': node.get('body'),
+            'labels': [l['name'] for l in node['labels']['nodes']],
+            'milestone': node['milestone']['title'] if node['milestone'] else None,
+            'item': items[0]['id'] if items else None,
+            'status': status_label(value['name']) if value else None}
+
+
+def issue(number):
+    owner, name = repository.split('/')
+    data = graphql('query($owner: String!, $name: String!, $number: Int!) {'
+                   ' repository(owner: $owner, name: $name) {'
+                   f' issue(number: $number) {{ {ISSUE_FIELDS} body }} }} }}',
+                   missing_ok=True, owner=owner, name=name, number=number)
+    if not data['repository']['issue']:
+        sys.exit(f'issues.py: no issue #{number}')
+    return issue_from(data['repository']['issue'])
+
+
+def shown_status(issue):
+    return issue['status'] if issue['status'] and issue['status'] != CLOSED_STATUS else None
 
 
 def line(issue):
-    labels = ', '.join(label_link(l) for l in issue['labels'])
+    names = sorted(issue['labels'] + ([shown_status(issue)] if shown_status(issue) else []),
+                   key=str.lower)
+    labels = ', '.join(label_link(n) for n in names)
     closed = ' (closed)' if issue['state'] == 'closed' else ''
-    number = link(f'#{issue["number"]}', issue['html_url'])
+    number = link(f'#{issue["number"]}', issue['url'])
     return f'{number}{closed} {issue["title"]}' + (f'  [{labels}]' if labels else '')
 
 
-def is_status(name):
-    return name.lower().startswith('status/')
+def set_status(issue, status):
+    """Gives the issue the status, adding it to the Roadmap if it isn't on it."""
+    project = roadmap()
+    item = issue.get('item') or graphql(
+        'mutation($project: ID!, $content: ID!) { addProjectV2ItemById(input: {projectId:'
+        ' $project, contentId: $content}) { item { id } } }',
+        project=project['id'], content=issue['id'])['addProjectV2ItemById']['item']['id']
+    graphql('mutation($project: ID!, $item: ID!, $field: ID!, $option: String!) {'
+            ' updateProjectV2ItemFieldValue(input: {projectId: $project, itemId: $item,'
+            ' fieldId: $field, value: {singleSelectOptionId: $option}}) { projectV2Item { id } } }',
+            project=project['id'], item=item, field=project['field']['id'],
+            option=project['statuses'][status])
 
 
-def status_column(project, issue):
-    """The column of a board that an issue's status puts it in: the one named like its status
-    label (status/in_progress: "In progress"), or the board's default for an issue with none."""
-    status = [l['name'][7:].lower() for l in issue['labels'] if is_status(l['name'])]
-    for column in pages(f'projects/{project["id"]}/columns?'):
-        named = column['title'].lower().replace(' ', '_')
-        if (named == status[0] if status else column['default']):
-            return column
-    wanted = f'status/{status[0]}' if status else 'issues with no status'
-    print(f'issues.py: board {project["title"]} has no column for {wanted}', file=sys.stderr)
-    return None
+def clear_status(issue):
+    project = roadmap()
+    graphql('mutation($project: ID!, $item: ID!, $field: ID!) { clearProjectV2ItemFieldValue('
+            'input: {projectId: $project, itemId: $item, fieldId: $field}) {'
+            ' projectV2Item { id } } }',
+            project=project['id'], item=issue['item'], field=project['field']['id'])
 
 
-def put_on(issue, project):
-    column = status_column(project, issue)
-    if column:
-        call('POST', f'projects/{project["id"]}/columns/{column["id"]}/issues/{issue["id"]}')
-        print(f'  {link(project["title"], project["html_url"])}: {column["title"]}')
-
-
-def take_off(issue, project):
-    # The API removes a card by its column, so find it.
-    for column in pages(f'projects/{project["id"]}/columns?'):
-        path = f'projects/{project["id"]}/columns/{column["id"]}/issues'
-        if any(card['id'] == issue['id'] for card in pages(path + '?')):
-            call('DELETE', f'{path}/{issue["id"]}')
-            print(f'  off {link(project["title"], project["html_url"])}')
-            return
-
-
-def roadmap():
-    """The open board named Roadmap, which holds every open issue on a milestone, or None."""
-    return next((p for p in pages('projects?state=open') if p['title'].lower() == 'roadmap'), None)
+def search_term(qualifier, value):
+    return f'{qualifier}:"{value}"'
 
 
 parser = argparse.ArgumentParser(description=__doc__,
@@ -236,106 +302,107 @@ editing = commands.add_parser('edit')
 editing.add_argument('number', type=int)
 editing.add_argument('-r', '--replace', nargs=2, action='append', default=[], metavar=('OLD', 'NEW'))
 commands.add_parser('labels').add_argument('--rename', nargs=2, metavar=('OLD', 'NEW'))
-commands.add_parser('sync')
 commands.add_parser('export').add_argument('dir')
 args = parser.parse_args()
 
-repository = os.environ.get('GITHUB_REPOSITORY')
-if not repository:
-    remote = subprocess.run(['git', 'remote', 'get-url', 'local'], check=True,
-                            capture_output=True, text=True).stdout.strip()
-    repository = re.sub(r'\.git$', '', re.sub(r'^[a-z]+://[^/]+/', '', remote))
-web = debian.reach('issues.py')
-api = f'{web}/api/v1/repos/{repository}'
-site = f'{web}/{repository}'
-secret = token()
+remote = subprocess.run(['git', 'remote', 'get-url', 'origin'], check=True,
+                        capture_output=True, text=True).stdout.strip()
+github = re.fullmatch(r'(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)'
+                      r'([^/]+/[^/]+?)(?:\.git)?/?', remote)
+if not github:
+    sys.exit(f'issues.py: the origin remote is not on GitHub: {remote}')
+repository = github.group(1)
+site = f'https://github.com/{repository}'
+cache = {}
 
 if args.command == 'list':
-    query = {'type': 'issues', 'state': 'all' if args.all else 'closed' if args.closed else 'open'}
-    if args.label:
-        query['labels'] = ','.join(known_labels(args.label, 'name'))
-    # The API has no filter for issues on no milestone, so -m none filters here.
-    unplanned = (args.milestone or '').lower() == 'none'
-    if args.milestone and not unplanned:
-        query['milestones'] = known_milestone(args.milestone, 'title')
+    labels = known_labels(args.label)
+    excluded = known_labels(args.exclude)
+    terms = [f'repo:{repository}', 'is:issue', 'sort:created-desc']
+    terms += [] if args.all else ['is:closed'] if args.closed else ['is:open']
+    terms += [search_term('label', l) for l in labels if not is_status(l)]
+    terms += ['-' + search_term('label', l) for l in excluded if not is_status(l)]
+    if (args.milestone or '').lower() == 'none':
+        terms.append('no:milestone')
+    elif args.milestone:
+        terms.append(search_term('milestone', known_milestone(args.milestone)['title']))
     if args.search:
-        query['q'] = args.search
-    excluded = set(known_labels(args.exclude, 'name'))
-    for issue in pages('issues?' + urllib.parse.urlencode(query)):
-        if unplanned and issue['milestone']:
-            continue
-        if not excluded & {l['name'] for l in issue['labels']}:
-            print(line(issue))
+        terms.append(args.search)
+    wanted = one_status([l for l in labels if is_status(l)])
+    unwanted = {l for l in excluded if is_status(l)}
+    nodes = connection('query($terms: String!, $after: String) { search(query: $terms,'
+                       ' type: ISSUE, first: 100, after: $after) { pageInfo { hasNextPage'
+                       f' endCursor }} nodes {{ ... on Issue {{ {ISSUE_FIELDS} }} }} }} }}',
+                       ['search'], terms=' '.join(terms))
+    for found in map(issue_from, nodes):
+        if (not wanted or shown_status(found) == wanted) and shown_status(found) not in unwanted:
+            print(line(found))
 elif args.command == 'show':
-    issue = call('GET', f'issues/{args.number}')
-    print(line(issue))
-    print(issue['html_url'])
-    if issue.get('milestone'):
-        print(f'Milestone: {issue["milestone"]["title"]}')
-    print(f'\n{issue["body"]}')
+    found = issue(args.number)
+    print(line(found))
+    print(found['url'])
+    if found['milestone']:
+        print(f'Milestone: {found["milestone"]}')
+    print(f'\n{found["body"]}')
     for comment in pages(f'issues/{args.number}/comments?'):
         print(f'\n--- {comment["created_at"][:10]}\n{comment["body"]}')
 elif args.command == 'new':
+    labels = known_labels(args.label)
     # Every open issue has a status: a new one starts in the backlog unless it is given one.
-    labels = args.label + ([] if any(is_status(l) for l in args.label) else ['status/backlog'])
-    labels += [] if MIGRATION_LABEL in (l.lower() for l in labels) else [MIGRATION_LABEL]
-    fields = {'title': args.title, 'body': stdin_text(), 'labels': label_ids(labels)}
+    status = one_status([l for l in labels if is_status(l)]) or 'status/backlog'
+    if status not in roadmap()['statuses']:
+        sys.exit(f'issues.py: the Roadmap has no Status for {status}')
+    fields = {'title': args.title, 'body': stdin_text(),
+              'labels': [l for l in labels if not is_status(l)]}
     if args.milestone:
-        fields['milestone'] = known_milestone(args.milestone, 'id')
-    issue = call('POST', 'issues', fields)
-    print(f'#{issue["number"]} {issue["html_url"]}')
-    board = roadmap() if issue.get('milestone') else None
-    if board:
-        put_on(issue, board)
+        fields['milestone'] = known_milestone(args.milestone)['number']
+    created = call('POST', 'issues', fields)
+    set_status({'id': created['node_id']}, status)
+    print(f'#{created["number"]} {created["html_url"]}')
 elif args.command == 'comment':
     comment = call('POST', f'issues/{args.number}/comments', {'body': stdin_text()})
     print(comment['html_url'])
 elif args.command == 'close':
-    call('POST', f'issues/{args.number}/comments', {'body': stdin_text()})
-    if args.label:
-        call('POST', f'issues/{args.number}/labels', {'labels': label_ids(args.label)})
-    issue = call('PATCH', f'issues/{args.number}', {'state': 'closed'})
-    # Closed means done, so a closed issue has no status.
-    for label in [l for l in issue['labels'] if is_status(l['name'])]:
-        call('DELETE', f'issues/{args.number}/labels/{label["id"]}')
-        issue['labels'].remove(label)
-    print(line(issue))
-    # A closed issue leaves every board it is on.
-    for project in issue.get('projects') or []:
-        take_off(issue, project)
+    labels = known_labels(args.label)
+    if any(is_status(l) for l in labels):
+        sys.exit('issues.py: a closed issue has no status')
+    text = stdin_text()
+    issue(args.number)  # Exits before commenting on an issue that isn't there.
+    call('POST', f'issues/{args.number}/comments', {'body': text})
+    if labels:
+        call('POST', f'issues/{args.number}/labels', {'labels': labels})
+    reason = 'not_planned' if 'wontdo' in (l.lower() for l in labels) else 'completed'
+    call('PATCH', f'issues/{args.number}', {'state': 'closed', 'state_reason': reason})
+    print(line(issue(args.number)))
 elif args.command == 'label':
     if not args.add and not args.remove and args.milestone is None:
         sys.exit('issues.py: label takes -a LABEL, -r LABEL or -m MILESTONE')
-    if args.add:
-        call('POST', f'issues/{args.number}/labels', {'labels': label_ids(args.add)})
-    for label in label_ids(args.remove):
-        call('DELETE', f'issues/{args.number}/labels/{label}')
+    added, removed = known_labels(args.add), known_labels(args.remove)
+    status = one_status([l for l in added if is_status(l)])
+    found = issue(args.number)
+    if status and found['state'] == 'closed':
+        sys.exit(f'issues.py: #{args.number} is closed, and a closed issue has no status')
+    if [l for l in added if not is_status(l)]:
+        call('POST', f'issues/{args.number}/labels',
+             {'labels': [l for l in added if not is_status(l)]})
+    # Removing a label the issue doesn't have does nothing, as adding one it has.
+    for label in [l for l in removed if not is_status(l)]:
+        if label.lower() in (l.lower() for l in found['labels']):
+            call('DELETE', f'issues/{args.number}/labels/{urllib.parse.quote(label, safe="")}')
+    if status:
+        set_status(found, status)
+    elif found['status'] in removed:
+        clear_status(found)
     if args.milestone is not None:
-        milestone = 0 if args.milestone.lower() == 'none' else known_milestone(args.milestone, 'id')
+        milestone = (None if args.milestone.lower() == 'none'
+                     else known_milestone(args.milestone)['number'])
         call('PATCH', f'issues/{args.number}', {'milestone': milestone})
-    issue = call('GET', f'issues/{args.number}')
-    print(line(issue))
-    projects = issue.get('projects') or []
-    # A new status moves the issue's card on every board it is on.
-    if any(is_status(l) for l in args.add):
-        for project in projects:
-            column = status_column(project, issue)
-            if column:
-                call('POST', f'projects/{project["id"]}/issues/{issue["id"]}/move',
-                     {'column_id': column['id']})
-                print(f'  {link(project["title"], project["html_url"])}: {column["title"]}')
-    # An open issue is on Roadmap while it is on a milestone.
-    board = roadmap() if args.milestone is not None else None
-    if board:
-        on = board['id'] in {p['id'] for p in projects}
-        if issue.get('milestone') and issue['state'] == 'open' and not on:
-            put_on(issue, board)
-        elif not issue.get('milestone') and on:
-            take_off(issue, board)
+    print(line(issue(args.number)))
 elif args.command == 'retitle':
-    print(line(call('PATCH', f'issues/{args.number}', {'title': args.title})))
+    call('PATCH', f'issues/{args.number}', {'title': args.title})
+    print(line(issue(args.number)))
 elif args.command == 'edit':
-    old = call('GET', f'issues/{args.number}')['body']
+    old = issue(args.number)['body']
     body = old if args.replace else stdin_text()
     for text, replacement in args.replace:
         if body.count(text) != 1:
@@ -345,93 +412,33 @@ elif args.command == 'edit':
         sys.exit(f'issues.py: #{args.number} is unchanged')
     call('POST', f'issues/{args.number}/comments',
          {'body': 'Before an edit:\n\n' + '\n'.join(f'> {l}' if l else '>' for l in old.split('\n'))})
-    print(line(call('PATCH', f'issues/{args.number}', {'body': body})))
+    call('PATCH', f'issues/{args.number}', {'body': body})
+    print(line(issue(args.number)))
 elif args.command == 'labels' and args.rename:
     old, new = args.rename
-    [label] = label_ids([old])
-    taken = {l['name'].lower(): l['id'] for l in pages('labels?')}
+    if is_status(old) or is_status(new):
+        sys.exit('issues.py: statuses are the Roadmap\'s Status options, renamed in its settings')
+    [label] = known_labels([old])
+    taken = {l['name'].lower(): l['name'] for l in pages('labels?')}
     if taken.get(new.lower(), label) != label:
         sys.exit(f'issues.py: there is a label {new} already')
-    print(label_link(call('PATCH', f'labels/{label}', {'name': new})))
+    renamed = call('PATCH', f'labels/{urllib.parse.quote(label, safe="")}', {'new_name': new})
+    print(label_link(renamed['name']))
 elif args.command == 'labels':
     for label in pages('labels?'):
-        print(label_link(label))
+        print(label_link(label['name']))
+    for status in roadmap()['statuses']:
+        if status != CLOSED_STATUS:
+            print(label_link(status))
     for milestone in pages('milestones?state=all'):
-        print('milestone: ' + link(milestone['title'], f'{site}/milestone/{milestone["id"]}'))
-elif args.command == 'sync':
-    statuses = {l['name'].lower(): l for l in pages('labels?') if is_status(l['name'])}
-    # A closed issue has no status.
-    for name, label in statuses.items():
-        query = urllib.parse.urlencode({'type': 'issues', 'state': 'closed', 'labels': name})
-        for issue in pages('issues?' + query):
-            call('DELETE', f'issues/{issue["number"]}/labels/{label["id"]}')
-            print(f'{line(issue)}: closed, drops {name}')
-    [migration] = label_ids([MIGRATION_LABEL])
-    for issue in pages('issues?type=issues&state=open'):
-        if MIGRATION_LABEL not in (l['name'].lower() for l in issue['labels']):
-            call('POST', f'issues/{issue["number"]}/labels', {'labels': [migration]})
-            print(f'{line(issue)}: open, takes {MIGRATION_LABEL}')
-    project = roadmap()
-    if project:
-        board = link(project['title'], project['html_url'])
-        columns = list(pages(f'projects/{project["id"]}/columns?'))
-        cards, carded = {}, {}
-        for column in columns:
-            for issue in pages(f'projects/{project["id"]}/columns/{column["id"]}/issues?'):
-                cards[issue['id']], carded[issue['id']] = column, issue
-        wanted = {issue['id']: issue for issue in pages('issues?type=issues&state=open')
-                  if issue['milestone']}
-        for issue_id, column in list(cards.items()):
-            if issue_id not in wanted:
-                call('DELETE', f'projects/{project["id"]}/columns/{column["id"]}/issues/{issue_id}')
-                print(f'{line(carded[issue_id])}: off {board}, closed or on no milestone')
-                del cards[issue_id]
-        for issue_id, issue in wanted.items():
-            status = [l['name'][7:].lower() for l in issue['labels'] if is_status(l['name'])]
-            if issue_id not in cards:
-                column = status_column(project, issue)
-                if column:
-                    path = f'projects/{project["id"]}/columns/{column["id"]}/issues'
-                    call('POST', f'{path}/{issue_id}')
-                    print(f'{line(issue)}: on {board}, {column["title"]}')
-                    cards[issue_id] = column
-                    name = 'status/' + column['title'].lower().replace(' ', '_')
-                    if not status and name in statuses:
-                        call('POST', f'issues/{issue["number"]}/labels',
-                             {'labels': [statuses[name]['id']]})
-                        print(f'{line(issue)}: takes {name}')
-                continue
-            column = cards[issue_id]
-            column_status = column['title'].lower().replace(' ', '_')
-            if status and status[0] == column_status:
-                continue
-            # They differ: the one changed last wins. Timestamps are to the second, and a tie goes
-            # to the card, as this script changes the label first and then moves the card.
-            events = list(pages(f'issues/{issue["number"]}/timeline?'))
-            labelled = max((e['created_at'] for e in events if e['type'] == 'label'
-                            and e.get('label') and is_status(e['label']['name'])), default='')
-            moved = max((e['created_at'] for e in events
-                         if e['type'] in ('project', 'project_board')), default='')
-            if status and labelled > moved:
-                target = status_column(project, issue)
-                if target:
-                    call('POST', f'projects/{project["id"]}/issues/{issue_id}/move',
-                         {'column_id': target['id']})
-                    print(f'{line(issue)}: card to {target["title"]} on {board}')
-            elif f'status/{column_status}' in statuses:
-                label = statuses[f'status/{column_status}']
-                call('POST', f'issues/{issue["number"]}/labels', {'labels': [label['id']]})
-                print(f'{line(issue)}: takes {label["name"]}, from its card on {board}')
-            else:
-                print(f'issues.py: board {project["title"]} column {column["title"]} is no status',
-                      file=sys.stderr)
+        print('milestone: ' + link(milestone['title'], f'{site}/milestone/{milestone["number"]}'))
 elif args.command == 'export':
     def write(path, value):
         with open(os.path.join(args.dir, path), 'w', encoding='utf-8', newline='\n') as out:
             json.dump(value, out, indent=1, ensure_ascii=False, sort_keys=True)
             out.write('\n')
 
-    # Every file this writes is written again, so an issue gone from Gitea leaves no file behind.
+    # Every file this writes is written again, so an issue gone from GitHub leaves no file behind.
     os.makedirs(os.path.join(args.dir, 'issues'), exist_ok=True)
     for name in os.listdir(os.path.join(args.dir, 'issues')):
         if re.fullmatch(r'\d+\.json', name):
@@ -442,31 +449,34 @@ elif args.command == 'export':
         comments.setdefault(number, []).append({
             'author': comment['user']['login'], 'created': comment['created_at'],
             'updated': comment['updated_at'], 'body': comment['body']})
-    issues = list(pages('issues?type=issues&state=all'))
-    for issue in issues:
-        write(f'issues/{issue["number"]:04}.json', {
-            'number': issue['number'], 'title': issue['title'], 'state': issue['state'],
-            'author': issue['user']['login'], 'created': issue['created_at'],
-            'updated': issue['updated_at'], 'closed': issue['closed_at'],
-            'labels': sorted(l['name'] for l in issue['labels']),
-            'milestone': issue['milestone']['title'] if issue['milestone'] else None,
-            'body': issue['body'],
-            'comments': sorted(comments.get(issue['number'], []), key=lambda c: c['created'])})
+    statuses = {}
+    project = roadmap()
+    for item in connection('query($project: ID!, $after: String) { node(id: $project) {'
+                           ' ... on ProjectV2 { items(first: 100, after: $after) { pageInfo {'
+                           ' hasNextPage endCursor } nodes { content { ... on Issue { number'
+                           ' repository { nameWithOwner } } } fieldValueByName(name: "Status") {'
+                           ' ... on ProjectV2ItemFieldSingleSelectValue { name } } } } } } }',
+                           ['node', 'items'], project=project['id']):
+        content, value = item['content'] or {}, item['fieldValueByName']
+        if content.get('repository', {}).get('nameWithOwner') == repository and value:
+            statuses[content['number']] = status_label(value['name'])
+    issues = [i for i in pages('issues?state=all') if 'pull_request' not in i]
+    for found in issues:
+        write(f'issues/{found["number"]:04}.json', {
+            'number': found['number'], 'title': found['title'], 'state': found['state'],
+            'state_reason': found['state_reason'],
+            'author': found['user']['login'], 'created': found['created_at'],
+            'updated': found['updated_at'], 'closed': found['closed_at'],
+            'labels': sorted(l['name'] for l in found['labels']),
+            'milestone': found['milestone']['title'] if found['milestone'] else None,
+            'status': statuses.get(found['number']), 'body': found['body'],
+            'comments': sorted(comments.get(found['number'], []), key=lambda c: c['created'])})
     write('labels.json', sorted(({'name': l['name'], 'color': l['color'],
-                                  'description': l['description'], 'exclusive': l['exclusive']}
-                                 for l in pages('labels?')), key=lambda l: l['name'].lower()))
+                                  'description': l['description']} for l in pages('labels?')),
+                                key=lambda l: l['name'].lower()))
     write('milestones.json', sorted(({'title': m['title'], 'description': m['description'],
                                       'state': m['state'], 'due': m['due_on']}
                                      for m in pages('milestones?state=all')),
                                     key=lambda m: m['title']))
-    boards = []
-    for project in pages('projects?state=all'):
-        columns = [{'title': column['title'], 'default': column['default'],
-                    'cards': [card['number'] for card in
-                              pages(f'projects/{project["id"]}/columns/{column["id"]}/issues?')]}
-                   for column in pages(f'projects/{project["id"]}/columns?')]
-        boards.append({'title': project['title'], 'description': project['description'],
-                       'state': project['state'], 'columns': columns})
-    write('boards.json', sorted(boards, key=lambda b: b['title']))
-    print(f'{args.dir}: {len(issues)} issues, {sum(map(len, comments.values()))} comments, '
-          f'{len(boards)} boards')
+    write('statuses.json', list(project['statuses']))
+    print(f'{args.dir}: {len(issues)} issues, {sum(map(len, comments.values()))} comments')
