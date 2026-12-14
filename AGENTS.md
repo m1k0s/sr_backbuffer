@@ -39,7 +39,8 @@ same shared code behind a thin platform layer:
   and the check driver share; `platforms/desktop/` what the three desktops share
   (`platform_desktop.h`): a new desktop starts from it; logic two desktops share goes in it.
 - `platformio.ini`: every ESP32 env (`platforms/esp32/AGENTS.md`).
-- `docs/`: the README's images, and `issue_numbers.json` (old issue numbers to GitHub's).
+- `docs/`: the README's images, `issue_numbers.json` (old issue numbers to GitHub's) and
+  `commit_map.txt` (commit hashes from before the history rewrite to today's).
 - `tools/check/`: `check.c` hashes every scene's frames and the Nuklear demo's, `examples.c`
   the examples'; `regression.sh` (`.bat` on Windows) compares them with `golden/` in each of
   `configurations.txt`; `coverage.sh` measures what they and the perf suite
