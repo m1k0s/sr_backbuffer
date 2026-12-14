@@ -39,7 +39,7 @@ same shared code behind a thin platform layer:
   and the check driver share; `platforms/desktop/` what the three desktops share
   (`platform_desktop.h`): a new desktop starts from it; logic two desktops share goes in it.
 - `platformio.ini`: every ESP32 env (`platforms/esp32/AGENTS.md`).
-- `docs/`: the README's images.
+- `docs/`: the README's images, and `issue_numbers.json` (old issue numbers to GitHub's).
 - `tools/check/`: `check.c` hashes every scene's frames and the Nuklear demo's, `examples.c`
   the examples'; `regression.sh` (`.bat` on Windows) compares them with `golden/` in each of
   `configurations.txt`; `coverage.sh` measures what they and the perf suite
@@ -221,8 +221,9 @@ twice): `git log --follow` follows the moves into `platforms/`, and `--full-hist
 shared file's SDL side.
 
 Commit subjects say what changed and often why (see `git log`). Commit and merge messages
-name no issue by number, in any form (`#12`, `issue 12`, `(issues 12, 34)`), though older ones
-do: the numbers change when the issues move to GitHub. `tools/land.py` refuses them. A change
+name no issue by number, in any form (`#12`, `issue 12`, `(issues 12, 34)`); `tools/land.py`
+refuses them. Older ones do, by the old tracker's numbers: `docs/issue_numbers.json` maps them
+to GitHub's (an issue that didn't move has none). A change
 callers can see (the API, its behaviour or the pixels) adds a line under Unreleased in
 `CHANGELOG.md`. A fix found along the way is a commit of its own.
 
