@@ -526,6 +526,15 @@ static void perf_op_draw_image_bilinear(sr_backbuffer_t* backbuffer, uint16_t i)
     sr_draw_image(backbuffer, SR_CLIP_CHECKED_NONE | SR_DRAW_BILINEAR, perf_rect[i][0], perf_rect[i][1], perf_rect[i][2], perf_rect[i][3], perf_image, SR_PIXEL_WHITE);
 }
 
+// Small sprites, a frame each from perf_sprite_frames: what a call costs beyond its pixels.
+#define PERF_SPRITE_FRAME_PIXELS 16
+static sr_sprite_sheet_t perf_sprite_frames;
+
+static void perf_op_draw_sprite(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    sr_draw_sprite(backbuffer, SR_CLIP_CHECKED_NONE, perf_rect[i][0], perf_rect[i][1], &perf_sprite_frames, (uint16_t)(i % perf_sprite_frames.count));
+}
+
 static void perf_op_fill_rect_multi_color(sr_backbuffer_t* backbuffer, uint16_t i)
 {
     sr_fill_rect_multi_color(backbuffer, SR_CLIP_CHECKED_NONE, perf_rect[i][0], perf_rect[i][1], perf_rect[i][2], perf_rect[i][3], perf_argb[i][0], perf_argb[i][1], perf_argb[i][2], perf_argb[i][3]);
@@ -1877,6 +1886,14 @@ void test_perf(sr_display_t* display, sr_backbuffer_t* bitmap, sr_backbuffer_t* 
     perf_image = bitmap;
     perf_seed = 23; perf_rects(backbuffer, bitmap->width, bitmap->height, false);
     perf_run(backbuffer, "sr_draw_image bitmap 1x", &perf_op_draw_image, PERF_SHAPES);
+    memset(&perf_sprite_frames, 0, sizeof(perf_sprite_frames));
+    perf_sprite_frames.image = pixmap;
+    perf_sprite_frames.w = PERF_SPRITE_FRAME_PIXELS;
+    perf_sprite_frames.h = PERF_SPRITE_FRAME_PIXELS;
+    perf_sprite_frames.columns = (uint16_t)(pixmap->width / PERF_SPRITE_FRAME_PIXELS);
+    perf_sprite_frames.count = (uint16_t)(perf_sprite_frames.columns * (pixmap->height / PERF_SPRITE_FRAME_PIXELS));
+    perf_seed = 25; perf_rects(backbuffer, PERF_SPRITE_FRAME_PIXELS, PERF_SPRITE_FRAME_PIXELS, false);
+    perf_run(backbuffer, "sr_draw_sprite pixmap 16", &perf_op_draw_sprite, PERF_SHAPES);
 
     perf_seed = 30; perf_rects(backbuffer, 96, 64, false); perf_corner_colors(true, 0xff);
     perf_run(backbuffer, "sr_fill_rect_multi planar", &perf_op_fill_rect_multi_color, PERF_SHAPES);
