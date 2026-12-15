@@ -30,6 +30,8 @@
 //   level.
 // - Polygons are clipped in 3D, against the view's four sides and its near and far planes, and
 //   filled with sr_fill_polygon.
+// - The landscape is coloured by each triangle's mean height, in bands blended into each other
+//   (sand, grass, drier grass, rock, snow), and turns to rock where it is steep.
 // - Fog thickens with depth to the sky's colour at the far plane: each polygon by its mean
 //   depth, the sea or the plain beyond row by row (fog, horizon), so the world fades into the
 //   sky rather than ending.
@@ -40,9 +42,9 @@
 // made blocks at most half their division), so the landscape lies about sea level rather than
 // above it, and is smoother to stand more levels of detail (TERRAIN_ROUGHNESS); the horizon is
 // filled, with sky above it and the sea or the plain below (the original's horizon filler didn't
-// work, and was left out); the colours are shaded smoothly rather than in a 256-colour palette;
-// the world has no edge; the landscape has no cracks between levels of detail; and the camera
-// flies.
+// work, and was left out); the colours are shaded smoothly rather than in a 256-colour palette,
+// and the landscape's change with height and slope rather than being one; the world has no
+// edge; the landscape has no cracks between levels of detail; and the camera flies.
 //
 // The controls:
 // - Left and right turn, up and down fly forward and back, Page Up and Page Down climb and
@@ -77,6 +79,11 @@
 #define TERRAIN_LATTICE_HEIGHT SR_INT32_TO_FIXED(LATTICE * 5 / 32)
 #define TERRAIN_PERTURB SR_INT32_TO_FIXED(LATTICE * 5 / 32)
 #define TERRAIN_ROUGHNESS SR_FLOAT_TO_FIXED(0.55f)
+// Its colour turns to rock, 0xRRGGBB, as the upward component of a slope's unit normal falls
+// from TERRAIN_STEEP_FROM to TERRAIN_STEEP_TO (terrain_color).
+#define TERRAIN_ROCK 0x6e665e
+#define TERRAIN_STEEP_FROM SR_FLOAT_TO_FIXED(0.8f)
+#define TERRAIN_STEEP_TO SR_FLOAT_TO_FIXED(0.5f)
 
 // The blocks: the tallest is BLOCKS_HEIGHT, and a division has one with this probability.
 #define BLOCKS_HEIGHT 100
@@ -204,7 +211,7 @@ static int32_t detail_focal = 2 * DETAIL_PIXELS;
 // The light's direction, a unit vector; the colours as 0xRRGGBB, and the sea's and the plain's
 // lit from above; and the sky, which is the fog's colour too.
 static sr_fixed_t light[3];
-static uint32_t ground_color;
+static uint32_t plain_color;
 static uint32_t water_color;
 static uint32_t sky_color;
 static uint32_t water_lit;
@@ -433,6 +440,62 @@ static uint32_t shade_normal(uint32_t color, const sr_fixed_t* normal)
 static uint32_t shade_axis(uint32_t color, int32_t sense, int32_t axis)
 {
     return shade(color, ((sense < 0 ? -light[axis] : light[axis]) + SR_FIXED_1) / 2);
+}
+
+// Two colours, 0xRRGGBB, mixed: t is b's share, 0 to 256.
+static uint32_t mix(uint32_t a, uint32_t b, int32_t t)
+{
+    uint32_t out = 0;
+    for (int32_t shift = 0; shift <= 16; shift += 8)
+    {
+        const int32_t ca = (int32_t)(a >> shift & 0xff);
+        const int32_t cb = (int32_t)(b >> shift & 0xff);
+        out |= (uint32_t)(ca + (cb - ca) * t / 256) << shift;
+    }
+    return out;
+}
+
+// The landscape's colour, 0xRRGGBB, at a height in units above the sea, on a slope whose unit
+// normal's upward component is up: the band's at that height, blended into the next, and turning
+// to rock as the slope steepens from TERRAIN_STEEP_FROM to TERRAIN_STEEP_TO.
+static uint32_t terrain_color(int32_t height, sr_fixed_t up)
+{
+    // From the sea up: sand, grass, drier grass, rock and snow, in 128ths of the lattice's height.
+    static const struct
+    {
+        int32_t height;
+        uint32_t color;
+    } bands[] = {
+        { 2, 0xe8d898 },
+        { 8, 0x5cb83a },
+        { 50, 0x3c962c },
+        { 82, 0x949044 },
+        { 105, 0x8c7c68 },
+        { 122, 0xaaa6a0 },
+        { 134, 0xffffff },
+    };
+    const int32_t count = (int32_t)(sizeof(bands) / sizeof(bands[0]));
+    const int32_t unit = SR_FIXED_TO_INT32(TERRAIN_LATTICE_HEIGHT) / 128;
+    uint32_t color = bands[count - 1].color;
+    if (height <= bands[0].height * unit)
+    {
+        color = bands[0].color;
+    }
+    else
+    {
+        for (int32_t i = 1; i < count; ++i)
+        {
+            const int32_t top = bands[i].height * unit;
+            if (height < top)
+            {
+                const int32_t bottom = bands[i - 1].height * unit;
+                color = mix(bands[i - 1].color, bands[i].color, (height - bottom) * 256 / (top - bottom));
+                break;
+            }
+        }
+    }
+    const sr_fixed_t steep = fixed_min(fixed_max(TERRAIN_STEEP_FROM - (up < 0 ? -up : up), 0), TERRAIN_STEEP_FROM - TERRAIN_STEEP_TO);
+    return mix(color, TERRAIN_ROCK, (int32_t)(steep * 256 / (TERRAIN_STEEP_FROM - TERRAIN_STEEP_TO)));
 }
 
 // A colour, 0xRRGGBB, seen through the fog at depth, in units: none nearer than fog_near, then
@@ -898,7 +961,8 @@ static void wet_triangle(uint32_t check, const sr_fixed_t* a, const sr_fixed_t* 
 {
     sr_fixed_t n[3];
     unit_normal(n, a, b, c);
-    const uint32_t land = shade_normal(ground_color, n);
+    const int32_t height = SR_FIXED_TO_INT32((a[2] + b[2] + c[2]) / 3 + camera_height);
+    const uint32_t land = shade_normal(terrain_color(height, n[2]), n);
     const bool visible = facing(a, b, c, dot(n, a) < 0);
     const uint32_t corner = (a[2] < surface ? 1u : 0u) | (b[2] < surface ? 2u : 0u) | (c[2] < surface ? 4u : 0u);
     switch (corner)
@@ -1398,11 +1462,11 @@ void app_init(sr_display_t* app_display)
     light[1] = -SR_FIXED_1;
     light[2] = 0;
     normalize(light);
-    ground_color = palette_color(0x90);
+    plain_color = palette_color(0x90);
     water_color = palette_color(0x28);
     sky_color = palette_color(0x3c);
     water_lit = shade_axis(water_color, 1, 2);
-    plain_lit = shade_axis(ground_color, 1, 2);
+    plain_lit = shade_axis(plain_color, 1, 2);
     sky_pixel = sr_pack_pixel((uint8_t)(sky_color >> 16), (uint8_t)(sky_color >> 8), (uint8_t)sky_color);
 
     sr_fixed_t perturb = TERRAIN_PERTURB;
