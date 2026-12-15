@@ -26,7 +26,7 @@
  * The last two rows have the kinds with the checkerboard keyed (sr_backbuffer_type_keyed, its
  * first texel's colour the key), so that every other square is cut out: perspective-correct,
  * testing and writing, then affine and not testing. A cut-out square writes no depth, so the
- * slab and the small cube show through it; the depth-only cube still writes depth there.
+ * slab and the small cube show through it, the depth-only cube's too.
  *
  * In each cell the cube turns with the angle between two pieces that depth-test and write as
  * usual: a blue slab across its front half, drawn before it, and a small checkered cube in
