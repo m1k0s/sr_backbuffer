@@ -10,10 +10,11 @@
 // - The world has no edge. What the camera can see is a square round it, divided into quarters,
 //   and those into quarters, down to a level of detail. Each division is a box: one wholly
 //   outside the view is dropped with everything in it, and one wholly inside one of the view's
-//   bounding planes no longer tests against it (off_division). Divisions stop dividing once they
-//   are a few pixels across on the screen, so detail follows distance: the blocks' by the box
-//   (projected_size); the landscape's by its side alone (terrain_divides), which neighbours agree
-//   on, so that neighbours drawn are at most a level apart and meet without cracks.
+//   bounding planes no longer tests against it (off_division). The landscape's divisions stop
+//   dividing once they are a few pixels across on the screen, so detail follows distance, judged
+//   by a division's side alone (terrain_divides), which neighbours agree on, so that neighbours
+//   drawn are at most a level apart and meet without cracks. The blocks' divide to the deepest
+//   level out to the far plane, which the fog hides them before, so none pops into view.
 // - The square is centred on the point of a lattice, LATTICE units apart, nearest the camera, so
 //   every division is aligned to the lattice wherever the camera is: a division is the same
 //   whichever square it is reached from. The lattice's points take the landscape's heights from
@@ -58,12 +59,12 @@
 
 // The lattice the divisions are aligned to, in units, with the ground or the sea at a height of
 // 0 and up the third axis. The square the camera sees is twice it across, centred within half of
-// it of the camera, so it holds everything up to FAR away. The divisions' corners are whole
-// units.
+// it of the camera, so it holds everything up to TERRAIN_FAR away. The divisions' corners are
+// whole units.
 #define LATTICE 32768
 
-// The deepest the divisions go, and how many pixels across a division is on the screen when it
-// stops dividing. The blocks' divisions are 256 units across at the deepest.
+// The deepest the divisions go, and how many pixels across the landscape's division is on the
+// screen when it stops dividing. The blocks' divisions are 256 units across at the deepest.
 #define TERRAIN_LEVELS 14
 #define BLOCKS_LEVELS 7
 #define DETAIL_PIXELS 16
@@ -81,12 +82,14 @@
 #define BLOCKS_HEIGHT 100
 #define BLOCKS_PROBABILITY SR_FLOAT_TO_FIXED(0.9f)
 
-// How near and far the camera sees, in units.
+// How near and far the camera sees, in units: as far over the landscape as its square holds,
+// and over the blocks as far as the blocks drawn stay few, as every one is drawn out to it.
 #define NEAR SR_INT32_TO_FIXED(4)
-#define FAR SR_INT32_TO_FIXED(16384)
+#define TERRAIN_FAR SR_INT32_TO_FIXED(16384)
+#define BLOCKS_FAR SR_INT32_TO_FIXED(8192)
 
-// The fog, by depth in units: none nearer than FOG_NEAR, thickening to the sky's colour at FAR,
-// where the far plane cuts the world off unseen.
+// The fog, by depth in units: none nearer than FOG_NEAR, thickening to the sky's colour at the
+// far plane, which cuts the world off unseen.
 #define FOG_NEAR SR_INT32_TO_FIXED(2048)
 
 // How fast the camera moves: turning in degrees a second, flying and climbing in units a second.
@@ -181,15 +184,15 @@ static sr_fixed_t way[3];
 static bound_t clip_bounds[CLIP_COUNT];
 static bound_t screen_outside[4];
 static bound_t screen_inside[4];
+// The far plane's depth, the world's TERRAIN_FAR or BLOCKS_FAR.
+static sr_fixed_t far_depth;
 
-// The screen: its centre and half its size, in pixels; the focal length, in pixels; and its
-// width, the size of a division too near to measure.
+// The screen: its centre and half its size, in pixels; and the focal length, in pixels.
 static sr_fixed_t center_x;
 static sr_fixed_t center_y;
 static sr_fixed_t half_width;
 static sr_fixed_t half_height;
 static sr_fixed_t focal;
-static int32_t screen_diameter;
 
 // What the landscape's divisions are measured against when deciding to divide (terrain_divides):
 // the camera's height above the ground under it, in whole units, at least 1; and the focal
@@ -432,12 +435,13 @@ static uint32_t shade_axis(uint32_t color, int32_t sense, int32_t axis)
 }
 
 // A colour, 0xRRGGBB, seen through the fog at depth, in units: none nearer than FOG_NEAR, then
-// thickening ever faster to the sky's colour at FAR, so the far plane cuts nothing visible off.
+// thickening ever faster to the sky's colour at the far plane, which so cuts nothing visible
+// off.
 static sr_pixel_t fog(uint32_t color, sr_fixed_t depth)
 {
-    // How far from FOG_NEAR to FAR, t, and the fog's share, t squared, both 0 to 256.
-    const sr_fixed_t into = fixed_min(fixed_max(depth - FOG_NEAR, 0), FAR - FOG_NEAR);
-    const int32_t t = (int32_t)(into / ((FAR - FOG_NEAR) >> 8));
+    // How far from FOG_NEAR to the far plane, t, and the fog's share, t squared, both 0 to 256.
+    const sr_fixed_t into = fixed_min(fixed_max(depth - FOG_NEAR, 0), far_depth - FOG_NEAR);
+    const int32_t t = (int32_t)(into / ((far_depth - FOG_NEAR) >> 8));
     const int32_t share = t * t >> 8;
     uint8_t out[3];
     for (int32_t i = 0; i < 3; ++i)
@@ -503,7 +507,7 @@ static void camera_basis(void)
         clip_bounds[4].normal[i] = forward[i];
         clip_bounds[5].normal[i] = -forward[i];
     }
-    clip_bounds[4].distance = FAR;
+    clip_bounds[4].distance = far_depth;
     clip_bounds[5].distance = -NEAR;
     side_planes(screen_outside, half_width + SR_INT32_TO_FIXED(SCREEN_OUTSIDE_PIXELS), half_height + SR_INT32_TO_FIXED(SCREEN_OUTSIDE_PIXELS));
     side_planes(screen_inside, half_width - SR_INT32_TO_FIXED(SCREEN_INSIDE_PIXELS), half_height - SR_INT32_TO_FIXED(SCREEN_INSIDE_PIXELS));
@@ -583,20 +587,6 @@ static bool on_screen(uint32_t* check, const sr_fixed_t* const* points, int32_t 
         }
     }
     return true;
-}
-
-// About how many pixels across the division at m with half-extents r, relative to the camera,
-// is on the screen, at the nearest its box comes: the screen's width if the box reaches the
-// camera or fills half the screen. Its size is its width, not its height.
-static int32_t projected_size(const sr_fixed_t* m, const sr_fixed_t* r)
-{
-    const sr_fixed_t depth = dot(forward, m) - dot_abs(forward, r);
-    if (depth <= 0)
-    {
-        return screen_diameter;
-    }
-    const sr_fixed_t size = (sr_fixed_t)((int64_t)focal * fixed_max(r[0], r[1]) / depth);
-    return size >= half_width ? screen_diameter : SR_FIXED_TO_INT32(size);
 }
 
 // ---- Polygons ----
@@ -842,7 +832,7 @@ static void horizon(void)
             if (rise < 0)
             {
                 const int64_t depth = (int64_t)camera_height * focal / -rise;
-                pixel = fog(below, depth > FAR ? FAR : (sr_fixed_t)depth);
+                pixel = fog(below, depth > far_depth ? far_depth : (sr_fixed_t)depth);
             }
         }
         if (y == height || pixel != run_pixel)
@@ -1271,7 +1261,7 @@ static void division_block(uint32_t check, uint32_t mx, uint32_t my, int32_t siz
 }
 
 // One quarter of the division at (xm, ym) with half-size rr, as terrain() divides the landscape:
-// a block at the deepest level, nothing if too small to see.
+// a block at the deepest level.
 static void blocks(uint32_t check, int32_t level, int32_t rr, uint32_t xm, uint32_t ym, uint32_t quadrant)
 {
     rr >>= 1;
@@ -1286,10 +1276,6 @@ static void blocks(uint32_t check, int32_t level, int32_t rr, uint32_t xm, uint3
     if (level == BLOCKS_LEVELS)
     {
         division_block(check, xm, ym, rr);
-        return;
-    }
-    if (projected_size(m, r) <= DETAIL_PIXELS)
-    {
         return;
     }
     const uint32_t sort = (m[0] > 0 ? 1u : 0u) | (m[1] > 0 ? 2u : 0u);
@@ -1325,6 +1311,7 @@ static void reset_camera(void)
     camera_units[1] = LATTICE / 2;
     camera_fraction[0] = 0;
     camera_fraction[1] = 0;
+    far_depth = world_type == WORLD_TERRAIN ? TERRAIN_FAR : BLOCKS_FAR;
     if (world_type == WORLD_TERRAIN)
     {
         uint32_t xc, yc;
@@ -1381,7 +1368,6 @@ static void resize(const sr_backbuffer_t* backbuffer)
     center_y = half_height;
     // The original's: the screen's width, a field of view of 53 degrees across.
     focal = SR_FIXED_MUL(2 * half_width, zoom);
-    screen_diameter = backbuffer->width;
     const int32_t focal_pixels = SR_FIXED_TO_INT32(focal);
     detail_focal = focal_pixels < 2 * DETAIL_PIXELS ? 2 * DETAIL_PIXELS : focal_pixels;
 
