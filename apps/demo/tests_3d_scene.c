@@ -192,7 +192,6 @@ static sr_3d_material_t scene_material(sr_fixed_t ambient, sr_fixed_t diffuse, c
         .ambient = { ambient, ambient, ambient },
         .diffuse = { diffuse, diffuse, diffuse },
         .shininess = SCENE_FIXED(0),
-        .alpha = SR_FIXED_1,
         .diffuse_map = texture,
         .texture_blend = SR_3D_TEXTURE_MODULATE,
         .shading = SR_3D_SHADE_SMOOTH,
@@ -600,6 +599,7 @@ static void scene_add(const sr_3d_mesh_t* mesh, const sr_3d_transform_t* model)
     instance->model = *model;
     instance->material = NULL;
     instance->fog = NULL;
+    instance->fade = 0;
     // The first key frame of an animated mesh (the character's idle), ignored by the others.
     instance->pose.frame = 0;
     instance->pose.next_frame = 0;

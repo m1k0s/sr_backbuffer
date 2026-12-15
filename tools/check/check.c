@@ -1985,6 +1985,7 @@ static void mesh_checks(sr_allocator_t a)
         m.instances[i].mesh = cube_mesh();
         m.instances[i].material = NULL;
         m.instances[i].fog = NULL;
+        m.instances[i].fade = 0;
         sr_3d_placement_t place = { { SR_INT32_TO_FIXED(i - 1), 0, 0 }, { 0, 0, 0, 0 }, { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } };
         sr_3d_quaternion_rotation(&place.rotation, SR_INT32_TO_FIXED(30), 0, SR_FIXED_1, 0);
         sr_3d_transform_from_placement(&m.instances[i].model, &place);
@@ -2016,6 +2017,7 @@ static void mesh_checks(sr_allocator_t a)
         m.teapots[i].mesh = utah_teapot_mesh();
         m.teapots[i].material = NULL;
         m.teapots[i].fog = NULL;
+        m.teapots[i].fade = 0;
         memset(&m.teapots[i].pose, 0, sizeof(m.teapots[i].pose));
         sr_3d_placement_t place = { { SR_INT32_TO_FIXED(i * 2 - 1) * 6 / 5, -SR_FIXED_1 * 4 / 5, 0 }, { 0, 0, 0, 0 }, { SR_FIXED_1 / 2, SR_FIXED_1 / 2, SR_FIXED_1 / 2 } };
         sr_3d_quaternion_rotation(&place.rotation, SR_INT32_TO_FIXED(40 + 50 * i), 0, SR_FIXED_1, 0);

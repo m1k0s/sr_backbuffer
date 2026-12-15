@@ -47,7 +47,6 @@ const sr_3d_mesh_t* cube_mesh(void)
         .diffuse = { SR_FLOAT_TO_FIXED(0.8), SR_FLOAT_TO_FIXED(0.8), SR_FLOAT_TO_FIXED(0.8) },
         .specular = { SR_FLOAT_TO_FIXED(0.0), SR_FLOAT_TO_FIXED(0.0), SR_FLOAT_TO_FIXED(0.0) },
         .shininess = SR_FLOAT_TO_FIXED(80),
-        .alpha = SR_FIXED_1,
         .diffuse_map = &checkerboard_backbuffer,
         .compositing = 0,
         .texture_blend = SR_3D_TEXTURE_MODULATE,

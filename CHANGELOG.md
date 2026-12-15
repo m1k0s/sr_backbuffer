@@ -26,6 +26,15 @@ to the pixels drawn is listed under Changed.
   blend: `sr_blend_alpha_texel()`, `sr_blend_alpha_store()`, `sr_alpha_texel_fade()`,
   `sr_alpha_dither_offsets()`, `sr_coverage_spread()`, `sr_spread_scale()`, `sr_spread_add()`
   and `SR_ALPHA_TEXEL_ALPHA()`.
+- Blended meshes in sr_3d. `sr_3d_material_t::transparency`, 0 for opaque to `SR_FIXED_1` for
+  invisible, lets what is behind a material show through; `SR_3D_BLEND_ADD` in a material's
+  `compositing` adds its colour; and `sr_3d_draw_mesh_args_t::fade` (with
+  `sr_3d_mesh_instance_t::fade` for lists) fades every material of a mesh out together, at
+  `SR_FIXED_1` drawing nothing. A blended pixel is the lit colour scaled by
+  (1 - fade) * (1 - transparency), plus what is behind it times 1 - that, or plus what is behind
+  it as it is if added. Nothing is sorted: draw blended meshes after what they are in front of,
+  usually with `SR_3D_DEPTH_WRITE_OFF`. A keyed map's key is still cut out, and fog fades a
+  blended surface towards the fog's colour scaled the same, an added one towards black.
 
 - `apps/procedural_worlds`: the two worlds of a small 3D graphics library from the Acorn
   Archimedes, ported to fixed point: a fractal landscape with a sea, and a plain scattered with
@@ -390,6 +399,11 @@ to the pixels drawn is listed under Changed.
   them: the clear cost a frame on the T-Display-S3-AMOLED's two cores 138 us rather than 387.
 
 ### Changed
+
+- `sr_3d_material_t::alpha`, which was reserved and unused, is now `transparency`, the other way
+  round: 0, the default, is opaque, so a material that set `.alpha = SR_FIXED_1` drops the line.
+  Asset packs are format 3 (`SR_ASSETS_FORMAT_VERSION`), with the material's transparency where
+  the alpha was: rebuild packs of format 2. The exporters write 0, opaque.
 
 - `sr_fill_polygon` takes 32 bytes of stack rather than 2 KB when it only records the call, as on
   a banded display, and `sr_fill_arc` and `sr_draw_arc_closed` 64 rather than 320 when they

@@ -35,7 +35,6 @@ static const sr_3d_material_t shading_materials[3] = {
     {
         .ambient = SHADING_AMBIENT,
         .diffuse = SHADING_DIFFUSE,
-        .alpha = SR_FIXED_1,
         .shading = SR_3D_SHADE_SMOOTH,
         .culling = SR_3D_CULL_BACK,
         .perspective = SR_3D_PERSPECTIVE_AFFINE,
@@ -45,7 +44,6 @@ static const sr_3d_material_t shading_materials[3] = {
         .diffuse = SHADING_DIFFUSE,
         .specular = SHADING_SPECULAR,
         .shininess = SR_INT32_TO_FIXED(16),
-        .alpha = SR_FIXED_1,
         .shading = SR_3D_SHADE_SMOOTH,
         .culling = SR_3D_CULL_BACK,
         .perspective = SR_3D_PERSPECTIVE_AFFINE,
@@ -55,7 +53,6 @@ static const sr_3d_material_t shading_materials[3] = {
         .diffuse = SHADING_DIFFUSE,
         .specular = SHADING_SPECULAR,
         .shininess = SR_INT32_TO_FIXED(16),
-        .alpha = SR_FIXED_1,
         .shading = SR_3D_SHADE_FLAT,
         .culling = SR_3D_CULL_BACK,
         .perspective = SR_3D_PERSPECTIVE_AFFINE,
@@ -143,6 +140,7 @@ void test_3d_shading_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fi
         instances[count].mesh = &shading_meshes[i];
         instances[count].material = NULL;
         instances[count].fog = NULL;
+        instances[count].fade = 0;
         ++count;
         sr_3d_transform_identity(model);
         sr_3d_transform_translate(model, alone ? 0 : (i - 1) * SHADING_SPACING, 0, 0);

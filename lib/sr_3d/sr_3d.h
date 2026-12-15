@@ -38,7 +38,9 @@ extern "C" {
  *  - **Materials** (sr_3d_material_t): Blinn-Phong lighting from one coloured directional light,
  *    per vertex or per triangle, an optional diffuse texture, perspective-correct or affine, a
  *    choice of which faces are drawn and how depth is tested, an offset in depth for decals, or
- *    depth alone with no colour, for a depth pre-pass or an occluder. A draw call can give every
+ *    depth alone with no colour, for a depth pre-pass or an occluder. A material can be
+ *    see-through (sr_3d_material_t::transparency) or add its colour (SR_3D_BLEND_ADD), and a
+ *    draw call can fade a mesh out (sr_3d_draw_mesh_args_t::fade). A draw call can give every
  *    submesh one material in place of their own.
  *  - **Placement:** affine transforms (sr_3d_transform_t) put meshes, the camera and the light in
  *    the world. The camera (sr_3d_camera_t) has a perspective or an orthographic projection
@@ -342,8 +344,9 @@ typedef uint16_t sr_3d_depth_t;
 #define SR_3D_COLOR_WRITE_OFF 0x4
 
 /**
- *  sr_3d_sprite_t::compositing flag: add the sprite's colour to what is behind it, as M3G's
- *  CompositingMode.ALPHA_ADD, for glows, sparks and fire. An alpha pixmap's colour is
+ *  sr_3d_material_t::compositing and sr_3d_sprite_t::compositing flag: add the colour to what
+ *  is behind it, as M3G's CompositingMode.ALPHA_ADD, for glows, sparks and fire. A material's
+ *  colour is first scaled by 1 - transparency and the mesh's fade. An alpha pixmap's colour is
  *  premultiplied by its alpha, so its soft edges fade into what is behind them; its texels of
  *  alpha 0 are cut out as a key is. Fog fades it towards black. Usually with
  *  SR_3D_DEPTH_WRITE_OFF, so that what is drawn after it shows through.
@@ -486,6 +489,27 @@ struct sr_3d_z_buffer_t
  *  display sees a change to the map's key or to its keyed type only with its version: add 1
  *  to sr_backbuffer_t::version after changing either.
  *
+ *  A material with a transparency, or SR_3D_BLEND_ADD, blends over what is behind it, as does
+ *  every material of a mesh drawn with a fade (sr_3d_draw_mesh_args_t::fade):
+ *  @code
+ *  src = lit colour * (1 - fade) * (1 - transparency)
+ *  a   = (1 - fade) * (1 - transparency), or 0 with SR_3D_BLEND_ADD
+ *  dst = src + (1 - a) * dst, each channel saturated
+ *  @endcode
+ *  The lit colour is the colour above, texel and specular included, and fogged, or a
+ *  SR_3D_TEXTURE_REPLACE material's texel as it is; fog fades a blended surface towards the fog's
+ *  colour times a, an additive one towards black. On 565, a
+ *  is weighed in 5 bits, dithered as the colour is. A keyed map's key is still cut out. What is
+ *  blended reads what is behind it as drawn so far: nothing is sorted, so draw it after what it
+ *  is in front of, and usually with SR_3D_DEPTH_WRITE_OFF, so that what is drawn after it shows
+ *  through. Drawing depth alone, nothing blends: the depth is drawn as an opaque material's.
+ *  @code
+ *  static const sr_3d_material_t glass = { .diffuse = ..., .transparency = SR_FLOAT_TO_FIXED(0.3f),
+ *      .compositing = SR_3D_DEPTH_WRITE_OFF };
+ *  static const sr_3d_material_t glow = { .diffuse_map = &glow_map, .texture_blend = SR_3D_TEXTURE_REPLACE,
+ *      .compositing = SR_3D_DEPTH_WRITE_OFF | SR_3D_BLEND_ADD };
+ *  @endcode
+ *
  *  A decal drawn on the surface it lies on has the same depths, so the two fight over its pixels.
  *  Its material's depth offset pulls it in front, however far away and however slanted it is:
  *  @code
@@ -499,9 +523,9 @@ typedef struct
     sr_3d_color_t diffuse;              ///< The diffuse colour, for untextured materials. Times the light's colour, each channel under 128.
     sr_3d_color_t specular;             ///< The specular colour, or { 0, 0, 0 } for none, which costs nothing. Times the light's colour, each channel under 128 (capped at 4 for a textured material).
     sr_fixed_t shininess;               ///< The specular exponent, rounded to a whole number from 0 to 128 (M3G's range): the larger, the smaller and sharper the highlight.
-    sr_fixed_t alpha;                   ///< Opacity: reserved, not used yet.
+    sr_fixed_t transparency;            ///< How much of what is behind shows through: 0, the default, for opaque, to SR_FIXED_1 for invisible, which draws nothing, depth included. A material with any blends (see above); one that writes no colour (SR_3D_COLOR_WRITE_OFF) ignores it.
     const sr_backbuffer_t* diffuse_map; ///< The diffuse texture, an opaque or keyed pixmap, or NULL for none. Sampled from the nearest texel, clamped or repeated (texture_wrap). A keyed pixmap's key is cut out (see above).
-    uint8_t compositing;                ///< SR_3D_DEPTH_TEST_OFF, SR_3D_DEPTH_WRITE_OFF and SR_3D_COLOR_WRITE_OFF flags, or 0 to test and write depth and write colour (M3G's defaults). Drawn without a z-buffer, both depth flags are on.
+    uint8_t compositing;                ///< SR_3D_DEPTH_TEST_OFF, SR_3D_DEPTH_WRITE_OFF, SR_3D_COLOR_WRITE_OFF and SR_3D_BLEND_ADD flags, or 0 to test and write depth and write colour over what is behind (M3G's defaults). Drawn without a z-buffer, both depth flags are on.
     uint8_t texture_blend;              ///< How the texture combines with the lit colour: SR_3D_TEXTURE_MODULATE (0) or SR_3D_TEXTURE_REPLACE.
     uint8_t texture_wrap;               ///< SR_3D_TEXTURE_REPEAT_U and SR_3D_TEXTURE_REPEAT_V flags, or 0 to clamp both ways (M3G repeats by default).
     uint8_t shading;                    ///< SR_3D_SHADE_SMOOTH (0) or SR_3D_SHADE_FLAT.
@@ -1319,6 +1343,7 @@ typedef struct
     sr_run_parallel_t run;              ///< The threads to prepare and draw the mesh on: 0 for its display's (sr_display_t::run), or sr_run_serial for the calling thread alone.
     const sr_3d_material_t* material;   ///< The material to draw every submesh with in place of its own, such as a SR_3D_COLOR_WRITE_OFF one for a depth pre-pass, or NULL for their own. Submeshes without a material are still skipped.
     const sr_3d_fog_t* fog;             ///< The fog to draw it in (sr_3d_fog_t), or NULL for none. Like the material, it must stay as it is until the mesh is drawn: into a display's backbuffer, until the frame is presented.
+    sr_fixed_t fade;                    ///< How far the mesh is faded out, every material's colour and opacity scaled together by 1 - fade: 0, the default, for not at all, to SR_FIXED_1 for invisible, which draws nothing, depth included. A faded mesh blends over what is behind it (see sr_3d_material_t).
 } sr_3d_draw_mesh_args_t;
 
 /**
@@ -1566,6 +1591,7 @@ typedef struct
     sr_3d_pose_t pose;                  ///< An animated mesh's pose: zeroed for its first frame. A mesh that isn't animated ignores it.
     const sr_3d_material_t* material;   ///< The material to draw every submesh with in place of its own, as sr_3d_draw_mesh_args_t::material, or NULL for their own.
     const sr_3d_fog_t* fog;             ///< The fog to draw it in, as sr_3d_draw_mesh_args_t::fog, or NULL for none.
+    sr_fixed_t fade;                    ///< How far it is faded out, as sr_3d_draw_mesh_args_t::fade: 0 for not at all.
 } sr_3d_mesh_instance_t;
 
 /**
@@ -2067,6 +2093,17 @@ typedef struct
 #endif
 } sr_3d_interpolation_context_t;
 
+// What a blended material's scanline functions (sr_3d_interpolate_scanlines_blended) are given:
+// its context, then its blend (sr_3d_blend_submesh). Apart, so that the context sr_3d_emit's
+// frame holds for every other material doesn't grow (see sr_3d_emit).
+typedef struct
+{
+    sr_3d_interpolation_context_t mesh;
+    uint16_t keep;                  // Its colour's and opacity's scale, 0 to 256 for all of them.
+    uint8_t depth_mode;             // Its SR_3D_DEPTH_TEST_OFF and SR_3D_DEPTH_WRITE_OFF flags.
+    bool add;                       // Whether it adds (SR_3D_BLEND_ADD).
+} sr_3d_blend_context_t;
+
 // What a flat untextured triangle drawn from a list with SR_DITHERING gives its scanline
 // function: its colour is the same in every span and the dither offset depends only on x and y
 // mod 4, so its pixels are packed once for each row mod 4 rather than four for every span. One
@@ -2370,6 +2407,17 @@ static SR_ALWAYS_INLINE void sr_3d_store_pixel(sr_pixel_t* to, uint32_t color)
 #endif
 }
 
+// A colour as sr_3d_store_pixel takes it, before SR_PIXEL_FIX_BYTE_ORDER, spread out for
+// blending as sr_coverage_spread spreads a pixel (the masks are the unswapped pixel's).
+static SR_ALWAYS_INLINE uint32_t sr_3d_spread_color(uint32_t color)
+{
+#if defined(SR_PIXEL_XRGB8888)
+    return color & SR_COVERAGE_MASK;
+#else
+    return (color | (color << 16)) & SR_COVERAGE_MASK;
+#endif
+}
+
 // A channel of the lit colour (sr_fixed_t, 0 to 255, more where the lighting saturates, but
 // within plus or minus SR_3D_LIT_MAX or SR_3D_LIT_MAX_SPECULAR) times a texel's channel (0 to
 // 255), plus add, as a pixel channel of the given size. The texel is taken to 0 to 256 first (d + d / 128, so that 255 is 1 exactly; within half a
@@ -2431,7 +2479,7 @@ static SR_ALWAYS_INLINE void sr_3d_pack_flat(sr_pixel_t* pixels, const sr_fixed_
 // perspective run's, whose ends are held already (sr_3d_hold_corrected). The texture
 // coordinate and its step are in texels (times the map's width and height), an affine
 // triangle's from its vertices (sr_3d_uv) and a run's from its correction.
-static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* color_buffer, sr_3d_depth_t* z_buffer, int32_t count, int32_t skip, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, const sr_fixed_t* dither, const sr_pixel_t* flat_pixels, const sr_3d_material_t* material, const int32_t* specular_color, bool textured, bool replace, bool flat, bool specular, bool test, bool write, bool shade, bool run, bool keyed)
+static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* color_buffer, sr_3d_depth_t* z_buffer, int32_t count, int32_t skip, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, const sr_fixed_t* dither, const sr_pixel_t* flat_pixels, const sr_3d_material_t* material, const int32_t* specular_color, bool textured, bool replace, bool flat, bool specular, bool test, bool write, bool shade, bool run, bool keyed, bool blend, uint32_t blend_keep, bool blend_add)
 {
     assert(count > 0);
     assert(skip >= 0);
@@ -2485,8 +2533,36 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
     // opaque, and a key is taken as seldom met, which gave the affine loop a zero-overhead loop
     // on the ESP32. The keyed branch is marked never taken so that the opaque one keeps the code
     // it has without it: tested plainly, it moved the opaque functions' loops (see SR_NEVER_TAKEN).
+    // Blended (blend), a pixel goes over the one behind it in an arm of its own, before the others
+    // and marked never taken, as the keyed one: tested inside the store, even never taken and
+    // out of line, it moved the depth modes' loops other than the test and write (see
+    // SR_NEVER_TAKEN). A blended pixel is src, a spread colour, plus the pixel behind it times
+    // 1 - blend_keep, or as it is if it adds (blend_add). The weight is dithered with the colour's
+    // offsets (see sr_alpha_dither_offsets).
+    #define SR_3D_BLEND_OFFSET(i) (SR_DITHERING ? (uint32_t)(dither[(i) & 3] >> (SR_FIXED_SHIFT - 2)) : 0u)
+    #define SR_3D_BLEND_OVER(src, i) \
+        do \
+        { \
+            const uint32_t behind = sr_coverage_spread(*color_buffer); \
+            *color_buffer = sr_spread_add((src), blend_add ? behind : sr_spread_scale(behind, (1u << 8) - blend_keep, SR_3D_BLEND_OFFSET(i))); \
+        } while (0)
+    // A textured pixel: its texel sample drawn by draw, a macro of the texel, where it passes
+    // the depth test, or blended by draw##_BLENDED. Keyed (keyed), a texel that is the key leaves
+    // the colour and the depth as they were: it is read and tested first, so that the depth test
+    // and write stay one, as opaque, and a key is taken as seldom met, which gave the affine loop
+    // a zero-overhead loop on the ESP32. The keyed branch is marked never taken so that the opaque
+    // one keeps the code it has without it: tested plainly, it moved the opaque functions' loops
+    // (see SR_NEVER_TAKEN).
     #define SR_3D_TEXEL_PIXEL(sample, draw) \
-        if (SR_NEVER_TAKEN(keyed)) \
+        if (SR_NEVER_TAKEN(blend)) \
+        { \
+            const sr_pixel_t texel = sample; \
+            if ((!keyed || texel != map.key) && sr_3d_depth_pass(z_buffer, one_over_z, test, write)) \
+            { \
+                draw##_BLENDED(texel); \
+            } \
+        } \
+        else if (SR_NEVER_TAKEN(keyed)) \
         { \
             const sr_pixel_t texel = sample; \
             if (!SR_UNLIKELY(texel == map.key) && sr_3d_depth_pass(z_buffer, one_over_z, test, write)) \
@@ -2498,10 +2574,36 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
         { \
             draw(sample); \
         }
+    // An untextured pixel, pixel (a pixel) or color (a colour as sr_3d_store_pixel takes it),
+    // where it passes the depth test.
+    #define SR_3D_PUT_PIXEL(pixel) \
+        if (SR_NEVER_TAKEN(blend)) \
+        { \
+            if (sr_3d_depth_pass(z_buffer, one_over_z, test, write)) { SR_3D_BLEND_OVER(sr_coverage_spread(pixel), i); } \
+        } \
+        else if (sr_3d_depth_pass(z_buffer, one_over_z, test, write)) \
+        { \
+            *color_buffer = (pixel); \
+        }
+    #define SR_3D_PUT_COLOR(color) \
+        if (SR_NEVER_TAKEN(blend)) \
+        { \
+            if (sr_3d_depth_pass(z_buffer, one_over_z, test, write)) { SR_3D_BLEND_OVER(sr_3d_spread_color(color), i); } \
+        } \
+        else if (sr_3d_depth_pass(z_buffer, one_over_z, test, write)) \
+        { \
+            sr_3d_store_pixel(color_buffer, (color)); \
+        }
     #define SR_3D_DRAW_TEXEL(texel) *color_buffer = (texel)
     #define SR_3D_DRAW_SPECULAR(texel) sr_3d_store_pixel(color_buffer, sr_3d_modulate_pixel(r, g, b, (texel), s * specular_r + SR_3D_DITHER_RB_MODULATED(i), s * specular_g + SR_3D_DITHER_G_MODULATED(i), s * specular_b + SR_3D_DITHER_RB_MODULATED(i), true))
     #define SR_3D_DRAW_MODULATED(texel) sr_3d_store_pixel(color_buffer, sr_3d_modulate_pixel(r, g, b, (texel), SR_3D_DITHER_RB_MODULATED(i), SR_3D_DITHER_G_MODULATED(i), SR_3D_DITHER_RB_MODULATED(i), false))
     #define SR_3D_DRAW_MODULATED_CLAMPED(texel) sr_3d_store_pixel(color_buffer, sr_3d_modulate_pixel(r, g, b, (texel), SR_3D_DITHER_RB_MODULATED(i), SR_3D_DITHER_G_MODULATED(i), SR_3D_DITHER_RB_MODULATED(i), true))
+    // A texel as it is (SR_3D_TEXTURE_REPLACE) blended is scaled by blend_keep: unlit, it has no
+    // colour to scale it in.
+    #define SR_3D_DRAW_TEXEL_BLENDED(texel) SR_3D_BLEND_OVER(sr_spread_scale(sr_coverage_spread(texel), blend_keep, SR_3D_BLEND_OFFSET(i)), i)
+    #define SR_3D_DRAW_SPECULAR_BLENDED(texel) SR_3D_BLEND_OVER(sr_3d_spread_color(sr_3d_modulate_pixel(r, g, b, (texel), s * specular_r + SR_3D_DITHER_RB_MODULATED(i), s * specular_g + SR_3D_DITHER_G_MODULATED(i), s * specular_b + SR_3D_DITHER_RB_MODULATED(i), true)), i)
+    #define SR_3D_DRAW_MODULATED_BLENDED(texel) SR_3D_BLEND_OVER(sr_3d_spread_color(sr_3d_modulate_pixel(r, g, b, (texel), SR_3D_DITHER_RB_MODULATED(i), SR_3D_DITHER_G_MODULATED(i), SR_3D_DITHER_RB_MODULATED(i), false)), i)
+    #define SR_3D_DRAW_MODULATED_CLAMPED_BLENDED(texel) SR_3D_BLEND_OVER(sr_3d_spread_color(sr_3d_modulate_pixel(r, g, b, (texel), SR_3D_DITHER_RB_MODULATED(i), SR_3D_DITHER_G_MODULATED(i), SR_3D_DITHER_RB_MODULATED(i), true)), i)
 
     // A plain counted loop rather than an unrolled one: the Xtensa runs it with no loop
     // overhead, and with one copy of the pixel code the compiler still inlines the
@@ -2747,10 +2849,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
             }
             for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
             {
-                if (sr_3d_depth_pass(z_buffer, one_over_z, test, write))
-                {
-                    *color_buffer = pixels[i & 3];
-                }
+                SR_3D_PUT_PIXEL(pixels[i & 3])
                 one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step);
             }
         }
@@ -2759,10 +2858,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
             const sr_pixel_t pixel = sr_3d_pack_pixel(a[1], a[2], a[3], true, true);
             for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
             {
-                if (sr_3d_depth_pass(z_buffer, one_over_z, test, write))
-                {
-                    *color_buffer = pixel;
-                }
+                SR_3D_PUT_PIXEL(pixel)
                 one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step);
             }
         }
@@ -2795,10 +2891,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
             SR_3D_SCALE_GREEN();
             for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
             {
-                if (sr_3d_depth_pass(z_buffer, one_over_z, test, write))
-                {
-                    sr_3d_store_pixel(color_buffer, sr_3d_pack_pixel_scaled(r, g, b, SR_3D_DITHER_RB(i), false, false));
-                }
+                SR_3D_PUT_COLOR(sr_3d_pack_pixel_scaled(r, g, b, SR_3D_DITHER_RB(i), false, false))
                 SR_3D_STEP();
             }
         }
@@ -2808,10 +2901,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
             SR_3D_SCALE_GREEN();
             for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
             {
-                if (sr_3d_depth_pass(z_buffer, one_over_z, test, write))
-                {
-                    sr_3d_store_pixel(color_buffer, sr_3d_pack_pixel_scaled(r, g, b, SR_3D_DITHER_RB(i), true, false));
-                }
+                SR_3D_PUT_COLOR(sr_3d_pack_pixel_scaled(r, g, b, SR_3D_DITHER_RB(i), true, false))
                 SR_3D_STEP();
             }
         }
@@ -2820,10 +2910,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
             SR_3D_SCALE_GREEN();
             for (int32_t i = 0; i < count; ++i, ++color_buffer, ++z_buffer)
             {
-                if (sr_3d_depth_pass(z_buffer, one_over_z, test, write))
-                {
-                    sr_3d_store_pixel(color_buffer, sr_3d_pack_pixel_scaled(r, g, b, SR_3D_DITHER_RB(i), true, true));
-                }
+                SR_3D_PUT_COLOR(sr_3d_pack_pixel_scaled(r, g, b, SR_3D_DITHER_RB(i), true, true))
                 SR_3D_STEP();
             }
         }
@@ -2843,6 +2930,14 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
     #undef SR_3D_DRAW_SPECULAR
     #undef SR_3D_DRAW_MODULATED
     #undef SR_3D_DRAW_MODULATED_CLAMPED
+    #undef SR_3D_BLEND_OFFSET
+    #undef SR_3D_BLEND_OVER
+    #undef SR_3D_PUT_PIXEL
+    #undef SR_3D_PUT_COLOR
+    #undef SR_3D_DRAW_TEXEL_BLENDED
+    #undef SR_3D_DRAW_SPECULAR_BLENDED
+    #undef SR_3D_DRAW_MODULATED_BLENDED
+    #undef SR_3D_DRAW_MODULATED_CLAMPED_BLENDED
 }
 
 #if (SR_3D_PERSPECTIVE_STEP & (SR_3D_PERSPECTIVE_STEP - 1)) != 0 || SR_3D_PERSPECTIVE_STEP < 1
@@ -2922,12 +3017,12 @@ static SR_ALWAYS_INLINE void sr_3d_hold_corrected(sr_fixed_t* corrected, bool li
 // With SR_DITHERING, dither_row is the scanline's row of sr_dither_offsets, and x the first
 // pixel's column; flat_row is NULL, or for a flat untextured span its row of
 // sr_3d_flat_triangle_t::pixels.
-static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels(sr_pixel_t* color_buffer, sr_3d_depth_t* z_buffer, int32_t x, int32_t count, int32_t skip, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, const sr_fixed_t* dither_row, const sr_pixel_t* flat_row, const sr_3d_material_t* material, const int32_t* specular_color, bool textured, bool replace, bool flat, bool specular, bool perspective, bool test, bool write, bool shade, bool keyed)
+static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels(sr_pixel_t* color_buffer, sr_3d_depth_t* z_buffer, int32_t x, int32_t count, int32_t skip, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, const sr_fixed_t* dither_row, const sr_pixel_t* flat_row, const sr_3d_material_t* material, const int32_t* specular_color, bool textured, bool replace, bool flat, bool specular, bool perspective, bool test, bool write, bool shade, bool keyed, bool blend, uint32_t blend_keep, bool blend_add)
 {
     #define SR_3D_DITHER_FROM(column) (SR_DITHERING ? dither_row + ((column) & 3) : NULL)
     if (!perspective || (!shade && !keyed) || (flat && !textured))
     {
-        sr_3d_interpolate_pixels_affine(color_buffer, z_buffer, count, skip, n, a, a_step, SR_3D_DITHER_FROM(x), flat_row != NULL ? flat_row + (x & 3) : NULL, material, specular_color, textured, replace, flat, specular, test, write, shade, false, keyed);
+        sr_3d_interpolate_pixels_affine(color_buffer, z_buffer, count, skip, n, a, a_step, SR_3D_DITHER_FROM(x), flat_row != NULL ? flat_row + (x & 3) : NULL, material, specular_color, textured, replace, flat, specular, test, write, shade, false, keyed, blend, blend_keep, blend_add);
         return;
     }
 
@@ -2977,7 +3072,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels(sr_pixel_t* color_bu
             // where texels are wide.
             run_step[i] = reach == SR_3D_PERSPECTIVE_STEP ? (difference + SR_3D_PERSPECTIVE_STEP / 2) >> SR_CTZ32(SR_3D_PERSPECTIVE_STEP) : reach > 0 ? difference / reach : 0;
         }
-        sr_3d_interpolate_pixels_affine(shade ? color_buffer + done : NULL, z_buffer + done, length, 0, n, run, run_step, SR_3D_DITHER_FROM(x + done), NULL, material, specular_color, textured, replace, flat, specular, test, write, shade, true, keyed);
+        sr_3d_interpolate_pixels_affine(shade ? color_buffer + done : NULL, z_buffer + done, length, 0, n, run, run_step, SR_3D_DITHER_FROM(x + done), NULL, material, specular_color, textured, replace, flat, specular, test, write, shade, true, keyed, blend, blend_keep, blend_add);
         for (uint32_t i = 0; i < values; ++i)
         {
             start[i] = end[i];
@@ -3002,7 +3097,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels(sr_pixel_t* color_bu
 // data is the sr_3d_interpolation_context_t, or with cached (for a flat untextured material
 // with SR_DITHERING) the triangle's sr_3d_flat_triangle_t, whose row of pixels for y it packs
 // the first time a span of that row needs it.
-static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_scanline_material(sr_backbuffer_t* backbuffer, int16_t x0, int32_t y, int16_t x1, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data, bool textured, bool replace, bool flat, bool specular, bool perspective, bool test, bool write, bool shade, bool cached, bool keyed)
+static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_scanline_material(sr_backbuffer_t* backbuffer, int16_t x0, int32_t y, int16_t x1, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data, bool textured, bool replace, bool flat, bool specular, bool perspective, bool test, bool write, bool shade, bool cached, bool keyed, bool blend)
 {
     assert(backbuffer != NULL);
 
@@ -3034,6 +3129,14 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_scanline_material(sr_backbu
     assert(context != NULL);
     const sr_3d_material_t* material = context->material;
     assert(material != NULL);
+    uint32_t blend_keep = 1u << 8;
+    bool blend_add = false;
+    if (SR_NEVER_TAKEN(blend))
+    {
+        const sr_3d_blend_context_t* blending = (const sr_3d_blend_context_t*)context;
+        blend_keep = blending->keep;
+        blend_add = blending->add;
+    }
 
     const int32_t dx = x1 - x0;
     assert(dx > 0);
@@ -3066,7 +3169,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_scanline_material(sr_backbu
         // colour pointer and stays inside the row, and both are aligned to 2 bytes. Nothing is
         // accessed through the cast, so it aliases nothing. In these functions the pointer is
         // dead and the compiler drops its arithmetic: the cast costs nothing.
-        sr_3d_interpolate_pixels(color_buffer, (sr_3d_depth_t*)color_buffer, x0, dx, 0, n, a, a_step, dither_row, flat_row, material, context->specular, textured, replace, flat, specular, perspective, false, false, shade, keyed);
+        sr_3d_interpolate_pixels(color_buffer, (sr_3d_depth_t*)color_buffer, x0, dx, 0, n, a, a_step, dither_row, flat_row, material, context->specular, textured, replace, flat, specular, perspective, false, false, shade, keyed, blend, blend_keep, blend_add);
         return;
     }
 
@@ -3082,11 +3185,11 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_scanline_material(sr_backbu
         {
             sr_3d_z_buffer_clear_segments(z_buffer, y, untouched);
         }
-        sr_3d_interpolate_pixels(color_buffer, depth, x0, dx, 0, n, a, a_step, dither_row, flat_row, material, context->specular, textured, replace, flat, specular, perspective, test, true, shade, keyed);
+        sr_3d_interpolate_pixels(color_buffer, depth, x0, dx, 0, n, a, a_step, dither_row, flat_row, material, context->specular, textured, replace, flat, specular, perspective, test, true, shade, keyed, blend, blend_keep, blend_add);
     }
     else if (untouched == 0)
     {
-        sr_3d_interpolate_pixels(color_buffer, depth, x0, dx, 0, n, a, a_step, dither_row, flat_row, material, context->specular, textured, replace, flat, specular, perspective, true, false, shade, keyed);
+        sr_3d_interpolate_pixels(color_buffer, depth, x0, dx, 0, n, a, a_step, dither_row, flat_row, material, context->specular, textured, replace, flat, specular, perspective, true, false, shade, keyed, blend, blend_keep, blend_add);
     }
     else if (untouched == touched)
     {
@@ -3094,7 +3197,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_scanline_material(sr_backbu
 #if SR_3D_PROFILE_COUNTERS
         sr_3d_profile_counters.untouched += (uint32_t)dx;
 #endif
-        sr_3d_interpolate_pixels(color_buffer, depth, x0, dx, 0, n, a, a_step, dither_row, flat_row, material, context->specular, textured, replace, flat, specular, perspective, false, false, shade, keyed);
+        sr_3d_interpolate_pixels(color_buffer, depth, x0, dx, 0, n, a, a_step, dither_row, flat_row, material, context->specular, textured, replace, flat, specular, perspective, false, false, shade, keyed, blend, blend_keep, blend_add);
     }
     else
     {
@@ -3114,14 +3217,14 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_scanline_material(sr_backbu
             const int32_t skip = x - x0;
             if (in_cleared)
             {
-                sr_3d_interpolate_pixels(shade ? color_buffer + skip : NULL, depth + skip, x, end - x, skip, n, a, a_step, dither_row, flat_row, material, context->specular, textured, replace, flat, specular, perspective, true, false, shade, keyed);
+                sr_3d_interpolate_pixels(shade ? color_buffer + skip : NULL, depth + skip, x, end - x, skip, n, a, a_step, dither_row, flat_row, material, context->specular, textured, replace, flat, specular, perspective, true, false, shade, keyed, blend, blend_keep, blend_add);
             }
             else
             {
 #if SR_3D_PROFILE_COUNTERS
                 sr_3d_profile_counters.untouched += (uint32_t)(end - x);
 #endif
-                sr_3d_interpolate_pixels(shade ? color_buffer + skip : NULL, depth + skip, x, end - x, skip, n, a, a_step, dither_row, flat_row, material, context->specular, textured, replace, flat, specular, perspective, false, false, shade, keyed);
+                sr_3d_interpolate_pixels(shade ? color_buffer + skip : NULL, depth + skip, x, end - x, skip, n, a, a_step, dither_row, flat_row, material, context->specular, textured, replace, flat, specular, perspective, false, false, shade, keyed, blend, blend_keep, blend_add);
             }
             x = end;
         }
@@ -3130,99 +3233,99 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_scanline_material(sr_backbu
 
 #define SR_3D_SCANLINE_PARAMETERS sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data
 #define SR_3D_SCANLINE_ARGUMENTS backbuffer, (int16_t)x, y, (int16_t)(x + width), n, a, a_step, data
-static SR_3D_HOT void sr_3d_interpolate_scanline_zrgb(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, false, false, false, true, true, true, false, false); }
-static void sr_3d_interpolate_scanline_zrgb_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, false, false, false, false, true, true, false, false); }
-static SR_NOIPA void sr_3d_interpolate_scanline_zrgb_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, false, false, false, true, false, true, false, false); }
+static SR_3D_HOT void sr_3d_interpolate_scanline_zrgb(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, false, false, false, true, true, true, false, false, false); }
+static void sr_3d_interpolate_scanline_zrgb_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, false, false, false, false, true, true, false, false, false); }
+static SR_NOIPA void sr_3d_interpolate_scanline_zrgb_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, false, false, false, true, false, true, false, false, false); }
 static void sr_3d_interpolate_scanline_zrgb_no_write_restoring(SR_3D_SCANLINE_PARAMETERS) { sr_3d_z_buffer_restore_span(((const sr_3d_interpolation_context_t*)data.ptr)->z_buffer, y, x, x + width); sr_3d_interpolate_scanline_zrgb_no_write(backbuffer, x, y, width, n, a, a_step, data); }
-static void sr_3d_interpolate_scanline_zrgb_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, false, false, false, false, false, true, false, false); }
-static SR_3D_HOT void sr_3d_interpolate_scanline_zrgbuv(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, false, false, true, true, true, false, false); }
-static void sr_3d_interpolate_scanline_zrgbuv_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, false, false, false, true, true, false, false); }
-static SR_NOIPA void sr_3d_interpolate_scanline_zrgbuv_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, false, false, true, false, true, false, false); }
+static void sr_3d_interpolate_scanline_zrgb_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, false, false, false, false, false, true, false, false, false); }
+static SR_3D_HOT void sr_3d_interpolate_scanline_zrgbuv(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, false, false, true, true, true, false, false, false); }
+static void sr_3d_interpolate_scanline_zrgbuv_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, false, false, false, true, true, false, false, false); }
+static SR_NOIPA void sr_3d_interpolate_scanline_zrgbuv_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, false, false, true, false, true, false, false, false); }
 static void sr_3d_interpolate_scanline_zrgbuv_no_write_restoring(SR_3D_SCANLINE_PARAMETERS) { sr_3d_z_buffer_restore_span(((const sr_3d_interpolation_context_t*)data.ptr)->z_buffer, y, x, x + width); sr_3d_interpolate_scanline_zrgbuv_no_write(backbuffer, x, y, width, n, a, a_step, data); }
-static void sr_3d_interpolate_scanline_zrgbuv_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, false, false, false, false, true, false, false); }
-static void sr_3d_interpolate_scanline_zuv(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, true, false, false, false, true, true, true, false, false); }
-static void sr_3d_interpolate_scanline_zuv_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, true, false, false, false, false, true, true, false, false); }
-static SR_NOIPA void sr_3d_interpolate_scanline_zuv_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, true, false, false, false, true, false, true, false, false); }
+static void sr_3d_interpolate_scanline_zrgbuv_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, false, false, false, false, true, false, false, false); }
+static void sr_3d_interpolate_scanline_zuv(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, true, false, false, false, true, true, true, false, false, false); }
+static void sr_3d_interpolate_scanline_zuv_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, true, false, false, false, false, true, true, false, false, false); }
+static SR_NOIPA void sr_3d_interpolate_scanline_zuv_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, true, false, false, false, true, false, true, false, false, false); }
 static void sr_3d_interpolate_scanline_zuv_no_write_restoring(SR_3D_SCANLINE_PARAMETERS) { sr_3d_z_buffer_restore_span(((const sr_3d_interpolation_context_t*)data.ptr)->z_buffer, y, x, x + width); sr_3d_interpolate_scanline_zuv_no_write(backbuffer, x, y, width, n, a, a_step, data); }
-static void sr_3d_interpolate_scanline_zuv_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, true, false, false, false, false, false, true, false, false); }
-static void sr_3d_interpolate_scanline_zrgb_flat(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, true, false, false, true, true, true, false, false); }
-static void sr_3d_interpolate_scanline_zrgb_flat_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, true, false, false, false, true, true, false, false); }
-static SR_NOIPA void sr_3d_interpolate_scanline_zrgb_flat_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, true, false, false, true, false, true, false, false); }
+static void sr_3d_interpolate_scanline_zuv_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, true, false, false, false, false, false, true, false, false, false); }
+static void sr_3d_interpolate_scanline_zrgb_flat(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, true, false, false, true, true, true, false, false, false); }
+static void sr_3d_interpolate_scanline_zrgb_flat_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, true, false, false, false, true, true, false, false, false); }
+static SR_NOIPA void sr_3d_interpolate_scanline_zrgb_flat_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, true, false, false, true, false, true, false, false, false); }
 static void sr_3d_interpolate_scanline_zrgb_flat_no_write_restoring(SR_3D_SCANLINE_PARAMETERS) { sr_3d_z_buffer_restore_span(((const sr_3d_interpolation_context_t*)data.ptr)->z_buffer, y, x, x + width); sr_3d_interpolate_scanline_zrgb_flat_no_write(backbuffer, x, y, width, n, a, a_step, data); }
-static void sr_3d_interpolate_scanline_zrgb_flat_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, true, false, false, false, false, true, false, false); }
+static void sr_3d_interpolate_scanline_zrgb_flat_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, true, false, false, false, false, true, false, false, false); }
 // The same, given an sr_3d_flat_triangle_t: for a list's triangles with SR_DITHERING.
-static void sr_3d_interpolate_scanline_zrgb_flat_cached(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, true, false, false, true, true, true, true, false); }
-static void sr_3d_interpolate_scanline_zrgb_flat_cached_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, true, false, false, false, true, true, true, false); }
-static SR_NOIPA void sr_3d_interpolate_scanline_zrgb_flat_cached_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, true, false, false, true, false, true, true, false); }
+static void sr_3d_interpolate_scanline_zrgb_flat_cached(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, true, false, false, true, true, true, true, false, false); }
+static void sr_3d_interpolate_scanline_zrgb_flat_cached_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, true, false, false, false, true, true, true, false, false); }
+static SR_NOIPA void sr_3d_interpolate_scanline_zrgb_flat_cached_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, true, false, false, true, false, true, true, false, false); }
 static void sr_3d_interpolate_scanline_zrgb_flat_cached_no_write_restoring(SR_3D_SCANLINE_PARAMETERS) { sr_3d_z_buffer_restore_span(((const sr_3d_flat_triangle_t*)data.ptr)->context->z_buffer, y, x, x + width); sr_3d_interpolate_scanline_zrgb_flat_cached_no_write(backbuffer, x, y, width, n, a, a_step, data); }
-static void sr_3d_interpolate_scanline_zrgb_flat_cached_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, true, false, false, false, false, true, true, false); }
-static void sr_3d_interpolate_scanline_zrgbuv_flat(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, false, false, true, true, true, false, false); }
-static void sr_3d_interpolate_scanline_zrgbuv_flat_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, false, false, false, true, true, false, false); }
-static SR_NOIPA void sr_3d_interpolate_scanline_zrgbuv_flat_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, false, false, true, false, true, false, false); }
+static void sr_3d_interpolate_scanline_zrgb_flat_cached_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, true, false, false, false, false, true, true, false, false); }
+static void sr_3d_interpolate_scanline_zrgbuv_flat(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, false, false, true, true, true, false, false, false); }
+static void sr_3d_interpolate_scanline_zrgbuv_flat_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, false, false, false, true, true, false, false, false); }
+static SR_NOIPA void sr_3d_interpolate_scanline_zrgbuv_flat_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, false, false, true, false, true, false, false, false); }
 static void sr_3d_interpolate_scanline_zrgbuv_flat_no_write_restoring(SR_3D_SCANLINE_PARAMETERS) { sr_3d_z_buffer_restore_span(((const sr_3d_interpolation_context_t*)data.ptr)->z_buffer, y, x, x + width); sr_3d_interpolate_scanline_zrgbuv_flat_no_write(backbuffer, x, y, width, n, a, a_step, data); }
-static void sr_3d_interpolate_scanline_zrgbuv_flat_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, false, false, false, false, true, false, false); }
-static void sr_3d_interpolate_scanline_zrgbsuv(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, true, false, true, true, true, false, false); }
-static void sr_3d_interpolate_scanline_zrgbsuv_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, true, false, false, true, true, false, false); }
-static SR_NOIPA void sr_3d_interpolate_scanline_zrgbsuv_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, true, false, true, false, true, false, false); }
+static void sr_3d_interpolate_scanline_zrgbuv_flat_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, false, false, false, false, true, false, false, false); }
+static void sr_3d_interpolate_scanline_zrgbsuv(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, true, false, true, true, true, false, false, false); }
+static void sr_3d_interpolate_scanline_zrgbsuv_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, true, false, false, true, true, false, false, false); }
+static SR_NOIPA void sr_3d_interpolate_scanline_zrgbsuv_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, true, false, true, false, true, false, false, false); }
 static void sr_3d_interpolate_scanline_zrgbsuv_no_write_restoring(SR_3D_SCANLINE_PARAMETERS) { sr_3d_z_buffer_restore_span(((const sr_3d_interpolation_context_t*)data.ptr)->z_buffer, y, x, x + width); sr_3d_interpolate_scanline_zrgbsuv_no_write(backbuffer, x, y, width, n, a, a_step, data); }
-static void sr_3d_interpolate_scanline_zrgbsuv_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, true, false, false, false, true, false, false); }
-static void sr_3d_interpolate_scanline_zrgbsuv_flat(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, true, false, true, true, true, false, false); }
-static void sr_3d_interpolate_scanline_zrgbsuv_flat_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, true, false, false, true, true, false, false); }
-static SR_NOIPA void sr_3d_interpolate_scanline_zrgbsuv_flat_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, true, false, true, false, true, false, false); }
+static void sr_3d_interpolate_scanline_zrgbsuv_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, true, false, false, false, true, false, false, false); }
+static void sr_3d_interpolate_scanline_zrgbsuv_flat(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, true, false, true, true, true, false, false, false); }
+static void sr_3d_interpolate_scanline_zrgbsuv_flat_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, true, false, false, true, true, false, false, false); }
+static SR_NOIPA void sr_3d_interpolate_scanline_zrgbsuv_flat_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, true, false, true, false, true, false, false, false); }
 static void sr_3d_interpolate_scanline_zrgbsuv_flat_no_write_restoring(SR_3D_SCANLINE_PARAMETERS) { sr_3d_z_buffer_restore_span(((const sr_3d_interpolation_context_t*)data.ptr)->z_buffer, y, x, x + width); sr_3d_interpolate_scanline_zrgbsuv_flat_no_write(backbuffer, x, y, width, n, a, a_step, data); }
-static void sr_3d_interpolate_scanline_zrgbsuv_flat_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, true, false, false, false, true, false, false); }
+static void sr_3d_interpolate_scanline_zrgbsuv_flat_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, true, false, false, false, true, false, false, false); }
 // A SR_3D_COLOR_WRITE_OFF material's: depth alone, with no colour (shade false), the same affine
 // or not. The one that neither tests nor writes draws nothing, so sr_3d_emit skips its
 // submeshes; SR_3D_PROFILE's depth stage still uses it.
-static void sr_3d_interpolate_scanline_z(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, false, false, false, true, true, false, false, false); }
-static void sr_3d_interpolate_scanline_z_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, false, false, false, false, true, false, false, false); }
-static SR_NOIPA void sr_3d_interpolate_scanline_z_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, false, false, false, true, false, false, false, false); }
+static void sr_3d_interpolate_scanline_z(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, false, false, false, true, true, false, false, false, false); }
+static void sr_3d_interpolate_scanline_z_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, false, false, false, false, true, false, false, false, false); }
+static SR_NOIPA void sr_3d_interpolate_scanline_z_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, false, false, false, true, false, false, false, false, false); }
 static void sr_3d_interpolate_scanline_z_no_write_restoring(SR_3D_SCANLINE_PARAMETERS) { sr_3d_z_buffer_restore_span(((const sr_3d_interpolation_context_t*)data.ptr)->z_buffer, y, x, x + width); sr_3d_interpolate_scanline_z_no_write(backbuffer, x, y, width, n, a, a_step, data); }
-static void sr_3d_interpolate_scanline_z_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, false, false, false, false, false, false, false, false); }
+static void sr_3d_interpolate_scanline_z_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, false, false, false, false, false, false, false, false, false); }
 
 // The same, perspective-correct, for the kinds where that changes anything (a flat untextured
 // span has only 1/z, which is interpolated as it is either way).
 #if SR_3D_PERSPECTIVE_CORRECTION
-static void sr_3d_interpolate_scanline_zrgb_perspective(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, false, false, true, true, true, true, false, false); }
-static void sr_3d_interpolate_scanline_zrgb_perspective_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, false, false, true, false, true, true, false, false); }
-static SR_NOIPA void sr_3d_interpolate_scanline_zrgb_perspective_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, false, false, true, true, false, true, false, false); }
+static void sr_3d_interpolate_scanline_zrgb_perspective(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, false, false, true, true, true, true, false, false, false); }
+static void sr_3d_interpolate_scanline_zrgb_perspective_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, false, false, true, false, true, true, false, false, false); }
+static SR_NOIPA void sr_3d_interpolate_scanline_zrgb_perspective_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, false, false, true, true, false, true, false, false, false); }
 static void sr_3d_interpolate_scanline_zrgb_perspective_no_write_restoring(SR_3D_SCANLINE_PARAMETERS) { sr_3d_z_buffer_restore_span(((const sr_3d_interpolation_context_t*)data.ptr)->z_buffer, y, x, x + width); sr_3d_interpolate_scanline_zrgb_perspective_no_write(backbuffer, x, y, width, n, a, a_step, data); }
-static void sr_3d_interpolate_scanline_zrgb_perspective_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, false, false, true, false, false, true, false, false); }
-static void sr_3d_interpolate_scanline_zrgbuv_perspective(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, false, true, true, true, true, false, false); }
-static void sr_3d_interpolate_scanline_zrgbuv_perspective_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, false, true, false, true, true, false, false); }
-static SR_NOIPA void sr_3d_interpolate_scanline_zrgbuv_perspective_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, false, true, true, false, true, false, false); }
+static void sr_3d_interpolate_scanline_zrgb_perspective_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, false, false, false, false, true, false, false, true, false, false, false); }
+static void sr_3d_interpolate_scanline_zrgbuv_perspective(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, false, true, true, true, true, false, false, false); }
+static void sr_3d_interpolate_scanline_zrgbuv_perspective_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, false, true, false, true, true, false, false, false); }
+static SR_NOIPA void sr_3d_interpolate_scanline_zrgbuv_perspective_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, false, true, true, false, true, false, false, false); }
 static void sr_3d_interpolate_scanline_zrgbuv_perspective_no_write_restoring(SR_3D_SCANLINE_PARAMETERS) { sr_3d_z_buffer_restore_span(((const sr_3d_interpolation_context_t*)data.ptr)->z_buffer, y, x, x + width); sr_3d_interpolate_scanline_zrgbuv_perspective_no_write(backbuffer, x, y, width, n, a, a_step, data); }
-static void sr_3d_interpolate_scanline_zrgbuv_perspective_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, false, true, false, false, true, false, false); }
-static void sr_3d_interpolate_scanline_zuv_perspective(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, true, false, false, true, true, true, true, false, false); }
-static void sr_3d_interpolate_scanline_zuv_perspective_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, true, false, false, true, false, true, true, false, false); }
-static SR_NOIPA void sr_3d_interpolate_scanline_zuv_perspective_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, true, false, false, true, true, false, true, false, false); }
+static void sr_3d_interpolate_scanline_zrgbuv_perspective_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, false, true, false, false, true, false, false, false); }
+static void sr_3d_interpolate_scanline_zuv_perspective(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, true, false, false, true, true, true, true, false, false, false); }
+static void sr_3d_interpolate_scanline_zuv_perspective_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, true, false, false, true, false, true, true, false, false, false); }
+static SR_NOIPA void sr_3d_interpolate_scanline_zuv_perspective_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, true, false, false, true, true, false, true, false, false, false); }
 static void sr_3d_interpolate_scanline_zuv_perspective_no_write_restoring(SR_3D_SCANLINE_PARAMETERS) { sr_3d_z_buffer_restore_span(((const sr_3d_interpolation_context_t*)data.ptr)->z_buffer, y, x, x + width); sr_3d_interpolate_scanline_zuv_perspective_no_write(backbuffer, x, y, width, n, a, a_step, data); }
-static void sr_3d_interpolate_scanline_zuv_perspective_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, true, false, false, true, false, false, true, false, false); }
-static void sr_3d_interpolate_scanline_zrgbuv_flat_perspective(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, false, true, true, true, true, false, false); }
-static void sr_3d_interpolate_scanline_zrgbuv_flat_perspective_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, false, true, false, true, true, false, false); }
-static SR_NOIPA void sr_3d_interpolate_scanline_zrgbuv_flat_perspective_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, false, true, true, false, true, false, false); }
+static void sr_3d_interpolate_scanline_zuv_perspective_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, true, false, false, true, false, false, true, false, false, false); }
+static void sr_3d_interpolate_scanline_zrgbuv_flat_perspective(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, false, true, true, true, true, false, false, false); }
+static void sr_3d_interpolate_scanline_zrgbuv_flat_perspective_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, false, true, false, true, true, false, false, false); }
+static SR_NOIPA void sr_3d_interpolate_scanline_zrgbuv_flat_perspective_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, false, true, true, false, true, false, false, false); }
 static void sr_3d_interpolate_scanline_zrgbuv_flat_perspective_no_write_restoring(SR_3D_SCANLINE_PARAMETERS) { sr_3d_z_buffer_restore_span(((const sr_3d_interpolation_context_t*)data.ptr)->z_buffer, y, x, x + width); sr_3d_interpolate_scanline_zrgbuv_flat_perspective_no_write(backbuffer, x, y, width, n, a, a_step, data); }
-static void sr_3d_interpolate_scanline_zrgbuv_flat_perspective_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, false, true, false, false, true, false, false); }
-static void sr_3d_interpolate_scanline_zrgbsuv_perspective(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, true, true, true, true, true, false, false); }
-static void sr_3d_interpolate_scanline_zrgbsuv_perspective_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, true, true, false, true, true, false, false); }
-static SR_NOIPA void sr_3d_interpolate_scanline_zrgbsuv_perspective_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, true, true, true, false, true, false, false); }
+static void sr_3d_interpolate_scanline_zrgbuv_flat_perspective_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, false, true, false, false, true, false, false, false); }
+static void sr_3d_interpolate_scanline_zrgbsuv_perspective(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, true, true, true, true, true, false, false, false); }
+static void sr_3d_interpolate_scanline_zrgbsuv_perspective_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, true, true, false, true, true, false, false, false); }
+static SR_NOIPA void sr_3d_interpolate_scanline_zrgbsuv_perspective_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, true, true, true, false, true, false, false, false); }
 static void sr_3d_interpolate_scanline_zrgbsuv_perspective_no_write_restoring(SR_3D_SCANLINE_PARAMETERS) { sr_3d_z_buffer_restore_span(((const sr_3d_interpolation_context_t*)data.ptr)->z_buffer, y, x, x + width); sr_3d_interpolate_scanline_zrgbsuv_perspective_no_write(backbuffer, x, y, width, n, a, a_step, data); }
-static void sr_3d_interpolate_scanline_zrgbsuv_perspective_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, true, true, false, false, true, false, false); }
-static void sr_3d_interpolate_scanline_zrgbsuv_flat_perspective(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, true, true, true, true, true, false, false); }
-static void sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, true, true, false, true, true, false, false); }
-static SR_NOIPA void sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, true, true, true, false, true, false, false); }
+static void sr_3d_interpolate_scanline_zrgbsuv_perspective_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, false, true, true, false, false, true, false, false, false); }
+static void sr_3d_interpolate_scanline_zrgbsuv_flat_perspective(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, true, true, true, true, true, false, false, false); }
+static void sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, true, true, false, true, true, false, false, false); }
+static SR_NOIPA void sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, true, true, true, false, true, false, false, false); }
 static void sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_no_write_restoring(SR_3D_SCANLINE_PARAMETERS) { sr_3d_z_buffer_restore_span(((const sr_3d_interpolation_context_t*)data.ptr)->z_buffer, y, x, x + width); sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_no_write(backbuffer, x, y, width, n, a, a_step, data); }
-static void sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, true, true, false, false, true, false, false); }
+static void sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, false, true, true, true, false, false, true, false, false, false); }
 #endif
 // The keyed diffuse maps' (sr_backbuffer_type_keyed) textured scanline functions, as the ones
 // above with keyed: name, then name_no_test, _no_write (and its _restoring wrapper) and
 // _no_depth. Those of depth alone (shade false) take 1/z, u, v, as _zuv's.
 #define SR_3D_KEYED_SCANLINES(name, replace, flat, specular, perspective, shade) \
-    static void name(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, replace, flat, specular, perspective, true, true, shade, false, true); } \
-    static void name##_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, replace, flat, specular, perspective, false, true, shade, false, true); } \
-    static SR_NOIPA void name##_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, replace, flat, specular, perspective, true, false, shade, false, true); } \
+    static void name(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, replace, flat, specular, perspective, true, true, shade, false, true, false); } \
+    static void name##_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, replace, flat, specular, perspective, false, true, shade, false, true, false); } \
+    static SR_NOIPA void name##_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, replace, flat, specular, perspective, true, false, shade, false, true, false); } \
     static void name##_no_write_restoring(SR_3D_SCANLINE_PARAMETERS) { sr_3d_z_buffer_restore_span(((const sr_3d_interpolation_context_t*)data.ptr)->z_buffer, y, x, x + width); name##_no_write(backbuffer, x, y, width, n, a, a_step, data); } \
-    static void name##_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, replace, flat, specular, perspective, false, false, shade, false, true); }
+    static void name##_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, replace, flat, specular, perspective, false, false, shade, false, true, false); }
 SR_3D_KEYED_SCANLINES(sr_3d_interpolate_scanline_zrgbuv_keyed, false, false, false, false, true)
 SR_3D_KEYED_SCANLINES(sr_3d_interpolate_scanline_zuv_keyed, true, false, false, false, true)
 SR_3D_KEYED_SCANLINES(sr_3d_interpolate_scanline_zrgbuv_flat_keyed, false, true, false, false, true)
@@ -3238,6 +3341,41 @@ SR_3D_KEYED_SCANLINES(sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_keyed,
 SR_3D_KEYED_SCANLINES(sr_3d_interpolate_scanline_z_perspective_keyed, true, false, false, true, false)
 #endif
 #undef SR_3D_KEYED_SCANLINES
+
+// A scanline of a blended material (sr_3d_blend_submesh): the pixels of
+// sr_3d_interpolate_scanline_material blended over those behind them, as its context's keep
+// and add say. One function a kind and projection, taking the depth mode from the context at run
+// time, as it does whether the key is cut out: on the ESP32, a copy of the pixel loops for each
+// mode (as blended sprites have) was from 4.6% faster to 1.9% slower, for 23 KB more flash. A
+// pixel's lighting and blend outweigh the branches here, unlike a sprite's copy. Never depth
+// alone: nothing blends there.
+static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_scanline_blended(SR_3D_SCANLINE_PARAMETERS, bool textured, bool replace, bool flat, bool specular, bool perspective)
+{
+    const sr_3d_blend_context_t* context = (const sr_3d_blend_context_t*)data.ptr;
+    assert(context != NULL && context->mesh.material != NULL);
+    const bool keyed = textured && (context->mesh.material->diffuse_map->type & sr_backbuffer_type_keyed) != 0;
+    const uint32_t mode = context->depth_mode;
+    if (mode == SR_3D_DEPTH_WRITE_OFF) { sr_3d_z_buffer_restore_span(context->mesh.z_buffer, y, x, x + width); }
+    sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, textured, replace, flat, specular, perspective, (mode & SR_3D_DEPTH_TEST_OFF) == 0, (mode & SR_3D_DEPTH_WRITE_OFF) == 0, true, false, keyed, true);
+}
+#define SR_3D_BLENDED_SCANLINE(name, textured, replace, flat, specular, perspective) \
+    static void name(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_blended(backbuffer, x, y, width, n, a, a_step, data, textured, replace, flat, specular, perspective); }
+SR_3D_BLENDED_SCANLINE(sr_3d_interpolate_scanline_zrgb_blended, false, false, false, false, false)
+SR_3D_BLENDED_SCANLINE(sr_3d_interpolate_scanline_zrgbuv_blended, true, false, false, false, false)
+SR_3D_BLENDED_SCANLINE(sr_3d_interpolate_scanline_zuv_blended, true, true, false, false, false)
+SR_3D_BLENDED_SCANLINE(sr_3d_interpolate_scanline_zrgb_flat_blended, false, false, true, false, false)
+SR_3D_BLENDED_SCANLINE(sr_3d_interpolate_scanline_zrgbuv_flat_blended, true, false, true, false, false)
+SR_3D_BLENDED_SCANLINE(sr_3d_interpolate_scanline_zrgbsuv_blended, true, false, false, true, false)
+SR_3D_BLENDED_SCANLINE(sr_3d_interpolate_scanline_zrgbsuv_flat_blended, true, false, true, true, false)
+#if SR_3D_PERSPECTIVE_CORRECTION
+SR_3D_BLENDED_SCANLINE(sr_3d_interpolate_scanline_zrgb_perspective_blended, false, false, false, false, true)
+SR_3D_BLENDED_SCANLINE(sr_3d_interpolate_scanline_zrgbuv_perspective_blended, true, false, false, false, true)
+SR_3D_BLENDED_SCANLINE(sr_3d_interpolate_scanline_zuv_perspective_blended, true, true, false, false, true)
+SR_3D_BLENDED_SCANLINE(sr_3d_interpolate_scanline_zrgbuv_flat_perspective_blended, true, false, true, false, true)
+SR_3D_BLENDED_SCANLINE(sr_3d_interpolate_scanline_zrgbsuv_perspective_blended, true, false, false, true, true)
+SR_3D_BLENDED_SCANLINE(sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_blended, true, false, true, true, true)
+#endif
+#undef SR_3D_BLENDED_SCANLINE
 
 #undef SR_3D_SCANLINE_PARAMETERS
 #undef SR_3D_SCANLINE_ARGUMENTS
@@ -3308,6 +3446,23 @@ static const sr_interpolate_scanline_t sr_3d_interpolate_scanlines_keyed[1 + SR_
 #endif
 };
 #undef SR_3D_KEYED_ROW
+
+// The blended scanline functions (sr_3d_interpolate_scanline_blended), by [perspective-correct]
+// [kind], as sr_3d_interpolate_scanlines: the depth mode is the context's. None for depth alone.
+static const sr_interpolate_scanline_t sr_3d_interpolate_scanlines_blended[1 + SR_3D_PERSPECTIVE_CORRECTION][SR_3D_SCANLINE_KINDS] = {
+    {
+        &sr_3d_interpolate_scanline_zrgb_blended, &sr_3d_interpolate_scanline_zrgbuv_blended, &sr_3d_interpolate_scanline_zuv_blended,
+        &sr_3d_interpolate_scanline_zrgb_flat_blended, &sr_3d_interpolate_scanline_zrgbuv_flat_blended,
+        &sr_3d_interpolate_scanline_zrgbsuv_blended, &sr_3d_interpolate_scanline_zrgbsuv_flat_blended, NULL,
+    },
+#if SR_3D_PERSPECTIVE_CORRECTION
+    {
+        &sr_3d_interpolate_scanline_zrgb_perspective_blended, &sr_3d_interpolate_scanline_zrgbuv_perspective_blended, &sr_3d_interpolate_scanline_zuv_perspective_blended,
+        &sr_3d_interpolate_scanline_zrgb_flat_blended, &sr_3d_interpolate_scanline_zrgbuv_flat_perspective_blended,
+        &sr_3d_interpolate_scanline_zrgbsuv_perspective_blended, &sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_blended, NULL,
+    },
+#endif
+};
 
 // Marks a copy of a material (sr_3d_emit_apart's) that draws a keyed map's depth alone, drawn
 // as SR_3D_TEXTURE_REPLACE (see sr_3d_keyed_depth). Never in a caller's material.
@@ -5731,6 +5886,13 @@ static inline bool sr_3d_keyed(const sr_3d_material_t* material)
     return material->diffuse_map != NULL && (material->diffuse_map->type & sr_backbuffer_type_keyed) != 0;
 }
 
+// Whether a material blends over what is behind it, in a mesh drawn with fade: it writes
+// colour, and has a transparency, SR_3D_BLEND_ADD or a fade.
+static inline bool sr_3d_blends(const sr_3d_material_t* material, sr_fixed_t fade)
+{
+    return sr_3d_writes_color(material) && (fade > 0 || material->transparency > 0 || (material->compositing & SR_3D_BLEND_ADD) != 0);
+}
+
 // Whether a material's colour and texture coordinate are corrected for perspective: divided
 // by z per vertex and multiplied by it per pixel. Never without SR_3D_PERSPECTIVE_CORRECTION, and
 // never without a texture: correcting colours alone costs the division at every run's ends (two
@@ -6151,8 +6313,9 @@ typedef struct
     union
     {
         sr_3d_interpolation_context_t mesh;
+        sr_3d_blend_context_t blended;
         sr_3d_sprite_context_t sprite;
-    } context;                          // What its scanline function is given: a submesh's or a sprite's.
+    } context;                          // What its scanline function is given: a submesh's, a blended submesh's or a sprite's.
     sr_interpolate_scanline_t interpolate_scanline;
     sr_interpolate_scanline_t flat_scanline;    // For a smooth material that can, the flat one, which a triangle whose colour gradients are all 0 is drawn with; otherwise NULL.
     uint32_t triangles;
@@ -7478,6 +7641,7 @@ typedef struct
     // without another register.
     sr_3d_bone_lighting_t bone_lighting[2]; // If light_bones: the bones as they light, and reversed (sr_3d_lighting_per_bone).
     bool positions_narrow;                  // Whether every position's row sums fit in 32 bits (sr_3d_positions_narrow).
+    sr_fixed_t fade;                        // The mesh's fade (sr_3d_draw_mesh_args_t::fade): 0 for none.
 } sr_3d_geometry_t;
 
 // Some of a mesh's projected positions' bounds, and how many of them are behind the near
@@ -7813,14 +7977,16 @@ static void sr_3d_view_init(sr_3d_view_t* view, const sr_3d_camera_t* camera, co
 }
 
 // Starts a mesh's geometry: its modelview transform, the light as its normals will be lit and
-// its scratch (a segment's, or sr_3d_draw_mesh's), or false if its bounding box shows it can't
-// reach the scissor, or it has no positions or no scratch. orthographic is the camera's
+// its scratch (a segment's, or sr_3d_draw_mesh's), or false if it is faded to nothing, its
+// bounding box shows it can't reach the scissor, or it has no positions or no scratch. orthographic is the camera's
 // (sr_3d_camera_orthographic), a constant.
-static SR_ALWAYS_INLINE bool sr_3d_begin(sr_3d_geometry_t* geometry, const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, const sr_backbuffer_t* backbuffer, const sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_view_t* view, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, bool orthographic)
+static SR_ALWAYS_INLINE bool sr_3d_begin(sr_3d_geometry_t* geometry, const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, const sr_backbuffer_t* backbuffer, const sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_view_t* view, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, sr_fixed_t fade, bool orthographic)
 {
+    if (fade >= SR_FIXED_1) { return false; }
     geometry->mesh = mesh;
     geometry->material = material;
     geometry->fog = fog;
+    geometry->fade = fade;
     const sr_3d_skin_t* skin = mesh->skin;
     assert(skin == NULL || skin->bones_count >= 1);
     geometry->skin = skin;
@@ -8305,7 +8471,7 @@ static SR_ALWAYS_INLINE bool sr_3d_bound(sr_3d_geometry_t* geometry, sr_backbuff
 
 // The whole geometry stage up to the triangles, as sr_3d_draw_mesh and sr_3d_prepare_mesh do it: false
 // if there is nothing to draw. orthographic is the camera's, a constant.
-static SR_ALWAYS_INLINE bool sr_3d_geometry(sr_3d_geometry_t* geometry, const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, const sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_view_t* view, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, bool orthographic)
+static SR_ALWAYS_INLINE bool sr_3d_geometry(sr_3d_geometry_t* geometry, const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, const sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_view_t* view, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, sr_fixed_t fade, bool orthographic)
 {
     assert(backbuffer != NULL);
     assert(z_buffer == NULL || (z_buffer->width == backbuffer->width && z_buffer->height == backbuffer->height));
@@ -8319,7 +8485,7 @@ static SR_ALWAYS_INLINE bool sr_3d_geometry(sr_3d_geometry_t* geometry, const sr
 #endif
 
     if (sr_scissor_is_empty(backbuffer)) { return false; }
-    if (!sr_3d_begin(geometry, list, segment, backbuffer, z_buffer, camera, view, mesh, pose, model, material, fog, orthographic)) { return false; }
+    if (!sr_3d_begin(geometry, list, segment, backbuffer, z_buffer, camera, view, mesh, pose, model, material, fog, fade, orthographic)) { return false; }
     sr_3d_bounds_t bounds;
     sr_3d_transform_positions(geometry, camera, 0, geometry->position_entries, &bounds, orthographic);
     if (!sr_3d_bound(geometry, backbuffer, &bounds)) { return false; }
@@ -8405,6 +8571,80 @@ static SR_NOINLINE void sr_3d_keyed_depth(sr_3d_material_t* copy)
     copy->texture_blend = SR_3D_TEXTURE_REPLACE;
 }
 
+// What sr_3d_emit_apart holds for a submesh that blends (sr_3d_blend_submesh), beside the copy
+// of its material.
+typedef struct
+{
+    sr_3d_blend_context_t context;  // Its scanline functions' context, if it blends:
+    bool blended;                   // true if it does.
+    sr_3d_fog_t fog;                // The mesh's fog, its colour times the submesh's keep, or black if it adds,
+    bool fogged;                    // in place of the mesh's if true.
+} sr_3d_blending_t;
+
+// How much of a blended material's colour and opacity stays, from its transparency and the
+// mesh's fade: (1 - transparency) * (1 - fade), 0 to 256 for all of it.
+static uint32_t sr_3d_blend_keep(sr_fixed_t transparency, sr_fixed_t fade)
+{
+    const sr_fixed_t t = transparency < 0 ? 0 : transparency > SR_FIXED_1 ? SR_FIXED_1 : transparency;
+    const sr_fixed_t f = fade < 0 ? 0 : fade > SR_FIXED_1 ? SR_FIXED_1 : fade;
+    const uint32_t kept = (uint32_t)(SR_FIXED_1 - t) * (uint32_t)(SR_FIXED_1 - f) >> SR_FIXED_SHIFT;
+    return (kept * 256u + SR_FIXED_1 / 2) >> SR_FIXED_SHIFT;
+}
+
+// A colour times keep (0 to 256).
+static sr_3d_color_t sr_3d_color_kept(sr_3d_color_t color, uint32_t keep)
+{
+    return (sr_3d_color_t){ (sr_fixed_t)(color.r * (int32_t)keep / 256), (sr_fixed_t)(color.g * (int32_t)keep / 256), (sr_fixed_t)(color.b * (int32_t)keep / 256) };
+}
+
+// Sets up a submesh of sr_3d_emit_apart's whose material, copied into copy, blends
+// (sr_3d_blends): premultiplies what it is lit with by its keep (sr_3d_blend_keep), so that its
+// vertex colours are src already: the lighting's colours (lighting_cw's too if clockwise), a
+// textured material's specular colour in context, and the fog's colour, into blending. A
+// SR_3D_TEXTURE_REPLACE material isn't lit: its scanlines scale its texels. Then puts the keep, the
+// depth mode and whether it adds in blending's context, for the blended scanline functions it
+// swaps in (sr_3d_interpolate_scanlines_blended) by kind and perspective; sr_3d_emit copies the
+// submesh's context in. Returns false if the submesh draws nothing: its keep is 0. Out of line,
+// as sr_3d_keyed_scanline is (see sr_3d_emit).
+static SR_NOINLINE bool sr_3d_blend_submesh(const sr_3d_material_t* copy, sr_3d_blending_t* blending, const sr_3d_geometry_t* geometry, sr_3d_interpolation_context_t* context, sr_3d_lighting_t* lighting, sr_3d_lighting_t* lighting_cw, bool clockwise, sr_interpolate_scanline_t* interpolate_scanline, sr_interpolate_scanline_t* flat_scanline, uint32_t kind, bool perspective, uint32_t depth_mode)
+{
+    blending->blended = false;
+    blending->fogged = false;
+    if (!sr_3d_blends(copy, geometry->fade)) { return true; }
+    const uint32_t keep = sr_3d_blend_keep(copy->transparency, geometry->fade);
+    if (keep == 0) { return false; }
+    const bool add = (copy->compositing & SR_3D_BLEND_ADD) != 0;
+    blending->blended = true;
+    blending->context.keep = (uint16_t)keep;
+    blending->context.depth_mode = (uint8_t)depth_mode;
+    blending->context.add = add;
+    if (kind != SR_3D_SCANLINE_ZUV)
+    {
+        sr_3d_lighting_t* lightings[2] = { lighting, clockwise ? lighting_cw : NULL };
+        for (uint32_t i = 0; i < 2; ++i)
+        {
+            if (lightings[i] == NULL) { continue; }
+            lightings[i]->ambient = sr_3d_color_kept(lightings[i]->ambient, keep);
+            lightings[i]->diffuse = sr_3d_color_kept(lightings[i]->diffuse, keep);
+            lightings[i]->specular = sr_3d_color_kept(lightings[i]->specular, keep);
+        }
+    }
+    if (kind == SR_3D_SCANLINE_ZRGBSUV || kind == SR_3D_SCANLINE_ZRGBSUV_FLAT)
+    {
+        for (uint32_t c = 0; c < 3; ++c) { context->specular[c] = context->specular[c] * (int32_t)keep / 256; }
+    }
+    if (geometry->fog != NULL)
+    {
+        blending->fog = *geometry->fog;
+        for (uint32_t c = 0; c < 3; ++c) { blending->fog.color[c] = add ? 0 : (uint8_t)(((uint32_t)blending->fog.color[c] * keep + 128u) >> 8); }
+        blending->fogged = true;
+    }
+    blending->context.mesh = *context;
+    *interpolate_scanline = sr_3d_interpolate_scanlines_blended[perspective ? 1 : 0][kind];
+    if (*flat_scanline != NULL) { *flat_scanline = sr_3d_interpolate_scanlines_blended[0][kind == SR_3D_SCANLINE_ZRGB ? SR_3D_SCANLINE_ZRGB_FLAT : SR_3D_SCANLINE_ZRGBUV_FLAT]; }
+    return true;
+}
+
 // Emits the triangles of a mesh's strips from the one at start up to the one before end, so
 // that slices split at the same place meet exactly: culls, lights, clips and sets up each one,
 // then draws it at once or, with a list, appends it to the list's segment. In a segment, each
@@ -8414,8 +8654,9 @@ static SR_NOINLINE void sr_3d_keyed_depth(sr_3d_material_t* copy)
 // and sr_3d_emit_apart holds the copies with it true. depth_only (sr_3d_depth_only) draws every
 // material as SR_3D_COLOR_WRITE_OFF. apart, a constant, is true in sr_3d_emit_apart's copies
 // alone, with either: their vertices are assembled from a copy of each material in copy, room
-// for one, otherwise NULL.
-static SR_ALWAYS_INLINE bool sr_3d_emit(const sr_3d_geometry_t* geometry, const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, sr_3d_strip_cursor_t start, sr_3d_strip_cursor_t end, bool apart, bool orthographic, bool depth_only, sr_3d_material_t* copy)
+// for one, and a submesh that blends is set up in blending (sr_3d_blend_submesh); otherwise both
+// are NULL.
+static SR_ALWAYS_INLINE bool sr_3d_emit(const sr_3d_geometry_t* geometry, const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, sr_3d_strip_cursor_t start, sr_3d_strip_cursor_t end, bool apart, bool orthographic, bool depth_only, sr_3d_material_t* copy, sr_3d_blending_t* blending)
 {
     const sr_3d_mesh_t* mesh = geometry->mesh;
     sr_3d_interpolation_context_t context = { 0 };
@@ -8535,6 +8776,11 @@ static SR_ALWAYS_INLINE bool sr_3d_emit(const sr_3d_geometry_t* geometry, const 
             }
             if (geometry->light_bones && !flat) { sr_3d_lighting_per_bone(&lighting, &lighting_cw, (sides & SR_3D_SIDE_CW) != 0, geometry->bone_lighting); }
         }
+        // A submesh that blends, premultiplied and with blended scanline functions, only apart.
+        if (SR_NEVER_TAKEN(apart))
+        {
+            if (!sr_3d_blend_submesh(copy, blending, geometry, &context, &lighting, &lighting_cw, (sides & SR_3D_SIDE_CW) != 0, &interpolate_scanline, &flat_scanline, kind, perspective, depth_mode)) { continue; }
+        }
         bool draw = true;
 #if SR_3D_PROFILE
         draw = sr_3d_profile_stage != sr_3d_profile_assemble;
@@ -8542,6 +8788,12 @@ static SR_ALWAYS_INLINE bool sr_3d_emit(const sr_3d_geometry_t* geometry, const 
         if (sr_3d_profile_stage == sr_3d_profile_depth) { interpolate_scanline = sr_3d_interpolate_scanlines[0][SR_3D_SCANLINE_Z][depth_mode]; }
         if (sr_3d_profile_stage == sr_3d_profile_rasterize || sr_3d_profile_stage == sr_3d_profile_depth) { flat_scanline = NULL; }
 #endif
+        // A blended submesh's scanline functions take its blend after its context.
+        const sr_3d_interpolation_context_t* scanline_context = &context;
+        if (SR_NEVER_TAKEN(apart))
+        {
+            if (blending->blended) { scanline_context = &blending->context.mesh; }
+        }
 
         // With a list, the submesh's triangles go into a batch of their own, which records
         // what drawing them takes. It is kept by its offset, as the list's block can move.
@@ -8554,6 +8806,10 @@ static SR_ALWAYS_INLINE bool sr_3d_emit(const sr_3d_geometry_t* geometry, const 
             // Zeroed, padding and all, so that the same triangles hash the same (sr_3d_triangle_list_hash).
             memset(batch, 0, sizeof(*batch));
             batch->context.mesh = context;
+            if (SR_NEVER_TAKEN(apart))
+            {
+                if (blending->blended) { batch->context.blended = blending->context; }
+            }
             batch->interpolate_scanline = interpolate_scanline;
             batch->flat_scanline = flat_scanline;
             batch->triangles = 0;
@@ -8562,12 +8818,17 @@ static SR_ALWAYS_INLINE bool sr_3d_emit(const sr_3d_geometry_t* geometry, const 
             batch_offset = segment->size;
             segment->size += SR_3D_TRIANGLE_LIST_ALIGN(sizeof(sr_3d_triangle_list_batch_t));
         }
-        const sr_3d_emit_t emit = { list, segment, backbuffer, &context, interpolate_scanline, batch_offset, checked, vertex_size, flat, (uint8_t)(flat ? (specular ? 4 : 3) : 0), perspective };
+        const sr_3d_emit_t emit = { list, segment, backbuffer, scanline_context, interpolate_scanline, batch_offset, checked, vertex_size, flat, (uint8_t)(flat ? (specular ? 4 : 3) : 0), perspective };
         clip_context.emit = emit;
         clip_context.material = assembled;
         // Fog blends the lit colour, so not a textured material's (the texel multiplies it).
         clip_context.fog = geometry->fog != NULL && sr_3d_writes_color(assembled) && material->diffuse_map == NULL ? geometry->fog : NULL;
         clip_context.fog_scale = clip_context.fog != NULL ? sr_3d_fog_scale(clip_context.fog) : 0;
+        if (SR_NEVER_TAKEN(apart))
+        {
+            // Towards the fog's colour premultiplied as the submesh's is (sr_3d_blend_submesh).
+            if (clip_context.fog != NULL && blending->fogged) { clip_context.fog = &blending->fog; }
+        }
         clip_context.fog_perspective = sr_3d_corrects_perspective(assembled);
         clip_context.sides = (uint8_t)sides;
         clip_context.lighting = sides == SR_3D_SIDE_CW ? &lighting_cw : &lighting;
@@ -8770,75 +9031,79 @@ static bool sr_3d_offsets_depth(const sr_3d_z_buffer_t* z_buffer, const sr_3d_me
     return false;
 }
 
-// True if a mesh drawn with material (or with its own, if NULL) into z_buffer has a submesh that
-// draws a keyed map's depth alone (SR_3D_COLOR_WRITE_OFF, sr_3d_keyed), which sr_3d_emit_apart
-// draws.
-static SR_ALWAYS_INLINE bool sr_3d_keys_depth(const sr_3d_z_buffer_t* z_buffer, const sr_3d_mesh_t* mesh, const sr_3d_material_t* material)
+// True if a mesh's geometry (its material, or its submeshes' own) has a submesh that draws a
+// keyed map's depth alone into z_buffer (SR_3D_COLOR_WRITE_OFF, sr_3d_keyed), or that blends
+// (sr_3d_blends), which sr_3d_emit_apart draws.
+static SR_ALWAYS_INLINE bool sr_3d_keys_depth_or_blends(const sr_3d_z_buffer_t* z_buffer, const sr_3d_geometry_t* geometry)
 {
-    if (z_buffer == NULL) { return false; }
+    const sr_3d_mesh_t* mesh = geometry->mesh;
     for (uint32_t i = 0; i < mesh->submeshes_count; ++i)
     {
-        const sr_3d_material_t* m = material != NULL ? material : mesh->submeshes[i].material;
-        if (m != NULL && !sr_3d_writes_color(m) && sr_3d_keyed(m)) { return true; }
+        const sr_3d_material_t* m = geometry->material != NULL ? geometry->material : mesh->submeshes[i].material;
+        if (m == NULL) { continue; }
+        if (z_buffer != NULL && !sr_3d_writes_color(m) && sr_3d_keyed(m)) { return true; }
+        if (sr_3d_blends(m, geometry->fade)) { return true; }
     }
     return false;
 }
 
-// Whether sr_3d_emit_apart draws a mesh drawn with material (or with its own, if NULL): drawing
-// depth alone (sr_3d_depth_only), or a keyed map's (sr_3d_keys_depth). Not an orthographic camera,
-// which its callers test on its own.
-static SR_ALWAYS_INLINE bool sr_3d_emits_apart(const sr_backbuffer_t* backbuffer, const sr_3d_z_buffer_t* z_buffer, const sr_3d_mesh_t* mesh, const sr_3d_material_t* material)
+// Whether sr_3d_emit_apart draws a mesh's geometry: drawing depth alone (sr_3d_depth_only), a
+// keyed map's, or blending (sr_3d_keys_depth_or_blends). Not an orthographic camera, which its
+// callers test on its own.
+static SR_ALWAYS_INLINE bool sr_3d_emits_apart(const sr_backbuffer_t* backbuffer, const sr_3d_z_buffer_t* z_buffer, const sr_3d_geometry_t* geometry)
 {
-    return sr_3d_depth_only(backbuffer, z_buffer) || sr_3d_keys_depth(z_buffer, mesh, material);
+    return sr_3d_depth_only(backbuffer, z_buffer) || sr_3d_keys_depth_or_blends(z_buffer, geometry);
 }
 
 // sr_3d_emit under an orthographic projection, or drawing depth alone (sr_3d_emits_apart): copies
 // of their own, out of line, so that the perspective one compiles as it would without them (see
-// sr_3d_emit), and their frame alone holds the material copied. The orthographic copy takes
-// depth alone as it comes; depth alone in perspective has a copy of its own, which also draws
-// the meshes that draw a keyed map's depth alone into a colour target (sr_3d_keys_depth). It
-// works out which from the camera and the target, so that its callers pass what sr_3d_emit takes.
+// sr_3d_emit), and their frame alone holds the material copied and what blending takes. The
+// orthographic copy takes depth alone and blending as they come; in perspective a copy of its
+// own draws depth alone, and the meshes that draw a keyed map's depth alone into a colour
+// target or that blend (sr_3d_keys_depth_or_blends). It works out which from the camera and the
+// target, so that its callers pass what sr_3d_emit takes.
 static SR_NOINLINE bool sr_3d_emit_apart(const sr_3d_geometry_t* geometry, const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, sr_3d_strip_cursor_t start, sr_3d_strip_cursor_t end)
 {
     sr_3d_material_t copy;
+    sr_3d_blending_t blending;
     const bool depth_only = sr_3d_depth_only(backbuffer, z_buffer);
-    if (sr_3d_camera_orthographic(camera)) { return sr_3d_emit(geometry, list, segment, backbuffer, z_buffer, camera, start, end, true, true, depth_only, &copy); }
-    return sr_3d_emit(geometry, list, segment, backbuffer, z_buffer, camera, start, end, true, false, depth_only, &copy);
+    if (sr_3d_camera_orthographic(camera)) { return sr_3d_emit(geometry, list, segment, backbuffer, z_buffer, camera, start, end, true, true, depth_only, &copy, &blending); }
+    return sr_3d_emit(geometry, list, segment, backbuffer, z_buffer, camera, start, end, true, false, depth_only, &copy, &blending);
 }
 
 // Renders a mesh straight into a backbuffer that doesn't record (or into a band of one that
 // does, as it is replayed). orthographic is the camera's, a constant: a copy for each
 // projection (sr_3d_draw_mesh_to), so that the perspective one compiles as it would without
 // the other.
-static SR_ALWAYS_INLINE void sr_3d_draw_mesh_with(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_view_t* view, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, bool orthographic)
+static SR_ALWAYS_INLINE void sr_3d_draw_mesh_with(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_view_t* view, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, sr_fixed_t fade, bool orthographic)
 {
     sr_3d_geometry_t geometry;
-    if (!sr_3d_geometry(&geometry, NULL, NULL, backbuffer, z_buffer, camera, view, mesh, pose, model, material, fog, orthographic)) { return; }
+    if (!sr_3d_geometry(&geometry, NULL, NULL, backbuffer, z_buffer, camera, view, mesh, pose, model, material, fog, fade, orthographic)) { return; }
     // Each flag tested alone (see sr_3d_emit), though both take sr_3d_emit_apart.
-    const bool apart = sr_3d_emits_apart(backbuffer, z_buffer, mesh, material);
+    const bool apart = sr_3d_emits_apart(backbuffer, z_buffer, &geometry);
     const bool emitted = SR_NEVER_TAKEN(orthographic) ? sr_3d_emit_apart(&geometry, NULL, NULL, backbuffer, z_buffer, camera, sr_3d_strips_start, sr_3d_strips_end(mesh)) :
         SR_NEVER_TAKEN(apart) ? sr_3d_emit_apart(&geometry, NULL, NULL, backbuffer, z_buffer, camera, sr_3d_strips_start, sr_3d_strips_end(mesh)) :
-        sr_3d_emit(&geometry, NULL, NULL, backbuffer, z_buffer, camera, sr_3d_strips_start, sr_3d_strips_end(mesh), false, false, false, NULL);
+        sr_3d_emit(&geometry, NULL, NULL, backbuffer, z_buffer, camera, sr_3d_strips_start, sr_3d_strips_end(mesh), false, false, false, NULL, NULL);
     if (!emitted) { return; }
 #if SR_3D_DEBUG_STRIPS || SR_3D_DEBUG_VERTICES || SR_3D_DEBUG_CLIP
     // Drawn straight away, so not when preparing.
     sr_3d_draw_mesh_debug(&geometry, backbuffer, camera);
 #endif
 }
-static SR_NOINLINE void sr_3d_draw_mesh_perspective(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_view_t* view, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog)
+static SR_NOINLINE void sr_3d_draw_mesh_perspective(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_view_t* view, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, sr_fixed_t fade)
 {
-    sr_3d_draw_mesh_with(backbuffer, z_buffer, camera, view, mesh, pose, model, material, fog, false);
+    sr_3d_draw_mesh_with(backbuffer, z_buffer, camera, view, mesh, pose, model, material, fog, fade, false);
 }
-static SR_NOINLINE void sr_3d_draw_mesh_orthographic(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_view_t* view, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog)
+static SR_NOINLINE void sr_3d_draw_mesh_orthographic(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_view_t* view, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, sr_fixed_t fade)
 {
-    sr_3d_draw_mesh_with(backbuffer, z_buffer, camera, view, mesh, pose, model, material, fog, true);
+    sr_3d_draw_mesh_with(backbuffer, z_buffer, camera, view, mesh, pose, model, material, fog, fade, true);
 }
-static void sr_3d_draw_mesh_to(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog)
+static void sr_3d_draw_mesh_to(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, sr_fixed_t fade)
 {
     sr_3d_view_t view;
     sr_3d_view_init(&view, camera, light);
-    if (sr_3d_camera_orthographic(camera)) { sr_3d_draw_mesh_orthographic(backbuffer, z_buffer, camera, &view, mesh, pose, model, material, fog); }
-    else { sr_3d_draw_mesh_perspective(backbuffer, z_buffer, camera, &view, mesh, pose, model, material, fog); }
+    if (sr_3d_camera_orthographic(camera)) { sr_3d_draw_mesh_orthographic(backbuffer, z_buffer, camera, &view, mesh, pose, model, material, fog, fade); }
+    else { sr_3d_draw_mesh_perspective(backbuffer, z_buffer, camera, &view, mesh, pose, model, material, fog, fade); }
 }
 
 // A sprite placed on the screen: its rect's corners, as x, y, u and v, top left, top right,
@@ -9262,6 +9527,7 @@ typedef struct
     const sr_3d_mesh_t* mesh;
     const sr_3d_material_t* material;   // The material every submesh is drawn with, or NULL for their own.
     const sr_3d_fog_t* fog;
+    sr_fixed_t fade;
     sr_3d_pose_t pose;
     sr_3d_transform_t model;
     uint32_t version;                   // The recording's, which only grows, so that the bands it reaches are drawn every frame: nothing recorded tells whether the triangles changed.
@@ -9271,7 +9537,7 @@ typedef struct
 static void sr_3d_draw_mesh_recorded(sr_backbuffer_t* backbuffer, const void* data)
 {
     const sr_3d_draw_mesh_recorded_t* recorded = (const sr_3d_draw_mesh_recorded_t*)data;
-    sr_3d_draw_mesh_to(backbuffer, recorded->z_buffer, &recorded->camera, &recorded->light, recorded->mesh, &recorded->pose, &recorded->model, recorded->material, recorded->fog);
+    sr_3d_draw_mesh_to(backbuffer, recorded->z_buffer, &recorded->camera, &recorded->light, recorded->mesh, &recorded->pose, &recorded->model, recorded->material, recorded->fog, recorded->fade);
 }
 
 static void sr_3d_prepare_meshes_run(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_instance_t* instances, uint32_t count, sr_run_parallel_t run);
@@ -9626,7 +9892,7 @@ static bool sr_3d_draw_sprites_add(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t
 
 // Draws a mesh as it is, without sr_3d_draw_mesh_list: at once, or into a backbuffer that
 // records, recorded and transformed again in each band its bounding box reaches.
-static void sr_3d_draw_mesh_as_is(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog)
+static void sr_3d_draw_mesh_as_is(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, sr_fixed_t fade)
 {
     if (sr_backbuffer_is_recording(backbuffer))
     {
@@ -9637,6 +9903,7 @@ static void sr_3d_draw_mesh_as_is(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t*
         recorded.mesh = mesh;
         recorded.material = material;
         recorded.fog = fog;
+        recorded.fade = fade;
         // A NULL pose is the first frame, as a zeroed one is.
         memset(&recorded.pose, 0, sizeof(recorded.pose));
         if (pose != NULL) { recorded.pose = *pose; }
@@ -9649,7 +9916,7 @@ static void sr_3d_draw_mesh_as_is(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t*
         sr_draw_callback(backbuffer, (int16_t)first_row, (int16_t)last_row, &sr_3d_draw_mesh_recorded, &recorded, sizeof(recorded));
         return;
     }
-    sr_3d_draw_mesh_to(backbuffer, z_buffer, camera, light, mesh, pose, model, material, fog);
+    sr_3d_draw_mesh_to(backbuffer, z_buffer, camera, light, mesh, pose, model, material, fog, fade);
 }
 
 // Swaps the backbuffer's scissor with the one the queue's meshes were drawn with: a second call
@@ -9764,7 +10031,7 @@ static void sr_3d_draw_mesh_run_queue(sr_backbuffer_t* backbuffer, sr_deferred_m
             for (uint32_t i = group->first; i < group->first + group->count; ++i)
             {
                 const sr_3d_mesh_instance_t* instance = &queue->instances[i];
-                sr_3d_draw_mesh_as_is(backbuffer, queue->z_buffer, &queue->camera, &queue->light, instance->mesh, &instance->pose, &instance->model, instance->material, instance->fog);
+                sr_3d_draw_mesh_as_is(backbuffer, queue->z_buffer, &queue->camera, &queue->light, instance->mesh, &instance->pose, &instance->model, instance->material, instance->fog, instance->fade);
             }
         }
         // Nothing queued.
@@ -9886,7 +10153,7 @@ static bool sr_3d_draw_mesh_queue_add(sr_backbuffer_t* backbuffer, sr_3d_z_buffe
 
 // Defers a mesh into a display's backbuffer, in sr_3d_draw_mesh_queue. Returns false if it can't,
 // as sr_3d_draw_mesh_queue_add: draw it at once.
-static bool sr_3d_draw_mesh_defer(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, sr_run_parallel_t run)
+static bool sr_3d_draw_mesh_defer(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, sr_fixed_t fade, sr_run_parallel_t run)
 {
     if (backbuffer->display == NULL) { return false; }
     // Drawing nothing, it leaves what is queued as it is.
@@ -9898,6 +10165,7 @@ static bool sr_3d_draw_mesh_defer(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t*
     instance->model = *model;
     instance->material = material;
     instance->fog = fog;
+    instance->fade = fade;
     // A NULL pose is the first frame, as a zeroed one is.
     memset(&instance->pose, 0, sizeof(instance->pose));
     if (pose != NULL) { instance->pose = *pose; }
@@ -9963,18 +10231,21 @@ void sr_3d_draw_mesh_with_args(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_
     backbuffer = sr_3d_target(backbuffer, z_buffer);
     light = sr_3d_light_or_none(light, backbuffer, z_buffer);
     assert(args.model != NULL);
+    // Faded out, it draws nothing.
+    if (args.fade >= SR_FIXED_1) { return; }
     // Its threads draw into copies of the backbuffer, which leave its version as it was.
     ++backbuffer->version;
     const sr_3d_transform_t* model = args.model;
     const sr_3d_material_t* material = args.material;
     const sr_3d_fog_t* fog = args.fog;
+    const sr_fixed_t fade = args.fade < 0 ? 0 : args.fade;
     sr_run_parallel_t run = sr_3d_run(backbuffer, args.run);
 #if SR_3D_PROFILE || SR_3D_PROFILE_COUNTERS
     // The profiler's counts aren't safe to update from several threads.
     run = NULL;
 #endif
     // Into a display's backbuffer, prepared with the meshes drawn after it, all at once.
-    if (sr_3d_draw_mesh_defer(backbuffer, z_buffer, camera, light, mesh, pose, model, material, fog, run)) { return; }
+    if (sr_3d_draw_mesh_defer(backbuffer, z_buffer, camera, light, mesh, pose, model, material, fog, fade, run)) { return; }
     // Prepared once for every band, for several threads or for a depth offset (which only
     // prepared triangles take), unless the list has no room. The debug overlays are drawn by
     // sr_3d_draw_mesh_to, so their builds draw the mesh as it is, without an offset.
@@ -9986,12 +10257,13 @@ void sr_3d_draw_mesh_with_args(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_
         instance.model = *model;
         instance.material = material;
         instance.fog = fog;
+        instance.fade = fade;
         // A NULL pose is the first frame, as a zeroed one is.
         memset(&instance.pose, 0, sizeof(instance.pose));
         if (pose != NULL) { instance.pose = *pose; }
         if (sr_3d_draw_mesh_prepare(backbuffer, z_buffer, camera, light, &instance, 1, run)) { return; }
     }
-    sr_3d_draw_mesh_as_is(backbuffer, z_buffer, camera, light, mesh, pose, model, material, fog);
+    sr_3d_draw_mesh_as_is(backbuffer, z_buffer, camera, light, mesh, pose, model, material, fog, fade);
 }
 
 // Sprites are drawn as sr_3d_draw_mesh draws meshes: deferred into a display's backbuffer, and
@@ -10036,7 +10308,7 @@ void sr_3d_draw_sprites_with_args(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t*
 // sr_3d_emit_apart instead.
 static SR_NOINLINE void sr_3d_prepare_mesh_emit(const sr_3d_geometry_t* geometry, const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, sr_3d_strip_cursor_t start, sr_3d_strip_cursor_t end)
 {
-    sr_3d_emit(geometry, list, segment, backbuffer, z_buffer, camera, start, end, false, false, false, NULL);
+    sr_3d_emit(geometry, list, segment, backbuffer, z_buffer, camera, start, end, false, false, false, NULL, NULL);
 }
 
 // Moves the triangles of a segment's batches from the one at offset first on in depth, where
@@ -10062,30 +10334,30 @@ static void sr_3d_prepare_mesh_offset_depth(const sr_3d_triangle_list_segment_t*
 // Prepares a whole mesh into a segment, as sr_3d_draw_mesh would draw it. orthographic is the
 // camera's, a constant: a copy for each projection (sr_3d_prepare_mesh_to), as
 // sr_3d_draw_mesh_with.
-static SR_ALWAYS_INLINE void sr_3d_prepare_mesh_with(const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_view_t* view, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, bool orthographic)
+static SR_ALWAYS_INLINE void sr_3d_prepare_mesh_with(const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_view_t* view, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, sr_fixed_t fade, bool orthographic)
 {
     sr_3d_geometry_t geometry;
-    if (!sr_3d_geometry(&geometry, list, segment, backbuffer, z_buffer, camera, view, mesh, pose, model, material, fog, orthographic)) { return; }
+    if (!sr_3d_geometry(&geometry, list, segment, backbuffer, z_buffer, camera, view, mesh, pose, model, material, fog, fade, orthographic)) { return; }
     const size_t first = segment->size;
     // Each flag tested alone (see sr_3d_emit), though both take sr_3d_emit_apart.
-    const bool apart = sr_3d_emits_apart(backbuffer, z_buffer, mesh, material);
+    const bool apart = sr_3d_emits_apart(backbuffer, z_buffer, &geometry);
     if (SR_NEVER_TAKEN(orthographic)) { sr_3d_emit_apart(&geometry, list, segment, backbuffer, z_buffer, camera, sr_3d_strips_start, sr_3d_strips_end(mesh)); }
     else if (SR_NEVER_TAKEN(apart)) { sr_3d_emit_apart(&geometry, list, segment, backbuffer, z_buffer, camera, sr_3d_strips_start, sr_3d_strips_end(mesh)); }
     else { sr_3d_prepare_mesh_emit(&geometry, list, segment, backbuffer, z_buffer, camera, sr_3d_strips_start, sr_3d_strips_end(mesh)); }
     if (sr_3d_offsets_depth(z_buffer, mesh, material)) { sr_3d_prepare_mesh_offset_depth(segment, first); }
 }
-static SR_NOINLINE void sr_3d_prepare_mesh_perspective(const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_view_t* view, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog)
+static SR_NOINLINE void sr_3d_prepare_mesh_perspective(const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_view_t* view, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, sr_fixed_t fade)
 {
-    sr_3d_prepare_mesh_with(list, segment, backbuffer, z_buffer, camera, view, mesh, pose, model, material, fog, false);
+    sr_3d_prepare_mesh_with(list, segment, backbuffer, z_buffer, camera, view, mesh, pose, model, material, fog, fade, false);
 }
-static SR_NOINLINE void sr_3d_prepare_mesh_orthographic(const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_view_t* view, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog)
+static SR_NOINLINE void sr_3d_prepare_mesh_orthographic(const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_view_t* view, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, sr_fixed_t fade)
 {
-    sr_3d_prepare_mesh_with(list, segment, backbuffer, z_buffer, camera, view, mesh, pose, model, material, fog, true);
+    sr_3d_prepare_mesh_with(list, segment, backbuffer, z_buffer, camera, view, mesh, pose, model, material, fog, fade, true);
 }
-static void sr_3d_prepare_mesh_to(const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_view_t* view, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog)
+static void sr_3d_prepare_mesh_to(const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_view_t* view, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, sr_fixed_t fade)
 {
-    if (sr_3d_camera_orthographic(camera)) { sr_3d_prepare_mesh_orthographic(list, segment, backbuffer, z_buffer, camera, view, mesh, pose, model, material, fog); }
-    else { sr_3d_prepare_mesh_perspective(list, segment, backbuffer, z_buffer, camera, view, mesh, pose, model, material, fog); }
+    if (sr_3d_camera_orthographic(camera)) { sr_3d_prepare_mesh_orthographic(list, segment, backbuffer, z_buffer, camera, view, mesh, pose, model, material, fog, fade); }
+    else { sr_3d_prepare_mesh_perspective(list, segment, backbuffer, z_buffer, camera, view, mesh, pose, model, material, fog, fade); }
 }
 
 // The backbuffer a list is prepared for: the one given, or for NULL the z-buffer's own
@@ -10116,7 +10388,7 @@ void sr_3d_prepare_mesh(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer
     if (segment == NULL) { return; }
     sr_3d_view_t view;
     sr_3d_view_init(&view, camera, light);
-    sr_3d_prepare_mesh_to(list, segment, backbuffer, z_buffer, camera, &view, mesh, pose, model, NULL, NULL);
+    sr_3d_prepare_mesh_to(list, segment, backbuffer, z_buffer, camera, &view, mesh, pose, model, NULL, NULL, 0);
 }
 
 #if SR_3D_SPLIT_PARTS < 2
@@ -10208,9 +10480,9 @@ static void sr_3d_prepare_meshes_cut(const sr_3d_mesh_t* mesh, uint32_t parts, s
 }
 
 // sr_3d_begin under an orthographic projection, out of line, for a split mesh.
-static SR_NOINLINE bool sr_3d_begin_orthographic(sr_3d_geometry_t* geometry, const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, const sr_backbuffer_t* backbuffer, const sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_view_t* view, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog)
+static SR_NOINLINE bool sr_3d_begin_orthographic(sr_3d_geometry_t* geometry, const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, const sr_backbuffer_t* backbuffer, const sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_view_t* view, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, sr_fixed_t fade)
 {
-    return sr_3d_begin(geometry, list, segment, backbuffer, z_buffer, camera, view, mesh, pose, model, material, fog, true);
+    return sr_3d_begin(geometry, list, segment, backbuffer, z_buffer, camera, view, mesh, pose, model, material, fog, fade, true);
 }
 
 // Transforms one range of a split mesh's positions and normals (an sr_job_t, the first run).
@@ -10241,7 +10513,7 @@ static void sr_3d_prepare_meshes_job(void* data, uint32_t job)
     {
         const sr_3d_mesh_instance_t* instance = &prepare->instances[code];
         sr_3d_triangle_list_segment_t* segment = &prepare->segments[prepare->segment_of != NULL ? prepare->segment_of[code] : code];
-        sr_3d_prepare_mesh_to(prepare->list, segment, prepare->backbuffer, prepare->z_buffer, prepare->camera, prepare->view, instance->mesh, &instance->pose, &instance->model, instance->material, instance->fog);
+        sr_3d_prepare_mesh_to(prepare->list, segment, prepare->backbuffer, prepare->z_buffer, prepare->camera, prepare->view, instance->mesh, &instance->pose, &instance->model, instance->material, instance->fog, instance->fade);
     }
     else
     {
@@ -10250,7 +10522,7 @@ static void sr_3d_prepare_meshes_job(void* data, uint32_t job)
         if (!split->visible) { return; }
         sr_3d_triangle_list_segment_t* segment = &prepare->segments[split->segment + part];
         const size_t first = segment->size;
-        if (sr_3d_camera_orthographic(prepare->camera) || sr_3d_emits_apart(prepare->backbuffer, prepare->z_buffer, split->geometry.mesh, split->geometry.material))
+        if (sr_3d_camera_orthographic(prepare->camera) || sr_3d_emits_apart(prepare->backbuffer, prepare->z_buffer, &split->geometry))
         {
             sr_3d_emit_apart(&split->geometry, prepare->list, segment, prepare->backbuffer, prepare->z_buffer, prepare->camera, split->cuts[part], split->cuts[part + 1]);
         }
@@ -10284,7 +10556,7 @@ static void sr_3d_prepare_meshes_run(sr_3d_triangle_list_t* list, sr_backbuffer_
         // (so that adding them can't move the others), in the instances' order.
         sr_3d_triangle_list_segment_t* segments = sr_3d_triangle_list_add_segments(list, backbuffer, count);
         if (segments == NULL) { return; }
-        for (uint32_t i = 0; i < count; ++i) { sr_3d_prepare_mesh_to(list, &segments[i], backbuffer, z_buffer, camera, &view, instances[i].mesh, &instances[i].pose, &instances[i].model, instances[i].material, instances[i].fog); }
+        for (uint32_t i = 0; i < count; ++i) { sr_3d_prepare_mesh_to(list, &segments[i], backbuffer, z_buffer, camera, &view, instances[i].mesh, &instances[i].pose, &instances[i].model, instances[i].material, instances[i].fog, instances[i].fade); }
         return;
     }
 
@@ -10375,8 +10647,8 @@ static void sr_3d_prepare_meshes_run(sr_3d_triangle_list_t* list, sr_backbuffer_
             split->segment = segment;
             split->parts = parts;
             split->visible = sr_3d_camera_orthographic(camera) ?
-                sr_3d_begin_orthographic(&split->geometry, list, &segments[segment], backbuffer, z_buffer, camera, &view, mesh, &instances[i].pose, &instances[i].model, instances[i].material, instances[i].fog) :
-                sr_3d_begin(&split->geometry, list, &segments[segment], backbuffer, z_buffer, camera, &view, mesh, &instances[i].pose, &instances[i].model, instances[i].material, instances[i].fog, false);
+                sr_3d_begin_orthographic(&split->geometry, list, &segments[segment], backbuffer, z_buffer, camera, &view, mesh, &instances[i].pose, &instances[i].model, instances[i].material, instances[i].fog, instances[i].fade) :
+                sr_3d_begin(&split->geometry, list, &segments[segment], backbuffer, z_buffer, camera, &view, mesh, &instances[i].pose, &instances[i].model, instances[i].material, instances[i].fog, instances[i].fade, false);
             sr_3d_prepare_meshes_cut(mesh, parts, split->cuts);
             for (uint32_t k = 0; k < parts; ++k)
             {

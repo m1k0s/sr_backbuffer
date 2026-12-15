@@ -1213,7 +1213,6 @@ class Converter:
             "    .diffuse = { " + ", ".join(fixed_text(fixed(c)) for c in diffuse) + " },",
             "    .specular = { " + ", ".join(fixed_text(fixed(c)) for c in specular) + " },",
             f"    .shininess = {fixed_text(fixed(min(max(shininess, 0.0), 128.0)))},",
-            "    .alpha = SR_FIXED_1,",
             f"    .diffuse_map = {texture_name},",
             f"    .compositing = {' | '.join(flags) or '0'},",
             f"    .texture_blend = {blend},",

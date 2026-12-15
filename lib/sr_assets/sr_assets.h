@@ -165,7 +165,7 @@ bool sr_assets_write(const sr_assets_entry_t* entries, uint32_t count, sr_alloca
 
 // The pack format's version this build reads and sr_assets_write() writes. A change that older
 // loaders can't read raises it; a new type, or fields at a record's end, doesn't.
-#define SR_ASSETS_FORMAT_VERSION 2
+#define SR_ASSETS_FORMAT_VERSION 3
 
 // sr_assets_file_header_t::magic: "SRPK".
 #define SR_ASSETS_MAGIC "SRPK"
@@ -266,7 +266,7 @@ typedef struct
     int32_t diffuse[3];             // sr_3d_material_t::diffuse.
     int32_t specular[3];            // sr_3d_material_t::specular.
     int32_t shininess;              // sr_3d_material_t::shininess.
-    int32_t alpha;                  // sr_3d_material_t::alpha.
+    int32_t transparency;           // sr_3d_material_t::transparency.
     int32_t depth_offset_factor;    // sr_3d_material_t::depth_offset_factor.
     int32_t depth_offset_units;     // sr_3d_material_t::depth_offset_units.
     uint32_t texture;               // Its diffuse map's index, or SR_ASSETS_NONE.
@@ -754,7 +754,7 @@ static bool sr_assets_make(const sr_assets_pack_t* pack, sr_assets_t* assets, sr
             .ambient = { record->ambient[0], record->ambient[1], record->ambient[2] },
             .diffuse = { record->diffuse[0], record->diffuse[1], record->diffuse[2] },
             .specular = { record->specular[0], record->specular[1], record->specular[2] },
-            .shininess = record->shininess, .alpha = record->alpha,
+            .shininess = record->shininess, .transparency = record->transparency,
             .diffuse_map = record->texture == SR_ASSETS_NONE ? NULL : (const sr_backbuffer_t*)textures->objects + record->texture,
             .compositing = record->compositing, .texture_blend = record->texture_blend, .texture_wrap = record->texture_wrap,
             .shading = record->shading, .culling = record->culling, .perspective = record->perspective,
@@ -1191,7 +1191,7 @@ static void sr_assets_writer_records(sr_assets_writer_t* writer, const uint32_t*
                 const sr_3d_material_t* m = (const sr_3d_material_t*)object;
                 record.material = (sr_assets_file_material_t){
                     { m->ambient.r, m->ambient.g, m->ambient.b }, { m->diffuse.r, m->diffuse.g, m->diffuse.b },
-                    { m->specular.r, m->specular.g, m->specular.b }, m->shininess, m->alpha, m->depth_offset_factor, m->depth_offset_units,
+                    { m->specular.r, m->specular.g, m->specular.b }, m->shininess, m->transparency, m->depth_offset_factor, m->depth_offset_units,
                     sr_assets_writer_find(writer, SR_ASSETS_TYPE_TEXTURE, m->diffuse_map),
                     m->compositing, m->texture_blend, m->texture_wrap, m->shading, m->culling, m->perspective, { 0, 0 } };
                 break;

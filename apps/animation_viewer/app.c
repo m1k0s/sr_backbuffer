@@ -88,7 +88,6 @@ static const uint16_t floor_strip_lengths[] = { 4 };
 static const sr_3d_material_t floor_material = {
     .ambient = { SR_FIXED_1 / 3, SR_FIXED_1 / 3, SR_FIXED_1 / 3 },
     .diffuse = { SR_FIXED_1 * 2 / 3, SR_FIXED_1 * 2 / 3, SR_FIXED_1 * 2 / 3 },
-    .alpha = SR_FIXED_1,
     .compositing = SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF,
 };
 static const sr_3d_submesh_t floor_submesh = {

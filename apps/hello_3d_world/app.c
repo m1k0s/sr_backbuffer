@@ -52,7 +52,6 @@ static const uint8_t cube_triangle_colors[] = { 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5,
 static const sr_3d_material_t cube_material = {
     .ambient = { SR_FIXED_1 / 5, SR_FIXED_1 / 5, SR_FIXED_1 / 5 },
     .diffuse = { SR_FIXED_1 * 4 / 5, SR_FIXED_1 * 4 / 5, SR_FIXED_1 * 4 / 5 },
-    .alpha = SR_FIXED_1,
 };
 static const sr_3d_submesh_t cube_submesh = {
     .strips = cube_strips, .strips_count = sizeof(cube_strips) / sizeof(cube_strips[0]),
