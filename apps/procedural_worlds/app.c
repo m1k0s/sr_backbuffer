@@ -80,10 +80,13 @@
 #define TERRAIN_PERTURB SR_INT32_TO_FIXED(LATTICE * 5 / 32)
 #define TERRAIN_ROUGHNESS SR_FLOAT_TO_FIXED(0.55f)
 // Its colour turns to rock, 0xRRGGBB, as the upward component of a slope's unit normal falls
-// from TERRAIN_STEEP_FROM to TERRAIN_STEEP_TO (terrain_color).
+// from TERRAIN_STEEP_FROM to TERRAIN_STEEP_TO; snow lies on steeper slopes, turning to rock
+// only from TERRAIN_SNOW_STEEP_FROM to TERRAIN_SNOW_STEEP_TO (terrain_color).
 #define TERRAIN_ROCK 0x6e665e
 #define TERRAIN_STEEP_FROM SR_FLOAT_TO_FIXED(0.8f)
 #define TERRAIN_STEEP_TO SR_FLOAT_TO_FIXED(0.5f)
+#define TERRAIN_SNOW_STEEP_FROM SR_FLOAT_TO_FIXED(0.45f)
+#define TERRAIN_SNOW_STEEP_TO SR_FLOAT_TO_FIXED(0.25f)
 
 // The blocks: the tallest is BLOCKS_HEIGHT, and a division has one with this probability.
 #define BLOCKS_HEIGHT 100
@@ -457,7 +460,7 @@ static uint32_t mix(uint32_t a, uint32_t b, int32_t t)
 
 // The landscape's colour, 0xRRGGBB, at a height in units above the sea, on a slope whose unit
 // normal's upward component is up: the band's at that height, blended into the next, and turning
-// to rock as the slope steepens from TERRAIN_STEEP_FROM to TERRAIN_STEEP_TO.
+// to rock as the slope steepens, less readily towards the snow.
 static uint32_t terrain_color(int32_t height, sr_fixed_t up)
 {
     // From the sea up: sand, grass, drier grass, rock and snow, in 128ths of the lattice's height.
@@ -494,8 +497,15 @@ static uint32_t terrain_color(int32_t height, sr_fixed_t up)
             }
         }
     }
-    const sr_fixed_t steep = fixed_min(fixed_max(TERRAIN_STEEP_FROM - (up < 0 ? -up : up), 0), TERRAIN_STEEP_FROM - TERRAIN_STEEP_TO);
-    return mix(color, TERRAIN_ROCK, (int32_t)(steep * 256 / (TERRAIN_STEEP_FROM - TERRAIN_STEEP_TO)));
+    // How steep it turns to rock: from TERRAIN_STEEP_* below the last band to TERRAIN_SNOW_STEEP_*
+    // at the snow, across the band, 0 to 256 of the way.
+    const int32_t snow_bottom = bands[count - 2].height * unit;
+    const int32_t snow_top = bands[count - 1].height * unit;
+    const int32_t snow = height <= snow_bottom ? 0 : height >= snow_top ? 256 : (height - snow_bottom) * 256 / (snow_top - snow_bottom);
+    const sr_fixed_t from = TERRAIN_STEEP_FROM + (TERRAIN_SNOW_STEEP_FROM - TERRAIN_STEEP_FROM) * snow / 256;
+    const sr_fixed_t to = TERRAIN_STEEP_TO + (TERRAIN_SNOW_STEEP_TO - TERRAIN_STEEP_TO) * snow / 256;
+    const sr_fixed_t steep = fixed_min(fixed_max(from - (up < 0 ? -up : up), 0), from - to);
+    return mix(color, TERRAIN_ROCK, (int32_t)(steep * 256 / (from - to)));
 }
 
 // A colour, 0xRRGGBB, seen through the fog at depth, in units: none nearer than fog_near, then
