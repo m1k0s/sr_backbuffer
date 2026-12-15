@@ -2549,6 +2549,10 @@ typedef struct
     sr_pixel_t color;
     int32_t src_x0, src_y0;             // The part of the image drawn, which samples stay inside.
     int32_t src_x1, src_y1;             // Inclusive.
+    // SR_DRAW_BILINEAR's dither offsets (sr_bilinear_dither_build), set up once a draw: by screen
+    // row mod 4, for a row whose first pixel's address in pixels is a multiple of 4. Row 0 alone
+    // without dithering, where all four are the same.
+    uint32_t bilinear_dither[4][4];
 } sr_image_interpolation_info_t;
 
 void sr_attributes_step(uint16_t n, sr_fixed_t* a, const sr_fixed_t* a_step)
@@ -9179,6 +9183,34 @@ static SR_NOINLINE sr_pixel_t* sr_bilinear_run_565(sr_bilinear_scanline_t* s, sr
 }
 #endif
 
+// sr_bilinear_scanline_t's dither offsets for each screen row mod 4, as a row whose first pixel's
+// address in pixels is a multiple of 4 takes them, or for row 0 alone without dithering.
+static void sr_bilinear_dither_build(uint32_t dither[4][4])
+{
+    const uint32_t row_count = SR_DITHERING ? 4u : 1u;
+    for (uint32_t y = 0; y < row_count; ++y)
+    {
+        for (uint32_t k = 0; k < 4; ++k)
+        {
+            dither[y][k] = 0;
+        }
+        for (uint32_t k = 0; k < 4; ++k)
+        {
+            const uint32_t offset = SR_DITHERING ? (uint32_t)(sr_dither_offsets[y][k] >> (SR_FIXED_SHIFT + 8 - sr_pixel_size_r - SR_BILINEAR_BITS)) : 1u << (SR_BILINEAR_BITS - 1);
+            assert(offset <= (1u << SR_BILINEAR_BITS) - 1u);
+#if defined(SR_PIXEL_XRGB8888)
+            for (uint32_t phase = 0; phase < 4; ++phase)
+            {
+                const uint32_t shift = (SR_FIXED_SHIFT + 8u * ((k - phase) & 3u)) & 31u;
+                dither[y][phase] |= (offset << shift) | (offset >> ((32u - shift) & 31u));
+            }
+#else
+            dither[y][k] = (offset << sr_pixel_shift_r) | (offset << (sr_pixel_shift_g + 16)) | (offset << sr_pixel_shift_b);
+#endif
+        }
+    }
+}
+
 // A pixmap's scanline for SR_DRAW_BILINEAR: each pixel blends the four texels around its
 // sample point, weighted by how near each is in weights of SR_BILINEAR_BITS that sum to a whole.
 // U and V arrive at destination pixel centres in texels, whose own centres are half a texel in,
@@ -9237,24 +9269,13 @@ static SR_ALWAYS_INLINE void sr_interpolate_scanline_UV_pixmap_bilinear_body(sr_
     s.column_first = info->src_x0;
     s.column_last = info->src_x1;
 
-    const uint32_t row_phase = (uint32_t)((uintptr_t)row / sizeof(sr_pixel_t));
+    // The row's offsets, turned to its first pixel's address. Without dithering all four are the
+    // same, so they need no turning.
+    const uint32_t* const dither = info->bilinear_dither[SR_DITHERING ? y & 3 : 0];
+    const uint32_t row_phase = SR_DITHERING ? (uint32_t)((uintptr_t)row / sizeof(sr_pixel_t)) : 0u;
     for (uint32_t k = 0; k < 4; ++k)
     {
-        s.dither[k] = 0;
-    }
-    for (uint32_t k = 0; k < 4; ++k)
-    {
-        const uint32_t offset = SR_DITHERING ? (uint32_t)(sr_dither_offsets[y & 3][k] >> (SR_FIXED_SHIFT + 8 - sr_pixel_size_r - SR_BILINEAR_BITS)) : 1u << (SR_BILINEAR_BITS - 1);
-        assert(offset <= fraction_mask);
-#if defined(SR_PIXEL_XRGB8888)
-        for (uint32_t phase = 0; phase < 4; ++phase)
-        {
-            const uint32_t shift = (SR_FIXED_SHIFT + 8u * ((k - phase) & 3u)) & 31u;
-            s.dither[(phase + row_phase) & 3u] |= (offset << shift) | (offset >> ((32u - shift) & 31u));
-        }
-#else
-        s.dither[(k + row_phase) & 3u] = (offset << sr_pixel_shift_r) | (offset << (sr_pixel_shift_g + 16)) | (offset << sr_pixel_shift_b);
-#endif
+        s.dither[(k + row_phase) & 3u] = dither[k];
     }
 
     const sr_fixed_t u_min = SR_INT32_TO_FIXED(s.column_first);
@@ -9801,6 +9822,10 @@ static void sr_draw_image_flipped(sr_backbuffer_t* backbuffer, uint16_t checked,
         sr_fixed_t r1[] = { SR_INT32_TO_FIXED(x1), SR_INT32_TO_FIXED(y1), src_x1_, src_y1_ };
 
         sr_image_interpolation_info_t info = { .image = image, .src_x0 = src_x0, .src_y0 = src_y0, .src_x1 = src_x1, .src_y1 = src_y1 };
+        if (pixmap && (checked & SR_DRAW_BILINEAR) != 0)
+        {
+            sr_bilinear_dither_build(info.bilinear_dither);
+        }
         sr_interpolate_scanline_t interpolate_scanline;
         if (pixmap && (image->type & sr_backbuffer_type_keyed) != 0)
         {
