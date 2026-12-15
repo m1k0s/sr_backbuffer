@@ -142,20 +142,17 @@ static void materials_scene_create(const sr_allocator_t* allocator)
         .diffuse = { SR_FLOAT_TO_FIXED(0.8f), SR_FLOAT_TO_FIXED(0.8f), SR_FLOAT_TO_FIXED(0.8f) },
         .specular = { SR_FLOAT_TO_FIXED(0.5f), SR_FLOAT_TO_FIXED(0.5f), SR_FLOAT_TO_FIXED(0.5f) },
         .shininess = SR_INT32_TO_FIXED(16),
-        .alpha = SR_FIXED_1,
         .shading = SR_3D_SHADE_SMOOTH,
     };
     static const sr_3d_material_t slab = {
         .ambient = { SR_FLOAT_TO_FIXED(0.08f), SR_FLOAT_TO_FIXED(0.12f), SR_FLOAT_TO_FIXED(0.2f) },
         .diffuse = { SR_FLOAT_TO_FIXED(0.25f), SR_FLOAT_TO_FIXED(0.4f), SR_FLOAT_TO_FIXED(0.7f) },
-        .alpha = SR_FIXED_1,
         .shading = SR_3D_SHADE_SMOOTH,
     };
     // The small cube's diffuse map is set below: a static initialiser can't take it.
     const sr_3d_material_t unlit = {
         .ambient = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 },
         .diffuse = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 },
-        .alpha = SR_FIXED_1,
         .diffuse_map = checkerboard,
         .shading = SR_3D_SHADE_SMOOTH,
     };

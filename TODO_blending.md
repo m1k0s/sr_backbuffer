@@ -311,7 +311,16 @@ and fold. The guess is 1.5 to 2 times an opaque textured pixel. To be measured, 
    Recommended: run time, unless the device says otherwise. Sprites (step 2): it did. One
    function a format, inlining the pixel loop once per depth mode, was 5-17% faster on the
    ESP32 than the mode at run time, for about 11 KB of flash; fade, fog and add stay run-time
-   flags. Meshes should start the same way.
+   flags. Meshes (step 3): they didn't. 13 functions, one a kind and projection, with the depth
+   mode and the key at run time, against a copy of the loops for each mode: from 4.6% slower to
+   1.9% faster, mixed, and 118 KB of flash rather than 141 (GCC unswitches the flags either way).
+   Run time. Blending costs 1.3 to 2.5 times the opaque fill (1.5 for a perspective-correct lit
+   texture). The blended arm sits beside the opaque store, not inside it, but still moves 39 of
+   the other depth modes' opaque loops by a few instructions each way: the default mode's don't
+   move, and the opaque fills time within 1.5% of master's. The prepare of 64 small meshes, most
+   out of view (crates 64 prepare), takes 24% to 45% longer on two boards, about 1 ms of a 75 ms
+   frame, though the same on the Mac and whatever the pads: placement in flash, not moved by
+   emptying the blended scanlines or putting them last. Other scenes' prepare is within 3%.
 3. 2D alpha pixmaps in the same change (unscaled and nearest), bilinear later. Recommended: yes,
    so the type means one thing.
 4. Alpha pixmaps of 32-bit texels, 565 and an 8-bit alpha, rather than 4444 (half the memory,

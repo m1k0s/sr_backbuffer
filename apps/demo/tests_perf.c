@@ -800,7 +800,6 @@ static void perf_geometry(sr_backbuffer_t* backbuffer, const char* name, bool co
         .diffuse = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 },
         .specular = { shine, shine, shine },
         .shininess = SR_INT32_TO_FIXED(32),
-        .alpha = SR_FIXED_1,
         .diffuse_map = textured ? perf_grid_texture : NULL,
         .texture_blend = lit ? SR_3D_TEXTURE_MODULATE : SR_3D_TEXTURE_REPLACE,
         .shading = flat ? SR_3D_SHADE_FLAT : SR_3D_SHADE_SMOOTH,
@@ -934,11 +933,19 @@ static void perf_op_fill_tested(sr_backbuffer_t* backbuffer, uint16_t i)
     sr_3d_draw_triangle_list(perf_grid_triangles, backbuffer, .run = &sr_run_serial);
 }
 
+// What perf_fill and perf_fill_textured blend the quad's material by: its transparency, and
+// SR_3D_BLEND_ADD or 0 (perf_fill_blended). 0 for opaque.
+static sr_fixed_t perf_fill_transparency;
+static uint8_t perf_fill_blend;
+
 // Times the quad's material as perf_op_fill does, or testing without writing (tested), with
-// its depth written first (perf_op_fill_tested).
+// its depth written first (perf_op_fill_tested), blended as perf_fill_transparency and
+// perf_fill_blend say.
 static void perf_run_fill(sr_backbuffer_t* backbuffer, const char* name, bool tested)
 {
-    if (tested) { perf_quad_material.compositing = SR_3D_DEPTH_WRITE_OFF; }
+    perf_quad_material.transparency = perf_fill_transparency;
+    perf_quad_material.compositing |= perf_fill_blend;
+    if (tested) { perf_quad_material.compositing |= SR_3D_DEPTH_WRITE_OFF; }
     perf_run(backbuffer, name, tested ? &perf_op_fill_tested : &perf_op_fill, 1);
 }
 
@@ -947,14 +954,13 @@ static void perf_fill(sr_backbuffer_t* backbuffer, const char* name, uint8_t dep
     // Ambient alone: each vertex in its own colour, as an unlit floor.
     sr_3d_material_t material = {
         .ambient = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 },
-        .alpha = SR_FIXED_1,
         .shading = SR_3D_SHADE_SMOOTH,
         .culling = SR_3D_CULL_BACK,
         .perspective = SR_3D_PERSPECTIVE_AFFINE,
         .compositing = depth_mode,
     };
     perf_quad_material = material;
-    perf_run(backbuffer, name, &perf_op_fill, 1);
+    perf_run_fill(backbuffer, name, false);
 }
 
 // The same quad lit and textured (the grid's texture, modulated), so that nearly all the time
@@ -969,7 +975,6 @@ static void perf_fill_textured(sr_backbuffer_t* backbuffer, const char* name, bo
         .diffuse = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 },
         .specular = { shine, shine, shine },
         .shininess = SR_INT32_TO_FIXED(16),
-        .alpha = SR_FIXED_1,
         .diffuse_map = perf_grid_texture,
         .texture_blend = SR_3D_TEXTURE_MODULATE,
         .shading = SR_3D_SHADE_SMOOTH,
@@ -1001,7 +1006,7 @@ static void perf_fills(sr_backbuffer_t* backbuffer)
     perf_quad_mesh.submeshes = &perf_quad_submesh;
     perf_quad_mesh.submeshes_count = 1;
     sr_3d_mesh_compute_extents(&perf_quad_mesh);
-    perf_quad_depth_material = (sr_3d_material_t){ .alpha = SR_FIXED_1, .compositing = SR_3D_COLOR_WRITE_OFF };
+    perf_quad_depth_material = (sr_3d_material_t){ .compositing = SR_3D_COLOR_WRITE_OFF };
     perf_quad_depth_submesh = perf_quad_submesh;
     perf_quad_depth_submesh.material = &perf_quad_depth_material;
     perf_quad_depth_mesh = perf_quad_mesh;
@@ -1019,6 +1024,22 @@ static void perf_fills(sr_backbuffer_t* backbuffer)
     perf_fill_textured(backbuffer, "3d fill lit textured perspective tested keyed", false, SR_3D_PERSPECTIVE_CORRECT, true, true);
     perf_fill_textured(backbuffer, "3d fill lit textured specular perspective", true, SR_3D_PERSPECTIVE_CORRECT, false, false);
     perf_fill_textured(backbuffer, "3d fill lit textured specular perspective keyed", true, SR_3D_PERSPECTIVE_CORRECT, true, false);
+
+    // The same, blended over the clear (half see-through, or added): beside the opaque ones,
+    // the cost of reading and blending each pixel.
+    perf_fill_transparency = SR_FIXED_1 / 2;
+    perf_fill(backbuffer, "3d fill smooth blended", 0);
+    perf_fill(backbuffer, "3d fill smooth no depth blended", SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF);
+    perf_fill_textured(backbuffer, "3d fill lit textured blended", false, SR_3D_PERSPECTIVE_AFFINE, false, false);
+    perf_fill_textured(backbuffer, "3d fill lit textured perspective blended", false, SR_3D_PERSPECTIVE_CORRECT, false, false);
+    perf_fill_textured(backbuffer, "3d fill lit textured perspective keyed blended", false, SR_3D_PERSPECTIVE_CORRECT, true, false);
+    perf_fill_textured(backbuffer, "3d fill lit textured perspective tested blended", false, SR_3D_PERSPECTIVE_CORRECT, false, true);
+    perf_fill_textured(backbuffer, "3d fill lit textured specular perspective blended", true, SR_3D_PERSPECTIVE_CORRECT, false, false);
+    perf_fill_transparency = 0;
+    perf_fill_blend = SR_3D_BLEND_ADD;
+    perf_fill(backbuffer, "3d fill smooth added", 0);
+    perf_fill_textured(backbuffer, "3d fill lit textured perspective added", false, SR_3D_PERSPECTIVE_CORRECT, false, false);
+    perf_fill_blend = 0;
 }
 
 // Sprites against the mesh they stand in for: a square of PERF_SPRITE_PIXELS a side, prepared
@@ -1165,7 +1186,6 @@ static void perf_sprites(sr_backbuffer_t* backbuffer)
 
     // The quad is 3 by 2 units.
     sr_3d_material_t material = {
-        .alpha = SR_FIXED_1,
         .diffuse_map = image,
         .texture_blend = SR_3D_TEXTURE_REPLACE,
         .shading = SR_3D_SHADE_SMOOTH,
@@ -1447,6 +1467,7 @@ static bool perf_crates_initialize(sr_backbuffer_t* backbuffer)
             instance->mesh = cube_mesh();
             instance->material = NULL;
             instance->fog = NULL;
+            instance->fade = 0;
             sr_3d_transform_identity(&instance->model);
             sr_3d_transform_translate(&instance->model, (column * 2 - (PERF_CRATES - 1)) * (PERF_CRATE_SPACING / 2), SR_FLOAT_TO_FIXED(-1.5f),
                 (row * 2 - (PERF_CRATES - 1)) * (PERF_CRATE_SPACING / 2));

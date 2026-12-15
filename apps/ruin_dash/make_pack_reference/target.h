@@ -620,7 +620,6 @@ const sr_3d_mesh_t* target_mesh(void)
         .diffuse = { SR_FLOAT_TO_FIXED(1), SR_FLOAT_TO_FIXED(1), SR_FLOAT_TO_FIXED(1) },
         .specular = { SR_FLOAT_TO_FIXED(0), SR_FLOAT_TO_FIXED(0), SR_FLOAT_TO_FIXED(0) },
         .shininess = SR_FLOAT_TO_FIXED(10),
-        .alpha = SR_FLOAT_TO_FIXED(1),
         .diffuse_map = NULL,
         .compositing = 0,
         .texture_blend = SR_3D_TEXTURE_MODULATE,

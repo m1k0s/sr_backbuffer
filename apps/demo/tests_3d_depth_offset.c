@@ -65,12 +65,10 @@ static void depth_offset_scene_create(const sr_allocator_t* allocator)
     static const sr_3d_material_t wall = {
         .ambient = { SR_FLOAT_TO_FIXED(0.15f), SR_FLOAT_TO_FIXED(0.15f), SR_FLOAT_TO_FIXED(0.15f) },
         .diffuse = { SR_FLOAT_TO_FIXED(0.6f), SR_FLOAT_TO_FIXED(0.6f), SR_FLOAT_TO_FIXED(0.6f) },
-        .alpha = SR_FIXED_1,
     };
     static const sr_3d_material_t decal = {
         .ambient = { SR_FLOAT_TO_FIXED(0.25f), SR_FLOAT_TO_FIXED(0.1f), 0 },
         .diffuse = { SR_FIXED_1, SR_FLOAT_TO_FIXED(0.5f), SR_FLOAT_TO_FIXED(0.1f) },
-        .alpha = SR_FIXED_1,
     };
     scene->wall = wall;
     for (uint32_t column = 0; column < DEPTH_OFFSET_COLUMNS; ++column)

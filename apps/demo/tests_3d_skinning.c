@@ -124,7 +124,6 @@ static const sr_3d_mesh_t* skinning_mesh(void)
         .diffuse = { SR_FLOAT_TO_FIXED(0.5), SR_FLOAT_TO_FIXED(0.75), SR_FLOAT_TO_FIXED(0.9) },
         .specular = { SR_FLOAT_TO_FIXED(0.3), SR_FLOAT_TO_FIXED(0.3), SR_FLOAT_TO_FIXED(0.3) },
         .shininess = SR_FLOAT_TO_FIXED(20),
-        .alpha = SR_FIXED_1,
         .shading = SR_3D_SHADE_SMOOTH,
         .culling = SR_3D_CULL_BACK,
     };
@@ -302,6 +301,7 @@ void test_3d_skinning(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t c
     instance.mesh = mesh;
     instance.material = NULL;
     instance.fog = NULL;
+    instance.fade = 0;
     instance.pose.frame = 1;
     instance.pose.next_frame = 5;
     instance.pose.blend = (sina + SR_FIXED_1) / 2;

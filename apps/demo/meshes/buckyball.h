@@ -28,7 +28,6 @@ const sr_3d_mesh_t* buckyball_mesh(void)
         .diffuse = { SR_FLOAT_TO_FIXED(0.780392), SR_FLOAT_TO_FIXED(0.568627), SR_FLOAT_TO_FIXED(0.113725) },
         .specular = { SR_FLOAT_TO_FIXED(0.992157), SR_FLOAT_TO_FIXED(0.941176), SR_FLOAT_TO_FIXED(0.807843) },
         .shininess = SR_FLOAT_TO_FIXED(80),
-        .alpha = SR_FIXED_1,
         .diffuse_map = NULL,
         .compositing = 0,
         .texture_blend = SR_3D_TEXTURE_MODULATE,

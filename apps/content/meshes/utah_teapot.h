@@ -2906,7 +2906,6 @@ const sr_3d_mesh_t* utah_teapot_mesh(void)
         .diffuse = { SR_FLOAT_TO_FIXED(0.8113208), SR_FLOAT_TO_FIXED(0.1492524), SR_FLOAT_TO_FIXED(0.1492524) },
         .specular = { SR_FLOAT_TO_FIXED(0.8113208), SR_FLOAT_TO_FIXED(0.8113208), SR_FLOAT_TO_FIXED(0.8113208) },
         .shininess = SR_FLOAT_TO_FIXED(36.224),
-        .alpha = SR_FLOAT_TO_FIXED(1),
         .diffuse_map = NULL,
         .compositing = 0,
         .texture_blend = SR_3D_TEXTURE_MODULATE,

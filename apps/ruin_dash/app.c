@@ -133,7 +133,6 @@ static const uint8_t floor_shades[] = { 4, 2, 4, 2 };   // grass, verge, stone, 
 #define FLOOR_LIGHT F(0.938f)
 static const sr_3d_material_t floor_material = {
     .ambient = { FLOOR_LIGHT, FLOOR_LIGHT, FLOOR_LIGHT },
-    .alpha = SR_FIXED_1,
     .compositing = SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF,
     .shading = SR_3D_SHADE_FLAT,
 };
@@ -155,7 +154,6 @@ static sr_3d_mesh_t floor_mesh;
 static const uint8_t shadow_color[] = { 50, 70, 40, 255 };
 static const sr_3d_material_t shadow_material = {
     .ambient = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 },
-    .alpha = SR_FIXED_1,
     .compositing = SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF,
     .shading = SR_3D_SHADE_FLAT,
     .culling = SR_3D_CULL_NONE,

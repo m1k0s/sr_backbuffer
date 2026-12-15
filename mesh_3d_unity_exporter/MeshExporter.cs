@@ -1924,7 +1924,7 @@ namespace Editor
 				pack.Put(records[PackTypeMaterial] + (uint)(i * 64), Bytes(w =>
 				{
 					foreach (var v in new[] { m.Ambient, m.Diffuse, m.Specular }) { w.Write(FixedOfText(v.x)); w.Write(FixedOfText(v.y)); w.Write(FixedOfText(v.z)); }
-					w.Write(FixedOfText(m.Shininess)); w.Write(FixedOfText(m.Alpha));
+					w.Write(FixedOfText(m.Shininess)); w.Write(0); // Transparency: drawn opaque.
 					w.Write(0); w.Write(0);
 					w.Write(m.DiffuseMap != null ? (uint)TextureIndex(m.DiffuseMap) : PackNone);
 					// Compositing, blend, wrap, shading and culling as the header writes them, all 0.
@@ -1958,7 +1958,7 @@ namespace Editor
 			var size = (uint)pack.Size;
 			pack.Put(0, Bytes(w =>
 			{
-				w.Write(Encoding.ASCII.GetBytes("SRPK")); w.Write((ushort)2); w.Write((ushort)12);
+				w.Write(Encoding.ASCII.GetBytes("SRPK")); w.Write((ushort)3); w.Write((ushort)12);
 				w.Write(size); w.Write((uint)PackTypes); w.Write(sections); w.Write(0); w.Write(0); w.Write(0);
 			}));
 			return (pack.ToArray(), header.ToString());
@@ -2311,7 +2311,6 @@ namespace Editor
 				sb.Append($"        .diffuse = {{ SR_FLOAT_TO_FIXED({d.x}), SR_FLOAT_TO_FIXED({d.y}), SR_FLOAT_TO_FIXED({d.z}) }},\n");
 				sb.Append($"        .specular = {{ SR_FLOAT_TO_FIXED({s.x}), SR_FLOAT_TO_FIXED({s.y}), SR_FLOAT_TO_FIXED({s.z}) }},\n");
 				sb.Append($"        .shininess = SR_FLOAT_TO_FIXED({material.Shininess}),\n");
-				sb.Append($"        .alpha = SR_FLOAT_TO_FIXED({material.Alpha}),\n");
 				sb.Append($"        .diffuse_map = {textureName},\n");
 				// Depth test and write, colour write (SR_3D_DEPTH_TEST_OFF / SR_3D_DEPTH_WRITE_OFF / SR_3D_COLOR_WRITE_OFF to change it by hand)
 				sb.Append("        .compositing = 0,\n");

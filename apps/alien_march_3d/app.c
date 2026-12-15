@@ -67,7 +67,6 @@ static uint8_t palette_colors[PALETTE_COUNT][8];
 static const sr_3d_material_t material = {
     .ambient = { SR_FIXED_1 * 2 / 5, SR_FIXED_1 * 2 / 5, SR_FIXED_1 * 2 / 5 },
     .diffuse = { SR_FIXED_1 * 7 / 10, SR_FIXED_1 * 7 / 10, SR_FIXED_1 * 7 / 10 },
-    .alpha = SR_FIXED_1,
     .shading = SR_3D_SHADE_FLAT,
 };
 
@@ -76,7 +75,6 @@ static const sr_3d_material_t material = {
 static const sr_3d_material_t floor_material = {
     .ambient = { SR_FIXED_1 * 2 / 5, SR_FIXED_1 * 2 / 5, SR_FIXED_1 * 2 / 5 },
     .diffuse = { SR_FIXED_1 * 7 / 10, SR_FIXED_1 * 7 / 10, SR_FIXED_1 * 7 / 10 },
-    .alpha = SR_FIXED_1,
     .compositing = SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF,
     .shading = SR_3D_SHADE_FLAT,
 };
