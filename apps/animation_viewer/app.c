@@ -816,12 +816,9 @@ void app_event(const app_event_t* event)
     }
 }
 
-// The single headers' code: compiled once, in this file, after the app so that its own code
-// can't lean on what the implementations include.
-#define SR_BACKBUFFER_IMPLEMENTATION
-#include "sr_backbuffer.h"
-#define SR_3D_IMPLEMENTATION
-#include "sr_3d.h"
+// The other single headers' code: compiled once, in this file, after the app so that its own
+// code can't lean on what the implementations include. The library's is apps/shared's, which
+// sources.txt names: compiled once for every app, and cached across them.
 #define MINOGRAM_6X10_IMPLEMENTATION
 #include "minogram_6x10.h"
 #define NOTO_SANS_REGULAR_8PT_7B_IMPLEMENTATION

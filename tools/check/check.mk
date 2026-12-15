@@ -15,8 +15,11 @@
 # file holding them, rewritten only when they change. GNU Make 3.81 (macOS's) and later.
 
 HERE := $(REPO)/tools/check
+# The sources in apps/shared that app $(1)'s sources.txt names, as paths: none in a revision from
+# before apps/shared, whose apps have their own.
+SHARED_SOURCES = $(addprefix $(ROOT)/,$(shell grep -s '^apps/shared/' $(ROOT)/apps/$(1)/sources.txt))
 # The demo's scenes and what they need, without the app around them (app.c): check.c is the app.
-SOURCES := $(filter-out $(ROOT)/apps/demo/app.c,$(wildcard $(ROOT)/apps/demo/*.c)) \
+SOURCES := $(filter-out $(ROOT)/apps/demo/app.c,$(wildcard $(ROOT)/apps/demo/*.c)) $(call SHARED_SOURCES,demo) \
     $(ROOT)/lib/nuklear/nuklear_backbuffer.c \
     $(REPO)/external/Nuklear-4.13.4/demo/demo.c $(HERE)/platform_host.c $(REPO)/platforms/posix/platform_posix.c \
     $(REPO)/platforms/desktop/platform_files.c $(HERE)/check.c
@@ -44,8 +47,9 @@ $(BUILD)/$(1)/flags: FORCE
 endef
 $(foreach name,$(CONFIGURATIONS),$(eval $(call configuration,$(name))))
 
-# The examples: each one's sources (apps/<example>/*.c), linked with examples.c and the
-# platform files, which are compiled once for them all.
+# The examples: each one's sources (apps/<example>/*.c and those of apps/shared it names),
+# linked with examples.c and the platform files; those and apps/shared's are compiled once for
+# them all.
 EXAMPLE_PLATFORM := $(HERE)/examples.c $(REPO)/platforms/posix/platform_posix.c \
     $(REPO)/platforms/desktop/platform_desktop.c $(REPO)/platforms/desktop/platform_files.c
 EXAMPLE_COMMON := $(addprefix $(BUILD)/examples/common/,$(notdir $(EXAMPLE_PLATFORM:.c=.o)))
@@ -59,6 +63,9 @@ $(BUILD)/examples/common/%.o: $(REPO)/platforms/posix/%.c $(BUILD)/examples/flag
 	$(EXAMPLE_COMPILE) -o $@ $<
 $(BUILD)/examples/common/%.o: $(REPO)/platforms/desktop/%.c $(BUILD)/examples/flags
 	$(EXAMPLE_COMPILE) -o $@ $<
+$(BUILD)/examples/shared/%.o: $(ROOT)/apps/shared/%.c $(BUILD)/examples/flags
+	@mkdir -p $(@D)
+	$(EXAMPLE_COMPILE) -o $@ $<
 
 $(BUILD)/examples/flags: FORCE
 	@mkdir -p $(@D)/common
@@ -66,7 +73,8 @@ $(BUILD)/examples/flags: FORCE
 
 # The rules of example $(1).
 define example
-$(BUILD)/examples/$(1)/$(1): $(patsubst $(ROOT)/apps/$(1)/%.c,$(BUILD)/examples/$(1)/%.o,$(wildcard $(ROOT)/apps/$(1)/*.c)) $(EXAMPLE_COMMON)
+$(BUILD)/examples/$(1)/$(1): $(patsubst $(ROOT)/apps/$(1)/%.c,$(BUILD)/examples/$(1)/%.o,$(wildcard $(ROOT)/apps/$(1)/*.c)) \
+    $(patsubst $(ROOT)/apps/shared/%.c,$(BUILD)/examples/shared/%.o,$(call SHARED_SOURCES,$(1))) $(EXAMPLE_COMMON)
 	$$(CC) $$(FLAGS) -pthread -o $$@ $$^ -lm
 
 $(BUILD)/examples/$(1)/%.o: $(ROOT)/apps/$(1)/%.c $(BUILD)/examples/flags
@@ -77,7 +85,7 @@ $(BUILD)/examples/$(1)/%.o: $(ROOT)/apps/$(1)/%.c $(BUILD)/examples/flags
 endef
 $(foreach name,$(EXAMPLES),$(eval $(call example,$(name))))
 ifneq ($(EXAMPLES),)
--include $(wildcard $(BUILD)/examples/common/*.d)
+-include $(wildcard $(BUILD)/examples/common/*.d $(BUILD)/examples/shared/*.d)
 endif
 
 .PHONY: all FORCE
