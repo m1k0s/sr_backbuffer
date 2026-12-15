@@ -371,6 +371,11 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- `sr_fill_polygon` takes 32 bytes of stack rather than 2 KB when it only records the call, as on
+  a banded display, and `sr_fill_arc` and `sr_draw_arc_closed` 64 rather than 320 when they
+  record or draw an ordinary arc: their edge table and corners are reserved only when drawing
+  needs them. `apps/procedural_worlds`' loop task peaks 1.4 KB lower on an ESP32.
+
 - Builds without optimisation (-O0) compile `sr_3d.h` in a fraction of a second rather than half
   a minute: `SR_ALWAYS_INLINE_LARGE` is plain `inline` there, as on cl, so its scanline
   functions test their flags as they draw rather than each taking a whole copy.
