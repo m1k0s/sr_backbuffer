@@ -923,6 +923,16 @@ static sr_3d_submesh_t perf_quad_depth_submesh;
 static sr_3d_mesh_t perf_quad_depth_mesh;
 static sr_3d_material_t perf_quad_depth_material;
 
+// The quad's depth alone.
+static void perf_op_fill_depth(sr_backbuffer_t* backbuffer, uint16_t i)
+{
+    SR_UNUSED(i);
+    sr_3d_z_buffer_clear(perf_z_buffer);
+    sr_3d_triangle_list_clear(perf_grid_triangles);
+    sr_3d_prepare_mesh(perf_grid_triangles, backbuffer, perf_z_buffer, &perf_grid_camera, &perf_grid_light, &perf_quad_depth_mesh, NULL, &perf_quad_model);
+    sr_3d_draw_triangle_list(perf_grid_triangles, backbuffer, .run = &sr_run_serial);
+}
+
 static void perf_op_fill_tested(sr_backbuffer_t* backbuffer, uint16_t i)
 {
     SR_UNUSED(i);
@@ -934,9 +944,11 @@ static void perf_op_fill_tested(sr_backbuffer_t* backbuffer, uint16_t i)
 }
 
 // What perf_fill and perf_fill_textured blend the quad's material by: its transparency, and
-// SR_3D_BLEND_ADD or 0 (perf_fill_blended). 0 for opaque.
+// SR_3D_BLEND_ADD or 0 (perf_fill_blended). 0 for opaque. perf_fill_textured's map, or NULL for
+// the grid's (perf_fill_alpha).
 static sr_fixed_t perf_fill_transparency;
 static uint8_t perf_fill_blend;
+static const sr_backbuffer_t* perf_fill_map;
 
 // Times the quad's material as perf_op_fill does, or testing without writing (tested), with
 // its depth written first (perf_op_fill_tested), blended as perf_fill_transparency and
@@ -975,8 +987,9 @@ static void perf_fill_textured(sr_backbuffer_t* backbuffer, const char* name, bo
         .diffuse = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 },
         .specular = { shine, shine, shine },
         .shininess = SR_INT32_TO_FIXED(16),
-        .diffuse_map = perf_grid_texture,
+        .diffuse_map = perf_fill_map != NULL ? perf_fill_map : perf_grid_texture,
         .texture_blend = SR_3D_TEXTURE_MODULATE,
+        .texture_wrap = perf_quad_mesh.texcoords0_scale != 0 ? SR_3D_TEXTURE_REPEAT_U | SR_3D_TEXTURE_REPEAT_V : 0,
         .shading = SR_3D_SHADE_SMOOTH,
         .culling = SR_3D_CULL_BACK,
         .perspective = perspective,
@@ -985,6 +998,100 @@ static void perf_fill_textured(sr_backbuffer_t* backbuffer, const char* name, bo
     if (keyed) { perf_grid_texture->type = (sr_backbuffer_type_t)(perf_grid_texture->type | sr_backbuffer_type_keyed); }
     perf_run_fill(backbuffer, name, tested);
     perf_grid_texture->type = (sr_backbuffer_type_t)(perf_grid_texture->type & ~sr_backbuffer_type_keyed);
+}
+
+// The quad's depth alone (perf_quad_depth_material), with map as its diffuse map: NULL, keyed
+// or alpha, whose key or texels of alpha 0 are cut out of the depth.
+static void perf_fill_depth(sr_backbuffer_t* backbuffer, const char* name, const sr_backbuffer_t* map)
+{
+    const sr_3d_material_t plain = perf_quad_depth_material;
+    perf_quad_depth_material.diffuse_map = map;
+    perf_quad_depth_material.perspective = SR_3D_PERSPECTIVE_CORRECT;
+    perf_run(backbuffer, name, &perf_op_fill_depth, 1);
+    perf_quad_depth_material = plain;
+}
+
+// The textured fills with alpha pixmaps (sr_backbuffer_type_alpha), every texel's alpha from 1
+// to 254 so that every pixel blends: a 16x16 map as the grid's, alone and with a transparency,
+// then a 256x256 one beside an opaque map of that size, walked down its columns (each pixel a
+// row of texels on) and minified 3 times (repeated), the 32-bit texel's worst cases for the
+// cache. Then the quad's depth alone: plain, keyed, and cut out by the alpha map. The large maps
+// are allocated for these and freed after.
+#define PERF_ALPHA_SMALL 16
+#define PERF_ALPHA_LARGE 256
+static const uint16_t perf_quad_texcoords_columns[8] = { 0, 0, 65535, 0, 0, 65535, 65535, 65535 };
+static sr_alpha_texel_t perf_alpha_small_texels[PERF_ALPHA_SMALL * PERF_ALPHA_SMALL];
+
+// The colour and alpha perf_fill_alpha's maps have at a texel.
+static sr_alpha_texel_t perf_alpha_texel(uint32_t x, uint32_t y)
+{
+    return sr_alpha_texel((uint8_t)(x * 3u), (uint8_t)(y * 5u), (uint8_t)((x + y) * 2u), (uint8_t)(1u + (x * 7u + y * 13u) % 254u));
+}
+
+static void perf_fill_alpha(sr_backbuffer_t* backbuffer)
+{
+    const sr_backbuffer_type_t alpha_type = (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_alpha | sr_backbuffer_type_external);
+    for (uint32_t y = 0; y < PERF_ALPHA_SMALL; ++y)
+    {
+        for (uint32_t x = 0; x < PERF_ALPHA_SMALL; ++x) { perf_alpha_small_texels[y * PERF_ALPHA_SMALL + x] = perf_alpha_texel(x, y); }
+    }
+    sr_backbuffer_t small = { .buffer = (uint8_t*)perf_alpha_small_texels, .width = PERF_ALPHA_SMALL, .height = PERF_ALPHA_SMALL, .pitch = PERF_ALPHA_SMALL * sizeof(sr_alpha_texel_t), .type = alpha_type };
+    sr_scissor_reset(&small);
+
+    perf_fill_map = &small;
+    perf_fill_textured(backbuffer, "3d fill lit textured alpha", false, SR_3D_PERSPECTIVE_AFFINE, false, false);
+    perf_fill_textured(backbuffer, "3d fill lit textured perspective alpha", false, SR_3D_PERSPECTIVE_CORRECT, false, false);
+    perf_fill_textured(backbuffer, "3d fill lit textured perspective tested alpha", false, SR_3D_PERSPECTIVE_CORRECT, false, true);
+    perf_fill_textured(backbuffer, "3d fill lit textured specular perspective alpha", true, SR_3D_PERSPECTIVE_CORRECT, false, false);
+    perf_fill_transparency = SR_FIXED_1 / 2;
+    perf_fill_textured(backbuffer, "3d fill lit textured perspective alpha blended", false, SR_3D_PERSPECTIVE_CORRECT, false, false);
+    perf_fill_transparency = 0;
+    perf_fill_map = NULL;
+
+    perf_fill_depth(backbuffer, "3d fill depth", NULL);
+    perf_grid_texture->type = (sr_backbuffer_type_t)(perf_grid_texture->type | sr_backbuffer_type_keyed);
+    perf_fill_depth(backbuffer, "3d fill depth keyed", perf_grid_texture);
+    perf_grid_texture->type = (sr_backbuffer_type_t)(perf_grid_texture->type & ~sr_backbuffer_type_keyed);
+    perf_fill_depth(backbuffer, "3d fill depth alpha", &small);
+
+    // The large maps, down their columns, then minified.
+    sr_allocator_t allocator = backbuffer->display->allocator;
+    sr_alpha_texel_t* texels = (sr_alpha_texel_t*)allocator.allocate(allocator.data, sizeof(sr_alpha_texel_t) * PERF_ALPHA_LARGE * PERF_ALPHA_LARGE);
+    sr_backbuffer_t* opaque = sr_pixmap_create(PERF_ALPHA_LARGE, PERF_ALPHA_LARGE, NULL, allocator, allocator);
+    if (texels == NULL || opaque == NULL)
+    {
+        if (texels != NULL) { allocator.free(allocator.data, texels); }
+        sr_backbuffer_destroy(opaque);
+        platform_log("3d fill 256: no memory for its maps");
+        return;
+    }
+    for (uint32_t y = 0; y < PERF_ALPHA_LARGE; ++y)
+    {
+        sr_pixel_t* row = (sr_pixel_t*)sr_backbuffer_row(opaque, (int32_t)y);
+        for (uint32_t x = 0; x < PERF_ALPHA_LARGE; ++x)
+        {
+            const sr_alpha_texel_t texel = perf_alpha_texel(x, y);
+            texels[y * PERF_ALPHA_LARGE + x] = texel;
+            row[x] = sr_pack_pixel((uint8_t)(x * 3u), (uint8_t)(y * 5u), (uint8_t)((x + y) * 2u));
+        }
+    }
+    sr_backbuffer_t large = { .buffer = (uint8_t*)texels, .width = PERF_ALPHA_LARGE, .height = PERF_ALPHA_LARGE, .pitch = PERF_ALPHA_LARGE * sizeof(sr_alpha_texel_t), .type = alpha_type };
+    sr_scissor_reset(&large);
+    perf_quad_mesh.texcoords0 = perf_quad_texcoords_columns;
+    perf_fill_map = opaque;
+    perf_fill_textured(backbuffer, "3d fill lit textured perspective 256 columns", false, SR_3D_PERSPECTIVE_CORRECT, false, false);
+    perf_fill_map = &large;
+    perf_fill_textured(backbuffer, "3d fill lit textured perspective 256 columns alpha", false, SR_3D_PERSPECTIVE_CORRECT, false, false);
+    perf_quad_mesh.texcoords0 = perf_quad_texcoords;
+    perf_quad_mesh.texcoords0_scale = SR_INT32_TO_FIXED(3);
+    perf_fill_map = opaque;
+    perf_fill_textured(backbuffer, "3d fill lit textured perspective 256 minified", false, SR_3D_PERSPECTIVE_CORRECT, false, false);
+    perf_fill_map = &large;
+    perf_fill_textured(backbuffer, "3d fill lit textured perspective 256 minified alpha", false, SR_3D_PERSPECTIVE_CORRECT, false, false);
+    perf_quad_mesh.texcoords0_scale = 0;
+    perf_fill_map = NULL;
+    sr_backbuffer_destroy(opaque);
+    allocator.free(allocator.data, texels);
 }
 
 static void perf_fills(sr_backbuffer_t* backbuffer)
@@ -1040,6 +1147,7 @@ static void perf_fills(sr_backbuffer_t* backbuffer)
     perf_fill(backbuffer, "3d fill smooth added", 0);
     perf_fill_textured(backbuffer, "3d fill lit textured perspective added", false, SR_3D_PERSPECTIVE_CORRECT, false, false);
     perf_fill_blend = 0;
+    perf_fill_alpha(backbuffer);
 }
 
 // Sprites against the mesh they stand in for: a square of PERF_SPRITE_PIXELS a side, prepared

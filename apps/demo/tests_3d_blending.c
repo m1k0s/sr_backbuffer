@@ -24,6 +24,11 @@
  *   Utah Teapot, from the University of Utah: see tests_3d_teapot.c), and a flat cube added
  *   with depth testing and writing off. In the fog, a see-through cube and an
  *   added one.
+ * - Meshes textured with alpha pixmaps, higher up: a cube of the bush, seen through to its back
+ *   faces; a cube of the glow as it is, added; the bush flat and without perspective correction,
+ *   with a highlight and a little see-through; the glow with a highlight, fading in and out with
+ *   the frame. Then the bush drawn as depth alone, faded by half (which changes nothing there),
+ *   around a cube that shows only through the bush's texels of alpha 0.
  *
  * The meshes and sprites go to the backbuffer in four calls; the halves prepare the same into a
  * triangle list of band_count bands, which draws the same pixels. Laid out from the backbuffer's
@@ -38,7 +43,7 @@
 #define BLENDING_BUSH_H 28
 #define BLENDING_SPARK 12
 #define BLENDING_EYE_DISTANCE SR_INT32_TO_FIXED(9)
-#define BLENDING_MESHES 8
+#define BLENDING_MESHES 14
 
 static sr_alpha_texel_t blending_glow_texels[BLENDING_GLOW][BLENDING_GLOW];
 static sr_alpha_texel_t blending_bush_texels[BLENDING_BUSH_H][BLENDING_BUSH_W];
@@ -202,7 +207,8 @@ static void blending_scene(blending_scene_t* scene, sr_backbuffer_t* backbuffer,
         blended_materials[3].shading = SR_3D_SHADE_FLAT;
         blended_materials[3].perspective = SR_3D_PERSPECTIVE_AFFINE;
         blended_materials[3].transparency = SR_FLOAT_TO_FIXED(0.6f);
-        // The teapot keeps its own: blended_meshes[4] is unused.
+        // The teapot keeps its own: blended_meshes[4] is unused. The last, the cube inside the bush's
+    // depth, keeps the cube's.
         // Untextured and flat, a blue light added over everything.
         blended_materials[5].diffuse_map = NULL;
         blended_materials[5].shading = SR_3D_SHADE_FLAT;
@@ -216,6 +222,27 @@ static void blending_scene(blending_scene_t* scene, sr_backbuffer_t* backbuffer,
         blended_materials[7].diffuse_map = NULL;
         blended_materials[7].diffuse = (sr_3d_color_t){ SR_FLOAT_TO_FIXED(0.9f), SR_FLOAT_TO_FIXED(0.8f), SR_FLOAT_TO_FIXED(0.3f) };
         blended_materials[7].compositing = SR_3D_DEPTH_WRITE_OFF | SR_3D_BLEND_ADD;
+        // Alpha pixmaps. The bush, seen through to its back faces where its alpha is 0 or soft.
+        blended_materials[8].diffuse_map = &blending_bush;
+        blended_materials[8].culling = SR_3D_CULL_NONE;
+        // The glow as it is, added over everything behind it.
+        blended_materials[9].diffuse_map = &blending_glow;
+        blended_materials[9].texture_blend = SR_3D_TEXTURE_REPLACE;
+        blended_materials[9].compositing = SR_3D_DEPTH_WRITE_OFF | SR_3D_BLEND_ADD;
+        // The bush flat and affine, with a highlight, a little see-through.
+        blended_materials[10].diffuse_map = &blending_bush;
+        blended_materials[10].shading = SR_3D_SHADE_FLAT;
+        blended_materials[10].perspective = SR_3D_PERSPECTIVE_AFFINE;
+        blended_materials[10].specular = (sr_3d_color_t){ SR_FLOAT_TO_FIXED(0.9f), SR_FLOAT_TO_FIXED(0.9f), SR_FLOAT_TO_FIXED(0.9f) };
+        blended_materials[10].transparency = SR_FLOAT_TO_FIXED(0.3f);
+        // The glow with a highlight, faded by the instance.
+        blended_materials[11].diffuse_map = &blending_glow;
+        blended_materials[11].specular = (sr_3d_color_t){ SR_FLOAT_TO_FIXED(0.9f), SR_FLOAT_TO_FIXED(0.9f), SR_FLOAT_TO_FIXED(0.9f) };
+        blended_materials[11].culling = SR_3D_CULL_NONE;
+        // The bush's depth alone, with its texels of alpha 0 left open; then the cube inside it,
+        // which shows only through them.
+        blended_materials[12].diffuse_map = &blending_bush;
+        blended_materials[12].compositing = SR_3D_COLOR_WRITE_OFF;
     }
 
     // The backbuffer's height in pixels per unit at a unit's distance.
@@ -299,8 +326,9 @@ static void blending_scene(blending_scene_t* scene, sr_backbuffer_t* backbuffer,
     };
     memcpy(scene->far, far, sizeof(far));
 
-    // The blended meshes, inside the ring (in fog beyond it, the last two), each turning, the
-    // teapot's fade going up and back down with the frame, reaching invisible.
+    // The blended meshes, inside the ring (in fog beyond it, the seventh and eighth), each
+    // turning, the teapot's and the alpha-mapped glow's fades going up and back down with the
+    // frame, the teapot's reaching invisible.
     static const sr_fixed_t places[BLENDING_MESHES][4] = {
         { SR_FLOAT_TO_FIXED(-1.8f), SR_FLOAT_TO_FIXED(0.7f), SR_FLOAT_TO_FIXED(1.0f), SR_FLOAT_TO_FIXED(0.7f) },
         { SR_FLOAT_TO_FIXED(1.8f), SR_FLOAT_TO_FIXED(0.7f), SR_FLOAT_TO_FIXED(1.0f), SR_FLOAT_TO_FIXED(0.7f) },
@@ -310,6 +338,12 @@ static void blending_scene(blending_scene_t* scene, sr_backbuffer_t* backbuffer,
         { 0, SR_FLOAT_TO_FIXED(2.3f), SR_FLOAT_TO_FIXED(0.6f), SR_FLOAT_TO_FIXED(0.35f) },
         { SR_INT32_TO_FIXED(-7), SR_INT32_TO_FIXED(1), SR_INT32_TO_FIXED(-8), SR_INT32_TO_FIXED(1) },
         { SR_INT32_TO_FIXED(8), SR_INT32_TO_FIXED(2), SR_INT32_TO_FIXED(-7), SR_INT32_TO_FIXED(1) },
+        { SR_FLOAT_TO_FIXED(-0.9f), SR_FLOAT_TO_FIXED(2.0f), SR_FLOAT_TO_FIXED(-1.6f), SR_FLOAT_TO_FIXED(0.6f) },
+        { SR_FLOAT_TO_FIXED(0.9f), SR_FLOAT_TO_FIXED(2.0f), SR_FLOAT_TO_FIXED(-1.6f), SR_FLOAT_TO_FIXED(0.5f) },
+        { SR_FLOAT_TO_FIXED(-2.4f), SR_FLOAT_TO_FIXED(1.6f), 0, SR_FLOAT_TO_FIXED(0.5f) },
+        { SR_FLOAT_TO_FIXED(2.4f), SR_FLOAT_TO_FIXED(1.6f), 0, SR_FLOAT_TO_FIXED(0.5f) },
+        { 0, SR_FLOAT_TO_FIXED(1.3f), SR_FLOAT_TO_FIXED(2.0f), SR_FLOAT_TO_FIXED(0.6f) },
+        { 0, SR_FLOAT_TO_FIXED(1.3f), SR_FLOAT_TO_FIXED(2.0f), SR_FLOAT_TO_FIXED(0.35f) },
     };
     const sr_3d_mesh_t* teapot = utah_teapot_mesh();
     memset(scene->blended, 0, sizeof(scene->blended));
@@ -317,7 +351,7 @@ static void blending_scene(blending_scene_t* scene, sr_backbuffer_t* backbuffer,
     {
         sr_3d_mesh_instance_t* instance = &scene->blended[i];
         instance->mesh = i == 4 ? teapot : &blended_meshes[i];
-        instance->fog = i >= 6 ? &blending_fog : NULL;
+        instance->fog = i == 6 || i == 7 ? &blending_fog : NULL;
         const sr_fixed_t size = SR_FIXED_DIV(places[i][3], instance->mesh->positions_extents[1]);
         sr_3d_transform_identity(&instance->model);
         sr_3d_transform_translate(&instance->model, places[i][0], places[i][1], places[i][2]);
@@ -327,6 +361,8 @@ static void blending_scene(blending_scene_t* scene, sr_backbuffer_t* backbuffer,
     }
     scene->blended[2].fade = SR_FIXED_1 / 2;
     scene->blended[4].fade = SR_FIXED_DIV(SR_INT32_TO_FIXED(pulse), SR_INT32_TO_FIXED(255));
+    scene->blended[11].fade = SR_FIXED_DIV(SR_INT32_TO_FIXED(pulse), SR_INT32_TO_FIXED(400));
+    scene->blended[12].fade = SR_FIXED_1 / 2;
 }
 
 static void blending_z_buffer_for(sr_backbuffer_t* backbuffer)
