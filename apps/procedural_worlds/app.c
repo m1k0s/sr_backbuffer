@@ -555,8 +555,9 @@ static void fill(uint32_t check, sr_pixel_t color, const sr_fixed_t* a, const sr
     }
     const uint16_t checked = (uint16_t)((check & SCREEN_ALL) >> SCREEN_SHIFT);
 #ifndef NDEBUG
-    // SCREEN_INSIDE_PIXELS keeps a checked side's points on the screen however they round.
-    for (uint16_t i = 0; i < count; i += 2)
+    // SCREEN_INSIDE_PIXELS keeps a checked side's points on the screen however they round. Each
+    // point is an x and a y.
+    for (uint32_t i = 0; i < count; i += 2)
     {
         assert((checked & SR_CLIP_CHECKED_LEFT) == 0 || points[i] >= 0);
         assert((checked & SR_CLIP_CHECKED_RIGHT) == 0 || points[i] < target->width);
