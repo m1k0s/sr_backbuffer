@@ -8610,7 +8610,9 @@ static SR_NOINLINE bool sr_3d_blend_submesh(const sr_3d_material_t* copy, sr_3d_
 {
     blending->blended = false;
     blending->fogged = false;
-    if (!sr_3d_blends(copy, geometry->fade)) { return true; }
+    // A copy that draws a keyed map's depth alone (sr_3d_keyed_depth) writes no colour, though
+    // it is marked as if it did: nothing blends there.
+    if (!sr_3d_blends(copy, geometry->fade) || (copy->compositing & SR_3D_KEYED_DEPTH) != 0) { return true; }
     const uint32_t keep = sr_3d_blend_keep(copy->transparency, geometry->fade);
     if (keep == 0) { return false; }
     const bool add = (copy->compositing & SR_3D_BLEND_ADD) != 0;
