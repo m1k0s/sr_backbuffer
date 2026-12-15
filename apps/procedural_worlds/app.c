@@ -970,8 +970,8 @@ static bool terrain_divides(int32_t level, int32_t rr, uint32_t xm, uint32_t ym)
     const int32_t dy = (int32_t)(ym - camera_units[1]);
     const int32_t ax = dx < 0 ? -dx : dx;
     const int32_t ay = dy < 0 ? -dy : dy;
-    const int32_t across = (ax > ay ? ax : ay) - rr;
-    const int32_t distance = across > detail_height ? across : detail_height;
+    const int32_t ground = (ax > ay ? ax : ay) - rr;
+    const int32_t distance = ground > detail_height ? ground : detail_height;
     return (int64_t)distance * DETAIL_PIXELS < (int64_t)rr * detail_focal;
 }
 
