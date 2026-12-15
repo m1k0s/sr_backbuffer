@@ -1,0 +1,18 @@
+# The Windows VM's second runner configuration, C:\act_runner2\config.yaml there, run by
+# C:\act_runner\act_runner.exe from the scheduled task act_runner2. As runner-windows.yaml, but
+# every folder its own: its credentials, its cache (a database only one runner can open) and its
+# jobs' work folders, actions' clones among them.
+log:
+  level: info
+runner:
+  file: C:\act_runner2\.runner
+  capacity: 1
+  timeout: 3h
+  labels:
+    - "windows-latest:host"
+cache:
+  enabled: true
+  dir: C:\act_runner2\cache
+host:
+  # Short paths: MSVC's tools and Windows' MAX_PATH meet long ones.
+  workdir_parent: C:\actions2
