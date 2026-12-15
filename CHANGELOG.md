@@ -18,8 +18,9 @@ to the pixels drawn is listed under Changed.
   level apart and stitched without cracks, and painting back to front needs no depth buffer. A
   division wholly inside a side of the screen passes its `SR_CLIP_CHECKED_*` bit down to
   `sr_fill_polygon`. Fog thickens with depth to the sky's colour at the far plane, so the world
-  fades out rather than ending, and the label shows the frames a second and the polygons filled
-  a frame. The arrow keys, a drag or a board's buttons fly it; left alone, it flies itself.
+  fades out rather than ending, and the top right shows the frames a second and the polygons
+  filled a frame. The arrow keys, a drag or a board's buttons fly it; left alone, it flies
+  itself.
 
 - `tools/assets/m3g_to_header.py` converts M3G (JSR 184) files to mesh headers, a header a file,
   which `tools/assets/make_pack.py` packs. The scene is flattened: each mesh it renders is baked

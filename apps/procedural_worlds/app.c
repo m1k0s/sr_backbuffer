@@ -32,8 +32,7 @@
 // - Fog thickens with depth to the sky's colour at the far plane: each polygon by its mean
 //   depth, the sea or the plain beyond row by row (fog, horizon), so the world fades into the
 //   sky rather than ending.
-// - The label at the top left shows the world, the frames a second and the polygons filled a
-//   frame.
+// - The top right shows the frames a second and the polygons filled a frame.
 //
 // What changed in the port: the arithmetic is sr_fixed_t; random numbers are uniform in 0 to 1
 // (the original's random() / 0xffffffff gave 0 to 1/2, which biased the landscape downwards and
@@ -52,7 +51,7 @@
 // - Left alone for a few seconds, the camera flies itself, wandering on for ever.
 
 #include "sr_backbuffer.h"
-#include "noto_sans_regular_8pt_7b.h"
+#include "minogram_6x10.h"
 #include "app.h"
 #include "platform.h"
 #include <stdio.h>
@@ -229,15 +228,14 @@ static int32_t drag_dx, drag_dy;
 static uint32_t idle_ms;
 static uint32_t last_ms;
 
-// The label at the top left, remade when the world changes, and the statistics under it, remade
-// every STATS_MS.
+// The statistics at the top right, remade every STATS_MS: their text, its width in pixels, the
+// column their right edge is up to and the row of their baseline.
 #define STATS_MS 1000
-static char label[32];
-static uint32_t label_length;
 static char stats[48];
 static uint32_t stats_length;
-static int32_t label_x;
-static int32_t label_y;
+static int32_t stats_width;
+static int32_t stats_right;
+static int32_t stats_y;
 
 // ---- Random numbers, from a division's position ----
 
@@ -1352,18 +1350,6 @@ static void reset_camera(void)
     zoom = SR_FIXED_1;
 }
 
-// The length of what snprintf wrote into a buffer of size bytes, given what it returned.
-static uint32_t written(int length, uint32_t size)
-{
-    return length < 0 ? 0 : (uint32_t)length < size ? (uint32_t)length : size - 1;
-}
-
-static void make_label(void)
-{
-    const int length = snprintf(label, sizeof(label), "%s %u", world_type == WORLD_TERRAIN ? "Terrain" : "Blocks", (unsigned)world_number);
-    label_length = written(length, sizeof(label));
-}
-
 // Counts a frame of ms milliseconds, and every STATS_MS remakes the statistics from the frames
 // since: the frames a second, to a tenth, and the polygons filled a frame.
 static void count_frame(uint32_t ms)
@@ -1377,13 +1363,16 @@ static void count_frame(uint32_t ms)
     }
     const uint32_t tenths = period_frames * 10000u / period_ms;
     const int length = snprintf(stats, sizeof(stats), "%u.%u fps, %u polygons", (unsigned)(tenths / 10), (unsigned)(tenths % 10), (unsigned)(period_polygons / period_frames));
-    stats_length = written(length, sizeof(stats));
+    stats_length = length < 0 ? 0 : (uint32_t)length < sizeof(stats) ? (uint32_t)length : (uint32_t)sizeof(stats) - 1;
+    int16_t w, h;
+    sr_font_text_size(font, stats_length, stats, &w, &h);
+    stats_width = w;
     period_frames = 0;
     period_polygons = 0;
     period_ms = 0;
 }
 
-// The screen's centre, the focal length and the label's place, for the backbuffer's size.
+// The screen's centre, the focal length and the statistics' place, for the backbuffer's size.
 static void resize(const sr_backbuffer_t* backbuffer)
 {
     half_width = SR_INT32_TO_FIXED(backbuffer->width) / 2;
@@ -1398,8 +1387,8 @@ static void resize(const sr_backbuffer_t* backbuffer)
 
     platform_screen_t screen;
     platform_screen(&screen);
-    label_x = screen.inset_left + font->y_advance / 2;
-    label_y = screen.inset_top + font->y_advance / 2 + font->baseline;
+    stats_right = backbuffer->width - screen.inset_right - font->y_advance / 2;
+    stats_y = screen.inset_top + font->y_advance / 2 + font->baseline;
 }
 
 void app_configure(app_config_t* config)
@@ -1413,7 +1402,7 @@ void app_configure(app_config_t* config)
 void app_init(sr_display_t* app_display)
 {
     display = app_display;
-    font = noto_sans_regular_8pt_7b();
+    font = minogram_6x10();
 
     // The original's light, from across and behind the start, level; and its palette's brown
     // ground, blue-green sea and cyan sky.
@@ -1442,7 +1431,6 @@ void app_init(sr_display_t* app_display)
     }
 
     reset_camera();
-    make_label();
     resize(display->backbuffer);
     last_ms = platform_millis();
 }
@@ -1531,8 +1519,7 @@ void app_frame(void)
     {
         blocks_world();
     }
-    sr_draw_text(target, SR_CLIP_CHECKED_NONE, label_length, label, (int16_t)label_x, (int16_t)label_y, 0, 0, font, SR_PIXEL_WHITE);
-    sr_draw_text(target, SR_CLIP_CHECKED_NONE, stats_length, stats, (int16_t)label_x, (int16_t)(label_y + font->y_advance), 0, 0, font, SR_PIXEL_WHITE);
+    sr_draw_text(target, SR_CLIP_CHECKED_NONE, stats_length, stats, (int16_t)(stats_right - stats_width), (int16_t)stats_y, 0, 0, font, SR_PIXEL_WHITE);
 
     // Send it to the screen: it can still be being sent when this returns.
     sr_display_present(display);
@@ -1565,13 +1552,11 @@ void app_event(const app_event_t* event)
             world_type = (world_type_t)((world_type + 1) % WORLD_TYPE_COUNT);
             reset_camera();
             resize(display->backbuffer);
-            make_label();
             idle_ms = 0;
         }
         else if (event->key.key == APP_KEY_ENTER || event->key.key == APP_KEY_BUTTON_1 + 1)
         {
             ++world_number;
-            make_label();
             idle_ms = 0;
         }
         break;
@@ -1651,5 +1636,5 @@ void app_event(const app_event_t* event)
 // can't lean on what the implementations include.
 #define SR_BACKBUFFER_IMPLEMENTATION
 #include "sr_backbuffer.h"
-#define NOTO_SANS_REGULAR_8PT_7B_IMPLEMENTATION
-#include "noto_sans_regular_8pt_7b.h"
+#define MINOGRAM_6X10_IMPLEMENTATION
+#include "minogram_6x10.h"
