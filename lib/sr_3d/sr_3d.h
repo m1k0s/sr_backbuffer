@@ -470,7 +470,8 @@ struct sr_3d_z_buffer_t
  *  cut out however the texel would be lit or blended, specular highlight included. Leaves,
  *  fences and railings are drawn so. The key is tested on the texel as stored, before any
  *  lighting; an opaque map costs nothing for it. Drawing depth alone (SR_3D_COLOR_WRITE_OFF)
- *  reads no texture, so there the key is written as depth like any other texel. A banded
+ *  cuts the key out of the depth too, so that a depth pass leaves its holes open: a keyed map
+ *  then costs a texture coordinate per vertex and a texel per pixel. A banded
  *  display sees a change to the map's key or to its keyed type only with its version: add 1
  *  to sr_backbuffer_t::version after changing either.
  *
@@ -2399,10 +2400,11 @@ static SR_ALWAYS_INLINE void sr_3d_pack_flat(sr_pixel_t* pixels, const sr_fixed_
 // it is inlined. A flat triangle's colour is the same at every pixel (its vertices all have
 // it, not divided by z, so its gradients are 0): it is read once per span and not stepped.
 // With shade false (SR_3D_COLOR_WRITE_OFF, and SR_3D_PROFILE's depth stage) only the depth is
-// tested and/or written, and only a[0] is read: the pixels that pass are counted. With
-// SR_DITHERING, pixel i of the span takes the dither offset dither[i & 3] (see
-// sr_dither_offsets); dither is unused without. A dithered flat untextured span takes pixel i
-// from flat_pixels[i & 3], packed already, unless it is NULL (see sr_3d_flat_triangle_t).
+// tested and/or written, and only a[0] is read, or with keyed 1/z, u, v to cut out the key:
+// the pixels that pass are counted. With SR_DITHERING, pixel i of the span takes the dither
+// offset dither[i & 3] (see sr_dither_offsets); dither is unused without. A dithered flat
+// untextured span takes pixel i from flat_pixels[i & 3], packed already, unless it is NULL (see
+// sr_3d_flat_triangle_t).
 // A textured span's lit colour is held within plus or minus SR_3D_LIT_MAX (_SPECULAR) (see
 // SR_3D_HOLD_COLOR) in the loops that clamp it, unless run says the attributes are a
 // perspective run's, whose ends are held already (sr_3d_hold_corrected). The texture
@@ -2487,9 +2489,42 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels_affine(sr_pixel_t* c
     {
         sr_fixed_t one_over_z = SR_3D_START(0);
         uint32_t passed = 0;
-        for (int32_t i = 0; i < count; ++i, ++z_buffer, one_over_z = (sr_fixed_t)((uint32_t)one_over_z + (uint32_t)a_step[0]))
+        if (SR_NEVER_TAKEN(keyed))
         {
-            if (sr_3d_depth_pass(z_buffer, one_over_z, test, write)) { ++passed; }
+            // 1/z, u, v, as SR_3D_TEXTURE_REPLACE's: a texel that is the key leaves the depth as
+            // it was, as it does drawing colour.
+            assert(textured && replace && n >= 3);
+            assert(material->diffuse_map != NULL);
+            const sr_3d_texture_t map = sr_3d_texture_of(material);
+            SR_UNUSED(n);
+            uint32_t x = (uint32_t)SR_3D_START(1);
+            uint32_t y = (uint32_t)SR_3D_START(2);
+            const uint32_t one_over_z_step = (uint32_t)a_step[0];
+            const uint32_t x_step = (uint32_t)a_step[1];
+            const uint32_t y_step = (uint32_t)a_step[2];
+            if (map.wrap_x != 0) { x &= map.wrap_x; }
+            if (map.wrap_y != 0) { y &= map.wrap_y; }
+            #define SR_3D_DEPTH_TEXEL(sample) \
+                if (!SR_UNLIKELY((sample) == map.key) && sr_3d_depth_pass(z_buffer, one_over_z, test, write)) { ++passed; } \
+                one_over_z = (sr_fixed_t)((uint32_t)one_over_z + one_over_z_step); \
+                x += x_step; \
+                y += y_step
+            if (SR_3D_TEXELS_WITHIN())
+            {
+                for (int32_t i = 0; i < count; ++i, ++z_buffer) { SR_3D_DEPTH_TEXEL(sr_3d_texel_at(&map, x, y)); }
+            }
+            else
+            {
+                for (int32_t i = 0; i < count; ++i, ++z_buffer) { SR_3D_DEPTH_TEXEL(sr_3d_sample_texels(&map, (sr_fixed_t)x, (sr_fixed_t)y)); }
+            }
+            #undef SR_3D_DEPTH_TEXEL
+        }
+        else
+        {
+            for (int32_t i = 0; i < count; ++i, ++z_buffer, one_over_z = (sr_fixed_t)((uint32_t)one_over_z + (uint32_t)a_step[0]))
+            {
+                if (sr_3d_depth_pass(z_buffer, one_over_z, test, write)) { ++passed; }
+            }
         }
 #if SR_3D_PROFILE
         sr_3d_profile_written += passed;
@@ -2861,14 +2896,15 @@ static SR_ALWAYS_INLINE void sr_3d_hold_corrected(sr_fixed_t* corrected, bool li
 // pixel after it, but the last at its own last pixel: the pixel after the span can be past the
 // triangle's far edge, beyond the horizon where 1/z is 0 or less, and correcting there
 // (saturating z) took the whole run's texture coordinate far off. 1/z steps as it
-// does across the span, so depth is exact. A flat untextured triangle has nothing to correct.
+// does across the span, so depth is exact. A flat untextured triangle has nothing to correct,
+// nor has depth alone (shade false) unless it cuts out a keyed map's key.
 // With SR_DITHERING, dither_row is the scanline's row of sr_dither_offsets, and x the first
 // pixel's column; flat_row is NULL, or for a flat untextured span its row of
 // sr_3d_flat_triangle_t::pixels.
 static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels(sr_pixel_t* color_buffer, sr_3d_depth_t* z_buffer, int32_t x, int32_t count, int32_t skip, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, const sr_fixed_t* dither_row, const sr_pixel_t* flat_row, const sr_3d_material_t* material, const int32_t* specular_color, bool textured, bool replace, bool flat, bool specular, bool perspective, bool test, bool write, bool shade, bool keyed)
 {
     #define SR_3D_DITHER_FROM(column) (SR_DITHERING ? dither_row + ((column) & 3) : NULL)
-    if (!perspective || !shade || (flat && !textured))
+    if (!perspective || (!shade && !keyed) || (flat && !textured))
     {
         sr_3d_interpolate_pixels_affine(color_buffer, z_buffer, count, skip, n, a, a_step, SR_3D_DITHER_FROM(x), flat_row != NULL ? flat_row + (x & 3) : NULL, material, specular_color, textured, replace, flat, specular, test, write, shade, false, keyed);
         return;
@@ -2920,7 +2956,7 @@ static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_pixels(sr_pixel_t* color_bu
             // where texels are wide.
             run_step[i] = reach == SR_3D_PERSPECTIVE_STEP ? (difference + SR_3D_PERSPECTIVE_STEP / 2) >> SR_CTZ32(SR_3D_PERSPECTIVE_STEP) : reach > 0 ? difference / reach : 0;
         }
-        sr_3d_interpolate_pixels_affine(color_buffer + done, z_buffer + done, length, 0, n, run, run_step, SR_3D_DITHER_FROM(x + done), NULL, material, specular_color, textured, replace, flat, specular, test, write, true, true, keyed);
+        sr_3d_interpolate_pixels_affine(shade ? color_buffer + done : NULL, z_buffer + done, length, 0, n, run, run_step, SR_3D_DITHER_FROM(x + done), NULL, material, specular_color, textured, replace, flat, specular, test, write, shade, true, keyed);
         for (uint32_t i = 0; i < values; ++i)
         {
             start[i] = end[i];
@@ -3159,24 +3195,26 @@ static void sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_no_depth(SR_3D_S
 #endif
 // The keyed diffuse maps' (sr_backbuffer_type_keyed) textured scanline functions, as the ones
 // above with keyed: name, then name_no_test, _no_write (and its _restoring wrapper) and
-// _no_depth.
-#define SR_3D_KEYED_SCANLINES(name, replace, flat, specular, perspective) \
-    static void name(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, replace, flat, specular, perspective, true, true, true, false, true); } \
-    static void name##_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, replace, flat, specular, perspective, false, true, true, false, true); } \
-    static SR_NOIPA void name##_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, replace, flat, specular, perspective, true, false, true, false, true); } \
+// _no_depth. Those of depth alone (shade false) take 1/z, u, v, as _zuv's.
+#define SR_3D_KEYED_SCANLINES(name, replace, flat, specular, perspective, shade) \
+    static void name(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, replace, flat, specular, perspective, true, true, shade, false, true); } \
+    static void name##_no_test(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, replace, flat, specular, perspective, false, true, shade, false, true); } \
+    static SR_NOIPA void name##_no_write(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, replace, flat, specular, perspective, true, false, shade, false, true); } \
     static void name##_no_write_restoring(SR_3D_SCANLINE_PARAMETERS) { sr_3d_z_buffer_restore_span(((const sr_3d_interpolation_context_t*)data.ptr)->z_buffer, y, x, x + width); name##_no_write(backbuffer, x, y, width, n, a, a_step, data); } \
-    static void name##_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, replace, flat, specular, perspective, false, false, true, false, true); }
-SR_3D_KEYED_SCANLINES(sr_3d_interpolate_scanline_zrgbuv_keyed, false, false, false, false)
-SR_3D_KEYED_SCANLINES(sr_3d_interpolate_scanline_zuv_keyed, true, false, false, false)
-SR_3D_KEYED_SCANLINES(sr_3d_interpolate_scanline_zrgbuv_flat_keyed, false, true, false, false)
-SR_3D_KEYED_SCANLINES(sr_3d_interpolate_scanline_zrgbsuv_keyed, false, false, true, false)
-SR_3D_KEYED_SCANLINES(sr_3d_interpolate_scanline_zrgbsuv_flat_keyed, false, true, true, false)
+    static void name##_no_depth(SR_3D_SCANLINE_PARAMETERS) { sr_3d_interpolate_scanline_material(SR_3D_SCANLINE_ARGUMENTS, true, replace, flat, specular, perspective, false, false, shade, false, true); }
+SR_3D_KEYED_SCANLINES(sr_3d_interpolate_scanline_zrgbuv_keyed, false, false, false, false, true)
+SR_3D_KEYED_SCANLINES(sr_3d_interpolate_scanline_zuv_keyed, true, false, false, false, true)
+SR_3D_KEYED_SCANLINES(sr_3d_interpolate_scanline_zrgbuv_flat_keyed, false, true, false, false, true)
+SR_3D_KEYED_SCANLINES(sr_3d_interpolate_scanline_zrgbsuv_keyed, false, false, true, false, true)
+SR_3D_KEYED_SCANLINES(sr_3d_interpolate_scanline_zrgbsuv_flat_keyed, false, true, true, false, true)
+SR_3D_KEYED_SCANLINES(sr_3d_interpolate_scanline_z_keyed, true, false, false, false, false)
 #if SR_3D_PERSPECTIVE_CORRECTION
-SR_3D_KEYED_SCANLINES(sr_3d_interpolate_scanline_zrgbuv_perspective_keyed, false, false, false, true)
-SR_3D_KEYED_SCANLINES(sr_3d_interpolate_scanline_zuv_perspective_keyed, true, false, false, true)
-SR_3D_KEYED_SCANLINES(sr_3d_interpolate_scanline_zrgbuv_flat_perspective_keyed, false, true, false, true)
-SR_3D_KEYED_SCANLINES(sr_3d_interpolate_scanline_zrgbsuv_perspective_keyed, false, false, true, true)
-SR_3D_KEYED_SCANLINES(sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_keyed, false, true, true, true)
+SR_3D_KEYED_SCANLINES(sr_3d_interpolate_scanline_zrgbuv_perspective_keyed, false, false, false, true, true)
+SR_3D_KEYED_SCANLINES(sr_3d_interpolate_scanline_zuv_perspective_keyed, true, false, false, true, true)
+SR_3D_KEYED_SCANLINES(sr_3d_interpolate_scanline_zrgbuv_flat_perspective_keyed, false, true, false, true, true)
+SR_3D_KEYED_SCANLINES(sr_3d_interpolate_scanline_zrgbsuv_perspective_keyed, false, false, true, true, true)
+SR_3D_KEYED_SCANLINES(sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_keyed, false, true, true, true, true)
+SR_3D_KEYED_SCANLINES(sr_3d_interpolate_scanline_z_perspective_keyed, true, false, false, true, false)
 #endif
 #undef SR_3D_KEYED_SCANLINES
 
@@ -3222,7 +3260,7 @@ static const sr_interpolate_scanline_t sr_3d_interpolate_scanlines[1 + SR_3D_PER
 };
 
 // The keyed scanline functions, as sr_3d_interpolate_scanlines: NULL for the kinds without a
-// texture.
+// texture. Depth alone (SR_3D_SCANLINE_Z) takes 1/z, u, v.
 #define SR_3D_KEYED_ROW(name) { &name, &name##_no_test, &name##_no_write_restoring, &name##_no_depth }
 static const sr_interpolate_scanline_t sr_3d_interpolate_scanlines_keyed[1 + SR_3D_PERSPECTIVE_CORRECTION][SR_3D_SCANLINE_KINDS][4] = {
     {
@@ -3233,7 +3271,7 @@ static const sr_interpolate_scanline_t sr_3d_interpolate_scanlines_keyed[1 + SR_
         SR_3D_KEYED_ROW(sr_3d_interpolate_scanline_zrgbuv_flat_keyed),
         SR_3D_KEYED_ROW(sr_3d_interpolate_scanline_zrgbsuv_keyed),
         SR_3D_KEYED_ROW(sr_3d_interpolate_scanline_zrgbsuv_flat_keyed),
-        { NULL, NULL, NULL, NULL },
+        SR_3D_KEYED_ROW(sr_3d_interpolate_scanline_z_keyed),
     },
 #if SR_3D_PERSPECTIVE_CORRECTION
     {
@@ -3244,16 +3282,23 @@ static const sr_interpolate_scanline_t sr_3d_interpolate_scanlines_keyed[1 + SR_
         SR_3D_KEYED_ROW(sr_3d_interpolate_scanline_zrgbuv_flat_perspective_keyed),
         SR_3D_KEYED_ROW(sr_3d_interpolate_scanline_zrgbsuv_perspective_keyed),
         SR_3D_KEYED_ROW(sr_3d_interpolate_scanline_zrgbsuv_flat_perspective_keyed),
-        { NULL, NULL, NULL, NULL },
+        SR_3D_KEYED_ROW(sr_3d_interpolate_scanline_z_perspective_keyed),
     },
 #endif
 };
 #undef SR_3D_KEYED_ROW
 
+// Marks a copy of a material (sr_3d_emit_apart's) that draws a keyed map's depth alone, drawn
+// as SR_3D_TEXTURE_REPLACE (see sr_3d_keyed_depth). Never in a caller's material.
+#define SR_3D_KEYED_DEPTH 0x80
+
 // The keyed scanline function (sr_3d_interpolate_scanlines_keyed) in the place of a textured one
-// of sr_3d_interpolate_scanlines; any other as it is.
-static SR_NOINLINE sr_interpolate_scanline_t sr_3d_keyed_scanline(sr_interpolate_scanline_t opaque)
+// of sr_3d_interpolate_scanlines, or of SR_3D_TEXTURE_REPLACE's for a material marked
+// SR_3D_KEYED_DEPTH, the depth-alone one with the same perspective and depth mode; any other
+// as it is.
+static SR_NOINLINE sr_interpolate_scanline_t sr_3d_keyed_scanline(sr_interpolate_scanline_t opaque, const sr_3d_material_t* copy)
 {
+    const bool depth = copy != NULL && (copy->compositing & SR_3D_KEYED_DEPTH) != 0;
     for (uint32_t p = 0; p < 1 + SR_3D_PERSPECTIVE_CORRECTION; ++p)
     {
         for (uint32_t kind = 0; kind < SR_3D_SCANLINE_KINDS; ++kind)
@@ -3262,7 +3307,7 @@ static SR_NOINLINE sr_interpolate_scanline_t sr_3d_keyed_scanline(sr_interpolate
             {
                 if (sr_3d_interpolate_scanlines[p][kind][depth_mode] == opaque && sr_3d_interpolate_scanlines_keyed[p][kind][depth_mode] != NULL)
                 {
-                    return sr_3d_interpolate_scanlines_keyed[p][kind][depth_mode];
+                    return sr_3d_interpolate_scanlines_keyed[p][depth ? SR_3D_SCANLINE_Z : kind][depth_mode];
                 }
             }
         }
@@ -5462,6 +5507,13 @@ static inline uint32_t sr_3d_culling_sides(const sr_3d_material_t* material, boo
 static inline bool sr_3d_writes_color(const sr_3d_material_t* material)
 {
     return (material->compositing & SR_3D_COLOR_WRITE_OFF) == 0;
+}
+
+// Whether a material's diffuse map is keyed (sr_backbuffer_type_keyed): its key is cut out of
+// the colour and, drawn depth alone, of the depth (sr_3d_keyed_depth).
+static inline bool sr_3d_keyed(const sr_3d_material_t* material)
+{
+    return material->diffuse_map != NULL && (material->diffuse_map->type & sr_backbuffer_type_keyed) != 0;
 }
 
 // Whether a material's colour and texture coordinate are corrected for perspective: divided
@@ -8125,6 +8177,19 @@ static void sr_3d_offset_depth(sr_fixed_t* triangles, uint32_t count, uint16_t v
     }
 }
 
+// Turns a copy of a material (sr_3d_emit_apart's) that draws a keyed map's depth alone
+// (sr_3d_keyed) into one that draws it as SR_3D_TEXTURE_REPLACE, marked SR_3D_KEYED_DEPTH: its
+// vertices take 1/z and the texture coordinate, corrected for perspective as the material says,
+// and sr_3d_keyed_scanline its depth-alone scanline function, which reads the texel and writes
+// no colour. Any other copy as it is. Out of line: see sr_3d_emit.
+static SR_NOINLINE void sr_3d_keyed_depth(sr_3d_material_t* copy)
+{
+    const uint32_t no_depth = SR_3D_DEPTH_TEST_OFF | SR_3D_DEPTH_WRITE_OFF;
+    if (sr_3d_writes_color(copy) || !sr_3d_keyed(copy) || (copy->compositing & no_depth) == no_depth) { return; }
+    copy->compositing = (uint8_t)((copy->compositing & ~SR_3D_COLOR_WRITE_OFF) | SR_3D_KEYED_DEPTH);
+    copy->texture_blend = SR_3D_TEXTURE_REPLACE;
+}
+
 // Emits the triangles of a mesh's strips from the one at start up to the one before end, so
 // that slices split at the same place meet exactly: culls, lights, clips and sets up each one,
 // then draws it at once or, with a list, appends it to the list's segment. In a segment, each
@@ -8187,7 +8252,8 @@ static SR_ALWAYS_INLINE bool sr_3d_emit(const sr_3d_geometry_t* geometry, const 
         // sr_3d_interpolate_scanline_zrgbuv 2 more for the texcoord, sr_3d_interpolate_scanline_zrgbsuv s
         // between the colour and the texcoord, sr_3d_interpolate_scanline_zuv only 1/z and the
         // texcoord. A flat one's vertices have the same layout, the colour (and s) the same at
-        // all three. sr_3d_interpolate_scanline_z takes 1/z alone, neither lit nor textured.
+        // all three. sr_3d_interpolate_scanline_z takes 1/z alone, neither lit nor textured;
+        // sr_3d_interpolate_scanline_z_keyed 1/z and the texcoord, as _zuv (sr_3d_keyed_depth).
         // Under an orthographic projection, affine is exact: every material is drawn affine.
         // Drawing depth alone, every material is drawn without colour. Either way its vertices
         // are assembled from a copy in copy (the batch keeps the material itself). The branch is
@@ -8200,11 +8266,12 @@ static SR_ALWAYS_INLINE bool sr_3d_emit(const sr_3d_geometry_t* geometry, const 
             memcpy(copy, material, sizeof(*copy));
             if (orthographic) { copy->perspective = SR_3D_PERSPECTIVE_AFFINE; }
             if (depth_only) { copy->compositing |= SR_3D_COLOR_WRITE_OFF; }
+            sr_3d_keyed_depth(copy);
             assembled = copy;
         }
         const bool color = sr_3d_writes_color(assembled);
         const bool textured = color && material->diffuse_map != NULL;
-        const bool replace = textured && material->texture_blend == SR_3D_TEXTURE_REPLACE;
+        const bool replace = textured && assembled->texture_blend == SR_3D_TEXTURE_REPLACE;
         const bool flat = color && !replace && material->shading == SR_3D_SHADE_FLAT;
         const bool specular = textured && !replace && (material->specular.r != 0 || material->specular.g != 0 || material->specular.b != 0);
         const uint32_t kind = !color ? SR_3D_SCANLINE_Z :
@@ -8225,11 +8292,12 @@ static SR_ALWAYS_INLINE bool sr_3d_emit(const sr_3d_geometry_t* geometry, const 
             sr_3d_interpolate_scanlines[0][kind == SR_3D_SCANLINE_ZRGB ? SR_3D_SCANLINE_ZRGB_FLAT : SR_3D_SCANLINE_ZRGBUV_FLAT][depth_mode];
         // A keyed map's texels equal to its key are cut out, by scanline functions of their own:
         // swapped in out of line, in a branch marked never taken, as choosing from their table
-        // here moved the triangle loop's registers, which cost every mesh's prepare 2%.
+        // here moved the triangle loop's registers, which cost every mesh's prepare 2%. A copy
+        // that draws a keyed map's depth alone (sr_3d_keyed_depth) takes the depth-alone ones.
         if (SR_NEVER_TAKEN(textured && (material->diffuse_map->type & sr_backbuffer_type_keyed) != 0))
         {
-            interpolate_scanline = sr_3d_keyed_scanline(interpolate_scanline);
-            if (flat_scanline != NULL) { flat_scanline = sr_3d_keyed_scanline(flat_scanline); }
+            interpolate_scanline = sr_3d_keyed_scanline(interpolate_scanline, copy);
+            if (flat_scanline != NULL) { flat_scanline = sr_3d_keyed_scanline(flat_scanline, copy); }
         }
         const uint32_t vertex_size = !color ? SR_3D_VERTEX_SIZE_Z : replace ? SR_3D_VERTEX_SIZE_ZUV : specular ? SR_3D_VERTEX_SIZE_ZRGBSUV : textured ? SR_3D_VERTEX_SIZE_ZRGBUV : SR_3D_VERTEX_SIZE_ZRGB;
         if (specular) { sr_3d_specular_color_of(context.specular, material, &geometry->light_color); }
@@ -8487,18 +8555,40 @@ static bool sr_3d_offsets_depth(const sr_3d_z_buffer_t* z_buffer, const sr_3d_me
     return false;
 }
 
-// sr_3d_emit under an orthographic projection, or drawing depth alone (sr_3d_depth_only): copies
+// True if a mesh drawn with material (or with its own, if NULL) into z_buffer has a submesh that
+// draws a keyed map's depth alone (SR_3D_COLOR_WRITE_OFF, sr_3d_keyed), which sr_3d_emit_apart
+// draws.
+static SR_ALWAYS_INLINE bool sr_3d_keys_depth(const sr_3d_z_buffer_t* z_buffer, const sr_3d_mesh_t* mesh, const sr_3d_material_t* material)
+{
+    if (z_buffer == NULL) { return false; }
+    for (uint32_t i = 0; i < mesh->submeshes_count; ++i)
+    {
+        const sr_3d_material_t* m = material != NULL ? material : mesh->submeshes[i].material;
+        if (m != NULL && !sr_3d_writes_color(m) && sr_3d_keyed(m)) { return true; }
+    }
+    return false;
+}
+
+// Whether sr_3d_emit_apart draws a mesh drawn with material (or with its own, if NULL): drawing
+// depth alone (sr_3d_depth_only), or a keyed map's (sr_3d_keys_depth). Not an orthographic camera,
+// which its callers test on its own.
+static SR_ALWAYS_INLINE bool sr_3d_emits_apart(const sr_backbuffer_t* backbuffer, const sr_3d_z_buffer_t* z_buffer, const sr_3d_mesh_t* mesh, const sr_3d_material_t* material)
+{
+    return sr_3d_depth_only(backbuffer, z_buffer) || sr_3d_keys_depth(z_buffer, mesh, material);
+}
+
+// sr_3d_emit under an orthographic projection, or drawing depth alone (sr_3d_emits_apart): copies
 // of their own, out of line, so that the perspective one compiles as it would without them (see
 // sr_3d_emit), and their frame alone holds the material copied. The orthographic copy takes
-// depth alone as it comes; depth alone in perspective has a copy of its own. It works out
-// which from the camera and the target, so that its callers pass what sr_3d_emit takes.
+// depth alone as it comes; depth alone in perspective has a copy of its own, which also draws
+// the meshes that draw a keyed map's depth alone into a colour target (sr_3d_keys_depth). It
+// works out which from the camera and the target, so that its callers pass what sr_3d_emit takes.
 static SR_NOINLINE bool sr_3d_emit_apart(const sr_3d_geometry_t* geometry, const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, sr_3d_strip_cursor_t start, sr_3d_strip_cursor_t end)
 {
     sr_3d_material_t copy;
     const bool depth_only = sr_3d_depth_only(backbuffer, z_buffer);
     if (sr_3d_camera_orthographic(camera)) { return sr_3d_emit(geometry, list, segment, backbuffer, z_buffer, camera, start, end, true, true, depth_only, &copy); }
-    assert(depth_only);
-    return sr_3d_emit(geometry, list, segment, backbuffer, z_buffer, camera, start, end, true, false, true, &copy);
+    return sr_3d_emit(geometry, list, segment, backbuffer, z_buffer, camera, start, end, true, false, depth_only, &copy);
 }
 
 // Renders a mesh straight into a backbuffer that doesn't record (or into a band of one that
@@ -8510,9 +8600,9 @@ static SR_ALWAYS_INLINE void sr_3d_draw_mesh_with(sr_backbuffer_t* backbuffer, s
     sr_3d_geometry_t geometry;
     if (!sr_3d_geometry(&geometry, NULL, NULL, backbuffer, z_buffer, camera, view, mesh, pose, model, material, fog, orthographic)) { return; }
     // Each flag tested alone (see sr_3d_emit), though both take sr_3d_emit_apart.
-    const bool depth_only = sr_3d_depth_only(backbuffer, z_buffer);
+    const bool apart = sr_3d_emits_apart(backbuffer, z_buffer, mesh, material);
     const bool emitted = SR_NEVER_TAKEN(orthographic) ? sr_3d_emit_apart(&geometry, NULL, NULL, backbuffer, z_buffer, camera, sr_3d_strips_start, sr_3d_strips_end(mesh)) :
-        SR_NEVER_TAKEN(depth_only) ? sr_3d_emit_apart(&geometry, NULL, NULL, backbuffer, z_buffer, camera, sr_3d_strips_start, sr_3d_strips_end(mesh)) :
+        SR_NEVER_TAKEN(apart) ? sr_3d_emit_apart(&geometry, NULL, NULL, backbuffer, z_buffer, camera, sr_3d_strips_start, sr_3d_strips_end(mesh)) :
         sr_3d_emit(&geometry, NULL, NULL, backbuffer, z_buffer, camera, sr_3d_strips_start, sr_3d_strips_end(mesh), false, false, false, NULL);
     if (!emitted) { return; }
 #if SR_3D_DEBUG_STRIPS || SR_3D_DEBUG_VERTICES || SR_3D_DEBUG_CLIP
@@ -9705,7 +9795,8 @@ void sr_3d_draw_sprites_with_args(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t*
 // Emits a mesh's strips from start up to the one before end into a segment (sr_3d_emit): one
 // copy of the triangle loop for every way of preparing a mesh, whole or a part at a time, so
 // that a scene that does both doesn't run two of them through the instruction cache. A camera
-// with an orthographic projection, or drawing depth alone, takes sr_3d_emit_apart instead.
+// with an orthographic projection, or drawing depth alone (sr_3d_emits_apart), takes
+// sr_3d_emit_apart instead.
 static SR_NOINLINE void sr_3d_prepare_mesh_emit(const sr_3d_geometry_t* geometry, const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, sr_3d_strip_cursor_t start, sr_3d_strip_cursor_t end)
 {
     sr_3d_emit(geometry, list, segment, backbuffer, z_buffer, camera, start, end, false, false, false, NULL);
@@ -9740,9 +9831,9 @@ static SR_ALWAYS_INLINE void sr_3d_prepare_mesh_with(const sr_3d_triangle_list_t
     if (!sr_3d_geometry(&geometry, list, segment, backbuffer, z_buffer, camera, view, mesh, pose, model, material, fog, orthographic)) { return; }
     const size_t first = segment->size;
     // Each flag tested alone (see sr_3d_emit), though both take sr_3d_emit_apart.
-    const bool depth_only = sr_3d_depth_only(backbuffer, z_buffer);
+    const bool apart = sr_3d_emits_apart(backbuffer, z_buffer, mesh, material);
     if (SR_NEVER_TAKEN(orthographic)) { sr_3d_emit_apart(&geometry, list, segment, backbuffer, z_buffer, camera, sr_3d_strips_start, sr_3d_strips_end(mesh)); }
-    else if (SR_NEVER_TAKEN(depth_only)) { sr_3d_emit_apart(&geometry, list, segment, backbuffer, z_buffer, camera, sr_3d_strips_start, sr_3d_strips_end(mesh)); }
+    else if (SR_NEVER_TAKEN(apart)) { sr_3d_emit_apart(&geometry, list, segment, backbuffer, z_buffer, camera, sr_3d_strips_start, sr_3d_strips_end(mesh)); }
     else { sr_3d_prepare_mesh_emit(&geometry, list, segment, backbuffer, z_buffer, camera, sr_3d_strips_start, sr_3d_strips_end(mesh)); }
     if (sr_3d_offsets_depth(z_buffer, mesh, material)) { sr_3d_prepare_mesh_offset_depth(segment, first); }
 }
@@ -9922,7 +10013,7 @@ static void sr_3d_prepare_meshes_job(void* data, uint32_t job)
         if (!split->visible) { return; }
         sr_3d_triangle_list_segment_t* segment = &prepare->segments[split->segment + part];
         const size_t first = segment->size;
-        if (sr_3d_camera_orthographic(prepare->camera) || sr_3d_depth_only(prepare->backbuffer, prepare->z_buffer))
+        if (sr_3d_camera_orthographic(prepare->camera) || sr_3d_emits_apart(prepare->backbuffer, prepare->z_buffer, split->geometry.mesh, split->geometry.material))
         {
             sr_3d_emit_apart(&split->geometry, prepare->list, segment, prepare->backbuffer, prepare->z_buffer, prepare->camera, split->cuts[part], split->cuts[part + 1]);
         }
