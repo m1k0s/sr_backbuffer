@@ -7099,6 +7099,23 @@ void sr_draw_arc_with_args(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t 
     sr_draw_path(backbuffer, (uint16_t)(flags & ~SR_DRAW_ANTIALIAS), coords, count << 1, color, false);
 }
 
+// Fills an arc's sector, or outlines it closed, as a polygon: for a radius too large for the
+// aliased walks. Kept out of the callers so that recording an arc, or drawing an ordinary one,
+// doesn't reserve the polygon's stack.
+static SR_NOINLINE void sr_arc_as_polygon(sr_backbuffer_t* backbuffer, uint16_t flags, int32_t cx, int32_t cy, int32_t radius, sr_fixed_t a_min, sr_fixed_t a_max, bool fill, sr_pixel_t color)
+{
+    int16_t coords[SR_ARC_MAX_POINTS << 1];
+    uint32_t count = sr_compute_arc_polygon(coords, cx, cy, radius, a_min, a_max, fill) << 1;
+    if (fill)
+    {
+        sr_fill_polygon(backbuffer, flags, coords, (uint16_t)count, color);
+        return;
+    }
+    coords[count++] = (int16_t)cx;
+    coords[count++] = (int16_t)cy;
+    sr_draw_path(backbuffer, (uint16_t)(flags & ~SR_DRAW_ANTIALIAS), coords, (uint16_t)count, color, true);
+}
+
 void sr_draw_arc_closed(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t cx, int16_t cy, int16_t radius, sr_fixed_t a_min, sr_fixed_t a_max, sr_pixel_t color)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
@@ -7127,14 +7144,7 @@ void sr_draw_arc_closed(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t cx,
         return;
     }
 
-    int16_t coords[SR_ARC_MAX_POINTS << 1];
-    uint32_t count = sr_compute_arc_polygon(coords, cx, cy, radius, a_min, a_max, false);
-
-    count <<= 1;
-    coords[count++] = cx;
-    coords[count++] = cy;
-
-    sr_draw_path(backbuffer, (uint16_t)(flags & ~SR_DRAW_ANTIALIAS), coords, count, color, true);
+    sr_arc_as_polygon(backbuffer, flags, cx, cy, radius, a_min, a_max, false, color);
 }
 
 void sr_draw_triangle(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, sr_pixel_t color)
@@ -7301,10 +7311,7 @@ void sr_fill_arc(sr_backbuffer_t* backbuffer, uint16_t flags, int16_t cx, int16_
         return;
     }
 
-    int16_t coords[SR_ARC_MAX_POINTS << 1];
-    uint32_t count = sr_compute_arc_polygon(coords, cx, cy, radius, a_min, a_max, true);
-
-    sr_fill_polygon(backbuffer, flags, coords, count << 1, color);
+    sr_arc_as_polygon(backbuffer, flags, cx, cy, radius, a_min, a_max, true, color);
 }
 
 #if SR_ANTIALIAS
@@ -8706,27 +8713,12 @@ static SR_NOINLINE void sr_aa_polygon(sr_backbuffer_t* backbuffer, const int16_t
 }
 #endif
 
-void sr_fill_polygon(sr_backbuffer_t* backbuffer, uint16_t flags, const int16_t* coords, uint16_t count, sr_pixel_t color)
+// Fills a polygon of 3 or more corners without antialiasing. Kept out of sr_fill_polygon so
+// that recording a call doesn't reserve the edge table's 2 KB of stack.
+static SR_NOINLINE void sr_fill_polygon_aliased(sr_backbuffer_t* backbuffer, uint16_t flags, const int16_t* coords, uint32_t corners, sr_pixel_t color)
 {
-    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
-    assert(coords != NULL);
-
-    sr_backbuffer_drawing(backbuffer);
-    if (sr_backbuffer_is_recording(backbuffer))
-    {
-        sr_record_poly(backbuffer, sr_record_type_fill_polygon, flags, coords, count, color);
-        return;
-    }
-
-    if (count < 6) { return; }
-    uint32_t corners = count >> 1;
-#if SR_ANTIALIAS
-    if ((flags & SR_DRAW_ANTIALIAS) != 0)
-    {
-        sr_aa_polygon(backbuffer, coords, corners, color);
-        return;
-    }
-#endif
+    assert(corners >= 3);
+    uint32_t count = corners << 1;
     if (corners > SR_MAX_POLY_EDGES_PER_ROW)
     {
         const sr_polygon_corners_t source = { NULL, NULL, coords, 0 };
@@ -8775,6 +8767,30 @@ void sr_fill_polygon(sr_backbuffer_t* backbuffer, uint16_t flags, const int16_t*
         sr_edge_table_add(&table, a, b);
     }
     sr_edge_table_scan(backbuffer, clip, &table, table.count, 0, NULL, NULL, &sr_interpolate_scanline_color, (sr_handle_t){ .id = (size_t)color });
+}
+
+void sr_fill_polygon(sr_backbuffer_t* backbuffer, uint16_t flags, const int16_t* coords, uint16_t count, sr_pixel_t color)
+{
+    assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
+    assert(coords != NULL);
+
+    sr_backbuffer_drawing(backbuffer);
+    if (sr_backbuffer_is_recording(backbuffer))
+    {
+        sr_record_poly(backbuffer, sr_record_type_fill_polygon, flags, coords, count, color);
+        return;
+    }
+
+    if (count < 6) { return; }
+    uint32_t corners = count >> 1;
+#if SR_ANTIALIAS
+    if ((flags & SR_DRAW_ANTIALIAS) != 0)
+    {
+        sr_aa_polygon(backbuffer, coords, corners, color);
+        return;
+    }
+#endif
+    sr_fill_polygon_aliased(backbuffer, flags, coords, corners, color);
 }
 
 // Keep the samples of a stretch-blit scanline inside the part of the image drawn, whatever
