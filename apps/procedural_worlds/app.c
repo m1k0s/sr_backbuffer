@@ -10,10 +10,11 @@
 // - The world has no edge. What the camera can see is a square round it, divided into quarters,
 //   and those into quarters, down to a level of detail. Each division is a box: one wholly
 //   outside the view is dropped with everything in it, and one wholly inside one of the view's
-//   bounding planes no longer tests against it (off_division). Divisions stop dividing once they
-//   are a few pixels across on the screen, so detail follows distance: the blocks' by the box
-//   (projected_size); the landscape's by its side alone (terrain_divides), which neighbours agree
-//   on, so that neighbours drawn are at most a level apart and meet without cracks.
+//   bounding planes no longer tests against it (off_division). The landscape's divisions stop
+//   dividing once they are a few pixels across on the screen, so detail follows distance, judged
+//   by a division's side alone (terrain_divides), which neighbours agree on, so that neighbours
+//   drawn are at most a level apart and meet without cracks. The blocks' divide to the deepest
+//   level out to the far plane, which the fog hides them before, so none pops into view.
 // - The square is centred on the point of a lattice, LATTICE units apart, nearest the camera, so
 //   every division is aligned to the lattice wherever the camera is: a division is the same
 //   whichever square it is reached from. The lattice's points take the landscape's heights from
@@ -29,6 +30,10 @@
 //   level.
 // - Polygons are clipped in 3D, against the view's four sides and its near and far planes, and
 //   filled with sr_fill_polygon.
+// - Fog thickens with depth to the sky's colour at the far plane: each polygon by its mean
+//   depth, the sea or the plain beyond row by row (fog, horizon), so the world fades into the
+//   sky rather than ending.
+// - The top right shows the frames a second and the polygons filled a frame.
 //
 // What changed in the port: the arithmetic is sr_fixed_t; random numbers are uniform in 0 to 1
 // (the original's random() / 0xffffffff gave 0 to 1/2, which biased the landscape downwards and
@@ -47,19 +52,19 @@
 // - Left alone for a few seconds, the camera flies itself, wandering on for ever.
 
 #include "sr_backbuffer.h"
-#include "noto_sans_regular_8pt_7b.h"
+#include "minogram_6x10.h"
 #include "app.h"
 #include "platform.h"
 #include <stdio.h>
 
 // The lattice the divisions are aligned to, in units, with the ground or the sea at a height of
 // 0 and up the third axis. The square the camera sees is twice it across, centred within half of
-// it of the camera, so it holds everything up to FAR away. The divisions' corners are whole
-// units.
+// it of the camera, so it holds everything up to TERRAIN_FAR away. The divisions' corners are
+// whole units.
 #define LATTICE 32768
 
-// The deepest the divisions go, and how many pixels across a division is on the screen when it
-// stops dividing. The blocks' divisions are 256 units across at the deepest.
+// The deepest the divisions go, and how many pixels across the landscape's division is on the
+// screen when it stops dividing. The blocks' divisions are 256 units across at the deepest.
 #define TERRAIN_LEVELS 14
 #define BLOCKS_LEVELS 7
 #define DETAIL_PIXELS 16
@@ -77,9 +82,15 @@
 #define BLOCKS_HEIGHT 100
 #define BLOCKS_PROBABILITY SR_FLOAT_TO_FIXED(0.9f)
 
-// How near and far the camera sees, in units.
+// How near and far the camera sees, in units: as far over the landscape as its square holds,
+// and over the blocks as far as the blocks drawn stay few, as every one is drawn out to it.
 #define NEAR SR_INT32_TO_FIXED(4)
-#define FAR SR_INT32_TO_FIXED(16384)
+#define TERRAIN_FAR SR_INT32_TO_FIXED(16384)
+#define BLOCKS_FAR SR_INT32_TO_FIXED(4096)
+
+// The fog: none nearer than the far plane's depth over FOG_CLEAR, thickening to the sky's colour
+// at the far plane, which cuts the world off unseen.
+#define FOG_CLEAR 8
 
 // How fast the camera moves: turning in degrees a second, flying and climbing in units a second.
 #define TURN_SPEED SR_INT32_TO_FIXED(60)
@@ -173,15 +184,16 @@ static sr_fixed_t way[3];
 static bound_t clip_bounds[CLIP_COUNT];
 static bound_t screen_outside[4];
 static bound_t screen_inside[4];
+// The far plane's depth, the world's TERRAIN_FAR or BLOCKS_FAR, and the fog's nearest.
+static sr_fixed_t far_depth;
+static sr_fixed_t fog_near;
 
-// The screen: its centre and half its size, in pixels; the focal length, in pixels; and its
-// width, the size of a division too near to measure.
+// The screen: its centre and half its size, in pixels; and the focal length, in pixels.
 static sr_fixed_t center_x;
 static sr_fixed_t center_y;
 static sr_fixed_t half_width;
 static sr_fixed_t half_height;
 static sr_fixed_t focal;
-static int32_t screen_diameter;
 
 // What the landscape's divisions are measured against when deciding to divide (terrain_divides):
 // the camera's height above the ground under it, in whole units, at least 1; and the focal
@@ -189,14 +201,22 @@ static int32_t screen_diameter;
 static int32_t detail_height = 1;
 static int32_t detail_focal = 2 * DETAIL_PIXELS;
 
-// The light's direction, a unit vector, and the colours as 0xRRGGBB.
+// The light's direction, a unit vector; the colours as 0xRRGGBB, and the sea's and the plain's
+// lit from above; and the sky, which is the fog's colour too.
 static sr_fixed_t light[3];
 static uint32_t ground_color;
 static uint32_t water_color;
 static uint32_t sky_color;
-static sr_pixel_t water_pixel;
-static sr_pixel_t plain_pixel;
+static uint32_t water_lit;
+static uint32_t plain_lit;
 static sr_pixel_t sky_pixel;
+
+// The polygons filled this frame (after clipping), and the frames drawn, the polygons filled and
+// the milliseconds passed since the statistics were last shown.
+static uint32_t polygons;
+static uint32_t period_frames;
+static uint32_t period_polygons;
+static uint32_t period_ms;
 
 // The landscape's perturbation at each level, and the most its surface can still move at each
 // level: the sum of the perturbations at that level and below.
@@ -212,11 +232,14 @@ static int32_t drag_dx, drag_dy;
 static uint32_t idle_ms;
 static uint32_t last_ms;
 
-// The label at the top left, remade when the world changes.
-static char label[32];
-static uint32_t label_length;
-static int32_t label_x;
-static int32_t label_y;
+// The statistics at the top right, remade every STATS_MS: their text, its width in pixels, the
+// column their right edge is up to and the row of their baseline.
+#define STATS_MS 1000
+static char stats[48];
+static uint32_t stats_length;
+static int32_t stats_width;
+static int32_t stats_right;
+static int32_t stats_y;
 
 // ---- Random numbers, from a division's position ----
 
@@ -379,7 +402,7 @@ static uint32_t palette_color(uint32_t index)
 // of its components) is scaled and every component moved by as much, keeping its hue. Where
 // that would take a component below 0, the colour is greyed instead, its components' distances
 // from the mean shrunk to fit.
-static sr_pixel_t shade(uint32_t color, sr_fixed_t brightness)
+static uint32_t shade(uint32_t color, sr_fixed_t brightness)
 {
     const int32_t c[3] = { (int32_t)(color >> 16 & 0xff), (int32_t)(color >> 8 & 0xff), (int32_t)(color & 0xff) };
     const int32_t mean = (c[0] + c[1] + c[2]) / 3;
@@ -397,19 +420,39 @@ static sr_pixel_t shade(uint32_t color, sr_fixed_t brightness)
         const int32_t v = lit + chroma;
         out[i] = v < 0 ? 0 : v > 255 ? 255 : v;
     }
-    return sr_pack_pixel((uint8_t)out[0], (uint8_t)out[1], (uint8_t)out[2]);
+    return (uint32_t)out[0] << 16 | (uint32_t)out[1] << 8 | (uint32_t)out[2];
 }
 
 // Lit by the light as a surface facing along normal is.
-static sr_pixel_t shade_normal(uint32_t color, const sr_fixed_t* normal)
+static uint32_t shade_normal(uint32_t color, const sr_fixed_t* normal)
 {
     return shade(color, (dot(light, normal) + SR_FIXED_1) / 2);
 }
 
 // Lit as a surface facing along an axis, its positive way (sense above 0) or its negative.
-static sr_pixel_t shade_axis(uint32_t color, int32_t sense, int32_t axis)
+static uint32_t shade_axis(uint32_t color, int32_t sense, int32_t axis)
 {
     return shade(color, ((sense < 0 ? -light[axis] : light[axis]) + SR_FIXED_1) / 2);
+}
+
+// A colour, 0xRRGGBB, seen through the fog at depth, in units: none nearer than fog_near, then
+// thickening ever faster to the sky's colour at the far plane, which so cuts nothing visible
+// off.
+static sr_pixel_t fog(uint32_t color, sr_fixed_t depth)
+{
+    // How far from fog_near to the far plane, t, and the fog's share, t squared, both 0 to 256.
+    const sr_fixed_t into = fixed_min(fixed_max(depth - fog_near, 0), far_depth - fog_near);
+    const int32_t t = (int32_t)(into / ((far_depth - fog_near) >> 8));
+    const int32_t share = t * t >> 8;
+    uint8_t out[3];
+    for (int32_t i = 0; i < 3; ++i)
+    {
+        const int32_t shift = 16 - 8 * i;
+        const int32_t c = (int32_t)(color >> shift & 0xff);
+        const int32_t sky = (int32_t)(sky_color >> shift & 0xff);
+        out[i] = (uint8_t)(c + (sky - c) * share / 256);
+    }
+    return sr_pack_pixel(out[0], out[1], out[2]);
 }
 
 // ---- The camera ----
@@ -465,7 +508,7 @@ static void camera_basis(void)
         clip_bounds[4].normal[i] = forward[i];
         clip_bounds[5].normal[i] = -forward[i];
     }
-    clip_bounds[4].distance = FAR;
+    clip_bounds[4].distance = far_depth;
     clip_bounds[5].distance = -NEAR;
     side_planes(screen_outside, half_width + SR_INT32_TO_FIXED(SCREEN_OUTSIDE_PIXELS), half_height + SR_INT32_TO_FIXED(SCREEN_OUTSIDE_PIXELS));
     side_planes(screen_inside, half_width - SR_INT32_TO_FIXED(SCREEN_INSIDE_PIXELS), half_height - SR_INT32_TO_FIXED(SCREEN_INSIDE_PIXELS));
@@ -547,20 +590,6 @@ static bool on_screen(uint32_t* check, const sr_fixed_t* const* points, int32_t 
     return true;
 }
 
-// About how many pixels across the division at m with half-extents r, relative to the camera,
-// is on the screen, at the nearest its box comes: the screen's width if the box reaches the
-// camera or fills half the screen. Its size is its width, not its height.
-static int32_t projected_size(const sr_fixed_t* m, const sr_fixed_t* r)
-{
-    const sr_fixed_t depth = dot(forward, m) - dot_abs(forward, r);
-    if (depth <= 0)
-    {
-        return screen_diameter;
-    }
-    const sr_fixed_t size = (sr_fixed_t)((int64_t)focal * fixed_max(r[0], r[1]) / depth);
-    return size >= half_width ? screen_diameter : SR_FIXED_TO_INT32(size);
-}
-
 // ---- Polygons ----
 
 static sr_backbuffer_t* target;
@@ -598,19 +627,27 @@ static bool facing(const sr_fixed_t* a, const sr_fixed_t* b, const sr_fixed_t* c
 }
 
 // Fills a polygon of 3 points, or 4 with d, relative to the camera, telling sr_fill_polygon the
-// screen's sides check says it is inside, which it then doesn't clip to.
-static void fill(uint32_t check, sr_pixel_t color, const sr_fixed_t* a, const sr_fixed_t* b, const sr_fixed_t* c, const sr_fixed_t* d)
+// screen's sides check says it is inside, which it then doesn't clip to. Its colour, 0xRRGGBB,
+// is fogged by its points' mean depth.
+static void fill(uint32_t check, uint32_t color, const sr_fixed_t* a, const sr_fixed_t* b, const sr_fixed_t* c, const sr_fixed_t* d)
 {
     int16_t points[8];
     project(&points[0], a);
     project(&points[2], b);
     project(&points[4], c);
     uint16_t count = 6;
+    sr_fixed_t depth = dot(forward, a) + dot(forward, b) + dot(forward, c);
     if (d != NULL)
     {
         project(&points[6], d);
         count = 8;
+        depth = (depth + dot(forward, d)) / 4;
     }
+    else
+    {
+        depth /= 3;
+    }
+    ++polygons;
     const uint16_t checked = (uint16_t)((check & SCREEN_ALL) >> SCREEN_SHIFT);
 #ifndef NDEBUG
     // SCREEN_INSIDE_PIXELS keeps a checked side's points on the screen however they round. Each
@@ -623,15 +660,15 @@ static void fill(uint32_t check, sr_pixel_t color, const sr_fixed_t* a, const sr
         assert((checked & SR_CLIP_CHECKED_BOTTOM) == 0 || points[i + 1] < target->height);
     }
 #endif
-    sr_fill_polygon(target, checked, points, count, color);
+    sr_fill_polygon(target, checked, points, count, fog(color, depth));
 }
 
-static void triangle(uint32_t check, sr_pixel_t color, const sr_fixed_t* a, const sr_fixed_t* b, const sr_fixed_t* c);
-static void quad(uint32_t check, sr_pixel_t color, const sr_fixed_t* a, const sr_fixed_t* b, const sr_fixed_t* c, const sr_fixed_t* d);
+static void triangle(uint32_t check, uint32_t color, const sr_fixed_t* a, const sr_fixed_t* b, const sr_fixed_t* c);
+static void quad(uint32_t check, uint32_t color, const sr_fixed_t* a, const sr_fixed_t* b, const sr_fixed_t* c, const sr_fixed_t* d);
 
 // A triangle with a on one side of a bound and b and c on the other: the triangle at a if a is
 // inside, otherwise the quadrilateral that is left.
-static void clip_triangle_corner(uint32_t check, sr_pixel_t color, const sr_fixed_t* a, const sr_fixed_t* b, const sr_fixed_t* c, sr_fixed_t ma, sr_fixed_t mb, sr_fixed_t mc)
+static void clip_triangle_corner(uint32_t check, uint32_t color, const sr_fixed_t* a, const sr_fixed_t* b, const sr_fixed_t* c, sr_fixed_t ma, sr_fixed_t mb, sr_fixed_t mc)
 {
     sr_fixed_t d[3], e[3];
     cut(d, a, b, ma, mb, 3);
@@ -648,7 +685,7 @@ static void clip_triangle_corner(uint32_t check, sr_pixel_t color, const sr_fixe
 
 // Draws a triangle, relative to the camera: dropped if off the screen, otherwise clipped to the
 // planes check hasn't ruled out.
-static void triangle(uint32_t check, sr_pixel_t color, const sr_fixed_t* a, const sr_fixed_t* b, const sr_fixed_t* c)
+static void triangle(uint32_t check, uint32_t color, const sr_fixed_t* a, const sr_fixed_t* b, const sr_fixed_t* c)
 {
     const sr_fixed_t* const points[3] = { a, b, c };
     if (!on_screen(&check, points, 3))
@@ -688,7 +725,7 @@ static void triangle(uint32_t check, sr_pixel_t color, const sr_fixed_t* a, cons
 
 // A quadrilateral with a on one side of a bound and the rest on the other: the triangle at a if
 // a is inside, otherwise the pentagon that is left, as a quadrilateral and a triangle.
-static void clip_quad_corner(uint32_t check, sr_pixel_t color, const sr_fixed_t* a, const sr_fixed_t* b, const sr_fixed_t* c, const sr_fixed_t* d, sr_fixed_t ma, sr_fixed_t mb, sr_fixed_t md)
+static void clip_quad_corner(uint32_t check, uint32_t color, const sr_fixed_t* a, const sr_fixed_t* b, const sr_fixed_t* c, const sr_fixed_t* d, sr_fixed_t ma, sr_fixed_t mb, sr_fixed_t md)
 {
     sr_fixed_t e[3], h[3];
     cut(e, a, b, ma, mb, 3);
@@ -706,7 +743,7 @@ static void clip_quad_corner(uint32_t check, sr_pixel_t color, const sr_fixed_t*
 
 // A quadrilateral with a and b on one side of a bound and c and d on the other: the
 // quadrilateral on the inside.
-static void clip_quad_edge(uint32_t check, sr_pixel_t color, const sr_fixed_t* a, const sr_fixed_t* b, const sr_fixed_t* c, const sr_fixed_t* d, sr_fixed_t ma, sr_fixed_t mb, sr_fixed_t mc, sr_fixed_t md)
+static void clip_quad_edge(uint32_t check, uint32_t color, const sr_fixed_t* a, const sr_fixed_t* b, const sr_fixed_t* c, const sr_fixed_t* d, sr_fixed_t ma, sr_fixed_t mb, sr_fixed_t mc, sr_fixed_t md)
 {
     sr_fixed_t f[3], h[3];
     cut(f, b, c, mb, mc, 3);
@@ -722,7 +759,7 @@ static void clip_quad_edge(uint32_t check, sr_pixel_t color, const sr_fixed_t* a
 }
 
 // Draws a quadrilateral as triangle() draws a triangle.
-static void quad(uint32_t check, sr_pixel_t color, const sr_fixed_t* a, const sr_fixed_t* b, const sr_fixed_t* c, const sr_fixed_t* d)
+static void quad(uint32_t check, uint32_t color, const sr_fixed_t* a, const sr_fixed_t* b, const sr_fixed_t* c, const sr_fixed_t* d)
 {
     const sr_fixed_t* const points[4] = { a, b, c, d };
     if (!on_screen(&check, points, 4))
@@ -772,41 +809,39 @@ static void quad(uint32_t check, sr_pixel_t color, const sr_fixed_t* a, const sr
 
 // ---- The horizon ----
 
-// The sky above the horizon and the plain or the sea below it, as far as the eye can see. A
-// pixel's ray, Fs forward plus its offset across and down, points down where its height
-// component is below 0: the screen's rectangle is cut along that line.
+// The sky above the horizon and the plain or the sea below it, as far as the eye can see, in
+// the fog. The camera doesn't roll, so the horizon is level and each row of the ground is at one
+// depth: a pixel's ray, focal forward plus its offset across and down, has the height component
+// focal forward[2] + (y - center_y) down[2] for row y, and below 0 it meets the ground, whose
+// height is -camera_height, at a depth of camera_height focal over its negative. Rows the fog
+// makes the same colour are filled together.
 static void horizon(void)
 {
-    const sr_pixel_t below = world_type == WORLD_TERRAIN ? water_pixel : plain_pixel;
-    sr_clear(target, sky_pixel);
-    const int32_t corners[4][2] = {
-        { 0, 0 }, { target->width, 0 }, { target->width, target->height }, { 0, target->height },
-    };
-    sr_fixed_t height[4];
-    for (int32_t i = 0; i < 4; ++i)
+    const uint32_t below = world_type == WORLD_TERRAIN ? water_lit : plain_lit;
+    const int32_t width = target->width;
+    const int32_t height = target->height;
+    int32_t run_first_row = 0;
+    sr_pixel_t run_pixel = sky_pixel;
+    for (int32_t y = 0; y <= height; ++y)
     {
-        height[i] = SR_FIXED_MUL(focal, forward[2]) + SR_FIXED_MUL(SR_INT32_TO_FIXED(corners[i][0]) - center_x, across[2]) + SR_FIXED_MUL(SR_INT32_TO_FIXED(corners[i][1]) - center_y, down[2]);
-    }
-    int16_t points[10];
-    uint16_t count = 0;
-    for (int32_t i = 0; i < 4; ++i)
-    {
-        const int32_t j = (i + 1) & 3;
-        if (height[i] < 0)
+        sr_pixel_t pixel = sky_pixel;
+        if (y < height)
         {
-            points[count++] = (int16_t)corners[i][0];
-            points[count++] = (int16_t)corners[i][1];
+            // Through the row's middle.
+            const sr_fixed_t row = SR_INT32_TO_FIXED(y) + SR_FIXED_1 / 2 - center_y;
+            const sr_fixed_t rise = SR_FIXED_MUL(focal, forward[2]) + SR_FIXED_MUL(row, down[2]);
+            if (rise < 0)
+            {
+                const int64_t depth = (int64_t)camera_height * focal / -rise;
+                pixel = fog(below, depth > far_depth ? far_depth : (sr_fixed_t)depth);
+            }
         }
-        if ((height[i] < 0) != (height[j] < 0))
+        if (y == height || pixel != run_pixel)
         {
-            const int64_t t = (int64_t)height[i] * 4096 / ((int64_t)height[i] - height[j]);
-            points[count++] = (int16_t)(corners[i][0] + (corners[j][0] - corners[i][0]) * t / 4096);
-            points[count++] = (int16_t)(corners[i][1] + (corners[j][1] - corners[i][1]) * t / 4096);
+            sr_fill_rect(target, SR_CLIP_CHECKED_NONE, 0, (int16_t)run_first_row, (int16_t)width, (int16_t)(y - run_first_row), run_pixel);
+            run_first_row = y;
+            run_pixel = pixel;
         }
-    }
-    if (count >= 6)
-    {
-        sr_fill_polygon(target, SR_CLIP_CHECKED_NONE, points, count, below);
     }
 }
 
@@ -815,7 +850,7 @@ static void horizon(void)
 // A triangle with a under the sea and b and c above it: the land above the waterline, then the
 // sea's triangle, in the order that draws the nearer last. The triangle's land is drawn only if
 // visible.
-static void dip_corner(uint32_t check, const sr_fixed_t* a, const sr_fixed_t* b, const sr_fixed_t* c, bool visible, sr_pixel_t land, sr_fixed_t surface)
+static void dip_corner(uint32_t check, const sr_fixed_t* a, const sr_fixed_t* b, const sr_fixed_t* c, bool visible, uint32_t land, sr_fixed_t surface)
 {
     sr_fixed_t d[3], e[3];
     cut(d, a, b, a[2] - surface, b[2] - surface, 2);
@@ -827,17 +862,17 @@ static void dip_corner(uint32_t check, const sr_fixed_t* a, const sr_fixed_t* b,
     if ((int64_t)e[1] * d[0] >= (int64_t)e[0] * d[1])
     {
         if (visible) { quad(check, land, e, d, b, c); }
-        triangle(check, water_pixel, sea, d, e);
+        triangle(check, water_lit, sea, d, e);
     }
     else
     {
-        triangle(check, water_pixel, sea, d, e);
+        triangle(check, water_lit, sea, d, e);
         if (visible) { quad(check, land, e, d, b, c); }
     }
 }
 
 // A triangle with a above the sea and b and c under it.
-static void dip_edge(uint32_t check, const sr_fixed_t* a, const sr_fixed_t* b, const sr_fixed_t* c, bool visible, sr_pixel_t land, sr_fixed_t surface)
+static void dip_edge(uint32_t check, const sr_fixed_t* a, const sr_fixed_t* b, const sr_fixed_t* c, bool visible, uint32_t land, sr_fixed_t surface)
 {
     sr_fixed_t d[3], e[3];
     cut(d, a, b, a[2] - surface, b[2] - surface, 2);
@@ -848,13 +883,13 @@ static void dip_edge(uint32_t check, const sr_fixed_t* a, const sr_fixed_t* b, c
     const sr_fixed_t sea_c[3] = { c[0], c[1], surface };
     if ((int64_t)e[1] * d[0] >= (int64_t)e[0] * d[1])
     {
-        quad(check, water_pixel, e, d, sea_b, sea_c);
+        quad(check, water_lit, e, d, sea_b, sea_c);
         if (visible) { triangle(check, land, a, d, e); }
     }
     else
     {
         if (visible) { triangle(check, land, a, d, e); }
-        quad(check, water_pixel, e, d, sea_b, sea_c);
+        quad(check, water_lit, e, d, sea_b, sea_c);
     }
 }
 
@@ -863,7 +898,7 @@ static void wet_triangle(uint32_t check, const sr_fixed_t* a, const sr_fixed_t* 
 {
     sr_fixed_t n[3];
     unit_normal(n, a, b, c);
-    const sr_pixel_t land = shade_normal(ground_color, n);
+    const uint32_t land = shade_normal(ground_color, n);
     const bool visible = facing(a, b, c, dot(n, a) < 0);
     const uint32_t corner = (a[2] < surface ? 1u : 0u) | (b[2] < surface ? 2u : 0u) | (c[2] < surface ? 4u : 0u);
     switch (corner)
@@ -882,7 +917,7 @@ static void wet_triangle(uint32_t check, const sr_fixed_t* a, const sr_fixed_t* 
         const sr_fixed_t sea_a[3] = { a[0], a[1], surface };
         const sr_fixed_t sea_b[3] = { b[0], b[1], surface };
         const sr_fixed_t sea_c[3] = { c[0], c[1], surface };
-        triangle(check, water_pixel, sea_a, sea_b, sea_c);
+        triangle(check, water_lit, sea_a, sea_b, sea_c);
         break;
     }
     }
@@ -1031,7 +1066,7 @@ static SR_NOINLINE void terrain_show(uint32_t check, int32_t level, int32_t rr, 
         }
         if (!any_halved)
         {
-            quad(check, water_pixel, p[0], p[6], p[8], p[2]);
+            quad(check, water_lit, p[0], p[6], p[8], p[2]);
             return;
         }
         for (int32_t side = 0; side < 4; ++side)
@@ -1039,12 +1074,12 @@ static SR_NOINLINE void terrain_show(uint32_t check, int32_t level, int32_t rr, 
             const uint8_t* e = edge[side];
             if (halved[side])
             {
-                triangle(check, water_pixel, p[e[0]], p[e[1]], m);
-                triangle(check, water_pixel, p[e[1]], p[e[2]], m);
+                triangle(check, water_lit, p[e[0]], p[e[1]], m);
+                triangle(check, water_lit, p[e[1]], p[e[2]], m);
             }
             else
             {
-                triangle(check, water_pixel, p[e[0]], p[e[2]], m);
+                triangle(check, water_lit, p[e[0]], p[e[2]], m);
             }
         }
         return;
@@ -1227,7 +1262,7 @@ static void division_block(uint32_t check, uint32_t mx, uint32_t my, int32_t siz
 }
 
 // One quarter of the division at (xm, ym) with half-size rr, as terrain() divides the landscape:
-// a block at the deepest level, nothing if too small to see.
+// a block at the deepest level.
 static void blocks(uint32_t check, int32_t level, int32_t rr, uint32_t xm, uint32_t ym, uint32_t quadrant)
 {
     rr >>= 1;
@@ -1242,10 +1277,6 @@ static void blocks(uint32_t check, int32_t level, int32_t rr, uint32_t xm, uint3
     if (level == BLOCKS_LEVELS)
     {
         division_block(check, xm, ym, rr);
-        return;
-    }
-    if (projected_size(m, r) <= DETAIL_PIXELS)
-    {
         return;
     }
     const uint32_t sort = (m[0] > 0 ? 1u : 0u) | (m[1] > 0 ? 2u : 0u);
@@ -1281,6 +1312,8 @@ static void reset_camera(void)
     camera_units[1] = LATTICE / 2;
     camera_fraction[0] = 0;
     camera_fraction[1] = 0;
+    far_depth = world_type == WORLD_TERRAIN ? TERRAIN_FAR : BLOCKS_FAR;
+    fog_near = far_depth / FOG_CLEAR;
     if (world_type == WORLD_TERRAIN)
     {
         uint32_t xc, yc;
@@ -1306,13 +1339,29 @@ static void reset_camera(void)
     zoom = SR_FIXED_1;
 }
 
-static void make_label(void)
+// Counts a frame of ms milliseconds, and every STATS_MS remakes the statistics from the frames
+// since: the frames a second, to a tenth, and the polygons filled a frame.
+static void count_frame(uint32_t ms)
 {
-    const int length = snprintf(label, sizeof(label), "%s %u", world_type == WORLD_TERRAIN ? "Terrain" : "Blocks", (unsigned)world_number);
-    label_length = length < 0 ? 0 : (uint32_t)length < sizeof(label) ? (uint32_t)length : (uint32_t)sizeof(label) - 1;
+    ++period_frames;
+    period_polygons += polygons;
+    period_ms += ms;
+    if (period_ms < STATS_MS)
+    {
+        return;
+    }
+    const uint32_t tenths = period_frames * 10000u / period_ms;
+    const int length = snprintf(stats, sizeof(stats), "%u.%u fps, %u polygons", (unsigned)(tenths / 10), (unsigned)(tenths % 10), (unsigned)(period_polygons / period_frames));
+    stats_length = length < 0 ? 0 : (uint32_t)length < sizeof(stats) ? (uint32_t)length : (uint32_t)sizeof(stats) - 1;
+    int16_t w, h;
+    sr_font_text_size(font, stats_length, stats, &w, &h);
+    stats_width = w;
+    period_frames = 0;
+    period_polygons = 0;
+    period_ms = 0;
 }
 
-// The screen's centre, the focal length and the label's place, for the backbuffer's size.
+// The screen's centre, the focal length and the statistics' place, for the backbuffer's size.
 static void resize(const sr_backbuffer_t* backbuffer)
 {
     half_width = SR_INT32_TO_FIXED(backbuffer->width) / 2;
@@ -1321,14 +1370,13 @@ static void resize(const sr_backbuffer_t* backbuffer)
     center_y = half_height;
     // The original's: the screen's width, a field of view of 53 degrees across.
     focal = SR_FIXED_MUL(2 * half_width, zoom);
-    screen_diameter = backbuffer->width;
     const int32_t focal_pixels = SR_FIXED_TO_INT32(focal);
     detail_focal = focal_pixels < 2 * DETAIL_PIXELS ? 2 * DETAIL_PIXELS : focal_pixels;
 
     platform_screen_t screen;
     platform_screen(&screen);
-    label_x = screen.inset_left + font->y_advance / 2;
-    label_y = screen.inset_top + font->y_advance / 2 + font->baseline;
+    stats_right = backbuffer->width - screen.inset_right - font->y_advance / 2;
+    stats_y = screen.inset_top + font->y_advance / 2 + font->baseline;
 }
 
 void app_configure(app_config_t* config)
@@ -1342,7 +1390,7 @@ void app_configure(app_config_t* config)
 void app_init(sr_display_t* app_display)
 {
     display = app_display;
-    font = noto_sans_regular_8pt_7b();
+    font = minogram_6x10();
 
     // The original's light, from across and behind the start, level; and its palette's brown
     // ground, blue-green sea and cyan sky.
@@ -1353,8 +1401,8 @@ void app_init(sr_display_t* app_display)
     ground_color = palette_color(0x90);
     water_color = palette_color(0x28);
     sky_color = palette_color(0x3c);
-    water_pixel = shade_axis(water_color, 1, 2);
-    plain_pixel = shade_axis(ground_color, 1, 2);
+    water_lit = shade_axis(water_color, 1, 2);
+    plain_lit = shade_axis(ground_color, 1, 2);
     sky_pixel = sr_pack_pixel((uint8_t)(sky_color >> 16), (uint8_t)(sky_color >> 8), (uint8_t)sky_color);
 
     sr_fixed_t perturb = TERRAIN_PERTURB;
@@ -1371,7 +1419,6 @@ void app_init(sr_display_t* app_display)
     }
 
     reset_camera();
-    make_label();
     resize(display->backbuffer);
     last_ms = platform_millis();
 }
@@ -1441,15 +1488,16 @@ void app_frame(void)
 {
     // The time since the last frame, at most a tenth of a second (as after the app was hidden).
     const uint32_t now = platform_millis();
-    uint32_t ms = now - last_ms;
+    const uint32_t elapsed = now - last_ms;
     last_ms = now;
-    if (ms > 100) { ms = 100; }
-    move(ms);
+    count_frame(elapsed);
+    move(elapsed > 100 ? 100 : elapsed);
     camera_basis();
 
     // The world is drawn as it is made, so it waits for the last frame to be sent first.
     sr_display_wait(display);
     target = display->backbuffer;
+    polygons = 0;
     horizon();
     if (world_type == WORLD_TERRAIN)
     {
@@ -1459,7 +1507,7 @@ void app_frame(void)
     {
         blocks_world();
     }
-    sr_draw_text(target, SR_CLIP_CHECKED_NONE, label_length, label, (int16_t)label_x, (int16_t)label_y, 0, 0, font, SR_PIXEL_WHITE);
+    sr_draw_text(target, SR_CLIP_CHECKED_NONE, stats_length, stats, (int16_t)(stats_right - stats_width), (int16_t)stats_y, 0, 0, font, SR_PIXEL_WHITE);
 
     // Send it to the screen: it can still be being sent when this returns.
     sr_display_present(display);
@@ -1492,13 +1540,11 @@ void app_event(const app_event_t* event)
             world_type = (world_type_t)((world_type + 1) % WORLD_TYPE_COUNT);
             reset_camera();
             resize(display->backbuffer);
-            make_label();
             idle_ms = 0;
         }
         else if (event->key.key == APP_KEY_ENTER || event->key.key == APP_KEY_BUTTON_1 + 1)
         {
             ++world_number;
-            make_label();
             idle_ms = 0;
         }
         break;
@@ -1578,5 +1624,5 @@ void app_event(const app_event_t* event)
 // can't lean on what the implementations include.
 #define SR_BACKBUFFER_IMPLEMENTATION
 #include "sr_backbuffer.h"
-#define NOTO_SANS_REGULAR_8PT_7B_IMPLEMENTATION
-#include "noto_sans_regular_8pt_7b.h"
+#define MINOGRAM_6X10_IMPLEMENTATION
+#include "minogram_6x10.h"
