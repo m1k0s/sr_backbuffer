@@ -11,7 +11,9 @@
 //   and those into quarters, down to a level of detail. Each division is a box: one wholly
 //   outside the view is dropped with everything in it, and one wholly inside one of the view's
 //   bounding planes no longer tests against it (off_division). Divisions stop dividing once they
-//   are a few pixels across on the screen (projected_size), so detail follows distance.
+//   are a few pixels across on the screen, so detail follows distance: the blocks' by the box
+//   (projected_size); the landscape's by its side alone (terrain_divides), which neighbours agree
+//   on, so that neighbours drawn are at most a level apart and meet without cracks.
 // - The square is centred on the point of a lattice, LATTICE units apart, nearest the camera, so
 //   every division is aligned to the lattice wherever the camera is: a division is the same
 //   whichever square it is reached from. The lattice's points take the landscape's heights from
@@ -34,7 +36,8 @@
 // above it, and is smoother to stand more levels of detail (TERRAIN_ROUGHNESS); the horizon is
 // filled, with sky above it and the sea or the plain below (the original's horizon filler didn't
 // work, and was left out); the colours are shaded smoothly rather than in a 256-colour palette;
-// the world has no edge; and the camera flies.
+// the world has no edge; the landscape has no cracks between levels of detail; and the camera
+// flies.
 //
 // The controls:
 // - Left and right turn, up and down fly forward and back, Page Up and Page Down climb and
@@ -179,6 +182,12 @@ static sr_fixed_t half_width;
 static sr_fixed_t half_height;
 static sr_fixed_t focal;
 static int32_t screen_diameter;
+
+// What the landscape's divisions are measured against when deciding to divide (terrain_divides):
+// the camera's height above the ground under it, in whole units, at least 1; and the focal
+// length in whole pixels, at least twice DETAIL_PIXELS.
+static int32_t detail_height = 1;
+static int32_t detail_focal = 2 * DETAIL_PIXELS;
 
 // The light's direction, a unit vector, and the colours as 0xRRGGBB.
 static sr_fixed_t light[3];
@@ -332,9 +341,20 @@ static void unit_normal(sr_fixed_t* n, const sr_fixed_t* a, const sr_fixed_t* b,
 
 // The point where the line from a to b crosses a plane, given how far each is from it (ma and
 // mb, of opposite signs): its first dims components. The ratio is taken in 64 bits, as a
-// fixed-point fraction of a long edge would be several units out.
+// fixed-point fraction of a long edge would be several units out. It is taken from the end
+// further below the plane, so that two polygons sharing the edge, which may give its ends
+// either way round, round the point the same way and meet there.
 static void cut(sr_fixed_t* d, const sr_fixed_t* a, const sr_fixed_t* b, sr_fixed_t ma, sr_fixed_t mb, int32_t dims)
 {
+    if (ma > mb)
+    {
+        const sr_fixed_t* swap = a;
+        a = b;
+        b = swap;
+        const sr_fixed_t m = ma;
+        ma = mb;
+        mb = m;
+    }
     const int64_t span = (int64_t)ma - mb;
     for (int32_t i = 0; i < dims; ++i)
     {
@@ -529,9 +549,7 @@ static bool on_screen(uint32_t* check, const sr_fixed_t* const* points, int32_t 
 
 // About how many pixels across the division at m with half-extents r, relative to the camera,
 // is on the screen, at the nearest its box comes: the screen's width if the box reaches the
-// camera or fills half the screen. Its size is its width, not its height: the landscape's
-// boxes are as tall as its surface can still go, several times their width at the deepest
-// levels, which would divide the ground under the camera to single units.
+// camera or fills half the screen. Its size is its width, not its height.
 static int32_t projected_size(const sr_fixed_t* m, const sr_fixed_t* r)
 {
     const sr_fixed_t depth = dot(forward, m) - dot_abs(forward, r);
@@ -558,6 +576,25 @@ static void project(int16_t* xy, const sr_fixed_t* v)
     const int64_t limit = SR_INT32_TO_FIXED(16000);
     xy[0] = (int16_t)SR_FIXED_TO_INT32((sr_fixed_t)(x < -limit ? -limit : x > limit ? limit : x) + SR_FIXED_1 / 2);
     xy[1] = (int16_t)SR_FIXED_TO_INT32((sr_fixed_t)(y < -limit ? -limit : y > limit ? limit : y) + SR_FIXED_1 / 2);
+}
+
+// Whether the triangle a, b, c, relative to the camera, faces it: by which way round its corners
+// go on the screen, where all three are in front of the near plane. That is what is filled, so a
+// triangle seen almost edge on is drawn if it covers pixels, whichever way its normal rounds;
+// tested in 3D, such a triangle could be dropped, leaving a crack in the ground behind it
+// unfilled. Otherwise, in_3d, the sign of its normal against the camera.
+static bool facing(const sr_fixed_t* a, const sr_fixed_t* b, const sr_fixed_t* c, bool in_3d)
+{
+    if (dot(forward, a) < NEAR || dot(forward, b) < NEAR || dot(forward, c) < NEAR)
+    {
+        return in_3d;
+    }
+    int16_t pa[2], pb[2], pc[2];
+    project(pa, a);
+    project(pb, b);
+    project(pc, c);
+    const int64_t turn = (int64_t)(pb[0] - pa[0]) * (pc[1] - pa[1]) - (int64_t)(pb[1] - pa[1]) * (pc[0] - pa[0]);
+    return turn == 0 ? in_3d : turn < 0;
 }
 
 // Fills a polygon of 3 points, or 4 with d, relative to the camera, telling sr_fill_polygon the
@@ -827,7 +864,7 @@ static void wet_triangle(uint32_t check, const sr_fixed_t* a, const sr_fixed_t* 
     sr_fixed_t n[3];
     unit_normal(n, a, b, c);
     const sr_pixel_t land = shade_normal(ground_color, n);
-    const bool visible = dot(n, a) < 0;
+    const bool visible = facing(a, b, c, dot(n, a) < 0);
     const uint32_t corner = (a[2] < surface ? 1u : 0u) | (b[2] < surface ? 2u : 0u) | (c[2] < surface ? 4u : 0u);
     switch (corner)
     {
@@ -912,12 +949,40 @@ static void terrain_halves(uint32_t check, const sr_fixed_t* a, const sr_fixed_t
     }
 }
 
-// The smallest division of the landscape, centred on (xm, ym) with half-size rr, whose corners'
-// heights are in z: four triangles round its middle, the furthest first, as the original drew
-// it. Each is halved at the middle of its edge, as the division's grid is made one level
-// deeper, so that a neighbour drawn a level deeper meets it there rather than leaving a crack.
+// Whether the landscape's division at level, centred on (xm, ym) with half-size rr, is divided:
+// whether its side, 2 rr, is more than DETAIL_PIXELS across on the screen at the nearest it
+// could be. That is its distance from the camera across the ground, along x or y, or the
+// camera's height over the ground under it if more: the same for the division wherever it is
+// asked from, which a division's height bounds wouldn't be, as a neighbour doesn't know them.
+//
+// Neighbouring divisions drawn are never more than a level apart. A division drawn whole is at
+// least K rr away, K = detail_focal / DETAIL_PIXELS. A quarter of its neighbour, half-size
+// rr / 2, touches it, so it is at least (K - 1) rr away, and divides only if nearer than
+// K rr / 2: never, with K at least 2, which detail_focal keeps it. So a division drawn whole
+// meets a neighbour drawn whole, or one divided once, or is a quarter of one drawn whole.
+static bool terrain_divides(int32_t level, int32_t rr, uint32_t xm, uint32_t ym)
+{
+    if (level >= TERRAIN_LEVELS)
+    {
+        return false;
+    }
+    const int32_t dx = (int32_t)(xm - camera_units[0]);
+    const int32_t dy = (int32_t)(ym - camera_units[1]);
+    const int32_t ax = dx < 0 ? -dx : dx;
+    const int32_t ay = dy < 0 ? -dy : dy;
+    const int32_t across = (ax > ay ? ax : ay) - rr;
+    const int32_t distance = across > detail_height ? across : detail_height;
+    return (int64_t)distance * DETAIL_PIXELS < (int64_t)rr * detail_focal;
+}
+
+// The smallest division of the landscape at level, centred on (xm, ym) with half-size rr, whose
+// corners' heights are in z: four triangles round its middle, the furthest first, as the
+// original drew it. A side whose neighbour is divided is halved at its middle, where the
+// neighbour's quarters meet, so that they meet it there rather than leave a crack; the
+// neighbour's quarters are drawn whole (terrain_divides). A side whose neighbour is drawn whole
+// or is a quarter of a division drawn whole is a straight line, as the neighbour draws it.
 // Not inlined: its grid of points would be in every level of terrain()'s recursion's stack.
-static SR_NOINLINE void terrain_show(uint32_t check, int32_t rr, uint32_t xm, uint32_t ym, sr_fixed_t* z, sr_fixed_t perturb)
+static SR_NOINLINE void terrain_show(uint32_t check, int32_t level, int32_t rr, uint32_t xm, uint32_t ym, sr_fixed_t* z, sr_fixed_t perturb)
 {
     terrain_divide(z, rr, xm, ym, perturb);
     // The grid's points, indexed as z is, relative to the camera.
@@ -928,32 +993,83 @@ static SR_NOINLINE void terrain_show(uint32_t check, int32_t rr, uint32_t xm, ui
         relative(p[i], xm + (uint32_t)((i / 3 - 1) * rr), ym + (uint32_t)((i % 3 - 1) * rr), z[i]);
         highest = fixed_max(highest, z[i]);
     }
+    // The four sides, each a corner, its middle and the next corner going round the middle, and
+    // where each side's neighbour is, in half-sizes: below in y, above in x, above in y, below
+    // in x. Whether each neighbour is divided, so the side is halved.
+    static const uint8_t edge[4][3] = { { 0, 3, 6 }, { 6, 7, 8 }, { 8, 5, 2 }, { 2, 1, 0 } };
+    static const int8_t neighbor[4][2] = { { 0, -2 }, { 2, 0 }, { 0, 2 }, { -2, 0 } };
+    bool halved[4];
+    bool any_halved = false;
+    for (int32_t side = 0; side < 4; ++side)
+    {
+        const int32_t nx = neighbor[side][0];
+        const int32_t ny = neighbor[side][1];
+        const uint32_t neighbor_x = xm + (uint32_t)(nx * rr);
+        const uint32_t neighbor_y = ym + (uint32_t)(ny * rr);
+        halved[side] = terrain_divides(level, rr, neighbor_x, neighbor_y);
+        any_halved = any_halved || halved[side];
+#ifndef NDEBUG
+        if (halved[side])
+        {
+            // The neighbour's two quarters along the side are drawn whole.
+            const int32_t half = rr / 2;
+            const uint32_t toward_x = neighbor_x - (uint32_t)(nx / 2 * half);
+            const uint32_t toward_y = neighbor_y - (uint32_t)(ny / 2 * half);
+            assert(!terrain_divides(level + 1, half, toward_x + (uint32_t)(ny != 0 ? half : 0), toward_y + (uint32_t)(nx != 0 ? half : 0)));
+            assert(!terrain_divides(level + 1, half, toward_x - (uint32_t)(ny != 0 ? half : 0), toward_y - (uint32_t)(nx != 0 ? half : 0)));
+        }
+#endif
+    }
     const sr_fixed_t surface = -camera_height;
-    // Wholly under the sea: a flat piece of it.
+    const sr_fixed_t* m = p[4];
+    // Wholly under the sea: a flat piece of it, in one if no side is halved.
     if (highest <= 0)
     {
-        for (int32_t i = 0; i < 9; i += 2)
+        for (int32_t i = 0; i < 9; ++i)
         {
             p[i][2] = surface;
         }
-        quad(check, water_pixel, p[0], p[6], p[8], p[2]);
+        if (!any_halved)
+        {
+            quad(check, water_pixel, p[0], p[6], p[8], p[2]);
+            return;
+        }
+        for (int32_t side = 0; side < 4; ++side)
+        {
+            const uint8_t* e = edge[side];
+            if (halved[side])
+            {
+                triangle(check, water_pixel, p[e[0]], p[e[1]], m);
+                triangle(check, water_pixel, p[e[1]], p[e[2]], m);
+            }
+            else
+            {
+                triangle(check, water_pixel, p[e[0]], p[e[2]], m);
+            }
+        }
         return;
     }
-    const sr_fixed_t* m = p[4];
+    // The four triangles round the middle, the furthest first.
     const uint32_t sort = (m[0] + m[1] >= 0 ? 1u : 0u) | (m[0] - m[1] >= 0 ? 2u : 0u);
-    // The four triangles, a to b, b to c, c to d and d to a, the corners going round the middle.
     static const uint8_t order[4][4] = { { 0, 3, 1, 2 }, { 1, 2, 0, 3 }, { 3, 0, 2, 1 }, { 2, 3, 1, 0 } };
-    static const uint8_t edge[4][3] = { { 0, 3, 6 }, { 6, 7, 8 }, { 8, 5, 2 }, { 2, 1, 0 } };
     for (int32_t i = 0; i < 4; ++i)
     {
-        const uint8_t* e = edge[order[sort][i]];
-        terrain_halves(check, p[e[0]], p[e[1]], p[e[2]], m, surface);
+        const uint32_t side = order[sort][i];
+        const uint8_t* e = edge[side];
+        if (halved[side])
+        {
+            terrain_halves(check, p[e[0]], p[e[1]], p[e[2]], m, surface);
+        }
+        else
+        {
+            wet_triangle(check, p[e[0]], p[e[2]], m, surface);
+        }
     }
 }
 
 // One quarter (quadrant: bit 0 for the higher x, bit 1 for the higher y) of the division at
 // (xm, ym) with half-size rr, whose 3 by 3 grid of heights is z_old: dropped if out of view,
-// drawn if small enough, otherwise its own grid made and its quarters drawn, furthest first.
+// drawn if not divided, otherwise its own grid made and its quarters drawn, furthest first.
 static void terrain(uint32_t check, int32_t level, int32_t rr, uint32_t xm, uint32_t ym, const sr_fixed_t* z_old, uint32_t quadrant)
 {
     rr >>= 1;
@@ -973,9 +1089,9 @@ static void terrain(uint32_t check, int32_t level, int32_t rr, uint32_t xm, uint
         return;
     }
     const sr_fixed_t perturb = terrain_perturb[level];
-    if (level == TERRAIN_LEVELS || projected_size(m, r) <= DETAIL_PIXELS)
+    if (!terrain_divides(level, rr, xm, ym))
     {
-        terrain_show(check, rr, xm, ym, z_new, perturb);
+        terrain_show(check, level, rr, xm, ym, z_new, perturb);
         return;
     }
     terrain_divide(z_new, rr, xm, ym, perturb);
@@ -1206,6 +1322,8 @@ static void resize(const sr_backbuffer_t* backbuffer)
     // The original's: the screen's width, a field of view of 53 degrees across.
     focal = SR_FIXED_MUL(2 * half_width, zoom);
     screen_diameter = backbuffer->width;
+    const int32_t focal_pixels = SR_FIXED_TO_INT32(focal);
+    detail_focal = focal_pixels < 2 * DETAIL_PIXELS ? 2 * DETAIL_PIXELS : focal_pixels;
 
     platform_screen_t screen;
     platform_screen(&screen);
@@ -1314,6 +1432,9 @@ static void move(uint32_t ms)
     camera_height += SR_FIXED_MUL(climb, seconds);
     const sr_fixed_t lowest = ground + CLEARANCE;
     camera_height = camera_height < lowest ? lowest : camera_height > HEIGHT_MAX ? HEIGHT_MAX : camera_height;
+    // The ground's highest bound under the camera, so never further below than the landscape.
+    const int32_t height = SR_FIXED_TO_INT32(camera_height - ground);
+    detail_height = height < 1 ? 1 : height;
 }
 
 void app_frame(void)
