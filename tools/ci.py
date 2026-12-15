@@ -113,12 +113,14 @@ error_line = re.compile(r'(\berror\b(?!s? generated)|\bfatal\b|Killed: \d|Segmen
 def job_log(job):
     # The job's log, without the runner's timestamps; the index after its first failed step
     # (the runner's line naming it, and its exit code), or its end; the step; the step's first
-    # error line, or ''.
+    # error line, else its first line naming the CI's failure (as when the runner fails to set up
+    # an action, before any step), or ''.
     lines = [re.sub(r'^\d{4}-\d\d-\d\dT[\d:.]+Z ', '', line) for line in get(f"actions/jobs/{job['id']}/logs", raw=True).splitlines()]
     end = next((i + 2 for i, line in enumerate(lines) if 'Failure - ' in line), len(lines))
     step = next((line.split('Failure - ', 1)[1] for line in lines[:end] if 'Failure - ' in line), 'the end of its log')
     start = max((i for i, line in enumerate(lines[:end]) if line.startswith('::group::Run ')), default=0)
-    first = next((line.strip() for line in lines[start:end] if error_line.search(line) and 'Failure - ' not in line), '')
+    first = next((line.strip() for pattern in (error_line, infra_line) for line in lines[start:end]
+                  if pattern.search(line) and 'Failure - ' not in line), '')
     return lines, end, step, first
 
 
@@ -127,7 +129,8 @@ def job_log(job):
 infra_step = re.compile(r'^(Set up job|Complete job|Main actions/(checkout|cache|setup-python)|Main pip install)')
 infra_line = re.compile(r'no route to host|could not resolve|connection (reset|refused|timed out)|'
                         r'temporary failure|Working directory .*/workspace/|apt-get|signal: killed|'
-                        r'Killed: 9|no space left', re.IGNORECASE)
+                        r'Killed: 9|no space left|Unable to (pull|reset)|being used by another process',
+                        re.IGNORECASE)
 
 
 def infrastructure(step, first):
