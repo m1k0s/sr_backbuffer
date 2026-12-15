@@ -69,6 +69,7 @@ Start with the hello worlds: each is one short file that shows the least an app 
 | `alien_march` | A fixed shooter in the arcade classics' manner: 1-bit sprites, shields that wear away, buttons or touch. |
 | `alien_march_3d` | The same game in 3D: low-poly figures animated by key frames, shields that crumble in stages, on a floor seen from behind the cannon. |
 | `ruin_dash` | A one-button runner: the animated character jumps, slides and kicks through a Kenney forest past archers, picking up relics. |
+| `procedural_worlds` | Two worlds made up as they are drawn, a fractal landscape with a sea and a plain of blocks: recursive subdivision with culling and level of detail, painted back to front without a depth buffer, flown through. |
 | `demo` | The test app: every 2D and 3D scene, and Nuklear's demo with `-DTEST_NUKLEAR=1`. |
 
 ![Ruin Dash playing itself at the Waveshare ESP32-S3-Touch-AMOLED-1.8's 368x448: a jump over
