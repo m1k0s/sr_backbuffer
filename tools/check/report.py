@@ -11,6 +11,9 @@ import collections
 import re
 import sys
 
+# Each line as it comes, into a pipe or a file too, for whoever follows the output.
+sys.stdout.reconfigure(line_buffering=True)
+
 repo = sys.argv[1].rstrip('/') + '/'
 lines = collections.defaultdict(dict)                       # file -> line -> most runs
 functions = collections.defaultdict(dict)                   # file -> line -> most runs

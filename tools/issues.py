@@ -82,6 +82,9 @@ It runs gh, signed in with the repo and project scopes (gh auth refresh -s proje
 #   a label's lists the issues that have it (link).
 import argparse, json, os, re, select, subprocess, sys, urllib.parse
 
+# Each line as it comes, into a pipe or a file too, for whoever follows the output.
+sys.stdout.reconfigure(line_buffering=True)
+
 STATUS_PREFIX = 'status/'
 CLOSED_STATUS = 'status/done'
 ISSUE_FIELDS = ('number title state url id labels(first: 100) { nodes { name } }'

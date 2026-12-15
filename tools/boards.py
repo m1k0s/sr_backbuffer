@@ -15,6 +15,9 @@
 # pyserial on Linux; on the Mac, runs itself again with PlatformIO's Python if it has to.
 import argparse, configparser, json, os, re, subprocess, sys
 
+# Each line as it comes, into a pipe or a file too, for whoever follows the output.
+sys.stdout.reconfigure(line_buffering=True)
+
 try:
     import fcntl
 except ImportError:

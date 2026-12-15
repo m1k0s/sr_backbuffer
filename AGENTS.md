@@ -85,7 +85,8 @@ platforms\windows\build.bat [debug|release] [app] [flags]  # on Windows (CC=cl f
   `SR_CTZ32`, `SR_POPCOUNT32`, `SR_BSWAP16`, `SR_NEVER_TAKEN`) and add one beside them for
   anything new.
 - **Regression tests:** `tools/check/regression.sh` after any change that could alter
-  pixels. A change meant to alter them looks with `--compare`, then runs `--update` and commits
+  pixels, with `--sanitize` too before `tools/ci.py` when a change keeps a pointer past a
+  call. A change meant to alter them looks with `--compare`, then runs `--update` and commits
   the golden files' diff with it (`tools/check/README.md`). The hashes are the same on clang,
   gcc, clang-cl and cl only without fused multiply-adds (`-ffp-contract=off`): Nuklear lays out
   in floats. Run the app too when a change affects rendering, and see it with
@@ -120,6 +121,8 @@ Shared code never includes platform headers (`<Cocoa/Cocoa.h>`, `<X11/Xlib.h>`, 
 - C99 for the library, the apps, the tests and the platforms; `main_esp32.cpp` is C++,
   `main_macos.m` Objective-C. No C11 atomics: the compilers' (`__atomic_*`, `_Interlocked*`).
   Public headers wrap declarations in `extern "C"`.
+- A Python tool starts with `sys.stdout.reconfigure(line_buffering=True)` (under `__main__` if
+  imported), so its output reaches a file as it comes.
 - Formatting: `.editorconfig` (batch files are CRLF). Allman braces. `snake_case`; library
   symbols `sr_`/`SR_`, types end in `_t`. Names are US English (`color`, `center`), comments UK
   (`colour`, `centre`).

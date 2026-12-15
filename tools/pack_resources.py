@@ -87,6 +87,8 @@ def write(folder, out, most=None):
 
 
 if __name__ == "__main__":
+    # Each line as it comes, into a pipe or a file too, for whoever follows the output.
+    sys.stdout.reconfigure(line_buffering=True)
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0],
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("folder", help="the resources folder (missing: an empty pack)")

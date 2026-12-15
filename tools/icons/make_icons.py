@@ -16,6 +16,7 @@ It writes:
 """
 import os
 import struct
+import sys
 import zlib
 
 REPO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
@@ -124,5 +125,7 @@ def make_windows():
 
 
 if __name__ == "__main__":
+    # Each line as it comes, into a pipe or a file too, for whoever follows the output.
+    sys.stdout.reconfigure(line_buffering=True)
     make_linux()
     make_windows()

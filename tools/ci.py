@@ -48,6 +48,9 @@
 import argparse, json, os, re, shlex, subprocess, sys, tempfile, time, urllib.error, urllib.request
 import debian
 
+# Each line as it comes, into a pipe or a file too, for whoever follows the output.
+sys.stdout.reconfigure(line_buffering=True)
+
 poll = 10          # seconds between looks at the run
 log_lines = 30     # of a failed job's log, up to its failed step
 patience = 600     # seconds a dropped connection is retried before giving up
