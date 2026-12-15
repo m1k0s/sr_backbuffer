@@ -19,6 +19,7 @@
 		F7C0A6000000000000000079 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F73DC0C52C8E011D0019A104 /* Assets.xcassets */; };
 		F7C0A6000000000000000086 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F73DC0C52C8E011D0019A104 /* Assets.xcassets */; };
 		F7C0A6000000000000000058 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F73DC0C52C8E011D0019A104 /* Assets.xcassets */; };
+		F7C0A6000000000000000091 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F73DC0C52C8E011D0019A104 /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -34,6 +35,7 @@
 		F7C0A6000000000000000075 /* ruin_dash.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ruin_dash.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F7C0A6000000000000000082 /* power_test.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = power_test.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F7C0A6000000000000000054 /* alien_march.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = alien_march.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		F7C0A600000000000000008D /* procedural_worlds.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = procedural_worlds.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F7988C8D2C7B28090009E0CA /* nuklear.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = nuklear.h; path = "external/Nuklear-4.13.4/nuklear.h"; sourceTree = "<group>"; };
 		F7988C9A2C7B28940009E0CA /* demo.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = demo.c; path = "external/Nuklear-4.13.4/demo/demo.c"; sourceTree = "<group>"; };
 		F7988CA82C7FD9050009E0CA /* backbuffer.entitlements */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.entitlements; path = platforms/macos/backbuffer.entitlements; sourceTree = "<group>"; };
@@ -176,6 +178,13 @@
 			);
 			target = F7C0A6000000000000000053 /* alien_march */;
 		};
+		F7C0A6000000000000000095 /* Exceptions for "platforms/desktop" folder in "procedural_worlds" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				build_flags.txt,
+			);
+			target = F7C0A600000000000000008C /* procedural_worlds */;
+		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -267,6 +276,14 @@
 			path = apps/alien_march;
 			sourceTree = "<group>";
 		};
+		F7C0A600000000000000008B /* apps/procedural_worlds */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			explicitFolders = (
+				resources,
+			);
+			path = apps/procedural_worlds;
+			sourceTree = "<group>";
+		};
 		F7C0A600000000000000002A /* apps/content/meshes */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = apps/content/meshes;
@@ -334,6 +351,7 @@
 				F7C0A600000000000000007D /* Exceptions for "platforms/desktop" folder in "ruin_dash" target */,
 				F7C0A600000000000000008A /* Exceptions for "platforms/desktop" folder in "power_test" target */,
 				F7C0A600000000000000005C /* Exceptions for "platforms/desktop" folder in "alien_march" target */,
+				F7C0A6000000000000000095 /* Exceptions for "platforms/desktop" folder in "procedural_worlds" target */,
 			);
 			path = platforms/desktop;
 			sourceTree = "<group>";
@@ -428,6 +446,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		F7C0A600000000000000008F /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -449,6 +474,7 @@
 				F7C0A6000000000000000073 /* apps/ruin_dash */,
 				F7C0A6000000000000000080 /* apps/power_test */,
 				F7C0A6000000000000000052 /* apps/alien_march */,
+				F7C0A600000000000000008B /* apps/procedural_worlds */,
 				F7C0A600000000000000002A /* apps/content/meshes */,
 				F7C0A6000000000000000003 /* lib/backbuffer */,
 				F7C0A6000000000000000005 /* lib/nuklear */,
@@ -477,6 +503,7 @@
 				F7C0A6000000000000000075 /* ruin_dash.app */,
 				F7C0A6000000000000000082 /* power_test.app */,
 				F7C0A6000000000000000054 /* alien_march.app */,
+				F7C0A600000000000000008D /* procedural_worlds.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -769,6 +796,29 @@
 			productReference = F7C0A6000000000000000054 /* alien_march.app */;
 			productType = "com.apple.product-type.application";
 		};
+		F7C0A600000000000000008C /* procedural_worlds */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F7C0A6000000000000000092 /* Build configuration list for PBXNativeTarget procedural_worlds */;
+			buildPhases = (
+				F7C0A600000000000000008E /* Sources */,
+				F7C0A600000000000000008F /* Frameworks */,
+				F7C0A6000000000000000090 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				F7C0A600000000000000008B /* apps/procedural_worlds */,
+				F7C0A600000000000000000D /* platforms/desktop */,
+				F7C0A600000000000000000F /* platforms/posix */,
+				F7C0A6000000000000000011 /* platforms/macos/src */,
+			);
+			name = procedural_worlds;
+			productName = procedural_worlds;
+			productReference = F7C0A600000000000000008D /* procedural_worlds.app */;
+			productType = "com.apple.product-type.application";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -807,6 +857,7 @@
 				F7C0A6000000000000000074 /* ruin_dash */,
 				F7C0A6000000000000000081 /* power_test */,
 				F7C0A6000000000000000053 /* alien_march */,
+				F7C0A600000000000000008C /* procedural_worlds */,
 			);
 		};
 /* End PBXProject section */
@@ -900,6 +951,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		F7C0A6000000000000000090 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F7C0A6000000000000000091 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -975,6 +1034,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		F7C0A6000000000000000055 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F7C0A600000000000000008E /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -1333,6 +1399,17 @@
 			};
 			name = Debug;
 		};
+		F7C0A6000000000000000093 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				HEADER_SEARCH_PATHS = (
+					"$(PROJECT_DIR)/../../apps/procedural_worlds",
+					"$(inherited)",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "com.steliaros.procedural-worlds";
+			};
+			name = Debug;
+		};
 		F7C0A600000000000000003F /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -1396,6 +1473,17 @@
 					"$(inherited)",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = "com.steliaros.alien-march";
+			};
+			name = Release;
+		};
+		F7C0A6000000000000000094 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				HEADER_SEARCH_PATHS = (
+					"$(PROJECT_DIR)/../../apps/procedural_worlds",
+					"$(inherited)",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "com.steliaros.procedural-worlds";
 			};
 			name = Release;
 		};
@@ -1506,6 +1594,15 @@
 			buildConfigurations = (
 				F7C0A600000000000000005A /* Debug */,
 				F7C0A600000000000000005B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		F7C0A6000000000000000092 /* Build configuration list for PBXNativeTarget procedural_worlds */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F7C0A6000000000000000093 /* Debug */,
+				F7C0A6000000000000000094 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
