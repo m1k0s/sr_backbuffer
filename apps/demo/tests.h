@@ -168,6 +168,13 @@ void test_3d_sprites_draw(sr_backbuffer_t* backbuffer, sr_fixed_t ox, sr_fixed_t
 // it every 8 pixels, coloured by the mesh or sprite each point shows, as test_3d_scene_picking.
 void test_3d_sprites_press(int32_t x, int32_t y);
 void test_3d_sprites_picking(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, uint32_t frame, sr_fixed_t ox, sr_fixed_t oy);
+// Blending (tests_3d_blending.c): alpha pixmaps' sprites, additive ones and faded ones around a
+// cube on a floor, some beyond it in fog, the camera circling with the angle and fades and glows
+// pulsing with the frame. Comes in the same two halves as test_3d_sprites; test_3d_blending
+// draws it whole.
+void test_3d_blending(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, uint32_t frame, sr_fixed_t ox, sr_fixed_t oy);
+void test_3d_blending_prepare(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cosa, uint32_t frame, sr_fixed_t ox, sr_fixed_t oy, uint16_t band_count, sr_run_parallel_t run);
+void test_3d_blending_draw(sr_backbuffer_t* backbuffer, sr_run_parallel_t run);
 // What test_motion shows: a ball, where it is, and the motion sensors' readings
 // (platform_motion_t's, along the backbuffer's axes).
 typedef struct

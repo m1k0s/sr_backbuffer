@@ -47,7 +47,9 @@ extern "C" {
  *    (sr_3d_placement_t) a position, rotation and scale to make a transform from.
  *  - **Sprites** (sr_3d_sprite_t): billboards that face the camera, a frame of a sprite sheet each,
  *    at a size in world units or at their image's own size, depth-tested with the meshes and
- *    cut out by a keyed image's key (sr_3d_draw_sprites(), sr_3d_prepare_sprites()). A mesh's
+ *    cut out by a keyed image's key (sr_3d_draw_sprites(), sr_3d_prepare_sprites()). An alpha
+ *    pixmap's sprites blend by its alpha, additive ones add (SR_3D_BLEND_ADD), and each can
+ *    fade out (sr_3d_sprite_instance_t::fade). A mesh's
  *    keyed diffuse map cuts out its key too (sr_3d_material_t).
  *  - **Fog** (sr_3d_fog_t): what is drawn fades into a colour with its distance along the view,
  *    given to a mesh's or sprites' draw call (sr_3d_draw_mesh_args_t::fog).
@@ -338,6 +340,15 @@ typedef uint16_t sr_3d_depth_t;
  *  @endcode
  */
 #define SR_3D_COLOR_WRITE_OFF 0x4
+
+/**
+ *  sr_3d_sprite_t::compositing flag: add the sprite's colour to what is behind it, as M3G's
+ *  CompositingMode.ALPHA_ADD, for glows, sparks and fire. An alpha pixmap's colour is
+ *  premultiplied by its alpha, so its soft edges fade into what is behind them; its texels of
+ *  alpha 0 are cut out as a key is. Fog fades it towards black. Usually with
+ *  SR_3D_DEPTH_WRITE_OFF, so that what is drawn after it shows through.
+ */
+#define SR_3D_BLEND_ADD 0x8
 
 /**
  *  sr_3d_material_t::texture_blend: the lit colour times the texel, the default (M3G's
@@ -1386,9 +1397,15 @@ void sr_3d_draw_mesh_with_args(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_
  *  A sprite: an image, or a frame of a sprite sheet, drawn at a point in the world as a rect
  *  facing the screen, as M3G's Sprite3D. It is depth tested against meshes at that point's depth
  *  and not lit. A keyed pixmap's key and a bitmap's clear bits aren't drawn, so it can be cut out.
+ *  An alpha pixmap (sr_backbuffer_type_alpha) blends by its texels' alpha, as sr_draw_image()
+ *  draws it; its texels of alpha 0 are cut out as a key is, depth included. A blended sprite
+ *  reads what is behind it, so draw it after what it is in front of.
  *  @code
  *  static const sr_3d_sprite_t tree = { .sheet = &tree_sheet,
  *      .size = { SR_FLOAT_TO_FIXED(2.0f), SR_FLOAT_TO_FIXED(3.0f) }, .anchor = SR_3D_SPRITE_BOTTOM };
+ *  static const sr_3d_sprite_t spark = { .sheet = &spark_sheet,
+ *      .size = { SR_FLOAT_TO_FIXED(0.5f), SR_FLOAT_TO_FIXED(0.5f) },
+ *      .compositing = SR_3D_DEPTH_WRITE_OFF | SR_3D_BLEND_ADD };
  *  @endcode
  */
 typedef struct
@@ -1396,7 +1413,7 @@ typedef struct
     const sr_sprite_sheet_t* sheet; ///< Its image or sprite sheet.
     sr_fixed_t size[2];             ///< Its width and height in world units, smaller with distance under a perspective projection; or { 0, 0 } for unscaled: the frame's size in pixels at any distance, as for a label.
     uint8_t anchor;                 ///< Which point of it is at its position: SR_3D_SPRITE_CENTER (0) or SR_3D_SPRITE_BOTTOM.
-    uint8_t compositing;            ///< SR_3D_DEPTH_TEST_OFF and SR_3D_DEPTH_WRITE_OFF flags, as sr_3d_material_t::compositing, or 0 to test and write depth. Drawn without a z-buffer, both are on.
+    uint8_t compositing;            ///< SR_3D_DEPTH_TEST_OFF, SR_3D_DEPTH_WRITE_OFF and SR_3D_BLEND_ADD flags, as sr_3d_material_t::compositing, or 0 to test and write depth and draw over what is behind it. Drawn without a z-buffer, both depth flags are on.
     sr_pixel_t color;               ///< The colour of a bitmap's set bits.
 } sr_3d_sprite_t;
 
@@ -1409,6 +1426,7 @@ typedef struct
     sr_fixed_t position[3];         ///< Where its anchor is, in world space.
     uint16_t frame;                 ///< The frame of its sheet.
     uint8_t flags;                  ///< SR_SPRITE_FLIP_X and SR_SPRITE_FLIP_Y, or 0.
+    uint8_t fade;                   ///< How far it is faded out, its colour and alpha scaled together by 1 - fade / 255: 0, the default, for not at all, to 255 for invisible, which draws nothing, depth included. A faded sprite blends over what is behind it.
 } sr_3d_sprite_instance_t;
 
 /**
@@ -1798,8 +1816,10 @@ bool sr_3d_pick_mesh(const sr_3d_ray_t* ray, const sr_3d_mesh_t* mesh, const sr_
  *    the camera draws it at, whatever the distance. A ray of one's own, such as a line of sight,
  *    meets the rect the camera shows at the sprite's depth.
  *  - A sprite drawing drops is never hit: one nearer than the near plane, too big or small to
- *    draw, or off the viewport. A ray parallel to its plane never meets it. Its compositing is
- *    ignored: a sprite drawn over everything (SR_3D_DEPTH_TEST_OFF) is still hit at its depth.
+ *    draw, faded out (a fade of 255), or off the viewport. An alpha pixmap's texels of alpha 0
+ *    aren't drawn, so they aren't hit either, as a key isn't. A ray parallel to its plane never
+ *    meets it. Its compositing is ignored: a sprite drawn over everything (SR_3D_DEPTH_TEST_OFF)
+ *    is still hit at its depth.
  *  - It allocates nothing and only reads the sprite, its sheet and image, so it can be called
  *    while they are drawn, and on several threads at once.
  *  @param ray      the ray (sr_3d_ray_t), in world space.
@@ -3334,8 +3354,11 @@ typedef struct
     int16_t y1;
     sr_pixel_t color;                   // A keyed pixmap's key, or the colour of a bitmap's set bits (fogged already).
     sr_3d_depth_t depth;                // The sprite's depth, at every pixel.
-    sr_pixel_t fog;                     // A pixmap's fog colour,
+    sr_pixel_t fog;                     // A pixmap's fog colour (black for an additive one),
     uint8_t fog_share;                  // and its share of each pixel, 0 to 255 for all of it: 0 for none.
+    uint8_t blend;                      // A blended sprite's (sr_3d_interpolate_scanline_sprite_blended): SR_3D_BLEND_ADD, SR_3D_SPRITE_FADED if it fades its texels and SR_3D_SPRITE_FOGGED if it fogs them.
+    uint8_t depth_mode;                 // A blended sprite's SR_3D_DEPTH_TEST_OFF and SR_3D_DEPTH_WRITE_OFF flags.
+    uint16_t keep;                      // A blended sprite's colour and alpha scale, from its fade: 0 to 256 for all of it.
 } sr_3d_sprite_context_t;
 
 // What sr_3d_fog_share multiplies a distance past the fog's beginning by: 2^30 over its depth,
@@ -3372,17 +3395,26 @@ static SR_NOINLINE sr_pixel_t sr_3d_fog_pixel(sr_pixel_t pixel, sr_pixel_t fog, 
 }
 
 // What a sprite's image is, for its scanline function: a keyed pixmap, a bitmap with the first
-// pixel of each byte in its lowest or highest bit, or an opaque pixmap.
+// pixel of each byte in its lowest or highest bit, an opaque pixmap or an alpha pixmap.
 #define SR_3D_SPRITE_KEYED 0
 #define SR_3D_SPRITE_BITMAP_LSB 1
 #define SR_3D_SPRITE_BITMAP_MSB 2
 #define SR_3D_SPRITE_PIXMAP 3
-#define SR_3D_SPRITE_FORMATS 4
+#define SR_3D_SPRITE_ALPHA 4
+#define SR_3D_SPRITE_FORMATS 5
+
+// sr_3d_sprite_context_t::blend: the sprite fades its texels, and fogs them
+// (sr_alpha_texel_fade).
+#define SR_3D_SPRITE_FADED 0x1
+#define SR_3D_SPRITE_FOGGED 0x2
+
+// The bits of an alpha texel (sr_alpha_texel_t) that hold its colour.
+#define SR_3D_ALPHA_TEXEL_COLOR (((sr_alpha_texel_t)1 << SR_ALPHA_TEXEL_SHIFT) - 1u)
 
 // The format of a sprite's image (SR_3D_SPRITE_KEYED and the rest).
 static uint32_t sr_3d_sprite_format(const sr_backbuffer_t* image)
 {
-    assert((image->type & sr_backbuffer_type_alpha) == 0);
+    if ((image->type & sr_backbuffer_type_alpha) != 0) { return SR_3D_SPRITE_ALPHA; }
     if ((image->type & sr_backbuffer_type_pixmap) != 0) { return (image->type & sr_backbuffer_type_keyed) != 0 ? SR_3D_SPRITE_KEYED : SR_3D_SPRITE_PIXMAP; }
     return (image->type & sr_backbuffer_type_bitmap_msb) != 0 ? SR_3D_SPRITE_BITMAP_MSB : SR_3D_SPRITE_BITMAP_LSB;
 }
@@ -3420,6 +3452,12 @@ static SR_ALWAYS_INLINE void sr_3d_sprite_pixels(sr_pixel_t* color_buffer, sr_3d
         else if (format == SR_3D_SPRITE_PIXMAP)
         {
             pixel = ((const sr_pixel_t*)row)[texel];
+        }
+        else if (format == SR_3D_SPRITE_ALPHA)
+        {
+            // Only its depth: sr_3d_sprite_blend_pixels draws its colour.
+            assert(depth_alone);
+            if (SR_ALPHA_TEXEL_ALPHA(((const sr_alpha_texel_t*)row)[texel]) == 0) { continue; }
         }
         else if (format == SR_3D_SPRITE_BITMAP_LSB)
         {
@@ -3579,23 +3617,198 @@ SR_3D_SPRITE_SCANLINE(sr_3d_interpolate_scanline_sprite_depth_msb, SR_3D_SPRITE_
 SR_3D_SPRITE_SCANLINE(sr_3d_interpolate_scanline_sprite_depth_msb_no_test, SR_3D_SPRITE_BITMAP_MSB, false, true, true)
 SR_3D_SPRITE_SCANLINE(sr_3d_interpolate_scanline_sprite_depth_pixmap, SR_3D_SPRITE_PIXMAP, true, true, true)
 SR_3D_SPRITE_SCANLINE(sr_3d_interpolate_scanline_sprite_depth_pixmap_no_test, SR_3D_SPRITE_PIXMAP, false, true, true)
+SR_3D_SPRITE_SCANLINE(sr_3d_interpolate_scanline_sprite_depth_alpha, SR_3D_SPRITE_ALPHA, true, true, true)
+SR_3D_SPRITE_SCANLINE(sr_3d_interpolate_scanline_sprite_depth_alpha_no_test, SR_3D_SPRITE_ALPHA, false, true, true)
 #undef SR_3D_SPRITE_SCANLINE
+
+// Draws count pixels of a blended sprite's span from column x on row y, as sr_3d_sprite_pixels
+// samples them, each as an alpha texel: an opaque pixmap's and a bitmap's set bits of alpha 255,
+// an alpha pixmap's as they are. Keys, clear bits and texels of alpha 0 are cut out, depth
+// included. Its texels are faded and fogged where context->blend says (sr_alpha_texel_fade), an
+// additive sprite's alpha cleared so that they add, and blended over the pixels
+// (sr_blend_alpha_texel, or sr_blend_alpha_store for an alpha pixmap's as they are). The depth
+// test and write are constants where it is inlined; fading, fog and adding are flags at run
+// time.
+static SR_ALWAYS_INLINE void sr_3d_sprite_blend_pixels(sr_pixel_t* color_buffer, sr_3d_depth_t* depth_buffer, int32_t x, int32_t y, int32_t count, const uint8_t* row, uint32_t row_bit, sr_fixed_t u, sr_fixed_t u_step, const sr_3d_sprite_context_t* context, uint32_t format, bool test, bool write)
+{
+    uint32_t offsets[4];
+    sr_alpha_dither_offsets(x, y, offsets);
+    const sr_pixel_t key = context->color;
+    const sr_alpha_texel_t bitmap_texel = ((sr_alpha_texel_t)context->color & SR_3D_ALPHA_TEXEL_COLOR) | (sr_alpha_texel_t)0xffu << SR_ALPHA_TEXEL_SHIFT;
+    const sr_3d_depth_t depth = context->depth;
+    const bool faded = (context->blend & SR_3D_SPRITE_FADED) != 0;
+    const bool fogged = (context->blend & SR_3D_SPRITE_FOGGED) != 0;
+    const bool add = (context->blend & SR_3D_BLEND_ADD) != 0;
+    const uint32_t keep = context->keep;
+    const sr_pixel_t fog = context->fog;
+    const uint32_t share = (uint32_t)context->fog_share + ((uint32_t)context->fog_share >> 7);
+    for (int32_t i = 0; i < count; ++i, u += u_step)
+    {
+        const int32_t t = SR_FIXED_TO_INT32(u);
+        sr_alpha_texel_t texel = bitmap_texel;
+        if (format == SR_3D_SPRITE_ALPHA)
+        {
+            texel = ((const sr_alpha_texel_t*)row)[t];
+            if (SR_ALPHA_TEXEL_ALPHA(texel) == 0) { continue; }
+        }
+        else if (format == SR_3D_SPRITE_KEYED || format == SR_3D_SPRITE_PIXMAP)
+        {
+            const sr_pixel_t pixel = ((const sr_pixel_t*)row)[t];
+            if (format == SR_3D_SPRITE_KEYED && pixel == key) { continue; }
+            texel = ((sr_alpha_texel_t)pixel & SR_3D_ALPHA_TEXEL_COLOR) | (sr_alpha_texel_t)0xffu << SR_ALPHA_TEXEL_SHIFT;
+        }
+        else if (format == SR_3D_SPRITE_BITMAP_LSB)
+        {
+            if (((row[t >> 3] >> (t & 7)) & 1u) == 0) { continue; }
+        }
+        else
+        {
+            const uint32_t bit = row_bit + (uint32_t)t;
+            if ((((uint32_t)row[bit >> 3] << (bit & 7)) & 0x80u) == 0) { continue; }
+        }
+        if (test && depth < depth_buffer[i]) { continue; }
+        if (write) { depth_buffer[i] = depth; }
+        const uint32_t offset = offsets[i & 3];
+        if (fogged) { texel = sr_alpha_texel_fade(texel, keep, fog, share, offset); }
+        if (faded && !fogged)
+        {
+            // sr_alpha_texel_fade without fog, whose weight is 0, and without folding the colour
+            // only to spread it again: the same pixels.
+            const uint32_t a = (SR_ALPHA_TEXEL_ALPHA(texel) * keep) >> 8;
+            const uint32_t color = sr_spread_scale(sr_coverage_spread((sr_pixel_t)texel), keep, offset);
+            const uint32_t behind = sr_coverage_spread(color_buffer[i]);
+            color_buffer[i] = sr_spread_add(color, add ? behind : sr_spread_scale(behind, (1u << 8) - (a + (a >> 7)), offset));
+        }
+        else if (add) { color_buffer[i] = sr_spread_add(sr_coverage_spread((sr_pixel_t)texel), sr_coverage_spread(color_buffer[i])); }
+        else if (fogged) { color_buffer[i] = sr_blend_alpha_texel(texel, color_buffer[i], offset); }
+        else { sr_blend_alpha_store(&color_buffer[i], texel, offset); }
+    }
+}
+
+// Draws a span of a blended sprite (sr_3d_sprite_blend_pixels), depth tested and written as its
+// context's depth_mode says, in runs of z-buffer segments as sr_3d_interpolate_scanline_sprite
+// does. One function a format, which inlines the pixel loop once for each depth mode: with the
+// mode a flag at run time, blended sprites took 5% (faded) to 17% (additive) longer on the ESP32.
+static SR_ALWAYS_INLINE_LARGE void sr_3d_interpolate_scanline_sprite_blended(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data, uint32_t format)
+{
+    assert(backbuffer != NULL);
+    assert(x >= backbuffer->scissor_x0 && x + width <= backbuffer->scissor_x1 + 1);
+    assert(y >= backbuffer->scissor_y0 && y <= backbuffer->scissor_y1);
+    assert(width > 0);
+    assert(n == 2);
+    SR_UNUSED(n);
+    const sr_3d_sprite_context_t* context = (const sr_3d_sprite_context_t*)data.ptr;
+    assert(context != NULL);
+    const bool test = (context->depth_mode & SR_3D_DEPTH_TEST_OFF) == 0;
+    const bool write = (context->depth_mode & SR_3D_DEPTH_WRITE_OFF) == 0;
+#if SR_3D_PROFILE_COUNTERS
+    ++sr_3d_profile_counters.spans;
+    sr_3d_profile_counters.pixels += (uint32_t)width;
+    sr_3d_profile_counters.textured += (uint32_t)width;
+    if (!test) { sr_3d_profile_counters.untested += (uint32_t)width; }
+#endif
+
+    sr_fixed_t u;
+    sr_fixed_t u_step;
+    const int32_t v = sr_3d_sprite_span(context, width, a, a_step, &u, &u_step);
+    const uint8_t* row = context->buffer;
+    uint32_t row_bit = 0;
+    if (format == SR_3D_SPRITE_BITMAP_MSB) { row_bit = (uint32_t)context->pitch * (uint32_t)v; }
+    else { row += context->pitch * v; }
+    sr_pixel_t* color_buffer = (sr_pixel_t*)(sr_backbuffer_row(backbuffer, y) + sizeof(sr_pixel_t) * (size_t)x);
+
+    // Each run: its first column, its end, and whether it tests and writes depth.
+    sr_3d_z_buffer_t* z_buffer = context->z_buffer;
+    // As in sr_3d_interpolate_scanline_sprite, without depth the depth pointer is never used.
+    sr_3d_depth_t* depth_buffer = (sr_3d_depth_t*)color_buffer;
+    const int32_t x1 = x + width;
+    uint32_t cleared = 0;
+    bool runs = false;
+    bool run_test = test;
+    if (test || write)
+    {
+        assert(z_buffer != NULL);
+        depth_buffer = z_buffer->depth + (size_t)z_buffer->width * (size_t)y + (size_t)x;
+        // As the _restoring wrappers do, a staged depth comes out before a test without a write.
+        if (!write) { sr_3d_z_buffer_restore_span(z_buffer, y, x, x1); }
+        cleared = z_buffer->cleared[y];
+        const uint32_t touched = sr_3d_z_buffer_segments(z_buffer, x, x1);
+        const uint32_t untouched = touched & ~cleared;
+        if (write)
+        {
+            if (untouched != 0) { sr_3d_z_buffer_clear_segments(z_buffer, y, untouched); }
+        }
+        else if (untouched == touched)
+        {
+            // Nothing in front: every pixel passes.
+            run_test = false;
+        }
+        else
+        {
+            // In runs of segments that have, or haven't, been cleared, tested or not.
+            runs = untouched != 0;
+        }
+    }
+    int32_t from = x;
+    while (from < x1)
+    {
+        int32_t end = x1;
+        if (runs)
+        {
+            const int32_t shift = z_buffer->segment_shift;
+            run_test = ((cleared >> (from >> shift)) & 1u) != 0;
+            end = from;
+            do
+            {
+                end = ((end >> shift) + 1) << shift;
+            } while (end < x1 && (((cleared >> (end >> shift)) & 1u) != 0) == run_test);
+            if (end > x1) { end = x1; }
+        }
+        const int32_t skip = from - x;
+        sr_pixel_t* const colors = color_buffer + skip;
+        sr_3d_depth_t* const depths = depth_buffer + skip;
+        const sr_fixed_t from_u = u + skip * u_step;
+        if (run_test && write) { sr_3d_sprite_blend_pixels(colors, depths, from, y, end - from, row, row_bit, from_u, u_step, context, format, true, true); }
+        else if (run_test) { sr_3d_sprite_blend_pixels(colors, depths, from, y, end - from, row, row_bit, from_u, u_step, context, format, true, false); }
+        else if (write) { sr_3d_sprite_blend_pixels(colors, depths, from, y, end - from, row, row_bit, from_u, u_step, context, format, false, true); }
+        else { sr_3d_sprite_blend_pixels(colors, depths, from, y, end - from, row, row_bit, from_u, u_step, context, format, false, false); }
+        from = end;
+    }
+}
+
+#define SR_3D_SPRITE_BLENDED_SCANLINE(name, format) \
+    static void name(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data) { sr_3d_interpolate_scanline_sprite_blended(backbuffer, x, y, width, n, a, a_step, data, format); }
+SR_3D_SPRITE_BLENDED_SCANLINE(sr_3d_interpolate_scanline_sprite_blended_keyed, SR_3D_SPRITE_KEYED)
+SR_3D_SPRITE_BLENDED_SCANLINE(sr_3d_interpolate_scanline_sprite_blended_lsb, SR_3D_SPRITE_BITMAP_LSB)
+SR_3D_SPRITE_BLENDED_SCANLINE(sr_3d_interpolate_scanline_sprite_blended_msb, SR_3D_SPRITE_BITMAP_MSB)
+SR_3D_SPRITE_BLENDED_SCANLINE(sr_3d_interpolate_scanline_sprite_blended_pixmap, SR_3D_SPRITE_PIXMAP)
+SR_3D_SPRITE_BLENDED_SCANLINE(sr_3d_interpolate_scanline_sprite_blended_alpha, SR_3D_SPRITE_ALPHA)
+#undef SR_3D_SPRITE_BLENDED_SCANLINE
+
+// The blended sprite scanline functions by format: an alpha pixmap's, and any sprite's that
+// fades or adds.
+static const sr_interpolate_scanline_t sr_3d_sprite_blended_scanlines[SR_3D_SPRITE_FORMATS] = {
+    &sr_3d_interpolate_scanline_sprite_blended_keyed, &sr_3d_interpolate_scanline_sprite_blended_lsb, &sr_3d_interpolate_scanline_sprite_blended_msb,
+    &sr_3d_interpolate_scanline_sprite_blended_pixmap, &sr_3d_interpolate_scanline_sprite_blended_alpha,
+};
 
 // The sprite scanline functions by [depth alone][format][depth_mode], as
 // sr_3d_interpolate_scanlines: drawing depth alone (sr_3d_depth_only) without a depth write,
-// nothing (NULL).
+// nothing (NULL). An alpha pixmap's colour is always blended (sr_3d_sprite_blended_scanlines).
 static const sr_interpolate_scanline_t sr_3d_sprite_scanlines[2][SR_3D_SPRITE_FORMATS][4] = {
     {
         { &sr_3d_interpolate_scanline_sprite_keyed, &sr_3d_interpolate_scanline_sprite_keyed_no_test, &sr_3d_interpolate_scanline_sprite_keyed_no_write_restoring, &sr_3d_interpolate_scanline_sprite_keyed_no_depth },
         { &sr_3d_interpolate_scanline_sprite_lsb, &sr_3d_interpolate_scanline_sprite_lsb_no_test, &sr_3d_interpolate_scanline_sprite_lsb_no_write_restoring, &sr_3d_interpolate_scanline_sprite_lsb_no_depth },
         { &sr_3d_interpolate_scanline_sprite_msb, &sr_3d_interpolate_scanline_sprite_msb_no_test, &sr_3d_interpolate_scanline_sprite_msb_no_write_restoring, &sr_3d_interpolate_scanline_sprite_msb_no_depth },
         { &sr_3d_interpolate_scanline_sprite_pixmap, &sr_3d_interpolate_scanline_sprite_pixmap_no_test, &sr_3d_interpolate_scanline_sprite_pixmap_no_write_restoring, &sr_3d_interpolate_scanline_sprite_pixmap_no_depth },
+        { NULL, NULL, NULL, NULL },
     },
     {
         { &sr_3d_interpolate_scanline_sprite_depth_keyed, &sr_3d_interpolate_scanline_sprite_depth_keyed_no_test, NULL, NULL },
         { &sr_3d_interpolate_scanline_sprite_depth_lsb, &sr_3d_interpolate_scanline_sprite_depth_lsb_no_test, NULL, NULL },
         { &sr_3d_interpolate_scanline_sprite_depth_msb, &sr_3d_interpolate_scanline_sprite_depth_msb_no_test, NULL, NULL },
         { &sr_3d_interpolate_scanline_sprite_depth_pixmap, &sr_3d_interpolate_scanline_sprite_depth_pixmap_no_test, NULL, NULL },
+        { &sr_3d_interpolate_scanline_sprite_depth_alpha, &sr_3d_interpolate_scanline_sprite_depth_alpha_no_test, NULL, NULL },
     },
 };
 
@@ -8649,6 +8862,7 @@ static SR_ALWAYS_INLINE bool sr_3d_sprite_place_with(sr_3d_sprite_placed_t* plac
     const sr_3d_sprite_t* sprite = instance->sprite;
     assert(sprite != NULL && sprite->sheet != NULL && sprite->sheet->image != NULL);
     const sr_backbuffer_t* image = sprite->sheet->image;
+    if (instance->fade == 255) { return false; }
     int16_t frame_x;
     int16_t frame_y;
     int16_t frame_w;
@@ -8745,13 +8959,14 @@ static SR_ALWAYS_INLINE bool sr_3d_sprite_place_with(sr_3d_sprite_placed_t* plac
     context->y1 = (int16_t)(frame_y + frame_h - 1);
     context->color = pixmap ? image->key : sprite->color;
     context->depth = sr_3d_depth_from_one_over_z(one_over_z);
+    const bool add = (sprite->compositing & SR_3D_BLEND_ADD) != 0;
     if (fog != NULL)
     {
         // The share at the sprite's distance along the view: a bitmap's one colour takes it
-        // here, a pixmap's pixels as they are drawn.
+        // here, a pixmap's pixels as they are drawn. An additive sprite fades towards black.
         const uint32_t share = sr_3d_fog_share(fog, sr_3d_fog_scale(fog), -position[2]);
         const uint32_t share_255 = share >= 256 ? 255 : share;
-        const sr_pixel_t fog_color = sr_pack_pixel(fog->color[0], fog->color[1], fog->color[2]);
+        const sr_pixel_t fog_color = add ? 0 : sr_pack_pixel(fog->color[0], fog->color[1], fog->color[2]);
         if (!pixmap) { context->color = share_255 != 0 ? sr_3d_fog_pixel(context->color, fog_color, share_255) : context->color; }
         else
         {
@@ -8759,7 +8974,23 @@ static SR_ALWAYS_INLINE bool sr_3d_sprite_place_with(sr_3d_sprite_placed_t* plac
             context->fog_share = (uint8_t)share_255;
         }
     }
-    placed->interpolate_scanline = sr_3d_sprite_scanlines[sr_3d_depth_only(backbuffer, z_buffer) ? 1 : 0][format][depth_mode];
+    if (sr_3d_depth_only(backbuffer, z_buffer))
+    {
+        // Depth alone: an alpha pixmap's texels of alpha 0 are cut out, and nothing blends.
+        placed->interpolate_scanline = sr_3d_sprite_scanlines[1][format][depth_mode];
+    }
+    else if (format == SR_3D_SPRITE_ALPHA || instance->fade != 0 || add)
+    {
+        const uint32_t fade = instance->fade;
+        context->keep = (uint16_t)(256u - (fade + (fade >> 7)));
+        context->blend = (uint8_t)((add ? SR_3D_BLEND_ADD : 0) | (fade != 0 ? SR_3D_SPRITE_FADED : 0) | (context->fog_share != 0 ? SR_3D_SPRITE_FOGGED : 0));
+        context->depth_mode = (uint8_t)depth_mode;
+        placed->interpolate_scanline = sr_3d_sprite_blended_scanlines[format];
+    }
+    else
+    {
+        placed->interpolate_scanline = sr_3d_sprite_scanlines[0][format][depth_mode];
+    }
     return placed->interpolate_scanline != NULL;
 }
 
@@ -8860,6 +9091,10 @@ static void sr_3d_pick_sprite_scanline(sr_backbuffer_t* backbuffer, int32_t x, i
     else if (pick->format == SR_3D_SPRITE_PIXMAP)
     {
         drawn = true;
+    }
+    else if (pick->format == SR_3D_SPRITE_ALPHA)
+    {
+        drawn = SR_ALPHA_TEXEL_ALPHA(((const sr_alpha_texel_t*)(buffer + context->pitch * v))[texel]) != 0;
     }
     else if (pick->format == SR_3D_SPRITE_BITMAP_LSB)
     {
@@ -9372,7 +9607,7 @@ static bool sr_3d_draw_sprites_add(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t
     {
         sr_3d_hash_words(inputs, &sprites[i].sprite, sizeof(sprites[i].sprite));
         sr_3d_hash_words(inputs, sprites[i].position, sizeof(sprites[i].position));
-        const uint32_t frame_flags = sprites[i].frame | ((uint32_t)sprites[i].flags << 16);
+        const uint32_t frame_flags = sprites[i].frame | ((uint32_t)sprites[i].flags << 16) | ((uint32_t)sprites[i].fade << 24);
         sr_3d_hash_words(inputs, &frame_flags, sizeof(frame_flags));
     }
     // And what drawing them reads by pointer: their images' pixels, by their versions.
