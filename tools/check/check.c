@@ -161,6 +161,7 @@ static void draw_3d_orthographic_picking(const frame_t* f) { test_3d_orthographi
 static void draw_3d_scene_picking(const frame_t* f) { test_3d_scene_picking(f->bb, f->s, f->c, f->ox, f->oy); }
 static void draw_image_scaling(const frame_t* f) { test_image_scaling(f->bb, f->ox, f->oy); }
 static void draw_image_bilinear(const frame_t* f) { test_image_bilinear(f->bb, f->ox, f->oy); }
+static void draw_alpha_pixmaps(const frame_t* f) { test_alpha_pixmaps(f->bb, f->ox, f->oy); }
 static void draw_aa_lines(const frame_t* f) { test_aa_lines(f->bb, f->ox, f->oy); }
 static void draw_aa_shapes(const frame_t* f) { test_aa_shapes(f->bb, SR_INT32_TO_FIXED(f->degrees), f->ox, f->oy); }
 static void draw_aa_polygons(const frame_t* f) { test_aa_polygons(f->bb, f->s, f->c, f->ox, f->oy); }
@@ -209,6 +210,7 @@ static const scene_t scene_list[] =
     { "3d_orthographic", draw_3d_orthographic, false, NULL },
     { "image_scaling", draw_image_scaling, false, NULL },
     { "image_bilinear", draw_image_bilinear, false, NULL },
+    { "alpha_pixmaps", draw_alpha_pixmaps, false, NULL },
     { "aa_lines", draw_aa_lines, false, NULL },
     { "aa_shapes", draw_aa_shapes, false, NULL },
     { "aa_polygons", draw_aa_polygons, false, NULL },

@@ -1041,6 +1041,52 @@ static void perf_op_sprite(sr_backbuffer_t* backbuffer, uint16_t i)
     sr_3d_draw_triangle_list(perf_grid_triangles, backbuffer, .run = &sr_run_serial);
 }
 
+// Alpha pixmaps (sr_backbuffer_type_alpha) drawn as the unkeyed pixmap is, with the same rects, to
+// time the blend against an opaque copy: the pixmap's colours with an alpha that varies over
+// it but never reaches 0 or 255, so every pixel blends; then every alpha 255, which copies, and
+// every alpha 0, which draws nothing. Its texels are allocated for these and freed after.
+static void perf_alpha_pixmaps(sr_backbuffer_t* backbuffer, const sr_backbuffer_t* pixmap)
+{
+    const sr_allocator_t allocator = backbuffer->display->allocator;
+    const uint32_t w = pixmap->width;
+    const uint32_t h = pixmap->height;
+    sr_alpha_texel_t* texels = (sr_alpha_texel_t*)allocator.allocate(allocator.data, sizeof(sr_alpha_texel_t) * w * h);
+    if (texels == NULL) { return; }
+    sr_backbuffer_t alpha = {
+        .buffer = (uint8_t*)texels, .width = (uint16_t)w, .height = (uint16_t)h, .pitch = (uint16_t)(w * sizeof(sr_alpha_texel_t)),
+        .type = (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_alpha | sr_backbuffer_type_external),
+    };
+    sr_scissor_reset(&alpha);
+    static const struct { const char* suffix; uint32_t alpha; } kinds[] = { { "", 0 }, { " alpha 255", 255 }, { " alpha 0", 256 } };
+    for (uint32_t k = 0; k < sizeof(kinds) / sizeof(kinds[0]); ++k)
+    {
+        for (uint32_t y = 0; y < h; ++y)
+        {
+            const sr_pixel_t* row = (const sr_pixel_t*)(pixmap->buffer + (size_t)pixmap->pitch * y);
+            for (uint32_t x = 0; x < w; ++x)
+            {
+                uint8_t r;
+                uint8_t g;
+                uint8_t b;
+                sr_unpack_pixel(row[x], &r, &g, &b);
+                const uint32_t a = kinds[k].alpha == 0 ? 1u + (x * 7u + y * 13u) % 254u : kinds[k].alpha & 0xffu;
+                texels[y * w + x] = sr_alpha_texel(r, g, b, a);
+            }
+        }
+        ++alpha.version;
+        char name[48];
+        perf_image = &alpha;
+        perf_seed = 21; perf_rects(backbuffer, (int16_t)w, (int16_t)h, false);
+        snprintf(name, sizeof(name), "sr_draw_image alpha 1x%s", kinds[k].suffix);
+        perf_run(backbuffer, name, &perf_op_draw_image, PERF_SHAPES);
+        perf_seed = 24; perf_rects(backbuffer, (int16_t)(w * 2), (int16_t)(h * 2), false);
+        snprintf(name, sizeof(name), "sr_draw_image alpha 2x%s", kinds[k].suffix);
+        perf_run(backbuffer, name, &perf_op_draw_image, PERF_SHAPES);
+    }
+    perf_image = NULL;
+    allocator.free(allocator.data, texels);
+}
+
 static void perf_sprites(sr_backbuffer_t* backbuffer)
 {
     // perf_fills set up the quad and the camera.
@@ -1882,6 +1928,7 @@ void test_perf(sr_display_t* display, sr_backbuffer_t* bitmap, sr_backbuffer_t* 
     perf_seed = 24; perf_rects(backbuffer, (int16_t)(pixmap->width * 2), (int16_t)(pixmap->height * 2), false);
     perf_run(backbuffer, "sr_draw_image pixmap 2x unkeyed", &perf_op_draw_image, PERF_SHAPES);
     perf_run(backbuffer, "sr_draw_image pixmap 2x unkeyed bilinear", &perf_op_draw_image_bilinear, PERF_SHAPES);
+    perf_alpha_pixmaps(backbuffer, pixmap);
     pixmap->type = (sr_backbuffer_type_t)(pixmap->type | sr_backbuffer_type_keyed);
     perf_image = bitmap;
     perf_seed = 23; perf_rects(backbuffer, bitmap->width, bitmap->height, false);

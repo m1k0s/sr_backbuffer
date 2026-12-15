@@ -10,6 +10,8 @@
  *
  *  - **Backbuffers:** pixmaps (one sr_pixel_t per pixel) and 1-bit bitmaps, in memory the
  *    library allocates or the caller's own. Each has a scissor rect that clips what is drawn.
+ *    Images drawn from can also be keyed pixmaps, or alpha pixmaps of premultiplied texels
+ *    with an 8-bit alpha, which blend.
  *  - **2D drawing:** pixels, lines and antialiased lines, rects (outlined, filled, rounded or
  *    with a gradient), circles and ellipses, arcs and sectors, their outlines at any thickness,
  *    triangles, polygons, polylines, Bezier curves, scaled images, sprites (frames of a sheet
@@ -82,6 +84,16 @@
  *                                .type = sr_backbuffer_type_pixmap };
  *  sr_scissor_reset(&thumbnail);   // the scissor: the whole pixmap
  *  sr_clear(&thumbnail, SR_PIXEL_BLACK);
+ *  @endcode
+ *  An image drawn from can be opaque, keyed (sr_backbuffer_type_keyed) or an alpha pixmap
+ *  (sr_backbuffer_type_alpha), whose texels carry an alpha that blends them over what they are
+ *  drawn on:
+ *  @code
+ *  static const sr_alpha_texel_t glow_texels[16 * 16] = { sr_alpha_texel(255, 200, 80, 0), ... };
+ *  static const sr_backbuffer_t glow = { .buffer = (uint8_t*)glow_texels, .width = 16,
+ *      .height = 16, .pitch = 16 * sizeof(sr_alpha_texel_t), .scissor_x1 = 15, .scissor_y1 = 15,
+ *      .type = sr_backbuffer_type_pixmap | sr_backbuffer_type_alpha | sr_backbuffer_type_external };
+ *  sr_draw_image(backbuffer, SR_CLIP_CHECKED_NONE, x, y, 32, 32, (sr_backbuffer_t*)&glow, 0);
  *  @endcode
  *
  *  **Versions** follow semantic versioning (SR_BACKBUFFER_VERSION). sr_backbuffer.h, sr_3d.h
@@ -850,6 +862,49 @@ extern const sr_fixed_t sr_dither_offsets[4][8];
     ((sr_pixel_t)((uint8_t)(b) >> (8 - sr_pixel_size_b)) << sr_pixel_shift_b))
 
 /**
+ *  A texel of an alpha pixmap (sr_backbuffer_type_alpha): a colour premultiplied by its alpha,
+ *  packed as the build's pixel, and the alpha in 8 bits, read in one load. Drawn over a pixel,
+ *  it makes colour + (1 - alpha) * pixel, each channel saturated: an alpha of 255 replaces the
+ *  pixel, and a texel of alpha 0 isn't drawn, as a keyed pixmap's key isn't.
+ *  @code
+ *  bit          31      24 23      16 15                0
+ *  565 builds:  |   0    |  alpha   |      pixel       |   pixel byte-swapped in
+ *                                                           SR_PIXEL_RGB565_SWAPPED builds
+ *  XRGB8888:    |  alpha |          pixel              |
+ *  @endcode
+ *  Make texels with sr_alpha_texel(). The bits marked 0 must be 0.
+ */
+typedef uint32_t sr_alpha_texel_t;
+
+/**
+ *  @def SR_ALPHA_TEXEL_SHIFT
+ *  Where an alpha pixmap's texel (sr_alpha_texel_t) holds its alpha: its lowest bit. 24 in
+ *  XRGB8888 builds, 16 in 565 builds.
+ */
+#if defined(SR_PIXEL_XRGB8888)
+#define SR_ALPHA_TEXEL_SHIFT 24
+#else
+#define SR_ALPHA_TEXEL_SHIFT 16
+#endif
+
+/**
+ *  Packs a straight colour and its alpha, 8 bits each, into an alpha pixmap's texel
+ *  (sr_alpha_texel_t), premultiplying the colour by the alpha, rounded, before it is packed as
+ *  sr_pack_pixel() packs it. A constant expression for constant channels, so it can initialise
+ *  static data. Each argument is read more than once.
+ *  @param r    red.
+ *  @param g    green.
+ *  @param b    blue.
+ *  @param a    alpha: 0 transparent to 255 opaque.
+ *  @return the texel.
+ */
+#define sr_alpha_texel(r, g, b, a) ((sr_alpha_texel_t)sr_pack_pixel( \
+    ((uint32_t)(uint8_t)(r) * (uint8_t)(a) + 127u) / 255u, \
+    ((uint32_t)(uint8_t)(g) * (uint8_t)(a) + 127u) / 255u, \
+    ((uint32_t)(uint8_t)(b) * (uint8_t)(a) + 127u) / 255u) | \
+    (sr_alpha_texel_t)(uint8_t)(a) << SR_ALPHA_TEXEL_SHIFT)
+
+/**
  *  Unpacks a pixel into 8-bit channels, with 0 in the low bits a channel of the format lacks.
  *  @param p        the pixel.
  *  @param[out] r   red.
@@ -1182,6 +1237,7 @@ typedef enum
     sr_backbuffer_type_pixmap = 1 << 0,     ///< One sr_pixel_t per pixel. Only pixmaps are drawn into.
     sr_backbuffer_type_bitmap = 1 << 1,     ///< One bit per pixel, its set bits drawn in one colour. Rows are padded to whole bytes, bit 0 leftmost.
     sr_backbuffer_type_keyed = 1 << 2,      ///< With sr_backbuffer_type_pixmap, a keyed pixmap: its pixels equal to its key (sr_backbuffer_t::key) aren't drawn when it is drawn from. Without it, a pixmap is opaque and all its pixels are drawn.
+    sr_backbuffer_type_alpha = 1 << 3,      ///< With sr_backbuffer_type_pixmap, an alpha pixmap: one sr_alpha_texel_t per pixel in place of an sr_pixel_t, blended over what it is drawn on by its alpha. It is only drawn from, and its pitch counts the texels' bytes.
     sr_backbuffer_type_bitmap_msb = 1 << 6, ///< With sr_backbuffer_type_bitmap, Adafruit GFX's layout: bits from the most significant, rows back to back without padding and the pitch in bits.
     sr_backbuffer_type_external = 1 << 7    ///< The pixels are the caller's and sr_backbuffer_destroy() doesn't free them.
 } sr_backbuffer_type_t;
@@ -1335,6 +1391,8 @@ sr_backbuffer_t* sr_bitmap_create(uint16_t w, uint16_t h, uint8_t* bitmap_data, 
  *  Creates a pixmap, one sr_pixel_t per pixel, to draw into or draw from. Its scissor is the
  *  whole pixmap. It is opaque: to leave out its pixels of one colour when it is drawn from, add
  *  sr_backbuffer_type_keyed to its type. Its key (sr_backbuffer_t::key) is SR_PIXEL_MAGENTA.
+ *  An alpha pixmap (sr_backbuffer_type_alpha) is an sr_backbuffer_t of your own: its texels
+ *  are wider than pixels.
  *
  *  Its rows are w * sizeof(sr_pixel_t) bytes apart. For the caller's pixels with wider rows, such
  *  as a region of a larger buffer, set its pitch to their stride before drawing into it or from
@@ -1849,6 +1907,9 @@ void sr_fill_polygon(sr_backbuffer_t* backbuffer, uint16_t flags, const int16_t*
  *  pixels equal to its key (sr_backbuffer_type_keyed) aren't drawn; blended, they take the
  *  colour already in the backbuffer, so the image's outline blends smoothly onto what is behind
  *  it. The blend is dithered under SR_DITHER.
+ *  An alpha pixmap's texels (sr_backbuffer_type_alpha) are blended over the backbuffer by their
+ *  alpha (sr_alpha_texel_t), its weight dithered under SR_DITHER. Scaled, it picks the nearest
+ *  texel, with or without SR_DRAW_BILINEAR.
  *  A bitmap's set bits are drawn in a colour and its clear bits aren't drawn.
  *  @param backbuffer   the backbuffer, not the image.
  *  @param flags        the clip mask (SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect())
@@ -1953,9 +2014,9 @@ typedef struct
 /**
  *  Draws a frame of a sprite sheet with its top-left corner at (x, y), as sr_draw_image() draws
  *  an image cropped to the frame: a keyed pixmap's key and a bitmap's clear bits aren't drawn,
- *  and scaling picks the nearest pixel, or blends with SR_DRAW_BILINEAR, never reading outside the
- *  frame. Mirrored by SR_SPRITE_FLIP_X and SR_SPRITE_FLIP_Y, which cost nothing more. The
- *  image's own scissor is ignored unless the sheet is a single frame.
+ *  an alpha pixmap blends, and scaling picks the nearest pixel, or blends with SR_DRAW_BILINEAR,
+ *  never reading outside the frame. Mirrored by SR_SPRITE_FLIP_X and SR_SPRITE_FLIP_Y, which cost
+ *  nothing more. The image's own scissor is ignored unless the sheet is a single frame.
  *  @param backbuffer   the backbuffer, not the sheet's image.
  *  @param flags        the clip mask (SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect())
  *                      with any draw flags (SR_DRAW_BILINEAR).
@@ -3311,6 +3372,8 @@ static SR_ALWAYS_INLINE bool sr_backbuffer_has_deferred(const sr_backbuffer_t* b
 // deferred into it.
 static SR_ALWAYS_INLINE void sr_backbuffer_drawing(sr_backbuffer_t* backbuffer)
 {
+    // An alpha pixmap is only drawn from.
+    assert((backbuffer->type & sr_backbuffer_type_alpha) == 0);
     ++backbuffer->version;
     if (sr_backbuffer_has_deferred(backbuffer)) { sr_backbuffer_run_deferred(backbuffer, sr_deferred_mode_draw); }
 }
@@ -4844,6 +4907,83 @@ static SR_ALWAYS_INLINE sr_pixel_t sr_blend_coverage(uint32_t color, sr_pixel_t 
     return (sr_pixel_t)(c | (c >> 16));
 #endif
 #endif
+}
+
+// An alpha pixmap's texel's alpha, 0 to 255.
+#define SR_ALPHA_TEXEL_ALPHA(texel) (((texel) >> SR_ALPHA_TEXEL_SHIFT) & 0xffu)
+
+// The offsets sr_blend_alpha_texel dithers a span's weights with, from column x on row y: red's
+// (sr_dither_offsets), from 1 to 31 quarters of a unit of an 8-bit alpha, as the weight
+// drops 3 bits on 565, as red does. 0 in builds that don't dither.
+static SR_ALWAYS_INLINE void sr_alpha_dither_offsets(int32_t x, int32_t y, uint32_t offsets[4])
+{
+    assert(!SR_DITHERING || sr_pixel_size_r == SR_COVERAGE_BITS);
+    const sr_fixed_t* row = &sr_dither_offsets[y & 3][x & 3];
+    for (uint32_t k = 0; k < 4; ++k)
+    {
+        offsets[k] = SR_DITHERING ? (uint32_t)(row[k] >> (SR_FIXED_SHIFT - 2)) : 0u;
+    }
+    SR_UNUSED(row);
+}
+
+// An alpha pixmap's texel blended over a pixel, its alpha from 1 to 254 (sr_blend_alpha_store
+// takes 0 and 255): texel + (1 - alpha) * pixel, each channel saturated. On 565 the weight
+// 1 - alpha takes 5 bits, a multiply weighing all three channels in sr_coverage_spread's
+// layout, with offset (sr_alpha_dither_offsets) added before it is truncated; the alpha first
+// goes from 0-255 to 0-256 (a + (a >> 7)), so that 255 weighs the pixel 0 exactly. XRGB8888
+// weighs with all 8 bits, red with blue, then green, as sr_blend_coverage does there.
+static SR_ALWAYS_INLINE sr_pixel_t sr_blend_alpha_texel(sr_alpha_texel_t texel, sr_pixel_t pixel, uint32_t offset)
+{
+    const uint32_t a = SR_ALPHA_TEXEL_ALPHA(texel);
+    const uint32_t weight = (1u << 8) - (a + (a >> 7));
+#if defined(SR_PIXEL_XRGB8888)
+    SR_UNUSED(offset);
+    // The bit above each channel, which a sum past the channel's top carries into.
+    const uint32_t carry_rb = (SR_COVERAGE_MASK_RB << 1) & ~SR_COVERAGE_MASK_RB;
+    const uint32_t carry_g = (SR_COVERAGE_MASK_G << 1) & ~SR_COVERAGE_MASK_G;
+    uint32_t rb = ((((uint32_t)pixel & SR_COVERAGE_MASK_RB) * weight >> 8) & SR_COVERAGE_MASK_RB) + (texel & SR_COVERAGE_MASK_RB);
+    uint32_t g = ((((uint32_t)pixel & SR_COVERAGE_MASK_G) * weight >> 8) & SR_COVERAGE_MASK_G) + (texel & SR_COVERAGE_MASK_G);
+    // A channel that carried fills with ones: the carry less the carry shifted down to the
+    // channel's lowest bit.
+    const uint32_t over_rb = rb & carry_rb;
+    const uint32_t over_g = g & carry_g;
+    rb = (rb | (over_rb - (over_rb >> 8))) & SR_COVERAGE_MASK_RB;
+    g = (g | (over_g - (over_g >> 8))) & SR_COVERAGE_MASK_G;
+    return (sr_pixel_t)(rb | g);
+#else
+    // The weight in 5 bits, 0 to 32, dithered: an offset under 32 keeps 0 and 256 exact.
+    const uint32_t w = ((weight << 2) + offset) >> (8 + 2 - SR_COVERAGE_BITS);
+    const uint32_t carry = (SR_COVERAGE_MASK << 1) & ~SR_COVERAGE_MASK;
+    const uint32_t d = (sr_coverage_spread(pixel) * w >> SR_COVERAGE_BITS) & SR_COVERAGE_MASK;
+    uint32_t c = sr_coverage_spread((sr_pixel_t)texel) + d;
+    // A channel that carried fills with ones: the carry less the carry shifted down by red's
+    // and blue's width reaches their lowest bits and all but green's lowest, which the carry
+    // shifted down by green's width sets (with a spare bit the mask clears).
+    const uint32_t over = c & carry;
+    c = (c | (over - (over >> sr_pixel_size_r)) | (over >> sr_pixel_size_g)) & SR_COVERAGE_MASK;
+#if defined(SR_PIXEL_RGB565_SWAPPED)
+    // The fold and the byte swap in one, as sr_blend_coverage does.
+    const uint32_t r = sr_rotate_right(c, 8);
+    return (sr_pixel_t)(r | (r >> 16));
+#else
+    return (sr_pixel_t)(c | (c >> 16));
+#endif
+#endif
+}
+
+// Draws an alpha pixmap's texel over a pixel: a texel of alpha 0 isn't drawn, one of 255 is
+// copied, and the rest are blended (sr_blend_alpha_texel), which gives the same pixels for 0
+// and 255 at the cost of reading the pixel.
+static SR_ALWAYS_INLINE void sr_blend_alpha_store(sr_pixel_t* dst, sr_alpha_texel_t texel, uint32_t offset)
+{
+    const uint32_t a = SR_ALPHA_TEXEL_ALPHA(texel);
+    if (a == 0) { return; }
+#if defined(SR_PIXEL_XRGB8888)
+    if (a == 0xffu) { *dst = (sr_pixel_t)(texel & ((1u << SR_ALPHA_TEXEL_SHIFT) - 1u)); return; }
+#else
+    if (a == 0xffu) { *dst = (sr_pixel_t)texel; return; }
+#endif
+    *dst = sr_blend_alpha_texel(texel, *dst, offset);
 }
 
 #if SR_ANTIALIAS
@@ -9751,6 +9891,117 @@ static void sr_blit_pixmap_flipped(sr_backbuffer_t* backbuffer, uint16_t checked
     }
 }
 
+// A row of an alpha pixmap's texels drawn over dst (sr_blend_alpha_store), from src to the
+// right, or to the left for flip_x, a constant. offsets are the row's (sr_alpha_dither_offsets),
+// from dst's first pixel.
+static SR_ALWAYS_INLINE void sr_blit_alpha_line(sr_pixel_t* dst, int32_t dst_w, const sr_alpha_texel_t* src, const uint32_t offsets[4], const bool flip_x)
+{
+    assert(dst != NULL && src != NULL && dst_w > 0);
+    const int32_t step = flip_x ? -1 : 1;
+    const uint32_t o0 = offsets[0];
+    const uint32_t o1 = offsets[1];
+    const uint32_t o2 = offsets[2];
+    const uint32_t o3 = offsets[3];
+    for (int32_t i = 0; i < dst_w >> 2; ++i)
+    {
+        sr_blend_alpha_store(dst + 0, src[0], o0);
+        sr_blend_alpha_store(dst + 1, src[step], o1);
+        sr_blend_alpha_store(dst + 2, src[2 * step], o2);
+        sr_blend_alpha_store(dst + 3, src[3 * step], o3);
+        dst += 4;
+        src += 4 * step;
+    }
+    for (int32_t i = 0; i < (dst_w & 3); ++i)
+    {
+        sr_blend_alpha_store(dst + i, src[i * step], offsets[i]);
+    }
+}
+
+// Blits an alpha pixmap's rect 1:1, blended, mirrored as flags say (SR_SPRITE_FLIP_X,
+// SR_SPRITE_FLIP_Y), as sr_blit_pixmap_flipped does an opaque or keyed one.
+static void sr_blit_pixmap_alpha(sr_backbuffer_t* backbuffer, uint16_t checked, int32_t x0, int32_t y0, int32_t x1, int32_t y1, sr_backbuffer_t* image, int32_t src_x0, int32_t src_y0, uint32_t flags)
+{
+    assert((image->type & sr_backbuffer_type_alpha) != 0);
+    int32_t clipped_x0 = x0;
+    int32_t clipped_y0 = y0;
+    int32_t clipped_x1 = x1;
+    int32_t clipped_y1 = y1;
+    uint32_t clip = sr_scissor_test_rect(backbuffer, &checked, x0, y0, x1, y1);
+    if (clip == SR_CLIP_REJECTED) { return; }
+    if (clip != SR_CLIP_CHECKED_NONE)
+    {
+        sr_scissor_clip_rect(backbuffer, (uint16_t)clip, &clipped_x0, &clipped_y0, &clipped_x1, &clipped_y1);
+    }
+
+    // The source texel the clipped rect's top-left corner takes, and which way the source runs.
+    const bool flip_x = (flags & SR_SPRITE_FLIP_X) != 0;
+    const bool flip_y = (flags & SR_SPRITE_FLIP_Y) != 0;
+    const int32_t src_x = flip_x ? src_x0 + (x1 - clipped_x0) : src_x0 + (clipped_x0 - x0);
+    const int32_t src_y = flip_y ? src_y0 + (y1 - clipped_y0) : src_y0 + (clipped_y0 - y0);
+    const int32_t src_pitch = flip_y ? -(int32_t)image->pitch : image->pitch;
+
+    const int32_t pitch = backbuffer->pitch;
+    uint8_t* buffer = sr_backbuffer_row(backbuffer, clipped_y0) + sizeof(sr_pixel_t) * (size_t)clipped_x0;
+    const uint8_t* src = image->buffer + (int32_t)image->pitch * src_y + (int32_t)sizeof(sr_alpha_texel_t) * src_x;
+
+    const int32_t dx = clipped_x1 - clipped_x0 + 1;
+    for (int32_t dst_y = clipped_y0; dst_y <= clipped_y1; ++dst_y, buffer += pitch, src += src_pitch)
+    {
+        uint32_t offsets[4];
+        sr_alpha_dither_offsets(clipped_x0, dst_y, offsets);
+        if (flip_x)
+        {
+            sr_blit_alpha_line((sr_pixel_t*)buffer, dx, (const sr_alpha_texel_t*)src, offsets, true);
+        }
+        else
+        {
+            sr_blit_alpha_line((sr_pixel_t*)buffer, dx, (const sr_alpha_texel_t*)src, offsets, false);
+        }
+    }
+}
+
+// An alpha pixmap's scanline scaled to the nearest texel, blended (sr_blend_alpha_store).
+static void sr_interpolate_scanline_UV_pixmap_alpha(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
+{
+    assert(backbuffer != NULL);
+    assert(x >= backbuffer->scissor_x0 && x + width <= backbuffer->scissor_x1 + 1);
+    assert(y >= backbuffer->scissor_y0 && y <= backbuffer->scissor_y1);
+    assert(n >= 2);
+    assert(a != NULL);
+    assert(a_step != NULL);
+    assert(width > 0);
+    SR_UNUSED(n);
+
+    sr_pixel_t* dst = (sr_pixel_t*)(sr_backbuffer_row(backbuffer, y) + sizeof(sr_pixel_t) * (size_t)x);
+    const sr_image_interpolation_info_t* info = (const sr_image_interpolation_info_t*)data.ptr;
+    const sr_backbuffer_t* pixmap = info->image;
+
+    // V doesn't change along the row: only U steps.
+    sr_fixed_t sx;
+    sr_fixed_t sx_step;
+    const int32_t v = sr_image_scanline_clamp(info, width, a, a_step, &sx, &sx_step);
+    const sr_alpha_texel_t* p = (const sr_alpha_texel_t*)(pixmap->buffer + (int32_t)pixmap->pitch * v);
+
+    uint32_t offsets[4];
+    sr_alpha_dither_offsets(x, y, offsets);
+    const uint32_t o0 = offsets[0];
+    const uint32_t o1 = offsets[1];
+    const uint32_t o2 = offsets[2];
+    const uint32_t o3 = offsets[3];
+    for (int32_t i = 0; i < width >> 2; ++i)
+    {
+        sr_blend_alpha_store(dst + 0, p[SR_FIXED_TO_INT32(sx)], o0); sx += sx_step;
+        sr_blend_alpha_store(dst + 1, p[SR_FIXED_TO_INT32(sx)], o1); sx += sx_step;
+        sr_blend_alpha_store(dst + 2, p[SR_FIXED_TO_INT32(sx)], o2); sx += sx_step;
+        sr_blend_alpha_store(dst + 3, p[SR_FIXED_TO_INT32(sx)], o3); sx += sx_step;
+        dst += 4;
+    }
+    for (int32_t i = 0; i < (width & 3); ++i)
+    {
+        sr_blend_alpha_store(dst + i, p[SR_FIXED_TO_INT32(sx)], offsets[i]); sx += sx_step;
+    }
+}
+
 // sr_draw_image's drawing, the part of the image from src_x0, src_y0 to src_x1, src_y1
 // (inclusive) mirrored as flags say (SR_SPRITE_FLIP_X, SR_SPRITE_FLIP_Y): what sr_draw_sprite
 // and replaying either draw. The image's own scissor is not read.
@@ -9776,9 +10027,15 @@ static void sr_draw_image_flipped(sr_backbuffer_t* backbuffer, uint16_t checked,
     if (src_w <= 0 || src_h <= 0) { return; }
 
     const bool pixmap = (image->type & sr_backbuffer_type_pixmap) != 0;
+    const bool alpha = (image->type & sr_backbuffer_type_alpha) != 0;
+    assert(!alpha || pixmap);
     if (w == src_w && h == src_h && (flags == 0 || pixmap))
     {
-        if (flags != 0)
+        if (alpha)
+        {
+            sr_blit_pixmap_alpha(backbuffer, checked, x0, y0, x1, y1, image, src_x0, src_y0, flags);
+        }
+        else if (flags != 0)
         {
             sr_blit_pixmap_flipped(backbuffer, checked, x0, y0, x1, y1, image, src_x0, src_y0, image->key, flags);
         }
@@ -9838,12 +10095,16 @@ static void sr_draw_image_flipped(sr_backbuffer_t* backbuffer, uint16_t checked,
         sr_fixed_t r1[] = { SR_INT32_TO_FIXED(x1), SR_INT32_TO_FIXED(y1), src_x1_, src_y1_ };
 
         sr_image_interpolation_info_t info = { .image = image, .src_x0 = src_x0, .src_y0 = src_y0, .src_x1 = src_x1, .src_y1 = src_y1 };
-        if (pixmap && (checked & SR_DRAW_BILINEAR) != 0)
+        if (pixmap && !alpha && (checked & SR_DRAW_BILINEAR) != 0)
         {
             sr_bilinear_dither_build(info.bilinear_dither);
         }
         sr_interpolate_scanline_t interpolate_scanline;
-        if (pixmap && (image->type & sr_backbuffer_type_keyed) != 0)
+        if (alpha)
+        {
+            interpolate_scanline = &sr_interpolate_scanline_UV_pixmap_alpha;
+        }
+        else if (pixmap && (image->type & sr_backbuffer_type_keyed) != 0)
         {
             info.color = image->key;
             interpolate_scanline = (checked & SR_DRAW_BILINEAR) != 0 ? &sr_interpolate_scanline_UV_pixmap_bilinear_keyed : &sr_interpolate_scanline_UV_pixmap_keyed;
@@ -9974,7 +10235,7 @@ static void sr_text_blitter_init(sr_text_blitter_t* blitter, const sr_font_t* fo
         {
             sr_backbuffer_t* font_image = (sr_backbuffer_t*)font->data;
             assert(font_image != NULL);
-            assert((font_image->type & sr_backbuffer_type_pixmap) != 0);
+            assert((font_image->type & sr_backbuffer_type_pixmap) != 0 && (font_image->type & sr_backbuffer_type_alpha) == 0);
             image->buffer = font_image->buffer;
             image->width = font_image->width;
             image->height = font_image->height;

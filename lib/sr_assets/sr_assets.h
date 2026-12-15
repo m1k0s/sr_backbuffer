@@ -1038,7 +1038,7 @@ static void sr_assets_writer_texture(sr_assets_writer_t* writer, const sr_backbu
         record->pixels_offset = sr_assets_writer_array(writer, image->buffer, bytes);
         return;
     }
-    assert((image->type & sr_backbuffer_type_pixmap) != 0);
+    assert((image->type & sr_backbuffer_type_pixmap) != 0 && (image->type & sr_backbuffer_type_alpha) == 0);
     record->kind = SR_ASSETS_TEXTURE_PIXMAP;
     record->pitch = (uint16_t)(width * 2u);
     record->flags = (image->type & sr_backbuffer_type_keyed) != 0 ? (uint8_t)SR_ASSETS_TEXTURE_KEYED : 0u;

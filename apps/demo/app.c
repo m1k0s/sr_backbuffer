@@ -987,6 +987,7 @@ static void render(const state_t* state, uint32_t delta_ms)
     // test_3d(backbuffer, sina, cosa, ox, oy);
     // test_image_scaling(backbuffer, ox, oy);
     // test_image_bilinear(backbuffer, ox, oy);
+    // test_alpha_pixmaps(backbuffer, ox, oy);
     // test_aa_lines(backbuffer, ox, oy);
     // test_aa_shapes(backbuffer, angle, ox, oy);
     // test_aa_polygons(backbuffer, sina, cosa, ox, oy);
