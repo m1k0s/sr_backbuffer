@@ -12,11 +12,12 @@ to the pixels drawn is listed under Changed.
 
 - `apps/procedural_worlds`: the two worlds of a small 3D graphics library from the Acorn
   Archimedes, ported to fixed point: a fractal landscape with a sea, and a plain scattered with
-  blocks. Nothing is stored: each frame regenerates what the camera sees by recursive
-  subdivision, seeded from where each division is. Divisions out of view are dropped whole,
-  detail follows distance, and painting back to front needs no depth buffer. A division wholly
-  inside a side of the screen passes its `SR_CLIP_CHECKED_*` bit down to `sr_fill_polygon`. The
-  arrow keys, a drag or a board's buttons fly it; left alone, it flies itself.
+  blocks. Neither has an edge, and nothing is stored: each frame regenerates what the camera
+  sees by recursive subdivision of a square round it, seeded from where each division is.
+  Divisions out of view are dropped whole, detail follows distance, and painting back to front
+  needs no depth buffer. A division wholly inside a side of the screen passes its
+  `SR_CLIP_CHECKED_*` bit down to `sr_fill_polygon`. The arrow keys, a drag or a board's buttons
+  fly it; left alone, it flies itself.
 
 - `tools/assets/m3g_to_header.py` converts M3G (JSR 184) files to mesh headers, a header a file,
   which `tools/assets/make_pack.py` packs. The scene is flattened: each mesh it renders is baked

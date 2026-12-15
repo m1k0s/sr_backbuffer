@@ -7,11 +7,18 @@
 // over to C for an MSc course on graphics. Nothing is stored: every frame regenerates what the
 // camera sees from the world's number.
 //
-// - The world is a square, divided into quarters, and those into quarters, down to a level of
-//   detail. Each division is a box: one wholly outside the view is dropped with everything in
-//   it, and one wholly inside one of the view's bounding planes no longer tests against it
-//   (off_division). Divisions stop dividing once they are a few pixels across on the screen
-//   (projected_size), so detail follows distance.
+// - The world has no edge. What the camera can see is a square round it, divided into quarters,
+//   and those into quarters, down to a level of detail. Each division is a box: one wholly
+//   outside the view is dropped with everything in it, and one wholly inside one of the view's
+//   bounding planes no longer tests against it (off_division). Divisions stop dividing once they
+//   are a few pixels across on the screen (projected_size), so detail follows distance.
+// - The square is centred on the point of a lattice, LATTICE units apart, nearest the camera, so
+//   every division is aligned to the lattice wherever the camera is: a division is the same
+//   whichever square it is reached from. The lattice's points take the landscape's heights from
+//   their position, and everything between from them.
+// - Everything is made relative to the camera, which stays at the origin: positions in the world
+//   are whole units that wrap round at 2^32, a world 2^32 units across, and only what is near
+//   the camera becomes fixed point.
 // - The quarters are visited furthest first, and each division draws its polygons back to
 //   front, so the painter's algorithm draws the scene without a depth buffer.
 // - The random numbers that shape a division are seeded from its position and the world's
@@ -23,18 +30,18 @@
 //
 // What changed in the port: the arithmetic is sr_fixed_t; random numbers are uniform in 0 to 1
 // (the original's random() / 0xffffffff gave 0 to 1/2, which biased the landscape downwards and
-// made blocks at most half their division), so the landscape starts at sea level rather than
+// made blocks at most half their division), so the landscape lies about sea level rather than
 // above it, and is smoother to stand more levels of detail (TERRAIN_ROUGHNESS); the horizon is
 // filled, with sky above it and the sea or the plain below (the original's horizon filler didn't
 // work, and was left out); the colours are shaded smoothly rather than in a 256-colour palette;
-// and the camera flies.
+// the world has no edge; and the camera flies.
 //
 // The controls:
 // - Left and right turn, up and down fly forward and back, Page Up and Page Down climb and
 //   descend; dragging (the mouse or a finger) turns and looks up and down; scrolling zooms.
 // - Space (a board's first button) changes world type, Enter (a board's second) makes the next
 //   world of the type.
-// - Left alone for a few seconds, the camera flies round in a wide circle.
+// - Left alone for a few seconds, the camera flies itself, wandering on for ever.
 
 #include "sr_backbuffer.h"
 #include "noto_sans_regular_8pt_7b.h"
@@ -42,10 +49,11 @@
 #include "platform.h"
 #include <stdio.h>
 
-// The world: a square from 0 to WORLD_SIZE across, in units, with the ground or the sea at a
-// height of 0 and up the third axis. The divisions' corners are whole units.
-#define WORLD_SIZE 32768
-#define WORLD_HALF (WORLD_SIZE / 2)
+// The lattice the divisions are aligned to, in units, with the ground or the sea at a height of
+// 0 and up the third axis. The square the camera sees is twice it across, centred within half of
+// it of the camera, so it holds everything up to FAR away. The divisions' corners are whole
+// units.
+#define LATTICE 32768
 
 // The deepest the divisions go, and how many pixels across a division is on the screen when it
 // stops dividing. The blocks' divisions are 256 units across at the deepest.
@@ -53,11 +61,13 @@
 #define BLOCKS_LEVELS 7
 #define DETAIL_PIXELS 16
 
-// The landscape: how far its middle is moved up or down at the first level, and the multiple of
-// that each level after is moved by. Its corners start at sea level. The original's multiple,
-// 2^(0.6 - 1) = 0.76 against the divisions' 0.5, steepens the slopes at every level: fine for
-// the 5 levels it drew by default, a fur of needles at 14.
-#define TERRAIN_PERTURB SR_INT32_TO_FIXED(WORLD_SIZE * 5 / 32)
+// The landscape: how far the lattice's points are above or below the sea, at most, how far a
+// division's middle is moved up or down at the first level, and the multiple of that each level
+// after is moved by. The original's multiple, 2^(0.6 - 1) = 0.76 against the divisions' 0.5,
+// steepens the slopes at every level: fine for the 5 levels it drew by default, a fur of needles
+// at 14.
+#define TERRAIN_LATTICE_HEIGHT SR_INT32_TO_FIXED(LATTICE * 5 / 32)
+#define TERRAIN_PERTURB SR_INT32_TO_FIXED(LATTICE * 5 / 32)
 #define TERRAIN_ROUGHNESS SR_FLOAT_TO_FIXED(0.55f)
 
 // The blocks: the tallest is BLOCKS_HEIGHT, and a division has one with this probability.
@@ -72,11 +82,15 @@
 #define TURN_SPEED SR_INT32_TO_FIXED(60)
 #define FLY_SPEED SR_INT32_TO_FIXED(2048)
 #define CLIMB_SPEED SR_INT32_TO_FIXED(1024)
-// Left alone this long, in milliseconds, it flies round a circle by itself.
+// Left alone this long, in milliseconds, it flies itself, wandering left and right on and on.
+// Over the landscape it starts TERRAIN_START_BACK units short of the highest of the lattice's
+// points round the start, looking at it.
 #define AUTOPILOT_MS 3000
-#define AUTOPILOT_TURN SR_INT32_TO_FIXED(6)
+#define AUTOPILOT_TURN SR_INT32_TO_FIXED(12)
+#define AUTOPILOT_WANDER_MS 40000u
 #define AUTOPILOT_FLY SR_INT32_TO_FIXED(800)
 #define AUTOPILOT_HEIGHT SR_INT32_TO_FIXED(1024)
+#define TERRAIN_START_BACK 8192
 // How near the ground and how high it can fly, in units, and how far it can look up and down, in
 // degrees. Its height over the landscape is found to TERRAIN_HEIGHT_LEVEL, nearer than the
 // divisions near it are drawn.
@@ -138,10 +152,14 @@ static const sr_font_t* font;
 static world_type_t world_type = (world_type_t)PROCEDURAL_WORLDS_TYPE;
 static uint32_t world_number = PROCEDURAL_WORLDS_NUMBER;
 
-// The camera: where it is in the world; its pan (degrees anticlockwise from looking along y)
-// and tilt (degrees up from level); its basis, the screen's across and down and the way it
-// looks; way, level ahead; and zoom, the focal length's multiple of the screen's width.
-static sr_fixed_t position[3];
+// The camera: where it is in the world, as whole units (wrapping round) and the fraction of a
+// unit beyond them, 0 to under 1, across, and its height; its pan (degrees anticlockwise from
+// looking along y) and tilt (degrees up from level); its basis, the screen's across and down and
+// the way it looks; way, level ahead; and zoom, the focal length's multiple of the screen's
+// width.
+static uint32_t camera_units[2];
+static sr_fixed_t camera_fraction[2];
+static sr_fixed_t camera_height;
 static sr_fixed_t pan;
 static sr_fixed_t tilt;
 static sr_fixed_t zoom = SR_FIXED_1;
@@ -195,10 +213,12 @@ static int32_t label_y;
 
 static uint32_t random_state;
 
-// Starts the numbers for the division at (x, y), whole units.
-static void random_seed(int32_t x, int32_t y)
+// Starts the numbers for the point at (x, y), whole units. x and y are multiplied by different
+// odd numbers, so that points don't repeat along a line, as y + (x << 16), the original's,
+// would every 65536 units.
+static void random_seed(uint32_t x, uint32_t y)
 {
-    random_state = ((uint32_t)y + ((uint32_t)x << 16)) ^ (world_number * 0x9e3779b9u);
+    random_state = x * 0x9e3779b1u ^ y * 0x85ebca77u ^ world_number * 0xc2b2ae3du;
 }
 
 // The next number, all 32 bits of it: the state stepped and its bits mixed.
@@ -252,12 +272,13 @@ static sr_fixed_t dot_abs(const sr_fixed_t* a, const sr_fixed_t* b)
     return SR_FIXED_MUL(fixed_abs(a[0]), b[0]) + SR_FIXED_MUL(fixed_abs(a[1]), b[1]) + SR_FIXED_MUL(fixed_abs(a[2]), b[2]);
 }
 
-// Makes v relative to the camera.
-static void relative(sr_fixed_t* v)
+// The point at whole units (x, y) and height z, relative to the camera. The difference in whole
+// units wraps round as the world does, so it is right wherever the camera is.
+static void relative(sr_fixed_t* v, uint32_t x, uint32_t y, sr_fixed_t z)
 {
-    v[0] -= position[0];
-    v[1] -= position[1];
-    v[2] -= position[2];
+    v[0] = SR_INT32_TO_FIXED((int32_t)(x - camera_units[0])) - camera_fraction[0];
+    v[1] = SR_INT32_TO_FIXED((int32_t)(y - camera_units[1])) - camera_fraction[1];
+    v[2] = z - camera_height;
 }
 
 // Scales a vector to length 1.
@@ -831,7 +852,7 @@ static void wet_triangle(uint32_t check, const sr_fixed_t* a, const sr_fixed_t* 
 }
 
 // The height between two in a 3 by 3 grid, perturbed by a number seeded from where it is.
-static void terrain_mean(sr_fixed_t* z, int32_t x, int32_t y, int32_t s0, int32_t s1, sr_fixed_t perturb)
+static void terrain_mean(sr_fixed_t* z, uint32_t x, uint32_t y, int32_t s0, int32_t s1, sr_fixed_t perturb)
 {
     random_seed(x, y);
     z[(s0 + s1) >> 1] = (z[s0] + z[s1]) / 2 + random_noise(perturb);
@@ -840,12 +861,13 @@ static void terrain_mean(sr_fixed_t* z, int32_t x, int32_t y, int32_t s0, int32_
 // Fills in the grid of the division at (xm, ym) with half-size rr from its corners: the edges'
 // middles, seeded from where they are so that the neighbour sharing the edge makes the same
 // height, then the middle.
-static void terrain_divide(sr_fixed_t* z, int32_t rr, int32_t xm, int32_t ym, sr_fixed_t perturb)
+static void terrain_divide(sr_fixed_t* z, int32_t rr, uint32_t xm, uint32_t ym, sr_fixed_t perturb)
 {
-    terrain_mean(z, xm - rr, ym, 0, 2, perturb);
-    terrain_mean(z, xm, ym - rr, 0, 6, perturb);
-    terrain_mean(z, xm, ym + rr, 2, 8, perturb);
-    terrain_mean(z, xm + rr, ym, 6, 8, perturb);
+    const uint32_t r = (uint32_t)rr;
+    terrain_mean(z, xm - r, ym, 0, 2, perturb);
+    terrain_mean(z, xm, ym - r, 0, 6, perturb);
+    terrain_mean(z, xm, ym + r, 2, 8, perturb);
+    terrain_mean(z, xm + r, ym, 6, 8, perturb);
     random_seed(xm, ym);
     z[4] = (z[0] + z[2] + z[6] + z[8]) / 4 + random_noise(perturb);
 }
@@ -858,6 +880,14 @@ static void terrain_quarter(sr_fixed_t* z_new, const sr_fixed_t* z_old, uint32_t
     z_new[2] = z_old[1];
     z_new[6] = z_old[3];
     z_new[8] = z_old[4];
+}
+
+// Moves a division's centre to its quarter's: by rr, half the quarter's size, each way.
+static void quarter_center(uint32_t* xm, uint32_t* ym, int32_t rr, uint32_t quadrant)
+{
+    const uint32_t r = (uint32_t)rr;
+    *xm = quadrant & 1 ? *xm + r : *xm - r;
+    *ym = quadrant & 2 ? *ym + r : *ym - r;
 }
 
 // One of the four triangles round a division's middle m, from a to b along the division's edge,
@@ -887,7 +917,7 @@ static void terrain_halves(uint32_t check, const sr_fixed_t* a, const sr_fixed_t
 // it. Each is halved at the middle of its edge, as the division's grid is made one level
 // deeper, so that a neighbour drawn a level deeper meets it there rather than leaving a crack.
 // Not inlined: its grid of points would be in every level of terrain()'s recursion's stack.
-static SR_NOINLINE void terrain_show(uint32_t check, int32_t rr, int32_t xm, int32_t ym, sr_fixed_t* z, sr_fixed_t perturb)
+static SR_NOINLINE void terrain_show(uint32_t check, int32_t rr, uint32_t xm, uint32_t ym, sr_fixed_t* z, sr_fixed_t perturb)
 {
     terrain_divide(z, rr, xm, ym, perturb);
     // The grid's points, indexed as z is, relative to the camera.
@@ -895,13 +925,10 @@ static SR_NOINLINE void terrain_show(uint32_t check, int32_t rr, int32_t xm, int
     sr_fixed_t highest = z[0];
     for (int32_t i = 0; i < 9; ++i)
     {
-        p[i][0] = SR_INT32_TO_FIXED(xm + (i / 3 - 1) * rr);
-        p[i][1] = SR_INT32_TO_FIXED(ym + (i % 3 - 1) * rr);
-        p[i][2] = z[i];
-        relative(p[i]);
+        relative(p[i], xm + (uint32_t)((i / 3 - 1) * rr), ym + (uint32_t)((i % 3 - 1) * rr), z[i]);
         highest = fixed_max(highest, z[i]);
     }
-    const sr_fixed_t surface = -position[2];
+    const sr_fixed_t surface = -camera_height;
     // Wholly under the sea: a flat piece of it.
     if (highest <= 0)
     {
@@ -927,11 +954,10 @@ static SR_NOINLINE void terrain_show(uint32_t check, int32_t rr, int32_t xm, int
 // One quarter (quadrant: bit 0 for the higher x, bit 1 for the higher y) of the division at
 // (xm, ym) with half-size rr, whose 3 by 3 grid of heights is z_old: dropped if out of view,
 // drawn if small enough, otherwise its own grid made and its quarters drawn, furthest first.
-static void terrain(uint32_t check, int32_t level, int32_t rr, int32_t xm, int32_t ym, const sr_fixed_t* z_old, uint32_t quadrant)
+static void terrain(uint32_t check, int32_t level, int32_t rr, uint32_t xm, uint32_t ym, const sr_fixed_t* z_old, uint32_t quadrant)
 {
     rr >>= 1;
-    xm += quadrant & 1 ? rr : -rr;
-    ym += quadrant & 2 ? rr : -rr;
+    quarter_center(&xm, &ym, rr, quadrant);
     sr_fixed_t z_new[9];
     terrain_quarter(z_new, z_old, quadrant);
     sr_fixed_t upper = fixed_max(fixed_max(z_new[0], z_new[2]), fixed_max(z_new[6], z_new[8]));
@@ -939,9 +965,9 @@ static void terrain(uint32_t check, int32_t level, int32_t rr, int32_t xm, int32
     // As high and low as the surface can still go inside it, and no lower than the sea.
     upper = fixed_max(upper + terrain_excursion[level], 0);
     lower = fixed_max(lower - terrain_excursion[level], 0);
-    sr_fixed_t m[3] = { SR_INT32_TO_FIXED(xm), SR_INT32_TO_FIXED(ym), (upper + lower) / 2 };
+    sr_fixed_t m[3];
+    relative(m, xm, ym, (upper + lower) / 2);
     const sr_fixed_t r[3] = { SR_INT32_TO_FIXED(rr), SR_INT32_TO_FIXED(rr), (upper - lower) / 2 };
-    relative(m);
     if (off_division(&check, m, r))
     {
         return;
@@ -961,43 +987,69 @@ static void terrain(uint32_t check, int32_t level, int32_t rr, int32_t xm, int32
     terrain(check, level, rr, xm, ym, z_new, sort ^ 3);
 }
 
-// The world, the lower quarter of a division twice its size, its corners at sea level.
-static void terrain_world(void)
+// The lattice's point nearest the camera, the centre of the square it sees.
+static void lattice_center(uint32_t* xc, uint32_t* yc)
 {
-    const sr_fixed_t z[9] = { 0 };
-    terrain(0, 0, WORLD_SIZE, WORLD_SIZE, WORLD_SIZE, z, 0);
+    *xc = (camera_units[0] + LATTICE / 2) & ~(uint32_t)(LATTICE - 1);
+    *yc = (camera_units[1] + LATTICE / 2) & ~(uint32_t)(LATTICE - 1);
 }
 
-// The landscape's height under (x, y), units in the world, as divided down to
-// TERRAIN_HEIGHT_LEVEL: within that level's excursion of what is drawn there, the sea's surface
-// where it is lower.
-static sr_fixed_t terrain_height(sr_fixed_t x, sr_fixed_t y)
+// The grid of the square centred on the lattice's point (xc, yc): nine of the lattice's points,
+// their heights seeded from where they are, indexed as terrain()'s grids are.
+static void terrain_root(sr_fixed_t* z, uint32_t xc, uint32_t yc)
 {
-    sr_fixed_t z[2][9] = { { 0 } };
-    int32_t rr = WORLD_SIZE;
-    int32_t xm = WORLD_SIZE;
-    int32_t ym = WORLD_SIZE;
-    uint32_t quadrant = 0;
+    for (int32_t i = 0; i < 9; ++i)
+    {
+        random_seed(xc + (uint32_t)((i / 3 - 1) * LATTICE), yc + (uint32_t)((i % 3 - 1) * LATTICE));
+        z[i] = random_noise(TERRAIN_LATTICE_HEIGHT);
+    }
+}
+
+// What the camera sees of the landscape: the square round it, its quarters furthest first.
+static void terrain_world(void)
+{
+    uint32_t xc, yc;
+    lattice_center(&xc, &yc);
+    sr_fixed_t z[9];
+    terrain_root(z, xc, yc);
+    sr_fixed_t m[3];
+    relative(m, xc, yc, 0);
+    const uint32_t sort = (m[0] > 0 ? 1u : 0u) | (m[1] > 0 ? 2u : 0u);
+    for (uint32_t i = 0; i < 4; ++i)
+    {
+        terrain(0, 0, LATTICE, xc, yc, z, sort ^ i);
+    }
+}
+
+// The landscape's height under the camera, as divided down to TERRAIN_HEIGHT_LEVEL: within that
+// level's excursion of what is drawn there, the sea's surface where it is lower.
+static sr_fixed_t terrain_height(void)
+{
+    uint32_t xm, ym;
+    lattice_center(&xm, &ym);
+    sr_fixed_t z[2][9];
+    terrain_root(z[0], xm, ym);
+    int32_t rr = LATTICE;
+    // The quarter of the division at (xm, ym) the camera is in.
+    uint32_t quadrant = ((int32_t)(camera_units[0] - xm) >= 0 ? 1u : 0u) | ((int32_t)(camera_units[1] - ym) >= 0 ? 2u : 0u);
     for (int32_t level = 0; level <= TERRAIN_HEIGHT_LEVEL; ++level)
     {
         const sr_fixed_t* z_old = z[level & 1];
         sr_fixed_t* z_new = z[(level + 1) & 1];
         rr >>= 1;
-        xm += quadrant & 1 ? rr : -rr;
-        ym += quadrant & 2 ? rr : -rr;
+        quarter_center(&xm, &ym, rr, quadrant);
         terrain_quarter(z_new, z_old, quadrant);
         terrain_divide(z_new, rr, xm, ym, terrain_perturb[level]);
-        quadrant = (x >= SR_INT32_TO_FIXED(xm) ? 1u : 0u) | (y >= SR_INT32_TO_FIXED(ym) ? 2u : 0u);
+        quadrant = ((int32_t)(camera_units[0] - xm) >= 0 ? 1u : 0u) | ((int32_t)(camera_units[1] - ym) >= 0 ? 2u : 0u);
     }
-    // Between the corners of the quarter it is in, which is rr / 2 across.
-    const sr_fixed_t* grid = z[(TERRAIN_HEIGHT_LEVEL + 1) & 1];
+    // Between the corners of the quarter it is in, which is rr across, from its low corner.
     sr_fixed_t corners[9];
-    terrain_quarter(corners, grid, quadrant);
+    terrain_quarter(corners, z[(TERRAIN_HEIGHT_LEVEL + 1) & 1], quadrant);
+    const uint32_t left = quadrant & 1 ? xm : xm - (uint32_t)rr;
+    const uint32_t bottom = quadrant & 2 ? ym : ym - (uint32_t)rr;
     const sr_fixed_t size = SR_INT32_TO_FIXED(rr);
-    const sr_fixed_t left = SR_INT32_TO_FIXED(quadrant & 1 ? xm : xm - rr);
-    const sr_fixed_t bottom = SR_INT32_TO_FIXED(quadrant & 2 ? ym : ym - rr);
-    const sr_fixed_t u = SR_FIXED_DIV(x - left, size);
-    const sr_fixed_t v = SR_FIXED_DIV(y - bottom, size);
+    const sr_fixed_t u = SR_FIXED_DIV(SR_INT32_TO_FIXED((int32_t)(camera_units[0] - left)) + camera_fraction[0], size);
+    const sr_fixed_t v = SR_FIXED_DIV(SR_INT32_TO_FIXED((int32_t)(camera_units[1] - bottom)) + camera_fraction[1], size);
     const sr_fixed_t near_y = corners[0] + SR_FIXED_MUL(corners[6] - corners[0], u);
     const sr_fixed_t far_y = corners[2] + SR_FIXED_MUL(corners[8] - corners[2], u);
     return fixed_max(near_y + SR_FIXED_MUL(far_y - near_y, v), 0);
@@ -1039,7 +1091,7 @@ static SR_NOINLINE void block(uint32_t check, uint32_t color, const sr_fixed_t* 
 
 // The block, if any, in the division at (mx, my) with half-size size: somewhere inside it, on
 // the ground, and at most BLOCKS_HEIGHT tall, all seeded from where the division is.
-static void division_block(uint32_t check, int32_t mx, int32_t my, int32_t size)
+static void division_block(uint32_t check, uint32_t mx, uint32_t my, int32_t size)
 {
     random_seed(mx, my);
     if (random_fraction() > BLOCKS_PROBABILITY)
@@ -1051,23 +1103,22 @@ static void division_block(uint32_t check, int32_t mx, int32_t my, int32_t size)
     r[0] = SR_FIXED_MUL(room, random_fraction());
     r[1] = SR_FIXED_MUL(room, random_fraction());
     r[2] = SR_FIXED_MUL(SR_INT32_TO_FIXED(BLOCKS_HEIGHT / 2), random_fraction());
-    sr_fixed_t m[3] = { SR_INT32_TO_FIXED(mx), SR_INT32_TO_FIXED(my), r[2] };
+    sr_fixed_t m[3];
+    relative(m, mx, my, r[2]);
     m[0] += random_noise(room - r[0]);
     m[1] += random_noise(room - r[1]);
-    relative(m);
     block(check, palette_color(random_next() >> 24), m, r);
 }
 
 // One quarter of the division at (xm, ym) with half-size rr, as terrain() divides the landscape:
 // a block at the deepest level, nothing if too small to see.
-static void blocks(uint32_t check, int32_t level, int32_t rr, int32_t xm, int32_t ym, uint32_t quadrant)
+static void blocks(uint32_t check, int32_t level, int32_t rr, uint32_t xm, uint32_t ym, uint32_t quadrant)
 {
     rr >>= 1;
-    xm += quadrant & 1 ? rr : -rr;
-    ym += quadrant & 2 ? rr : -rr;
-    sr_fixed_t m[3] = { SR_INT32_TO_FIXED(xm), SR_INT32_TO_FIXED(ym), SR_INT32_TO_FIXED(BLOCKS_HEIGHT / 2) };
+    quarter_center(&xm, &ym, rr, quadrant);
+    sr_fixed_t m[3];
+    relative(m, xm, ym, SR_INT32_TO_FIXED(BLOCKS_HEIGHT / 2));
     const sr_fixed_t r[3] = { SR_INT32_TO_FIXED(rr), SR_INT32_TO_FIXED(rr), SR_INT32_TO_FIXED(BLOCKS_HEIGHT / 2) };
-    relative(m);
     if (off_division(&check, m, r))
     {
         return;
@@ -1089,15 +1140,51 @@ static void blocks(uint32_t check, int32_t level, int32_t rr, int32_t xm, int32_
     blocks(check, level, rr, xm, ym, sort ^ 3);
 }
 
+// What the camera sees of the blocks: the square round it, its quarters furthest first.
+static void blocks_world(void)
+{
+    uint32_t xc, yc;
+    lattice_center(&xc, &yc);
+    sr_fixed_t m[3];
+    relative(m, xc, yc, 0);
+    const uint32_t sort = (m[0] > 0 ? 1u : 0u) | (m[1] > 0 ? 2u : 0u);
+    for (uint32_t i = 0; i < 4; ++i)
+    {
+        blocks(0, 0, LATTICE, xc, yc, sort ^ i);
+    }
+}
+
 // ---- The app ----
 
-// The camera where the original started it, in the middle of the world: above the landscape
-// looking down a little, or nearer the blocks looking down more.
+// The camera at the height the original started it: above the landscape looking down a little,
+// or nearer the blocks looking down more. Over the landscape it starts short of the highest of
+// the lattice's points round the start, so as not to start at sea, and above it.
 static void reset_camera(void)
 {
-    position[0] = SR_INT32_TO_FIXED(WORLD_HALF);
-    position[1] = SR_INT32_TO_FIXED(WORLD_HALF);
-    position[2] = SR_INT32_TO_FIXED(world_type == WORLD_TERRAIN ? WORLD_HALF / 8 : WORLD_HALF / 10);
+    camera_units[0] = LATTICE / 2;
+    camera_units[1] = LATTICE / 2;
+    camera_fraction[0] = 0;
+    camera_fraction[1] = 0;
+    if (world_type == WORLD_TERRAIN)
+    {
+        uint32_t xc, yc;
+        lattice_center(&xc, &yc);
+        sr_fixed_t z[9];
+        terrain_root(z, xc, yc);
+        int32_t highest = 0;
+        for (int32_t i = 1; i < 9; ++i)
+        {
+            highest = z[i] > z[highest] ? i : highest;
+        }
+        camera_units[0] = xc + (uint32_t)((highest / 3 - 1) * LATTICE);
+        camera_units[1] = yc + (uint32_t)((highest % 3 - 1) * LATTICE) - TERRAIN_START_BACK;
+        camera_height = fixed_max(z[highest], terrain_height() + terrain_excursion[TERRAIN_HEIGHT_LEVEL]) + AUTOPILOT_HEIGHT;
+        camera_height = fixed_max(camera_height, SR_INT32_TO_FIXED(LATTICE / 16));
+    }
+    else
+    {
+        camera_height = SR_INT32_TO_FIXED(LATTICE / 20);
+    }
     pan = 0;
     tilt = SR_INT32_TO_FIXED(world_type == WORLD_TERRAIN ? -15 : -30);
     zoom = SR_FIXED_1;
@@ -1188,7 +1275,10 @@ static void move(uint32_t ms)
     idle_ms = active ? 0 : idle_ms + ms;
     if (idle_ms >= AUTOPILOT_MS)
     {
-        turn = AUTOPILOT_TURN;
+        // Left, then right, AUTOPILOT_TURN at most, once each way every AUTOPILOT_WANDER_MS.
+        sr_fixed_t sin_wander, cos_wander;
+        sr_maths_trig((sr_fixed_t)((int64_t)SR_FIXED_360 * (idle_ms % AUTOPILOT_WANDER_MS) / AUTOPILOT_WANDER_MS), &sin_wander, &cos_wander);
+        turn = SR_FIXED_MUL(AUTOPILOT_TURN, sin_wander);
         fly = AUTOPILOT_FLY;
     }
 
@@ -1202,26 +1292,28 @@ static void move(uint32_t ms)
     pan = pan < 0 ? pan + SR_FIXED_360 : pan;
     tilt = tilt < TILT_MIN ? TILT_MIN : tilt > TILT_MAX ? TILT_MAX : tilt;
 
-    // Level ahead, along way as it was last frame, and no further than the world's edge.
+    // Level ahead, along way as it was last frame: the fraction moved on, and the whole units it
+    // passes carried into the whole units, which wrap round.
     const sr_fixed_t distance = SR_FIXED_MUL(fly, seconds);
-    position[0] += SR_FIXED_MUL(way[0], distance);
-    position[1] += SR_FIXED_MUL(way[1], distance);
     for (int32_t i = 0; i < 2; ++i)
     {
-        position[i] = position[i] < 0 ? 0 : position[i] > SR_INT32_TO_FIXED(WORLD_SIZE) ? SR_INT32_TO_FIXED(WORLD_SIZE) : position[i];
+        const sr_fixed_t moved = camera_fraction[i] + SR_FIXED_MUL(way[i], distance);
+        const int32_t whole = SR_FIXED_TO_INT32(moved);
+        camera_units[i] += (uint32_t)whole;
+        camera_fraction[i] = moved - SR_INT32_TO_FIXED(whole);
     }
 
     // Up and down, kept above the land or the blocks. Left alone over the landscape, it rises
     // and falls with it, getting AUTOPILOT_HEIGHT above it within about a second.
-    const sr_fixed_t ground = world_type == WORLD_TERRAIN ? terrain_height(position[0], position[1]) + terrain_excursion[TERRAIN_HEIGHT_LEVEL] : SR_INT32_TO_FIXED(BLOCKS_HEIGHT);
+    const sr_fixed_t ground = world_type == WORLD_TERRAIN ? terrain_height() + terrain_excursion[TERRAIN_HEIGHT_LEVEL] : SR_INT32_TO_FIXED(BLOCKS_HEIGHT);
     if (idle_ms >= AUTOPILOT_MS && world_type == WORLD_TERRAIN)
     {
-        climb = ground + AUTOPILOT_HEIGHT - position[2];
+        climb = ground + AUTOPILOT_HEIGHT - camera_height;
         climb = climb < -CLIMB_SPEED ? -CLIMB_SPEED : climb > CLIMB_SPEED ? CLIMB_SPEED : climb;
     }
-    position[2] += SR_FIXED_MUL(climb, seconds);
+    camera_height += SR_FIXED_MUL(climb, seconds);
     const sr_fixed_t lowest = ground + CLEARANCE;
-    position[2] = position[2] < lowest ? lowest : position[2] > HEIGHT_MAX ? HEIGHT_MAX : position[2];
+    camera_height = camera_height < lowest ? lowest : camera_height > HEIGHT_MAX ? HEIGHT_MAX : camera_height;
 }
 
 void app_frame(void)
@@ -1244,7 +1336,7 @@ void app_frame(void)
     }
     else
     {
-        blocks(0, 0, WORLD_SIZE, WORLD_SIZE, WORLD_SIZE, 0);
+        blocks_world();
     }
     sr_draw_text(target, SR_CLIP_CHECKED_NONE, label_length, label, (int16_t)label_x, (int16_t)label_y, 0, 0, font, SR_PIXEL_WHITE);
 
