@@ -308,7 +308,10 @@ and fold. The guess is 1.5 to 2 times an opaque textured pixel. To be measured, 
    a fade in the material, which would need a copy of a PROGMEM material per fading instance.
    Recommended: as above.
 2. Blended loops with the depth mode at run time (16 functions) against fully specialised (64).
-   Recommended: run time, unless the device says otherwise.
+   Recommended: run time, unless the device says otherwise. Sprites (step 2): it did. One
+   function a format, inlining the pixel loop once per depth mode, was 5-17% faster on the
+   ESP32 than the mode at run time, for about 11 KB of flash; fade, fog and add stay run-time
+   flags. Meshes should start the same way.
 3. 2D alpha pixmaps in the same change (unscaled and nearest), bilinear later. Recommended: yes,
    so the type means one thing.
 4. Alpha pixmaps of 32-bit texels, 565 and an 8-bit alpha, rather than 4444 (half the memory,

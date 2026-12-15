@@ -46,6 +46,10 @@ frame 3d_sprites 783952a543151e0b
 frame 3d_sprites_bands1 783952a543151e0b
 frame 3d_sprites_bands3 783952a543151e0b
 frame 3d_sprites_bands8 783952a543151e0b
+frame 3d_blending a641cc63a7b94b09
+frame 3d_blending_bands1 a641cc63a7b94b09
+frame 3d_blending_bands3 a641cc63a7b94b09
+frame 3d_blending_bands8 a641cc63a7b94b09
 frame 3d_sprites_picking c158635f8badf517
 frame 3d_assets f3df960f13afc1a8
 frame 3d_assets_pack f3df960f13afc1a8
@@ -98,6 +102,10 @@ scissors 3d_sprites 8c6f120618545ec1
 scissors 3d_sprites_bands1 8c6f120618545ec1
 scissors 3d_sprites_bands3 8c6f120618545ec1
 scissors 3d_sprites_bands8 8c6f120618545ec1
+scissors 3d_blending e2148e6312edd6ac
+scissors 3d_blending_bands1 e2148e6312edd6ac
+scissors 3d_blending_bands3 e2148e6312edd6ac
+scissors 3d_blending_bands8 e2148e6312edd6ac
 scissors 3d_sprites_picking ccec3e3871bd3e82
 scissors 3d_assets 233573092f0746fb
 scissors 3d_assets_pack 233573092f0746fb
@@ -140,6 +148,7 @@ banded32 3d_orthographic_picking 9b122b94852989d8
 banded32 3d_scene_dense fa7f8c6e4874006b
 banded32 3d_scene_staged fa7f8c6e4874006b
 banded32 3d_sprites 0b1901e74f4ee285
+banded32 3d_blending e33debe7ef06adde
 banded32 3d_sprites_picking 2b094595bfed92ef
 banded32 3d_assets 4cdefa2851ec8e86
 banded32 3d_assets_pack 4cdefa2851ec8e86
@@ -182,6 +191,7 @@ banded7 3d_orthographic_picking 6888452916e13a99
 banded7 3d_scene_dense 623739042db0ce01
 banded7 3d_scene_staged 623739042db0ce01
 banded7 3d_sprites f100a15d50d2894b
+banded7 3d_blending 039f4237d0578e2f
 banded7 3d_sprites_picking 58c25b225244083c
 banded7 3d_assets fa0583bbcb4ab22a
 banded7 3d_assets_pack fa0583bbcb4ab22a
@@ -234,6 +244,10 @@ resized 3d_sprites 3e41e9af1c8ab875
 resized 3d_sprites_bands1 3e41e9af1c8ab875
 resized 3d_sprites_bands3 3e41e9af1c8ab875
 resized 3d_sprites_bands8 3e41e9af1c8ab875
+resized 3d_blending eeb794fa331f2253
+resized 3d_blending_bands1 eeb794fa331f2253
+resized 3d_blending_bands3 eeb794fa331f2253
+resized 3d_blending_bands8 eeb794fa331f2253
 resized 3d_sprites_picking a42afad9de2572c8
 resized 3d_assets faade6db43c6621d
 resized 3d_assets_pack faade6db43c6621d
@@ -276,6 +290,7 @@ resized_banded32 3d_orthographic_picking 1ca475c696cc1e17
 resized_banded32 3d_scene_dense 8311bb25a520808f
 resized_banded32 3d_scene_staged 8311bb25a520808f
 resized_banded32 3d_sprites 205d21b2ee3d7dd7
+resized_banded32 3d_blending 872d1c14ff72c355
 resized_banded32 3d_sprites_picking 09849284ff60c8ae
 resized_banded32 3d_assets 4819f80b6c7b2514
 resized_banded32 3d_assets_pack 4819f80b6c7b2514

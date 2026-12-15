@@ -15,8 +15,17 @@ to the pixels drawn is listed under Changed.
   and the alpha in 8 bits, in 32 bits each. `sr_draw_image()` and `sr_draw_sprite()` blend them
   over the backbuffer, unscaled, scaled to the nearest texel and mirrored, as colour +
   (1 - alpha) * pixel, saturated. On 565 the weight takes 5 bits, dithered under `SR_DITHER`.
-  A texel of alpha 0 isn't drawn. Bilinear scaling, sr_3d's textures and sprites, and asset
-  packs don't take them yet (asserted).
+  A texel of alpha 0 isn't drawn. Bilinear scaling, sr_3d's textures, and asset packs don't
+  take them yet (asserted).
+- Blended sprites in sr_3d. A sprite drawn from an alpha pixmap blends, its texels of alpha 0
+  cut out of colour, depth and picking as a key is. `SR_3D_BLEND_ADD` in
+  `sr_3d_sprite_t::compositing` adds a sprite's colour, for glows and sparks.
+  `sr_3d_sprite_instance_t::fade`, 0 to 255, fades any sprite towards invisible at 255, which
+  draws nothing. Fog fades a blended sprite towards the fog's colour times its alpha, and an
+  added one towards black. For scanline functions of the caller's, `sr_backbuffer.h` gives the
+  blend: `sr_blend_alpha_texel()`, `sr_blend_alpha_store()`, `sr_alpha_texel_fade()`,
+  `sr_alpha_dither_offsets()`, `sr_coverage_spread()`, `sr_spread_scale()`, `sr_spread_add()`
+  and `SR_ALPHA_TEXEL_ALPHA()`.
 
 - `apps/procedural_worlds`: the two worlds of a small 3D graphics library from the Acorn
   Archimedes, ported to fixed point: a fractal landscape with a sea, and a plain scattered with

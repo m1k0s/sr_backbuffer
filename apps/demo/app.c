@@ -1010,6 +1010,7 @@ static void render(const state_t* state, uint32_t delta_ms)
     // test_3d_edge_cases(backbuffer, sina, cosa, ox, oy); // meshes no other scene draws
     // test_3d_sprites(backbuffer, sina, cosa, platform_millis() / 100, ox, oy); // trees, an explosion and labels as sprites
     // test_3d_sprites_picking(backbuffer, sina, cosa, platform_millis() / 100, ox, oy); // test_3d_sprites with a dot every 8 pixels, coloured by the mesh or sprite picked there
+    // test_3d_blending(backbuffer, sina, cosa, platform_millis() / 100, ox, oy); // alpha, additive and faded sprites, some in fog
     test_3d_skinning(backbuffer, sina, cosa, ox, oy); // a hand-built skinned mesh
     // test_3d_assets(backbuffer, sina, cosa, ox, oy, true); // meshes and sprites from an asset pack
 #endif

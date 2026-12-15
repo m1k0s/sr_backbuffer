@@ -18,7 +18,8 @@
  *    laid out as a grid, flipped or scaled) and text in bitmap fonts.
  *  - **Interpolation:** triangles and polygons whose vertices carry attributes, drawn a span
  *    at a time by a scanline function. The library's do gradients; the caller's can do
- *    anything else (sr_3d.h's texturing and depth testing are built on it).
+ *    anything else (sr_3d.h's texturing and depth testing are built on it), dithering and
+ *    blending as the library does (sr_dither_offsets, sr_blend_alpha_texel()).
  *  - **Displays:** a backbuffer the size of the screen and the functions that send frames to
  *    it. A frame is sent whole, or a band of rows at a time for a screen whose frame doesn't
  *    fit in RAM, sending only the bands that changed. Sending can overlap drawing the next
@@ -905,6 +906,239 @@ typedef uint32_t sr_alpha_texel_t;
     (sr_alpha_texel_t)(uint8_t)(a) << SR_ALPHA_TEXEL_SHIFT)
 
 /**
+ *  Marks a variable or parameter as unused on purpose, which silences the compiler's warning.
+ *  It takes the address, as some compilers generate code for a cast of the value to void.
+ */
+#define SR_UNUSED(var) ((void)&(var))
+
+// ---------------------------------------------------------------------------------------
+// Blending, for scanline functions of the caller's that blend as the library's draw calls do,
+// such as sr_3d.h's sprites. sr_blend_alpha_texel() and sr_blend_alpha_store() blend an alpha
+// texel over a pixel. For a blend of its own, a caller spreads colours out with
+// sr_coverage_spread(), weighs them with sr_spread_scale() and adds them with sr_spread_add(),
+// which gives back a pixel. The constants below are the spread layout's: the functions use
+// them, and callers need not.
+
+/**
+ *  The bits of a weight when the library blends on 565: an antialiased edge's coverage, or an
+ *  alpha texel's weight on the pixel behind it. XRGB8888 weighs alpha with 8 bits.
+ */
+#define SR_COVERAGE_BITS 5
+
+/**
+ *  The weight of a whole pixel on 565: 1 << SR_COVERAGE_BITS.
+ */
+#define SR_COVERAGE_FULL (1 << SR_COVERAGE_BITS)
+
+/**
+ *  The bits of red and blue in a pixel, which XRGB8888 weighs in one multiply.
+ */
+#define SR_COVERAGE_MASK_RB ((uint32_t)sr_pixel_mask_r | (uint32_t)sr_pixel_mask_b)
+
+/**
+ *  The bits of green in a pixel, which XRGB8888 weighs on its own.
+ */
+#define SR_COVERAGE_MASK_G ((uint32_t)sr_pixel_mask_g)
+
+/**
+ *  @def SR_COVERAGE_MASK
+ *  The bits of a spread colour. On 565, green moved up 16 bits, clear of red and blue. On
+ *  XRGB8888, the pixel's three channels.
+ */
+#if defined(SR_PIXEL_XRGB8888)
+#define SR_COVERAGE_MASK (SR_COVERAGE_MASK_RB | SR_COVERAGE_MASK_G)
+#else
+#define SR_COVERAGE_MASK ((uint32_t)sr_pixel_mask_g << 16 | (uint32_t)sr_pixel_mask_r | (uint32_t)sr_pixel_mask_b)
+#endif
+
+/**
+ *  Rotates bits right.
+ *  @param x    the bits.
+ *  @param n    how far: 1 to 31.
+ *  @return x rotated right by n bits.
+ */
+static SR_ALWAYS_INLINE uint32_t sr_rotate_right(uint32_t x, uint32_t n)
+{
+    // Two instructions on Xtensa: an ssai and an src.
+    return (x >> n) | (x << (32u - n));
+}
+
+/**
+ *  Spreads a pixel out for blending, so that one multiply weighs all its channels. On 565 green
+ *  moves up 16 bits, clear of red and blue, and a swapped pixel is unswapped. On XRGB8888 the
+ *  pixel stays as it is.
+ *  @param color    the pixel.
+ *  @return the spread colour, for sr_spread_scale() and sr_spread_add().
+ */
+static SR_ALWAYS_INLINE uint32_t sr_coverage_spread(sr_pixel_t color)
+{
+#if defined(SR_PIXEL_XRGB8888)
+    return (uint32_t)color;
+#elif defined(SR_PIXEL_RGB565_SWAPPED)
+    // The byte swap and the spread in one: rotated left a byte, the pixel's two copies hold each
+    // channel where the unswapped pixel's spread does (checked for every pixel).
+    const uint32_t c = (uint32_t)color;
+    return sr_rotate_right(c | (c << 16), 24) & SR_COVERAGE_MASK;
+#else
+    const uint32_t c = (uint32_t)SR_PIXEL_FIX_BYTE_ORDER(color);
+    return (c | (c << 16)) & SR_COVERAGE_MASK;
+#endif
+}
+
+/**
+ *  Weighs a spread colour, truncating each channel. On 565 the weight is cut to
+ *  SR_COVERAGE_BITS bits after offset is added to it, so that dithered offsets average to the
+ *  weight given. Weights of 0 and 256 are exact whatever the offset. XRGB8888 weighs with all 8
+ *  bits and ignores the offset.
+ *  @param spread   the colour, from sr_coverage_spread() or sr_spread_scale().
+ *  @param weight   0 for black to 256 for the colour as it is.
+ *  @param offset   the pixel's dither offset, from sr_alpha_dither_offsets(): 0 to 31.
+ *  @return the weighed colour, still spread.
+ */
+static SR_ALWAYS_INLINE uint32_t sr_spread_scale(uint32_t spread, uint32_t weight, uint32_t offset)
+{
+    assert(weight <= 256 && offset < 32);
+#if defined(SR_PIXEL_XRGB8888)
+    SR_UNUSED(offset);
+    return (((spread & SR_COVERAGE_MASK_RB) * weight >> 8) & SR_COVERAGE_MASK_RB) | (((spread & SR_COVERAGE_MASK_G) * weight >> 8) & SR_COVERAGE_MASK_G);
+#else
+    const uint32_t w = ((weight << 2) + offset) >> (8 + 2 - SR_COVERAGE_BITS);
+    return (spread * w >> SR_COVERAGE_BITS) & SR_COVERAGE_MASK;
+#endif
+}
+
+/**
+ *  Adds two spread colours, saturating each channel, and packs the sum as a pixel.
+ *  @param a    a spread colour, from sr_coverage_spread() or sr_spread_scale().
+ *  @param b    another.
+ *  @return the sum, a pixel in the build's format.
+ */
+static SR_ALWAYS_INLINE sr_pixel_t sr_spread_add(uint32_t a, uint32_t b)
+{
+#if defined(SR_PIXEL_XRGB8888)
+    // The bit above each channel, which a sum past the channel's top carries into.
+    const uint32_t carry_rb = (SR_COVERAGE_MASK_RB << 1) & ~SR_COVERAGE_MASK_RB;
+    const uint32_t carry_g = (SR_COVERAGE_MASK_G << 1) & ~SR_COVERAGE_MASK_G;
+    uint32_t rb = (a & SR_COVERAGE_MASK_RB) + (b & SR_COVERAGE_MASK_RB);
+    uint32_t g = (a & SR_COVERAGE_MASK_G) + (b & SR_COVERAGE_MASK_G);
+    // A channel that carried fills with ones: the carry less the carry shifted down to the
+    // channel's lowest bit.
+    const uint32_t over_rb = rb & carry_rb;
+    const uint32_t over_g = g & carry_g;
+    rb = (rb | (over_rb - (over_rb >> 8))) & SR_COVERAGE_MASK_RB;
+    g = (g | (over_g - (over_g >> 8))) & SR_COVERAGE_MASK_G;
+    return (sr_pixel_t)(rb | g);
+#else
+    const uint32_t carry = (SR_COVERAGE_MASK << 1) & ~SR_COVERAGE_MASK;
+    uint32_t c = a + b;
+    // A channel that carried fills with ones: the carry less the carry shifted down by red's
+    // and blue's width reaches their lowest bits and all but green's lowest, which the carry
+    // shifted down by green's width sets (with a spare bit the mask clears).
+    const uint32_t over = c & carry;
+    c = (c | (over - (over >> sr_pixel_size_r)) | (over >> sr_pixel_size_g)) & SR_COVERAGE_MASK;
+#if defined(SR_PIXEL_RGB565_SWAPPED)
+    // The fold and the byte swap in one, undoing sr_coverage_spread's rotate: rotated right a
+    // byte, the masked channels land where the swapped pixel's are, green's split across its
+    // halves, which the fold joins (checked for every pixel).
+    const uint32_t r = sr_rotate_right(c, 8);
+    return (sr_pixel_t)(r | (r >> 16));
+#else
+    return (sr_pixel_t)(c | (c >> 16));
+#endif
+#endif
+}
+
+/**
+ *  An alpha texel's alpha.
+ *  @param texel    the texel, an sr_alpha_texel_t.
+ *  @return its alpha: 0 for transparent to 255 for opaque.
+ */
+#define SR_ALPHA_TEXEL_ALPHA(texel) (((texel) >> SR_ALPHA_TEXEL_SHIFT) & 0xffu)
+
+/**
+ *  The dither offsets that weigh a span's pixels with sr_spread_scale(), so that its blends
+ *  dither as the library's do. Pixel i of a span from column x on row y takes offsets[i & 3].
+ *  Each is 0 to 31, and all are 0 when SR_DITHERING is 0.
+ *  @param x            the span's first column.
+ *  @param y            its row.
+ *  @param[out] offsets the offsets of its first four pixels, which then repeat.
+ */
+static SR_ALWAYS_INLINE void sr_alpha_dither_offsets(int32_t x, int32_t y, uint32_t offsets[4])
+{
+    // Red's offsets: on 565 the weight loses 3 bits, as red does.
+    assert(!SR_DITHERING || sr_pixel_size_r == SR_COVERAGE_BITS);
+    const sr_fixed_t* row = &sr_dither_offsets[y & 3][x & 3];
+    for (uint32_t k = 0; k < 4; ++k)
+    {
+        offsets[k] = SR_DITHERING ? (uint32_t)(row[k] >> (SR_FIXED_SHIFT - 2)) : 0u;
+    }
+    SR_UNUSED(row);
+}
+
+/**
+ *  Blends an alpha texel over a pixel: texel + (1 - alpha) * pixel, each channel saturated. An
+ *  alpha of 255 replaces the pixel. One of 0 adds the texel's colour to the pixel, so a texel
+ *  with its alpha cleared is additive. sr_blend_alpha_store() draws no texel of alpha 0.
+ *  @param texel    the texel.
+ *  @param pixel    the pixel behind it.
+ *  @param offset   the pixel's dither offset, from sr_alpha_dither_offsets().
+ *  @return the blended pixel.
+ */
+static SR_ALWAYS_INLINE sr_pixel_t sr_blend_alpha_texel(sr_alpha_texel_t texel, sr_pixel_t pixel, uint32_t offset)
+{
+    // The alpha goes from 0-255 to 0-256, so that 255 weighs the pixel 0 exactly.
+    const uint32_t a = SR_ALPHA_TEXEL_ALPHA(texel);
+    const uint32_t weight = (1u << 8) - (a + (a >> 7));
+    return sr_spread_add(sr_coverage_spread((sr_pixel_t)texel), sr_spread_scale(sr_coverage_spread(pixel), weight, offset));
+}
+
+/**
+ *  Draws an alpha texel over a pixel as sr_draw_image() does. A texel of alpha 0 isn't drawn,
+ *  and one of 255 is copied without reading the pixel. The rest blend as
+ *  sr_blend_alpha_texel() blends them.
+ *  @param[in,out] dst  the pixel.
+ *  @param texel        the texel.
+ *  @param offset       the pixel's dither offset, from sr_alpha_dither_offsets().
+ */
+static SR_ALWAYS_INLINE void sr_blend_alpha_store(sr_pixel_t* dst, sr_alpha_texel_t texel, uint32_t offset)
+{
+    const uint32_t a = SR_ALPHA_TEXEL_ALPHA(texel);
+    if (a == 0) { return; }
+#if defined(SR_PIXEL_XRGB8888)
+    if (a == 0xffu) { *dst = (sr_pixel_t)(texel & ((1u << SR_ALPHA_TEXEL_SHIFT) - 1u)); return; }
+#else
+    if (a == 0xffu) { *dst = (sr_pixel_t)texel; return; }
+#endif
+    *dst = sr_blend_alpha_texel(texel, *dst, offset);
+}
+
+/**
+ *  Fades an alpha texel and fogs it. Its colour and alpha are weighed by keep. Then its colour
+ *  moves by share towards the fog's colour times its new alpha, so a translucent texel stays as
+ *  translucent in fog. An additive texel takes black fog, which fades it towards adding nothing.
+ *  @code
+ *  alpha' = alpha * keep
+ *  color' = color * keep * (1 - share) + fog * alpha' * share
+ *  @endcode
+ *  The colour's weights are dithered as sr_spread_scale() dithers them.
+ *  @param texel    the texel.
+ *  @param keep     how much of it stays: 0 for none to 256 for all.
+ *  @param fog      the fog's colour, a pixel.
+ *  @param share    the fog's share: 0 for none to 256 for all.
+ *  @param offset   the pixel's dither offset, from sr_alpha_dither_offsets().
+ *  @return the faded and fogged texel.
+ */
+static SR_ALWAYS_INLINE sr_alpha_texel_t sr_alpha_texel_fade(sr_alpha_texel_t texel, uint32_t keep, sr_pixel_t fog, uint32_t share, uint32_t offset)
+{
+    assert(keep <= 256 && share <= 256);
+    const uint32_t a = (SR_ALPHA_TEXEL_ALPHA(texel) * keep) >> 8;
+    const uint32_t color_weight = (keep * (256u - share)) >> 8;
+    const uint32_t fog_weight = ((a + (a >> 7)) * share) >> 8;
+    const sr_pixel_t color = sr_spread_add(sr_spread_scale(sr_coverage_spread((sr_pixel_t)texel), color_weight, offset), sr_spread_scale(sr_coverage_spread(fog), fog_weight, offset));
+    return (sr_alpha_texel_t)color | (sr_alpha_texel_t)a << SR_ALPHA_TEXEL_SHIFT;
+}
+
+/**
  *  Unpacks a pixel into 8-bit channels, with 0 in the low bits a channel of the format lacks.
  *  @param p        the pixel.
  *  @param[out] r   red.
@@ -1106,12 +1340,6 @@ typedef void (*sr_run_parallel_t)(sr_job_t job, void* data, uint32_t count);
  *  @param count    how many times to run it.
  */
 void sr_run_serial(sr_job_t job, void* data, uint32_t count);
-
-/**
- *  Marks a variable or parameter as unused on purpose, which silences the compiler's warning.
- *  It takes the address, as some compilers generate code for a cast of the value to void.
- */
-#define SR_UNUSED(var) ((void)&(var))
 
 /**
  *  The most probes sr_probe() lists. A probe that first runs after this many others still
@@ -4843,42 +5071,6 @@ static void sr_draw_line_noclip(sr_backbuffer_t* backbuffer, uint16_t checked, i
     sr_draw_line_steps(backbuffer, false, x0, y0, x1, y1, color);
 }
 
-// How much of a pixel a shape covers, from 0 for none to SR_COVERAGE_FULL for all of it.
-#define SR_COVERAGE_BITS 5
-#define SR_COVERAGE_FULL (1 << SR_COVERAGE_BITS)
-
-// The channels of a colour in sr_coverage_spread's layout: on 565, green moved up 16 bits,
-// clear of red and blue, with room above each channel for its product with a coverage.
-#if defined(SR_PIXEL_XRGB8888)
-#define SR_COVERAGE_MASK_RB ((uint32_t)sr_pixel_mask_r | (uint32_t)sr_pixel_mask_b)
-#define SR_COVERAGE_MASK_G ((uint32_t)sr_pixel_mask_g)
-#else
-#define SR_COVERAGE_MASK ((uint32_t)sr_pixel_mask_g << 16 | (uint32_t)sr_pixel_mask_r | (uint32_t)sr_pixel_mask_b)
-#endif
-
-// x rotated right by n bits, n from 1 to 31: on Xtensa an ssai and an src.
-static SR_ALWAYS_INLINE uint32_t sr_rotate_right(uint32_t x, uint32_t n)
-{
-    return (x >> n) | (x << (32u - n));
-}
-
-// A colour laid out for sr_blend_coverage, worked out once for many pixels: on 565, in channel
-// order with green moved up 16 bits, so that one multiply blends all three channels.
-static SR_ALWAYS_INLINE uint32_t sr_coverage_spread(sr_pixel_t color)
-{
-#if defined(SR_PIXEL_XRGB8888)
-    return (uint32_t)color;
-#elif defined(SR_PIXEL_RGB565_SWAPPED)
-    // The byte swap and the spread in one: rotated left a byte, the pixel's two copies hold each
-    // channel where the unswapped pixel's spread does (checked for every pixel).
-    const uint32_t c = (uint32_t)color;
-    return sr_rotate_right(c | (c << 16), 24) & SR_COVERAGE_MASK;
-#else
-    const uint32_t c = (uint32_t)SR_PIXEL_FIX_BYTE_ORDER(color);
-    return (c | (c << 16)) & SR_COVERAGE_MASK;
-#endif
-}
-
 // A colour from sr_coverage_spread blended over a pixel by coverage, from 0, which keeps the
 // pixel, to SR_COVERAGE_FULL, which replaces it. Each channel becomes
 // (color * coverage + pixel * (SR_COVERAGE_FULL - coverage)) >> SR_COVERAGE_BITS, worked out as
@@ -4907,83 +5099,6 @@ static SR_ALWAYS_INLINE sr_pixel_t sr_blend_coverage(uint32_t color, sr_pixel_t 
     return (sr_pixel_t)(c | (c >> 16));
 #endif
 #endif
-}
-
-// An alpha pixmap's texel's alpha, 0 to 255.
-#define SR_ALPHA_TEXEL_ALPHA(texel) (((texel) >> SR_ALPHA_TEXEL_SHIFT) & 0xffu)
-
-// The offsets sr_blend_alpha_texel dithers a span's weights with, from column x on row y: red's
-// (sr_dither_offsets), from 1 to 31 quarters of a unit of an 8-bit alpha, as the weight
-// drops 3 bits on 565, as red does. 0 in builds that don't dither.
-static SR_ALWAYS_INLINE void sr_alpha_dither_offsets(int32_t x, int32_t y, uint32_t offsets[4])
-{
-    assert(!SR_DITHERING || sr_pixel_size_r == SR_COVERAGE_BITS);
-    const sr_fixed_t* row = &sr_dither_offsets[y & 3][x & 3];
-    for (uint32_t k = 0; k < 4; ++k)
-    {
-        offsets[k] = SR_DITHERING ? (uint32_t)(row[k] >> (SR_FIXED_SHIFT - 2)) : 0u;
-    }
-    SR_UNUSED(row);
-}
-
-// An alpha pixmap's texel blended over a pixel, its alpha from 1 to 254 (sr_blend_alpha_store
-// takes 0 and 255): texel + (1 - alpha) * pixel, each channel saturated. On 565 the weight
-// 1 - alpha takes 5 bits, a multiply weighing all three channels in sr_coverage_spread's
-// layout, with offset (sr_alpha_dither_offsets) added before it is truncated; the alpha first
-// goes from 0-255 to 0-256 (a + (a >> 7)), so that 255 weighs the pixel 0 exactly. XRGB8888
-// weighs with all 8 bits, red with blue, then green, as sr_blend_coverage does there.
-static SR_ALWAYS_INLINE sr_pixel_t sr_blend_alpha_texel(sr_alpha_texel_t texel, sr_pixel_t pixel, uint32_t offset)
-{
-    const uint32_t a = SR_ALPHA_TEXEL_ALPHA(texel);
-    const uint32_t weight = (1u << 8) - (a + (a >> 7));
-#if defined(SR_PIXEL_XRGB8888)
-    SR_UNUSED(offset);
-    // The bit above each channel, which a sum past the channel's top carries into.
-    const uint32_t carry_rb = (SR_COVERAGE_MASK_RB << 1) & ~SR_COVERAGE_MASK_RB;
-    const uint32_t carry_g = (SR_COVERAGE_MASK_G << 1) & ~SR_COVERAGE_MASK_G;
-    uint32_t rb = ((((uint32_t)pixel & SR_COVERAGE_MASK_RB) * weight >> 8) & SR_COVERAGE_MASK_RB) + (texel & SR_COVERAGE_MASK_RB);
-    uint32_t g = ((((uint32_t)pixel & SR_COVERAGE_MASK_G) * weight >> 8) & SR_COVERAGE_MASK_G) + (texel & SR_COVERAGE_MASK_G);
-    // A channel that carried fills with ones: the carry less the carry shifted down to the
-    // channel's lowest bit.
-    const uint32_t over_rb = rb & carry_rb;
-    const uint32_t over_g = g & carry_g;
-    rb = (rb | (over_rb - (over_rb >> 8))) & SR_COVERAGE_MASK_RB;
-    g = (g | (over_g - (over_g >> 8))) & SR_COVERAGE_MASK_G;
-    return (sr_pixel_t)(rb | g);
-#else
-    // The weight in 5 bits, 0 to 32, dithered: an offset under 32 keeps 0 and 256 exact.
-    const uint32_t w = ((weight << 2) + offset) >> (8 + 2 - SR_COVERAGE_BITS);
-    const uint32_t carry = (SR_COVERAGE_MASK << 1) & ~SR_COVERAGE_MASK;
-    const uint32_t d = (sr_coverage_spread(pixel) * w >> SR_COVERAGE_BITS) & SR_COVERAGE_MASK;
-    uint32_t c = sr_coverage_spread((sr_pixel_t)texel) + d;
-    // A channel that carried fills with ones: the carry less the carry shifted down by red's
-    // and blue's width reaches their lowest bits and all but green's lowest, which the carry
-    // shifted down by green's width sets (with a spare bit the mask clears).
-    const uint32_t over = c & carry;
-    c = (c | (over - (over >> sr_pixel_size_r)) | (over >> sr_pixel_size_g)) & SR_COVERAGE_MASK;
-#if defined(SR_PIXEL_RGB565_SWAPPED)
-    // The fold and the byte swap in one, as sr_blend_coverage does.
-    const uint32_t r = sr_rotate_right(c, 8);
-    return (sr_pixel_t)(r | (r >> 16));
-#else
-    return (sr_pixel_t)(c | (c >> 16));
-#endif
-#endif
-}
-
-// Draws an alpha pixmap's texel over a pixel: a texel of alpha 0 isn't drawn, one of 255 is
-// copied, and the rest are blended (sr_blend_alpha_texel), which gives the same pixels for 0
-// and 255 at the cost of reading the pixel.
-static SR_ALWAYS_INLINE void sr_blend_alpha_store(sr_pixel_t* dst, sr_alpha_texel_t texel, uint32_t offset)
-{
-    const uint32_t a = SR_ALPHA_TEXEL_ALPHA(texel);
-    if (a == 0) { return; }
-#if defined(SR_PIXEL_XRGB8888)
-    if (a == 0xffu) { *dst = (sr_pixel_t)(texel & ((1u << SR_ALPHA_TEXEL_SHIFT) - 1u)); return; }
-#else
-    if (a == 0xffu) { *dst = (sr_pixel_t)texel; return; }
-#endif
-    *dst = sr_blend_alpha_texel(texel, *dst, offset);
 }
 
 #if SR_ANTIALIAS

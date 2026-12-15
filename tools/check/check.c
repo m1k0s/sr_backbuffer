@@ -127,6 +127,12 @@ static void draw_3d_sprites_bands(const frame_t* f, uint16_t bands)
     test_3d_sprites_draw(f->bb, f->ox, f->oy, bands == 1 ? &sr_run_serial : &platform_run_parallel);
 }
 
+static void draw_3d_blending_bands(const frame_t* f, uint16_t bands)
+{
+    test_3d_blending_prepare(f->bb, f->s, f->c, (uint32_t)f->degrees / 10u, f->ox, f->oy, bands, bands == 1 ? &sr_run_serial : &platform_run_parallel);
+    test_3d_blending_draw(f->bb, bands == 1 ? &sr_run_serial : &platform_run_parallel);
+}
+
 // The teapot on threads, which splits its prepare (see sr_3d_prepare_meshes), at either size.
 static void draw_3d_teapot_threads(const frame_t* f)
 {
@@ -189,6 +195,10 @@ static void draw_3d_sprites_picking(const frame_t* f) { test_3d_sprites_picking(
 static void draw_3d_sprites_bands1(const frame_t* f) { draw_3d_sprites_bands(f, 1); }
 static void draw_3d_sprites_bands3(const frame_t* f) { draw_3d_sprites_bands(f, 3); }
 static void draw_3d_sprites_bands8(const frame_t* f) { draw_3d_sprites_bands(f, 8); }
+static void draw_3d_blending(const frame_t* f) { test_3d_blending(f->bb, f->s, f->c, (uint32_t)f->degrees / 10u, f->ox, f->oy); }
+static void draw_3d_blending_bands1(const frame_t* f) { draw_3d_blending_bands(f, 1); }
+static void draw_3d_blending_bands3(const frame_t* f) { draw_3d_blending_bands(f, 3); }
+static void draw_3d_blending_bands8(const frame_t* f) { draw_3d_blending_bands(f, 8); }
 static void draw_3d_assets(const frame_t* f) { test_3d_assets(f->bb, f->s, f->c, f->ox, f->oy, false); }
 static void draw_3d_assets_pack(const frame_t* f) { test_3d_assets(f->bb, f->s, f->c, f->ox, f->oy, true); }
 
@@ -248,6 +258,11 @@ static const scene_t scene_list[] =
     { "3d_sprites_bands1", draw_3d_sprites_bands1, true, "3d_sprites" },
     { "3d_sprites_bands3", draw_3d_sprites_bands3, true, "3d_sprites_bands1" },
     { "3d_sprites_bands8", draw_3d_sprites_bands8, true, "3d_sprites_bands1" },
+    // Blended sprites: alpha pixmaps', additive and faded ones, some in fog.
+    { "3d_blending", draw_3d_blending, false, NULL },
+    { "3d_blending_bands1", draw_3d_blending_bands1, true, "3d_blending" },
+    { "3d_blending_bands3", draw_3d_blending_bands3, true, "3d_blending_bands1" },
+    { "3d_blending_bands8", draw_3d_blending_bands8, true, "3d_blending_bands1" },
     // Picking sprites (sr_3d_pick_sprite) with the meshes: dots, as over the 3D scene.
     { "3d_sprites_picking", draw_3d_sprites_picking, false, NULL },
     // Assets from an asset pack draw as the structs it was written from do.
@@ -953,6 +968,90 @@ static void check_opaque_images(sr_allocator_t a)
     }
 }
 
+// Blended 3D sprites against the ways they must draw the same, scaled and mirrored under a
+// perspective camera: an alpha pixmap whose texels are all of alpha 255 as the opaque pixmap of
+// their colours; over black, an additive sprite as the same sprite blended, an alpha pixmap's
+// and an opaque one's; a sprite faded to 255 draws nothing.
+static void check_blended_sprites(sr_allocator_t a)
+{
+    const int32_t width = 64;
+    const int32_t height = 48;
+    sr_backbuffer_t* targets[2] = { sr_pixmap_create((uint16_t)width, (uint16_t)height, NULL, a, a), sr_pixmap_create((uint16_t)width, (uint16_t)height, NULL, a, a) };
+    // 11 by 7 texels: an opaque pixmap, the same colours as alpha texels of alpha 255, and
+    // graded ones of alpha 0 to 250, a seventh of them 0.
+    sr_backbuffer_t* opaque = sr_pixmap_create(11, 7, NULL, a, a);
+    static sr_alpha_texel_t solid_texels[7][11];
+    static sr_alpha_texel_t graded_texels[7][11];
+    for (int32_t y = 0; y < 7; ++y)
+    {
+        for (int32_t x = 0; x < 11; ++x)
+        {
+            const uint8_t r = (uint8_t)(x * 23);
+            const uint8_t g = (uint8_t)(y * 36);
+            const uint8_t b = (uint8_t)(200 - x * 9);
+            ((sr_pixel_t*)sr_backbuffer_row(opaque, y))[x] = sr_pack_pixel(r, g, b);
+            solid_texels[y][x] = sr_alpha_texel(r, g, b, 255);
+            graded_texels[y][x] = sr_alpha_texel(r, g, b, (x + 3 * y) % 7 == 0 ? 0 : (uint8_t)(x * 20 + y * 6));
+        }
+    }
+    const sr_backbuffer_t solid = { .buffer = (uint8_t*)solid_texels, .width = 11, .height = 7, .pitch = 11 * sizeof(sr_alpha_texel_t),
+        .scissor_x1 = 10, .scissor_y1 = 6, .type = (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_alpha | sr_backbuffer_type_external) };
+    const sr_backbuffer_t graded = { .buffer = (uint8_t*)graded_texels, .width = 11, .height = 7, .pitch = 11 * sizeof(sr_alpha_texel_t),
+        .scissor_x1 = 10, .scissor_y1 = 6, .type = (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_alpha | sr_backbuffer_type_external) };
+
+    sr_3d_camera_t camera;
+    memset(&camera, 0, sizeof(camera));
+    camera.half_width = SR_INT32_TO_FIXED(width / 2);
+    camera.half_height = SR_INT32_TO_FIXED(height / 2);
+    sr_3d_perspective_init(&camera.projection, SR_INT32_TO_FIXED(53), SR_FIXED_DIV(camera.half_width, camera.half_height), SR_FIXED_1 / 2, SR_INT32_TO_FIXED(50));
+    const sr_fixed_t eye[3] = { SR_FLOAT_TO_FIXED(0.4f), SR_FLOAT_TO_FIXED(0.3f), SR_FLOAT_TO_FIXED(4.0f) };
+    const sr_fixed_t look[3] = { 0, 0, 0 };
+    const sr_fixed_t up[3] = { 0, SR_FIXED_1, 0 };
+    sr_3d_transform_look_at(&camera.transform, eye, look, up);
+
+    // Each case: the two images, the two compositing flags and the two fades drawn, and the
+    // background.
+    typedef struct
+    {
+        const char* name;
+        const sr_backbuffer_t* images[2];
+        uint8_t compositing[2];
+        uint8_t fade[2];
+        sr_pixel_t background;
+    } blended_case_t;
+    const blended_case_t cases[] = {
+        { "an alpha pixmap of alpha 255: drawn otherwise than the opaque pixmap", { &solid, opaque }, { 0, 0 }, { 0, 0 }, sr_pack_pixel(40, 90, 160) },
+        { "an additive alpha pixmap over black: drawn otherwise than blended", { &graded, &graded }, { SR_3D_BLEND_ADD, 0 }, { 0, 0 }, SR_PIXEL_BLACK },
+        { "an additive opaque pixmap over black: drawn otherwise than opaque", { opaque, opaque }, { SR_3D_BLEND_ADD, 0 }, { 0, 0 }, SR_PIXEL_BLACK },
+        { "a sprite faded to 255: drawn", { opaque, NULL }, { 0, 0 }, { 255, 0 }, sr_pack_pixel(40, 90, 160) },
+    };
+    for (uint32_t c = 0; c < (uint32_t)(sizeof(cases) / sizeof(*cases)); ++c)
+    {
+        for (int32_t flip = 0; flip < 2; ++flip)
+        {
+            for (int32_t k = 0; k < 2; ++k)
+            {
+                if (cases[c].images[k] == NULL)
+                {
+                    sr_clear(targets[k], cases[c].background);
+                    continue;
+                }
+                const sr_sprite_sheet_t sheet = { .image = (sr_backbuffer_t*)cases[c].images[k] };
+                const sr_3d_sprite_t sprite = { .sheet = &sheet, .size = { SR_FLOAT_TO_FIXED(2.3f), SR_FLOAT_TO_FIXED(1.5f) }, .compositing = cases[c].compositing[k] };
+                const sr_3d_sprite_instance_t instance = { &sprite, { 0, 0, 0 }, 0, (uint8_t)(flip != 0 ? SR_SPRITE_FLIP_X | SR_SPRITE_FLIP_Y : 0), cases[c].fade[k] };
+                draw_sprite_alone(targets[k], a, &camera, &instance, cases[c].background);
+            }
+            if (!pixmaps_equal(targets[0], targets[1]))
+            {
+                fprintf(stderr, "%s%s\n", cases[c].name, flip != 0 ? ", mirrored" : "");
+                check.failed = true;
+            }
+        }
+    }
+    sr_backbuffer_destroy(opaque);
+    for (int32_t k = 0; k < 2; ++k) { sr_backbuffer_destroy(targets[k]); }
+}
+
 // sr_3d_pick_sprite against drawing: through every pixel of the viewport, each sprite is hit
 // exactly where drawing it alone draws a pixel, and a pixmap's hit texel is the colour drawn
 // there, each of its texels a colour of its own. Scaled at sizes that aren't whole multiples of
@@ -994,20 +1093,35 @@ static void check_sprite_picking(sr_allocator_t a)
     // The same pixmap opaque, every texel drawn.
     sr_backbuffer_t opaque = *pixmap;
     opaque.type = (sr_backbuffer_type_t)(opaque.type & ~sr_backbuffer_type_keyed);
-    const sr_sprite_sheet_t sheets[5] = {
+    // The pixmap's colours as alpha texels, those it keys out of alpha 0 and the rest of alpha 96
+    // or more, so that every texel drawn changes black or white.
+    static sr_alpha_texel_t alpha_texels[11][13];
+    for (int32_t y = 0; y < 11; ++y)
+    {
+        for (int32_t x = 0; x < 13; ++x)
+        {
+            const uint8_t alpha = (x * 7 + y * 3) % 5 == 0 ? 0 : (uint8_t)(96 + x * 8 + y * 5);
+            alpha_texels[y][x] = sr_alpha_texel((uint8_t)(x * 19), (uint8_t)(y * 23), 128, alpha);
+        }
+    }
+    sr_backbuffer_t alpha = { .buffer = (uint8_t*)alpha_texels, .width = 13, .height = 11, .pitch = 13 * sizeof(sr_alpha_texel_t),
+        .scissor_x1 = 12, .scissor_y1 = 10, .type = (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_alpha | sr_backbuffer_type_external) };
+    const sr_sprite_sheet_t sheets[6] = {
         { .image = pixmap },
         { .image = pixmap, .x = 1, .y = 0, .w = 6, .h = 5, .columns = 2, .count = 4 },
         { .image = lsb },
         { .image = msb },
         { .image = &opaque, .x = 1, .y = 0, .w = 6, .h = 5, .columns = 2, .count = 4 },
+        { .image = &alpha, .x = 1, .y = 0, .w = 6, .h = 5, .columns = 2, .count = 4 },
     };
-    const sr_3d_sprite_t sprites[6] = {
+    const sr_3d_sprite_t sprites[7] = {
         { .sheet = &sheets[0], .size = { SR_FLOAT_TO_FIXED(1.7f), SR_FLOAT_TO_FIXED(1.3f) } },
         { .sheet = &sheets[0], .size = { SR_FLOAT_TO_FIXED(2.3f), SR_FLOAT_TO_FIXED(1.9f) }, .anchor = SR_3D_SPRITE_BOTTOM },
         { .sheet = &sheets[1] },
         { .sheet = &sheets[2], .color = SR_PIXEL_WHITE },
         { .sheet = &sheets[3], .size = { SR_FLOAT_TO_FIXED(1.1f), SR_FLOAT_TO_FIXED(1.4f) }, .anchor = SR_3D_SPRITE_BOTTOM, .color = SR_PIXEL_YELLOW },
         { .sheet = &sheets[4], .size = { SR_FLOAT_TO_FIXED(1.9f), SR_FLOAT_TO_FIXED(1.3f) } },
+        { .sheet = &sheets[5], .size = { SR_FLOAT_TO_FIXED(2.1f), SR_FLOAT_TO_FIXED(1.7f) } },
     };
     const sr_3d_sprite_instance_t instances[] = {
         { &sprites[0], { SR_FLOAT_TO_FIXED(-0.7f), SR_FLOAT_TO_FIXED(0.4f), SR_FLOAT_TO_FIXED(0.3f) }, 0, 0 },
@@ -1020,6 +1134,7 @@ static void check_sprite_picking(sr_allocator_t a)
         // Across the viewport's left edge.
         { &sprites[0], { SR_FLOAT_TO_FIXED(-2.6f), SR_FLOAT_TO_FIXED(0.1f), 0 }, 0, 0 },
         { &sprites[5], { SR_FLOAT_TO_FIXED(0.6f), SR_FLOAT_TO_FIXED(-0.5f), SR_FLOAT_TO_FIXED(0.7f) }, 2, SR_SPRITE_FLIP_X },
+        { &sprites[6], { SR_FLOAT_TO_FIXED(-0.4f), SR_FLOAT_TO_FIXED(0.3f), SR_FLOAT_TO_FIXED(0.9f) }, 1, SR_SPRITE_FLIP_Y },
     };
     const uint32_t count = (uint32_t)(sizeof(instances) / sizeof(*instances));
 
@@ -1064,7 +1179,13 @@ static void check_sprite_picking(sr_allocator_t a)
                     if (right && picked)
                     {
                         right = hit.texel[0] < frame_w && hit.texel[1] < frame_h;
-                        if (right && (image->type & sr_backbuffer_type_pixmap) != 0)
+                        if (right && (image->type & sr_backbuffer_type_alpha) != 0)
+                        {
+                            // Over black an alpha texel draws its colour.
+                            const sr_alpha_texel_t texel = ((const sr_alpha_texel_t*)sr_backbuffer_row(image, frame_y + hit.texel[1]))[frame_x + hit.texel[0]];
+                            right = (sr_pixel_t)(texel & (((sr_alpha_texel_t)1 << SR_ALPHA_TEXEL_SHIFT) - 1u)) == on_black;
+                        }
+                        else if (right && (image->type & sr_backbuffer_type_pixmap) != 0)
                         {
                             right = ((const sr_pixel_t*)sr_backbuffer_row(image, frame_y + hit.texel[1]))[frame_x + hit.texel[0]] == on_black;
                         }
@@ -1114,8 +1235,9 @@ static bool z_buffers_equal(const sr_3d_z_buffer_t* a, const sr_3d_z_buffer_t* b
 
 // Drawing into a z-buffer alone (a NULL backbuffer): the depth is what drawing the same meshes
 // and sprites into a pixmap with that z-buffer leaves, with no light, through sr_3d_draw_mesh and
-// through a triangle list in bands, with culling, a depth offset and keyed sprite texels,
-// under perspective and orthographic cameras. Each is compared with drawing the same way.
+// through a triangle list in bands, with culling, a depth offset, keyed sprite texels, a faded
+// sprite and an alpha one's texels of alpha 0, under perspective and orthographic cameras. Each
+// is compared with drawing the same way.
 static void check_depth_only(sr_allocator_t a)
 {
     const int32_t width = 120;
@@ -1135,11 +1257,26 @@ static void check_depth_only(sr_allocator_t a)
             ((sr_pixel_t*)sr_backbuffer_row(image, y))[x] = (x + 2 * y) % 3 == 0 ? image->key : sr_pack_pixel((uint8_t)(x * 28), (uint8_t)(y * 36), 90);
         }
     }
+    // An alpha pixmap of the same size, a quarter of its texels of alpha 0 and the rest graded.
+    static sr_alpha_texel_t alpha_texels[7][9];
+    for (int32_t y = 0; y < 7; ++y)
+    {
+        for (int32_t x = 0; x < 9; ++x)
+        {
+            alpha_texels[y][x] = sr_alpha_texel((uint8_t)(x * 28), 200, (uint8_t)(y * 36), (x + y) % 4 == 0 ? 0 : (uint8_t)(x * 30 + y * 5));
+        }
+    }
+    sr_backbuffer_t alpha = { .buffer = (uint8_t*)alpha_texels, .width = 9, .height = 7, .pitch = 9 * sizeof(sr_alpha_texel_t),
+        .scissor_x1 = 8, .scissor_y1 = 6, .type = (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_alpha | sr_backbuffer_type_external) };
     const sr_sprite_sheet_t sheet = { .image = image };
+    const sr_sprite_sheet_t alpha_sheet = { .image = &alpha };
     const sr_3d_sprite_t sprite = { .sheet = &sheet, .size = { SR_FLOAT_TO_FIXED(1.6f), SR_FLOAT_TO_FIXED(1.2f) } };
-    const sr_3d_sprite_instance_t sprites[2] = {
-        { &sprite, { SR_FLOAT_TO_FIXED(-0.4f), SR_FLOAT_TO_FIXED(0.2f), SR_FLOAT_TO_FIXED(0.6f) }, 0, 0 },
-        { &sprite, { SR_FLOAT_TO_FIXED(1.1f), SR_FLOAT_TO_FIXED(-0.5f), SR_FLOAT_TO_FIXED(-0.3f) }, 0, SR_SPRITE_FLIP_X },
+    const sr_3d_sprite_t alpha_sprite = { .sheet = &alpha_sheet, .size = { SR_FLOAT_TO_FIXED(1.4f), SR_FLOAT_TO_FIXED(1.1f) } };
+    // A keyed sprite, the second faded, and an alpha one: each writes depth where it draws.
+    const sr_3d_sprite_instance_t sprites[3] = {
+        { &sprite, { SR_FLOAT_TO_FIXED(-0.4f), SR_FLOAT_TO_FIXED(0.2f), SR_FLOAT_TO_FIXED(0.6f) }, 0, 0, 0 },
+        { &sprite, { SR_FLOAT_TO_FIXED(1.1f), SR_FLOAT_TO_FIXED(-0.5f), SR_FLOAT_TO_FIXED(-0.3f) }, 0, SR_SPRITE_FLIP_X, 120 },
+        { &alpha_sprite, { SR_FLOAT_TO_FIXED(0.3f), SR_FLOAT_TO_FIXED(-0.9f), SR_FLOAT_TO_FIXED(1.0f) }, 0, SR_SPRITE_FLIP_Y, 0 },
     };
 
     // Drawn on both sides, and pulled in front by a depth offset.
@@ -1189,10 +1326,10 @@ static void check_depth_only(sr_allocator_t a)
         {
             sr_3d_draw_mesh(pixmap, references[0], &camera, &light, meshes[i].mesh, NULL, &meshes[i].model, .material = meshes[i].material, .run = &sr_run_serial);
         }
-        sr_3d_draw_sprites(pixmap, references[0], &camera, sprites, 2, .run = &sr_run_serial);
+        sr_3d_draw_sprites(pixmap, references[0], &camera, sprites, 3, .run = &sr_run_serial);
         sr_3d_clear(pixmap, references[1], SR_PIXEL_BLACK);
         sr_3d_prepare_meshes(list, pixmap, references[1], &camera, &light, meshes, 4, .run = &sr_run_serial);
-        sr_3d_prepare_sprites(list, pixmap, references[1], &camera, sprites, 2);
+        sr_3d_prepare_sprites(list, pixmap, references[1], &camera, sprites, 3);
         sr_3d_draw_triangle_list(list, pixmap, .run = &sr_run_serial);
 
         for (int32_t way = 0; way < 2; ++way)
@@ -1204,12 +1341,12 @@ static void check_depth_only(sr_allocator_t a)
                 {
                     sr_3d_draw_mesh(NULL, depth, &camera, NULL, meshes[i].mesh, NULL, &meshes[i].model, .material = meshes[i].material);
                 }
-                sr_3d_draw_sprites(NULL, depth, &camera, sprites, 2);
+                sr_3d_draw_sprites(NULL, depth, &camera, sprites, 3);
             }
             else
             {
                 sr_3d_prepare_meshes(list, NULL, depth, &camera, NULL, meshes, 4, .run = &sr_run_serial);
-                sr_3d_prepare_sprites(list, NULL, depth, &camera, sprites, 2);
+                sr_3d_prepare_sprites(list, NULL, depth, &camera, sprites, 3);
                 sr_3d_draw_triangle_list(list, NULL, .run = &sr_run_serial);
             }
             uint32_t cleared = 0;
@@ -2454,6 +2591,7 @@ int main(int argc, char** argv)
     check_polygon_triangles(a);
     check_sprite_picking(a);
     check_opaque_images(a);
+    check_blended_sprites(a);
     check_hit_texcoords();
     check_depth_only(a);
     check_staged_clear(a);

@@ -1025,7 +1025,8 @@ static void perf_fills(sr_backbuffer_t* backbuffer)
 // and drawn on this thread after a z-buffer clear, as a sprite at its image's size, as one
 // scaled up 2x from a quarter of the image, and as perf_fills' quad textured with the same
 // image (unlit, affine). The image is keyed by a key no pixel of it matches, so every pixel is
-// drawn and tested; then the same sprite, and the same quad, opaque.
+// drawn and tested; then the same sprite opaque, faded and as an alpha pixmap, and the same quad
+// opaque.
 #define PERF_SPRITE_PIXELS 128
 static sr_3d_sprite_t perf_sprite;
 static sr_sprite_sheet_t perf_sprite_sheet;
@@ -1119,6 +1120,42 @@ static void perf_sprites(sr_backbuffer_t* backbuffer)
     image->type = (sr_backbuffer_type_t)(image->type & ~sr_backbuffer_type_keyed);
     perf_run(backbuffer, "3d sprite opaque", &perf_op_sprite, 1);
     image->type = (sr_backbuffer_type_t)(image->type | sr_backbuffer_type_keyed);
+    // Blended: the keyed sprite faded, then the image as an alpha pixmap whose alpha never
+    // reaches 0 or 255, so every pixel blends, writing depth, not writing it, and added.
+    perf_sprite_instance.fade = 100;
+    perf_run(backbuffer, "3d sprite faded", &perf_op_sprite, 1);
+    perf_sprite_instance.fade = 0;
+    const sr_allocator_t allocator = backbuffer->display->allocator;
+    sr_alpha_texel_t* texels = (sr_alpha_texel_t*)allocator.allocate(allocator.data, sizeof(sr_alpha_texel_t) * PERF_SPRITE_PIXELS * PERF_SPRITE_PIXELS);
+    if (texels != NULL)
+    {
+        for (uint32_t y = 0; y < PERF_SPRITE_PIXELS; ++y)
+        {
+            const sr_pixel_t* row = (const sr_pixel_t*)sr_backbuffer_row(image, (int32_t)y);
+            for (uint32_t x = 0; x < PERF_SPRITE_PIXELS; ++x)
+            {
+                uint8_t r;
+                uint8_t g;
+                uint8_t b;
+                sr_unpack_pixel(row[x], &r, &g, &b);
+                texels[y * PERF_SPRITE_PIXELS + x] = sr_alpha_texel(r, g, b, (uint8_t)(1u + (x * 7u + y * 13u) % 254u));
+            }
+        }
+        sr_backbuffer_t alpha = {
+            .buffer = (uint8_t*)texels, .width = PERF_SPRITE_PIXELS, .height = PERF_SPRITE_PIXELS, .pitch = PERF_SPRITE_PIXELS * sizeof(sr_alpha_texel_t),
+            .type = (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_alpha | sr_backbuffer_type_external),
+        };
+        sr_scissor_reset(&alpha);
+        perf_sprite_sheet.image = &alpha;
+        perf_run(backbuffer, "3d sprite alpha", &perf_op_sprite, 1);
+        perf_sprite.compositing = SR_3D_DEPTH_WRITE_OFF;
+        perf_run(backbuffer, "3d sprite alpha tested", &perf_op_sprite, 1);
+        perf_sprite.compositing = SR_3D_DEPTH_WRITE_OFF | SR_3D_BLEND_ADD;
+        perf_run(backbuffer, "3d sprite alpha additive", &perf_op_sprite, 1);
+        perf_sprite.compositing = 0;
+        perf_sprite_sheet.image = image;
+        allocator.free(allocator.data, texels);
+    }
 
     perf_sprite_sheet.w = PERF_SPRITE_PIXELS / 2;
     perf_sprite_sheet.h = PERF_SPRITE_PIXELS / 2;
