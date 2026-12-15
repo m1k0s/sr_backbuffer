@@ -20,7 +20,10 @@ cache:
 container:
   network: gitea_default
   # The checkout URL is Gitea's ROOT_URL, http://debian.local:3000: map that name to the host,
-  # as containers don't resolve .local names.
-  options: --add-host=debian.local:host-gateway
+  # as containers don't resolve .local names. Every job gets the Docker volume sr-ccache at
+  # /ccache, the ESP32 job's ccache, kept between jobs (`docker volume rm sr-ccache` empties it).
+  options: --add-host=debian.local:host-gateway -v sr-ccache:/ccache
+  valid_volumes:
+    - sr-ccache
   # An image is pulled when missing (sr-ci-ubuntu never is); deploy again to update one.
   force_pull: false

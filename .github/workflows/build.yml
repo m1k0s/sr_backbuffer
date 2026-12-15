@@ -195,6 +195,11 @@ jobs:
     runs-on: ubuntu-latest
     env:
       PLATFORMIO_VERSION: 6.2.0
+      # ccache, where the image has it (platforms/esp32/ccache.py): the envs share our libraries'
+      # objects in a run, and runs share what didn't change, in runner.yaml's volume.
+      CCACHE_DIR: /ccache
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_MAXSIZE: 2G
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -222,3 +227,6 @@ jobs:
       - run: PLATFORMIO_BUILD_FLAGS='-DREPORT_SNAPSHOT=1 -DREPORT_FPS=1 -DREPORT_MEMORY=1 -DREPORT_STACK=1 -DSR_PROBES=1' pio run -e T-Display-S3-AMOLED-touch
       # The test app's motion scene, on a board with a motion sensor.
       - run: PLATFORMIO_BUILD_FLAGS='-DTEST_MOTION=1' pio run -e Waveshare-S3-Touch-AMOLED
+      - name: ccache's hits
+        if: ${{ !cancelled() }}
+        run: if command -v ccache > /dev/null; then ccache -s; else echo 'no ccache in this image'; fi
