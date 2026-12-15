@@ -86,11 +86,11 @@
 // and over the blocks as far as the blocks drawn stay few, as every one is drawn out to it.
 #define NEAR SR_INT32_TO_FIXED(4)
 #define TERRAIN_FAR SR_INT32_TO_FIXED(16384)
-#define BLOCKS_FAR SR_INT32_TO_FIXED(8192)
+#define BLOCKS_FAR SR_INT32_TO_FIXED(4096)
 
-// The fog, by depth in units: none nearer than FOG_NEAR, thickening to the sky's colour at the
-// far plane, which cuts the world off unseen.
-#define FOG_NEAR SR_INT32_TO_FIXED(2048)
+// The fog: none nearer than the far plane's depth over FOG_CLEAR, thickening to the sky's colour
+// at the far plane, which cuts the world off unseen.
+#define FOG_CLEAR 8
 
 // How fast the camera moves: turning in degrees a second, flying and climbing in units a second.
 #define TURN_SPEED SR_INT32_TO_FIXED(60)
@@ -184,8 +184,9 @@ static sr_fixed_t way[3];
 static bound_t clip_bounds[CLIP_COUNT];
 static bound_t screen_outside[4];
 static bound_t screen_inside[4];
-// The far plane's depth, the world's TERRAIN_FAR or BLOCKS_FAR.
+// The far plane's depth, the world's TERRAIN_FAR or BLOCKS_FAR, and the fog's nearest.
 static sr_fixed_t far_depth;
+static sr_fixed_t fog_near;
 
 // The screen: its centre and half its size, in pixels; and the focal length, in pixels.
 static sr_fixed_t center_x;
@@ -434,14 +435,14 @@ static uint32_t shade_axis(uint32_t color, int32_t sense, int32_t axis)
     return shade(color, ((sense < 0 ? -light[axis] : light[axis]) + SR_FIXED_1) / 2);
 }
 
-// A colour, 0xRRGGBB, seen through the fog at depth, in units: none nearer than FOG_NEAR, then
+// A colour, 0xRRGGBB, seen through the fog at depth, in units: none nearer than fog_near, then
 // thickening ever faster to the sky's colour at the far plane, which so cuts nothing visible
 // off.
 static sr_pixel_t fog(uint32_t color, sr_fixed_t depth)
 {
-    // How far from FOG_NEAR to the far plane, t, and the fog's share, t squared, both 0 to 256.
-    const sr_fixed_t into = fixed_min(fixed_max(depth - FOG_NEAR, 0), far_depth - FOG_NEAR);
-    const int32_t t = (int32_t)(into / ((far_depth - FOG_NEAR) >> 8));
+    // How far from fog_near to the far plane, t, and the fog's share, t squared, both 0 to 256.
+    const sr_fixed_t into = fixed_min(fixed_max(depth - fog_near, 0), far_depth - fog_near);
+    const int32_t t = (int32_t)(into / ((far_depth - fog_near) >> 8));
     const int32_t share = t * t >> 8;
     uint8_t out[3];
     for (int32_t i = 0; i < 3; ++i)
@@ -1312,6 +1313,7 @@ static void reset_camera(void)
     camera_fraction[0] = 0;
     camera_fraction[1] = 0;
     far_depth = world_type == WORLD_TERRAIN ? TERRAIN_FAR : BLOCKS_FAR;
+    fog_near = far_depth / FOG_CLEAR;
     if (world_type == WORLD_TERRAIN)
     {
         uint32_t xc, yc;
