@@ -9,9 +9,11 @@ The local origin and CI server: Gitea in Docker on debian.local (`compose.yaml`,
   tokens. Never create an account, or put a token in a file, a command line or a URL.
   `tools/ci.py` reads the user's token, `write:repository` so that it can rerun a job, from the
   macOS keychain (item `gitea-local`).
-- The Windows VM's runner is `C:\act_runner` (act_runner.exe, `config.yaml` from
-  `runner-windows.yaml`, `.runner`), started at boot as SYSTEM by the scheduled task `act_runner`:
-  no one need be logged in. After changing its config, copy it there and restart the task.
+- The Windows VM has two runners of one job each, `C:\act_runner` (act_runner.exe, `config.yaml`
+  from `runner-windows.yaml`, `.runner`) and `C:\act_runner2` (from `runner-windows-2.yaml`),
+  started at boot as SYSTEM by the scheduled tasks `act_runner` and `act_runner2`: no one need be
+  logged in. Not one runner of two: its jobs share its clones of actions, and fail when one has
+  them open. After changing a config, copy it there and restart its task.
 - The Mac's runner is `~/act_runner/ActRunner.app`, started at login by the launchd agent
   `com.gitea.act_runner`. macOS's Local Network privacy blocks a background program from the LAN
   unless it is an app bundle the user allowed (`5_mac_runner.md`); `connect: no route to host`

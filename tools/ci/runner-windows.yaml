@@ -1,12 +1,14 @@
-# The Windows VM's runner configuration (act_runner 0.6.1), C:\act_runner\config.yaml there:
+# The Windows VM's first runner configuration (act_runner 0.6.1), C:\act_runner\config.yaml there:
 # windows-latest jobs run on the VM itself, as SYSTEM, started at boot by the scheduled task
-# act_runner. Two jobs at once, a run's cl and clang-cl jobs together: each builds every
-# configuration at once already, so they share the VM's cores, but no longer wait for each other.
+# act_runner. runner-windows-2.yaml is the second, so a run's cl and clang-cl jobs run together:
+# two runners of one job each rather than one of two, as a runner shares one clone of each action
+# under workdir_parent between its jobs, and on Windows one job's open files stop the other's
+# refreshing it.
 log:
   level: info
 runner:
   file: C:\act_runner\.runner
-  capacity: 2
+  capacity: 1
   timeout: 3h
   labels:
     - "windows-latest:host"

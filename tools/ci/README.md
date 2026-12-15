@@ -8,7 +8,7 @@ what you push. What is still to do is in issues (`tools/issues.py list -s Gitea`
 ```
  Mac: git push local ...  ──►  Gitea, debian.local:3000 (git over SSH on :2222)
       tools/ci.py               ├─ debian runner   ubuntu-latest   Linux, ESP32, coverage
-                                ├─ win11vm runner  windows-latest  clang-cl, cl, regression.bat
+                                ├─ win11vm runners windows-latest  clang-cl, cl, regression.bat
                                 ├─ mac runner      macos-latest    Xcode debug and release
                                 └─ debian-hw       esp32-hw        perf suite on the boards
 ```
@@ -28,7 +28,7 @@ How it was set up, in order:
 | `compose.yaml` | Gitea and the debian runner, in Docker |
 | `runner.yaml` | the debian runner's configuration |
 | `job-ubuntu.Dockerfile` | the image of the debian runner's jobs |
-| `runner-windows.yaml` | the Windows VM runner's configuration |
+| `runner-windows.yaml`, `runner-windows-2.yaml` | the Windows VM's two runners' configurations |
 | `runner-macos.yaml` | the Mac runner's configuration |
 | `macos/` | the Mac runner's app bundle `Info.plist` and launchd agent |
 | `runner-esp32.yaml`, `debian/` | debian's runner for its boards, its systemd user service, and the nightly `gitea dump` (backups: `1_server.md`) |

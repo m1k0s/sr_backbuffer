@@ -1,24 +1,30 @@
 # 4. The Windows runner
 
 After [the Linux runner, and secrets](3_linux_runner.md), which also lists the secrets this one
-adds. The runner on the Windows VM takes the workflow's `windows-latest` jobs: build.bat debug and
+adds. The runners on the Windows VM take the workflow's `windows-latest` jobs: build.bat debug and
 release and regression.bat, with clang-cl and with cl.
 
 ## How it runs
 
-act_runner 0.6.1 runs the jobs on the VM itself (host mode: no containers on Windows), one at a
-time, in work folders under `C:\actions`. A scheduled task starts it at boot as SYSTEM, so it
-runs whether or not anyone is logged in, and Remote Desktop sessions don't disturb it.
+act_runner 0.6.1 runs the jobs on the VM itself (host mode: no containers on Windows). Two
+runners, `win11vm` and `win11vm2`, take one job each, so a run's cl and clang-cl jobs run
+together. Not one runner with `capacity: 2`: a runner keeps one clone of each action under its
+`workdir_parent`, refreshed by every job, and on Windows one job's open files stop the other's
+refresh (`Unable to reset ... being used by another process`). So each has its own folders.
+Scheduled tasks start them at boot as SYSTEM, so they run whether or not anyone is logged in,
+and Remote Desktop sessions don't disturb them.
 
 ```
  win11 VM (libvirt, on debian; 8 processors, 16 GB)
    C:\act_runner\
-     act_runner.exe     0.6.1, checked against Gitea's published SHA-256
+     act_runner.exe     0.6.1, checked against Gitea's published SHA-256; both runners'
      config.yaml        from tools/ci/runner-windows.yaml
      .runner            its credentials, written when it registers
      cache\             actions/cache's
-   C:\actions\          jobs' work folders (short: MSVC and MAX_PATH)
+   C:\act_runner2\      the second: config.yaml from runner-windows-2.yaml, .runner, cache\
+   C:\actions\          jobs' work folders (short: MSVC and MAX_PATH); C:\actions2\ the second's
    task "act_runner"    at boot, as SYSTEM: act_runner.exe daemon --config C:\act_runner\config.yaml
+   task "act_runner2"   the same with --config C:\act_runner2\config.yaml
 ```
 
 The VM reaches Gitea as `debian.local` (Windows resolves it over mDNS; `Resolve-DnsName` doesn't
@@ -98,14 +104,37 @@ Start-ScheduledTask act_runner
 **Settings → Actions → Runners** then lists `win11vm` online. Windows jobs queued before it
 existed start at once, one after another.
 
+## 5. The second runner
+
+The same `act_runner.exe`, with folders of its own. Copy `tools/ci/runner-windows-2.yaml` to the
+VM as in step 2, then:
+
+```powershell
+New-Item -ItemType Directory -Force C:\act_runner2 | Out-Null
+Copy-Item Z:\runner-windows-2.yaml C:\act_runner2\config.yaml
+C:\act_runner\act_runner.exe register --config C:\act_runner2\config.yaml
+```
+
+It asks as in step 3; its name is `win11vm2`. Then its task, as in step 4 (the same `$trigger`,
+`$settings` and `$principal`):
+
+```powershell
+$action = New-ScheduledTaskAction -Execute C:\act_runner\act_runner.exe -Argument "daemon --config C:\act_runner2\config.yaml" -WorkingDirectory C:\act_runner2
+Register-ScheduledTask -TaskName act_runner2 -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Description "Gitea act_runner for debian.local (tools/ci/runner-windows-2.yaml)"
+Start-ScheduledTask act_runner2
+```
+
+**Settings → Actions → Runners** then lists `win11vm` and `win11vm2` online.
+
 ## Running it
 
-- `tools/ci.py` now waits for the Windows jobs too, `clang-cl` and `cl` at the same time
-  (capacity 2).
+- `tools/ci.py` waits for the Windows jobs too, `clang-cl` and `cl` at the same time, one on
+  each runner.
 - After changing `runner-windows.yaml`, copy it to `C:\act_runner\config.yaml` and restart the
-  task: `Stop-ScheduledTask act_runner; Start-ScheduledTask act_runner`.
-- To upgrade, stop the task, replace `act_runner.exe` (downloaded and checked as above), start
-  it. `.runner` stays, so it doesn't register again.
+  task: `Stop-ScheduledTask act_runner; Start-ScheduledTask act_runner`. The same for
+  `runner-windows-2.yaml`, `C:\act_runner2` and `act_runner2`.
+- To upgrade, stop both tasks, replace `act_runner.exe` (downloaded and checked as above), start
+  them. `.runner` stays, so they don't register again.
 - Its log goes to the task's console, which nobody sees; a job's log is in Gitea. To watch the
   runner itself, stop the task and run `act_runner.exe daemon --config C:\act_runner\config.yaml`
   in a console.
