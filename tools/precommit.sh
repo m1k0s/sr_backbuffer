@@ -6,11 +6,11 @@
 #   tools/precommit.sh
 #
 #   desktop     each app whose folder changed, in debug (build.sh on macOS or Linux); the test
-#               app in debug when lib/, platforms/, apps/content/ or external/ changed
+#               app in debug when lib/, platforms/, apps/content/, apps/shared/ or external/ changed
 #   regression  regression.sh macos esp32 examples, when lib/, apps/, platforms/common/,
 #               platforms/desktop/, platforms/posix/, external/ or tools/check/ changed
 #   esp32       codegen.py --build (the timed env's build, and its pixel loops against
-#               codegen.txt) when lib/, apps/demo/, apps/content/, platforms/esp32/ or
+#               codegen.txt) when lib/, apps/demo/, apps/content/, apps/shared/, platforms/esp32/ or
 #               platformio.ini changed; each other app whose folder changed, on that env
 #               (when PlatformIO is installed)
 #   arduino     arduino.sh (no Arduino API in the sources) when lib/, apps/ or platforms/
@@ -43,9 +43,9 @@ touches()
 # The apps to build: those whose own folder changed, and the test app when shared code did.
 apps=
 for app in $(echo "$changed" | sed -n 's#^apps/\([^/]*\)/.*#\1#p' | sort -u); do
-    [ "$app" = content ] || [ ! -d "apps/$app" ] || apps="$apps $app"
+    [ "$app" = content ] || [ "$app" = shared ] || [ ! -d "apps/$app" ] || apps="$apps $app"
 done
-if touches '^(lib|platforms|apps/content|external)/'; then
+if touches '^(lib|platforms|apps/content|apps/shared|external)/'; then
     case " $apps " in *" demo "*) ;; *) apps="demo$apps" ;; esac
 fi
 others=$(echo $apps | tr ' ' '\n' | grep -v -x demo || true)
@@ -85,7 +85,7 @@ desktop()
 # first, as it reads the test app's build.
 esp32()
 {
-    if touches '^(lib|apps/demo|apps/content|platforms/esp32)/|^platformio\.ini$'; then
+    if touches '^(lib|apps/demo|apps/content|apps/shared|platforms/esp32)/|^platformio\.ini$'; then
         python3 -I tools/check/codegen.py --build || return 1
     fi
     for app in $others; do

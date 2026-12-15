@@ -28,6 +28,8 @@ same shared code behind a thin platform layer:
 - `lib/sr_assets/`: asset packs (`sr_assets.h`). Notes there.
 - `apps/content/`: generated fonts (`tools/fonts/make_fonts.py`) and meshes shared by apps; an
   app's own meshes are in its `meshes/`. Single headers, included by bare name.
+- `apps/shared/`: the library's implementation files, which every app but the `hello_*`
+  examples builds through its `sources.txt`: one path, so ccache shares their objects.
 - `apps/demo/`: the test app every platform builds: `app.c`, the scenes (`tests*.c`), the perf
   suite (`tests_perf.c`). Notes: `apps/demo/AGENTS.md`.
 - `apps/hello_2d_world/`, `hello_3d_world/`, `orbit_camera/`, `animation_viewer/`,
@@ -126,8 +128,8 @@ Shared code never includes platform headers (`<Cocoa/Cocoa.h>`, `<X11/Xlib.h>`, 
 - Formatting: `.editorconfig` (batch files are CRLF). Allman braces. `snake_case`; library
   symbols `sr_`/`SR_`, types end in `_t`. Names are US English (`color`, `center`), comments UK
   (`colour`, `centre`).
-- Single headers: `#define X_IMPLEMENTATION` in **exactly one** file (`sr_backbuffer_implementation.c`,
-  `sr_3d_implementation.c`, `fonts.c`, `meshes.c`). A second definition is a recurring bug.
+- Single headers: `#define X_IMPLEMENTATION` in **exactly one** file of an app (`apps/shared/`'s,
+  `fonts.c`, `meshes.c`). A second definition is a recurring bug.
 - Fixed-width types and `bool`, never plain `short`, `int`, `long` or `unsigned` (`long` is 32
   bits on Xtensa and Windows). Locals and loop counters are 32-bit even when the value is
   smaller (both cores are 32-bit; narrower costs extensions and wraps sooner); 8- and 16-bit

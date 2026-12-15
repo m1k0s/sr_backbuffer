@@ -77,10 +77,10 @@ CHECKED = re.compile(r'sr_3d_interpolate_scanline_\w+|sr_interpolate_scanline_\w
 functions = {}
 near = set()                            # With --disasm: functions whose names start with it.
 for directory, _, names in os.walk(build):
-    # codegen.txt is the demo's build: another app's objects, left by a build of it
-    # (SR_APP, tools/board.py --app), aren't checked.
+    # codegen.txt is the demo's build, its own objects and the library's (apps/shared): another
+    # app's, left by a build of it (SR_APP, tools/board.py --app), aren't checked.
     parts = os.path.relpath(directory, build).split(os.sep)
-    if not options.disasm and len(parts) >= 2 and parts[0] == 'apps' and parts[1] != 'demo':
+    if not options.disasm and len(parts) >= 2 and parts[0] == 'apps' and parts[1] not in ('demo', 'shared'):
         continue
     for name in names:
         if not name.endswith('.o'):
@@ -106,7 +106,7 @@ if not functions:
 if not options.build:
     built = min(os.path.getmtime(obj) for obj, _, _, _ in functions.values())
     newest, newest_path = 0, None
-    for top in ('lib', os.path.join('apps', 'demo'), os.path.join('apps', 'content'), os.path.join('platforms', 'esp32'), os.path.join('platforms', 'common')):
+    for top in ('lib', os.path.join('apps', 'demo'), os.path.join('apps', 'shared'), os.path.join('apps', 'content'), os.path.join('platforms', 'esp32'), os.path.join('platforms', 'common')):
         for directory, _, names in os.walk(os.path.join(repo, top)):
             for name in names:
                 if name.endswith(('.h', '.c', '.cpp')):

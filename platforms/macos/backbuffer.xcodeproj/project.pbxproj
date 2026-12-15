@@ -185,6 +185,27 @@
 			);
 			target = F7C0A600000000000000008C /* procedural_worlds */;
 		};
+		F7C0A6000000000000000097 /* Exceptions for "apps/shared" folder in "alien_march" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				sr_3d_implementation.c,
+			);
+			target = F7C0A6000000000000000053 /* alien_march */;
+		};
+		F7C0A6000000000000000098 /* Exceptions for "apps/shared" folder in "power_test" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				sr_3d_implementation.c,
+			);
+			target = F7C0A6000000000000000081 /* power_test */;
+		};
+		F7C0A6000000000000000099 /* Exceptions for "apps/shared" folder in "procedural_worlds" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				sr_3d_implementation.c,
+			);
+			target = F7C0A600000000000000008C /* procedural_worlds */;
+		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -282,6 +303,16 @@
 				resources,
 			);
 			path = apps/procedural_worlds;
+			sourceTree = "<group>";
+		};
+		F7C0A6000000000000000096 /* apps/shared */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				F7C0A6000000000000000097 /* Exceptions for "apps/shared" folder in "alien_march" target */,
+				F7C0A6000000000000000098 /* Exceptions for "apps/shared" folder in "power_test" target */,
+				F7C0A6000000000000000099 /* Exceptions for "apps/shared" folder in "procedural_worlds" target */,
+			);
+			path = apps/shared;
 			sourceTree = "<group>";
 		};
 		F7C0A600000000000000002A /* apps/content/meshes */ = {
@@ -475,6 +506,7 @@
 				F7C0A6000000000000000080 /* apps/power_test */,
 				F7C0A6000000000000000052 /* apps/alien_march */,
 				F7C0A600000000000000008B /* apps/procedural_worlds */,
+				F7C0A6000000000000000096 /* apps/shared */,
 				F7C0A600000000000000002A /* apps/content/meshes */,
 				F7C0A6000000000000000003 /* lib/backbuffer */,
 				F7C0A6000000000000000005 /* lib/nuklear */,
@@ -551,6 +583,7 @@
 			);
 			fileSystemSynchronizedGroups = (
 				F7C0A6000000000000000001 /* apps/demo */,
+				F7C0A6000000000000000096 /* apps/shared */,
 				F7C0A6000000000000000003 /* lib/backbuffer */,
 				F7C0A6000000000000000005 /* lib/nuklear */,
 				F7C0A6000000000000000007 /* lib/sr_3d */,
@@ -649,6 +682,7 @@
 			);
 			fileSystemSynchronizedGroups = (
 				F7C0A600000000000000002B /* apps/orbit_camera */,
+				F7C0A6000000000000000096 /* apps/shared */,
 				F7C0A600000000000000000D /* platforms/desktop */,
 				F7C0A600000000000000000F /* platforms/posix */,
 				F7C0A6000000000000000011 /* platforms/macos/src */,
@@ -672,6 +706,7 @@
 			);
 			fileSystemSynchronizedGroups = (
 				F7C0A6000000000000000036 /* apps/animation_viewer */,
+				F7C0A6000000000000000096 /* apps/shared */,
 				F7C0A600000000000000000D /* platforms/desktop */,
 				F7C0A600000000000000000F /* platforms/posix */,
 				F7C0A6000000000000000011 /* platforms/macos/src */,
@@ -695,6 +730,7 @@
 			);
 			fileSystemSynchronizedGroups = (
 				F7C0A6000000000000000047 /* apps/animated_crate */,
+				F7C0A6000000000000000096 /* apps/shared */,
 				F7C0A600000000000000000D /* platforms/desktop */,
 				F7C0A600000000000000000F /* platforms/posix */,
 				F7C0A6000000000000000011 /* platforms/macos/src */,
@@ -718,6 +754,7 @@
 			);
 			fileSystemSynchronizedGroups = (
 				F7C0A600000000000000005D /* apps/alien_march_3d */,
+				F7C0A6000000000000000096 /* apps/shared */,
 				F7C0A600000000000000000D /* platforms/desktop */,
 				F7C0A600000000000000000F /* platforms/posix */,
 				F7C0A6000000000000000011 /* platforms/macos/src */,
@@ -741,6 +778,7 @@
 			);
 			fileSystemSynchronizedGroups = (
 				F7C0A6000000000000000073 /* apps/ruin_dash */,
+				F7C0A6000000000000000096 /* apps/shared */,
 				F7C0A600000000000000000D /* platforms/desktop */,
 				F7C0A600000000000000000F /* platforms/posix */,
 				F7C0A6000000000000000011 /* platforms/macos/src */,
@@ -764,6 +802,7 @@
 			);
 			fileSystemSynchronizedGroups = (
 				F7C0A6000000000000000080 /* apps/power_test */,
+				F7C0A6000000000000000096 /* apps/shared */,
 				F7C0A600000000000000000D /* platforms/desktop */,
 				F7C0A600000000000000000F /* platforms/posix */,
 				F7C0A6000000000000000011 /* platforms/macos/src */,
@@ -787,6 +826,7 @@
 			);
 			fileSystemSynchronizedGroups = (
 				F7C0A6000000000000000052 /* apps/alien_march */,
+				F7C0A6000000000000000096 /* apps/shared */,
 				F7C0A600000000000000000D /* platforms/desktop */,
 				F7C0A600000000000000000F /* platforms/posix */,
 				F7C0A6000000000000000011 /* platforms/macos/src */,
@@ -810,6 +850,7 @@
 			);
 			fileSystemSynchronizedGroups = (
 				F7C0A600000000000000008B /* apps/procedural_worlds */,
+				F7C0A6000000000000000096 /* apps/shared */,
 				F7C0A600000000000000000D /* platforms/desktop */,
 				F7C0A600000000000000000F /* platforms/posix */,
 				F7C0A6000000000000000011 /* platforms/macos/src */,
