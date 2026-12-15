@@ -10,6 +10,14 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- Alpha pixmaps, `sr_backbuffer_type_alpha`: images drawn from whose texels
+  (`sr_alpha_texel_t`, made with `sr_alpha_texel()`) hold a colour premultiplied by its alpha
+  and the alpha in 8 bits, in 32 bits each. `sr_draw_image()` and `sr_draw_sprite()` blend them
+  over the backbuffer, unscaled, scaled to the nearest texel and mirrored, as colour +
+  (1 - alpha) * pixel, saturated. On 565 the weight takes 5 bits, dithered under `SR_DITHER`.
+  A texel of alpha 0 isn't drawn. Bilinear scaling, sr_3d's textures and sprites, and asset
+  packs don't take them yet (asserted).
+
 - `apps/procedural_worlds`: the two worlds of a small 3D graphics library from the Acorn
   Archimedes, ported to fixed point: a fractal landscape with a sea, and a plain scattered with
   blocks. Neither has an edge, and nothing is stored: each frame regenerates what the camera

@@ -14,6 +14,7 @@ frame 3d_depth_offset 5a87bd8fc4ff56aa
 frame 3d_orthographic c561d03ef6e81abb
 frame image_scaling d55f7b601edf07c5
 frame image_bilinear bc3465441d8ba725
+frame alpha_pixmaps 465915ec66a61865
 frame aa_lines 1308eae53755b935
 frame aa_shapes 1acc71fbc9580712
 frame aa_polygons 8a87e4058055305d
@@ -65,6 +66,7 @@ scissors 3d_depth_offset 2d7634a27b82f40d
 scissors 3d_orthographic cb44e39b485a6925
 scissors image_scaling 64f43346e42f8e65
 scissors image_bilinear bc867aafd60c4ff5
+scissors alpha_pixmaps 401a120f7a7f4565
 scissors aa_lines 64f43346e42f8e65
 scissors aa_shapes 623cd71c956e3e25
 scissors aa_polygons a62ed697eb5f89b0
@@ -116,6 +118,7 @@ banded32 3d_depth_offset b112c6e231dce5c3
 banded32 3d_orthographic a1003bf1d2c52c51
 banded32 image_scaling 14bd99640b356565
 banded32 image_bilinear f9dd3bd3bb171c65
+banded32 alpha_pixmaps e56d81217ad84aa5
 banded32 aa_lines f7ca76c022830455
 banded32 aa_shapes 73f030b154816c3f
 banded32 aa_polygons 97d39769e11f3f37
@@ -157,6 +160,7 @@ banded7 3d_depth_offset fc18af3563cc5546
 banded7 3d_orthographic 38d0039301c9cca1
 banded7 image_scaling a956aff4f03d7ee5
 banded7 image_bilinear f9f1ae2efda04925
+banded7 alpha_pixmaps aaf4e9b92f752555
 banded7 aa_lines c149e2e9cf48bdc5
 banded7 aa_shapes 0837343b85a5d6eb
 banded7 aa_polygons 87ec5db2c1713e98
@@ -198,6 +202,7 @@ resized 3d_depth_offset 97d39c80eee1926f
 resized 3d_orthographic fb460e5a46a964f0
 resized image_scaling 0254fd65395002dd
 resized image_bilinear 2bc046e8a5cd9f05
+resized alpha_pixmaps f9ef308fc871edb5
 resized aa_lines 72b7e83801f9d75d
 resized aa_shapes 09a12df23fee4d75
 resized aa_polygons 4d955c1e5be6140d
@@ -249,6 +254,7 @@ resized_banded32 3d_depth_offset 6947ba0854bafcb5
 resized_banded32 3d_orthographic c068f47ee53502aa
 resized_banded32 image_scaling 1bec46164e1d101d
 resized_banded32 image_bilinear ef38e8cbf4c805e5
+resized_banded32 alpha_pixmaps aebb98ccaceb29dd
 resized_banded32 aa_lines d6812a3cfe7385c5
 resized_banded32 aa_shapes 7d9787dd3ed1e43a
 resized_banded32 aa_polygons 296c85ea3b384e2c

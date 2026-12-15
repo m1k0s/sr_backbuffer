@@ -489,7 +489,7 @@ typedef struct
     sr_3d_color_t specular;             ///< The specular colour, or { 0, 0, 0 } for none, which costs nothing. Times the light's colour, each channel under 128 (capped at 4 for a textured material).
     sr_fixed_t shininess;               ///< The specular exponent, rounded to a whole number from 0 to 128 (M3G's range): the larger, the smaller and sharper the highlight.
     sr_fixed_t alpha;                   ///< Opacity: reserved, not used yet.
-    const sr_backbuffer_t* diffuse_map; ///< The diffuse texture, a pixmap, or NULL for none. Sampled from the nearest texel, clamped or repeated (texture_wrap). A keyed pixmap's key is cut out (see above).
+    const sr_backbuffer_t* diffuse_map; ///< The diffuse texture, an opaque or keyed pixmap, or NULL for none. Sampled from the nearest texel, clamped or repeated (texture_wrap). A keyed pixmap's key is cut out (see above).
     uint8_t compositing;                ///< SR_3D_DEPTH_TEST_OFF, SR_3D_DEPTH_WRITE_OFF and SR_3D_COLOR_WRITE_OFF flags, or 0 to test and write depth and write colour (M3G's defaults). Drawn without a z-buffer, both depth flags are on.
     uint8_t texture_blend;              ///< How the texture combines with the lit colour: SR_3D_TEXTURE_MODULATE (0) or SR_3D_TEXTURE_REPLACE.
     uint8_t texture_wrap;               ///< SR_3D_TEXTURE_REPEAT_U and SR_3D_TEXTURE_REPEAT_V flags, or 0 to clamp both ways (M3G repeats by default).
@@ -2167,6 +2167,7 @@ typedef struct
 static SR_ALWAYS_INLINE sr_3d_texture_t sr_3d_texture_of(const sr_3d_material_t* material)
 {
     const sr_backbuffer_t* diffuse_map = material->diffuse_map;
+    assert((diffuse_map->type & sr_backbuffer_type_alpha) == 0);
     const bool repeat_x = (material->texture_wrap & SR_3D_TEXTURE_REPEAT_U) != 0;
     const bool repeat_y = (material->texture_wrap & SR_3D_TEXTURE_REPEAT_V) != 0;
     assert(!repeat_x || (diffuse_map->width & (diffuse_map->width - 1)) == 0);
@@ -3381,6 +3382,7 @@ static SR_NOINLINE sr_pixel_t sr_3d_fog_pixel(sr_pixel_t pixel, sr_pixel_t fog, 
 // The format of a sprite's image (SR_3D_SPRITE_KEYED and the rest).
 static uint32_t sr_3d_sprite_format(const sr_backbuffer_t* image)
 {
+    assert((image->type & sr_backbuffer_type_alpha) == 0);
     if ((image->type & sr_backbuffer_type_pixmap) != 0) { return (image->type & sr_backbuffer_type_keyed) != 0 ? SR_3D_SPRITE_KEYED : SR_3D_SPRITE_PIXMAP; }
     return (image->type & sr_backbuffer_type_bitmap_msb) != 0 ? SR_3D_SPRITE_BITMAP_MSB : SR_3D_SPRITE_BITMAP_LSB;
 }

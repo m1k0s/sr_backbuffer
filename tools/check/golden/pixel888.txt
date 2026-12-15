@@ -14,6 +14,7 @@ frame 3d_depth_offset 47be44a27e58efc0
 frame 3d_orthographic cd0020bf51fbd906
 frame image_scaling a47f7f8989858d75
 frame image_bilinear 117bf7c17dc95605
+frame alpha_pixmaps 3c4bda94f62b7cc5
 frame aa_lines ddb79b058a0280a5
 frame aa_shapes c0fc73b2ae07fbd8
 frame aa_polygons aafcf18b40c707bb
@@ -65,6 +66,7 @@ scissors 3d_depth_offset 388db93cd81c1ad0
 scissors 3d_orthographic f8630bfba73fbd7e
 scissors image_scaling 7b972ff6197a18e5
 scissors image_bilinear 538687c7973bf0b5
+scissors alpha_pixmaps 38f32306350d3855
 scissors aa_lines 7b972ff6197a18e5
 scissors aa_shapes 5b6060d67ba8bcf5
 scissors aa_polygons 5d4868a4cbeb97aa
@@ -116,6 +118,7 @@ banded32 3d_depth_offset ed52d39ff6db71fd
 banded32 3d_orthographic 4f4f7b1d9444ec4f
 banded32 image_scaling 1090d5baf28d1be5
 banded32 image_bilinear 394421cae37c7a85
+banded32 alpha_pixmaps 5adc38f855b30665
 banded32 aa_lines 44a88e5db41e9cf5
 banded32 aa_shapes 624a42a09ce246c6
 banded32 aa_polygons 60988a16484b80a0
@@ -157,6 +160,7 @@ banded7 3d_depth_offset 61d84f0e9792101c
 banded7 3d_orthographic a545a111b4b6cee8
 banded7 image_scaling a354ebbd787b9b15
 banded7 image_bilinear c3a0b2eefb8f6c45
+banded7 alpha_pixmaps 4d59bbca4844b275
 banded7 aa_lines 8984550d7c71a085
 banded7 aa_shapes 8ddc38096114d287
 banded7 aa_polygons 98ddf497f32078fe
@@ -198,6 +202,7 @@ resized 3d_depth_offset 1c538057076b7b54
 resized 3d_orthographic fefb610a2c150a06
 resized image_scaling b7139a05e267cd25
 resized image_bilinear bc5bcce3c46832dd
+resized alpha_pixmaps db6df192129d20e5
 resized aa_lines 9288b09b36d94fa5
 resized aa_shapes 636526eb5a5792c6
 resized aa_polygons 78f3870b775bda97
@@ -249,6 +254,7 @@ resized_banded32 3d_depth_offset 24e1cd4cd6c490ca
 resized_banded32 3d_orthographic fffd687b214a8027
 resized_banded32 image_scaling bddbbc8e7a2fdedd
 resized_banded32 image_bilinear bf0316169c1699e5
+resized_banded32 alpha_pixmaps 94931cf0e7c9070d
 resized_banded32 aa_lines f33e14ff89525c3d
 resized_banded32 aa_shapes 1553ab5895483deb
 resized_banded32 aa_polygons 2c084836dae3c05a
