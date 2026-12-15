@@ -25,7 +25,8 @@ to the pixels drawn is listed under Changed.
   Divisions out of view are dropped whole, detail follows distance with neighbours at most a
   level apart and stitched without cracks, and painting back to front needs no depth buffer. A
   division wholly inside a side of the screen passes its `SR_CLIP_CHECKED_*` bit down to
-  `sr_fill_polygon`. Fog thickens with depth to the sky's colour at the far plane, so the world
+  `sr_fill_polygon`. The landscape is coloured by height, sand at the shore through grass and
+  rock to snow, with steep slopes turning to rock. Fog thickens with depth to the sky's colour at the far plane, so the world
   fades out rather than ending, and the top right shows the frames a second and the polygons
   filled a frame. The arrow keys, a drag or a board's buttons fly it; left alone, it flies
   itself.
