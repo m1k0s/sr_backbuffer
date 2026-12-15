@@ -26,6 +26,9 @@
 # inside a function decodes, and with it the loops found, when the code hasn't changed at all.
 import argparse, os, re, shutil, subprocess, sys
 
+# Each line as it comes, into a pipe or a file too, for whoever follows the output.
+sys.stdout.reconfigure(line_buffering=True)
+
 here = os.path.dirname(os.path.abspath(__file__))
 repo = os.path.dirname(os.path.dirname(here))
 budget_path = os.path.join(here, 'codegen.txt')

@@ -60,4 +60,5 @@ Its Doxygen describes the pipeline. What a change can break:
 - A flag callers pass to an inlined function as a constant (`orthographic`) is tested as
   `SR_NEVER_TAKEN(flag)`, with nothing else on it, not even bitwise: GCC estimates a function's
   branches before inlining it, and a plain test moved the other copy's registers though it
-  folded away there.
+  folded away there. Code inside an existing never-taken branch moves them too, even one more
+  argument to an out-of-line call, unless that argument is NULL in the other copy.

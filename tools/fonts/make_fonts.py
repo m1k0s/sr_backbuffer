@@ -266,4 +266,6 @@ def main():
 
 
 if __name__ == "__main__":
+    # Each line as it comes, into a pipe or a file too, for whoever follows the output.
+    sys.stdout.reconfigure(line_buffering=True)
     main()

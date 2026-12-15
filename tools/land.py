@@ -42,6 +42,9 @@
 import argparse, os, re, shutil, subprocess, sys
 import debian
 
+# Each line as it comes, into a pipe or a file too, for whoever follows the output.
+sys.stdout.reconfigure(line_buffering=True)
+
 # Issue numbers in a commit message: `#12`, `issue 12`, `issues 12, 34`. The issues get new
 # numbers when they move to GitHub, so a message names none.
 ISSUE_NUMBER = re.compile(r'#\d+|\bissues?\s+\d+(?:\s*(?:,|and)\s*\d+)*', re.IGNORECASE)

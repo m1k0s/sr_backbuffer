@@ -74,6 +74,9 @@
 # run waits for the board, saying who has it, or with --no-wait exits with status 2. The lock goes
 # when its process ends, however it ends.
 import argparse, base64, collections, configparser, os, re, shlex, shutil, struct, subprocess, sys, tempfile, time, zlib
+
+# Each line as it comes, into a pipe or a file too, for whoever follows the output.
+sys.stdout.reconfigure(line_buffering=True)
 try:
     import fcntl
 except ImportError:
@@ -224,7 +227,10 @@ ini = configparser.ConfigParser(inline_comment_prefixes=(';',), interpolation=No
 ini.read(os.path.join(repo, 'platformio_local.ini'))
 port = ini.get(f'env:{args.env}', 'monitor_port', fallback=None)
 if not port or (not args.read and not ini.get(f'env:{args.env}', 'upload_port', fallback=None)):
-    sys.exit(f'board.py: no ports for {args.env} in platformio_local.ini{ELSEWHERE}')
+    # A board set up here may be a variant of the env named (Waveshare-S3-Touch-AMOLED-V2).
+    variants = [s[4:] for s in ini.sections() if s.startswith(f'env:{args.env}-') and ini.has_option(s, 'monitor_port')]
+    here = f'; set up here: {", ".join(variants)}' if variants else ''
+    sys.exit(f'board.py: no ports for {args.env} in platformio_local.ini{here}{ELSEWHERE}')
 
 pio = os.environ.get('PIO') or os.path.expanduser('~/.platformio/penv/bin/pio')
 if not os.path.exists(pio):
