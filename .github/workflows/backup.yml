@@ -5,6 +5,8 @@
 # or by hand (Actions, backup, "Run workflow"). It runs on the Mac runner because macOS lets only
 # an app the user allowed reach the LAN from the background (tools/ci/5_mac_runner.md), and the
 # runner is one; it reaches debian with your SSH key, as the runner runs as you.
+# It is disabled on GitHub (gh workflow disable backup.yml), where a schedule makes an empty run
+# whatever the job's `if`: leave it so.
 name: backup
 
 on:
