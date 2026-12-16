@@ -1,6 +1,6 @@
-# The flags the desktop builds share: tools/build/build.c (the Mac and Linux),
-# platforms/windows/build.bat and tools/check (coverage.sh, regression.sh). One flag a line;
-# lines starting with # are comments. -I paths are repo-relative. cl takes only the -I lines;
+# The flags the desktop builds share: tools/build/build.c (every desktop) and tools/check
+# (coverage.sh, regression.sh, regression.bat). One flag a line; lines starting with # are
+# comments. -I paths are repo-relative. cl takes only the -I lines;
 # gcc, clang and clang-cl take every line. Each build adds the folder of the app it builds
 # (apps/<app>). PlatformIO and compile_flags.txt keep their own copies: change them with this
 # file.

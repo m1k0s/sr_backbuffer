@@ -24,6 +24,30 @@ if "%~1"=="--one" goto one
 
 call "%repo%\platforms\windows\compiler.bat" || exit /b 1
 
+rem ccache before the compiler where it is on PATH, unless SR_CCACHE=0, as for the ESP32 builds
+rem (platforms\esp32\ccache.py): launcher, empty without it. It caches a compile of one source,
+rem so this script compiles each source on its own.
+set "launcher="
+if not "%SR_CCACHE%"=="0" for /f "delims=" %%c in ('where ccache.exe 2^>nul') do if not defined launcher set "launcher="%%c" "
+
+rem The flags the desktops share: -I lines for every compiler, the rest for clang-cl alone.
+set "shared="
+for /f "usebackq eol=# delims=" %%f in ("%repo%\platforms\desktop\build_flags.txt") do (
+    set "flag=%%f"
+    if "!flag:~0,2!"=="-I" (
+        set "shared=!shared! /I"!repo!\!flag:~2!""
+    ) else if /i "%CC%"=="clang-cl" (
+        set "shared=!shared! !flag!"
+    )
+)
+
+rem Warnings as errors: cl's list is tools\build\build.c's cl_warnings, which says why.
+if /i "%CC%"=="clang-cl" (
+    set "warnings=/W4 /WX"
+) else (
+    set "warnings=/W4 /WX /wd4100 /wd4505 /wd4244 /wd4305 /wd4310 /wd4456 /wd4457 /wd4702 /wd4116 /wd4701 /wd5287"
+)
+
 set "configurations=%*"
 if not defined configurations (
     for /f "usebackq eol=# tokens=1" %%a in ("%here%\configurations.txt") do set "configurations=!configurations! %%a"
@@ -170,7 +194,7 @@ for /f "usebackq eol=# tokens=1" %%e in ("!here!\examples.txt") do (
 exit /b 0
 
 rem Compiles each of sources on its own with common and app_include into folder %1, through
-rem compiler.bat's launcher (ccache) if it found one.
+rem the launcher (ccache) if there is one.
 :compile
 for %%s in (!sources!) do (
     set "command=!launcher!%CC% /c /std:c11 !common! !app_include! /Fo"%~1\%%~ns.obj" "%%~s""

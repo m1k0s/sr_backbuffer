@@ -1,16 +1,17 @@
 # platforms/windows
 
 `src/main_windows.c` (Win32 and GDI alone) describes itself at its top; `src/platform_windows.c`
-has the clock and thread pool. `build.bat [debug|release] [flags]` and
+has the clock and thread pool. `build.bat [debug|release] [app] [-j N] [flags]` and
 `tools\check\regression.bat` set up the compiler with `compiler.bat`, which finds Visual Studio
-itself (`vswhere`, `vcvars64.bat`); `CC=cl` builds with MSVC's cl instead of clang-cl, and
-`BUILD_DIR` moves the output: give each compiler its own, as their objects don't link together.
+itself (`vswhere`, `vcvars64.bat`); `build.bat` then runs `tools/build/build.c`, which holds
+the flags. `CC=cl` builds with MSVC's cl instead of clang-cl, and `BUILD_DIR` moves the output:
+give each compiler its own, as their objects don't link together.
 
 - Batch files are CRLF (`.gitattributes`): cmd mislocates labels in LF ones. Set variables as
   `set "X=value"`: `set X=value && ...` keeps the space before the `&&`.
 - cl's `/W4` warns of things the code isn't written to (narrowing, shadowing, unreachable code,
-  some of Nuklear): `compiler.bat` turns those off, and the list is in it. clang-cl's `/W4` is
-  `-Wall -Wextra`; its `/Wall` is `-Weverything`.
+  some of Nuklear): `build.c`'s `cl_warnings` turns those off, and `regression.bat` repeats it.
+  clang-cl takes `/W4` (`-Wall -Wextra`) and the Mac's warnings; its `-Wall` is `-Weverything`.
 - Windows is LLP64: `long` is 32 bits. MSVC's intrinsics aren't constant expressions: a
   shim used in static data (`SR_BSWAP16`, through `sr_pixel`) can't be one.
 - `<exe> --snap FILE.png [--snap-frame N]`, built with `-DREPORT_SNAPSHOT=1`, writes a frame and
