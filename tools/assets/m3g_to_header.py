@@ -15,10 +15,20 @@ index>. Meshes share the file's textures and materials, so a pack holds each onc
 
 Kept: positions, normals, the first texture unit's coordinates (with its texture transform),
 vertex and default colours, triangle strips, materials, culling, shading, perspective correction,
-depth test, depth write, colour write, depth offset and textures (repeat or clamp; modulate or
-replace). A Material's ambient term takes the scene's ambient lights (or --ambient) and its
+depth test, depth write, colour write, depth offset, textures (repeat or clamp; modulate or
+replace) and blending (alpha and alpha add). A Material's ambient term takes the scene's ambient lights (or --ambient) and its
 emissive colour, which a texture or vertex colours then multiply, as sr_3d lights them. A
 MorphingMesh is its base with its targets blended in at their initial weights.
+
+Blending: a texture is an opaque, keyed or alpha pixmap by its alpha (texture_kind() has the
+table). Graded alpha on an appearance that blends makes an alpha pixmap, its colour premultiplied
+and error-diffused for 565; 0 and 255 alone a key, which needs no read of what is behind; and
+alpha on one that doesn't blend is keyed at the alpha threshold, or ignored without one, as M3G
+does. A blending appearance's constant alpha (the Material's diffuse alpha, or without lighting
+or with colour tracking the alpha the vertex colours share), times the node's alpha factor and
+its ancestors', becomes the material's transparency, unless a replacing texture's own alpha takes
+its place. BLEND_ALPHA_ADD becomes SR_3D_BLEND_ADD. A mesh's submeshes are drawn by layer, its
+opaque ones before its blended ones in each. tools/assets/check_m3g.py checks these choices.
 
 Animation: a mesh that a node's animated translation, orientation, scale or visibility moves,
 or a SkinnedMesh whose bones move, gets a skin (sr_3d_skin_t) and one clip, the scene's world
@@ -34,12 +44,13 @@ mesh's size (0.005). Each clip plays in step with the file's others at the same 
 translations are in the positions' steps, so a mesh that travels far has coarser positions; one
 that 16-bit steps can't reach, or a bone scaled by 8 or more, leaves the mesh as stored.
 
-Approximated or dropped, each said once a file: alpha blending (drawn opaque; a texture's alpha
-under the threshold becomes the chroma key), the decal, blend and add texture functions
-(modulate), further texture units, non-uniform scales in animation (uniform), animation of
-anything but nodes' transforms and visibility (morph weights, materials, cameras, lights,
-textures), fog, cameras, lights other than ambient, backgrounds and sprites. A node scaled to
-nothing however it is animated is skipped.
+Approximated or dropped, each said once a file: modulate blending (drawn opaque; a texture's
+alpha under the threshold, or 128, becomes the chroma key), vertex colours' alpha where it
+varies, the decal, blend and add texture functions (modulate), further texture units,
+non-uniform scales in animation (uniform), animation of anything but nodes' transforms and
+visibility (nodes' alpha factors, which keep their values as stored, morph weights, materials,
+cameras, lights, textures), fog, cameras, lights other than ambient, backgrounds and sprites. A
+node scaled to nothing however it is animated is skipped.
 
 --scale multiplies every position, for a scene too large for 16-bit positions (2^16 steps
 across each mesh). --ambient sets the ambient light in place of the file's ambient lights.
@@ -74,6 +85,7 @@ IMAGE_ALPHA, IMAGE_LUMINANCE, IMAGE_LUMINANCE_ALPHA, IMAGE_RGB, IMAGE_RGBA = 96,
 LIGHT_AMBIENT = 128
 INTERPOLATE_LINEAR, INTERPOLATE_SLERP, INTERPOLATE_SPLINE, INTERPOLATE_SQUAD, INTERPOLATE_STEP = 176, 177, 178, 179, 180
 REPEAT_LOOP = 193
+PROPERTY_ALPHA = 256
 PROPERTY_MORPH_WEIGHTS, PROPERTY_ORIENTATION, PROPERTY_SCALE, PROPERTY_TRANSLATION, PROPERTY_VISIBILITY = 266, 268, 270, 275, 276
 PROPERTY_NAMES = {256: "alpha", 257: "ambient colour", 258: "colour", 259: "crop", 260: "density",
                   261: "diffuse colour", 262: "emissive colour", 263: "far distance", 264: "field of view",
@@ -1014,6 +1026,87 @@ def quantise_colors(colors):
     raise M3GError("unreachable")
 
 
+# --- Textures ---------------------------------------------------------------------------------
+
+def texture_kind(alphas, threshold, blends):
+    """What a texture becomes: "opaque", "keyed" or "alpha", by its texels' alphas (empty for an
+    image without alpha), M3G's alpha threshold (0 for none) and whether its appearance blends
+    (BLEND_ALPHA or BLEND_ALPHA_ADD). A texel under the threshold is cut out, as M3G's alpha test
+    does. A blending appearance's graded alpha makes an alpha pixmap, its 0 and 255 alone a key,
+    which draws without reading what is behind; one that doesn't blend has only the alpha test,
+    a key."""
+    cut = [0 if threshold and a < threshold else a for a in alphas]
+    if all(a == 255 for a in cut):
+        return "opaque"
+    if blends:
+        return "keyed" if all(a in (0, 255) for a in cut) else "alpha"
+    return "keyed" if threshold else "opaque"
+
+
+def expand565(q, bits):
+    """A 5- or 6-bit channel widened to 8 bits as sr_assets.h widens it: its top bits repeated."""
+    return (q << (8 - bits)) | (q >> (2 * bits - 8))
+
+
+def diffuse565(texels, w, h):
+    """Premultiplied (r, g, b, a) texels as 565 values, each channel error-diffused (Floyd-Steinberg)
+    so that an area keeps its 8-bit colour on average. A texel of alpha 0 stays black and takes no
+    error, as it is never drawn."""
+    error = [[0.0, 0.0, 0.0] for _ in range(w * h)]
+    out = [0] * (w * h)
+    for y in range(h):
+        for x in range(w):
+            i = y * w + x
+            if texels[i][3] == 0:
+                continue
+            q = []
+            for c, bits in enumerate((5, 6, 5)):
+                v = min(max(texels[i][c] + error[i][c], 0.0), 255.0)
+                top = (1 << bits) - 1
+                k = min(top, int(v * top / 255.0 + 0.5))
+                # The nearest of k and its neighbours, as they widen.
+                k = min((j for j in (k - 1, k, k + 1) if 0 <= j <= top), key=lambda j: abs(expand565(j, bits) - v))
+                q.append(k)
+                e = v - expand565(k, bits)
+                for dx, dy, share in ((1, 0, 7), (-1, 1, 3), (0, 1, 5), (1, 1, 1)):
+                    if 0 <= x + dx < w and y + dy < h:
+                        error[(y + dy) * w + x + dx][c] += e * share / 16.0
+            out[i] = (q[0] << 11) | (q[1] << 5) | q[2]
+    return out
+
+
+def alpha_pixmap_text(name, w, h, texels):
+    """An alpha pixmap's C (sr_backbuffer_type_alpha) of straight (r, g, b, a) texels: each colour
+    premultiplied by its alpha, rounded as sr_alpha_texel() rounds it, then for 565 builds
+    error-diffused, which keeps a faint texel's colour on average."""
+    premultiplied = [tuple((c * a + 127) // 255 for c in (r, g, b)) + (a,) for r, g, b, a in texels]
+    xrgb = [(a << 24) | (r << 16) | (g << 8) | b for r, g, b, a in premultiplied]
+    rgb565 = diffuse565(premultiplied, w, h)
+    plain = [(t[3] << 16) | p for t, p in zip(premultiplied, rgb565)]
+    swapped = [(t[3] << 16) | ((p & 0xff) << 8) | (p >> 8) for t, p in zip(premultiplied, rgb565)]
+    lines = [f"static const sr_alpha_texel_t {name}_texels[] PROGMEM = {{"]
+    for condition, values, digits in (("#if defined(SR_PIXEL_XRGB8888)", xrgb, 8),
+                                      ("#elif defined(SR_PIXEL_RGB565)", plain, 6),
+                                      ("#else // SR_PIXEL_RGB565_SWAPPED", swapped, 6)):
+        lines.append(condition)
+        lines += ["    " + ", ".join(f"0x{p:0{digits}x}" for p in values[y * w:(y + 1) * w]) + "," for y in range(h)]
+    lines += ["#endif", "};"]
+    lines += [
+        f"static const sr_backbuffer_t {name} PROGMEM = {{",
+        f"    .buffer = (uint8_t*){name}_texels,",
+        f"    .width = {w},",
+        f"    .height = {h},",
+        f"    .pitch = {w} * sizeof(*{name}_texels),",
+        "    .scissor_x0 = 0,",
+        "    .scissor_y0 = 0,",
+        f"    .scissor_x1 = {w - 1},",
+        f"    .scissor_y1 = {h - 1},",
+        "    .type = (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_alpha | sr_backbuffer_type_external),",
+        "};",
+    ]
+    return "\n".join(lines)
+
+
 class Converter:
     def __init__(self, path, ambient, warn):
         self.path = path
@@ -1022,7 +1115,7 @@ class Converter:
         self.objects = read_m3g(path, warn)
         LOCAL_TRANSFORMS.clear()
         self.ambient = ambient if ambient is not None else ambient_light(self.objects)
-        self.textures = {}   # (id(image), keyed threshold, tint) -> (C name, width, height)
+        self.textures = {}   # (id(image), threshold, tint, blends) -> (C name, width, height, kind)
         self.texture_text = []
         self.materials = {}  # key -> C name
         self.material_text = []
@@ -1055,21 +1148,30 @@ class Converter:
                 out.append(tuple(t))
         return out
 
-    def texture(self, image, threshold, tint):
-        """A texture's C name: the image, its alpha under threshold (0 for none) keyed, times tint."""
-        key = (id(image), threshold, tint)
+    def texture(self, image, threshold, tint, blends):
+        """A texture's C name, size and kind: the image times tint, its alpha under threshold (0 for
+        none) cut out, an opaque, keyed or alpha pixmap as texture_kind() picks."""
+        key = (id(image), threshold, tint, blends)
         if key in self.textures:
             return self.textures[key]
         name = f"{self.name}_texture{len(self.textures)}"
         w, h = image["width"], image["height"]
         texels = self.image_rgba(image)
+        if tint != (255, 255, 255):
+            texels = [((r * tint[0] + 127) // 255, (g * tint[1] + 127) // 255, (b * tint[2] + 127) // 255, a) for r, g, b, a in texels]
+        has_alpha = image["format"] in (IMAGE_ALPHA, IMAGE_LUMINANCE_ALPHA, IMAGE_RGBA)
+        kind = texture_kind([a for _, _, _, a in texels] if has_alpha else [], threshold, blends)
+        if kind == "alpha":
+            self.texture_text.append(alpha_pixmap_text(name, w, h, [(r, g, b, 0 if threshold and a < threshold else a) for r, g, b, a in texels]))
+            self.textures[key] = (name, w, h, kind)
+            return self.textures[key]
+        # Keyed below the threshold, or below 128 for a blending appearance's 0 and 255 alone.
+        threshold = (threshold or 128) if kind == "keyed" else 0
         keyed = False
         # The texels as sr_pixel() makes them in each pixel format, written out: a macro a texel
         # runs clang out of source locations in the largest files.
         xrgb, rgb565 = [], []
         for r, g, b, a in texels:
-            if tint != (255, 255, 255):
-                r, g, b = (r * tint[0] + 127) // 255, (g * tint[1] + 127) // 255, (b * tint[2] + 127) // 255
             if threshold and a < threshold:
                 keyed = True
                 r, g, b = 255, 0, 255  # SR_PIXEL_MAGENTA, the key.
@@ -1102,19 +1204,22 @@ class Converter:
             lines.append("    .key = SR_PIXEL_MAGENTA,")
         lines.append("};")
         self.texture_text.append("\n".join(lines))
-        self.textures[key] = (name, w, h)
+        self.textures[key] = (name, w, h, "keyed" if keyed else "opaque")
         return self.textures[key]
 
     # Materials.
 
-    def material(self, objects, appearance, textured, vertex_colored):
-        """A submesh's material: (C name or None to skip, mesh colour mode, its texture's size or None).
+    def material(self, objects, appearance, textured, vertex_colored, vertex_alpha=255, alpha_factor=1.0):
+        """A submesh's material: (C name or None to skip, mesh colour mode, its texture's size or None,
+        whether it blends).
 
         The mode says what colours the submesh's triangles: "vertex" for the mesh's vertex or default
-        colours, or an (r, g, b) a lit material's triangles take in their place.
+        colours, or an (r, g, b) a lit material's triangles take in their place. vertex_alpha is the
+        alpha the vertex or default colours share, or None where it varies; alpha_factor the node's
+        alpha factor, its ancestors' included, from 0 to 1.
         """
         if appearance is None:
-            return None, "vertex", None
+            return None, "vertex", None, False
         compositing = get(objects, appearance["compositing_mode"])
         polygon = get(objects, appearance["polygon_mode"])
         material = get(objects, appearance["material"])
@@ -1134,8 +1239,9 @@ class Converter:
 
         blending = compositing["blending"] if compositing else BLEND_REPLACE
         threshold = compositing["alpha_threshold"] if compositing else 0
-        if blending in (BLEND_ALPHA, BLEND_ALPHA_ADD, BLEND_MODULATE, BLEND_MODULATE_X2):
-            self.warn("alpha and other blending drawn opaque, a texture's alpha keyed")
+        blends = blending in (BLEND_ALPHA, BLEND_ALPHA_ADD)
+        if blending in (BLEND_MODULATE, BLEND_MODULATE_X2):
+            self.warn("modulate blending drawn opaque, a texture's alpha keyed")
             threshold = threshold or 128
 
         flags = []
@@ -1146,6 +1252,8 @@ class Converter:
                 flags.append("SR_3D_DEPTH_WRITE_OFF")
             if not compositing["color_write"]:
                 flags.append("SR_3D_COLOR_WRITE_OFF")
+            if blending == BLEND_ALPHA_ADD:
+                flags.append("SR_3D_BLEND_ADD")
         offset = (fixed(compositing["depth_offset_factor"]), fixed(compositing["depth_offset_units"])) if compositing else (0, 0)
 
         culling = polygon["culling"] if polygon else CULL_BACK
@@ -1193,13 +1301,24 @@ class Converter:
                 diffuse, mode = (1.0, 1.0, 1.0), tuple(material["diffuse"][:3])
             ambient = tuple(min(c, 8.0) for c in ambient)
 
+        # The fragment's alpha before texturing, constant over the submesh: a lit material's
+        # diffuse alpha, or else the vertex or default colours'. Vertex colours' alpha that varies
+        # is left out. A replacing texture with an alpha of its own replaces it.
+        constant = material["diffuse"][3] if material is not None and not material["tracking"] else vertex_alpha
+        if constant is None:
+            if blends:
+                self.warn("vertex colours' alpha dropped")
+            constant = 255
         size = None
         texture_name = "NULL"
         wrap = "0"
+        kind = "opaque"
         if texture is not None:
             image = get(objects, texture["image"])
             alpha = image["format"] in (IMAGE_ALPHA, IMAGE_LUMINANCE_ALPHA, IMAGE_RGBA)
-            name, w, h = self.texture(image, threshold if alpha else 0, tint)
+            if alpha and texture["blending"] == FUNC_REPLACE:
+                constant = 255
+            name, w, h, kind = self.texture(image, threshold if alpha else 0, tint, blends)
             texture_name, size = "&" + name, (w, h)
             repeat = []
             if texture["wrap_s"] == WRAP_REPEAT:
@@ -1208,11 +1327,13 @@ class Converter:
                 repeat.append("SR_3D_TEXTURE_REPEAT_V")
             wrap = " | ".join(repeat) or "0"
 
+        transparency = fixed(1.0 - constant / 255.0 * alpha_factor) if blends else 0
         fields = (
             "    .ambient = { " + ", ".join(fixed_text(fixed(c)) for c in ambient) + " },",
             "    .diffuse = { " + ", ".join(fixed_text(fixed(c)) for c in diffuse) + " },",
             "    .specular = { " + ", ".join(fixed_text(fixed(c)) for c in specular) + " },",
             f"    .shininess = {fixed_text(fixed(min(max(shininess, 0.0), 128.0)))},",
+        ) + ((f"    .transparency = {fixed_text(transparency)},",) if transparency else ()) + (
             f"    .diffuse_map = {texture_name},",
             f"    .compositing = {' | '.join(flags) or '0'},",
             f"    .texture_blend = {blend},",
@@ -1227,7 +1348,8 @@ class Converter:
             name = f"{self.name}_material{len(self.materials)}"
             self.materials[fields] = name
             self.material_text.append(f"static const sr_3d_material_t {name} = {{\n" + "\n".join(fields) + "\n};")
-        return self.materials[fields], mode, size
+        blended = transparency > 0 or blending == BLEND_ALPHA_ADD or kind == "alpha"
+        return self.materials[fields], mode, size, blended
 
     # Vertex data.
 
@@ -1483,7 +1605,20 @@ class Converter:
 
             functions = [rigid]
 
-        # Each submesh: its material and the strips it keeps, remapped onto the vertices used.
+        # The alpha factor the mesh's node and its ancestors multiply, as stored.
+        alpha_factor = 1.0
+        for o, _ in chain:
+            alpha_factor *= o.get("alpha_factor", 255) / 255.0
+        if any(t["property"] == PROPERTY_ALPHA for t in chain_tracks(chain)):
+            self.warn("animation of nodes' alpha factors dropped: their values as stored")
+        if colors is not None:
+            alphas = {c[3] for c in colors}
+            vertex_alpha = alphas.pop() if len(alphas) == 1 else None
+        else:
+            vertex_alpha = default_color[3]
+
+        # Each submesh: its material and the strips it keeps, remapped onto the vertices used,
+        # opaque before blended within each layer, layers in order, as M3G draws them.
         # A vertex is (source index, texture transform), so that submeshes whose textures have
         # different transforms don't share its coordinates.
         vertex_of = {}
@@ -1495,7 +1630,8 @@ class Converter:
             if strips is None or appearance is None:
                 continue
             mode_hint = "vertex" if colors is not None else default_color[:3]
-            material, mode, size = self.material(objects, appearance, texcoords is not None, mode_hint)
+            material, mode, size, blended = self.material(objects, appearance, texcoords is not None, mode_hint, vertex_alpha, alpha_factor)
+            layer = appearance["layer"] - 256 if appearance["layer"] >= 128 else appearance["layer"]
             texture = None
             if size is not None:
                 texture = get(objects, appearance["textures"][0])
@@ -1519,7 +1655,8 @@ class Converter:
                         vertices.append((i, transform))
                     mapped.append(vertex_of[key])
                 out_strips.append(mapped)
-            submeshes.append((material, mode, size, out_strips))
+            submeshes.append(((layer, blended), (material, mode, size, out_strips)))
+        submeshes = [submesh for _, submesh in sorted(submeshes, key=lambda s: s[0])]
         if not submeshes or len(vertices) == 0:
             return False
         if len(vertices) > 65535:
@@ -1802,6 +1939,8 @@ class Converter:
             elif o["kind"] == LIGHT and o["mode"] != LIGHT_AMBIENT:
                 self.warn("lights other than ambient dropped")
             for track in node_tracks(o, self.objects):
+                if track["property"] == PROPERTY_ALPHA and o["kind"] in nodes:
+                    continue  # Reported by the meshes it fades.
                 if track["property"] in PROPERTY_NAMES:
                     self.warn(f"animation of {PROPERTY_NAMES[track['property']]} dropped")
                 elif o["kind"] not in nodes:

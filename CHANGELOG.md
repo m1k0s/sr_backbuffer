@@ -15,8 +15,18 @@ to the pixels drawn is listed under Changed.
   and the alpha in 8 bits, in 32 bits each. `sr_draw_image()` and `sr_draw_sprite()` blend them
   over the backbuffer, unscaled, scaled to the nearest texel and mirrored, as colour +
   (1 - alpha) * pixel, saturated. On 565 the weight takes 5 bits, dithered under `SR_DITHER`.
-  A texel of alpha 0 isn't drawn. Bilinear scaling and asset packs don't take them yet
-  (asserted).
+  A texel of alpha 0 isn't drawn. Bilinear scaling doesn't take them yet (asserted).
+- Alpha pixmaps in asset packs: `sr_assets_load` gives a texture of the pack's alpha texels,
+  read in place in `SR_PIXEL_RGB565_SWAPPED` builds and converted as it loads in others, and
+  `sr_assets_write` writes them, their colour as 565 and their alpha in 8 bits. A font's image
+  can't be one. `tools/assets/m3g_to_header.py` draws M3G's blending rather than drawing it
+  opaque: a texture with graded alpha whose appearance blends becomes an alpha pixmap, its colour
+  premultiplied and, for 565, error-diffused; one with only 0 and 255 a key, which reads nothing
+  behind it. A Material's diffuse alpha (or the vertex colours' alpha they all share), times the
+  node's alpha factor as stored, becomes the material's transparency, and BLEND_ALPHA_ADD
+  `SR_3D_BLEND_ADD`. A mesh's opaque submeshes come before its blended ones in each layer.
+  Animated alpha factors and modulate blending are reported, as dropped. `check_m3g.py` checks
+  these choices on synthetic textures.
 - Blended sprites in sr_3d. A sprite drawn from an alpha pixmap blends, its texels of alpha 0
   cut out of colour, depth and picking as a key is. `SR_3D_BLEND_ADD` in
   `sr_3d_sprite_t::compositing` adds a sprite's colour, for glows and sparks.
@@ -407,7 +417,9 @@ to the pixels drawn is listed under Changed.
 - `sr_3d_material_t::alpha`, which was reserved and unused, is now `transparency`, the other way
   round: 0, the default, is opaque, so a material that set `.alpha = SR_FIXED_1` drops the line.
   Asset packs are format 3 (`SR_ASSETS_FORMAT_VERSION`), with the material's transparency where
-  the alpha was: rebuild packs of format 2. The exporters write 0, opaque.
+  the alpha was: rebuild packs of format 2. The exporters write 0, opaque. Asset packs are then
+  format 4, which adds alpha pixmaps: rebuild packs of format 3, or set the 16-bit version at
+  byte 4 to 4, as nothing else changed.
 
 - `sr_fill_polygon` takes 32 bytes of stack rather than 2 KB when it only records the call, as on
   a banded display, and `sr_fill_arc` and `sr_draw_arc_closed` 64 rather than 320 when they

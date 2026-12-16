@@ -11,8 +11,9 @@ Arrays are read in place; the structs pointing to them are built at load, delibe
 - A pack is untrusted input: whatever the draw calls follow (array extents, strip and colour
   indices, bones, references between records) is checked at load, which returns NULL rather
   than asserting. A new field the draw calls read gets a check.
-- Pixmaps are `SR_PIXEL_RGB565_SWAPPED` in the pack, read in place in builds of it; others
-  convert at load (`sr_assets_pixel`), and the writer converts back (`sr_assets_writer_565`).
+- Pixmaps are `SR_PIXEL_RGB565_SWAPPED` in the pack, alpha pixmaps' colours too, read in place
+  in builds of it; others convert at load (`sr_assets_pixel`), and the writer converts back
+  (`sr_assets_writer_565`).
   The two must round-trip exactly for 565-exact colours: `check.c`'s `3d_assets_pack` must
   match `3d_assets` in `pixel888` too.
 - `MeshExporter.cs` writes the same format: change it with the structs.
@@ -26,3 +27,4 @@ Arrays are read in place; the structs pointing to them are built at load, delibe
 - `tools/assets/m3g_to_header.py` turns M3G files into headers of several meshes
   (`<NAME>_MESHES`) that share their textures and materials, which make_pack.py packs: the
   writer shares a texture or material only between meshes pointing at the same struct.
+  `check_m3g.py` checks its blending choices (opaque, keyed or alpha; transparency, add).

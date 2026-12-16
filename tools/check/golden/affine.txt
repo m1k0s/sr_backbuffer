@@ -51,8 +51,8 @@ frame 3d_blending_bands1 9ef42e6c6696667f
 frame 3d_blending_bands3 9ef42e6c6696667f
 frame 3d_blending_bands8 9ef42e6c6696667f
 frame 3d_sprites_picking fcf9a68e8b3d77a6
-frame 3d_assets e2c7046d187f0c14
-frame 3d_assets_pack e2c7046d187f0c14
+frame 3d_assets 1a2de073ca65e990
+frame 3d_assets_pack 1a2de073ca65e990
 frame text_pack 49f3b273735b92e9
 scissors shapes f8a769a80517b3fe
 scissors bitmap ee849e1f10a143a4
@@ -150,8 +150,8 @@ banded32 3d_scene_staged 708825588d49989c
 banded32 3d_sprites 4af061c46b8e4284
 banded32 3d_blending b8fa8406cb0efe18
 banded32 3d_sprites_picking 6592f186a924505f
-banded32 3d_assets a9f4d04749356788
-banded32 3d_assets_pack a9f4d04749356788
+banded32 3d_assets 42b75dfd8ec35858
+banded32 3d_assets_pack 42b75dfd8ec35858
 banded32 text_pack 4c507bb1d883f9fb
 banded7 shapes 2ef97a98bd36ac1f
 banded7 bitmap 731bff32b562984c
@@ -193,8 +193,8 @@ banded7 3d_scene_staged 8cb3bc8b2ec38474
 banded7 3d_sprites 3cdbdb14d1d6263e
 banded7 3d_blending c64bfeee9ed5d31b
 banded7 3d_sprites_picking a7afafc5c6a4f40f
-banded7 3d_assets e9f69f271559e944
-banded7 3d_assets_pack e9f69f271559e944
+banded7 3d_assets 5df3652678c94ff7
+banded7 3d_assets_pack 5df3652678c94ff7
 banded7 text_pack d9813dd13c9d855b
 resized shapes 655d02ddec7d9f24
 resized bitmap 6dfc94e36d3fb33d
@@ -249,8 +249,8 @@ resized 3d_blending_bands1 b1845cee41204418
 resized 3d_blending_bands3 b1845cee41204418
 resized 3d_blending_bands8 b1845cee41204418
 resized 3d_sprites_picking 3bfb44115a94e1ad
-resized 3d_assets 226337f09d769367
-resized 3d_assets_pack 226337f09d769367
+resized 3d_assets a22946421e5c938b
+resized 3d_assets_pack a22946421e5c938b
 resized text_pack e7583cd05e78ee3d
 resized_banded32 shapes f0718366718562c6
 resized_banded32 bitmap 6435b947ae8d257d
@@ -292,7 +292,7 @@ resized_banded32 3d_scene_staged 37ee08f224edd7ac
 resized_banded32 3d_sprites efdeecf415a71abf
 resized_banded32 3d_blending d90bfd95c35cf97f
 resized_banded32 3d_sprites_picking 8ca2f117501cf68c
-resized_banded32 3d_assets d0f3370a4a7d37b1
-resized_banded32 3d_assets_pack d0f3370a4a7d37b1
+resized_banded32 3d_assets 34792062f890ba69
+resized_banded32 3d_assets_pack 34792062f890ba69
 resized_banded32 text_pack aa8473e1f08e81c2
 nuklear demo a9d68b4eecf98d96

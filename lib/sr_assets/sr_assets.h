@@ -32,7 +32,8 @@ extern "C" {
  *    format is internal: this file's implementation describes it.
  *
  *  Pixmaps are stored as SR_PIXEL_RGB565_SWAPPED, every board's panel format, and read in
- *  place in builds of that format. Other builds convert them once, as the pack loads.
+ *  place in builds of that format, alpha pixmaps (sr_backbuffer_type_alpha) included. Other
+ *  builds convert them once, as the pack loads.
  *
  *  It needs sr_backbuffer.h and sr_3d.h. Define SR_ASSETS_IMPLEMENTATION before including it in
  *  exactly one file. A pack's life:
@@ -137,8 +138,8 @@ typedef struct
  *  mesh's submeshes, their materials and the materials' textures, a mesh's skin and clips, a
  *  sprite's sheet and its image, a font's glyphs and its image. What no entry names is unnamed in the pack, reached only
  *  through what points to it. A clip entry names one of a written mesh's clips, or is a clip of
- *  its own. Pixmaps are converted to SR_PIXEL_RGB565_SWAPPED: in an SR_PIXEL_XRGB8888 build,
- *  each channel loses its low bits.
+ *  its own. Pixmaps are converted to SR_PIXEL_RGB565_SWAPPED, an alpha pixmap's colours too and its
+ *  alpha kept: in an SR_PIXEL_XRGB8888 build, each colour channel loses its low bits.
  *  @param entries      the assets, each of its type and name once.
  *  @param count        how many there are.
  *  @param allocator    the allocator the pack comes from, and the memory used while writing.
@@ -165,7 +166,7 @@ bool sr_assets_write(const sr_assets_entry_t* entries, uint32_t count, sr_alloca
 
 // The pack format's version this build reads and sr_assets_write() writes. A change that older
 // loaders can't read raises it; a new type, or fields at a record's end, doesn't.
-#define SR_ASSETS_FORMAT_VERSION 3
+#define SR_ASSETS_FORMAT_VERSION 4
 
 // sr_assets_file_header_t::magic: "SRPK".
 #define SR_ASSETS_MAGIC "SRPK"
@@ -180,6 +181,10 @@ bool sr_assets_write(const sr_assets_entry_t* entries, uint32_t count, sr_alloca
 #define SR_ASSETS_TEXTURE_BITMAP 1
 // sr_assets_file_texture_t::kind: a bitmap in Adafruit GFX's layout (sr_backbuffer_type_bitmap_msb).
 #define SR_ASSETS_TEXTURE_BITMAP_MSB 2
+// sr_assets_file_texture_t::kind: an alpha pixmap (sr_backbuffer_type_alpha), each texel four
+// bytes: its premultiplied colour as SR_PIXEL_RGB565_SWAPPED's two, then its alpha, then 0. Read
+// as a little-endian uint32_t, that is SR_PIXEL_RGB565_SWAPPED's sr_alpha_texel_t.
+#define SR_ASSETS_TEXTURE_ALPHA 3
 
 // sr_assets_file_texture_t::flags: a keyed pixmap (sr_backbuffer_type_keyed). Without it, a pixmap
 // is opaque.
@@ -227,9 +232,9 @@ typedef struct
 {
     uint16_t width;             // Its width in pixels, at least 1.
     uint16_t height;            // Its height in pixels, at least 1.
-    uint16_t pitch;             // How far apart rows are: in bytes, at least width * 2 for a pixmap and (width + 7) / 8 for a bitmap; in bits for SR_ASSETS_TEXTURE_BITMAP_MSB, at least width.
-    uint8_t kind;               // SR_ASSETS_TEXTURE_PIXMAP, SR_ASSETS_TEXTURE_BITMAP or SR_ASSETS_TEXTURE_BITMAP_MSB.
-    uint8_t flags;              // SR_ASSETS_TEXTURE_KEYED, or 0.
+    uint16_t pitch;             // How far apart rows are: in bytes, at least width * 2 for a pixmap, width * 4 for an alpha pixmap and (width + 7) / 8 for a bitmap; in bits for SR_ASSETS_TEXTURE_BITMAP_MSB, at least width.
+    uint8_t kind;               // SR_ASSETS_TEXTURE_PIXMAP, SR_ASSETS_TEXTURE_ALPHA, SR_ASSETS_TEXTURE_BITMAP or SR_ASSETS_TEXTURE_BITMAP_MSB.
+    uint8_t flags;              // SR_ASSETS_TEXTURE_KEYED for a keyed SR_ASSETS_TEXTURE_PIXMAP, or 0.
     uint16_t key;               // A keyed pixmap's chroma key, as a 565 value: red in the top 5 bits.
     uint16_t reserved1;         // 0.
     uint32_t pixels_offset;     // Where its pixels are: pitch * height bytes, or (pitch * height + 7) / 8 for SR_ASSETS_TEXTURE_BITMAP_MSB.
@@ -461,7 +466,20 @@ static bool sr_assets_indices_u16(const uint16_t* indices, uint32_t count, uint3
     return true;
 }
 
-static bool sr_assets_load_texture(const sr_assets_pack_t* pack, const sr_assets_file_texture_t* record, sr_backbuffer_t* texture, sr_pixel_t** converted)
+// The bytes a texture of a record converts into in builds other than SR_PIXEL_RGB565_SWAPPED's: a
+// multiple of 4, so that every alpha pixmap's texels stay aligned.
+static size_t sr_assets_converted_size(const sr_assets_file_texture_t* record)
+{
+    const size_t texels = (size_t)record->width * record->height;
+    switch (record->kind)
+    {
+    case SR_ASSETS_TEXTURE_PIXMAP: return (texels * sizeof(sr_pixel_t) + 3u) & ~(size_t)3u;
+    case SR_ASSETS_TEXTURE_ALPHA: return texels * sizeof(sr_alpha_texel_t);
+    default: return 0;
+    }
+}
+
+static bool sr_assets_load_texture(const sr_assets_pack_t* pack, const sr_assets_file_texture_t* record, sr_backbuffer_t* texture, uint8_t** converted)
 {
     const uint32_t width = record->width;
     const uint32_t height = record->height;
@@ -475,6 +493,14 @@ static bool sr_assets_load_texture(const sr_assets_pack_t* pack, const sr_assets
         if (pitch < width * 2u || !sr_assets_array(pack, record->pixels_offset, (uint64_t)pitch * height, 1, 2, false, &pixels)) { return false; }
         type = (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_external);
         if ((record->flags & SR_ASSETS_TEXTURE_KEYED) != 0) { type = (sr_backbuffer_type_t)(type | sr_backbuffer_type_keyed); }
+        break;
+    case SR_ASSETS_TEXTURE_ALPHA:
+        if (pitch < width * 4u || (pitch & 3u) != 0 || record->flags != 0 ||
+            !sr_assets_array(pack, record->pixels_offset, (uint64_t)pitch * height, 1, 4, false, &pixels))
+        {
+            return false;
+        }
+        type = (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_alpha | sr_backbuffer_type_external);
         break;
     case SR_ASSETS_TEXTURE_BITMAP:
         if (pitch < (width + 7u) / 8u || !sr_assets_array(pack, record->pixels_offset, (uint64_t)pitch * height, 1, 1, false, &pixels)) { return false; }
@@ -499,7 +525,7 @@ static bool sr_assets_load_texture(const sr_assets_pack_t* pack, const sr_assets
     // Other builds read their own pixels, converted into the block.
     if (record->kind == SR_ASSETS_TEXTURE_PIXMAP)
     {
-        sr_pixel_t* out = *converted;
+        sr_pixel_t* out = (sr_pixel_t*)*converted;
         for (uint32_t y = 0; y < height; ++y)
         {
             const uint8_t* row = (const uint8_t*)pixels + (size_t)y * pitch;
@@ -510,8 +536,25 @@ static bool sr_assets_load_texture(const sr_assets_pack_t* pack, const sr_assets
         }
         texture->buffer = (uint8_t*)out;
         texture->pitch = (uint16_t)(width * sizeof(sr_pixel_t));
-        *converted = out + (size_t)width * height;
     }
+    else if (record->kind == SR_ASSETS_TEXTURE_ALPHA)
+    {
+        // The colour converted as a pixmap's is, the alpha moved to where this build keeps it.
+        sr_alpha_texel_t* out = (sr_alpha_texel_t*)(void*)*converted;
+        for (uint32_t y = 0; y < height; ++y)
+        {
+            const uint8_t* row = (const uint8_t*)pixels + (size_t)y * pitch;
+            for (uint32_t x = 0; x < width; ++x)
+            {
+                const uint8_t* texel = row + x * 4u;
+                out[y * width + x] = (sr_alpha_texel_t)sr_assets_pixel(((uint32_t)texel[0] << 8) | texel[1]) |
+                    (sr_alpha_texel_t)texel[2] << SR_ALPHA_TEXEL_SHIFT;
+            }
+        }
+        texture->buffer = (uint8_t*)out;
+        texture->pitch = (uint16_t)(width * sizeof(sr_alpha_texel_t));
+    }
+    *converted += sr_assets_converted_size(record);
 #else
     SR_UNUSED(converted);
 #endif
@@ -556,7 +599,7 @@ static bool sr_assets_load_font(const sr_assets_pack_t* pack, const sr_assets_t*
     {
         if (record->texture >= textures->count) { return false; }
         image = (const sr_backbuffer_t*)textures->objects + record->texture;
-        const bool pixmap = (image->type & sr_backbuffer_type_pixmap) != 0;
+        const bool pixmap = (image->type & sr_backbuffer_type_pixmap) != 0 && (image->type & sr_backbuffer_type_alpha) == 0;
         const bool bitmap_lsb = (image->type & sr_backbuffer_type_bitmap) != 0 && (image->type & sr_backbuffer_type_bitmap_msb) == 0;
         if (record->format == sr_font_pixmap ? !pixmap : !bitmap_lsb) { return false; }
         break;
@@ -715,7 +758,7 @@ static bool sr_assets_load_mesh(const sr_assets_pack_t* pack, const sr_assets_t*
 
 // Makes every section's structs in the block, in an order in which what they refer to is
 // made first.
-static bool sr_assets_make(const sr_assets_pack_t* pack, sr_assets_t* assets, sr_pixel_t* converted, sr_3d_submesh_t* submeshes, sr_3d_skin_t* skins)
+static bool sr_assets_make(const sr_assets_pack_t* pack, sr_assets_t* assets, uint8_t* converted, sr_3d_submesh_t* submeshes, sr_3d_skin_t* skins)
 {
     sr_assets_section_t* sections = assets->sections;
 
@@ -866,7 +909,7 @@ sr_assets_t* sr_assets_load(const void* data, uint32_t size, sr_allocator_t allo
     for (uint32_t i = 0; i < textures->count; ++i)
     {
         const sr_assets_file_texture_t* record = (const sr_assets_file_texture_t*)sr_assets_record(textures, i);
-        if (record->kind == SR_ASSETS_TEXTURE_PIXMAP) { bytes += (size_t)record->width * record->height * sizeof(sr_pixel_t); }
+        bytes += sr_assets_converted_size(record);
     }
 #endif
 
@@ -877,7 +920,7 @@ sr_assets_t* sr_assets_load(const void* data, uint32_t size, sr_allocator_t allo
     *assets = found;
     assets->allocator = allocator;
     for (uint32_t type = 0; type < SR_ASSETS_TYPES; ++type) { assets->sections[type].objects = block + offsets[type]; }
-    if (!sr_assets_make(&pack, assets, (sr_pixel_t*)(block + pixels_offset), (sr_3d_submesh_t*)(block + submeshes_offset), (sr_3d_skin_t*)(block + skins_offset)))
+    if (!sr_assets_make(&pack, assets, block + pixels_offset, (sr_3d_submesh_t*)(block + submeshes_offset), (sr_3d_skin_t*)(block + skins_offset)))
     {
         allocator.free(allocator.data, block);
         return NULL;
@@ -1038,7 +1081,28 @@ static void sr_assets_writer_texture(sr_assets_writer_t* writer, const sr_backbu
         record->pixels_offset = sr_assets_writer_array(writer, image->buffer, bytes);
         return;
     }
-    assert((image->type & sr_backbuffer_type_pixmap) != 0 && (image->type & sr_backbuffer_type_alpha) == 0);
+    assert((image->type & sr_backbuffer_type_pixmap) != 0);
+    if ((image->type & sr_backbuffer_type_alpha) != 0)
+    {
+        record->kind = SR_ASSETS_TEXTURE_ALPHA;
+        record->pitch = (uint16_t)(width * 4u);
+        const uint32_t offset = sr_assets_writer_reserve(writer, (size_t)width * 4u * height);
+        if (offset == 0) { return; }
+        for (uint32_t y = 0; y < height; ++y)
+        {
+            const sr_alpha_texel_t* row = (const sr_alpha_texel_t*)(const void*)(image->buffer + (size_t)y * image->pitch);
+            uint8_t* out = writer->data + offset + (size_t)y * width * 4u;
+            for (uint32_t x = 0; x < width; ++x)
+            {
+                const uint16_t value = sr_assets_writer_565((sr_pixel_t)(row[x] & ((1u << SR_ALPHA_TEXEL_SHIFT) - 1u)));
+                out[x * 4u] = (uint8_t)(value >> 8);
+                out[x * 4u + 1u] = (uint8_t)value;
+                out[x * 4u + 2u] = (uint8_t)SR_ALPHA_TEXEL_ALPHA(row[x]);
+            }
+        }
+        record->pixels_offset = offset;
+        return;
+    }
     record->kind = SR_ASSETS_TEXTURE_PIXMAP;
     record->pitch = (uint16_t)(width * 2u);
     record->flags = (image->type & sr_backbuffer_type_keyed) != 0 ? (uint8_t)SR_ASSETS_TEXTURE_KEYED : 0u;
