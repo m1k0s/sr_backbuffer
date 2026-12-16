@@ -359,6 +359,20 @@ extern "C" {
 #endif
 
 /**
+ *  @def SR_EVEN_ODDS
+ *  A condition the compiler lays out code as if it were true half the time: GCC's and clang's
+ *  __builtin_expect_with_probability with probability 0.5. Elsewhere the condition as it is.
+ *  Define it to spell it for another compiler.
+ */
+#ifndef SR_EVEN_ODDS
+#if defined(__GNUC__) || defined(__clang__)
+#define SR_EVEN_ODDS(condition) __builtin_expect_with_probability(!!(condition), 1, 0.5)
+#else
+#define SR_EVEN_ODDS(condition) (condition)
+#endif
+#endif
+
+/**
  *  @def SR_MAY_ALIAS
  *  Lets a type's stores reach memory of any other type, as a char's do: may_alias. MSVC, which
  *  doesn't assume that types don't alias, needs nothing. Define it to spell it for another
@@ -9415,23 +9429,31 @@ static SR_ALWAYS_INLINE sr_pixel_t* sr_bilinear_run_565_body(sr_bilinear_scanlin
         {
             const sr_alpha_texel_t top = t0[column];
             const sr_alpha_texel_t bottom = t1[column];
-            if (((top & bottom) >> SR_ALPHA_TEXEL_SHIFT) != 0xffu)
+            // Even odds, rather than GCC's own estimate, make GCC lay the exit block between
+            // this test and the right column's, where both reach it with a branch. Its own
+            // estimate lays it past the pixel loop, out of a branch's reach on the ESP32, and
+            // each pair's tests take a jump around a jump.
+            if (SR_EVEN_ODDS(((top & bottom) >> SR_ALPHA_TEXEL_SHIFT) != 0xffu))
             {
                 // A pair of alpha 0 alone draws nothing, and so do the pairs after it while U
                 // moves on a column and the new right column has alpha 0, the left being the
                 // last pair's right. Its right column is not kept: a pair is only drawn from an
                 // opaque left column.
                 if (((top | bottom | t0[column + 1] | t1[column + 1]) >> SR_ALPHA_TEXEL_SHIFT) != 0) { break; }
+                // One loop testing U's column first, so that a pixel takes one branch whether
+                // U moves on a column or not.
                 right_column = INT32_MIN;
                 int32_t empty_column = column;
                 for (;;)
                 {
-                    do
-                    {
-                        ++dst;
-                        u += u_step;
-                    } while (dst != dst_end && SR_FIXED_TO_INT32(u) == empty_column);
+                    ++dst;
+                    u += u_step;
                     const int32_t next = SR_FIXED_TO_INT32(u);
+                    if (next == empty_column)
+                    {
+                        if (dst == dst_end) { break; }
+                        continue;
+                    }
                     if (dst == dst_end || next != empty_column + 1 || (uint32_t)next >= pair_count) { break; }
                     if (((t0[next + 1] | t1[next + 1]) >> SR_ALPHA_TEXEL_SHIFT) != 0) { break; }
                     empty_column = next;
@@ -9482,13 +9504,29 @@ static SR_ALWAYS_INLINE sr_pixel_t* sr_bilinear_run_565_body(sr_bilinear_scanlin
         const uint32_t across = right_top - top_left;
         const uint32_t twist = right_down - down_left;
         const uint32_t base = top_left * SR_COVERAGE_FULL + down_left * fy;
-        do
+        if (alpha)
         {
-            const uint32_t fx = ((uint32_t)u >> (SR_FIXED_SHIFT - SR_BILINEAR_BITS)) & ((1u << SR_BILINEAR_BITS) - 1u);
-            *dst = SR_BILINEAR_PIXEL_565(base, across, twist, fx, fy, dither[((uintptr_t)dst / sizeof(sr_pixel_t)) & 3u]);
-            ++dst;
-            u += u_step;
-        } while (dst != dst_end && SR_FIXED_TO_INT32(u) == column);
+            // The same loop with U's column tested first: the row's end, tested last, is the
+            // branch back, the one taken each pixel, with the exit past it. The other runs keep
+            // their order, which their code was timed in.
+            do
+            {
+                const uint32_t fx = ((uint32_t)u >> (SR_FIXED_SHIFT - SR_BILINEAR_BITS)) & ((1u << SR_BILINEAR_BITS) - 1u);
+                *dst = SR_BILINEAR_PIXEL_565(base, across, twist, fx, fy, dither[((uintptr_t)dst / sizeof(sr_pixel_t)) & 3u]);
+                ++dst;
+                u += u_step;
+            } while (SR_FIXED_TO_INT32(u) == column && dst != dst_end);
+        }
+        else
+        {
+            do
+            {
+                const uint32_t fx = ((uint32_t)u >> (SR_FIXED_SHIFT - SR_BILINEAR_BITS)) & ((1u << SR_BILINEAR_BITS) - 1u);
+                *dst = SR_BILINEAR_PIXEL_565(base, across, twist, fx, fy, dither[((uintptr_t)dst / sizeof(sr_pixel_t)) & 3u]);
+                ++dst;
+                u += u_step;
+            } while (dst != dst_end && SR_FIXED_TO_INT32(u) == column);
+        }
     }
     s->u = u + SR_INT32_TO_FIXED(column_first);
     return dst;
