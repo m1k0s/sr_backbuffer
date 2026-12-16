@@ -431,6 +431,12 @@ to the pixels drawn is listed under Changed.
   one at a time: `platforms\windows\build.bat` takes the same arguments, `CC`, `CFLAGS` and
   `BUILD_DIR` as before, and `-j N` or `SR_JOBS` (by default the cores less two, all of them on
   a CI runner). With clang-cl it takes the Mac's warnings as well as `/W4`.
+- The desktops' `build.sh` and `run.sh` (`.bat`) print their usage for `-h`, `--help` or `-?`
+  (`/?` on Windows), which went to the compiler, and take the configuration and the app in
+  either order. An app that isn't one is an error that lists the apps. `run.sh` is
+  `build.sh --run`, which starts the app it built: `run.sh hello_2d_world` and
+  `run.sh -DTEST_NUKLEAR=1` now open the app built, where they looked in the wrong folder. A
+  compiler error that every compile repeats, as a bad flag gives, is printed once.
 - `sr_3d_material_t::alpha`, which was reserved and unused, is now `transparency`, the other way
   round: 0, the default, is opaque, so a material that set `.alpha = SR_FIXED_1` drops the line.
   Asset packs are format 3 (`SR_ASSETS_FORMAT_VERSION`), with the material's transparency where
