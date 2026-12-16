@@ -10,6 +10,9 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- A desktop snapshot or recording takes `--snap-size WxH`, which keeps the backbuffer at that
+  size for the whole run, whatever the window and the display it is on, so that an app that
+  follows the window makes the same frames on every display.
 - Alpha pixmaps, `sr_backbuffer_type_alpha`: images drawn from whose texels
   (`sr_alpha_texel_t`, made with `sr_alpha_texel()`) hold a colour premultiplied by its alpha
   and the alpha in 8 bits, in 32 bits each. `sr_draw_image()` and `sr_draw_sprite()` blend them

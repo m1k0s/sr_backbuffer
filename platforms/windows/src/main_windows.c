@@ -1010,6 +1010,7 @@ int main(int argc, char* argv[])
     desktop_config_init(&config, w.name, WINDOWS_DEFAULT_WIDTH, WINDOWS_DEFAULT_HEIGHT, WINDOWS_DEFAULT_PIXEL_SIZE != 0 ? WINDOWS_DEFAULT_PIXEL_SIZE : desktop_scale);
     app_configure(&config);
     if (config.pixel_size < 1) { config.pixel_size = 1; }
+    desktop_snapshot_size(&config, argc, (const char* const*)argv);
     w.vsync = config.vsync;
     w.follow = config.resize == APP_RESIZE_FOLLOW;
     w.pixel_size = config.pixel_size;

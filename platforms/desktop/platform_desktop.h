@@ -158,6 +158,7 @@ uint32_t desktop_click(desktop_clicks_t* clicks, uint32_t button, uint32_t time,
 //     --snap-frame N      the frame: the Nth the display sends, from 1 (1 by default)
 //     --record FILE       write every frame to FILE as raw 24-bit RGB, top row first, then quit
 //     --record-seconds N  how long a recording is, at 60 frames a second (10 by default)
+//     --snap-size WxH     the backbuffer's size, from 16 to 8191 each way (desktop_snapshot_size)
 //
 // A snapshot or a recording fixes the app's clock (desktop_clock_fix) at 0 and moves it on a 60th
 // of a second with each frame sent, so that a video plays at the app's speed however long the
@@ -169,8 +170,17 @@ uint32_t desktop_click(desktop_clicks_t* clicks, uint32_t button, uint32_t time,
 // nothing; with one, it takes over the display's send, passing every frame on. Other arguments
 // are left for the platform. A path is relative to the working directory, which for a Mac app
 // started with open is /. What went wrong (no file name, a file it can't write, both options, a
-// build without REPORT_SNAPSHOT) goes to platform_log, and the app quits all the same.
+// size it can't make, a build without REPORT_SNAPSHOT) goes to platform_log, and the app quits
+// all the same.
 void desktop_snapshot(sr_display_t* display, int argc, const char* const argv[]);
+
+// With --snap-size WxH, makes the backbuffer W by H as the app starts and keeps it so, whatever
+// the window and the display it is on: the config's size, and APP_RESIZE_FIXED. Pass it whenever
+// snapshots or recordings are compared, as an app that follows the window otherwise takes a size
+// that depends on the display's scale. An orientation that wants the other shape makes it H by W,
+// as does a rotation the app asks for. Call after app_configure, before the config is read.
+// Without the option, or with a value desktop_snapshot refuses, it changes nothing.
+void desktop_snapshot_size(app_config_t* config, int argc, const char* const argv[]);
 
 // Reports to platform_log every 2 seconds, as on the ESP32 (main_esp32.cpp), each built in with
 // -D<name>=1, for a script or an agent to grep:

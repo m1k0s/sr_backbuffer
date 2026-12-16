@@ -111,6 +111,11 @@ void desktop_window_size(uint32_t width, uint32_t height, uint32_t pixel_size, u
     }
 }
 
+// The largest backbuffer a desktop makes, each way: a pitch of 32-bit pixels that fits an
+// int16_t, as sr_display_resize asks; and the smallest.
+#define DESKTOP_SIZE_MAX ((uint32_t)((1u << 15) / sizeof(uint32_t) - 1))
+#define DESKTOP_SIZE_MIN 16u
+
 void desktop_layout(desktop_layout_t* layout, uint32_t window_width, uint32_t window_height, uint32_t width, uint32_t height, uint32_t pixel_size, bool follow, uint32_t scale_limit)
 {
     if (window_width == 0 || window_height == 0)
@@ -119,11 +124,10 @@ void desktop_layout(desktop_layout_t* layout, uint32_t window_width, uint32_t wi
     }
     if (follow)
     {
-        const uint32_t max = (1u << 15) / sizeof(uint32_t) - 1;
         const uint32_t w = window_width / pixel_size;
         const uint32_t h = window_height / pixel_size;
-        layout->target_width = w < 16 ? 16 : w > max ? max : w;
-        layout->target_height = h < 16 ? 16 : h > max ? max : h;
+        layout->target_width = w < DESKTOP_SIZE_MIN ? DESKTOP_SIZE_MIN : w > DESKTOP_SIZE_MAX ? DESKTOP_SIZE_MAX : w;
+        layout->target_height = h < DESKTOP_SIZE_MIN ? DESKTOP_SIZE_MIN : h > DESKTOP_SIZE_MAX ? DESKTOP_SIZE_MAX : h;
         layout->scale = pixel_size;
     }
     else
@@ -521,6 +525,70 @@ static uint32_t option_count(const char* text, uint32_t fallback)
     return n >= 1 ? n : fallback;
 }
 
+// A size along one axis from the command line, from text on: digits only, from DESKTOP_SIZE_MIN
+// to DESKTOP_SIZE_MAX, followed by end; 0 if not. text is left past end.
+static uint32_t option_length(const char** text, char end)
+{
+    uint32_t n = 0;
+    const char* c = *text;
+    for (; *c >= '0' && *c <= '9' && n <= DESKTOP_SIZE_MAX; ++c)
+    {
+        n = n * 10 + (uint32_t)(*c - '0');
+    }
+    if (c == *text || *c != end || n < DESKTOP_SIZE_MIN || n > DESKTOP_SIZE_MAX)
+    {
+        return 0;
+    }
+    *text = c + 1;
+    return n;
+}
+
+// The last --snap-size's value, WxH, in width and height: false if the option isn't given. Both
+// are 0 if the value isn't a size from DESKTOP_SIZE_MIN to DESKTOP_SIZE_MAX each way.
+static bool option_size(int argc, const char* const argv[], uint32_t* width, uint32_t* height)
+{
+    bool given = false;
+    for (int32_t i = 1; i < (int32_t)argc; ++i)
+    {
+        if (strcmp(argv[i], "--snap-size") != 0)
+        {
+            continue;
+        }
+        given = true;
+        const char* text = i + 1 < (int32_t)argc ? argv[++i] : "";
+        *width = option_length(&text, 'x');
+        *height = *width != 0 ? option_length(&text, '\0') : 0;
+        if (*height == 0)
+        {
+            *width = 0;
+        }
+    }
+    return given;
+}
+
+void desktop_snapshot_size(app_config_t* config, int argc, const char* const argv[])
+{
+    uint32_t width = 0;
+    uint32_t height = 0;
+    if (!option_size(argc, argv, &width, &height) || width == 0)
+    {
+        return;
+    }
+    // The size before the rotation that desktop_config_size turns into width by height, if the
+    // orientation allows it.
+    config->width = (uint16_t)width;
+    config->height = (uint16_t)height;
+    uint32_t turned_width;
+    uint32_t turned_height;
+    desktop_config_size(config, &turned_width, &turned_height);
+    if (turned_width != width)
+    {
+        config->width = (uint16_t)height;
+        config->height = (uint16_t)width;
+    }
+    config->resize = APP_RESIZE_FIXED;
+}
+
 // The options are read whatever the build, so that one built without REPORT_SNAPSHOT says so
 // and quits rather than run on for a script waiting for its file.
 void desktop_snapshot(sr_display_t* display, int argc, const char* const argv[])
@@ -549,6 +617,16 @@ void desktop_snapshot(sr_display_t* display, int argc, const char* const argv[])
         {
             record_seconds = option_count(argv[++i], 10);
         }
+    }
+    uint32_t width = 0;
+    uint32_t height = 0;
+    if (option_size(argc, argv, &width, &height) && width == 0)
+    {
+        char line[96];
+        snprintf(line, sizeof(line), "snapshot: --snap-size needs a size WxH, each from %u to %u\n", (unsigned)DESKTOP_SIZE_MIN, (unsigned)DESKTOP_SIZE_MAX);
+        platform_log(line);
+        platform_quit();
+        return;
     }
     if (path == NULL && record_path == NULL)
     {
