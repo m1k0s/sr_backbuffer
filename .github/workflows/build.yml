@@ -108,6 +108,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # First: GitHub refuses a whole workflow over an expression that Gitea runs.
+      - run: python3 -I tools/ci/check_workflows.py
       - name: ccache's compilers first
         run: if [ -d /usr/lib/ccache ]; then echo /usr/lib/ccache >> "$GITHUB_PATH"; fi
       # The local CI's job image has these already (tools/ci/job-ubuntu.Dockerfile, the same list).
