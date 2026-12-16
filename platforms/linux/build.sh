@@ -9,5 +9,5 @@
 # (LINUX_XRENDER=0 to scale on the CPU) and libxi-dev where installed. SR_JOBS or -j the
 # compiles at once.
 here=$(cd "$(dirname "$0")" && pwd)
-"$here/../../tools/build/bootstrap.sh" || exit 1
-exec "$here/../../tools/build/bin/build" linux "$@"
+build=$("$here/../../tools/build/bootstrap.sh") || exit 1
+exec "$build" linux "$@"
