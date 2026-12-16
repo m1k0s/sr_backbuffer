@@ -111,7 +111,9 @@ if $remote; then
     echo "copying the working tree to $linux"
     for folder in "verify/$checkout" "vm/verify/$checkout"; do
         ssh -o BatchMode=yes "$linux" "mkdir -p $folder"
-        rsync -a --delete --exclude=.git --exclude=.pio --exclude=build/ --exclude=docs/ ./ "$linux:$folder/"
+        # Every build/ folder but tools/build, the build program, and not its compiled bin/.
+        rsync -a --delete --exclude=.git --exclude=.pio --exclude=/tools/build/bin/ \
+            --include=/tools/build/ --exclude=build/ --exclude=docs/ ./ "$linux:$folder/"
     done
     # The VM builds from a copy on its own disk, C:, which reads faster than Z: (its share).
     ssh -o BatchMode=yes -J "$linux" "$windows" "robocopy Z:\\verify\\$checkout C:\\verify\\$checkout /MIR /XD build .pio /NFL /NDL /NJH /NJS /NP; if (\$LASTEXITCODE -ge 8) { exit 1 } else { exit 0 }" > /dev/null

@@ -47,7 +47,7 @@ same shared code behind a thin platform layer:
   the examples'; `regression.sh` (`.bat` on Windows) compares them with `golden/` in each of
   `configurations.txt`; `coverage.sh` measures what they and the perf suite
   run; `codegen.py` checks the ESP32 build's pixel loops against `codegen.txt`.
-- `tools/build/`: `build.c`, the program the Mac's `build.sh` runs (the other desktops to
+- `tools/build/`: `build.c`, the program the Mac's and Linux's `build.sh` run (Windows to
   follow). Notes: `tools/build/AGENTS.md`.
 - `tools/board.py`: builds, flashes and reads a board.
 - `tools/loc.py`: lines of code, and Claude's share.
