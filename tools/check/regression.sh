@@ -168,6 +168,8 @@ run_examples()
     done > "$out"
 }
 
+# Each command printed on a CI runner (CI set, as Actions does).
+[ -z "$CI" ] || set -x
 echo "building $names"
 build_examples=$examples
 check_build "$build" "$repo" "$cc" "$cxx" "$configurations" $flags

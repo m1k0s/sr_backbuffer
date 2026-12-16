@@ -6,7 +6,8 @@
 # test app (demo, whose target is backbuffer) by default. The flags go into OTHER_CFLAGS, after
 # the project's; one naming a pixel format (SR_PIXEL_*) replaces the project's SR_PIXEL_RGB565.
 # XCODEBUILD_SETTINGS adds xcodebuild settings, e.g. CODE_SIGNING_ALLOWED=NO where the team's
-# certificate isn't.
+# certificate isn't. Quiet but for errors, except on a CI runner (CI set, as Actions does), where
+# it prints each command xcodebuild runs.
 set -e
 usage="usage: $0 [debug|release] [app] [compiler flags, e.g. -DTEST_NUKLEAR=1 ...]"
 here=$(cd "$(dirname "$0")" && pwd)
@@ -37,7 +38,9 @@ case " $flags " in
     *SR_PIXEL_*) pixel=SR_PIXEL= ;;
     *) pixel= ;;
 esac
+quiet=-quiet
+[ -z "$CI" ] || { quiet=; set -x; }
 cd "$here"
-xcodebuild -target "$target" -configuration $xcode_configuration -quiet \
+xcodebuild -target "$target" -configuration $xcode_configuration $quiet \
     CONFIGURATION_BUILD_DIR="$here/build/$configuration" OTHER_CFLAGS="\$(inherited)$flags" $pixel $XCODEBUILD_SETTINGS
 echo "built $here/build/$configuration/$target.app"

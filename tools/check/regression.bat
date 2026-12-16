@@ -12,7 +12,8 @@ rem (platforms\windows\compiler.bat). The builds go to %BUILD_DIR%\check if BUIL
 rem folder on a local disk when the repository is on a network or shared drive), else to
 rem tools\check\build\regression-windows. The configurations build and run at the same time,
 rem as many as there are processors, each a copy of this script (--one) that writes its
-rem output to build.log and its result to status.txt in its folder.
+rem output to build.log and its result to status.txt in its folder; on a CI runner (CI set, as
+rem Actions does), it prints its output instead, each command it runs before it.
 setlocal EnableDelayedExpansion
 
 set "here=%~dp0"
@@ -63,11 +64,11 @@ for %%c in (!configurations!) do (
     set /p status=<"!out!\status.txt"
     if "!status!"=="build" (
         echo %%c: doesn't build:
-        type "!out!\build.log"
+        if defined CI (echo   its output is above) else (type "!out!\build.log")
         set "failed=1"
     ) else if "!status!"=="run" (
         echo %%c: the check driver failed:
-        type "!out!\build.log"
+        if defined CI (echo   its output is above) else (type "!out!\build.log")
         set "failed=1"
     ) else (
         if /i "%%c"=="profile" (
@@ -111,7 +112,11 @@ set "defines="
 set "named=!c!"
 if "!c!"=="examples" set "named=esp32"
 for /f "usebackq eol=# tokens=1,*" %%a in ("%here%\configurations.txt") do if "%%a"=="!named!" set "defines=%%b"
-if "!c!"=="examples" (call :build_and_run_examples >"!out!\build.log" 2>&1) else (call :build_and_run >"!out!\build.log" 2>&1)
+if defined CI (
+    if "!c!"=="examples" (call :build_and_run_examples) else (call :build_and_run)
+) else (
+    if "!c!"=="examples" (call :build_and_run_examples >"!out!\build.log" 2>&1) else (call :build_and_run >"!out!\build.log" 2>&1)
+)
 set "result=!errorlevel!"
 set "status=ok"
 if "!result!"=="1" set "status=build"
@@ -129,9 +134,12 @@ rem The demo's scenes and what they need, without the app around them (app.c): c
 for %%s in ("!repo!\apps\demo\*.c") do if /i not "%%~nxs"=="app.c" set "sources=!sources! "%%~s""
 call :shared_sources demo
 for %%s in ("!repo!\lib\nuklear\nuklear_backbuffer.c" "!repo!\external\Nuklear-4.13.4\demo\demo.c" "!here!\platform_host.c" "!repo!\platforms\windows\src\platform_windows.c" "!repo!\platforms\desktop\platform_files.c" "!here!\check.c") do set "sources=!sources! "%%~s""
-%CC% /c /std:c11 !common! /Fo"!out!\\" !sources! || exit /b 1
-%CC% /nologo /Fe"!out!\check.exe" "!out!\*.obj" || exit /b 1
-"!out!\check.exe" --hashes >"!out!\hashes.txt" || exit /b 2
+set "command=%CC% /c /std:c11 !common! /Fo"!out!\\" !sources!"
+call :run || exit /b 1
+set "command=%CC% /nologo /Fe"!out!\check.exe" "!out!\*.obj""
+call :run || exit /b 1
+set "command="!out!\check.exe" --hashes"
+call :run >"!out!\hashes.txt" || exit /b 2
 exit /b 0
 
 rem The examples: examples.c and the platform files once, then each example with them, run from
@@ -140,7 +148,8 @@ rem the repository, where they find their resources.
 set "common=/nologo /utf-8 /O2 /MT !fp! !warnings! /D_CRT_SECURE_NO_WARNINGS !shared! !defines!"
 if not exist "!out!\common" mkdir "!out!\common"
 del /q "!out!\common\*.obj" 2>nul
-%CC% /c /std:c11 !common! /Fo"!out!\common\\" "!here!\examples.c" "!repo!\platforms\windows\src\platform_windows.c" "!repo!\platforms\desktop\platform_desktop.c" "!repo!\platforms\desktop\platform_files.c" || exit /b 1
+set "command=%CC% /c /std:c11 !common! /Fo"!out!\common\\" "!here!\examples.c" "!repo!\platforms\windows\src\platform_windows.c" "!repo!\platforms\desktop\platform_desktop.c" "!repo!\platforms\desktop\platform_files.c""
+call :run || exit /b 1
 del /q "!out!\hashes.txt" 2>nul
 cd /d "!repo!"
 for /f "usebackq eol=# tokens=1" %%e in ("!here!\examples.txt") do (
@@ -149,9 +158,12 @@ for /f "usebackq eol=# tokens=1" %%e in ("!here!\examples.txt") do (
     set "sources="
     for %%s in ("!repo!\apps\%%e\*.c") do set "sources=!sources! "%%~s""
     call :shared_sources %%e
-    %CC% /c /std:c11 !common! /I"!repo!\apps\%%e" /Fo"!out!\%%e\\" !sources! || exit /b 1
-    %CC% /nologo /Fe"!out!\%%e\%%e.exe" "!out!\%%e\*.obj" "!out!\common\*.obj" || exit /b 1
-    "!out!\%%e\%%e.exe" --hashes >>"!out!\hashes.txt" || exit /b 2
+    set "command=%CC% /c /std:c11 !common! /I"!repo!\apps\%%e" /Fo"!out!\%%e\\" !sources!"
+    call :run || exit /b 1
+    set "command=%CC% /nologo /Fe"!out!\%%e\%%e.exe" "!out!\%%e\*.obj" "!out!\common\*.obj""
+    call :run || exit /b 1
+    set "command="!out!\%%e\%%e.exe" --hashes"
+    call :run >>"!out!\hashes.txt" || exit /b 2
 )
 exit /b 0
 
@@ -163,3 +175,10 @@ for /f "usebackq eol=# delims=" %%f in ("!repo!\apps\%~1\sources.txt") do (
     if "!line:~0,12!"=="apps/shared/" set "sources=!sources! "!repo!\!line:/=\!""
 )
 exit /b 0
+
+rem Runs command: printed first, to stderr as set -x does, on a CI runner (CI set, as Actions
+rem does), so that a caller can redirect the command's output alone.
+:run
+if defined CI 1>&2 echo(+ !command!
+!command!
+exit /b
