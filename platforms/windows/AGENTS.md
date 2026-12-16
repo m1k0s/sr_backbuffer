@@ -15,7 +15,9 @@ give each compiler its own, as their objects don't link together.
 - Windows is LLP64: `long` is 32 bits. MSVC's intrinsics aren't constant expressions: a
   shim used in static data (`SR_BSWAP16`, through `sr_pixel`) can't be one.
 - `<exe> --snap FILE.png [--snap-frame N]`, built with `-DREPORT_SNAPSHOT=1`, writes a frame and
-  quits (`platform_desktop.h`); `--record FILE [--record-seconds N]` a video's frames.
+  quits (`platform_desktop.h`); `--record FILE [--record-seconds N]` a video's frames. Add
+  `--snap-size WxH` when comparing frames: the monitor's DPI sets the size of an app that
+  follows the window.
 
 ## Maintainer's setup
 

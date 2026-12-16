@@ -944,6 +944,7 @@ int main(int argc, const char* argv[])
         desktop_config_init(&config, app_name, MACOS_DEFAULT_WIDTH, MACOS_DEFAULT_HEIGHT, MACOS_DEFAULT_PIXEL_SIZE);
         app_configure(&config);
         assert(config.pixel_size >= 1);
+        desktop_snapshot_size(&config, argc, argv);
         vsync = config.vsync;
         follow = config.resize == APP_RESIZE_FOLLOW;
 

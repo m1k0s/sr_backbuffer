@@ -1710,6 +1710,7 @@ int main(int argc, char* argv[])
     desktop_config_init(&config, x.name, LINUX_DEFAULT_WIDTH, LINUX_DEFAULT_HEIGHT, LINUX_DEFAULT_PIXEL_SIZE != 0 ? LINUX_DEFAULT_PIXEL_SIZE : desktop_scale());
     app_configure(&config);
     if (config.pixel_size < 1) { config.pixel_size = 1; }
+    desktop_snapshot_size(&config, argc, (const char* const*)argv);
     x.vsync = config.vsync;
     x.follow = config.resize == APP_RESIZE_FOLLOW;
     x.pixel_size = config.pixel_size;

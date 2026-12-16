@@ -8,7 +8,8 @@
   build with both after a change to Linux code.
 
 - See a frame with `--snap FILE.png [--snap-frame N]` from a build with `-DREPORT_SNAPSHOT=1`
-  (`platform_desktop.h`; the app quits after), or a video's with `--record FILE`. The loop's
+  (`platform_desktop.h`; the app quits after), or a video's with `--record FILE`; add
+  `--snap-size WxH` when comparing frames, or the window's size sets an app's that follows it. The loop's
   waits read `desktop_clock_us`: a recording stops the app's clock. Capture the window itself
   with `xwd -id` of the app's own window (`xwininfo -root -tree`, the child with class
   `("<name>" "<name>")`), not its window manager frame, whose pixels come out garbled. Send it keys and clicks with `xdotool`
