@@ -31,9 +31,10 @@ if not defined configurations (
 )
 
 rem Asserts on (no NDEBUG), and no fused multiply-adds, which would change the hashes: cl
-rem contracts only under /fp:contract, clang-cl unless told not to.
+rem contracts only under /fp:contract, clang-cl unless told not to. Through -Xclang, which ccache
+rem takes, not /clang:, which it refuses to cache; clang's own -ffp-contract comes before it.
 set "fp="
-if /i "%CC%"=="clang-cl" set "fp=/clang:-ffp-contract=off"
+if /i "%CC%"=="clang-cl" set "fp=-Xclang -ffp-contract=off"
 
 set "count=0"
 for %%c in (!configurations!) do (
