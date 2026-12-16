@@ -16,6 +16,8 @@
 #   arduino     arduino.sh (no Arduino API in the sources) when lib/, apps/ or platforms/
 #               changed
 #   assets      check_m3g.py (m3g_to_header.py's choices for blending) when tools/assets/ changed
+#   workflows   check_workflows.py (each expression where GitHub allows it, as Gitea doesn't
+#               check) when .github/ changed
 #
 # It is not the gate for master: tools/ci.py is, before tools/land.py, and catches what this
 # skips (release builds, other compilers, every configuration and env). Each step's output goes
@@ -100,6 +102,9 @@ if touches '^(lib|apps|platforms)/'; then
 fi
 if touches '^tools/assets/'; then
     step assets python3 -I tools/assets/check_m3g.py
+fi
+if touches '^(\.github|tools/ci/check_workflows\.py)'; then
+    step workflows python3 -I tools/ci/check_workflows.py
 fi
 if touches '^(lib|apps|platforms/(common|desktop|posix)|external|tools/check)/'; then
     step regression tools/check/regression.sh macos esp32 examples
