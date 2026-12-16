@@ -127,6 +127,7 @@ set "common=/nologo /utf-8 /O2 /MT !fp! !warnings! /D_CRT_SECURE_NO_WARNINGS /I"
 set "sources="
 rem The demo's scenes and what they need, without the app around them (app.c): check.c is the app
 for %%s in ("!repo!\apps\demo\*.c") do if /i not "%%~nxs"=="app.c" set "sources=!sources! "%%~s""
+call :shared_sources demo
 for %%s in ("!repo!\lib\nuklear\nuklear_backbuffer.c" "!repo!\external\Nuklear-4.13.4\demo\demo.c" "!here!\platform_host.c" "!repo!\platforms\windows\src\platform_windows.c" "!repo!\platforms\desktop\platform_files.c" "!here!\check.c") do set "sources=!sources! "%%~s""
 %CC% /c /std:c11 !common! /Fo"!out!\\" !sources! || exit /b 1
 %CC% /nologo /Fe"!out!\check.exe" "!out!\*.obj" || exit /b 1
@@ -147,8 +148,18 @@ for /f "usebackq eol=# tokens=1" %%e in ("!here!\examples.txt") do (
     del /q "!out!\%%e\*.obj" 2>nul
     set "sources="
     for %%s in ("!repo!\apps\%%e\*.c") do set "sources=!sources! "%%~s""
+    call :shared_sources %%e
     %CC% /c /std:c11 !common! /I"!repo!\apps\%%e" /Fo"!out!\%%e\\" !sources! || exit /b 1
     %CC% /nologo /Fe"!out!\%%e\%%e.exe" "!out!\%%e\*.obj" "!out!\common\*.obj" || exit /b 1
     "!out!\%%e\%%e.exe" --hashes >>"!out!\hashes.txt" || exit /b 2
+)
+exit /b 0
+
+rem Adds to sources the files of apps\shared that app %1's sources.txt names.
+:shared_sources
+if not exist "!repo!\apps\%~1\sources.txt" exit /b 0
+for /f "usebackq eol=# delims=" %%f in ("!repo!\apps\%~1\sources.txt") do (
+    set "line=%%f"
+    if "!line:~0,12!"=="apps/shared/" set "sources=!sources! "!repo!\!line:/=\!""
 )
 exit /b 0
