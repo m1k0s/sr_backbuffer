@@ -169,11 +169,14 @@ jobs:
       CC: ${{ matrix.cc }}
       CCACHE_DIR: C:\ccache
       CCACHE_NOHASHDIR: 'true'
-      CCACHE_STATSLOG: ${{ runner.temp }}\ccache_stats.log
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The stats log goes in the runner's temp folder through GITHUB_ENV: GitHub refuses the
+      # runner context in a job's env, which Gitea allows.
       - name: ccache first
-        run: if exist "C:\Program Files\ccache\ccache.exe" echo C:\Program Files\ccache>>"%GITHUB_PATH%"
+        run: |
+          if exist "C:\Program Files\ccache\ccache.exe" echo C:\Program Files\ccache>>"%GITHUB_PATH%"
+          echo CCACHE_STATSLOG=%RUNNER_TEMP%\ccache_stats.log>>"%GITHUB_ENV%"
         shell: cmd
       - run: platforms\windows\build.bat debug
         shell: cmd
