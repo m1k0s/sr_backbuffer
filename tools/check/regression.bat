@@ -8,12 +8,13 @@ rem golden\examples.txt; checked by default too. It only checks: regression.sh -
 rem the golden files.
 rem   tools\check\regression.bat [configuration ...]
 rem CC picks the compiler, clang-cl (the default) or cl, set up as build.bat does
-rem (platforms\windows\compiler.bat). The builds go to %BUILD_DIR%\check if BUILD_DIR is set (a
-rem folder on a local disk when the repository is on a network or shared drive), else to
-rem tools\check\build\regression-windows. The configurations build and run at the same time,
-rem as many as there are processors, each a copy of this script (--one) that writes its
-rem output to build.log and its result to status.txt in its folder; on a CI runner (CI set, as
-rem Actions does), it prints its output instead, each command it runs before it.
+rem (platforms\windows\compiler.bat). tools\build's program builds them (build check), every
+rem configuration's compiles at once, into %BUILD_DIR%\check if BUILD_DIR is set (a folder on a
+rem local disk when the repository is on a network or shared drive), else into
+rem tools\check\build\regression-windows. The drivers then run at the same time, as many as
+rem there are processors, each in a copy of this script (--one) that writes its output to
+rem run.log and its result to status.txt in its folder; on a CI runner (CI set, as Actions
+rem does), it prints its output instead, each command it runs before it.
 setlocal EnableDelayedExpansion
 
 set "here=%~dp0"
@@ -23,30 +24,7 @@ if defined BUILD_DIR (set "build=%BUILD_DIR%\check") else (set "build=%here%\bui
 if "%~1"=="--one" goto one
 
 call "%repo%\platforms\windows\compiler.bat" || exit /b 1
-
-rem ccache before the compiler where it is on PATH, unless SR_CCACHE=0, as for the ESP32 builds
-rem (platforms\esp32\ccache.py): launcher, empty without it. It caches a compile of one source,
-rem so this script compiles each source on its own.
-set "launcher="
-if not "%SR_CCACHE%"=="0" for /f "delims=" %%c in ('where ccache.exe 2^>nul') do if not defined launcher set "launcher="%%c" "
-
-rem The flags the desktops share: -I lines for every compiler, the rest for clang-cl alone.
-set "shared="
-for /f "usebackq eol=# delims=" %%f in ("%repo%\platforms\desktop\build_flags.txt") do (
-    set "flag=%%f"
-    if "!flag:~0,2!"=="-I" (
-        set "shared=!shared! /I"!repo!\!flag:~2!""
-    ) else if /i "%CC%"=="clang-cl" (
-        set "shared=!shared! !flag!"
-    )
-)
-
-rem Warnings as errors: cl's list is tools\build\build.c's cl_warnings, which says why.
-if /i "%CC%"=="clang-cl" (
-    set "warnings=/W4 /WX"
-) else (
-    set "warnings=/W4 /WX /wd4100 /wd4505 /wd4244 /wd4305 /wd4310 /wd4456 /wd4457 /wd4702 /wd4116 /wd4701 /wd5287"
-)
+call "%repo%\tools\build\bootstrap.bat" || exit /b 1
 
 set "configurations=%*"
 if not defined configurations (
@@ -54,27 +32,11 @@ if not defined configurations (
     set "configurations=!configurations:~1! examples"
 )
 
-rem Asserts on (no NDEBUG), and no fused multiply-adds, which would change the hashes: cl
-rem contracts only under /fp:contract, clang-cl unless told not to. Through -Xclang, which ccache
-rem takes, not /clang:, which it refuses to cache; clang's own -ffp-contract comes before it.
-set "fp="
-if /i "%CC%"=="clang-cl" set "fp=-Xclang -ffp-contract=off"
+echo building !configurations! ^(%CC%^)
+"%repo%\tools\build\bin\build.exe" check !configurations! || exit /b 1
 
-set "count=0"
-for %%c in (!configurations!) do (
-    set "known="
-    if "%%c"=="examples" set "known=1"
-    for /f "usebackq eol=# tokens=1" %%a in ("%here%\configurations.txt") do if "%%a"=="%%c" set "known=1"
-    if not defined known (
-        echo regression.bat: unknown configuration: %%c 1>&2
-        exit /b 1
-    )
-    if not exist "!build!\%%c" mkdir "!build!\%%c" || exit /b 1
-    del /q "!build!\%%c\status.txt" 2>nul
-    set /a count+=1
-)
-
-echo building and running !configurations! ^(%CC%^)
+echo running !configurations!
+for %%c in (!configurations!) do del /q "!build!\%%c\status.txt" 2>nul
 set "started=0"
 for %%c in (!configurations!) do (
     call :wait_for_fewer_than %NUMBER_OF_PROCESSORS%
@@ -87,13 +49,9 @@ set "failed=0"
 for %%c in (!configurations!) do (
     set "out=!build!\%%c"
     set /p status=<"!out!\status.txt"
-    if "!status!"=="build" (
-        echo %%c: doesn't build:
-        if defined CI (echo   its output is above) else (type "!out!\build.log")
-        set "failed=1"
-    ) else if "!status!"=="run" (
+    if "!status!"=="run" (
         echo %%c: the check driver failed:
-        if defined CI (echo   its output is above) else (type "!out!\build.log")
+        if defined CI (echo   its output is above) else (type "!out!\run.log")
         set "failed=1"
     ) else (
         if /i "%%c"=="profile" (
@@ -128,86 +86,33 @@ if !running! lss %1 exit /b 0
 ping -n 2 127.0.0.1 >nul
 goto wait_for_fewer_than
 
-rem --one CONFIGURATION: builds and runs one configuration, with the compiler set up by the
-rem script that started it, and writes ok, build or run to its status.txt.
+rem --one CONFIGURATION: runs one configuration's driver, or the examples, and writes ok or run
+rem to its status.txt.
 :one
 set "c=%~2"
 set "out=!build!\!c!"
-set "defines="
-set "named=!c!"
-if "!c!"=="examples" set "named=esp32"
-for /f "usebackq eol=# tokens=1,*" %%a in ("%here%\configurations.txt") do if "%%a"=="!named!" set "defines=%%b"
-if defined CI (
-    if "!c!"=="examples" (call :build_and_run_examples) else (call :build_and_run)
-) else (
-    if "!c!"=="examples" (call :build_and_run_examples >"!out!\build.log" 2>&1) else (call :build_and_run >"!out!\build.log" 2>&1)
-)
-set "result=!errorlevel!"
+set "what=run_driver"
+if "!c!"=="examples" set "what=run_examples"
+if defined CI (call :!what!) else (call :!what! >"!out!\run.log" 2>&1)
 set "status=ok"
-if "!result!"=="1" set "status=build"
-if "!result!"=="2" set "status=run"
+if errorlevel 1 set "status=run"
 rem Written whole and then renamed, so that the waiting script never reads half of it.
 >"!out!\status.tmp" echo !status!
 move /y "!out!\status.tmp" "!out!\status.txt" >nul
 exit /b 0
 
-:build_and_run
-del /q "!out!\*.obj" 2>nul
-set "common=/nologo /utf-8 /O2 /MT !fp! !warnings! /D_CRT_SECURE_NO_WARNINGS /I"!repo!\apps\demo" !shared! !defines!"
-set "app_include="
-set "sources="
-rem The demo's scenes and what they need, without the app around them (app.c): check.c is the app
-for %%s in ("!repo!\apps\demo\*.c") do if /i not "%%~nxs"=="app.c" set "sources=!sources! "%%~s""
-call :shared_sources demo
-for %%s in ("!repo!\lib\nuklear\nuklear_backbuffer.c" "!repo!\external\Nuklear-4.13.4\demo\demo.c" "!here!\platform_host.c" "!repo!\platforms\windows\src\platform_windows.c" "!repo!\platforms\desktop\platform_files.c" "!here!\check.c") do set "sources=!sources! "%%~s""
-call :compile "!out!" || exit /b 1
-set "command=%CC% /nologo /Fe"!out!\check.exe" "!out!\*.obj""
-call :run || exit /b 1
+:run_driver
 set "command="!out!\check.exe" --hashes"
-call :run >"!out!\hashes.txt" || exit /b 2
+call :run >"!out!\hashes.txt" || exit /b 1
 exit /b 0
 
-rem The examples: examples.c and the platform files once, then each example with them, run from
-rem the repository, where they find their resources.
-:build_and_run_examples
-set "common=/nologo /utf-8 /O2 /MT !fp! !warnings! /D_CRT_SECURE_NO_WARNINGS !shared! !defines!"
-set "app_include="
-if not exist "!out!\common" mkdir "!out!\common"
-del /q "!out!\common\*.obj" 2>nul
-set "sources="!here!\examples.c" "!repo!\platforms\windows\src\platform_windows.c" "!repo!\platforms\desktop\platform_desktop.c" "!repo!\platforms\desktop\platform_files.c""
-call :compile "!out!\common" || exit /b 1
+rem The examples, one after another, from the repository, where they find their resources.
+:run_examples
 del /q "!out!\hashes.txt" 2>nul
 cd /d "!repo!"
 for /f "usebackq eol=# tokens=1" %%e in ("!here!\examples.txt") do (
-    if not exist "!out!\%%e" mkdir "!out!\%%e"
-    del /q "!out!\%%e\*.obj" 2>nul
-    set "sources="
-    for %%s in ("!repo!\apps\%%e\*.c") do set "sources=!sources! "%%~s""
-    call :shared_sources %%e
-    set "app_include=/I"!repo!\apps\%%e""
-    call :compile "!out!\%%e" || exit /b 1
-    set "command=%CC% /nologo /Fe"!out!\%%e\%%e.exe" "!out!\%%e\*.obj" "!out!\common\*.obj""
-    call :run || exit /b 1
     set "command="!out!\%%e\%%e.exe" --hashes"
-    call :run >>"!out!\hashes.txt" || exit /b 2
-)
-exit /b 0
-
-rem Compiles each of sources on its own with common and app_include into folder %1, through
-rem the launcher (ccache) if there is one.
-:compile
-for %%s in (!sources!) do (
-    set "command=!launcher!%CC% /c /std:c11 !common! !app_include! /Fo"%~1\%%~ns.obj" "%%~s""
-    call :run || exit /b 1
-)
-exit /b 0
-
-rem Adds to sources the files of apps\shared that app %1's sources.txt names.
-:shared_sources
-if not exist "!repo!\apps\%~1\sources.txt" exit /b 0
-for /f "usebackq eol=# delims=" %%f in ("!repo!\apps\%~1\sources.txt") do (
-    set "line=%%f"
-    if "!line:~0,12!"=="apps/shared/" set "sources=!sources! "!repo!\!line:/=\!""
+    call :run >>"!out!\hashes.txt" || exit /b 1
 )
 exit /b 0
 

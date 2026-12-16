@@ -24,8 +24,9 @@
 # index.html, in build/regression/compare, beside REV's source
 # (rev-<hash>, to diff against the working tree). --counters builds the profile configuration
 # and prints, a line per setting and scene that draws meshes, its frames and sr_3d.h's profile
-# counters summed over them (clip_left to clip_near: the triangles each plane cut). Built with CC and CXX (cc and c++ by
-# default) at -O2 without fused multiply-adds, so that every compiler draws the same pixels.
+# counters summed over them (clip_left to clip_near: the triangles each plane cut). Built by
+# tools/build's program (build check) with CC, cc by default, at -O2 without fused multiply-adds,
+# so that every compiler draws the same pixels, every configuration's compiles at once.
 # --sanitize builds into build/sanitize with AddressSanitizer and UndefinedBehaviorSanitizer,
 # stopping at the first error: a stale pointer, an overrun or a leak (where the platform finds
 # leaks) fails it even when the pixels come out the same. ubsan.supp lists the undefined
@@ -45,9 +46,8 @@ relative()
         *) echo "$1" ;;
     esac
 }
-cc=${CC:-cc}
-cxx=${CXX:-c++}
-flags="-O2 -ffp-contract=off -Wall -Wextra -Werror"
+# --sanitize, for check_build, or nothing.
+variant=
 
 mode=check
 rev=
@@ -57,9 +57,7 @@ case $1 in
     --sanitize)
         shift
         build=$here/build/sanitize
-        # GCC's -Wstringop-overflow misfires on ASan's instrumentation (in Nuklear's charts);
-        # clang has no such warning, so it's told to ignore the name.
-        flags="$flags -fsanitize=address,undefined -fno-omit-frame-pointer -Wno-unknown-warning-option -Wno-stringop-overflow"
+        variant=--sanitize
         # Recoverable checks, so that the suppressions apply, halting at the first other one.
         export UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1:suppressions=$here/ubsan.supp"
         ;;
@@ -78,7 +76,7 @@ case $1 in
         ;;
     --counters)
         shift
-        check_build "$build" "$repo" "$cc" "$cxx" profile $flags
+        check_build profile
         # Every scene's lines, or those of the scenes named (the second field).
         "$build/profile/check" --counters | awk -v names=" $* " 'names == "  " || index(names, " " $2 " ")'
         exit "${PIPESTATUS[0]}"
@@ -94,7 +92,7 @@ case $1 in
             echo "--show needs frames: setting/scene/index, setting/scene or scene" >&2
             exit 2
         fi
-        check_build "$build" "$repo" "$cc" "$cxx" "$configuration" $flags
+        check_build "$configuration"
         check=$build/$configuration/check
         out=$build/show
         rm -rf "$out"
@@ -152,6 +150,28 @@ configurations=${configurations# }
 names="$configurations${examples:+ examples}"
 names=${names# }
 
+# own_build TREE BUILD CONFIGURATION...: builds the check driver of a revision's TREE (lib, apps,
+# platforms, external, tools/check and tools/build) in each configuration into BUILD, with the
+# tree's own build program, or its own check.mk in a revision from before that program builds
+# the driver.
+own_build()
+{
+    local tree=$1 out=$2 configuration shared
+    shift 2
+    if [ ! -f "$tree/tools/check/check.mk" ]; then
+        "$tree/tools/build/bootstrap.sh" && "$tree/tools/build/bin/build" check --out "$out" "$@"
+        return
+    fi
+    local variables=()
+    for configuration in "$@"; do
+        variables+=("DEFINES_$configuration=$(flags_of "$configuration")")
+    done
+    shared=$(sed -e '/^#/d' -e '/^$/d' -e "s|^-I\([^/]\)|-I$tree/\1|" "$tree/platforms/desktop/build_flags.txt" | tr '\n' ' ')
+    make -s --no-print-directory -j "$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)" -f "$tree/tools/check/check.mk" \
+        REPO="$tree" ROOT="$tree" BUILD="$out" CC="${CC:-cc}" CXX="${CXX:-c++}" SHARED="$shared" \
+        CONFIGURATIONS="$*" FLAGS="-O2 -ffp-contract=off -Wall -Wextra -Werror" "${variables[@]}"
+}
+
 # run_examples BUILD ROOT MODE OUT: runs each example built in BUILD/examples, from the tree
 # ROOT it was built from, with --MODE (hashes or frames), all at once, and writes what they
 # print to OUT, in examples.txt's order.
@@ -171,9 +191,7 @@ run_examples()
 # Each command printed on a CI runner (CI set, as Actions does).
 [ -z "$CI" ] || set -x
 echo "building $names"
-build_examples=$examples
-check_build "$build" "$repo" "$cc" "$cxx" "$configurations" $flags
-build_examples=
+check_build $variant $names
 
 if [ $mode = compare ]; then
     if ! hash=$(git -C "$repo" rev-parse --short "$rev^{commit}" 2>/dev/null); then
@@ -190,19 +208,23 @@ if [ $mode = compare ]; then
     oldbuild=$build/compare/build
     # REV's library and scenes with this driver; else its library with today's scenes; else,
     # when this driver uses API REV's library lacks, REV's own driver and everything it builds
-    # from (repo set to REV's tree for check_build alone). Frames are matched by id, so the two
+    # from, built by REV's own build program (own_build). Frames are matched by id, so the two
     # drivers may draw different frames.
-    if ! check_build "$oldbuild" "$old" "$cc" "$cxx" "$first" $flags 2>/dev/null; then
+    if [ -n "$first" ] && ! check_build --root "$old" --out "$oldbuild" "$first" 2>/dev/null; then
         rm -rf "$old/apps" "$oldbuild"
         ln -s "$repo/apps" "$old/apps"
-        if check_build "$oldbuild" "$old" "$cc" "$cxx" "$first" $flags 2>/dev/null; then
+        if check_build --root "$old" --out "$oldbuild" "$first" 2>/dev/null; then
             echo "$rev's scenes don't build with this driver: comparing its library with today's scenes"
         else
             echo "$rev's library doesn't build with this driver: building $rev's own driver"
             rm -rf "$old" "$oldbuild"
             mkdir -p "$old"
-            git -C "$repo" archive "$rev" lib apps platforms external tools/check | tar -x -C "$old"
-            if ! (repo=$old; check_build "$oldbuild" "$old" "$cc" "$cxx" "$first" $flags); then
+            tools=tools/check
+            if git -C "$repo" cat-file -e "$rev:tools/build" 2>/dev/null; then
+                tools="$tools tools/build"
+            fi
+            git -C "$repo" archive "$rev" lib apps platforms external $tools | tar -x -C "$old"
+            if ! own_build "$old" "$oldbuild" "$first"; then
                 echo "$rev can't be compared: its own driver doesn't build either (see above)."
                 echo "--compare HEAD shows what the working tree's changes did."
                 exit 1
@@ -210,9 +232,9 @@ if [ $mode = compare ]; then
         fi
     fi
     if [ -d "$old/tools/check" ]; then
-        (repo=$old; check_build "$oldbuild" "$old" "$cc" "$cxx" "$configurations" $flags)
-    else
-        check_build "$oldbuild" "$old" "$cc" "$cxx" "$configurations" $flags
+        own_build "$old" "$oldbuild" $configurations
+    elif [ -n "$configurations" ]; then
+        check_build --root "$old" --out "$oldbuild" $configurations
     fi
     total=0
     for configuration in $configurations; do
@@ -258,8 +280,7 @@ if [ $mode = compare ]; then
     if [ -n "$examples" ]; then
         out=$build/compare/examples
         mkdir -p "$out/old" "$out/new"
-        build_examples=$examples
-        if ! check_build "$oldbuild" "$old" "$cc" "$cxx" "" $flags 2>/dev/null; then
+        if ! check_build --root "$old" --out "$oldbuild" examples 2>/dev/null; then
             echo "examples: $rev's examples don't build with examples.c: not compared"
         else
             if ! run_examples "$oldbuild" "$old" frames "$out/old.txt"; then
@@ -283,7 +304,6 @@ if [ $mode = compare ]; then
                 (cd "$repo" && "$build/examples/$example/$example" --dump "$out/new" $frames >/dev/null)
             done
         fi
-        build_examples=
     fi
     [ $total -gt 0 ] || exit 0
     python3 -I "$here/compare.py" "$build/compare" $names

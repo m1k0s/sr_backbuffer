@@ -27,8 +27,8 @@ headers="$repo/lib/backbuffer/sr_backbuffer.h $repo/lib/sr_3d/sr_3d.h $repo/lib/
 # Each command printed on a CI runner (CI set, as Actions does).
 [ -z "$CI" ] || set -x
 echo "building $configurations"
-# clang: on macOS, the /usr/bin shims, which add the SDK.
-check_build "$build" "$repo" clang clang++ "$configurations" -O1 -g -fprofile-instr-generate -fcoverage-mapping
+# With clang, which --coverage takes: Xcode's on macOS, as llvm-profdata and llvm-cov are.
+check_build --coverage $configurations
 
 echo "running $configurations"
 pids=
