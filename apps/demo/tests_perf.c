@@ -1212,6 +1212,8 @@ static void perf_alpha_pixmaps(sr_backbuffer_t* backbuffer, const sr_backbuffer_
         perf_seed = 24; perf_rects(backbuffer, (int16_t)(w * 2), (int16_t)(h * 2), false);
         snprintf(name, sizeof(name), "sr_draw_image alpha 2x%s", kinds[k].suffix);
         perf_run(backbuffer, name, &perf_op_draw_image, PERF_SHAPES);
+        snprintf(name, sizeof(name), "sr_draw_image alpha 2x bilinear%s", kinds[k].suffix);
+        perf_run(backbuffer, name, &perf_op_draw_image_bilinear, PERF_SHAPES);
     }
     perf_image = NULL;
     allocator.free(allocator.data, texels);

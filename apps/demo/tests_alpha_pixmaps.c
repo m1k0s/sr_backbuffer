@@ -51,8 +51,8 @@ static void alpha_pixmaps_build(void)
 
 /**
  *  Alpha pixmaps (sr_backbuffer_type_alpha) over gradients: a ramp of every alpha at 1x and 3x
- *  wide, white over red; a soft disc at 1x, 3x and 3x with SR_DRAW_BILINEAR, which an alpha
- *  pixmap ignores, so the last two match; frames of a sheet mirrored, unscaled and scaled; a
+ *  wide, white over red; a soft disc at 1x, 3x and 3x with SR_DRAW_BILINEAR, which smooths its
+ *  colour and its edge; frames of a sheet mirrored, unscaled and scaled; a
  *  table of constant texels (sr_alpha_texel()) of alpha 0, 85, 170 and 255 from the left; and the
  *  disc at 4x running off the right edge. Alpha 0 leaves the gradient, 255 hides it, and the
  *  steps between are dithered on 565.
