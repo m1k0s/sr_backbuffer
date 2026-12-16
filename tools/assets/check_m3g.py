@@ -3,7 +3,7 @@
 
     tools/assets/check_m3g.py
 
-- Which textures become opaque, keyed or alpha pixmaps (TODO_blending.md's table), by their
+- Which textures become opaque, keyed or alpha pixmaps (texture_kind() in m3g_to_header.py), by their
   alpha, the alpha threshold and whether their appearance blends.
 - What a material gets from M3G's blending: transparency from a Material's diffuse alpha, the
   vertex colours' and a node's alpha factor, SR_3D_BLEND_ADD from BLEND_ALPHA_ADD.
