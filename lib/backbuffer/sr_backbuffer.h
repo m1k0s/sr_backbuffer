@@ -1118,12 +1118,15 @@ static SR_ALWAYS_INLINE void sr_blend_alpha_store(sr_pixel_t* dst, sr_alpha_texe
 {
     const uint32_t a = SR_ALPHA_TEXEL_ALPHA(texel);
     if (a == 0) { return; }
+    // One store for both cases: an alpha of 255 branches forward over the blend to it, rather
+    // than to a store and a jump back out of line, whose alignment moves with unrelated code.
 #if defined(SR_PIXEL_XRGB8888)
-    if (a == 0xffu) { *dst = (sr_pixel_t)(texel & ((1u << SR_ALPHA_TEXEL_SHIFT) - 1u)); return; }
+    uint32_t pixel = texel & ((1u << SR_ALPHA_TEXEL_SHIFT) - 1u);
 #else
-    if (a == 0xffu) { *dst = (sr_pixel_t)texel; return; }
+    uint32_t pixel = texel;
 #endif
-    *dst = sr_blend_alpha_texel(texel, *dst, offset);
+    if (a != 0xffu) { pixel = sr_blend_alpha_texel(texel, *dst, offset); }
+    *dst = (sr_pixel_t)pixel;
 }
 
 /**
