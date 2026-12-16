@@ -188,6 +188,7 @@ to the pixels drawn is listed under Changed.
 - `SR_NEVER_TAKEN(condition)` in `sr_backbuffer.h`, beside the other compiler shims: GCC's and
   clang's `__builtin_expect_with_probability` with probability 0, the condition as it is on
   MSVC. Define it to spell it for another compiler.
+- `SR_EVEN_ODDS(condition)` beside it: the same with probability 0.5.
 
 - A depth offset in `sr_3d.h`'s materials, as M3G's `CompositingMode.setDepthOffset(factor,
   units)`: `sr_3d_material_t::depth_offset_factor` times a triangle's steepest depth change a

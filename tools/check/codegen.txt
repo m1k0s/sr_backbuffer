@@ -1660,9 +1660,9 @@ sr_attribute_plane_row loop 13 0 0
 sr_attribute_plane_row loop 12 0 0
 sr_bilinear_run_565 size 307
 sr_bilinear_run_565 branch 22 0 0
-sr_bilinear_run_565_alpha size 436
-sr_bilinear_run_565_alpha branch 23 0 0
-sr_bilinear_run_565_alpha branch 17 0 0
+sr_bilinear_run_565_alpha size 460
+sr_bilinear_run_565_alpha branch 22 0 0
+sr_bilinear_run_565_alpha branch 18 0 0
 sr_bilinear_run_565_keyed size 415
 sr_bilinear_run_565_keyed branch 23 0 0
 sr_bilinear_run_565_keyed branch 5 0 0
@@ -1742,7 +1742,7 @@ sr_interpolate_scanline_UV_bitmap_msb branch 110 8 0
 sr_interpolate_scanline_UV_pixmap size 507
 sr_interpolate_scanline_UV_pixmap loop 21 0 0
 sr_interpolate_scanline_UV_pixmap branch 7 0 0
-sr_interpolate_scanline_UV_pixmap_alpha size 1216
+sr_interpolate_scanline_UV_pixmap_alpha size 1212
 sr_interpolate_scanline_UV_pixmap_alpha loop 5 0 0
 sr_interpolate_scanline_UV_pixmap_alpha loop 8 0 0
 sr_interpolate_scanline_UV_pixmap_alpha branch 49 0 0
