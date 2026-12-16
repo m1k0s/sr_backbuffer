@@ -1,4 +1,4 @@
 # The sources this app builds from outside its folder, one repo-relative path a line, for every
-# platform's build: platforms/linux/build.sh, platforms/windows/build.bat, PlatformIO's
-# platforms/esp32/app.py and tools/check. Xcode's target lists them itself.
+# platform's build: tools/build/build.c (the Mac), platforms/linux/build.sh,
+# platforms/windows/build.bat, PlatformIO's platforms/esp32/app.py and tools/check.
 apps/shared/sr_backbuffer_implementation.c

@@ -9,7 +9,7 @@ what you push. What is still to do is in issues (`tools/issues.py list -s Gitea`
  Mac: git push local ...  ──►  Gitea, debian.local:3000 (git over SSH on :2222)
       tools/ci.py               ├─ debian runner   ubuntu-latest   Linux, ESP32, coverage
                                 ├─ win11vm runners windows-latest  clang-cl, cl, regression.bat
-                                ├─ mac runner      macos-latest    Xcode debug and release
+                                ├─ mac runner      macos-latest    Mac apps, debug and release
                                 └─ debian-hw       esp32-hw        perf suite on the boards
 ```
 

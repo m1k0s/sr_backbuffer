@@ -5,7 +5,7 @@
 #
 #   tools/verify.sh            this machine: arduino.sh, check_m3g.py, the regression tests (every
 #                              configuration), the test app in debug and release and the other
-#                              apps in release (Xcode on macOS, build.sh on Linux),
+#                              apps in release (build.sh on macOS and Linux),
 #                              every ESP32 env, codegen.py and the hello apps on one env
 #                              (when PlatformIO is installed)
 #   tools/verify.sh --remote   and Linux on debian, and Windows (clang-cl and cl) in its VM
@@ -111,7 +111,9 @@ if $remote; then
     echo "copying the working tree to $linux"
     for folder in "verify/$checkout" "vm/verify/$checkout"; do
         ssh -o BatchMode=yes "$linux" "mkdir -p $folder"
-        rsync -a --delete --exclude=.git --exclude=.pio --exclude=build/ --exclude=docs/ ./ "$linux:$folder/"
+        # Every build/ folder but tools/build, the build program, and not its compiled bin/.
+        rsync -a --delete --exclude=.git --exclude=.pio --exclude=/tools/build/bin/ \
+            --include=/tools/build/ --exclude=build/ --exclude=docs/ ./ "$linux:$folder/"
     done
     # The VM builds from a copy on its own disk, C:, which reads faster than Z: (its share).
     ssh -o BatchMode=yes -J "$linux" "$windows" "robocopy Z:\\verify\\$checkout C:\\verify\\$checkout /MIR /XD build .pio /NFL /NDL /NJH /NJS /NP; if (\$LASTEXITCODE -ge 8) { exit 1 } else { exit 0 }" > /dev/null
