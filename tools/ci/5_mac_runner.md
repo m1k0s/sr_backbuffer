@@ -91,7 +91,8 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.gitea.act_runner.pli
 ```
 
 The agent puts `/opt/local/bin` on the runner's `PATH`, where MacPorts' Node.js is
-(`actions/checkout` needs it). macOS now asks whether ActRunner may find devices on local
+(`actions/checkout` needs it). It sets no `ProcessType`: as `Background`, macOS keeps the
+jobs on the efficiency cores and throttles their I/O, and a build takes seven times as long. macOS now asks whether ActRunner may find devices on local
 networks: **Allow**, then check that it's on in **Local Network**. The log should say
 `declare successfully`:
 

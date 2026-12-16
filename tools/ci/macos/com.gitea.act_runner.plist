@@ -15,8 +15,6 @@
 	<true/>
 	<key>Label</key>
 	<string>com.gitea.act_runner</string>
-	<key>ProcessType</key>
-	<string>Background</string>
 	<key>ProgramArguments</key>
 	<array>
 		<string>HOME/act_runner/ActRunner.app/Contents/MacOS/act_runner</string>
