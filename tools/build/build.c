@@ -7,8 +7,9 @@
 // compiled it; it rebuilds itself when this file is newer than it. Release is the default
 // configuration and the test app (demo, whose executable is backbuffer) the default app. An
 // app builds from its folder's .c and .cpp files (and .m on the Mac), the files its sources.txt
-// names and the platform's own; it takes the flags in platforms/desktop/build_flags.txt, then the compiler
-// flags given here, which may name a pixel format (SR_PIXEL_*) in place of SR_PIXEL_RGB565.
+// names and the platform's own; it takes the flags in platforms/desktop/build_flags.txt, then
+// CFLAGS from the environment and the compiler flags given here, which may name a pixel format
+// (SR_PIXEL_*) in place of SR_PIXEL_RGB565.
 //
 // Every build compiles every source and lets ccache skip the unchanged ones, where ccache is on
 // PATH and SR_CCACHE isn't 0. Jobs: -j N, else SR_JOBS, else every core on a CI runner (CI
@@ -21,8 +22,8 @@
 // Tools.
 //
 // Linux: platforms/linux/build/<configuration>/<app>, its resources/ copied beside it as
-// <app>_resources. Builds with CC and CXX (cc and c++ by default), and takes CFLAGS before the
-// flags given; clang takes the Mac's warnings, gcc -Wall -Wextra. Needs the X11 and MIT-SHM
+// <app>_resources. Builds with CC and CXX (cc and c++ by default); clang takes the Mac's
+// warnings, gcc -Wall -Wextra. Needs the X11 and MIT-SHM
 // headers (libx11-dev, libxext-dev); with libxrender-dev the frame is scaled on the X server
 // unless LINUX_XRENDER is 0, and with libxi-dev a trackpad's pinch is a zoom.
 //
@@ -1037,11 +1038,10 @@ int main(int argc, char **argv)
         return 1;
     }
     const char *platform = argv[i++];
-    bool linux_build = strcmp(platform, "linux") == 0;
     const char *cflags = getenv("CFLAGS");
-    if (linux_build && cflags != NULL)
+    if (cflags != NULL)
     {
-        // Linux's compiler flags from the environment, before those given.
+        // Compiler flags from the environment, before those given.
         char *words = format("%s", cflags);
         for (char *word = strtok(words, " \t\n"); word != NULL; word = strtok(NULL, " \t\n"))
         {
@@ -1094,7 +1094,7 @@ int main(int argc, char **argv)
     {
         build_macos(&options);
     }
-    else if (linux_build)
+    else if (strcmp(platform, "linux") == 0)
     {
         build_linux(&options);
     }
