@@ -9366,13 +9366,6 @@ static SR_ALWAYS_INLINE bool sr_bilinear_either_key(sr_pixel_t top, sr_pixel_t b
     return (((uint32_t)top ^ key) * ((uint32_t)bottom ^ key)) == 0;
 }
 
-// A texel of sr_bilinear_run_565_body's row: a pixel, or an alpha pixmap's texel if alpha, a
-// constant.
-static SR_ALWAYS_INLINE uint32_t sr_bilinear_run_texel(const void* row, int32_t column, const bool alpha)
-{
-    return alpha ? ((const sr_alpha_texel_t*)row)[column] : (uint32_t)((const sr_pixel_t*)row)[column];
-}
-
 // Draws the pixels of a 565 scanline from dst while U's pair of columns is inside the scissor
 // and its texels are none or all of them the chroma key, up to dst_end; returns where it
 // stopped, with s->u U there. A pair of the key alone is skipped here, so only the image's
@@ -9388,11 +9381,13 @@ static SR_ALWAYS_INLINE sr_pixel_t* sr_bilinear_run_565_body(sr_bilinear_scanlin
     assert(!(keyed && alpha));
     // Columns count from the scissor's first, so one unsigned compare tests U's pair against both
     // ends and the first column's offset takes no register. U, a texel's offset a step at most
-    // past the image, never comes near enough to the range's ends to wrap.
+    // past the image, never comes near enough to the range's ends to wrap. The rows are typed
+    // as both kinds of texel, the kind not drawn unused.
     const int32_t column_first = s->column_first;
-    const int32_t texel_size = alpha ? (int32_t)sizeof(sr_alpha_texel_t) : (int32_t)sizeof(sr_pixel_t);
-    const void* const p0 = (const uint8_t*)s->p0 + column_first * texel_size;
-    const void* const p1 = (const uint8_t*)s->p1 + column_first * texel_size;
+    const sr_pixel_t* const p0 = (const sr_pixel_t*)s->p0 + column_first;
+    const sr_pixel_t* const p1 = (const sr_pixel_t*)s->p1 + column_first;
+    const sr_alpha_texel_t* const t0 = (const sr_alpha_texel_t*)s->p0 + column_first;
+    const sr_alpha_texel_t* const t1 = (const sr_alpha_texel_t*)s->p1 + column_first;
     const uint32_t fy = s->fy;
     const uint32_t key = s->key;
     const sr_fixed_t u_step = s->u_step;
@@ -9416,21 +9411,18 @@ static SR_ALWAYS_INLINE sr_pixel_t* sr_bilinear_run_565_body(sr_bilinear_scanlin
             top_left = right_top;
             down_left = right_down;
         }
-        else
+        else if (alpha)
         {
-            const uint32_t top = sr_bilinear_run_texel(p0, column, alpha);
-            const uint32_t bottom = sr_bilinear_run_texel(p1, column, alpha);
-            if (keyed ? sr_bilinear_either_key((sr_pixel_t)top, (sr_pixel_t)bottom, key) : alpha && ((top & bottom) >> SR_ALPHA_TEXEL_SHIFT) != 0xffu)
+            const sr_alpha_texel_t top = t0[column];
+            const sr_alpha_texel_t bottom = t1[column];
+            if (((top & bottom) >> SR_ALPHA_TEXEL_SHIFT) != 0xffu)
             {
-                // A pair of the key alone, or of alpha 0 alone, draws nothing. Its right column
-                // is not kept: a pair is only drawn from a left column with no key, or opaque.
-                const bool empty = keyed
-                    ? top == key && bottom == key && sr_bilinear_run_texel(p0, column + 1, alpha) == key && sr_bilinear_run_texel(p1, column + 1, alpha) == key
-                    : ((top | bottom | sr_bilinear_run_texel(p0, column + 1, alpha) | sr_bilinear_run_texel(p1, column + 1, alpha)) >> SR_ALPHA_TEXEL_SHIFT) == 0;
-                if (!empty) { break; }
+                // A pair of alpha 0 alone draws nothing, and so do the pairs after it while U
+                // moves on a column and the new right column has alpha 0, the left being the
+                // last pair's right. Its right column is not kept: a pair is only drawn from an
+                // opaque left column.
+                if (((top | bottom | t0[column + 1] | t1[column + 1]) >> SR_ALPHA_TEXEL_SHIFT) != 0) { break; }
                 right_column = INT32_MIN;
-                // The pairs after it are empty too while U moves on a column and the new right
-                // column is empty, the left one being this pair's right.
                 int32_t empty_column = column;
                 for (;;)
                 {
@@ -9441,9 +9433,7 @@ static SR_ALWAYS_INLINE sr_pixel_t* sr_bilinear_run_565_body(sr_bilinear_scanlin
                     } while (dst != dst_end && SR_FIXED_TO_INT32(u) == empty_column);
                     const int32_t next = SR_FIXED_TO_INT32(u);
                     if (dst == dst_end || next != empty_column + 1 || (uint32_t)next >= pair_count) { break; }
-                    const uint32_t next_top = sr_bilinear_run_texel(p0, next + 1, alpha);
-                    const uint32_t next_bottom = sr_bilinear_run_texel(p1, next + 1, alpha);
-                    if (keyed ? next_top != key || next_bottom != key : ((next_top | next_bottom) >> SR_ALPHA_TEXEL_SHIFT) != 0) { break; }
+                    if (((t0[next + 1] | t1[next + 1]) >> SR_ALPHA_TEXEL_SHIFT) != 0) { break; }
                     empty_column = next;
                 }
                 continue;
@@ -9451,11 +9441,42 @@ static SR_ALWAYS_INLINE sr_pixel_t* sr_bilinear_run_565_body(sr_bilinear_scanlin
             top_left = sr_coverage_spread((sr_pixel_t)top);
             down_left = sr_coverage_spread((sr_pixel_t)bottom) - top_left;
         }
-        const uint32_t top = sr_bilinear_run_texel(p0, column + 1, alpha);
-        const uint32_t bottom = sr_bilinear_run_texel(p1, column + 1, alpha);
-        if (keyed ? sr_bilinear_either_key((sr_pixel_t)top, (sr_pixel_t)bottom, key) : alpha && ((top & bottom) >> SR_ALPHA_TEXEL_SHIFT) != 0xffu) { break; }
-        right_top = sr_coverage_spread((sr_pixel_t)top);
-        right_down = sr_coverage_spread((sr_pixel_t)bottom) - right_top;
+        else
+        {
+            const sr_pixel_t top = p0[column];
+            const sr_pixel_t bottom = p1[column];
+            if (keyed && sr_bilinear_either_key(top, bottom, key))
+            {
+                // A pair of the key alone draws nothing. Its right column is not kept: a pair
+                // is only drawn from a left column with no key.
+                if (top != key || bottom != key || p0[column + 1] != key || p1[column + 1] != key) { break; }
+                right_column = INT32_MIN;
+                do
+                {
+                    ++dst;
+                    u += u_step;
+                } while (dst != dst_end && SR_FIXED_TO_INT32(u) == column);
+                continue;
+            }
+            top_left = sr_coverage_spread(top);
+            down_left = sr_coverage_spread(bottom) - top_left;
+        }
+        if (alpha)
+        {
+            const sr_alpha_texel_t top = t0[column + 1];
+            const sr_alpha_texel_t bottom = t1[column + 1];
+            if (((top & bottom) >> SR_ALPHA_TEXEL_SHIFT) != 0xffu) { break; }
+            right_top = sr_coverage_spread((sr_pixel_t)top);
+            right_down = sr_coverage_spread((sr_pixel_t)bottom) - right_top;
+        }
+        else
+        {
+            const sr_pixel_t top = p0[column + 1];
+            const sr_pixel_t bottom = p1[column + 1];
+            if (keyed && sr_bilinear_either_key(top, bottom, key)) { break; }
+            right_top = sr_coverage_spread(top);
+            right_down = sr_coverage_spread(bottom) - right_top;
+        }
         right_column = column + 1;
 
         const uint32_t across = right_top - top_left;
