@@ -14,15 +14,15 @@
  * - Top: the textured cube, the Utah Teapot (University of Utah), and the cube split into two
  *   submeshes of their own materials, red and blue, which share the cube's texture.
  * - Bottom: the character walking (its clip looked up by name in the pack), and sprites: a
- *   sheet of four frames, a bitmap star, and the cube's checkerboard, the texture the materials
- *   share.
+ *   sheet of four frames, a bitmap star, the cube's checkerboard, the texture the materials
+ *   share, and a magenta glow, an alpha pixmap, over the squares.
  *
  * test_assets_font gives a font through a pack of its own, for the check driver's text_pack.
  *
  * Everything turns with the angle; panning moves the eye. The pack is written and loaded on
  * first use, through the backbuffer's allocator, as are the sheet's image and the z-buffer,
- * which is made again when the backbuffer's size changes. The sheet's colours are exact in 565,
- * so that the pack's pixels convert back to the same ones in an XRGB8888 build.
+ * which is made again when the backbuffer's size changes. The sheet's and the glow's colours are
+ * exact in 565, so that the pack's pixels convert back to the same ones in an XRGB8888 build.
  */
 
 #define ASSETS_EYE_Z SR_INT32_TO_FIXED(12)
@@ -42,6 +42,7 @@ typedef struct
     const sr_3d_sprite_t* sheet_sprite;
     const sr_3d_sprite_t* star_sprite;
     const sr_3d_sprite_t* checkerboard_sprite;
+    const sr_3d_sprite_t* glow_sprite;
 } assets_set_t;
 
 static assets_set_t assets_structs;
@@ -53,8 +54,10 @@ static void assets_make(sr_backbuffer_t* backbuffer)
     static sr_3d_material_t blue;
     static sr_3d_submesh_t halves[2];
     static sr_3d_mesh_t split;
-    static sr_sprite_sheet_t sheets[3];
-    static sr_3d_sprite_t sprites[3];
+    static sr_sprite_sheet_t sheets[4];
+    static sr_3d_sprite_t sprites[4];
+    static sr_alpha_texel_t glow_texels[ASSETS_FRAME * ASSETS_FRAME];
+    static sr_backbuffer_t glow;
     if (assets_structs.cube != NULL) { return; }
     const sr_allocator_t allocator = backbuffer->display->allocator;
 
@@ -96,13 +99,32 @@ static void assets_make(sr_backbuffer_t* backbuffer)
     sheets[0] = (sr_sprite_sheet_t){ .image = image, .w = ASSETS_FRAME, .h = ASSETS_FRAME, .stride_x = ASSETS_FRAME + 1, .count = 4 };
     sheets[1] = (sr_sprite_sheet_t){ .image = star };
     sheets[2] = (sr_sprite_sheet_t){ .image = checkerboard };
+    // A glow fading out from its centre, its alpha 0 in the corners: magenta premultiplied by
+    // alphas whose 5 bits widened to 8 are themselves, so that 565 keeps them.
+    for (int32_t y = 0; y < ASSETS_FRAME; ++y)
+    {
+        for (int32_t x = 0; x < ASSETS_FRAME; ++x)
+        {
+            const int32_t dx = 2 * x - (ASSETS_FRAME - 1);
+            const int32_t dy = 2 * y - (ASSETS_FRAME - 1);
+            const int32_t far = 2 * (ASSETS_FRAME - 1) * (ASSETS_FRAME - 1);
+            const int32_t k = 31 * (far - (dx * dx + dy * dy)) / far;
+            const uint32_t v = (uint32_t)((k << 3) | (k >> 2));
+            glow_texels[y * ASSETS_FRAME + x] = (sr_alpha_texel_t)sr_pack_pixel(v, 0, v) | (sr_alpha_texel_t)v << SR_ALPHA_TEXEL_SHIFT;
+        }
+    }
+    glow = (sr_backbuffer_t){ .buffer = (uint8_t*)glow_texels, .width = ASSETS_FRAME, .height = ASSETS_FRAME,
+        .pitch = ASSETS_FRAME * sizeof(sr_alpha_texel_t), .scissor_x1 = ASSETS_FRAME - 1, .scissor_y1 = ASSETS_FRAME - 1,
+        .type = (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_alpha | sr_backbuffer_type_external) };
+    sheets[3] = (sr_sprite_sheet_t){ .image = &glow };
     sprites[0] = (sr_3d_sprite_t){ .sheet = &sheets[0], .size = { SR_FLOAT_TO_FIXED(1.5f), SR_FLOAT_TO_FIXED(1.5f) } };
     sprites[1] = (sr_3d_sprite_t){ .sheet = &sheets[1], .anchor = SR_3D_SPRITE_BOTTOM, .color = SR_PIXEL_CYAN };
     sprites[2] = (sr_3d_sprite_t){ .sheet = &sheets[2], .size = { SR_FIXED_1, SR_FIXED_1 } };
+    sprites[3] = (sr_3d_sprite_t){ .sheet = &sheets[3], .size = { SR_INT32_TO_FIXED(2), SR_INT32_TO_FIXED(2) } };
 
     const sr_3d_mesh_t* character = test_character_mesh();
     assets_structs = (assets_set_t){ .cube = cube, .teapot = utah_teapot_mesh(), .character = character, .split = &split,
-        .walk = &character->clips[TEST_CHARACTER_CLIP_WALK], .sheet_sprite = &sprites[0], .star_sprite = &sprites[1], .checkerboard_sprite = &sprites[2] };
+        .walk = &character->clips[TEST_CHARACTER_CLIP_WALK], .sheet_sprite = &sprites[0], .star_sprite = &sprites[1], .checkerboard_sprite = &sprites[2], .glow_sprite = &sprites[3] };
 
     // The pack: the meshes, one clip and the sprites by name; their materials, the sheets and
     // the textures through them.
@@ -116,6 +138,7 @@ static void assets_make(sr_backbuffer_t* backbuffer)
         { SR_ASSETS_TYPE_SPRITE, "squares", assets_structs.sheet_sprite },
         { SR_ASSETS_TYPE_SPRITE, "star", assets_structs.star_sprite },
         { SR_ASSETS_TYPE_SPRITE, "checkerboard", assets_structs.checkerboard_sprite },
+        { SR_ASSETS_TYPE_SPRITE, "glow", assets_structs.glow_sprite },
     };
     void* pack;
     uint32_t size;
@@ -132,7 +155,8 @@ static void assets_make(sr_backbuffer_t* backbuffer)
         .walk = (const sr_3d_animation_clip_t*)sr_assets_get(assets, SR_ASSETS_TYPE_CLIP, sr_assets_hash("character/walk")),
         .sheet_sprite = (const sr_3d_sprite_t*)sr_assets_get(assets, SR_ASSETS_TYPE_SPRITE, sr_assets_hash("squares")),
         .star_sprite = (const sr_3d_sprite_t*)sr_assets_get(assets, SR_ASSETS_TYPE_SPRITE, sr_assets_hash("star")),
-        .checkerboard_sprite = (const sr_3d_sprite_t*)sr_assets_get(assets, SR_ASSETS_TYPE_SPRITE, sr_assets_hash("checkerboard")) };
+        .checkerboard_sprite = (const sr_3d_sprite_t*)sr_assets_get(assets, SR_ASSETS_TYPE_SPRITE, sr_assets_hash("checkerboard")),
+        .glow_sprite = (const sr_3d_sprite_t*)sr_assets_get(assets, SR_ASSETS_TYPE_SPRITE, sr_assets_hash("glow")) };
 }
 
 const sr_font_t* test_assets_font(sr_backbuffer_t* backbuffer, const sr_font_t* font)
@@ -221,11 +245,13 @@ void test_3d_assets(sr_backbuffer_t* backbuffer, sr_fixed_t sina, sr_fixed_t cos
     sr_3d_animation_pose(set->walk, 2 * sina, &pose);
     assets_draw(backbuffer, z_buffer, &camera, &light, set->character, &pose, 0, SR_INT32_TO_FIXED(-4), SR_INT32_TO_FIXED(3), sina, cosa);
 
-    sr_3d_sprite_instance_t sprites[3] =
+    // The glow last, as blended things are drawn after what they cover.
+    sr_3d_sprite_instance_t sprites[4] =
     {
         { .sprite = set->sheet_sprite, .position = { SR_INT32_TO_FIXED(-4), SR_INT32_TO_FIXED(-3), 0 }, .frame = (uint16_t)((sina + SR_FIXED_1) * 2 / SR_FIXED_1 % 4) },
         { .sprite = set->star_sprite, .position = { SR_INT32_TO_FIXED(4), SR_INT32_TO_FIXED(-4), 0 }, .flags = sina < 0 ? SR_SPRITE_FLIP_X : 0 },
         { .sprite = set->checkerboard_sprite, .position = { SR_INT32_TO_FIXED(4), SR_INT32_TO_FIXED(-2), SR_FIXED_MUL(cosa, SR_INT32_TO_FIXED(2)) } },
+        { .sprite = set->glow_sprite, .position = { SR_INT32_TO_FIXED(-4), SR_INT32_TO_FIXED(-3), SR_FIXED_1 } },
     };
-    sr_3d_draw_sprites(backbuffer, z_buffer, &camera, sprites, 3);
+    sr_3d_draw_sprites(backbuffer, z_buffer, &camera, sprites, 4);
 }

@@ -1958,7 +1958,7 @@ namespace Editor
 			var size = (uint)pack.Size;
 			pack.Put(0, Bytes(w =>
 			{
-				w.Write(Encoding.ASCII.GetBytes("SRPK")); w.Write((ushort)3); w.Write((ushort)12);
+				w.Write(Encoding.ASCII.GetBytes("SRPK")); w.Write((ushort)4); w.Write((ushort)12);
 				w.Write(size); w.Write((uint)PackTypes); w.Write(sections); w.Write(0); w.Write(0); w.Write(0);
 			}));
 			return (pack.ToArray(), header.ToString());

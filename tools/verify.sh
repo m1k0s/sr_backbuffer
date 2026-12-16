@@ -3,7 +3,7 @@
 # Windows VM: the gate before tools/land.py when the local CI is down. At the same time, with a
 # line for each step as it ends:
 #
-#   tools/verify.sh            this machine: arduino.sh, the regression tests (every
+#   tools/verify.sh            this machine: arduino.sh, check_m3g.py, the regression tests (every
 #                              configuration), the test app in debug and release and the other
 #                              apps in release (Xcode on macOS, build.sh on Linux),
 #                              every ESP32 env, codegen.py and the hello apps on one env
@@ -117,8 +117,9 @@ if $remote; then
     ssh -o BatchMode=yes -J "$linux" "$windows" "robocopy Z:\\verify\\$checkout C:\\verify\\$checkout /MIR /XD build .pio /NFL /NDL /NJH /NJS /NP; if (\$LASTEXITCODE -ge 8) { exit 1 } else { exit 0 }" > /dev/null
 fi
 
-steps="arduino regression app"
+steps="arduino assets regression app"
 step arduino tools/check/arduino.sh
+step assets python3 -I tools/assets/check_m3g.py
 step regression tools/check/regression.sh
 step app app
 if [ -n "$pio" ]; then
