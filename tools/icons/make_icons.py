@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Makes the Linux and Windows apps' icons from the macOS app's icon images.
+"""Makes the desktop apps' icons from the macOS app's icon images.
 
     python3 tools/icons/make_icons.py
 
 Run it again when the Mac icon (platforms/macos/Assets.xcassets/AppIcon.appiconset) changes.
 It writes:
 
+- platforms/macos/AppIcon.icns, which tools/build/build.c puts in each Mac app's bundle: an
+  icns header, then each image as the PNG it is, under the type that names its size and scale.
 - platforms/linux/src/app_icon.h, the images as X's _NET_WM_ICON property wants them: for
   each size its width and height, then its pixels as 0xAARRGGBB (alpha not premultiplied),
   row by row from the top. It decodes the PNGs itself (8-bit RGBA, not interlaced, as the
@@ -25,6 +27,12 @@ LINUX_OUTPUT = os.path.join(REPO, "platforms", "linux", "src", "app_icon.h")
 LINUX_SIZES = (16, 32, 64, 128)
 WINDOWS_OUTPUT = os.path.join(REPO, "platforms", "windows", "assets", "backbuffer.ico")
 WINDOWS_SIZES = (16, 32, 64, 128, 256)  # an .ico entry is at most 256 pixels across
+MACOS_OUTPUT = os.path.join(REPO, "platforms", "macos", "AppIcon.icns")
+# Each icns type and the image it holds: 1x sizes, then 2x (16@2x is 32 pixels, and so on).
+MACOS_TYPES = (
+    (b"ic04", 16), (b"ic05", 32), (b"ic07", 128), (b"ic08", 256), (b"ic09", 512),
+    (b"ic11", 32), (b"ic12", 64), (b"ic13", 256), (b"ic14", 512), (b"ic10", 1024),
+)
 
 
 def paeth(a, b, c):
@@ -124,8 +132,20 @@ def make_windows():
         f.write(data)
 
 
+def make_macos():
+    """Writes the Mac apps' icon (platforms/macos/AppIcon.icns)."""
+    body = b""
+    for kind, size in MACOS_TYPES:
+        with open(os.path.join(SOURCE, "%d.png" % size), "rb") as f:
+            png = f.read()
+        body += struct.pack(">4sI", kind, 8 + len(png)) + png
+    with open(MACOS_OUTPUT, "wb") as f:
+        f.write(struct.pack(">4sI", b"icns", 8 + len(body)) + body)
+
+
 if __name__ == "__main__":
     # Each line as it comes, into a pipe or a file too, for whoever follows the output.
     sys.stdout.reconfigure(line_buffering=True)
+    make_macos()
     make_linux()
     make_windows()

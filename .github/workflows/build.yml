@@ -74,7 +74,7 @@ jobs:
     # every job there. Each job checks out into a folder of its own: the debug information in a
     # cached object may name another job's.
     env:
-      XCODEBUILD_SETTINGS: CODE_SIGNING_ALLOWED=NO
+      SR_SIGN: '-'
       CCACHE_NOHASHDIR: 'true'
       CCACHE_STATSLOG: ${{ runner.temp }}/ccache_stats.log
     steps:

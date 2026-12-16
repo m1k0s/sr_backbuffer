@@ -415,6 +415,14 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- The Mac apps build without Xcode: `platforms/macos/build.sh` runs `tools/build/build.c`, a
+  build program of ours that its first run compiles, and needs only the Command Line Tools. It
+  takes the same arguments, and `-j N` or `SR_JOBS` for the compiles at once (by default the
+  performance cores less two, all of them on a CI runner). The apps compile with `-Wall -Wextra`
+  as well as the warnings Xcode turned on, and build for the Mac's own architecture, not both.
+  `SR_SIGN` names the signing identity ("Apple Development" by default, `-` for an ad hoc
+  signature, `none`), in place of `XCODEBUILD_SETTINGS`. The Xcode project is gone: a new app
+  is a folder in `apps/`, with nothing to add for the Mac.
 - `sr_3d_material_t::alpha`, which was reserved and unused, is now `transparency`, the other way
   round: 0, the default, is opaque, so a material that set `.alpha = SR_FIXED_1` drops the line.
   Asset packs are format 3 (`SR_ASSETS_FORMAT_VERSION`), with the material's transparency where

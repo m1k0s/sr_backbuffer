@@ -1,18 +1,15 @@
 # platforms/macos
 
 `src/main_macos.m` (AppKit alone) describes itself at its top: the loop, the `IOSurface`s the
-frame goes through, resizing, input. The Xcode project (`backbuffer.xcodeproj`) is kept for its
-team and signing; the build scripts call `xcodebuild`.
+frame goes through, resizing, input. `build.sh` runs `tools/build/build.c`
+(`tools/build/AGENTS.md`), which needs only the Command Line Tools: no Xcode project.
 
-- A target per app (the test app's is `backbuffer`) takes synchronised folders
-  (`project.pbxproj`, repo-relative from the main group): everything in them is built or copied
-  into the app unless excepted, so a file in them that isn't code (notes, `.xbm`, `.dox`,
-  generated `docs/`) goes in that folder's exceptions, which are per target. Settings are the
-  project's; a target sets only its app's header path and bundle identifier. An app's group
-  lists `resources` in `explicitFolders`, which copies that folder whole, subfolders kept, to
-  `Contents/Resources/resources`.
-- The pixel format is the target's `SR_PIXEL` setting, which `build.sh` empties when its flags
-  name another.
+- The bundle is `build/<configuration>/<app>.app` (the test app's `backbuffer.app`), with the app's
+  `resources/` in `Contents/Resources/resources`. The icon is `AppIcon.icns`, which
+  `tools/icons/make_icons.py` writes from `Assets.xcassets`: rerun it when those PNGs change.
+- Signing: `SR_SIGN` is the identity, "Apple Development" by default (the hardened runtime and
+  `get-task-allow`, so a debugger attaches); `-` signs ad hoc where there is no certificate, as
+  CI does. Debug with `lldb` or Instruments on the built app.
 - Launch the app with `open` (`run.sh` does): a process started from a shell isn't brought
   to the front.
 - See a frame with `build/<configuration>/<app>.app/Contents/MacOS/<app> --snap FILE.png
