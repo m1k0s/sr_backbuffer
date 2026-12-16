@@ -1,12 +1,14 @@
 // The desktops' build program: builds an app in apps/ with the platform's own compiler, a
 // number of compiles at a time, then links and packages it.
 //
-//   tools/build/bin/build macos|linux|windows [debug|release] [app] [-j N] [compiler flags...]
+//   tools/build/bin/build macos|linux|windows [debug|release] [app] [-j N] [--run]
+//                         [compiler flags...]
 //
 // The platform scripts (platforms/<name>/build.sh, build.bat on Windows) run it after
 // tools/build/bootstrap.sh (.bat) has compiled it; it rebuilds itself when this file is newer
-// than it. Release is the default
-// configuration and the test app (demo, whose executable is backbuffer) the default app. An
+// than it. run.sh (run.bat) is build.sh --run, which starts the app once it is built.
+// -h, --help or -? (/? on Windows) prints the usage. The configuration and the app come in
+// either order, release and the test app (demo, whose executable is backbuffer) by default. An
 // app builds from its folder's .c and .cpp files (and .m on the Mac), the files its sources.txt
 // names and the platform's own; it takes the flags in platforms/desktop/build_flags.txt, then
 // CFLAGS from the environment and the compiler flags given here, which may name a pixel format
@@ -88,11 +90,6 @@ extern char **environ;
 
 // The oldest macOS the apps run on.
 #define MACOS_MINIMUM "14.4"
-
-static const char *usage =
-    "usage: build <platform> [debug|release] [app] [-j N]\n"
-    "             [compiler flags, e.g. -DTEST_NUKLEAR=1 ...]\n"
-    "  platform: macos or linux, or windows on Windows\n";
 
 // A growing list of strings, each owned by the list.
 typedef struct
@@ -541,39 +538,43 @@ static void print_command(const list_t *args)
 }
 #endif
 
-// Prints a finished command's output and deletes it. Output that is only the echo line (and
-// its line end), from a command that succeeded, isn't printed.
-static void print_log(const command_t *command, bool succeeded)
+// A finished command's output, which it deletes (NULL: none), and in *message the part after
+// the echo line, if the output starts with it.
+static char *read_log(const command_t *command, const char **message)
 {
     FILE *file = fopen(command->log, "rb");
     if (file == NULL)
     {
-        return;
+        return NULL;
     }
-    list_t text = {0};
+    char *text = NULL;
+    size_t text_length = 0;
     char buffer[4096];
     size_t length;
-    while ((length = fread(buffer, 1, sizeof(buffer) - 1, file)) > 0)
+    while ((length = fread(buffer, 1, sizeof(buffer), file)) > 0)
     {
-        buffer[length] = '\0';
-        list_add(&text, buffer);
+        char *grown = realloc(text, text_length + length + 1);
+        if (grown == NULL)
+        {
+            fail("out of memory");
+        }
+        text = grown;
+        memcpy(text + text_length, buffer, length);
+        text_length += length;
+        text[text_length] = '\0';
     }
     fclose(file);
     remove(command->log);
-    if (succeeded && command->echo != NULL && text.count == 1)
+    *message = text;
+    if (text != NULL && command->echo != NULL)
     {
-        const char *output = text.items[0];
         size_t echo_length = strlen(command->echo);
-        if (strncmp(output, command->echo, echo_length) == 0 &&
-            strspn(output + echo_length, "\r\n") == strlen(output + echo_length))
+        if (strncmp(text, command->echo, echo_length) == 0)
         {
-            return;
+            *message = text + echo_length + strspn(text + echo_length, "\r\n");
         }
     }
-    for (int32_t i = 0; i < text.count; i++)
-    {
-        fputs(text.items[i], stderr);
-    }
+    return text;
 }
 
 #if defined(_WIN32)
@@ -693,7 +694,10 @@ static int32_t wait_any(const process_t *running, int32_t count, bool *succeeded
 #endif
 
 // Runs the commands, at most jobs at a time, in the order given. After one fails it starts no
-// more, and returns false once those running have finished.
+// more, and returns false once those running have finished. Their output is printed as each
+// ends, but for output that is only the echo line from one that succeeded, and that of a
+// failure that says what the first did (a bad flag fails every compile alike), which is
+// counted.
 static bool run_all(const command_t *commands, int32_t count, int32_t jobs)
 {
     process_t running[MAX_JOBS];
@@ -701,6 +705,8 @@ static bool run_all(const command_t *commands, int32_t count, int32_t jobs)
     int32_t running_count = 0;
     int32_t next = 0;
     bool failed = false;
+    char *first_failure = NULL;
+    int32_t repeated = 0;
     while (running_count > 0 || (next < count && !failed))
     {
         while (running_count < jobs && next < count && !failed)
@@ -721,25 +727,43 @@ static bool run_all(const command_t *commands, int32_t count, int32_t jobs)
         bool succeeded;
         int32_t i = wait_any(running, running_count, &succeeded);
         const command_t *command = &commands[running_index[i]];
-        if (command->log != NULL)
+        const char *message = NULL;
+        char *text = command->log != NULL ? read_log(command, &message) : NULL;
+        bool repeats = !succeeded && failed && first_failure != NULL && message != NULL &&
+                       strcmp(message, first_failure) == 0;
+        if (repeats)
         {
-            print_log(command, succeeded);
+            repeated++;
+        }
+        else if (text != NULL && (!succeeded || *message != '\0'))
+        {
+            fputs(text, stderr);
         }
         if (!succeeded)
         {
-            if (!failed && !on_ci)
+            if (!failed)
             {
-                // Locally the failed command isn't printed before it runs: name it.
-                fputs("build: failed: ", stderr);
-                fflush(stderr);
-                print_command(&command->args);
+                first_failure = message != NULL ? format("%s", message) : NULL;
+                if (!on_ci)
+                {
+                    // Locally the failed command isn't printed before it runs: name it.
+                    fputs("build: failed: ", stderr);
+                    fflush(stderr);
+                    print_command(&command->args);
+                }
             }
             failed = true;
         }
+        free(text);
         running_count--;
         running[i] = running[running_count];
         running_index[i] = running_index[running_count];
     }
+    if (repeated > 0)
+    {
+        fprintf(stderr, "build: %d more failed the same way\n", (int)repeated);
+    }
+    free(first_failure);
     return !failed;
 }
 
@@ -957,6 +981,7 @@ typedef struct
     const char *configuration;
     const char *app;
     const char *jobs;
+    bool run;
     list_t flags;
 } options_t;
 
@@ -1121,7 +1146,8 @@ static bool compile_all(const compile_t *compile, const list_t *sources, int32_t
 }
 
 #if !defined(_WIN32)
-static void build_macos(const options_t *options)
+// Returns the bundle's full path.
+static char *build_macos(const options_t *options)
 {
     bool debug = options->debug;
     const char *app = options->app;
@@ -1267,7 +1293,9 @@ static void build_macos(const options_t *options)
     }
 
     char cwd[PATH_MAX];
-    printf("built %s/%s\n", getcwd(cwd, sizeof(cwd)) ? cwd : ".", bundle);
+    char *built = format("%s/%s", getcwd(cwd, sizeof(cwd)) ? cwd : ".", bundle);
+    printf("built %s\n", built);
+    return built;
 }
 
 // Whether the compiler is clang, by the first line it prints for --version.
@@ -1288,7 +1316,8 @@ static void add_warnings(bool clang, list_t *args)
     list_add_many(args, clang ? clang_warnings : gcc_warnings);
 }
 
-static void build_linux(const options_t *options)
+// Returns the executable's full path.
+static char *build_linux(const options_t *options)
 {
     const char *app = options->app;
     const char *name = strcmp(app, "demo") == 0 ? "backbuffer" : app;
@@ -1384,10 +1413,11 @@ static void build_linux(const options_t *options)
     }
 
     char cwd[PATH_MAX];
-    printf("built %s/%s (RENDER: %s, pinch: %s)\n", getcwd(cwd, sizeof(cwd)) ? cwd : ".",
-           executable,
+    char *built = format("%s/%s", getcwd(cwd, sizeof(cwd)) ? cwd : ".", executable);
+    printf("built %s (RENDER: %s, pinch: %s)\n", built,
            render ? "yes" : render_off ? "no, LINUX_XRENDER=0" : "no, install libxrender-dev",
            xinput ? "yes" : "no, install libxi-dev");
+    return built;
 }
 #endif
 
@@ -1451,7 +1481,8 @@ static const char *const cl_warnings[] = {
     "/wd4702", "/wd4116", "/wd4701", "/wd5287", NULL,
 };
 
-static void build_windows(const options_t *options, const char *build_dir)
+// Returns the executable's full path.
+static char *build_windows(const options_t *options, const char *build_dir)
 {
     const char *app = options->app;
     const char *name = strcmp(app, "demo") == 0 ? "backbuffer" : app;
@@ -1564,6 +1595,7 @@ static void build_windows(const options_t *options, const char *build_dir)
         *c = *c == '/' ? '\\' : *c;
     }
     printf("built %s (%s)\n", built, cc);
+    return built;
 }
 #endif
 
@@ -1574,6 +1606,126 @@ static bool is_flag(const char *argument)
     return argument[0] == '-' || argument[0] == '/';
 #else
     return argument[0] == '-';
+#endif
+}
+
+// Whether the argument asks for the usage.
+static bool is_help(const char *argument)
+{
+#if defined(_WIN32)
+    if (strcmp(argument, "/?") == 0 || _stricmp(argument, "/help") == 0)
+    {
+        return true;
+    }
+#endif
+    return strcmp(argument, "-h") == 0 || strcmp(argument, "--help") == 0 ||
+           strcmp(argument, "-help") == 0 || strcmp(argument, "-?") == 0 ||
+           strcmp(argument, "help") == 0;
+}
+
+// Whether apps/<name> is an app: a folder with an app.c.
+static bool is_app(const char *name)
+{
+    if (strpbrk(name, "/\\") != NULL)
+    {
+        return false;
+    }
+    char *app_c = format("apps/%s/app.c", name);
+    bool app = is_file(app_c);
+    free(app_c);
+    return app;
+}
+
+// Prints the usage, as the platform's scripts take it, to the file. The platform is the one
+// given, or this one's if that isn't one.
+static void print_usage(FILE *file, const char *platform)
+{
+#if defined(_WIN32)
+    (void)platform;
+    const char *scripts = "platforms\\windows\\build.bat", *run_script = "run.bat";
+    const char *help = "/?, -h, --help";
+    const char *environment = "CC=clang-cl or cl, CFLAGS, SR_JOBS, SR_CCACHE=0, BUILD_DIR";
+#else
+#if defined(__APPLE__)
+    bool mac = platform == NULL || strcmp(platform, "linux") != 0;
+#else
+    bool mac = platform != NULL && strcmp(platform, "macos") == 0;
+#endif
+    const char *scripts = mac ? "platforms/macos/build.sh" : "platforms/linux/build.sh";
+    const char *run_script = "run.sh";
+    const char *help = "-h, --help, -?";
+    const char *environment = mac ? "CFLAGS, SR_JOBS, SR_CCACHE=0, SR_SIGN"
+                                  : "CC, CXX, CFLAGS, SR_JOBS, SR_CCACHE=0, LINUX_XRENDER=0";
+#endif
+    fprintf(file,
+            "usage: %s [debug|release] [app] [-j N] [compiler flags...]\n"
+            "  %s takes the same arguments, builds, then starts the app.\n"
+            "  debug|release   the configuration, release by default\n"
+            "  app             a folder in apps/, demo (the test app) by default:\n"
+            "                 ",
+            scripts, run_script);
+    list_t names = {0};
+    list_folder("apps", &names);
+    qsort(names.items, (size_t)names.count, sizeof(char *), compare_strings);
+    int32_t column = 17;
+    for (int32_t i = 0; i < names.count; i++)
+    {
+        if (!is_app(names.items[i]))
+        {
+            continue;
+        }
+        int32_t length = (int32_t)strlen(names.items[i]) + 1;
+        if (column + length > 100)
+        {
+            fputs("\n                 ", file);
+            column = 17;
+        }
+        fprintf(file, " %s", names.items[i]);
+        column += length;
+    }
+    fprintf(file,
+            "\n"
+            "  -j N            compiles at once, SR_JOBS by default, else the cores less two\n"
+            "  compiler flags  given to every compile, e.g. -DTEST_NUKLEAR=1; a pixel format\n"
+            "                  (-DSR_PIXEL_XRGB8888) replaces SR_PIXEL_RGB565\n"
+            "  %-15s this\n"
+            "  environment     %s;\n"
+            "                  CI=1 prints every command\n",
+            help, environment);
+}
+
+// Starts the app built at the path, from the folder the program started in.
+static void start_app(const char *built, const char *start_folder)
+{
+    if (chdir(start_folder) != 0)
+    {
+        fail("can't enter %s: %s", start_folder, strerror(errno));
+    }
+    printf("running %s\n", built);
+    fflush(stdout);
+#if defined(_WIN32)
+    // As start does: the app runs on, and the build ends.
+    list_t args = {0};
+    list_add(&args, built);
+    char *line = command_line(&args);
+    STARTUPINFOA startup = {0};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION information;
+    if (!CreateProcessA(built, line, NULL, NULL, FALSE, 0, NULL, NULL, &startup, &information))
+    {
+        fail("can't run %s: error %lu", built, GetLastError());
+    }
+    CloseHandle(information.hThread);
+    CloseHandle(information.hProcess);
+#elif defined(__APPLE__)
+    // open brings the app to the front, which a process started from a shell isn't.
+    char *const open_args[] = {"open", (char *)built, NULL};
+    execvp("open", open_args);
+    fail("can't run open: %s", strerror(errno));
+#else
+    char *const app_args[] = {(char *)built, NULL};
+    execv(built, app_args);
+    fail("can't run %s: %s", built, strerror(errno));
 #endif
 }
 
@@ -1608,6 +1760,12 @@ int main(int argc, char **argv)
         repo = parent;
     }
     rebuild_self(self, repo, argv);
+    // The folder the app runs in, with --run.
+    char start_folder[PATH_MAX];
+    if (getcwd(start_folder, sizeof(start_folder)) == NULL)
+    {
+        fail("can't find the current folder: %s", strerror(errno));
+    }
     if (chdir(repo) != 0)
     {
         fail("can't enter %s: %s", repo, strerror(errno));
@@ -1615,14 +1773,21 @@ int main(int argc, char **argv)
     const char *ci = getenv("CI");
     on_ci = ci != NULL && *ci != '\0';
 
-    options_t options = {false, "release", "demo", NULL, {0}};
-    int32_t i = 1;
-    if (i >= argc)
+    options_t options = {false, NULL, NULL, NULL, false, {0}};
+    const char *platform = argc > 1 ? argv[1] : NULL;
+    for (int32_t i = 1; i < argc; i++)
     {
-        fputs(usage, stderr);
+        if (is_help(argv[i]))
+        {
+            print_usage(stdout, platform);
+            return 0;
+        }
+    }
+    if (platform == NULL)
+    {
+        print_usage(stderr, NULL);
         return 1;
     }
-    const char *platform = argv[i++];
     const char *cflags = getenv("CFLAGS");
     if (cflags != NULL)
     {
@@ -1634,66 +1799,90 @@ int main(int argc, char **argv)
         }
         free(words);
     }
-    if (i < argc && (strcmp(argv[i], "debug") == 0 || strcmp(argv[i], "release") == 0))
+    // The configuration and the app in either order, before or among the flags.
+    for (int32_t i = 2; i < argc; i++)
     {
-        options.configuration = argv[i++];
-        options.debug = strcmp(options.configuration, "debug") == 0;
-    }
-    if (i < argc && !is_flag(argv[i]))
-    {
-        options.app = argv[i++];
-    }
-    for (; i < argc; i++)
-    {
-        if (strcmp(argv[i], "-j") == 0)
+        const char *argument = argv[i];
+        const char *error = NULL;
+        if (strcmp(argument, "-j") == 0)
         {
             if (i + 1 >= argc)
             {
-                fprintf(stderr, "build: -j needs a number\n%s", usage);
-                return 1;
+                error = "-j needs a number";
             }
-            options.jobs = argv[++i];
+            else
+            {
+                options.jobs = argv[++i];
+            }
         }
-        else if (strncmp(argv[i], "-j", 2) == 0 && argv[i][2] != '\0')
+        else if (strncmp(argument, "-j", 2) == 0 && argument[2] != '\0')
         {
-            options.jobs = argv[i] + 2;
+            options.jobs = argument + 2;
         }
-        else if (is_flag(argv[i]))
+        else if (strcmp(argument, "--run") == 0)
         {
-            list_add(&options.flags, argv[i]);
+            options.run = true;
+        }
+        else if (is_flag(argument))
+        {
+            list_add(&options.flags, argument);
+        }
+        else if (strcmp(argument, "debug") == 0 || strcmp(argument, "release") == 0)
+        {
+            if (options.configuration != NULL && strcmp(options.configuration, argument) != 0)
+            {
+                error = "debug or release, not both";
+            }
+            options.configuration = argument;
+        }
+        else if (options.app != NULL)
+        {
+            error = format("one app at a time, not %s and %s", options.app, argument);
+        }
+        else if (!is_app(argument))
+        {
+            error = format("not an app: %s (no apps/%s/app.c)", argument, argument);
         }
         else
         {
-            fprintf(stderr, "build: not a compiler flag: %s\n%s", argv[i], usage);
+            options.app = argument;
+        }
+        if (error != NULL)
+        {
+            fprintf(stderr, "build: %s\n", error);
+            print_usage(stderr, platform);
             return 1;
         }
     }
-    char *app_folder = format("apps/%s", options.app);
-    if (strpbrk(options.app, "/\\") != NULL || !is_directory(app_folder))
-    {
-        fprintf(stderr, "build: no app in apps/%s\n%s", options.app, usage);
-        return 1;
-    }
+    options.configuration = options.configuration != NULL ? options.configuration : "release";
+    options.debug = strcmp(options.configuration, "debug") == 0;
+    options.app = options.app != NULL ? options.app : "demo";
 
+    char *built = NULL;
 #if defined(_WIN32)
     if (strcmp(platform, "windows") == 0)
     {
-        build_windows(&options, build_dir);
+        built = build_windows(&options, build_dir);
     }
 #else
     if (strcmp(platform, "macos") == 0)
     {
-        build_macos(&options);
+        built = build_macos(&options);
     }
     else if (strcmp(platform, "linux") == 0)
     {
-        build_linux(&options);
+        built = build_linux(&options);
     }
 #endif
     else
     {
-        fprintf(stderr, "build: not a platform: %s\n%s", platform, usage);
+        fprintf(stderr, "build: not a platform: %s\n", platform);
+        print_usage(stderr, NULL);
         return 1;
+    }
+    if (options.run)
+    {
+        start_app(built, start_folder);
     }
     return 0;
 }
