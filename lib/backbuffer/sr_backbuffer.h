@@ -9429,11 +9429,23 @@ static SR_ALWAYS_INLINE sr_pixel_t* sr_bilinear_run_565_body(sr_bilinear_scanlin
                     : ((top | bottom | sr_bilinear_run_texel(p0, column + 1, alpha) | sr_bilinear_run_texel(p1, column + 1, alpha)) >> SR_ALPHA_TEXEL_SHIFT) == 0;
                 if (!empty) { break; }
                 right_column = INT32_MIN;
-                do
+                // The pairs after it are empty too while U moves on a column and the new right
+                // column is empty, the left one being this pair's right.
+                int32_t empty_column = column;
+                for (;;)
                 {
-                    ++dst;
-                    u += u_step;
-                } while (dst != dst_end && SR_FIXED_TO_INT32(u) == column);
+                    do
+                    {
+                        ++dst;
+                        u += u_step;
+                    } while (dst != dst_end && SR_FIXED_TO_INT32(u) == empty_column);
+                    const int32_t next = SR_FIXED_TO_INT32(u);
+                    if (dst == dst_end || next != empty_column + 1 || (uint32_t)next >= pair_count) { break; }
+                    const uint32_t next_top = sr_bilinear_run_texel(p0, next + 1, alpha);
+                    const uint32_t next_bottom = sr_bilinear_run_texel(p1, next + 1, alpha);
+                    if (keyed ? next_top != key || next_bottom != key : ((next_top | next_bottom) >> SR_ALPHA_TEXEL_SHIFT) != 0) { break; }
+                    empty_column = next;
+                }
                 continue;
             }
             top_left = sr_coverage_spread((sr_pixel_t)top);
@@ -10253,8 +10265,10 @@ static void sr_interpolate_scanline_UV_pixmap_alpha_bilinear(sr_backbuffer_t* ba
         const sr_alpha_texel_t t11 = p1[column1];
 
 #if !defined(SR_PIXEL_XRGB8888)
-        // A pair the run can draw goes back to it, unless the run has just stopped at it.
-        if (!run && u == uc && column0 != column1 && (((t00 & t01 & t10 & t11) >> SR_ALPHA_TEXEL_SHIFT) == 0xffu || ((t00 | t01 | t10 | t11) >> SR_ALPHA_TEXEL_SHIFT) == 0))
+        // A pair the run can draw goes back to it, unless the run has just stopped at it. One
+        // with U clamped goes back too, which the run hands straight back: rare enough not to
+        // test for here.
+        if (!run && (((t00 & t01 & t10 & t11) >> SR_ALPHA_TEXEL_SHIFT) == 0xffu || ((t00 | t01 | t10 | t11) >> SR_ALPHA_TEXEL_SHIFT) == 0))
         {
             run = true;
             continue;
