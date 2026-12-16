@@ -1,8 +1,8 @@
 # 5. The Mac runner
 
 After [the Windows runner](4_windows_runner.md). The runner on the Mac takes the workflow's
-`macos-latest` job: `platforms/macos/build.sh debug` and `release` (Xcode), about 30 s. On GitHub
-that job still runs only when started by hand; on the local Gitea it runs on every push.
+`macos-latest` job: `platforms/macos/build.sh` for each app (Xcode, through ccache: step 4). On
+GitHub that job still runs only when started by hand; on the local Gitea it runs on every push.
 
 ## How it runs
 
@@ -91,13 +91,25 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.gitea.act_runner.pli
 ```
 
 The agent puts `/opt/local/bin` on the runner's `PATH`, where MacPorts' Node.js is
-(`actions/checkout` needs it). macOS now asks whether ActRunner may find devices on local
+(`actions/checkout` needs it). It sets no `ProcessType`: as `Background`, macOS keeps the
+jobs on the efficiency cores and throttles their I/O, and a build takes seven times as long. macOS now asks whether ActRunner may find devices on local
 networks: **Allow**, then check that it's on in **Local Network**. The log should say
 `declare successfully`:
 
 ```bash
 tail -1 ~/act_runner/runner.log
 ```
+
+## 4. ccache
+
+`build.sh` compiles through ccache when it is on `PATH`, which the agent's `/opt/local/bin` is;
+the job caches in `~/Library/Caches/ccache`. From MacPorts:
+
+```bash
+sudo port install ccache
+```
+
+No restart. `ccache -C` empties the cache.
 
 ## Running it
 
