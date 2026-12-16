@@ -115,8 +115,10 @@ if $remote; then
         rsync -a --delete --exclude=.git --exclude=.pio --exclude=/tools/build/bin/ \
             --include=/tools/build/ --exclude=build/ --exclude=docs/ ./ "$linux:$folder/"
     done
-    # The VM builds from a copy on its own disk, C:, which reads faster than Z: (its share).
-    ssh -o BatchMode=yes -J "$linux" "$windows" "robocopy Z:\\verify\\$checkout C:\\verify\\$checkout /MIR /XD build .pio /NFL /NDL /NJH /NJS /NP; if (\$LASTEXITCODE -ge 8) { exit 1 } else { exit 0 }" > /dev/null
+    # The VM builds from a copy on its own disk, C:, which reads faster than Z: (its share). The
+    # copy above has no build/ folders but tools/build; the VM's own build program, in its bin/,
+    # stays.
+    ssh -o BatchMode=yes -J "$linux" "$windows" "robocopy Z:\\verify\\$checkout C:\\verify\\$checkout /MIR /XD .pio C:\\verify\\$checkout\\tools\\build\\bin /NFL /NDL /NJH /NJS /NP; if (\$LASTEXITCODE -ge 8) { exit 1 } else { exit 0 }" > /dev/null
 fi
 
 steps="arduino assets regression app"

@@ -1,10 +1,11 @@
 // The desktops' build program: builds an app in apps/ with the platform's own compiler, a
 // number of compiles at a time, then links and packages it.
 //
-//   tools/build/bin/build macos|linux [debug|release] [app] [-j N] [compiler flags...]
+//   tools/build/bin/build macos|linux|windows [debug|release] [app] [-j N] [compiler flags...]
 //
-// The platform scripts (platforms/<name>/build.sh) run it after tools/build/bootstrap.sh has
-// compiled it; it rebuilds itself when this file is newer than it. Release is the default
+// The platform scripts (platforms/<name>/build.sh, build.bat on Windows) run it after
+// tools/build/bootstrap.sh (.bat) has compiled it; it rebuilds itself when this file is newer
+// than it. Release is the default
 // configuration and the test app (demo, whose executable is backbuffer) the default app. An
 // app builds from its folder's .c and .cpp files (and .m on the Mac), the files its sources.txt
 // names and the platform's own; it takes the flags in platforms/desktop/build_flags.txt, then
@@ -27,37 +28,60 @@
 // headers (libx11-dev, libxext-dev); with libxrender-dev the frame is scaled on the X server
 // unless LINUX_XRENDER is 0, and with libxi-dev a trackpad's pinch is a zoom.
 //
+// Windows: platforms/windows/build/<configuration>/<app>.exe, or under BUILD_DIR if it is set,
+// its resources/ copied beside it as <app>_resources. Builds with CC, clang-cl (the default) or
+// cl, in the environment platforms/windows/compiler.bat sets up; clang-cl takes the Mac's
+// warnings beside /W4. The icon goes in through rc.
+//
 // It depends on nothing in the repository but the lists it reads, so that a change to the code
 // it builds can't break it.
-#if defined(__APPLE__)
+#if defined(_WIN32)
+#define _CRT_SECURE_NO_WARNINGS
+#define _CRT_NONSTDC_NO_DEPRECATE
+#define WIN32_LEAN_AND_MEAN
+#elif defined(__APPLE__)
 #define _DARWIN_C_SOURCE
 #else
 #define _XOPEN_SOURCE 700
 #endif
 
-#include <dirent.h>
 #include <errno.h>
-#include <fcntl.h>
 #include <limits.h>
-#include <spawn.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(_WIN32)
+#include <direct.h>
+#include <process.h>
+#include <windows.h>
+#else
+#include <dirent.h>
+#include <fcntl.h>
+#include <spawn.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#endif
 #if defined(__APPLE__)
 #include <sys/sysctl.h>
 #endif
 
-extern char **environ;
-
+#if defined(_WIN32)
+// How the program compiles itself; tools/build/bootstrap.bat holds the same flags.
+#define SELF_COMPILER "cl"
+#define SELF_FLAGS "/nologo", "/std:c11", "/O2", "/W4", "/WX"
+#define PATH_MAX 4096
+typedef HANDLE process_t;
+#else
 // How the program compiles itself; tools/build/bootstrap.sh holds the same flags.
 #define SELF_COMPILER "cc"
 #define SELF_FLAGS "-std=c99", "-O2", "-Wall", "-Wextra", "-Werror"
+typedef pid_t process_t;
+extern char **environ;
+#endif
 
 // At most this many compiles at once: Windows waits on at most 64 processes.
 #define MAX_JOBS 64
@@ -68,7 +92,7 @@ extern char **environ;
 static const char *usage =
     "usage: build <platform> [debug|release] [app] [-j N]\n"
     "             [compiler flags, e.g. -DTEST_NUKLEAR=1 ...]\n"
-    "  platform: macos or linux\n";
+    "  platform: macos or linux, or windows on Windows\n";
 
 // A growing list of strings, each owned by the list.
 typedef struct
@@ -78,11 +102,13 @@ typedef struct
     int32_t capacity;
 } list_t;
 
-// A command and the file its output goes to (NULL: the program's own output).
+// A command, the file its output goes to (NULL: the program's own output) and a line of that
+// output not worth showing if the command succeeds (NULL: none): cl prints its source's name.
 typedef struct
 {
     list_t args;
     char *log;
+    const char *echo;
 } command_t;
 
 static bool on_ci;
@@ -162,6 +188,37 @@ static bool ends_with(const char *text, const char *end)
     return text_length >= end_length && strcmp(text + text_length - end_length, end) == 0;
 }
 
+#if defined(_WIN32)
+static bool is_directory(const char *path)
+{
+    DWORD attributes = GetFileAttributesA(path);
+    return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+}
+
+static bool is_file(const char *path)
+{
+    DWORD attributes = GetFileAttributesA(path);
+    return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0;
+}
+
+// When the file last changed, in nanoseconds since 1601, or -1 if it doesn't exist.
+static int64_t modified(const char *path)
+{
+    WIN32_FILE_ATTRIBUTE_DATA data;
+    if (!GetFileAttributesExA(path, GetFileExInfoStandard, &data))
+    {
+        return -1;
+    }
+    uint64_t ticks = (uint64_t)data.ftLastWriteTime.dwHighDateTime << 32 |
+                     data.ftLastWriteTime.dwLowDateTime;
+    return (int64_t)ticks * 100;
+}
+
+static bool is_separator(char c)
+{
+    return c == '/' || c == '\\';
+}
+#else
 static bool is_directory(const char *path)
 {
     struct stat status;
@@ -189,10 +246,20 @@ static int64_t modified(const char *path)
 #endif
 }
 
+static bool is_separator(char c)
+{
+    return c == '/';
+}
+#endif
+
 // The path's folder, as a new string.
 static char *folder_of(const char *path)
 {
-    const char *slash = strrchr(path, '/');
+    const char *slash = NULL;
+    for (const char *c = path; *c != '\0'; c++)
+    {
+        slash = is_separator(*c) ? c : slash;
+    }
     if (slash == NULL)
     {
         return format(".");
@@ -205,11 +272,17 @@ static void make_folders(const char *path)
     char *partial = format("%s", path);
     for (char *c = partial + 1;; c++)
     {
-        if (*c == '/' || *c == '\0')
+        if (is_separator(*c) || *c == '\0')
         {
             char end = *c;
             *c = '\0';
-            if (mkdir(partial, 0755) != 0 && errno != EEXIST)
+            // A drive (C:) exists but can't be made, hence the second test.
+#if defined(_WIN32)
+            int result = _mkdir(partial);
+#else
+            int result = mkdir(partial, 0755);
+#endif
+            if (result != 0 && errno != EEXIST && !is_directory(partial))
             {
                 fail("can't make %s: %s", partial, strerror(errno));
             }
@@ -223,6 +296,7 @@ static void make_folders(const char *path)
     free(partial);
 }
 
+#if !defined(_WIN32)
 static void write_file(const char *path, const char *text)
 {
     FILE *file = fopen(path, "wb");
@@ -231,6 +305,7 @@ static void write_file(const char *path, const char *text)
         fail("can't write %s: %s", path, strerror(errno));
     }
 }
+#endif
 
 // Adds the file's lines to the list but blank lines and those starting with #, each with what
 // prefix puts before it. False if there is no such file.
@@ -265,26 +340,61 @@ static int compare_strings(const void *a, const void *b)
     return strcmp(*(char *const *)a, *(char *const *)b);
 }
 
-// Adds the folder's files whose names end in the extension, in name order, as folder/name.
-static void add_files(const char *folder, const char *extension, list_t *files)
+// Adds the names in the folder, but those starting with a dot, to the list. False if there is
+// no such folder.
+static bool list_folder(const char *folder, list_t *names)
 {
+#if defined(_WIN32)
+    char *pattern = format("%s/*", folder);
+    WIN32_FIND_DATAA entry;
+    HANDLE search = FindFirstFileA(pattern, &entry);
+    free(pattern);
+    if (search == INVALID_HANDLE_VALUE)
+    {
+        return false;
+    }
+    do
+    {
+        if (entry.cFileName[0] != '.')
+        {
+            list_add(names, entry.cFileName);
+        }
+    } while (FindNextFileA(search, &entry));
+    FindClose(search);
+#else
     DIR *directory = opendir(folder);
     if (directory == NULL)
     {
-        return;
+        return false;
     }
-    list_t found = {0};
     struct dirent *entry;
     while ((entry = readdir(directory)) != NULL)
     {
-        char *path = format("%s/%s", folder, entry->d_name);
-        if (ends_with(entry->d_name, extension) && entry->d_name[0] != '.' && is_file(path))
+        if (entry->d_name[0] != '.')
+        {
+            list_add(names, entry->d_name);
+        }
+    }
+    closedir(directory);
+#endif
+    return true;
+}
+
+// Adds the folder's files whose names end in the extension, in name order, as folder/name.
+static void add_files(const char *folder, const char *extension, list_t *files)
+{
+    list_t names = {0};
+    list_t found = {0};
+    list_folder(folder, &names);
+    for (int32_t i = 0; i < names.count; i++)
+    {
+        char *path = format("%s/%s", folder, names.items[i]);
+        if (ends_with(names.items[i], extension) && is_file(path))
         {
             list_add(&found, path);
         }
         free(path);
     }
-    closedir(directory);
     if (found.count > 0)
     {
         qsort(found.items, (size_t)found.count, sizeof(char *), compare_strings);
@@ -295,13 +405,25 @@ static void add_files(const char *folder, const char *extension, list_t *files)
 // The program's full path on PATH, as a new string, or NULL.
 static char *find_on_path(const char *name)
 {
+#if defined(_WIN32)
+    const char separator = ';';
+    const char *suffix = ".exe";
+#else
+    const char separator = ':';
+    const char *suffix = "";
+#endif
     const char *path = getenv("PATH");
     while (path != NULL && *path != '\0')
     {
-        const char *end = strchr(path, ':');
+        const char *end = strchr(path, separator);
         size_t length = end ? (size_t)(end - path) : strlen(path);
-        char *candidate = format("%.*s/%s", (int)length, length ? path : ".", name);
-        if (access(candidate, X_OK) == 0 && is_file(candidate))
+        char *candidate = format("%.*s/%s%s", (int)length, length ? path : ".", name, suffix);
+#if defined(_WIN32)
+        bool found = is_file(candidate);
+#else
+        bool found = access(candidate, X_OK) == 0 && is_file(candidate);
+#endif
+        if (found)
         {
             return candidate;
         }
@@ -311,6 +433,7 @@ static char *find_on_path(const char *name)
     return NULL;
 }
 
+#if !defined(_WIN32)
 // The first line a shell command prints, as a new string, or NULL if it fails.
 static char *first_line_of(const char *command)
 {
@@ -328,7 +451,67 @@ static char *first_line_of(const char *command)
     line[strcspn(line, "\r\n")] = '\0';
     return format("%s", line);
 }
+#endif
 
+#if defined(_WIN32)
+// The command line CreateProcess takes for the arguments, as a new string, quoted as the C
+// runtime splits it back into them.
+static char *command_line(const list_t *args)
+{
+    size_t size = 1;
+    for (int32_t i = 0; i < args->count; i++)
+    {
+        size += 2 * strlen(args->items[i]) + 3;
+    }
+    char *line = allocate(size);
+    char *out = line;
+    for (int32_t i = 0; i < args->count; i++)
+    {
+        const char *arg = args->items[i];
+        if (i > 0)
+        {
+            *out++ = ' ';
+        }
+        if (*arg != '\0' && strpbrk(arg, " \t\"") == NULL)
+        {
+            strcpy(out, arg);
+            out += strlen(arg);
+            continue;
+        }
+        // Backslashes are literal but before a quote, where each pair is one backslash.
+        *out++ = '"';
+        for (const char *c = arg;; c++)
+        {
+            size_t backslashes = 0;
+            while (*c == '\\')
+            {
+                backslashes++;
+                c++;
+            }
+            size_t copies = *c == '\0' ? 2 * backslashes : *c == '"' ? 2 * backslashes + 1 : backslashes;
+            memset(out, '\\', copies);
+            out += copies;
+            if (*c == '\0')
+            {
+                break;
+            }
+            *out++ = *c;
+        }
+        *out++ = '"';
+    }
+    *out = '\0';
+    return line;
+}
+
+// Prints a command as CreateProcess takes it, after "+ ".
+static void print_command(const list_t *args)
+{
+    char *line = command_line(args);
+    printf("+ %s\n", line);
+    fflush(stdout);
+    free(line);
+}
+#else
 // Prints a command as a shell would take it, after "+ ", as set -x does.
 static void print_command(const list_t *args)
 {
@@ -356,26 +539,108 @@ static void print_command(const list_t *args)
     fputs("\n", stdout);
     fflush(stdout);
 }
+#endif
 
-// Prints a finished command's output and deletes it.
-static void print_log(const char *log)
+// Prints a finished command's output and deletes it. Output that is only the echo line (and
+// its line end), from a command that succeeded, isn't printed.
+static void print_log(const command_t *command, bool succeeded)
 {
-    FILE *file = fopen(log, "rb");
+    FILE *file = fopen(command->log, "rb");
     if (file == NULL)
     {
         return;
     }
+    list_t text = {0};
     char buffer[4096];
     size_t length;
-    while ((length = fread(buffer, 1, sizeof(buffer), file)) > 0)
+    while ((length = fread(buffer, 1, sizeof(buffer) - 1, file)) > 0)
     {
-        fwrite(buffer, 1, length, stderr);
+        buffer[length] = '\0';
+        list_add(&text, buffer);
     }
     fclose(file);
-    remove(log);
+    remove(command->log);
+    if (succeeded && command->echo != NULL && text.count == 1)
+    {
+        const char *output = text.items[0];
+        size_t echo_length = strlen(command->echo);
+        if (strncmp(output, command->echo, echo_length) == 0 &&
+            strspn(output + echo_length, "\r\n") == strlen(output + echo_length))
+        {
+            return;
+        }
+    }
+    for (int32_t i = 0; i < text.count; i++)
+    {
+        fputs(text.items[i], stderr);
+    }
 }
 
-static pid_t start(const command_t *command)
+#if defined(_WIN32)
+// Starts the command; false if it can't.
+static bool start(const command_t *command, process_t *process)
+{
+    if (on_ci)
+    {
+        print_command(&command->args);
+    }
+    STARTUPINFOA startup = {0};
+    startup.cb = sizeof(startup);
+    HANDLE log = INVALID_HANDLE_VALUE;
+    if (command->log != NULL)
+    {
+        // Inheritable: the program is single threaded, so no other child takes it.
+        SECURITY_ATTRIBUTES security = {sizeof(security), NULL, TRUE};
+        log = CreateFileA(command->log, GENERIC_WRITE, FILE_SHARE_READ, &security,
+                          CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (log == INVALID_HANDLE_VALUE)
+        {
+            fprintf(stderr, "build: can't write %s\n", command->log);
+            return false;
+        }
+        startup.dwFlags = STARTF_USESTDHANDLES;
+        startup.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+        startup.hStdOutput = log;
+        startup.hStdError = log;
+    }
+    char *line = command_line(&command->args);
+    PROCESS_INFORMATION information;
+    bool started = CreateProcessA(NULL, line, NULL, NULL, TRUE, 0, NULL, NULL, &startup,
+                                  &information);
+    free(line);
+    if (log != INVALID_HANDLE_VALUE)
+    {
+        CloseHandle(log);
+    }
+    if (!started)
+    {
+        fprintf(stderr, "build: can't run %s: error %lu\n", command->args.items[0],
+                GetLastError());
+        return false;
+    }
+    CloseHandle(information.hThread);
+    *process = information.hProcess;
+    return true;
+}
+
+// Waits for one of the processes to end and returns its index, with whether it succeeded.
+static int32_t wait_any(const process_t *running, int32_t count, bool *succeeded)
+{
+    DWORD result = WaitForMultipleObjects((DWORD)count, running, FALSE, INFINITE);
+    if (result >= WAIT_OBJECT_0 + (DWORD)count)
+    {
+        fail("waiting for a command: error %lu", GetLastError());
+    }
+    int32_t index = (int32_t)(result - WAIT_OBJECT_0);
+    DWORD code = 1;
+    GetExitCodeProcess(running[index], &code);
+    CloseHandle(running[index]);
+    *succeeded = code == 0;
+    return index;
+}
+#else
+// Starts the command; false if it can't.
+static bool start(const command_t *command, process_t *process)
 {
     if (on_ci)
     {
@@ -389,46 +654,22 @@ static pid_t start(const command_t *command)
         posix_spawn_file_actions_addopen(&actions, 1, command->log, mode, 0644);
         posix_spawn_file_actions_adddup2(&actions, 1, 2);
     }
-    pid_t child;
     char **args = command->args.items;
-    int error = posix_spawnp(&child, args[0], &actions, NULL, args, environ);
+    int error = posix_spawnp(process, args[0], &actions, NULL, args, environ);
     posix_spawn_file_actions_destroy(&actions);
     if (error != 0)
     {
         fprintf(stderr, "build: can't run %s: %s\n", command->args.items[0], strerror(error));
-        return -1;
+        return false;
     }
-    return child;
+    return true;
 }
 
-// Runs the commands, at most jobs at a time, in the order given. After one fails it starts no
-// more, and returns false once those running have finished.
-static bool run_all(const command_t *commands, int32_t count, int32_t jobs)
+// Waits for one of the processes to end and returns its index, with whether it succeeded.
+static int32_t wait_any(const process_t *running, int32_t count, bool *succeeded)
 {
-    pid_t running[MAX_JOBS];
-    int32_t running_index[MAX_JOBS];
-    int32_t running_count = 0;
-    int32_t next = 0;
-    bool failed = false;
-    while (running_count > 0 || (next < count && !failed))
+    for (;;)
     {
-        while (running_count < jobs && next < count && !failed)
-        {
-            pid_t child = start(&commands[next]);
-            if (child < 0)
-            {
-                failed = true;
-                break;
-            }
-            running[running_count] = child;
-            running_index[running_count] = next;
-            running_count++;
-            next++;
-        }
-        if (running_count == 0)
-        {
-            break;
-        }
         int status;
         pid_t child = waitpid(-1, &status, 0);
         if (child < 0)
@@ -439,33 +680,65 @@ static bool run_all(const command_t *commands, int32_t count, int32_t jobs)
             }
             fail("waiting for a command: %s", strerror(errno));
         }
-        for (int32_t i = 0; i < running_count; i++)
+        for (int32_t i = 0; i < count; i++)
         {
-            if (running[i] != child)
+            if (running[i] == child)
             {
-                continue;
+                *succeeded = WIFEXITED(status) && WEXITSTATUS(status) == 0;
+                return i;
             }
-            const command_t *command = &commands[running_index[i]];
-            if (command->log != NULL)
+        }
+    }
+}
+#endif
+
+// Runs the commands, at most jobs at a time, in the order given. After one fails it starts no
+// more, and returns false once those running have finished.
+static bool run_all(const command_t *commands, int32_t count, int32_t jobs)
+{
+    process_t running[MAX_JOBS];
+    int32_t running_index[MAX_JOBS];
+    int32_t running_count = 0;
+    int32_t next = 0;
+    bool failed = false;
+    while (running_count > 0 || (next < count && !failed))
+    {
+        while (running_count < jobs && next < count && !failed)
+        {
+            if (!start(&commands[next], &running[running_count]))
             {
-                print_log(command->log);
-            }
-            if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)
-            {
-                if (!failed && !on_ci)
-                {
-                    // Locally the failed command isn't printed before it runs: name it.
-                    fputs("build: failed: ", stderr);
-                    fflush(stderr);
-                    print_command(&command->args);
-                }
                 failed = true;
+                break;
             }
-            running_count--;
-            running[i] = running[running_count];
-            running_index[i] = running_index[running_count];
+            running_index[running_count] = next;
+            running_count++;
+            next++;
+        }
+        if (running_count == 0)
+        {
             break;
         }
+        bool succeeded;
+        int32_t i = wait_any(running, running_count, &succeeded);
+        const command_t *command = &commands[running_index[i]];
+        if (command->log != NULL)
+        {
+            print_log(command, succeeded);
+        }
+        if (!succeeded)
+        {
+            if (!failed && !on_ci)
+            {
+                // Locally the failed command isn't printed before it runs: name it.
+                fputs("build: failed: ", stderr);
+                fflush(stderr);
+                print_command(&command->args);
+            }
+            failed = true;
+        }
+        running_count--;
+        running[i] = running[running_count];
+        running_index[i] = running_index[running_count];
     }
     return !failed;
 }
@@ -473,7 +746,7 @@ static bool run_all(const command_t *commands, int32_t count, int32_t jobs)
 // Runs one command, its output the program's own; exits if it fails.
 static void run(const list_t *args)
 {
-    command_t command = {*args, NULL};
+    command_t command = {*args, NULL, NULL};
     if (!run_all(&command, 1, 1))
     {
         exit(1);
@@ -506,12 +779,90 @@ static int32_t job_count(const char *argument)
 #endif
     if (cores <= 0)
     {
+#if defined(_WIN32)
+        cores = (int32_t)GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
+#else
         cores = (int32_t)sysconf(_SC_NPROCESSORS_ONLN);
+#endif
     }
     int32_t jobs = on_ci ? cores : cores - 2;
     return jobs < 1 ? 1 : jobs > MAX_JOBS ? MAX_JOBS : jobs;
 }
 
+#if defined(_WIN32)
+// Rebuilds the program from build.c when that is newer than it, then runs the new one with the
+// same arguments and exits with its status. Windows renames a running program but doesn't
+// overwrite it: the old one goes aside, as build.exe.<pid>.old, and a later run deletes it. If
+// a build started at the same time put its own new one in place first, this one runs that.
+static void rebuild_self(const char *self, const char *repo, char **argv)
+{
+    char *folder = folder_of(self);
+    list_t names = {0};
+    list_folder(folder, &names);
+    for (int32_t i = 0; i < names.count; i++)
+    {
+        if (ends_with(names.items[i], ".old"))
+        {
+            // Fails while that program still runs: a later run deletes it.
+            char *old = format("%s/%s", folder, names.items[i]);
+            DeleteFileA(old);
+            free(old);
+        }
+    }
+    char *source = format("%s/tools/build/build.c", repo);
+    if (modified(source) <= modified(self) || getenv("SR_BUILD_REBUILT") != NULL)
+    {
+        free(source);
+        return;
+    }
+    int pid = _getpid();
+    char *fresh = format("%s.%d.exe", self, pid);
+    char *object = format("%s.%d.obj", self, pid);
+    char *object_flag = format("/Fo%s", object);
+    char *output_flag = format("/Fe%s", fresh);
+    const char *compile[] = {SELF_COMPILER, SELF_FLAGS, object_flag, output_flag, source, NULL};
+    list_t args = {0};
+    list_add_many(&args, compile);
+    printf("build: %s changed, rebuilding\n", source);
+    fflush(stdout);
+    char *log = format("%s.%d.log", self, pid);
+    command_t command = {args, log, "build.c"};
+    bool built = run_all(&command, 1, 1);
+    remove(object);
+    if (!built)
+    {
+        remove(fresh);
+        exit(1);
+    }
+    char *aside = format("%s.%d.old", self, pid);
+    MoveFileA(self, aside);
+    if (!MoveFileExA(fresh, self, MOVEFILE_REPLACE_EXISTING))
+    {
+        remove(fresh);
+        if (!is_file(self))
+        {
+            fail("can't replace %s: error %lu", self, GetLastError());
+        }
+    }
+    _putenv_s("SR_BUILD_REBUILT", "1");
+    args.count = 0;
+    list_add(&args, self);
+    for (int32_t i = 1; argv[i] != NULL; i++)
+    {
+        list_add(&args, argv[i]);
+    }
+    process_t process;
+    command_t again = {args, NULL, NULL};
+    if (!start(&again, &process))
+    {
+        exit(1);
+    }
+    WaitForSingleObject(process, INFINITE);
+    DWORD code = 1;
+    GetExitCodeProcess(process, &code);
+    exit((int)code);
+}
+#else
 // Rebuilds the program from build.c when that is newer than it, then runs the new one with the
 // same arguments. The new copy is made beside the old and renamed over it, so a build running
 // at the same time keeps its own.
@@ -529,7 +880,7 @@ static void rebuild_self(const char *self, const char *repo, char **argv)
     list_add_many(&args, compile);
     printf("build: %s changed, rebuilding\n", source);
     fflush(stdout);
-    command_t command = {args, NULL};
+    command_t command = {args, NULL, NULL};
     if (!run_all(&command, 1, 1))
     {
         remove(fresh);
@@ -544,6 +895,7 @@ static void rebuild_self(const char *self, const char *repo, char **argv)
     execv(self, argv);
     fail("can't run %s: %s", self, strerror(errno));
 }
+#endif
 
 // The compile flags every clang build takes: Xcode's warning settings as flags, beside -Wall
 // and -Wextra. ObjC's apply to .m files alone; clang takes them for C as well.
@@ -565,6 +917,7 @@ static const char *const clang_warnings[] = {
     NULL,
 };
 
+#if !defined(_WIN32)
 // The macOS app's Info.plist, as Xcode generated it but for its build machine's keys.
 static const char *info_plist =
     "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
@@ -596,6 +949,7 @@ static const char *entitlements_plist =
     "\t<key>com.apple.security.get-task-allow</key>\n\t<true/>\n"
     "</dict>\n"
     "</plist>\n";
+#endif
 
 typedef struct
 {
@@ -607,7 +961,8 @@ typedef struct
 } options_t;
 
 // How an app's sources compile: the command that starts each kind's (the compiler and its own
-// flags), the flags every source takes, and where the objects go.
+// flags), the flags every source takes, where the objects go, and whether the compiler takes
+// cl's options (clang-cl and cl: /c, /Fo, .obj) rather than cc's.
 typedef struct
 {
     list_t c;
@@ -615,6 +970,7 @@ typedef struct
     list_t objc;
     list_t common;
     const char *objects_folder;
+    bool msvc;
 } compile_t;
 
 // The sources every app on the platform builds from: the platform's, given, then the app's
@@ -647,7 +1003,11 @@ static char *find_ccache(void)
         char cwd[PATH_MAX];
         if (getcwd(cwd, sizeof(cwd)) != NULL)
         {
+#if defined(_WIN32)
+            _putenv_s("CCACHE_BASEDIR", cwd);
+#else
             setenv("CCACHE_BASEDIR", cwd, 1);
+#endif
         }
     }
     return ccache;
@@ -655,9 +1015,10 @@ static char *find_ccache(void)
 
 // The flags every app takes on every platform, after the platform's own: the default pixel
 // format unless the flags name one, the app's folder, the platform's sources folder, then
-// build_flags.txt. The given flags follow them.
+// build_flags.txt, only its -I lines if includes_only is set (cl, which takes no -W). The given
+// flags follow them.
 static void add_shared_flags(const options_t *options, const char *app_folder,
-                             const char *platform_include, list_t *common)
+                             const char *platform_include, bool includes_only, list_t *common)
 {
     bool pixel_named = false;
     for (int32_t i = 0; i < options->flags.count; i++)
@@ -672,9 +1033,17 @@ static void add_shared_flags(const options_t *options, const char *app_folder,
     list_add(common, app_include);
     free(app_include);
     list_add(common, platform_include);
-    if (!read_lines("platforms/desktop/build_flags.txt", "", common))
+    list_t lines = {0};
+    if (!read_lines("platforms/desktop/build_flags.txt", "", &lines))
     {
         fail("no platforms/desktop/build_flags.txt: run from a checkout");
+    }
+    for (int32_t i = 0; i < lines.count; i++)
+    {
+        if (!includes_only || strncmp(lines.items[i], "-I", 2) == 0)
+        {
+            list_add(common, lines.items[i]);
+        }
     }
 }
 
@@ -696,13 +1065,13 @@ static bool compile_all(const compile_t *compile, const list_t *sources, int32_t
             fail("no such source: %s", source);
         }
         // Each object named by its source's path, so two sources of one name don't collide.
-        char *object = format("%s/%s", objects_folder, source);
+        const char *dot = strrchr(source, '.');
+        char *object = format("%s/%.*s%s", objects_folder, (int)(dot - source), source,
+                              compile->msvc ? ".obj" : ".o");
         for (char *c = object + strlen(objects_folder) + 1; *c != '\0'; c++)
         {
             *c = *c == '/' ? '_' : *c;
         }
-        char *dot = strrchr(object, '.');
-        strcpy(dot, ".o");
         list_add(objects, object);
 
         list_t args = {0};
@@ -724,10 +1093,23 @@ static bool compile_all(const compile_t *compile, const list_t *sources, int32_t
             list_add_all(&args, &compile->c);
         }
         list_add_all(&args, &compile->common);
-        const char *const tail[] = {"-c", source, "-o", object, NULL};
-        list_add_many(&args, tail);
+        if (compile->msvc)
+        {
+            char *object_flag = format("/Fo%s", object);
+            const char *const tail[] = {"/c", source, object_flag, NULL};
+            list_add_many(&args, tail);
+            free(object_flag);
+        }
+        else
+        {
+            const char *const tail[] = {"-c", source, "-o", object, NULL};
+            list_add_many(&args, tail);
+        }
         compiles[i].args = args;
         compiles[i].log = format("%s.log", object);
+        // cl prints the name of the source it compiles.
+        const char *slash = strrchr(source, '/');
+        compiles[i].echo = compile->msvc ? (slash ? slash + 1 : source) : NULL;
         free(object);
     }
     if (!run_all(compiles, sources->count, jobs))
@@ -738,6 +1120,7 @@ static bool compile_all(const compile_t *compile, const list_t *sources, int32_t
     return any_cpp;
 }
 
+#if !defined(_WIN32)
 static void build_macos(const options_t *options)
 {
     bool debug = options->debug;
@@ -804,7 +1187,7 @@ static void build_macos(const options_t *options)
     const char *const code_flags[] = {"-fno-common", "-fvisibility=hidden", NULL};
     list_add_many(common, code_flags);
     list_add_many(common, clang_warnings);
-    add_shared_flags(options, app_folder, "-Iplatforms/macos/src", common);
+    add_shared_flags(options, app_folder, "-Iplatforms/macos/src", false, common);
     list_add_all(common, &options->flags);
 
     list_t objects = {0};
@@ -970,7 +1353,7 @@ static void build_linux(const options_t *options)
     }
     list_add(common, render ? "-DLINUX_XRENDER=1" : "-DLINUX_XRENDER=0");
     list_add(common, xinput ? "-DLINUX_XINPUT=1" : "-DLINUX_XINPUT=0");
-    add_shared_flags(options, app_folder, "-Iplatforms/linux/src", common);
+    add_shared_flags(options, app_folder, "-Iplatforms/linux/src", false, common);
     list_add_all(common, &options->flags);
 
     list_t objects = {0};
@@ -1006,15 +1389,217 @@ static void build_linux(const options_t *options)
            render ? "yes" : render_off ? "no, LINUX_XRENDER=0" : "no, install libxrender-dev",
            xinput ? "yes" : "no, install libxi-dev");
 }
+#endif
+
+#if defined(_WIN32)
+// The folder and everything in it deleted, if it exists.
+static void remove_folder(const char *folder)
+{
+    list_t names = {0};
+    if (!list_folder(folder, &names))
+    {
+        return;
+    }
+    for (int32_t i = 0; i < names.count; i++)
+    {
+        char *path = format("%s/%s", folder, names.items[i]);
+        if (is_directory(path))
+        {
+            remove_folder(path);
+        }
+        else if (!DeleteFileA(path))
+        {
+            fail("can't delete %s: error %lu", path, GetLastError());
+        }
+        free(path);
+    }
+    if (!RemoveDirectoryA(folder))
+    {
+        fail("can't delete %s: error %lu", folder, GetLastError());
+    }
+}
+
+// The folder's files and folders, but those whose names start with a dot, copied into another.
+static void copy_folder(const char *from, const char *to)
+{
+    make_folders(to);
+    list_t names = {0};
+    list_folder(from, &names);
+    for (int32_t i = 0; i < names.count; i++)
+    {
+        char *source = format("%s/%s", from, names.items[i]);
+        char *target = format("%s/%s", to, names.items[i]);
+        if (is_directory(source))
+        {
+            copy_folder(source, target);
+        }
+        else if (!CopyFileA(source, target, FALSE))
+        {
+            fail("can't copy %s: error %lu", source, GetLastError());
+        }
+        free(source);
+        free(target);
+    }
+}
+
+// cl's /W4 warns of what GCC's -Wall -Wextra doesn't, which the code isn't written to: narrowing
+// conversions (4244, 4305, 4310), shadowing (4456, 4457), unreachable code (4702), and in
+// Nuklear, which isn't ours to change, 4116, 4701 and 5287. Unused parameters and functions
+// (4100, 4505) are left out as elsewhere.
+static const char *const cl_warnings[] = {
+    "/W4", "/WX", "/wd4100", "/wd4505", "/wd4244", "/wd4305", "/wd4310", "/wd4456", "/wd4457",
+    "/wd4702", "/wd4116", "/wd4701", "/wd5287", NULL,
+};
+
+static void build_windows(const options_t *options, const char *build_dir)
+{
+    const char *app = options->app;
+    const char *name = strcmp(app, "demo") == 0 ? "backbuffer" : app;
+    char *out = build_dir != NULL ? format("%s/%s", build_dir, options->configuration)
+                                  : format("platforms/windows/build/%s", options->configuration);
+    char *executable = format("%s/%s.exe", out, name);
+    char *app_folder = format("apps/%s", app);
+
+    // compiler.bat checks CC and sets up Visual Studio's environment for it.
+    const char *cc = getenv("CC");
+    cc = cc != NULL && *cc != '\0' ? cc : "clang-cl";
+    bool clang = _stricmp(cc, "clang-cl") == 0;
+    if (!clang && _stricmp(cc, "cl") != 0)
+    {
+        fail("CC must be clang-cl or cl, not %s", cc);
+    }
+
+    list_t sources = {0};
+    add_files("platforms/desktop", ".c", &sources);
+    add_files("platforms/windows/src", ".c", &sources);
+    add_app_sources(app_folder, false, &sources);
+
+    compile_t compile = {0};
+    compile.objects_folder = format("%s/obj/%s", out, app);
+    compile.msvc = true;
+    list_add(&compile.c, cc);
+    list_add(&compile.c, "/std:c11");
+    list_add(&compile.cpp, cc);
+    // cl takes C++14's designated initialisers only as C++20's.
+    list_add(&compile.cpp, clang ? "/std:c++14" : "/std:c++20");
+    list_add(&compile.cpp, "/EHsc");
+    if (clang)
+    {
+        list_add(&compile.cpp, "-Wc++20-designator");
+    }
+
+    list_t *common = &compile.common;
+    list_add(common, "/nologo");
+    list_add(common, "/utf-8");
+    if (options->debug)
+    {
+        // Debug information in each object (/Z7), not a PDB the compiles share, which ccache
+        // can't cache and parallel compiles would contend for; the link writes the program's.
+        const char *const flags[] = {"/Od", "/Z7", "/MTd", "/DDEBUG=1", NULL};
+        list_add_many(common, flags);
+    }
+    else
+    {
+        const char *const flags[] = {"/O2", "/MT", "/DNDEBUG=1", NULL};
+        list_add_many(common, flags);
+    }
+    if (clang)
+    {
+        // clang-cl's /W4 is clang's -Wall -Wextra, and its -Wall /Wall: -Weverything.
+        const char *const flags[] = {"/W4", "/WX", NULL};
+        list_add_many(common, flags);
+        list_add_many(common, clang_warnings + 3);
+    }
+    else
+    {
+        list_add_many(common, cl_warnings);
+    }
+    list_add(common, "/D_CRT_SECURE_NO_WARNINGS");
+    add_shared_flags(options, app_folder, "-Iplatforms/windows/src", !clang, common);
+    list_add_all(common, &options->flags);
+
+    // clang-cl and cl link C++ the same as C.
+    list_t objects = {0};
+    compile_all(&compile, &sources, job_count(options->jobs), &objects);
+
+    // The icon (assets/backbuffer.rc), by the Windows SDK's resource compiler.
+    char *resource = format("%s/backbuffer.res", compile.objects_folder);
+    const char *const rc[] = {"rc", "/nologo", "/fo", resource,
+                              "platforms\\windows\\assets\\backbuffer.rc", NULL};
+    list_t args = {0};
+    list_add_many(&args, rc);
+    run(&args);
+
+    // A windowed program that still starts at main() (see main_windows.c).
+    char *output_flag = format("/Fe%s", executable);
+    args.count = 0;
+    list_add(&args, cc);
+    list_add(&args, "/nologo");
+    list_add(&args, output_flag);
+    list_add_all(&args, &objects);
+    const char *const link[] = {resource, "user32.lib", "gdi32.lib", "dwmapi.lib", "/link",
+                                "/SUBSYSTEM:WINDOWS", "/ENTRY:mainCRTStartup", NULL};
+    list_add_many(&args, link);
+    if (options->debug)
+    {
+        list_add(&args, "/DEBUG");
+    }
+    run(&args);
+
+    // The app's resources (PLATFORM_FILES_RESOURCES) beside it, named by it: every app is built
+    // in the one folder.
+    char *resources = format("%s/%s_resources", out, name);
+    remove_folder(resources);
+    char *app_resources = format("%s/resources", app_folder);
+    if (is_directory(app_resources))
+    {
+        copy_folder(app_resources, resources);
+    }
+
+    char cwd[PATH_MAX];
+    char *built = build_dir != NULL ? executable
+                                    : format("%s/%s", getcwd(cwd, sizeof(cwd)) ? cwd : ".", executable);
+    for (char *c = built; *c != '\0'; c++)
+    {
+        *c = *c == '/' ? '\\' : *c;
+    }
+    printf("built %s (%s)\n", built, cc);
+}
+#endif
+
+// Whether the argument is a compiler flag: -X, or /X on Windows as well.
+static bool is_flag(const char *argument)
+{
+#if defined(_WIN32)
+    return argument[0] == '-' || argument[0] == '/';
+#else
+    return argument[0] == '-';
+#endif
+}
 
 int main(int argc, char **argv)
 {
     // The program is tools/build/bin/build in the checkout it builds.
     char self[PATH_MAX];
+#if defined(_WIN32)
+    DWORD self_length = GetModuleFileNameA(NULL, self, sizeof(self));
+    if (self_length == 0 || self_length >= sizeof(self))
+    {
+        fail("can't find myself (%s): error %lu", argv[0], GetLastError());
+    }
+    // BUILD_DIR as the caller gave it, before the program moves to the checkout.
+    const char *build_dir_given = getenv("BUILD_DIR");
+    char *build_dir = NULL;
+    if (build_dir_given != NULL && *build_dir_given != '\0')
+    {
+        build_dir = _fullpath(NULL, build_dir_given, 0);
+    }
+#else
     if (realpath(argv[0], self) == NULL)
     {
         fail("can't find myself (%s): %s", argv[0], strerror(errno));
     }
+#endif
     char *repo = folder_of(self);
     for (int32_t i = 0; i < 3; i++)
     {
@@ -1054,7 +1639,7 @@ int main(int argc, char **argv)
         options.configuration = argv[i++];
         options.debug = strcmp(options.configuration, "debug") == 0;
     }
-    if (i < argc && argv[i][0] != '-')
+    if (i < argc && !is_flag(argv[i]))
     {
         options.app = argv[i++];
     }
@@ -1073,7 +1658,7 @@ int main(int argc, char **argv)
         {
             options.jobs = argv[i] + 2;
         }
-        else if (argv[i][0] == '-')
+        else if (is_flag(argv[i]))
         {
             list_add(&options.flags, argv[i]);
         }
@@ -1084,12 +1669,18 @@ int main(int argc, char **argv)
         }
     }
     char *app_folder = format("apps/%s", options.app);
-    if (strchr(options.app, '/') != NULL || !is_directory(app_folder))
+    if (strpbrk(options.app, "/\\") != NULL || !is_directory(app_folder))
     {
         fprintf(stderr, "build: no app in apps/%s\n%s", options.app, usage);
         return 1;
     }
 
+#if defined(_WIN32)
+    if (strcmp(platform, "windows") == 0)
+    {
+        build_windows(&options, build_dir);
+    }
+#else
     if (strcmp(platform, "macos") == 0)
     {
         build_macos(&options);
@@ -1098,6 +1689,7 @@ int main(int argc, char **argv)
     {
         build_linux(&options);
     }
+#endif
     else
     {
         fprintf(stderr, "build: not a platform: %s\n%s", platform, usage);

@@ -427,6 +427,10 @@ to the pixels drawn is listed under Changed.
   `CC`, `CXX`, `CFLAGS` and `LINUX_XRENDER` as before, and `-j N` or `SR_JOBS` (by default the
   cores less two, all of them on a CI runner, where it used every core). With clang it takes
   the Mac's warnings as well as `-Wall -Wextra`.
+- Windows apps build with the same program, several sources at once where `build.bat` compiled
+  one at a time: `platforms\windows\build.bat` takes the same arguments, `CC`, `CFLAGS` and
+  `BUILD_DIR` as before, and `-j N` or `SR_JOBS` (by default the cores less two, all of them on
+  a CI runner). With clang-cl it takes the Mac's warnings as well as `/W4`.
 - `sr_3d_material_t::alpha`, which was reserved and unused, is now `transparency`, the other way
   round: 0, the default, is opaque, so a material that set `.alpha = SR_FIXED_1` drops the line.
   Asset packs are format 3 (`SR_ASSETS_FORMAT_VERSION`), with the material's transparency where

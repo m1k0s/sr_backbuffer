@@ -30,7 +30,8 @@ and Remote Desktop sessions don't disturb them.
 
 The VM reaches Gitea as `debian.local` (Windows resolves it over mDNS; `Resolve-DnsName` doesn't
 show it, but connections work). Visual Studio's build tools were already installed for
-`build.bat`; jobs find them the same way (`platforms/windows/compiler.bat`).
+`build.bat`; jobs find them the same way (`platforms/windows/compiler.bat`), and compile with
+`tools/build/build.c`, as many at once as the VM has processors (`CI` is set).
 
 The commands below run in an **elevated** PowerShell on the VM: over ssh
 (`ssh -J debian.local <user>@192.168.122.60`, whose shell is PowerShell, elevated) or Remote
