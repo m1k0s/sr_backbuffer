@@ -2136,8 +2136,9 @@ void sr_fill_polygon(sr_backbuffer_t* backbuffer, uint16_t flags, const int16_t*
  *  colour already in the backbuffer, so the image's outline blends smoothly onto what is behind
  *  it. The blend is dithered under SR_DITHER.
  *  An alpha pixmap's texels (sr_backbuffer_type_alpha) are blended over the backbuffer by their
- *  alpha (sr_alpha_texel_t), its weight dithered under SR_DITHER. Scaled, it picks the nearest
- *  texel, with or without SR_DRAW_BILINEAR.
+ *  alpha (sr_alpha_texel_t), its weight dithered under SR_DITHER. With SR_DRAW_BILINEAR its four
+ *  nearest texels' colours and alphas are blended alike, and the result blends over the
+ *  backbuffer.
  *  A bitmap's set bits are drawn in a colour and its clear bits aren't drawn.
  *  @param backbuffer   the backbuffer, not the image.
  *  @param flags        the clip mask (SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect())
@@ -10117,6 +10118,164 @@ static void sr_interpolate_scanline_UV_pixmap_alpha(sr_backbuffer_t* backbuffer,
     }
 }
 
+// An alpha pixmap's scanline for SR_DRAW_BILINEAR. It samples as
+// sr_interpolate_scanline_UV_pixmap_bilinear does, U and V clamped to the image's scissor, and
+// weighs the four texels around each sample point by how near each is, in weights of
+// SR_BILINEAR_BITS that sum to a whole: their premultiplied colours, as that function weighs an
+// opaque pixmap's pixels, and their alphas. The colour's fraction is dropped with its dither
+// offset, the alpha is rounded, and the texel they make blends over the pixel as a nearest texel
+// does (sr_blend_alpha_store): a blend of alpha 0 draws nothing and one of 255 replaces the
+// pixel. A pair of columns whose four texels have alpha 0 draws nothing.
+//
+// The colour's sum is gathered by texel, as SR_BILINEAR_PIXEL_565's comment explains: the pair's
+// part, base, then fx * across + w11 * twist for the pixel. A channel's weighted sum is at most
+// its top value times a whole, which fits the spread layout on 565 and 16 bits a channel on
+// XRGB8888, red and blue side by side: the differences borrow, but the totals fit and the borrows
+// cancel. The alpha, with room to spare, is blended down each column and then across with a
+// whole's square for its weights, two terms rather than three, which keeps the pixel loop in
+// registers on the ESP32. Its weights differ from the colour's by under a step of a whole, and a
+// colour a little over its alpha saturates.
+static void sr_interpolate_scanline_UV_pixmap_alpha_bilinear(sr_backbuffer_t* backbuffer, int32_t x, int32_t y, int32_t width, uint32_t n, const sr_fixed_t* a, const sr_fixed_t* a_step, sr_handle_t data)
+{
+    assert(backbuffer != NULL);
+    assert(x >= backbuffer->scissor_x0 && x + width <= backbuffer->scissor_x1 + 1);
+    assert(y >= backbuffer->scissor_y0 && y <= backbuffer->scissor_y1);
+    assert(n >= 2);
+    assert(a != NULL);
+    assert(a_step != NULL);
+    assert(width > 0);
+    SR_UNUSED(n);
+
+    sr_pixel_t* const row = (sr_pixel_t*)sr_backbuffer_row(backbuffer, y);
+    sr_pixel_t* dst = row + x;
+    sr_pixel_t* const dst_end = dst + width;
+
+    const sr_image_interpolation_info_t* info = (const sr_image_interpolation_info_t*)data.ptr;
+    const sr_backbuffer_t* pixmap = info->image;
+    const uint32_t whole = 1u << SR_BILINEAR_BITS;
+    const uint32_t fraction_mask = whole - 1u;
+
+    const sr_fixed_t v_min = SR_INT32_TO_FIXED(info->src_y0);
+    const sr_fixed_t v_max = SR_INT32_TO_FIXED(info->src_y1);
+    sr_fixed_t v = a[1] - SR_FIXED_HALF;
+    if (v < v_min) { v = v_min; } else if (v > v_max) { v = v_max; }
+    const int32_t row0 = SR_FIXED_TO_INT32(v);
+    const int32_t row1 = row0 < info->src_y1 ? row0 + 1 : row0;
+    const sr_alpha_texel_t* const p0 = (const sr_alpha_texel_t*)(pixmap->buffer + (int32_t)pixmap->pitch * row0);
+    const sr_alpha_texel_t* const p1 = (const sr_alpha_texel_t*)(pixmap->buffer + (int32_t)pixmap->pitch * row1);
+    const uint32_t fy = (uint32_t)(v >> (SR_FIXED_SHIFT - SR_BILINEAR_BITS)) & fraction_mask;
+    const int32_t column_last = info->src_x1;
+    const sr_fixed_t u_min = SR_INT32_TO_FIXED(info->src_x0);
+    const sr_fixed_t u_max = SR_INT32_TO_FIXED(column_last);
+    sr_fixed_t u = a[0] - SR_FIXED_HALF;
+    const sr_fixed_t u_step = a_step[0];
+
+    // The dither offsets by address in pixels mod 4: the colour's (sr_bilinear_scanline_t's
+    // dither) in the first four, the alpha weight's (sr_alpha_dither_offsets, by column) in the
+    // last four.
+    const uint32_t* const row_dither = info->bilinear_dither[SR_DITHERING ? y & 3 : 0];
+    const uint32_t row_phase = SR_DITHERING ? (uint32_t)((uintptr_t)row / sizeof(sr_pixel_t)) : 0u;
+    uint32_t alpha_dither[4];
+    sr_alpha_dither_offsets(0, y, alpha_dither);
+    uint32_t dither[8];
+    for (uint32_t k = 0; k < 4; ++k)
+    {
+#if defined(SR_PIXEL_XRGB8888)
+        // Each word holds the four offsets a byte each, its own at bit SR_FIXED_SHIFT.
+        const uint32_t offset = (row_dither[k] >> SR_FIXED_SHIFT) & 0xffu;
+        dither[(k + row_phase) & 3u] = (offset << 16) | offset;
+#else
+        dither[(k + row_phase) & 3u] = row_dither[k];
+#endif
+        dither[4 + ((k + row_phase) & 3u)] = alpha_dither[k];
+    }
+
+    sr_fixed_t uc = u < u_min ? u_min : u;
+    uc = uc > u_max ? u_max : uc;
+    while (dst != dst_end)
+    {
+        const int32_t column0 = SR_FIXED_TO_INT32(uc);
+        const int32_t column1 = column0 < column_last ? column0 + 1 : column0;
+        const sr_alpha_texel_t t00 = p0[column0];
+        const sr_alpha_texel_t t01 = p1[column0];
+        const sr_alpha_texel_t t10 = p0[column1];
+        const sr_alpha_texel_t t11 = p1[column1];
+
+        // The pair's pixels run while U stays in its left column. U is clamped for the first:
+        // below the first column none of the rest are in it, and past the last the pair is one
+        // column, with no difference across for U's fraction to weigh.
+        if (((t00 | t01 | t10 | t11) >> SR_ALPHA_TEXEL_SHIFT) == 0)
+        {
+            do
+            {
+                ++dst;
+                u += u_step;
+            } while (dst != dst_end && SR_FIXED_TO_INT32(u) == column0);
+            uc = u < u_min ? u_min : u;
+            uc = uc > u_max ? u_max : uc;
+            continue;
+        }
+
+        // The alpha, blended down each column by fy, then across by fx: two terms, not three.
+        const int32_t a_left = (int32_t)(SR_ALPHA_TEXEL_ALPHA(t00) * (whole - fy) + SR_ALPHA_TEXEL_ALPHA(t01) * fy);
+        const int32_t a_across = (int32_t)(SR_ALPHA_TEXEL_ALPHA(t10) * (whole - fy) + SR_ALPHA_TEXEL_ALPHA(t11) * fy) - a_left;
+        const int32_t a_base = a_left * (int32_t)whole + (int32_t)(whole * whole >> 1);
+#if defined(SR_PIXEL_XRGB8888)
+        // Red and blue in one word, red in the top half, and green alone.
+        const uint32_t rb00 = ((t00 & sr_pixel_mask_r) >> sr_pixel_shift_r << 16) | ((t00 & sr_pixel_mask_b) >> sr_pixel_shift_b);
+        const uint32_t rb01 = ((t01 & sr_pixel_mask_r) >> sr_pixel_shift_r << 16) | ((t01 & sr_pixel_mask_b) >> sr_pixel_shift_b);
+        const uint32_t rb10 = ((t10 & sr_pixel_mask_r) >> sr_pixel_shift_r << 16) | ((t10 & sr_pixel_mask_b) >> sr_pixel_shift_b);
+        const uint32_t rb11 = ((t11 & sr_pixel_mask_r) >> sr_pixel_shift_r << 16) | ((t11 & sr_pixel_mask_b) >> sr_pixel_shift_b);
+        const uint32_t g00 = (t00 & sr_pixel_mask_g) >> sr_pixel_shift_g;
+        const uint32_t g01 = (t01 & sr_pixel_mask_g) >> sr_pixel_shift_g;
+        const uint32_t g10 = (t10 & sr_pixel_mask_g) >> sr_pixel_shift_g;
+        const uint32_t g11 = (t11 & sr_pixel_mask_g) >> sr_pixel_shift_g;
+        const uint32_t rb_down_left = rb01 - rb00;
+        const uint32_t rb_across = rb10 - rb00;
+        const uint32_t rb_twist = rb11 - rb10 - rb_down_left;
+        const uint32_t rb_base = rb00 * whole + rb_down_left * fy;
+        const uint32_t g_down_left = g01 - g00;
+        const uint32_t g_across = g10 - g00;
+        const uint32_t g_twist = g11 - g10 - g_down_left;
+        const uint32_t g_base = g00 * whole + g_down_left * fy;
+#else
+        const uint32_t top_left = sr_coverage_spread((sr_pixel_t)t00);
+        const uint32_t down_left = sr_coverage_spread((sr_pixel_t)t01) - top_left;
+        const uint32_t top_right = sr_coverage_spread((sr_pixel_t)t10);
+        const uint32_t across = top_right - top_left;
+        const uint32_t twist = sr_coverage_spread((sr_pixel_t)t11) - top_right - down_left;
+        const uint32_t base = top_left * whole + down_left * fy;
+#endif
+        uint32_t us = (uint32_t)uc;
+        for (;;)
+        {
+            const uint32_t fx = (us >> (SR_FIXED_SHIFT - SR_BILINEAR_BITS)) & fraction_mask;
+            const uint32_t w11 = (fx * fy) >> SR_BILINEAR_BITS;
+            const uint32_t alpha = (uint32_t)(a_base + (int32_t)fx * a_across) >> (2 * SR_BILINEAR_BITS);
+            assert(alpha <= 0xffu);
+            if (alpha != 0)
+            {
+                const uint32_t phase = (uint32_t)((uintptr_t)dst / sizeof(sr_pixel_t)) & 3u;
+#if defined(SR_PIXEL_XRGB8888)
+                const uint32_t offset = dither[phase];
+                const uint32_t rb = rb_base + fx * rb_across + w11 * rb_twist + offset;
+                const uint32_t g = g_base + fx * g_across + w11 * g_twist + (offset & 0xffu);
+                const uint32_t color = ((rb >> 24) << sr_pixel_shift_r) | (((g >> 8) & 0xffu) << sr_pixel_shift_g) | (((rb >> 8) & 0xffu) << sr_pixel_shift_b);
+#else
+                const uint32_t color = sr_bilinear_fold_565(base + fx * across + w11 * twist + dither[phase]);
+#endif
+                sr_blend_alpha_store(dst, (sr_alpha_texel_t)color | (sr_alpha_texel_t)alpha << SR_ALPHA_TEXEL_SHIFT, dither[4 + phase]);
+            }
+            ++dst;
+            u += u_step;
+            if (dst == dst_end || SR_FIXED_TO_INT32(u) != column0) { break; }
+            us = (uint32_t)u;
+        }
+        uc = u < u_min ? u_min : u;
+        uc = uc > u_max ? u_max : uc;
+    }
+}
+
 // sr_draw_image's drawing, the part of the image from src_x0, src_y0 to src_x1, src_y1
 // (inclusive) mirrored as flags say (SR_SPRITE_FLIP_X, SR_SPRITE_FLIP_Y): what sr_draw_sprite
 // and replaying either draw. The image's own scissor is not read.
@@ -10210,14 +10369,14 @@ static void sr_draw_image_flipped(sr_backbuffer_t* backbuffer, uint16_t checked,
         sr_fixed_t r1[] = { SR_INT32_TO_FIXED(x1), SR_INT32_TO_FIXED(y1), src_x1_, src_y1_ };
 
         sr_image_interpolation_info_t info = { .image = image, .src_x0 = src_x0, .src_y0 = src_y0, .src_x1 = src_x1, .src_y1 = src_y1 };
-        if (pixmap && !alpha && (checked & SR_DRAW_BILINEAR) != 0)
+        if (pixmap && (checked & SR_DRAW_BILINEAR) != 0)
         {
             sr_bilinear_dither_build(info.bilinear_dither);
         }
         sr_interpolate_scanline_t interpolate_scanline;
         if (alpha)
         {
-            interpolate_scanline = &sr_interpolate_scanline_UV_pixmap_alpha;
+            interpolate_scanline = (checked & SR_DRAW_BILINEAR) != 0 ? &sr_interpolate_scanline_UV_pixmap_alpha_bilinear : &sr_interpolate_scanline_UV_pixmap_alpha;
         }
         else if (pixmap && (image->type & sr_backbuffer_type_keyed) != 0)
         {

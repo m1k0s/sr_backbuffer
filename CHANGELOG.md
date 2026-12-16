@@ -13,9 +13,10 @@ to the pixels drawn is listed under Changed.
 - Alpha pixmaps, `sr_backbuffer_type_alpha`: images drawn from whose texels
   (`sr_alpha_texel_t`, made with `sr_alpha_texel()`) hold a colour premultiplied by its alpha
   and the alpha in 8 bits, in 32 bits each. `sr_draw_image()` and `sr_draw_sprite()` blend them
-  over the backbuffer, unscaled, scaled to the nearest texel and mirrored, as colour +
-  (1 - alpha) * pixel, saturated. On 565 the weight takes 5 bits, dithered under `SR_DITHER`.
-  A texel of alpha 0 isn't drawn. Bilinear scaling doesn't take them yet (asserted).
+  over the backbuffer, unscaled, scaled to the nearest texel or with `SR_DRAW_BILINEAR`, which
+  blends four texels' colours and alphas alike, and mirrored, as colour + (1 - alpha) * pixel,
+  saturated. On 565 the weight takes 5 bits, dithered under `SR_DITHER`. A texel of alpha 0
+  isn't drawn.
 - Alpha pixmaps in asset packs: `sr_assets_load` gives a texture of the pack's alpha texels,
   read in place in `SR_PIXEL_RGB565_SWAPPED` builds and converted as it loads in others, and
   `sr_assets_write` writes them, their colour as 565 and their alpha in 8 bits. A font's image
