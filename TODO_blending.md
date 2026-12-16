@@ -325,4 +325,9 @@ and fold. The guess is 1.5 to 2 times an opaque textured pixel. To be measured, 
    so the type means one thing.
 4. Alpha pixmaps of 32-bit texels, 565 and an 8-bit alpha, rather than 4444 (half the memory,
    faster only minified) or a separate plane (ruled out by its misses). Recommended: 32-bit,
-   with 4444 kept as the fallback. See Storage.
+   with 4444 kept as the fallback. See Storage. Meshes (step 4): 10 more blended functions, an
+   alpha map's, one a textured kind and projection, and 2 of depth alone, each 4 modes. An alpha
+   map's fill takes 1.01 to 1.06 times step 3's blended one, the same with a transparency too;
+   its depth alone as a keyed map's. A 256x256 map in PSRAM, against an opaque one of that size:
+   1.37 times down its columns and 1.57 minified 3 times, as on a 16x16 map, so the 32-bit
+   texel's misses don't show there. 4444 isn't needed for speed.
