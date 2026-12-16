@@ -129,13 +129,13 @@ exit /b 0
 :build_and_run
 del /q "!out!\*.obj" 2>nul
 set "common=/nologo /utf-8 /O2 /MT !fp! !warnings! /D_CRT_SECURE_NO_WARNINGS /I"!repo!\apps\demo" !shared! !defines!"
+set "app_include="
 set "sources="
 rem The demo's scenes and what they need, without the app around them (app.c): check.c is the app
 for %%s in ("!repo!\apps\demo\*.c") do if /i not "%%~nxs"=="app.c" set "sources=!sources! "%%~s""
 call :shared_sources demo
 for %%s in ("!repo!\lib\nuklear\nuklear_backbuffer.c" "!repo!\external\Nuklear-4.13.4\demo\demo.c" "!here!\platform_host.c" "!repo!\platforms\windows\src\platform_windows.c" "!repo!\platforms\desktop\platform_files.c" "!here!\check.c") do set "sources=!sources! "%%~s""
-set "command=%CC% /c /std:c11 !common! /Fo"!out!\\" !sources!"
-call :run || exit /b 1
+call :compile "!out!" || exit /b 1
 set "command=%CC% /nologo /Fe"!out!\check.exe" "!out!\*.obj""
 call :run || exit /b 1
 set "command="!out!\check.exe" --hashes"
@@ -146,10 +146,11 @@ rem The examples: examples.c and the platform files once, then each example with
 rem the repository, where they find their resources.
 :build_and_run_examples
 set "common=/nologo /utf-8 /O2 /MT !fp! !warnings! /D_CRT_SECURE_NO_WARNINGS !shared! !defines!"
+set "app_include="
 if not exist "!out!\common" mkdir "!out!\common"
 del /q "!out!\common\*.obj" 2>nul
-set "command=%CC% /c /std:c11 !common! /Fo"!out!\common\\" "!here!\examples.c" "!repo!\platforms\windows\src\platform_windows.c" "!repo!\platforms\desktop\platform_desktop.c" "!repo!\platforms\desktop\platform_files.c""
-call :run || exit /b 1
+set "sources="!here!\examples.c" "!repo!\platforms\windows\src\platform_windows.c" "!repo!\platforms\desktop\platform_desktop.c" "!repo!\platforms\desktop\platform_files.c""
+call :compile "!out!\common" || exit /b 1
 del /q "!out!\hashes.txt" 2>nul
 cd /d "!repo!"
 for /f "usebackq eol=# tokens=1" %%e in ("!here!\examples.txt") do (
@@ -158,12 +159,21 @@ for /f "usebackq eol=# tokens=1" %%e in ("!here!\examples.txt") do (
     set "sources="
     for %%s in ("!repo!\apps\%%e\*.c") do set "sources=!sources! "%%~s""
     call :shared_sources %%e
-    set "command=%CC% /c /std:c11 !common! /I"!repo!\apps\%%e" /Fo"!out!\%%e\\" !sources!"
-    call :run || exit /b 1
+    set "app_include=/I"!repo!\apps\%%e""
+    call :compile "!out!\%%e" || exit /b 1
     set "command=%CC% /nologo /Fe"!out!\%%e\%%e.exe" "!out!\%%e\*.obj" "!out!\common\*.obj""
     call :run || exit /b 1
     set "command="!out!\%%e\%%e.exe" --hashes"
     call :run >>"!out!\hashes.txt" || exit /b 2
+)
+exit /b 0
+
+rem Compiles each of sources on its own with common and app_include into folder %1, through
+rem compiler.bat's launcher (ccache) if it found one.
+:compile
+for %%s in (!sources!) do (
+    set "command=!launcher!%CC% /c /std:c11 !common! !app_include! /Fo"%~1\%%~ns.obj" "%%~s""
+    call :run || exit /b 1
 )
 exit /b 0
 

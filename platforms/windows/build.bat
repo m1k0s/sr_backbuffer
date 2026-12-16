@@ -10,7 +10,8 @@ rem to <app>_resources beside it. Flags after them (defines, say: -DTEST_NUKLEAR
 rem -DSR_PIXEL_XRGB8888) are added to CFLAGS, which can also be set in the environment; anything
 rem else is an error. CC picks the compiler: clang-cl (the default) or cl, MSVC's own. Needs
 rem Visual Studio's C++ build tools (its Build Tools will do) with the Windows SDK and, for
-rem clang-cl, its C++ Clang tools; run from anywhere, it finds them itself. Every build
+rem clang-cl, its C++ Clang tools; run from anywhere, it finds them itself. It compiles
+rem through ccache where that is on PATH (SR_CCACHE=0 turns it off). Every build
 rem compiles every source, so a build with other flags replaces the last. Quiet but for errors,
 rem except on a CI runner (CI set, as Actions does), where it prints each command it runs.
 setlocal EnableDelayedExpansion
@@ -24,7 +25,9 @@ set "configuration=%~1"
 if "%configuration%"=="" set "configuration=release"
 if /i "%configuration%"=="debug" (
     set "configuration=debug"
-    set "optimise=/Od /Zi /MTd /DDEBUG=1"
+    rem Debug information in each object (/Z7), not a PDB the compiles share, which ccache can't
+    rem cache; the link still writes the executable's PDB.
+    set "optimise=/Od /Z7 /MTd /DDEBUG=1"
     set "link_flags=/DEBUG"
 ) else if /i "%configuration%"=="release" (
     set "configuration=release"
@@ -92,10 +95,13 @@ if exist "!repo!\apps\!app!\sources.txt" for /f "usebackq eol=# delims=" %%f in 
     if /i "!source:~-4!"==".cpp" (set "cxx_sources=!cxx_sources! "!repo!\!source:/=\!"") else (set "sources=!sources! "!repo!\!source:/=\!"")
 )
 
-set "command=%CC% /c /std:c11 !common! /Fo"!objects!\\" /Fd"!objects!\\" !sources!"
-call :run || exit /b 1
-if defined cxx_sources (
-    set "command=%CC% /c !cxx_standard! /EHsc !common! /Fo"!objects!\\" /Fd"!objects!\\" !cxx_sources!"
+rem Each source on its own, through compiler.bat's launcher (ccache) if it found one.
+for %%s in (!sources!) do (
+    set "command=!launcher!%CC% /c /std:c11 !common! /Fo"!objects!\%%~ns.obj" "%%~s""
+    call :run || exit /b 1
+)
+for %%s in (!cxx_sources!) do (
+    set "command=!launcher!%CC% /c !cxx_standard! /EHsc !common! /Fo"!objects!\%%~ns.obj" "%%~s""
     call :run || exit /b 1
 )
 rem The icon (assets\backbuffer.rc), by the Windows SDK's resource compiler.
