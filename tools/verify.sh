@@ -111,7 +111,8 @@ if $remote; then
     echo "copying the working tree to $linux"
     for folder in "verify/$checkout" "vm/verify/$checkout"; do
         ssh -o BatchMode=yes "$linux" "mkdir -p $folder"
-        # Every build/ folder but tools/build, the build program, and not its compiled bin/.
+        # Every build/ folder but tools/build, the build program, and not its bin/, so --delete
+        # keeps the programs compiled there.
         rsync -a --delete --exclude=.git --exclude=.pio --exclude=/tools/build/bin/ \
             --include=/tools/build/ --exclude=build/ --exclude=docs/ ./ "$linux:$folder/"
     done

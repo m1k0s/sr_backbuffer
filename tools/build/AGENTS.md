@@ -2,9 +2,10 @@
 
 `build.c` is the desktops' build program, for the apps and the check driver (its top says what
 it does). The platforms' `build.sh` and `tools/check`'s scripts run `bootstrap.sh` (`build.bat`
-and `regression.bat` `bootstrap.bat`, with cl), which compiles it into `bin/` (gitignored) once;
-after that it rebuilds itself when `build.c` is newer. Its POSIX and Win32 parts are side by
-side under `#if defined(_WIN32)`; each platform compiles only its own builder.
+and `regression.bat` `bootstrap.bat`, with cl), which compiles it into `bin/` (gitignored) once,
+as `build-<uname -s>-<uname -m>` (`build.exe`) so hosts sharing a tree keep their own, and
+prints its path; after that it rebuilds itself when `build.c` is newer. Its POSIX and Win32 parts
+are side by side under `#if defined(_WIN32)`; each platform compiles only its own builder.
 
 - It includes nothing from `lib/` or `platforms/` and reads only the lists (`sources.txt`,
   `platforms/desktop/build_flags.txt`): a change that breaks the code it builds mustn't break
@@ -26,5 +27,5 @@ side under `#if defined(_WIN32)`; each platform compiles only its own builder.
   with `CI=1`, which prints every command. A change to the rebuild: two builds at once after
   touching `build.c`.
 - `verify.sh --remote` copies the tree without its `build/` folders but this one: a new copy
-  step keeps `tools/build/` and leaves out its `bin/`, whose program is the Mac's. Its robocopy
-  into the VM keeps the VM's own `bin/`.
+  step keeps `tools/build/` and leaves out its `bin/`, so `--delete` keeps the host's program.
+  Its robocopy into the VM keeps the VM's own `bin/`.

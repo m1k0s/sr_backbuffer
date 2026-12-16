@@ -24,7 +24,8 @@ flags_of()
 # from another tree; --out builds into another folder.
 check_build()
 {
-    "$repo/tools/build/bootstrap.sh" && "$repo/tools/build/bin/build" check "$@"
+    local build
+    build=$("$repo/tools/build/bootstrap.sh") && "$build" check "$@"
 }
 
 # wait_all PID...: waits for each, and fails if any did.

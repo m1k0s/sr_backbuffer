@@ -159,7 +159,10 @@ own_build()
     local tree=$1 out=$2 configuration shared
     shift 2
     if [ ! -f "$tree/tools/check/check.mk" ]; then
-        "$tree/tools/build/bootstrap.sh" && "$tree/tools/build/bin/build" check --out "$out" "$@"
+        # A revision from before each host had its own program prints nothing: it built bin/build.
+        local build
+        build=$("$tree/tools/build/bootstrap.sh") || return
+        "${build:-$tree/tools/build/bin/build}" check --out "$out" "$@"
         return
     fi
     local variables=()

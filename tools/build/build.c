@@ -1,12 +1,13 @@
 // The desktops' build program: builds an app in apps/ with the platform's own compiler, a
 // number of compiles at a time, then links and packages it.
 //
-//   tools/build/bin/build macos|linux|windows [debug|release] [app] [-j N] [--run]
-//                         [compiler flags...]
+//   tools/build/bin/build-<system>-<machine> macos|linux|windows [debug|release] [app] [-j N]
+//                                            [--run] [compiler flags...]
 //
-// The platform scripts (platforms/<name>/build.sh, build.bat on Windows) run it after
-// tools/build/bootstrap.sh (.bat) has compiled it; it rebuilds itself when this file is newer
-// than it. run.sh (run.bat) is build.sh --run, which starts the app once it is built.
+// (bin/build.exe on Windows; <system> and <machine> are uname's -s and -m, so a tree shared by
+// a Mac and Linux keeps a program for each). The platform scripts (platforms/<name>/build.sh,
+// build.bat on Windows) run it after tools/build/bootstrap.sh (.bat) has compiled it; it
+// rebuilds itself when this file is newer than it. run.sh (run.bat) is build.sh --run, which starts the app once it is built.
 // -h, --help or -? (/? on Windows) prints the usage. The configuration and the app come in
 // either order, release and the test app (demo, whose executable is backbuffer) by default. An
 // app builds from its folder's .c and .cpp files (and .m on the Mac), the files its sources.txt
@@ -37,8 +38,8 @@
 //
 // The check driver (tools/check: regression.sh, coverage.sh and regression.bat run it):
 //
-//   tools/build/bin/build check [--sanitize|--coverage] [--root DIR] [--out DIR] [-j N]
-//                               [configuration ...] [examples]
+//   tools/build/bin/build-<system>-<machine> check [--sanitize|--coverage] [--root DIR]
+//                                            [--out DIR] [-j N] [configuration ...] [examples]
 //
 // builds tools/check/check.c with the demo's scenes in each configuration named
 // (tools/check/configurations.txt) into OUT/<configuration>/check, and with examples each
@@ -2116,8 +2117,8 @@ static void print_usage(FILE *file, const char *platform)
 {
     if (platform != NULL && strcmp(platform, "check") == 0)
     {
-        fputs("usage: tools/build/bin/build check [--sanitize|--coverage] [--root DIR]\n"
-              "         [--out DIR] [-j N] [configuration ...] [examples]\n"
+        fputs("usage: tools/build/bin/build-<system>-<machine> check [--sanitize|--coverage]\n"
+              "         [--root DIR] [--out DIR] [-j N] [configuration ...] [examples]\n"
               "  Builds the check driver in each configuration (tools/check/configurations.txt)\n"
               "  and the examples (examples.txt), all of them by default; tools/check's scripts\n"
               "  run it. build.c's top says where they go.\n",
@@ -2215,7 +2216,7 @@ static void start_app(const char *built, const char *start_folder)
 
 int main(int argc, char **argv)
 {
-    // The program is tools/build/bin/build in the checkout it builds.
+    // The program is in tools/build/bin/ of the checkout it builds.
     char self[PATH_MAX];
 #if defined(_WIN32)
     DWORD self_length = GetModuleFileNameA(NULL, self, sizeof(self));
