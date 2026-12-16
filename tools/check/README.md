@@ -31,12 +31,13 @@ Run it after any change that could alter what is drawn:
 tools/check/regression.sh
 ```
 
-It compiles only what changed since its last run, every configuration's files at once, and
-takes 2 to 12 seconds on a recent Mac, most when `sr_backbuffer.h` or `sr_3d.h` changed. While
-iterating, one or two configurations are enough (`regression.sh macos esp32`); run them all
-before a commit. Each configuration says `unchanged`, or `changed` and the setting
-and scene whose pixels changed (`frame shapes`, `banded32 text`, ...), and the last line says
-what to run next:
+`tools/build`'s program builds it (`build check`, at the top of `tools/build/build.c`), every
+configuration's files at once, and ccache skips the sources that haven't changed where it is on
+`PATH`. Every configuration and example takes about 20 seconds on a recent Mac, most of it
+running them. While iterating, one or two configurations are enough
+(`regression.sh macos esp32`); run them all before a commit. Each configuration says
+`unchanged`, or `changed` and the setting and scene whose pixels changed (`frame shapes`,
+`banded32 text`, ...), and the last line says what to run next:
 
 ```
 macos: changed (setting, scene):

@@ -1,10 +1,10 @@
 # tools/build
 
-`build.c` is the desktops' build program (its top says what it does; the design and the steps
-still to come are in `TODO_build.md`). The platforms' `build.sh` run `bootstrap.sh` (`build.bat`
-`bootstrap.bat`, with cl), which compiles it into `bin/` (gitignored) once; after that it
-rebuilds itself when `build.c` is newer. Its POSIX and Win32 parts are side by side under
-`#if defined(_WIN32)`; each platform compiles only its own builder.
+`build.c` is the desktops' build program, for the apps and the check driver (its top says what
+it does). The platforms' `build.sh` and `tools/check`'s scripts run `bootstrap.sh` (`build.bat`
+and `regression.bat` `bootstrap.bat`, with cl), which compiles it into `bin/` (gitignored) once;
+after that it rebuilds itself when `build.c` is newer. Its POSIX and Win32 parts are side by
+side under `#if defined(_WIN32)`; each platform compiles only its own builder.
 
 - It includes nothing from `lib/` or `platforms/` and reads only the lists (`sources.txt`,
   `platforms/desktop/build_flags.txt`): a change that breaks the code it builds mustn't break
@@ -13,8 +13,14 @@ rebuilds itself when `build.c` is newer. Its POSIX and Win32 parts are side by s
   together.
 - A warning flag goes in `clang_warnings`, which every clang build takes (Linux's with
   `CC=clang`, and clang-cl but its first three, as clang-cl's `-Wall` is `-Weverything`), so a
-  new one must pass on every app on all three (`build.sh release <app>` for each, as CI does).
+  new one must pass on every app on all three (`build.sh release <app>` for each, as CI does)
+  and on the check driver (`regression.sh`, `regression.bat`).
 - Compiles run at normal priority: a lower one keeps them on the Mac's efficiency cores.
+- `regression.sh --compare` builds an older revision's driver with that revision's own program
+  (`build check --out`), or its `check.mk` before there was one: keep `check`'s options
+  working for later revisions' scripts.
+- Test a change to `check` with `tools/check/regression.sh`, `--sanitize`, `--compare`,
+  `coverage.sh` and `regression.bat` with clang-cl and cl.
 - Test a change with `platforms/macos/build.sh`, `platforms/linux/build.sh` (gcc and clang) and
   `platforms\windows\build.bat` (clang-cl and cl) for an app in debug and release, and once
   with `CI=1`, which prints every command. A change to the rebuild: two builds at once after

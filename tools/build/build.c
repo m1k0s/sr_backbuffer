@@ -35,6 +35,23 @@
 // cl, in the environment platforms/windows/compiler.bat sets up; clang-cl takes the Mac's
 // warnings beside /W4. The icon goes in through rc.
 //
+// The check driver (tools/check: regression.sh, coverage.sh and regression.bat run it):
+//
+//   tools/build/bin/build check [--sanitize|--coverage] [--root DIR] [--out DIR] [-j N]
+//                               [configuration ...] [examples]
+//
+// builds tools/check/check.c with the demo's scenes in each configuration named
+// (tools/check/configurations.txt) into OUT/<configuration>/check, and with examples each
+// example (examples.txt) with examples.c into OUT/examples/<example>/<example>; all of them by
+// default. Every compile of them all runs in one pool, then every link. Asserts stay on; the
+// optimisation is -O2 without fused multiply-adds, so that every compiler draws the same pixels.
+// --sanitize adds AddressSanitizer and UndefinedBehaviorSanitizer, --coverage builds with
+// clang's source-based coverage (macOS and Linux). --root takes lib/ and apps/ from another
+// tree, a revision's that regression.sh --compare draws. OUT is tools/check/build/regression,
+// sanitize or coverage; on Windows %BUILD_DIR%/check, or tools/check/build/regression-windows.
+// Builds with CC: cc (the Mac's real clang, as for the apps) or clang for --coverage; clang-cl
+// or cl on Windows.
+//
 // It depends on nothing in the repository but the lists it reads, so that a change to the code
 // it builds can't break it.
 #if defined(_WIN32)
@@ -1038,26 +1055,33 @@ static char *find_ccache(void)
     return ccache;
 }
 
-// The flags every app takes on every platform, after the platform's own: the default pixel
-// format unless the flags name one, the app's folder, the platform's sources folder, then
-// build_flags.txt, only its -I lines if includes_only is set (cl, which takes no -W). The given
-// flags follow them.
-static void add_shared_flags(const options_t *options, const char *app_folder,
+// The flags every build takes on every platform, after the platform's own: the default pixel
+// format unless the flags given name one, the app's folder and the platform's sources folder
+// (each unless it is NULL), then build_flags.txt, only its -I lines if includes_only is set
+// (cl, which takes no -W), with lib/ and apps/ in root unless it is NULL. The flags given
+// follow them.
+static void add_shared_flags(const list_t *flags, const char *root, const char *app_folder,
                              const char *platform_include, bool includes_only, list_t *common)
 {
     bool pixel_named = false;
-    for (int32_t i = 0; i < options->flags.count; i++)
+    for (int32_t i = 0; i < flags->count; i++)
     {
-        pixel_named |= strstr(options->flags.items[i], "SR_PIXEL_") != NULL;
+        pixel_named |= strstr(flags->items[i], "SR_PIXEL_") != NULL;
     }
     if (!pixel_named)
     {
         list_add(common, "-DSR_PIXEL_RGB565");
     }
-    char *app_include = format("-I%s", app_folder);
-    list_add(common, app_include);
-    free(app_include);
-    list_add(common, platform_include);
+    if (app_folder != NULL)
+    {
+        char *app_include = format("-I%s", app_folder);
+        list_add(common, app_include);
+        free(app_include);
+    }
+    if (platform_include != NULL)
+    {
+        list_add(common, platform_include);
+    }
     list_t lines = {0};
     if (!read_lines("platforms/desktop/build_flags.txt", "", &lines))
     {
@@ -1065,11 +1089,102 @@ static void add_shared_flags(const options_t *options, const char *app_folder,
     }
     for (int32_t i = 0; i < lines.count; i++)
     {
-        if (!includes_only || strncmp(lines.items[i], "-I", 2) == 0)
+        const char *line = lines.items[i];
+        bool include = strncmp(line, "-I", 2) == 0;
+        if (includes_only && !include)
         {
-            list_add(common, lines.items[i]);
+            continue;
+        }
+        if (root != NULL && include &&
+            (strncmp(line + 2, "lib/", 4) == 0 || strncmp(line + 2, "apps/", 5) == 0))
+        {
+            char *moved = format("-I%s/%s", root, line + 2);
+            list_add(common, moved);
+            free(moved);
+        }
+        else
+        {
+            list_add(common, line);
         }
     }
+    list_add_all(common, flags);
+}
+
+// A growing list of commands.
+typedef struct
+{
+    command_t *items;
+    int32_t count;
+    int32_t capacity;
+} commands_t;
+
+static void commands_add(commands_t *commands, command_t command)
+{
+    if (commands->count == commands->capacity)
+    {
+        int32_t capacity = commands->capacity ? commands->capacity * 2 : 64;
+        command_t *items = realloc(commands->items, (size_t)capacity * sizeof(command_t));
+        if (items == NULL)
+        {
+            fail("out of memory");
+        }
+        commands->items = items;
+        commands->capacity = capacity;
+    }
+    commands->items[commands->count++] = command;
+}
+
+// The object the source compiles to in the compile's folder, as a new string: named by the
+// source's path, so two sources of one name don't collide.
+static char *object_of(const compile_t *compile, const char *source)
+{
+    const char *folder = compile->objects_folder;
+    const char *dot = strrchr(source, '.');
+    char *object = format("%s/%.*s%s", folder, (int)(dot - source), source,
+                          compile->msvc ? ".obj" : ".o");
+    for (char *c = object + strlen(folder) + 1; *c != '\0'; c++)
+    {
+        *c = is_separator(*c) || *c == ':' ? '_' : *c;
+    }
+    return object;
+}
+
+// Adds the command that compiles the source into the object, through ccache unless it is NULL,
+// its output to a log beside the object. True if the source is C++, which the link then needs.
+static bool add_compile(const compile_t *compile, const char *ccache, const char *source,
+                        const char *object, commands_t *commands)
+{
+    if (!is_file(source))
+    {
+        fail("no such source: %s", source);
+    }
+    bool cpp = ends_with(source, ".cpp");
+    list_t args = {0};
+    if (ccache != NULL)
+    {
+        list_add(&args, ccache);
+    }
+    bool objc = ends_with(source, ".m");
+    list_add_all(&args, cpp ? &compile->cpp : objc ? &compile->objc : &compile->c);
+    list_add_all(&args, &compile->common);
+    if (compile->msvc)
+    {
+        char *object_flag = format("/Fo%s", object);
+        const char *const tail[] = {"/c", source, object_flag, NULL};
+        list_add_many(&args, tail);
+        free(object_flag);
+    }
+    else
+    {
+        const char *const tail[] = {"-c", source, "-o", object, NULL};
+        list_add_many(&args, tail);
+    }
+    // cl prints the name of the source it compiles.
+    const char *slash = strrchr(source, '/');
+    command_t command = {args, format("%s.log", object),
+                         compile->msvc ? (slash ? slash + 1 : source) : NULL};
+    commands_add(commands, command);
+    return cpp;
 }
 
 // Compiles the sources, jobs at a time, adding their objects to the list; exits if one fails.
@@ -1078,66 +1193,17 @@ static bool compile_all(const compile_t *compile, const list_t *sources, int32_t
                         list_t *objects)
 {
     char *ccache = find_ccache();
-    const char *objects_folder = compile->objects_folder;
-    make_folders(objects_folder);
-    command_t *compiles = allocate((size_t)sources->count * sizeof(command_t));
+    make_folders(compile->objects_folder);
+    commands_t compiles = {0};
     bool any_cpp = false;
     for (int32_t i = 0; i < sources->count; i++)
     {
-        const char *source = sources->items[i];
-        if (!is_file(source))
-        {
-            fail("no such source: %s", source);
-        }
-        // Each object named by its source's path, so two sources of one name don't collide.
-        const char *dot = strrchr(source, '.');
-        char *object = format("%s/%.*s%s", objects_folder, (int)(dot - source), source,
-                              compile->msvc ? ".obj" : ".o");
-        for (char *c = object + strlen(objects_folder) + 1; *c != '\0'; c++)
-        {
-            *c = *c == '/' ? '_' : *c;
-        }
+        char *object = object_of(compile, sources->items[i]);
         list_add(objects, object);
-
-        list_t args = {0};
-        if (ccache != NULL)
-        {
-            list_add(&args, ccache);
-        }
-        if (ends_with(source, ".cpp"))
-        {
-            list_add_all(&args, &compile->cpp);
-            any_cpp = true;
-        }
-        else if (ends_with(source, ".m"))
-        {
-            list_add_all(&args, &compile->objc);
-        }
-        else
-        {
-            list_add_all(&args, &compile->c);
-        }
-        list_add_all(&args, &compile->common);
-        if (compile->msvc)
-        {
-            char *object_flag = format("/Fo%s", object);
-            const char *const tail[] = {"/c", source, object_flag, NULL};
-            list_add_many(&args, tail);
-            free(object_flag);
-        }
-        else
-        {
-            const char *const tail[] = {"-c", source, "-o", object, NULL};
-            list_add_many(&args, tail);
-        }
-        compiles[i].args = args;
-        compiles[i].log = format("%s.log", object);
-        // cl prints the name of the source it compiles.
-        const char *slash = strrchr(source, '/');
-        compiles[i].echo = compile->msvc ? (slash ? slash + 1 : source) : NULL;
+        any_cpp |= add_compile(compile, ccache, sources->items[i], object, &compiles);
         free(object);
     }
-    if (!run_all(compiles, sources->count, jobs))
+    if (!run_all(compiles.items, compiles.count, jobs))
     {
         exit(1);
     }
@@ -1213,8 +1279,7 @@ static char *build_macos(const options_t *options)
     const char *const code_flags[] = {"-fno-common", "-fvisibility=hidden", NULL};
     list_add_many(common, code_flags);
     list_add_many(common, clang_warnings);
-    add_shared_flags(options, app_folder, "-Iplatforms/macos/src", false, common);
-    list_add_all(common, &options->flags);
+    add_shared_flags(&options->flags, NULL, app_folder, "-Iplatforms/macos/src", false, common);
 
     list_t objects = {0};
     bool any_cpp = compile_all(&compile, &sources, job_count(options->jobs), &objects);
@@ -1382,8 +1447,7 @@ static char *build_linux(const options_t *options)
     }
     list_add(common, render ? "-DLINUX_XRENDER=1" : "-DLINUX_XRENDER=0");
     list_add(common, xinput ? "-DLINUX_XINPUT=1" : "-DLINUX_XINPUT=0");
-    add_shared_flags(options, app_folder, "-Iplatforms/linux/src", false, common);
-    list_add_all(common, &options->flags);
+    add_shared_flags(&options->flags, NULL, app_folder, "-Iplatforms/linux/src", false, common);
 
     list_t objects = {0};
     bool any_cpp = compile_all(&compile, &sources, job_count(options->jobs), &objects);
@@ -1546,8 +1610,7 @@ static char *build_windows(const options_t *options, const char *build_dir)
         list_add_many(common, cl_warnings);
     }
     list_add(common, "/D_CRT_SECURE_NO_WARNINGS");
-    add_shared_flags(options, app_folder, "-Iplatforms/windows/src", !clang, common);
-    list_add_all(common, &options->flags);
+    add_shared_flags(&options->flags, NULL, app_folder, "-Iplatforms/windows/src", !clang, common);
 
     // clang-cl and cl link C++ the same as C.
     list_t objects = {0};
@@ -1599,6 +1662,417 @@ static char *build_windows(const options_t *options, const char *build_dir)
 }
 #endif
 
+// What build check builds: the configurations named (configurations.txt) and examples, or all
+// of them if none is named; lib/ and apps/ from root, unless it is NULL; into out.
+typedef struct
+{
+    const char *root;
+    const char *out;
+    bool sanitize;
+    bool coverage;
+    const char *jobs;
+    list_t names;
+} check_t;
+
+// How every check build compiles and links: the command that compiles a C source, before the
+// shared flags, the command that links, before the objects, and the compiler's kind.
+typedef struct
+{
+    list_t compile;
+    list_t link;
+    bool msvc;
+    bool includes_only;
+} check_tools_t;
+
+#if defined(_WIN32)
+#define CHECK_PLATFORM_SOURCE "platforms/windows/src/platform_windows.c"
+#define CHECK_EXECUTABLE ".exe"
+
+static void check_tools(const check_t *check, check_tools_t *tools)
+{
+    if (check->sanitize || check->coverage)
+    {
+        fail("--sanitize and --coverage are for macOS and Linux");
+    }
+    const char *cc = getenv("CC");
+    cc = cc != NULL && *cc != '\0' ? cc : "clang-cl";
+    bool clang = _stricmp(cc, "clang-cl") == 0;
+    if (!clang && _stricmp(cc, "cl") != 0)
+    {
+        fail("CC must be clang-cl or cl, not %s", cc);
+    }
+    tools->msvc = true;
+    tools->includes_only = !clang;
+    // Asserts on (no NDEBUG). No fused multiply-adds, which would change the hashes: cl
+    // contracts only under /fp:contract, clang-cl unless told not to, through -Xclang, which
+    // ccache caches, where it refuses /clang:.
+    const char *const flags[] = {"/std:c11", "/nologo", "/utf-8", "/O2", "/MT", NULL};
+    list_add(&tools->compile, cc);
+    list_add_many(&tools->compile, flags);
+    if (clang)
+    {
+        const char *const clang_flags[] = {"-Xclang", "-ffp-contract=off", "/W4", "/WX", NULL};
+        list_add_many(&tools->compile, clang_flags);
+        list_add_many(&tools->compile, clang_warnings + 3);
+    }
+    else
+    {
+        list_add_many(&tools->compile, cl_warnings);
+    }
+    list_add(&tools->compile, "/D_CRT_SECURE_NO_WARNINGS");
+    list_add(&tools->link, cc);
+    list_add(&tools->link, "/nologo");
+}
+
+static void add_link(const check_tools_t *tools, const char *executable, const list_t *objects,
+                     commands_t *links)
+{
+    list_t args = {0};
+    list_add_all(&args, &tools->link);
+    char *output_flag = format("/Fe%s", executable);
+    list_add(&args, output_flag);
+    free(output_flag);
+    list_add_all(&args, objects);
+    command_t command = {args, format("%s.log", executable), NULL};
+    commands_add(links, command);
+}
+#else
+#define CHECK_PLATFORM_SOURCE "platforms/posix/platform_posix.c"
+#define CHECK_EXECUTABLE ""
+
+static void check_tools(const check_t *check, check_tools_t *tools)
+{
+    if (check->sanitize && check->coverage)
+    {
+        fail("--sanitize or --coverage, not both");
+    }
+    // CC, but for coverage: clang, whose llvm-profdata and llvm-cov coverage.sh runs. On the
+    // Mac, the real clang, as the apps build (build_macos), with the SDK named.
+    const char *cc = getenv("CC");
+    char *compiler = cc != NULL && *cc != '\0' && !check->coverage ? format("%s", cc) : NULL;
+    list_t flags = {0};
+#if defined(__APPLE__)
+    if (compiler == NULL)
+    {
+        compiler = first_line_of("xcrun -f clang");
+        char *sdk = first_line_of("xcrun --sdk macosx --show-sdk-path");
+        if (compiler == NULL || sdk == NULL)
+        {
+            fail("no clang or SDK: install the Command Line Tools (xcode-select --install)");
+        }
+        list_add(&flags, "-isysroot");
+        list_add(&flags, sdk);
+    }
+#else
+    if (compiler == NULL)
+    {
+        compiler = format("%s", check->coverage ? "clang" : "cc");
+    }
+#endif
+    bool clang = is_clang(compiler);
+    if (check->coverage)
+    {
+        const char *const coverage[] = {"-O1", "-g", "-fprofile-instr-generate",
+                                        "-fcoverage-mapping", NULL};
+        list_add_many(&flags, coverage);
+    }
+    else
+    {
+        // No fused multiply-adds, so that every compiler draws the same pixels. Asserts on.
+        const char *const optimise[] = {"-O2", "-ffp-contract=off", NULL};
+        list_add_many(&flags, optimise);
+    }
+    if (check->sanitize)
+    {
+        const char *const sanitize[] = {"-fsanitize=address,undefined", "-fno-omit-frame-pointer",
+                                        NULL};
+        list_add_many(&flags, sanitize);
+    }
+    list_add(&flags, "-pthread");
+    list_add(&tools->compile, compiler);
+    list_add(&tools->compile, "-std=gnu99");
+    list_add_all(&tools->compile, &flags);
+    add_warnings(clang, &tools->compile);
+    if (check->sanitize && !clang)
+    {
+        // GCC's -Wstringop-overflow misfires on ASan's instrumentation (in Nuklear's charts).
+        list_add(&tools->compile, "-Wno-stringop-overflow");
+    }
+    list_add(&tools->link, compiler);
+    list_add_all(&tools->link, &flags);
+}
+
+static void add_link(const check_tools_t *tools, const char *executable, const list_t *objects,
+                     commands_t *links)
+{
+    list_t args = {0};
+    list_add_all(&args, &tools->link);
+    list_add(&args, "-o");
+    list_add(&args, executable);
+    list_add_all(&args, objects);
+    list_add(&args, "-lm");
+    command_t command = {args, format("%s.log", executable), NULL};
+    commands_add(links, command);
+}
+#endif
+
+// The path in the check's root, as a new string.
+static char *in_root(const check_t *check, const char *path)
+{
+    return check->root != NULL ? format("%s/%s", check->root, path) : format("%s", path);
+}
+
+// How one configuration's sources, or one example's own, compile: with the app's folder (or
+// none), the defines, the objects into the folder.
+static compile_t check_compile(const check_t *check, const check_tools_t *tools,
+                               const char *app_folder, const list_t *defines,
+                               const char *objects_folder)
+{
+    compile_t compile = {0};
+    list_add_all(&compile.c, &tools->compile);
+    add_shared_flags(defines, check->root, app_folder, NULL, tools->includes_only,
+                     &compile.common);
+    compile.objects_folder = objects_folder;
+    compile.msvc = tools->msvc;
+    return compile;
+}
+
+// Adds the files of apps/shared that the app's sources.txt names, in the root: none in a
+// revision from before apps/shared, whose apps have their own.
+static void add_shared_sources(const check_t *check, const char *app, list_t *sources)
+{
+    char *app_sources = format("apps/%s/sources.txt", app);
+    char *path = in_root(check, app_sources);
+    list_t lines = {0};
+    read_lines(path, "", &lines);
+    for (int32_t i = 0; i < lines.count; i++)
+    {
+        if (strncmp(lines.items[i], "apps/shared/", 12) == 0)
+        {
+            char *source = in_root(check, lines.items[i]);
+            list_add(sources, source);
+            free(source);
+        }
+    }
+    free(path);
+    free(app_sources);
+}
+
+// The configuration's defines (configurations.txt) added to the list; false if there is no
+// such configuration.
+static bool configuration_defines(const char *name, list_t *defines)
+{
+    list_t lines = {0};
+    if (!read_lines("tools/check/configurations.txt", "", &lines))
+    {
+        fail("no tools/check/configurations.txt");
+    }
+    for (int32_t i = 0; i < lines.count; i++)
+    {
+        char *words = lines.items[i];
+        size_t length = strcspn(words, " \t");
+        if (length != strlen(name) || strncmp(words, name, length) != 0)
+        {
+            continue;
+        }
+        for (char *word = strtok(words + length, " \t"); word != NULL; word = strtok(NULL, " \t"))
+        {
+            list_add(defines, word);
+        }
+        return true;
+    }
+    return false;
+}
+
+// Adds the compiles and the link of a configuration's check driver: the demo's scenes and what
+// they need, without the app around them (app.c), for check.c is the app.
+static void add_check_driver(const check_t *check, const check_tools_t *tools,
+                             const char *ccache, const char *name, commands_t *compiles,
+                             commands_t *links)
+{
+    list_t defines = {0};
+    if (!configuration_defines(name, &defines))
+    {
+        fail("no configuration %s in tools/check/configurations.txt", name);
+    }
+    char *folder = format("%s/%s", check->out, name);
+    char *objects_folder = format("%s/obj", folder);
+    make_folders(objects_folder);
+    char *demo = in_root(check, "apps/demo");
+    compile_t compile = check_compile(check, tools, demo, &defines, objects_folder);
+
+    list_t sources = {0};
+    list_t scenes = {0};
+    add_files(demo, ".c", &scenes);
+    char *app = format("%s/app.c", demo);
+    for (int32_t i = 0; i < scenes.count; i++)
+    {
+        if (strcmp(scenes.items[i], app) != 0)
+        {
+            list_add(&sources, scenes.items[i]);
+        }
+    }
+    add_shared_sources(check, "demo", &sources);
+    char *nuklear = in_root(check, "lib/nuklear/nuklear_backbuffer.c");
+    list_add(&sources, nuklear);
+    const char *const driver[] = {"external/Nuklear-4.13.4/demo/demo.c",
+                                  "tools/check/platform_host.c", CHECK_PLATFORM_SOURCE,
+                                  "platforms/desktop/platform_files.c", "tools/check/check.c",
+                                  NULL};
+    list_add_many(&sources, driver);
+
+    list_t objects = {0};
+    for (int32_t i = 0; i < sources.count; i++)
+    {
+        char *object = object_of(&compile, sources.items[i]);
+        add_compile(&compile, ccache, sources.items[i], object, compiles);
+        list_add(&objects, object);
+        free(object);
+    }
+    char *executable = format("%s/check" CHECK_EXECUTABLE, folder);
+    add_link(tools, executable, &objects, links);
+}
+
+// Adds the compiles and links of the examples (examples.txt), each built with examples.c in
+// the esp32 configuration's defines into out/examples/<example>/<example>. The platform's files
+// and those of apps/shared compile once for them all; each example's own, with its folder.
+static void add_examples(const check_t *check, const check_tools_t *tools, const char *ccache,
+                         commands_t *compiles, commands_t *links)
+{
+    list_t defines = {0};
+    configuration_defines("esp32", &defines);
+    list_t examples = {0};
+    if (!read_lines("tools/check/examples.txt", "", &examples))
+    {
+        fail("no tools/check/examples.txt");
+    }
+    char *folder = format("%s/examples", check->out);
+    char *objects_folder = format("%s/obj", folder);
+    make_folders(objects_folder);
+    compile_t shared = check_compile(check, tools, NULL, &defines, objects_folder);
+
+    const char *const platform[] = {"tools/check/examples.c", CHECK_PLATFORM_SOURCE,
+                                    "platforms/desktop/platform_desktop.c",
+                                    "platforms/desktop/platform_files.c", NULL};
+    list_t platform_objects = {0};
+    for (int32_t i = 0; platform[i] != NULL; i++)
+    {
+        char *object = object_of(&shared, platform[i]);
+        add_compile(&shared, ccache, platform[i], object, compiles);
+        list_add(&platform_objects, object);
+        free(object);
+    }
+    list_t compiled = {0};
+    for (int32_t e = 0; e < examples.count; e++)
+    {
+        const char *example = examples.items[e];
+        char *example_path = format("apps/%s", example);
+        char *app_folder = in_root(check, example_path);
+        compile_t own = check_compile(check, tools, app_folder, &defines, objects_folder);
+        list_t objects = {0};
+        list_t sources = {0};
+        add_files(app_folder, ".c", &sources);
+        for (int32_t i = 0; i < sources.count; i++)
+        {
+            char *object = object_of(&own, sources.items[i]);
+            add_compile(&own, ccache, sources.items[i], object, compiles);
+            list_add(&objects, object);
+            free(object);
+        }
+        sources.count = 0;
+        add_shared_sources(check, example, &sources);
+        for (int32_t i = 0; i < sources.count; i++)
+        {
+            char *object = object_of(&shared, sources.items[i]);
+            bool done = false;
+            for (int32_t j = 0; j < compiled.count && !done; j++)
+            {
+                done = strcmp(compiled.items[j], sources.items[i]) == 0;
+            }
+            if (!done)
+            {
+                add_compile(&shared, ccache, sources.items[i], object, compiles);
+                list_add(&compiled, sources.items[i]);
+            }
+            list_add(&objects, object);
+            free(object);
+        }
+        list_add_all(&objects, &platform_objects);
+        char *executable_folder = format("%s/%s", folder, example);
+        make_folders(executable_folder);
+        char *executable = format("%s/%s" CHECK_EXECUTABLE, executable_folder, example);
+        add_link(tools, executable, &objects, links);
+        free(executable);
+        free(executable_folder);
+        free(app_folder);
+        free(example_path);
+    }
+}
+
+// Builds the check drivers and the examples named: every compile at once, jobs at a time, then
+// every link. Exits if one fails.
+static void build_check(const check_t *check)
+{
+    check_tools_t tools = {0};
+    check_tools(check, &tools);
+    list_t names = {0};
+    if (check->names.count > 0)
+    {
+        list_add_all(&names, &check->names);
+    }
+    else
+    {
+        list_t lines = {0};
+        read_lines("tools/check/configurations.txt", "", &lines);
+        for (int32_t i = 0; i < lines.count; i++)
+        {
+            lines.items[i][strcspn(lines.items[i], " \t")] = '\0';
+            list_add(&names, lines.items[i]);
+        }
+        list_add(&names, "examples");
+    }
+    char *ccache = find_ccache();
+    commands_t compiles = {0};
+    commands_t links = {0};
+    for (int32_t i = 0; i < names.count; i++)
+    {
+        if (strcmp(names.items[i], "examples") == 0)
+        {
+            add_examples(check, &tools, ccache, &compiles, &links);
+        }
+        else
+        {
+            add_check_driver(check, &tools, ccache, names.items[i], &compiles, &links);
+        }
+    }
+    int32_t jobs = job_count(check->jobs);
+    if (!run_all(compiles.items, compiles.count, jobs) || !run_all(links.items, links.count, jobs))
+    {
+        exit(1);
+    }
+    free(ccache);
+}
+
+// The path as the caller gave it, from the folder it ran the program in, and relative to the
+// checkout when it is inside it: a new string.
+static char *from_caller(const char *caller, const char *repo, const char *path)
+{
+#if defined(_WIN32)
+    bool absolute = is_separator(path[0]) || (path[0] != '\0' && path[1] == ':');
+#else
+    bool absolute = path[0] == '/';
+#endif
+    char *full = absolute ? format("%s", path) : format("%s/%s", caller, path);
+    size_t length = strlen(repo);
+    if (strncmp(full, repo, length) == 0 && is_separator(full[length]))
+    {
+        char *inside = format("%s", full + length + 1);
+        free(full);
+        return inside;
+    }
+    return full;
+}
+
 // Whether the argument is a compiler flag: -X, or /X on Windows as well.
 static bool is_flag(const char *argument)
 {
@@ -1640,6 +2114,16 @@ static bool is_app(const char *name)
 // given, or this one's if that isn't one.
 static void print_usage(FILE *file, const char *platform)
 {
+    if (platform != NULL && strcmp(platform, "check") == 0)
+    {
+        fputs("usage: tools/build/bin/build check [--sanitize|--coverage] [--root DIR]\n"
+              "         [--out DIR] [-j N] [configuration ...] [examples]\n"
+              "  Builds the check driver in each configuration (tools/check/configurations.txt)\n"
+              "  and the examples (examples.txt), all of them by default; tools/check's scripts\n"
+              "  run it. build.c's top says where they go.\n",
+              file);
+        return;
+    }
 #if defined(_WIN32)
     (void)platform;
     const char *scripts = "platforms\\windows\\build.bat", *run_script = "run.bat";
@@ -1760,7 +2244,7 @@ int main(int argc, char **argv)
         repo = parent;
     }
     rebuild_self(self, repo, argv);
-    // The folder the app runs in, with --run.
+    // The caller's folder: the app runs in it with --run, and check's paths are given from it.
     char start_folder[PATH_MAX];
     if (getcwd(start_folder, sizeof(start_folder)) == NULL)
     {
@@ -1787,6 +2271,68 @@ int main(int argc, char **argv)
     {
         print_usage(stderr, NULL);
         return 1;
+    }
+    if (strcmp(platform, "check") == 0)
+    {
+        check_t check = {0};
+        for (int32_t i = 2; i < argc; i++)
+        {
+            bool takes_value = strcmp(argv[i], "-j") == 0 || strcmp(argv[i], "--root") == 0 ||
+                               strcmp(argv[i], "--out") == 0;
+            if (takes_value && i + 1 >= argc)
+            {
+                fprintf(stderr, "build: %s needs a value\n", argv[i]);
+                print_usage(stderr, platform);
+                return 1;
+            }
+            if (strcmp(argv[i], "-j") == 0)
+            {
+                check.jobs = argv[++i];
+            }
+            else if (strncmp(argv[i], "-j", 2) == 0 && argv[i][2] != '\0')
+            {
+                check.jobs = argv[i] + 2;
+            }
+            else if (strcmp(argv[i], "--root") == 0)
+            {
+                check.root = from_caller(start_folder, repo, argv[++i]);
+            }
+            else if (strcmp(argv[i], "--out") == 0)
+            {
+                check.out = from_caller(start_folder, repo, argv[++i]);
+            }
+            else if (strcmp(argv[i], "--sanitize") == 0)
+            {
+                check.sanitize = true;
+            }
+            else if (strcmp(argv[i], "--coverage") == 0)
+            {
+                check.coverage = true;
+            }
+            else if (argv[i][0] != '-')
+            {
+                list_add(&check.names, argv[i]);
+            }
+            else
+            {
+                fprintf(stderr, "build: not a check option: %s\n", argv[i]);
+                print_usage(stderr, platform);
+                return 1;
+            }
+        }
+        if (check.out == NULL)
+        {
+#if defined(_WIN32)
+            check.out = build_dir != NULL ? format("%s/check", build_dir)
+                                          : "tools/check/build/regression-windows";
+#else
+            check.out = check.sanitize ? "tools/check/build/sanitize"
+                        : check.coverage ? "tools/check/build/coverage"
+                                         : "tools/check/build/regression";
+#endif
+        }
+        build_check(&check);
+        return 0;
     }
     const char *cflags = getenv("CFLAGS");
     if (cflags != NULL)
