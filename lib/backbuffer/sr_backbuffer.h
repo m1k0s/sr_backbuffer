@@ -9249,12 +9249,13 @@ static void sr_interpolate_scanline_UV_pixmap(sr_backbuffer_t* backbuffer, int32
 #define SR_BILINEAR_BITS SR_COVERAGE_BITS
 #endif
 
-// A scanline of sr_interpolate_scanline_UV_pixmap_bilinear: the two rows of texels it blends
-// between, V's fraction, U and its range, and the dither offsets.
+// A scanline of sr_interpolate_scanline_UV_pixmap_bilinear or of
+// sr_interpolate_scanline_UV_pixmap_alpha_bilinear: the two rows of texels it blends between,
+// V's fraction, U and its range, and the dither offsets.
 typedef struct
 {
-    const sr_pixel_t* p0;   // The top row.
-    const sr_pixel_t* p1;   // The bottom row, the top one again at the scissor's last row.
+    const void* p0;         // The top row: pixels, or an alpha pixmap's texels.
+    const void* p1;         // The bottom row, the top one again at the scissor's last row.
     uint32_t fy;            // V's fraction, SR_BILINEAR_BITS.
     sr_pixel_t key;         // The chroma key.
     sr_fixed_t u;           // U less half a texel, unclamped: its texel is a pair's left column.
@@ -9368,17 +9369,25 @@ static SR_ALWAYS_INLINE bool sr_bilinear_either_key(sr_pixel_t top, sr_pixel_t b
 // Draws the pixels of a 565 scanline from dst while U's pair of columns is inside the scissor
 // and its texels are none or all of them the chroma key, up to dst_end; returns where it
 // stopped, with s->u U there. A pair of the key alone is skipped here, so only the image's
-// outline leaves the run: the key-only pairs around a keyed image were most of its pairs. Out of line and calling nothing, so it has all the registers to itself: each new
-// pair only spreads its right column, the left one being the last pair's right one when U moves
-// on a column. keyed, a constant, says whether there is a key to test.
-static SR_ALWAYS_INLINE sr_pixel_t* sr_bilinear_run_565_body(sr_bilinear_scanline_t* s, sr_pixel_t* dst, sr_pixel_t* const dst_end, const bool keyed)
+// outline leaves the run: the key-only pairs around a keyed image were most of its pairs. Out of
+// line and calling nothing, so it has all the registers to itself: each new pair only spreads its
+// right column, the left one being the last pair's right one when U moves on a column. keyed, a
+// constant, says whether there is a key to test. alpha, a constant, says the rows are an alpha
+// pixmap's texels instead, whose pairs run while their four alphas are all 255 or all 0: blended
+// as sr_interpolate_scanline_UV_pixmap_alpha_bilinear blends them, the first draw their colour's
+// blend with alpha 255, which replaces the pixel, and the second draw nothing.
+static SR_ALWAYS_INLINE sr_pixel_t* sr_bilinear_run_565_body(sr_bilinear_scanline_t* s, sr_pixel_t* dst, sr_pixel_t* const dst_end, const bool keyed, const bool alpha)
 {
+    assert(!(keyed && alpha));
     // Columns count from the scissor's first, so one unsigned compare tests U's pair against both
     // ends and the first column's offset takes no register. U, a texel's offset a step at most
-    // past the image, never comes near enough to the range's ends to wrap.
+    // past the image, never comes near enough to the range's ends to wrap. The rows are typed
+    // as both kinds of texel, the kind not drawn unused.
     const int32_t column_first = s->column_first;
-    const sr_pixel_t* const p0 = s->p0 + column_first;
-    const sr_pixel_t* const p1 = s->p1 + column_first;
+    const sr_pixel_t* const p0 = (const sr_pixel_t*)s->p0 + column_first;
+    const sr_pixel_t* const p1 = (const sr_pixel_t*)s->p1 + column_first;
+    const sr_alpha_texel_t* const t0 = (const sr_alpha_texel_t*)s->p0 + column_first;
+    const sr_alpha_texel_t* const t1 = (const sr_alpha_texel_t*)s->p1 + column_first;
     const uint32_t fy = s->fy;
     const uint32_t key = s->key;
     const sr_fixed_t u_step = s->u_step;
@@ -9402,6 +9411,36 @@ static SR_ALWAYS_INLINE sr_pixel_t* sr_bilinear_run_565_body(sr_bilinear_scanlin
             top_left = right_top;
             down_left = right_down;
         }
+        else if (alpha)
+        {
+            const sr_alpha_texel_t top = t0[column];
+            const sr_alpha_texel_t bottom = t1[column];
+            if (((top & bottom) >> SR_ALPHA_TEXEL_SHIFT) != 0xffu)
+            {
+                // A pair of alpha 0 alone draws nothing, and so do the pairs after it while U
+                // moves on a column and the new right column has alpha 0, the left being the
+                // last pair's right. Its right column is not kept: a pair is only drawn from an
+                // opaque left column.
+                if (((top | bottom | t0[column + 1] | t1[column + 1]) >> SR_ALPHA_TEXEL_SHIFT) != 0) { break; }
+                right_column = INT32_MIN;
+                int32_t empty_column = column;
+                for (;;)
+                {
+                    do
+                    {
+                        ++dst;
+                        u += u_step;
+                    } while (dst != dst_end && SR_FIXED_TO_INT32(u) == empty_column);
+                    const int32_t next = SR_FIXED_TO_INT32(u);
+                    if (dst == dst_end || next != empty_column + 1 || (uint32_t)next >= pair_count) { break; }
+                    if (((t0[next + 1] | t1[next + 1]) >> SR_ALPHA_TEXEL_SHIFT) != 0) { break; }
+                    empty_column = next;
+                }
+                continue;
+            }
+            top_left = sr_coverage_spread((sr_pixel_t)top);
+            down_left = sr_coverage_spread((sr_pixel_t)bottom) - top_left;
+        }
         else
         {
             const sr_pixel_t top = p0[column];
@@ -9422,11 +9461,22 @@ static SR_ALWAYS_INLINE sr_pixel_t* sr_bilinear_run_565_body(sr_bilinear_scanlin
             top_left = sr_coverage_spread(top);
             down_left = sr_coverage_spread(bottom) - top_left;
         }
-        const sr_pixel_t top = p0[column + 1];
-        const sr_pixel_t bottom = p1[column + 1];
-        if (keyed && sr_bilinear_either_key(top, bottom, key)) { break; }
-        right_top = sr_coverage_spread(top);
-        right_down = sr_coverage_spread(bottom) - right_top;
+        if (alpha)
+        {
+            const sr_alpha_texel_t top = t0[column + 1];
+            const sr_alpha_texel_t bottom = t1[column + 1];
+            if (((top & bottom) >> SR_ALPHA_TEXEL_SHIFT) != 0xffu) { break; }
+            right_top = sr_coverage_spread((sr_pixel_t)top);
+            right_down = sr_coverage_spread((sr_pixel_t)bottom) - right_top;
+        }
+        else
+        {
+            const sr_pixel_t top = p0[column + 1];
+            const sr_pixel_t bottom = p1[column + 1];
+            if (keyed && sr_bilinear_either_key(top, bottom, key)) { break; }
+            right_top = sr_coverage_spread(top);
+            right_down = sr_coverage_spread(bottom) - right_top;
+        }
         right_column = column + 1;
 
         const uint32_t across = right_top - top_left;
@@ -9446,12 +9496,17 @@ static SR_ALWAYS_INLINE sr_pixel_t* sr_bilinear_run_565_body(sr_bilinear_scanlin
 
 static SR_NOINLINE sr_pixel_t* sr_bilinear_run_565_keyed(sr_bilinear_scanline_t* s, sr_pixel_t* dst, sr_pixel_t* const dst_end)
 {
-    return sr_bilinear_run_565_body(s, dst, dst_end, true);
+    return sr_bilinear_run_565_body(s, dst, dst_end, true, false);
 }
 
 static SR_NOINLINE sr_pixel_t* sr_bilinear_run_565(sr_bilinear_scanline_t* s, sr_pixel_t* dst, sr_pixel_t* const dst_end)
 {
-    return sr_bilinear_run_565_body(s, dst, dst_end, false);
+    return sr_bilinear_run_565_body(s, dst, dst_end, false, false);
+}
+
+static SR_NOINLINE sr_pixel_t* sr_bilinear_run_565_alpha(sr_bilinear_scanline_t* s, sr_pixel_t* dst, sr_pixel_t* const dst_end)
+{
+    return sr_bilinear_run_565_body(s, dst, dst_end, false, true);
 }
 #endif
 
@@ -9533,8 +9588,8 @@ static SR_ALWAYS_INLINE void sr_interpolate_scanline_UV_pixmap_bilinear_body(sr_
     if (v < v_min) { v = v_min; } else if (v > v_max) { v = v_max; }
     const int32_t row0 = SR_FIXED_TO_INT32(v);
     const int32_t row1 = row0 < info->src_y1 ? row0 + 1 : row0;
-    s.p0 = (const sr_pixel_t*)(pixmap->buffer + (int32_t)pixmap->pitch * row0);
-    s.p1 = (const sr_pixel_t*)(pixmap->buffer + (int32_t)pixmap->pitch * row1);
+    s.p0 = pixmap->buffer + (int32_t)pixmap->pitch * row0;
+    s.p1 = pixmap->buffer + (int32_t)pixmap->pitch * row1;
     s.fy = (uint32_t)(v >> (SR_FIXED_SHIFT - SR_BILINEAR_BITS)) & fraction_mask;
     s.u = a[0] - SR_FIXED_HALF;
     s.u_step = a_step[0];
@@ -9554,8 +9609,8 @@ static SR_ALWAYS_INLINE void sr_interpolate_scanline_UV_pixmap_bilinear_body(sr_
     const sr_fixed_t u_max = SR_INT32_TO_FIXED(s.column_last);
 
 #if defined(SR_PIXEL_XRGB8888)
-    const sr_pixel_t* const p0 = s.p0;
-    const sr_pixel_t* const p1 = s.p1;
+    const sr_pixel_t* const p0 = (const sr_pixel_t*)s.p0;
+    const sr_pixel_t* const p1 = (const sr_pixel_t*)s.p1;
     const uint32_t fy = s.fy;
     const sr_pixel_t key = s.key;
     const int32_t column_last = s.column_last;
@@ -9662,7 +9717,9 @@ static SR_ALWAYS_INLINE void sr_interpolate_scanline_UV_pixmap_bilinear_body(sr_
             uc = uc > u_max ? u_max : uc;
             const int32_t column0 = SR_FIXED_TO_INT32(uc);
             const int32_t column1 = column0 < s.column_last ? column0 + 1 : column0;
-            const sr_pixel_t texels[4] = { s.p0[column0], s.p1[column0], s.p0[column1], s.p1[column1] };
+            const sr_pixel_t* const p0 = (const sr_pixel_t*)s.p0;
+            const sr_pixel_t* const p1 = (const sr_pixel_t*)s.p1;
+            const sr_pixel_t texels[4] = { p0[column0], p1[column0], p0[column1], p1[column1] };
             uint32_t keys = 0;
             for (uint32_t k = 0; k < 4; ++k)
             {
@@ -10190,16 +10247,55 @@ static void sr_interpolate_scanline_UV_pixmap_alpha_bilinear(sr_backbuffer_t* ba
         dither[4 + ((k + row_phase) & 3u)] = alpha_dither[k];
     }
 
-    sr_fixed_t uc = u < u_min ? u_min : u;
-    uc = uc > u_max ? u_max : uc;
+#if !defined(SR_PIXEL_XRGB8888)
+    // On 565, sr_bilinear_run_565_alpha draws the pairs inside the scissor whose four alphas are
+    // all 255 or all 0, most of a sprite's, and the rest are drawn here, a pair at a time, until
+    // a pair it can draw.
+    sr_bilinear_scanline_t s;
+    s.p0 = p0;
+    s.p1 = p1;
+    s.fy = fy;
+    s.key = 0;
+    s.u_step = u_step;
+    s.column_first = info->src_x0;
+    s.column_last = column_last;
+    for (uint32_t k = 0; k < 4; ++k)
+    {
+        s.dither[k] = dither[k];
+    }
+    bool run = true;
+#endif
     while (dst != dst_end)
     {
+#if !defined(SR_PIXEL_XRGB8888)
+        if (run)
+        {
+            s.u = u;
+            dst = sr_bilinear_run_565_alpha(&s, dst, dst_end);
+            u = s.u;
+            if (dst == dst_end) { break; }
+        }
+#endif
+        sr_fixed_t uc = u < u_min ? u_min : u;
+        uc = uc > u_max ? u_max : uc;
         const int32_t column0 = SR_FIXED_TO_INT32(uc);
         const int32_t column1 = column0 < column_last ? column0 + 1 : column0;
         const sr_alpha_texel_t t00 = p0[column0];
         const sr_alpha_texel_t t01 = p1[column0];
         const sr_alpha_texel_t t10 = p0[column1];
         const sr_alpha_texel_t t11 = p1[column1];
+
+#if !defined(SR_PIXEL_XRGB8888)
+        // A pair the run can draw goes back to it, unless the run has just stopped at it. One
+        // with U clamped goes back too, which the run hands straight back: rare enough not to
+        // test for here.
+        if (!run && (((t00 & t01 & t10 & t11) >> SR_ALPHA_TEXEL_SHIFT) == 0xffu || ((t00 | t01 | t10 | t11) >> SR_ALPHA_TEXEL_SHIFT) == 0))
+        {
+            run = true;
+            continue;
+        }
+        run = false;
+#endif
 
         // The pair's pixels run while U stays in its left column. U is clamped for the first:
         // below the first column none of the rest are in it, and past the last the pair is one
@@ -10211,8 +10307,6 @@ static void sr_interpolate_scanline_UV_pixmap_alpha_bilinear(sr_backbuffer_t* ba
                 ++dst;
                 u += u_step;
             } while (dst != dst_end && SR_FIXED_TO_INT32(u) == column0);
-            uc = u < u_min ? u_min : u;
-            uc = uc > u_max ? u_max : uc;
             continue;
         }
 
@@ -10271,8 +10365,6 @@ static void sr_interpolate_scanline_UV_pixmap_alpha_bilinear(sr_backbuffer_t* ba
             if (dst == dst_end || SR_FIXED_TO_INT32(u) != column0) { break; }
             us = (uint32_t)u;
         }
-        uc = u < u_min ? u_min : u;
-        uc = uc > u_max ? u_max : uc;
     }
 }
 
