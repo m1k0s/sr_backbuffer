@@ -10,13 +10,14 @@
 
 Each HEADER is a mesh as MeshExporter.cs writes it, hand edits kept, <name>_mesh() defined where
 <NAME>_IMPLEMENTATION is; or several meshes, as tools/assets/m3g_to_header.py writes them, which
-<NAME>_MESHES(X) lists, X(<mesh>) each, the pack naming each <mesh> after its <mesh>_mesh();
-or a font as tools/fonts/make_fonts.py writes it, declaring
+<NAME>_MESHES(X) lists, X(<mesh>) each, the pack naming each <mesh> after its <mesh>_mesh(),
+and with them the sprites <NAME>_SPRITES(X) lists, each <sprite> named after its <sprite>_sprite(),
+their sheets and images unnamed; or a font as tools/fonts/make_fonts.py writes it, declaring
 const sr_font_t* <name>(void). The pack names each mesh and font <name>, and each of a mesh's
 clips <name>/<clip> (<NAME>_CLIP_NAMES), in the clips' order, so that the header's clip and bone
 enums still index them; the clips of a header of several meshes, which have no names, are
-<mesh>/0 and on. IDS gets a #define for each: <PREFIX>_MESH_<NAME>, <PREFIX>_CLIP_<NAME>_<CLIP>
-and <PREFIX>_FONT_<NAME>, inside a guard named after IDS's file.
+<mesh>/0 and on. IDS gets a #define for each: <PREFIX>_MESH_<NAME>, <PREFIX>_CLIP_<NAME>_<CLIP>,
+<PREFIX>_SPRITE_<NAME> and <PREFIX>_FONT_<NAME>, inside a guard named after IDS's file.
 
 It writes a C program that includes the headers and sr_assets.h with its writer, builds it with
 the host's compiler (cc, or CC) in the boards' pixel format, SR_PIXEL_RGB565_SWAPPED, so that the
@@ -26,14 +27,15 @@ textures' pixels go in unchanged, and runs it. Run it again when a header change
 
 checks a pack, such as one MeshExporter.cs's Export Asset Pack wrote, against the headers of
 the same meshes and fonts: each, found by its name, must hold what its header does, a mesh's
-submeshes' materials, their textures' pixels and its clips included, and a font's glyphs and
-image. It prints what differs.
+submeshes' materials, their textures' pixels and its clips included, a sprite's sheet and its
+image, and a font's glyphs and image. It prints what differs.
 
     tools/assets/make_pack.py --view PACK PNG [IDS]
 
 draws a pack on a sheet, as a board's pixel format shows it: each mesh lit in a cell, its bounding
 box filling it, tipped towards the camera and turned to show its -z side (a Unity export's front)
-and its right; each named texture scaled to a cell; each font's characters from space to '~'.
+and its right; each sprite's first frame scaled to a cell; each named texture scaled to a cell;
+each font's characters from space to '~'.
 Each is labelled with its name and id: names come from IDS, the ids header make_pack.py or
 MeshExporter.cs wrote, found beside the pack or in the folder above if not given.
 
@@ -146,6 +148,11 @@ def program(prefix, pack, ids, headers):
             "#define MAKE_PACK_MESH(mesh) add_mesh(#mesh, mesh##_mesh(), NULL, 0);",
             f"        {upper}_MESHES(MAKE_PACK_MESH)",
             "#undef MAKE_PACK_MESH",
+            f"#if defined({upper}_SPRITES)",
+            "#define MAKE_PACK_SPRITE(sprite) entries[count++] = (sr_assets_entry_t){ SR_ASSETS_TYPE_SPRITE, #sprite, sprite##_sprite() }; define(\"SPRITE\", #sprite);",
+            f"        {upper}_SPRITES(MAKE_PACK_SPRITE)",
+            "#undef MAKE_PACK_SPRITE",
+            "#endif",
             f"#elif defined({upper}_CLIP_NAMES)",
             f"        static const char* const clip_names[] = {{ {upper}_CLIP_NAMES }};",
             f'        add_mesh("{name}", {name}_mesh(), clip_names, sizeof(clip_names) / sizeof(*clip_names));',
@@ -262,6 +269,20 @@ static void compare(const char* name, const sr_3d_mesh_t* a, const sr_3d_mesh_t*
         }
     }
 }
+static void compare_sprite(const sr_assets_t* assets, const char* name, const sr_3d_sprite_t* sprite)
+{
+    const sr_3d_sprite_t* packed = (const sr_3d_sprite_t*)sr_assets_get(assets, SR_ASSETS_TYPE_SPRITE, sr_assets_hash(name));
+    if (packed == NULL) { differ(name, "presence"); return; }
+    if (memcmp(packed->size, sprite->size, sizeof(sprite->size)) != 0 || packed->anchor != sprite->anchor ||
+        packed->compositing != sprite->compositing || packed->color != sprite->color)
+    {
+        differ(name, "the sprite");
+    }
+    sr_sprite_sheet_t a = *sprite->sheet, b = *packed->sheet;
+    compare_texture(name, a.image, b.image);
+    a.image = b.image = NULL;
+    if (memcmp(&a, &b, sizeof(a)) != 0) { differ(name, "the sprite's sheet"); }
+}
 static void compare_named(const sr_assets_t* assets, const char* name, const sr_3d_mesh_t* mesh)
 {
     const sr_3d_mesh_t* packed = (const sr_3d_mesh_t*)sr_assets_get(assets, SR_ASSETS_TYPE_MESH, sr_assets_hash(name));
@@ -292,7 +313,11 @@ def compare_program(pack, headers):
         source += f"#if defined({name.upper()}_MESHES)\n"
         source += "#define MAKE_PACK_MESH(mesh) compare_named(assets, #mesh, mesh##_mesh());\n"
         source += f"    {name.upper()}_MESHES(MAKE_PACK_MESH)\n"
-        source += "#undef MAKE_PACK_MESH\n#else\n"
+        source += "#undef MAKE_PACK_MESH\n"
+        source += f"#if defined({name.upper()}_SPRITES)\n"
+        source += "#define MAKE_PACK_SPRITE(sprite) compare_sprite(assets, #sprite, sprite##_sprite());\n"
+        source += f"    {name.upper()}_SPRITES(MAKE_PACK_SPRITE)\n"
+        source += "#undef MAKE_PACK_SPRITE\n#endif\n#else\n"
         source += f'    compare_named(assets, "{name}", {name}_mesh());\n'
         source += "#endif\n"
     source += '    printf(differences == 0 ? "the pack matches the headers\\n" : "%u differences\\n", (unsigned)differences);\n'
@@ -426,17 +451,19 @@ int main(int argc, char** argv)
     label = label_font->y_advance * 3 + 2;
 
     uint32_t* meshes = (uint32_t*)malloc(sizeof(uint32_t) * (assets->sections[SR_ASSETS_TYPE_MESH].ids_count + 1u));
+    uint32_t* sprites = (uint32_t*)malloc(sizeof(uint32_t) * (assets->sections[SR_ASSETS_TYPE_SPRITE].ids_count + 1u));
     uint32_t* textures = (uint32_t*)malloc(sizeof(uint32_t) * (assets->sections[SR_ASSETS_TYPE_TEXTURE].ids_count + 1u));
     uint32_t* fonts = (uint32_t*)malloc(sizeof(uint32_t) * (assets->sections[SR_ASSETS_TYPE_FONT].ids_count + 1u));
     const uint32_t meshes_count = view_list(assets, SR_ASSETS_TYPE_MESH, meshes);
+    const uint32_t sprites_count = view_list(assets, SR_ASSETS_TYPE_SPRITE, sprites);
     const uint32_t textures_count = view_list(assets, SR_ASSETS_TYPE_TEXTURE, textures);
     const uint32_t fonts_count = view_list(assets, SR_ASSETS_TYPE_FONT, fonts);
 
-    // A heading, the meshes' and textures' cells, then a row for each font, tall enough for its
+    // A heading, the meshes', sprites' and textures' cells, then a row for each font, tall enough for its
     // characters wrapped to the sheet's width.
     const int32_t width = MARGIN + COLUMNS * (CELL + MARGIN);
     const int32_t heading = MARGIN + label_font->y_advance * 2;
-    int32_t height = heading + (int32_t)(view_rows(meshes_count) + view_rows(textures_count)) * (CELL + label + MARGIN);
+    int32_t height = heading + (int32_t)(view_rows(meshes_count) + view_rows(sprites_count) + view_rows(textures_count)) * (CELL + label + MARGIN);
     char characters[128];
     for (uint32_t i = 0; i < fonts_count; ++i)
     {
@@ -454,8 +481,8 @@ int main(int argc, char** argv)
 
     char line[256];
     const char* slash = strrchr(argv[1], '/');
-    snprintf(line, sizeof(line), "%s: %u bytes, %u meshes, %u textures, %u fonts", slash != NULL ? slash + 1 : argv[1], (unsigned)size,
-             (unsigned)meshes_count, (unsigned)textures_count, (unsigned)fonts_count);
+    snprintf(line, sizeof(line), "%s: %u bytes, %u meshes, %u sprites, %u textures, %u fonts", slash != NULL ? slash + 1 : argv[1], (unsigned)size,
+             (unsigned)meshes_count, (unsigned)sprites_count, (unsigned)textures_count, (unsigned)fonts_count);
     view_text(sheet, label_font, line, MARGIN, MARGIN / 2, ink);
 
     int32_t top = heading;
@@ -483,6 +510,35 @@ int main(int argc, char** argv)
         view_label(sheet, x, y + CELL + 1, meshes[i], more, line);
     }
     top += (int32_t)view_rows(meshes_count) * (CELL + label + MARGIN);
+
+    for (uint32_t i = 0; i < sprites_count; ++i)
+    {
+        const sr_3d_sprite_t* sprite = (const sr_3d_sprite_t*)sr_assets_get(assets, SR_ASSETS_TYPE_SPRITE, sprites[i]);
+        const sr_sprite_sheet_t* sprite_sheet = sprite->sheet;
+        const sr_backbuffer_t* image = sprite_sheet->image;
+        const int32_t x = MARGIN + (int32_t)(i % COLUMNS) * (CELL + MARGIN);
+        const int32_t y = top + (int32_t)(i / COLUMNS) * (CELL + label + MARGIN);
+        // Its first frame scaled to fit, keeping its shape.
+        const int32_t frame_w = sprite_sheet->w != 0 ? sprite_sheet->w : image->scissor_x1 - image->scissor_x0 + 1;
+        const int32_t frame_h = sprite_sheet->w != 0 ? sprite_sheet->h : image->scissor_y1 - image->scissor_y0 + 1;
+        int32_t w = CELL, h = CELL;
+        if (frame_w > frame_h) { h = CELL * frame_h / frame_w; } else { w = CELL * frame_w / frame_h; }
+        sr_fill_rect(sheet, SR_CLIP_CHECKED_NONE, (int16_t)x, (int16_t)y, CELL, CELL, panel);
+        sr_draw_sprite(sheet, SR_CLIP_CHECKED_NONE, (int16_t)(x + (CELL - w) / 2), (int16_t)(y + (CELL - h) / 2), sprite_sheet, 0,
+                       .w = (int16_t)(w > 0 ? w : 1), .h = (int16_t)(h > 0 ? h : 1), .color = sprite->color);
+        // Its size in world units, or unscaled; then its frame's size and how it composites.
+        char more[32] = "  unscaled";
+        if (sprite->size[0] != 0 || sprite->size[1] != 0)
+        {
+            snprintf(more, sizeof(more), "  %d.%02d x %d.%02d", (int)(sprite->size[0] >> SR_FIXED_SHIFT), (int)((sprite->size[0] & (SR_FIXED_1 - 1)) * 100 >> SR_FIXED_SHIFT),
+                     (int)(sprite->size[1] >> SR_FIXED_SHIFT), (int)((sprite->size[1] & (SR_FIXED_1 - 1)) * 100 >> SR_FIXED_SHIFT));
+        }
+        const char* kind = (image->type & sr_backbuffer_type_alpha) != 0 ? ", alpha" : (image->type & sr_backbuffer_type_keyed) != 0 ? ", keyed" : "";
+        snprintf(line, sizeof(line), "%d x %d%s%s%s", (int)frame_w, (int)frame_h, kind, (sprite->compositing & SR_3D_BLEND_ADD) != 0 ? ", add" : "",
+                 (sprite->compositing & SR_3D_DEPTH_WRITE_OFF) != 0 ? ", no depth write" : "");
+        view_label(sheet, x, y + CELL + 1, sprites[i], more, line);
+    }
+    top += (int32_t)view_rows(sprites_count) * (CELL + label + MARGIN);
 
     for (uint32_t i = 0; i < textures_count; ++i)
     {
@@ -538,7 +594,7 @@ int main(int argc, char** argv)
     sr_3d_z_buffer_destroy(z_buffer);
     sr_backbuffer_destroy(sheet);
     sr_assets_unload(assets);
-    printf("%u meshes, %u textures, %u fonts\n", (unsigned)meshes_count, (unsigned)textures_count, (unsigned)fonts_count);
+    printf("%u meshes, %u sprites, %u textures, %u fonts\n", (unsigned)meshes_count, (unsigned)sprites_count, (unsigned)textures_count, (unsigned)fonts_count);
     return 0;
 }
 #define NOTO_SANS_REGULAR_8PT_7B_IMPLEMENTATION
@@ -561,7 +617,7 @@ def find_ids(pack):
 
 
 def view(pack, png, ids):
-    """Draws a pack's meshes, named textures and fonts on a sheet, written as a PNG. Names come from
+    """Draws a pack's meshes, sprites, named textures and fonts on a sheet, written as a PNG. Names come from
     an ids header that make_pack.py or MeshExporter.cs wrote, if given; otherwise ids stand for them."""
     if ids is None:
         ids = find_ids(pack)

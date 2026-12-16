@@ -9,6 +9,9 @@
   vertex colours' and a node's alpha factor, SR_3D_BLEND_ADD from BLEND_ALPHA_ADD.
 - An alpha pixmap's texels: premultiplied, alpha 0 black, and error-diffused in 565 so that a
   flat area keeps its 8-bit colour on average.
+- What a Sprite3D becomes: its crop as a sheet of its image's texture, or past the image's edge or
+  mirrored as an image of its own, cut out outside; its size from its node's scale; its
+  compositing; an alpha factor in its texels' alpha; and none for what M3G doesn't draw.
 
 Prints each failure, and exits 1 if there was one. Python's standard library only.
 """
@@ -59,6 +62,8 @@ def converter():
     c.warn = c.notes.append
     c.ambient = (0.2, 0.2, 0.2)
     c.textures, c.texture_text, c.materials, c.material_text = {}, [], {}, []
+    c.crops, c.sheets, c.sheet_text = {}, {}, []
+    c.top = m3g.identity()
     return c
 
 
@@ -160,10 +165,88 @@ def check_texels():
         check(abs(mean - expected[channel]) < 0.75, f"channel {channel}: diffused mean {mean:.2f}, not {expected[channel]}")
 
 
+def sprite_objects(blending=m3g.BLEND_REPLACE, threshold=0, crop=(0, 0, 4, 2), scaled=True, scale=(1.0, 1.0, 1.0),
+                   alpha_factor=255, appearance=True, depth_write=1):
+    """A Sprite3D's objects: [None, sprite, appearance, compositing mode, image], the image 4 by 2
+    RGBA, texel i of red i * 10 and alpha 0 for i 1, 128 for i 2, else 255."""
+    sprite = {"kind": m3g.SPRITE3D, "user_id": 0, "tracks": [], "rendering": 1, "alpha_factor": alpha_factor,
+              "translation": (0.0, 0.0, 0.0), "scale": scale, "orientation": None, "matrix": None,
+              "image": 4, "appearance": 2 if appearance else 0, "scaled": scaled, "crop": crop}
+    transform = m3g.identity()
+    transform[0], transform[5], transform[10] = scale
+    sprite["transform"] = transform
+    o = [None, sprite]
+    o.append({"kind": m3g.APPEARANCE, "layer": 0, "compositing_mode": 3, "fog": 0, "polygon_mode": 0, "material": 0, "textures": []})
+    o.append({"kind": m3g.COMPOSITING_MODE, "depth_test": 1, "depth_write": depth_write, "color_write": 1, "blending": blending,
+              "alpha_threshold": threshold, "depth_offset_factor": 0.0, "depth_offset_units": 0.0})
+    alphas = [255, 0, 128, 255, 255, 255, 255, 255]
+    pixels = bytes(v for i, a in enumerate(alphas) for v in (i * 10, 0, 0, a))
+    o.append({"kind": m3g.IMAGE2D, "format": m3g.IMAGE_RGBA, "width": 4, "height": 2, "palette": b"", "pixels": pixels})
+    return o
+
+
+def sprite(c, objs):
+    """A sprite's fields, its sheet's C and its image's C, or None for none."""
+    m3g.LOCAL_TRANSFORMS.clear()  # Keyed by id(), which a freed sprite's objects pass on.
+    result =c.convert_sprite(objs[1], objs, [(objs[1], objs)])
+    if result is None:
+        return None
+    _, blended, fields = result
+    sheet_name = re.search(r"\.sheet = &(\w+),", fields[0]).group(1)
+    sheet = next(t for t in c.sheet_text if f" {sheet_name} " in t)
+    image_name = re.search(r"\.image = &(\w+),", sheet).group(1)
+    image = next(t for t in c.texture_text if f"sr_backbuffer_t {image_name} " in t)
+    return blended, " ".join(fields), sheet, image
+
+
+def check_sprites():
+    c = converter()
+    _, fields, sheet, image = sprite(c, sprite_objects())
+    check(".w =" not in sheet and ".width = 4," in image, "a whole-image crop: a sheet of the whole texture")
+    check("SR_FLOAT_TO_FIXED(1.0), SR_FLOAT_TO_FIXED(1.0)" in fields and "SR_3D_SPRITE_CENTER" in fields,
+          f"a scaled sprite of scale 1 is 1 by 1, centred: {fields}")
+    _, _, sheet2, image2 = sprite(c, sprite_objects(crop=(1, 0, 2, 2)))
+    check(".x = 1, .y = 0, .w = 2, .h = 2," in sheet2 and image2 == image, "a crop inside the image: a sheet of its texture")
+    _, fields, _, _ = sprite(c, sprite_objects(scale=(2.0, 3.0, 1.0)))
+    check("SR_FLOAT_TO_FIXED(2.0), SR_FLOAT_TO_FIXED(3.0)" in fields, f"scale 2, 3: size 2 by 3: {fields}")
+    _, fields, _, _ = sprite(c, sprite_objects(scaled=False, scale=(2.0, 3.0, 1.0)))
+    check("SR_FLOAT_TO_FIXED(0.0), SR_FLOAT_TO_FIXED(0.0)" in fields, "unscaled: size 0 by 0")
+
+    # Past the image's left edge, without blending or a threshold: the outside cut out, alpha ignored inside.
+    c = converter()
+    _, _, sheet, image = sprite(c, sprite_objects(crop=(-1, 0, 4, 2)))
+    check(".w =" not in sheet and ".width = 4," in image and "sr_backbuffer_type_keyed" in image, "a crop past the edge: an image of its own, keyed")
+    xrgb = texels(image, "#if defined(SR_PIXEL_XRGB8888)")
+    check(xrgb[0] == 0xff00ff and xrgb[2] == 10 << 16 and xrgb[4] == 0xff00ff, f"keyed outside the image alone: {[hex(v) for v in xrgb]}")
+    # Mirrored: the crop's texels right to left.
+    c = converter()
+    _, _, _, image = sprite(c, sprite_objects(crop=(0, 0, -4, 2)))
+    xrgb = texels(image, "#if defined(SR_PIXEL_XRGB8888)")
+    check([v >> 16 for v in xrgb[:4]] == [30, 20, 10, 0], f"a negative width mirrors: {[hex(v) for v in xrgb]}")
+
+    c = converter()
+    blended, fields, _, image = sprite(c, sprite_objects(m3g.BLEND_ALPHA))
+    check(blended and "sr_backbuffer_type_alpha" in image and ".compositing = 0," in fields, "BLEND_ALPHA, graded alpha: an alpha pixmap")
+    blended, fields, _, _ = sprite(c, sprite_objects(m3g.BLEND_ALPHA_ADD, depth_write=0))
+    check(blended and "SR_3D_DEPTH_WRITE_OFF | SR_3D_BLEND_ADD" in fields, f"BLEND_ALPHA_ADD without depth write: {fields}")
+    _, _, _, image = sprite(c, sprite_objects(m3g.BLEND_ALPHA, alpha_factor=128))
+    alphas = [v >> 24 for v in texels(image, "#if defined(SR_PIXEL_XRGB8888)")]
+    check(alphas[:3] == [128, 0, 64], f"an alpha factor of 128 halves the texels' alpha: {alphas}")
+    _, _, _, image = sprite(c, sprite_objects(alpha_factor=128))
+    check("sr_backbuffer_type_alpha" not in image, "an alpha factor without blending: ignored")
+
+    check(sprite(c, sprite_objects(appearance=False)) is None, "no appearance: not drawn")
+    check(sprite(c, sprite_objects(crop=(0, 0, 0, 2))) is None, "a crop of width 0: not drawn")
+    c.notes.clear()
+    check(sprite(c, sprite_objects(scale=(0.0, 1.0, 1.0))) is None and "sprites scaled to nothing dropped" in c.notes,
+          "scaled to nothing: dropped, and said")
+
+
 if __name__ == "__main__":
     sys.stdout.reconfigure(line_buffering=True)
     check_kinds()
     check_materials()
     check_texels()
+    check_sprites()
     print(f"check_m3g: {len(failures)} failed" if failures else "check_m3g: ok")
     sys.exit(1 if failures else 0)
