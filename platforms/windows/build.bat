@@ -11,7 +11,8 @@ rem -DSR_PIXEL_XRGB8888) are added to CFLAGS, which can also be set in the envir
 rem else is an error. CC picks the compiler: clang-cl (the default) or cl, MSVC's own. Needs
 rem Visual Studio's C++ build tools (its Build Tools will do) with the Windows SDK and, for
 rem clang-cl, its C++ Clang tools; run from anywhere, it finds them itself. Every build
-rem compiles every source, so a build with other flags replaces the last.
+rem compiles every source, so a build with other flags replaces the last. Quiet but for errors,
+rem except on a CI runner (CI set, as Actions does), where it prints each command it runs.
 setlocal EnableDelayedExpansion
 
 set "usage=usage: %~nx0 [debug|release] [app] [compiler flags, e.g. -DTEST_NUKLEAR=1 ...]"
@@ -76,8 +77,10 @@ echo !CFLAGS! | findstr /c:"SR_PIXEL_" >nul && set "pixel="
 
 if defined BUILD_DIR (set "out=%BUILD_DIR%\%configuration%") else (set "out=%here%\build\%configuration%")
 set "objects=!out!\obj\!app!"
-if not exist "!objects!" mkdir "!objects!" || exit /b 1
-del /q "!objects!\*.obj" 2>nul
+set "command=mkdir "!objects!""
+if not exist "!objects!" call :run || exit /b 1
+set "command=del /q "!objects!\*.obj""
+if exist "!objects!\*.obj" call :run || exit /b 1
 
 set "common=/nologo /utf-8 !optimise! !pixel! !warnings! /D_CRT_SECURE_NO_WARNINGS /I"!repo!\apps\!app!" !shared! /I"%here%\src" !CFLAGS!"
 set "sources="
@@ -89,15 +92,29 @@ if exist "!repo!\apps\!app!\sources.txt" for /f "usebackq eol=# delims=" %%f in 
     if /i "!source:~-4!"==".cpp" (set "cxx_sources=!cxx_sources! "!repo!\!source:/=\!"") else (set "sources=!sources! "!repo!\!source:/=\!"")
 )
 
-%CC% /c /std:c11 !common! /Fo"!objects!\\" /Fd"!objects!\\" !sources! || exit /b 1
+set "command=%CC% /c /std:c11 !common! /Fo"!objects!\\" /Fd"!objects!\\" !sources!"
+call :run || exit /b 1
 if defined cxx_sources (
-    %CC% /c !cxx_standard! /EHsc !common! /Fo"!objects!\\" /Fd"!objects!\\" !cxx_sources! || exit /b 1
+    set "command=%CC% /c !cxx_standard! /EHsc !common! /Fo"!objects!\\" /Fd"!objects!\\" !cxx_sources!"
+    call :run || exit /b 1
 )
 rem The icon (assets\backbuffer.rc), by the Windows SDK's resource compiler.
-rc /nologo /fo "!objects!\backbuffer.res" "%here%\assets\backbuffer.rc" || exit /b 1
+set "command=rc /nologo /fo "!objects!\backbuffer.res" "%here%\assets\backbuffer.rc""
+call :run || exit /b 1
 rem A windowed program that still starts at main() (see main_windows.c).
-%CC% /nologo /Fe"!out!\!executable!.exe" "!objects!\*.obj" "!objects!\backbuffer.res" user32.lib gdi32.lib dwmapi.lib /link /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup !link_flags! || exit /b 1
+set "command=%CC% /nologo /Fe"!out!\!executable!.exe" "!objects!\*.obj" "!objects!\backbuffer.res" user32.lib gdi32.lib dwmapi.lib /link /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup !link_flags!"
+call :run || exit /b 1
 rem The app's resources (PLATFORM_FILES_RESOURCES) beside it, named by it: every app is built here.
-if exist "!out!\!executable!_resources\" rmdir /s /q "!out!\!executable!_resources" || exit /b 1
-if exist "!repo!\apps\!app!\resources\" xcopy /e /i /q /y "!repo!\apps\!app!\resources" "!out!\!executable!_resources" >nul || exit /b 1
+set "command=rmdir /s /q "!out!\!executable!_resources""
+if exist "!out!\!executable!_resources\" call :run || exit /b 1
+set "command=xcopy /e /i /q /y "!repo!\apps\!app!\resources" "!out!\!executable!_resources""
+if exist "!repo!\apps\!app!\resources\" call :run >nul || exit /b 1
 echo built !out!\!executable!.exe (%CC%)
+exit /b 0
+
+rem Runs command: printed first, to stderr as set -x does, on a CI runner (CI set, as Actions
+rem does), so that a caller can redirect the command's output alone.
+:run
+if defined CI 1>&2 echo(+ !command!
+!command!
+exit /b

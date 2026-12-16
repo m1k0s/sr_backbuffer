@@ -41,7 +41,10 @@ check_build()
         defines=$(flags_of "$configuration") || return 1
         variables+=("DEFINES_$configuration=$defines")
     done
-    make -s --no-print-directory -j "$jobs" -f "$repo/tools/check/check.mk" REPO="$repo" ROOT="$root" BUILD="$build" \
+    # Each command printed on a CI runner (CI set, as Actions does), only errors elsewhere.
+    local silent=-s
+    [ -z "$CI" ] || silent=
+    make $silent --no-print-directory -j "$jobs" -f "$repo/tools/check/check.mk" REPO="$repo" ROOT="$root" BUILD="$build" \
         CC="$cc" CXX="$cxx" SHARED="$shared" CONFIGURATIONS="$configurations" "${variables[@]}"
 }
 

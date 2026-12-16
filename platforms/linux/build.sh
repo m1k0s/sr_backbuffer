@@ -10,7 +10,16 @@
 # X11 headers (libx11-dev, libxext-dev for MIT-SHM); with libxrender-dev the frame is scaled on
 # the X server (LINUX_XRENDER), without it (or with LINUX_XRENDER=0 in the environment) on
 # the CPU; with libxi-dev a trackpad's pinch is a zoom (LINUX_XINPUT). Every build compiles every source, so a build with other flags replaces the last.
+# Quiet but for errors, except on a CI runner (CI set, as Actions does), where it prints each
+# command as it runs it.
 set -e
+
+# Runs a command, printed first on a CI runner, as set -x would.
+run()
+{
+    [ -z "$CI" ] || echo "+ $*"
+    "$@"
+}
 
 usage="usage: $0 [debug|release] [app] [compiler flags, e.g. -DTEST_NUKLEAR=1 ...]"
 here=$(cd "$(dirname "$0")" && pwd)
@@ -38,8 +47,8 @@ for flag in "$@"; do
 done
 out=$here/build/$configuration
 objects=$out/obj/$app
-mkdir -p "$objects"
-rm -f "$objects"/*.o
+run mkdir -p "$objects"
+run rm -f "$objects"/*.o
 
 cc=${CC:-cc}
 cxx=${CXX:-c++}
@@ -86,11 +95,11 @@ jobs=$(nproc 2>/dev/null || echo 4)
             *) echo "$cc -std=gnu99 -c $common -o $objects/$(basename "$source" .c).o $source" ;;
         esac
     done
-} | tr '\n' '\0' | xargs -0 -P "$jobs" -I{} sh -c '{}'
-$cxx -o "$out/$executable" "$objects"/*.o $libs
+} | tr '\n' '\0' | xargs -0 -P "$jobs" -I{} sh ${CI:+-x} -c '{}'
+run $cxx -o "$out/$executable" "$objects"/*.o $libs
 # The app's resources (PLATFORM_FILES_RESOURCES) beside it, named by it: every app is built here.
-rm -rf "$out/${executable}_resources"
+run rm -rf "$out/${executable}_resources"
 if [ -d "$repo/apps/$app/resources" ]; then
-    cp -R "$repo/apps/$app/resources" "$out/${executable}_resources"
+    run cp -R "$repo/apps/$app/resources" "$out/${executable}_resources"
 fi
 echo "built $out/$executable (RENDER: $([ $render = 1 ] && echo yes || echo no, install libxrender-dev), pinch: $([ $xinput = 1 ] && echo yes || echo no, install libxi-dev))"
