@@ -15,7 +15,7 @@
 #               (when PlatformIO is installed)
 #   arduino     arduino.sh (no Arduino API in the sources) when lib/, apps/ or platforms/
 #               changed
-#   assets      check_m3g.py (m3g_to_header.py's choices for blending) when tools/assets/ changed
+#   assets      check_m3g.py (m3g_to_header.py's blending and sprites) when tools/assets/ changed
 #   workflows   check_workflows.py (each expression where GitHub allows it, as Gitea doesn't
 #               check) when .github/ changed
 #

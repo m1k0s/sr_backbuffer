@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Converts M3G (JSR 184) files to mesh headers, which tools/assets/make_pack.py packs.
+"""Converts M3G (JSR 184) files to headers of meshes and sprites, which tools/assets/make_pack.py packs.
 
     tools/assets/m3g_to_header.py [--ambient R,G,B] [--scale S] [--tolerance T] [--out FOLDER] FILE.m3g...
     tools/assets/m3g_to_header.py --out build/m3g ~/content/sphere.m3g
@@ -12,6 +12,17 @@ header lists them in <NAME>_MESHES(X), X(<mesh>) each, and declares const sr_3d_
 <mesh>_mesh(void) for each, defined where <NAME>_IMPLEMENTATION is. A mesh is named
 <name>_id<userID> when its userID is non-zero and no other mesh's, else <name>_n<its object
 index>. Meshes share the file's textures and materials, so a pack holds each once.
+
+Sprites: each Sprite3D the root objects reach, with an appearance and a crop that isn't empty,
+becomes an sr_3d_sprite_t, those alike shared, the header listing them in <NAME>_SPRITES(X) by
+layer, those that blend last in each, and declaring const sr_3d_sprite_t* <sprite>_sprite(void),
+named as a mesh is after the first node it draws for. Its image is a texture as a mesh's is, by
+its CompositingMode's blending and alpha threshold, the node's alpha factor as stored multiplying
+its alpha where it blends; its crop is a sheet of that texture, or where the crop reaches past
+the image or is mirrored, an image of the crop, cut out outside the image as M3G does. A scaled
+sprite's size is its node's x and y axes' lengths, an unscaled one's { 0, 0 }; it is anchored at
+its centre, and its depth test and write and BLEND_ALPHA_ADD are its compositing. Nothing places
+sprites: their nodes' positions and animation are dropped.
 
 Kept: positions, normals, the first texture unit's coordinates (with its texture transform),
 vertex and default colours, triangle strips, materials, culling, shading, perspective correction,
@@ -49,8 +60,9 @@ alpha under the threshold, or 128, becomes the chroma key), vertex colours' alph
 varies, the decal, blend and add texture functions (modulate), further texture units,
 non-uniform scales in animation (uniform), animation of anything but nodes' transforms and
 visibility (nodes' alpha factors, which keep their values as stored, morph weights, materials,
-cameras, lights, textures), fog, cameras, lights other than ambient, backgrounds and sprites. A
-node scaled to nothing however it is animated is skipped.
+cameras, lights, textures, sprites' crops), fog, cameras, lights other than ambient,
+backgrounds, sprites' places and sprites that write no colour. A node scaled to nothing however
+it is animated is skipped.
 
 --scale multiplies every position, for a scene too large for 16-bit positions (2^16 steps
 across each mesh). --ambient sets the ambient light in place of the file's ambient lights.
@@ -259,7 +271,10 @@ def parse_object(kind, data):
         o["refs"] += [t[0] for t in o["targets"]]
     elif kind == SPRITE3D:
         read_node(r, o)
-        o["refs"] += list(r.take("II"))
+        o["image"], o["appearance"] = r.take("II")
+        o["refs"] += [o["image"], o["appearance"]]
+        o["scaled"] = r.one("B")
+        o["crop"] = r.take("iiii")  # x, y, width, height; a negative width or height flips.
     elif kind == APPEARANCE:
         read_object3d(r, o)
         o["layer"] = r.one("B")
@@ -493,9 +508,10 @@ def get(objects, index):
     return None if o is None or o.get("missing") else o
 
 
-def walk(objects, index, chain, out, warn, seen):
-    """Every Mesh reachable from objects[index] that renders, or that an animation may show:
-    (mesh, its file's objects, the nodes from the root down to it, each with its file's objects)."""
+def walk(objects, index, chain, out, sprites, warn, seen):
+    """Every Mesh reachable from objects[index] that renders, or that an animation may show, into
+    out, and every Sprite3D into sprites: (node, its file's objects, the nodes from the root down
+    to it, each with its file's objects)."""
     o = get(objects, index)
     if o is None or id(o) in seen:
         return
@@ -510,13 +526,13 @@ def walk(objects, index, chain, out, warn, seen):
     chain = chain + [(o, objects)]
     if kind in (GROUP, WORLD):
         for child in o["children"]:
-            walk(objects, child, chain, out, warn, seen)
+            walk(objects, child, chain, out, sprites, warn, seen)
     elif kind in (MESH, SKINNED_MESH, MORPHING_MESH):
         if kind == SKINNED_MESH:
-            walk(objects, o["skeleton"], chain, out, warn, seen)
+            walk(objects, o["skeleton"], chain, out, sprites, warn, seen)
         out.append((o, objects, chain))
     else:
-        warn("sprites skipped")
+        sprites.append((o, objects, chain))
 
 
 # --- Animation ------------------------------------------------------------------------------
@@ -1121,6 +1137,12 @@ class Converter:
         self.material_text = []
         self.mesh_text = []
         self.mesh_names = []
+        self.crops = {}      # (id(image), crop, alpha factor, keyed) -> the crop as an image of its own
+        self.sheets = {}     # its fields -> C name
+        self.sheet_text = []
+        self.sprites = {}    # its fields -> C name
+        self.sprite_text = []
+        self.sprite_names = []
 
     # Textures.
 
@@ -1209,6 +1231,28 @@ class Converter:
 
     # Materials.
 
+    def compositing(self, compositing):
+        """A CompositingMode (or None) as sr_3d takes it: its blending, the alpha threshold a
+        texture's alpha is keyed at (0 for none), whether it blends (BLEND_ALPHA or
+        BLEND_ALPHA_ADD), and its compositing flags. Modulate blending is drawn opaque, a texture's
+        alpha keyed at the threshold or 128."""
+        if compositing is None:
+            return BLEND_REPLACE, 0, False, []
+        blending, threshold = compositing["blending"], compositing["alpha_threshold"]
+        if blending in (BLEND_MODULATE, BLEND_MODULATE_X2):
+            self.warn("modulate blending drawn opaque, a texture's alpha keyed")
+            threshold = threshold or 128
+        flags = []
+        if not compositing["depth_test"]:
+            flags.append("SR_3D_DEPTH_TEST_OFF")
+        if not compositing["depth_write"]:
+            flags.append("SR_3D_DEPTH_WRITE_OFF")
+        if not compositing["color_write"]:
+            flags.append("SR_3D_COLOR_WRITE_OFF")
+        if blending == BLEND_ALPHA_ADD:
+            flags.append("SR_3D_BLEND_ADD")
+        return blending, threshold, blending in (BLEND_ALPHA, BLEND_ALPHA_ADD), flags
+
     def material(self, objects, appearance, textured, vertex_colored, vertex_alpha=255, alpha_factor=1.0):
         """A submesh's material: (C name or None to skip, mesh colour mode, its texture's size or None,
         whether it blends).
@@ -1237,23 +1281,7 @@ class Converter:
         if get(objects, appearance["fog"]) is not None:
             self.warn("fog dropped")
 
-        blending = compositing["blending"] if compositing else BLEND_REPLACE
-        threshold = compositing["alpha_threshold"] if compositing else 0
-        blends = blending in (BLEND_ALPHA, BLEND_ALPHA_ADD)
-        if blending in (BLEND_MODULATE, BLEND_MODULATE_X2):
-            self.warn("modulate blending drawn opaque, a texture's alpha keyed")
-            threshold = threshold or 128
-
-        flags = []
-        if compositing:
-            if not compositing["depth_test"]:
-                flags.append("SR_3D_DEPTH_TEST_OFF")
-            if not compositing["depth_write"]:
-                flags.append("SR_3D_DEPTH_WRITE_OFF")
-            if not compositing["color_write"]:
-                flags.append("SR_3D_COLOR_WRITE_OFF")
-            if blending == BLEND_ALPHA_ADD:
-                flags.append("SR_3D_BLEND_ADD")
+        blending, threshold, blends, flags = self.compositing(compositing)
         offset = (fixed(compositing["depth_offset_factor"]), fixed(compositing["depth_offset_units"])) if compositing else (0, 0)
 
         culling = polygon["culling"] if polygon else CULL_BACK
@@ -1921,16 +1949,151 @@ class Converter:
                 return self.materials[flat]
         return material
 
+    # Sprites.
+
+    def crop_image(self, image, crop, alpha_factor, opaque):
+        """A sprite's crop as an RGBA image of its own: mirrored where its width or height is
+        negative, its texels outside the image alpha 0, as M3G has them fail the alpha test, and
+        each alpha times alpha_factor. opaque makes the alpha of every texel inside the image 255,
+        for an appearance that neither blends nor tests alpha, which ignores it."""
+        x, y, w, h = crop
+        key = (id(image), crop, alpha_factor, opaque)
+        if key not in self.crops:
+            texels = self.image_rgba(image)
+            width, height = image["width"], image["height"]
+            pixels = bytearray()
+            for row in range(abs(h)):
+                source_y = y + (abs(h) - 1 - row if h < 0 else row)
+                for column in range(abs(w)):
+                    source_x = x + (abs(w) - 1 - column if w < 0 else column)
+                    if 0 <= source_x < width and 0 <= source_y < height:
+                        r, g, b, a = texels[source_y * width + source_x]
+                        pixels += bytes((r, g, b, 255 if opaque else int(a * alpha_factor + 0.5)))
+                    else:
+                        pixels += bytes(4)
+            self.crops[key] = {"kind": IMAGE2D, "refs": [], "user_id": 0, "format": IMAGE_RGBA, "width": abs(w),
+                               "height": abs(h), "palette": b"", "pixels": bytes(pixels)}
+        return self.crops[key]
+
+    def sheet(self, texture, x=0, y=0, w=0, h=0):
+        """The C name of a sheet of one frame: a texture's crop, or with w 0 the whole texture."""
+        fields = (f".image = &{texture},",) + ((f".x = {x}, .y = {y}, .w = {w}, .h = {h},",) if w else ())
+        if fields not in self.sheets:
+            name = f"{self.name}_sheet{len(self.sheets)}"
+            self.sheets[fields] = name
+            self.sheet_text.append(f"static const sr_sprite_sheet_t {name} PROGMEM = {{ " + " ".join(fields) + " };")
+        return self.sheets[fields]
+
+    def convert_sprite(self, sprite, objects, chain):
+        """A Sprite3D as an sr_3d_sprite_t: (its layer, whether it blends, its fields' C text), or
+        None for one that M3G doesn't draw or that is dropped. It is anchored at its centre, as
+        M3G's; a scaled one's size is its node's x and y axes' lengths in the root's space, an
+        unscaled one's { 0, 0 }, its crop's size in pixels. Its image is a texture as a mesh's is,
+        by its CompositingMode's blending and alpha threshold."""
+        appearance = get(objects, sprite["appearance"])
+        x, y, w, h = sprite["crop"]
+        if appearance is None or w == 0 or h == 0:
+            return None  # M3G draws neither.
+        image = get(objects, sprite["image"])
+        if image is None or image.get("pixels") is None:
+            self.warn("sprites without a readable image dropped")
+            return None
+        blending, threshold, blends, flags = self.compositing(get(objects, appearance["compositing_mode"]))
+        if "SR_3D_COLOR_WRITE_OFF" in flags:
+            self.warn("sprites that write no colour dropped")
+            return None
+        if get(objects, appearance["fog"]) is not None:
+            self.warn("fog dropped")
+
+        # The alpha factor its node and its ancestors multiply, as stored, which only blending sees.
+        alpha_factor = 1.0
+        for o, _ in chain:
+            alpha_factor *= o.get("alpha_factor", 255) / 255.0
+        if any(t["property"] == PROPERTY_ALPHA for t in chain_tracks(chain)):
+            self.warn("animation of nodes' alpha factors dropped: their values as stored")
+        if not blends:
+            alpha_factor = 1.0
+
+        # The crop as a sheet of the image's texture where it is inside the image; else, and
+        # where the alpha factor scales the texels' alpha, as an image of its own.
+        white = (255, 255, 255)
+        has_alpha = image["format"] in (IMAGE_ALPHA, IMAGE_LUMINANCE_ALPHA, IMAGE_RGBA)
+        width, height = image["width"], image["height"]
+        if w > 0 and h > 0 and x >= 0 and y >= 0 and x + w <= width and y + h <= height and alpha_factor == 1.0:
+            texture, _, _, kind = self.texture(image, threshold if has_alpha else 0, white, blends)
+            sheet = self.sheet(texture) if (x, y, w, h) == (0, 0, width, height) else self.sheet(texture, x, y, w, h)
+        else:
+            # Without blending or an alpha threshold, alpha is ignored but the outside is cut out:
+            # every texel inside opaque, and a threshold that cuts alpha 0 alone.
+            opaque = not blends and not threshold
+            crop = self.crop_image(image, (x, y, w, h), alpha_factor, opaque)
+            texture, _, _, kind = self.texture(crop, 1 if opaque else threshold, white, blends)
+            sheet = self.sheet(texture)
+
+        size = (0, 0)
+        if sprite["scaled"]:
+            m, _ = chain_transform(self.top, chain, None, self.warn)
+            lengths = [math.sqrt(m[axis] ** 2 + m[4 + axis] ** 2 + m[8 + axis] ** 2) for axis in (0, 1)]
+            if min(lengths) * FIXED_ONE < 0.5:
+                self.warn("sprites scaled to nothing dropped")
+                return None
+            size = tuple(fixed(length) for length in lengths)
+            if max(size) > 0x7fffffff:
+                self.warn("sprites too large for sr_fixed_t dropped")
+                return None
+        fields = (
+            f".sheet = &{sheet},",
+            f".size = {{ {fixed_text(size[0])}, {fixed_text(size[1])} }},",
+            ".anchor = SR_3D_SPRITE_CENTER,",
+            f".compositing = {' | '.join(flags) or '0'},",
+        )
+        layer = appearance["layer"] - 256 if appearance["layer"] >= 128 else appearance["layer"]
+        return layer, kind == "alpha" or blending == BLEND_ALPHA_ADD, fields
+
+    def convert_sprites(self, sprites):
+        """Each sprite that differs from those before it, ordered as M3G draws them: by layer,
+        those that don't blend before those that do in each, as a mesh's submeshes are. One is
+        named as a mesh is, after its node: the first node it draws for."""
+        ids = {}
+        for sprite, _, _ in sprites:
+            ids[sprite["user_id"]] = ids.get(sprite["user_id"], 0) + 1
+        converted = []
+        for sprite, objects, chain in sprites:
+            result = self.convert_sprite(sprite, objects, chain)
+            if result is None:
+                continue
+            index = next((i for i, o in enumerate(objects) if o is sprite), 0)
+            uid = sprite["user_id"]
+            node_name = f"id{uid}" if uid and ids[uid] == 1 else f"n{index}"
+            if objects is not self.objects:
+                node_name = f"x{len(converted)}_{node_name}"
+            converted.append((result[0], result[1], len(converted), node_name, result[2]))
+        for _, _, _, node_name, fields in sorted(converted):
+            if fields in self.sprites:
+                continue
+            name = f"{self.name}_{node_name}"
+            self.sprites[fields] = name
+            self.sprite_names.append(name)
+            self.sprite_text.append("\n".join([
+                f"const sr_3d_sprite_t* {name}_sprite(void)",
+                "{",
+                "    static const sr_3d_sprite_t sprite PROGMEM = {",
+            ] + [f"        {field}" for field in fields] + [
+                "    };",
+                "    return &sprite;",
+                "}",
+            ]))
+
     def convert(self, scale=1.0):
-        """Flattens the file's meshes, every position times scale."""
-        meshes = []
+        """Flattens the file's meshes, every position times scale, and converts its sprites."""
+        meshes, sprites = [], []
         seen = set()
         self.top = identity()
         self.top[0] = self.top[5] = self.top[10] = scale
         for root in root_indices(self.objects):
-            walk(self.objects, root, [], meshes, self.warn, seen)
+            walk(self.objects, root, [], meshes, sprites, self.warn, seen)
         dropped = {CAMERA: "cameras dropped", BACKGROUND: "backgrounds dropped"}
-        nodes = (GROUP, WORLD, MESH, SKINNED_MESH, MORPHING_MESH)
+        nodes = (GROUP, WORLD, MESH, SKINNED_MESH, MORPHING_MESH, SPRITE3D)
         for o in self.objects[1:]:
             if o is None:
                 continue
@@ -1940,11 +2103,11 @@ class Converter:
                 self.warn("lights other than ambient dropped")
             for track in node_tracks(o, self.objects):
                 if track["property"] == PROPERTY_ALPHA and o["kind"] in nodes:
-                    continue  # Reported by the meshes it fades.
+                    continue  # Reported by the meshes and sprites it fades.
                 if track["property"] in PROPERTY_NAMES:
                     self.warn(f"animation of {PROPERTY_NAMES[track['property']]} dropped")
                 elif o["kind"] not in nodes:
-                    self.warn("animation of cameras, lights, textures and sprites dropped")
+                    self.warn("animation of cameras, lights and textures dropped")
         ids = {}
         for mesh, _, _ in meshes:
             ids[mesh["user_id"]] = ids.get(mesh["user_id"], 0) + 1
@@ -1959,13 +2122,18 @@ class Converter:
             except ReachError:
                 self.warn("animations a skin can't hold (beyond 16-bit positions, or bones scaled by 8 or more) dropped: the mesh as stored")
                 self.convert_mesh(mesh, objects, chain, mesh_name, animated=False)
-        if not self.mesh_names:
-            raise M3GError("no meshes to draw")
+        self.convert_sprites(sprites)
+        if self.sprite_names:
+            self.warn("sprites unplaced: their nodes' positions and animation dropped")
+        if not self.mesh_names and not self.sprite_names:
+            raise M3GError("no meshes or sprites to draw")
 
     def header(self):
         upper = self.name.upper()
         meshes = " ".join(f"X({n})" for n in self.mesh_names)
-        declarations = "\n".join(f"const sr_3d_mesh_t* {n}_mesh(void);" for n in self.mesh_names)
+        sprites = " ".join(f"X({n})" for n in self.sprite_names)
+        declarations = "\n".join([f"const sr_3d_mesh_t* {n}_mesh(void);" for n in self.mesh_names] +
+                                 [f"const sr_3d_sprite_t* {n}_sprite(void);" for n in self.sprite_names])
         return f"""#ifndef {upper}_H_
 #define {upper}_H_
 
@@ -1979,6 +2147,10 @@ extern "C" {{
 // X(<mesh>), whose <mesh>_mesh() returns it. An animated mesh has a skin and one clip, which
 // plays the scene from its start: play every mesh's clip at the same time to keep them in step.
 #define {upper}_MESHES(X) {meshes}
+
+// Its sprites: each X(<sprite>), whose <sprite>_sprite() returns it, in the order M3G draws them:
+// by layer, those that blend after those that don't in each. Nothing places them yet.
+#define {upper}_SPRITES(X) {sprites}
 
 {declarations}
 
@@ -1997,7 +2169,9 @@ extern "C" {{
 
 {chr(10).join(self.material_text)}
 
-{(chr(10) + chr(10)).join(self.mesh_text)}
+{chr(10).join(self.sheet_text)}
+
+{(chr(10) + chr(10)).join(self.mesh_text + self.sprite_text)}
 
 #endif // {upper}_IMPLEMENTATION
 """
@@ -2044,7 +2218,7 @@ def main():
         target = os.path.join(out, converter.name + ".h")
         with open(target, "w") as f:
             f.write(converter.header())
-        print(f"{target}: {len(converter.mesh_names)} meshes, {len(converter.textures)} textures, {len(converter.materials)} materials")
+        print(f"{target}: {len(converter.mesh_names)} meshes, {len(converter.sprite_names)} sprites, {len(converter.textures)} textures, {len(converter.materials)} materials")
         for message, count in sorted(notes.items()):
             print(f"    {message}" + (f" ({count}x)" if count > 1 else ""))
     sys.exit(1 if failed else 0)

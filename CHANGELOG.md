@@ -10,6 +10,14 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- `tools/assets/m3g_to_header.py` converts M3G's sprites (Sprite3D), which it skipped: each that
+  differs from the others becomes an `sr_3d_sprite_t`, listed by `<NAME>_SPRITES(X)` in draw
+  order (by layer, opaque before blended), and `make_pack.py` packs, compares and views them. Its
+  image is a texture as a mesh's is, keyed or an alpha pixmap by its blending; its crop a sheet
+  of it, or past the image's edge or mirrored an image of its own, cut out outside. A scaled
+  sprite's size is its node's scale, an unscaled one's its crop's. A file of sprites alone
+  converts. Nothing places them yet: their nodes' positions and animation, the crop's included,
+  are reported, as dropped.
 - A desktop snapshot or recording takes `--snap-size WxH`, which keeps the backbuffer at that
   size for the whole run, whatever the window and the display it is on, so that an app that
   follows the window makes the same frames on every display.
