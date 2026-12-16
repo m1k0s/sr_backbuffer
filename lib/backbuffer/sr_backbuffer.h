@@ -10399,7 +10399,10 @@ static void sr_interpolate_scanline_UV_pixmap_alpha_bilinear(sr_backbuffer_t* ba
 #else
                 const uint32_t color = sr_bilinear_fold_565(base + fx * across + w11 * twist + dither[phase]);
 #endif
-                sr_blend_alpha_store(dst, (sr_alpha_texel_t)color | (sr_alpha_texel_t)alpha << SR_ALPHA_TEXEL_SHIFT, dither[4 + phase]);
+                // Stored apart, not through sr_blend_alpha_store's one store: a pixel of alpha 255
+                // is rare outside the opaque runs, and the shared store costs the blend an extui.
+                if (SR_UNLIKELY(alpha == 0xffu)) { *dst = (sr_pixel_t)color; }
+                else { *dst = sr_blend_alpha_texel((sr_alpha_texel_t)color | (sr_alpha_texel_t)alpha << SR_ALPHA_TEXEL_SHIFT, *dst, dither[4 + phase]); }
             }
             ++dst;
             u += u_step;
