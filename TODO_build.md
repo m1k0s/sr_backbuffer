@@ -141,8 +141,49 @@ Two findings from the current build:
 - Without explicit modules or Xcode's build session file, ccache caches every Mac compile
   directly, with no depend mode or modules sloppiness: `ccache_clang.sh` is deleted.
 
-Debugging: `lldb` works on the built app as it does now. To keep debugging in Xcode, open the
-built `.app` in it (Debug > Debug Executable). No project is needed for that.
+No Xcode project stays for debugging: an editor's debugger (Zed's, nvim's), standalone `lldb`
+and Instruments, which starts or attaches to the built app, cover it.
+
+## iOS and Android
+
+Neither platform exists yet (#177, #178). The program is meant to build both, so neither brings
+back a project file or a third-party build system.
+
+**iOS** builds like the Mac, as another clang target, with four differences:
+
+- **It needs Xcode installed**, though not `xcodebuild` or a project: the iOS SDK and the
+  simulator come only with Xcode, not the Command Line Tools. The program finds the SDK through
+  `xcrun --sdk iphoneos` (`iphonesimulator`) and compiles with `-target arm64-apple-ios<min>`
+  (`-simulator`).
+- **A flat bundle** (`<app>.app/<app>`, no `Contents/`) and an `Info.plist` with the iOS keys
+  (`MinimumOSVersion`, `UIDeviceFamily`, `UILaunchScreen`, `CFBundleSupportedPlatforms`). The
+  icon goes through `xcrun actool`, which comes with that Xcode.
+- **Signing on a device needs a provisioning profile**, embedded as `embedded.mobileprovision`,
+  with entitlements naming the team and app identifier. Xcode's automatic signing makes and
+  renews one; without it, the program uses a wildcard (`com.steliaros.*`) development profile
+  from `~/Library/Developer/Xcode/UserData/Provisioning Profiles`, which Xcode or the developer
+  site makes once. The apps need no capabilities, so a wildcard profile is enough. The simulator
+  takes an ad-hoc signature.
+- **Running** is `xcrun simctl install` and `launch` on the simulator, and `xcrun devicectl
+  device install app` and `device process launch` on a device, from `run.sh`.
+
+**Android** builds with the NDK's own clang, as another cross target in the same program.
+Unlike the ESP32, there is nothing to hand off. PlatformIO carries ESP-IDF's components, linker
+scripts, bootloader and partition tables, which aren't worth redoing. The NDK is a clang and a
+sysroot, so its compiles are the Linux ones with another `--target` (`aarch64-linux-android<api>`).
+`ndk-build` would be one more language (`Android.mk`) on top of make, and Gradle is ruled out.
+
+- **`NativeActivity`, not `GameActivity`.** `NativeActivity` is in the platform and needs no
+  Java: `android_native_app_glue.c` comes with the NDK and compiles with the app.
+  `GameActivity` is an AAR of Java and C, whose Java needs compiling and `d8`, the road back to
+  Gradle.
+- **Packaging** uses the SDK's build-tools: `aapt2 link` for the manifest into an APK, the
+  `.so` added under `lib/arm64-v8a/`, then `zipalign` and `apksigner` with a debug key.
+  `apksigner` and `keytool` need a Java runtime: Android Studio's bundled one, found through
+  `JAVA_HOME` or the SDK's location.
+- **Running** is `adb install` and `adb shell am start`, from `run.sh`.
+- **Needs:** the NDK and the SDK's build-tools and platform-tools, all from Android's SDK
+  manager. Nothing else.
 
 ## The check driver
 
@@ -186,10 +227,14 @@ the lists, the flag tables, the Mac bundle and signing, the self-rebuild, and th
 It replaces about 2,200 lines: the Xcode project (1,650), `check.mk` and the compile logic in
 the three build scripts and `regression.bat`.
 
+## Decided
+
+- **No Xcode project for debugging.** Editors' debuggers, `lldb` and Instruments cover it.
+- **Default jobs:** the cores less two locally, every core on CI. Tune it later if needed.
+
 ## Open questions
 
-- **Debugging in Xcode.** Is opening the built `.app` in Xcode enough, or should a small project
-  with an external build target (which runs `build.sh`) stay?
-- **Default jobs.** Cores less two locally: is that the right amount to leave free?
-- **One entry point.** Keep the three per-platform scripts (recommended: everything already calls
-  them), or add a single `build` at the root as well?
+- **One entry point.** A root `build` and `run` (`.bat` on Windows) could pass through to the
+  platform's own: the host's by default, or a platform named first (`build ios`,
+  `build android`), which suits the cross targets best, as they have no host of their own. The
+  per-platform scripts stay, as everything already calls them. To decide by step 1's end.
