@@ -13,7 +13,8 @@
 #
 # A job that fails as the CI's (infrastructure(): a setup step, the network, a killed process
 # such as macOS's Killed: 9) is run again, once, if every failed job did, in a run seen going:
-# only those jobs, as the run's next attempt.
+# only those jobs, as the run's next attempt. A run already run again, by another ci.py or by
+# hand, is followed in its latest attempt. Each job's line names the runner that took it.
 #
 # A full run that passes records the tree it tested (the working tree's, as a git tree hash) in
 # ci_passed.txt in the git common directory, which every worktree shares: tools/land.py lands a
@@ -322,7 +323,10 @@ while True:
                     why += ' (the CI\'s, it seems: run it again before changing code)'
             elif word == 'cancelled':
                 unfinished.append(job['name'])
-            line = f"  {word:<10}{job['name']}{duration(job)}{why}"
+            # The runner names the machine, and which of a machine's runners: a job's failure may
+            # be its runner's, as when one takes more jobs at once than it should.
+            on = f" on {job['runner_name']}" if job.get('runner_name') else ''
+            line = f"  {word:<10}{job['name']}{on}{duration(job)}{why}"
             print(line, flush=True)
             if word == 'FAILED':
                 failed_lines.append(line)
@@ -343,18 +347,29 @@ while True:
         names = sorted({job['name'] for job in failed})
         try:
             get(f"actions/runs/{run['id']}/rerun-failed-jobs", raw=True, method='POST')
+            print(f"rerunning {', '.join(names)} in run {run['id']}: the CI's failure, it seems", flush=True)
         except urllib.error.HTTPError as e:
-            # A token that only reads (read:repository) can't: the run is reported as it is.
-            print(f"not rerunning {', '.join(names)}: Gitea refused (HTTP {e.code}; the token needs write:repository)", flush=True)
-            break
-        print(f"rerunning {', '.join(names)} in run {run['id']}: the CI's failure, it seems", flush=True)
-        for _ in range(30):
-            time.sleep(2)
-            if (get(f"actions/runs/{run['id']}").get('run_attempt') or 1) > attempt:
+            # Refused when another ci.py, or someone by hand, has rerun it first: that attempt is
+            # followed. Otherwise, as for a token that only reads (read:repository, HTTP 403), the
+            # run is reported as it is, with Gitea's reason.
+            if (get(f"actions/runs/{run['id']}").get('run_attempt') or 1) <= attempt:
+                reason = e.read().decode('utf-8', 'replace')
+                try:
+                    reason = json.loads(reason).get('message') or reason
+                except (ValueError, AttributeError):
+                    pass
+                hint = '; the token needs write:repository' if e.code == 403 else ''
+                print(f"not rerunning {', '.join(names)}: Gitea refused (HTTP {e.code}: {reason.strip()[:200]}{hint})", flush=True)
                 break
+            print(f"{', '.join(names)}: run {run['id']} was already run again: following its latest attempt", flush=True)
+        for _ in range(30):
+            latest = get(f"actions/runs/{run['id']}").get('run_attempt') or 1
+            if latest > attempt:
+                break
+            time.sleep(2)
         else:
             sys.exit(f"ci.py: run {run['id']} started no new attempt; follow it with tools/ci.py --run {run['id']}")
-        attempt += 1
+        attempt = latest
         # The new attempt's jobs that have ended are those carried over from the last: not
         # reported again.
         reported = {job['id'] for job in get(f"actions/runs/{run['id']}/attempts/{attempt}/jobs").get('jobs') or []
