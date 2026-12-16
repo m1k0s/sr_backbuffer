@@ -1642,7 +1642,7 @@ sr_3d_interpolate_scanline_zuv_perspective_no_write loop 10 0 0
 sr_3d_interpolate_scanline_zuv_perspective_no_write loop 34 3 0
 sr_3d_interpolate_scanline_zuv_perspective_no_write loop 10 0 0
 sr_3d_interpolate_scanline_zuv_perspective_no_write_restoring size 51
-sr_aa_rounded_rect size 6840
+sr_aa_rounded_rect size 6828
 sr_aa_rounded_rect loop 11 0 0
 sr_aa_rounded_rect branch 22 3 2
 sr_aa_rounded_rect branch 322 70 6
@@ -1658,12 +1658,15 @@ sr_aa_span loop 2 0 0
 sr_attribute_plane_row size 151
 sr_attribute_plane_row loop 13 0 0
 sr_attribute_plane_row loop 12 0 0
-sr_bilinear_run_565 size 307
+sr_bilinear_run_565 size 310
 sr_bilinear_run_565 branch 22 0 0
-sr_bilinear_run_565_keyed size 415
-sr_bilinear_run_565_keyed branch 23 0 0
+sr_bilinear_run_565_alpha size 369
+sr_bilinear_run_565_alpha branch 5 0 0
+sr_bilinear_run_565_alpha branch 23 0 0
+sr_bilinear_run_565_keyed size 390
 sr_bilinear_run_565_keyed branch 5 0 0
-sr_blit_bitmap_lsb size 646
+sr_bilinear_run_565_keyed branch 23 0 0
+sr_blit_bitmap_lsb size 642
 sr_blit_bitmap_lsb branch 7 0 0
 sr_blit_bitmap_lsb branch 8 0 0
 sr_blit_bitmap_msb size 646
@@ -1671,13 +1674,13 @@ sr_blit_bitmap_msb branch 6 0 0
 sr_blit_bitmap_msb branch 6 0 0
 sr_blit_pixmap size 559
 sr_blit_pixmap branch 9 1 1
-sr_blit_pixmap_keyed size 705
+sr_blit_pixmap_keyed size 701
 sr_blit_pixmap_keyed loop 6 0 0
 sr_blit_pixmap_keyed loop 14 0 0
 sr_blit_pixmap_keyed branch 6 0 0
-sr_clear size 264
+sr_clear size 265
 sr_clear loop 2 0 0
-sr_draw_aa_line_clip size 1875
+sr_draw_aa_line_clip size 1879
 sr_draw_aa_line_clip branch 50 2 0
 sr_draw_aa_line_clip branch 83 14 0
 sr_draw_aa_line_clip branch 60 7 0
@@ -1704,9 +1707,9 @@ sr_fill_circle_aliased size 1145
 sr_fill_circle_aliased branch 48 21 2
 sr_fill_circle_aliased branch 51 21 2
 sr_fill_circle_aliased branch 25 9 2
-sr_fill_rect size 596
+sr_fill_rect size 600
 sr_fill_rect loop 2 0 0
-sr_fill_rect_multi_color size 1324
+sr_fill_rect_multi_color size 1326
 sr_fill_rect_multi_color loop 14 0 0
 sr_fill_rect_rounded size 877
 sr_fill_rect_rounded branch 49 22 2
@@ -1714,7 +1717,7 @@ sr_fill_rect_rounded branch 80 41 4
 sr_interpolate_dda_pair size 451
 sr_interpolate_dda_pair branch 49 18 1
 sr_interpolate_dda_pair loop 11 0 0
-sr_interpolate_scanline_RGB size 1109
+sr_interpolate_scanline_RGB size 1108
 sr_interpolate_scanline_RGB loop 24 0 0
 sr_interpolate_scanline_RGB loop 24 0 0
 sr_interpolate_scanline_RGB loop 6 0 0
@@ -1723,7 +1726,7 @@ sr_interpolate_scanline_RGB branch 77 17 0
 sr_interpolate_scanline_RGB branch 22 0 0
 sr_interpolate_scanline_RGBA_premult size 244
 sr_interpolate_scanline_RGBA_premult loop 58 5 0
-sr_interpolate_scanline_RGB_dither_clamped size 1945
+sr_interpolate_scanline_RGB_dither_clamped size 1949
 sr_interpolate_scanline_RGB_dither_clamped branch 34 2 0
 sr_interpolate_scanline_RGB_dither_clamped branch 30 1 0
 sr_interpolate_scanline_RGB_dither_clamped branch 33 3 0
@@ -1734,16 +1737,16 @@ sr_interpolate_scanline_RGB_dither_clamped branch 98 26 0
 sr_interpolate_scanline_RGB_dither_clamped branch 25 0 0
 sr_interpolate_scanline_UV_bitmap_lsb size 684
 sr_interpolate_scanline_UV_bitmap_lsb branch 78 8 0
-sr_interpolate_scanline_UV_bitmap_msb size 768
+sr_interpolate_scanline_UV_bitmap_msb size 764
 sr_interpolate_scanline_UV_bitmap_msb branch 110 8 0
 sr_interpolate_scanline_UV_pixmap size 507
 sr_interpolate_scanline_UV_pixmap loop 21 0 0
 sr_interpolate_scanline_UV_pixmap branch 7 0 0
-sr_interpolate_scanline_UV_pixmap_alpha size 1212
+sr_interpolate_scanline_UV_pixmap_alpha size 1216
 sr_interpolate_scanline_UV_pixmap_alpha loop 5 0 0
 sr_interpolate_scanline_UV_pixmap_alpha loop 8 0 0
 sr_interpolate_scanline_UV_pixmap_alpha branch 49 0 0
-sr_interpolate_scanline_UV_pixmap_alpha_bilinear size 687
+sr_interpolate_scanline_UV_pixmap_alpha_bilinear size 831
 sr_interpolate_scanline_UV_pixmap_alpha_bilinear loop 5 0 0
 sr_interpolate_scanline_UV_pixmap_alpha_bilinear loop 10 0 0
 sr_interpolate_scanline_UV_pixmap_alpha_bilinear branch 79 4 0
@@ -1756,7 +1759,7 @@ sr_interpolate_scanline_UV_pixmap_bilinear_keyed loop 6 0 0
 sr_interpolate_scanline_UV_pixmap_bilinear_keyed loop 11 1 0
 sr_interpolate_scanline_UV_pixmap_bilinear_keyed branch 45 6 0
 sr_interpolate_scanline_UV_pixmap_bilinear_keyed branch 7 0 0
-sr_interpolate_scanline_UV_pixmap_keyed size 559
+sr_interpolate_scanline_UV_pixmap_keyed size 558
 sr_interpolate_scanline_UV_pixmap_keyed branch 27 0 0
 sr_interpolate_scanline_UV_pixmap_keyed branch 8 0 0
 sr_interpolate_scanline_color size 114
