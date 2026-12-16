@@ -1,8 +1,11 @@
 # platforms/linux
 
-`src/main_linux.c` (Xlib and its extensions) describes itself at its top. `build.sh [debug|release] [flags]`
-builds every source (flags after the configuration go into `CFLAGS`; `LINUX_XRENDER=0` forces
-CPU scaling); `run.sh` takes the same arguments and always builds first.
+`src/main_linux.c` (Xlib and its extensions) describes itself at its top. `build.sh` runs
+`tools/build/build.c` (`tools/build/AGENTS.md`; `LINUX_XRENDER=0` forces CPU scaling);
+`run.sh` takes the same arguments and always builds first.
+
+- `CC=clang CXX=clang++` takes the Mac's warnings, which gcc's `-Wall -Wextra` don't cover:
+  build with both after a change to Linux code.
 
 - See a frame with `--snap FILE.png [--snap-frame N]` from a build with `-DREPORT_SNAPSHOT=1`
   (`platform_desktop.h`; the app quits after), or a video's with `--record FILE`. The loop's

@@ -1,14 +1,15 @@
 // The desktops' build program: builds an app in apps/ with the platform's own compiler, a
 // number of compiles at a time, then links and packages it.
 //
-//   tools/build/bin/build macos [debug|release] [app] [-j N] [compiler flags...]
+//   tools/build/bin/build macos|linux [debug|release] [app] [-j N] [compiler flags...]
 //
 // The platform scripts (platforms/<name>/build.sh) run it after tools/build/bootstrap.sh has
 // compiled it; it rebuilds itself when this file is newer than it. Release is the default
 // configuration and the test app (demo, whose executable is backbuffer) the default app. An
-// app builds from its folder's .c, .cpp and .m files, the files its sources.txt names and the
-// platform's own; it takes the flags in platforms/desktop/build_flags.txt, then the compiler
-// flags given here, which may name a pixel format (SR_PIXEL_*) in place of SR_PIXEL_RGB565.
+// app builds from its folder's .c and .cpp files (and .m on the Mac), the files its sources.txt
+// names and the platform's own; it takes the flags in platforms/desktop/build_flags.txt, then
+// CFLAGS from the environment and the compiler flags given here, which may name a pixel format
+// (SR_PIXEL_*) in place of SR_PIXEL_RGB565.
 //
 // Every build compiles every source and lets ccache skip the unchanged ones, where ccache is on
 // PATH and SR_CCACHE isn't 0. Jobs: -j N, else SR_JOBS, else every core on a CI runner (CI
@@ -20,12 +21,18 @@
 // signature, none for none), and a .dSYM beside it in release. Needs only the Command Line
 // Tools.
 //
+// Linux: platforms/linux/build/<configuration>/<app>, its resources/ copied beside it as
+// <app>_resources. Builds with CC and CXX (cc and c++ by default); clang takes the Mac's
+// warnings, gcc -Wall -Wextra. Needs the X11 and MIT-SHM
+// headers (libx11-dev, libxext-dev); with libxrender-dev the frame is scaled on the X server
+// unless LINUX_XRENDER is 0, and with libxi-dev a trackpad's pinch is a zoom.
+//
 // It depends on nothing in the repository but the lists it reads, so that a change to the code
 // it builds can't break it.
 #if defined(__APPLE__)
 #define _DARWIN_C_SOURCE
 #else
-#define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
 #endif
 
 #include <dirent.h>
@@ -61,7 +68,7 @@ extern char **environ;
 static const char *usage =
     "usage: build <platform> [debug|release] [app] [-j N]\n"
     "             [compiler flags, e.g. -DTEST_NUKLEAR=1 ...]\n"
-    "  platform: macos\n";
+    "  platform: macos or linux\n";
 
 // A growing list of strings, each owned by the list.
 typedef struct
@@ -599,49 +606,41 @@ typedef struct
     list_t flags;
 } options_t;
 
-static void build_macos(const options_t *options)
+// How an app's sources compile: the command that starts each kind's (the compiler and its own
+// flags), the flags every source takes, and where the objects go.
+typedef struct
 {
-    bool debug = options->debug;
-    const char *app = options->app;
-    const char *name = strcmp(app, "demo") == 0 ? "backbuffer" : app;
-    char *out = format("platforms/macos/build/%s", options->configuration);
-    char *objects_folder = format("%s/obj/%s", out, app);
-    char *bundle = format("%s/%s.app", out, name);
-    char *executable = format("%s/Contents/MacOS/%s", bundle, name);
-    char *app_folder = format("apps/%s", app);
-    const char *identity = getenv("SR_SIGN");
-    if (identity == NULL || *identity == '\0')
-    {
-        identity = "Apple Development";
-    }
-    bool sign = strcmp(identity, "none") != 0;
+    list_t c;
+    list_t cpp;
+    list_t objc;
+    list_t common;
+    const char *objects_folder;
+} compile_t;
 
-    // The sources: the platform's, then the app's folder, then its sources.txt.
-    list_t sources = {0};
-    list_add(&sources, "platforms/posix/platform_posix.c");
-    add_files("platforms/desktop", ".c", &sources);
-    add_files("platforms/macos/src", ".m", &sources);
-    add_files(app_folder, ".c", &sources);
-    add_files(app_folder, ".cpp", &sources);
-    add_files(app_folder, ".m", &sources);
+// The sources every app on the platform builds from: the platform's, given, then the app's
+// folder (its .m files where objc is set), then its sources.txt.
+static void add_app_sources(const char *app_folder, bool objc, list_t *sources)
+{
+    add_files(app_folder, ".c", sources);
+    add_files(app_folder, ".cpp", sources);
+    if (objc)
+    {
+        add_files(app_folder, ".m", sources);
+    }
     char *sources_list = format("%s/sources.txt", app_folder);
-    read_lines(sources_list, "", &sources);
+    read_lines(sources_list, "", sources);
+    free(sources_list);
+}
 
-    // The compiler and SDK, found once: ccache sees the real clang, not xcrun's shim, so a new
-    // toolchain misses the cache. The real clang needs the SDK named.
-    char *clang = first_line_of("xcrun -f clang");
-    char *clangxx = first_line_of("xcrun -f clang++");
-    char *sdk = first_line_of("xcrun --sdk macosx --show-sdk-path");
-    if (clang == NULL || clangxx == NULL || sdk == NULL)
-    {
-        fail("no clang or SDK: install the Command Line Tools (xcode-select --install)");
-    }
-    char *ccache = NULL;
+// ccache's path, if it is on PATH and SR_CCACHE isn't 0, or NULL.
+static char *find_ccache(void)
+{
     const char *use_ccache = getenv("SR_CCACHE");
-    if (use_ccache == NULL || strcmp(use_ccache, "0") != 0)
+    if (use_ccache != NULL && strcmp(use_ccache, "0") == 0)
     {
-        ccache = find_on_path("ccache");
+        return NULL;
     }
+    char *ccache = find_on_path("ccache");
     if (ccache != NULL && getenv("CCACHE_BASEDIR") == NULL)
     {
         // Paths relative to the checkout, for hits from another one.
@@ -651,21 +650,15 @@ static void build_macos(const options_t *options)
             setenv("CCACHE_BASEDIR", cwd, 1);
         }
     }
+    return ccache;
+}
 
-    list_t common = {0};
-    list_add(&common, "-isysroot");
-    list_add(&common, sdk);
-    list_add(&common, "-mmacosx-version-min=" MACOS_MINIMUM);
-    if (debug)
-    {
-        const char *const flags[] = {"-O0", "-g", "-DDEBUG=1", NULL};
-        list_add_many(&common, flags);
-    }
-    else
-    {
-        const char *const flags[] = {"-O3", "-g", "-DNDEBUG=1", NULL};
-        list_add_many(&common, flags);
-    }
+// The flags every app takes on every platform, after the platform's own: the default pixel
+// format unless the flags name one, the app's folder, the platform's sources folder, then
+// build_flags.txt. The given flags follow them.
+static void add_shared_flags(const options_t *options, const char *app_folder,
+                             const char *platform_include, list_t *common)
+{
     bool pixel_named = false;
     for (int32_t i = 0; i < options->flags.count; i++)
     {
@@ -673,27 +666,31 @@ static void build_macos(const options_t *options)
     }
     if (!pixel_named)
     {
-        list_add(&common, "-DSR_PIXEL_RGB565");
+        list_add(common, "-DSR_PIXEL_RGB565");
     }
-    const char *const code_flags[] = {"-fno-common", "-fvisibility=hidden", NULL};
-    list_add_many(&common, code_flags);
-    list_add_many(&common, clang_warnings);
     char *app_include = format("-I%s", app_folder);
-    list_add(&common, app_include);
-    list_add(&common, "-Iplatforms/macos/src");
-    if (!read_lines("platforms/desktop/build_flags.txt", "", &common))
+    list_add(common, app_include);
+    free(app_include);
+    list_add(common, platform_include);
+    if (!read_lines("platforms/desktop/build_flags.txt", "", common))
     {
         fail("no platforms/desktop/build_flags.txt: run from a checkout");
     }
-    list_add_all(&common, &options->flags);
+}
 
+// Compiles the sources, jobs at a time, adding their objects to the list; exits if one fails.
+// True if any of them is C++, which the link then needs.
+static bool compile_all(const compile_t *compile, const list_t *sources, int32_t jobs,
+                        list_t *objects)
+{
+    char *ccache = find_ccache();
+    const char *objects_folder = compile->objects_folder;
     make_folders(objects_folder);
-    command_t *compiles = allocate((size_t)sources.count * sizeof(command_t));
-    list_t objects = {0};
+    command_t *compiles = allocate((size_t)sources->count * sizeof(command_t));
     bool any_cpp = false;
-    for (int32_t i = 0; i < sources.count; i++)
+    for (int32_t i = 0; i < sources->count; i++)
     {
-        const char *source = sources.items[i];
+        const char *source = sources->items[i];
         if (!is_file(source))
         {
             fail("no such source: %s", source);
@@ -706,7 +703,7 @@ static void build_macos(const options_t *options)
         }
         char *dot = strrchr(object, '.');
         strcpy(dot, ".o");
-        list_add(&objects, object);
+        list_add(objects, object);
 
         list_t args = {0};
         if (ccache != NULL)
@@ -715,39 +712,103 @@ static void build_macos(const options_t *options)
         }
         if (ends_with(source, ".cpp"))
         {
-            const char *const flags[] = {"-std=gnu++14", "-Wc++20-designator", NULL};
-            list_add(&args, clangxx);
-            list_add_many(&args, flags);
+            list_add_all(&args, &compile->cpp);
             any_cpp = true;
         }
         else if (ends_with(source, ".m"))
         {
-            const char *const flags[] = {"-std=gnu99", "-fobjc-arc", "-fobjc-weak",
-                                         "-DOBJC_OLD_DISPATCH_PROTOTYPES=0", NULL};
-            list_add(&args, clang);
-            list_add_many(&args, flags);
-            if (!debug)
-            {
-                list_add(&args, "-DNS_BLOCK_ASSERTIONS=1");
-            }
+            list_add_all(&args, &compile->objc);
         }
         else
         {
-            list_add(&args, clang);
-            list_add(&args, "-std=gnu99");
+            list_add_all(&args, &compile->c);
         }
-        list_add_all(&args, &common);
+        list_add_all(&args, &compile->common);
         const char *const tail[] = {"-c", source, "-o", object, NULL};
         list_add_many(&args, tail);
         compiles[i].args = args;
         compiles[i].log = format("%s.log", object);
         free(object);
     }
-
-    if (!run_all(compiles, sources.count, job_count(options->jobs)))
+    if (!run_all(compiles, sources->count, jobs))
     {
         exit(1);
     }
+    free(ccache);
+    return any_cpp;
+}
+
+static void build_macos(const options_t *options)
+{
+    bool debug = options->debug;
+    const char *app = options->app;
+    const char *name = strcmp(app, "demo") == 0 ? "backbuffer" : app;
+    char *out = format("platforms/macos/build/%s", options->configuration);
+    char *bundle = format("%s/%s.app", out, name);
+    char *executable = format("%s/Contents/MacOS/%s", bundle, name);
+    char *app_folder = format("apps/%s", app);
+    const char *identity = getenv("SR_SIGN");
+    if (identity == NULL || *identity == '\0')
+    {
+        identity = "Apple Development";
+    }
+    bool sign = strcmp(identity, "none") != 0;
+
+    list_t sources = {0};
+    list_add(&sources, "platforms/posix/platform_posix.c");
+    add_files("platforms/desktop", ".c", &sources);
+    add_files("platforms/macos/src", ".m", &sources);
+    add_app_sources(app_folder, true, &sources);
+
+    // The compiler and SDK, found once: ccache sees the real clang, not xcrun's shim, so a new
+    // toolchain misses the cache. The real clang needs the SDK named.
+    char *clang = first_line_of("xcrun -f clang");
+    char *clangxx = first_line_of("xcrun -f clang++");
+    char *sdk = first_line_of("xcrun --sdk macosx --show-sdk-path");
+    if (clang == NULL || clangxx == NULL || sdk == NULL)
+    {
+        fail("no clang or SDK: install the Command Line Tools (xcode-select --install)");
+    }
+
+    compile_t compile = {0};
+    compile.objects_folder = format("%s/obj/%s", out, app);
+    const char *const c_flags[] = {"-std=gnu99", NULL};
+    list_add(&compile.c, clang);
+    list_add_many(&compile.c, c_flags);
+    const char *const cpp_flags[] = {"-std=gnu++14", "-Wc++20-designator", NULL};
+    list_add(&compile.cpp, clangxx);
+    list_add_many(&compile.cpp, cpp_flags);
+    const char *const objc_flags[] = {"-std=gnu99", "-fobjc-arc", "-fobjc-weak",
+                                      "-DOBJC_OLD_DISPATCH_PROTOTYPES=0", NULL};
+    list_add(&compile.objc, clang);
+    list_add_many(&compile.objc, objc_flags);
+    if (!debug)
+    {
+        list_add(&compile.objc, "-DNS_BLOCK_ASSERTIONS=1");
+    }
+
+    list_t *common = &compile.common;
+    list_add(common, "-isysroot");
+    list_add(common, sdk);
+    list_add(common, "-mmacosx-version-min=" MACOS_MINIMUM);
+    if (debug)
+    {
+        const char *const flags[] = {"-O0", "-g", "-DDEBUG=1", NULL};
+        list_add_many(common, flags);
+    }
+    else
+    {
+        const char *const flags[] = {"-O3", "-g", "-DNDEBUG=1", NULL};
+        list_add_many(common, flags);
+    }
+    const char *const code_flags[] = {"-fno-common", "-fvisibility=hidden", NULL};
+    list_add_many(common, code_flags);
+    list_add_many(common, clang_warnings);
+    add_shared_flags(options, app_folder, "-Iplatforms/macos/src", common);
+    list_add_all(common, &options->flags);
+
+    list_t objects = {0};
+    bool any_cpp = compile_all(&compile, &sources, job_count(options->jobs), &objects);
 
     // A fresh bundle each time, so nothing stays of an earlier build's resources.
     const char *const remove_bundle[] = {"rm", "-rf", bundle, NULL};
@@ -811,7 +872,7 @@ static void build_macos(const options_t *options)
 
     if (sign)
     {
-        char *entitlements = format("%s/entitlements.plist", objects_folder);
+        char *entitlements = format("%s/entitlements.plist", compile.objects_folder);
         write_file(entitlements, entitlements_plist);
         const char *const codesign[] = {"codesign", "--force", "--sign", identity,
                                         "--options", "runtime", "--entitlements", entitlements,
@@ -824,6 +885,126 @@ static void build_macos(const options_t *options)
 
     char cwd[PATH_MAX];
     printf("built %s/%s\n", getcwd(cwd, sizeof(cwd)) ? cwd : ".", bundle);
+}
+
+// Whether the compiler is clang, by the first line it prints for --version.
+static bool is_clang(const char *compiler)
+{
+    char *command = format("'%s' --version 2>/dev/null", compiler);
+    char *line = first_line_of(command);
+    bool clang = line != NULL && strstr(line, "clang") != NULL;
+    free(command);
+    free(line);
+    return clang;
+}
+
+// The warnings a compiler takes: every clang's, or gcc's.
+static void add_warnings(bool clang, list_t *args)
+{
+    const char *const gcc_warnings[] = {"-Wall", "-Wextra", "-Werror", NULL};
+    list_add_many(args, clang ? clang_warnings : gcc_warnings);
+}
+
+static void build_linux(const options_t *options)
+{
+    const char *app = options->app;
+    const char *name = strcmp(app, "demo") == 0 ? "backbuffer" : app;
+    char *out = format("platforms/linux/build/%s", options->configuration);
+    char *executable = format("%s/%s", out, name);
+    char *app_folder = format("apps/%s", app);
+
+    list_t sources = {0};
+    list_add(&sources, "platforms/posix/platform_posix.c");
+    add_files("platforms/desktop", ".c", &sources);
+    add_files("platforms/linux/src", ".c", &sources);
+    add_app_sources(app_folder, false, &sources);
+
+    const char *cc = getenv("CC");
+    const char *cxx = getenv("CXX");
+    cc = cc != NULL && *cc != '\0' ? cc : "cc";
+    cxx = cxx != NULL && *cxx != '\0' ? cxx : "c++";
+
+    // -ldl for dlopen (libdbus, platform_keep_screen_on) where glibc is older than 2.34.
+    list_t libs = {0};
+    const char *const base_libs[] = {"-lX11", "-lXext", "-lpthread", "-lm", "-ldl", NULL};
+    list_add_many(&libs, base_libs);
+    // RENDER where its header is installed, unless LINUX_XRENDER=0 (to time the CPU's scaling).
+    const char *xrender = getenv("LINUX_XRENDER");
+    bool render_off = xrender != NULL && strcmp(xrender, "0") == 0;
+    bool render = !render_off && is_file("/usr/include/X11/extensions/Xrender.h");
+    if (render)
+    {
+        list_add(&libs, "-lXrender");
+    }
+    // XInput2, for a trackpad's pinch (2.4's gestures), where its header is installed.
+    bool xinput = is_file("/usr/include/X11/extensions/XInput2.h");
+    if (xinput)
+    {
+        list_add(&libs, "-lXi");
+    }
+
+    compile_t compile = {0};
+    compile.objects_folder = format("%s/obj/%s", out, app);
+    list_add(&compile.c, cc);
+    list_add(&compile.c, "-std=gnu99");
+    add_warnings(is_clang(cc), &compile.c);
+    bool cxx_clang = is_clang(cxx);
+    list_add(&compile.cpp, cxx);
+    list_add(&compile.cpp, "-std=c++14");
+    add_warnings(cxx_clang, &compile.cpp);
+    if (cxx_clang)
+    {
+        list_add(&compile.cpp, "-Wc++20-designator");
+    }
+
+    list_t *common = &compile.common;
+    if (options->debug)
+    {
+        const char *const flags[] = {"-O0", "-g", "-DDEBUG=1", NULL};
+        list_add_many(common, flags);
+    }
+    else
+    {
+        const char *const flags[] = {"-O3", "-DNDEBUG=1", NULL};
+        list_add_many(common, flags);
+    }
+    list_add(common, render ? "-DLINUX_XRENDER=1" : "-DLINUX_XRENDER=0");
+    list_add(common, xinput ? "-DLINUX_XINPUT=1" : "-DLINUX_XINPUT=0");
+    add_shared_flags(options, app_folder, "-Iplatforms/linux/src", common);
+    list_add_all(common, &options->flags);
+
+    list_t objects = {0};
+    bool any_cpp = compile_all(&compile, &sources, job_count(options->jobs), &objects);
+
+    list_t args = {0};
+    list_add(&args, any_cpp ? cxx : cc);
+    list_add(&args, "-o");
+    list_add(&args, executable);
+    list_add_all(&args, &objects);
+    list_add_all(&args, &libs);
+    run(&args);
+
+    // The app's resources (PLATFORM_FILES_RESOURCES) beside it, named by it: every app is built
+    // in the one folder.
+    char *resources = format("%s_resources", executable);
+    const char *const remove_resources[] = {"rm", "-rf", resources, NULL};
+    args.count = 0;
+    list_add_many(&args, remove_resources);
+    run(&args);
+    char *app_resources = format("%s/resources", app_folder);
+    if (is_directory(app_resources))
+    {
+        const char *const copy_resources[] = {"cp", "-R", app_resources, resources, NULL};
+        args.count = 0;
+        list_add_many(&args, copy_resources);
+        run(&args);
+    }
+
+    char cwd[PATH_MAX];
+    printf("built %s/%s (RENDER: %s, pinch: %s)\n", getcwd(cwd, sizeof(cwd)) ? cwd : ".",
+           executable,
+           render ? "yes" : render_off ? "no, LINUX_XRENDER=0" : "no, install libxrender-dev",
+           xinput ? "yes" : "no, install libxi-dev");
 }
 
 int main(int argc, char **argv)
@@ -857,6 +1038,17 @@ int main(int argc, char **argv)
         return 1;
     }
     const char *platform = argv[i++];
+    const char *cflags = getenv("CFLAGS");
+    if (cflags != NULL)
+    {
+        // Compiler flags from the environment, before those given.
+        char *words = format("%s", cflags);
+        for (char *word = strtok(words, " \t\n"); word != NULL; word = strtok(NULL, " \t\n"))
+        {
+            list_add(&options.flags, word);
+        }
+        free(words);
+    }
     if (i < argc && (strcmp(argv[i], "debug") == 0 || strcmp(argv[i], "release") == 0))
     {
         options.configuration = argv[i++];
@@ -901,6 +1093,10 @@ int main(int argc, char **argv)
     if (strcmp(platform, "macos") == 0)
     {
         build_macos(&options);
+    }
+    else if (strcmp(platform, "linux") == 0)
+    {
+        build_linux(&options);
     }
     else
     {
