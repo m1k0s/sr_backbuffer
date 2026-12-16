@@ -47,6 +47,8 @@ same shared code behind a thin platform layer:
   the examples'; `regression.sh` (`.bat` on Windows) compares them with `golden/` in each of
   `configurations.txt`; `coverage.sh` measures what they and the perf suite
   run; `codegen.py` checks the ESP32 build's pixel loops against `codegen.txt`.
+- `tools/build/`: `build.c`, the program the Mac's `build.sh` runs (the other desktops to
+  follow). Notes: `tools/build/AGENTS.md`.
 - `tools/board.py`: builds, flashes and reads a board.
 - `tools/loc.py`: lines of code, and Claude's share.
 - `tools/retro.py`: digests of agent sessions, which hooks in `.claude/` log, for `/retro`.
@@ -66,7 +68,7 @@ the test app by default; flags such as `-DTEST_NUKLEAR=1` go to the compiler, an
 format among them replaces the default), into `platforms/<name>/build/<configuration>/`:
 
 ```bash
-platforms/macos/build.sh [debug|release] [app] [flags]     # xcodebuild
+platforms/macos/build.sh [debug|release] [app] [flags]     # tools/build; -j N or SR_JOBS
 platforms/macos/run.sh [debug|release] [app] [flags]       # build (always) + open the app
 platforms/linux/build.sh [debug|release] [app] [flags]     # on Linux; run.sh builds and runs
 platforms\windows\build.bat [debug|release] [app] [flags]  # on Windows (CC=cl for cl); run.bat
@@ -79,7 +81,7 @@ platforms\windows\build.bat [debug|release] [app] [flags]  # on Windows (CC=cl f
   local CI, `tools/ci.py`) and the user's OK. A new build or configuration goes in
   `.github/workflows/build.yml` and the verify scripts.
 - **Warnings are errors** everywhere, and some only show in one configuration (plain `inline`
-  in C gives no linkable symbol at -O0: use `static inline`). Xcode adds `-Wdocumentation`,
+  in C gives no linkable symbol at -O0: use `static inline`). The Mac adds `-Wdocumentation`,
   strict prototypes, 64-to-32 and enum conversion and uninitialised variables; GCC wants full
   braces in nested initialisers; `cl` rejects a `const` local as a static initialiser, which
   clang and gcc accept; MSVC has no `__builtin_*` or `__attribute__`, so use the
@@ -99,10 +101,9 @@ platforms\windows\build.bat [debug|release] [app] [flags]  # on Windows (CC=cl f
   library, which the runners have.
 - Performance is measured on the ESP32, not the hosts (`platforms/esp32/AGENTS.md`).
 - Builds take whole folders: a new file in an existing folder needs no edit. A new folder goes
-  into `platforms/desktop/build_flags.txt`, Xcode (a synchronised folder and its header search
-  path), `platformio.ini` and `compile_flags.txt`. A new app is a folder in `apps/`
-  (`sources.txt` names what it builds from elsewhere; `resources/` holds files it ships) and
-  an Xcode target of its name.
+  into `platforms/desktop/build_flags.txt`, `platformio.ini` and `compile_flags.txt`. A new app
+  is a folder in `apps/` (`sources.txt` names what it builds from elsewhere; `resources/` holds
+  files it ships).
 - `compile_flags.txt` and `.clangd` (root only: a second confuses editors) set up clangd for
   shared and Mac code. `.clangd` defines a single header's `*_IMPLEMENTATION` only while that
   header is edited: for every file, it breaks the files that include it.
@@ -113,7 +114,7 @@ Deliberate, and set per platform, never in shared code:
 
 | Setting | macOS, Linux, Windows | ESP32 |
 |---|---|---|
-| Pixel format | `SR_PIXEL_RGB565` (Xcode, `build.sh`, `build.bat`, unless the flags pick one) | per env |
+| Pixel format | `SR_PIXEL_RGB565` (`build.sh`, `build.bat`, unless the flags pick one) | per env |
 | Nuklear examples in `demo()` | all (`INCLUDE_ALL`) | `INCLUDE_CALCULATOR`, `INCLUDE_CALCULATOR_COMPACT` |
 | Display size, border | `DISPLAY_*` in `app.c` or the build flags | the panel's; border widened to `PANEL_SAFE_INSET` (16) |
 | Buttons, touch | arrow keys and space; no touch | per board in `platforms/esp32/src/config.h` |

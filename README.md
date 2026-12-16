@@ -47,7 +47,7 @@ platforms/macos/run.sh release hello_3d_world
 
 | Platform | Needs | Build, or build and run |
 |---|---|---|
-| macOS | Xcode | `platforms/macos/build.sh`, `run.sh` |
+| macOS | Xcode's Command Line Tools (`xcode-select --install`) | `platforms/macos/build.sh`, `run.sh` |
 | Linux (X11; Wayland through XWayland) | a C compiler, `libx11-dev` and `libxext-dev`; `libxrender-dev` to scale on the X server | `platforms/linux/build.sh`, `run.sh` |
 | Windows | Visual Studio's C++ build tools with the Clang tools, and the Windows SDK (`CC=cl` builds with cl) | `platforms\windows\build.bat`, `run.bat` |
 | ESP32-S3 | [PlatformIO](https://platformio.org) | `pio run -e <env>`, with `-t upload` to flash |

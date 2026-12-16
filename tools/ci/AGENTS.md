@@ -22,9 +22,9 @@ The local origin and CI server: Gitea in Docker on debian.local (`compose.yaml`,
   (filecoordinationd logs `Detected process suspension: <pid>`), not the change: `tools/ci.py`
   reruns the job itself, or says why it couldn't (then `--again`); a reboot clears it. Not ours
   to fix (issue `Mac runner: xcodebuild killed by PID reuse`).
-- The Mac's runner builds only Xcode; every `pio run` and board job is on debian. So the Mac's
-  own boards and PlatformIO builds (`tools/board.py`) are independent of a CI run: start them
-  while `tools/ci.py` runs.
+- The Mac's runner builds only the Mac apps; every `pio run` and board job is on debian. So the
+  Mac's own boards and PlatformIO builds (`tools/board.py`) are independent of a CI run: start
+  them while `tools/ci.py` runs.
 - debian's second runner, `debian-hw` (`~/act_runner_hw`, the systemd user service
   `act_runner_hw`), flashes and times the boards plugged into debian (`6_hardware.md`): don't
   flash them by hand while it may be running a job.

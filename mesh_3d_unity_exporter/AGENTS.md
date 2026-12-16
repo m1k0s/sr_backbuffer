@@ -14,8 +14,8 @@ From... (`sync/`), so a change here reaches Unity only when synced: say so when 
 - A mesh lives with its users: `apps/content/meshes/` when two or more apps include it, else its
   app's `meshes/` (included as `"meshes/<name>.h"`). Both exports start in the folder holding the
   header; move a header when its users change.
-- A mesh's header is named after its prefab and Xcode's header map finds every header by bare
-  name, so one named like another header (Mini Forest's `platform` as `platform.h`) hides it
+- A mesh's header is named after its prefab and `apps/content/meshes` is on every build's
+  include path, so one named like another header (Mini Forest's `platform` as `platform.h`) hides it
   from every build: rename the export (`platform_tile.h`).
 - A material's texture is baked into triangle colours only when its name has
   `(Bake Vertex Colors)`; untagged, an untextured export draws white.

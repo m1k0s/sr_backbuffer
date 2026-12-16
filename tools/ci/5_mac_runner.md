@@ -1,15 +1,16 @@
 # 5. The Mac runner
 
 After [the Windows runner](4_windows_runner.md). The runner on the Mac takes the workflow's
-`macos-latest` job: `platforms/macos/build.sh` for each app (Xcode, through ccache: step 4). On
-GitHub that job still runs only when started by hand; on the local Gitea it runs on every push.
+`macos-latest` job: `platforms/macos/build.sh` for each app (the Command Line Tools, step 0,
+through ccache, step 4). On GitHub that job still runs only when started by hand; on the local
+Gitea it runs on every push.
 
 ## How it runs
 
-act_runner 0.6.1 runs the job on the Mac itself, as you (Xcode needs your user), one job at a
-time, in act_runner's default work folders (`~/.cache/act`). A launchd agent starts it at login
-and restarts it if it stops, so it runs while you're logged in and the Mac is awake; when it
-isn't, `tools/ci.py` reports the macOS job as `no runner`.
+act_runner 0.6.1 runs the job on the Mac itself, as you, one job at a time, in act_runner's
+default work folders (`~/.cache/act`). A launchd agent starts it at login and restarts it if it
+stops, so it runs while you're logged in and the Mac is awake; when it isn't, `tools/ci.py`
+reports the macOS job as `no runner`.
 
 ```
  ~/act_runner/
@@ -45,6 +46,15 @@ Both cost an hour to find; both apply to anything else that reaches the LAN from
   ```bash
   echo '192.168.0.191 debian.local' | sudo tee -a /etc/hosts
   ```
+
+## 0. The Command Line Tools
+
+The builds need clang, `codesign` and `dsymutil`, which come with Apple's Command Line Tools
+(Xcode has them too, but isn't needed):
+
+```bash
+xcode-select --install
+```
 
 ## 1. act_runner, in its bundle
 

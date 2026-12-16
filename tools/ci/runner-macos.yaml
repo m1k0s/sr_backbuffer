@@ -1,5 +1,5 @@
 # The Mac's runner configuration (act_runner 0.6.1), ~/act_runner/config.yaml there: macos-latest
-# jobs run on the Mac itself, as the user (Xcode needs it), started at login by the launchd
+# jobs run on the Mac itself, as the user, started at login by the launchd
 # agent com.gitea.act_runner (macos/), whose working directory, ~/act_runner, the relative paths
 # are in. One job at a time, beside the user's own work. Jobs' work folders are act_runner's
 # default, ~/.cache/act. How it's installed, and why in an app bundle: 5_mac_runner.md.
