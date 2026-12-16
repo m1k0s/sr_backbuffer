@@ -2,7 +2,7 @@
 rem The compiler setup build.bat and tools\check\regression.bat share, called with repo set
 rem and delayed expansion on: checks CC (clang-cl, the default, or cl, MSVC's own), sets up
 rem Visual Studio's environment unless this is already a developer prompt, and sets shared
-rem (platforms\desktop\build_flags.txt's flags for CC), warnings and cxx_standard.
+rem (platforms\desktop\build_flags.txt's flags for CC), warnings, cxx_standard and launcher.
 
 if not defined CC set "CC=clang-cl"
 if /i not "%CC%"=="clang-cl" if /i not "%CC%"=="cl" (
@@ -31,6 +31,12 @@ rem Visual Studio's own clang-cl (its C++ Clang tools) ahead of any other on PAT
 rem refuses a clang older than the one it ships with (STL1000), and a standalone LLVM, as on
 rem GitHub's runners, can be.
 if /i "%CC%"=="clang-cl" if exist "%VCINSTALLDIR%Tools\Llvm\x64\bin\clang-cl.exe" set "PATH=%VCINSTALLDIR%Tools\Llvm\x64\bin;%PATH%"
+
+rem ccache before the compiler where it is on PATH, unless SR_CCACHE=0, as for the ESP32 builds
+rem (platforms\esp32\ccache.py): launcher, empty without it. It caches a compile of one source,
+rem so the scripts compile each source on its own.
+set "launcher="
+if not "%SR_CCACHE%"=="0" for /f "delims=" %%c in ('where ccache.exe 2^>nul') do if not defined launcher set "launcher="%%c" "
 
 rem The flags the desktops share: -I lines for every compiler, the rest for clang-cl alone.
 set "shared="

@@ -22,6 +22,7 @@ and Remote Desktop sessions don't disturb them.
      .runner            its credentials, written when it registers
      cache\             actions/cache's
    C:\act_runner2\      the second: config.yaml from runner-windows-2.yaml, .runner, cache\
+   C:\Program Files\ccache\   ccache.exe (step 6); C:\ccache\ its cache, both runners'
    C:\actions\          jobs' work folders (short: MSVC and MAX_PATH); C:\actions2\ the second's
    task "act_runner"    at boot, as SYSTEM: act_runner.exe daemon --config C:\act_runner\config.yaml
    task "act_runner2"   the same with --config C:\act_runner2\config.yaml
@@ -125,6 +126,26 @@ Start-ScheduledTask act_runner2
 ```
 
 **Settings → Actions → Runners** then lists `win11vm` and `win11vm2` online.
+
+## 6. ccache
+
+The jobs compile through ccache when `C:\Program Files\ccache\ccache.exe` exists (build.yml puts
+the folder first on `PATH`), caching in `C:\ccache`, which both runners share. The official
+release, checked against the SHA-256 GitHub shows beside it on the release page:
+
+```powershell
+$ProgressPreference = "SilentlyContinue"
+$zip = "$env:TEMP\ccache.zip"
+Invoke-WebRequest https://github.com/ccache/ccache/releases/download/v4.14.4/ccache-4.14.4-windows-x86_64.zip -UseBasicParsing -OutFile $zip
+(Get-FileHash $zip -Algorithm SHA256).Hash -ieq "e3084bd3660319dd27d561edb95e33a926b11ca1617985ea50ed8a2ec24fe80e"
+Expand-Archive $zip "$env:TEMP\ccache_x" -Force
+New-Item -ItemType Directory -Force "C:\Program Files\ccache" | Out-Null
+Copy-Item "$env:TEMP\ccache_x\ccache-4.14.4-windows-x86_64\*" "C:\Program Files\ccache" -Recurse -Force
+Remove-Item $zip, "$env:TEMP\ccache_x" -Recurse
+```
+
+The hash line must print `True`, as in step 2. No restart: the runners' `PATH` is left alone.
+`Remove-Item -Recurse C:\ccache` empties the cache.
 
 ## Running it
 

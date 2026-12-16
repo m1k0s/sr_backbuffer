@@ -35,7 +35,8 @@ concurrency:
 
 # ccache, where a job's image has it (the local CI's debian jobs, tools/ci/job-ubuntu.Dockerfile),
 # in runner.yaml's volume, shared by its jobs: platforms/esp32/ccache.py for PlatformIO, and its
-# compilers first on PATH for the Linux builds. Each job counts its own hits, in its stats log.
+# compilers first on PATH for the Linux builds; the Windows job sets its own. Each job counts its
+# own hits, in its stats log.
 env:
   CCACHE_DIR: /ccache
   CCACHE_BASEDIR: ${{ github.workspace }}
@@ -162,10 +163,18 @@ jobs:
             examples: release
           - cc: cl
             examples: debug
+    # ccache where the VM has it (tools/ci/4_windows_runner.md), in a folder both its runners
+    # share. Each job's work folder differs, so a debug object's folder isn't hashed.
     env:
       CC: ${{ matrix.cc }}
+      CCACHE_DIR: C:\ccache
+      CCACHE_NOHASHDIR: 'true'
+      CCACHE_STATSLOG: ${{ runner.temp }}\ccache_stats.log
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: ccache first
+        run: if exist "C:\Program Files\ccache\ccache.exe" echo C:\Program Files\ccache>>"%GITHUB_PATH%"
+        shell: cmd
       - run: platforms\windows\build.bat debug
         shell: cmd
       - run: platforms\windows\build.bat release
@@ -206,6 +215,10 @@ jobs:
       - run: platforms\windows\build.bat release demo -DREPORT_SNAPSHOT=1 -DREPORT_FPS=1 -DREPORT_MEMORY=1 -DREPORT_STACK=1 -DSR_PROBES=1
         shell: cmd
       - run: tools\check\regression.bat
+        shell: cmd
+      - name: ccache's hits
+        if: ${{ !cancelled() }}
+        run: if exist "C:\Program Files\ccache\ccache.exe" (ccache --show-log-stats) else (echo no ccache on this runner)
         shell: cmd
 
   esp32:
