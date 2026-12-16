@@ -5,7 +5,7 @@
 #
 #   tools/verify.sh            this machine: arduino.sh, check_m3g.py, the regression tests (every
 #                              configuration), the test app in debug and release and the other
-#                              apps in release (Xcode on macOS, build.sh on Linux),
+#                              apps in release (build.sh on macOS and Linux),
 #                              every ESP32 env, codegen.py and the hello apps on one env
 #                              (when PlatformIO is installed)
 #   tools/verify.sh --remote   and Linux on debian, and Windows (clang-cl and cl) in its VM
