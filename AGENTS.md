@@ -99,6 +99,8 @@ platforms\windows\build.bat [debug|release] [app] [flags]  # on Windows (CC=cl f
 - The Mac's Pythons (Apple's `python3` and MacPorts') have PyYAML: read YAML such as
   `build.yml` with `python3` and `import yaml`, not Ruby. The repo's tools stay on the standard
   library, which the runners have.
+- A background command runs unpiped (no `| tail`): its output file shows progress while it
+  runs, and a prompt such as Touch ID's; read its end once it finishes.
 - Performance is measured on the ESP32, not the hosts (`platforms/esp32/AGENTS.md`).
 - Builds take whole folders: a new file in an existing folder needs no edit. A new folder goes
   into `platforms/desktop/build_flags.txt`, `platformio.ini` and `compile_flags.txt`. A new app
