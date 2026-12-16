@@ -76,11 +76,14 @@ jobs:
     env:
       SR_SIGN: '-'
       CCACHE_NOHASHDIR: 'true'
-      CCACHE_STATSLOG: ${{ runner.temp }}/ccache_stats.log
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The stats log goes in the runner's temp folder through GITHUB_ENV: GitHub refuses the
+      # runner context in a job's env, which Gitea allows.
       - name: ccache's folder
-        run: echo "CCACHE_DIR=$HOME/Library/Caches/ccache" >> "$GITHUB_ENV"
+        run: |
+          echo "CCACHE_DIR=$HOME/Library/Caches/ccache" >> "$GITHUB_ENV"
+          echo "CCACHE_STATSLOG=$RUNNER_TEMP/ccache_stats.log" >> "$GITHUB_ENV"
       - run: platforms/macos/build.sh debug
       - run: platforms/macos/build.sh release
       - run: platforms/macos/build.sh release hello_2d_world
