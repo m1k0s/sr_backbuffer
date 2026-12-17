@@ -123,7 +123,9 @@ const void* sr_assets_get(const sr_assets_t* assets, sr_assets_type_t type, uint
  */
 uint32_t sr_assets_hash(const char* name);
 
-#if SR_ASSETS_WRITER
+// SR_DOCS: backbuffer.dox documents the writer, leaving SR_ASSETS_WRITER undefined so that it
+// documents the switch too.
+#if SR_ASSETS_WRITER || defined(SR_DOCS)
 
 /** An asset to write, and its name. */
 typedef struct
