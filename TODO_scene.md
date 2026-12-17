@@ -5,8 +5,7 @@ transforms, and asset packs that hold them. It is shaped by a simplified Unity s
 Transform, MeshRenderer, Camera, Light, clips on transforms), exported from Unity, with M3G a
 second importer. An editor is out of scope.
 
-Status: proposed, waiting for agreement. The decisions to make are in Open, each with a
-recommendation.
+Status: agreed but for one question, in Open.
 
 ## What the caller writes
 
@@ -87,7 +86,8 @@ Picking, through the camera and nodes of the last draw:
 
 ```c
 sr_3d_hit_t hit;
-const uint32_t node = sr_3d_scene_pick(world, SR_INT32_TO_FIXED(touch->x), SR_INT32_TO_FIXED(touch->y), &hit);
+const uint32_t node = sr_3d_scene_pick(world, SR_3D_SCENE_SCOPE_ALL,
+    SR_INT32_TO_FIXED(touch->x), SR_INT32_TO_FIXED(touch->y), &hit);
 if (node == door) { open_door(); }
 ```
 
@@ -106,6 +106,7 @@ Read-only, so it can be in PROGMEM or a pack. Sizes in the comments are the pack
 
 ```c
 #define SR_3D_SCENE_NONE 0xffff            // A node index that is no node.
+#define SR_3D_SCENE_SCOPE_ALL 0xffffffffu  // Every scope bit: a node's, camera's and light's default.
 
 #define SR_3D_SCENE_NODE_GROUP 0           // sr_3d_scene_node_t::kind: places its children alone.
 #define SR_3D_SCENE_NODE_MESH 1            // object: const sr_3d_mesh_t*.
@@ -247,7 +248,7 @@ void sr_3d_scene_node_transform(const sr_3d_scene_instance_t* instance, uint32_t
 void sr_3d_scene_draw_with_args(sr_3d_scene_instance_t* instance, sr_backbuffer_t* backbuffer,
                              sr_3d_z_buffer_t* z_buffer, sr_3d_scene_draw_args_t args);
 #define sr_3d_scene_draw(instance, backbuffer, ...) ...   // .z_buffer, then .camera, .run
-uint32_t sr_3d_scene_pick(const sr_3d_scene_instance_t* instance, sr_fixed_t x, sr_fixed_t y, sr_3d_hit_t* hit);
+uint32_t sr_3d_scene_pick(const sr_3d_scene_instance_t* instance, uint32_t scope, sr_fixed_t x, sr_fixed_t y, sr_3d_hit_t* hit);
 ```
 
 - **Several instances of one scene** each have their own state: a prop placed twice, two
@@ -276,8 +277,12 @@ uint32_t sr_3d_scene_pick(const sr_3d_scene_instance_t* instance, sr_fixed_t x, 
 - **`sr_3d_scene_node_transform()`** walks a node's parents from the current placements, for a
   node wanted before the draw, as a camera that follows a player is.
 - **`sr_3d_scene_pick()`** meets the ray through a point of the last draw's camera with every
-  visible, pickable mesh and sprite node (`sr_3d_pick_mesh()`, `sr_3d_pick_sprite()`) and
-  returns the nearest, or `SR_3D_SCENE_NONE`.
+  visible, pickable mesh and sprite node whose scope shares a bit with the scope given
+  (`sr_3d_pick_mesh()`, `sr_3d_pick_sprite()`), and returns the nearest, or
+  `SR_3D_SCENE_NONE`. The scope is M3G's `pick(scope, ...)` and Unity's raycast layer mask: the
+  enemies alone, or everything but the terrain. `SR_3D_SCENE_SCOPE_ALL` (every bit) reaches
+  every node, and the camera's scope what it drew. A scope rather than a flag: whether a node
+  can be picked at all is its own (`SR_3D_SCENE_UNPICKABLE`), what a pick looks for the caller's.
 
 ## Drawing
 
@@ -309,12 +314,10 @@ presented, as they are in a pack.
 M3G 2.0's, which the corpus needs (issue 326's notes):
 
 1. By layer, lowest first.
-2. Within a layer, opaque before blended. A mesh is blended for a submesh whose material blends
+2. Within a layer, opaque before blended. A mesh is blended when a submesh's material blends
    (`transparency`, `SR_3D_BLEND_ADD`, an alpha pixmap), and wholly when its node fades. A mesh
-   with both is drawn twice, its opaque submeshes with the opaque and its blended ones with the
-   blended, through a new `sr_3d_draw_mesh_args_t::submeshes` (`SR_3D_SUBMESHES_OPAQUE`,
-   `SR_3D_SUBMESHES_BLENDED`, 0 for all): a test a submesh, nothing per triangle. Which meshes
-   have both is found once, at instance creation.
+   with both is drawn whole with the blended; the importers split one into an opaque and a
+   blended mesh, on a node and its child, so that its parts take their own places (see Open).
 3. Blended ones back to front by the view-space z of their node's origin: one key a node, not a
    triangle. Sprites alike: a keyed sprite is opaque, an alpha or additive one blended.
 4. Ties in node order: the sort is stable, so the regression hashes are the same everywhere.
@@ -474,8 +477,8 @@ an `sr_3d_scene_t` entry and writes what its nodes point to once, as for meshes.
   (issue 328).
 - Cameras (192 files), the active one the scene's; backgrounds (190, 41 with an image); fog
   (14); lights, all kept, directional drawn.
-- Layers from appearances. A mesh whose submeshes are on several layers is split into a node a
-  layer.
+- Layers from appearances. A mesh whose submeshes are on several layers, or both opaque and
+  blended, is split into a mesh and node a part, each with only the vertices its strips use.
 - Alpha factors on nodes, not baked (see Fades).
 - `--flatten` keeps today's output, for a caller without scenes.
 
@@ -494,7 +497,7 @@ theirs; a Renderer's sorting order as its layer.
 
 - `apps/demo/tests_scene_graph.c`: a scene built in C: a hierarchy with non-uniform scale under
   rotation, a mesh used by two nodes, a hidden subtree, scopes, opaque and blended meshes and
-  sprites on two layers, a mesh with both kinds of submeshes, a fade, an animation of two clips
+  sprites on two layers, a mesh left with both kinds of submeshes, a fade, picks by scope, an animation of two clips
   blending, a skinned mesh following it. In `check.c` at 1, 3 and 8 bands, which must match.
 - `tests_3d_assets.c`: the same scene written to a pack and loaded draws the same pixels, in
   `pixel888` too.
@@ -505,8 +508,8 @@ theirs; a Renderer's sorting order as its layer.
 
 ## Steps
 
-1. `sr_3d_scene.h` with scenes as C structs, the instance, advance, draw and pick; `.submeshes` in
-   sr_3d; `sr_3d_clear`'s scaled image; the queue's groups each with their camera, light and
+1. `sr_3d_scene.h` with scenes as C structs, the instance, advance, draw and pick;
+   `sr_3d_clear`'s scaled image; the queue's groups each with their camera, light and
    a deferred z-buffer clear; the demo test and `check.c`.
 2. The pack type, its checks and the writer; `make_pack.py`.
 3. `m3g_to_header.py` writes scenes; issue 328's sprites with it; the fade baking undone.
@@ -526,23 +529,33 @@ theirs; a Renderer's sorting order as its layer.
   sprite's size is its record's, and animated scale doesn't change it.
 - **Opaque front to back**, if it measures faster.
 
+## Decided
+
+- `sr_3d_scene_t` in a header of its own, `lib/sr_3d_scene/sr_3d_scene.h`: sr_3d stays a
+  renderer, and apps without scenes build none of it. It holds 3D alone.
+- Scope masks now: 4 bytes a node and one AND each, and Unity's layers and culling masks map
+  onto them. Picking takes one too.
+- `sr_3d_clear` takes an image of any size and stretches it to the scissor.
+- Several animations a scene, one a Unity Animator.
+- Picking in the first step.
+- The queue's groups each hold their camera, light and a z-buffer clear, so a second scene
+  keeps preparing overlapped with the send.
+
 ## Open
 
-Each with the recommendation first.
+**A mesh with both opaque and blended submeshes**, such as a car with glass windows. Drawn whole
+in either pass, one part is in the wrong place in the order. In the opaque pass, a tree behind
+the car drawn after it fails the depth test where the glass wrote depth (85% of the corpus's
+blended appearances write it), or draws over the glass where it didn't: either way it isn't seen
+through the glass. In the blended pass, a blended node behind the car by origin but in front of
+its walls, such as smoke in a doorway, is drawn first and painted over by the walls.
 
-1. **Where it lives.** A new `sr_3d_scene.h` (recommended): sr_3d stays a renderer, and apps
-   without scenes build none of it. Or in `sr_3d.h`, one header fewer. Named `sr_3d_scene_t`
-   (decided): it holds 3D alone; a 2D scene graph would be a design of its own.
-2. **Scope masks.** In now (recommended): 4 bytes a node and one AND each, and Unity's layers
-   and culling masks map onto them directly. Or left out until content needs them.
-3. **Mesh splitting by blending.** `.submeshes` on `sr_3d_draw_mesh` (recommended), so a mesh
-   with glass is ordered right. Or draw a mixed mesh whole with the opaque, as M3G 1.x content
-   mostly gets away with (85% of blended appearances write depth).
-4. **The background image.** `sr_3d_clear` takes any size (recommended). Or the instance
-   stages a pixmap the display's size, which the ESP32 can't spare.
-5. **Several scene animations** (recommended), one a Unity Animator. Or one animation a scene,
-   which M3G needs and Unity scenes would merge into.
-6. **Picking in the first step** (recommended): it is small and games need it with touch.
-7. **Several passes in one queue.** Groups with their own camera, light and z-buffer clear
-   (recommended), so `SR_3D_SCENE_CLEAR_Z_BUFFER` keeps preparing overlapped with the send. Or
-   the mode alone, its scene drawing the one before it at once, as two passes do today.
+- **Split by the importers** (recommended): a mixed mesh becomes an opaque mesh and a blended
+  one, on a node and its child, each with only the vertices its strips use, as layers are split.
+  No API change; each vertex is transformed once. A mesh built in C and left mixed is drawn whole
+  with the blended.
+- **Split by sr_3d at draw time**: `sr_3d_draw_mesh_args_t::submeshes` draws only a mesh's opaque
+  or its blended submeshes, and the scene draws a mixed mesh twice. Right for meshes built in C
+  too, but an API addition, and drawing transforms every vertex of a mesh, so a mixed mesh's are
+  transformed twice.
+- **No split**: drawn whole with the blended, wrong in the case above.
