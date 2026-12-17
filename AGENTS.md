@@ -32,8 +32,10 @@ same shared code behind a thin platform layer:
   examples builds through its `sources.txt`: one path, so ccache shares their objects.
 - `apps/demo/`: the test app every platform builds: `app.c`, the scenes (`tests*.c`), the perf
   suite (`tests_perf.c`). Notes: `apps/demo/AGENTS.md`.
-- `apps/hello_2d_world/`, `hello_3d_world/`, `orbit_camera/`, `animation_viewer/`,
-  `animated_crate/`: one-file examples. `power_test/`: a board's current on a USB meter.
+- `apps/hello_2d_world/`, `hello_3d_world/`, `hello_platform/`, `orbit_camera/`,
+  `animation_viewer/`, `animated_crate/`, `procedural_worlds/`: one-file examples.
+  `alien_march/`, `alien_march_3d/` (one game, `game.h`, in 2D and 3D) and `ruin_dash/`: games.
+  `power_test/`: a board's current on a USB meter.
 - `platforms/common/`: `app.h` and `platform.h`, the app/platform interface. Notes:
   `platforms/common/AGENTS.md`.
 - `platforms/<name>/`: each platform's entry point, `config.h`, build files and notes
@@ -64,11 +66,12 @@ same shared code behind a thin platform layer:
 ## Build and run
 
 Every desktop builds and runs the same way (release by default; `app` is a folder in `apps/`,
-the test app by default; flags such as `-DTEST_NUKLEAR=1` go to the compiler, and a pixel
+the test app by default, either before the other; `-j N` or `SR_JOBS` the compiles at once;
+`-h` the usage and the apps; flags such as `-DTEST_NUKLEAR=1` go to the compiler, and a pixel
 format among them replaces the default), into `platforms/<name>/build/<configuration>/`:
 
 ```bash
-platforms/macos/build.sh [debug|release] [app] [flags]     # tools/build; -j N or SR_JOBS
+platforms/macos/build.sh [debug|release] [app] [flags]     # tools/build/build.c does the work
 platforms/macos/run.sh [debug|release] [app] [flags]       # build (always) + open the app
 platforms/linux/build.sh [debug|release] [app] [flags]     # on Linux; run.sh builds and runs
 platforms\windows\build.bat [debug|release] [app] [flags]  # on Windows (CC=cl for cl); run.bat
@@ -81,8 +84,9 @@ platforms\windows\build.bat [debug|release] [app] [flags]  # on Windows (CC=cl f
   local CI, `tools/ci.py`) and the user's OK. A new build or configuration goes in
   `.github/workflows/build.yml` and the verify scripts.
 - **Warnings are errors** everywhere, and some only show in one configuration (plain `inline`
-  in C gives no linkable symbol at -O0: use `static inline`). The Mac adds `-Wdocumentation`,
-  strict prototypes, 64-to-32 and enum conversion and uninitialised variables; GCC wants full
+  in C gives no linkable symbol at -O0: use `static inline`). Every clang build (the Mac,
+  Linux's `CC=clang`, clang-cl) adds `-Wdocumentation`, strict prototypes, 64-to-32 and enum
+  conversion and uninitialised variables (`build.c`'s `clang_warnings`); GCC wants full
   braces in nested initialisers; `cl` rejects a `const` local as a static initialiser, which
   clang and gcc accept; MSVC has no `__builtin_*` or `__attribute__`, so use the
   library's shims (`SR_ALWAYS_INLINE`, `SR_NOINLINE`, `SR_NOIPA`, `SR_CLZ32`, `SR_CLZ64`,

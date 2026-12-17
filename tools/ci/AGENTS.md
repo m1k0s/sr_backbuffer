@@ -18,7 +18,7 @@ The local origin and CI server: Gitea in Docker on debian.local (`compose.yaml`,
   `com.gitea.act_runner`. macOS's Local Network privacy blocks a background program from the LAN
   unless it is an app bundle the user allowed (`5_mac_runner.md`); `connect: no route to host`
   means it isn't allowed, or is listed but off.
-- A `Killed: 9` in a Mac Xcode step's first second is macOS reusing a dead extension's PID
+- A `Killed: 9` in a Mac step's first second is macOS reusing a dead extension's PID
   (filecoordinationd logs `Detected process suspension: <pid>`), not the change: `tools/ci.py`
   reruns the job itself, or says why it couldn't (then `--again`); a reboot clears it. Not ours
   to fix (issue `Mac runner: xcodebuild killed by PID reuse`).
