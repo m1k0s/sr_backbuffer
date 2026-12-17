@@ -1,0 +1,30 @@
+# Publishes the API wiki on GitHub from master, by hand only (Actions, this workflow, "Run
+# workflow"): tools/land_wiki.py, as the local wiki is published from a clone of it
+# (tools/docs/AGENTS.md). It commits nothing when only the commit the pages name would change.
+# The local CI ignores it: it starts only by hand, and only on GitHub.
+name: wiki
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write     # the wiki's repository, which GITHUB_TOKEN pushes to
+
+jobs:
+  wiki:
+    if: github.server_url == 'https://github.com'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: master
+      - run: sudo apt-get update && sudo apt-get install -y doxygen
+      - name: Clone the wiki
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: git clone "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.wiki.git" "${{ runner.temp }}/wiki"
+      - name: Publish
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          python3 -I tools/land_wiki.py --wiki "${{ runner.temp }}/wiki"
