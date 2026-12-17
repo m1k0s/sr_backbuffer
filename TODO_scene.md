@@ -242,7 +242,7 @@ void sr_scene_instance_reset(sr_scene_instance_t* instance);    // Back to the s
 uint32_t sr_scene_find(const sr_scene_t* scene, uint32_t id);
 void sr_scene_play(sr_scene_instance_t* instance, uint32_t animation, uint32_t clip,
                    sr_fixed_t blend_seconds, uint32_t flags);   // sr_3d_animator_play() on it.
-uint32_t sr_scene_advance(sr_scene_instance_t* instance, sr_fixed_t seconds);
+void sr_scene_advance(sr_scene_instance_t* instance, sr_fixed_t seconds);
 void sr_scene_node_transform(const sr_scene_instance_t* instance, uint32_t node, sr_3d_transform_t* transform);
 void sr_scene_draw_with_args(sr_scene_instance_t* instance, sr_backbuffer_t* backbuffer,
                              sr_3d_z_buffer_t* z_buffer, sr_scene_draw_args_t args);
@@ -254,9 +254,23 @@ uint32_t sr_scene_pick(const sr_scene_instance_t* instance, sr_fixed_t x, sr_fix
   players. The scene is shared. A root's placement places the whole instance.
 - **`sr_scene_advance()`** advances every animator, then writes the channels of its pose into
   the placements, visibility, alpha and frames, and sets the poses of skinned meshes that follow
-  an animation. It returns the animators' events ORed together, as `sr_3d_animator_advance()`
-  does for one; each animator's own are in its `events`. A channel no clip animates is the
-  caller's alone. The caller writes after advancing and before drawing.
+  an animation. A channel no clip animates is the caller's alone. The caller writes after
+  advancing and playing, and before drawing.
+- **Events** are each animator's, in its `events` as `sr_3d_animator_advance()` leaves them, so
+  they say which animation they came from; ORed together they wouldn't. The caller reads them,
+  and `sr_3d_animator_passed()` and `sr_3d_animator_finished()`, on `animators[a]`; the ids
+  header names the animations:
+  ```c
+  sr_scene_advance(world, seconds);
+  if (world->animators[FOREST_ANIMATION_DOOR].events & SR_3D_ANIMATOR_FINISHED)
+  {
+      sr_scene_play(world, FOREST_ANIMATION_DOOR, FOREST_CLIP_DOOR_CLOSED, 0, SR_3D_PLAY_FROM_START);
+  }
+  if (sr_3d_animator_passed(&world->animators[FOREST_ANIMATION_MILL], SAIL_AT_TOP)) { play_creak(); }
+  ```
+- **`sr_scene_play()`** writes that animation's channels and skin poses at once, so a clip
+  played on an event shows this frame, as a bare animator's play between advance and pose does;
+  without that, a cut would show a frame late.
 - **`sr_scene_draw()`** makes the world transforms, then draws (see Drawing). They and the
   camera and light stay readable until the next draw.
 - **`sr_scene_node_transform()`** walks a node's parents from the current placements, for a
