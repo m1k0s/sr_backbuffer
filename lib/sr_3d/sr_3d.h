@@ -121,6 +121,13 @@ extern "C" {
 // does. The fixed-point format is sr_backbuffer.h's.
 
 /**
+ *  @defgroup sr_3d_config 3D configuration
+ *  The switches that configure a build of sr_3d.h. Define a switch before the header is
+ *  included, the same way in every file, or leave it to its default.
+ *  @{
+ */
+
+/**
  *  1 (the default) to support perspective-correct colours and texture coordinates, which each
  *  material turns on or off (sr_3d_material_t::perspective). 0 draws every material affine
  *  (SR_3D_PERSPECTIVE_AFFINE), with less code.
@@ -249,6 +256,15 @@ extern "C" {
 
 // ---------------------------------------------------------------------------------------
 
+/** @} */
+
+/**
+ *  @defgroup sr_3d_meshes Meshes and materials
+ *  Meshes, their submeshes and the materials that light, texture, cull and depth test them,
+ *  and converting data into a mesh's formats.
+ *  @{
+ */
+
 /**
  *  Converts a float from 0 to 1 to a texture coordinate as sr_3d_mesh_t::texcoords0 holds them:
  *  0 to 65535, before sr_3d_mesh_t::texcoords0_scale.
@@ -308,6 +324,7 @@ typedef struct
  *  A z-buffer entry: 1/z with SR_3D_DEPTH_BITS fraction bits, saturated. Larger is nearer and 0
  *  is the far value. 1/z changes linearly across the screen, so it is interpolated and tested as
  *  it is.
+ *  @ingroup sr_3d_z_buffer
  */
 typedef uint16_t sr_3d_depth_t;
 
@@ -439,6 +456,14 @@ typedef uint16_t sr_3d_depth_t;
  */
 #define SR_3D_PERSPECTIVE_AFFINE 1
 
+/** @} */
+
+/**
+ *  @defgroup sr_3d_z_buffer Z-buffer
+ *  The depth of each pixel, for drawing meshes in any order.
+ *  @{
+ */
+
 typedef struct sr_3d_z_buffer_t sr_3d_z_buffer_t;
 
 /**
@@ -464,6 +489,13 @@ struct sr_3d_z_buffer_t
     const sr_3d_z_buffer_t* source;     ///< What it was cleared to (sr_3d_clear_args_t::depth), or NULL for far: a segment is cleared to the source's depth there.
     uint32_t version;                   ///< Changes when it is cleared and when something is drawn or prepared with it, so that a banded display redraws what starts from it when it has changed.
 };
+
+/** @} */
+
+/**
+ *  @addtogroup sr_3d_meshes
+ *  @{
+ */
 
 /**
  *  How a surface is lit, textured, culled and depth tested. All zeros but the colours is the
@@ -575,6 +607,15 @@ typedef struct
     const sr_3d_material_t* material;   ///< The material, or NULL to skip the submesh.
 } sr_3d_submesh_t;
 
+/** @} */
+
+/**
+ *  @defgroup sr_3d_animation Animation
+ *  Clips of key frames, skins that bend a mesh's vertices with bones, and the animator
+ *  that plays and blends clips.
+ *  @{
+ */
+
 /**
  *  An animation: a run of key frames, played in order. The key frames are a mesh's skin's
  *  (sr_3d_skin_t::frames_count), or a caller's own blended by the pose. sr_3d_animation_pose()
@@ -653,6 +694,13 @@ typedef struct
     uint8_t bones_count;                    ///< How many bones there are, at least 1.
 } sr_3d_skin_t;
 
+/** @} */
+
+/**
+ *  @addtogroup sr_3d_meshes
+ *  @{
+ */
+
 /**
  *  A mesh: vertices, which its submeshes' strips index, and a palette of colours. A vertex is a
  *  position, a normal, a texture coordinate and a vertex colour, each at the same index in its own
@@ -702,6 +750,14 @@ typedef struct
     uint16_t submeshes_count;               ///< How many submeshes there are.
 } sr_3d_mesh_t;
 
+/** @} */
+
+/**
+ *  @defgroup sr_3d_cameras Cameras and lights
+ *  Projections, cameras and the light that shades meshes.
+ *  @{
+ */
+
 /**
  *  sr_3d_projection_t::type: a perspective projection, set up by sr_3d_perspective_init(). The
  *  default, so a zeroed projection is one.
@@ -744,6 +800,15 @@ typedef struct
     sr_fixed_t depth_scale; ///< Orthographic: internal, set by sr_3d_orthographic_init(). Perspective: 0.
 } sr_3d_projection_t;
 
+/** @} */
+
+/**
+ *  @defgroup sr_3d_transforms Transforms
+ *  Affine transforms, quaternions and placements: where things are in the world and how
+ *  they are turned.
+ *  @{
+ */
+
 /**
  *  An affine transform: the top three rows of a 4x4 matrix, taking a point p to m * p + t. A
  *  mesh's model transform places it in the world. So do the camera's and the light's. As with
@@ -761,6 +826,13 @@ typedef struct
     sr_fixed_t m[3][3]; ///< The linear part, rotation and scale, as m[row][column].
     sr_fixed_t t[3];    ///< The translation.
 } sr_3d_transform_t;
+
+/** @} */
+
+/**
+ *  @addtogroup sr_3d_cameras
+ *  @{
+ */
 
 /**
  *  A camera: where it is in the world, its projection and the viewport it draws to. It looks down
@@ -784,6 +856,13 @@ typedef struct
     sr_3d_transform_t transform;    ///< Its placement: only its +z axis is used, as the direction towards the light.
     sr_3d_color_t color;            ///< Its colour, which multiplies the diffuse and specular terms but not the ambient. Channels over 1 make a brighter light. Times the material's diffuse and specular colours (white for a textured material's diffuse), each channel under 128.
 } sr_3d_light_t;
+
+/** @} */
+
+/**
+ *  @addtogroup sr_3d_transforms
+ *  @{
+ */
 
 /**
  *  Sets a transform to the identity.
@@ -991,6 +1070,13 @@ void sr_3d_linear_interpolate(sr_fixed_t* result, const sr_fixed_t* a, const sr_
  */
 void sr_3d_transform_look_at(sr_3d_transform_t* transform, const sr_fixed_t* eye, const sr_fixed_t* target, const sr_fixed_t* up);
 
+/** @} */
+
+/**
+ *  @addtogroup sr_3d_cameras
+ *  @{
+ */
+
 /**
  *  Sets up a perspective projection, as gluPerspective() does. What the camera sees depends on
  *  fovy and aspect alone, as nothing is clipped against the far plane.
@@ -1022,6 +1108,13 @@ void sr_3d_perspective_init(sr_3d_projection_t* projection, sr_fixed_t fovy, sr_
  */
 void sr_3d_orthographic_init(sr_3d_projection_t* projection, sr_fixed_t width, sr_fixed_t height, sr_fixed_t near, sr_fixed_t far);
 
+/** @} */
+
+/**
+ *  @addtogroup sr_3d_z_buffer
+ *  @{
+ */
+
 /**
  *  Creates a z-buffer, cleared.
  *  @param width        the width in pixels, at most 16383: the backbuffer's it is drawn with.
@@ -1048,6 +1141,13 @@ void sr_3d_z_buffer_destroy(sr_3d_z_buffer_t* z_buffer);
  */
 void sr_3d_z_buffer_clear(sr_3d_z_buffer_t* z_buffer);
 
+/** @} */
+
+/**
+ *  @addtogroup sr_3d_meshes
+ *  @{
+ */
+
 /**
  *  Works out a mesh's bounding box (sr_3d_mesh_t::positions_extents) from its positions: the
  *  smallest box about positions_center, aligned with model space's axes, that holds them all.
@@ -1058,6 +1158,13 @@ void sr_3d_z_buffer_clear(sr_3d_z_buffer_t* z_buffer);
  *  @param mesh the mesh.
  */
 void sr_3d_mesh_compute_extents(sr_3d_mesh_t* mesh);
+
+/** @} */
+
+/**
+ *  @addtogroup sr_3d_animation
+ *  @{
+ */
 
 /**
  *  Where an animation is: a blend between two of its key frames. The key frames are whatever the
@@ -1260,6 +1367,14 @@ bool sr_3d_animator_passed(const sr_3d_animator_t* animator, sr_fixed_t time);
  *  @return whether it has finished.
  */
 bool sr_3d_animator_finished(const sr_3d_animator_t* animator);
+
+/** @} */
+
+/**
+ *  @defgroup sr_3d_drawing 3D drawing
+ *  Starting a frame of 3D, and drawing meshes and sprites as a camera sees them.
+ *  @{
+ */
 
 /**
  *  What sr_3d_clear() clears to: a colour, or a picture and its depth, kept from a frame drawn
@@ -1510,6 +1625,15 @@ void sr_3d_draw_sprites_with_args(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t*
 #define sr_3d_draw_sprites(backbuffer, z_buffer, camera, sprites, ...) \
     sr_3d_draw_sprites_with_args(backbuffer, z_buffer, camera, sprites, SR_ARGS(sr_3d_draw_sprites_args_t){ .count = __VA_ARGS__ })
 
+/** @} */
+
+/**
+ *  @defgroup sr_3d_triangle_lists Triangle lists
+ *  Preparing meshes and sprites into triangle lists on several threads, then drawing
+ *  the lists.
+ *  @{
+ */
+
 /**
  *  Triangles ready to draw, for doing sr_3d_draw_mesh()'s work in two steps, as a GPU splits its
  *  pipeline:
@@ -1721,6 +1845,14 @@ void sr_3d_draw_triangle_list_with_args(sr_3d_triangle_list_t* list, sr_3d_draw_
 #define sr_3d_draw_triangle_list(list, ...) \
     sr_3d_draw_triangle_list_with_args(list, SR_ARGS(sr_3d_draw_triangle_list_args_t){ .backbuffer = __VA_ARGS__ })
 
+/** @} */
+
+/**
+ *  @defgroup sr_3d_picking Picking
+ *  Rays through a camera's viewport, and finding the meshes and sprites they hit.
+ *  @{
+ */
+
 /**
  *  A ray in world space, to pick meshes (sr_3d_pick_mesh()) and sprites (sr_3d_pick_sprite())
  *  with: the points origin + t *
@@ -1887,6 +2019,14 @@ bool sr_3d_pick_sprite(const sr_3d_ray_t* ray, const sr_3d_camera_t* camera, con
  */
 void sr_3d_hit_texcoords(const sr_3d_mesh_t* mesh, const sr_3d_hit_t* hit, sr_fixed_t* uv);
 
+/** @} */
+
+/**
+ *  @defgroup sr_3d_profiling Profiling
+ *  What sr_3d_draw_mesh() does, in SR_3D_PROFILE and SR_3D_PROFILE_COUNTERS builds.
+ *  @{
+ */
+
 #if SR_3D_PROFILE
 /**
  *  How far sr_3d_draw_mesh() goes, in SR_3D_PROFILE builds. Each stage includes the ones before
@@ -1953,6 +2093,8 @@ extern sr_3d_profile_counters_t sr_3d_profile_counters; ///< The counters.
  */
 void sr_3d_profile_counters_reset(void);
 #endif
+
+/** @} */
 
 #ifdef  __cplusplus
 }

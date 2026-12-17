@@ -7,7 +7,8 @@
 #                              configuration), the test app in debug and release and the other
 #                              apps in release (build.sh on macOS and Linux),
 #                              every ESP32 env, codegen.py and the hello apps on one env
-#                              (when PlatformIO is installed)
+#                              (when PlatformIO is installed), and the API wiki's pages
+#                              (tools/docs/doxygen2md.py, when Doxygen is installed)
 #   tools/verify.sh --remote   and Linux on debian, and Windows (clang-cl and cl) in its VM
 #
 # On Windows, tools\verify.bat does the same on that machine.
@@ -132,6 +133,12 @@ if [ -n "$pio" ]; then
     steps="$steps esp32"
 else
     echo "  skipped esp32 (no PlatformIO)"
+fi
+if command -v doxygen > /dev/null; then
+    step docs python3 -I tools/docs/doxygen2md.py build/wiki
+    steps="$steps docs"
+else
+    echo "  skipped docs (no Doxygen)"
 fi
 if $remote; then
     step linux on_linux

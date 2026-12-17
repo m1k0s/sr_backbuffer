@@ -109,6 +109,14 @@
 #include <assert.h>
 
 /**
+ *  @defgroup sr_config Configuration
+ *  The library's version, and the switches that configure a build. Define a switch
+ *  before the header is included, the same way in every file, or leave it to its
+ *  default.
+ *  @{
+ */
+
+/**
  *  The library's major version. It changes when a release breaks code or data written for the
  *  one before.
  */
@@ -260,6 +268,16 @@ extern "C" {
 // Compiler shims, not settings: what the library and code built on it need from the compiler
 // beyond C99, as GCC's and clang's attributes and built-ins or MSVC's. Each is documented with
 // @def, as Doxygen reads only one of the branches that define it.
+
+/** @} */
+
+/**
+ *  @defgroup sr_compiler Compiler shims
+ *  What the library and code built on it need from the compiler beyond C99, spelt for
+ *  GCC, clang and MSVC. Define one before the header is included to spell it for another
+ *  compiler.
+ *  @{
+ */
 
 /**
  *  @def SR_ALWAYS_INLINE
@@ -459,6 +477,7 @@ static SR_ALWAYS_INLINE int32_t sr_popcount32(uint32_t x)
  *  at the rate CNTFRQ_EL0 gives. Define it for another core, which SR_PROBES builds need. On
  *  one it doesn't know, it is 0 unless SR_PROBES is 1, which then fails to build.
  *  @return the count (uint32_t).
+ *  @ingroup sr_probes
  */
 #ifndef SR_PROBE_TICKS
 #if defined(__XTENSA__)
@@ -477,6 +496,15 @@ static SR_ALWAYS_INLINE uint32_t sr_probe_ticks(void) { uint64_t ticks; __asm__ 
 #define SR_PROBE_TICKS() 0u
 #endif
 #endif
+
+/** @} */
+
+/**
+ *  @defgroup sr_memory Memory and threads
+ *  The allocator every creation function takes, and the job runner that lets a call
+ *  spread its work over several cores.
+ *  @{
+ */
 
 /**
  *  A pointer or an integer of the caller's, passed through the library to the caller's own
@@ -529,6 +557,15 @@ typedef struct
  *  tell.
  */
 bool sr_allocator_usage(const sr_allocator_t* allocator, sr_allocator_usage_t* usage);
+
+/** @} */
+
+/**
+ *  @defgroup sr_fixed Fixed point and maths
+ *  20.12 fixed-point numbers, their constants and conversions, and the sine, cosine and
+ *  reciprocal square root the library computes without libm.
+ *  @{
+ */
 
 /**
  *  A fixed-point number: signed 20.12, with SR_FIXED_SHIFT fraction bits. Convert to and from
@@ -715,6 +752,15 @@ void sr_maths_trig(sr_fixed_t a, sr_fixed_t* sina, sr_fixed_t* cosa);
  *  @return 1 / sqrt(n), or SR_FIXED_MAX if n is 0.
  */
 sr_fixed_t sr_maths_reciprocal_sqrt(sr_fixed_t n);
+
+/** @} */
+
+/**
+ *  @defgroup sr_pixels Pixels and colours
+ *  The build's pixel format, ARGB colours and alpha texels, and packing them into
+ *  pixels and out again.
+ *  @{
+ */
 
 /**
  *  A colour as 0xAARRGGBB, 8 bits a channel, whatever the pixel format.
@@ -922,16 +968,23 @@ typedef uint32_t sr_alpha_texel_t;
 /**
  *  Marks a variable or parameter as unused on purpose, which silences the compiler's warning.
  *  It takes the address, as some compilers generate code for a cast of the value to void.
+ *  @ingroup sr_compiler
  */
 #define SR_UNUSED(var) ((void)&(var))
 
+/** @} */
+
 // ---------------------------------------------------------------------------------------
-// Blending, for scanline functions of the caller's that blend as the library's draw calls do,
-// such as sr_3d.h's sprites. sr_blend_alpha_texel() and sr_blend_alpha_store() blend an alpha
-// texel over a pixel. For a blend of its own, a caller spreads colours out with
-// sr_coverage_spread(), weighs them with sr_spread_scale() and adds them with sr_spread_add(),
-// which gives back a pixel. The constants below are the spread layout's: the functions use
-// them, and callers need not.
+
+/**
+ *  @defgroup sr_blend Blending
+ *  For scanline functions of the caller's that blend as the library's draw calls do,
+ *  such as sr_3d.h's sprites. sr_blend_alpha_texel() and sr_blend_alpha_store() blend an
+ *  alpha texel over a pixel. For a blend of its own, a caller spreads colours out with
+ *  sr_coverage_spread(), weighs them with sr_spread_scale() and adds them with
+ *  sr_spread_add(), which gives back a pixel.
+ *  @{
+ */
 
 /**
  *  The bits of a weight when the library blends on 565: an antialiased edge's coverage, or an
@@ -1155,6 +1208,13 @@ static SR_ALWAYS_INLINE sr_alpha_texel_t sr_alpha_texel_fade(sr_alpha_texel_t te
     return (sr_alpha_texel_t)color | (sr_alpha_texel_t)a << SR_ALPHA_TEXEL_SHIFT;
 }
 
+/** @} */
+
+/**
+ *  @addtogroup sr_pixels
+ *  @{
+ */
+
 /**
  *  Unpacks a pixel into 8-bit channels, with 0 in the low bits a channel of the format lacks.
  *  @param p        the pixel.
@@ -1288,6 +1348,14 @@ static inline sr_pixel_t sr_pack_pixel_fixed_blend_premult_alpha(sr_fixed_t r_a,
  */
 #define SR_PIXEL_WHITE sr_pixel(0xffffffff)
 
+/** @} */
+
+/**
+ *  @defgroup sr_text Fonts and text
+ *  Bitmap fonts, measuring text and drawing it.
+ *  @{
+ */
+
 /**
  *  How a font's glyph images are stored.
  */
@@ -1335,6 +1403,13 @@ typedef struct
     sr_font_data_format_t format;   ///< How the images are stored.
 } sr_font_t;
 
+/** @} */
+
+/**
+ *  @addtogroup sr_memory
+ *  @{
+ */
+
 /**
  *  A job for sr_run_parallel_t, called once for each index of a run.
  *  @param data     the run's data.
@@ -1357,6 +1432,14 @@ typedef void (*sr_run_parallel_t)(sr_job_t job, void* data, uint32_t count);
  *  @param count    how many times to run it.
  */
 void sr_run_serial(sr_job_t job, void* data, uint32_t count);
+
+/** @} */
+
+/**
+ *  @defgroup sr_probes Probes
+ *  Timing parts of a function in SR_PROBES builds, and reading what was counted.
+ *  @{
+ */
 
 /**
  *  The most probes sr_probe() lists. A probe that first runs after this many others still
@@ -1448,6 +1531,7 @@ void sr_probes_reset(void);
  *  @code
  *  SR_ARGS(sr_3d_draw_mesh_args_t){ .model = &model, .run = &sr_run_serial }
  *  @endcode
+ *  @ingroup sr_drawing
  */
 #ifdef __cplusplus
 #define SR_ARGS(type) type
@@ -1471,8 +1555,18 @@ void sr_probes_reset(void);
  *  @param text     the text, with '\n' between lines.
  *  @param[out] w   the width in pixels.
  *  @param[out] h   the height in pixels.
+ *  @ingroup sr_text
  */
 void sr_font_text_size(const sr_font_t* const font, uint32_t length, const char* text, int16_t* w, int16_t* h);
+
+/** @} */
+
+/**
+ *  @defgroup sr_backbuffers Backbuffers and scissor
+ *  Pixmaps and bitmaps, the scissor that clips what is drawn into them, and the clip mask
+ *  and draw flags every draw call takes.
+ *  @{
+ */
 
 /**
  *  What a backbuffer holds and whose its memory is.
@@ -1747,6 +1841,15 @@ uint16_t sr_scissor_check_rect(sr_backbuffer_t* backbuffer, int16_t x, int16_t y
  *  @param color        the colour.
  */
 void sr_clear(sr_backbuffer_t* backbuffer, sr_pixel_t color);
+
+/** @} */
+
+/**
+ *  @defgroup sr_drawing 2D drawing
+ *  Lines, rects, circles and ellipses, arcs and sectors, triangles, polygons, polylines
+ *  and Bezier curves, outlined or filled, and drawing with a function of the caller's.
+ *  @{
+ */
 
 /**
  *  Draws a pixel.
@@ -2146,6 +2249,14 @@ void sr_draw_polygon(sr_backbuffer_t* backbuffer, uint16_t flags, const int16_t*
  */
 void sr_fill_polygon(sr_backbuffer_t* backbuffer, uint16_t flags, const int16_t* coords, uint16_t count, sr_pixel_t color);
 
+/** @} */
+
+/**
+ *  @defgroup sr_images Images and sprites
+ *  Drawing pixmaps and bitmaps scaled, and the frames of a sprite sheet.
+ *  @{
+ */
+
 /**
  *  Draws an image, scaled to fill a rect: the part of it inside its own scissor. Scaling picks
  *  the nearest pixel, or with SR_DRAW_BILINEAR blends a pixmap's four nearest. A keyed pixmap's
@@ -2303,8 +2414,16 @@ void sr_draw_sprite_with_args(sr_backbuffer_t* backbuffer, uint16_t flags, int16
  *  @param h            a height to clip the text to, from the box's top edge; 0 for none.
  *  @param font         the font.
  *  @param color        the colour of a bitmap font's glyphs.
+ *  @ingroup sr_text
  */
 void sr_draw_text(sr_backbuffer_t* backbuffer, uint16_t flags, uint32_t length, const char* text, int16_t x, int16_t y, int16_t w, int16_t h, const sr_font_t* const font, sr_pixel_t color);
+
+/** @} */
+
+/**
+ *  @addtogroup sr_drawing
+ *  @{
+ */
 
 /**
  *  A function of the caller's that draws, for sr_draw_callback().
@@ -2338,6 +2457,15 @@ typedef void (*sr_draw_callback_t)(sr_backbuffer_t* backbuffer, const void* data
  *  outside the scissor or there was no room. draw is then never called.
  */
 bool sr_draw_callback(sr_backbuffer_t* backbuffer, int16_t y0, int16_t y1, sr_draw_callback_t draw, const void* data, uint32_t size);
+
+/** @} */
+
+/**
+ *  @defgroup sr_interpolation Interpolation
+ *  Triangles and polygons whose vertices carry attributes, drawn a span at a time by a
+ *  scanline function: the library's gradients, or the caller's own.
+ *  @{
+ */
 
 /**
  *  Adds each attribute's step to it, for a scanline function moving on to the next pixel.
@@ -2632,6 +2760,15 @@ void sr_interpolate_set_up_triangle(sr_backbuffer_t* backbuffer, uint16_t flags,
  */
 void sr_interpolate_polygon(sr_backbuffer_t* backbuffer, uint16_t flags, uint16_t n, uint16_t count, const sr_fixed_t* const* vertices, sr_interpolate_scanline_t interpolate_scanline, sr_handle_t data);
 
+/** @} */
+
+/**
+ *  @defgroup sr_display Displays
+ *  A screen, the backbuffer its frames are drawn into and sending frames to it, whole or a
+ *  band of rows at a time.
+ *  @{
+ */
+
 /**
  *  How a display's screen is turned, for the display's own functions. The library doesn't use it.
  */
@@ -2815,6 +2952,8 @@ void sr_display_invalidate(sr_display_t* display);
  *  @param display  the display.
  */
 void sr_display_wait(sr_display_t* display);
+
+/** @} */
 
 #ifdef  __cplusplus
 }
