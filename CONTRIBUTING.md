@@ -67,8 +67,7 @@ builds, flashes and times it (`-h` lists what else it does).
   (ranges, units, what happens at the edges, who owns what). `lib/backbuffer/backbuffer.dox`
   builds the docs without warnings.
 - **Numbers, for a performance change:** the perf suite's timings on a named board, before and
-  after (`platforms/esp32/AGENTS.md`, "Measuring performance"). The desktops' timings don't
-  count.
+  after (`.claude/skills/perf/SKILL.md`). The desktops' timings don't count.
 
 GitHub builds and tests only Linux on a pull request. The maintainer runs the other platforms
 and the boards before merging.

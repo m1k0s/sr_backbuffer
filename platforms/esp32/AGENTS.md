@@ -35,24 +35,12 @@ written for one board's wiring.
 - Two `pio run`s at once can fail each other (`pioarduino-build.py.esp32s3: No such file or
   directory`): build envs in one `pio run`.
 
-## Measuring performance
+## Running on a board
 
-`tools/board.py <env> --perf` flashes a perf build to a board on this machine, prints one run's
-timings, stack use (`perf: stack`) and heap (`perf: memory`), and flashes the normal build
-back. `--flags "-DINCLUDE_MAIN -DINCLUDE_CANVAS -DINCLUDE_OVERVIEW"` gives a heavier Nuklear UI;
-`--against REV` times REV too, in the same run, and prints each entry's change: the baseline,
-not a second run and a script; `--against-lib REV` keeps today's perf suite on REV's `lib/`.
-One build's timings repeat to a fraction of a percent, but code run from flash (3D prepare,
-Nuklear's build) moves by up to 50% (`crates 64 prepare`) when any change moves where it lands:
-before bisecting a slowdown, time with `--against REV --pads 0,688,1376` (`-DPLACEMENT_PAD`);
-a change within an entry's spread is placement. A function changing size moves code against
-other code, which pads don't (`crates 64 prepare` +18%): pad it back with never-run `.fill`.
-To split one function's cost, put `SR_PROBE_BEGIN(x)`/`SR_PROBE_END(x)` around its parts and
-run `--perf --flags -DSR_PROBES=1`: each entry is followed by its probes' calls and mean cycles.
-Probes are per investigation: remove them with it, or keep one only with a comment naming the
-question it answers. Read timings from a run without probes.
+Performance: `/perf` (`.claude/skills/perf/SKILL.md`), the perf suite, baselines, placement,
+probes and frame rates.
 
-Any other output goes the same way (`tools/board.py <env>` with `--app`, `--rev`, `--flags`,
+`tools/board.py <env>` runs an app on a board (with `--app`, `--rev`, `--flags`,
 `--grep`, `--seconds`): `-DREPORT_STACK=1` prints both threads' stack use every 2 seconds (read
 20 s or more: the 3D scene's worker peaked after 14). `--snap shot.png` saves a frame as a PNG.
 `--input "wait 2000; right 5000; touch 100 80 600"` presses keys and touches the screen
@@ -60,20 +48,6 @@ Any other output goes the same way (`tools/board.py <env>` with `--app`, `--rev`
 asking the user to press anything. `-DREPORT_INPUT=1` prints every event the app is given
 (`input: ...`, `report_input.h`), on the desktops too.
 A run waits while another has the board (`--no-wait`: exit 2), so flash only through `board.py`.
-
-### An app's frame rate
-
-`-DREPORT_FPS=1` prints `fps: N.N` every 2 seconds. Ruin Dash, playing the same run each time:
-
-```bash
-tools/board.py <env> --app ruin_dash --seconds 45 --grep '^fps:' \
-  --flags "-DREPORT_FPS=1 -DRUIN_DASH_AUTOPLAY=1 -DRUIN_DASH_SEED=1 -DIDLE_SECONDS=0"
-```
-
-- `AUTOPLAY=1` plays and clears every obstacle; `SEED=1` lays the same track (`game.h`).
-- The first line counts boot and the title, and the game speeds up: compare same-length reads
-  line by line, two builds on one board (the old with `--rev`), each at `-DPLACEMENT_PAD=0`,
-  `688` and `1376` (`--pads` is `--perf`'s only).
 
 ## Memory
 
