@@ -288,8 +288,9 @@ else:
 print(f"run {run['id']} on {branch}: {run.get('html_url', '')}")
 
 # Its jobs, until each has ended or has no runner to take it. When every job that failed failed
-# as the CI's (infrastructure()), as when macOS kills xcodebuild, those jobs run again, once, as
-# the run's next attempt, and that attempt is followed: the jobs that passed are not run again.
+# as the CI's (infrastructure()), as when macOS kills a build (Killed: 9), those jobs run again,
+# once, as the run's next attempt, and that attempt is followed: the jobs that passed are not run
+# again.
 attempt = run.get('run_attempt') or 1
 retried = attempt > 1  # a run already run again, as by hand, is not run again here
 live = not args.run    # a run seen going: one that had ended when --run found it is only reported
