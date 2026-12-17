@@ -635,6 +635,8 @@ theirs; a material's render queue, less its queue's base (Geometry+1 is 1), as i
 - `sr_3d_clear` takes an image of any size and stretches it to the scissor.
 - Several animations a scene, one a Unity Animator.
 - Picking in the first step.
+- A node can hang from a bone of its parent's skin (`bone`), as a weapon in a hand: bones stay
+  out of the node tree, as a skin has no skeleton.
 - No mesh is split for drawing: a node is the game's, and ordering, by parts of a node, the
   renderer's.
 - The queue's groups each hold their camera, light and a z-buffer clear, so a second scene
