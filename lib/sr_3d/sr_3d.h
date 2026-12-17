@@ -2027,7 +2027,9 @@ void sr_3d_hit_texcoords(const sr_3d_mesh_t* mesh, const sr_3d_hit_t* hit, sr_fi
  *  @{
  */
 
-#if SR_3D_PROFILE
+// SR_DOCS: backbuffer.dox documents what the switches add, leaving the switches themselves
+// undefined so that it documents them too.
+#if SR_3D_PROFILE || defined(SR_DOCS)
 /**
  *  How far sr_3d_draw_mesh() goes, in SR_3D_PROFILE builds. Each stage includes the ones before
  *  it.
@@ -2057,7 +2059,7 @@ extern uint32_t sr_3d_profile_written;
  */
 #define SR_3D_SCANLINE_KINDS 8
 
-#if SR_3D_PROFILE_COUNTERS
+#if SR_3D_PROFILE_COUNTERS || defined(SR_DOCS)
 /**
  *  What sr_3d_draw_mesh() did since the counters were last reset, in SR_3D_PROFILE_COUNTERS
  *  builds.
