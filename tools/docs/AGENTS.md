@@ -13,7 +13,7 @@ options). What a change can break:
   Home and on its header's page.
 - Doxygen reads one branch of each `#if`: a macro defined in several shows no value.
 - Publishing: the wiki is a git repository of its own, `sr_backbuffer.wiki.git`, on Gitea and
-  on GitHub. Run the script on master into a clone of it, with that host's `--source-link`
-  (Gitea's: `http://debian.local:3000/m1k0s/sr_backbuffer/src/commit/{commit}/{path}#L{line}`),
-  so that its links name a commit the host has, then commit and push (the user pushes to
-  GitHub). Pages are never edited in the wiki: a page without the script's name in it is kept.
+  on GitHub, published by hand when the docs have changed enough: `tools/land_wiki.py` on master
+  in the main checkout (into `../sr_backbuffer.wiki`, a clone of Gitea's), and GitHub's
+  `wiki.yml` workflow, started by hand. Its links name a commit the host must have. Pages are
+  never edited in the wiki: a page without the script's name in it is kept.
