@@ -130,7 +130,6 @@ typedef struct
                                         // time pose its skin, or SR_3D_SCENE_NONE (see Animation).
     uint8_t kind;                       // SR_3D_SCENE_NODE_*.
     uint8_t flags;                      // SR_3D_SCENE_HIDDEN, SR_3D_SCENE_UNPICKABLE.
-    int8_t layer;                       // -63 to 63: lower layers draw first (see Order).
     uint8_t alpha;                      // Its alpha factor, 255 for opaque (see Fades).
 } sr_3d_scene_node_t;
 
@@ -298,12 +297,13 @@ recording are unchanged:
    which leaves the materials' ambient (see Lights).
 4. **The clear**, as the scene's `clear` says: `sr_3d_clear()` to the colour and image, or of
    the z-buffer alone (below), or none.
-5. **Order** (below), then `sr_3d_draw_mesh()` for each mesh node and one `sr_3d_draw_sprites()`
-   for each run of sprite nodes next to each other in the order, with the scene's fog. Every
-   draw has the same z-buffer, camera and light, so a display queues them as one group.
+5. **Order** (below), then `sr_3d_draw_mesh()` for each part of a mesh node and one
+   `sr_3d_draw_sprites()` for each run of sprite nodes next to each other in the order, with the
+   scene's fog. Every draw has the same z-buffer, camera and light, so a display queues them as
+   one group.
 
 What it allocates: nothing per frame. `sr_3d_scene_instance_create()` takes one block for the
-arrays above, the draw list (a node index and a sort key a mesh or sprite node) and the sprites'
+arrays above, the draw list (a node index, its submeshes and a sort key a part) and the sprites'
 instances: about 110 bytes a node, 9 KB for 80 nodes. sr_3d copies each draw's camera, light,
 model, pose and sprites as it defers them, so the instance reuses its arrays the next frame.
 The meshes, materials, textures, the fog and the background image must stay until the frame is
@@ -311,19 +311,30 @@ presented, as they are in a pack.
 
 ### Order
 
-M3G 2.0's, which the corpus needs (issue 326's notes):
+M3G 2.0's, which the corpus needs (issue 326's notes). Ordering is the renderer's: the scene
+is laid out as the game sees it, a node a GameObject, and no mesh is split to suit the order.
 
-1. By layer, lowest first.
-2. Within a layer, opaque before blended. A mesh is blended when a submesh's material blends
-   (`transparency`, `SR_3D_BLEND_ADD`, an alpha pixmap), and wholly when its node fades. A mesh
-   with both is drawn whole with the blended; the importers split one into an opaque and a
-   blended mesh, on a node and its child, so that its parts take their own places (see Open).
+The draw list holds parts, not nodes. A part is a mesh node's submeshes of one layer and one
+kind, opaque or blended, found from their materials at instance creation. Most meshes are one
+part. A car body with glass windows is one node and two parts, the body opaque and the glass
+blended, so a tree behind the car is drawn before the glass and seen through it.
+
+1. By layer, lowest first: a submesh's material's, a sprite's own (see Open).
+2. Within a layer, opaque before blended. A part is blended when its materials blend
+   (`transparency`, `SR_3D_BLEND_ADD`, an alpha pixmap), and every part of a node that fades.
 3. Blended ones back to front by the view-space z of their node's origin: one key a node, not a
    triangle. Sprites alike: a keyed sprite is opaque, an alpha or additive one blended.
-4. Ties in node order: the sort is stable, so the regression hashes are the same everywhere.
-   An insertion sort, which a frame much like the last makes nearly linear, needs no memory.
+4. Ties in node order, then submesh order: the sort is stable, so the regression hashes are the
+   same everywhere. An insertion sort, which a frame much like the last makes nearly linear,
+   needs no memory.
 
-Opaque nodes keep node order. Front to back might save pixels on the ESP32; that is measured
+A part is drawn by `sr_3d_draw_mesh()` with a new `sr_3d_draw_mesh_args_t::submeshes`, a mask of
+the submeshes to draw from `submeshes_first`, 0 for all: a test a submesh, nothing per triangle.
+A mesh of parts transforms its vertices once a part, a cost only where its submeshes differ. If
+that measures, sr_3d can prepare a mesh once and place each part's triangles in its own segment,
+inside the library (a follow-up).
+
+Opaque parts keep node order. Front to back might save pixels on the ESP32; that is measured
 there, not assumed (a follow-up).
 
 Several instances drawn one after another are each ordered alone: one's blended nodes don't
@@ -439,9 +450,8 @@ typedef struct
     uint16_t animation;
     uint8_t kind;
     uint8_t flags;
-    int8_t layer;
     uint8_t alpha;
-    uint8_t reserved[2];
+    uint8_t reserved[3];
 } sr_assets_file_node_t;            // 64 bytes
 
 // An animation: its channels and key frames in the pack, its clips a run of the clips' section
@@ -477,8 +487,8 @@ an `sr_3d_scene_t` entry and writes what its nodes point to once, as for meshes.
   (issue 328).
 - Cameras (192 files), the active one the scene's; backgrounds (190, 41 with an image); fog
   (14); lights, all kept, directional drawn.
-- Layers from appearances. A mesh whose submeshes are on several layers, or both opaque and
-  blended, is split into a mesh and node a part, each with only the vertices its strips use.
+- Layers from appearances, onto their materials and sprites. A mesh is never split: one Mesh,
+  one node, whatever its submeshes' layers and blending.
 - Alpha factors on nodes, not baked (see Fades).
 - `--flatten` keeps today's output, for a caller without scenes.
 
@@ -489,7 +499,7 @@ right-handed as meshes are (`ToRightHanded`), a camera's and a light's +z forwar
 Light (directional, point as omni, spot; area dropped with a warning); RenderSettings' linear
 fog and ambient light; each Animator's clips sampled on its Transforms, as skins' are; a
 GameObject's layer as its scope bit (`1 << layer`), a camera's and a light's culling mask as
-theirs; a Renderer's sorting order as its layer.
+theirs; a material's render queue, less its queue's base (Geometry+1 is 1), as its layer.
 
 **`make_pack.py`** packs scene headers, and `--view` draws a pack's scene through its camera.
 
@@ -497,9 +507,9 @@ theirs; a Renderer's sorting order as its layer.
 
 - `apps/demo/tests_scene_graph.c`: a scene built in C: a hierarchy with non-uniform scale under
   rotation, a mesh used by two nodes, a hidden subtree, scopes, opaque and blended meshes and
-  sprites on two layers, a mesh left with both kinds of submeshes, a fade, picks by scope, an
-  animation of two clips blending, a skinned mesh following it. In `check.c` at 1, 3 and 8
-  bands, which must match.
+  sprites on two layers, a node whose mesh has an opaque and a blended part, a fade, picks by
+  scope, an animation of two clips blending, a skinned mesh following it. In `check.c` at 1, 3
+  and 8 bands, which must match.
 - `tests_3d_assets.c`: the same scene written to a pack and loaded draws the same pixels, in
   `pixel888` too.
 - A damaged scene record (a parent after its child, a channel past its node) doesn't load.
@@ -510,8 +520,8 @@ theirs; a Renderer's sorting order as its layer.
 ## Steps
 
 1. `sr_3d_scene.h` with scenes as C structs, the instance, advance, draw and pick;
-   `sr_3d_clear`'s scaled image; the queue's groups each with their camera, light and
-   a deferred z-buffer clear; the demo test and `check.c`.
+   `.submeshes` and layers in sr_3d; `sr_3d_clear`'s scaled image; the queue's groups each with
+   their camera, light and a deferred z-buffer clear; the demo test and `check.c`.
 2. The pack type, its checks and the writer; `make_pack.py`.
 3. `m3g_to_header.py` writes scenes; issue 328's sprites with it; the fade baking undone.
 4. `MeshExporter.cs` exports scenes.
@@ -539,24 +549,19 @@ theirs; a Renderer's sorting order as its layer.
 - `sr_3d_clear` takes an image of any size and stretches it to the scissor.
 - Several animations a scene, one a Unity Animator.
 - Picking in the first step.
+- No mesh is split for drawing: a node is the game's, and ordering, by parts of a node, the
+  renderer's.
 - The queue's groups each hold their camera, light and a z-buffer clear, so a second scene
   keeps preparing overlapped with the send.
 
 ## Open
 
-**A mesh with both opaque and blended submeshes**, such as a car with glass windows. Drawn whole
-in either pass, one part is in the wrong place in the order. In the opaque pass, a tree behind
-the car drawn after it fails the depth test where the glass wrote depth (85% of the corpus's
-blended appearances write it), or draws over the glass where it didn't: either way it isn't seen
-through the glass. In the blended pass, a blended node behind the car by origin but in front of
-its walls, such as smoke in a doorway, is drawn first and painted over by the walls.
+**Where a layer lives.** Both sources put it on what a submesh is drawn with, not on the node:
+M3G's on the Appearance, Unity's as a material's render queue.
 
-- **Split by the importers** (recommended): a mixed mesh becomes an opaque mesh and a blended
-  one, on a node and its child, each with only the vertices its strips use, as layers are split.
-  No API change; each vertex is transformed once. A mesh built in C and left mixed is drawn whole
-  with the blended.
-- **Split by sr_3d at draw time**: `sr_3d_draw_mesh_args_t::submeshes` draws only a mesh's opaque
-  or its blended submeshes, and the scene draws a mixed mesh twice. Right for meshes built in C
-  too, but an API addition, and drawing transforms every vertex of a mesh, so a mixed mesh's are
-  transformed twice.
-- **No split**: drawn whole with the blended, wrong in the case above.
+- **On `sr_3d_material_t` and `sr_3d_sprite_t`** (recommended): an `int8_t layer`, -63 to 63,
+  0 by default, which sr_3d's own draw calls don't read: it is the order a scene draws them in,
+  as M3G's Appearance holds it for World. The pack's material record takes it in a reserved
+  byte, which older packs hold as 0; the sprite record grows by 4 bytes at its end.
+- **On the node**, one for all its submeshes: no change to sr_3d's structs, but an M3G mesh with
+  submeshes on two layers, or a Unity renderer with materials in two queues, loses one.
