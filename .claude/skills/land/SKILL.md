@@ -1,16 +1,13 @@
 ---
 name: land
-description: Land a task's branch on master, bring master into its worktree, or drop it (the maintainer's setup). Use when the user types /land, says "land it", "merge it", "bring master in", "sync with master", "drop it" or "throw it away", or when finished work in a worktree is ready for master. Never lands without the user's OK on the preview and the merge message.
+description: Land a task's branch on master, or with --drop throw it away (the maintainer's setup). Use when the user types /land or /land --drop, says "land it", "merge it", "drop it" or "throw it away", or when finished work in a worktree is ready for master. Never lands without the user's OK on the preview and the merge message. Bringing master in is /sync.
+argument-hint: "[--drop]"
 ---
 
-# Land, sync or drop a task
+# Land or drop a task
 
 `tools/land.py`'s header says what each mode checks and does. The task's name is its branch's.
-
-## Bring master in
-
-In the worktree: `tools/land.py --sync`. Conflicts are listed and left marked: resolve them,
-commit the merge, then `git stash apply refs/sync/BRANCH` if it set uncommitted work aside.
+With `--drop`, skip to Drop.
 
 ## Land
 

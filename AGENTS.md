@@ -56,7 +56,7 @@ same shared code behind a thin platform layer:
 - `tools/board.py`: builds, flashes and reads a board.
 - `tools/loc.py`: lines of code, and Claude's share.
 - `tools/retro.py`: digests of agent sessions, which hooks in `.claude/` log, for `/retro`.
-- `.claude/skills/`: procedures loaded when used: `/start`, `/land`, `/perf`, `/retro`.
+- `.claude/skills/`: procedures loaded when used: `/start`, `/sync`, `/land`, `/perf`, `/retro`.
 - `tools/precommit.sh`: the check before a commit; `tools/verify.sh` (`.bat`): CI's, locally.
 - `tools/ci/`, `tools/ci.py`, `tools/land.py`, `tools/issues.py`: the maintainer's (see the end).
 - `tools/icons/make_icons.py`: Linux and Windows icons from the Mac's; rerun when it changes.
@@ -253,8 +253,8 @@ debian, a Windows VM, the Mac and ESP32 boards. Debian and the VM are shared (se
 
 - **Work in a worktree of your own, always**, made by `/start` before the first edit or build:
   the main checkout may hold another agent's uncommitted work. Reading it is fine.
-- **`/land`** lands finished work after the user's OK, brings master in (`--sync`) or drops a
-  worktree. A session lands or drops its work, or says it kept it.
+- **`/land`** lands finished work after the user's OK, or drops it (`--drop`); `/sync` brings
+  master in. A session lands or drops its work, or says it kept it.
 - **The isolation guard refuses** what it can't confine to the worktree: variables and `$(...)`
   (write paths out, `$CLAUDE_JOB_DIR` too), heredocs (`python3 -` too), multi-line `sed`,
   the word `hash` (grep `ha[s]h`), git in compound commands, `git -C` or `cd` out of it, `.git/`

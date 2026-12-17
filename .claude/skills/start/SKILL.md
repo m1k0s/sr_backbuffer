@@ -36,5 +36,5 @@ of your own. Reading the main checkout is fine.
 
 Then work as the root `AGENTS.md` says: commit on the branch once `tools/precommit.sh` passes,
 with no review needed. The isolation guard's limits are under "Maintainer's setup" there.
-Bring master in, land or drop the work with `/land`. A session that does neither says it kept
-the worktree, and where.
+Bring master in with `/sync`; land or drop the work with `/land`. A session that does neither
+says it kept the worktree, and where.
