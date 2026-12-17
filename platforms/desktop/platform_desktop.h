@@ -164,7 +164,9 @@ uint32_t desktop_click(desktop_clicks_t* clicks, uint32_t button, uint32_t time,
 // of a second with each frame sent, so that a video plays at the app's speed however long the
 // frames took, and an app that animates by the clock or seeds from it makes the same frames every
 // run. Once written, a recording logs the ffmpeg command line that makes a video of it. The
-// frame's size must stay the same: a recording stops at a frame of another size.
+// frame's size must stay the same: a recording stops at a frame of another size. An app that
+// sends nothing in 600 calls of app_frame, such as one that draws only when something changes,
+// ends a snapshot without its file, saying so, and a recording with the frames it has.
 //
 // Call once the display is made, before the first frame. Without --snap or --record it changes
 // nothing; with one, it takes over the display's send, passing every frame on. Other arguments

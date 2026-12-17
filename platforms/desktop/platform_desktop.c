@@ -264,6 +264,13 @@ static sr_display_t* whole_frames;
 // frame's last row is sent (desktop_clock_fix).
 #define RECORD_FPS 60
 
+// The app_frame calls since a row was last sent, under a snapshot or a recording. An app that
+// draws only when something changes may never draw again, as its clock stands still until it
+// sends a frame: after IDLE_FRAMES_MAX calls, desktop_frame_end ends the snapshot or the
+// recording rather than leave a script waiting for its file.
+#define IDLE_FRAMES_MAX 600
+static uint32_t idle_frames;
+
 // Snapshots (desktop_snapshot): the requested frame's rows are converted to RGB as they are
 // sent, into PNG scanlines (a filter byte, 0, then the pixels), and written once the last row
 // is in, uncompressed (stored deflate blocks), which needs no zlib.
@@ -389,6 +396,11 @@ static bool snapshot_write_png(void)
 static void snapshot_send(sr_display_t* display, const sr_pixel_t* pixels, int32_t pitch, int16_t x, int16_t y, uint16_t w, uint16_t h)
 {
     snapshot.send(display, pixels, pitch, x, y, w, h);
+    idle_frames = 0;
+    if (snapshot.path == NULL)
+    {
+        return;
+    }
     const sr_backbuffer_t* backbuffer = display->backbuffer;
     if (y == 0 && ++snapshot.frames == snapshot.frame)
     {
@@ -398,6 +410,7 @@ static void snapshot_send(sr_display_t* display, const sr_pixel_t* pixels, int32
         if (snapshot.scanlines == NULL)
         {
             platform_log("snapshot: no memory for the frame\n");
+            snapshot.path = NULL;
             platform_quit();
             return;
         }
@@ -433,6 +446,7 @@ static void snapshot_send(sr_display_t* display, const sr_pixel_t* pixels, int32
     platform_log(line);
     free(snapshot.scanlines);
     snapshot.scanlines = NULL;
+    snapshot.path = NULL;
     platform_quit();
 }
 
@@ -473,6 +487,7 @@ static void record_end(const char* why)
 static void record_send(sr_display_t* display, const sr_pixel_t* pixels, int32_t pitch, int16_t x, int16_t y, uint16_t w, uint16_t h)
 {
     record.send(display, pixels, pitch, x, y, w, h);
+    idle_frames = 0;
     if (record.file == NULL)
     {
         return;
@@ -511,6 +526,24 @@ static void record_send(sr_display_t* display, const sr_pixel_t* pixels, int32_t
     {
         record_end(NULL);
     }
+}
+
+// Ends a snapshot or a recording whose app has sent nothing in IDLE_FRAMES_MAX calls.
+static void idle_end(void)
+{
+    if (record.file != NULL)
+    {
+        record_end("the app drew nothing more");
+        return;
+    }
+    char line[256];
+    snprintf(line, sizeof(line), "snapshot: frame %u never came: the app sent %u frames, then none in %u calls of app_frame, waiting on a change that the fixed clock never brings\n",
+             (unsigned)snapshot.frame, (unsigned)snapshot.frames, (unsigned)IDLE_FRAMES_MAX);
+    platform_log(line);
+    free(snapshot.scanlines);
+    snapshot.scanlines = NULL;
+    snapshot.path = NULL;
+    platform_quit();
 }
 #endif
 
@@ -739,7 +772,14 @@ static void report_stack(void)
 void desktop_frame_end(void)
 {
 #if REPORT_SNAPSHOT
-    if (whole_frames != NULL) { sr_display_invalidate(whole_frames); }
+    if (whole_frames != NULL)
+    {
+        sr_display_invalidate(whole_frames);
+        if ((snapshot.path != NULL || record.file != NULL) && ++idle_frames == IDLE_FRAMES_MAX)
+        {
+            idle_end();
+        }
+    }
 #endif
 #if REPORT_FPS || REPORT_MEMORY || REPORT_STACK
     const uint64_t now_us = desktop_clock_us();

@@ -54,6 +54,9 @@ Its Doxygen describes the pipeline. What a change can break:
   and loop with the parent's (`xtensa-esp32s3-elf-objdump -d` on the `.o`). Code that matches
   can still time 2-5% apart: prepare runs from flash, past the 16 KB instruction cache, so new
   code anywhere moves it. Time that again after the next change before chasing it.
+- A z-buffer's `depth` holds a value only in segments its `cleared` bits mark: the rest is
+  whatever the memory held, from `sr_3d_z_buffer_create` on. A test or probe reading depth
+  checks those bits first.
 - The test-only scanlines (`_no_write`) are reached through `_restoring` wrappers, which take a
   staged depth (`sr_3d_clear`'s `.depth`) out of their loops, and are `SR_NOIPA`: a test inside
   moved their loops, and called from one wrapper GCC specialised them.

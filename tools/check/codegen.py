@@ -10,6 +10,7 @@
 #
 #   tools/check/codegen.py [--update] [--build] [env]
 #   tools/check/codegen.py --disasm FUNCTION [--build [--flags FLAGS]] [env]
+#   tools/check/codegen.py --disasm FUNCTION --obj FILE.o
 #
 # env is a platformio.ini env (T-Display-S3-AMOLED-touch, the one timed, by default). --update
 # rewrites codegen.txt from the build, after a change that makes a loop better, or worse on
@@ -19,7 +20,10 @@
 # files whose name, up to GCC's suffixes (.constprop.0, $isra), is FUNCTION, and checks nothing.
 # With --flags (PLATFORMIO_BUILD_FLAGS, as tools/board.py's) it builds those flags first, such as
 # a perf build's: tools/board.py flashes the normal build back into .pio after one, so what .pio
-# holds after a board run is not what ran on the board.
+# holds after a board run is not what ran on the board. --obj reads one object file instead, such
+# as an experiment compiled with pio's command (pio run -v) and its -o changed: never compile one
+# into .pio, where pio takes an object as current while its sources' content is unchanged, so a
+# later check reads the experiment's code.
 #
 # It reads the object file the scanlines are compiled into, not the linked firmware: there,
 # PC-relative operands (an l32r's literal) change with the link layout, which changes how padding
@@ -38,11 +42,14 @@ parser.add_argument('--update', action='store_true', help='rewrite codegen.txt f
 parser.add_argument('--build', action='store_true', help='pio run -e env first')
 parser.add_argument('--flags', help='with --build and --disasm: the build\'s PLATFORMIO_BUILD_FLAGS')
 parser.add_argument('--disasm', metavar='FUNCTION', help='print FUNCTION\'s instructions and loops')
+parser.add_argument('--obj', metavar='FILE', help='with --disasm: read this object file rather than the env\'s build')
 options = parser.parse_args()
 update = options.update
 env = options.env
 if options.flags is not None and not (options.build and options.disasm):
     sys.exit('codegen: --flags needs --build and --disasm (codegen.txt is of the normal build)')
+if options.obj is not None and (not options.disasm or options.build):
+    sys.exit('codegen: --obj goes with --disasm, without --build')
 if options.update and options.disasm:
     sys.exit('codegen: --update and --disasm don\'t go together')
 if options.build:
@@ -55,7 +62,7 @@ if options.build:
     if subprocess.run([pio, 'run', '-e', env], cwd=repo, env=build_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
         sys.exit(f'codegen: pio run -e {env} failed (run it alone to see why)')
 # The checked functions are in src; a disassembled one can be in a library's objects too.
-build = os.path.join(repo, '.pio', 'build', env, '' if options.disasm else 'src')
+build = os.path.abspath(options.obj) if options.obj else os.path.join(repo, '.pio', 'build', env, '' if options.disasm else 'src')
 # The compiler's own toolchain (an older one's objdump doesn't decode all of this code).
 tools = os.path.join(os.path.expanduser(os.environ.get('PLATFORMIO_CORE_DIR', '~/.platformio')), 'packages', 'toolchain-xtensa-esp-elf', 'bin')
 objdump = os.path.join(tools, 'xtensa-esp32s3-elf-objdump' + ('.exe' if os.name == 'nt' else ''))
@@ -76,7 +83,7 @@ CHECKED = re.compile(r'sr_3d_interpolate_scanline_\w+|sr_interpolate_scanline_\w
 # With the object file, section, offset in it and size of each.
 functions = {}
 near = set()                            # With --disasm: functions whose names start with it.
-for directory, _, names in os.walk(build):
+for directory, _, names in [os.path.split(build) + ([os.path.basename(build)],)] if options.obj else os.walk(build):
     # codegen.txt is the demo's build, its own objects and the library's (apps/shared): another
     # app's, left by a build of it (SR_APP, tools/board.py --app), aren't checked.
     parts = os.path.relpath(directory, build).split(os.sep)
@@ -103,7 +110,7 @@ if not functions:
 
 # A build older than the sources it is of checks, or records, the code before the change. Only
 # the objects holding the checked functions count: another file's edit doesn't make them stale.
-if not options.build:
+if not options.build and not options.obj:
     built = min(os.path.getmtime(obj) for obj, _, _, _ in functions.values())
     newest, newest_path = 0, None
     for top in ('lib', os.path.join('apps', 'demo'), os.path.join('apps', 'shared'), os.path.join('apps', 'content'), os.path.join('platforms', 'esp32'), os.path.join('platforms', 'common')):

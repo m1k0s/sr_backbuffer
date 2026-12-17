@@ -111,7 +111,8 @@ override the env's own) nearly fills the T-Display-S3-AMOLED's internal RAM (257
   in the timed env gets worse (overhead, instructions, stack accesses or calls). Time such a
   change on the device, then `--update`. `--disasm FUNCTION` prints a function's code and
   loops, a perf build's with `--build --flags` (`board.py` puts the normal build back in
-  `.pio`).
+  `.pio`), or an experiment's with `--obj FILE`: compile one outside `.pio`, whose objects pio
+  keeps while their sources' content is unchanged, so the next check reads the experiment.
 - Prefer plain counted loops in per-pixel code: GCC makes them zero-overhead loops, even with a
   conditional store inside, which a Duff's device, entered in the middle, never gets.
 - A new loop in a scanline function can change how GCC compiles its other loops, even one that

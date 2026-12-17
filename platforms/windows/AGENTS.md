@@ -28,7 +28,8 @@ With the local CI: `tools/ci.py` builds and tests it in a Windows 11 VM (`win11`
   debian's `~/vm` (the VM's `Z:`), never one another session may be using, and never
   `rsync --delete` into a folder you didn't create; build over ssh (`ssh -J debian.local
   <user>@192.168.122.60`, PowerShell, elevated) with `BUILD_DIR` on `C:`, a folder of your own
-  too: objects and PDBs are slow on the share. Reach the VM from the Mac through that jump,
+  too: objects and PDBs are slow on the share. A `cmd` line nested in PowerShell over ssh loses
+  its quoting: write it to a `.bat` in your folder and run that. Reach the VM from the Mac through that jump,
   never from a shell on debian, which fails host key verification: a script that also needs
   debian's `virsh` runs on the Mac and calls each over ssh.
 - A window can't be shown from the ssh session: run the app as a scheduled task on the desktop
