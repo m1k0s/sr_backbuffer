@@ -153,8 +153,10 @@ typedef struct
     uint32_t scope;                     // Which cameras draw it and lights light it: their scope
                                         // shares a bit with it. Every bit by default.
     uint16_t parent;                    // A node before it, or SR_3D_SCENE_NONE for a root.
-    uint16_t descendants;               // How many nodes its subtree holds below it: they are
-                                        // the ones after it (see Depth first).
+    uint16_t descendants;               // How many nodes are below it, down to the leaves, not
+                                        // only its children: the ones right after it, so
+                                        // index + descendants is its subtree's last (see Depth
+                                        // first). 0 for a leaf.
     uint16_t frame;                     // A sprite's frame of its sheet.
     uint16_t animation;                 // A skinned mesh's: the scene animation whose clip and
                                         // time pose its skin, or SR_3D_SCENE_NONE (see Animation).
