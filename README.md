@@ -25,11 +25,12 @@ the apps run on.
 |---|---|---|
 | **sr_backbuffer.h** | `lib/backbuffer/` | The rasteriser: backbuffers, 2D drawing, text, images, triangles with interpolated attributes, and displays that send frames whole or a band of rows at a time. |
 | **sr_3d.h** | `lib/sr_3d/` | Meshes, materials and lighting, a camera, a z-buffer, animated meshes and an animator, drawn on several threads. Needs `sr_backbuffer.h` alone. |
+| **sr_assets.h** | `lib/sr_assets/` | Asset packs: textures, sprites, materials, meshes, animation clips and fonts in one file, read in place. Needs `sr_backbuffer.h` and `sr_3d.h`. |
 | **nuklear_backbuffer.h** | `lib/nuklear/` | Draws a Nuklear context's commands with `sr_backbuffer.h`. |
 | **Apps** | `apps/` | The test app and small examples. Each runs unchanged on every platform. |
 | **Content** | `apps/content/` | Fonts and meshes in the libraries' formats, generated, shared by the apps. An app's own meshes are in its `meshes/`. |
 | **Platforms** | `platforms/` | The window or panel, input and threads behind each app, one folder per platform. |
-| **Tools** | `tools/` | Regression tests, coverage, CI and board scripts. |
+| **Tools** | `tools/` | The desktops' build program, regression tests and coverage, the font and asset converters, and CI and board scripts. |
 
 The libraries depend on nothing but the C standard library and allocate only through an
 allocator you pass them. The platforms and apps are there to develop and show the libraries:
@@ -48,7 +49,7 @@ platforms/macos/run.sh release hello_3d_world
 | Platform | Needs | Build, or build and run |
 |---|---|---|
 | macOS | Xcode's Command Line Tools (`xcode-select --install`) | `platforms/macos/build.sh`, `run.sh` |
-| Linux (X11; Wayland through XWayland) | a C compiler, `libx11-dev` and `libxext-dev`; `libxrender-dev` to scale on the X server | `platforms/linux/build.sh`, `run.sh` |
+| Linux (X11; Wayland through XWayland) | a C compiler, `libx11-dev` and `libxext-dev`; `libxrender-dev` to scale on the X server, `libxi-dev` for a trackpad's pinch | `platforms/linux/build.sh`, `run.sh` |
 | Windows | Visual Studio's C++ build tools with the Clang tools, and the Windows SDK (`CC=cl` builds with cl) | `platforms\windows\build.bat`, `run.bat` |
 | ESP32-S3 | [PlatformIO](https://platformio.org) | `pio run -e <env>`, with `-t upload` to flash |
 
@@ -105,6 +106,8 @@ and in exactly one C or C++ file define the implementation first:
 #include "sr_backbuffer.h"
 #define SR_3D_IMPLEMENTATION    // if you use sr_3d.h
 #include "sr_3d.h"
+#define SR_ASSETS_IMPLEMENTATION    // if you use sr_assets.h
+#include "sr_assets.h"
 ```
 
 A display is a backbuffer the size of the screen and the functions that send it there. Each
@@ -194,11 +197,14 @@ A few choices run through the whole code and explain much of it:
 lib/
   backbuffer/        sr_backbuffer.h, and backbuffer.dox for the docs
   sr_3d/             sr_3d.h
+  sr_assets/         sr_assets.h
   nuklear/           nuklear_backbuffer.h and .c
 apps/
   content/           fonts/ and meshes/: generated single headers
+  shared/            the libraries' implementation files, which the apps build from
   demo/              the test app, its scenes (tests*.c) and the performance suite (tests_perf.c)
   hello_2d_world/    and the other examples, one app.c each
+  */resources/       files an app ships, such as its asset packs (.srpack)
 platforms/
   common/            app.h and platform.h: the interface between an app and a platform
   desktop/           what macOS, Linux and Windows share
@@ -206,11 +212,14 @@ platforms/
   macos/ linux/ windows/ esp32/
                      each platform's entry point, config.h, display driver and build files
 tools/
+  build/             build.c, the program the desktops' build scripts run
   check/             regression tests, coverage and the ESP32 code checks
+  fonts/             make_fonts.py, which generates apps/content/fonts
+  assets/            M3G to sr_3d.h headers, and make_pack.py for asset packs
   ci/                the maintainers' local CI server
 external/            Nuklear 4.13.4, with small local edits
 mesh_3d_unity_exporter/
-                     the Unity scripts that write the meshes in apps/*/meshes
+                     the Unity scripts that write the meshes in apps/*/meshes and asset packs
 ```
 
 ## Testing
@@ -227,8 +236,9 @@ The hashes are the same with clang, gcc, clang-cl and cl. When a change alters t
 `regression.sh --compare` shows what changed, and [tools/check/README.md](tools/check/README.md)
 says what to do next. `tools/verify.sh` (`tools\verify.bat` on Windows) runs everything a
 commit has to pass on this machine: every build in debug and release, with warnings as errors,
-and the tests. GitHub runs the Linux build and tests on every push
-(`.github/workflows/build.yml`).
+and the tests. On every pull request and push to `master`, GitHub builds every app on Linux and
+runs the tests, also under the sanitizers (`.github/workflows/build.yml`); the macOS and Windows
+builds run when the workflow is started by hand.
 
 ## Contributing
 
