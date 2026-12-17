@@ -29,7 +29,18 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 DOX = os.path.join(REPO, "lib", "backbuffer", "backbuffer.dox")
 TOOL = "tools/docs/doxygen2md.py"
 # The headers in the order Home and the sidebar list them; any other comes after, A to Z.
-HEADER_ORDER = ["sr_backbuffer.h", "sr_3d.h", "sr_assets.h", "nuklear_backbuffer.h"]
+HEADER_ORDER = ["sr_backbuffer.h", "sr_3d.h", "sr_assets.h", "nuklear_backbuffer.h", "app.h", "platform.h"]
+# The interface between an app and a platform, listed after the libraries under a heading.
+APP_HEADERS = {"app.h", "platform.h"}
+APP_HEADING = "Writing an app"
+# Markdown, under the heading.
+APP_INTRODUCTION = ("An app in this repository's `apps/` implements [`app.h`](app) and calls "
+                    "[`platform.h`](platform) for what each platform provides. They work only "
+                    "within the repository's build.")
+# The folders the headers are in.
+HEADER_FOLDERS = ["lib/backbuffer", "lib/sr_3d", "lib/sr_assets", "lib/nuklear", "platforms/common"]
+# The prefixes of the symbols the text links where Doxygen didn't.
+LINKED_PREFIXES = ("sr_", "nk_", "app_", "platform_")
 DEFAULT_SOURCE_LINK = "https://github.com/m1k0s/sr_backbuffer/blob/{commit}/{path}#L{line}"
 # Doxygen settings over backbuffer.dox's: XML only, into a folder of the script's.
 OVERRIDES = ["GENERATE_XML=YES", "GENERATE_HTML=NO", "HAVE_DOT=NO", "QUIET=YES", "XML_OUTPUT=xml",
@@ -145,11 +156,11 @@ class Converter:
         return ET.parse(os.path.join(self.xml, refid + ".xml")).getroot().find("compounddef")
 
     def header_path(self, name):
-        for folder in sorted(os.listdir(os.path.join(REPO, "lib"))):
-            path = os.path.join("lib", folder, name)
+        for folder in HEADER_FOLDERS:
+            path = os.path.join(folder, name)
             if os.path.exists(os.path.join(REPO, path)):
                 return path
-        sys.exit(f"{name}: not found under lib/")
+        sys.exit(f"{name}: not in any of {HEADER_FOLDERS}")
 
     def read(self):
         index = ET.parse(os.path.join(self.xml, "index.xml")).getroot()
@@ -278,7 +289,7 @@ class Converter:
         pos = 0
         for m in IDENTIFIER.finditer(text):
             entry = self.names.get(m.group(0))
-            if entry is None or not m.group(0).lower().startswith(("sr_", "nk_")):
+            if entry is None or not m.group(0).lower().startswith(LINKED_PREFIXES):
                 continue
             out.append(escape(text[pos:m.start()]))
             name = m.group(0)
@@ -611,19 +622,23 @@ class Converter:
                  "page links to the lines it came from. Every symbol is in the [Index](Index)."]
         for name in sorted(self.headers, key=self.header_rank):
             h = self.headers[name]
+            if name in APP_HEADERS and not any(p.startswith(f"# {APP_HEADING}") for p in parts):
+                parts.append(f"# {APP_HEADING}\n\n{APP_INTRODUCTION}")
             lines = [f"## [{name}]({h['page'].file})", self.brief_of(h["page"])]
             if h["groups"]:
                 lines.append("\n".join(f"- [{g.title}]({g.file}): {self.brief_of(g)}" for g in h["groups"]))
             parts.append("\n\n".join(l for l in lines if l))
         with open(os.path.join(REPO, "LICENSE"), encoding="utf-8") as f:
             licence = f.read().strip()
-        parts.append("## Licence\n\n```\n" + licence + "\n```")
+        parts.append("# Licence\n\n```\n" + licence + "\n```")
         return "\n\n".join(parts) + "\n"
 
     def render_sidebar(self):
         lines = ["**[sr_backbuffer](Home)**", "", "- [Index](Index)"]
         for name in sorted(self.headers, key=self.header_rank):
             h = self.headers[name]
+            if name in APP_HEADERS and f"*{APP_HEADING}*" not in lines:
+                lines += ["", f"*{APP_HEADING}*"]
             lines += ["", f"**[{name}]({h['page'].file})**"]
             if h["groups"]:
                 lines.append("")
@@ -691,10 +706,11 @@ def run_doxygen(folder):
 def head_commit():
     commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=REPO, capture_output=True, text=True,
                             check=True).stdout.strip()
-    dirty = subprocess.run(["git", "status", "--porcelain", "--", "lib"], cwd=REPO, capture_output=True,
+    dirty = subprocess.run(["git", "status", "--porcelain", "--"] + HEADER_FOLDERS, cwd=REPO, capture_output=True,
                            text=True, check=True).stdout.strip()
     if dirty:
-        print("warning: lib/ has uncommitted changes: the pages link to lines at HEAD", file=sys.stderr)
+        print("warning: the headers have uncommitted changes: the pages link to lines at HEAD",
+              file=sys.stderr)
     return commit
 
 

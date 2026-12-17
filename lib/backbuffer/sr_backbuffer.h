@@ -1552,7 +1552,7 @@ void sr_probes_reset(void);
  *  @todo UTF-8: text is Latin-1.
  *  @param font     the font.
  *  @param length   the text's length in bytes.
- *  @param text     the text, with '\n' between lines.
+ *  @param text     the text, with `'\n'` between lines.
  *  @param[out] w   the width in pixels.
  *  @param[out] h   the height in pixels.
  *  @ingroup sr_text
@@ -2401,7 +2401,7 @@ void sr_draw_sprite_with_args(sr_backbuffer_t* backbuffer, uint16_t flags, int16
 /**
  *  Draws text in a font. The pen starts at (x, y), on the baseline of the first line, so the
  *  text's layout box (sr_font_text_size()) has its top-left corner at (x, y - font->baseline).
- *  Each '\n' starts a new line font->y_advance below, back at x.
+ *  Each `'\n'` starts a new line font->y_advance below, back at x.
  *  @todo UTF-8: text is Latin-1.
  *  @param backbuffer   the backbuffer.
  *  @param flags        the clip mask (SR_CLIP_CHECKED_NONE, or see sr_scissor_check_rect())

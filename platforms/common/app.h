@@ -8,12 +8,16 @@
 extern "C" {
 #endif
 
-/*
- * What an app provides a platform (platforms/<platform>/src/main_<platform>.*), which the
- * platform calls from its entry point, all on one thread: app_configure, then app_init with
- * the display the platform made from the configuration, then app_frame for every frame
- * (app_event between them), then app_cleanup, after which the platform destroys the display.
- * What a platform provides an app is in platform.h.
+/**
+ *  @file app.h
+ *  What an app provides a platform (its `main_<platform>` file in `platforms/<platform>/src/`),
+ *  which the platform calls from its entry point, all on one thread: app_configure(), then
+ *  app_init() with the display the platform made from the configuration, then app_frame() for
+ *  every frame (app_event() between them), then app_cleanup(), after which the platform
+ *  destroys the display. What a platform provides an app is in platform.h.
+ *
+ *  An app is a folder of apps/ that implements these five functions; each platform's build
+ *  links it with the platform's entry point. They work only within this repository's build.
  */
 
 /** What resizing a desktop's window does to the backbuffer. */
