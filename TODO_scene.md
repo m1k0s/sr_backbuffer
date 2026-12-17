@@ -5,7 +5,7 @@ transforms, and asset packs that hold them. It is shaped by a simplified Unity s
 Transform, MeshRenderer, Camera, Light, clips on transforms), exported from Unity, with M3G a
 second importer. An editor is out of scope.
 
-Status: agreed but for one question, in Open.
+Status: agreed; Decided, at the end, lists the choices.
 
 ## What the caller writes
 
@@ -319,7 +319,7 @@ kind, opaque or blended, found from their materials at instance creation. Most m
 part. A car body with glass windows is one node and two parts, the body opaque and the glass
 blended, so a tree behind the car is drawn before the glass and seen through it.
 
-1. By layer, lowest first: a submesh's material's, a sprite's own (see Open).
+1. By layer, lowest first: a submesh's material's, a sprite's own (see Decided).
 2. Within a layer, opaque before blended. A part is blended when its materials blend
    (`transparency`, `SR_3D_BLEND_ADD`, an alpha pixmap), and every part of a node that fades.
 3. Blended ones back to front by the view-space z of their node's origin: one key a node, not a
@@ -554,14 +554,8 @@ theirs; a material's render queue, less its queue's base (Geometry+1 is 1), as i
 - The queue's groups each hold their camera, light and a z-buffer clear, so a second scene
   keeps preparing overlapped with the send.
 
-## Open
-
-**Where a layer lives.** Both sources put it on what a submesh is drawn with, not on the node:
-M3G's on the Appearance, Unity's as a material's render queue.
-
-- **On `sr_3d_material_t` and `sr_3d_sprite_t`** (recommended): an `int8_t layer`, -63 to 63,
-  0 by default, which sr_3d's own draw calls don't read: it is the order a scene draws them in,
-  as M3G's Appearance holds it for World. The pack's material record takes it in a reserved
-  byte, which older packs hold as 0; the sprite record grows by 4 bytes at its end.
-- **On the node**, one for all its submeshes: no change to sr_3d's structs, but an M3G mesh with
-  submeshes on two layers, or a Unity renderer with materials in two queues, loses one.
+- A layer is on `sr_3d_material_t` and `sr_3d_sprite_t`, where M3G (the Appearance) and Unity
+  (a material's render queue) hold it: an `int8_t layer`, -63 to 63, 0 by default, which
+  sr_3d's own draw calls don't read: it is the order a scene draws them in. The pack's material
+  record takes it in a reserved byte, which older packs hold as 0; the sprite record grows by 4
+  bytes at its end.
