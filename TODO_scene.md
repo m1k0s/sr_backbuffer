@@ -497,8 +497,9 @@ theirs; a Renderer's sorting order as its layer.
 
 - `apps/demo/tests_scene_graph.c`: a scene built in C: a hierarchy with non-uniform scale under
   rotation, a mesh used by two nodes, a hidden subtree, scopes, opaque and blended meshes and
-  sprites on two layers, a mesh left with both kinds of submeshes, a fade, picks by scope, an animation of two clips
-  blending, a skinned mesh following it. In `check.c` at 1, 3 and 8 bands, which must match.
+  sprites on two layers, a mesh left with both kinds of submeshes, a fade, picks by scope, an
+  animation of two clips blending, a skinned mesh following it. In `check.c` at 1, 3 and 8
+  bands, which must match.
 - `tests_3d_assets.c`: the same scene written to a pack and loaded draws the same pixels, in
   `pixel888` too.
 - A damaged scene record (a parent after its child, a channel past its node) doesn't load.
