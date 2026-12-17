@@ -696,6 +696,10 @@ to the pixels drawn is listed under Changed.
 
 ### Fixed
 
+- A desktop snapshot or recording of an app that draws only when something changes, such as
+  `hello_platform`, no longer waits forever for a frame that never comes: after 600 calls of
+  `app_frame` with nothing sent, a snapshot quits without its file and says so, and a recording
+  ends with the frames it has.
 - A mesh drawn with a specular `.material` in place of its submeshes' materials, which have no
   specular, is lit with a half vector of unit length. Its highlight was too large and too bright,
   washing out most of the surface facing the light.
