@@ -8,10 +8,23 @@
 extern "C" {
 #endif
 
-/*
- * What each platform (platforms/<platform>/src/main_<platform>.*) provides an app, which
- * the app calls. What an app provides the platform, which the platform calls from its entry
- * point, is in app.h.
+/**
+ *  @file platform.h
+ *  What each platform (its `main_<platform>` file in `platforms/<platform>/src/`) provides an
+ *  app, which the app calls. What an app provides the platform, which the platform calls from
+ *  its entry point, is in app.h.
+ *
+ *  - **Time and the log:** platform_millis(), platform_micros(), platform_micros64() and
+ *    platform_log(); platform_quit() ends the app.
+ *  - **The screen:** its scale, safe area and rotation (platform_screen()), turning the display
+ *    (platform_set_rotation()), keeping it on and its brightness.
+ *  - **Motion sensors:** platform_motion().
+ *  - **The clipboard:** platform_clipboard_set(), platform_clipboard_get().
+ *  - **Files:** reading a whole file in place, writing one, and the space left on the file
+ *    system, in the app's resources, data and cache folders.
+ *  - **Threads:** platform_run_parallel() runs jobs on the platform's threads; platform_stack()
+ *    reports how much of their stacks they use.
+ *  - **Memory and power:** platform_memory(), platform_power().
  */
 
 /**
@@ -183,7 +196,7 @@ const char* platform_clipboard_get(uint32_t* length);
  */
 typedef enum
 {
-    PLATFORM_FILES_RESOURCES,   ///< Read only: the files that ship with the app, from apps/<app>/resources/.
+    PLATFORM_FILES_RESOURCES,   ///< Read only: the files that ship with the app, from `apps/<app>/resources/`.
     PLATFORM_FILES_DATA,        ///< The app's own files, which it can't make again, such as settings and saves: kept between runs and backed up where the platform backs up, so keep them small.
     PLATFORM_FILES_CACHE        ///< Files the app can make or download again: never backed up, and the system may delete them while the app isn't running.
 } platform_files_t;
