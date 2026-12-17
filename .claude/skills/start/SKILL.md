@@ -1,6 +1,6 @@
 ---
 name: start
-description: Start a task in a worktree of its own (the maintainer's setup), before its first edit or build. Use when the user types /start, says "start on", "work on", "pick up" or "fix" a task or issue, or when an edit is refused outside a worktree. Argument - a task name or an issue number.
+description: Start a task in a worktree of its own (the maintainer's setup), before its first edit or build. Use when the user types /start, says "start on", "work on", "pick up" or "fix" a task or issue, or when an edit is refused outside a worktree. Argument - an issue number, or what the task is; the worktree is named from it, never by the number.
 ---
 
 # Start a task
@@ -9,8 +9,10 @@ The main checkout may hold another agent's uncommitted work: edit and build only
 of your own. Reading the main checkout is fine.
 
 1. **Name the task**: a few words in `snake_case` saying what it does (`doc_switches`,
-   `m3g_sprites`), from the issue's title when there is one. It names the branch, the worktree
-   and the merge commit's subject.
+   `m3g_sprites`). Given an issue number, read the issue first (`tools/issues.py show N`) and
+   name it from the title: never the number, which would reach the merge commit's subject
+   (`Merge 1234: ...`), where no issue number goes. The name is the branch's, the worktree's
+   (`../sr_backbuffer_TASK`) and the merge subject's.
 2. **Make the worktree**, from anywhere in the repository:
 
    ```bash
@@ -24,10 +26,9 @@ of your own. Reading the main checkout is fine.
    would make a second worktree under `.claude/worktrees/`). A session already inside a
    worktree from `EnterWorktree` (a background job's) still makes its own with `--start` and
    switches to it.
-4. **The issue**, if there is one: read it, then mark it started.
+4. **The issue**, if there is one: mark it started.
 
    ```bash
-   tools/issues.py show N
    tools/issues.py label N -a status/in_progress
    ```
 
