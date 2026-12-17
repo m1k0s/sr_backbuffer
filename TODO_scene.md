@@ -527,18 +527,20 @@ theirs; a material's render queue, less its queue's base (Geometry+1 is 1), as i
 4. `MeshExporter.cs` exports scenes.
 5. Ruin Dash's level built from scenes, if it reads better than the code it replaces.
 
-## Not now (issues to file)
+## Not now
 
-- **Lights**: several, omni and spot, ambient apart from materials, in sr_3d.
-- **Level of detail** (M3G 2.0's): a group's children by resolution, chosen per frame, with
-  hysteresis, maybe cross-faded by fade. Probably 2.0's most useful addition on the ESP32,
-  where triangles are the cost. A node field and a group kind, added at the record's end.
-- **Group bounds**: a sphere or box per group to cull a subtree at once; bounds cull drawing,
-  picking and LOD, never collision.
-- **Animation events**, as above.
-- **A sprite's size from its node's scale**: `sr_3d_sprite_instance_t` has no size, so a
-  sprite's size is its record's, and animated scale doesn't change it.
-- **Opaque front to back**, if it measures faster.
+- **Lights** (issue 360): several, omni and spot, ambient apart from materials, in sr_3d.
+- **Level of detail** (issue 361, M3G 2.0's): a group's children by resolution, chosen per
+  frame, with hysteresis, maybe cross-faded by fade. A node field and a group kind, added at the
+  record's end.
+- **Group bounds** (issue 362): a sphere or box per group to cull a subtree at once; bounds cull
+  drawing, picking and LOD, never collision.
+- **Animation events** (issue 363), as above.
+- **A sprite's size from its node's scale** (issue 364): `sr_3d_sprite_instance_t` has no size,
+  so a sprite's size is its record's, and animated scale doesn't change it.
+- **Opaque front to back** (issue 365), if it measures faster.
+- **A mesh of several parts prepared once** (issue 366), if transforming it once a part
+  measures.
 
 ## Decided
 
