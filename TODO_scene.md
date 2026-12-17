@@ -186,10 +186,10 @@ typedef struct
     uint16_t clips_count;
 } sr_3d_scene_animation_t;
 
-#define SR_3D_SCENE_CLEAR_NONE 0           // sr_3d_scene_t::clear: the caller clears.
-#define SR_3D_SCENE_CLEAR_COLOR 1          // To background_color.
-#define SR_3D_SCENE_CLEAR_IMAGE 2          // To background_image scaled to the viewport, its key
-                                           // or the colour where it has none.
+#define SR_3D_SCENE_CLEAR_NONE 0           // sr_3d_scene_t::clear: neither; the caller clears.
+#define SR_3D_SCENE_CLEAR_Z_BUFFER 1       // The z-buffer alone, to draw over what is drawn.
+#define SR_3D_SCENE_CLEAR_COLOR 2          // The z-buffer and background_color, with
+                                           // background_image scaled over it if there is one.
 
 typedef struct
 {
@@ -291,7 +291,8 @@ recording are unchanged:
    its projection at the viewport's aspect. Without either, nothing is drawn (asserted).
 3. **The light**: the first directional light node whose scope meets the camera's, or black,
    which leaves the materials' ambient (see Lights).
-4. **The clear**, as the scene's `clear` says: `sr_3d_clear()` to the colour or the image.
+4. **The clear**, as the scene's `clear` says: `sr_3d_clear()` to the colour and image, or of
+   the z-buffer alone (below), or none.
 5. **Order** (below), then `sr_3d_draw_mesh()` for each mesh node and one `sr_3d_draw_sprites()`
    for each run of sprite nodes next to each other in the order, with the scene's fog. Every
    draw has the same z-buffer, camera and light, so a display queues them as one group.
@@ -350,6 +351,32 @@ while the last frame is sent. So `sr_3d_clear_args_t::image` takes any size, dra
 scissor as `sr_draw_image()` scales, still deferred: a change to sr_3d whose pixels are the same
 for today's callers, who pass the backbuffer's size. M3G's crop and repeat become an image of
 the crop, as a sprite's crop does.
+
+### Clearing the z-buffer alone
+
+`SR_3D_SCENE_CLEAR_Z_BUFFER` draws a scene over what is drawn: a second scene over the first,
+such as a held weapon or a 3D HUD that the world mustn't hide, or a scene over a 2D background.
+It is Unity's Depth only clear, and M3G's Background with its colour clear off and its depth
+clear on.
+
+```c
+sr_3d_scene_draw(world, backbuffer, z_buffer);     // SR_3D_SCENE_CLEAR_COLOR
+sr_3d_scene_draw(weapon, backbuffer, z_buffer);    // SR_3D_SCENE_CLEAR_Z_BUFFER: over the world
+sr_display_wait(display);                          // prepares both while the last frame is sent
+```
+
+Today the second scene would cost the overlap with the last frame's send: `sr_3d_z_buffer_clear()`
+and `sr_3d_clear()` draw the meshes already queued with the z-buffer first, and so does a draw
+with another camera or light, as the queue holds one of each. Either would draw the first scene
+before `sr_display_wait()`. So in sr_3d:
+
+- A deferred clear of the z-buffer alone,
+  `sr_3d_clear(backbuffer, z_buffer, 0, .z_buffer_only = true)`, its colour ignored.
+- The queue's groups each hold their camera and light, and may start with a clear, not only
+  the first. Preparing doesn't read the z-buffer, so every group still prepares at
+  `sr_display_wait()`; drawing clears each band's rows between them.
+
+Any caller drawing several 3D passes into a frame, with or without scenes, gains the same.
 
 ## Animation
 
@@ -479,7 +506,8 @@ theirs; a Renderer's sorting order as its layer.
 ## Steps
 
 1. `sr_3d_scene.h` with scenes as C structs, the instance, advance, draw and pick; `.submeshes` in
-   sr_3d; `sr_3d_clear`'s scaled image; the demo test and `check.c`.
+   sr_3d; `sr_3d_clear`'s scaled image; the queue's groups each with their camera, light and
+   a deferred z-buffer clear; the demo test and `check.c`.
 2. The pack type, its checks and the writer; `make_pack.py`.
 3. `m3g_to_header.py` writes scenes; issue 328's sprites with it; the fade baking undone.
 4. `MeshExporter.cs` exports scenes.
@@ -515,3 +543,6 @@ Each with the recommendation first.
 5. **Several scene animations** (recommended), one a Unity Animator. Or one animation a scene,
    which M3G needs and Unity scenes would merge into.
 6. **Picking in the first step** (recommended): it is small and games need it with touch.
+7. **Several passes in one queue.** Groups with their own camera, light and z-buffer clear
+   (recommended), so `SR_3D_SCENE_CLEAR_Z_BUFFER` keeps preparing overlapped with the send. Or
+   the mode alone, its scene drawing the one before it at once, as two passes do today.
