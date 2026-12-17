@@ -1,0 +1,502 @@
+# Scene graph
+
+The design for issue 327: nodes that place meshes, sprites, cameras and lights, clips of their
+transforms, and asset packs that hold them. It is shaped by a simplified Unity scene (GameObject,
+Transform, MeshRenderer, Camera, Light, clips on transforms), exported from Unity, with M3G a
+second importer. An editor is out of scope.
+
+Status: proposed, waiting for agreement. The decisions to make are in Open, each with a
+recommendation.
+
+## What the caller writes
+
+### Before
+
+A game places every mesh itself, with its own transforms and animators, and passes the camera,
+light and fog to each draw (as Ruin Dash does):
+
+```c
+// Once:
+sr_assets_t* forest = sr_assets_load(file.data, file.size, allocator);
+const sr_3d_mesh_t* fence = (const sr_3d_mesh_t*)sr_assets_get(forest, SR_ASSETS_TYPE_MESH, FOREST_MESH_FENCE);
+const sr_3d_mesh_t* mill = (const sr_3d_mesh_t*)sr_assets_get(forest, SR_ASSETS_TYPE_MESH, FOREST_MESH_MILL);
+sr_3d_animator_init(&mill_animator, mill->clips, mill->clips_count, 0);   // the sails, a one-bone skin
+camera.transform = ...; sr_3d_perspective_init(&camera.projection, ...);
+light.transform = ...; light.color = ...;
+
+// Each frame:
+sr_3d_animator_advance(&mill_animator, seconds);
+sr_3d_animator_pose(&mill_animator, &pose);
+sr_3d_clear(backbuffer, z_buffer, SKY_COLOR);
+for (uint32_t i = 0; i < FENCE_COUNT; ++i)
+{
+    sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, fence, NULL, &fence_models[i], .fog = &fog);
+}
+sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, mill, &pose, &mill_model, .fog = &fog);
+sr_3d_draw_sprites(backbuffer, z_buffer, &camera, trees, tree_count, .fog = &fog);
+```
+
+Where things are lives in code, an M3G file's layout and its cameras and lights are dropped, and
+animated meshes travel as skins (see Why).
+
+### After
+
+```c
+// Once:
+sr_assets_t* forest = sr_assets_load(file.data, file.size, allocator);
+const sr_scene_t* scene = (const sr_scene_t*)sr_assets_get(forest, SR_ASSETS_TYPE_SCENE, FOREST_SCENE_FOREST);
+sr_scene_instance_t* world = sr_scene_instance_create(scene, allocator);
+const uint32_t player = sr_scene_find(scene, sr_assets_hash("player"));
+sr_scene_play(world, 0, FOREST_SCENE_FOREST_CLIP_WIND, 0, SR_3D_PLAY_FROM_START);
+
+// Each frame:
+sr_scene_advance(world, seconds);               // clips into the nodes' placements
+world->placements[player].position[0] += step;  // the game moves what it owns
+sr_scene_draw(world, backbuffer, z_buffer);     // clears to the scene's background, then
+                                                // draws every visible node in order
+sr_display_wait(display);
+draw_hud(backbuffer);
+sr_display_present(display);
+
+// Unloading:
+sr_scene_instance_destroy(world);
+sr_assets_unload(forest);
+```
+
+Optional arguments, by name as the draw calls take them:
+
+```c
+sr_scene_draw(world, backbuffer, z_buffer, .camera = &orbit_camera);  // the game's own camera
+sr_scene_draw(world, backbuffer, z_buffer, .run = &sr_run_serial);
+```
+
+Drawing more with what the scene drew with, after it:
+
+```c
+sr_3d_draw_mesh(backbuffer, z_buffer, &world->camera, &world->light, hero, &pose, &model, .fog = scene->fog);
+```
+
+Attaching something to a node, as `sr_3d_skin_bone_transform()` does to a bone:
+
+```c
+sr_3d_transform_t hand;
+sr_scene_node_transform(world, sr_scene_find(scene, sr_assets_hash("hand_r")), &hand);
+```
+
+Picking, through the camera and nodes of the last draw:
+
+```c
+sr_3d_hit_t hit;
+const uint32_t node = sr_scene_pick(world, SR_INT32_TO_FIXED(touch->x), SR_INT32_TO_FIXED(touch->y), &hit);
+if (node == door) { open_door(); }
+```
+
+A scene can also be a `const` struct in a header, as meshes are, with no pack.
+
+## Where it lives
+
+A new single header, `lib/sr_scene/sr_scene.h`, which includes `sr_3d.h` alone.
+`sr_assets.h` includes it to load scenes. `sr_3d.h` stays a renderer of meshes and sprites,
+unaware of nodes. `SR_SCENE_IMPLEMENTATION` is defined in one file of `apps/shared/`, as the
+others are.
+
+## The scene: what is stored
+
+Read-only, so it can be in PROGMEM or a pack. Sizes in the comments are the pack's records.
+
+```c
+#define SR_SCENE_NONE 0xffff            // A node index that is no node.
+
+#define SR_SCENE_NODE_GROUP 0           // sr_scene_node_t::kind: places its children alone.
+#define SR_SCENE_NODE_MESH 1            // object: const sr_3d_mesh_t*.
+#define SR_SCENE_NODE_SPRITE 2          // object: const sr_3d_sprite_t*.
+#define SR_SCENE_NODE_CAMERA 3          // object: const sr_scene_camera_t*.
+#define SR_SCENE_NODE_LIGHT 4           // object: const sr_scene_light_t*.
+
+#define SR_SCENE_HIDDEN 1               // sr_scene_node_t::flags: it and its subtree aren't drawn.
+#define SR_SCENE_UNPICKABLE 2           // Neither it nor its subtree is picked.
+
+typedef struct
+{
+    sr_3d_placement_t placement;        // In its parent's space, or the scene's for a root.
+    const void* object;                 // What it holds, by kind; NULL for a group.
+    uint32_t id;                        // sr_assets_hash() of its name, or 0 for none.
+    uint32_t scope;                     // Which cameras draw it and lights light it: their scope
+                                        // shares a bit with it. Every bit by default.
+    uint16_t parent;                    // A node before it, or SR_SCENE_NONE for a root.
+    uint16_t frame;                     // A sprite's frame of its sheet.
+    uint16_t animation;                 // A skinned mesh's: the scene animation whose clip and
+                                        // time pose its skin, or SR_SCENE_NONE (see Animation).
+    uint8_t kind;                       // SR_SCENE_NODE_*.
+    uint8_t flags;                      // SR_SCENE_HIDDEN, SR_SCENE_UNPICKABLE.
+    int8_t layer;                       // -63 to 63: lower layers draw first (see Order).
+    uint8_t alpha;                      // Its alpha factor, 255 for opaque (see Fades).
+} sr_scene_node_t;
+
+typedef struct
+{
+    sr_fixed_t fovy;                    // Perspective: its vertical field of view in degrees.
+                                        // Orthographic: the height it sees in world units. The
+                                        // aspect is the viewport's, at each draw.
+    sr_fixed_t near;
+    sr_fixed_t far;
+    uint8_t type;                       // SR_3D_PROJECTION_PERSPECTIVE or _ORTHOGRAPHIC.
+    uint32_t scope;
+} sr_scene_camera_t;
+
+#define SR_SCENE_LIGHT_AMBIENT 0
+#define SR_SCENE_LIGHT_DIRECTIONAL 1
+#define SR_SCENE_LIGHT_OMNI 2
+#define SR_SCENE_LIGHT_SPOT 3
+
+typedef struct
+{
+    sr_3d_color_t color;                // Its intensity multiplied in.
+    sr_fixed_t attenuation[3];          // Omni and spot: constant, linear and quadratic (M3G's).
+    sr_fixed_t spot_angle;              // Spot: half its cone's angle in degrees.
+    sr_fixed_t spot_exponent;           // Spot: how it falls off towards the cone's edge.
+    uint32_t scope;
+    uint8_t type;                       // SR_SCENE_LIGHT_*.
+} sr_scene_light_t;
+
+#define SR_SCENE_TRANSLATION 0          // sr_scene_channel_t::property: 3 sr_fixed_t.
+#define SR_SCENE_ROTATION 1             // 4 values, sr_3d_quaternion_t's 2.30.
+#define SR_SCENE_SCALE 2                // 3 sr_fixed_t.
+#define SR_SCENE_VISIBLE 3              // 1: 0 hides, held, not blended.
+#define SR_SCENE_ALPHA 4                // 1: 0 to 255, blended.
+#define SR_SCENE_FRAME 5                // 1: a sprite's frame, held, not blended.
+
+typedef struct
+{
+    uint16_t node;
+    uint8_t property;                   // SR_SCENE_TRANSLATION ... SR_SCENE_FRAME.
+    uint8_t reserved;
+} sr_scene_channel_t;
+
+// Clips of many channels sharing their key frames' times: a key frame holds every channel's
+// values one after another, values_count int32_t, as a skin's key frame holds every bone.
+typedef struct
+{
+    const sr_scene_channel_t* channels;
+    const int32_t* frames;              // frames_count * values_count values.
+    const sr_3d_animation_clip_t* clips;// Runs of the frames, as a mesh's clips are of its skin's.
+    uint16_t channels_count;
+    uint16_t values_count;
+    uint16_t frames_count;
+    uint16_t clips_count;
+} sr_scene_animation_t;
+
+#define SR_SCENE_CLEAR_NONE 0           // sr_scene_t::clear: the caller clears.
+#define SR_SCENE_CLEAR_COLOR 1          // To background_color.
+#define SR_SCENE_CLEAR_IMAGE 2          // To background_image scaled to the viewport, its key
+                                        // or the colour where it has none.
+
+typedef struct
+{
+    const sr_scene_node_t* nodes;       // Parents before their children.
+    const sr_scene_animation_t* animations;
+    const sr_backbuffer_t* background_image;
+    const sr_3d_fog_t* fog;             // Every mesh and sprite's, or NULL for none.
+    uint16_t nodes_count;
+    uint16_t animations_count;
+    uint16_t camera;                    // The camera node drawn through, or SR_SCENE_NONE.
+    uint8_t clear;                      // SR_SCENE_CLEAR_*.
+    uint8_t background_color[3];
+} sr_scene_t;
+```
+
+- **One object a node.** A Unity GameObject with a MeshRenderer and a Light becomes two nodes,
+  the light a child at the identity. M3G's Mesh, Sprite3D, Camera, Light and Group are already
+  one each.
+- **Parents before children**, checked at load: world transforms are one pass in index order,
+  with no recursion and no stack.
+- **The background and fog are the scene's**, as M3G's World holds one Background and Unity's
+  RenderSettings one fog. M3G's fog is per appearance: the importer takes the one most meshes
+  use and warns about the rest.
+- **Ids.** `sr_scene_find(scene, id)` walks the nodes for an id, once, as the caller looks up
+  assets once. The pack's ids header gives the names as constants.
+
+## The instance: what changes
+
+```c
+typedef struct
+{
+    const sr_scene_t* scene;
+    sr_3d_placement_t* placements;      // Each node's, the caller's to change. Advance writes
+                                        // the channels its clips animate.
+    uint8_t* visible;                   // Each node's: 0 hides it and its subtree.
+    uint8_t* alpha;                     // Each node's alpha factor.
+    uint16_t* frames;                   // Each sprite node's frame.
+    sr_3d_pose_t* poses;                // Each node's skin pose: a skinned mesh's.
+    sr_3d_animator_t* animators;        // One a scene animation, the caller's to change as any
+                                        // animator (speed, paused).
+    sr_3d_transform_t* world;           // Each node's world transform, as the last draw made it.
+    sr_3d_camera_t camera;              // What the last draw drew through and lit with.
+    sr_3d_light_t light;
+    // The library's: the draw list, the sprites' instances.
+} sr_scene_instance_t;
+
+sr_scene_instance_t* sr_scene_instance_create(const sr_scene_t* scene, sr_allocator_t allocator);
+void sr_scene_instance_destroy(sr_scene_instance_t* instance);
+void sr_scene_instance_reset(sr_scene_instance_t* instance);    // Back to the scene as stored.
+uint32_t sr_scene_find(const sr_scene_t* scene, uint32_t id);
+void sr_scene_play(sr_scene_instance_t* instance, uint32_t animation, uint32_t clip,
+                   sr_fixed_t blend_seconds, uint32_t flags);   // sr_3d_animator_play() on it.
+uint32_t sr_scene_advance(sr_scene_instance_t* instance, sr_fixed_t seconds);
+void sr_scene_node_transform(const sr_scene_instance_t* instance, uint32_t node, sr_3d_transform_t* transform);
+void sr_scene_draw_with_args(sr_scene_instance_t* instance, sr_backbuffer_t* backbuffer,
+                             sr_3d_z_buffer_t* z_buffer, sr_scene_draw_args_t args);
+#define sr_scene_draw(instance, backbuffer, ...) ...   // .z_buffer, then .camera, .run
+uint32_t sr_scene_pick(const sr_scene_instance_t* instance, sr_fixed_t x, sr_fixed_t y, sr_3d_hit_t* hit);
+```
+
+- **Several instances of one scene** each have their own state: a prop placed twice, two
+  players. The scene is shared. A root's placement places the whole instance.
+- **`sr_scene_advance()`** advances every animator, then writes the channels of its pose into
+  the placements, visibility, alpha and frames, and sets the poses of skinned meshes that follow
+  an animation. It returns the animators' events ORed together, as `sr_3d_animator_advance()`
+  does for one; each animator's own are in its `events`. A channel no clip animates is the
+  caller's alone. The caller writes after advancing and before drawing.
+- **`sr_scene_draw()`** makes the world transforms, then draws (see Drawing). They and the
+  camera and light stay readable until the next draw.
+- **`sr_scene_node_transform()`** walks a node's parents from the current placements, for a
+  node wanted before the draw, as a camera that follows a player is.
+- **`sr_scene_pick()`** meets the ray through a point of the last draw's camera with every
+  visible, pickable mesh and sprite node (`sr_3d_pick_mesh()`, `sr_3d_pick_sprite()`) and
+  returns the nearest, or `SR_SCENE_NONE`.
+
+## Drawing
+
+`sr_scene_draw()` is a run of the calls a caller makes now, so deferral, banding, threads and
+recording are unchanged:
+
+1. **World transforms**, in index order: `world[i] = world[parent] * placement[i]`. A node is
+   drawn when it and its ancestors are visible, its scope meets the camera's, and its alpha
+   product isn't 0.
+2. **The camera**: `.camera`, or the scene's camera node's world transform less its scale, and
+   its projection at the viewport's aspect. Without either, nothing is drawn (asserted).
+3. **The light**: the first directional light node whose scope meets the camera's, or black,
+   which leaves the materials' ambient (see Lights).
+4. **The clear**, as the scene's `clear` says: `sr_3d_clear()` to the colour or the image.
+5. **Order** (below), then `sr_3d_draw_mesh()` for each mesh node and one `sr_3d_draw_sprites()`
+   for each run of sprite nodes next to each other in the order, with the scene's fog. Every
+   draw has the same z-buffer, camera and light, so a display queues them as one group.
+
+What it allocates: nothing per frame. `sr_scene_instance_create()` takes one block for the
+arrays above, the draw list (a node index and a sort key a mesh or sprite node) and the sprites'
+instances: about 110 bytes a node, 9 KB for 80 nodes. sr_3d copies each draw's camera, light,
+model, pose and sprites as it defers them, so the instance reuses its arrays the next frame.
+The meshes, materials, textures, the fog and the background image must stay until the frame is
+presented, as they are in a pack.
+
+### Order
+
+M3G 2.0's, which the corpus needs (issue 326's notes):
+
+1. By layer, lowest first.
+2. Within a layer, opaque before blended. A mesh is blended for a submesh whose material blends
+   (`transparency`, `SR_3D_BLEND_ADD`, an alpha pixmap), and wholly when its node fades. A mesh
+   with both is drawn twice, its opaque submeshes with the opaque and its blended ones with the
+   blended, through a new `sr_3d_draw_mesh_args_t::submeshes` (`SR_3D_SUBMESHES_OPAQUE`,
+   `SR_3D_SUBMESHES_BLENDED`, 0 for all): a test a submesh, nothing per triangle. Which meshes
+   have both is found once, at instance creation.
+3. Blended ones back to front by the view-space z of their node's origin: one key a node, not a
+   triangle. Sprites alike: a keyed sprite is opaque, an alpha or additive one blended.
+4. Ties in node order: the sort is stable, so the regression hashes are the same everywhere.
+   An insertion sort, which a frame much like the last makes nearly linear, needs no memory.
+
+Opaque nodes keep node order. Front to back might save pixels on the ESP32; that is measured
+there, not assumed (a follow-up).
+
+Several instances drawn one after another are each ordered alone: one's blended nodes don't
+sort against another's.
+
+### Fades
+
+A node's alpha factor, its ancestors' multiplied in, is its draw's fade:
+`sr_3d_draw_mesh_args_t::fade` = 1 - alpha, `sr_3d_sprite_instance_t::fade` = 255 - alpha.
+`m3g_to_header.py` then stops baking constant alpha factors into materials' transparency and
+sprites' images, and animated ones are kept rather than dropped.
+
+### Lights
+
+sr_3d lights with one directional light, and a material's ambient colour stands for ambient
+light; the importers bake the scene's ambient lights into it. The scene stores every M3G and
+Unity light (ambient, directional, omni, spot) so packs need not change when sr_3d lights more,
+but draws only as above. Lighting with several lights, omni and spot ones, and an ambient light
+apart from the material are a renderer issue of their own (to file), whose cost is in the
+triangle loop (`lib/sr_3d/AGENTS.md`).
+
+### The background image
+
+`sr_3d_clear()`'s image must be the backbuffer's size, which a pack's image isn't, and staging
+one the display's size costs 434 KB at 466x466. Drawing it with `sr_draw_image()` after the
+clear would draw the deferred clear at once, before `sr_display_wait()`, and lose preparing
+while the last frame is sent. So `sr_3d_clear_args_t::image` takes any size, drawn scaled to the
+scissor as `sr_draw_image()` scales, still deferred: a change to sr_3d whose pixels are the same
+for today's callers, who pass the backbuffer's size. M3G's crop and repeat become an image of
+the crop, as a sprite's crop does.
+
+## Animation
+
+- **A scene animation is one animator's**: its channels, key frames and clips. Unity has an
+  Animator a GameObject, which becomes an animation of the channels under it, so a door and a
+  fan play apart. M3G plays the whole file on world time, which becomes one animation.
+- **Clips are `sr_3d_animation_clip_t`** over the animation's key frames, and the animator is
+  `sr_3d_animator_t`, unchanged: play, blend into another clip, speed, pause, events.
+- **Values**: translations and scales are `sr_fixed_t`, rotations 2.30 as `sr_3d_quaternion_t`,
+  blended by `sr_3d_linear_interpolate()` and `sr_3d_quaternion_interpolate()`. Visibility and
+  frames step. A channel is one property of one node, so a node only turning stores 4 values a
+  key frame. 16-bit values, as skins have, would halve it at a loss of range: not until a scene
+  needs it.
+- **A skinned mesh's skin** follows the animation its node names: its pose is the same clip
+  index of its mesh's clips at the animator's time, so M3G's SkinnedMesh plays in step with the
+  scene as now. With `SR_SCENE_NONE` the caller sets the node's pose, as a game drives a
+  character today.
+- **Events** (M3G 2.0's `findAnimationEvents`): an id on a key, found by the span the last
+  advance covered. Not now: the pack's clip record grows at its end when they come.
+
+## Pack records
+
+A new type, `SR_ASSETS_TYPE_SCENE = 7`, so packs of today still load and the format's version
+stays. Its record points to arrays in the pack, as a mesh's points to its submeshes:
+
+```c
+typedef struct
+{
+    uint32_t nodes_offset;          // nodes_count sr_assets_file_node_t.
+    uint32_t cameras_offset;        // sr_assets_file_camera_t, which nodes index.
+    uint32_t lights_offset;         // sr_assets_file_light_t.
+    uint32_t animations_offset;     // sr_assets_file_animation_t.
+    uint32_t background_texture;    // A texture's index, or SR_ASSETS_NONE.
+    int32_t fog_near;               // The fog, with fog_color, when fog_far isn't 0.
+    int32_t fog_far;
+    uint16_t nodes_count;
+    uint16_t cameras_count;
+    uint16_t lights_count;
+    uint16_t animations_count;
+    uint16_t camera;                // A node's index, or 0xffff.
+    uint8_t clear;
+    uint8_t background_color[3];
+    uint8_t fog_color[3];
+    uint8_t reserved[3];
+} sr_assets_file_scene_t;           // 48 bytes
+
+typedef struct
+{
+    int32_t position[3];
+    int32_t rotation[4];            // 2.30.
+    int32_t scale[3];
+    uint32_t object;                // By kind: a mesh's, sprite's, camera's or light's index.
+    uint32_t id;
+    uint32_t scope;
+    uint16_t parent;
+    uint16_t frame;
+    uint16_t animation;
+    uint8_t kind;
+    uint8_t flags;
+    int8_t layer;
+    uint8_t alpha;
+    uint8_t reserved[2];
+} sr_assets_file_node_t;            // 64 bytes
+
+// An animation: its channels and key frames in the pack, its clips a run of the clips' section
+// named "<scene>/<clip>", as a mesh's are "<mesh>/<clip>".
+typedef struct
+{
+    uint32_t channels_offset;
+    uint32_t frames_offset;
+    uint32_t first_clip;
+    uint16_t channels_count;
+    uint16_t values_count;
+    uint16_t frames_count;
+    uint16_t clips_count;
+} sr_assets_file_animation_t;       // 20 bytes
+```
+
+Cameras and lights are records of their own types inside the scene record's arrays, as
+`sr_scene_camera_t` and `sr_scene_light_t`. Load checks, as for every pack: a parent before its
+child, an object in its section and of its kind, a sprite's frame in its sheet, a channel's node
+and property, its values summing to `values_count`, the frames' extent, the clips within the
+frames, a skinned node's animation and its mesh's clips, a camera's projection. The writer takes
+an `sr_scene_t` entry and writes what its nodes point to once, as for meshes.
+
+## Importers
+
+**`m3g_to_header.py`** writes a scene a file, beside the meshes and sprites it writes now:
+
+- A Mesh in its node's space, not flattened into the root's: a mesh used by several nodes is
+  written once. A rigid animated mesh's node animation becomes channels, not a one-bone skin,
+  which keeps its positions' precision (61 files lost 3 or more bits) and non-uniform scale
+  (18 files).
+- Sprites placed by their nodes, their crop animation as frames where crops step on a grid
+  (issue 328).
+- Cameras (192 files), the active one the scene's; backgrounds (190, 41 with an image); fog
+  (14); lights, all kept, directional drawn.
+- Layers from appearances. A mesh whose submeshes are on several layers is split into a node a
+  layer.
+- Alpha factors on nodes, not baked (see Fades).
+- `--flatten` keeps today's output, for a caller without scenes.
+
+**`MeshExporter.cs`**: Assets > Export Scene... writes the selected root GameObjects as a scene
+into the pack, with every mesh, sprite and material they use: Transforms mirrored to
+right-handed as meshes are (`ToRightHanded`), a camera's and a light's +z forward becoming
+-z; Camera (field of view, orthographic size, near, far, background colour, culling mask);
+Light (directional, point as omni, spot; area dropped with a warning); RenderSettings' linear
+fog and ambient light; each Animator's clips sampled on its Transforms, as skins' are; a
+GameObject's layer as its scope bit (`1 << layer`), a camera's and a light's culling mask as
+theirs; a Renderer's sorting order as its layer.
+
+**`make_pack.py`** packs scene headers, and `--view` draws a pack's scene through its camera.
+
+## Tests
+
+- `apps/demo/tests_scene_graph.c`: a scene built in C: a hierarchy with non-uniform scale under
+  rotation, a mesh used by two nodes, a hidden subtree, scopes, opaque and blended meshes and
+  sprites on two layers, a mesh with both kinds of submeshes, a fade, an animation of two clips
+  blending, a skinned mesh following it. In `check.c` at 1, 3 and 8 bands, which must match.
+- `tests_3d_assets.c`: the same scene written to a pack and loaded draws the same pixels, in
+  `pixel888` too.
+- A damaged scene record (a parent after its child, a channel past its node) doesn't load.
+- The perf suite times a scene of the corpus's size on the ESP32 against the same meshes drawn
+  by hand: the scene's own cost (transforms, sort) is the difference, expected under 2% of the
+  frame.
+
+## Steps
+
+1. `sr_scene.h` with scenes as C structs, the instance, advance, draw and pick; `.submeshes` in
+   sr_3d; `sr_3d_clear`'s scaled image; the demo test and `check.c`.
+2. The pack type, its checks and the writer; `make_pack.py`.
+3. `m3g_to_header.py` writes scenes; issue 328's sprites with it; the fade baking undone.
+4. `MeshExporter.cs` exports scenes.
+5. Ruin Dash's level built from scenes, if it reads better than the code it replaces.
+
+## Not now (issues to file)
+
+- **Lights**: several, omni and spot, ambient apart from materials, in sr_3d.
+- **Level of detail** (M3G 2.0's): a group's children by resolution, chosen per frame, with
+  hysteresis, maybe cross-faded by fade. Probably 2.0's most useful addition on the ESP32,
+  where triangles are the cost. A node field and a group kind, added at the record's end.
+- **Group bounds**: a sphere or box per group to cull a subtree at once; bounds cull drawing,
+  picking and LOD, never collision.
+- **Animation events**, as above.
+- **A sprite's size from its node's scale**: `sr_3d_sprite_instance_t` has no size, so a
+  sprite's size is its record's, and animated scale doesn't change it.
+- **Opaque front to back**, if it measures faster.
+
+## Open
+
+Each with the recommendation first.
+
+1. **Where it lives.** A new `sr_scene.h` (recommended): sr_3d stays a renderer, and apps
+   without scenes build none of it. Or in `sr_3d.h`, one header fewer.
+2. **Scope masks.** In now (recommended): 4 bytes a node and one AND each, and Unity's layers
+   and culling masks map onto them directly. Or left out until content needs them.
+3. **Mesh splitting by blending.** `.submeshes` on `sr_3d_draw_mesh` (recommended), so a mesh
+   with glass is ordered right. Or draw a mixed mesh whole with the opaque, as M3G 1.x content
+   mostly gets away with (85% of blended appearances write depth).
+4. **The background image.** `sr_3d_clear` takes any size (recommended). Or the instance
+   stages a pixmap the display's size, which the ESP32 can't spare.
+5. **Several scene animations** (recommended), one a Unity Animator. Or one animation a scene,
+   which M3G needs and Unity scenes would merge into.
+6. **Picking in the first step** (recommended): it is small and games need it with touch.
