@@ -56,6 +56,7 @@ same shared code behind a thin platform layer:
 - `tools/board.py`: builds, flashes and reads a board.
 - `tools/loc.py`: lines of code, and Claude's share.
 - `tools/retro.py`: digests of agent sessions, which hooks in `.claude/` log, for `/retro`.
+- `.claude/skills/`: procedures loaded when used: `/start`, `/sync`, `/land`, `/perf`, `/retro`.
 - `tools/precommit.sh`: the check before a commit; `tools/verify.sh` (`.bat`): CI's, locally.
 - `tools/ci/`, `tools/ci.py`, `tools/land.py`, `tools/issues.py`: the maintainer's (see the end).
 - `tools/icons/make_icons.py`: Linux and Windows icons from the Mac's; rerun when it changes.
@@ -107,7 +108,7 @@ platforms\windows\build.bat [debug|release] [app] [flags]  # on Windows (CC=cl f
   library, which the runners have.
 - A background command runs unpiped (no `| tail`): its output file shows progress while it
   runs, and a prompt such as Touch ID's; read its end once it finishes.
-- Performance is measured on the ESP32, not the hosts (`platforms/esp32/AGENTS.md`).
+- Performance is measured on the ESP32, not the hosts: `/perf` (`.claude/skills/perf/`).
 - Builds take whole folders: a new file in an existing folder needs no edit. A new folder goes
   into `platforms/desktop/build_flags.txt`, `platformio.ini` and `compile_flags.txt`. A new app
   is a folder in `apps/` (`sources.txt` names what it builds from elsewhere; `resources/` holds
@@ -250,15 +251,10 @@ callers can see (the API, its behaviour or the pixels) adds a line under Unrelea
 The local CI (`tools/ci/`, notes in `tools/ci/AGENTS.md`) is Gitea on debian, with runners on
 debian, a Windows VM, the Mac and ESP32 boards. Debian and the VM are shared (see their notes).
 
-- **Work in a worktree of your own, always.** The main checkout may hold another agent's
-  uncommitted work: before the first edit or build, `tools/land.py --start <task>` (it makes
-  `../sr_backbuffer_<task>`, its commits unsigned), then `EnterWorktree` with that path. Reading
-  the main checkout is fine. "Bring master in" means `tools/land.py --sync`. A session drops
-  work it doesn't land (`--drop`) or says it kept it.
-- **Land** finished work: commit it, run `tools/ci.py` unless it changes only `*.md`, `docs/` or
-  `.claude/`, and report its output, then show the user `tools/land.py <task>` with a merge
-  message. On their OK, `ExitWorktree`, then `tools/land.py <task> -F FILE` in the main checkout
-  (signed: Touch ID). `--no-ci` only when the user says so.
+- **Work in a worktree of your own, always**, made by `/start` before the first edit or build:
+  the main checkout may hold another agent's uncommitted work. Reading it is fine.
+- **`/land`** lands finished work after the user's OK, or drops it (`--drop`); `/sync` brings
+  master in. A session lands or drops its work, or says it kept it.
 - **The isolation guard refuses** what it can't confine to the worktree: variables and `$(...)`
   (write paths out, `$CLAUDE_JOB_DIR` too), heredocs (`python3 -` too), multi-line `sed`,
   the word `hash` (grep `ha[s]h`), git in compound commands, `git -C` or `cd` out of it, `.git/`
@@ -275,5 +271,5 @@ debian, a Windows VM, the Mac and ESP32 boards. Debian and the VM are shared (se
   as a label: `status/backlog`, `ready`, `in_progress` or `blocked` (`block N --on M` when it
   waits on an issue, otherwise say on what in a comment). An issue that is one part of a larger
   one is its sub-issue (`parent`); `#N` in prose is for anything looser.
-  Mark it `in_progress` when you start. Close it with a comment naming the commit; one decided
-  against gets `wontdo` and the reason.
+  `/start` marks it `in_progress`; `/land` closes it with a comment naming the commit. One
+  decided against gets `wontdo` and the reason.

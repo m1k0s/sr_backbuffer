@@ -1,0 +1,64 @@
+---
+name: perf
+description: Measure performance on the ESP32 boards - time the perf suite, compare a change with a revision, find what made something slower, split a function's cost, or read an app's frame rate. Use when the user types /perf, asks whether a change is faster or slower, asks to time, profile or benchmark something, or for an app's fps on a board. Performance is measured on the ESP32, never the desktops.
+---
+
+# Measure performance
+
+The desktops' timings say nothing about the ESP32: measure on a board. How to run anything else
+on one, and the boards themselves, are in `platforms/esp32/AGENTS.md`.
+
+## Which boards
+
+`tools/board.py ENV ...` runs on this machine's boards (the Mac's), without CI.
+`tools/ci.py --perf ENV ...` and `--board ENV ...` run it, with the same arguments, on
+debian's through the local CI (`tools/ci/6_hardware.md`). Neither reaches the other's boards.
+A run waits while another has the board (`--no-wait`: exit 2), so flash only through
+`board.py`.
+
+## Before a run
+
+Give the user an estimate first: each entry the change should move, now against expected (from
+a cycle count or the generated code, `tools/check/codegen.py --disasm FUNCTION`), and how long
+the run takes. After it, compare what was measured with the estimate.
+
+## The perf suite
+
+`tools/board.py ENV --perf` flashes a perf build, prints one run's timings, stack use
+(`perf: stack`) and heap (`perf: memory`), and flashes the normal build back.
+`--flags "-DINCLUDE_MAIN -DINCLUDE_CANVAS -DINCLUDE_OVERVIEW"` gives a heavier Nuklear UI;
+`apps/demo/AGENTS.md` says how to run some entries alone (`-DPERF_ONLY=`).
+
+- **Against a baseline**: `--against REV` times REV too, in the same run, and prints each
+  entry's change: the baseline, not a second run and a script. `--against-lib REV` keeps
+  today's perf suite on REV's `lib/`.
+- **Placement**: one build's timings repeat to a fraction of a percent, but code run from flash
+  (3D prepare, Nuklear's build) moves by up to 50% (`crates 64 prepare`) when any change moves
+  where it lands. Before bisecting a slowdown, time with `--against REV --pads 0,688,1376`
+  (`-DPLACEMENT_PAD`): a change within an entry's spread is placement. A function changing size
+  moves code against other code, which pads don't (`crates 64 prepare` +18%): pad it back with
+  never-run `.fill`.
+- **Probes**: to split one function's cost, put `SR_PROBE_BEGIN(x)`/`SR_PROBE_END(x)` around
+  its parts and run `--perf --flags -DSR_PROBES=1`: each entry is followed by its probes' calls
+  and mean cycles. Read timings from a run without probes. Probes are per investigation: remove
+  them with it, or keep one only with a comment naming the question it answers.
+
+## An app's frame rate
+
+`-DREPORT_FPS=1` prints `fps: N.N` every 2 seconds. Ruin Dash, playing the same run each time:
+
+```bash
+tools/board.py ENV --app ruin_dash --seconds 45 --grep '^fps:' \
+  --flags "-DREPORT_FPS=1 -DRUIN_DASH_AUTOPLAY=1 -DRUIN_DASH_SEED=1 -DIDLE_SECONDS=0"
+```
+
+- `AUTOPLAY=1` plays and clears every obstacle; `SEED=1` lays the same track (`game.h`).
+- The first line counts boot and the title, and the game speeds up: compare same-length reads
+  line by line, two builds on one board (the old with `--rev`), each at `-DPLACEMENT_PAD=0`,
+  `688` and `1376` (`--pads` is `--perf`'s only).
+
+## Report
+
+A table of each entry that moved: before, after, change, and the estimate. Say which board and
+build, and whether a change is within placement's spread. A slowdown is never optional: file
+it if it isn't fixed (`performance` label).
