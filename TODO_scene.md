@@ -75,11 +75,37 @@ Drawing more with what the scene drew with, after it:
 sr_3d_draw_mesh(backbuffer, z_buffer, &world->camera, &world->light, hero, &pose, &model, .fog = scene->fog);
 ```
 
-Attaching something to a node, as `sr_3d_skin_bone_transform()` does to a bone:
+A sword in a running character's hand: a node in the scene that hangs from the hand's bone (see
+Bones), so it follows the pose wherever the game drives it. The game plays the run and shows
+the sword it holds:
+
+```c
+// Once:
+const uint32_t hero = sr_3d_scene_find(scene, sr_assets_hash("hero"));
+const uint32_t sword = sr_3d_scene_find(scene, sr_assets_hash("hero/sword"));
+const uint32_t axe = sr_3d_scene_find(scene, sr_assets_hash("hero/axe"));
+sr_3d_animator_init(&hero_animator, hero_mesh->clips, hero_mesh->clips_count, HERO_CLIP_RUN);
+
+// Each frame:
+sr_3d_scene_advance(world, seconds);
+sr_3d_animator_advance(&hero_animator, seconds);
+sr_3d_animator_pose(&hero_animator, &world->poses[hero]);   // the game's own pose
+world->visible[sword] = holding == WEAPON_SWORD;
+world->visible[axe] = holding == WEAPON_AXE;
+sr_3d_scene_draw(world, backbuffer, z_buffer);              // the sword in the hand, posed
+```
+
+Where the weapon is a node's, it is ordered, lit, fogged, faded and picked with the scene. A
+weapon the scene doesn't hold is drawn by the game after the scene, placed by the hand's world
+transform:
 
 ```c
 sr_3d_transform_t hand;
-sr_3d_scene_node_transform(world, sr_3d_scene_find(scene, sr_assets_hash("hand_r")), &hand);
+sr_3d_scene_node_transform(world, hero, &hand);                     // the character's node
+sr_3d_transform_t bone;
+sr_3d_skin_bone_transform(hero_mesh, &world->poses[hero], HERO_BONE_HAND_R, &bone);
+sr_3d_transform_multiply(&hand, &hand, &bone);
+sr_3d_draw_mesh(backbuffer, z_buffer, &world->camera, &world->light, bow, NULL, &hand, .fog = scene->fog);
 ```
 
 Picking, through the camera and nodes of the last draw:
@@ -117,6 +143,8 @@ Read-only, so it can be in PROGMEM or a pack. Sizes in the comments are the pack
 #define SR_3D_SCENE_HIDDEN 1               // sr_3d_scene_node_t::flags: it and its subtree aren't drawn.
 #define SR_3D_SCENE_UNPICKABLE 2           // Neither it nor its subtree is picked.
 
+#define SR_3D_SCENE_NO_BONE 0xff           // sr_3d_scene_node_t::bone: hangs from its parent.
+
 typedef struct
 {
     sr_3d_placement_t placement;        // In its parent's space, or the scene's for a root.
@@ -125,9 +153,13 @@ typedef struct
     uint32_t scope;                     // Which cameras draw it and lights light it: their scope
                                         // shares a bit with it. Every bit by default.
     uint16_t parent;                    // A node before it, or SR_3D_SCENE_NONE for a root.
+    uint16_t descendants;               // How many nodes its subtree holds below it: they are
+                                        // the ones after it (see Depth first).
     uint16_t frame;                     // A sprite's frame of its sheet.
     uint16_t animation;                 // A skinned mesh's: the scene animation whose clip and
                                         // time pose its skin, or SR_3D_SCENE_NONE (see Animation).
+    uint8_t bone;                       // The bone of its parent's skin it hangs from, or
+                                        // SR_3D_SCENE_NO_BONE (see Bones).
     uint8_t kind;                       // SR_3D_SCENE_NODE_*.
     uint8_t flags;                      // SR_3D_SCENE_HIDDEN, SR_3D_SCENE_UNPICKABLE.
     uint8_t alpha;                      // Its alpha factor, 255 for opaque (see Fades).
@@ -208,8 +240,35 @@ typedef struct
 - **One object a node.** A Unity GameObject with a MeshRenderer and a Light becomes two nodes,
   the light a child at the identity. M3G's Mesh, Sprite3D, Camera, Light and Group are already
   one each.
-- **Parents before children**, checked at load: world transforms are one pass in index order,
-  with no recursion and no stack.
+- **Depth first**, checked at load: the nodes are in the order a depth-first walk meets them,
+  each followed by its subtree, `descendants` nodes. So parents come before children and world
+  transforms are one pass in index order, with no recursion and no stack; a subtree is a run of
+  indices, skipped in one step, as drawing skips a hidden one. Importers walk the hierarchy and
+  write nodes as they meet them, which is this order.
+  ```c
+  // Every node, depth first: index order is the walk. A hidden subtree is skipped whole.
+  for (uint32_t i = 0; i < scene->nodes_count; ++i)
+  {
+      const sr_3d_scene_node_t* node = &scene->nodes[i];
+      if (!world->visible[i])
+      {
+          i += node->descendants;
+          continue;
+      }
+      visit(world, i);
+  }
+
+  // A node's children: each child's subtree follows it, so the next child is past it.
+  const uint32_t last = n + scene->nodes[n].descendants;
+  for (uint32_t child = n + 1; child <= last; child += 1u + scene->nodes[child].descendants)
+  {
+      visit(world, child);
+  }
+
+  // A node's depth, for an outline: its ancestors, walked up.
+  uint32_t depth = 0;
+  for (uint32_t p = scene->nodes[i].parent; p != SR_3D_SCENE_NONE; p = scene->nodes[p].parent) { ++depth; }
+  ```
 - **The background and fog are the scene's**, as M3G's World holds one Background and Unity's
   RenderSettings one fog. M3G's fog is per appearance: the importer takes the one most meshes
   use and warns about the rest.
@@ -273,8 +332,9 @@ uint32_t sr_3d_scene_pick(const sr_3d_scene_instance_t* instance, uint32_t scope
   without that, a cut would show a frame late.
 - **`sr_3d_scene_draw()`** makes the world transforms, then draws (see Drawing). They and the
   camera and light stay readable until the next draw.
-- **`sr_3d_scene_node_transform()`** walks a node's parents from the current placements, for a
-  node wanted before the draw, as a camera that follows a player is.
+- **`sr_3d_scene_node_transform()`** walks a node's parents from the current placements and
+  poses, bones included, for a node wanted before the draw, as a camera that follows a player
+  is.
 - **`sr_3d_scene_pick()`** meets the ray through a point of the last draw's camera with every
   visible, pickable mesh and sprite node whose scope shares a bit with the scope given
   (`sr_3d_pick_mesh()`, `sr_3d_pick_sprite()`), and returns the nearest, or
@@ -288,7 +348,9 @@ uint32_t sr_3d_scene_pick(const sr_3d_scene_instance_t* instance, uint32_t scope
 `sr_3d_scene_draw()` is a run of the calls a caller makes now, so deferral, banding, threads and
 recording are unchanged:
 
-1. **World transforms**, in index order: `world[i] = world[parent] * placement[i]`. A node is
+1. **World transforms**, in index order: `world[i] = world[parent] * placement[i]`, or for a
+   node on a bone `world[parent] * bone * placement[i]`, the bone's transform in its parent's
+   pose (`sr_3d_skin_bone_transform()`). A hidden subtree is skipped whole. A node is
    drawn when it and its ancestors are visible, its scope meets the camera's, and its alpha
    product isn't 0.
 2. **The camera**: `.camera`, or the scene's camera node's world transform less its scale, and
@@ -392,6 +454,23 @@ before `sr_display_wait()`. So in sr_3d:
 
 Any caller drawing several 3D passes into a frame, with or without scenes, gains the same.
 
+### Bones
+
+A skin's bones aren't nodes: a key frame holds each bone's transform from the mesh at rest, so
+there is no skeleton to walk (`sr_3d_skin_t`). A node can still hang from one: its parent is the
+skinned mesh's node and `bone` the bone, so it follows the pose, whoever sets it, as a sword in
+a running character's hand does (the example in What the caller writes). The transform between
+is `sr_3d_skin_bone_transform()`'s, so the sword is placed as it was modelled against the mesh
+at rest.
+
+- **Unity**: a GameObject under a bone's Transform, such as a weapon parented to the hand,
+  becomes a child of the SkinnedMeshRenderer's node on that bone, placed as Unity places it from
+  the bone. The bones' own GameObjects aren't nodes: their animation is the skin's.
+- **M3G**: a node in a SkinnedMesh's skeleton group, under a bone's node, alike.
+- A game that holds one of several weapons has a node for each, under the hand, and shows the
+  one it holds (`visible`). A weapon the scene doesn't hold, the game draws itself after the
+  scene, placed by the same transforms.
+
 ## Animation
 
 - **A scene animation is one animator's**: its channels, key frames and clips. Unity has an
@@ -446,12 +525,13 @@ typedef struct
     uint32_t id;
     uint32_t scope;
     uint16_t parent;
+    uint16_t descendants;
     uint16_t frame;
     uint16_t animation;
+    uint8_t bone;
     uint8_t kind;
     uint8_t flags;
     uint8_t alpha;
-    uint8_t reserved[3];
 } sr_assets_file_node_t;            // 64 bytes
 
 // An animation: its channels and key frames in the pack, its clips a run of the clips' section
@@ -469,10 +549,12 @@ typedef struct
 ```
 
 Cameras and lights are records of their own types inside the scene record's arrays, as
-`sr_3d_scene_camera_t` and `sr_3d_scene_light_t`. Load checks, as for every pack: a parent before its
-child, an object in its section and of its kind, a sprite's frame in its sheet, a channel's node
-and property, its values summing to `values_count`, the frames' extent, the clips within the
-frames, a skinned node's animation and its mesh's clips, a camera's projection. The writer takes
+`sr_3d_scene_camera_t` and `sr_3d_scene_light_t`. Load checks, as for every pack: depth-first
+order (a parent before its child, and each subtree within its parent's descendants), an object
+in its section and of its kind, a bone under its parent's skin's bones_count, a sprite's frame
+in its sheet, a channel's node and property, its values summing to `values_count`, the frames'
+extent, the clips within the frames, a skinned node's animation and its mesh's clips, a
+camera's projection. The writer takes
 an `sr_3d_scene_t` entry and writes what its nodes point to once, as for meshes.
 
 ## Importers
