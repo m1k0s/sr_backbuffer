@@ -10,6 +10,11 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- Drawing some of a mesh's submeshes in sr_3d: `sr_3d_draw_mesh_args_t::submeshes`, a bit each
+  from `submeshes_first` on, 0 for all, with the same two fields in `sr_3d_mesh_instance_t` for
+  lists, so that a mesh's blended submeshes can be drawn after everything opaque. Code that fills
+  in an `sr_3d_mesh_instance_t` field by field must set `submeshes` to 0.
+  `sr_3d_material_blends()` says whether a material blends.
 - `tools/assets/m3g_to_header.py` converts M3G's sprites (Sprite3D), which it skipped: each that
   differs from the others becomes an `sr_3d_sprite_t`, listed by `<NAME>_SPRITES(X)` in draw
   order (by layer, opaque before blended), and `make_pack.py` packs, compares and views them. Its
