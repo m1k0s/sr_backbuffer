@@ -15,6 +15,9 @@ to the pixels drawn is listed under Changed.
   lists, so that a mesh's blended submeshes can be drawn after everything opaque. Code that fills
   in an `sr_3d_mesh_instance_t` field by field must set `submeshes` to 0.
   `sr_3d_material_blends()` says whether a material blends.
+- `sr_3d_clear`'s `.image` takes an image of any size, stretched to the whole backbuffer as
+  `sr_draw_image()` scales, a keyed one's key left, and still deferred. One of the backbuffer's
+  size draws as it did.
 - `sr_3d_scene.h`, the start of a scene graph over `sr_3d.h`, in a header of its own: its types
   (prefabs of nodes and their animations, scenes, worlds and handles), `sr_3d_world_create()`,
   `sr_3d_world_destroy()` and `sr_3d_world_node()`. A world holds its root alone as yet: nothing
@@ -441,6 +444,9 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- `sr_3d_draw_mesh()` and `sr_3d_draw_sprites()` into a display's backbuffer with another camera or
+  light than the calls before no longer draw what is deferred: calls with any cameras and lights
+  are deferred together and prepared at one `sr_display_wait()`. The pixels are the same.
 - The Mac apps build without Xcode: `platforms/macos/build.sh` runs `tools/build/build.c`, a
   build program of ours that its first run compiles, and needs only the Command Line Tools. It
   takes the same arguments, and `-j N` or `SR_JOBS` for the compiles at once (by default the
