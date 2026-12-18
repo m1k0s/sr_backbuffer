@@ -9,6 +9,7 @@
 -Ilib/backbuffer
 -Ilib/nuklear
 -Ilib/sr_3d
+-Ilib/sr_3d_scene
 -Ilib/sr_assets
 -Iapps/content/fonts
 -Iapps/content/meshes

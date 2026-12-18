@@ -47,6 +47,7 @@
 #include "tests.h"
 #include "sr_3d.h"
 #include "tests_nuklear.h"
+#include "check_scene.h"
 
 static void* allocate(sr_handle_t data, size_t size)
 {
@@ -2614,6 +2615,7 @@ int main(int argc, char** argv)
 
     test_fixed();
     library_checks();
+    if (!check_scene_storage()) { check.failed = true; }
     animator_checks();
     blend_checks();
     file_checks(argv[0], a);

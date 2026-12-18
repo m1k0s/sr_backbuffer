@@ -22,7 +22,7 @@ else
     cov=llvm-cov
 fi
 configurations=${*:-$all_configurations}
-headers="$repo/lib/backbuffer/sr_backbuffer.h $repo/lib/sr_3d/sr_3d.h $repo/lib/sr_assets/sr_assets.h"
+headers="$repo/lib/backbuffer/sr_backbuffer.h $repo/lib/sr_3d/sr_3d.h $repo/lib/sr_3d_scene/sr_3d_scene.h $repo/lib/sr_assets/sr_assets.h"
 
 # Each command printed on a CI runner (CI set, as Actions does).
 [ -z "$CI" ] || set -x

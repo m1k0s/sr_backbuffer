@@ -25,6 +25,7 @@ same shared code behind a thin platform layer:
 - `lib/nuklear/`: the Nuklear renderer. Notes: `lib/nuklear/AGENTS.md`.
 - `lib/sr_3d/`: `sr_3d.h`, the 3D pipeline; it depends on `sr_backbuffer.h` alone. Notes:
   `lib/sr_3d/AGENTS.md`.
+- `lib/sr_3d_scene/`: `sr_3d_scene.h`, the scene graph (`TODO_scene.md`). Notes there.
 - `lib/sr_assets/`: asset packs (`sr_assets.h`). Notes there.
 - `apps/content/`: generated fonts (`tools/fonts/make_fonts.py`) and meshes shared by apps; an
   app's own meshes are in its `meshes/`. Single headers, included by bare name.
