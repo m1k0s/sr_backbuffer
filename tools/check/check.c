@@ -46,7 +46,10 @@
 #include "gear.xbm"
 #include "tests.h"
 #include "sr_3d.h"
+#define SR_ASSETS_WRITER 1
+#include "sr_assets.h"
 #include "tests_nuklear.h"
+#include "check_scene.h"
 
 static void* allocate(sr_handle_t data, size_t size)
 {
@@ -764,6 +767,90 @@ static void check_hit_texcoords(void)
     if (!right || hits == 0)
     {
         fprintf(stderr, "sr_3d_hit_texcoords: texture coordinates other than the hit vertices' blended (%u hits)\n", (unsigned)hits);
+        check.failed = true;
+    }
+}
+
+// Whether a pack of check_asset_layers loads with these layers on its two sprites and its
+// material; or, with layers NULL, doesn't load.
+static bool asset_layers_are(const void* pack, uint32_t size, sr_allocator_t a, const int8_t* layers)
+{
+    sr_assets_t* assets = sr_assets_load(pack, size, a);
+    if (assets == NULL || layers == NULL)
+    {
+        const bool refused = assets == NULL;
+        sr_assets_unload(assets);
+        return refused && layers == NULL;
+    }
+    const sr_3d_sprite_t* first = (const sr_3d_sprite_t*)sr_assets_get(assets, SR_ASSETS_TYPE_SPRITE, sr_assets_hash("first"));
+    const sr_3d_sprite_t* second = (const sr_3d_sprite_t*)sr_assets_get(assets, SR_ASSETS_TYPE_SPRITE, sr_assets_hash("second"));
+    const sr_3d_material_t* material = (const sr_3d_material_t*)sr_assets_get(assets, SR_ASSETS_TYPE_MATERIAL, sr_assets_hash("material"));
+    const bool right = first != NULL && second != NULL && material != NULL &&
+        first->layer == layers[0] && second->layer == layers[1] && material->layer == layers[2] &&
+        first->size[0] == SR_FIXED_1 && second->size[0] == 2 * SR_FIXED_1 && second->anchor == SR_3D_SPRITE_BOTTOM &&
+        material->perspective == SR_3D_PERSPECTIVE_AFFINE;
+    sr_assets_unload(assets);
+    return right;
+}
+
+// Layers through an asset pack: kept as written, 0 from a pack made before records had them, and
+// refused out of their range. The older pack is the new one's bytes changed to what was written
+// then: sprites' records of 16 bytes rather than 20, and the material's layer a reserved 0.
+static void check_asset_layers(sr_allocator_t a)
+{
+    static uint8_t bits[8] = { 0x18, 0x18, 0xff, 0x7e, 0x3c, 0x7e, 0xe7, 0xc3 };
+    sr_backbuffer_t* image = sr_bitmap_create(8, 8, bits, a, a);
+    const sr_sprite_sheet_t sheet = { .image = image };
+    const sr_3d_sprite_t first = { .sheet = &sheet, .size = { SR_FIXED_1, SR_FIXED_1 }, .layer = -63 };
+    const sr_3d_sprite_t second = { .sheet = &sheet, .size = { 2 * SR_FIXED_1, SR_FIXED_1 }, .anchor = SR_3D_SPRITE_BOTTOM, .layer = 63 };
+    const sr_3d_material_t material = { .perspective = SR_3D_PERSPECTIVE_AFFINE, .layer = -5 };
+    const sr_assets_entry_t entries[] =
+    {
+        { SR_ASSETS_TYPE_SPRITE, "first", &first },
+        { SR_ASSETS_TYPE_SPRITE, "second", &second },
+        { SR_ASSETS_TYPE_MATERIAL, "material", &material },
+    };
+    void* pack = NULL;
+    uint32_t size = 0;
+    bool right = sr_assets_write(entries, sizeof(entries) / sizeof(*entries), a, &pack, &size);
+    if (right)
+    {
+        static const int8_t written[3] = { -63, 63, -5 };
+        static const int8_t none[3] = { 0, 0, 0 };
+        right = asset_layers_are(pack, size, a, written);
+
+        // Where the header (at 16) puts the sections, 20 bytes a type: a section's record size is
+        // at 2 and its records' offset at 8.
+        uint8_t* bytes = (uint8_t*)pack;
+        uint32_t sections;
+        memcpy(&sections, bytes + 16, sizeof(sections));
+        uint8_t* sprites_section = bytes + sections + 20 * SR_ASSETS_TYPE_SPRITE;
+        uint32_t sprites;
+        uint32_t materials;
+        memcpy(&sprites, sprites_section + 8, sizeof(sprites));
+        memcpy(&materials, bytes + sections + 20 * SR_ASSETS_TYPE_MATERIAL + 8, sizeof(materials));
+        int8_t* sprite_layer = (int8_t*)bytes + sprites + 20 + 16;
+        int8_t* material_layer = (int8_t*)bytes + materials + 62;
+
+        *sprite_layer = 64;
+        right = asset_layers_are(pack, size, a, NULL) && right;
+        *sprite_layer = 63;
+        *material_layer = -64;
+        right = asset_layers_are(pack, size, a, NULL) && right;
+
+        *material_layer = 0;
+        const uint16_t record_size = 16;
+        memcpy(sprites_section + 2, &record_size, sizeof(record_size));
+        memmove(bytes + sprites + 16, bytes + sprites + 20, 16);
+        // What follows the last record isn't its layer.
+        memset(bytes + sprites + 32, 5, 8);
+        right = asset_layers_are(pack, size, a, none) && right;
+        a.free(a.data, pack);
+    }
+    sr_backbuffer_destroy(image);
+    if (!right)
+    {
+        fprintf(stderr, "an asset pack: layers other than those written, than 0 from an older pack, or loaded out of range\n");
         check.failed = true;
     }
 }
@@ -2883,6 +2970,7 @@ int main(int argc, char** argv)
     check_opaque_images(a);
     check_blended_sprites(a);
     check_hit_texcoords();
+    check_asset_layers(a);
     check_depth_only(a);
     check_staged_clear(a);
     check_submeshes(a);
@@ -2904,6 +2992,7 @@ int main(int argc, char** argv)
 
     test_fixed();
     library_checks();
+    if (!check_scene_storage()) { check.failed = true; }
     animator_checks();
     blend_checks();
     file_checks(argv[0], a);

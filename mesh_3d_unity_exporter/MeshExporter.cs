@@ -1795,7 +1795,7 @@ namespace Editor
 
 		private const int PackTypes = 6;
 		private const int PackTypeTexture = 0, PackTypeSheet = 1, PackTypeSprite = 2, PackTypeMaterial = 3, PackTypeMesh = 4, PackTypeClip = 5;
-		private static readonly int[] PackRecordSizes = { 16, 20, 16, 64, 88, 16 };
+		private static readonly int[] PackRecordSizes = { 16, 20, 20, 64, 88, 16 };
 		private const uint PackNone = 0xffffffffu;
 
 		// The pack of meshes and sprites, and the ids header's text.
@@ -1910,11 +1910,12 @@ namespace Editor
 					foreach (var v in new[] { p.X, p.Y, p.W, p.H, p.StrideX, p.StrideY }) { w.Write((short)v); }
 					w.Write((ushort)p.Columns); w.Write((ushort)p.Count);
 				}));
-				pack.Put(records[PackTypeSprite] + (uint)(i * 16), Bytes(w =>
+				pack.Put(records[PackTypeSprite] + (uint)(i * 20), Bytes(w =>
 				{
 					// Depth tested and written; the colour is a bitmap's, which a texture isn't.
 					w.Write((uint)i); w.Write(FixedOfText(p.Width)); w.Write(FixedOfText(p.Height));
 					w.Write(p.Anchor); w.Write((byte)0); w.Write((ushort)0);
+					w.Write(0); // Layer 0, and 3 reserved bytes.
 				}));
 			}
 
@@ -1929,7 +1930,8 @@ namespace Editor
 					w.Write(m.DiffuseMap != null ? (uint)TextureIndex(m.DiffuseMap) : PackNone);
 					// Compositing, blend, wrap, shading and culling as the header writes them, all 0.
 					w.Write((byte)0); w.Write((byte)0); w.Write((byte)0); w.Write((byte)0); w.Write((byte)0);
-					w.Write((byte)(m.AffineTextures ? 1 : 0)); w.Write((byte)0); w.Write((byte)0);
+					w.Write((byte)(m.AffineTextures ? 1 : 0));
+					w.Write((byte)0); w.Write((byte)0); // Layer 0, and a reserved byte.
 				}));
 			}
 

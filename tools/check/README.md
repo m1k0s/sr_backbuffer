@@ -5,8 +5,8 @@ the way round and pans near and far, in small scissors, on banded displays (draw
 band of rows at a time) and on displays resized between frames, then the Nuklear demo with
 the mouse moved and clicked. It hashes what each frame sends to the display. It also checks
 what draws nothing (allocations failing in each function that makes something, the attribute
-steppers, the display's wait), and fails the run if one goes wrong. The scripts here build it
-and use those hashes:
+steppers, the display's wait, and in `check_scene.c` the storage of `sr_3d_scene.h`), and fails
+the run if one goes wrong. The scripts here build it and use those hashes:
 
 | Script | What it does |
 |---|---|
