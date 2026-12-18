@@ -10021,7 +10021,7 @@ typedef struct
 #define SR_3D_DRAW_MESH_FRAME_BATCHES 16
 typedef struct
 {
-    const sr_backbuffer_t* backbuffer;  // The backbuffer they were recorded into.
+    uint32_t display;                   // The serial of the display they were recorded into, as one created later may have its address. 0 before the first.
     uint32_t presents;                  // Its presents as this frame's were recorded.
     uint32_t count;                     // This frame's, so far.
     uint32_t last_count;                // The last frame's, or 0 if that wasn't the frame before.
@@ -10031,18 +10031,18 @@ typedef struct
 
 static sr_3d_draw_mesh_frame_t sr_3d_draw_mesh_frame;
 
-// Whether a batch recorded into the backbuffer was prepared from what the last frame's batch in
+// Whether a batch recorded for the display was prepared from what the last frame's batch in
 // its place was, noting its inputs for the next frame.
-static bool sr_3d_draw_mesh_inputs_still(const sr_backbuffer_t* backbuffer, const uint32_t* inputs)
+static bool sr_3d_draw_mesh_inputs_still(const sr_display_t* display, const uint32_t* inputs)
 {
     sr_3d_draw_mesh_frame_t* frame = &sr_3d_draw_mesh_frame;
-    if (frame->backbuffer != backbuffer || frame->presents != backbuffer->display->presents)
+    if (frame->display != display->serial || frame->presents != display->presents)
     {
-        const bool next = frame->backbuffer == backbuffer && backbuffer->display->presents == frame->presents + 1u;
+        const bool next = frame->display == display->serial && display->presents == frame->presents + 1u;
         frame->last_count = next ? frame->count : 0;
         if (next) { memcpy(frame->last_inputs, frame->inputs, sizeof(frame->inputs[0]) * frame->count); }
-        frame->backbuffer = backbuffer;
-        frame->presents = backbuffer->display->presents;
+        frame->display = display->serial;
+        frame->presents = display->presents;
         frame->count = 0;
     }
     const uint32_t k = frame->count;
@@ -10243,7 +10243,7 @@ static void sr_3d_draw_mesh_segments(sr_backbuffer_t* backbuffer, const sr_3d_z_
     // Deferred into the backbuffer while it holds the batch, so that sr_3d_draw_mesh_hold hears
     // when its recording goes. Hashed, so that its bands may be skipped, only if it can hear.
     const bool held = sr_backbuffer_defer(backbuffer, &sr_3d_draw_mesh_deferred);
-    if (sr_3d_draw_mesh_inputs_still(backbuffer, inputs) && held) { sr_3d_triangle_list_hash(list, first_segment, end_segment, prepared.hash); }
+    if (sr_3d_draw_mesh_inputs_still(backbuffer->display, inputs) && held) { sr_3d_triangle_list_hash(list, first_segment, end_segment, prepared.hash); }
     else { prepared.stamp = backbuffer->version != 0 ? backbuffer->version : 1u; }
     if (sr_draw_callback(backbuffer, (int16_t)top, (int16_t)bottom, &sr_3d_draw_mesh_prepared, &prepared, sizeof(prepared)))
     {

@@ -2836,6 +2836,7 @@ struct sr_display_t
     sr_recorder_t* recorder;        ///< Internal: a banded display's recording, which its backbuffer records into. NULL otherwise.
     sr_deferred_draw_t deferred;    ///< Internal: what a library deferred into the backbuffer (sr_backbuffer_defer()), or NULL.
     uint32_t presents;              ///< Internal: how many frames a banded display has presented, each discarding its recording, so that a library that recorded calls knows their data is done with even where their bands were skipped.
+    uint32_t serial;                ///< Internal: a number no other display has, never 0, so that a library that remembers a display can tell it from one created later at its address.
 };
 
 /**
@@ -11220,6 +11221,9 @@ done:
     }
 }
 
+// The last display's serial. Atomic, as threads may create displays at once.
+static uint32_t sr_display_serials = 0;
+
 // Destroys a display's backbuffer, recording and band pixmaps (those it has), and the display.
 static void sr_display_free(sr_display_t* display)
 {
@@ -11259,6 +11263,7 @@ sr_display_t* sr_display_create(uint16_t width, uint16_t height, uint16_t band_r
     display->recorder = NULL;
     display->deferred = NULL;
     display->presents = 0;
+    display->serial = SR_ATOMIC_INCREMENT32(&sr_display_serials);
 
     bool created;
     if (band_rows == 0)
