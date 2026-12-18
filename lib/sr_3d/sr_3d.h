@@ -579,6 +579,12 @@ typedef struct
 } sr_3d_material_t;
 
 /**
+ *  The most submeshes a mesh can have (sr_3d_mesh_t::submeshes_count): a bit each in
+ *  sr_3d_draw_mesh_args_t::submeshes.
+ */
+#define SR_3D_MESH_MAX_SUBMESHES 32
+
+/**
  *  Triangle strips of one material. strips holds the vertex indices of every strip one after
  *  another: each indexes the mesh's positions, normals, texture coordinates and vertex colours
  *  alike. strip_lengths holds how many vertices each strip has, at least 3. Each vertex after a
@@ -749,7 +755,7 @@ typedef struct
     const uint8_t* vertex_colors;           ///< An index into colors for each vertex, or NULL. Used by the submeshes without triangle_colors.
     uint8_t color[4];                       ///< The colour of triangles that have neither triangle_colors nor vertex_colors: red, green, blue and alpha (M3G's default colour).
     const sr_3d_submesh_t* submeshes;       ///< The submeshes.
-    uint16_t submeshes_count;               ///< How many submeshes there are.
+    uint16_t submeshes_count;               ///< How many submeshes there are: at most SR_3D_MESH_MAX_SUBMESHES (32).
 } sr_3d_mesh_t;
 
 /** @} */
@@ -1483,8 +1489,7 @@ typedef struct
     const sr_3d_material_t* material;   ///< The material to draw every submesh with in place of its own, such as a SR_3D_COLOR_WRITE_OFF one for a depth pre-pass, or NULL for their own. Submeshes without a material are still skipped.
     const sr_3d_fog_t* fog;             ///< The fog to draw it in (sr_3d_fog_t), or NULL for none. Like the material, it must stay as it is until the mesh is drawn: into a display's backbuffer, until the frame is presented.
     sr_fixed_t fade;                    ///< How far the mesh is faded out, every material's colour and opacity scaled together by 1 - fade: 0, the default, for not at all, to SR_FIXED_1 for invisible, which draws nothing, depth included. A faded mesh blends over what is behind it (see sr_3d_material_t).
-    uint32_t submeshes;                 ///< Which submeshes to draw, a bit each: bit i for submesh submeshes_first + i. 0, the default, draws them all. Bits past the mesh's last submesh draw nothing.
-    uint32_t submeshes_first;           ///< The submesh that bit 0 of submeshes stands for, to reach those past the first 32. Ignored if submeshes is 0.
+    uint32_t submeshes;                 ///< Which submeshes to draw, a bit each: bit i for submesh i. 0, the default, draws them all. Bits past the mesh's last submesh draw nothing.
 } sr_3d_draw_mesh_args_t;
 
 /**
@@ -1749,7 +1754,6 @@ typedef struct
     const sr_3d_fog_t* fog;             ///< The fog to draw it in, as sr_3d_draw_mesh_args_t::fog, or NULL for none.
     sr_fixed_t fade;                    ///< How far it is faded out, as sr_3d_draw_mesh_args_t::fade: 0 for not at all.
     uint32_t submeshes;                 ///< Which submeshes to draw, as sr_3d_draw_mesh_args_t::submeshes: 0 for all.
-    uint32_t submeshes_first;           ///< The submesh that bit 0 of submeshes stands for, as sr_3d_draw_mesh_args_t::submeshes_first.
 } sr_3d_mesh_instance_t;
 
 /**
@@ -7896,25 +7900,10 @@ static SR_NOINLINE void sr_3d_emit_submesh_both_flat(const sr_3d_clip_context_t*
     sr_3d_emit_submesh(context, submesh, transformed_positions, draw, true, true, true, false);
 }
 
-// Which of a mesh's submeshes are drawn: sr_3d_draw_mesh_args_t::submeshes and submeshes_first.
-typedef struct
+// Whether a mesh's submesh at index is drawn: submeshes is sr_3d_draw_mesh_args_t::submeshes.
+static inline bool sr_3d_submesh_drawn(uint32_t submeshes, uint32_t index)
 {
-    uint32_t mask;                      // 0 for all of them.
-    uint32_t first;
-} sr_3d_submeshes_t;
-static const sr_3d_submeshes_t sr_3d_submeshes_all = { 0, 0 };
-
-// An instance's.
-static inline sr_3d_submeshes_t sr_3d_instance_submeshes(const sr_3d_mesh_instance_t* instance)
-{
-    const sr_3d_submeshes_t submeshes = { instance->submeshes, instance->submeshes_first };
-    return submeshes;
-}
-
-// Whether a mesh's submesh at index is drawn. Before the first, index - first wraps past 31.
-static inline bool sr_3d_submesh_drawn(sr_3d_submeshes_t submeshes, uint32_t index)
-{
-    return submeshes.mask == 0 || (index - submeshes.first < 32 && ((submeshes.mask >> (index - submeshes.first)) & 1) != 0);
+    return submeshes == 0 || ((submeshes >> index) & 1) != 0;
 }
 
 // A mesh's geometry stage, in steps that sr_3d_prepare_meshes can also run a part at a time: the
@@ -7965,7 +7954,7 @@ typedef struct
     sr_3d_bone_lighting_t bone_lighting[2]; // If light_bones: the bones as they light, and reversed (sr_3d_lighting_per_bone).
     bool positions_narrow;                  // Whether every position's row sums fit in 32 bits (sr_3d_positions_narrow).
     sr_fixed_t fade;                        // The mesh's fade (sr_3d_draw_mesh_args_t::fade): 0 for none.
-    sr_3d_submeshes_t submeshes;            // The submeshes drawn. sr_3d_emit doesn't look: sr_3d_emit_submeshes gives it those alone.
+    uint32_t submeshes;                     // The submeshes drawn (sr_3d_draw_mesh_args_t::submeshes). sr_3d_emit doesn't look: sr_3d_emit_submeshes gives it those alone.
 } sr_3d_geometry_t;
 
 // Some of a mesh's projected positions' bounds, and how many of them are behind the near
@@ -8304,7 +8293,7 @@ static void sr_3d_view_init(sr_3d_view_t* view, const sr_3d_camera_t* camera, co
 // its scratch (a segment's, or sr_3d_draw_mesh's), or false if it is faded to nothing, its
 // bounding box shows it can't reach the scissor, or it has no positions or no scratch. orthographic is the camera's
 // (sr_3d_camera_orthographic), a constant.
-static SR_ALWAYS_INLINE bool sr_3d_begin(sr_3d_geometry_t* geometry, const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, const sr_backbuffer_t* backbuffer, const sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_view_t* view, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, sr_fixed_t fade, sr_3d_submeshes_t submeshes, bool orthographic)
+static SR_ALWAYS_INLINE bool sr_3d_begin(sr_3d_geometry_t* geometry, const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, const sr_backbuffer_t* backbuffer, const sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_view_t* view, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, sr_fixed_t fade, uint32_t submeshes, bool orthographic)
 {
     if (fade >= SR_FIXED_1) { return false; }
     geometry->mesh = mesh;
@@ -8798,7 +8787,7 @@ static SR_ALWAYS_INLINE bool sr_3d_bound(sr_3d_geometry_t* geometry, sr_backbuff
 
 // The whole geometry stage up to the triangles, as sr_3d_draw_mesh and sr_3d_prepare_mesh do it: false
 // if there is nothing to draw. orthographic is the camera's, a constant.
-static SR_ALWAYS_INLINE bool sr_3d_geometry(sr_3d_geometry_t* geometry, const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, const sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_view_t* view, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, sr_fixed_t fade, sr_3d_submeshes_t submeshes, bool orthographic)
+static SR_ALWAYS_INLINE bool sr_3d_geometry(sr_3d_geometry_t* geometry, const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, const sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_view_t* view, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, sr_fixed_t fade, uint32_t submeshes, bool orthographic)
 {
     assert(backbuffer != NULL);
     assert(z_buffer == NULL || (z_buffer->width == backbuffer->width && z_buffer->height == backbuffer->height));
@@ -9373,7 +9362,7 @@ static bool sr_3d_offsets_depth(const sr_3d_z_buffer_t* z_buffer, const sr_3d_me
 // True if a mesh's geometry (its material, or its submeshes' own) has one of submeshes that draws a
 // keyed or an alpha map's depth alone into z_buffer (SR_3D_COLOR_WRITE_OFF, sr_3d_keyed,
 // sr_3d_alpha), or that blends (sr_3d_blends), which sr_3d_emit_apart draws.
-static SR_ALWAYS_INLINE bool sr_3d_keys_depth_or_blends(const sr_3d_z_buffer_t* z_buffer, const sr_3d_geometry_t* geometry, sr_3d_submeshes_t submeshes)
+static SR_ALWAYS_INLINE bool sr_3d_keys_depth_or_blends(const sr_3d_z_buffer_t* z_buffer, const sr_3d_geometry_t* geometry, uint32_t submeshes)
 {
     const sr_3d_mesh_t* mesh = geometry->mesh;
     for (uint32_t i = 0; i < mesh->submeshes_count; ++i)
@@ -9389,7 +9378,7 @@ static SR_ALWAYS_INLINE bool sr_3d_keys_depth_or_blends(const sr_3d_z_buffer_t* 
 // Whether sr_3d_emit_apart draws a mesh's geometry: drawing depth alone (sr_3d_depth_only), a
 // keyed map's, or blending (sr_3d_keys_depth_or_blends). Not an orthographic camera, which its
 // callers test on its own.
-static SR_ALWAYS_INLINE bool sr_3d_emits_apart(const sr_backbuffer_t* backbuffer, const sr_3d_z_buffer_t* z_buffer, const sr_3d_geometry_t* geometry, sr_3d_submeshes_t submeshes)
+static SR_ALWAYS_INLINE bool sr_3d_emits_apart(const sr_backbuffer_t* backbuffer, const sr_3d_z_buffer_t* z_buffer, const sr_3d_geometry_t* geometry, uint32_t submeshes)
 {
     return sr_3d_depth_only(backbuffer, z_buffer) || sr_3d_keys_depth_or_blends(z_buffer, geometry, submeshes);
 }
@@ -9435,13 +9424,13 @@ static SR_NOINLINE void sr_3d_emit_submeshes(const sr_3d_geometry_t* geometry, c
 // does, as it is replayed). orthographic is the camera's, a constant: a copy for each
 // projection (sr_3d_draw_mesh_to), so that the perspective one compiles as it would without
 // the other.
-static SR_ALWAYS_INLINE void sr_3d_draw_mesh_with(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_view_t* view, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, sr_fixed_t fade, sr_3d_submeshes_t submeshes, bool orthographic)
+static SR_ALWAYS_INLINE void sr_3d_draw_mesh_with(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_view_t* view, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, sr_fixed_t fade, uint32_t submeshes, bool orthographic)
 {
     sr_3d_geometry_t geometry;
     if (!sr_3d_geometry(&geometry, NULL, NULL, backbuffer, z_buffer, camera, view, mesh, pose, model, material, fog, fade, submeshes, orthographic)) { return; }
     // Each flag tested alone (see sr_3d_emit), though both take sr_3d_emit_apart.
-    const bool apart = sr_3d_emits_apart(backbuffer, z_buffer, &geometry, sr_3d_submeshes_all);
-    const bool some = submeshes.mask != 0;
+    const bool apart = sr_3d_emits_apart(backbuffer, z_buffer, &geometry, 0);
+    const bool some = submeshes != 0;
     bool emitted = true;
     if (SR_NEVER_TAKEN(some)) { sr_3d_emit_submeshes(&geometry, NULL, NULL, backbuffer, z_buffer, camera, sr_3d_strips_start, sr_3d_strips_end(mesh)); }
     else
@@ -9456,15 +9445,15 @@ static SR_ALWAYS_INLINE void sr_3d_draw_mesh_with(sr_backbuffer_t* backbuffer, s
     sr_3d_draw_mesh_debug(&geometry, backbuffer, camera);
 #endif
 }
-static SR_NOINLINE void sr_3d_draw_mesh_perspective(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_view_t* view, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, sr_fixed_t fade, sr_3d_submeshes_t submeshes)
+static SR_NOINLINE void sr_3d_draw_mesh_perspective(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_view_t* view, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, sr_fixed_t fade, uint32_t submeshes)
 {
     sr_3d_draw_mesh_with(backbuffer, z_buffer, camera, view, mesh, pose, model, material, fog, fade, submeshes, false);
 }
-static SR_NOINLINE void sr_3d_draw_mesh_orthographic(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_view_t* view, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, sr_fixed_t fade, sr_3d_submeshes_t submeshes)
+static SR_NOINLINE void sr_3d_draw_mesh_orthographic(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_view_t* view, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, sr_fixed_t fade, uint32_t submeshes)
 {
     sr_3d_draw_mesh_with(backbuffer, z_buffer, camera, view, mesh, pose, model, material, fog, fade, submeshes, true);
 }
-static void sr_3d_draw_mesh_to(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, sr_fixed_t fade, sr_3d_submeshes_t submeshes)
+static void sr_3d_draw_mesh_to(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, sr_fixed_t fade, uint32_t submeshes)
 {
     sr_3d_view_t view;
     sr_3d_view_init(&view, camera, light);
@@ -9894,7 +9883,7 @@ typedef struct
     const sr_3d_material_t* material;   // The material every submesh is drawn with, or NULL for their own.
     const sr_3d_fog_t* fog;
     sr_fixed_t fade;
-    sr_3d_submeshes_t submeshes;
+    uint32_t submeshes;
     sr_3d_pose_t pose;
     sr_3d_transform_t model;
     uint32_t version;                   // The recording's, which only grows, so that the bands it reaches are drawn every frame: nothing recorded tells whether the triangles changed.
@@ -10103,7 +10092,7 @@ static bool sr_3d_draw_mesh_add(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z
     {
         const sr_3d_mesh_t* mesh = instances[i].mesh;
         if (instances[i].material != NULL) { sr_3d_hash_material(pointees, instances[i].material); continue; }
-        const sr_3d_submeshes_t submeshes = sr_3d_instance_submeshes(&instances[i]);
+        const uint32_t submeshes = instances[i].submeshes;
         for (uint32_t m = 0; m < mesh->submeshes_count; ++m)
         {
             if (sr_3d_submesh_drawn(submeshes, m)) { sr_3d_hash_material(pointees, mesh->submeshes[m].material); }
@@ -10263,7 +10252,7 @@ static bool sr_3d_draw_sprites_add(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t
 
 // Draws a mesh as it is, without sr_3d_draw_mesh_list: at once, or into a backbuffer that
 // records, recorded and transformed again in each band its bounding box reaches.
-static void sr_3d_draw_mesh_as_is(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, sr_fixed_t fade, sr_3d_submeshes_t submeshes)
+static void sr_3d_draw_mesh_as_is(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, sr_fixed_t fade, uint32_t submeshes)
 {
     if (sr_backbuffer_is_recording(backbuffer))
     {
@@ -10413,7 +10402,7 @@ static void sr_3d_draw_mesh_run_queue(sr_backbuffer_t* backbuffer, sr_deferred_m
             for (uint32_t i = group->first; i < group->first + group->count; ++i)
             {
                 const sr_3d_mesh_instance_t* instance = &queue->instances[i];
-                sr_3d_draw_mesh_as_is(backbuffer, queue->z_buffer, &group->camera, &group->light, instance->mesh, &instance->pose, &instance->model, instance->material, instance->fog, instance->fade, sr_3d_instance_submeshes(instance));
+                sr_3d_draw_mesh_as_is(backbuffer, queue->z_buffer, &group->camera, &group->light, instance->mesh, &instance->pose, &instance->model, instance->material, instance->fog, instance->fade, instance->submeshes);
             }
         }
         // Nothing queued.
@@ -10534,7 +10523,7 @@ static bool sr_3d_draw_mesh_queue_add(sr_backbuffer_t* backbuffer, sr_3d_z_buffe
 
 // Defers a mesh into a display's backbuffer, in sr_3d_draw_mesh_queue. Returns false if it can't,
 // as sr_3d_draw_mesh_queue_add: draw it at once.
-static bool sr_3d_draw_mesh_defer(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, sr_fixed_t fade, sr_3d_submeshes_t submeshes, sr_run_parallel_t run)
+static bool sr_3d_draw_mesh_defer(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, sr_fixed_t fade, uint32_t submeshes, sr_run_parallel_t run)
 {
     if (backbuffer->display == NULL) { return false; }
     // Drawing nothing, it leaves what is queued as it is.
@@ -10547,8 +10536,7 @@ static bool sr_3d_draw_mesh_defer(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t*
     instance->material = material;
     instance->fog = fog;
     instance->fade = fade;
-    instance->submeshes = submeshes.mask;
-    instance->submeshes_first = submeshes.first;
+    instance->submeshes = submeshes;
     // A NULL pose is the first frame, as a zeroed one is.
     memset(&instance->pose, 0, sizeof(instance->pose));
     if (pose != NULL) { instance->pose = *pose; }
@@ -10614,6 +10602,7 @@ void sr_3d_draw_mesh_with_args(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_
     backbuffer = sr_3d_target(backbuffer, z_buffer);
     light = sr_3d_light_or_none(light, backbuffer, z_buffer);
     assert(args.model != NULL);
+    assert(mesh->submeshes_count <= SR_3D_MESH_MAX_SUBMESHES);
     // Faded out, it draws nothing.
     if (args.fade >= SR_FIXED_1) { return; }
     // Its threads draw into copies of the backbuffer, which leave its version as it was.
@@ -10622,7 +10611,7 @@ void sr_3d_draw_mesh_with_args(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_
     const sr_3d_material_t* material = args.material;
     const sr_3d_fog_t* fog = args.fog;
     const sr_fixed_t fade = args.fade < 0 ? 0 : args.fade;
-    const sr_3d_submeshes_t submeshes = { args.submeshes, args.submeshes_first };
+    const uint32_t submeshes = args.submeshes;
     sr_run_parallel_t run = sr_3d_run(backbuffer, args.run);
 #if SR_3D_PROFILE || SR_3D_PROFILE_COUNTERS
     // The profiler's counts aren't safe to update from several threads.
@@ -10642,8 +10631,7 @@ void sr_3d_draw_mesh_with_args(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_
         instance.material = material;
         instance.fog = fog;
         instance.fade = fade;
-        instance.submeshes = submeshes.mask;
-        instance.submeshes_first = submeshes.first;
+        instance.submeshes = submeshes;
         // A NULL pose is the first frame, as a zeroed one is.
         memset(&instance.pose, 0, sizeof(instance.pose));
         if (pose != NULL) { instance.pose = *pose; }
@@ -10720,29 +10708,29 @@ static void sr_3d_prepare_mesh_offset_depth(const sr_3d_triangle_list_segment_t*
 // Prepares a whole mesh into a segment, as sr_3d_draw_mesh would draw it. orthographic is the
 // camera's, a constant: a copy for each projection (sr_3d_prepare_mesh_to), as
 // sr_3d_draw_mesh_with.
-static SR_ALWAYS_INLINE void sr_3d_prepare_mesh_with(const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_view_t* view, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, sr_fixed_t fade, sr_3d_submeshes_t submeshes, bool orthographic)
+static SR_ALWAYS_INLINE void sr_3d_prepare_mesh_with(const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_view_t* view, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, sr_fixed_t fade, uint32_t submeshes, bool orthographic)
 {
     sr_3d_geometry_t geometry;
     if (!sr_3d_geometry(&geometry, list, segment, backbuffer, z_buffer, camera, view, mesh, pose, model, material, fog, fade, submeshes, orthographic)) { return; }
     const size_t first = segment->size;
     // Each flag tested alone (see sr_3d_emit), though both take sr_3d_emit_apart.
-    const bool apart = sr_3d_emits_apart(backbuffer, z_buffer, &geometry, sr_3d_submeshes_all);
-    const bool some = submeshes.mask != 0;
+    const bool apart = sr_3d_emits_apart(backbuffer, z_buffer, &geometry, 0);
+    const bool some = submeshes != 0;
     if (SR_NEVER_TAKEN(some)) { sr_3d_emit_submeshes(&geometry, list, segment, backbuffer, z_buffer, camera, sr_3d_strips_start, sr_3d_strips_end(mesh)); }
     else if (SR_NEVER_TAKEN(orthographic)) { sr_3d_emit_apart(&geometry, list, segment, backbuffer, z_buffer, camera, sr_3d_strips_start, sr_3d_strips_end(mesh)); }
     else if (SR_NEVER_TAKEN(apart)) { sr_3d_emit_apart(&geometry, list, segment, backbuffer, z_buffer, camera, sr_3d_strips_start, sr_3d_strips_end(mesh)); }
     else { sr_3d_prepare_mesh_emit(&geometry, list, segment, backbuffer, z_buffer, camera, sr_3d_strips_start, sr_3d_strips_end(mesh)); }
     if (sr_3d_offsets_depth(z_buffer, mesh, material)) { sr_3d_prepare_mesh_offset_depth(segment, first); }
 }
-static SR_NOINLINE void sr_3d_prepare_mesh_perspective(const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_view_t* view, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, sr_fixed_t fade, sr_3d_submeshes_t submeshes)
+static SR_NOINLINE void sr_3d_prepare_mesh_perspective(const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_view_t* view, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, sr_fixed_t fade, uint32_t submeshes)
 {
     sr_3d_prepare_mesh_with(list, segment, backbuffer, z_buffer, camera, view, mesh, pose, model, material, fog, fade, submeshes, false);
 }
-static SR_NOINLINE void sr_3d_prepare_mesh_orthographic(const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_view_t* view, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, sr_fixed_t fade, sr_3d_submeshes_t submeshes)
+static SR_NOINLINE void sr_3d_prepare_mesh_orthographic(const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_view_t* view, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, sr_fixed_t fade, uint32_t submeshes)
 {
     sr_3d_prepare_mesh_with(list, segment, backbuffer, z_buffer, camera, view, mesh, pose, model, material, fog, fade, submeshes, true);
 }
-static void sr_3d_prepare_mesh_to(const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_view_t* view, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, sr_fixed_t fade, sr_3d_submeshes_t submeshes)
+static void sr_3d_prepare_mesh_to(const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_view_t* view, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, sr_fixed_t fade, uint32_t submeshes)
 {
     if (sr_3d_camera_orthographic(camera)) { sr_3d_prepare_mesh_orthographic(list, segment, backbuffer, z_buffer, camera, view, mesh, pose, model, material, fog, fade, submeshes); }
     else { sr_3d_prepare_mesh_perspective(list, segment, backbuffer, z_buffer, camera, view, mesh, pose, model, material, fog, fade, submeshes); }
@@ -10769,6 +10757,7 @@ static sr_backbuffer_t* sr_3d_prepare_target(sr_3d_triangle_list_t* list, sr_bac
 void sr_3d_prepare_mesh(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model)
 {
     assert(list != NULL);
+    assert(mesh->submeshes_count <= SR_3D_MESH_MAX_SUBMESHES);
     backbuffer = sr_3d_prepare_target(list, backbuffer, z_buffer);
     light = sr_3d_light_or_none(light, backbuffer, z_buffer);
     if (sr_scissor_is_empty(backbuffer)) { return; }
@@ -10776,7 +10765,7 @@ void sr_3d_prepare_mesh(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer
     if (segment == NULL) { return; }
     sr_3d_view_t view;
     sr_3d_view_init(&view, camera, light);
-    sr_3d_prepare_mesh_to(list, segment, backbuffer, z_buffer, camera, &view, mesh, pose, model, NULL, NULL, 0, sr_3d_submeshes_all);
+    sr_3d_prepare_mesh_to(list, segment, backbuffer, z_buffer, camera, &view, mesh, pose, model, NULL, NULL, 0, 0);
 }
 
 #if SR_3D_SPLIT_PARTS < 2
@@ -10815,7 +10804,7 @@ typedef struct
 } sr_3d_prepare_meshes_t;
 
 // How many vertices the strips of a mesh's submesh that are drawn have: 0 if it isn't.
-static inline uint32_t sr_3d_submesh_vertices(const sr_3d_mesh_t* mesh, sr_3d_submeshes_t submeshes, uint32_t index)
+static inline uint32_t sr_3d_submesh_vertices(const sr_3d_mesh_t* mesh, uint32_t submeshes, uint32_t index)
 {
     return sr_3d_submesh_drawn(submeshes, index) ? mesh->submeshes[index].strips_count : 0;
 }
@@ -10825,7 +10814,7 @@ static inline uint32_t sr_3d_submesh_vertices(const sr_3d_mesh_t* mesh, sr_3d_su
 static uint32_t sr_3d_prepare_meshes_cost(const sr_3d_mesh_instance_t* instance)
 {
     const sr_3d_mesh_t* mesh = instance->mesh;
-    const sr_3d_submeshes_t submeshes = sr_3d_instance_submeshes(instance);
+    const uint32_t submeshes = instance->submeshes;
     uint32_t cost = mesh->vertices_count;
     for (uint32_t i = 0; i < mesh->submeshes_count; ++i) { cost += sr_3d_submesh_vertices(mesh, submeshes, i); }
     return cost;
@@ -10847,7 +10836,7 @@ static uint32_t sr_3d_prepare_meshes_parts(uint32_t cost)
 }
 
 // Cuts a mesh's strips into parts of about the same number of vertices drawn, at strips' starts.
-static void sr_3d_prepare_meshes_cut(const sr_3d_mesh_t* mesh, sr_3d_submeshes_t submeshes, uint32_t parts, sr_3d_strip_cursor_t* cuts)
+static void sr_3d_prepare_meshes_cut(const sr_3d_mesh_t* mesh, uint32_t submeshes, uint32_t parts, sr_3d_strip_cursor_t* cuts)
 {
     uint32_t total = 0;
     for (uint32_t s = 0; s < mesh->submeshes_count; ++s) { total += sr_3d_submesh_vertices(mesh, submeshes, s); }
@@ -10878,7 +10867,7 @@ static void sr_3d_prepare_meshes_cut(const sr_3d_mesh_t* mesh, sr_3d_submeshes_t
 }
 
 // sr_3d_begin under an orthographic projection, out of line, for a split mesh.
-static SR_NOINLINE bool sr_3d_begin_orthographic(sr_3d_geometry_t* geometry, const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, const sr_backbuffer_t* backbuffer, const sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_view_t* view, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, sr_fixed_t fade, sr_3d_submeshes_t submeshes)
+static SR_NOINLINE bool sr_3d_begin_orthographic(sr_3d_geometry_t* geometry, const sr_3d_triangle_list_t* list, sr_3d_triangle_list_segment_t* segment, const sr_backbuffer_t* backbuffer, const sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_view_t* view, const sr_3d_mesh_t* mesh, const sr_3d_pose_t* pose, const sr_3d_transform_t* model, const sr_3d_material_t* material, const sr_3d_fog_t* fog, sr_fixed_t fade, uint32_t submeshes)
 {
     return sr_3d_begin(geometry, list, segment, backbuffer, z_buffer, camera, view, mesh, pose, model, material, fog, fade, submeshes, true);
 }
@@ -10911,7 +10900,7 @@ static void sr_3d_prepare_meshes_job(void* data, uint32_t job)
     {
         const sr_3d_mesh_instance_t* instance = &prepare->instances[code];
         sr_3d_triangle_list_segment_t* segment = &prepare->segments[prepare->segment_of != NULL ? prepare->segment_of[code] : code];
-        sr_3d_prepare_mesh_to(prepare->list, segment, prepare->backbuffer, prepare->z_buffer, prepare->camera, prepare->view, instance->mesh, &instance->pose, &instance->model, instance->material, instance->fog, instance->fade, sr_3d_instance_submeshes(instance));
+        sr_3d_prepare_mesh_to(prepare->list, segment, prepare->backbuffer, prepare->z_buffer, prepare->camera, prepare->view, instance->mesh, &instance->pose, &instance->model, instance->material, instance->fog, instance->fade, instance->submeshes);
     }
     else
     {
@@ -10920,11 +10909,11 @@ static void sr_3d_prepare_meshes_job(void* data, uint32_t job)
         if (!split->visible) { return; }
         sr_3d_triangle_list_segment_t* segment = &prepare->segments[split->segment + part];
         const size_t first = segment->size;
-        if (split->geometry.submeshes.mask != 0)
+        if (split->geometry.submeshes != 0)
         {
             sr_3d_emit_submeshes(&split->geometry, prepare->list, segment, prepare->backbuffer, prepare->z_buffer, prepare->camera, split->cuts[part], split->cuts[part + 1]);
         }
-        else if (sr_3d_camera_orthographic(prepare->camera) || sr_3d_emits_apart(prepare->backbuffer, prepare->z_buffer, &split->geometry, sr_3d_submeshes_all))
+        else if (sr_3d_camera_orthographic(prepare->camera) || sr_3d_emits_apart(prepare->backbuffer, prepare->z_buffer, &split->geometry, 0))
         {
             sr_3d_emit_apart(&split->geometry, prepare->list, segment, prepare->backbuffer, prepare->z_buffer, prepare->camera, split->cuts[part], split->cuts[part + 1]);
         }
@@ -10958,7 +10947,7 @@ static void sr_3d_prepare_meshes_run(sr_3d_triangle_list_t* list, sr_backbuffer_
         // (so that adding them can't move the others), in the instances' order.
         sr_3d_triangle_list_segment_t* segments = sr_3d_triangle_list_add_segments(list, backbuffer, count);
         if (segments == NULL) { return; }
-        for (uint32_t i = 0; i < count; ++i) { sr_3d_prepare_mesh_to(list, &segments[i], backbuffer, z_buffer, camera, &view, instances[i].mesh, &instances[i].pose, &instances[i].model, instances[i].material, instances[i].fog, instances[i].fade, sr_3d_instance_submeshes(&instances[i])); }
+        for (uint32_t i = 0; i < count; ++i) { sr_3d_prepare_mesh_to(list, &segments[i], backbuffer, z_buffer, camera, &view, instances[i].mesh, &instances[i].pose, &instances[i].model, instances[i].material, instances[i].fog, instances[i].fade, instances[i].submeshes); }
         return;
     }
 
@@ -11048,7 +11037,7 @@ static void sr_3d_prepare_meshes_run(sr_3d_triangle_list_t* list, sr_backbuffer_
             sr_3d_prepare_meshes_split_t* split = &splits[split_index];
             split->segment = segment;
             split->parts = parts;
-            const sr_3d_submeshes_t submeshes = sr_3d_instance_submeshes(&instances[i]);
+            const uint32_t submeshes = instances[i].submeshes;
             split->visible = sr_3d_camera_orthographic(camera) ?
                 sr_3d_begin_orthographic(&split->geometry, list, &segments[segment], backbuffer, z_buffer, camera, &view, mesh, &instances[i].pose, &instances[i].model, instances[i].material, instances[i].fog, instances[i].fade, submeshes) :
                 sr_3d_begin(&split->geometry, list, &segments[segment], backbuffer, z_buffer, camera, &view, mesh, &instances[i].pose, &instances[i].model, instances[i].material, instances[i].fog, instances[i].fade, submeshes, false);
@@ -11114,6 +11103,7 @@ static void sr_3d_prepare_meshes_run(sr_3d_triangle_list_t* list, sr_backbuffer_
 void sr_3d_prepare_meshes_with_args(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const sr_3d_camera_t* camera, const sr_3d_light_t* light, const sr_3d_mesh_instance_t* instances, sr_3d_prepare_meshes_args_t args)
 {
     assert(list != NULL);
+    for (uint32_t i = 0; i < args.count; ++i) { assert(instances[i].mesh->submeshes_count <= SR_3D_MESH_MAX_SUBMESHES); }
     backbuffer = sr_3d_prepare_target(list, backbuffer, z_buffer);
     light = sr_3d_light_or_none(light, backbuffer, z_buffer);
     sr_3d_prepare_meshes_run(list, backbuffer, z_buffer, camera, light, instances, args.count, sr_3d_run(backbuffer, args.run));

@@ -1692,9 +1692,9 @@ static void check_staged_clear(sr_allocator_t a)
     sr_backbuffer_destroy(reference);
 }
 
-// The teapot's strips shared between more submeshes than a mask has bits, smooth, specular, flat
+// The teapot's strips shared between as many submeshes as a mesh can have, smooth, specular, flat
 // and drawn on both sides in turn.
-enum { PARTED_SUBMESHES = 40 };
+enum { PARTED_SUBMESHES = SR_3D_MESH_MAX_SUBMESHES };
 static const sr_3d_material_t parted_materials[4] = {
     { .ambient = { SR_FIXED_1 / 8, SR_FIXED_1 / 8, SR_FIXED_1 / 8 }, .diffuse = { SR_FIXED_1, SR_FIXED_1 / 2, SR_FIXED_1 / 4 } },
     { .diffuse = { SR_FIXED_1 / 4, SR_FIXED_1, SR_FIXED_1 / 2 }, .specular = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 }, .shininess = SR_INT32_TO_FIXED(20) },
@@ -1752,7 +1752,7 @@ static void draw_parted(const parted_t* p, sr_3d_triangle_list_t* list, sr_backb
         for (uint32_t i = 0; i < p->count; ++i)
         {
             const sr_3d_mesh_instance_t* part = &p->parts[i];
-            sr_3d_draw_mesh(target, p->z_buffer, &p->camera, &p->light, part->mesh, NULL, &part->model, .run = run, .material = part->material, .fade = part->fade, .submeshes = part->submeshes, .submeshes_first = part->submeshes_first);
+            sr_3d_draw_mesh(target, p->z_buffer, &p->camera, &p->light, part->mesh, NULL, &part->model, .run = run, .material = part->material, .fade = part->fade, .submeshes = part->submeshes);
         }
     }
     if (p->depth_alone) { sr_3d_draw_mesh(backbuffer, p->z_buffer, &p->camera, &p->light, p->cube.mesh, NULL, &p->cube.model, .run = run); }
@@ -1793,18 +1793,18 @@ static void check_submeshes(sr_allocator_t a)
         const char* what;
         uint32_t count;
         uint32_t masks[2];
-        uint32_t firsts[2];
+        uint16_t submeshes_count;           // The mesh's: its first submeshes.
         const sr_3d_material_t* material;
         sr_fixed_t fade;
         bool depth_alone;
     } cases[] = {
-        { "in two draws", 2, { 0x1ffffu, 0x7fffffu }, { 0, 17 }, NULL, 0, false },
-        { "one in two", 1, { 0xa5a5a5a5u }, { 5 }, NULL, 0, false },
-        { "the last two", 1, { UINT32_MAX }, { PARTED_SUBMESHES - 2 }, NULL, 0, false },
-        { "one past the last", 1, { 1 }, { PARTED_SUBMESHES }, NULL, 0, false },
-        { "in one material", 1, { 0x00ffff00u }, { 3 }, &pulled, 0, false },
-        { "faded", 1, { 0x00ffff00u }, { 3 }, NULL, SR_FIXED_1 / 2, false },
-        { "depth alone", 1, { 0x0f0f0f0fu }, { 1 }, NULL, 0, true },
+        { "in two draws", 2, { 0x0001ffffu, 0xfffe0000u }, PARTED_SUBMESHES, NULL, 0, false },
+        { "one in two", 1, { 0xa5a5a5a5u }, PARTED_SUBMESHES, NULL, 0, false },
+        { "the last two", 1, { 0xc0000000u }, PARTED_SUBMESHES, NULL, 0, false },
+        { "one past the last", 1, { 0x80000000u }, PARTED_SUBMESHES - 1, NULL, 0, false },
+        { "in one material", 1, { 0x07fff800u }, PARTED_SUBMESHES, &pulled, 0, false },
+        { "faded", 1, { 0x07fff800u }, PARTED_SUBMESHES, NULL, SR_FIXED_1 / 2, false },
+        { "depth alone", 1, { 0x1e1e1e1eu }, PARTED_SUBMESHES, NULL, 0, true },
     };
     const struct
     {
@@ -1839,26 +1839,18 @@ static void check_submeshes(sr_allocator_t a)
         for (size_t c = 0; c < sizeof(cases) / sizeof(*cases); ++c)
         {
             // Expected: the mesh whole, the submeshes not drawn having no material.
-            bool drawn[PARTED_SUBMESHES] = { false };
-            for (uint32_t k = 0; k < cases[c].count; ++k)
-            {
-                for (uint32_t bit = 0; bit < 32; ++bit)
-                {
-                    const uint32_t i = cases[c].firsts[k] + bit;
-                    if (((cases[c].masks[k] >> bit) & 1u) != 0 && i < PARTED_SUBMESHES) { drawn[i] = true; }
-                }
-            }
+            const uint32_t drawn = cases[c].masks[0] | cases[c].masks[1];
             for (uint32_t i = 0; i < PARTED_SUBMESHES; ++i)
             {
                 some_submeshes[i] = submeshes[i];
-                if (!drawn[i]) { some_submeshes[i].material = NULL; }
+                if (((drawn >> i) & 1u) == 0) { some_submeshes[i].material = NULL; }
             }
+            mesh.submeshes_count = some_mesh.submeshes_count = cases[c].submeshes_count;
             p.depth_alone = cases[c].depth_alone;
             p.count = 1;
             place_mesh(&p.parts[0], &some_mesh, cases[c].material, 0, SR_FLOAT_TO_FIXED(-0.6f), 0, SR_FLOAT_TO_FIXED(1.3f));
             p.parts[0].fade = cases[c].fade;
             p.parts[0].submeshes = 0;
-            p.parts[0].submeshes_first = 7;         // Ignored.
             draw_parted(&p, NULL, pixmap, &sr_run_serial);
             for (int32_t row = 0; row < HEIGHT; ++row) { memcpy(expected[row], sr_backbuffer_row(pixmap, row), sizeof(expected[row])); }
             if (c == 0) { memcpy(first_expected, expected, sizeof(expected)); }
@@ -1874,7 +1866,6 @@ static void check_submeshes(sr_allocator_t a)
                 p.parts[k] = p.parts[0];
                 p.parts[k].mesh = &mesh;
                 p.parts[k].submeshes = cases[c].masks[k];
-                p.parts[k].submeshes_first = cases[c].firsts[k];
             }
             for (size_t w = 0; w < sizeof(ways) / sizeof(*ways); ++w)
             {
@@ -1923,8 +1914,8 @@ static void check_submeshes(sr_allocator_t a)
     }
 
     // Each mask three frames into a banded display, the third of which skips every band, then the
-    // next, whose first frame must not: the mask changes, then its first submesh, then to all.
-    const uint32_t masks[4][2] = { { 0xffffu, 0 }, { 0xff00ffu, 0 }, { 0xff00ffu, 9 }, { 0, 9 } };
+    // next, whose first frame must not.
+    const uint32_t masks[4] = { 0xffffu, 0xff00ffu, 0xff00ff00u, 0 };
     sr_display_t* display = sr_display_create(WIDTH, HEIGHT, 8, a, NULL, &send, NULL, a);
     p.depth_alone = false;
     p.count = 1;
@@ -1932,8 +1923,7 @@ static void check_submeshes(sr_allocator_t a)
     p.parts[0].fade = 0;
     for (int32_t f = 0; f < 12; ++f)
     {
-        p.parts[0].submeshes = masks[f / 3][0];
-        p.parts[0].submeshes_first = masks[f / 3][1];
+        p.parts[0].submeshes = masks[f / 3];
         draw_parted(&p, NULL, pixmap, &sr_run_serial);
         draw_parted(&p, NULL, display->backbuffer, 0);
         const uint32_t sends = present_counting_sends(display);
@@ -1949,6 +1939,56 @@ static void check_submeshes(sr_allocator_t a)
     sr_display_destroy(display);
     sr_3d_z_buffer_destroy(p.z_buffer);
     sr_backbuffer_destroy(pixmap);
+}
+
+// An asset pack's mesh of as many submeshes as one can have loads, and one of more doesn't. The
+// writer asserts it, so the mesh of more is made from the pack's bytes: the first submesh's record
+// repeated after everything else, the pack's size (at 8) raised, and the mesh's record changed to
+// count them (at 50) and point to them (at 60).
+static void check_asset_submeshes(sr_allocator_t a)
+{
+    enum { RECORD_SIZE = 20, REPEATS = SR_3D_MESH_MAX_SUBMESHES + 1 };
+    static sr_3d_submesh_t submeshes[PARTED_SUBMESHES];
+    sr_3d_mesh_t mesh;
+    part_mesh(&mesh, submeshes);
+    const sr_assets_entry_t entry = { SR_ASSETS_TYPE_MESH, "mesh", &mesh };
+    void* pack = NULL;
+    uint32_t size = 0;
+    bool right = sr_assets_write(&entry, 1, a, &pack, &size);
+    if (right)
+    {
+        const uint32_t records = (size + 3u) & ~3u;
+        const uint32_t longer_size = records + REPEATS * RECORD_SIZE;
+        uint8_t* bytes = (uint8_t*)a.allocate(a.data, longer_size);
+        memset(bytes, 0, longer_size);
+        memcpy(bytes, pack, size);
+        uint32_t sections;
+        uint32_t record;
+        uint32_t first;
+        uint32_t header_size;
+        memcpy(&header_size, bytes + 8, sizeof(header_size));
+        memcpy(&sections, bytes + 16, sizeof(sections));
+        memcpy(&record, bytes + sections + 20 * SR_ASSETS_TYPE_MESH + 8, sizeof(record));
+        memcpy(&first, bytes + record + 60, sizeof(first));
+        right = header_size == size;
+        memcpy(bytes + 8, &longer_size, sizeof(longer_size));
+        for (uint32_t i = 0; i < REPEATS; ++i) { memcpy(bytes + records + i * RECORD_SIZE, bytes + first, RECORD_SIZE); }
+        memcpy(bytes + record + 60, &records, sizeof(records));
+        for (uint16_t count = SR_3D_MESH_MAX_SUBMESHES; count <= REPEATS; ++count)
+        {
+            memcpy(bytes + record + 50, &count, sizeof(count));
+            sr_assets_t* assets = sr_assets_load(bytes, longer_size, a);
+            right = right && (assets != NULL) == (count <= SR_3D_MESH_MAX_SUBMESHES);
+            sr_assets_unload(assets);
+        }
+        a.free(a.data, bytes);
+        a.free(a.data, pack);
+    }
+    if (!right)
+    {
+        fprintf(stderr, "an asset pack: a mesh of %d submeshes didn't load, or one of more did\n", SR_3D_MESH_MAX_SUBMESHES);
+        check.failed = true;
+    }
 }
 
 // sr_3d_material_blends: a transparency, an additive material and an alpha pixmap do, a keyed map
@@ -3218,6 +3258,7 @@ int main(int argc, char** argv)
     check_staged_clear(a);
     check_clear_image(a);
     check_submeshes(a);
+    check_asset_submeshes(a);
     check_material_blends();
     sr_display_t* display = sr_display_create(536, 240, 0, a, NULL, &send, NULL, a);
 

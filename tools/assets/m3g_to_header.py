@@ -1885,6 +1885,8 @@ class Converter:
                 entry.append(f"            .material = {'&' + material if material else 'NULL'},")
                 submesh_lines.append("        {\n" + "\n".join(entry) + "\n        },")
                 part += 1
+        if part > 32:
+            raise M3GError(f"a mesh with {part} submeshes: sr_3d draws at most 32 (SR_3D_MESH_MAX_SUBMESHES)")
         lines.append("    static const sr_3d_submesh_t submeshes[] PROGMEM = {")
         lines += submesh_lines
         lines.append("    };")
