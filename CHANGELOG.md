@@ -10,6 +10,12 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- Drawing some of a mesh's submeshes in sr_3d: `sr_3d_draw_mesh_args_t::submeshes`, a bit each,
+  0 for all, with the same field in `sr_3d_mesh_instance_t` for lists, so that a mesh's blended
+  submeshes can be drawn after everything opaque. Code that fills in an `sr_3d_mesh_instance_t`
+  field by field must set `submeshes` to 0. A mesh has at most 32 submeshes
+  (`SR_3D_MESH_MAX_SUBMESHES`): drawing one with more asserts, and `sr_assets_load` refuses it.
+  `sr_3d_material_blends()` says whether a material blends.
 - `sr_3d_clear`'s `.image` takes an image of any size, stretched to the whole backbuffer as
   `sr_draw_image()` scales, a keyed one's key left, and still deferred. One of the backbuffer's
   size draws as it did.

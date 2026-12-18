@@ -1692,6 +1692,332 @@ static void check_staged_clear(sr_allocator_t a)
     sr_backbuffer_destroy(reference);
 }
 
+// The teapot's strips shared between as many submeshes as a mesh can have, smooth, specular, flat
+// and drawn on both sides in turn.
+enum { PARTED_SUBMESHES = SR_3D_MESH_MAX_SUBMESHES };
+static const sr_3d_material_t parted_materials[4] = {
+    { .ambient = { SR_FIXED_1 / 8, SR_FIXED_1 / 8, SR_FIXED_1 / 8 }, .diffuse = { SR_FIXED_1, SR_FIXED_1 / 2, SR_FIXED_1 / 4 } },
+    { .diffuse = { SR_FIXED_1 / 4, SR_FIXED_1, SR_FIXED_1 / 2 }, .specular = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 }, .shininess = SR_INT32_TO_FIXED(20) },
+    { .ambient = { 0, 0, SR_FIXED_1 / 4 }, .diffuse = { SR_FIXED_1 / 2, SR_FIXED_1 / 4, SR_FIXED_1 }, .shading = SR_3D_SHADE_FLAT },
+    { .ambient = { SR_FIXED_1 / 4, 0, 0 }, .diffuse = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 / 4 }, .culling = SR_3D_CULL_NONE },
+};
+
+static void part_mesh(sr_3d_mesh_t* mesh, sr_3d_submesh_t* submeshes)
+{
+    *mesh = *utah_teapot_mesh();
+    const sr_3d_submesh_t* whole = &mesh->submeshes[0];
+    assert(mesh->submeshes_count == 1 && whole->triangle_colors == NULL && whole->strip_lengths_count >= PARTED_SUBMESHES);
+    uint32_t vertex = 0;
+    for (uint32_t i = 0; i < PARTED_SUBMESHES; ++i)
+    {
+        const uint32_t first = whole->strip_lengths_count * i / PARTED_SUBMESHES;
+        const uint32_t end = whole->strip_lengths_count * (i + 1) / PARTED_SUBMESHES;
+        sr_3d_submesh_t* submesh = &submeshes[i];
+        *submesh = *whole;
+        submesh->strips = whole->strips + vertex;
+        submesh->strip_lengths = whole->strip_lengths + first;
+        submesh->strip_lengths_count = (uint16_t)(end - first);
+        const uint32_t first_vertex = vertex;
+        for (uint32_t strip = first; strip < end; ++strip) { vertex += whole->strip_lengths[strip]; }
+        submesh->strips_count = (uint16_t)(vertex - first_vertex);
+        submesh->material = &parted_materials[i % 4];
+    }
+    mesh->submeshes = submeshes;
+    mesh->submeshes_count = PARTED_SUBMESHES;
+}
+
+// What check_submeshes draws, with what, and into what.
+typedef struct
+{
+    sr_3d_camera_t camera;
+    sr_3d_light_t light;
+    sr_3d_z_buffer_t* z_buffer;
+    sr_3d_mesh_instance_t parts[2];         // The mesh, in one draw or two.
+    uint32_t count;
+    bool depth_alone;                       // Draws them into the z-buffer alone, then a cube.
+    sr_3d_mesh_instance_t cube;
+} parted_t;
+
+static void draw_parted(const parted_t* p, sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_run_parallel_t run)
+{
+    sr_3d_clear(backbuffer, p->z_buffer, SR_PIXEL_BLACK);
+    sr_backbuffer_t* target = p->depth_alone ? NULL : backbuffer;
+    if (list != NULL)
+    {
+        sr_3d_prepare_meshes(list, target, p->z_buffer, &p->camera, &p->light, p->parts, p->count, .run = run);
+        sr_3d_draw_triangle_list(list, target, .run = run);
+    }
+    else
+    {
+        for (uint32_t i = 0; i < p->count; ++i)
+        {
+            const sr_3d_mesh_instance_t* part = &p->parts[i];
+            sr_3d_draw_mesh(target, p->z_buffer, &p->camera, &p->light, part->mesh, NULL, &part->model, .run = run, .material = part->material, .fade = part->fade, .submeshes = part->submeshes);
+        }
+    }
+    if (p->depth_alone) { sr_3d_draw_mesh(backbuffer, p->z_buffer, &p->camera, &p->light, p->cube.mesh, NULL, &p->cube.model, .run = run); }
+}
+
+// Some of a mesh's submeshes (sr_3d_draw_mesh_args_t::submeshes) draw what the mesh does with the
+// rest having no material, and all of them in two draws what one does: straight into a pixmap, on
+// threads, which split it, through triangle lists of 1, 3 and 8 bands, and into displays whole and
+// of 3 and 8 bands, prepared once or, where another display has the list, as they are. A banded
+// display draws its bands again when the submeshes change alone.
+static void check_submeshes(sr_allocator_t a)
+{
+    enum { WIDTH = 96, HEIGHT = 64 };
+    static sr_3d_submesh_t submeshes[PARTED_SUBMESHES];
+    static sr_3d_submesh_t some_submeshes[PARTED_SUBMESHES];
+    static sr_pixel_t expected[HEIGHT][WIDTH];
+    static sr_pixel_t first_expected[HEIGHT][WIDTH];
+    sr_3d_mesh_t mesh;
+    part_mesh(&mesh, submeshes);
+    sr_3d_mesh_t some_mesh = mesh;
+    some_mesh.submeshes = some_submeshes;
+    sr_backbuffer_t* pixmap = sr_pixmap_create(WIDTH, HEIGHT, NULL, a, a);
+
+    parted_t p;
+    memset(&p, 0, sizeof(p));
+    p.z_buffer = sr_3d_z_buffer_create(WIDTH, HEIGHT, a);
+    p.camera.half_width = SR_INT32_TO_FIXED(WIDTH / 2);
+    p.camera.half_height = SR_INT32_TO_FIXED(HEIGHT / 2);
+    sr_3d_transform_identity(&p.camera.transform);
+    sr_3d_transform_translate(&p.camera.transform, 0, 0, SR_INT32_TO_FIXED(4));
+    sr_3d_transform_identity(&p.light.transform);
+    p.light.color.r = p.light.color.g = p.light.color.b = SR_FIXED_1;
+    place_mesh(&p.cube, cube_mesh(), NULL, 0, 0, 0, SR_FLOAT_TO_FIXED(1.0f));
+
+    const sr_3d_material_t pulled = { .ambient = { SR_FIXED_1 / 2, 0, SR_FIXED_1 / 2 }, .depth_offset_units = -SR_FIXED_1 };
+    const struct
+    {
+        const char* what;
+        uint32_t count;
+        uint32_t masks[2];
+        uint16_t submeshes_count;           // The mesh's: its first submeshes.
+        const sr_3d_material_t* material;
+        sr_fixed_t fade;
+        bool depth_alone;
+    } cases[] = {
+        { "in two draws", 2, { 0x0001ffffu, 0xfffe0000u }, PARTED_SUBMESHES, NULL, 0, false },
+        { "one in two", 1, { 0xa5a5a5a5u }, PARTED_SUBMESHES, NULL, 0, false },
+        { "the last two", 1, { 0xc0000000u }, PARTED_SUBMESHES, NULL, 0, false },
+        { "one past the last", 1, { 0x80000000u }, PARTED_SUBMESHES - 1, NULL, 0, false },
+        { "in one material", 1, { 0x07fff800u }, PARTED_SUBMESHES, &pulled, 0, false },
+        { "faded", 1, { 0x07fff800u }, PARTED_SUBMESHES, NULL, SR_FIXED_1 / 2, false },
+        { "depth alone", 1, { 0x1e1e1e1eu }, PARTED_SUBMESHES, NULL, 0, true },
+    };
+    const struct
+    {
+        const char* what;
+        uint16_t list_bands;                // A triangle list's, or 0 for sr_3d_draw_mesh.
+        bool display;
+        uint16_t band_rows;                 // The display's.
+        bool threads;
+        bool as_is;                         // Another display has the list that meshes are prepared into.
+    } ways[] = {
+        { "a pixmap", 0, false, 0, false, false },
+        { "a pixmap on threads", 0, false, 0, true, false },
+        { "a list of 1 band", 1, false, 0, false, false },
+        { "a list of 3 bands", 3, false, 0, false, false },
+        { "a list of 8 bands", 8, false, 0, false, false },
+        { "a list of 1 band on threads", 1, false, 0, true, false },
+        { "a list of 3 bands on threads", 3, false, 0, true, false },
+        { "a list of 8 bands on threads", 8, false, 0, true, false },
+        { "a display", 0, true, 0, false, false },
+        { "a display on threads", 0, true, 0, true, false },
+        { "a display of 3 bands", 0, true, 22, false, false },
+        { "a display of 3 bands on threads", 0, true, 22, true, false },
+        { "a display of 8 bands", 0, true, 8, false, false },
+        { "a display of 8 bands on threads", 0, true, 8, true, false },
+        { "a display of 8 bands, as they are", 0, true, 8, false, true },
+    };
+    for (int32_t orthographic = 0; orthographic < 2; ++orthographic)
+    {
+        const sr_fixed_t aspect = SR_FIXED_DIV(p.camera.half_width, p.camera.half_height);
+        if (orthographic != 0) { sr_3d_orthographic_init(&p.camera.projection, SR_FIXED_MUL(SR_INT32_TO_FIXED(3), aspect), SR_INT32_TO_FIXED(3), SR_FIXED_1 / 2, SR_INT32_TO_FIXED(20)); }
+        else { sr_3d_perspective_init(&p.camera.projection, SR_INT32_TO_FIXED(45), aspect, SR_FIXED_1 / 2, SR_INT32_TO_FIXED(20)); }
+        for (size_t c = 0; c < sizeof(cases) / sizeof(*cases); ++c)
+        {
+            // Expected: the mesh whole, the submeshes not drawn having no material.
+            const uint32_t drawn = cases[c].masks[0] | cases[c].masks[1];
+            for (uint32_t i = 0; i < PARTED_SUBMESHES; ++i)
+            {
+                some_submeshes[i] = submeshes[i];
+                if (((drawn >> i) & 1u) == 0) { some_submeshes[i].material = NULL; }
+            }
+            mesh.submeshes_count = some_mesh.submeshes_count = cases[c].submeshes_count;
+            p.depth_alone = cases[c].depth_alone;
+            p.count = 1;
+            place_mesh(&p.parts[0], &some_mesh, cases[c].material, 0, SR_FLOAT_TO_FIXED(-0.6f), 0, SR_FLOAT_TO_FIXED(1.3f));
+            p.parts[0].fade = cases[c].fade;
+            p.parts[0].submeshes = 0;
+            draw_parted(&p, NULL, pixmap, &sr_run_serial);
+            for (int32_t row = 0; row < HEIGHT; ++row) { memcpy(expected[row], sr_backbuffer_row(pixmap, row), sizeof(expected[row])); }
+            if (c == 0) { memcpy(first_expected, expected, sizeof(expected)); }
+            else if (memcmp(first_expected, expected, sizeof(expected)) == 0)
+            {
+                fprintf(stderr, "submeshes, %s: the pixels of the whole mesh\n", cases[c].what);
+                check.failed = true;
+            }
+
+            p.count = cases[c].count;
+            for (uint32_t k = 0; k < p.count; ++k)
+            {
+                p.parts[k] = p.parts[0];
+                p.parts[k].mesh = &mesh;
+                p.parts[k].submeshes = cases[c].masks[k];
+            }
+            for (size_t w = 0; w < sizeof(ways) / sizeof(*ways); ++w)
+            {
+                // Depth alone is drawn at once, so not into a z-buffer whose clear a display defers.
+                if (ways[w].display && p.depth_alone) { continue; }
+                bool same = true;
+                if (ways[w].display)
+                {
+                    sr_display_t* display = sr_display_create(WIDTH, HEIGHT, ways[w].band_rows, a, NULL, &send, NULL, a);
+                    if (ways[w].threads) { display->run = &platform_run_parallel; }
+                    sr_display_t* other = NULL;
+                    sr_3d_z_buffer_t* other_depth = NULL;
+                    if (ways[w].as_is)
+                    {
+                        // Its meshes recorded, by drawing 2D after them, and not yet drawn.
+                        other = sr_display_create(WIDTH, HEIGHT / 2, 8, a, NULL, &send, NULL, a);
+                        other_depth = sr_3d_z_buffer_create(WIDTH, HEIGHT / 2, a);
+                        sr_3d_draw_mesh(other->backbuffer, other_depth, &p.camera, &p.light, p.cube.mesh, NULL, &p.cube.model);
+                        sr_fill_rect(other->backbuffer, SR_CLIP_CHECKED_NONE, 0, 0, 1, 1, SR_PIXEL_WHITE);
+                    }
+                    draw_parted(&p, NULL, display->backbuffer, 0);
+                    sr_display_present(display);
+                    for (int32_t row = 0; row < HEIGHT; ++row) { same = same && memcmp(&screen[row * CAPTURE_MAX_WIDTH], expected[row], sizeof(expected[row])) == 0; }
+                    if (other != NULL)
+                    {
+                        sr_display_present(other);
+                        sr_3d_z_buffer_destroy(other_depth);
+                        sr_display_destroy(other);
+                    }
+                    sr_display_destroy(display);
+                }
+                else
+                {
+                    sr_3d_triangle_list_t* list = ways[w].list_bands != 0 ? sr_3d_triangle_list_create(a, ways[w].list_bands) : NULL;
+                    draw_parted(&p, list, pixmap, ways[w].threads ? &platform_run_parallel : &sr_run_serial);
+                    for (int32_t row = 0; row < HEIGHT; ++row) { same = same && memcmp(sr_backbuffer_row(pixmap, row), expected[row], sizeof(expected[row])) == 0; }
+                    if (list != NULL) { sr_3d_triangle_list_destroy(list); }
+                }
+                if (!same)
+                {
+                    fprintf(stderr, "submeshes, %s, %s%s: not the pixels expected\n", cases[c].what, ways[w].what, orthographic != 0 ? ", orthographic" : "");
+                    check.failed = true;
+                }
+            }
+        }
+    }
+
+    // Each mask three frames into a banded display, the third of which skips every band, then the
+    // next, whose first frame must not.
+    const uint32_t masks[4] = { 0xffffu, 0xff00ffu, 0xff00ff00u, 0 };
+    sr_display_t* display = sr_display_create(WIDTH, HEIGHT, 8, a, NULL, &send, NULL, a);
+    p.depth_alone = false;
+    p.count = 1;
+    p.parts[0].material = NULL;
+    p.parts[0].fade = 0;
+    for (int32_t f = 0; f < 12; ++f)
+    {
+        p.parts[0].submeshes = masks[f / 3];
+        draw_parted(&p, NULL, pixmap, &sr_run_serial);
+        draw_parted(&p, NULL, display->backbuffer, 0);
+        const uint32_t sends = present_counting_sends(display);
+        bool same = true;
+        for (int32_t row = 0; row < HEIGHT; ++row) { same = same && memcmp(&screen[row * CAPTURE_MAX_WIDTH], sr_backbuffer_row(pixmap, row), WIDTH * sizeof(sr_pixel_t)) == 0; }
+        if (!same || (f % 3 == 0 && sends == 0))
+        {
+            fprintf(stderr, "submeshes, a banded display, frame %d: %u bands sent%s\n", (int)f, (unsigned)sends, same ? "" : ", not the pixels expected");
+            check.failed = true;
+        }
+        if (f % 3 == 2) { expect_sends("the same submeshes again", sends, 0); }
+    }
+    sr_display_destroy(display);
+    sr_3d_z_buffer_destroy(p.z_buffer);
+    sr_backbuffer_destroy(pixmap);
+}
+
+// An asset pack's mesh of as many submeshes as one can have loads, and one of more doesn't. The
+// writer asserts it, so the mesh of more is made from the pack's bytes: the first submesh's record
+// repeated after everything else, the pack's size (at 8) raised, and the mesh's record changed to
+// count them (at 50) and point to them (at 60).
+static void check_asset_submeshes(sr_allocator_t a)
+{
+    enum { RECORD_SIZE = 20, REPEATS = SR_3D_MESH_MAX_SUBMESHES + 1 };
+    static sr_3d_submesh_t submeshes[PARTED_SUBMESHES];
+    sr_3d_mesh_t mesh;
+    part_mesh(&mesh, submeshes);
+    const sr_assets_entry_t entry = { SR_ASSETS_TYPE_MESH, "mesh", &mesh };
+    void* pack = NULL;
+    uint32_t size = 0;
+    bool right = sr_assets_write(&entry, 1, a, &pack, &size);
+    if (right)
+    {
+        const uint32_t records = (size + 3u) & ~3u;
+        const uint32_t longer_size = records + REPEATS * RECORD_SIZE;
+        uint8_t* bytes = (uint8_t*)a.allocate(a.data, longer_size);
+        memset(bytes, 0, longer_size);
+        memcpy(bytes, pack, size);
+        uint32_t sections;
+        uint32_t record;
+        uint32_t first;
+        uint32_t header_size;
+        memcpy(&header_size, bytes + 8, sizeof(header_size));
+        memcpy(&sections, bytes + 16, sizeof(sections));
+        memcpy(&record, bytes + sections + 20 * SR_ASSETS_TYPE_MESH + 8, sizeof(record));
+        memcpy(&first, bytes + record + 60, sizeof(first));
+        right = header_size == size;
+        memcpy(bytes + 8, &longer_size, sizeof(longer_size));
+        for (uint32_t i = 0; i < REPEATS; ++i) { memcpy(bytes + records + i * RECORD_SIZE, bytes + first, RECORD_SIZE); }
+        memcpy(bytes + record + 60, &records, sizeof(records));
+        for (uint16_t count = SR_3D_MESH_MAX_SUBMESHES; count <= REPEATS; ++count)
+        {
+            memcpy(bytes + record + 50, &count, sizeof(count));
+            sr_assets_t* assets = sr_assets_load(bytes, longer_size, a);
+            right = right && (assets != NULL) == (count <= SR_3D_MESH_MAX_SUBMESHES);
+            sr_assets_unload(assets);
+        }
+        a.free(a.data, bytes);
+        a.free(a.data, pack);
+    }
+    if (!right)
+    {
+        fprintf(stderr, "an asset pack: a mesh of %d submeshes didn't load, or one of more did\n", SR_3D_MESH_MAX_SUBMESHES);
+        check.failed = true;
+    }
+}
+
+// sr_3d_material_blends: a transparency, an additive material and an alpha pixmap do, a keyed map
+// and one that writes no colour don't.
+static void check_material_blends(void)
+{
+    const sr_backbuffer_t alpha_map = { .type = sr_backbuffer_type_alpha };
+    const sr_backbuffer_t keyed_map = { .type = sr_backbuffer_type_keyed };
+    const struct
+    {
+        const char* what;
+        sr_3d_material_t material;
+        bool blends;
+    } cases[] = {
+        { "opaque", { .compositing = SR_3D_DEPTH_WRITE_OFF }, false },
+        { "a transparency", { .transparency = 1 }, true },
+        { "additive", { .compositing = SR_3D_BLEND_ADD }, true },
+        { "an alpha pixmap", { .diffuse_map = &alpha_map }, true },
+        { "a keyed map", { .diffuse_map = &keyed_map }, false },
+        { "no colour written", { .transparency = SR_FIXED_1 / 2, .diffuse_map = &alpha_map, .compositing = SR_3D_COLOR_WRITE_OFF | SR_3D_BLEND_ADD }, false },
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i)
+    {
+        if (sr_3d_material_blends(&cases[i].material) == cases[i].blends) { continue; }
+        fprintf(stderr, "sr_3d_material_blends, %s: expected %s\n", cases[i].what, cases[i].blends ? "true" : "false");
+        check.failed = true;
+    }
+}
+
 // A frame of check_clear_image: cleared to an image and the staged depth, then a cube drawn over
 // it, or with no cube, the clear alone. With reference, the image is drawn by sr_draw_image after
 // a plain clear.
@@ -2272,6 +2598,7 @@ static void mesh_checks(sr_allocator_t a)
         m.instances[i].material = NULL;
         m.instances[i].fog = NULL;
         m.instances[i].fade = 0;
+        m.instances[i].submeshes = 0;
         sr_3d_placement_t place = { { SR_INT32_TO_FIXED(i - 1), 0, 0 }, { 0, 0, 0, 0 }, { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } };
         sr_3d_quaternion_rotation(&place.rotation, SR_INT32_TO_FIXED(30), 0, SR_FIXED_1, 0);
         sr_3d_transform_from_placement(&m.instances[i].model, &place);
@@ -2304,6 +2631,7 @@ static void mesh_checks(sr_allocator_t a)
         m.teapots[i].material = NULL;
         m.teapots[i].fog = NULL;
         m.teapots[i].fade = 0;
+        m.teapots[i].submeshes = 0;
         memset(&m.teapots[i].pose, 0, sizeof(m.teapots[i].pose));
         sr_3d_placement_t place = { { SR_INT32_TO_FIXED(i * 2 - 1) * 6 / 5, -SR_FIXED_1 * 4 / 5, 0 }, { 0, 0, 0, 0 }, { SR_FIXED_1 / 2, SR_FIXED_1 / 2, SR_FIXED_1 / 2 } };
         sr_3d_quaternion_rotation(&place.rotation, SR_INT32_TO_FIXED(40 + 50 * i), 0, SR_FIXED_1, 0);
@@ -2929,6 +3257,9 @@ int main(int argc, char** argv)
     check_depth_only(a);
     check_staged_clear(a);
     check_clear_image(a);
+    check_submeshes(a);
+    check_asset_submeshes(a);
+    check_material_blends();
     sr_display_t* display = sr_display_create(536, 240, 0, a, NULL, &send, NULL, a);
 
     // The app's test images.

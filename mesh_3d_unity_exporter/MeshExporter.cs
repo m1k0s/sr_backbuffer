@@ -1254,6 +1254,11 @@ namespace Editor
 			{
 				Debug.LogError($"'{mesh.Name}' has more vertices than sr_3d_mesh_t's 16-bit indices reach.");
 			}
+			int submeshes = mesh.Submeshes.FindAll(s => s.Material != null).Count;
+			if (submeshes > 32)
+			{
+				Debug.LogError($"'{mesh.Name}' has {submeshes} submeshes: an sr_3d_mesh_t has at most 32 (SR_3D_MESH_MAX_SUBMESHES).");
+			}
 			return order;
 		}
 

@@ -445,8 +445,8 @@ mask. As the order is total, the result is the same wherever the list started, a
 regression hashes. Its worst case is a cut or a turn with many blended parts: measure that one
 (step 13).
 
-A part is drawn by `sr_3d_draw_mesh()` with a new `.submeshes`, a mask of the submeshes to draw from
-`.submeshes_first` on, 0 for all. A mesh of two parts transforms its vertices twice (issue 366).
+A part is drawn by `sr_3d_draw_mesh()` with a new `.submeshes`, a mask of the submeshes to draw,
+0 for all: a mesh has at most 32. A mesh of two parts transforms its vertices twice (issue 366).
 Opaque parts keep index order (issue 365 for front to back).
 
 ### Layers
@@ -634,9 +634,9 @@ so whoever lands second brings master in. 6 to 11 are the shortest way to a game
 1. **Layers.** The field on both structs, the pack's records, the writer, `make_pack.py`'s and
    `MeshExporter.cs`'s copies of them. *Done when* a layer survives a pack, and a pack from before
    loads with 0.
-2. **`.submeshes`** and `.submeshes_first` in the draw arguments and `sr_3d_mesh_instance_t`, and a
-   public function saying whether a material blends, which the order needs and sr_3d keeps to
-   itself today. A banded display's record must see the mask. *Done when* an opaque mesh drawn in
+2. **`.submeshes`** in the draw arguments and `sr_3d_mesh_instance_t`, and a public
+   function saying whether a material blends, which the order needs and sr_3d keeps to itself
+   today. A banded display's record must see the mask. *Done when* an opaque mesh drawn in
    two masks gives the pixels of one draw, at 1, 3 and 8 bands, and `/perf` shows whole meshes cost
    what they did.
 3. **The clear's image** stretched to the viewport, with a keyed one's key left. *Done when* an

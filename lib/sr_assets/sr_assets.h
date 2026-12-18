@@ -317,7 +317,7 @@ typedef struct
     int32_t texcoords0_scale;           // sr_3d_mesh_t::texcoords0_scale.
     uint32_t colors_offset;             // sr_3d_mesh_t::colors, or 0: colors_count * 4 bytes.
     uint16_t colors_count;              // sr_3d_mesh_t::colors_count, at most 256.
-    uint16_t submeshes_count;           // sr_3d_mesh_t::submeshes_count.
+    uint16_t submeshes_count;           // sr_3d_mesh_t::submeshes_count, at most SR_3D_MESH_MAX_SUBMESHES.
     uint32_t vertex_colors_offset;      // sr_3d_mesh_t::vertex_colors, or 0: vertices_count bytes.
     uint8_t color[4];                   // sr_3d_mesh_t::color.
     uint32_t submeshes_offset;          // Its submeshes (sr_assets_file_submesh_t), submeshes_count of them.
@@ -688,6 +688,7 @@ static bool sr_assets_load_mesh(const sr_assets_pack_t* pack, const sr_assets_t*
     const void* vertex_colors;
     const void* submesh_records;
     if (record->positions_range_log2 < -16 || record->positions_range_log2 > 15 || record->colors_count > 256 ||
+        record->submeshes_count > SR_3D_MESH_MAX_SUBMESHES ||
         !sr_assets_array(pack, record->positions_offset, vertices * 3u, 2, 2, false, &positions) ||
         !sr_assets_array(pack, record->normals_offset, vertices * 3u, 1, 1, true, &normals) ||
         !sr_assets_array(pack, record->texcoords0_offset, vertices * 2u, 2, 2, true, &texcoords) ||
@@ -1167,6 +1168,7 @@ static void sr_assets_writer_mesh(sr_assets_writer_t* writer, const sr_3d_mesh_t
     memcpy(record->color, mesh->color, sizeof(record->color));
 
     // The submeshes' records, then each one's arrays.
+    assert(mesh->submeshes_count <= SR_3D_MESH_MAX_SUBMESHES);
     record->submeshes_count = mesh->submeshes_count;
     record->submeshes_offset = mesh->submeshes_count == 0 ? 0 : sr_assets_writer_reserve(writer, (size_t)mesh->submeshes_count * sizeof(sr_assets_file_submesh_t));
     sr_assets_file_submesh_t submesh_record;
