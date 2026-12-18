@@ -935,6 +935,7 @@ WARN_LOGFILE           =
 
 INPUT                  = . \
                          ../sr_3d \
+                         ../sr_3d_scene \
                          ../sr_assets \
                          ../nuklear \
                          ../../platforms/common

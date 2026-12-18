@@ -5,3 +5,4 @@ lib/nuklear/nuklear_backbuffer.c
 external/Nuklear-4.13.4/demo/demo.c
 apps/shared/sr_backbuffer_implementation.c
 apps/shared/sr_3d_implementation.c
+apps/shared/sr_3d_scene_implementation.c
