@@ -61,13 +61,13 @@ extern "C" {
  *    depth spread evenly from the far plane to the near one, cleared lazily. Or none, to draw meshes
  *    back to front and save its memory. Meshes and sprites can be drawn into a z-buffer alone,
  *    NULL for the backbuffer, to keep their depth.
- *  - **Drawing:** sr_3d_clear() clears the backbuffer and the z-buffer, to a colour or to a
- *    picture and its depth staged once to start later frames from, sr_3d_draw_mesh() draws a
- *    mesh and sr_3d_draw_sprites() sprites. Into a display's backbuffer they are deferred and
- *    batched with the meshes and sprites drawn after them, so they can be called before sr_display_wait(), which prepares the batch
- *    while the last frame is sent. Triangle lists split the work in two explicitly: prepare
- *    meshes while the backbuffer is busy and on several threads, then draw the triangles in
- *    bands of rows on several threads.
+ *  - **Drawing:** sr_3d_clear() clears the backbuffer and the z-buffer, to a colour or to a picture
+ *    and its depth staged once to start later frames from, or the z-buffer alone, to draw over what
+ *    is drawn. sr_3d_draw_mesh() draws a mesh and sr_3d_draw_sprites() sprites. Into a display's
+ *    backbuffer they are deferred and batched with the meshes and sprites drawn after them, so they
+ *    can be called before sr_display_wait(), which prepares the batch while the last frame is sent.
+ *    Triangle lists split the work in two explicitly: prepare meshes while the backbuffer is busy
+ *    and on several threads, then draw the triangles in bands of rows on several threads.
  *  - **Picking:** which mesh or sprite a point of the screen shows, and where on it: a ray through
  *    the point (sr_3d_camera_ray()) met with meshes (sr_3d_pick_mesh()), giving the triangle, its
  *    depth, the point and normal in the world and the blend of its vertices there
@@ -489,6 +489,8 @@ struct sr_3d_z_buffer_t
     sr_backbuffer_t target;             ///< A backbuffer of its size with no pixels, its scissor the whole of it: what a NULL backbuffer draws into.
     const sr_3d_z_buffer_t* source;     ///< What it was cleared to (sr_3d_clear_args_t::depth), or NULL for far: a segment is cleared to the source's depth there.
     uint32_t version;                   ///< Changes when it is cleared and when something is drawn or prepared with it, so that a banded display redraws what starts from it when it has changed.
+    uint8_t* far_rows;                  ///< A byte per row: nonzero once the row has been cleared to far since the z-buffer was cleared to its source (sr_3d_clear_args_t::z_buffer_only), so that it no longer starts from it. All 0 without a source.
+    bool source_covered;                ///< Whether such a clear has been drawn or recorded, so that what is drawn from now on doesn't start from the source.
 };
 
 /** @} */
@@ -1127,7 +1129,7 @@ void sr_3d_orthographic_init(sr_3d_projection_t* projection, sr_fixed_t width, s
  *  Creates a z-buffer, cleared.
  *  @param width        the width in pixels, at most 16383: the backbuffer's it is drawn with.
  *  @param height       the height in pixels: the backbuffer's it is drawn with.
- *  @param allocator    the allocator for it: a block for the z-buffer with its masks, 4 bytes per
+ *  @param allocator    the allocator for it: a block for the z-buffer with its masks, 5 bytes per
  *                      row, plus one for the depths, 2 bytes per pixel.
  *  @return the z-buffer, or NULL if width or height is 0, width is too wide or an allocation
  *  fails, which leaves nothing allocated.
@@ -1145,6 +1147,10 @@ void sr_3d_z_buffer_destroy(sr_3d_z_buffer_t* z_buffer);
  *  cleared. Call it once a frame, before drawing, or call sr_3d_clear(), which clears the
  *  backbuffer too. A frame whose materials neither test nor write depth can skip it. The
  *  meshes deferred into a display's backbuffer with this z-buffer are drawn first.
+ *
+ *  Between two passes of a frame, clear it with sr_3d_clear() and
+ *  sr_3d_clear_args_t::z_buffer_only instead. This function clears it at once, which on a banded
+ *  display is before the first pass is drawn, as that happens when the frame is presented.
  *  @param z_buffer the z-buffer.
  */
 void sr_3d_z_buffer_clear(sr_3d_z_buffer_t* z_buffer);
@@ -1412,6 +1418,7 @@ typedef struct
     sr_pixel_t color;                   ///< The colour to clear to, where there is no image or a keyed image's key leaves it.
     sr_backbuffer_t* image;             ///< A pixmap of any size, or NULL for none: drawn over the colour as sr_draw_image() draws it, a keyed pixmap's pixels equal to its key left (sr_backbuffer_type_keyed). One of the backbuffer's size has its pixels within its own scissor each drawn over the same pixel. One of another size has the part within its own scissor stretched to the whole backbuffer, picking the nearest pixel.
     const sr_3d_z_buffer_t* depth;      ///< A z-buffer of the z-buffer's size, drawn with the same projection and itself cleared to far, whose depth the z-buffer starts from; or NULL for far.
+    bool z_buffer_only;                 ///< Clears the z-buffer alone, to far, and leaves the pixels: what is drawn next goes over everything drawn before it. The colour is ignored, and the image and the depth must be NULL. False, the default, clears both.
 } sr_3d_clear_args_t;
 
 /**
@@ -1428,6 +1435,12 @@ typedef struct
  *    scissor, which only clips it. The depth is never scaled.
  *  - The depth is taken lazily, as it is cleared: a part of the z-buffer is copied from it when
  *    depth is first tested or written there, so the cost is in proportion to what is drawn.
+ *  - sr_3d_clear_args_t::z_buffer_only clears the z-buffer alone, for a pass drawn over what the
+ *    frame already holds: a weapon or a 3D HUD over the world, or the world over a 2D background.
+ *    It clears the whole z-buffer, whatever the scissor, and does nothing without one. Into a
+ *    display's backbuffer it is deferred between the meshes before and after it, which are still
+ *    prepared together by sr_display_wait(). The meshes already deferred are drawn first only if
+ *    they have another z-buffer or scissor. The pixels are the same as into a pixmap.
  *  @code
  *  sr_3d_clear(backbuffer, z_buffer, sr_pack_pixel(30, 34, 46));
  *  sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, floor_mesh, NULL, &floor_model);
@@ -1438,16 +1451,25 @@ typedef struct
  *  @endcode
  *  @param backbuffer   the backbuffer: a pixmap, or a display's backbuffer.
  *  @param z_buffer     the z-buffer (sr_3d_z_buffer_t), or NULL for none.
- *  @param args         what to clear to (sr_3d_clear_args_t).
+ *  @param args         what to clear, and to what (sr_3d_clear_args_t).
  */
 void sr_3d_clear_with_args(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, sr_3d_clear_args_t args);
 
 /**
  *  Starts a frame of 3D: sr_3d_clear_with_args() with the colour last, then an image and depth by
- *  name (sr_3d_clear_args_t).
+ *  name (sr_3d_clear_args_t). Or, within a frame, clears the z-buffer alone.
  *  @code
  *  sr_3d_clear(backbuffer, z_buffer, SR_PIXEL_BLACK);
  *  sr_3d_clear(backbuffer, z_buffer, SR_PIXEL_BLACK, .image = background, .depth = background_depth);
+ *  @endcode
+ *  Two passes, the second over the first whatever their depths:
+ *  @code
+ *  sr_3d_clear(backbuffer, z_buffer, SR_PIXEL_BLACK);
+ *  sr_3d_draw_mesh(backbuffer, z_buffer, &camera, &light, level, NULL, &level_model);
+ *  sr_3d_clear(backbuffer, z_buffer, 0, .z_buffer_only = true);
+ *  sr_3d_draw_mesh(backbuffer, z_buffer, &weapon_camera, &light, weapon, NULL, &weapon_model);
+ *  sr_display_wait(display);       // prepares both passes while the last frame is sent
+ *  sr_display_present(display);
  *  @endcode
  */
 #define sr_3d_clear(backbuffer, z_buffer, ...) \
@@ -1518,7 +1540,7 @@ typedef struct
  *    or not, are deferred together, whatever their cameras and lights, which are copied.
  *    sr_display_wait() prepares them before it waits, those with the same camera and light as
  *    sr_3d_prepare_meshes() does. They are drawn when anything else is drawn into the
- *    backbuffer, when the z-buffer is cleared or when the frame is presented.
+ *    backbuffer, when sr_3d_z_buffer_clear() clears the z-buffer or when the frame is presented.
  *    So it can be called before sr_display_wait(), as it writes no pixels until then, and
  *    preparing overlaps the last frame being sent. Drawing 2D between meshes costs more than
  *    drawing it after them. The pixels are the same as drawing each mesh at once. The mesh, the
@@ -2356,7 +2378,8 @@ static void sr_3d_z_buffer_fill_segments(sr_3d_depth_t* row, const sr_3d_depth_t
 }
 
 // Clears the given segments of row y, and marks them cleared: to the far value, or those its
-// source (sr_3d_z_buffer_t::source) has cleared to the source's depth.
+// source (sr_3d_z_buffer_t::source) has cleared to the source's depth, unless the row has been
+// cleared to far since.
 static void sr_3d_z_buffer_clear_segments(sr_3d_z_buffer_t* z_buffer, int32_t y, uint32_t segments)
 {
     assert(segments != 0);
@@ -2368,7 +2391,7 @@ static void sr_3d_z_buffer_clear_segments(sr_3d_z_buffer_t* z_buffer, int32_t y,
     sr_3d_profile_counters.segments_cleared += (uint32_t)SR_POPCOUNT32(segments);
 #endif
     const sr_3d_z_buffer_t* source = z_buffer->source;
-    if (source != NULL)
+    if (source != NULL && z_buffer->far_rows[y] == 0)
     {
         const uint32_t kept = segments & source->cleared[y];
         sr_3d_z_buffer_fill_segments(row, source->depth + offset, z_buffer->width, shift, kept);
@@ -6318,16 +6341,17 @@ typedef struct
     sr_3d_camera_t camera;
     sr_3d_light_t light;                // Meshes': sprites, which aren't lit, have the group before's, or zeros.
     uint32_t first_segment;             // Its first segment of sr_3d_draw_mesh_list, once prepared: its last is before the next prepared group's first, or prepared_end_segment.
+    bool clears_depth;                  // Led by a clear of the z-buffer alone (sr_3d_clear_args_t::z_buffer_only).
 } sr_3d_draw_mesh_group_t;
 
 // The meshes sr_3d_draw_mesh and the sprites sr_3d_draw_sprites have deferred into a display's
 // backbuffer (sr_backbuffer_defer), in groups drawn in the order called: consecutive calls with
 // the same backbuffer, z-buffer, scissor and threads, led or not by an sr_3d_clear with that
 // z-buffer and scissor. A call that differs in any of them draws those queued first; one with
-// another camera or light starts a group. sr_display_wait prepares them
-// (sr_deferred_mode_prepare); those queued after that are prepared as they are drawn. Like the
-// scratch, it is shared by every call, its arrays allocated through the first display's
-// allocator, grown and kept.
+// another camera or light, or after a clear of the z-buffer alone, starts a group.
+// sr_display_wait prepares them (sr_deferred_mode_prepare); those queued after that are prepared
+// as they are drawn. Like the scratch, it is shared by every call, its arrays allocated through
+// the first display's allocator, grown and kept.
 typedef struct
 {
     sr_backbuffer_t* backbuffer;        // The backbuffer they are deferred into, or NULL if none are.
@@ -6338,6 +6362,7 @@ typedef struct
     int16_t scissor_y1;
     bool clear;                         // Led by sr_3d_clear: drawing them clears the backbuffer within the scissor and the z-buffer, as clear_args say, first.
     sr_3d_clear_args_t clear_args;
+    bool clears_depth;                  // Whether the z-buffer alone has been cleared since the last group, which the next one takes.
     sr_run_parallel_t run;              // The threads, once anything is queued.
     sr_3d_mesh_instance_t* instances;   // The meshes queued.
     uint32_t count;
@@ -6366,7 +6391,7 @@ sr_3d_z_buffer_t* sr_3d_z_buffer_create(uint16_t width, uint16_t height, sr_allo
 
     // The z-buffer and its masks in one small block (internal RAM, on the ESP32), the depths
     // in a large one.
-    sr_3d_z_buffer_t* z_buffer = (sr_3d_z_buffer_t*)allocator.allocate(allocator.data, sizeof(sr_3d_z_buffer_t) + sizeof(uint32_t) * height);
+    sr_3d_z_buffer_t* z_buffer = (sr_3d_z_buffer_t*)allocator.allocate(allocator.data, sizeof(sr_3d_z_buffer_t) + (sizeof(uint32_t) + sizeof(uint8_t)) * height);
     if (z_buffer == NULL) { return NULL; }
     z_buffer->depth = (sr_3d_depth_t*)allocator.allocate(allocator.data, sizeof(sr_3d_depth_t) * width * (size_t)height);
     if (z_buffer->depth == NULL)
@@ -6375,6 +6400,8 @@ sr_3d_z_buffer_t* sr_3d_z_buffer_create(uint16_t width, uint16_t height, sr_allo
         return NULL;
     }
     z_buffer->cleared = (uint32_t*)(z_buffer + 1);
+    z_buffer->far_rows = (uint8_t*)(z_buffer->cleared + height);
+    memset(z_buffer->far_rows, 0, height);
     z_buffer->width = width;
     z_buffer->height = height;
     uint32_t shift = 5;
@@ -6408,8 +6435,23 @@ static void sr_3d_z_buffer_restart(sr_3d_z_buffer_t* z_buffer, const sr_3d_z_buf
     // Only the masks: segments are cleared to the far value (0), or the source's depth, when
     // depth is first tested or written in them.
     memset(z_buffer->cleared, 0, sizeof(uint32_t) * z_buffer->height);
+    if (z_buffer->source != NULL) { memset(z_buffer->far_rows, 0, z_buffer->height); }
     z_buffer->source = source;
+    z_buffer->source_covered = false;
     ++z_buffer->version;
+}
+
+// Clears rows first_row to last_row of a z-buffer to far, lazily, leaving every other row as it
+// is: threads clear rows of their own while others draw (sr_3d_z_buffer_restart resets what they
+// share). A row stops starting from the source rather than the z-buffer.
+static void sr_3d_z_buffer_clear_rows(sr_3d_z_buffer_t* z_buffer, int32_t first_row, int32_t last_row)
+{
+    if (first_row < 0) { first_row = 0; }
+    if (last_row >= z_buffer->height) { last_row = z_buffer->height - 1; }
+    if (first_row > last_row) { return; }
+    const size_t rows = (size_t)(last_row - first_row + 1);
+    memset(z_buffer->cleared + first_row, 0, sizeof(uint32_t) * rows);
+    if (z_buffer->source != NULL) { memset(z_buffer->far_rows + first_row, 1, rows); }
 }
 
 void sr_3d_z_buffer_clear(sr_3d_z_buffer_t* z_buffer)
@@ -6533,6 +6575,7 @@ typedef struct
     size_t scratch_capacity;            // In bytes.
     uint32_t inputs[2];                 // sr_3d_draw_mesh_list's: a hash of what it was prepared from (sr_3d_draw_mesh_add, sr_3d_draw_sprites_add).
     uint32_t pointees[2];               // sr_3d_draw_mesh_list's: a hash of what its batches reach by pointer as they draw, materials and their textures' versions, sprites' images' versions, which sr_3d_triangle_list_hash adds to its triangles'.
+    sr_3d_z_buffer_t* clears;           // sr_3d_draw_mesh_list's: the z-buffer whose rows each band clears to far before drawing it (sr_3d_clear_args_t::z_buffer_only), or NULL.
 } sr_3d_triangle_list_segment_t;
 
 // Adds bytes, a whole number of words, to a hash of two 32-bit lanes, as sr_backbuffer.h hashes a
@@ -6798,6 +6841,7 @@ static sr_3d_triangle_list_segment_t* sr_3d_triangle_list_add_segments(sr_3d_tri
         first[i].refused = 0;
         first[i].entry_count = 0;
         first[i].entries_refused = 0;
+        first[i].clears = NULL;
     }
     list->segment_count = needed;
     return first;
@@ -6995,7 +7039,8 @@ static void sr_3d_clear_backbuffer(sr_backbuffer_t* backbuffer, const sr_3d_clea
 }
 
 // Draws one band of a list (an sr_job_t: band first_band + index): its segments' triangles,
-// segment by segment, with the scissor cut down to its rows, first clearing those rows if asked.
+// segment by segment, with the scissor cut down to its rows, first clearing those rows if asked,
+// and the z-buffer's before a segment that clears them.
 // Bands write disjoint rows of the backbuffer and the z-buffer, so they can be drawn at the same
 // time, and a band's rows are still in the cache when its triangles are drawn into them.
 static void sr_3d_triangle_list_draw_band(void* data, uint32_t index)
@@ -7017,6 +7062,7 @@ static void sr_3d_triangle_list_draw_band(void* data, uint32_t index)
     for (uint32_t s = draw->first_segment; s < draw->end_segment; ++s)
     {
         const sr_3d_triangle_list_segment_t* segment = &list->segments[s];
+        if (segment->clears != NULL) { sr_3d_z_buffer_clear_rows(segment->clears, backbuffer.scissor_y0, backbuffer.scissor_y1); }
         if (segment->entry_count == 0) { continue; }
         for (uint32_t i = segment->band_start[band]; i < segment->band_start[band + 1]; ++i)
         {
@@ -7090,7 +7136,12 @@ static void sr_3d_triangle_list_draw_bands(sr_3d_triangle_list_t* list, sr_backb
         // prepared, which a band backbuffer's can be shorter than.
         const bool same = backbuffer->scissor_y0 == list->band_y0 && backbuffer->scissor_y1 == list->band_y0 + list->band_rows - 1;
         const uint32_t mask = same ? 0xffffu : (uint16_t)~(SR_CLIP_CHECKED_TOP | SR_CLIP_CHECKED_BOTTOM);
-        for (uint32_t s = first_segment; s < end_segment; ++s) { sr_3d_triangle_list_draw_segment(&list->segments[s], backbuffer, mask); }
+        for (uint32_t s = first_segment; s < end_segment; ++s)
+        {
+            const sr_3d_triangle_list_segment_t* segment = &list->segments[s];
+            if (segment->clears != NULL) { sr_3d_z_buffer_clear_rows(segment->clears, backbuffer->scissor_y0, backbuffer->scissor_y1); }
+            sr_3d_triangle_list_draw_segment(segment, backbuffer, mask);
+        }
     }
 }
 
@@ -10136,7 +10187,7 @@ static void sr_3d_draw_mesh_segments(sr_backbuffer_t* backbuffer, const sr_3d_z_
     }
 
     // The rows of the bands its triangles are in, within the scissor: none if it has none, every
-    // one if a segment's aren't filed under bands (a list of one band).
+    // one if a segment's aren't filed under bands (a list of one band) or it clears the z-buffer.
     bool drawn = false;
     bool every = false;
     uint32_t first = UINT32_MAX;
@@ -10144,6 +10195,7 @@ static void sr_3d_draw_mesh_segments(sr_backbuffer_t* backbuffer, const sr_3d_z_
     for (uint32_t s = first_segment; s < end_segment; ++s)
     {
         const sr_3d_triangle_list_segment_t* segment = &list->segments[s];
+        if (segment->clears != NULL) { drawn = every = true; }
         if (segment->size == 0) { continue; }
         drawn = true;
         if (segment->entry_count == 0) { every = true; }
@@ -10183,7 +10235,7 @@ static void sr_3d_draw_mesh_segments(sr_backbuffer_t* backbuffer, const sr_3d_z_
     uint32_t inputs[2] = { 0x811c9dc5u, end_segment - first_segment };
     for (uint32_t s = first_segment; s < end_segment; ++s) { sr_3d_hash_words(inputs, list->segments[s].inputs, sizeof(inputs)); }
     // And the depth the z-buffer was cleared to, which they are tested against.
-    if (z_buffer != NULL && z_buffer->source != NULL)
+    if (z_buffer != NULL && z_buffer->source != NULL && !z_buffer->source_covered)
     {
         sr_3d_hash_words(inputs, &z_buffer->source, sizeof(z_buffer->source));
         sr_3d_hash_words(inputs, &z_buffer->source->version, sizeof(z_buffer->source->version));
@@ -10315,6 +10367,47 @@ static bool sr_3d_draw_mesh_groups_alike(const sr_3d_draw_mesh_group_t* a, const
     return memcmp(&a->camera, &b->camera, sizeof(a->camera)) == 0 && memcmp(&a->light, &b->light, sizeof(a->light)) == 0;
 }
 
+// Clears the rows of a z-buffer in a band (an sr_draw_callback_t).
+static void sr_3d_clear_depth_recorded(sr_backbuffer_t* backbuffer, const void* data)
+{
+    sr_3d_z_buffer_t* z_buffer = *(sr_3d_z_buffer_t* const*)data;
+    sr_3d_z_buffer_clear_rows(z_buffer, backbuffer->scissor_y0, backbuffer->scissor_y1);
+}
+
+// Clears the whole of a z-buffer to far between what has been drawn into the backbuffer and what
+// is drawn next: at once, or into a backbuffer that records, recorded in every band, as what was
+// drawn before it is still to be drawn there.
+static void sr_3d_clear_depth(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer)
+{
+    if (!sr_backbuffer_is_recording(backbuffer))
+    {
+        sr_3d_z_buffer_restart(z_buffer, NULL);
+        return;
+    }
+    const int16_t x0 = backbuffer->scissor_x0;
+    const int16_t y0 = backbuffer->scissor_y0;
+    const int16_t x1 = backbuffer->scissor_x1;
+    const int16_t y1 = backbuffer->scissor_y1;
+    sr_scissor_reset(backbuffer);
+    sr_draw_callback(backbuffer, 0, (int16_t)(backbuffer->height - 1), &sr_3d_clear_depth_recorded, &z_buffer, sizeof(z_buffer));
+    backbuffer->scissor_x0 = x0;
+    backbuffer->scissor_y0 = y0;
+    backbuffer->scissor_x1 = x1;
+    backbuffer->scissor_y1 = y1;
+    z_buffer->source_covered = true;
+}
+
+// Has a group's first segment, prepared and about to be drawn now, clear the z-buffer's rows in
+// each band before it: the scissor's. No band reaches the rows outside it, which nothing queued
+// draws in, so they are cleared here.
+static void sr_3d_draw_mesh_clear_in_bands(const sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, uint32_t first_segment)
+{
+    sr_3d_draw_mesh_list->segments[first_segment].clears = z_buffer;
+    sr_3d_z_buffer_clear_rows(z_buffer, 0, backbuffer->scissor_y0 - 1);
+    sr_3d_z_buffer_clear_rows(z_buffer, backbuffer->scissor_y1 + 1, z_buffer->height - 1);
+    z_buffer->source_covered = true;
+}
+
 // Draws what is deferred into sr_3d_draw_mesh_queue's backbuffer, with the scissor it was drawn
 // with: the clear leading it, then the groups, those prepared already and then the rest, in
 // order. Or forgets it, or prepares the groups and keeps them. The backbuffer calls it (an
@@ -10351,12 +10444,14 @@ static void sr_3d_draw_mesh_run_queue(sr_backbuffer_t* backbuffer, sr_deferred_m
     const uint32_t group_count = queue->group_count;
     const uint32_t prepared_groups = queue->prepared_groups;
     const bool clear = queue->clear;
+    const bool clears_depth = queue->clears_depth;
     queue->backbuffer = NULL;
     queue->count = 0;
     queue->sprite_count = 0;
     queue->group_count = 0;
     queue->prepared_groups = 0;
     queue->clear = false;
+    queue->clears_depth = false;
     if (mode == sr_deferred_mode_draw)
     {
         sr_3d_draw_mesh_swap_scissor(backbuffer, queue);
@@ -10371,13 +10466,19 @@ static void sr_3d_draw_mesh_run_queue(sr_backbuffer_t* backbuffer, sr_deferred_m
         }
         // Those prepared, all at once. A recording takes each run of them with one camera and
         // light as a batch of its own, so that one that moves doesn't have the bands that only
-        // the others reach drawn again.
+        // the others reach drawn again. It also records a clear of the z-buffer alone between two
+        // batches: one is replayed only in the bands it reaches, and the clear is for them all.
         const bool recording = sr_backbuffer_is_recording(backbuffer);
+        for (uint32_t i = 0; i < prepared_groups && !recording; ++i)
+        {
+            if (queue->groups[i].clears_depth) { sr_3d_draw_mesh_clear_in_bands(backbuffer, queue->z_buffer, queue->groups[i].first_segment); }
+        }
         uint32_t g = 0;
         while (g < prepared_groups)
         {
+            if (recording && queue->groups[g].clears_depth) { sr_3d_clear_depth(backbuffer, queue->z_buffer); }
             const uint32_t first_segment = queue->groups[g++].first_segment;
-            while (g < prepared_groups && (!recording || sr_3d_draw_mesh_groups_alike(&queue->groups[g - 1], &queue->groups[g]))) { ++g; }
+            while (g < prepared_groups && (!recording || (!queue->groups[g].clears_depth && sr_3d_draw_mesh_groups_alike(&queue->groups[g - 1], &queue->groups[g])))) { ++g; }
             const uint32_t end_segment = g < prepared_groups ? queue->groups[g].first_segment : queue->prepared_end_segment;
             sr_3d_draw_mesh_segments(backbuffer, queue->z_buffer, first_segment, end_segment, queue->run, clear_args);
             clear_args = NULL;
@@ -10385,6 +10486,8 @@ static void sr_3d_draw_mesh_run_queue(sr_backbuffer_t* backbuffer, sr_deferred_m
         for (; g < group_count; ++g)
         {
             const sr_3d_draw_mesh_group_t* group = &queue->groups[g];
+            // Those before it have been drawn, or recorded.
+            if (group->clears_depth) { sr_3d_clear_depth(backbuffer, queue->z_buffer); }
             uint32_t first_segment;
             if (SR_3D_DRAW_MESH_LISTS && sr_3d_draw_mesh_add_group(backbuffer, queue, group, &first_segment))
             {
@@ -10407,6 +10510,8 @@ static void sr_3d_draw_mesh_run_queue(sr_backbuffer_t* backbuffer, sr_deferred_m
         }
         // Nothing queued.
         if (clear_args != NULL) { sr_3d_clear_backbuffer(backbuffer, clear_args); }
+        // Cleared after the last group.
+        if (clears_depth) { sr_3d_clear_depth(backbuffer, queue->z_buffer); }
         sr_3d_draw_mesh_swap_scissor(backbuffer, queue);
     }
     // The groups prepared let go of the list, which empties unless a recording still has some of
@@ -10448,7 +10553,19 @@ static bool sr_3d_draw_mesh_start(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t*
     queue->scissor_x1 = backbuffer->scissor_x1;
     queue->scissor_y1 = backbuffer->scissor_y1;
     queue->clear = false;
+    queue->clears_depth = false;
     return true;
+}
+
+// Whether what is drawn into the backbuffer with a z-buffer and its scissor can't be queued with
+// what sr_3d_draw_mesh_queue holds.
+static bool sr_3d_draw_mesh_queue_differs(const sr_backbuffer_t* backbuffer, const sr_3d_z_buffer_t* z_buffer)
+{
+    const sr_3d_draw_mesh_queue_t* queue = &sr_3d_draw_mesh_queue;
+    return queue->backbuffer != NULL &&
+        (queue->backbuffer != backbuffer || queue->z_buffer != z_buffer ||
+         queue->scissor_x0 != backbuffer->scissor_x0 || queue->scissor_y0 != backbuffer->scissor_y0 ||
+         queue->scissor_x1 != backbuffer->scissor_x1 || queue->scissor_y1 != backbuffer->scissor_y1);
 }
 
 // Grows one of the queue's arrays to hold count more items of size bytes after used of them, and
@@ -10471,11 +10588,7 @@ static bool sr_3d_draw_mesh_queue_add(sr_backbuffer_t* backbuffer, sr_3d_z_buffe
     if (backbuffer->display == NULL) { return false; }
     sr_3d_draw_mesh_queue_t* queue = &sr_3d_draw_mesh_queue;
     const bool sprites = light == NULL;
-    if (queue->backbuffer != NULL &&
-        (queue->backbuffer != backbuffer || queue->z_buffer != z_buffer ||
-         queue->scissor_x0 != backbuffer->scissor_x0 || queue->scissor_y0 != backbuffer->scissor_y0 ||
-         queue->scissor_x1 != backbuffer->scissor_x1 || queue->scissor_y1 != backbuffer->scissor_y1 ||
-         (queue->group_count > 0 && queue->run != run)))
+    if (sr_3d_draw_mesh_queue_differs(backbuffer, z_buffer) || (queue->group_count > 0 && queue->run != run))
     {
         sr_3d_draw_mesh_queued(false);
     }
@@ -10499,8 +10612,9 @@ static bool sr_3d_draw_mesh_queue_add(sr_backbuffer_t* backbuffer, sr_3d_z_buffe
 
     if (queue->backbuffer == NULL && !sr_3d_draw_mesh_start(backbuffer, z_buffer)) { return false; }
     if (queue->group_count == 0) { queue->run = run; }
-    // The last group grows if it is drawn the same way, unless it is prepared already.
-    sr_3d_draw_mesh_group_t* last = queue->group_count > queue->prepared_groups ? &queue->groups[queue->group_count - 1] : NULL;
+    // The last group grows if it is drawn the same way, unless it is prepared already or the
+    // z-buffer has been cleared since.
+    sr_3d_draw_mesh_group_t* last = !queue->clears_depth && queue->group_count > queue->prepared_groups ? &queue->groups[queue->group_count - 1] : NULL;
     if (last != NULL && last->sprites == sprites && memcmp(&last->camera, camera, sizeof(*camera)) == 0 &&
         (sprites ? last->fog == sprite_fog : memcmp(&last->light, light, sizeof(*light)) == 0))
     {
@@ -10517,6 +10631,8 @@ static bool sr_3d_draw_mesh_queue_add(sr_backbuffer_t* backbuffer, sr_3d_z_buffe
         if (!sprites) { group->light = *light; }
         else if (group != queue->groups) { group->light = group[-1].light; }
         else { memset(&group->light, 0, sizeof(group->light)); }
+        group->clears_depth = queue->clears_depth;
+        queue->clears_depth = false;
     }
     return true;
 }
@@ -10557,11 +10673,35 @@ static bool sr_3d_draw_sprites_defer(sr_backbuffer_t* backbuffer, sr_3d_z_buffer
     return true;
 }
 
+// sr_3d_clear of the z-buffer alone: into a display's backbuffer, it leads the next group queued.
+static void sr_3d_clear_z_buffer_only(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer)
+{
+    sr_3d_draw_mesh_queue_t* queue = &sr_3d_draw_mesh_queue;
+    ++z_buffer->version;
+    if (backbuffer->display != NULL)
+    {
+        if (sr_3d_draw_mesh_queue_differs(backbuffer, z_buffer)) { sr_3d_draw_mesh_queued(false); }
+        if (queue->backbuffer != NULL || sr_3d_draw_mesh_start(backbuffer, z_buffer))
+        {
+            queue->clears_depth = true;
+            return;
+        }
+    }
+    if (queue->backbuffer != NULL && queue->z_buffer == z_buffer) { sr_3d_draw_mesh_queued(false); }
+    sr_3d_clear_depth(backbuffer, z_buffer);
+}
+
 void sr_3d_clear_with_args(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, sr_3d_clear_args_t args)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
     assert(args.image == NULL || (args.image != backbuffer && (args.image->type & sr_backbuffer_type_bitmap) == 0));
     assert(args.depth == NULL || z_buffer != NULL);
+    if (args.z_buffer_only)
+    {
+        assert(args.image == NULL && args.depth == NULL);
+        if (z_buffer != NULL) { sr_3d_clear_z_buffer_only(backbuffer, z_buffer); }
+        return;
+    }
     // Into a display's backbuffer, it leads the meshes drawn after it.
     if (backbuffer->display != NULL)
     {
