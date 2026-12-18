@@ -11,8 +11,9 @@
 # Gitea (tools/ci), whose runners take the same labels,
 # every job on every push: that is what sessions verify with (tools/ci.py). A push to master there
 # runs coverage alone when tools/land.py's merge has its branch tip's tree, which ci.py passed
-# (the tested job; a merge with --no-ci goes unchecked); a merge whose tree is new, as when master
-# moved after the branch last synced, runs every job. On GitHub, a push runs
+# (the tested job; a merge with --no-ci goes unchecked), and nothing but that job when it changes
+# only notes and docs, by land.py's rule; a merge whose tree is new, as when master moved after the
+# branch last synced, runs every job. On GitHub, a push runs
 # the Linux and coverage jobs alone; the macOS, Windows and ESP32 jobs run only when started by hand
 # (Actions, this workflow, "Run workflow"), as the local CI has run them before anything reaches
 # GitHub.
@@ -29,8 +30,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+# A branch's new push cancels its last run. Each of master's has a group of its own, so that none
+# is cancelled: a push of notes alone counts on the run before it to check the code.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.ref == 'refs/heads/master' && github.sha }}
   cancel-in-progress: true
 
 # ccache, where a job's image has it (the local CI's debian jobs, tools/ci/job-ubuntu.Dockerfile),
@@ -46,20 +49,33 @@ env:
 
 jobs:
   # On the local CI's master: whether the merge has its second parent's tree, the branch tip's
-  # that tools/land.py landed only once tools/ci.py had passed it. The jobs that need it run
-  # when it is skipped (every other push), as !cancelled() lets a job past a skipped need.
+  # that tools/land.py landed only once tools/ci.py had passed it; and whether the push changes
+  # only notes and docs (land.py's ci_status has the same rule: keep them in step), which skips
+  # coverage too. The jobs that need it run when it is skipped (every other push), as !cancelled()
+  # lets a job past a skipped need.
   tested:
     if: github.event_name == 'push' && github.ref == 'refs/heads/master' && github.server_url != 'https://github.com'
     runs-on: ubuntu-latest
     outputs:
       tested: ${{ steps.trees.outputs.tested }}
+      docs_only: ${{ steps.trees.outputs.docs_only }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
+      # Against master before the push, which may bring several merges. One that can't be fetched
+      # (a new branch's is all zeros) counts as code, as does a source file renamed into docs/.
       - id: trees
+        env:
+          BEFORE: ${{ github.event.before }}
         run: |
-          if [ "$(git rev-parse 'HEAD^{tree}')" = "$(git rev-parse -q --verify 'HEAD^2^{tree}')" ]; then
+          if git fetch -q --depth=1 origin "$BEFORE" &&
+              files=$(git diff --no-renames --name-only "$BEFORE" HEAD) &&
+              ! printf '%s\n' "$files" | grep -qvE '\.md$|^docs/|^\.claude/'; then
+            echo 'tested=true' >> "$GITHUB_OUTPUT"
+            echo 'docs_only=true' >> "$GITHUB_OUTPUT"
+            echo 'the push changes only notes and docs: no other job'
+          elif [ "$(git rev-parse 'HEAD^{tree}')" = "$(git rev-parse -q --verify 'HEAD^2^{tree}')" ]; then
             echo 'tested=true' >> "$GITHUB_OUTPUT"
             echo "the merge has its branch tip's tree, which passed: coverage alone"
           else
@@ -176,7 +192,8 @@ jobs:
 
   # A measurement, not a check: on master (after tools/land.py) and by hand, not on wip/ branches.
   coverage:
-    if: github.ref == 'refs/heads/master' || github.event_name == 'workflow_dispatch'
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.docs_only != 'true' && (github.ref == 'refs/heads/master' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
