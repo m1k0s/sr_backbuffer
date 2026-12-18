@@ -1659,6 +1659,147 @@ static void check_staged_clear(sr_allocator_t a)
     sr_backbuffer_destroy(reference);
 }
 
+// A frame of check_clear_image: cleared to an image and the staged depth, then a cube drawn over
+// it, or with no cube, the clear alone. With reference, the image is drawn by sr_draw_image after
+// a plain clear.
+static void draw_clear_image(sr_3d_triangle_list_t* list, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, const staged_scene_t* s, sr_backbuffer_t* image, const sr_3d_z_buffer_t* depth, bool cube, bool reference)
+{
+    const sr_pixel_t color = sr_pack_pixel(30, 34, 46);
+    if (reference)
+    {
+        sr_3d_clear(backbuffer, z_buffer, color, .depth = depth);
+        sr_draw_image(backbuffer, SR_CLIP_CHECKED_NONE, 0, 0, (int16_t)backbuffer->width, (int16_t)backbuffer->height, image, 0);
+    }
+    else
+    {
+        sr_3d_clear(backbuffer, z_buffer, color, .image = image, .depth = depth);
+    }
+    if (cube) { draw_staged_part(list, backbuffer, z_buffer, s, &s->light, s->still, 1, NULL, 0, list != NULL ? &sr_run_serial : 0); }
+}
+
+// sr_3d_clear to an image of another size than the backbuffer's gives the pixels of
+// sr_draw_image after a plain clear, smaller and larger than the backbuffer, opaque, keyed and
+// alpha, whole and from within its own scissor, with a staged depth of the z-buffer's size. On a
+// pixmap, and into a display whole-frame, on threads and banded, where bands are skipped while
+// the image is the same and drawn again when its pixels change or another takes its place. It
+// stays deferred past sr_display_wait.
+static void check_clear_image(sr_allocator_t a)
+{
+    enum { WIDTH = 96, HEIGHT = 64, FRAMES = 6, SIZES = 5, KINDS = 3, LEFT = 5, TOP = 4, SCISSOR_WIDTH = WIDTH - 11, SCISSOR_HEIGHT = HEIGHT - 9 };
+    static const uint16_t sizes[SIZES][2] = { { 13, 9 }, { 211, 149 }, { 31, 150 }, { WIDTH, 20 }, { 120, HEIGHT } };
+    static const char* const kinds[KINDS] = { "opaque", "keyed", "alpha" };
+    sr_backbuffer_t* reference = sr_pixmap_create(WIDTH, HEIGHT, NULL, a, a);
+    sr_backbuffer_t* pixmap = sr_pixmap_create(WIDTH, HEIGHT, NULL, a, a);
+    sr_3d_z_buffer_t* z_buffer = sr_3d_z_buffer_create(WIDTH, HEIGHT, a);
+    sr_3d_z_buffer_t* depth = sr_3d_z_buffer_create(WIDTH, HEIGHT, a);
+    sr_3d_triangle_list_t* list = sr_3d_triangle_list_create(a, 3);
+    sr_scissor(reference, LEFT, TOP, SCISSOR_WIDTH, SCISSOR_HEIGHT);
+    sr_scissor(pixmap, LEFT, TOP, SCISSOR_WIDTH, SCISSOR_HEIGHT);
+
+    staged_scene_t s;
+    memset(&s, 0, sizeof(s));
+    s.camera.half_width = SR_INT32_TO_FIXED(WIDTH / 2);
+    s.camera.half_height = SR_INT32_TO_FIXED(HEIGHT / 2);
+    sr_3d_perspective_init(&s.camera.projection, SR_INT32_TO_FIXED(55), SR_FIXED_DIV(s.camera.half_width, s.camera.half_height), SR_FIXED_1 / 2, SR_INT32_TO_FIXED(40));
+    sr_3d_transform_identity(&s.camera.transform);
+    sr_3d_transform_translate(&s.camera.transform, 0, 0, SR_INT32_TO_FIXED(5));
+    sr_3d_transform_identity(&s.light.transform);
+    s.light.color.r = s.light.color.g = s.light.color.b = SR_FIXED_1;
+    place_mesh(&s.still[0], cube_mesh(), NULL, 0, 0, 0, SR_INT32_TO_FIXED(1));
+    // In the staged depth alone, before part of the cube.
+    place_mesh(&s.hidden, cube_mesh(), NULL, SR_FIXED_1 / 2, 0, SR_INT32_TO_FIXED(1), SR_FIXED_1 / 2);
+    sr_3d_z_buffer_clear(depth);
+    draw_staged_part(list, NULL, depth, &s, NULL, &s.hidden, 1, NULL, 0, &sr_run_serial);
+
+    const uint16_t band_rows[4] = { 0, 0, 0, 16 };
+    for (int32_t test = 0; test < SIZES * KINDS * 2; ++test)
+    {
+        const int32_t kind = test / 2 % KINDS;
+        const uint16_t* size = sizes[test / 2 / KINDS];
+        const int32_t width = size[0];
+        const int32_t height = size[1];
+        // Two images, the second taking the first's place in the fourth frame.
+        sr_backbuffer_t* images[2];
+        sr_alpha_texel_t* texels = (sr_alpha_texel_t*)calloc((size_t)(width * height), sizeof(sr_alpha_texel_t));
+        sr_backbuffer_t alpha_image = { .buffer = (uint8_t*)texels, .width = size[0], .height = size[1], .pitch = (int32_t)(width * (int32_t)sizeof(sr_alpha_texel_t)),
+            .type = (sr_backbuffer_type_t)(sr_backbuffer_type_pixmap | sr_backbuffer_type_alpha | sr_backbuffer_type_external) };
+        for (int32_t i = 0; i < 2; ++i)
+        {
+            images[i] = sr_pixmap_create(size[0], size[1], NULL, a, a);
+            if (kind == 1) { images[i]->type = (sr_backbuffer_type_t)(images[i]->type | sr_backbuffer_type_keyed); }
+            for (int32_t y = 0; y < height; ++y)
+            {
+                for (int32_t x = 0; x < width; ++x)
+                {
+                    const uint8_t r = (uint8_t)(x * 37 + i * 90);
+                    const uint8_t g = (uint8_t)(y * 29);
+                    ((sr_pixel_t*)sr_backbuffer_row(images[i], y))[x] = kind == 1 && (x + 2 * y) % 3 == 0 ? images[i]->key : sr_pack_pixel(r, g, 90);
+                    texels[y * width + x] = sr_alpha_texel(r, g, 90, (uint8_t)(x * 20 + y * 6));
+                }
+            }
+        }
+        sr_backbuffer_t* first = kind == 2 ? &alpha_image : images[0];
+        sr_scissor_reset(first);
+        if (test % 2 != 0) { sr_scissor(first, 2, 1, (int16_t)(width - 5), (int16_t)(height - 3)); }
+
+        for (int32_t way = 0; way < 4; ++way)
+        {
+            sr_display_t* display = way == 0 ? NULL : sr_display_create(WIDTH, HEIGHT, band_rows[way], a, NULL, &send, NULL, a);
+            if (way == 2) { display->run = &platform_run_parallel; }
+            sr_backbuffer_t* backbuffer = way == 0 ? pixmap : display->backbuffer;
+            sr_scissor(backbuffer, LEFT, TOP, SCISSOR_WIDTH, SCISSOR_HEIGHT);
+            for (int32_t f = 0; f < FRAMES; ++f)
+            {
+                sr_backbuffer_t* image = f < 4 ? first : images[1];
+                // Its pixels change before the fourth frame; the last is the clear alone.
+                if (f == 3)
+                {
+                    if (kind == 2) { texels[width * (height / 2) + width / 2] ^= (sr_alpha_texel_t)0xffffffu; ++image->version; }
+                    else { sr_fill_rect(image, SR_CLIP_CHECKED_NONE, (int16_t)(width / 2), (int16_t)(height / 2 - way), 3, 1, SR_PIXEL_WHITE); }
+                }
+                const bool cube = f != FRAMES - 1;
+                draw_clear_image(list, reference, z_buffer, &s, image, depth, cube, true);
+                draw_clear_image(way == 0 ? list : NULL, backbuffer, z_buffer, &s, image, depth, cube, false);
+                uint32_t sends = 0;
+                if (display != NULL)
+                {
+                    sr_display_wait(display);
+                    if (display->deferred == NULL)
+                    {
+                        fprintf(stderr, "clear image: drawn before the frame was\n");
+                        check.failed = true;
+                    }
+                    sends = present_counting_sends(display);
+                }
+                bool same = true;
+                for (int32_t row = TOP; row < TOP + SCISSOR_HEIGHT; ++row)
+                {
+                    const sr_pixel_t* drawn = display == NULL ? (const sr_pixel_t*)sr_backbuffer_row(pixmap, row) + LEFT : &screen[row * CAPTURE_MAX_WIDTH + LEFT];
+                    same = same && memcmp(drawn, (const sr_pixel_t*)sr_backbuffer_row(reference, row) + LEFT, sizeof(sr_pixel_t) * SCISSOR_WIDTH) == 0;
+                }
+                if (!same)
+                {
+                    fprintf(stderr, "clear image, %s, %d by %d, scissor %d, way %d, frame %d: other pixels than sr_draw_image\n", kinds[kind], (int)width, (int)height, (int)(test % 2), (int)way, (int)f);
+                    check.failed = true;
+                }
+                // The triangles are hashed once they are the last frame's, so the third frame
+                // skips every band. A changed image, or another, covers all of them.
+                if (way == 3 && f == 2) { expect_sends("clear image, the same frame again", sends, 0); }
+                if (way == 3 && (f == 3 || f == 4)) { expect_sends(f == 3 ? "clear image, its pixels changed" : "clear image, another image", sends, HEIGHT / 16); }
+            }
+            if (display != NULL) { sr_display_destroy(display); }
+        }
+        sr_backbuffer_destroy(images[1]);
+        sr_backbuffer_destroy(images[0]);
+        free(texels);
+    }
+    sr_3d_triangle_list_destroy(list);
+    sr_3d_z_buffer_destroy(depth);
+    sr_3d_z_buffer_destroy(z_buffer);
+    sr_backbuffer_destroy(pixmap);
+    sr_backbuffer_destroy(reference);
+}
+
 // Makes an object with each of its allocations failing in turn, until one is made with none
 // failing: it comes back NULL having freed what it took, or made, and destroying it frees the
 // rest. Create makes it from failing_allocator.
@@ -2685,6 +2826,7 @@ int main(int argc, char** argv)
     check_asset_layers(a);
     check_depth_only(a);
     check_staged_clear(a);
+    check_clear_image(a);
     sr_display_t* display = sr_display_create(536, 240, 0, a, NULL, &send, NULL, a);
 
     // The app's test images.
