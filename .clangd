@@ -11,6 +11,11 @@ CompileFlags:
   Add: [-xc, -std=c99, -DSR_3D_IMPLEMENTATION]
 ---
 If:
+  PathMatch: lib/sr_3d_scene/sr_3d_scene\.h
+CompileFlags:
+  Add: [-xc, -std=c99, -DSR_3D_SCENE_IMPLEMENTATION]
+---
+If:
   PathMatch: lib/sr_assets/sr_assets\.h
 CompileFlags:
   Add: [-xc, -std=c99, -DSR_ASSETS_IMPLEMENTATION, -DSR_ASSETS_WRITER=1]

@@ -39,6 +39,7 @@ MESH_MARK = 'exported by mesh_3d_unity_exporter'
 AREAS = [
     ('lib: sr_backbuffer', ('lib/backbuffer/',)),
     ('lib: sr_3d', ('lib/sr_3d/',)),
+    ('lib: sr_3d_scene', ('lib/sr_3d_scene/',)),
     ('lib: Nuklear backend', ('lib/nuklear/',)),
     ('demo app + tests', ('apps/',)),
     ('platforms', ('platforms/',)),

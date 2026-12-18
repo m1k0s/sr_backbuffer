@@ -10,6 +10,10 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- `sr_3d_scene.h`, the start of a scene graph over `sr_3d.h`, in a header of its own: its types
+  (prefabs of nodes and their animations, scenes, worlds and handles), `sr_3d_world_create()`,
+  `sr_3d_world_destroy()` and `sr_3d_world_node()`. A world holds its root alone as yet: nothing
+  instantiates a prefab, plays its animations or draws it.
 - Layers on materials and sprites, `sr_3d_material_t::layer` and `sr_3d_sprite_t::layer`: -63 to
   63, lower ones drawn first, 0 by default, for code that orders what it draws, as M3G's
   Appearance has. sr_3d's own draw calls don't read them. Asset packs keep them: a pack from
