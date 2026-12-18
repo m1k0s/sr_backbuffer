@@ -38,6 +38,10 @@ With `--drop`, skip to Drop.
    change to the message means a new preview. If master moved during CI, say so, and that syncing
    means running CI again: the OK lands it as it is.
 7. **Land**, on the OK:
+   - Count again as in step 3, with the same exception: others land while the user reads. If
+     master has commits the user wasn't told of in step 6, ask step 3's question again, timer
+     and all. No lands it as it is. After a yes, `/sync` and CI: the OK still holds if the sync
+     had no conflicts and CI passes. Otherwise go back to step 5.
    - `ExitWorktree` with `keep` (`land.py` removes the worktree and the branch itself).
    - In the main checkout: `tools/land.py TASK -F FILE` in the background, unpiped. The merge
      is signed: tell the user it is waiting for Touch ID. `--keep` keeps the worktree, the
