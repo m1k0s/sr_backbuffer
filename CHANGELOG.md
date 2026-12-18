@@ -10,6 +10,15 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- `sr_3d_scene.h`, the start of a scene graph over `sr_3d.h`, in a header of its own: its types
+  (prefabs of nodes and their animations, scenes, worlds and handles), `sr_3d_world_create()`,
+  `sr_3d_world_destroy()` and `sr_3d_world_node()`. A world holds its root alone as yet: nothing
+  instantiates a prefab, plays its animations or draws it.
+- Layers on materials and sprites, `sr_3d_material_t::layer` and `sr_3d_sprite_t::layer`: -63 to
+  63, lower ones drawn first, 0 by default, for code that orders what it draws, as M3G's
+  Appearance has. sr_3d's own draw calls don't read them. Asset packs keep them: a pack from
+  before loads with 0, and older builds load a new one, without them. `sr_assets_load` refuses a
+  layer out of range.
 - `tools/assets/m3g_to_header.py` converts M3G's sprites (Sprite3D), which it skipped: each that
   differs from the others becomes an `sr_3d_sprite_t`, listed by `<NAME>_SPRITES(X)` in draw
   order (by layer, opaque before blended), and `make_pack.py` packs, compares and views them. Its

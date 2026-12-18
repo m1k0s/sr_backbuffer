@@ -572,6 +572,7 @@ typedef struct
     uint8_t shading;                    ///< SR_3D_SHADE_SMOOTH (0) or SR_3D_SHADE_FLAT.
     uint8_t culling;                    ///< Which faces are drawn: SR_3D_CULL_BACK (0, front faces only), SR_3D_CULL_FRONT or SR_3D_CULL_NONE.
     uint8_t perspective;                ///< SR_3D_PERSPECTIVE_CORRECT (0) or SR_3D_PERSPECTIVE_AFFINE.
+    int8_t layer;                       ///< Its layer, for code that orders what it draws: from -63 to 63, lower ones drawn first, 0 by default, as M3G's Appearance.setLayer(). sr_3d's draw calls don't read it: they draw in call order.
     sr_fixed_t depth_offset_factor;     ///< Moves each triangle in depth by this times its depth's steepest change from one pixel to the next, as M3G's CompositingMode.setDepthOffset(factor, units) does: negative towards the camera. With depth_offset_units, 0 for none. See depth_offset_units.
     sr_fixed_t depth_offset_units;      ///< Moves each triangle in depth by this many of the smallest steps the z-buffer tells apart, added to depth_offset_factor's: negative towards the camera. With both 0, the default, nothing moves. Only depth tests and writes see the offset, and it does nothing without a z-buffer or in builds with a debug overlay (SR_3D_DEBUG_STRIPS, SR_3D_DEBUG_VERTICES, SR_3D_DEBUG_CLIP). A triangle pushed beyond the farthest depth stays there.
 } sr_3d_material_t;
@@ -1565,6 +1566,7 @@ typedef struct
     uint8_t anchor;                 ///< Which point of it is at its position: SR_3D_SPRITE_CENTER (0) or SR_3D_SPRITE_BOTTOM.
     uint8_t compositing;            ///< SR_3D_DEPTH_TEST_OFF, SR_3D_DEPTH_WRITE_OFF and SR_3D_BLEND_ADD flags, as sr_3d_material_t::compositing, or 0 to test and write depth and draw over what is behind it. Drawn without a z-buffer, both depth flags are on.
     sr_pixel_t color;               ///< The colour of a bitmap's set bits.
+    int8_t layer;                   ///< Its layer, from -63 to 63, as sr_3d_material_t::layer: 0 by default, and not read by sr_3d's draw calls.
 } sr_3d_sprite_t;
 
 /**
