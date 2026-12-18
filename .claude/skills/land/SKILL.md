@@ -17,24 +17,32 @@ With `--drop`, skip to Drop.
    callers can see (API, behaviour, pixels); golden files updated with a change meant to alter
    pixels; the notes' word budgets when an `AGENTS.md` changed (`wc -w AGENTS.md */AGENTS.md
    */*/AGENTS.md`); no issue number in any commit message, in any form.
-3. **CI**, unless the branch changes only `*.md`, `docs/` or `.claude/`: say it takes about 8
+3. **Has master moved?** `git rev-list --count HEAD..master`, unless the branch changes only
+   `*.md`, `docs/` or `.claude/`. When it isn't 0, ask whether to sync first, yes or no, in a
+   paragraph of its own, after a line on what master brought (`git diff --stat HEAD...master`).
+   Yes: CI tests what lands. No: the merge is a tree no one tested, and master's own run checks
+   it, every job, after it lands. Ask in text, not with AskUserQuestion, which waits for ever:
+   run `sleep 300` in the background and end the turn. An answer stops the timer (TaskStop); if
+   it fires first, the user is away: say so and take yes. Yes is `/sync`, before CI.
+4. **CI**, unless the branch changes only `*.md`, `docs/` or `.claude/`: say it takes about 8
    minutes, then run `tools/ci.py` in the background, unpiped, and read its end when it
    finishes. A failure is fixed and committed, and CI run again; one that looks unrelated to
    the change is in `tools/ci/AGENTS.md`. With the local CI down, `tools/verify.sh --remote`.
    `--no-ci` only when the user says so.
-4. **Preview and message.** Run `tools/land.py TASK` (it runs anywhere) and write the merge
+5. **Preview and message.** Run `tools/land.py TASK` (it runs anywhere) and write the merge
    message to a file outside the worktree, its path written out (the guard refuses variables):
    the job's `tmp/` folder, or the session's scratch folder. Its subject is `Merge TASK: ` then
    what changed and why, as in `git log --merges`; a body only when the subject can't carry it.
-5. **Ask.** Report CI's result, summarise the preview (commits, files, CI status) and show the
-   message whole, then ask for the OK in a paragraph of its own. Wait for it: a change to the
-   message means a new preview.
-6. **Land**, on the OK:
+6. **Ask.** Report CI's result, summarise the preview (commits, files, CI status) and show the
+   message whole, then ask for the OK in a paragraph of its own. Wait for it, with no timer: a
+   change to the message means a new preview. If master moved during CI, say so, and that syncing
+   means running CI again: the OK lands it as it is.
+7. **Land**, on the OK:
    - `ExitWorktree` with `keep` (`land.py` removes the worktree and the branch itself).
    - In the main checkout: `tools/land.py TASK -F FILE` in the background, unpiped. The merge
      is signed: tell the user it is waiting for Touch ID. `--keep` keeps the worktree, the
      branch and its CI branches for more work.
-7. **After**: close each issue it finishes, naming the merge commit, and report what is left.
+8. **After**: close each issue it finishes, naming the merge commit, and report what is left.
 
    ```bash
    echo 'Done in abc1234.' | tools/issues.py close N
