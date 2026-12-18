@@ -165,7 +165,7 @@ def sync():
 
 def ci_status(branch):
     # Whether BRANCH may land as far as CI goes: (True or False, a line saying why).
-    files = git('diff', '--name-only', f'master...{branch}', cwd=main).splitlines()
+    files = git('diff', '--no-renames', '--name-only', f'master...{branch}', cwd=main).splitlines()
     if all(f.endswith('.md') or f.startswith(('docs/', '.claude/')) for f in files):
         return True, 'CI: not needed, as it changes only notes and docs'
     tree = git('rev-parse', f'{branch}^{{tree}}', cwd=main)
