@@ -439,6 +439,9 @@ to the pixels drawn is listed under Changed.
 
 ### Changed
 
+- `sr_3d_draw_mesh()` and `sr_3d_draw_sprites()` into a display's backbuffer with another camera or
+  light than the calls before no longer draw what is deferred: calls with any cameras and lights
+  are deferred together and prepared at one `sr_display_wait()`. The pixels are the same.
 - The Mac apps build without Xcode: `platforms/macos/build.sh` runs `tools/build/build.c`, a
   build program of ours that its first run compiles, and needs only the Command Line Tools. It
   takes the same arguments, and `-j N` or `SR_JOBS` for the compiles at once (by default the
