@@ -3277,7 +3277,7 @@ int main(int argc, char** argv)
 
     test_fixed();
     library_checks();
-    if (!check_scene_storage()) { check.failed = true; }
+    if (!check_scene()) { check.failed = true; }
     animator_checks();
     blend_checks();
     file_checks(argv[0], a);
