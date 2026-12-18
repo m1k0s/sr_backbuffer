@@ -30,6 +30,12 @@ Its Doxygen describes the pipeline. What a change can break:
   hashes (`sr_3d_draw_mesh_add`, `sr_3d_draw_sprites_add`), or a changed band is skipped.
   Groups with another camera or light are a batch of their own, so that one that moves leaves
   the bands only the others reach skipped.
+- `sr_3d_z_buffer_restart` resets a whole z-buffer's masks and source, so only while nothing
+  drawn with it is still to be drawn: not from a band, nor between a recording's passes. A clear
+  inside a frame (`.z_buffer_only`) clears rows (`sr_3d_z_buffer_clear_rows`): each band's before
+  the segment it leads, or in a recording every band's by a call of its own. The source may be
+  destroyed once its frame is presented, so after such a clear (`source_covered`) nothing
+  dereferences it.
 - The bounding-box cull (`sr_3d_culled`) and the rows recorded for it (`sr_3d_rows`) only
   reject what would draw nothing: any change to them must leave `regression.sh` unchanged.
 - Profiling builds prepare and draw on one thread: their counters aren't thread-safe.

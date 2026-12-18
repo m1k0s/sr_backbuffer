@@ -16,6 +16,12 @@ to the pixels drawn is listed under Changed.
   field by field must set `submeshes` to 0. A mesh has at most 32 submeshes
   (`SR_3D_MESH_MAX_SUBMESHES`): drawing one with more asserts, and `sr_assets_load` refuses it.
   `sr_3d_material_blends()` says whether a material blends.
+- `sr_3d_clear(backbuffer, z_buffer, 0, .z_buffer_only = true)` clears the z-buffer alone and
+  leaves the pixels, for a pass drawn over what the frame already holds, such as a weapon or a 3D
+  HUD over the world. Into a display's backbuffer it is deferred between the meshes before and
+  after it, so that one `sr_display_wait()` still prepares them all, and a banded display clears
+  each band between its passes, which `sr_3d_z_buffer_clear()` can't. A z-buffer takes a byte more
+  a row.
 - `sr_3d_clear`'s `.image` takes an image of any size, stretched to the whole backbuffer as
   `sr_draw_image()` scales, a keyed one's key left, and still deferred. One of the backbuffer's
   size draws as it did.
