@@ -22,6 +22,7 @@ Status: agreed. Decided lists the choices, and Steps the work, in pieces to pick
 const sr_3d_scene_t* level = (const sr_3d_scene_t*)sr_assets_get(pack, SR_ASSETS_TYPE_SCENE, GAME_SCENE_LEVEL);
 const sr_3d_prefab_t* goblin_prefab = (const sr_3d_prefab_t*)sr_assets_get(pack, SR_ASSETS_TYPE_PREFAB, GAME_PREFAB_GOBLIN);
 const sr_3d_prefab_t* sword_prefab = (const sr_3d_prefab_t*)sr_assets_get(pack, SR_ASSETS_TYPE_PREFAB, GAME_PREFAB_SWORD);
+const uint32_t hand_slot = sr_3d_prefab_find(goblin_prefab, sr_assets_hash("hand_slot")); // every goblin's
 sr_3d_world_t* world = sr_3d_world_create(level, allocator);
 
 // 1. A placeholder, found in the environment.
@@ -30,7 +31,7 @@ const sr_3d_handle_t spawn = sr_3d_world_find(world, world->root, sr_assets_hash
 // 2. A goblin under it, with a sword in its hand: hand_slot is a node of the goblin's prefab that
 //    hangs from its hand's bone (see Bones).
 const sr_3d_handle_t goblin = sr_3d_world_instantiate(world, goblin_prefab, spawn);
-const sr_3d_handle_t hand = sr_3d_world_find(world, goblin, sr_assets_hash("hand_slot"));
+const sr_3d_handle_t hand = sr_3d_world_instance_node(world, goblin, hand_slot);            // this one's
 const sr_3d_handle_t sword = sr_3d_world_instantiate(world, sword_prefab, hand);
 sr_3d_world_play(world, goblin, GAME_PREFAB_GOBLIN_CLIP_RUN, 0, SR_3D_PLAY_FROM_START);
 
@@ -253,6 +254,8 @@ sr_3d_handle_t sr_3d_world_add(sr_3d_world_t* world, uint32_t kind, const void* 
 void sr_3d_world_remove(sr_3d_world_t* world, sr_3d_handle_t node);
 void sr_3d_world_reparent(sr_3d_world_t* world, sr_3d_handle_t node, sr_3d_handle_t parent, uint32_t bone);
 sr_3d_world_node_t* sr_3d_world_node(const sr_3d_world_t* world, sr_3d_handle_t node);
+uint32_t sr_3d_prefab_find(const sr_3d_prefab_t* prefab, uint32_t id);
+sr_3d_handle_t sr_3d_world_instance_node(const sr_3d_world_t* world, sr_3d_handle_t instance, uint32_t index);
 sr_3d_handle_t sr_3d_world_find(const sr_3d_world_t* world, sr_3d_handle_t instance, uint32_t id);
 sr_3d_handle_t sr_3d_world_next(const sr_3d_world_t* world, sr_3d_handle_t within, sr_3d_handle_t node, bool skip_children);
 void sr_3d_world_node_transform(const sr_3d_world_t* world, sr_3d_handle_t node, sr_3d_transform_t* transform);
@@ -280,6 +283,12 @@ sr_3d_handle_t sr_3d_world_pick(const sr_3d_world_t* world, uint32_t scope, sr_f
   world's root (asserted). What should outlive it is reparented first.
 - **`sr_3d_world_node()`** returns NULL for a removed node, which is how a game asks whether a
   goblin is still there. Every other function asserts that its handles are live.
+- **Finding.** A handle is a world's, so a prefab can't give one: `sr_3d_prefab_find()` gives a
+  node's index in the prefab, or `SR_3D_SCENE_NONE`, the same for every instance.
+  `sr_3d_world_instance_node()` turns it into one instance's handle with no search, or
+  `SR_3D_HANDLE_NONE` if that node was removed. Find once a prefab, then take the node at each
+  spawn. `sr_3d_world_find()` does both, searching at each call, for what is found once, such as
+  the environment's placeholders. An index passed as a handle is caught: its generation is 0.
 - **`sr_3d_world_node_transform()`** walks a node's parents from their current placements and
   poses, for a node wanted before the draw, such as one a camera follows.
 - **`sr_3d_world_pick()`** meets the ray through a point of the last draw's viewport with every
@@ -341,10 +350,10 @@ table:   | chunk 0 | chunk 1 | chunk 2 |        node i = table[i >> 5][i & 31]
 - **Handles** are a 16-bit index and a 16-bit generation, from 1, which goes up as the node is
   removed, so a handle kept too long is caught rather than naming the next node there.
 - **An instance's nodes are a run of consecutive indices**, its group then its prefab's nodes in
-  order, so a clip's channel or a find reaches a node by adding its index in the prefab to the
-  run's first, with no table an instance. A run can cross chunks. It is freed once every node in
-  it is removed, one reparented elsewhere included. Free runs are reused first fit and merged with
-  their neighbours, so spawning and removing one prefab fits its own holes.
+  order, so a clip's channel or `sr_3d_world_instance_node()` reaches a node by adding its index in
+  the prefab to the run's first, with no table an instance. A run can cross chunks. It is freed once
+  every node in it is removed, one reparented elsewhere included. Free runs are reused first fit and
+  merged with their neighbours, so spawning and removing one prefab fits its own holes.
 - **What a prefab holds isn't copied**: meshes, sprites, key frames and clips are read where they
   are. A node copies only what it can change.
 
@@ -646,8 +655,9 @@ so whoever lands second brings master in. 6 to 11 are the shortest way to a game
    create and destroy. *Done when* `check.c` takes and frees runs in a random order, against a
    plain model: handles go stale, neighbours merge, pointers hold, and a failing allocator leaves
    the pool as it was.
-7. **The tree.** *Done when* `check.c` covers each walk above, an instance inside another, a node
-   that outlives its instance, removing while walking, and a failed instantiate.
+7. **The tree.** *Done when* `check.c` covers each walk above, an instance inside another, one
+   prefab index giving each of two instances its own node, a node that outlives its instance,
+   removing while walking, and a failed instantiate.
 8. **Transforms.** The depth-first pass, `sr_3d_world_node_transform()` and nodes on bones. *Done
    when* both agree with transforms multiplied by hand, non-uniform scale under rotation included.
 9. **Drawing** by index: camera, light, colour clear, fog, visibility, scopes and fades. Adds
@@ -707,7 +717,9 @@ Then this file goes, its lasting rules in `lib/sr_3d_scene/AGENTS.md`.
 - The tree's links (parent, first child, next sibling) are the world's nodes', so nodes can be
   added, removed and reparented. Prefabs hold only parents.
 - Chunks found through a table, never moved, rather than arrays that double and copy.
-- Handles of an index and a generation. An instance's nodes are a run of consecutive indices.
+- Handles of an index and a generation, a world's own. A prefab gives indices, which
+  `sr_3d_world_instance_node()` turns into handles. An instance's nodes are a run of consecutive
+  indices.
 - Scopes now, in picking too. Picking now.
 - No mesh is split for drawing: ordering is the renderer's, by parts of a node.
 - Layers on materials and sprites, not nodes.
