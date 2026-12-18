@@ -18,13 +18,16 @@ extern "C" {
  *  A scene graph for sr_3d.h, in a single header: nodes that place meshes, sprites, cameras and
  *  lights.
  *
- *  - **Prefabs** (sr_3d_prefab_t) are nodes and their animations, read-only: a game element, such
- *    as a goblin, or a whole environment.
+ *  - **Prefabs** (sr_3d_prefab_t) are templates, read-only: the nodes and animations of a game
+ *    element, such as a goblin, or of a whole environment.
  *  - **Scenes** (sr_3d_scene_t) are a prefab, the environment, with the camera, fog and clear it is
  *    drawn with.
- *  - **Worlds** (sr_3d_world_t) hold nodes as the game changes them. A handle (sr_3d_handle_t)
- *    names a node of a world. A handle kept after its node has gone is caught rather than naming
- *    another node.
+ *  - **Worlds** (sr_3d_world_t) hold nodes as the game changes them. A handle
+ *    (sr_3d_world_handle_t) names a node of a world. A handle kept after its node has gone is
+ *    caught rather than naming another node.
+ *
+ *  The names say which is which: what begins with sr_3d_world_ is live, and the header's other
+ *  types are read-only.
  *
  *  - **The tree**: a prefab is instantiated (sr_3d_world_instantiate()) under any node of a world,
  *    as many times as needed. Nodes are added, removed, moved to other parents, walked and found.
@@ -39,14 +42,14 @@ extern "C" {
  *  sr_3d_world_t* world = sr_3d_world_create(&level, allocator);
  *
  *  // A goblin at a place in the level, with a sword in its hand.
- *  const sr_3d_handle_t spawn = sr_3d_world_find(world, world->root, SPAWN_ID);
- *  const sr_3d_handle_t goblin = sr_3d_world_instantiate(world, &goblin_prefab, spawn);
- *  const sr_3d_handle_t hand = sr_3d_world_instance_node(world, goblin, hand_slot);
- *  const sr_3d_handle_t sword = sr_3d_world_instantiate(world, &sword_prefab, hand);
+ *  const sr_3d_world_handle_t spawn = sr_3d_world_find(world, world->root, SPAWN_ID);
+ *  const sr_3d_world_handle_t goblin = sr_3d_world_instantiate(world, &goblin_prefab, spawn);
+ *  const sr_3d_world_handle_t hand = sr_3d_world_instance_node(world, goblin, hand_slot);
+ *  const sr_3d_world_handle_t sword = sr_3d_world_instantiate(world, &sword_prefab, hand);
  *  sr_3d_world_node(world, goblin)->placement.position[0] += step;
  *
  *  // It drops the sword, then goes.
- *  sr_3d_world_reparent(world, sword, world->root, SR_3D_SCENE_NO_BONE);
+ *  sr_3d_world_reparent(world, sword, world->root, SR_3D_PREFAB_NO_BONE);
  *  sr_3d_world_remove(world, goblin);
  *
  *  sr_3d_world_destroy(world);
@@ -58,39 +61,39 @@ extern "C" {
  *  allocates this many at a time, about 4.5 KB on the ESP32 at the default of 32. Set it the same
  *  in every file that includes this one.
  */
-#ifndef SR_3D_SCENE_CHUNK_NODES
-#define SR_3D_SCENE_CHUNK_NODES 32
+#ifndef SR_3D_WORLD_CHUNK_NODES
+#define SR_3D_WORLD_CHUNK_NODES 32
 #endif
 
 /** An index of a prefab's that names nothing: a root's parent, no animation, no camera. */
-#define SR_3D_SCENE_NONE 0xffff
+#define SR_3D_PREFAB_NONE 0xffff
 
 /** sr_3d_prefab_node_t::bone of a node that hangs from its parent, not from a bone. */
-#define SR_3D_SCENE_NO_BONE 0xff
+#define SR_3D_PREFAB_NO_BONE 0xff
 
 /** A scope with every bit set, so that it meets every scope but 0: the one to use by default. */
-#define SR_3D_SCENE_SCOPE_ALL 0xffffffffu
+#define SR_3D_SCOPE_ALL 0xffffffffu
 
 /** sr_3d_prefab_node_t::kind: a group, which only places its children. Its object is NULL. */
-#define SR_3D_SCENE_NODE_GROUP 0
+#define SR_3D_NODE_GROUP 0
 
 /** sr_3d_prefab_node_t::kind: a mesh. Its object is a const sr_3d_mesh_t*. */
-#define SR_3D_SCENE_NODE_MESH 1
+#define SR_3D_NODE_MESH 1
 
 /** sr_3d_prefab_node_t::kind: a sprite. Its object is a const sr_3d_sprite_t*. */
-#define SR_3D_SCENE_NODE_SPRITE 2
+#define SR_3D_NODE_SPRITE 2
 
-/** sr_3d_prefab_node_t::kind: a camera. Its object is a const sr_3d_scene_camera_t*. */
-#define SR_3D_SCENE_NODE_CAMERA 3
+/** sr_3d_prefab_node_t::kind: a camera. Its object is a const sr_3d_prefab_camera_t*. */
+#define SR_3D_NODE_CAMERA 3
 
-/** sr_3d_prefab_node_t::kind: a light. Its object is a const sr_3d_scene_light_t*. */
-#define SR_3D_SCENE_NODE_LIGHT 4
+/** sr_3d_prefab_node_t::kind: a light. Its object is a const sr_3d_prefab_light_t*. */
+#define SR_3D_NODE_LIGHT 4
 
 /** sr_3d_prefab_node_t::flags: the node starts hidden, and its subtree with it. */
-#define SR_3D_SCENE_HIDDEN 1
+#define SR_3D_PREFAB_HIDDEN 1
 
 /** sr_3d_prefab_node_t::flags: neither the node nor its subtree is picked. */
-#define SR_3D_SCENE_UNPICKABLE 2
+#define SR_3D_PREFAB_UNPICKABLE 2
 
 /**
  *  A node of a prefab: where it is in its parent's space, and at most one thing that it holds.
@@ -101,13 +104,13 @@ typedef struct
     sr_3d_placement_t placement;    ///< Where it is in its parent's space. One on a bone is placed in its parent's mesh's space, against the mesh at rest.
     const void* object;             ///< What it holds, by its kind, or NULL for a group.
     uint32_t id;                    ///< What a game finds it by, such as a hash of its name, or 0 for none. Ids needn't be unique.
-    uint32_t scope;                 ///< Which cameras draw it, lights light it and picks reach it: those whose scope shares a bit with it. SR_3D_SCENE_SCOPE_ALL for all.
-    uint16_t parent;                ///< Its parent's index in the prefab, less than its own, or SR_3D_SCENE_NONE for a root.
+    uint32_t scope;                 ///< Which cameras draw it, lights light it and picks reach it: those whose scope shares a bit with it. SR_3D_SCOPE_ALL for all.
+    uint16_t parent;                ///< Its parent's index in the prefab, less than its own, or SR_3D_PREFAB_NONE for a root.
     uint16_t frame;                 ///< A sprite's frame of its sheet.
-    uint16_t animation;             ///< For a mesh with a skin, the prefab's animation that the skin follows. SR_3D_SCENE_NONE for none.
-    uint8_t bone;                   ///< The bone of its parent's skin that it hangs from, or SR_3D_SCENE_NO_BONE.
-    uint8_t kind;                   ///< What it holds: SR_3D_SCENE_NODE_GROUP (0) to SR_3D_SCENE_NODE_LIGHT.
-    uint8_t flags;                  ///< SR_3D_SCENE_HIDDEN and SR_3D_SCENE_UNPICKABLE, or 0.
+    uint16_t animation;             ///< For a mesh with a skin, the prefab's animation that the skin follows. SR_3D_PREFAB_NONE for none.
+    uint8_t bone;                   ///< The bone of its parent's skin that it hangs from, or SR_3D_PREFAB_NO_BONE.
+    uint8_t kind;                   ///< What it holds: SR_3D_NODE_GROUP (0) to SR_3D_NODE_LIGHT.
+    uint8_t flags;                  ///< SR_3D_PREFAB_HIDDEN and SR_3D_PREFAB_UNPICKABLE, or 0.
     uint8_t alpha;                  ///< How opaque it is, from 0 for invisible to 255 for opaque. Its ancestors' are multiplied in.
 } sr_3d_prefab_node_t;
 
@@ -122,19 +125,19 @@ typedef struct
     sr_fixed_t far;     ///< The distance to the far plane, more than near.
     uint32_t scope;     ///< It draws the nodes whose scope shares a bit with this.
     uint8_t type;       ///< SR_3D_PROJECTION_PERSPECTIVE (0) or SR_3D_PROJECTION_ORTHOGRAPHIC.
-} sr_3d_scene_camera_t;
+} sr_3d_prefab_camera_t;
 
-/** sr_3d_scene_light_t::type: an ambient light, which reaches everything from every side. */
-#define SR_3D_SCENE_LIGHT_AMBIENT 0
+/** sr_3d_prefab_light_t::type: an ambient light, which reaches everything from every side. */
+#define SR_3D_PREFAB_LIGHT_AMBIENT 0
 
-/** sr_3d_scene_light_t::type: a directional light, which shines down its node's -z axis. */
-#define SR_3D_SCENE_LIGHT_DIRECTIONAL 1
+/** sr_3d_prefab_light_t::type: a directional light, which shines down its node's -z axis. */
+#define SR_3D_PREFAB_LIGHT_DIRECTIONAL 1
 
-/** sr_3d_scene_light_t::type: an omni light, which shines every way from its node's position. */
-#define SR_3D_SCENE_LIGHT_OMNI 2
+/** sr_3d_prefab_light_t::type: an omni light, which shines every way from its node's position. */
+#define SR_3D_PREFAB_LIGHT_OMNI 2
 
-/** sr_3d_scene_light_t::type: a spot light, which shines a cone down its node's -z axis. */
-#define SR_3D_SCENE_LIGHT_SPOT 3
+/** sr_3d_prefab_light_t::type: a spot light, which shines a cone down its node's -z axis. */
+#define SR_3D_PREFAB_LIGHT_SPOT 3
 
 /**
  *  A light that a node holds and places. sr_3d lights with one directional light, so the other
@@ -147,32 +150,32 @@ typedef struct
     sr_fixed_t spot_angle;          ///< Spot: half its cone's angle in degrees.
     sr_fixed_t spot_exponent;       ///< Spot: how fast it falls off towards the cone's edge.
     uint32_t scope;                 ///< It lights the nodes whose scope shares a bit with this.
-    uint8_t type;                   ///< SR_3D_SCENE_LIGHT_AMBIENT (0) to SR_3D_SCENE_LIGHT_SPOT.
-} sr_3d_scene_light_t;
+    uint8_t type;                   ///< SR_3D_PREFAB_LIGHT_AMBIENT (0) to SR_3D_PREFAB_LIGHT_SPOT.
+} sr_3d_prefab_light_t;
 
 /** sr_3d_prefab_channel_t::property: a node's position. 3 values, each an sr_fixed_t. */
-#define SR_3D_SCENE_TRANSLATION 0
+#define SR_3D_PREFAB_CHANNEL_TRANSLATION 0
 
 /** sr_3d_prefab_channel_t::property: a node's rotation. 4 values, an sr_3d_quaternion_t's. */
-#define SR_3D_SCENE_ROTATION 1
+#define SR_3D_PREFAB_CHANNEL_ROTATION 1
 
 /** sr_3d_prefab_channel_t::property: a node's scale. 3 values, each an sr_fixed_t and none 0. */
-#define SR_3D_SCENE_SCALE 2
+#define SR_3D_PREFAB_CHANNEL_SCALE 2
 
 /** sr_3d_prefab_channel_t::property: whether a node is visible. 1 value, 0 to hide it, held between key frames rather than blended. */
-#define SR_3D_SCENE_VISIBLE 3
+#define SR_3D_PREFAB_CHANNEL_VISIBLE 3
 
 /** sr_3d_prefab_channel_t::property: a node's alpha. 1 value from 0 to 255, blended. */
-#define SR_3D_SCENE_ALPHA 4
+#define SR_3D_PREFAB_CHANNEL_ALPHA 4
 
 /** sr_3d_prefab_channel_t::property: a sprite's frame. 1 value, held between key frames rather than blended. */
-#define SR_3D_SCENE_FRAME 5
+#define SR_3D_PREFAB_CHANNEL_FRAME 5
 
 /** What one channel of an animation changes: a property of a node. */
 typedef struct
 {
     uint16_t node;      ///< The node, by its index in the prefab.
-    uint8_t property;   ///< What changes: SR_3D_SCENE_TRANSLATION (0) to SR_3D_SCENE_FRAME.
+    uint8_t property;   ///< What changes: SR_3D_PREFAB_CHANNEL_TRANSLATION (0) to SR_3D_PREFAB_CHANNEL_FRAME.
     uint8_t reserved;   ///< 0.
 } sr_3d_prefab_channel_t;
 
@@ -195,12 +198,14 @@ typedef struct
     uint16_t values_count;                  ///< How many values a key frame has: the sum of its channels'.
     uint16_t frames_count;                  ///< How many key frames there are.
     uint16_t clips_count;                   ///< How many clips there are.
-    uint16_t node;                          ///< The node that it is played on, at most one animation a node, or SR_3D_SCENE_NONE for the group that holds the instance.
+    uint16_t node;                          ///< The node that it is played on, at most one animation a node, or SR_3D_PREFAB_NONE for the group that holds the instance.
 } sr_3d_prefab_animation_t;
 
 /**
- *  Nodes and their animations, to make instances of. It is read-only: a const struct in a header,
- *  or one a pack holds. It must stay valid while any world has nodes of it.
+ *  A template: nodes and their animations, to make instances of. An instance is a copy of the
+ *  nodes, which the game then changes freely. Nothing done to it reaches the prefab or another
+ *  instance. A prefab is read-only: a const struct in a header, or one a pack holds. It must stay
+ *  valid while any world has nodes of it.
  */
 typedef struct
 {
@@ -225,7 +230,7 @@ typedef struct
     const sr_3d_prefab_t* environment;          ///< The environment, or NULL for an empty one.
     const sr_backbuffer_t* background_image;    ///< Drawn behind everything, or NULL for none.
     const sr_3d_fog_t* fog;                     ///< Every mesh's and sprite's fog, or NULL for none.
-    uint16_t camera;                            ///< The environment's camera node, by its index, or SR_3D_SCENE_NONE.
+    uint16_t camera;                            ///< The environment's camera node, by its index, or SR_3D_PREFAB_NONE.
     uint8_t clear;                              ///< What a frame clears first: SR_3D_SCENE_CLEAR_NONE (0) to SR_3D_SCENE_CLEAR_COLOR.
     uint8_t background_color[3];                ///< The background's red, green and blue, each 0 to 255.
 } sr_3d_scene_t;
@@ -234,10 +239,10 @@ typedef struct
  *  Names a node of a world. It is that world's alone. Once its node is removed it names none: the
  *  next node in its place has another handle, until that place has been used 65535 times.
  */
-typedef uint32_t sr_3d_handle_t;
+typedef uint32_t sr_3d_world_handle_t;
 
 /** A handle that names no node. It is 0, so a zeroed handle is none. */
-#define SR_3D_HANDLE_NONE 0
+#define SR_3D_WORLD_HANDLE_NONE 0
 
 /**
  *  A node of a world, from sr_3d_world_node(). The fields from placement to pickable are the
@@ -245,25 +250,25 @@ typedef uint32_t sr_3d_handle_t;
  */
 typedef struct
 {
-    sr_3d_placement_t placement;    ///< Where it is in its parent's space. One on a bone is placed in its parent's mesh's space, against the mesh at rest.
-    sr_3d_pose_t pose;              ///< The pose of a mesh with a skin.
-    uint32_t id;                    ///< What it is found by, or 0 for none.
-    uint32_t scope;                 ///< Which cameras draw it, lights light it and picks reach it: those whose scope shares a bit with it.
-    uint16_t frame;                 ///< A sprite's frame of its sheet.
-    uint8_t alpha;                  ///< How opaque it is, from 0 to 255. Its ancestors' are multiplied in.
-    bool visible;                   ///< False hides it and its subtree.
-    bool pickable;                  ///< False leaves it and its subtree out of picks.
-    uint8_t kind;                   ///< To read: what it holds, SR_3D_SCENE_NODE_GROUP (0) to SR_3D_SCENE_NODE_LIGHT.
-    uint8_t bone;                   ///< To read: the bone of its parent's skin that it hangs from, or SR_3D_SCENE_NO_BONE.
-    const void* object;             ///< To read: what it holds, by its kind, or NULL for a group.
-    sr_3d_handle_t parent;          ///< To read: its parent, or SR_3D_HANDLE_NONE for the world's root alone.
-    sr_3d_handle_t first_child;     ///< To read: its first child, or SR_3D_HANDLE_NONE.
-    sr_3d_handle_t next_sibling;    ///< To read: its parent's next child, or SR_3D_HANDLE_NONE.
-    sr_3d_transform_t world;        ///< To read: its transform to world space, as the last draw made it.
-    uint16_t generation;            ///< Internal: the half of its handle that tells it from the nodes before and after it in its place. Never 0.
-    uint16_t run;                   ///< Internal: the first index of the run it was made in, SR_3D_SCENE_NONE once it is removed, or in a free run's first place the next free run's.
-    uint16_t run_count;             ///< Internal: in a run's first place, how many nodes the run has.
-    uint16_t run_live;              ///< Internal: in a run's first place, how many of its nodes aren't removed. 0 for a free run.
+    sr_3d_placement_t placement;        ///< Where it is in its parent's space. One on a bone is placed in its parent's mesh's space, against the mesh at rest.
+    sr_3d_pose_t pose;                  ///< The pose of a mesh with a skin.
+    uint32_t id;                        ///< What it is found by, or 0 for none.
+    uint32_t scope;                     ///< Which cameras draw it, lights light it and picks reach it: those whose scope shares a bit with it.
+    uint16_t frame;                     ///< A sprite's frame of its sheet.
+    uint8_t alpha;                      ///< How opaque it is, from 0 to 255. Its ancestors' are multiplied in.
+    bool visible;                       ///< False hides it and its subtree.
+    bool pickable;                      ///< False leaves it and its subtree out of picks.
+    uint8_t kind;                       ///< To read: what it holds, SR_3D_NODE_GROUP (0) to SR_3D_NODE_LIGHT.
+    uint8_t bone;                       ///< To read: the bone of its parent's skin that it hangs from, or SR_3D_PREFAB_NO_BONE.
+    const void* object;                 ///< To read: what it holds, by its kind, or NULL for a group.
+    sr_3d_world_handle_t parent;        ///< To read: its parent, or SR_3D_WORLD_HANDLE_NONE for the world's root alone.
+    sr_3d_world_handle_t first_child;   ///< To read: its first child, or SR_3D_WORLD_HANDLE_NONE.
+    sr_3d_world_handle_t next_sibling;  ///< To read: its parent's next child, or SR_3D_WORLD_HANDLE_NONE.
+    sr_3d_transform_t world;            ///< To read: its transform to world space, as the last draw made it.
+    uint16_t generation;                ///< Internal: the half of its handle that tells it from the nodes before and after it in its place. Never 0.
+    uint16_t run;                       ///< Internal: the first index of the run it was made in, SR_3D_WORLD_NO_RUN once it is removed, or in a free run's first place the next free run's.
+    uint16_t run_count;                 ///< Internal: in a run's first place, how many nodes the run has.
+    uint16_t run_live;                  ///< Internal: in a run's first place, how many of its nodes aren't removed. 0 for a free run.
 } sr_3d_world_node_t;
 
 /** Items in blocks that never move, found through a table of pointers to them. Internal. */
@@ -273,7 +278,7 @@ typedef struct
     uint32_t chunks_count;      ///< How many blocks there are.
     uint32_t chunks_capacity;   ///< How many the table has room for.
     uint32_t chunk_size;        ///< How many bytes a block has.
-} sr_3d_scene_pool_t;
+} sr_3d_world_pool_t;
 
 /**
  *  The nodes of a scene as a game changes them: see sr_3d_world_create(). The fields from camera
@@ -282,17 +287,17 @@ typedef struct
  */
 typedef struct
 {
-    sr_3d_handle_t camera;                      ///< The camera node that it is drawn through, or SR_3D_HANDLE_NONE.
+    sr_3d_world_handle_t camera;                ///< The camera node that it is drawn through, or SR_3D_WORLD_HANDLE_NONE.
     const sr_3d_fog_t* fog;                     ///< Every mesh's and sprite's fog, or NULL for none.
     const sr_backbuffer_t* background_image;    ///< Drawn behind everything, or NULL for none.
     uint8_t background_color[3];                ///< The background's red, green and blue, each 0 to 255.
     uint8_t clear;                              ///< What a frame clears first: SR_3D_SCENE_CLEAR_NONE (0) to SR_3D_SCENE_CLEAR_COLOR.
-    sr_3d_handle_t root;                        ///< To read: the node that every other is under, a group: the environment's instance.
+    sr_3d_world_handle_t root;                  ///< To read: the node that every other is under, a group: the environment's instance.
     sr_3d_camera_t drawn_camera;                ///< To read: the camera that the last draw drew through.
     sr_3d_light_t drawn_light;                  ///< To read: the light that the last draw lit with.
     sr_allocator_t allocator;                   ///< Internal: where its memory comes from.
-    sr_3d_scene_pool_t nodes;                   ///< Internal: its nodes.
-    uint16_t free_run;                          ///< Internal: the first index of the first free run of nodes, or SR_3D_SCENE_NONE.
+    sr_3d_world_pool_t nodes;                   ///< Internal: its nodes.
+    uint16_t free_run;                          ///< Internal: the first index of the first free run of nodes, or SR_3D_WORLD_NO_RUN.
 } sr_3d_world_t;
 
 /**
@@ -303,7 +308,7 @@ typedef struct
  *                      root with nothing under it. NULL also gives no camera, fog or background,
  *                      with nothing cleared.
  *  @param allocator    the allocator for the world: a small block for itself, then blocks of
- *                      SR_3D_SCENE_CHUNK_NODES nodes and a table of them, as it needs them. It
+ *                      SR_3D_WORLD_CHUNK_NODES nodes and a table of them, as it needs them. It
  *                      keeps them all until it is destroyed.
  *  @return the world, or NULL if an allocation fails, which leaves nothing allocated.
  */
@@ -321,9 +326,9 @@ void sr_3d_world_destroy(sr_3d_world_t* world);
  *  destroyed: nodes never move, however many are added.
  *  @param world    the world.
  *  @param node     the node's handle, one of this world's.
- *  @return the node, or NULL if it was removed or the handle is SR_3D_HANDLE_NONE.
+ *  @return the node, or NULL if it was removed or the handle is SR_3D_WORLD_HANDLE_NONE.
  */
-sr_3d_world_node_t* sr_3d_world_node(const sr_3d_world_t* world, sr_3d_handle_t node);
+sr_3d_world_node_t* sr_3d_world_node(const sr_3d_world_t* world, sr_3d_world_handle_t node);
 
 /**
  *  Makes an instance of a prefab: a group at the identity, with the prefab's roots as its children
@@ -340,23 +345,23 @@ sr_3d_world_node_t* sr_3d_world_node(const sr_3d_world_t* world, sr_3d_handle_t 
  *  @param world    the world.
  *  @param prefab   the prefab, which must stay valid while the world has nodes of it.
  *  @param parent   the node to put the instance under, as its first child.
- *  @return the group's handle, or SR_3D_HANDLE_NONE with the world as it was if an allocation
+ *  @return the group's handle, or SR_3D_WORLD_HANDLE_NONE with the world as it was if an allocation
  *          fails or the world would have more than about 65500 nodes.
  */
-sr_3d_handle_t sr_3d_world_instantiate(sr_3d_world_t* world, const sr_3d_prefab_t* prefab, sr_3d_handle_t parent);
+sr_3d_world_handle_t sr_3d_world_instantiate(sr_3d_world_t* world, const sr_3d_prefab_t* prefab, sr_3d_world_handle_t parent);
 
 /**
  *  Adds a node of no prefab: at the identity, visible, pickable, opaque, in every scope and with no
  *  id. Change it through sr_3d_world_node(). It allocates only when the world has no free node.
  *  @param world    the world.
- *  @param kind     what it holds: SR_3D_SCENE_NODE_GROUP (0) to SR_3D_SCENE_NODE_LIGHT.
+ *  @param kind     what it holds: SR_3D_NODE_GROUP (0) to SR_3D_NODE_LIGHT.
  *  @param object   what it holds, as its kind says, which must stay valid while the node is there.
  *                  NULL for a group.
  *  @param parent   the node to put it under, as its first child.
- *  @return its handle, or SR_3D_HANDLE_NONE with the world as it was if an allocation fails or the
- *          world is full.
+ *  @return its handle, or SR_3D_WORLD_HANDLE_NONE with the world as it was if an allocation fails
+ *          or the world is full.
  */
-sr_3d_handle_t sr_3d_world_add(sr_3d_world_t* world, uint32_t kind, const void* object, sr_3d_handle_t parent);
+sr_3d_world_handle_t sr_3d_world_add(sr_3d_world_t* world, uint32_t kind, const void* object, sr_3d_world_handle_t parent);
 
 /**
  *  Removes a node and its subtree, with any other instances in it. Their handles name nothing from
@@ -366,7 +371,7 @@ sr_3d_handle_t sr_3d_world_add(sr_3d_world_t* world, uint32_t kind, const void* 
  *  @param world    the world.
  *  @param node     the node, which can't be the world's root.
  */
-void sr_3d_world_remove(sr_3d_world_t* world, sr_3d_handle_t node);
+void sr_3d_world_remove(sr_3d_world_t* world, sr_3d_world_handle_t node);
 
 /**
  *  Puts a node and its subtree under another parent, as its first child. The node keeps its
@@ -375,17 +380,17 @@ void sr_3d_world_remove(sr_3d_world_t* world, sr_3d_handle_t node);
  *  @param world    the world.
  *  @param node     the node, which can't be the world's root.
  *  @param parent   its new parent, which can't be the node or in its subtree.
- *  @param bone     the bone of the new parent's skin to hang it from, or SR_3D_SCENE_NO_BONE. Only
+ *  @param bone     the bone of the new parent's skin to hang it from, or SR_3D_PREFAB_NO_BONE. Only
  *                  a mesh with a skin has bones.
  */
-void sr_3d_world_reparent(sr_3d_world_t* world, sr_3d_handle_t node, sr_3d_handle_t parent, uint32_t bone);
+void sr_3d_world_reparent(sr_3d_world_t* world, sr_3d_world_handle_t node, sr_3d_world_handle_t parent, uint32_t bone);
 
 /**
  *  Finds a prefab's node by its id. Its index is the same in every instance:
  *  sr_3d_world_instance_node() gives an instance's node from it with no search.
  *  @param prefab   the prefab.
  *  @param id       the id.
- *  @return the index of the first node with the id, or SR_3D_SCENE_NONE if there is none or the id
+ *  @return the index of the first node with the id, or SR_3D_PREFAB_NONE if there is none or the id
  *          is 0.
  */
 uint32_t sr_3d_prefab_find(const sr_3d_prefab_t* prefab, uint32_t id);
@@ -397,10 +402,10 @@ uint32_t sr_3d_prefab_find(const sr_3d_prefab_t* prefab, uint32_t id);
  *  @param instance the instance, from sr_3d_world_instantiate(), or the world's root for the
  *                  environment's.
  *  @param index    the node's index in the instance's prefab, as sr_3d_prefab_find() gives it.
- *  @return the node's handle, or SR_3D_HANDLE_NONE if it was removed or the index is
- *          SR_3D_SCENE_NONE.
+ *  @return the node's handle, or SR_3D_WORLD_HANDLE_NONE if it was removed or the index is
+ *          SR_3D_PREFAB_NONE.
  */
-sr_3d_handle_t sr_3d_world_instance_node(const sr_3d_world_t* world, sr_3d_handle_t instance, uint32_t index);
+sr_3d_world_handle_t sr_3d_world_instance_node(const sr_3d_world_t* world, sr_3d_world_handle_t instance, uint32_t index);
 
 /**
  *  Finds an instance's node by its id, searching those made with it in its prefab's order. It
@@ -411,15 +416,15 @@ sr_3d_handle_t sr_3d_world_instance_node(const sr_3d_world_t* world, sr_3d_handl
  *  @param instance the instance, from sr_3d_world_instantiate(), or the world's root for the
  *                  environment's.
  *  @param id       the id, as sr_3d_world_node_t::id has it now.
- *  @return the handle of the first node with the id that isn't removed, or SR_3D_HANDLE_NONE if
- *          there is none or the id is 0.
+ *  @return the handle of the first node with the id that isn't removed, or SR_3D_WORLD_HANDLE_NONE
+ *          if there is none or the id is 0.
  */
-sr_3d_handle_t sr_3d_world_find(const sr_3d_world_t* world, sr_3d_handle_t instance, uint32_t id);
+sr_3d_world_handle_t sr_3d_world_find(const sr_3d_world_t* world, sr_3d_world_handle_t instance, uint32_t id);
 
 /**
  *  Gives the next node of a walk through a subtree, depth first, each node before its children:
  *  @code
- *  for (sr_3d_handle_t n = world->root; n != SR_3D_HANDLE_NONE;)
+ *  for (sr_3d_world_handle_t n = world->root; n != SR_3D_WORLD_HANDLE_NONE;)
  *  {
  *      const sr_3d_world_node_t* node = sr_3d_world_node(world, n);
  *      if (node->visible) { visit(node); }
@@ -432,9 +437,9 @@ sr_3d_handle_t sr_3d_world_find(const sr_3d_world_t* world, sr_3d_handle_t insta
  *  @param within           the node whose subtree is walked, where the walk starts.
  *  @param node             the node the walk is at: within, or a node under it.
  *  @param skip_children    true to leave out the rest of node's subtree.
- *  @return the next node, or SR_3D_HANDLE_NONE after the last.
+ *  @return the next node, or SR_3D_WORLD_HANDLE_NONE after the last.
  */
-sr_3d_handle_t sr_3d_world_next(const sr_3d_world_t* world, sr_3d_handle_t within, sr_3d_handle_t node, bool skip_children);
+sr_3d_world_handle_t sr_3d_world_next(const sr_3d_world_t* world, sr_3d_world_handle_t within, sr_3d_world_handle_t node, bool skip_children);
 
 #ifdef  __cplusplus
 }
@@ -455,16 +460,19 @@ sr_3d_handle_t sr_3d_world_next(const sr_3d_world_t* world, sr_3d_handle_t withi
 
 #include <string.h>
 
-#if SR_3D_SCENE_CHUNK_NODES < 1 || SR_3D_SCENE_CHUNK_NODES > 32768 || (SR_3D_SCENE_CHUNK_NODES & (SR_3D_SCENE_CHUNK_NODES - 1)) != 0
-#error "SR_3D_SCENE_CHUNK_NODES must be a power of two, from 1 to 32768"
+#if SR_3D_WORLD_CHUNK_NODES < 1 || SR_3D_WORLD_CHUNK_NODES > 32768 || (SR_3D_WORLD_CHUNK_NODES & (SR_3D_WORLD_CHUNK_NODES - 1)) != 0
+#error "SR_3D_WORLD_CHUNK_NODES must be a power of two, from 1 to 32768"
 #endif
 
-// The most blocks of nodes a world can have: an index is 16 bits, and SR_3D_SCENE_NONE is none.
-#define SR_3D_SCENE_MAX_CHUNKS (SR_3D_SCENE_NONE / SR_3D_SCENE_CHUNK_NODES)
+// The index of no run: past the last free run, of a node that was removed, or where none was found.
+#define SR_3D_WORLD_NO_RUN 0xffff
+
+// The most blocks of nodes a world can have: an index is 16 bits, and SR_3D_WORLD_NO_RUN is none.
+#define SR_3D_WORLD_MAX_CHUNKS (SR_3D_WORLD_NO_RUN / SR_3D_WORLD_CHUNK_NODES)
 
 // Adds count blocks, zeroed, to a pool. If one can't be allocated the pool is as it was and
 // nothing is kept.
-static bool sr_3d_scene_pool_grow(sr_3d_scene_pool_t* pool, sr_allocator_t allocator, uint32_t count)
+static bool sr_3d_world_pool_grow(sr_3d_world_pool_t* pool, sr_allocator_t allocator, uint32_t count)
 {
     const uint32_t chunks_count = pool->chunks_count + count;
     void** chunks = pool->chunks;
@@ -495,7 +503,7 @@ static bool sr_3d_scene_pool_grow(sr_3d_scene_pool_t* pool, sr_allocator_t alloc
     return true;
 }
 
-static void sr_3d_scene_pool_free(sr_3d_scene_pool_t* pool, sr_allocator_t allocator)
+static void sr_3d_world_pool_free(sr_3d_world_pool_t* pool, sr_allocator_t allocator)
 {
     for (uint32_t i = 0; i < pool->chunks_count; ++i) { allocator.free(allocator.data, pool->chunks[i]); }
     if (pool->chunks != NULL) { allocator.free(allocator.data, pool->chunks); }
@@ -505,11 +513,11 @@ static void sr_3d_scene_pool_free(sr_3d_scene_pool_t* pool, sr_allocator_t alloc
 // The node at an index, which must be in the pool, removed or not.
 static sr_3d_world_node_t* sr_3d_world_at(const sr_3d_world_t* world, uint32_t index)
 {
-    assert(index / SR_3D_SCENE_CHUNK_NODES < world->nodes.chunks_count);
-    return (sr_3d_world_node_t*)world->nodes.chunks[index / SR_3D_SCENE_CHUNK_NODES] + index % SR_3D_SCENE_CHUNK_NODES;
+    assert(index / SR_3D_WORLD_CHUNK_NODES < world->nodes.chunks_count);
+    return (sr_3d_world_node_t*)world->nodes.chunks[index / SR_3D_WORLD_CHUNK_NODES] + index % SR_3D_WORLD_CHUNK_NODES;
 }
 
-static sr_3d_handle_t sr_3d_world_handle(const sr_3d_world_t* world, uint32_t index)
+static sr_3d_world_handle_t sr_3d_world_handle(const sr_3d_world_t* world, uint32_t index)
 {
     assert(index < (1 << 16));
     return ((uint32_t)sr_3d_world_at(world, index)->generation << 16) | index;
@@ -522,21 +530,21 @@ static sr_3d_handle_t sr_3d_world_handle(const sr_3d_world_t* world, uint32_t in
 // Frees the count nodes from index first on, none of which may be in a free run.
 static void sr_3d_world_free_run(sr_3d_world_t* world, uint32_t first, uint32_t count)
 {
-    uint32_t previous = SR_3D_SCENE_NONE;
+    uint32_t previous = SR_3D_WORLD_NO_RUN;
     uint32_t next = world->free_run;
     while (next < first)
     {
         previous = next;
         next = sr_3d_world_at(world, next)->run;
     }
-    assert(next == SR_3D_SCENE_NONE || first + count <= next);
-    if (next != SR_3D_SCENE_NONE && first + count == next)
+    assert(next == SR_3D_WORLD_NO_RUN || first + count <= next);
+    if (next != SR_3D_WORLD_NO_RUN && first + count == next)
     {
         const sr_3d_world_node_t* after = sr_3d_world_at(world, next);
         count += after->run_count;
         next = after->run;
     }
-    if (previous != SR_3D_SCENE_NONE)
+    if (previous != SR_3D_WORLD_NO_RUN)
     {
         sr_3d_world_node_t* before = sr_3d_world_at(world, previous);
         assert(previous + before->run_count <= first);
@@ -560,16 +568,16 @@ static void sr_3d_world_free_run(sr_3d_world_t* world, uint32_t first, uint32_t 
 
 // Takes a run of count consecutive nodes, at least 1: the start of the first free run with room,
 // or else new nodes at the end. They are zeroed but for their handles' part and the run's.
-// Returns the first's index, or SR_3D_SCENE_NONE with the world as it was if there is no memory
+// Returns the first's index, or SR_3D_WORLD_NO_RUN with the world as it was if there is no memory
 // or index left for them.
 static uint32_t sr_3d_world_take_run(sr_3d_world_t* world, uint32_t count)
 {
     assert(count > 0);
-    const uint32_t nodes_count = world->nodes.chunks_count * SR_3D_SCENE_CHUNK_NODES;
-    uint32_t previous = SR_3D_SCENE_NONE;
+    const uint32_t nodes_count = world->nodes.chunks_count * SR_3D_WORLD_CHUNK_NODES;
+    uint32_t previous = SR_3D_WORLD_NO_RUN;
     uint32_t first = world->free_run;
     uint32_t at_end = 0;    // How many nodes are free at the end, which new ones add to.
-    while (first != SR_3D_SCENE_NONE)
+    while (first != SR_3D_WORLD_NO_RUN)
     {
         const sr_3d_world_node_t* node = sr_3d_world_at(world, first);
         if (node->run_count >= count) { break; }
@@ -582,14 +590,14 @@ static uint32_t sr_3d_world_take_run(sr_3d_world_t* world, uint32_t count)
         first = node->run;
     }
 
-    if (first == SR_3D_SCENE_NONE || at_end != 0)
+    if (first == SR_3D_WORLD_NO_RUN || at_end != 0)
     {
-        if (count > SR_3D_SCENE_NONE) { return SR_3D_SCENE_NONE; }
-        const uint32_t chunks = (count - at_end + SR_3D_SCENE_CHUNK_NODES - 1) / SR_3D_SCENE_CHUNK_NODES;
-        if (world->nodes.chunks_count + chunks > SR_3D_SCENE_MAX_CHUNKS) { return SR_3D_SCENE_NONE; }
-        if (!sr_3d_scene_pool_grow(&world->nodes, world->allocator, chunks)) { return SR_3D_SCENE_NONE; }
-        for (uint32_t i = 0; i < chunks * SR_3D_SCENE_CHUNK_NODES; ++i) { sr_3d_world_at(world, nodes_count + i)->generation = 1; }
-        sr_3d_world_free_run(world, nodes_count, chunks * SR_3D_SCENE_CHUNK_NODES);
+        if (count > SR_3D_WORLD_NO_RUN) { return SR_3D_WORLD_NO_RUN; }
+        const uint32_t chunks = (count - at_end + SR_3D_WORLD_CHUNK_NODES - 1) / SR_3D_WORLD_CHUNK_NODES;
+        if (world->nodes.chunks_count + chunks > SR_3D_WORLD_MAX_CHUNKS) { return SR_3D_WORLD_NO_RUN; }
+        if (!sr_3d_world_pool_grow(&world->nodes, world->allocator, chunks)) { return SR_3D_WORLD_NO_RUN; }
+        for (uint32_t i = 0; i < chunks * SR_3D_WORLD_CHUNK_NODES; ++i) { sr_3d_world_at(world, nodes_count + i)->generation = 1; }
+        sr_3d_world_free_run(world, nodes_count, chunks * SR_3D_WORLD_CHUNK_NODES);
         first = nodes_count - at_end;
     }
 
@@ -604,7 +612,7 @@ static uint32_t sr_3d_world_take_run(sr_3d_world_t* world, uint32_t count)
         rest->run = (uint16_t)next;
         next = first + count;
     }
-    if (previous != SR_3D_SCENE_NONE) { sr_3d_world_at(world, previous)->run = (uint16_t)next; }
+    if (previous != SR_3D_WORLD_NO_RUN) { sr_3d_world_at(world, previous)->run = (uint16_t)next; }
     else { world->free_run = (uint16_t)next; }
 
     for (uint32_t i = first; i < first + count; ++i)
@@ -628,23 +636,23 @@ static void sr_3d_world_end_node(sr_3d_world_t* world, uint32_t index)
     sr_3d_world_node_t* node = sr_3d_world_at(world, index);
     node->generation = node->generation == UINT16_MAX ? 1 : (uint16_t)(node->generation + 1);
     const uint32_t first = node->run;
-    node->run = SR_3D_SCENE_NONE;   // Its place can outlive it: sr_3d_world_run_node() reads this.
+    node->run = SR_3D_WORLD_NO_RUN; // Its place can outlive it: sr_3d_world_run_node() reads this.
     sr_3d_world_node_t* run = sr_3d_world_at(world, first);
     assert(run->run_live > 0);
     if (--run->run_live == 0) { sr_3d_world_free_run(world, first, run->run_count); }
 }
 
-sr_3d_world_node_t* sr_3d_world_node(const sr_3d_world_t* world, sr_3d_handle_t node)
+sr_3d_world_node_t* sr_3d_world_node(const sr_3d_world_t* world, sr_3d_world_handle_t node)
 {
     assert(world != NULL);
     const uint32_t index = node & 0xffff;
-    if (index >= world->nodes.chunks_count * SR_3D_SCENE_CHUNK_NODES) { return NULL; }
+    if (index >= world->nodes.chunks_count * SR_3D_WORLD_CHUNK_NODES) { return NULL; }
     sr_3d_world_node_t* found = sr_3d_world_at(world, index);
     return found->generation == node >> 16 ? found : NULL;
 }
 
 // A node that must not have been removed.
-static sr_3d_world_node_t* sr_3d_world_live_node(const sr_3d_world_t* world, sr_3d_handle_t node)
+static sr_3d_world_node_t* sr_3d_world_live_node(const sr_3d_world_t* world, sr_3d_world_handle_t node)
 {
     sr_3d_world_node_t* found = sr_3d_world_node(world, node);
     assert(found != NULL);
@@ -654,25 +662,25 @@ static sr_3d_world_node_t* sr_3d_world_live_node(const sr_3d_world_t* world, sr_
 // Sets a taken node to the defaults, linked to nothing.
 static void sr_3d_world_init_node(sr_3d_world_node_t* node, uint32_t kind, const void* object)
 {
-    assert(kind <= SR_3D_SCENE_NODE_LIGHT && (object == NULL) == (kind == SR_3D_SCENE_NODE_GROUP));
+    assert(kind <= SR_3D_NODE_LIGHT && (object == NULL) == (kind == SR_3D_NODE_GROUP));
     node->placement.rotation.w = SR_3D_QUATERNION_ONE;
     for (uint32_t i = 0; i < 3; ++i) { node->placement.scale[i] = SR_FIXED_1; }
-    node->scope = SR_3D_SCENE_SCOPE_ALL;
+    node->scope = SR_3D_SCOPE_ALL;
     node->alpha = 255;
     node->visible = true;
     node->pickable = true;
-    node->bone = SR_3D_SCENE_NO_BONE;
+    node->bone = SR_3D_PREFAB_NO_BONE;
     node->kind = (uint8_t)kind;
     node->object = object;
     sr_3d_transform_identity(&node->world);
 }
 
 // Puts a node that is linked to no parent first among a parent's children.
-static void sr_3d_world_link(const sr_3d_world_t* world, sr_3d_handle_t node, sr_3d_handle_t parent, uint32_t bone)
+static void sr_3d_world_link(const sr_3d_world_t* world, sr_3d_world_handle_t node, sr_3d_world_handle_t parent, uint32_t bone)
 {
     sr_3d_world_node_t* child = sr_3d_world_live_node(world, node);
     sr_3d_world_node_t* above = sr_3d_world_live_node(world, parent);
-    assert(bone == SR_3D_SCENE_NO_BONE || (above->kind == SR_3D_SCENE_NODE_MESH && ((const sr_3d_mesh_t*)above->object)->skin != NULL
+    assert(bone == SR_3D_PREFAB_NO_BONE || (above->kind == SR_3D_NODE_MESH && ((const sr_3d_mesh_t*)above->object)->skin != NULL
         && bone < ((const sr_3d_mesh_t*)above->object)->skin->bones_count));
     child->bone = (uint8_t)bone;
     child->parent = parent;
@@ -681,22 +689,22 @@ static void sr_3d_world_link(const sr_3d_world_t* world, sr_3d_handle_t node, sr
 }
 
 // Takes a node out of its parent's children. Its own links stay as they were.
-static void sr_3d_world_unlink(const sr_3d_world_t* world, sr_3d_handle_t node)
+static void sr_3d_world_unlink(const sr_3d_world_t* world, sr_3d_world_handle_t node)
 {
     const sr_3d_world_node_t* child = sr_3d_world_live_node(world, node);
-    sr_3d_handle_t* link = &sr_3d_world_live_node(world, child->parent)->first_child;
+    sr_3d_world_handle_t* link = &sr_3d_world_live_node(world, child->parent)->first_child;
     while (*link != node) { link = &sr_3d_world_live_node(world, *link)->next_sibling; }
     *link = child->next_sibling;
 }
 
 // Makes an instance, or a group alone with no prefab, linked to no parent. Taking its run is all
 // that can fail.
-static sr_3d_handle_t sr_3d_world_make_instance(sr_3d_world_t* world, const sr_3d_prefab_t* prefab)
+static sr_3d_world_handle_t sr_3d_world_make_instance(sr_3d_world_t* world, const sr_3d_prefab_t* prefab)
 {
     const uint32_t nodes_count = prefab != NULL ? prefab->nodes_count : 0;
     const uint32_t group = sr_3d_world_take_run(world, 1 + nodes_count);
-    if (group == SR_3D_SCENE_NONE) { return SR_3D_HANDLE_NONE; }
-    sr_3d_world_init_node(sr_3d_world_at(world, group), SR_3D_SCENE_NODE_GROUP, NULL);
+    if (group == SR_3D_WORLD_NO_RUN) { return SR_3D_WORLD_HANDLE_NONE; }
+    sr_3d_world_init_node(sr_3d_world_at(world, group), SR_3D_NODE_GROUP, NULL);
     const uint32_t first = group + 1;
     for (uint32_t i = 0; i < nodes_count; ++i)
     {
@@ -708,56 +716,56 @@ static sr_3d_handle_t sr_3d_world_make_instance(sr_3d_world_t* world, const sr_3
         node->scope = from->scope;
         node->frame = from->frame;
         node->alpha = from->alpha;
-        node->visible = (from->flags & SR_3D_SCENE_HIDDEN) == 0;
-        node->pickable = (from->flags & SR_3D_SCENE_UNPICKABLE) == 0;
+        node->visible = (from->flags & SR_3D_PREFAB_HIDDEN) == 0;
+        node->pickable = (from->flags & SR_3D_PREFAB_UNPICKABLE) == 0;
     }
     // Each is linked first among its siblings, so the last goes first to keep the prefab's order.
     for (uint32_t i = nodes_count; i-- > 0;)
     {
         const sr_3d_prefab_node_t* from = &prefab->nodes[i];
-        assert(from->parent == SR_3D_SCENE_NONE || from->parent < i);
-        const uint32_t parent = from->parent == SR_3D_SCENE_NONE ? group : first + from->parent;
+        assert(from->parent == SR_3D_PREFAB_NONE || from->parent < i);
+        const uint32_t parent = from->parent == SR_3D_PREFAB_NONE ? group : first + from->parent;
         sr_3d_world_link(world, sr_3d_world_handle(world, first + i), sr_3d_world_handle(world, parent), from->bone);
     }
     return sr_3d_world_handle(world, group);
 }
 
-sr_3d_handle_t sr_3d_world_instantiate(sr_3d_world_t* world, const sr_3d_prefab_t* prefab, sr_3d_handle_t parent)
+sr_3d_world_handle_t sr_3d_world_instantiate(sr_3d_world_t* world, const sr_3d_prefab_t* prefab, sr_3d_world_handle_t parent)
 {
     assert(prefab != NULL && sr_3d_world_node(world, parent) != NULL);
-    const sr_3d_handle_t instance = sr_3d_world_make_instance(world, prefab);
-    if (instance != SR_3D_HANDLE_NONE) { sr_3d_world_link(world, instance, parent, SR_3D_SCENE_NO_BONE); }
+    const sr_3d_world_handle_t instance = sr_3d_world_make_instance(world, prefab);
+    if (instance != SR_3D_WORLD_HANDLE_NONE) { sr_3d_world_link(world, instance, parent, SR_3D_PREFAB_NO_BONE); }
     return instance;
 }
 
-sr_3d_handle_t sr_3d_world_add(sr_3d_world_t* world, uint32_t kind, const void* object, sr_3d_handle_t parent)
+sr_3d_world_handle_t sr_3d_world_add(sr_3d_world_t* world, uint32_t kind, const void* object, sr_3d_world_handle_t parent)
 {
     assert(sr_3d_world_node(world, parent) != NULL);
     const uint32_t index = sr_3d_world_take_run(world, 1);
-    if (index == SR_3D_SCENE_NONE) { return SR_3D_HANDLE_NONE; }
+    if (index == SR_3D_WORLD_NO_RUN) { return SR_3D_WORLD_HANDLE_NONE; }
     sr_3d_world_init_node(sr_3d_world_at(world, index), kind, object);
-    const sr_3d_handle_t node = sr_3d_world_handle(world, index);
-    sr_3d_world_link(world, node, parent, SR_3D_SCENE_NO_BONE);
+    const sr_3d_world_handle_t node = sr_3d_world_handle(world, index);
+    sr_3d_world_link(world, node, parent, SR_3D_PREFAB_NO_BONE);
     return node;
 }
 
-void sr_3d_world_remove(sr_3d_world_t* world, sr_3d_handle_t node)
+void sr_3d_world_remove(sr_3d_world_t* world, sr_3d_world_handle_t node)
 {
     assert(node != world->root);
     sr_3d_world_unlink(world, node);
     // Children before their parents, without a stack: down to a node with no children, which ends,
     // then its next sibling, or its parent once it has none left.
-    sr_3d_handle_t at = node;
+    sr_3d_world_handle_t at = node;
     while (true)
     {
         const sr_3d_world_node_t* ending = sr_3d_world_live_node(world, at);
-        if (ending->first_child != SR_3D_HANDLE_NONE)
+        if (ending->first_child != SR_3D_WORLD_HANDLE_NONE)
         {
             at = ending->first_child;
             continue;
         }
-        const sr_3d_handle_t parent = ending->parent;
-        const sr_3d_handle_t next = ending->next_sibling;
+        const sr_3d_world_handle_t parent = ending->parent;
+        const sr_3d_world_handle_t next = ending->next_sibling;
         sr_3d_world_end_node(world, at & 0xffff);
         if (at == node) { return; }
         sr_3d_world_live_node(world, parent)->first_child = next;
@@ -765,10 +773,10 @@ void sr_3d_world_remove(sr_3d_world_t* world, sr_3d_handle_t node)
     }
 }
 
-void sr_3d_world_reparent(sr_3d_world_t* world, sr_3d_handle_t node, sr_3d_handle_t parent, uint32_t bone)
+void sr_3d_world_reparent(sr_3d_world_t* world, sr_3d_world_handle_t node, sr_3d_world_handle_t parent, uint32_t bone)
 {
     assert(node != world->root);
-    for (sr_3d_handle_t above = parent; above != SR_3D_HANDLE_NONE; above = sr_3d_world_live_node(world, above)->parent) { assert(above != node); }
+    for (sr_3d_world_handle_t above = parent; above != SR_3D_WORLD_HANDLE_NONE; above = sr_3d_world_live_node(world, above)->parent) { assert(above != node); }
     sr_3d_world_unlink(world, node);
     sr_3d_world_link(world, node, parent, bone);
 }
@@ -776,56 +784,56 @@ void sr_3d_world_reparent(sr_3d_world_t* world, sr_3d_handle_t node, sr_3d_handl
 uint32_t sr_3d_prefab_find(const sr_3d_prefab_t* prefab, uint32_t id)
 {
     assert(prefab != NULL);
-    if (id == 0) { return SR_3D_SCENE_NONE; }
+    if (id == 0) { return SR_3D_PREFAB_NONE; }
     for (uint32_t i = 0; i < prefab->nodes_count; ++i)
     {
         if (prefab->nodes[i].id == id) { return i; }
     }
-    return SR_3D_SCENE_NONE;
+    return SR_3D_PREFAB_NONE;
 }
 
 // An instance's node by its prefab's index, or NULL if it was removed. Its place is still the
 // instance's, as the group is there.
-static sr_3d_world_node_t* sr_3d_world_run_node(const sr_3d_world_t* world, sr_3d_handle_t instance, uint32_t index)
+static sr_3d_world_node_t* sr_3d_world_run_node(const sr_3d_world_t* world, sr_3d_world_handle_t instance, uint32_t index)
 {
     sr_3d_world_node_t* node = sr_3d_world_at(world, (instance & 0xffff) + 1 + index);
-    return node->run != SR_3D_SCENE_NONE ? node : NULL;
+    return node->run != SR_3D_WORLD_NO_RUN ? node : NULL;
 }
 
-sr_3d_handle_t sr_3d_world_instance_node(const sr_3d_world_t* world, sr_3d_handle_t instance, uint32_t index)
+sr_3d_world_handle_t sr_3d_world_instance_node(const sr_3d_world_t* world, sr_3d_world_handle_t instance, uint32_t index)
 {
     const sr_3d_world_node_t* group = sr_3d_world_live_node(world, instance);
-    if (index == SR_3D_SCENE_NONE) { return SR_3D_HANDLE_NONE; }
+    if (index == SR_3D_PREFAB_NONE) { return SR_3D_WORLD_HANDLE_NONE; }
     assert(group->run == (instance & 0xffff) && index + 1 < group->run_count);
     SR_UNUSED(group);
-    if (sr_3d_world_run_node(world, instance, index) == NULL) { return SR_3D_HANDLE_NONE; }
+    if (sr_3d_world_run_node(world, instance, index) == NULL) { return SR_3D_WORLD_HANDLE_NONE; }
     return sr_3d_world_handle(world, (instance & 0xffff) + 1 + index);
 }
 
-sr_3d_handle_t sr_3d_world_find(const sr_3d_world_t* world, sr_3d_handle_t instance, uint32_t id)
+sr_3d_world_handle_t sr_3d_world_find(const sr_3d_world_t* world, sr_3d_world_handle_t instance, uint32_t id)
 {
     const sr_3d_world_node_t* group = sr_3d_world_live_node(world, instance);
     assert(group->run == (instance & 0xffff));
-    if (id == 0) { return SR_3D_HANDLE_NONE; }
+    if (id == 0) { return SR_3D_WORLD_HANDLE_NONE; }
     for (uint32_t i = 0; i + 1 < group->run_count; ++i)
     {
         const sr_3d_world_node_t* node = sr_3d_world_run_node(world, instance, i);
         if (node != NULL && node->id == id) { return sr_3d_world_instance_node(world, instance, i); }
     }
-    return SR_3D_HANDLE_NONE;
+    return SR_3D_WORLD_HANDLE_NONE;
 }
 
-sr_3d_handle_t sr_3d_world_next(const sr_3d_world_t* world, sr_3d_handle_t within, sr_3d_handle_t node, bool skip_children)
+sr_3d_world_handle_t sr_3d_world_next(const sr_3d_world_t* world, sr_3d_world_handle_t within, sr_3d_world_handle_t node, bool skip_children)
 {
     const sr_3d_world_node_t* at = sr_3d_world_live_node(world, node);
-    if (!skip_children && at->first_child != SR_3D_HANDLE_NONE) { return at->first_child; }
+    if (!skip_children && at->first_child != SR_3D_WORLD_HANDLE_NONE) { return at->first_child; }
     while (node != within)
     {
-        if (at->next_sibling != SR_3D_HANDLE_NONE) { return at->next_sibling; }
+        if (at->next_sibling != SR_3D_WORLD_HANDLE_NONE) { return at->next_sibling; }
         node = at->parent;
         at = sr_3d_world_live_node(world, node);    // Fails above the root: node wasn't in within.
     }
-    return SR_3D_HANDLE_NONE;
+    return SR_3D_WORLD_HANDLE_NONE;
 }
 
 sr_3d_world_t* sr_3d_world_create(const sr_3d_scene_t* scene, sr_allocator_t allocator)
@@ -835,8 +843,8 @@ sr_3d_world_t* sr_3d_world_create(const sr_3d_scene_t* scene, sr_allocator_t all
     if (world == NULL) { return NULL; }
     memset(world, 0, sizeof(*world));
     world->allocator = allocator;
-    world->nodes.chunk_size = (uint32_t)(SR_3D_SCENE_CHUNK_NODES * sizeof(sr_3d_world_node_t));
-    world->free_run = SR_3D_SCENE_NONE;
+    world->nodes.chunk_size = (uint32_t)(SR_3D_WORLD_CHUNK_NODES * sizeof(sr_3d_world_node_t));
+    world->free_run = SR_3D_WORLD_NO_RUN;
     if (scene != NULL)
     {
         world->fog = scene->fog;
@@ -846,7 +854,7 @@ sr_3d_world_t* sr_3d_world_create(const sr_3d_scene_t* scene, sr_allocator_t all
     }
 
     world->root = sr_3d_world_make_instance(world, scene != NULL ? scene->environment : NULL);
-    if (world->root == SR_3D_HANDLE_NONE)
+    if (world->root == SR_3D_WORLD_HANDLE_NONE)
     {
         allocator.free(allocator.data, world);
         return NULL;
@@ -854,7 +862,7 @@ sr_3d_world_t* sr_3d_world_create(const sr_3d_scene_t* scene, sr_allocator_t all
     if (scene != NULL)
     {
         world->camera = sr_3d_world_instance_node(world, world->root, scene->camera);
-        assert(world->camera == SR_3D_HANDLE_NONE || sr_3d_world_node(world, world->camera)->kind == SR_3D_SCENE_NODE_CAMERA);
+        assert(world->camera == SR_3D_WORLD_HANDLE_NONE || sr_3d_world_node(world, world->camera)->kind == SR_3D_NODE_CAMERA);
     }
     return world;
 }
@@ -863,7 +871,7 @@ void sr_3d_world_destroy(sr_3d_world_t* world)
 {
     if (world == NULL) { return; }
     const sr_allocator_t allocator = world->allocator;
-    sr_3d_scene_pool_free(&world->nodes, allocator);
+    sr_3d_world_pool_free(&world->nodes, allocator);
     allocator.free(allocator.data, world);
 }
 
