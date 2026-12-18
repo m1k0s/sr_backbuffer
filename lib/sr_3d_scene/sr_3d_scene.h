@@ -385,6 +385,7 @@ static sr_3d_world_node_t* sr_3d_world_at(const sr_3d_world_t* world, uint32_t i
 
 static sr_3d_handle_t sr_3d_world_handle(const sr_3d_world_t* world, uint32_t index)
 {
+    assert(index < (1 << 16));
     return ((uint32_t)sr_3d_world_at(world, index)->generation << 16) | index;
 }
 
