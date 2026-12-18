@@ -10,6 +10,9 @@ to the pixels drawn is listed under Changed.
 
 ### Added
 
+- `sr_3d_clear`'s `.image` takes an image of any size, stretched to the whole backbuffer as
+  `sr_draw_image()` scales, a keyed one's key left, and still deferred. One of the backbuffer's
+  size draws as it did.
 - `sr_3d_scene.h`, the start of a scene graph over `sr_3d.h`, in a header of its own: its types
   (prefabs of nodes and their animations, scenes, worlds and handles), `sr_3d_world_create()`,
   `sr_3d_world_destroy()` and `sr_3d_world_node()`. A world holds its root alone as yet: nothing

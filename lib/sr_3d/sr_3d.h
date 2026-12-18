@@ -1392,7 +1392,7 @@ bool sr_3d_animator_finished(const sr_3d_animator_t* animator);
 typedef struct
 {
     sr_pixel_t color;                   ///< The colour to clear to, where there is no image or a keyed image's key leaves it.
-    sr_backbuffer_t* image;             ///< A pixmap of the backbuffer's size, or NULL for none: its pixels within its own scissor are drawn over the colour, each over the same pixel, but a keyed pixmap's pixels equal to its key (sr_backbuffer_type_keyed).
+    sr_backbuffer_t* image;             ///< A pixmap of any size, or NULL for none: drawn over the colour as sr_draw_image() draws it, a keyed pixmap's pixels equal to its key left (sr_backbuffer_type_keyed). One of the backbuffer's size has its pixels within its own scissor each drawn over the same pixel. One of another size has the part within its own scissor stretched to the whole backbuffer, picking the nearest pixel.
     const sr_3d_z_buffer_t* depth;      ///< A z-buffer of the z-buffer's size, drawn with the same projection and itself cleared to far, whose depth the z-buffer starts from; or NULL for far.
 } sr_3d_clear_args_t;
 
@@ -1406,6 +1406,8 @@ typedef struct
  *  - The image and the depth must stay as they are until the frame has been drawn: into a
  *    display's backbuffer, until it is presented. A banded display redraws a band when they
  *    change (sr_backbuffer_t::version, sr_3d_z_buffer_t::version), as for any image drawn.
+ *  - An image of another size than the backbuffer's is stretched to the whole of it, not to the
+ *    scissor, which only clips it. The depth is never scaled.
  *  - The depth is taken lazily, as it is cleared: a part of the z-buffer is copied from it when
  *    depth is first tested or written there, so the cost is in proportion to what is drawn.
  *  @code
@@ -6948,11 +6950,16 @@ typedef struct
 static void sr_3d_clear_backbuffer(sr_backbuffer_t* backbuffer, const sr_3d_clear_args_t* clear)
 {
     sr_clear(backbuffer, clear->color);
-    // The image's pixels within its own scissor, each over the same pixel: sr_draw_image scales
-    // that part of it to fill the rect.
+    // The image's pixels within its own scissor: sr_draw_image scales that part of it to fill the
+    // rect, the whole backbuffer, or for an image of its size the same pixels.
     const sr_backbuffer_t* image = clear->image;
     if (image != NULL && !sr_scissor_is_empty(image))
     {
+        if (image->width != backbuffer->width || image->height != backbuffer->height)
+        {
+            sr_draw_image(backbuffer, SR_CLIP_CHECKED_NONE, 0, 0, (int16_t)backbuffer->width, (int16_t)backbuffer->height, clear->image, 0);
+            return;
+        }
         sr_draw_image(backbuffer, SR_CLIP_CHECKED_NONE, image->scissor_x0, image->scissor_y0, (int16_t)(image->scissor_x1 - image->scissor_x0 + 1), (int16_t)(image->scissor_y1 - image->scissor_y0 + 1), clear->image, 0);
     }
 }
@@ -10479,7 +10486,7 @@ static bool sr_3d_draw_sprites_defer(sr_backbuffer_t* backbuffer, sr_3d_z_buffer
 void sr_3d_clear_with_args(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* z_buffer, sr_3d_clear_args_t args)
 {
     assert(backbuffer != NULL && (backbuffer->type & sr_backbuffer_type_bitmap) == 0);
-    assert(args.image == NULL || (args.image != backbuffer && (args.image->type & sr_backbuffer_type_bitmap) == 0 && args.image->width == backbuffer->width && args.image->height == backbuffer->height));
+    assert(args.image == NULL || (args.image != backbuffer && (args.image->type & sr_backbuffer_type_bitmap) == 0));
     assert(args.depth == NULL || z_buffer != NULL);
     // Into a display's backbuffer, it leads the meshes drawn after it.
     if (backbuffer->display != NULL)
