@@ -142,7 +142,7 @@ typedef struct
  *  through what points to it. A clip entry names one of a written mesh's clips, or is a clip of
  *  its own. Pixmaps are converted to SR_PIXEL_RGB565_SWAPPED, an alpha pixmap's colours too and its
  *  alpha kept: in an SR_PIXEL_XRGB8888 build, each colour channel loses its low bits.
- *  @param entries      the assets, each of its type and name once.
+ *  @param entries      the assets, each of its type and name once. Layers are from -63 to 63.
  *  @param count        how many there are.
  *  @param allocator    the allocator the pack comes from, and the memory used while writing.
  *  @param[out] pack    the pack, which the caller frees through the allocator; NULL on failure.
@@ -264,7 +264,12 @@ typedef struct
     uint8_t anchor;             // sr_3d_sprite_t::anchor.
     uint8_t compositing;        // sr_3d_sprite_t::compositing.
     uint16_t color;             // sr_3d_sprite_t::color, as a 565 value.
+    int8_t layer;               // sr_3d_sprite_t::layer. Older packs' records end before it (SR_ASSETS_SPRITE_SIZE_NO_LAYER).
+    uint8_t reserved[3];        // 0.
 } sr_assets_file_sprite_t;
+
+// The size of a sprite's record in packs from before it had a layer.
+#define SR_ASSETS_SPRITE_SIZE_NO_LAYER 16
 
 // A material: sr_3d_material_t, its diffuse map a texture's index.
 typedef struct
@@ -283,7 +288,8 @@ typedef struct
     uint8_t shading;                // sr_3d_material_t::shading.
     uint8_t culling;                // sr_3d_material_t::culling.
     uint8_t perspective;            // sr_3d_material_t::perspective.
-    uint8_t reserved[2];            // 0.
+    int8_t layer;                   // sr_3d_material_t::layer. 0 in older packs, where it was reserved.
+    uint8_t reserved;               // 0.
 } sr_assets_file_material_t;
 
 // A submesh: sr_3d_submesh_t, in an array its mesh points to.
@@ -354,12 +360,13 @@ typedef struct
 } sr_assets_file_font_t;
 
 
-// The records' sizes are the format's: a change to one is a new version.
+// The records' sizes are the format's: a change to one is a new version, but for fields added at its
+// end, which the loader reads only from sections whose records have them.
 typedef char sr_assets_check_header_[sizeof(sr_assets_file_header_t) == 32 ? 1 : -1];
 typedef char sr_assets_check_section_[sizeof(sr_assets_file_section_t) == 20 ? 1 : -1];
 typedef char sr_assets_check_texture_[sizeof(sr_assets_file_texture_t) == 16 ? 1 : -1];
 typedef char sr_assets_check_sheet_[sizeof(sr_assets_file_sheet_t) == 20 ? 1 : -1];
-typedef char sr_assets_check_sprite_[sizeof(sr_assets_file_sprite_t) == 16 ? 1 : -1];
+typedef char sr_assets_check_sprite_[sizeof(sr_assets_file_sprite_t) == 20 && offsetof(sr_assets_file_sprite_t, layer) == SR_ASSETS_SPRITE_SIZE_NO_LAYER ? 1 : -1];
 typedef char sr_assets_check_material_[sizeof(sr_assets_file_material_t) == 64 ? 1 : -1];
 typedef char sr_assets_check_submesh_[sizeof(sr_assets_file_submesh_t) == 20 ? 1 : -1];
 typedef char sr_assets_check_mesh_[sizeof(sr_assets_file_mesh_t) == 88 ? 1 : -1];
@@ -400,10 +407,10 @@ static const uint32_t sr_assets_object_sizes[SR_ASSETS_TYPES] =
     sizeof(sr_3d_material_t), sizeof(sr_3d_mesh_t), sizeof(sr_3d_animation_clip_t), sizeof(sr_font_t)
 };
 
-// The smallest record each type's section can have.
-static const uint32_t sr_assets_record_sizes[SR_ASSETS_TYPES] =
+// The smallest record each type's section can have: the oldest packs'.
+static const uint32_t sr_assets_smallest_record_sizes[SR_ASSETS_TYPES] =
 {
-    sizeof(sr_assets_file_texture_t), sizeof(sr_assets_file_sheet_t), sizeof(sr_assets_file_sprite_t),
+    sizeof(sr_assets_file_texture_t), sizeof(sr_assets_file_sheet_t), SR_ASSETS_SPRITE_SIZE_NO_LAYER,
     sizeof(sr_assets_file_material_t), sizeof(sr_assets_file_mesh_t), sizeof(sr_assets_file_clip_t), sizeof(sr_assets_file_font_t)
 };
 
@@ -758,6 +765,12 @@ static bool sr_assets_load_mesh(const sr_assets_pack_t* pack, const sr_assets_t*
     return true;
 }
 
+// Whether a layer is in sr_3d_material_t::layer's range.
+static bool sr_assets_layer_fits(int32_t layer)
+{
+    return layer >= -63 && layer <= 63;
+}
+
 // Makes every section's structs in the block, in an order in which what they refer to is
 // made first.
 static bool sr_assets_make(const sr_assets_pack_t* pack, sr_assets_t* assets, uint8_t* converted, sr_3d_submesh_t* submeshes, sr_3d_skin_t* skins)
@@ -785,16 +798,17 @@ static bool sr_assets_make(const sr_assets_pack_t* pack, sr_assets_t* assets, ui
     for (uint32_t i = 0; i < sprites->count; ++i)
     {
         const sr_assets_file_sprite_t* record = (const sr_assets_file_sprite_t*)sr_assets_record(sprites, i);
-        if (record->sheet >= sheets->count) { return false; }
+        const int8_t layer = (int8_t)(sprites->record_size > SR_ASSETS_SPRITE_SIZE_NO_LAYER ? record->layer : 0);
+        if (record->sheet >= sheets->count || !sr_assets_layer_fits(layer)) { return false; }
         *((sr_3d_sprite_t*)sprites->objects + i) = (sr_3d_sprite_t){ .sheet = (const sr_sprite_sheet_t*)sheets->objects + record->sheet,
-            .size = { record->size[0], record->size[1] }, .anchor = record->anchor, .compositing = record->compositing, .color = sr_assets_pixel(record->color) };
+            .size = { record->size[0], record->size[1] }, .anchor = record->anchor, .compositing = record->compositing, .color = sr_assets_pixel(record->color), .layer = layer };
     }
 
     sr_assets_section_t* materials = &sections[SR_ASSETS_TYPE_MATERIAL];
     for (uint32_t i = 0; i < materials->count; ++i)
     {
         const sr_assets_file_material_t* record = (const sr_assets_file_material_t*)sr_assets_record(materials, i);
-        if (record->texture != SR_ASSETS_NONE && record->texture >= textures->count) { return false; }
+        if ((record->texture != SR_ASSETS_NONE && record->texture >= textures->count) || !sr_assets_layer_fits(record->layer)) { return false; }
         *((sr_3d_material_t*)materials->objects + i) = (sr_3d_material_t){
             .ambient = { record->ambient[0], record->ambient[1], record->ambient[2] },
             .diffuse = { record->diffuse[0], record->diffuse[1], record->diffuse[2] },
@@ -802,7 +816,7 @@ static bool sr_assets_make(const sr_assets_pack_t* pack, sr_assets_t* assets, ui
             .shininess = record->shininess, .transparency = record->transparency,
             .diffuse_map = record->texture == SR_ASSETS_NONE ? NULL : (const sr_backbuffer_t*)textures->objects + record->texture,
             .compositing = record->compositing, .texture_blend = record->texture_blend, .texture_wrap = record->texture_wrap,
-            .shading = record->shading, .culling = record->culling, .perspective = record->perspective,
+            .shading = record->shading, .culling = record->culling, .perspective = record->perspective, .layer = record->layer,
             .depth_offset_factor = record->depth_offset_factor, .depth_offset_units = record->depth_offset_units };
     }
 
@@ -862,7 +876,7 @@ sr_assets_t* sr_assets_load(const void* data, uint32_t size, sr_allocator_t allo
         const uint32_t type = entry->type;
         const void* records;
         const void* ids;
-        if (seen[type] || entry->record_size < sr_assets_record_sizes[type] || (entry->record_size & 3u) != 0 || entry->ids_count > entry->count ||
+        if (seen[type] || entry->record_size < sr_assets_smallest_record_sizes[type] || (entry->record_size & 3u) != 0 || entry->ids_count > entry->count ||
             !sr_assets_array(&pack, entry->records_offset, entry->count, entry->record_size, 4, false, &records) ||
             !sr_assets_array(&pack, entry->ids_offset, entry->ids_count, sizeof(sr_assets_file_id_t), 4, false, &ids))
         {
@@ -957,6 +971,13 @@ const void* sr_assets_get(const sr_assets_t* assets, sr_assets_type_t type, uint
 #if SR_ASSETS_WRITER
 
 #include <stdlib.h>
+
+// The size of each type's records as written.
+static const uint32_t sr_assets_record_sizes[SR_ASSETS_TYPES] =
+{
+    sizeof(sr_assets_file_texture_t), sizeof(sr_assets_file_sheet_t), sizeof(sr_assets_file_sprite_t),
+    sizeof(sr_assets_file_material_t), sizeof(sr_assets_file_mesh_t), sizeof(sr_assets_file_clip_t), sizeof(sr_assets_file_font_t)
+};
 
 // A growing array of pointers or ids, doubling as it grows.
 typedef struct
@@ -1248,18 +1269,20 @@ static void sr_assets_writer_records(sr_assets_writer_t* writer, const uint32_t*
             case SR_ASSETS_TYPE_SPRITE:
             {
                 const sr_3d_sprite_t* sprite = (const sr_3d_sprite_t*)object;
+                assert(sr_assets_layer_fits(sprite->layer));
                 record.sprite = (sr_assets_file_sprite_t){ sr_assets_writer_find(writer, SR_ASSETS_TYPE_SHEET, sprite->sheet),
-                    { sprite->size[0], sprite->size[1] }, sprite->anchor, sprite->compositing, sr_assets_writer_565(sprite->color) };
+                    { sprite->size[0], sprite->size[1] }, sprite->anchor, sprite->compositing, sr_assets_writer_565(sprite->color), sprite->layer, { 0, 0, 0 } };
                 break;
             }
             case SR_ASSETS_TYPE_MATERIAL:
             {
                 const sr_3d_material_t* m = (const sr_3d_material_t*)object;
+                assert(sr_assets_layer_fits(m->layer));
                 record.material = (sr_assets_file_material_t){
                     { m->ambient.r, m->ambient.g, m->ambient.b }, { m->diffuse.r, m->diffuse.g, m->diffuse.b },
                     { m->specular.r, m->specular.g, m->specular.b }, m->shininess, m->transparency, m->depth_offset_factor, m->depth_offset_units,
                     sr_assets_writer_find(writer, SR_ASSETS_TYPE_TEXTURE, m->diffuse_map),
-                    m->compositing, m->texture_blend, m->texture_wrap, m->shading, m->culling, m->perspective, { 0, 0 } };
+                    m->compositing, m->texture_blend, m->texture_wrap, m->shading, m->culling, m->perspective, m->layer, 0 };
                 break;
             }
             case SR_ASSETS_TYPE_MESH:
