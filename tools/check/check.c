@@ -513,6 +513,24 @@ static uint32_t mesh_frame(const band_meshes_t* m, int32_t angle, const sr_3d_ma
     return present_counting_sends(m->display);
 }
 
+// A cube in the top band and one in the bottom one of 3, each with a camera and light of its own,
+// prepared at one wait: how many bands sending it took.
+static uint32_t two_cameras_frame(const band_meshes_t* m, const sr_3d_camera_t* cameras, const sr_3d_light_t* lights)
+{
+    sr_backbuffer_t* bb = m->display->backbuffer;
+    sr_3d_clear(bb, m->z_buffer, SR_PIXEL_BLACK);
+    for (int32_t i = 0; i < 2; ++i)
+    {
+        sr_3d_placement_t place = { { 0, SR_FLOAT_TO_FIXED(1.6f) * (1 - 2 * i), 0 }, { 0, 0, 0, 0 }, { SR_FIXED_1 / 4, SR_FIXED_1 / 4, SR_FIXED_1 / 4 } };
+        sr_3d_quaternion_rotation(&place.rotation, SR_INT32_TO_FIXED(30), 0, SR_FIXED_1, 0);
+        sr_3d_transform_t model;
+        sr_3d_transform_from_placement(&model, &place);
+        sr_3d_draw_mesh(bb, m->z_buffer, &cameras[i], &lights[i], cube_mesh(), NULL, &model);
+    }
+    sr_display_wait(m->display);
+    return present_counting_sends(m->display);
+}
+
 // A banded display sends only the bands whose calls changed: none for a frame the same as the
 // last, all of them after sr_display_invalidate, and where an image whose version changed is.
 static void check_band_skipping(sr_allocator_t a)
@@ -589,6 +607,21 @@ static void check_band_skipping(sr_allocator_t a)
     for (size_t i = 0; i < sizeof(angles) / sizeof(*angles); ++i) { mesh_frame(&m, angles[i], NULL, &sprite); }
     expect_sends("meshes and a sprite, the same frame again", mesh_frame(&m, 40, NULL, &sprite), 0);
     sr_backbuffer_destroy(sprite_image);
+
+    // Two cameras and lights: a frame whose only change is one mesh's camera, or its light,
+    // sends that mesh's band and not the other's.
+    sr_3d_camera_t cameras[2] = { m.camera, m.camera };
+    sr_3d_light_t lights[2] = { m.light, m.light };
+    sr_3d_transform_translate(&cameras[1].transform, SR_FIXED_1 / 4, 0, 0);
+    lights[1].color.g = SR_FIXED_1 / 2;
+    for (int32_t i = 0; i < 4; ++i)
+    {
+        for (int32_t k = 0; k < 2; ++k) { two_cameras_frame(&m, cameras, lights); }
+        expect_sends("two cameras, the same frame", two_cameras_frame(&m, cameras, lights), 0);
+        if (i < 2) { sr_3d_transform_translate(&cameras[i].transform, SR_FIXED_1 / 4, 0, 0); }
+        else { lights[i - 2].color.r = SR_FIXED_1 / 2; }
+        expect_sends(i < 2 ? "two cameras, one moved" : "two lights, one changed", two_cameras_frame(&m, cameras, lights), 1);
+    }
     sr_3d_z_buffer_destroy(m.z_buffer);
     sr_display_destroy(m.display);
 }
@@ -1952,6 +1985,31 @@ static void draw_cleared(const meshes_t* m, sr_backbuffer_t* backbuffer, sr_disp
     sr_fill_rect(backbuffer, SR_CLIP_CHECKED_NONE, 20, 10, 24, 12, SR_PIXEL_RED);
 }
 
+// sr_3d_clear, then cubes in fog seen by two cameras, one perspective and one orthographic, and
+// lit by two lights, changing from call to call, with a sprite among them. Fog leaves a textured
+// material alone, so the cubes are drawn with a plain one.
+static void draw_two_cameras(const meshes_t* m, sr_backbuffer_t* backbuffer, const sr_3d_fog_t* fog, const sr_3d_sprite_t* sprite)
+{
+    sr_3d_camera_t cameras[2] = { m->camera, m->camera };
+    sr_3d_orthographic_init(&cameras[1].projection, SR_INT32_TO_FIXED(8), SR_INT32_TO_FIXED(6), SR_FIXED_1 / 2, SR_INT32_TO_FIXED(20));
+    sr_3d_transform_translate(&cameras[1].transform, SR_FIXED_1 / 2, SR_FIXED_1, 0);
+    sr_3d_light_t lights[2] = { m->light, m->light };
+    lights[1].color.g = SR_FIXED_1 / 4;
+    static const sr_3d_material_t material = { .ambient = { SR_FIXED_1 / 4, SR_FIXED_1 / 4, SR_FIXED_1 / 4 }, .diffuse = { SR_FIXED_1, SR_FIXED_1, SR_FIXED_1 } };
+    sr_3d_clear(backbuffer, m->z_buffer, sr_pack_pixel(30, 34, 46));
+    for (int32_t i = 0; i < 12; ++i)
+    {
+        sr_3d_transform_t model = m->instances[i % 3].model;
+        sr_3d_transform_translate(&model, 0, SR_INT32_TO_FIXED(i / 3 - 1), 0);
+        sr_3d_draw_mesh(backbuffer, m->z_buffer, &cameras[i & 1], &lights[(i >> 1) & 1], m->instances[i % 3].mesh, NULL, &model, .run = run_for(m, backbuffer), .material = &material, .fog = fog);
+        if (i == 6)
+        {
+            const sr_3d_sprite_instance_t instance = { sprite, { 0, 0, SR_INT32_TO_FIXED(2) }, 0, 0 };
+            sr_3d_draw_sprites(backbuffer, m->z_buffer, &cameras[1], &instance, 1, .run = run_for(m, backbuffer));
+        }
+    }
+}
+
 // The unbuffered meshes, or their undepthed copies, with the z-buffer given or none.
 static void draw_unbuffered(const meshes_t* m, sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t* depth, bool undepthed)
 {
@@ -2128,6 +2186,50 @@ static void mesh_checks(sr_allocator_t a)
         }
         sr_display_destroy(display);
     }
+
+    // Two cameras and two lights in one frame: the pixels of a pixmap, which draws each call at
+    // once. A call with another camera or light draws nothing queued before it, and one wait
+    // prepares them all: the fog, which preparing reads and drawing doesn't, changes after it.
+    const sr_3d_fog_t near_fog = { { 40, 120, 200 }, SR_INT32_TO_FIXED(3), SR_INT32_TO_FIXED(8) };
+    sr_backbuffer_t* sprite_image = sr_pixmap_create(6, 6, NULL, a, a);
+    sr_clear(sprite_image, SR_PIXEL_WHITE);
+    const sr_sprite_sheet_t sheet = { .image = sprite_image };
+    const sr_3d_sprite_t sprite = { .sheet = &sheet };
+    draw_two_cameras(&m, target, &near_fog, &sprite);
+    memcpy(expected, target->buffer, target_bytes);
+    for (int32_t i = 0; i < 3; ++i)
+    {
+        sr_display_t* display = sr_display_create(64, 48, cleared_band_rows[i], a, NULL, &send, &count_wait, a);
+        sr_backbuffer_t* bb = display->backbuffer;
+        if (i == 1) { display->run = &platform_run_parallel; }
+        const char* what = i == 0 ? "on one thread" : i == 1 ? "on threads" : "banded";
+        if (bb->buffer != NULL) { memset(bb->buffer, 0x5a, target_bytes); }
+        sr_3d_fog_t fog = near_fog;
+        draw_two_cameras(&m, bb, &fog, &sprite);
+        sr_display_wait(display);
+        bool untouched = true;
+        for (size_t b = 0; bb->buffer != NULL && b < target_bytes; ++b) { untouched = untouched && bb->buffer[b] == 0x5a; }
+        if (!untouched)
+        {
+            fprintf(stderr, "two cameras into a display, %s: pixels written before anything else was drawn\n", what);
+            check.failed = true;
+        }
+        fog.color[0] = 255;
+        fog.near_distance = 0;
+        sr_display_present(display);
+        bool same = true;
+        for (int32_t row = 0; row < 48; ++row)
+        {
+            same = same && memcmp(&screen[row * CAPTURE_MAX_WIDTH], expected + (size_t)row * target->pitch, 64 * sizeof(sr_pixel_t)) == 0;
+        }
+        if (!same)
+        {
+            fprintf(stderr, "two cameras into a display, %s: other pixels than a pixmap's\n", what);
+            check.failed = true;
+        }
+        sr_display_destroy(display);
+    }
+    sr_backbuffer_destroy(sprite_image);
 
     // Without a z-buffer, meshes draw as if every material turned depth testing and writing off:
     // as copies of them that do, drawn with one. On a pixmap at once, on threads and through a
