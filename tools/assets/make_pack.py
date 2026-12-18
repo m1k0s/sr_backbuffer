@@ -274,7 +274,7 @@ static void compare_sprite(const sr_assets_t* assets, const char* name, const sr
     const sr_3d_sprite_t* packed = (const sr_3d_sprite_t*)sr_assets_get(assets, SR_ASSETS_TYPE_SPRITE, sr_assets_hash(name));
     if (packed == NULL) { differ(name, "presence"); return; }
     if (memcmp(packed->size, sprite->size, sizeof(sprite->size)) != 0 || packed->anchor != sprite->anchor ||
-        packed->compositing != sprite->compositing || packed->color != sprite->color)
+        packed->compositing != sprite->compositing || packed->color != sprite->color || packed->layer != sprite->layer)
     {
         differ(name, "the sprite");
     }
