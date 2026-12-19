@@ -2671,6 +2671,7 @@ typedef struct
     sr_3d_mesh_instance_t unbuffered[4];    // the first teapot, then the cubes
     undepthed_t undepthed_teapot;
     undepthed_t undepthed_cube;
+    sr_3d_triangle_list_t* pass_lists[2];   // check_depth_clears': a pass each
 } meshes_t;
 
 // What the calls into a backbuffer run on: target's, or none for a display's, which has its own.
@@ -2752,6 +2753,10 @@ static void draw_unbuffered(const meshes_t* m, sr_backbuffer_t* backbuffer, sr_3
 enum
 {
     PASSES_PLAIN,           // two cameras, where the others have one
+    PASSES_LISTS,           // each pass in a triangle list of the caller's
+    PASSES_FULL,            // a full clear, in a scissor, and of the whole z-buffer
+    PASSES_FULL_TO_STAGED,  // the same, to a staged depth
+    PASSES_FULL_FROM_STAGED,// the same, to far where the first starts from a staged depth
     PASSES_STAGED,          // the first starts from a staged depth, which the second mustn't; it tests without writing too
     PASSES_BACKGROUND,      // the clear leads, over 2D and the depth the frame before left
     PASSES_WAITED,          // the clear and a third pass after the wait, then one after a last clear and 2D
@@ -2760,6 +2765,15 @@ enum
 };
 
 typedef enum { pass_clear_none, pass_clear_z_buffer, pass_clear_deferred } pass_clear_t;
+
+// A full clear in a scissor, or with pass_clear_none of the pixels alone.
+static void clear_pass_fully(const meshes_t* m, sr_backbuffer_t* backbuffer, const sr_3d_z_buffer_t* staged, pass_clear_t clear)
+{
+    const sr_pixel_t color = sr_pack_pixel(90, 40, 20);
+    sr_scissor(backbuffer, 4, 6, 34, 36);
+    if (clear == pass_clear_none) { sr_clear(backbuffer, color); }
+    else { sr_3d_clear(backbuffer, m->z_buffer, color, .depth = staged); }
+}
 
 static void clear_between_passes(const meshes_t* m, sr_backbuffer_t* backbuffer, pass_clear_t clear)
 {
@@ -2798,7 +2812,26 @@ static void draw_passes(const meshes_t* m, sr_backbuffer_t* backbuffer, sr_displ
         if (display != NULL) { sr_display_wait(display); }
         return;
     }
-    sr_3d_clear(backbuffer, m->z_buffer, sr_pack_pixel(30, 34, 46), .depth = passes == PASSES_STAGED ? staged : NULL);
+    if (passes == PASSES_LISTS)
+    {
+        const sr_run_parallel_t run = run_for(m, backbuffer);
+        sr_clear(backbuffer, SR_PIXEL_BLACK);
+        sr_3d_z_buffer_clear(m->z_buffer);
+        sr_3d_prepare_meshes(m->pass_lists[0], backbuffer, m->z_buffer, &m->camera, &m->light, m->teapots, 2, .run = run);
+        sr_3d_draw_triangle_list(m->pass_lists[0], backbuffer, .run = run);
+        clear_between_passes(m, backbuffer, clear);
+        sr_3d_mesh_instance_t cubes[3];
+        for (int32_t i = 0; i < 3; ++i)
+        {
+            cubes[i] = m->instances[i];
+            cubes[i].model.t[2] += behind;
+        }
+        sr_3d_prepare_meshes(m->pass_lists[1], backbuffer, m->z_buffer, &m->camera, &m->light, cubes, 3, .run = run);
+        sr_3d_draw_triangle_list(m->pass_lists[1], backbuffer, .run = run);
+        return;
+    }
+    const bool full = passes == PASSES_FULL || passes == PASSES_FULL_TO_STAGED || passes == PASSES_FULL_FROM_STAGED;
+    sr_3d_clear(backbuffer, m->z_buffer, sr_pack_pixel(30, 34, 46), .depth = passes == PASSES_STAGED || passes == PASSES_FULL_FROM_STAGED ? staged : NULL);
     if (passes == PASSES_SCISSOR)
     {
         draw_cube_pass(m, backbuffer, 0, 0, 0, NULL);
@@ -2809,6 +2842,15 @@ static void draw_passes(const meshes_t* m, sr_backbuffer_t* backbuffer, sr_displ
         sr_3d_draw_mesh(backbuffer, m->z_buffer, &m->camera, &m->light, m->teapots[i].mesh, &m->teapots[i].pose, &m->teapots[i].model, .run = run_for(m, backbuffer));
     }
     if (passes == PASSES_WAITED && display != NULL) { sr_display_wait(display); }
+    if (full)
+    {
+        clear_pass_fully(m, backbuffer, passes == PASSES_FULL_TO_STAGED ? staged : NULL, clear);
+        draw_cube_pass(m, backbuffer, 0, 0, behind, NULL);
+        if (display != NULL) { sr_display_wait(display); }
+        sr_scissor_reset(backbuffer);
+        draw_cube_pass(m, backbuffer, 0, SR_FIXED_1 / 2, behind, NULL);
+        return;
+    }
     clear_between_passes(m, backbuffer, clear);
     draw_cube_pass(m, backbuffer, passes == PASSES_PLAIN ? SR_FIXED_1 / 8 : 0, 0, behind, passes == PASSES_STAGED ? &unwritten : NULL);
     if (passes == PASSES_STAGED) { draw_cube_pass(m, backbuffer, 0, SR_FIXED_1 / 2, behind, NULL); }
@@ -2828,11 +2870,15 @@ static void draw_passes(const meshes_t* m, sr_backbuffer_t* backbuffer, sr_displ
     if ((passes == PASSES_PLAIN || passes == PASSES_STAGED) && display != NULL) { sr_display_wait(display); }
 }
 
-// sr_3d_clear's .z_buffer_only between passes gives the pixels of the same passes into a pixmap
-// with sr_3d_z_buffer_clear between them: into a pixmap, and into a display whole-frame and
-// banded, on one thread and on several, where a frame like the last sends no bands.
-static void check_depth_clears(const meshes_t* m, sr_allocator_t a)
+// Clearing the z-buffer between passes, with sr_3d_z_buffer_clear, sr_3d_clear's .z_buffer_only or
+// a full sr_3d_clear, gives the pixels of the same passes into a pixmap: into a pixmap, and into a
+// display whole-frame and banded, on one thread and on several, where a frame like the last sends
+// no bands.
+static void check_depth_clears(const meshes_t* meshes, sr_allocator_t a)
 {
+    meshes_t with_lists = *meshes;
+    for (int32_t i = 0; i < 2; ++i) { with_lists.pass_lists[i] = sr_3d_triangle_list_create(a, 1); }
+    const meshes_t* m = &with_lists;
     sr_backbuffer_t* target = m->target;
     const size_t target_bytes = (size_t)target->pitch * target->height;
     uint8_t* expected = (uint8_t*)malloc(target_bytes * PASSES_COUNT);
@@ -2875,19 +2921,22 @@ static void check_depth_clears(const meshes_t* m, sr_allocator_t a)
         for (int32_t passes = 0; passes < PASSES_COUNT; ++passes)
         {
             // A frame is skipped from the one after its triangles are first hashed, which can be
-            // the third for a display made where the last one was.
-            for (int32_t frame = 0; frame < 4; ++frame)
+            // the third for a display made where the last one was. A caller's lists are drawn every
+            // frame.
+            for (int32_t n = 0; n < 8; ++n)
             {
-                draw_passes(m, display->backbuffer, display, passes, staged, pass_clear_deferred);
+                const int32_t frame = n & 3;
+                const pass_clear_t clear = n < 4 ? pass_clear_deferred : pass_clear_z_buffer;
+                draw_passes(m, display->backbuffer, display, passes, staged, clear);
                 const uint32_t sends = present_counting_sends(display);
                 bool same = true;
                 for (int32_t row = 0; row < 48; ++row)
                 {
                     same = same && memcmp(&screen[row * CAPTURE_MAX_WIDTH], expected + target_bytes * (size_t)passes + (size_t)row * target->pitch, 64 * sizeof(sr_pixel_t)) == 0;
                 }
-                if (!same || (banded && frame == 3 && sends != 0))
+                if (!same || (banded && frame == 3 && sends != 0 && passes != PASSES_LISTS))
                 {
-                    fprintf(stderr, "sr_3d_clear of the z-buffer alone, passes %d into a display, %s, %s, frame %d: %s\n", (int)passes, banded ? "banded" : "whole", (i & 1) != 0 ? "on threads" : "on one thread", (int)frame, same ? "bands sent that were the last frame's" : "other pixels than a pixmap's");
+                    fprintf(stderr, "%s between passes, passes %d into a display, %s, %s, frame %d: %s\n", clear == pass_clear_deferred ? "sr_3d_clear" : "sr_3d_z_buffer_clear", (int)passes, banded ? "banded" : "whole", (i & 1) != 0 ? "on threads" : "on one thread", (int)frame, same ? "bands sent that were the last frame's" : "other pixels than a pixmap's");
                     check.failed = true;
                 }
             }
@@ -2897,9 +2946,16 @@ static void check_depth_clears(const meshes_t* m, sr_allocator_t a)
                 staged = NULL;
             }
         }
+        // A frame thrown away, by a resize and then with its display, leaves nothing to clear it in.
+        draw_passes(m, display->backbuffer, display, PASSES_PLAIN, NULL, pass_clear_z_buffer);
+        sr_display_resize(display, 64, 48);
+        sr_3d_z_buffer_clear(m->z_buffer);
+        draw_passes(m, display->backbuffer, display, PASSES_PLAIN, NULL, pass_clear_z_buffer);
         sr_display_destroy(display);
+        sr_3d_z_buffer_clear(m->z_buffer);
     }
     sr_3d_z_buffer_destroy(near_depth);
+    for (int32_t i = 0; i < 2; ++i) { sr_3d_triangle_list_destroy(with_lists.pass_lists[i]); }
     free(expected);
 }
 

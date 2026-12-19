@@ -32,8 +32,10 @@ Its Doxygen describes the pipeline. What a change can break:
   Groups with another camera or light are a batch of their own, so that one that moves leaves
   the bands only the others reach skipped.
 - `sr_3d_z_buffer_restart` resets a whole z-buffer's masks and source, so only while nothing
-  drawn with it is still to be drawn: not from a band, nor between a recording's passes. A clear
-  inside a frame (`.z_buffer_only`) clears rows (`sr_3d_z_buffer_clear_rows`): each band's before
+  drawn with it is still to be drawn: not from a band, nor between a recording's passes. Every
+  clear goes through `sr_3d_clear_depth`, which records one instead while the frame holds
+  drawing with that z-buffer: whatever records such drawing calls `sr_3d_z_buffer_note_recorded`.
+  A clear inside a frame clears rows (`sr_3d_z_buffer_clear_rows`): each band's before
   the segment it leads, or in a recording every band's by a call of its own. The source may be
   destroyed once its frame is presented, so after such a clear (`source_covered`) nothing
   dereferences it.

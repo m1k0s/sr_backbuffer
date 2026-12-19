@@ -20,8 +20,7 @@ to the pixels drawn is listed under Changed.
   leaves the pixels, for a pass drawn over what the frame already holds, such as a weapon or a 3D
   HUD over the world. Into a display's backbuffer it is deferred between the meshes before and
   after it, so that one `sr_display_wait()` still prepares them all, and a banded display clears
-  each band between its passes, which `sr_3d_z_buffer_clear()` can't. A z-buffer takes a byte more
-  a row.
+  each band between its passes. A z-buffer takes a byte more a row.
 - `sr_3d_clear`'s `.image` takes an image of any size, stretched to the whole backbuffer as
   `sr_draw_image()` scales, a keyed one's key left, and still deferred. One of the backbuffer's
   size draws as it did.
@@ -728,6 +727,10 @@ to the pixels drawn is listed under Changed.
 
 ### Fixed
 
+- On a banded display, clearing a z-buffer between two passes of a frame, with
+  `sr_3d_z_buffer_clear()` or a second full `sr_3d_clear()`, to far or to a staged `.depth`, draws
+  what a pixmap does. The z-buffer was cleared before the first pass was drawn, so the second was
+  tested against its depth.
 - An image, texture, sprite image or staged depth (`sr_3d_clear`'s `.depth`) created where a
   destroyed one was in memory is no longer taken for it when their versions match, which left the
   old pixels in a banded display's skipped bands, or had `nk_backbuffer_changed()` say that nothing
