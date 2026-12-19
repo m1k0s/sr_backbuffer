@@ -276,7 +276,7 @@ static void check_create(void)
     if (world == NULL) { return; }
     expect(world->fog == &fog && world->clear == SR_3D_SCENE_CLEAR_COLOR && world->background_color[2] == 6 && world->camera == SR_3D_WORLD_HANDLE_NONE, "a world without its scene's settings");
     const sr_3d_world_node_t* root = sr_3d_world_node(world, world->root);
-    expect(root != NULL && root->kind == SR_3D_NODE_GROUP && root->parent == SR_3D_WORLD_HANDLE_NONE && root->first_child == SR_3D_WORLD_HANDLE_NONE
+    expect(root != NULL && root->kind == SR_3D_NODE_KIND_GROUP && root->parent == SR_3D_WORLD_HANDLE_NONE && root->first_child == SR_3D_WORLD_HANDLE_NONE
         && root->visible && root->alpha == 255 && root->placement.scale[2] == SR_FIXED_1, "a root other than a group at the identity");
     sr_3d_world_destroy(world);
     sr_3d_world_destroy(NULL);
@@ -289,21 +289,21 @@ static void check_create(void)
 #define CHECK_NODE(id_, parent_, bone_, kind_, object_, flags_) \
     { .placement = { { (id_) * SR_FIXED_1, 0, 0 }, { 0, 0, 0, SR_3D_QUATERNION_ONE }, { SR_FIXED_1, SR_FIXED_1, 2 * SR_FIXED_1 } }, \
         .object = (object_), .id = (id_), .scope = 6, .parent = (parent_), .frame = 3, .animation = SR_3D_PREFAB_NONE, .bone = (bone_), .kind = (kind_), .flags = (flags_), .alpha = 99 }
-#define CHECK_GROUP(id_, parent_, flags_) CHECK_NODE(id_, parent_, SR_3D_PREFAB_NO_BONE, SR_3D_NODE_GROUP, NULL, flags_)
+#define CHECK_GROUP(id_, parent_, flags_) CHECK_NODE(id_, parent_, SR_3D_NODE_NO_BONE, SR_3D_NODE_KIND_GROUP, NULL, flags_)
 
 // Never drawn, so a mesh needs no more than the bones that nodes hang from.
 static const sr_3d_skin_t tree_skin = { .frames_count = 1, .bones_count = 2 };
 static const sr_3d_mesh_t tree_mesh = { .skin = &tree_skin };
 static const sr_3d_sprite_t tree_sprite = { .layer = 1 };
-static const sr_3d_prefab_camera_t tree_camera = { .fovy = 60 * SR_FIXED_1, .near = SR_FIXED_1, .far = 100 * SR_FIXED_1, .scope = SR_3D_SCOPE_ALL };
+static const sr_3d_node_camera_t tree_camera = { .fovy = 60 * SR_FIXED_1, .near = SR_FIXED_1, .far = 100 * SR_FIXED_1, .scope = SR_3D_SCOPE_ALL };
 
 // An environment: a(s c), h(s) hidden, s. Each s is a spawn point, c the camera.
 static const sr_3d_prefab_node_t level_nodes[] =
 {
     CHECK_GROUP('a', SR_3D_PREFAB_NONE, 0),
     CHECK_GROUP('s', 0, 0),
-    CHECK_NODE('c', 0, SR_3D_PREFAB_NO_BONE, SR_3D_NODE_CAMERA, &tree_camera, 0),
-    CHECK_GROUP('h', SR_3D_PREFAB_NONE, SR_3D_PREFAB_HIDDEN),
+    CHECK_NODE('c', 0, SR_3D_NODE_NO_BONE, SR_3D_NODE_KIND_CAMERA, &tree_camera, 0),
+    CHECK_GROUP('h', SR_3D_PREFAB_NONE, SR_3D_NODE_HIDDEN),
     CHECK_GROUP('s', 3, 0),
     CHECK_GROUP('s', SR_3D_PREFAB_NONE, 0),
 };
@@ -313,9 +313,9 @@ static const sr_3d_scene_t level_scene = { .environment = &level, .camera = 2 };
 // A goblin: b(w) t, its w a slot on its second bone.
 static const sr_3d_prefab_node_t goblin_nodes[] =
 {
-    CHECK_NODE('b', SR_3D_PREFAB_NONE, SR_3D_PREFAB_NO_BONE, SR_3D_NODE_MESH, &tree_mesh, 0),
-    CHECK_NODE('w', 0, 1, SR_3D_NODE_GROUP, NULL, 0),
-    CHECK_GROUP('t', SR_3D_PREFAB_NONE, SR_3D_PREFAB_UNPICKABLE),
+    CHECK_NODE('b', SR_3D_PREFAB_NONE, SR_3D_NODE_NO_BONE, SR_3D_NODE_KIND_MESH, &tree_mesh, 0),
+    CHECK_NODE('w', 0, 1, SR_3D_NODE_KIND_GROUP, NULL, 0),
+    CHECK_GROUP('t', SR_3D_PREFAB_NONE, SR_3D_NODE_UNPICKABLE),
 };
 static const sr_3d_prefab_t goblin_prefab = { .nodes = goblin_nodes, .nodes_count = 3 };
 static const sr_3d_prefab_node_t sword_nodes[] = { CHECK_GROUP('k', SR_3D_PREFAB_NONE, 0) };
@@ -401,28 +401,28 @@ static void check_tree(void)
     // What a node takes from its prefab, and what an added one starts with.
     const sr_3d_world_node_t* node = sr_3d_world_node(world, hand);
     expect(memcmp(&node->placement, &goblin_nodes[1].placement, sizeof(node->placement)) == 0 && node->scope == 6 && node->frame == 3 && node->alpha == 99
-        && node->bone == 1 && node->visible && node->pickable && node->kind == SR_3D_NODE_GROUP, "a node other than its prefab's");
+        && node->bone == 1 && node->visible && node->pickable && node->kind == SR_3D_NODE_KIND_GROUP, "a node other than its prefab's");
     expect(!sr_3d_world_node(world, sr_3d_world_find(world, one, 't'))->pickable && sr_3d_world_node(world, node->parent)->object == &tree_mesh, "a node other than its prefab's");
-    const sr_3d_world_handle_t added = sr_3d_world_add(world, SR_3D_NODE_SPRITE, &tree_sprite, hand);
+    const sr_3d_world_handle_t added = sr_3d_world_add(world, SR_3D_NODE_KIND_SPRITE, &tree_sprite, hand);
     node = sr_3d_world_node(world, added);
-    expect(node != NULL && node->object == &tree_sprite && node->kind == SR_3D_NODE_SPRITE && node->parent == hand && node->next_sibling == sword && node->id == 0 && node->bone == SR_3D_PREFAB_NO_BONE
+    expect(node != NULL && node->object == &tree_sprite && node->kind == SR_3D_NODE_KIND_SPRITE && node->parent == hand && node->next_sibling == sword && node->id == 0 && node->bone == SR_3D_NODE_NO_BONE
         && node->visible && node->pickable && node->alpha == 255 && node->scope == SR_3D_SCOPE_ALL && node->placement.scale[1] == SR_FIXED_1, "an added node");
 
     // What is reparented first outlives the instance it was in: another instance, or a node of it.
     sr_3d_world_node(world, sword)->placement.position[1] = 7;
-    sr_3d_world_reparent(world, sword, root, SR_3D_PREFAB_NO_BONE);
+    sr_3d_world_reparent(world, sword, root, SR_3D_NODE_NO_BONE);
     expect(sr_3d_world_node(world, sword)->placement.position[1] == 7, "a reparented node's placement changed");
     sr_3d_world_remove(world, one);
     expect_walk(world, root, true, ".Skas2bwtchss", "an instance removed, less what was reparented");
     expect(sr_3d_world_node(world, one) == NULL && sr_3d_world_node(world, hand) == NULL && sr_3d_world_node(world, added) == NULL, "a removed subtree's handles give nodes");
     sr_3d_world_remove(world, sr_3d_world_find(world, two, 't'));
     expect(sr_3d_world_instance_node(world, two, 2) == SR_3D_WORLD_HANDLE_NONE && sr_3d_world_find(world, two, 't') == SR_3D_WORLD_HANDLE_NONE, "a removed node found in its instance");
-    sr_3d_world_reparent(world, other_hand, sword, SR_3D_PREFAB_NO_BONE);
-    expect(sr_3d_world_instance_node(world, two, slot) == other_hand && sr_3d_world_node(world, other_hand)->bone == SR_3D_PREFAB_NO_BONE, "a reparented node isn't its instance's");
+    sr_3d_world_reparent(world, other_hand, sword, SR_3D_NODE_NO_BONE);
+    expect(sr_3d_world_instance_node(world, two, slot) == other_hand && sr_3d_world_node(world, other_hand)->bone == SR_3D_NODE_NO_BONE, "a reparented node isn't its instance's");
     const sr_3d_world_handle_t body = sr_3d_world_find(world, two, 'b');
     sr_3d_world_reparent(world, other_hand, body, 0);
     expect(sr_3d_world_node(world, other_hand)->bone == 0 && sr_3d_world_node(world, other_hand)->parent == body, "a node reparented onto a bone");
-    sr_3d_world_reparent(world, other_hand, sword, SR_3D_PREFAB_NO_BONE);
+    sr_3d_world_reparent(world, other_hand, sword, SR_3D_NODE_NO_BONE);
     sr_3d_world_remove(world, two);
     expect_walk(world, root, true, ".Swkaschss", "a node that outlives its instance");
     // Its instance's places wait for it.
@@ -461,7 +461,7 @@ static void check_tree_failures(void)
     for (uint32_t adding = 0; adding < 2; ++adding)
     {
         // An add allocates only once no node is free.
-        while (adding == 1 && world->free_run != SR_3D_WORLD_NO_RUN) { sr_3d_world_add(world, SR_3D_NODE_GROUP, NULL, world->root); }
+        while (adding == 1 && world->free_run != SR_3D_WORLD_NO_RUN) { sr_3d_world_add(world, SR_3D_NODE_KIND_GROUP, NULL, world->root); }
         sr_3d_world_handle_t made = SR_3D_WORLD_HANDLE_NONE;
         int32_t failures = 0;
         for (; made == SR_3D_WORLD_HANDLE_NONE && failures < 10; ++failures)
@@ -470,7 +470,7 @@ static void check_tree_failures(void)
             const int32_t blocks = live_blocks;
             memcpy(before, world->nodes.chunks[0], sizeof(before));
             countdown = failures;
-            made = adding == 1 ? sr_3d_world_add(world, SR_3D_NODE_GROUP, NULL, world->root) : sr_3d_world_instantiate(world, &many, world->root);
+            made = adding == 1 ? sr_3d_world_add(world, SR_3D_NODE_KIND_GROUP, NULL, world->root) : sr_3d_world_instantiate(world, &many, world->root);
             countdown = INT32_MAX;
             if (made != SR_3D_WORLD_HANDLE_NONE) { break; }
             expect(blocks == live_blocks && memcmp(&world_before, world, sizeof(*world)) == 0 && memcmp(before, world->nodes.chunks[0], sizeof(before)) == 0, "a failed instantiate or add changed the world");
@@ -537,7 +537,7 @@ static void check_random_tree(uint32_t seed)
         }
         else if (op < 5 && tree_count < 512)
         {
-            const walked_t made = { sr_3d_world_add(world, SR_3D_NODE_GROUP, NULL, tree[i].handle), depth };
+            const walked_t made = { sr_3d_world_add(world, SR_3D_NODE_KIND_GROUP, NULL, tree[i].handle), depth };
             tree_insert(i + 1, &made, 1);
         }
         else if (op < 8 && i != 0)
@@ -545,7 +545,7 @@ static void check_random_tree(uint32_t seed)
             const uint32_t count = subtree_end(i) - i;
             const uint32_t parent = random_below(tree_count);
             if (parent >= i && parent < i + count) { continue; }
-            sr_3d_world_reparent(world, tree[i].handle, tree[parent].handle, SR_3D_PREFAB_NO_BONE);
+            sr_3d_world_reparent(world, tree[i].handle, tree[parent].handle, SR_3D_NODE_NO_BONE);
             memcpy(moved, &tree[i], count * sizeof(moved[0]));
             for (uint32_t k = 0; k < count; ++k) { moved[k].depth = moved[k].depth - tree[i].depth + tree[parent].depth + 1; }
             tree_take(i, count);

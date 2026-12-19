@@ -44,7 +44,7 @@ draw_hud(backbuffer);
 sr_display_present(display);
 
 // The goblin drops its sword, then dies: its subtree goes, but not the sword.
-sr_3d_world_reparent(world, sword, world->root, SR_3D_PREFAB_NO_BONE);
+sr_3d_world_reparent(world, sword, world->root, SR_3D_NODE_NO_BONE);
 sr_3d_world_remove(world, goblin);
 
 // Unloading:
@@ -83,17 +83,17 @@ sprites, unaware of nodes. `SR_3D_SCENE_IMPLEMENTATION` is defined in one file o
 
 ```c
 #define SR_3D_PREFAB_NONE 0xffff           // An index of a prefab that names nothing.
-#define SR_3D_PREFAB_NO_BONE 0xff          // Hangs from its parent, not from a bone.
+#define SR_3D_NODE_NO_BONE 0xff            // Hangs from its parent, not from a bone.
 #define SR_3D_SCOPE_ALL 0xffffffffu        // Every scope bit: the default.
 
-#define SR_3D_NODE_GROUP 0                 // A node's kind: places its children alone.
-#define SR_3D_NODE_MESH 1                  // object: const sr_3d_mesh_t*.
-#define SR_3D_NODE_SPRITE 2                // object: const sr_3d_sprite_t*.
-#define SR_3D_NODE_CAMERA 3                // object: const sr_3d_prefab_camera_t*.
-#define SR_3D_NODE_LIGHT 4                 // object: const sr_3d_prefab_light_t*.
+#define SR_3D_NODE_KIND_GROUP 0            // A node's kind: places its children alone.
+#define SR_3D_NODE_KIND_MESH 1             // object: const sr_3d_mesh_t*.
+#define SR_3D_NODE_KIND_SPRITE 2           // object: const sr_3d_sprite_t*.
+#define SR_3D_NODE_KIND_CAMERA 3           // object: const sr_3d_node_camera_t*.
+#define SR_3D_NODE_KIND_LIGHT 4            // object: const sr_3d_node_light_t*.
 
-#define SR_3D_PREFAB_HIDDEN 1              // A prefab node's flags: starts hidden.
-#define SR_3D_PREFAB_UNPICKABLE 2          // Neither it nor its subtree is picked.
+#define SR_3D_NODE_HIDDEN 1                // A prefab node's flags: starts hidden.
+#define SR_3D_NODE_UNPICKABLE 2            // Neither it nor its subtree is picked.
 
 typedef struct
 {
@@ -107,9 +107,9 @@ typedef struct
     uint16_t animation;                 // A skinned mesh's: the prefab's animation its skin
                                         // follows, or SR_3D_PREFAB_NONE (see Animation).
     uint8_t bone;                       // The bone of its parent's skin it hangs from, or
-                                        // SR_3D_PREFAB_NO_BONE.
-    uint8_t kind;                       // SR_3D_NODE_*.
-    uint8_t flags;                      // SR_3D_PREFAB_HIDDEN, SR_3D_PREFAB_UNPICKABLE.
+                                        // SR_3D_NODE_NO_BONE.
+    uint8_t kind;                       // SR_3D_NODE_KIND_*.
+    uint8_t flags;                      // SR_3D_NODE_HIDDEN, SR_3D_NODE_UNPICKABLE.
     uint8_t alpha;                      // Its alpha factor, 255 for opaque (see Fades).
 } sr_3d_prefab_node_t;
 
@@ -122,12 +122,12 @@ typedef struct
     sr_fixed_t far;
     uint32_t scope;
     uint8_t type;                       // SR_3D_PROJECTION_PERSPECTIVE or _ORTHOGRAPHIC.
-} sr_3d_prefab_camera_t;
+} sr_3d_node_camera_t;
 
-#define SR_3D_PREFAB_LIGHT_AMBIENT 0
-#define SR_3D_PREFAB_LIGHT_DIRECTIONAL 1
-#define SR_3D_PREFAB_LIGHT_OMNI 2
-#define SR_3D_PREFAB_LIGHT_SPOT 3
+#define SR_3D_NODE_LIGHT_AMBIENT 0
+#define SR_3D_NODE_LIGHT_DIRECTIONAL 1
+#define SR_3D_NODE_LIGHT_OMNI 2
+#define SR_3D_NODE_LIGHT_SPOT 3
 
 typedef struct
 {
@@ -136,8 +136,8 @@ typedef struct
     sr_fixed_t spot_angle;              // Spot: half its cone's angle in degrees.
     sr_fixed_t spot_exponent;           // Spot: how it falls off towards the cone's edge.
     uint32_t scope;
-    uint8_t type;                       // SR_3D_PREFAB_LIGHT_*.
-} sr_3d_prefab_light_t;
+    uint8_t type;                       // SR_3D_NODE_LIGHT_*.
+} sr_3d_node_light_t;
 
 #define SR_3D_PREFAB_CHANNEL_TRANSLATION 0 // A channel's property: 3 sr_fixed_t.
 #define SR_3D_PREFAB_CHANNEL_ROTATION 1    // 4 values, sr_3d_quaternion_t's 2.30.
@@ -712,9 +712,10 @@ Then this file goes, its lasting rules in `lib/sr_3d_scene/AGENTS.md`.
 
 - A header of its own, `sr_3d_scene.h`, for 3D alone: sr_3d stays a renderer, and a 2D graph would
   be a design of its own.
-- Names say what is live: `sr_3d_world_*` is, and the rest is read-only, `sr_3d_prefab_t` and
-  `sr_3d_scene_t` whole assets and `sr_3d_prefab_*` their parts. A prefab is a template: an
-  instance is a copy that keeps no edits against it.
+- Names say what is live: `sr_3d_world_*` is, and the rest is read-only: `sr_3d_prefab_t` and
+  `sr_3d_scene_t` are whole assets, `sr_3d_prefab_*` a prefab's parts and `sr_3d_node_*` what any
+  node can hold, in a prefab or added to a world. A prefab is a template: an instance is a copy that
+  keeps no edits against it.
 - A prefab is nodes and animations; a scene is a prefab with a camera, fog and clear; both
   instantiate into one world, so blended parts sort across everything in it.
 - The tree's links (parent, first child, next sibling) are the world's nodes', so nodes can be

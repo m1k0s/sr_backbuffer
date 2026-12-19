@@ -49,7 +49,7 @@ extern "C" {
  *  sr_3d_world_node(world, goblin)->placement.position[0] += step;
  *
  *  // It drops the sword, then goes.
- *  sr_3d_world_reparent(world, sword, world->root, SR_3D_PREFAB_NO_BONE);
+ *  sr_3d_world_reparent(world, sword, world->root, SR_3D_NODE_NO_BONE);
  *  sr_3d_world_remove(world, goblin);
  *
  *  sr_3d_world_destroy(world);
@@ -69,31 +69,31 @@ extern "C" {
 #define SR_3D_PREFAB_NONE 0xffff
 
 /** sr_3d_prefab_node_t::bone of a node that hangs from its parent, not from a bone. */
-#define SR_3D_PREFAB_NO_BONE 0xff
+#define SR_3D_NODE_NO_BONE 0xff
 
 /** A scope with every bit set, so that it meets every scope but 0: the one to use by default. */
 #define SR_3D_SCOPE_ALL 0xffffffffu
 
 /** sr_3d_prefab_node_t::kind: a group, which only places its children. Its object is NULL. */
-#define SR_3D_NODE_GROUP 0
+#define SR_3D_NODE_KIND_GROUP 0
 
 /** sr_3d_prefab_node_t::kind: a mesh. Its object is a const sr_3d_mesh_t*. */
-#define SR_3D_NODE_MESH 1
+#define SR_3D_NODE_KIND_MESH 1
 
 /** sr_3d_prefab_node_t::kind: a sprite. Its object is a const sr_3d_sprite_t*. */
-#define SR_3D_NODE_SPRITE 2
+#define SR_3D_NODE_KIND_SPRITE 2
 
-/** sr_3d_prefab_node_t::kind: a camera. Its object is a const sr_3d_prefab_camera_t*. */
-#define SR_3D_NODE_CAMERA 3
+/** sr_3d_prefab_node_t::kind: a camera. Its object is a const sr_3d_node_camera_t*. */
+#define SR_3D_NODE_KIND_CAMERA 3
 
-/** sr_3d_prefab_node_t::kind: a light. Its object is a const sr_3d_prefab_light_t*. */
-#define SR_3D_NODE_LIGHT 4
+/** sr_3d_prefab_node_t::kind: a light. Its object is a const sr_3d_node_light_t*. */
+#define SR_3D_NODE_KIND_LIGHT 4
 
 /** sr_3d_prefab_node_t::flags: the node starts hidden, and its subtree with it. */
-#define SR_3D_PREFAB_HIDDEN 1
+#define SR_3D_NODE_HIDDEN 1
 
 /** sr_3d_prefab_node_t::flags: neither the node nor its subtree is picked. */
-#define SR_3D_PREFAB_UNPICKABLE 2
+#define SR_3D_NODE_UNPICKABLE 2
 
 /**
  *  A node of a prefab: where it is in its parent's space, and at most one thing that it holds.
@@ -108,9 +108,9 @@ typedef struct
     uint16_t parent;                ///< Its parent's index in the prefab, less than its own, or SR_3D_PREFAB_NONE for a root.
     uint16_t frame;                 ///< A sprite's frame of its sheet.
     uint16_t animation;             ///< For a mesh with a skin, the prefab's animation that the skin follows. SR_3D_PREFAB_NONE for none.
-    uint8_t bone;                   ///< The bone of its parent's skin that it hangs from, or SR_3D_PREFAB_NO_BONE.
-    uint8_t kind;                   ///< What it holds: SR_3D_NODE_GROUP (0) to SR_3D_NODE_LIGHT.
-    uint8_t flags;                  ///< SR_3D_PREFAB_HIDDEN and SR_3D_PREFAB_UNPICKABLE, or 0.
+    uint8_t bone;                   ///< The bone of its parent's skin that it hangs from, or SR_3D_NODE_NO_BONE.
+    uint8_t kind;                   ///< What it holds: SR_3D_NODE_KIND_GROUP (0) to SR_3D_NODE_KIND_LIGHT.
+    uint8_t flags;                  ///< SR_3D_NODE_HIDDEN and SR_3D_NODE_UNPICKABLE, or 0.
     uint8_t alpha;                  ///< How opaque it is, from 0 for invisible to 255 for opaque. Its ancestors' are multiplied in.
 } sr_3d_prefab_node_t;
 
@@ -125,19 +125,19 @@ typedef struct
     sr_fixed_t far;     ///< The distance to the far plane, more than near.
     uint32_t scope;     ///< It draws the nodes whose scope shares a bit with this.
     uint8_t type;       ///< SR_3D_PROJECTION_PERSPECTIVE (0) or SR_3D_PROJECTION_ORTHOGRAPHIC.
-} sr_3d_prefab_camera_t;
+} sr_3d_node_camera_t;
 
-/** sr_3d_prefab_light_t::type: an ambient light, which reaches everything from every side. */
-#define SR_3D_PREFAB_LIGHT_AMBIENT 0
+/** sr_3d_node_light_t::type: an ambient light, which reaches everything from every side. */
+#define SR_3D_NODE_LIGHT_AMBIENT 0
 
-/** sr_3d_prefab_light_t::type: a directional light, which shines down its node's -z axis. */
-#define SR_3D_PREFAB_LIGHT_DIRECTIONAL 1
+/** sr_3d_node_light_t::type: a directional light, which shines down its node's -z axis. */
+#define SR_3D_NODE_LIGHT_DIRECTIONAL 1
 
-/** sr_3d_prefab_light_t::type: an omni light, which shines every way from its node's position. */
-#define SR_3D_PREFAB_LIGHT_OMNI 2
+/** sr_3d_node_light_t::type: an omni light, which shines every way from its node's position. */
+#define SR_3D_NODE_LIGHT_OMNI 2
 
-/** sr_3d_prefab_light_t::type: a spot light, which shines a cone down its node's -z axis. */
-#define SR_3D_PREFAB_LIGHT_SPOT 3
+/** sr_3d_node_light_t::type: a spot light, which shines a cone down its node's -z axis. */
+#define SR_3D_NODE_LIGHT_SPOT 3
 
 /**
  *  A light that a node holds and places. sr_3d lights with one directional light, so the other
@@ -150,8 +150,8 @@ typedef struct
     sr_fixed_t spot_angle;          ///< Spot: half its cone's angle in degrees.
     sr_fixed_t spot_exponent;       ///< Spot: how fast it falls off towards the cone's edge.
     uint32_t scope;                 ///< It lights the nodes whose scope shares a bit with this.
-    uint8_t type;                   ///< SR_3D_PREFAB_LIGHT_AMBIENT (0) to SR_3D_PREFAB_LIGHT_SPOT.
-} sr_3d_prefab_light_t;
+    uint8_t type;                   ///< SR_3D_NODE_LIGHT_AMBIENT (0) to SR_3D_NODE_LIGHT_SPOT.
+} sr_3d_node_light_t;
 
 /** sr_3d_prefab_channel_t::property: a node's position. 3 values, each an sr_fixed_t. */
 #define SR_3D_PREFAB_CHANNEL_TRANSLATION 0
@@ -258,8 +258,8 @@ typedef struct
     uint8_t alpha;                      ///< How opaque it is, from 0 to 255. Its ancestors' are multiplied in.
     bool visible;                       ///< False hides it and its subtree.
     bool pickable;                      ///< False leaves it and its subtree out of picks.
-    uint8_t kind;                       ///< To read: what it holds, SR_3D_NODE_GROUP (0) to SR_3D_NODE_LIGHT.
-    uint8_t bone;                       ///< To read: the bone of its parent's skin that it hangs from, or SR_3D_PREFAB_NO_BONE.
+    uint8_t kind;                       ///< To read: what it holds, SR_3D_NODE_KIND_GROUP (0) to SR_3D_NODE_KIND_LIGHT.
+    uint8_t bone;                       ///< To read: the bone of its parent's skin that it hangs from, or SR_3D_NODE_NO_BONE.
     const void* object;                 ///< To read: what it holds, by its kind, or NULL for a group.
     sr_3d_world_handle_t parent;        ///< To read: its parent, or SR_3D_WORLD_HANDLE_NONE for the world's root alone.
     sr_3d_world_handle_t first_child;   ///< To read: its first child, or SR_3D_WORLD_HANDLE_NONE.
@@ -354,7 +354,7 @@ sr_3d_world_handle_t sr_3d_world_instantiate(sr_3d_world_t* world, const sr_3d_p
  *  Adds a node of no prefab: at the identity, visible, pickable, opaque, in every scope and with no
  *  id. Change it through sr_3d_world_node(). It allocates only when the world has no free node.
  *  @param world    the world.
- *  @param kind     what it holds: SR_3D_NODE_GROUP (0) to SR_3D_NODE_LIGHT.
+ *  @param kind     what it holds: SR_3D_NODE_KIND_GROUP (0) to SR_3D_NODE_KIND_LIGHT.
  *  @param object   what it holds, as its kind says, which must stay valid while the node is there.
  *                  NULL for a group.
  *  @param parent   the node to put it under, as its first child.
@@ -380,7 +380,7 @@ void sr_3d_world_remove(sr_3d_world_t* world, sr_3d_world_handle_t node);
  *  @param world    the world.
  *  @param node     the node, which can't be the world's root.
  *  @param parent   its new parent, which can't be the node or in its subtree.
- *  @param bone     the bone of the new parent's skin to hang it from, or SR_3D_PREFAB_NO_BONE. Only
+ *  @param bone     the bone of the new parent's skin to hang it from, or SR_3D_NODE_NO_BONE. Only
  *                  a mesh with a skin has bones.
  */
 void sr_3d_world_reparent(sr_3d_world_t* world, sr_3d_world_handle_t node, sr_3d_world_handle_t parent, uint32_t bone);
@@ -662,14 +662,14 @@ static sr_3d_world_node_t* sr_3d_world_live_node(const sr_3d_world_t* world, sr_
 // Sets a taken node to the defaults, linked to nothing.
 static void sr_3d_world_init_node(sr_3d_world_node_t* node, uint32_t kind, const void* object)
 {
-    assert(kind <= SR_3D_NODE_LIGHT && (object == NULL) == (kind == SR_3D_NODE_GROUP));
+    assert(kind <= SR_3D_NODE_KIND_LIGHT && (object == NULL) == (kind == SR_3D_NODE_KIND_GROUP));
     node->placement.rotation.w = SR_3D_QUATERNION_ONE;
     for (uint32_t i = 0; i < 3; ++i) { node->placement.scale[i] = SR_FIXED_1; }
     node->scope = SR_3D_SCOPE_ALL;
     node->alpha = 255;
     node->visible = true;
     node->pickable = true;
-    node->bone = SR_3D_PREFAB_NO_BONE;
+    node->bone = SR_3D_NODE_NO_BONE;
     node->kind = (uint8_t)kind;
     node->object = object;
     sr_3d_transform_identity(&node->world);
@@ -680,7 +680,7 @@ static void sr_3d_world_link(const sr_3d_world_t* world, sr_3d_world_handle_t no
 {
     sr_3d_world_node_t* child = sr_3d_world_live_node(world, node);
     sr_3d_world_node_t* above = sr_3d_world_live_node(world, parent);
-    assert(bone == SR_3D_PREFAB_NO_BONE || (above->kind == SR_3D_NODE_MESH && ((const sr_3d_mesh_t*)above->object)->skin != NULL
+    assert(bone == SR_3D_NODE_NO_BONE || (above->kind == SR_3D_NODE_KIND_MESH && ((const sr_3d_mesh_t*)above->object)->skin != NULL
         && bone < ((const sr_3d_mesh_t*)above->object)->skin->bones_count));
     child->bone = (uint8_t)bone;
     child->parent = parent;
@@ -704,7 +704,7 @@ static sr_3d_world_handle_t sr_3d_world_make_instance(sr_3d_world_t* world, cons
     const uint32_t nodes_count = prefab != NULL ? prefab->nodes_count : 0;
     const uint32_t group = sr_3d_world_take_run(world, 1 + nodes_count);
     if (group == SR_3D_WORLD_NO_RUN) { return SR_3D_WORLD_HANDLE_NONE; }
-    sr_3d_world_init_node(sr_3d_world_at(world, group), SR_3D_NODE_GROUP, NULL);
+    sr_3d_world_init_node(sr_3d_world_at(world, group), SR_3D_NODE_KIND_GROUP, NULL);
     const uint32_t first = group + 1;
     for (uint32_t i = 0; i < nodes_count; ++i)
     {
@@ -716,8 +716,8 @@ static sr_3d_world_handle_t sr_3d_world_make_instance(sr_3d_world_t* world, cons
         node->scope = from->scope;
         node->frame = from->frame;
         node->alpha = from->alpha;
-        node->visible = (from->flags & SR_3D_PREFAB_HIDDEN) == 0;
-        node->pickable = (from->flags & SR_3D_PREFAB_UNPICKABLE) == 0;
+        node->visible = (from->flags & SR_3D_NODE_HIDDEN) == 0;
+        node->pickable = (from->flags & SR_3D_NODE_UNPICKABLE) == 0;
     }
     // Each is linked first among its siblings, so the last goes first to keep the prefab's order.
     for (uint32_t i = nodes_count; i-- > 0;)
@@ -734,7 +734,7 @@ sr_3d_world_handle_t sr_3d_world_instantiate(sr_3d_world_t* world, const sr_3d_p
 {
     assert(prefab != NULL && sr_3d_world_node(world, parent) != NULL);
     const sr_3d_world_handle_t instance = sr_3d_world_make_instance(world, prefab);
-    if (instance != SR_3D_WORLD_HANDLE_NONE) { sr_3d_world_link(world, instance, parent, SR_3D_PREFAB_NO_BONE); }
+    if (instance != SR_3D_WORLD_HANDLE_NONE) { sr_3d_world_link(world, instance, parent, SR_3D_NODE_NO_BONE); }
     return instance;
 }
 
@@ -745,7 +745,7 @@ sr_3d_world_handle_t sr_3d_world_add(sr_3d_world_t* world, uint32_t kind, const 
     if (index == SR_3D_WORLD_NO_RUN) { return SR_3D_WORLD_HANDLE_NONE; }
     sr_3d_world_init_node(sr_3d_world_at(world, index), kind, object);
     const sr_3d_world_handle_t node = sr_3d_world_handle(world, index);
-    sr_3d_world_link(world, node, parent, SR_3D_PREFAB_NO_BONE);
+    sr_3d_world_link(world, node, parent, SR_3D_NODE_NO_BONE);
     return node;
 }
 
@@ -862,7 +862,7 @@ sr_3d_world_t* sr_3d_world_create(const sr_3d_scene_t* scene, sr_allocator_t all
     if (scene != NULL)
     {
         world->camera = sr_3d_world_instance_node(world, world->root, scene->camera);
-        assert(world->camera == SR_3D_WORLD_HANDLE_NONE || sr_3d_world_node(world, world->camera)->kind == SR_3D_NODE_CAMERA);
+        assert(world->camera == SR_3D_WORLD_HANDLE_NONE || sr_3d_world_node(world, world->camera)->kind == SR_3D_NODE_KIND_CAMERA);
     }
     return world;
 }
