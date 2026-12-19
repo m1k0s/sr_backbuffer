@@ -295,10 +295,10 @@ static void check_create(void)
 static const sr_3d_skin_t tree_skin = { .frames_count = 1, .bones_count = 2 };
 static const sr_3d_mesh_t tree_mesh = { .skin = &tree_skin };
 static const sr_3d_sprite_t tree_sprite = { .layer = 1 };
-static const sr_3d_node_camera_t tree_camera = { .fovy = 60 * SR_FIXED_1, .near = SR_FIXED_1, .far = 100 * SR_FIXED_1, .scope = SR_3D_SCOPE_ALL };
+static const sr_3d_node_camera_t tree_camera = { .fovy = 60 * SR_FIXED_1, .near = SR_FIXED_1, .far = 100 * SR_FIXED_1, .scope = SR_3D_NODE_SCOPE_ALL };
 
 // An environment: a(s c), h(s) hidden, s. Each s is a spawn point, c the camera.
-static const sr_3d_prefab_node_t level_nodes[] =
+static const sr_3d_node_t level_nodes[] =
 {
     CHECK_GROUP('a', SR_3D_PREFAB_NONE, 0),
     CHECK_GROUP('s', 0, 0),
@@ -311,14 +311,14 @@ static const sr_3d_prefab_t level = { .nodes = level_nodes, .nodes_count = 6 };
 static const sr_3d_scene_t level_scene = { .environment = &level, .camera = 2 };
 
 // A goblin: b(w) t, its w a slot on its second bone.
-static const sr_3d_prefab_node_t goblin_nodes[] =
+static const sr_3d_node_t goblin_nodes[] =
 {
     CHECK_NODE('b', SR_3D_PREFAB_NONE, SR_3D_NODE_NO_BONE, SR_3D_NODE_KIND_MESH, &tree_mesh, 0),
     CHECK_NODE('w', 0, 1, SR_3D_NODE_KIND_GROUP, NULL, 0),
     CHECK_GROUP('t', SR_3D_PREFAB_NONE, SR_3D_NODE_UNPICKABLE),
 };
 static const sr_3d_prefab_t goblin_prefab = { .nodes = goblin_nodes, .nodes_count = 3 };
-static const sr_3d_prefab_node_t sword_nodes[] = { CHECK_GROUP('k', SR_3D_PREFAB_NONE, 0) };
+static const sr_3d_node_t sword_nodes[] = { CHECK_GROUP('k', SR_3D_PREFAB_NONE, 0) };
 static const sr_3d_prefab_t sword_prefab = { .nodes = sword_nodes, .nodes_count = 1 };
 
 static char letter(const sr_3d_world_t* world, sr_3d_world_handle_t handle)
@@ -406,7 +406,7 @@ static void check_tree(void)
     const sr_3d_world_handle_t added = sr_3d_world_add(world, SR_3D_NODE_KIND_SPRITE, &tree_sprite, hand);
     node = sr_3d_world_node(world, added);
     expect(node != NULL && node->object == &tree_sprite && node->kind == SR_3D_NODE_KIND_SPRITE && node->parent == hand && node->next_sibling == sword && node->id == 0 && node->bone == SR_3D_NODE_NO_BONE
-        && node->visible && node->pickable && node->alpha == 255 && node->scope == SR_3D_SCOPE_ALL && node->placement.scale[1] == SR_FIXED_1, "an added node");
+        && node->visible && node->pickable && node->alpha == 255 && node->scope == SR_3D_NODE_SCOPE_ALL && node->placement.scale[1] == SR_FIXED_1, "an added node");
 
     // What is reparented first outlives the instance it was in: another instance, or a node of it.
     sr_3d_world_node(world, sword)->placement.position[1] = 7;
@@ -448,7 +448,7 @@ static void check_tree(void)
 // Instantiating and adding with each allocation failing in turn, which changes nothing.
 static void check_tree_failures(void)
 {
-    static sr_3d_prefab_node_t many_nodes[3 * SR_3D_WORLD_CHUNK_NODES];
+    static sr_3d_node_t many_nodes[3 * SR_3D_WORLD_CHUNK_NODES];
     const sr_3d_prefab_t many = { .nodes = many_nodes, .nodes_count = 3 * SR_3D_WORLD_CHUNK_NODES };
     for (uint32_t i = 0; i < many.nodes_count; ++i)
     {

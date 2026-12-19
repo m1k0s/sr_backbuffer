@@ -68,43 +68,44 @@ extern "C" {
 /** An index of a prefab's that names nothing: a root's parent, no animation, no camera. */
 #define SR_3D_PREFAB_NONE 0xffff
 
-/** sr_3d_prefab_node_t::bone of a node that hangs from its parent, not from a bone. */
+/** sr_3d_node_t::bone of a node that hangs from its parent, not from a bone. */
 #define SR_3D_NODE_NO_BONE 0xff
 
 /** A scope with every bit set, so that it meets every scope but 0: the one to use by default. */
-#define SR_3D_SCOPE_ALL 0xffffffffu
+#define SR_3D_NODE_SCOPE_ALL 0xffffffffu
 
-/** sr_3d_prefab_node_t::kind: a group, which only places its children. Its object is NULL. */
+/** sr_3d_node_t::kind: a group, which only places its children. Its object is NULL. */
 #define SR_3D_NODE_KIND_GROUP 0
 
-/** sr_3d_prefab_node_t::kind: a mesh. Its object is a const sr_3d_mesh_t*. */
+/** sr_3d_node_t::kind: a mesh. Its object is a const sr_3d_mesh_t*. */
 #define SR_3D_NODE_KIND_MESH 1
 
-/** sr_3d_prefab_node_t::kind: a sprite. Its object is a const sr_3d_sprite_t*. */
+/** sr_3d_node_t::kind: a sprite. Its object is a const sr_3d_sprite_t*. */
 #define SR_3D_NODE_KIND_SPRITE 2
 
-/** sr_3d_prefab_node_t::kind: a camera. Its object is a const sr_3d_node_camera_t*. */
+/** sr_3d_node_t::kind: a camera. Its object is a const sr_3d_node_camera_t*. */
 #define SR_3D_NODE_KIND_CAMERA 3
 
-/** sr_3d_prefab_node_t::kind: a light. Its object is a const sr_3d_node_light_t*. */
+/** sr_3d_node_t::kind: a light. Its object is a const sr_3d_node_light_t*. */
 #define SR_3D_NODE_KIND_LIGHT 4
 
-/** sr_3d_prefab_node_t::flags: the node starts hidden, and its subtree with it. */
+/** sr_3d_node_t::flags: the node starts hidden, and its subtree with it. */
 #define SR_3D_NODE_HIDDEN 1
 
-/** sr_3d_prefab_node_t::flags: neither the node nor its subtree is picked. */
+/** sr_3d_node_t::flags: neither the node nor its subtree is picked. */
 #define SR_3D_NODE_UNPICKABLE 2
 
 /**
  *  A node of a prefab: where it is in its parent's space, and at most one thing that it holds.
  *  What would hold two, such as a lamp's mesh and its light, is two nodes, one the other's child.
+ *  It is read-only, as its prefab is: a world's nodes are sr_3d_world_node_t.
  */
 typedef struct
 {
     sr_3d_placement_t placement;    ///< Where it is in its parent's space. One on a bone is placed in its parent's mesh's space, against the mesh at rest.
     const void* object;             ///< What it holds, by its kind, or NULL for a group.
     uint32_t id;                    ///< What a game finds it by, such as a hash of its name, or 0 for none. Ids needn't be unique.
-    uint32_t scope;                 ///< Which cameras draw it, lights light it and picks reach it: those whose scope shares a bit with it. SR_3D_SCOPE_ALL for all.
+    uint32_t scope;                 ///< Which cameras draw it, lights light it and picks reach it: those whose scope shares a bit with it. SR_3D_NODE_SCOPE_ALL for all.
     uint16_t parent;                ///< Its parent's index in the prefab, less than its own, or SR_3D_PREFAB_NONE for a root.
     uint16_t frame;                 ///< A sprite's frame of its sheet.
     uint16_t animation;             ///< For a mesh with a skin, the prefab's animation that the skin follows. SR_3D_PREFAB_NONE for none.
@@ -112,7 +113,7 @@ typedef struct
     uint8_t kind;                   ///< What it holds: SR_3D_NODE_KIND_GROUP (0) to SR_3D_NODE_KIND_LIGHT.
     uint8_t flags;                  ///< SR_3D_NODE_HIDDEN and SR_3D_NODE_UNPICKABLE, or 0.
     uint8_t alpha;                  ///< How opaque it is, from 0 for invisible to 255 for opaque. Its ancestors' are multiplied in.
-} sr_3d_prefab_node_t;
+} sr_3d_node_t;
 
 /**
  *  A camera that a node holds. The node places it: it looks down the node's -z axis, with +y up.
@@ -153,36 +154,37 @@ typedef struct
     uint8_t type;                   ///< SR_3D_NODE_LIGHT_AMBIENT (0) to SR_3D_NODE_LIGHT_SPOT.
 } sr_3d_node_light_t;
 
-/** sr_3d_prefab_channel_t::property: a node's position. 3 values, each an sr_fixed_t. */
-#define SR_3D_PREFAB_CHANNEL_TRANSLATION 0
+/** sr_3d_node_channel_t::property: a node's position. 3 values, each an sr_fixed_t. */
+#define SR_3D_NODE_CHANNEL_TRANSLATION 0
 
-/** sr_3d_prefab_channel_t::property: a node's rotation. 4 values, an sr_3d_quaternion_t's. */
-#define SR_3D_PREFAB_CHANNEL_ROTATION 1
+/** sr_3d_node_channel_t::property: a node's rotation. 4 values, an sr_3d_quaternion_t's. */
+#define SR_3D_NODE_CHANNEL_ROTATION 1
 
-/** sr_3d_prefab_channel_t::property: a node's scale. 3 values, each an sr_fixed_t and none 0. */
-#define SR_3D_PREFAB_CHANNEL_SCALE 2
+/** sr_3d_node_channel_t::property: a node's scale. 3 values, each an sr_fixed_t and none 0. */
+#define SR_3D_NODE_CHANNEL_SCALE 2
 
-/** sr_3d_prefab_channel_t::property: whether a node is visible. 1 value, 0 to hide it, held between key frames rather than blended. */
-#define SR_3D_PREFAB_CHANNEL_VISIBLE 3
+/** sr_3d_node_channel_t::property: whether a node is visible. 1 value, 0 to hide it, held between key frames rather than blended. */
+#define SR_3D_NODE_CHANNEL_VISIBLE 3
 
-/** sr_3d_prefab_channel_t::property: a node's alpha. 1 value from 0 to 255, blended. */
-#define SR_3D_PREFAB_CHANNEL_ALPHA 4
+/** sr_3d_node_channel_t::property: a node's alpha. 1 value from 0 to 255, blended. */
+#define SR_3D_NODE_CHANNEL_ALPHA 4
 
-/** sr_3d_prefab_channel_t::property: a sprite's frame. 1 value, held between key frames rather than blended. */
-#define SR_3D_PREFAB_CHANNEL_FRAME 5
+/** sr_3d_node_channel_t::property: a sprite's frame. 1 value, held between key frames rather than blended. */
+#define SR_3D_NODE_CHANNEL_FRAME 5
 
 /** What one channel of an animation changes: a property of a node. */
 typedef struct
 {
     uint16_t node;      ///< The node, by its index in the prefab.
-    uint8_t property;   ///< What changes: SR_3D_PREFAB_CHANNEL_TRANSLATION (0) to SR_3D_PREFAB_CHANNEL_FRAME.
+    uint8_t property;   ///< What changes: SR_3D_NODE_CHANNEL_TRANSLATION (0) to SR_3D_NODE_CHANNEL_FRAME.
     uint8_t reserved;   ///< 0.
-} sr_3d_prefab_channel_t;
+} sr_3d_node_channel_t;
 
 /**
  *  An animation of a prefab's nodes: channels that share their key frames, and clips that are runs
  *  of those frames, as a mesh's clips are of its skin's. A key frame holds every channel's values,
- *  one channel after another:
+ *  one channel after another. One animation can change many nodes: the node that it is played on is
+ *  where its clips are started from, not all that it changes.
  *  @code
  *  channels:  node 3 translation | node 3 rotation | node 5 alpha
  *  frame 0:   x y z              | x y z w         | a              values_count = 8
@@ -191,7 +193,7 @@ typedef struct
  */
 typedef struct
 {
-    const sr_3d_prefab_channel_t* channels; ///< What the values change, or NULL with no channels.
+    const sr_3d_node_channel_t* channels;   ///< What the values change, or NULL with no channels.
     const int32_t* frames;                  ///< The key frames: frames_count * values_count values.
     const sr_3d_animation_clip_t* clips;    ///< The clips, runs of the key frames.
     uint16_t channels_count;                ///< How many channels there are, or 0 for an animation that only skins follow.
@@ -209,7 +211,7 @@ typedef struct
  */
 typedef struct
 {
-    const sr_3d_prefab_node_t* nodes;           ///< The nodes, parents before their children.
+    const sr_3d_node_t* nodes;                  ///< The nodes, parents before their children.
     const sr_3d_prefab_animation_t* animations; ///< The animations, or NULL for none.
     uint16_t nodes_count;                       ///< How many nodes there are.
     uint16_t animations_count;                  ///< How many animations there are.
@@ -665,7 +667,7 @@ static void sr_3d_world_init_node(sr_3d_world_node_t* node, uint32_t kind, const
     assert(kind <= SR_3D_NODE_KIND_LIGHT && (object == NULL) == (kind == SR_3D_NODE_KIND_GROUP));
     node->placement.rotation.w = SR_3D_QUATERNION_ONE;
     for (uint32_t i = 0; i < 3; ++i) { node->placement.scale[i] = SR_FIXED_1; }
-    node->scope = SR_3D_SCOPE_ALL;
+    node->scope = SR_3D_NODE_SCOPE_ALL;
     node->alpha = 255;
     node->visible = true;
     node->pickable = true;
@@ -708,7 +710,7 @@ static sr_3d_world_handle_t sr_3d_world_make_instance(sr_3d_world_t* world, cons
     const uint32_t first = group + 1;
     for (uint32_t i = 0; i < nodes_count; ++i)
     {
-        const sr_3d_prefab_node_t* from = &prefab->nodes[i];
+        const sr_3d_node_t* from = &prefab->nodes[i];
         sr_3d_world_node_t* node = sr_3d_world_at(world, first + i);
         sr_3d_world_init_node(node, from->kind, from->object);
         node->placement = from->placement;
@@ -722,7 +724,7 @@ static sr_3d_world_handle_t sr_3d_world_make_instance(sr_3d_world_t* world, cons
     // Each is linked first among its siblings, so the last goes first to keep the prefab's order.
     for (uint32_t i = nodes_count; i-- > 0;)
     {
-        const sr_3d_prefab_node_t* from = &prefab->nodes[i];
+        const sr_3d_node_t* from = &prefab->nodes[i];
         assert(from->parent == SR_3D_PREFAB_NONE || from->parent < i);
         const uint32_t parent = from->parent == SR_3D_PREFAB_NONE ? group : first + from->parent;
         sr_3d_world_link(world, sr_3d_world_handle(world, first + i), sr_3d_world_handle(world, parent), from->bone);

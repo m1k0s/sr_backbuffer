@@ -2,9 +2,9 @@
 
 The design, and the steps it is built in, are in `TODO_scene.md`. What a change can break:
 
-- Names say what is live: `sr_3d_world_*` is, and the rest is read-only: a whole asset is a plain
-  noun (`sr_3d_prefab_t`, `sr_3d_scene_t`), a part of a prefab `sr_3d_prefab_*`, and what any node
-  can hold, a prefab's or one added to a world, `sr_3d_node_*`. Constants follow what they describe.
+- Names say what is live: `sr_3d_world_*` is, and the rest is read-only: `sr_3d_scene_t`,
+  `sr_3d_prefab_*` for a whole prefab and what spans its nodes, and `sr_3d_node_*` for one stored
+  node (`sr_3d_node_t`) and what concerns one. Constants follow what they describe.
 - It includes `sr_3d.h` alone, which stays unaware of nodes.
 - Nodes never move: the caller keeps `sr_3d_world_node()`'s pointers. Growing adds blocks, and
   copies only the table of them.

@@ -84,7 +84,7 @@ sprites, unaware of nodes. `SR_3D_SCENE_IMPLEMENTATION` is defined in one file o
 ```c
 #define SR_3D_PREFAB_NONE 0xffff           // An index of a prefab that names nothing.
 #define SR_3D_NODE_NO_BONE 0xff            // Hangs from its parent, not from a bone.
-#define SR_3D_SCOPE_ALL 0xffffffffu        // Every scope bit: the default.
+#define SR_3D_NODE_SCOPE_ALL 0xffffffffu   // Every scope bit: the default.
 
 #define SR_3D_NODE_KIND_GROUP 0            // A node's kind: places its children alone.
 #define SR_3D_NODE_KIND_MESH 1             // object: const sr_3d_mesh_t*.
@@ -111,7 +111,7 @@ typedef struct
     uint8_t kind;                       // SR_3D_NODE_KIND_*.
     uint8_t flags;                      // SR_3D_NODE_HIDDEN, SR_3D_NODE_UNPICKABLE.
     uint8_t alpha;                      // Its alpha factor, 255 for opaque (see Fades).
-} sr_3d_prefab_node_t;
+} sr_3d_node_t;
 
 typedef struct
 {
@@ -139,25 +139,25 @@ typedef struct
     uint8_t type;                       // SR_3D_NODE_LIGHT_*.
 } sr_3d_node_light_t;
 
-#define SR_3D_PREFAB_CHANNEL_TRANSLATION 0 // A channel's property: 3 sr_fixed_t.
-#define SR_3D_PREFAB_CHANNEL_ROTATION 1    // 4 values, sr_3d_quaternion_t's 2.30.
-#define SR_3D_PREFAB_CHANNEL_SCALE 2       // 3 sr_fixed_t.
-#define SR_3D_PREFAB_CHANNEL_VISIBLE 3     // 1: 0 hides, held, not blended.
-#define SR_3D_PREFAB_CHANNEL_ALPHA 4       // 1: 0 to 255, blended.
-#define SR_3D_PREFAB_CHANNEL_FRAME 5       // 1: a sprite's frame, held, not blended.
+#define SR_3D_NODE_CHANNEL_TRANSLATION 0   // A channel's property: 3 sr_fixed_t.
+#define SR_3D_NODE_CHANNEL_ROTATION 1      // 4 values, sr_3d_quaternion_t's 2.30.
+#define SR_3D_NODE_CHANNEL_SCALE 2         // 3 sr_fixed_t.
+#define SR_3D_NODE_CHANNEL_VISIBLE 3       // 1: 0 hides, held, not blended.
+#define SR_3D_NODE_CHANNEL_ALPHA 4         // 1: 0 to 255, blended.
+#define SR_3D_NODE_CHANNEL_FRAME 5         // 1: a sprite's frame, held, not blended.
 
 typedef struct
 {
     uint16_t node;                      // A node of the prefab.
-    uint8_t property;                   // SR_3D_PREFAB_CHANNEL_TRANSLATION to SR_3D_PREFAB_CHANNEL_FRAME.
+    uint8_t property;                   // SR_3D_NODE_CHANNEL_TRANSLATION to SR_3D_NODE_CHANNEL_FRAME.
     uint8_t reserved;
-} sr_3d_prefab_channel_t;
+} sr_3d_node_channel_t;
 
 // Clips of many channels sharing their key frames' times: a key frame holds every channel's
 // values one after another, values_count int32_t, as a skin's key frame holds every bone.
 typedef struct
 {
-    const sr_3d_prefab_channel_t* channels;
+    const sr_3d_node_channel_t* channels;
     const int32_t* frames;              // frames_count * values_count values.
     const sr_3d_animation_clip_t* clips;// Runs of the frames, as a mesh's clips are of its skin's.
     uint16_t channels_count;            // 0 for an animation that only skins follow.
@@ -170,7 +170,7 @@ typedef struct
 
 typedef struct
 {
-    const sr_3d_prefab_node_t* nodes;   // Parents before their children.
+    const sr_3d_node_t* nodes;          // Parents before their children.
     const sr_3d_prefab_animation_t* animations;
     uint16_t nodes_count;
     uint16_t animations_count;
@@ -536,7 +536,7 @@ typedef struct
 
 typedef struct
 {
-    uint32_t channels_offset;       // channels_count sr_3d_prefab_channel_t.
+    uint32_t channels_offset;       // channels_count sr_3d_node_channel_t.
     uint32_t frames_offset;         // frames_count * values_count int32_t.
     uint32_t first_clip;            // Its clips, a run of the clips' section.
     uint16_t channels_count;
@@ -712,10 +712,10 @@ Then this file goes, its lasting rules in `lib/sr_3d_scene/AGENTS.md`.
 
 - A header of its own, `sr_3d_scene.h`, for 3D alone: sr_3d stays a renderer, and a 2D graph would
   be a design of its own.
-- Names say what is live: `sr_3d_world_*` is, and the rest is read-only: `sr_3d_prefab_t` and
-  `sr_3d_scene_t` are whole assets, `sr_3d_prefab_*` a prefab's parts and `sr_3d_node_*` what any
-  node can hold, in a prefab or added to a world. A prefab is a template: an instance is a copy that
-  keeps no edits against it.
+- Names say what is live: `sr_3d_world_*` is, and the rest is read-only: `sr_3d_scene_t`,
+  `sr_3d_prefab_*` for a whole prefab and what spans its nodes, as an animation does, and
+  `sr_3d_node_*` for one stored node and what concerns one. A prefab is a template: an instance is a
+  copy that keeps no edits against it.
 - A prefab is nodes and animations; a scene is a prefab with a camera, fog and clear; both
   instantiate into one world, so blended parts sort across everything in it.
 - The tree's links (parent, first child, next sibling) are the world's nodes', so nodes can be
