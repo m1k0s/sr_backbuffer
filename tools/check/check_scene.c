@@ -1,5 +1,5 @@
-// Part of the check driver (check.c): sr_3d_scene.h's storage of nodes and
-// its tree, against plain models.
+// Part of the check driver (check.c): sr_3d_scene.h's storage of nodes, its tree and its nodes'
+// world transforms, against plain models.
 //
 // Runs of nodes are internal to the library, so this file builds an implementation of its own to
 // reach its static functions. Its public functions take other names here, as the driver links
@@ -14,6 +14,7 @@
 #define sr_3d_world_instance_node check_scene_world_instance_node
 #define sr_3d_world_node_find check_scene_world_node_find
 #define sr_3d_world_node_next check_scene_world_node_next
+#define sr_3d_world_node_transform check_scene_world_node_transform
 #define sr_3d_prefab_node_find check_scene_prefab_node_find
 #define SR_3D_SCENE_IMPLEMENTATION
 #include "sr_3d_scene.h"
@@ -291,9 +292,18 @@ static void check_create(void)
         .object = (object_), .id = (id_), .scope = 6, .parent = (parent_), .frame = 3, .animation = SR_3D_PREFAB_NONE, .bone = (bone_), .kind = (kind_), .flags = (flags_), .alpha = 99 }
 #define CHECK_GROUP(id_, parent_, flags_) CHECK_NODE(id_, parent_, SR_3D_NODE_NO_BONE, SR_3D_NODE_KIND_GROUP, NULL, flags_)
 
-// Never drawn, so a mesh needs no more than the bones that nodes hang from.
-static const sr_3d_skin_t tree_skin = { .frames_count = 1, .bones_count = 2 };
-static const sr_3d_mesh_t tree_mesh = { .skin = &tree_skin };
+// Never drawn, so a mesh needs no more than the bones that nodes hang from. Its range makes a
+// translation's step 1/4096, as sr_fixed_t's. The second bone is at rest in the first frame, and
+// in the second halves, turns 90 degrees about x and moves 1 along it.
+static const int16_t tree_skin_frames[2 * 2 * SR_3D_SKIN_BONE_SIZE] =
+{
+    0, 0, 11585, 11585, 0, 4096, -2048, 3000,
+    0, 0, 0, 16384, 0, 0, 0, 4096,
+    0, 16384, 0, 0, 700, 0, 8192, 4096,
+    11585, 0, 0, 11585, 4096, 0, 0, 2048,
+};
+static const sr_3d_skin_t tree_skin = { .frames = tree_skin_frames, .frames_count = 2, .bones_count = 2 };
+static const sr_3d_mesh_t tree_mesh = { .positions_range_log2 = 3, .skin = &tree_skin };
 static const sr_3d_sprite_t tree_sprite = { .layer = 1 };
 static const sr_3d_node_camera_t tree_camera = { .fovy = 60 * SR_FIXED_1, .near = SR_FIXED_1, .far = 100 * SR_FIXED_1, .scope = SR_3D_NODE_SCOPE_ALL };
 
@@ -488,6 +498,85 @@ static void check_tree_failures(void)
     expect(live_blocks == 0, "a destroyed world left memory allocated");
 }
 
+static void place(sr_3d_world_t* world, sr_3d_world_node_handle_t handle, const float position[3], float degrees_z, const float scale[3])
+{
+    sr_3d_placement_t* placement = &sr_3d_world_node(world, handle)->placement;
+    for (uint32_t i = 0; i < 3; ++i)
+    {
+        placement->position[i] = SR_FLOAT_TO_FIXED(position[i]);
+        placement->scale[i] = SR_FLOAT_TO_FIXED(scale[i]);
+    }
+    sr_3d_quaternion_rotation(&placement->rotation, SR_FLOAT_TO_FIXED(degrees_z), 0, 0, SR_FIXED_1);
+}
+
+// A node's transform, by the pass and by sr_3d_world_node_transform(), against one worked out on
+// paper: m's rows, each followed by its entry of t. A few steps of sr_fixed_t are for rounding.
+static void expect_transform(sr_3d_world_t* world, sr_3d_world_node_handle_t handle, const float right[3][4], const char* what)
+{
+    sr_3d_transform_t transform;
+    sr_3d_world_node_transform(world, handle, &transform);
+    sr_3d_world_place_nodes(world);
+    expect(memcmp(&transform, &sr_3d_world_node(world, handle)->world, sizeof(transform)) == 0, "a node's transform other than the pass's");
+    for (uint32_t row = 0; row < 3; ++row)
+    {
+        for (uint32_t column = 0; column < 4; ++column)
+        {
+            const sr_fixed_t entry = column < 3 ? transform.m[row][column] : transform.t[row];
+            const sr_fixed_t off = entry - SR_FLOAT_TO_FIXED(right[row][column]);
+            expect(off >= -4 && off <= 4, what);
+        }
+    }
+}
+
+static void check_transforms(void)
+{
+    static const float ones[3] = { 1, 1, 1 };
+    countdown = INT32_MAX;
+    sr_3d_world_t* world = sr_3d_world_create(NULL, scene_allocator);
+    const sr_3d_world_node_handle_t root = world->root;
+
+    // A child turned within a parent whose scale isn't uniform, which shears it: no placement
+    // gives the same. The root's own placement moves both.
+    const sr_3d_world_node_handle_t outer = sr_3d_world_node_add(world, SR_3D_NODE_KIND_GROUP, NULL, root);
+    const sr_3d_world_node_handle_t inner = sr_3d_world_node_add(world, SR_3D_NODE_KIND_GROUP, NULL, outer);
+    place(world, root, (const float[3]) { 0, 0, 7 }, 0, ones);
+    place(world, outer, (const float[3]) { 10, 0, 0 }, 90, (const float[3]) { 2, 1, 3 });
+    place(world, inner, (const float[3]) { 1, 1, 0 }, 45, (const float[3]) { 1, 2, 1 });
+    expect_transform(world, root, (const float[3][4]) { { 1, 0, 0, 0 }, { 0, 1, 0, 0 }, { 0, 0, 1, 7 } }, "the root's transform");
+    expect_transform(world, outer, (const float[3][4]) { { 0, -1, 0, 10 }, { 2, 0, 0, 0 }, { 0, 0, 3, 7 } }, "a node's transform");
+    static const float sheared[3][4] = { { -0.70711f, -1.41421f, 0, 9 }, { 1.41421f, -2.82843f, 0, 2 }, { 0, 0, 3, 7 } };
+    expect_transform(world, inner, sheared, "a transform under a rotation and a non-uniform scale");
+
+    // The pass leaves a hidden subtree as it was. Asked for, its nodes' are as they are now.
+    sr_3d_world_node(world, outer)->visible = false;
+    sr_3d_world_node(world, root)->placement.position[2] = 0;
+    sr_3d_world_node(world, inner)->placement.position[0] = 0;
+    const sr_3d_transform_t before = sr_3d_world_node(world, inner)->world;
+    sr_3d_world_place_nodes(world);
+    expect(memcmp(&before, &sr_3d_world_node(world, inner)->world, sizeof(before)) == 0 && sr_3d_world_node(world, root)->world.t[2] == 0, "the pass went into a hidden subtree");
+    sr_3d_transform_t hidden;
+    sr_3d_world_node_transform(world, inner, &hidden);
+    expect(hidden.t[2] == 0 && hidden.t[0] == before.t[0] && hidden.t[1] == 0, "a hidden node's transform");
+
+    // A sword in a hand, on a bone of a body whose scale isn't uniform, in each of two poses, then
+    // with the hand off the bone.
+    const sr_3d_world_node_handle_t goblin = sr_3d_world_instantiate(world, &goblin_prefab, root);
+    const sr_3d_world_node_handle_t body = sr_3d_world_instance_node(world, goblin, 0);
+    const sr_3d_world_node_handle_t hand = sr_3d_world_instance_node(world, goblin, 1);
+    const sr_3d_world_node_handle_t sword = sr_3d_world_node_add(world, SR_3D_NODE_KIND_GROUP, NULL, hand);
+    place(world, body, (const float[3]) { 5, 0, 0 }, 0, (const float[3]) { 1, 2, 1 });
+    place(world, hand, (const float[3]) { 0, 2, 2 }, 0, ones);
+    place(world, sword, (const float[3]) { 1, 0, 0 }, 0, ones);
+    static const float at_rest[3][4] = { { 1, 0, 0, 6 }, { 0, 2, 0, 4 }, { 0, 0, 1, 2 } };
+    expect_transform(world, sword, at_rest, "a transform on a bone at rest");
+    sr_3d_world_node(world, body)->pose.frame = 1;
+    sr_3d_world_node(world, body)->pose.next_frame = 1;
+    expect_transform(world, sword, (const float[3][4]) { { 0.5f, 0, 0, 6.5f }, { 0, 0, -1, -2 }, { 0, 0.5f, 0, 1 } }, "a transform on a posed bone");
+    sr_3d_world_node_reparent(world, hand, body, SR_3D_NODE_NO_BONE);
+    expect_transform(world, sword, at_rest, "a transform off its bone");
+    sr_3d_world_destroy(world);
+}
+
 // The tree as the list of its walk, each node with its depth: a subtree is a run of it.
 typedef struct { sr_3d_world_node_handle_t handle; uint32_t depth; } walked_t;
 static walked_t tree[512];
@@ -513,7 +602,60 @@ static void tree_take(uint32_t at, uint32_t count)
     tree_count -= count;
 }
 
-// Instances and nodes made, moved and removed in a random order, every walk against the list.
+// Places a node at random. No scale is over 1, so that a deep tree's transforms stay in range.
+static void place_at_random(const sr_3d_world_t* world, sr_3d_world_node_handle_t handle)
+{
+    sr_3d_world_node_t* node = sr_3d_world_node(world, handle);
+    sr_fixed_t axis[3];
+    for (uint32_t i = 0; i < 3; ++i)
+    {
+        node->placement.position[i] = (sr_fixed_t)random_below(8 * SR_FIXED_1) - 4 * SR_FIXED_1;
+        node->placement.scale[i] = (sr_fixed_t)(SR_FIXED_1 / 2 + random_below(SR_FIXED_1 / 2)) * (random_below(8) == 0 ? -1 : 1);
+        axis[i] = (sr_fixed_t)random_below(2 * SR_FIXED_1) - SR_FIXED_1;
+    }
+    axis[0] += axis[0] == 0;
+    sr_3d_quaternion_rotation(&node->placement.rotation, (sr_fixed_t)random_below(360 * SR_FIXED_1), axis[0], axis[1], axis[2]);
+    node->pose.frame = (uint16_t)random_below(2);
+    node->pose.next_frame = (uint16_t)random_below(2);
+    node->pose.blend = (sr_fixed_t)random_below(SR_FIXED_1 + 1);
+}
+
+// Every node's transform, by the pass and by sr_3d_world_node_transform(), against its line of
+// transforms multiplied along the list.
+static void compare_transforms(sr_3d_world_t* world)
+{
+    static sr_3d_transform_t line[512];     // The transform at each depth above where the list is.
+    sr_3d_world_place_nodes(world);
+    for (uint32_t i = 0; i < tree_count && !failed; ++i)
+    {
+        const sr_3d_world_node_t* node = sr_3d_world_node(world, tree[i].handle);
+        const uint32_t depth = tree[i].depth;
+        sr_3d_transform_t local;
+        sr_3d_transform_from_placement(&local, &node->placement);
+        if (depth == 0)
+        {
+            line[0] = local;
+        }
+        else
+        {
+            line[depth] = line[depth - 1];
+            if (node->bone != SR_3D_NODE_NO_BONE)
+            {
+                sr_3d_transform_t bone;
+                sr_3d_skin_bone_transform(&tree_mesh, &sr_3d_world_node(world, node->parent)->pose, node->bone, &bone);
+                sr_3d_transform_multiply(&line[depth], &line[depth], &bone);
+            }
+            sr_3d_transform_multiply(&line[depth], &line[depth], &local);
+        }
+        sr_3d_transform_t transform;
+        sr_3d_world_node_transform(world, tree[i].handle, &transform);
+        expect(memcmp(&node->world, &line[depth], sizeof(transform)) == 0, "the pass's transform other than its line's multiplied");
+        expect(memcmp(&transform, &line[depth], sizeof(transform)) == 0, "a node's transform other than its line's multiplied");
+    }
+}
+
+// Instances and nodes made, moved and removed in a random order, every walk against the list, and
+// now and then every transform.
 static void check_random_tree(uint32_t seed)
 {
     static walked_t moved[512];
@@ -534,18 +676,21 @@ static void check_random_tree(uint32_t seed)
             const walked_t made[4] = { { instance, depth }, { sr_3d_world_instance_node(world, instance, 0), depth + 1 },
                 { sr_3d_world_instance_node(world, instance, 1), depth + 2 }, { sr_3d_world_instance_node(world, instance, 2), depth + 1 } };
             tree_insert(i + 1, made, 4);
+            for (uint32_t k = 0; k < 4; ++k) { place_at_random(world, made[k].handle); }
         }
         else if (op < 5 && tree_count < 512)
         {
             const walked_t made = { sr_3d_world_node_add(world, SR_3D_NODE_KIND_GROUP, NULL, tree[i].handle), depth };
             tree_insert(i + 1, &made, 1);
+            place_at_random(world, made.handle);
         }
         else if (op < 8 && i != 0)
         {
             const uint32_t count = subtree_end(i) - i;
             const uint32_t parent = random_below(tree_count);
             if (parent >= i && parent < i + count) { continue; }
-            sr_3d_world_node_reparent(world, tree[i].handle, tree[parent].handle, SR_3D_NODE_NO_BONE);
+            const bool skinned = sr_3d_world_node(world, tree[parent].handle)->kind == SR_3D_NODE_KIND_MESH;
+            sr_3d_world_node_reparent(world, tree[i].handle, tree[parent].handle, skinned ? random_below(2) : SR_3D_NODE_NO_BONE);
             memcpy(moved, &tree[i], count * sizeof(moved[0]));
             for (uint32_t k = 0; k < count; ++k) { moved[k].depth = moved[k].depth - tree[i].depth + tree[parent].depth + 1; }
             tree_take(i, count);
@@ -569,6 +714,7 @@ static void check_random_tree(uint32_t seed)
         const uint32_t any = random_below(tree_count);
         const uint32_t end = subtree_end(any);
         expect(failed || sr_3d_world_node_next(world, world->root, tree[any].handle, true) == (end < tree_count ? tree[end].handle : SR_3D_WORLD_NODE_NONE), "a walk that skips children");
+        if (step % 64 == 0 && !failed) { compare_transforms(world); }
     }
     while (tree_count > 1 && !failed)
     {
@@ -587,6 +733,7 @@ bool check_scene(void)
     check_limits();
     check_tree();
     check_tree_failures();
+    check_transforms();
     for (uint32_t seed = 1; seed <= 4; ++seed) { check_random_tree(seed); }
     return !failed;
 }
