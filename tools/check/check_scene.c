@@ -8,13 +8,13 @@
 #define sr_3d_world_destroy check_scene_world_destroy
 #define sr_3d_world_node check_scene_world_node
 #define sr_3d_world_instantiate check_scene_world_instantiate
-#define sr_3d_world_add check_scene_world_add
-#define sr_3d_world_remove check_scene_world_remove
-#define sr_3d_world_reparent check_scene_world_reparent
+#define sr_3d_world_node_add check_scene_world_node_add
+#define sr_3d_world_node_remove check_scene_world_node_remove
+#define sr_3d_world_node_reparent check_scene_world_node_reparent
 #define sr_3d_world_instance_node check_scene_world_instance_node
-#define sr_3d_world_find check_scene_world_find
-#define sr_3d_world_next check_scene_world_next
-#define sr_3d_prefab_find check_scene_prefab_find
+#define sr_3d_world_node_find check_scene_world_node_find
+#define sr_3d_world_node_next check_scene_world_node_next
+#define sr_3d_prefab_node_find check_scene_prefab_node_find
 #define SR_3D_SCENE_IMPLEMENTATION
 #include "sr_3d_scene.h"
 #include "check_scene.h"
@@ -29,13 +29,13 @@
 // the run's nodes ends.
 static struct
 {
-    uint32_t nodes_count;                       // How many the world's blocks have room for.
+    uint32_t nodes_count;                           // How many the world's blocks have room for.
     bool used[MODEL_NODES];
-    sr_3d_world_handle_t handles[MODEL_NODES];  // SR_3D_WORLD_HANDLE_NONE for a node that has ended.
-    sr_3d_world_node_t* nodes[MODEL_NODES];     // Where each was when it was taken.
+    sr_3d_world_node_handle_t handles[MODEL_NODES]; // SR_3D_WORLD_NODE_NONE for a node that has ended.
+    sr_3d_world_node_t* nodes[MODEL_NODES];         // Where each was when it was taken.
     struct { uint32_t first, count, live; } runs[MODEL_RUNS];
     uint32_t runs_count;
-    sr_3d_world_handle_t stale[MODEL_STALE];    // The last handles whose nodes ended.
+    sr_3d_world_node_handle_t stale[MODEL_STALE];   // The last handles whose nodes ended.
     uint32_t stale_count;
 } model;
 
@@ -91,8 +91,8 @@ static void compare(const sr_3d_world_t* world)
     {
         if (model.used[i])
         {
-            const sr_3d_world_handle_t handle = model.handles[i];
-            if (handle != SR_3D_WORLD_HANDLE_NONE)
+            const sr_3d_world_node_handle_t handle = model.handles[i];
+            if (handle != SR_3D_WORLD_NODE_NONE)
             {
                 const sr_3d_world_node_t* node = sr_3d_world_node(world, handle);
                 expect(node != NULL && node == model.nodes[i], "a live handle's node moved or is gone");
@@ -125,7 +125,7 @@ static void model_taken(sr_3d_world_t* world, uint32_t first, uint32_t count)
     ++model.runs_count;
     for (uint32_t i = first; i < first + count; ++i)
     {
-        const sr_3d_world_handle_t handle = sr_3d_world_handle(world, i);
+        const sr_3d_world_node_handle_t handle = sr_3d_world_handle(world, i);
         sr_3d_world_node_t* node = sr_3d_world_node(world, handle);
         expect(node != NULL && (handle >> 16) != 0, "a taken node's handle gives none");
         if (failed) { return; }
@@ -180,9 +180,9 @@ static void end_one(sr_3d_world_t* world, uint32_t run)
     const uint32_t first = model.runs[run].first;
     const uint32_t count = model.runs[run].count;
     uint32_t i = random_below(count);
-    while (model.handles[first + i] == SR_3D_WORLD_HANDLE_NONE) { i = (i + 1) % count; }
+    while (model.handles[first + i] == SR_3D_WORLD_NODE_NONE) { i = (i + 1) % count; }
     model.stale[model.stale_count++ % MODEL_STALE] = model.handles[first + i];
-    model.handles[first + i] = SR_3D_WORLD_HANDLE_NONE;
+    model.handles[first + i] = SR_3D_WORLD_NODE_NONE;
     sr_3d_world_end_node(world, first + i);
     if (--model.runs[run].live == 0)
     {
@@ -237,22 +237,22 @@ static void check_limits(void)
     expect(sr_3d_world_take_run(world, most - 1) == 1, "as many nodes as an index can name refused");
     expect(world->free_run == SR_3D_WORLD_NO_RUN, "a full world with free nodes");
     expect(sr_3d_world_take_run(world, 1) == SR_3D_WORLD_NO_RUN, "a node past the last index");
-    const sr_3d_world_handle_t last = sr_3d_world_handle(world, most - 1);
+    const sr_3d_world_node_handle_t last = sr_3d_world_handle(world, most - 1);
     expect(sr_3d_world_node(world, last) == sr_3d_world_at(world, most - 1), "the last node's handle");
     sr_3d_world_destroy(world);
 
     world = sr_3d_world_create(NULL, scene_allocator);
-    sr_3d_world_handle_t previous = SR_3D_WORLD_HANDLE_NONE;
+    sr_3d_world_node_handle_t previous = SR_3D_WORLD_NODE_NONE;
     for (uint32_t i = 0; i < 70000 && !failed; ++i)
     {
         const uint32_t index = sr_3d_world_take_run(world, 1);
-        const sr_3d_world_handle_t handle = sr_3d_world_handle(world, index);
+        const sr_3d_world_node_handle_t handle = sr_3d_world_handle(world, index);
         expect(index == 1 && (handle >> 16) != 0 && handle != previous, "a place used again gives its last handle, or none");
         expect(sr_3d_world_node(world, previous) == NULL, "a place used again answers to its last handle");
         sr_3d_world_end_node(world, index);
         previous = handle;
     }
-    expect(sr_3d_world_node(world, SR_3D_WORLD_HANDLE_NONE) == NULL, "SR_3D_WORLD_HANDLE_NONE gives a node");
+    expect(sr_3d_world_node(world, SR_3D_WORLD_NODE_NONE) == NULL, "SR_3D_WORLD_NODE_NONE gives a node");
     expect(sr_3d_world_node(world, 5) == NULL, "an index gives a node");
     expect(sr_3d_world_node(world, 0x1fffeu) == NULL, "a handle past the last node gives one");
     sr_3d_world_destroy(world);
@@ -274,9 +274,9 @@ static void check_create(void)
     countdown = INT32_MAX;
     expect(world != NULL, "no world created");
     if (world == NULL) { return; }
-    expect(world->fog == &fog && world->clear == SR_3D_SCENE_CLEAR_COLOR && world->background_color[2] == 6 && world->camera == SR_3D_WORLD_HANDLE_NONE, "a world without its scene's settings");
+    expect(world->fog == &fog && world->clear == SR_3D_SCENE_CLEAR_COLOR && world->background_color[2] == 6 && world->camera == SR_3D_WORLD_NODE_NONE, "a world without its scene's settings");
     const sr_3d_world_node_t* root = sr_3d_world_node(world, world->root);
-    expect(root != NULL && root->kind == SR_3D_NODE_KIND_GROUP && root->parent == SR_3D_WORLD_HANDLE_NONE && root->first_child == SR_3D_WORLD_HANDLE_NONE
+    expect(root != NULL && root->kind == SR_3D_NODE_KIND_GROUP && root->parent == SR_3D_WORLD_NODE_NONE && root->first_child == SR_3D_WORLD_NODE_NONE
         && root->visible && root->alpha == 255 && root->placement.scale[2] == SR_FIXED_1, "a root other than a group at the identity");
     sr_3d_world_destroy(world);
     sr_3d_world_destroy(NULL);
@@ -321,7 +321,7 @@ static const sr_3d_prefab_t goblin_prefab = { .nodes = goblin_nodes, .nodes_coun
 static const sr_3d_node_t sword_nodes[] = { CHECK_GROUP('k', SR_3D_PREFAB_NONE, 0) };
 static const sr_3d_prefab_t sword_prefab = { .nodes = sword_nodes, .nodes_count = 1 };
 
-static char letter(const sr_3d_world_t* world, sr_3d_world_handle_t handle)
+static char letter(const sr_3d_world_t* world, sr_3d_world_node_handle_t handle)
 {
     const sr_3d_world_node_t* node = sr_3d_world_node(world, handle);
     expect(node != NULL, "a link to a removed node");
@@ -329,24 +329,24 @@ static char letter(const sr_3d_world_t* world, sr_3d_world_handle_t handle)
 }
 
 // A subtree's walk, with or without what is hidden, against the letters it should give.
-static void expect_walk(const sr_3d_world_t* world, sr_3d_world_handle_t within, bool hidden_too, const char* letters, const char* what)
+static void expect_walk(const sr_3d_world_t* world, sr_3d_world_node_handle_t within, bool hidden_too, const char* letters, const char* what)
 {
     char walked[64] = { 0 };
     uint32_t count = 0;
-    for (sr_3d_world_handle_t n = within; n != SR_3D_WORLD_HANDLE_NONE && count < sizeof(walked) - 1 && !failed;)
+    for (sr_3d_world_node_handle_t n = within; n != SR_3D_WORLD_NODE_NONE && count < sizeof(walked) - 1 && !failed;)
     {
         const bool shown = hidden_too || sr_3d_world_node(world, n)->visible;
         if (shown) { walked[count++] = letter(world, n); }
-        n = sr_3d_world_next(world, within, n, !shown);
+        n = sr_3d_world_node_next(world, within, n, !shown);
     }
     if (!failed && strcmp(walked, letters) != 0) { fprintf(stderr, "a walk gave %s, not %s\n", walked, letters); }
     expect(strcmp(walked, letters) == 0, what);
 }
 
-static sr_3d_world_handle_t instantiate_as(sr_3d_world_t* world, const sr_3d_prefab_t* prefab, sr_3d_world_handle_t parent, char id)
+static sr_3d_world_node_handle_t instantiate_as(sr_3d_world_t* world, const sr_3d_prefab_t* prefab, sr_3d_world_node_handle_t parent, char id)
 {
-    const sr_3d_world_handle_t instance = sr_3d_world_instantiate(world, prefab, parent);
-    expect(instance != SR_3D_WORLD_HANDLE_NONE, "a prefab not instantiated");
+    const sr_3d_world_node_handle_t instance = sr_3d_world_instantiate(world, prefab, parent);
+    expect(instance != SR_3D_WORLD_NODE_NONE, "a prefab not instantiated");
     if (!failed) { sr_3d_world_node(world, instance)->id = (uint32_t)id; }
     return instance;
 }
@@ -355,8 +355,8 @@ static void check_tree(void)
 {
     countdown = INT32_MAX;
     sr_3d_world_t* world = sr_3d_world_create(&level_scene, scene_allocator);
-    const sr_3d_world_handle_t root = world->root;
-    expect(world->camera != SR_3D_WORLD_HANDLE_NONE && world->camera == sr_3d_world_instance_node(world, root, 2), "a world's camera other than its scene's");
+    const sr_3d_world_node_handle_t root = world->root;
+    expect(world->camera != SR_3D_WORLD_NODE_NONE && world->camera == sr_3d_world_instance_node(world, root, 2), "a world's camera other than its scene's");
 
     // Each walk: every node, those not hidden, a subtree's alone, a node's children, up to the
     // root, and the nodes of one id.
@@ -366,78 +366,78 @@ static void check_tree(void)
     expect_walk(world, sr_3d_world_instance_node(world, root, 4), true, "s", "a walk of a node with no children");
     char letters[16] = { 0 };
     uint32_t count = 0;
-    for (sr_3d_world_handle_t n = sr_3d_world_node(world, root)->first_child; n != SR_3D_WORLD_HANDLE_NONE && count < 15; n = sr_3d_world_node(world, n)->next_sibling) { letters[count++] = letter(world, n); }
+    for (sr_3d_world_node_handle_t n = sr_3d_world_node(world, root)->first_child; n != SR_3D_WORLD_NODE_NONE && count < 15; n = sr_3d_world_node(world, n)->next_sibling) { letters[count++] = letter(world, n); }
     expect(strcmp(letters, "ahs") == 0, "the root's children");
     memset(letters, 0, sizeof(letters));
     count = 0;
-    for (sr_3d_world_handle_t n = sr_3d_world_instance_node(world, root, 4); n != SR_3D_WORLD_HANDLE_NONE && count < 15; n = sr_3d_world_node(world, n)->parent) { letters[count++] = letter(world, n); }
+    for (sr_3d_world_node_handle_t n = sr_3d_world_instance_node(world, root, 4); n != SR_3D_WORLD_NODE_NONE && count < 15; n = sr_3d_world_node(world, n)->parent) { letters[count++] = letter(world, n); }
     expect(strcmp(letters, "sh.") == 0, "a node's parents");
     count = 0;
-    for (sr_3d_world_handle_t n = root; n != SR_3D_WORLD_HANDLE_NONE; n = sr_3d_world_next(world, root, n, false))
+    for (sr_3d_world_node_handle_t n = root; n != SR_3D_WORLD_NODE_NONE; n = sr_3d_world_node_next(world, root, n, false))
     {
         if (sr_3d_world_node(world, n)->id == 's') { ++count; }
     }
     expect(count == 3, "the nodes of one id");
 
     // Two instances, the last first under their parent, and one inside another.
-    const uint32_t slot = sr_3d_prefab_find(&goblin_prefab, 'w');
-    expect(slot == 1 && sr_3d_prefab_find(&level, 's') == 1, "a prefab's node found by its id");
-    expect(sr_3d_prefab_find(&goblin_prefab, 'x') == SR_3D_PREFAB_NONE && sr_3d_prefab_find(&goblin_prefab, 0) == SR_3D_PREFAB_NONE, "an id no node has found");
-    const sr_3d_world_handle_t spawn = sr_3d_world_find(world, root, 's');
+    const uint32_t slot = sr_3d_prefab_node_find(&goblin_prefab, 'w');
+    expect(slot == 1 && sr_3d_prefab_node_find(&level, 's') == 1, "a prefab's node found by its id");
+    expect(sr_3d_prefab_node_find(&goblin_prefab, 'x') == SR_3D_PREFAB_NONE && sr_3d_prefab_node_find(&goblin_prefab, 0) == SR_3D_PREFAB_NONE, "an id no node has found");
+    const sr_3d_world_node_handle_t spawn = sr_3d_world_node_find(world, root, 's');
     expect(spawn == sr_3d_world_instance_node(world, root, 1), "other than the first node of an id");
-    const sr_3d_world_handle_t one = instantiate_as(world, &goblin_prefab, spawn, '1');
-    const sr_3d_world_handle_t two = instantiate_as(world, &goblin_prefab, spawn, '2');
-    const sr_3d_world_handle_t hand = sr_3d_world_instance_node(world, one, slot);
-    const sr_3d_world_handle_t other_hand = sr_3d_world_instance_node(world, two, slot);
-    const sr_3d_world_handle_t sword = instantiate_as(world, &sword_prefab, hand, 'S');
+    const sr_3d_world_node_handle_t one = instantiate_as(world, &goblin_prefab, spawn, '1');
+    const sr_3d_world_node_handle_t two = instantiate_as(world, &goblin_prefab, spawn, '2');
+    const sr_3d_world_node_handle_t hand = sr_3d_world_instance_node(world, one, slot);
+    const sr_3d_world_node_handle_t other_hand = sr_3d_world_instance_node(world, two, slot);
+    const sr_3d_world_node_handle_t sword = instantiate_as(world, &sword_prefab, hand, 'S');
     expect_walk(world, root, true, ".as2bwt1bwSktchss", "instances under a node, and one inside another");
     expect(hand != other_hand && letter(world, hand) == 'w' && letter(world, other_hand) == 'w', "one index gives two instances one node");
     expect(sr_3d_world_node(world, sr_3d_world_node(world, hand)->parent)->parent == one, "a node of the other instance");
     expect(sr_3d_world_node(world, sr_3d_world_node(world, other_hand)->parent)->parent == two, "a node of the other instance");
-    expect(sr_3d_world_find(world, two, 'w') == other_hand, "a find in the other instance");
-    expect(sr_3d_world_find(world, one, 'k') == SR_3D_WORLD_HANDLE_NONE && sr_3d_world_find(world, sword, 'k') != SR_3D_WORLD_HANDLE_NONE, "a find other than in its instance");
-    expect(sr_3d_world_find(world, one, 0) == SR_3D_WORLD_HANDLE_NONE && sr_3d_world_instance_node(world, one, SR_3D_PREFAB_NONE) == SR_3D_WORLD_HANDLE_NONE, "nothing looked for, and found");
+    expect(sr_3d_world_node_find(world, two, 'w') == other_hand, "a find in the other instance");
+    expect(sr_3d_world_node_find(world, one, 'k') == SR_3D_WORLD_NODE_NONE && sr_3d_world_node_find(world, sword, 'k') != SR_3D_WORLD_NODE_NONE, "a find other than in its instance");
+    expect(sr_3d_world_node_find(world, one, 0) == SR_3D_WORLD_NODE_NONE && sr_3d_world_instance_node(world, one, SR_3D_PREFAB_NONE) == SR_3D_WORLD_NODE_NONE, "nothing looked for, and found");
 
     // What a node takes from its prefab, and what an added one starts with.
     const sr_3d_world_node_t* node = sr_3d_world_node(world, hand);
     expect(memcmp(&node->placement, &goblin_nodes[1].placement, sizeof(node->placement)) == 0 && node->scope == 6 && node->frame == 3 && node->alpha == 99
         && node->bone == 1 && node->visible && node->pickable && node->kind == SR_3D_NODE_KIND_GROUP, "a node other than its prefab's");
-    expect(!sr_3d_world_node(world, sr_3d_world_find(world, one, 't'))->pickable && sr_3d_world_node(world, node->parent)->object == &tree_mesh, "a node other than its prefab's");
-    const sr_3d_world_handle_t added = sr_3d_world_add(world, SR_3D_NODE_KIND_SPRITE, &tree_sprite, hand);
+    expect(!sr_3d_world_node(world, sr_3d_world_node_find(world, one, 't'))->pickable && sr_3d_world_node(world, node->parent)->object == &tree_mesh, "a node other than its prefab's");
+    const sr_3d_world_node_handle_t added = sr_3d_world_node_add(world, SR_3D_NODE_KIND_SPRITE, &tree_sprite, hand);
     node = sr_3d_world_node(world, added);
     expect(node != NULL && node->object == &tree_sprite && node->kind == SR_3D_NODE_KIND_SPRITE && node->parent == hand && node->next_sibling == sword && node->id == 0 && node->bone == SR_3D_NODE_NO_BONE
         && node->visible && node->pickable && node->alpha == 255 && node->scope == SR_3D_NODE_SCOPE_ALL && node->placement.scale[1] == SR_FIXED_1, "an added node");
 
     // What is reparented first outlives the instance it was in: another instance, or a node of it.
     sr_3d_world_node(world, sword)->placement.position[1] = 7;
-    sr_3d_world_reparent(world, sword, root, SR_3D_NODE_NO_BONE);
+    sr_3d_world_node_reparent(world, sword, root, SR_3D_NODE_NO_BONE);
     expect(sr_3d_world_node(world, sword)->placement.position[1] == 7, "a reparented node's placement changed");
-    sr_3d_world_remove(world, one);
+    sr_3d_world_node_remove(world, one);
     expect_walk(world, root, true, ".Skas2bwtchss", "an instance removed, less what was reparented");
     expect(sr_3d_world_node(world, one) == NULL && sr_3d_world_node(world, hand) == NULL && sr_3d_world_node(world, added) == NULL, "a removed subtree's handles give nodes");
-    sr_3d_world_remove(world, sr_3d_world_find(world, two, 't'));
-    expect(sr_3d_world_instance_node(world, two, 2) == SR_3D_WORLD_HANDLE_NONE && sr_3d_world_find(world, two, 't') == SR_3D_WORLD_HANDLE_NONE, "a removed node found in its instance");
-    sr_3d_world_reparent(world, other_hand, sword, SR_3D_NODE_NO_BONE);
+    sr_3d_world_node_remove(world, sr_3d_world_node_find(world, two, 't'));
+    expect(sr_3d_world_instance_node(world, two, 2) == SR_3D_WORLD_NODE_NONE && sr_3d_world_node_find(world, two, 't') == SR_3D_WORLD_NODE_NONE, "a removed node found in its instance");
+    sr_3d_world_node_reparent(world, other_hand, sword, SR_3D_NODE_NO_BONE);
     expect(sr_3d_world_instance_node(world, two, slot) == other_hand && sr_3d_world_node(world, other_hand)->bone == SR_3D_NODE_NO_BONE, "a reparented node isn't its instance's");
-    const sr_3d_world_handle_t body = sr_3d_world_find(world, two, 'b');
-    sr_3d_world_reparent(world, other_hand, body, 0);
+    const sr_3d_world_node_handle_t body = sr_3d_world_node_find(world, two, 'b');
+    sr_3d_world_node_reparent(world, other_hand, body, 0);
     expect(sr_3d_world_node(world, other_hand)->bone == 0 && sr_3d_world_node(world, other_hand)->parent == body, "a node reparented onto a bone");
-    sr_3d_world_reparent(world, other_hand, sword, SR_3D_NODE_NO_BONE);
-    sr_3d_world_remove(world, two);
+    sr_3d_world_node_reparent(world, other_hand, sword, SR_3D_NODE_NO_BONE);
+    sr_3d_world_node_remove(world, two);
     expect_walk(world, root, true, ".Swkaschss", "a node that outlives its instance");
     // Its instance's places wait for it.
-    const sr_3d_world_handle_t three = instantiate_as(world, &goblin_prefab, root, '3');
+    const sr_3d_world_node_handle_t three = instantiate_as(world, &goblin_prefab, root, '3');
     expect((three & 0xffff) != (two & 0xffff) && letter(world, other_hand) == 'w', "a live node's run used again");
-    sr_3d_world_remove(world, other_hand);
-    sr_3d_world_remove(world, three);
+    sr_3d_world_node_remove(world, other_hand);
+    sr_3d_world_node_remove(world, three);
 
     // Removing while walking: every s and what is under it, one of them the last node.
     instantiate_as(world, &goblin_prefab, spawn, '4');
-    for (sr_3d_world_handle_t n = root; n != SR_3D_WORLD_HANDLE_NONE;)
+    for (sr_3d_world_node_handle_t n = root; n != SR_3D_WORLD_NODE_NONE;)
     {
         const bool removing = sr_3d_world_node(world, n)->id == 's';
-        const sr_3d_world_handle_t next = sr_3d_world_next(world, root, n, removing);
-        if (removing) { sr_3d_world_remove(world, n); }
+        const sr_3d_world_node_handle_t next = sr_3d_world_node_next(world, root, n, removing);
+        if (removing) { sr_3d_world_node_remove(world, n); }
         n = next;
     }
     expect_walk(world, root, true, ".Skach", "nodes removed while walking");
@@ -461,26 +461,26 @@ static void check_tree_failures(void)
     for (uint32_t adding = 0; adding < 2; ++adding)
     {
         // An add allocates only once no node is free.
-        while (adding == 1 && world->free_run != SR_3D_WORLD_NO_RUN) { sr_3d_world_add(world, SR_3D_NODE_KIND_GROUP, NULL, world->root); }
-        sr_3d_world_handle_t made = SR_3D_WORLD_HANDLE_NONE;
+        while (adding == 1 && world->free_run != SR_3D_WORLD_NO_RUN) { sr_3d_world_node_add(world, SR_3D_NODE_KIND_GROUP, NULL, world->root); }
+        sr_3d_world_node_handle_t made = SR_3D_WORLD_NODE_NONE;
         int32_t failures = 0;
-        for (; made == SR_3D_WORLD_HANDLE_NONE && failures < 10; ++failures)
+        for (; made == SR_3D_WORLD_NODE_NONE && failures < 10; ++failures)
         {
             const sr_3d_world_t world_before = *world;
             const int32_t blocks = live_blocks;
             memcpy(before, world->nodes.chunks[0], sizeof(before));
             countdown = failures;
-            made = adding == 1 ? sr_3d_world_add(world, SR_3D_NODE_KIND_GROUP, NULL, world->root) : sr_3d_world_instantiate(world, &many, world->root);
+            made = adding == 1 ? sr_3d_world_node_add(world, SR_3D_NODE_KIND_GROUP, NULL, world->root) : sr_3d_world_instantiate(world, &many, world->root);
             countdown = INT32_MAX;
-            if (made != SR_3D_WORLD_HANDLE_NONE) { break; }
+            if (made != SR_3D_WORLD_NODE_NONE) { break; }
             expect(blocks == live_blocks && memcmp(&world_before, world, sizeof(*world)) == 0 && memcmp(before, world->nodes.chunks[0], sizeof(before)) == 0, "a failed instantiate or add changed the world");
         }
-        expect(made != SR_3D_WORLD_HANDLE_NONE && failures > 0, "no allocation failed");
+        expect(made != SR_3D_WORLD_NODE_NONE && failures > 0, "no allocation failed");
         if (adding == 0 && !failed)
         {
-            const sr_3d_world_handle_t last = sr_3d_world_instance_node(world, made, many.nodes_count - 1u);
-            expect(sr_3d_world_node(world, last) != NULL && sr_3d_world_next(world, made, last, false) == SR_3D_WORLD_HANDLE_NONE, "an instance across blocks");
-            sr_3d_world_remove(world, made);
+            const sr_3d_world_node_handle_t last = sr_3d_world_instance_node(world, made, many.nodes_count - 1u);
+            expect(sr_3d_world_node(world, last) != NULL && sr_3d_world_node_next(world, made, last, false) == SR_3D_WORLD_NODE_NONE, "an instance across blocks");
+            sr_3d_world_node_remove(world, made);
             expect_walk(world, world->root, true, ".aschss", "a deep instance removed");
         }
     }
@@ -489,7 +489,7 @@ static void check_tree_failures(void)
 }
 
 // The tree as the list of its walk, each node with its depth: a subtree is a run of it.
-typedef struct { sr_3d_world_handle_t handle; uint32_t depth; } walked_t;
+typedef struct { sr_3d_world_node_handle_t handle; uint32_t depth; } walked_t;
 static walked_t tree[512];
 static uint32_t tree_count;
 
@@ -530,14 +530,14 @@ static void check_random_tree(uint32_t seed)
         const uint32_t op = random_below(10);
         if (op < 3 && tree_count + 4 <= 512)
         {
-            const sr_3d_world_handle_t instance = sr_3d_world_instantiate(world, &goblin_prefab, tree[i].handle);
+            const sr_3d_world_node_handle_t instance = sr_3d_world_instantiate(world, &goblin_prefab, tree[i].handle);
             const walked_t made[4] = { { instance, depth }, { sr_3d_world_instance_node(world, instance, 0), depth + 1 },
                 { sr_3d_world_instance_node(world, instance, 1), depth + 2 }, { sr_3d_world_instance_node(world, instance, 2), depth + 1 } };
             tree_insert(i + 1, made, 4);
         }
         else if (op < 5 && tree_count < 512)
         {
-            const walked_t made = { sr_3d_world_add(world, SR_3D_NODE_KIND_GROUP, NULL, tree[i].handle), depth };
+            const walked_t made = { sr_3d_world_node_add(world, SR_3D_NODE_KIND_GROUP, NULL, tree[i].handle), depth };
             tree_insert(i + 1, &made, 1);
         }
         else if (op < 8 && i != 0)
@@ -545,7 +545,7 @@ static void check_random_tree(uint32_t seed)
             const uint32_t count = subtree_end(i) - i;
             const uint32_t parent = random_below(tree_count);
             if (parent >= i && parent < i + count) { continue; }
-            sr_3d_world_reparent(world, tree[i].handle, tree[parent].handle, SR_3D_NODE_NO_BONE);
+            sr_3d_world_node_reparent(world, tree[i].handle, tree[parent].handle, SR_3D_NODE_NO_BONE);
             memcpy(moved, &tree[i], count * sizeof(moved[0]));
             for (uint32_t k = 0; k < count; ++k) { moved[k].depth = moved[k].depth - tree[i].depth + tree[parent].depth + 1; }
             tree_take(i, count);
@@ -555,24 +555,24 @@ static void check_random_tree(uint32_t seed)
         {
             const uint32_t count = subtree_end(i) - i;
             memcpy(moved, &tree[i], count * sizeof(moved[0]));
-            sr_3d_world_remove(world, tree[i].handle);
+            sr_3d_world_node_remove(world, tree[i].handle);
             tree_take(i, count);
             for (uint32_t k = 0; k < count; ++k) { expect(sr_3d_world_node(world, moved[k].handle) == NULL, "a removed node's handle gives a node"); }
         }
 
         uint32_t at = 0;
-        for (sr_3d_world_handle_t n = world->root; n != SR_3D_WORLD_HANDLE_NONE && !failed; n = sr_3d_world_next(world, world->root, n, false), ++at)
+        for (sr_3d_world_node_handle_t n = world->root; n != SR_3D_WORLD_NODE_NONE && !failed; n = sr_3d_world_node_next(world, world->root, n, false), ++at)
         {
             expect(at < tree_count && tree[at].handle == n, "a walk out of order");
         }
         expect(at == tree_count, "a walk that stops early");
         const uint32_t any = random_below(tree_count);
         const uint32_t end = subtree_end(any);
-        expect(failed || sr_3d_world_next(world, world->root, tree[any].handle, true) == (end < tree_count ? tree[end].handle : SR_3D_WORLD_HANDLE_NONE), "a walk that skips children");
+        expect(failed || sr_3d_world_node_next(world, world->root, tree[any].handle, true) == (end < tree_count ? tree[end].handle : SR_3D_WORLD_NODE_NONE), "a walk that skips children");
     }
     while (tree_count > 1 && !failed)
     {
-        sr_3d_world_remove(world, tree[1].handle);
+        sr_3d_world_node_remove(world, tree[1].handle);
         tree_take(1, subtree_end(1) - 1);
     }
     expect(failed || (world->free_run == 1 && sr_3d_world_at(world, 1)->run_count == world->nodes.chunks_count * SR_3D_WORLD_CHUNK_NODES - 1), "removed nodes left out of the free runs");

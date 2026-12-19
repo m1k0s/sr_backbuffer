@@ -2,9 +2,10 @@
 
 The design, and the steps it is built in, are in `TODO_scene.md`. What a change can break:
 
-- Names say what is live: `sr_3d_world_*` is, and the rest is read-only: `sr_3d_scene_t`,
-  `sr_3d_prefab_*` for a whole prefab and what spans its nodes, and `sr_3d_node_*` for one stored
-  node (`sr_3d_node_t`) and what concerns one. Constants follow what they describe.
+- Names say what is live: `sr_3d_world_*` is, `sr_3d_world_node_*` what acts on one node, and the
+  rest is read-only: `sr_3d_scene_t`, `sr_3d_prefab_*` for a whole prefab and what spans its nodes,
+  and `sr_3d_node_*` for one stored node (`sr_3d_node_t`) and what concerns one. Constants follow
+  what they describe.
 - It includes `sr_3d.h` alone, which stays unaware of nodes.
 - Nodes never move: the caller keeps `sr_3d_world_node()`'s pointers. Growing adds blocks, and
   copies only the table of them.
@@ -13,7 +14,7 @@ The design, and the steps it is built in, are in `TODO_scene.md`. What a change 
   place, outlive the node there.
 - Free runs are a list threaded through the nodes themselves, in index order, and never touch:
   freeing allocates nothing and can't fail.
-- A generation is never 0, so neither `SR_3D_WORLD_HANDLE_NONE` nor a prefab's index passed as a
+- A generation is never 0, so neither `SR_3D_WORLD_NODE_NONE` nor a prefab's index passed as a
   handle names a node.
 - What allocates is all or nothing: a failure leaves the world as it was.
 - `tools/check/check_scene.c` builds an implementation of its own to reach the static functions: a
