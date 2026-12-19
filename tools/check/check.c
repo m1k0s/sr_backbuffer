@@ -202,6 +202,11 @@ static void draw_3d_blending(const frame_t* f) { test_3d_blending(f->bb, f->s, f
 static void draw_3d_blending_bands1(const frame_t* f) { draw_3d_blending_bands(f, 1); }
 static void draw_3d_blending_bands3(const frame_t* f) { draw_3d_blending_bands(f, 3); }
 static void draw_3d_blending_bands8(const frame_t* f) { draw_3d_blending_bands(f, 8); }
+static void draw_scene_graph(const frame_t* f) { test_scene_graph(f->bb, f->s, f->c, f->ox, f->oy); }
+static void draw_scene_graph_by_hand(const frame_t* f) { test_scene_graph_by_hand(f->bb, f->s, f->c, f->ox, f->oy, 0, 0); }
+static void draw_scene_graph_bands1(const frame_t* f) { test_scene_graph_by_hand(f->bb, f->s, f->c, f->ox, f->oy, 1, &sr_run_serial); }
+static void draw_scene_graph_bands3(const frame_t* f) { test_scene_graph_by_hand(f->bb, f->s, f->c, f->ox, f->oy, 3, &platform_run_parallel); }
+static void draw_scene_graph_bands8(const frame_t* f) { test_scene_graph_by_hand(f->bb, f->s, f->c, f->ox, f->oy, 8, &platform_run_parallel); }
 static void draw_3d_assets(const frame_t* f) { test_3d_assets(f->bb, f->s, f->c, f->ox, f->oy, false); }
 static void draw_3d_assets_pack(const frame_t* f) { test_3d_assets(f->bb, f->s, f->c, f->ox, f->oy, true); }
 
@@ -272,6 +277,13 @@ static const scene_t scene_list[] =
     { "3d_assets", draw_3d_assets, false, NULL },
     { "3d_assets_pack", draw_3d_assets_pack, false, "3d_assets" },
     { "text_pack", draw_text_pack, false, "text" },
+    // A world (sr_3d_scene.h) draws as the same draws made by hand do, directly and through a list
+    // of 1, 3 and 8 bands.
+    { "scene_graph", draw_scene_graph, false, NULL },
+    { "scene_graph_by_hand", draw_scene_graph_by_hand, false, "scene_graph" },
+    { "scene_graph_bands1", draw_scene_graph_bands1, true, "scene_graph" },
+    { "scene_graph_bands3", draw_scene_graph_bands3, true, "scene_graph" },
+    { "scene_graph_bands8", draw_scene_graph_bands8, true, "scene_graph" },
 };
 enum { SCENE_COUNT = sizeof(scene_list) / sizeof(*scene_list) };
 
