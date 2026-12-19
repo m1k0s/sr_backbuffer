@@ -491,6 +491,7 @@ struct sr_3d_z_buffer_t
     uint32_t version;                   ///< Changes when it is cleared and when something is drawn or prepared with it, so that a banded display redraws what starts from it when it has changed.
     uint8_t* far_rows;                  ///< A byte per row: nonzero once the row has been cleared to far since the z-buffer was cleared to its source (sr_3d_clear_args_t::z_buffer_only), so that it no longer starts from it. All 0 without a source.
     bool source_covered;                ///< Whether such a clear has been drawn or recorded, so that what is drawn from now on doesn't start from the source.
+    uint32_t serial;                    ///< A number no other z-buffer has, so that one created at a destroyed one's address is told from it whatever their versions.
 };
 
 /** @} */
@@ -6382,6 +6383,9 @@ static sr_3d_draw_mesh_queue_t sr_3d_draw_mesh_queue;
 
 static void sr_3d_draw_mesh_queued(bool discard);
 
+// The last z-buffer's serial. Atomic, as threads may create z-buffers at once.
+static uint32_t sr_3d_z_buffer_serials = 0;
+
 sr_3d_z_buffer_t* sr_3d_z_buffer_create(uint16_t width, uint16_t height, sr_allocator_t allocator)
 {
     // A row of at most INT16_MAX bytes, as a pixmap's, which also keeps the depths' bytes
@@ -6415,6 +6419,7 @@ sr_3d_z_buffer_t* sr_3d_z_buffer_create(uint16_t width, uint16_t height, sr_allo
     sr_scissor_reset(&z_buffer->target);
     z_buffer->source = NULL;
     z_buffer->version = 0;
+    z_buffer->serial = SR_ATOMIC_INCREMENT32(&sr_3d_z_buffer_serials);
     sr_3d_z_buffer_clear(z_buffer);
     return z_buffer;
 }
@@ -6574,7 +6579,7 @@ typedef struct
     sr_fixed_t* scratch;                // Transformed positions and normals, as sr_3d_draw_mesh's.
     size_t scratch_capacity;            // In bytes.
     uint32_t inputs[2];                 // sr_3d_draw_mesh_list's: a hash of what it was prepared from (sr_3d_draw_mesh_add, sr_3d_draw_sprites_add).
-    uint32_t pointees[2];               // sr_3d_draw_mesh_list's: a hash of what its batches reach by pointer as they draw, materials and their textures' versions, sprites' images' versions, which sr_3d_triangle_list_hash adds to its triangles'.
+    uint32_t pointees[2];               // sr_3d_draw_mesh_list's: a hash of what its batches reach by pointer as they draw, materials and their textures' pixels, sprites' images' pixels (sr_3d_hash_image), which sr_3d_triangle_list_hash adds to its triangles'.
     sr_3d_z_buffer_t* clears;           // sr_3d_draw_mesh_list's: the z-buffer whose rows each band clears to far before drawing it (sr_3d_clear_args_t::z_buffer_only), or NULL.
 } sr_3d_triangle_list_segment_t;
 
@@ -6599,8 +6604,16 @@ static void sr_3d_hash_words(uint32_t* hash, const void* data, size_t bytes)
     hash[1] = b;
 }
 
+// Adds what tells an image's pixels from any others at its address to a hash: its serial and its
+// version. NULL adds zeros.
+static void sr_3d_hash_image(uint32_t* hash, const sr_backbuffer_t* image)
+{
+    const uint32_t words[2] = { image != NULL ? image->serial : 0, image != NULL ? image->version : 0 };
+    sr_3d_hash_words(hash, words, sizeof(words));
+}
+
 // Adds what drawing with a material reads from it, field by field (it ends in padding), and its
-// texture's version, to a hash: NULL adds a word of its own.
+// texture's pixels (sr_3d_hash_image), to a hash: NULL adds a word of its own.
 static void sr_3d_hash_material(uint32_t* hash, const sr_3d_material_t* material)
 {
     if (material == NULL)
@@ -6619,8 +6632,7 @@ static void sr_3d_hash_material(uint32_t* hash, const sr_3d_material_t* material
         (uint32_t)material->culling | ((uint32_t)material->perspective << 8),
     };
     sr_3d_hash_words(hash, flags, sizeof(flags));
-    const uint32_t version = material->diffuse_map != NULL ? material->diffuse_map->version : 0;
-    sr_3d_hash_words(hash, &version, sizeof(version));
+    sr_3d_hash_image(hash, material->diffuse_map);
 }
 
 struct sr_3d_triangle_list_t
@@ -10021,7 +10033,7 @@ typedef struct
 #define SR_3D_DRAW_MESH_FRAME_BATCHES 16
 typedef struct
 {
-    const sr_backbuffer_t* backbuffer;  // The backbuffer they were recorded into.
+    uint32_t display;                   // The serial of the display they were recorded into, as one created later may have its address. 0 before the first.
     uint32_t presents;                  // Its presents as this frame's were recorded.
     uint32_t count;                     // This frame's, so far.
     uint32_t last_count;                // The last frame's, or 0 if that wasn't the frame before.
@@ -10031,18 +10043,18 @@ typedef struct
 
 static sr_3d_draw_mesh_frame_t sr_3d_draw_mesh_frame;
 
-// Whether a batch recorded into the backbuffer was prepared from what the last frame's batch in
+// Whether a batch recorded for the display was prepared from what the last frame's batch in
 // its place was, noting its inputs for the next frame.
-static bool sr_3d_draw_mesh_inputs_still(const sr_backbuffer_t* backbuffer, const uint32_t* inputs)
+static bool sr_3d_draw_mesh_inputs_still(const sr_display_t* display, const uint32_t* inputs)
 {
     sr_3d_draw_mesh_frame_t* frame = &sr_3d_draw_mesh_frame;
-    if (frame->backbuffer != backbuffer || frame->presents != backbuffer->display->presents)
+    if (frame->display != display->serial || frame->presents != display->presents)
     {
-        const bool next = frame->backbuffer == backbuffer && backbuffer->display->presents == frame->presents + 1u;
+        const bool next = frame->display == display->serial && display->presents == frame->presents + 1u;
         frame->last_count = next ? frame->count : 0;
         if (next) { memcpy(frame->last_inputs, frame->inputs, sizeof(frame->inputs[0]) * frame->count); }
-        frame->backbuffer = backbuffer;
-        frame->presents = backbuffer->display->presents;
+        frame->display = display->serial;
+        frame->presents = display->presents;
         frame->count = 0;
     }
     const uint32_t k = frame->count;
@@ -10238,12 +10250,13 @@ static void sr_3d_draw_mesh_segments(sr_backbuffer_t* backbuffer, const sr_3d_z_
     if (z_buffer != NULL && z_buffer->source != NULL && !z_buffer->source_covered)
     {
         sr_3d_hash_words(inputs, &z_buffer->source, sizeof(z_buffer->source));
+        sr_3d_hash_words(inputs, &z_buffer->source->serial, sizeof(z_buffer->source->serial));
         sr_3d_hash_words(inputs, &z_buffer->source->version, sizeof(z_buffer->source->version));
     }
     // Deferred into the backbuffer while it holds the batch, so that sr_3d_draw_mesh_hold hears
     // when its recording goes. Hashed, so that its bands may be skipped, only if it can hear.
     const bool held = sr_backbuffer_defer(backbuffer, &sr_3d_draw_mesh_deferred);
-    if (sr_3d_draw_mesh_inputs_still(backbuffer, inputs) && held) { sr_3d_triangle_list_hash(list, first_segment, end_segment, prepared.hash); }
+    if (sr_3d_draw_mesh_inputs_still(backbuffer->display, inputs) && held) { sr_3d_triangle_list_hash(list, first_segment, end_segment, prepared.hash); }
     else { prepared.stamp = backbuffer->version != 0 ? backbuffer->version : 1u; }
     if (sr_draw_callback(backbuffer, (int16_t)top, (int16_t)bottom, &sr_3d_draw_mesh_prepared, &prepared, sizeof(prepared)))
     {
@@ -10288,13 +10301,9 @@ static bool sr_3d_draw_sprites_add(sr_backbuffer_t* backbuffer, sr_3d_z_buffer_t
         const uint32_t frame_flags = sprites[i].frame | ((uint32_t)sprites[i].flags << 16) | ((uint32_t)sprites[i].fade << 24);
         sr_3d_hash_words(inputs, &frame_flags, sizeof(frame_flags));
     }
-    // And what drawing them reads by pointer: their images' pixels, by their versions.
+    // And what drawing them reads by pointer: their images' pixels.
     uint32_t pointees[2] = { 0x811c9dc5u, 2 };
-    for (uint32_t i = 0; i < count; ++i)
-    {
-        const uint32_t version = sprites[i].sprite->sheet->image->version;
-        sr_3d_hash_words(pointees, &version, sizeof(version));
-    }
+    for (uint32_t i = 0; i < count; ++i) { sr_3d_hash_image(pointees, sprites[i].sprite->sheet->image); }
     segment->inputs[0] = inputs[0];
     segment->inputs[1] = inputs[1];
     segment->pointees[0] = pointees[0];

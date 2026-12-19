@@ -727,6 +727,12 @@ to the pixels drawn is listed under Changed.
 
 ### Fixed
 
+- An image, texture, sprite image or staged depth (`sr_3d_clear`'s `.depth`) created where a
+  destroyed one was in memory is no longer taken for it when their versions match, which left the
+  old pixels in a banded display's skipped bands, or had `nk_backbuffer_changed()` say that nothing
+  changed. `sr_backbuffer_t` and `sr_3d_z_buffer_t` have a `serial` at their end for it, internal.
+- A banded display created where a destroyed one was in memory skips the bands of meshes that stand
+  still from their third frame, as any other does, rather than sometimes from their fourth.
 - A desktop snapshot or recording of an app that draws only when something changes, such as
   `hello_platform`, no longer waits forever for a frame that never comes: after 600 calls of
   `app_frame` with nothing sent, a snapshot quits without its file and says so, and a recording

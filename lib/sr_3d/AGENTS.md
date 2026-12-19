@@ -26,8 +26,9 @@ Its Doxygen describes the pipeline. What a change can break:
   is never read after. Whole-frame meshes go through the list too.
 - A banded display skips a batch's bands by its record, which hashes its triangles once its
   inputs are the last frame's, with what drawing reaches by pointer (materials, textures' and
-  sprite images' versions). Anything new a batch reads by pointer as it draws goes into those
-  hashes (`sr_3d_draw_mesh_add`, `sr_3d_draw_sprites_add`), or a changed band is skipped.
+  sprite images' serials and versions, as an address may have been a destroyed one's). Anything
+  new a batch reads by pointer as it draws goes into those hashes (`sr_3d_draw_mesh_add`,
+  `sr_3d_draw_sprites_add`), or a changed band is skipped.
   Groups with another camera or light are a batch of their own, so that one that moves leaves
   the bands only the others reach skipped.
 - `sr_3d_z_buffer_restart` resets a whole z-buffer's masks and source, so only while nothing

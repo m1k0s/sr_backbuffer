@@ -1637,6 +1637,7 @@ typedef struct sr_backbuffer_t
 
     uint32_t version;                       ///< Changes whenever its pixels do through this library: when it is created and each time something is drawn into it. Add 1 after changing its pixels any other way: a banded display redraws where an image is drawn only when its version or how it is drawn has changed, as does nk_backbuffer_changed(). 0 for a backbuffer of your own.
     sr_display_t* display;                  ///< The display whose backbuffer it is, or NULL.
+    uint32_t serial;                        ///< Internal: a number no other created backbuffer has, so that one created at a destroyed one's address is told from it whatever their versions. 0 for a backbuffer of your own.
 } sr_backbuffer_t;
 
 /**
@@ -2836,6 +2837,7 @@ struct sr_display_t
     sr_recorder_t* recorder;        ///< Internal: a banded display's recording, which its backbuffer records into. NULL otherwise.
     sr_deferred_draw_t deferred;    ///< Internal: what a library deferred into the backbuffer (sr_backbuffer_defer()), or NULL.
     uint32_t presents;              ///< Internal: how many frames a banded display has presented, each discarding its recording, so that a library that recorded calls knows their data is done with even where their bands were skipped.
+    uint32_t serial;                ///< Internal: a number no other display has, never 0, so that a library that remembers a display can tell it from one created later at its address.
 };
 
 /**
@@ -3730,11 +3732,11 @@ bool sr_allocator_usage(const sr_allocator_t* allocator, sr_allocator_usage_t* u
     return allocator->usage != NULL && allocator->usage(allocator->data, usage);
 }
 
-// The versions created backbuffers start at, one after another, so that one created where
-// another was freed is unlikely to have a version that one had. Drawing into a backbuffer adds 1
-// to its own. Atomic, as threads may create backbuffers at once: two given the same version
-// would let banded replay take one image for the other and skip a band it should redraw.
-static uint32_t sr_backbuffer_versions = 0;
+// The last created backbuffer's serial, which its version starts at too. Drawing into a backbuffer
+// adds 1 to its version alone, so another's can reach the same: the serial tells them apart.
+// Atomic, as threads may create backbuffers at once: two given the same serial would let banded
+// replay take one image for the other and skip a band it should redraw.
+static uint32_t sr_backbuffer_serials = 0;
 
 // Runs what a library deferred into a backbuffer. To draw or discard, it forgets it first, so that
 // its drawing doesn't run it again; to prepare, it keeps it. Kept out of line: the draw functions
@@ -3784,7 +3786,7 @@ typedef struct
 } sr_backbuffer_created_t;
 
 // Allocates a backbuffer w by h of the type given and sets every field but its buffer, pitch
-// and scissor: no band, no display, a new version. NULL if the allocation fails.
+// and scissor: no band, no display, a new serial and version. NULL if the allocation fails.
 static sr_backbuffer_t* sr_backbuffer_allocate(uint16_t w, uint16_t h, sr_backbuffer_type_t type, sr_allocator_t allocator, sr_allocator_t pixel_allocator)
 {
     assert(allocator.allocate != NULL);
@@ -3800,7 +3802,8 @@ static sr_backbuffer_t* sr_backbuffer_allocate(uint16_t w, uint16_t h, sr_backbu
     backbuffer->key = SR_PIXEL_MAGENTA;
     backbuffer->band_first_row = 0;
     backbuffer->band_row_count = 0;
-    backbuffer->version = SR_ATOMIC_INCREMENT32(&sr_backbuffer_versions);
+    backbuffer->serial = SR_ATOMIC_INCREMENT32(&sr_backbuffer_serials);
+    backbuffer->version = backbuffer->serial;
     backbuffer->display = NULL;
     return backbuffer;
 }
@@ -11220,6 +11223,9 @@ done:
     }
 }
 
+// The last display's serial. Atomic, as threads may create displays at once.
+static uint32_t sr_display_serials = 0;
+
 // Destroys a display's backbuffer, recording and band pixmaps (those it has), and the display.
 static void sr_display_free(sr_display_t* display)
 {
@@ -11259,6 +11265,7 @@ sr_display_t* sr_display_create(uint16_t width, uint16_t height, uint16_t band_r
     display->recorder = NULL;
     display->deferred = NULL;
     display->presents = 0;
+    display->serial = SR_ATOMIC_INCREMENT32(&sr_display_serials);
 
     bool created;
     if (band_rows == 0)
